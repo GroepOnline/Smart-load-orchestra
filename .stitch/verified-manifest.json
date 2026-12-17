@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "86081677413ce89667c95cfd4d9c0563e98c6621",
   "base_tree_sha": "7d15dd3d79defca7f504cee803ab0405d8e14214",
-  "diff_digest_sha256": "7ff0fd0725c6569ff13b59bd993c82917f17f646e7ccc557def47ccf9fab038c",
+  "diff_digest_sha256": "ba8599047f91bb724ced2870d2ced36a56d82363111bee33bf3511db86d650b7",
   "checks": [
     "domain-proof",
     "go-build",
@@ -22,91 +22,162 @@
   ],
   "changed_files": [
     {
-      "path": "cmd/chef-cli/operability.go",
-      "status": "M",
-      "sha256": "6b1969b28eeaecf717a3785fbf894e220421b082a9e7ef5989c17c68f9fffba8"
-    },
-    {
-      "path": "cmd/chef-cli/operability_test.go",
-      "status": "M",
-      "sha256": "71385e94c9432aa69a32450eb1aa14154cc2f160a6839bc213e4ba074ef18d8e"
-    },
-    {
       "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "8f2f735dd799dcd9580adbec6b082f9ddca7658fde4ed368dc2bc78d320b67ce"
-    },
-    {
-      "path": "cmd/chef-server/control_plane_test.go",
-      "status": "M",
-      "sha256": "0c43f18433b249269c977c55250e2f38d71fb858f134ff8016e849ea3cba886f"
-    },
-    {
-      "path": "configs/bootstrap/platform-policy.json",
-      "status": "M",
-      "sha256": "fc501dfb503bf9e3dfb76e8333783cefaa5e929c2fb09d595f60446059aeda40"
-    },
-    {
-      "path": "configs/control-plane.json",
-      "status": "M",
-      "sha256": "1cdcf0a5c4dd66650f4e191c9c61c37317a9c9babb7a1cf5190385349e567264"
-    },
-    {
-      "path": "internal/control/control_cancellation_test.go",
-      "status": "M",
-      "sha256": "b61f38d9749fc33c1dcf9de37a4b647133eb8fa734d4f568401a2465e230c7b3"
-    },
-    {
-      "path": "internal/control/control_edge_test.go",
-      "status": "M",
-      "sha256": "cbb85cb6d64ad673401e1d2aa31ff2da62b46e77918e54188b2f113382f31418"
+      "sha256": "8b1cb1964d8d5e324040396efc4ef1485ac1fadd1d0897dd06ab03f459597a9b"
     },
     {
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
-      "sha256": "b0c9c499c0230c56ada91c4ae9e1552129083581f5afbc357f5acaf04b5b4943"
+      "sha256": "477be4ca1b8e931b4ec5fa2f08a44c05e399d851033b8b4d53aeaadb262e0ead"
     },
     {
-      "path": "internal/control/job_cancel_retry_test.go",
-      "status": "M",
-      "sha256": "06b13fa28a148fa3af916d13a9bb80329adfcd9f3d673dcca7ea1ae6287b1422"
+      "path": "internal/control/job_secondary_indexes_test.go",
+      "status": "A",
+      "sha256": "f41798550c247dddffe1900ddd2351821498b28c14b27aef7609a20567361953"
     },
     {
       "path": "internal/control/jobs.go",
       "status": "M",
-      "sha256": "25afff6fc719c9aeb5848b989d10075a10d0bcfb5e73fba16a71e4a05745f660"
+      "sha256": "627012c7c1291a402c8fef7c70eac8dc61af0201d7240e6ef997dc9a597c7c0f"
     },
     {
       "path": "internal/control/pull_request_cancellation.go",
       "status": "M",
-      "sha256": "a4863683f4f340ad2fa1eaa39df75240571d053345f9b6569a114fe58e7ff03c"
+      "sha256": "dd2bc2d48c038eda042a010dbe1753fa4eb0a9b114d947bfbef68d5f50dc600a"
+    },
+    {
+      "path": "internal/control/pull_request_cancellation_test.go",
+      "status": "M",
+      "sha256": "ee7cc84b00fdaf63552026e94411d99a432ad6abc4add0747e70ce738d3b7b32"
     },
     {
       "path": "internal/control/types.go",
       "status": "M",
-      "sha256": "e1cf334aad57b031ca907c9b625de76868c69469fdd0ea7e217c4a3c1b2650fe"
+      "sha256": "9af20df1686e967bb2edce89435cf770d3a1b7f222aec19a6c82921cab3f6f89"
+    },
+    {
+      "path": "internal/control/workflow_concurrency.go",
+      "status": "M",
+      "sha256": "d54b51c7965affee15dbcb8c330e3d4dd5a32c71a0fa7a459ad4c9981377e9c5"
+    },
+    {
+      "path": "internal/nodeapi/fake_control_redis_test.go",
+      "status": "M",
+      "sha256": "a05d757a6f99bd70e8de6003116b726f990e41afa7cf6bbc87876d70b8e1412e"
     },
     {
       "path": "internal/redisstore/control_e2e_test.go",
       "status": "M",
-      "sha256": "2ae8a7647c200ea7bf2451d895d5a0b7adcaddfe9c42a03388b0a9b90cbb9588"
+      "sha256": "fdae5a9c6d68fb68042a9781cfcce6c4efce8f7f4f4de69029d67ee52cc3e04d"
     },
     {
-      "path": "tests/control_contract_test.go",
+      "path": "internal/redisstore/control_export_test.go",
       "status": "M",
-      "sha256": "b9659fba36c51de6e67b2f4692d8f105a6e9d3331ba19e5c7ef590a65d556875"
+      "sha256": "31022b25bb23c8840b3f74df2d833e0742ea6a54cbdca733be4d1bb478cad926"
     },
     {
-      "path": "tests/integration/valkey_cluster_a14_test.go",
+      "path": "internal/redisstore/control_fake_test.go",
       "status": "M",
-      "sha256": "5cf58633149d4319f6263dd7d6cab702f49e06f8f786f586a55b3231c9e0b9b9"
+      "sha256": "22a8b4f7b6bb53576c2843cd20eb99fa951def48cac2f252973d86e8da1adf08"
+    },
+    {
+      "path": "internal/redisstore/control_keys.go",
+      "status": "M",
+      "sha256": "507a2496b03ce109c628369c5edfbd301786b6b3b30e2fb7c6e96d8001894268"
+    },
+    {
+      "path": "internal/redisstore/control_lua.go",
+      "status": "M",
+      "sha256": "016f75f7a05cbce9c2daea68ed64c4c319b3a011a82c651f20143b1e1c3c65f0"
+    },
+    {
+      "path": "internal/redisstore/control_lua_lint_test.go",
+      "status": "M",
+      "sha256": "263bd2683b1001402a3c279e5cd463dab80b31fd0bd1c83e61e18395a0e2ab7d"
+    },
+    {
+      "path": "internal/redisstore/entity_store.go",
+      "status": "M",
+      "sha256": "491627ea7971baaf4861d40888e938d2b79a7b9d10482ef4c91ea6d81e346edf"
+    },
+    {
+      "path": "internal/redisstore/entity_store_test.go",
+      "status": "M",
+      "sha256": "19d03d0c07d88af471a02c34a688c05907ebd436d9d921f427681c6402d60224"
+    },
+    {
+      "path": "internal/redisstore/fake_test.go",
+      "status": "M",
+      "sha256": "d502bcd51fb504772072f298f4a087b3609c0a3aa6750bceb1bd268ebd3e523b"
+    },
+    {
+      "path": "internal/redisstore/job_index_migration.go",
+      "status": "A",
+      "sha256": "f36c690f0ce7d48f07589d3a1f962bdc54a09dc90f09ed552deba09a9d692772"
+    },
+    {
+      "path": "internal/redisstore/job_indexes.go",
+      "status": "A",
+      "sha256": "9ff53a35836222afdfd79d6dbe86343504f416f0f0164840f0d0d2b4f3b61d46"
+    },
+    {
+      "path": "internal/redisstore/job_indexes_e2e_test.go",
+      "status": "A",
+      "sha256": "3648aa2a89e8151ce0c7bab7bf65c5a0cb359f6b79a608fd60e944cad72cce22"
+    },
+    {
+      "path": "internal/redisstore/job_indexes_test.go",
+      "status": "A",
+      "sha256": "1a67589d4d7335c333fb775ee8ae6c0cf9c6dcf89cbc60987f88300622ab7dd3"
+    },
+    {
+      "path": "internal/redisstore/lua/control_job_admission_create.lua",
+      "status": "M",
+      "sha256": "c10bbc46ea7e8b0600147f8eb4766903495366360ac459f26f73b373773246f6"
+    },
+    {
+      "path": "internal/redisstore/lua/control_job_concurrency_promote.lua",
+      "status": "M",
+      "sha256": "4bf441cf5604fa5cd35f6d1320a9c7f582d3e4e610633b8871ec4ed1f144796f"
+    },
+    {
+      "path": "internal/redisstore/lua/control_job_concurrency_prune.lua",
+      "status": "A",
+      "sha256": "aa9561c22e85f58c05818e689cc5c46c26d449757ad5f8ad18a458782153148a"
+    },
+    {
+      "path": "internal/redisstore/lua/control_job_concurrency_release_holder.lua",
+      "status": "A",
+      "sha256": "3906903763cea59087feb1a2e8fe3074f79e5af5d03b3e658eed68adee0a7042"
+    },
+    {
+      "path": "internal/redisstore/lua/control_job_index_backfill_complete.lua",
+      "status": "A",
+      "sha256": "8b33019db5c15290b71a1bcbe070c8561ab3622f7ecaf9f5f196effc056c87be"
+    },
+    {
+      "path": "internal/redisstore/lua/control_job_remove.lua",
+      "status": "M",
+      "sha256": "0a72930e01e587bc4b43a2a3ac7fa6067aa8f3131d6635f053037d3c086729b3"
+    },
+    {
+      "path": "internal/redisstore/lua/control_job_remove_journal.lua",
+      "status": "M",
+      "sha256": "e7fbf4cd4962b2f73322d3243530411ef6a9e39100703ee78b17c266818fb833"
+    },
+    {
+      "path": "internal/redisstore/lua/control_job_save.lua",
+      "status": "M",
+      "sha256": "4a4f6fe53f8848ad9c1180c087f2d2ea0725c7d296b71f7a352c6e13752ef2bf"
+    },
+    {
+      "path": "internal/redisstore/lua/control_job_save_journal.lua",
+      "status": "M",
+      "sha256": "859ec24a19795eb88f0dd78bf090c65b2596e713a762fdd35158292fd5251440"
     }
   ],
   "proof_artifacts": [
-    {
-      "path": "configs/bootstrap/platform-policy.json",
-      "sha256": "fc501dfb503bf9e3dfb76e8333783cefaa5e929c2fb09d595f60446059aeda40"
-    },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
       "sha256": "9316913d534aa0ca0928b5f7da3cc428c6d22cee8c08debf22ab26fb73828f8b"

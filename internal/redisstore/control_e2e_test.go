@@ -17,7 +17,6 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -109,28 +108,17 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc, err := control.NewService(control.Config{
-		Planes:                     []string{domain.Control},
-		SchemaCount:                20,
-		IdemInflightTTL:            30 * time.Second,
-		IdemDoneTTL:                24 * time.Hour,
-		MutationJournalTTL:         48 * time.Hour,
-		DefaultPageLimit:           20,
-		MaxPageLimit:               100,
-		EventShardCount:            16,
-		DefaultDispatchMode:        domain.DispatchLive,
-		DefaultDedupePolicy:        domain.DedupeNone,
-		JobCancellationMaxAttempts: 3,
-		ApprovalPolicy:             control.ApprovalPolicy{ReviewerScopes: []string{"control:approve"}},
-		ILBPolicy: ilb.PolicyConfig{
-			EWMADecay: 0.2, PeakDecay: 0.1, UCB1Mu: 0.5, DiscountGamma: 0.95,
-			Weights:        ilb.Weights{Fit: 1, Load: 1, Pressure: 1, Latency: 1, Health: 1, Cost: 1},
-			MaxErrorStreak: 3, FitSaturation: 2, MinEstimatedUnits: 1,
-		},
-	}, control.Dependencies{
-		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
-		Idempotency: idem, Validator: newRealValidator(t), Clock: clock, IDs: ids,
-		Attempts: attemptStore, AttemptPin: wPin,
+	svc, err := newControlServiceForE2E(t, controlServiceE2EOptions{
+		clock:        clock,
+		wPin:         wPin,
+		entities:     entities,
+		leases:       leases,
+		outbox:       outbox,
+		idem:         idem,
+		ids:          ids,
+		attemptStore: attemptStore,
+		dispatchMode: domain.DispatchLive,
+		dedupePolicy: domain.DedupeNone,
 	})
 	if err != nil {
 		t.Fatal(err)

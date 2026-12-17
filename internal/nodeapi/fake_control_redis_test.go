@@ -37,8 +37,11 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_job_save_journal":                   mirrorControlJobSaveJournal,
 	"control_job_remove_journal":                 mirrorControlJobRemoveJournal,
 	"control_job_concurrency_promote":            mirrorControlJobConcurrencyPromote,
+	"control_job_concurrency_prune":              mirrorControlJobConcurrencyPrune,
+	"control_job_concurrency_release_holder":     mirrorControlJobConcurrencyReleaseHolder,
 	"control_job_concurrency_migrate_legacy":     mirrorControlJobConcurrencyMigrateLegacy,
 	"control_job_concurrency_activate_migration": mirrorControlJobConcurrencyActivateMigration,
+	"control_job_index_backfill_complete":        mirrorControlJobIndexBackfillComplete,
 	"control_rule_version_put":                   mirrorControlRuleVersionPut,
 	"control_exl_acquire":                        mirrorControlExlAcquire,
 	"control_exl_acquire_next":                   mirrorControlExlAcquireNext,
@@ -315,7 +318,14 @@ func controlTenantField(tenant string) (string, bool) {
 	return string(raw), true
 }
 
-func fakeControlDecodeConcurrencyPending(raw string) ([]redisstore.JobConcurrencyPendingEntry, bool) {
+func validControlJobConcurrencyKey(base, key string, enabled bool) bool {
+	if !enabled {
+		return key == base+":conc:none"
+	}
+	return key != base+":conc:none" && strings.HasPrefix(key, base+":conc:")
+}
+
+func fakeDecodeJobConcurrencyPending(raw string) ([]redisstore.JobConcurrencyPendingEntry, bool) {
 	if raw == "" {
 		return []redisstore.JobConcurrencyPendingEntry{}, true
 	}
@@ -336,67 +346,12 @@ func fakeControlDecodeConcurrencyPending(raw string) ([]redisstore.JobConcurrenc
 	return pending, true
 }
 
-func fakeControlWriteConcurrencyState(f *fakeServer, key, holder string, holderExists bool, pending []redisstore.JobConcurrencyPendingEntry) {
-	fields := f.hash(key)
-	if holderExists {
-		fields["holder"] = holder
-	} else {
-		delete(fields, "holder")
-	}
-	if len(pending) == 0 {
-		delete(fields, "pending")
-		return
-	}
-	raw, err := json.Marshal(pending)
-	if err != nil {
-		panic(err)
-	}
-	fields["pending"] = string(raw)
-}
-
-func fakeControlReleaseConcurrencyJob(f *fakeServer, key, id string) bool {
-	fields := f.db[key]
-	pending, ok := fakeControlDecodeConcurrencyPending(fields["pending"])
-	if !ok {
-		return false
-	}
-	holder, holderExists := fields["holder"]
-	if holderExists && holder == "" {
-		return false
-	}
-	out := pending[:0]
-	for _, entry := range pending {
-		if entry.ID != id {
-			out = append(out, entry)
-		}
-	}
-	pending = out
-	if holderExists && holder == id {
-		if len(pending) > 0 {
-			holder = pending[0].ID
-			pending = pending[1:]
-		} else {
-			holder = ""
-			holderExists = false
-		}
-	}
-	fakeControlWriteConcurrencyState(f, key, holder, holderExists, pending)
-	return true
-}
-
-func validNodeControlJobConcurrencyKey(base, key string, enabled bool) bool {
-	if !enabled {
-		return key == base+":conc:none"
-	}
-	return key != base+":conc:none" && strings.HasPrefix(key, base+":conc:")
-}
-
-func fakeNodeControlConcurrencyState(f *fakeServer, key string) (string, bool, []redisstore.JobConcurrencyPendingEntry, bool) {
+func fakeConcurrencyState(f *fakeServer, key string) (string, bool, []redisstore.JobConcurrencyPendingEntry, bool) {
 	fields, exists := f.db[key]
 	if !exists {
 		return "", false, []redisstore.JobConcurrencyPendingEntry{}, true
 	}
-	pending, ok := fakeControlDecodeConcurrencyPending(fields["pending"])
+	pending, ok := fakeDecodeJobConcurrencyPending(fields["pending"])
 	if !ok {
 		return "", false, nil, false
 	}
@@ -414,11 +369,57 @@ func fakeNodeControlConcurrencyState(f *fakeServer, key string) (string, bool, [
 	return holder, holderExists, pending, true
 }
 
-func fakeControlInsertPendingJob(pending []redisstore.JobConcurrencyPendingEntry, entry redisstore.JobConcurrencyPendingEntry) []redisstore.JobConcurrencyPendingEntry {
+func fakeWriteConcurrencyState(f *fakeServer, key string, holder string, holderExists bool, pending []redisstore.JobConcurrencyPendingEntry) {
+	fields := f.hash(key)
+	if holderExists {
+		fields["holder"] = holder
+	} else {
+		delete(fields, "holder")
+	}
+	if len(pending) == 0 {
+		delete(fields, "pending")
+		return
+	}
+	raw, err := json.Marshal(pending)
+	if err != nil {
+		panic(err)
+	}
+	fields["pending"] = string(raw)
+}
+
+func fakeRemovePendingJob(pending []redisstore.JobConcurrencyPendingEntry, id string) []redisstore.JobConcurrencyPendingEntry {
+	for i, entry := range pending {
+		if entry.ID == id {
+			return append(pending[:i], pending[i+1:]...)
+		}
+	}
+	return pending
+}
+
+func fakeReleaseConcurrencyJob(f *fakeServer, key, id string) bool {
+	holder, holderExists, pending, ok := fakeConcurrencyState(f, key)
+	if !ok {
+		return false
+	}
+	pending = fakeRemovePendingJob(pending, id)
+	if holderExists && holder == id {
+		if len(pending) > 0 {
+			holder = pending[0].ID
+			pending = pending[1:]
+		} else {
+			holderExists = false
+			holder = ""
+		}
+	}
+	fakeWriteConcurrencyState(f, key, holder, holderExists, pending)
+	return true
+}
+
+func fakeInsertPendingJob(pending []redisstore.JobConcurrencyPendingEntry, entry redisstore.JobConcurrencyPendingEntry) []redisstore.JobConcurrencyPendingEntry {
 	return append(pending, entry)
 }
 
-func fakeControlJobAdmissionClass(state string) string {
+func fakeJobAdmissionClass(state string) string {
 	if state == "queued" {
 		return "queued"
 	}
@@ -428,7 +429,7 @@ func fakeControlJobAdmissionClass(state string) string {
 	return "none"
 }
 
-func fakeControlPendingHas(pending []redisstore.JobConcurrencyPendingEntry, id string) bool {
+func fakePendingHas(pending []redisstore.JobConcurrencyPendingEntry, id string) bool {
 	for _, entry := range pending {
 		if entry.ID == id {
 			return true
@@ -437,7 +438,7 @@ func fakeControlPendingHas(pending []redisstore.JobConcurrencyPendingEntry, id s
 	return false
 }
 
-func validNodePullRequestAdmissionBarrierKey(base, key string) bool {
+func validPullRequestAdmissionBarrierKey(base, key string) bool {
 	if key == base+":pr-cancel:none" {
 		return true
 	}
@@ -453,7 +454,7 @@ func validNodePullRequestAdmissionBarrierKey(base, key string) bool {
 	return true
 }
 
-func validNodePullRequestCancellationReportKeyShape(base, key string) bool {
+func validPullRequestCancellationReportKeyShape(base, key string) bool {
 	prefix := base + ":pr-cancel-report:"
 	if !strings.HasPrefix(key, prefix) || len(key) != len(prefix)+64 {
 		return false
@@ -472,7 +473,7 @@ func mirrorControlPRAdmissionBarrierAcquire(f *fakeServer, keys, args []string) 
 	}
 	nowMs, repositoryID, pullNumber, holderID, ttlMS := atoi(args[0]), atoi(args[1]), atoi(args[2]), args[3], atoi(args[4])
 	base, shapeOK := poolShapeBase(keys[1], ":adm")
-	if len(holderID) == 0 || repositoryID < 1 || pullNumber < 1 || ttlMS < 1 || !shapeOK || !validNodePullRequestAdmissionBarrierKey(base, keys[0]) || keys[0] == base+":pr-cancel:none" {
+	if len(holderID) == 0 || repositoryID < 1 || pullNumber < 1 || ttlMS < 1 || !shapeOK || !validPullRequestAdmissionBarrierKey(base, keys[0]) || keys[0] == base+":pr-cancel:none" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	expiresAt := nowMs + ttlMS
@@ -495,7 +496,7 @@ func mirrorControlPRAdmissionBarrierRelease(f *fakeServer, keys, args []string) 
 	}
 	nowMs, repositoryID, pullNumber, holderID, reportPayload, reportTTL := atoi(args[0]), atoi(args[1]), atoi(args[2]), args[3], args[4], atoi(args[5])
 	base, shapeOK := poolShapeBase(keys[1], ":adm")
-	if len(holderID) == 0 || repositoryID < 1 || pullNumber < 1 || (reportPayload != "" && reportTTL < 1) || !shapeOK || !validNodePullRequestAdmissionBarrierKey(base, keys[0]) || keys[0] == base+":pr-cancel:none" || !validNodePullRequestCancellationReportKeyShape(base, keys[2]) {
+	if len(holderID) == 0 || repositoryID < 1 || pullNumber < 1 || (reportPayload != "" && reportTTL < 1) || !shapeOK || !validPullRequestAdmissionBarrierKey(base, keys[0]) || keys[0] == base+":pr-cancel:none" || !validPullRequestCancellationReportKeyShape(base, keys[2]) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	h, exists := f.db[keys[0]]
@@ -515,32 +516,55 @@ func mirrorControlPRAdmissionBarrierRelease(f *fakeServer, keys, args []string) 
 	return int64(1), nil
 }
 
+func validSHA256OrNoneKey(prefix, key string) bool {
+	if key == prefix+"none" {
+		return true
+	}
+	if !strings.HasPrefix(key, prefix) || len(key) != len(prefix)+64 {
+		return false
+	}
+	for _, r := range key[len(prefix):] {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(args) < 9 {
+	if len(args) < 10 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	nowMs, id, payload, tenant, class := atoi(args[0]), args[1], args[2], args[3], args[4]
 	maxQueued, maxActive := atoi(args[5]), atoi(args[6])
 	concurrencyEnabled := args[8] == "1"
+	concGroupMember := args[9]
 	type supersedeMutation struct {
-		ID       string `json:"id"`
-		IfMatch  int64  `json:"if_match"`
-		TenantID string `json:"tenant_id"`
-		Payload  string `json:"payload"`
+		ID              string `json:"id"`
+		IfMatch         int64  `json:"if_match"`
+		TenantID        string `json:"tenant_id"`
+		Payload         string `json:"payload"`
+		ConcGroupMember string `json:"conc_group_member"`
 	}
 	var superseded []supersedeMutation
 	if err := json.Unmarshal([]byte(args[7]), &superseded); err != nil {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := controlJobBase(keys)
-	if len(keys) != 7+len(superseded)*2 {
+	if len(keys) != 10+len(superseded)*4 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	barrierKey := keys[len(keys)-1]
+	prIdxPrefix := base + ":idx:pr:"
+	dedupeIdxPrefix := base + ":idx:dedupe:"
 	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || keys[4] != base+":life:"+id ||
 		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 ||
-		(args[8] != "" && args[8] != "1") || !validNodeControlJobConcurrencyKey(base, keys[5], concurrencyEnabled) ||
-		!validNodePullRequestAdmissionBarrierKey(base, barrierKey) {
+		(args[8] != "" && args[8] != "1") || !validControlJobConcurrencyKey(base, keys[5], concurrencyEnabled) ||
+		(!concurrencyEnabled && concGroupMember != "") || (concurrencyEnabled && concGroupMember == "") ||
+		keys[6] != base+":idx:conc_queued" ||
+		!validSHA256OrNoneKey(prIdxPrefix, keys[7]) ||
+		!validSHA256OrNoneKey(dedupeIdxPrefix, keys[8]) ||
+		!validPullRequestAdmissionBarrierKey(base, barrierKey) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	if barrierKey != base+":pr-cancel:none" {
@@ -609,16 +633,18 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	initialPending := []redisstore.JobConcurrencyPendingEntry{}
 	if concurrencyEnabled {
 		var valid bool
-		initialHolder, initialHolderExists, initialPending, valid = fakeNodeControlConcurrencyState(f, keys[5])
+		initialHolder, initialHolderExists, initialPending, valid = fakeConcurrencyState(f, keys[5])
 		if !valid {
 			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 		}
 	}
 	type validatedMutation struct {
-		mutation supersedeMutation
-		entKey   string
-		concKey  string
-		oldClass string
+		mutation  supersedeMutation
+		entKey    string
+		concKey   string
+		prKey     string
+		dedupeKey string
+		oldClass  string
 	}
 	mutations := make([]validatedMutation, 0, len(superseded))
 	mutationByID := map[string]validatedMutation{}
@@ -633,8 +659,11 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 			return nil, errReply("ERR_BAD_INPUT")
 		}
 		seen[mutation.ID] = struct{}{}
-		entKey, concKey := keys[6+i*2], keys[7+i*2]
-		if entKey != base+":ent:"+mutation.ID || (concKey != base+":conc:none" && !strings.HasPrefix(concKey, base+":conc:")) {
+		entKey, concKey, supPRKey, supDedupeKey := keys[9+i*4], keys[10+i*4], keys[11+i*4], keys[12+i*4]
+		if entKey != base+":ent:"+mutation.ID ||
+			(concKey != base+":conc:none" && !strings.HasPrefix(concKey, base+":conc:")) ||
+			!validSHA256OrNoneKey(prIdxPrefix, supPRKey) ||
+			!validSHA256OrNoneKey(dedupeIdxPrefix, supDedupeKey) {
 			return nil, errReply("ERR_BAD_INPUT")
 		}
 		currentRev, exists := fakeGet(f, entKey, "rev")
@@ -670,21 +699,21 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 			oldRepositoryID != mutationRepositoryID || oldGroup != mutationGroup || oldCancel != mutationCancel {
 			return nil, errReply("ERR_REVISION_MISMATCH")
 		}
-		oldClass := fakeControlJobAdmissionClass(oldJob.State)
+		oldClass := fakeJobAdmissionClass(oldJob.State)
 		switch oldClass {
 		case "queued":
 			supersededQueued++
 		case "active":
 			supersededActive++
 		}
-		item := validatedMutation{mutation: mutation, entKey: entKey, concKey: concKey, oldClass: oldClass}
+		item := validatedMutation{mutation: mutation, entKey: entKey, concKey: concKey, prKey: supPRKey, dedupeKey: supDedupeKey, oldClass: oldClass}
 		if concKey != base+":conc:none" {
-			mutationHolder, mutationHolderExists, mutationPending, valid := fakeNodeControlConcurrencyState(f, concKey)
+			mutationHolder, mutationHolderExists, mutationPending, valid := fakeConcurrencyState(f, concKey)
 			if !valid {
 				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 			}
 			isHolder := mutationHolderExists && mutationHolder == mutation.ID
-			isPending := fakeControlPendingHas(mutationPending, mutation.ID)
+			isPending := fakePendingHas(mutationPending, mutation.ID)
 			if !isHolder && !isPending {
 				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 			}
@@ -735,8 +764,24 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 			}
 		}
 		delete(f.hash(keys[3]), tenantKey+":"+item.mutation.ID)
-		if item.concKey != base+":conc:none" && !fakeControlReleaseConcurrencyJob(f, item.concKey, item.mutation.ID) {
-			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		if item.prKey != base+":idx:pr:none" {
+			delete(f.zsets[item.prKey], item.mutation.ID)
+		}
+		if item.dedupeKey != base+":idx:dedupe:none" {
+			delete(f.zsets[item.dedupeKey], item.mutation.ID)
+		}
+		if item.concKey != base+":conc:none" {
+			if !fakeReleaseConcurrencyJob(f, item.concKey, item.mutation.ID) {
+				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			}
+			if item.concKey != keys[5] && item.mutation.ConcGroupMember != "" {
+				_, holderExists, pending, _ := fakeConcurrencyState(f, item.concKey)
+				if !holderExists && len(pending) == 0 {
+					delete(f.zsets[keys[6]], item.mutation.ConcGroupMember)
+				} else {
+					f.zset(keys[6])[item.mutation.ConcGroupMember] = 0
+				}
+			}
 		}
 	}
 	generation := atoi(f.hash(keys[4])["value"]) + 1
@@ -751,33 +796,52 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	f.zset(keys[1])[id] = 0
 	f.hash(keys[2])[tenantKey+":"+class] = strconv.FormatInt(atoi(f.hash(keys[2])[tenantKey+":"+class])+1, 10)
 	f.hash(keys[3])[tenantKey+":"+id] = class
+	if keys[7] != base+":idx:pr:none" {
+		f.zset(keys[7])[id] = 0
+	}
+	if class == "queued" && keys[8] != base+":idx:dedupe:none" {
+		f.zset(keys[8])[id] = 0
+	}
 	if concurrencyEnabled {
 		initialWaiting := initialHolderExists || len(initialPending) > 0
-		holder, holderExists, pending, valid := fakeNodeControlConcurrencyState(f, keys[5])
+		holder, holderExists, pending, valid := fakeConcurrencyState(f, keys[5])
 		if !valid {
 			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 		}
 		if initialWaiting {
-			pending = fakeControlInsertPendingJob(pending, redisstore.JobConcurrencyPendingEntry{ID: id, SinceMS: nowMs})
+			pending = fakeInsertPendingJob(pending, redisstore.JobConcurrencyPendingEntry{ID: id, SinceMS: nowMs})
 		} else {
 			holder = id
 			holderExists = true
 		}
-		fakeControlWriteConcurrencyState(f, keys[5], holder, holderExists, pending)
+		fakeWriteConcurrencyState(f, keys[5], holder, holderExists, pending)
+		if class == "queued" || len(pending) > 0 {
+			f.zset(keys[6])[concGroupMember] = 0
+		}
 	}
 	return int64(1), nil
 }
 
 func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 5 || len(args) < 8 {
+	if len(keys) != 10 || len(args) < 9 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	nowMs, id, ifMatch, payload := atoi(args[0]), args[1], atoi(args[2]), args[3]
 	tenant, oldClass, newClass := args[4], args[5], args[6]
+	concurrencyEnabled := args[7] == "1"
+	concGroupMember := args[8]
 	base, ok := controlJobBase(keys)
+	prIdxPrefix := base + ":idx:pr:"
+	dedupeIdxPrefix := base + ":idx:dedupe:"
 	validClass := func(v string) bool { return v == "queued" || v == "active" || v == "none" }
 	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || ifMatch < 1 || !validClass(oldClass) || !validClass(newClass) ||
-		(args[7] != "" && args[7] != "1") || (args[7] == "" && keys[4] != base+":conc:none") {
+		(args[7] != "" && args[7] != "1") || !validControlJobConcurrencyKey(base, keys[4], concurrencyEnabled) ||
+		(!concurrencyEnabled && concGroupMember != "") ||
+		keys[5] != base+":idx:conc_queued" ||
+		!validSHA256OrNoneKey(prIdxPrefix, keys[6]) ||
+		!validSHA256OrNoneKey(prIdxPrefix, keys[7]) ||
+		!validSHA256OrNoneKey(dedupeIdxPrefix, keys[8]) ||
+		!validSHA256OrNoneKey(dedupeIdxPrefix, keys[9]) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	tenantKey, ok := controlTenantField(tenant)
@@ -790,6 +854,16 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 	}
 	if atoi(cur) != ifMatch {
 		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	var holder string
+	var holderExists bool
+	var pending []redisstore.JobConcurrencyPendingEntry
+	if concurrencyEnabled {
+		var valid bool
+		holder, holderExists, pending, valid = fakeConcurrencyState(f, keys[4])
+		if !valid {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		}
 	}
 	nextRev := ifMatch + 1
 	h := f.hash(keys[0])
@@ -810,24 +884,72 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 	}
 	if newClass == "none" {
 		delete(f.hash(keys[3]), memberKey)
+		if concurrencyEnabled {
+			if !fakeReleaseConcurrencyJob(f, keys[4], id) {
+				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			}
+			if concGroupMember != "" {
+				remHolder, hExists, remPending, _ := fakeConcurrencyState(f, keys[4])
+				promoted := holderExists && holder == id && hExists
+				if len(remPending) > 0 || promoted || (hExists && f.hash(keys[3])[tenantKey+":"+remHolder] == "queued") {
+					f.zset(keys[5])[concGroupMember] = 0
+				} else {
+					delete(f.zsets[keys[5]], concGroupMember)
+				}
+			}
+		}
 	} else {
 		f.hash(keys[3])[memberKey] = newClass
+		if concurrencyEnabled && concGroupMember != "" {
+			if newClass == "queued" || len(pending) > 0 {
+				f.zset(keys[5])[concGroupMember] = 0
+			} else if holderExists && f.hash(keys[3])[tenantKey+":"+holder] == "queued" {
+				f.zset(keys[5])[concGroupMember] = 0
+			} else {
+				delete(f.zsets[keys[5]], concGroupMember)
+			}
+		}
 	}
-	if args[7] == "1" && newClass == "none" && !fakeControlReleaseConcurrencyJob(f, keys[4], id) {
-		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+	if keys[6] != base+":idx:pr:none" && (newClass == "none" || keys[6] != keys[7]) {
+		delete(f.zsets[keys[6]], id)
+	}
+	if keys[7] != base+":idx:pr:none" {
+		if newClass == "none" {
+			delete(f.zsets[keys[7]], id)
+		} else {
+			f.zset(keys[7])[id] = 0
+		}
+	}
+	if keys[8] != base+":idx:dedupe:none" && (newClass != "queued" || keys[8] != keys[9]) {
+		delete(f.zsets[keys[8]], id)
+	}
+	if keys[9] != base+":idx:dedupe:none" {
+		if newClass == "queued" {
+			f.zset(keys[9])[id] = 0
+		} else {
+			delete(f.zsets[keys[9]], id)
+		}
 	}
 	return nextRev, nil
 }
 
 func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 5 || len(args) < 5 {
+	if len(keys) != 8 || len(args) < 6 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	id, ifMatch, tenant, oldClass := args[0], atoi(args[1]), args[2], args[3]
+	concurrencyEnabled := args[4] == "1"
+	concGroupMember := args[5]
 	base, ok := controlJobBase(keys)
+	prIdxPrefix := base + ":idx:pr:"
+	dedupeIdxPrefix := base + ":idx:dedupe:"
 	if !ok || id == "" || keys[0] != base+":ent:"+id || ifMatch < 1 ||
 		(oldClass != "queued" && oldClass != "active" && oldClass != "none") ||
-		(args[4] != "" && args[4] != "1") || (args[4] == "" && keys[4] != base+":conc:none") {
+		(args[4] != "" && args[4] != "1") || !validControlJobConcurrencyKey(base, keys[4], concurrencyEnabled) ||
+		(!concurrencyEnabled && concGroupMember != "") ||
+		keys[5] != base+":idx:conc_queued" ||
+		!validSHA256OrNoneKey(prIdxPrefix, keys[6]) ||
+		!validSHA256OrNoneKey(dedupeIdxPrefix, keys[7]) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	cur, ok := fakeGet(f, keys[0], "rev")
@@ -839,6 +961,31 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 	}
 	delete(f.db, keys[0])
 	delete(f.zsets[keys[1]], id)
+	if concurrencyEnabled {
+		prevHolder, prevExists, _, _ := fakeConcurrencyState(f, keys[4])
+		if !fakeReleaseConcurrencyJob(f, keys[4], id) {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		}
+		if concGroupMember != "" {
+			tenantKey, ok := controlTenantField(tenant)
+			if !ok {
+				return nil, errReply("ERR_BAD_INPUT")
+			}
+			remHolder, hExists, remPending, _ := fakeConcurrencyState(f, keys[4])
+			promoted := prevExists && prevHolder == id && hExists
+			if len(remPending) > 0 || promoted || (hExists && f.hash(keys[3])[tenantKey+":"+remHolder] == "queued") {
+				f.zset(keys[5])[concGroupMember] = 0
+			} else {
+				delete(f.zsets[keys[5]], concGroupMember)
+			}
+		}
+	}
+	if keys[6] != base+":idx:pr:none" {
+		delete(f.zsets[keys[6]], id)
+	}
+	if keys[7] != base+":idx:dedupe:none" {
+		delete(f.zsets[keys[7]], id)
+	}
 	if oldClass != "none" {
 		tenantKey, ok := controlTenantField(tenant)
 		if !ok {
@@ -849,9 +996,6 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 			f.hash(keys[2])[field] = strconv.FormatInt(n-1, 10)
 		}
 		delete(f.hash(keys[3]), tenantKey+":"+id)
-	}
-	if args[4] == "1" && !fakeControlReleaseConcurrencyJob(f, keys[4], id) {
-		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 	}
 	return int64(1), nil
 }
@@ -878,49 +1022,128 @@ func mirrorControlJobJournalMutation(f *fakeServer, keys, args []string, mutatio
 }
 
 func mirrorControlJobSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(args) < 12 {
+	if len(keys) != 14 || len(args) < 13 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	return mirrorControlJobJournalMutation(f, keys, args, 7, 8, 9, 10, 0, func() (any, *replyError) {
-		innerKeys := []string{keys[0], keys[1], keys[2], keys[3], keys[8]}
-		innerArgs := append(append([]string{}, args[:7]...), args[11])
+		innerKeys := []string{keys[0], keys[1], keys[2], keys[3], keys[8], keys[9], keys[10], keys[11], keys[12], keys[13]}
+		innerArgs := append(append([]string{}, args[:7]...), args[11], args[12])
 		return mirrorControlJobSave(f, innerKeys, innerArgs)
 	})
 }
 
 func mirrorControlJobRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(args) < 10 {
+	if len(keys) != 12 || len(args) < 11 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	return mirrorControlJobJournalMutation(f, keys, args, 5, 6, 7, 8, 4, func() (any, *replyError) {
-		innerKeys := []string{keys[0], keys[1], keys[2], keys[3], keys[8]}
-		innerArgs := append(append([]string{}, args[:4]...), args[9])
+		innerKeys := []string{keys[0], keys[1], keys[2], keys[3], keys[8], keys[9], keys[10], keys[11]}
+		innerArgs := append(append([]string{}, args[:4]...), args[9], args[10])
 		return mirrorControlJobRemove(f, innerKeys, innerArgs)
 	})
 }
 
 func mirrorControlJobConcurrencyPromote(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 2 || len(args) != 0 {
+	if len(keys) != 3 || len(args) != 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	concGroupMember := args[0]
+	if concGroupMember == "" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[0], ":idx")
-	if !ok || !strings.HasPrefix(keys[1], base+":conc:") {
+	if !ok || keys[1] == base+":conc:none" || !strings.HasPrefix(keys[1], base+":conc:") || keys[2] != base+":idx:conc_queued" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	fields := f.db[keys[1]]
-	if fields["holder"] != "" {
-		return "", nil
-	}
-	pending, valid := fakeControlDecodeConcurrencyPending(fields["pending"])
+	_, holderExists, pending, valid := fakeConcurrencyState(f, keys[1])
 	if !valid {
 		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 	}
+	if holderExists {
+		return "", nil
+	}
 	if len(pending) == 0 {
+		delete(f.zsets[keys[2]], concGroupMember)
 		return "", nil
 	}
 	promoted := pending[0].ID
-	fakeControlWriteConcurrencyState(f, keys[1], promoted, true, pending[1:])
+	pending = pending[1:]
+	fakeWriteConcurrencyState(f, keys[1], promoted, true, pending)
+	f.zset(keys[2])[concGroupMember] = 0
 	return promoted, nil
+}
+
+func mirrorControlJobConcurrencyPrune(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	concGroupMember, expectedActiveHolder := args[0], args[1]
+	if concGroupMember == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":idx")
+	if !ok || keys[1] == base+":conc:none" || !strings.HasPrefix(keys[1], base+":conc:") || keys[2] != base+":idx:conc_queued" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	holder, holderExists, pending, valid := fakeConcurrencyState(f, keys[1])
+	if !valid {
+		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+	}
+	if len(pending) > 0 {
+		return int64(0), nil
+	}
+	if !holderExists || (expectedActiveHolder != "" && holder == expectedActiveHolder) {
+		delete(f.zsets[keys[2]], concGroupMember)
+		return int64(1), nil
+	}
+	return int64(0), nil
+}
+
+func mirrorControlJobConcurrencyReleaseHolder(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	concGroupMember, expectedHolder := args[0], args[1]
+	if concGroupMember == "" || expectedHolder == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":idx")
+	if !ok || keys[1] == base+":conc:none" || !strings.HasPrefix(keys[1], base+":conc:") || keys[2] != base+":idx:conc_queued" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	holder, holderExists, pending, valid := fakeConcurrencyState(f, keys[1])
+	if !valid {
+		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+	}
+	if holderExists && holder != expectedHolder {
+		return "", nil
+	}
+	if len(pending) == 0 {
+		fakeWriteConcurrencyState(f, keys[1], "", false, nil)
+		delete(f.zsets[keys[2]], concGroupMember)
+		return "", nil
+	}
+	promoted := pending[0].ID
+	pending = pending[1:]
+	fakeWriteConcurrencyState(f, keys[1], promoted, true, pending)
+	f.zset(keys[2])[concGroupMember] = 0
+	return promoted, nil
+}
+
+func mirrorControlJobIndexBackfillComplete(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	const suffix = ":idx-backfill-complete"
+	if !strings.HasSuffix(keys[0], suffix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base := strings.TrimSuffix(keys[0], suffix)
+	if !strings.HasPrefix(base, "{") || !strings.HasSuffix(base, "}") || len(base) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	f.hash(keys[0])["__str__"] = "1"
+	return int64(1), nil
 }
 
 func fakeMigrationConcurrencyKeyParts(key string) (string, bool) {
@@ -967,7 +1190,7 @@ func fakeMigrationConcurrencyState(f *fakeServer, key string) (string, bool, []r
 			}
 		}
 	}
-	holder, holderExists, pending, valid := fakeNodeControlConcurrencyState(f, key)
+	holder, holderExists, pending, valid := fakeConcurrencyState(f, key)
 	if !valid {
 		return "", false, nil, false, false
 	}
@@ -1189,7 +1412,7 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 		}
 	}
 	if mergedHolderExists || len(mergedPending) > 0 {
-		fakeControlWriteConcurrencyState(f, keys[0], mergedHolder, mergedHolderExists, mergedPending)
+		fakeWriteConcurrencyState(f, keys[0], mergedHolder, mergedHolderExists, mergedPending)
 	}
 	migrated := 0
 	if legacyOccupied {

@@ -28,3 +28,17 @@ func TrackFakeServerWritesForTest(t *testing.T) (addr string, writes *atomic.Int
 	f.mu.Unlock()
 	return f.addr, &count
 }
+
+// TrackFakeServerCommandsForTest starts a fakeServer and returns its address
+// plus an atomic counter incremented on every RESP2 command received.
+func TrackFakeServerCommandsForTest(tb testing.TB) (addr string, commands *atomic.Int64) {
+	tb.Helper()
+	f := newFakeServerTB(tb)
+	var count atomic.Int64
+	f.mu.Lock()
+	f.onCommand = func(_ []string) {
+		count.Add(1)
+	}
+	f.mu.Unlock()
+	return f.addr, &count
+}
