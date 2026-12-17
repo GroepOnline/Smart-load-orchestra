@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "e0c1af53d60f6a3fb2ce0a0aac7140078eaceb81",
   "base_tree_sha": "8675ec967e49f6ed1a34cccaaa4e41485dfe8616",
-  "diff_digest_sha256": "b8c7a72067992691eb86ccf939b4bfa7d4385365fde8e9a3f9c1ff2d9e01e040",
+  "diff_digest_sha256": "89d851efba69fb70f86f552f4ae05b9623fdfb6f7fcc13143823f47967db1844",
   "checks": [
     "domain-proof",
     "go-build",
@@ -89,7 +89,7 @@
     {
       "path": "tools/check-tooling-hygiene.sh",
       "status": "A",
-      "sha256": "fcb5ec1b287c9d00b12a083c7912845e08c2ef435670f8e697c4af8366c334f1"
+      "sha256": "97aefb6be43bad5f715d631f44de009c222b73b031902df40bf184e9c63560f6"
     },
     {
       "path": "tools/ensure-gh.sh",

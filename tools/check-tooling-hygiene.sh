@@ -58,7 +58,7 @@ has_write = perms == "write-all" or (
 )
 sys.exit(0 if has_write else 1)
 PYEOF
-    return $?
+    return "$?"
   fi
 
   if command -v yq >/dev/null 2>&1 && yq --version 2>&1 | grep -q 'mikefarah'; then
