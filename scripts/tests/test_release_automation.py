@@ -72,6 +72,31 @@ class NextSemVerTests(unittest.TestCase):
             "v0.3.1-m4",
         )
 
+    def test_breaking_change_quoted_in_body_does_not_force_major(self):
+        non_breaking = [
+            "docs: add example\n\nExample:\nBREAKING CHANGE: just an example",
+            "docs: add example\n\nBREAKING CHANGE: quoted in body\n\nMore body text.",
+            "docs: add example\n\nHere is a sample:\nBREAKING-CHANGE: sample only",
+        ]
+        for msg in non_breaking:
+            with self.subTest(msg=msg):
+                self.assertEqual(
+                    self.semver.compute_next("v1.2.3", [msg]),
+                    "v1.2.4",
+                )
+        real_footers = [
+            "fix: repair\n\nBody text.\n\nBREAKING CHANGE: drop old endpoint",
+            "fix: repair\n\nBody text.\n\nBREAKING-CHANGE: drop old endpoint",
+            "fix: repair\n\nBody text.\n\nRefs #42\nBREAKING CHANGE: drop old endpoint",
+            "fix: repair\n\nBREAKING CHANGE: drop old endpoint\nReviewed-by: Alice",
+        ]
+        for msg in real_footers:
+            with self.subTest(msg=msg):
+                self.assertEqual(
+                    self.semver.compute_next("v1.2.3", [msg]),
+                    "v2.0.0",
+                )
+
     def test_empty_or_non_conventional_history_is_safe(self):
         self.assertEqual(self.semver.compute_next("v0.3.0-m4", []), "")
         self.assertEqual(self.semver.compute_next("v0.3.0-m4", ["", "  "]), "")
@@ -150,12 +175,14 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         dispatch = triggers["workflow_dispatch"]["inputs"]
         self.assertEqual(dispatch["dry_run"]["type"], "boolean")
         self.assertIs(dispatch["dry_run"]["default"], False)
+        self.assertEqual(self.document["permissions"], {})
         self.assertEqual(
-            self.document["permissions"],
+            self.job["permissions"],
             {
                 "actions": "write",
                 "checks": "read",
                 "contents": "write",
+                "packages": "read",
             },
         )
         self.assertEqual(
@@ -164,6 +191,11 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
                 "group": "auto-tag-main",
                 "cancel-in-progress": False,
             },
+        )
+        actionlint_cfg = yaml.safe_load((ROOT / ".github/actionlint.yaml").read_text())
+        runner_labels = set(actionlint_cfg["self-hosted-runner"]["labels"])
+        self.assertTrue(
+            {"chefgroep-ci-oci", "chefgroep-ci-ephemeral"}.issubset(runner_labels)
         )
 
     def test_workflow_run_requires_successful_main_push_from_this_repository(self):
@@ -177,11 +209,15 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
             condition,
         )
 
-    def test_compute_step_fails_closed_on_evidence_and_m4_suffix(self):
+    def test_compute_step_fails_closed_on_evidence_and_derived_profile_suffix(self):
         self.assertIn(
             'git merge-base --is-ancestor "$target" origin/main', self.compute
         )
-        self.assertIn('"$next_tag" != *-m4', self.compute)
+        self.assertNotIn("-m4", self.compute)
+        self.assertNotIn("--expected-profile m4", self.compute)
+        self.assertIn("VERIFY_PROFILE", self.compute)
+        self.assertIn("GNUmakefile", self.compute)
+        self.assertIn('"$next_tag" != *"$prerelease_suffix"', self.compute)
         self.assertIn(
             'tools/next-semver.py --latest-tag "$latest_tag" --full-messages',
             self.compute,
@@ -190,14 +226,15 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
             'validate-release-evidence.py --target-sha "$target" --check-runs',
             self.compute,
         )
-        self.assertIn("--expected-profile m4", self.compute)
-        self.assertIn('if [[ "$profile" != m4 ]]; then', self.compute)
+        self.assertIn('--expected-profile "$expected_profile"', self.compute)
+        self.assertIn('if [[ "$profile" != "$expected_profile" ]]; then', self.compute)
         self.assertIn(
             'gh run download "$run_id" --name milestone-evidence', self.compute
         )
         self.assertIn(
             'if git rev-parse --verify --quiet "refs/tags/$next_tag"', self.compute
         )
+        self.assertIn('} >> "$GITHUB_OUTPUT"', self.compute)
 
     def test_waits_bounded_for_pending_checks_and_rejects_failures(self):
         self.assertIn("deadline=$((SECONDS + 600))", self.compute)
@@ -207,8 +244,14 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         self.assertIn("timed out waiting for required exact-head checks", self.compute)
         self.assertIn("A required check for $target failed", self.compute)
 
-    def test_existing_tag_recovery_preserves_tag_and_retries_dispatch(self):
-        self.assertIn('if gh release view "$existing_tag"', self.compute)
+    def test_existing_tag_recovery_checks_assets_and_oci_before_skipping(self):
+        self.assertIn("release_is_complete()", self.compute)
+        self.assertIn('gh release view "$tag" --json assets', self.compute)
+        self.assertIn("chef-orchestrator_${version}_linux_amd64.tar.gz", self.compute)
+        self.assertIn("chef-orchestrator_${version}_linux_arm64.tar.gz", self.compute)
+        self.assertIn("SHA256SUMS", self.compute)
+        self.assertIn("https://ghcr.io/v2/{repo_path}/manifests/{candidate_tag}", self.compute)
+        self.assertIn('if release_is_complete "$existing_tag"; then', self.compute)
         self.assertIn('tag_exists="true"', self.compute)
         self.assertIn("tag_exists=$tag_exists", self.compute)
         self.assertEqual(
@@ -306,9 +349,20 @@ class ReleaseArtifactContractTests(unittest.TestCase):
             "tools/release-notes.sh",
             "tools/next-semver.py",
             "tools/validate-release-evidence.py",
+            "tools/check-tooling-hygiene.sh",
+            "tools/ensure-gh.sh",
         ):
             with self.subTest(path=relative):
                 self.assertTrue(os.access(ROOT / relative, os.X_OK))
+
+    def test_tooling_hygiene_gate_passes(self):
+        result = subprocess.run(
+            ["bash", str(ROOT / "tools/check-tooling-hygiene.sh")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
     def test_release_build_ships_five_binaries_relay_config_and_checksums(self):
         script = (ROOT / "tools/release-build.sh").read_text()
@@ -367,6 +421,8 @@ class ReleaseArtifactContractTests(unittest.TestCase):
             for version, prerelease in (
                 ("0.3.0-m4+build.7", True),
                 ("0.3.0+build.7", False),
+                ("1.2.3+build-5", False),
+                ("1.2.3-rc.1+build-5", True),
             ):
                 with self.subTest(version=version):
                     output = repo / f"{version}.md"

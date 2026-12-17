@@ -21,14 +21,20 @@ concurrency:
   group: auto-tag-main
   cancel-in-progress: false
 
-permissions:
-  actions: write
-  checks: read
-  contents: write
+permissions: {}
 
 jobs:
   auto-tag:
     name: Tag verified main commit and dispatch release
+    permissions:
+      # Dispatch release.yml and download milestone-evidence artifacts from verify.yml.
+      actions: write
+      # Read exact-head check runs to verify all required gates passed.
+      checks: read
+      # Create immutable annotated Git tags and inspect GitHub Releases.
+      contents: write
+      # Inspect GHCR chef-relay OCI image tags during incomplete-release repair.
+      packages: read
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -52,10 +58,19 @@ jobs:
         id: compute
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
           INPUT_TARGET_SHA: ${{ github.event.inputs.target_sha }}
           WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
+          expected_profile="${VERIFY_PROFILE:-$(make -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)}"
+          if [[ ! "$expected_profile" =~ ^m[0-9]+$ ]]; then
+            echo "invalid active milestone profile derived from GNUmakefile: $expected_profile" >&2
+            exit 1
+          fi
+          prerelease_suffix="-${expected_profile}"
+
           target="${INPUT_TARGET_SHA:-${WORKFLOW_RUN_SHA:-}}"
           if [ -z "$target" ]; then
             target="$(git rev-parse --verify origin/main^{commit})"
@@ -71,6 +86,83 @@ jobs:
           trap 'rm -rf "$evidence_root"' EXIT
           run_ids="$evidence_root/verify-run-ids"
 
+          release_is_complete() {
+            local tag="$1"
+            local version="${tag#v}"
+            local assets
+            if ! assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null)"; then
+              return 1
+            fi
+            local expected_asset
+            for expected_asset in \
+              "chef-orchestrator_${version}_linux_amd64.tar.gz" \
+              "chef-orchestrator_${version}_linux_arm64.tar.gz" \
+              "SHA256SUMS"; do
+              if ! printf '%s\n' "$assets" | grep -Fxq "$expected_asset"; then
+                echo "GitHub Release $tag is missing expected asset: $expected_asset" >&2
+                return 1
+              fi
+            done
+            local owner image_version
+            owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+            image_version="${version/+/_}"
+            if ! GHCR_OWNER="$owner" IMAGE_VERSION="$image_version" python3 - <<'PYEOF'
+          import base64
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          owner = os.environ["GHCR_OWNER"]
+          image_version = os.environ["IMAGE_VERSION"]
+          actor = os.environ.get("GITHUB_ACTOR", "")
+          token_secret = os.environ.get("GH_TOKEN", "")
+          repo_path = f"{owner}/chef-relay"
+          token_url = f"https://ghcr.io/token?scope=repository:{repo_path}:pull&service=ghcr.io"
+          token_headers = {}
+          if actor and token_secret:
+              basic = base64.b64encode(f"{actor}:{token_secret}".encode("utf-8")).decode("ascii")
+              token_headers["Authorization"] = f"Basic {basic}"
+          try:
+              req = urllib.request.Request(token_url, headers=token_headers)
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  bearer = json.loads(resp.read().decode("utf-8")).get("token", "")
+          except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+              print(f"failed to obtain GHCR pull token for {repo_path}: {exc}", file=sys.stderr)
+              sys.exit(1)
+          if not bearer:
+              print(f"empty GHCR pull token for {repo_path}", file=sys.stderr)
+              sys.exit(1)
+          accept = ", ".join([
+              "application/vnd.oci.image.index.v1+json",
+              "application/vnd.docker.distribution.manifest.list.v2+json",
+              "application/vnd.oci.image.manifest.v1+json",
+              "application/vnd.docker.distribution.manifest.v2+json",
+          ])
+          for candidate_tag in (image_version, f"v{image_version}"):
+              manifest_url = f"https://ghcr.io/v2/{repo_path}/manifests/{candidate_tag}"
+              mreq = urllib.request.Request(
+                  manifest_url,
+                  method="HEAD",
+                  headers={"Authorization": f"Bearer {bearer}", "Accept": accept},
+              )
+              try:
+                  with urllib.request.urlopen(mreq, timeout=15) as mresp:
+                      if mresp.status != 200:
+                          print(f"missing OCI tag ghcr.io/{repo_path}:{candidate_tag} (HTTP {mresp.status})", file=sys.stderr)
+                          sys.exit(1)
+              except (urllib.error.URLError, TimeoutError) as exc:
+                  print(f"missing OCI tag ghcr.io/{repo_path}:{candidate_tag}: {exc}", file=sys.stderr)
+                  sys.exit(1)
+          PYEOF
+            then
+              echo "GHCR OCI image tags for $tag are incomplete or unverifiable" >&2
+              return 1
+            fi
+            return 0
+          }
+
           latest_tag="$(git tag --merged "$target" --list 'v*' --sort=-v:refname | head -n 1)"
           existing_tags="$(git tag --points-at "$target" --list 'v*')"
           tag_exists="false"
@@ -81,16 +173,16 @@ jobs:
               exit 1
             fi
             existing_tag="$existing_tags"
-            if [[ "$existing_tag" != *-m4 ]]; then
-              echo "existing tag $existing_tag does not preserve the active -m4 prerelease suffix" >&2
+            if [[ "$existing_tag" != *"$prerelease_suffix" ]]; then
+              echo "existing tag $existing_tag does not preserve the active $prerelease_suffix prerelease suffix" >&2
               exit 1
             fi
-            if gh release view "$existing_tag" >/dev/null 2>&1; then
-              echo "Commit $target already tagged and released: $existing_tag"
+            if release_is_complete "$existing_tag"; then
+              echo "Commit $target already tagged with complete release assets and OCI tags: $existing_tag"
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "Commit $target already tagged as $existing_tag without a published release; validating release-dispatch recovery"
+            echo "Commit $target already tagged as $existing_tag with missing/incomplete release artifacts; validating release-dispatch recovery"
             next_tag="$existing_tag"
             tag_exists="true"
           else
@@ -106,8 +198,8 @@ jobs:
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            if [[ "$next_tag" != *-m4 ]]; then
-              echo "refusing autonomous tag $next_tag: keep the active -m4 prerelease suffix until M7/CI-03 cutover" >&2
+            if [[ "$next_tag" != *"$prerelease_suffix" ]]; then
+              echo "refusing autonomous tag $next_tag: keep the active $prerelease_suffix prerelease suffix until M7/CI-03 cutover" >&2
               exit 1
             fi
             if git rev-parse --verify --quiet "refs/tags/$next_tag" >/dev/null; then
@@ -198,10 +290,10 @@ jobs:
               --evidence "$evidence_dir/milestone-evidence.json" \
               --target-sha "$target" \
               --run-id "$run_id" \
-              --expected-profile m4 \
+              --expected-profile "$expected_profile" \
               2>"$evidence_dir/validate.err")"; then
-              if [[ "$profile" != m4 ]]; then
-                echo "candidate run $run_id returned unexpected profile $profile" >&2
+              if [[ "$profile" != "$expected_profile" ]]; then
+                echo "candidate run $run_id returned unexpected profile $profile (expected $expected_profile)" >&2
                 continue
               fi
               milestone_profile="$profile"
@@ -213,17 +305,19 @@ jobs:
             sed 's/^/  /' "$evidence_dir/validate.err" >&2
           done < "$run_ids"
           if [ "$validated" != 1 ]; then
-            echo "no valid m4 milestone-evidence artifact found for $target" >&2
+            echo "no valid $expected_profile milestone-evidence artifact found for $target" >&2
             exit 1
           fi
 
-          echo "skip=false" >> "$GITHUB_OUTPUT"
-          echo "target=$target" >> "$GITHUB_OUTPUT"
-          echo "latest_tag=$latest_tag" >> "$GITHUB_OUTPUT"
-          echo "next_tag=$next_tag" >> "$GITHUB_OUTPUT"
-          echo "tag_exists=$tag_exists" >> "$GITHUB_OUTPUT"
-          echo "milestone_profile=$milestone_profile" >> "$GITHUB_OUTPUT"
-          echo "milestone_run_id=$milestone_run_id" >> "$GITHUB_OUTPUT"
+          {
+            echo "skip=false"
+            echo "target=$target"
+            echo "latest_tag=$latest_tag"
+            echo "next_tag=$next_tag"
+            echo "tag_exists=$tag_exists"
+            echo "milestone_profile=$milestone_profile"
+            echo "milestone_run_id=$milestone_run_id"
+          } >> "$GITHUB_OUTPUT"
           echo "Computed next immutable tag: $next_tag (from $latest_tag, profile $milestone_profile, verification run $milestone_run_id, existing_tag=$tag_exists)"
 
       - name: Create immutable annotated tag and dispatch release workflow

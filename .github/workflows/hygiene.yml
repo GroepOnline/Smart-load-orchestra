@@ -96,6 +96,9 @@ jobs:
       - name: Tech-debt markers
         run: tools/check-todo-debt.sh
 
+      - name: Tooling hygiene (script modes, workflow permissions, linters)
+        run: tools/check-tooling-hygiene.sh
+
       - name: Validate YAML configs
         run: |
           "${RUNNER_TEMP}/bin/yq" '.' .pre-commit-config.yaml >/dev/null

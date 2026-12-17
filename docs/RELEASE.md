@@ -68,12 +68,13 @@ still-pending required checks (including `Structural hygiene`) while rejecting
 failed checks immediately, then requires a valid `milestone-evidence` artifact at
 profile `m4` on the target commit. It computes the next tag from the highest
 reachable `v*` baseline tag and Conventional Commits in `tools/next-semver.py`.
-While M4 is active it preserves the `-m4` prerelease suffix, including
+While the active milestone profile (`VERIFY_PROFILE` in `GNUmakefile`) is in effect it preserves the corresponding `-m<N>` prerelease suffix, including
 breaking-change bumps, and fails closed when that suffix or evidence is missing.
 After tagging, it creates an immutable annotated tag through the GitHub API and
 explicitly dispatches `.github/workflows/release.yml` with `workflow_dispatch`,
 because tag refs created with `GITHUB_TOKEN` do not trigger `push` workflows.
-If a tag exists but its GitHub Release is missing, a rerun preserves the tag and
+If a tag exists but its GitHub Release, expected archive/checksum assets, or
+GHCR `chef-relay` OCI image tags are missing, a rerun preserves the tag and
 retries only the `release.yml` dispatch. `release.yml` peels annotated tag
 objects before verifying that the tag still targets the validated commit.
 

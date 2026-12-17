@@ -190,6 +190,9 @@ check_secrets_and_hygiene() {
   if [ -x "tools/check-todo-debt.sh" ]; then
     tools/check-todo-debt.sh
   fi
+  if [ -x "tools/check-tooling-hygiene.sh" ]; then
+    tools/check-tooling-hygiene.sh
+  fi
   if command -v yq >/dev/null 2>&1; then
     if [ -f ".pre-commit-config.yaml" ]; then
       yq '.' .pre-commit-config.yaml >/dev/null
