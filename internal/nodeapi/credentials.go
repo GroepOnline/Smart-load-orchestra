@@ -120,6 +120,31 @@ func (s *Service) replayIssuedCredential(ctx context.Context, attemptID string, 
 	return replayed, rec.StatusCode, body, nil
 }
 
+func (s *Service) persistCredentialIdemReceipt(ctx context.Context, m attemptMutation, issued IssuedCredential, leaseTTL time.Duration) error {
+	if _, hasLoader := s.deps.Credentials.(CredentialHandleLoader); !hasLoader || strings.TrimSpace(issued.HandleID) == "" {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return nil
+	}
+	receiptBody, err := json.Marshal(credentialIdemReceipt{
+		SecretRef: issued.SecretRef,
+		ExpiresAt: issued.ExpiresAt,
+		HandleID:  issued.HandleID,
+	})
+	if err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return err
+	}
+	idemTTL := min(leaseTTL, s.cfg.IdempotencyTTL)
+	if idemTTL < time.Millisecond {
+		idemTTL = time.Millisecond
+	}
+	if err := s.commitIdemWithTTL(ctx, m.scope, m.key, m.raw, http.StatusOK, receiptBody, idemTTL); err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return err
+	}
+	return nil
+}
+
 // IssueAttemptCredentials validates the live attempt lease, enforces
 // ExecutionProfile.AllowedSecretRefs and SecretRef.AllowedBindings, mints a
 // single-repository lease-bounded ephemeral token, and emits an audit event.
@@ -169,24 +194,7 @@ func (s *Service) IssueAttemptCredentials(ctx context.Context, sysID, attemptID 
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
 		return IssuedCredential{}, 0, nil, err
 	}
-	receiptBody, err := json.Marshal(credentialIdemReceipt{
-		SecretRef: issued.SecretRef,
-		ExpiresAt: issued.ExpiresAt,
-		HandleID:  issued.HandleID,
-	})
-	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
-		return IssuedCredential{}, 0, nil, err
-	}
-	idemTTL := leaseTTL
-	if idemTTL > s.cfg.IdempotencyTTL {
-		idemTTL = s.cfg.IdempotencyTTL
-	}
-	if idemTTL < time.Millisecond {
-		idemTTL = time.Millisecond
-	}
-	if err := s.commitIdemWithTTL(ctx, m.scope, m.key, m.raw, http.StatusOK, receiptBody, idemTTL); err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+	if err := s.persistCredentialIdemReceipt(ctx, m, issued, leaseTTL); err != nil {
 		return IssuedCredential{}, 0, nil, err
 	}
 	s.emitCredentialAuditEvent(ctx, m.before, "attempt.credentials.issued", map[string]any{

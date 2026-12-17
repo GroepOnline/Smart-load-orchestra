@@ -29,6 +29,7 @@ type fakeServer struct {
 
 	mu      sync.Mutex
 	db      map[string]map[string]string
+	pttl    map[string]int64
 	zsets   map[string]map[string]int64
 	streams map[string][]map[string]string
 	scripts map[string]scriptImpl
@@ -60,6 +61,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		ln:      ln,
 		addr:    ln.Addr().String(),
 		db:      map[string]map[string]string{},
+		pttl:    map[string]int64{},
 		zsets:   map[string]map[string]int64{},
 		streams: map[string][]map[string]string{},
 		scripts: map[string]scriptImpl{},
@@ -267,16 +269,19 @@ func (f *fakeServer) exec(args []string) any {
 		for _, k := range args[1:] {
 			if _, ok := f.db[k]; ok {
 				delete(f.db, k)
+				delete(f.pttl, k)
 				n++
 			}
 			if _, ok := f.zsets[k]; ok {
 				delete(f.zsets, k)
+				delete(f.pttl, k)
 				n++
 			}
 		}
 		return int64(n)
 	case "FLUSHDB", "FLUSHALL":
 		f.db = map[string]map[string]string{}
+		f.pttl = map[string]int64{}
 		f.zsets = map[string]map[string]int64{}
 		f.streams = map[string][]map[string]string{}
 		return okReply

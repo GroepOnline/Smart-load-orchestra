@@ -132,3 +132,49 @@ func TestCredentialHandleStoreLifecycle(t *testing.T) {
 		t.Fatal("expected decode error on corrupt List")
 	}
 }
+
+func TestCredentialHandleStoreMonotonicTTL(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+
+	store, err := NewCredentialHandleStore(env.pin, Pin{})
+	if err != nil {
+		t.Fatalf("NewCredentialHandleStore: %v", err)
+	}
+	wantKey, err := CredentialHandlesKey("att_ttl")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.Put(ctx, "att_ttl", "hdl_1", []byte("sealed-1"), 30*time.Minute); err != nil {
+		t.Fatalf("Put 1: %v", err)
+	}
+	env.fake.mu.Lock()
+	gotTTL := env.fake.pttl[wantKey]
+	env.fake.mu.Unlock()
+	if gotTTL != (30 * time.Minute).Milliseconds() {
+		t.Fatalf("initial pttl=%d, want %d", gotTTL, (30 * time.Minute).Milliseconds())
+	}
+
+	// A second Put with a shorter TTL must not shorten the existing hash TTL.
+	if err := store.Put(ctx, "att_ttl", "hdl_2", []byte("sealed-2"), 5*time.Minute); err != nil {
+		t.Fatalf("Put 2 (shorter): %v", err)
+	}
+	env.fake.mu.Lock()
+	gotTTL = env.fake.pttl[wantKey]
+	env.fake.mu.Unlock()
+	if gotTTL != (30 * time.Minute).Milliseconds() {
+		t.Fatalf("after shorter Put pttl=%d, want %d", gotTTL, (30 * time.Minute).Milliseconds())
+	}
+
+	// A third Put with a longer TTL extends the hash TTL.
+	if err := store.Put(ctx, "att_ttl", "hdl_3", []byte("sealed-3"), 45*time.Minute); err != nil {
+		t.Fatalf("Put 3 (longer): %v", err)
+	}
+	env.fake.mu.Lock()
+	gotTTL = env.fake.pttl[wantKey]
+	env.fake.mu.Unlock()
+	if gotTTL != (45 * time.Minute).Milliseconds() {
+		t.Fatalf("after longer Put pttl=%d, want %d", gotTTL, (45 * time.Minute).Milliseconds())
+	}
+}

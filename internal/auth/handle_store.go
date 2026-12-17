@@ -52,21 +52,45 @@ type TokenHandleStore interface {
 	Delete(ctx context.Context, attemptID, handleID string) error
 }
 
+type memoryHandleEntry struct {
+	sealed    []byte
+	expiresAt time.Time
+}
+
 // MemoryTokenHandleStore is a thread-safe in-memory TokenHandleStore intended
 // for unit and local tests. Production chef-server wires redisstore.
 type MemoryTokenHandleStore struct {
 	mu      sync.Mutex
-	handles map[string]map[string][]byte
+	clock   func() time.Time
+	handles map[string]map[string]memoryHandleEntry
 }
 
-// NewMemoryTokenHandleStore constructs an empty MemoryTokenHandleStore.
+// NewMemoryTokenHandleStore constructs an empty MemoryTokenHandleStore using
+// time.Now as its clock.
 func NewMemoryTokenHandleStore() *MemoryTokenHandleStore {
+	return NewMemoryTokenHandleStoreWithClock(time.Now)
+}
+
+// NewMemoryTokenHandleStoreWithClock constructs an empty MemoryTokenHandleStore
+// using clock (defaulting to time.Now when nil).
+func NewMemoryTokenHandleStoreWithClock(clock func() time.Time) *MemoryTokenHandleStore {
+	if clock == nil {
+		clock = time.Now
+	}
 	return &MemoryTokenHandleStore{
-		handles: make(map[string]map[string][]byte),
+		clock:   clock,
+		handles: make(map[string]map[string]memoryHandleEntry),
 	}
 }
 
-// Put stores sealed bytes for (attemptID, handleID).
+func (m *MemoryTokenHandleStore) now() time.Time {
+	if m.clock != nil {
+		return m.clock()
+	}
+	return time.Now()
+}
+
+// Put stores sealed bytes for (attemptID, handleID) with the given TTL.
 func (m *MemoryTokenHandleStore) Put(_ context.Context, attemptID, handleID string, sealed []byte, ttl time.Duration) error {
 	if strings.TrimSpace(attemptID) == "" || strings.TrimSpace(handleID) == "" || len(sealed) == 0 || ttl <= 0 {
 		return fmt.Errorf("%w: invalid handle store put input", ErrInvalidSecretRef)
@@ -74,18 +98,21 @@ func (m *MemoryTokenHandleStore) Put(_ context.Context, attemptID, handleID stri
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.handles == nil {
-		m.handles = make(map[string]map[string][]byte)
+		m.handles = make(map[string]map[string]memoryHandleEntry)
 	}
 	byHandle := m.handles[attemptID]
 	if byHandle == nil {
-		byHandle = make(map[string][]byte)
+		byHandle = make(map[string]memoryHandleEntry)
 		m.handles[attemptID] = byHandle
 	}
-	byHandle[handleID] = slices.Clone(sealed)
+	byHandle[handleID] = memoryHandleEntry{
+		sealed:    slices.Clone(sealed),
+		expiresAt: m.now().Add(ttl),
+	}
 	return nil
 }
 
-// Get returns the sealed bytes for (attemptID, handleID), if present.
+// Get returns the sealed bytes for (attemptID, handleID), if present and unexpired.
 func (m *MemoryTokenHandleStore) Get(_ context.Context, attemptID, handleID string) ([]byte, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -93,14 +120,21 @@ func (m *MemoryTokenHandleStore) Get(_ context.Context, attemptID, handleID stri
 	if byHandle == nil {
 		return nil, false, nil
 	}
-	raw, ok := byHandle[handleID]
+	entry, ok := byHandle[handleID]
 	if !ok {
 		return nil, false, nil
 	}
-	return slices.Clone(raw), true, nil
+	if !entry.expiresAt.After(m.now()) {
+		delete(byHandle, handleID)
+		if len(byHandle) == 0 {
+			delete(m.handles, attemptID)
+		}
+		return nil, false, nil
+	}
+	return slices.Clone(entry.sealed), true, nil
 }
 
-// List returns all sealed handles currently stored for attemptID.
+// List returns all unexpired sealed handles currently stored for attemptID.
 func (m *MemoryTokenHandleStore) List(_ context.Context, attemptID string) (map[string][]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -108,9 +142,20 @@ func (m *MemoryTokenHandleStore) List(_ context.Context, attemptID string) (map[
 	if len(byHandle) == 0 {
 		return nil, nil
 	}
+	now := m.now()
 	out := make(map[string][]byte, len(byHandle))
-	for k, v := range byHandle {
-		out[k] = slices.Clone(v)
+	for k, entry := range byHandle {
+		if !entry.expiresAt.After(now) {
+			delete(byHandle, k)
+			continue
+		}
+		out[k] = slices.Clone(entry.sealed)
+	}
+	if len(byHandle) == 0 {
+		delete(m.handles, attemptID)
+	}
+	if len(out) == 0 {
+		return nil, nil
 	}
 	return out, nil
 }

@@ -451,3 +451,139 @@ func TestHandleSealingAADAndKeyParsing(t *testing.T) {
 		t.Fatalf("handleLedgerTTL(24h)=%v, want 1h5m", ttl)
 	}
 }
+
+type failingPutHandleStore struct {
+	TokenHandleStore
+	putFn func(ctx context.Context, attemptID, handleID string, sealed []byte, ttl time.Duration) error
+}
+
+func (f failingPutHandleStore) Put(ctx context.Context, attemptID, handleID string, sealed []byte, ttl time.Duration) error {
+	return f.putFn(ctx, attemptID, handleID, sealed, ttl)
+}
+
+func TestGitHubAppBrokerCompensatingRevokeUsesUncancelledContext(t *testing.T) {
+	_, keyPEM := generateTestRSAKeyPEM(t)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	const mintedToken = "test_ephemeral_token_cancel_case"
+	var revokeCalls atomic.Int32
+
+	githubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/777/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      mintedToken,
+				"expires_at": now.Add(time.Hour).Format(time.RFC3339),
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
+			if r.Header.Get("Authorization") != "Bearer "+mintedToken {
+				t.Errorf("unexpected revoke auth header: %q", r.Header.Get("Authorization"))
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			revokeCalls.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer githubSrv.Close()
+
+	secretJSON, _ := json.Marshal(map[string]string{
+		"app_id":          "12345",
+		"installation_id": "777",
+		"private_key_pem": keyPEM,
+	})
+	resolver, err := NewResolver(ResolverConfig{
+		Custom: []Backend{BackendFunc{
+			Name: "vault",
+			Fn: func(_ context.Context, uri string) ([]byte, error) {
+				switch uri {
+				case "secret/data/gh":
+					return secretJSON, nil
+				case "secret/data/ledger-key":
+					return []byte("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"), nil
+				default:
+					return nil, ErrSecretNotFound
+				}
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	store := failingPutHandleStore{
+		TokenHandleStore: NewMemoryTokenHandleStore(),
+		putFn: func(ctx context.Context, _, _ string, _ []byte, _ time.Duration) error {
+			cancel()
+			return ctx.Err()
+		},
+	}
+	broker, err := NewGitHubAppBroker(GitHubAppBrokerConfig{
+		Resolver:         resolver,
+		APIBaseURL:       githubSrv.URL,
+		Binding:          "attempt_git",
+		Version:          "test",
+		Timeout:          time.Second,
+		MaxResponseBytes: 4096,
+		Clock:            func() time.Time { return now },
+		HandleStore:      store,
+		HandleKeyRef: SecretRef{
+			Provider:        "vault",
+			ExternalURI:     "secret/data/ledger-key",
+			AllowedBindings: []string{"attempt_git"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewGitHubAppBroker: %v", err)
+	}
+
+	_, err = broker.IssueAttemptToken(reqCtx, AttemptCredentialRequest{
+		AttemptID:   "att_cancel",
+		Repository:  "GroepOnline/private-repo",
+		SecretRefID: "sec_01",
+		SecretRef:   SecretRef{Provider: "vault", ExternalURI: "secret/data/gh", AllowedBindings: []string{"attempt_git"}},
+		LeaseTTL:    2 * time.Minute,
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("IssueAttemptToken err=%v, want context.Canceled", err)
+	}
+	if revokeCalls.Load() != 1 {
+		t.Fatalf("compensating DELETE /installation/token calls=%d, want 1", revokeCalls.Load())
+	}
+}
+
+func TestMemoryTokenHandleStoreHonorsTTL(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	store := NewMemoryTokenHandleStoreWithClock(func() time.Time { return now })
+	ctx := context.Background()
+
+	if err := store.Put(ctx, "att_ttl", "hdl_short", []byte("short"), 10*time.Second); err != nil {
+		t.Fatalf("Put short: %v", err)
+	}
+	if err := store.Put(ctx, "att_ttl", "hdl_long", []byte("long"), 30*time.Second); err != nil {
+		t.Fatalf("Put long: %v", err)
+	}
+
+	now = now.Add(15 * time.Second)
+	if got, ok, err := store.Get(ctx, "att_ttl", "hdl_short"); err != nil || ok || got != nil {
+		t.Fatalf("expired Get short=(%q,%v,%v), want (nil,false,nil)", got, ok, err)
+	}
+	all, err := store.List(ctx, "att_ttl")
+	if err != nil || len(all) != 1 || !bytes.Equal(all["hdl_long"], []byte("long")) {
+		t.Fatalf("List after 15s=%v err=%v, want only hdl_long", all, err)
+	}
+
+	now = now.Add(20 * time.Second)
+	all, err = store.List(ctx, "att_ttl")
+	if err != nil || len(all) != 0 {
+		t.Fatalf("List after 35s=%v err=%v, want empty", all, err)
+	}
+	if got, ok, err := store.Get(ctx, "att_ttl", "hdl_long"); err != nil || ok || got != nil {
+		t.Fatalf("expired Get long=(%q,%v,%v), want (nil,false,nil)", got, ok, err)
+	}
+}

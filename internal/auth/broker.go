@@ -263,7 +263,7 @@ func (b *GitHubAppBroker) IssueAttemptToken(ctx context.Context, req AttemptCred
 	}
 	handleID, err := generateHandleID()
 	if err != nil {
-		_ = b.revokeSingleToken(ctx, token)
+		_ = b.revokeSingleToken(context.WithoutCancel(ctx), token)
 		return MintedCredential{}, err
 	}
 	sealed, err := sealTokenHandle(aeadKey, req.AttemptID, sealedHandlePayload{
@@ -271,11 +271,11 @@ func (b *GitHubAppBroker) IssueAttemptToken(ctx context.Context, req AttemptCred
 		ExpiresAt: expiresAt,
 	})
 	if err != nil {
-		_ = b.revokeSingleToken(ctx, token)
+		_ = b.revokeSingleToken(context.WithoutCancel(ctx), token)
 		return MintedCredential{}, err
 	}
 	if err := b.handleStore.Put(ctx, req.AttemptID, handleID, sealed, handleLedgerTTL(now, upstreamExpiresAt)); err != nil {
-		_ = b.revokeSingleToken(ctx, token)
+		_ = b.revokeSingleToken(context.WithoutCancel(ctx), token)
 		return MintedCredential{}, fmt.Errorf("auth: persist token handle: %w", err)
 	}
 	return MintedCredential{

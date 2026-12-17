@@ -1736,6 +1736,12 @@ func mirrorControlCredHandlePut(f *fakeServer, keys, args []string) (any, *reply
 	}
 	h := f.hash(keys[0])
 	h[handleID] = sealed
+	if f.pttl == nil {
+		f.pttl = map[string]int64{}
+	}
+	if current, ok := f.pttl[keys[0]]; !ok || current < ttlMs {
+		f.pttl[keys[0]] = ttlMs
+	}
 	return int64(1), nil
 }
 
@@ -1753,6 +1759,7 @@ func mirrorControlCredHandleDel(f *fakeServer, keys, args []string) (any, *reply
 	delete(h, args[0])
 	if len(h) == 0 {
 		delete(f.db, keys[0])
+		delete(f.pttl, keys[0])
 	}
 	return int64(1), nil
 }

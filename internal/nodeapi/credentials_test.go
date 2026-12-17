@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ type stubCredentialBroker struct {
 	revokeFn func(ctx context.Context, attemptID string) (RevocationOutcome, error)
 	revoked  []string
 	handles  map[string]string
+	seq      atomic.Int64
 }
 
 func (b *stubCredentialBroker) IssueAttemptToken(ctx context.Context, req CredentialRequest) (IssuedCredential, error) {
@@ -36,8 +38,9 @@ func (b *stubCredentialBroker) IssueAttemptToken(ctx context.Context, req Creden
 	if b.handles == nil {
 		b.handles = map[string]string{}
 	}
-	tok := "ephemeral-tok-" + req.AttemptID
-	hdl := "hdl-" + req.AttemptID
+	n := strconv.FormatInt(b.seq.Add(1), 10)
+	tok := "ephemeral-tok-" + req.AttemptID + "-" + n
+	hdl := "hdl-" + req.AttemptID + "-" + n
 	b.handles[req.AttemptID+":"+hdl] = tok
 	return IssuedCredential{
 		SecretRef: req.SecretRef.ID,
@@ -190,7 +193,7 @@ func TestHTTPIssueCredentialsAndPresignArtifact(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil {
 		t.Fatal(err)
 	}
-	if issued.SecretRef != secID || issued.Token != "ephemeral-tok-"+attemptID || issued.ExpiresAt.IsZero() {
+	if issued.SecretRef != secID || issued.Token != "ephemeral-tok-"+attemptID+"-1" || issued.ExpiresAt.IsZero() {
 		t.Fatalf("unexpected issued credential: %+v", issued)
 	}
 
@@ -752,4 +755,53 @@ func TestEncryptedRedisLedgerMultiMintMultiReplicaAndZeroPlaintext(t *testing.T)
 		}
 	}
 	env.fake.mu.Unlock()
+}
+
+func TestIssueCredentialsSkipsReceiptWhenHandleIDEmpty(t *testing.T) {
+	env := newNodeTestEnv(t)
+	var mints atomic.Int32
+	broker := &stubCredentialBroker{
+		issueFn: func(_ context.Context, req CredentialRequest) (IssuedCredential, error) {
+			n := mints.Add(1)
+			return IssuedCredential{
+				SecretRef: req.SecretRef.ID,
+				Token:     "tok-no-handle-" + strconv.Itoa(int(n)),
+				ExpiresAt: env.clock.Now().UTC().Add(req.LeaseTTL),
+				HandleID:  "",
+			}, nil
+		},
+	}
+	env.svc.deps.Credentials = broker
+
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-a", "untrusted", true, []string{"attempt_git"})
+	attemptID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+
+	h := testHandler(t, env, sysID)
+	claimRec := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attemptID}, map[string]string{"Idempotency-Key": "claim-empty-hdl"})
+	if claimRec.Code != http.StatusOK {
+		t.Fatalf("claim status=%d body=%s", claimRec.Code, claimRec.Body.String())
+	}
+	var att Attempt
+	_ = json.Unmarshal(claimRec.Body.Bytes(), &att)
+	fence := strconv.FormatInt(att.FenceToken, 10)
+
+	rec1 := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials", nil, map[string]string{
+		"Idempotency-Key": "cred-empty-hdl",
+		"X-Fence-Token":   fence,
+	})
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("first mint status=%d body=%s", rec1.Code, rec1.Body.String())
+	}
+
+	// Repeating the same Idempotency-Key must not hit a guaranteed 409 Conflict
+	// from an unreplayable receipt.
+	rec2 := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials", nil, map[string]string{
+		"Idempotency-Key": "cred-empty-hdl",
+		"X-Fence-Token":   fence,
+	})
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("repeat call with empty handle_id status=%d want 200 body=%s", rec2.Code, rec2.Body.String())
+	}
 }

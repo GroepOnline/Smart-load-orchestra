@@ -17,5 +17,7 @@ if not ttl_ms or ttl_ms < 1 or ttl_ms % 1 ~= 0 or ttl_ms > 9007199254740991 then
 end
 
 redis.call('HSET', KEYS[1], handle_id, sealed_payload)
-redis.call('PEXPIRE', KEYS[1], ttl_ms)
+if redis.call('PEXPIRE', KEYS[1], ttl_ms, 'NX') == 0 then
+  redis.call('PEXPIRE', KEYS[1], ttl_ms, 'GT')
+end
 return 1
