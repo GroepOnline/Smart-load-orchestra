@@ -85,6 +85,41 @@ func (s *Service) resolveCredentialPolicy(ctx context.Context, att Attempt) (dom
 	return job, secretRef, nil
 }
 
+// credentialIdemReceipt is the non-secret metadata persisted in IdempotencyStore
+// for POST /v1/node/attempts/{attId}/credentials. Plaintext tokens are never
+// written into the idempotency store.
+type credentialIdemReceipt struct {
+	SecretRef string    `json:"secret_ref"`
+	ExpiresAt time.Time `json:"expires_at"`
+	HandleID  string    `json:"handle_id,omitempty"`
+}
+
+func (s *Service) replayIssuedCredential(ctx context.Context, attemptID string, rec redisstore.IdempotencyRecord) (IssuedCredential, int, []byte, error) {
+	var receipt credentialIdemReceipt
+	if err := json.Unmarshal(rec.Body, &receipt); err != nil || receipt.SecretRef == "" || receipt.ExpiresAt.IsZero() || receipt.HandleID == "" {
+		return IssuedCredential{}, 0, nil, ErrConflict
+	}
+	loader, ok := s.deps.Credentials.(CredentialHandleLoader)
+	if !ok {
+		return IssuedCredential{}, 0, nil, ErrConflict
+	}
+	token, err := loader.LoadAttemptToken(ctx, attemptID, receipt.HandleID)
+	if err != nil || strings.TrimSpace(token) == "" {
+		return IssuedCredential{}, 0, nil, ErrConflict
+	}
+	replayed := IssuedCredential{
+		SecretRef: receipt.SecretRef,
+		Token:     token,
+		ExpiresAt: receipt.ExpiresAt,
+		HandleID:  receipt.HandleID,
+	}
+	body, err := json.Marshal(replayed)
+	if err != nil {
+		return IssuedCredential{}, 0, nil, err
+	}
+	return replayed, rec.StatusCode, body, nil
+}
+
 // IssueAttemptCredentials validates the live attempt lease, enforces
 // ExecutionProfile.AllowedSecretRefs and SecretRef.AllowedBindings, mints a
 // single-repository lease-bounded ephemeral token, and emits an audit event.
@@ -104,11 +139,7 @@ func (s *Service) IssueAttemptCredentials(ctx context.Context, sysID, attemptID 
 		return IssuedCredential{}, 0, nil, err
 	}
 	if rec.Outcome == redisstore.IdemReplay {
-		var replayed IssuedCredential
-		if err := json.Unmarshal(rec.Body, &replayed); err != nil {
-			return IssuedCredential{}, 0, nil, ErrConflict
-		}
-		return replayed, rec.StatusCode, rec.Body, nil
+		return s.replayIssuedCredential(ctx, attemptID, rec)
 	}
 	job, secretRef, err := s.resolveCredentialPolicy(ctx, m.before)
 	if err != nil {
@@ -138,7 +169,23 @@ func (s *Service) IssueAttemptCredentials(ctx context.Context, sysID, attemptID 
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
 		return IssuedCredential{}, 0, nil, err
 	}
-	if err := s.commitIdem(ctx, m.scope, m.key, m.raw, http.StatusOK, body); err != nil {
+	receiptBody, err := json.Marshal(credentialIdemReceipt{
+		SecretRef: issued.SecretRef,
+		ExpiresAt: issued.ExpiresAt,
+		HandleID:  issued.HandleID,
+	})
+	if err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return IssuedCredential{}, 0, nil, err
+	}
+	idemTTL := leaseTTL
+	if idemTTL > s.cfg.IdempotencyTTL {
+		idemTTL = s.cfg.IdempotencyTTL
+	}
+	if idemTTL < time.Millisecond {
+		idemTTL = time.Millisecond
+	}
+	if err := s.commitIdemWithTTL(ctx, m.scope, m.key, m.raw, http.StatusOK, receiptBody, idemTTL); err != nil {
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
 		return IssuedCredential{}, 0, nil, err
 	}
@@ -215,34 +262,42 @@ func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, 
 // revokeAttemptCredentials performs best-effort token revocation on attempt
 // completion or lease expiry. Failures are logged with structured warnings,
 // counted in telemetry, and recorded as audit events without ever blocking
-// attempt completion or lease failover.
+// attempt completion or lease failover. When no tokens were issued for the
+// attempt, no false-positive revocation event is emitted.
 func (s *Service) revokeAttemptCredentials(ctx context.Context, att Attempt, reason string) {
 	if s.deps.Credentials == nil {
 		return
 	}
-	err := s.deps.Credentials.RevokeAttemptToken(ctx, att.ID)
-	outcome := "revoked"
-	eventType := "attempt.credentials.revoked"
-	if err != nil {
+	outcome, err := s.deps.Credentials.RevokeAttemptToken(ctx, att.ID)
+	if err == nil && outcome == RevocationNoneIssued {
+		return
+	}
+	if err != nil || outcome != RevocationRevoked {
 		s.credRevokeErrors.Add(1)
-		outcome = "failed"
-		eventType = "attempt.credentials.revocation_failed"
 		s.cfg.Logger.WarnContext(ctx, "attempt credential revocation failed",
 			"attempt_id", att.ID,
 			"job_id", att.JobID,
 			"system_id", att.SystemID,
 			"reason", reason,
+			"outcome", string(outcome),
 			"error", err,
 		)
-	} else {
-		s.credRevokeOK.Add(1)
+		s.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revocation_failed", map[string]any{
+			"attempt_id": att.ID,
+			"job_id":     att.JobID,
+			"system_id":  att.SystemID,
+			"reason":     reason,
+			"outcome":    string(RevocationFailed),
+		})
+		return
 	}
-	s.emitCredentialAuditEvent(ctx, att, eventType, map[string]any{
+	s.credRevokeOK.Add(1)
+	s.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revoked", map[string]any{
 		"attempt_id": att.ID,
 		"job_id":     att.JobID,
 		"system_id":  att.SystemID,
 		"reason":     reason,
-		"outcome":    outcome,
+		"outcome":    string(RevocationRevoked),
 	})
 }
 

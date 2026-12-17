@@ -2,42 +2,65 @@ package nodeapi
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
 )
 
 type stubCredentialBroker struct {
 	issueFn  func(ctx context.Context, req CredentialRequest) (IssuedCredential, error)
-	revokeFn func(ctx context.Context, attemptID string) error
+	revokeFn func(ctx context.Context, attemptID string) (RevocationOutcome, error)
 	revoked  []string
+	handles  map[string]string
 }
 
 func (b *stubCredentialBroker) IssueAttemptToken(ctx context.Context, req CredentialRequest) (IssuedCredential, error) {
 	if b.issueFn != nil {
 		return b.issueFn(ctx, req)
 	}
+	if b.handles == nil {
+		b.handles = map[string]string{}
+	}
+	tok := "ephemeral-tok-" + req.AttemptID
+	hdl := "hdl-" + req.AttemptID
+	b.handles[req.AttemptID+":"+hdl] = tok
 	return IssuedCredential{
 		SecretRef: req.SecretRef.ID,
-		Token:     "ephemeral-tok-" + req.AttemptID,
+		Token:     tok,
 		ExpiresAt: time.UnixMilli(1700000000000).UTC().Add(req.LeaseTTL),
+		HandleID:  hdl,
 	}, nil
 }
 
-func (b *stubCredentialBroker) RevokeAttemptToken(ctx context.Context, attemptID string) error {
+func (b *stubCredentialBroker) LoadAttemptToken(_ context.Context, attemptID, handleID string) (string, error) {
+	tok, ok := b.handles[attemptID+":"+handleID]
+	if !ok {
+		return "", auth.ErrSecretNotFound
+	}
+	return tok, nil
+}
+
+func (b *stubCredentialBroker) RevokeAttemptToken(ctx context.Context, attemptID string) (RevocationOutcome, error) {
 	b.revoked = append(b.revoked, attemptID)
 	if b.revokeFn != nil {
 		return b.revokeFn(ctx, attemptID)
 	}
-	return nil
+	return RevocationRevoked, nil
 }
 
 type stubArtifactPresigner struct {
@@ -279,8 +302,8 @@ func TestIssueCredentialsEnforcesProfileAllowedSecretRefsAndBinding(t *testing.T
 func TestReapExpiredLeasesRevokesCredentialsWithoutBlockingFailover(t *testing.T) {
 	env := newNodeTestEnv(t)
 	broker := &stubCredentialBroker{
-		revokeFn: func(context.Context, string) error {
-			return errors.New("upstream github unavailable")
+		revokeFn: func(context.Context, string) (RevocationOutcome, error) {
+			return RevocationFailed, errors.New("upstream github unavailable")
 		},
 	}
 	env.svc.deps.Credentials = broker
@@ -412,4 +435,321 @@ func TestPresignArtifactAndCredentialErrorPaths(t *testing.T) {
 			t.Fatalf("%s: status=%d want %d body=%s", tc.name, rec.Code, tc.status, rec.Body.String())
 		}
 	}
+}
+
+type testGitHubBrokerAdapter struct {
+	broker *auth.GitHubAppBroker
+}
+
+func (a testGitHubBrokerAdapter) IssueAttemptToken(ctx context.Context, req CredentialRequest) (IssuedCredential, error) {
+	minted, err := a.broker.IssueAttemptToken(ctx, auth.AttemptCredentialRequest{
+		AttemptID:   req.AttemptID,
+		Repository:  req.Repository,
+		SecretRefID: req.SecretRef.ID,
+		SecretRef: auth.SecretRef{
+			Provider:        string(req.SecretRef.Provider),
+			ExternalURI:     req.SecretRef.ExternalURI,
+			AllowedBindings: req.SecretRef.AllowedBindings,
+		},
+		LeaseTTL: req.LeaseTTL,
+	})
+	if err != nil {
+		return IssuedCredential{}, err
+	}
+	return IssuedCredential{
+		SecretRef: minted.SecretRef,
+		Token:     minted.Token,
+		ExpiresAt: minted.ExpiresAt,
+		HandleID:  minted.HandleID,
+	}, nil
+}
+
+func (a testGitHubBrokerAdapter) LoadAttemptToken(ctx context.Context, attemptID, handleID string) (string, error) {
+	return a.broker.LoadAttemptToken(ctx, attemptID, handleID)
+}
+
+func (a testGitHubBrokerAdapter) RevokeAttemptToken(ctx context.Context, attemptID string) (RevocationOutcome, error) {
+	outcome, err := a.broker.RevokeAttemptToken(ctx, attemptID)
+	switch outcome {
+	case auth.RevocationOutcomeRevoked:
+		return RevocationRevoked, err
+	case auth.RevocationOutcomeNoneIssued:
+		return RevocationNoneIssued, err
+	default:
+		return RevocationFailed, err
+	}
+}
+
+func TestEncryptedRedisLedgerMultiMintMultiReplicaAndZeroPlaintext(t *testing.T) {
+	env := newNodeTestEnv(t)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := string(pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: x509.MarshalPKCS1PrivateKey(key),
+	}))
+	secretJSON, _ := json.Marshal(map[string]string{
+		"app_id":          "4242",
+		"installation_id": "9001",
+		"private_key_pem": keyPEM,
+	})
+
+	var mu sync.Mutex
+	mintSeq := 0
+	revokedTokens := map[string]int{}
+	failRevokeToken := ""
+
+	githubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/9001/access_tokens":
+			mu.Lock()
+			mintSeq++
+			tok := "ephemeral_secret_token_" + strconv.Itoa(mintSeq)
+			mu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      tok,
+				"expires_at": env.clock.Now().UTC().Add(time.Hour).Format(time.RFC3339),
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
+			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			mu.Lock()
+			fail := tok == failRevokeToken
+			if !fail {
+				revokedTokens[tok]++
+			}
+			mu.Unlock()
+			if fail {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer githubSrv.Close()
+
+	resolver, err := auth.NewResolver(auth.ResolverConfig{
+		Custom: []auth.Backend{auth.BackendFunc{
+			Name: "env",
+			Fn: func(_ context.Context, uri string) ([]byte, error) {
+				switch uri {
+				case "GH_APP_SECRET":
+					return secretJSON, nil
+				case "LEDGER_KEY":
+					return []byte("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"), nil
+				default:
+					return nil, auth.ErrSecretNotFound
+				}
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	handleStore, err := redisstore.NewCredentialHandleStore(env.svc.deps.Slots, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newBroker := func() testGitHubBrokerAdapter {
+		b, err := auth.NewGitHubAppBroker(auth.GitHubAppBrokerConfig{
+			Resolver:         resolver,
+			APIBaseURL:       githubSrv.URL,
+			Binding:          "attempt_git",
+			Version:          "test",
+			Timeout:          time.Second,
+			MaxResponseBytes: 4096,
+			Clock:            env.clock.Now,
+			HandleStore:      handleStore,
+			HandleKeyRef: auth.SecretRef{
+				Provider:        "env",
+				ExternalURI:     "LEDGER_KEY",
+				AllowedBindings: []string{"attempt_git"},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return testGitHubBrokerAdapter{broker: b}
+	}
+
+	// Replica A mints two tokens with distinct Idempotency-Key values.
+	brokerA := newBroker()
+	brokerB := newBroker()
+	env.svc.deps.Credentials = brokerA
+
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-a", "untrusted", true, []string{"attempt_git"})
+	attemptID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+
+	h := testHandler(t, env, sysID)
+	claimRec := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attemptID}, map[string]string{"Idempotency-Key": "claim-ledger"})
+	if claimRec.Code != http.StatusOK {
+		t.Fatalf("claim status=%d body=%s", claimRec.Code, claimRec.Body.String())
+	}
+	var att Attempt
+	_ = json.Unmarshal(claimRec.Body.Bytes(), &att)
+	fence := strconv.FormatInt(att.FenceToken, 10)
+
+	rec1 := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials", nil, map[string]string{
+		"Idempotency-Key": "cred-k1",
+		"X-Fence-Token":   fence,
+	})
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("mint 1 status=%d body=%s", rec1.Code, rec1.Body.String())
+	}
+	var cred1 IssuedCredential
+	_ = json.Unmarshal(rec1.Body.Bytes(), &cred1)
+
+	// Replaying cred-k1 returns the exact same token without minting a new one.
+	replay1 := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials", nil, map[string]string{
+		"Idempotency-Key": "cred-k1",
+		"X-Fence-Token":   fence,
+	})
+	if replay1.Code != http.StatusOK || replay1.Body.String() != rec1.Body.String() {
+		t.Fatalf("replay status=%d body=%s, want %s", replay1.Code, replay1.Body.String(), rec1.Body.String())
+	}
+
+	// Second mint with distinct Idempotency-Key mints a second token.
+	rec2 := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials", nil, map[string]string{
+		"Idempotency-Key": "cred-k2",
+		"X-Fence-Token":   fence,
+	})
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("mint 2 status=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+	var cred2 IssuedCredential
+	_ = json.Unmarshal(rec2.Body.Bytes(), &cred2)
+	if cred1.Token == cred2.Token {
+		t.Fatalf("expected distinct tokens for distinct idempotency keys, got %q", cred1.Token)
+	}
+
+	// Inspect ALL Redis keys under {tenant:node-test}:idem:* and {tenant:cred}:handles:*
+	// and confirm ZERO plaintext token bytes exist anywhere in Redis.
+	env.fake.mu.Lock()
+	sawIdem := false
+	sawHandles := false
+	for k, hash := range env.fake.db {
+		if strings.HasPrefix(k, "{tenant:node-test}:idem:") {
+			sawIdem = true
+		}
+		if strings.HasPrefix(k, "{tenant:cred}:handles:") {
+			sawHandles = true
+		}
+		for field, val := range hash {
+			if strings.Contains(val, cred1.Token) || strings.Contains(val, cred2.Token) {
+				env.fake.mu.Unlock()
+				t.Fatalf("plaintext token leaked in Redis key %s field %s: %s", k, field, val)
+			}
+		}
+	}
+	env.fake.mu.Unlock()
+	if !sawIdem || !sawHandles {
+		t.Fatalf("expected both idem (%v) and handles (%v) keys in Redis", sawIdem, sawHandles)
+	}
+
+	// Switch to Replica B (separate GitHubAppBroker sharing the same Redis store).
+	// Inject 500 on cred2 during completion: cred1 must be revoked & removed,
+	// cred2 retained in Redis, credRevokeErrors incremented, and revocation_failed emitted.
+	env.svc.deps.Credentials = brokerB
+	mu.Lock()
+	failRevokeToken = cred2.Token
+	mu.Unlock()
+
+	compRec := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptID+"/complete", map[string]any{
+		"exit_code":     0,
+		"completion_id": attemptID + ":done",
+	}, map[string]string{
+		"Idempotency-Key": "complete-ledger",
+		"X-Fence-Token":   fence,
+	})
+	if compRec.Code != http.StatusOK {
+		t.Fatalf("complete must remain non-blocking on revocation failure: status=%d body=%s", compRec.Code, compRec.Body.String())
+	}
+	if okCount, failCount := env.svc.CredentialRevocationCounts(); okCount != 0 || failCount != 1 {
+		t.Fatalf("revocation counts=(%d,%d), want (0,1)", okCount, failCount)
+	}
+	// Verify cred2's handle is still retained in Redis while cred1's handle was deleted.
+	handlesKey, err := redisstore.CredentialHandlesKey(attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.fake.mu.Lock()
+	retainedCount := len(env.fake.db[handlesKey])
+	env.fake.mu.Unlock()
+	if retainedCount != 1 {
+		t.Fatalf("expected 1 retained failed handle in %s, got %d", handlesKey, retainedCount)
+	}
+	// Verify audit event attempt.credentials.revocation_failed was emitted (and NOT revoked).
+	shard := env.svc.shardFor(attemptID)
+	outboxKey, err := redisstore.OutboxItemsKey(int(shard))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawFailedEvent := false
+	sawRevokedEvent := false
+	env.fake.mu.Lock()
+	for _, rawEv := range env.fake.db[outboxKey] {
+		if strings.Contains(rawEv, "attempt.credentials.revocation_failed") && strings.Contains(rawEv, attemptID) {
+			sawFailedEvent = true
+		}
+		if strings.Contains(rawEv, "attempt.credentials.revoked") && strings.Contains(rawEv, attemptID) {
+			sawRevokedEvent = true
+		}
+	}
+	env.fake.mu.Unlock()
+	if !sawFailedEvent || sawRevokedEvent {
+		t.Fatalf("audit events: failed=%v revoked=%v, want (true,false)", sawFailedEvent, sawRevokedEvent)
+	}
+
+	// Clearing the injected 500 allows Replica B to revoke the retained handle on retry.
+	mu.Lock()
+	failRevokeToken = ""
+	mu.Unlock()
+	outcome, err := brokerB.RevokeAttemptToken(context.Background(), attemptID)
+	if err != nil || outcome != RevocationRevoked {
+		t.Fatalf("retry RevokeAttemptToken=(%q,%v), want (revoked,nil)", outcome, err)
+	}
+	mu.Lock()
+	if revokedTokens[cred1.Token] != 1 || revokedTokens[cred2.Token] != 1 {
+		mu.Unlock()
+		t.Fatalf("revokedTokens=%v, want both cred1 and cred2 revoked once", revokedTokens)
+	}
+	mu.Unlock()
+
+	// Completing an attempt with NO minted credentials must NOT emit a false-positive
+	// attempt.credentials.revoked event or increment credRevokeOK.
+	attemptNoCred := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptNoCred, jobID)
+	claimNoCred := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attemptNoCred}, map[string]string{"Idempotency-Key": "claim-nocred"})
+	var attNoCred Attempt
+	_ = json.Unmarshal(claimNoCred.Body.Bytes(), &attNoCred)
+	compNoCred := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptNoCred+"/complete", map[string]any{
+		"exit_code":     0,
+		"completion_id": attemptNoCred + ":done",
+	}, map[string]string{
+		"Idempotency-Key": "complete-nocred",
+		"X-Fence-Token":   strconv.FormatInt(attNoCred.FenceToken, 10),
+	})
+	if compNoCred.Code != http.StatusOK {
+		t.Fatalf("complete no-cred status=%d body=%s", compNoCred.Code, compNoCred.Body.String())
+	}
+	if okCount, failCount := env.svc.CredentialRevocationCounts(); okCount != 0 || failCount != 1 {
+		t.Fatalf("no-cred completion changed revocation counts to (%d,%d), want (0,1)", okCount, failCount)
+	}
+	shardNoCred := env.svc.shardFor(attemptNoCred)
+	outboxNoCredKey, _ := redisstore.OutboxItemsKey(int(shardNoCred))
+	env.fake.mu.Lock()
+	for _, rawEv := range env.fake.db[outboxNoCredKey] {
+		if strings.Contains(rawEv, attemptNoCred) && strings.Contains(rawEv, "attempt.credentials.") {
+			env.fake.mu.Unlock()
+			t.Fatalf("unexpected credential audit event for attempt without minted tokens: %s", rawEv)
+		}
+	}
+	env.fake.mu.Unlock()
 }

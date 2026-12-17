@@ -191,10 +191,14 @@ func TestRunnerPrivateRepoDynamicBrokerAndSTSPresignE2E(t *testing.T) {
 		Custom: []auth.Backend{auth.BackendFunc{
 			Name: "env",
 			Fn: func(_ context.Context, uri string) ([]byte, error) {
-				if uri != "GH_APP_E2E" {
+				switch uri {
+				case "GH_APP_E2E":
+					return secretJSON, nil
+				case "LEDGER_KEY_E2E":
+					return []byte("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"), nil
+				default:
 					return nil, auth.ErrSecretNotFound
 				}
-				return secretJSON, nil
 			},
 		}},
 	})
@@ -208,6 +212,12 @@ func TestRunnerPrivateRepoDynamicBrokerAndSTSPresignE2E(t *testing.T) {
 		Version:          "test",
 		Timeout:          time.Second,
 		MaxResponseBytes: 4096,
+		HandleStore:      auth.NewMemoryTokenHandleStore(),
+		HandleKeyRef: auth.SecretRef{
+			Provider:        "env",
+			ExternalURI:     "LEDGER_KEY_E2E",
+			AllowedBindings: []string{"attempt_git"},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -307,7 +317,7 @@ func TestRunnerPrivateRepoDynamicBrokerAndSTSPresignE2E(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 		case "/v1/node/attempts/" + attID + "/complete":
 			completed.Store(true)
-			_ = broker.RevokeAttemptToken(r.Context(), attID)
+			_, _ = broker.RevokeAttemptToken(r.Context(), attID)
 			_ = json.NewEncoder(w).Encode(runtime.Attempt{
 				ID: attID, JobID: jobID, SystemID: sysID, FenceToken: fenceTok, State: "succeeded",
 				CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339),

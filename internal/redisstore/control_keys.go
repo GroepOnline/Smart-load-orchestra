@@ -168,6 +168,19 @@ func IdempotencySlotKey(tenantID, scopedKey string) (string, error) {
 	return base + ":idem:" + hex.EncodeToString(sum[:]), nil
 }
 
+// CredentialHandlesKey returns the slot-pinned revocation ledger hash key
+// "{tenant:cred}:handles:<attemptID>".
+func CredentialHandlesKey(attemptID string) (string, error) {
+	if err := checkID("attempt", attemptID); err != nil {
+		return "", err
+	}
+	base, err := TenantKey("cred")
+	if err != nil {
+		return "", err
+	}
+	return base + ":handles:" + attemptID, nil
+}
+
 // JobAdmissionCountersKey returns the per-job-slot quota counter hash.
 func JobAdmissionCountersKey() string { return "{tenant:ctl-job}:adm" }
 

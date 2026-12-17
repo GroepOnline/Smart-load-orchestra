@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
@@ -38,11 +40,24 @@ func (a githubBrokerAdapter) IssueAttemptToken(ctx context.Context, req nodeapi.
 		SecretRef: minted.SecretRef,
 		Token:     minted.Token,
 		ExpiresAt: minted.ExpiresAt,
+		HandleID:  minted.HandleID,
 	}, nil
 }
 
-func (a githubBrokerAdapter) RevokeAttemptToken(ctx context.Context, attemptID string) error {
-	return a.broker.RevokeAttemptToken(ctx, attemptID)
+func (a githubBrokerAdapter) LoadAttemptToken(ctx context.Context, attemptID, handleID string) (string, error) {
+	return a.broker.LoadAttemptToken(ctx, attemptID, handleID)
+}
+
+func (a githubBrokerAdapter) RevokeAttemptToken(ctx context.Context, attemptID string) (nodeapi.RevocationOutcome, error) {
+	outcome, err := a.broker.RevokeAttemptToken(ctx, attemptID)
+	switch outcome {
+	case auth.RevocationOutcomeRevoked:
+		return nodeapi.RevocationRevoked, err
+	case auth.RevocationOutcomeNoneIssued:
+		return nodeapi.RevocationNoneIssued, err
+	default:
+		return nodeapi.RevocationFailed, err
+	}
 }
 
 type storagePresignerAdapter struct {
@@ -77,8 +92,8 @@ func (c staticAWSCreds) Retrieve(_ context.Context) (aws.Credentials, error) {
 	}, nil
 }
 
-func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract) (nodeapi.DynamicCredentialBroker, nodeapi.ArtifactPresigner, io.Closer, error) {
-	broker, resolver, err := buildNodeCredentialBroker(cfg, contract)
+func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin) (nodeapi.DynamicCredentialBroker, nodeapi.ArtifactPresigner, io.Closer, error) {
+	broker, resolver, err := buildNodeCredentialBroker(cfg, contract, pin, writePin)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -114,13 +129,85 @@ func readVaultTokenFromEnv() (string, error) {
 	return "", fmt.Errorf("node plane: CHEF_VAULT_ADDR requires CHEF_VAULT_TOKEN or CHEF_VAULT_TOKEN_FILE")
 }
 
-func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract) (nodeapi.DynamicCredentialBroker, *auth.Resolver, error) {
+type ledgerFileBackend struct {
+	provider string
+	inner    auth.Backend
+}
+
+func (b ledgerFileBackend) Provider() string { return b.provider }
+
+func (b ledgerFileBackend) Resolve(ctx context.Context, uri string) ([]byte, error) {
+	return b.inner.Resolve(ctx, uri)
+}
+
+func (b ledgerFileBackend) Close() error {
+	if closer, ok := b.inner.(io.Closer); ok {
+		return closer.Close()
+	}
+	return nil
+}
+
+func resolveHandleLedgerKeyConfig(cfg controlPlaneFile) (auth.SecretRef, auth.Backend, error) {
+	binding := strings.TrimSpace(cfg.Node.CredentialSecretBinding)
+	if rawRef := strings.TrimSpace(os.Getenv("CHEF_CREDENTIAL_LEDGER_KEY_REF")); rawRef != "" {
+		provider, uri, ok := strings.Cut(rawRef, ":")
+		provider = strings.TrimSpace(provider)
+		uri = strings.TrimSpace(uri)
+		if !ok || provider == "" || uri == "" {
+			return auth.SecretRef{}, nil, fmt.Errorf("node plane: CHEF_CREDENTIAL_LEDGER_KEY_REF must use <provider>:<uri> format")
+		}
+		return auth.SecretRef{
+			Provider:        provider,
+			ExternalURI:     uri,
+			AllowedBindings: []string{binding},
+		}, nil, nil
+	}
+	if strings.TrimSpace(os.Getenv("CHEF_CREDENTIAL_LEDGER_KEY")) != "" {
+		return auth.SecretRef{
+			Provider:        "env",
+			ExternalURI:     "CHEF_CREDENTIAL_LEDGER_KEY",
+			AllowedBindings: []string{binding},
+		}, nil, nil
+	}
+	if keyFile := strings.TrimSpace(os.Getenv("CHEF_CREDENTIAL_LEDGER_KEY_FILE")); keyFile != "" {
+		if !filepath.IsAbs(keyFile) && strings.TrimSpace(os.Getenv("CHEF_SECRET_FILE_ROOT")) != "" {
+			return auth.SecretRef{
+				Provider:        "file",
+				ExternalURI:     keyFile,
+				AllowedBindings: []string{binding},
+			}, nil, nil
+		}
+		absPath, err := filepath.Abs(keyFile)
+		if err != nil {
+			return auth.SecretRef{}, nil, fmt.Errorf("node plane: resolve CHEF_CREDENTIAL_LEDGER_KEY_FILE: %w", err)
+		}
+		fb, err := auth.NewFileBackend(filepath.Dir(absPath), cfg.SecretMaxBytes)
+		if err != nil {
+			return auth.SecretRef{}, nil, fmt.Errorf("node plane: open CHEF_CREDENTIAL_LEDGER_KEY_FILE root: %w", err)
+		}
+		return auth.SecretRef{
+			Provider:        "ledger-file",
+			ExternalURI:     filepath.Base(absPath),
+			AllowedBindings: []string{binding},
+		}, ledgerFileBackend{provider: "ledger-file", inner: fb}, nil
+	}
+	return auth.SecretRef{}, nil, fmt.Errorf("node plane: CHEF_GITHUB_API_BASE_URL requires CHEF_CREDENTIAL_LEDGER_KEY, CHEF_CREDENTIAL_LEDGER_KEY_FILE, or CHEF_CREDENTIAL_LEDGER_KEY_REF")
+}
+
+func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin) (nodeapi.DynamicCredentialBroker, *auth.Resolver, error) {
 	apiBaseURL := strings.TrimSpace(os.Getenv("CHEF_GITHUB_API_BASE_URL"))
 	if apiBaseURL == "" {
 		return nil, nil, nil
 	}
 	if cfg.Node.CredentialMintTimeoutMS <= 0 || cfg.Node.CredentialMintTimeoutMS >= contract.RunningLeaseTTLMS {
 		return nil, nil, fmt.Errorf("node plane: credential_mint_timeout_ms must be positive and shorter than running_lease_ttl_ms")
+	}
+	if pin == nil {
+		return nil, nil, fmt.Errorf("node plane: github app broker requires a Valkey handle store")
+	}
+	handleStore, err := redisstore.NewCredentialHandleStore(pin, writePin)
+	if err != nil {
+		return nil, nil, fmt.Errorf("node plane: credential handle store: %w", err)
 	}
 	timeout := time.Duration(cfg.Node.CredentialMintTimeoutMS) * time.Millisecond
 	var custom []auth.Backend
@@ -141,12 +228,22 @@ func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract) (
 		}
 		custom = append(custom, vb)
 	}
+	handleKeyRef, extraBackend, err := resolveHandleLedgerKeyConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	if extraBackend != nil {
+		custom = append(custom, extraBackend)
+	}
 	resolver, err := auth.NewResolver(auth.ResolverConfig{
 		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
 		MaxSecretBytes: cfg.SecretMaxBytes,
 		Custom:         custom,
 	})
 	if err != nil {
+		if closer, ok := extraBackend.(io.Closer); ok {
+			_ = closer.Close()
+		}
 		return nil, nil, fmt.Errorf("node plane: secret resolver: %w", err)
 	}
 	broker, err := auth.NewGitHubAppBroker(auth.GitHubAppBrokerConfig{
@@ -156,10 +253,18 @@ func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract) (
 		Version:          version,
 		Timeout:          timeout,
 		MaxResponseBytes: cfg.SecretMaxBytes,
+		HandleStore:      handleStore,
+		HandleKeyRef:     handleKeyRef,
 	})
 	if err != nil {
 		_ = resolver.Close()
 		return nil, nil, fmt.Errorf("node plane: github app broker: %w", err)
+	}
+	validateCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err := broker.ValidateHandleKey(validateCtx); err != nil {
+		_ = resolver.Close()
+		return nil, nil, fmt.Errorf("node plane: validate handle ledger encryption key: %w", err)
 	}
 	return githubBrokerAdapter{broker: broker}, resolver, nil
 }

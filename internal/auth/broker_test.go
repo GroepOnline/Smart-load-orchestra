@@ -1,16 +1,19 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -163,16 +166,21 @@ func TestGitHubAppBrokerIssueAndRevoke(t *testing.T) {
 		Custom: []Backend{BackendFunc{
 			Name: "vault",
 			Fn: func(_ context.Context, uri string) ([]byte, error) {
-				if uri != "secret/data/gh" {
+				switch uri {
+				case "secret/data/gh":
+					return secretJSON, nil
+				case "secret/data/ledger-key":
+					return []byte("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"), nil
+				default:
 					return nil, ErrSecretNotFound
 				}
-				return secretJSON, nil
 			},
 		}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	handleStore := NewMemoryTokenHandleStore()
 	broker, err := NewGitHubAppBroker(GitHubAppBrokerConfig{
 		Resolver:         resolver,
 		APIBaseURL:       githubSrv.URL,
@@ -181,6 +189,12 @@ func TestGitHubAppBrokerIssueAndRevoke(t *testing.T) {
 		Timeout:          time.Second,
 		MaxResponseBytes: 4096,
 		Clock:            func() time.Time { return now },
+		HandleStore:      handleStore,
+		HandleKeyRef: SecretRef{
+			Provider:        "vault",
+			ExternalURI:     "secret/data/ledger-key",
+			AllowedBindings: []string{"attempt_git"},
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewGitHubAppBroker: %v", err)
@@ -225,14 +239,215 @@ func TestGitHubAppBrokerIssueAndRevoke(t *testing.T) {
 		t.Fatalf("mintCalls=%d, want 1", mintCalls.Load())
 	}
 
-	// Revoke revokes the minted token and is idempotent on repeat calls.
-	if err := broker.RevokeAttemptToken(context.Background(), "att_01"); err != nil {
-		t.Fatalf("RevokeAttemptToken: %v", err)
+	if cred.HandleID == "" {
+		t.Fatal("expected non-empty HandleID")
 	}
-	if err := broker.RevokeAttemptToken(context.Background(), "att_01"); err != nil {
-		t.Fatalf("second RevokeAttemptToken: %v", err)
+	// Sealed bytes in store must not contain plaintext token.
+	stored, err := handleStore.List(context.Background(), "att_01")
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("handleStore.List=%v err=%v", stored, err)
+	}
+	if bytes.Contains(stored[cred.HandleID], []byte(cred.Token)) {
+		t.Fatal("plaintext token leaked into handle store")
+	}
+	// LoadAttemptToken decrypts the handle in memory.
+	loadedTok, err := broker.LoadAttemptToken(context.Background(), "att_01", cred.HandleID)
+	if err != nil || loadedTok != cred.Token {
+		t.Fatalf("LoadAttemptToken=%q err=%v, want %q", loadedTok, err, cred.Token)
+	}
+
+	// Revoke revokes the minted token and reports none_issued on repeat calls.
+	outcome, err := broker.RevokeAttemptToken(context.Background(), "att_01")
+	if err != nil || outcome != RevocationOutcomeRevoked {
+		t.Fatalf("RevokeAttemptToken=(%q,%v), want (revoked,nil)", outcome, err)
+	}
+	outcome, err = broker.RevokeAttemptToken(context.Background(), "att_01")
+	if err != nil || outcome != RevocationOutcomeNoneIssued {
+		t.Fatalf("second RevokeAttemptToken=(%q,%v), want (none_issued,nil)", outcome, err)
 	}
 	if revokeCalls.Load() != 1 {
 		t.Fatalf("revokeCalls=%d, want 1", revokeCalls.Load())
+	}
+}
+
+func TestGitHubAppBrokerMultiMintMultiReplicaAndFailureRetention(t *testing.T) {
+	_, keyPEM := generateTestRSAKeyPEM(t)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	mintSeq := 0
+	revokedTokens := map[string]int{}
+	failToken := ""
+
+	githubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/777/access_tokens":
+			mu.Lock()
+			mintSeq++
+			tok := "ephemeral_tok_" + string(rune('a'+mintSeq-1))
+			mu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      tok,
+				"expires_at": now.Add(time.Hour).Format(time.RFC3339),
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
+			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			mu.Lock()
+			shouldFail := tok == failToken
+			if !shouldFail {
+				revokedTokens[tok]++
+			}
+			mu.Unlock()
+			if shouldFail {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer githubSrv.Close()
+
+	secretJSON, _ := json.Marshal(map[string]string{
+		"app_id":          "12345",
+		"installation_id": "777",
+		"private_key_pem": keyPEM,
+	})
+	rawKey := make([]byte, 32)
+	for i := range rawKey {
+		rawKey[i] = byte(i + 1)
+	}
+	b64Key := base64.StdEncoding.EncodeToString(rawKey)
+	resolver, err := NewResolver(ResolverConfig{
+		Custom: []Backend{BackendFunc{
+			Name: "vault",
+			Fn: func(_ context.Context, uri string) ([]byte, error) {
+				switch uri {
+				case "secret/data/gh":
+					return secretJSON, nil
+				case "secret/data/ledger-key":
+					return []byte(b64Key), nil
+				default:
+					return nil, ErrSecretNotFound
+				}
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sharedStore := NewMemoryTokenHandleStore()
+	makeBroker := func() *GitHubAppBroker {
+		b, err := NewGitHubAppBroker(GitHubAppBrokerConfig{
+			Resolver:         resolver,
+			APIBaseURL:       githubSrv.URL,
+			Binding:          "attempt_git",
+			Version:          "test",
+			Timeout:          time.Second,
+			MaxResponseBytes: 4096,
+			Clock:            func() time.Time { return now },
+			HandleStore:      sharedStore,
+			HandleKeyRef: SecretRef{
+				Provider:        "vault",
+				ExternalURI:     "secret/data/ledger-key",
+				AllowedBindings: []string{"attempt_git"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewGitHubAppBroker: %v", err)
+		}
+		return b
+	}
+
+	brokerA := makeBroker()
+	brokerB := makeBroker()
+
+	req := AttemptCredentialRequest{
+		AttemptID:   "att_multi",
+		Repository:  "GroepOnline/private-repo",
+		SecretRefID: "sec_01",
+		SecretRef:   SecretRef{Provider: "vault", ExternalURI: "secret/data/gh", AllowedBindings: []string{"attempt_git"}},
+		LeaseTTL:    2 * time.Minute,
+	}
+	cred1, err := brokerA.IssueAttemptToken(context.Background(), req)
+	if err != nil {
+		t.Fatalf("mint 1: %v", err)
+	}
+	cred2, err := brokerA.IssueAttemptToken(context.Background(), req)
+	if err != nil {
+		t.Fatalf("mint 2: %v", err)
+	}
+	if cred1.Token == cred2.Token || cred1.HandleID == cred2.HandleID {
+		t.Fatalf("expected distinct tokens/handles: %+v vs %+v", cred1, cred2)
+	}
+
+	// Inject 500 failure on cred2; brokerB (different replica) must revoke cred1,
+	// delete cred1 from sharedStore, retain cred2, and return RevocationOutcomeFailed.
+	mu.Lock()
+	failToken = cred2.Token
+	mu.Unlock()
+
+	outcome, err := brokerB.RevokeAttemptToken(context.Background(), "att_multi")
+	if err == nil || outcome != RevocationOutcomeFailed {
+		t.Fatalf("partial failure RevokeAttemptToken=(%q,%v), want (failed,non-nil)", outcome, err)
+	}
+	remaining, err := sharedStore.List(context.Background(), "att_multi")
+	if err != nil || len(remaining) != 1 || remaining[cred2.HandleID] == nil {
+		t.Fatalf("expected only failed handle %s retained, got %v err=%v", cred2.HandleID, remaining, err)
+	}
+
+	// Clearing the failure allows retry to revoke cred2 and clear the ledger.
+	mu.Lock()
+	failToken = ""
+	mu.Unlock()
+	outcome, err = brokerB.RevokeAttemptToken(context.Background(), "att_multi")
+	if err != nil || outcome != RevocationOutcomeRevoked {
+		t.Fatalf("retry RevokeAttemptToken=(%q,%v), want (revoked,nil)", outcome, err)
+	}
+	remaining, err = sharedStore.List(context.Background(), "att_multi")
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("expected empty ledger after retry, got %v err=%v", remaining, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if revokedTokens[cred1.Token] != 1 || revokedTokens[cred2.Token] != 1 {
+		t.Fatalf("revokedTokens=%v, want both tokens revoked once", revokedTokens)
+	}
+}
+
+func TestHandleSealingAADAndKeyParsing(t *testing.T) {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(0xA0 + i)
+	}
+	if _, err := parseAEADKey([]byte("too-short")); err == nil {
+		t.Fatal("expected error for short key")
+	}
+	if parsed, err := parseAEADKey(key); err != nil || !bytes.Equal(parsed, key) {
+		t.Fatalf("raw key parse=%v err=%v", parsed, err)
+	}
+	sealed, err := sealTokenHandle(key, "att_aad_1", sealedHandlePayload{
+		Token:     "secret_token_value",
+		ExpiresAt: time.Unix(1700000000, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatalf("sealTokenHandle: %v", err)
+	}
+	if bytes.Contains(sealed, []byte("secret_token_value")) {
+		t.Fatal("sealed payload contains plaintext token")
+	}
+	if _, err := openTokenHandle(key, "att_aad_2", sealed); err == nil {
+		t.Fatal("expected AAD mismatch to fail decryption")
+	}
+	opened, err := openTokenHandle(key, "att_aad_1", sealed)
+	if err != nil || opened.Token != "secret_token_value" {
+		t.Fatalf("openTokenHandle=%+v err=%v", opened, err)
+	}
+	// Handle ledger TTL caps at 1h + 5m even if upstream returns 24h.
+	now := time.Unix(1700000000, 0).UTC()
+	if ttl := handleLedgerTTL(now, now.Add(24*time.Hour)); ttl != time.Hour+5*time.Minute {
+		t.Fatalf("handleLedgerTTL(24h)=%v, want 1h5m", ttl)
 	}
 }

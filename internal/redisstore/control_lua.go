@@ -89,6 +89,12 @@ var controlIdemCommitLua string
 //go:embed lua/control_idem_abort.lua
 var controlIdemAbortLua string
 
+//go:embed lua/control_cred_handle_put.lua
+var controlCredHandlePutLua string
+
+//go:embed lua/control_cred_handle_del.lua
+var controlCredHandleDelLua string
+
 //go:embed lua/control_outbox_append.lua
 var controlOutboxAppendLua string
 
@@ -173,6 +179,10 @@ var (
 	ControlIdemCommit = newScript("control_idem_commit", controlIdemCommitLua)
 	// ControlIdemAbort releases an inflight idempotency lock on failure.
 	ControlIdemAbort = newScript("control_idem_abort", controlIdemAbortLua)
+	// ControlCredHandlePut durably stores one sealed credential revocation handle.
+	ControlCredHandlePut = newScript("control_cred_handle_put", controlCredHandlePutLua)
+	// ControlCredHandleDel durably removes one confirmed revoked credential handle.
+	ControlCredHandleDel = newScript("control_cred_handle_del", controlCredHandleDelLua)
 	// ControlOutboxAppend appends an event to its shard outbox.
 	ControlOutboxAppend = newScript("control_outbox_append", controlOutboxAppendLua)
 	// ControlOutboxAck acknowledges and deletes pending events within a shard outbox.
@@ -223,6 +233,8 @@ var ControlScripts = []*Script{
 	ControlIdemBegin,
 	ControlIdemCommit,
 	ControlIdemAbort,
+	ControlCredHandlePut,
+	ControlCredHandleDel,
 	ControlOutboxAppend,
 	ControlOutboxAck,
 	ControlOutboxBridge,
