@@ -256,7 +256,7 @@ def sentinel_trust_for(run, repo, token, root="."):
         default_blob = trusted_default_workflow(path, root)
         head_blob = fetch_head_workflow(repo, path, run.get("head_sha"), token)
         return head_blob == default_blob
-    except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, ValueError, KeyError):
+    except Exception:
         return False
 
 

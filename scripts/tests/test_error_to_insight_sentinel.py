@@ -378,6 +378,21 @@ class TrustedWorkflowTests(unittest.TestCase):
                 self.assertEqual(text.count(sentinel_step), 1)
                 self.assertEqual(text.count("Reject draft pull request"), 1)
 
+    def test_deeply_nested_trust_config_fails_open_without_raising(self):
+        workflow = canonical_workflow_bytes()
+        nested = '{"a":' * 10000 + "1" + "}" * 10000
+        self.assertLess(len(nested), sentinel.MAX_TRUST_CONFIG_BYTES)
+        with self.assertRaises(RecursionError):
+            json.loads(nested)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_default_workflow(tmp, "verify.yml", workflow)
+            write_contract_files(tmp)
+            write_trust_config(tmp)
+            target = Path(tmp) / sentinel.SENTINEL_TRUST_CONFIG
+            target.write_text(nested, encoding="utf-8")
+            with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
+                self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
+
     def test_malformed_trust_config_fails_open(self):
         workflow = canonical_workflow_bytes()
         malformed_configs = [

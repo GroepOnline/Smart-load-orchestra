@@ -301,6 +301,7 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	}
 	if checkoutIndex < 0 || checkoutIndex > classifyIndex {
 		errors = append(errors, "default-branch checkout must precede the draft sentinel classifier")
+		return errors
 	}
 	classifier := steps[classifyIndex]
 	if classifier["id"] != "draft_sentinel" {
@@ -377,6 +378,11 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	requiredFragments := []string{
 		"importlib.util.spec_from_file_location(\"error_to_insight_sentinel\", sentinel_path)",
 		"raw_jobs = sentinel_contract.fetch_jobs(repo, run_id, os.environ[\"GH_TOKEN\"])",
+		"jobs = [slim_job(job) for job in raw_jobs]",
+		"except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):",
+		"return [], False",
+		"return jobs, True",
+		"run[\"jobs_complete\"] = jobs_complete",
 		"sentinel_contract.fetch_jobs",
 		"sentinel_contract.sentinel_job",
 		"sentinel_contract.sentinel_trust_evidence",
@@ -586,6 +592,18 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 			name: "unguarded summary shaped step",
 			mutate: func(value string) string {
 				return strings.Replace(value, "      - name: Publish job summary\n        if: "+summaryGuard, "      - name: Publish job summary\n        if: ${{ always() }}", 1)
+			},
+		},
+		{
+			name: "missing trusted checkout step",
+			mutate: func(value string) string {
+				return strings.Replace(value, "Checkout default branch", "Checkout trusted source", 1)
+			},
+		},
+		{
+			name: "missing jobs evidence exception boundary",
+			mutate: func(value string) string {
+				return strings.Replace(value, "except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):", "except Exception:", 1)
 			},
 		},
 		{

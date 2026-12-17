@@ -32,7 +32,10 @@ structured error logs┘   per source        aggregate          comment once)
      name, the workflow file at the run's exact head SHA must be byte-identical
      to the trusted default-branch workflow, and that trusted workflow must match
      the pinned digest in `configs/sentinel-workflow-trust.json` for
-     the reviewed canonical sentinel implementation. The runtime deliberately
+     the reviewed canonical sentinel implementation. The same trust root also
+     pins the exact bytes of the error-to-insight workflow and sentinel
+     classifier that are allowed to participate in suppression; drift in either
+     contract artifact disables suppression fail-open. The runtime deliberately
      does not approximate YAML semantics: any workflow edit,
      including a semantically equivalent spelling change, disables suppression
      until the digest and contract evidence are updated in the same review. Any
