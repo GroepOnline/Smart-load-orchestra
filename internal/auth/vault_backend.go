@@ -47,11 +47,12 @@ func (c VaultBackendConfig) validate() error {
 }
 
 type vaultBackend struct {
-	address  string
-	token    string
-	timeout  time.Duration
-	maxBytes int64
-	client   HTTPDoer
+	address    string
+	token      string
+	timeout    time.Duration
+	maxBytes   int64
+	client     HTTPDoer
+	ownsClient bool
 }
 
 // NewVaultBackend constructs an auth.Backend for provider "vault". Outbound
@@ -62,6 +63,7 @@ func NewVaultBackend(cfg VaultBackendConfig) (Backend, error) {
 		return nil, err
 	}
 	client := cfg.Client
+	ownsClient := false
 	if client == nil {
 		hc, err := httpclient.New("server", cfg.Version)
 		if err != nil {
@@ -72,17 +74,34 @@ func NewVaultBackend(cfg VaultBackendConfig) (Backend, error) {
 			return http.ErrUseLastResponse
 		}
 		client = hc
+		ownsClient = true
 	}
 	return &vaultBackend{
-		address:  strings.TrimRight(strings.TrimSpace(cfg.Address), "/"),
-		token:    strings.TrimSpace(cfg.Token),
-		timeout:  cfg.Timeout,
-		maxBytes: cfg.MaxResponseBytes,
-		client:   client,
+		address:    strings.TrimRight(strings.TrimSpace(cfg.Address), "/"),
+		token:      strings.TrimSpace(cfg.Token),
+		timeout:    cfg.Timeout,
+		maxBytes:   cfg.MaxResponseBytes,
+		client:     client,
+		ownsClient: ownsClient,
 	}, nil
 }
 
 func (*vaultBackend) Provider() string { return "vault" }
+
+// Close releases idle HTTP connections held by a Vault backend client that
+// NewVaultBackend constructed. Caller-supplied clients are not closed.
+func (b *vaultBackend) Close() error {
+	if b == nil || b.client == nil || !b.ownsClient {
+		return nil
+	}
+	if closer, ok := b.client.(io.Closer); ok {
+		return closer.Close()
+	}
+	if ci, ok := b.client.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
+	return nil
+}
 
 func validateVaultURI(uri string) (string, error) {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(uri), "/")

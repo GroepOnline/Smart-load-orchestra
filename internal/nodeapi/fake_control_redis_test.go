@@ -52,6 +52,8 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_idem_begin":                         mirrorControlIdemBegin,
 	"control_idem_commit":                        mirrorControlIdemCommit,
 	"control_idem_abort":                         mirrorControlIdemAbort,
+	"control_cred_handle_put":                    mirrorControlCredHandlePut,
+	"control_cred_handle_del":                    mirrorControlCredHandleDel,
 	"control_outbox_append":                      mirrorControlOutboxAppend,
 	"control_outbox_ack":                         mirrorControlOutboxAck,
 	"control_outbox_bridge":                      mirrorControlOutboxBridge,
@@ -2047,6 +2049,38 @@ func mirrorControlBudgetSync(f *fakeServer, keys, args []string) (any, *replyErr
 	}
 	h["limit"] = strconv.FormatInt(atoi(args[0]), 10)
 	h["entity_rev"] = strconv.FormatInt(rev, 10)
+	return int64(1), nil
+}
+
+func mirrorControlCredHandlePut(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(args) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	handleID, sealed := args[0], args[1]
+	ttlMs, err := strconv.ParseInt(args[2], 10, 64)
+	if handleID == "" || sealed == "" || err != nil || ttlMs < 1 || ttlMs > 9007199254740991 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h := f.hash(keys[0])
+	h[handleID] = sealed
+	return int64(1), nil
+}
+
+func mirrorControlCredHandleDel(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(args) < 1 || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h, ok := f.db[keys[0]]
+	if !ok {
+		return int64(0), nil
+	}
+	if _, exists := h[args[0]]; !exists {
+		return int64(0), nil
+	}
+	delete(h, args[0])
+	if len(h) == 0 {
+		delete(f.db, keys[0])
+	}
 	return int64(1), nil
 }
 

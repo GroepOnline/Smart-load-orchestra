@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "e0c1af53d60f6a3fb2ce0a0aac7140078eaceb81",
-  "base_tree_sha": "8675ec967e49f6ed1a34cccaaa4e41485dfe8616",
-  "diff_digest_sha256": "4e49a88780ab7933710b6f03e717fc204a49d5ac33b6c9bbc088efff1ce972b7",
+  "base_sha": "17cbc69eb7dd8468662f74b7ca0ae9e43de2252c",
+  "base_tree_sha": "62794aa85678a416a15b8c7430d190b1d29637d8",
+  "diff_digest_sha256": "4dae49c4f0f8b9d7c2827c4aa2998b0756fe8fc50c2f4fb9ac5c4f3198913052",
   "checks": [
     "domain-proof",
     "go-build",
@@ -24,22 +24,22 @@
     {
       "path": "internal/nodeapi/fake_control_redis_test.go",
       "status": "M",
-      "sha256": "c9fc5c3fc6a6a70b7c6220690809c9c4f9cd1fb8b5c1b23bf4daec1fef0273cd"
+      "sha256": "c881bfa08bd61aadcd2d832efb1e3cb0bbb32a554d361a8a3f1fcfc58d513b03"
     },
     {
       "path": "internal/redisstore/control_fake_test.go",
       "status": "M",
-      "sha256": "f72e58ccd8d1fb5df01ac8b08cd9860d89f7ce075a97155b546b0ccad08195b4"
+      "sha256": "06b9db7a50f9272ae5dfdd71a35582ab18eaa929c164d18bbfb3774da4acf9db"
     },
     {
       "path": "internal/redisstore/control_lua.go",
       "status": "M",
-      "sha256": "e95d3c36d34ef37c044d661f0dc6179be320e4543e4239ff469a920d36013746"
+      "sha256": "28f4f3d8b4774d77969d8af242030bdeeae264172a5741e04264f5b45fd0fa66"
     },
     {
       "path": "internal/redisstore/control_lua_lint_test.go",
       "status": "M",
-      "sha256": "073a605ea13012ee6ef7f9de71a502cd18481286dbfba1599a5189c4de5a2003"
+      "sha256": "eb905ff1cce2cac097390d7d816ab572da1cea91570891fc52e1cf7b9d48ea43"
     },
     {
       "path": "internal/redisstore/job_index_migration.go",
