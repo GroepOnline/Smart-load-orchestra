@@ -216,41 +216,62 @@ func (s *Service) workflowConcurrencyHolderForReconcile(ctx context.Context, rep
 	return holderID, nil
 }
 
-func validateWorkflowConcurrencyHolderState(job domain.Job, current redisstore.JobConcurrencyState) (bool, error) {
-	if job.State == domain.JobSucceeded || job.State == domain.JobFailed || job.State == domain.JobCancelled {
-		return false, workflowConcurrencyStateConflict("workflow concurrency holder is terminal")
-	}
-	if job.State != domain.JobQueued || current.Holder != job.ID {
-		return false, nil
+func workflowConcurrencyJobTerminal(state domain.JobState) bool {
+	return state == domain.JobSucceeded || state == domain.JobFailed || state == domain.JobCancelled
+}
+
+func validateWorkflowConcurrencyHolderState(job domain.Job, current redisstore.JobConcurrencyState) (ready, stale bool, err error) {
+	if workflowConcurrencyJobTerminal(job.State) {
+		return false, true, nil
 	}
 	for _, entry := range current.Pending {
 		if entry.ID == job.ID {
-			return false, workflowConcurrencyStateConflict("workflow concurrency holder is also pending")
+			return false, false, workflowConcurrencyStateConflict("workflow concurrency holder is also pending")
 		}
 	}
-	return true, nil
+	if job.State != domain.JobQueued || current.Holder != job.ID {
+		return false, false, nil
+	}
+	return true, false, nil
 }
 
-func workflowConcurrencyGroupIdle(job domain.Job, current redisstore.JobConcurrencyState) bool {
-	return len(current.Pending) == 0 && (current.Holder == "" || (current.Holder == job.ID && job.State != domain.JobQueued))
+func workflowConcurrencyIdleActiveHolder(job domain.Job, current redisstore.JobConcurrencyState) (string, bool) {
+	if len(current.Pending) != 0 {
+		return "", false
+	}
+	if current.Holder == "" {
+		return "", true
+	}
+	if current.Holder == job.ID && job.State != domain.JobQueued {
+		return job.ID, true
+	}
+	return "", false
 }
 
-func (s *Service) pruneQueuedWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group string) error {
-	if err := s.deps.Aux.PruneQueuedJobConcurrencyGroup(ctx, repositoryID, group); err != nil {
+func (s *Service) pruneIdleWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group, activeHolderID string) error {
+	if err := s.deps.Aux.PruneIdleJobConcurrencyGroup(ctx, repositoryID, group, activeHolderID); err != nil {
 		return translateError(err)
 	}
 	return nil
 }
 
-func (s *Service) loadWorkflowConcurrencyHolderJob(ctx context.Context, holderID string) (domain.Job, error) {
+func (s *Service) loadWorkflowConcurrencyHolderJob(ctx context.Context, holderID string) (domain.Job, bool, error) {
 	job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, holderID)
 	if err != nil {
-		if errors.Is(err, redisstore.ErrNotFound) {
-			return domain.Job{}, workflowConcurrencyStateConflict("workflow concurrency holder is missing")
+		if errors.Is(err, redisstore.ErrNotFound) || controlErrorCode(err) == ErrCodeNotFound {
+			return domain.Job{}, false, nil
 		}
-		return domain.Job{}, err
+		return domain.Job{}, false, err
 	}
-	return job, nil
+	return job, true, nil
+}
+
+func (s *Service) releaseStaleWorkflowConcurrencyHolder(ctx context.Context, repositoryID int64, group, holderID string) (string, error) {
+	nextHolder, err := s.deps.Aux.ReleaseStaleJobConcurrencyHolder(ctx, repositoryID, group, holderID)
+	if err != nil {
+		return "", translateError(err)
+	}
+	return nextHolder, nil
 }
 
 func (s *Service) dispatchWorkflowConcurrencyHolder(ctx context.Context, job domain.Job) (bool, error) {
@@ -265,6 +286,37 @@ func (s *Service) dispatchWorkflowConcurrencyHolder(ctx context.Context, job dom
 	return s.dispatchAcceptedJobNewly(ctx, job, policy, decision)
 }
 
+func (s *Service) reconcileWorkflowConcurrencyHolder(ctx context.Context, repositoryID int64, group, holderID string) (nextHolder string, dispatched, done bool, err error) {
+	job, exists, err := s.loadWorkflowConcurrencyHolderJob(ctx, holderID)
+	if err != nil {
+		return "", false, true, err
+	}
+	if !exists {
+		promoted, err := s.releaseStaleWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
+		return promoted, false, promoted == "", err
+	}
+	current, err := s.deps.Aux.LoadJobConcurrencyState(ctx, repositoryID, group)
+	if err != nil {
+		return "", false, true, translateError(err)
+	}
+	ready, stale, err := validateWorkflowConcurrencyHolderState(job, current)
+	if err != nil {
+		return "", false, true, err
+	}
+	if stale {
+		promoted, err := s.releaseStaleWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
+		return promoted, false, promoted == "", err
+	}
+	if !ready {
+		if activeHolderID, idle := workflowConcurrencyIdleActiveHolder(job, current); idle {
+			return "", false, true, s.pruneIdleWorkflowConcurrencyGroup(ctx, repositoryID, group, activeHolderID)
+		}
+		return "", false, true, nil
+	}
+	ok, err := s.dispatchWorkflowConcurrencyHolder(ctx, job)
+	return "", ok, true, err
+}
+
 func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group string) (bool, error) {
 	activated, err := s.workflowConcurrencyIdentityActivated(ctx)
 	if err != nil || !activated {
@@ -275,27 +327,19 @@ func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, reposit
 		return false, err
 	}
 	if holderID == "" {
-		return false, s.pruneQueuedWorkflowConcurrencyGroup(ctx, repositoryID, group)
+		return false, s.pruneIdleWorkflowConcurrencyGroup(ctx, repositoryID, group, "")
 	}
-	job, err := s.loadWorkflowConcurrencyHolderJob(ctx, holderID)
-	if err != nil {
-		return false, err
-	}
-	current, err := s.deps.Aux.LoadJobConcurrencyState(ctx, repositoryID, group)
-	if err != nil {
-		return false, translateError(err)
-	}
-	ready, err := validateWorkflowConcurrencyHolderState(job, current)
-	if err != nil {
-		return false, err
-	}
-	if !ready {
-		if workflowConcurrencyGroupIdle(job, current) {
-			return false, s.pruneQueuedWorkflowConcurrencyGroup(ctx, repositoryID, group)
+	for holderID != "" {
+		nextHolder, dispatched, done, err := s.reconcileWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
+		if err != nil || done {
+			return dispatched, err
 		}
-		return false, nil
+		if nextHolder == holderID {
+			return false, workflowConcurrencyStateConflict("workflow concurrency stale holder repair made no progress")
+		}
+		holderID = nextHolder
 	}
-	return s.dispatchWorkflowConcurrencyHolder(ctx, job)
+	return false, nil
 }
 
 // ReconcileWorkflowConcurrency scans indexed workflow-concurrency groups with

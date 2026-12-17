@@ -50,6 +50,12 @@ var controlJobRemoveJournalLua string
 //go:embed lua/control_job_concurrency_promote.lua
 var controlJobConcurrencyPromoteLua string
 
+//go:embed lua/control_job_concurrency_prune.lua
+var controlJobConcurrencyPruneLua string
+
+//go:embed lua/control_job_concurrency_release_holder.lua
+var controlJobConcurrencyReleaseHolderLua string
+
 //go:embed lua/control_job_concurrency_migrate_legacy.lua
 var controlJobConcurrencyMigrateLegacyLua string
 
@@ -150,6 +156,10 @@ var (
 	ControlJobRemoveJournal = newScript("control_job_remove_journal", controlJobRemoveJournalLua)
 	// ControlJobConcurrencyPromote atomically promotes the oldest pending workflow-concurrency job.
 	ControlJobConcurrencyPromote = newScript("control_job_concurrency_promote", controlJobConcurrencyPromoteLua)
+	// ControlJobConcurrencyPrune atomically removes an idle workflow-concurrency group from idx:conc_queued.
+	ControlJobConcurrencyPrune = newScript("control_job_concurrency_prune", controlJobConcurrencyPruneLua)
+	// ControlJobConcurrencyReleaseHolder atomically clears a stale workflow-concurrency holder and promotes or prunes.
+	ControlJobConcurrencyReleaseHolder = newScript("control_job_concurrency_release_holder", controlJobConcurrencyReleaseHolderLua)
 	// ControlJobConcurrencyMigrateLegacy atomically merges legacy repository-name-keyed occupancy into exact repository-ID occupancy.
 	ControlJobConcurrencyMigrateLegacy = newScript("control_job_concurrency_migrate_legacy", controlJobConcurrencyMigrateLegacyLua)
 	// ControlJobConcurrencyActivateMigration atomically publishes durable migration completion and exact-ID activation.
@@ -215,6 +225,8 @@ var ControlScripts = []*Script{
 	ControlJobSaveJournal,
 	ControlJobRemoveJournal,
 	ControlJobConcurrencyPromote,
+	ControlJobConcurrencyPrune,
+	ControlJobConcurrencyReleaseHolder,
 	ControlJobConcurrencyMigrateLegacy,
 	ControlJobConcurrencyActivateMigration,
 	ControlJobIndexBackfillComplete,

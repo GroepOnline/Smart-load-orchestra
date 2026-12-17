@@ -574,3 +574,242 @@ func TestJobSecondaryIndexPaginationPruningAndValidation(t *testing.T) {
 		t.Fatalf("empty backfill=%+v, err=%v", rep, err)
 	}
 }
+
+func TestPruneQueuedJobConcurrencyGroupAtomicAndReleaseStaleHolder(t *testing.T) {
+	f := newFakeServer(t)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	t.Cleanup(func() { _ = client.Close() })
+	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// 1. Concurrent queued admission protects the group from PruneQueuedJobConcurrencyGroup.
+	j1 := testIndexedJob("job_01J00000000000000000001001", "t-1", domain.JobQueued, 1, 4001, 1, "ci-race", "k-race-1", true)
+	if err := store.CreateJobAdmission(ctx, mustMarshalJob(t, j1), j1.TenantID, "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneQueuedJobConcurrencyGroup(ctx, 4001, "ci-race"); err != nil {
+		t.Fatalf("PruneQueuedJobConcurrencyGroup err=%v", err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 1 || groups[0].Group != "ci-race" {
+		t.Fatalf("atomic prune dropped group with queued holder: groups=%+v err=%v", groups, err)
+	}
+
+	// 2. Active holder with empty queue is pruned only when activeHolderID matches.
+	j1.State = domain.JobRunning
+	j1.Revision = 2
+	if _, err := store.SaveJobAdmission(ctx, mustMarshalJob(t, j1), 1, j1.TenantID, "queued", "active"); err != nil {
+		t.Fatal(err)
+	}
+	member, err := JobConcurrencyQueuedMember(4001, "ci-race")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ZAdd(ctx, JobConcurrencyQueuedIndexKey(), redis.Z{Score: 0, Member: member}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneIdleJobConcurrencyGroup(ctx, 4001, "ci-race", "job_wrong"); err != nil {
+		t.Fatal(err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 1 {
+		t.Fatalf("mismatched activeHolderID pruned group: groups=%+v err=%v", groups, err)
+	}
+	if err := store.PruneIdleJobConcurrencyGroup(ctx, 4001, "ci-race", j1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 0 {
+		t.Fatalf("matching activeHolderID failed to prune idle group: groups=%+v err=%v", groups, err)
+	}
+
+	// 3. Active holder with a pending job is NOT pruned even when activeHolderID matches.
+	j2 := testIndexedJob("job_01J00000000000000000001002", "t-1", domain.JobQueued, 1, 4001, 1, "ci-race", "k-race-2", true)
+	if err := store.CreateJobAdmission(ctx, mustMarshalJob(t, j2), j2.TenantID, "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneIdleJobConcurrencyGroup(ctx, 4001, "ci-race", j1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 1 {
+		t.Fatalf("prune dropped group with pending job: groups=%+v err=%v", groups, err)
+	}
+
+	// 4. ReleaseStaleJobConcurrencyHolder: bad input, mismatch no-op, promote, and empty prune.
+	if _, err := store.ReleaseStaleJobConcurrencyHolder(ctx, 4001, "ci-race", ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("empty expectedHolderID err=%v, want ErrBadInput", err)
+	}
+	if _, err := store.ReleaseStaleJobConcurrencyHolder(ctx, 0, "ci-race", j1.ID); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("bad repoID release err=%v, want ErrBadInput", err)
+	}
+	if _, err := store.ReleaseStaleJobConcurrencyHolder(ctx, 4001, "", j1.ID); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("empty group release err=%v, want ErrBadInput", err)
+	}
+	if err := store.PruneIdleJobConcurrencyGroup(ctx, 0, "ci-race", j1.ID); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad repoID prune idle err=%v, want ErrKey", err)
+	}
+	if promoted, err := store.ReleaseStaleJobConcurrencyHolder(ctx, 4001, "ci-race", "job_wrong"); err != nil || promoted != "" {
+		t.Fatalf("mismatched release=(%q, %v), want empty", promoted, err)
+	}
+	j3ID := "job_01J00000000000000000001003"
+	concKey, err := jobConcurrencyKeyForIdentity(4001, "ci-race")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.HSet(ctx, concKey, "pending", `[{"id":"`+j2.ID+`","since_ms":1000},{"id":"`+j3ID+`","since_ms":2000}]`).Err(); err != nil {
+		t.Fatal(err)
+	}
+	// Releasing j1 promotes j2 while j3 remains pending -> group stays in conc_queued.
+	promoted, err := store.ReleaseStaleJobConcurrencyHolder(ctx, 4001, "ci-race", j1.ID)
+	if err != nil || promoted != j2.ID {
+		t.Fatalf("release j1=(%q, %v), want %q", promoted, err, j2.ID)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 1 {
+		t.Fatalf("conc_queued with remaining pending j3=%+v err=%v, want 1", groups, err)
+	}
+	// Releasing j2 promotes last pending j3 -> pending empty -> group removed from conc_queued.
+	promoted, err = store.ReleaseStaleJobConcurrencyHolder(ctx, 4001, "ci-race", j2.ID)
+	if err != nil || promoted != j3ID {
+		t.Fatalf("release j2=(%q, %v), want %q", promoted, err, j3ID)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 0 {
+		t.Fatalf("conc_queued after promoting last pending=%+v err=%v, want 0", groups, err)
+	}
+	// Releasing j3 with no pending clears holder and prunes.
+	promoted, err = store.ReleaseStaleJobConcurrencyHolder(ctx, 4001, "ci-race", j3ID)
+	if err != nil || promoted != "" {
+		t.Fatalf("release j3=(%q, %v), want empty", promoted, err)
+	}
+	if state, err := store.LoadJobConcurrencyState(ctx, 4001, "ci-race"); err != nil || state.Holder != "" || len(state.Pending) != 0 {
+		t.Fatalf("state after final release=%+v err=%v, want empty", state, err)
+	}
+	// Corrupted concurrency hash returns ErrConcurrencyConflict on prune and release.
+	if err := client.HSet(ctx, concKey, "pending", "not-json").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneQueuedJobConcurrencyGroup(ctx, 4001, "ci-race"); !errors.Is(err, ErrConcurrencyConflict) {
+		t.Fatalf("corrupt prune err=%v, want ErrConcurrencyConflict", err)
+	}
+	if _, err := store.ReleaseStaleJobConcurrencyHolder(ctx, 4001, "ci-race", j1.ID); !errors.Is(err, ErrConcurrencyConflict) {
+		t.Fatalf("corrupt release err=%v, want ErrConcurrencyConflict", err)
+	}
+}
+
+func TestPromoteAndRemoveConcurrencyQueuedIndexSemantics(t *testing.T) {
+	f := newFakeServer(t)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	t.Cleanup(func() { _ = client.Close() })
+	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// 1. Removing pending jobs behind an active holder clears idx:conc_queued.
+	active := testIndexedJob("job_01J00000000000000000002001", "t-1", domain.JobQueued, 1, 5001, 2, "ci-rem", "k-rem-1", true)
+	if err := store.CreateJobAdmission(ctx, mustMarshalJob(t, active), active.TenantID, "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	active.State = domain.JobRunning
+	active.Revision = 2
+	if _, err := store.SaveJobAdmission(ctx, mustMarshalJob(t, active), 1, active.TenantID, "queued", "active"); err != nil {
+		t.Fatal(err)
+	}
+	pendingA := testIndexedJob("job_01J00000000000000000002002", "t-1", domain.JobQueued, 1, 5001, 2, "ci-rem", "k-rem-2", true)
+	if err := store.CreateJobAdmission(ctx, mustMarshalJob(t, pendingA), pendingA.TenantID, "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveJobAdmissionWithJournal(ctx, pendingA.ID, 1, pendingA.TenantID, "queued", "mut-rm-pending", json.RawMessage(`{"rm":true}`), time.Minute, ""); err != nil {
+		t.Fatal(err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 0 {
+		t.Fatalf("conc_queued after RemoveJobAdmissionWithJournal of last pending behind active holder=%+v err=%v, want empty", groups, err)
+	}
+
+	pendingB := testIndexedJob("job_01J00000000000000000002003", "t-1", domain.JobQueued, 1, 5001, 2, "ci-rem", "k-rem-3", true)
+	if err := store.CreateJobAdmission(ctx, mustMarshalJob(t, pendingB), pendingB.TenantID, "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveJobAdmission(ctx, pendingB.ID, 1, pendingB.TenantID, "queued"); err != nil {
+		t.Fatal(err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 0 {
+		t.Fatalf("conc_queued after RemoveJobAdmission of last pending behind active holder=%+v err=%v, want empty", groups, err)
+	}
+
+	// 2. Promoting the last pending job removes the group from idx:conc_queued,
+	// while promoting when more pending jobs remain keeps it indexed.
+	concKey, err := jobConcurrencyKeyForIdentity(5002, "ci-prom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := JobConcurrencyQueuedMember(5002, "ci-prom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.HSet(ctx, concKey, "pending", `[{"id":"job_p1","since_ms":1000},{"id":"job_p2","since_ms":2000}]`).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ZAdd(ctx, JobConcurrencyQueuedIndexKey(), redis.Z{Score: 0, Member: member}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	promoted, err := store.PromoteJobConcurrency(ctx, 5002, "ci-prom")
+	if err != nil || promoted != "job_p1" {
+		t.Fatalf("first promote=(%q, %v), want job_p1", promoted, err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 1 {
+		t.Fatalf("conc_queued with job_p2 still pending=%+v err=%v, want 1", groups, err)
+	}
+	if err := client.HDel(ctx, concKey, "holder").Err(); err != nil {
+		t.Fatal(err)
+	}
+	promoted, err = store.PromoteJobConcurrency(ctx, 5002, "ci-prom")
+	if err != nil || promoted != "job_p2" {
+		t.Fatalf("second promote=(%q, %v), want job_p2", promoted, err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 0 {
+		t.Fatalf("conc_queued after promoting last pending=%+v err=%v, want empty", groups, err)
+	}
+}
+
+func TestScanQueuedJobConcurrencyGroupsNeverReturnsEmptyPageWithCursor(t *testing.T) {
+	f := newFakeServer(t)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	t.Cleanup(func() { _ = client.Close() })
+	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Lexicographically, "0-bad-1" and "0-bad-2" precede "1001:ci-a" and "1001:ci-b".
+	idxKey := JobConcurrencyQueuedIndexKey()
+	for _, m := range []string{"0-bad-1", "0-bad-2", "1001:ci-a", "1001:ci-b"} {
+		if err := client.ZAdd(ctx, idxKey, redis.Z{Score: 0, Member: m}).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page1, next1, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 1)
+	if err != nil || len(page1) != 1 || page1[0].Group != "ci-a" || next1 == "" {
+		t.Fatalf("page1=%+v next1=%q err=%v, want [ci-a] with non-empty cursor", page1, next1, err)
+	}
+	page2, next2, err := store.ScanQueuedJobConcurrencyGroups(ctx, next1, 1)
+	if err != nil || len(page2) != 1 || page2[0].Group != "ci-b" || next2 != "" {
+		t.Fatalf("page2=%+v next2=%q err=%v, want [ci-b] with empty cursor", page2, next2, err)
+	}
+
+	// All-malformed index must return empty page with empty cursor.
+	for _, m := range []string{"bad-only-1", "bad-only-2"} {
+		if err := client.ZAdd(ctx, idxKey, redis.Z{Score: 0, Member: m}).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Remove valid entries so only malformed entries remain.
+	if err := client.ZRem(ctx, idxKey, "1001:ci-a", "1001:ci-b").Err(); err != nil {
+		t.Fatal(err)
+	}
+	emptyPage, emptyNext, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 1)
+	if err != nil || len(emptyPage) != 0 || emptyNext != "" {
+		t.Fatalf("all-malformed scan=%+v next=%q err=%v, want empty with empty cursor", emptyPage, emptyNext, err)
+	}
+}

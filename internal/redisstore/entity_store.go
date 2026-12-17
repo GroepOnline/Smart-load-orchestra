@@ -793,6 +793,36 @@ func (s *EntityStore) PromoteJobConcurrency(ctx context.Context, repositoryID in
 	return promoted, nil
 }
 
+// ReleaseStaleJobConcurrencyHolder atomically clears expectedHolderID when it
+// is still the recorded holder for (repositoryID, group), promoting the oldest
+// pending occupant if any or pruning the idle group from idx:conc_queued.
+func (s *EntityStore) ReleaseStaleJobConcurrencyHolder(ctx context.Context, repositoryID int64, group, expectedHolderID string) (string, error) {
+	if expectedHolderID == "" {
+		return "", ErrBadInput
+	}
+	concurrencyKey, err := jobConcurrencyKeyForIdentity(repositoryID, group)
+	if err != nil {
+		return "", err
+	}
+	concMember, err := JobConcurrencyQueuedMember(repositoryID, group)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return "", err
+	}
+	reply, err := s.pin.Run(ctx, ControlJobConcurrencyReleaseHolder, []string{idxKey, concurrencyKey, JobConcurrencyQueuedIndexKey()}, []any{concMember, expectedHolderID}, s.writePin)
+	if err != nil {
+		return "", translateControl(err)
+	}
+	promoted, ok := reply.(string)
+	if !ok {
+		return "", fmt.Errorf("redisstore: malformed workflow concurrency release reply %T %v", reply, reply)
+	}
+	return promoted, nil
+}
+
 func jobConcurrencyStateContains(state JobConcurrencyState, id string) bool {
 	if state.Holder == id {
 		return true
