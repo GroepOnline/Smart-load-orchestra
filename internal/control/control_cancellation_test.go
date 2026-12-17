@@ -228,3 +228,58 @@ func TestCancelJobDryRunDoesNotMutateOrPropagate(t *testing.T) {
 		t.Fatalf("dry-run unexpectedly enqueued or activated cancellation propagation for %q", actionKey)
 	}
 }
+
+type cancelRevisionRaceStore struct {
+	*memStore
+	jobID      string
+	beforeLoad func(context.Context)
+	inHook     bool
+}
+
+func (s *cancelRevisionRaceStore) LoadWithLifecycle(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, string, error) {
+	if kind == domain.KindJob && id == s.jobID && !s.inHook {
+		s.inHook = true
+		s.beforeLoad(ctx)
+		s.inHook = false
+	}
+	return s.memStore.LoadWithLifecycle(ctx, kind, id)
+}
+
+func TestCancelJobAcceptsConcurrentCancellationOnLastReread(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := newCancelJobFixtureIDs(t, h)
+	job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "cancel-race", "t-cancel-race", domain.JobRunning)
+	writes := 0
+	h.svc.deps.Entities = &cancelRevisionRaceStore{
+		memStore: h.store,
+		jobID:    job.ID,
+		beforeLoad: func(ctx context.Context) {
+			if writes >= 3 {
+				t.Fatal("cancellation tried an extra write after the final reread")
+			}
+			current, rev, err := h.svc.GetJob(ctx, job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writes++
+			current.Priority++ // Distinguish the competing write from the cancellation journal.
+			if writes == 3 {
+				current.State = domain.JobCancelled
+			}
+			etag := domain.ETag(rev)
+			if _, _, err := h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: &etag}}, current); err != nil {
+				t.Fatalf("concurrent write %d: %v", writes, err)
+			}
+		},
+	}
+	opts := MutateOptions{IdempotencyKey: "cancel-last-reread"}
+	got, rev, err := h.svc.CancelJob(ctx, job.ID, opts)
+	if err != nil || rev != 4 || got.State != domain.JobCancelled || writes != 3 {
+		t.Fatalf("CancelJob: state=%s revision=%d writes=%d err=%v; want cancelled revision 4 after 3 races", got.State, rev, writes, err)
+	}
+	got, rev, err = h.svc.CancelJob(ctx, job.ID, opts)
+	if err != nil || rev != 4 || got.State != domain.JobCancelled {
+		t.Fatalf("replayed CancelJob: state=%s revision=%d err=%v; want cancelled revision 4", got.State, rev, err)
+	}
+}

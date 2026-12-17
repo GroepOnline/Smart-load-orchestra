@@ -62,6 +62,10 @@ func (s *Service) cancelJobCAS(ctx context.Context, initial domain.Job, initialR
 		current = reread
 		currentRev = rereadRev
 	}
+	// Another caller can complete the cancellation before the final reread.
+	if current.State == domain.JobCancelled {
+		return jobCancelOutcome{Job: current, Revision: currentRev}, nil
+	}
 	return jobCancelOutcome{}, conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q cancellation exhausted revision retry budget", current.ID), lastErr)
 }
 
