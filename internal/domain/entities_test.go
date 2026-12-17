@@ -1146,3 +1146,39 @@ func TestProposalStateIsInternal(t *testing.T) {
 		t.Fatalf("internal state leaked onto the wire: %s", data)
 	}
 }
+
+func TestJobRetryOfJobIDValidation(t *testing.T) {
+	base := func() *Job {
+		return &Job{
+			Envelope:       env("job"),
+			TenantID:       "t1",
+			PoolID:         "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			SourceID:       "src_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			ProfileID:      "prf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			Priority:       1,
+			TrustTier:      "trusted",
+			HandoffMode:    HandoffExternalCI,
+			EstimatedUnits: 1,
+			IdempotencyKey: "k-retry",
+			State:          JobQueued,
+		}
+	}
+
+	valid := base()
+	valid.RetryOfJobID = ptr("job_01ARZ3NDEKTSV4RRFFQ69G5FAW")
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid retry_of_job_id rejected: %v", err)
+	}
+
+	wrongPrefix := base()
+	wrongPrefix.RetryOfJobID = ptr("polp_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if err := wrongPrefix.Validate(); err == nil {
+		t.Fatal("wrong prefix retry_of_job_id unexpectedly accepted")
+	}
+
+	selfRef := base()
+	selfRef.RetryOfJobID = ptr(selfRef.ID)
+	if err := selfRef.Validate(); err == nil {
+		t.Fatal("self-referencing retry_of_job_id unexpectedly accepted")
+	}
+}

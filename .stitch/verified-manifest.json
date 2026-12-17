@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "206a38d4ee78cdfe80335bfd6987568598909b0d",
-  "base_tree_sha": "32d8a683445111f7bdd7ef15f4ae1c774a97b3f3",
-  "diff_digest_sha256": "aa8138d0f7a9154f263a182f346b29d4bcad5994430949ec0d3de3ddc90b764b",
+  "base_sha": "86081677413ce89667c95cfd4d9c0563e98c6621",
+  "base_tree_sha": "7d15dd3d79defca7f504cee803ab0405d8e14214",
+  "diff_digest_sha256": "ba8599047f91bb724ced2870d2ced36a56d82363111bee33bf3511db86d650b7",
   "checks": [
     "domain-proof",
     "go-build",
@@ -39,12 +39,12 @@
     {
       "path": "internal/control/jobs.go",
       "status": "M",
-      "sha256": "4b8d835b6089f2cbccdf46028b2d64b6a78fcdf61d1ff0ce44455f97efaef07b"
+      "sha256": "627012c7c1291a402c8fef7c70eac8dc61af0201d7240e6ef997dc9a597c7c0f"
     },
     {
       "path": "internal/control/pull_request_cancellation.go",
       "status": "M",
-      "sha256": "a569c08d6d7df6f0e31abff5bd08b634e1af76677b788349f5a1b65658c478a6"
+      "sha256": "dd2bc2d48c038eda042a010dbe1753fa4eb0a9b114d947bfbef68d5f50dc600a"
     },
     {
       "path": "internal/control/pull_request_cancellation_test.go",

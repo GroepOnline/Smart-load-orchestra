@@ -25,12 +25,7 @@ type PullRequestCancellationReport struct {
 }
 
 func pullRequestCancellationActive(state domain.JobState) bool {
-	switch state {
-	case domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
-		return true
-	default:
-		return false
-	}
+	return jobCancellableActive(state)
 }
 
 func pullRequestJobMatches(job domain.Job, repositoryID, pullNumber int64) bool {
@@ -70,42 +65,18 @@ func controlErrorCode(err error) ErrorCode {
 }
 
 func retryablePullRequestCancellationError(err error) bool {
-	switch controlErrorCode(err) {
-	case ErrCodeNotFound, ErrCodeStateConflict, ErrCodePreconditionFailed:
-		return true
-	default:
-		return false
-	}
+	return retryableJobCancellationError(err)
 }
 
 func (s *Service) cancelPullRequestJob(ctx context.Context, initial domain.Job) (bool, error) {
-	const maxPullRequestCancellationAttempts = 3
-	current := initial
-	var lastErr error
-	for attempt := 0; attempt < maxPullRequestCancellationAttempts; attempt++ {
-		if !pullRequestCancellationActive(current.State) {
+	_, _, transitioned, err := s.cancelJobWithCAS(ctx, initial, false)
+	if err != nil {
+		if controlErrorCode(err) == ErrCodeNotFound {
 			return false, nil
 		}
-		next := current
-		next.State = domain.JobCancelled
-		ifMatch := fmt.Sprintf("\"rev-%d\"", current.Revision)
-		if _, _, err := s.PutJob(ctx, current.ID, MutateOptions{Precondition: Precondition{IfMatch: &ifMatch}}, next); err == nil {
-			return true, nil
-		} else if !retryablePullRequestCancellationError(err) {
-			return false, err
-		} else {
-			lastErr = err
-		}
-		reread, _, err := s.GetJob(ctx, current.ID)
-		if err != nil {
-			if controlErrorCode(err) == ErrCodeNotFound {
-				return false, nil
-			}
-			return false, err
-		}
-		current = reread
+		return false, err
 	}
-	return false, conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q cancellation exhausted revision retry budget", current.ID), lastErr)
+	return transitioned, nil
 }
 
 func validatePullRequestCancellationIdentity(repositoryID, pullNumber int64) error {

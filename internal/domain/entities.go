@@ -243,6 +243,7 @@ type Job struct {
 	IdempotencyKey    string      `json:"idempotency_key"`
 	BudgetID          *string     `json:"budget_id,omitempty"`
 	State             JobState    `json:"state"`
+	RetryOfJobID      *string     `json:"retry_of_job_id,omitempty"`
 	Impact            *JobImpact  `json:"impact,omitempty"`
 }
 
