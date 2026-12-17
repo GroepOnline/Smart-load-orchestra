@@ -44,7 +44,23 @@ func jobSecondaryIndexNonterminal(state domain.JobState) bool {
 		state == domain.JobRunning || state == domain.JobReconciling
 }
 
-func backfillOneJobSecondaryIndexes(ctx context.Context, c redis.Cmdable, raw json.RawMessage, seenConc map[string]struct{}, report *JobSecondaryIndexMigrationReport) error {
+func parseBackfillEntryReply(reply any) (prIndexed, dedupeIndexed, concIndexed bool, err error) {
+	items, ok := reply.([]any)
+	if !ok || len(items) != 3 {
+		return false, false, false, fmt.Errorf("redisstore: malformed job secondary index backfill reply %T", reply)
+	}
+	var flags [3]bool
+	for i, item := range items {
+		n, ok := item.(int64)
+		if !ok || (n != 0 && n != 1) {
+			return false, false, false, fmt.Errorf("redisstore: malformed job secondary index backfill reply element %d: %T", i, item)
+		}
+		flags[i] = n == 1
+	}
+	return flags[0], flags[1], flags[2], nil
+}
+
+func (s *EntityStore) backfillOneJobSecondaryIndexes(ctx context.Context, raw json.RawMessage, seenConc map[string]struct{}, report *JobSecondaryIndexMigrationReport) error {
 	var job domain.Job
 	if err := json.Unmarshal(raw, &job); err != nil {
 		return fmt.Errorf("%w: decode job during secondary index backfill: %v", ErrBadInput, err)
@@ -56,22 +72,31 @@ func backfillOneJobSecondaryIndexes(ctx context.Context, c redis.Cmdable, raw js
 	if err != nil {
 		return err
 	}
-	if idxKeys.prKey != JobPullRequestNoopIndexKey() {
-		if err := c.ZAdd(ctx, idxKeys.prKey, redis.Z{Score: 0, Member: job.ID}).Err(); err != nil {
-			return fmt.Errorf("redisstore: backfill pull-request index for %q: %w", job.ID, err)
-		}
+	entKey, err := EntitySlotKey(domain.KindJob, job.ID)
+	if err != nil {
+		return err
+	}
+	reply, err := s.pin.Run(
+		ctx,
+		ControlJobIndexBackfillEntry,
+		[]string{entKey, idxKeys.prKey, idxKeys.dedupeKey, JobConcurrencyQueuedIndexKey()},
+		[]any{job.ID, idxKeys.concGroupMember},
+		s.writePin,
+	)
+	if err != nil {
+		return translateControl(err)
+	}
+	prIndexed, dedupeIndexed, concIndexed, err := parseBackfillEntryReply(reply)
+	if err != nil {
+		return err
+	}
+	if prIndexed {
 		report.IndexedPullRequestJobs++
 	}
-	if job.State == domain.JobQueued && idxKeys.dedupeKey != JobDedupeNoopIndexKey() {
-		if err := c.ZAdd(ctx, idxKeys.dedupeKey, redis.Z{Score: 0, Member: job.ID}).Err(); err != nil {
-			return fmt.Errorf("redisstore: backfill dedupe index for %q: %w", job.ID, err)
-		}
+	if dedupeIndexed {
 		report.IndexedDedupeJobs++
 	}
-	if job.State == domain.JobQueued && idxKeys.concGroupMember != "" {
-		if err := c.ZAdd(ctx, JobConcurrencyQueuedIndexKey(), redis.Z{Score: 0, Member: idxKeys.concGroupMember}).Err(); err != nil {
-			return fmt.Errorf("redisstore: backfill concurrency index for %q: %w", job.ID, err)
-		}
+	if concIndexed {
 		if _, seen := seenConc[idxKeys.concGroupMember]; !seen {
 			seenConc[idxKeys.concGroupMember] = struct{}{}
 			report.IndexedConcurrencyGroups++
@@ -97,10 +122,6 @@ func (s *EntityStore) BackfillJobSecondaryIndexes(ctx context.Context, scanLimit
 		report.AlreadyCompleted = true
 		return report, nil
 	}
-	c, err := s.pin.Cmdable(ctx, completeKey)
-	if err != nil {
-		return report, err
-	}
 	seenConc := map[string]struct{}{}
 	cursor := ""
 	for {
@@ -110,7 +131,7 @@ func (s *EntityStore) BackfillJobSecondaryIndexes(ctx context.Context, scanLimit
 		}
 		for _, raw := range raws {
 			report.ScannedJobs++
-			if err := backfillOneJobSecondaryIndexes(ctx, c, raw, seenConc, &report); err != nil {
+			if err := s.backfillOneJobSecondaryIndexes(ctx, raw, seenConc, &report); err != nil {
 				return report, err
 			}
 		}

@@ -1011,3 +1011,231 @@ func TestJobConcurrencyReleaseSelectsOccupantNamespace(t *testing.T) {
 		t.Fatalf("canonicalKey holder after legacy release=(%q, %v), want job_canonical_other", h, err)
 	}
 }
+
+func TestControlJobConcurrencyPromoteLegacyTwoKeySignature(t *testing.T) {
+	f := newFakeServer(t)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	t.Cleanup(func() { _ = client.Close() })
+	pin := NewStandalonePin(client)
+	wPin := Pin{Local: 1, Timeout: time.Second}
+	ctx := context.Background()
+
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	concKey, err := jobConcurrencyKeyForIdentity(9001, "ci-legacy-promote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.HSet(ctx, concKey, "pending", `[{"id":"job_leg_1","since_ms":1000},{"id":"job_leg_2","since_ms":2000}]`).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Legacy 2-key, 0-arg caller promotes first pending job without ERR_BAD_INPUT.
+	reply, err := pin.Run(ctx, ControlJobConcurrencyPromote, []string{idxKey, concKey}, nil, wPin)
+	if err != nil {
+		t.Fatalf("legacy 2-key promote failed: %v", err)
+	}
+	if got, ok := reply.(string); !ok || got != "job_leg_1" {
+		t.Fatalf("legacy 2-key promote reply=(%#v, %v), want job_leg_1", reply, ok)
+	}
+
+	// Calling again while holder is set returns empty string.
+	reply, err = pin.Run(ctx, ControlJobConcurrencyPromote, []string{idxKey, concKey}, nil, wPin)
+	if err != nil {
+		t.Fatalf("legacy 2-key promote with active holder failed: %v", err)
+	}
+	if got, ok := reply.(string); !ok || got != "" {
+		t.Fatalf("legacy 2-key promote with active holder reply=%#v, want empty", reply)
+	}
+
+	// Clear holder, promote last pending job, then clear holder and verify empty queue returns "".
+	if err := client.HDel(ctx, concKey, "holder").Err(); err != nil {
+		t.Fatal(err)
+	}
+	reply, err = pin.Run(ctx, ControlJobConcurrencyPromote, []string{idxKey, concKey}, nil, wPin)
+	if err != nil || reply != "job_leg_2" {
+		t.Fatalf("second legacy 2-key promote=(%#v, %v), want job_leg_2", reply, err)
+	}
+	if err := client.HDel(ctx, concKey, "holder").Err(); err != nil {
+		t.Fatal(err)
+	}
+	reply, err = pin.Run(ctx, ControlJobConcurrencyPromote, []string{idxKey, concKey}, nil, wPin)
+	if err != nil || reply != "" {
+		t.Fatalf("empty legacy 2-key promote=(%#v, %v), want empty", reply, err)
+	}
+
+	// Mismatched arities must still fail with ERR_BAD_INPUT.
+	if _, err := pin.Run(ctx, ControlJobConcurrencyPromote, []string{idxKey, concKey}, []any{"9001:ci-legacy-promote"}, wPin); !errors.Is(translateControl(err), ErrBadInput) {
+		t.Fatalf("2 keys + 1 arg err=%v, want ErrBadInput", err)
+	}
+	if _, err := pin.Run(ctx, ControlJobConcurrencyPromote, []string{idxKey, concKey, JobConcurrencyQueuedIndexKey()}, nil, wPin); !errors.Is(translateControl(err), ErrBadInput) {
+		t.Fatalf("3 keys + 0 args err=%v, want ErrBadInput", err)
+	}
+}
+
+func TestBackfillJobSecondaryIndexesRechecksConcurrentTransition(t *testing.T) {
+	f := newFakeServer(t)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	t.Cleanup(func() { _ = client.Close() })
+	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Seed 3 queued jobs via raw Create (secondary indexes start empty).
+	queuedToRunning := testIndexedJob("job_01J00000000000000000005001", "t-race", domain.JobQueued, 1, 9101, 11, "grp-run", "idem-run", true)
+	queuedToSucceeded := testIndexedJob("job_01J00000000000000000005002", "t-race", domain.JobQueued, 1, 9101, 12, "grp-done", "idem-done", true)
+	queuedDeleted := testIndexedJob("job_01J00000000000000000005003", "t-race", domain.JobQueued, 1, 9101, 13, "grp-del", "idem-del", true)
+	for _, job := range []domain.Job{queuedToRunning, queuedToSucceeded, queuedDeleted} {
+		if err := store.Create(ctx, domain.KindJob, mustMarshalJob(t, job)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	entRunKey, err := EntitySlotKey(domain.KindJob, queuedToRunning.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entDoneKey, err := EntitySlotKey(domain.KindJob, queuedToSucceeded.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entDelKey, err := EntitySlotKey(domain.KindJob, queuedDeleted.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runningJob := queuedToRunning
+	runningJob.State = domain.JobRunning
+	runningJob.Revision = 2
+	runningPayload := string(mustMarshalJob(t, runningJob))
+
+	doneJob := queuedToSucceeded
+	doneJob.State = domain.JobSucceeded
+	doneJob.Revision = 2
+	donePayload := string(mustMarshalJob(t, doneJob))
+
+	// Simulate live traffic transitioning all 3 jobs after Scan has already read
+	// their queued snapshots, right before backfill indexes them.
+	transitioned := false
+	f.mu.Lock()
+	f.onCommand = func(args []string) {
+		if transitioned || len(args) < 2 {
+			return
+		}
+		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlJobIndexBackfillEntry.SHA) {
+			transitioned = true
+			f.hash(entRunKey)["payload"] = runningPayload
+			f.hash(entRunKey)["rev"] = "2"
+			f.hash(entDoneKey)["payload"] = donePayload
+			f.hash(entDoneKey)["rev"] = "2"
+			delete(f.db, entDelKey)
+		}
+	}
+	f.mu.Unlock()
+
+	report, err := store.BackfillJobSecondaryIndexes(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !transitioned {
+		t.Fatalf("expected backfill to invoke ControlJobIndexBackfillEntry")
+	}
+	if report.ScannedJobs != 3 || report.IndexedPullRequestJobs != 1 || report.IndexedDedupeJobs != 0 || report.IndexedConcurrencyGroups != 0 {
+		t.Fatalf("unexpected backfill report after concurrent transitions: %+v", report)
+	}
+
+	// None of the transitioned jobs may appear in queued-only concurrency or dedupe indexes.
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 0 {
+		t.Fatalf("conc_queued after concurrent transitions=%+v err=%v, want empty", groups, err)
+	}
+	for _, job := range []domain.Job{queuedToRunning, queuedToSucceeded, queuedDeleted} {
+		if ids, _, err := store.ListJobDedupeIDs(ctx, job.TenantID, job.ImpactIdentitySHA256(), "", true, "", 10); err != nil || len(ids) != 0 {
+			t.Fatalf("dedupe index for %s=%+v err=%v, want empty", job.ID, ids, err)
+		}
+	}
+
+	// Only the still-running job remains indexed in its PR index; terminal and deleted jobs are excluded.
+	if ids, _, err := store.ListPullRequestJobIDs(ctx, 9101, 11, "", 10); err != nil || len(ids) != 1 || ids[0] != queuedToRunning.ID {
+		t.Fatalf("PR 11 index=%+v err=%v, want [%s]", ids, err, queuedToRunning.ID)
+	}
+	if ids, _, err := store.ListPullRequestJobIDs(ctx, 9101, 12, "", 10); err != nil || len(ids) != 0 {
+		t.Fatalf("PR 12 index=%+v err=%v, want empty", ids, err)
+	}
+	if ids, _, err := store.ListPullRequestJobIDs(ctx, 9101, 13, "", 10); err != nil || len(ids) != 0 {
+		t.Fatalf("PR 13 index=%+v err=%v, want empty", ids, err)
+	}
+
+	// parseBackfillEntryReply validation edge cases.
+	if _, _, _, err := parseBackfillEntryReply("bad"); err == nil {
+		t.Fatalf("expected error for non-slice backfill reply")
+	}
+	if _, _, _, err := parseBackfillEntryReply([]any{int64(1), int64(0)}); err == nil {
+		t.Fatalf("expected error for short backfill reply")
+	}
+	if _, _, _, err := parseBackfillEntryReply([]any{int64(1), "bad", int64(0)}); err == nil {
+		t.Fatalf("expected error for non-int64 backfill reply element")
+	}
+	if _, _, _, err := parseBackfillEntryReply([]any{int64(2), int64(0), int64(0)}); err == nil {
+		t.Fatalf("expected error for out-of-range backfill reply element")
+	}
+}
+
+func TestLoadTenantJobCountsSpecialCharacters(t *testing.T) {
+	// Verify encodeLuaCJSONString matches Valkey/Redis lua-cjson cjson.encode.
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"team&ops", `"team&ops"`},
+		{"a<b>c&d", `"a<b>c&d"`},
+		{"org/team&ops", `"org\/team&ops"`},
+		{"q\"b\\c", `"q\"b\\c"`},
+		{"\b\f\n\r\t\x00\x1f\x7f", `"\b\f\n\r\t\u0000\u001f\u007f"`},
+		{"café&ops", `"café&ops"`},
+	}
+	for _, tc := range cases {
+		if got := encodeLuaCJSONString(tc.in); got != tc.want {
+			t.Fatalf("encodeLuaCJSONString(%q)=%q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	f := newFakeServer(t)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	t.Cleanup(func() { _ = client.Close() })
+	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	tenants := []string{"team&ops", "team<1>&ops>2", "org/team&ops"}
+	for idx, tenantID := range tenants {
+		qID := "job_01J0000000000000000000600" + string(rune('1'+idx*2))
+		aID := "job_01J0000000000000000000600" + string(rune('2'+idx*2))
+		jQueued := testIndexedJob(qID, tenantID, domain.JobQueued, 1, 0, 0, "", "k-q-"+tenantID, false)
+		jActive := testIndexedJob(aID, tenantID, domain.JobQueued, 1, 0, 0, "", "k-a-"+tenantID, false)
+		if err := store.CreateJobAdmission(ctx, mustMarshalJob(t, jQueued), tenantID, "queued", 10, 10, nil); err != nil {
+			t.Fatalf("CreateJobAdmission queued for %q: %v", tenantID, err)
+		}
+		if err := store.CreateJobAdmission(ctx, mustMarshalJob(t, jActive), tenantID, "queued", 10, 10, nil); err != nil {
+			t.Fatalf("CreateJobAdmission active for %q: %v", tenantID, err)
+		}
+		jActive.State = domain.JobRunning
+		jActive.Revision = 2
+		if _, err := store.SaveJobAdmission(ctx, mustMarshalJob(t, jActive), 1, tenantID, "queued", "active"); err != nil {
+			t.Fatalf("SaveJobAdmission active for %q: %v", tenantID, err)
+		}
+
+		queued, active, err := store.LoadTenantJobCounts(ctx, tenantID)
+		if err != nil {
+			t.Fatalf("LoadTenantJobCounts(%q) err=%v", tenantID, err)
+		}
+		if queued != 1 || active != 1 {
+			t.Fatalf("LoadTenantJobCounts(%q)=(%d,%d), want (1,1)", tenantID, queued, active)
+		}
+	}
+}
