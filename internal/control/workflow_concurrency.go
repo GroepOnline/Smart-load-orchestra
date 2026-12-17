@@ -311,11 +311,12 @@ func (s *Service) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (
 	}
 	seenGroups := map[string]struct{}{}
 	dispatched := 0
+	var groupErrors []error
 	cursor := ""
 	for dispatched < limit {
 		refs, nextCursor, err := s.deps.Aux.ScanQueuedJobConcurrencyGroups(ctx, cursor, s.cfg.MaxPageLimit)
 		if err != nil {
-			return dispatched, translateError(err)
+			return dispatched, errors.Join(append(groupErrors, translateError(err))...)
 		}
 		for _, ref := range refs {
 			if dispatched >= limit {
@@ -328,16 +329,20 @@ func (s *Service) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (
 			seenGroups[key] = struct{}{}
 			ok, err := s.reconcileWorkflowConcurrencyGroup(ctx, ref.RepositoryID, ref.Group)
 			if err != nil {
-				return dispatched, err
+				groupErrors = append(groupErrors, fmt.Errorf("control: reconcile workflow concurrency group %d/%q: %w", ref.RepositoryID, ref.Group, err))
+				if ctx.Err() != nil {
+					return dispatched, errors.Join(groupErrors...)
+				}
+				continue
 			}
 			if ok {
 				dispatched++
 			}
 		}
 		if nextCursor == "" {
-			return dispatched, nil
+			return dispatched, errors.Join(groupErrors...)
 		}
 		cursor = nextCursor
 	}
-	return dispatched, nil
+	return dispatched, errors.Join(groupErrors...)
 }

@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -91,5 +92,36 @@ func TestJobSecondaryIndexLazyPruningInControlService(t *testing.T) {
 	// 4. Dry-run admission checks tenant counts via LoadTenantJobCounts.
 	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-dedupe-dry", TenantID: "t-impact", DryRun: true}, candidate); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReconcileWorkflowConcurrencyContinuesAfterBrokenGroup(t *testing.T) {
+	h := newTestControlHarness(t, func(cfg *Config, _ *Dependencies) {
+		cfg.DefaultPageLimit = 1
+		cfg.MaxPageLimit = 1
+	})
+	ctx := context.Background()
+	broken, err := redisstore.JobConcurrencyQueuedMember(1001, "a-broken")
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := redisstore.JobConcurrencyQueuedMember(1001, "z-empty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.mu.Lock()
+	h.store.jobConcQueued[broken] = struct{}{}
+	h.store.jobConcQueued[empty] = struct{}{}
+	h.store.jobConcurrency["1001\x00a-broken"] = redisstore.JobConcurrencyState{
+		Holder: "job_01J00000000000000000009991",
+	}
+	h.store.mu.Unlock()
+
+	if dispatched, err := h.svc.ReconcileWorkflowConcurrency(ctx, 10); dispatched != 0 || !errors.Is(err, redisstore.ErrConcurrencyConflict) {
+		t.Fatalf("reconcile dispatched=%d err=%v, want the broken group error", dispatched, err)
+	}
+	refs, _, err := h.store.ScanQueuedJobConcurrencyGroups(ctx, "", 10)
+	if err != nil || len(refs) != 1 || refs[0].Group != "a-broken" {
+		t.Fatalf("later empty group not pruned: refs=%+v err=%v", refs, err)
 	}
 }
