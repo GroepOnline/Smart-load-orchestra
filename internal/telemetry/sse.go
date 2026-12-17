@@ -4,7 +4,52 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
+
+// Config carries the Class-C telemetry knobs; zero fields fall back to
+// validated defaults and every constructor rejects out-of-range values.
+type Config struct {
+	ShardCount   int
+	PageSize     int
+	ReadBatch    int
+	RingCapacity int
+	RetryDelay   time.Duration
+}
+
+func (c Config) normalized() Config {
+	if c.ShardCount == 0 {
+		c.ShardCount = domain.EventShardCount
+	}
+	if c.PageSize == 0 {
+		c.PageSize = 100
+	}
+	if c.ReadBatch == 0 {
+		c.ReadBatch = c.PageSize
+	}
+	if c.RingCapacity == 0 {
+		c.RingCapacity = 4096
+	}
+	return c
+}
+
+func (c Config) validate() error {
+	switch {
+	case !domain.ValidEventShardCount(c.ShardCount):
+		return fmt.Errorf("telemetry: shard count %d out of range [1,%d]", c.ShardCount, domain.EventShardCount)
+	case c.PageSize < 1:
+		return fmt.Errorf("telemetry: page size %d out of range", c.PageSize)
+	case c.ReadBatch < 1:
+		return fmt.Errorf("telemetry: read batch %d out of range", c.ReadBatch)
+	case c.RingCapacity < 1:
+		return fmt.Errorf("telemetry: ring capacity %d out of range", c.RingCapacity)
+	case c.RetryDelay != 0 && c.RetryDelay < time.Millisecond:
+		return fmt.Errorf("telemetry: retry delay must be zero or at least one millisecond, got %s", c.RetryDelay)
+	}
+	return nil
+}
 
 // Frame is one Server-Sent Events dispatch block.
 type Frame struct {
@@ -75,21 +120,6 @@ func (f *SSEFormatter) AppendFrame(dst []byte, frame Frame) ([]byte, error) {
 		dst = append(dst, '\n')
 	}
 	return append(dst, '\n'), nil
-}
-
-// WritePage emits every merged event; each frame's id is the encoded resume
-// cursor so a reconnecting client resumes exactly after the last seen event.
-func (f *SSEFormatter) WritePage(w io.Writer, page ReplayPage) error {
-	if len(page.Resume) != len(page.Events) {
-		return fmt.Errorf("telemetry: expected one resume cursor per event")
-	}
-	for i, ev := range page.Events {
-		frame := Frame{ID: page.Resume[i].Encode(), Event: ev.Type, Data: ev.Data}
-		if err := f.WriteFrame(w, frame); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func splitLines(data []byte) [][]byte {
