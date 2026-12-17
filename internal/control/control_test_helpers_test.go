@@ -766,7 +766,7 @@ func (m *memStore) ReleaseStaleJobConcurrencyHolder(_ context.Context, repositor
 	defer m.mu.Unlock()
 	key := strconv.FormatInt(repositoryID, 10) + "\x00" + strings.ToLower(group)
 	state := copyJobConcurrencyState(m.jobConcurrency[key])
-	if state.Holder != expectedHolderID {
+	if state.Holder != "" && state.Holder != expectedHolderID {
 		return "", nil
 	}
 	if len(state.Pending) == 0 {

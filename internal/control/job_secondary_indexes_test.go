@@ -330,4 +330,19 @@ func TestScanJobDedupeDropIfQueuedTrailingStaleAndNonFatalPruneError(t *testing.
 	if err != nil || droppedAgain.ID != existing.ID {
 		t.Fatalf("drop with prune failure=(%s, %v), want (%s, nil)", droppedAgain.ID, err, existing.ID)
 	}
+
+	// 4. Prune failure on no-duplicate path is also non-fatal: a valid new job is still admitted.
+	freshCandidate := candidate
+	freshCandidate.IdempotencyKey = "logical-fresh-stale-only"
+	freshDedupeKey, err := redisstore.JobDedupeIdempotencyIndexKey("t-dedupe", freshCandidate.IdempotencyKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.mu.Lock()
+	h.store.addSetMemberLocked(h.store.jobDedupeIdx, freshDedupeKey, "job_7ZZZZZZZZZZZZZZZZZZZZZZZZY")
+	h.store.mu.Unlock()
+	admitted, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-fresh-1", TenantID: "t-dedupe"}, freshCandidate)
+	if err != nil || admitted.ID == "" {
+		t.Fatalf("valid submission with stale-dedupe prune failure=(%s, %v), want admitted job", admitted.ID, err)
+	}
 }

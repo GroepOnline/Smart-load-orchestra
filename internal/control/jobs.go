@@ -483,14 +483,13 @@ func jobDedupeLookupFor(job domain.Job, policy domain.DedupePolicy, impactDecisi
 	}, true
 }
 
-func (s *Service) pruneStaleJobDedupe(ctx context.Context, lookup jobDedupeLookup, stale []string) error {
+func (s *Service) pruneStaleJobDedupe(ctx context.Context, lookup jobDedupeLookup, stale []string) {
 	if len(stale) == 0 {
-		return nil
+		return
 	}
-	if err := s.deps.Aux.PruneJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, stale...); err != nil {
-		return translateError(err)
-	}
-	return nil
+	// Best-effort cleanup: stale entries are skipped on subsequent reads, so a
+	// transient prune failure must not reject a drop decision or valid admission.
+	_ = s.deps.Aux.PruneJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, stale...)
 }
 
 func (s *Service) inspectJobDedupeCandidate(ctx context.Context, job domain.Job, lookup jobDedupeLookup, impactDecision *impactDedupeDecision, jobID string) (existing domain.Job, matched, isStale bool, err error) {
@@ -513,21 +512,14 @@ func (s *Service) inspectJobDedupeCandidate(ctx context.Context, job domain.Job,
 	return existing, true, false, nil
 }
 
-func (s *Service) finishJobDedupeScan(ctx context.Context, lookup jobDedupeLookup, allowPruning bool, dropped domain.Job, hasDrop bool, superseded []domain.Job, stale []string) (domain.Job, bool, []domain.Job, error) {
-	if hasDrop {
-		if allowPruning {
-			// Best-effort cleanup: a prune failure must not reject a duplicate
-			// that has already been matched for DedupeDropIfQueued.
-			_ = s.pruneStaleJobDedupe(ctx, lookup, stale)
-		}
-		return dropped, true, nil, nil
-	}
+func (s *Service) finishJobDedupeScan(ctx context.Context, lookup jobDedupeLookup, allowPruning bool, dropped domain.Job, hasDrop bool, superseded []domain.Job, stale []string) (domain.Job, bool, []domain.Job) {
 	if allowPruning {
-		if err := s.pruneStaleJobDedupe(ctx, lookup, stale); err != nil {
-			return domain.Job{}, false, nil, err
-		}
+		s.pruneStaleJobDedupe(ctx, lookup, stale)
 	}
-	return domain.Job{}, false, superseded, nil
+	if hasDrop {
+		return dropped, true, nil
+	}
+	return domain.Job{}, false, superseded
 }
 
 func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision, allowPruning bool) (domain.Job, bool, []domain.Job, error) {
@@ -576,7 +568,8 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 			}
 		}
 		if nextCursor == "" {
-			return s.finishJobDedupeScan(ctx, lookup, allowPruning, dropped, hasDrop, superseded, stale)
+			matchedDrop, ok, supersededJobs := s.finishJobDedupeScan(ctx, lookup, allowPruning, dropped, hasDrop, superseded, stale)
+			return matchedDrop, ok, supersededJobs, nil
 		}
 		cursor = nextCursor
 	}

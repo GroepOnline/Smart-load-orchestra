@@ -899,12 +899,12 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 	} else {
 		f.hash(keys[3])[memberKey] = newClass
 		if concurrencyEnabled && concGroupMember != "" {
-			if newClass == "queued" {
+			if newClass == "queued" || len(pending) > 0 {
 				f.zset(keys[5])[concGroupMember] = 0
-			} else if len(pending) == 0 && (!holderExists || holder == id) {
-				delete(f.zsets[keys[5]], concGroupMember)
+			} else if holderExists && f.hash(keys[3])[tenantKey+":"+holder] == "queued" {
+				f.zset(keys[5])[concGroupMember] = 0
 			} else {
-				f.zset(keys[5])[concGroupMember] = 0
+				delete(f.zsets[keys[5]], concGroupMember)
 			}
 		}
 	}
@@ -1113,7 +1113,7 @@ func mirrorControlJobConcurrencyReleaseHolder(f *fakeServer, keys, args []string
 	if !valid {
 		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 	}
-	if !holderExists || holder != expectedHolder {
+	if holderExists && holder != expectedHolder {
 		return "", nil
 	}
 	if len(pending) == 0 {

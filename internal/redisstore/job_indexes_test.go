@@ -812,3 +812,202 @@ func TestScanQueuedJobConcurrencyGroupsNeverReturnsEmptyPageWithCursor(t *testin
 		t.Fatalf("all-malformed scan=%+v next=%q err=%v, want empty with empty cursor", emptyPage, emptyNext, err)
 	}
 }
+
+func TestScanQueuedJobConcurrencyGroupsPropagatesPruneError(t *testing.T) {
+	f := newFakeServer(t)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	t.Cleanup(func() { _ = client.Close() })
+	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	idxKey := JobConcurrencyQueuedIndexKey()
+	if err := client.ZAdd(ctx, idxKey, redis.Z{Score: 0, Member: "0-bad-entry"}, redis.Z{Score: 0, Member: "1001:ci-good"}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.commandError = func(args []string) *replyError {
+		if len(args) > 0 && strings.EqualFold(args[0], "ZREM") {
+			return errReply("ERR injected prune failure")
+		}
+		return nil
+	}
+	f.mu.Unlock()
+
+	_, _, err = store.ScanQueuedJobConcurrencyGroups(ctx, "", 10)
+	if err == nil || !strings.Contains(err.Error(), "injected prune failure") {
+		t.Fatalf("ScanQueuedJobConcurrencyGroups err=%v, want injected prune failure", err)
+	}
+}
+
+func TestReleaseStaleJobConcurrencyHolderWhenHolderAbsent(t *testing.T) {
+	f := newFakeServer(t)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	t.Cleanup(func() { _ = client.Close() })
+	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	concKey, err := jobConcurrencyKeyForIdentity(6001, "ci-absent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := JobConcurrencyQueuedMember(6001, "ci-absent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1. Absent holder with pending jobs atomically promotes the oldest pending job.
+	if err := client.HSet(ctx, concKey, "pending", `[{"id":"job_p1","since_ms":1000},{"id":"job_p2","since_ms":2000}]`).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ZAdd(ctx, JobConcurrencyQueuedIndexKey(), redis.Z{Score: 0, Member: member}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	promoted, err := store.ReleaseStaleJobConcurrencyHolder(ctx, 6001, "ci-absent", "job_gone")
+	if err != nil || promoted != "job_p1" {
+		t.Fatalf("release with absent holder & pending=(%q, %v), want job_p1", promoted, err)
+	}
+	state, err := store.LoadJobConcurrencyState(ctx, 6001, "ci-absent")
+	if err != nil || state.Holder != "job_p1" || len(state.Pending) != 1 || state.Pending[0].ID != "job_p2" {
+		t.Fatalf("state after absent-holder promote=%+v err=%v", state, err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 1 {
+		t.Fatalf("conc_queued after absent-holder promote=%+v err=%v, want 1", groups, err)
+	}
+
+	// 2. Different active holder is left untouched.
+	promoted, err = store.ReleaseStaleJobConcurrencyHolder(ctx, 6001, "ci-absent", "job_other")
+	if err != nil || promoted != "" {
+		t.Fatalf("release with mismatched holder=(%q, %v), want empty", promoted, err)
+	}
+	state, err = store.LoadJobConcurrencyState(ctx, 6001, "ci-absent")
+	if err != nil || state.Holder != "job_p1" {
+		t.Fatalf("mismatched release mutated holder=%+v err=%v", state, err)
+	}
+
+	// 3. Absent holder with empty pending atomically prunes the idle group.
+	if err := client.Del(ctx, concKey).Err(); err != nil {
+		t.Fatal(err)
+	}
+	promoted, err = store.ReleaseStaleJobConcurrencyHolder(ctx, 6001, "ci-absent", "job_gone")
+	if err != nil || promoted != "" {
+		t.Fatalf("release with absent holder & empty pending=(%q, %v), want empty", promoted, err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 0 {
+		t.Fatalf("conc_queued after absent-holder idle prune=%+v err=%v, want empty", groups, err)
+	}
+}
+
+func TestSaveJobAdmissionActiveNonHolderConcQueuedSemantics(t *testing.T) {
+	f := newFakeServer(t)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	t.Cleanup(func() { _ = client.Close() })
+	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Seed active holder j1 and a second job j2 in the same group with empty pending.
+	j1 := testIndexedJob("job_01J00000000000000000003001", "t-1", domain.JobQueued, 1, 7001, 1, "ci-save", "k-s1", true)
+	if err := store.CreateJobAdmission(ctx, mustMarshalJob(t, j1), j1.TenantID, "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	j1.State = domain.JobRunning
+	j1.Revision = 2
+	if _, err := store.SaveJobAdmission(ctx, mustMarshalJob(t, j1), 1, j1.TenantID, "queued", "active"); err != nil {
+		t.Fatal(err)
+	}
+	j2 := testIndexedJob("job_01J00000000000000000003002", "t-1", domain.JobQueued, 1, 7001, 1, "ci-save", "k-s2", true)
+	if err := store.Create(ctx, domain.KindJob, mustMarshalJob(t, j2)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. SaveJobAdmissionWithJournal of non-holder j2 to active while holder j1 is active & pending empty must not index group.
+	j2.State = domain.JobRunning
+	j2.Revision = 2
+	if _, err := store.SaveJobAdmissionWithJournal(ctx, mustMarshalJob(t, j2), 1, j2.TenantID, "queued", "active", "mut-s-journal", json.RawMessage(`{"s":1}`), time.Minute, ""); err != nil {
+		t.Fatal(err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 0 {
+		t.Fatalf("conc_queued after journal active save of non-holder=%+v err=%v, want empty", groups, err)
+	}
+
+	// 2. SaveJobAdmission of non-holder j2 to active while holder j1 is active & pending empty also clears stale index entry.
+	member, err := JobConcurrencyQueuedMember(7001, "ci-save")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ZAdd(ctx, JobConcurrencyQueuedIndexKey(), redis.Z{Score: 0, Member: member}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	j2.Revision = 3
+	if _, err := store.SaveJobAdmission(ctx, mustMarshalJob(t, j2), 2, j2.TenantID, "active", "active"); err != nil {
+		t.Fatal(err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 0 {
+		t.Fatalf("conc_queued after non-journal active save of non-holder=%+v err=%v, want empty", groups, err)
+	}
+
+	// 3. When holder j1 is queued and pending is empty, saving non-holder j2 as active preserves conc_queued.
+	j1.State = domain.JobQueued
+	j1.Revision = 3
+	if _, err := store.SaveJobAdmission(ctx, mustMarshalJob(t, j1), 2, j1.TenantID, "active", "queued"); err != nil {
+		t.Fatal(err)
+	}
+	j2.Revision = 4
+	if _, err := store.SaveJobAdmissionWithJournal(ctx, mustMarshalJob(t, j2), 3, j2.TenantID, "active", "active", "mut-s-queued-holder", json.RawMessage(`{"s":2}`), time.Minute, ""); err != nil {
+		t.Fatal(err)
+	}
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 1 || groups[0].Group != "ci-save" {
+		t.Fatalf("conc_queued with queued holder=%+v err=%v, want [ci-save]", groups, err)
+	}
+}
+
+func TestJobConcurrencyReleaseSelectsOccupantNamespace(t *testing.T) {
+	f := newFakeServer(t)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	t.Cleanup(func() { _ = client.Close() })
+	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Seed a pre-migration job whose occupancy lives in legacyKey while another job holds canonicalKey.
+	legacyJob := testIndexedJob("job_01J00000000000000000004001", "t-1", domain.JobRunning, 1, 8001, 1, "ci-ns", "k-ns-1", true)
+	if err := store.Create(ctx, domain.KindJob, mustMarshalJob(t, legacyJob)); err != nil {
+		t.Fatal(err)
+	}
+	legacyKey, err := legacyJobConcurrencyKeyForIdentity(legacyJob.Impact.Repo, "ci-ns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonicalKey, err := jobConcurrencyKeyForIdentity(8001, "ci-ns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.HSet(ctx, legacyKey, "holder", legacyJob.ID).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.HSet(ctx, canonicalKey, "holder", "job_canonical_other").Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Completing legacyJob must release legacyKey without disturbing canonicalKey.
+	legacyJob.State = domain.JobSucceeded
+	legacyJob.Revision = 2
+	if _, err := store.SaveJobAdmission(ctx, mustMarshalJob(t, legacyJob), 1, legacyJob.TenantID, "active", "none"); err != nil {
+		t.Fatalf("SaveJobAdmission legacy release err=%v", err)
+	}
+	if h, err := client.HGet(ctx, legacyKey, "holder").Result(); !errors.Is(err, redis.Nil) {
+		t.Fatalf("legacyKey holder after release=(%q, %v), want redis.Nil", h, err)
+	}
+	if h, err := client.HGet(ctx, canonicalKey, "holder").Result(); err != nil || h != "job_canonical_other" {
+		t.Fatalf("canonicalKey holder after legacy release=(%q, %v), want job_canonical_other", h, err)
+	}
+}

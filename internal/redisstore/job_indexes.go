@@ -181,7 +181,9 @@ func (s *EntityStore) ScanQueuedJobConcurrencyGroups(ctx context.Context, cursor
 			})
 		}
 		if len(malformed) > 0 {
-			_ = s.pruneIndexMembers(ctx, idxKey, malformed...)
+			if err := s.pruneIndexMembers(ctx, idxKey, malformed...); err != nil {
+				return nil, "", err
+			}
 		}
 		if next == "" {
 			return refs, "", nil

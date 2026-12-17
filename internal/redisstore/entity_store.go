@@ -794,8 +794,9 @@ func (s *EntityStore) PromoteJobConcurrency(ctx context.Context, repositoryID in
 }
 
 // ReleaseStaleJobConcurrencyHolder atomically clears expectedHolderID when it
-// is still the recorded holder for (repositoryID, group), promoting the oldest
-// pending occupant if any or pruning the idle group from idx:conc_queued.
+// is still the recorded holder (or when the holder field is already absent) for
+// (repositoryID, group), promoting the oldest pending occupant if any or
+// pruning the idle group from idx:conc_queued.
 func (s *EntityStore) ReleaseStaleJobConcurrencyHolder(ctx context.Context, repositoryID int64, group, expectedHolderID string) (string, error) {
 	if expectedHolderID == "" {
 		return "", ErrBadInput
@@ -870,10 +871,14 @@ func (s *EntityStore) jobConcurrencyKeyFromPayload(ctx context.Context, payload 
 	if err != nil {
 		return "", false, err
 	}
-	// Occupancy does not move between the exact and legacy namespaces during
-	// normal lifecycle execution; the startup migration is the only move and it
-	// closes lifecycle traffic while it runs. This read therefore selects the
-	// stable release namespace, while the mutation itself remains atomic in Lua.
+	// Occupancy does not move between the exact (canonicalKey) and legacy
+	// (legacyKey) namespaces during normal lifecycle execution; the startup
+	// migration is the only move and it closes lifecycle traffic while it runs.
+	// This read therefore selects whichever namespace currently holds the job
+	// (returning legacyKey when only legacyMember is true so pre-migration
+	// occupants release from their legacy key, canonicalKey otherwise, and
+	// ErrConcurrencyConflict if present in both), while the release mutation
+	// itself remains atomic in Lua.
 	exactMember, err := s.jobConcurrencyKeyContains(ctx, canonicalKey, job.ID)
 	if err != nil {
 		return "", false, err

@@ -201,12 +201,12 @@ if new_class == 'none' then
 else
   redis.call('HSET', KEYS[4], member_key, new_class)
   if concurrency_enabled == '1' and conc_group_member ~= '' then
-    if new_class == 'queued' then
+    if new_class == 'queued' or #pending > 0 then
       redis.call('ZADD', KEYS[6], 0, conc_group_member)
-    elseif #pending == 0 and (holder == false or holder == id) then
-      redis.call('ZREM', KEYS[6], conc_group_member)
+    elseif holder ~= false and redis.call('HGET', KEYS[4], tenant_key .. ':' .. holder) == 'queued' then
+      redis.call('ZADD', KEYS[6], 0, conc_group_member)
     else
-      redis.call('ZADD', KEYS[6], 0, conc_group_member)
+      redis.call('ZREM', KEYS[6], conc_group_member)
     end
   end
 end

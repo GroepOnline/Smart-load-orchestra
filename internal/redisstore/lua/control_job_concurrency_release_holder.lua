@@ -1,6 +1,7 @@
 -- control_job_concurrency_release_holder.lua — atomically clear a stale
 -- (missing or terminal) workflow-concurrency holder when it still matches
--- expected_holder_id, promoting the oldest pending job or pruning the idle group.
+-- expected_holder_id or when the holder field is already absent, promoting
+-- the oldest pending job or pruning the idle group.
 --
 -- Single slot: every key shares the {tenant:ctl-job} hash tag.
 -- KEYS[1] = {tenant:ctl-job}:idx
@@ -77,7 +78,7 @@ if holder ~= false then
     end
   end
 end
-if holder ~= expected_holder then
+if holder ~= false and holder ~= expected_holder then
   return ''
 end
 if #pending == 0 then
