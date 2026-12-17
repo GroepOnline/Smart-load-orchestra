@@ -64,6 +64,8 @@ jobs:
           WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
+          # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
+          # shellcheck disable=SC2016
           expected_profile="${VERIFY_PROFILE:-$(make -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)}"
           if [[ ! "$expected_profile" =~ ^m[0-9]+$ ]]; then
             echo "invalid active milestone profile derived from GNUmakefile: $expected_profile" >&2
@@ -73,7 +75,7 @@ jobs:
 
           target="${INPUT_TARGET_SHA:-${WORKFLOW_RUN_SHA:-}}"
           if [ -z "$target" ]; then
-            target="$(git rev-parse --verify origin/main^{commit})"
+            target="$(git rev-parse --verify "origin/main^{commit}")"
           fi
           if [[ ! "$target" =~ ^[0-9a-f]{40}$ ]]; then
             echo "release target must be a full lowercase commit SHA: $target" >&2

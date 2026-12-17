@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -95,6 +96,8 @@ class NextSemVerTests(unittest.TestCase):
             "fix: repair\n\nBREAKING CHANGE: drop old endpoint\nReviewed-by: Alice",
             "fix: repair\n\nBody text.\n\nBREAKING CHANGE: drop old endpoint\n\nCo-authored-by: Alice <alice@example.com>",
             "fix: repair\n\nBREAKING-CHANGE: drop old endpoint\n  with indented continuation\n\nSigned-off-by: Bob <bob@example.com>",
+            "fix: repair\n\nBREAKING CHANGE: remove endpoint\nUse /v2 instead.",
+            "fix: repair\n\nRefs #42\nBREAKING CHANGE: remove endpoint\nUse /v2 instead.\n\nSigned-off-by: Bob <bob@example.com>",
         ]
         for msg in real_footers:
             with self.subTest(msg=msg):
@@ -102,6 +105,13 @@ class NextSemVerTests(unittest.TestCase):
                     self.semver.compute_next("v1.2.3", [msg]),
                     "v2.0.0",
                 )
+        self.assertEqual(
+            self.semver.compute_next(
+                "v0.3.0-m4",
+                ["fix: repair\n\nBREAKING CHANGE: remove endpoint\nUse /v2 instead."],
+            ),
+            "v0.4.0-m4",
+        )
 
     def test_empty_or_non_conventional_history_is_safe(self):
         self.assertEqual(self.semver.compute_next("v0.3.0-m4", []), "")
@@ -261,7 +271,23 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         self.assertIn("chef-orchestrator_${version}_linux_amd64.tar.gz", self.compute)
         self.assertIn("chef-orchestrator_${version}_linux_arm64.tar.gz", self.compute)
         self.assertIn("SHA256SUMS", self.compute)
-        self.assertIn("https://ghcr.io/v2/{repo_path}/manifests/{required_tag}", self.compute)
+        self.assertIn(
+            'GHCR_OWNER="$owner" IMAGE_VERSION="$image_version" python3 - <<\'PYEOF\'',
+            self.compute,
+        )
+        self.assertIn('repo_path = f"{owner}/chef-relay"', self.compute)
+        self.assertIn(
+            'token_url = f"https://ghcr.io/token?scope=repository:{repo_path}:pull&service=ghcr.io"',
+            self.compute,
+        )
+        self.assertIn(
+            'for required_tag in (image_version, f"v{image_version}"):', self.compute
+        )
+        self.assertIn(
+            'manifest_url = f"https://ghcr.io/v2/{repo_path}/manifests/{required_tag}"',
+            self.compute,
+        )
+        self.assertIn("if missing_tags:", self.compute)
         self.assertIn('if release_is_complete "$existing_tag"; then', self.compute)
         self.assertIn('tag_exists="true"', self.compute)
         self.assertIn("tag_exists=$tag_exists", self.compute)
@@ -395,6 +421,8 @@ class ReleaseArtifactContractTests(unittest.TestCase):
             "quoted_double.yaml": 'name: Bad\non: push\npermissions:\n  contents: "write"\njobs: {}\n',
             "flow_quoted.yml": "name: Bad\non: push\npermissions: { contents: 'write' }\njobs: {}\n",
             "write_all_quoted.yml": "name: Bad\non: push\npermissions: 'write-all'\njobs: {}\n",
+            "quoted_key_write_all.yml": 'name: Bad\non: push\n"permissions": write-all\njobs: {}\n',
+            "single_quoted_key_map.yaml": "name: Bad\non: push\n'permissions':\n  contents: write\njobs: {}\n",
         }
         for filename, content in bad_workflows.items():
             with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmp:
@@ -411,6 +439,60 @@ class ReleaseArtifactContractTests(unittest.TestCase):
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("workflow-level write permissions", result.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            wf_dir = repo / ".github/workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "job-scoped.yml").write_text(
+                "name: Good\n"
+                "on: push\n"
+                "permissions: {}\n"
+                "jobs:\n"
+                "  release:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    permissions:\n"
+                "      contents: write\n"
+                "    steps:\n"
+                "      - run: echo ok\n"
+            )
+            result = subprocess.run(
+                ["bash", str(hygiene_script)],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertIn("OK: tooling hygiene", result.stdout)
+
+    def test_tooling_hygiene_fails_closed_when_required_linters_are_missing(self):
+        hygiene_script = ROOT / "tools/check-tooling-hygiene.sh"
+        required_linters = ("ruff", "shellcheck", "actionlint")
+        base_tools = ("bash", "git", "python3", "grep")
+        for missing in required_linters:
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "repo"
+                repo.mkdir()
+                subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+                fake_bin = Path(tmp) / "bin"
+                fake_bin.mkdir()
+                for tool in (*base_tools, *(t for t in required_linters if t != missing)):
+                    resolved = shutil.which(tool)
+                    if resolved:
+                        (fake_bin / tool).symlink_to(resolved)
+                env = os.environ.copy()
+                env["PATH"] = str(fake_bin)
+                result = subprocess.run(
+                    ["bash", str(hygiene_script)],
+                    cwd=repo,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("OK:", result.stdout)
+                self.assertIn(f"FAIL: {missing} is required on PATH", result.stderr)
 
     def test_release_build_ships_five_binaries_relay_config_and_checksums(self):
         script = (ROOT / "tools/release-build.sh").read_text()

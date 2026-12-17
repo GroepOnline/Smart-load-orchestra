@@ -80,6 +80,8 @@ jobs:
           fi
           echo "available disk ${avail_mib} MiB before verification"
       - uses: ./.github/actions/test-python
+      - &install-linters
+        uses: ./.github/actions/install-tooling-linters
       - &compiler
         name: Confirm native toolchain
         run: |
@@ -137,6 +139,7 @@ jobs:
       - *scope-cache
       - *disk-budget
       - uses: ./.github/actions/test-python
+      - *install-linters
       - *compiler
       - *build
       - *non-cluster

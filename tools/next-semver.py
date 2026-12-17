@@ -52,10 +52,17 @@ def _split_paragraphs(message: str) -> list[list[str]]:
 def _is_trailer_paragraph(paragraph: list[str]) -> bool:
     if not paragraph or not TRAILER_RE.match(paragraph[0]):
         return False
-    return all(
-        line[:1].isspace() or bool(TRAILER_RE.match(line))
-        for line in paragraph[1:]
-    )
+    in_breaking = False
+    for line in paragraph:
+        if in_breaking:
+            continue
+        if BREAKING_FOOTER_RE.match(line):
+            in_breaking = True
+            continue
+        if line[:1].isspace() or TRAILER_RE.match(line):
+            continue
+        return False
+    return True
 
 
 def _has_breaking_footer(paragraphs: list[list[str]]) -> bool:

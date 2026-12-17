@@ -220,7 +220,8 @@ jobs:
               version_tags+=(-t "$candidate")
             fi
           done
-          is_highest_stable="$(VERSION="$version" git tag -l 'v*' | VERSION="$version" python3 - <<'PYEOF'
+          tags_list="$(git tag -l 'v*')"
+          is_highest_stable="$(VERSION="$version" TAGS_LIST="$tags_list" python3 - <<'PYEOF'
           import os
           import re
           import sys
@@ -233,7 +234,7 @@ jobs:
               sys.exit(0)
           cur_tuple = tuple(int(g) for g in m.groups())
           highest = cur_tuple
-          for line in sys.stdin:
+          for line in os.environ["TAGS_LIST"].splitlines():
               tm = stable_re.match(line.strip())
               if tm:
                   t = tuple(int(g) for g in tm.groups())
