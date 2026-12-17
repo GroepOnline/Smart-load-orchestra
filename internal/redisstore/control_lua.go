@@ -62,6 +62,9 @@ var controlJobConcurrencyMigrateLegacyLua string
 //go:embed lua/control_job_concurrency_activate_migration.lua
 var controlJobConcurrencyActivateMigrationLua string
 
+//go:embed lua/control_job_index_backfill_entry.lua
+var controlJobIndexBackfillEntryLua string
+
 //go:embed lua/control_job_index_backfill_complete.lua
 var controlJobIndexBackfillCompleteLua string
 
@@ -170,6 +173,8 @@ var (
 	ControlJobConcurrencyMigrateLegacy = newScript("control_job_concurrency_migrate_legacy", controlJobConcurrencyMigrateLegacyLua)
 	// ControlJobConcurrencyActivateMigration atomically publishes durable migration completion and exact-ID activation.
 	ControlJobConcurrencyActivateMigration = newScript("control_job_concurrency_activate_migration", controlJobConcurrencyActivateMigrationLua)
+	// ControlJobIndexBackfillEntry atomically rechecks live job state before backfilling its secondary indexes.
+	ControlJobIndexBackfillEntry = newScript("control_job_index_backfill_entry", controlJobIndexBackfillEntryLua)
 	// ControlJobIndexBackfillComplete atomically publishes durable secondary-index backfill completion.
 	ControlJobIndexBackfillComplete = newScript("control_job_index_backfill_complete", controlJobIndexBackfillCompleteLua)
 	// ControlPRAdmissionBarrierAcquire atomically acquires or refreshes a pull-request admission barrier.
@@ -239,6 +244,7 @@ var ControlScripts = []*Script{
 	ControlJobConcurrencyReleaseHolder,
 	ControlJobConcurrencyMigrateLegacy,
 	ControlJobConcurrencyActivateMigration,
+	ControlJobIndexBackfillEntry,
 	ControlJobIndexBackfillComplete,
 	ControlPRAdmissionBarrierAcquire,
 	ControlPRAdmissionBarrierRelease,
