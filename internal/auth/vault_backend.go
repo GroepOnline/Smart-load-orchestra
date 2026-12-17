@@ -84,6 +84,20 @@ func NewVaultBackend(cfg VaultBackendConfig) (Backend, error) {
 
 func (*vaultBackend) Provider() string { return "vault" }
 
+// Close releases idle HTTP connections held by the Vault backend client.
+func (b *vaultBackend) Close() error {
+	if b == nil || b.client == nil {
+		return nil
+	}
+	if closer, ok := b.client.(io.Closer); ok {
+		return closer.Close()
+	}
+	if ci, ok := b.client.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
+	return nil
+}
+
 func validateVaultURI(uri string) (string, error) {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(uri), "/")
 	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00?#") {

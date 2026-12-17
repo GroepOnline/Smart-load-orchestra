@@ -5,6 +5,11 @@
 -- ARGV[2] = sealed_payload
 -- ARGV[3] = ttl_ms (positive integer)
 -- Returns 1 or redis.error_reply.
+--
+-- PEXPIRE NX/GT maintains a monotonic upper-bound GC TTL on the shared attempt
+-- hash without expanding acl_control beyond existing commands (no HPEXPIRE).
+-- Per-handle expiry is enforced on read via the AEAD-authenticated expires_at
+-- timestamp inside sealed_payload.
 
 local handle_id = ARGV[1]
 local sealed_payload = ARGV[2]

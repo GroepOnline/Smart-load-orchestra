@@ -769,7 +769,7 @@ func TestEncryptedRedisLedgerMultiMintMultiReplicaAndZeroPlaintext(t *testing.T)
 	env.fake.mu.Unlock()
 }
 
-func TestIssueCredentialsSkipsReceiptWhenHandleIDEmpty(t *testing.T) {
+func TestIssueCredentialsPreservesIdempotencyWithoutHandleIDOrLoader(t *testing.T) {
 	env := newNodeTestEnv(t)
 	var mints atomic.Int32
 	broker := &stubCredentialBroker{
@@ -807,14 +807,128 @@ func TestIssueCredentialsSkipsReceiptWhenHandleIDEmpty(t *testing.T) {
 		t.Fatalf("first mint status=%d body=%s", rec1.Code, rec1.Body.String())
 	}
 
-	// Repeating the same Idempotency-Key must not hit a guaranteed 409 Conflict
-	// from an unreplayable receipt.
+	// Repeating the same Idempotency-Key must preserve idempotency (fail closed
+	// with 409 Conflict when the handle cannot be loaded) and never mint a second
+	// token or persist plaintext tokens in Redis.
 	rec2 := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials", nil, map[string]string{
 		"Idempotency-Key": "cred-empty-hdl",
 		"X-Fence-Token":   fence,
 	})
-	if rec2.Code != http.StatusOK {
-		t.Fatalf("repeat call with empty handle_id status=%d want 200 body=%s", rec2.Code, rec2.Body.String())
+	if rec2.Code != http.StatusConflict {
+		t.Fatalf("repeat call with unresolvable empty handle_id status=%d want 409 body=%s", rec2.Code, rec2.Body.String())
+	}
+	if mints.Load() != 1 {
+		t.Fatalf("mints=%d, want 1 (retry must not mint a fresh token)", mints.Load())
+	}
+
+	// Verify a broker without CredentialHandleLoader also records idempotency
+	// without plaintext tokens and fails closed on retry instead of minting twice.
+	var legacyMints atomic.Int32
+	legacy := &legacyOnlyCredentialBroker{}
+	env.svc.deps.Credentials = &legacyCountingBroker{inner: legacy, mints: &legacyMints}
+	rec3 := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials", nil, map[string]string{
+		"Idempotency-Key": "cred-no-loader",
+		"X-Fence-Token":   fence,
+	})
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("legacy first mint status=%d body=%s", rec3.Code, rec3.Body.String())
+	}
+	rec4 := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials", nil, map[string]string{
+		"Idempotency-Key": "cred-no-loader",
+		"X-Fence-Token":   fence,
+	})
+	if rec4.Code != http.StatusConflict {
+		t.Fatalf("legacy repeat call status=%d want 409 body=%s", rec4.Code, rec4.Body.String())
+	}
+	if legacyMints.Load() != 1 {
+		t.Fatalf("legacy mints=%d, want 1", legacyMints.Load())
+	}
+
+	env.fake.mu.Lock()
+	defer env.fake.mu.Unlock()
+	for k, hash := range env.fake.db {
+		if !strings.HasPrefix(k, "{tenant:node-test}:idem:") {
+			continue
+		}
+		for field, val := range hash {
+			if strings.Contains(val, "tok-no-handle-") || strings.Contains(val, "legacy-broker-tok-") {
+				t.Fatalf("plaintext token leaked in Redis key %s field %s: %s", k, field, val)
+			}
+		}
+	}
+}
+
+type legacyCountingBroker struct {
+	inner *legacyOnlyCredentialBroker
+	mints *atomic.Int32
+}
+
+func (b *legacyCountingBroker) IssueAttemptToken(ctx context.Context, req CredentialRequest) (IssuedCredential, error) {
+	b.mints.Add(1)
+	return b.inner.IssueAttemptToken(ctx, req)
+}
+
+func (b *legacyCountingBroker) RevokeAttemptToken(ctx context.Context, attemptID string) error {
+	return b.inner.RevokeAttemptToken(ctx, attemptID)
+}
+
+func TestIssueCredentialsCompensatingRevokeOnReceiptPersistFailure(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-a", "untrusted", true, []string{"attempt_git"})
+	attemptID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+
+	h := testHandler(t, env, sysID)
+	claimRec := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attemptID}, map[string]string{"Idempotency-Key": "claim-comp-rev"})
+	if claimRec.Code != http.StatusOK {
+		t.Fatalf("claim status=%d body=%s", claimRec.Code, claimRec.Body.String())
+	}
+	var att Attempt
+	_ = json.Unmarshal(claimRec.Body.Bytes(), &att)
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var (
+		revokeCalls    atomic.Int32
+		revokeCtxErr   error
+		revokeDeadline bool
+	)
+	env.svc.deps.Credentials = &stubCredentialBroker{
+		issueFn: func(_ context.Context, req CredentialRequest) (IssuedCredential, error) {
+			// Cancel caller context immediately after minting so persistCredentialIdemReceipt fails.
+			cancel()
+			return IssuedCredential{
+				SecretRef: req.SecretRef.ID,
+				Token:     "tok-persist-fail",
+				ExpiresAt: env.clock.Now().UTC().Add(req.LeaseTTL),
+				HandleID:  "hdl_persist_fail",
+			}, nil
+		},
+		revokeFn: func(ctx context.Context, gotAttemptID string) error {
+			if gotAttemptID != attemptID {
+				t.Errorf("compensating revoke attemptID=%q, want %q", gotAttemptID, attemptID)
+			}
+			revokeCtxErr = ctx.Err()
+			_, revokeDeadline = ctx.Deadline()
+			revokeCalls.Add(1)
+			return nil
+		},
+	}
+
+	_, _, _, err := env.svc.IssueAttemptCredentials(reqCtx, sysID, attemptID, att.FenceToken, "cred-persist-fail", nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("IssueAttemptCredentials err=%v, want context.Canceled", err)
+	}
+	if revokeCalls.Load() != 1 {
+		t.Fatalf("compensating revoke calls=%d, want 1", revokeCalls.Load())
+	}
+	if revokeCtxErr != nil {
+		t.Fatalf("compensating revoke received cancelled ctx: %v", revokeCtxErr)
+	}
+	if !revokeDeadline {
+		t.Fatal("compensating revoke context must have a bounded deadline")
 	}
 }
 

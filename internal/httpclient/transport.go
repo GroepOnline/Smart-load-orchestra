@@ -26,6 +26,12 @@ func (t agentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.breaker.RoundTrip(t.base, req)
 }
 
+func (t agentTransport) CloseIdleConnections() {
+	if ci, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
+}
+
 // RoundTrip applies breaker b to base. An open circuit returns a
 // *CircuitOpenError without touching the network.
 func (b *Breaker) RoundTrip(base http.RoundTripper, req *http.Request) (*http.Response, error) {
@@ -91,6 +97,12 @@ type breakerTransport struct {
 
 func (t breakerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.breaker.roundTrip(t.base, req, t.inconclusive)
+}
+
+func (t breakerTransport) CloseIdleConnections() {
+	if ci, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
 }
 
 // Client is the standard-library outbound HTTP client with the mandatory

@@ -404,3 +404,68 @@ func TestBuildNodeBrokerAndPresignerValidationErrors(t *testing.T) {
 		t.Fatal("expected error when CHEF_STORAGE_ENDPOINT is set without bucket/role/creds")
 	}
 }
+
+func TestBuildNodeCredentialBrokerClosesVaultOnError(t *testing.T) {
+	cfg, err := loadControlPlaneFile("../../configs/control-plane.json")
+	if err != nil {
+		t.Fatalf("loadControlPlaneFile: %v", err)
+	}
+	contract := offlineContract{RunningLeaseTTLMS: 45000}
+	pin := startMiniHandlePin(t)
+
+	var connClosed sync.WaitGroup
+	connClosed.Add(1)
+	var sawClose sync.Once
+	vaultSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"data": map[string]any{
+					"value": "not-a-valid-32-byte-key",
+				},
+			},
+		})
+	}))
+	vaultSrv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			sawClose.Do(func() { connClosed.Done() })
+		}
+	}
+	vaultSrv.Start()
+	defer vaultSrv.Close()
+
+	// 1. Fail during ValidateHandleKey after Vault request: Vault backend idle
+	// connection must be closed via Resolver.Close().
+	t.Setenv("CHEF_GITHUB_API_BASE_URL", "http://127.0.0.1:9")
+	t.Setenv("CHEF_VAULT_ADDR", vaultSrv.URL)
+	t.Setenv("CHEF_VAULT_TOKEN", "vault-tok")
+	t.Setenv("CHEF_CREDENTIAL_LEDGER_KEY", "")
+	t.Setenv("CHEF_CREDENTIAL_LEDGER_KEY_FILE", "")
+	t.Setenv("CHEF_CREDENTIAL_LEDGER_KEY_REF", "vault:secret/data/bad-ledger-key")
+
+	if _, _, err := buildNodeCredentialBroker(cfg, contract, pin, redisstore.Pin{}); err == nil {
+		t.Fatal("expected ValidateHandleKey error for invalid Vault ledger key")
+	}
+
+	done := make(chan struct{})
+	go func() {
+		connClosed.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected Vault HTTP connection to be closed on ValidateHandleKey failure")
+	}
+
+	// 2. Fail during resolveHandleLedgerKeyConfig and NewResolver with Vault set.
+	t.Setenv("CHEF_CREDENTIAL_LEDGER_KEY_REF", "malformed-no-colon")
+	if _, _, err := buildNodeCredentialBroker(cfg, contract, pin, redisstore.Pin{}); err == nil {
+		t.Fatal("expected error for malformed CHEF_CREDENTIAL_LEDGER_KEY_REF with Vault configured")
+	}
+	t.Setenv("CHEF_CREDENTIAL_LEDGER_KEY_REF", "")
+	t.Setenv("CHEF_CREDENTIAL_LEDGER_KEY", testLedgerKeyHex)
+	t.Setenv("CHEF_SECRET_FILE_ROOT", filepath.Join(t.TempDir(), "nonexistent-root"))
+	if _, _, err := buildNodeCredentialBroker(cfg, contract, pin, redisstore.Pin{}); err == nil {
+		t.Fatal("expected NewResolver error for nonexistent CHEF_SECRET_FILE_ROOT")
+	}
+}

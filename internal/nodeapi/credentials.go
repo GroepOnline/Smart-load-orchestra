@@ -146,14 +146,10 @@ func (s *Service) replayIssuedCredential(ctx context.Context, attemptID string, 
 }
 
 func (s *Service) persistCredentialIdemReceipt(ctx context.Context, m attemptMutation, issued IssuedCredential, leaseTTL time.Duration) error {
-	if _, hasLoader := s.deps.Credentials.(CredentialHandleLoader); !hasLoader || strings.TrimSpace(issued.HandleID) == "" {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
-		return nil
-	}
 	receiptBody, err := json.Marshal(credentialIdemReceipt{
 		SecretRef: issued.SecretRef,
 		ExpiresAt: issued.ExpiresAt,
-		HandleID:  issued.HandleID,
+		HandleID:  strings.TrimSpace(issued.HandleID),
 	})
 	if err != nil {
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
@@ -168,6 +164,16 @@ func (s *Service) persistCredentialIdemReceipt(ctx context.Context, m attemptMut
 		return err
 	}
 	return nil
+}
+
+func (s *Service) compensateIssuedCredential(ctx context.Context, att Attempt, reason string) {
+	timeout := s.cfg.AcceptLeaseTTL
+	if s.cfg.WritePin.Timeout > 0 && s.cfg.WritePin.Timeout < timeout {
+		timeout = s.cfg.WritePin.Timeout
+	}
+	revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	s.revokeAttemptCredentials(revokeCtx, att, reason)
 }
 
 // IssueAttemptCredentials validates the live attempt lease, enforces
@@ -217,9 +223,11 @@ func (s *Service) IssueAttemptCredentials(ctx context.Context, sysID, attemptID 
 	body, err := json.Marshal(issued)
 	if err != nil {
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.compensateIssuedCredential(ctx, m.before, "credential_marshal_failed")
 		return IssuedCredential{}, 0, nil, err
 	}
 	if err := s.persistCredentialIdemReceipt(ctx, m, issued, leaseTTL); err != nil {
+		s.compensateIssuedCredential(ctx, m.before, "credential_receipt_persist_failed")
 		return IssuedCredential{}, 0, nil, err
 	}
 	s.emitCredentialAuditEvent(ctx, m.before, "attempt.credentials.issued", map[string]any{

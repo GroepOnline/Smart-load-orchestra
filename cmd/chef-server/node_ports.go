@@ -199,6 +199,14 @@ func resolveHandleLedgerKeyConfig(cfg controlPlaneFile) (auth.SecretRef, auth.Ba
 	return auth.SecretRef{}, nil, fmt.Errorf("node plane: CHEF_GITHUB_API_BASE_URL requires CHEF_CREDENTIAL_LEDGER_KEY, CHEF_CREDENTIAL_LEDGER_KEY_FILE, or CHEF_CREDENTIAL_LEDGER_KEY_REF")
 }
 
+func closeAuthBackends(backends []auth.Backend) {
+	for _, b := range backends {
+		if closer, ok := b.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	}
+}
+
 func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin) (nodeapi.DynamicCredentialBroker, *auth.Resolver, error) {
 	apiBaseURL := strings.TrimSpace(os.Getenv("CHEF_GITHUB_API_BASE_URL"))
 	if apiBaseURL == "" {
@@ -235,6 +243,7 @@ func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, p
 	}
 	handleKeyRef, extraBackend, err := resolveHandleLedgerKeyConfig(cfg)
 	if err != nil {
+		closeAuthBackends(custom)
 		return nil, nil, err
 	}
 	if extraBackend != nil {
@@ -246,9 +255,7 @@ func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, p
 		Custom:         custom,
 	})
 	if err != nil {
-		if closer, ok := extraBackend.(io.Closer); ok {
-			_ = closer.Close()
-		}
+		closeAuthBackends(custom)
 		return nil, nil, fmt.Errorf("node plane: secret resolver: %w", err)
 	}
 	broker, err := auth.NewGitHubAppBroker(auth.GitHubAppBrokerConfig{

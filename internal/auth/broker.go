@@ -458,6 +458,9 @@ func (b *GitHubAppBroker) LoadAttemptToken(ctx context.Context, attemptID, handl
 	if err != nil {
 		return "", err
 	}
+	if !payload.ExpiresAt.IsZero() && !b.now().Before(payload.ExpiresAt) {
+		return "", fmt.Errorf("%w: handle %q expired", ErrSecretNotFound, handleID)
+	}
 	return payload.Token, nil
 }
 
