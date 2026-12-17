@@ -94,9 +94,11 @@ jobs:
               continue
             fi
             if profile="$(python3 tools/validate-release-evidence.py --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" --expected-profile "$expected_profile" 2>"$evidence_dir/validate.err")"; then
-              echo "milestone_profile=$profile" >> "$GITHUB_ENV"
-              echo "milestone_run_id=$run_id" >> "$GITHUB_ENV"
-              echo "milestone_run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id" >> "$GITHUB_ENV"
+              {
+                echo "milestone_profile=$profile"
+                echo "milestone_run_id=$run_id"
+                echo "milestone_run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+              } >> "$GITHUB_ENV"
               echo "milestone evidence validated for profile $profile in run $run_id"
               validated=1
               break
@@ -110,9 +112,11 @@ jobs:
           fi
           fi
           git checkout --detach "$target"
-          echo "tag=$tag" >> "$GITHUB_ENV"
-          echo "version=$version" >> "$GITHUB_ENV"
-          echo "target=$target" >> "$GITHUB_ENV"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "target=$target"
+          } >> "$GITHUB_ENV"
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

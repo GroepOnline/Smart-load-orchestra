@@ -23,14 +23,19 @@ while IFS=$'\t' read -r meta path; do
   fi
 done < <(git ls-files -s -- 'tools/*.sh' 'scripts/*.sh')
 
-# 2. Check for top-level excessive (write) permissions in .github/workflows/*.yml.
-for wf in .github/workflows/*.yml; do
+# 2. Check for top-level excessive (write) permissions in .github/workflows/*.{yml,yaml}.
+for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
   [ -f "$wf" ] || continue
   if awk '
-    /^permissions:[[:space:]]*write-all/ { found=1 }
-    /^permissions:[[:space:]]*$/ { in_perm=1; next }
+    /^permissions:[[:space:]]*write-all([[:space:]]|$|#)/ { found=1 }
+    /^permissions:[[:space:]]*\{/ {
+      if ($0 ~ /:[[:space:]]*write([[:space:],}]|$)/) { found=1 }
+      if ($0 !~ /\}/) { in_perm=1 }
+      next
+    }
+    /^permissions:[[:space:]]*(#.*)?$/ { in_perm=1; next }
     in_perm && /^[^[:space:]#]/ { in_perm=0 }
-    in_perm && /^[[:space:]]+[A-Za-z0-9_-]+:[[:space:]]*write([[:space:]]|$|#)/ { found=1 }
+    in_perm && /^[[:space:]]+[A-Za-z0-9_-]+:[[:space:]]*write([[:space:],}]|$|#)/ { found=1 }
     END { exit(found ? 0 : 1) }
   ' "$wf"; then
     echo "FAIL: $wf declares workflow-level write permissions; set top-level permissions: {} and scope write permissions to the narrowest job with comments" >&2
@@ -40,7 +45,10 @@ done
 
 # 3. Run ruff when installed on PATH.
 if command -v ruff >/dev/null 2>&1; then
-  mapfile -t py_files < <(git ls-files -- 'tools/*.py' 'scripts/*.py' 'scripts/tests/*.py')
+  py_files=()
+  while IFS= read -r -d '' f; do
+    py_files+=("$f")
+  done < <(git ls-files -z -- 'tools/*.py' 'scripts/*.py' 'scripts/tests/*.py')
   if (( ${#py_files[@]} > 0 )); then
     if ! ruff check --isolated --select E4,E9,F,W "${py_files[@]}"; then
       failures=1
@@ -57,7 +65,10 @@ fi
 
 # 4. Run shellcheck when installed on PATH.
 if command -v shellcheck >/dev/null 2>&1; then
-  mapfile -t sh_files < <(git ls-files -- 'tools/*.sh' 'scripts/*.sh')
+  sh_files=()
+  while IFS= read -r -d '' f; do
+    sh_files+=("$f")
+  done < <(git ls-files -z -- 'tools/*.sh' 'scripts/*.sh')
   if (( ${#sh_files[@]} > 0 )); then
     if ! shellcheck "${sh_files[@]}"; then
       failures=1

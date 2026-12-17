@@ -163,7 +163,7 @@ jobs:
             return 0
           }
 
-          latest_tag="$(git tag --merged "$target" --list 'v*' --sort=-v:refname | head -n 1)"
+          latest_tag="$(git -c versionsort.suffix=- tag --merged "$target" --list 'v*' --sort=-v:refname | sed -n '1p')"
           existing_tags="$(git tag --points-at "$target" --list 'v*')"
           tag_exists="false"
           if [ -n "$existing_tags" ]; then

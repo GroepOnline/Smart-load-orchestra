@@ -49,14 +49,23 @@ def _split_paragraphs(message: str) -> list[list[str]]:
     return paragraphs
 
 
+def _is_trailer_paragraph(paragraph: list[str]) -> bool:
+    if not paragraph or not TRAILER_RE.match(paragraph[0]):
+        return False
+    return all(
+        line[:1].isspace() or bool(TRAILER_RE.match(line))
+        for line in paragraph[1:]
+    )
+
+
 def _has_breaking_footer(paragraphs: list[list[str]]) -> bool:
-    """Return True if the trailing footer paragraph has a BREAKING CHANGE trailer."""
-    if len(paragraphs) < 2:
-        return False
-    footer_block = paragraphs[-1]
-    if not TRAILER_RE.match(footer_block[0].strip()):
-        return False
-    return any(BREAKING_FOOTER_RE.match(line.strip()) for line in footer_block)
+    """Return True if any trailing trailer paragraph has a BREAKING CHANGE trailer."""
+    for paragraph in reversed(paragraphs[1:]):
+        if not _is_trailer_paragraph(paragraph):
+            return False
+        if any(BREAKING_FOOTER_RE.match(line) for line in paragraph):
+            return True
+    return False
 
 
 def _classify_message(message: str) -> str:

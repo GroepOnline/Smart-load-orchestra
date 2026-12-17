@@ -76,7 +76,11 @@ class NextSemVerTests(unittest.TestCase):
         non_breaking = [
             "docs: add example\n\nExample:\nBREAKING CHANGE: just an example",
             "docs: add example\n\nBREAKING CHANGE: quoted in body\n\nMore body text.",
+            "docs: add example\n\nBREAKING CHANGE: quoted in body\n\nMore body text.\n\nSigned-off-by: Bob <bob@example.com>",
             "docs: add example\n\nHere is a sample:\nBREAKING-CHANGE: sample only",
+            "fix: repair\n\nRefs #42\nNot a trailer line\nBREAKING CHANGE: not a footer",
+            "fix: repair\n\nRefs #42\n  BREAKING CHANGE: indented continuation",
+            "fix: repair\n\n  BREAKING CHANGE: indented first line",
         ]
         for msg in non_breaking:
             with self.subTest(msg=msg):
@@ -89,6 +93,8 @@ class NextSemVerTests(unittest.TestCase):
             "fix: repair\n\nBody text.\n\nBREAKING-CHANGE: drop old endpoint",
             "fix: repair\n\nBody text.\n\nRefs #42\nBREAKING CHANGE: drop old endpoint",
             "fix: repair\n\nBREAKING CHANGE: drop old endpoint\nReviewed-by: Alice",
+            "fix: repair\n\nBody text.\n\nBREAKING CHANGE: drop old endpoint\n\nCo-authored-by: Alice <alice@example.com>",
+            "fix: repair\n\nBREAKING-CHANGE: drop old endpoint\n  with indented continuation\n\nSigned-off-by: Bob <bob@example.com>",
         ]
         for msg in real_footers:
             with self.subTest(msg=msg):
@@ -234,6 +240,11 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         self.assertIn(
             'if git rev-parse --verify --quiet "refs/tags/$next_tag"', self.compute
         )
+        self.assertIn(
+            "git -c versionsort.suffix=- tag --merged \"$target\" --list 'v*' --sort=-v:refname | sed -n '1p'",
+            self.compute,
+        )
+        self.assertNotIn("| head -n 1", self.compute)
         self.assertIn('} >> "$GITHUB_OUTPUT"', self.compute)
 
     def test_waits_bounded_for_pending_checks_and_rejects_failures(self):
@@ -302,6 +313,12 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         steps = release["jobs"]["release"]["steps"]
         self.assertEqual(steps[0]["with"]["fetch-depth"], 0)
         self.assertIs(steps[0]["with"]["persist-credentials"], False)
+        validate = next(
+            step
+            for step in steps
+            if step.get("name") == "Validate immutable tag target"
+        )
+        self.assertIn('} >> "$GITHUB_ENV"', validate["run"])
         verify = next(
             step
             for step in steps
@@ -356,6 +373,9 @@ class ReleaseArtifactContractTests(unittest.TestCase):
                 self.assertTrue(os.access(ROOT / relative, os.X_OK))
 
     def test_tooling_hygiene_gate_passes(self):
+        script = (ROOT / "tools/check-tooling-hygiene.sh").read_text()
+        self.assertNotIn("mapfile", script)
+        self.assertIn(".github/workflows/*.yaml", script)
         result = subprocess.run(
             ["bash", str(ROOT / "tools/check-tooling-hygiene.sh")],
             cwd=ROOT,
@@ -363,6 +383,30 @@ class ReleaseArtifactContractTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_tooling_hygiene_rejects_commented_and_flow_style_workflow_write_permissions(
+        self,
+    ):
+        hygiene_script = ROOT / "tools/check-tooling-hygiene.sh"
+        bad_workflows = {
+            "commented.yaml": "name: Bad\non: push\npermissions: # comment\n  contents: write\njobs: {}\n",
+            "flow.yml": "name: Bad\non: push\npermissions: { contents: write }\njobs: {}\n",
+        }
+        for filename, content in bad_workflows.items():
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+                wf_dir = repo / ".github/workflows"
+                wf_dir.mkdir(parents=True)
+                (wf_dir / filename).write_text(content)
+                result = subprocess.run(
+                    ["bash", str(hygiene_script)],
+                    cwd=repo,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("workflow-level write permissions", result.stderr)
 
     def test_release_build_ships_five_binaries_relay_config_and_checksums(self):
         script = (ROOT / "tools/release-build.sh").read_text()
