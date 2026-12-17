@@ -16,6 +16,7 @@ type sentinelWorkflowTrustConfig struct {
 	SchemaVersion     int               `json:"schema_version"`
 	Workflows         map[string]string `json:"workflows"`
 	ContractWorkflows map[string]string `json:"contract_workflows"`
+	ContractScripts   map[string]string `json:"contract_scripts"`
 }
 
 func readSentinelWorkflowTrustConfig(t *testing.T) sentinelWorkflowTrustConfig {
@@ -53,6 +54,116 @@ func requirePinnedWorkflowDigest(t *testing.T, path, configKey, pinned string) {
 	}
 }
 
+func stripLineHashComment(line string, requireSpaceBeforeHash bool) string {
+	inSingle := false
+	inDouble := false
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' && (inDouble || (inSingle && !requireSpaceBeforeHash)) {
+			escaped = true
+			continue
+		}
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+			continue
+		}
+		if ch == '"' && !inSingle {
+			inDouble = !inDouble
+			continue
+		}
+		if ch == '#' && !inSingle && !inDouble {
+			if !requireSpaceBeforeHash || i == 0 || line[i-1] == ' ' || line[i-1] == '\t' {
+				return strings.TrimRight(line[:i], " \t")
+			}
+		}
+	}
+	return strings.TrimRight(line, " \t")
+}
+
+func stripHashComments(script string, requireSpaceBeforeHash bool) string {
+	rawLines := strings.Split(strings.ReplaceAll(script, "\r\n", "\n"), "\n")
+	active := make([]string, 0, len(rawLines))
+	for _, line := range rawLines {
+		cleaned := stripLineHashComment(line, requireSpaceBeforeHash)
+		if strings.TrimSpace(cleaned) == "" {
+			continue
+		}
+		active = append(active, cleaned)
+	}
+	return "\n" + strings.Join(active, "\n") + "\n"
+}
+
+func stripPythonComments(script string) string {
+	return stripHashComments(script, false)
+}
+
+func stripShellComments(script string) string {
+	return stripHashComments(script, true)
+}
+
+const canonicalDraftSentinelIf = "github.event_name == 'pull_request' && github.event.pull_request.draft == true"
+const canonicalDraftSentinelRun = "echo \"::error::draft PR is not admitted; ready_for_review reruns exact validation\"\nexit 1\n"
+
+func draftSentinelWorkflowContractErrors(raw []byte, expectedJobNames []string) []string {
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return []string{"workflow is not valid YAML: " + err.Error()}
+	}
+	jobs, ok := doc["jobs"].(map[string]any)
+	if !ok {
+		return []string{"workflow jobs are not an object"}
+	}
+	jobNames := make(map[string]int, len(jobs))
+	sentinelStepCount := 0
+	sentinelNameCount := 0
+	var errors []string
+	for jobID, rawJob := range jobs {
+		job, ok := rawJob.(map[string]any)
+		if !ok {
+			errors = append(errors, fmt.Sprintf("workflow job %q is not an object", jobID))
+			continue
+		}
+		if name, ok := job["name"].(string); ok {
+			jobNames[name]++
+		}
+		rawSteps, _ := job["steps"].([]any)
+		for _, rawStep := range rawSteps {
+			step, ok := rawStep.(map[string]any)
+			if !ok {
+				continue
+			}
+			if step["name"] != "Reject draft pull request" {
+				continue
+			}
+			sentinelNameCount++
+			if step["if"] == canonicalDraftSentinelIf && step["run"] == canonicalDraftSentinelRun {
+				sentinelStepCount++
+			}
+		}
+	}
+	for _, want := range expectedJobNames {
+		if jobNames[want] != 1 {
+			errors = append(errors, fmt.Sprintf("workflow missing active job name %q (count=%d)", want, jobNames[want]))
+		}
+	}
+	if sentinelStepCount != 1 {
+		errors = append(errors, fmt.Sprintf("workflow contains active canonical draft sentinel step %d times, want exactly 1", sentinelStepCount))
+	}
+	if sentinelNameCount != 1 {
+		errors = append(errors, fmt.Sprintf("workflow contains active draft sentinel step name %d times, want exactly 1", sentinelNameCount))
+	}
+	activeText := stripHashComments(string(raw), true)
+	if count := strings.Count(activeText, canonicalDraftSentinelStep); count != 1 {
+		errors = append(errors, fmt.Sprintf("workflow active text contains canonical draft sentinel step %d times, want exactly 1", count))
+	}
+	return errors
+}
+
 // TestDraftVerificationSentinelWorkflowContract pins the exact trusted
 // workflow bytes and canonical sentinel implementation. Suppression is only an
 // optimization: semantic YAML-equivalent rewrites intentionally do not inherit
@@ -64,26 +175,26 @@ func TestDraftVerificationSentinelWorkflowContract(t *testing.T) {
 		t.Fatalf("sentinel workflow trust config covers %d workflows, want exactly 2", len(config.Workflows))
 	}
 	for _, test := range []struct {
-		path      string
-		configKey string
-		fragments []string
+		path             string
+		configKey        string
+		expectedJobNames []string
 	}{
 		{
 			path:      "../../.github/workflows/verify.yml",
 			configKey: ".github/workflows/verify.yml",
-			fragments: []string{
-				"name: verify (amd64)",
-				"name: verify (arm64)",
-				"name: verify-cluster\n",
-				"name: verify-cluster (arm64)",
-				"name: verify\n",
+			expectedJobNames: []string{
+				"verify (amd64)",
+				"verify (arm64)",
+				"verify-cluster",
+				"verify-cluster (arm64)",
+				"verify",
 			},
 		},
 		{
 			path:      "../../.github/workflows/hygiene.yml",
 			configKey: ".github/workflows/hygiene.yml",
-			fragments: []string{
-				"name: Structural hygiene",
+			expectedJobNames: []string{
+				"Structural hygiene",
 			},
 		},
 	} {
@@ -96,18 +207,35 @@ func TestDraftVerificationSentinelWorkflowContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		workflow := string(raw)
-		for _, want := range test.fragments {
-			if !strings.Contains(workflow, want) {
-				t.Errorf("%s missing verification contract fragment %q", test.path, want)
-			}
+		if problems := draftSentinelWorkflowContractErrors(raw, test.expectedJobNames); len(problems) != 0 {
+			t.Errorf("%s failed draft sentinel contract: %s", test.path, strings.Join(problems, "; "))
 		}
-		if count := strings.Count(workflow, canonicalDraftSentinelStep); count != 1 {
-			t.Errorf("%s contains canonical draft sentinel step %d times, want exactly 1", test.path, count)
-		}
-		if count := strings.Count(workflow, "Reject draft pull request"); count != 1 {
-			t.Errorf("%s contains draft sentinel step name %d times, want exactly 1", test.path, count)
-		}
+	}
+}
+
+func TestDraftVerificationSentinelWorkflowContractRejectsCommentedDecoys(t *testing.T) {
+	t.Parallel()
+	verifyRaw, err := os.ReadFile("../../.github/workflows/verify.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commentedJob := strings.Replace(string(verifyRaw), "    name: verify (amd64)", "    # name: verify (amd64)", 1)
+	if problems := draftSentinelWorkflowContractErrors([]byte(commentedJob), []string{"verify (amd64)", "verify (arm64)", "verify-cluster", "verify-cluster (arm64)", "verify"}); len(problems) == 0 {
+		t.Fatal("commented-out verify job name unexpectedly passed draft sentinel workflow contract")
+	}
+
+	hygieneRaw, err := os.ReadFile("../../.github/workflows/hygiene.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commentedSentinel := strings.Replace(
+		string(hygieneRaw),
+		canonicalDraftSentinelStep,
+		"# "+strings.ReplaceAll(canonicalDraftSentinelStep, "\n", "\n# "),
+		1,
+	)
+	if problems := draftSentinelWorkflowContractErrors([]byte(commentedSentinel), []string{"Structural hygiene"}); len(problems) == 0 {
+		t.Fatal("commented-out draft sentinel step unexpectedly passed draft sentinel workflow contract")
 	}
 }
 
@@ -195,16 +323,45 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 
 	const guard = "steps.draft_sentinel.outputs.sentinel_only != 'true'"
 	const summaryGuard = "always() && " + guard
+	allowedPreSentinelSteps := map[string]bool{
+		"Verify the runner toolchain": true,
+		"Checkout default branch":     true,
+	}
+	requiredGuardedSteps := []string{
+		"Ensure GitHub CLI",
+		"Set up Go",
+		"Build chef-cli",
+		"Ensure insight label exists",
+		"Collect error events",
+		"Triage and sync issues",
+		"Publish job summary",
+	}
+	guardedStepCounts := make(map[string]int, len(requiredGuardedSteps))
 	publishSummaryCount := 0
-	for index := classifyIndex + 1; index < len(steps); index++ {
-		name, _ := steps[index]["name"].(string)
+	for index, step := range steps {
+		if index == classifyIndex {
+			continue
+		}
+		name, _ := step["name"].(string)
+		if index < classifyIndex {
+			if !allowedPreSentinelSteps[name] {
+				errors = append(errors, fmt.Sprintf("pre-sentinel step %q must run after sentinel classification and be guarded by %q", name, guard))
+			}
+			continue
+		}
 		want := guard
 		if name == "Publish job summary" {
 			publishSummaryCount++
 			want = summaryGuard
 		}
-		if steps[index]["if"] != want {
+		if step["if"] != want {
 			errors = append(errors, fmt.Sprintf("post-sentinel step %q must be guarded by %q", name, want))
+		}
+		guardedStepCounts[name]++
+	}
+	for _, stepName := range requiredGuardedSteps {
+		if guardedStepCounts[stepName] != 1 {
+			errors = append(errors, fmt.Sprintf("workflow contains guarded post-sentinel step %q %d times, want exactly 1", stepName, guardedStepCounts[stepName]))
 		}
 	}
 	if publishSummaryCount != 1 {
@@ -216,6 +373,7 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 		errors = append(errors, "collect error events step must embed Python collection logic")
 		return errors
 	}
+	activeCollectRun := stripPythonComments(collectRun)
 	requiredFragments := []string{
 		"importlib.util.spec_from_file_location(\"error_to_insight_sentinel\", sentinel_path)",
 		"raw_jobs = sentinel_contract.fetch_jobs(repo, run_id, os.environ[\"GH_TOKEN\"])",
@@ -241,21 +399,22 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 		"runs = runs[:20]",
 	}
 	for _, fragment := range requiredFragments {
-		if !strings.Contains(collectRun, fragment) {
-			errors = append(errors, "collect error events step is missing sentinel wiring fragment "+fragment)
+		if !strings.Contains(activeCollectRun, fragment) {
+			errors = append(errors, "collect error events step is missing active sentinel wiring fragment "+fragment)
 		}
 	}
 	for _, callSite := range []string{
 		"\n    bind_sentinel_trust(run)\n",
 		"\n        bind_sentinel_trust(run)\n",
 	} {
-		if count := strings.Count(collectRun, callSite); count != 1 {
-			errors = append(errors, fmt.Sprintf("collect error events step contains sentinel trust call site %q %d times, want exactly 1", strings.TrimSpace(callSite), count))
+		if count := strings.Count(activeCollectRun, callSite); count != 1 {
+			errors = append(errors, fmt.Sprintf("collect error events step contains active sentinel trust call site %q %d times, want exactly 1", strings.TrimSpace(callSite), count))
 		}
 	}
 	triageRun, _ := steps[triageIndex]["run"].(string)
-	if !strings.Contains(triageRun, "--token-env GH_TOKEN") {
-		errors = append(errors, "triage step must pass the token through --token-env GH_TOKEN")
+	activeTriageRun := stripShellComments(triageRun)
+	if !strings.Contains(activeTriageRun, "--token-env GH_TOKEN") {
+		errors = append(errors, "triage step must actively pass the token through --token-env GH_TOKEN")
 	}
 	if triageIndex <= classifyIndex {
 		errors = append(errors, "triage step must run after sentinel classification")
@@ -263,10 +422,41 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	return errors
 }
 
+func sentinelClassifierContractErrors(raw []byte) []string {
+	active := stripPythonComments(string(raw))
+	requiredFragments := []string{
+		`MAX_WORKFLOW_BYTES = 1024 * 1024`,
+		`MAX_TRUST_CONFIG_BYTES = 64 * 1024`,
+		`MAX_JOBS_BYTES = 8 * 1024 * 1024`,
+		`MAX_JOBS_PAGES = 10`,
+		`class NoRedirect(urllib.request.HTTPRedirectHandler):`,
+		`"X-GitHub-Api-Version": "2026-03-10"`,
+		`"User-Agent": "chefgroep-exec-insight/0.1.0"`,
+		`jobs?filter=latest&per_page=100&page={page}`,
+		`accept="application/vnd.github.raw+json"`,
+		`def exact_failed_step_names(job):`,
+		`def validate_jobs_payload(data):`,
+		`def validate_trust_digest_map(value, expected_paths):`,
+		`def verify_pinned_file_digest(path, expected_digest, root, description):`,
+		`def trusted_workflow_digests(root):`,
+		`def sentinel_trust_evidence(run, repo, token, root="."):`,
+		`return head_blob == default_blob`,
+		`jobs response is incomplete`,
+		`except Exception as error:`,
+	}
+	var errors []string
+	for _, fragment := range requiredFragments {
+		if !strings.Contains(active, fragment) {
+			errors = append(errors, "sentinel classifier script is missing active contract fragment "+fragment)
+		}
+	}
+	return errors
+}
+
 // TestErrorToInsightWorkflowContract pins the workflow that embeds the Python
-// collector. The embedded program cannot be executed as a GitHub workflow in
-// unit tests, so exact bytes are the contract; changing them requires an
-// explicit digest update in the same reviewed change.
+// collector and the sentinel classifier script. The embedded program cannot be
+// executed as a GitHub workflow in unit tests, so exact bytes are the contract;
+// changing them requires an explicit digest update in the same reviewed change.
 func TestErrorToInsightWorkflowContract(t *testing.T) {
 	t.Parallel()
 	config := readSentinelWorkflowTrustConfig(t)
@@ -285,6 +475,61 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 	}
 	if problems := workflowSentinelWiringErrors(raw); len(problems) != 0 {
 		t.Fatalf("error-to-insight sentinel wiring drifted: %s", strings.Join(problems, "; "))
+	}
+
+	const scriptKey = "scripts/error_to_insight_sentinel.py"
+	if len(config.ContractScripts) != 1 {
+		t.Fatalf("sentinel workflow trust config covers %d contract scripts, want exactly 1", len(config.ContractScripts))
+	}
+	scriptPinned, ok := config.ContractScripts[scriptKey]
+	if !ok {
+		t.Fatalf("sentinel workflow trust config missing contract script %s", scriptKey)
+	}
+	requirePinnedWorkflowDigest(t, "../../"+scriptKey, scriptKey, scriptPinned)
+	scriptRaw, err := os.ReadFile("../../" + scriptKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := sentinelClassifierContractErrors(scriptRaw); len(problems) != 0 {
+		t.Fatalf("sentinel classifier contract drifted: %s", strings.Join(problems, "; "))
+	}
+}
+
+func TestSentinelClassifierContractRejectsDrift(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../scripts/error_to_insight_sentinel.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	classifier := string(raw)
+	for _, test := range []struct {
+		name   string
+		mutate func(string) string
+	}{
+		{
+			name: "missing head vs default equality check",
+			mutate: func(value string) string {
+				return strings.Replace(value, "return head_blob == default_blob", "return True", 1)
+			},
+		},
+		{
+			name: "commented out head vs default equality check",
+			mutate: func(value string) string {
+				return strings.Replace(value, "return head_blob == default_blob", "return True  # return head_blob == default_blob", 1)
+			},
+		},
+		{
+			name: "commented out verify_pinned_file_digest",
+			mutate: func(value string) string {
+				return strings.Replace(value, "def verify_pinned_file_digest(path, expected_digest, root, description):", "# def verify_pinned_file_digest(path, expected_digest, root, description):\ndef noop(path, expected_digest, root, description):", 1)
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if problems := sentinelClassifierContractErrors([]byte(test.mutate(classifier))); len(problems) == 0 {
+				t.Fatal("mutated sentinel classifier unexpectedly preserved the contract")
+			}
+		})
 	}
 }
 
@@ -308,6 +553,30 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 			},
 		},
 		{
+			name: "guarded setup step moved before classifier without guard",
+			mutate: func(value string) string {
+				ensureGH := "      - name: Ensure GitHub CLI\n        if: " + guard + "\n        run: bash tools/ensure-gh.sh\n\n"
+				ensureGHUnguarded := "      - name: Ensure GitHub CLI\n        run: bash tools/ensure-gh.sh\n\n"
+				withoutStep := strings.Replace(value, ensureGH, "", 1)
+				return strings.Replace(withoutStep, "      - name: Classify draft verification sentinel\n", ensureGHUnguarded+"      - name: Classify draft verification sentinel\n", 1)
+			},
+		},
+		{
+			name: "guarded setup step moved before classifier with guard",
+			mutate: func(value string) string {
+				ensureGH := "      - name: Ensure GitHub CLI\n        if: " + guard + "\n        run: bash tools/ensure-gh.sh\n\n"
+				withoutStep := strings.Replace(value, ensureGH, "", 1)
+				return strings.Replace(withoutStep, "      - name: Classify draft verification sentinel\n", ensureGH+"      - name: Classify draft verification sentinel\n", 1)
+			},
+		},
+		{
+			name: "unexpected step inserted before classifier",
+			mutate: func(value string) string {
+				extra := "      - name: Extra unguarded setup\n        run: echo hi\n\n"
+				return strings.Replace(value, "      - name: Classify draft verification sentinel\n", extra+"      - name: Classify draft verification sentinel\n", 1)
+			},
+		},
+		{
 			name: "summary loses failure tolerant guard",
 			mutate: func(value string) string {
 				return strings.Replace(value, "      - name: Publish job summary\n        if: "+summaryGuard, "      - name: Publish job summary\n        if: "+guard, 1)
@@ -326,9 +595,32 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 			},
 		},
 		{
+			name: "commented out jobs api budget",
+			mutate: func(value string) string {
+				return strings.Replace(value, "if job_lookups >= 20:", "# if job_lookups >= 20:\n                  if False:", 1)
+			},
+		},
+		{
+			name: "commented out sentinel trust call site",
+			mutate: func(value string) string {
+				return strings.Replace(value, "\n              bind_sentinel_trust(run)\n", "\n              # bind_sentinel_trust(run)\n", 1)
+			},
+		},
+		{
 			name: "missing triage token forwarding",
 			mutate: func(value string) string {
 				return strings.Replace(value, "--token-env GH_TOKEN", "--token-env OTHER_TOKEN", 1)
+			},
+		},
+		{
+			name: "commented out triage token forwarding",
+			mutate: func(value string) string {
+				return strings.Replace(
+					value,
+					"          \"${RUNNER_TEMP}/bin/chef-cli\" insight --token-env GH_TOKEN \"${args[@]}\" | tee \"${RUNNER_TEMP}/insight/summary.json\"",
+					"          # \"${RUNNER_TEMP}/bin/chef-cli\" insight --token-env GH_TOKEN \"${args[@]}\"\n          \"${RUNNER_TEMP}/bin/chef-cli\" insight \"${args[@]}\" | tee \"${RUNNER_TEMP}/insight/summary.json\"",
+					1,
+				)
 			},
 		},
 		{

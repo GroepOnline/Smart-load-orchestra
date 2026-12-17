@@ -272,10 +272,25 @@ def canonical_workflow_bytes(filename="verify.yml"):
     return (REPO / ".github" / "workflows" / filename).read_bytes()
 
 
+def canonical_script_bytes():
+    return SENTINEL_PATH.read_bytes()
+
+
 def write_default_workflow(root, filename, data):
     directory = Path(root) / ".github" / "workflows"
-    directory.mkdir(parents=True)
+    directory.mkdir(parents=True, exist_ok=True)
     (directory / filename).write_bytes(data)
+
+
+def write_contract_files(root, workflow_data=None, script_data=None):
+    write_default_workflow(
+        root,
+        "error-to-insight.yml",
+        canonical_workflow_bytes("error-to-insight.yml") if workflow_data is None else workflow_data,
+    )
+    script_target = Path(root) / "scripts" / "error_to_insight_sentinel.py"
+    script_target.parent.mkdir(parents=True, exist_ok=True)
+    script_target.write_bytes(canonical_script_bytes() if script_data is None else script_data)
 
 
 def write_trust_config(root):
@@ -289,6 +304,7 @@ class TrustedWorkflowTests(unittest.TestCase):
         workflow = canonical_workflow_bytes()
         with tempfile.TemporaryDirectory() as tmp:
             write_default_workflow(tmp, "verify.yml", workflow)
+            write_contract_files(tmp)
             write_trust_config(tmp)
             with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
                 self.assertTrue(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
@@ -299,7 +315,43 @@ class TrustedWorkflowTests(unittest.TestCase):
         workflow = canonical_workflow_bytes() + b"# drift\n"
         with tempfile.TemporaryDirectory() as tmp:
             write_default_workflow(tmp, "verify.yml", workflow)
+            write_contract_files(tmp)
             write_trust_config(tmp)
+            with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
+                self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
+
+    def test_contract_workflow_drift_is_not_trusted(self):
+        workflow = canonical_workflow_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            write_default_workflow(tmp, "verify.yml", workflow)
+            write_contract_files(tmp, workflow_data=canonical_workflow_bytes("error-to-insight.yml") + b"# drift\n")
+            write_trust_config(tmp)
+            with self.assertRaisesRegex(ValueError, "contract workflow"):
+                sentinel.trusted_workflow_digests(tmp)
+            with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
+                self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            write_default_workflow(tmp, "verify.yml", workflow)
+            write_contract_files(tmp)
+            config = json.loads((REPO / sentinel.SENTINEL_TRUST_CONFIG).read_text(encoding="utf-8"))
+            config["contract_workflows"][".github/workflows/error-to-insight.yml"] = "0" * 64
+            target = Path(tmp) / sentinel.SENTINEL_TRUST_CONFIG
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(config), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "contract workflow"):
+                sentinel.trusted_workflow_digests(tmp)
+            with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
+                self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
+
+    def test_contract_script_drift_is_not_trusted(self):
+        workflow = canonical_workflow_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            write_default_workflow(tmp, "verify.yml", workflow)
+            write_contract_files(tmp, script_data=canonical_script_bytes() + b"# drift\n")
+            write_trust_config(tmp)
+            with self.assertRaisesRegex(ValueError, "contract script"):
+                sentinel.trusted_workflow_digests(tmp)
             with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
                 self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
 

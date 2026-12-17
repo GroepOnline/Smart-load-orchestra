@@ -6,5 +6,8 @@
   },
   "contract_workflows": {
     ".github/workflows/error-to-insight.yml": "382aa1654bae6d970ca144b7fbe673d3372299cd67db8a05667be82cbd80a2e6"
+  },
+  "contract_scripts": {
+    "scripts/error_to_insight_sentinel.py": "6c172a2df4f612fcec259fcfa5e57808e7b1c300ef4a8b8fa30f646756430999"
   }
 }
