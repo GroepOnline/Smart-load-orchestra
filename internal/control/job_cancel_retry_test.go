@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -464,5 +465,53 @@ func TestCancelJobRetryRaceTerminalStateAbortsIdempotencyRecord(t *testing.T) {
 	ce2, ok := AsControlError(replayErr)
 	if !ok || ce2.StatusHint != 409 || ce2.Code != ErrCodeStateConflict || !strings.Contains(ce2.Error(), "terminal state") {
 		t.Fatalf("CancelJob retry with same key err=%v; want clean 409 terminal-state conflict (not stuck inflight)", replayErr)
+	}
+}
+
+type failPolicyScanStore struct {
+	*memStore
+	policyErr error
+}
+
+func (s *failPolicyScanStore) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	if kind == domain.KindPlatformPolicy && s.policyErr != nil {
+		return nil, "", s.policyErr
+	}
+	return s.memStore.Scan(ctx, kind, cursor, limit)
+}
+
+func TestCancelJobPropagatesPolicyLoadError(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "pol-err", "t-pol-err", domain.JobRunning)
+	injectedErr := errors.New("injected policy store outage")
+	policyStore := &failPolicyScanStore{memStore: h.store, policyErr: injectedErr}
+	h.svc.deps.Entities = policyStore
+
+	_, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-pol-err-k1"}, job.ID)
+	if !errors.Is(err, injectedErr) {
+		t.Fatalf("CancelJob under policy store outage err=%v; want injected policy store error", err)
+	}
+
+	// Job must remain uncancelled because cancellation failed before writing.
+	current, rev, err := h.svc.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("GetJob after policy load failure: %v", err)
+	}
+	if rev != 1 || current.State != domain.JobRunning {
+		t.Fatalf("job after policy load failure rev=%d state=%s; want rev=1 running", rev, current.State)
+	}
+
+	// Once the policy store recovers, retrying with the same Idempotency-Key must
+	// succeed because the pre-write policy load failure aborted the inflight key.
+	policyStore.policyErr = nil
+	cancelled, rev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-pol-err-k1"}, job.ID)
+	if err != nil {
+		t.Fatalf("CancelJob retry after policy store recovery: %v", err)
+	}
+	if rev != 2 || cancelled.State != domain.JobCancelled {
+		t.Fatalf("CancelJob retry rev=%d state=%s; want rev=2 cancelled", rev, cancelled.State)
 	}
 }

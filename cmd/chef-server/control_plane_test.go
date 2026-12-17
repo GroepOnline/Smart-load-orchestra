@@ -35,8 +35,8 @@ func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
 	if cfg.MutationJournalTTLMS <= 0 || cfg.MutationJournalIntervalMS <= 0 || cfg.MutationJournalBatchSize <= 0 {
 		t.Fatalf("mutation journal maintenance decoded as %+v", cfg)
 	}
-	if cfg.JobCancellationMaxAttempts <= 0 {
-		t.Fatalf("job cancellation max attempts decoded as %d", cfg.JobCancellationMaxAttempts)
+	if cfg.JobCancellationMaxAttempts == nil || *cfg.JobCancellationMaxAttempts <= 0 {
+		t.Fatalf("job cancellation max attempts decoded as %v", cfg.JobCancellationMaxAttempts)
 	}
 	if cfg.WorkflowConcurrencyMigrationScanBatchSize <= 0 || cfg.WorkflowConcurrencyMigrationRetryMS <= 0 {
 		t.Fatalf("workflow concurrency migration config decoded as %+v", cfg)
@@ -135,6 +135,58 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 		doc["workflow_concurrency_migration_retry_ms"] = 0
 	})); err == nil {
 		t.Fatal("zero workflow concurrency migration retry accepted")
+	}
+}
+
+func TestControlPlaneConfigJobCancellationMaxAttemptsCompat(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "configs", "control-plane.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeVariant := func(mutate func(map[string]any)) string {
+		t.Helper()
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		mutate(doc)
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "control-plane.json")
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	omittedCfg, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		delete(doc, "job_cancellation_max_attempts")
+	}))
+	if err != nil {
+		t.Fatalf("v1 config omitting job_cancellation_max_attempts failed to load: %v", err)
+	}
+	if omittedCfg.JobCancellationMaxAttempts == nil || *omittedCfg.JobCancellationMaxAttempts != defaultJobCancellationMaxAttempts || omittedCfg.jobCancellationMaxAttempts() != defaultJobCancellationMaxAttempts {
+		t.Fatalf("omitted job_cancellation_max_attempts = %v (%d); want %d", omittedCfg.JobCancellationMaxAttempts, omittedCfg.jobCancellationMaxAttempts(), defaultJobCancellationMaxAttempts)
+	}
+
+	explicitCfg, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["job_cancellation_max_attempts"] = 5
+	}))
+	if err != nil {
+		t.Fatalf("config with explicit job_cancellation_max_attempts=5 failed to load: %v", err)
+	}
+	if explicitCfg.jobCancellationMaxAttempts() != 5 {
+		t.Fatalf("explicit job_cancellation_max_attempts = %d; want 5", explicitCfg.jobCancellationMaxAttempts())
+	}
+
+	for _, badVal := range []int{0, -1} {
+		if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+			doc["job_cancellation_max_attempts"] = badVal
+		})); err == nil || !strings.Contains(err.Error(), "job_cancellation_max_attempts") {
+			t.Fatalf("job_cancellation_max_attempts=%d err=%v; want validation error", badVal, err)
+		}
 	}
 }
 
