@@ -51,7 +51,7 @@ var commands = map[string]commandFunc{
 	"register-toolchains": registerToolchainsCmd,
 	"health":              fixedGetCmd("/healthz"),
 	"ready":               fixedGetCmd("/readyz"),
-	"job":                 idGetCmd("job", "/v1/control/jobs/{id}"),
+	"job":                 jobCmd,
 	"attempt":             idGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
 	"system":              idGetCmd("system", "/v1/control/systems/{id}"),
 	"enrollment":          idGetCmd("enrollment", "/v1/node/enroll/{id}/status"),
@@ -105,7 +105,7 @@ Commands:
   register-toolchains  Probe node/python/rust/go exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
-  job          Inspect one control-plane job
+  job          Inspect, cancel, or retry a control-plane job
   attempt      Inspect one live runtime attempt
   system       Inspect one enrolled system
   enrollment   Inspect one node enrollment registration

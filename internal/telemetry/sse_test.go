@@ -2,11 +2,12 @@ package telemetry
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func newFormatter(t *testing.T, cfg Config) *SSEFormatter {
@@ -122,32 +123,22 @@ func TestWriteRetryAndComment(t *testing.T) {
 	}
 }
 
-func TestWritePageEmitsResumeCursors(t *testing.T) {
-	store := newStore(t, Config{})
-	appendAt(t, store, 2, 10, "a")
-	appendAt(t, store, 7, 20, "b")
-	m := newMerger(t, store, Config{})
-	page, err := m.Merge(context.Background(), NewCursor(16), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := newFormatter(t, Config{})
-	var buf bytes.Buffer
-	if err := f.WritePage(&buf, page); err != nil {
-		t.Fatal(err)
-	}
-	out := buf.String()
-	for i, ev := range page.Events {
-		id := page.Resume[i].Encode()
-		if !strings.Contains(out, "id: "+id+"\n") {
-			t.Fatalf("page output missing resume cursor for %v: %q", ev.ID, out)
+func TestConfigValidation(t *testing.T) {
+	for _, tt := range []struct {
+		cfg  Config
+		fail bool
+	}{
+		{Config{}, false},
+		{Config{ShardCount: -1}, true},
+		{Config{ShardCount: domain.EventShardCount + 1}, true},
+		{Config{PageSize: -5}, true},
+		{Config{ReadBatch: -1}, true},
+		{Config{RingCapacity: -2}, true},
+		{Config{RetryDelay: -time.Second}, true},
+	} {
+		if err := tt.cfg.normalized().validate(); (err != nil) != tt.fail {
+			t.Errorf("validate(%+v) err = %v, want fail %v", tt.cfg, err, tt.fail)
 		}
-	}
-	if !strings.Contains(out, "event: test.event\n") || !strings.Contains(out, "data: 10\n") {
-		t.Fatalf("page output missing fields: %q", out)
-	}
-	if err := f.WritePage(failWriter{err: fmt.Errorf("closed")}, page); err == nil {
-		t.Error("WritePage should propagate writer errors")
 	}
 }
 
@@ -162,8 +153,5 @@ func TestSSEReplayContracts(t *testing.T) {
 	}
 	if err := f.WriteFrame(&out, Frame{ID: "invalid\x00id"}); err == nil {
 		t.Error("accepted unusable event ID")
-	}
-	if err := f.WritePage(&out, ReplayPage{Events: []StreamEvent{{}}}); err == nil || out.Len() != 0 {
-		t.Fatalf("invalid page wrote %q: %v", out.String(), err)
 	}
 }

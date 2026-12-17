@@ -2043,6 +2043,130 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/jobs/{id}/cancel:
+    post:
+      operationId: CancelJob
+      summary: Cancel Job
+      description: Idempotently transitions an active job (queued, dispatching, running, or reconciling) to cancelled via revision-bound CAS, fences its active attempt lease, and releases tenant admission counters while preserving the job record and audit trail. Cancelling an already cancelled job returns 200 OK; cancelling a succeeded or failed job returns 409 Conflict.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/jobs/{id}/retry:
+    post:
+      operationId: RetryJob
+      summary: Retry Job
+      description: Clones the immutable specification of a terminal job (failed, cancelled, or succeeded) into a new queued job linked via retry_of_job_id and routes it through standard job admission, enforcing budgets, tenant quotas, deduplication policy, and CD freshness. Rejects active jobs with 409 Conflict.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: expected_dispatch_mode
+          in: query
+          description: Optional rollout-mode consistency evidence. When present, retry admission fails closed if the active platform policy uses a different dispatch mode.
+          required: false
+          schema:
+            type: string
+            enum:
+              - shadow
+              - canary
+              - live
+            x-enum-varnames:
+              - RetryJobExpectedDispatchModeShadow
+              - RetryJobExpectedDispatchModeCanary
+              - RetryJobExpectedDispatchModeLive
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/sources:
     get:
       operationId: ListSource
@@ -5626,6 +5750,11 @@ components:
             - succeeded
             - failed
             - cancelled
+        retry_of_job_id:
+          description: Optional source job identifier when this job was created by retrying an earlier terminal job.
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
         impact:
           type: object
           properties:
