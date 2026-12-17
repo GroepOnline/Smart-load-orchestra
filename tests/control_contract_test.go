@@ -105,9 +105,10 @@ func TestBootstrapRunnerLimits(t *testing.T) {
 		value int64
 		unit  string
 	}{
-		"burst_body":           {value: 100 * 1024 * 1024, unit: "bytes"},
-		"node_response_body":   {unit: "bytes"},
-		"command_output_drain": {unit: "milliseconds"},
+		"burst_body":                    {value: 100 * 1024 * 1024, unit: "bytes"},
+		"node_response_body":            {unit: "bytes"},
+		"command_output_drain":          {unit: "milliseconds"},
+		"job_cancellation_max_attempts": {unit: "attempts"},
 	}
 	counts := map[string]int{}
 	for _, limit := range policy.Limits {

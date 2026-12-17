@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -149,7 +150,11 @@ func parseJobActionRequest(action string, args []string, stderr io.Writer) (jobA
 	fs := pflag.NewFlagSet("job "+action, pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
-	idempotencyKey := fs.String("idempotency-key", "", "replay-safe Idempotency-Key header (generated if omitted)")
+	keyHelp := "replay-safe Idempotency-Key header (randomly generated with replay hint when omitted)"
+	if action == "cancel" {
+		keyHelp = "replay-safe Idempotency-Key header (derived deterministically from cancel parameters when omitted)"
+	}
+	idempotencyKey := fs.String("idempotency-key", "", keyHelp)
 	dryRun := fs.Bool("dry-run", false, "validate without persisting")
 	var expectedDispatchMode *string
 	if action == "retry" {
@@ -169,7 +174,7 @@ func parseJobActionRequest(action string, args []string, stderr io.Writer) (jobA
 		return zero, err
 	}
 	explicitKey := fs.Changed("idempotency-key")
-	key, err := resolveIdempotencyKey(action, *idempotencyKey, explicitKey)
+	key, err := resolveIdempotencyKey(action, id, *dryRun, *idempotencyKey, explicitKey)
 	if err != nil {
 		return zero, err
 	}
@@ -240,13 +245,17 @@ func jobActionCmd(ctx context.Context, action string, args []string, stdout, std
 	return writeBody(stdout, body)
 }
 
-func resolveIdempotencyKey(action, raw string, explicit bool) (string, error) {
+func resolveIdempotencyKey(action, id string, dryRun bool, raw string, explicit bool) (string, error) {
 	if explicit {
 		key := strings.TrimSpace(raw)
 		if key == "" || len(key) > 256 || strings.ContainsAny(key, "\r\n") {
 			return "", fmt.Errorf("invalid --idempotency-key %q", raw)
 		}
 		return key, nil
+	}
+	if action == "cancel" {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("cancel\x00%s\x00%t", id, dryRun)))
+		return fmt.Sprintf("cli-cancel-%s", hex.EncodeToString(sum[:16])), nil
 	}
 	var buf [16]byte
 	if _, err := rand.Read(buf[:]); err != nil {

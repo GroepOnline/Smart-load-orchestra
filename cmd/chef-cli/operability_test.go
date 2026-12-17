@@ -146,6 +146,30 @@ func TestJobCancelAndRetryCommands(t *testing.T) {
 	if req.method != http.MethodPost || req.path != "/v1/control/jobs/job_01/cancel" || !strings.HasPrefix(req.key, "cli-cancel-") {
 		t.Fatalf("leading-flag cancel request = %+v", req)
 	}
+	firstDefaultCancelKey := req.key
+
+	// Re-running job cancel without --idempotency-key derives the same key so
+	// retries after a timeout/dropped connection are deduplicated server-side.
+	if _, _, err := runCLI(t, []string{"job", "cancel", "job_01", "--endpoint", server.URL}, ""); err != nil {
+		t.Fatalf("second default job cancel: %v", err)
+	}
+	if req = lastReq(); req.key != firstDefaultCancelKey {
+		t.Fatalf("second default cancel key = %q; want deterministic %q", req.key, firstDefaultCancelKey)
+	}
+
+	// Distinct cancel parameters (--dry-run or different job id) derive distinct keys.
+	if _, _, err := runCLI(t, []string{"job", "cancel", "job_01", "--dry-run", "--endpoint", server.URL}, ""); err != nil {
+		t.Fatalf("dry-run default job cancel: %v", err)
+	}
+	if req = lastReq(); req.key == firstDefaultCancelKey || !strings.HasPrefix(req.key, "cli-cancel-") {
+		t.Fatalf("dry-run cancel key = %q; want distinct cli-cancel-* key from %q", req.key, firstDefaultCancelKey)
+	}
+	if _, _, err := runCLI(t, []string{"job", "cancel", "job_02", "--endpoint", server.URL}, ""); err != nil {
+		t.Fatalf("other-job default job cancel: %v", err)
+	}
+	if req = lastReq(); req.key == firstDefaultCancelKey || !strings.HasPrefix(req.key, "cli-cancel-") {
+		t.Fatalf("other-job cancel key = %q; want distinct cli-cancel-* key from %q", req.key, firstDefaultCancelKey)
+	}
 
 	if _, _, err := runCLI(t, []string{"job", "--endpoint=" + server.URL, "--dry-run", "retry", "job_01"}, ""); err != nil {
 		t.Fatalf("job retry with leading flags: %v", err)
@@ -158,15 +182,29 @@ func TestJobCancelAndRetryCommands(t *testing.T) {
 
 func TestJobActionValidationAndErrors(t *testing.T) {
 	isolateEnv(t)
-	for _, args := range [][]string{
-		{"job", "cancel", "--endpoint", "http://127.0.0.1:1"},
-		{"job", "--endpoint", "http://127.0.0.1:1", "retry"},
-		{"job", "retry", "job_01", "extra", "--endpoint", "http://127.0.0.1:1"},
-		{"job", "cancel", "job_01", "--idempotency-key", "", "--endpoint", "http://127.0.0.1:1"},
-		{"job", "retry", "job_01", "--expected-dispatch-mode", "bogus", "--endpoint", "http://127.0.0.1:1"},
+	t.Setenv(envAuthToken, "super-secret-bearer")
+	noRequestServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected HTTP request during CLI validation: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer noRequestServer.Close()
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"job", "cancel", "--endpoint", noRequestServer.URL}, "job cancel requires exactly one job id"},
+		{[]string{"job", "--endpoint", noRequestServer.URL, "retry"}, "job retry requires exactly one job id"},
+		{[]string{"job", "cancel", "job_01", "extra", "--endpoint", noRequestServer.URL}, "job cancel requires exactly one job id"},
+		{[]string{"job", "retry", "job_01", "extra", "--endpoint", noRequestServer.URL}, "job retry requires exactly one job id"},
+		{[]string{"job", "cancel", "job_01", "--idempotency-key", "", "--endpoint", noRequestServer.URL}, "invalid --idempotency-key"},
+		{[]string{"job", "cancel", "job_01", "--idempotency-key", "   ", "--endpoint", noRequestServer.URL}, "invalid --idempotency-key"},
+		{[]string{"job", "cancel", "job_01", "--idempotency-key", "bad\nkey", "--endpoint", noRequestServer.URL}, "invalid --idempotency-key"},
+		{[]string{"job", "retry", "job_01", "--expected-dispatch-mode", "bogus", "--endpoint", noRequestServer.URL}, "invalid --expected-dispatch-mode"},
 	} {
-		if _, _, err := runCLI(t, args, ""); err == nil {
-			t.Errorf("%v succeeded; want validation error", args)
+		_, _, err := runCLI(t, tc.args, "")
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v err = %v; want error containing %q", tc.args, err, tc.want)
 		}
 	}
 
@@ -180,11 +218,18 @@ func TestJobActionValidationAndErrors(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusConflict)
-		_, _ = io.WriteString(w, `{"title":"Conflict","detail":"job is active"}`)
+		_, _ = io.WriteString(w, `{"title":"Conflict","detail":"job is active super-secret-bearer"}`)
 	}))
 	defer server.Close()
 	if _, _, err := runCLI(t, []string{"job", "retry", "job_01", "--endpoint", server.URL}, ""); err == nil || !strings.Contains(err.Error(), "409") {
 		t.Fatalf("job retry conflict err = %v; want 409 error", err)
+	}
+	_, _, err := runCLI(t, []string{"job", "cancel", "job_01", "--endpoint", server.URL}, "")
+	if err == nil || !strings.Contains(err.Error(), "409") {
+		t.Fatalf("job cancel conflict err = %v; want 409 error", err)
+	}
+	if strings.Contains(err.Error(), "super-secret-bearer") || !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("job cancel error did not redact bearer token: %v", err)
 	}
 }
 

@@ -47,10 +47,13 @@ type controlPSILimits struct {
 	MaxAgeMs            int64 `json:"max_age_ms"`
 }
 
+const defaultJobCancellationMaxAttempts = 3
+
 type controlPlaneFile struct {
 	SchemaVersion                             int                     `json:"schema_version"`
 	IdempotencyInflightTTLMS                  int64                   `json:"idempotency_inflight_ttl_ms"`
 	PullRequestCancellationBarrierTTLMS       int64                   `json:"pull_request_cancellation_barrier_ttl_ms"`
+	JobCancellationMaxAttempts                *int                    `json:"job_cancellation_max_attempts"`
 	IdempotencyDoneTTLMS                      int64                   `json:"idempotency_done_ttl_ms"`
 	MutationJournalTTLMS                      int64                   `json:"mutation_journal_ttl_ms"`
 	MutationJournalIntervalMS                 int64                   `json:"mutation_journal_maintenance_interval_ms"`
@@ -129,12 +132,29 @@ type controlPlaneFile struct {
 	} `json:"ilb"`
 }
 
+func (cfg controlPlaneFile) jobCancellationMaxAttempts() int {
+	if cfg.JobCancellationMaxAttempts == nil {
+		return defaultJobCancellationMaxAttempts
+	}
+	return *cfg.JobCancellationMaxAttempts
+}
+
+func validateControlPlaneCancellation(cfg controlPlaneFile) error {
+	if cfg.PullRequestCancellationBarrierTTLMS < 0 {
+		return fmt.Errorf("control plane config pull request cancellation barrier ttl must be non-negative")
+	}
+	if cfg.JobCancellationMaxAttempts != nil && *cfg.JobCancellationMaxAttempts < 1 {
+		return fmt.Errorf("control plane config job_cancellation_max_attempts must be positive")
+	}
+	return nil
+}
+
 func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.SchemaVersion != 1 {
 		return fmt.Errorf("control plane config schema_version must be 1")
 	}
-	if cfg.PullRequestCancellationBarrierTTLMS < 0 {
-		return fmt.Errorf("control plane config pull request cancellation barrier ttl must be non-negative")
+	if err := validateControlPlaneCancellation(cfg); err != nil {
+		return err
 	}
 	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
 		return fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
@@ -193,6 +213,10 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	}
 	if err := validateControlPlaneFile(cfg); err != nil {
 		return cfg, err
+	}
+	if cfg.JobCancellationMaxAttempts == nil {
+		attempts := defaultJobCancellationMaxAttempts
+		cfg.JobCancellationMaxAttempts = &attempts
 	}
 	return cfg, nil
 }
@@ -326,6 +350,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		ApprovalPolicy:                    controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
 		ILBPolicy:                         controlILBPolicy(cfg),
 		PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
+		JobCancellationMaxAttempts:        cfg.jobCancellationMaxAttempts(),
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,

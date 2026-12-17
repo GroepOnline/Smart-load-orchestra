@@ -2,6 +2,7 @@
   "schema_version": 1,
   "idempotency_inflight_ttl_ms": 30000,
   "pull_request_cancellation_barrier_ttl_ms": 30000,
+  "job_cancellation_max_attempts": 3,
   "idempotency_done_ttl_ms": 86400000,
   "mutation_journal_ttl_ms": 172800000,
   "mutation_journal_maintenance_interval_ms": 5000,
