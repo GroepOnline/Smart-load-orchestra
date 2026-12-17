@@ -1075,16 +1075,7 @@ func (j *Job) Validate() error {
 	if err := j.validateKind(kind); err != nil {
 		return err
 	}
-	if err := checkNonEmpty(kind, "tenant_id", j.TenantID); err != nil {
-		return err
-	}
-	if err := checkRef(kind, "pool_id", j.PoolID, KindPool); err != nil {
-		return err
-	}
-	if err := checkRef(kind, "source_id", j.SourceID, KindSource); err != nil {
-		return err
-	}
-	if err := checkRef(kind, "profile_id", j.ProfileID, KindExecutionProfile); err != nil {
+	if err := j.validateRefs(); err != nil {
 		return err
 	}
 	if err := checkNonEmpty(kind, "trust_tier", j.TrustTier); err != nil {
@@ -1104,14 +1095,37 @@ func (j *Job) Validate() error {
 	if err := checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey); err != nil {
 		return err
 	}
-	if err := checkOptRef(kind, "budget_id", j.BudgetID, KindBudget); err != nil {
-		return err
-	}
 	if err := validateJobImpact(kind, "impact", j.Impact); err != nil {
 		return err
 	}
 	if !j.State.Valid() {
 		return invalid(kind, "state", fmt.Sprintf("invalid value %q", j.State))
+	}
+	return nil
+}
+
+func (j *Job) validateRefs() error {
+	const kind = KindJob
+	if err := checkNonEmpty(kind, "tenant_id", j.TenantID); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "pool_id", j.PoolID, KindPool); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "source_id", j.SourceID, KindSource); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "profile_id", j.ProfileID, KindExecutionProfile); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "budget_id", j.BudgetID, KindBudget); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "retry_of_job_id", j.RetryOfJobID, KindJob); err != nil {
+		return err
+	}
+	if j.RetryOfJobID != nil && *j.RetryOfJobID == j.ID {
+		return invalid(kind, "retry_of_job_id", "must not reference the job itself")
 	}
 	return nil
 }
