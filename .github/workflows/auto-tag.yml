@@ -140,8 +140,10 @@ jobs:
               "application/vnd.oci.image.manifest.v1+json",
               "application/vnd.docker.distribution.manifest.v2+json",
           ])
-          for candidate_tag in (image_version, f"v{image_version}"):
-              manifest_url = f"https://ghcr.io/v2/{repo_path}/manifests/{candidate_tag}"
+          # release.yml publishes both <version> and v<version> OCI tags; require both.
+          missing_tags = []
+          for required_tag in (image_version, f"v{image_version}"):
+              manifest_url = f"https://ghcr.io/v2/{repo_path}/manifests/{required_tag}"
               mreq = urllib.request.Request(
                   manifest_url,
                   method="HEAD",
@@ -150,11 +152,17 @@ jobs:
               try:
                   with urllib.request.urlopen(mreq, timeout=15) as mresp:
                       if mresp.status != 200:
-                          print(f"missing OCI tag ghcr.io/{repo_path}:{candidate_tag} (HTTP {mresp.status})", file=sys.stderr)
-                          sys.exit(1)
+                          missing_tags.append(
+                              f"ghcr.io/{repo_path}:{required_tag} (HTTP {mresp.status})"
+                          )
               except (urllib.error.URLError, TimeoutError) as exc:
-                  print(f"missing OCI tag ghcr.io/{repo_path}:{candidate_tag}: {exc}", file=sys.stderr)
-                  sys.exit(1)
+                  missing_tags.append(f"ghcr.io/{repo_path}:{required_tag} ({exc})")
+          if missing_tags:
+              print(
+                  "missing required OCI tag(s): " + ", ".join(missing_tags),
+                  file=sys.stderr,
+              )
+              sys.exit(1)
           PYEOF
             then
               echo "GHCR OCI image tags for $tag are incomplete or unverifiable" >&2

@@ -192,7 +192,10 @@ check_secrets_and_hygiene() {
   if [ -x "tools/check-todo-debt.sh" ]; then
     tools/check-todo-debt.sh
   fi
-  if [ -x "tools/check-tooling-hygiene.sh" ]; then
+  if [ -f "tools/check-tooling-hygiene.sh" ]; then
+    if [ ! -x "tools/check-tooling-hygiene.sh" ]; then
+      die "tools/check-tooling-hygiene.sh exists but is not executable (chmod +x)"
+    fi
     tools/check-tooling-hygiene.sh
   fi
   if command -v yq >/dev/null 2>&1; then

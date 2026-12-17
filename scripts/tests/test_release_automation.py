@@ -261,7 +261,7 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         self.assertIn("chef-orchestrator_${version}_linux_amd64.tar.gz", self.compute)
         self.assertIn("chef-orchestrator_${version}_linux_arm64.tar.gz", self.compute)
         self.assertIn("SHA256SUMS", self.compute)
-        self.assertIn("https://ghcr.io/v2/{repo_path}/manifests/{candidate_tag}", self.compute)
+        self.assertIn("https://ghcr.io/v2/{repo_path}/manifests/{required_tag}", self.compute)
         self.assertIn('if release_is_complete "$existing_tag"; then', self.compute)
         self.assertIn('tag_exists="true"', self.compute)
         self.assertIn("tag_exists=$tag_exists", self.compute)
@@ -391,6 +391,10 @@ class ReleaseArtifactContractTests(unittest.TestCase):
         bad_workflows = {
             "commented.yaml": "name: Bad\non: push\npermissions: # comment\n  contents: write\njobs: {}\n",
             "flow.yml": "name: Bad\non: push\npermissions: { contents: write }\njobs: {}\n",
+            "quoted_single.yml": "name: Bad\non: push\npermissions:\n  contents: 'write'\njobs: {}\n",
+            "quoted_double.yaml": 'name: Bad\non: push\npermissions:\n  contents: "write"\njobs: {}\n',
+            "flow_quoted.yml": "name: Bad\non: push\npermissions: { contents: 'write' }\njobs: {}\n",
+            "write_all_quoted.yml": "name: Bad\non: push\npermissions: 'write-all'\njobs: {}\n",
         }
         for filename, content in bad_workflows.items():
             with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmp:

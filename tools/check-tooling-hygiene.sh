@@ -27,15 +27,15 @@ done < <(git ls-files -s -- 'tools/*.sh' 'scripts/*.sh')
 for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
   [ -f "$wf" ] || continue
   if awk '
-    /^permissions:[[:space:]]*write-all([[:space:]]|$|#)/ { found=1 }
+    /^permissions:[[:space:]]*["'\'']?write-all["'\'']?([[:space:]]|$|#)/ { found=1 }
     /^permissions:[[:space:]]*\{/ {
-      if ($0 ~ /:[[:space:]]*write([[:space:],}]|$)/) { found=1 }
+      if ($0 ~ /:[[:space:]]*["'\'']?write["'\'']?([[:space:],}]|$)/) { found=1 }
       if ($0 !~ /\}/) { in_perm=1 }
       next
     }
     /^permissions:[[:space:]]*(#.*)?$/ { in_perm=1; next }
     in_perm && /^[^[:space:]#]/ { in_perm=0 }
-    in_perm && /^[[:space:]]+[A-Za-z0-9_-]+:[[:space:]]*write([[:space:],}]|$|#)/ { found=1 }
+    in_perm && /^[[:space:]]+["'\'']?[A-Za-z0-9_-]+["'\'']?:[[:space:]]*["'\'']?write["'\'']?([[:space:],}]|$|#)/ { found=1 }
     END { exit(found ? 0 : 1) }
   ' "$wf"; then
     echo "FAIL: $wf declares workflow-level write permissions; set top-level permissions: {} and scope write permissions to the narrowest job with comments" >&2
