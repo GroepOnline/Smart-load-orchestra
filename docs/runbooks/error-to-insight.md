@@ -30,10 +30,14 @@ structured error logs┘   per source        aggregate          comment once)
      suppression additionally requires immutable workflow provenance: the run's
      authoritative workflow path must be the canonical path for that display
      name, the workflow file at the run's exact head SHA must be byte-identical
-     to the trusted default-branch workflow, and that trusted workflow must still
-     contain the exact draft-guarded sentinel step. Any additional failing step,
-     missing jobs pagination evidence, missing or false trusted-workflow
-     provenance, or malformed sentinel shape disables suppression and leaves the
+     to the trusted default-branch workflow, and that trusted workflow must match
+     the pinned digest in `configs/sentinel-workflow-trust.json` for
+     the reviewed canonical sentinel implementation. The runtime deliberately
+     does not approximate YAML semantics: any workflow edit,
+     including a semantically equivalent spelling change, disables suppression
+     until the digest and contract evidence are updated in the same review. Any
+     additional failing step, missing jobs pagination evidence, missing or false
+     trusted-workflow provenance, or trusted-workflow digest mismatch leaves the
      run visible as a genuine failure candidate. The collector writes explicit
      `jobs_complete` and `sentinel_trusted` provenance into the bounded payload;
      the parser may suppress only when both are `true` and otherwise emits at
@@ -176,14 +180,25 @@ GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra \
   issues; a manual dry run can therefore contain zero workflow events even
   though the Actions run itself is red. If any other step or job fails, if the
   workflow path is not the canonical trusted path, if the head workflow blob
-  differs from the trusted default-branch workflow, or if jobs evidence is
-  incomplete/malformed, the suppression does not apply.
+  differs from the trusted default-branch workflow, if the trusted workflow
+  digest differs from the pinned canonical implementation, or if jobs evidence
+  is incomplete/malformed, the suppression does not apply.
 
 ## Security boundaries
 
 - The workflow checks out the **default branch**, never a pull-request head.
   A `workflow_run` from a fork therefore cannot execute modified code with the
   write-scoped token.
+- The pinned workflow digest is a drift/evolution tripwire, not a defence
+  against a malicious default-branch merge: the classifier itself executes from
+  that same trust domain. Its security value is that accidental or unreviewed
+  workflow drift fails open instead of being reinterpreted by approximate YAML
+  parsing. The pinned error-to-insight bytes are also covered by a structural
+  Go contract test using a real YAML parser: the exact classifier step,
+  downstream sentinel guards and collector wiring must remain present, so a
+  digest update cannot silently drop the suppression plumbing. That parser is
+  test evidence only; the runtime still trusts exact bytes rather than YAML
+  interpretation.
 - The token is read from an environment variable and sent only as a bearer
   header. Error messages include the response body snippet, never the token.
 - Log payloads redact values whose key contains `token`, `secret`, `password`,
