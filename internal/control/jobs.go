@@ -22,6 +22,88 @@ func (s *Service) GetJob(ctx context.Context, id string) (domain.Job, int64, err
 	return getEntity[domain.Job](ctx, s, domain.KindJob, id)
 }
 
+type jobCancelOutcome struct {
+	Job       domain.Job
+	Revision  int64
+	Cancelled bool
+}
+
+func (s *Service) cancelJobCAS(ctx context.Context, initial domain.Job, initialRev int64, opts MutateOptions) (jobCancelOutcome, error) {
+	const maxJobCancellationAttempts = 3
+	current := initial
+	currentRev := initialRev
+	var lastErr error
+	for attempt := 0; attempt < maxJobCancellationAttempts; attempt++ {
+		if !jobCancellationActive(current.State) {
+			return jobCancelOutcome{Job: current, Revision: currentRev, Cancelled: false}, nil
+		}
+		next := current
+		next.State = domain.JobCancelled
+		ifMatch := domain.ETag(currentRev)
+		putOpts := MutateOptions{
+			Precondition: Precondition{IfMatch: &ifMatch},
+			DryRun:       opts.DryRun,
+			Reviewer:     opts.Reviewer,
+			Scopes:       opts.Scopes,
+			TenantID:     opts.TenantID,
+		}
+		updated, rev, err := s.PutJob(ctx, current.ID, putOpts, next)
+		if err == nil {
+			return jobCancelOutcome{Job: updated, Revision: rev, Cancelled: true}, nil
+		}
+		if !retryablePullRequestCancellationError(err) {
+			return jobCancelOutcome{}, err
+		}
+		lastErr = err
+		reread, rereadRev, err := s.GetJob(ctx, current.ID)
+		if err != nil {
+			return jobCancelOutcome{}, err
+		}
+		current = reread
+		currentRev = rereadRev
+	}
+	return jobCancelOutcome{}, conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q cancellation exhausted revision retry budget", current.ID), lastErr)
+}
+
+// CancelJob idempotently transitions a single active Job to cancelled via the
+// revision-bound PutJob mutation journal, preserving its record and audit trail.
+func (s *Service) CancelJob(ctx context.Context, id string, opts MutateOptions) (domain.Job, int64, error) {
+	var zero domain.Job
+	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
+		return zero, 0, badRequest(err.Error(), err)
+	}
+	res, err := runIdempotent(ctx, s, opts, "cancel:job", id, map[string]string{"id": id}, id, "",
+		func(ctx context.Context, _ string, _ bool) (idemOutcome[domain.Job], error) {
+			return s.executeCancelJob(ctx, id, opts)
+		})
+	if err != nil {
+		return zero, 0, err
+	}
+	return res.Value, res.Revision, nil
+}
+
+func (s *Service) executeCancelJob(ctx context.Context, id string, opts MutateOptions) (idemOutcome[domain.Job], error) {
+	var zero idemOutcome[domain.Job]
+	current, curRev, err := s.GetJob(ctx, id)
+	if err != nil {
+		return zero, beforeSideEffects(err)
+	}
+	if current.State == domain.JobCancelled {
+		return idemOutcome[domain.Job]{Value: current, Revision: curRev, Status: 200}, nil
+	}
+	if !jobCancellationActive(current.State) {
+		return zero, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q in terminal state %q cannot be cancelled", id, current.State), nil))
+	}
+	outcome, err := s.cancelJobCAS(ctx, current, curRev, opts)
+	if err != nil {
+		return zero, err
+	}
+	if outcome.Job.State != domain.JobCancelled {
+		return zero, conflict(ErrCodeStateConflict, fmt.Sprintf("job %q in terminal state %q cannot be cancelled", id, outcome.Job.State), nil)
+	}
+	return idemOutcome[domain.Job]{Value: outcome.Job, Revision: outcome.Revision, Status: 200}, nil
+}
+
 // PutJob updates a Job with If-Match CAS and moves tenant admission counters atomically.
 func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j domain.Job) (domain.Job, int64, error) {
 	var zero domain.Job

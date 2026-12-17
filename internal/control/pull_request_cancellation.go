@@ -24,13 +24,17 @@ type PullRequestCancellationReport struct {
 	JobIDs          []string `json:"job_ids,omitempty"`
 }
 
-func pullRequestCancellationActive(state domain.JobState) bool {
+func jobCancellationActive(state domain.JobState) bool {
 	switch state {
 	case domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
 		return true
 	default:
 		return false
 	}
+}
+
+func pullRequestCancellationActive(state domain.JobState) bool {
+	return jobCancellationActive(state)
 }
 
 func pullRequestJobMatches(job domain.Job, repositoryID, pullNumber int64) bool {
@@ -79,33 +83,14 @@ func retryablePullRequestCancellationError(err error) bool {
 }
 
 func (s *Service) cancelPullRequestJob(ctx context.Context, initial domain.Job) (bool, error) {
-	const maxPullRequestCancellationAttempts = 3
-	current := initial
-	var lastErr error
-	for attempt := 0; attempt < maxPullRequestCancellationAttempts; attempt++ {
-		if !pullRequestCancellationActive(current.State) {
+	outcome, err := s.cancelJobCAS(ctx, initial, initial.Revision, MutateOptions{})
+	if err != nil {
+		if controlErrorCode(err) == ErrCodeNotFound {
 			return false, nil
 		}
-		next := current
-		next.State = domain.JobCancelled
-		ifMatch := fmt.Sprintf("\"rev-%d\"", current.Revision)
-		if _, _, err := s.PutJob(ctx, current.ID, MutateOptions{Precondition: Precondition{IfMatch: &ifMatch}}, next); err == nil {
-			return true, nil
-		} else if !retryablePullRequestCancellationError(err) {
-			return false, err
-		} else {
-			lastErr = err
-		}
-		reread, _, err := s.GetJob(ctx, current.ID)
-		if err != nil {
-			if controlErrorCode(err) == ErrCodeNotFound {
-				return false, nil
-			}
-			return false, err
-		}
-		current = reread
+		return false, err
 	}
-	return false, conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q cancellation exhausted revision retry budget", current.ID), lastErr)
+	return outcome.Cancelled, nil
 }
 
 func validatePullRequestCancellationIdentity(repositoryID, pullNumber int64) error {

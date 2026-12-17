@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,6 +68,75 @@ func fixedGetCmd(path string) commandFunc {
 		}
 		return getPath(ctx, endpoint, path, stdout)
 	}
+}
+
+func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "cancel" {
+		return jobCancelCmd(ctx, args[1:], stdout, stderr)
+	}
+	return idGetCmd("job", "/v1/control/jobs/{id}")(ctx, args, stdin, stdout, stderr)
+}
+
+func resolveCancelIdempotencyKey(fs *pflag.FlagSet, value, id string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if fs.Changed("idempotency-key") {
+		if trimmed == "" || len(trimmed) > 256 || strings.ContainsAny(trimmed, "\r\n") {
+			return "", fmt.Errorf("invalid --idempotency-key")
+		}
+		return trimmed, nil
+	}
+	var suffix [16]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", fmt.Errorf("generate idempotency key: %w", err)
+	}
+	return "chef-cli-cancel-" + id + "-" + hex.EncodeToString(suffix[:]), nil
+}
+
+func jobCancelCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := pflag.NewFlagSet("job cancel", pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	idempotencyKey := fs.String("idempotency-key", "", "replay-safe Idempotency-Key header (auto-generated when omitted)")
+	dryRun := fs.Bool("dry-run", false, "validate without persisting")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("job cancel requires exactly one id")
+	}
+	id, err := resourceID(fs.Arg(0), "job id")
+	if err != nil {
+		return err
+	}
+	key, err := resolveCancelIdempotencyKey(fs, *idempotencyKey, id)
+	if err != nil {
+		return err
+	}
+	ep, err := resolveEndpoint(*endpoint)
+	if err != nil {
+		return err
+	}
+	path := "/v1/control/jobs/" + id + "/cancel"
+	rawurl := ep + path
+	if *dryRun {
+		rawurl += "?dry_run=true"
+	}
+	hdr := http.Header{"Idempotency-Key": {key}}
+	res, err := apiDo(ctx, http.MethodPost, rawurl, nil, hdr, *dryRun)
+	if err != nil {
+		return err
+	}
+	body, err := readBody(res)
+	if err != nil {
+		return err
+	}
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return responseError(http.MethodPost, path, res, body)
+	}
+	return writeBody(stdout, body)
 }
 
 func idGetCmd(name, template string) commandFunc {

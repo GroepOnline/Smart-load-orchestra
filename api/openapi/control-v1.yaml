@@ -2043,6 +2043,60 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/jobs/{id}/cancel:
+    post:
+      operationId: CancelJob
+      summary: Cancel Job
+      description: Idempotently cancel a single active job (queued, dispatching, running, or reconciling) without deleting its record. Enqueues attempt lease fencing, releases tenant admission counters, and returns the updated job with its new ETag. Returns 200 OK if already cancelled, 409 Conflict if succeeded or failed, and 404 Not Found if the job does not exist.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/sources:
     get:
       operationId: ListSource

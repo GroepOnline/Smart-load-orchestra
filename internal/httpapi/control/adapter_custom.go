@@ -38,6 +38,7 @@ type customControlService interface {
 	ResumeSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
 	TestSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
 	ReceiveWebhook(ctx context.Context, opts controlsvc.MutateOptions, sourceID string, payload map[string]any) (controlsvc.AcceptedResult, error)
+	CancelJob(ctx context.Context, id string, opts controlsvc.MutateOptions) (domain.Job, int64, error)
 	CancelPullRequestJobsMutation(ctx context.Context, opts controlsvc.MutateOptions, repositoryID, pullNumber int64) (controlsvc.PullRequestCancellationReport, error)
 }
 
@@ -410,6 +411,18 @@ func (a *CustomTransport) TestSystem(ctx context.Context, request TestSystemRequ
 		return nil, err
 	}
 	return TestSystem202JSONResponse(acceptedBody(result)), nil
+}
+
+func (a *CustomTransport) CancelJob(ctx context.Context, request CancelJobRequestObject) (CancelJobResponseObject, error) {
+	job, rev, err := a.svc.CancelJob(ctx, request.Id, mutationOptions(ctx, request.Params.IdempotencyKey, request.Params.DryRun))
+	if err != nil {
+		return nil, err
+	}
+	body, err := convertJSON[domain.Job, Job](job)
+	if err != nil {
+		return nil, err
+	}
+	return CancelJob200JSONResponse{Body: body, Headers: CancelJob200ResponseHeaders{ETag: revisionETag(rev)}}, nil
 }
 
 func (a *CustomTransport) CancelPullRequestJobs(ctx context.Context, request CancelPullRequestJobsRequestObject) (CancelPullRequestJobsResponseObject, error) {

@@ -52,6 +52,7 @@ func TestOperabilityRejectsUnsafeIDs(t *testing.T) {
 	isolateEnv(t)
 	for _, args := range [][]string{
 		{"job", "../policy"},
+		{"job", "cancel", "../policy"},
 		{"system", "sys/01"},
 		{"enrollment", ""},
 		{"logs", "att?x"},
@@ -59,6 +60,76 @@ func TestOperabilityRejectsUnsafeIDs(t *testing.T) {
 		if _, _, err := runCLI(t, append(args, "--endpoint", "http://127.0.0.1:1"), ""); err == nil {
 			t.Errorf("%v succeeded; want unsafe id rejection", args)
 		}
+	}
+}
+
+func TestJobCancelCommand(t *testing.T) {
+	isolateEnv(t)
+	t.Setenv(envAuthToken, "secret-cancel-token")
+	var gotMethod, gotPath, gotQuery, gotIdem, gotAuth string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		gotIdem = r.Header.Get("Idempotency-Key")
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"rev-2"`)
+		_, _ = io.WriteString(w, `{"id":"job_01","state":"cancelled"}`)
+	}))
+	defer server.Close()
+
+	out, _, err := runCLI(t, []string{
+		"job", "cancel", "job_01", "--endpoint", server.URL, "--idempotency-key", "cancel-k1", "--dry-run",
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"state":"cancelled"`) {
+		t.Fatalf("job cancel output = %q; want cancelled job body", out)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/v1/control/jobs/job_01/cancel" || gotQuery != "dry_run=true" {
+		t.Fatalf("request = %s %s?%s; want POST /v1/control/jobs/job_01/cancel?dry_run=true", gotMethod, gotPath, gotQuery)
+	}
+	if gotIdem != "cancel-k1" || gotAuth != "Bearer secret-cancel-token" {
+		t.Fatalf("headers idem=%q auth=%q", gotIdem, gotAuth)
+	}
+
+	gotQuery = ""
+	gotIdem = ""
+	out, _, err = runCLI(t, []string{"job", "cancel", "job_01", "--endpoint", server.URL}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"state":"cancelled"`) || gotQuery != "" || !strings.HasPrefix(gotIdem, "chef-cli-cancel-job_01-") {
+		t.Fatalf("default cancel out=%q query=%q idem=%q", out, gotQuery, gotIdem)
+	}
+}
+
+func TestJobCancelValidationAndRedaction(t *testing.T) {
+	isolateEnv(t)
+	t.Setenv(envAuthToken, "super-secret-bearer")
+	for _, args := range [][]string{
+		{"job", "cancel", "--endpoint", "http://127.0.0.1:1"},
+		{"job", "cancel", "job_01", "extra", "--endpoint", "http://127.0.0.1:1"},
+		{"job", "cancel", "job_01", "--endpoint", "http://127.0.0.1:1", "--idempotency-key", "   "},
+		{"job", "cancel", "job_01", "--endpoint", "http://127.0.0.1:1", "--idempotency-key", "bad\nkey"},
+	} {
+		if _, _, err := runCLI(t, args, ""); err == nil {
+			t.Errorf("%v succeeded; want validation error", args)
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"detail":"conflict super-secret-bearer"}`)
+	}))
+	defer server.Close()
+	_, _, err := runCLI(t, []string{"job", "cancel", "job_01", "--endpoint", server.URL}, "")
+	if err == nil {
+		t.Fatal("expected 409 error")
+	}
+	if strings.Contains(err.Error(), "super-secret-bearer") || !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("error did not redact bearer token: %v", err)
 	}
 }
 

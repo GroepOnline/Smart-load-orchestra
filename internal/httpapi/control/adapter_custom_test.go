@@ -138,6 +138,12 @@ func (s *customStubService) ReceiveWebhook(_ context.Context, opts controlsvc.Mu
 	return controlsvc.AcceptedResult{ID: "evt_1", State: "accepted"}, nil
 }
 
+func (s *customStubService) CancelJob(_ context.Context, id string, opts controlsvc.MutateOptions) (domain.Job, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return domain.Job{Envelope: domain.Envelope{ID: id, Revision: 2}, State: domain.JobCancelled}, 2, nil
+}
+
 func (s *customStubService) CancelPullRequestJobsMutation(_ context.Context, opts controlsvc.MutateOptions, repositoryID, pullNumber int64) (controlsvc.PullRequestCancellationReport, error) {
 	s.lastOpts = opts
 	return controlsvc.PullRequestCancellationReport{Scanned: 2, Matched: 1, Cancelled: 1, JobIDs: []string{"job_01KE5Q8600YP1F1M7WM20HANKA"}}, nil
@@ -404,5 +410,28 @@ func TestCustomTransportCancelPullRequestJobs(t *testing.T) {
 	}
 	if _, err := adapter.CancelPullRequestJobs(context.Background(), CancelPullRequestJobsRequestObject{}); err == nil {
 		t.Fatal("missing body unexpectedly accepted")
+	}
+}
+
+func TestCustomTransportCancelJob(t *testing.T) {
+	stub := &customStubService{}
+	adapter := NewCustomTransport(stub, 20)
+	dry := true
+	res, err := adapter.CancelJob(context.Background(), CancelJobRequestObject{
+		Id:     "job_01KE5Q8600YP1F1M7WM20HANKA",
+		Params: CancelJobParams{IdempotencyKey: "job-cancel-1", DryRun: &dry},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := requireResponse[CancelJob200JSONResponse](t, res)
+	if got.Body.Id != "job_01KE5Q8600YP1F1M7WM20HANKA" || got.Body.State != JobStateCancelled {
+		t.Fatalf("response body=%+v", got.Body)
+	}
+	if got.Headers.ETag == nil || *got.Headers.ETag != `"rev-2"` {
+		t.Fatalf("etag=%v, want \"rev-2\"", got.Headers.ETag)
+	}
+	if stub.lastID != "job_01KE5Q8600YP1F1M7WM20HANKA" || stub.lastOpts.IdempotencyKey != "job-cancel-1" || !stub.lastOpts.DryRun {
+		t.Fatalf("stub id=%q opts=%+v", stub.lastID, stub.lastOpts)
 	}
 }

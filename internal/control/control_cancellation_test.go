@@ -97,3 +97,134 @@ func TestPutJobCancellationPreenqueuesPendingAndActivatesAfterCommit(t *testing.
 		t.Fatalf("pool cancellation %q is not active after commit", probe.actionKey)
 	}
 }
+
+func newCancelJobFixtureIDs(t *testing.T, h *testControlHarness) (string, string, string) {
+	t.Helper()
+	poolID, err := h.ids.NewEntityID(domain.KindPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceID, err := h.ids.NewEntityID(domain.KindSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profileID, err := h.ids.NewEntityID(domain.KindExecutionProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return poolID, sourceID, profileID
+}
+
+func TestCancelJobActiveTransitionsFencesAndReleasesAdmissionCounters(t *testing.T) {
+	for _, state := range []domain.JobState{domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling} {
+		t.Run(string(state), func(t *testing.T) {
+			h := newTestControlHarness(t)
+			ctx := context.Background()
+			poolID, sourceID, profileID := newCancelJobFixtureIDs(t, h)
+			tenant := "t-cancel-" + string(state)
+			job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "cancel-"+string(state), tenant, state)
+			attemptID := dispatchAttemptID(job.ID)
+			probe := &cancellationOrderStore{
+				AttemptOfferStore: h.store,
+				entities:          h.store,
+				jobID:             job.ID,
+				attemptID:         attemptID,
+			}
+			h.svc.deps.Attempts = probe
+
+			got, rev, err := h.svc.CancelJob(ctx, job.ID, MutateOptions{IdempotencyKey: "cancel-" + string(state)})
+			if err != nil {
+				t.Fatalf("CancelJob(%s): %v", state, err)
+			}
+			if rev != 2 || got.State != domain.JobCancelled || got.Revision != 2 {
+				t.Fatalf("CancelJob(%s) = state=%s rev=%d jobRev=%d, want cancelled rev 2", state, got.State, rev, got.Revision)
+			}
+			if !probe.sawPendingWhileActive {
+				t.Fatalf("pending cancellation was not enqueued while job was %s", state)
+			}
+			if !probe.sawCancelled || !h.store.poolCancelActive[probe.actionKey] {
+				t.Fatalf("attempt cancellation was not activated after commit for %s", state)
+			}
+			if h.store.jobAdm[tenant]["queued"] != 0 || h.store.jobAdm[tenant]["active"] != 0 {
+				t.Fatalf("tenant admission counters = %+v, want queued=0 active=0", h.store.jobAdm[tenant])
+			}
+			stored, storedRev, err := h.svc.GetJob(ctx, job.ID)
+			if err != nil || storedRev != 2 || stored.State != domain.JobCancelled {
+				t.Fatalf("stored job = %+v rev=%d err=%v, want preserved cancelled job rev 2", stored, storedRev, err)
+			}
+		})
+	}
+}
+
+func TestCancelJobIdempotentReplayAlreadyCancelledTerminalConflictAndNotFound(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := newCancelJobFixtureIDs(t, h)
+
+	active := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "cancel-replay", "t-replay", domain.JobRunning)
+	first, firstRev, err := h.svc.CancelJob(ctx, active.ID, MutateOptions{IdempotencyKey: "idem-cancel-1"})
+	if err != nil || firstRev != 2 || first.State != domain.JobCancelled {
+		t.Fatalf("first CancelJob = state=%s rev=%d err=%v", first.State, firstRev, err)
+	}
+	replayed, replayRev, err := h.svc.CancelJob(ctx, active.ID, MutateOptions{IdempotencyKey: "idem-cancel-1"})
+	if err != nil || replayRev != firstRev || replayed.State != domain.JobCancelled || replayed.Revision != first.Revision {
+		t.Fatalf("replayed CancelJob = state=%s rev=%d err=%v, want exact original rev %d", replayed.State, replayRev, err, firstRev)
+	}
+	again, againRev, err := h.svc.CancelJob(ctx, active.ID, MutateOptions{IdempotencyKey: "idem-cancel-2"})
+	if err != nil || againRev != 2 || again.State != domain.JobCancelled {
+		t.Fatalf("already-cancelled CancelJob = state=%s rev=%d err=%v, want 200 rev 2", again.State, againRev, err)
+	}
+
+	for _, terminal := range []domain.JobState{domain.JobSucceeded, domain.JobFailed} {
+		job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "cancel-"+string(terminal), "t-term", domain.JobRunning)
+		done := job
+		done.State = terminal
+		if _, _, err := h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, done); err != nil {
+			t.Fatalf("PutJob(%s): %v", terminal, err)
+		}
+		_, _, err := h.svc.CancelJob(ctx, job.ID, MutateOptions{IdempotencyKey: "idem-term-" + string(terminal)})
+		ce, ok := AsControlError(err)
+		if !ok || ce.StatusHint != 409 || ce.Code != ErrCodeStateConflict {
+			t.Fatalf("CancelJob(%s) err=%v, want 409 ERR_STATE_CONFLICT", terminal, err)
+		}
+	}
+
+	missingID, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = h.svc.CancelJob(ctx, missingID, MutateOptions{IdempotencyKey: "idem-missing"})
+	ce, ok := AsControlError(err)
+	if !ok || ce.StatusHint != 404 || ce.Code != ErrCodeNotFound {
+		t.Fatalf("CancelJob(missing) err=%v, want 404 ERR_NOT_FOUND", err)
+	}
+
+	_, _, err = h.svc.CancelJob(ctx, "not-a-job-id", MutateOptions{IdempotencyKey: "idem-bad"})
+	ce, ok = AsControlError(err)
+	if !ok || ce.StatusHint != 400 || ce.Code != ErrCodeBadRequest {
+		t.Fatalf("CancelJob(invalid) err=%v, want 400 ERR_BAD_REQUEST", err)
+	}
+}
+
+func TestCancelJobDryRunDoesNotMutateOrPropagate(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := newCancelJobFixtureIDs(t, h)
+	job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "cancel-dry-run", "t-dry", domain.JobQueued)
+
+	simulated, rev, err := h.svc.CancelJob(ctx, job.ID, MutateOptions{IdempotencyKey: "idem-dry", DryRun: true})
+	if err != nil {
+		t.Fatalf("CancelJob dry-run: %v", err)
+	}
+	if rev != 2 || simulated.State != domain.JobCancelled {
+		t.Fatalf("dry-run = state=%s rev=%d, want cancelled rev 2", simulated.State, rev)
+	}
+	stored, storedRev, err := h.svc.GetJob(ctx, job.ID)
+	if err != nil || storedRev != 1 || stored.State != domain.JobQueued {
+		t.Fatalf("stored after dry-run = state=%s rev=%d err=%v, want queued rev 1", stored.State, storedRev, err)
+	}
+	actionKey := poolID + ":" + dispatchAttemptID(job.ID)
+	if h.store.poolCancelPending[actionKey] || h.store.poolCancelActive[actionKey] {
+		t.Fatalf("dry-run unexpectedly enqueued or activated cancellation propagation for %q", actionKey)
+	}
+}

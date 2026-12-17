@@ -144,6 +144,9 @@ func (f strictFixture) GetJob(_ context.Context, _ GetJobRequestObject) (GetJobR
 func (f strictFixture) PutJob(_ context.Context, _ PutJobRequestObject) (PutJobResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) CancelJob(_ context.Context, _ CancelJobRequestObject) (CancelJobResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ListSource(_ context.Context, _ ListSourceRequestObject) (ListSourceResponseObject, error) {
 	return nil, f.err
 }
@@ -1538,6 +1541,46 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"PUT", "/v1/control/jobs/m0", "PutJob", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PutJobdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/cancel", "CancelJob", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelJob200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/cancel", "CancelJob", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelJob400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/cancel", "CancelJob", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelJob401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/cancel", "CancelJob", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelJob403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/cancel", "CancelJob", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelJob404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/cancel", "CancelJob", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelJob409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/cancel", "CancelJob", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelJob503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/cancel", "CancelJob", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelJobdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/control/meta/capabilities", "GetCapabilities", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -4333,6 +4376,8 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutJob/malformed_json", "PUT", "/v1/control/jobs/m0", "{", "", ""},
 		{"PutJob/duplicate_If-Match", "PUT", "/v1/control/jobs/m0", "{}", "If-Match", ""},
 		{"PutJob/missing_If-Match", "PUT", "/v1/control/jobs/m0", "{}", "", "If-Match"},
+		{"CancelJob/duplicate_Idempotency-Key", "POST", "/v1/control/jobs/m0/cancel", "{}", "Idempotency-Key", ""},
+		{"CancelJob/missing_Idempotency-Key", "POST", "/v1/control/jobs/m0/cancel", "{}", "", "Idempotency-Key"},
 		{"CreateSource/malformed_json", "POST", "/v1/control/sources", "{", "", ""},
 		{"CreateSource/duplicate_Idempotency-Key", "POST", "/v1/control/sources", "{}", "Idempotency-Key", ""},
 		{"CreateSource/missing_Idempotency-Key", "POST", "/v1/control/sources", "{}", "", "Idempotency-Key"},
