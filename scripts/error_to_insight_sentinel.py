@@ -16,6 +16,12 @@ WORKFLOW_PATHS = {
     "Milestone verification": ".github/workflows/verify.yml",
     "Hygiene Gates": ".github/workflows/hygiene.yml",
 }
+CONTRACT_WORKFLOW_PATHS = {
+    ".github/workflows/error-to-insight.yml",
+}
+CONTRACT_SCRIPT_PATHS = {
+    "scripts/error_to_insight_sentinel.py",
+}
 # Suppression is an optimization, so trust only the exact canonical workflow
 # bytes that were reviewed for the terminal draft sentinel. Any workflow drift
 # disables suppression instead of requiring this runtime to approximate YAML.
@@ -200,24 +206,37 @@ def validate_trust_digest_map(value, expected_paths):
     return value
 
 
+def verify_pinned_file_digest(path, expected_digest, root, description):
+    raw = read_bounded_file(Path(root) / path, MAX_WORKFLOW_BYTES, description)
+    if hashlib.sha256(raw).hexdigest() != expected_digest:
+        raise ValueError(f"{description} does not match the pinned trusted digest")
+    return raw
+
+
 def trusted_workflow_digests(root):
     raw = read_bounded_file(Path(root) / SENTINEL_TRUST_CONFIG, MAX_TRUST_CONFIG_BYTES, "sentinel workflow trust config")
     data = json.loads(raw.decode("utf-8"), object_pairs_hook=reject_duplicate_json_keys)
-    if not isinstance(data, dict) or set(data) != {"schema_version", "workflows", "contract_workflows"}:
+    expected_keys = {"schema_version", "workflows", "contract_workflows", "contract_scripts"}
+    if not isinstance(data, dict) or set(data) != expected_keys:
         raise ValueError("sentinel workflow trust config has an unsupported object shape")
     schema_version = data.get("schema_version")
     if not isinstance(schema_version, int) or isinstance(schema_version, bool) or schema_version != 1:
         raise ValueError("sentinel workflow trust config has an unsupported schema")
-    validate_trust_digest_map(data.get("contract_workflows"), {".github/workflows/error-to-insight.yml"})
-    return validate_trust_digest_map(data.get("workflows"), set(WORKFLOW_PATHS.values()))
+    contract_workflows = validate_trust_digest_map(data.get("contract_workflows"), set(CONTRACT_WORKFLOW_PATHS))
+    contract_scripts = validate_trust_digest_map(data.get("contract_scripts"), set(CONTRACT_SCRIPT_PATHS))
+    workflows = validate_trust_digest_map(data.get("workflows"), set(WORKFLOW_PATHS.values()))
+    for contract_path, expected_digest in contract_workflows.items():
+        verify_pinned_file_digest(contract_path, expected_digest, root, "contract workflow")
+    for script_path, expected_digest in contract_scripts.items():
+        verify_pinned_file_digest(script_path, expected_digest, root, "contract script")
+    return {**workflows, **contract_workflows, **contract_scripts}
 
 
 def trusted_default_workflow(path, root):
-    raw = read_bounded_file(Path(root) / path, MAX_WORKFLOW_BYTES, "default-branch workflow")
     expected = trusted_workflow_digests(root).get(path)
-    if expected is None or hashlib.sha256(raw).hexdigest() != expected:
+    if expected is None:
         raise ValueError("default-branch workflow does not match the pinned trusted digest")
-    return raw
+    return verify_pinned_file_digest(path, expected, root, "default-branch workflow")
 
 
 def canonical_sentinel_path(run):
