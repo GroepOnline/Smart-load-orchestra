@@ -245,7 +245,14 @@ func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg control
 	if err != nil {
 		return report, err
 	}
-	return entities.MigrateLegacyJobConcurrency(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize)
+	report, err = entities.MigrateLegacyJobConcurrency(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize)
+	if err != nil {
+		return report, err
+	}
+	if _, err := entities.BackfillJobSecondaryIndexes(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
+		return report, err
+	}
+	return report, nil
 }
 
 func migrateLegacyWorkflowConcurrency(ctx context.Context, configPath string, pin redisstore.SlotClientProvider) (redisstore.JobConcurrencyMigrationReport, error) {

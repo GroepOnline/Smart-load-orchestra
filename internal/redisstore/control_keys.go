@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -186,6 +187,106 @@ func JobAdmissionCountersKey() string { return "{tenant:ctl-job}:adm" }
 
 // JobAdmissionMembersKey returns the per-job-slot admission member hash.
 func JobAdmissionMembersKey() string { return "{tenant:ctl-job}:adm_members" }
+
+// JobConcurrencyQueuedIndexKey returns the same-slot sorted set tracking
+// workflow-concurrency groups that have queued or unpromoted jobs.
+func JobConcurrencyQueuedIndexKey() string { return "{tenant:ctl-job}:idx:conc_queued" }
+
+// JobSecondaryIndexBackfillCompleteKey returns the same-slot durable completion
+// marker for the one-time secondary index startup backfill.
+func JobSecondaryIndexBackfillCompleteKey() string { return "{tenant:ctl-job}:idx-backfill-complete" }
+
+// JobConcurrencyQueuedMember encodes one exact workflow-concurrency group
+// identity as "<repository_id>:<lower(group)>" for {tenant:ctl-job}:idx:conc_queued.
+func JobConcurrencyQueuedMember(repositoryID int64, group string) (string, error) {
+	if repositoryID < 1 || repositoryID > 9007199254740991 || group == "" || len(group) > 256 || strings.TrimSpace(group) != group {
+		return "", fmt.Errorf("%w: malformed workflow concurrency group member", ErrKey)
+	}
+	for _, r := range group {
+		if r < 0x20 || r > 0x7e {
+			return "", fmt.Errorf("%w: malformed workflow concurrency group member", ErrKey)
+		}
+	}
+	return strconv.FormatInt(repositoryID, 10) + ":" + strings.ToLower(group), nil
+}
+
+// ParseJobConcurrencyQueuedMember decodes a member of {tenant:ctl-job}:idx:conc_queued.
+func ParseJobConcurrencyQueuedMember(member string) (int64, string, error) {
+	rawRepoID, group, ok := strings.Cut(member, ":")
+	if !ok || rawRepoID == "" || group == "" {
+		return 0, "", fmt.Errorf("%w: malformed workflow concurrency group member %q", ErrKey, member)
+	}
+	repoID, err := strconv.ParseInt(rawRepoID, 10, 64)
+	if err != nil {
+		return 0, "", fmt.Errorf("%w: malformed workflow concurrency repository id %q", ErrKey, rawRepoID)
+	}
+	normalized, err := JobConcurrencyQueuedMember(repoID, group)
+	if err != nil || normalized != member {
+		return 0, "", fmt.Errorf("%w: malformed workflow concurrency group member %q", ErrKey, member)
+	}
+	return repoID, group, nil
+}
+
+// JobPullRequestIndexKey returns the same-slot per-PR sorted set
+// "{tenant:ctl-job}:idx:pr:<sha256>" tracking non-terminal pull_request job IDs.
+func JobPullRequestIndexKey(repositoryID, pullNumber int64) (string, error) {
+	if repositoryID < 1 || repositoryID > 9007199254740991 || pullNumber < 1 || pullNumber > 9007199254740991 {
+		return "", fmt.Errorf("%w: exact pull-request index identity must use positive JSON-safe integers", ErrKey)
+	}
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte("repository-id:" + strconv.FormatInt(repositoryID, 10) + "\x00pull:" + strconv.FormatInt(pullNumber, 10)))
+	return base + ":idx:pr:" + hex.EncodeToString(sum[:]), nil
+}
+
+// JobPullRequestNoopIndexKey returns the sentinel key passed when a job has no PR index.
+func JobPullRequestNoopIndexKey() string { return "{tenant:ctl-job}:idx:pr:none" }
+
+func validLowerHexSHA256(v string) bool {
+	if len(v) != 64 {
+		return false
+	}
+	for _, r := range v {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// JobDedupeImpactIndexKey returns the same-slot per-dedupe sorted set
+// "{tenant:ctl-job}:idx:dedupe:<sha256>" keyed by (tenant_id, impact_identity_sha256).
+func JobDedupeImpactIndexKey(tenantID, impactIdentitySHA256 string) (string, error) {
+	digest := strings.TrimPrefix(impactIdentitySHA256, "sha256:")
+	if tenantID == "" || !validLowerHexSHA256(digest) {
+		return "", fmt.Errorf("%w: malformed impact dedupe index identity", ErrKey)
+	}
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte("impact\x00" + tenantID + "\x00sha256:" + digest))
+	return base + ":idx:dedupe:" + hex.EncodeToString(sum[:]), nil
+}
+
+// JobDedupeIdempotencyIndexKey returns the same-slot per-dedupe sorted set
+// "{tenant:ctl-job}:idx:dedupe:<sha256>" keyed by (tenant_id, idempotency_key).
+func JobDedupeIdempotencyIndexKey(tenantID, idempotencyKey string) (string, error) {
+	if tenantID == "" {
+		return "", fmt.Errorf("%w: empty tenant id for dedupe index", ErrKey)
+	}
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte("idem\x00" + tenantID + "\x00" + idempotencyKey))
+	return base + ":idx:dedupe:" + hex.EncodeToString(sum[:]), nil
+}
+
+// JobDedupeNoopIndexKey returns the sentinel key passed when a job has no dedupe index.
+func JobDedupeNoopIndexKey() string { return "{tenant:ctl-job}:idx:dedupe:none" }
 
 // PullRequestAdmissionBarrierKey returns the same-job-slot temporary barrier
 // key for one exact GitHub repository id and pull number.
