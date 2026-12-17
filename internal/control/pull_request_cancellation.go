@@ -25,12 +25,7 @@ type PullRequestCancellationReport struct {
 }
 
 func pullRequestCancellationActive(state domain.JobState) bool {
-	switch state {
-	case domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
-		return true
-	default:
-		return false
-	}
+	return jobCancellableActive(state)
 }
 
 func pullRequestJobMatches(job domain.Job, repositoryID, pullNumber int64) bool {
@@ -70,42 +65,18 @@ func controlErrorCode(err error) ErrorCode {
 }
 
 func retryablePullRequestCancellationError(err error) bool {
-	switch controlErrorCode(err) {
-	case ErrCodeNotFound, ErrCodeStateConflict, ErrCodePreconditionFailed:
-		return true
-	default:
-		return false
-	}
+	return retryableJobCancellationError(err)
 }
 
 func (s *Service) cancelPullRequestJob(ctx context.Context, initial domain.Job) (bool, error) {
-	const maxPullRequestCancellationAttempts = 3
-	current := initial
-	var lastErr error
-	for attempt := 0; attempt < maxPullRequestCancellationAttempts; attempt++ {
-		if !pullRequestCancellationActive(current.State) {
+	_, _, transitioned, err := s.cancelJobWithCAS(ctx, initial, false)
+	if err != nil {
+		if controlErrorCode(err) == ErrCodeNotFound {
 			return false, nil
 		}
-		next := current
-		next.State = domain.JobCancelled
-		ifMatch := fmt.Sprintf("\"rev-%d\"", current.Revision)
-		if _, _, err := s.PutJob(ctx, current.ID, MutateOptions{Precondition: Precondition{IfMatch: &ifMatch}}, next); err == nil {
-			return true, nil
-		} else if !retryablePullRequestCancellationError(err) {
-			return false, err
-		} else {
-			lastErr = err
-		}
-		reread, _, err := s.GetJob(ctx, current.ID)
-		if err != nil {
-			if controlErrorCode(err) == ErrCodeNotFound {
-				return false, nil
-			}
-			return false, err
-		}
-		current = reread
+		return false, err
 	}
-	return false, conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q cancellation exhausted revision retry budget", current.ID), lastErr)
+	return transitioned, nil
 }
 
 func validatePullRequestCancellationIdentity(repositoryID, pullNumber int64) error {
@@ -120,28 +91,44 @@ func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, reposi
 	seenCursors := map[string]bool{}
 	cursor := ""
 	var matches []domain.Job
+	var stale []string
 	for {
 		if err := refreshBarrier(); err != nil {
 			return nil, scanned, err
 		}
-		page, err := listEntities[domain.Job](ctx, s, domain.KindJob, cursor, s.cfg.MaxPageLimit)
+		ids, nextCursor, err := s.deps.Aux.ListPullRequestJobIDs(ctx, repositoryID, pullNumber, cursor, s.cfg.MaxPageLimit)
 		if err != nil {
-			return nil, scanned, err
+			return nil, scanned, translateError(err)
 		}
-		for _, job := range page.Items {
+		for _, jobID := range ids {
 			scanned++
+			job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, jobID)
+			if err != nil {
+				if controlErrorCode(err) == ErrCodeNotFound {
+					stale = append(stale, jobID)
+					continue
+				}
+				return nil, scanned, err
+			}
 			if pullRequestJobMatches(job, repositoryID, pullNumber) && pullRequestCancellationActive(job.State) {
 				matches = append(matches, job)
+			} else {
+				stale = append(stale, jobID)
 			}
 		}
-		if page.NextCursor == "" {
+		if nextCursor == "" {
 			break
 		}
-		if seenCursors[page.NextCursor] {
-			return nil, scanned, conflict(ErrCodeStateConflict, "control job list cursor did not make progress", nil)
+		if seenCursors[nextCursor] {
+			return nil, scanned, conflict(ErrCodeStateConflict, "pull-request job index cursor did not make progress", nil)
 		}
-		seenCursors[page.NextCursor] = true
-		cursor = page.NextCursor
+		seenCursors[nextCursor] = true
+		cursor = nextCursor
+	}
+	if len(stale) > 0 {
+		if err := s.deps.Aux.PrunePullRequestJobIDs(ctx, repositoryID, pullNumber, stale...); err != nil {
+			return nil, scanned, translateError(err)
+		}
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].ID < matches[j].ID })
 	return matches, scanned, nil

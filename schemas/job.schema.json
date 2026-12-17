@@ -119,6 +119,12 @@
       "type": "integer",
       "minimum": 1
     },
+    "retry_of_job_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "description": "Optional source job identifier when this job was created by retrying an earlier terminal job."
+    },
     "impact": {
       "type": "object",
       "properties": {

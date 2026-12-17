@@ -114,6 +114,191 @@ func (s *Service) DeleteJob(ctx context.Context, id string, opts MutateOptions) 
 	return executeJobDeleteMutation(ctx, s, id, pre.revision, curRev, prevRaw, mutationID, lifecycle, prev)
 }
 
+func jobCancellableActive(state domain.JobState) bool {
+	switch state {
+	case domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+		return true
+	default:
+		return false
+	}
+}
+
+func jobRetryableTerminal(state domain.JobState) bool {
+	switch state {
+	case domain.JobSucceeded, domain.JobFailed, domain.JobCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+func retryableJobCancellationError(err error) bool {
+	switch controlErrorCode(err) {
+	case ErrCodeNotFound, ErrCodeStateConflict, ErrCodePreconditionFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+func preWriteControlError(err error) bool {
+	switch controlErrorCode(err) {
+	case ErrCodeBadRequest, ErrCodeUnprocessable, ErrCodePreconditionRequired, ErrCodePreconditionFailed, ErrCodeNotFound, ErrCodeStateConflict:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) cancelJobWithCAS(ctx context.Context, initial domain.Job, dryRun bool) (domain.Job, int64, bool, error) {
+	const maxJobCancellationAttempts = 3
+	var zero domain.Job
+	current := initial
+	var lastErr error
+	for attempt := 0; attempt < maxJobCancellationAttempts; attempt++ {
+		if !jobCancellableActive(current.State) {
+			return current, current.Revision, false, nil
+		}
+		next := current
+		next.State = domain.JobCancelled
+		ifMatch := domain.ETag(current.Revision)
+		updated, newRev, err := s.PutJob(ctx, current.ID, MutateOptions{
+			Precondition: Precondition{IfMatch: &ifMatch},
+			DryRun:       dryRun,
+		}, next)
+		if err == nil {
+			return updated, newRev, true, nil
+		}
+		if !retryableJobCancellationError(err) {
+			if preWriteControlError(err) {
+				return zero, 0, false, beforeSideEffects(err)
+			}
+			return zero, 0, false, err
+		}
+		lastErr = err
+		reread, _, err := s.GetJob(ctx, current.ID)
+		if err != nil {
+			return zero, 0, false, beforeSideEffects(err)
+		}
+		current = reread
+	}
+	return zero, 0, false, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q cancellation exhausted revision retry budget", current.ID), lastErr))
+}
+
+// CancelJob idempotently transitions an active Job to cancelled via
+// revision-bound PutJob CAS, fencing active attempt leases and releasing
+// tenant admission counters while preserving the job record and audit trail.
+func (s *Service) CancelJob(ctx context.Context, opts MutateOptions, id string) (domain.Job, int64, error) {
+	var zero domain.Job
+	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
+		return zero, 0, badRequest(err.Error(), err)
+	}
+	res, err := runIdempotent(ctx, s, opts, "cancel:job", id, struct{}{}, id, "",
+		func(ctx context.Context, _ string, _ bool) (idemOutcome[domain.Job], error) {
+			var out idemOutcome[domain.Job]
+			current, curRev, err := s.GetJob(ctx, id)
+			if err != nil {
+				return out, beforeSideEffects(err)
+			}
+			if current.State == domain.JobCancelled {
+				return idemOutcome[domain.Job]{Value: current, Revision: curRev, Status: 200}, nil
+			}
+			if !jobCancellableActive(current.State) {
+				return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in terminal state %q and cannot be cancelled", id, current.State), nil))
+			}
+			updated, newRev, transitioned, err := s.cancelJobWithCAS(ctx, current, opts.DryRun)
+			if err != nil {
+				return out, err
+			}
+			if !transitioned {
+				if updated.State == domain.JobCancelled {
+					return idemOutcome[domain.Job]{Value: updated, Revision: newRev, Status: 200}, nil
+				}
+				return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in terminal state %q and cannot be cancelled", id, updated.State), nil))
+			}
+			return idemOutcome[domain.Job]{Value: updated, Revision: newRev, Status: 200}, nil
+		})
+	if err != nil {
+		return zero, 0, err
+	}
+	return res.Value, res.Revision, nil
+}
+
+// RetryJob clones the immutable specification of a terminal Job into a new
+// queued Job linked via retry_of_job_id and routes it through CreateJob
+// admission so budgets, tenant quotas, dedupe policy, and CD freshness apply.
+func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string) (domain.Job, int64, error) {
+	var zero domain.Job
+	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
+		return zero, 0, badRequest(err.Error(), err)
+	}
+	candidateID, err := s.deps.IDs.NewEntityID(domain.KindJob)
+	if err != nil {
+		return zero, 0, err
+	}
+	reqPayload := struct {
+		ExpectedDispatchMode *domain.DispatchMode `json:"expected_dispatch_mode,omitempty"`
+	}{
+		ExpectedDispatchMode: opts.ExpectedDispatchMode,
+	}
+	res, err := runIdempotent(ctx, s, opts, "retry:job", id, reqPayload, candidateID, "",
+		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
+			var out idemOutcome[domain.Job]
+			if recovering {
+				if existing, rev, getErr := s.GetJob(ctx, assignedID); getErr == nil {
+					return idemOutcome[domain.Job]{Value: existing, Revision: rev, Status: 201}, nil
+				}
+			}
+			source, _, err := s.GetJob(ctx, id)
+			if err != nil {
+				return out, beforeSideEffects(err)
+			}
+			if !jobRetryableTerminal(source.State) {
+				return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in active state %q and cannot be retried", id, source.State), nil))
+			}
+			cloned := cloneJobForRetry(source, opts.IdempotencyKey)
+			cloned.ID = assignedID
+			createOpts := opts
+			createOpts.TenantID = source.TenantID
+			created, rev, err := s.CreateJob(ctx, createOpts, cloned)
+			if err != nil {
+				return out, err
+			}
+			return idemOutcome[domain.Job]{Value: created, Revision: rev, Status: 201}, nil
+		})
+	if err != nil {
+		return zero, 0, err
+	}
+	return res.Value, res.Revision, nil
+}
+
+func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {
+	sourceID := source.ID
+	cloned := domain.Job{
+		TenantID:       source.TenantID,
+		PoolID:         source.PoolID,
+		SourceID:       source.SourceID,
+		ProfileID:      source.ProfileID,
+		Priority:       source.Priority,
+		TrustTier:      source.TrustTier,
+		HandoffMode:    source.HandoffMode,
+		EstimatedUnits: source.EstimatedUnits,
+		IdempotencyKey: idempotencyKey,
+		State:          domain.JobQueued,
+		RetryOfJobID:   &sourceID,
+		Impact:         source.Impact,
+	}
+	if source.ResourcesOverride != nil {
+		override := *source.ResourcesOverride
+		cloned.ResourcesOverride = &override
+	}
+	if source.BudgetID != nil {
+		budgetID := *source.BudgetID
+		cloned.BudgetID = &budgetID
+	}
+	return cloned
+}
+
 // CreateJob creates and queues a Job using the 2-phase Idempotency-Key saga
 // ({tenant:<tid>} -> {pool:<pid>}:job:<jid>:meta -> {tenant:<tid>}), enforcing
 // PlatformPolicy dispatch_mode, dedupe_policy, TenantQuota, and Budget bounds.
@@ -411,7 +596,7 @@ func (s *Service) recoverPoolJob(ctx context.Context, poolID, jobID string) (dom
 
 func (s *Service) applyJobDedupe(ctx context.Context, opts MutateOptions, job domain.Job, now time.Time, policy domain.DedupePolicy) (domain.Job, bool, []domain.Job, *impactDedupeDecision, error) {
 	impactDecision := newImpactDedupeDecision(job, now, policy)
-	existing, drop, superseded, err := s.scanJobDedupe(ctx, job, policy, impactDecision)
+	existing, drop, superseded, err := s.scanJobDedupe(ctx, job, policy, impactDecision, !opts.DryRun)
 	if err != nil {
 		return existing, drop, superseded, impactDecision, err
 	}
@@ -443,35 +628,135 @@ func jobDedupeCandidateMatches(job, existing domain.Job, impactDecision *impactD
 	return existing.Impact == nil && existing.IdempotencyKey == job.IdempotencyKey
 }
 
-func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision) (domain.Job, bool, []domain.Job, error) {
+func jobDedupeEntryStale(job, existing domain.Job, impactSHA string, isImpact bool) bool {
+	if existing.TenantID != job.TenantID || existing.State != domain.JobQueued {
+		return true
+	}
+	if isImpact {
+		if existing.Impact == nil {
+			return true
+		}
+		return existing.ImpactIdentitySHA256() != impactSHA
+	}
+	return existing.Impact != nil || existing.IdempotencyKey != job.IdempotencyKey
+}
+
+type jobDedupeLookup struct {
+	tenantID  string
+	impactSHA string
+	idemKey   string
+	isImpact  bool
+}
+
+func jobDedupeLookupFor(job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision) (jobDedupeLookup, bool) {
 	if policy == domain.DedupeNone {
+		return jobDedupeLookup{}, false
+	}
+	if job.Impact != nil {
+		if impactDecision == nil || !impactDecision.reusable() {
+			return jobDedupeLookup{}, false
+		}
+		return jobDedupeLookup{
+			tenantID:  job.TenantID,
+			impactSHA: impactDecision.identitySHA256,
+			isImpact:  true,
+		}, true
+	}
+	return jobDedupeLookup{
+		tenantID: job.TenantID,
+		idemKey:  job.IdempotencyKey,
+	}, true
+}
+
+func (s *Service) pruneStaleJobDedupe(ctx context.Context, lookup jobDedupeLookup, stale []string) {
+	if len(stale) == 0 {
+		return
+	}
+	// Best-effort cleanup: stale entries are skipped on subsequent reads, so a
+	// transient prune failure must not reject a drop decision or valid admission.
+	_ = s.deps.Aux.PruneJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, stale...)
+}
+
+func (s *Service) inspectJobDedupeCandidate(ctx context.Context, job domain.Job, lookup jobDedupeLookup, impactDecision *impactDedupeDecision, jobID string) (existing domain.Job, matched, isStale bool, err error) {
+	if jobID == job.ID {
+		return domain.Job{}, false, false, nil
+	}
+	existing, _, err = getEntity[domain.Job](ctx, s, domain.KindJob, jobID)
+	if err != nil {
+		if controlErrorCode(err) == ErrCodeNotFound {
+			return domain.Job{}, false, true, nil
+		}
+		return domain.Job{}, false, false, err
+	}
+	if jobDedupeEntryStale(job, existing, lookup.impactSHA, lookup.isImpact) {
+		return domain.Job{}, false, true, nil
+	}
+	if !jobDedupeCandidateMatches(job, existing, impactDecision) {
+		return domain.Job{}, false, false, nil
+	}
+	return existing, true, false, nil
+}
+
+func (s *Service) finishJobDedupeScan(ctx context.Context, lookup jobDedupeLookup, allowPruning bool, dropped domain.Job, hasDrop bool, superseded []domain.Job, stale []string) (domain.Job, bool, []domain.Job) {
+	if allowPruning {
+		s.pruneStaleJobDedupe(ctx, lookup, stale)
+	}
+	if hasDrop {
+		return dropped, true, nil
+	}
+	return domain.Job{}, false, superseded
+}
+
+func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision, allowPruning bool) (domain.Job, bool, []domain.Job, error) {
+	lookup, ok := jobDedupeLookupFor(job, policy, impactDecision)
+	if !ok {
 		return domain.Job{}, false, nil, nil
 	}
-	if job.Impact != nil && (impactDecision == nil || !impactDecision.reusable()) {
-		return domain.Job{}, false, nil, nil
-	}
-	var superseded []domain.Job
+	var (
+		dropped    domain.Job
+		hasDrop    bool
+		superseded []domain.Job
+		stale      []string
+	)
 	cursor := ""
 	for {
-		page, err := listEntities[domain.Job](ctx, s, domain.KindJob, cursor, s.cfg.MaxPageLimit)
+		ids, nextCursor, err := s.deps.Aux.ListJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, cursor, s.cfg.MaxPageLimit)
 		if err != nil {
-			return domain.Job{}, false, nil, err
+			return domain.Job{}, false, nil, translateError(err)
 		}
-		for _, existing := range page.Items {
-			if !jobDedupeCandidateMatches(job, existing, impactDecision) {
+		for _, jobID := range ids {
+			existing, matched, isStale, err := s.inspectJobDedupeCandidate(ctx, job, lookup, impactDecision, jobID)
+			if err != nil {
+				return domain.Job{}, false, nil, err
+			}
+			if isStale {
+				if allowPruning {
+					stale = append(stale, jobID)
+				}
+				continue
+			}
+			if !matched {
 				continue
 			}
 			if policy == domain.DedupeDropIfQueued {
-				return existing, true, nil, nil
+				if !hasDrop {
+					dropped = existing
+					hasDrop = true
+				}
+				if !allowPruning {
+					return dropped, true, nil, nil
+				}
+				continue
 			}
 			if policy == domain.DedupeSupersedeQueue {
 				superseded = append(superseded, existing)
 			}
 		}
-		if page.NextCursor == "" {
-			return domain.Job{}, false, superseded, nil
+		if nextCursor == "" {
+			matchedDrop, ok, supersededJobs := s.finishJobDedupeScan(ctx, lookup, allowPruning, dropped, hasDrop, superseded, stale)
+			return matchedDrop, ok, supersededJobs, nil
 		}
-		cursor = page.NextCursor
+		cursor = nextCursor
 	}
 }
 
@@ -597,28 +882,11 @@ func (s *Service) findTenantQuota(ctx context.Context, tenantID string) (domain.
 }
 
 func (s *Service) countTenantJobs(ctx context.Context, tenantID string) (queued, running int64, err error) {
-	cursor := ""
-	for {
-		page, err := listEntities[domain.Job](ctx, s, domain.KindJob, cursor, s.cfg.MaxPageLimit)
-		if err != nil {
-			return 0, 0, err
-		}
-		for _, j := range page.Items {
-			if j.TenantID != tenantID {
-				continue
-			}
-			switch j.State {
-			case domain.JobQueued:
-				queued++
-			case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
-				running++
-			}
-		}
-		if page.NextCursor == "" {
-			return queued, running, nil
-		}
-		cursor = page.NextCursor
+	queued, running, err = s.deps.Aux.LoadTenantJobCounts(ctx, tenantID)
+	if err != nil {
+		return 0, 0, translateError(err)
 	}
+	return queued, running, nil
 }
 
 // ReceiveWebhook validates sourceId, enforces Idempotency-Key, and emits an inbound event.

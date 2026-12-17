@@ -51,12 +51,16 @@ func errReply(msg string) *replyError { return &replyError{msg: msg} }
 
 func newFakeServer(t *testing.T) *fakeServer {
 	t.Helper()
+	return newFakeServerTB(t)
+}
+
+func newFakeServerTB(tb testing.TB) *fakeServer {
+	tb.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	f := &fakeServer{
-		t:       t,
 		ln:      ln,
 		addr:    ln.Addr().String(),
 		db:      map[string]map[string]string{},
@@ -65,11 +69,14 @@ func newFakeServer(t *testing.T) *fakeServer {
 		scripts: map[string]scriptImpl{},
 		loads:   map[string]int{},
 	}
+	if t, ok := tb.(*testing.T); ok {
+		f.t = t
+	}
 	for _, s := range Scripts {
 		f.scripts[s.SHA] = scriptImpls[s.Name]
 	}
 	go f.serve()
-	t.Cleanup(func() { _ = f.ln.Close() })
+	tb.Cleanup(func() { _ = f.ln.Close() })
 	return f
 }
 
