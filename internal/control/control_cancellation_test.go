@@ -132,7 +132,7 @@ func TestCancelJobActiveTransitionsFencesAndReleasesAdmissionCounters(t *testing
 			}
 			h.svc.deps.Attempts = probe
 
-			got, rev, err := h.svc.CancelJob(ctx, job.ID, MutateOptions{IdempotencyKey: "cancel-" + string(state)})
+			got, rev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-" + string(state)}, job.ID)
 			if err != nil {
 				t.Fatalf("CancelJob(%s): %v", state, err)
 			}
@@ -162,15 +162,15 @@ func TestCancelJobIdempotentReplayAlreadyCancelledTerminalConflictAndNotFound(t 
 	poolID, sourceID, profileID := newCancelJobFixtureIDs(t, h)
 
 	active := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "cancel-replay", "t-replay", domain.JobRunning)
-	first, firstRev, err := h.svc.CancelJob(ctx, active.ID, MutateOptions{IdempotencyKey: "idem-cancel-1"})
+	first, firstRev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "idem-cancel-1"}, active.ID)
 	if err != nil || firstRev != 2 || first.State != domain.JobCancelled {
 		t.Fatalf("first CancelJob = state=%s rev=%d err=%v", first.State, firstRev, err)
 	}
-	replayed, replayRev, err := h.svc.CancelJob(ctx, active.ID, MutateOptions{IdempotencyKey: "idem-cancel-1"})
+	replayed, replayRev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "idem-cancel-1"}, active.ID)
 	if err != nil || replayRev != firstRev || replayed.State != domain.JobCancelled || replayed.Revision != first.Revision {
 		t.Fatalf("replayed CancelJob = state=%s rev=%d err=%v, want exact original rev %d", replayed.State, replayRev, err, firstRev)
 	}
-	again, againRev, err := h.svc.CancelJob(ctx, active.ID, MutateOptions{IdempotencyKey: "idem-cancel-2"})
+	again, againRev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "idem-cancel-2"}, active.ID)
 	if err != nil || againRev != 2 || again.State != domain.JobCancelled {
 		t.Fatalf("already-cancelled CancelJob = state=%s rev=%d err=%v, want 200 rev 2", again.State, againRev, err)
 	}
@@ -182,7 +182,7 @@ func TestCancelJobIdempotentReplayAlreadyCancelledTerminalConflictAndNotFound(t 
 		if _, _, err := h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, done); err != nil {
 			t.Fatalf("PutJob(%s): %v", terminal, err)
 		}
-		_, _, err := h.svc.CancelJob(ctx, job.ID, MutateOptions{IdempotencyKey: "idem-term-" + string(terminal)})
+		_, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "idem-term-" + string(terminal)}, job.ID)
 		ce, ok := AsControlError(err)
 		if !ok || ce.StatusHint != 409 || ce.Code != ErrCodeStateConflict {
 			t.Fatalf("CancelJob(%s) err=%v, want 409 ERR_STATE_CONFLICT", terminal, err)
@@ -193,13 +193,13 @@ func TestCancelJobIdempotentReplayAlreadyCancelledTerminalConflictAndNotFound(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = h.svc.CancelJob(ctx, missingID, MutateOptions{IdempotencyKey: "idem-missing"})
+	_, _, err = h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "idem-missing"}, missingID)
 	ce, ok := AsControlError(err)
 	if !ok || ce.StatusHint != 404 || ce.Code != ErrCodeNotFound {
 		t.Fatalf("CancelJob(missing) err=%v, want 404 ERR_NOT_FOUND", err)
 	}
 
-	_, _, err = h.svc.CancelJob(ctx, "not-a-job-id", MutateOptions{IdempotencyKey: "idem-bad"})
+	_, _, err = h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "idem-bad"}, "not-a-job-id")
 	ce, ok = AsControlError(err)
 	if !ok || ce.StatusHint != 400 || ce.Code != ErrCodeBadRequest {
 		t.Fatalf("CancelJob(invalid) err=%v, want 400 ERR_BAD_REQUEST", err)
@@ -212,7 +212,7 @@ func TestCancelJobDryRunDoesNotMutateOrPropagate(t *testing.T) {
 	poolID, sourceID, profileID := newCancelJobFixtureIDs(t, h)
 	job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "cancel-dry-run", "t-dry", domain.JobQueued)
 
-	simulated, rev, err := h.svc.CancelJob(ctx, job.ID, MutateOptions{IdempotencyKey: "idem-dry", DryRun: true})
+	simulated, rev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "idem-dry", DryRun: true}, job.ID)
 	if err != nil {
 		t.Fatalf("CancelJob dry-run: %v", err)
 	}

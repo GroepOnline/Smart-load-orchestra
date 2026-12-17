@@ -138,15 +138,45 @@ func (s *customStubService) ReceiveWebhook(_ context.Context, opts controlsvc.Mu
 	return controlsvc.AcceptedResult{ID: "evt_1", State: "accepted"}, nil
 }
 
-func (s *customStubService) CancelJob(_ context.Context, id string, opts controlsvc.MutateOptions) (domain.Job, int64, error) {
-	s.lastID = id
-	s.lastOpts = opts
-	return domain.Job{Envelope: domain.Envelope{ID: id, Revision: 2}, State: domain.JobCancelled}, 2, nil
-}
-
 func (s *customStubService) CancelPullRequestJobsMutation(_ context.Context, opts controlsvc.MutateOptions, repositoryID, pullNumber int64) (controlsvc.PullRequestCancellationReport, error) {
 	s.lastOpts = opts
 	return controlsvc.PullRequestCancellationReport{Scanned: 2, Matched: 1, Cancelled: 1, JobIDs: []string{"job_01KE5Q8600YP1F1M7WM20HANKA"}}, nil
+}
+
+func (s *customStubService) CancelJob(_ context.Context, opts controlsvc.MutateOptions, id string) (domain.Job, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return domain.Job{
+		Envelope:       domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 2},
+		TenantID:       "tenant-1",
+		PoolID:         "polp_01KE5Q8600YP1F1M7WM20HANKA",
+		SourceID:       "src_01KE5Q8600YP1F1M7WM20HANKA",
+		ProfileID:      "prf_01KE5Q8600YP1F1M7WM20HANKA",
+		TrustTier:      "trusted",
+		HandoffMode:    domain.HandoffExternalCI,
+		EstimatedUnits: 1,
+		IdempotencyKey: "k-orig",
+		State:          domain.JobCancelled,
+	}, 2, nil
+}
+
+func (s *customStubService) RetryJob(_ context.Context, opts controlsvc.MutateOptions, id string) (domain.Job, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	sourceID := id
+	return domain.Job{
+		Envelope:       domain.Envelope{ID: "job_01KE5Q8600YP1F1M7WM20HANKB", SchemaVersion: domain.SchemaV1, Revision: 1},
+		TenantID:       "tenant-1",
+		PoolID:         "polp_01KE5Q8600YP1F1M7WM20HANKA",
+		SourceID:       "src_01KE5Q8600YP1F1M7WM20HANKA",
+		ProfileID:      "prf_01KE5Q8600YP1F1M7WM20HANKA",
+		TrustTier:      "trusted",
+		HandoffMode:    domain.HandoffExternalCI,
+		EstimatedUnits: 1,
+		IdempotencyKey: opts.IdempotencyKey,
+		State:          domain.JobQueued,
+		RetryOfJobID:   &sourceID,
+	}, 1, nil
 }
 
 func requireResponse[T any](t *testing.T, got any) T {
@@ -413,25 +443,54 @@ func TestCustomTransportCancelPullRequestJobs(t *testing.T) {
 	}
 }
 
-func TestCustomTransportCancelJob(t *testing.T) {
+func TestCustomTransportCancelAndRetryJob(t *testing.T) {
 	stub := &customStubService{}
 	adapter := NewCustomTransport(stub, 20)
-	dry := true
-	res, err := adapter.CancelJob(context.Background(), CancelJobRequestObject{
-		Id:     "job_01KE5Q8600YP1F1M7WM20HANKA",
-		Params: CancelJobParams{IdempotencyKey: "job-cancel-1", DryRun: &dry},
+	ctx := context.Background()
+	dryRun := true
+	jobID := "job_01KE5Q8600YP1F1M7WM20HANKA"
+
+	cancelRes, err := adapter.CancelJob(ctx, CancelJobRequestObject{
+		Id:     jobID,
+		Params: CancelJobParams{IdempotencyKey: "cancel-job-key", DryRun: &dryRun},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := requireResponse[CancelJob200JSONResponse](t, res)
-	if got.Body.Id != "job_01KE5Q8600YP1F1M7WM20HANKA" || got.Body.State != JobStateCancelled {
-		t.Fatalf("response body=%+v", got.Body)
+	gotCancel := requireResponse[CancelJob200JSONResponse](t, cancelRes)
+	if gotCancel.Body.Id != jobID || gotCancel.Body.State != JobStateCancelled {
+		t.Fatalf("cancel body=%+v", gotCancel.Body)
 	}
-	if got.Headers.ETag == nil || *got.Headers.ETag != `"rev-2"` {
-		t.Fatalf("etag=%v, want \"rev-2\"", got.Headers.ETag)
+	if gotCancel.Headers.ETag == nil || *gotCancel.Headers.ETag != `"rev-2"` {
+		t.Fatalf("cancel etag=%v", gotCancel.Headers.ETag)
 	}
-	if stub.lastID != "job_01KE5Q8600YP1F1M7WM20HANKA" || stub.lastOpts.IdempotencyKey != "job-cancel-1" || !stub.lastOpts.DryRun {
-		t.Fatalf("stub id=%q opts=%+v", stub.lastID, stub.lastOpts)
+	if stub.lastID != jobID || stub.lastOpts.IdempotencyKey != "cancel-job-key" || !stub.lastOpts.DryRun {
+		t.Fatalf("cancel opts id=%q opts=%+v", stub.lastID, stub.lastOpts)
+	}
+
+	mode := RetryJobExpectedDispatchModeLive
+	retryRes, err := adapter.RetryJob(ctx, RetryJobRequestObject{
+		Id: jobID,
+		Params: RetryJobParams{
+			IdempotencyKey:       "retry-job-key",
+			DryRun:               &dryRun,
+			ExpectedDispatchMode: &mode,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotRetry := requireResponse[RetryJob201JSONResponse](t, retryRes)
+	if gotRetry.Body.State != JobStateQueued || gotRetry.Body.RetryOfJobId == nil || *gotRetry.Body.RetryOfJobId != jobID {
+		t.Fatalf("retry body=%+v", gotRetry.Body)
+	}
+	if gotRetry.Headers.ETag == nil || *gotRetry.Headers.ETag != `"rev-1"` {
+		t.Fatalf("retry etag=%v", gotRetry.Headers.ETag)
+	}
+	if stub.lastID != jobID || stub.lastOpts.IdempotencyKey != "retry-job-key" || !stub.lastOpts.DryRun {
+		t.Fatalf("retry opts id=%q opts=%+v", stub.lastID, stub.lastOpts)
+	}
+	if stub.lastOpts.ExpectedDispatchMode == nil || *stub.lastOpts.ExpectedDispatchMode != domain.DispatchLive {
+		t.Fatalf("expected dispatch mode=%v", stub.lastOpts.ExpectedDispatchMode)
 	}
 }

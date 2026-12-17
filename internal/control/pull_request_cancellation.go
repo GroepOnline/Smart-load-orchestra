@@ -24,17 +24,8 @@ type PullRequestCancellationReport struct {
 	JobIDs          []string `json:"job_ids,omitempty"`
 }
 
-func jobCancellationActive(state domain.JobState) bool {
-	switch state {
-	case domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
-		return true
-	default:
-		return false
-	}
-}
-
 func pullRequestCancellationActive(state domain.JobState) bool {
-	return jobCancellationActive(state)
+	return jobCancellableActive(state)
 }
 
 func pullRequestJobMatches(job domain.Job, repositoryID, pullNumber int64) bool {
@@ -74,23 +65,18 @@ func controlErrorCode(err error) ErrorCode {
 }
 
 func retryablePullRequestCancellationError(err error) bool {
-	switch controlErrorCode(err) {
-	case ErrCodeNotFound, ErrCodeStateConflict, ErrCodePreconditionFailed:
-		return true
-	default:
-		return false
-	}
+	return retryableJobCancellationError(err)
 }
 
 func (s *Service) cancelPullRequestJob(ctx context.Context, initial domain.Job) (bool, error) {
-	outcome, err := s.cancelJobCAS(ctx, initial, initial.Revision, MutateOptions{})
+	_, _, transitioned, err := s.cancelJobWithCAS(ctx, initial, false)
 	if err != nil {
 		if controlErrorCode(err) == ErrCodeNotFound {
 			return false, nil
 		}
 		return false, err
 	}
-	return outcome.Cancelled, nil
+	return transitioned, nil
 }
 
 func validatePullRequestCancellationIdentity(repositoryID, pullNumber int64) error {

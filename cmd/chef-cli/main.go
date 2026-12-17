@@ -105,7 +105,7 @@ Commands:
   register-toolchains  Probe node/python/rust/go exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
-  job          Inspect or cancel one control-plane job (job <id> | job cancel <id>)
+  job          Inspect, cancel, or retry a control-plane job
   attempt      Inspect one live runtime attempt
   system       Inspect one enrolled system
   enrollment   Inspect one node enrollment registration
