@@ -16,6 +16,7 @@
     "gofmt",
     "govulncheck",
     "secret-hygiene",
+    "verify-cluster",
     "verify-lint",
     "verify-openapi",
     "verify-unit-pbt-cov"
