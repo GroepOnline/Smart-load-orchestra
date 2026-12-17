@@ -376,7 +376,10 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	}
 	activeCollectRun := stripPythonComments(collectRun)
 	requiredFragments := []string{
-		"importlib.util.spec_from_file_location(\"error_to_insight_sentinel\", sentinel_path)",
+		"sentinel_path = os.path.join(os.getcwd(), \"scripts\", \"error_to_insight_sentinel.py\")",
+		"sentinel_spec = importlib.util.spec_from_file_location(\"error_to_insight_sentinel\", sentinel_path)",
+		"sentinel_contract = importlib.util.module_from_spec(sentinel_spec)",
+		"sentinel_spec.loader.exec_module(sentinel_contract)",
 		"raw_jobs = sentinel_contract.fetch_jobs(repo, run_id, os.environ[\"GH_TOKEN\"])",
 		"jobs = [slim_job(job) for job in raw_jobs]",
 		"except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):",
@@ -598,6 +601,18 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 			name: "missing trusted checkout step",
 			mutate: func(value string) string {
 				return strings.Replace(value, "Checkout default branch", "Checkout trusted source", 1)
+			},
+		},
+		{
+			name: "sentinel loader repointed to unpinned script",
+			mutate: func(value string) string {
+				return strings.Replace(value, "sentinel_path = os.path.join(os.getcwd(), \"scripts\", \"error_to_insight_sentinel.py\")", "sentinel_path = os.path.join(os.getcwd(), \"scripts\", \"unpinned_sentinel.py\")", 1)
+			},
+		},
+		{
+			name: "sentinel loader execution removed",
+			mutate: func(value string) string {
+				return strings.Replace(value, "sentinel_spec.loader.exec_module(sentinel_contract)", "pass", 1)
 			},
 		},
 		{
