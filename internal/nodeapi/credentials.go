@@ -102,22 +102,19 @@ func (s *Service) resolveReplayedToken(ctx context.Context, attemptID string, re
 		if tok := strings.TrimSpace(receipt.Token); tok != "" {
 			return tok, nil
 		}
-		loader, ok := s.deps.Credentials.(CredentialHandleLoader)
-		if !ok {
-			return "", ErrConflict
-		}
-		tok, err := loader.LoadAttemptToken(ctx, attemptID, "")
-		if err != nil || strings.TrimSpace(tok) == "" {
-			return "", ErrConflict
-		}
-		return tok, nil
 	}
 	loader, ok := s.deps.Credentials.(CredentialHandleLoader)
 	if !ok {
 		return "", ErrConflict
 	}
 	tok, err := loader.LoadAttemptToken(ctx, attemptID, handleID)
-	if err != nil || strings.TrimSpace(tok) == "" {
+	if err != nil {
+		if errors.Is(err, auth.ErrSecretNotFound) || (handleID == "" && errors.Is(err, auth.ErrInvalidSecretRef)) {
+			return "", ErrConflict
+		}
+		return "", err
+	}
+	if strings.TrimSpace(tok) == "" {
 		return "", ErrConflict
 	}
 	return tok, nil
@@ -166,14 +163,54 @@ func (s *Service) persistCredentialIdemReceipt(ctx context.Context, m attemptMut
 	return nil
 }
 
-func (s *Service) compensateIssuedCredential(ctx context.Context, att Attempt, reason string) {
+func (s *Service) compensateIssuedCredential(ctx context.Context, att Attempt, handleID, reason string) {
 	timeout := s.cfg.AcceptLeaseTTL
 	if s.cfg.WritePin.Timeout > 0 && s.cfg.WritePin.Timeout < timeout {
 		timeout = s.cfg.WritePin.Timeout
 	}
 	revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
+	trimmedHandle := strings.TrimSpace(handleID)
+	if trimmedHandle != "" {
+		if handleRevoker, ok := s.deps.Credentials.(CredentialHandleRevoker); ok {
+			s.revokeAttemptHandle(revokeCtx, att, handleRevoker, trimmedHandle, reason)
+			return
+		}
+	}
 	s.revokeAttemptCredentials(revokeCtx, att, reason)
+}
+
+func (s *Service) revokeAttemptHandle(ctx context.Context, att Attempt, revoker CredentialHandleRevoker, handleID, reason string) {
+	if err := revoker.RevokeAttemptHandle(ctx, att.ID, handleID); err != nil {
+		s.credRevokeErrors.Add(1)
+		s.cfg.Logger.WarnContext(ctx, "attempt credential handle revocation failed",
+			"attempt_id", att.ID,
+			"job_id", att.JobID,
+			"system_id", att.SystemID,
+			"handle_id", handleID,
+			"reason", reason,
+			"outcome", string(RevocationFailed),
+			"error", err,
+		)
+		s.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revocation_failed", map[string]any{
+			"attempt_id": att.ID,
+			"job_id":     att.JobID,
+			"system_id":  att.SystemID,
+			"handle_id":  handleID,
+			"reason":     reason,
+			"outcome":    string(RevocationFailed),
+		})
+		return
+	}
+	s.credRevokeOK.Add(1)
+	s.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revoked", map[string]any{
+		"attempt_id": att.ID,
+		"job_id":     att.JobID,
+		"system_id":  att.SystemID,
+		"handle_id":  handleID,
+		"reason":     reason,
+		"outcome":    string(RevocationRevoked),
+	})
 }
 
 // IssueAttemptCredentials validates the live attempt lease, enforces
@@ -223,11 +260,11 @@ func (s *Service) IssueAttemptCredentials(ctx context.Context, sysID, attemptID 
 	body, err := json.Marshal(issued)
 	if err != nil {
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
-		s.compensateIssuedCredential(ctx, m.before, "credential_marshal_failed")
+		s.compensateIssuedCredential(ctx, m.before, issued.HandleID, "credential_marshal_failed")
 		return IssuedCredential{}, 0, nil, err
 	}
 	if err := s.persistCredentialIdemReceipt(ctx, m, issued, leaseTTL); err != nil {
-		s.compensateIssuedCredential(ctx, m.before, "credential_receipt_persist_failed")
+		s.compensateIssuedCredential(ctx, m.before, issued.HandleID, "credential_receipt_persist_failed")
 		return IssuedCredential{}, 0, nil, err
 	}
 	s.emitCredentialAuditEvent(ctx, m.before, "attempt.credentials.issued", map[string]any{
@@ -323,10 +360,13 @@ func (s *Service) revokeAttemptCredentials(ctx context.Context, att Attempt, rea
 			outcome = RevocationRevoked
 		}
 	}
-	if err == nil && outcome == RevocationNoneIssued {
+	if outcome == RevocationNoneIssued && err == nil {
 		return
 	}
 	if err != nil || outcome != RevocationRevoked {
+		if outcome == "" {
+			outcome = RevocationFailed
+		}
 		s.credRevokeErrors.Add(1)
 		s.cfg.Logger.WarnContext(ctx, "attempt credential revocation failed",
 			"attempt_id", att.ID,
@@ -341,7 +381,7 @@ func (s *Service) revokeAttemptCredentials(ctx context.Context, att Attempt, rea
 			"job_id":     att.JobID,
 			"system_id":  att.SystemID,
 			"reason":     reason,
-			"outcome":    string(RevocationFailed),
+			"outcome":    string(outcome),
 		})
 		return
 	}

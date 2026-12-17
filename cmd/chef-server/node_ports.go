@@ -49,12 +49,15 @@ func (a githubBrokerAdapter) LoadAttemptToken(ctx context.Context, attemptID, ha
 }
 
 func (a githubBrokerAdapter) RevokeAttemptToken(ctx context.Context, attemptID string) error {
-	_, err := a.broker.RevokeAttemptToken(ctx, attemptID)
-	return err
+	return a.broker.RevokeAttemptToken(ctx, attemptID)
+}
+
+func (a githubBrokerAdapter) RevokeAttemptHandle(ctx context.Context, attemptID, handleID string) error {
+	return a.broker.RevokeAttemptHandle(ctx, attemptID, handleID)
 }
 
 func (a githubBrokerAdapter) RevokeAttemptTokenWithOutcome(ctx context.Context, attemptID string) (nodeapi.RevocationOutcome, error) {
-	outcome, err := a.broker.RevokeAttemptToken(ctx, attemptID)
+	outcome, err := a.broker.RevokeAttemptTokenWithOutcome(ctx, attemptID)
 	switch outcome {
 	case auth.RevocationOutcomeRevoked:
 		return nodeapi.RevocationRevoked, err

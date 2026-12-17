@@ -222,7 +222,7 @@ func parseAEADKeyring(raw []byte) ([][]byte, error) {
 	parts := strings.FieldsFunc(strings.TrimSpace(string(raw)), func(r rune) bool {
 		return r == ',' || r == '\n' || r == '\r'
 	})
-	if len(parts) < 2 {
+	if len(parts) == 0 {
 		return nil, fmt.Errorf("%w: handle ledger encryption key must be 32 bytes (raw, 64-char hex, or base64)", ErrInvalidSecretRef)
 	}
 	keys := make([][]byte, 0, len(parts))

@@ -317,7 +317,7 @@ func TestRunnerPrivateRepoDynamicBrokerAndSTSPresignE2E(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 		case "/v1/node/attempts/" + attID + "/complete":
 			completed.Store(true)
-			_, _ = broker.RevokeAttemptToken(r.Context(), attID)
+			_ = broker.RevokeAttemptToken(r.Context(), attID)
 			_ = json.NewEncoder(w).Encode(runtime.Attempt{
 				ID: attID, JobID: jobID, SystemID: sysID, FenceToken: fenceTok, State: "succeeded",
 				CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339),

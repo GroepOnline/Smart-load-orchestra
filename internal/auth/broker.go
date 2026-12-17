@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,6 +54,9 @@ func isPartialSecretRef(ref SecretRef) bool {
 }
 
 func (c GitHubAppBrokerConfig) validateHandleKeyRefs() error {
+	if c.HandleStore != nil && isEmptySecretRef(c.HandleKeyRef) {
+		return fmt.Errorf("%w: credential broker requires handle_key_ref when a handle store is configured", ErrInvalidSecretRef)
+	}
 	if isPartialSecretRef(c.HandleKeyRef) {
 		return fmt.Errorf("%w: credential broker handle_key_ref requires both provider and external_uri", ErrInvalidSecretRef)
 	}
@@ -105,7 +109,19 @@ type MintedCredential struct {
 	HandleID  string
 }
 
-const maxRetainedHandleKeys = 8
+// handleKeyRetentionTTL bounds in-memory retention of previously observed
+// ledger decryption keys to the maximum possible lifetime of any live handle.
+const handleKeyRetentionTTL = maxGitHubTokenLifetime + handleLedgerTTLBuffer
+
+type retainedHandleKey struct {
+	key         []byte
+	retainUntil time.Time
+}
+
+type fallbackRevocationToken struct {
+	token     string
+	expiresAt time.Time
+}
 
 // GitHubAppBroker mints single-repository, lease-bounded GitHub App
 // installation tokens from Source.SecretRef credentials and revokes them when
@@ -125,15 +141,18 @@ type GitHubAppBroker struct {
 	handleKeyBinding      string
 	ephemeralHandleKey    []byte
 	keyMu                 sync.RWMutex
-	retainedHandleKeys    [][]byte
+	retainedHandleKeys    []retainedHandleKey
+	fallbackMu            sync.Mutex
+	fallbackTokens        map[string][]fallbackRevocationToken
 }
 
 // NewGitHubAppBroker validates cfg and builds a GitHubAppBroker backed by
 // internal/httpclient (with User-Agent and circuit breaker protection).
-// When HandleStore or HandleKeyRef are omitted, the broker falls back to an
-// in-memory handle store and a process-local random AES-256 key to preserve
-// backward compatibility with legacy callers; production chef-server enforces
-// durable Valkey storage and configured ledger keys at startup.
+// When both HandleStore and HandleKeyRef are omitted, the broker falls back to
+// an in-memory handle store and a process-local random AES-256 key to preserve
+// backward compatibility with legacy callers. When an explicit HandleStore is
+// injected, HandleKeyRef is required so persisted handles remain decryptable
+// across restarts and replicas.
 func NewGitHubAppBroker(cfg GitHubAppBrokerConfig) (*GitHubAppBroker, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -155,15 +174,15 @@ func NewGitHubAppBroker(cfg GitHubAppBrokerConfig) (*GitHubAppBroker, error) {
 		clock = time.Now
 	}
 	handleStore := cfg.HandleStore
+	var ephemeralKey []byte
 	if handleStore == nil {
 		handleStore = NewMemoryTokenHandleStoreWithClock(clock)
-	}
-	var ephemeralKey []byte
-	if isEmptySecretRef(cfg.HandleKeyRef) {
-		var err error
-		ephemeralKey, err = generateEphemeralHandleKey()
-		if err != nil {
-			return nil, err
+		if isEmptySecretRef(cfg.HandleKeyRef) {
+			var err error
+			ephemeralKey, err = generateEphemeralHandleKey()
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	handleKeyBinding := strings.TrimSpace(cfg.HandleKeyBinding)
@@ -187,27 +206,45 @@ func NewGitHubAppBroker(cfg GitHubAppBrokerConfig) (*GitHubAppBroker, error) {
 	}, nil
 }
 
+func appendUniqueRetainedKey(dst []retainedHandleKey, key []byte, retainUntil time.Time) []retainedHandleKey {
+	for _, existing := range dst {
+		if slices.Equal(existing.key, key) {
+			return dst
+		}
+	}
+	return append(dst, retainedHandleKey{
+		key:         slices.Clone(key),
+		retainUntil: retainUntil,
+	})
+}
+
 func (b *GitHubAppBroker) rememberHandleKeys(keys [][]byte) {
+	now := b.now().UTC()
+	retainUntil := now.Add(handleKeyRetentionTTL)
 	b.keyMu.Lock()
 	defer b.keyMu.Unlock()
-	merged := make([][]byte, 0, len(keys)+len(b.retainedHandleKeys))
+	merged := make([]retainedHandleKey, 0, len(keys)+len(b.retainedHandleKeys))
 	for _, k := range keys {
-		merged = appendUniqueKey(merged, k)
+		merged = appendUniqueRetainedKey(merged, k, retainUntil)
 	}
-	for _, k := range b.retainedHandleKeys {
-		merged = appendUniqueKey(merged, k)
-	}
-	if len(merged) > maxRetainedHandleKeys {
-		merged = merged[:maxRetainedHandleKeys]
+	for _, existing := range b.retainedHandleKeys {
+		if !existing.retainUntil.After(now) {
+			continue
+		}
+		merged = appendUniqueRetainedKey(merged, existing.key, existing.retainUntil)
 	}
 	b.retainedHandleKeys = merged
 }
 
 func (b *GitHubAppBroker) appendRetainedHandleKeys(dst [][]byte) [][]byte {
+	now := b.now().UTC()
 	b.keyMu.RLock()
 	defer b.keyMu.RUnlock()
-	for _, k := range b.retainedHandleKeys {
-		dst = appendUniqueKey(dst, k)
+	for _, entry := range b.retainedHandleKeys {
+		if !entry.retainUntil.After(now) {
+			continue
+		}
+		dst = appendUniqueKey(dst, entry.key)
 	}
 	return dst
 }
@@ -359,22 +396,20 @@ func (b *GitHubAppBroker) IssueAttemptToken(ctx context.Context, req AttemptCred
 	if err != nil {
 		return MintedCredential{}, err
 	}
+	ttl := handleLedgerTTL(now, upstreamExpiresAt)
 	handleID, err := generateHandleID()
 	if err != nil {
-		_ = b.revokeSingleToken(context.WithoutCancel(ctx), token)
-		return MintedCredential{}, err
+		return MintedCredential{}, b.compensateUnpersistedToken(ctx, req.AttemptID, token, now.Add(ttl), err)
 	}
 	sealed, err := sealTokenHandle(aeadKeys[0], req.AttemptID, sealedHandlePayload{
 		Token:     token,
 		ExpiresAt: expiresAt,
 	})
 	if err != nil {
-		_ = b.revokeSingleToken(context.WithoutCancel(ctx), token)
-		return MintedCredential{}, err
+		return MintedCredential{}, b.compensateUnpersistedToken(ctx, req.AttemptID, token, now.Add(ttl), err)
 	}
-	if err := b.handleStore.Put(ctx, req.AttemptID, handleID, sealed, handleLedgerTTL(now, upstreamExpiresAt)); err != nil {
-		_ = b.revokeSingleToken(context.WithoutCancel(ctx), token)
-		return MintedCredential{}, fmt.Errorf("auth: persist token handle: %w", err)
+	if err := b.handleStore.Put(ctx, req.AttemptID, handleID, sealed, ttl); err != nil {
+		return MintedCredential{}, b.compensateUnpersistedToken(ctx, req.AttemptID, token, now.Add(ttl), fmt.Errorf("auth: persist token handle: %w", err))
 	}
 	return MintedCredential{
 		SecretRef: req.SecretRefID,
@@ -382,6 +417,40 @@ func (b *GitHubAppBroker) IssueAttemptToken(ctx context.Context, req AttemptCred
 		ExpiresAt: expiresAt,
 		HandleID:  handleID,
 	}, nil
+}
+
+func (b *GitHubAppBroker) recordFallbackToken(attemptID, token string, expiresAt time.Time) {
+	now := b.now().UTC()
+	b.fallbackMu.Lock()
+	defer b.fallbackMu.Unlock()
+	if b.fallbackTokens == nil {
+		b.fallbackTokens = make(map[string][]fallbackRevocationToken)
+	}
+	for id, entries := range b.fallbackTokens {
+		kept := entries[:0]
+		for _, entry := range entries {
+			if entry.expiresAt.After(now) {
+				kept = append(kept, entry)
+			}
+		}
+		if len(kept) == 0 {
+			delete(b.fallbackTokens, id)
+		} else {
+			b.fallbackTokens[id] = kept
+		}
+	}
+	b.fallbackTokens[attemptID] = append(b.fallbackTokens[attemptID], fallbackRevocationToken{
+		token:     token,
+		expiresAt: expiresAt,
+	})
+}
+
+func (b *GitHubAppBroker) compensateUnpersistedToken(ctx context.Context, attemptID, token string, expiresAt time.Time, primaryErr error) error {
+	if revErr := b.revokeSingleToken(context.WithoutCancel(ctx), token); revErr != nil {
+		b.recordFallbackToken(attemptID, token, expiresAt)
+		return errors.Join(primaryErr, fmt.Errorf("auth: compensating revoke failed: %w", revErr))
+	}
+	return primaryErr
 }
 
 func (b *GitHubAppBroker) mintInstallationToken(ctx context.Context, installationID, repoName, appJWT string, now time.Time, leaseTTL time.Duration) (string, time.Time, time.Time, error) {
@@ -500,34 +569,118 @@ func (b *GitHubAppBroker) revokeOneHandle(ctx context.Context, aeadKeys [][]byte
 	return nil
 }
 
-// RevokeAttemptToken loads all sealed handles for attemptID, decrypts each in
-// memory, calls DELETE /installation/token for each handle, removes only
-// confirmed handles (204, 200, or 401) from the store, and retains failed
-// handles while returning RevocationOutcomeFailed and a non-nil error.
-func (b *GitHubAppBroker) RevokeAttemptToken(ctx context.Context, attemptID string) (RevocationOutcome, error) {
-	if strings.TrimSpace(attemptID) == "" {
-		return RevocationOutcomeFailed, fmt.Errorf("%w: attempt_id is required", ErrInvalidSecretRef)
+func (b *GitHubAppBroker) takeFallbackTokens(attemptID string) []fallbackRevocationToken {
+	now := b.now().UTC()
+	b.fallbackMu.Lock()
+	defer b.fallbackMu.Unlock()
+	entries := b.fallbackTokens[attemptID]
+	if len(entries) == 0 {
+		return nil
 	}
-	sealedHandles, err := b.handleStore.List(ctx, attemptID)
+	delete(b.fallbackTokens, attemptID)
+	live := make([]fallbackRevocationToken, 0, len(entries))
+	for _, entry := range entries {
+		if entry.expiresAt.After(now) {
+			live = append(live, entry)
+		}
+	}
+	return live
+}
+
+func (b *GitHubAppBroker) requeueFallbackTokens(attemptID string, entries []fallbackRevocationToken) {
+	if len(entries) == 0 {
+		return
+	}
+	b.fallbackMu.Lock()
+	defer b.fallbackMu.Unlock()
+	if b.fallbackTokens == nil {
+		b.fallbackTokens = make(map[string][]fallbackRevocationToken)
+	}
+	b.fallbackTokens[attemptID] = append(b.fallbackTokens[attemptID], entries...)
+}
+
+func (b *GitHubAppBroker) revokeFallbackTokens(ctx context.Context, attemptID string) (int, []error) {
+	entries := b.takeFallbackTokens(attemptID)
+	if len(entries) == 0 {
+		return 0, nil
+	}
+	var (
+		failed []fallbackRevocationToken
+		errs   []error
+	)
+	for _, entry := range entries {
+		if err := b.revokeSingleToken(ctx, entry.token); err != nil {
+			failed = append(failed, entry)
+			errs = append(errs, fmt.Errorf("auth: revoke fallback token: %w", err))
+		}
+	}
+	b.requeueFallbackTokens(attemptID, failed)
+	return len(entries), errs
+}
+
+// RevokeAttemptHandle loads, decrypts, revokes, and deletes a single handle
+// for (attemptID, handleID) without touching other handles for the same
+// attempt.
+func (b *GitHubAppBroker) RevokeAttemptHandle(ctx context.Context, attemptID, handleID string) error {
+	if strings.TrimSpace(attemptID) == "" || strings.TrimSpace(handleID) == "" {
+		return fmt.Errorf("%w: attempt_id and handle_id are required", ErrInvalidSecretRef)
+	}
+	sealed, ok, err := b.handleStore.Get(ctx, attemptID, handleID)
 	if err != nil {
-		return RevocationOutcomeFailed, fmt.Errorf("auth: list token handles: %w", err)
+		return fmt.Errorf("auth: load token handle: %w", err)
 	}
-	if len(sealedHandles) == 0 {
-		return RevocationOutcomeNoneIssued, nil
+	if !ok {
+		return nil
 	}
 	aeadKeys, err := b.resolveHandleKeys(ctx)
 	if err != nil {
-		return RevocationOutcomeFailed, err
+		return err
 	}
-	ids := make([]string, 0, len(sealedHandles))
-	for handleID := range sealedHandles {
-		ids = append(ids, handleID)
+	return b.revokeOneHandle(ctx, aeadKeys, attemptID, handleID, sealed)
+}
+
+// RevokeAttemptToken revokes all minted handles for attemptID, returning any
+// store, decryption, or upstream revocation error. Callers that need to
+// distinguish confirmed revocation from no-op attempts should use
+// RevokeAttemptTokenWithOutcome.
+func (b *GitHubAppBroker) RevokeAttemptToken(ctx context.Context, attemptID string) error {
+	_, err := b.RevokeAttemptTokenWithOutcome(ctx, attemptID)
+	return err
+}
+
+// RevokeAttemptTokenWithOutcome loads all sealed handles (plus any in-memory
+// fallback tokens whose initial handle persistence and revoke both failed) for
+// attemptID, calls DELETE /installation/token for each, removes only confirmed
+// handles (204, 200, or 401), and retains failed handles while returning
+// RevocationOutcomeFailed and a non-nil error.
+func (b *GitHubAppBroker) RevokeAttemptTokenWithOutcome(ctx context.Context, attemptID string) (RevocationOutcome, error) {
+	if strings.TrimSpace(attemptID) == "" {
+		return RevocationOutcomeFailed, fmt.Errorf("%w: attempt_id is required", ErrInvalidSecretRef)
 	}
-	sort.Strings(ids)
-	var errs []error
-	for _, handleID := range ids {
-		if err := b.revokeOneHandle(ctx, aeadKeys, attemptID, handleID, sealedHandles[handleID]); err != nil {
+	sealedHandles, listErr := b.handleStore.List(ctx, attemptID)
+	fallbackAttempted, errs := b.revokeFallbackTokens(ctx, attemptID)
+	if listErr != nil {
+		errs = append([]error{fmt.Errorf("auth: list token handles: %w", listErr)}, errs...)
+		return RevocationOutcomeFailed, errors.Join(errs...)
+	}
+	if len(sealedHandles) == 0 && fallbackAttempted == 0 {
+		return RevocationOutcomeNoneIssued, nil
+	}
+	if len(sealedHandles) > 0 {
+		aeadKeys, err := b.resolveHandleKeys(ctx)
+		if err != nil {
 			errs = append(errs, err)
+			return RevocationOutcomeFailed, errors.Join(errs...)
+		}
+		ids := make([]string, 0, len(sealedHandles))
+		for handleID := range sealedHandles {
+			ids = append(ids, handleID)
+		}
+		sort.Strings(ids)
+		for _, handleID := range ids {
+			if err := b.revokeOneHandle(ctx, aeadKeys, attemptID, handleID, sealedHandles[handleID]); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 	if len(errs) > 0 {

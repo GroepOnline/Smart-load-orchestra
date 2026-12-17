@@ -159,6 +159,14 @@ type CredentialHandleLoader interface {
 	LoadAttemptToken(ctx context.Context, attemptID, handleID string) (string, error)
 }
 
+// CredentialHandleRevoker is optionally implemented by a DynamicCredentialBroker
+// to revoke a single newly minted handle (such as during compensating cleanup
+// when persisting an idempotency receipt fails) without revoking earlier valid
+// handles for the same attempt.
+type CredentialHandleRevoker interface {
+	RevokeAttemptHandle(ctx context.Context, attemptID, handleID string) error
+}
+
 // Dependencies are the production ports the node plane uses. The lease
 // mutations themselves stay inside redisstore Lua; entity documents remain in
 // the control-plane entity store. Presigner and Credentials are optional; when

@@ -1,6 +1,7 @@
 package nodeapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -479,12 +481,15 @@ func (a testGitHubBrokerAdapter) LoadAttemptToken(ctx context.Context, attemptID
 }
 
 func (a testGitHubBrokerAdapter) RevokeAttemptToken(ctx context.Context, attemptID string) error {
-	_, err := a.broker.RevokeAttemptToken(ctx, attemptID)
-	return err
+	return a.broker.RevokeAttemptToken(ctx, attemptID)
+}
+
+func (a testGitHubBrokerAdapter) RevokeAttemptHandle(ctx context.Context, attemptID, handleID string) error {
+	return a.broker.RevokeAttemptHandle(ctx, attemptID, handleID)
 }
 
 func (a testGitHubBrokerAdapter) RevokeAttemptTokenWithOutcome(ctx context.Context, attemptID string) (RevocationOutcome, error) {
-	outcome, err := a.broker.RevokeAttemptToken(ctx, attemptID)
+	outcome, err := a.broker.RevokeAttemptTokenWithOutcome(ctx, attemptID)
 	switch outcome {
 	case auth.RevocationOutcomeRevoked:
 		return RevocationRevoked, err
@@ -1035,5 +1040,264 @@ func TestReplayIssuedCredentialWithoutHandleID(t *testing.T) {
 	})
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("missing handleless replay err=%v, want ErrConflict", err)
+	}
+}
+
+type errorLoaderBroker struct {
+	stubCredentialBroker
+	loadErr error
+}
+
+func (b *errorLoaderBroker) LoadAttemptToken(_ context.Context, _, _ string) (string, error) {
+	return "", b.loadErr
+}
+
+func TestResolveReplayedTokenPropagatesLoaderErrors(t *testing.T) {
+	env := newNodeTestEnv(t)
+	storageErr := errors.New("valkey read timeout")
+	env.svc.deps.Credentials = &errorLoaderBroker{loadErr: storageErr}
+
+	expiresAt := env.clock.Now().UTC().Add(5 * time.Minute)
+	body, _ := json.Marshal(map[string]any{
+		"secret_ref": "sec_01",
+		"expires_at": expiresAt,
+		"handle_id":  "hdl_01",
+	})
+	_, _, _, err := env.svc.replayIssuedCredential(context.Background(), "att_loader_err", redisstore.IdempotencyRecord{
+		StatusCode: http.StatusOK,
+		Body:       body,
+	})
+	if !errors.Is(err, storageErr) {
+		t.Fatalf("replayIssuedCredential storage err=%v, want %v", err, storageErr)
+	}
+	if errors.Is(err, ErrConflict) {
+		t.Fatalf("storage error must not be masked as ErrConflict: %v", err)
+	}
+}
+
+type interceptIssueBroker struct {
+	testGitHubBrokerAdapter
+	onIssue func(IssuedCredential)
+}
+
+func (b *interceptIssueBroker) IssueAttemptToken(ctx context.Context, req CredentialRequest) (IssuedCredential, error) {
+	issued, err := b.testGitHubBrokerAdapter.IssueAttemptToken(ctx, req)
+	if err == nil && b.onIssue != nil {
+		b.onIssue(issued)
+	}
+	return issued, err
+}
+
+func TestIssueCredentialsCompensatingRevokeScopesToFailedHandleOnly(t *testing.T) {
+	env := newNodeTestEnv(t)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := string(pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: x509.MarshalPKCS1PrivateKey(key),
+	}))
+
+	var (
+		mu            sync.Mutex
+		mintSeq       int
+		revokedTokens = map[string]int{}
+	)
+	githubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/88/access_tokens":
+			mu.Lock()
+			mintSeq++
+			tok := "ghs_scoped_comp_" + strconv.Itoa(mintSeq)
+			mu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      tok,
+				"expires_at": env.clock.Now().UTC().Add(time.Hour).Format(time.RFC3339),
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
+			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			mu.Lock()
+			revokedTokens[tok]++
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer githubSrv.Close()
+
+	secretJSON, _ := json.Marshal(map[string]string{
+		"app_id":          "42",
+		"installation_id": "88",
+		"private_key_pem": keyPEM,
+	})
+	resolver, err := auth.NewResolver(auth.ResolverConfig{
+		Custom: []auth.Backend{auth.BackendFunc{
+			Name: "env",
+			Fn: func(_ context.Context, uri string) ([]byte, error) {
+				switch uri {
+				case "GH_APP_SECRET":
+					return secretJSON, nil
+				case "LEDGER_KEY":
+					return []byte(strings.Repeat("ef", 32)), nil
+				default:
+					return nil, auth.ErrSecretNotFound
+				}
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handleStore, err := redisstore.NewCredentialHandleStore(env.svc.deps.Slots, env.svc.cfg.WritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghBroker, err := auth.NewGitHubAppBroker(auth.GitHubAppBrokerConfig{
+		Resolver:         resolver,
+		APIBaseURL:       githubSrv.URL,
+		Binding:          "attempt_git",
+		Version:          "test",
+		Timeout:          time.Second,
+		MaxResponseBytes: 4096,
+		Clock:            env.clock.Now,
+		HandleStore:      handleStore,
+		HandleKeyRef: auth.SecretRef{
+			Provider:        "env",
+			ExternalURI:     "LEDGER_KEY",
+			AllowedBindings: []string{"attempt_git"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req2Ctx, cancelReq2 := context.WithCancel(context.Background())
+	defer cancelReq2()
+	var minted2 IssuedCredential
+	var cancelNext atomic.Bool
+	env.svc.deps.Credentials = &interceptIssueBroker{
+		testGitHubBrokerAdapter: testGitHubBrokerAdapter{broker: ghBroker},
+		onIssue: func(issued IssuedCredential) {
+			if cancelNext.Load() {
+				minted2 = issued
+				cancelReq2()
+			}
+		},
+	}
+
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-a", "untrusted", true, []string{"attempt_git"})
+	attemptID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+
+	h := testHandler(t, env, sysID)
+	claimRec := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attemptID}, map[string]string{"Idempotency-Key": "claim-scoped-comp"})
+	var att Attempt
+	_ = json.Unmarshal(claimRec.Body.Bytes(), &att)
+
+	// Mint #1 succeeds and persists its handle + receipt.
+	cred1, status, _, err := env.svc.IssueAttemptCredentials(context.Background(), sysID, attemptID, att.FenceToken, "cred-scoped-1", nil)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("first mint=(%+v,%d,%v)", cred1, status, err)
+	}
+
+	// Mint #2 fails while persisting its idempotency receipt; compensation must
+	// revoke ONLY cred2's handle and leave cred1 intact and replayable.
+	cancelNext.Store(true)
+	_, _, _, err = env.svc.IssueAttemptCredentials(req2Ctx, sysID, attemptID, att.FenceToken, "cred-scoped-2", nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("second mint err=%v, want context.Canceled", err)
+	}
+	cancelNext.Store(false)
+
+	mu.Lock()
+	rev1 := revokedTokens[cred1.Token]
+	rev2 := revokedTokens[minted2.Token]
+	mu.Unlock()
+	if rev2 != 1 {
+		t.Fatalf("failed mint token %q revoked=%d times, want 1", minted2.Token, rev2)
+	}
+	if rev1 != 0 {
+		t.Fatalf("earlier valid token %q was collaterally revoked (%d times), want 0", cred1.Token, rev1)
+	}
+
+	// Replaying cred-scoped-1 must still load cred1 from the ledger cleanly.
+	replayed1, status, _, err := env.svc.IssueAttemptCredentials(context.Background(), sysID, attemptID, att.FenceToken, "cred-scoped-1", nil)
+	if err != nil || status != http.StatusOK || replayed1.Token != cred1.Token {
+		t.Fatalf("replay cred1=(%+v,%d,%v), want token %q", replayed1, status, err, cred1.Token)
+	}
+
+	// Completing the attempt revokes cred1.
+	env.svc.revokeAttemptCredentials(context.Background(), att, "attempt_completed")
+	mu.Lock()
+	defer mu.Unlock()
+	if revokedTokens[cred1.Token] != 1 {
+		t.Fatalf("cred1 revoked after completion=%d, want 1", revokedTokens[cred1.Token])
+	}
+}
+
+type outcomeReporterBroker struct {
+	stubCredentialBroker
+	outcome RevocationOutcome
+	err     error
+}
+
+func (b *outcomeReporterBroker) RevokeAttemptTokenWithOutcome(_ context.Context, _ string) (RevocationOutcome, error) {
+	return b.outcome, b.err
+}
+
+func TestRevokeAttemptCredentialsNoneIssuedAndAuditOutcomeAgreement(t *testing.T) {
+	env := newNodeTestEnv(t)
+	var logBuf bytes.Buffer
+	env.svc.cfg.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	sysID := env.id(t, domain.KindSystem)
+	att := Attempt{ID: env.id(t, domain.KindAttempt), JobID: env.id(t, domain.KindJob), SystemID: sysID}
+	// 1. (RevocationNoneIssued, nil) is a clean no-op with no audit event.
+	env.svc.deps.Credentials = &outcomeReporterBroker{outcome: RevocationNoneIssued, err: nil}
+	env.svc.revokeAttemptCredentials(context.Background(), att, "attempt_completed")
+	if okCount, failCount := env.svc.CredentialRevocationCounts(); okCount != 0 || failCount != 0 {
+		t.Fatalf("none_issued counts=(%d,%d), want (0,0)", okCount, failCount)
+	}
+	if logBuf.Len() != 0 {
+		t.Fatalf("unexpected log for none_issued: %s", logBuf.String())
+	}
+
+	// 2. (RevocationNoneIssued, non-nil err) logs and audits the reporter's actual outcome.
+	attErr := Attempt{ID: env.id(t, domain.KindAttempt), JobID: env.id(t, domain.KindJob), SystemID: sysID}
+	env.svc.deps.Credentials = &outcomeReporterBroker{
+		outcome: RevocationNoneIssued,
+		err:     errors.New("ledger list failed"),
+	}
+	env.svc.revokeAttemptCredentials(context.Background(), attErr, "attempt_completed")
+	if okCount, failCount := env.svc.CredentialRevocationCounts(); okCount != 0 || failCount != 1 {
+		t.Fatalf("error counts=(%d,%d), want (0,1)", okCount, failCount)
+	}
+	if !strings.Contains(logBuf.String(), `"outcome":"none_issued"`) {
+		t.Fatalf("warning log missing reporter outcome none_issued: %s", logBuf.String())
+	}
+
+	shard := env.svc.shardFor(attErr.ID)
+	outboxKey, err := redisstore.OutboxItemsKey(int(shard))
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundMatchingAudit := false
+	env.fake.mu.Lock()
+	for _, rawEv := range env.fake.db[outboxKey] {
+		if strings.Contains(rawEv, "attempt.credentials.revocation_failed") && strings.Contains(rawEv, attErr.ID) {
+			if !strings.Contains(rawEv, `"outcome":"none_issued"`) {
+				env.fake.mu.Unlock()
+				t.Fatalf("audit event outcome disagreed with log: %s", rawEv)
+			}
+			foundMatchingAudit = true
+		}
+	}
+	env.fake.mu.Unlock()
+	if !foundMatchingAudit {
+		t.Fatalf("expected revocation_failed audit event for %s with outcome none_issued", attErr.ID)
 	}
 }
