@@ -568,7 +568,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
-	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract)
+	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}

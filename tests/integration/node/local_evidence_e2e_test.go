@@ -1580,6 +1580,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
 		"CHEF_GITHUB_API_BASE_URL":   brokerURL,
 		"CHEF_TEST_GH_APP_SECRET":    brokerSecret,
+		"CHEF_CREDENTIAL_LEDGER_KEY": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
 	})
 	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
 	controlEvidence := harness.ControlToken(t, key, jwks.URL, "control:read control:lease:worker")
@@ -2750,6 +2751,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
 		"CHEF_GITHUB_API_BASE_URL":   brokerURL,
 		"CHEF_TEST_GH_APP_SECRET":    brokerSecret,
+		"CHEF_CREDENTIAL_LEDGER_KEY": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
 	})
 	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
 	controlEvidence := harness.ControlToken(t, key, jwks.URL, "control:read control:lease:worker")
