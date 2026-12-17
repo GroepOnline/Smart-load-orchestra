@@ -253,9 +253,16 @@ func TestBuildNodeBrokerAndPresignerWiring(t *testing.T) {
 	if err != nil || issued.Token != "test_wired_token" || issued.HandleID == "" {
 		t.Fatalf("IssueAttemptToken=%+v err=%v", issued, err)
 	}
-	outcome, err := broker.RevokeAttemptToken(context.Background(), "att_01")
+	reporter, ok := broker.(nodeapi.CredentialRevocationReporter)
+	if !ok {
+		t.Fatal("expected githubBrokerAdapter to implement CredentialRevocationReporter")
+	}
+	outcome, err := reporter.RevokeAttemptTokenWithOutcome(context.Background(), "att_01")
 	if err != nil || outcome != nodeapi.RevocationRevoked {
-		t.Fatalf("RevokeAttemptToken=(%q,%v), want (revoked,nil)", outcome, err)
+		t.Fatalf("RevokeAttemptTokenWithOutcome=(%q,%v), want (revoked,nil)", outcome, err)
+	}
+	if err := broker.RevokeAttemptToken(context.Background(), "att_01"); err != nil {
+		t.Fatalf("RevokeAttemptToken second call err=%v, want nil", err)
 	}
 
 	urlRes, err := presigner.PresignArtifact(context.Background(), nodeapi.ArtifactPresignRequest{

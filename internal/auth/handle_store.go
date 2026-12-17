@@ -203,6 +203,54 @@ func parseAEADKey(raw []byte) ([]byte, error) {
 	return nil, fmt.Errorf("%w: handle ledger encryption key must be 32 bytes (raw, 64-char hex, or base64)", ErrInvalidSecretRef)
 }
 
+func appendUniqueKey(dst [][]byte, key []byte) [][]byte {
+	for _, existing := range dst {
+		if slices.Equal(existing, key) {
+			return dst
+		}
+	}
+	return append(dst, slices.Clone(key))
+}
+
+// parseAEADKeyring parses either a single 256-bit key (raw 32 bytes, 64-char
+// hex, or base64) or a comma/newline-delimited keyring where the first key is
+// used to seal new handles and all keys are tried when unsealing existing ones.
+func parseAEADKeyring(raw []byte) ([][]byte, error) {
+	if key, err := parseAEADKey(raw); err == nil {
+		return [][]byte{key}, nil
+	}
+	parts := strings.FieldsFunc(strings.TrimSpace(string(raw)), func(r rune) bool {
+		return r == ',' || r == '\n' || r == '\r'
+	})
+	if len(parts) < 2 {
+		return nil, fmt.Errorf("%w: handle ledger encryption key must be 32 bytes (raw, 64-char hex, or base64)", ErrInvalidSecretRef)
+	}
+	keys := make([][]byte, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key, err := parseAEADKey([]byte(part))
+		if err != nil {
+			return nil, err
+		}
+		keys = appendUniqueKey(keys, key)
+	}
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("%w: handle ledger encryption keyring is empty", ErrInvalidSecretRef)
+	}
+	return keys, nil
+}
+
+func generateEphemeralHandleKey() ([]byte, error) {
+	key := make([]byte, aes256KeyBytes)
+	if _, err := io.ReadFull(rand.Reader, key); err != nil {
+		return nil, fmt.Errorf("auth: generate ephemeral handle key: %w", err)
+	}
+	return key, nil
+}
+
 func sealTokenHandle(key []byte, attemptID string, payload sealedHandlePayload) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -246,6 +294,21 @@ func openTokenHandle(key []byte, attemptID string, sealed []byte) (sealedHandleP
 		return sealedHandlePayload{}, errors.New("auth: decrypted handle payload is malformed")
 	}
 	return payload, nil
+}
+
+func openTokenHandleWithKeys(keys [][]byte, attemptID string, sealed []byte) (sealedHandlePayload, error) {
+	if len(keys) == 0 {
+		return sealedHandlePayload{}, errors.New("auth: no handle decryption keys available")
+	}
+	var lastErr error
+	for _, key := range keys {
+		payload, err := openTokenHandle(key, attemptID, sealed)
+		if err == nil {
+			return payload, nil
+		}
+		lastErr = err
+	}
+	return sealedHandlePayload{}, lastErr
 }
 
 func generateHandleID() (string, error) {

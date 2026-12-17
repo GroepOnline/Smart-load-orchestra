@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
@@ -27,17 +28,40 @@ type HTTPDoer interface {
 // broker. All timeouts and size bounds are Class-C configuration injected by
 // the caller; no operational defaults are hardcoded here.
 type GitHubAppBrokerConfig struct {
-	Resolver         *Resolver
-	APIBaseURL       string
-	Binding          string
-	Version          string
-	Timeout          time.Duration
-	MaxResponseBytes int64
-	Client           HTTPDoer
-	Clock            func() time.Time
-	HandleStore      TokenHandleStore
-	HandleKeyRef     SecretRef
-	HandleKeyBinding string
+	Resolver              *Resolver
+	APIBaseURL            string
+	Binding               string
+	Version               string
+	Timeout               time.Duration
+	MaxResponseBytes      int64
+	Client                HTTPDoer
+	Clock                 func() time.Time
+	HandleStore           TokenHandleStore
+	HandleKeyRef          SecretRef
+	PreviousHandleKeyRefs []SecretRef
+	HandleKeyBinding      string
+}
+
+func isEmptySecretRef(ref SecretRef) bool {
+	return strings.TrimSpace(ref.Provider) == "" && strings.TrimSpace(ref.ExternalURI) == ""
+}
+
+func isPartialSecretRef(ref SecretRef) bool {
+	p := strings.TrimSpace(ref.Provider) == ""
+	u := strings.TrimSpace(ref.ExternalURI) == ""
+	return p != u
+}
+
+func (c GitHubAppBrokerConfig) validateHandleKeyRefs() error {
+	if isPartialSecretRef(c.HandleKeyRef) {
+		return fmt.Errorf("%w: credential broker handle_key_ref requires both provider and external_uri", ErrInvalidSecretRef)
+	}
+	for _, prev := range c.PreviousHandleKeyRefs {
+		if isEmptySecretRef(prev) || isPartialSecretRef(prev) {
+			return fmt.Errorf("%w: credential broker previous handle key ref requires both provider and external_uri", ErrInvalidSecretRef)
+		}
+	}
+	return nil
 }
 
 func (c GitHubAppBrokerConfig) validate() error {
@@ -60,13 +84,7 @@ func (c GitHubAppBrokerConfig) validate() error {
 	if c.Client == nil && strings.TrimSpace(c.Version) == "" {
 		return fmt.Errorf("%w: credential broker version is required", ErrInvalidSecretRef)
 	}
-	if c.HandleStore == nil {
-		return fmt.Errorf("%w: credential broker requires a token handle store", ErrInvalidSecretRef)
-	}
-	if strings.TrimSpace(c.HandleKeyRef.Provider) == "" || strings.TrimSpace(c.HandleKeyRef.ExternalURI) == "" {
-		return fmt.Errorf("%w: credential broker requires a handle encryption key secret_ref", ErrInvalidSecretRef)
-	}
-	return nil
+	return c.validateHandleKeyRefs()
 }
 
 // AttemptCredentialRequest carries the validated attempt, repository, and
@@ -87,25 +105,35 @@ type MintedCredential struct {
 	HandleID  string
 }
 
+const maxRetainedHandleKeys = 8
+
 // GitHubAppBroker mints single-repository, lease-bounded GitHub App
 // installation tokens from Source.SecretRef credentials and revokes them when
 // attempts complete or expire. Raw private keys and AEAD keys are resolved in
 // memory only and never logged or returned to callers.
 type GitHubAppBroker struct {
-	resolver         *Resolver
-	apiBaseURL       string
-	binding          string
-	timeout          time.Duration
-	maxBytes         int64
-	client           HTTPDoer
-	now              func() time.Time
-	handleStore      TokenHandleStore
-	handleKeyRef     SecretRef
-	handleKeyBinding string
+	resolver              *Resolver
+	apiBaseURL            string
+	binding               string
+	timeout               time.Duration
+	maxBytes              int64
+	client                HTTPDoer
+	now                   func() time.Time
+	handleStore           TokenHandleStore
+	handleKeyRef          SecretRef
+	previousHandleKeyRefs []SecretRef
+	handleKeyBinding      string
+	ephemeralHandleKey    []byte
+	keyMu                 sync.RWMutex
+	retainedHandleKeys    [][]byte
 }
 
 // NewGitHubAppBroker validates cfg and builds a GitHubAppBroker backed by
 // internal/httpclient (with User-Agent and circuit breaker protection).
+// When HandleStore or HandleKeyRef are omitted, the broker falls back to an
+// in-memory handle store and a process-local random AES-256 key to preserve
+// backward compatibility with legacy callers; production chef-server enforces
+// durable Valkey storage and configured ledger keys at startup.
 func NewGitHubAppBroker(cfg GitHubAppBrokerConfig) (*GitHubAppBroker, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -126,36 +154,106 @@ func NewGitHubAppBroker(cfg GitHubAppBrokerConfig) (*GitHubAppBroker, error) {
 	if clock == nil {
 		clock = time.Now
 	}
+	handleStore := cfg.HandleStore
+	if handleStore == nil {
+		handleStore = NewMemoryTokenHandleStoreWithClock(clock)
+	}
+	var ephemeralKey []byte
+	if isEmptySecretRef(cfg.HandleKeyRef) {
+		var err error
+		ephemeralKey, err = generateEphemeralHandleKey()
+		if err != nil {
+			return nil, err
+		}
+	}
 	handleKeyBinding := strings.TrimSpace(cfg.HandleKeyBinding)
 	if handleKeyBinding == "" {
 		handleKeyBinding = strings.TrimSpace(cfg.Binding)
 	}
+	prevRefs := append([]SecretRef(nil), cfg.PreviousHandleKeyRefs...)
 	return &GitHubAppBroker{
-		resolver:         cfg.Resolver,
-		apiBaseURL:       strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/"),
-		binding:          strings.TrimSpace(cfg.Binding),
-		timeout:          cfg.Timeout,
-		maxBytes:         cfg.MaxResponseBytes,
-		client:           client,
-		now:              clock,
-		handleStore:      cfg.HandleStore,
-		handleKeyRef:     cfg.HandleKeyRef,
-		handleKeyBinding: handleKeyBinding,
+		resolver:              cfg.Resolver,
+		apiBaseURL:            strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/"),
+		binding:               strings.TrimSpace(cfg.Binding),
+		timeout:               cfg.Timeout,
+		maxBytes:              cfg.MaxResponseBytes,
+		client:                client,
+		now:                   clock,
+		handleStore:           handleStore,
+		handleKeyRef:          cfg.HandleKeyRef,
+		previousHandleKeyRefs: prevRefs,
+		handleKeyBinding:      handleKeyBinding,
+		ephemeralHandleKey:    ephemeralKey,
 	}, nil
 }
 
-func (b *GitHubAppBroker) resolveHandleKey(ctx context.Context) ([]byte, error) {
-	resolved, err := b.resolver.Resolve(ctx, b.handleKeyRef, b.handleKeyBinding)
+func (b *GitHubAppBroker) rememberHandleKeys(keys [][]byte) {
+	b.keyMu.Lock()
+	defer b.keyMu.Unlock()
+	merged := make([][]byte, 0, len(keys)+len(b.retainedHandleKeys))
+	for _, k := range keys {
+		merged = appendUniqueKey(merged, k)
+	}
+	for _, k := range b.retainedHandleKeys {
+		merged = appendUniqueKey(merged, k)
+	}
+	if len(merged) > maxRetainedHandleKeys {
+		merged = merged[:maxRetainedHandleKeys]
+	}
+	b.retainedHandleKeys = merged
+}
+
+func (b *GitHubAppBroker) appendRetainedHandleKeys(dst [][]byte) [][]byte {
+	b.keyMu.RLock()
+	defer b.keyMu.RUnlock()
+	for _, k := range b.retainedHandleKeys {
+		dst = appendUniqueKey(dst, k)
+	}
+	return dst
+}
+
+func (b *GitHubAppBroker) resolveKeyringRef(ctx context.Context, ref SecretRef) ([][]byte, error) {
+	resolved, err := b.resolver.Resolve(ctx, ref, b.handleKeyBinding)
 	if err != nil {
 		return nil, fmt.Errorf("auth: resolve handle ledger encryption key: %w", err)
 	}
-	return parseAEADKey(resolved.RevealBytes())
+	return parseAEADKeyring(resolved.RevealBytes())
+}
+
+// resolveHandleKeys returns the active encryption key first, followed by any
+// fallback decryption keys from the configured keyring, PreviousHandleKeyRefs,
+// and previously observed keys retained in memory across live rotation.
+func (b *GitHubAppBroker) resolveHandleKeys(ctx context.Context) ([][]byte, error) {
+	var keys [][]byte
+	if len(b.ephemeralHandleKey) > 0 {
+		keys = appendUniqueKey(keys, b.ephemeralHandleKey)
+	} else {
+		primaryKeys, err := b.resolveKeyringRef(ctx, b.handleKeyRef)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range primaryKeys {
+			keys = appendUniqueKey(keys, k)
+		}
+		b.rememberHandleKeys(primaryKeys)
+	}
+	for _, prevRef := range b.previousHandleKeyRefs {
+		prevKeys, err := b.resolveKeyringRef(ctx, prevRef)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range prevKeys {
+			keys = appendUniqueKey(keys, k)
+		}
+	}
+	return b.appendRetainedHandleKeys(keys), nil
 }
 
 // ValidateHandleKey verifies that the configured handle ledger encryption key
-// resolves via auth.Resolver and decodes to a valid 256-bit AES key.
+// (and any PreviousHandleKeyRefs) resolves via auth.Resolver and decodes to
+// valid 256-bit AES keys.
 func (b *GitHubAppBroker) ValidateHandleKey(ctx context.Context) error {
-	_, err := b.resolveHandleKey(ctx)
+	_, err := b.resolveHandleKeys(ctx)
 	return err
 }
 
@@ -248,7 +346,7 @@ func (b *GitHubAppBroker) IssueAttemptToken(ctx context.Context, req AttemptCred
 	if err != nil {
 		return MintedCredential{}, err
 	}
-	aeadKey, err := b.resolveHandleKey(ctx)
+	aeadKeys, err := b.resolveHandleKeys(ctx)
 	if err != nil {
 		return MintedCredential{}, err
 	}
@@ -266,7 +364,7 @@ func (b *GitHubAppBroker) IssueAttemptToken(ctx context.Context, req AttemptCred
 		_ = b.revokeSingleToken(context.WithoutCancel(ctx), token)
 		return MintedCredential{}, err
 	}
-	sealed, err := sealTokenHandle(aeadKey, req.AttemptID, sealedHandlePayload{
+	sealed, err := sealTokenHandle(aeadKeys[0], req.AttemptID, sealedHandlePayload{
 		Token:     token,
 		ExpiresAt: expiresAt,
 	})
@@ -352,11 +450,11 @@ func (b *GitHubAppBroker) LoadAttemptToken(ctx context.Context, attemptID, handl
 	if !ok {
 		return "", fmt.Errorf("%w: handle %q", ErrSecretNotFound, handleID)
 	}
-	aeadKey, err := b.resolveHandleKey(ctx)
+	aeadKeys, err := b.resolveHandleKeys(ctx)
 	if err != nil {
 		return "", err
 	}
-	payload, err := openTokenHandle(aeadKey, attemptID, sealed)
+	payload, err := openTokenHandleWithKeys(aeadKeys, attemptID, sealed)
 	if err != nil {
 		return "", err
 	}
@@ -385,8 +483,8 @@ func (b *GitHubAppBroker) revokeSingleToken(ctx context.Context, token string) e
 	return fmt.Errorf("auth: github token revocation returned HTTP %d", res.StatusCode)
 }
 
-func (b *GitHubAppBroker) revokeOneHandle(ctx context.Context, aeadKey []byte, attemptID, handleID string, sealed []byte) error {
-	payload, err := openTokenHandle(aeadKey, attemptID, sealed)
+func (b *GitHubAppBroker) revokeOneHandle(ctx context.Context, aeadKeys [][]byte, attemptID, handleID string, sealed []byte) error {
+	payload, err := openTokenHandleWithKeys(aeadKeys, attemptID, sealed)
 	if err != nil {
 		return fmt.Errorf("auth: unseal handle %s: %w", handleID, err)
 	}
@@ -414,7 +512,7 @@ func (b *GitHubAppBroker) RevokeAttemptToken(ctx context.Context, attemptID stri
 	if len(sealedHandles) == 0 {
 		return RevocationOutcomeNoneIssued, nil
 	}
-	aeadKey, err := b.resolveHandleKey(ctx)
+	aeadKeys, err := b.resolveHandleKeys(ctx)
 	if err != nil {
 		return RevocationOutcomeFailed, err
 	}
@@ -425,7 +523,7 @@ func (b *GitHubAppBroker) RevokeAttemptToken(ctx context.Context, attemptID stri
 	sort.Strings(ids)
 	var errs []error
 	for _, handleID := range ids {
-		if err := b.revokeOneHandle(ctx, aeadKey, attemptID, handleID, sealedHandles[handleID]); err != nil {
+		if err := b.revokeOneHandle(ctx, aeadKeys, attemptID, handleID, sealedHandles[handleID]); err != nil {
 			errs = append(errs, err)
 		}
 	}

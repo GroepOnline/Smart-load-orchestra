@@ -587,3 +587,293 @@ func TestMemoryTokenHandleStoreHonorsTTL(t *testing.T) {
 		t.Fatalf("expired Get long=(%q,%v,%v), want (nil,false,nil)", got, ok, err)
 	}
 }
+
+func TestGitHubAppBrokerKeyRotation(t *testing.T) {
+	_, keyPEM := generateTestRSAKeyPEM(t)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	mintSeq := 0
+	revokedTokens := map[string]int{}
+
+	githubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/777/access_tokens":
+			mu.Lock()
+			mintSeq++
+			tok := "ephemeral_rot_tok_" + string(rune('a'+mintSeq-1))
+			mu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      tok,
+				"expires_at": now.Add(time.Hour).Format(time.RFC3339),
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
+			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			mu.Lock()
+			revokedTokens[tok]++
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer githubSrv.Close()
+
+	secretJSON, _ := json.Marshal(map[string]string{
+		"app_id":          "12345",
+		"installation_id": "777",
+		"private_key_pem": keyPEM,
+	})
+	const keyV1 = "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+	const keyV2 = "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+	activeKey := keyV1
+
+	resolver, err := NewResolver(ResolverConfig{
+		Custom: []Backend{BackendFunc{
+			Name: "vault",
+			Fn: func(_ context.Context, uri string) ([]byte, error) {
+				mu.Lock()
+				cur := activeKey
+				mu.Unlock()
+				switch uri {
+				case "secret/data/gh":
+					return secretJSON, nil
+				case "secret/data/ledger-key":
+					return []byte(cur), nil
+				case "secret/data/ledger-key-v1":
+					return []byte(keyV1), nil
+				case "secret/data/ledger-key-v2":
+					return []byte(keyV2), nil
+				case "secret/data/ledger-keyring":
+					return []byte(keyV2 + "," + keyV1), nil
+				default:
+					return nil, ErrSecretNotFound
+				}
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sharedStore := NewMemoryTokenHandleStore()
+	brokerInPlace, err := NewGitHubAppBroker(GitHubAppBrokerConfig{
+		Resolver:         resolver,
+		APIBaseURL:       githubSrv.URL,
+		Binding:          "attempt_git",
+		Version:          "test",
+		Timeout:          time.Second,
+		MaxResponseBytes: 4096,
+		Clock:            func() time.Time { return now },
+		HandleStore:      sharedStore,
+		HandleKeyRef: SecretRef{
+			Provider:        "vault",
+			ExternalURI:     "secret/data/ledger-key",
+			AllowedBindings: []string{"attempt_git"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewGitHubAppBroker: %v", err)
+	}
+
+	// Mint under keyV1, then rotate secret/data/ledger-key in-place to keyV2.
+	req := AttemptCredentialRequest{
+		AttemptID:   "att_rot_inplace",
+		Repository:  "GroepOnline/private-repo",
+		SecretRefID: "sec_01",
+		SecretRef:   SecretRef{Provider: "vault", ExternalURI: "secret/data/gh", AllowedBindings: []string{"attempt_git"}},
+		LeaseTTL:    2 * time.Minute,
+	}
+	cred1, err := brokerInPlace.IssueAttemptToken(context.Background(), req)
+	if err != nil {
+		t.Fatalf("mint under keyV1: %v", err)
+	}
+	mu.Lock()
+	activeKey = keyV2
+	mu.Unlock()
+
+	// Replay and revocation must still decrypt cred1 using the retained previous key.
+	loaded, err := brokerInPlace.LoadAttemptToken(context.Background(), req.AttemptID, cred1.HandleID)
+	if err != nil || loaded != cred1.Token {
+		t.Fatalf("LoadAttemptToken after rotation=(%q,%v), want %q", loaded, err, cred1.Token)
+	}
+	cred2, err := brokerInPlace.IssueAttemptToken(context.Background(), req)
+	if err != nil {
+		t.Fatalf("mint under keyV2: %v", err)
+	}
+	outcome, err := brokerInPlace.RevokeAttemptToken(context.Background(), req.AttemptID)
+	if err != nil || outcome != RevocationOutcomeRevoked {
+		t.Fatalf("RevokeAttemptToken after in-place rotation=(%q,%v), want (revoked,nil)", outcome, err)
+	}
+
+	// Cross-replica rotation: mint under keyV1, then revoke from a fresh broker
+	// configured with keyV2 + PreviousHandleKeyRefs=[keyV1].
+	mu.Lock()
+	activeKey = keyV1
+	mu.Unlock()
+	reqCross := req
+	reqCross.AttemptID = "att_rot_cross"
+	cred3, err := brokerInPlace.IssueAttemptToken(context.Background(), reqCross)
+	if err != nil {
+		t.Fatalf("mint cross-replica: %v", err)
+	}
+	brokerPrevRef, err := NewGitHubAppBroker(GitHubAppBrokerConfig{
+		Resolver:         resolver,
+		APIBaseURL:       githubSrv.URL,
+		Binding:          "attempt_git",
+		Version:          "test",
+		Timeout:          time.Second,
+		MaxResponseBytes: 4096,
+		Clock:            func() time.Time { return now },
+		HandleStore:      sharedStore,
+		HandleKeyRef: SecretRef{
+			Provider:        "vault",
+			ExternalURI:     "secret/data/ledger-key-v2",
+			AllowedBindings: []string{"attempt_git"},
+		},
+		PreviousHandleKeyRefs: []SecretRef{{
+			Provider:        "vault",
+			ExternalURI:     "secret/data/ledger-key-v1",
+			AllowedBindings: []string{"attempt_git"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("NewGitHubAppBroker with PreviousHandleKeyRefs: %v", err)
+	}
+	if err := brokerPrevRef.ValidateHandleKey(context.Background()); err != nil {
+		t.Fatalf("ValidateHandleKey with PreviousHandleKeyRefs: %v", err)
+	}
+	outcome, err = brokerPrevRef.RevokeAttemptToken(context.Background(), reqCross.AttemptID)
+	if err != nil || outcome != RevocationOutcomeRevoked {
+		t.Fatalf("RevokeAttemptToken with PreviousHandleKeyRefs=(%q,%v), want (revoked,nil)", outcome, err)
+	}
+
+	// Cross-replica rotation via comma-separated keyring secret value.
+	reqKeyring := req
+	reqKeyring.AttemptID = "att_rot_keyring"
+	cred4, err := brokerInPlace.IssueAttemptToken(context.Background(), reqKeyring)
+	if err != nil {
+		t.Fatalf("mint keyring: %v", err)
+	}
+	brokerKeyring, err := NewGitHubAppBroker(GitHubAppBrokerConfig{
+		Resolver:         resolver,
+		APIBaseURL:       githubSrv.URL,
+		Binding:          "attempt_git",
+		Version:          "test",
+		Timeout:          time.Second,
+		MaxResponseBytes: 4096,
+		Clock:            func() time.Time { return now },
+		HandleStore:      sharedStore,
+		HandleKeyRef: SecretRef{
+			Provider:        "vault",
+			ExternalURI:     "secret/data/ledger-keyring",
+			AllowedBindings: []string{"attempt_git"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewGitHubAppBroker keyring: %v", err)
+	}
+	outcome, err = brokerKeyring.RevokeAttemptToken(context.Background(), reqKeyring.AttemptID)
+	if err != nil || outcome != RevocationOutcomeRevoked {
+		t.Fatalf("RevokeAttemptToken with keyring=(%q,%v), want (revoked,nil)", outcome, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, tok := range []string{cred1.Token, cred2.Token, cred3.Token, cred4.Token} {
+		if revokedTokens[tok] != 1 {
+			t.Fatalf("token %q revoked %d times, want 1", tok, revokedTokens[tok])
+		}
+	}
+}
+
+func TestGitHubAppBrokerLegacyConfigDefaults(t *testing.T) {
+	_, keyPEM := generateTestRSAKeyPEM(t)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	var revokeCalls atomic.Int32
+
+	githubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/777/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      "legacy_cfg_token",
+				"expires_at": now.Add(time.Hour).Format(time.RFC3339),
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
+			revokeCalls.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer githubSrv.Close()
+
+	secretJSON, _ := json.Marshal(map[string]string{
+		"app_id":          "12345",
+		"installation_id": "777",
+		"private_key_pem": keyPEM,
+	})
+	resolver, err := NewResolver(ResolverConfig{
+		Custom: []Backend{BackendFunc{
+			Name: "vault",
+			Fn: func(_ context.Context, uri string) ([]byte, error) {
+				if uri == "secret/data/gh" {
+					return secretJSON, nil
+				}
+				return nil, ErrSecretNotFound
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Partial HandleKeyRef must still fail validation.
+	if _, err := NewGitHubAppBroker(GitHubAppBrokerConfig{
+		Resolver:         resolver,
+		APIBaseURL:       githubSrv.URL,
+		Binding:          "attempt_git",
+		Version:          "test",
+		Timeout:          time.Second,
+		MaxResponseBytes: 4096,
+		HandleKeyRef:     SecretRef{Provider: "vault"},
+	}); !errors.Is(err, ErrInvalidSecretRef) {
+		t.Fatalf("partial HandleKeyRef err=%v, want ErrInvalidSecretRef", err)
+	}
+
+	// Pre-ledger config omitting HandleStore and HandleKeyRef must still construct cleanly.
+	broker, err := NewGitHubAppBroker(GitHubAppBrokerConfig{
+		Resolver:         resolver,
+		APIBaseURL:       githubSrv.URL,
+		Binding:          "attempt_git",
+		Version:          "test",
+		Timeout:          time.Second,
+		MaxResponseBytes: 4096,
+		Clock:            func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewGitHubAppBroker legacy config: %v", err)
+	}
+	if err := broker.ValidateHandleKey(context.Background()); err != nil {
+		t.Fatalf("ValidateHandleKey with ephemeral default: %v", err)
+	}
+	cred, err := broker.IssueAttemptToken(context.Background(), AttemptCredentialRequest{
+		AttemptID:   "att_legacy",
+		Repository:  "GroepOnline/private-repo",
+		SecretRefID: "sec_01",
+		SecretRef:   SecretRef{Provider: "vault", ExternalURI: "secret/data/gh", AllowedBindings: []string{"attempt_git"}},
+		LeaseTTL:    2 * time.Minute,
+	})
+	if err != nil || cred.Token != "legacy_cfg_token" || cred.HandleID == "" {
+		t.Fatalf("IssueAttemptToken legacy=(%+v,%v)", cred, err)
+	}
+	loaded, err := broker.LoadAttemptToken(context.Background(), "att_legacy", cred.HandleID)
+	if err != nil || loaded != cred.Token {
+		t.Fatalf("LoadAttemptToken legacy=(%q,%v), want %q", loaded, err, cred.Token)
+	}
+	outcome, err := broker.RevokeAttemptToken(context.Background(), "att_legacy")
+	if err != nil || outcome != RevocationOutcomeRevoked || revokeCalls.Load() != 1 {
+		t.Fatalf("RevokeAttemptToken legacy=(%q,%v) calls=%d", outcome, err, revokeCalls.Load())
+	}
+}

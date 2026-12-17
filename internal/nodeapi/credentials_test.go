@@ -24,8 +24,9 @@ import (
 )
 
 type stubCredentialBroker struct {
+	mu       sync.Mutex
 	issueFn  func(ctx context.Context, req CredentialRequest) (IssuedCredential, error)
-	revokeFn func(ctx context.Context, attemptID string) (RevocationOutcome, error)
+	revokeFn func(ctx context.Context, attemptID string) error
 	revoked  []string
 	handles  map[string]string
 	seq      atomic.Int64
@@ -35,13 +36,15 @@ func (b *stubCredentialBroker) IssueAttemptToken(ctx context.Context, req Creden
 	if b.issueFn != nil {
 		return b.issueFn(ctx, req)
 	}
-	if b.handles == nil {
-		b.handles = map[string]string{}
-	}
 	n := strconv.FormatInt(b.seq.Add(1), 10)
 	tok := "ephemeral-tok-" + req.AttemptID + "-" + n
 	hdl := "hdl-" + req.AttemptID + "-" + n
+	b.mu.Lock()
+	if b.handles == nil {
+		b.handles = map[string]string{}
+	}
 	b.handles[req.AttemptID+":"+hdl] = tok
+	b.mu.Unlock()
 	return IssuedCredential{
 		SecretRef: req.SecretRef.ID,
 		Token:     tok,
@@ -51,6 +54,8 @@ func (b *stubCredentialBroker) IssueAttemptToken(ctx context.Context, req Creden
 }
 
 func (b *stubCredentialBroker) LoadAttemptToken(_ context.Context, attemptID, handleID string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	tok, ok := b.handles[attemptID+":"+handleID]
 	if !ok {
 		return "", auth.ErrSecretNotFound
@@ -58,12 +63,14 @@ func (b *stubCredentialBroker) LoadAttemptToken(_ context.Context, attemptID, ha
 	return tok, nil
 }
 
-func (b *stubCredentialBroker) RevokeAttemptToken(ctx context.Context, attemptID string) (RevocationOutcome, error) {
+func (b *stubCredentialBroker) RevokeAttemptToken(ctx context.Context, attemptID string) error {
+	b.mu.Lock()
 	b.revoked = append(b.revoked, attemptID)
+	b.mu.Unlock()
 	if b.revokeFn != nil {
 		return b.revokeFn(ctx, attemptID)
 	}
-	return RevocationRevoked, nil
+	return nil
 }
 
 type stubArtifactPresigner struct {
@@ -305,8 +312,8 @@ func TestIssueCredentialsEnforcesProfileAllowedSecretRefsAndBinding(t *testing.T
 func TestReapExpiredLeasesRevokesCredentialsWithoutBlockingFailover(t *testing.T) {
 	env := newNodeTestEnv(t)
 	broker := &stubCredentialBroker{
-		revokeFn: func(context.Context, string) (RevocationOutcome, error) {
-			return RevocationFailed, errors.New("upstream github unavailable")
+		revokeFn: func(context.Context, string) error {
+			return errors.New("upstream github unavailable")
 		},
 	}
 	env.svc.deps.Credentials = broker
@@ -471,7 +478,12 @@ func (a testGitHubBrokerAdapter) LoadAttemptToken(ctx context.Context, attemptID
 	return a.broker.LoadAttemptToken(ctx, attemptID, handleID)
 }
 
-func (a testGitHubBrokerAdapter) RevokeAttemptToken(ctx context.Context, attemptID string) (RevocationOutcome, error) {
+func (a testGitHubBrokerAdapter) RevokeAttemptToken(ctx context.Context, attemptID string) error {
+	_, err := a.broker.RevokeAttemptToken(ctx, attemptID)
+	return err
+}
+
+func (a testGitHubBrokerAdapter) RevokeAttemptTokenWithOutcome(ctx context.Context, attemptID string) (RevocationOutcome, error) {
 	outcome, err := a.broker.RevokeAttemptToken(ctx, attemptID)
 	switch outcome {
 	case auth.RevocationOutcomeRevoked:
@@ -714,9 +726,9 @@ func TestEncryptedRedisLedgerMultiMintMultiReplicaAndZeroPlaintext(t *testing.T)
 	mu.Lock()
 	failRevokeToken = ""
 	mu.Unlock()
-	outcome, err := brokerB.RevokeAttemptToken(context.Background(), attemptID)
+	outcome, err := brokerB.RevokeAttemptTokenWithOutcome(context.Background(), attemptID)
 	if err != nil || outcome != RevocationRevoked {
-		t.Fatalf("retry RevokeAttemptToken=(%q,%v), want (revoked,nil)", outcome, err)
+		t.Fatalf("retry RevokeAttemptTokenWithOutcome=(%q,%v), want (revoked,nil)", outcome, err)
 	}
 	mu.Lock()
 	if revokedTokens[cred1.Token] != 1 || revokedTokens[cred2.Token] != 1 {
@@ -803,5 +815,111 @@ func TestIssueCredentialsSkipsReceiptWhenHandleIDEmpty(t *testing.T) {
 	})
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("repeat call with empty handle_id status=%d want 200 body=%s", rec2.Code, rec2.Body.String())
+	}
+}
+
+type legacyOnlyCredentialBroker struct {
+	revoked []string
+}
+
+func (b *legacyOnlyCredentialBroker) IssueAttemptToken(_ context.Context, req CredentialRequest) (IssuedCredential, error) {
+	return IssuedCredential{
+		SecretRef: req.SecretRef.ID,
+		Token:     "legacy-broker-tok-" + req.AttemptID,
+		ExpiresAt: time.UnixMilli(1700000000000).UTC().Add(req.LeaseTTL),
+	}, nil
+}
+
+func (b *legacyOnlyCredentialBroker) RevokeAttemptToken(_ context.Context, attemptID string) error {
+	b.revoked = append(b.revoked, attemptID)
+	return nil
+}
+
+func TestLegacyDynamicCredentialBrokerCompatibility(t *testing.T) {
+	env := newNodeTestEnv(t)
+	var broker DynamicCredentialBroker = &legacyOnlyCredentialBroker{}
+	env.svc.deps.Credentials = broker
+
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-a", "untrusted", true, []string{"attempt_git"})
+	attemptID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+
+	h := testHandler(t, env, sysID)
+	claimRec := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attemptID}, map[string]string{"Idempotency-Key": "claim-legacy"})
+	var att Attempt
+	_ = json.Unmarshal(claimRec.Body.Bytes(), &att)
+	fence := strconv.FormatInt(att.FenceToken, 10)
+
+	rec := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials", nil, map[string]string{
+		"Idempotency-Key": "cred-legacy",
+		"X-Fence-Token":   fence,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("issue legacy broker status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	compRec := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+attemptID+"/complete", map[string]any{
+		"exit_code":     0,
+		"completion_id": attemptID + ":done",
+	}, map[string]string{
+		"Idempotency-Key": "complete-legacy",
+		"X-Fence-Token":   fence,
+	})
+	if compRec.Code != http.StatusOK {
+		t.Fatalf("complete legacy broker status=%d body=%s", compRec.Code, compRec.Body.String())
+	}
+	legacy := broker.(*legacyOnlyCredentialBroker)
+	if len(legacy.revoked) != 1 || legacy.revoked[0] != attemptID {
+		t.Fatalf("legacy revoked=%v, want [%s]", legacy.revoked, attemptID)
+	}
+	if okCount, failCount := env.svc.CredentialRevocationCounts(); okCount != 1 || failCount != 0 {
+		t.Fatalf("legacy revocation counts=(%d,%d), want (1,0)", okCount, failCount)
+	}
+}
+
+func TestReplayIssuedCredentialWithoutHandleID(t *testing.T) {
+	env := newNodeTestEnv(t)
+	broker := &stubCredentialBroker{
+		handles: map[string]string{
+			"att_handleless:": "handleless-loader-token",
+		},
+	}
+	env.svc.deps.Credentials = broker
+
+	expiresAt := env.clock.Now().UTC().Add(5 * time.Minute)
+	// 1. Pre-ledger legacy receipt containing token and no handle_id replays cleanly.
+	legacyBody, _ := json.Marshal(map[string]any{
+		"secret_ref": "sec_01",
+		"token":      "legacy-replayed-token",
+		"expires_at": expiresAt,
+	})
+	got, status, body, err := env.svc.replayIssuedCredential(context.Background(), "att_legacy_replay", redisstore.IdempotencyRecord{
+		StatusCode: http.StatusOK,
+		Body:       legacyBody,
+	})
+	if err != nil || status != http.StatusOK || got.Token != "legacy-replayed-token" || !strings.Contains(string(body), "legacy-replayed-token") {
+		t.Fatalf("legacy replay=(%+v,%d,%s,%v)", got, status, string(body), err)
+	}
+
+	// 2. Receipt with empty handle_id and no inline token resolves via CredentialHandleLoader.
+	handlelessBody, _ := json.Marshal(map[string]any{
+		"secret_ref": "sec_01",
+		"expires_at": expiresAt,
+	})
+	got, status, _, err = env.svc.replayIssuedCredential(context.Background(), "att_handleless", redisstore.IdempotencyRecord{
+		StatusCode: http.StatusOK,
+		Body:       handlelessBody,
+	})
+	if err != nil || status != http.StatusOK || got.Token != "handleless-loader-token" {
+		t.Fatalf("handleless loader replay=(%+v,%d,%v)", got, status, err)
+	}
+
+	// 3. Receipt with empty handle_id, no inline token, and missing loader handle returns ErrConflict.
+	_, _, _, err = env.svc.replayIssuedCredential(context.Background(), "att_missing", redisstore.IdempotencyRecord{
+		StatusCode: http.StatusOK,
+		Body:       handlelessBody,
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("missing handleless replay err=%v, want ErrConflict", err)
 	}
 }

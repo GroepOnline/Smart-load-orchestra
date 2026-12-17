@@ -140,7 +140,15 @@ const (
 // active attempts and revokes them on completion or lease reaping.
 type DynamicCredentialBroker interface {
 	IssueAttemptToken(ctx context.Context, req CredentialRequest) (IssuedCredential, error)
-	RevokeAttemptToken(ctx context.Context, attemptID string) (RevocationOutcome, error)
+	RevokeAttemptToken(ctx context.Context, attemptID string) error
+}
+
+// CredentialRevocationReporter is optionally implemented by a
+// DynamicCredentialBroker to distinguish confirmed revocation, absence of
+// issued handles, and revocation failures so attempt completion and lease
+// reaping avoid false-positive revocation audit events.
+type CredentialRevocationReporter interface {
+	RevokeAttemptTokenWithOutcome(ctx context.Context, attemptID string) (RevocationOutcome, error)
 }
 
 // CredentialHandleLoader is optionally implemented by a DynamicCredentialBroker

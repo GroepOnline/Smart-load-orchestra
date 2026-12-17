@@ -87,25 +87,50 @@ func (s *Service) resolveCredentialPolicy(ctx context.Context, att Attempt) (dom
 
 // credentialIdemReceipt is the non-secret metadata persisted in IdempotencyStore
 // for POST /v1/node/attempts/{attId}/credentials. Plaintext tokens are never
-// written into the idempotency store.
+// written into the idempotency store; Token is decoded read-only for legacy
+// pre-ledger receipts that lack handle_id.
 type credentialIdemReceipt struct {
 	SecretRef string    `json:"secret_ref"`
+	Token     string    `json:"token,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 	HandleID  string    `json:"handle_id,omitempty"`
 }
 
-func (s *Service) replayIssuedCredential(ctx context.Context, attemptID string, rec redisstore.IdempotencyRecord) (IssuedCredential, int, []byte, error) {
-	var receipt credentialIdemReceipt
-	if err := json.Unmarshal(rec.Body, &receipt); err != nil || receipt.SecretRef == "" || receipt.ExpiresAt.IsZero() || receipt.HandleID == "" {
-		return IssuedCredential{}, 0, nil, ErrConflict
+func (s *Service) resolveReplayedToken(ctx context.Context, attemptID string, receipt credentialIdemReceipt) (string, error) {
+	handleID := strings.TrimSpace(receipt.HandleID)
+	if handleID == "" {
+		if tok := strings.TrimSpace(receipt.Token); tok != "" {
+			return tok, nil
+		}
+		loader, ok := s.deps.Credentials.(CredentialHandleLoader)
+		if !ok {
+			return "", ErrConflict
+		}
+		tok, err := loader.LoadAttemptToken(ctx, attemptID, "")
+		if err != nil || strings.TrimSpace(tok) == "" {
+			return "", ErrConflict
+		}
+		return tok, nil
 	}
 	loader, ok := s.deps.Credentials.(CredentialHandleLoader)
 	if !ok {
+		return "", ErrConflict
+	}
+	tok, err := loader.LoadAttemptToken(ctx, attemptID, handleID)
+	if err != nil || strings.TrimSpace(tok) == "" {
+		return "", ErrConflict
+	}
+	return tok, nil
+}
+
+func (s *Service) replayIssuedCredential(ctx context.Context, attemptID string, rec redisstore.IdempotencyRecord) (IssuedCredential, int, []byte, error) {
+	var receipt credentialIdemReceipt
+	if err := json.Unmarshal(rec.Body, &receipt); err != nil || receipt.SecretRef == "" || receipt.ExpiresAt.IsZero() {
 		return IssuedCredential{}, 0, nil, ErrConflict
 	}
-	token, err := loader.LoadAttemptToken(ctx, attemptID, receipt.HandleID)
-	if err != nil || strings.TrimSpace(token) == "" {
-		return IssuedCredential{}, 0, nil, ErrConflict
+	token, err := s.resolveReplayedToken(ctx, attemptID, receipt)
+	if err != nil {
+		return IssuedCredential{}, 0, nil, err
 	}
 	replayed := IssuedCredential{
 		SecretRef: receipt.SecretRef,
@@ -276,7 +301,20 @@ func (s *Service) revokeAttemptCredentials(ctx context.Context, att Attempt, rea
 	if s.deps.Credentials == nil {
 		return
 	}
-	outcome, err := s.deps.Credentials.RevokeAttemptToken(ctx, att.ID)
+	var (
+		outcome RevocationOutcome
+		err     error
+	)
+	if reporter, ok := s.deps.Credentials.(CredentialRevocationReporter); ok {
+		outcome, err = reporter.RevokeAttemptTokenWithOutcome(ctx, att.ID)
+	} else {
+		err = s.deps.Credentials.RevokeAttemptToken(ctx, att.ID)
+		if err != nil {
+			outcome = RevocationFailed
+		} else {
+			outcome = RevocationRevoked
+		}
+	}
 	if err == nil && outcome == RevocationNoneIssued {
 		return
 	}
