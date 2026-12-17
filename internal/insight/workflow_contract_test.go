@@ -278,11 +278,13 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	collectIndex := -1
 	triageIndex := -1
 	classifyCount := 0
+	checkoutCount := 0
 	collectCount := 0
 	triageCount := 0
 	for index, step := range steps {
 		switch step["name"] {
 		case "Checkout default branch":
+			checkoutCount++
 			checkoutIndex = index
 		case "Classify draft verification sentinel":
 			classifyCount++
@@ -299,9 +301,24 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 		errors = append(errors, fmt.Sprintf("workflow contains draft sentinel classifier step %d times, want exactly 1", classifyCount))
 		return errors
 	}
+	if checkoutCount != 1 {
+		errors = append(errors, fmt.Sprintf("workflow contains default-branch checkout step %d times, want exactly 1", checkoutCount))
+		return errors
+	}
 	if checkoutIndex < 0 || checkoutIndex > classifyIndex {
 		errors = append(errors, "default-branch checkout must precede the draft sentinel classifier")
 		return errors
+	}
+	checkout := steps[checkoutIndex]
+	if checkout["uses"] != "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" {
+		errors = append(errors, "trusted checkout must use the pinned actions/checkout commit")
+	}
+	checkoutWith, _ := checkout["with"].(map[string]any)
+	if checkoutWith["ref"] != "${{ github.event.repository.default_branch }}" {
+		errors = append(errors, "trusted checkout must use the repository default branch ref")
+	}
+	if checkoutWith["persist-credentials"] != false {
+		errors = append(errors, "trusted checkout must not persist credentials")
 	}
 	classifier := steps[classifyIndex]
 	if classifier["id"] != "draft_sentinel" {
@@ -376,10 +393,7 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	}
 	activeCollectRun := stripPythonComments(collectRun)
 	requiredFragments := []string{
-		"sentinel_path = os.path.join(os.getcwd(), \"scripts\", \"error_to_insight_sentinel.py\")",
-		"sentinel_spec = importlib.util.spec_from_file_location(\"error_to_insight_sentinel\", sentinel_path)",
-		"sentinel_contract = importlib.util.module_from_spec(sentinel_spec)",
-		"sentinel_spec.loader.exec_module(sentinel_contract)",
+		"sentinel_path = os.path.join(os.getcwd(), \"scripts\", \"error_to_insight_sentinel.py\")\nsentinel_spec = importlib.util.spec_from_file_location(\"error_to_insight_sentinel\", sentinel_path)\nif sentinel_spec is None or sentinel_spec.loader is None:\n    raise RuntimeError(\"draft sentinel contract is unavailable\")\nsentinel_contract = importlib.util.module_from_spec(sentinel_spec)\nsentinel_spec.loader.exec_module(sentinel_contract)",
 		"raw_jobs = sentinel_contract.fetch_jobs(repo, run_id, os.environ[\"GH_TOKEN\"])",
 		"jobs = [slim_job(job) for job in raw_jobs]",
 		"except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):",
@@ -601,6 +615,25 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 			name: "missing trusted checkout step",
 			mutate: func(value string) string {
 				return strings.Replace(value, "Checkout default branch", "Checkout trusted source", 1)
+			},
+		},
+		{
+			name: "duplicate trusted checkout step",
+			mutate: func(value string) string {
+				checkout := "      - name: Checkout default branch\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          ref: ${{ github.event.repository.default_branch }}\n          persist-credentials: false\n\n"
+				return strings.Replace(value, checkout, checkout+checkout, 1)
+			},
+		},
+		{
+			name: "trusted checkout repointed to workflow head",
+			mutate: func(value string) string {
+				return strings.Replace(value, "ref: ${{ github.event.repository.default_branch }}", "ref: ${{ github.event.workflow_run.head_sha }}", 1)
+			},
+		},
+		{
+			name: "sentinel loader repointed by insertion",
+			mutate: func(value string) string {
+				return strings.Replace(value, "sentinel_spec = importlib.util.spec_from_file_location", "sentinel_path = os.path.join(os.getcwd(), \"scripts\", \"unpinned_sentinel.py\")\nsentinel_spec = importlib.util.spec_from_file_location", 1)
 			},
 		},
 		{
