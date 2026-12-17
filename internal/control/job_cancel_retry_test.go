@@ -316,11 +316,15 @@ func TestRetryJobReplaySucceedsAfterSourceDeleted(t *testing.T) {
 type failJobSaveStore struct {
 	*memStore
 	failRemaining int
+	onFail        func(remaining int)
 }
 
 func (s *failJobSaveStore) SaveJobAdmissionWithJournal(ctx context.Context, raw json.RawMessage, ifMatch int64, tenantID, prevClass, nextClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
 	if s.failRemaining > 0 {
 		s.failRemaining--
+		if s.onFail != nil {
+			s.onFail(s.failRemaining)
+		}
 		return 0, redisstore.ErrRevisionMismatch
 	}
 	return s.memStore.SaveJobAdmissionWithJournal(ctx, raw, ifMatch, tenantID, prevClass, nextClass, mutationID, journal, journalTTL, lifecycle)
@@ -348,5 +352,117 @@ func TestCancelJobReleasesIdempotencyKeyOnCASExhaustion(t *testing.T) {
 	}
 	if rev != 2 || cancelled.State != domain.JobCancelled {
 		t.Fatalf("CancelJob retry rev=%d state=%s; want rev=2 cancelled", rev, cancelled.State)
+	}
+}
+
+func TestCancelJobRespectsConfiguredAndPolicyRetryBudget(t *testing.T) {
+	h := newTestControlHarness(t, func(cfg *Config, _ *Dependencies) {
+		cfg.JobCancellationMaxAttempts = 2
+	})
+	ctx := context.Background()
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	job1 := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "budget-cfg", "t-budget", domain.JobRunning)
+	h.svc.deps.Aux = &failJobSaveStore{memStore: h.store, failRemaining: 2}
+	if _, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-budget-1"}, job1.ID); err == nil {
+		t.Fatal("CancelJob succeeded despite 2 conflicts with configured budget 2")
+	}
+
+	// Active PlatformPolicy limits["job_cancellation_max_attempts"] overrides the service config budget.
+	h.svc.deps.Aux = h.store
+	pol := seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	pol.Limits = append(pol.Limits, domain.Limit{Name: "job_cancellation_max_attempts", Value: 4, Unit: "attempts"})
+	ifMatch := domain.ETag(pol.Revision)
+	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: &ifMatch}}, pol); err != nil {
+		t.Fatalf("PutPlatformPolicy: %v", err)
+	}
+
+	job2 := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "budget-pol", "t-budget", domain.JobRunning)
+	h.svc.deps.Aux = &failJobSaveStore{memStore: h.store, failRemaining: 3}
+	cancelled, rev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-budget-2"}, job2.ID)
+	if err != nil {
+		t.Fatalf("CancelJob with policy budget 4 and 3 conflicts: %v", err)
+	}
+	if rev != 2 || cancelled.State != domain.JobCancelled {
+		t.Fatalf("CancelJob rev=%d state=%s; want rev=2 cancelled", rev, cancelled.State)
+	}
+}
+
+func TestCancelJobFinalRereadLateCancellationSucceeds(t *testing.T) {
+	h := newTestControlHarness(t, func(cfg *Config, _ *Dependencies) {
+		cfg.JobCancellationMaxAttempts = 2
+	})
+	ctx := context.Background()
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "late-cancel", "t-late", domain.JobRunning)
+	h.svc.deps.Aux = &failJobSaveStore{
+		memStore:      h.store,
+		failRemaining: 2,
+		onFail: func(remaining int) {
+			if remaining != 0 {
+				return
+			}
+			// Another caller cancels the job right before the final reread.
+			done := job
+			done.State = domain.JobCancelled
+			done.Revision = 2
+			raw, err := json.Marshal(done)
+			if err != nil {
+				t.Errorf("marshal cancelled job: %v", err)
+				return
+			}
+			if _, err := h.store.Save(ctx, domain.KindJob, raw, 1); err != nil {
+				t.Errorf("commit concurrent cancellation: %v", err)
+			}
+		},
+	}
+
+	got, rev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-late-k1"}, job.ID)
+	if err != nil {
+		t.Fatalf("CancelJob should return cancelled job on final reread, got err=%v", err)
+	}
+	if rev != 2 || got.State != domain.JobCancelled {
+		t.Fatalf("CancelJob rev=%d state=%s; want rev=2 cancelled", rev, got.State)
+	}
+}
+
+func TestCancelJobRetryRaceTerminalStateAbortsIdempotencyRecord(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "race-term", "t-race", domain.JobRunning)
+	h.svc.deps.Aux = &failJobSaveStore{
+		memStore:      h.store,
+		failRemaining: 1,
+		onFail: func(_ int) {
+			// Another caller completes the job as succeeded during the CAS retry race.
+			done := job
+			done.State = domain.JobSucceeded
+			done.Revision = 2
+			raw, err := json.Marshal(done)
+			if err != nil {
+				t.Errorf("marshal succeeded job: %v", err)
+				return
+			}
+			if _, err := h.store.Save(ctx, domain.KindJob, raw, 1); err != nil {
+				t.Errorf("commit concurrent completion: %v", err)
+			}
+		},
+	}
+
+	_, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-race-k1"}, job.ID)
+	ce, ok := AsControlError(err)
+	if !ok || ce.StatusHint != 409 || ce.Code != ErrCodeStateConflict || !strings.Contains(ce.Error(), "terminal state") {
+		t.Fatalf("CancelJob retry-race terminal err=%v; want 409 terminal-state conflict", err)
+	}
+
+	// The retry-race terminal-state conflict must be marked beforeSideEffects so
+	// runIdempotent aborts the inflight record instead of leaving it stuck.
+	_, _, replayErr := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-race-k1"}, job.ID)
+	ce2, ok := AsControlError(replayErr)
+	if !ok || ce2.StatusHint != 409 || ce2.Code != ErrCodeStateConflict || !strings.Contains(ce2.Error(), "terminal state") {
+		t.Fatalf("CancelJob retry with same key err=%v; want clean 409 terminal-state conflict (not stuck inflight)", replayErr)
 	}
 }

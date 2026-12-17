@@ -35,6 +35,9 @@ func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
 	if cfg.MutationJournalTTLMS <= 0 || cfg.MutationJournalIntervalMS <= 0 || cfg.MutationJournalBatchSize <= 0 {
 		t.Fatalf("mutation journal maintenance decoded as %+v", cfg)
 	}
+	if cfg.JobCancellationMaxAttempts <= 0 {
+		t.Fatalf("job cancellation max attempts decoded as %d", cfg.JobCancellationMaxAttempts)
+	}
 	if cfg.WorkflowConcurrencyMigrationScanBatchSize <= 0 || cfg.WorkflowConcurrencyMigrationRetryMS <= 0 {
 		t.Fatalf("workflow concurrency migration config decoded as %+v", cfg)
 	}

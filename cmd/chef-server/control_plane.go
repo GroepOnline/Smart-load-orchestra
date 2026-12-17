@@ -51,6 +51,7 @@ type controlPlaneFile struct {
 	SchemaVersion                             int                     `json:"schema_version"`
 	IdempotencyInflightTTLMS                  int64                   `json:"idempotency_inflight_ttl_ms"`
 	PullRequestCancellationBarrierTTLMS       int64                   `json:"pull_request_cancellation_barrier_ttl_ms"`
+	JobCancellationMaxAttempts                int                     `json:"job_cancellation_max_attempts"`
 	IdempotencyDoneTTLMS                      int64                   `json:"idempotency_done_ttl_ms"`
 	MutationJournalTTLMS                      int64                   `json:"mutation_journal_ttl_ms"`
 	MutationJournalIntervalMS                 int64                   `json:"mutation_journal_maintenance_interval_ms"`
@@ -135,6 +136,9 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	}
 	if cfg.PullRequestCancellationBarrierTTLMS < 0 {
 		return fmt.Errorf("control plane config pull request cancellation barrier ttl must be non-negative")
+	}
+	if cfg.JobCancellationMaxAttempts < 1 {
+		return fmt.Errorf("control plane config job_cancellation_max_attempts must be positive")
 	}
 	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
 		return fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
@@ -319,6 +323,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		ApprovalPolicy:                    controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
 		ILBPolicy:                         controlILBPolicy(cfg),
 		PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
+		JobCancellationMaxAttempts:        cfg.JobCancellationMaxAttempts,
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,

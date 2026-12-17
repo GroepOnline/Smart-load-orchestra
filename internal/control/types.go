@@ -121,6 +121,9 @@ type Config struct {
 	// Zero uses IdemInflightTTL so the barrier cannot outlive the configured
 	// mutation inflight contract unless an operator deliberately configures it.
 	PullRequestCancellationBarrierTTL time.Duration
+	// JobCancellationMaxAttempts bounds revision-CAS retry attempts for job
+	// cancellation when not overridden by the active PlatformPolicy limits.
+	JobCancellationMaxAttempts int
 }
 
 func (c Config) validateDurableTunables() error {
@@ -132,6 +135,9 @@ func (c Config) validateDurableTunables() error {
 	}
 	if c.PullRequestCancellationBarrierTTL != 0 && c.PullRequestCancellationBarrierTTL < time.Millisecond {
 		return errors.New("control: PullRequestCancellationBarrierTTL must be zero or >= 1ms")
+	}
+	if c.JobCancellationMaxAttempts < 1 {
+		return errors.New("control: JobCancellationMaxAttempts must be >= 1")
 	}
 	return nil
 }

@@ -24,10 +24,6 @@ type PullRequestCancellationReport struct {
 	JobIDs          []string `json:"job_ids,omitempty"`
 }
 
-func pullRequestCancellationActive(state domain.JobState) bool {
-	return jobCancellableActive(state)
-}
-
 func pullRequestJobMatches(job domain.Job, repositoryID, pullNumber int64) bool {
 	if job.Impact == nil || job.Impact.SourceEvent == nil {
 		return false
@@ -101,7 +97,7 @@ func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, reposi
 		}
 		for _, job := range page.Items {
 			scanned++
-			if pullRequestJobMatches(job, repositoryID, pullNumber) && pullRequestCancellationActive(job.State) {
+			if pullRequestJobMatches(job, repositoryID, pullNumber) && jobCancellableActive(job.State) {
 				matches = append(matches, job)
 			}
 		}

@@ -31,6 +31,7 @@ func TestConfigAndDependenciesValidation(t *testing.T) {
 		func(c *Config) { c.EventShardCount = 0 },
 		func(c *Config) { c.DefaultDispatchMode = "bad" },
 		func(c *Config) { c.DefaultDedupePolicy = "bad" },
+		func(c *Config) { c.JobCancellationMaxAttempts = 0 },
 		func(c *Config) {
 			c.ApprovalPolicy.Required = map[domain.ApprovalAction]bool{domain.ApprovalDeployProd: true}
 		},

@@ -150,12 +150,23 @@ func preWriteControlError(err error) bool {
 	}
 }
 
+func (s *Service) jobCancellationMaxAttempts(ctx context.Context) int {
+	if pol, _, err := s.loadActivePolicy(ctx); err == nil {
+		for _, limit := range pol.Limits {
+			if limit.Name == "job_cancellation_max_attempts" && limit.Unit == "attempts" && limit.Value > 0 {
+				return int(limit.Value)
+			}
+		}
+	}
+	return s.cfg.JobCancellationMaxAttempts
+}
+
 func (s *Service) cancelJobWithCAS(ctx context.Context, initial domain.Job, dryRun bool) (domain.Job, int64, bool, error) {
-	const maxJobCancellationAttempts = 3
+	maxAttempts := s.jobCancellationMaxAttempts(ctx)
 	var zero domain.Job
 	current := initial
 	var lastErr error
-	for attempt := 0; attempt < maxJobCancellationAttempts; attempt++ {
+	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if !jobCancellableActive(current.State) {
 			return current, current.Revision, false, nil
 		}
@@ -181,6 +192,9 @@ func (s *Service) cancelJobWithCAS(ctx context.Context, initial domain.Job, dryR
 			return zero, 0, false, beforeSideEffects(err)
 		}
 		current = reread
+	}
+	if !jobCancellableActive(current.State) {
+		return current, current.Revision, false, nil
 	}
 	return zero, 0, false, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q cancellation exhausted revision retry budget", current.ID), lastErr))
 }
