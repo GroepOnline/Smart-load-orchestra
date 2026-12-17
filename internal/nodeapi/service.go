@@ -112,18 +112,59 @@ type CredentialRequest struct {
 }
 
 // IssuedCredential is the ephemeral, revocable credential returned for an
-// active attempt.
+// active attempt. HandleID is internal metadata for the revocation ledger and
+// is never serialized into the HTTP response.
 type IssuedCredential struct {
 	SecretRef string    `json:"secret_ref"`
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
+	HandleID  string    `json:"-"`
 }
+
+// RevocationOutcome identifies the result of revoking an attempt's minted
+// credentials.
+type RevocationOutcome string
+
+const (
+	// RevocationRevoked indicates one or more minted handles were confirmed
+	// revoked and removed from the ledger.
+	RevocationRevoked RevocationOutcome = "revoked"
+	// RevocationNoneIssued indicates no handles existed for the attempt.
+	RevocationNoneIssued RevocationOutcome = "none_issued"
+	// RevocationFailed indicates a store, decryption, or upstream revocation
+	// error occurred; unrevoked handles remain in the ledger.
+	RevocationFailed RevocationOutcome = "failed"
+)
 
 // DynamicCredentialBroker mints single-repository, lease-bounded tokens for
 // active attempts and revokes them on completion or lease reaping.
 type DynamicCredentialBroker interface {
 	IssueAttemptToken(ctx context.Context, req CredentialRequest) (IssuedCredential, error)
 	RevokeAttemptToken(ctx context.Context, attemptID string) error
+}
+
+// CredentialRevocationReporter is optionally implemented by a
+// DynamicCredentialBroker to distinguish confirmed revocation, absence of
+// issued handles, and revocation failures so attempt completion and lease
+// reaping avoid false-positive revocation audit events.
+type CredentialRevocationReporter interface {
+	RevokeAttemptTokenWithOutcome(ctx context.Context, attemptID string) (RevocationOutcome, error)
+}
+
+// CredentialHandleLoader is optionally implemented by a DynamicCredentialBroker
+// to resolve a previously minted token from the encrypted revocation ledger on
+// idempotent replay during a live lease without storing plaintext tokens in
+// IdempotencyStore.
+type CredentialHandleLoader interface {
+	LoadAttemptToken(ctx context.Context, attemptID, handleID string) (string, error)
+}
+
+// CredentialHandleRevoker is optionally implemented by a DynamicCredentialBroker
+// to revoke a single newly minted handle (such as during compensating cleanup
+// when persisting an idempotency receipt fails) without revoking earlier valid
+// handles for the same attempt.
+type CredentialHandleRevoker interface {
+	RevokeAttemptHandle(ctx context.Context, attemptID, handleID string) error
 }
 
 // Dependencies are the production ports the node plane uses. The lease
@@ -273,7 +314,11 @@ func (s *Service) beginIdem(ctx context.Context, scope, key string, raw []byte) 
 }
 
 func (s *Service) commitIdem(ctx context.Context, scope, key string, raw []byte, status int, body []byte) error {
-	return s.deps.Idempotency.Commit(ctx, s.cfg.IdempotencyTenant, scope+":"+key, hashRequest(raw), status, "", body, s.cfg.IdempotencyTTL)
+	return s.commitIdemWithTTL(ctx, scope, key, raw, status, body, s.cfg.IdempotencyTTL)
+}
+
+func (s *Service) commitIdemWithTTL(ctx context.Context, scope, key string, raw []byte, status int, body []byte, ttl time.Duration) error {
+	return s.deps.Idempotency.Commit(ctx, s.cfg.IdempotencyTenant, scope+":"+key, hashRequest(raw), status, "", body, ttl)
 }
 
 func (s *Service) abortIdem(ctx context.Context, scope, key string, raw []byte) {

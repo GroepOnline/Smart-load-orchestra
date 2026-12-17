@@ -131,3 +131,37 @@ func TestNoHardcodedTimeoutRespectsContext(t *testing.T) {
 		t.Fatalf("client.Do error = %v; want context.DeadlineExceeded", err)
 	}
 }
+
+type stubCloseIdleTransport struct {
+	closed int
+}
+
+func (s *stubCloseIdleTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("unused")
+}
+
+func (s *stubCloseIdleTransport) CloseIdleConnections() {
+	s.closed++
+}
+
+func TestTransportCloseIdleConnectionsForwarded(t *testing.T) {
+	base := &stubCloseIdleTransport{}
+	agent := agentTransport{base: base, agent: "chefgroep-exec-test/1.0"}
+	agent.CloseIdleConnections()
+	if base.closed != 1 {
+		t.Fatalf("agentTransport forwarded CloseIdleConnections %d times, want 1", base.closed)
+	}
+	br, err := NewBreaker(DefaultBreakerConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped := NewBreakerTransport(br, base)
+	ci, ok := wrapped.(interface{ CloseIdleConnections() })
+	if !ok {
+		t.Fatalf("NewBreakerTransport(%T) does not implement CloseIdleConnections", wrapped)
+	}
+	ci.CloseIdleConnections()
+	if base.closed != 2 {
+		t.Fatalf("breakerTransport forwarded CloseIdleConnections %d times, want 2", base.closed)
+	}
+}
