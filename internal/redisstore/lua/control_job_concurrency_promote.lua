@@ -85,8 +85,9 @@ table.remove(pending, 1)
 redis.call('HSET', KEYS[2], 'holder', promoted)
 if #pending == 0 then
   redis.call('HDEL', KEYS[2], 'pending')
+  redis.call('ZREM', KEYS[3], conc_group_member)
 else
   redis.call('HSET', KEYS[2], 'pending', cjson.encode(pending))
+  redis.call('ZADD', KEYS[3], 0, conc_group_member)
 end
-redis.call('ZADD', KEYS[3], 0, conc_group_member)
 return promoted

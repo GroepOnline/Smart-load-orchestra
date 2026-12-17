@@ -513,13 +513,34 @@ func (s *Service) inspectJobDedupeCandidate(ctx context.Context, job domain.Job,
 	return existing, true, false, nil
 }
 
+func (s *Service) finishJobDedupeScan(ctx context.Context, lookup jobDedupeLookup, allowPruning bool, dropped domain.Job, hasDrop bool, superseded []domain.Job, stale []string) (domain.Job, bool, []domain.Job, error) {
+	if hasDrop {
+		if allowPruning {
+			// Best-effort cleanup: a prune failure must not reject a duplicate
+			// that has already been matched for DedupeDropIfQueued.
+			_ = s.pruneStaleJobDedupe(ctx, lookup, stale)
+		}
+		return dropped, true, nil, nil
+	}
+	if allowPruning {
+		if err := s.pruneStaleJobDedupe(ctx, lookup, stale); err != nil {
+			return domain.Job{}, false, nil, err
+		}
+	}
+	return domain.Job{}, false, superseded, nil
+}
+
 func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision, allowPruning bool) (domain.Job, bool, []domain.Job, error) {
 	lookup, ok := jobDedupeLookupFor(job, policy, impactDecision)
 	if !ok {
 		return domain.Job{}, false, nil, nil
 	}
-	var superseded []domain.Job
-	var stale []string
+	var (
+		dropped    domain.Job
+		hasDrop    bool
+		superseded []domain.Job
+		stale      []string
+	)
 	cursor := ""
 	for {
 		ids, nextCursor, err := s.deps.Aux.ListJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, cursor, s.cfg.MaxPageLimit)
@@ -532,7 +553,6 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 				return domain.Job{}, false, nil, err
 			}
 			if isStale {
-				// Previews skip stale rows without mutating the shared index.
 				if allowPruning {
 					stale = append(stale, jobID)
 				}
@@ -542,20 +562,21 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 				continue
 			}
 			if policy == domain.DedupeDropIfQueued {
-				if err := s.pruneStaleJobDedupe(ctx, lookup, stale); err != nil {
-					return domain.Job{}, false, nil, err
+				if !hasDrop {
+					dropped = existing
+					hasDrop = true
 				}
-				return existing, true, nil, nil
+				if !allowPruning {
+					return dropped, true, nil, nil
+				}
+				continue
 			}
 			if policy == domain.DedupeSupersedeQueue {
 				superseded = append(superseded, existing)
 			}
 		}
 		if nextCursor == "" {
-			if err := s.pruneStaleJobDedupe(ctx, lookup, stale); err != nil {
-				return domain.Job{}, false, nil, err
-			}
-			return domain.Job{}, false, superseded, nil
+			return s.finishJobDedupeScan(ctx, lookup, allowPruning, dropped, hasDrop, superseded, stale)
 		}
 		cursor = nextCursor
 	}

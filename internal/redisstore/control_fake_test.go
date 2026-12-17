@@ -35,6 +35,8 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_job_save_journal":                   mirrorControlJobSaveJournal,
 	"control_job_remove_journal":                 mirrorControlJobRemoveJournal,
 	"control_job_concurrency_promote":            mirrorControlJobConcurrencyPromote,
+	"control_job_concurrency_prune":              mirrorControlJobConcurrencyPrune,
+	"control_job_concurrency_release_holder":     mirrorControlJobConcurrencyReleaseHolder,
 	"control_job_concurrency_migrate_legacy":     mirrorControlJobConcurrencyMigrateLegacy,
 	"control_job_concurrency_activate_migration": mirrorControlJobConcurrencyActivateMigration,
 	"control_job_index_backfill_complete":        mirrorControlJobIndexBackfillComplete,
@@ -885,11 +887,12 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 			}
 			if concGroupMember != "" {
-				_, hExists, remPending, _ := fakeConcurrencyState(f, keys[4])
-				if !hExists && len(remPending) == 0 {
-					delete(f.zsets[keys[5]], concGroupMember)
-				} else {
+				remHolder, hExists, remPending, _ := fakeConcurrencyState(f, keys[4])
+				promoted := holderExists && holder == id && hExists
+				if len(remPending) > 0 || promoted || (hExists && f.hash(keys[3])[tenantKey+":"+remHolder] == "queued") {
 					f.zset(keys[5])[concGroupMember] = 0
+				} else {
+					delete(f.zsets[keys[5]], concGroupMember)
 				}
 			}
 		}
@@ -957,15 +960,21 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 	delete(f.db, keys[0])
 	delete(f.zsets[keys[1]], id)
 	if concurrencyEnabled {
+		prevHolder, prevExists, _, _ := fakeConcurrencyState(f, keys[4])
 		if !fakeReleaseConcurrencyJob(f, keys[4], id) {
 			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 		}
 		if concGroupMember != "" {
-			_, hExists, remPending, _ := fakeConcurrencyState(f, keys[4])
-			if !hExists && len(remPending) == 0 {
-				delete(f.zsets[keys[5]], concGroupMember)
-			} else {
+			tenantKey, ok := controlTenantField(tenant)
+			if !ok {
+				return nil, errReply("ERR_BAD_INPUT")
+			}
+			remHolder, hExists, remPending, _ := fakeConcurrencyState(f, keys[4])
+			promoted := prevExists && prevHolder == id && hExists
+			if len(remPending) > 0 || promoted || (hExists && f.hash(keys[3])[tenantKey+":"+remHolder] == "queued") {
 				f.zset(keys[5])[concGroupMember] = 0
+			} else {
+				delete(f.zsets[keys[5]], concGroupMember)
 			}
 		}
 	}
@@ -1058,7 +1067,72 @@ func mirrorControlJobConcurrencyPromote(f *fakeServer, keys, args []string) (any
 	promoted := pending[0].ID
 	pending = pending[1:]
 	fakeWriteConcurrencyState(f, keys[1], promoted, true, pending)
-	f.zset(keys[2])[concGroupMember] = 0
+	if len(pending) == 0 {
+		delete(f.zsets[keys[2]], concGroupMember)
+	} else {
+		f.zset(keys[2])[concGroupMember] = 0
+	}
+	return promoted, nil
+}
+
+func mirrorControlJobConcurrencyPrune(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	concGroupMember, expectedActiveHolder := args[0], args[1]
+	if concGroupMember == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":idx")
+	if !ok || keys[1] == base+":conc:none" || !strings.HasPrefix(keys[1], base+":conc:") || keys[2] != base+":idx:conc_queued" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	holder, holderExists, pending, valid := fakeConcurrencyState(f, keys[1])
+	if !valid {
+		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+	}
+	if len(pending) > 0 {
+		return int64(0), nil
+	}
+	if !holderExists || (expectedActiveHolder != "" && holder == expectedActiveHolder) {
+		delete(f.zsets[keys[2]], concGroupMember)
+		return int64(1), nil
+	}
+	return int64(0), nil
+}
+
+func mirrorControlJobConcurrencyReleaseHolder(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	concGroupMember, expectedHolder := args[0], args[1]
+	if concGroupMember == "" || expectedHolder == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":idx")
+	if !ok || keys[1] == base+":conc:none" || !strings.HasPrefix(keys[1], base+":conc:") || keys[2] != base+":idx:conc_queued" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	holder, holderExists, pending, valid := fakeConcurrencyState(f, keys[1])
+	if !valid {
+		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+	}
+	if !holderExists || holder != expectedHolder {
+		return "", nil
+	}
+	if len(pending) == 0 {
+		fakeWriteConcurrencyState(f, keys[1], "", false, nil)
+		delete(f.zsets[keys[2]], concGroupMember)
+		return "", nil
+	}
+	promoted := pending[0].ID
+	pending = pending[1:]
+	fakeWriteConcurrencyState(f, keys[1], promoted, true, pending)
+	if len(pending) == 0 {
+		delete(f.zsets[keys[2]], concGroupMember)
+	} else {
+		f.zset(keys[2])[concGroupMember] = 0
+	}
 	return promoted, nil
 }
 

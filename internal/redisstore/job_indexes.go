@@ -152,41 +152,77 @@ func (s *EntityStore) pruneIndexMembers(ctx context.Context, idxKey string, memb
 
 // ScanQueuedJobConcurrencyGroups returns up to limit workflow-concurrency groups
 // from {tenant:ctl-job}:idx:conc_queued ordered lexicographically after cursor.
-// Malformed entries are lazily pruned.
+// Malformed entries are lazily pruned and skipped so callers never receive an
+// empty page alongside a non-empty continuation cursor.
 func (s *EntityStore) ScanQueuedJobConcurrencyGroups(ctx context.Context, cursor string, limit int) ([]JobConcurrencyGroupRef, string, error) {
+	if limit < 1 {
+		return nil, "", ErrBadInput
+	}
 	idxKey := JobConcurrencyQueuedIndexKey()
-	members, next, err := s.scanLexMembers(ctx, idxKey, cursor, limit)
-	if err != nil {
-		return nil, "", err
-	}
-	refs := make([]JobConcurrencyGroupRef, 0, len(members))
-	var malformed []string
-	for _, member := range members {
-		repoID, group, parseErr := ParseJobConcurrencyQueuedMember(member)
-		if parseErr != nil {
-			malformed = append(malformed, member)
-			continue
+	refs := make([]JobConcurrencyGroupRef, 0, limit)
+	cur := cursor
+	for len(refs) < limit {
+		remaining := limit - len(refs)
+		members, next, err := s.scanLexMembers(ctx, idxKey, cur, remaining)
+		if err != nil {
+			return nil, "", err
 		}
-		refs = append(refs, JobConcurrencyGroupRef{
-			RepositoryID: repoID,
-			Group:        group,
-			Member:       member,
-		})
+		var malformed []string
+		for _, member := range members {
+			repoID, group, parseErr := ParseJobConcurrencyQueuedMember(member)
+			if parseErr != nil {
+				malformed = append(malformed, member)
+				continue
+			}
+			refs = append(refs, JobConcurrencyGroupRef{
+				RepositoryID: repoID,
+				Group:        group,
+				Member:       member,
+			})
+		}
+		if len(malformed) > 0 {
+			_ = s.pruneIndexMembers(ctx, idxKey, malformed...)
+		}
+		if next == "" {
+			return refs, "", nil
+		}
+		cur = next
 	}
-	if len(malformed) > 0 {
-		_ = s.pruneIndexMembers(ctx, idxKey, malformed...)
-	}
-	return refs, next, nil
+	return refs, cur, nil
 }
 
-// PruneQueuedJobConcurrencyGroup removes one drained or no-longer-queued
-// workflow-concurrency group from {tenant:ctl-job}:idx:conc_queued.
-func (s *EntityStore) PruneQueuedJobConcurrencyGroup(ctx context.Context, repositoryID int64, group string) error {
+func (s *EntityStore) pruneQueuedJobConcurrencyGroupAtomic(ctx context.Context, repositoryID int64, group, activeHolderID string) error {
 	member, err := JobConcurrencyQueuedMember(repositoryID, group)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.pruneIndexMembers(ctx, JobConcurrencyQueuedIndexKey(), member)
+	concurrencyKey, err := jobConcurrencyKeyForIdentity(repositoryID, group)
+	if err != nil {
+		return err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlJobConcurrencyPrune, []string{idxKey, concurrencyKey, JobConcurrencyQueuedIndexKey()}, []any{member, activeHolderID}, s.writePin)
+	if err != nil {
+		return translateControl(err)
+	}
+	return nil
+}
+
+// PruneQueuedJobConcurrencyGroup atomically removes one drained
+// workflow-concurrency group from {tenant:ctl-job}:idx:conc_queued only if the
+// group still has no holder and no pending jobs.
+func (s *EntityStore) PruneQueuedJobConcurrencyGroup(ctx context.Context, repositoryID int64, group string) error {
+	return s.pruneQueuedJobConcurrencyGroupAtomic(ctx, repositoryID, group, "")
+}
+
+// PruneIdleJobConcurrencyGroup atomically removes one workflow-concurrency
+// group from {tenant:ctl-job}:idx:conc_queued only if its pending queue is
+// still empty and it has either no holder or the same non-queued activeHolderID.
+func (s *EntityStore) PruneIdleJobConcurrencyGroup(ctx context.Context, repositoryID int64, group, activeHolderID string) error {
+	return s.pruneQueuedJobConcurrencyGroupAtomic(ctx, repositoryID, group, activeHolderID)
 }
 
 // ListPullRequestJobIDs returns up to limit indexed non-terminal job IDs for

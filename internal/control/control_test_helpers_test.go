@@ -188,6 +188,7 @@ type memStore struct {
 	outbox            []domain.Event
 	idem              map[string]memIdemEntry
 	jobAdm            map[string]map[string]int64
+	pruneDedupeErr    error
 	jobConcurrency    map[string]redisstore.JobConcurrencyState
 	jobConcQueued     map[string]struct{}
 	jobPRIdx          map[string]map[string]struct{}
@@ -747,6 +748,45 @@ func (m *memStore) PromoteJobConcurrency(_ context.Context, repositoryID int64, 
 	state.Holder = promoted
 	state.Pending = state.Pending[1:]
 	m.jobConcurrency[key] = state
+	if member != "" {
+		if len(state.Pending) == 0 {
+			delete(m.jobConcQueued, member)
+		} else {
+			m.jobConcQueued[member] = struct{}{}
+		}
+	}
+	return promoted, nil
+}
+
+func (m *memStore) ReleaseStaleJobConcurrencyHolder(_ context.Context, repositoryID int64, group, expectedHolderID string) (string, error) {
+	if repositoryID < 1 || repositoryID > 9007199254740991 || expectedHolderID == "" {
+		return "", redisstore.ErrBadInput
+	}
+	member, err := redisstore.JobConcurrencyQueuedMember(repositoryID, group)
+	if err != nil {
+		return "", err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := strconv.FormatInt(repositoryID, 10) + "\x00" + strings.ToLower(group)
+	state := copyJobConcurrencyState(m.jobConcurrency[key])
+	if state.Holder != expectedHolderID {
+		return "", nil
+	}
+	if len(state.Pending) == 0 {
+		delete(m.jobConcurrency, key)
+		delete(m.jobConcQueued, member)
+		return "", nil
+	}
+	promoted := state.Pending[0].ID
+	state.Holder = promoted
+	state.Pending = state.Pending[1:]
+	m.jobConcurrency[key] = state
+	if len(state.Pending) == 0 {
+		delete(m.jobConcQueued, member)
+	} else {
+		m.jobConcQueued[member] = struct{}{}
+	}
 	return promoted, nil
 }
 
@@ -794,14 +834,25 @@ func (m *memStore) ScanQueuedJobConcurrencyGroups(_ context.Context, cursor stri
 	return refs, next, nil
 }
 
-func (m *memStore) PruneQueuedJobConcurrencyGroup(_ context.Context, repositoryID int64, group string) error {
+func (m *memStore) PruneQueuedJobConcurrencyGroup(ctx context.Context, repositoryID int64, group string) error {
+	return m.PruneIdleJobConcurrencyGroup(ctx, repositoryID, group, "")
+}
+
+func (m *memStore) PruneIdleJobConcurrencyGroup(_ context.Context, repositoryID int64, group, activeHolderID string) error {
 	member, err := redisstore.JobConcurrencyQueuedMember(repositoryID, group)
 	if err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.jobConcQueued, member)
+	key := strconv.FormatInt(repositoryID, 10) + "\x00" + strings.ToLower(group)
+	state := m.jobConcurrency[key]
+	if len(state.Pending) > 0 {
+		return nil
+	}
+	if state.Holder == "" || (activeHolderID != "" && state.Holder == activeHolderID) {
+		delete(m.jobConcQueued, member)
+	}
 	return nil
 }
 
@@ -852,6 +903,9 @@ func (m *memStore) PruneJobDedupeIDs(_ context.Context, tenantID, impactIdentity
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.pruneDedupeErr != nil {
+		return m.pruneDedupeErr
+	}
 	for _, id := range jobIDs {
 		m.removeSetMemberLocked(m.jobDedupeIdx, key, id)
 	}

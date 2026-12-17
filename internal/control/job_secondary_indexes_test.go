@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -108,6 +109,12 @@ func TestReconcileWorkflowConcurrencyContinuesAfterBrokenGroup(t *testing.T) {
 		cfg.MaxPageLimit = 1
 	})
 	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	// Create a real queued job and corrupt its concurrency state so it is both
+	// holder and pending (a genuine ErrConcurrencyConflict).
+	corruptJob := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "broken-holder", "a-broken", false)
 	broken, err := redisstore.JobConcurrencyQueuedMember(1001, "a-broken")
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +127,8 @@ func TestReconcileWorkflowConcurrencyContinuesAfterBrokenGroup(t *testing.T) {
 	h.store.jobConcQueued[broken] = struct{}{}
 	h.store.jobConcQueued[empty] = struct{}{}
 	h.store.jobConcurrency["1001\x00a-broken"] = redisstore.JobConcurrencyState{
-		Holder: "job_01J00000000000000000009991",
+		Holder:  corruptJob.ID,
+		Pending: []redisstore.JobConcurrencyPendingEntry{{ID: corruptJob.ID, SinceMS: 1000}},
 	}
 	h.store.mu.Unlock()
 
@@ -130,5 +138,196 @@ func TestReconcileWorkflowConcurrencyContinuesAfterBrokenGroup(t *testing.T) {
 	refs, _, err := h.store.ScanQueuedJobConcurrencyGroups(ctx, "", 10)
 	if err != nil || len(refs) != 1 || refs[0].Group != "a-broken" {
 		t.Fatalf("later empty group not pruned: refs=%+v err=%v", refs, err)
+	}
+}
+
+func TestReconcileWorkflowConcurrencyRepairsMissingAndTerminalHolders(t *testing.T) {
+	h := newTestControlHarness(t, func(cfg *Config, _ *Dependencies) {
+		cfg.DefaultPageLimit = 1
+		cfg.MaxPageLimit = 1
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	// 1. Missing holder with no pending jobs is repaired and pruned cleanly.
+	missingEmptyMember, err := redisstore.JobConcurrencyQueuedMember(1001, "missing-empty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.mu.Lock()
+	h.store.jobConcQueued[missingEmptyMember] = struct{}{}
+	h.store.jobConcurrency["1001\x00missing-empty"] = redisstore.JobConcurrencyState{
+		Holder: "job_01J00000000000000000009991",
+	}
+	h.store.mu.Unlock()
+
+	if dispatched, err := h.svc.ReconcileWorkflowConcurrency(ctx, 10); err != nil || dispatched != 0 {
+		t.Fatalf("missing-empty reconcile=(%d, %v), want (0, nil)", dispatched, err)
+	}
+	if state, err := h.store.LoadJobConcurrencyState(ctx, 1001, "missing-empty"); err != nil || state.Holder != "" || len(state.Pending) != 0 {
+		t.Fatalf("missing-empty state=%+v err=%v, want empty", state, err)
+	}
+	if refs, _, err := h.store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(refs) != 0 {
+		t.Fatalf("missing-empty not pruned: refs=%+v err=%v", refs, err)
+	}
+
+	// 2. Missing holder with a queued pending job repairs the holder, promotes, and dispatches.
+	first := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "missing-first", "missing-promote", false)
+	second := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "missing-second", "missing-promote", false)
+	missingPromoteMember, err := redisstore.JobConcurrencyQueuedMember(1001, "missing-promote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.mu.Lock()
+	delete(h.store.entities[domain.KindJob], first.ID)
+	h.store.jobConcQueued[missingPromoteMember] = struct{}{}
+	h.store.mu.Unlock()
+
+	if dispatched, err := h.svc.ReconcileWorkflowConcurrency(ctx, 10); err != nil || dispatched != 1 {
+		t.Fatalf("missing-promote reconcile=(%d, %v), want (1, nil)", dispatched, err)
+	}
+	if state, err := h.store.LoadJobConcurrencyState(ctx, 1001, "missing-promote"); err != nil || state.Holder != second.ID || len(state.Pending) != 0 {
+		t.Fatalf("missing-promote state=%+v err=%v, want holder=%s", state, err, second.ID)
+	}
+
+	// 3. Terminal holder with no pending jobs is repaired and pruned cleanly.
+	termOnly := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "term-only", "terminal-empty", false)
+	termOnlyMember, err := redisstore.JobConcurrencyQueuedMember(1001, "terminal-empty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.mu.Lock()
+	termEntry := h.store.entities[domain.KindJob][termOnly.ID]
+	var termJob domain.Job
+	if err := json.Unmarshal(termEntry.payload, &termJob); err != nil {
+		h.store.mu.Unlock()
+		t.Fatal(err)
+	}
+	termJob.State = domain.JobFailed
+	rawTerm, err := json.Marshal(termJob)
+	if err != nil {
+		h.store.mu.Unlock()
+		t.Fatal(err)
+	}
+	termEntry.payload = rawTerm
+	h.store.entities[domain.KindJob][termOnly.ID] = termEntry
+	h.store.jobConcQueued[termOnlyMember] = struct{}{}
+	h.store.jobConcurrency["1001\x00terminal-empty"] = redisstore.JobConcurrencyState{Holder: termOnly.ID}
+	h.store.mu.Unlock()
+
+	if dispatched, err := h.svc.ReconcileWorkflowConcurrency(ctx, 10); err != nil || dispatched != 0 {
+		t.Fatalf("terminal-empty reconcile=(%d, %v), want (0, nil)", dispatched, err)
+	}
+	if state, err := h.store.LoadJobConcurrencyState(ctx, 1001, "terminal-empty"); err != nil || state.Holder != "" {
+		t.Fatalf("terminal-empty state=%+v err=%v, want empty", state, err)
+	}
+
+	// 4. Terminal holder with a queued pending job repairs the holder, promotes, and dispatches.
+	t.Run("terminal-holder-promotes-pending", func(t *testing.T) {
+		h2 := newTestControlHarness(t, func(cfg *Config, _ *Dependencies) {
+			cfg.DefaultPageLimit = 1
+			cfg.MaxPageLimit = 1
+		})
+		seedPolicy(t, h2, domain.DispatchLive, domain.DedupeNone)
+		pool2, _, prf2, src2, _ := seedBasicInfra(t, h2)
+		termFirst := createControlConcurrencyJob(t, h2, pool2.ID, src2.ID, prf2.ID, "term-first", "terminal-promote", false)
+		termSecond := createControlConcurrencyJob(t, h2, pool2.ID, src2.ID, prf2.ID, "term-second", "terminal-promote", false)
+		termPromoteMember, err := redisstore.JobConcurrencyQueuedMember(1001, "terminal-promote")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h2.store.mu.Lock()
+		tfEntry := h2.store.entities[domain.KindJob][termFirst.ID]
+		var tf domain.Job
+		if err := json.Unmarshal(tfEntry.payload, &tf); err != nil {
+			h2.store.mu.Unlock()
+			t.Fatal(err)
+		}
+		tf.State = domain.JobSucceeded
+		rawTF, err := json.Marshal(tf)
+		if err != nil {
+			h2.store.mu.Unlock()
+			t.Fatal(err)
+		}
+		tfEntry.payload = rawTF
+		h2.store.entities[domain.KindJob][termFirst.ID] = tfEntry
+		h2.store.jobConcQueued[termPromoteMember] = struct{}{}
+		h2.store.mu.Unlock()
+
+		if dispatched, err := h2.svc.ReconcileWorkflowConcurrency(ctx, 10); err != nil || dispatched != 1 {
+			t.Fatalf("terminal-promote reconcile=(%d, %v), want (1, nil)", dispatched, err)
+		}
+		if state, err := h2.store.LoadJobConcurrencyState(ctx, 1001, "terminal-promote"); err != nil || state.Holder != termSecond.ID || len(state.Pending) != 0 {
+			t.Fatalf("terminal-promote state=%+v err=%v, want holder=%s", state, err, termSecond.ID)
+		}
+	})
+}
+
+func TestScanJobDedupeDropIfQueuedTrailingStaleAndNonFatalPruneError(t *testing.T) {
+	h := newTestControlHarness(t, func(cfg *Config, _ *Dependencies) {
+		cfg.DefaultPageLimit = 1
+		cfg.MaxPageLimit = 1
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	candidate := domain.Job{
+		TenantID:       "t-dedupe",
+		PoolID:         pool.ID,
+		SourceID:       src.ID,
+		ProfileID:      prf.ID,
+		Priority:       1,
+		TrustTier:      "trusted",
+		HandoffMode:    domain.HandoffJITEphemeral,
+		EstimatedUnits: 1,
+		IdempotencyKey: "logical-drop-trailing",
+	}
+	existing, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-drop-1", TenantID: "t-dedupe"}, candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dedupeKey, err := redisstore.JobDedupeIdempotencyIndexKey("t-dedupe", "logical-drop-trailing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Inject a stale job ID lexicographically AFTER existing.ID.
+	trailingStaleID := "job_7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+	h.store.mu.Lock()
+	h.store.addSetMemberLocked(h.store.jobDedupeIdx, dedupeKey, trailingStaleID)
+	h.store.mu.Unlock()
+
+	// 1. Dry-run returns the existing duplicate without pruning the trailing stale entry.
+	preview, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-drop-preview", TenantID: "t-dedupe", DryRun: true}, candidate)
+	if err != nil || preview.ID != existing.ID {
+		t.Fatalf("dry-run drop=(%s, %v), want %s", preview.ID, err, existing.ID)
+	}
+	if ids, _, err := h.store.ListJobDedupeIDs(ctx, "t-dedupe", "", "logical-drop-trailing", false, "", 10); err != nil || len(ids) != 2 {
+		t.Fatalf("dry-run mutated dedupe index: ids=%v err=%v, want 2", ids, err)
+	}
+
+	// 2. Real drop-if-queued call prunes trailing stale entries after the match.
+	dropped, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-drop-2", TenantID: "t-dedupe"}, candidate)
+	if err != nil || dropped.ID != existing.ID {
+		t.Fatalf("drop=(%s, %v), want %s", dropped.ID, err, existing.ID)
+	}
+	if ids, _, err := h.store.ListJobDedupeIDs(ctx, "t-dedupe", "", "logical-drop-trailing", false, "", 10); err != nil || len(ids) != 1 || ids[0] != existing.ID {
+		t.Fatalf("trailing stale dedupe entry not pruned: ids=%v err=%v, want [%s]", ids, err, existing.ID)
+	}
+
+	// 3. Prune failure on drop-if-queued is non-fatal: duplicate is still dropped.
+	h.store.mu.Lock()
+	h.store.addSetMemberLocked(h.store.jobDedupeIdx, dedupeKey, trailingStaleID)
+	h.store.pruneDedupeErr = errors.New("transient prune error")
+	h.store.mu.Unlock()
+	t.Cleanup(func() {
+		h.store.mu.Lock()
+		h.store.pruneDedupeErr = nil
+		h.store.mu.Unlock()
+	})
+	droppedAgain, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-drop-3", TenantID: "t-dedupe"}, candidate)
+	if err != nil || droppedAgain.ID != existing.ID {
+		t.Fatalf("drop with prune failure=(%s, %v), want (%s, nil)", droppedAgain.ID, err, existing.ID)
 	}
 }

@@ -168,10 +168,12 @@ if new_class == 'none' then
   redis.call('HDEL', KEYS[4], member_key)
   if concurrency_enabled == '1' then
     remove_pending(pending, id)
+    local promoted = false
     if holder == id then
       if #pending > 0 then
         holder = pending[1].id
         table.remove(pending, 1)
+        promoted = true
       else
         holder = false
       end
@@ -187,10 +189,12 @@ if new_class == 'none' then
       redis.call('HSET', KEYS[5], 'pending', cjson.encode(pending))
     end
     if conc_group_member ~= '' then
-      if holder == false and #pending == 0 then
-        redis.call('ZREM', KEYS[6], conc_group_member)
-      else
+      if #pending > 0 or promoted then
         redis.call('ZADD', KEYS[6], 0, conc_group_member)
+      elseif holder ~= false and redis.call('HGET', KEYS[4], tenant_key .. ':' .. holder) == 'queued' then
+        redis.call('ZADD', KEYS[6], 0, conc_group_member)
+      else
+        redis.call('ZREM', KEYS[6], conc_group_member)
       end
     end
   end
