@@ -729,10 +729,7 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 	if err != nil {
 		return nil, nil, err
 	}
-	authResolver, err := auth.NewResolver(auth.ResolverConfig{
-		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
-		MaxSecretBytes: cfg.SecretMaxBytes,
-	})
+	authResolver, err := buildTelemetryAuthResolver(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -772,6 +769,27 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		return nil, nil, err
 	}
 	return handler, authResolver, nil
+}
+
+func buildTelemetryAuthResolver(cfg controlPlaneFile) (*auth.Resolver, error) {
+	var custom []auth.Backend
+	vb, err := auth.NewVaultBackendFromEnv(time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond, cfg.SecretMaxBytes, version)
+	if err != nil {
+		return nil, fmt.Errorf("telemetry plane: vault backend: %w", err)
+	}
+	if vb != nil {
+		custom = append(custom, vb)
+	}
+	authResolver, err := auth.NewResolver(auth.ResolverConfig{
+		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
+		MaxSecretBytes: cfg.SecretMaxBytes,
+		Custom:         custom,
+	})
+	if err != nil {
+		closeAuthBackends(custom)
+		return nil, err
+	}
+	return authResolver, nil
 }
 
 func defaultedControlPlaneConfigPath(controlConfig string) string {

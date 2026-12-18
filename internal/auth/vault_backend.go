@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -53,6 +54,54 @@ type vaultBackend struct {
 	maxBytes   int64
 	client     HTTPDoer
 	ownsClient bool
+}
+
+// Env variable names for Class-B Vault trust roots shared across chef-server
+// (node and telemetry planes) and chef-relay.
+const (
+	EnvVaultAddr      = "CHEF_VAULT_ADDR"
+	EnvVaultToken     = "CHEF_VAULT_TOKEN"
+	EnvVaultTokenFile = "CHEF_VAULT_TOKEN_FILE"
+)
+
+// NewVaultBackendFromEnv constructs a Vault secret backend when CHEF_VAULT_ADDR
+// is set in the process environment. When CHEF_VAULT_ADDR is empty it returns
+// (nil, nil). When CHEF_VAULT_ADDR is set, either CHEF_VAULT_TOKEN or a
+// non-empty CHEF_VAULT_TOKEN_FILE is required.
+func NewVaultBackendFromEnv(timeout time.Duration, maxResponseBytes int64, version string) (Backend, error) {
+	vaultAddr := strings.TrimSpace(os.Getenv(EnvVaultAddr))
+	if vaultAddr == "" {
+		return nil, nil
+	}
+	token, err := readVaultTokenFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	return NewVaultBackend(VaultBackendConfig{
+		Address:          vaultAddr,
+		Token:            token,
+		Version:          version,
+		Timeout:          timeout,
+		MaxResponseBytes: maxResponseBytes,
+	})
+}
+
+func readVaultTokenFromEnv() (string, error) {
+	if token := strings.TrimSpace(os.Getenv(EnvVaultToken)); token != "" {
+		return token, nil
+	}
+	if file := strings.TrimSpace(os.Getenv(EnvVaultTokenFile)); file != "" {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return "", fmt.Errorf("auth: read %s: %w", EnvVaultTokenFile, err)
+		}
+		tok := strings.TrimSpace(string(raw))
+		if tok == "" {
+			return "", fmt.Errorf("auth: %s is empty", EnvVaultTokenFile)
+		}
+		return tok, nil
+	}
+	return "", fmt.Errorf("auth: %s requires %s or %s", EnvVaultAddr, EnvVaultToken, EnvVaultTokenFile)
 }
 
 // NewVaultBackend constructs an auth.Backend for provider "vault". Outbound
