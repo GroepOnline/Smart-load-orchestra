@@ -2,7 +2,6 @@
 """Fail-open draft-sentinel classifier for the error-to-insight workflow."""
 
 import hashlib
-import http.client
 import json
 import os
 import sys
