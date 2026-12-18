@@ -144,6 +144,16 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	return lastRes, nil
 }
 
+// ListSubscription returns all dead-lettered deliveries stored under
+// "{dlq:<subId>}", sorted oldest-first by FirstFailedAt then ID.
+func (d *SubscriptionDispatcher) ListSubscription(ctx context.Context, subID string) ([]DeadLetter, error) {
+	dlq, err := NewRedisDeadLetterQueue(d.slots, subID, d.writePin)
+	if err != nil {
+		return nil, err
+	}
+	return dlq.List(ctx)
+}
+
 // Replay implements telemetryapi.DeadLetterReplayer as a fail-closed fallback;
 // subscription-scoped callers should invoke ReplaySubscription.
 func (d *SubscriptionDispatcher) Replay(_ context.Context, id string) Result {

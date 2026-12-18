@@ -211,6 +211,19 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	}
 }
 
+func (t *transport) ListDeadLetters(w http.ResponseWriter, r *http.Request, subId string, params telemetryhttp.ListDeadLettersParams) {
+	page, err := t.svc.ListDeadLetters(r.Context(), subId, params.Cursor, params.Limit)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, telemetryhttp.ListDeadLetters200JSONResponse{
+		Items:      page.Items,
+		NextCursor: page.Next,
+		TotalDepth: page.TotalDepth,
+	})
+}
+
 func (t *transport) ReplayDeadLetter(w http.ResponseWriter, r *http.Request, subId string, params telemetryhttp.ReplayDeadLetterParams) {
 	defer func() { _ = r.Body.Close() }()
 	readCap := t.svc.MaxBodyBytes()
