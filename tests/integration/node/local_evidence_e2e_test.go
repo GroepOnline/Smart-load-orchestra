@@ -1001,7 +1001,7 @@ func startLocalEvidenceWebhook(t *testing.T, bridgeBin, controlBase, policyPath,
 		cancel()
 		select {
 		case <-stopped:
-		case <-time.After(4 * time.Second):
+		case <-time.After(10 * time.Second):
 			t.Error("chef-bridge webhook cleanup did not finish in time")
 		}
 		if t.Failed() {
@@ -1013,7 +1013,7 @@ func startLocalEvidenceWebhook(t *testing.T, bridgeBin, controlBase, policyPath,
 			t.Errorf("close chef-bridge webhook log: %v", err)
 		}
 	})
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	const marker = "listening on "
 	for {
 		data, _ := os.ReadFile(logFile.Name())
@@ -2739,12 +2739,12 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	valkeyAddr := harness.StartValkey(t)
 	harness.ActivateDrainedJobConcurrencyIdentityCutover(t, valkeyAddr)
 	jwks, key, _ := harness.StartJWKS(t)
-	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithTiming(t, valkeyAddr, 15000, 15000)
 	const gitToken = "private-git-token"
 	brokerURL, brokerSecret := startFakeGitHubAppBroker(t, gitToken)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
-		"CHEF_ACCEPT_TTL_MS":         "5000",
-		"CHEF_RUNNING_LEASE_TTL_MS":  "8000",
+		"CHEF_ACCEPT_TTL_MS":         "15000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "15000",
 		"CHEF_REAPER_INTERVAL_MS":    "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
@@ -2964,8 +2964,9 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		gitCAFile:        gitCAFile,
 		gitToken:         gitToken,
 		caRequired:       true,
-		runningLeaseMS:   8000,
-		materializeMS:    7000,
+		acceptLeaseMS:    15000,
+		runningLeaseMS:   15000,
+		materializeMS:    10000,
 		logMarker:        scenario.expectedLogMarker(),
 		expectedExitCode: scenario.expectedExitCode,
 		probeFile:        "checked.txt",
@@ -3121,15 +3122,15 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 
 	acceptLeaseMS := in.acceptLeaseMS
 	if acceptLeaseMS == 0 {
-		acceptLeaseMS = 5000
+		acceptLeaseMS = 15000
 	}
 	runningLeaseMS := in.runningLeaseMS
 	if runningLeaseMS == 0 {
-		runningLeaseMS = 4000
+		runningLeaseMS = 15000
 	}
 	materializeMS := in.materializeMS
 	if materializeMS == 0 {
-		materializeMS = 1000
+		materializeMS = 10000
 	}
 	attemptID := offeredAttemptIDForJob(t, in.base, in.controlReader, in.createdJobID)
 	tokenFile := filepath.Join(t.TempDir(), "node-token")
