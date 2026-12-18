@@ -8,6 +8,6 @@
     ".github/workflows/error-to-insight.yml": "4b9c0b19125b4a885e1e473fd2b98b7f02f75b24795c34861314c8eb598834ce"
   },
   "contract_scripts": {
-    "scripts/error_to_insight_sentinel.py": "0f15ab364ec282c264f609cf20618e36e55dcae655b8172f715ecf6c7b86a413"
+    "scripts/error_to_insight_sentinel.py": "285a4e03c2fbf028870b40e6efb92bef27fab6618abb2b6587659b808141da25"
   }
 }

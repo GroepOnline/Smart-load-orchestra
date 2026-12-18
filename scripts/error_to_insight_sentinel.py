@@ -359,9 +359,8 @@ def main():
         repo = os.environ["REPOSITORY"]
         jobs = fetch_jobs(repo, os.environ.get("RUN_ID") or run.get("id"), token)
         result = classify_sentinel_only(run, jobs, sentinel_trust_for(run, repo, token))
-    except (
-        Exception
-    ) as error:  # fail open: malformed sentinel evidence must not stop collection
+    except Exception as error:
+        # fail open: malformed sentinel evidence must not stop collection
         print(f"::warning title=Draft sentinel prefilter skipped::{error}")
         result = False
     write_output(result)
