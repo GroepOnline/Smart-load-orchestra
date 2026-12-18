@@ -309,7 +309,7 @@ func TestSystemActionReplayHintsOnServerAndWriteErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "500") || !strings.Contains(err.Error(), wantHint) {
 		t.Fatalf("500-after-commit error = %v; want 500 with %q", err, wantHint)
 	}
-	_, _, err = runCLI(t, []string{"system", "pause", "sys_01", "--idempotency-key", "explicit-500-k1", "--endpoint", err500Server.URL}, "")
+	_, _, err = runCLI(t, []string{"system", "pause", "sys_01", "--idempotency-key", "pause-err-k1", "--endpoint", err500Server.URL}, "")
 	if err == nil || !strings.Contains(err.Error(), "500") ||
 		strings.Contains(err.Error(), "--idempotency-key cli-pause-") ||
 		strings.Contains(err.Error(), "retry safely") {
