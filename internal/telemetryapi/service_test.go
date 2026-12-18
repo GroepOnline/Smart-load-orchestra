@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	"github.com/redis/go-redis/v9"
@@ -104,6 +107,11 @@ func (m memLogs) AttemptRuntime(_ context.Context, poolID, attemptID string) (ma
 
 func (l memLogs) AttemptLogs(ctx context.Context, poolID, attemptID string) (map[string]string, error) {
 	return l[poolID+"/"+attemptID], nil
+}
+
+func (l memLogs) AttemptLogsPage(ctx context.Context, poolID, attemptID string, after int64, limit int) ([]telemetryhttp.LogRecord, bool, error) {
+	items, hasMore := paginateLogFields(l[poolID+"/"+attemptID], after, limit)
+	return items, hasMore, nil
 }
 
 type memLedger map[string]map[string]string
@@ -398,7 +406,20 @@ func TestValidationAndLedger(t *testing.T) {
 	}
 }
 
-type fakeSlots struct{ values map[string]map[string]string }
+type fakeRedisCounts struct {
+	hGetAll int
+	hMGet   int
+	hLen    int
+}
+
+type fakeSlots struct {
+	values     map[string]map[string]string
+	counts     *fakeRedisCounts
+	cmdableErr error
+	hmgetErr   error
+	hlenErr    error
+	hgetallErr error
+}
 
 func (f fakeSlots) Run(ctx context.Context, script *redisstore.Script, keys []string, args []any, pin redisstore.Pin) (any, error) {
 	return nil, errors.New("unused")
@@ -409,16 +430,62 @@ func (f fakeSlots) RangeByScore(ctx context.Context, key string, maxScore int64,
 }
 
 func (f fakeSlots) Cmdable(ctx context.Context, key string) (redis.Cmdable, error) {
-	return fakeCmdable{values: f.values}, nil
+	if f.cmdableErr != nil {
+		return nil, f.cmdableErr
+	}
+	return fakeCmdable{
+		values:     f.values,
+		counts:     f.counts,
+		hmgetErr:   f.hmgetErr,
+		hlenErr:    f.hlenErr,
+		hgetallErr: f.hgetallErr,
+	}, nil
 }
 
 type fakeCmdable struct {
 	redis.Cmdable
-	values map[string]map[string]string
+	values     map[string]map[string]string
+	counts     *fakeRedisCounts
+	hmgetErr   error
+	hlenErr    error
+	hgetallErr error
 }
 
 func (f fakeCmdable) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
+	if f.counts != nil {
+		f.counts.hGetAll++
+	}
+	if f.hgetallErr != nil {
+		return redis.NewMapStringStringResult(nil, f.hgetallErr)
+	}
 	return redis.NewMapStringStringResult(f.values[key], nil)
+}
+
+func (f fakeCmdable) HMGet(ctx context.Context, key string, fields ...string) *redis.SliceCmd {
+	if f.counts != nil {
+		f.counts.hMGet++
+	}
+	if f.hmgetErr != nil {
+		return redis.NewSliceResult(nil, f.hmgetErr)
+	}
+	h := f.values[key]
+	res := make([]any, len(fields))
+	for i, field := range fields {
+		if v, ok := h[field]; ok {
+			res[i] = v
+		}
+	}
+	return redis.NewSliceResult(res, nil)
+}
+
+func (f fakeCmdable) HLen(ctx context.Context, key string) *redis.IntCmd {
+	if f.counts != nil {
+		f.counts.hLen++
+	}
+	if f.hlenErr != nil {
+		return redis.NewIntResult(0, f.hlenErr)
+	}
+	return redis.NewIntResult(int64(len(f.values[key])), nil)
 }
 
 func TestRedisReadModel(t *testing.T) {
@@ -618,4 +685,351 @@ func TestGetAttemptExposesOnlyValidExecutorDigest(t *testing.T) {
 	if _, err := svc.GetAttempt(context.Background(), "att_1"); err == nil {
 		t.Fatal("invalid executor digest accepted")
 	}
+}
+
+func newRedisBackedLogService(t testing.TB, pageLimit int, logHash map[string]string) (*Service, *fakeRedisCounts) {
+	t.Helper()
+	key, err := redisstore.PoolAttemptKey("pool_1", "att_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := &fakeRedisCounts{}
+	slots := fakeSlots{
+		values: map[string]map[string]string{
+			key + ":logs": logHash,
+		},
+		counts: counts,
+	}
+	logs, ledger, err := NewRedisReadModel(slots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entities := newMemEntities()
+	if tt, ok := t.(*testing.T); ok {
+		seed(tt, entities)
+	} else {
+		now := time.UnixMilli(1700000000000).UTC()
+		env := domain.Envelope{SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
+		sysEnv := env
+		sysEnv.ID = "sys_1"
+		attEnv := env
+		attEnv.ID = "att_1"
+		sysRaw, _ := json.Marshal(domain.System{Envelope: sysEnv, PoolID: "pool_1", Status: domain.SystemOnline})
+		attRaw, _ := json.Marshal(domain.Attempt{Envelope: attEnv, JobID: "job_1", SystemID: "sys_1"})
+		_ = entities.Create(context.Background(), domain.KindSystem, sysRaw)
+		_ = entities.Create(context.Background(), domain.KindAttempt, attRaw)
+	}
+	svc, err := NewService(Config{
+		PageLimit:              pageLimit,
+		TicketTTL:              time.Minute,
+		TicketTenant:           "telemetry",
+		StreamPollInterval:     time.Millisecond,
+		MutationIdempotencyTTL: time.Minute,
+		MaxBodyBytes:           1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        logs,
+		Ledger:      ledger,
+		Tickets:     &memTickets{},
+		Idempotency: &memIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, counts
+}
+
+func TestAttemptLogsBoundedHMGETContiguousMultiPage(t *testing.T) {
+	hash := map[string]string{}
+	for i := range 7 {
+		hash[strconv.Itoa(i)] = "line-" + strconv.Itoa(i)
+	}
+	svc, counts := newRedisBackedLogService(t, 2, hash)
+	ctx := context.Background()
+
+	var cursor *string
+	var collected []telemetryhttp.LogRecord
+	for pageNum := range 4 {
+		p, err := svc.GetAttemptLogs(ctx, "att_1", cursor)
+		if err != nil {
+			t.Fatalf("page %d: %v", pageNum, err)
+		}
+		collected = append(collected, p.Items...)
+		if pageNum < 3 {
+			if len(p.Items) != 2 || p.Next == nil {
+				t.Fatalf("page %d: got items=%d next=%v", pageNum, len(p.Items), p.Next)
+			}
+			if counts.hGetAll != 0 || counts.hLen != 0 {
+				t.Fatalf("page %d: expected zero HGetAll/HLen on non-terminal page, got hGetAll=%d hLen=%d", pageNum, counts.hGetAll, counts.hLen)
+			}
+		} else {
+			if len(p.Items) != 1 || p.Next != nil {
+				t.Fatalf("final page: got items=%d next=%v", len(p.Items), p.Next)
+			}
+			if counts.hGetAll != 1 || counts.hLen != 1 {
+				t.Fatalf("final page: expected single fallback HGetAll/HLen, got hGetAll=%d hLen=%d", counts.hGetAll, counts.hLen)
+			}
+		}
+		cursor = p.Next
+	}
+	if len(collected) != 7 {
+		t.Fatalf("collected %d items, want 7", len(collected))
+	}
+	for i, rec := range collected {
+		if rec.Offset != i || rec.Message != "line-"+strconv.Itoa(i) {
+			t.Fatalf("item %d = %#v", i, rec)
+		}
+	}
+	if counts.hMGet != 4 {
+		t.Fatalf("hMGet=%d, want 4", counts.hMGet)
+	}
+}
+
+func TestAttemptLogsBoundedHMGETEmptyAndSinglePage(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("empty", func(t *testing.T) {
+		svc, counts := newRedisBackedLogService(t, 2, map[string]string{})
+		p, err := svc.GetAttemptLogs(ctx, "att_1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Items == nil || len(p.Items) != 0 || p.Next != nil {
+			t.Fatalf("empty page=%#v", p)
+		}
+		if counts.hGetAll != 0 || counts.hLen != 1 || counts.hMGet != 1 {
+			t.Fatalf("counts=%+v", counts)
+		}
+	})
+
+	t.Run("single partial page", func(t *testing.T) {
+		svc, counts := newRedisBackedLogService(t, 3, map[string]string{"0": "a", "1": "b"})
+		p, err := svc.GetAttemptLogs(ctx, "att_1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Items) != 2 || p.Next != nil || p.Items[0].Message != "a" || p.Items[1].Message != "b" {
+			t.Fatalf("single partial page=%#v", p)
+		}
+		if counts.hGetAll != 0 || counts.hLen != 1 || counts.hMGet != 1 {
+			t.Fatalf("counts=%+v", counts)
+		}
+	})
+
+	t.Run("single exact page", func(t *testing.T) {
+		svc, counts := newRedisBackedLogService(t, 2, map[string]string{"0": "a", "1": "b"})
+		p, err := svc.GetAttemptLogs(ctx, "att_1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Items) != 2 || p.Next != nil || p.Items[0].Offset != 0 || p.Items[1].Offset != 1 {
+			t.Fatalf("single exact page=%#v", p)
+		}
+		if counts.hGetAll != 0 || counts.hLen != 1 || counts.hMGet != 1 {
+			t.Fatalf("counts=%+v", counts)
+		}
+	})
+}
+
+func TestAttemptLogsSparseAndNonNumericFallback(t *testing.T) {
+	ctx := context.Background()
+	hash := map[string]string{
+		"0":     "zero",
+		"2":     "two",
+		"5":     "five",
+		"10":    "ten",
+		"meta":  "ignored",
+		"-1":    "negative",
+		"bogus": "nope",
+	}
+	svc, counts := newRedisBackedLogService(t, 2, hash)
+
+	p1, err := svc.GetAttemptLogs(ctx, "att_1", nil)
+	if err != nil || len(p1.Items) != 2 || p1.Next == nil || *p1.Next != "2" {
+		t.Fatalf("page1=%#v err=%v", p1, err)
+	}
+	if p1.Items[0].Offset != 0 || p1.Items[1].Offset != 2 {
+		t.Fatalf("page1 items=%#v", p1.Items)
+	}
+
+	p2, err := svc.GetAttemptLogs(ctx, "att_1", p1.Next)
+	if err != nil || len(p2.Items) != 2 || p2.Next != nil {
+		t.Fatalf("page2=%#v err=%v", p2, err)
+	}
+	if p2.Items[0].Offset != 5 || p2.Items[1].Offset != 10 {
+		t.Fatalf("page2 items=%#v", p2.Items)
+	}
+	if counts.hGetAll != 2 {
+		t.Fatalf("expected 2 fallback HGetAll calls for sparse log, got %d", counts.hGetAll)
+	}
+}
+
+func TestAttemptLogsCursorValidationAndOverflowGuards(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("invalid cursor fails fast without querying Valkey", func(t *testing.T) {
+		svc, counts := newRedisBackedLogService(t, 2, map[string]string{"0": "zero"})
+		for _, bad := range []string{"abc", "-1", "99999999999999999999999"} {
+			c := bad
+			if _, err := svc.GetAttemptLogs(ctx, "att_1", &c); !errors.Is(err, ErrBadRequest) {
+				t.Fatalf("cursor=%q err=%v, want ErrBadRequest", bad, err)
+			}
+		}
+		if counts.hMGet != 0 || counts.hLen != 0 || counts.hGetAll != 0 {
+			t.Fatalf("expected zero Valkey calls on invalid cursor, got %+v", counts)
+		}
+	})
+
+	t.Run("missing attempt keeps ErrNotFound precedence over bad cursor", func(t *testing.T) {
+		svc, counts := newRedisBackedLogService(t, 2, map[string]string{"0": "zero"})
+		bad := "not-a-number"
+		if _, err := svc.GetAttemptLogs(ctx, "att_missing", &bad); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("err=%v, want ErrNotFound", err)
+		}
+		if counts.hMGet != 0 || counts.hLen != 0 || counts.hGetAll != 0 {
+			t.Fatalf("expected zero Valkey calls on missing attempt, got %+v", counts)
+		}
+	})
+
+	t.Run("MaxInt64 cursor returns empty without overflow", func(t *testing.T) {
+		svc, counts := newRedisBackedLogService(t, 20, map[string]string{
+			"0":                                  "zero",
+			strconv.FormatInt(math.MaxInt64, 10): "max",
+		})
+		maxCursor := strconv.FormatInt(math.MaxInt64, 10)
+		p, err := svc.GetAttemptLogs(ctx, "att_1", &maxCursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Items == nil || len(p.Items) != 0 || p.Next != nil {
+			t.Fatalf("max cursor page=%#v", p)
+		}
+		if counts.hMGet != 0 || counts.hLen != 0 || counts.hGetAll != 0 {
+			t.Fatalf("expected zero Valkey calls at MaxInt64, got %+v", counts)
+		}
+	})
+
+	t.Run("near MaxInt64 cursor clamps HMGet range without wrapping negative", func(t *testing.T) {
+		maxStr := strconv.FormatInt(math.MaxInt64, 10)
+		prevStr := strconv.FormatInt(math.MaxInt64-1, 10)
+		svc, counts := newRedisBackedLogService(t, 20, map[string]string{
+			prevStr: "almost",
+			maxStr:  "last",
+		})
+		cursor := strconv.FormatInt(math.MaxInt64-2, 10)
+		p, err := svc.GetAttemptLogs(ctx, "att_1", &cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Items) != 2 || p.Next != nil {
+			t.Fatalf("near-max page=%#v", p)
+		}
+		if p.Items[0].Message != "almost" || p.Items[1].Message != "last" {
+			t.Fatalf("near-max items=%#v", p.Items)
+		}
+		if counts.hMGet != 1 || counts.hLen != 0 || counts.hGetAll != 0 {
+			t.Fatalf("expected single HMGet and zero fallback, got %+v", counts)
+		}
+	})
+}
+
+func TestAttemptLogsPageErrorPropagation(t *testing.T) {
+	ctx := context.Background()
+	boom := errors.New("valkey down")
+	key, err := redisstore.PoolAttemptKey("pool_1", "att_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		slots fakeSlots
+	}{
+		{"cmdable", fakeSlots{cmdableErr: boom}},
+		{"hmget", fakeSlots{hmgetErr: boom}},
+		{"hlen", fakeSlots{values: map[string]map[string]string{key + ":logs": {}}, hlenErr: boom}},
+		{"hgetall", fakeSlots{values: map[string]map[string]string{key + ":logs": {"5": "gap"}}, hgetallErr: boom}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs, _, err := NewRedisReadModel(tc.slots)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := logs.AttemptLogsPage(ctx, "pool_1", "att_1", -1, 2); !errors.Is(err, boom) {
+				t.Fatalf("err=%v, want %v", err, boom)
+			}
+		})
+	}
+	logs, _, err := NewRedisReadModel(fakeSlots{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := logs.AttemptLogsPage(ctx, "", "att_1", -1, 2); err == nil {
+		t.Fatal("empty poolID accepted")
+	}
+}
+
+func BenchmarkGetAttemptLogsPagination(b *testing.B) {
+	const totalLines = 2000
+	const pageLimit = 20
+	hash := make(map[string]string, totalLines)
+	for i := range totalLines {
+		hash[strconv.Itoa(i)] = "log line payload for attempt execution"
+	}
+	ctx := context.Background()
+
+	b.Run("BoundedHMGET", func(b *testing.B) {
+		svc, _ := newRedisBackedLogService(b, pageLimit, hash)
+		b.ResetTimer()
+		for range b.N {
+			var cursor *string
+			read := 0
+			for {
+				p, err := svc.GetAttemptLogs(ctx, "att_1", cursor)
+				if err != nil {
+					b.Fatal(err)
+				}
+				read += len(p.Items)
+				if p.Next == nil {
+					break
+				}
+				cursor = p.Next
+			}
+			if read != totalLines {
+				b.Fatalf("read %d, want %d", read, totalLines)
+			}
+		}
+	})
+
+	b.Run("LegacyHGetAll", func(b *testing.B) {
+		key, err := redisstore.PoolAttemptKey("pool_1", "att_1")
+		if err != nil {
+			b.Fatal(err)
+		}
+		slots := fakeSlots{values: map[string]map[string]string{key + ":logs": hash}}
+		logs, _, err := NewRedisReadModel(slots)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for range b.N {
+			after := int64(-1)
+			read := 0
+			for {
+				fields, err := logs.AttemptLogs(ctx, "pool_1", "att_1")
+				if err != nil {
+					b.Fatal(err)
+				}
+				items, hasMore := paginateLogFields(fields, after, pageLimit)
+				read += len(items)
+				if !hasMore || len(items) == 0 {
+					break
+				}
+				after = int64(items[len(items)-1].Offset)
+			}
+			if read != totalLines {
+				b.Fatalf("read %d, want %d", read, totalLines)
+			}
+		}
+	})
 }
