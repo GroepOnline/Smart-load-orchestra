@@ -144,12 +144,6 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	return lastRes, nil
 }
 
-// Replay implements telemetryapi.DeadLetterReplayer as a fail-closed fallback;
-// subscription-scoped callers should invoke ReplaySubscription.
-func (d *SubscriptionDispatcher) Replay(_ context.Context, id string) Result {
-	return Result{DeliveryID: id, Err: fmt.Errorf("webhook: subscription id is required to replay %q", id)}
-}
-
 // ReplaySubscription re-delivers a dead-lettered event from "{dlq:<subId>}",
 // re-resolving current signing secrets and re-signing with a fresh timestamp.
 // On 2xx the entry is deleted from "{dlq:<subId>}".
@@ -228,12 +222,7 @@ func (d *SubscriptionDispatcher) executeOnce(ctx context.Context, del Delivery) 
 		res.Err = fmt.Errorf("%w: %q", ErrInvalidEndpoint, del.Endpoint)
 		return res
 	}
-	tmp := &Dispatcher{
-		client:  d.client,
-		resolve: d.resolve,
-		now:     d.now,
-	}
-	req, err := tmp.signedRequest(ctx, del)
+	req, err := signedRequest(ctx, d.resolve, d.now, del)
 	if err != nil {
 		res.Err = err
 		res.Retryable = isRetryableSetupError(err)

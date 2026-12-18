@@ -326,14 +326,9 @@ func eventCursor(items []telemetryhttp.Event, fallback *string) string {
 	return ""
 }
 
-// DeadLetterReplayer is the owning webhook dispatcher replay port.
-type DeadLetterReplayer interface {
-	Replay(ctx context.Context, id string) webhook.Result
-}
-
-// SubscriptionDeadLetterReplayer extends DeadLetterReplayer for
+// DeadLetterReplayer is the owning webhook dispatcher replay port for
 // per-subscription hash-tagged DLQ stores ("{dlq:<subId>}").
-type SubscriptionDeadLetterReplayer interface {
+type DeadLetterReplayer interface {
 	ReplaySubscription(ctx context.Context, subID, id string) webhook.Result
 }
 
@@ -354,12 +349,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	if rec.Outcome == redisstore.IdemReplay {
 		return rec.StatusCode, rec.Body, nil
 	}
-	var result webhook.Result
-	if subReplayer, ok := s.deps.Replayer.(SubscriptionDeadLetterReplayer); ok {
-		result = subReplayer.ReplaySubscription(ctx, subID, eventID)
-	} else {
-		result = s.deps.Replayer.Replay(ctx, eventID)
-	}
+	result := s.deps.Replayer.ReplaySubscription(ctx, subID, eventID)
 	if result.Err != nil {
 		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)))
 		return 0, nil, fmt.Errorf("%w: replay failed", ErrNotFound)

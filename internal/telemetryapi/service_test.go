@@ -603,10 +603,16 @@ func TestExpiredTicketRejected(t *testing.T) {
 	}
 }
 
-type okReplayer struct{ called int }
+type okReplayer struct {
+	called    int
+	lastSubID string
+	lastID    string
+}
 
-func (r *okReplayer) Replay(ctx context.Context, id string) webhook.Result {
+func (r *okReplayer) ReplaySubscription(_ context.Context, subID, id string) webhook.Result {
 	r.called++
+	r.lastSubID = subID
+	r.lastID = id
 	return webhook.Result{DeliveryID: id, OK: true, StatusCode: 204}
 }
 
@@ -615,8 +621,8 @@ func TestReplayDeadLetterIdempotentAndAudit(t *testing.T) {
 	replayer := &okReplayer{}
 	svc.deps.Replayer = replayer
 	status, body, err := svc.ReplayDeadLetter(context.Background(), "sub_1", "evt_9", "replay-key", []byte(`{"event_id":"evt_9"}`))
-	if err != nil || status != 202 || len(body) == 0 || replayer.called != 1 {
-		t.Fatalf("replay status=%d body=%s err=%v calls=%d", status, body, err, replayer.called)
+	if err != nil || status != 202 || len(body) == 0 || replayer.called != 1 || replayer.lastSubID != "sub_1" || replayer.lastID != "evt_9" {
+		t.Fatalf("replay status=%d body=%s err=%v calls=%d sub=%q id=%q", status, body, err, replayer.called, replayer.lastSubID, replayer.lastID)
 	}
 	status2, body2, err := svc.ReplayDeadLetter(context.Background(), "sub_1", "evt_9", "replay-key", []byte(`{"event_id":"evt_9"}`))
 	if err != nil || status2 != 202 || string(body2) != string(body) || replayer.called != 1 {
