@@ -41,6 +41,7 @@ go version
 go env -json GOHOSTARCH GOVERSION CGO_ENABLED CC GOCACHE GOTMPDIR
 cc --version
 df -h . "${TMPDIR:-/tmp}"
+# shellcheck disable=SC2016
 make -s --no-print-directory --eval='candidate-profile: ; @echo profile=$(VERIFY_PROFILE)' candidate-profile
 
 for target in build verify; do

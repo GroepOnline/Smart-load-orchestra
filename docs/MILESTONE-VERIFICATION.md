@@ -33,7 +33,7 @@ VERIFY_PROFILE=m4 make verify
 - `verify-cluster`
 - `verify`
 
-De workflow gebruikt standaard profiel `m4`; `workflow_dispatch` kan expliciet een lager profiel kiezen voor historische reproduceerbaarheid. De aggregatiejob schrijft na groene lanes een artifact `milestone-evidence` met schema-versie, profiel, exacte `github.sha`, run-id en de vereiste check-namen. Het artifact is bewijsmetadata, geen vervanging voor de checks zelf.
+De workflow leidt het actieve verificatieprofiel standaard dynamisch af uit `VERIFY_PROFILE` in `GNUmakefile`; `workflow_dispatch` kan optioneel een expliciet cumulatief profiel (`m0`–`m4`) meegeven voor historische reproduceerbaarheid. De aggregatiejob schrijft na groene lanes een artifact `milestone-evidence` met schema-versie, profiel, exacte `github.sha`, run-id en de vereiste check-namen. Het artifact is bewijsmetadata, geen vervanging voor de checks zelf.
 
 ## Release-evidence gate
 
@@ -44,6 +44,16 @@ De workflow gebruikt standaard profiel `m4`; `workflow_dispatch` kan expliciet e
 3. Tags zonder `m<N>`-prerelease vereisen alsnog een geldig milestone-artifact op exact dezelfde SHA; publicatie zonder evidence failt closed.
 4. Artifact-publicatie blijft losstaan van deployment, runtime-rollout en workload-cutover.
 
+De autonome tagger (`auto-tag.yml`) leidt het actieve mijlpaalprofiel dynamisch
+af uit `VERIFY_PROFILE` (met fallback naar `GNUmakefile`) en gebruikt dezelfde
+fail-closed validatie met `--expected-profile "$expected_profile"` voordat hij
+een tag met suffix `-$expected_profile` maakt en `release.yml` via
+`workflow_dispatch` start. Hij wacht begrensd op nog lopende exact-head checks
+en controleert bij een bestaande tag of zowel de vereiste GitHub Release-assets
+(`amd64`/`arm64`-tarballs en `SHA256SUMS`) als de GHCR `chef-relay`
+OCI-imagetags volledig aanwezig zijn; bij een onvolledige release hervat hij
+alleen de ontbrekende release-dispatch, zonder de tag te verplaatsen.
+
 Het releaseproces legt het gevalideerde profiel ook in de release notes vast. Linear en Notion moeten per release alleen verwijzen naar de exacte tag, target-SHA, verification-run en release-run; schrijf geen afleidbare of handmatig verzonnen status als bewijs.
 
 ## Profiel verhogen
@@ -51,7 +61,7 @@ Het releaseproces legt het gevalideerde profiel ook in de release notes vast. Li
 Een profielverhoging mag alleen in dezelfde PR als het nieuwe bewijs landen:
 
 1. Voeg de ontbrekende integratie- of acceptatietests toe.
-2. Verhoog `VERIFY_PROFILE` in `GNUmakefile` en de default in `.github/workflows/verify.yml`.
+2. Verhoog `VERIFY_PROFILE` in `GNUmakefile` (zowel `.github/workflows/verify.yml` als `.github/workflows/auto-tag.yml` leiden het actieve profiel hieruit af).
 3. Bewijs alle vijf bestaande verificatiefasen en beide native architecturen op exact-head CI.
 4. Werk dit document, `docs/RELEASE.md` en `docs/READINESS.md` in dezelfde PR bij.
 

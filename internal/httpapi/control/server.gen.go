@@ -1456,6 +1456,39 @@ func (e WebhookDestinationSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for ListJobParamsState.
+const (
+	ListJobStateCancelled   ListJobParamsState = "cancelled"
+	ListJobStateDispatching ListJobParamsState = "dispatching"
+	ListJobStateFailed      ListJobParamsState = "failed"
+	ListJobStateQueued      ListJobParamsState = "queued"
+	ListJobStateReconciling ListJobParamsState = "reconciling"
+	ListJobStateRunning     ListJobParamsState = "running"
+	ListJobStateSucceeded   ListJobParamsState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the ListJobParamsState enum.
+func (e ListJobParamsState) Valid() bool {
+	switch e {
+	case ListJobStateCancelled:
+		return true
+	case ListJobStateDispatching:
+		return true
+	case ListJobStateFailed:
+		return true
+	case ListJobStateQueued:
+		return true
+	case ListJobStateReconciling:
+		return true
+	case ListJobStateRunning:
+		return true
+	case ListJobStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateJobParamsExpectedDispatchMode.
 const (
 	ExpectedDispatchModeCanary CreateJobParamsExpectedDispatchMode = "canary"
@@ -2547,7 +2580,25 @@ type RenewExclusiveLeaseParams struct {
 type ListJobParams struct {
 	// Cursor Exclusive cursor from the previous page.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// State Optional job state filter.
+	State *ListJobParamsState `form:"state,omitempty" json:"state,omitempty"`
+
+	// TenantId Optional tenant identifier filter.
+	TenantId *string `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
+
+	// RepositoryId Optional exact GitHub repository identifier filter.
+	RepositoryId *int64 `form:"repository_id,omitempty" json:"repository_id,omitempty"`
+
+	// PoolId Optional target pool identifier filter.
+	PoolId *string `form:"pool_id,omitempty" json:"pool_id,omitempty"`
+
+	// Limit Maximum number of jobs to return in one page (bounded by server page limits).
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// ListJobParamsState defines parameters for ListJob.
+type ListJobParamsState string
 
 // CreateJobParams defines parameters for CreateJob.
 type CreateJobParams struct {
@@ -4609,6 +4660,71 @@ func (siw *ServerInterfaceWrapper) ListJob(w http.ResponseWriter, r *http.Reques
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tenant_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tenant_id", r.URL.Query(), &params.TenantId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tenant_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "repository_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "repository_id", r.URL.Query(), &params.RepositoryId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "repository_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repository_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "pool_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pool_id", r.URL.Query(), &params.PoolId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pool_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pool_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
 		}
 		return
 	}

@@ -704,7 +704,7 @@ func TestSupersedeAdmissionRaceFailsClosedWithoutPartialMutation(t *testing.T) {
 	if after.State != domain.JobQueued {
 		t.Fatalf("raced candidate state=%s, want unchanged queued", after.State)
 	}
-	page, err := h.svc.ListJobs(ctx, "", 50)
+	page, err := h.svc.ListJobs(ctx, JobListFilter{}, "", 50)
 	if err != nil {
 		t.Fatal(err)
 	}

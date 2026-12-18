@@ -1,0 +1,7 @@
+self-hosted-runner:
+  labels:
+    - chefgroep-ci-oci
+    - chefgroep-ci-ephemeral
+    - slo-cluster
+    - slo-arm64
+    - lanes-arm64

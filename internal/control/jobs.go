@@ -12,9 +12,9 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-// ListJobs lists Job records with cursor pagination.
-func (s *Service) ListJobs(ctx context.Context, cursor string, limit int) (ListPage[domain.Job], error) {
-	return listEntities[domain.Job](ctx, s, domain.KindJob, cursor, limit)
+// ListJobs lists Job records with optional indexed filters and cursor pagination.
+func (s *Service) ListJobs(ctx context.Context, filter JobListFilter, cursor string, limit int) (ListPage[domain.Job], error) {
+	return listJobs(ctx, s, filter, cursor, limit)
 }
 
 // GetJob loads a Job by ID.

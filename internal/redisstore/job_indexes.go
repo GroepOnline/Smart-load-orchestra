@@ -20,30 +20,67 @@ type JobConcurrencyGroupRef struct {
 	Member       string
 }
 
+// JobFilterIndexKind selects which same-slot secondary index backs a filtered job list scan.
+type JobFilterIndexKind string
+
+const (
+	JobFilterState      JobFilterIndexKind = "state"
+	JobFilterTenant     JobFilterIndexKind = "tenant"
+	JobFilterRepository JobFilterIndexKind = "repository"
+	JobFilterPool       JobFilterIndexKind = "pool"
+)
+
+// JobFilterIndex identifies one same-slot Valkey secondary index key for job filtering.
+type JobFilterIndex struct {
+	Kind         JobFilterIndexKind
+	State        domain.JobState
+	TenantID     string
+	RepositoryID int64
+	PoolID       string
+}
+
 type jobSecondaryIndexKeys struct {
 	concGroupMember string
 	prKey           string
 	dedupeKey       string
+	stateKey        string
+	tenantKey       string
+	repoKey         string
+	poolKey         string
 }
 
 func jobSecondaryIndexKeysFromJob(job domain.Job) (jobSecondaryIndexKeys, error) {
 	keys := jobSecondaryIndexKeys{
 		prKey:     JobPullRequestNoopIndexKey(),
 		dedupeKey: JobDedupeNoopIndexKey(),
+		stateKey:  JobStateNoopIndexKey(),
+		tenantKey: JobTenantNoopIndexKey(),
+		repoKey:   JobRepositoryNoopIndexKey(),
+		poolKey:   JobPoolNoopIndexKey(),
 	}
+	if err := populateJobSourceIndexKeys(job, &keys); err != nil {
+		return jobSecondaryIndexKeys{}, err
+	}
+	if err := populateJobFilterIndexKeys(job, &keys); err != nil {
+		return jobSecondaryIndexKeys{}, err
+	}
+	return keys, nil
+}
+
+func populateJobSourceIndexKeys(job domain.Job, keys *jobSecondaryIndexKeys) error {
 	if job.Impact != nil && job.Impact.SourceEvent != nil {
 		source := job.Impact.SourceEvent
 		if source.EventType == "pull_request" && job.Impact.RepositoryID >= 1 && source.PullNumber >= 1 {
 			prKey, err := JobPullRequestIndexKey(job.Impact.RepositoryID, int64(source.PullNumber))
 			if err != nil {
-				return jobSecondaryIndexKeys{}, err
+				return err
 			}
 			keys.prKey = prKey
 		}
 		if source.Concurrency != nil && job.Impact.RepositoryID > 0 {
 			member, err := JobConcurrencyQueuedMember(job.Impact.RepositoryID, source.Concurrency.Group)
 			if err != nil {
-				return jobSecondaryIndexKeys{}, err
+				return err
 			}
 			keys.concGroupMember = member
 		}
@@ -59,11 +96,43 @@ func jobSecondaryIndexKeysFromJob(job domain.Job) (jobSecondaryIndexKeys, error)
 			dedupeKey, err = JobDedupeIdempotencyIndexKey(job.TenantID, job.IdempotencyKey)
 		}
 		if err != nil {
-			return jobSecondaryIndexKeys{}, err
+			return err
 		}
 		keys.dedupeKey = dedupeKey
 	}
-	return keys, nil
+	return nil
+}
+
+func populateJobFilterIndexKeys(job domain.Job, keys *jobSecondaryIndexKeys) error {
+	if job.State.Valid() {
+		stateKey, err := JobStateIndexKey(job.State)
+		if err != nil {
+			return err
+		}
+		keys.stateKey = stateKey
+	}
+	if job.TenantID != "" {
+		tenantKey, err := JobTenantIndexKey(job.TenantID)
+		if err != nil {
+			return err
+		}
+		keys.tenantKey = tenantKey
+	}
+	if job.Impact != nil && job.Impact.RepositoryID >= 1 {
+		repoKey, err := JobRepositoryIndexKey(job.Impact.RepositoryID)
+		if err != nil {
+			return err
+		}
+		keys.repoKey = repoKey
+	}
+	if job.PoolID != "" {
+		poolKey, err := JobPoolIndexKey(job.PoolID)
+		if err != nil {
+			return err
+		}
+		keys.poolKey = poolKey
+	}
+	return nil
 }
 
 func jobSecondaryIndexKeysFromPayload(payload json.RawMessage) (jobSecondaryIndexKeys, error) {
@@ -291,6 +360,64 @@ func (s *EntityStore) PruneJobDedupeIDs(ctx context.Context, tenantID, impactIde
 		return nil
 	}
 	idxKey, err := resolveJobDedupeIndexKey(tenantID, impactIdentitySHA256, idempotencyKey, isImpact)
+	if err != nil {
+		return err
+	}
+	return s.pruneIndexMembers(ctx, idxKey, jobIDs...)
+}
+
+func resolveJobFilterIndexKey(idx JobFilterIndex) (string, error) {
+	switch idx.Kind {
+	case JobFilterState:
+		key, err := JobStateIndexKey(idx.State)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		return key, nil
+	case JobFilterTenant:
+		key, err := JobTenantIndexKey(idx.TenantID)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		return key, nil
+	case JobFilterRepository:
+		key, err := JobRepositoryIndexKey(idx.RepositoryID)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		return key, nil
+	case JobFilterPool:
+		key, err := JobPoolIndexKey(idx.PoolID)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		return key, nil
+	default:
+		return "", fmt.Errorf("%w: unknown job filter index kind %q", ErrBadInput, idx.Kind)
+	}
+}
+
+// ListJobFilterIDs returns up to limit job IDs from one same-slot filter secondary
+// index (state, tenant, repository, or pool) ordered lexicographically after cursor.
+func (s *EntityStore) ListJobFilterIDs(ctx context.Context, idx JobFilterIndex, cursor string, limit int) ([]string, string, error) {
+	if cursor != "" {
+		if err := checkID("cursor", cursor); err != nil {
+			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+	}
+	idxKey, err := resolveJobFilterIndexKey(idx)
+	if err != nil {
+		return nil, "", err
+	}
+	return s.scanLexMembers(ctx, idxKey, cursor, limit)
+}
+
+// PruneJobFilterIDs lazily removes stale job IDs from one same-slot filter secondary index.
+func (s *EntityStore) PruneJobFilterIDs(ctx context.Context, idx JobFilterIndex, jobIDs ...string) error {
+	if len(jobIDs) == 0 {
+		return nil
+	}
+	idxKey, err := resolveJobFilterIndexKey(idx)
 	if err != nil {
 		return err
 	}

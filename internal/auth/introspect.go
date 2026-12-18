@@ -32,9 +32,13 @@ type IntrospectorConfig struct {
 	Timeout time.Duration
 	// MaxBodyBytes caps the response body (Class-C policy, required > 0).
 	MaxBodyBytes int64
-	// Audience, when non-empty, must appear in the introspection response's
-	// aud claim for the token to be accepted.
+	// Audience, when non-empty, is the primary aud value that (alongside any
+	// CompatibilityAudiences) must appear in the introspection response's aud
+	// claim for the token to be accepted.
 	Audience string
+	// CompatibilityAudiences lists optional legacy aud values accepted alongside
+	// Audience during rolling migrations. Empty entries and wildcards are rejected.
+	CompatibilityAudiences []string
 	// ClientID is the OAuth confidential client identifier for RFC 7662 auth.
 	ClientID string
 	// ClientSecret is the OAuth confidential client secret for RFC 7662 auth.
@@ -54,9 +58,10 @@ type IntrospectorConfig struct {
 // endpoint. Token contents stay fully opaque to this package: no prefix,
 // shape or issuer is ever inspected.
 type Introspector struct {
-	cfg           IntrospectorConfig
-	basicAuthHdr  string
-	redactSecrets []string
+	cfg              IntrospectorConfig
+	basicAuthHdr     string
+	redactSecrets    []string
+	allowedAudiences []string
 }
 
 // NewIntrospector validates the introspection configuration.
@@ -70,11 +75,16 @@ func NewIntrospector(cfg IntrospectorConfig) (*Introspector, error) {
 	if cfg.Timeout <= 0 || cfg.MaxBodyBytes <= 0 {
 		return nil, fmt.Errorf("auth: introspection timeout and body limit must be positive (Class-C policy)")
 	}
+	allowedAudiences, err := normalizeAllowedAudiences(cfg.Audience, cfg.CompatibilityAudiences, false)
+	if err != nil {
+		return nil, err
+	}
 	authMethod, basicHdr, secrets, err := validateIntrospectClientAuth(cfg)
 	if err != nil {
 		return nil, err
 	}
 	cfg.AuthMethod = authMethod
+	cfg.CompatibilityAudiences = slices.Clone(cfg.CompatibilityAudiences)
 	if cfg.Headers != nil {
 		cfg.Headers = cfg.Headers.Clone()
 	}
@@ -82,9 +92,10 @@ func NewIntrospector(cfg IntrospectorConfig) (*Introspector, error) {
 		cfg.Now = time.Now
 	}
 	return &Introspector{
-		cfg:           cfg,
-		basicAuthHdr:  basicHdr,
-		redactSecrets: secrets,
+		cfg:              cfg,
+		basicAuthHdr:     basicHdr,
+		redactSecrets:    secrets,
+		allowedAudiences: allowedAudiences,
 	}, nil
 }
 
@@ -214,7 +225,7 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 		return nil, err
 	}
 	aud := responseAud(parsed.Aud)
-	if i.cfg.Audience != "" && !slices.Contains(aud, i.cfg.Audience) {
+	if len(i.allowedAudiences) > 0 && !hasAllowedAudience(aud, i.allowedAudiences) {
 		return nil, fmt.Errorf("%w: introspection audience mismatch", ErrToken)
 	}
 	return &Principal{

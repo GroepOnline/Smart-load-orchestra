@@ -38,6 +38,31 @@ roots in `.env.example` are process-start configuration (Class B).
   builds use `CGO_ENABLED=0`
 - GNU Make and curl (the Makefile downloads a checksum-verified golangci-lint
   into `.bin/`)
+- Tooling linters on `PATH`: `ruff` (`0.17.6`), `shellcheck` (`0.11.0`), and
+  `actionlint` (`1.7.12`). Required by `tools/check-tooling-hygiene.sh` during
+  `make verify-lint` and `make verify-hygiene` (pinned versions and SHA-256
+  checksums live in `.github/actions/install-tooling-linters/action.yml`). On
+  Linux (`x86_64` or `aarch64`), install them into `$HOME/.local/bin` and
+  ensure it is on `PATH`:
+
+  ```bash
+  BIN_DIR="${HOME}/.local/bin"
+  mkdir -p "$BIN_DIR"
+  arch="$(uname -m)"
+  case "$arch" in
+    x86_64|amd64)   al_arch=amd64; sc_arch=x86_64;  rf_arch=x86_64  ;;
+    aarch64|arm64)  al_arch=arm64; sc_arch=aarch64; rf_arch=aarch64 ;;
+    *) echo "unsupported arch: $arch" >&2; exit 1 ;;
+  esac
+  tmp="$(mktemp -d)" && trap 'rm -rf "$tmp"' EXIT
+  curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_${al_arch}.tar.gz" \
+    | tar -xz -C "$tmp" actionlint && install -m 0755 "$tmp/actionlint" "$BIN_DIR/actionlint"
+  curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.${sc_arch}.tar.xz" \
+    | tar -xJ -C "$tmp" "shellcheck-v0.11.0/shellcheck" && install -m 0755 "$tmp/shellcheck-v0.11.0/shellcheck" "$BIN_DIR/shellcheck"
+  curl -fsSL "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-${rf_arch}-unknown-linux-gnu.tar.gz" \
+    | tar -xz -C "$tmp" "ruff-${rf_arch}-unknown-linux-gnu/ruff" && install -m 0755 "$tmp/ruff-${rf_arch}-unknown-linux-gnu/ruff" "$BIN_DIR/ruff"
+  export PATH="$BIN_DIR:$PATH"
+  ```
 - Docker or Podman with Compose v2 — needed for the local Valkey service and for
   the testcontainers-based `verify-cluster` suite
 - Optional: VS Code / devcontainer or DevPod flow via `.devcontainer/` (Go
@@ -67,7 +92,7 @@ Every phase must exit 0. Keep all lint exceptions documented.
 | Phase | What it runs |
 | --- | --- |
 | `verify-openapi` | `go tool vacuum lint -d -e -r api/vacuum-ruleset.yaml` on each `api/openapi/*-v1.yaml`, then `go generate ./internal/httpapi/...`; the generated tree must stay diff-clean |
-| `verify-lint` | pinned, checksum-verified `golangci-lint` (`.bin/`, `CGO_ENABLED=1`, incl. `--build-tags integration`) plus `go tool revive -config revive.toml -set_exit_status ./...` |
+| `verify-lint` | `tools/check-agent-skills.sh`, `tools/check-tooling-hygiene.sh` (`ruff`, `shellcheck`, `actionlint`), pinned checksum-verified `golangci-lint` (`.bin/`, `CGO_ENABLED=1`, incl. `--build-tags integration`), plus `go tool revive -config revive.toml -set_exit_status ./...` |
 | `verify-unit-pbt-cov` | `CGO_ENABLED=1 go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...`, then `tools/check-coverage` (>=85% for `domain`/`ilb`/`redisstore`, >=80% elsewhere); architecture AST scanners live in `tests/architecture_test.go` |
 | `verify-cluster` | `CGO_ENABLED=1 go test -v -race -count=1 -tags=integration ./tests/integration/...` — spins up a pinned Valkey cluster via testcontainers; default CI profile is `VERIFY_PROFILE=m3` (cumulative M0–M3; `m4` fails closed intentionally — see `docs/MILESTONE-VERIFICATION.md`) |
 | `verify-security` | `go tool govulncheck ./...` |

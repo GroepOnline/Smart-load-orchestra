@@ -19,5 +19,5 @@ if not base or not base:match('^%{[^{}]+%}$') then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-redis.call('SET', KEYS[1], '1')
+redis.call('SET', KEYS[1], '2')
 return 1

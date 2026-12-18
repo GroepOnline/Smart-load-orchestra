@@ -25,6 +25,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -527,20 +528,24 @@ func controlPlaneOnlyLocalJWKS(t *testing.T) (*http.ServeMux, ed25519.PrivateKey
 func TestControlPlaneHandlerServesCapabilitiesThroughLocalJWKS(t *testing.T) {
 	mux, priv := controlPlaneOnlyLocalJWKS(t)
 	now := time.Now()
-	signed := signedControlJWT(t, priv, func(b *jwt.Builder) *jwt.Builder {
-		return b.Subject("ops-test").
-			Issuer("https://issuer.example.test").
-			Audience([]string{"chefgroep-orchestrator"}).
-			IssuedAt(now).
-			Expiration(now.Add(9*time.Minute)).
-			Claim("scope", "control:read")
-	})
-	req := httptest.NewRequest(http.MethodGet, "/v1/control/meta/capabilities", nil)
-	req.Header.Set("Authorization", "Bearer "+signed)
-	res := httptest.NewRecorder()
-	mux.ServeHTTP(res, req)
-	if res.Code != http.StatusOK {
-		t.Fatalf("local JWKS capabilities status = %d body=%s; want 200", res.Code, res.Body.String())
+	for _, aud := range []string{"https://orchestra.chefgroep.online", "chefgroep-orchestrator"} {
+		t.Run("aud="+aud, func(t *testing.T) {
+			signed := signedControlJWT(t, priv, func(b *jwt.Builder) *jwt.Builder {
+				return b.Subject("ops-test").
+					Issuer("https://issuer.example.test").
+					Audience([]string{aud}).
+					IssuedAt(now).
+					Expiration(now.Add(9*time.Minute)).
+					Claim("scope", "control:read")
+			})
+			req := httptest.NewRequest(http.MethodGet, "/v1/control/meta/capabilities", nil)
+			req.Header.Set("Authorization", "Bearer "+signed)
+			res := httptest.NewRecorder()
+			mux.ServeHTTP(res, req)
+			if res.Code != http.StatusOK {
+				t.Fatalf("local JWKS capabilities (aud=%s) status = %d body=%s; want 200", aud, res.Code, res.Body.String())
+			}
+		})
 	}
 }
 
@@ -736,5 +741,133 @@ func TestBuildTelemetryPlaneRuntimeVaultBackend(t *testing.T) {
 	t.Setenv("CHEF_SECRET_FILE_ROOT", filepath.Join(t.TempDir(), "missing-root"))
 	if _, _, err := buildTelemetryPlaneRuntime(cfgPath, pin); err == nil {
 		t.Fatal("expected error for nonexistent CHEF_SECRET_FILE_ROOT with Vault configured")
+	}
+}
+
+func TestControlPlaneDualAudienceAndRequireScopeAuthorization(t *testing.T) {
+	cfg, err := loadControlPlaneFile("../../configs/control-plane.json")
+	if err != nil {
+		t.Fatalf("load canonical control-plane.json: %v", err)
+	}
+	const canonicalAud = "https://orchestra.chefgroep.online"
+	const legacyAud = "chefgroep-orchestrator"
+	if cfg.Auth.Audience != canonicalAud {
+		t.Fatalf("auth.audience = %q; want %q", cfg.Auth.Audience, canonicalAud)
+	}
+	if len(cfg.Auth.CompatibilityAudiences) != 1 || cfg.Auth.CompatibilityAudiences[0] != legacyAud {
+		t.Fatalf("auth.compatibility_audiences = %v; want [%q]", cfg.Auth.CompatibilityAudiences, legacyAud)
+	}
+
+	// Wildcard and empty audiences must fail config validation.
+	badAud := cfg
+	badAud.Auth.Audience = "*"
+	if err := validateControlPlaneFile(badAud); err == nil {
+		t.Fatal("expected error for wildcard auth.audience")
+	}
+	badCompat := cfg
+	badCompat.Auth.CompatibilityAudiences = []string{"*"}
+	if err := validateControlPlaneFile(badCompat); err == nil {
+		t.Fatal("expected error for wildcard auth.compatibility_audiences")
+	}
+
+	// End-to-end: mint JWTs for canonical HTTPS Orchestra URI with control:read and
+	// control:lease:worker, verify through controlAuthenticator, and pass
+	// RequireScopeAuthorization at the control HTTP transport boundary.
+	jwksSrv, priv := controlTestJWKS(t)
+
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_ISSUER", "https://auth.chefgroep.online")
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL", jwksSrv.URL)
+	t.Setenv("CHEF_AUTH_INTROSPECT_URL", "")
+
+	authn, err := controlAuthenticator(cfg)
+	if err != nil {
+		t.Fatalf("controlAuthenticator: %v", err)
+	}
+
+	protected := controlhttp.RequireScopeAuthorization(cfg.Scopes, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	now := time.Now()
+
+	for _, tc := range []struct {
+		name     string
+		method   string
+		path     string
+		aud      string
+		scope    string
+		wantAuth bool
+		wantCode int
+	}{
+		{
+			name:     "canonical HTTPS aud with control:read passes GET",
+			method:   http.MethodGet,
+			path:     "/v1/control/meta/capabilities",
+			aud:      canonicalAud,
+			scope:    "control:read",
+			wantAuth: true,
+			wantCode: http.StatusOK,
+		},
+		{
+			name:     "canonical HTTPS aud with control:lease:worker passes worker lease acquire",
+			method:   http.MethodPost,
+			path:     "/v1/control/exclusive-leases/acquire",
+			aud:      canonicalAud,
+			scope:    "control:lease:worker",
+			wantAuth: true,
+			wantCode: http.StatusOK,
+		},
+		{
+			name:     "canonical HTTPS aud with control:read rejected on worker lease acquire",
+			method:   http.MethodPost,
+			path:     "/v1/control/exclusive-leases/acquire",
+			aud:      canonicalAud,
+			scope:    "control:read",
+			wantAuth: true,
+			wantCode: http.StatusForbidden,
+		},
+		{
+			name:     "legacy compatibility aud with control:read passes GET",
+			method:   http.MethodGet,
+			path:     "/v1/control/meta/capabilities",
+			aud:      legacyAud,
+			scope:    "control:read",
+			wantAuth: true,
+			wantCode: http.StatusOK,
+		},
+		{
+			name:     "unrelated aud fails authentication",
+			method:   http.MethodGet,
+			path:     "/v1/control/meta/capabilities",
+			aud:      "https://unrelated.chefgroep.online",
+			scope:    "control:read",
+			wantAuth: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			signed := signedControlJWT(t, priv, func(b *jwt.Builder) *jwt.Builder {
+				return b.Subject("service:chef-runner").
+					Issuer("https://auth.chefgroep.online").
+					Audience([]string{tc.aud}).
+					IssuedAt(now).
+					Expiration(now.Add(5*time.Minute)).
+					Claim("scope", tc.scope)
+			})
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			principal, authErr := authn.Authenticate(t.Context(), req, signed)
+			if !tc.wantAuth {
+				if authErr == nil {
+					t.Fatalf("Authenticate succeeded for aud=%q; want error", tc.aud)
+				}
+				return
+			}
+			if authErr != nil {
+				t.Fatalf("Authenticate failed: %v", authErr)
+			}
+			rec := httptest.NewRecorder()
+			protected.ServeHTTP(rec, req.WithContext(auth.WithPrincipal(req.Context(), principal)))
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d body=%s; want %d", rec.Code, rec.Body.String(), tc.wantCode)
+			}
+		})
 	}
 }

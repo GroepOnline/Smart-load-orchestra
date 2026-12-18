@@ -13,6 +13,10 @@
 -- KEYS[10] = {tenant:ctl-job}:idx:conc_queued
 -- KEYS[11] = {tenant:ctl-job}:idx:pr:<sha256> (or :idx:pr:none)
 -- KEYS[12] = {tenant:ctl-job}:idx:dedupe:<sha256> (or :idx:dedupe:none)
+-- KEYS[13] = {tenant:ctl-job}:idx:state:<state> (or :idx:state:none)
+-- KEYS[14] = {tenant:ctl-job}:idx:tenant:<sha256> (or :idx:tenant:none)
+-- KEYS[15] = {tenant:ctl-job}:idx:repo:<repository_id> (or :idx:repo:none)
+-- KEYS[16] = {tenant:ctl-job}:idx:pool:<sha256> (or :idx:pool:none)
 -- ARGV[1] = id
 -- ARGV[2] = if_match
 -- ARGV[3] = tenant_id
@@ -37,7 +41,7 @@ local ttl_ms = tonumber(ARGV[8])
 local expected_generation = ARGV[9]
 local concurrency_enabled = ARGV[10]
 local conc_group_member = ARGV[11]
-if #KEYS ~= 12 or not id or id == '' or not if_match or if_match < 1 or if_match % 1 ~= 0 or
+if #KEYS ~= 16 or not id or id == '' or not if_match or if_match < 1 or if_match % 1 ~= 0 or
   if_match > 9007199254740991 or not tenant or tenant == '' or
   (old_class ~= 'queued' and old_class ~= 'active' and old_class ~= 'none') or
   not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 or
@@ -108,9 +112,40 @@ local function valid_sha256_or_none(key, prefix)
   return #digest == 64 and digest:match('^[0-9a-f]+$') ~= nil
 end
 
+local function valid_state_or_none(key, prefix)
+  if type(key) ~= 'string' or string.sub(key, 1, #prefix) ~= prefix then
+    return false
+  end
+  local v = string.sub(key, #prefix + 1)
+  return v == 'none' or v == 'queued' or v == 'dispatching' or v == 'running' or
+    v == 'reconciling' or v == 'succeeded' or v == 'failed' or v == 'cancelled'
+end
+
+local function valid_repo_or_none(key, prefix)
+  if type(key) ~= 'string' then
+    return false
+  end
+  if key == prefix .. 'none' then
+    return true
+  end
+  if string.sub(key, 1, #prefix) ~= prefix then
+    return false
+  end
+  local raw = string.sub(key, #prefix + 1)
+  if not raw:match('^[1-9][0-9]*$') then
+    return false
+  end
+  local n = tonumber(raw)
+  return n ~= nil and n >= 1 and n <= 9007199254740991
+end
+
 local base = strip_suffix(KEYS[2], ':idx')
 local pr_idx_prefix = base and (base .. ':idx:pr:') or ''
 local dedupe_idx_prefix = base and (base .. ':idx:dedupe:') or ''
+local state_idx_prefix = base and (base .. ':idx:state:') or ''
+local tenant_idx_prefix = base and (base .. ':idx:tenant:') or ''
+local repo_idx_prefix = base and (base .. ':idx:repo:') or ''
+local pool_idx_prefix = base and (base .. ':idx:pool:') or ''
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
   KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' or
   KEYS[5] ~= base .. ':outbox:items' or KEYS[6] ~= base .. ':outbox:pending' or
@@ -119,7 +154,11 @@ if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. i
   (concurrency_enabled == '1' and (KEYS[9] == base .. ':conc:none' or string.sub(KEYS[9], 1, #(base .. ':conc:')) ~= base .. ':conc:')) or
   KEYS[10] ~= base .. ':idx:conc_queued' or
   not valid_sha256_or_none(KEYS[11], pr_idx_prefix) or
-  not valid_sha256_or_none(KEYS[12], dedupe_idx_prefix) then
+  not valid_sha256_or_none(KEYS[12], dedupe_idx_prefix) or
+  not valid_state_or_none(KEYS[13], state_idx_prefix) or
+  not valid_sha256_or_none(KEYS[14], tenant_idx_prefix) or
+  not valid_repo_or_none(KEYS[15], repo_idx_prefix) or
+  not valid_sha256_or_none(KEYS[16], pool_idx_prefix) then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local cur = redis.call('HGET', KEYS[1], 'rev')
@@ -197,6 +236,18 @@ if KEYS[11] ~= base .. ':idx:pr:none' then
 end
 if KEYS[12] ~= base .. ':idx:dedupe:none' then
   redis.call('ZREM', KEYS[12], id)
+end
+if KEYS[13] ~= base .. ':idx:state:none' then
+  redis.call('ZREM', KEYS[13], id)
+end
+if KEYS[14] ~= base .. ':idx:tenant:none' then
+  redis.call('ZREM', KEYS[14], id)
+end
+if KEYS[15] ~= base .. ':idx:repo:none' then
+  redis.call('ZREM', KEYS[15], id)
+end
+if KEYS[16] ~= base .. ':idx:pool:none' then
+  redis.call('ZREM', KEYS[16], id)
 end
 if old_class ~= 'none' then
   local member_key = tenant_key .. ':' .. id

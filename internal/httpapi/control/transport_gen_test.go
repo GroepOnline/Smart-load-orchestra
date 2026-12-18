@@ -5440,6 +5440,30 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !WebhookDestinationSchemaVersionN10.Valid() {
 		t.Errorf("WebhookDestinationSchemaVersionN10 should be valid")
 	}
+	if ListJobParamsState("m0-invalid").Valid() {
+		t.Errorf("invalid ListJobParamsState should be rejected")
+	}
+	if !ListJobStateCancelled.Valid() {
+		t.Errorf("ListJobStateCancelled should be valid")
+	}
+	if !ListJobStateDispatching.Valid() {
+		t.Errorf("ListJobStateDispatching should be valid")
+	}
+	if !ListJobStateFailed.Valid() {
+		t.Errorf("ListJobStateFailed should be valid")
+	}
+	if !ListJobStateQueued.Valid() {
+		t.Errorf("ListJobStateQueued should be valid")
+	}
+	if !ListJobStateReconciling.Valid() {
+		t.Errorf("ListJobStateReconciling should be valid")
+	}
+	if !ListJobStateRunning.Valid() {
+		t.Errorf("ListJobStateRunning should be valid")
+	}
+	if !ListJobStateSucceeded.Valid() {
+		t.Errorf("ListJobStateSucceeded should be valid")
+	}
 	if CreateJobParamsExpectedDispatchMode("m0-invalid").Valid() {
 		t.Errorf("invalid CreateJobParamsExpectedDispatchMode should be rejected")
 	}

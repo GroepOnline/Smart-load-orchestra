@@ -9,11 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       verify_profile:
-        description: Cumulative milestone verification profile
-        required: true
-        default: m4
-        type: choice
-        options: [m0, m1, m2, m3, m4]
+        description: Cumulative milestone verification profile (defaults to VERIFY_PROFILE in GNUmakefile)
+        required: false
+        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -23,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  VERIFY_PROFILE: ${{ github.event.inputs.verify_profile || 'm4' }}
+  INPUT_VERIFY_PROFILE: ${{ github.event.inputs.verify_profile }}
   # Cold M4 verification peaks near 8 GiB; keep extra headroom on small
   # persistent-runner root disks before writing into the shared Go cache.
   VERIFY_RUNNER_CACHE_BUDGET_MIB: "12288"
@@ -35,6 +33,7 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     outputs:
       coverage-artifact-id: ${{ steps.coverage_artifact.outputs.artifact-id }}
+      verify-profile: ${{ steps.verify_profile.outputs.profile }}
     # Forks (including missing head metadata) use disposable hosted VMs.
     # Organization runner restrictions must independently enforce access.
     runs-on: &amd64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}
@@ -46,6 +45,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - &resolve-profile
+        name: Resolve active milestone verification profile
+        id: verify_profile
+        run: |
+          # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
+          # shellcheck disable=SC2016
+          profile="${INPUT_VERIFY_PROFILE:-$(make -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)}"
+          # Align with tools/validate-release-evidence.py and tools/verify-cluster-profile.sh (m0..m4 only).
+          if [[ ! "$profile" =~ ^m[0-4]$ ]]; then
+            echo "::error::invalid active milestone profile derived from GNUmakefile: $profile (expected m0..m4)"
+            exit 1
+          fi
+          echo "VERIFY_PROFILE=$profile" >> "$GITHUB_ENV"
+          echo "profile=$profile" >> "$GITHUB_OUTPUT"
       - &setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
@@ -80,6 +93,8 @@ jobs:
           fi
           echo "available disk ${avail_mib} MiB before verification"
       - uses: ./.github/actions/test-python
+      - &install-linters
+        uses: ./.github/actions/install-tooling-linters
       - &compiler
         name: Confirm native toolchain
         run: |
@@ -133,10 +148,12 @@ jobs:
       GOMAXPROCS: "2"
     steps:
       - *checkout
+      - *resolve-profile
       - *setup-go
       - *scope-cache
       - *disk-budget
       - uses: ./.github/actions/test-python
+      - *install-linters
       - *compiler
       - *build
       - *non-cluster
@@ -145,13 +162,14 @@ jobs:
     name: verify-cluster
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: *amd64
-    # Keep the same bound as the arm64 testcontainers lane: cold lanes compile
-    # race-instrumented binaries before the serial integration packages start.
-    timeout-minutes: 25
+    # Cold amd64 cluster lanes compile race-instrumented binaries and run serial
+    # testcontainers integration packages that can exceed 25m under host load.
+    timeout-minutes: 35
     env:
       EXPECTED_ARCH: amd64
     steps:
       - *checkout
+      - *resolve-profile
       - *setup-go
       - *scope-cache
       - *disk-budget
@@ -180,6 +198,7 @@ jobs:
       GOMAXPROCS: "2"
     steps:
       - *checkout
+      - *resolve-profile
       - *setup-go
       - *scope-cache
       - *disk-budget
@@ -243,6 +262,7 @@ jobs:
           test "$CLUSTER_ARM64_RESULT" = success
       - name: Write milestone evidence
         env:
+          VERIFY_PROFILE: ${{ needs.native-amd64.outputs.verify-profile }}
           HEAD_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
