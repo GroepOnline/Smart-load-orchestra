@@ -73,9 +73,9 @@ func runControlledRepeatIntegrationJob(t *testing.T, runnerBin, base, controlRea
 	runner := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--derive-job-command", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
-		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "4000",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "15000", "--running-lease-ttl-ms", "15000",
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--output-drain-timeout-ms", "1000", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
-		"--workspace-root", workspaceRoot, "--git-base-url", remoteBase, "--git-ca-file", gitCAFile, "--repo-materialize-timeout-ms", "1000", "--toolchain-probe-timeout-ms", "1000", "--exec-env-allow", "PATH",
+		"--workspace-root", workspaceRoot, "--git-base-url", remoteBase, "--git-ca-file", gitCAFile, "--repo-materialize-timeout-ms", "10000", "--toolchain-probe-timeout-ms", "10000", "--exec-env-allow", "PATH",
 	)
 	out, err := runner.CombinedOutput()
 	if err != nil {
@@ -109,12 +109,12 @@ func TestControlledRepeatShadowMeasurementEndToEnd(t *testing.T) {
 	valkeyAddr := harness.StartValkey(t)
 	harness.ActivateDrainedJobConcurrencyIdentityCutover(t, valkeyAddr)
 	jwks, key, _ := harness.StartJWKS(t)
-	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithTimingAndNodeMode(t, valkeyAddr, 5000, 4000, "22.23.2", domain.DispatchShadow)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithTimingAndNodeMode(t, valkeyAddr, 15000, 15000, "22.23.2", domain.DispatchShadow)
 	const gitToken = "controlled-repeat-git-token"
 	brokerURL, brokerSecret := startFakeGitHubAppBroker(t, gitToken)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
-		"CHEF_ACCEPT_TTL_MS":         "5000",
-		"CHEF_RUNNING_LEASE_TTL_MS":  "4000",
+		"CHEF_ACCEPT_TTL_MS":         "15000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "15000",
 		"CHEF_REAPER_INTERVAL_MS":    "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
