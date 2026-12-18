@@ -5,12 +5,13 @@ import argparse
 import re
 import sys
 
+_PRERELEASE_ID = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
 SEMVER_RE = re.compile(
     r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    rf"(?:-({_PRERELEASE_ID}(?:\.{_PRERELEASE_ID})*))?"
     r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$",
 )
-CONV_RE = re.compile(r"^([a-z][a-z0-9-]*)(?:\([^)]+\))?(!)?:\s+")
+CONV_RE = re.compile(r"^([a-z][a-z0-9-]*)(?:\([^)]+\))?(!)?:\s+", re.IGNORECASE)
 TRAILER_RE = re.compile(r"^(?:BREAKING[ -]CHANGE|[A-Za-z0-9-]+)(?::\s+\S|\s+#\S)")
 BREAKING_FOOTER_RE = re.compile(r"^BREAKING[ -]CHANGE:\s+\S")
 
@@ -72,6 +73,9 @@ def _has_breaking_footer(paragraphs: list[list[str]]) -> bool:
             return False
         if any(BREAKING_FOOTER_RE.match(line) for line in paragraph):
             return True
+    first_body = paragraphs[0][1:]
+    if first_body and _is_trailer_paragraph(first_body):
+        return any(BREAKING_FOOTER_RE.match(line) for line in first_body)
     return False
 
 
@@ -85,7 +89,7 @@ def _classify_message(message: str) -> str:
     conv = CONV_RE.match(subject)
     if not conv:
         return "patch"
-    ctype, bang = conv.group(1), conv.group(2)
+    ctype, bang = conv.group(1).lower(), conv.group(2)
     if bang:
         return "major"
     if ctype == "feat":
@@ -120,9 +124,8 @@ def compute_next(
     prerelease_override: str | None = None,
 ) -> str:
     """Compute the next SemVer tag from a baseline tag and commit messages."""
-    major, minor, patch, prerelease = _parse_semver(latest_tag)
-    if prerelease_override is not None:
-        prerelease = prerelease_override
+    major, minor, patch, _ = _parse_semver(latest_tag)
+    prerelease = prerelease_override or ""
 
     cleaned = [message for message in subjects if message.strip()]
     if not cleaned:

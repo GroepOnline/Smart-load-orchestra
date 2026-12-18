@@ -13,6 +13,7 @@ failures=0
 # 1. Validate executable bits (100755) on tracked shell scripts in tools/ and scripts/.
 while IFS=$'\t' read -r meta path; do
   [ -n "${path:-}" ] || continue
+  [ -e "$path" ] || continue
   mode="${meta%% *}"
   if [ "$mode" != "100755" ]; then
     echo "FAIL: $path has git index mode $mode (expected 100755; run chmod +x $path)" >&2
@@ -92,6 +93,7 @@ done
 if command -v ruff >/dev/null 2>&1; then
   py_files=()
   while IFS= read -r -d '' f; do
+    [ -e "$f" ] || continue
     py_files+=("$f")
   done < <(git ls-files -z -- 'tools/*.py' 'scripts/*.py' 'scripts/tests/*.py')
   if (( ${#py_files[@]} > 0 )); then
@@ -103,6 +105,9 @@ if command -v ruff >/dev/null 2>&1; then
     if ! ruff check --isolated --select E,F,W,C901,PLR0912,TRY003,EM102 tools/next-semver.py; then
       failures=1
     fi
+  else
+    echo "FAIL: tools/next-semver.py is missing (cannot run strict ruff check)" >&2
+    failures=1
   fi
 else
   echo "FAIL: ruff is required on PATH for Python lint checks" >&2
@@ -113,6 +118,7 @@ fi
 if command -v shellcheck >/dev/null 2>&1; then
   sh_files=()
   while IFS= read -r -d '' f; do
+    [ -e "$f" ] || continue
     sh_files+=("$f")
   done < <(git ls-files -z -- 'tools/*.sh' 'scripts/*.sh')
   if (( ${#sh_files[@]} > 0 )); then

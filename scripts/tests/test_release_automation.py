@@ -44,31 +44,58 @@ class NextSemVerTests(unittest.TestCase):
     def setUp(self):
         self.semver = load_next_semver()
 
-    def test_bumps_preserve_m4_prerelease_suffix(self):
-        cases = [
-            ("v0.3.0-m4", ["fix: repair"], "v0.3.1-m4"),
-            ("v0.3.0-m4", ["feat: add capability"], "v0.4.0-m4"),
-            ("v0.3.0-m4", ["feat(core)!: replace API"], "v0.4.0-m4"),
-            ("v0.3.0-m4", ["chore: maintenance"], "v0.3.1-m4"),
+    def test_bumps_strip_inherited_prerelease_and_apply_explicit_override(self):
+        stripped_cases = [
+            ("v0.3.0-m4", ["fix: repair"], None, "v0.3.1"),
+            ("v0.3.0-m4", ["feat: add capability"], None, "v0.4.0"),
+            ("v0.3.0-m4", ["feat(core)!: replace API"], None, "v0.4.0"),
+            ("v0.3.0-m4", ["chore: maintenance"], None, "v0.3.1"),
             (
                 "v0.3.0-m4",
                 ["fix: repair\n\nBREAKING CHANGE: drop old endpoint"],
-                "v0.4.0-m4",
+                None,
+                "v0.4.0",
             ),
-            ("v1.2.3", ["feat: add capability"], "v1.3.0"),
-            ("v1.2.3", ["fix: repair"], "v1.2.4"),
-            ("v1.2.3", ["feat!: replace API"], "v2.0.0"),
-            ("v0.2.3", ["fix!: replace API"], "v0.3.0"),
-            ("v0.3.0-m4+build.7", ["fix: repair"], "v0.3.1-m4"),
+            ("v1.2.3-rc.1", ["fix: repair"], None, "v1.2.4"),
+            ("v1.2.3-rc.1", ["feat: add capability"], None, "v1.3.0"),
+            ("v1.2.3", ["feat: add capability"], None, "v1.3.0"),
+            ("v1.2.3", ["fix: repair"], None, "v1.2.4"),
+            ("v1.2.3", ["feat!: replace API"], None, "v2.0.0"),
+            ("v0.2.3", ["fix!: replace API"], None, "v0.3.0"),
+            ("v0.3.0-m4+build.7", ["fix: repair"], None, "v0.3.1"),
+            ("v0.3.0-m4+001", ["fix: repair"], None, "v0.3.1"),
+            ("v0.3.0-0", ["fix: repair"], None, "v0.3.1"),
+            ("v0.3.0-01a", ["fix: repair"], None, "v0.3.1"),
+        ]
+        override_cases = [
+            ("v0.3.0-m4", ["fix: repair"], "m4", "v0.3.1-m4"),
+            ("v0.3.0-m4", ["feat: add capability"], "m4", "v0.4.0-m4"),
+            ("v0.3.0-m4", ["feat(core)!: replace API"], "m5", "v0.4.0-m5"),
+            ("v0.3.0-m4+build.7", ["fix: repair"], "m5", "v0.3.1-m5"),
+            ("v1.2.3-rc.1", ["fix: repair"], "rc.2", "v1.2.4-rc.2"),
+        ]
+        for latest, messages, override, expected in (*stripped_cases, *override_cases):
+            with self.subTest(latest=latest, messages=messages, override=override):
+                self.assertEqual(
+                    self.semver.compute_next(latest, messages, override), expected
+                )
+
+    def test_conventional_commit_types_are_case_insensitive(self):
+        cases = [
+            ("v1.2.3", ["FEAT(api)!: replace API"], "v2.0.0"),
+            ("v1.2.3", ["Feat: add capability"], "v1.3.0"),
+            ("v1.2.3", ["FEAT(ui): add panel"], "v1.3.0"),
+            ("v1.2.3", ["FIX: repair bug"], "v1.2.4"),
+            ("v1.2.3", ["CHORE!: drop legacy config"], "v2.0.0"),
         ]
         for latest, messages, expected in cases:
-            with self.subTest(latest=latest, messages=messages):
+            with self.subTest(messages=messages):
                 self.assertEqual(self.semver.compute_next(latest, messages), expected)
 
     def test_breaking_change_words_only_in_subject_do_not_force_major(self):
         self.assertEqual(
             self.semver.compute_next(
-                "v0.3.0-m4", ["docs: describe BREAKING CHANGE policy"]
+                "v0.3.0-m4", ["docs: describe BREAKING CHANGE policy"], "m4"
             ),
             "v0.3.1-m4",
         )
@@ -76,12 +103,15 @@ class NextSemVerTests(unittest.TestCase):
     def test_breaking_change_quoted_in_body_does_not_force_major(self):
         non_breaking = [
             "docs: add example\n\nExample:\nBREAKING CHANGE: just an example",
+            "docs: add example\nExample:\nBREAKING CHANGE: just an example",
+            "docs: add example\nBREAKING CHANGE: quoted in body\n\nMore body text.",
             "docs: add example\n\nBREAKING CHANGE: quoted in body\n\nMore body text.",
             "docs: add example\n\nBREAKING CHANGE: quoted in body\n\nMore body text.\n\nSigned-off-by: Bob <bob@example.com>",
             "docs: add example\n\nHere is a sample:\nBREAKING-CHANGE: sample only",
             "fix: repair\n\nRefs #42\nNot a trailer line\nBREAKING CHANGE: not a footer",
             "fix: repair\n\nRefs #42\n  BREAKING CHANGE: indented continuation",
             "fix: repair\n\n  BREAKING CHANGE: indented first line",
+            "fix: repair\n  BREAKING CHANGE: indented under subject",
         ]
         for msg in non_breaking:
             with self.subTest(msg=msg):
@@ -90,6 +120,10 @@ class NextSemVerTests(unittest.TestCase):
                     "v1.2.4",
                 )
         real_footers = [
+            "fix: repair\nBREAKING CHANGE: drop old endpoint",
+            "fix: repair\nBREAKING-CHANGE: drop old endpoint",
+            "fix: repair\nRefs #42\nBREAKING CHANGE: drop old endpoint",
+            "fix: repair\nBREAKING CHANGE: drop old endpoint\n\nSigned-off-by: Bob <bob@example.com>",
             "fix: repair\n\nBody text.\n\nBREAKING CHANGE: drop old endpoint",
             "fix: repair\n\nBody text.\n\nBREAKING-CHANGE: drop old endpoint",
             "fix: repair\n\nBody text.\n\nRefs #42\nBREAKING CHANGE: drop old endpoint",
@@ -109,6 +143,7 @@ class NextSemVerTests(unittest.TestCase):
             self.semver.compute_next(
                 "v0.3.0-m4",
                 ["fix: repair\n\nBREAKING CHANGE: remove endpoint\nUse /v2 instead."],
+                "m4",
             ),
             "v0.4.0-m4",
         )
@@ -117,24 +152,50 @@ class NextSemVerTests(unittest.TestCase):
         self.assertEqual(self.semver.compute_next("v0.3.0-m4", []), "")
         self.assertEqual(self.semver.compute_next("v0.3.0-m4", ["", "  "]), "")
         self.assertEqual(
-            self.semver.compute_next("v0.3.0-m4", ["Merge pull request #1"]),
+            self.semver.compute_next("v0.3.0-m4", ["Merge pull request #1"], "m4"),
             "v0.3.1-m4",
         )
 
     def test_invalid_baseline_tag_fails_closed(self):
-        with self.assertRaises(ValueError):
-            self.semver.compute_next("not-semver", ["fix: repair"])
+        invalid_tags = [
+            "not-semver",
+            "v1.2.3-01",
+            "v1.2.3-00",
+            "v1.2.3-rc.01",
+            "v1.2.3-alpha.007",
+        ]
+        for bad_tag in invalid_tags:
+            with self.subTest(tag=bad_tag):
+                with self.assertRaises(ValueError):
+                    self.semver.compute_next(bad_tag, ["fix: repair"])
 
     def test_cli_reads_subjects_and_full_messages(self):
         subject_result = subprocess.run(
-            [sys.executable, str(NEXT_SEMVER), "--latest-tag", "v0.3.0-m4"],
+            [
+                sys.executable,
+                str(NEXT_SEMVER),
+                "--latest-tag",
+                "v0.3.0-m4",
+                "--prerelease",
+                "m5",
+            ],
             input="feat: add capability\n",
             capture_output=True,
             text=True,
             check=False,
         )
         self.assertEqual(subject_result.returncode, 0, subject_result.stderr)
-        self.assertEqual(subject_result.stdout.strip(), "v0.4.0-m4")
+        self.assertEqual(subject_result.stdout.strip(), "v0.4.0-m5")
+
+        stripped_result = subprocess.run(
+            [sys.executable, str(NEXT_SEMVER), "--latest-tag", "v1.2.3-rc.1"],
+            input="fix: repair\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(stripped_result.returncode, 0, stripped_result.stderr)
+        self.assertEqual(stripped_result.stdout.strip(), "v1.2.4")
 
         full_result = subprocess.run(
             [
@@ -142,6 +203,8 @@ class NextSemVerTests(unittest.TestCase):
                 str(NEXT_SEMVER),
                 "--latest-tag",
                 "v0.3.0-m4",
+                "--prerelease",
+                "m4",
                 "--full-messages",
             ],
             input="fix: repair\n\nBREAKING CHANGE: drop old endpoint\x00",
@@ -235,8 +298,12 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         self.assertIn("GNUmakefile", self.compute)
         self.assertIn('"$next_tag" != *"$prerelease_suffix"', self.compute)
         self.assertIn(
-            'tools/next-semver.py --latest-tag "$latest_tag" --full-messages',
+            'tools/next-semver.py --latest-tag "$latest_tag" --prerelease "$expected_profile" --full-messages',
             self.compute,
+        )
+        self.assertNotIn("|| 'm4'", (ROOT / ".github/workflows/verify.yml").read_text())
+        self.assertIn(
+            "print-verify-profile", (ROOT / ".github/workflows/verify.yml").read_text()
         )
         self.assertIn(
             'validate-release-evidence.py --target-sha "$target" --check-runs',
@@ -264,10 +331,19 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         self.assertIn("terminal_failure", self.compute)
         self.assertIn("timed out waiting for required exact-head checks", self.compute)
         self.assertIn("A required check for $target failed", self.compute)
+        self.assertIn(
+            'if ! gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100"',
+            self.compute,
+        )
+        self.assertIn(
+            "Transient GitHub API error polling check runs for $target", self.compute
+        )
 
     def test_existing_tag_recovery_checks_assets_and_oci_before_skipping(self):
         self.assertIn("release_is_complete()", self.compute)
         self.assertIn('gh release view "$tag" --json assets', self.compute)
+        self.assertIn("release not found|HTTP 404", self.compute)
+        self.assertIn("return 2", self.compute)
         self.assertIn("chef-orchestrator_${version}_linux_amd64.tar.gz", self.compute)
         self.assertIn("chef-orchestrator_${version}_linux_arm64.tar.gz", self.compute)
         self.assertIn("SHA256SUMS", self.compute)
@@ -287,8 +363,12 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
             'manifest_url = f"https://ghcr.io/v2/{repo_path}/manifests/{required_tag}"',
             self.compute,
         )
+        self.assertIn("except urllib.error.HTTPError as exc:", self.compute)
+        self.assertIn("if exc.code == 404:", self.compute)
+        self.assertIn("sys.exit(2)", self.compute)
         self.assertIn("if missing_tags:", self.compute)
-        self.assertIn('if release_is_complete "$existing_tag"; then', self.compute)
+        self.assertIn('release_is_complete "$existing_tag" || release_rc=$?', self.compute)
+        self.assertIn('elif [ "$release_rc" -ne 1 ]; then', self.compute)
         self.assertIn('tag_exists="true"', self.compute)
         self.assertIn("tag_exists=$tag_exists", self.compute)
         self.assertEqual(
@@ -443,6 +523,8 @@ class ReleaseArtifactContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            (repo / "tools").mkdir(parents=True)
+            (repo / "tools/next-semver.py").write_text('"""Stub."""\n')
             wf_dir = repo / ".github/workflows"
             wf_dir.mkdir(parents=True)
             (wf_dir / "job-scoped.yml").write_text(
@@ -465,6 +547,51 @@ class ReleaseArtifactContractTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             self.assertIn("OK: tooling hygiene", result.stdout)
+
+    def test_tooling_hygiene_handles_deleted_tracked_script_and_missing_next_semver(
+        self,
+    ):
+        hygiene_script = ROOT / "tools/check-tooling-hygiene.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            wf_dir = repo / ".github/workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "ci.yml").write_text(
+                "name: CI\n"
+                "on: push\n"
+                "permissions: {}\n"
+                "jobs:\n"
+                "  check:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    steps:\n"
+                "      - run: echo ok\n"
+            )
+            (repo / "tools").mkdir(parents=True)
+            (repo / "tools/next-semver.py").write_text('"""Stub."""\n')
+            deleted_script = repo / "tools/deleted.sh"
+            deleted_script.write_text("#!/usr/bin/env bash\necho ok\n")
+            deleted_script.chmod(0o755)
+            subprocess.run(["git", "add", "tools/deleted.sh"], cwd=repo, check=True)
+            deleted_script.unlink()
+            result = subprocess.run(
+                ["bash", str(hygiene_script)],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertIn("OK: tooling hygiene", result.stdout)
+
+            (repo / "tools/next-semver.py").unlink()
+            missing_result = subprocess.run(
+                ["bash", str(hygiene_script)],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(missing_result.returncode, 0)
+            self.assertIn("FAIL: tools/next-semver.py is missing", missing_result.stderr)
 
     def test_tooling_hygiene_fails_closed_when_required_linters_are_missing(self):
         hygiene_script = ROOT / "tools/check-tooling-hygiene.sh"

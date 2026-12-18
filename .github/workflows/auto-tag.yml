@@ -92,8 +92,15 @@ jobs:
             local tag="$1"
             local version="${tag#v}"
             local assets
-            if ! assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null)"; then
-              return 1
+            local release_err="$evidence_root/release-view.err"
+            if ! assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>"$release_err")"; then
+              if grep -Eiq 'release not found|HTTP 404' "$release_err"; then
+                echo "GitHub Release $tag not found; marking release incomplete for recovery" >&2
+                return 1
+              fi
+              echo "failed to query GitHub Release $tag (transient/auth error); failing closed:" >&2
+              sed 's/^/  /' "$release_err" >&2
+              return 2
             fi
             local expected_asset
             for expected_asset in \
@@ -108,7 +115,8 @@ jobs:
             local owner image_version
             owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
             image_version="${version/+/_}"
-            if ! GHCR_OWNER="$owner" IMAGE_VERSION="$image_version" python3 - <<'PYEOF'
+            local ghcr_rc=0
+            GHCR_OWNER="$owner" IMAGE_VERSION="$image_version" python3 - <<'PYEOF' || ghcr_rc=$?
           import base64
           import json
           import os
@@ -132,10 +140,10 @@ jobs:
                   bearer = json.loads(resp.read().decode("utf-8")).get("token", "")
           except (urllib.error.URLError, TimeoutError, ValueError) as exc:
               print(f"failed to obtain GHCR pull token for {repo_path}: {exc}", file=sys.stderr)
-              sys.exit(1)
+              sys.exit(2)
           if not bearer:
               print(f"empty GHCR pull token for {repo_path}", file=sys.stderr)
-              sys.exit(1)
+              sys.exit(2)
           accept = ", ".join([
               "application/vnd.oci.image.index.v1+json",
               "application/vnd.docker.distribution.manifest.list.v2+json",
@@ -154,11 +162,28 @@ jobs:
               try:
                   with urllib.request.urlopen(mreq, timeout=15) as mresp:
                       if mresp.status != 200:
-                          missing_tags.append(
-                              f"ghcr.io/{repo_path}:{required_tag} (HTTP {mresp.status})"
+                          print(
+                              f"unexpected HTTP {mresp.status} checking ghcr.io/{repo_path}:{required_tag}",
+                              file=sys.stderr,
                           )
+                          sys.exit(2)
+              except urllib.error.HTTPError as exc:
+                  if exc.code == 404:
+                      missing_tags.append(
+                          f"ghcr.io/{repo_path}:{required_tag} (HTTP 404)"
+                      )
+                  else:
+                      print(
+                          f"GHCR HTTP {exc.code} error checking ghcr.io/{repo_path}:{required_tag}: {exc}",
+                          file=sys.stderr,
+                      )
+                      sys.exit(2)
               except (urllib.error.URLError, TimeoutError) as exc:
-                  missing_tags.append(f"ghcr.io/{repo_path}:{required_tag} ({exc})")
+                  print(
+                      f"GHCR transport error checking ghcr.io/{repo_path}:{required_tag}: {exc}",
+                      file=sys.stderr,
+                  )
+                  sys.exit(2)
           if missing_tags:
               print(
                   "missing required OCI tag(s): " + ", ".join(missing_tags),
@@ -166,9 +191,12 @@ jobs:
               )
               sys.exit(1)
           PYEOF
-            then
-              echo "GHCR OCI image tags for $tag are incomplete or unverifiable" >&2
+            if [ "$ghcr_rc" -eq 1 ]; then
+              echo "GHCR OCI image tags for $tag are incomplete" >&2
               return 1
+            elif [ "$ghcr_rc" -ne 0 ]; then
+              echo "GHCR OCI image verification for $tag failed (transport/auth error); failing closed" >&2
+              return 2
             fi
             return 0
           }
@@ -187,10 +215,15 @@ jobs:
               echo "existing tag $existing_tag does not preserve the active $prerelease_suffix prerelease suffix" >&2
               exit 1
             fi
-            if release_is_complete "$existing_tag"; then
+            release_rc=0
+            release_is_complete "$existing_tag" || release_rc=$?
+            if [ "$release_rc" -eq 0 ]; then
               echo "Commit $target already tagged with complete release assets and OCI tags: $existing_tag"
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0
+            elif [ "$release_rc" -ne 1 ]; then
+              echo "Unable to verify release completeness for $existing_tag due to transient/auth error; failing closed" >&2
+              exit 1
             fi
             echo "Commit $target already tagged as $existing_tag with missing/incomplete release artifacts; validating release-dispatch recovery"
             next_tag="$existing_tag"
@@ -202,7 +235,7 @@ jobs:
             fi
 
             next_tag="$(git log -z --format=%B "${latest_tag}..${target}" | \
-              python3 tools/next-semver.py --latest-tag "$latest_tag" --full-messages)"
+              python3 tools/next-semver.py --latest-tag "$latest_tag" --prerelease "$expected_profile" --full-messages)"
             if [ -z "$next_tag" ]; then
               echo "no new commits between $latest_tag and $target"
               echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -219,9 +252,19 @@ jobs:
           fi
 
           checks_file="$evidence_root/check-runs.jsonl"
+          checks_api_err="$evidence_root/check-runs-api.err"
           deadline=$((SECONDS + 600))
           while true; do
-            gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json' > "$checks_file"
+            if ! gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json' > "$checks_file" 2>"$checks_api_err"; then
+              echo "Transient GitHub API error polling check runs for $target; retrying within the bounded 600s window" >&2
+              sed 's/^/  /' "$checks_api_err" >&2
+              if (( SECONDS >= deadline )); then
+                echo "timed out after transient GitHub API errors polling check runs on $target" >&2
+                exit 1
+              fi
+              sleep 15
+              continue
+            fi
             if python3 tools/validate-release-evidence.py --target-sha "$target" --check-runs < "$checks_file" 2>"$evidence_root/check-runs.err"; then
               break
             fi

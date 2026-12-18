@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "0cf3e9905a94a6ae9a26e12a5916eb91b1a27aad",
   "base_tree_sha": "c91c42e8172f08ba0bd78863b00c4420c3da6eeb",
-  "diff_digest_sha256": "2b04e5cc3bc342b4290886cdb6eb7ffa3d18b1bdcb8716734a7f305e45c8dfca",
+  "diff_digest_sha256": "bdadd0b5a2d04dce8e57ef8857b256f00d40bfc6cec2a755eb96ce527baa61d3",
   "checks": [
     "domain-proof",
     "go-build",
@@ -34,7 +34,7 @@
     {
       "path": ".github/workflows/auto-tag.yml",
       "status": "A",
-      "sha256": "1270586e1df2276be629ed3133a46358ef672949a87ce11e182b17461ec32a3d"
+      "sha256": "ee65d8b0a99bacb5d818d19be31301aea97e24696625ced62a500247d511c252"
     },
     {
       "path": ".github/workflows/error-to-insight.yml",
@@ -54,7 +54,7 @@
     {
       "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "6ec3cade506bd45cb8aa889e42d76d9b1acd872c99122e298a19104dbb5bd1a2"
+      "sha256": "13805427c6bed7d70882cd27c29f4636211727593e18b7756d828e75600ec714"
     },
     {
       "path": ".pre-commit-config.yaml",
@@ -79,7 +79,7 @@
     {
       "path": "scripts/tests/test_release_automation.py",
       "status": "A",
-      "sha256": "4c2e158cbdabf384cc3dd60dd3c0262f39e5ed8b88795cfa4dd2526ecc49de62"
+      "sha256": "fd313d90770fc22a550090f2196bedf9c6216b7d26733de462746ddd26e16fb1"
     },
     {
       "path": "scripts/verify-gate.sh",
@@ -89,7 +89,7 @@
     {
       "path": "tools/check-tooling-hygiene.sh",
       "status": "A",
-      "sha256": "97aefb6be43bad5f715d631f44de009c222b73b031902df40bf184e9c63560f6"
+      "sha256": "b7e85481085f956feaf688bfd5368c423fae42b37bfcc95b06c06b703a17f1c9"
     },
     {
       "path": "tools/ensure-gh.sh",
@@ -99,7 +99,7 @@
     {
       "path": "tools/next-semver.py",
       "status": "A",
-      "sha256": "ba27ca7081795fafcace7cd562b230693f2642db08700e9630a3363c84ac51e7"
+      "sha256": "bf166b9dc983653612b64a59ff47981b968907767bf2394646165ff12d9f703f"
     },
     {
       "path": "tools/verify-candidate.sh",
