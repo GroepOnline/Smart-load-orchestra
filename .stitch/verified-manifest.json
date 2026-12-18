@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "3e7e19632caab1f1b62e80a5c873bee1676a7938",
-  "base_tree_sha": "534fb17f6098d2dddbbe66ed23e39bc01cdff656",
-  "diff_digest_sha256": "254ef1b3d60bca7f3cbd02d3e334bc5f76e38f169895d2ecd8f3b74bef74f98c",
+  "base_sha": "7e1b4032f263164abfdca9d194f4d959d5b46ad2",
+  "base_tree_sha": "b7c4dbec736c7f99b866cc96e265df24e723a5a5",
+  "diff_digest_sha256": "cc7518fcd9dae92083ee14eeb71617ca5a82a59da32bfc95a9b40e03f30f9120",
   "checks": [
     "domain-proof",
     "go-build",
@@ -27,19 +27,9 @@
       "sha256": "03e8cd67e397c2c294bd0ae69001974583d652e908dc4248f461ae923af353bc"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
-      "status": "M",
-      "sha256": "69bfd2328c7c5edb085d76c1fd45974ef8bcd89d2a347f56d4adcea9f85209a6"
-    },
-    {
       "path": "docs/RELEASE.md",
       "status": "M",
       "sha256": "a160a0e968b066343439df404501b352d46e7dc2e2a569371613ad626265a417"
-    },
-    {
-      "path": "scripts/error_to_insight_sentinel.py",
-      "status": "M",
-      "sha256": "8a7702b303183435c60889f574cbc682d05a5275ae7ef2f58956d163dbf3f209"
     },
     {
       "path": "scripts/tests/test_release_automation.py",
