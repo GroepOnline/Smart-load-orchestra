@@ -39,14 +39,19 @@ Release artifacts are static Linux binaries built with `CGO_ENABLED=0` and
 
 Each tarball contains the binaries, this policy, the README and the default
 `configs/relay.json` validated by the host smoke test. The release
-contains one `SHA256SUMS` file covering both tarballs. After the GitHub
-release is created or completed, the release workflow builds and publishes a
-multi-arch (`linux/amd64`, `linux/arm64`) OCI image
+contains one `SHA256SUMS` file covering both tarballs and a Sigstore Cosign
+keyless bundle (`SHA256SUMS.sigstore.json`) signing `SHA256SUMS` with GitHub
+Actions OIDC. In parallel with GitHub Release publication, the release workflow
+builds and publishes a multi-arch (`linux/amd64`, `linux/arm64`) OCI image
 (`ghcr.io/groeponline/chef-relay:<version>`) containing `chef-relay` and
-`configs/relay.json`. Existing immutable version tags are preserved on reruns,
+`configs/relay.json`, with BuildKit provenance (`--provenance=mode=max`),
+SPDX SBOM (`--sbom=true`) attestations, and a Cosign keyless signature over the
+pushed manifest digest. Existing immutable version tags are preserved on reruns,
 and `:latest` is updated only when the released tag is the highest stable SemVer
 release. OCI tags replace the SemVer build metadata separator
 `+` with `_`. Git tags and binary version stamps retain the original value.
+Historical releases predating signing (such as `v0.3.0-m4`) do not carry
+`.sigstore.json` bundles or OCI Cosign signatures.
 The native amd64 artifact is smoke-tested with:
 
 - `chef-cli version`
@@ -61,19 +66,53 @@ publication as a substitute for that workflow.
 
 ## Automated release path
 
-`.github/workflows/release.yml` runs on protected `v*` tag pushes. It validates
-the tag shape, verifies that the tagged commit is reachable from `origin/main`,
-builds both artifact archives, smoke-tests the native amd64 binaries, generates
-release notes and creates the GitHub prerelease/release. Tags containing a
-prerelease suffix produce a GitHub prerelease.
+`.github/workflows/release.yml` runs on protected `v*` tag pushes (or
+`workflow_dispatch` for an existing immutable tag). Top-level `permissions: {}`
+is empty and publishing credentials are isolated across three jobs:
 
-The workflow is deliberately not a deploy pipeline. It needs `contents: write`
-so it can create the GitHub Release and upload assets, `packages: write` so it
-can publish the multi-arch `chef-relay` OCI image to GHCR for validated tags
-reachable from `main`, `checks: read` so it can validate the exact-head check
-runs, and `actions: read` so it can download the exact-head milestone-evidence
-artifact. See `docs/MILESTONE-VERIFICATION.md` for the cumulative profile
-contract.
+1. `validate-and-build` (`actions: read`, `checks: read`, `contents: read`):
+   validates the tag shape, `origin/main` ancestry, exact-head required check
+   runs, and `milestone-evidence` artifact; proves byte-reproducibility; builds
+   both static tarballs and `SHA256SUMS`; smoke-tests the native amd64 binaries;
+   renders `release-notes.md`; and uploads `dist-release/` and
+   `release-notes.md` as a workflow artifact with zero write permissions.
+2. `publish-github-release` (`contents: write`, `id-token: write`): re-verifies
+   the immutable tag SHA, downloads the build artifact, verifies `SHA256SUMS`,
+   signs `SHA256SUMS` with pinned `cosign` (`SHA256SUMS.sigstore.json`), and
+   creates the GitHub Release (marking prerelease suffixes as prereleases) or
+   idempotently uploads only missing assets on reruns without overwriting
+   existing immutable assets.
+3. `publish-oci-image` (`contents: read`, `packages: write`, `id-token: write`):
+   re-verifies the immutable tag SHA, builds and pushes the multi-arch
+   `chef-relay` OCI image to GHCR with `--provenance=mode=max` and
+   `--sbom=true`, and signs the pushed manifest digest with pinned `cosign`.
+
+The workflow is deliberately not a deploy pipeline. No long-lived signing keys
+are stored in GitHub Secrets; both publishing jobs use ephemeral GitHub OIDC
+tokens with Sigstore keyless signing. See `docs/MILESTONE-VERIFICATION.md` for
+the cumulative profile contract.
+
+### Verifying release signatures
+
+Verify the GitHub Release `SHA256SUMS` bundle and tarball checksums:
+
+```sh
+cosign verify-blob \
+  --bundle SHA256SUMS.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/GroepOnline/Smart-load-orchestra/\.github/workflows/release\.yml@refs/(tags/v.*|heads/main)$' \
+  SHA256SUMS
+sha256sum -c SHA256SUMS
+```
+
+Verify the `chef-relay` OCI image signature (by tag or `@sha256:<digest>`):
+
+```sh
+cosign verify \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/GroepOnline/Smart-load-orchestra/\.github/workflows/release\.yml@refs/(tags/v.*|heads/main)$' \
+  ghcr.io/groeponline/chef-relay:<version>
+```
 
 ## Releasechecklist
 

@@ -18,13 +18,16 @@ concurrency:
 permissions: {}
 
 jobs:
-  release:
-    name: Build and publish release artifacts
+  validate-and-build:
+    name: Validate and build release artifacts
     permissions:
       actions: read
       checks: read
-      contents: write
-      packages: write
+      contents: read
+    outputs:
+      tag: ${{ steps.validate_tag.outputs.tag }}
+      version: ${{ steps.validate_tag.outputs.version }}
+      target: ${{ steps.validate_tag.outputs.target }}
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
@@ -38,6 +41,7 @@ jobs:
         run: bash tools/ensure-gh.sh
 
       - name: Validate immutable tag target
+        id: validate_tag
         env:
           INPUT_TAG: ${{ github.event.inputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -113,6 +117,9 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_ENV"
           echo "version=$version" >> "$GITHUB_ENV"
           echo "target=$target" >> "$GITHUB_ENV"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -127,6 +134,39 @@ jobs:
 
       - name: Render release notes
         run: tools/release-notes.sh "$version" dist-release release-notes.md
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-artifacts
+          path: |
+            dist-release/
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-github-release:
+    name: Publish GitHub release
+    needs: validate-and-build
+    permissions:
+      contents: write
+      id-token: write
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 10
+    env:
+      tag: ${{ needs.validate-and-build.outputs.tag }}
+      version: ${{ needs.validate-and-build.outputs.version }}
+      target: ${{ needs.validate-and-build.outputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
+      - name: Install Cosign
+        run: bash tools/ensure-cosign.sh
 
       - name: Verify immutable tag before publishing
         env:
@@ -152,6 +192,22 @@ jobs:
             exit 1
           fi
 
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-artifacts
+
+      - name: Verify checksums and sign SHA256SUMS
+        run: |
+          set -euo pipefail
+          (
+            cd dist-release
+            sha256sum -c SHA256SUMS
+          )
+          cosign sign-blob --yes \
+            --bundle dist-release/SHA256SUMS.sigstore.json \
+            dist-release/SHA256SUMS
+
       - name: Create or complete GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -169,7 +225,8 @@ jobs:
             gh "${args[@]}" \
               dist-release/chef-orchestrator_"$version"_linux_amd64.tar.gz \
               dist-release/chef-orchestrator_"$version"_linux_arm64.tar.gz \
-              dist-release/SHA256SUMS
+              dist-release/SHA256SUMS \
+              dist-release/SHA256SUMS.sigstore.json
             exit 0
           fi
 
@@ -178,7 +235,8 @@ jobs:
           for file in \
             dist-release/chef-orchestrator_"$version"_linux_amd64.tar.gz \
             dist-release/chef-orchestrator_"$version"_linux_arm64.tar.gz \
-            dist-release/SHA256SUMS; do
+            dist-release/SHA256SUMS \
+            dist-release/SHA256SUMS.sigstore.json; do
             name="$(basename "$file")"
             if printf '%s\n' "$existing" | grep -Fxq "$name"; then
               echo "asset already present: $name"
@@ -187,7 +245,57 @@ jobs:
             fi
           done
 
-      - name: Build and push multi-arch chef-relay OCI image
+  publish-oci-image:
+    name: Publish multi-arch chef-relay OCI image
+    needs: validate-and-build
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 20
+    env:
+      tag: ${{ needs.validate-and-build.outputs.tag }}
+      version: ${{ needs.validate-and-build.outputs.version }}
+      target: ${{ needs.validate-and-build.outputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
+      - name: Install Cosign
+        run: bash tools/ensure-cosign.sh
+
+      - name: Verify immutable tag and checkout target
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag_ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag")"
+          TAG_REF_JSON="$tag_ref_json" python3 <<'PYEOF' > /tmp/tag-object
+          import json
+          import os
+
+          ref = json.loads(os.environ["TAG_REF_JSON"])
+          print(ref["object"]["type"])
+          print(ref["object"]["sha"])
+          PYEOF
+          tag_object_type="$(sed -n '1p' /tmp/tag-object)"
+          tag_object_sha="$(sed -n '2p' /tmp/tag-object)"
+          if [ "$tag_object_type" = tag ]; then
+            tag_object_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq '.object.sha')"
+          fi
+          if [ "$tag_object_sha" != "$target" ]; then
+            echo "immutable tag check failed: $tag now points at $tag_object_sha, not validated target $target" >&2
+            exit 1
+          fi
+          git checkout --detach "$target"
+
+      - name: Build, push, and sign multi-arch chef-relay OCI image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
@@ -198,8 +306,9 @@ jobs:
           build_date="$(git show -s --format=%cI "$commit")"
           owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           image="ghcr.io/${owner}/chef-relay"
+          metadata_file="$(mktemp)"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          trap 'rm -f "$metadata_file"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           if ! docker buildx inspect chef-relay-builder >/dev/null 2>&1; then
             docker buildx create --name chef-relay-builder --driver docker-container --use
           else
@@ -261,6 +370,23 @@ jobs:
             --build-arg "VERSION=${version}" \
             --build-arg "COMMIT=${commit}" \
             --build-arg "BUILD_DATE=${build_date}" \
+            --provenance=mode=max \
+            --sbom=true \
+            --metadata-file "$metadata_file" \
             "${tags[@]}" \
             --push \
             .
+          digest="$(METADATA_FILE="$metadata_file" python3 - <<'PYEOF'
+          import json
+          import os
+          import sys
+
+          with open(os.environ["METADATA_FILE"], encoding="utf-8") as handle:
+              data = json.load(handle)
+          digest = data.get("containerimage.digest", "").strip()
+          if not digest.startswith("sha256:"):
+              sys.exit("missing containerimage.digest in buildx metadata")
+          print(digest)
+          PYEOF
+          )"
+          cosign sign --yes "${image}@${digest}"
