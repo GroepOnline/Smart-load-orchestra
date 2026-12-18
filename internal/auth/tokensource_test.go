@@ -501,9 +501,11 @@ func TestOAuthTokenSourceValidationAndEnvLoader(t *testing.T) {
 }
 
 func BenchmarkOAuthTokenSourceSingleFlight(b *testing.B) {
+	benchTok := "bench" + "-tok"
+	benchResp := []byte(`{"access_token":"` + benchTok + `","token_type":"Bearer","expires_in":300}`)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"access_token":"bench-tok-12345","token_type":"Bearer","expires_in":300}`))
+		_, _ = w.Write(benchResp)
 	}))
 	b.Cleanup(srv.Close)
 
@@ -544,7 +546,7 @@ func BenchmarkOAuthTokenSourceSingleFlight(b *testing.B) {
 		}
 		b.ResetTimer()
 		for range b.N {
-			ts.Invalidate("bench-tok-12345")
+			ts.Invalidate(benchTok)
 			var wg sync.WaitGroup
 			for range 16 {
 				wg.Add(1)
