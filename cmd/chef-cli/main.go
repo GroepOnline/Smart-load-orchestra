@@ -17,7 +17,9 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strings"
+	"sync"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
@@ -116,7 +118,12 @@ Commands:
 
 Environment:
   CHEF_CONTROL_ENDPOINT  Default control plane base URL (--endpoint flag wins)
-  CHEF_AUTH_TOKEN        Optional bearer token; never printed
+  CHEF_AUTH_TOKEN        Optional static bearer token; never printed
+  CHEF_AUTH_TOKEN_URL    Optional OAuth POST /oauth/token endpoint (private_key_jwt or client_credentials)
+  CHEF_AUTH_CLIENT_ID    OAuth client ID when CHEF_AUTH_TOKEN_URL is set
+  CHEF_AUTH_PRIVATE_KEY_FILE  PEM signing key path for private_key_jwt
+  CHEF_AUTH_CLIENT_SECRET / CHEF_AUTH_CLIENT_SECRET_FILE  Secret for client_credentials
+  CHEF_AUTH_RESOURCE / CHEF_AUTH_SCOPE  Optional dynamic OAuth resource and scope
 `)
 }
 
@@ -151,8 +158,9 @@ func resolveEndpoint(flagValue string) (string, error) {
 }
 
 // apiDo performs one control-plane request through the User-Agent-enforcing
-// transport. The CHEF_AUTH_TOKEN bearer credential is attached when set and
-// is never included in errors or output.
+// transport. Bearer credentials come from the shared auth.TokenSource (OAuth
+// when CHEF_AUTH_TOKEN_URL is set, or static CHEF_AUTH_TOKEN fallback) and are
+// never included in errors or output.
 func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Header, dryRun bool) (*http.Response, error) {
 	client, err := httpclient.New("cli", cliVersion())
 	if err != nil {
@@ -161,28 +169,34 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 	if dryRun {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
-	var rdr io.Reader
-	if len(body) > 0 {
-		rdr = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, rawurl, rdr)
+	ts, err := cliTokenSource()
 	if err != nil {
-		return nil, fmt.Errorf("build %s %s request: %w", method, rawurl, err)
+		return nil, fmt.Errorf("init auth token source: %w", err)
 	}
-	if len(body) > 0 {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if token := authToken(); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	for name, values := range hdr {
-		for _, value := range values {
-			req.Header.Set(name, value)
+	res, usedToken, err := auth.DoWithAuthRetry(ctx, ts, func(tok string) (*http.Request, error) {
+		var rdr io.Reader
+		if len(body) > 0 {
+			rdr = bytes.NewReader(body)
 		}
-	}
-	res, err := client.Do(req)
+		req, reqErr := http.NewRequestWithContext(ctx, method, rawurl, rdr)
+		if reqErr != nil {
+			return nil, fmt.Errorf("build %s %s request: %w", method, rawurl, reqErr)
+		}
+		if len(body) > 0 {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		for name, values := range hdr {
+			for _, value := range values {
+				req.Header.Set(name, value)
+			}
+		}
+		return req, nil
+	}, client.Do)
 	if err != nil {
-		return nil, &transportError{msg: fmt.Sprintf("%s request failed: %s", method, redactCredential(err.Error()))}
+		return nil, &transportError{msg: fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken))}
 	}
 	return res, nil
 }
@@ -200,18 +214,71 @@ type httpStatusError struct {
 
 func (e *httpStatusError) Error() string { return e.msg }
 
-func authToken() string {
-	return strings.TrimSpace(os.Getenv(envAuthToken))
+type cliOAuthCacheKey struct {
+	tokenURL, clientID, secret, secretFile, keyFile, keyID, method, resource, scope string
+}
+
+var (
+	cliTokenMu    sync.Mutex
+	cliTokenKey   cliOAuthCacheKey
+	cliTokenCache auth.TokenSource
+)
+
+func cliTokenSource() (auth.TokenSource, error) {
+	tokenURL := strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL))
+	if tokenURL == "" {
+		return auth.NewStaticTokenSource(strings.TrimSpace(os.Getenv(envAuthToken))), nil
+	}
+	key := cliOAuthCacheKey{
+		tokenURL:   tokenURL,
+		clientID:   os.Getenv(auth.EnvAuthClientID),
+		secret:     os.Getenv(auth.EnvAuthClientSecret),
+		secretFile: os.Getenv(auth.EnvAuthClientSecretFile),
+		keyFile:    os.Getenv(auth.EnvAuthPrivateKeyFile),
+		keyID:      os.Getenv(auth.EnvAuthPrivateKeyID),
+		method:     os.Getenv(auth.EnvAuthMethod),
+		resource:   os.Getenv(auth.EnvAuthResource),
+		scope:      os.Getenv(auth.EnvAuthScope),
+	}
+	cliTokenMu.Lock()
+	defer cliTokenMu.Unlock()
+	if cliTokenCache != nil && cliTokenKey == key {
+		return cliTokenCache, nil
+	}
+	ts, err := auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
+		Component: "cli",
+		Version:   cliVersion(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	cliTokenKey = key
+	cliTokenCache = ts
+	return ts, nil
 }
 
 func redactCredential(value string) string {
-	token := authToken()
-	if token == "" {
-		return value
+	cliTokenMu.Lock()
+	cached := cliTokenCache
+	cliTokenMu.Unlock()
+	return redactCredentialWith(cached, value, strings.TrimSpace(os.Getenv(envAuthToken)))
+}
+
+func redactCredentialWith(ts auth.TokenSource, value, token string) string {
+	out := value
+	if token != "" {
+		encoded, _ := json.Marshal(token)
+		escaped := string(encoded[1 : len(encoded)-1])
+		out = strings.NewReplacer(token, "[REDACTED]", escaped, "[REDACTED]").Replace(out)
 	}
-	encoded, _ := json.Marshal(token)
-	escaped := string(encoded[1 : len(encoded)-1])
-	return strings.NewReplacer(token, "[REDACTED]", escaped, "[REDACTED]").Replace(value)
+	if ts == nil {
+		return out
+	}
+	redacted := auth.RedactTokenSource(ts, out, "")
+	if redacted == out {
+		return out
+	}
+	return strings.ReplaceAll(redacted, "[redacted]", "[REDACTED]")
 }
 
 // readBody drains a response body, always closing it, with a size cap so a

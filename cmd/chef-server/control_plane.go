@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
@@ -516,18 +517,44 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 	}
 	var introspector *auth.Introspector
 	if url := os.Getenv("CHEF_AUTH_INTROSPECT_URL"); url != "" {
+		clientID, clientSecret, authMethod, err := readIntrospectAuthFromEnv()
+		if err != nil {
+			return nil, err
+		}
 		introspector, err = auth.NewIntrospector(auth.IntrospectorConfig{
 			URL:          url,
 			Client:       client,
 			Timeout:      time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
 			MaxBodyBytes: cfg.Auth.IntrospectionMaxBodyBytes,
 			Audience:     cfg.Auth.Audience,
+			ClientID:     clientID,
+			ClientSecret: clientSecret,
+			AuthMethod:   authMethod,
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
+}
+
+func readIntrospectAuthFromEnv() (clientID, clientSecret, authMethod string, err error) {
+	clientID = strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_ID"))
+	authMethod = strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD"))
+	if secret := strings.TrimRight(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET"), " \t\r\n"); secret != "" {
+		clientSecret = secret
+	} else if file := strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE")); file != "" {
+		raw, readErr := os.ReadFile(file)
+		if readErr != nil {
+			return "", "", "", fmt.Errorf("control plane: read CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE: %w", readErr)
+		}
+		secret := strings.TrimRight(string(raw), " \t\r\n")
+		if secret == "" {
+			return "", "", "", fmt.Errorf("control plane: CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE is empty")
+		}
+		clientSecret = secret
+	}
+	return clientID, clientSecret, authMethod, nil
 }
 
 func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger) (nodePlaneRuntime, error) {
