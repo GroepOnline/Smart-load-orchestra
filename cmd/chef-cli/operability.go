@@ -151,7 +151,7 @@ func jobListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	repositoryID := fs.Int64("repository-id", 0, "filter by positive GitHub repository_id")
 	poolID := fs.String("pool-id", "", "filter by pool_id")
 	cursor := fs.String("cursor", "", "exclusive pagination cursor from the previous page")
-	limit := fs.Int("limit", 0, "maximum number of jobs to return (1-200)")
+	limit := fs.Int("limit", 0, "maximum number of jobs to return (>= 1; server enforces max_page_limit)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return nil
@@ -212,8 +212,8 @@ func buildJobListQuery(fs *pflag.FlagSet, state, tenantID string, repositoryID i
 		}
 	}
 	if fs.Changed("limit") {
-		if limit < 1 || limit > 200 {
-			return nil, fmt.Errorf("--limit must be between 1 and 200")
+		if limit < 1 {
+			return nil, fmt.Errorf("--limit must be at least 1")
 		}
 		query.Set("limit", strconv.Itoa(limit))
 	}

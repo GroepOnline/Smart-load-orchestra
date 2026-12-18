@@ -5,7 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -186,5 +191,65 @@ func TestBackfillJobSecondaryIndexesPopulatesFilterIndexesIncludingTerminalAndUp
 	res2, err := env.entities.BackfillJobSecondaryIndexes(ctx, 10)
 	if err != nil || !res2.AlreadyCompleted {
 		t.Fatalf("second backfill = %+v err=%v, want AlreadyCompleted=true", res2, err)
+	}
+}
+
+func TestBackfillJobSecondaryIndexesFailsOnRetryExhaustionWithoutMarker(t *testing.T) {
+	f := newFakeServer(t)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	t.Cleanup(func() { _ = client.Close() })
+	store, err := NewEntityStore(
+		NewStandalonePin(client),
+		jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)},
+		Pin{Local: 1, Timeout: time.Second},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	job := testIndexedJob("job_01J00000000000000000000099", "t-retry", domain.JobQueued, 1, 2099, 0, "", "bf-retry", true)
+	if err := store.Create(ctx, domain.KindJob, mustMarshalJob(t, job)); err != nil {
+		t.Fatal(err)
+	}
+	entKey, err := EntitySlotKey(domain.KindJob, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var evalCount int
+	f.mu.Lock()
+	f.onCommand = func(args []string) {
+		if len(args) < 14 {
+			return
+		}
+		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlJobIndexBackfillEntry.SHA) {
+			evalCount++
+			mutated := job
+			if args[13] == string(domain.JobQueued) {
+				mutated.State = domain.JobRunning
+			} else {
+				mutated.State = domain.JobQueued
+			}
+			mutated.Revision = int64(evalCount + 1)
+			f.hash(entKey)["payload"] = string(mustMarshalJob(t, mutated))
+			f.hash(entKey)["rev"] = strconv.Itoa(evalCount + 1)
+		}
+	}
+	f.mu.Unlock()
+
+	_, err = store.BackfillJobSecondaryIndexes(ctx, 10)
+	if !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("BackfillJobSecondaryIndexes err = %v; want ErrRevisionMismatch", err)
+	}
+	if evalCount < 3 {
+		t.Fatalf("ControlJobIndexBackfillEntry evalCount = %d; want >= 3", evalCount)
+	}
+
+	// The completion marker must NOT be written when a job could not be indexed.
+	markerKey := JobSecondaryIndexBackfillCompleteKey()
+	_, markerErr := client.Get(ctx, markerKey).Result()
+	if !errors.Is(markerErr, redis.Nil) {
+		t.Fatalf("completion marker err = %v; want redis.Nil (marker must not be written)", markerErr)
 	}
 }

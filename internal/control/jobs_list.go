@@ -68,10 +68,7 @@ func (f JobListFilter) matches(job domain.Job) bool {
 	if f.RepositoryID != nil && (job.Impact == nil || job.Impact.RepositoryID != *f.RepositoryID) {
 		return false
 	}
-	if f.PoolID != nil && job.PoolID != *f.PoolID {
-		return false
-	}
-	return true
+	return f.PoolID == nil || job.PoolID == *f.PoolID
 }
 
 func matchesPrimaryJob(job domain.Job, idx redisstore.JobFilterIndex) bool {

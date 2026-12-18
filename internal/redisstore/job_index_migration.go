@@ -96,11 +96,13 @@ func jobBackfillExpectedRepoID(job domain.Job) int64 {
 func (s *EntityStore) backfillOneJobSecondaryIndexes(ctx context.Context, raw json.RawMessage, seenConc map[string]struct{}, report *JobSecondaryIndexMigrationReport) error {
 	curRaw := raw
 	const maxAttempts = 3
+	var lastJobID string
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		var job domain.Job
 		if err := json.Unmarshal(curRaw, &job); err != nil {
 			return fmt.Errorf("%w: decode job during secondary index backfill: %v", ErrBadInput, err)
 		}
+		lastJobID = job.ID
 		idxKeys, err := jobSecondaryIndexKeysFromJob(job)
 		if err != nil {
 			return err
@@ -130,6 +132,9 @@ func (s *EntityStore) backfillOneJobSecondaryIndexes(ctx context.Context, raw js
 			return err
 		}
 		if out.retry {
+			if attempt+1 == maxAttempts {
+				break
+			}
 			reloaded, _, loadErr := s.Load(ctx, domain.KindJob, job.ID)
 			if errors.Is(loadErr, ErrNotFound) {
 				return nil
@@ -143,7 +148,7 @@ func (s *EntityStore) backfillOneJobSecondaryIndexes(ctx context.Context, raw js
 		recordBackfillEntryOutcome(out, idxKeys.concGroupMember, seenConc, report)
 		return nil
 	}
-	return nil
+	return fmt.Errorf("%w: job %s changed concurrently during secondary index backfill after %d attempts", ErrRevisionMismatch, lastJobID, maxAttempts)
 }
 
 func recordBackfillEntryOutcome(out backfillEntryOutcome, concGroupMember string, seenConc map[string]struct{}, report *JobSecondaryIndexMigrationReport) {

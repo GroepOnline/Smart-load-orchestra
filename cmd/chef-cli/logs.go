@@ -20,6 +20,8 @@ import (
 const (
 	defaultLogPollInterval = time.Second
 	minLogPollInterval     = 100 * time.Millisecond
+	maxFollowRetries       = 5
+	maxFollowBackoff       = 5 * time.Second
 )
 
 type attemptLogRecord struct {
@@ -121,7 +123,9 @@ func attemptLogsPath(attemptID, cursor string) string {
 func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) error {
 	cursor := req.cursor
 	for {
-		page, err := fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+		page, err := callWithFollowRetry(ctx, req.pollInterval, func() (attemptLogsPage, error) {
+			return fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -139,7 +143,9 @@ func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) e
 			}
 			continue
 		}
-		terminal, err := isAttemptTerminal(ctx, req.endpoint, req.attemptID)
+		terminal, err := callWithFollowRetry(ctx, req.pollInterval, func() (bool, error) {
+			return isAttemptTerminal(ctx, req.endpoint, req.attemptID)
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -147,7 +153,7 @@ func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) e
 			return err
 		}
 		if terminal {
-			return drainAttemptLogs(ctx, req.endpoint, req.attemptID, cursor, stdout)
+			return drainAttemptLogs(ctx, req, cursor, stdout)
 		}
 		if !sleepWithContext(ctx, req.pollInterval) {
 			return nil
@@ -155,9 +161,11 @@ func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) e
 	}
 }
 
-func drainAttemptLogs(ctx context.Context, endpoint, attemptID, cursor string, stdout io.Writer) error {
+func drainAttemptLogs(ctx context.Context, req logsRequest, cursor string, stdout io.Writer) error {
 	for {
-		page, err := fetchAttemptLogsPage(ctx, endpoint, attemptID, cursor)
+		page, err := callWithFollowRetry(ctx, req.pollInterval, func() (attemptLogsPage, error) {
+			return fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -172,6 +180,52 @@ func drainAttemptLogs(ctx context.Context, endpoint, attemptID, cursor string, s
 			return nil
 		}
 	}
+}
+
+func callWithFollowRetry[T any](ctx context.Context, pollInterval time.Duration, fn func() (T, error)) (T, error) {
+	var zero T
+	for consecutive := 0; ; {
+		val, err := fn()
+		if err == nil {
+			return val, nil
+		}
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
+		if !isTransientFollowError(err) || consecutive >= maxFollowRetries {
+			return zero, err
+		}
+		consecutive++
+		if !sleepWithContext(ctx, followBackoff(pollInterval, consecutive)) {
+			return zero, ctx.Err()
+		}
+	}
+}
+
+func isTransientFollowError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.statusCode == http.StatusTooManyRequests || statusErr.statusCode >= http.StatusInternalServerError
+	}
+	var transErr *transportError
+	return errors.As(err, &transErr)
+}
+
+func followBackoff(pollInterval time.Duration, attempt int) time.Duration {
+	delay := pollInterval
+	for i := 1; i < attempt && delay < maxFollowBackoff; i++ {
+		if delay > maxFollowBackoff/2 {
+			return maxFollowBackoff
+		}
+		delay *= 2
+	}
+	if delay > maxFollowBackoff {
+		return maxFollowBackoff
+	}
+	return delay
 }
 
 func emitLogRecords(stdout io.Writer, page attemptLogsPage, cursor string) (string, error) {

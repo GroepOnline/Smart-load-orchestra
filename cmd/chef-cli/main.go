@@ -182,10 +182,23 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%s request failed: %s", method, redactCredential(err.Error()))
+		return nil, &transportError{msg: fmt.Sprintf("%s request failed: %s", method, redactCredential(err.Error()))}
 	}
 	return res, nil
 }
+
+type transportError struct {
+	msg string
+}
+
+func (e *transportError) Error() string { return e.msg }
+
+type httpStatusError struct {
+	statusCode int
+	msg        string
+}
+
+func (e *httpStatusError) Error() string { return e.msg }
 
 func authToken() string {
 	return strings.TrimSpace(os.Getenv(envAuthToken))
@@ -207,7 +220,7 @@ func readBody(res *http.Response) ([]byte, error) {
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read response body: %s", redactCredential(err.Error()))
+		return nil, &transportError{msg: fmt.Sprintf("read response body: %s", redactCredential(err.Error()))}
 	}
 	if len(body) > maxResponseBytes {
 		return nil, fmt.Errorf("response body exceeds %d bytes", maxResponseBytes)
@@ -225,7 +238,7 @@ func responseError(method, path string, res *http.Response, body []byte) error {
 		}
 		msg += ": " + snippet
 	}
-	return fmt.Errorf("%s", msg)
+	return &httpStatusError{statusCode: res.StatusCode, msg: msg}
 }
 
 // readInput loads a JSON document from a file path, or stdin when path is "-".
