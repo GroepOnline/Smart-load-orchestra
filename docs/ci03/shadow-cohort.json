@@ -37,8 +37,9 @@
   "required_checks_evidence": {
     "type": "documented-required-checks",
     "source_repository": "chefgroep-status",
-    "source_sha": "5142227aee6d37d1dcd349ecfa1684aff152b67f",
-    "path": "docs/evidence/2026-11-20-d0-baseline-reconcile.md",
-    "live_branch_protection": "not-verified"
+    "source_sha": "39ee862cf8050cce1c8e8803a162d2ff11beeb52",
+    "path": ".github/workflows/ci.yml",
+    "live_branch_protection": "verified",
+    "verification_evidence": "2026-12-18 GitHub Rulesets API live check on GroepOnline/chefgroep-status@39ee862cf8050cce1c8e8803a162d2ff11beeb52 (feat(ci): add pre-push static guardrails and Biome rules (#332)): classic /branches/main/protection returns HTTP 404 because main is protected exclusively via active Rulesets 'ChefGroep verified main' (id 29561505) and 'main-required-ci' (id 26779478) plus org ruleset 'default-branch-block-force-and-delete' (id 23941565); exact required checks: test-build and migration-postgres-18, both strict_required_status_checks_policy=true, pinned to GitHub Actions integration_id=15368, running on group=chefgroep-ci-ephemeral, labels=chefgroep-ci-oci. Live O4 shadow execution parity remains pending (dispatch_mode=shadow unchanged)."
   }
 }
