@@ -208,6 +208,9 @@ type applyInvocation struct {
 func parseApplyRequest(args []string, stderr io.Writer) (applyInvocation, error) {
 	fs := pflag.NewFlagSet("apply", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
+	setFlagUsage(fs, usageSpec{
+		UsageLines: []string{"chef-cli apply <resource-path> [flags]"},
+	})
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	file := fs.String("file", "", "JSON document path, or - for stdin (required)")
 	createOnly := fs.Bool("create-only", false, "send If-None-Match: * (create only when absent)")
@@ -282,6 +285,9 @@ func applyURL(endpointFlag, path string, dryRun bool) (string, error) {
 func validateCmd(_ context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("validate", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
+	setFlagUsage(fs, usageSpec{
+		UsageLines: []string{"chef-cli validate <instance-file> [flags]"},
+	})
 	schema := fs.String("schema", "", "JSON Schema file (Draft 2020-12, required)")
 	asJSON := fs.Bool("json", false, "emit a machine-readable validation report")
 	if err := fs.Parse(args); err != nil {
