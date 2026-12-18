@@ -27,4 +27,8 @@ regexes = [
   # test. The test now builds the value at runtime, but the introducing commit
   # remains in pull-request patch ranges.
   '''ghp_012345678901234567890123456789''',
+  # A fake OAuth benchmark token formerly used in internal/auth/tokensource_test.go.
+  # The benchmark now constructs its fake token dynamically, but the introducing
+  # commit remains in pull-request patch ranges.
+  '''bench-tok-12345''',
 ]

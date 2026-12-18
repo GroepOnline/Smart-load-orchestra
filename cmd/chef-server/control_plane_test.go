@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -272,7 +274,35 @@ func TestControlPlaneHandlerMountedAndFailsClosedWithoutToken(t *testing.T) {
 
 func TestControlPlaneHandlerServesCapabilitiesThroughIntrospection(t *testing.T) {
 	setServingEnv(t)
+	const wantClientID = "svc-control+plane"
+	const wantClientSecret = "sec%ret:val+1"
 	introspection := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawAuth := r.Header.Get("Authorization")
+		if !strings.HasPrefix(rawAuth, "Basic ") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+			return
+		}
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(rawAuth, "Basic "))
+		if err != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+			return
+		}
+		parts := strings.SplitN(string(decoded), ":", 2)
+		gotID, idErr := url.QueryUnescape(parts[0])
+		gotSecret := ""
+		var secErr error
+		if len(parts) == 2 {
+			gotSecret, secErr = url.QueryUnescape(parts[1])
+		}
+		if len(parts) != 2 || idErr != nil || secErr != nil || gotID != wantClientID || gotSecret != wantClientSecret {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+			return
+		}
 		if err := r.ParseForm(); err != nil || r.Form.Get("token") != "control-token" {
 			t.Errorf("bad introspection request: form=%v err=%v", r.Form, err)
 			w.WriteHeader(http.StatusBadRequest)
@@ -284,6 +314,8 @@ func TestControlPlaneHandlerServesCapabilitiesThroughIntrospection(t *testing.T)
 	}))
 	t.Cleanup(introspection.Close)
 	t.Setenv("CHEF_AUTH_INTROSPECT_URL", introspection.URL)
+	t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_ID", wantClientID)
+	t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", wantClientSecret)
 
 	client, err := valkeyClient()
 	if err != nil {
@@ -310,6 +342,103 @@ func TestControlPlaneHandlerServesCapabilitiesThroughIntrospection(t *testing.T)
 			t.Fatalf("capabilities body %s missing %s", res.Body.String(), fragment)
 		}
 	}
+}
+
+func TestControlAuthenticatorIntrospectSecretFileAndValidation(t *testing.T) {
+	setServingEnv(t)
+	cfg, err := loadControlPlaneFile(os.Getenv("CHEF_CONTROL_CONFIG"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("secret file trims trailing whitespace and authenticates via client_secret_post", func(t *testing.T) {
+		secretPath := filepath.Join(t.TempDir(), "introspect.secret")
+		if err := os.WriteFile(secretPath, []byte("file-sec+ret:1\n\r\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var sawAuthHeader string
+		var gotID, gotSecret string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sawAuthHeader = r.Header.Get("Authorization")
+			if err := r.ParseForm(); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			gotID = r.PostForm.Get("client_id")
+			gotSecret = r.PostForm.Get("client_secret")
+			if sawAuthHeader != "" || gotID != "svc-file" || gotSecret != "file-sec+ret:1" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			exp := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+			_, _ = w.Write([]byte(`{"active":true,"sub":"ops-file","scope":"control:read","aud":"chefgroep-orchestrator","exp":` + exp + `}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		t.Setenv("CHEF_AUTH_INTROSPECT_URL", srv.URL)
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_ID", "svc-file")
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "")
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", secretPath)
+		t.Setenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD", "client_secret_post")
+
+		authn, err := controlAuthenticator(cfg)
+		if err != nil {
+			t.Fatalf("controlAuthenticator: %v", err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/control/pools", nil)
+		principal, err := authn.Authenticate(t.Context(), req, "tok-from-file")
+		if err != nil || principal.Subject != "ops-file" {
+			t.Fatalf("Authenticate = (%+v, %v); want ops-file", principal, err)
+		}
+		if sawAuthHeader != "" {
+			t.Errorf("client_secret_post sent Authorization header %q", sawAuthHeader)
+		}
+	})
+
+	t.Run("missing secret file fails closed", func(t *testing.T) {
+		t.Setenv("CHEF_AUTH_INTROSPECT_URL", "http://127.0.0.1:1/introspect")
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_ID", "svc-file")
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "")
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", filepath.Join(t.TempDir(), "does-not-exist"))
+		t.Setenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD", "")
+		if _, err := controlAuthenticator(cfg); err == nil {
+			t.Fatal("expected error for missing CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE")
+		}
+	})
+
+	t.Run("empty secret file fails closed", func(t *testing.T) {
+		secretPath := filepath.Join(t.TempDir(), "empty.secret")
+		if err := os.WriteFile(secretPath, []byte("  \n\t "), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("CHEF_AUTH_INTROSPECT_URL", "http://127.0.0.1:1/introspect")
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_ID", "svc-file")
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "")
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", secretPath)
+		t.Setenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD", "")
+		if _, err := controlAuthenticator(cfg); err == nil {
+			t.Fatal("expected error for empty CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE")
+		}
+	})
+
+	t.Run("partial credentials and invalid auth method fail closed", func(t *testing.T) {
+		t.Setenv("CHEF_AUTH_INTROSPECT_URL", "http://127.0.0.1:1/introspect")
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_ID", "svc-only")
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "")
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", "")
+		t.Setenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD", "")
+		if _, err := controlAuthenticator(cfg); err == nil {
+			t.Fatal("expected error for client_id without secret")
+		}
+
+		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "sec")
+		t.Setenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD", "private_key_jwt")
+		if _, err := controlAuthenticator(cfg); err == nil {
+			t.Fatal("expected error for unsupported CHEF_AUTH_INTROSPECT_AUTH_METHOD")
+		}
+	})
 }
 
 // controlTestJWKS serves one fresh Ed25519 key as a local JWKS document and
