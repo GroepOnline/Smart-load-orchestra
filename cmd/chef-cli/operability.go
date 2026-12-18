@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/pflag"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func resourceID(value, name string) (string, error) {
@@ -109,7 +111,7 @@ func extractJobAction(args []string) (string, []string, bool) {
 			}
 			continue
 		}
-		if arg == "cancel" || arg == "retry" {
+		if arg == "list" || arg == "cancel" || arg == "retry" {
 			remaining := make([]string, 0, len(args)-1)
 			remaining = append(remaining, args[:i]...)
 			remaining = append(remaining, args[i+1:]...)
@@ -122,7 +124,8 @@ func extractJobAction(args []string) (string, []string, bool) {
 
 func jobFlagTakesValue(flag string) bool {
 	switch flag {
-	case "--endpoint", "--idempotency-key", "--expected-dispatch-mode":
+	case "--endpoint", "--idempotency-key", "--expected-dispatch-mode",
+		"--state", "--tenant-id", "--repository-id", "--pool-id", "--cursor", "--limit":
 		return true
 	default:
 		return false
@@ -131,9 +134,90 @@ func jobFlagTakesValue(flag string) bool {
 
 func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if action, remaining, ok := extractJobAction(args); ok {
+		if action == "list" {
+			return jobListCmd(ctx, remaining, stdout, stderr)
+		}
 		return jobActionCmd(ctx, action, remaining, stdout, stderr)
 	}
 	return idGetCmd("job", "/v1/control/jobs/{id}")(ctx, args, stdin, stdout, stderr)
+}
+
+func jobListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := pflag.NewFlagSet("job list", pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	state := fs.String("state", "", "filter by job state (queued, dispatching, running, reconciling, succeeded, failed, cancelled)")
+	tenantID := fs.String("tenant-id", "", "filter by tenant_id")
+	repositoryID := fs.Int64("repository-id", 0, "filter by positive GitHub repository_id")
+	poolID := fs.String("pool-id", "", "filter by pool_id")
+	cursor := fs.String("cursor", "", "exclusive pagination cursor from the previous page")
+	limit := fs.Int("limit", 0, "maximum number of jobs to return (>= 1; server enforces max_page_limit)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("job list does not accept positional arguments: %v", fs.Args())
+	}
+	ep, err := resolveEndpoint(*endpoint)
+	if err != nil {
+		return err
+	}
+	query, err := buildJobListQuery(fs, *state, *tenantID, *repositoryID, *poolID, *cursor, *limit)
+	if err != nil {
+		return err
+	}
+	path := "/v1/control/jobs"
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	return getPath(ctx, ep, path, stdout)
+}
+
+func buildJobListQuery(fs *pflag.FlagSet, state, tenantID string, repositoryID int64, poolID, cursor string, limit int) (url.Values, error) {
+	query := url.Values{}
+	if fs.Changed("state") {
+		s := domain.JobState(strings.TrimSpace(state))
+		if !s.Valid() {
+			return nil, fmt.Errorf("invalid --state %q", state)
+		}
+		query.Set("state", string(s))
+	}
+	if fs.Changed("tenant-id") {
+		v := strings.TrimSpace(tenantID)
+		if v == "" {
+			return nil, fmt.Errorf("--tenant-id must not be empty")
+		}
+		query.Set("tenant_id", v)
+	}
+	if fs.Changed("repository-id") {
+		if repositoryID < 1 || repositoryID > 9007199254740991 {
+			return nil, fmt.Errorf("--repository-id must be a positive integer")
+		}
+		query.Set("repository_id", strconv.FormatInt(repositoryID, 10))
+	}
+	if fs.Changed("pool-id") {
+		v := strings.TrimSpace(poolID)
+		if v == "" {
+			return nil, fmt.Errorf("--pool-id must not be empty")
+		}
+		query.Set("pool_id", v)
+	}
+	if fs.Changed("cursor") {
+		v := strings.TrimSpace(cursor)
+		if v != "" {
+			query.Set("cursor", v)
+		}
+	}
+	if fs.Changed("limit") {
+		if limit < 1 {
+			return nil, fmt.Errorf("--limit must be at least 1")
+		}
+		query.Set("limit", strconv.Itoa(limit))
+	}
+	return query, nil
 }
 
 type jobActionRequest struct {

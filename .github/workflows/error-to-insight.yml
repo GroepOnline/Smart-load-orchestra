@@ -19,10 +19,7 @@ on:
   repository_dispatch:
     types: [alertmanager, sentry, error-batch]
 
-permissions:
-  contents: read
-  actions: read
-  issues: write
+permissions: {}
 
 concurrency:
   group: error-to-insight
@@ -31,6 +28,13 @@ concurrency:
 jobs:
   triage:
     name: Aggregate error signals
+    permissions:
+      # Read repository files to verify workflow sentinel definitions.
+      contents: read
+      # Read workflow run metadata and job summaries for error aggregation.
+      actions: read
+      # Open or update deduplicated insight issues via chef-cli insight.
+      issues: write
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
@@ -170,10 +174,11 @@ jobs:
                   raw_jobs = sentinel_contract.fetch_jobs(repo, run_id, os.environ["GH_TOKEN"])
                   jobs = [slim_job(job) for job in raw_jobs]
               except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):
+                  print(f"::warning title=Jobs evidence incomplete::run {run_id} jobs evidence unavailable")
                   return [], False
               return jobs, True
 
-          def exact_sentinel_shape_present(run):
+          def exact_sentinel_step_evidence_present(run):
               try:
                   return any(
                       sentinel_contract.sentinel_job(run, job)
@@ -184,7 +189,7 @@ jobs:
                   return False
 
           def bind_sentinel_trust(run):
-              if exact_sentinel_shape_present(run):
+              if exact_sentinel_step_evidence_present(run):
                   run.update(sentinel_contract.sentinel_trust_evidence(run, repo, os.environ["GH_TOKEN"]))
 
           def draft_sentinel_only(run):
@@ -311,7 +316,7 @@ jobs:
           "${RUNNER_TEMP}/bin/chef-cli" insight --token-env GH_TOKEN "${args[@]}" | tee "${RUNNER_TEMP}/insight/summary.json"
 
       - name: Publish job summary
-        if: ${{ always() }}
+        if: always() && steps.draft_sentinel.outputs.sentinel_only != 'true'
         shell: python3 {0}
         run: |
           import json

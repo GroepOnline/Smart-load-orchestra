@@ -198,7 +198,7 @@ jobs:
           PYEOF
           tag_object_type="$(sed -n '1p' /tmp/tag-object)"
           tag_object_sha="$(sed -n '2p' /tmp/tag-object)"
-          if [ "$tag_object_type" = tag ]; then
+          if [ "$tag_object_type" = "tag" ]; then
             tag_object_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq '.object.sha')"
           fi
           if [ "$tag_object_sha" != "$TARGET" ]; then
@@ -324,7 +324,7 @@ jobs:
             fi
           done
           tags_list="$(git tag -l 'v*')"
-          is_highest_stable="$(TAGS="$tags_list" VERSION="$VERSION" python3 - <<'PYEOF'
+          is_highest_stable="$(VERSION="$VERSION" TAGS_LIST="$tags_list" python3 - <<'PYEOF'
           import os
           import re
           import sys
@@ -337,7 +337,7 @@ jobs:
               sys.exit(0)
           cur_tuple = tuple(int(g) for g in m.groups())
           highest = cur_tuple
-          for line in os.environ["TAGS"].splitlines():
+          for line in os.environ["TAGS_LIST"].splitlines():
               tm = stable_re.match(line.strip())
               if tm:
                   t = tuple(int(g) for g in tm.groups())

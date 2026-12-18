@@ -61,10 +61,29 @@ publication as a substitute for that workflow.
 
 ## Automated release path
 
-`.github/workflows/release.yml` runs on protected `v*` tag pushes (and explicit
-`workflow_dispatch` reruns for an existing tag). The workflow keeps top-level
-`permissions: {}` and splits execution into three least-privilege jobs on
-`chefgroep-ci-ephemeral` / `chefgroep-ci-oci` runners:
+`.github/workflows/auto-tag.yml` runs after a successful `Milestone verification`
+workflow run for a `main` push, or manually through `workflow_dispatch` with an
+optional `target_sha` and `dry_run`. It waits up to a bounded ten minutes for
+still-pending required checks (including `Structural hygiene`) while rejecting
+failed checks immediately, then requires a valid `milestone-evidence` artifact
+at the active milestone profile dynamically derived from `VERIFY_PROFILE` in
+`GNUmakefile` on the target commit. It computes the next tag from the highest
+reachable `v*` baseline tag and Conventional Commits in `tools/next-semver.py`.
+While the active milestone profile (`VERIFY_PROFILE` in `GNUmakefile`) is in effect it preserves the corresponding `-m<N>` prerelease suffix, including
+breaking-change bumps, and fails closed when that suffix or evidence is missing.
+After tagging, it creates an immutable annotated tag through the GitHub API and
+explicitly dispatches `.github/workflows/release.yml` with `workflow_dispatch`,
+because tag refs created with `GITHUB_TOKEN` do not trigger `push` workflows.
+If a tag exists but its GitHub Release, expected archive/checksum assets, or
+GHCR `chef-relay` OCI image tags are missing, a rerun preserves the tag and
+retries only the `release.yml` dispatch. `release.yml` peels annotated tag
+objects before verifying that the tag still targets the validated commit.
+
+`.github/workflows/release.yml` runs on protected `v*` tag pushes or
+`workflow_dispatch` from the autonomous tagger (and explicit reruns for an
+existing tag). The workflow keeps top-level `permissions: {}` and splits
+execution into three least-privilege jobs on `chefgroep-ci-ephemeral` /
+`chefgroep-ci-oci` runners:
 
 1. **`validate-and-build`** (`actions: read`, `checks: read`, `contents: read`):
    validates the tag shape, `origin/main` ancestry, exact-head required checks,
