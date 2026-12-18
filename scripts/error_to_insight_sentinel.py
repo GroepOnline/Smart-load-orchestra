@@ -16,13 +16,18 @@ WORKFLOW_PATHS = {
     "Milestone verification": ".github/workflows/verify.yml",
     "Hygiene Gates": ".github/workflows/hygiene.yml",
 }
-DRAFT_SENTINEL_STEP_FRAGMENTS = (
-    "- name: Reject draft pull request",
-    "if: github.event_name == 'pull_request' && github.event.pull_request.draft == true",
-    'echo "::error::draft PR is not admitted; ready_for_review reruns exact validation"',
-    "exit 1",
-)
+CONTRACT_WORKFLOW_PATHS = {
+    ".github/workflows/error-to-insight.yml",
+}
+CONTRACT_SCRIPT_PATHS = {
+    "scripts/error_to_insight_sentinel.py",
+}
+# Suppression is an optimization, so trust only the exact canonical workflow
+# bytes that were reviewed for the terminal draft sentinel. Any workflow drift
+# disables suppression instead of requiring this runtime to approximate YAML.
+SENTINEL_TRUST_CONFIG = "configs/sentinel-workflow-trust.json"
 MAX_WORKFLOW_BYTES = 1024 * 1024
+MAX_TRUST_CONFIG_BYTES = 64 * 1024
 MAX_JOBS_BYTES = 8 * 1024 * 1024
 MAX_JOBS_PAGES = 10
 
@@ -159,7 +164,7 @@ def fetch_jobs(repo, run_id, token):
 
 
 def fetch_head_workflow(repo, path, head_sha, token):
-    if not isinstance(head_sha, str) or len(head_sha) != 40 or any(c not in "0123456789abcdef" for c in head_sha.lower()):
+    if not isinstance(head_sha, str) or len(head_sha) != 40 or any(c not in "0123456789abcdef" for c in head_sha):
         raise ValueError("workflow run head SHA is not an exact commit SHA")
     quoted_path = "/".join(urllib.parse.quote(part, safe="") for part in path.split("/"))
     quoted_sha = urllib.parse.quote(head_sha, safe="")
@@ -167,71 +172,71 @@ def fetch_head_workflow(repo, path, head_sha, token):
     return github_json_request(url, token, accept="application/vnd.github.raw+json", max_bytes=MAX_WORKFLOW_BYTES)
 
 
-def active_step_items(lines):
-    """Yield uncommented step-name items in the first active steps block.
-
-    This deliberately supports only the canonical indentation used by the
-    trusted workflows: list items exactly two spaces below ``steps:``. That
-    narrow shape keeps block-scalar text from masquerading as a workflow step.
-    """
-    in_steps = False
-    steps_indent = -1
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
-        if not in_steps:
-            if stripped == "steps:":
-                in_steps = True
-                steps_indent = indent
-            continue
-        if indent <= steps_indent:
-            in_steps = False
-            steps_indent = -1
-            continue
-        if indent == steps_indent + 2 and stripped.startswith("- name: "):
-            yield index, indent, stripped
+def read_bounded_file(path, max_bytes, description):
+    with open(path, "rb") as handle:
+        raw = handle.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(description + " exceeds bounded size")
+    return raw
 
 
-def active_draft_sentinel_shape(text):
-    """Match the draft rejection step as active YAML-like workflow structure.
+def reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("sentinel workflow trust config contains a duplicate key")
+        result[key] = value
+    return result
 
-    The workflow runtime does not install a YAML parser, so this deliberately
-    validates only the narrow step shape this classifier trusts: the named list
-    item must be an uncommented active step and the guarded command lines must
-    live inside its indented block. Text in comments or another scalar is not
-    enough.
-    """
-    fragments = DRAFT_SENTINEL_STEP_FRAGMENTS
-    lines = text.splitlines()
-    for index, indent, stripped in active_step_items(lines):
-        if stripped != fragments[0]:
-            continue
-        block = []
-        active_guard = False
-        key_indent = indent + 2
-        for candidate in lines[index + 1:]:
-            candidate_stripped = candidate.strip()
-            if not candidate_stripped or candidate_stripped.startswith("#"):
-                continue
-            candidate_indent = len(candidate) - len(candidate.lstrip())
-            if candidate_indent <= indent:
-                break
-            if candidate_indent == key_indent and candidate_stripped == fragments[1]:
-                active_guard = True
-            block.append(candidate_stripped)
-        if active_guard and all(fragment in block for fragment in fragments[2:]):
-            return True
-    return False
+
+def validate_trust_digest_map(value, expected_paths):
+    if not isinstance(value, dict):
+        raise ValueError("sentinel workflow trust config digest map is not an object")
+    if set(value) != expected_paths:
+        raise ValueError("sentinel workflow trust config does not cover exactly the canonical workflows")
+    for path, digest in value.items():
+        if not isinstance(path, str) or not path:
+            raise ValueError("sentinel workflow trust config contains an invalid path")
+        if (
+            not isinstance(digest, str)
+            or len(digest) != 64
+            or any(character not in "0123456789abcdef" for character in digest)
+        ):
+            raise ValueError("sentinel workflow trust config contains an invalid digest")
+    return value
+
+
+def verify_pinned_file_digest(path, expected_digest, root, description):
+    raw = read_bounded_file(Path(root) / path, MAX_WORKFLOW_BYTES, description)
+    if hashlib.sha256(raw).hexdigest() != expected_digest:
+        raise ValueError(f"{description} does not match the pinned trusted digest")
+    return raw
+
+
+def trusted_workflow_digests(root):
+    raw = read_bounded_file(Path(root) / SENTINEL_TRUST_CONFIG, MAX_TRUST_CONFIG_BYTES, "sentinel workflow trust config")
+    data = json.loads(raw.decode("utf-8"), object_pairs_hook=reject_duplicate_json_keys)
+    expected_keys = {"schema_version", "workflows", "contract_workflows", "contract_scripts"}
+    if not isinstance(data, dict) or set(data) != expected_keys:
+        raise ValueError("sentinel workflow trust config has an unsupported object shape")
+    schema_version = data.get("schema_version")
+    if not isinstance(schema_version, int) or isinstance(schema_version, bool) or schema_version != 1:
+        raise ValueError("sentinel workflow trust config has an unsupported schema")
+    contract_workflows = validate_trust_digest_map(data.get("contract_workflows"), set(CONTRACT_WORKFLOW_PATHS))
+    contract_scripts = validate_trust_digest_map(data.get("contract_scripts"), set(CONTRACT_SCRIPT_PATHS))
+    workflows = validate_trust_digest_map(data.get("workflows"), set(WORKFLOW_PATHS.values()))
+    for contract_path, expected_digest in contract_workflows.items():
+        verify_pinned_file_digest(contract_path, expected_digest, root, "contract workflow")
+    for script_path, expected_digest in contract_scripts.items():
+        verify_pinned_file_digest(script_path, expected_digest, root, "contract script")
+    return {**workflows, **contract_workflows, **contract_scripts}
 
 
 def trusted_default_workflow(path, root):
-    raw = (Path(root) / path).read_bytes()
-    text = raw.decode("utf-8")
-    if not active_draft_sentinel_shape(text):
-        raise ValueError("default-branch workflow no longer matches the trusted draft sentinel shape")
-    return raw
+    expected = trusted_workflow_digests(root).get(path)
+    if expected is None:
+        raise ValueError("default-branch workflow does not match the pinned trusted digest")
+    return verify_pinned_file_digest(path, expected, root, "default-branch workflow")
 
 
 def canonical_sentinel_path(run):
@@ -251,7 +256,7 @@ def sentinel_trust_for(run, repo, token, root="."):
         default_blob = trusted_default_workflow(path, root)
         head_blob = fetch_head_workflow(repo, path, run.get("head_sha"), token)
         return head_blob == default_blob
-    except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, ValueError, KeyError):
+    except Exception:
         return False
 
 
@@ -266,9 +271,11 @@ def sentinel_trust_evidence(run, repo, token, root="."):
     path = canonical_sentinel_path(run)
     if path:
         try:
-            evidence["sentinel_workflow_sha256"] = hashlib.sha256((Path(root) / path).read_bytes()).hexdigest()
+            evidence["sentinel_workflow_sha256"] = hashlib.sha256(
+                read_bounded_file(Path(root) / path, MAX_WORKFLOW_BYTES, "default-branch workflow")
+            ).hexdigest()
             evidence["sentinel_workflow_path"] = path
-        except OSError as error:
+        except (OSError, ValueError) as error:
             evidence["sentinel_workflow_evidence_error"] = type(error).__name__
     return evidence
 
