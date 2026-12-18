@@ -49,10 +49,7 @@ func shouldCheckGoFile(relPath string) bool {
 	if strings.HasSuffix(relPath, "_test.go") || strings.HasSuffix(relPath, ".gen.go") {
 		return false
 	}
-	if relPath == "tests" || strings.HasPrefix(relPath, "tests/") || strings.Contains(relPath, "/tests/") {
-		return false
-	}
-	return true
+	return relPath != "tests" && !strings.HasPrefix(relPath, "tests/") && !strings.Contains(relPath, "/tests/")
 }
 
 func scanGoFiles(root string) (map[string]int, error) {
