@@ -171,3 +171,100 @@ class ReleaseChecks(unittest.TestCase):
                                                 profile="m4", required_checks=checks)))
                 result = subprocess.run([*VALIDATE, "--evidence", path, "--run-id", "7"], capture_output=True)
                 self.assertEqual(result.returncode, expected, result.stderr)
+
+
+class ReleaseWorkflowIsolationContract(unittest.TestCase):
+    def setUp(self):
+        self.workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        self.jobs = self.workflow["jobs"]
+
+    def test_top_level_permissions_empty_and_jobs_isolated(self):
+        self.assertEqual(self.workflow.get("permissions"), {})
+        expected_jobs = {
+            "validate-and-build",
+            "provenance-binaries",
+            "publish-github-release",
+            "publish-oci-image",
+            "provenance-oci",
+        }
+        self.assertEqual(set(self.jobs.keys()), expected_jobs)
+        for job_id, job in self.jobs.items():
+            with self.subTest(job=job_id):
+                self.assertTrue(isinstance(job.get("name"), str) and job["name"].strip())
+                perms = job.get("permissions", {})
+                self.assertFalse(
+                    perms.get("contents") == "write" and perms.get("packages") == "write",
+                    f"job {job_id} must not hold both contents:write and packages:write",
+                )
+
+    def test_validate_and_build_is_read_only_and_exports_slsa_subjects(self):
+        job = self.jobs["validate-and-build"]
+        self.assertEqual(
+            job["permissions"],
+            {"actions": "read", "checks": "read", "contents": "read"},
+        )
+        self.assertEqual(
+            set(job["outputs"].keys()),
+            {"tag", "version", "target", "base64-subjects"},
+        )
+        subjects_step = next(s for s in job["steps"] if s.get("name") == "Compute SLSA subjects")
+        self.assertIn("cat SHA256SUMS", subjects_step["run"])
+        self.assertIn("sha256sum SHA256SUMS", subjects_step["run"])
+        self.assertIn("base64 -w0", subjects_step["run"])
+
+    def test_slsa_reusable_generators_are_pinned_and_scoped(self):
+        prov_bin = self.jobs["provenance-binaries"]
+        self.assertEqual(prov_bin["needs"], ["validate-and-build"])
+        self.assertEqual(
+            prov_bin["permissions"],
+            {"actions": "read", "contents": "write", "id-token": "write"},
+        )
+        self.assertEqual(
+            prov_bin["uses"],
+            "slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0",
+        )
+        self.assertEqual(prov_bin["with"]["provenance-name"], "multiple.intoto.jsonl")
+        self.assertIs(prov_bin["with"]["upload-assets"], False)
+        self.assertEqual(
+            prov_bin["with"]["base64-subjects"],
+            "${{ needs.validate-and-build.outputs.base64-subjects }}",
+        )
+
+        prov_oci = self.jobs["provenance-oci"]
+        self.assertEqual(prov_oci["needs"], ["publish-oci-image"])
+        self.assertEqual(
+            prov_oci["permissions"],
+            {"actions": "read", "id-token": "write", "packages": "write"},
+        )
+        self.assertEqual(
+            prov_oci["uses"],
+            "slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v2.1.0",
+        )
+        self.assertEqual(prov_oci["with"]["image"], "${{ needs.publish-oci-image.outputs.image }}")
+        self.assertEqual(prov_oci["with"]["digest"], "${{ needs.publish-oci-image.outputs.digest }}")
+        self.assertEqual(prov_oci["with"]["registry-username"], "${{ github.actor }}")
+        self.assertEqual(prov_oci["secrets"]["registry-password"], "${{ secrets.GITHUB_TOKEN }}")
+
+    def test_publish_jobs_preserve_verification_and_provenance_flags(self):
+        gh_rel = self.jobs["publish-github-release"]
+        self.assertEqual(gh_rel["needs"], ["validate-and-build", "provenance-binaries"])
+        self.assertEqual(gh_rel["permissions"], {"contents": "write"})
+        verify_step = next(
+            s for s in gh_rel["steps"]
+            if s.get("name") == "Verify local checksums and immutable tag before publishing"
+        )
+        self.assertIn("sha256sum -c SHA256SUMS", verify_step["run"])
+        self.assertIn("multiple.intoto.jsonl", verify_step["run"])
+        release_step = next(s for s in gh_rel["steps"] if s.get("name") == "Create or complete GitHub release")
+        self.assertIn("dist-release/multiple.intoto.jsonl", release_step["run"])
+
+        oci = self.jobs["publish-oci-image"]
+        self.assertEqual(oci["needs"], ["validate-and-build", "publish-github-release"])
+        self.assertEqual(oci["permissions"], {"contents": "read", "packages": "write"})
+        self.assertEqual(set(oci["outputs"].keys()), {"image", "digest"})
+        push_step = next(s for s in oci["steps"] if s.get("id") == "push")
+        self.assertIn("--provenance=mode=max", push_step["run"])
+        self.assertIn("--sbom=true", push_step["run"])
+        self.assertIn("--metadata-file", push_step["run"])
+        self.assertIn("containerimage.digest", push_step["run"])
+

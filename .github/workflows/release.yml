@@ -18,17 +18,21 @@ concurrency:
 permissions: {}
 
 jobs:
-  release:
-    name: Build and publish release artifacts
+  validate-and-build:
+    name: Validate tag and build release artifacts
     permissions:
       actions: read
       checks: read
-      contents: write
-      packages: write
+      contents: read
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
-    timeout-minutes: 25
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+      version: ${{ steps.validate.outputs.version }}
+      target: ${{ steps.validate.outputs.target }}
+      base64-subjects: ${{ steps.subjects.outputs.base64-subjects }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,6 +42,7 @@ jobs:
         run: bash tools/ensure-gh.sh
 
       - name: Validate immutable tag target
+        id: validate
         env:
           INPUT_TAG: ${{ github.event.inputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -64,14 +69,14 @@ jobs:
 
           expected_profile=""
           if [[ "$version" =~ -m([0-9]+)([.+-]|$) ]]; then
-          expected_profile="m${BASH_REMATCH[1]}"
+            expected_profile="m${BASH_REMATCH[1]}"
           fi
           if [ "$expected_profile" = m0 ]; then
-          echo "m0 is a historical engineering prerelease; exact-head checks are required, but no milestone artifact is backfilled"
-          echo "milestone_profile=m0-historical" >> "$GITHUB_ENV"
+            echo "m0 is a historical engineering prerelease; exact-head checks are required, but no milestone artifact is backfilled"
+            echo "milestone_profile=m0-historical" >> "$GITHUB_ENV"
           else
-          runs_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$target&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | @json')"
-          RUNS_JSONL="$runs_jsonl" python3 <<'PYEOF' > /tmp/verify-run-ids
+            runs_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$target&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | @json')"
+            RUNS_JSONL="$runs_jsonl" python3 <<'PYEOF' > /tmp/verify-run-ids
           import json
           import os
 
@@ -80,39 +85,48 @@ jobs:
           for run in runs:
               print(run["id"])
           PYEOF
-          if [ ! -s /tmp/verify-run-ids ]; then
-            echo "no successful milestone verification run found for $target" >&2
-            exit 1
-          fi
-          evidence_root="$(mktemp -d)"
-          validated=0
-          while IFS= read -r run_id; do
-            evidence_dir="$evidence_root/$run_id"
-            mkdir -p "$evidence_dir"
-            if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1; then
-              echo "milestone-evidence artifact missing from verification run $run_id; trying older exact-head candidate" >&2
-              continue
+            if [ ! -s /tmp/verify-run-ids ]; then
+              echo "no successful milestone verification run found for $target" >&2
+              exit 1
             fi
-            if profile="$(python3 tools/validate-release-evidence.py --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" --expected-profile "$expected_profile" 2>"$evidence_dir/validate.err")"; then
-              echo "milestone_profile=$profile" >> "$GITHUB_ENV"
-              echo "milestone_run_id=$run_id" >> "$GITHUB_ENV"
-              echo "milestone_run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id" >> "$GITHUB_ENV"
-              echo "milestone evidence validated for profile $profile in run $run_id"
-              validated=1
-              break
+            evidence_root="$(mktemp -d)"
+            validated=0
+            while IFS= read -r run_id; do
+              evidence_dir="$evidence_root/$run_id"
+              mkdir -p "$evidence_dir"
+              if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1; then
+                echo "milestone-evidence artifact missing from verification run $run_id; trying older exact-head candidate" >&2
+                continue
+              fi
+              if profile="$(python3 tools/validate-release-evidence.py --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" --expected-profile "$expected_profile" 2>"$evidence_dir/validate.err")"; then
+                {
+                  echo "milestone_profile=$profile"
+                  echo "milestone_run_id=$run_id"
+                  echo "milestone_run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+                } >> "$GITHUB_ENV"
+                echo "milestone evidence validated for profile $profile in run $run_id"
+                validated=1
+                break
+              fi
+              echo "milestone evidence candidate run $run_id rejected; trying older exact-head candidate" >&2
+              sed 's/^/  /' "$evidence_dir/validate.err" >&2
+            done < /tmp/verify-run-ids
+            if [ "$validated" != 1 ]; then
+              echo "no valid milestone evidence found for $target" >&2
+              exit 1
             fi
-            echo "milestone evidence candidate run $run_id rejected; trying older exact-head candidate" >&2
-            sed 's/^/  /' "$evidence_dir/validate.err" >&2
-          done < /tmp/verify-run-ids
-          if [ "$validated" != 1 ]; then
-            echo "no valid milestone evidence found for $target" >&2
-            exit 1
-          fi
           fi
           git checkout --detach "$target"
-          echo "tag=$tag" >> "$GITHUB_ENV"
-          echo "version=$version" >> "$GITHUB_ENV"
-          echo "target=$target" >> "$GITHUB_ENV"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "target=$target"
+          } >> "$GITHUB_ENV"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "target=$target"
+          } >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -128,12 +142,89 @@ jobs:
       - name: Render release notes
         run: tools/release-notes.sh "$version" dist-release release-notes.md
 
-      - name: Verify immutable tag before publishing
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute SLSA subjects
+        id: subjects
         run: |
           set -euo pipefail
-          tag_ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag")"
+          subjects="$(
+            cd dist-release
+            cat SHA256SUMS
+            sha256sum SHA256SUMS
+          )"
+          base64_subjects="$(printf '%s\n' "$subjects" | base64 -w0)"
+          echo "base64-subjects=$base64_subjects" >> "$GITHUB_OUTPUT"
+
+      - name: Upload release build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-artifacts
+          path: |
+            dist-release/chef-orchestrator_${{ steps.validate.outputs.version }}_linux_amd64.tar.gz
+            dist-release/chef-orchestrator_${{ steps.validate.outputs.version }}_linux_arm64.tar.gz
+            dist-release/SHA256SUMS
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 5
+
+  provenance-binaries:
+    name: Generate SLSA provenance for release tarballs
+    needs: [validate-and-build]
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+    # SLSA generator reusable workflows must be referenced by exact semver tag (@vX.Y.Z)
+    # so slsa-verifier can verify the OIDC job_workflow_ref claim.
+    # v2.1.0 -> f7dd8c54c2067bafc12ca7a55595d5ee9b75204a
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
+    with:
+      base64-subjects: ${{ needs.validate-and-build.outputs.base64-subjects }}
+      provenance-name: multiple.intoto.jsonl
+      upload-assets: false
+
+  publish-github-release:
+    name: Publish GitHub release
+    needs: [validate-and-build, provenance-binaries]
+    permissions:
+      contents: write
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-and-build.outputs.target }}
+          persist-credentials: false
+
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
+
+      - name: Download release build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-artifacts
+          path: .
+
+      - name: Download SLSA provenance
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.provenance-binaries.outputs.provenance-name }}
+          path: dist-release
+
+      - name: Verify local checksums and immutable tag before publishing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+          TARGET: ${{ needs.validate-and-build.outputs.target }}
+        run: |
+          set -euo pipefail
+          (
+            cd dist-release
+            sha256sum -c SHA256SUMS
+          )
+          test -s dist-release/multiple.intoto.jsonl
+          tag_ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG")"
           TAG_REF_JSON="$tag_ref_json" python3 <<'PYEOF' > /tmp/tag-object
           import json
           import os
@@ -147,53 +238,79 @@ jobs:
           if [ "$tag_object_type" = tag ]; then
             tag_object_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq '.object.sha')"
           fi
-          if [ "$tag_object_sha" != "$target" ]; then
-            echo "immutable tag check failed: $tag now points at $tag_object_sha, not validated target $target" >&2
+          if [ "$tag_object_sha" != "$TARGET" ]; then
+            echo "immutable tag check failed: $TAG now points at $tag_object_sha, not validated target $TARGET" >&2
             exit 1
           fi
 
       - name: Create or complete GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+          TARGET: ${{ needs.validate-and-build.outputs.target }}
         run: |
           set -euo pipefail
           prerelease=0
-          case "${version%%+*}" in
+          case "${VERSION%%+*}" in
             *-*) prerelease=1 ;;
           esac
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            args=(release create "$tag" --title "$tag" --notes-file release-notes.md --target "$target" --verify-tag)
+          assets=(
+            "dist-release/chef-orchestrator_${VERSION}_linux_amd64.tar.gz"
+            "dist-release/chef-orchestrator_${VERSION}_linux_arm64.tar.gz"
+            "dist-release/SHA256SUMS"
+            "dist-release/multiple.intoto.jsonl"
+          )
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            args=(release create "$TAG" --title "$TAG" --notes-file release-notes.md --target "$TARGET" --verify-tag)
             if [ "$prerelease" = 1 ]; then
               args+=(--prerelease)
             fi
-            gh "${args[@]}" \
-              dist-release/chef-orchestrator_"$version"_linux_amd64.tar.gz \
-              dist-release/chef-orchestrator_"$version"_linux_arm64.tar.gz \
-              dist-release/SHA256SUMS
+            gh "${args[@]}" "${assets[@]}"
             exit 0
           fi
 
-          echo "release $tag already exists; uploading only missing assets without overwriting immutable artifacts"
-          existing="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          for file in \
-            dist-release/chef-orchestrator_"$version"_linux_amd64.tar.gz \
-            dist-release/chef-orchestrator_"$version"_linux_arm64.tar.gz \
-            dist-release/SHA256SUMS; do
+          echo "release $TAG already exists; uploading only missing assets without overwriting immutable artifacts"
+          existing="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          for file in "${assets[@]}"; do
             name="$(basename "$file")"
             if printf '%s\n' "$existing" | grep -Fxq "$name"; then
               echo "asset already present: $name"
             else
-              gh release upload "$tag" "$file"
+              gh release upload "$TAG" "$file"
             fi
           done
 
+  publish-oci-image:
+    name: Build and push multi-arch chef-relay OCI image
+    needs: [validate-and-build, publish-github-release]
+    permissions:
+      contents: read
+      packages: write
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Build and push multi-arch chef-relay OCI image
+        id: push
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+          TARGET: ${{ needs.validate-and-build.outputs.target }}
         run: |
           set -euo pipefail
+          git checkout --detach "$TARGET"
           commit="$(git rev-parse HEAD)"
           build_date="$(git show -s --format=%cI "$commit")"
           owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
@@ -207,7 +324,7 @@ jobs:
           fi
           # OCI tags disallow SemVer's + separator. An underscore is
           # unambiguous because it cannot occur in a valid SemVer.
-          image_version="${version/+/_}"
+          image_version="${VERSION/+/_}"
           version_tags=()
           for candidate in "${image}:${image_version}" "${image}:v${image_version}"; do
             if docker buildx imagetools inspect "$candidate" >/dev/null 2>&1; then
@@ -216,7 +333,8 @@ jobs:
               version_tags+=(-t "$candidate")
             fi
           done
-          is_highest_stable="$(VERSION="$version" git tag -l 'v*' | VERSION="$version" python3 - <<'PYEOF'
+          tags_list="$(git tag -l 'v*')"
+          is_highest_stable="$(VERSION="$VERSION" TAGS_LIST="$tags_list" python3 <<'PYEOF'
           import os
           import re
           import sys
@@ -229,7 +347,7 @@ jobs:
               sys.exit(0)
           cur_tuple = tuple(int(g) for g in m.groups())
           highest = cur_tuple
-          for line in sys.stdin:
+          for line in os.environ["TAGS_LIST"].splitlines():
               tm = stable_re.match(line.strip())
               if tm:
                   t = tuple(int(g) for g in tm.groups())
@@ -239,8 +357,12 @@ jobs:
           PYEOF
           )"
           if [ "${#version_tags[@]}" -eq 0 ]; then
+            src_digest="$(docker buildx imagetools inspect "${image}:v${image_version}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+            case "$src_digest" in
+              sha256:*) ;;
+              *) echo "unexpected OCI manifest digest for ${image}:v${image_version}: $src_digest" >&2; exit 1 ;;
+            esac
             if [ "$is_highest_stable" = 1 ]; then
-              src_digest="$(docker buildx imagetools inspect "${image}:v${image_version}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
               latest_digest="$(docker buildx imagetools inspect "${image}:latest" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"' || true)"
               if [ "$src_digest" != "$latest_digest" ]; then
                 docker buildx imagetools create -t "${image}:latest" "${image}:v${image_version}"
@@ -248,6 +370,10 @@ jobs:
                 echo "OCI :latest already points at ${image}:v${image_version} (${src_digest})"
               fi
             fi
+            {
+              echo "image=${image}"
+              echo "digest=${src_digest}"
+            } >> "$GITHUB_OUTPUT"
             echo "all immutable OCI version tags already published; skipping buildx push"
             exit 0
           fi
@@ -255,12 +381,44 @@ jobs:
           if [ "$is_highest_stable" = 1 ]; then
             tags+=(-t "${image}:latest")
           fi
+          metadata_file="$(mktemp /tmp/oci-metadata.XXXXXX.json)"
+          trap 'rm -f "$metadata_file"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
             --file Dockerfile.chef-relay \
-            --build-arg "VERSION=${version}" \
+            --build-arg "VERSION=${VERSION}" \
             --build-arg "COMMIT=${commit}" \
             --build-arg "BUILD_DATE=${build_date}" \
+            --provenance=mode=max \
+            --sbom=true \
+            --metadata-file "$metadata_file" \
             "${tags[@]}" \
             --push \
             .
+          digest="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$metadata_file")"
+          case "$digest" in
+            sha256:*) ;;
+            *) echo "unexpected OCI manifest digest in metadata file: $digest" >&2; exit 1 ;;
+          esac
+          {
+            echo "image=${image}"
+            echo "digest=${digest}"
+          } >> "$GITHUB_OUTPUT"
+
+  provenance-oci:
+    name: Generate SLSA provenance for OCI image
+    needs: [publish-oci-image]
+    permissions:
+      actions: read
+      id-token: write
+      packages: write
+    # SLSA generator reusable workflows must be referenced by exact semver tag (@vX.Y.Z)
+    # so slsa-verifier can verify the OIDC job_workflow_ref claim.
+    # v2.1.0 -> f7dd8c54c2067bafc12ca7a55595d5ee9b75204a
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v2.1.0
+    with:
+      image: ${{ needs.publish-oci-image.outputs.image }}
+      digest: ${{ needs.publish-oci-image.outputs.digest }}
+      registry-username: ${{ github.actor }}
+    secrets:
+      registry-password: ${{ secrets.GITHUB_TOKEN }}
