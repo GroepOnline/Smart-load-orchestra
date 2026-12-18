@@ -1770,7 +1770,7 @@ func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 	if err := AssertSameSlot(keys); err != nil {
 		t.Fatalf("admission keys cross slots: %v", err)
 	}
-	if keys[0] == keys[15] {
+	if keys[0] == keys[14] {
 		t.Fatalf("distinct job entity keys unexpectedly equal: %q", keys[0])
 	}
 	if _, _, err := env.entities.jobAdmissionScriptKeys(ctx, "", payload, nil); err == nil {
