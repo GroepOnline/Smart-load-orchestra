@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,6 +144,34 @@ func TestAutoTagWorkflowShellSyntaxAndPermissions(t *testing.T) {
 		}
 		if out, err := exec.Command("bash", "-n", tmp).CombinedOutput(); err != nil {
 			t.Fatalf("step %v bash -n failed: %v\n%s", step["name"], err, out)
+		}
+	}
+}
+
+func TestSemverOverflowRejected(t *testing.T) {
+	tooBig := "99999999999999999999999999999"
+	for _, tag := range []string{
+		"v" + tooBig + ".0.0",
+		"v1." + tooBig + ".0",
+		"v1.0." + tooBig,
+	} {
+		if _, err := computeNext(tag, []string{"fix: x"}, ""); err == nil {
+			t.Fatalf("expected overflow error for %s", tag)
+		}
+	}
+	maxStr := fmt.Sprintf("%d", math.MaxInt)
+	cases := []struct {
+		tag string
+		msg string
+	}{
+		{"v" + maxStr + ".0.0", "feat!: break"},
+		{"v0." + maxStr + ".0", "feat!: break"},
+		{"v1." + maxStr + ".0", "feat: add"},
+		{"v1.2." + maxStr, "fix: patch"},
+	}
+	for _, tc := range cases {
+		if _, err := computeNext(tc.tag, []string{tc.msg}, ""); err == nil {
+			t.Fatalf("expected bump overflow error for %s with %q", tc.tag, tc.msg)
 		}
 	}
 }

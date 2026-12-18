@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -29,9 +30,18 @@ func parseSemver(latestTag string) (int, int, int, string, error) {
 	if m == nil {
 		return 0, 0, 0, "", fmt.Errorf("invalid semver tag: %q", latestTag)
 	}
-	major, _ := strconv.Atoi(m[1])
-	minor, _ := strconv.Atoi(m[2])
-	patch, _ := strconv.Atoi(m[3])
+	major, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, 0, 0, "", fmt.Errorf("semver major component out of range in %q: %w", latestTag, err)
+	}
+	minor, err := strconv.Atoi(m[2])
+	if err != nil {
+		return 0, 0, 0, "", fmt.Errorf("semver minor component out of range in %q: %w", latestTag, err)
+	}
+	patch, err := strconv.Atoi(m[3])
+	if err != nil {
+		return 0, 0, 0, "", fmt.Errorf("semver patch component out of range in %q: %w", latestTag, err)
+	}
 	return major, minor, patch, m[4], nil
 }
 
@@ -149,17 +159,29 @@ func determineBump(messages []string) string {
 	return bump
 }
 
-func applyBump(major, minor, patch int, bump string) (int, int, int) {
+func applyBump(major, minor, patch int, bump string) (int, int, int, error) {
 	switch bump {
 	case "major":
 		if major == 0 {
-			return 0, minor + 1, 0
+			if minor == math.MaxInt {
+				return 0, 0, 0, fmt.Errorf("semver minor component overflow")
+			}
+			return 0, minor + 1, 0, nil
 		}
-		return major + 1, 0, 0
+		if major == math.MaxInt {
+			return 0, 0, 0, fmt.Errorf("semver major component overflow")
+		}
+		return major + 1, 0, 0, nil
 	case "minor":
-		return major, minor + 1, 0
+		if minor == math.MaxInt {
+			return 0, 0, 0, fmt.Errorf("semver minor component overflow")
+		}
+		return major, minor + 1, 0, nil
 	default:
-		return major, minor, patch + 1
+		if patch == math.MaxInt {
+			return 0, 0, 0, fmt.Errorf("semver patch component overflow")
+		}
+		return major, minor, patch + 1, nil
 	}
 }
 
@@ -178,7 +200,10 @@ func computeNext(latestTag string, messages []string, prereleaseOverride string)
 		return "", nil
 	}
 	bump := determineBump(cleaned)
-	major, minor, patch = applyBump(major, minor, patch, bump)
+	major, minor, patch, err = applyBump(major, minor, patch, bump)
+	if err != nil {
+		return "", err
+	}
 	suffix := ""
 	if prereleaseOverride != "" {
 		suffix = "-" + prereleaseOverride

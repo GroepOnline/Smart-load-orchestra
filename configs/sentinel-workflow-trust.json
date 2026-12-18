@@ -11,6 +11,6 @@
     "tools/error-to-insight-sentinel/sentinel.go": "e5fa485add631142caa3eff06188e9990e6bb91b5c62ead2777dca8aef3c15fa",
     "tools/error-to-insight-sentinel/trust.go": "361701c7497a292df63e901b2e52fd9078e8851bc462911ba8da4fbdc88580db",
     "tools/error-to-insight-sentinel/collect.go": "49f5a2fa1eec5e065f4952d3669e23a5fbe8b8e069b3d053a66fa215d0d1d8ab",
-    "tools/error-to-insight-sentinel/main.go": "52ec6d82e77c557a133a9fcfbe5ba3a07973fd509bb86dfdd673b338e3a7e514"
+    "tools/error-to-insight-sentinel/main.go": "f856dcba20cd61e85dc7c53d5aa27e14a40d8709ba195016099283394a7b7e76"
   }
 }

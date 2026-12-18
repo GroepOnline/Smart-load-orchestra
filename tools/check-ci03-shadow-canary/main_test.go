@@ -77,6 +77,9 @@ func TestShadowCanaryRejectsDrift(t *testing.T) {
 		{"wrong jobs", func(p map[string]any) {
 			p["selectors"].([]any)[0].(map[string]any)["jobs"] = []string{"other"}
 		}, "required gate names"},
+		{"non-string job entry", func(p map[string]any) {
+			p["selectors"].([]any)[0].(map[string]any)["jobs"] = []any{"test-build", "migration-postgres-18", 123}
+		}, "required gate names"},
 	}
 
 	for _, tc := range cases {

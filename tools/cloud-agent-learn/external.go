@@ -71,24 +71,23 @@ func appendJSONL(path string, row map[string]any) error {
 	if cErr != nil {
 		return cErr
 	}
-	rotateOps(path)
-	return nil
+	return rotateOps(path)
 }
 
-func rotateOps(path string) {
+func rotateOps(path string) error {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() <= opsMaxBytes {
-		return
+		return nil
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return
+		return err
 	}
 	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
 	if len(lines) > opsKeepLines {
 		lines = lines[len(lines)-opsKeepLines:]
 	}
-	_ = os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	return atomicWrite(path, strings.Join(lines, "\n")+"\n")
 }
 
 func safeWebhookURL() (string, error) {
@@ -342,10 +341,12 @@ func cmdOps(a opsArgs, stdout, stderr io.Writer) int {
 	if a.layer != "all" {
 		layers = []string{a.layer}
 	}
-	if code := writeOpsLayers(layers, row, a.quiet, stdout, stderr); code != 0 {
-		return code
+	writeCode := writeOpsLayers(layers, row, a.quiet, stdout, stderr)
+	webhookCode := dispatchOpsWebhook(row, a.deferExternal, a.quiet, stdout, stderr)
+	if writeCode != 0 {
+		return writeCode
 	}
-	return dispatchOpsWebhook(row, a.deferExternal, a.quiet, stdout, stderr)
+	return webhookCode
 }
 
 func writeOpsLayers(layers []string, row map[string]any, quiet bool, stdout, stderr io.Writer) int {
@@ -446,8 +447,8 @@ func cmdExternalFlush(limit int, asJSON bool, stdout, stderr io.Writer) int {
 func cmdExternalStatus(asJSON bool, stdout io.Writer) int {
 	queue := externalQueueDir()
 	dead := externalDeadDir()
-	configured := strings.TrimSpace(os.Getenv("CHEF_LEARN_WEBHOOK_URL")) != "" ||
-		strings.TrimSpace(os.Getenv("CHEF_HOOK_WEBHOOK_URL")) != ""
+	webhookURL, err := safeWebhookURL()
+	configured := err == nil && webhookURL != ""
 	pending := len(listQueueJSON(queue))
 	deadCount := len(listQueueJSON(dead))
 	if asJSON {

@@ -41,10 +41,7 @@ func isIncludedGoFile(relPath string) bool {
 	if strings.HasSuffix(relPath, "_test.go") || strings.HasSuffix(relPath, ".gen.go") {
 		return false
 	}
-	if relPath == "tests" || strings.HasPrefix(relPath, "tests/") {
-		return false
-	}
-	return true
+	return relPath != "tests" && !strings.HasPrefix(relPath, "tests/")
 }
 
 func scanProductionGoFiles(root string) (map[string]int, error) {

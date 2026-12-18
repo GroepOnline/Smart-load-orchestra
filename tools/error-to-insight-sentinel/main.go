@@ -5,12 +5,33 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
+func validateEnvFilePath(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("file path is empty")
+	}
+	if strings.ContainsRune(trimmed, '\x00') {
+		return "", fmt.Errorf("file path contains NUL byte")
+	}
+	for _, part := range strings.Split(strings.ReplaceAll(trimmed, "\\", "/"), "/") {
+		if part == ".." {
+			return "", fmt.Errorf("file path must not contain parent traversal")
+		}
+	}
+	return filepath.Clean(trimmed), nil
+}
+
 func writeGitHubOutput(path string, value bool) error {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	cleanPath, err := validateEnvFilePath(path)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(cleanPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
@@ -33,7 +54,11 @@ func (c *sentinelClient) classifyEnv(env map[string]string, root string, stdout 
 	result := false
 	if env["EVENT_NAME"] == "workflow_run" {
 		if err := func() error {
-			raw, err := os.ReadFile(env["EVENT_PATH"])
+			eventPath, err := validateEnvFilePath(env["EVENT_PATH"])
+			if err != nil {
+				return err
+			}
+			raw, err := os.ReadFile(eventPath)
 			if err != nil {
 				return err
 			}

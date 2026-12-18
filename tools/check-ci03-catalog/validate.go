@@ -139,10 +139,11 @@ func loadShards(dir string, shardsRaw []any) ([]any, error) {
 		if shardName == "" {
 			return nil, fmt.Errorf("workload_shards[%d] missing path", i)
 		}
-		if filepath.IsAbs(shardName) || containsParentTraversal(shardName) {
-			return nil, fmt.Errorf("workload_shards[%d] path must stay inside the catalog directory", i)
+		shardPath, err := resolveShardPath(dir, shardName)
+		if err != nil {
+			return nil, fmt.Errorf("workload_shards[%d] %w", i, err)
 		}
-		payload, err := os.ReadFile(filepath.Join(dir, shardName))
+		payload, err := os.ReadFile(shardPath)
 		if err != nil {
 			return nil, err
 		}

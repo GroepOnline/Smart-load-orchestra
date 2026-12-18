@@ -382,3 +382,25 @@ func TestPaginationAndValidationErrors(t *testing.T) {
 		t.Fatal("expected non-empty envMap")
 	}
 }
+
+func TestValidateEnvFilePathRejectsTraversal(t *testing.T) {
+	for _, bad := range []string{"", "   ", "../secret", "/tmp/../etc/passwd", "a/../../b", "bad\x00path"} {
+		if _, err := validateEnvFilePath(bad); err == nil {
+			t.Fatalf("expected error for unsafe path %q", bad)
+		}
+	}
+	if err := writeGitHubOutput("../escape.out", true); err == nil {
+		t.Fatal("expected writeGitHubOutput to reject traversal path")
+	}
+	c := newSentinelClient()
+	outPath := filepath.Join(t.TempDir(), "gh.out")
+	var stdout bytes.Buffer
+	code := c.classifyEnv(map[string]string{
+		"EVENT_NAME":    "workflow_run",
+		"EVENT_PATH":    "../escape.json",
+		"GITHUB_OUTPUT": outPath,
+	}, t.TempDir(), &stdout)
+	if code != 0 || !strings.Contains(stdout.String(), "parent traversal") {
+		t.Fatalf("expected fail-open warning on traversal EVENT_PATH, got code=%d out=%q", code, stdout.String())
+	}
+}

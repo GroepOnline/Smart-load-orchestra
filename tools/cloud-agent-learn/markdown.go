@@ -387,9 +387,13 @@ func lintLayer(layer string) []string {
 	var errs []string
 	if raw, err := os.ReadFile(filepath.Join(md, "CHANGELOG.md")); err == nil {
 		errs = append(errs, lintChangelog(layer, string(raw))...)
+	} else if !os.IsNotExist(err) {
+		errs = append(errs, fmt.Sprintf("%s CHANGELOG.md: cannot read: %v", layer, err))
 	}
 	if raw, err := os.ReadFile(filepath.Join(md, "LEARNED.md")); err == nil {
 		errs = append(errs, lintLearned(layer, string(raw))...)
+	} else if !os.IsNotExist(err) {
+		errs = append(errs, fmt.Sprintf("%s LEARNED.md: cannot read: %v", layer, err))
 	}
 	return errs
 }

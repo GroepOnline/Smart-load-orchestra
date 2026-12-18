@@ -57,6 +57,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func resolveShardPath(dir, shardName string) (string, error) {
+	if filepath.IsAbs(shardName) || containsParentTraversal(shardName) {
+		return "", fmt.Errorf("path must stay inside the catalog directory")
+	}
+	absDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(absDir, shardName))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(absDir, resolved)
+	if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path must stay inside the catalog directory")
+	}
+	return resolved, nil
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }

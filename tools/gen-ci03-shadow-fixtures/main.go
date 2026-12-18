@@ -80,7 +80,30 @@ func loadCohort(path string) (cohortManifest, error) {
 		}
 		seen[key] = true
 	}
+	if err := validateCohortCoverage(c); err != nil {
+		return cohortManifest{}, err
+	}
 	return c, nil
+}
+
+func validateCohortCoverage(c cohortManifest) error {
+	supportedEventTypes := make(map[string]bool, len(events))
+	supportedInjections := make(map[string]bool, len(events))
+	for _, ev := range events {
+		supportedEventTypes[ev.eventType] = true
+		supportedInjections[ev.injection] = true
+	}
+	for _, et := range c.RequiredEventTypes {
+		if !supportedEventTypes[et] {
+			return fmt.Errorf("shadow cohort required_event_types contains unsupported event type %q", et)
+		}
+	}
+	for _, inj := range c.RequiredInjections {
+		if !supportedInjections[inj] {
+			return fmt.Errorf("shadow cohort required_injections contains unsupported injection %q", inj)
+		}
+	}
+	return nil
 }
 
 func outcomeClass(outcome, injection string) string {
@@ -267,6 +290,18 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	problems := checkFixtures(fixtureDir, files, names)
+	if len(problems) > 0 {
+		for _, p := range problems {
+			_, _ = fmt.Fprintln(stderr, p)
+		}
+		return 1
+	}
+	_, _ = fmt.Fprintf(stdout, "ci03 shadow fixtures ok: comparisons=%d injections=7 event_types=3 outcomes=4 gates=%d\n", comparisons, len(cohort.RequiredGates))
+	return 0
+}
+
+func checkFixtures(fixtureDir string, files map[string][]byte, names []string) []string {
 	var problems []string
 	for _, name := range names {
 		full := filepath.Join(fixtureDir, name)
@@ -279,14 +314,14 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 			problems = append(problems, fmt.Sprintf("fixture docs/ci03/shadow-fixture/%s is stale; run go run ./tools/gen-ci03-shadow-fixtures --write", name))
 		}
 	}
-	if len(problems) > 0 {
-		for _, p := range problems {
-			_, _ = fmt.Fprintln(stderr, p)
+	if entries, err := os.ReadDir(fixtureDir); err == nil {
+		for _, entry := range entries {
+			if _, expected := files[entry.Name()]; !expected {
+				problems = append(problems, fmt.Sprintf("unexpected fixture entry docs/ci03/shadow-fixture/%s", entry.Name()))
+			}
 		}
-		return 1
 	}
-	_, _ = fmt.Fprintf(stdout, "ci03 shadow fixtures ok: comparisons=%d injections=7 event_types=3 outcomes=4 gates=%d\n", comparisons, len(cohort.RequiredGates))
-	return 0
+	return problems
 }
 
 func main() {

@@ -297,4 +297,20 @@ func TestShardTraversalAndMissingFile(t *testing.T) {
 	if code := run([]string{filepath.Join(dir, "missing.json")}, &stdout, &stderr2); code != 2 {
 		t.Fatalf("expected exit 2 for missing file, got %d", code)
 	}
+
+	// Symlink inside catalog dir pointing outside must be rejected.
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "outside.json")
+	if err := os.WriteFile(outsideFile, []byte("[]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(dir, "escape-link.json")
+	if err := os.Symlink(outsideFile, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	catalog["workload_shards"] = []any{map[string]any{"path": "escape-link.json", "workload_count": 0, "sha256": strings.Repeat("b", 64)}}
+	code, _, stderr = runCheckerOnCatalog(t, dir, catalog)
+	if code != 2 || !strings.Contains(stderr, "must stay inside") {
+		t.Fatalf("expected exit 2 symlink containment error, got %d: %s", code, stderr)
+	}
 }

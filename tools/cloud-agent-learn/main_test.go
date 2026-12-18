@@ -445,3 +445,66 @@ func TestEdgeCasesAndDeadLetter(t *testing.T) {
 		t.Fatalf("expandHome failed: %s", got)
 	}
 }
+
+func TestReviewFixesForLearnLogsAndExternalOps(t *testing.T) {
+	_, repo := setupTempRepo(t)
+
+	// 1. cmdExternalStatus must reject unsafe webhook URLs.
+	t.Setenv("CHEF_LEARN_WEBHOOK_URL", "http://example.com/hook")
+	if c, out, _ := runCLI("external-status", "--json"); c != 0 || !strings.Contains(out, `"configured":false`) {
+		t.Fatalf("expected configured=false for plain http non-localhost webhook, got %d %s", c, out)
+	}
+
+	// 2. lintLayer must fail when CHANGELOG.md or LEARNED.md cannot be read (e.g. directory).
+	mdDir := filepath.Join(repo, ".agents", "learn")
+	if err := os.MkdirAll(filepath.Join(mdDir, "CHANGELOG.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(mdDir, "LEARNED.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c, out, _ := runCLI("lint", "--layer", "repo")
+	if c != 2 || !strings.Contains(out, "CHANGELOG.md: cannot read") || !strings.Contains(out, "LEARNED.md: cannot read") {
+		t.Fatalf("expected lint exit 2 with read errors, got %d: %s", c, out)
+	}
+
+	// 3. cmdOps must still dispatch webhook even when writeOpsLayers fails.
+	var received int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		received++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	t.Setenv("CHEF_LEARN_WEBHOOK_URL", srv.URL)
+	opPath, err := opsPath("repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(opPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := runCLI("ops", "--layer", "repo", "--event", "write-fail-webhook"); c != 1 {
+		t.Fatalf("expected exit 1 when ops log path is a directory, got %d", c)
+	}
+	if received != 1 {
+		t.Fatalf("expected webhook to be dispatched despite writeOpsLayers failure, got %d calls", received)
+	}
+
+	// 4. rotateOps must use atomicWrite and return error on rename failure without truncating the live log.
+	logFile := filepath.Join(t.TempDir(), "operations.log")
+	big := strings.Repeat("{\"line\":1}\n", opsMaxBytes/10+5)
+	if err := os.WriteFile(logFile, []byte(big), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origRename := renameFileFn
+	renameFileFn = func(_, _ string) error { return os.ErrPermission }
+	err = rotateOps(logFile)
+	renameFileFn = origRename
+	if err == nil {
+		t.Fatal("expected rotateOps error when rename fails")
+	}
+	after, readErr := os.ReadFile(logFile)
+	if readErr != nil || len(after) != len(big) {
+		t.Fatalf("expected original log preserved on failed rotation, got len=%d want=%d err=%v", len(after), len(big), readErr)
+	}
+}

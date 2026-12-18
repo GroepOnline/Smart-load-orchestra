@@ -39,18 +39,20 @@ func unknownKeys(m map[string]any, allowed map[string]bool) []string {
 	return out
 }
 
-func stringSlice(v any) []string {
+func stringSlice(v any) ([]string, bool) {
 	raw, ok := v.([]any)
 	if !ok {
-		return nil
+		return nil, false
 	}
 	out := make([]string, 0, len(raw))
 	for _, item := range raw {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
+		s, ok := item.(string)
+		if !ok {
+			return nil, false
 		}
+		out = append(out, s)
 	}
-	return out
+	return out, true
 }
 
 func sortedCopy(in []string) []string {
@@ -92,29 +94,7 @@ func validateCanaryAlignment(cohort, policy map[string]any) ([]string, int) {
 	return problems, percent
 }
 
-func validateSelector(cohort, selector map[string]any, schemaVersion string) []string {
-	var problems []string
-	if unk := unknownKeys(selector, selectorKeys); len(unk) > 0 {
-		problems = append(problems, fmt.Sprintf("canary selector has unknown fields %v", unk))
-	}
-	if selector["admission"] != nil && schemaVersion != "1.2" {
-		problems = append(problems, "canary selector admission requires schema_version 1.2")
-	}
-	repo, _ := cohort["repo"].(string)
-	labels := stringSlice(cohort["runner_labels"])
-	if !slices.Equal(stringSlice(selector["repos"]), []string{repo}) {
-		problems = append(problems, fmt.Sprintf("canary selector repos must exactly contain cohort repo %s", repo))
-	}
-	if !slices.Equal(sortedCopy(stringSlice(selector["labels"])), sortedCopy(labels)) {
-		problems = append(problems, fmt.Sprintf("canary selector labels must exactly match cohort runner_labels %v", labels))
-	}
-	if selector["label_mode"] != "all" {
-		problems = append(problems, "canary selector label_mode must be all")
-	}
-	workflowName, _ := cohort["workflow_name"].(string)
-	if !slices.Equal(stringSlice(selector["workflows"]), []string{workflowName}) {
-		problems = append(problems, fmt.Sprintf("canary selector workflows must exactly contain cohort workflow_name %s", workflowName))
-	}
+func expectedCohortGates(cohort map[string]any) []string {
 	rawGates, _ := cohort["required_gates"].([]any)
 	var expectedJobs []string
 	for _, item := range rawGates {
@@ -125,7 +105,34 @@ func validateSelector(cohort, selector map[string]any, schemaVersion string) []s
 		}
 	}
 	sort.Strings(expectedJobs)
-	if !slices.Equal(sortedCopy(stringSlice(selector["jobs"])), expectedJobs) {
+	return expectedJobs
+}
+
+func validateSelector(cohort, selector map[string]any, schemaVersion string) []string {
+	var problems []string
+	if unk := unknownKeys(selector, selectorKeys); len(unk) > 0 {
+		problems = append(problems, fmt.Sprintf("canary selector has unknown fields %v", unk))
+	}
+	if selector["admission"] != nil && schemaVersion != "1.2" {
+		problems = append(problems, "canary selector admission requires schema_version 1.2")
+	}
+	repo, _ := cohort["repo"].(string)
+	labels, _ := stringSlice(cohort["runner_labels"])
+	if repos, ok := stringSlice(selector["repos"]); !ok || !slices.Equal(repos, []string{repo}) {
+		problems = append(problems, fmt.Sprintf("canary selector repos must exactly contain cohort repo %s", repo))
+	}
+	if selLabels, ok := stringSlice(selector["labels"]); !ok || !slices.Equal(sortedCopy(selLabels), sortedCopy(labels)) {
+		problems = append(problems, fmt.Sprintf("canary selector labels must exactly match cohort runner_labels %v", labels))
+	}
+	if selector["label_mode"] != "all" {
+		problems = append(problems, "canary selector label_mode must be all")
+	}
+	workflowName, _ := cohort["workflow_name"].(string)
+	if workflows, ok := stringSlice(selector["workflows"]); !ok || !slices.Equal(workflows, []string{workflowName}) {
+		problems = append(problems, fmt.Sprintf("canary selector workflows must exactly contain cohort workflow_name %s", workflowName))
+	}
+	expectedJobs := expectedCohortGates(cohort)
+	if jobs, ok := stringSlice(selector["jobs"]); !ok || !slices.Equal(sortedCopy(jobs), expectedJobs) {
 		problems = append(problems, fmt.Sprintf("canary selector jobs must exactly match cohort required gate names %v", expectedJobs))
 	}
 	return problems
@@ -157,8 +164,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	sel := policy["selectors"].([]any)[0].(map[string]any)
-	jobs := sortedCopy(stringSlice(sel["jobs"]))
-	labels := stringSlice(cohort["runner_labels"])
+	selJobs, _ := stringSlice(sel["jobs"])
+	jobs := sortedCopy(selJobs)
+	labels, _ := stringSlice(cohort["runner_labels"])
 	_, _ = fmt.Fprintf(stdout, "ci03 shadow canary alignment ok: repo=%s workflow=%s jobs=%s labels=%s mode=shadow percent=%d\n",
 		cohort["repo"], cohort["workflow_name"], strings.Join(jobs, ","), strings.Join(labels, ","), percent)
 	return 0
