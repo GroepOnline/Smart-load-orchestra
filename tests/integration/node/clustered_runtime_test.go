@@ -7,7 +7,6 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,25 +23,16 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/lestrrat-go/jwx/v4/jwt"
 	"github.com/redis/go-redis/v9"
-	"github.com/testcontainers/testcontainers-go"
 )
 
-func clusteredClient(t *testing.T, cluster *valkeyCluster, user string) *redis.ClusterClient {
+func clusteredClient(t *testing.T, cluster *harness.ValkeyCluster, user string) *redis.ClusterClient {
 	t.Helper()
 	return redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs:    cluster.addrs(),
-		Dialer:   cluster.dial,
+		Addrs:    cluster.Addrs(),
+		Dialer:   cluster.Dial,
 		Username: user,
-		Password: cluster.password(t, user),
+		Password: cluster.Password(t, user),
 	})
-}
-
-func clusterAddressMap(cluster *valkeyCluster) string {
-	parts := make([]string, 0, len(cluster.ports))
-	for i, port := range cluster.ports {
-		parts = append(parts, net.JoinHostPort(cluster.ip, strconv.Itoa(port))+"="+cluster.published[i])
-	}
-	return strings.Join(parts, ",")
 }
 
 func scopedTokenWithExpiry(t *testing.T, key ed25519.PrivateKey, issuer, subject, scope string, expiresAt time.Time) string {
@@ -236,23 +226,16 @@ func countOfferedAttempts(t *testing.T, base, operator, jobID string) int {
 // fencing after lease expiry, and exactly-once budget settlement on retry.
 func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	runnerBin := harness.BuildRunner(t)
-	cluster := startValkeyCluster(t)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if err := cluster.container.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
-			t.Errorf("terminate cluster: %v", err)
-		}
-	})
+	cluster := harness.StartValkeyCluster(t)
 
-	admin := redis.NewClient(&redis.Options{Addr: cluster.published[0], Username: cluster.adminUser, Password: cluster.adminPassword})
+	admin := redis.NewClient(&redis.Options{Addr: cluster.PublishedAddrs()[0], Username: cluster.AdminUser(), Password: cluster.AdminPassword()})
 	aclList, err := admin.Do(t.Context(), "ACL", "LIST").StringSlice()
 	_ = admin.Close()
 	if err != nil {
 		t.Fatalf("acl list: %v", err)
 	}
 	aclText := strings.Join(aclList, "\n")
-	for _, role := range canonicalACLRoles {
+	for _, role := range harness.CanonicalACLRoles {
 		if !strings.Contains(aclText, "user "+role+" ") {
 			t.Fatalf("canonical ACL role %q missing from cluster ACLs:\n%s", role, aclText)
 		}
@@ -263,17 +246,17 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 
 	controlClient := clusteredClient(t, cluster, "acl_control")
 	defer func() { _ = controlClient.Close() }()
-	observer := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs(), Dialer: cluster.dial, Username: cluster.adminUser, Password: cluster.adminPassword})
+	observer := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.Addrs(), Dialer: cluster.Dial, Username: cluster.AdminUser(), Password: cluster.AdminPassword()})
 	defer func() { _ = observer.Close() }()
 	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithSlots(t, redisstore.NewClusterPin(controlClient))
 
 	jwks, key, _ := harness.StartJWKS(t)
 	base := harness.StartControlPlanesWithEnv(t, "", jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_REDIS_CLUSTER_ENABLED":  "true",
-		"CHEF_REDIS_CLUSTER_ADDRS":    strings.Join(cluster.addrs(), ","),
-		"CHEF_REDIS_CLUSTER_ADDR_MAP": clusterAddressMap(cluster),
+		"CHEF_REDIS_CLUSTER_ADDRS":    strings.Join(cluster.Addrs(), ","),
+		"CHEF_REDIS_CLUSTER_ADDR_MAP": cluster.AddressMap(),
 		"CHEF_REDIS_ACL_USER":         "acl_control",
-		"CHEF_REDIS_ACL_PASSWORD":     cluster.password(t, "acl_control"),
+		"CHEF_REDIS_ACL_PASSWORD":     cluster.Password(t, "acl_control"),
 		"CHEF_ACCEPT_TTL_MS":          "5000",
 		"CHEF_RUNNING_LEASE_TTL_MS":   "3000",
 		"CHEF_REAPER_INTERVAL_MS":     "100",

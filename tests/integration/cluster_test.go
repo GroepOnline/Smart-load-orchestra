@@ -10,9 +10,9 @@ import (
 
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
-)
 
-const image = "valkey/valkey@sha256:3ab0eca823ebbf0fe352476ebac330ac9e5f14b592b9a954eab296d341e81b0e"
+	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
+)
 
 func TestM0ValkeyCluster(t *testing.T) {
 	const startCluster = `
@@ -38,7 +38,7 @@ for attempt in $(seq 1 60); do
 done
 exit 1
 `
-	cluster, err := testcontainers.Run(t.Context(), image,
+	cluster, err := testcontainers.Run(t.Context(), harness.ValkeyTestImage,
 		testcontainers.WithEntrypoint("sh", "-ec"),
 		testcontainers.WithCmd(startCluster),
 		testcontainers.WithWaitStrategy(wait.ForLog("M0 cluster ready").WithStartupTimeout(90*time.Second)),
