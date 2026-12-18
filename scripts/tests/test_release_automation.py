@@ -464,6 +464,93 @@ class ReleaseEvidenceProfileTests(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, expected, result.stderr)
 
+    def test_workflow_profile_resolution_matches_validator_and_rejects_out_of_range(
+        self,
+    ):
+        import re
+
+        auto_tag_doc = yaml.safe_load(
+            (ROOT / ".github/workflows/auto-tag.yml").read_text()
+        )
+        auto_tag_compute = next(
+            step["run"]
+            for step in auto_tag_doc["jobs"]["auto-tag"]["steps"]
+            if step.get("name")
+            == "Validate verified main commit and compute next SemVer"
+        )
+        verify_resolve = next(
+            step["run"]
+            for step in VERIFY_JOBS["native-amd64"]["steps"]
+            if step.get("name") == "Resolve active milestone verification profile"
+        )
+        validator_spec = importlib.util.spec_from_file_location(
+            "validate_release_evidence", ROOT / "tools/validate-release-evidence.py"
+        )
+        validator = importlib.util.module_from_spec(validator_spec)
+        validator_spec.loader.exec_module(validator)
+
+        auto_match = re.search(
+            r'\[\[ ! "\$expected_profile" =~ (\^[^]]+\]\$) \]\]', auto_tag_compute
+        )
+        verify_match = re.search(
+            r'\[\[ ! "\$profile" =~ (\^[^]]+\]\$) \]\]', verify_resolve
+        )
+        self.assertIsNotNone(auto_match, "auto-tag.yml profile regex missing")
+        self.assertIsNotNone(verify_match, "verify.yml profile regex missing")
+        auto_re = re.compile(auto_match.group(1))
+        verify_re = re.compile(verify_match.group(1))
+
+        # Bounded sweep across valid (m0..m4), reserved/out-of-range (m5..m12), and malformed profiles.
+        candidates = [f"m{i}" for i in range(13)] + ["m04", "m40", "v4", ""]
+        for candidate in candidates:
+            expected_valid = candidate in {"m0", "m1", "m2", "m3", "m4"}
+            with self.subTest(candidate=candidate):
+                self.assertEqual(bool(validator.VALID_PROFILE_RE.fullmatch(candidate)), expected_valid)
+                self.assertEqual(bool(auto_re.fullmatch(candidate)), expected_valid)
+                self.assertEqual(bool(verify_re.fullmatch(candidate)), expected_valid)
+
+        # Execute the real verify.yml resolution step and validator CLI on m4, m5, and m10.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            github_env = tmp_path / "github_env"
+            github_output = tmp_path / "github_output"
+            evidence_path = tmp_path / "milestone-evidence.json"
+
+            for profile, expected_rc in (("m4", 0), ("m5", 1), ("m10", 1)):
+                with self.subTest(resolved_profile=profile):
+                    github_env.write_text("")
+                    github_output.write_text("")
+                    env = {
+                        **os.environ,
+                        "INPUT_VERIFY_PROFILE": profile,
+                        "GITHUB_ENV": str(github_env),
+                        "GITHUB_OUTPUT": str(github_output),
+                    }
+                    res = subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", verify_resolve],
+                        cwd=ROOT,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(res.returncode, expected_rc, res.stderr + res.stdout)
+
+                    evidence_path.write_text(json.dumps(self.evidence(profile)))
+                    val = subprocess.run(
+                        [
+                            *VALIDATE,
+                            "--evidence",
+                            evidence_path,
+                            "--run-id",
+                            "7",
+                            "--expected-profile",
+                            profile,
+                        ],
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(val.returncode, expected_rc, val.stderr)
+
 
 class ReleaseArtifactContractTests(unittest.TestCase):
     def test_release_scripts_are_executable(self):

@@ -65,8 +65,9 @@ publication as a substitute for that workflow.
 workflow run for a `main` push, or manually through `workflow_dispatch` with an
 optional `target_sha` and `dry_run`. It waits up to a bounded ten minutes for
 still-pending required checks (including `Structural hygiene`) while rejecting
-failed checks immediately, then requires a valid `milestone-evidence` artifact at
-profile `m4` on the target commit. It computes the next tag from the highest
+failed checks immediately, then requires a valid `milestone-evidence` artifact
+at the active milestone profile dynamically derived from `VERIFY_PROFILE` in
+`GNUmakefile` on the target commit. It computes the next tag from the highest
 reachable `v*` baseline tag and Conventional Commits in `tools/next-semver.py`.
 While the active milestone profile (`VERIFY_PROFILE` in `GNUmakefile`) is in effect it preserves the corresponding `-m<N>` prerelease suffix, including
 breaking-change bumps, and fails closed when that suffix or evidence is missing.

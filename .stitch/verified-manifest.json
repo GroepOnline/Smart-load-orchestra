@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "0cf3e9905a94a6ae9a26e12a5916eb91b1a27aad",
   "base_tree_sha": "c91c42e8172f08ba0bd78863b00c4420c3da6eeb",
-  "diff_digest_sha256": "bdadd0b5a2d04dce8e57ef8857b256f00d40bfc6cec2a755eb96ce527baa61d3",
+  "diff_digest_sha256": "796e74af276ca87267975b0c990beb789c64e557dfcfbba296114738c2a05a95",
   "checks": [
     "domain-proof",
     "go-build",
@@ -34,7 +34,7 @@
     {
       "path": ".github/workflows/auto-tag.yml",
       "status": "A",
-      "sha256": "ee65d8b0a99bacb5d818d19be31301aea97e24696625ced62a500247d511c252"
+      "sha256": "2d80bcb648b0b15b726f89d32d70ff063f96f5dfa20b8fe8c683fbd2eb31914e"
     },
     {
       "path": ".github/workflows/error-to-insight.yml",
@@ -54,7 +54,7 @@
     {
       "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "13805427c6bed7d70882cd27c29f4636211727593e18b7756d828e75600ec714"
+      "sha256": "30278f545fa9f15b19534a90c7057c0b1470d23c11e194d0b20259ce11314d7a"
     },
     {
       "path": ".pre-commit-config.yaml",
@@ -67,19 +67,24 @@
       "sha256": "0f30e6ad440b9b80c2030ddf5d0f0d7d555a2e39dccc1e1c57ab4b63520d93d9"
     },
     {
+      "path": "README.md",
+      "status": "M",
+      "sha256": "e84b9aae12b1e0cddc05026fb922d7ddc56314706040d90cdf73b0c9ceac4186"
+    },
+    {
       "path": "docs/MILESTONE-VERIFICATION.md",
       "status": "M",
-      "sha256": "dae55be49a4d52da5e9d06bcae7fde15e4997339d9f2ede279fe4e2206b973f3"
+      "sha256": "943224a33f3c64c9d9c1409f05e8e02fca82a641da87b2fc1c95ec6376ada610"
     },
     {
       "path": "docs/RELEASE.md",
       "status": "M",
-      "sha256": "3ad097d74e37115322f293ccb84485847c5f4dc614c5b7081c589bf7be7ddc81"
+      "sha256": "f9f83792d15202fb7b9cff7b6d9930f557e8ac969a93d426dff32672acafa780"
     },
     {
       "path": "scripts/tests/test_release_automation.py",
       "status": "A",
-      "sha256": "fd313d90770fc22a550090f2196bedf9c6216b7d26733de462746ddd26e16fb1"
+      "sha256": "164065da64f963fcdda13b55d4eb4ed7b0ed945c5c306411aab6745c0e9b06c2"
     },
     {
       "path": "scripts/verify-gate.sh",
@@ -100,6 +105,11 @@
       "path": "tools/next-semver.py",
       "status": "A",
       "sha256": "bf166b9dc983653612b64a59ff47981b968907767bf2394646165ff12d9f703f"
+    },
+    {
+      "path": "tools/validate-release-evidence.py",
+      "status": "M",
+      "sha256": "0e84fe1549ddbb3c057cf0cde5fd1b11803891d7f964996b74d035a8b65541df"
     },
     {
       "path": "tools/verify-candidate.sh",

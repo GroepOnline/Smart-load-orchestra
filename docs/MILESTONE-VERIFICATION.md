@@ -33,7 +33,7 @@ VERIFY_PROFILE=m4 make verify
 - `verify-cluster`
 - `verify`
 
-De workflow gebruikt standaard profiel `m4`; `workflow_dispatch` kan expliciet een lager profiel kiezen voor historische reproduceerbaarheid. De aggregatiejob schrijft na groene lanes een artifact `milestone-evidence` met schema-versie, profiel, exacte `github.sha`, run-id en de vereiste check-namen. Het artifact is bewijsmetadata, geen vervanging voor de checks zelf.
+De workflow leidt het actieve verificatieprofiel standaard dynamisch af uit `VERIFY_PROFILE` in `GNUmakefile`; `workflow_dispatch` kan optioneel een expliciet cumulatief profiel (`m0`–`m4`) meegeven voor historische reproduceerbaarheid. De aggregatiejob schrijft na groene lanes een artifact `milestone-evidence` met schema-versie, profiel, exacte `github.sha`, run-id en de vereiste check-namen. Het artifact is bewijsmetadata, geen vervanging voor de checks zelf.
 
 ## Release-evidence gate
 
@@ -61,7 +61,7 @@ Het releaseproces legt het gevalideerde profiel ook in de release notes vast. Li
 Een profielverhoging mag alleen in dezelfde PR als het nieuwe bewijs landen:
 
 1. Voeg de ontbrekende integratie- of acceptatietests toe.
-2. Verhoog `VERIFY_PROFILE` in `GNUmakefile` en de default in `.github/workflows/verify.yml`.
+2. Verhoog `VERIFY_PROFILE` in `GNUmakefile` (zowel `.github/workflows/verify.yml` als `.github/workflows/auto-tag.yml` leiden het actieve profiel hieruit af).
 3. Bewijs alle vijf bestaande verificatiefasen en beide native architecturen op exact-head CI.
 4. Werk dit document, `docs/RELEASE.md` en `docs/READINESS.md` in dezelfde PR bij.
 
