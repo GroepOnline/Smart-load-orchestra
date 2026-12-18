@@ -49,3 +49,38 @@ func TestCLIWhoamiWithOAuthTokenSourceAnd401Retry(t *testing.T) {
 		t.Fatalf("tokenCalls = %d; want 2", got)
 	}
 }
+
+func TestRedactCredentialWithPreservesUnrelatedRedactedText(t *testing.T) {
+	const input = `{"note":"user wrote [redacted] literally"}`
+
+	if got := redactCredentialWith(nil, input, ""); got != input {
+		t.Fatalf("no creds: got %q; want unchanged %q", got, input)
+	}
+	if got := redactCredentialWith(auth.NewStaticTokenSource(""), input, ""); got != input {
+		t.Fatalf("empty static source: got %q; want unchanged %q", got, input)
+	}
+	if got := redactCredentialWith(auth.NewStaticTokenSource("other-secret"), input, "other-secret"); got != input {
+		t.Fatalf("unmatched secret: got %q; want unchanged %q", got, input)
+	}
+
+	const withSecret = `{"note":"keep [redacted] and hide my-secret-val"}`
+	wantWithSecret := `{"note":"keep [redacted] and hide [REDACTED]"}`
+	if got := redactCredentialWith(auth.NewStaticTokenSource("my-secret-val"), withSecret, "my-secret-val"); got != wantWithSecret {
+		t.Fatalf("matched static secret: got %q; want %q", got, wantWithSecret)
+	}
+
+	oauthTS, err := auth.NewOAuthTokenSource(auth.OAuthTokenSourceConfig{
+		TokenURL:     "https://auth.example.invalid/oauth/token",
+		ClientID:     "svc-cli",
+		ClientSecret: "oauth-secret-val",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := redactCredentialWith(oauthTS, input, ""); got != input {
+		t.Fatalf("unmatched oauth secret: got %q; want unchanged %q", got, input)
+	}
+	if got := redactCredentialWith(oauthTS, "leak oauth-secret-val here", ""); got != "leak [REDACTED] here" {
+		t.Fatalf("matched oauth secret: got %q; want %q", got, "leak [REDACTED] here")
+	}
+}

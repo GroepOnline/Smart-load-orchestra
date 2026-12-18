@@ -32,10 +32,39 @@ func resolveAssertionSigner(explicit crypto.Signer, pemBytes []byte) (crypto.Sig
 }
 
 func parsePrivateKeyPEM(pemBytes []byte) (crypto.Signer, error) {
-	block, _ := pem.Decode(pemBytes)
-	if block == nil {
+	var (
+		foundBlock bool
+		firstErr   error
+	)
+	rest := pemBytes
+	for len(rest) > 0 {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		foundBlock = true
+		if block.Type == "EC PARAMETERS" {
+			continue
+		}
+		signer, err := parsePrivateKeyPEMBlock(block)
+		if err == nil {
+			return signer, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	if !foundBlock {
 		return nil, errors.New("auth: private key is not valid PEM")
 	}
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return nil, errors.New("auth: failed to parse private key PEM (want ES256 P-256 or Ed25519)")
+}
+
+func parsePrivateKeyPEMBlock(block *pem.Block) (crypto.Signer, error) {
 	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
 		signer, ok := key.(crypto.Signer)
 		if !ok {

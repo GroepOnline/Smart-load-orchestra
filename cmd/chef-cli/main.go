@@ -252,13 +252,20 @@ func redactCredential(value string) string {
 }
 
 func redactCredentialWith(ts auth.TokenSource, value, token string) string {
-	out := auth.RedactTokenSource(ts, value, token)
+	out := value
 	if token != "" {
 		encoded, _ := json.Marshal(token)
 		escaped := string(encoded[1 : len(encoded)-1])
 		out = strings.NewReplacer(token, "[REDACTED]", escaped, "[REDACTED]").Replace(out)
 	}
-	return strings.ReplaceAll(out, "[redacted]", "[REDACTED]")
+	if ts == nil {
+		return out
+	}
+	redacted := auth.RedactTokenSource(ts, out, "")
+	if redacted == out {
+		return out
+	}
+	return strings.ReplaceAll(redacted, "[redacted]", "[REDACTED]")
 }
 
 // readBody drains a response body, always closing it, with a size cap so a

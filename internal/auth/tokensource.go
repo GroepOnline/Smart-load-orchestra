@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -543,6 +544,10 @@ func (s *OAuthTokenSource) parseTokenResponse(statusCode int, raw []byte, assert
 	}
 	if parsed.ExpiresIn <= 0 {
 		return "", 0, errors.New("auth: oauth token response missing positive expires_in")
+	}
+	const maxExpiresInSeconds = math.MaxInt64 / int64(time.Second)
+	if parsed.ExpiresIn > maxExpiresInSeconds {
+		return tok, time.Duration(maxExpiresInSeconds) * time.Second, nil
 	}
 	return tok, time.Duration(parsed.ExpiresIn) * time.Second, nil
 }

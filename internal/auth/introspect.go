@@ -127,14 +127,14 @@ func formatBasicClientAuth(clientID, clientSecret string) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(raw))
 }
 
-func (i *Introspector) redactError(err error) string {
+func (i *Introspector) redactError(err error) error {
 	msg := err.Error()
 	for _, secret := range i.redactSecrets {
 		if secret != "" {
 			msg = strings.ReplaceAll(msg, secret, "[redacted]")
 		}
 	}
-	return msg
+	return &redactedError{msg: msg, cause: err}
 }
 
 func (i *Introspector) buildRequest(ctx context.Context, token string) (*http.Request, error) {
@@ -145,7 +145,7 @@ func (i *Introspector) buildRequest(ctx context.Context, token string) (*http.Re
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, i.cfg.URL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrIntrospectionUnavailable, i.redactError(err))
+		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
 	}
 	for name, values := range i.cfg.Headers {
 		for _, value := range values {
@@ -185,7 +185,7 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 	}
 	res, err := i.cfg.Client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrIntrospectionUnavailable, i.redactError(err))
+		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
@@ -193,7 +193,7 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 	}
 	payload, err := io.ReadAll(io.LimitReader(res.Body, i.cfg.MaxBodyBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrIntrospectionUnavailable, i.redactError(err))
+		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
 	}
 	if int64(len(payload)) > i.cfg.MaxBodyBytes {
 		return nil, fmt.Errorf("%w: response exceeds configured byte limit", ErrIntrospectionUnavailable)

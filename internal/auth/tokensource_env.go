@@ -112,35 +112,46 @@ func readOptionalSecret(flagVal, flagFile, envVal, envFile string) (string, erro
 	if v := strings.TrimRight(flagVal, " \t\r\n"); v != "" {
 		return v, nil
 	}
+	if path := strings.TrimSpace(flagFile); path != "" {
+		return readTrimmedSecretFile(path, "client secret file flag")
+	}
 	if v := strings.TrimRight(os.Getenv(envVal), " \t\r\n"); v != "" {
 		return v, nil
 	}
-	path := firstTrimmed(flagFile, os.Getenv(envFile))
-	if path == "" {
-		return "", nil
+	if path := strings.TrimSpace(os.Getenv(envFile)); path != "" {
+		return readTrimmedSecretFile(path, envFile)
 	}
+	return "", nil
+}
+
+func readTrimmedSecretFile(path, source string) (string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("auth: read %s: %w", envFile, err)
+		return "", fmt.Errorf("auth: read %s: %w", source, err)
 	}
 	secret := strings.TrimRight(string(raw), " \t\r\n")
 	if secret == "" {
-		return "", fmt.Errorf("auth: %s is empty", envFile)
+		return "", fmt.Errorf("auth: %s is empty", source)
 	}
 	return secret, nil
 }
 
 func readOptionalKeyFile(flagFile, envFile string) ([]byte, error) {
-	path := firstTrimmed(flagFile, os.Getenv(envFile))
+	path := strings.TrimSpace(flagFile)
+	source := "private key file flag"
+	if path == "" {
+		path = strings.TrimSpace(os.Getenv(envFile))
+		source = envFile
+	}
 	if path == "" {
 		return nil, nil
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("auth: read %s: %w", envFile, err)
+		return nil, fmt.Errorf("auth: read %s: %w", source, err)
 	}
 	if strings.TrimSpace(string(raw)) == "" {
-		return nil, fmt.Errorf("auth: %s is empty", envFile)
+		return nil, fmt.Errorf("auth: %s is empty", source)
 	}
 	return raw, nil
 }

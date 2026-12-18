@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -606,6 +608,40 @@ func TestIntrospectClientSecretPostAnd401Redaction(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), clientSecret) || strings.Contains(err.Error(), "Basic ") {
 		t.Fatalf("transport error leaked credentials: %v", err)
+	}
+}
+
+func TestIntrospectPreservesErrorChainWhileRedactingSecret(t *testing.T) {
+	const (
+		clientID     = "svc-timeout"
+		clientSecret = "timeout-secret-val"
+	)
+	doer := doerFunc(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("request with %s failed: %w", clientSecret, context.DeadlineExceeded)
+	})
+	intro, err := NewIntrospector(IntrospectorConfig{
+		URL:          "http://example.invalid/introspect",
+		Client:       doer,
+		Timeout:      time.Second,
+		MaxBodyBytes: 1 << 20,
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = intro.Introspect(t.Context(), "opaque-tok")
+	if !errors.Is(err, ErrIntrospectionUnavailable) {
+		t.Fatalf("err = %v; want ErrIntrospectionUnavailable", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("errors.Is(err, context.DeadlineExceeded) = false; err = %v", err)
+	}
+	if strings.Contains(err.Error(), clientSecret) {
+		t.Fatalf("error leaked client secret: %v", err)
+	}
+	if !strings.Contains(err.Error(), "[redacted]") {
+		t.Fatalf("error missing [redacted] marker: %v", err)
 	}
 }
 

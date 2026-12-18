@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -497,6 +498,151 @@ func TestOAuthTokenSourceValidationAndEnvLoader(t *testing.T) {
 	}
 	if staticTS.Invalidate("static-fallback-tok") {
 		t.Fatal("StaticTokenSource.Invalidate must return false")
+	}
+}
+
+func TestNewTokenSourceFromEnvClientSecretFileFlagBeatsEnvSecret(t *testing.T) {
+	var gotSecret string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		gotSecret = r.PostForm.Get("client_secret")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "flag-wins-tok", "expires_in": 300})
+	}))
+	t.Cleanup(srv.Close)
+
+	secretFile := filepath.Join(t.TempDir(), "client-secret")
+	if err := os.WriteFile(secretFile, []byte("flag-file-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvAuthTokenURL, srv.URL+"/oauth/token")
+	t.Setenv(EnvAuthClientID, "svc-flag")
+	t.Setenv(EnvAuthClientSecret, "env-inline-secret")
+	t.Setenv(EnvAuthClientSecretFile, "")
+	t.Setenv(EnvAuthPrivateKeyFile, "")
+	t.Setenv(EnvAuthMethod, IntrospectAuthMethodPost)
+
+	ts, err := NewTokenSourceFromEnv(TokenSourceEnvOptions{
+		ClientSecretFile: secretFile,
+		Component:        "runner",
+		Version:          "1.0.0",
+	})
+	if err != nil {
+		t.Fatalf("NewTokenSourceFromEnv: %v", err)
+	}
+	if _, err := ts.Token(t.Context()); err != nil {
+		t.Fatalf("Token: %v", err)
+	}
+	if gotSecret != "flag-file-secret" {
+		t.Fatalf("client_secret = %q; want flag-file-secret (flag file must win over env secret)", gotSecret)
+	}
+}
+
+func TestTokenSourceEnvMissingAndEmptyFileErrorSource(t *testing.T) {
+	dir := t.TempDir()
+	emptyFile := filepath.Join(dir, "empty")
+	if err := os.WriteFile(emptyFile, []byte("  \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missingFile := filepath.Join(dir, "does-not-exist")
+
+	t.Setenv(EnvAuthTokenURL, "https://auth.example.invalid/oauth/token")
+	t.Setenv(EnvAuthClientID, "svc-err-src")
+	t.Setenv(EnvAuthClientSecret, "")
+	t.Setenv(EnvAuthClientSecretFile, "")
+	t.Setenv(EnvAuthPrivateKeyFile, "")
+
+	t.Run("missing client secret file flag", func(t *testing.T) {
+		_, err := NewTokenSourceFromEnv(TokenSourceEnvOptions{ClientSecretFile: missingFile})
+		if err == nil || !strings.Contains(err.Error(), "client secret file flag") || strings.Contains(err.Error(), EnvAuthClientSecretFile) {
+			t.Fatalf("err = %v; want client secret file flag without env var name", err)
+		}
+	})
+	t.Run("empty client secret file flag", func(t *testing.T) {
+		_, err := NewTokenSourceFromEnv(TokenSourceEnvOptions{ClientSecretFile: emptyFile})
+		if err == nil || !strings.Contains(err.Error(), "client secret file flag") || strings.Contains(err.Error(), EnvAuthClientSecretFile) {
+			t.Fatalf("err = %v; want client secret file flag without env var name", err)
+		}
+	})
+	t.Run("missing client secret file env", func(t *testing.T) {
+		t.Setenv(EnvAuthClientSecretFile, missingFile)
+		_, err := NewTokenSourceFromEnv(TokenSourceEnvOptions{})
+		if err == nil || !strings.Contains(err.Error(), EnvAuthClientSecretFile) {
+			t.Fatalf("err = %v; want %s", err, EnvAuthClientSecretFile)
+		}
+	})
+	t.Run("missing private key file flag", func(t *testing.T) {
+		t.Setenv(EnvAuthClientSecretFile, "")
+		_, err := NewTokenSourceFromEnv(TokenSourceEnvOptions{PrivateKeyFile: missingFile})
+		if err == nil || !strings.Contains(err.Error(), "private key file flag") || strings.Contains(err.Error(), EnvAuthPrivateKeyFile) {
+			t.Fatalf("err = %v; want private key file flag without env var name", err)
+		}
+	})
+	t.Run("empty private key file flag", func(t *testing.T) {
+		t.Setenv(EnvAuthClientSecretFile, "")
+		_, err := NewTokenSourceFromEnv(TokenSourceEnvOptions{PrivateKeyFile: emptyFile})
+		if err == nil || !strings.Contains(err.Error(), "private key file flag") || strings.Contains(err.Error(), EnvAuthPrivateKeyFile) {
+			t.Fatalf("err = %v; want private key file flag without env var name", err)
+		}
+	})
+	t.Run("missing private key file env", func(t *testing.T) {
+		t.Setenv(EnvAuthClientSecretFile, "")
+		t.Setenv(EnvAuthPrivateKeyFile, missingFile)
+		_, err := NewTokenSourceFromEnv(TokenSourceEnvOptions{})
+		if err == nil || !strings.Contains(err.Error(), EnvAuthPrivateKeyFile) {
+			t.Fatalf("err = %v; want %s", err, EnvAuthPrivateKeyFile)
+		}
+	})
+}
+
+func TestParsePrivateKeyPEMWithLeadingECParameters(t *testing.T) {
+	_, ecPEM := generateES256PEM(t, true)
+	paramsBlock := pem.EncodeToMemory(&pem.Block{
+		Type:  "EC PARAMETERS",
+		Bytes: []byte{0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07}, // prime256v1 OID
+	})
+	combined := append(paramsBlock, ecPEM...)
+
+	signer, err := parsePrivateKeyPEM(combined)
+	if err != nil {
+		t.Fatalf("parsePrivateKeyPEM with leading EC PARAMETERS failed: %v", err)
+	}
+	if _, ok := signer.(*ecdsa.PrivateKey); !ok {
+		t.Fatalf("signer type = %T; want *ecdsa.PrivateKey", signer)
+	}
+}
+
+func TestOAuthTokenSourceLargeExpiresInDoesNotOverflow(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":"long-lived-tok","token_type":"Bearer","expires_in":%d}`, int64(math.MaxInt64))
+	}))
+	t.Cleanup(srv.Close)
+
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	ts, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+		TokenURL:     srv.URL + "/oauth/token",
+		ClientID:     "svc-max-exp",
+		ClientSecret: "max-exp-secret",
+		Component:    "cli",
+		Version:      "1.0.0",
+		Clock:        func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok1, err := ts.Token(t.Context())
+	if err != nil || tok1 != "long-lived-tok" {
+		t.Fatalf("first Token = (%q, %v)", tok1, err)
+	}
+	tok2, err := ts.Token(t.Context())
+	if err != nil || tok2 != "long-lived-tok" {
+		t.Fatalf("second Token = (%q, %v)", tok2, err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("token endpoint calls = %d; want 1 (large expires_in must not overflow negative)", got)
 	}
 }
 

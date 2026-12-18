@@ -382,8 +382,9 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 		return in, err
 	}
 	hasOAuthURL := strings.TrimSpace(oauth.tokenURL) != "" || strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)) != ""
-	if endpointsRaw == "" || systemID == "" || (tokenFile == "" && !hasOAuthURL) {
-		return in, fmt.Errorf("--node-endpoints, --system-id and either --token-file or --oauth-token-url/CHEF_AUTH_TOKEN_URL are required")
+	hasEnvToken := strings.TrimSpace(os.Getenv(auth.EnvAuthToken)) != ""
+	if endpointsRaw == "" || systemID == "" || (tokenFile == "" && !hasOAuthURL && !hasEnvToken) {
+		return in, fmt.Errorf("--node-endpoints, --system-id and one of --token-file, %s, or --oauth-token-url/%s are required", auth.EnvAuthToken, auth.EnvAuthTokenURL)
 	}
 	if err := validateDerivationInput(derivation, policy); err != nil {
 		return in, err
@@ -438,8 +439,19 @@ func endpointsFromCSV(raw string) []string {
 	return endpoints
 }
 
+func runnerTokenRequestTimeout(policy runtime.RuntimePolicy) time.Duration {
+	hb := time.Duration(policy.HeartbeatIntervalMs) * time.Millisecond
+	lease := time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond
+	if hb > 0 && (lease <= 0 || hb < lease) {
+		return hb
+	}
+	if lease > 1 {
+		return lease / 2
+	}
+	return 0
+}
+
 func buildRunnerTokenSource(in attemptCLIInput) (auth.TokenSource, error) {
-	timeout := time.Duration(in.policy.RunningLeaseTTLMs) * time.Millisecond
 	return auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
 		TokenURL:         in.oauth.tokenURL,
 		ClientID:         in.oauth.clientID,
@@ -453,7 +465,7 @@ func buildRunnerTokenSource(in attemptCLIInput) (auth.TokenSource, error) {
 		RequireToken:     true,
 		Component:        "runner",
 		Version:          version,
-		Timeout:          timeout,
+		Timeout:          runnerTokenRequestTimeout(in.policy),
 	})
 }
 
