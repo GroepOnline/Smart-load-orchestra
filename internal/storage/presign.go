@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
@@ -138,6 +139,7 @@ type cachedSTSSession struct {
 
 type stsInFlight struct {
 	done    chan struct{}
+	waiters atomic.Int64
 	session cachedSTSSession
 	err     error
 }
@@ -152,6 +154,7 @@ type Presigner struct {
 	region       string
 	roleARN      string
 	presignTTL   time.Duration
+	stsTimeout   time.Duration
 	usePathStyle bool
 	httpClient   httpDoer
 	now          func() time.Time
@@ -200,6 +203,7 @@ func NewPresigner(cfg PresignerConfig) (*Presigner, error) {
 		region:       cfg.Region,
 		roleARN:      strings.TrimSpace(cfg.STSRoleARN),
 		presignTTL:   cfg.PresignTTL,
+		stsTimeout:   cfg.STSTimeout,
 		usePathStyle: cfg.UsePathStyle,
 		httpClient:   client,
 		now:          clock,
@@ -268,8 +272,15 @@ func isSafeSessionRune(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune("_-.,=@", r)
 }
 
-func sanitizeSessionName(attemptID, tenant string) string {
-	raw := "att-" + attemptID + "-" + tenant
+func sanitizeSessionName(key stsCacheKey) string {
+	actionLabel := strings.ToLower(strings.TrimPrefix(key.action, "s3:"))
+	switch key.action {
+	case "s3:GetObject":
+		actionLabel = "get"
+	case "s3:PutObject":
+		actionLabel = "put"
+	}
+	raw := "chef-" + string(key.scope) + "-" + actionLabel + "-" + key.tenant
 	var b strings.Builder
 	for _, r := range raw {
 		if isSafeSessionRune(r) {
@@ -280,13 +291,17 @@ func sanitizeSessionName(attemptID, tenant string) string {
 		}
 	}
 	if b.Len() < 2 {
-		return "chef-attempt"
+		return "chef-storage"
 	}
 	return b.String()
 }
 
-func stsDurationSeconds(presignTTL time.Duration) int32 {
-	sec := int64(presignTTL / time.Second)
+func stsDurationSeconds(presignTTL, safetyMargin time.Duration) int32 {
+	desired := 2*presignTTL + safetyMargin
+	if desired < 0 {
+		return 3600
+	}
+	sec := int64((desired + time.Second - 1) / time.Second)
 	if sec < MinSTSSessionDurationSec {
 		return MinSTSSessionDurationSec
 	}
@@ -299,7 +314,10 @@ func stsDurationSeconds(presignTTL time.Duration) int32 {
 // Presign resolves (scope, tenant, artifactPath) through storage.Guard,
 // assumes an STS session restricted to that tenant/tier prefix, and signs a
 // GET or PUT S3 URL with the temporary session credentials.
-func (p *Presigner) Presign(ctx context.Context, scope Scope, tenant, attemptID, artifactPath, method string) (PresignedURL, error) {
+// The attemptID parameter is retained for caller compatibility; cached STS
+// sessions use a tenant/scope-level role session name to avoid misattributing
+// reused sessions to the first attempt in audit logs.
+func (p *Presigner) Presign(ctx context.Context, scope Scope, tenant, _ /* attemptID */, artifactPath, method string) (PresignedURL, error) {
 	action, err := iamActionForMethod(method)
 	if err != nil {
 		return PresignedURL{}, err
@@ -317,7 +335,7 @@ func (p *Presigner) Presign(ctx context.Context, scope Scope, tenant, attemptID,
 		return PresignedURL{}, err
 	}
 	key := stsCacheKey{scope: scope, tenant: tenant, action: action}
-	session, err := p.getOrAssumeSession(ctx, key, attemptID, policy)
+	session, err := p.getOrAssumeSession(ctx, key, policy)
 	if err != nil {
 		return PresignedURL{}, err
 	}
@@ -366,7 +384,7 @@ func (p *Presigner) newPresignClient(creds aws.Credentials) *s3.PresignClient {
 	return s3.NewPresignClient(s3Client)
 }
 
-func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey, attemptID, policy string) (cachedSTSSession, error) {
+func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey, policy string) (cachedSTSSession, error) {
 	now := p.now().UTC()
 	p.cacheMu.RLock()
 	if session, ok := p.sessions[key]; ok && p.isSessionReusable(session.creds, now) {
@@ -382,14 +400,20 @@ func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey, att
 		return session, nil
 	}
 	if call, ok := p.inFlight[key]; ok {
+		call.waiters.Add(1)
 		p.cacheMu.Unlock()
 		return waitForInFlight(ctx, call)
+	}
+	if err := ctx.Err(); err != nil {
+		p.cacheMu.Unlock()
+		return cachedSTSSession{}, fmt.Errorf("storage: assume scoped STS session: %w", err)
 	}
 	call := &stsInFlight{done: make(chan struct{})}
 	p.inFlight[key] = call
 	p.cacheMu.Unlock()
 
-	return p.assumeAndStoreSession(ctx, key, attemptID, policy, call)
+	go p.assumeAndStoreSession(context.WithoutCancel(ctx), key, policy, call)
+	return waitForInFlight(ctx, call)
 }
 
 func waitForInFlight(ctx context.Context, call *stsInFlight) (cachedSTSSession, error) {
@@ -402,12 +426,11 @@ func waitForInFlight(ctx context.Context, call *stsInFlight) (cachedSTSSession, 
 }
 
 func (p *Presigner) assumeAndStoreSession(
-	ctx context.Context,
+	baseCtx context.Context,
 	key stsCacheKey,
-	attemptID string,
 	policy string,
 	call *stsInFlight,
-) (cachedSTSSession, error) {
+) {
 	var (
 		session   cachedSTSSession
 		err       error
@@ -417,23 +440,25 @@ func (p *Presigner) assumeAndStoreSession(
 		p.finishInFlight(key, call, session, err, completed)
 	}()
 
-	creds, assumeErr := p.assumer.AssumeRole(ctx, STSAssumeRoleInput{
+	assumeCtx, cancel := context.WithTimeout(baseCtx, p.stsTimeout)
+	defer cancel()
+
+	creds, assumeErr := p.assumer.AssumeRole(assumeCtx, STSAssumeRoleInput{
 		RoleARN:         p.roleARN,
-		RoleSessionName: sanitizeSessionName(attemptID, key.tenant),
+		RoleSessionName: sanitizeSessionName(key),
 		Policy:          policy,
-		DurationSeconds: stsDurationSeconds(p.presignTTL),
+		DurationSeconds: stsDurationSeconds(p.presignTTL, p.refreshSafetyMargin()),
 	})
 	if assumeErr != nil {
 		err = fmt.Errorf("storage: assume scoped STS session: %w", assumeErr)
 		completed = true
-		return cachedSTSSession{}, err
+		return
 	}
 	session = cachedSTSSession{
 		creds:         creds,
 		presignClient: p.newPresignClient(creds),
 	}
 	completed = true
-	return session, nil
 }
 
 func (p *Presigner) finishInFlight(

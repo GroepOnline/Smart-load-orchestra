@@ -186,11 +186,35 @@ func newTestPresignerWithAssumer(tb testing.TB, assumer STSAssumer, presignTTL t
 	return p
 }
 
+func waitForInFlightWaiters(t *testing.T, p *Presigner, key stsCacheKey, want int64) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		p.cacheMu.RLock()
+		call := p.inFlight[key]
+		p.cacheMu.RUnlock()
+		if call != nil && call.waiters.Load() >= want {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	p.cacheMu.RLock()
+	call := p.inFlight[key]
+	p.cacheMu.RUnlock()
+	var got int64
+	if call != nil {
+		got = call.waiters.Load()
+	}
+	t.Fatalf("timed out waiting for %d in-flight waiters for %+v (got %d)", want, key, got)
+}
+
 func TestPresignerCacheReuseAcrossPathsAndAttempts(t *testing.T) {
 	now := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
 	var calls atomic.Int64
-	assumer := stubSTSAssumer{fn: func(_ context.Context, _ STSAssumeRoleInput) (aws.Credentials, error) {
+	var gotSessionName string
+	assumer := stubSTSAssumer{fn: func(_ context.Context, input STSAssumeRoleInput) (aws.Credentials, error) {
 		n := calls.Add(1)
+		gotSessionName = input.RoleSessionName
 		return aws.Credentials{
 			AccessKeyID:     fmt.Sprintf("ASIAKEY%d", n),
 			SecretAccessKey: "temp-secret",
@@ -213,6 +237,9 @@ func TestPresignerCacheReuseAcrossPathsAndAttempts(t *testing.T) {
 
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("AssumeRole calls=%d, want 1", got)
+	}
+	if strings.Contains(gotSessionName, "att_01") || gotSessionName != "chef-untrusted-put-tenant-a" {
+		t.Fatalf("RoleSessionName=%q, want tenant/scope-level chef-untrusted-put-tenant-a", gotSessionName)
 	}
 	if !strings.Contains(first.URL, "X-Amz-Security-Token=tok-1") || !strings.Contains(second.URL, "X-Amz-Security-Token=tok-1") {
 		t.Fatalf("expected reused session token tok-1: first=%s second=%s", first.URL, second.URL)
@@ -388,17 +415,8 @@ func TestPresignerCacheSingleFlightCoalescing(t *testing.T) {
 	}
 
 	<-started
-	// Wait briefly until other goroutines queue on inFlight, then release.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		p.cacheMu.RLock()
-		_, inFlight := p.inFlight[stsCacheKey{scope: ScopeUntrusted, tenant: "tenant-burst", action: "s3:PutObject"}]
-		p.cacheMu.RUnlock()
-		if inFlight {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+	// Deterministically wait until all 15 non-leader workers have joined inFlight before releasing.
+	waitForInFlightWaiters(t, p, stsCacheKey{scope: ScopeUntrusted, tenant: "tenant-burst", action: "s3:PutObject"}, workers-1)
 	close(release)
 	wg.Wait()
 	close(errs)
@@ -463,6 +481,9 @@ func TestPresignerCacheWaiterContextCancellation(t *testing.T) {
 		otherWaiterDone <- err
 	}()
 
+	// Deterministically wait until both concurrent waiters have joined the leader's in-flight call.
+	waitForInFlightWaiters(t, p, stsCacheKey{scope: ScopeUntrusted, tenant: "tenant-wait", action: "s3:PutObject"}, 2)
+
 	cancelWaiter()
 	if err := <-waiterDone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled waiter err=%v, want context.Canceled", err)
@@ -480,14 +501,186 @@ func TestPresignerCacheWaiterContextCancellation(t *testing.T) {
 	}
 }
 
+func TestPresignerCacheLeaderContextCancellation(t *testing.T) {
+	now := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	var calls atomic.Int64
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var hadDeadline atomic.Bool
+
+	assumer := stubSTSAssumer{fn: func(ctx context.Context, _ STSAssumeRoleInput) (aws.Credentials, error) {
+		calls.Add(1)
+		if _, ok := ctx.Deadline(); ok {
+			hadDeadline.Store(true)
+		}
+		close(started)
+		select {
+		case <-release:
+			return aws.Credentials{
+				AccessKeyID:     "ASIALEADERDETACH",
+				SecretAccessKey: "temp-secret",
+				SessionToken:    "tok-detached",
+				CanExpire:       true,
+				Expires:         now.Add(15 * time.Minute),
+			}, nil
+		case <-ctx.Done():
+			return aws.Credentials{}, ctx.Err()
+		}
+	}}
+
+	p := newTestPresignerWithAssumer(t, assumer, 5*time.Minute, func() time.Time { return now })
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderDone := make(chan error, 1)
+	go func() {
+		_, err := p.Presign(leaderCtx, ScopeUntrusted, "tenant-detach", "att_leader", "leader.bin", http.MethodPut)
+		leaderDone <- err
+	}()
+
+	<-started
+
+	waiterDone := make(chan error, 1)
+	go func() {
+		res, err := p.Presign(context.Background(), ScopeUntrusted, "tenant-detach", "att_waiter", "waiter.bin", http.MethodPut)
+		if err == nil && !strings.Contains(res.URL, "X-Amz-Security-Token=tok-detached") {
+			err = fmt.Errorf("unexpected waiter URL: %s", res.URL)
+		}
+		waiterDone <- err
+	}()
+
+	waitForInFlightWaiters(t, p, stsCacheKey{scope: ScopeUntrusted, tenant: "tenant-detach", action: "s3:PutObject"}, 1)
+
+	cancelLeader()
+	if err := <-leaderDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled leader err=%v, want context.Canceled", err)
+	}
+
+	close(release)
+	if err := <-waiterDone; err != nil {
+		t.Fatalf("waiter should succeed after leader cancellation, got err=%v", err)
+	}
+	if !hadDeadline.Load() {
+		t.Fatal("expected detached AssumeRole context to carry a bounded deadline")
+	}
+
+	// Subsequent caller should hit the cached session stored by the detached call.
+	cached, err := p.Presign(context.Background(), ScopeUntrusted, "tenant-detach", "att_next", "next.bin", http.MethodPut)
+	if err != nil {
+		t.Fatalf("follow-up Presign err=%v", err)
+	}
+	if !strings.Contains(cached.URL, "X-Amz-Security-Token=tok-detached") {
+		t.Fatalf("expected cached tok-detached, got %s", cached.URL)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("AssumeRole calls=%d, want 1", got)
+	}
+}
+
+func TestPresignerCacheReuseForLongPresignTTLs(t *testing.T) {
+	cases := []struct {
+		name           string
+		ttl            time.Duration
+		wantDuration   int32
+		reuseAdvance   time.Duration
+		refreshAdvance time.Duration
+	}{
+		{
+			name:           "14m30s",
+			ttl:            14*time.Minute + 30*time.Second,
+			wantDuration:   1770,
+			reuseAdvance:   14*time.Minute + 29*time.Second,
+			refreshAdvance: time.Second,
+		},
+		{
+			name:           "15m",
+			ttl:            15 * time.Minute,
+			wantDuration:   1830,
+			reuseAdvance:   14*time.Minute + 59*time.Second,
+			refreshAdvance: time.Second,
+		},
+		{
+			name:           "30m",
+			ttl:            30 * time.Minute,
+			wantDuration:   3600,
+			reuseAdvance:   29*time.Minute + 29*time.Second,
+			refreshAdvance: time.Second,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			now := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+			clock := func() time.Time {
+				mu.Lock()
+				defer mu.Unlock()
+				return now
+			}
+			advance := func(d time.Duration) {
+				mu.Lock()
+				defer mu.Unlock()
+				now = now.Add(d)
+			}
+
+			var calls atomic.Int64
+			var gotDuration atomic.Int32
+			assumer := stubSTSAssumer{fn: func(_ context.Context, input STSAssumeRoleInput) (aws.Credentials, error) {
+				n := calls.Add(1)
+				gotDuration.Store(input.DurationSeconds)
+				return aws.Credentials{
+					AccessKeyID:     fmt.Sprintf("ASIALONG%d", n),
+					SecretAccessKey: "temp-secret",
+					SessionToken:    fmt.Sprintf("tok-long-%d", n),
+					CanExpire:       true,
+					Expires:         clock().Add(time.Duration(input.DurationSeconds) * time.Second),
+				}, nil
+			}}
+
+			p := newTestPresignerWithAssumer(t, assumer, tc.ttl, clock)
+
+			first, err := p.Presign(context.Background(), ScopeUntrusted, "tenant-long", "att_01", "a.bin", http.MethodPut)
+			if err != nil {
+				t.Fatalf("first Presign: %v", err)
+			}
+			if got := gotDuration.Load(); got != tc.wantDuration {
+				t.Fatalf("DurationSeconds=%d, want %d", got, tc.wantDuration)
+			}
+
+			advance(tc.reuseAdvance)
+			second, err := p.Presign(context.Background(), ScopeUntrusted, "tenant-long", "att_02", "b.bin", http.MethodPut)
+			if err != nil {
+				t.Fatalf("second Presign: %v", err)
+			}
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("AssumeRole calls before refresh=%d, want 1", got)
+			}
+			if !strings.Contains(first.URL, "X-Amz-Security-Token=tok-long-1") || !strings.Contains(second.URL, "X-Amz-Security-Token=tok-long-1") {
+				t.Fatalf("expected reused tok-long-1: first=%s second=%s", first.URL, second.URL)
+			}
+
+			advance(tc.refreshAdvance)
+			third, err := p.Presign(context.Background(), ScopeUntrusted, "tenant-long", "att_03", "c.bin", http.MethodPut)
+			if err != nil {
+				t.Fatalf("third Presign: %v", err)
+			}
+			if got := calls.Load(); got != 2 {
+				t.Fatalf("AssumeRole calls after refresh=%d, want 2", got)
+			}
+			if !strings.Contains(third.URL, "X-Amz-Security-Token=tok-long-2") {
+				t.Fatalf("expected refreshed tok-long-2, got %s", third.URL)
+			}
+		})
+	}
+}
+
 func TestPresignerCacheUncachedErrors(t *testing.T) {
 	now := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
 	var calls atomic.Int64
-	boom := errors.New("sts unavailable")
+	errBoom := errors.New("sts unavailable")
 
 	assumer := stubSTSAssumer{fn: func(_ context.Context, _ STSAssumeRoleInput) (aws.Credentials, error) {
 		if calls.Add(1) == 1 {
-			return aws.Credentials{}, boom
+			return aws.Credentials{}, errBoom
 		}
 		return aws.Credentials{
 			AccessKeyID:     "ASIARETRY",
@@ -500,8 +693,8 @@ func TestPresignerCacheUncachedErrors(t *testing.T) {
 
 	p := newTestPresignerWithAssumer(t, assumer, 5*time.Minute, func() time.Time { return now })
 
-	if _, err := p.Presign(context.Background(), ScopeUntrusted, "tenant-err", "att_1", "a.bin", http.MethodPut); !errors.Is(err, boom) {
-		t.Fatalf("first Presign err=%v, want %v", err, boom)
+	if _, err := p.Presign(context.Background(), ScopeUntrusted, "tenant-err", "att_1", "a.bin", http.MethodPut); !errors.Is(err, errBoom) {
+		t.Fatalf("first Presign err=%v, want %v", err, errBoom)
 	}
 	if _, err := p.Presign(context.Background(), ScopeUntrusted, "tenant-err", "att_2", "a.bin", http.MethodPut); err != nil {
 		t.Fatalf("second Presign err=%v", err)
