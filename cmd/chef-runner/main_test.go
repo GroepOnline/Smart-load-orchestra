@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 	"github.com/coder/websocket"
 )
 
@@ -744,5 +747,87 @@ func TestDaemonSignalContextsSecondSignalAbortsAttempt(t *testing.T) {
 	case <-attemptCtx.Done():
 	case <-time.After(time.Second):
 		t.Fatal("second SIGTERM did not cancel attemptCtx")
+	}
+}
+
+func TestRunnerTokenRequestTimeoutShorterThanLease(t *testing.T) {
+	policy := runtime.RuntimePolicy{
+		HeartbeatIntervalMs: 50,
+		RunningLeaseTTLMs:   400,
+	}
+	got := runnerTokenRequestTimeout(policy)
+	if got <= 0 || got >= time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond {
+		t.Fatalf("runnerTokenRequestTimeout = %v; want positive and < %dms", got, policy.RunningLeaseTTLMs)
+	}
+	if got != 50*time.Millisecond {
+		t.Fatalf("runnerTokenRequestTimeout = %v; want 50ms", got)
+	}
+
+	// Verify buildRunnerTokenSource fails a slow token server before the full lease TTL elapses.
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(500 * time.Millisecond):
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(slowSrv.Close)
+
+	t.Setenv(auth.EnvAuthClientSecret, "runner-timeout-sec")
+	t.Setenv(auth.EnvAuthPrivateKeyFile, "")
+	ts, err := buildRunnerTokenSource(attemptCLIInput{
+		policy: policy,
+		oauth: oauthCLIInput{
+			tokenURL: slowSrv.URL + "/oauth/token",
+			clientID: "svc-runner-timeout",
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildRunnerTokenSource: %v", err)
+	}
+	start := time.Now()
+	_, err = ts.Token(t.Context())
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected token exchange timeout error, got nil")
+	}
+	if elapsed >= time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond {
+		t.Fatalf("token exchange took %v; want < lease TTL (%dms)", elapsed, policy.RunningLeaseTTLMs)
+	}
+}
+
+func TestLoadAttemptCLIInputAcceptsEnvAuthTokenFallback(t *testing.T) {
+	t.Setenv(auth.EnvAuthTokenURL, "")
+	t.Setenv(auth.EnvAuthToken, "env-static-runner-tok")
+
+	fs := flag.NewFlagSet("chef-runner", flag.ContinueOnError)
+	timersJSON := `{"heartbeat_interval_ms":100,"accept_ttl_ms":400,"running_lease_ttl_ms":1000,"reaper_interval_ms":200,"failover_budget_ms":200,"self_fence_margin_ms":100,"output_drain_timeout_ms":100,"offline_log_buffer_bytes":1024,"node_max_response_bytes":1024}`
+	in, err := loadAttemptCLIInput(fs, strings.NewReader(""),
+		"att_1", "http://127.0.0.1:8080", "sys_1", "", oauthCLIInput{},
+		1000, 1024, 1024, 1,
+		timersJSON, "",
+		0, 0, 0, 0, 0, 0, 0, 0, 0,
+		derivationCLIInput{}, []string{"/bin/true"})
+	if err != nil {
+		t.Fatalf("loadAttemptCLIInput with CHEF_AUTH_TOKEN failed: %v", err)
+	}
+	ts, err := buildRunnerTokenSource(in)
+	if err != nil {
+		t.Fatalf("buildRunnerTokenSource: %v", err)
+	}
+	tok, err := ts.Token(t.Context())
+	if err != nil || tok != "env-static-runner-tok" {
+		t.Fatalf("Token = (%q, %v); want env-static-runner-tok", tok, err)
+	}
+
+	// Clearing CHEF_AUTH_TOKEN must still fail validation.
+	t.Setenv(auth.EnvAuthToken, "")
+	if _, err := loadAttemptCLIInput(fs, strings.NewReader(""),
+		"att_1", "http://127.0.0.1:8080", "sys_1", "", oauthCLIInput{},
+		1000, 1024, 1024, 1,
+		timersJSON, "",
+		0, 0, 0, 0, 0, 0, 0, 0, 0,
+		derivationCLIInput{}, []string{"/bin/true"}); err == nil {
+		t.Fatal("expected error when no token-file, CHEF_AUTH_TOKEN, or OAuth URL is set")
 	}
 }

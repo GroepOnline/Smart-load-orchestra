@@ -3,25 +3,35 @@
 package control
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 )
 
 // startIntrospection serves a controllable RFC 7662 endpoint: a correct form
-// POST to /introspect answers active while available, 503 while unavailable.
-// The bearer token itself is verified only for presence and never logged.
+// POST to /introspect with valid confidential client credentials answers active
+// while available, 503 while unavailable, and 401 invalid_client when client
+// authentication is missing or invalid.
 func startIntrospection(t *testing.T, correctUA, unavailable *atomic.Bool) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/introspect" {
 			http.NotFound(w, r)
+			return
+		}
+		if !validIntrospectBasicAuth(r.Header.Get("Authorization"), harness.TestIntrospectClientID, harness.TestIntrospectClientSecret) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
 			return
 		}
 		if err := r.ParseForm(); err != nil {
@@ -46,6 +56,23 @@ func startIntrospection(t *testing.T, correctUA, unavailable *atomic.Bool) *http
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+func validIntrospectBasicAuth(header, wantID, wantSecret string) bool {
+	if !strings.HasPrefix(header, "Basic ") {
+		return false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(header, "Basic "))
+	if err != nil {
+		return false
+	}
+	parts := strings.SplitN(string(decoded), ":", 2)
+	if len(parts) != 2 {
+		return false
+	}
+	gotID, err1 := url.QueryUnescape(parts[0])
+	gotSecret, err2 := url.QueryUnescape(parts[1])
+	return err1 == nil && err2 == nil && gotID == wantID && gotSecret == wantSecret
 }
 
 // TestControlProcessIntrospectionFailsClosed proves the configured

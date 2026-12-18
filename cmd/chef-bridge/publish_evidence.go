@@ -161,13 +161,17 @@ func cmdPublishLocalEvidence(args []string, stdout, stderr io.Writer) int {
 		warn(stderr, "chef-bridge publish-local-evidence: read github token: %v\n", err)
 		return 1
 	}
-	authToken := os.Getenv(envAuthToken)
-	control, err := evidencepublish.NewAPIClient(opts.controlURL, authToken, version, opts.httpTimeout)
+	tokens, err := bridgeTokenSource()
+	if err != nil {
+		warn(stderr, "chef-bridge publish-local-evidence: auth token source: %v\n", err)
+		return 1
+	}
+	control, err := evidencepublish.NewAPIClientWithTokenSource(opts.controlURL, tokens, version, opts.httpTimeout)
 	if err != nil {
 		warn(stderr, "chef-bridge publish-local-evidence: control client: %v\n", err)
 		return 1
 	}
-	telemetry, err := evidencepublish.NewAPIClient(opts.telemetryURL, authToken, version, opts.httpTimeout)
+	telemetry, err := evidencepublish.NewAPIClientWithTokenSource(opts.telemetryURL, tokens, version, opts.httpTimeout)
 	if err != nil {
 		warn(stderr, "chef-bridge publish-local-evidence: telemetry client: %v\n", err)
 		return 1

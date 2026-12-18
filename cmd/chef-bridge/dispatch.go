@@ -12,8 +12,10 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
@@ -216,28 +218,80 @@ func newControlClient(timeout time.Duration) (*httpclient.Client, error) {
 	return client, nil
 }
 
+type bridgeOAuthCacheKey struct {
+	tokenURL, clientID, secret, secretFile, keyFile, keyID, method, resource, scope string
+}
+
+var (
+	bridgeTokenMu    sync.Mutex
+	bridgeTokenKey   bridgeOAuthCacheKey
+	bridgeTokenCache auth.TokenSource
+)
+
+func bridgeTokenSource() (auth.TokenSource, error) {
+	tokenURL := strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL))
+	if tokenURL == "" {
+		return auth.NewStaticTokenSource(os.Getenv(envAuthToken)), nil
+	}
+	key := bridgeOAuthCacheKey{
+		tokenURL:   tokenURL,
+		clientID:   os.Getenv(auth.EnvAuthClientID),
+		secret:     os.Getenv(auth.EnvAuthClientSecret),
+		secretFile: os.Getenv(auth.EnvAuthClientSecretFile),
+		keyFile:    os.Getenv(auth.EnvAuthPrivateKeyFile),
+		keyID:      os.Getenv(auth.EnvAuthPrivateKeyID),
+		method:     os.Getenv(auth.EnvAuthMethod),
+		resource:   os.Getenv(auth.EnvAuthResource),
+		scope:      os.Getenv(auth.EnvAuthScope),
+	}
+	bridgeTokenMu.Lock()
+	defer bridgeTokenMu.Unlock()
+	if bridgeTokenCache != nil && bridgeTokenKey == key {
+		return bridgeTokenCache, nil
+	}
+	ts, err := auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
+		Component: "bridge",
+		Version:   version,
+	})
+	if err != nil {
+		return nil, err
+	}
+	bridgeTokenKey = key
+	bridgeTokenCache = ts
+	return ts, nil
+}
+
+func redactBridgeText(ts auth.TokenSource, value, token string) string {
+	return redact(auth.RedactTokenSource(ts, value, token), token)
+}
+
 // getControlJSON reads one bounded JSON document from a control-plane endpoint
 // with the same bridge identity and auth boundary as admission POSTs. Redirects
 // are never followed, so a 3xx cannot carry the bearer token to another origin.
 func getControlJSON(ctx context.Context, command, target string, client *httpclient.Client, stderr io.Writer) (controlResponse, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	ts, err := bridgeTokenSource()
 	if err != nil {
-		warn(stderr, "chef-bridge %s: build control request: %v\n", command, err)
+		warn(stderr, "chef-bridge %s: init auth token source: %v\n", command, err)
 		return controlResponse{}, err
 	}
-	token := os.Getenv(envAuthToken)
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := client.Do(req)
+	resp, usedToken, err := auth.DoWithAuthRetry(ctx, ts, func(tok string) (*http.Request, error) {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if reqErr != nil {
+			return nil, reqErr
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		return req, nil
+	}, client.Do)
 	if err != nil {
-		warn(stderr, "chef-bridge %s: control request failed: %v\n", command, redact(err.Error(), token))
+		warn(stderr, "chef-bridge %s: control request failed: %v\n", command, redactBridgeText(ts, err.Error(), usedToken))
 		return controlResponse{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
 	if err != nil {
-		warn(stderr, "chef-bridge %s: read control response: %v\n", command, redact(err.Error(), token))
+		warn(stderr, "chef-bridge %s: read control response: %v\n", command, redactBridgeText(ts, err.Error(), usedToken))
 		return controlResponse{}, err
 	}
 	out := controlResponse{status: resp.StatusCode}
@@ -245,7 +299,7 @@ func getControlJSON(ctx context.Context, command, target string, client *httpcli
 		out.truncated = true
 		raw = raw[:maxResponseBodyBytes]
 	}
-	out.body = redact(string(raw), token)
+	out.body = redactBridgeText(ts, string(raw), usedToken)
 	return out, nil
 }
 
@@ -255,26 +309,31 @@ func sendControlMutationJSON(ctx context.Context, command, method, target string
 		warn(stderr, "chef-bridge %s: encode control request body: %v\n", command, err)
 		return controlResponse{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(rawPayload))
+	ts, err := bridgeTokenSource()
 	if err != nil {
-		warn(stderr, "chef-bridge %s: build control request: %v\n", command, err)
+		warn(stderr, "chef-bridge %s: init auth token source: %v\n", command, err)
 		return controlResponse{}, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	configure(req)
-	token := os.Getenv(envAuthToken)
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := client.Do(req)
+	resp, usedToken, err := auth.DoWithAuthRetry(ctx, ts, func(tok string) (*http.Request, error) {
+		req, reqErr := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(rawPayload))
+		if reqErr != nil {
+			return nil, reqErr
+		}
+		req.Header.Set("Content-Type", "application/json")
+		configure(req)
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		return req, nil
+	}, client.Do)
 	if err != nil {
-		warn(stderr, "chef-bridge %s: control request failed: %v\n", command, redact(err.Error(), token))
+		warn(stderr, "chef-bridge %s: control request failed: %v\n", command, redactBridgeText(ts, err.Error(), usedToken))
 		return controlResponse{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
 	if err != nil {
-		warn(stderr, "chef-bridge %s: read control response: %v\n", command, redact(err.Error(), token))
+		warn(stderr, "chef-bridge %s: read control response: %v\n", command, redactBridgeText(ts, err.Error(), usedToken))
 		return controlResponse{}, err
 	}
 	out := controlResponse{status: resp.StatusCode}
@@ -282,7 +341,7 @@ func sendControlMutationJSON(ctx context.Context, command, method, target string
 		out.truncated = true
 		raw = raw[:maxResponseBodyBytes]
 	}
-	out.body = redact(string(raw), token)
+	out.body = redactBridgeText(ts, string(raw), usedToken)
 	return out, nil
 }
 

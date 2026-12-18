@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,13 @@ import (
 	"slices"
 	"strings"
 	"time"
+)
+
+const (
+	// IntrospectAuthMethodBasic sends RFC 6749 §2.3.1 form-URL-escaped Basic auth.
+	IntrospectAuthMethodBasic = "client_secret_basic"
+	// IntrospectAuthMethodPost sends client_id and client_secret in the form body.
+	IntrospectAuthMethodPost = "client_secret_post"
 )
 
 // IntrospectorConfig carries the Class-B introspection settings plus the
@@ -27,8 +35,15 @@ type IntrospectorConfig struct {
 	// Audience, when non-empty, must appear in the introspection response's
 	// aud claim for the token to be accepted.
 	Audience string
-	// Headers are copied onto every introspection request, e.g. for the
-	// resource server's own credentials toward the endpoint.
+	// ClientID is the OAuth confidential client identifier for RFC 7662 auth.
+	ClientID string
+	// ClientSecret is the OAuth confidential client secret for RFC 7662 auth.
+	ClientSecret string
+	// AuthMethod selects client_secret_basic (default when empty) or
+	// client_secret_post.
+	AuthMethod string
+	// Headers are copied onto every introspection request, e.g. for custom
+	// headers. Authorization cannot be combined with ClientID.
 	Headers http.Header
 	// Now returns the current time; nil uses the system clock. Injected so
 	// tests can pin expiry validation.
@@ -39,7 +54,9 @@ type IntrospectorConfig struct {
 // endpoint. Token contents stay fully opaque to this package: no prefix,
 // shape or issuer is ever inspected.
 type Introspector struct {
-	cfg IntrospectorConfig
+	cfg           IntrospectorConfig
+	basicAuthHdr  string
+	redactSecrets []string
 }
 
 // NewIntrospector validates the introspection configuration.
@@ -53,13 +70,94 @@ func NewIntrospector(cfg IntrospectorConfig) (*Introspector, error) {
 	if cfg.Timeout <= 0 || cfg.MaxBodyBytes <= 0 {
 		return nil, fmt.Errorf("auth: introspection timeout and body limit must be positive (Class-C policy)")
 	}
+	authMethod, basicHdr, secrets, err := validateIntrospectClientAuth(cfg)
+	if err != nil {
+		return nil, err
+	}
+	cfg.AuthMethod = authMethod
 	if cfg.Headers != nil {
 		cfg.Headers = cfg.Headers.Clone()
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Introspector{cfg: cfg}, nil
+	return &Introspector{
+		cfg:           cfg,
+		basicAuthHdr:  basicHdr,
+		redactSecrets: secrets,
+	}, nil
+}
+
+func validateIntrospectClientAuth(cfg IntrospectorConfig) (method, basicHdr string, secrets []string, err error) {
+	hasID := cfg.ClientID != ""
+	hasSecret := cfg.ClientSecret != ""
+	if hasID != hasSecret {
+		return "", "", nil, fmt.Errorf("auth: introspection client_id and client_secret must be set together")
+	}
+	switch cfg.AuthMethod {
+	case "", IntrospectAuthMethodBasic, IntrospectAuthMethodPost:
+	default:
+		return "", "", nil, fmt.Errorf("auth: unsupported introspection auth method %q", cfg.AuthMethod)
+	}
+	if !hasID {
+		if cfg.AuthMethod != "" {
+			return "", "", nil, fmt.Errorf("auth: introspection auth method %q requires client_id and client_secret", cfg.AuthMethod)
+		}
+		return "", "", nil, nil
+	}
+	if len(cfg.Headers.Values("Authorization")) > 0 {
+		return "", "", nil, fmt.Errorf("auth: introspection Authorization header conflicts with client credentials")
+	}
+	method = cfg.AuthMethod
+	if method == "" {
+		method = IntrospectAuthMethodBasic
+	}
+	secrets = []string{cfg.ClientSecret, url.QueryEscape(cfg.ClientSecret)}
+	if method == IntrospectAuthMethodBasic {
+		basicHdr = formatBasicClientAuth(cfg.ClientID, cfg.ClientSecret)
+		secrets = append(secrets, basicHdr, strings.TrimPrefix(basicHdr, "Basic "))
+	}
+	return method, basicHdr, secrets, nil
+}
+
+// formatBasicClientAuth encodes OAuth client credentials per RFC 6749 §2.3.1
+// using application/x-www-form-urlencoded escaping prior to Base64 encoding.
+func formatBasicClientAuth(clientID, clientSecret string) string {
+	raw := url.QueryEscape(clientID) + ":" + url.QueryEscape(clientSecret)
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(raw))
+}
+
+func (i *Introspector) redactError(err error) error {
+	msg := err.Error()
+	for _, secret := range i.redactSecrets {
+		if secret != "" {
+			msg = strings.ReplaceAll(msg, secret, "[redacted]")
+		}
+	}
+	return &redactedError{msg: msg, cause: err}
+}
+
+func (i *Introspector) buildRequest(ctx context.Context, token string) (*http.Request, error) {
+	form := url.Values{"token": {token}}
+	if i.cfg.ClientID != "" && i.cfg.AuthMethod == IntrospectAuthMethodPost {
+		form.Set("client_id", i.cfg.ClientID)
+		form.Set("client_secret", i.cfg.ClientSecret)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, i.cfg.URL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
+	}
+	for name, values := range i.cfg.Headers {
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
+	}
+	if i.basicAuthHdr != "" {
+		req.Header.Set("Authorization", i.basicAuthHdr)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	return req, nil
 }
 
 // introspectionResponse mirrors the RFC 7662 response members this plane
@@ -81,21 +179,13 @@ type introspectionResponse struct {
 func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal, error) {
 	ctx, cancel := context.WithTimeout(ctx, i.cfg.Timeout)
 	defer cancel()
-	body := url.Values{"token": {token}}.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, i.cfg.URL, strings.NewReader(body))
+	req, err := i.buildRequest(ctx, token)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, err)
+		return nil, err
 	}
-	for name, values := range i.cfg.Headers {
-		for _, value := range values {
-			req.Header.Add(name, value)
-		}
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
 	res, err := i.cfg.Client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
@@ -103,7 +193,7 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 	}
 	payload, err := io.ReadAll(io.LimitReader(res.Body, i.cfg.MaxBodyBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
 	}
 	if int64(len(payload)) > i.cfg.MaxBodyBytes {
 		return nil, fmt.Errorf("%w: response exceeds configured byte limit", ErrIntrospectionUnavailable)
