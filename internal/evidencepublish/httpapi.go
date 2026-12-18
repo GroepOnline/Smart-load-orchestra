@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
@@ -24,11 +25,11 @@ type apiDoer interface {
 }
 
 // APIClient is the bounded read-only control/telemetry HTTP client used by
-// the evidence projection command. The token is only sent as a bearer header
-// and is never included in errors.
+// the evidence projection command. Bearer tokens are fetched from tokens per
+// request and are never included in errors.
 type APIClient struct {
 	base   string
-	token  string
+	tokens auth.TokenSource
 	client apiDoer
 }
 
@@ -43,6 +44,12 @@ func validAPIBase(raw string) bool {
 // NewAPIClient constructs a bounded read-only API client. Token may be empty
 // for loopback test planes.
 func NewAPIClient(baseURL, token, version string, timeout time.Duration) (*APIClient, error) {
+	return NewAPIClientWithTokenSource(baseURL, auth.NewStaticTokenSource(token), version, timeout)
+}
+
+// NewAPIClientWithTokenSource constructs a bounded control/telemetry API client
+// backed by a shared auth.TokenSource.
+func NewAPIClientWithTokenSource(baseURL string, tokens auth.TokenSource, version string, timeout time.Duration) (*APIClient, error) {
 	base := strings.TrimSuffix(baseURL, "/")
 	if !validAPIBase(base) {
 		return nil, errors.New("evidence API client requires a valid HTTP(S) base URL without userinfo or query")
@@ -56,7 +63,10 @@ func NewAPIClient(baseURL, token, version string, timeout time.Duration) (*APICl
 	}
 	hc.Timeout = timeout
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &APIClient{base: base, token: token, client: hc}, nil
+	if tokens == nil {
+		tokens = auth.NewStaticTokenSource("")
+	}
+	return &APIClient{base: base, tokens: tokens, client: hc}, nil
 }
 
 // StatusError preserves the control-plane status needed for lease contention
@@ -74,22 +84,15 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("%s %s: status %d: %s", e.Method, e.Path, e.Status, e.Body)
 }
 
-func (c *APIClient) redactSecretMaterial(text string) string {
-	if c.token == "" {
-		return text
-	}
-	return strings.ReplaceAll(text, c.token, "[redacted]")
+func (c *APIClient) redactSecretMaterial(text, usedToken string) string {
+	return auth.RedactTokenSource(c.tokens, text, usedToken)
 }
 
-func encodeJSONRequestBody(body any) (io.Reader, error) {
+func encodeJSONRequestBody(body any) ([]byte, error) {
 	if body == nil {
 		return nil, nil
 	}
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	return bytes.NewReader(raw), nil
+	return json.Marshal(body)
 }
 
 func statusAllowed(status int, expected ...int) bool {
@@ -117,35 +120,43 @@ func unexpectedStatusError(method, path string, status int, raw []byte, redact f
 }
 
 func (c *APIClient) requestJSON(ctx context.Context, method, path string, body any, out any, headers map[string]string, expected ...int) (http.Header, error) {
-	reader, err := encodeJSONRequestBody(body)
+	payload, err := encodeJSONRequestBody(body)
 	if err != nil {
 		return nil, fmt.Errorf("encode %s %s request: %w", method, path, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
+	resp, usedToken, err := auth.DoWithAuthRetry(ctx, c.tokens, func(tok string) (*http.Request, error) {
+		var reader io.Reader
+		if payload != nil {
+			reader = bytes.NewReader(payload)
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, method, c.base+path, reader)
+		if reqErr != nil {
+			return nil, fmt.Errorf("build %s %s request: %w", method, path, reqErr)
+		}
+		req.Header.Set("Accept", "application/json")
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for key, value := range headers {
+			req.Header.Set(key, value)
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		return req, nil
+	}, c.client.Do)
 	if err != nil {
-		return nil, fmt.Errorf("build %s %s request: %w", method, path, err)
-	}
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for key, value := range headers {
-		req.Header.Set(key, value)
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("%s %s: %s", method, path, c.redactSecretMaterial(err.Error()))
+		return nil, fmt.Errorf("%s %s: %s", method, path, c.redactSecretMaterial(err.Error(), usedToken))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes))
 	if err != nil {
-		return nil, fmt.Errorf("read %s %s response: %w", method, path, err)
+		return nil, fmt.Errorf("read %s %s response: %s", method, path, c.redactSecretMaterial(err.Error(), usedToken))
 	}
 	if !statusAllowed(resp.StatusCode, expected...) {
-		return nil, unexpectedStatusError(method, path, resp.StatusCode, raw, c.redactSecretMaterial)
+		return nil, unexpectedStatusError(method, path, resp.StatusCode, raw, func(s string) string {
+			return c.redactSecretMaterial(s, usedToken)
+		})
 	}
 	if out != nil {
 		if err := json.Unmarshal(raw, out); err != nil {

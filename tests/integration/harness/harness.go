@@ -477,6 +477,15 @@ func awaitControlReady(t *testing.T, base, logPath string, stopped <-chan struct
 	}
 }
 
+const (
+	// TestIntrospectClientID is the confidential OAuth client ID passed to
+	// chef-server in integration tests when introspection is configured.
+	TestIntrospectClientID = "slo-integration+client"
+	// TestIntrospectClientSecret is the confidential OAuth client secret passed
+	// to chef-server in integration tests when introspection is configured.
+	TestIntrospectClientSecret = "slo%test:secret+value"
+)
+
 func controlProcessEnv(valkeyAddr, issuer, jwksURL, introspectionURL string, extraEnv map[string]string) []string {
 	env := make([]string, 0)
 	for _, entry := range os.Environ() {
@@ -485,13 +494,18 @@ func controlProcessEnv(valkeyAddr, issuer, jwksURL, introspectionURL string, ext
 		}
 		env = append(env, entry)
 	}
-	for key, value := range map[string]string{
+	defaults := map[string]string{
 		"CHEF_REDIS_ADDR":                 valkeyAddr,
 		"CHEF_REDIS_READINESS_TIMEOUT_MS": "1500",
 		"CHEF_BOOTSTRAP_OIDC_ISSUER":      issuer,
 		"CHEF_BOOTSTRAP_OIDC_JWKS_URL":    jwksURL,
 		"CHEF_AUTH_INTROSPECT_URL":        introspectionURL,
-	} {
+	}
+	if introspectionURL != "" {
+		defaults["CHEF_AUTH_INTROSPECT_CLIENT_ID"] = TestIntrospectClientID
+		defaults["CHEF_AUTH_INTROSPECT_CLIENT_SECRET"] = TestIntrospectClientSecret
+	}
+	for key, value := range defaults {
 		if _, overridden := extraEnv[key]; !overridden {
 			env = append(env, key+"="+value)
 		}

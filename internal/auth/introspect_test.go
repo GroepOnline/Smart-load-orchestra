@@ -1,10 +1,13 @@
 package auth
 
 import (
+	"encoding/base64"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -429,3 +432,183 @@ func TestResponseAud(t *testing.T) {
 		t.Errorf("numeric aud = %v", got)
 	}
 }
+
+func TestIntrospectClientAuthValidation(t *testing.T) {
+	client, err := httpclient.New("auth", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := IntrospectorConfig{URL: "http://example.invalid/introspect", Client: client, Timeout: time.Second, MaxBodyBytes: 1 << 20}
+	cases := map[string]func(*IntrospectorConfig){
+		"client_id without secret": func(c *IntrospectorConfig) { c.ClientID = "cid" },
+		"secret without client_id": func(c *IntrospectorConfig) { c.ClientSecret = "sec" },
+		"invalid auth method": func(c *IntrospectorConfig) {
+			c.ClientID = "cid"
+			c.ClientSecret = "sec"
+			c.AuthMethod = "private_key_jwt"
+		},
+		"auth method without credentials": func(c *IntrospectorConfig) {
+			c.AuthMethod = IntrospectAuthMethodPost
+		},
+		"conflicting Authorization header": func(c *IntrospectorConfig) {
+			c.ClientID = "cid"
+			c.ClientSecret = "sec"
+			c.Headers = http.Header{"Authorization": {"Bearer conflict"}}
+		},
+	}
+	for name, mutate := range cases {
+		cfg := base
+		mutate(&cfg)
+		if _, err := NewIntrospector(cfg); err == nil {
+			t.Errorf("%s: expected error, got nil", name)
+		}
+	}
+}
+
+func TestIntrospectClientSecretBasicEscaping(t *testing.T) {
+	const (
+		clientID     = "svc+id%20:one&two=3"
+		clientSecret = "sec+ret%value:with/chars&more=4"
+	)
+	var gotAuth string
+	var gotFormID, gotFormSecret string
+	srv := newIntrospection(t, func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotFormID = r.PostForm.Get("client_id")
+		gotFormSecret = r.PostForm.Get("client_secret")
+		activeHandler(w, r)
+	})
+	client, err := httpclient.New("auth", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intro, err := NewIntrospector(IntrospectorConfig{
+		URL:          srv.URL,
+		Client:       client,
+		Timeout:      2 * time.Second,
+		MaxBodyBytes: 1 << 20,
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+	})
+	if err != nil {
+		t.Fatalf("NewIntrospector: %v", err)
+	}
+	if _, err := intro.Introspect(t.Context(), "opaque-tok"); err != nil {
+		t.Fatalf("Introspect: %v", err)
+	}
+	if gotFormID != "" || gotFormSecret != "" {
+		t.Fatalf("basic auth must not send form credentials: id=%q secret=%q", gotFormID, gotFormSecret)
+	}
+	if !strings.HasPrefix(gotAuth, "Basic ") {
+		t.Fatalf("Authorization = %q; want Basic ...", gotAuth)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(gotAuth, "Basic "))
+	if err != nil {
+		t.Fatalf("base64 decode: %v", err)
+	}
+	parts := strings.SplitN(string(decoded), ":", 2)
+	if len(parts) != 2 {
+		t.Fatalf("decoded basic auth %q missing separator", string(decoded))
+	}
+	gotID, err := url.QueryUnescape(parts[0])
+	if err != nil {
+		t.Fatalf("unescape client_id: %v", err)
+	}
+	gotSecret, err := url.QueryUnescape(parts[1])
+	if err != nil {
+		t.Fatalf("unescape client_secret: %v", err)
+	}
+	if gotID != clientID || gotSecret != clientSecret {
+		t.Fatalf("unescaped basic auth = (%q, %q); want (%q, %q)", gotID, gotSecret, clientID, clientSecret)
+	}
+}
+
+func TestIntrospectClientSecretPostAnd401Redaction(t *testing.T) {
+	const (
+		clientID     = "svc-post+id"
+		clientSecret = "super-secret+post:val"
+	)
+	var gotAuth, gotID, gotSecret string
+	srv := newIntrospection(t, func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotID = r.PostForm.Get("client_id")
+		gotSecret = r.PostForm.Get("client_secret")
+		activeHandler(w, r)
+	})
+	client, err := httpclient.New("auth", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intro, err := NewIntrospector(IntrospectorConfig{
+		URL:          srv.URL,
+		Client:       client,
+		Timeout:      2 * time.Second,
+		MaxBodyBytes: 1 << 20,
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		AuthMethod:   IntrospectAuthMethodPost,
+	})
+	if err != nil {
+		t.Fatalf("NewIntrospector: %v", err)
+	}
+	if _, err := intro.Introspect(t.Context(), "opaque-tok"); err != nil {
+		t.Fatalf("Introspect: %v", err)
+	}
+	if gotAuth != "" {
+		t.Fatalf("client_secret_post must omit Authorization header, got %q", gotAuth)
+	}
+	if gotID != clientID || gotSecret != clientSecret {
+		t.Fatalf("form credentials = (%q, %q); want (%q, %q)", gotID, gotSecret, clientID, clientSecret)
+	}
+
+	// HTTP 401 invalid_client maps to ErrIntrospectionUnavailable without leaking secret.
+	unauth := newIntrospection(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+	})
+	intro401, err := NewIntrospector(IntrospectorConfig{
+		URL:          unauth.URL,
+		Client:       client,
+		Timeout:      2 * time.Second,
+		MaxBodyBytes: 1 << 20,
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = intro401.Introspect(t.Context(), "opaque-tok")
+	if !errors.Is(err, ErrIntrospectionUnavailable) {
+		t.Fatalf("401 err = %v; want ErrIntrospectionUnavailable", err)
+	}
+	if strings.Contains(err.Error(), clientSecret) {
+		t.Fatalf("401 error leaked client secret: %v", err)
+	}
+
+	// Transport error that echoes secret or basic header must be redacted.
+	leakingClient := doerFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("dial failed with " + clientSecret + " and " + formatBasicClientAuth(clientID, clientSecret))
+	})
+	introLeak, err := NewIntrospector(IntrospectorConfig{
+		URL:          "http://example.invalid/introspect",
+		Client:       leakingClient,
+		Timeout:      time.Second,
+		MaxBodyBytes: 1 << 20,
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = introLeak.Introspect(t.Context(), "opaque-tok")
+	if !errors.Is(err, ErrIntrospectionUnavailable) {
+		t.Fatalf("transport err = %v; want ErrIntrospectionUnavailable", err)
+	}
+	if strings.Contains(err.Error(), clientSecret) || strings.Contains(err.Error(), "Basic ") {
+		t.Fatalf("transport error leaked credentials: %v", err)
+	}
+}
+
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }

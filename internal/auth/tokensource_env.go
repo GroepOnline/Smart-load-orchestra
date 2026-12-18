@@ -1,0 +1,155 @@
+package auth
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+// Env variable names for Class-B OAuth machine credentials shared across
+// chef-runner, chef-bridge, and chef-cli.
+const (
+	EnvAuthToken            = "CHEF_AUTH_TOKEN"
+	EnvAuthTokenURL         = "CHEF_AUTH_TOKEN_URL"
+	EnvAuthClientID         = "CHEF_AUTH_CLIENT_ID"
+	EnvAuthClientSecret     = "CHEF_AUTH_CLIENT_SECRET"
+	EnvAuthClientSecretFile = "CHEF_AUTH_CLIENT_SECRET_FILE"
+	EnvAuthPrivateKeyFile   = "CHEF_AUTH_PRIVATE_KEY_FILE"
+	EnvAuthPrivateKeyID     = "CHEF_AUTH_PRIVATE_KEY_ID"
+	EnvAuthMethod           = "CHEF_AUTH_METHOD"
+	EnvAuthResource         = "CHEF_AUTH_RESOURCE"
+	EnvAuthScope            = "CHEF_AUTH_SCOPE"
+)
+
+// TokenSourceEnvOptions overrides environment variables with CLI flags and
+// configures the HTTP client identity for OAuth token exchanges.
+type TokenSourceEnvOptions struct {
+	TokenURL         string
+	ClientID         string
+	ClientSecret     string
+	ClientSecretFile string
+	PrivateKeyFile   string
+	PrivateKeyID     string
+	AuthMethod       string
+	Resource         string
+	Scope            string
+	StaticToken      string
+	StaticTokenFile  string
+	RequireToken     bool
+	Component        string
+	Version          string
+	Timeout          time.Duration
+	Client           Doer
+	Clock            func() time.Time
+}
+
+// NewTokenSourceFromEnv resolves either an OAuthTokenSource (when TokenURL or
+// CHEF_AUTH_TOKEN_URL is set) or a legacy StaticTokenSource (from StaticToken,
+// StaticTokenFile, or CHEF_AUTH_TOKEN).
+func NewTokenSourceFromEnv(opts TokenSourceEnvOptions) (TokenSource, error) {
+	tokenURL := firstTrimmed(opts.TokenURL, os.Getenv(EnvAuthTokenURL))
+	if tokenURL == "" {
+		return resolveStaticTokenSource(opts)
+	}
+	clientID := firstTrimmed(opts.ClientID, os.Getenv(EnvAuthClientID))
+	authMethod := firstTrimmed(opts.AuthMethod, os.Getenv(EnvAuthMethod))
+	resource := firstTrimmed(opts.Resource, os.Getenv(EnvAuthResource))
+	scope := firstTrimmed(opts.Scope, os.Getenv(EnvAuthScope))
+	keyID := firstTrimmed(opts.PrivateKeyID, os.Getenv(EnvAuthPrivateKeyID))
+
+	clientSecret, err := readOptionalSecret(opts.ClientSecret, opts.ClientSecretFile, EnvAuthClientSecret, EnvAuthClientSecretFile)
+	if err != nil {
+		return nil, err
+	}
+	keyPEM, err := readOptionalKeyFile(opts.PrivateKeyFile, EnvAuthPrivateKeyFile)
+	if err != nil {
+		return nil, err
+	}
+	return NewOAuthTokenSource(OAuthTokenSourceConfig{
+		TokenURL:      tokenURL,
+		ClientID:      clientID,
+		AuthMethod:    authMethod,
+		ClientSecret:  clientSecret,
+		PrivateKeyPEM: keyPEM,
+		KeyID:         keyID,
+		Resource:      resource,
+		Scope:         scope,
+		Component:     opts.Component,
+		Version:       opts.Version,
+		Timeout:       opts.Timeout,
+		Client:        opts.Client,
+		Clock:         opts.Clock,
+	})
+}
+
+func resolveStaticTokenSource(opts TokenSourceEnvOptions) (TokenSource, error) {
+	if tok := strings.TrimSpace(opts.StaticToken); tok != "" {
+		return NewStaticTokenSource(tok), nil
+	}
+	if file := strings.TrimSpace(opts.StaticTokenFile); file != "" {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("auth: read token file: %w", err)
+		}
+		tok := strings.TrimSpace(string(raw))
+		if tok == "" {
+			return nil, errors.New("auth: token file is empty")
+		}
+		return NewStaticTokenSource(tok), nil
+	}
+	if tok := strings.TrimSpace(os.Getenv(EnvAuthToken)); tok != "" {
+		return NewStaticTokenSource(tok), nil
+	}
+	if opts.RequireToken {
+		return nil, errors.New("auth: bearer token or OAuth token URL is required")
+	}
+	return NewStaticTokenSource(""), nil
+}
+
+func readOptionalSecret(flagVal, flagFile, envVal, envFile string) (string, error) {
+	if v := strings.TrimRight(flagVal, " \t\r\n"); v != "" {
+		return v, nil
+	}
+	if v := strings.TrimRight(os.Getenv(envVal), " \t\r\n"); v != "" {
+		return v, nil
+	}
+	path := firstTrimmed(flagFile, os.Getenv(envFile))
+	if path == "" {
+		return "", nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("auth: read %s: %w", envFile, err)
+	}
+	secret := strings.TrimRight(string(raw), " \t\r\n")
+	if secret == "" {
+		return "", fmt.Errorf("auth: %s is empty", envFile)
+	}
+	return secret, nil
+}
+
+func readOptionalKeyFile(flagFile, envFile string) ([]byte, error) {
+	path := firstTrimmed(flagFile, os.Getenv(envFile))
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("auth: read %s: %w", envFile, err)
+	}
+	if strings.TrimSpace(string(raw)) == "" {
+		return nil, fmt.Errorf("auth: %s is empty", envFile)
+	}
+	return raw, nil
+}
+
+func firstTrimmed(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 	"github.com/coder/websocket"
 )
@@ -67,7 +68,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	nodeResponseBytes := fs.Int64("node-max-response-bytes", 0, "node_max_response_bytes")
 	nodeEndpoints := fs.String("node-endpoints", "", "ordered comma-separated control endpoints")
 	systemID := fs.String("system-id", "", "bound System identifier")
-	tokenFile := fs.String("token-file", "", "file containing the node bearer JWT")
+	tokenFile := fs.String("token-file", "", "file containing the static node bearer JWT (fallback when OAuth is unset)")
+	oauthTokenURL := fs.String("oauth-token-url", "", "OAuth 2.0 POST /oauth/token endpoint (env: CHEF_AUTH_TOKEN_URL)")
+	oauthClientID := fs.String("oauth-client-id", "", "OAuth client ID (env: CHEF_AUTH_CLIENT_ID)")
+	oauthClientSecretFile := fs.String("oauth-client-secret-file", "", "OAuth client secret file for client_credentials (env: CHEF_AUTH_CLIENT_SECRET_FILE)")
+	oauthPrivateKeyFile := fs.String("oauth-private-key-file", "", "PEM signing key file for private_key_jwt (env: CHEF_AUTH_PRIVATE_KEY_FILE)")
+	oauthPrivateKeyID := fs.String("oauth-private-key-id", "", "optional JWS kid for private_key_jwt (env: CHEF_AUTH_PRIVATE_KEY_ID)")
+	oauthAuthMethod := fs.String("oauth-auth-method", "", "OAuth token auth method: private_key_jwt or client_credentials (env: CHEF_AUTH_METHOD)")
+	oauthResource := fs.String("oauth-resource", "", "optional OAuth RFC 8707 resource parameter (env: CHEF_AUTH_RESOURCE)")
+	oauthScope := fs.String("oauth-scope", "", "optional OAuth scope parameter (env: CHEF_AUTH_SCOPE)")
 	cpuMillis := fs.Int64("cpu-millis", 0, "runner CPU capacity in millicores")
 	memoryBytes := fs.Int64("memory-bytes", 0, "runner memory capacity in bytes")
 	diskBytes := fs.Int64("disk-bytes", 0, "runner disk capacity in bytes")
@@ -91,12 +100,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case *checkPSI:
 		return checkPSIAction(*psiRoot, stdout, stderr)
 	case *daemonMode:
-		return runDaemonAction(fs, stdin, stdout, stderr, *nodeEndpoints, *systemID, *tokenFile,
+		oauthIn := oauthCLIInput{
+			tokenURL: *oauthTokenURL, clientID: *oauthClientID, clientSecretFile: *oauthClientSecretFile,
+			privateKeyFile: *oauthPrivateKeyFile, privateKeyID: *oauthPrivateKeyID,
+			authMethod: *oauthAuthMethod, resource: *oauthResource, scope: *oauthScope,
+		}
+		return runDaemonAction(fs, stdin, stdout, stderr, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
 			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	case *runAttempt != "" || *runNext:
-		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile,
+		oauthIn := oauthCLIInput{
+			tokenURL: *oauthTokenURL, clientID: *oauthClientID, clientSecretFile: *oauthClientSecretFile,
+			privateKeyFile: *oauthPrivateKeyFile, privateKeyID: *oauthPrivateKeyID,
+			authMethod: *oauthAuthMethod, resource: *oauthResource, scope: *oauthScope,
+		}
+		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes, *runNext,
 			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
@@ -325,21 +344,33 @@ type derivationCLIInput struct {
 	toolchainProbeMS                     int64
 }
 
+type oauthCLIInput struct {
+	tokenURL         string
+	clientID         string
+	clientSecretFile string
+	privateKeyFile   string
+	privateKeyID     string
+	authMethod       string
+	resource         string
+	scope            string
+}
+
 type attemptCLIInput struct {
 	policy                                            runtime.RuntimePolicy
 	attemptID, endpointsRaw, systemID, tokenFile      string
+	oauth                                             oauthCLIInput
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64
 	command                                           []string
 	derivation                                        derivationCLIInput
 }
 
 func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
-	attemptID, endpointsRaw, systemID, tokenFile string,
+	attemptID, endpointsRaw, systemID, tokenFile string, oauth oauthCLIInput,
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64,
 	derivation derivationCLIInput, command []string) (attemptCLIInput, error) {
-	in := attemptCLIInput{attemptID: attemptID, endpointsRaw: endpointsRaw, systemID: systemID, tokenFile: tokenFile,
+	in := attemptCLIInput{attemptID: attemptID, endpointsRaw: endpointsRaw, systemID: systemID, tokenFile: tokenFile, oauth: oauth,
 		cpuMillis: cpuMillis, memoryBytes: memoryBytes, diskBytes: diskBytes, availableSlots: availableSlots, command: command, derivation: derivation}
 	policy, _, err := loadTimersPolicy(fs, stdin, timersJSON, timersFile,
 		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes)
@@ -350,8 +381,9 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 	if err := policy.Validate(); err != nil {
 		return in, err
 	}
-	if endpointsRaw == "" || systemID == "" || tokenFile == "" {
-		return in, fmt.Errorf("--node-endpoints, --system-id and --token-file are required")
+	hasOAuthURL := strings.TrimSpace(oauth.tokenURL) != "" || strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)) != ""
+	if endpointsRaw == "" || systemID == "" || (tokenFile == "" && !hasOAuthURL) {
+		return in, fmt.Errorf("--node-endpoints, --system-id and either --token-file or --oauth-token-url/CHEF_AUTH_TOKEN_URL are required")
 	}
 	if err := validateDerivationInput(derivation, policy); err != nil {
 		return in, err
@@ -406,12 +438,31 @@ func endpointsFromCSV(raw string) []string {
 	return endpoints
 }
 
-func buildNodeClient(in attemptCLIInput, token string) (*runtime.NodeClient, error) {
+func buildRunnerTokenSource(in attemptCLIInput) (auth.TokenSource, error) {
+	timeout := time.Duration(in.policy.RunningLeaseTTLMs) * time.Millisecond
+	return auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
+		TokenURL:         in.oauth.tokenURL,
+		ClientID:         in.oauth.clientID,
+		ClientSecretFile: in.oauth.clientSecretFile,
+		PrivateKeyFile:   in.oauth.privateKeyFile,
+		PrivateKeyID:     in.oauth.privateKeyID,
+		AuthMethod:       in.oauth.authMethod,
+		Resource:         in.oauth.resource,
+		Scope:            in.oauth.scope,
+		StaticTokenFile:  in.tokenFile,
+		RequireToken:     true,
+		Component:        "runner",
+		Version:          version,
+		Timeout:          timeout,
+	})
+}
+
+func buildNodeClient(in attemptCLIInput, tokens auth.TokenSource) (*runtime.NodeClient, error) {
 	timeout := time.Duration(in.policy.RunningLeaseTTLMs) * time.Millisecond
 	client, err := runtime.NewNodeClient(runtime.NodeClientConfig{
 		Endpoints:        endpointsFromCSV(in.endpointsRaw),
 		SystemID:         in.systemID,
-		Token:            token,
+		TokenSource:      tokens,
 		Version:          version,
 		MaxResponseBytes: in.policy.NodeMaxResponseBytes,
 		RequestTimeout:   timeout, // lifecycle operations must finish inside the Class-C running lease window
@@ -440,8 +491,8 @@ func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.
 	return runnerConfig, nil
 }
 
-func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
-	client, err := buildNodeClient(in, token)
+func buildAttemptRunner(in attemptCLIInput, tokens auth.TokenSource) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
+	client, err := buildNodeClient(in, tokens)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -464,8 +515,8 @@ func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunne
 	return runner, client, nil
 }
 
-func buildDaemon(in attemptCLIInput, token string, stdout, stderr io.Writer) (*runtime.Daemon, error) {
-	client, err := buildNodeClient(in, token)
+func buildDaemon(in attemptCLIInput, tokens auth.TokenSource, stdout, stderr io.Writer) (*runtime.Daemon, error) {
+	client, err := buildNodeClient(in, tokens)
 	if err != nil {
 		return nil, err
 	}
@@ -514,25 +565,25 @@ func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) 
 }
 
 func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
-	attemptID, endpointsRaw, systemID, tokenFile string,
+	attemptID, endpointsRaw, systemID, tokenFile string, oauth oauthCLIInput,
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64, discover bool,
 	derivation derivationCLIInput, command []string) int {
 
-	in, err := loadAttemptCLIInput(fs, stdin, attemptID, endpointsRaw, systemID, tokenFile,
+	in, err := loadAttemptCLIInput(fs, stdin, attemptID, endpointsRaw, systemID, tokenFile, oauth,
 		cpuMillis, memoryBytes, diskBytes, availableSlots, timersJSON, timersFile,
 		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes, derivation, command)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
-	tokenRaw, err := os.ReadFile(tokenFile)
+	tokens, err := buildRunnerTokenSource(in)
 	if err != nil {
-		report(stderr, "chef-runner: read token file: %v\n", err)
+		report(stderr, "chef-runner: token source: %v\n", err)
 		return 2
 	}
-	runner, client, err := buildAttemptRunner(in, strings.TrimSpace(string(tokenRaw)))
+	runner, client, err := buildAttemptRunner(in, tokens)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
@@ -607,25 +658,25 @@ func daemonSignalContexts(parent context.Context) (intakeCtx, attemptCtx context
 }
 
 func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
-	endpointsRaw, systemID, tokenFile string,
+	endpointsRaw, systemID, tokenFile string, oauth oauthCLIInput,
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64,
 	derivation derivationCLIInput, command []string) int {
 
-	in, err := loadAttemptCLIInput(fs, stdin, "", endpointsRaw, systemID, tokenFile,
+	in, err := loadAttemptCLIInput(fs, stdin, "", endpointsRaw, systemID, tokenFile, oauth,
 		cpuMillis, memoryBytes, diskBytes, availableSlots, timersJSON, timersFile,
 		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes, derivation, command)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
-	tokenRaw, err := os.ReadFile(tokenFile)
+	tokens, err := buildRunnerTokenSource(in)
 	if err != nil {
-		report(stderr, "chef-runner: read token file: %v\n", err)
+		report(stderr, "chef-runner: token source: %v\n", err)
 		return 2
 	}
-	daemon, err := buildDaemon(in, strings.TrimSpace(string(tokenRaw)), stdout, stderr)
+	daemon, err := buildDaemon(in, tokens, stdout, stderr)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2

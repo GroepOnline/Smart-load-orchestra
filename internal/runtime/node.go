@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/controlendpoint"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
@@ -40,10 +41,11 @@ type NodeClientConfig struct {
 	// fence mismatch or a validation error is reported instead of hidden.
 	// RequestTimeout is a budget for the whole call, so the fallback cannot
 	// multiply it by the number of endpoints.
-	Endpoints []string
-	SystemID  string
-	Token     string
-	Version   string
+	Endpoints   []string
+	SystemID    string
+	Token       string
+	TokenSource auth.TokenSource
+	Version     string
 	// MaxResponseBytes bounds every node-plane response body the client
 	// reads. node-v1.yaml defines no response-size limit, so the bound is
 	// Class-C data (PlatformPolicy limits[] "node_response_body") and must be
@@ -66,7 +68,7 @@ type NodeClientConfig struct {
 type NodeClient struct {
 	endpoints     []string
 	sysID         string
-	token         string
+	tokens        auth.TokenSource
 	maxResponse   int64
 	timeout       time.Duration
 	version       string
@@ -84,8 +86,12 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 	if err := validatePathID("system id", cfg.SystemID); err != nil {
 		return nil, err
 	}
-	if err := validateBearerToken(cfg.Token); err != nil {
-		return nil, err
+	tokens := cfg.TokenSource
+	if tokens == nil {
+		if err := validateBearerToken(cfg.Token); err != nil {
+			return nil, err
+		}
+		tokens = auth.NewStaticTokenSource(cfg.Token)
 	}
 	if cfg.MaxResponseBytes < 1 {
 		return nil, fmt.Errorf("runtime: node max response bytes must be >= 1 (got %d)", cfg.MaxResponseBytes)
@@ -111,7 +117,7 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 	return &NodeClient{
 		endpoints:     endpoints,
 		sysID:         cfg.SystemID,
-		token:         cfg.Token,
+		tokens:        tokens,
 		maxResponse:   cfg.MaxResponseBytes,
 		timeout:       cfg.RequestTimeout,
 		version:       cfg.Version,
@@ -638,15 +644,14 @@ func (c *NodeClient) roundTripDecode(ctx context.Context, method, path string, r
 func (c *NodeClient) roundTrip(ctx context.Context, method, path string, raw []byte, key string, fenceToken *int64) (*http.Response, error) {
 	failures := make([]error, 0, len(c.endpoints))
 	for _, endpoint := range c.endpoints {
-		req, err := c.newRequest(ctx, method, endpoint+path, raw, key, fenceToken)
-		if err != nil {
-			return nil, err
+		res, transportErr, fatalErr := c.doEndpoint(ctx, method, endpoint+path, raw, key, fenceToken)
+		if fatalErr != nil {
+			return nil, fatalErr
 		}
-		res, err := c.client.Do(req)
-		if err == nil {
+		if transportErr == nil {
 			return res, nil
 		}
-		failures = append(failures, fmt.Errorf("%s: %w", endpoint, err))
+		failures = append(failures, fmt.Errorf("%s: %w", endpoint, transportErr))
 		if ctx.Err() != nil {
 			break
 		}
@@ -654,7 +659,44 @@ func (c *NodeClient) roundTrip(ctx context.Context, method, path string, raw []b
 	return nil, fmt.Errorf("runtime: %s %s: no control endpoint answered: %w", method, path, errors.Join(failures...))
 }
 
-func (c *NodeClient) newRequest(ctx context.Context, method, target string, raw []byte, key string, fenceToken *int64) (*http.Request, error) {
+func (c *NodeClient) doEndpoint(ctx context.Context, method, target string, raw []byte, key string, fenceToken *int64) (*http.Response, error, error) {
+	tok, err := c.tokens.Token(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("runtime: acquire node token: %s", auth.RedactTokenSource(c.tokens, err.Error(), ""))
+	}
+	req, err := c.newRequest(ctx, method, target, raw, key, fenceToken, tok)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, err := c.client.Do(req)
+	if err != nil {
+		return nil, auth.RedactError(c.tokens, err, tok), nil
+	}
+	if res.StatusCode != http.StatusUnauthorized || !c.tokens.Invalidate(tok) {
+		return res, nil, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
+	_ = res.Body.Close()
+
+	refreshed, err := c.tokens.Token(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("runtime: refresh node token: %s", auth.RedactTokenSource(c.tokens, err.Error(), tok))
+	}
+	retryReq, err := c.newRequest(ctx, method, target, raw, key, fenceToken, refreshed)
+	if err != nil {
+		return nil, nil, err
+	}
+	retryRes, err := c.client.Do(retryReq)
+	if err != nil {
+		return nil, auth.RedactError(c.tokens, err, refreshed), nil
+	}
+	return retryRes, nil, nil
+}
+
+func (c *NodeClient) newRequest(ctx context.Context, method, target string, raw []byte, key string, fenceToken *int64, bearer string) (*http.Request, error) {
+	if err := validateBearerToken(bearer); err != nil {
+		return nil, err
+	}
 	var reader io.Reader
 	if raw != nil {
 		reader = bytes.NewReader(raw)
@@ -663,7 +705,7 @@ func (c *NodeClient) newRequest(ctx context.Context, method, target string, raw 
 	if err != nil {
 		return nil, fmt.Errorf("runtime: build %s %s: %w", method, target, err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "application/json")
 	if raw != nil {
 		req.Header.Set("Content-Type", "application/json")
