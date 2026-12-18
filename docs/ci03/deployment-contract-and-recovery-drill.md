@@ -15,7 +15,7 @@ All five orchestrator binaries are distributed via immutable `v<MAJOR.MINOR.PATC
 
 | Artifact | Entrypoint | Role | Smoke Check |
 |---|---|---|---|
-| `chef-server` | `cmd/chef-server` | Single binary serving `--planes=control,node,telemetry` | `chef-server --planes=control` (non-listening validation) |
+| `chef-server` | `cmd/chef-server` | Single binary serving `--planes=control,node,telemetry` | `env -u CHEF_LISTEN_ADDR chef-server --planes=control` (non-listening validation) |
 | `chef-runner` | `cmd/chef-runner` | Headless workload runner (`--run-attempt`, `--run-next`, `--daemon`) | `chef-runner --version` |
 | `chef-bridge` | `cmd/chef-bridge` | GitHub webhook ingress (`serve-webhook`) & canary/shadow dispatcher | `chef-bridge version` |
 | `chef-relay` | `cmd/chef-relay` | Outbox-to-Valkey-Streams webhook delivery worker + OCI image | `chef-relay --version` |
@@ -45,8 +45,8 @@ All five orchestrator binaries are distributed via immutable `v<MAJOR.MINOR.PATC
     - `running_lease_ttl_ms (45000) >= 3 * heartbeat_interval_ms + failover_budget_ms (30000)`
   - Overridable only via explicit positive `CHEF_HEARTBEAT_INTERVAL_MS`, `CHEF_ACCEPT_TTL_MS`, `CHEF_RUNNING_LEASE_TTL_MS`, `CHEF_REAPER_INTERVAL_MS`, `CHEF_FAILOVER_BUDGET_MS`, `CHEF_SELF_FENCE_MARGIN_MS`, `CHEF_NODE_JWT_MAX_TTL_SEC`. Do **not** relax `failover_budget_ms` for drills.
 - **Auth & RFC 7662 Token Introspection (`1GR-2098`):**
-  - Control and node planes require `CHEF_BOOTSTRAP_OIDC_ISSUER` and `CHEF_BOOTSTRAP_OIDC_JWKS_URL` (bounded by `configs/control-plane.json` `auth.jwks_*`).
-  - Optional active RFC 7662 introspection via `CHEF_AUTH_INTROSPECT_URL` authenticated with `CHEF_AUTH_INTROSPECT_CLIENT_ID`, `CHEF_AUTH_INTROSPECT_AUTH_METHOD`, and `CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE` (preferred over `CHEF_AUTH_INTROSPECT_CLIENT_SECRET`).
+  - Control, telemetry, and node planes require `CHEF_BOOTSTRAP_OIDC_ISSUER` and `CHEF_BOOTSTRAP_OIDC_JWKS_URL` (bounded by `configs/control-plane.json` `auth.jwks_*`). The node plane validates short-lived node JWTs (`node_jwt_max_ttl_sec = 600`) locally via JWKS and does **not** perform RFC 7662 introspection.
+  - Optional active RFC 7662 introspection on the **control and telemetry planes** via `CHEF_AUTH_INTROSPECT_URL` authenticated with `CHEF_AUTH_INTROSPECT_CLIENT_ID`, `CHEF_AUTH_INTROSPECT_AUTH_METHOD`, and `CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE` (recommended for production file-based rotation) or `CHEF_AUTH_INTROSPECT_CLIENT_SECRET`. Note that `CHEF_AUTH_INTROSPECT_CLIENT_SECRET` takes precedence over `CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE` when both are set (`cmd/chef-server/control_plane.go`), so production systemd/supervisor units MUST ensure `CHEF_AUTH_INTROSPECT_CLIENT_SECRET` is unset whenever using `*_FILE`.
 - **Encrypted Redis Revocation Ledger (`1GR-2052`):**
   - When `CHEF_GITHUB_API_BASE_URL` is configured on the node plane (`cmd/chef-server/node_ports.go`), `GitHubAppBroker` persists minted attempt credential handles in Valkey (`redisstore.NewCredentialHandleStore(pin, writePin)`) so restarts and multi-replica failovers never orphan active installation tokens.
   - **Mandatory startup key:** `CHEF_GITHUB_API_BASE_URL` fails closed unless an encryption key is provided via `CHEF_CREDENTIAL_LEDGER_KEY_REF` (`<provider>:<uri>`, e.g., Vault `SecretRef` via `CHEF_VAULT_ADDR` + `CHEF_VAULT_TOKEN_FILE` / `CHEF_VAULT_TOKEN`), `CHEF_CREDENTIAL_LEDGER_KEY_FILE` (optionally rooted under `CHEF_SECRET_FILE_ROOT`), or `CHEF_CREDENTIAL_LEDGER_KEY`. Startup runs `broker.ValidateHandleKey(...)` before serving traffic.
@@ -70,7 +70,7 @@ All five orchestrator binaries are distributed via immutable `v<MAJOR.MINOR.PATC
 - **Two-phase shutdown contract (`cmd/chef-relay/main.go`, PR `#181`):**
   1. **Phase 1 (Worker drain):** On `SIGTERM`/`SIGINT`, `chef-relay` cancels `runCtx` to stop claiming new Valkey Stream entries and waits up to `worker_shutdown_timeout_ms + 1s` (`10000 ms + 1s = 11s` default in `configs/relay.json`) for in-flight webhook deliveries and `XACK` writes to complete.
   2. **Phase 2 (HTTP drain):** Only after the worker finishes (or hits its bounded deadline) does `chef-relay` call `srv.Shutdown(drainCtx)` with `http_shutdown_timeout_ms` (`5000 ms` default), keeping `/healthz`, `/readyz`, and `/metrics` observable throughout worker drain.
-- **Supervisor stop timeout:** Systemd/container orchestrators MUST set `TimeoutStopSec >= 20s` (exceeding `worker_shutdown_timeout_ms + 1s + http_shutdown_timeout_ms = 16s`) so `SIGKILL` never truncates Phase 1 ACKs.
+- **Supervisor stop timeout:** Systemd/container orchestrators MUST derive `TimeoutStopSec` from the deployed `configs/relay.json` so that `TimeoutStopSec > worker_shutdown_timeout_ms + 1s + http_shutdown_timeout_ms` (e.g., `>= 20s` for the checked-in defaults of `10000 ms + 1s + 5000 ms = 16s`, scaled upward whenever either timeout is increased) so `SIGKILL` never truncates Phase 1 ACKs.
 
 ### 2.4 `chef-bridge` (GitHub Canary & Shadow Bridge)
 
@@ -85,13 +85,14 @@ All five orchestrator binaries are distributed via immutable `v<MAJOR.MINOR.PATC
 
 - **Engine version:** Valkey `9.0` (minimum) / `9.1` (target). Redis `8.0` is **excluded** (EOL 2026-12-01).
 - **Connection & TLS:** Choose exactly one of `CHEF_REDIS_ADDR` (standalone) or `CHEF_REDIS_CLUSTER_ADDRS` (cluster; mutually exclusive). Optional `CHEF_REDIS_CLUSTER_ADDR_MAP` translates announced-to-dial addresses while preserving announced TLS SNI. Set `CHEF_REDIS_TLS_ENABLED=true` (enforces `tls.VersionTLS13` minimum) and `CHEF_REDIS_READINESS_TIMEOUT_MS` in production.
-- **Durability posture:** `appendonly yes`, `appendfsync always`, and `DurabilityPin` (`MasterForKey` → `master.Conn()` → Lua + `WAITAOF`). In HA cluster deployments, override `waitaof.replicas` from `0` (dev/standalone default in `configs/control-plane.json` and `configs/relay.json`) to `>= 1` so acknowledged writes survive single-primary loss.
-- **Least-privilege ACL roles (`configs/valkey-acl.json`, schema v2):**
-  - `acl_control`: RW on `{cfg}:*`, `{tenant:*`, `{pool:*`, `{bud:*`, `{ev:*` (including `evalsha`, `script|load`, `waitaof`).
-  - `acl_exec`: R on `{cfg}:*`, RW on `{pool:*` (node execution plane + `waitaof`).
-  - `acl_telemetry`: R on `{cfg}:*`, `{pool:*`, `{bud:*`, `{log:*`, RW on `{ev:*`, `{dlq:*` plus scoped selectors for `{tenant:*}:ws-ticket:*`, `{tenant:*}:idem:*`, `{tenant:ctl-event}:*`, and R on secret-ref/webhook-destination metadata.
+- **Durability posture:** `appendonly yes`, `appendfsync always`, and `DurabilityPin` (`MasterForKey` → `master.Conn()` → Lua + `WAITAOF`). In HA cluster deployments, override `waitaof.replicas` from `0` (dev/standalone default in `configs/control-plane.json` and `configs/relay.json`) to `>= 1` so acknowledged writes survive single-primary loss. Keeping `WAITAOF` with `replicas >= 1` succeeding immediately after a single-primary kill requires `>= 2` replicas per primary (e.g., 3 primaries × 2 replicas = 9 nodes); with only 1 replica per primary (6 nodes), the promoted primary has `0` remaining replicas and `WAITAOF` with `replicas >= 1` fails closed during the degraded recovery window until a replacement replica is attached.
+- **Least-privilege ACL roles (`configs/valkey-acl.json`, schema v2) & plane credential mapping:**
+  - `acl_control`: RW on `{cfg}:*`, `{tenant:*`, `{pool:*`, `{bud:*`, `{ev:*` (including `set`, `getdel`, `evalsha`, `script|load`, `waitaof`).
+  - `acl_exec`: R on `{cfg}:*`, RW on `{pool:*` (core pool-slot execution + `waitaof`). **Important:** `acl_exec` does **not** grant `{tenant:*` keys or `SET`/`GETDEL`, so it **cannot** by itself serve a full `--planes=node` `chef-server` instance (which issues/consumes WebSocket tickets under `{tenant:node-ws}:ws-ticket:*` via `SET`/`GETDEL`, writes node idempotency keys under `{tenant:node}:idem:*`, persists encrypted revocation handles under `{tenant:cred}:handles:*`, and publishes outbox events under `{ev:*`).
+  - `acl_telemetry`: R on `{cfg}:*`, `{pool:*`, `{bud:*`, `{log:*`, RW on `{ev:*`, `{dlq:*` plus scoped selectors for `{tenant:*}:ws-ticket:*` (`+set`, `+getdel`), `{tenant:*}:idem:*`, `{tenant:ctl-event}:*`, and R on secret-ref/webhook-destination metadata.
   - `acl_relay`: R on `{tenant:ctl-webhook-destination}:*` and `{tenant:ctl-secret-ref}:*`, RW on `{bud:*`, `{ev:*`, `{dlq:*` (Valkey Streams consumer group + `waitaof`).
   - `acl_auth_sync`: RW exclusively on `{auth}:jwks:*`.
+  - **Shared client per `chef-server` process:** `cmd/chef-server` opens a single Valkey client (`CHEF_REDIS_ACL_USER`, `CHEF_REDIS_ACL_PASSWORD`) shared across all selected `--planes=...`. For a combined `--planes=control,node,telemetry` process, provision an ACL user with the union of required plane grants (`acl_control` covers control + node keyspaces/commands including `{tenant:node-ws}:ws-ticket:*` `SET`/`GETDEL`, and co-hosted telemetry additionally requires `{log:*`, `{dlq:*`, and stream/DLQ commands from `acl_telemetry`); alternatively, split planes into separate `chef-server` processes with plane-complete credentials (adding the required node-plane selectors before using `acl_exec` for `--planes=node`).
   - Credentials are injected strictly via Class-B environment (`CHEF_REDIS_ACL_USER`, `CHEF_REDIS_ACL_PASSWORD`), never in Class-C JSON.
 
 ---
@@ -102,7 +103,8 @@ All five orchestrator binaries are distributed via immutable `v<MAJOR.MINOR.PATC
 2. **Webhook authentication & fail-closed status:** `chef-bridge serve-webhook` verifies GitHub HMAC-SHA256 signatures using `--webhook-secret-file`. Missing, malformed, or mismatched signatures fail closed before policy evaluation, and responses intentionally omit upstream internal details (`webhookIngressResponse`).
 3. **Bounded exposure:**
    - Never expose `CHEF_PPROF_LISTEN_ADDR` or `/metrics` to the public internet.
-   - `configs/control-plane.json` enforces WAF bounds (`max_body_bytes: 104857600`, `rate_limit_requests: 600` per `60000 ms`, `max_entries: 10000`).
+   - `configs/control-plane.json` `waf` middleware (`internal/httpapi/control/waf.go`) applies strictly to **control-plane routes** (`/v1/control/`), enforcing `max_body_bytes: 104857600`, `rate_limit_requests: 600` per `60000 ms`, and `max_entries: 10000`.
+   - `chef-bridge serve-webhook` enforces a 25 MiB pre-authentication body cap (`internal/github.MaxWebhookBodyBytes = 25 << 20`) and explicit HTTP timeouts (`--read-timeout` for `ReadHeaderTimeout`/`ReadTimeout`, `WriteTimeout = --read-timeout + --control-timeout + --write-timeout`, and `--idle-timeout`), and has **no built-in rate limiter** — the front-door reverse proxy/edge ingress MUST enforce rate limiting on the webhook route.
    - All Class-C bootstrap configs (`configs/bootstrap/`) MUST pass `chef-cli validate-bootstrap --schemas schemas configs/bootstrap` with zero literal secrets (Vault `SecretRef` URIs `vault://chefgroep/<host>/<workload>/<name>` only).
 
 ---
@@ -134,20 +136,21 @@ tools/check-release-reproducibility.sh <semver-without-leading-v>
    ```
 2. **Live staging/pre-prod Valkey drill (required before `1GR-1501` closes):**
    - Confirm `appendonly yes`, `appendfsync always`, and `waitaof.replicas >= 1` on the target Valkey cluster.
-   - Trigger a controlled primary kill / `CLUSTER FAILOVER TAKEOVER` while an active lease and credential handle exist.
-   - Measure elapsed time from fault injection until `PING`/`ROLE`, `/readyz` (`200`), and the first `DurabilityPin` write + `WAITAOF` succeed on the promoted primary.
-   - Verify old primary is rebuilt as a replica (never auto-reverted).
+   - **Replica topology requirement:**
+     - **Zero-degradation HA (`>= 2` replicas per primary, e.g., 9-node cluster — recommended for production):** Trigger a controlled primary kill / `CLUSTER FAILOVER TAKEOVER` while an active lease and credential handle exist. At least 1 healthy replica remains attached to the promoted primary, so measure elapsed time from fault injection until `PING`/`ROLE`, `/readyz` (`200`), and the first `DurabilityPin` write + `WAITAOF` (`replicas >= 1`) succeed on the promoted primary.
+     - **Single-replica-per-primary staging (1 replica per primary, e.g., 6-node cluster matching `tests/integration/testdata/m7_valkey_failover.sh`):** After killing the primary, the promoted primary has `0` remaining replicas, so `WAITAOF` with `replicas >= 1` will fail closed by design during the degraded recovery window until a replacement replica is attached. Verify pre-failover `WAITAOF` (`1, 1`) durability and post-failover local AOF promotion/readability within `failover_budget_ms`, then rebuild/attach the old primary as a replica and confirm `DurabilityPin` write + `WAITAOF` (`replicas >= 1`) succeeds once replica sync (`master_link_status:up`) is restored.
+   - Verify the old primary is rebuilt as a replica (never auto-reverted).
 
 - **Pass:**
   - All three `TestM7*` tests pass with `-race` and zero skipped subtests.
-  - Live failover completes within `failover_budget_ms` (`<= 15000 ms`, exact measured ms logged).
+  - Live failover completes within `failover_budget_ms` (`<= 15000 ms`, exact measured ms logged), with `WAITAOF` (`replicas >= 1`) succeeding immediately on `>= 2`-replica-per-primary clusters or immediately upon replacement replica re-attachment on single-replica clusters.
   - Zero split-brain leases, zero zombie completions (stale fence rejected), and encrypted credential handles (`1GR-2052`) remain readable/revocable after failover.
-- **Fail:** Elapsed failover `> 15000 ms`, `WAITAOF` not enforced, lost AOF write, zombie renewal/completion accepted, or unreadable revocation handle → **NO-GO**.
+- **Fail:** Elapsed failover `> 15000 ms`, `WAITAOF` not enforced per topology contract, lost AOF write, zombie renewal/completion accepted, or unreadable revocation handle → **NO-GO**.
 
 ### Phase C — `chef-relay` Two-Phase Drain & OAuth `TokenSource` Refresh Drill
 
-1. Send `SIGTERM` to a running `chef-relay` replica with in-flight webhook deliveries and confirm Phase 1 completes deliveries/ACKs inside `worker_shutdown_timeout_ms + 1s` (`11s`) while `/metrics` remains reachable before Phase 2 HTTP shutdown (`5s`).
-2. Verify `chef-runner` and `chef-bridge` authenticate to `chef-server` via `CHEF_AUTH_TOKEN_URL` (`private_key_jwt` or `client_credentials`) and transparently refresh expiring tokens without `401` bursts; verify RFC 7662 introspection (`CHEF_AUTH_INTROSPECT_URL`) rejects revoked tokens fail-closed.
+1. Send `SIGTERM` to a running `chef-relay` replica with in-flight webhook deliveries and confirm Phase 1 completes deliveries/ACKs inside `worker_shutdown_timeout_ms + 1s` (`11s` default) while `/metrics` remains reachable before Phase 2 HTTP shutdown (`5s` default).
+2. Verify `chef-runner` and `chef-bridge` authenticate to `chef-server` via `CHEF_AUTH_TOKEN_URL` (`private_key_jwt` or `client_credentials`) and transparently refresh expiring tokens without `401` bursts; on the **control and telemetry planes** (which use `CHEF_AUTH_INTROSPECT_URL`), verify RFC 7662 introspection rejects revoked tokens fail-closed (the node plane validates short-lived node JWTs locally via JWKS rather than introspecting).
 
 - **Pass:** Zero dropped/un-ACKed stream entries across `SIGTERM`; zero auth `401` errors during token refresh; revoked tokens rejected.
 - **Fail:** `SIGKILL` truncation, stuck consumer PEL entries requiring manual cleanup, or failed token refresh → **NO-GO**.
@@ -177,7 +180,7 @@ All items must be verified and attached to `1GR-1501` before moving `1GR-1501` t
 - [x] **Contract & Runbook in `main`:** Deployment contract (`docs/ci03/deployment-contract-and-recovery-drill.md`) and technical drill runbook (`docs/runbooks/deployment-recovery.md`) aligned with `main` (`1d67a3e`: `chef-relay` two-phase drain `#181`, encrypted revocation ledger `1GR-2052`, OAuth `TokenSource` & RFC 7662 introspection `1GR-2098`).
 - [x] **Local/CI Artifact & Harness Baseline:** PR `#125` (`ac17f07e`) proved `CGO_ENABLED=0` reproducible `linux/amd64` + `linux/arm64` builds, `validate-bootstrap` secretless checks, `TestM7ValkeyReplicaTakeover`, `TestM7ClusterScriptFlushAndZombieFence`, `TestM7ValkeyRestartRecovery`, and `TestDispatchRollbackToShadowWithinFailoverBudget` at loopback/testcontainer level.
 - [ ] **Exact Release Candidate Tag & Checksums:** Immutable `v*` tag cut on green `main` (`>= 1d67a3e`) with byte-identical `SHA256SUMS` recorded.
-- [ ] **Live Target Host & Vault Wiring:** Production/staging host inventory, systemd/supervisor units (`TimeoutStopSec >= 20s` for `chef-relay`), Valkey `9.0`/`9.1` cluster with `appendonly yes` / `appendfsync always` / `waitaof.replicas >= 1`, `configs/valkey-acl.json` users, and Vault `SecretRef` (`1GR-1318`) + `CHEF_CREDENTIAL_LEDGER_KEY_REF` (`1GR-2052`) provisioned.
+- [ ] **Live Target Host & Vault Wiring:** Production/staging host inventory, systemd/supervisor units (`TimeoutStopSec > worker_shutdown_timeout_ms + 1s + http_shutdown_timeout_ms` for `chef-relay`; `CHEF_AUTH_INTROSPECT_CLIENT_SECRET` unset when using `*_FILE`), Valkey `9.0`/`9.1` cluster with `appendonly yes` / `appendfsync always` / `waitaof.replicas >= 1` (`>= 2` replicas per primary for zero-degradation post-failover `WAITAOF`), plane-complete Valkey ACL users per §2.5, and Vault `SecretRef` (`1GR-1318`) + `CHEF_CREDENTIAL_LEDGER_KEY_REF` (`1GR-2052`) provisioned.
 - [ ] **Live Recovery & Rollback Drill Executed:** Measured Valkey primary failover (`<= 15000 ms`), `chef-relay` two-phase drain, OAuth `TokenSource` refresh, and live fleet rollback to `shadow` (`<= 15000 ms`) with exact timestamps, SHA, and zero manual state repair.
 - [ ] **Verification Receipt Published:** Complete drill receipt linked in Linear `1GR-1501`, `P-1GR-36`, and uploaded to R2 bucket `chefgroep-verification-proof` (a missing checksum, missing exact SHA, skipped test, dirty tree, or unmeasured rollback duration renders the receipt `INCOMPLETE`).
 - [ ] **Explicit Human GO for `1GR-1201` (O5) & `ci-runners` Phase 1:** Human sign-off recorded after `1GR-1501` is `Done` and `1GR-1200` (O4) shadow parity with `live_branch_protection` is verified.
