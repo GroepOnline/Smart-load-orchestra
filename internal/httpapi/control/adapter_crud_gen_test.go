@@ -638,9 +638,11 @@ type stubJobService struct {
 	lastID     string
 	lastCursor string
 	lastLimit  int
+	lastFilter controlsvc.JobListFilter
 }
 
-func (s *stubJobService) ListJobs(_ context.Context, cursor string, limit int) (controlsvc.ListPage[domain.Job], error) {
+func (s *stubJobService) ListJobs(_ context.Context, filter controlsvc.JobListFilter, cursor string, limit int) (controlsvc.ListPage[domain.Job], error) {
+	s.lastFilter = filter
 	s.lastCursor = cursor
 	s.lastLimit = limit
 	return s.page, s.err

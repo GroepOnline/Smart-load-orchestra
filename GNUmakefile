@@ -42,6 +42,7 @@ $(GOLANGCI_BIN):
 verify-lint: $(GOLANGCI_BIN)
 	@mkdir -p $(GOLANGCI_TMP)
 	tools/check-agent-skills.sh
+	tools/check-tooling-hygiene.sh
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run ./...
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
 	go tool revive -config revive.toml -set_exit_status ./...
@@ -73,6 +74,7 @@ verify-hygiene:
 	tools/check-agents-md.sh
 	tools/check-large-files.sh
 	tools/check-todo-debt.sh
+	tools/check-tooling-hygiene.sh
 
 hooks-install:
 	scripts/verify-gate.sh install-hooks

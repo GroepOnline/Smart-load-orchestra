@@ -6,6 +6,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func mutationOptions(ctx context.Context, idempotencyKey string, dryRun *bool) controlsvc.MutateOptions {
@@ -42,4 +43,32 @@ func listCursor(cursor *string) string {
 		return ""
 	}
 	return *cursor
+}
+
+func listJobFilterAndLimit(params ListJobParams, defaultLimit int) (controlsvc.JobListFilter, int, error) {
+	var filter controlsvc.JobListFilter
+	if params.State != nil {
+		state := domain.JobState(string(*params.State))
+		filter.State = &state
+	}
+	if params.TenantId != nil {
+		tenantID := *params.TenantId
+		filter.TenantID = &tenantID
+	}
+	if params.RepositoryId != nil {
+		repoID := *params.RepositoryId
+		filter.RepositoryID = &repoID
+	}
+	if params.PoolId != nil {
+		poolID := *params.PoolId
+		filter.PoolID = &poolID
+	}
+	limit := defaultLimit
+	if params.Limit != nil {
+		if *params.Limit < 1 {
+			return controlsvc.JobListFilter{}, 0, transportBadRequest("limit must be a positive integer")
+		}
+		limit = *params.Limit
+	}
+	return filter, limit, nil
 }

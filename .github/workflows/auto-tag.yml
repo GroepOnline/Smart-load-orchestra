@@ -1,0 +1,434 @@
+name: Autonomous SemVer tagger
+
+on:
+  workflow_run:
+    workflows: ["Milestone verification"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: Verified main commit SHA to tag (defaults to origin/main HEAD)
+        required: false
+        type: string
+      dry_run:
+        description: Compute and validate the next tag without creating a tag or dispatching release.yml
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: auto-tag-main
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  auto-tag:
+    name: Tag verified main commit and dispatch release
+    permissions:
+      # Dispatch release.yml and download milestone-evidence artifacts from verify.yml.
+      actions: write
+      # Read exact-head check runs to verify all required gates passed.
+      checks: read
+      # Create immutable annotated Git tags and inspect GitHub Releases.
+      contents: write
+      # Inspect GHCR chef-relay OCI image tags during incomplete-release repair.
+      packages: read
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
+
+      - name: Validate verified main commit and compute next SemVer
+        id: compute
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          INPUT_TARGET_SHA: ${{ github.event.inputs.target_sha }}
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
+          # shellcheck disable=SC2016
+          expected_profile="${VERIFY_PROFILE:-$(make -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)}"
+          # Align with tools/validate-release-evidence.py and tools/verify-cluster-profile.sh (m0..m4 only).
+          if [[ ! "$expected_profile" =~ ^m[0-4]$ ]]; then
+            echo "invalid active milestone profile derived from GNUmakefile: $expected_profile (expected m0..m4)" >&2
+            exit 1
+          fi
+          prerelease_suffix="-${expected_profile}"
+
+          target="${INPUT_TARGET_SHA:-${WORKFLOW_RUN_SHA:-}}"
+          if [ -z "$target" ]; then
+            target="$(git rev-parse --verify "origin/main^{commit}")"
+          fi
+          if [[ ! "$target" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "release target must be a full lowercase commit SHA: $target" >&2
+            exit 1
+          fi
+          git rev-parse --verify --quiet "${target}^{commit}" >/dev/null
+          git merge-base --is-ancestor "$target" origin/main
+
+          evidence_root="$(mktemp -d)"
+          trap 'rm -rf "$evidence_root"' EXIT
+          run_ids="$evidence_root/verify-run-ids"
+
+          release_is_complete() {
+            local tag="$1"
+            local version="${tag#v}"
+            local assets
+            local release_err="$evidence_root/release-view.err"
+            if ! assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>"$release_err")"; then
+              if grep -Eiq 'release not found|HTTP 404' "$release_err"; then
+                echo "GitHub Release $tag not found; marking release incomplete for recovery" >&2
+                return 1
+              fi
+              echo "failed to query GitHub Release $tag (transient/auth error); failing closed:" >&2
+              sed 's/^/  /' "$release_err" >&2
+              return 2
+            fi
+            local expected_asset
+            for expected_asset in \
+              "chef-orchestrator_${version}_linux_amd64.tar.gz" \
+              "chef-orchestrator_${version}_linux_arm64.tar.gz" \
+              "SHA256SUMS"; do
+              if ! printf '%s\n' "$assets" | grep -Fxq "$expected_asset"; then
+                echo "GitHub Release $tag is missing expected asset: $expected_asset" >&2
+                return 1
+              fi
+            done
+            local owner image_version
+            owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+            image_version="${version/+/_}"
+            local ghcr_rc=0
+            GHCR_OWNER="$owner" IMAGE_VERSION="$image_version" python3 - <<'PYEOF' || ghcr_rc=$?
+          import base64
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          owner = os.environ["GHCR_OWNER"]
+          image_version = os.environ["IMAGE_VERSION"]
+          actor = os.environ.get("GITHUB_ACTOR", "")
+          token_secret = os.environ.get("GH_TOKEN", "")
+          repo_path = f"{owner}/chef-relay"
+          token_url = f"https://ghcr.io/token?scope=repository:{repo_path}:pull&service=ghcr.io"
+          token_headers = {}
+          if actor and token_secret:
+              basic = base64.b64encode(f"{actor}:{token_secret}".encode("utf-8")).decode("ascii")
+              token_headers["Authorization"] = f"Basic {basic}"
+          try:
+              req = urllib.request.Request(token_url, headers=token_headers)
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  bearer = json.loads(resp.read().decode("utf-8")).get("token", "")
+          except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+              print(f"failed to obtain GHCR pull token for {repo_path}: {exc}", file=sys.stderr)
+              sys.exit(2)
+          if not bearer:
+              print(f"empty GHCR pull token for {repo_path}", file=sys.stderr)
+              sys.exit(2)
+          accept = ", ".join([
+              "application/vnd.oci.image.index.v1+json",
+              "application/vnd.docker.distribution.manifest.list.v2+json",
+              "application/vnd.oci.image.manifest.v1+json",
+              "application/vnd.docker.distribution.manifest.v2+json",
+          ])
+          # release.yml publishes both <version> and v<version> OCI tags; require both.
+          missing_tags = []
+          for required_tag in (image_version, f"v{image_version}"):
+              manifest_url = f"https://ghcr.io/v2/{repo_path}/manifests/{required_tag}"
+              mreq = urllib.request.Request(
+                  manifest_url,
+                  method="HEAD",
+                  headers={"Authorization": f"Bearer {bearer}", "Accept": accept},
+              )
+              try:
+                  with urllib.request.urlopen(mreq, timeout=15) as mresp:
+                      if mresp.status != 200:
+                          print(
+                              f"unexpected HTTP {mresp.status} checking ghcr.io/{repo_path}:{required_tag}",
+                              file=sys.stderr,
+                          )
+                          sys.exit(2)
+              except urllib.error.HTTPError as exc:
+                  if exc.code == 404:
+                      missing_tags.append(
+                          f"ghcr.io/{repo_path}:{required_tag} (HTTP 404)"
+                      )
+                  else:
+                      print(
+                          f"GHCR HTTP {exc.code} error checking ghcr.io/{repo_path}:{required_tag}: {exc}",
+                          file=sys.stderr,
+                      )
+                      sys.exit(2)
+              except (urllib.error.URLError, TimeoutError) as exc:
+                  print(
+                      f"GHCR transport error checking ghcr.io/{repo_path}:{required_tag}: {exc}",
+                      file=sys.stderr,
+                  )
+                  sys.exit(2)
+          if missing_tags:
+              print(
+                  "missing required OCI tag(s): " + ", ".join(missing_tags),
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          PYEOF
+            if [ "$ghcr_rc" -eq 1 ]; then
+              echo "GHCR OCI image tags for $tag are incomplete" >&2
+              return 1
+            elif [ "$ghcr_rc" -ne 0 ]; then
+              echo "GHCR OCI image verification for $tag failed (transport/auth error); failing closed" >&2
+              return 2
+            fi
+            return 0
+          }
+
+          latest_tag="$(git -c versionsort.suffix=- tag --merged "$target" --list 'v*' --sort=-v:refname | sed -n '1p')"
+          existing_tags="$(git tag --points-at "$target" --list 'v*')"
+          tag_exists="false"
+          if [ -n "$existing_tags" ]; then
+            tag_count="$(printf '%s\n' "$existing_tags" | wc -l | tr -d ' ')"
+            if [ "$tag_count" != 1 ]; then
+              echo "Commit $target has multiple release tags; refusing ambiguous recovery: $existing_tags" >&2
+              exit 1
+            fi
+            existing_tag="$existing_tags"
+            if [[ "$existing_tag" != *"$prerelease_suffix" ]]; then
+              echo "existing tag $existing_tag does not preserve the active $prerelease_suffix prerelease suffix" >&2
+              exit 1
+            fi
+            release_rc=0
+            release_is_complete "$existing_tag" || release_rc=$?
+            if [ "$release_rc" -eq 0 ]; then
+              echo "Commit $target already tagged with complete release assets and OCI tags: $existing_tag"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            elif [ "$release_rc" -ne 1 ]; then
+              echo "Unable to verify release completeness for $existing_tag due to transient/auth error; failing closed" >&2
+              exit 1
+            fi
+            echo "Commit $target already tagged as $existing_tag with missing/incomplete release artifacts; validating release-dispatch recovery"
+            next_tag="$existing_tag"
+            tag_exists="true"
+          else
+            if [ -z "$latest_tag" ]; then
+              echo "no reachable v* baseline tag found for $target" >&2
+              exit 1
+            fi
+
+            next_tag="$(git log -z --format=%B "${latest_tag}..${target}" | \
+              python3 tools/next-semver.py --latest-tag "$latest_tag" --prerelease "$expected_profile" --full-messages)"
+            if [ -z "$next_tag" ]; then
+              echo "no new commits between $latest_tag and $target"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$next_tag" != *"$prerelease_suffix" ]]; then
+              echo "refusing autonomous tag $next_tag: keep the active $prerelease_suffix prerelease suffix until M7/CI-03 cutover" >&2
+              exit 1
+            fi
+            if git rev-parse --verify --quiet "refs/tags/$next_tag" >/dev/null; then
+              echo "computed tag $next_tag already exists; refusing to overwrite immutable tag" >&2
+              exit 1
+            fi
+          fi
+
+          checks_file="$evidence_root/check-runs.jsonl"
+          checks_api_err="$evidence_root/check-runs-api.err"
+          deadline=$((SECONDS + 600))
+          while true; do
+            if ! gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json' > "$checks_file" 2>"$checks_api_err"; then
+              echo "Transient GitHub API error polling check runs for $target; retrying within the bounded 600s window" >&2
+              sed 's/^/  /' "$checks_api_err" >&2
+              if (( SECONDS >= deadline )); then
+                echo "timed out after transient GitHub API errors polling check runs on $target" >&2
+                exit 1
+              fi
+              sleep 15
+              continue
+            fi
+            if python3 tools/validate-release-evidence.py --target-sha "$target" --check-runs < "$checks_file" 2>"$evidence_root/check-runs.err"; then
+              break
+            fi
+            if CHECKS_FILE="$checks_file" python3 - "$target" <<'PYEOF'
+          import importlib.util
+          import json
+          import os
+          import sys
+
+          spec = importlib.util.spec_from_file_location(
+              "release_evidence", "tools/validate-release-evidence.py"
+          )
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          required = module.VERIFY_CHECKS | {"Structural hygiene"}
+          target = sys.argv[1]
+          latest = {}
+          with open(os.environ["CHECKS_FILE"], encoding="utf-8") as handle:
+              for line in handle:
+                  run = json.loads(line)
+                  if run.get("head_sha") != target or (run.get("app") or {}).get("slug") != "github-actions":
+                      continue
+                  name = run["name"]
+                  if name not in latest or run["id"] > latest[name]["id"]:
+                      latest[name] = run
+          terminal_failure = any(
+              run.get("status") == "completed" and run.get("conclusion") != "success"
+              for run in latest.values()
+              if run.get("name") in required
+          )
+          sys.exit(1 if terminal_failure else 0)
+          PYEOF
+            then
+              echo "Required exact-head checks for $target are still pending; waiting within the bounded 600s window" >&2
+            else
+              echo "A required check for $target failed; refusing to wait or tag" >&2
+              sed 's/^/  /' "$evidence_root/check-runs.err" >&2
+              exit 1
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "timed out waiting for required exact-head checks on $target" >&2
+              sed 's/^/  /' "$evidence_root/check-runs.err" >&2
+              exit 1
+            fi
+            sleep 15
+          done
+
+          runs_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$target&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | @json')"
+          RUNS_JSONL="$runs_jsonl" python3 - <<'PYEOF' > "$run_ids"
+          import json
+          import os
+
+          runs = [json.loads(line) for line in os.environ["RUNS_JSONL"].splitlines() if line.strip()]
+          runs.sort(key=lambda run: (run.get("created_at") or "", int(run.get("id") or 0)), reverse=True)
+          for run in runs:
+              print(run["id"])
+          PYEOF
+          if [ ! -s "$run_ids" ]; then
+            echo "no successful milestone verification run found for $target" >&2
+            exit 1
+          fi
+
+          validated=0
+          milestone_profile=""
+          milestone_run_id=""
+          while IFS= read -r run_id; do
+            evidence_dir="$evidence_root/evidence-$run_id"
+            mkdir -p "$evidence_dir"
+            if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1; then
+              continue
+            fi
+            if [[ ! -f "$evidence_dir/milestone-evidence.json" ]]; then
+              continue
+            fi
+            if profile="$(python3 tools/validate-release-evidence.py \
+              --evidence "$evidence_dir/milestone-evidence.json" \
+              --target-sha "$target" \
+              --run-id "$run_id" \
+              --expected-profile "$expected_profile" \
+              2>"$evidence_dir/validate.err")"; then
+              if [[ "$profile" != "$expected_profile" ]]; then
+                echo "candidate run $run_id returned unexpected profile $profile (expected $expected_profile)" >&2
+                continue
+              fi
+              milestone_profile="$profile"
+              milestone_run_id="$run_id"
+              validated=1
+              break
+            fi
+            echo "milestone evidence candidate run $run_id rejected; trying older exact-head candidate" >&2
+            sed 's/^/  /' "$evidence_dir/validate.err" >&2
+          done < "$run_ids"
+          if [ "$validated" != 1 ]; then
+            echo "no valid $expected_profile milestone-evidence artifact found for $target" >&2
+            exit 1
+          fi
+
+          {
+            echo "skip=false"
+            echo "target=$target"
+            echo "latest_tag=$latest_tag"
+            echo "next_tag=$next_tag"
+            echo "tag_exists=$tag_exists"
+            echo "milestone_profile=$milestone_profile"
+            echo "milestone_run_id=$milestone_run_id"
+          } >> "$GITHUB_OUTPUT"
+          echo "Computed next immutable tag: $next_tag (from $latest_tag, profile $milestone_profile, verification run $milestone_run_id, existing_tag=$tag_exists)"
+
+      - name: Create immutable annotated tag and dispatch release workflow
+        if: steps.compute.outputs.skip != 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_SHA: ${{ steps.compute.outputs.target }}
+          NEXT_TAG: ${{ steps.compute.outputs.next_tag }}
+          LATEST_TAG: ${{ steps.compute.outputs.latest_tag }}
+          TAG_EXISTS: ${{ steps.compute.outputs.tag_exists }}
+          MILESTONE_PROFILE: ${{ steps.compute.outputs.milestone_profile }}
+          MILESTONE_RUN_ID: ${{ steps.compute.outputs.milestone_run_id }}
+        run: |
+          set -euo pipefail
+          verify_tag_target() {
+            read -r tag_object_type tag_object_sha <<<"$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$NEXT_TAG" --jq '.object.type + " " + .object.sha')"
+            if [ "$tag_object_type" = "tag" ]; then
+              tag_object_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq '.object.sha')"
+            fi
+            if [ "$tag_object_sha" != "$TARGET_SHA" ]; then
+              echo "immutable tag check failed: $NEXT_TAG points at $tag_object_sha, not target $TARGET_SHA" >&2
+              exit 1
+            fi
+          }
+          if [ "$TAG_EXISTS" = "true" ]; then
+            echo "Tag $NEXT_TAG already exists; preserving its identity and retrying release dispatch only"
+          else
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$NEXT_TAG" >/dev/null 2>&1; then
+              echo "tag ref $NEXT_TAG already exists; refusing to overwrite immutable tag" >&2
+              exit 1
+            fi
+            tag_sha="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/tags" \
+              -f tag="$NEXT_TAG" \
+              -f message="Autonomous verified release $NEXT_TAG (from $LATEST_TAG, profile $MILESTONE_PROFILE, verification run $MILESTONE_RUN_ID)" \
+              -f object="$TARGET_SHA" \
+              -f type="commit" \
+              --jq '.sha')"
+            if [ -z "$tag_sha" ]; then
+              echo "GitHub did not return a tag object SHA for $NEXT_TAG" >&2
+              exit 1
+            fi
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$NEXT_TAG" \
+              -f sha="$tag_sha" >/dev/null
+          fi
+          verify_tag_target
+          attempt=1
+          until gh workflow run release.yml --ref main -f "tag=$NEXT_TAG"; do
+            if (( attempt >= 3 )); then
+              echo "failed to dispatch release.yml for $NEXT_TAG after $attempt attempts; rerun this workflow to retry dispatch without moving the tag" >&2
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            sleep 3
+          done
+          if [ "$TAG_EXISTS" = "true" ]; then
+            echo "Retried release.yml dispatch for existing immutable tag $NEXT_TAG"
+          else
+            echo "Created immutable tag $NEXT_TAG and dispatched release.yml"
+          fi

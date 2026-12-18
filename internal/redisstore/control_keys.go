@@ -288,6 +288,72 @@ func JobDedupeIdempotencyIndexKey(tenantID, idempotencyKey string) (string, erro
 // JobDedupeNoopIndexKey returns the sentinel key passed when a job has no dedupe index.
 func JobDedupeNoopIndexKey() string { return "{tenant:ctl-job}:idx:dedupe:none" }
 
+// JobStateIndexKey returns the same-slot per-state sorted set
+// "{tenant:ctl-job}:idx:state:<state>".
+func JobStateIndexKey(state domain.JobState) (string, error) {
+	if !state.Valid() {
+		return "", fmt.Errorf("%w: invalid job state %q", ErrKey, state)
+	}
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	return base + ":idx:state:" + string(state), nil
+}
+
+// JobStateNoopIndexKey returns the sentinel key passed when a job has no state index.
+func JobStateNoopIndexKey() string { return "{tenant:ctl-job}:idx:state:none" }
+
+// JobTenantIndexKey returns the same-slot per-tenant sorted set
+// "{tenant:ctl-job}:idx:tenant:<sha256>".
+func JobTenantIndexKey(tenantID string) (string, error) {
+	if tenantID == "" {
+		return "", fmt.Errorf("%w: empty tenant id for job filter index", ErrKey)
+	}
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte("tenant\x00" + tenantID))
+	return base + ":idx:tenant:" + hex.EncodeToString(sum[:]), nil
+}
+
+// JobTenantNoopIndexKey returns the sentinel key passed when a job has no tenant index.
+func JobTenantNoopIndexKey() string { return "{tenant:ctl-job}:idx:tenant:none" }
+
+// JobRepositoryIndexKey returns the same-slot per-repository sorted set
+// "{tenant:ctl-job}:idx:repo:<repository_id>".
+func JobRepositoryIndexKey(repositoryID int64) (string, error) {
+	if repositoryID < 1 || repositoryID > 9007199254740991 {
+		return "", fmt.Errorf("%w: repository id must be a positive JSON-safe integer", ErrKey)
+	}
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	return base + ":idx:repo:" + strconv.FormatInt(repositoryID, 10), nil
+}
+
+// JobRepositoryNoopIndexKey returns the sentinel key passed when a job has no repository index.
+func JobRepositoryNoopIndexKey() string { return "{tenant:ctl-job}:idx:repo:none" }
+
+// JobPoolIndexKey returns the same-slot per-pool sorted set
+// "{tenant:ctl-job}:idx:pool:<sha256>".
+func JobPoolIndexKey(poolID string) (string, error) {
+	if poolID == "" {
+		return "", fmt.Errorf("%w: empty pool id for job filter index", ErrKey)
+	}
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte("pool\x00" + poolID))
+	return base + ":idx:pool:" + hex.EncodeToString(sum[:]), nil
+}
+
+// JobPoolNoopIndexKey returns the sentinel key passed when a job has no pool index.
+func JobPoolNoopIndexKey() string { return "{tenant:ctl-job}:idx:pool:none" }
+
 // PullRequestAdmissionBarrierKey returns the same-job-slot temporary barrier
 // key for one exact GitHub repository id and pull number.
 func PullRequestAdmissionBarrierKey(repositoryID int64, pullNumber int64) (string, error) {

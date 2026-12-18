@@ -31,4 +31,8 @@ regexes = [
   # The benchmark now constructs its fake token dynamically, but the introducing
   # commit remains in pull-request patch ranges.
   '''bench-tok-12345''',
+  # A fake Idempotency-Key test fixture formerly used in cmd/chef-cli/system_test.go.
+  # The test now uses a lower-entropy fixture, but the introducing commit remains in
+  # pull-request patch ranges.
+  '''explicit-500-k1''',
 ]

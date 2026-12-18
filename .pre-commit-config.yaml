@@ -35,6 +35,11 @@ repos:
         entry: tools/check-todo-debt.sh
         language: system
         pass_filenames: false
+      - id: check-tooling-hygiene
+        name: Tooling hygiene (100755 scripts, workflow permissions, linters)
+        entry: tools/check-tooling-hygiene.sh
+        language: system
+        pass_filenames: false
       - id: gofmt
         name: gofmt staged Go files
         entry: gofmt -l -w

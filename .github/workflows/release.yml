@@ -235,7 +235,7 @@ jobs:
           PYEOF
           tag_object_type="$(sed -n '1p' /tmp/tag-object)"
           tag_object_sha="$(sed -n '2p' /tmp/tag-object)"
-          if [ "$tag_object_type" = tag ]; then
+          if [ "$tag_object_type" = "tag" ]; then
             tag_object_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq '.object.sha')"
           fi
           if [ "$tag_object_sha" != "$TARGET" ]; then
