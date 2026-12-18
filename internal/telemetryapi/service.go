@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"time"
@@ -56,6 +57,7 @@ type TicketRecord = wsticket.Record
 // LogReader reads the pool-slot attempt log projection without exposing Redis to the service.
 type LogReader interface {
 	AttemptLogs(ctx context.Context, poolID, attemptID string) (map[string]string, error)
+	AttemptLogsPage(ctx context.Context, poolID, attemptID string, after int64, limit int) ([]telemetryhttp.LogRecord, bool, error)
 	AttemptRuntime(ctx context.Context, poolID, attemptID string) (map[string]string, error)
 }
 
@@ -92,6 +94,114 @@ func (r redisReadModel) attemptHash(ctx context.Context, poolID, attemptID, suff
 
 func (r redisReadModel) AttemptLogs(ctx context.Context, poolID, attemptID string) (map[string]string, error) {
 	return r.attemptHash(ctx, poolID, attemptID, ":logs")
+}
+
+func attemptLogRangeFields(start int64, limit int) []string {
+	count := limit + 1
+	if maxExtra := int64(math.MaxInt) - start; int64(count-1) > maxExtra {
+		count = int(maxExtra) + 1
+	}
+	fields := make([]string, count)
+	for i := range count {
+		fields[i] = strconv.FormatInt(start+int64(i), 10)
+	}
+	return fields
+}
+
+func parseContiguousLogPage(start int64, limit int, count int, vals []any) ([]telemetryhttp.LogRecord, bool) {
+	items := make([]telemetryhttp.LogRecord, 0, min(limit, len(vals)))
+	complete := len(vals) == count
+	for i, v := range vals {
+		if v == nil {
+			complete = false
+			break
+		}
+		msg, ok := v.(string)
+		if !ok {
+			msg = fmt.Sprint(v)
+		}
+		if i < limit {
+			off := start + int64(i)
+			if off < 0 || off > math.MaxInt {
+				complete = false
+				break
+			}
+			items = append(items, telemetryhttp.LogRecord{
+				Offset:  int(off),
+				Message: msg,
+			})
+		}
+	}
+	return items, complete
+}
+
+func paginateLogFields(fields map[string]string, after int64, limit int) ([]telemetryhttp.LogRecord, bool) {
+	if limit <= 0 || len(fields) == 0 {
+		return []telemetryhttp.LogRecord{}, false
+	}
+	offsets := make([]int, 0, len(fields))
+	byOffset := make(map[int]string, len(fields))
+	for raw, msg := range fields {
+		off, err := strconv.Atoi(raw)
+		if err != nil || off < 0 || int64(off) <= after {
+			continue
+		}
+		offsets = append(offsets, off)
+		byOffset[off] = msg
+	}
+	sort.Ints(offsets)
+	items := make([]telemetryhttp.LogRecord, 0, min(limit, len(offsets)))
+	for _, off := range offsets {
+		if len(items) == limit {
+			return items, true
+		}
+		items = append(items, telemetryhttp.LogRecord{Offset: off, Message: byOffset[off]})
+	}
+	return items, false
+}
+
+func (r redisReadModel) AttemptLogsPage(ctx context.Context, poolID, attemptID string, after int64, limit int) ([]telemetryhttp.LogRecord, bool, error) {
+	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return nil, false, err
+	}
+	if limit <= 0 || after >= math.MaxInt {
+		return []telemetryhttp.LogRecord{}, false, nil
+	}
+	c, err := r.slots.Cmdable(ctx, key)
+	if err != nil {
+		return nil, false, err
+	}
+	start := after + 1
+	if start < 0 {
+		start = 0
+	}
+	logKey := key + ":logs"
+	fields := attemptLogRangeFields(start, limit)
+	vals, err := c.HMGet(ctx, logKey, fields...).Result()
+	if err != nil {
+		return nil, false, err
+	}
+	items, complete := parseContiguousLogPage(start, limit, len(fields), vals)
+	if complete {
+		return items, len(fields) > limit, nil
+	}
+	total, err := c.HLen(ctx, logKey).Result()
+	if err != nil {
+		return nil, false, err
+	}
+	if total == 0 {
+		return []telemetryhttp.LogRecord{}, false, nil
+	}
+	if start == 0 && int64(len(items)) == total {
+		return items, false, nil
+	}
+	all, err := c.HGetAll(ctx, logKey).Result()
+	if err != nil {
+		return nil, false, err
+	}
+	paged, hasMore := paginateLogFields(all, after, limit)
+	return paged, hasMore, nil
 }
 
 func (r redisReadModel) AttemptRuntime(ctx context.Context, poolID, attemptID string) (map[string]string, error) {
@@ -514,10 +624,6 @@ func (s *Service) GetAttemptLogs(ctx context.Context, attemptID string, cursor *
 	if err != nil {
 		return page[telemetryhttp.LogRecord]{}, err
 	}
-	fields, err := s.deps.Logs.AttemptLogs(ctx, poolID, attemptID)
-	if err != nil {
-		return page[telemetryhttp.LogRecord]{}, fmt.Errorf("telemetryapi: read logs: %w", err)
-	}
 	after := int64(-1)
 	if cursor != nil && *cursor != "" {
 		after, err = strconv.ParseInt(*cursor, 10, 64)
@@ -525,29 +631,13 @@ func (s *Service) GetAttemptLogs(ctx context.Context, attemptID string, cursor *
 			return page[telemetryhttp.LogRecord]{}, fmt.Errorf("%w: invalid log cursor", ErrBadRequest)
 		}
 	}
-	offsets := make([]int64, 0, len(fields))
-	byOffset := map[int64]string{}
-	for raw, msg := range fields {
-		off, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || off < 0 {
-			continue
-		}
-		offsets = append(offsets, off)
-		byOffset[off] = msg
+	items, hasMore, err := s.deps.Logs.AttemptLogsPage(ctx, poolID, attemptID, after, s.cfg.PageLimit)
+	if err != nil {
+		return page[telemetryhttp.LogRecord]{}, fmt.Errorf("telemetryapi: read logs: %w", err)
 	}
-	sort.Slice(offsets, func(i, j int) bool { return offsets[i] < offsets[j] })
-	items := make([]telemetryhttp.LogRecord, 0, s.cfg.PageLimit)
-	last := after
-	for _, off := range offsets {
-		if off <= after {
-			continue
-		}
-		if len(items) == s.cfg.PageLimit {
-			next := strconv.FormatInt(last, 10)
-			return page[telemetryhttp.LogRecord]{Items: items, Next: &next}, nil
-		}
-		items = append(items, telemetryhttp.LogRecord{Offset: int(off), Message: byOffset[off]})
-		last = off
+	if hasMore && len(items) > 0 {
+		next := strconv.FormatInt(int64(items[len(items)-1].Offset), 10)
+		return page[telemetryhttp.LogRecord]{Items: items, Next: &next}, nil
 	}
 	return page[telemetryhttp.LogRecord]{Items: items}, nil
 }
