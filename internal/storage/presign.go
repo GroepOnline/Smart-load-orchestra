@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
@@ -124,6 +125,23 @@ type httpDoer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
+type stsCacheKey struct {
+	scope  Scope
+	tenant string
+	action string
+}
+
+type cachedSTSSession struct {
+	creds         aws.Credentials
+	presignClient *s3.PresignClient
+}
+
+type stsInFlight struct {
+	done    chan struct{}
+	session cachedSTSSession
+	err     error
+}
+
 // Presigner combines storage.Guard namespace isolation with per-tenant,
 // per-tier IAM session policies assumed via STS before signing GET/PUT URLs.
 type Presigner struct {
@@ -137,6 +155,10 @@ type Presigner struct {
 	usePathStyle bool
 	httpClient   httpDoer
 	now          func() time.Time
+
+	cacheMu  sync.RWMutex
+	sessions map[stsCacheKey]cachedSTSSession
+	inFlight map[stsCacheKey]*stsInFlight
 }
 
 // NewPresigner validates cfg, builds the namespace Guard, and constructs an
@@ -181,6 +203,8 @@ func NewPresigner(cfg PresignerConfig) (*Presigner, error) {
 		usePathStyle: cfg.UsePathStyle,
 		httpClient:   client,
 		now:          clock,
+		sessions:     make(map[stsCacheKey]cachedSTSSession),
+		inFlight:     make(map[stsCacheKey]*stsInFlight),
 	}, nil
 }
 
@@ -292,19 +316,42 @@ func (p *Presigner) Presign(ctx context.Context, scope Scope, tenant, attemptID,
 	if err != nil {
 		return PresignedURL{}, err
 	}
-	creds, err := p.assumer.AssumeRole(ctx, STSAssumeRoleInput{
-		RoleARN:         p.roleARN,
-		RoleSessionName: sanitizeSessionName(attemptID, tenant),
-		Policy:          policy,
-		DurationSeconds: stsDurationSeconds(p.presignTTL),
-	})
+	key := stsCacheKey{scope: scope, tenant: tenant, action: action}
+	session, err := p.getOrAssumeSession(ctx, key, attemptID, policy)
 	if err != nil {
-		return PresignedURL{}, fmt.Errorf("storage: assume scoped STS session: %w", err)
+		return PresignedURL{}, err
 	}
-	return p.signWithCredentials(ctx, creds, resolvedKey, method)
+	return p.signWithCredentials(ctx, session, resolvedKey, method)
 }
 
-func (p *Presigner) signWithCredentials(ctx context.Context, creds aws.Credentials, resolvedKey, method string) (PresignedURL, error) {
+func (p *Presigner) refreshSafetyMargin() time.Duration {
+	margin := p.presignTTL / 10
+	if margin > 30*time.Second {
+		margin = 30 * time.Second
+	}
+	if margin <= 0 {
+		margin = time.Nanosecond
+	}
+	return margin
+}
+
+func (p *Presigner) isSessionReusable(creds aws.Credentials, now time.Time) bool {
+	if creds.Expires.IsZero() {
+		return false
+	}
+	minValidUntil := now.UTC().Add(p.presignTTL + p.refreshSafetyMargin())
+	return creds.Expires.UTC().After(minValidUntil)
+}
+
+func (p *Presigner) pruneExpiredSessionsLocked(now time.Time) {
+	for k, s := range p.sessions {
+		if !p.isSessionReusable(s.creds, now) {
+			delete(p.sessions, k)
+		}
+	}
+}
+
+func (p *Presigner) newPresignClient(creds aws.Credentials) *s3.PresignClient {
 	awsCfg := aws.Config{
 		Region:                     p.region,
 		Credentials:                staticCredentialsProvider{creds: creds},
@@ -316,10 +363,113 @@ func (p *Presigner) signWithCredentials(ctx context.Context, creds aws.Credentia
 		o.BaseEndpoint = aws.String(p.endpoint)
 		o.UsePathStyle = p.usePathStyle
 	})
-	presignClient := s3.NewPresignClient(s3Client)
+	return s3.NewPresignClient(s3Client)
+}
+
+func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey, attemptID, policy string) (cachedSTSSession, error) {
+	now := p.now().UTC()
+	p.cacheMu.RLock()
+	if session, ok := p.sessions[key]; ok && p.isSessionReusable(session.creds, now) {
+		p.cacheMu.RUnlock()
+		return session, nil
+	}
+	p.cacheMu.RUnlock()
+
+	p.cacheMu.Lock()
+	now = p.now().UTC()
+	if session, ok := p.sessions[key]; ok && p.isSessionReusable(session.creds, now) {
+		p.cacheMu.Unlock()
+		return session, nil
+	}
+	if call, ok := p.inFlight[key]; ok {
+		p.cacheMu.Unlock()
+		return waitForInFlight(ctx, call)
+	}
+	call := &stsInFlight{done: make(chan struct{})}
+	p.inFlight[key] = call
+	p.cacheMu.Unlock()
+
+	return p.assumeAndStoreSession(ctx, key, attemptID, policy, call)
+}
+
+func waitForInFlight(ctx context.Context, call *stsInFlight) (cachedSTSSession, error) {
+	select {
+	case <-call.done:
+		return call.session, call.err
+	case <-ctx.Done():
+		return cachedSTSSession{}, fmt.Errorf("storage: assume scoped STS session: %w", ctx.Err())
+	}
+}
+
+func (p *Presigner) assumeAndStoreSession(
+	ctx context.Context,
+	key stsCacheKey,
+	attemptID string,
+	policy string,
+	call *stsInFlight,
+) (cachedSTSSession, error) {
+	var (
+		session   cachedSTSSession
+		err       error
+		completed bool
+	)
+	defer func() {
+		p.finishInFlight(key, call, session, err, completed)
+	}()
+
+	creds, assumeErr := p.assumer.AssumeRole(ctx, STSAssumeRoleInput{
+		RoleARN:         p.roleARN,
+		RoleSessionName: sanitizeSessionName(attemptID, key.tenant),
+		Policy:          policy,
+		DurationSeconds: stsDurationSeconds(p.presignTTL),
+	})
+	if assumeErr != nil {
+		err = fmt.Errorf("storage: assume scoped STS session: %w", assumeErr)
+		completed = true
+		return cachedSTSSession{}, err
+	}
+	session = cachedSTSSession{
+		creds:         creds,
+		presignClient: p.newPresignClient(creds),
+	}
+	completed = true
+	return session, nil
+}
+
+func (p *Presigner) finishInFlight(
+	key stsCacheKey,
+	call *stsInFlight,
+	session cachedSTSSession,
+	err error,
+	completed bool,
+) {
+	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
+
+	if !completed {
+		call.err = errors.New("storage: assume scoped STS session aborted")
+	} else {
+		call.session = session
+		call.err = err
+		if err == nil && !session.creds.Expires.IsZero() {
+			storeNow := p.now().UTC()
+			p.pruneExpiredSessionsLocked(storeNow)
+			if p.isSessionReusable(session.creds, storeNow) {
+				p.sessions[key] = session
+			} else {
+				delete(p.sessions, key)
+			}
+		}
+	}
+	delete(p.inFlight, key)
+	close(call.done)
+}
+
+func (p *Presigner) signWithCredentials(ctx context.Context, session cachedSTSSession, resolvedKey, method string) (PresignedURL, error) {
+	presignClient := session.presignClient
 	expiresAt := p.now().UTC().Add(p.presignTTL)
-	if !creds.Expires.IsZero() && creds.Expires.UTC().Before(expiresAt) {
-		expiresAt = creds.Expires.UTC()
+	if !session.creds.Expires.IsZero() && session.creds.Expires.UTC().Before(expiresAt) {
+		expiresAt = session.creds.Expires.UTC()
 	}
 	var signedURL string
 	switch method {
