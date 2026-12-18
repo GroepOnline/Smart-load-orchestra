@@ -20,8 +20,8 @@
 /configs/valkey-acl.json       @MisterWanted @ChefGroep
 /configs/sentinel-workflow-trust.json @MisterWanted @ChefGroep
 /internal/insight/workflow_contract_test.go @MisterWanted @ChefGroep
-/scripts/error_to_insight_sentinel.py @MisterWanted @ChefGroep
-/scripts/tests/test_error_to_insight_sentinel.py @MisterWanted @ChefGroep
+/tools/check-file-sizes/        @MisterWanted @ChefGroep
+/tools/error-to-insight-sentinel/ @MisterWanted @ChefGroep
 /.githooks/                     @MisterWanted @ChefGroep
 /go.mod                         @MisterWanted @ChefGroep
 /go.sum                         @MisterWanted @ChefGroep

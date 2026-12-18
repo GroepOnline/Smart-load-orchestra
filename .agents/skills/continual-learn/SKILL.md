@@ -6,8 +6,8 @@ description: Record a verified repository lesson or maintenance change with evid
 Keep the scope local unless an organization change was requested. Check the existing entries in [.agents/learn](../../learn/) for a matching fix. Include one reproducible cause, its remedy and a concrete PR or commit. Replace the sample values before running.
 
 ```bash
-python3 scripts/cloud-agent-learn.py add-learning --layer repo --insight "$lesson" --confidence high --source "$evidence"
-python3 scripts/cloud-agent-learn.py lint --layer repo
+go run ./tools/cloud-agent-learn add-learning --layer repo --insight "$lesson" --confidence high --source "$evidence"
+go run ./tools/cloud-agent-learn lint --layer repo
 git diff -- .agents/learn
 ```
 

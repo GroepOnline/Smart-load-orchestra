@@ -68,7 +68,7 @@ still-pending required checks (including `Structural hygiene`) while rejecting
 failed checks immediately, then requires a valid `milestone-evidence` artifact
 at the active milestone profile dynamically derived from `VERIFY_PROFILE` in
 `GNUmakefile` on the target commit. It computes the next tag from the highest
-reachable `v*` baseline tag and Conventional Commits in `tools/next-semver.py`.
+reachable `v*` baseline tag and Conventional Commits in `tools/next-semver`.
 While the active milestone profile (`VERIFY_PROFILE` in `GNUmakefile`) is in effect it preserves the corresponding `-m<N>` prerelease suffix, including
 breaking-change bumps, and fails closed when that suffix or evidence is missing.
 After tagging, it creates an immutable annotated tag through the GitHub API and

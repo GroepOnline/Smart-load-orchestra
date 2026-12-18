@@ -37,6 +37,11 @@ jobs:
       - name: Ensure GitHub CLI
         run: bash tools/ensure-gh.sh
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: go.mod
+
       - name: Validate immutable tag target
         env:
           INPUT_TAG: ${{ github.event.inputs.tag }}
@@ -60,7 +65,7 @@ jobs:
           target="$(git rev-parse "$tag^{commit}")"
           git merge-base --is-ancestor "$target" origin/main
           gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json' | \
-            python3 tools/validate-release-evidence.py --target-sha "$target" --check-runs
+            go run ./tools/validate-release-evidence --target-sha "$target" --check-runs
 
           expected_profile=""
           if [[ "$version" =~ -m([0-9]+)([.+-]|$) ]]; then
@@ -93,7 +98,7 @@ jobs:
               echo "milestone-evidence artifact missing from verification run $run_id; trying older exact-head candidate" >&2
               continue
             fi
-            if profile="$(python3 tools/validate-release-evidence.py --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" --expected-profile "$expected_profile" 2>"$evidence_dir/validate.err")"; then
+            if profile="$(go run ./tools/validate-release-evidence --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" --expected-profile "$expected_profile" 2>"$evidence_dir/validate.err")"; then
               {
                 echo "milestone_profile=$profile"
                 echo "milestone_run_id=$run_id"
@@ -117,11 +122,6 @@ jobs:
             echo "version=$version"
             echo "target=$target"
           } >> "$GITHUB_ENV"
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          cache: false
-          go-version-file: go.mod
 
       - name: Prove artifact reproducibility
         run: tools/check-release-reproducibility.sh "$version"

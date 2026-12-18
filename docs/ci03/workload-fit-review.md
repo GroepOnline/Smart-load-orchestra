@@ -118,8 +118,8 @@ De 30 `review-gap`-jobs gebruiken dynamische runnerexpressies, matrixinputs of o
 De catalog en het bijgeleverde sample-manifest zijn gevalideerd tegen [`workload-catalog.schema.json`](workload-catalog.schema.json); de inhoudelijke fail-closed checks lopen via:
 
 ```sh
-python3 tools/check-ci03-catalog.py docs/ci03/workload-catalog.json
-python3 tools/check-ci03-catalog.py docs/ci03/workload-catalog.json --sample docs/ci03/workload-sample.json
+go run ./tools/check-ci03-catalog docs/ci03/workload-catalog.json
+go run ./tools/check-ci03-catalog --sample docs/ci03/workload-sample.json docs/ci03/workload-catalog.json
 ```
 
 Dit is bewust een **handmatige gate** tot CI er een job voor heeft: eigenaar is het CI-03/O2-spoor (repo-maintainers), uitvoeren bij elke regeneratie van de catalog en vóór elke O-gate-signoff. Verplichte checks: exitcode 0, `ci03 catalog ok`, plus de unittest-suite (`python3 scripts/tests/test_ci03_catalog.py`, 34/34). De check draait niet automatisch in `.github/workflows/`; dat is een bewuste afweging tot de runner-image jsonschema/PyYAML gegarandeerd biedt, geen vergeten gate.

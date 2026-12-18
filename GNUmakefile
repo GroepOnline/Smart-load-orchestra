@@ -73,6 +73,7 @@ verify-deps:
 verify-hygiene:
 	tools/check-agents-md.sh
 	tools/check-large-files.sh
+	go run ./tools/check-file-sizes
 	tools/check-todo-debt.sh
 	tools/check-tooling-hygiene.sh
 
