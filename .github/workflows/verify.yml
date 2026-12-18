@@ -162,9 +162,9 @@ jobs:
     name: verify-cluster
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: *amd64
-    # Keep the same bound as the arm64 testcontainers lane: cold lanes compile
-    # race-instrumented binaries before the serial integration packages start.
-    timeout-minutes: 25
+    # Cold amd64 cluster lanes compile race-instrumented binaries and run serial
+    # testcontainers integration packages that can exceed 25m under host load.
+    timeout-minutes: 35
     env:
       EXPECTED_ARCH: amd64
     steps:
