@@ -80,6 +80,15 @@ func (q *memoryDeadLetterQueue) Get(_ context.Context, id string) (DeadLetter, e
 	return cloneDeadLetter(d), nil
 }
 
+func sortDeadLetters(items []DeadLetter) {
+	slices.SortFunc(items, func(a, b DeadLetter) int {
+		if c := a.FirstFailedAt.Compare(b.FirstFailedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+}
+
 func (q *memoryDeadLetterQueue) List(_ context.Context) ([]DeadLetter, error) {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
@@ -87,12 +96,7 @@ func (q *memoryDeadLetterQueue) List(_ context.Context) ([]DeadLetter, error) {
 	for _, d := range q.items {
 		out = append(out, cloneDeadLetter(d))
 	}
-	slices.SortFunc(out, func(a, b DeadLetter) int {
-		if c := a.FirstFailedAt.Compare(b.FirstFailedAt); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.ID, b.ID)
-	})
+	sortDeadLetters(out)
 	return out, nil
 }
 
@@ -211,6 +215,7 @@ func (q *redisDeadLetterQueue) List(ctx context.Context) ([]DeadLetter, error) {
 		}
 		out = append(out, d)
 	}
+	sortDeadLetters(out)
 	return out, nil
 }
 func (q *redisDeadLetterQueue) RecordRetry(ctx context.Context, id string, statusCode int, lastError string, failedAt time.Time) error {
