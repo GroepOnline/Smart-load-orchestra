@@ -1,10 +1,12 @@
 package webhook
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -37,6 +39,15 @@ type DeadLetterQueue interface {
 	List(ctx context.Context) ([]DeadLetter, error)
 	RecordRetry(ctx context.Context, id string, statusCode int, lastError string, failedAt time.Time) error
 	Delete(ctx context.Context, id string) error
+}
+
+func sortDeadLetters(items []DeadLetter) {
+	slices.SortFunc(items, func(a, b DeadLetter) int {
+		if c := a.FirstFailedAt.Compare(b.FirstFailedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
 }
 
 type redisDeadLetterQueue struct {
@@ -129,6 +140,7 @@ func (q *redisDeadLetterQueue) List(ctx context.Context) ([]DeadLetter, error) {
 		}
 		out = append(out, d)
 	}
+	sortDeadLetters(out)
 	return out, nil
 }
 func (q *redisDeadLetterQueue) RecordRetry(ctx context.Context, id string, statusCode int, lastError string, failedAt time.Time) error {

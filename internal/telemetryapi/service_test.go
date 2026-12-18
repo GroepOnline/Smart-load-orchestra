@@ -2,6 +2,8 @@ package telemetryapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math"
@@ -614,6 +616,112 @@ func (r *okReplayer) ReplaySubscription(_ context.Context, subID, id string) web
 	r.lastSubID = subID
 	r.lastID = id
 	return webhook.Result{DeliveryID: id, OK: true, StatusCode: 204}
+}
+
+type fakeDLQLister struct {
+	bySub map[string][]webhook.DeadLetter
+	err   error
+}
+
+func (f *fakeDLQLister) ReplaySubscription(_ context.Context, _, id string) webhook.Result {
+	return webhook.Result{DeliveryID: id, OK: true, StatusCode: 204}
+}
+
+func (f *fakeDLQLister) ListSubscription(_ context.Context, subID string) ([]webhook.DeadLetter, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.bySub[subID], nil
+}
+
+func TestListDeadLettersPaginationSortingAndRedaction(t *testing.T) {
+	svc, _ := env(t)
+	ctx := context.Background()
+
+	// Missing replayer returns ErrNotImplemented.
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", nil, nil); !errors.Is(err, ErrNotImplemented) {
+		t.Fatalf("nil replayer err=%v, want ErrNotImplemented", err)
+	}
+	// Replayer without SubscriptionDeadLetterLister returns ErrNotImplemented.
+	svc.deps.Replayer = &okReplayer{}
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", nil, nil); !errors.Is(err, ErrNotImplemented) {
+		t.Fatalf("non-lister replayer err=%v, want ErrNotImplemented", err)
+	}
+
+	base := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	payloadA := []byte(`{"secret":"top-secret-value-a"}`)
+	payloadB := []byte(`{"secret":"top-secret-value-b"}`)
+	payloadC := []byte(`{"secret":"top-secret-value-c"}`)
+	lister := &fakeDLQLister{
+		bySub: map[string][]webhook.DeadLetter{
+			"sub_1": {
+				{ID: "evt_c", Endpoint: "https://hook.example/c", EventType: "job.failed", Payload: payloadC, SecretRefs: []string{"sec_c"}, StatusCode: 503, LastError: "503 unavailable", Attempts: 3, FirstFailedAt: base.Add(2 * time.Minute), LastFailedAt: base.Add(4 * time.Minute)},
+				{ID: "evt_b", Endpoint: "https://hook.example/b", EventType: "job.failed", Payload: payloadB, SecretRefs: []string{"sec_b"}, StatusCode: 503, LastError: "503 unavailable", Attempts: 2, FirstFailedAt: base, LastFailedAt: base.Add(time.Minute)},
+				{ID: "evt_a", Endpoint: "https://hook.example/a", EventType: "job.completed", Payload: payloadA, SecretRefs: []string{"sec_a"}, StatusCode: 502, LastError: "502 bad gateway", Attempts: 1, FirstFailedAt: base, LastFailedAt: base.Add(30 * time.Second)},
+			},
+		},
+	}
+	svc.deps.Replayer = lister
+
+	// Limit exceeding PageLimit (2) is clamped to PageLimit.
+	bigLimit := 50
+	p1, err := svc.ListDeadLetters(ctx, "sub_1", nil, &bigLimit)
+	if err != nil {
+		t.Fatalf("page1: %v", err)
+	}
+	if p1.TotalDepth != 3 || len(p1.Items) != 2 || p1.Next == nil {
+		t.Fatalf("page1=%+v", p1)
+	}
+	if p1.Items[0].EventId != "evt_a" || p1.Items[1].EventId != "evt_b" {
+		t.Fatalf("page1 order=%+v, want evt_a then evt_b", p1.Items)
+	}
+	wantHashA := sha256.Sum256(payloadA)
+	if p1.Items[0].PayloadSha256 != hex.EncodeToString(wantHashA[:]) || p1.Items[0].PayloadBytes != len(payloadA) {
+		t.Fatalf("payload metadata=%+v", p1.Items[0])
+	}
+
+	// Page 2 with cursor returns remaining item and nil Next.
+	p2, err := svc.ListDeadLetters(ctx, "sub_1", p1.Next, nil)
+	if err != nil {
+		t.Fatalf("page2: %v", err)
+	}
+	if p2.TotalDepth != 3 || len(p2.Items) != 1 || p2.Items[0].EventId != "evt_c" || p2.Next != nil {
+		t.Fatalf("page2=%+v", p2)
+	}
+
+	// Explicit smaller limit returns 1 item.
+	one := 1
+	pSmall, err := svc.ListDeadLetters(ctx, "sub_1", nil, &one)
+	if err != nil || len(pSmall.Items) != 1 || pSmall.Items[0].EventId != "evt_a" || pSmall.Next == nil {
+		t.Fatalf("small page=%+v err=%v", pSmall, err)
+	}
+
+	// Empty subscription returns empty non-nil slice.
+	empty, err := svc.ListDeadLetters(ctx, "sub_empty", nil, nil)
+	if err != nil || empty.Items == nil || len(empty.Items) != 0 || empty.TotalDepth != 0 || empty.Next != nil {
+		t.Fatalf("empty=%+v err=%v", empty, err)
+	}
+
+	// Validation errors.
+	if _, err := svc.ListDeadLetters(ctx, "", nil, nil); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("empty subID err=%v, want ErrBadRequest", err)
+	}
+	zero := 0
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", nil, &zero); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("zero limit err=%v, want ErrBadRequest", err)
+	}
+	badCursor := "not-a-cursor"
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", &badCursor, nil); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("bad cursor err=%v, want ErrBadRequest", err)
+	}
+	badCursorTS := "not-a-time|evt_1"
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", &badCursorTS, nil); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("bad cursor timestamp err=%v, want ErrBadRequest", err)
+	}
+	lister.err = redisstore.ErrKey
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", nil, nil); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("ErrKey translation err=%v, want ErrBadRequest", err)
+	}
 }
 
 func TestReplayDeadLetterIdempotentAndAudit(t *testing.T) {

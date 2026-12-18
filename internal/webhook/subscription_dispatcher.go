@@ -144,6 +144,16 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	return lastRes, nil
 }
 
+// ListSubscription returns all dead-lettered deliveries stored under
+// "{dlq:<subId>}", sorted oldest-first by FirstFailedAt then ID.
+func (d *SubscriptionDispatcher) ListSubscription(ctx context.Context, subID string) ([]DeadLetter, error) {
+	dlq, err := NewRedisDeadLetterQueue(d.slots, subID, d.writePin)
+	if err != nil {
+		return nil, err
+	}
+	return dlq.List(ctx)
+}
+
 // ReplaySubscription re-delivers a dead-lettered event from "{dlq:<subId>}",
 // re-resolving current signing secrets and re-signing with a fresh timestamp.
 // On 2xx the entry is deleted from "{dlq:<subId>}".

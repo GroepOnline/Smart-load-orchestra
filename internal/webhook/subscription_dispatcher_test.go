@@ -497,6 +497,57 @@ func TestSubscriptionDispatcherNoSecretRefsIsPermanent(t *testing.T) {
 	}
 }
 
+func TestRedisDeadLetterQueueListSortedOldestFirst(t *testing.T) {
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	dlq, err := NewRedisDeadLetterQueue(slots, "sub_sort", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	entries := []DeadLetter{
+		{ID: "evt_c", Endpoint: "https://a.example/h", EventType: "job.failed", FirstFailedAt: base.Add(2 * time.Minute), LastFailedAt: base.Add(3 * time.Minute)},
+		{ID: "evt_b", Endpoint: "https://a.example/h", EventType: "job.failed", FirstFailedAt: base, LastFailedAt: base.Add(time.Minute)},
+		{ID: "evt_a", Endpoint: "https://a.example/h", EventType: "job.failed", FirstFailedAt: base, LastFailedAt: base.Add(time.Minute)},
+	}
+	ctx := context.Background()
+	for _, entry := range entries {
+		if err := dlq.Put(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gotRedis, err := dlq.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs := []string{"evt_a", "evt_b", "evt_c"}
+	if len(gotRedis) != len(wantIDs) {
+		t.Fatalf("len(redis)=%d want=%d", len(gotRedis), len(wantIDs))
+	}
+	for i, want := range wantIDs {
+		if gotRedis[i].ID != want {
+			t.Fatalf("index %d: redis=%q want=%q", i, gotRedis[i].ID, want)
+		}
+	}
+
+	client := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, errors.New("unexpected request")
+	})
+	disp, err := NewSubscriptionDispatcherWithClient(client, testSecrets, slots, testDLQWritePin, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := disp.ListSubscription(ctx, "sub_sort")
+	if err != nil {
+		t.Fatalf("ListSubscription: %v", err)
+	}
+	if len(listed) != len(wantIDs) || listed[0].ID != "evt_a" || listed[1].ID != "evt_b" || listed[2].ID != "evt_c" {
+		t.Fatalf("ListSubscription order = %+v, want %v", listed, wantIDs)
+	}
+	if _, err := disp.ListSubscription(ctx, "bad{sub"); err == nil {
+		t.Fatal("expected error for invalid subID in ListSubscription")
+	}
+}
+
 type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
