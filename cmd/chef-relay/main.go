@@ -167,10 +167,7 @@ func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *sl
 	if err != nil {
 		return nil, nil, err
 	}
-	authResolver, err := auth.NewResolver(auth.ResolverConfig{
-		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
-		MaxSecretBytes: cfg.SecretMaxBytes,
-	})
+	authResolver, err := buildAuthResolver(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -196,6 +193,29 @@ func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *sl
 		return nil, nil, err
 	}
 	return worker, authResolver, nil
+}
+
+func buildAuthResolver(cfg relay.Config) (*auth.Resolver, error) {
+	var custom []auth.Backend
+	vb, err := auth.NewVaultBackendFromEnv(cfg.WebhookDeliveryTimeout, cfg.SecretMaxBytes, version)
+	if err != nil {
+		return nil, fmt.Errorf("relay: vault backend: %w", err)
+	}
+	if vb != nil {
+		custom = append(custom, vb)
+	}
+	authResolver, err := auth.NewResolver(auth.ResolverConfig{
+		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
+		MaxSecretBytes: cfg.SecretMaxBytes,
+		Custom:         custom,
+	})
+	if err != nil {
+		if closer, ok := vb.(io.Closer); ok {
+			_ = closer.Close()
+		}
+		return nil, err
+	}
+	return authResolver, nil
 }
 
 func serveRelay(ctx context.Context, ln net.Listener, vk valkeyConn, readyTimeout time.Duration, cfg relay.Config, worker *relay.Worker, logger *slog.Logger) error {
