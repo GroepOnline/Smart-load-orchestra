@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "3019833ff59d2336643fd81cc4ed14ccba297f29",
   "base_tree_sha": "4e6e5eff9953f1a27e4ab8c3056fd11ef4716dad",
-  "diff_digest_sha256": "df46d099d83377a278171986c49ca88f8799c62e1a1ff35c398306b4c69f8c83",
+  "diff_digest_sha256": "30d5bf77968929db565676e1e52e63a9152e62789deda7ab55444a2c81d4705d",
   "checks": [
     "domain-proof",
     "go-build",
@@ -24,7 +24,7 @@
     {
       "path": ".github/workflows/release.yml",
       "status": "M",
-      "sha256": "4f5965fccdbd3e9712bea69c126162c484b57b56c640df1189ef80effb9fca7b"
+      "sha256": "0068a51453ddb3700e063c8691147f7e2c21ef4f26d24fb84ab99fa169939548"
     },
     {
       "path": "docs/RELEASE.md",
@@ -34,7 +34,7 @@
     {
       "path": "scripts/tests/test_release_checks.py",
       "status": "M",
-      "sha256": "1ae8b2594187d92d1d82d8ff7e7a8f113041ceac338ac8b7c39100483ab7a535"
+      "sha256": "26783758061389b2f26808e81222a7d82ac6e84f3c769f5b9cf23b25a0ac46fd"
     }
   ],
   "proof_artifacts": [

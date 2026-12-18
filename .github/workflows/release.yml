@@ -327,10 +327,14 @@ jobs:
           image_version="${VERSION/+/_}"
           version_tags=()
           for candidate in "${image}:${image_version}" "${image}:v${image_version}"; do
-            if docker buildx imagetools inspect "$candidate" >/dev/null 2>&1; then
+            inspect_err=""
+            if inspect_err="$(docker buildx imagetools inspect "$candidate" 2>&1 >/dev/null)"; then
               echo "OCI tag already exists; preserving immutable tag: $candidate"
-            else
+            elif printf '%s\n' "$inspect_err" | grep -Eiq 'not found|manifest unknown|name unknown'; then
               version_tags+=(-t "$candidate")
+            else
+              echo "OCI registry lookup failed for $candidate (refusing to assume tag is missing): $inspect_err" >&2
+              exit 1
             fi
           done
           tags_list="$(git tag -l 'v*')"

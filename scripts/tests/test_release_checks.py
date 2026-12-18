@@ -1,8 +1,12 @@
 """Verify the release reader against the actual verification workflow."""
 import ast
+import base64
+import hashlib
 import http.client
 import json
+import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -180,18 +184,19 @@ class ReleaseWorkflowIsolationContract(unittest.TestCase):
 
     def test_top_level_permissions_empty_and_jobs_isolated(self):
         self.assertEqual(self.workflow.get("permissions"), {})
-        expected_jobs = {
-            "validate-and-build",
-            "provenance-binaries",
-            "publish-github-release",
-            "publish-oci-image",
-            "provenance-oci",
+        expected_permissions = {
+            "validate-and-build": {"actions": "read", "checks": "read", "contents": "read"},
+            "provenance-binaries": {"actions": "read", "contents": "write", "id-token": "write"},
+            "publish-github-release": {"contents": "write"},
+            "publish-oci-image": {"contents": "read", "packages": "write"},
+            "provenance-oci": {"actions": "read", "id-token": "write", "packages": "write"},
         }
-        self.assertEqual(set(self.jobs.keys()), expected_jobs)
+        self.assertEqual(set(self.jobs.keys()), set(expected_permissions.keys()))
         for job_id, job in self.jobs.items():
             with self.subTest(job=job_id):
                 self.assertTrue(isinstance(job.get("name"), str) and job["name"].strip())
                 perms = job.get("permissions", {})
+                self.assertEqual(perms, expected_permissions[job_id])
                 self.assertFalse(
                     perms.get("contents") == "write" and perms.get("packages") == "write",
                     f"job {job_id} must not hold both contents:write and packages:write",
@@ -204,13 +209,80 @@ class ReleaseWorkflowIsolationContract(unittest.TestCase):
             {"actions": "read", "checks": "read", "contents": "read"},
         )
         self.assertEqual(
-            set(job["outputs"].keys()),
-            {"tag", "version", "target", "base64-subjects"},
+            job["outputs"],
+            {
+                "tag": "${{ steps.validate.outputs.tag }}",
+                "version": "${{ steps.validate.outputs.version }}",
+                "target": "${{ steps.validate.outputs.target }}",
+                "base64-subjects": "${{ steps.subjects.outputs.base64-subjects }}",
+            },
         )
         subjects_step = next(s for s in job["steps"] if s.get("name") == "Compute SLSA subjects")
-        self.assertIn("cat SHA256SUMS", subjects_step["run"])
-        self.assertIn("sha256sum SHA256SUMS", subjects_step["run"])
-        self.assertIn("base64 -w0", subjects_step["run"])
+        self.assertEqual(subjects_step.get("id"), "subjects")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            dist_dir = tmp_path / "dist-release"
+            dist_dir.mkdir()
+            sums_body = (
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  chef-orchestrator_0.1.0_linux_amd64.tar.gz\n"
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  chef-orchestrator_0.1.0_linux_arm64.tar.gz\n"
+            )
+            (dist_dir / "SHA256SUMS").write_text(sums_body)
+            gh_output = tmp_path / "github_output.txt"
+            gh_output.touch()
+            env = {**os.environ, "GITHUB_OUTPUT": str(gh_output)}
+            result = subprocess.run(
+                ["bash", "-c", subjects_step["run"]],
+                cwd=tmp_path,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = [line for line in gh_output.read_text().splitlines() if line.startswith("base64-subjects=")]
+            self.assertEqual(len(lines), 1, gh_output.read_text())
+            encoded = lines[0].split("=", 1)[1]
+            decoded = base64.b64decode(encoded).decode("utf-8")
+            sums_sha = hashlib.sha256(sums_body.encode("utf-8")).hexdigest()
+            self.assertEqual(decoded, f"{sums_body}{sums_sha}  SHA256SUMS\n")
+
+    def test_publish_oci_image_tag_lookup_fails_closed_on_registry_errors(self):
+        oci = self.jobs["publish-oci-image"]
+        push_step = next(s for s in oci["steps"] if s.get("id") == "push")
+        script = push_step["run"]
+        start = script.index('for candidate in "${image}:${image_version}" "${image}:v${image_version}"; do')
+        end = script.index("tags_list=", start)
+        lookup_block = script[start:end]
+
+        def run_lookup(mock_body):
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                mock_docker = tmp_path / "docker"
+                mock_docker.write_text(f"#!/usr/bin/env bash\n{mock_body}\n")
+                mock_docker.chmod(mock_docker.stat().st_mode | stat.S_IXUSR)
+                harness = (
+                    "set -euo pipefail\n"
+                    'image="ghcr.io/groeponline/chef-relay"\n'
+                    'image_version="1.2.3"\n'
+                    "version_tags=()\n"
+                    f"{lookup_block}\n"
+                    'printf "%s\\n" "${version_tags[@]}"\n'
+                )
+                env = {**os.environ, "PATH": f"{tmp_path}:{os.environ.get('PATH', '')}"}
+                return subprocess.run(["bash", "-c", harness], env=env, capture_output=True, text=True)
+
+        existing = run_lookup("exit 0")
+        self.assertEqual(existing.returncode, 0, existing.stderr)
+        self.assertNotIn("-t", existing.stdout)
+
+        missing = run_lookup('echo "ERROR: ghcr.io/groeponline/chef-relay:1.2.3: not found" >&2; exit 1')
+        self.assertEqual(missing.returncode, 0, missing.stderr)
+        self.assertIn("ghcr.io/groeponline/chef-relay:1.2.3", missing.stdout)
+        self.assertIn("ghcr.io/groeponline/chef-relay:v1.2.3", missing.stdout)
+
+        transient_err = run_lookup('echo "ERROR: 503 Service Unavailable" >&2; exit 1')
+        self.assertNotEqual(transient_err.returncode, 0)
+        self.assertIn("OCI registry lookup failed", transient_err.stderr)
 
     def test_slsa_reusable_generators_are_pinned_and_scoped(self):
         prov_bin = self.jobs["provenance-binaries"]
