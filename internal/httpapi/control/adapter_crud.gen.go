@@ -538,7 +538,7 @@ func (a *ExecutionProfileTransport) DeleteExecutionProfile(ctx context.Context, 
 }
 
 type jobService interface {
-	ListJobs(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.Job], error)
+	ListJobs(ctx context.Context, filter controlsvc.JobListFilter, cursor string, limit int) (controlsvc.ListPage[domain.Job], error)
 	CreateJob(ctx context.Context, opts controlsvc.MutateOptions, item domain.Job) (domain.Job, int64, error)
 	GetJob(ctx context.Context, id string) (domain.Job, int64, error)
 	PutJob(ctx context.Context, id string, opts controlsvc.MutateOptions, item domain.Job) (domain.Job, int64, error)
@@ -570,7 +570,11 @@ func domainJobAdmissionFromGenerated(item JobAdmission) (domain.Job, error) {
 }
 
 func (a *JobTransport) ListJob(ctx context.Context, request ListJobRequestObject) (ListJobResponseObject, error) {
-	page, err := a.svc.ListJobs(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
+	filter, limit, err := listJobFilterAndLimit(request.Params, a.defaultLimit)
+	if err != nil {
+		return nil, err
+	}
+	page, err := a.svc.ListJobs(ctx, filter, listCursor(request.Params.Cursor), limit)
 	if err != nil {
 		return nil, err
 	}

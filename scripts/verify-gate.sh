@@ -141,6 +141,7 @@ check_secrets_and_hygiene() {
 
   if [ -s "$tmp_files" ]; then
     rc=0
+    # shellcheck disable=SC2016
     hits="$(xargs -0 sh -c 'pat="$1"; shift; grc=0; grep -nEI -e "$pat" -- "$@" || grc=$?; case "$grc" in 0) exit 1 ;; 1) exit 0 ;; *) exit 255 ;; esac' _ "$SECRET_PATTERN" <"$tmp_files" 2>&1)" || rc=$?
     case "$rc" in
       0) ;;
@@ -157,6 +158,7 @@ check_secrets_and_hygiene() {
     esac
 
     rc=0
+    # shellcheck disable=SC2016
     conflict_hits="$(xargs -0 sh -c 'pat="$1"; shift; grc=0; grep -nEI -e "$pat" -- "$@" || grc=$?; case "$grc" in 0) exit 1 ;; 1) exit 0 ;; *) exit 255 ;; esac' _ "$CONFLICT_PATTERN" <"$tmp_files" 2>&1)" || rc=$?
     case "$rc" in
       0) ;;
@@ -189,6 +191,12 @@ check_secrets_and_hygiene() {
   fi
   if [ -x "tools/check-todo-debt.sh" ]; then
     tools/check-todo-debt.sh
+  fi
+  if [ -f "tools/check-tooling-hygiene.sh" ]; then
+    if [ ! -x "tools/check-tooling-hygiene.sh" ]; then
+      die "tools/check-tooling-hygiene.sh exists but is not executable (chmod +x)"
+    fi
+    tools/check-tooling-hygiene.sh
   fi
   if command -v yq >/dev/null 2>&1; then
     if [ -f ".pre-commit-config.yaml" ]; then
@@ -453,7 +461,9 @@ validate_verify_receipt() {
   target_tree="$1"
   rdir="$(receipt_dir)"
   file="${rdir}/verify.receipt"
-  [ -f "$file" ] && [ -s "$file" ] || die "missing verification receipt (${file}) for tree ${target_tree}; run 'make verify-gate'"
+  if [ ! -f "$file" ] || [ ! -s "$file" ]; then
+    die "missing verification receipt (${file}) for tree ${target_tree}; run 'make verify-gate'"
+  fi
   schema="$(read_field "$file" schema_version)"
   kind="$(read_field "$file" kind)"
   status="$(read_field "$file" status)"
@@ -472,7 +482,9 @@ validate_review_receipt() {
   target_tree="$1"
   rdir="$(receipt_dir)"
   file="${rdir}/review.receipt"
-  [ -f "$file" ] && [ -s "$file" ] || die "missing independent pre-push review receipt (${file}) for tree ${target_tree}; run 'make review-receipt REVIEWER=<name>'"
+  if [ ! -f "$file" ] || [ ! -s "$file" ]; then
+    die "missing independent pre-push review receipt (${file}) for tree ${target_tree}; run 'make review-receipt REVIEWER=<name>'"
+  fi
   schema="$(read_field "$file" schema_version)"
   kind="$(read_field "$file" kind)"
   verdict="$(read_field "$file" verdict)"

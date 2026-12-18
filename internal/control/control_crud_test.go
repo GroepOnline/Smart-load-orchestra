@@ -400,7 +400,7 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 	if _, _, err := h.svc.GetJob(ctx, job.ID); err != nil {
 		t.Fatal(err)
 	}
-	if page, err := h.svc.ListJobs(ctx, "", 10); err != nil || len(page.Items) != 1 {
+	if page, err := h.svc.ListJobs(ctx, JobListFilter{}, "", 10); err != nil || len(page.Items) != 1 {
 		t.Fatalf("ListJobs err=%v", err)
 	}
 	deleteJobOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}

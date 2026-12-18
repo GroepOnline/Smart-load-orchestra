@@ -989,9 +989,14 @@ func (s *EntityStore) jobAdmissionScriptInputs(ctx context.Context, id string, p
 	if err != nil {
 		return nil, false, "", nil, err
 	}
+	cancelledStateKey, err := JobStateIndexKey(domain.JobCancelled)
+	if err != nil {
+		return nil, false, "", nil, err
+	}
 	keys := []string{
 		entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(),
 		lifeKey, concurrencyKey, JobConcurrencyQueuedIndexKey(), newIdxKeys.prKey, newIdxKeys.dedupeKey,
+		newIdxKeys.stateKey, newIdxKeys.tenantKey, newIdxKeys.repoKey, newIdxKeys.poolKey, cancelledStateKey,
 	}
 	scriptSuperseded := make([]jobSupersedeScriptMutation, 0, len(superseded))
 	for _, mutation := range superseded {
@@ -1003,7 +1008,7 @@ func (s *EntityStore) jobAdmissionScriptInputs(ctx context.Context, id string, p
 		if err != nil {
 			return nil, false, "", nil, err
 		}
-		keys = append(keys, mutationEntKey, mutationConcurrencyKey, supIdxKeys.prKey, supIdxKeys.dedupeKey)
+		keys = append(keys, mutationEntKey, mutationConcurrencyKey, supIdxKeys.prKey, supIdxKeys.dedupeKey, supIdxKeys.stateKey)
 		scriptSuperseded = append(scriptSuperseded, jobSupersedeScriptMutation{
 			ID:              mutation.ID,
 			IfMatch:         mutation.IfMatch,
@@ -1085,6 +1090,8 @@ func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMess
 			entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(),
 			concurrencyKey, JobConcurrencyQueuedIndexKey(),
 			oldIdxKeys.prKey, newIdxKeys.prKey, oldIdxKeys.dedupeKey, newIdxKeys.dedupeKey,
+			oldIdxKeys.stateKey, newIdxKeys.stateKey, oldIdxKeys.tenantKey, newIdxKeys.tenantKey,
+			oldIdxKeys.repoKey, newIdxKeys.repoKey, oldIdxKeys.poolKey, newIdxKeys.poolKey,
 		},
 		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, concurrencyScriptFlag(concurrencyEnabled), concMember},
 		s.writePin)
@@ -1153,7 +1160,12 @@ func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload j
 	if concMember == "" {
 		concMember = newIdxKeys.concGroupMember
 	}
-	keys = append(keys, concurrencyKey, JobConcurrencyQueuedIndexKey(), oldIdxKeys.prKey, newIdxKeys.prKey, oldIdxKeys.dedupeKey, newIdxKeys.dedupeKey)
+	keys = append(keys,
+		concurrencyKey, JobConcurrencyQueuedIndexKey(),
+		oldIdxKeys.prKey, newIdxKeys.prKey, oldIdxKeys.dedupeKey, newIdxKeys.dedupeKey,
+		oldIdxKeys.stateKey, newIdxKeys.stateKey, oldIdxKeys.tenantKey, newIdxKeys.tenantKey,
+		oldIdxKeys.repoKey, newIdxKeys.repoKey, oldIdxKeys.poolKey, newIdxKeys.poolKey,
+	)
 	reply, err := s.pin.Run(ctx, ControlJobSaveJournal,
 		keys,
 		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled), concMember},
@@ -1180,7 +1192,10 @@ func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id stri
 	if err != nil {
 		return err
 	}
-	keys = append(keys, concurrencyKey, JobConcurrencyQueuedIndexKey(), oldIdxKeys.prKey, oldIdxKeys.dedupeKey)
+	keys = append(keys,
+		concurrencyKey, JobConcurrencyQueuedIndexKey(), oldIdxKeys.prKey, oldIdxKeys.dedupeKey,
+		oldIdxKeys.stateKey, oldIdxKeys.tenantKey, oldIdxKeys.repoKey, oldIdxKeys.poolKey,
+	)
 	_, err = s.pin.Run(ctx, ControlJobRemoveJournal,
 		keys,
 		[]any{id, ifMatch, tenantID, oldClass, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled), oldIdxKeys.concGroupMember},
@@ -1212,6 +1227,7 @@ func (s *EntityStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch
 		[]string{
 			entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(),
 			concurrencyKey, JobConcurrencyQueuedIndexKey(), oldIdxKeys.prKey, oldIdxKeys.dedupeKey,
+			oldIdxKeys.stateKey, oldIdxKeys.tenantKey, oldIdxKeys.repoKey, oldIdxKeys.poolKey,
 		},
 		[]any{id, ifMatch, tenantID, oldClass, concurrencyScriptFlag(concurrencyEnabled), oldIdxKeys.concGroupMember},
 		s.writePin)
