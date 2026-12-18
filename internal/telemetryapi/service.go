@@ -98,7 +98,7 @@ func (r redisReadModel) AttemptLogs(ctx context.Context, poolID, attemptID strin
 
 func attemptLogRangeFields(start int64, limit int) []string {
 	count := limit + 1
-	if maxExtra := math.MaxInt64 - start; int64(count-1) > maxExtra {
+	if maxExtra := int64(math.MaxInt) - start; int64(count-1) > maxExtra {
 		count = int(maxExtra) + 1
 	}
 	fields := make([]string, count)
@@ -121,8 +121,13 @@ func parseContiguousLogPage(start int64, limit int, count int, vals []any) ([]te
 			msg = fmt.Sprint(v)
 		}
 		if i < limit {
+			off := start + int64(i)
+			if off < 0 || off > math.MaxInt {
+				complete = false
+				break
+			}
 			items = append(items, telemetryhttp.LogRecord{
-				Offset:  int(start + int64(i)),
+				Offset:  int(off),
 				Message: msg,
 			})
 		}
@@ -134,23 +139,23 @@ func paginateLogFields(fields map[string]string, after int64, limit int) ([]tele
 	if limit <= 0 || len(fields) == 0 {
 		return []telemetryhttp.LogRecord{}, false
 	}
-	offsets := make([]int64, 0, len(fields))
-	byOffset := make(map[int64]string, len(fields))
+	offsets := make([]int, 0, len(fields))
+	byOffset := make(map[int]string, len(fields))
 	for raw, msg := range fields {
-		off, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || off < 0 || off <= after {
+		off, err := strconv.Atoi(raw)
+		if err != nil || off < 0 || int64(off) <= after {
 			continue
 		}
 		offsets = append(offsets, off)
 		byOffset[off] = msg
 	}
-	sort.Slice(offsets, func(i, j int) bool { return offsets[i] < offsets[j] })
+	sort.Ints(offsets)
 	items := make([]telemetryhttp.LogRecord, 0, min(limit, len(offsets)))
 	for _, off := range offsets {
 		if len(items) == limit {
 			return items, true
 		}
-		items = append(items, telemetryhttp.LogRecord{Offset: int(off), Message: byOffset[off]})
+		items = append(items, telemetryhttp.LogRecord{Offset: off, Message: byOffset[off]})
 	}
 	return items, false
 }
@@ -160,7 +165,7 @@ func (r redisReadModel) AttemptLogsPage(ctx context.Context, poolID, attemptID s
 	if err != nil {
 		return nil, false, err
 	}
-	if limit <= 0 || after == math.MaxInt64 {
+	if limit <= 0 || after >= math.MaxInt {
 		return []telemetryhttp.LogRecord{}, false, nil
 	}
 	c, err := r.slots.Cmdable(ctx, key)

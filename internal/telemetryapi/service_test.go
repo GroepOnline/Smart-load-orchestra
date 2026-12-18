@@ -910,14 +910,14 @@ func TestAttemptLogsCursorValidationAndOverflowGuards(t *testing.T) {
 		}
 	})
 
-	t.Run("near MaxInt64 cursor clamps HMGet range without wrapping negative", func(t *testing.T) {
-		maxStr := strconv.FormatInt(math.MaxInt64, 10)
-		prevStr := strconv.FormatInt(math.MaxInt64-1, 10)
+	t.Run("near MaxInt cursor clamps HMGet range without wrapping negative", func(t *testing.T) {
+		maxStr := strconv.Itoa(math.MaxInt)
+		prevStr := strconv.Itoa(math.MaxInt - 1)
 		svc, counts := newRedisBackedLogService(t, 20, map[string]string{
 			prevStr: "almost",
 			maxStr:  "last",
 		})
-		cursor := strconv.FormatInt(math.MaxInt64-2, 10)
+		cursor := strconv.Itoa(math.MaxInt - 2)
 		p, err := svc.GetAttemptLogs(ctx, "att_1", &cursor)
 		if err != nil {
 			t.Fatal(err)
@@ -925,18 +925,30 @@ func TestAttemptLogsCursorValidationAndOverflowGuards(t *testing.T) {
 		if len(p.Items) != 2 || p.Next != nil {
 			t.Fatalf("near-max page=%#v", p)
 		}
-		if p.Items[0].Message != "almost" || p.Items[1].Message != "last" {
+		if p.Items[0].Offset != math.MaxInt-1 || p.Items[0].Message != "almost" ||
+			p.Items[1].Offset != math.MaxInt || p.Items[1].Message != "last" {
 			t.Fatalf("near-max items=%#v", p.Items)
 		}
 		if counts.hMGet != 1 || counts.hLen != 0 || counts.hGetAll != 0 {
 			t.Fatalf("expected single HMGet and zero fallback, got %+v", counts)
 		}
 	})
+
+	t.Run("offsets exceeding MaxInt are ignored without integer truncation", func(t *testing.T) {
+		overflowStr := strconv.FormatUint(uint64(math.MaxInt)+1, 10)
+		items, hasMore := paginateLogFields(map[string]string{
+			"0":         "ok",
+			overflowStr: "overflow",
+		}, -1, 10)
+		if hasMore || len(items) != 1 || items[0].Offset != 0 || items[0].Message != "ok" {
+			t.Fatalf("items=%#v hasMore=%v, want single offset 0 item", items, hasMore)
+		}
+	})
 }
 
 func TestAttemptLogsPageErrorPropagation(t *testing.T) {
 	ctx := context.Background()
-	boom := errors.New("valkey down")
+	errBoom := errors.New("valkey down")
 	key, err := redisstore.PoolAttemptKey("pool_1", "att_1")
 	if err != nil {
 		t.Fatal(err)
@@ -945,18 +957,18 @@ func TestAttemptLogsPageErrorPropagation(t *testing.T) {
 		name  string
 		slots fakeSlots
 	}{
-		{"cmdable", fakeSlots{cmdableErr: boom}},
-		{"hmget", fakeSlots{hmgetErr: boom}},
-		{"hlen", fakeSlots{values: map[string]map[string]string{key + ":logs": {}}, hlenErr: boom}},
-		{"hgetall", fakeSlots{values: map[string]map[string]string{key + ":logs": {"5": "gap"}}, hgetallErr: boom}},
+		{"cmdable", fakeSlots{cmdableErr: errBoom}},
+		{"hmget", fakeSlots{hmgetErr: errBoom}},
+		{"hlen", fakeSlots{values: map[string]map[string]string{key + ":logs": {}}, hlenErr: errBoom}},
+		{"hgetall", fakeSlots{values: map[string]map[string]string{key + ":logs": {"5": "gap"}}, hgetallErr: errBoom}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs, _, err := NewRedisReadModel(tc.slots)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := logs.AttemptLogsPage(ctx, "pool_1", "att_1", -1, 2); !errors.Is(err, boom) {
-				t.Fatalf("err=%v, want %v", err, boom)
+			if _, _, err := logs.AttemptLogsPage(ctx, "pool_1", "att_1", -1, 2); !errors.Is(err, errBoom) {
+				t.Fatalf("err=%v, want %v", err, errBoom)
 			}
 		})
 	}
