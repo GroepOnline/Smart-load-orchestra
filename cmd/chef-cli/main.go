@@ -57,7 +57,7 @@ var commands = map[string]commandFunc{
 	"attempt":             idGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
 	"system":              systemCmd,
 	"enrollment":          idGetCmd("enrollment", "/v1/node/enroll/{id}/status"),
-	"logs":                idGetCmd("logs", "/v1/telemetry/attempts/{id}/logs"),
+	"logs":                logsCmd,
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
 	"import-config":       importConfigCmd,
 }
@@ -107,11 +107,11 @@ Commands:
   register-toolchains  Probe node/python/rust/go exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
-  job          Inspect, cancel, or retry a control-plane job
+  job          List, inspect, cancel, or retry control-plane jobs
   attempt      Inspect one live runtime attempt
   system       Inspect, list, pause, resume, drain, approve, reject, or test a system
   enrollment   Inspect one node enrollment registration
-  logs         Inspect one attempt log page
+  logs         Inspect or follow attempt logs
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
   help       Show this help
@@ -196,10 +196,23 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 		return req, nil
 	}, client.Do)
 	if err != nil {
-		return nil, fmt.Errorf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken))
+		return nil, &transportError{msg: fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken))}
 	}
 	return res, nil
 }
+
+type transportError struct {
+	msg string
+}
+
+func (e *transportError) Error() string { return e.msg }
+
+type httpStatusError struct {
+	statusCode int
+	msg        string
+}
+
+func (e *httpStatusError) Error() string { return e.msg }
 
 type cliOAuthCacheKey struct {
 	tokenURL, clientID, secret, secretFile, keyFile, keyID, method, resource, scope string
@@ -274,7 +287,7 @@ func readBody(res *http.Response) ([]byte, error) {
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read response body: %s", redactCredential(err.Error()))
+		return nil, &transportError{msg: fmt.Sprintf("read response body: %s", redactCredential(err.Error()))}
 	}
 	if len(body) > maxResponseBytes {
 		return nil, fmt.Errorf("response body exceeds %d bytes", maxResponseBytes)
@@ -292,7 +305,7 @@ func responseError(method, path string, res *http.Response, body []byte) error {
 		}
 		msg += ": " + snippet
 	}
-	return fmt.Errorf("%s", msg)
+	return &httpStatusError{statusCode: res.StatusCode, msg: msg}
 }
 
 // readInput loads a JSON document from a file path, or stdin when path is "-".

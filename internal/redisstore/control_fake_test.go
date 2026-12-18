@@ -531,6 +531,34 @@ func validSHA256OrNoneKey(prefix, key string) bool {
 	return true
 }
 
+func validJobStateOrNoneKey(prefix, key string) bool {
+	if !strings.HasPrefix(key, prefix) {
+		return false
+	}
+	v := strings.TrimPrefix(key, prefix)
+	switch v {
+	case "none", "queued", "dispatching", "running", "reconciling", "succeeded", "failed", "cancelled":
+		return true
+	default:
+		return false
+	}
+}
+
+func validJobRepoOrNoneKey(prefix, key string) bool {
+	if key == prefix+"none" {
+		return true
+	}
+	if !strings.HasPrefix(key, prefix) {
+		return false
+	}
+	raw := strings.TrimPrefix(key, prefix)
+	if raw == "" || raw[0] == '0' {
+		return false
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	return err == nil && n >= 1 && n <= 9007199254740991
+}
+
 func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *replyError) {
 	if len(args) < 10 {
 		return nil, errReply("ERR_BAD_INPUT")
@@ -551,12 +579,16 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := controlJobBase(keys)
-	if len(keys) != 10+len(superseded)*4 {
+	if len(keys) != 15+len(superseded)*5 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	barrierKey := keys[len(keys)-1]
 	prIdxPrefix := base + ":idx:pr:"
 	dedupeIdxPrefix := base + ":idx:dedupe:"
+	stateIdxPrefix := base + ":idx:state:"
+	tenantIdxPrefix := base + ":idx:tenant:"
+	repoIdxPrefix := base + ":idx:repo:"
+	poolIdxPrefix := base + ":idx:pool:"
 	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || keys[4] != base+":life:"+id ||
 		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 ||
 		(args[8] != "" && args[8] != "1") || !validControlJobConcurrencyKey(base, keys[5], concurrencyEnabled) ||
@@ -564,6 +596,11 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		keys[6] != base+":idx:conc_queued" ||
 		!validSHA256OrNoneKey(prIdxPrefix, keys[7]) ||
 		!validSHA256OrNoneKey(dedupeIdxPrefix, keys[8]) ||
+		!validJobStateOrNoneKey(stateIdxPrefix, keys[9]) ||
+		!validSHA256OrNoneKey(tenantIdxPrefix, keys[10]) ||
+		!validJobRepoOrNoneKey(repoIdxPrefix, keys[11]) ||
+		!validSHA256OrNoneKey(poolIdxPrefix, keys[12]) ||
+		keys[13] != base+":idx:state:cancelled" ||
 		!validPullRequestAdmissionBarrierKey(base, barrierKey) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
@@ -644,6 +681,7 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		concKey   string
 		prKey     string
 		dedupeKey string
+		stateKey  string
 		oldClass  string
 	}
 	mutations := make([]validatedMutation, 0, len(superseded))
@@ -659,11 +697,12 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 			return nil, errReply("ERR_BAD_INPUT")
 		}
 		seen[mutation.ID] = struct{}{}
-		entKey, concKey, supPRKey, supDedupeKey := keys[9+i*4], keys[10+i*4], keys[11+i*4], keys[12+i*4]
+		entKey, concKey, supPRKey, supDedupeKey, supStateKey := keys[14+i*5], keys[15+i*5], keys[16+i*5], keys[17+i*5], keys[18+i*5]
 		if entKey != base+":ent:"+mutation.ID ||
 			(concKey != base+":conc:none" && !strings.HasPrefix(concKey, base+":conc:")) ||
 			!validSHA256OrNoneKey(prIdxPrefix, supPRKey) ||
-			!validSHA256OrNoneKey(dedupeIdxPrefix, supDedupeKey) {
+			!validSHA256OrNoneKey(dedupeIdxPrefix, supDedupeKey) ||
+			!validJobStateOrNoneKey(stateIdxPrefix, supStateKey) {
 			return nil, errReply("ERR_BAD_INPUT")
 		}
 		currentRev, exists := fakeGet(f, entKey, "rev")
@@ -706,7 +745,7 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		case "active":
 			supersededActive++
 		}
-		item := validatedMutation{mutation: mutation, entKey: entKey, concKey: concKey, prKey: supPRKey, dedupeKey: supDedupeKey, oldClass: oldClass}
+		item := validatedMutation{mutation: mutation, entKey: entKey, concKey: concKey, prKey: supPRKey, dedupeKey: supDedupeKey, stateKey: supStateKey, oldClass: oldClass}
 		if concKey != base+":conc:none" {
 			mutationHolder, mutationHolderExists, mutationPending, valid := fakeConcurrencyState(f, concKey)
 			if !valid {
@@ -770,6 +809,10 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		if item.dedupeKey != base+":idx:dedupe:none" {
 			delete(f.zsets[item.dedupeKey], item.mutation.ID)
 		}
+		if item.stateKey != base+":idx:state:none" && item.stateKey != keys[13] {
+			delete(f.zsets[item.stateKey], item.mutation.ID)
+		}
+		f.zset(keys[13])[item.mutation.ID] = 0
 		if item.concKey != base+":conc:none" {
 			if !fakeReleaseConcurrencyJob(f, item.concKey, item.mutation.ID) {
 				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
@@ -802,6 +845,18 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	if class == "queued" && keys[8] != base+":idx:dedupe:none" {
 		f.zset(keys[8])[id] = 0
 	}
+	if keys[9] != base+":idx:state:none" {
+		f.zset(keys[9])[id] = 0
+	}
+	if keys[10] != base+":idx:tenant:none" {
+		f.zset(keys[10])[id] = 0
+	}
+	if keys[11] != base+":idx:repo:none" {
+		f.zset(keys[11])[id] = 0
+	}
+	if keys[12] != base+":idx:pool:none" {
+		f.zset(keys[12])[id] = 0
+	}
 	if concurrencyEnabled {
 		initialWaiting := initialHolderExists || len(initialPending) > 0
 		holder, holderExists, pending, valid := fakeConcurrencyState(f, keys[5])
@@ -823,7 +878,7 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 }
 
 func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 10 || len(args) < 9 {
+	if len(keys) != 18 || len(args) < 9 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	nowMs, id, ifMatch, payload := atoi(args[0]), args[1], atoi(args[2]), args[3]
@@ -833,6 +888,10 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 	base, ok := controlJobBase(keys)
 	prIdxPrefix := base + ":idx:pr:"
 	dedupeIdxPrefix := base + ":idx:dedupe:"
+	stateIdxPrefix := base + ":idx:state:"
+	tenantIdxPrefix := base + ":idx:tenant:"
+	repoIdxPrefix := base + ":idx:repo:"
+	poolIdxPrefix := base + ":idx:pool:"
 	validClass := func(v string) bool { return v == "queued" || v == "active" || v == "none" }
 	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || ifMatch < 1 || !validClass(oldClass) || !validClass(newClass) ||
 		(args[7] != "" && args[7] != "1") || !validControlJobConcurrencyKey(base, keys[4], concurrencyEnabled) ||
@@ -841,7 +900,15 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 		!validSHA256OrNoneKey(prIdxPrefix, keys[6]) ||
 		!validSHA256OrNoneKey(prIdxPrefix, keys[7]) ||
 		!validSHA256OrNoneKey(dedupeIdxPrefix, keys[8]) ||
-		!validSHA256OrNoneKey(dedupeIdxPrefix, keys[9]) {
+		!validSHA256OrNoneKey(dedupeIdxPrefix, keys[9]) ||
+		!validJobStateOrNoneKey(stateIdxPrefix, keys[10]) ||
+		!validJobStateOrNoneKey(stateIdxPrefix, keys[11]) ||
+		!validSHA256OrNoneKey(tenantIdxPrefix, keys[12]) ||
+		!validSHA256OrNoneKey(tenantIdxPrefix, keys[13]) ||
+		!validJobRepoOrNoneKey(repoIdxPrefix, keys[14]) ||
+		!validJobRepoOrNoneKey(repoIdxPrefix, keys[15]) ||
+		!validSHA256OrNoneKey(poolIdxPrefix, keys[16]) ||
+		!validSHA256OrNoneKey(poolIdxPrefix, keys[17]) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	tenantKey, ok := controlTenantField(tenant)
@@ -930,11 +997,35 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 			delete(f.zsets[keys[9]], id)
 		}
 	}
+	if keys[10] != base+":idx:state:none" && keys[10] != keys[11] {
+		delete(f.zsets[keys[10]], id)
+	}
+	if keys[11] != base+":idx:state:none" {
+		f.zset(keys[11])[id] = 0
+	}
+	if keys[12] != base+":idx:tenant:none" && keys[12] != keys[13] {
+		delete(f.zsets[keys[12]], id)
+	}
+	if keys[13] != base+":idx:tenant:none" {
+		f.zset(keys[13])[id] = 0
+	}
+	if keys[14] != base+":idx:repo:none" && keys[14] != keys[15] {
+		delete(f.zsets[keys[14]], id)
+	}
+	if keys[15] != base+":idx:repo:none" {
+		f.zset(keys[15])[id] = 0
+	}
+	if keys[16] != base+":idx:pool:none" && keys[16] != keys[17] {
+		delete(f.zsets[keys[16]], id)
+	}
+	if keys[17] != base+":idx:pool:none" {
+		f.zset(keys[17])[id] = 0
+	}
 	return nextRev, nil
 }
 
 func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 8 || len(args) < 6 {
+	if len(keys) != 12 || len(args) < 6 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	id, ifMatch, tenant, oldClass := args[0], atoi(args[1]), args[2], args[3]
@@ -943,13 +1034,21 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 	base, ok := controlJobBase(keys)
 	prIdxPrefix := base + ":idx:pr:"
 	dedupeIdxPrefix := base + ":idx:dedupe:"
+	stateIdxPrefix := base + ":idx:state:"
+	tenantIdxPrefix := base + ":idx:tenant:"
+	repoIdxPrefix := base + ":idx:repo:"
+	poolIdxPrefix := base + ":idx:pool:"
 	if !ok || id == "" || keys[0] != base+":ent:"+id || ifMatch < 1 ||
 		(oldClass != "queued" && oldClass != "active" && oldClass != "none") ||
 		(args[4] != "" && args[4] != "1") || !validControlJobConcurrencyKey(base, keys[4], concurrencyEnabled) ||
 		(!concurrencyEnabled && concGroupMember != "") ||
 		keys[5] != base+":idx:conc_queued" ||
 		!validSHA256OrNoneKey(prIdxPrefix, keys[6]) ||
-		!validSHA256OrNoneKey(dedupeIdxPrefix, keys[7]) {
+		!validSHA256OrNoneKey(dedupeIdxPrefix, keys[7]) ||
+		!validJobStateOrNoneKey(stateIdxPrefix, keys[8]) ||
+		!validSHA256OrNoneKey(tenantIdxPrefix, keys[9]) ||
+		!validJobRepoOrNoneKey(repoIdxPrefix, keys[10]) ||
+		!validSHA256OrNoneKey(poolIdxPrefix, keys[11]) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	cur, ok := fakeGet(f, keys[0], "rev")
@@ -985,6 +1084,18 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 	}
 	if keys[7] != base+":idx:dedupe:none" {
 		delete(f.zsets[keys[7]], id)
+	}
+	if keys[8] != base+":idx:state:none" {
+		delete(f.zsets[keys[8]], id)
+	}
+	if keys[9] != base+":idx:tenant:none" {
+		delete(f.zsets[keys[9]], id)
+	}
+	if keys[10] != base+":idx:repo:none" {
+		delete(f.zsets[keys[10]], id)
+	}
+	if keys[11] != base+":idx:pool:none" {
+		delete(f.zsets[keys[11]], id)
 	}
 	if oldClass != "none" {
 		tenantKey, ok := controlTenantField(tenant)
@@ -1022,22 +1133,22 @@ func mirrorControlJobJournalMutation(f *fakeServer, keys, args []string, mutatio
 }
 
 func mirrorControlJobSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 14 || len(args) < 13 {
+	if len(keys) != 22 || len(args) < 13 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	return mirrorControlJobJournalMutation(f, keys, args, 7, 8, 9, 10, 0, func() (any, *replyError) {
-		innerKeys := []string{keys[0], keys[1], keys[2], keys[3], keys[8], keys[9], keys[10], keys[11], keys[12], keys[13]}
+		innerKeys := append(append([]string{}, keys[:4]...), keys[8:22]...)
 		innerArgs := append(append([]string{}, args[:7]...), args[11], args[12])
 		return mirrorControlJobSave(f, innerKeys, innerArgs)
 	})
 }
 
 func mirrorControlJobRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 12 || len(args) < 11 {
+	if len(keys) != 16 || len(args) < 11 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	return mirrorControlJobJournalMutation(f, keys, args, 5, 6, 7, 8, 4, func() (any, *replyError) {
-		innerKeys := []string{keys[0], keys[1], keys[2], keys[3], keys[8], keys[9], keys[10], keys[11]}
+		innerKeys := append(append([]string{}, keys[:4]...), keys[8:16]...)
 		innerArgs := append(append([]string{}, args[:4]...), args[9], args[10])
 		return mirrorControlJobRemove(f, innerKeys, innerArgs)
 	})
@@ -1144,51 +1255,84 @@ func mirrorControlJobConcurrencyReleaseHolder(f *fakeServer, keys, args []string
 }
 
 func mirrorControlJobIndexBackfillEntry(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 4 || len(args) != 2 {
+	if len(keys) != 8 || len(args) != 6 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	jobID, concGroupMember := args[0], args[1]
-	if jobID == "" {
+	expectedState, expectedTenant, expectedRepoRaw, expectedPool := args[2], args[3], args[4], args[5]
+	expectedRepoID, repoErr := strconv.ParseInt(expectedRepoRaw, 10, 64)
+	if jobID == "" || repoErr != nil || expectedRepoID < 0 || expectedRepoID > 9007199254740991 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[3], ":idx:conc_queued")
 	if !ok || keys[0] != base+":ent:"+jobID ||
 		!validSHA256OrNoneKey(base+":idx:pr:", keys[1]) ||
-		!validSHA256OrNoneKey(base+":idx:dedupe:", keys[2]) {
+		!validSHA256OrNoneKey(base+":idx:dedupe:", keys[2]) ||
+		!validJobStateOrNoneKey(base+":idx:state:", keys[4]) ||
+		!validSHA256OrNoneKey(base+":idx:tenant:", keys[5]) ||
+		!validJobRepoOrNoneKey(base+":idx:repo:", keys[6]) ||
+		!validSHA256OrNoneKey(base+":idx:pool:", keys[7]) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	raw, exists := fakeGet(f, keys[0], "payload")
 	if !exists || raw == "" {
-		return []any{int64(0), int64(0), int64(0)}, nil
+		return []any{int64(0), int64(0), int64(0), int64(0), int64(0)}, nil
 	}
 	var decoded struct {
-		ID    string `json:"id"`
-		State string `json:"state"`
+		ID       string `json:"id"`
+		State    string `json:"state"`
+		TenantID string `json:"tenant_id"`
+		PoolID   string `json:"pool_id"`
+		Impact   *struct {
+			RepositoryID int64 `json:"repository_id"`
+		} `json:"impact"`
 	}
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.ID != jobID {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	liveRepoID := int64(0)
+	if decoded.Impact != nil && decoded.Impact.RepositoryID >= 1 {
+		liveRepoID = decoded.Impact.RepositoryID
+	}
+	if decoded.State != expectedState || decoded.TenantID != expectedTenant || decoded.PoolID != expectedPool || liveRepoID != expectedRepoID {
+		return []any{int64(0), int64(0), int64(0), int64(0), int64(1)}, nil
+	}
+	var prIndexed, dedupeIndexed, concIndexed, filterIndexed int64
+	if keys[4] != base+":idx:state:none" {
+		f.zset(keys[4])[jobID] = 0
+		filterIndexed = 1
+	}
+	if keys[5] != base+":idx:tenant:none" {
+		f.zset(keys[5])[jobID] = 0
+		filterIndexed = 1
+	}
+	if keys[6] != base+":idx:repo:none" {
+		f.zset(keys[6])[jobID] = 0
+		filterIndexed = 1
+	}
+	if keys[7] != base+":idx:pool:none" {
+		f.zset(keys[7])[jobID] = 0
+		filterIndexed = 1
+	}
 	nonterminal := decoded.State == "queued" || decoded.State == "dispatching" ||
 		decoded.State == "running" || decoded.State == "reconciling"
-	if !nonterminal {
-		return []any{int64(0), int64(0), int64(0)}, nil
-	}
-	var prIndexed, dedupeIndexed, concIndexed int64
-	if keys[1] != base+":idx:pr:none" {
-		f.zset(keys[1])[jobID] = 0
-		prIndexed = 1
-	}
-	if decoded.State == "queued" {
-		if keys[2] != base+":idx:dedupe:none" {
-			f.zset(keys[2])[jobID] = 0
-			dedupeIndexed = 1
+	if nonterminal {
+		if keys[1] != base+":idx:pr:none" {
+			f.zset(keys[1])[jobID] = 0
+			prIndexed = 1
 		}
-		if concGroupMember != "" {
-			f.zset(keys[3])[concGroupMember] = 0
-			concIndexed = 1
+		if decoded.State == "queued" {
+			if keys[2] != base+":idx:dedupe:none" {
+				f.zset(keys[2])[jobID] = 0
+				dedupeIndexed = 1
+			}
+			if concGroupMember != "" {
+				f.zset(keys[3])[concGroupMember] = 0
+				concIndexed = 1
+			}
 		}
 	}
-	return []any{prIndexed, dedupeIndexed, concIndexed}, nil
+	return []any{prIndexed, dedupeIndexed, concIndexed, filterIndexed, int64(0)}, nil
 }
 
 func mirrorControlJobIndexBackfillComplete(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -1203,7 +1347,7 @@ func mirrorControlJobIndexBackfillComplete(f *fakeServer, keys, args []string) (
 	if !strings.HasPrefix(base, "{") || !strings.HasSuffix(base, "}") || len(base) < 3 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	f.hash(keys[0])["__str__"] = "1"
+	f.hash(keys[0])["__str__"] = "2"
 	return int64(1), nil
 }
 

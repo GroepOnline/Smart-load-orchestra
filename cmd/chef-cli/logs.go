@@ -1,0 +1,307 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/pflag"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+const (
+	defaultLogPollInterval = time.Second
+	minLogPollInterval     = 100 * time.Millisecond
+	maxFollowRetries       = 5
+	maxFollowBackoff       = 5 * time.Second
+)
+
+type attemptLogRecord struct {
+	Offset  int64  `json:"offset"`
+	Message string `json:"message"`
+}
+
+type attemptLogsPage struct {
+	Items      []attemptLogRecord `json:"items"`
+	NextCursor string             `json:"next_cursor"`
+}
+
+type attemptStatusDoc struct {
+	State string `json:"state"`
+}
+
+type logsRequest struct {
+	endpoint     string
+	attemptID    string
+	cursor       string
+	follow       bool
+	pollInterval time.Duration
+}
+
+func logsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
+	req, err := parseLogsRequest(args, stderr)
+	if errors.Is(err, errHelpShown) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !req.follow {
+		return getPath(ctx, req.endpoint, attemptLogsPath(req.attemptID, req.cursor), stdout)
+	}
+	return followAttemptLogs(ctx, req, stdout)
+}
+
+func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
+	var zero logsRequest
+	fs := pflag.NewFlagSet("logs", pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	cursor := fs.String("cursor", "", "exclusive log offset cursor to start after")
+	follow := fs.Bool("follow", false, "poll and stream log lines until the attempt reaches a terminal state")
+	pollInterval := fs.Duration("poll-interval", defaultLogPollInterval, "poll interval when --follow is set (clamped to >= 100ms)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return zero, errHelpShown
+		}
+		return zero, err
+	}
+	if fs.NArg() != 1 {
+		return zero, fmt.Errorf("logs requires exactly one attempt id")
+	}
+	attID, err := resourceID(fs.Arg(0), "logs id")
+	if err != nil {
+		return zero, err
+	}
+	ep, err := resolveEndpoint(*endpoint)
+	if err != nil {
+		return zero, err
+	}
+	var parsedCursor string
+	if fs.Changed("cursor") {
+		c := strings.TrimSpace(*cursor)
+		n, parseErr := strconv.ParseInt(c, 10, 64)
+		if parseErr != nil || n < 0 {
+			return zero, fmt.Errorf("invalid --cursor %q: want non-negative integer offset", *cursor)
+		}
+		parsedCursor = strconv.FormatInt(n, 10)
+	}
+	interval := *pollInterval
+	if interval <= 0 {
+		return zero, fmt.Errorf("--poll-interval must be positive")
+	}
+	if interval < minLogPollInterval {
+		interval = minLogPollInterval
+	}
+	return logsRequest{
+		endpoint:     ep,
+		attemptID:    attID,
+		cursor:       parsedCursor,
+		follow:       *follow,
+		pollInterval: interval,
+	}, nil
+}
+
+func attemptLogsPath(attemptID, cursor string) string {
+	path := "/v1/telemetry/attempts/" + attemptID + "/logs"
+	if cursor != "" {
+		q := url.Values{}
+		q.Set("cursor", cursor)
+		path += "?" + q.Encode()
+	}
+	return path
+}
+
+func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) error {
+	cursor := req.cursor
+	for {
+		page, err := callWithFollowRetry(ctx, req.pollInterval, func() (attemptLogsPage, error) {
+			return fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		var writeErr error
+		cursor, writeErr = emitLogRecords(stdout, page, cursor)
+		if writeErr != nil {
+			return writeErr
+		}
+		if page.NextCursor != "" {
+			if ctx.Err() != nil {
+				return nil
+			}
+			continue
+		}
+		terminal, err := callWithFollowRetry(ctx, req.pollInterval, func() (bool, error) {
+			return isAttemptTerminal(ctx, req.endpoint, req.attemptID)
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		if terminal {
+			return drainAttemptLogs(ctx, req, cursor, stdout)
+		}
+		if !sleepWithContext(ctx, req.pollInterval) {
+			return nil
+		}
+	}
+}
+
+func drainAttemptLogs(ctx context.Context, req logsRequest, cursor string, stdout io.Writer) error {
+	for {
+		page, err := callWithFollowRetry(ctx, req.pollInterval, func() (attemptLogsPage, error) {
+			return fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		cursor, err = emitLogRecords(stdout, page, cursor)
+		if err != nil {
+			return err
+		}
+		if page.NextCursor == "" || ctx.Err() != nil {
+			return nil
+		}
+	}
+}
+
+func callWithFollowRetry[T any](ctx context.Context, pollInterval time.Duration, fn func() (T, error)) (T, error) {
+	var zero T
+	for consecutive := 0; ; {
+		val, err := fn()
+		if err == nil {
+			return val, nil
+		}
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
+		if !isTransientFollowError(err) || consecutive >= maxFollowRetries {
+			return zero, err
+		}
+		consecutive++
+		if !sleepWithContext(ctx, followBackoff(pollInterval, consecutive)) {
+			return zero, ctx.Err()
+		}
+	}
+}
+
+func isTransientFollowError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.statusCode == http.StatusTooManyRequests || statusErr.statusCode >= http.StatusInternalServerError
+	}
+	var transErr *transportError
+	return errors.As(err, &transErr)
+}
+
+func followBackoff(pollInterval time.Duration, attempt int) time.Duration {
+	delay := pollInterval
+	for i := 1; i < attempt && delay < maxFollowBackoff; i++ {
+		if delay > maxFollowBackoff/2 {
+			return maxFollowBackoff
+		}
+		delay *= 2
+	}
+	if delay > maxFollowBackoff {
+		return maxFollowBackoff
+	}
+	return delay
+}
+
+func emitLogRecords(stdout io.Writer, page attemptLogsPage, cursor string) (string, error) {
+	for _, item := range page.Items {
+		if strings.HasSuffix(item.Message, "\n") {
+			if _, err := io.WriteString(stdout, item.Message); err != nil {
+				return cursor, err
+			}
+		} else {
+			if _, err := fmt.Fprintln(stdout, item.Message); err != nil {
+				return cursor, err
+			}
+		}
+	}
+	if page.NextCursor != "" {
+		return page.NextCursor, nil
+	}
+	if len(page.Items) > 0 {
+		return strconv.FormatInt(page.Items[len(page.Items)-1].Offset, 10), nil
+	}
+	return cursor, nil
+}
+
+func fetchAttemptLogsPage(ctx context.Context, endpoint, attemptID, cursor string) (attemptLogsPage, error) {
+	path := attemptLogsPath(attemptID, cursor)
+	body, err := getJSONBody(ctx, endpoint, path)
+	if err != nil {
+		return attemptLogsPage{}, err
+	}
+	var page attemptLogsPage
+	if err := json.Unmarshal(body, &page); err != nil {
+		return attemptLogsPage{}, fmt.Errorf("decode %s response: %w", path, err)
+	}
+	return page, nil
+}
+
+func isAttemptTerminal(ctx context.Context, endpoint, attemptID string) (bool, error) {
+	path := "/v1/telemetry/attempts/" + attemptID
+	body, err := getJSONBody(ctx, endpoint, path)
+	if err != nil {
+		return false, err
+	}
+	var doc attemptStatusDoc
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return false, fmt.Errorf("decode %s response: %w", path, err)
+	}
+	switch domain.AttemptState(doc.State) {
+	case domain.AttemptSucceeded, domain.AttemptFailed, domain.AttemptCancelled:
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func getJSONBody(ctx context.Context, endpoint, path string) ([]byte, error) {
+	res, err := apiDo(ctx, http.MethodGet, endpoint+path, nil, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	body, err := readBody(res)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return nil, responseError(http.MethodGet, path, res, body)
+	}
+	return body, nil
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}

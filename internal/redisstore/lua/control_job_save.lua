@@ -11,6 +11,14 @@
 -- KEYS[8] = {tenant:ctl-job}:idx:pr:<sha256> (new PR index or :idx:pr:none)
 -- KEYS[9] = {tenant:ctl-job}:idx:dedupe:<sha256> (old dedupe index or :idx:dedupe:none)
 -- KEYS[10] = {tenant:ctl-job}:idx:dedupe:<sha256> (new dedupe index or :idx:dedupe:none)
+-- KEYS[11] = {tenant:ctl-job}:idx:state:<state> (old state index or :idx:state:none)
+-- KEYS[12] = {tenant:ctl-job}:idx:state:<state> (new state index or :idx:state:none)
+-- KEYS[13] = {tenant:ctl-job}:idx:tenant:<sha256> (old tenant index or :idx:tenant:none)
+-- KEYS[14] = {tenant:ctl-job}:idx:tenant:<sha256> (new tenant index or :idx:tenant:none)
+-- KEYS[15] = {tenant:ctl-job}:idx:repo:<repository_id> (old repo index or :idx:repo:none)
+-- KEYS[16] = {tenant:ctl-job}:idx:repo:<repository_id> (new repo index or :idx:repo:none)
+-- KEYS[17] = {tenant:ctl-job}:idx:pool:<sha256> (old pool index or :idx:pool:none)
+-- KEYS[18] = {tenant:ctl-job}:idx:pool:<sha256> (new pool index or :idx:pool:none)
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = if_match
@@ -34,7 +42,7 @@ local conc_group_member = ARGV[9]
 local function valid_class(v)
   return v == 'queued' or v == 'active' or v == 'none'
 end
-if #KEYS ~= 10 or not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 or
+if #KEYS ~= 18 or not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 or
   not id or id == '' or not payload or payload == '' or not tenant or tenant == '' or
   not if_match or if_match < 1 or if_match % 1 ~= 0 or if_match > 9007199254740991 or
   not valid_class(old_class) or not valid_class(new_class) or
@@ -104,9 +112,40 @@ local function valid_sha256_or_none(key, prefix)
   return #digest == 64 and digest:match('^[0-9a-f]+$') ~= nil
 end
 
+local function valid_state_or_none(key, prefix)
+  if type(key) ~= 'string' or string.sub(key, 1, #prefix) ~= prefix then
+    return false
+  end
+  local v = string.sub(key, #prefix + 1)
+  return v == 'none' or v == 'queued' or v == 'dispatching' or v == 'running' or
+    v == 'reconciling' or v == 'succeeded' or v == 'failed' or v == 'cancelled'
+end
+
+local function valid_repo_or_none(key, prefix)
+  if type(key) ~= 'string' then
+    return false
+  end
+  if key == prefix .. 'none' then
+    return true
+  end
+  if string.sub(key, 1, #prefix) ~= prefix then
+    return false
+  end
+  local raw = string.sub(key, #prefix + 1)
+  if not raw:match('^[1-9][0-9]*$') then
+    return false
+  end
+  local n = tonumber(raw)
+  return n ~= nil and n >= 1 and n <= 9007199254740991
+end
+
 local base = strip_suffix(KEYS[2], ':idx')
 local pr_idx_prefix = base and (base .. ':idx:pr:') or ''
 local dedupe_idx_prefix = base and (base .. ':idx:dedupe:') or ''
+local state_idx_prefix = base and (base .. ':idx:state:') or ''
+local tenant_idx_prefix = base and (base .. ':idx:tenant:') or ''
+local repo_idx_prefix = base and (base .. ':idx:repo:') or ''
+local pool_idx_prefix = base and (base .. ':idx:pool:') or ''
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
   KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' or
   (concurrency_enabled == '' and KEYS[5] ~= base .. ':conc:none') or
@@ -115,7 +154,15 @@ if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. i
   not valid_sha256_or_none(KEYS[7], pr_idx_prefix) or
   not valid_sha256_or_none(KEYS[8], pr_idx_prefix) or
   not valid_sha256_or_none(KEYS[9], dedupe_idx_prefix) or
-  not valid_sha256_or_none(KEYS[10], dedupe_idx_prefix) then
+  not valid_sha256_or_none(KEYS[10], dedupe_idx_prefix) or
+  not valid_state_or_none(KEYS[11], state_idx_prefix) or
+  not valid_state_or_none(KEYS[12], state_idx_prefix) or
+  not valid_sha256_or_none(KEYS[13], tenant_idx_prefix) or
+  not valid_sha256_or_none(KEYS[14], tenant_idx_prefix) or
+  not valid_repo_or_none(KEYS[15], repo_idx_prefix) or
+  not valid_repo_or_none(KEYS[16], repo_idx_prefix) or
+  not valid_sha256_or_none(KEYS[17], pool_idx_prefix) or
+  not valid_sha256_or_none(KEYS[18], pool_idx_prefix) then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local cur = redis.call('HGET', KEYS[1], 'rev')
@@ -231,5 +278,33 @@ if KEYS[10] ~= base .. ':idx:dedupe:none' then
   else
     redis.call('ZREM', KEYS[10], id)
   end
+end
+
+if KEYS[11] ~= base .. ':idx:state:none' and KEYS[11] ~= KEYS[12] then
+  redis.call('ZREM', KEYS[11], id)
+end
+if KEYS[12] ~= base .. ':idx:state:none' then
+  redis.call('ZADD', KEYS[12], 0, id)
+end
+
+if KEYS[13] ~= base .. ':idx:tenant:none' and KEYS[13] ~= KEYS[14] then
+  redis.call('ZREM', KEYS[13], id)
+end
+if KEYS[14] ~= base .. ':idx:tenant:none' then
+  redis.call('ZADD', KEYS[14], 0, id)
+end
+
+if KEYS[15] ~= base .. ':idx:repo:none' and KEYS[15] ~= KEYS[16] then
+  redis.call('ZREM', KEYS[15], id)
+end
+if KEYS[16] ~= base .. ':idx:repo:none' then
+  redis.call('ZADD', KEYS[16], 0, id)
+end
+
+if KEYS[17] ~= base .. ':idx:pool:none' and KEYS[17] ~= KEYS[18] then
+  redis.call('ZREM', KEYS[17], id)
+end
+if KEYS[18] ~= base .. ':idx:pool:none' then
+  redis.call('ZADD', KEYS[18], 0, id)
 end
 return next_rev
