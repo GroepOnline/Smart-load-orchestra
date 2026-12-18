@@ -193,6 +193,7 @@ type memStore struct {
 	jobConcQueued     map[string]struct{}
 	jobPRIdx          map[string]map[string]struct{}
 	jobDedupeIdx      map[string]map[string]struct{}
+	jobFilterIdx      map[string]map[string]struct{}
 	prBarriers        map[string]memPullRequestAdmissionBarrier
 	prReports         map[string]memPullRequestCancellationReport
 	// jobConcurrencyActivated mirrors the durable cutover marker; the
@@ -235,6 +236,7 @@ func newMemStore(clock domain.Clock) *memStore {
 		jobConcQueued:           make(map[string]struct{}),
 		jobPRIdx:                make(map[string]map[string]struct{}),
 		jobDedupeIdx:            make(map[string]map[string]struct{}),
+		jobFilterIdx:            make(map[string]map[string]struct{}),
 		prBarriers:              make(map[string]memPullRequestAdmissionBarrier),
 		prReports:               make(map[string]memPullRequestCancellationReport),
 		jobConcurrencyActivated: true,
@@ -678,6 +680,58 @@ func (m *memStore) removeJobSecondaryIndexesLocked(job domain.Job) {
 	}
 }
 
+func memJobFilterKeys(job domain.Job) []string {
+	keys := make([]string, 0, 4)
+	if job.State != "" {
+		if k, err := redisstore.JobStateIndexKey(job.State); err == nil {
+			keys = append(keys, k)
+		}
+	}
+	if job.TenantID != "" {
+		if k, err := redisstore.JobTenantIndexKey(job.TenantID); err == nil {
+			keys = append(keys, k)
+		}
+	}
+	if job.Impact != nil && job.Impact.RepositoryID >= 1 {
+		if k, err := redisstore.JobRepositoryIndexKey(job.Impact.RepositoryID); err == nil {
+			keys = append(keys, k)
+		}
+	}
+	if job.PoolID != "" {
+		if k, err := redisstore.JobPoolIndexKey(job.PoolID); err == nil {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+func (m *memStore) addJobFilterIndexesLocked(job domain.Job) {
+	for _, key := range memJobFilterKeys(job) {
+		m.addSetMemberLocked(m.jobFilterIdx, key, job.ID)
+	}
+}
+
+func (m *memStore) removeJobFilterIndexesLocked(job domain.Job) {
+	for _, key := range memJobFilterKeys(job) {
+		m.removeSetMemberLocked(m.jobFilterIdx, key, job.ID)
+	}
+}
+
+func memJobFilterIndexKey(idx redisstore.JobFilterIndex) (string, error) {
+	switch idx.Kind {
+	case redisstore.JobFilterState:
+		return redisstore.JobStateIndexKey(idx.State)
+	case redisstore.JobFilterTenant:
+		return redisstore.JobTenantIndexKey(idx.TenantID)
+	case redisstore.JobFilterRepository:
+		return redisstore.JobRepositoryIndexKey(idx.RepositoryID)
+	case redisstore.JobFilterPool:
+		return redisstore.JobPoolIndexKey(idx.PoolID)
+	default:
+		return "", redisstore.ErrBadInput
+	}
+}
+
 func (m *memStore) syncJobConcQueuedAfterReleaseLocked(job domain.Job) {
 	member, ok := memJobConcQueuedMember(job)
 	if !ok {
@@ -904,6 +958,29 @@ func (m *memStore) PruneJobDedupeIDs(_ context.Context, tenantID, impactIdentity
 	return nil
 }
 
+func (m *memStore) ListJobFilterIDs(_ context.Context, idx redisstore.JobFilterIndex, cursor string, limit int) ([]string, string, error) {
+	key, err := memJobFilterIndexKey(idx)
+	if err != nil {
+		return nil, "", err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return scanMemStringSet(m.jobFilterIdx[key], cursor, limit)
+}
+
+func (m *memStore) PruneJobFilterIDs(_ context.Context, idx redisstore.JobFilterIndex, jobIDs ...string) error {
+	key, err := memJobFilterIndexKey(idx)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, id := range jobIDs {
+		m.removeSetMemberLocked(m.jobFilterIdx, key, id)
+	}
+	return nil
+}
+
 func (m *memStore) LoadTenantJobCounts(_ context.Context, tenantID string) (queued, active int64, err error) {
 	if tenantID == "" {
 		return 0, 0, redisstore.ErrBadInput
@@ -1085,10 +1162,15 @@ func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage
 		}
 		if oldJob, err := decodeMemJobPayload(item.entry.payload); err == nil {
 			m.removeJobSecondaryIndexesLocked(oldJob)
+			m.removeJobFilterIndexesLocked(oldJob)
 			m.releaseJobConcurrencyJobLocked(oldJob)
+		}
+		if newJob, err := decodeMemJobPayload(json.RawMessage(item.mutation.Payload)); err == nil {
+			m.addJobFilterIndexesLocked(newJob)
 		}
 	}
 	m.entities[domain.KindJob][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...), lifecycle: m.nextLifecycleLocked(domain.KindJob, env.ID)}
+	m.addJobFilterIndexesLocked(admitted)
 	counts[admissionClass]++
 	if prKey, ok := memJobPRIndexKey(admitted); ok {
 		m.addSetMemberLocked(m.jobPRIdx, prKey, env.ID)
@@ -1132,8 +1214,11 @@ func (m *memStore) SaveJobAdmission(_ context.Context, payload json.RawMessage, 
 	if ent.rev != ifMatch {
 		return 0, redisstore.ErrRevisionMismatch
 	}
+	prevJob, _ := decodeMemJobPayload(ent.payload)
 	next := ifMatch + 1
 	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
+	m.removeJobFilterIndexesLocked(prevJob)
+	m.addJobFilterIndexesLocked(job)
 	m.moveJobAdmissionLocked(tenantID, oldClass, newClass)
 	if newClass == "none" {
 		m.removeJobSecondaryIndexesLocked(job)
@@ -1180,6 +1265,7 @@ func (m *memStore) RemoveJobAdmission(_ context.Context, id string, ifMatch int6
 	delete(m.entities[domain.KindJob], id)
 	m.moveJobAdmissionLocked(tenantID, oldClass, "none")
 	m.removeJobSecondaryIndexesLocked(job)
+	m.removeJobFilterIndexesLocked(job)
 	m.releaseJobConcurrencyJobLocked(job)
 	m.writes++
 	return nil
@@ -1209,8 +1295,11 @@ func (m *memStore) SaveJobAdmissionWithJournal(_ context.Context, payload json.R
 	if lifecycle != "" && ent.lifecycle != lifecycle {
 		return 0, redisstore.ErrRevisionMismatch
 	}
+	prevJob, _ := decodeMemJobPayload(ent.payload)
 	next := ifMatch + 1
 	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
+	m.removeJobFilterIndexesLocked(prevJob)
+	m.addJobFilterIndexesLocked(job)
 	m.moveJobAdmissionLocked(tenantID, oldClass, newClass)
 	if newClass == "none" {
 		m.removeJobSecondaryIndexesLocked(job)
@@ -1265,6 +1354,7 @@ func (m *memStore) RemoveJobAdmissionWithJournal(_ context.Context, id string, i
 	delete(m.entities[domain.KindJob], id)
 	m.moveJobAdmissionLocked(tenantID, oldClass, "none")
 	m.removeJobSecondaryIndexesLocked(job)
+	m.removeJobFilterIndexesLocked(job)
 	m.releaseJobConcurrencyJobLocked(job)
 	m.journalBucketLocked(domain.KindJob)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[domain.KindJob][mutationID] = true

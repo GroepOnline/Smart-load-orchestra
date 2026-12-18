@@ -173,6 +173,14 @@ func (c Config) validate() error {
 	return nil
 }
 
+// JobListFilter constrains GET /v1/control/jobs by indexed job attributes.
+type JobListFilter struct {
+	State        *domain.JobState
+	TenantID     *string
+	RepositoryID *int64
+	PoolID       *string
+}
+
 // AuxStore captures Control Plane persistence operations outside the 5-method
 // domain.EntityStore interface; *redisstore.EntityStore implements it directly.
 type AuxStore interface {
@@ -223,6 +231,8 @@ type AuxStore interface {
 	PrunePullRequestJobIDs(ctx context.Context, repositoryID, pullNumber int64, jobIDs ...string) error
 	ListJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, cursor string, limit int) ([]string, string, error)
 	PruneJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, jobIDs ...string) error
+	ListJobFilterIDs(ctx context.Context, idx redisstore.JobFilterIndex, cursor string, limit int) ([]string, string, error)
+	PruneJobFilterIDs(ctx context.Context, idx redisstore.JobFilterIndex, jobIDs ...string) error
 	LoadTenantJobCounts(ctx context.Context, tenantID string) (queued, active int64, err error)
 }
 

@@ -83,9 +83,18 @@ func domainJobAdmissionFromGenerated(item JobAdmission) (domain.Job, error) {
 	}
 """
         create_opts = "mutationOpts"
+    list_sig = f"List{plural}(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.{name}], error)"
+    list_call = f"\tpage, err := a.svc.List{plural}(ctx, listCursor(request.Params.Cursor), a.defaultLimit)"
+    if name == "Job":
+        list_sig = "ListJobs(ctx context.Context, filter controlsvc.JobListFilter, cursor string, limit int) (controlsvc.ListPage[domain.Job], error)"
+        list_call = """\tfilter, limit, err := listJobFilterAndLimit(request.Params, a.defaultLimit)
+\tif err != nil {
+\t\treturn nil, err
+\t}
+\tpage, err := a.svc.ListJobs(ctx, filter, listCursor(request.Params.Cursor), limit)"""
     return f'''
 type {var}Service interface {{
-	List{plural}(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.{name}], error)
+	{list_sig}
 	Create{name}(ctx context.Context, opts controlsvc.MutateOptions, item domain.{name}) (domain.{name}, int64, error)
 	Get{name}(ctx context.Context, id string) (domain.{name}, int64, error)
 	Put{name}(ctx context.Context, id string, opts controlsvc.MutateOptions, item domain.{name}) (domain.{name}, int64, error)
@@ -113,7 +122,7 @@ func domain{name}FromGenerated(item {name}) (domain.{name}, error) {{
 }}
 {create_conversion}
 func (a *{name}Transport) List{name}(ctx context.Context, request List{name}RequestObject) (List{name}ResponseObject, error) {{
-	page, err := a.svc.List{plural}(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
+{list_call}
 	if err != nil {{
 		return nil, err
 	}}
@@ -224,6 +233,20 @@ func (s *stubExclusiveLeaseService) ReleaseWorkerLease(_ context.Context, id str
 	return s.err
 }
 """
+    stub_extra_fields = ""
+    stub_list_method = f"""func (s *stub{name}Service) List{plural}(_ context.Context, cursor string, limit int) (controlsvc.ListPage[domain.{name}], error) {{
+	s.lastCursor = cursor
+	s.lastLimit = limit
+	return s.page, s.err
+}}"""
+    if name == "Job":
+        stub_extra_fields = "\n\tlastFilter controlsvc.JobListFilter"
+        stub_list_method = """func (s *stubJobService) ListJobs(_ context.Context, filter controlsvc.JobListFilter, cursor string, limit int) (controlsvc.ListPage[domain.Job], error) {
+	s.lastFilter = filter
+	s.lastCursor = cursor
+	s.lastLimit = limit
+	return s.page, s.err
+}"""
     return f'''
 type stub{name}Service struct {{
 	page       controlsvc.ListPage[domain.{name}]
@@ -233,14 +256,10 @@ type stub{name}Service struct {{
 	lastOpts   controlsvc.MutateOptions
 	lastID     string
 	lastCursor string
-	lastLimit  int
+	lastLimit  int{stub_extra_fields}
 }}
 
-func (s *stub{name}Service) List{plural}(_ context.Context, cursor string, limit int) (controlsvc.ListPage[domain.{name}], error) {{
-	s.lastCursor = cursor
-	s.lastLimit = limit
-	return s.page, s.err
-}}
+{stub_list_method}
 func (s *stub{name}Service) Create{name}(_ context.Context, opts controlsvc.MutateOptions, item domain.{name}) (domain.{name}, int64, error) {{
 	s.lastOpts = opts
 	return s.item, s.rev, s.err

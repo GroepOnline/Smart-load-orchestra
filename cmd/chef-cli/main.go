@@ -55,7 +55,7 @@ var commands = map[string]commandFunc{
 	"attempt":             idGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
 	"system":              idGetCmd("system", "/v1/control/systems/{id}"),
 	"enrollment":          idGetCmd("enrollment", "/v1/node/enroll/{id}/status"),
-	"logs":                idGetCmd("logs", "/v1/telemetry/attempts/{id}/logs"),
+	"logs":                logsCmd,
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
 	"import-config":       importConfigCmd,
 }
@@ -105,11 +105,11 @@ Commands:
   register-toolchains  Probe node/python/rust/go exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
-  job          Inspect, cancel, or retry a control-plane job
+  job          List, inspect, cancel, or retry control-plane jobs
   attempt      Inspect one live runtime attempt
   system       Inspect one enrolled system
   enrollment   Inspect one node enrollment registration
-  logs         Inspect one attempt log page
+  logs         Inspect or follow attempt logs
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
   help       Show this help

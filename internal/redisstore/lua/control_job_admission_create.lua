@@ -13,10 +13,16 @@
 -- KEYS[7] = {tenant:ctl-job}:idx:conc_queued
 -- KEYS[8] = {tenant:ctl-job}:idx:pr:<sha256> (or :idx:pr:none when unused)
 -- KEYS[9] = {tenant:ctl-job}:idx:dedupe:<sha256> (or :idx:dedupe:none when unused)
--- KEYS[6+4*i] = superseded job entity key
--- KEYS[7+4*i] = superseded job concurrency key (or :conc:none)
--- KEYS[8+4*i] = superseded job PR index key (or :idx:pr:none)
--- KEYS[9+4*i] = superseded job dedupe index key (or :idx:dedupe:none)
+-- KEYS[10] = {tenant:ctl-job}:idx:state:<state> (or :idx:state:none)
+-- KEYS[11] = {tenant:ctl-job}:idx:tenant:<sha256> (or :idx:tenant:none)
+-- KEYS[12] = {tenant:ctl-job}:idx:repo:<repository_id> (or :idx:repo:none)
+-- KEYS[13] = {tenant:ctl-job}:idx:pool:<sha256> (or :idx:pool:none)
+-- KEYS[14] = {tenant:ctl-job}:idx:state:cancelled
+-- KEYS[10+5*i] = superseded job entity key
+-- KEYS[11+5*i] = superseded job concurrency key (or :conc:none)
+-- KEYS[12+5*i] = superseded job PR index key (or :idx:pr:none)
+-- KEYS[13+5*i] = superseded job dedupe index key (or :idx:dedupe:none)
+-- KEYS[14+5*i] = superseded job old state index key (or :idx:state:none)
 -- KEYS[#KEYS] = {tenant:ctl-job}:pr-cancel:<sha256> (or :pr-cancel:none when unused)
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
@@ -58,7 +64,7 @@ if not ok_superseded or type(superseded) ~= 'table' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local superseded_count = #superseded
-if #KEYS ~= 10 + superseded_count * 4 then
+if #KEYS ~= 15 + superseded_count * 5 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -231,10 +237,41 @@ local function valid_sha256_or_none(key, prefix)
   return #digest == 64 and digest:match('^[0-9a-f]+$') ~= nil
 end
 
+local function valid_state_or_none(key, prefix)
+  if type(key) ~= 'string' or string.sub(key, 1, #prefix) ~= prefix then
+    return false
+  end
+  local v = string.sub(key, #prefix + 1)
+  return v == 'none' or v == 'queued' or v == 'dispatching' or v == 'running' or
+    v == 'reconciling' or v == 'succeeded' or v == 'failed' or v == 'cancelled'
+end
+
+local function valid_repo_or_none(key, prefix)
+  if type(key) ~= 'string' then
+    return false
+  end
+  if key == prefix .. 'none' then
+    return true
+  end
+  if string.sub(key, 1, #prefix) ~= prefix then
+    return false
+  end
+  local raw = string.sub(key, #prefix + 1)
+  if not raw:match('^[1-9][0-9]*$') then
+    return false
+  end
+  local n = tonumber(raw)
+  return n ~= nil and n >= 1 and n <= 9007199254740991
+end
+
 local base = strip_suffix(KEYS[2], ':idx')
 local conc_prefix = base and (base .. ':conc:') or ''
 local pr_idx_prefix = base and (base .. ':idx:pr:') or ''
 local dedupe_idx_prefix = base and (base .. ':idx:dedupe:') or ''
+local state_idx_prefix = base and (base .. ':idx:state:') or ''
+local tenant_idx_prefix = base and (base .. ':idx:tenant:') or ''
+local repo_idx_prefix = base and (base .. ':idx:repo:') or ''
+local pool_idx_prefix = base and (base .. ':idx:pool:') or ''
 local barrier_key = KEYS[#KEYS]
 local barrier_prefix = base and (base .. ':pr-cancel:') or ''
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
@@ -244,6 +281,11 @@ if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. i
   KEYS[7] ~= base .. ':idx:conc_queued' or
   not valid_sha256_or_none(KEYS[8], pr_idx_prefix) or
   not valid_sha256_or_none(KEYS[9], dedupe_idx_prefix) or
+  not valid_state_or_none(KEYS[10], state_idx_prefix) or
+  not valid_sha256_or_none(KEYS[11], tenant_idx_prefix) or
+  not valid_repo_or_none(KEYS[12], repo_idx_prefix) or
+  not valid_sha256_or_none(KEYS[13], pool_idx_prefix) or
+  KEYS[14] ~= base .. ':idx:state:cancelled' or
   not valid_sha256_or_none(barrier_key, barrier_prefix) then
   return redis.error_reply('ERR_BAD_INPUT')
 end
@@ -332,25 +374,27 @@ for i = 1, superseded_count do
   end
   seen_superseded[sup_id] = true
 
-  local ent_key = KEYS[6 + i * 4]
-  local conc_key = KEYS[7 + i * 4]
-  local sup_pr_key = KEYS[8 + i * 4]
-  local sup_dedupe_key = KEYS[9 + i * 4]
+  local ent_key = KEYS[10 + i * 5]
+  local conc_key = KEYS[11 + i * 5]
+  local sup_pr_key = KEYS[12 + i * 5]
+  local sup_dedupe_key = KEYS[13 + i * 5]
+  local sup_state_key = KEYS[14 + i * 5]
   if ent_key ~= base .. ':ent:' .. sup_id or
     (conc_key ~= base .. ':conc:none' and string.sub(conc_key, 1, #conc_prefix) ~= conc_prefix) or
     not valid_sha256_or_none(sup_pr_key, pr_idx_prefix) or
-    not valid_sha256_or_none(sup_dedupe_key, dedupe_idx_prefix) then
+    not valid_sha256_or_none(sup_dedupe_key, dedupe_idx_prefix) or
+    not valid_state_or_none(sup_state_key, state_idx_prefix) then
     return redis.error_reply('ERR_BAD_INPUT')
   end
 
-  local current_rev = redis.call('HGET', KEYS[6 + i * 4], 'rev')
+  local current_rev = redis.call('HGET', KEYS[10 + i * 5], 'rev')
   if current_rev == false then
     return redis.error_reply('ERR_NOT_FOUND')
   end
   if tonumber(current_rev) ~= sup_if_match then
     return redis.error_reply('ERR_REVISION_MISMATCH')
   end
-  local old_payload = redis.call('HGET', KEYS[6 + i * 4], 'payload')
+  local old_payload = redis.call('HGET', KEYS[10 + i * 5], 'payload')
   local old_decoded = decode_payload(old_payload)
   local new_mutation_decoded = decode_payload(sup_payload)
   if not old_decoded or not new_mutation_decoded or
@@ -381,7 +425,7 @@ for i = 1, superseded_count do
   end
 
   if conc_key ~= base .. ':conc:none' then
-    local mutation_conc_state = make_conc_state(conc_key, redis.call('HGET', KEYS[7 + i * 4], 'holder'), redis.call('HGET', KEYS[7 + i * 4], 'pending'))
+    local mutation_conc_state = make_conc_state(conc_key, redis.call('HGET', KEYS[11 + i * 5], 'holder'), redis.call('HGET', KEYS[11 + i * 5], 'pending'))
     if mutation_conc_state == nil then
       return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
     end
@@ -403,6 +447,7 @@ for i = 1, superseded_count do
     conc_key = conc_key,
     pr_key = sup_pr_key,
     dedupe_key = sup_dedupe_key,
+    state_key = sup_state_key,
     conc_member = sup_conc_member,
     old_class = old_class,
   }
@@ -441,7 +486,7 @@ end
 
 for i = 1, superseded_count do
   local mutation = mutations[i]
-  redis.call('HSET', KEYS[6 + i * 4],
+  redis.call('HSET', KEYS[10 + i * 5],
     'rev', mutation.if_match + 1,
     'payload', mutation.payload,
     'updated_ms', now_ms)
@@ -454,24 +499,28 @@ for i = 1, superseded_count do
   end
   redis.call('HDEL', KEYS[4], tenant_key .. ':' .. mutation.id)
   if mutation.pr_key ~= base .. ':idx:pr:none' then
-    redis.call('ZREM', KEYS[8 + i * 4], mutation.id)
+    redis.call('ZREM', KEYS[12 + i * 5], mutation.id)
   end
   if mutation.dedupe_key ~= base .. ':idx:dedupe:none' then
-    redis.call('ZREM', KEYS[9 + i * 4], mutation.id)
+    redis.call('ZREM', KEYS[13 + i * 5], mutation.id)
   end
+  if mutation.state_key ~= base .. ':idx:state:none' and mutation.state_key ~= KEYS[14] then
+    redis.call('ZREM', KEYS[14 + i * 5], mutation.id)
+  end
+  redis.call('ZADD', KEYS[14], 0, mutation.id)
   if mutation.conc_key ~= base .. ':conc:none' then
     local state = conc_states[mutation.conc_key]
     release_concurrency_membership(state, mutation.id)
     if mutation.conc_key ~= KEYS[6] then
       if state.holder == false then
-        redis.call('HDEL', KEYS[7 + i * 4], 'holder')
+        redis.call('HDEL', KEYS[11 + i * 5], 'holder')
       else
-        redis.call('HSET', KEYS[7 + i * 4], 'holder', state.holder)
+        redis.call('HSET', KEYS[11 + i * 5], 'holder', state.holder)
       end
       if #state.pending == 0 then
-        redis.call('HDEL', KEYS[7 + i * 4], 'pending')
+        redis.call('HDEL', KEYS[11 + i * 5], 'pending')
       else
-        redis.call('HSET', KEYS[7 + i * 4], 'pending', cjson.encode(state.pending))
+        redis.call('HSET', KEYS[11 + i * 5], 'pending', cjson.encode(state.pending))
       end
       if mutation.conc_member ~= '' then
         if state.holder == false and #state.pending == 0 then
@@ -500,6 +549,18 @@ if KEYS[8] ~= base .. ':idx:pr:none' then
 end
 if class == 'queued' and KEYS[9] ~= base .. ':idx:dedupe:none' then
   redis.call('ZADD', KEYS[9], 0, id)
+end
+if KEYS[10] ~= base .. ':idx:state:none' then
+  redis.call('ZADD', KEYS[10], 0, id)
+end
+if KEYS[11] ~= base .. ':idx:tenant:none' then
+  redis.call('ZADD', KEYS[11], 0, id)
+end
+if KEYS[12] ~= base .. ':idx:repo:none' then
+  redis.call('ZADD', KEYS[12], 0, id)
+end
+if KEYS[13] ~= base .. ':idx:pool:none' then
+  redis.call('ZADD', KEYS[13], 0, id)
 end
 if concurrency_enabled == '1' then
   -- Occupancy is decided from the state as it existed when this admission was

@@ -360,7 +360,7 @@ func TestJobSecondaryIndexesConstantRPCWith5000TerminalJobs(t *testing.T) {
 	seedTerminalJobsFast(t, env, terminalCount)
 
 	// Confirm historical ListJobs remains completely intact.
-	page, err := env.svc.ListJobs(ctx, "", 20)
+	page, err := env.svc.ListJobs(ctx, control.JobListFilter{}, "", 20)
 	if err != nil {
 		t.Fatal(err)
 	}

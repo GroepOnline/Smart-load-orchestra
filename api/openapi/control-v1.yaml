@@ -1808,6 +1808,58 @@ paths:
           required: false
           schema:
             type: string
+        - name: state
+          in: query
+          description: Optional job state filter.
+          required: false
+          schema:
+            type: string
+            enum:
+              - queued
+              - dispatching
+              - running
+              - reconciling
+              - succeeded
+              - failed
+              - cancelled
+            x-enum-varnames:
+              - ListJobStateQueued
+              - ListJobStateDispatching
+              - ListJobStateRunning
+              - ListJobStateReconciling
+              - ListJobStateSucceeded
+              - ListJobStateFailed
+              - ListJobStateCancelled
+        - name: tenant_id
+          in: query
+          description: Optional tenant identifier filter.
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: repository_id
+          in: query
+          description: Optional exact GitHub repository identifier filter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9007199254740991
+        - name: pool_id
+          in: query
+          description: Optional target pool identifier filter.
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: limit
+          in: query
+          description: Maximum number of jobs to return in one page (bounded by server page limits).
+          required: false
+          schema:
+            type: integer
+            minimum: 1
       responses:
         '200':
           description: Successful response.
