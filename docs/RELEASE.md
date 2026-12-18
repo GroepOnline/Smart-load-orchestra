@@ -61,19 +61,57 @@ publication as a substitute for that workflow.
 
 ## Automated release path
 
-`.github/workflows/release.yml` runs on protected `v*` tag pushes. It validates
-the tag shape, verifies that the tagged commit is reachable from `origin/main`,
-builds both artifact archives, smoke-tests the native amd64 binaries, generates
-release notes and creates the GitHub prerelease/release. Tags containing a
-prerelease suffix produce a GitHub prerelease.
+`.github/workflows/release.yml` runs on protected `v*` tag pushes (and explicit
+`workflow_dispatch` reruns for an existing tag). The workflow keeps top-level
+`permissions: {}` and splits execution into three least-privilege jobs on
+`chefgroep-ci-ephemeral` / `chefgroep-ci-oci` runners:
 
-The workflow is deliberately not a deploy pipeline. It needs `contents: write`
-so it can create the GitHub Release and upload assets, `packages: write` so it
-can publish the multi-arch `chef-relay` OCI image to GHCR for validated tags
-reachable from `main`, `checks: read` so it can validate the exact-head check
-runs, and `actions: read` so it can download the exact-head milestone-evidence
-artifact. See `docs/MILESTONE-VERIFICATION.md` for the cumulative profile
-contract.
+1. **`validate-and-build`** (`actions: read`, `checks: read`, `contents: read`):
+   validates the tag shape, `origin/main` ancestry, exact-head required checks,
+   and `milestone-evidence` artifact; proves byte-for-byte reproducibility via
+   `tools/check-release-reproducibility.sh`; builds the static `linux/amd64` and
+   `linux/arm64` tarballs plus `SHA256SUMS`; renders `release-notes.md`; and
+   uploads `dist-release/` and `release-notes.md` as a workflow artifact. It
+   holds no write permissions.
+2. **`publish-github-release`** (`contents: write`, `id-token: write`,
+   `attestations: write`; no `packages: write`): re-verifies the immutable tag
+   SHA, downloads the workflow artifact, verifies `SHA256SUMS` with
+   `sha256sum -c`, creates or completes the GitHub Release/prerelease (tags
+   containing a prerelease suffix produce a GitHub prerelease; reruns upload
+   only missing assets without overwriting existing ones), and attaches GitHub
+   native SLSA build provenance attestations (`actions/attest-build-provenance`)
+   to both `.tar.gz` archives and `SHA256SUMS`.
+3. **`publish-oci-image`** (`contents: read`, `packages: write`,
+   `id-token: write`, `attestations: write`; no `contents: write`): checks out
+   the validated target commit, builds and pushes the multi-arch
+   `ghcr.io/groeponline/chef-relay` OCI image with BuildKit
+   `--provenance=mode=max` and `--sbom=true` manifests (preserving immutable
+   version tags on reruns and promoting `:latest` only for the highest stable
+   SemVer), and attaches a GitHub native SLSA build provenance attestation to
+   the pushed multi-arch manifest digest.
+
+The workflow is deliberately not a deploy pipeline. See
+`docs/MILESTONE-VERIFICATION.md` for the cumulative profile contract.
+
+### Verifying release provenance
+
+Consumers can verify every published tarball, `SHA256SUMS`, and `chef-relay`
+OCI image digest against the exact `GroepOnline/Smart-load-orchestra` release
+workflow using the GitHub CLI:
+
+```sh
+gh attestation verify chef-orchestrator_<version>_linux_amd64.tar.gz \
+  --repo GroepOnline/Smart-load-orchestra
+
+gh attestation verify chef-orchestrator_<version>_linux_arm64.tar.gz \
+  --repo GroepOnline/Smart-load-orchestra
+
+gh attestation verify SHA256SUMS \
+  --repo GroepOnline/Smart-load-orchestra
+
+gh attestation verify oci://ghcr.io/groeponline/chef-relay@sha256:<digest> \
+  --repo GroepOnline/Smart-load-orchestra
+```
 
 ## Releasechecklist
 

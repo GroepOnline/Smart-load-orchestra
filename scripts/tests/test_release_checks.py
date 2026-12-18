@@ -171,3 +171,94 @@ class ReleaseChecks(unittest.TestCase):
                                                 profile="m4", required_checks=checks)))
                 result = subprocess.run([*VALIDATE, "--evidence", path, "--run-id", "7"], capture_output=True)
                 self.assertEqual(result.returncode, expected, result.stderr)
+
+
+class ReleaseWorkflowContract(unittest.TestCase):
+    def setUp(self):
+        self.workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        self.jobs = self.workflow["jobs"]
+
+    def test_top_level_permissions_empty_and_jobs_split(self):
+        self.assertEqual(self.workflow["permissions"], {})
+        self.assertEqual(
+            set(self.jobs.keys()),
+            {"validate-and-build", "publish-github-release", "publish-oci-image"},
+        )
+        for job_id, job in self.jobs.items():
+            with self.subTest(job=job_id):
+                self.assertEqual(
+                    job["runs-on"],
+                    {"group": "chefgroep-ci-ephemeral", "labels": "chefgroep-ci-oci"},
+                )
+
+    def test_least_privilege_job_permissions_and_dependencies(self):
+        validate = self.jobs["validate-and-build"]
+        self.assertEqual(
+            validate["permissions"],
+            {"actions": "read", "checks": "read", "contents": "read"},
+        )
+        self.assertEqual(
+            set(validate["outputs"].keys()),
+            {"tag", "version", "target", "milestone_profile", "milestone_run_url"},
+        )
+
+        gh_pub = self.jobs["publish-github-release"]
+        self.assertEqual(gh_pub["needs"], "validate-and-build")
+        self.assertEqual(
+            gh_pub["permissions"],
+            {"contents": "write", "id-token": "write", "attestations": "write"},
+        )
+        self.assertNotIn("packages", gh_pub["permissions"])
+
+        oci_pub = self.jobs["publish-oci-image"]
+        self.assertEqual(oci_pub["needs"], "validate-and-build")
+        self.assertEqual(
+            oci_pub["permissions"],
+            {
+                "contents": "read",
+                "packages": "write",
+                "id-token": "write",
+                "attestations": "write",
+            },
+        )
+
+    def test_all_actions_are_full_sha_pinned(self):
+        for job_id, job in self.jobs.items():
+            for step in job["steps"]:
+                uses = step.get("uses")
+                if not uses:
+                    continue
+                with self.subTest(job=job_id, uses=uses):
+                    self.assertIn("@", uses)
+                    sha = uses.split("@", 1)[1]
+                    self.assertEqual(len(sha), 40)
+                    self.assertTrue(all(ch in "0123456789abcdef" for ch in sha))
+
+    def test_publish_jobs_verify_checksums_and_attach_attestations(self):
+        gh_steps = self.jobs["publish-github-release"]["steps"]
+        self.assertTrue(
+            any("sha256sum -c SHA256SUMS" in (step.get("run") or "") for step in gh_steps)
+        )
+        gh_attest = next(
+            step
+            for step in gh_steps
+            if (step.get("uses") or "").startswith("actions/attest-build-provenance@")
+        )
+        subject_path = gh_attest["with"]["subject-path"]
+        self.assertIn("_linux_amd64.tar.gz", subject_path)
+        self.assertIn("_linux_arm64.tar.gz", subject_path)
+        self.assertIn("SHA256SUMS", subject_path)
+
+        oci_steps = self.jobs["publish-oci-image"]["steps"]
+        build_step = next(step for step in oci_steps if step.get("id") == "oci_publish")
+        run_script = build_step["run"]
+        self.assertIn("--provenance=mode=max", run_script)
+        self.assertIn("--sbom=true", run_script)
+        self.assertIn("--metadata-file", run_script)
+        oci_attest = next(
+            step
+            for step in oci_steps
+            if (step.get("uses") or "").startswith("actions/attest-build-provenance@")
+        )
+        self.assertIn("subject-name", oci_attest["with"])
+        self.assertIn("subject-digest", oci_attest["with"])
