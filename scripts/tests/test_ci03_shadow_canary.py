@@ -43,25 +43,33 @@ class ShadowCanaryAlignmentTest(unittest.TestCase):
         self.assertIn("percent=10", result.stdout)
 
     def test_non_shadow_mode_fails_closed(self):
-        policy = self.mutate_policy(lambda data: data.update({"dispatch_mode": "canary"}))
+        policy = self.mutate_policy(
+            lambda data: data.update({"dispatch_mode": "canary"})
+        )
         result = self.run_check(policy)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("dispatch_mode must remain shadow", result.stderr)
 
     def test_label_drift_fails_closed(self):
-        policy = self.mutate_policy(lambda data: data["selectors"][0].update({"labels": ["wrong-label"]}))
+        policy = self.mutate_policy(
+            lambda data: data["selectors"][0].update({"labels": ["wrong-label"]})
+        )
         result = self.run_check(policy)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("labels must exactly match", result.stderr)
 
     def test_workflow_drift_fails_closed(self):
-        policy = self.mutate_policy(lambda data: data["selectors"][0].update({"workflows": ["Other CI"]}))
+        policy = self.mutate_policy(
+            lambda data: data["selectors"][0].update({"workflows": ["Other CI"]})
+        )
         result = self.run_check(policy)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("workflows must exactly contain", result.stderr)
 
     def test_job_drift_fails_closed(self):
-        policy = self.mutate_policy(lambda data: data["selectors"][0].update({"jobs": ["test-build"]}))
+        policy = self.mutate_policy(
+            lambda data: data["selectors"][0].update({"jobs": ["test-build"]})
+        )
         result = self.run_check(policy)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("jobs must exactly match", result.stderr)

@@ -2,7 +2,6 @@
 """Fail-open draft-sentinel classifier for the error-to-insight workflow."""
 
 import hashlib
-import http.client
 import json
 import os
 import sys
@@ -64,7 +63,10 @@ def sentinel_job(run, job):
         raise ValueError("workflow run is not an object")
     return (
         (run.get("name"), job.get("name"))
-        in {("Milestone verification", "verify"), ("Hygiene Gates", "Structural hygiene")}
+        in {
+            ("Milestone verification", "verify"),
+            ("Hygiene Gates", "Structural hygiene"),
+        }
         and run.get("event") == "pull_request"
         and failing(job.get("conclusion"))
         and exact_failed_step_names(job) == ["Reject draft pull request"]
@@ -78,7 +80,11 @@ def validate_jobs_page(data):
     total_count = data.get("total_count")
     if not isinstance(jobs, list):
         raise ValueError("jobs response jobs field is not a list")
-    if not isinstance(total_count, int) or isinstance(total_count, bool) or total_count < 0:
+    if (
+        not isinstance(total_count, int)
+        or isinstance(total_count, bool)
+        or total_count < 0
+    ):
         raise ValueError("jobs response total_count is invalid")
     for job in jobs:
         if not isinstance(job, dict):
@@ -119,7 +125,9 @@ def classify_sentinel_only(run, jobs, sentinel_trusted):
     return sentinel and not other_failure
 
 
-def github_json_request(url, token, accept="application/vnd.github+json", max_bytes=MAX_JOBS_BYTES):
+def github_json_request(
+    url, token, accept="application/vnd.github+json", max_bytes=MAX_JOBS_BYTES
+):
     request = urllib.request.Request(
         url,
         headers={
@@ -164,12 +172,23 @@ def fetch_jobs(repo, run_id, token):
 
 
 def fetch_head_workflow(repo, path, head_sha, token):
-    if not isinstance(head_sha, str) or len(head_sha) != 40 or any(c not in "0123456789abcdef" for c in head_sha):
+    if (
+        not isinstance(head_sha, str)
+        or len(head_sha) != 40
+        or any(c not in "0123456789abcdef" for c in head_sha)
+    ):
         raise ValueError("workflow run head SHA is not an exact commit SHA")
-    quoted_path = "/".join(urllib.parse.quote(part, safe="") for part in path.split("/"))
+    quoted_path = "/".join(
+        urllib.parse.quote(part, safe="") for part in path.split("/")
+    )
     quoted_sha = urllib.parse.quote(head_sha, safe="")
     url = f"https://api.github.com/repos/{repo}/contents/{quoted_path}?ref={quoted_sha}"
-    return github_json_request(url, token, accept="application/vnd.github.raw+json", max_bytes=MAX_WORKFLOW_BYTES)
+    return github_json_request(
+        url,
+        token,
+        accept="application/vnd.github.raw+json",
+        max_bytes=MAX_WORKFLOW_BYTES,
+    )
 
 
 def read_bounded_file(path, max_bytes, description):
@@ -193,7 +212,9 @@ def validate_trust_digest_map(value, expected_paths):
     if not isinstance(value, dict):
         raise ValueError("sentinel workflow trust config digest map is not an object")
     if set(value) != expected_paths:
-        raise ValueError("sentinel workflow trust config does not cover exactly the canonical workflows")
+        raise ValueError(
+            "sentinel workflow trust config does not cover exactly the canonical workflows"
+        )
     for path, digest in value.items():
         if not isinstance(path, str) or not path:
             raise ValueError("sentinel workflow trust config contains an invalid path")
@@ -202,7 +223,9 @@ def validate_trust_digest_map(value, expected_paths):
             or len(digest) != 64
             or any(character not in "0123456789abcdef" for character in digest)
         ):
-            raise ValueError("sentinel workflow trust config contains an invalid digest")
+            raise ValueError(
+                "sentinel workflow trust config contains an invalid digest"
+            )
     return value
 
 
@@ -214,19 +237,42 @@ def verify_pinned_file_digest(path, expected_digest, root, description):
 
 
 def trusted_workflow_digests(root):
-    raw = read_bounded_file(Path(root) / SENTINEL_TRUST_CONFIG, MAX_TRUST_CONFIG_BYTES, "sentinel workflow trust config")
+    raw = read_bounded_file(
+        Path(root) / SENTINEL_TRUST_CONFIG,
+        MAX_TRUST_CONFIG_BYTES,
+        "sentinel workflow trust config",
+    )
     data = json.loads(raw.decode("utf-8"), object_pairs_hook=reject_duplicate_json_keys)
-    expected_keys = {"schema_version", "workflows", "contract_workflows", "contract_scripts"}
+    expected_keys = {
+        "schema_version",
+        "workflows",
+        "contract_workflows",
+        "contract_scripts",
+    }
     if not isinstance(data, dict) or set(data) != expected_keys:
-        raise ValueError("sentinel workflow trust config has an unsupported object shape")
+        raise ValueError(
+            "sentinel workflow trust config has an unsupported object shape"
+        )
     schema_version = data.get("schema_version")
-    if not isinstance(schema_version, int) or isinstance(schema_version, bool) or schema_version != 1:
+    if (
+        not isinstance(schema_version, int)
+        or isinstance(schema_version, bool)
+        or schema_version != 1
+    ):
         raise ValueError("sentinel workflow trust config has an unsupported schema")
-    contract_workflows = validate_trust_digest_map(data.get("contract_workflows"), set(CONTRACT_WORKFLOW_PATHS))
-    contract_scripts = validate_trust_digest_map(data.get("contract_scripts"), set(CONTRACT_SCRIPT_PATHS))
-    workflows = validate_trust_digest_map(data.get("workflows"), set(WORKFLOW_PATHS.values()))
+    contract_workflows = validate_trust_digest_map(
+        data.get("contract_workflows"), set(CONTRACT_WORKFLOW_PATHS)
+    )
+    contract_scripts = validate_trust_digest_map(
+        data.get("contract_scripts"), set(CONTRACT_SCRIPT_PATHS)
+    )
+    workflows = validate_trust_digest_map(
+        data.get("workflows"), set(WORKFLOW_PATHS.values())
+    )
     for contract_path, expected_digest in contract_workflows.items():
-        verify_pinned_file_digest(contract_path, expected_digest, root, "contract workflow")
+        verify_pinned_file_digest(
+            contract_path, expected_digest, root, "contract workflow"
+        )
     for script_path, expected_digest in contract_scripts.items():
         verify_pinned_file_digest(script_path, expected_digest, root, "contract script")
     return {**workflows, **contract_workflows, **contract_scripts}
@@ -235,14 +281,19 @@ def trusted_workflow_digests(root):
 def trusted_default_workflow(path, root):
     expected = trusted_workflow_digests(root).get(path)
     if expected is None:
-        raise ValueError("default-branch workflow does not match the pinned trusted digest")
+        raise ValueError(
+            "default-branch workflow does not match the pinned trusted digest"
+        )
     return verify_pinned_file_digest(path, expected, root, "default-branch workflow")
 
 
 def canonical_sentinel_path(run):
     if not isinstance(run, dict):
         return None
-    expected = WORKFLOW_PATHS.get(run.get("name"))
+    name = run.get("name")
+    if not isinstance(name, str):
+        return None
+    expected = WORKFLOW_PATHS.get(name)
     if expected is None or run.get("path") != expected:
         return None
     return expected
@@ -264,7 +315,11 @@ def sentinel_trust_evidence(run, repo, token, root="."):
     trusted = sentinel_trust_for(run, repo, token, root)
     evidence = {"sentinel_trusted": trusted}
     pull_requests = run.get("pull_requests") if isinstance(run, dict) else None
-    if isinstance(pull_requests, list) and pull_requests and isinstance(pull_requests[0], dict):
+    if (
+        isinstance(pull_requests, list)
+        and pull_requests
+        and isinstance(pull_requests[0], dict)
+    ):
         number = pull_requests[0].get("number")
         if isinstance(number, int) and not isinstance(number, bool) and number > 0:
             evidence["pull_request_number"] = number
@@ -272,7 +327,9 @@ def sentinel_trust_evidence(run, repo, token, root="."):
     if path:
         try:
             evidence["sentinel_workflow_sha256"] = hashlib.sha256(
-                read_bounded_file(Path(root) / path, MAX_WORKFLOW_BYTES, "default-branch workflow")
+                read_bounded_file(
+                    Path(root) / path, MAX_WORKFLOW_BYTES, "default-branch workflow"
+                )
             ).hexdigest()
             evidence["sentinel_workflow_path"] = path
         except (OSError, ValueError) as error:
@@ -293,14 +350,18 @@ def main():
             return 0
         with open(os.environ["EVENT_PATH"], encoding="utf-8") as handle:
             event = json.load(handle)
-        if not isinstance(event, dict) or not isinstance(event.get("workflow_run"), dict):
+        if not isinstance(event, dict) or not isinstance(
+            event.get("workflow_run"), dict
+        ):
             raise ValueError("workflow_run event payload is malformed")
         run = event["workflow_run"]
         token = os.environ["GH_TOKEN"]
         repo = os.environ["REPOSITORY"]
         jobs = fetch_jobs(repo, os.environ.get("RUN_ID") or run.get("id"), token)
         result = classify_sentinel_only(run, jobs, sentinel_trust_for(run, repo, token))
-    except Exception as error:  # fail open: malformed sentinel evidence must not stop collection
+    except (
+        Exception
+    ) as error:  # fail open: malformed sentinel evidence must not stop collection
         print(f"::warning title=Draft sentinel prefilter skipped::{error}")
         result = False
     write_output(result)

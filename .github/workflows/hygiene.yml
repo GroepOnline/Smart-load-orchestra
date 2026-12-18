@@ -93,6 +93,15 @@ jobs:
       - name: Large files
         run: tools/check-large-files.sh
 
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Go file line budgets
+        run: go run ./tools/check-file-sizes
+
       - name: Tech-debt markers
         run: tools/check-todo-debt.sh
 

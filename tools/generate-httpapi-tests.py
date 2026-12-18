@@ -10,8 +10,11 @@ def generate(source):
         r'm\.HandleFunc\(http\.Method(\w+)\+" "\+options\.BaseURL\+"([^"]+)", wrapper\.(\w+)\)',
         source,
     )
-    visits = re.findall(r'func \(response (\w+)\) Visit(\w+)Response\(', source)
-    plane = re.search(r'^package (\w+)$', source, re.M)[1]
+    visits = re.findall(r"func \(response (\w+)\) Visit(\w+)Response\(", source)
+    plane_match = re.search(r"^package (\w+)$", source, re.M)
+    if plane_match is None:
+        raise ValueError("missing package declaration")
+    plane = plane_match[1]
     if not routes or not visits:
         raise ValueError(f"{plane}: missing route/response declarations")
 
@@ -36,9 +39,14 @@ def generate(source):
             "cases := []struct {method, path, operation string; status int; middleware StrictMiddlewareFunc}{",
         ]
     )
-    operations = {operation: (method.upper(), route) for method, route, operation in routes}
+    operations = {
+        operation: (method.upper(), route) for method, route, operation in routes
+    }
     for response, operation in visits:
-        code = re.match(r"(\d{3}|default)", response.removeprefix(operation))[0]
+        code_match = re.match(r"(\d{3}|default)", response.removeprefix(operation))
+        if code_match is None:
+            raise ValueError(f"{plane}: unexpected response type {response}")
+        code = code_match[0]
         method, route = operations[operation]
         route = re.sub(r"\{\w+\}", "m0", route)
         value = ""
@@ -63,7 +71,7 @@ def generate(source):
             't.Run(tc.operation+"_"+http.StatusText(tc.status), func(t *testing.T) {',
             'req := httptest.NewRequest(tc.method, tc.path+"?cursor=m0&dry_run=true", strings.NewReader("{}"))',
             'req.Header.Set("Idempotency-Key", "m0-fixture")',
-            'req.Header.Set("If-Match", "\\\"rev-1\\\"")',
+            'req.Header.Set("If-Match", "\\"rev-1\\"")',
             'req.Header.Set("If-None-Match", "*")',
             'req.Header.Set("X-Fence-Token", "1")',
             'req.Header.Set("Content-Type", "application/json")',
@@ -75,24 +83,24 @@ def generate(source):
             'if rec.Code != tc.status {t.Errorf("status %d, expected %d: %s", rec.Code, tc.status, rec.Body)}',
             "})",
             "if seen[tc.operation] { continue }; seen[tc.operation] = true",
-            'for _, invalidResponse := range []bool{false, true} {',
+            "for _, invalidResponse := range []bool{false, true} {",
             'name := "_handler_error"',
             'if invalidResponse {name = "_unexpected_response"}',
-            't.Run(tc.operation+name, func(t *testing.T) {',
+            "t.Run(tc.operation+name, func(t *testing.T) {",
             'req := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{}"))',
             'req.Header.Set("Idempotency-Key", "m0-fixture")',
-            'req.Header.Set("If-Match", "\\\"rev-1\\\"")',
+            'req.Header.Set("If-Match", "\\"rev-1\\"")',
             'req.Header.Set("If-None-Match", "*")',
             'req.Header.Set("X-Fence-Token", "1")',
             'req.Header.Set("Content-Type", "application/json")',
             "rec := httptest.NewRecorder()",
-            'var middlewares []StrictMiddlewareFunc',
-            'if invalidResponse {',
-            'middlewares = append(middlewares, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {',
-            'return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {',
-            'return struct{}{}, nil',
-            '} })',
-            '}',
+            "var middlewares []StrictMiddlewareFunc",
+            "if invalidResponse {",
+            "middlewares = append(middlewares, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {",
+            "return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {",
+            "return struct{}{}, nil",
+            "} })",
+            "}",
             'strict := NewStrictHandler(strictFixture{err:errors.New("backend unavailable")}, middlewares)',
             "HandlerFromMux(strict,http.NewServeMux()).ServeHTTP(rec, req)",
             'if rec.Code != 500 {t.Errorf("status %d, expected 500: %s", rec.Code, rec.Body)}',
@@ -102,69 +110,91 @@ def generate(source):
             "}",
         ]
     )
-    lines.extend([
-        "",
-        "func TestStrictTransportRejectsInvalidRequests(t *testing.T) {",
-        "cases := []struct {name, method, path, body, duplicate, missing string}{",
-    ])
-    bodies = set(re.findall(r'var body (\w+)JSONRequestBody', source))
-    wrappers = dict(re.findall(
-        r'func \(siw \*ServerInterfaceWrapper\) (\w+)\([^\n]+\{(.*?)^\}', source, re.M | re.S
-    ))
+    lines.extend(
+        [
+            "",
+            "func TestStrictTransportRejectsInvalidRequests(t *testing.T) {",
+            "cases := []struct {name, method, path, body, duplicate, missing string}{",
+        ]
+    )
+    bodies = set(re.findall(r"var body (\w+)JSONRequestBody", source))
+    wrappers = dict(
+        re.findall(
+            r"func \(siw \*ServerInterfaceWrapper\) (\w+)\([^\n]+\{(.*?)^\}",
+            source,
+            re.M | re.S,
+        )
+    )
     for operation, (method, route) in operations.items():
         route = re.sub(r"\{\w+\}", "m0", route)
         if operation in bodies:
-            lines.append(f'{{"{operation}/malformed_json", "{method}", "{route}", "{{", "", ""}},')
-        for presence, header in re.findall(r'(Required|Optional) header parameter "([^"]+)"', wrappers[operation]):
-            lines.append(f'{{"{operation}/duplicate_{header}", "{method}", "{route}", "{{}}", "{header}", ""}},')
+            lines.append(
+                f'{{"{operation}/malformed_json", "{method}", "{route}", "{{", "", ""}},'
+            )
+        for presence, header in re.findall(
+            r'(Required|Optional) header parameter "([^"]+)"', wrappers[operation]
+        ):
+            lines.append(
+                f'{{"{operation}/duplicate_{header}", "{method}", "{route}", "{{}}", "{header}", ""}},'
+            )
             if presence == "Required":
-                lines.append(f'{{"{operation}/missing_{header}", "{method}", "{route}", "{{}}", "", "{header}"}},')
-    lines.extend([
-        "}",
-        "for _, tc := range cases {",
-        "t.Run(tc.name, func(t *testing.T) {",
-        "req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))",
-        'req.Header.Set("Idempotency-Key", "m0-fixture")',
-        'req.Header.Set("If-Match", "\\\"rev-1\\\"")',
-        'req.Header.Set("X-Fence-Token", "1")',
-        'req.Header.Set("Content-Type", "application/json")',
-        "if tc.duplicate != \"\" {",
-        "value := req.Header.Get(tc.duplicate)",
-        'if value == "" { value = "m0-fixture" }',
-        "req.Header.Set(tc.duplicate, value)",
-        "req.Header.Add(tc.duplicate, value)",
-        "}",
-        "if tc.missing != \"\" { req.Header.Del(tc.missing) }",
-        "rec := httptest.NewRecorder()",
-        'strict := NewStrictHandler(strictFixture{err:errors.New("unexpected handler invocation")}, nil)',
-        "Handler(strict).ServeHTTP(rec, req)",
-        'if rec.Code != http.StatusBadRequest {t.Errorf("status %d, expected 400: %s", rec.Code, rec.Body)}',
-        "})",
-        "}",
-        "}",
-    ])
+                lines.append(
+                    f'{{"{operation}/missing_{header}", "{method}", "{route}", "{{}}", "", "{header}"}},'
+                )
+    lines.extend(
+        [
+            "}",
+            "for _, tc := range cases {",
+            "t.Run(tc.name, func(t *testing.T) {",
+            "req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))",
+            'req.Header.Set("Idempotency-Key", "m0-fixture")',
+            'req.Header.Set("If-Match", "\\"rev-1\\"")',
+            'req.Header.Set("X-Fence-Token", "1")',
+            'req.Header.Set("Content-Type", "application/json")',
+            'if tc.duplicate != "" {',
+            "value := req.Header.Get(tc.duplicate)",
+            'if value == "" { value = "m0-fixture" }',
+            "req.Header.Set(tc.duplicate, value)",
+            "req.Header.Add(tc.duplicate, value)",
+            "}",
+            'if tc.missing != "" { req.Header.Del(tc.missing) }',
+            "rec := httptest.NewRecorder()",
+            'strict := NewStrictHandler(strictFixture{err:errors.New("unexpected handler invocation")}, nil)',
+            "Handler(strict).ServeHTTP(rec, req)",
+            'if rec.Code != http.StatusBadRequest {t.Errorf("status %d, expected 400: %s", rec.Code, rec.Body)}',
+            "})",
+            "}",
+            "}",
+        ]
+    )
 
     enum_lines = []
-    for enum_match in re.finditer(r'// Defines values for (\w+)\.\nconst \(\n(.*?)\n\)', source, re.S):
+    for enum_match in re.finditer(
+        r"// Defines values for (\w+)\.\nconst \(\n(.*?)\n\)", source, re.S
+    ):
         enum_type, body = enum_match.groups()
         names = []
         for line in body.splitlines():
-            constant = re.match(rf'\s*(\w+)\s+{re.escape(enum_type)}\s*=', line)
+            constant = re.match(rf"\s*(\w+)\s+{re.escape(enum_type)}\s*=", line)
             if constant:
                 names.append(constant[1])
         if not names:
             continue
-        type_match = re.search(rf'type {re.escape(enum_type)} (\w+)', source)
+        type_match = re.search(rf"type {re.escape(enum_type)} (\w+)", source)
         invalid_value = '"m0-invalid"'
         if type_match and type_match.group(1) in {"int", "int32", "int64"}:
             invalid_value = "-1"
-        enum_lines.append(f'if {enum_type}({invalid_value}).Valid() {{t.Errorf("invalid {enum_type} should be rejected")}}')
+        enum_lines.append(
+            f'if {enum_type}({invalid_value}).Valid() {{t.Errorf("invalid {enum_type} should be rejected")}}'
+        )
         enum_lines.extend(
             f'if !{name}.Valid() {{t.Errorf("{name} should be valid")}}'
             for name in names
         )
     if enum_lines:
-        lines.extend(["", "func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {"])
+        lines.extend(
+            ["", "func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {"]
+        )
         lines.extend(enum_lines)
         lines.append("}")
     return "\n".join(lines) + "\n"

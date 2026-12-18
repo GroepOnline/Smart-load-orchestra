@@ -8,6 +8,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_DIR = ROOT / "docs" / "ci03" / "shadow-fixture"
@@ -15,24 +16,32 @@ FIXTURE_DIR = ROOT / "docs" / "ci03" / "shadow-fixture"
 COHORT_PATH = FIXTURE_DIR.parent / "shadow-cohort.json"
 
 
-def load_cohort() -> tuple[dict[str, object], tuple[tuple[str, str, int], ...]]:
+def load_cohort() -> tuple[dict[str, Any], tuple[tuple[str, str, int], ...]]:
     cohort = json.loads(COHORT_PATH.read_text())
     if cohort.get("schema_version") != "ci03-shadow-cohort/v2":
         raise ValueError("shadow cohort schema_version must be ci03-shadow-cohort/v2")
-    if not isinstance(cohort.get("repo"), str) or not isinstance(cohort.get("workflow"), str):
+    if not isinstance(cohort.get("repo"), str) or not isinstance(
+        cohort.get("workflow"), str
+    ):
         raise ValueError("shadow cohort must define repo and workflow")
     for name in ("required_event_types", "required_injections"):
-        if not isinstance(cohort.get(name), list) or not all(isinstance(item, str) and item for item in cohort[name]):
+        if not isinstance(cohort.get(name), list) or not all(
+            isinstance(item, str) and item for item in cohort[name]
+        ):
             raise ValueError(f"shadow cohort {name} must be a string list")
     gates = []
     seen = set()
     for item in cohort.get("required_gates", []):
         key = (item.get("job"), item.get("gate"))
         if not all(key) or key in seen:
-            raise ValueError("shadow cohort required_gates must contain unique job/gate pairs")
+            raise ValueError(
+                "shadow cohort required_gates must contain unique job/gate pairs"
+            )
         scale = item.get("fixture_duration_scale")
         if not isinstance(scale, int) or scale <= 0:
-            raise ValueError("shadow cohort fixture_duration_scale must be a positive integer")
+            raise ValueError(
+                "shadow cohort fixture_duration_scale must be a positive integer"
+            )
         seen.add(key)
         gates.append((key[0], key[1], scale))
     if not gates:
@@ -73,12 +82,19 @@ def outcome_class(outcome: str, injection: str) -> str:
 
 def artifact_hashes(event_id: str, gate: str) -> dict[str, str]:
     return {
-        name: "sha256:" + hashlib.sha256(f"{event_id}:{gate}:{name}".encode()).hexdigest()
+        name: "sha256:"
+        + hashlib.sha256(f"{event_id}:{gate}:{name}".encode()).hexdigest()
         for name in ("backend-build", "web-build")
     }
 
 
-def record(index: int, event: tuple[str, str, str, str, int, str], gate_spec: tuple[str, str, int], *, side: str) -> dict[str, object]:
+def record(
+    index: int,
+    event: tuple[str, str, str, str, int, str],
+    gate_spec: tuple[str, str, int],
+    *,
+    side: str,
+) -> dict[str, object]:
     event_id, event_type, injection, outcome, duration_ms, cache_state = event
     job, gate, duration_scale = gate_spec
     duration_ms = duration_ms * duration_scale // 100
@@ -123,7 +139,7 @@ def jsonl(records: list[dict[str, object]]) -> bytes:
     ).encode()
 
 
-def positive_records(side: str) -> list[dict[str, object]]:
+def positive_records(side: str) -> list[dict[str, Any]]:
     return [
         record(index, event, gate_spec, side=side)
         for index, event in enumerate(EVENTS, start=1)
@@ -131,11 +147,15 @@ def positive_records(side: str) -> list[dict[str, object]]:
     ]
 
 
-def negative_records() -> list[dict[str, object]]:
+def negative_records() -> list[dict[str, Any]]:
     negative = [dict(item) for item in positive_records("orchestrator")]
 
-    def row(event_id: str, gate: str) -> dict[str, object]:
-        return next(item for item in negative if item["event_id"] == event_id and item["gate"] == gate)
+    def row(event_id: str, gate: str) -> dict[str, Any]:
+        return next(
+            item
+            for item in negative
+            if item["event_id"] == event_id and item["gate"] == gate
+        )
 
     false_green = row("pr-error-1", "test-build")
     false_green["outcome"] = "success"
@@ -163,22 +183,37 @@ def generated() -> dict[str, bytes]:
 
 def validate(files: dict[str, bytes]) -> list[str]:
     problems = []
-    incumbent = [json.loads(line) for line in files["incumbent.jsonl"].decode().splitlines()]
-    orchestrator = [json.loads(line) for line in files["orchestrator.jsonl"].decode().splitlines()]
+    incumbent = [
+        json.loads(line) for line in files["incumbent.jsonl"].decode().splitlines()
+    ]
+    orchestrator = [
+        json.loads(line) for line in files["orchestrator.jsonl"].decode().splitlines()
+    ]
     expected_count = len(EVENTS) * len(GATES)
     if expected_count < 20:
         problems.append("fixture source must define at least 20 gate comparisons")
     if len(incumbent) != expected_count or len(orchestrator) != expected_count:
-        problems.append("positive fixture corpus must contain every generated gate comparison per side")
+        problems.append(
+            "positive fixture corpus must contain every generated gate comparison per side"
+        )
 
     def key(row: dict[str, object]) -> tuple[object, ...]:
         return (
-            row["event_id"], row["repo"], row["ref"], row["head_sha"], row["workflow"],
-            row["job"], row["gate"], row["event_type"], row["injection"],
+            row["event_id"],
+            row["repo"],
+            row["ref"],
+            row["head_sha"],
+            row["workflow"],
+            row["job"],
+            row["gate"],
+            row["event_type"],
+            row["injection"],
         )
 
     if sorted(map(key, incumbent)) != sorted(map(key, orchestrator)):
-        problems.append("incumbent and orchestrator positive fixtures do not cover identical inputs")
+        problems.append(
+            "incumbent and orchestrator positive fixtures do not cover identical inputs"
+        )
     event_types = {row["event_type"] for row in incumbent}
     injections = {row["injection"] for row in incumbent}
     outcomes = {row["outcome"] for row in incumbent}
@@ -193,24 +228,46 @@ def validate(files: dict[str, bytes]) -> list[str]:
     for required in ("success", "failure", "timed_out", "cancelled"):
         if required not in outcomes:
             problems.append(f"missing outcome {required}")
-    for required in ("passed", "failed", "missing_evidence", "infra_error", "cancelled", "superseded"):
+    for required in (
+        "passed",
+        "failed",
+        "missing_evidence",
+        "infra_error",
+        "cancelled",
+        "superseded",
+    ):
         if required not in classes:
             problems.append(f"missing orchestrator outcome class {required}")
-    if any(row.get("outcome_class") != outcome_class(row["outcome"], row["injection"]) for row in orchestrator):
+    if any(
+        row.get("outcome_class") != outcome_class(row["outcome"], row["injection"])
+        for row in orchestrator
+    ):
         problems.append("orchestrator outcome_class mapping is inconsistent")
-    if any(int(row["cost_micros"]) != ((int(row["duration_ms"]) + 999) // 1000) * 1000000 for row in incumbent + orchestrator):
-        problems.append("cost_micros must be exact runner budget seconds in micro-units")
-    if any(row.get("cost_model") != "runner_budget_seconds_microunits_v1" for row in incumbent + orchestrator):
+    if any(
+        int(row["cost_micros"]) != ((int(row["duration_ms"]) + 999) // 1000) * 1000000
+        for row in incumbent + orchestrator
+    ):
+        problems.append(
+            "cost_micros must be exact runner budget seconds in micro-units"
+        )
+    if any(
+        row.get("cost_model") != "runner_budget_seconds_microunits_v1"
+        for row in incumbent + orchestrator
+    ):
         problems.append("cost_model must be runner_budget_seconds_microunits_v1")
     expected_gates = {(job, gate) for job, gate, _ in GATES}
     if gates != expected_gates:
-        problems.append(f"fixture gates {sorted(gates)} do not match {sorted(expected_gates)}")
+        problems.append(
+            f"fixture gates {sorted(gates)} do not match {sorted(expected_gates)}"
+        )
     return problems
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--write", action="store_true", help="rewrite the deterministic fixture files")
+    parser.add_argument(
+        "--write", action="store_true", help="rewrite the deterministic fixture files"
+    )
     args = parser.parse_args()
     files = generated()
     comparison_count = len(EVENTS) * len(GATES)
@@ -227,12 +284,16 @@ def main() -> int:
         if not path.exists():
             problems.append(f"missing fixture {path.relative_to(ROOT)}")
         elif path.read_bytes() != expected:
-            problems.append(f"fixture {path.relative_to(ROOT)} is stale; run tools/generate-ci03-shadow-fixtures.py --write")
+            problems.append(
+                f"fixture {path.relative_to(ROOT)} is stale; run tools/generate-ci03-shadow-fixtures.py --write"
+            )
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)
         return 1
-    print(f"ci03 shadow fixtures ok: comparisons={comparison_count} injections=7 event_types=3 outcomes=4 gates=2")
+    print(
+        f"ci03 shadow fixtures ok: comparisons={comparison_count} injections=7 event_types=3 outcomes=4 gates=2"
+    )
     return 0
 
 

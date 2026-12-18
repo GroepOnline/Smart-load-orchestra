@@ -3,15 +3,14 @@
 import importlib.util
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 import yaml
-
 
 ROOT = Path(__file__).resolve().parents[2]
 NEXT_SEMVER = ROOT / "tools/next-semver.py"
@@ -30,6 +29,7 @@ VERIFY_CHECKS = [
 
 def load_next_semver():
     spec = importlib.util.spec_from_file_location("next_semver", NEXT_SEMVER)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -367,7 +367,9 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         self.assertIn("if exc.code == 404:", self.compute)
         self.assertIn("sys.exit(2)", self.compute)
         self.assertIn("if missing_tags:", self.compute)
-        self.assertIn('release_is_complete "$existing_tag" || release_rc=$?', self.compute)
+        self.assertIn(
+            'release_is_complete "$existing_tag" || release_rc=$?', self.compute
+        )
         self.assertIn('elif [ "$release_rc" -ne 1 ]; then', self.compute)
         self.assertIn('tag_exists="true"', self.compute)
         self.assertIn("tag_exists=$tag_exists", self.compute)
@@ -486,6 +488,7 @@ class ReleaseEvidenceProfileTests(unittest.TestCase):
         validator_spec = importlib.util.spec_from_file_location(
             "validate_release_evidence", ROOT / "tools/validate-release-evidence.py"
         )
+        assert validator_spec is not None and validator_spec.loader is not None
         validator = importlib.util.module_from_spec(validator_spec)
         validator_spec.loader.exec_module(validator)
 
@@ -497,6 +500,8 @@ class ReleaseEvidenceProfileTests(unittest.TestCase):
         )
         self.assertIsNotNone(auto_match, "auto-tag.yml profile regex missing")
         self.assertIsNotNone(verify_match, "verify.yml profile regex missing")
+        assert auto_match is not None
+        assert verify_match is not None
         auto_re = re.compile(auto_match.group(1))
         verify_re = re.compile(verify_match.group(1))
 
@@ -505,7 +510,10 @@ class ReleaseEvidenceProfileTests(unittest.TestCase):
         for candidate in candidates:
             expected_valid = candidate in {"m0", "m1", "m2", "m3", "m4"}
             with self.subTest(candidate=candidate):
-                self.assertEqual(bool(validator.VALID_PROFILE_RE.fullmatch(candidate)), expected_valid)
+                self.assertEqual(
+                    bool(validator.VALID_PROFILE_RE.fullmatch(candidate)),
+                    expected_valid,
+                )
                 self.assertEqual(bool(auto_re.fullmatch(candidate)), expected_valid)
                 self.assertEqual(bool(verify_re.fullmatch(candidate)), expected_valid)
 
@@ -533,7 +541,9 @@ class ReleaseEvidenceProfileTests(unittest.TestCase):
                         capture_output=True,
                         text=True,
                     )
-                    self.assertEqual(res.returncode, expected_rc, res.stderr + res.stdout)
+                    self.assertEqual(
+                        res.returncode, expected_rc, res.stderr + res.stdout
+                    )
 
                     evidence_path.write_text(json.dumps(self.evidence(profile)))
                     val = subprocess.run(
@@ -678,7 +688,9 @@ class ReleaseArtifactContractTests(unittest.TestCase):
                 text=True,
             )
             self.assertNotEqual(missing_result.returncode, 0)
-            self.assertIn("FAIL: tools/next-semver.py is missing", missing_result.stderr)
+            self.assertIn(
+                "FAIL: tools/next-semver.py is missing", missing_result.stderr
+            )
 
     def test_tooling_hygiene_fails_closed_when_required_linters_are_missing(self):
         hygiene_script = ROOT / "tools/check-tooling-hygiene.sh"
@@ -691,7 +703,10 @@ class ReleaseArtifactContractTests(unittest.TestCase):
                 subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
                 fake_bin = Path(tmp) / "bin"
                 fake_bin.mkdir()
-                for tool in (*base_tools, *(t for t in required_linters if t != missing)):
+                for tool in (
+                    *base_tools,
+                    *(t for t in required_linters if t != missing),
+                ):
                     resolved = shutil.which(tool)
                     if resolved:
                         (fake_bin / tool).symlink_to(resolved)

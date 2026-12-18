@@ -9,6 +9,7 @@ The script is bash and its job is filesystem + process bookkeeping, so each test
 runs it against a throwaway profile and asserts on exit status, message and the
 files that actually exist afterwards.
 """
+
 from __future__ import annotations
 
 import io
@@ -39,7 +40,9 @@ class ChromeScriptCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.profile = self.tmp / "profile"
         (self.profile / "Default").mkdir(parents=True)
-        (self.profile / "Default" / "Cookies").write_text("not-a-real-cookie\n", encoding="utf-8")
+        (self.profile / "Default" / "Cookies").write_text(
+            "not-a-real-cookie\n", encoding="utf-8"
+        )
         self.artifacts = self.tmp / "artifacts"
         self.artifacts.mkdir()
         self.env = dict(os.environ)
@@ -53,7 +56,9 @@ class ChromeScriptCase(unittest.TestCase):
             }
         )
 
-    def run_script(self, *args: str, profile: Path | None = None, path_prefix: Path | None = None):
+    def run_script(
+        self, *args: str, profile: Path | None = None, path_prefix: Path | None = None
+    ):
         env = dict(self.env)
         if profile is not None:
             env["CHEF_CHROME_USER_DATA_DIR"] = str(profile)
@@ -67,7 +72,9 @@ class ChromeScriptCase(unittest.TestCase):
             cwd=str(self.tmp),
         )
 
-    def spawn_fake_chrome(self, profile: Path, argv0: str = "google-chrome") -> subprocess.Popen:
+    def spawn_fake_chrome(
+        self, profile: Path, argv0: str = "google-chrome"
+    ) -> subprocess.Popen:
         # A real Chrome passes --user-data-dir=… as its own NUL-separated argv
         # element; exec -a only sets argv[0], so the marker goes in as an
         # ordinary argument.
@@ -91,7 +98,9 @@ class ChromeScriptCase(unittest.TestCase):
             time.sleep(0.05)
         self.fail("fake chrome process did not report its argv")
 
-    def write_tarball(self, path: Path, members: list[tuple[str, bytes | None, str]]) -> Path:
+    def write_tarball(
+        self, path: Path, members: list[tuple[str, bytes | Path | None, str]]
+    ) -> Path:
         """members: (name, content for a file, link target or "" for a dir)."""
         with tarfile.open(path, "w:gz") as archive:
             for name, content, kind in members:
@@ -105,7 +114,7 @@ class ChromeScriptCase(unittest.TestCase):
                     info.linkname = str(content)
                     archive.addfile(info)
                 else:
-                    data = content or b""
+                    data = content if isinstance(content, bytes) else b""
                     info.size = len(data)
                     archive.addfile(info, io.BytesIO(data))
         return path
@@ -168,7 +177,6 @@ class StatusTests(ChromeScriptCase):
         result = self.run_script("locate", "--json")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIsInstance(json.loads(result.stdout)["running"], list)
-
 
     def test_locate_recognises_the_opt_chrome_binary(self) -> None:
         # /opt/google/chrome/chrome is the real binary on many images and matches
@@ -254,7 +262,9 @@ class ImportTests(ChromeScriptCase):
         target = self.tmp / "restored"
         result = self.run_script("import", str(tarball), "--yes", profile=target)
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual("restored\n", (target / "Default" / "Cookies").read_text(encoding="utf-8"))
+        self.assertEqual(
+            "restored\n", (target / "Default" / "Cookies").read_text(encoding="utf-8")
+        )
 
     def test_import_refuses_a_symlink_member(self) -> None:
         # tar writes through a symlink member when a later entry targets it, so a
