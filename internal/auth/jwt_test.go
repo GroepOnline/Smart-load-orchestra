@@ -679,9 +679,62 @@ func TestNewVerifierValidation(t *testing.T) {
 		t.Error("HS256 AllowedAlgorithms accepted")
 	}
 	bad = valid
+	bad.Audience = "*"
+	if _, err := NewVerifier(src, bad); err == nil {
+		t.Error("wildcard audience accepted")
+	}
+	bad = valid
+	bad.CompatibilityAudiences = []string{""}
+	if _, err := NewVerifier(src, bad); err == nil {
+		t.Error("empty compatibility audience accepted")
+	}
+	bad = valid
+	bad.CompatibilityAudiences = []string{"*"}
+	if _, err := NewVerifier(src, bad); err == nil {
+		t.Error("wildcard compatibility audience accepted")
+	}
+	bad = valid
 	bad.AllowedAlgorithms = []jwa.SignatureAlgorithm{jwa.NoSignature()}
 	if _, err := NewVerifier(src, bad); err == nil {
 		t.Error("alg=none AllowedAlgorithms accepted")
+	}
+}
+
+func TestVerifierDualAudiences(t *testing.T) {
+	srv := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
+	const canonicalAud = "https://orchestra.chefgroep.online"
+	const legacyAud = "chefgroep-orchestrator"
+
+	v, err := NewVerifier(newSource(t, srv.URL), VerifierConfig{
+		Audience:               canonicalAud,
+		CompatibilityAudiences: []string{legacyAud},
+		Issuer:                 testIssuer,
+		MaxTokenTTL:            10 * time.Minute,
+		MinRefreshInterval:     time.Second,
+		Now:                    func() time.Time { return testNow },
+	})
+	if err != nil {
+		t.Fatalf("NewVerifier: %v", err)
+	}
+
+	for _, aud := range []string{canonicalAud, legacyAud} {
+		c := validClaims()
+		c.aud = []string{aud}
+		p, err := v.Verify(t.Context(), signToken(t, c), "sys_01JTEST")
+		if err != nil {
+			t.Fatalf("Verify(aud=%q) error = %v; want nil", aud, err)
+		}
+		if len(p.Audience) != 1 || p.Audience[0] != aud {
+			t.Errorf("Verify(aud=%q) principal audience = %v", aud, p.Audience)
+		}
+	}
+
+	for _, rejected := range [][]string{{"https://unrelated.chefgroep.online"}, nil} {
+		c := validClaims()
+		c.aud = rejected
+		if _, err := v.Verify(t.Context(), signToken(t, c), "sys_01JTEST"); !errors.Is(err, ErrToken) {
+			t.Fatalf("Verify(aud=%v) error = %v; want ErrToken", rejected, err)
+		}
 	}
 }
 
