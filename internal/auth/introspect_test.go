@@ -648,3 +648,79 @@ func TestIntrospectPreservesErrorChainWhileRedactingSecret(t *testing.T) {
 type doerFunc func(*http.Request) (*http.Response, error)
 
 func (f doerFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestIntrospectorDualAudiences(t *testing.T) {
+	client := agentClient(t)
+	const canonicalAud = "https://orchestra.chefgroep.online"
+	const legacyAud = "chefgroep-orchestrator"
+
+	for _, tc := range []struct {
+		name   string
+		aud    string
+		compat []string
+	}{
+		{name: "wildcard primary", aud: "*"},
+		{name: "wildcard compat", aud: canonicalAud, compat: []string{"*"}},
+		{name: "empty compat", aud: canonicalAud, compat: []string{" "}},
+		{name: "compat without primary", aud: "", compat: []string{legacyAud}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := NewIntrospector(IntrospectorConfig{
+				URL:                    "https://auth.example.test/oauth/introspect",
+				Client:                 client,
+				Timeout:                time.Second,
+				MaxBodyBytes:           1 << 20,
+				Audience:               tc.aud,
+				CompatibilityAudiences: tc.compat,
+			}); err == nil {
+				t.Fatalf("NewIntrospector(%s) succeeded; want error", tc.name)
+			}
+		})
+	}
+
+	var responseBody string
+	srv := newIntrospection(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(responseBody))
+	})
+	intro, err := NewIntrospector(IntrospectorConfig{
+		URL:                    srv.URL,
+		Client:                 client,
+		Timeout:                time.Second,
+		MaxBodyBytes:           1 << 20,
+		Audience:               canonicalAud,
+		CompatibilityAudiences: []string{legacyAud},
+		Now:                    func() time.Time { return testNow },
+	})
+	if err != nil {
+		t.Fatalf("NewIntrospector: %v", err)
+	}
+
+	for _, body := range []string{
+		`{"active":true,"sub":"runner-1","scope":"control:lease:worker","aud":"https://orchestra.chefgroep.online"}`,
+		`{"active":true,"sub":"runner-1","scope":"control:read","aud":"chefgroep-orchestrator"}`,
+		`{"active":true,"sub":"runner-1","scope":"control:read","aud":["other","https://orchestra.chefgroep.online"]}`,
+	} {
+		responseBody = body
+		p, err := intro.Introspect(t.Context(), "tok")
+		if err != nil {
+			t.Fatalf("Introspect(%s) error = %v; want nil", body, err)
+		}
+		if p.Subject != "runner-1" {
+			t.Errorf("subject = %q; want runner-1", p.Subject)
+		}
+		<-srv.lastUA
+		<-srv.lastToken
+	}
+
+	for _, body := range []string{
+		`{"active":true,"sub":"runner-1","scope":"control:read","aud":"https://unrelated.chefgroep.online"}`,
+		`{"active":true,"sub":"runner-1","scope":"control:read"}`,
+	} {
+		responseBody = body
+		if _, err := intro.Introspect(t.Context(), "tok"); !errors.Is(err, ErrToken) {
+			t.Fatalf("Introspect(%s) error = %v; want ErrToken", body, err)
+		}
+		<-srv.lastUA
+		<-srv.lastToken
+	}
+}

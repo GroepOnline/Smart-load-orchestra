@@ -158,8 +158,11 @@ func filterAsymmetricKeys(raw jwk.Set, allowed map[string]struct{}) (jwk.Set, er
 // VerifierConfig carries every tunable the verifier needs; thresholds are
 // Class-C data injected by the caller, never defaulted in code.
 type VerifierConfig struct {
-	// Audience is the required aud value for tokens on this plane (Class-B/C config).
+	// Audience is the required primary aud value for tokens on this plane (Class-B/C config).
 	Audience string
+	// CompatibilityAudiences lists optional legacy aud values accepted alongside
+	// Audience during rolling migrations. Empty entries and wildcards are rejected.
+	CompatibilityAudiences []string
 	// Issuer is the required iss value (Class-B CHEF_BOOTSTRAP_OIDC_ISSUER, required).
 	Issuer string
 	// MaxTokenTTL bounds exp-iat (Class-C PlatformPolicy node_jwt_max_ttl_sec).
@@ -191,9 +194,10 @@ type jwksRefreshCall struct {
 // Verifier verifies locally-issued JWTs against a remote JWKS document. It is
 // safe for concurrent use.
 type Verifier struct {
-	cfg        VerifierConfig
-	source     KeySetSource
-	allowedAlg map[string]struct{}
+	cfg              VerifierConfig
+	source           KeySetSource
+	allowedAlg       map[string]struct{}
+	allowedAudiences []string
 
 	mu                 sync.RWMutex
 	keys               jwk.Set
@@ -207,8 +211,9 @@ func NewVerifier(source KeySetSource, cfg VerifierConfig) (*Verifier, error) {
 	if source == nil {
 		return nil, fmt.Errorf("auth: key set source is required")
 	}
-	if cfg.Audience == "" {
-		return nil, fmt.Errorf("auth: audience is required")
+	allowedAudiences, err := normalizeAllowedAudiences(cfg.Audience, cfg.CompatibilityAudiences, true)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.Issuer == "" {
 		return nil, fmt.Errorf("auth: issuer is required")
@@ -233,10 +238,11 @@ func NewVerifier(source KeySetSource, cfg VerifierConfig) (*Verifier, error) {
 		}
 	}
 	cfg.AllowedAlgorithms = slices.Clone(cfg.AllowedAlgorithms)
+	cfg.CompatibilityAudiences = slices.Clone(cfg.CompatibilityAudiences)
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Verifier{cfg: cfg, source: source, allowedAlg: allowed}, nil
+	return &Verifier{cfg: cfg, source: source, allowedAlg: allowed, allowedAudiences: allowedAudiences}, nil
 }
 
 func (v *Verifier) isAllowedAlg(alg string) bool {
@@ -426,7 +432,6 @@ func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Pr
 		jwt.WithKeySet(set),
 		jwt.WithValidate(true),
 		jwt.WithClock(jwt.ClockFunc(v.cfg.Now)),
-		jwt.WithAudience(v.cfg.Audience),
 		jwt.WithIssuer(v.cfg.Issuer),
 	)
 	if err != nil {
@@ -436,6 +441,10 @@ func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Pr
 		}
 		return nil, fmt.Errorf("%w: %w", ErrToken, err)
 	}
+	aud, err := v.checkAudience(tok)
+	if err != nil {
+		return nil, err
+	}
 	exp, err := v.checkLifetime(tok)
 	if err != nil {
 		return nil, err
@@ -444,7 +453,6 @@ func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Pr
 	if err != nil {
 		return nil, err
 	}
-	aud, _ := tok.Audience()
 	return &Principal{
 		Subject:   sub,
 		Audience:  aud,
@@ -452,6 +460,16 @@ func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Pr
 		Method:    MethodLocalJWT,
 		ExpiresAt: exp,
 	}, nil
+}
+
+// checkAudience enforces that at least one token aud claim matches the primary
+// audience or a configured compatibility audience.
+func (v *Verifier) checkAudience(tok jwt.Token) ([]string, error) {
+	aud, hasAud := tok.Audience()
+	if !hasAud || len(aud) == 0 || !hasAllowedAudience(aud, v.allowedAudiences) {
+		return nil, fmt.Errorf("%w: audience mismatch", ErrToken)
+	}
+	return aud, nil
 }
 
 // checkLifetime enforces the required exp/iat claims, a non-future iat and the

@@ -104,14 +104,15 @@ type controlPlaneFile struct {
 		TimeoutMS int64 `json:"timeout_ms"`
 	} `json:"waitaof"`
 	Auth struct {
-		Audience                  string `json:"audience"`
-		JWTMaxTTLSec              int64  `json:"jwt_max_ttl_sec"`
-		IntrospectionTimeoutMS    int64  `json:"introspection_timeout_ms"`
-		IntrospectionMaxBodyBytes int64  `json:"introspection_max_body_bytes"`
-		JWKSTimeoutMS             int64  `json:"jwks_timeout_ms"`
-		JWKSMaxDocumentBytes      int64  `json:"jwks_max_document_bytes"`
-		JWKSMaxKeys               int    `json:"jwks_max_keys"`
-		JWKSMinRefreshIntervalMS  int64  `json:"jwks_min_refresh_interval_ms"`
+		Audience                  string   `json:"audience"`
+		CompatibilityAudiences    []string `json:"compatibility_audiences"`
+		JWTMaxTTLSec              int64    `json:"jwt_max_ttl_sec"`
+		IntrospectionTimeoutMS    int64    `json:"introspection_timeout_ms"`
+		IntrospectionMaxBodyBytes int64    `json:"introspection_max_body_bytes"`
+		JWKSTimeoutMS             int64    `json:"jwks_timeout_ms"`
+		JWKSMaxDocumentBytes      int64    `json:"jwks_max_document_bytes"`
+		JWKSMaxKeys               int      `json:"jwks_max_keys"`
+		JWKSMinRefreshIntervalMS  int64    `json:"jwks_min_refresh_interval_ms"`
 	} `json:"auth"`
 	ILB struct {
 		EWMADecay               float64          `json:"ewma_decay"`
@@ -194,6 +195,15 @@ func validateControlPlaneSecrets(cfg controlPlaneFile) error {
 	}
 	if cfg.WebhookSecretBinding == "" {
 		return fmt.Errorf("control plane config webhook_secret_binding is required")
+	}
+	if strings.TrimSpace(cfg.Auth.Audience) == "" || strings.Contains(cfg.Auth.Audience, "*") {
+		return fmt.Errorf("control plane config auth.audience must be a non-empty non-wildcard audience")
+	}
+	for _, compat := range cfg.Auth.CompatibilityAudiences {
+		trimmed := strings.TrimSpace(compat)
+		if trimmed == "" || strings.Contains(trimmed, "*") {
+			return fmt.Errorf("control plane config auth.compatibility_audiences entries must be non-empty non-wildcard audiences")
+		}
 	}
 	return nil
 }
@@ -507,10 +517,11 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 		return nil, err
 	}
 	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
-		Audience:           cfg.Auth.Audience,
-		Issuer:             issuer,
-		MaxTokenTTL:        time.Duration(cfg.Auth.JWTMaxTTLSec) * time.Second,
-		MinRefreshInterval: time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
+		Audience:               cfg.Auth.Audience,
+		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
+		Issuer:                 issuer,
+		MaxTokenTTL:            time.Duration(cfg.Auth.JWTMaxTTLSec) * time.Second,
+		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
 	})
 	if err != nil {
 		return nil, err
@@ -522,14 +533,15 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 			return nil, err
 		}
 		introspector, err = auth.NewIntrospector(auth.IntrospectorConfig{
-			URL:          url,
-			Client:       client,
-			Timeout:      time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
-			MaxBodyBytes: cfg.Auth.IntrospectionMaxBodyBytes,
-			Audience:     cfg.Auth.Audience,
-			ClientID:     clientID,
-			ClientSecret: clientSecret,
-			AuthMethod:   authMethod,
+			URL:                    url,
+			Client:                 client,
+			Timeout:                time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
+			MaxBodyBytes:           cfg.Auth.IntrospectionMaxBodyBytes,
+			Audience:               cfg.Auth.Audience,
+			CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
+			ClientID:               clientID,
+			ClientSecret:           clientSecret,
+			AuthMethod:             authMethod,
 		})
 		if err != nil {
 			return nil, err
@@ -674,10 +686,11 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (aut
 		return nil, err
 	}
 	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
-		Audience:           cfg.Auth.Audience,
-		Issuer:             issuer,
-		MaxTokenTTL:        time.Duration(contract.NodeJWTMaxTTLSec) * time.Second,
-		MinRefreshInterval: time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
+		Audience:               cfg.Auth.Audience,
+		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
+		Issuer:                 issuer,
+		MaxTokenTTL:            time.Duration(contract.NodeJWTMaxTTLSec) * time.Second,
+		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
 	})
 	if err != nil {
 		return nil, err
