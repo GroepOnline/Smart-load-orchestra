@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -251,7 +253,9 @@ func TestSystemValidationAndErrors(t *testing.T) {
 	if _, _, err := runCLI(t, []string{"system", "drain", "sys_01", "--endpoint", closedURL}, ""); err == nil || !strings.Contains(err.Error(), "--idempotency-key cli-drain-") {
 		t.Fatalf("transport error = %v; want generated --idempotency-key hint", err)
 	}
-	if _, _, err := runCLI(t, []string{"system", "drain", "sys_01", "--idempotency-key", "explicit-k1", "--endpoint", closedURL}, ""); err == nil || strings.Contains(err.Error(), "retry safely") {
+	if _, _, err := runCLI(t, []string{"system", "drain", "sys_01", "--idempotency-key", "explicit-k1", "--endpoint", closedURL}, ""); err == nil ||
+		strings.Contains(err.Error(), "--idempotency-key cli-drain-") ||
+		strings.Contains(err.Error(), "retry safely") {
 		t.Fatalf("explicit-key transport error = %v; want error without generated key hint", err)
 	}
 
@@ -267,5 +271,85 @@ func TestSystemValidationAndErrors(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "super-secret-bearer") || !strings.Contains(err.Error(), "[REDACTED]") {
 		t.Fatalf("system approve error did not redact bearer token: %v", err)
+	}
+}
+
+type failingWriter struct {
+	err error
+}
+
+func (f failingWriter) Write([]byte) (int, error) {
+	return 0, f.err
+}
+
+func TestSystemActionReplayHintsOnServerAndWriteErrors(t *testing.T) {
+	isolateEnv(t)
+
+	// 500 after a committed mutation must still surface the generated Idempotency-Key.
+	var (
+		mu      sync.Mutex
+		lastKey string
+	)
+	getLastKey := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return lastKey
+	}
+	err500Server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		lastKey = r.Header.Get("Idempotency-Key")
+		mu.Unlock()
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"title":"Internal Server Error","detail":"committed mutation failed before response"}`)
+	}))
+	defer err500Server.Close()
+
+	_, _, err := runCLI(t, []string{"system", "pause", "sys_01", "--endpoint", err500Server.URL}, "")
+	wantHint := "retry safely with --idempotency-key " + getLastKey()
+	if err == nil || !strings.Contains(err.Error(), "500") || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("500-after-commit error = %v; want 500 with %q", err, wantHint)
+	}
+	_, _, err = runCLI(t, []string{"system", "pause", "sys_01", "--idempotency-key", "explicit-500-k1", "--endpoint", err500Server.URL}, "")
+	if err == nil || !strings.Contains(err.Error(), "500") ||
+		strings.Contains(err.Error(), "--idempotency-key cli-pause-") ||
+		strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("explicit-key 500 error = %v; want 500 without generated key hint", err)
+	}
+
+	// Failing stdout write on an accepted action must surface the generated Idempotency-Key.
+	okServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		lastKey = r.Header.Get("Idempotency-Key")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"id":"sys_01","state":"accepted"}`)
+	}))
+	defer okServer.Close()
+
+	errStdoutWrite := errors.New("stdout broken pipe")
+	var stderr bytes.Buffer
+	err = run(
+		[]string{"system", "drain", "sys_01", "--endpoint", okServer.URL},
+		strings.NewReader(""),
+		failingWriter{err: errStdoutWrite},
+		&stderr,
+	)
+	wantHint = "retry safely with --idempotency-key " + getLastKey()
+	if !errors.Is(err, errStdoutWrite) || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("stdout write error = %v; want wrapped %v with %q", err, errStdoutWrite, wantHint)
+	}
+
+	stderr.Reset()
+	err = run(
+		[]string{"system", "drain", "sys_01", "--idempotency-key", "explicit-write-k1", "--endpoint", okServer.URL},
+		strings.NewReader(""),
+		failingWriter{err: errStdoutWrite},
+		&stderr,
+	)
+	if !errors.Is(err, errStdoutWrite) ||
+		strings.Contains(err.Error(), "--idempotency-key cli-drain-") ||
+		strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("explicit-key stdout write error = %v; want wrapped %v without generated key hint", err, errStdoutWrite)
 	}
 }

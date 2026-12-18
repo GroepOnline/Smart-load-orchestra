@@ -158,10 +158,10 @@ func parseSystemActionIfMatch(action string, ifMatch *string) (string, error) {
 }
 
 func withGeneratedKeyHint(err error, key string, generated bool) error {
-	if generated {
-		return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
+	if err == nil || !generated {
+		return err
 	}
-	return err
+	return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
 }
 
 func systemActionCmd(ctx context.Context, action string, args []string, stdout, stderr io.Writer) error {
@@ -185,7 +185,7 @@ func systemActionCmd(ctx context.Context, action string, args []string, stdout, 
 		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodPost, req.path, res, body)
+		return withGeneratedKeyHint(responseError(http.MethodPost, req.path, res, body), req.idempotencyKey, req.generatedKey)
 	}
-	return writeBody(stdout, body)
+	return withGeneratedKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey)
 }
