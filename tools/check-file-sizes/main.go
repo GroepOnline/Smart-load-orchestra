@@ -84,6 +84,9 @@ func walkGoDir(root, absDir string, counts map[string]int) error {
 			}
 			return nil
 		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
@@ -101,7 +104,7 @@ func walkGoDir(root, absDir string, counts map[string]int) error {
 	})
 }
 
-func loadBaseline(path string, fallbackMax int) (baseline, error) {
+func loadBaseline(path string, maxLines int, overrideMax bool) (baseline, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return baseline{}, err
@@ -110,8 +113,8 @@ func loadBaseline(path string, fallbackMax int) (baseline, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return baseline{}, fmt.Errorf("parse baseline %s: %w", path, err)
 	}
-	if cfg.MaxLines <= 0 {
-		cfg.MaxLines = fallbackMax
+	if overrideMax || cfg.MaxLines <= 0 {
+		cfg.MaxLines = maxLines
 	}
 	if cfg.Ratchet == nil {
 		cfg.Ratchet = map[string]int{}
@@ -209,7 +212,13 @@ func run(args []string, out io.Writer) error {
 		_, err := fmt.Fprintf(out, "UPDATED: %s\n", resolvedBaseline)
 		return err
 	}
-	cfg, err := loadBaseline(resolvedBaseline, *maxLines)
+	maxLinesExplicit := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "max-lines" {
+			maxLinesExplicit = true
+		}
+	})
+	cfg, err := loadBaseline(resolvedBaseline, *maxLines, maxLinesExplicit)
 	if err != nil {
 		return err
 	}

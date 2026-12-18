@@ -105,12 +105,23 @@ def main() -> int:
         problems.append(
             f"canary selector workflows must exactly contain cohort workflow_name {workflow_name}"
         )
-    required_gates = cohort.get("required_gates") or []
-    expected_jobs = sorted(
-        gate["gate"]
-        for gate in required_gates
-        if isinstance(gate, dict) and isinstance(gate.get("gate"), str)
-    )
+    required_gates = cohort.get("required_gates")
+    expected_jobs: list[str] = []
+    if not isinstance(required_gates, list) or not required_gates:
+        problems.append("cohort required_gates must be a non-empty list")
+    else:
+        for index, gate in enumerate(required_gates):
+            if (
+                not isinstance(gate, dict)
+                or not isinstance(gate.get("gate"), str)
+                or not gate["gate"]
+            ):
+                problems.append(
+                    f"cohort required_gates[{index}] must define a non-empty string gate"
+                )
+            else:
+                expected_jobs.append(gate["gate"])
+    expected_jobs.sort()
     if sorted(selector.get("jobs") or []) != expected_jobs:
         problems.append(
             f"canary selector jobs must exactly match cohort required gate names {expected_jobs}"

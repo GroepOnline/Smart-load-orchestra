@@ -128,3 +128,46 @@ func TestRunErrors(t *testing.T) {
 		t.Fatal("expected error for invalid baseline JSON")
 	}
 }
+
+func TestSkipsDanglingGoSymlink(t *testing.T) {
+	root := t.TempDir()
+	writeLines(t, root, "cmd/app/main.go", 10)
+	symlinkPath := filepath.Join(root, "cmd", "app", "dangling.go")
+	if err := os.Symlink(filepath.Join(root, "does-not-exist.go"), symlinkPath); err != nil {
+		t.Fatal(err)
+	}
+	baselinePath := filepath.Join(root, "baseline.json")
+	var out bytes.Buffer
+	if err := run([]string{"--root", root, "--baseline", baselinePath, "--max-lines", "20", "--update-baseline"}, &out); err != nil {
+		t.Fatalf("update baseline with dangling symlink: %v", err)
+	}
+	out.Reset()
+	if err := run([]string{"--root", root, "--baseline", baselinePath}, &out); err != nil {
+		t.Fatalf("check with dangling symlink: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "1 Go production files within 20-line budget") {
+		t.Fatalf("unexpected output: %s", out.String())
+	}
+}
+
+func TestMaxLinesFlagOverridesBaseline(t *testing.T) {
+	root := t.TempDir()
+	writeLines(t, root, "cmd/app/main.go", 18)
+	baselinePath := filepath.Join(root, "baseline.json")
+	var out bytes.Buffer
+	if err := run([]string{"--root", root, "--baseline", baselinePath, "--max-lines", "20", "--update-baseline"}, &out); err != nil {
+		t.Fatalf("update baseline: %v", err)
+	}
+	// Without --max-lines, baseline max_lines (20) is used and 18 lines passes.
+	out.Reset()
+	if err := run([]string{"--root", root, "--baseline", baselinePath}, &out); err != nil {
+		t.Fatalf("expected baseline max_lines=20 to pass, got: %v\n%s", err, out.String())
+	}
+	// Explicit --max-lines=15 overrides baseline max_lines=20 and fails on 18-line file.
+	out.Reset()
+	if err := run([]string{"--root", root, "--baseline", baselinePath, "--max-lines", "15"}, &out); err == nil {
+		t.Fatalf("expected explicit --max-lines=15 to fail for 18-line file")
+	} else if !strings.Contains(out.String(), "cmd/app/main.go: 18 lines exceeds 15-line budget") {
+		t.Fatalf("unexpected violation output: %s", out.String())
+	}
+}

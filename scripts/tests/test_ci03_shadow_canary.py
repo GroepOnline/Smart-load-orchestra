@@ -95,6 +95,32 @@ class ShadowCanaryAlignmentTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unknown fields", result.stderr)
 
+    def test_malformed_cohort_gate_fails_closed(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ci03-shadow-canary-cohort-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        cohort = json.loads(COHORT.read_text())
+        cohort["required_gates"] = [{"job": "verify", "gate": None}]
+        cohort_path = tmp / "cohort.json"
+        cohort_path.write_text(json.dumps(cohort))
+        policy = self.mutate_policy(
+            lambda data: data["selectors"][0].update({"jobs": []})
+        )
+        result = subprocess.run(
+            [
+                "python3",
+                str(SCRIPT),
+                "--cohort",
+                str(cohort_path),
+                "--policy",
+                str(policy),
+            ],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must define a non-empty string gate", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -96,7 +96,7 @@ class ChromeScriptCase(unittest.TestCase):
             if cmdline.exists() and b"--user-data-dir=" in cmdline.read_bytes():
                 return process
             time.sleep(0.05)
-        self.fail("fake chrome process did not report its argv")
+        raise self.failureException("fake chrome process did not report its argv")
 
     def write_tarball(
         self, path: Path, members: list[tuple[str, bytes | Path | None, str]]
