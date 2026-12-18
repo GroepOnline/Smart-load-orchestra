@@ -19,10 +19,7 @@ on:
   repository_dispatch:
     types: [alertmanager, sentry, error-batch]
 
-permissions:
-  contents: read
-  actions: read
-  issues: write
+permissions: {}
 
 concurrency:
   group: error-to-insight
@@ -31,6 +28,13 @@ concurrency:
 jobs:
   triage:
     name: Aggregate error signals
+    permissions:
+      # Read repository files to verify workflow sentinel definitions.
+      contents: read
+      # Read workflow run metadata and job summaries for error aggregation.
+      actions: read
+      # Open or update deduplicated insight issues via chef-cli insight.
+      issues: write
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
