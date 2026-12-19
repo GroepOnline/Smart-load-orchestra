@@ -274,9 +274,15 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 }
 
 var (
-	ErrNotFound       = errors.New("telemetryapi: not found")
-	ErrBadRequest     = errors.New("telemetryapi: bad request")
-	ErrNotImplemented = errors.New("telemetryapi: backing service unavailable")
+	ErrNotFound           = errors.New("telemetryapi: not found")
+	ErrBadRequest         = errors.New("telemetryapi: bad request")
+	ErrUnprocessable      = errors.New("telemetryapi: unprocessable entity")
+	ErrServiceUnavailable = errors.New("telemetryapi: service unavailable")
+	ErrNotImplemented     = errors.New("telemetryapi: backing service unavailable")
+
+	errReplayEndpointRejected       = errors.New("replay endpoint rejected by policy")
+	errReplayDownstreamRejected     = errors.New("downstream rejected replay delivery")
+	errReplayTemporarilyUnavailable = errors.New("downstream replay delivery temporarily unavailable")
 )
 
 type page[T any] struct {
@@ -452,14 +458,28 @@ func (s *Service) ListDeadLetters(ctx context.Context, subID string, cursor *str
 	return DeadLetterPage{Items: items, Next: next, TotalDepth: totalDepth}, nil
 }
 
+func classifyReplayError(result webhook.Result) error {
+	switch {
+	case errors.Is(result.Err, webhook.ErrNotFound):
+		return fmt.Errorf("%w: dead-letter event not found", ErrNotFound)
+	case errors.Is(result.Err, redisstore.ErrKey) || errors.Is(result.Err, redisstore.ErrBadInput):
+		return fmt.Errorf("%w: invalid subscription or event identifier", ErrBadRequest)
+	case result.Retryable:
+		return fmt.Errorf("%w: %w", ErrServiceUnavailable, errReplayTemporarilyUnavailable)
+	case errors.Is(result.Err, webhook.ErrInvalidEndpoint) || errors.Is(result.Err, webhook.ErrBlockedAddress):
+		return fmt.Errorf("%w: %w", ErrUnprocessable, errReplayEndpointRejected)
+	case result.StatusCode > 0 && (result.StatusCode < 200 || result.StatusCode >= 300):
+		return fmt.Errorf("%w: %w", ErrUnprocessable, errReplayDownstreamRejected)
+	default:
+		return fmt.Errorf("telemetryapi: replay failed: %w", result.Err)
+	}
+}
+
 func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey string, rawBody []byte) (int, []byte, error) {
 	if s.deps.Replayer == nil {
 		return 0, nil, ErrNotImplemented
 	}
-	if eventID == "" {
-		return 0, nil, ErrBadRequest
-	}
-	if idemKey == "" {
+	if subID == "" || eventID == "" || idemKey == "" {
 		return 0, nil, ErrBadRequest
 	}
 	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), "", "", s.cfg.MutationIdempotencyTTL)
@@ -472,7 +492,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	result := s.deps.Replayer.ReplaySubscription(ctx, subID, eventID)
 	if result.Err != nil {
 		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)))
-		return 0, nil, fmt.Errorf("%w: replay failed", ErrNotFound)
+		return 0, nil, classifyReplayError(result)
 	}
 	now := s.deps.Clock.Now().UTC()
 	audit := domain.Event{Envelope: domain.Envelope{ID: eventID + "_replay", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Type: "webhook.deadletter.replayed", Data: map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"}}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
@@ -150,7 +151,8 @@ func (m *memTickets) Consume(ctx context.Context, token string) (TicketRecord, e
 }
 
 type memIdem struct {
-	done map[string]redisstore.IdempotencyRecord
+	done   map[string]redisstore.IdempotencyRecord
+	aborts int
 }
 
 func (m *memIdem) Begin(ctx context.Context, tenantID, scopedKey, reqHash, resourceID, poolID string, ttl time.Duration) (redisstore.IdempotencyRecord, error) {
@@ -170,7 +172,10 @@ func (m *memIdem) Commit(ctx context.Context, tenantID, scopedKey, reqHash strin
 	return nil
 }
 
-func (m *memIdem) Abort(ctx context.Context, tenantID, scopedKey, reqHash string) error { return nil }
+func (m *memIdem) Abort(ctx context.Context, tenantID, scopedKey, reqHash string) error {
+	m.aborts++
+	return nil
+}
 
 func env(t *testing.T) (*Service, *memEntities) {
 	t.Helper()
@@ -739,6 +744,185 @@ func TestReplayDeadLetterIdempotentAndAudit(t *testing.T) {
 	raw, _, err := entities.Load(context.Background(), domain.KindEvent, "evt_9_replay")
 	if err != nil || len(raw) == 0 {
 		t.Fatalf("audit missing raw=%s err=%v", raw, err)
+	}
+}
+
+type funcReplayer func(ctx context.Context, subID, id string) webhook.Result
+
+func (f funcReplayer) ReplaySubscription(ctx context.Context, subID, id string) webhook.Result {
+	return f(ctx, subID, id)
+}
+
+func TestReplayDeadLetterErrorClassificationAndAbort(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name     string
+		subID    string
+		result   webhook.Result
+		wantErr  error
+		wantSub  error
+		internal bool
+	}{
+		{
+			name:    "missing entry maps to ErrNotFound",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("webhook: replay: %w", webhook.ErrNotFound)},
+			wantErr: ErrNotFound,
+		},
+		{
+			name:    "invalid key maps to ErrBadRequest",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("webhook: replay: %w", redisstore.ErrKey)},
+			wantErr: ErrBadRequest,
+		},
+		{
+			name:    "bad input maps to ErrBadRequest",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("webhook: replay: %w", redisstore.ErrBadInput)},
+			wantErr: ErrBadRequest,
+		},
+		{
+			name:    "downstream 503 maps to ErrServiceUnavailable",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", StatusCode: 503, Retryable: true, Err: errors.New("downstream 503")},
+			wantErr: ErrServiceUnavailable,
+			wantSub: errReplayTemporarilyUnavailable,
+		},
+		{
+			name:    "downstream 429 maps to ErrServiceUnavailable",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", StatusCode: 429, Retryable: true, Err: errors.New("rate limited")},
+			wantErr: ErrServiceUnavailable,
+			wantSub: errReplayTemporarilyUnavailable,
+		},
+		{
+			name:    "downstream 408 maps to ErrServiceUnavailable",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", StatusCode: 408, Retryable: true, Err: errors.New("request timeout")},
+			wantErr: ErrServiceUnavailable,
+			wantSub: errReplayTemporarilyUnavailable,
+		},
+		{
+			name:    "network timeout maps to ErrServiceUnavailable",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", StatusCode: 0, Retryable: true, Err: context.DeadlineExceeded},
+			wantErr: ErrServiceUnavailable,
+			wantSub: errReplayTemporarilyUnavailable,
+		},
+		{
+			name:    "downstream 400 maps to ErrUnprocessable",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", StatusCode: 400, Retryable: false, Err: errors.New("bad signature")},
+			wantErr: ErrUnprocessable,
+			wantSub: errReplayDownstreamRejected,
+		},
+		{
+			name:    "downstream 401 maps to ErrUnprocessable",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", StatusCode: 401, Retryable: false, Err: errors.New("unauthorized")},
+			wantErr: ErrUnprocessable,
+			wantSub: errReplayDownstreamRejected,
+		},
+		{
+			name:    "downstream 422 maps to ErrUnprocessable",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", StatusCode: 422, Retryable: false, Err: errors.New("unprocessable")},
+			wantErr: ErrUnprocessable,
+			wantSub: errReplayDownstreamRejected,
+		},
+		{
+			name:    "downstream 302 redirect maps to ErrUnprocessable",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", StatusCode: 302, Retryable: false, Err: errors.New("redirect rejected")},
+			wantErr: ErrUnprocessable,
+			wantSub: errReplayDownstreamRejected,
+		},
+		{
+			name:    "invalid endpoint maps to ErrUnprocessable",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("webhook: %w", webhook.ErrInvalidEndpoint)},
+			wantErr: ErrUnprocessable,
+			wantSub: errReplayEndpointRejected,
+		},
+		{
+			name:    "blocked address maps to ErrUnprocessable",
+			subID:   "sub_1",
+			result:  webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("webhook: %w", webhook.ErrBlockedAddress)},
+			wantErr: ErrUnprocessable,
+			wantSub: errReplayEndpointRejected,
+		},
+		{
+			name:     "unexpected storage read error maps to internal error",
+			subID:    "sub_1",
+			result:   webhook.Result{DeliveryID: "evt_1", Err: errors.New("valkey connection reset")},
+			internal: true,
+		},
+		{
+			name:     "unexpected delete error after 200 OK maps to internal error",
+			subID:    "sub_1",
+			result:   webhook.Result{DeliveryID: "evt_1", StatusCode: 200, OK: true, Err: errors.New("valkey delete failed")},
+			internal: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := env(t)
+			idem := svc.deps.Idempotency.(*memIdem)
+			svc.deps.Replayer = funcReplayer(func(context.Context, string, string) webhook.Result {
+				return tc.result
+			})
+			_, _, err := svc.ReplayDeadLetter(ctx, tc.subID, "evt_1", "idem-key-1", []byte(`{"event_id":"evt_1"}`))
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			if idem.aborts != 1 {
+				t.Fatalf("idempotency aborts = %d, want 1", idem.aborts)
+			}
+			if tc.internal {
+				for _, sentinel := range []error{ErrNotFound, ErrBadRequest, ErrUnprocessable, ErrServiceUnavailable, ErrNotImplemented} {
+					if errors.Is(err, sentinel) {
+						t.Fatalf("internal failure matched sentinel %v: %v", sentinel, err)
+					}
+				}
+				return
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want errors.Is(_, %v)", err, tc.wantErr)
+			}
+			if tc.wantSub != nil && !errors.Is(err, tc.wantSub) {
+				t.Fatalf("err = %v, want errors.Is(_, %v)", err, tc.wantSub)
+			}
+		})
+	}
+
+	// Empty subID fails before idempotency begin with ErrBadRequest.
+	svc, _ := env(t)
+	svc.deps.Replayer = &okReplayer{}
+	if _, _, err := svc.ReplayDeadLetter(ctx, "", "evt_1", "idem-empty-sub", []byte(`{"event_id":"evt_1"}`)); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("empty subID err = %v, want ErrBadRequest", err)
+	}
+
+	// Transient 503 aborts idempotency so retrying with the same key succeeds after recovery.
+	svcRetry, _ := env(t)
+	idemRetry := svcRetry.deps.Idempotency.(*memIdem)
+	attempts := 0
+	svcRetry.deps.Replayer = funcReplayer(func(_ context.Context, _, id string) webhook.Result {
+		attempts++
+		if attempts == 1 {
+			return webhook.Result{DeliveryID: id, StatusCode: 503, Retryable: true, Err: errors.New("503 unavailable")}
+		}
+		return webhook.Result{DeliveryID: id, StatusCode: 200, OK: true}
+	})
+	if _, _, err := svcRetry.ReplayDeadLetter(ctx, "sub_1", "evt_retry", "idem-retry", []byte(`{"event_id":"evt_retry"}`)); !errors.Is(err, ErrServiceUnavailable) {
+		t.Fatalf("first attempt err = %v, want ErrServiceUnavailable", err)
+	}
+	if idemRetry.aborts != 1 {
+		t.Fatalf("aborts after 503 = %d, want 1", idemRetry.aborts)
+	}
+	status, body, err := svcRetry.ReplayDeadLetter(ctx, "sub_1", "evt_retry", "idem-retry", []byte(`{"event_id":"evt_retry"}`))
+	if err != nil || status != 202 || len(body) == 0 || attempts != 2 {
+		t.Fatalf("retry after 503 status=%d body=%s err=%v attempts=%d", status, body, err, attempts)
 	}
 }
 
