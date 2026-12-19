@@ -416,18 +416,19 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
         dispatch = trigger_configuration(release)["workflow_dispatch"]["inputs"]["tag"]
         self.assertTrue(dispatch["required"])
-        steps = release["jobs"]["release"]["steps"]
-        self.assertEqual(steps[0]["with"]["fetch-depth"], 0)
-        self.assertIs(steps[0]["with"]["persist-credentials"], False)
+        validate_steps = release["jobs"]["validate-and-build"]["steps"]
+        self.assertEqual(validate_steps[0]["with"]["fetch-depth"], 0)
+        self.assertIs(validate_steps[0]["with"]["persist-credentials"], False)
         validate = next(
             step
-            for step in steps
+            for step in validate_steps
             if step.get("name") == "Validate immutable tag target"
         )
         self.assertIn('} >> "$GITHUB_ENV"', validate["run"])
+        publish_steps = release["jobs"]["publish-github-release"]["steps"]
         verify = next(
             step
-            for step in steps
+            for step in publish_steps
             if step.get("name") == "Verify immutable tag before publishing"
         )
         self.assertIn('if [ "$tag_object_type" = "tag" ]; then', verify["run"])
@@ -438,27 +439,29 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(release_doc["permissions"], {})
 
-        release_job = release_doc["jobs"]["release"]
+        validate_job = release_doc["jobs"]["validate-and-build"]
         self.assertEqual(
-            release_job["permissions"],
+            validate_job["permissions"],
             {
                 "actions": "read",
                 "checks": "read",
-                "contents": "write",
+                "contents": "read",
             },
         )
-        self.assertNotIn("packages", release_job["permissions"])
+        self.assertNotIn("packages", validate_job["permissions"])
         self.assertEqual(
-            release_job["outputs"],
+            validate_job["outputs"],
             {
                 "tag": "${{ steps.validate.outputs.tag }}",
                 "version": "${{ steps.validate.outputs.version }}",
                 "target": "${{ steps.validate.outputs.target }}",
+                "milestone_profile": "${{ steps.validate.outputs.milestone_profile }}",
+                "milestone_run_url": "${{ steps.validate.outputs.milestone_run_url }}",
             },
         )
         validate = next(
             step
-            for step in release_job["steps"]
+            for step in validate_job["steps"]
             if step.get("name") == "Validate immutable tag target"
         )
         self.assertEqual(validate.get("id"), "validate")
@@ -469,7 +472,7 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         self.assertEqual(
             publish_job["name"], "Build and push multi-arch chef-relay OCI image"
         )
-        self.assertEqual(publish_job["needs"], "release")
+        self.assertEqual(publish_job["needs"], "validate-and-build")
         self.assertEqual(
             publish_job["runs-on"],
             ["self-hosted", "Linux", "X64", "slo-cluster"],
@@ -480,6 +483,8 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
             {
                 "contents": "read",
                 "packages": "write",
+                "id-token": "write",
+                "attestations": "write",
             },
         )
 
@@ -505,13 +510,13 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
             if step.get("name") == "Build and push multi-arch chef-relay OCI image"
         )
         self.assertEqual(
-            publish_step["env"]["TAG"], "${{ needs.release.outputs.tag }}"
+            publish_step["env"]["TAG"], "${{ needs.validate-and-build.outputs.tag }}"
         )
         self.assertEqual(
-            publish_step["env"]["VERSION"], "${{ needs.release.outputs.version }}"
+            publish_step["env"]["VERSION"], "${{ needs.validate-and-build.outputs.version }}"
         )
         self.assertEqual(
-            publish_step["env"]["TARGET"], "${{ needs.release.outputs.target }}"
+            publish_step["env"]["TARGET"], "${{ needs.validate-and-build.outputs.target }}"
         )
         publish_run = publish_step["run"]
         self.assertNotIn("${{", publish_run)
