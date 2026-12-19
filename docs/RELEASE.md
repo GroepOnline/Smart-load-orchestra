@@ -82,28 +82,32 @@ objects before verifying that the tag still targets the validated commit.
 `.github/workflows/release.yml` runs on protected `v*` tag pushes or
 `workflow_dispatch` from the autonomous tagger (and explicit reruns for an
 existing tag). The workflow keeps top-level `permissions: {}` and splits
-execution into three least-privilege jobs on `chefgroep-ci-ephemeral` /
-`chefgroep-ci-oci` runners:
+execution into three least-privilege jobs:
 
-1. **`validate-and-build`** (`actions: read`, `checks: read`, `contents: read`):
+1. **`validate-and-build`** (`chefgroep-ci-ephemeral` / `chefgroep-ci-oci`;
+   `actions: read`, `checks: read`, `contents: read`):
    validates the tag shape, `origin/main` ancestry, exact-head required checks,
    and `milestone-evidence` artifact; proves byte-for-byte reproducibility via
    `tools/check-release-reproducibility.sh`; builds the static `linux/amd64` and
    `linux/arm64` tarballs plus `SHA256SUMS`; renders `release-notes.md`; and
    uploads `dist-release/` and `release-notes.md` as a workflow artifact. It
    holds no write permissions.
-2. **`publish-github-release`** (`contents: write`, `id-token: write`,
-   `attestations: write`; no `packages: write`): re-verifies the immutable tag
-   SHA, downloads the workflow artifact, verifies `SHA256SUMS` with
-   `sha256sum -c`, creates or completes the GitHub Release/prerelease (tags
+2. **`publish-github-release`** (`needs: validate-and-build`;
+   `chefgroep-ci-ephemeral` / `chefgroep-ci-oci`; `contents: write`,
+   `id-token: write`, `attestations: write`; no `packages: write`): re-verifies
+   the immutable tag SHA, downloads the workflow artifact, verifies `SHA256SUMS`
+   with `sha256sum -c`, creates or completes the GitHub Release/prerelease (tags
    containing a prerelease suffix produce a GitHub prerelease; reruns upload
    only missing assets without overwriting existing ones), and attaches GitHub
    native SLSA build provenance attestations (`actions/attest-build-provenance`)
    to both `.tar.gz` archives and `SHA256SUMS`.
-3. **`publish-oci-image`** (`contents: read`, `packages: write`,
-   `id-token: write`, `attestations: write`; no `contents: write`): checks out
-   the validated target commit, builds and pushes the multi-arch
-   `ghcr.io/groeponline/chef-relay` OCI image with BuildKit
+3. **`publish-oci-image`** (`needs: validate-and-build`; self-hosted
+   `slo-cluster` runner `["self-hosted", "Linux", "X64", "slo-cluster"]` where a
+   native Docker daemon and `buildx` are available; `contents: read`,
+   `packages: write`, `id-token: write`, `attestations: write`; no
+   `contents: write`): checks out the validated target commit, uses per-run
+   isolated `DOCKER_CONFIG` and `buildx` builder cleanup, builds and pushes the
+   multi-arch `ghcr.io/groeponline/chef-relay` OCI image with BuildKit
    `--provenance=mode=max` and `--sbom=true` manifests (preserving immutable
    version tags on reruns and promoting `:latest` only for the highest stable
    SemVer), and attaches a GitHub native SLSA build provenance attestation to

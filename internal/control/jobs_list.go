@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -43,19 +44,55 @@ func (f JobListFilter) Validate() error {
 	return nil
 }
 
-// primaryIndex selects the most selective secondary index for a non-empty filter:
-// repository_id > pool_id > tenant_id > state.
-func (f JobListFilter) primaryIndex() redisstore.JobFilterIndex {
+// populatedIndexes returns all populated secondary filter indexes in tie-break
+// precedence order: repository_id > pool_id > tenant_id > state.
+func (f JobListFilter) populatedIndexes() []redisstore.JobFilterIndex {
+	indexes := make([]redisstore.JobFilterIndex, 0, 4)
 	if f.RepositoryID != nil {
-		return redisstore.JobFilterIndex{Kind: redisstore.JobFilterRepository, RepositoryID: *f.RepositoryID}
+		indexes = append(indexes, redisstore.JobFilterIndex{Kind: redisstore.JobFilterRepository, RepositoryID: *f.RepositoryID})
 	}
 	if f.PoolID != nil {
-		return redisstore.JobFilterIndex{Kind: redisstore.JobFilterPool, PoolID: *f.PoolID}
+		indexes = append(indexes, redisstore.JobFilterIndex{Kind: redisstore.JobFilterPool, PoolID: *f.PoolID})
 	}
 	if f.TenantID != nil {
-		return redisstore.JobFilterIndex{Kind: redisstore.JobFilterTenant, TenantID: *f.TenantID}
+		indexes = append(indexes, redisstore.JobFilterIndex{Kind: redisstore.JobFilterTenant, TenantID: *f.TenantID})
 	}
-	return redisstore.JobFilterIndex{Kind: redisstore.JobFilterState, State: *f.State}
+	if f.State != nil {
+		indexes = append(indexes, redisstore.JobFilterIndex{Kind: redisstore.JobFilterState, State: *f.State})
+	}
+	return indexes
+}
+
+// selectPrimaryJobIndex picks the secondary index to scan for a non-empty
+// filter. Single-filter queries skip ZCARD to add zero extra round-trips.
+// Multi-filter queries read all populated index cardinalities in one pipeline,
+// short-circuiting with empty=true if any index has cardinality 0, and
+// otherwise selecting the lowest-cardinality index (breaking ties with
+// repository_id > pool_id > tenant_id > state).
+func selectPrimaryJobIndex(ctx context.Context, aux AuxStore, filter JobListFilter) (redisstore.JobFilterIndex, bool, error) {
+	indexes := filter.populatedIndexes()
+	if len(indexes) == 1 {
+		return indexes[0], false, nil
+	}
+	counts, err := aux.JobFilterIndexCardinalities(ctx, indexes)
+	if err != nil {
+		return redisstore.JobFilterIndex{}, false, translateError(err)
+	}
+	if len(counts) != len(indexes) {
+		return redisstore.JobFilterIndex{}, false, fmt.Errorf("control: unexpected job filter cardinality count %d for %d indexes", len(counts), len(indexes))
+	}
+	bestIdx := 0
+	bestCount := counts[0]
+	for i, count := range counts {
+		if count == 0 {
+			return redisstore.JobFilterIndex{}, true, nil
+		}
+		if count < bestCount {
+			bestIdx = i
+			bestCount = count
+		}
+	}
+	return indexes[bestIdx], false, nil
 }
 
 func (f JobListFilter) matches(job domain.Job) bool {
@@ -102,7 +139,13 @@ func listJobsFiltered(ctx context.Context, s *Service, filter JobListFilter, cur
 	if err != nil {
 		return zero, err
 	}
-	primary := filter.primaryIndex()
+	primary, empty, err := selectPrimaryJobIndex(ctx, s.deps.Aux, filter)
+	if err != nil {
+		return zero, err
+	}
+	if empty {
+		return ListPage[domain.Job]{Items: []domain.Job{}}, nil
+	}
 	batchSize := max(n+1, 32)
 	items := make([]domain.Job, 0, n)
 	var staleIDs []string
@@ -152,15 +195,31 @@ func collectFilteredJobBatch(
 	items []domain.Job,
 	limit int,
 ) ([]domain.Job, []string, bool, error) {
-	var stale []string
+	if len(ids) == 0 {
+		return items, nil, false, nil
+	}
 	for _, id := range ids {
-		job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, id)
-		if err != nil {
-			if controlErrorCode(err) == ErrCodeNotFound {
-				stale = append(stale, id)
-				continue
-			}
-			return nil, nil, false, err
+		if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
+			return nil, nil, false, badRequest(err.Error(), err)
+		}
+	}
+	loaded, err := s.deps.Aux.LoadJobsBatch(ctx, ids)
+	if err != nil {
+		return nil, nil, false, translateError(err)
+	}
+	if len(loaded) != len(ids) {
+		return nil, nil, false, fmt.Errorf("control: unexpected batch job load count %d for %d ids", len(loaded), len(ids))
+	}
+	var stale []string
+	for i, entry := range loaded {
+		id := ids[i]
+		if !entry.Found {
+			stale = append(stale, id)
+			continue
+		}
+		var job domain.Job
+		if err := json.Unmarshal(entry.Payload, &job); err != nil {
+			return nil, nil, false, fmt.Errorf("control: decode %s %q: %w", domain.KindJob, id, err)
 		}
 		if !matchesPrimaryJob(job, primary) {
 			stale = append(stale, id)

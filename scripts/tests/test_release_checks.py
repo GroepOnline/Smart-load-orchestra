@@ -184,12 +184,16 @@ class ReleaseWorkflowContract(unittest.TestCase):
             set(self.jobs.keys()),
             {"validate-and-build", "publish-github-release", "publish-oci-image"},
         )
-        for job_id, job in self.jobs.items():
+        for job_id in ("validate-and-build", "publish-github-release"):
             with self.subTest(job=job_id):
                 self.assertEqual(
-                    job["runs-on"],
+                    self.jobs[job_id]["runs-on"],
                     {"group": "chefgroep-ci-ephemeral", "labels": "chefgroep-ci-oci"},
                 )
+        self.assertEqual(
+            self.jobs["publish-oci-image"]["runs-on"],
+            ["self-hosted", "Linux", "X64", "slo-cluster"],
+        )
 
     def test_least_privilege_job_permissions_and_dependencies(self):
         validate = self.jobs["validate-and-build"]

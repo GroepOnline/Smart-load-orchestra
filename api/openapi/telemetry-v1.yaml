@@ -374,6 +374,64 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/dlq/{subId}:
+    get:
+      operationId: ListDeadLetters
+      summary: List Dead Letters
+      description: List dead-lettered webhook deliveries for a subscription oldest-first with cursor pagination and redacted payload metadata.
+      tags:
+        - telemetry
+      parameters:
+        - name: subId
+          in: path
+          description: Identifier for subId.
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Maximum number of dead letters to return in one page (bounded by server page limits).
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeadLetterSummary'
+                  next_cursor:
+                    type: string
+                  total_depth:
+                    type: integer
+                    minimum: 0
+                required:
+                  - items
+                  - total_depth
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/telemetry/dlq/{subId}/replay:
     post:
       operationId: ReplayDeadLetter
@@ -1235,6 +1293,48 @@ components:
         - actor
         - resource_id
         - occurred_at
+      additionalProperties: false
+    DeadLetterSummary:
+      description: Redacted summary of one dead-lettered webhook delivery without raw payload bytes or secret references.
+      type: object
+      properties:
+        event_id:
+          type: string
+        endpoint:
+          type: string
+        event_type:
+          type: string
+        status_code:
+          type: integer
+        last_error:
+          type: string
+        attempts:
+          type: integer
+          minimum: 0
+        first_failed_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        last_failed_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        payload_sha256:
+          type: string
+        payload_bytes:
+          type: integer
+          minimum: 0
+      required:
+        - event_id
+        - endpoint
+        - event_type
+        - status_code
+        - last_error
+        - attempts
+        - first_failed_at
+        - last_failed_at
+        - payload_sha256
+        - payload_bytes
       additionalProperties: false
   responses:
     BadRequest:

@@ -968,6 +968,58 @@ func (m *memStore) ListJobFilterIDs(_ context.Context, idx redisstore.JobFilterI
 	return scanMemStringSet(m.jobFilterIdx[key], cursor, limit)
 }
 
+func (m *memStore) JobFilterIndexCardinalities(_ context.Context, indexes []redisstore.JobFilterIndex) ([]int64, error) {
+	if len(indexes) == 0 {
+		return nil, nil
+	}
+	keys := make([]string, len(indexes))
+	for i, idx := range indexes {
+		key, err := memJobFilterIndexKey(idx)
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = key
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	counts := make([]int64, len(keys))
+	for i, key := range keys {
+		counts[i] = int64(len(m.jobFilterIdx[key]))
+	}
+	return counts, nil
+}
+
+func (m *memStore) LoadJobsBatch(_ context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	for _, id := range ids {
+		if _, err := redisstore.EntitySlotKey(domain.KindJob, id); err != nil {
+			return nil, err
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	jobs := m.entities[domain.KindJob]
+	out := make([]redisstore.LoadedEntity, len(ids))
+	for i, id := range ids {
+		entry, ok := jobs[id]
+		if !ok {
+			out[i] = redisstore.LoadedEntity{ID: id, Found: false}
+			continue
+		}
+		payload := make(json.RawMessage, len(entry.payload))
+		copy(payload, entry.payload)
+		out[i] = redisstore.LoadedEntity{
+			ID:       id,
+			Payload:  payload,
+			Revision: entry.rev,
+			Found:    true,
+		}
+	}
+	return out, nil
+}
+
 func (m *memStore) PruneJobFilterIDs(_ context.Context, idx redisstore.JobFilterIndex, jobIDs ...string) error {
 	key, err := memJobFilterIndexKey(idx)
 	if err != nil {
