@@ -43,6 +43,9 @@ func (f strictFixture) ListLedger(_ context.Context, _ ListLedgerRequestObject) 
 func (f strictFixture) ListAudit(_ context.Context, _ ListAuditRequestObject) (ListAuditResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) ListDeadLetters(_ context.Context, _ ListDeadLettersRequestObject) (ListDeadLettersResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ReplayDeadLetter(_ context.Context, _ ReplayDeadLetterRequestObject) (ReplayDeadLetterResponseObject, error) {
 	return nil, f.err
 }
@@ -141,6 +144,36 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"GET", "/v1/telemetry/audit", "ListAudit", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return ListAuditdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/dlq/m0", "ListDeadLetters", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListDeadLetters200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/dlq/m0", "ListDeadLetters", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListDeadLetters400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/dlq/m0", "ListDeadLetters", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListDeadLetters401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/dlq/m0", "ListDeadLetters", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListDeadLetters403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/dlq/m0", "ListDeadLetters", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListDeadLetters404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/dlq/m0", "ListDeadLetters", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListDeadLettersdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"POST", "/v1/telemetry/dlq/m0/replay", "ReplayDeadLetter", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {

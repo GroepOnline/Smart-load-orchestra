@@ -434,6 +434,129 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         )
         self.assertIn('if [ "$tag_object_type" = "tag" ]; then', verify["run"])
 
+    def test_release_workflow_splits_oci_publish_to_slo_cluster_with_isolation(self):
+        release_doc = yaml.safe_load(
+            (ROOT / ".github/workflows/release.yml").read_text()
+        )
+        self.assertEqual(release_doc["permissions"], {})
+
+        validate_job = release_doc["jobs"]["validate-and-build"]
+        self.assertEqual(
+            validate_job["permissions"],
+            {
+                "actions": "read",
+                "checks": "read",
+                "contents": "read",
+            },
+        )
+        self.assertNotIn("packages", validate_job["permissions"])
+        self.assertEqual(
+            validate_job["outputs"],
+            {
+                "tag": "${{ steps.validate.outputs.tag }}",
+                "version": "${{ steps.validate.outputs.version }}",
+                "target": "${{ steps.validate.outputs.target }}",
+                "base64-subjects": "${{ steps.subjects.outputs.base64-subjects }}",
+            },
+        )
+        validate = next(
+            step
+            for step in validate_job["steps"]
+            if step.get("name") == "Validate immutable tag target"
+        )
+        self.assertEqual(validate.get("id"), "validate")
+        self.assertIn('} >> "$GITHUB_ENV"', validate["run"])
+        self.assertIn('} >> "$GITHUB_OUTPUT"', validate["run"])
+
+        publish_job = release_doc["jobs"]["publish-oci-image"]
+        self.assertEqual(
+            publish_job["name"], "Build and push multi-arch chef-relay OCI image"
+        )
+        self.assertEqual(
+            publish_job["needs"], ["validate-and-build", "publish-github-release"]
+        )
+        self.assertEqual(
+            publish_job["runs-on"],
+            ["self-hosted", "Linux", "X64", "slo-cluster"],
+        )
+        self.assertEqual(publish_job["timeout-minutes"], 20)
+        self.assertEqual(
+            publish_job["permissions"],
+            {
+                "contents": "read",
+                "packages": "write",
+            },
+        )
+
+        checkout = publish_job["steps"][0]
+        self.assertEqual(
+            checkout["uses"],
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+        )
+        self.assertEqual(checkout["with"]["fetch-depth"], 0)
+        self.assertIs(checkout["with"]["persist-credentials"], False)
+
+        verify_docker = next(
+            step
+            for step in publish_job["steps"]
+            if step.get("name") == "Verify native Docker daemon and buildx"
+        )
+        self.assertIn("docker info --format '{{.ServerVersion}}'", verify_docker["run"])
+        self.assertIn("docker buildx version", verify_docker["run"])
+
+        publish_step = next(
+            step
+            for step in publish_job["steps"]
+            if step.get("name") == "Build and push multi-arch chef-relay OCI image"
+        )
+        self.assertEqual(
+            publish_step["env"]["TAG"], "${{ needs.validate-and-build.outputs.tag }}"
+        )
+        self.assertEqual(
+            publish_step["env"]["VERSION"],
+            "${{ needs.validate-and-build.outputs.version }}",
+        )
+        self.assertEqual(
+            publish_step["env"]["TARGET"],
+            "${{ needs.validate-and-build.outputs.target }}",
+        )
+        publish_run = publish_step["run"]
+        self.assertNotIn("${{", publish_run)
+        self.assertIn('git checkout --detach "$TARGET"', publish_run)
+        self.assertIn(
+            'DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP:-/tmp}/docker-config.XXXXXX")"',
+            publish_run,
+        )
+        self.assertIn("export DOCKER_CONFIG", publish_run)
+        self.assertIn(
+            'builder="chef-relay-builder-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"',
+            publish_run,
+        )
+        self.assertIn('docker buildx rm -f "$builder"', publish_run)
+        self.assertIn("docker logout ghcr.io", publish_run)
+        self.assertIn('rm -rf "$DOCKER_CONFIG"', publish_run)
+        self.assertIn("trap cleanup EXIT", publish_run)
+
+    def test_release_workflow_shell_steps_are_syntactically_valid(self):
+        release_doc = yaml.safe_load(
+            (ROOT / ".github/workflows/release.yml").read_text()
+        )
+        for job_id, job in release_doc["jobs"].items():
+            for step in job.get("steps", []):
+                if "run" not in step:
+                    continue
+                with self.subTest(job=job_id, step=step.get("name", "unnamed")):
+                    self.assertNotIn("${{", step["run"])
+                    with tempfile.NamedTemporaryFile("w", suffix=".sh") as handle:
+                        handle.write(step["run"])
+                        handle.flush()
+                        result = subprocess.run(
+                            ["bash", "-n", handle.name],
+                            capture_output=True,
+                            text=True,
+                        )
+                        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 class ReleaseEvidenceProfileTests(unittest.TestCase):
     def evidence(self, profile):
