@@ -30,6 +30,11 @@ repos:
         entry: tools/check-large-files.sh
         language: system
         pass_filenames: false
+      - id: check-file-sizes
+        name: Go production files <= 500 lines (exact-ratchet)
+        entry: go run ./tools/check-file-sizes
+        language: system
+        pass_filenames: false
       - id: check-todo-debt
         name: Debt markers must reference an issue (1GR-NNN)
         entry: tools/check-todo-debt.sh
