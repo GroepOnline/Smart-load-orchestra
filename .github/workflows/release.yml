@@ -25,9 +25,9 @@ jobs:
       checks: read
       contents: read
     outputs:
-      tag: ${{ steps.validate_tag.outputs.tag }}
-      version: ${{ steps.validate_tag.outputs.version }}
-      target: ${{ steps.validate_tag.outputs.target }}
+      tag: ${{ steps.validate.outputs.tag }}
+      version: ${{ steps.validate.outputs.version }}
+      target: ${{ steps.validate.outputs.target }}
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
@@ -41,7 +41,7 @@ jobs:
         run: bash tools/ensure-gh.sh
 
       - name: Validate immutable tag target
-        id: validate_tag
+        id: validate
         env:
           INPUT_TAG: ${{ github.event.inputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -254,14 +254,12 @@ jobs:
   publish-oci-image:
     name: Publish multi-arch chef-relay OCI image
     needs: validate-and-build
+    runs-on: ["self-hosted", "Linux", "X64", "slo-cluster"]
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
       id-token: write
-    runs-on:
-      group: chefgroep-ci-ephemeral
-      labels: chefgroep-ci-oci
-    timeout-minutes: 20
     env:
       tag: ${{ needs.validate-and-build.outputs.tag }}
       version: ${{ needs.validate-and-build.outputs.version }}
@@ -276,13 +274,25 @@ jobs:
       - name: Install Cosign
         run: bash tools/ensure-cosign.sh
 
+      - name: Verify native Docker daemon and buildx
+        run: |
+          set -euo pipefail
+          docker info --format '{{.ServerVersion}}'
+          docker buildx version
+
       - name: Verify immutable tag and checkout target
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -z "$tag" ] || [ -z "$version" ] || [ -z "$target" ]; then
+            echo "missing validate-and-build outputs (tag, version, target must be non-empty)" >&2
+            exit 1
+          fi
+          tag_object_file="$(mktemp "${RUNNER_TEMP:-/tmp}/tag-object.XXXXXX")"
+          trap 'rm -f "$tag_object_file"' EXIT
           tag_ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag")"
-          TAG_REF_JSON="$tag_ref_json" python3 <<'PYEOF' > /tmp/tag-object
+          TAG_REF_JSON="$tag_ref_json" python3 <<'PYEOF' > "$tag_object_file"
           import json
           import os
 
@@ -290,8 +300,8 @@ jobs:
           print(ref["object"]["type"])
           print(ref["object"]["sha"])
           PYEOF
-          tag_object_type="$(sed -n '1p' /tmp/tag-object)"
-          tag_object_sha="$(sed -n '2p' /tmp/tag-object)"
+          tag_object_type="$(sed -n '1p' "$tag_object_file")"
+          tag_object_sha="$(sed -n '2p' "$tag_object_file")"
           if [ "$tag_object_type" = "tag" ]; then
             tag_object_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq '.object.sha')"
           fi
@@ -306,23 +316,46 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+          TARGET: ${{ needs.validate-and-build.outputs.target }}
         run: |
           set -euo pipefail
+          if [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$TARGET" ]; then
+            echo "missing validate-and-build outputs (TAG, VERSION, TARGET must be non-empty)" >&2
+            exit 1
+          fi
+          git checkout --detach "$TARGET"
           commit="$(git rev-parse HEAD)"
+          if [ "$commit" != "$TARGET" ]; then
+            echo "checked-out commit $commit does not match validated target $TARGET" >&2
+            exit 1
+          fi
           build_date="$(git show -s --format=%cI "$commit")"
           owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           image="ghcr.io/${owner}/chef-relay"
-          metadata_file="$(mktemp)"
+          echo "Publishing OCI image for ${TAG} (version ${VERSION}, commit ${commit})"
+
+          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP:-/tmp}/docker-config.XXXXXX")"
+          export DOCKER_CONFIG
+          metadata_file="$(mktemp "${RUNNER_TEMP:-/tmp}/buildx-metadata.XXXXXX")"
+          builder="chef-relay-builder-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cleanup() {
+            docker buildx rm -f "$builder" >/dev/null 2>&1 || true
+            docker logout ghcr.io >/dev/null 2>&1 || true
+            rm -rf "$DOCKER_CONFIG" "$metadata_file"
+          }
+          trap cleanup EXIT
+
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          trap 'rm -f "$metadata_file"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          if ! docker buildx inspect chef-relay-builder >/dev/null 2>&1; then
-            docker buildx create --name chef-relay-builder --driver docker-container --use
+          if ! docker buildx inspect "$builder" >/dev/null 2>&1; then
+            docker buildx create --name "$builder" --driver docker-container --use
           else
-            docker buildx use chef-relay-builder
+            docker buildx use "$builder"
           fi
           # OCI tags disallow SemVer's + separator. An underscore is
           # unambiguous because it cannot occur in a valid SemVer.
-          image_version="${version/+/_}"
+          image_version="${VERSION/+/_}"
           version_tags=()
           for candidate in "${image}:${image_version}" "${image}:v${image_version}"; do
             if docker buildx imagetools inspect "$candidate" >/dev/null 2>&1; then
@@ -332,7 +365,7 @@ jobs:
             fi
           done
           tags_list="$(git tag -l 'v*')"
-          is_highest_stable="$(VERSION="$version" TAGS_LIST="$tags_list" python3 - <<'PYEOF'
+          is_highest_stable="$(VERSION="$VERSION" TAGS_LIST="$tags_list" python3 - <<'PYEOF'
           import os
           import re
           import sys
@@ -374,7 +407,7 @@ jobs:
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
             --file Dockerfile.chef-relay \
-            --build-arg "VERSION=${version}" \
+            --build-arg "VERSION=${VERSION}" \
             --build-arg "COMMIT=${commit}" \
             --build-arg "BUILD_DATE=${build_date}" \
             --provenance=mode=max \

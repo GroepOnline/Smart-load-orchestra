@@ -39,11 +39,23 @@ replay or import it through the new per-subscription endpoint.
      `permanent_error`) exceed 10 % over 5 m.
    - Store: DLQ entries live under the webhook destination's Redis keys
      (hash-tagged per destination id) — query depth and oldest-entry age.
+   - CLI / API: inspect oldest-first entries without opening Valkey directly:
+     ```bash
+     chef-cli dlq list <subId>
+     # or paginate / fetch all pages:
+     chef-cli dlq list <subId> --limit 25
+     chef-cli dlq list <subId> --all
+     ```
+     (`GET /v1/telemetry/dlq/{subId}`, requires `scopes.read`). Each entry returns
+     redacted metadata (`event_id`, `event_type`, `status_code`, `attempts`,
+     `first_failed_at`, `last_failed_at`, `payload_sha256`, `payload_bytes`) and
+     never exposes raw payload bytes or `SecretRefs`.
    - Logs: `webhook delivery dead-lettered` events carry `destination_id`,
      `event_id`, `attempt_count`, last status code.
-2. Sample entries: confirm `503` (or the actual downstream status), the
-   event type, and the payload hash. Do **not** paste payloads containing
-   secrets into tickets — reference `event_id` only.
+2. Sample entries from `chef-cli dlq list <subId>`: confirm `503` (or the actual
+   downstream status), the event type, and `payload_sha256`. Do **not** paste
+   payloads containing secrets into tickets — reference `event_id` and
+   `payload_sha256` only.
 3. Check the downstream service's own health before replaying: if it is
    still 503, replay now just re-fails.
 
@@ -68,14 +80,27 @@ least-privilege `acl_relay` Valkey role) into per-subscription hash-tagged keys
 `file` via `CHEF_SECRET_FILE_ROOT`, or pluggable custom backends such as
 `vault` / `kms_envelope`) with fail-closed `allowed_bindings` enforcement.
 
-1. Use `POST /v1/telemetry/dlq/{subId}/replay` with an operator credential
-   that has a configured `scopes.approve` permission. The normal write scope
-   is not enough. The API scope check does not replace the incident approval
-   above. Send `Content-Type: application/json`, a unique
-   `Idempotency-Key` for this replay request, and the body
-   `{"event_id":"<event-id>"}`. If the result is uncertain, retry the same
-   request with the same key and identical body. The server re-resolves active
-   signing secrets from `SecretRef` entities and re-signs using Standard
+1. Preview the oldest bounded batch before sending any replay mutations:
+   ```bash
+   chef-cli dlq replay <subId> --oldest 10 --dry-run
+   ```
+   After incident-channel approval, replay the oldest batch with automatic
+   per-event `Idempotency-Key` headers and 4xx stop-on-error protection:
+   ```bash
+   chef-cli dlq replay <subId> --oldest 10 --stop-on-4xx
+   ```
+   To replay one specific delivery ID from an incident ticket:
+   ```bash
+   chef-cli dlq replay <subId> --event-id <eventId>
+   ```
+   Under the hood, `chef-cli dlq replay` calls `POST /v1/telemetry/dlq/{subId}/replay`
+   with an operator credential that has a configured `scopes.approve` permission.
+   The normal write scope is not enough. The API scope check does not replace the
+   incident approval above. Each request sends `Content-Type: application/json`,
+   a unique `Idempotency-Key`, and the body `{"event_id":"<event-id>"}`. If a
+   transport error makes the result uncertain, retry the same event using the
+   printed `--event-id` and `--idempotency-key` hint. The server re-resolves
+   active signing secrets from `SecretRef` entities and re-signs using Standard
    Webhooks v1 with a fresh timestamp while preserving `webhook-id`.
 2. On `2xx` from the downstream endpoint, the entry is automatically deleted
    from `{dlq:<subId>}`. On a retryable failure (`5xx`, `429`, `408`, or

@@ -90,21 +90,28 @@ existing immutable tag). Top-level `permissions: {}` is empty and publishing
 credentials are isolated across three jobs:
 
 1. `validate-and-build` (`actions: read`, `checks: read`, `contents: read`):
-   validates the tag shape, `origin/main` ancestry, exact-head required check
-   runs, and `milestone-evidence` artifact; proves byte-reproducibility; builds
-   both static tarballs and `SHA256SUMS`; smoke-tests the native amd64 binaries;
-   renders `release-notes.md`; and uploads `dist-release/` and
-   `release-notes.md` as a workflow artifact with zero write permissions.
-2. `publish-github-release` (`contents: write`, `id-token: write`): re-verifies
-   the immutable tag SHA, downloads the build artifact, verifies `SHA256SUMS`,
-   signs `SHA256SUMS` with pinned `cosign` (`SHA256SUMS.sigstore.json`), and
-   creates the GitHub Release (marking prerelease suffixes as prereleases) or
-   idempotently uploads only missing assets on reruns without overwriting
-   existing immutable assets.
+   runs on the ephemeral OCI runner (`chefgroep-ci-ephemeral` /
+   `chefgroep-ci-oci`), validates the tag shape, `origin/main` ancestry,
+   exact-head required check runs, and `milestone-evidence` artifact; proves
+   byte-reproducibility; builds both static tarballs and `SHA256SUMS`;
+   smoke-tests the native amd64 binaries; renders `release-notes.md`; and
+   uploads `dist-release/` and `release-notes.md` as a workflow artifact with
+   zero write permissions.
+2. `publish-github-release` (`contents: write`, `id-token: write`): runs on the
+   ephemeral OCI runner (`chefgroep-ci-ephemeral` / `chefgroep-ci-oci`),
+   re-verifies the immutable tag SHA, downloads the build artifact, verifies
+   `SHA256SUMS`, signs `SHA256SUMS` with pinned `cosign`
+   (`SHA256SUMS.sigstore.json`), and creates the GitHub Release (marking
+   prerelease suffixes as prereleases) or idempotently uploads only missing
+   assets on reruns without overwriting existing immutable assets.
 3. `publish-oci-image` (`contents: read`, `packages: write`, `id-token: write`):
-   re-verifies the immutable tag SHA, builds and pushes the multi-arch
-   `chef-relay` OCI image to GHCR with `--provenance=mode=max` and
-   `--sbom=true`, and signs the pushed manifest digest with pinned `cosign`.
+   runs on the `slo-cluster` self-hosted runner
+   (`["self-hosted", "Linux", "X64", "slo-cluster"]`) where a native Docker
+   daemon and `buildx` are available, with per-run isolated `DOCKER_CONFIG` and
+   `buildx` builder cleanup; re-verifies the immutable tag SHA, builds and
+   pushes the multi-arch `chef-relay` OCI image to GHCR with
+   `--provenance=mode=max` and `--sbom=true`, and signs the pushed manifest
+   digest with pinned `cosign`.
 
 The workflow is deliberately not a deploy pipeline. No long-lived signing keys
 are stored in GitHub Secrets; both publishing jobs use ephemeral GitHub OIDC

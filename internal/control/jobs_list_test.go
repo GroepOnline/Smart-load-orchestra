@@ -201,3 +201,105 @@ func TestListJobsValidationRejectsBadFilters(t *testing.T) {
 		})
 	}
 }
+
+type spyJobListAuxStore struct {
+	AuxStore
+	cardCalls     int
+	listCalls     int
+	batchCalls    int
+	lastPrimary   redisstore.JobFilterIndex
+	overrideCard  func([]redisstore.JobFilterIndex) ([]int64, error)
+	overrideBatch func([]string) ([]redisstore.LoadedEntity, error)
+}
+
+func (s *spyJobListAuxStore) JobFilterIndexCardinalities(ctx context.Context, indexes []redisstore.JobFilterIndex) ([]int64, error) {
+	s.cardCalls++
+	if s.overrideCard != nil {
+		return s.overrideCard(indexes)
+	}
+	return s.AuxStore.JobFilterIndexCardinalities(ctx, indexes)
+}
+
+func (s *spyJobListAuxStore) ListJobFilterIDs(ctx context.Context, idx redisstore.JobFilterIndex, cursor string, limit int) ([]string, string, error) {
+	s.listCalls++
+	s.lastPrimary = idx
+	return s.AuxStore.ListJobFilterIDs(ctx, idx, cursor, limit)
+}
+
+func (s *spyJobListAuxStore) LoadJobsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	s.batchCalls++
+	if s.overrideBatch != nil {
+		return s.overrideBatch(ids)
+	}
+	return s.AuxStore.LoadJobsBatch(ctx, ids)
+}
+
+func (s *spyJobListAuxStore) reset() {
+	s.cardCalls = 0
+	s.listCalls = 0
+	s.batchCalls = 0
+	s.lastPrimary = redisstore.JobFilterIndex{}
+}
+
+func TestListJobsDynamicIndexSelectionTieBreakAndShortCircuit(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	poolA, _, prf, src, _ := seedBasicInfra(t, h)
+
+	// Seed 3 historical succeeded jobs and 1 active running job in poolA / repo 1001 / tenant t-1.
+	for i := range 3 {
+		seedFilterTestJob(t, h, "t-1", poolA.ID, src.ID, prf.ID, 1001, domain.JobSucceeded, "hist-"+string(rune('a'+i)))
+	}
+	activeJob := seedFilterTestJob(t, h, "t-1", poolA.ID, src.ID, prf.ID, 1001, domain.JobRunning, "active-1")
+
+	spy := &spyJobListAuxStore{AuxStore: h.svc.deps.Aux}
+	h.svc.deps.Aux = spy
+
+	// 1. Single-filter skips ZCARD completely and loads batch in 1 call.
+	spy.reset()
+	stRunning := domain.JobRunning
+	page, err := h.svc.ListJobs(ctx, JobListFilter{State: &stRunning}, "", 50)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != activeJob.ID {
+		t.Fatalf("single-filter page=%+v err=%v", page, err)
+	}
+	if spy.cardCalls != 0 || spy.listCalls != 1 || spy.batchCalls != 1 {
+		t.Fatalf("single-filter calls: card=%d list=%d batch=%d, want 0/1/1", spy.cardCalls, spy.listCalls, spy.batchCalls)
+	}
+
+	// 2. Multi-filter pool_id + state=running picks :idx:state:running (card=1 < pool card=5).
+	spy.reset()
+	page, err = h.svc.ListJobs(ctx, JobListFilter{PoolID: &poolA.ID, State: &stRunning}, "", 50)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != activeJob.ID {
+		t.Fatalf("multi-filter running page=%+v err=%v", page, err)
+	}
+	if spy.cardCalls != 1 || spy.listCalls != 1 || spy.batchCalls != 1 {
+		t.Fatalf("multi-filter calls: card=%d list=%d batch=%d, want 1/1/1", spy.cardCalls, spy.listCalls, spy.batchCalls)
+	}
+	if spy.lastPrimary.Kind != redisstore.JobFilterState || spy.lastPrimary.State != domain.JobRunning {
+		t.Fatalf("selected primary = %+v, want state=running", spy.lastPrimary)
+	}
+
+	// 3. Multi-filter tie-break preserves repository_id > pool_id > tenant_id > state.
+	spy.reset()
+	repo1001 := int64(1001)
+	tenant := "t-1"
+	page, err = h.svc.ListJobs(ctx, JobListFilter{RepositoryID: &repo1001, PoolID: &poolA.ID, TenantID: &tenant}, "", 50)
+	if err != nil || len(page.Items) != 4 {
+		t.Fatalf("tie-break page len=%d err=%v", len(page.Items), err)
+	}
+	if spy.lastPrimary.Kind != redisstore.JobFilterRepository || spy.lastPrimary.RepositoryID != 1001 {
+		t.Fatalf("tie-break primary = %+v, want repository_id=1001", spy.lastPrimary)
+	}
+
+	// 4. Empty index short-circuits after 1 ZCARD call with 0 scan and 0 batch loads.
+	spy.reset()
+	stFailed := domain.JobFailed
+	page, err = h.svc.ListJobs(ctx, JobListFilter{PoolID: &poolA.ID, State: &stFailed}, "", 50)
+	if err != nil || len(page.Items) != 0 || page.Items == nil || page.NextCursor != "" {
+		t.Fatalf("empty short-circuit page=%#v err=%v", page, err)
+	}
+	if spy.cardCalls != 1 || spy.listCalls != 0 || spy.batchCalls != 0 {
+		t.Fatalf("empty short-circuit calls: card=%d list=%d batch=%d, want 1/0/0", spy.cardCalls, spy.listCalls, spy.batchCalls)
+	}
+}

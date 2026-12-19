@@ -8,11 +8,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	"github.com/coder/websocket"
 )
 
@@ -283,6 +285,81 @@ func TestReplayRequiresConfiguredApprovalScope(t *testing.T) {
 				t.Fatalf("replay status=%d want=%d body=%s", rec.Code, tc.want, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestListDeadLettersHTTPScopeAndRedaction(t *testing.T) {
+	svc, _ := env(t)
+	base := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	svc.deps.Replayer = &fakeDLQLister{
+		bySub: map[string][]webhook.DeadLetter{
+			"sub_1": {
+				{
+					ID:            "evt_1",
+					Endpoint:      "https://receiver.example/hook",
+					EventType:     "job.failed",
+					Payload:       []byte(`{"secret":"never-expose-payload"}`),
+					SecretRefs:    []string{"sec_ref_never_expose"},
+					StatusCode:    503,
+					LastError:     "downstream 503",
+					Attempts:      3,
+					FirstFailedAt: base,
+					LastFailedAt:  base.Add(time.Minute),
+				},
+			},
+		},
+	}
+	policy := controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+
+	// Unauthenticated -> 401.
+	hAuth := authedHandler(t, svc)
+	req := httptest.NewRequest(http.MethodGet, "/v1/telemetry/dlq/sub_1", nil)
+	rec := httptest.NewRecorder()
+	hAuth.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Missing scopes.Read -> 403.
+	writeOnlyAuth := auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) {
+		return &auth.Principal{Subject: "tester", Scopes: []string{"control:write"}}, nil
+	})
+	hWriteOnly, err := NewHandler(svc, writeOnlyAuth, telemetry.Config{}, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/v1/telemetry/dlq/sub_1", nil)
+	req.Header.Set("Authorization", "Bearer ok")
+	rec = httptest.NewRecorder()
+	hWriteOnly.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("missing read scope status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Authorized with scopes.Read -> 200 with redacted summary (no raw payload or secret refs).
+	readOnlyAuth := auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) {
+		return &auth.Principal{Subject: "tester", Scopes: []string{"control:read"}}, nil
+	})
+	hReadOnly, err := NewHandler(svc, readOnlyAuth, telemetry.Config{}, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = get(t, hReadOnly, "/v1/telemetry/dlq/sub_1?limit=1")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authorized list status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "never-expose-payload") || strings.Contains(body, "sec_ref_never_expose") {
+		t.Fatalf("DLQ list leaked sensitive fields: %s", body)
+	}
+	if !strings.Contains(body, `"event_id":"evt_1"`) || !strings.Contains(body, `"total_depth":1`) || !strings.Contains(body, `"payload_sha256"`) {
+		t.Fatalf("unexpected DLQ list body: %s", body)
+	}
+
+	// Invalid cursor -> 400.
+	rec = get(t, hReadOnly, "/v1/telemetry/dlq/sub_1?cursor=invalid")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid cursor status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

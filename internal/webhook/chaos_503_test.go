@@ -30,8 +30,9 @@ func TestM7UnavailableReceiverChaos(t *testing.T) {
 		body   string
 		status int
 	}
+	const subID = "sub_chaos_503"
 	got := make(chan capture, 8)
-	d, server, dlq := newTestDispatcher(t, func(w http.ResponseWriter, r *http.Request) {
+	d, server, dlq := newTestSubscriptionDispatcher(t, subID, func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil || signer.Verify(body, r.Header, now()) != nil {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -66,9 +67,13 @@ func TestM7UnavailableReceiverChaos(t *testing.T) {
 		advance(sec)
 		var result Result
 		if i == 0 {
-			result = d.Deliver(ctx, del)
+			var dlqErr error
+			result, dlqErr = d.DeliverWithRetries(ctx, subID, del, 1)
+			if dlqErr != nil {
+				t.Fatalf("dlqErr at +%ds: %v", sec, dlqErr)
+			}
 		} else {
-			result = d.Replay(ctx, del.ID)
+			result = d.ReplaySubscription(ctx, subID, del.ID)
 		}
 		if result.OK || !result.Retryable || result.StatusCode != http.StatusServiceUnavailable || result.Err == nil {
 			t.Fatalf("outage at +%ds: %+v", sec, result)
@@ -86,7 +91,7 @@ func TestM7UnavailableReceiverChaos(t *testing.T) {
 		}
 	}
 	advance(60)
-	result := d.Replay(ctx, del.ID)
+	result := d.ReplaySubscription(ctx, subID, del.ID)
 	if !result.OK || result.StatusCode != http.StatusNoContent || result.Err != nil {
 		t.Fatalf("recovery: %+v", result)
 	}
@@ -111,7 +116,7 @@ func TestM7UnavailableReceiverChaos(t *testing.T) {
 	if err != nil || len(items) != 0 {
 		t.Fatalf("recovered DLQ still contains an entry: %v %v", items, err)
 	}
-	if err := d.Replay(ctx, del.ID).Err; !errors.Is(err, ErrNotFound) {
+	if err := d.ReplaySubscription(ctx, subID, del.ID).Err; !errors.Is(err, ErrNotFound) {
 		t.Fatalf("replay after acknowledgement = %v", err)
 	}
 	select {

@@ -232,6 +232,8 @@ type AuxStore interface {
 	ListJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, cursor string, limit int) ([]string, string, error)
 	PruneJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, jobIDs ...string) error
 	ListJobFilterIDs(ctx context.Context, idx redisstore.JobFilterIndex, cursor string, limit int) ([]string, string, error)
+	JobFilterIndexCardinalities(ctx context.Context, indexes []redisstore.JobFilterIndex) ([]int64, error)
+	LoadJobsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 	PruneJobFilterIDs(ctx context.Context, idx redisstore.JobFilterIndex, jobIDs ...string) error
 	LoadTenantJobCounts(ctx context.Context, tenantID string) (queued, active int64, err error)
 }

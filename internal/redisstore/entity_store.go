@@ -518,19 +518,7 @@ func (s *EntityStore) loadDoc(ctx context.Context, entKey string) (json.RawMessa
 	if err != nil {
 		return nil, 0, fmt.Errorf("redisstore: load %q: %w", entKey, err)
 	}
-	if len(vals) != 2 || vals[0] == nil || vals[1] == nil {
-		return nil, 0, ErrNotFound
-	}
-	payloadStr, ok1 := vals[0].(string)
-	revStr, ok2 := vals[1].(string)
-	if !ok1 || !ok2 {
-		return nil, 0, fmt.Errorf("redisstore: malformed entity record at %q", entKey)
-	}
-	rev, err := strconv.ParseInt(revStr, 10, 64)
-	if err != nil || rev < 1 {
-		return nil, 0, fmt.Errorf("redisstore: invalid revision %q at %q", revStr, entKey)
-	}
-	return json.RawMessage(payloadStr), rev, nil
+	return parseEntityDocFields(entKey, vals)
 }
 
 func (s *EntityStore) createDoc(ctx context.Context, entKey, idxKey, id string, payload json.RawMessage) error {
