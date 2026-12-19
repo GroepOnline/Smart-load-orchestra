@@ -89,7 +89,7 @@ for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
   fi
 done
 
-# 3. Require ruff and lint Python tooling/tests.
+# 3. Require ruff and lint/format-check Python tooling/tests.
 if command -v ruff >/dev/null 2>&1; then
   py_files=()
   while IFS= read -r -d '' f; do
@@ -97,7 +97,10 @@ if command -v ruff >/dev/null 2>&1; then
     py_files+=("$f")
   done < <(git ls-files -z -- 'tools/*.py' 'scripts/*.py' 'scripts/tests/*.py')
   if (( ${#py_files[@]} > 0 )); then
-    if ! ruff check --isolated --select E4,E9,F,W "${py_files[@]}"; then
+    if ! ruff check "${py_files[@]}"; then
+      failures=1
+    fi
+    if ! ruff format --check "${py_files[@]}"; then
       failures=1
     fi
   fi

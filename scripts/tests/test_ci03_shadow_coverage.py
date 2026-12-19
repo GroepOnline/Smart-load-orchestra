@@ -39,7 +39,9 @@ class ShadowCoverageTest(unittest.TestCase):
         return path
 
     def test_positive_fixture_has_full_required_gate_coverage(self):
-        result = self.run_check(FIXTURES / "incumbent.jsonl", FIXTURES / "orchestrator.jsonl")
+        result = self.run_check(
+            FIXTURES / "incumbent.jsonl", FIXTURES / "orchestrator.jsonl"
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("coverage=100%", result.stdout)
         self.assertIn("live_branch_protection=verified", result.stdout)
@@ -73,7 +75,10 @@ class ShadowCoverageTest(unittest.TestCase):
             cohort=cohort,
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("verified live_branch_protection requires verification_evidence", result.stderr)
+        self.assertIn(
+            "verified live_branch_protection requires verification_evidence",
+            result.stderr,
+        )
 
     def test_missing_required_gate_fails_closed(self):
         tmp = Path(tempfile.mkdtemp(prefix="ci03-shadow-coverage-"))
