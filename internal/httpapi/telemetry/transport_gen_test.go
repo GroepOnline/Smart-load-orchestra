@@ -825,6 +825,24 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !ProblemCodeUnknownSecretProvider.Valid() {
 		t.Errorf("ProblemCodeUnknownSecretProvider should be valid")
 	}
+	if ProblemFailureClass("m0-invalid").Valid() {
+		t.Errorf("invalid ProblemFailureClass should be rejected")
+	}
+	if !ProblemFailureClassDownstreamRejected.Valid() {
+		t.Errorf("ProblemFailureClassDownstreamRejected should be valid")
+	}
+	if !ProblemFailureClassDownstreamRetryable.Valid() {
+		t.Errorf("ProblemFailureClassDownstreamRetryable should be valid")
+	}
+	if !ProblemFailureClassInternalError.Valid() {
+		t.Errorf("ProblemFailureClassInternalError should be valid")
+	}
+	if !ProblemFailureClassInvalidEndpoint.Valid() {
+		t.Errorf("ProblemFailureClassInvalidEndpoint should be valid")
+	}
+	if !ProblemFailureClassNotFound.Valid() {
+		t.Errorf("ProblemFailureClassNotFound should be valid")
+	}
 	if RuntimeAttemptHandoffMode("m0-invalid").Valid() {
 		t.Errorf("invalid RuntimeAttemptHandoffMode should be rejected")
 	}
