@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7e1b4032f263164abfdca9d194f4d959d5b46ad2",
-  "base_tree_sha": "b7c4dbec736c7f99b866cc96e265df24e723a5a5",
-  "diff_digest_sha256": "cc7518fcd9dae92083ee14eeb71617ca5a82a59da32bfc95a9b40e03f30f9120",
+  "base_sha": "f47c8ed445e12400532bd7e7c48f2a06114431dc",
+  "base_tree_sha": "cd255b0b0d9d73db651aad0127d2803b5fa795d3",
+  "diff_digest_sha256": "51f2bcd4dcb016b94660d5c985d5c4cd00552bb4c3f27db92ca289f4416c4f86",
   "checks": [
     "domain-proof",
     "go-build",
@@ -24,17 +24,17 @@
     {
       "path": ".github/workflows/release.yml",
       "status": "M",
-      "sha256": "03e8cd67e397c2c294bd0ae69001974583d652e908dc4248f461ae923af353bc"
+      "sha256": "818b1a77c86ab1b693376a35b5f6b954214edbbb42127be6c07c46045ac92475"
     },
     {
       "path": "docs/RELEASE.md",
       "status": "M",
-      "sha256": "a160a0e968b066343439df404501b352d46e7dc2e2a569371613ad626265a417"
+      "sha256": "5a9cbef6d08fe7be34bd1bdd2fb76f7b404bbff1858399326873b12a63842db0"
     },
     {
       "path": "scripts/tests/test_release_automation.py",
       "status": "M",
-      "sha256": "3b621b5cd6fd33e19a5c5b5a2519a5c3fdaf4239c15a5965fe92ea6683ffae39"
+      "sha256": "3cceaa8da7b8e4157ce6e5423d57ddda7cf793a928ac57dc3ce442570d245e5e"
     },
     {
       "path": "scripts/tests/test_release_checks.py",
