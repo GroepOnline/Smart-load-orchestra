@@ -20,6 +20,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
+	"github.com/redis/go-redis/v9"
 )
 
 // Config carries Class-C telemetry read limits; chef-server injects control-plane values.
@@ -163,32 +164,36 @@ func paginateLogFields(fields map[string]string, after int64, limit int) ([]tele
 	return items, false
 }
 
-func (r redisReadModel) AttemptLogsPage(ctx context.Context, poolID, attemptID string, after int64, limit int) ([]telemetryhttp.LogRecord, bool, error) {
-	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+func attemptLogMaxOffset(ctx context.Context, c redis.Cmdable, key string) (int64, bool, error) {
+	raw, err := c.HGet(ctx, key, "log_max_offset").Result()
+	if errors.Is(err, redis.Nil) {
+		return 0, false, nil
+	}
 	if err != nil {
+		return 0, false, err
+	}
+	maxOff, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || maxOff < 0 {
+		return 0, false, nil
+	}
+	return maxOff, true, nil
+}
+
+func tailShortCircuit(ctx context.Context, c redis.Cmdable, key string, start int64, items []telemetryhttp.LogRecord) ([]telemetryhttp.LogRecord, bool, error) {
+	maxOff, ok, err := attemptLogMaxOffset(ctx, c, key)
+	if err != nil || !ok {
 		return nil, false, err
 	}
-	if limit <= 0 || after >= math.MaxInt {
-		return []telemetryhttp.LogRecord{}, false, nil
+	if start > maxOff {
+		return []telemetryhttp.LogRecord{}, true, nil
 	}
-	c, err := r.slots.Cmdable(ctx, key)
-	if err != nil {
-		return nil, false, err
+	if len(items) > 0 && start+int64(len(items))-1 == maxOff {
+		return items, true, nil
 	}
-	start := after + 1
-	if start < 0 {
-		start = 0
-	}
-	logKey := key + ":logs"
-	fields := attemptLogRangeFields(start, limit)
-	vals, err := c.HMGet(ctx, logKey, fields...).Result()
-	if err != nil {
-		return nil, false, err
-	}
-	items, complete := parseContiguousLogPage(start, limit, len(fields), vals)
-	if complete {
-		return items, len(fields) > limit, nil
-	}
+	return nil, false, nil
+}
+
+func attemptLogsFallback(ctx context.Context, c redis.Cmdable, logKey string, after, start int64, limit int, items []telemetryhttp.LogRecord) ([]telemetryhttp.LogRecord, bool, error) {
 	total, err := c.HLen(ctx, logKey).Result()
 	if err != nil {
 		return nil, false, err
@@ -205,6 +210,35 @@ func (r redisReadModel) AttemptLogsPage(ctx context.Context, poolID, attemptID s
 	}
 	paged, hasMore := paginateLogFields(all, after, limit)
 	return paged, hasMore, nil
+}
+
+func (r redisReadModel) AttemptLogsPage(ctx context.Context, poolID, attemptID string, after int64, limit int) ([]telemetryhttp.LogRecord, bool, error) {
+	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return nil, false, err
+	}
+	if limit <= 0 || after >= math.MaxInt {
+		return []telemetryhttp.LogRecord{}, false, nil
+	}
+	c, err := r.slots.Cmdable(ctx, key)
+	if err != nil {
+		return nil, false, err
+	}
+	start := max(after+1, 0)
+	logKey := key + ":logs"
+	fields := attemptLogRangeFields(start, limit)
+	vals, err := c.HMGet(ctx, logKey, fields...).Result()
+	if err != nil {
+		return nil, false, err
+	}
+	items, complete := parseContiguousLogPage(start, limit, len(fields), vals)
+	if complete {
+		return items, len(fields) > limit, nil
+	}
+	if page, done, err := tailShortCircuit(ctx, c, key, start, items); err != nil || done {
+		return page, false, err
+	}
+	return attemptLogsFallback(ctx, c, logKey, after, start, limit, items)
 }
 
 func (r redisReadModel) AttemptRuntime(ctx context.Context, poolID, attemptID string) (map[string]string, error) {
