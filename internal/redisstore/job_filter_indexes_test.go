@@ -253,3 +253,163 @@ func TestBackfillJobSecondaryIndexesFailsOnRetryExhaustionWithoutMarker(t *testi
 		t.Fatalf("completion marker err = %v; want redis.Nil (marker must not be written)", markerErr)
 	}
 }
+
+func TestJobFilterIndexCardinalitiesAndLoadJobsBatch(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+
+	// Empty inputs are no-ops.
+	if counts, err := env.entities.JobFilterIndexCardinalities(ctx, nil); err != nil || len(counts) != 0 {
+		t.Fatalf("empty JobFilterIndexCardinalities = (%v, %v), want (nil, nil)", counts, err)
+	}
+	if loaded, err := env.entities.LoadJobsBatch(ctx, nil); err != nil || len(loaded) != 0 {
+		t.Fatalf("empty LoadJobsBatch = (%v, %v), want (nil, nil)", loaded, err)
+	}
+
+	// Invalid filter index or ID returns validation error.
+	if _, err := env.entities.JobFilterIndexCardinalities(ctx, []JobFilterIndex{{Kind: JobFilterIndexKind("unknown")}}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("invalid index err = %v, want ErrBadInput", err)
+	}
+	if _, err := env.entities.LoadJobsBatch(ctx, []string{""}); !errors.Is(err, ErrKey) {
+		t.Fatalf("invalid id err = %v, want ErrKey", err)
+	}
+
+	// Seed 2 jobs in different states and verify pipelined ZCARD counts.
+	j1 := testIndexedJob("job_01J00000000000000000000101", "t-batch", domain.JobQueued, 1, 3001, 0, "", "b-1", true)
+	j1.PoolID = "pl_01J00000000000000000000001"
+	j2 := testIndexedJob("job_01J00000000000000000000102", "t-batch", domain.JobRunning, 1, 3001, 0, "", "b-2", true)
+	j2.PoolID = "pl_01J00000000000000000000001"
+	if err := env.entities.CreateJobAdmission(ctx, mustMarshalJob(t, j1), "t-batch", "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.CreateJobAdmission(ctx, mustMarshalJob(t, j2), "t-batch", "active", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	counts, err := env.entities.JobFilterIndexCardinalities(ctx, []JobFilterIndex{
+		{Kind: JobFilterRepository, RepositoryID: 3001},
+		{Kind: JobFilterPool, PoolID: j1.PoolID},
+		{Kind: JobFilterState, State: domain.JobRunning},
+		{Kind: JobFilterState, State: domain.JobFailed},
+	})
+	if err != nil {
+		t.Fatalf("JobFilterIndexCardinalities: %v", err)
+	}
+	if !slices.Equal(counts, []int64{2, 2, 1, 0}) {
+		t.Fatalf("counts = %v, want [2 2 1 0]", counts)
+	}
+
+	// LoadJobsBatch preserves positional order and marks absent IDs Found=false.
+	missingID := "job_01J00000000000000000000999"
+	loaded, err := env.entities.LoadJobsBatch(ctx, []string{j2.ID, missingID, j1.ID})
+	if err != nil {
+		t.Fatalf("LoadJobsBatch: %v", err)
+	}
+	if len(loaded) != 3 {
+		t.Fatalf("LoadJobsBatch len = %d, want 3", len(loaded))
+	}
+	if !loaded[0].Found || loaded[0].ID != j2.ID || loaded[0].Revision != 1 {
+		t.Fatalf("loaded[0] = %+v, want found j2 rev 1", loaded[0])
+	}
+	if loaded[1].Found || loaded[1].ID != missingID {
+		t.Fatalf("loaded[1] = %+v, want not found", loaded[1])
+	}
+	if !loaded[2].Found || loaded[2].ID != j1.ID || loaded[2].Revision != 1 {
+		t.Fatalf("loaded[2] = %+v, want found j1 rev 1", loaded[2])
+	}
+
+	// Verify chunking when caller passes more than maxJobBatchLoadChunk IDs.
+	const totalIDs = maxJobBatchLoadChunk + 44
+	manyIDs := make([]string, totalIDs)
+	for i := range totalIDs {
+		if i%2 == 0 {
+			manyIDs[i] = j1.ID
+		} else {
+			manyIDs[i] = missingID
+		}
+	}
+	chunked, err := env.entities.LoadJobsBatch(ctx, manyIDs)
+	if err != nil {
+		t.Fatalf("chunked LoadJobsBatch: %v", err)
+	}
+	if len(chunked) != totalIDs {
+		t.Fatalf("chunked len = %d, want %d", len(chunked), totalIDs)
+	}
+	for i, item := range chunked {
+		wantFound := i%2 == 0
+		if item.Found != wantFound || item.ID != manyIDs[i] {
+			t.Fatalf("chunked[%d] = %+v, want ID=%s Found=%v", i, item, manyIDs[i], wantFound)
+		}
+	}
+
+	// Malformed revision in entity hash fails LoadJobsBatch.
+	badKey, err := EntitySlotKey(domain.KindJob, j1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := env.entities.pin.Cmdable(ctx, badKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.HSet(ctx, badKey, "rev", "not-a-number").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.LoadJobsBatch(ctx, []string{j1.ID}); err == nil || !strings.Contains(err.Error(), "invalid revision") {
+		t.Fatalf("LoadJobsBatch with malformed revision err = %v, want error containing %q", err, "invalid revision")
+	}
+}
+
+func TestLoadJobsBatchRejectsPartialAndEmptyPayloadHashes(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+
+	cases := []struct {
+		name   string
+		jobID  string
+		fields []any
+	}{
+		{
+			name:   "only rev field present",
+			jobID:  "job_01J00000000000000000000201",
+			fields: []any{"rev", "1"},
+		},
+		{
+			name:   "only payload field present",
+			jobID:  "job_01J00000000000000000000202",
+			fields: []any{"payload", `{"id":"job_01J00000000000000000000202"}`},
+		},
+		{
+			name:   "empty payload string with valid rev",
+			jobID:  "job_01J00000000000000000000203",
+			fields: []any{"payload", "", "rev", "1"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entKey, err := EntitySlotKey(domain.KindJob, tc.jobID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd, err := env.entities.pin.Cmdable(ctx, entKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.HSet(ctx, entKey, tc.fields...).Err(); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := env.entities.LoadJobsBatch(ctx, []string{tc.jobID})
+			if err == nil || !strings.Contains(err.Error(), "malformed entity record") {
+				t.Fatalf("LoadJobsBatch(%s) = (%+v, %v), want error containing %q", tc.name, loaded, err, "malformed entity record")
+			}
+			if errors.Is(err, ErrNotFound) {
+				t.Fatalf("LoadJobsBatch(%s) returned ErrNotFound, want malformed record error", tc.name)
+			}
+		})
+	}
+
+	// Direct length-mismatch guard in parseEntityDocFields.
+	if _, _, err := parseEntityDocFields("ent:key", []any{"only-one"}); err == nil || !strings.Contains(err.Error(), "malformed entity record") {
+		t.Fatalf("parseEntityDocFields(len=1) err = %v, want error containing %q", err, "malformed entity record")
+	}
+}

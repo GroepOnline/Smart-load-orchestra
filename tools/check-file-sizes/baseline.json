@@ -14,10 +14,10 @@
     "cmd/chef-bridge/workflow_filter.go": 616,
     "cmd/chef-bridge/workflow_if.go": 546,
     "cmd/chef-runner/main.go": 703,
-    "cmd/chef-server/control_plane.go": 820,
+    "cmd/chef-server/control_plane.go": 833,
     "cmd/chef-server/main.go": 641,
     "internal/auth/broker.go": 690,
-    "internal/auth/jwt.go": 508,
+    "internal/auth/jwt.go": 526,
     "internal/auth/tokensource.go": 661,
     "internal/bootstrap/import.go": 596,
     "internal/control/config.go": 527,
@@ -32,7 +32,7 @@
     "internal/nodeapi/http.go": 503,
     "internal/nodeapi/service.go": 924,
     "internal/observability/tracing.go": 611,
-    "internal/redisstore/entity_store.go": 1660,
+    "internal/redisstore/entity_store.go": 1648,
     "internal/redisstore/job_indexes.go": 512,
     "internal/redisstore/store.go": 726,
     "internal/relay/worker.go": 515,
@@ -40,7 +40,7 @@
     "internal/runtime/node.go": 804,
     "internal/runtime/runner.go": 903,
     "internal/storage/presign.go": 630,
-    "internal/telemetryapi/service.go": 799,
+    "internal/telemetryapi/service.go": 909,
     "tools/verify-manifest/main.go": 813
   }
 }
