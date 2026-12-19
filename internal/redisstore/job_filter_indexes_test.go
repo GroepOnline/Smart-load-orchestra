@@ -354,7 +354,62 @@ func TestJobFilterIndexCardinalitiesAndLoadJobsBatch(t *testing.T) {
 	if err := cmd.HSet(ctx, badKey, "rev", "not-a-number").Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.entities.LoadJobsBatch(ctx, []string{j1.ID}); err == nil {
-		t.Fatal("LoadJobsBatch with malformed revision succeeded, want error")
+	if _, err := env.entities.LoadJobsBatch(ctx, []string{j1.ID}); err == nil || !strings.Contains(err.Error(), "invalid revision") {
+		t.Fatalf("LoadJobsBatch with malformed revision err = %v, want error containing %q", err, "invalid revision")
+	}
+}
+
+func TestLoadJobsBatchRejectsPartialAndEmptyPayloadHashes(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+
+	cases := []struct {
+		name   string
+		jobID  string
+		fields []any
+	}{
+		{
+			name:   "only rev field present",
+			jobID:  "job_01J00000000000000000000201",
+			fields: []any{"rev", "1"},
+		},
+		{
+			name:   "only payload field present",
+			jobID:  "job_01J00000000000000000000202",
+			fields: []any{"payload", `{"id":"job_01J00000000000000000000202"}`},
+		},
+		{
+			name:   "empty payload string with valid rev",
+			jobID:  "job_01J00000000000000000000203",
+			fields: []any{"payload", "", "rev", "1"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entKey, err := EntitySlotKey(domain.KindJob, tc.jobID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd, err := env.entities.pin.Cmdable(ctx, entKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.HSet(ctx, entKey, tc.fields...).Err(); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := env.entities.LoadJobsBatch(ctx, []string{tc.jobID})
+			if err == nil || !strings.Contains(err.Error(), "malformed entity record") {
+				t.Fatalf("LoadJobsBatch(%s) = (%+v, %v), want error containing %q", tc.name, loaded, err, "malformed entity record")
+			}
+			if errors.Is(err, ErrNotFound) {
+				t.Fatalf("LoadJobsBatch(%s) returned ErrNotFound, want malformed record error", tc.name)
+			}
+		})
+	}
+
+	// Direct length-mismatch guard in parseEntityDocFields.
+	if _, _, err := parseEntityDocFields("ent:key", []any{"only-one"}); err == nil || !strings.Contains(err.Error(), "malformed entity record") {
+		t.Fatalf("parseEntityDocFields(len=1) err = %v, want error containing %q", err, "malformed entity record")
 	}
 }

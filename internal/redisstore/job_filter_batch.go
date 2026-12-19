@@ -26,12 +26,18 @@ type LoadedEntity struct {
 }
 
 func parseEntityDocFields(entKey string, vals []any) (json.RawMessage, int64, error) {
-	if len(vals) != 2 || vals[0] == nil || vals[1] == nil {
+	if len(vals) != 2 {
+		return nil, 0, fmt.Errorf("redisstore: malformed entity record at %q", entKey)
+	}
+	if vals[0] == nil && vals[1] == nil {
 		return nil, 0, ErrNotFound
+	}
+	if vals[0] == nil || vals[1] == nil {
+		return nil, 0, fmt.Errorf("redisstore: malformed entity record at %q", entKey)
 	}
 	payloadStr, ok1 := vals[0].(string)
 	revStr, ok2 := vals[1].(string)
-	if !ok1 || !ok2 {
+	if !ok1 || !ok2 || payloadStr == "" {
 		return nil, 0, fmt.Errorf("redisstore: malformed entity record at %q", entKey)
 	}
 	rev, err := strconv.ParseInt(revStr, 10, 64)
