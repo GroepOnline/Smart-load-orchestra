@@ -883,6 +883,11 @@ func mirrorAppendAttemptLogs(f *fakeServer, keys, args []string) (any, *replyErr
 	for i := 0; i < count; i++ {
 		logs[strconv.FormatInt(offset+int64(i), 10)] = args[8+i]
 	}
+	maxOff := offset + int64(count) - 1
+	prevMax, err := strconv.ParseInt(att["log_max_offset"], 10, 64)
+	if err != nil || maxOff > prevMax {
+		att["log_max_offset"] = strconv.FormatInt(maxOff, 10)
+	}
 	return int64(count), nil
 }
 
