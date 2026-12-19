@@ -77,6 +77,13 @@ func idGetCmd(name, template string) commandFunc {
 	return func(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
 		fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 		fs.SetOutput(stderr)
+		argName := "<id>"
+		if name == "job" {
+			argName = "<job-id>"
+		}
+		setFlagUsage(fs, usageSpec{
+			UsageLines: []string{fmt.Sprintf("chef-cli %s %s [flags]", name, argName)},
+		})
 		endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, pflag.ErrHelp) {
@@ -132,6 +139,45 @@ func jobFlagTakesValue(flag string) bool {
 	}
 }
 
+func isJobHelpRequest(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return false
+		}
+		if arg == "-h" || arg == "--help" {
+			return true
+		}
+		if strings.HasPrefix(arg, "-") {
+			if !strings.Contains(arg, "=") && jobFlagTakesValue(arg) && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		return arg == "help"
+	}
+	return false
+}
+
+func printJobUsage(w io.Writer) {
+	fs := pflag.NewFlagSet("job", pflag.ContinueOnError)
+	fs.SetOutput(w)
+	fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	writeFlagUsage(fs, usageSpec{
+		UsageLines: []string{
+			"chef-cli job <job-id> [flags]",
+			"chef-cli job list [flags]",
+			"chef-cli job cancel <job-id> [flags]",
+			"chef-cli job retry <job-id> [flags]",
+		},
+		Subcommands: []subcommandUsage{
+			{Name: "list", Desc: "List jobs with optional state, tenant, repository, pool, and pagination filters"},
+			{Name: "cancel", Desc: "Cancel a job (supports --idempotency-key, --dry-run)"},
+			{Name: "retry", Desc: "Retry a job (supports --idempotency-key, --dry-run, --expected-dispatch-mode)"},
+		},
+	})
+}
+
 func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if action, remaining, ok := extractJobAction(args); ok {
 		if action == "list" {
@@ -139,12 +185,19 @@ func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		}
 		return jobActionCmd(ctx, action, remaining, stdout, stderr)
 	}
+	if isJobHelpRequest(args) {
+		printJobUsage(stderr)
+		return nil
+	}
 	return idGetCmd("job", "/v1/control/jobs/{id}")(ctx, args, stdin, stdout, stderr)
 }
 
 func jobListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("job list", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
+	setFlagUsage(fs, usageSpec{
+		UsageLines: []string{"chef-cli job list [flags]"},
+	})
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	state := fs.String("state", "", "filter by job state (queued, dispatching, running, reconciling, succeeded, failed, cancelled)")
 	tenantID := fs.String("tenant-id", "", "filter by tenant_id")
@@ -233,6 +286,9 @@ func parseJobActionRequest(action string, args []string, stderr io.Writer) (jobA
 	var zero jobActionRequest
 	fs := pflag.NewFlagSet("job "+action, pflag.ContinueOnError)
 	fs.SetOutput(stderr)
+	setFlagUsage(fs, usageSpec{
+		UsageLines: []string{fmt.Sprintf("chef-cli job %s <job-id> [flags]", action)},
+	})
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	keyHelp := "replay-safe Idempotency-Key header (randomly generated with replay hint when omitted)"
 	if action == "cancel" {
@@ -300,6 +356,10 @@ func buildJobActionURL(endpoint, path string, dryRun bool, expectedDispatchMode 
 	return rawurl, nil
 }
 
+func isRetryableHTTPStatus(statusCode int) bool {
+	return statusCode == http.StatusTooManyRequests || (statusCode >= http.StatusInternalServerError && statusCode <= 599)
+}
+
 func jobActionCmd(ctx context.Context, action string, args []string, stdout, stderr io.Writer) error {
 	req, err := parseJobActionRequest(action, args, stderr)
 	if errors.Is(err, errHelpShown) {
@@ -311,20 +371,18 @@ func jobActionCmd(ctx context.Context, action string, args []string, stdout, std
 	hdr := http.Header{"Idempotency-Key": {req.idempotencyKey}}
 	res, err := apiDo(ctx, http.MethodPost, req.rawurl, nil, hdr, req.dryRun)
 	if err != nil {
-		if req.generatedKey {
-			return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, req.idempotencyKey)
-		}
-		return err
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
 	}
 	body, err := readBody(res)
 	if err != nil {
-		if req.generatedKey {
-			return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, req.idempotencyKey)
-		}
-		return err
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodPost, req.path, res, body)
+		err := responseError(http.MethodPost, req.path, res, body)
+		if isRetryableHTTPStatus(res.StatusCode) {
+			return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		}
+		return err
 	}
 	return writeBody(stdout, body)
 }
@@ -414,6 +472,9 @@ func importConfigCmd(ctx context.Context, args []string, stdin io.Reader, stdout
 func validateBootstrapCmd(_ context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("validate-bootstrap", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
+	setFlagUsage(fs, usageSpec{
+		UsageLines: []string{"chef-cli validate-bootstrap <bootstrap-dir> [flags]"},
+	})
 	schemas := fs.String("schemas", "", "directory containing the 20 domain *.schema.json files (required)")
 	asJSON := fs.Bool("json", false, "emit a machine-readable validation report")
 	if err := fs.Parse(args); err != nil {

@@ -233,6 +233,164 @@ func TestJobActionValidationAndErrors(t *testing.T) {
 	}
 }
 
+func TestJobHelpAndPositionalUsage(t *testing.T) {
+	isolateEnv(t)
+
+	for _, args := range [][]string{
+		{"job", "--help"},
+		{"job", "-h"},
+		{"job", "help"},
+		{"job", "--endpoint", "http://127.0.0.1:1", "--help"},
+	} {
+		_, stderr, err := runCLI(t, args, "")
+		if err != nil {
+			t.Fatalf("%v returned error %v; want nil", args, err)
+		}
+		for _, want := range []string{
+			"Usage:",
+			"chef-cli job <job-id>",
+			"chef-cli job list",
+			"chef-cli job cancel <job-id>",
+			"chef-cli job retry <job-id>",
+			"Subcommands:",
+			"--endpoint",
+		} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("%v help output missing %q:\n%s", args, want, stderr)
+			}
+		}
+	}
+
+	// "--" allows inspecting a job whose literal ID is "help".
+	var seenPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"help"}`)
+	}))
+	defer server.Close()
+	if _, _, err := runCLI(t, []string{"job", "--endpoint", server.URL, "--", "help"}, ""); err != nil {
+		t.Fatalf("job -- help failed: %v", err)
+	}
+	if seenPath != "/v1/control/jobs/help" {
+		t.Fatalf("job -- help path = %q; want /v1/control/jobs/help", seenPath)
+	}
+
+	for _, tc := range []struct {
+		args      []string
+		wantUsage string
+		wantFlag  string
+	}{
+		{[]string{"job", "cancel", "--help"}, "chef-cli job cancel <job-id>", "--idempotency-key"},
+		{[]string{"job", "retry", "--help"}, "chef-cli job retry <job-id>", "--expected-dispatch-mode"},
+		{[]string{"job", "list", "--help"}, "chef-cli job list", "--state"},
+		{[]string{"apply", "--help"}, "chef-cli apply <resource-path>", "--file"},
+		{[]string{"validate", "--help"}, "chef-cli validate <instance-file>", "--schema"},
+		{[]string{"validate-bootstrap", "--help"}, "chef-cli validate-bootstrap <bootstrap-dir>", "--schemas"},
+		{[]string{"attempt", "--help"}, "chef-cli attempt <id>", "--endpoint"},
+		{[]string{"enrollment", "--help"}, "chef-cli enrollment <id>", "--endpoint"},
+	} {
+		_, stderr, err := runCLI(t, tc.args, "")
+		if err != nil {
+			t.Errorf("%v returned error %v; want nil", tc.args, err)
+			continue
+		}
+		usageIdx := strings.Index(stderr, tc.wantUsage)
+		flagIdx := strings.Index(stderr, tc.wantFlag)
+		if usageIdx < 0 || flagIdx < 0 || usageIdx >= flagIdx {
+			t.Errorf("%v help should print %q before %q:\n%s", tc.args, tc.wantUsage, tc.wantFlag, stderr)
+		}
+	}
+}
+
+func TestJobRetryReplayHintsByHTTPStatus(t *testing.T) {
+	isolateEnv(t)
+
+	retryableStatuses := []int{
+		http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+	}
+	for _, status := range retryableStatuses {
+		var (
+			mu      sync.Mutex
+			lastKey string
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			lastKey = r.Header.Get("Idempotency-Key")
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"type":     "about:blank",
+				"title":    http.StatusText(status),
+				"status":   status,
+				"code":     "ERR_TRANSIENT",
+				"detail":   "control plane temporarily overloaded",
+				"instance": "/v1/control/jobs/job_01/retry",
+			})
+		}))
+
+		_, _, err := runCLI(t, []string{"job", "retry", "job_01", "--endpoint", server.URL}, "")
+		mu.Lock()
+		sentKey := lastKey
+		mu.Unlock()
+		if err == nil {
+			server.Close()
+			t.Fatalf("HTTP %d succeeded; want error", status)
+		}
+		if !strings.HasPrefix(sentKey, "cli-retry-") {
+			server.Close()
+			t.Fatalf("HTTP %d Idempotency-Key = %q; want cli-retry-*", status, sentKey)
+		}
+		wantHint := "(retry safely with --idempotency-key " + sentKey + ")"
+		if !strings.Contains(err.Error(), wantHint) {
+			t.Errorf("HTTP %d error = %q; want replay hint %q", status, err.Error(), wantHint)
+		}
+		if !strings.Contains(err.Error(), "[ERR_TRANSIENT]") {
+			t.Errorf("HTTP %d error = %q; want formatted RFC 9457 code", status, err.Error())
+		}
+
+		// Explicit key omits the generated-key replay hint.
+		_, _, err = runCLI(t, []string{"job", "retry", "job_01", "--idempotency-key", "explicit-retry-k1", "--endpoint", server.URL}, "")
+		server.Close()
+		if err == nil || strings.Contains(err.Error(), "retry safely") {
+			t.Errorf("HTTP %d with explicit key = %v; want error without replay hint", status, err)
+		}
+	}
+
+	nonRetryableStatuses := []int{
+		http.StatusBadRequest,
+		http.StatusNotFound,
+		http.StatusConflict,
+	}
+	for _, status := range nonRetryableStatuses {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"type":     "about:blank",
+				"title":    http.StatusText(status),
+				"status":   status,
+				"code":     "ERR_REJECTED",
+				"detail":   "request rejected",
+				"instance": "/v1/control/jobs/job_01/retry",
+			})
+		}))
+		_, _, err := runCLI(t, []string{"job", "retry", "job_01", "--endpoint", server.URL}, "")
+		server.Close()
+		if err == nil {
+			t.Fatalf("HTTP %d succeeded; want error", status)
+		}
+		if strings.Contains(err.Error(), "--idempotency-key cli-retry-") || strings.Contains(err.Error(), "retry safely") {
+			t.Errorf("HTTP %d error = %q; want no replay hint on non-retryable 4xx", status, err.Error())
+		}
+	}
+}
+
 func TestImportConfigCommand(t *testing.T) {
 	isolateEnv(t)
 	var got applyRequest
