@@ -1,13 +1,16 @@
 {
   "schema_version": 1,
   "workflows": {
-    ".github/workflows/verify.yml": "dedc909e472e6159ed539ec4823a7bfd7d2f196d47599fd47b84173ddd3b0df7",
-    ".github/workflows/hygiene.yml": "5ce08c6ef5d13e2c96ad152e4df8a240d2a3d5a697c358fa06961df67ba2a3ba"
+    ".github/workflows/verify.yml": "6b58ae2e907bd4efbd034a1797e93a66fc07ca5f990de50dc0aafb6f92bb05e6",
+    ".github/workflows/hygiene.yml": "36d662a340d147d8f142cccf42e2f865bcc689a6bd5525f1605cf0530aeeebe6"
   },
   "contract_workflows": {
-    ".github/workflows/error-to-insight.yml": "4b9c0b19125b4a885e1e473fd2b98b7f02f75b24795c34861314c8eb598834ce"
+    ".github/workflows/error-to-insight.yml": "ce8f38f63e7beb71f3b7c49f2e5c19320b2a7ac71027a02cbb2cbe3c85d8e754"
   },
   "contract_scripts": {
-    "scripts/error_to_insight_sentinel.py": "8a7702b303183435c60889f574cbc682d05a5275ae7ef2f58956d163dbf3f209"
+    "tools/error-to-insight-sentinel/sentinel.go": "e5fa485add631142caa3eff06188e9990e6bb91b5c62ead2777dca8aef3c15fa",
+    "tools/error-to-insight-sentinel/trust.go": "361701c7497a292df63e901b2e52fd9078e8851bc462911ba8da4fbdc88580db",
+    "tools/error-to-insight-sentinel/collect.go": "49f5a2fa1eec5e065f4952d3669e23a5fbe8b8e069b3d053a66fa215d0d1d8ab",
+    "tools/error-to-insight-sentinel/main.go": "f856dcba20cd61e85dc7c53d5aa27e14a40d8709ba195016099283394a7b7e76"
   }
 }

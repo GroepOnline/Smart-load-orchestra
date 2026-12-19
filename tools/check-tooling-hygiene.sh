@@ -89,29 +89,21 @@ for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
   fi
 done
 
-# 3. Require ruff and lint Python tooling/tests.
-if command -v ruff >/dev/null 2>&1; then
-  py_files=()
-  while IFS= read -r -d '' f; do
-    [ -e "$f" ] || continue
-    py_files+=("$f")
-  done < <(git ls-files -z -- 'tools/*.py' 'scripts/*.py' 'scripts/tests/*.py')
-  if (( ${#py_files[@]} > 0 )); then
+# 3. If any tracked Python tooling/tests exist, require ruff and lint them.
+py_files=()
+while IFS= read -r -d '' f; do
+  [ -e "$f" ] || continue
+  py_files+=("$f")
+done < <(git ls-files -z -- 'tools/*.py' 'scripts/*.py' 'scripts/tests/*.py')
+if (( ${#py_files[@]} > 0 )); then
+  if command -v ruff >/dev/null 2>&1; then
     if ! ruff check --isolated --select E4,E9,F,W "${py_files[@]}"; then
       failures=1
     fi
-  fi
-  if [ -f "tools/next-semver.py" ]; then
-    if ! ruff check --isolated --select E,F,W,C901,PLR0912,TRY003,EM102 tools/next-semver.py; then
-      failures=1
-    fi
   else
-    echo "FAIL: tools/next-semver.py is missing (cannot run strict ruff check)" >&2
+    echo "FAIL: ruff is required on PATH for Python lint checks" >&2
     failures=1
   fi
-else
-  echo "FAIL: ruff is required on PATH for Python lint checks" >&2
-  failures=1
 fi
 
 # 4. Require shellcheck and lint tracked shell scripts.

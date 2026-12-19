@@ -54,6 +54,11 @@ jobs:
       - name: Ensure GitHub CLI
         run: bash tools/ensure-gh.sh
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: go.mod
+
       - name: Validate verified main commit and compute next SemVer
         id: compute
         env:
@@ -67,7 +72,7 @@ jobs:
           # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
           # shellcheck disable=SC2016
           expected_profile="${VERIFY_PROFILE:-$(make -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)}"
-          # Align with tools/validate-release-evidence.py and tools/verify-cluster-profile.sh (m0..m4 only).
+          # Align with tools/validate-release-evidence and tools/verify-cluster-profile.sh (m0..m4 only).
           if [[ ! "$expected_profile" =~ ^m[0-4]$ ]]; then
             echo "invalid active milestone profile derived from GNUmakefile: $expected_profile (expected m0..m4)" >&2
             exit 1
@@ -236,7 +241,7 @@ jobs:
             fi
 
             next_tag="$(git log -z --format=%B "${latest_tag}..${target}" | \
-              python3 tools/next-semver.py --latest-tag "$latest_tag" --prerelease "$expected_profile" --full-messages)"
+              go run ./tools/next-semver --latest-tag "$latest_tag" --prerelease "$expected_profile" --full-messages)"
             if [ -z "$next_tag" ]; then
               echo "no new commits between $latest_tag and $target"
               echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -266,39 +271,10 @@ jobs:
               sleep 15
               continue
             fi
-            if python3 tools/validate-release-evidence.py --target-sha "$target" --check-runs < "$checks_file" 2>"$evidence_root/check-runs.err"; then
+            if go run ./tools/validate-release-evidence --target-sha "$target" --check-runs < "$checks_file" 2>"$evidence_root/check-runs.err"; then
               break
             fi
-            if CHECKS_FILE="$checks_file" python3 - "$target" <<'PYEOF'
-          import importlib.util
-          import json
-          import os
-          import sys
-
-          spec = importlib.util.spec_from_file_location(
-              "release_evidence", "tools/validate-release-evidence.py"
-          )
-          module = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(module)
-          required = module.VERIFY_CHECKS | {"Structural hygiene"}
-          target = sys.argv[1]
-          latest = {}
-          with open(os.environ["CHECKS_FILE"], encoding="utf-8") as handle:
-              for line in handle:
-                  run = json.loads(line)
-                  if run.get("head_sha") != target or (run.get("app") or {}).get("slug") != "github-actions":
-                      continue
-                  name = run["name"]
-                  if name not in latest or run["id"] > latest[name]["id"]:
-                      latest[name] = run
-          terminal_failure = any(
-              run.get("status") == "completed" and run.get("conclusion") != "success"
-              for run in latest.values()
-              if run.get("name") in required
-          )
-          sys.exit(1 if terminal_failure else 0)
-          PYEOF
-            then
+            if go run ./tools/validate-release-evidence --target-sha "$target" --check-pending < "$checks_file" 2>/dev/null; then
               echo "Required exact-head checks for $target are still pending; waiting within the bounded 600s window" >&2
             else
               echo "A required check for $target failed; refusing to wait or tag" >&2
@@ -340,7 +316,7 @@ jobs:
             if [[ ! -f "$evidence_dir/milestone-evidence.json" ]]; then
               continue
             fi
-            if profile="$(python3 tools/validate-release-evidence.py \
+            if profile="$(go run ./tools/validate-release-evidence \
               --evidence "$evidence_dir/milestone-evidence.json" \
               --target-sha "$target" \
               --run-id "$run_id" \

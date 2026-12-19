@@ -52,7 +52,7 @@ jobs:
           # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
           # shellcheck disable=SC2016
           profile="${INPUT_VERIFY_PROFILE:-$(make -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)}"
-          # Align with tools/validate-release-evidence.py and tools/verify-cluster-profile.sh (m0..m4 only).
+          # Align with tools/validate-release-evidence and tools/verify-cluster-profile.sh (m0..m4 only).
           if [[ ! "$profile" =~ ^m[0-4]$ ]]; then
             echo "::error::invalid active milestone profile derived from GNUmakefile: $profile (expected m0..m4)"
             exit 1
@@ -92,7 +92,6 @@ jobs:
             exit 1
           fi
           echo "available disk ${avail_mib} MiB before verification"
-      - uses: ./.github/actions/test-python
       - &install-linters
         uses: ./.github/actions/install-tooling-linters
       - &compiler
@@ -152,7 +151,6 @@ jobs:
       - *setup-go
       - *scope-cache
       - *disk-budget
-      - uses: ./.github/actions/test-python
       - *install-linters
       - *compiler
       - *build

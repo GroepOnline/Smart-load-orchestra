@@ -100,7 +100,7 @@ chef-bridge project-parity-evidence \
 De coverage-validator controleert fail-closed dat elke gedeelde input exact alle vereiste cohortgates dekt en dat incumbent/orchestrator identieke inputs bevatten:
 
 ```sh
-python3 tools/check-ci03-shadow-coverage.py
+go run ./tools/check-ci03-shadow-coverage
 ```
 
 Verwacht resultaat: `coverage=100%` met `live_branch_protection=not-verified`. Die tweede waarde is opzettelijk geen claim dat de actuele GitHub-branchbescherming al live is bewezen.
@@ -108,7 +108,7 @@ Verwacht resultaat: `coverage=100%` met `live_branch_protection=not-verified`. D
 `configs/canary/chefgroep-status.json` is de shadow-only rolloutpolicy voor dezelfde cohort. De alignment-validator faalt fail-closed zodra die policy van repo, runnerlabels, workflow display name, exacte gate/jobset, shadowmode of de maximale 10 procent cohortslice afwijkt:
 
 ```sh
-python3 tools/check-ci03-shadow-canary.py
+go run ./tools/check-ci03-shadow-canary
 ```
 
 Deze fixtures en policyvalidatie bewijzen alleen dat de comparator de vereiste foutklassen detecteert, dat de harnesscohort volledig gemapt is en dat de checked-in rolloutpolicy niet breder is dan de eerste shadowcohort. Ze zijn geen echte shadow-run, bewijzen geen workloadparity en geven geen go voor canary.
