@@ -64,18 +64,33 @@ type dlqDryRunReport struct {
 	Items          []dlqSummaryItem `json:"items,omitempty"`
 }
 
+type dlqProblem struct {
+	Title            string `json:"title,omitempty"`
+	Status           int    `json:"status,omitempty"`
+	Detail           string `json:"detail,omitempty"`
+	Code             string `json:"code,omitempty"`
+	FailureClass     string `json:"failure_class,omitempty"`
+	Retryable        *bool  `json:"retryable,omitempty"`
+	DownstreamStatus int    `json:"downstream_status,omitempty"`
+}
+
 type dlqReplayOutcome struct {
-	EventID        string `json:"event_id"`
-	Status         string `json:"status"`
-	StatusCode     int    `json:"status_code,omitempty"`
-	IdempotencyKey string `json:"idempotency_key"`
-	Error          string `json:"error,omitempty"`
+	EventID          string `json:"event_id"`
+	Status           string `json:"status"`
+	StatusCode       int    `json:"status_code,omitempty"`
+	Code             string `json:"code,omitempty"`
+	FailureClass     string `json:"failure_class,omitempty"`
+	DownstreamStatus int    `json:"downstream_status,omitempty"`
+	Retryable        *bool  `json:"retryable,omitempty"`
+	IdempotencyKey   string `json:"idempotency_key"`
+	Error            string `json:"error,omitempty"`
 }
 
 type dlqBatchReplayReport struct {
 	SubscriptionID string             `json:"subscription_id"`
 	Requested      int                `json:"requested"`
 	Accepted       int                `json:"accepted"`
+	NotFound       int                `json:"not_found,omitempty"`
 	Failed         int                `json:"failed"`
 	StoppedOn4xx   bool               `json:"stopped_on_4xx,omitempty"`
 	Results        []dlqReplayOutcome `json:"results"`
@@ -249,7 +264,7 @@ func parseDLQReplayRequest(args []string, stderr io.Writer) (dlqReplayRequest, e
 	eventID := fs.String("event-id", "", "single dead-letter event ID to replay")
 	oldest := fs.Int("oldest", 0, "replay up to N oldest dead-letter entries")
 	dryRun := fs.Bool("dry-run", false, "preview target event IDs without sending POST replay requests")
-	stopOn4xx := fs.Bool("stop-on-4xx", false, "halt batch replay on the first HTTP 4xx response")
+	stopOn4xx := fs.Bool("stop-on-4xx", false, "halt batch replay on the first non-404 HTTP 4xx rejection (treats 404 ERR_NOT_FOUND as already drained)")
 	idempotencyKey := fs.String("idempotency-key", "", "explicit Idempotency-Key header (only valid with --event-id)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -422,6 +437,63 @@ func dlqReplayOldest(ctx context.Context, req dlqReplayRequest, stdout, stderr i
 	return executeDLQBatchReplay(ctx, req, entries, stdout, stderr)
 }
 
+func decodeDLQProblem(body []byte) *dlqProblem {
+	if len(body) == 0 {
+		return nil
+	}
+	var p dlqProblem
+	if err := json.Unmarshal(body, &p); err != nil {
+		return nil
+	}
+	if p.Code == "" && p.FailureClass == "" && p.Retryable == nil && p.DownstreamStatus == 0 && p.Title == "" && p.Detail == "" && p.Status == 0 {
+		return nil
+	}
+	return &p
+}
+
+func isReplayNotFound(status int, problem *dlqProblem) bool {
+	if status != http.StatusNotFound {
+		return false
+	}
+	if problem == nil {
+		return true
+	}
+	if problem.FailureClass != "" {
+		return problem.FailureClass == "not_found"
+	}
+	return problem.Code == "" || problem.Code == "ERR_NOT_FOUND"
+}
+
+func shouldStopOn4xx(status int, problem *dlqProblem) bool {
+	if isReplayNotFound(status, problem) {
+		return false
+	}
+	return status >= http.StatusBadRequest && status < http.StatusInternalServerError
+}
+
+func buildDLQReplayErrorOutcome(eventID, key string, status int, problem *dlqProblem, replayErr error, notFound bool) dlqReplayOutcome {
+	outcome := dlqReplayOutcome{
+		EventID:        eventID,
+		Status:         "failed",
+		StatusCode:     status,
+		IdempotencyKey: key,
+		Error:          replayErr.Error(),
+	}
+	if notFound {
+		outcome.Status = "not_found"
+	}
+	if problem != nil {
+		outcome.Code = problem.Code
+		outcome.FailureClass = problem.FailureClass
+		outcome.DownstreamStatus = problem.DownstreamStatus
+		outcome.Retryable = problem.Retryable
+	}
+	if notFound && outcome.FailureClass == "" {
+		outcome.FailureClass = "not_found"
+	}
+	return outcome
+}
+
 func executeDLQBatchReplay(ctx context.Context, req dlqReplayRequest, entries []dlqSummaryItem, stdout, stderr io.Writer) error {
 	report := dlqBatchReplayReport{
 		SubscriptionID: req.subID,
@@ -433,7 +505,7 @@ func executeDLQBatchReplay(ctx context.Context, req dlqReplayRequest, entries []
 		if err != nil {
 			return err
 		}
-		status, _, replayErr := postDLQReplay(ctx, req.endpoint, req.subID, entry.EventID, key, true)
+		status, body, replayErr := postDLQReplay(ctx, req.endpoint, req.subID, entry.EventID, key, true)
 		if replayErr == nil {
 			report.Accepted++
 			report.Results = append(report.Results, dlqReplayOutcome{
@@ -444,19 +516,20 @@ func executeDLQBatchReplay(ctx context.Context, req dlqReplayRequest, entries []
 			})
 			continue
 		}
+		problem := decodeDLQProblem(body)
+		if isReplayNotFound(status, problem) {
+			report.NotFound++
+			_, _ = fmt.Fprintf(stderr, "dlq replay warning: %s not found (already drained)\n", entry.EventID)
+			report.Results = append(report.Results, buildDLQReplayErrorOutcome(entry.EventID, key, status, problem, replayErr, true))
+			continue
+		}
 		report.Failed++
 		var te *transportError
 		if errors.As(replayErr, &te) {
 			_, _ = fmt.Fprintf(stderr, "dlq replay transport error for %s: %v\n", entry.EventID, replayErr)
 		}
-		report.Results = append(report.Results, dlqReplayOutcome{
-			EventID:        entry.EventID,
-			Status:         "failed",
-			StatusCode:     status,
-			IdempotencyKey: key,
-			Error:          replayErr.Error(),
-		})
-		if req.stopOn4xx && status >= http.StatusBadRequest && status < http.StatusInternalServerError {
+		report.Results = append(report.Results, buildDLQReplayErrorOutcome(entry.EventID, key, status, problem, replayErr, false))
+		if req.stopOn4xx && shouldStopOn4xx(status, problem) {
 			report.StoppedOn4xx = true
 			break
 		}

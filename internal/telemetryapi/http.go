@@ -74,7 +74,34 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+func writeReplayProblem(w http.ResponseWriter, replayErr *ReplayError) {
+	fc := replayErr.FailureClass
+	retryable := replayErr.Retryable
+	problem := telemetryhttp.Problem{
+		Type:         "about:blank",
+		Title:        replayErr.Title,
+		Status:       replayErr.HTTPStatus,
+		Code:         ptr(replayErr.Code),
+		FailureClass: &fc,
+		Retryable:    &retryable,
+	}
+	if replayErr.Detail != "" {
+		problem.Detail = ptr(replayErr.Detail)
+	}
+	if replayErr.DownstreamStatus > 0 {
+		ds := replayErr.DownstreamStatus
+		problem.DownstreamStatus = &ds
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	writeJSON(w, replayErr.HTTPStatus, problem)
+}
+
 func writeProblem(w http.ResponseWriter, err error) {
+	var replayErr *ReplayError
+	if errors.As(err, &replayErr) {
+		writeReplayProblem(w, replayErr)
+		return
+	}
 	status := http.StatusInternalServerError
 	code := "ERR_INTERNAL"
 	title := "Internal Server Error"
@@ -88,6 +115,10 @@ func writeProblem(w http.ResponseWriter, err error) {
 		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", "not found"
 	case errors.Is(err, ErrBadRequest):
 		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", "bad request"
+	case errors.Is(err, ErrUnprocessable):
+		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_UNPROCESSABLE", "Unprocessable Entity", "unprocessable entity"
+	case errors.Is(err, ErrServiceUnavailable):
+		status, code, title, detail = http.StatusServiceUnavailable, "ERR_SERVICE_UNAVAILABLE", "Service Unavailable", "service unavailable"
 	case errors.Is(err, ErrNotImplemented):
 		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", "backing service unavailable"
 	}
