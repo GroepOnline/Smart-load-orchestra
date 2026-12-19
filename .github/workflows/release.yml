@@ -24,7 +24,10 @@ jobs:
       actions: read
       checks: read
       contents: write
-      packages: write
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+      version: ${{ steps.validate.outputs.version }}
+      target: ${{ steps.validate.outputs.target }}
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
@@ -38,6 +41,7 @@ jobs:
         run: bash tools/ensure-gh.sh
 
       - name: Validate immutable tag target
+        id: validate
         env:
           INPUT_TAG: ${{ github.event.inputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -117,6 +121,11 @@ jobs:
             echo "version=$version"
             echo "target=$target"
           } >> "$GITHUB_ENV"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "target=$target"
+          } >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -191,27 +200,70 @@ jobs:
             fi
           done
 
+  publish-oci-image:
+    name: Build and push multi-arch chef-relay OCI image
+    needs: release
+    runs-on: ["self-hosted", "Linux", "X64", "slo-cluster"]
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify native Docker daemon and buildx
+        run: |
+          set -euo pipefail
+          docker info --format '{{.ServerVersion}}'
+          docker buildx version
+
       - name: Build and push multi-arch chef-relay OCI image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          TAG: ${{ needs.release.outputs.tag }}
+          VERSION: ${{ needs.release.outputs.version }}
+          TARGET: ${{ needs.release.outputs.target }}
         run: |
           set -euo pipefail
+          if [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$TARGET" ]; then
+            echo "missing release outputs (TAG, VERSION, TARGET must be non-empty)" >&2
+            exit 1
+          fi
+          git checkout --detach "$TARGET"
           commit="$(git rev-parse HEAD)"
+          if [ "$commit" != "$TARGET" ]; then
+            echo "checked-out commit $commit does not match validated target $TARGET" >&2
+            exit 1
+          fi
           build_date="$(git show -s --format=%cI "$commit")"
           owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           image="ghcr.io/${owner}/chef-relay"
+          echo "Publishing OCI image for ${TAG} (version ${VERSION}, commit ${commit})"
+
+          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP:-/tmp}/docker-config.XXXXXX")"
+          export DOCKER_CONFIG
+          builder="chef-relay-builder-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cleanup() {
+            docker buildx rm -f "$builder" >/dev/null 2>&1 || true
+            docker logout ghcr.io >/dev/null 2>&1 || true
+            rm -rf "$DOCKER_CONFIG"
+          }
+          trap cleanup EXIT
+
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          if ! docker buildx inspect chef-relay-builder >/dev/null 2>&1; then
-            docker buildx create --name chef-relay-builder --driver docker-container --use
+          if ! docker buildx inspect "$builder" >/dev/null 2>&1; then
+            docker buildx create --name "$builder" --driver docker-container --use
           else
-            docker buildx use chef-relay-builder
+            docker buildx use "$builder"
           fi
           # OCI tags disallow SemVer's + separator. An underscore is
           # unambiguous because it cannot occur in a valid SemVer.
-          image_version="${version/+/_}"
+          image_version="${VERSION/+/_}"
           version_tags=()
           for candidate in "${image}:${image_version}" "${image}:v${image_version}"; do
             if docker buildx imagetools inspect "$candidate" >/dev/null 2>&1; then
@@ -221,7 +273,7 @@ jobs:
             fi
           done
           tags_list="$(git tag -l 'v*')"
-          is_highest_stable="$(VERSION="$version" TAGS_LIST="$tags_list" python3 - <<'PYEOF'
+          is_highest_stable="$(VERSION="$VERSION" TAGS_LIST="$tags_list" python3 - <<'PYEOF'
           import os
           import re
           import sys
@@ -263,7 +315,7 @@ jobs:
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
             --file Dockerfile.chef-relay \
-            --build-arg "VERSION=${version}" \
+            --build-arg "VERSION=${VERSION}" \
             --build-arg "COMMIT=${commit}" \
             --build-arg "BUILD_DATE=${build_date}" \
             "${tags[@]}" \

@@ -86,13 +86,21 @@ builds both artifact archives, smoke-tests the native amd64 binaries, generates
 release notes and creates the GitHub prerelease/release. Tags containing a
 prerelease suffix produce a GitHub prerelease.
 
-The workflow is deliberately not a deploy pipeline. It needs `contents: write`
-so it can create the GitHub Release and upload assets, `packages: write` so it
-can publish the multi-arch `chef-relay` OCI image to GHCR for validated tags
-reachable from `main`, `checks: read` so it can validate the exact-head check
-runs, and `actions: read` so it can download the exact-head milestone-evidence
-artifact. See `docs/MILESTONE-VERIFICATION.md` for the cumulative profile
-contract.
+The workflow is deliberately not a deploy pipeline and splits artifact
+publication into two jobs with minimal job-scoped permissions (top-level
+`permissions: {}`):
+
+- `release` runs on the ephemeral OCI runner (`chefgroep-ci-ephemeral` /
+  `chefgroep-ci-oci`) with `actions: read` (download exact-head
+  `milestone-evidence`), `checks: read` (validate exact-head check runs), and
+  `contents: write` (create the GitHub Release and upload archives/`SHA256SUMS`).
+- `publish-oci-image` (`needs: release`) runs on the `slo-cluster` self-hosted
+  runner (`["self-hosted", "Linux", "X64", "slo-cluster"]`) where a native
+  Docker daemon and `buildx` are available, scoped to `contents: read` and
+  `packages: write`, with per-run isolated `DOCKER_CONFIG` and `buildx` builder
+  cleanup to publish the multi-arch `chef-relay` OCI image to GHCR.
+
+See `docs/MILESTONE-VERIFICATION.md` for the cumulative profile contract.
 
 ## Releasechecklist
 
