@@ -274,9 +274,11 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 }
 
 var (
-	ErrNotFound       = errors.New("telemetryapi: not found")
-	ErrBadRequest     = errors.New("telemetryapi: bad request")
-	ErrNotImplemented = errors.New("telemetryapi: backing service unavailable")
+	ErrNotFound           = errors.New("telemetryapi: not found")
+	ErrBadRequest         = errors.New("telemetryapi: bad request")
+	ErrUnprocessable      = errors.New("telemetryapi: unprocessable entity")
+	ErrServiceUnavailable = errors.New("telemetryapi: service unavailable")
+	ErrNotImplemented     = errors.New("telemetryapi: backing service unavailable")
 )
 
 type page[T any] struct {
@@ -456,7 +458,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	if s.deps.Replayer == nil {
 		return 0, nil, ErrNotImplemented
 	}
-	if eventID == "" {
+	if subID == "" || eventID == "" {
 		return 0, nil, ErrBadRequest
 	}
 	if idemKey == "" {
@@ -472,7 +474,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	result := s.deps.Replayer.ReplaySubscription(ctx, subID, eventID)
 	if result.Err != nil {
 		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)))
-		return 0, nil, fmt.Errorf("%w: replay failed", ErrNotFound)
+		return 0, nil, classifyReplayFailure(result)
 	}
 	now := s.deps.Clock.Now().UTC()
 	audit := domain.Event{Envelope: domain.Envelope{ID: eventID + "_replay", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Type: "webhook.deadletter.replayed", Data: map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"}}

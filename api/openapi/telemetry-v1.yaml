@@ -564,6 +564,23 @@ components:
             - ERR_VALIDATION
             - ERR_CONFLICT
             - ERR_SERVICE_UNAVAILABLE
+        failure_class:
+          type: string
+          description: Structured classification for dead-letter replay failures.
+          enum:
+            - not_found
+            - downstream_retryable
+            - downstream_rejected
+            - invalid_endpoint
+            - internal_error
+        retryable:
+          type: boolean
+          description: Whether the failed replay may succeed if retried later.
+        downstream_status:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: HTTP status code returned by the downstream webhook endpoint when a response was received.
       required:
         - type
         - title
