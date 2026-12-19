@@ -1,13 +1,25 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
 func TestDLQListCommand(t *testing.T) {
@@ -279,4 +291,247 @@ func TestDLQValidationErrors(t *testing.T) {
 			t.Errorf("%v: err=%v, want substring %q", tc.args, err, tc.want)
 		}
 	}
+}
+
+type integrationEntities struct{}
+
+func (integrationEntities) Load(context.Context, domain.EntityKind, string) (json.RawMessage, int64, error) {
+	return nil, 0, errors.New("not found")
+}
+func (integrationEntities) LoadWithLifecycle(context.Context, domain.EntityKind, string) (json.RawMessage, int64, string, error) {
+	return nil, 0, "", errors.New("not found")
+}
+func (integrationEntities) LoadLifecycle(context.Context, domain.EntityKind, string) (string, error) {
+	return "active", nil
+}
+func (integrationEntities) Create(context.Context, domain.EntityKind, json.RawMessage) error {
+	return nil
+}
+func (integrationEntities) Save(context.Context, domain.EntityKind, json.RawMessage, int64) (int64, error) {
+	return 1, nil
+}
+func (integrationEntities) Remove(context.Context, domain.EntityKind, string, int64) error {
+	return nil
+}
+func (integrationEntities) Scan(context.Context, domain.EntityKind, string, int) ([]json.RawMessage, string, error) {
+	return nil, "", nil
+}
+
+type integrationLogs struct{}
+
+func (integrationLogs) AttemptLogs(context.Context, string, string) (map[string]string, error) {
+	return nil, nil
+}
+func (integrationLogs) AttemptLogsPage(context.Context, string, string, int64, int) ([]telemetryhttp.LogRecord, bool, error) {
+	return nil, false, nil
+}
+func (integrationLogs) AttemptRuntime(context.Context, string, string) (map[string]string, error) {
+	return nil, nil
+}
+
+type integrationLedger struct{}
+
+func (integrationLedger) Settled(context.Context, string) (map[string]string, error) {
+	return nil, nil
+}
+
+type integrationTickets struct{}
+
+func (integrationTickets) Issue(context.Context, string, time.Duration) (telemetryapi.TicketRecord, error) {
+	return telemetryapi.TicketRecord{}, nil
+}
+func (integrationTickets) Consume(context.Context, string) (telemetryapi.TicketRecord, error) {
+	return telemetryapi.TicketRecord{}, nil
+}
+
+type integrationIdem struct {
+	mu   sync.Mutex
+	done map[string]redisstore.IdempotencyRecord
+}
+
+func (m *integrationIdem) Begin(_ context.Context, _, scopedKey, _, _, _ string, _ time.Duration) (redisstore.IdempotencyRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rec, ok := m.done[scopedKey]; ok {
+		return rec, nil
+	}
+	return redisstore.IdempotencyRecord{Outcome: redisstore.IdemStarted}, nil
+}
+
+func (m *integrationIdem) Commit(_ context.Context, _, scopedKey, _ string, status int, _ string, body []byte, _ time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.done == nil {
+		m.done = map[string]redisstore.IdempotencyRecord{}
+	}
+	m.done[scopedKey] = redisstore.IdempotencyRecord{Outcome: redisstore.IdemReplay, StatusCode: status, Body: append([]byte(nil), body...)}
+	return nil
+}
+
+func (m *integrationIdem) Abort(context.Context, string, string, string) error { return nil }
+
+type integrationClock struct{}
+
+func (integrationClock) Now() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) }
+
+type integrationDLQReplayer struct {
+	mu       sync.Mutex
+	entries  map[string]webhook.DeadLetter
+	outcomes map[string]webhook.Result
+	replayed []string
+}
+
+func (r *integrationDLQReplayer) ListSubscription(_ context.Context, _ string) ([]webhook.DeadLetter, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]webhook.DeadLetter, 0, len(r.entries))
+	for _, dl := range r.entries {
+		out = append(out, dl)
+	}
+	return out, nil
+}
+
+func (r *integrationDLQReplayer) ReplaySubscription(_ context.Context, _, id string) webhook.Result {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.replayed = append(r.replayed, id)
+	if _, ok := r.entries[id]; !ok {
+		return webhook.Result{DeliveryID: id, Err: webhook.ErrNotFound}
+	}
+	res := r.outcomes[id]
+	res.DeliveryID = id
+	if res.OK && res.Err == nil {
+		delete(r.entries, id)
+	}
+	return res
+}
+
+func newRealTelemetryDLQServer(t *testing.T, replayer *integrationDLQReplayer) *httptest.Server {
+	t.Helper()
+	svc, err := telemetryapi.NewService(telemetryapi.Config{
+		PageLimit:              10,
+		TicketTTL:              time.Minute,
+		TicketTenant:           "telemetry",
+		StreamPollInterval:     time.Millisecond,
+		MutationIdempotencyTTL: time.Minute,
+		MaxBodyBytes:           1 << 20,
+	}, telemetryapi.Dependencies{
+		Entities:    integrationEntities{},
+		Logs:        integrationLogs{},
+		Ledger:      integrationLedger{},
+		Tickets:     integrationTickets{},
+		Idempotency: &integrationIdem{},
+		Replayer:    replayer,
+		Clock:       integrationClock{},
+	})
+	if err != nil {
+		t.Fatalf("new telemetry service: %v", err)
+	}
+	authenticator := auth.AuthenticatorFunc(func(_ context.Context, _ *http.Request, token string) (*auth.Principal, error) {
+		if token != "operator-token" {
+			return nil, errors.New("invalid token")
+		}
+		return &auth.Principal{
+			Subject: "oncall",
+			Scopes:  []string{"control:read", "control:write", "control:approve"},
+			Method:  auth.MethodIntrospection,
+		}, nil
+	})
+	handler, err := telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, controlhttp.ScopePolicy{
+		Read:    []string{"control:read"},
+		Write:   []string{"control:write"},
+		Approve: []string{"control:approve"},
+	})
+	if err != nil {
+		t.Fatalf("new telemetry handler: %v", err)
+	}
+	return httptest.NewServer(handler)
+}
+
+func TestDLQReplayBatchIntegrationWithRealTelemetryAPI(t *testing.T) {
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	seedEntries := func() map[string]webhook.DeadLetter {
+		return map[string]webhook.DeadLetter{
+			"evt_1": {ID: "evt_1", Endpoint: "https://hook.example/1", EventType: "job.failed", Payload: []byte(`{"id":1}`), StatusCode: 503, LastError: "503", Attempts: 1, FirstFailedAt: base, LastFailedAt: base},
+			"evt_2": {ID: "evt_2", Endpoint: "https://hook.example/2", EventType: "job.failed", Payload: []byte(`{"id":2}`), StatusCode: 503, LastError: "503", Attempts: 1, FirstFailedAt: base.Add(time.Minute), LastFailedAt: base.Add(time.Minute)},
+			"evt_3": {ID: "evt_3", Endpoint: "https://hook.example/3", EventType: "job.failed", Payload: []byte(`{"id":3}`), StatusCode: 503, LastError: "503", Attempts: 1, FirstFailedAt: base.Add(2 * time.Minute), LastFailedAt: base.Add(2 * time.Minute)},
+		}
+	}
+
+	t.Run("continues past downstream 503 and timeout under --stop-on-4xx", func(t *testing.T) {
+		isolateEnv(t)
+		t.Setenv(envAuthToken, "operator-token")
+		replayer := &integrationDLQReplayer{
+			entries: seedEntries(),
+			outcomes: map[string]webhook.Result{
+				"evt_1": {StatusCode: 503, Retryable: true, Err: errors.New("downstream 503")},
+				"evt_2": {StatusCode: 0, Retryable: true, Err: context.DeadlineExceeded},
+				"evt_3": {StatusCode: 200, OK: true},
+			},
+		}
+		server := newRealTelemetryDLQServer(t, replayer)
+		defer server.Close()
+
+		out, _, err := runCLI(t, []string{"dlq", "replay", "sub_1", "--oldest", "3", "--stop-on-4xx", "--endpoint", server.URL}, "")
+		if err == nil {
+			t.Fatal("expected non-zero error when batch has transient failures")
+		}
+		var report dlqBatchReplayReport
+		if err := json.Unmarshal([]byte(out), &report); err != nil {
+			t.Fatalf("decode batch report: %v (%s)", err, out)
+		}
+		if report.StoppedOn4xx || report.Accepted != 1 || report.Failed != 2 || len(report.Results) != 3 {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+		if report.Results[0].StatusCode != http.StatusServiceUnavailable || report.Results[1].StatusCode != http.StatusServiceUnavailable || report.Results[2].StatusCode != http.StatusAccepted {
+			t.Fatalf("unexpected result statuses: %+v", report.Results)
+		}
+		if len(replayer.replayed) != 3 {
+			t.Fatalf("replayed = %v, want all 3 events attempted", replayer.replayed)
+		}
+		if _, ok := replayer.entries["evt_1"]; !ok {
+			t.Fatal("evt_1 should remain retained in DLQ after 503")
+		}
+		if _, ok := replayer.entries["evt_2"]; !ok {
+			t.Fatal("evt_2 should remain retained in DLQ after timeout")
+		}
+		if _, ok := replayer.entries["evt_3"]; ok {
+			t.Fatal("evt_3 should be removed from DLQ after 202 acceptance")
+		}
+	})
+
+	t.Run("halts immediately on downstream 400 or 422 rejection under --stop-on-4xx", func(t *testing.T) {
+		for _, downstreamCode := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity} {
+			isolateEnv(t)
+			t.Setenv(envAuthToken, "operator-token")
+			replayer := &integrationDLQReplayer{
+				entries: seedEntries(),
+				outcomes: map[string]webhook.Result{
+					"evt_1": {StatusCode: 200, OK: true},
+					"evt_2": {StatusCode: downstreamCode, Retryable: false, Err: errors.New("contract rejected")},
+					"evt_3": {StatusCode: 200, OK: true},
+				},
+			}
+			server := newRealTelemetryDLQServer(t, replayer)
+			defer server.Close()
+
+			out, _, err := runCLI(t, []string{"dlq", "replay", "sub_1", "--oldest", "3", "--stop-on-4xx", "--endpoint", server.URL}, "")
+			if err == nil {
+				t.Fatalf("downstream %d: expected non-zero error", downstreamCode)
+			}
+			var report dlqBatchReplayReport
+			if err := json.Unmarshal([]byte(out), &report); err != nil {
+				t.Fatalf("downstream %d: decode batch report: %v (%s)", downstreamCode, err, out)
+			}
+			if !report.StoppedOn4xx || report.Accepted != 1 || report.Failed != 1 || len(report.Results) != 2 {
+				t.Fatalf("downstream %d: unexpected report: %+v", downstreamCode, report)
+			}
+			if report.Results[1].StatusCode != http.StatusUnprocessableEntity {
+				t.Fatalf("downstream %d: evt_2 status = %d, want 422", downstreamCode, report.Results[1].StatusCode)
+			}
+			if len(replayer.replayed) != 2 || replayer.replayed[0] != "evt_1" || replayer.replayed[1] != "evt_2" {
+				t.Fatalf("downstream %d: replayed = %v, want [evt_1 evt_2]", downstreamCode, replayer.replayed)
+			}
+		}
+	})
 }

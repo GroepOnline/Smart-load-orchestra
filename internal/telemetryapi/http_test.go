@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	"github.com/coder/websocket"
+	"github.com/getkin/kin-openapi/openapi3"
 )
 
 func authedHandler(t *testing.T, svc *Service) http.Handler {
@@ -50,6 +53,11 @@ func TestWriteProblemMappingsAndInternalDetail(t *testing.T) {
 	}{
 		{ErrBadRequest, 400, "ERR_BAD_REQUEST"},
 		{ErrNotFound, 404, "ERR_NOT_FOUND"},
+		{ErrUnprocessable, 422, "ERR_UNPROCESSABLE"},
+		{fmt.Errorf("%w: %w", ErrUnprocessable, errReplayEndpointRejected), 422, "ERR_UNPROCESSABLE"},
+		{fmt.Errorf("%w: %w", ErrUnprocessable, errReplayDownstreamRejected), 422, "ERR_UNPROCESSABLE"},
+		{ErrServiceUnavailable, 503, "ERR_SERVICE_UNAVAILABLE"},
+		{fmt.Errorf("%w: %w", ErrServiceUnavailable, errReplayTemporarilyUnavailable), 503, "ERR_SERVICE_UNAVAILABLE"},
 		{ErrNotImplemented, 501, "ERR_NOT_IMPLEMENTED"},
 		{redisstore.ErrIdempotencyInflight, 409, "ERR_IDEMPOTENCY_CONFLICT"},
 		{redisstore.ErrIdempotencyMismatch, 422, "ERR_IDEMPOTENCY_MISMATCH"},
@@ -374,5 +382,139 @@ func TestTelemetryHandlerConstructorValidation(t *testing.T) {
 	}
 	if _, err := NewHandler(svc, auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) { return &auth.Principal{}, nil }), telemetry.Config{}, controlhttp.ScopePolicy{}); err == nil {
 		t.Fatal("empty scopes accepted")
+	}
+}
+
+func TestReplayDeadLetterHTTPOutcomesAndOpenAPIProblemValidation(t *testing.T) {
+	doc, err := openapi3.NewLoader().LoadFromFile(filepath.Join("..", "..", "api", "openapi", "telemetry-v1.yaml"))
+	if err != nil {
+		t.Fatalf("load telemetry openapi spec: %v", err)
+	}
+	problemSchema := doc.Components.Schemas["Problem"].Value
+	if problemSchema == nil {
+		t.Fatal("Problem schema missing in telemetry-v1.yaml")
+	}
+
+	const (
+		leakedSecret  = "signing-material-sentinel"
+		leakedPayload = `{"raw_payload_field":"payload-sentinel"}`
+		leakedKey     = "{dlq:sub_1}:internal-redis-key"
+	)
+
+	cases := []struct {
+		name       string
+		result     webhook.Result
+		wantStatus int
+		wantCode   string
+		wantDetail string
+	}{
+		{
+			name:       "202 accepted on successful replay",
+			result:     webhook.Result{DeliveryID: "evt_1", StatusCode: 200, OK: true},
+			wantStatus: http.StatusAccepted,
+		},
+		{
+			name:       "400 bad request on redisstore.ErrKey",
+			result:     webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("%w: %s %s %s", redisstore.ErrKey, leakedSecret, leakedPayload, leakedKey)},
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "ERR_BAD_REQUEST",
+			wantDetail: "bad request",
+		},
+		{
+			name:       "404 not found on webhook.ErrNotFound",
+			result:     webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("%w: %s %s %s", webhook.ErrNotFound, leakedSecret, leakedPayload, leakedKey)},
+			wantStatus: http.StatusNotFound,
+			wantCode:   "ERR_NOT_FOUND",
+			wantDetail: "not found",
+		},
+		{
+			name:       "422 unprocessable on downstream 400 rejection",
+			result:     webhook.Result{DeliveryID: "evt_1", StatusCode: 400, Retryable: false, Err: fmt.Errorf("400: %s %s %s", leakedSecret, leakedPayload, leakedKey)},
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "ERR_UNPROCESSABLE",
+			wantDetail: "downstream rejected replay delivery",
+		},
+		{
+			name:       "422 unprocessable on blocked endpoint",
+			result:     webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("%w: %s %s %s", webhook.ErrBlockedAddress, leakedSecret, leakedPayload, leakedKey)},
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "ERR_UNPROCESSABLE",
+			wantDetail: "replay endpoint rejected by policy",
+		},
+		{
+			name:       "503 service unavailable on downstream 503",
+			result:     webhook.Result{DeliveryID: "evt_1", StatusCode: 503, Retryable: true, Err: fmt.Errorf("503: %s %s %s", leakedSecret, leakedPayload, leakedKey)},
+			wantStatus: http.StatusServiceUnavailable,
+			wantCode:   "ERR_SERVICE_UNAVAILABLE",
+			wantDetail: "downstream replay delivery temporarily unavailable",
+		},
+		{
+			name:       "503 service unavailable on network timeout",
+			result:     webhook.Result{DeliveryID: "evt_1", StatusCode: 0, Retryable: true, Err: fmt.Errorf("%w: %s %s %s", context.DeadlineExceeded, leakedSecret, leakedPayload, leakedKey)},
+			wantStatus: http.StatusServiceUnavailable,
+			wantCode:   "ERR_SERVICE_UNAVAILABLE",
+			wantDetail: "downstream replay delivery temporarily unavailable",
+		},
+		{
+			name:       "500 internal error on unexpected storage failure",
+			result:     webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("valkey read failed: %s %s %s", leakedSecret, leakedPayload, leakedKey)},
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   "ERR_INTERNAL",
+		},
+		{
+			name:       "500 internal error on delete failure after 200 OK",
+			result:     webhook.Result{DeliveryID: "evt_1", StatusCode: 200, OK: true, Err: fmt.Errorf("valkey del failed: %s %s %s", leakedSecret, leakedPayload, leakedKey)},
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   "ERR_INTERNAL",
+		},
+	}
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := env(t)
+			svc.deps.Replayer = funcReplayer(func(context.Context, string, string) webhook.Result {
+				return tc.result
+			})
+			h := authedHandler(t, svc)
+			req := httptest.NewRequest(http.MethodPost, "/v1/telemetry/dlq/sub_1/replay", strings.NewReader(`{"event_id":"evt_1"}`))
+			req.Header.Set("Authorization", "Bearer ok")
+			req.Header.Set("Idempotency-Key", fmt.Sprintf("replay-http-%d", i))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body = %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			body := rec.Body.String()
+			for _, sensitive := range []string{leakedSecret, leakedPayload, leakedKey} {
+				if strings.Contains(body, sensitive) {
+					t.Fatalf("response leaked sensitive value %q: %s", sensitive, body)
+				}
+			}
+			if tc.wantStatus == http.StatusAccepted {
+				if !strings.Contains(body, `"id":"evt_1"`) || !strings.Contains(body, `"state":"accepted"`) {
+					t.Fatalf("unexpected 202 body: %s", body)
+				}
+				return
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+				t.Fatalf("Content-Type = %q, want application/problem+json", ct)
+			}
+			var rawProblem map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &rawProblem); err != nil {
+				t.Fatalf("decode problem json: %v (%s)", err, body)
+			}
+			if err := problemSchema.VisitJSON(rawProblem); err != nil {
+				t.Fatalf("problem failed OpenAPI schema validation: %v (body=%s)", err, body)
+			}
+			if gotCode, _ := rawProblem["code"].(string); gotCode != tc.wantCode {
+				t.Fatalf("code = %q, want %q (body=%s)", gotCode, tc.wantCode, body)
+			}
+			if tc.wantDetail != "" {
+				if gotDetail, _ := rawProblem["detail"].(string); gotDetail != tc.wantDetail {
+					t.Fatalf("detail = %q, want %q (body=%s)", gotDetail, tc.wantDetail, body)
+				}
+			}
+		})
 	}
 }

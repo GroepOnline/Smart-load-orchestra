@@ -74,6 +74,24 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+func unprocessableDetail(err error) string {
+	switch {
+	case errors.Is(err, errReplayEndpointRejected):
+		return "replay endpoint rejected by policy"
+	case errors.Is(err, errReplayDownstreamRejected):
+		return "downstream rejected replay delivery"
+	default:
+		return "unprocessable entity"
+	}
+}
+
+func serviceUnavailableDetail(err error) string {
+	if errors.Is(err, errReplayTemporarilyUnavailable) {
+		return "downstream replay delivery temporarily unavailable"
+	}
+	return "service unavailable"
+}
+
 func writeProblem(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	code := "ERR_INTERNAL"
@@ -88,6 +106,10 @@ func writeProblem(w http.ResponseWriter, err error) {
 		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", "not found"
 	case errors.Is(err, ErrBadRequest):
 		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", "bad request"
+	case errors.Is(err, ErrUnprocessable):
+		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_UNPROCESSABLE", "Unprocessable Entity", unprocessableDetail(err)
+	case errors.Is(err, ErrServiceUnavailable):
+		status, code, title, detail = http.StatusServiceUnavailable, "ERR_SERVICE_UNAVAILABLE", "Service Unavailable", serviceUnavailableDetail(err)
 	case errors.Is(err, ErrNotImplemented):
 		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", "backing service unavailable"
 	}
