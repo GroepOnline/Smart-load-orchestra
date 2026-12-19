@@ -10,6 +10,8 @@ import (
 
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 )
 
 //go:embed testdata/m7_valkey_failover.sh
@@ -19,7 +21,7 @@ var m7FailoverScript string
 // endpoints. All commands are scoped to the six loopback-only fixture children.
 func TestM7ValkeyReplicaTakeover(t *testing.T) {
 	const passed = "M7 Valkey replica takeover verified:"
-	c, err := testcontainers.Run(t.Context(), aclTestImage,
+	c, err := testcontainers.Run(t.Context(), harness.ValkeyTestImage,
 		testcontainers.WithEntrypoint("sh", "-ec"),
 		testcontainers.WithCmd(m7FailoverScript+"\ncleanup\ntrap - EXIT\nexec tail -f /dev/null"),
 		testcontainers.WithWaitStrategyAndDeadline(120*time.Second, wait.ForLog(passed).WithStartupTimeout(120*time.Second)),
