@@ -49,13 +49,34 @@ $milestone_line
 - Binary version stamp: \`$version\`
 - Build: Linux static binaries, \`CGO_ENABLED=0\`
 - Packages: \`chef-server\`, \`chef-runner\`, \`chef-bridge\`, \`chef-cli\`, \`chef-relay\`
-- OCI image: \`ghcr.io/groeponline/chef-relay:${version/+/_}\` (\`linux/amd64\`, \`linux/arm64\`)
+- Signature bundle: \`SHA256SUMS.sigstore.json\` (Sigstore Cosign keyless OIDC bundle)
+- OCI image: \`ghcr.io/groeponline/chef-relay:${version/+/_}\` (\`linux/amd64\`, \`linux/arm64\`, BuildKit provenance \`mode=max\`, SPDX SBOM, Cosign keyless signature)
 - Architectures: \`linux/amd64\`, \`linux/arm64\`
 
 ### Verification
 
 The release workflow built these artifacts from the tagged checkout and smoke-tested the native linux/amd64 binaries:
 \`chef-cli version\`, \`chef-runner --version\`, \`chef-bridge version\`, \`chef-relay --version\` and non-listening \`chef-server --planes=control\`.
+
+Verify the release checksums and Cosign signature bundle:
+
+\`\`\`sh
+cosign verify-blob \\
+  --bundle SHA256SUMS.sigstore.json \\
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\
+  --certificate-identity-regexp '^https://github\.com/GroepOnline/Smart-load-orchestra/\.github/workflows/release\.yml@refs/(tags/v.*|heads/main)$' \\
+  SHA256SUMS
+sha256sum -c SHA256SUMS
+\`\`\`
+
+Verify the \`chef-relay\` OCI image signature:
+
+\`\`\`sh
+cosign verify \\
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\
+  --certificate-identity-regexp '^https://github\.com/GroepOnline/Smart-load-orchestra/\.github/workflows/release\.yml@refs/(tags/v.*|heads/main)$' \\
+  ghcr.io/groeponline/chef-relay:${version/+/_}
+\`\`\`
 
 ### Scope boundary
 
