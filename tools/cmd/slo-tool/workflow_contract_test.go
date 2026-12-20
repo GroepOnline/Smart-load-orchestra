@@ -430,4 +430,58 @@ func TestReleaseScriptsExecutableAndHygieneScript(t *testing.T) {
 	if !strings.Contains(hygieneText, ".github/workflows/*.yaml") {
 		t.Error("check-tooling-hygiene.sh must scan .github/workflows/*.yaml")
 	}
+
+	// Verify a failed slo-tool go build reports the build error without also emitting
+	// the misleading "Go toolchain or mikefarah yq is required" fallback message.
+	tmpRepo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmpRepo, ".github/workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmpRepo, "tools"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpRepo, "go.mod"), []byte("module example.com/test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpRepo, ".github/workflows/ci.yml"), []byte("name: CI\non: push\npermissions: {}\njobs: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	copiedScript := filepath.Join(tmpRepo, "tools/check-tooling-hygiene.sh")
+	if err := os.WriteFile(copiedScript, hygieneBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubBin := filepath.Join(tmpRepo, "stubbin")
+	if err := os.MkdirAll(stubBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stubBin, "go"), []byte("#!/usr/bin/env bash\necho 'simulated build error' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"ruff", "shellcheck", "actionlint"} {
+		if err := os.WriteFile(filepath.Join(stubBin, tool), []byte("#!/usr/bin/env bash\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	initCmd := exec.Command("git", "init", "-q")
+	initCmd.Dir = tmpRepo
+	if out, err := initCmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	runCmd := exec.Command("bash", copiedScript)
+	runCmd.Dir = tmpRepo
+	runCmd.Env = []string{
+		"PATH=" + stubBin + ":/usr/bin:/bin",
+		"HOME=" + tmpRepo,
+	}
+	out, err := runCmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected check-tooling-hygiene.sh to fail when go build fails; output:\n%s", out)
+	}
+	outStr := string(out)
+	if !strings.Contains(outStr, "failed to build tools/cmd/slo-tool") {
+		t.Errorf("expected build failure message, got:\n%s", outStr)
+	}
+	if strings.Contains(outStr, "Go toolchain (tools/cmd/slo-tool) or mikefarah yq is required") {
+		t.Errorf("must not emit misleading missing-toolchain error after build failure:\n%s", outStr)
+	}
 }

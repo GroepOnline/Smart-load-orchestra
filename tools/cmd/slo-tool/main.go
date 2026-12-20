@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -32,7 +33,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "release-evidence":
 		return runReleaseEvidence(rest, stdin, stdout, stderr)
 	case "write-milestone-evidence":
-		return runWriteMilestoneEvidence(rest, stdout, stderr)
+		return runWriteMilestoneEvidence(rest, stderr)
 	case "sort-workflow-runs":
 		return runSortWorkflowRuns(rest, stdin, stdout, stderr)
 	case "ghcr-check-tags":
@@ -75,13 +76,23 @@ func newFlagSet(name string, stderr io.Writer) *pflag.FlagSet {
 	return fs
 }
 
+func parseFlags(fs *pflag.FlagSet, args []string) (int, bool) {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return 0, false
+		}
+		return 2, false
+	}
+	return 0, true
+}
+
 func runNextSemVer(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlagSet("next-semver", stderr)
 	latestTag := fs.String("latest-tag", "", "Most recent reachable v* SemVer tag")
 	prerelease := fs.String("prerelease", "", "Optional explicit prerelease suffix override")
 	fullMessages := fs.Bool("full-messages", false, "Read NUL-separated full commit messages")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
 	}
 	if *latestTag == "" {
 		_, _ = fmt.Fprintln(stderr, "next-semver: --latest-tag is required")
@@ -117,8 +128,8 @@ func runReleaseEvidence(args []string, stdin io.Reader, stdout, stderr io.Writer
 	evidencePath := fs.String("evidence", "", "Path to milestone-evidence.json")
 	runID := fs.Int64("run-id", -1, "Verification workflow run ID")
 	expectedProfile := fs.String("expected-profile", "", "Expected cumulative milestone profile (m0..m4)")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
 	}
 	if *targetSHA == "" {
 		_, _ = fmt.Fprintln(stderr, "release-evidence: --target-sha is required")
@@ -151,7 +162,7 @@ func runReleaseEvidence(args []string, stdin io.Reader, stdout, stderr io.Writer
 	return release.ValidateEvidence(*evidencePath, *targetSHA, *runID, *expectedProfile, stdout, stderr)
 }
 
-func runWriteMilestoneEvidence(args []string, _ io.Writer, stderr io.Writer) int {
+func runWriteMilestoneEvidence(args []string, stderr io.Writer) int {
 	fs := newFlagSet("write-milestone-evidence", stderr)
 	output := fs.String("output", "", "Destination JSON file path")
 	profile := fs.String("profile", "", "Active milestone profile (m0..m4)")
@@ -159,8 +170,8 @@ func runWriteMilestoneEvidence(args []string, _ io.Writer, stderr io.Writer) int
 	runID := fs.Int64("run-id", 0, "GitHub Actions run ID")
 	runAttempt := fs.Int64("run-attempt", 1, "GitHub Actions run attempt")
 	workflowURL := fs.String("workflow-url", "", "GitHub Actions workflow run URL")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
 	}
 	if *output == "" || *profile == "" || *sha == "" || *runID <= 0 || *workflowURL == "" {
 		_, _ = fmt.Fprintln(stderr, "write-milestone-evidence: --output, --profile, --sha, --run-id, and --workflow-url are required")
@@ -175,8 +186,8 @@ func runWriteMilestoneEvidence(args []string, _ io.Writer, stderr io.Writer) int
 
 func runSortWorkflowRuns(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlagSet("sort-workflow-runs", stderr)
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
 	}
 	if err := release.SortWorkflowRuns(stdin, stdout); err != nil {
 		_, _ = fmt.Fprintf(stderr, "sort-workflow-runs: %v\n", err)
@@ -190,8 +201,8 @@ func runGHCRCheckTags(args []string, stderr io.Writer) int {
 	owner := fs.String("owner", "", "Lowercase GHCR repository owner")
 	version := fs.String("version", "", "OCI image version tag without v prefix")
 	baseURL := fs.String("base-url", "", "Optional GHCR base URL override")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
 	}
 	if *owner == "" || *version == "" {
 		_, _ = fmt.Fprintln(stderr, "ghcr-check-tags: --owner and --version are required")
@@ -210,8 +221,8 @@ func runGHCRCheckTags(args []string, stderr io.Writer) int {
 func runHighestStable(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlagSet("highest-stable", stderr)
 	version := fs.String("version", "", "Candidate release version")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
 	}
 	if *version == "" {
 		_, _ = fmt.Fprintln(stderr, "highest-stable: --version is required")
@@ -234,8 +245,8 @@ func runHighestStable(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 func runExtractImageDigest(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("extract-image-digest", stderr)
 	metadataFile := fs.String("metadata-file", "", "Path to docker buildx metadata JSON")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
 	}
 	if *metadataFile == "" {
 		_, _ = fmt.Fprintln(stderr, "extract-image-digest: --metadata-file is required")
@@ -250,8 +261,8 @@ func runExtractImageDigest(args []string, stdout, stderr io.Writer) int {
 
 func runCheckWorkflowPerms(args []string, stderr io.Writer) int {
 	fs := newFlagSet("check-workflow-perms", stderr)
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
 	}
 	if fs.NArg() == 0 {
 		_, _ = fmt.Fprintln(stderr, "check-workflow-perms: at least one workflow file path is required")
@@ -264,8 +275,8 @@ func runTestPerfReport(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("test-perf-report", stderr)
 	eventsPath := fs.String("events", "", "Path to go test -json output file")
 	goTestRC := fs.Int("go-test-rc", 0, "Exit code returned by go test")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
 	}
 	if *eventsPath == "" {
 		_, _ = fmt.Fprintln(stderr, "test-perf-report: --events is required")

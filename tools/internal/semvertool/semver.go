@@ -66,9 +66,18 @@ func parseSemVer(latestTag string) (versionTuple, string, error) {
 	if !semver.IsValid(canonical) {
 		return versionTuple{}, "", &InvalidSemVerError{Tag: latestTag}
 	}
-	major, _ := strconv.Atoi(match[1])
-	minor, _ := strconv.Atoi(match[2])
-	patch, _ := strconv.Atoi(match[3])
+	major, err := strconv.Atoi(match[1])
+	if err != nil {
+		return versionTuple{}, "", &InvalidSemVerError{Tag: latestTag}
+	}
+	minor, err := strconv.Atoi(match[2])
+	if err != nil {
+		return versionTuple{}, "", &InvalidSemVerError{Tag: latestTag}
+	}
+	patch, err := strconv.Atoi(match[3])
+	if err != nil {
+		return versionTuple{}, "", &InvalidSemVerError{Tag: latestTag}
+	}
 	return versionTuple{major: major, minor: minor, patch: patch}, match[4], nil
 }
 
@@ -227,9 +236,18 @@ func parseStableTuple(raw string) (versionTuple, bool) {
 	if m == nil {
 		return versionTuple{}, false
 	}
-	major, _ := strconv.Atoi(m[1])
-	minor, _ := strconv.Atoi(m[2])
-	patch, _ := strconv.Atoi(m[3])
+	major, err := strconv.Atoi(m[1])
+	if err != nil {
+		return versionTuple{}, false
+	}
+	minor, err := strconv.Atoi(m[2])
+	if err != nil {
+		return versionTuple{}, false
+	}
+	patch, err := strconv.Atoi(m[3])
+	if err != nil {
+		return versionTuple{}, false
+	}
 	return versionTuple{major: major, minor: minor, patch: patch}, true
 }
 

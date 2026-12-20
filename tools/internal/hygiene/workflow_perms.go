@@ -18,9 +18,8 @@ func CheckWorkflowPermissions(paths []string, stderr io.Writer) int {
 	for _, path := range paths {
 		rc := checkSingleWorkflow(path, stderr)
 		if rc == 2 {
-			return 2
-		}
-		if rc != 0 {
+			exitCode = 2
+		} else if rc != 0 && exitCode == 0 {
 			exitCode = 1
 		}
 	}

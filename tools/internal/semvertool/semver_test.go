@@ -131,7 +131,16 @@ func TestComputeNextEmptyAndInvalidBaseline(t *testing.T) {
 		t.Errorf("non-conventional = (%q, %v), want (v0.3.1-m4, nil)", got, err)
 	}
 
-	invalidTags := []string{"not-semver", "v1.2.3-01", "v1.2.3-00", "v1.2.3-rc.01", "v1.2.3-alpha.007"}
+	invalidTags := []string{
+		"not-semver",
+		"v1.2.3-01",
+		"v1.2.3-00",
+		"v1.2.3-rc.01",
+		"v1.2.3-alpha.007",
+		"v9223372036854775808.1.2",
+		"v1.9223372036854775808.2",
+		"v1.2.9223372036854775808",
+	}
 	for _, bad := range invalidTags {
 		_, err := ComputeNext(bad, []string{"fix: repair"}, "")
 		var invalidErr *InvalidSemVerError
@@ -155,6 +164,9 @@ func TestIsHighestStable(t *testing.T) {
 		{"1.2.3-m4", []string{"v0.1.0"}, false},
 		{"1.2.3+build.1", []string{"v1.2.2", "v1.2.3"}, true},
 		{"not-a-version", []string{"v1.0.0"}, false},
+		{"9223372036854775808.0.0", []string{"v9223372036854775809.0.0"}, false},
+		{"1.9223372036854775808.0", []string{"v1.0.0"}, false},
+		{"1.0.9223372036854775808", []string{"v1.0.0"}, false},
 	}
 	for _, tc := range cases {
 		if got := IsHighestStable(tc.version, tc.tags); got != tc.want {

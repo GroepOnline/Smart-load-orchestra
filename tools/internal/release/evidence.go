@@ -238,8 +238,8 @@ type MilestoneEvidenceDoc struct {
 	RequiredChecks []string `json:"required_checks"`
 	RunAttempt     int64    `json:"run_attempt"`
 	RunID          int64    `json:"run_id"`
-	SHA            string   `json:"sha"`
 	SchemaVersion  int      `json:"schema_version"`
+	SHA            string   `json:"sha"`
 	WorkflowURL    string   `json:"workflow_url"`
 }
 
@@ -253,8 +253,8 @@ func WriteMilestoneEvidence(outputPath, profile, sha string, runID, runAttempt i
 		RequiredChecks: append([]string(nil), VerifyChecks...),
 		RunAttempt:     runAttempt,
 		RunID:          runID,
-		SHA:            sha,
 		SchemaVersion:  1,
+		SHA:            sha,
 		WorkflowURL:    workflowURL,
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")

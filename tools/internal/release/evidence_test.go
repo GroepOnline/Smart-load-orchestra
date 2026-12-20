@@ -126,6 +126,14 @@ func TestValidateAndWriteMilestoneEvidence(t *testing.T) {
 	if err := WriteMilestoneEvidence(path, "m4", "candidate", 7, 1, "https://github.com/o/r/actions/runs/7"); err != nil {
 		t.Fatalf("WriteMilestoneEvidence: %v", err)
 	}
+	writtenBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read written evidence: %v", err)
+	}
+	written := string(writtenBytes)
+	if strings.Index(written, `"schema_version"`) >= strings.Index(written, `"sha"`) {
+		t.Errorf("expected schema_version before sha in canonical JSON:\n%s", written)
+	}
 
 	var stdout, stderr bytes.Buffer
 	if rc := ValidateEvidence(path, "candidate", 7, "m4", &stdout, &stderr); rc != 0 {

@@ -40,6 +40,7 @@ done
 
 if (( ${#workflow_files[@]} > 0 )); then
   slo_tool_bin=""
+  slo_tool_build_failed=0
   if [ -n "${SLO_TOOL_BIN:-}" ] && [ -x "$SLO_TOOL_BIN" ]; then
     slo_tool_bin="$SLO_TOOL_BIN"
   elif command -v go >/dev/null 2>&1 && [ -f "$tool_repo_root/go.mod" ]; then
@@ -48,6 +49,7 @@ if (( ${#workflow_files[@]} > 0 )); then
     if ! (cd "$tool_repo_root" && go build -o "$slo_tool_bin" ./tools/cmd/slo-tool); then
       echo "FAIL: failed to build tools/cmd/slo-tool for workflow permission check" >&2
       failures=1
+      slo_tool_build_failed=1
       slo_tool_bin=""
     fi
   fi
@@ -56,7 +58,7 @@ if (( ${#workflow_files[@]} > 0 )); then
     if ! "$slo_tool_bin" check-workflow-perms "${workflow_files[@]}"; then
       failures=1
     fi
-  elif command -v yq >/dev/null 2>&1 && yq --version 2>&1 | grep -q 'mikefarah'; then
+  elif [ "$slo_tool_build_failed" -eq 0 ] && command -v yq >/dev/null 2>&1 && yq --version 2>&1 | grep -q 'mikefarah'; then
     for wf in "${workflow_files[@]}"; do
       if ! yq '.' "$wf" >/dev/null 2>&1; then
         echo "FAIL: $wf is not valid YAML" >&2
@@ -66,7 +68,7 @@ if (( ${#workflow_files[@]} > 0 )); then
         failures=1
       fi
     done
-  else
+  elif [ "$slo_tool_build_failed" -eq 0 ]; then
     echo "FAIL: Go toolchain (tools/cmd/slo-tool) or mikefarah yq is required to parse workflow YAML permissions" >&2
     failures=1
   fi

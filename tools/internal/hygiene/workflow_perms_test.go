@@ -75,4 +75,17 @@ func TestCheckWorkflowPermissions(t *testing.T) {
 	if rc := CheckWorkflowPermissions([]string{filepath.Join(dir, "does-not-exist.yml")}, &missingErr); rc != 2 {
 		t.Errorf("missing file: rc=%d, want 2", rc)
 	}
+
+	// An invalid YAML file must not stop subsequent workflow files from being checked.
+	firstBad := filepath.Join(dir, "flow.yml")
+	secondBad := filepath.Join(dir, "quoted_single.yml")
+	var multiErr bytes.Buffer
+	if rc := CheckWorkflowPermissions([]string{firstBad, invalidPath, secondBad}, &multiErr); rc != 2 {
+		t.Errorf("multi with invalid: rc=%d, want 2", rc)
+	}
+	for _, want := range []string{firstBad, invalidPath, secondBad} {
+		if !strings.Contains(multiErr.String(), want) {
+			t.Errorf("expected stderr to report %s, got:\n%s", want, multiErr.String())
+		}
+	}
 }

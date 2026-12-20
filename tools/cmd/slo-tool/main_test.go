@@ -29,6 +29,23 @@ func TestCLIDispatchAndHelp(t *testing.T) {
 	if rc := run([]string{"unknown-cmd"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
 		t.Errorf("unknown rc=%d, want 2", rc)
 	}
+	for _, sub := range []string{
+		"next-semver",
+		"release-evidence",
+		"write-milestone-evidence",
+		"sort-workflow-runs",
+		"ghcr-check-tags",
+		"highest-stable",
+		"extract-image-digest",
+		"check-workflow-perms",
+		"test-perf-report",
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if rc := run([]string{sub, "--help"}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+			t.Errorf("%s --help rc=%d, want 0 (stderr=%s)", sub, rc, stderr.String())
+		}
+	}
 }
 
 func TestCLINextSemVer(t *testing.T) {

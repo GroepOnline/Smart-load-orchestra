@@ -92,3 +92,34 @@ func TestRunReportEmptyAndMissingFile(t *testing.T) {
 		t.Fatalf("missing file rc=%d, want 2", rc)
 	}
 }
+
+func TestRunReportNonZeroRCWithoutFailEventAndUnfinishedTests(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	// Non-zero goTestRC with no fail/build-fail events must still return 1.
+	crashed := filepath.Join(dir, "crashed.jsonl")
+	content := strings.Join([]string{
+		`{"Action":"run","Package":"example/crash","Test":"TestNeverFinished"}`,
+		`{"Action":"output","Package":"example/crash","Test":"TestNeverFinished","Output":"panic: boom\n"}`,
+		`{"Action":"pass","Package":"example/crash","Test":"TestCompleted","Elapsed":0.25}`,
+		`{"Action":"pass","Package":"example/crash","Elapsed":0.30}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(crashed, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if rc := RunReport(crashed, 2, &stdout, &stderr); rc != 1 {
+		t.Fatalf("non-zero goTestRC rc=%d, want 1", rc)
+	}
+	if !strings.Contains(stderr.String(), "panic: boom") {
+		t.Errorf("expected diagnostics replay in stderr, got:\n%s", stderr.String())
+	}
+	if strings.Contains(stdout.String(), "TestNeverFinished") {
+		t.Errorf("unfinished started-only test must not appear in slowest-10 table:\n%s", stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "TestCompleted") {
+		t.Errorf("completed test missing from stdout:\n%s", stdout.String())
+	}
+}

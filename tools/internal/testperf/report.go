@@ -39,7 +39,7 @@ type testStats struct {
 // RunReport reads `go test -json` output from eventsPath, writes a per-package
 // timing summary and slowest-10 tests table to stdout, and replays failure
 // diagnostics to stderr when any test/package failed or goTestRC != 0.
-// Returns 1 if any test/package failed, 2 on I/O error, or 0 otherwise.
+// Returns 1 if any test/package failed or goTestRC != 0, 2 on I/O error, or 0 otherwise.
 func RunReport(eventsPath string, goTestRC int, stdout, stderr io.Writer) int {
 	packages, tests, err := parseEventsFile(eventsPath)
 	if err != nil {
@@ -60,7 +60,7 @@ func RunReport(eventsPath string, goTestRC int, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "warning: no test events captured")
 	}
 
-	if failed {
+	if failed || goTestRC != 0 {
 		return 1
 	}
 	return 0
@@ -104,18 +104,19 @@ func recordEvent(ev *testEvent, packages map[string]*pkgStats, tests map[testKey
 		return
 	}
 	if ev.Test != "" {
+		if ev.Action != "pass" && ev.Action != "fail" && ev.Action != "skip" {
+			return
+		}
 		key := testKey{pkg: pkg, name: ev.Test}
 		st, ok := tests[key]
 		if !ok {
 			st = &testStats{}
 			tests[key] = st
 		}
-		if ev.Action == "pass" || ev.Action == "fail" || ev.Action == "skip" {
-			st.total += ev.Elapsed
-			st.runs++
-			if ev.Action == "fail" {
-				st.failed = true
-			}
+		st.total += ev.Elapsed
+		st.runs++
+		if ev.Action == "fail" {
+			st.failed = true
 		}
 		return
 	}
