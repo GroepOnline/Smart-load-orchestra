@@ -72,3 +72,22 @@ func listJobFilterAndLimit(params ListJobParams, defaultLimit int) (controlsvc.J
 	}
 	return filter, limit, nil
 }
+
+func listRegistrationFilterAndLimit(params ListRegistrationParams, defaultLimit int) (*domain.RegistrationStatus, int, error) {
+	var status *domain.RegistrationStatus
+	if params.Status != nil {
+		s := domain.RegistrationStatus(string(*params.Status))
+		if !s.Valid() {
+			return nil, 0, transportBadRequest("invalid registration status")
+		}
+		status = &s
+	}
+	limit := defaultLimit
+	if params.Limit != nil {
+		if *params.Limit < 1 {
+			return nil, 0, transportBadRequest("limit must be a positive integer")
+		}
+		limit = *params.Limit
+	}
+	return status, limit, nil
+}

@@ -3,6 +3,8 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
@@ -11,10 +13,13 @@ import (
 )
 
 type customStubService struct {
-	principal   *auth.Principal
-	lastOpts    controlsvc.MutateOptions
-	lastID      string
-	lastBinding controlsvc.RegistrationBinding
+	principal     *auth.Principal
+	lastOpts      controlsvc.MutateOptions
+	lastID        string
+	lastBinding   controlsvc.RegistrationBinding
+	lastRegStatus *domain.RegistrationStatus
+	lastCursor    string
+	lastLimit     int
 }
 
 func (s *customStubService) GetAdapterType(context.Context, string) (domain.AdapterType, int64, error) {
@@ -101,6 +106,29 @@ func (s *customStubService) RejectSystem(_ context.Context, opts controlsvc.Muta
 	s.lastID = id
 	s.lastOpts = opts
 	return controlsvc.AcceptedResult{ID: id, State: "rejected"}, nil
+}
+func (s *customStubService) ListRegistrations(_ context.Context, status *domain.RegistrationStatus, cursor string, limit int) (controlsvc.ListPage[domain.Registration], error) {
+	s.lastRegStatus = status
+	s.lastCursor = cursor
+	s.lastLimit = limit
+	return controlsvc.ListPage[domain.Registration]{
+		Items: []domain.Registration{{
+			Envelope:     domain.Envelope{ID: "reg_01KE5Q8600YP1F1M7WM20HANKA", SchemaVersion: domain.SchemaV1, Revision: 1},
+			Status:       domain.RegistrationPending,
+			Resources:    domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
+			Capabilities: []string{"linux"},
+		}},
+		NextCursor: "reg_01KE5Q8600YP1F1M7WM20HANKA",
+	}, nil
+}
+func (s *customStubService) GetRegistration(_ context.Context, id string) (domain.Registration, int64, error) {
+	s.lastID = id
+	return domain.Registration{
+		Envelope:     domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 3},
+		Status:       domain.RegistrationPending,
+		Resources:    domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
+		Capabilities: []string{"linux"},
+	}, 3, nil
 }
 func (s *customStubService) ApproveRegistration(_ context.Context, opts controlsvc.MutateOptions, id string, binding controlsvc.RegistrationBinding) (controlsvc.AcceptedResult, error) {
 	s.lastID = id
@@ -492,5 +520,95 @@ func TestCustomTransportCancelAndRetryJob(t *testing.T) {
 	}
 	if stub.lastOpts.ExpectedDispatchMode == nil || *stub.lastOpts.ExpectedDispatchMode != domain.DispatchLive {
 		t.Fatalf("expected dispatch mode=%v", stub.lastOpts.ExpectedDispatchMode)
+	}
+}
+
+func TestCustomTransportListAndGetRegistration(t *testing.T) {
+	stub := &customStubService{}
+	adapter := NewCustomTransport(stub, 20)
+	ctx := context.Background()
+
+	statusPending := ListRegistrationStatusPending
+	cursor := "reg_01KE5Q8600YP1F1M7WM20HANK0"
+	limit := 10
+	listRes, err := adapter.ListRegistration(ctx, ListRegistrationRequestObject{
+		Params: ListRegistrationParams{Status: &statusPending, Cursor: &cursor, Limit: &limit},
+	})
+	if err != nil {
+		t.Fatalf("ListRegistration: %v", err)
+	}
+	gotList := requireResponse[ListRegistration200JSONResponse](t, listRes)
+	if len(gotList.Items) != 1 || gotList.NextCursor == nil || *gotList.NextCursor != "reg_01KE5Q8600YP1F1M7WM20HANKA" {
+		t.Fatalf("ListRegistration response=%+v", gotList)
+	}
+	if stub.lastRegStatus == nil || *stub.lastRegStatus != domain.RegistrationPending || stub.lastCursor != cursor || stub.lastLimit != 10 {
+		t.Fatalf("ListRegistration forwarded status=%v cursor=%q limit=%d", stub.lastRegStatus, stub.lastCursor, stub.lastLimit)
+	}
+
+	// Invalid status and limit return HTTP 400.
+	badStatus := ListRegistrationParamsStatus("bogus")
+	if _, err := adapter.ListRegistration(ctx, ListRegistrationRequestObject{Params: ListRegistrationParams{Status: &badStatus}}); err == nil {
+		t.Fatal("ListRegistration accepted invalid status")
+	} else if ce, ok := controlsvc.AsControlError(err); !ok || ce.StatusHint != 400 {
+		t.Fatalf("ListRegistration invalid status err=%v, want 400", err)
+	}
+	zeroLimit := 0
+	if _, err := adapter.ListRegistration(ctx, ListRegistrationRequestObject{Params: ListRegistrationParams{Limit: &zeroLimit}}); err == nil {
+		t.Fatal("ListRegistration accepted limit=0")
+	} else if ce, ok := controlsvc.AsControlError(err); !ok || ce.StatusHint != 400 {
+		t.Fatalf("ListRegistration invalid limit err=%v, want 400", err)
+	}
+
+	// GetRegistration returns body and strong ETag header.
+	regID := "reg_01KE5Q8600YP1F1M7WM20HANKA"
+	getRes, err := adapter.GetRegistration(ctx, GetRegistrationRequestObject{Id: regID})
+	if err != nil {
+		t.Fatalf("GetRegistration: %v", err)
+	}
+	gotGet := requireResponse[GetRegistration200JSONResponse](t, getRes)
+	if gotGet.Body.Id != regID || gotGet.Headers.ETag == nil || *gotGet.Headers.ETag != `"rev-3"` {
+		t.Fatalf("GetRegistration response=%+v", gotGet)
+	}
+}
+
+func TestRegistrationScopeEnforcement(t *testing.T) {
+	policy := ScopePolicy{
+		Read:        []string{"control:read"},
+		Write:       []string{"control:write"},
+		Approve:     []string{"control:approve"},
+		LeaseWrite:  []string{"control:lease"},
+		WorkerLease: []string{"worker:lease"},
+	}
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	guarded := RequireScopeAuthorization(policy, okHandler)
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		scopes []string
+		want   int
+	}{
+		{"list with read scope", http.MethodGet, "/v1/control/registrations", []string{"control:read"}, http.StatusOK},
+		{"list with write only", http.MethodGet, "/v1/control/registrations", []string{"control:write"}, http.StatusForbidden},
+		{"get with read scope", http.MethodGet, "/v1/control/registrations/reg_01", []string{"control:read"}, http.StatusOK},
+		{"get with approve only", http.MethodGet, "/v1/control/registrations/reg_01", []string{"control:approve"}, http.StatusForbidden},
+		{"approve with approve scope", http.MethodPost, "/v1/control/registrations/reg_01/approve", []string{"control:approve"}, http.StatusOK},
+		{"approve with write only", http.MethodPost, "/v1/control/registrations/reg_01/approve", []string{"control:write"}, http.StatusForbidden},
+		{"reject with approve scope", http.MethodPost, "/v1/control/registrations/reg_01/reject", []string{"control:approve"}, http.StatusOK},
+		{"reject with read only", http.MethodPost, "/v1/control/registrations/reg_01/reject", []string{"control:read"}, http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req = req.WithContext(auth.WithPrincipal(req.Context(), &auth.Principal{Subject: "op-1", Scopes: tc.scopes}))
+			rec := httptest.NewRecorder()
+			guarded.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("%s %s scopes=%v => %d, want %d", tc.method, tc.path, tc.scopes, rec.Code, tc.want)
+			}
+		})
 	}
 }

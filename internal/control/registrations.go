@@ -19,6 +19,79 @@ type RegistrationBinding struct {
 	SystemRevision int64  `json:"system_revision"`
 }
 
+// GetRegistration returns a single node enrollment Registration and its current revision.
+func (s *Service) GetRegistration(ctx context.Context, id string) (domain.Registration, int64, error) {
+	return getEntity[domain.Registration](ctx, s, domain.KindRegistration, id)
+}
+
+// ListRegistrations lists node enrollment Registrations in lexicographic ID order,
+// optionally filtered by status over bounded EntityStore.Scan batches.
+func (s *Service) ListRegistrations(ctx context.Context, status *domain.RegistrationStatus, cursor string, limit int) (ListPage[domain.Registration], error) {
+	if status == nil {
+		return listEntities[domain.Registration](ctx, s, domain.KindRegistration, cursor, limit)
+	}
+	if !status.Valid() {
+		return ListPage[domain.Registration]{}, badRequest(fmt.Sprintf("invalid registration status %q", *status), nil)
+	}
+	return s.listRegistrationsByStatus(ctx, *status, cursor, limit)
+}
+
+func (s *Service) listRegistrationsByStatus(ctx context.Context, status domain.RegistrationStatus, cursor string, limit int) (ListPage[domain.Registration], error) {
+	var zero ListPage[domain.Registration]
+	n, err := s.normalizeLimit(limit)
+	if err != nil {
+		return zero, err
+	}
+	batchSize := max(n+1, 32)
+	items := make([]domain.Registration, 0, n)
+	scanCursor := cursor
+	seenCursors := map[string]bool{cursor: true}
+	hasMore := false
+
+	for !hasMore {
+		raws, batchNext, err := s.deps.Entities.Scan(ctx, domain.KindRegistration, scanCursor, batchSize)
+		if err != nil {
+			return zero, translateError(err)
+		}
+		items, hasMore, err = collectRegistrationsByStatus(raws, status, items, n)
+		if err != nil {
+			return zero, err
+		}
+		if hasMore || batchNext == "" {
+			break
+		}
+		if seenCursors[batchNext] {
+			return zero, conflict(ErrCodeStateConflict, "registration scan cursor did not make progress", nil)
+		}
+		seenCursors[batchNext] = true
+		scanCursor = batchNext
+	}
+
+	var nextCursor string
+	if hasMore && len(items) > 0 {
+		nextCursor = items[len(items)-1].ID
+	}
+	return ListPage[domain.Registration]{Items: items, NextCursor: nextCursor}, nil
+}
+
+func collectRegistrationsByStatus(raws []json.RawMessage, status domain.RegistrationStatus, items []domain.Registration, limit int) ([]domain.Registration, bool, error) {
+	for _, raw := range raws {
+		var reg domain.Registration
+		if err := json.Unmarshal(raw, &reg); err != nil {
+			return nil, false, fmt.Errorf("control: decode %s list item: %w", domain.KindRegistration, err)
+		}
+		if reg.Status != status {
+			continue
+		}
+		if len(items) < limit {
+			items = append(items, reg)
+			continue
+		}
+		return items, true, nil
+	}
+	return items, false, nil
+}
+
 // ApproveRegistration approves a pending node Registration and binds it to a
 // pending node-daemon System after exact revision and capability validation.
 func (s *Service) ApproveRegistration(ctx context.Context, opts MutateOptions, id string, binding RegistrationBinding) (AcceptedResult, error) {

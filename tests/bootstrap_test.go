@@ -246,9 +246,13 @@ func TestOpenAPISchemaParity(t *testing.T) {
 				embedded, ok := doc.Components.Schemas[title]
 				if !ok {
 					switch schema {
-					case "attempt", "registration":
+					case "attempt":
 						if name == "node" {
 							t.Errorf("missing schema %s in Node", title)
+						}
+					case "registration":
+						if name == "node" || name == "control" {
+							t.Errorf("missing schema %s in %s", title, name)
 						}
 					case "event":
 						if name == "telemetry" {
@@ -261,7 +265,7 @@ func TestOpenAPISchemaParity(t *testing.T) {
 					}
 					continue
 				}
-				if name == "control" && (schema == "attempt" || schema == "registration" || schema == "event") {
+				if name == "control" && (schema == "attempt" || schema == "event") {
 					t.Errorf("non-control schema %s must not be embedded in Control", title)
 				}
 				seen[schema] = append(seen[schema], name)

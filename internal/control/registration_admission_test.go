@@ -256,3 +256,104 @@ func TestApproveRegistrationRecoversExactPostMutationState(t *testing.T) {
 		t.Fatalf("recovery replay emitted %d events", got)
 	}
 }
+
+func TestGetRegistration(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	reg := seedRegistrationFixture(t, h, domain.Resources{CPUMillis: 4000, MemoryBytes: 4096}, []string{"linux"})
+
+	got, rev, err := h.svc.GetRegistration(ctx, reg.ID)
+	if err != nil {
+		t.Fatalf("GetRegistration: %v", err)
+	}
+	if rev != 1 || got.ID != reg.ID || got.Status != domain.RegistrationPending {
+		t.Fatalf("GetRegistration rev=%d got=%+v", rev, got)
+	}
+
+	unknownID, err := h.ids.NewEntityID(domain.KindRegistration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetRegistration(ctx, unknownID); true {
+		requireControlStatus(t, err, 404)
+	}
+	if _, _, err := h.svc.GetRegistration(ctx, "not-a-reg-id"); true {
+		requireControlStatus(t, err, 400)
+	}
+}
+
+func TestListRegistrationsFilteringAndPagination(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	sys, reg1 := registrationFitFixture(t, h)
+	reg2 := seedRegistrationFixture(t, h, domain.Resources{CPUMillis: 4000, MemoryBytes: 4096}, []string{"linux"})
+	reg3 := seedRegistrationFixture(t, h, domain.Resources{CPUMillis: 4000, MemoryBytes: 4096}, []string{"linux"})
+	reg4 := seedRegistrationFixture(t, h, domain.Resources{CPUMillis: 4000, MemoryBytes: 4096}, []string{"linux"})
+
+	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{
+		IdempotencyKey: "list-reg-approve-1",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}, reg1.ID, RegistrationBinding{SystemID: sys.ID, SystemRevision: 1}); err != nil {
+		t.Fatalf("ApproveRegistration: %v", err)
+	}
+	if _, err := h.svc.RejectRegistration(ctx, MutateOptions{
+		IdempotencyKey: "list-reg-reject-2",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}, reg2.ID); err != nil {
+		t.Fatalf("RejectRegistration: %v", err)
+	}
+
+	// Unfiltered pagination returns all 4 registrations in lexicographic ID order.
+	p1, err := h.svc.ListRegistrations(ctx, nil, "", 2)
+	if err != nil || len(p1.Items) != 2 || p1.NextCursor == "" {
+		t.Fatalf("unfiltered page1=%+v err=%v", p1, err)
+	}
+	p2, err := h.svc.ListRegistrations(ctx, nil, p1.NextCursor, 2)
+	if err != nil || len(p2.Items) != 2 || p2.NextCursor != "" {
+		t.Fatalf("unfiltered page2=%+v err=%v", p2, err)
+	}
+
+	// Status-filtered pagination for pending returns reg3 and reg4 across pages.
+	pending := domain.RegistrationPending
+	fp1, err := h.svc.ListRegistrations(ctx, &pending, "", 1)
+	if err != nil || len(fp1.Items) != 1 || fp1.Items[0].Status != domain.RegistrationPending || fp1.NextCursor == "" {
+		t.Fatalf("pending page1=%+v err=%v", fp1, err)
+	}
+	fp2, err := h.svc.ListRegistrations(ctx, &pending, fp1.NextCursor, 1)
+	if err != nil || len(fp2.Items) != 1 || fp2.Items[0].Status != domain.RegistrationPending || fp2.NextCursor != "" {
+		t.Fatalf("pending page2=%+v err=%v", fp2, err)
+	}
+	if fp1.Items[0].ID == fp2.Items[0].ID {
+		t.Fatalf("pending pagination returned duplicate id %q", fp1.Items[0].ID)
+	}
+	gotPending := map[string]bool{fp1.Items[0].ID: true, fp2.Items[0].ID: true}
+	if !gotPending[reg3.ID] || !gotPending[reg4.ID] {
+		t.Fatalf("pending ids=%v; want %q and %q", gotPending, reg3.ID, reg4.ID)
+	}
+
+	// Status-filtered query for approved returns only reg1 with empty NextCursor.
+	approved := domain.RegistrationApproved
+	ap, err := h.svc.ListRegistrations(ctx, &approved, "", 10)
+	if err != nil || len(ap.Items) != 1 || ap.Items[0].ID != reg1.ID || ap.NextCursor != "" {
+		t.Fatalf("approved page=%+v err=%v", ap, err)
+	}
+
+	// Status-filtered query for rejected returns only reg2 with empty NextCursor.
+	rejected := domain.RegistrationRejected
+	rp, err := h.svc.ListRegistrations(ctx, &rejected, "", 10)
+	if err != nil || len(rp.Items) != 1 || rp.Items[0].ID != reg2.ID || rp.NextCursor != "" {
+		t.Fatalf("rejected page=%+v err=%v", rp, err)
+	}
+
+	// Invalid status and invalid limits return HTTP 400.
+	badStatus := domain.RegistrationStatus("bogus")
+	if _, err := h.svc.ListRegistrations(ctx, &badStatus, "", 10); true {
+		requireControlStatus(t, err, 400)
+	}
+	if _, err := h.svc.ListRegistrations(ctx, &pending, "", -1); true {
+		requireControlStatus(t, err, 400)
+	}
+	if _, err := h.svc.ListRegistrations(ctx, nil, "", h.svc.cfg.MaxPageLimit+1); true {
+		requireControlStatus(t, err, 400)
+	}
+}
