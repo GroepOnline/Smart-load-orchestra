@@ -49,6 +49,10 @@ jobs:
         name: Resolve active milestone verification profile
         id: verify_profile
         run: |
+          runner_tmp="${RUNNER_TEMP:-/tmp}/go-tmp"
+          mkdir -p /tmp "$runner_tmp" 2>/dev/null || mkdir -p "$runner_tmp"
+          echo "TMPDIR=$runner_tmp" >> "$GITHUB_ENV"
+          echo "GOTMPDIR=$runner_tmp" >> "$GITHUB_ENV"
           # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
           # shellcheck disable=SC2016
           profile="${INPUT_VERIFY_PROFILE:-$(make -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)}"
@@ -142,7 +146,7 @@ jobs:
     name: verify (arm64)
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: &arm64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       EXPECTED_ARCH: arm64
       GOMAXPROCS: "2"
@@ -192,7 +196,7 @@ jobs:
     # Keep the fork-isolated runner expression and the 25-minute bound: cold
     # lanes can spend several minutes compiling race-instrumented binaries.
     runs-on: *arm64
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       EXPECTED_ARCH: arm64
       GOMAXPROCS: "2"

@@ -311,6 +311,7 @@ func TestDLQValidationErrors(t *testing.T) {
 		{[]string{"dlq", "replay", "sub_1", "--event-id", " ", "--endpoint", noReq.URL}, "--event-id must not be empty"},
 		{[]string{"dlq", "replay", "sub_1", "--oldest", "0", "--endpoint", noReq.URL}, "--oldest must be at least 1"},
 		{[]string{"dlq", "replay", "sub_1", "--oldest", "5", "--idempotency-key", "k1", "--endpoint", noReq.URL}, "--idempotency-key cannot be used with --oldest"},
+		{[]string{"dlq", "replay", "sub_1", "--event-id", "evt_1", "--stop-on-4xx=false", "--endpoint", noReq.URL}, "--stop-on-4xx cannot be used with --event-id"},
 		{[]string{"dlq", "replay", "sub_1", "--event-id", "evt_1", "--idempotency-key", "", "--endpoint", noReq.URL}, "invalid --idempotency-key"},
 	} {
 		_, _, err := runCLI(t, tc.args, "")
@@ -487,3 +488,82 @@ func TestTransportErrorUnwrapAndRedaction(t *testing.T) {
 type errReader struct{ err error }
 
 func (r errReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestDLQBatchReplay4xxAndTransportCancelRacesAndCursorCycle(t *testing.T) {
+	isolateEnv(t)
+	entries := []dlqSummaryItem{{EventID: "evt_1"}, {EventID: "evt_2"}, {EventID: "evt_3"}}
+
+	t.Run("4xx error racing with cancellation preserves failed status, StoppedOn4xx, and Canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		orig := postDLQReplayFn
+		t.Cleanup(func() { postDLQReplayFn = orig })
+		postDLQReplayFn = func(_ context.Context, _, _, _, _ string, _ bool) (int, []byte, error) {
+			cancel()
+			return http.StatusConflict, nil, &httpStatusError{statusCode: http.StatusConflict, msg: "409 Conflict"}
+		}
+
+		var stdout, stderr bytes.Buffer
+		req := dlqReplayRequest{endpoint: "http://127.0.0.1:1", subID: "sub_1", oldest: 3, hasOldest: true, stopOn4xx: true}
+		err := executeDLQBatchReplay(ctx, req, entries, &stdout, &stderr)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		var report dlqBatchReplayReport
+		if unmarshalErr := json.Unmarshal(stdout.Bytes(), &report); unmarshalErr != nil {
+			t.Fatalf("decode report: %v", unmarshalErr)
+		}
+		if report.Failed != 1 || !report.StoppedOn4xx || !report.Canceled || report.Skipped != 2 ||
+			len(report.Results) != 1 || report.Results[0].Status != "failed" || report.Results[0].StatusCode != http.StatusConflict {
+			t.Fatalf("unexpected 4xx+cancel report: %+v", report)
+		}
+	})
+
+	t.Run("non-cancel transport error racing with cancellation records failed instead of canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		orig := postDLQReplayFn
+		t.Cleanup(func() { postDLQReplayFn = orig })
+		postDLQReplayFn = func(_ context.Context, _, _, _, _ string, _ bool) (int, []byte, error) {
+			cancel()
+			return 0, nil, &transportError{msg: "POST request failed: connection refused"}
+		}
+
+		var stdout, stderr bytes.Buffer
+		req := dlqReplayRequest{endpoint: "http://127.0.0.1:1", subID: "sub_1", oldest: 2, hasOldest: true, stopOn4xx: true}
+		err := executeDLQBatchReplay(ctx, req, entries[:2], &stdout, &stderr)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		var report dlqBatchReplayReport
+		if unmarshalErr := json.Unmarshal(stdout.Bytes(), &report); unmarshalErr != nil {
+			t.Fatalf("decode report: %v", unmarshalErr)
+		}
+		if report.Failed != 1 || !report.Canceled || report.Skipped != 1 ||
+			len(report.Results) != 1 || report.Results[0].Status != "failed" || !strings.Contains(report.Results[0].Error, "connection refused") {
+			t.Fatalf("unexpected transport+cancel report: %+v", report)
+		}
+	})
+
+	t.Run("dlq list --all --cursor stops immediately on self-referencing initial cursor", func(t *testing.T) {
+		var hits int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"items":[{"event_id":"evt_1"}],"next_cursor":"`+r.URL.Query().Get("cursor")+`","total_depth":1}`)
+		}))
+		defer srv.Close()
+
+		out, _, err := runCLI(t, []string{"dlq", "list", "sub_1", "--all", "--cursor", "c_start", "--endpoint", srv.URL}, "")
+		if err != nil {
+			t.Fatalf("dlq list --all --cursor: %v", err)
+		}
+		if hits != 1 {
+			t.Fatalf("hits = %d, want 1 (initial cursor cycle should not re-fetch)", hits)
+		}
+		var page dlqListPage
+		if err := json.Unmarshal([]byte(out), &page); err != nil || len(page.Items) != 1 {
+			t.Fatalf("page = %+v err=%v", page, err)
+		}
+	})
+}
