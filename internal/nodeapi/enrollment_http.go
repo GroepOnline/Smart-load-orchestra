@@ -5,6 +5,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	nodehttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/node"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 )
 
 func enrollmentHTTP(e Enrollment) nodehttp.Registration {
@@ -43,7 +44,7 @@ func (t *transport) EnrollNode(w http.ResponseWriter, r *http.Request, params no
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, status, enrollmentHTTP(enr))
+	problem.WriteJSON(w, status, enrollmentHTTP(enr))
 }
 
 func (t *transport) GetEnrollment(w http.ResponseWriter, r *http.Request, regId string) {
@@ -57,5 +58,5 @@ func (t *transport) GetEnrollment(w http.ResponseWriter, r *http.Request, regId 
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, enrollmentHTTP(enr))
+	problem.WriteJSON(w, http.StatusOK, enrollmentHTTP(enr))
 }

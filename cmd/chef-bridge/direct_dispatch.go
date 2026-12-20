@@ -268,7 +268,7 @@ func executeDirectAdmissionSelector(execution directAdmissionExecution, route *d
 	if route.TrustClass != selector.Admission.TrustTier {
 		report.AdmissionReason = "route_trust_mismatch"
 		warn(execution.stderr, "chef-bridge %s: route %q trust class %q does not match admission trust tier %q\n", execution.component, route.ID, route.TrustClass, selector.Admission.TrustTier)
-		return report, false
+		return report, true
 	}
 	classifiedJob, classifiedWorkflow, classificationReason := directJobClassificationDecision(execution.classification, trigger, event.Event)
 	if classificationReason != "" {
@@ -295,7 +295,7 @@ func executeDirectAdmissionSelector(execution directAdmissionExecution, route *d
 	if err := domain.ValidateJobImpact(body.Impact); err != nil {
 		report.AdmissionReason = "workflow_manifest_invalid"
 		warn(execution.stderr, "chef-bridge %s: canonical workflow manifest invalid for %q: %v\n", execution.component, trigger.JobID, err)
-		return report, false
+		return report, true
 	}
 	resp, err := postControlJSON(execution.ctx, execution.component, execution.postTarget, body, key, execution.client, execution.stderr)
 	report.HTTPStatus = resp.status

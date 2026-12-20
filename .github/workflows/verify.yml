@@ -45,6 +45,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # Keep Go/cgo/compiler temp files in the per-job temp dir instead of shared host /tmp.
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        with:
+          go-version-file: go.mod
+          cache: false
       - &resolve-profile
         name: Resolve active milestone verification profile
         id: verify_profile
@@ -63,39 +72,75 @@ jobs:
           fi
           echo "VERIFY_PROFILE=$profile" >> "$GITHUB_ENV"
           echo "profile=$profile" >> "$GITHUB_OUTPUT"
-      - &setup-go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-          cache: false
       - &scope-cache
-        name: Scope Go caches to this runner
+        name: Scope Go caches to shared host cache
         if: runner.environment == 'self-hosted'
         run: |
-          runner_work="$(dirname "$RUNNER_TEMP")"
-          mkdir -p "$runner_work/.cache/go-build" "$runner_work/.cache/go-mod"
-          echo "GOCACHE=$runner_work/.cache/go-build" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$runner_work/.cache/go-mod" >> "$GITHUB_ENV"
+          cache_root="${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}/${EXPECTED_ARCH}"
+          mkdir -p "$cache_root/go-build" "$cache_root/go-mod" "$cache_root/.active-jobs" "$RUNNER_TEMP"
+          job_lease="$cache_root/.active-jobs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}.lease"
+          date +%s > "$job_lease"
+          {
+            echo "SLO_SHARED_CACHE_DIR=$cache_root"
+            echo "SLO_CACHE_LEASE_FILE=$job_lease"
+            echo "GOCACHE=$cache_root/go-build"
+            echo "GOMODCACHE=$cache_root/go-mod"
+            echo "GOTMPDIR=$RUNNER_TEMP"
+            echo "TMPDIR=$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
       - &disk-budget
         name: Keep Go cache inside runner disk budget
         if: runner.environment == 'self-hosted'
         run: |
-          avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
-            echo "available disk ${avail_mib} MiB is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning this runner's Go build cache"
-            go clean -cache
-            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
+          cache_fs="${SLO_SHARED_CACHE_DIR:-$GOCACHE}"
+          prune_caches() {
+            avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+            if [ -d "$cache_fs/.active-jobs" ]; then
+              find "$cache_fs/.active-jobs" -type f -name '*.lease' -mmin +45 -delete 2>/dev/null || true
+            fi
+            other_leases=""
+            if [ -d "$cache_fs/.active-jobs" ]; then
+              other_leases="$(find "$cache_fs/.active-jobs" -type f -name '*.lease' ! -path "${SLO_CACHE_LEASE_FILE:-}" 2>/dev/null || true)"
+            fi
+            if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
+              if [ -n "$other_leases" ]; then
+                echo "available disk ${avail_mib} MiB on ${cache_fs} is below budget, but sibling jobs hold active cache leases; pruning stale (>60m) cache files only"
+                for stale_dir in "$cache_fs/go-build" "$cache_fs/uv-cache"; do
+                  if [ -d "$stale_dir" ]; then
+                    find "$stale_dir" -type f -mmin +60 -delete 2>/dev/null || true
+                  fi
+                done
+                avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+              else
+                echo "available disk ${avail_mib} MiB on ${cache_fs} is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning shared Go build cache"
+                go clean -cache
+                avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+              fi
+            fi
+            if [ -z "$other_leases" ] && [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ] && [ -d "$cache_fs/uv-cache" ]; then
+              echo "available disk ${avail_mib} MiB on ${cache_fs} remains low; cleaning shared uv wheel cache"
+              rm -rf "$cache_fs/uv-cache"
+              avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+            fi
+            if [ -z "$other_leases" ] && [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
+              echo "available disk ${avail_mib} MiB on ${cache_fs} remains low; cleaning shared Go module cache"
+              go clean -modcache
+              avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+            fi
+            if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
+              echo "::error::only ${avail_mib} MiB available on ${cache_fs} after shared cache cleanup; runner disk pressure is outside the workflow cache"
+              exit 1
+            fi
+            echo "available disk ${avail_mib} MiB on ${cache_fs} before verification"
+          }
+          if command -v flock >/dev/null 2>&1; then
+            (
+              flock 9
+              prune_caches
+            ) 9>"$cache_fs/.cache-prune.lock"
+          else
+            prune_caches
           fi
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
-            echo "available disk ${avail_mib} MiB remains low; cleaning this runner's Go module cache"
-            go clean -modcache
-            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          fi
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
-            echo "::error::only ${avail_mib} MiB available after runner-scoped Go cache cleanup; runner disk pressure is outside the workflow cache"
-            exit 1
-          fi
-          echo "available disk ${avail_mib} MiB before verification"
       - uses: ./.github/actions/test-python
       - &install-linters
         uses: ./.github/actions/install-tooling-linters
@@ -110,11 +155,13 @@ jobs:
         name: Build release binaries
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: make build
       # The testcontainers phase runs once, in verify-cluster.
       - name: Run non-cluster verification phases
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
       # verify-unit-pbt-cov already produced coverage.out and enforces the
       # hard coverage-threshold gate; this step only exports a report format
@@ -129,6 +176,7 @@ jobs:
         timeout-minutes: 2
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: make coverage-report
       - name: Upload coverage artifact
         id: coverage_artifact
@@ -140,19 +188,23 @@ jobs:
           name: coverage-report-go
           path: coverage.xml
           if-no-files-found: error
+      - &release-cache-lease
+        name: Release shared host cache lease
+        if: always() && runner.environment == 'self-hosted'
+        run: rm -f "${SLO_CACHE_LEASE_FILE:-}"
 
   native-arm64-static:
     name: verify-static (arm64)
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: &arm64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     env: &arm64-verify-env
       EXPECTED_ARCH: arm64
-      GOMAXPROCS: "2"
+      GOMAXPROCS: "4"
     steps:
       - *checkout
-      - *resolve-profile
       - *setup-go
+      - *resolve-profile
       - *scope-cache
       - *disk-budget
       - uses: ./.github/actions/test-python
@@ -165,6 +217,7 @@ jobs:
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-lint
+      - *release-cache-lease
 
   native-arm64:
     name: verify (arm64)
@@ -188,11 +241,14 @@ jobs:
       - name: Run ARM64 race tests and enforce coverage
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-unit-pbt-cov
       - name: Run ARM64 vulnerability checks
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-security
+      - *release-cache-lease
 
   verify-cluster:
     name: verify-cluster
@@ -205,8 +261,8 @@ jobs:
       EXPECTED_ARCH: amd64
     steps:
       - *checkout
-      - *resolve-profile
       - *setup-go
+      - *resolve-profile
       - *scope-cache
       - *disk-budget
       - &docker
@@ -218,28 +274,31 @@ jobs:
         name: Run cumulative cluster integration (testcontainers)
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
+      - *release-cache-lease
 
   verify-cluster-arm64:
     name: verify-cluster (arm64)
+    needs: native-arm64
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    # Split arm64 testcontainers out of verify (arm64): the serial all-in-one
-    # lane hit the 25-minute cancellation boundary while tests were passing.
-    # Keep the fork-isolated runner expression and the 25-minute bound: cold
-    # lanes can spend several minutes compiling race-instrumented binaries.
+    # Serialize arm64 testcontainers after native-arm64 so both ARM64 jobs do
+    # not contend on chef-af-lanes-1 at the same time, and match amd64's
+    # 35-minute budget for serial race-instrumented integration packages.
     runs-on: *arm64
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       EXPECTED_ARCH: arm64
-      GOMAXPROCS: "2"
+      GOMAXPROCS: "4"
     steps:
       - *checkout
-      - *resolve-profile
       - *setup-go
+      - *resolve-profile
       - *scope-cache
       - *disk-budget
       - *docker
       - *cluster
+      - *release-cache-lease
 
   upload-coverage-go:
     name: upload-coverage (go)

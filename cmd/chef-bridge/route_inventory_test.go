@@ -129,10 +129,13 @@ func TestWebhookIngressDirectRouteTrustMismatchBlocksAdmission(t *testing.T) {
 	handler, resolver, rec := directIngressWithInventory(t, inventory)
 	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "c7e0e87b-5877-0be8-97bb-4f21862e989e")
 	status, body := serveIngress(handler, req)
-	if status != http.StatusAccepted {
+	if status != http.StatusBadGateway {
 		t.Fatalf("status=%d body=%q", status, body)
 	}
 	response := decodeIngressResponse(t, body)
+	if response.Result != "error" || response.AdmissionReason != "route_trust_mismatch" {
+		t.Fatalf("response=%+v", response)
+	}
 	if len(response.Results) != 1 || response.Results[0].AdmissionReason != "route_trust_mismatch" || response.Results[0].RouteID != "generic-private-ci" {
 		t.Fatalf("response=%+v", response)
 	}

@@ -33,7 +33,7 @@ func startWithPortRetry(ctx context.Context, start func() (*testcontainers.Docke
 		}
 		if c != nil {
 			if cleanupErr := cleanup(c); cleanupErr != nil {
-				return nil, errors.Join(err, cleanupErr)
+				return c, errors.Join(err, cleanupErr)
 			}
 		}
 		msg := err.Error()
