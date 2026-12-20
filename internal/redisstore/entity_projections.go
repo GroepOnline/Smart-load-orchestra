@@ -25,8 +25,15 @@ func (s *EntityStore) SyncPoolSystem(ctx context.Context, sys domain.System, ent
 		}
 		disk = *sys.Resources.DiskBytes
 	}
-	args := make([]any, 0, 10+len(sys.HandoffModes)+len(sys.SupportedIsolation)+len(sys.Capabilities))
-	args = append(args, string(sys.Status), entityRev, sys.MaxConcurrency, sys.Resources.CPUMillis, sys.Resources.MemoryBytes, disk, len(sys.HandoffModes))
+	args := []any{
+		string(sys.Status),
+		entityRev,
+		sys.MaxConcurrency,
+		sys.Resources.CPUMillis,
+		sys.Resources.MemoryBytes,
+		disk,
+		len(sys.HandoffModes),
+	}
 	for _, mode := range sys.HandoffModes {
 		if mode == "" {
 			return ErrBadInput
