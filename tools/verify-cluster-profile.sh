@@ -103,7 +103,8 @@ run_integration_packages() {
     printf 'verify-cluster shard %s/%s: %d of %d integration package(s)\n' \
       "$shard_index" "$shard_total" "${#selected_packages[@]}" "${#filtered_packages[@]}"
     if (( ${#selected_packages[@]} == 0 )); then
-      echo "verify-cluster shard '$shard_spec' selected 0 of ${#filtered_packages[@]} integration package(s)" >&2
+      printf "verify-cluster shard '%s' selected 0 of %d integration package(s)\n" \
+        "$shard_spec" "${#filtered_packages[@]}" >&2
       return 1
     fi
   else
