@@ -335,12 +335,19 @@ jobs:
           # OCI tags disallow SemVer's + separator. An underscore is
           # unambiguous because it cannot occur in a valid SemVer.
           image_version="${VERSION/+/_}"
-          version_tags=()
+          existing_version_tags=()
+          missing_version_tags=()
           for candidate in "${image}:${image_version}" "${image}:v${image_version}"; do
-            if docker buildx imagetools inspect "$candidate" >/dev/null 2>&1; then
+            inspect_rc=0
+            inspect_err="$(docker buildx imagetools inspect "$candidate" 2>&1 >/dev/null)" || inspect_rc=$?
+            if [ "$inspect_rc" -eq 0 ]; then
               echo "OCI tag already exists; preserving immutable tag: $candidate"
+              existing_version_tags+=("$candidate")
+            elif printf '%s' "$inspect_err" | grep -Eiq 'not found|manifest unknown|(^|[^0-9])404([^0-9]|$)'; then
+              missing_version_tags+=("$candidate")
             else
-              version_tags+=(-t "$candidate")
+              echo "failed to inspect OCI tag ${candidate} (exit ${inspect_rc}): ${inspect_err}" >&2
+              exit 1
             fi
           done
           tags_list="$(git tag -l 'v*')"
@@ -366,28 +373,43 @@ jobs:
           print("1" if cur_tuple == highest else "0")
           PYEOF
           )"
-          if [ "${#version_tags[@]}" -eq 0 ]; then
-            src_digest="$(docker buildx imagetools inspect "${image}:v${image_version}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          if [ "${#existing_version_tags[@]}" -gt 0 ]; then
+            src_tag="${existing_version_tags[0]}"
+            src_digest="$(docker buildx imagetools inspect "$src_tag" --format '{{json .Manifest.Digest}}' | tr -d '"')"
             case "$src_digest" in
               sha256:*) ;;
-              *) echo "unexpected OCI manifest digest for ${image}:v${image_version}: ${src_digest}" >&2; exit 1 ;;
+              *) echo "unexpected OCI manifest digest for ${src_tag}: ${src_digest}" >&2; exit 1 ;;
             esac
+            src_ref="${image}@${src_digest}"
+            mirror_tags=()
+            if [ "${#missing_version_tags[@]}" -gt 0 ]; then
+              for missing_tag in "${missing_version_tags[@]}"; do
+                mirror_tags+=(-t "$missing_tag")
+              done
+            fi
             if [ "$is_highest_stable" = 1 ]; then
               latest_digest="$(docker buildx imagetools inspect "${image}:latest" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"' || true)"
               if [ "$src_digest" != "$latest_digest" ]; then
-                docker buildx imagetools create -t "${image}:latest" "${image}:v${image_version}"
+                mirror_tags+=(-t "${image}:latest")
               else
-                echo "OCI :latest already points at ${image}:v${image_version} (${src_digest})"
+                echo "OCI :latest already points at ${src_tag} (${src_digest})"
               fi
+            fi
+            if [ "${#mirror_tags[@]}" -gt 0 ]; then
+              docker buildx imagetools create "${mirror_tags[@]}" "$src_ref"
             fi
             {
               echo "image_name=${image}"
               echo "image_digest=${src_digest}"
+              echo "built=false"
             } >> "$GITHUB_OUTPUT"
-            echo "all immutable OCI version tags already published; skipping buildx push"
+            echo "immutable OCI version tag already published (${src_tag}); skipping buildx push"
             exit 0
           fi
-          tags=("${version_tags[@]}")
+          tags=()
+          for missing_tag in "${missing_version_tags[@]}"; do
+            tags+=(-t "$missing_tag")
+          done
           if [ "$is_highest_stable" = 1 ]; then
             tags+=(-t "${image}:latest")
           fi
@@ -419,9 +441,11 @@ jobs:
           {
             echo "image_name=${image}"
             echo "image_digest=${image_digest}"
+            echo "built=true"
           } >> "$GITHUB_OUTPUT"
 
       - name: Attest chef-relay OCI image
+        if: steps.oci_publish.outputs.built == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.oci_publish.outputs.image_name }}

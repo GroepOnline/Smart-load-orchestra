@@ -264,5 +264,9 @@ class ReleaseWorkflowContract(unittest.TestCase):
             for step in oci_steps
             if (step.get("uses") or "").startswith("actions/attest-build-provenance@")
         )
+        self.assertEqual(
+            oci_attest.get("if"),
+            "steps.oci_publish.outputs.built == 'true'",
+        )
         self.assertIn("subject-name", oci_attest["with"])
         self.assertIn("subject-digest", oci_attest["with"])

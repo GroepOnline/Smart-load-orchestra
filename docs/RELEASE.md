@@ -108,10 +108,15 @@ execution into three least-privilege jobs:
    `contents: write`): checks out the validated target commit, uses per-run
    isolated `DOCKER_CONFIG` and `buildx` builder cleanup, builds and pushes the
    multi-arch `ghcr.io/groeponline/chef-relay` OCI image with BuildKit
-   `--provenance=mode=max` and `--sbom=true` manifests (preserving immutable
-   version tags on reruns and promoting `:latest` only for the highest stable
-   SemVer), and attaches a GitHub native SLSA build provenance attestation to
-   the pushed multi-arch manifest digest.
+   `--provenance=mode=max` and `--sbom=true` manifests, and attaches a GitHub
+   native SLSA build provenance attestation (`actions/attest-build-provenance`)
+   only when the workflow run actually built and pushed a fresh image
+   (`steps.oci_publish.outputs.built == 'true'`). On reruns, tag inspection
+   fails closed on unexpected registry/auth errors; if one or both immutable
+   version tags already exist, the job mirrors the existing manifest digest to
+   any missing version tag (and promotes `:latest` only for the highest stable
+   SemVer) via `docker buildx imagetools create` without rebuilding or re-attesting
+   (`built=false`).
 
 The workflow is deliberately not a deploy pipeline. See
 `docs/MILESTONE-VERIFICATION.md` for the cumulative profile contract.
