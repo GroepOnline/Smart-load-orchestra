@@ -1,0 +1,23 @@
+cmd/chef-cli/main.go
+  s_56d856c97f4517::t_87c0bdd9dfaa38 64,120
+cmd/chef-cli/main_test.go
+  s_56d856c97f4517::t_a5ce0ecc603acb 699-718
+cmd/chef-cli/meta.go
+  s_56d856c97f4517::t_906be1f174741c 1-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1136076771d80d0601e6d99365c6053344c6ba6b",
+  "prompts": {},
+  "sessions": {
+    "s_56d856c97f4517": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29238-c833-7229-b654-c854b5ea3b51",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "MisterWanted <chef-gh@chefgroep.nl>"
+    }
+  }
+}
