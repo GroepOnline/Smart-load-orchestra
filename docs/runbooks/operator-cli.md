@@ -22,8 +22,12 @@ chef-cli job <job-id>
 chef-cli system <system-id>
 chef-cli attempt <attempt-id>
 chef-cli logs <attempt-id>
+chef-cli logs <attempt-id> --all
+chef-cli logs <attempt-id> --follow --json
 chef-cli enrollment <enrollment-id>
 ```
+
+One-shot `chef-cli logs <attempt-id>` and `chef-cli logs <attempt-id> --all` emit JSON (with `--all` following `next_cursor` to return one consolidated JSON document). `chef-cli logs <attempt-id> --follow` streams plain-text log lines by default; pass `--json` (`--follow --json`) to stream newline-delimited JSON (JSONL) records containing `offset` and `message`. `--all` and `--follow` cannot be combined.
 
 A non-2xx server response is an error. Authentication and authorization failures are never converted into successful output.
 

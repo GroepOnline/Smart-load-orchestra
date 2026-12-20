@@ -31,7 +31,7 @@ type attemptLogRecord struct {
 
 type attemptLogsPage struct {
 	Items      []attemptLogRecord `json:"items"`
-	NextCursor string             `json:"next_cursor"`
+	NextCursor string             `json:"next_cursor,omitempty"`
 }
 
 type attemptStatusDoc struct {
@@ -43,6 +43,8 @@ type logsRequest struct {
 	attemptID    string
 	cursor       string
 	follow       bool
+	asJSON       bool
+	all          bool
 	pollInterval time.Duration
 }
 
@@ -54,10 +56,13 @@ func logsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.
 	if err != nil {
 		return err
 	}
-	if !req.follow {
-		return getPath(ctx, req.endpoint, attemptLogsPath(req.attemptID, req.cursor), stdout)
+	if req.follow {
+		return followAttemptLogs(ctx, req, stdout)
 	}
-	return followAttemptLogs(ctx, req, stdout)
+	if req.all {
+		return fetchAllAttemptLogs(ctx, req, stdout)
+	}
+	return getPath(ctx, req.endpoint, attemptLogsPath(req.attemptID, req.cursor), stdout)
 }
 
 func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
@@ -66,13 +71,18 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	cursor := fs.String("cursor", "", "exclusive log offset cursor to start after")
-	follow := fs.Bool("follow", false, "poll and stream log lines until the attempt reaches a terminal state")
+	follow := fs.Bool("follow", false, "poll and stream log lines as plain text until the attempt reaches a terminal state (pass --json for newline-delimited JSON)")
+	asJSON := fs.Bool("json", false, "emit newline-delimited JSON records with offset and message when --follow is set (one-shot and --all always emit JSON)")
+	all := fs.Bool("all", false, "follow next_cursor to fetch all log pages as one JSON document (cannot be combined with --follow)")
 	pollInterval := fs.Duration("poll-interval", defaultLogPollInterval, "poll interval when --follow is set (clamped to >= 100ms)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return zero, errHelpShown
 		}
 		return zero, err
+	}
+	if *all && *follow {
+		return zero, fmt.Errorf("--all and --follow cannot be combined")
 	}
 	if fs.NArg() != 1 {
 		return zero, fmt.Errorf("logs requires exactly one attempt id")
@@ -106,8 +116,32 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 		attemptID:    attID,
 		cursor:       parsedCursor,
 		follow:       *follow,
+		asJSON:       *asJSON,
+		all:          *all,
 		pollInterval: interval,
 	}, nil
+}
+
+func fetchAllAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) error {
+	allItems := make([]attemptLogRecord, 0)
+	cursor := req.cursor
+	seen := map[string]bool{}
+	if cursor != "" {
+		seen[cursor] = true
+	}
+	for {
+		page, err := fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+		if err != nil {
+			return err
+		}
+		allItems = append(allItems, page.Items...)
+		if page.NextCursor == "" || seen[page.NextCursor] {
+			break
+		}
+		seen[page.NextCursor] = true
+		cursor = page.NextCursor
+	}
+	return writeJSONLine(stdout, attemptLogsPage{Items: allItems})
 }
 
 func attemptLogsPath(attemptID, cursor string) string {
@@ -133,7 +167,7 @@ func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) e
 			return err
 		}
 		var writeErr error
-		cursor, writeErr = emitLogRecords(stdout, page, cursor)
+		cursor, writeErr = emitLogRecords(stdout, page, cursor, req.asJSON)
 		if writeErr != nil {
 			return writeErr
 		}
@@ -172,7 +206,7 @@ func drainAttemptLogs(ctx context.Context, req logsRequest, cursor string, stdou
 			}
 			return err
 		}
-		cursor, err = emitLogRecords(stdout, page, cursor)
+		cursor, err = emitLogRecords(stdout, page, cursor, req.asJSON)
 		if err != nil {
 			return err
 		}
@@ -228,8 +262,14 @@ func followBackoff(pollInterval time.Duration, attempt int) time.Duration {
 	return delay
 }
 
-func emitLogRecords(stdout io.Writer, page attemptLogsPage, cursor string) (string, error) {
+func emitLogRecords(stdout io.Writer, page attemptLogsPage, cursor string, asJSON bool) (string, error) {
 	for _, item := range page.Items {
+		if asJSON {
+			if err := writeJSONLine(stdout, item); err != nil {
+				return cursor, err
+			}
+			continue
+		}
 		if strings.HasSuffix(item.Message, "\n") {
 			if _, err := io.WriteString(stdout, item.Message); err != nil {
 				return cursor, err

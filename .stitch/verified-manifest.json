@@ -5,45 +5,34 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "2df81353d737d30045eb9d63a46a4f8d14be6587",
-  "base_tree_sha": "c84c7fd198bd58d43df47cf88691e62fd65cc385",
-  "diff_digest_sha256": "03ff2cbdae776cf0f69de1afba66a2b1ee9c78562b375a1fcfd7b41c4b62247e",
+  "base_sha": "2d1586a00098c03e3f1bd3a77fa9acc08364f9dd",
+  "base_tree_sha": "f5e6ed9df9100ba59ae136e5811339678e99ce24",
+  "diff_digest_sha256": "6cbed5d16e0e7d25bd53decdbda266b3de2ccef510e77bd9af6cbd1419ce1b36",
   "checks": [
+    "domain-proof",
     "go-build",
     "go-test-race",
     "go-vet",
     "gofmt",
     "govulncheck",
     "secret-hygiene",
-    "verify-hygiene",
-    "verify-lint",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".devcontainer/devcontainer.json",
+      "path": "cmd/chef-cli/logs.go",
       "status": "M",
-      "sha256": "b5d410c2bf937824c019d712ff1b33e306d960858758e74307d042b1a13db9b0"
+      "sha256": "abf3fe226c794747a1874e038a499d5c9c97eb30644d42a182eabdbabba2c347"
     },
     {
-      "path": ".stitch/system-prompt.md",
+      "path": "cmd/chef-cli/logs_test.go",
       "status": "M",
-      "sha256": "28ebc6d04e1aefce4ba96b76c4db2c7b371aebb19593e308c1f8d10ab8ad440b"
+      "sha256": "c1ab12062aa598efeae4625f95da7c14c5342fe5a401070304a9edaeb95ffd54"
     },
     {
-      "path": "AGENTS.md",
+      "path": "docs/runbooks/operator-cli.md",
       "status": "M",
-      "sha256": "f44b6b8b8be5d3cb0b3db3115be651d0a0f5b6ae5bc2661759b62d7231010397"
-    },
-    {
-      "path": "README.md",
-      "status": "M",
-      "sha256": "e47c0b51e5c5fe12575cb48a657a9954df616897cb914c1e1984af31878620d2"
-    },
-    {
-      "path": "tests/githooks_parity_test.go",
-      "status": "M",
-      "sha256": "eccd81206564b7b3e0ccb1739df9a25493c3a4ee9f7150473dd7ed79028929b0"
+      "sha256": "1c03b180078fd3c726256e386f44d128d03928b3b98e9e5a2404ea5c5a4626a0"
     }
   ],
   "proof_artifacts": [
