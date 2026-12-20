@@ -299,28 +299,42 @@ func parseDLQReplayRequest(args []string, stderr io.Writer) (dlqReplayRequest, e
 }
 
 func validateDLQReplayFlags(req *dlqReplayRequest) error {
-	policy, err := resolveDLQErrorPolicy(req.onErrorRaw, req.hasOnError, req.stopOn4xx, req.hasStopOn4xx)
-	if err != nil {
-		return err
-	}
-	req.onError = policy
 	if req.hasEventID && req.hasOldest {
 		return fmt.Errorf("--event-id and --oldest cannot be used together")
 	}
 	if !req.hasEventID && !req.hasOldest {
 		return fmt.Errorf("dlq replay requires either --event-id or --oldest")
 	}
-	if req.hasEventID && req.eventID == "" {
+	if req.hasOldest {
+		return validateDLQBatchReplayFlags(req)
+	}
+	return validateDLQSingleReplayFlags(req)
+}
+
+func validateDLQBatchReplayFlags(req *dlqReplayRequest) error {
+	policy, err := resolveDLQErrorPolicy(req.onErrorRaw, req.hasOnError, req.stopOn4xx, req.hasStopOn4xx)
+	if err != nil {
+		return err
+	}
+	req.onError = policy
+	if req.oldest < 1 {
+		return fmt.Errorf("--oldest must be at least 1")
+	}
+	if req.explicitKey {
+		return fmt.Errorf("--idempotency-key cannot be used with --oldest")
+	}
+	return nil
+}
+
+func validateDLQSingleReplayFlags(req *dlqReplayRequest) error {
+	if req.eventID == "" {
 		return fmt.Errorf("--event-id must not be empty")
 	}
-	if req.hasOldest {
-		if req.oldest < 1 {
-			return fmt.Errorf("--oldest must be at least 1")
-		}
-		if req.explicitKey {
-			return fmt.Errorf("--idempotency-key cannot be used with --oldest")
-		}
-		return nil
+	if req.hasOnError {
+		return fmt.Errorf("--on-error cannot be used with --event-id")
+	}
+	if req.hasStopOn4xx {
+		return fmt.Errorf("--stop-on-4xx cannot be used with --event-id")
 	}
 	key, err := resolveIdempotencyKey("dlq-replay", req.eventID, req.dryRun, req.idempotencyKey, req.explicitKey)
 	if err != nil {

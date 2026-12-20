@@ -90,9 +90,6 @@ func batchCancelCause(ctx context.Context, replayErr error) error {
 	if errors.Is(replayErr, context.Canceled) {
 		return context.Canceled
 	}
-	if errors.Is(replayErr, context.DeadlineExceeded) {
-		return context.DeadlineExceeded
-	}
 	return nil
 }
 

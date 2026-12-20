@@ -280,6 +280,9 @@ func TestDLQValidationErrors(t *testing.T) {
 		{[]string{"dlq", "replay", "sub_1", "--oldest", "5", "--stop-on-4xx", "--on-error", "continue", "--endpoint", noReq.URL}, "--stop-on-4xx and --on-error cannot be used together"},
 		{[]string{"dlq", "replay", "sub_1", "--oldest", "5", "--stop-on-4xx=false", "--on-error", "stop-all", "--endpoint", noReq.URL}, "--stop-on-4xx and --on-error cannot be used together"},
 		{[]string{"dlq", "replay", "sub_1", "--oldest", "5", "--on-error", "bogus", "--endpoint", noReq.URL}, "invalid --on-error"},
+		{[]string{"dlq", "replay", "sub_1", "--event-id", "evt_1", "--on-error", "continue", "--endpoint", noReq.URL}, "--on-error cannot be used with --event-id"},
+		{[]string{"dlq", "replay", "sub_1", "--event-id", "evt_1", "--stop-on-4xx", "--endpoint", noReq.URL}, "--stop-on-4xx cannot be used with --event-id"},
+		{[]string{"dlq", "replay", "sub_1", "--event-id", "evt_1", "--stop-on-4xx=false", "--endpoint", noReq.URL}, "--stop-on-4xx cannot be used with --event-id"},
 	} {
 		_, _, err := runCLI(t, tc.args, "")
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -565,6 +568,38 @@ func TestDLQReplayContextCancellationCheckpoints(t *testing.T) {
 	})
 }
 
+func TestDLQReplayDeliveryDeadlineDoesNotCancelBatch(t *testing.T) {
+	isolateEnv(t)
+	entries := []dlqSummaryItem{{EventID: "evt_1"}, {EventID: "evt_2"}, {EventID: "evt_3"}}
+	var attempted []string
+	var stderr bytes.Buffer
+	ctrl := dlqBatchReplayController{
+		req:    dlqReplayRequest{endpoint: "http://127.0.0.1:1", subID: "sub_1", onError: dlqPolicyStopPermanent4xx},
+		stderr: &stderr,
+		replayFn: func(_ context.Context, _, _, eventID, idemKey string, generatedKey bool) (int, []byte, error) {
+			attempted = append(attempted, eventID)
+			if eventID == "evt_2" {
+				err := &transportError{msg: "POST request failed: client timeout", cause: context.DeadlineExceeded}
+				return 0, nil, withReplayHint(err, eventID, idemKey, generatedKey)
+			}
+			return http.StatusAccepted, []byte(`{"state":"accepted"}`), nil
+		},
+	}
+	report, err := ctrl.run(context.Background(), entries)
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected non-cancel batch failure error, got %v", err)
+	}
+	if report.Canceled || report.Accepted != 2 || report.Failed != 1 || report.Skipped != 0 || len(report.RemainingEventIDs) != 0 {
+		t.Fatalf("expected batch to continue past per-delivery deadline, got %+v", report)
+	}
+	if !slices.Equal(attempted, []string{"evt_1", "evt_2", "evt_3"}) {
+		t.Fatalf("expected all 3 entries attempted, got %v", attempted)
+	}
+	if !strings.Contains(stderr.String(), "evt_2") {
+		t.Fatalf("expected transport error logged for evt_2, got %q", stderr.String())
+	}
+}
+
 type failingReadCloser struct{ err error }
 
 func (f failingReadCloser) Read([]byte) (int, error) { return 0, f.err }
@@ -584,14 +619,26 @@ func TestTransportErrorUnwrapAndRedaction(t *testing.T) {
 	if strings.Contains(err.Error(), secret) {
 		t.Fatalf("apiDo error leaked secret: %q", err.Error())
 	}
+	if unwrapped := errors.Unwrap(err); unwrapped != context.Canceled {
+		t.Fatalf("apiDo Unwrap should expose only sanitized sentinel, got %v", unwrapped)
+	}
 
 	readErr := errors.New("stream reset with " + secret)
 	res := &http.Response{Body: failingReadCloser{err: readErr}}
 	_, err = readBody(res)
-	if !errors.Is(err, readErr) {
-		t.Fatalf("readBody error should wrap underlying error, got %v", err)
+	if err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("readBody error leaked secret or was nil: %v", err)
 	}
-	if strings.Contains(err.Error(), secret) {
-		t.Fatalf("readBody error leaked secret: %q", err.Error())
+	if unwrapped := errors.Unwrap(err); unwrapped != nil {
+		t.Fatalf("readBody Unwrap should hide raw error, got %v", unwrapped)
+	}
+
+	deadlineRes := &http.Response{Body: failingReadCloser{err: errors.Join(errors.New("timeout with "+secret), context.DeadlineExceeded)}}
+	_, err = readBody(deadlineRes)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("readBody deadline error should match context.DeadlineExceeded, got %v", err)
+	}
+	if unwrapped := errors.Unwrap(err); unwrapped != context.DeadlineExceeded {
+		t.Fatalf("readBody deadline Unwrap should expose only context.DeadlineExceeded, got %v", unwrapped)
 	}
 }
