@@ -169,33 +169,35 @@ type memStore struct {
 		prop domain.SyncProposal
 		rev  int64
 	}
-	configRev         int64
-	configRevToken    string
-	poolSys           map[string]string
-	poolSysRev        map[string]int64
-	poolSysEntity     map[string]domain.System
-	poolReserved      map[string]int64
-	poolSeq           map[string]int64
-	poolOffers        map[string]memPoolOffer
-	poolActions       map[string]int64
-	poolCancelPending map[string]bool
-	poolCancelActive  map[string]bool
-	poolJobMeta       map[string]bool
-	budLimits         map[string]int64
-	budLimitRev       map[string]int64
-	budAccounts       map[string]*memBudgetAccount
-	leases            map[string]memLeaseEntry
-	outbox            []domain.Event
-	idem              map[string]memIdemEntry
-	jobAdm            map[string]map[string]int64
-	pruneDedupeErr    error
-	jobConcurrency    map[string]redisstore.JobConcurrencyState
-	jobConcQueued     map[string]struct{}
-	jobPRIdx          map[string]map[string]struct{}
-	jobDedupeIdx      map[string]map[string]struct{}
-	jobFilterIdx      map[string]map[string]struct{}
-	prBarriers        map[string]memPullRequestAdmissionBarrier
-	prReports         map[string]memPullRequestCancellationReport
+	configRev           int64
+	configRevToken      string
+	poolSys             map[string]string
+	poolSysRev          map[string]int64
+	poolSysEntity       map[string]domain.System
+	poolReserved        map[string]int64
+	poolSeq             map[string]int64
+	poolOffers          map[string]memPoolOffer
+	poolActions         map[string]int64
+	poolCancelPending   map[string]bool
+	poolCancelActive    map[string]bool
+	poolJobMeta         map[string]bool
+	budLimits           map[string]int64
+	budLimitRev         map[string]int64
+	budAccounts         map[string]*memBudgetAccount
+	leases              map[string]memLeaseEntry
+	outbox              []domain.Event
+	idem                map[string]memIdemEntry
+	jobAdm              map[string]map[string]int64
+	pruneDedupeErr      error
+	jobConcurrency      map[string]redisstore.JobConcurrencyState
+	jobConcQueued       map[string]struct{}
+	jobPRIdx            map[string]map[string]struct{}
+	jobDedupeIdx        map[string]map[string]struct{}
+	jobFilterIdx        map[string]map[string]struct{}
+	regStatusIdx        map[domain.RegistrationStatus]map[string]struct{}
+	regStatusBackfilled bool
+	prBarriers          map[string]memPullRequestAdmissionBarrier
+	prReports           map[string]memPullRequestCancellationReport
 	// jobConcurrencyActivated mirrors the durable cutover marker; the
 	// constructor enables it so existing dispatch tests keep exercising the
 	// activated path, and the cutover tests turn it off explicitly.
@@ -237,6 +239,7 @@ func newMemStore(clock domain.Clock) *memStore {
 		jobPRIdx:                make(map[string]map[string]struct{}),
 		jobDedupeIdx:            make(map[string]map[string]struct{}),
 		jobFilterIdx:            make(map[string]map[string]struct{}),
+		regStatusIdx:            make(map[domain.RegistrationStatus]map[string]struct{}),
 		prBarriers:              make(map[string]memPullRequestAdmissionBarrier),
 		prReports:               make(map[string]memPullRequestCancellationReport),
 		jobConcurrencyActivated: true,
@@ -990,20 +993,24 @@ func (m *memStore) JobFilterIndexCardinalities(_ context.Context, indexes []redi
 }
 
 func (m *memStore) LoadJobsBatch(_ context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	return m.loadEntitiesBatch(domain.KindJob, ids)
+}
+
+func (m *memStore) loadEntitiesBatch(kind domain.EntityKind, ids []string) ([]redisstore.LoadedEntity, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	for _, id := range ids {
-		if _, err := redisstore.EntitySlotKey(domain.KindJob, id); err != nil {
+		if _, err := redisstore.EntitySlotKey(kind, id); err != nil {
 			return nil, err
 		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	jobs := m.entities[domain.KindJob]
+	bucket := m.entities[kind]
 	out := make([]redisstore.LoadedEntity, len(ids))
 	for i, id := range ids {
-		entry, ok := jobs[id]
+		entry, ok := bucket[id]
 		if !ok {
 			out[i] = redisstore.LoadedEntity{ID: id, Found: false}
 			continue
@@ -1031,6 +1038,87 @@ func (m *memStore) PruneJobFilterIDs(_ context.Context, idx redisstore.JobFilter
 		m.removeSetMemberLocked(m.jobFilterIdx, key, id)
 	}
 	return nil
+}
+
+func (m *memStore) SyncRegistrationStatusIndex(_ context.Context, id string, status domain.RegistrationStatus) error {
+	if _, err := redisstore.EntitySlotKey(domain.KindRegistration, id); err != nil {
+		return err
+	}
+	if !status.Valid() {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range []domain.RegistrationStatus{domain.RegistrationPending, domain.RegistrationApproved, domain.RegistrationRejected} {
+		if s == status {
+			if m.regStatusIdx[s] == nil {
+				m.regStatusIdx[s] = make(map[string]struct{})
+			}
+			m.regStatusIdx[s][id] = struct{}{}
+			continue
+		}
+		if set := m.regStatusIdx[s]; set != nil {
+			delete(set, id)
+		}
+	}
+	return nil
+}
+
+func (m *memStore) ListRegistrationStatusIDs(_ context.Context, status domain.RegistrationStatus, cursor string, limit int) ([]string, string, error) {
+	if !status.Valid() {
+		return nil, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return scanMemStringSet(m.regStatusIdx[status], cursor, limit)
+}
+
+func (m *memStore) LoadRegistrationsBatch(_ context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	return m.loadEntitiesBatch(domain.KindRegistration, ids)
+}
+
+func (m *memStore) PruneRegistrationStatusIDs(_ context.Context, status domain.RegistrationStatus, registrationIDs ...string) error {
+	if !status.Valid() {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if set := m.regStatusIdx[status]; set != nil {
+		for _, id := range registrationIDs {
+			delete(set, id)
+		}
+	}
+	return nil
+}
+
+func (m *memStore) BackfillRegistrationStatusIndexes(_ context.Context, scanLimit int) (redisstore.RegistrationStatusIndexMigrationReport, error) {
+	var report redisstore.RegistrationStatusIndexMigrationReport
+	if scanLimit < 1 {
+		return report, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.regStatusBackfilled {
+		report.AlreadyCompleted = true
+		return report, nil
+	}
+	for id, entry := range m.entities[domain.KindRegistration] {
+		report.ScannedRegistrations++
+		var reg domain.Registration
+		if err := json.Unmarshal(entry.payload, &reg); err != nil {
+			return report, err
+		}
+		if !reg.Status.Valid() {
+			return report, redisstore.ErrBadInput
+		}
+		if m.regStatusIdx[reg.Status] == nil {
+			m.regStatusIdx[reg.Status] = make(map[string]struct{})
+		}
+		m.regStatusIdx[reg.Status][id] = struct{}{}
+		report.IndexedRegistrations++
+	}
+	m.regStatusBackfilled = true
+	return report, nil
 }
 
 func (m *memStore) LoadTenantJobCounts(_ context.Context, tenantID string) (queued, active int64, err error) {

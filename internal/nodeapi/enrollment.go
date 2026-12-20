@@ -22,6 +22,10 @@ type Enrollment struct {
 	Revision     int64                     `json:"revision"`
 }
 
+type registrationStatusIndexer interface {
+	SyncRegistrationStatusIndex(ctx context.Context, id string, status domain.RegistrationStatus) error
+}
+
 // EnrollNode creates a registration document bound to subject. Approval/binding
 // to a System is deliberately control-plane work; the node plane never
 // self-promotes.
@@ -54,8 +58,11 @@ func (s *Service) EnrollNode(ctx context.Context, subject, idemKey string, rawBo
 		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Enrollment{}, 0, nil, fmt.Errorf("%w: capabilities and positive cpu/memory resources are required", ErrUnprocessable)
 	}
-	enrolled, raw, err := s.persistEnrollment(ctx, rec, subject, capabilities, resources)
+	enrolled, reg, raw, created, err := s.persistEnrollment(ctx, rec, subject, capabilities, resources)
 	if err != nil {
+		return Enrollment{}, 0, nil, err
+	}
+	if err := s.syncRegistrationStatusIndex(ctx, reg, created, scope, idemKey, rawBody); err != nil {
 		return Enrollment{}, 0, nil, err
 	}
 	if err := s.commitIdem(ctx, scope, idemKey, rawBody, 202, raw); err != nil {
@@ -65,15 +72,15 @@ func (s *Service) EnrollNode(ctx context.Context, subject, idemKey string, rawBo
 }
 
 // Keep the ID allocated by Begin across crashes between Create and Commit.
-func (s *Service) persistEnrollment(ctx context.Context, rec redisstore.IdempotencyRecord, subject string, capabilities []string, resources domain.Resources) (Enrollment, []byte, error) {
+func (s *Service) persistEnrollment(ctx context.Context, rec redisstore.IdempotencyRecord, subject string, capabilities []string, resources domain.Resources) (Enrollment, domain.Registration, []byte, bool, error) {
 	if rec.Outcome == redisstore.IdemRecover {
 		existing, _, err := s.deps.Entities.Load(ctx, domain.KindRegistration, rec.ResourceID)
 		if err == nil {
-			recovered, err := ownedEnrollment(existing, subject)
-			return recovered, existing, err
+			recovered, reg, err := ownedEnrollmentWithDomain(existing, subject)
+			return recovered, reg, existing, false, err
 		}
 		if !errors.Is(err, redisstore.ErrNotFound) {
-			return Enrollment{}, nil, err
+			return Enrollment{}, domain.Registration{}, nil, false, err
 		}
 	}
 	now := s.deps.Clock.Now().UTC()
@@ -86,13 +93,39 @@ func (s *Service) persistEnrollment(ctx context.Context, rec redisstore.Idempote
 	}
 	raw, err := json.Marshal(reg)
 	if err != nil {
-		return Enrollment{}, nil, err
+		return Enrollment{}, domain.Registration{}, nil, false, err
 	}
 	if err := s.deps.Entities.Create(ctx, domain.KindRegistration, raw); err != nil {
 		// A transport failure can arrive after the write. Keep the ID for recovery.
-		return Enrollment{}, nil, err
+		return Enrollment{}, domain.Registration{}, nil, false, err
 	}
-	return enrollmentFromDomain(reg), raw, nil
+	return enrollmentFromDomain(reg), reg, raw, true, nil
+}
+
+func (s *Service) syncRegistrationStatusIndex(ctx context.Context, reg domain.Registration, created bool, scope, idemKey string, rawBody []byte) error {
+	indexer, ok := s.deps.Entities.(registrationStatusIndexer)
+	if !ok {
+		return nil
+	}
+	if err := indexer.SyncRegistrationStatusIndex(ctx, reg.ID, reg.Status); err != nil {
+		if created {
+			s.compensateFailedEnrollment(ctx, reg, scope, idemKey, rawBody, err)
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Service) compensateFailedEnrollment(ctx context.Context, reg domain.Registration, scope, idemKey string, rawBody []byte, syncErr error) {
+	if removeErr := s.deps.Entities.Remove(ctx, domain.KindRegistration, reg.ID, reg.Revision); removeErr != nil && !errors.Is(removeErr, redisstore.ErrNotFound) {
+		s.cfg.Logger.Warn("nodeapi: failed to roll back registration after status index sync error",
+			"registration_id", reg.ID,
+			"sync_error", syncErr,
+			"rollback_error", removeErr,
+		)
+		return
+	}
+	s.abortIdem(ctx, scope, idemKey, rawBody)
 }
 
 func enrollmentFromDomain(reg domain.Registration) Enrollment {
@@ -128,12 +161,17 @@ func (s *Service) GetEnrollment(ctx context.Context, subject, regID string) (Enr
 }
 
 func ownedEnrollment(raw []byte, subject string) (Enrollment, error) {
+	enrolled, _, err := ownedEnrollmentWithDomain(raw, subject)
+	return enrolled, err
+}
+
+func ownedEnrollmentWithDomain(raw []byte, subject string) (Enrollment, domain.Registration, error) {
 	var reg domain.Registration
 	if err := json.Unmarshal(raw, &reg); err != nil {
-		return Enrollment{}, fmt.Errorf("nodeapi: decode registration: %w", err)
+		return Enrollment{}, domain.Registration{}, fmt.Errorf("nodeapi: decode registration: %w", err)
 	}
 	if subject == "" || reg.OwnerSubject != subject {
-		return Enrollment{}, ErrForbidden
+		return Enrollment{}, domain.Registration{}, ErrForbidden
 	}
-	return enrollmentFromDomain(reg), nil
+	return enrollmentFromDomain(reg), reg, nil
 }

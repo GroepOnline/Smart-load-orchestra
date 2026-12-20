@@ -1240,6 +1240,42 @@ func (e RateCardUnit) Valid() bool {
 	}
 }
 
+// Defines values for RegistrationSchemaVersion.
+const (
+	RegistrationSchemaVersionN10 RegistrationSchemaVersion = "1.0"
+)
+
+// Valid indicates whether the value is a known member of the RegistrationSchemaVersion enum.
+func (e RegistrationSchemaVersion) Valid() bool {
+	switch e {
+	case RegistrationSchemaVersionN10:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RegistrationStatus.
+const (
+	RegistrationStatusApproved RegistrationStatus = "approved"
+	RegistrationStatusPending  RegistrationStatus = "pending"
+	RegistrationStatusRejected RegistrationStatus = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the RegistrationStatus enum.
+func (e RegistrationStatus) Valid() bool {
+	switch e {
+	case RegistrationStatusApproved:
+		return true
+	case RegistrationStatusPending:
+		return true
+	case RegistrationStatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuleSchemaVersion.
 const (
 	RuleSchemaVersionN10 RuleSchemaVersion = "1.0"
@@ -1525,6 +1561,27 @@ func (e RetryJobParamsExpectedDispatchMode) Valid() bool {
 	case RetryJobExpectedDispatchModeLive:
 		return true
 	case RetryJobExpectedDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListRegistrationsParamsStatus.
+const (
+	ListRegistrationsStatusApproved ListRegistrationsParamsStatus = "approved"
+	ListRegistrationsStatusPending  ListRegistrationsParamsStatus = "pending"
+	ListRegistrationsStatusRejected ListRegistrationsParamsStatus = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the ListRegistrationsParamsStatus enum.
+func (e ListRegistrationsParamsStatus) Valid() bool {
+	switch e {
+	case ListRegistrationsStatusApproved:
+		return true
+	case ListRegistrationsStatusPending:
+		return true
+	case ListRegistrationsStatusRejected:
 		return true
 	default:
 		return false
@@ -2236,6 +2293,30 @@ type RateCardSource string
 // RateCardUnit defines model for RateCard.Unit.
 type RateCardUnit string
 
+// Registration Runner node enrollment registration record awaiting or holding control-plane approval. Node-plane enrollment never promotes itself or binds itself to a System; approval and exact System binding are separate control-plane decisions.
+type Registration struct {
+	Capabilities []string  `json:"capabilities"`
+	CreatedAt    time.Time `json:"created_at"`
+	Id           string    `json:"id"`
+	OwnerSubject *string   `json:"owner_subject,omitempty"`
+	Resources    struct {
+		CpuMillis   int  `json:"cpu_millis"`
+		DiskBytes   *int `json:"disk_bytes,omitempty"`
+		MemoryBytes int  `json:"memory_bytes"`
+	} `json:"resources"`
+	Revision      int                       `json:"revision"`
+	SchemaVersion RegistrationSchemaVersion `json:"schema_version"`
+	Status        RegistrationStatus        `json:"status"`
+	SystemId      *string                   `json:"system_id,omitempty"`
+	UpdatedAt     time.Time                 `json:"updated_at"`
+}
+
+// RegistrationSchemaVersion defines model for Registration.SchemaVersion.
+type RegistrationSchemaVersion string
+
+// RegistrationStatus defines model for Registration.Status.
+type RegistrationStatus string
+
 // RegistrationApproval Exact System binding evidence reviewed during registration approval.
 type RegistrationApproval struct {
 	SystemId       string `json:"system_id"`
@@ -2764,6 +2845,21 @@ type PutTenantQuotaParams struct {
 	// IfMatch Strong revision ETag.
 	IfMatch string `json:"If-Match"`
 }
+
+// ListRegistrationsParams defines parameters for ListRegistrations.
+type ListRegistrationsParams struct {
+	// Status Optional registration status filter.
+	Status *ListRegistrationsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Cursor Exclusive cursor from the previous page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit Maximum number of registrations to return in one page (bounded by server page limits).
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListRegistrationsParamsStatus defines parameters for ListRegistrations.
+type ListRegistrationsParamsStatus string
 
 // ApproveRegistrationParams defines parameters for ApproveRegistration.
 type ApproveRegistrationParams struct {
@@ -3321,6 +3417,12 @@ type ServerInterface interface {
 	// PutTenantQuota Put Tenant Quota
 	// (PUT /v1/control/quotas/{id})
 	PutTenantQuota(w http.ResponseWriter, r *http.Request, id string, params PutTenantQuotaParams)
+	// ListRegistrations List Registrations
+	// (GET /v1/control/registrations)
+	ListRegistrations(w http.ResponseWriter, r *http.Request, params ListRegistrationsParams)
+	// GetRegistration Get Registration
+	// (GET /v1/control/registrations/{id})
+	GetRegistration(w http.ResponseWriter, r *http.Request, id string)
 	// ApproveRegistration Approve Registration
 	// (POST /v1/control/registrations/{id}/approve)
 	ApproveRegistration(w http.ResponseWriter, r *http.Request, id string, params ApproveRegistrationParams)
@@ -5995,6 +6097,91 @@ func (siw *ServerInterfaceWrapper) PutTenantQuota(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ListRegistrations operation middleware
+func (siw *ServerInterfaceWrapper) ListRegistrations(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRegistrationsParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRegistrations(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRegistration operation middleware
+func (siw *ServerInterfaceWrapper) GetRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRegistration(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ApproveRegistration operation middleware
 func (siw *ServerInterfaceWrapper) ApproveRegistration(w http.ResponseWriter, r *http.Request) {
 
@@ -8487,6 +8674,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/pause", wrapper.PauseSystem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/approve", wrapper.ApproveSystem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/reject", wrapper.RejectSystem)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/registrations", wrapper.ListRegistrations)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/registrations/{id}", wrapper.GetRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/registrations/{id}/approve", wrapper.ApproveRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/registrations/{id}/reject", wrapper.RejectRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/resume", wrapper.ResumeSystem)
@@ -16106,6 +16295,215 @@ func (response PutTenantQuotadefaultApplicationProblemPlusJSONResponse) VisitPut
 	return err
 }
 
+type ListRegistrationsRequestObject struct {
+	Params ListRegistrationsParams
+}
+
+type ListRegistrationsResponseObject interface {
+	VisitListRegistrationsResponse(w http.ResponseWriter) error
+}
+
+type ListRegistrations200JSONResponse struct {
+	Items      []Registration `json:"items"`
+	NextCursor *string        `json:"next_cursor,omitempty"`
+}
+
+func (response ListRegistrations200JSONResponse) VisitListRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegistrations400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListRegistrations400ApplicationProblemPlusJSONResponse) VisitListRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegistrations401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListRegistrations401ApplicationProblemPlusJSONResponse) VisitListRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegistrations403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ListRegistrations403ApplicationProblemPlusJSONResponse) VisitListRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegistrationsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListRegistrationsdefaultApplicationProblemPlusJSONResponse) VisitListRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegistrationRequestObject struct {
+	Id string `json:"id"`
+}
+
+type GetRegistrationResponseObject interface {
+	VisitGetRegistrationResponse(w http.ResponseWriter) error
+}
+
+type GetRegistration200ResponseHeaders struct {
+	ETag *string
+}
+
+type GetRegistration200JSONResponse struct {
+	Body    Registration
+	Headers GetRegistration200ResponseHeaders
+}
+
+func (response GetRegistration200JSONResponse) VisitGetRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegistration400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetRegistration400ApplicationProblemPlusJSONResponse) VisitGetRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegistration401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetRegistration401ApplicationProblemPlusJSONResponse) VisitGetRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegistration403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetRegistration403ApplicationProblemPlusJSONResponse) VisitGetRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegistration404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetRegistration404ApplicationProblemPlusJSONResponse) VisitGetRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegistrationdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetRegistrationdefaultApplicationProblemPlusJSONResponse) VisitGetRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ApproveRegistrationRequestObject struct {
 	Id     string `json:"id"`
 	Params ApproveRegistrationParams
@@ -22961,6 +23359,12 @@ type StrictServerInterface interface {
 	// PutTenantQuota Put Tenant Quota
 	// (PUT /v1/control/quotas/{id})
 	PutTenantQuota(ctx context.Context, request PutTenantQuotaRequestObject) (PutTenantQuotaResponseObject, error)
+	// ListRegistrations List Registrations
+	// (GET /v1/control/registrations)
+	ListRegistrations(ctx context.Context, request ListRegistrationsRequestObject) (ListRegistrationsResponseObject, error)
+	// GetRegistration Get Registration
+	// (GET /v1/control/registrations/{id})
+	GetRegistration(ctx context.Context, request GetRegistrationRequestObject) (GetRegistrationResponseObject, error)
 	// ApproveRegistration Approve Registration
 	// (POST /v1/control/registrations/{id}/approve)
 	ApproveRegistration(ctx context.Context, request ApproveRegistrationRequestObject) (ApproveRegistrationResponseObject, error)
@@ -24673,6 +25077,58 @@ func (sh *strictHandler) PutTenantQuota(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutTenantQuotaResponseObject); ok {
 		if err := validResponse.VisitPutTenantQuotaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRegistrations operation middleware
+func (sh *strictHandler) ListRegistrations(w http.ResponseWriter, r *http.Request, params ListRegistrationsParams) {
+	var request ListRegistrationsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListRegistrations(ctx, request.(ListRegistrationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRegistrations")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRegistrationsResponseObject); ok {
+		if err := validResponse.VisitListRegistrationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRegistration operation middleware
+func (sh *strictHandler) GetRegistration(w http.ResponseWriter, r *http.Request, id string) {
+	var request GetRegistrationRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetRegistration(ctx, request.(GetRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRegistrationResponseObject); ok {
+		if err := validResponse.VisitGetRegistrationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

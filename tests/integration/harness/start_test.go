@@ -11,8 +11,8 @@ import (
 )
 
 func TestStartWithPortRetry(t *testing.T) {
-	collision := errors.New("RootlessKit PortManager.AddPort(): listen tcp4 127.0.0.1:32818: bind: address already in use")
-	other := errors.New("readiness timeout")
+	errCollision := errors.New("RootlessKit PortManager.AddPort(): listen tcp4 127.0.0.1:32818: bind: address already in use")
+	errOther := errors.New("readiness timeout")
 	for _, tc := range []struct {
 		name      string
 		failures  int
@@ -20,9 +20,9 @@ func TestStartWithPortRetry(t *testing.T) {
 		wantCalls int
 		wantErr   error
 	}{
-		{"fresh binding", 1, collision, 2, nil},
-		{"bounded", 4, collision, 3, collision},
-		{"unrelated", 1, other, 1, other},
+		{"fresh binding", 1, errCollision, 2, nil},
+		{"bounded", 4, errCollision, 3, errCollision},
+		{"unrelated", 1, errOther, 1, errOther},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls, cleaned := 0, 0

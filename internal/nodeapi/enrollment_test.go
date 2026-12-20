@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestEnrollmentLifecycleAndReplay(t *testing.T) {
@@ -27,6 +29,13 @@ func TestEnrollmentLifecycleAndReplay(t *testing.T) {
 	}
 	if status != 202 || enr.Status != domain.RegistrationPending || len(body) == 0 {
 		t.Fatalf("bad enrollment: %d %#v", status, enr)
+	}
+	indexed, _, err := env.entities.ListRegistrationStatusIDs(ctx, domain.RegistrationPending, "", 10)
+	if err != nil {
+		t.Fatalf("ListRegistrationStatusIDs: %v", err)
+	}
+	if len(indexed) != 1 || indexed[0] != enr.ID {
+		t.Fatalf("pending registration index=%v, want [%s]", indexed, enr.ID)
 	}
 	_, replayStatus, replayBody, err := env.svc.EnrollNode(ctx, subA, "enroll-1", raw, []string{"linux"}, resources)
 	if err != nil {
@@ -149,5 +158,119 @@ func TestEnrollmentRecoversOriginalID(t *testing.T) {
 				t.Fatalf("recovery stored=%v: got %+v, status=%d err=%v, want %s", stored, got, status, err, id)
 			}
 		}
+	}
+}
+
+type faultyRegistrationIndexerStore struct {
+	*redisstore.EntityStore
+	syncErr   error
+	removeErr error
+}
+
+func (f *faultyRegistrationIndexerStore) SyncRegistrationStatusIndex(ctx context.Context, id string, status domain.RegistrationStatus) error {
+	if f.syncErr != nil {
+		return f.syncErr
+	}
+	return f.EntityStore.SyncRegistrationStatusIndex(ctx, id, status)
+}
+
+func (f *faultyRegistrationIndexerStore) Remove(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64) error {
+	if f.removeErr != nil {
+		return f.removeErr
+	}
+	return f.EntityStore.Remove(ctx, kind, id, ifMatch)
+}
+
+func TestEnrollmentStatusIndexSyncFailureRollsBackAndAllowsRetry(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	const subA = "sys_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	errSync := errors.New("status index unavailable")
+	faulty := &faultyRegistrationIndexerStore{EntityStore: env.entities, syncErr: errSync}
+	env.svc.deps.Entities = faulty
+
+	resources := domain.Resources{CPUMillis: 2000, MemoryBytes: 2048}
+	raw := []byte(`{"capabilities":["linux"],"resources":{"cpu_millis":2000,"memory_bytes":2048}}`)
+
+	if _, _, _, err := env.svc.EnrollNode(ctx, subA, "enroll-sync-fail", raw, []string{"linux"}, resources); !errors.Is(err, errSync) {
+		t.Fatalf("first EnrollNode err=%v, want %v", err, errSync)
+	}
+	items, _, err := env.entities.Scan(ctx, domain.KindRegistration, "", 10)
+	if err != nil {
+		t.Fatalf("Scan registrations: %v", err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("expected rolled-back registration store to be empty, got %d items", len(items))
+	}
+
+	faulty.syncErr = nil
+	enr, status, body, err := env.svc.EnrollNode(ctx, subA, "enroll-sync-fail", raw, []string{"linux"}, resources)
+	if err != nil {
+		t.Fatalf("immediate retry EnrollNode err=%v", err)
+	}
+	if status != 202 || enr.Status != domain.RegistrationPending || len(body) == 0 {
+		t.Fatalf("unexpected retry enrollment: status=%d enr=%#v", status, enr)
+	}
+	indexed, _, err := env.entities.ListRegistrationStatusIDs(ctx, domain.RegistrationPending, "", 10)
+	if err != nil {
+		t.Fatalf("ListRegistrationStatusIDs: %v", err)
+	}
+	if len(indexed) != 1 || indexed[0] != enr.ID {
+		t.Fatalf("pending registration index=%v, want [%s]", indexed, enr.ID)
+	}
+}
+
+func TestEnrollmentStatusIndexSyncFailureRecoversWhenRollbackFails(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	const subA = "sys_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	errSync := errors.New("status index unavailable")
+	errRemove := errors.New("rollback unavailable")
+	faulty := &faultyRegistrationIndexerStore{EntityStore: env.entities, syncErr: errSync, removeErr: errRemove}
+	env.svc.deps.Entities = faulty
+
+	resources := domain.Resources{CPUMillis: 2000, MemoryBytes: 2048}
+	raw := []byte(`{"capabilities":["linux"],"resources":{"cpu_millis":2000,"memory_bytes":2048}}`)
+
+	if _, _, _, err := env.svc.EnrollNode(ctx, subA, "enroll-recover", raw, []string{"linux"}, resources); !errors.Is(err, errSync) {
+		t.Fatalf("first EnrollNode err=%v, want %v", err, errSync)
+	}
+	items, _, err := env.entities.Scan(ctx, domain.KindRegistration, "", 10)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("expected 1 persisted registration after failed rollback, got %d err=%v", len(items), err)
+	}
+	var persisted domain.Registration
+	if err := json.Unmarshal(items[0], &persisted); err != nil {
+		t.Fatalf("unmarshal persisted registration: %v", err)
+	}
+
+	faulty.syncErr = nil
+	faulty.removeErr = nil
+	if _, _, _, err := env.svc.EnrollNode(ctx, subA, "enroll-recover", raw, []string{"linux"}, resources); !errors.Is(err, redisstore.ErrIdempotencyInflight) {
+		t.Fatalf("inflight retry err=%v, want ErrIdempotencyInflight", err)
+	}
+
+	env.clock.Advance(2 * time.Minute)
+	enr, status, body, err := env.svc.EnrollNode(ctx, subA, "enroll-recover", raw, []string{"linux"}, resources)
+	if err != nil {
+		t.Fatalf("recovery EnrollNode err=%v", err)
+	}
+	if status != 202 || enr.ID != persisted.ID || len(body) == 0 {
+		t.Fatalf("recovery enrollment mismatch: status=%d id=%q want=%q", status, enr.ID, persisted.ID)
+	}
+	items, _, err = env.entities.Scan(ctx, domain.KindRegistration, "", 10)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("expected exactly 1 registration after recovery, got %d err=%v", len(items), err)
+	}
+	indexed, _, err := env.entities.ListRegistrationStatusIDs(ctx, domain.RegistrationPending, "", 10)
+	if err != nil {
+		t.Fatalf("ListRegistrationStatusIDs: %v", err)
+	}
+	if len(indexed) != 1 || indexed[0] != persisted.ID {
+		t.Fatalf("pending registration index=%v, want [%s]", indexed, persisted.ID)
+	}
+	replayed, replayStatus, replayBody, err := env.svc.EnrollNode(ctx, subA, "enroll-recover", raw, []string{"linux"}, resources)
+	if err != nil || replayStatus != 202 || replayed.ID != persisted.ID || string(replayBody) != string(body) {
+		t.Fatalf("post-recovery replay mismatch: status=%d id=%q err=%v", replayStatus, replayed.ID, err)
 	}
 }

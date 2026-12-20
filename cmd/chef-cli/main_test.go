@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -387,4 +388,86 @@ func TestValidateInputErrors(t *testing.T) {
 	if _, _, err := runCLI(t, []string{"validate", validInstance, "--schema", badSchema}, ""); err == nil {
 		t.Error("validate with invalid schema succeeded; want error")
 	}
+}
+
+func TestMetaCommandForwardsToMetaGate(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "meta-gate")
+	script := "#!/bin/sh\nprintf 'args:%s\\n' \"$*\"\nprintf 'err:%s\\n' \"$*\" >&2\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envMetaGateBin, bin)
+	stdout, stderr, err := runCLI(t, []string{"meta", "profile", "--repo", "/tmp/x"}, "")
+	if err != nil {
+		t.Fatalf("meta command = %v", err)
+	}
+	if !strings.Contains(stdout, "args:profile --repo /tmp/x") {
+		t.Errorf("stdout = %q", stdout)
+	}
+	if !strings.Contains(stderr, "err:profile --repo /tmp/x") {
+		t.Errorf("stderr = %q", stderr)
+	}
+}
+
+func TestMetaCommandErrorDiagnostics(t *testing.T) {
+	t.Run("not found on PATH", func(t *testing.T) {
+		t.Setenv(envMetaGateBin, "")
+		t.Setenv("PATH", t.TempDir())
+		_, _, err := runCLI(t, []string{"meta", "status"}, "")
+		if err == nil || !strings.Contains(err.Error(), "meta-gate not found on PATH") || !strings.Contains(err.Error(), envMetaGateBin) {
+			t.Fatalf("got %v; want not-found installation hint", err)
+		}
+	})
+
+	t.Run("relative PATH ErrDot surfaces real cause", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "meta-gate"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(dir); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chdir(wd) })
+		t.Setenv(envMetaGateBin, "")
+		t.Setenv("PATH", ".")
+		_, _, err = runCLI(t, []string{"meta", "status"}, "")
+		if !errors.Is(err, exec.ErrDot) || strings.Contains(err.Error(), "not found on PATH") {
+			t.Fatalf("got %v; want wrapped exec.ErrDot without false not-found message", err)
+		}
+	})
+
+	t.Run("missing binary override includes installation hint", func(t *testing.T) {
+		t.Setenv(envMetaGateBin, filepath.Join(t.TempDir(), "missing-meta-gate"))
+		_, _, err := runCLI(t, []string{"meta", "status"}, "")
+		if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "install GroepOnline/chefgroep-meta-harness") {
+			t.Fatalf("got %v; want wrapped os.ErrNotExist with installation hint", err)
+		}
+	})
+
+	t.Run("nonzero exit status and signal termination", func(t *testing.T) {
+		dir := t.TempDir()
+		exitBin := filepath.Join(dir, "meta-exit")
+		if err := os.WriteFile(exitBin, []byte("#!/bin/sh\nexit 7\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(envMetaGateBin, exitBin)
+		if _, _, err := runCLI(t, []string{"meta", "status"}, ""); err == nil || err.Error() != "meta-gate exited with status 7" {
+			t.Fatalf("got %v; want status 7", err)
+		}
+
+		sigBin := filepath.Join(dir, "meta-sig")
+		if err := os.WriteFile(sigBin, []byte("#!/bin/sh\nkill -KILL $$\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(envMetaGateBin, sigBin)
+		_, _, err := runCLI(t, []string{"meta", "status"}, "")
+		if err == nil || !strings.Contains(err.Error(), "meta-gate terminated:") || strings.Contains(err.Error(), "status -1") {
+			t.Fatalf("got %v; want signal termination diagnostic instead of status -1", err)
+		}
+	})
 }

@@ -76,7 +76,8 @@ roots in `.env.example` are process-start configuration (Class B).
 - Docker or Podman with Compose v2 — needed for the local Valkey service and for
   the testcontainers-based `verify-cluster` suite
 - Optional: VS Code / devcontainer or DevPod flow via `.devcontainer/` (Go
-  toolchain + docker-in-docker + gitleaks); `.devpodignore` keeps remote
+  toolchain + docker-in-docker + gitleaks; runs `make hooks-install`
+  automatically via `postCreateCommand`); `.devpodignore` keeps remote
   workspace upload small and secret-free
 
 ### Go file size control
@@ -92,6 +93,7 @@ diff only lowers or removes entries in the baseline.
 ```bash
 git clone git@github.com:GroepOnline/Smart-load-orchestra.git
 cd Smart-load-orchestra
+make hooks-install            # activate .githooks/pre-commit and pre-push
 cp .env.example .env          # Class B trust roots; safe defaults, zero secrets
 docker compose up -d valkey   # Valkey 9.1 on 127.0.0.1:6379 with AOF persistence
 CGO_ENABLED=0 go build ./cmd/...

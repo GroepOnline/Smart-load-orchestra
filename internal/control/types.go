@@ -181,6 +181,11 @@ type JobListFilter struct {
 	PoolID       *string
 }
 
+// RegistrationListFilter constrains GET /v1/control/registrations by status.
+type RegistrationListFilter struct {
+	Status *domain.RegistrationStatus
+}
+
 // AuxStore captures Control Plane persistence operations outside the 5-method
 // domain.EntityStore interface; *redisstore.EntityStore implements it directly.
 type AuxStore interface {
@@ -236,6 +241,11 @@ type AuxStore interface {
 	LoadJobsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 	PruneJobFilterIDs(ctx context.Context, idx redisstore.JobFilterIndex, jobIDs ...string) error
 	LoadTenantJobCounts(ctx context.Context, tenantID string) (queued, active int64, err error)
+	SyncRegistrationStatusIndex(ctx context.Context, id string, status domain.RegistrationStatus) error
+	ListRegistrationStatusIDs(ctx context.Context, status domain.RegistrationStatus, cursor string, limit int) ([]string, string, error)
+	LoadRegistrationsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	PruneRegistrationStatusIDs(ctx context.Context, status domain.RegistrationStatus, registrationIDs ...string) error
+	BackfillRegistrationStatusIndexes(ctx context.Context, scanLimit int) (redisstore.RegistrationStatusIndexMigrationReport, error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;

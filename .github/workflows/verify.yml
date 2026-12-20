@@ -49,6 +49,10 @@ jobs:
         name: Resolve active milestone verification profile
         id: verify_profile
         run: |
+          runner_tmp="${RUNNER_TEMP:-/tmp}/go-tmp"
+          mkdir -p /tmp "$runner_tmp" 2>/dev/null || mkdir -p "$runner_tmp"
+          echo "TMPDIR=$runner_tmp" >> "$GITHUB_ENV"
+          echo "GOTMPDIR=$runner_tmp" >> "$GITHUB_ENV"
           # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
           # shellcheck disable=SC2016
           profile="${INPUT_VERIFY_PROFILE:-$(make -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)}"
