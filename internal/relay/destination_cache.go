@@ -63,8 +63,8 @@ func (c *destinationCache) Get(ctx context.Context) ([]domain.WebhookDestination
 		}
 		call = &cacheRefresh{done: make(chan struct{})}
 		c.inflight = call
-		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.refreshTimeout)
-		go c.runRefresh(loadCtx, cancel, call)
+		loadCtx := context.WithoutCancel(ctx)
+		go c.runRefresh(loadCtx, call)
 	} else {
 		onWaiter = c.onWaiterAttached
 	}
@@ -84,7 +84,8 @@ func (c *destinationCache) Get(ctx context.Context) ([]domain.WebhookDestination
 	}
 }
 
-func (c *destinationCache) runRefresh(ctx context.Context, cancel context.CancelFunc, call *cacheRefresh) {
+func (c *destinationCache) runRefresh(parentCtx context.Context, call *cacheRefresh) {
+	ctx, cancel := context.WithTimeout(parentCtx, c.refreshTimeout)
 	defer cancel()
 
 	var (
