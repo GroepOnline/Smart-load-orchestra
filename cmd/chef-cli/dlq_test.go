@@ -642,3 +642,52 @@ func TestTransportErrorUnwrapAndRedaction(t *testing.T) {
 		t.Fatalf("readBody deadline Unwrap should expose only context.DeadlineExceeded, got %v", unwrapped)
 	}
 }
+
+func TestDLQReplayPermanent4xxRacingWithCancelAndListCursorCycle(t *testing.T) {
+	isolateEnv(t)
+
+	t.Run("permanent 4xx racing with context cancel preserves StoppedOn4xx and Canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		entries := []dlqSummaryItem{{EventID: "evt_1"}, {EventID: "evt_2"}, {EventID: "evt_3"}}
+		var stderr bytes.Buffer
+		ctrl := dlqBatchReplayController{
+			req:    dlqReplayRequest{endpoint: "http://127.0.0.1:1", subID: "sub_1", onError: dlqPolicyStopPermanent4xx},
+			stderr: &stderr,
+			replayFn: func(_ context.Context, _, _, _, _ string, _ bool) (int, []byte, error) {
+				cancel()
+				return http.StatusUnprocessableEntity, nil, &httpStatusError{statusCode: http.StatusUnprocessableEntity, msg: "422 Unprocessable Entity"}
+			},
+		}
+		report, err := ctrl.run(ctx, entries)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if !report.Canceled || !report.StoppedOn4xx || report.Failed != 1 || report.Skipped != 2 ||
+			!slices.Equal(report.RemainingEventIDs, []string{"evt_2", "evt_3"}) {
+			t.Fatalf("unexpected 422+cancel report: %+v", report)
+		}
+	})
+
+	t.Run("dlq list --all --cursor breaks on self-referencing initial cursor", func(t *testing.T) {
+		var hits int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"items":[{"event_id":"evt_1"}],"next_cursor":"`+r.URL.Query().Get("cursor")+`","total_depth":1}`)
+		}))
+		defer srv.Close()
+
+		out, _, err := runCLI(t, []string{"dlq", "list", "sub_1", "--all", "--cursor", "c_init", "--endpoint", srv.URL}, "")
+		if err != nil {
+			t.Fatalf("dlq list --all --cursor: %v", err)
+		}
+		if hits != 1 {
+			t.Fatalf("hits = %d, want 1", hits)
+		}
+		var page dlqListPage
+		if err := json.Unmarshal([]byte(out), &page); err != nil || len(page.Items) != 1 {
+			t.Fatalf("page = %+v err=%v", page, err)
+		}
+	})
+}

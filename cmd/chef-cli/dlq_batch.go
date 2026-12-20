@@ -171,12 +171,16 @@ func (c dlqBatchReplayController) run(ctx context.Context, entries []dlqSummaryI
 			IdempotencyKey: key,
 			Error:          replayErr.Error(),
 		})
+		stop, stoppedOn4xx := shouldStopOnError(policy, status)
+		if stoppedOn4xx {
+			report.StoppedOn4xx = true
+		}
 		if cancelErr := batchCancelCause(ctx, replayErr); cancelErr != nil {
 			report.Canceled = true
 			c.recordRemaining(&report, entries[i+1:])
 			return report, fmt.Errorf("dlq replay canceled after %d of %d deliveries: %w", len(report.Results), report.Requested, cancelErr)
 		}
-		if stop, stoppedOn4xx := shouldStopOnError(policy, status); stop {
+		if stop {
 			report.StoppedOn4xx = stoppedOn4xx
 			c.recordRemaining(&report, entries[i+1:])
 			break

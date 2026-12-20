@@ -233,6 +233,9 @@ func dlqListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	totalDepth := 0
 	cursor := req.cursor
 	seen := map[string]bool{}
+	if cursor != "" {
+		seen[cursor] = true
+	}
 	for {
 		page, err := fetchDLQPage(ctx, req.endpoint, req.subID, cursor, req.limit, req.hasLimit)
 		if err != nil {
