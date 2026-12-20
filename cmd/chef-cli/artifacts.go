@@ -356,6 +356,46 @@ func validateRelativeArtifactPath(rel string) error {
 	return nil
 }
 
+func ensureNoSymlinkEscape(absBase, baseDir, relArtifactPath string) error {
+	if _, err := os.Lstat(absBase); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("inspect output dir %q: %w", baseDir, err)
+	}
+	realBase, err := filepath.EvalSymlinks(absBase)
+	if err != nil {
+		return fmt.Errorf("resolve output dir %q: %w", baseDir, err)
+	}
+	cur := absBase
+	deepestExisting := ""
+	for _, seg := range strings.Split(relArtifactPath, "/") {
+		cur = filepath.Join(cur, seg)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				break
+			}
+			return fmt.Errorf("inspect destination path %q: %w", cur, err)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("artifact path %q traverses symlink %q inside destination directory %q", relArtifactPath, cur, baseDir)
+		}
+		deepestExisting = cur
+	}
+	if deepestExisting != "" {
+		realExisting, err := filepath.EvalSymlinks(deepestExisting)
+		if err != nil {
+			return fmt.Errorf("resolve destination path %q: %w", deepestExisting, err)
+		}
+		relReal, err := filepath.Rel(realBase, realExisting)
+		if err != nil || relReal == ".." || strings.HasPrefix(relReal, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("artifact path %q escapes destination directory %q via symlink", relArtifactPath, baseDir)
+		}
+	}
+	return nil
+}
+
 func safeDestinationUnderDir(baseDir, relArtifactPath string) (string, error) {
 	if err := validateRelativeArtifactPath(relArtifactPath); err != nil {
 		return "", err
@@ -372,6 +412,9 @@ func safeDestinationUnderDir(baseDir, relArtifactPath string) (string, error) {
 	relCheck, err := filepath.Rel(absBase, absTarget)
 	if err != nil || relCheck == "." || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("artifact path %q escapes destination directory %q", relArtifactPath, baseDir)
+	}
+	if err := ensureNoSymlinkEscape(absBase, baseDir, relArtifactPath); err != nil {
+		return "", err
 	}
 	return absTarget, nil
 }

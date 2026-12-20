@@ -20,7 +20,8 @@ import (
 )
 
 type memEntities struct {
-	items map[domain.EntityKind]map[string]json.RawMessage
+	items   map[domain.EntityKind]map[string]json.RawMessage
+	loadErr func(kind domain.EntityKind, id string) error
 }
 
 func newMemEntities() *memEntities {
@@ -42,10 +43,15 @@ func (m *memEntities) put(t *testing.T, kind domain.EntityKind, v any) {
 	m.items[kind][env.ID] = raw
 }
 func (m *memEntities) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	if m.loadErr != nil {
+		if err := m.loadErr(kind, id); err != nil {
+			return nil, 0, err
+		}
+	}
 	if raw, ok := m.items[kind][id]; ok {
 		return raw, 1, nil
 	}
-	return nil, 0, errors.New("missing")
+	return nil, 0, redisstore.ErrNotFound
 }
 func (m *memEntities) LoadWithLifecycle(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, string, error) {
 	raw, rev, err := m.Load(ctx, kind, id)

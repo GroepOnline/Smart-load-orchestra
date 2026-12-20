@@ -238,3 +238,61 @@ func TestAttemptArtifactsUnconfiguredReturns501(t *testing.T) {
 		}
 	}
 }
+
+func TestAttemptArtifactsJobLoadErrorClassification(t *testing.T) {
+	svc, entities := env(t)
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	entities.put(t, domain.KindAttempt, domain.Attempt{
+		Envelope: domain.Envelope{ID: "att_orphan", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		JobID:    "job_missing",
+		SystemID: "sys_1",
+		State:    domain.AttemptSucceeded,
+	})
+	seedAttemptAndJob(t, entities, "att_outage", "job_outage", "tenant-a", "untrusted", domain.AttemptSucceeded)
+	svc.deps.Artifacts = stubArtifactStore{
+		listFn: func(context.Context, storage.Scope, string, string, string, int32) (storage.AttemptObjectPage, error) {
+			t.Fatal("ListAttemptObjects should not be called when job load fails")
+			return storage.AttemptObjectPage{}, nil
+		},
+		presignFn: func(context.Context, storage.Scope, string, string, string, string) (storage.PresignedURL, error) {
+			t.Fatal("Presign should not be called when job load fails")
+			return storage.PresignedURL{}, nil
+		},
+	}
+	h := authedHandler(t, svc)
+
+	// Genuinely missing parent job returns 404.
+	for _, endpoint := range []string{
+		"/v1/telemetry/attempts/att_orphan/artifacts",
+		"/v1/telemetry/attempts/att_orphan/artifacts/download?path=dist/app.tar.gz",
+	} {
+		rec := get(t, h, endpoint)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("missing job %s status=%d, want 404 (body=%s)", endpoint, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Transient store outage while loading parent job must return 500, not 404.
+	storeOutage := errors.New("valkey dial timeout")
+	entities.loadErr = func(kind domain.EntityKind, id string) error {
+		if kind == domain.KindJob && id == "job_outage" {
+			return storeOutage
+		}
+		return nil
+	}
+	if _, err := svc.ListAttemptArtifacts(context.Background(), "att_outage", nil, nil); err == nil || errors.Is(err, ErrNotFound) || !errors.Is(err, storeOutage) {
+		t.Fatalf("ListAttemptArtifacts outage err = %v, want wrapped storeOutage (not ErrNotFound)", err)
+	}
+	if _, err := svc.DownloadAttemptArtifact(context.Background(), "att_outage", "dist/app.tar.gz"); err == nil || errors.Is(err, ErrNotFound) || !errors.Is(err, storeOutage) {
+		t.Fatalf("DownloadAttemptArtifact outage err = %v, want wrapped storeOutage (not ErrNotFound)", err)
+	}
+	for _, endpoint := range []string{
+		"/v1/telemetry/attempts/att_outage/artifacts",
+		"/v1/telemetry/attempts/att_outage/artifacts/download?path=dist/app.tar.gz",
+	} {
+		rec := get(t, h, endpoint)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("job load outage %s status=%d, want 500 (body=%s)", endpoint, rec.Code, rec.Body.String())
+		}
+	}
+}

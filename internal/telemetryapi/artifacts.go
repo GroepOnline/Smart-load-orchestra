@@ -10,6 +10,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
 )
 
@@ -27,7 +28,10 @@ func (s *Service) loadAttemptArtifactScope(ctx context.Context, attemptID string
 	}
 	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: job %q", ErrNotFound, att.JobID)
+		if errors.Is(err, redisstore.ErrNotFound) || errors.Is(err, ErrNotFound) {
+			return "", "", fmt.Errorf("%w: job %q", ErrNotFound, att.JobID)
+		}
+		return "", "", fmt.Errorf("telemetryapi: load job %q: %w", att.JobID, err)
 	}
 	var job domain.Job
 	if err := json.Unmarshal(raw, &job); err != nil {

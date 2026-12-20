@@ -224,3 +224,76 @@ func TestArtifactsDownloadAllIntoDirectoryAndUsage(t *testing.T) {
 		t.Fatal("expected error for --output combined with --dir")
 	}
 }
+
+func TestArtifactsDownloadRejectsSymlinkEscape(t *testing.T) {
+	outDir := t.TempDir()
+	outsideDir := t.TempDir()
+	if err := os.Symlink(outsideDir, filepath.Join(outDir, "reports")); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+
+	if _, err := safeDestinationUnderDir(outDir, "reports/authorized_keys"); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected symlink rejection from safeDestinationUnderDir, got err=%v", err)
+	}
+
+	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("should-never-be-written"))
+	}))
+	defer s3Srv.Close()
+
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/telemetry/attempts/att_01ARZ3NDEKTSV4RRFFQ69G5FAV/artifacts":
+			_, _ = w.Write([]byte(`{"items":[{"path":"reports/authorized_keys","size_bytes":23,"etag":"e1","last_modified":"2026-12-20T12:00:00Z"}]}`))
+		case "/v1/telemetry/attempts/att_01ARZ3NDEKTSV4RRFFQ69G5FAV/artifacts/download":
+			_ = json.NewEncoder(w).Encode(artifactDownloadURL{
+				Path:      r.URL.Query().Get("path"),
+				URL:       s3Srv.URL + "/bucket/reports/authorized_keys",
+				ExpiresAt: "2026-12-20T12:05:00Z",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer apiSrv.Close()
+
+	// Batch download into --dir must reject symlinked parent before writing outside.
+	var stdout, stderr bytes.Buffer
+	err := run([]string{
+		"artifacts", "download", "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		"--dir", outDir,
+		"--endpoint", apiSrv.URL,
+	}, nil, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected symlink rejection in batch download, got err=%v", err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(outsideDir, "authorized_keys")); !os.IsNotExist(statErr) {
+		t.Fatalf("file was created outside destination directory via symlink: statErr=%v", statErr)
+	}
+
+	// Single-artifact download into --dir must also reject symlinked parent.
+	err = run([]string{
+		"artifacts", "download", "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		"--path", "reports/authorized_keys",
+		"--dir", outDir,
+		"--endpoint", apiSrv.URL,
+	}, nil, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected symlink rejection in single download, got err=%v", err)
+	}
+
+	// A symlinked baseDir itself remains allowed when no component beneath it is a symlink.
+	linkParent := t.TempDir()
+	realBase := filepath.Join(linkParent, "real")
+	if err := os.MkdirAll(realBase, 0o755); err != nil {
+		t.Fatalf("mkdir realBase: %v", err)
+	}
+	linkBase := filepath.Join(linkParent, "link")
+	if err := os.Symlink(realBase, linkBase); err != nil {
+		t.Fatalf("symlink base: %v", err)
+	}
+	if dest, err := safeDestinationUnderDir(linkBase, "dist/ok.txt"); err != nil || !strings.HasSuffix(dest, filepath.Join("dist", "ok.txt")) {
+		t.Fatalf("symlinked baseDir should allow normal relative paths: dest=%q err=%v", dest, err)
+	}
+}
