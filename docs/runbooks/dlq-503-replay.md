@@ -137,8 +137,12 @@ least-privilege `acl_relay` Valkey role) into per-subscription hash-tagged keys
    `retryable` parsed directly from the RFC 9457 `Problem` response.
 3. Replay oldest-first in small batches; watch downstream `2xx` rate and
    `chef_relay_dlq_depth{subscription="<subId>"}` on `chef-relay`'s `/metrics`.
-4. Idempotency: receivers must tolerate duplicate `webhook-id`/`event_id`;
-   if the destination lacks idempotency keys, replay only events whose
+4. Reuse an idempotency key only for the same subscription and request
+   body. A different subscription returns `422 ERR_IDEMPOTENCY_MISMATCH`.
+   During an upgrade, keys recorded before subscription binding may also
+   return this error until their TTL expires. Check the original delivery
+   before retrying. Receivers must tolerate duplicate `webhook-id`/`event_id`.
+   If the destination lacks idempotency keys, replay only events whose
    effect is still needed.
 5. After drain: confirm `chef_relay_dlq_depth{subscription="<subId>"} == 0`
    (or only intentionally-retained entries), and log replay counts per

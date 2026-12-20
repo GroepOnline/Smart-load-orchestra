@@ -492,13 +492,12 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	if s.deps.Replayer == nil {
 		return 0, nil, ErrNotImplemented
 	}
-	if subID == "" || eventID == "" {
+	if subID == "" || eventID == "" || idemKey == "" {
 		return 0, nil, ErrBadRequest
 	}
-	if idemKey == "" {
-		return 0, nil, ErrBadRequest
-	}
-	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), "", "", s.cfg.MutationIdempotencyTTL)
+	// The same event can appear in more than one subscription.
+	key, hash := "dlq-replay:"+idemKey, requestHash(subID, string(rawBody))
+	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, key, hash, "", "", s.cfg.MutationIdempotencyTTL)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -507,7 +506,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	}
 	result := s.deps.Replayer.ReplaySubscription(ctx, subID, eventID)
 	if result.Err != nil {
-		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)))
+		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, key, hash)
 		return 0, nil, classifyReplayFailure(result)
 	}
 	now := s.deps.Clock.Now().UTC()
@@ -520,7 +519,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 		return 0, nil, err
 	}
 	body, _ := json.Marshal(telemetryhttp.Accepted{Id: eventID, State: "accepted"})
-	if err := s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), 202, "", body, s.cfg.MutationIdempotencyTTL); err != nil {
+	if err := s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, key, hash, 202, "", body, s.cfg.MutationIdempotencyTTL); err != nil {
 		return 0, nil, err
 	}
 	return 202, body, nil

@@ -110,24 +110,29 @@ func (cliTestTickets) Consume(_ context.Context, _ string) (wsticket.Record, err
 type cliTestIdem struct {
 	mu      sync.Mutex
 	records map[string]redisstore.IdempotencyRecord
+	hashes  map[string]string
 }
 
 func newCLITestIdem() *cliTestIdem {
-	return &cliTestIdem{records: map[string]redisstore.IdempotencyRecord{}}
+	return &cliTestIdem{hashes: map[string]string{}, records: map[string]redisstore.IdempotencyRecord{}}
 }
 
-func (m *cliTestIdem) Begin(_ context.Context, _, scopedKey, _, _, _ string, _ time.Duration) (redisstore.IdempotencyRecord, error) {
+func (m *cliTestIdem) Begin(_ context.Context, _, scopedKey, hash, _, _ string, _ time.Duration) (redisstore.IdempotencyRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if rec, ok := m.records[scopedKey]; ok {
+		if hash != m.hashes[scopedKey] {
+			return redisstore.IdempotencyRecord{}, redisstore.ErrIdempotencyMismatch
+		}
 		return rec, nil
 	}
 	return redisstore.IdempotencyRecord{Outcome: redisstore.IdemStarted}, nil
 }
 
-func (m *cliTestIdem) Commit(_ context.Context, _, scopedKey, _ string, status int, _ string, body []byte, _ time.Duration) error {
+func (m *cliTestIdem) Commit(_ context.Context, _, scopedKey, hash string, status int, _ string, body []byte, _ time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.hashes[scopedKey] = hash
 	m.records[scopedKey] = redisstore.IdempotencyRecord{
 		Outcome:    redisstore.IdemReplay,
 		StatusCode: status,
@@ -140,6 +145,7 @@ func (m *cliTestIdem) Abort(_ context.Context, _, scopedKey, _ string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.records, scopedKey)
+	delete(m.hashes, scopedKey)
 	return nil
 }
 
@@ -367,4 +373,29 @@ func TestDLQBatchReplayEndToEndTelemetryAPI(t *testing.T) {
 			t.Fatalf("unexpected 400 outcome: %+v", r1)
 		}
 	})
+}
+
+func TestDLQReplayKeyIsBoundToSubscription(t *testing.T) {
+	isolateEnv(t)
+	t.Setenv(envAuthToken, "operator-token")
+	replayer := &cliTestReplayer{}
+	server := newTelemetryReplayTestServer(t, replayer)
+	defer server.Close()
+	replay := func(sub string) error {
+		_, _, err := runCLI(t, []string{"dlq", "replay", sub, "--event-id", "evt_1", "--idempotency-key", "shared-key", "--endpoint", server.URL}, "")
+		return err
+	}
+	for i := 0; i < 2; i++ {
+		if err := replay("sub_1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := replay("sub_2"); err == nil || !strings.Contains(err.Error(), "ERR_IDEMPOTENCY_MISMATCH") {
+		t.Fatalf("reused key for a different subscription: %v", err)
+	}
+	replayer.mu.Lock()
+	defer replayer.mu.Unlock()
+	if len(replayer.replayed) != 1 {
+		t.Fatalf("expected one delivery, got %v", replayer.replayed)
+	}
 }
