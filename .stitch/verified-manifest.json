@@ -5,45 +5,57 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "2df81353d737d30045eb9d63a46a4f8d14be6587",
-  "base_tree_sha": "c84c7fd198bd58d43df47cf88691e62fd65cc385",
-  "diff_digest_sha256": "03ff2cbdae776cf0f69de1afba66a2b1ee9c78562b375a1fcfd7b41c4b62247e",
+  "base_sha": "ab7354d70249ed343b9384ec6d319abb4a0d8501",
+  "base_tree_sha": "a849f30b6dbfac6225edbf47c6f6de2a6b9b70cc",
+  "diff_digest_sha256": "ca55eaa8821593ed2ef39af1126e7e0d228654ff2f2d7384bd1136aef202b1bb",
   "checks": [
+    "domain-proof",
     "go-build",
     "go-test-race",
     "go-vet",
     "gofmt",
     "govulncheck",
     "secret-hygiene",
-    "verify-hygiene",
+    "verify-cluster",
     "verify-lint",
+    "verify-openapi",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".devcontainer/devcontainer.json",
+      "path": ".agents/learn/AUTOMATIONS.md",
       "status": "M",
-      "sha256": "b5d410c2bf937824c019d712ff1b33e306d960858758e74307d042b1a13db9b0"
+      "sha256": "81d6b568d3fa4efc12722475497667b641ac9a8d7c985574ec5a592bbc01da08"
+    },
+    {
+      "path": ".agents/skills/pr-lifecycle/SKILL.md",
+      "status": "A",
+      "sha256": "be54337e8fbad74e22a3832caf23082c9c27aaa0adbb1437ebf5f801f0c587a6"
+    },
+    {
+      "path": ".agents/skills/pr-lifecycle/references/stitch.md",
+      "status": "A",
+      "sha256": "b833f9993560813a1b1b5301b61855df7cd733c6ef3c417009e626bb76c40ffa"
+    },
+    {
+      "path": ".agents/skills/pr-lifecycle/scripts/snapshot.sh",
+      "status": "A",
+      "sha256": "a7e469870e0b3a81d6f917135576ab0b7ef07b22276d6adfb0f80ba5c61e6d69"
+    },
+    {
+      "path": ".agents/skills/verify-before-pr/SKILL.md",
+      "status": "M",
+      "sha256": "f3f200cfc920360826405bf86e06286c80a00d40bbfc3877eeaace87277690b0"
     },
     {
       "path": ".stitch/system-prompt.md",
       "status": "M",
-      "sha256": "28ebc6d04e1aefce4ba96b76c4db2c7b371aebb19593e308c1f8d10ab8ad440b"
+      "sha256": "fef76191aefb2d95fafe5bdc4bde86bdc1f92544c82bd82f9a10d3e5583fbd64"
     },
     {
       "path": "AGENTS.md",
       "status": "M",
-      "sha256": "f44b6b8b8be5d3cb0b3db3115be651d0a0f5b6ae5bc2661759b62d7231010397"
-    },
-    {
-      "path": "README.md",
-      "status": "M",
-      "sha256": "e47c0b51e5c5fe12575cb48a657a9954df616897cb914c1e1984af31878620d2"
-    },
-    {
-      "path": "tests/githooks_parity_test.go",
-      "status": "M",
-      "sha256": "eccd81206564b7b3e0ccb1739df9a25493c3a4ee9f7150473dd7ed79028929b0"
+      "sha256": "abee27fed933b3dba9cd112a9e0a4edc97629d0071c818764b6575fbfca6ea5b"
     }
   ],
   "proof_artifacts": [
