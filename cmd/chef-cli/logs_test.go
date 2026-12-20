@@ -565,15 +565,95 @@ func TestLogsCommandAllPaginationAndCycleDetection(t *testing.T) {
 		t.Fatalf("initial cursor cycle items = %+v, want 2 items", cyclePage.Items)
 	}
 
-	// 3. Server error during --all pagination is returned.
+	// 3. Transient 429/503 on a later page recovers and completes the export.
+	var page2Calls atomic.Int32
+	retryServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/telemetry/attempts/att_01/logs" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"items":[{"offset":1,"message":"p1"}],"next_cursor":"1"}`)
+		case "1":
+			switch page2Calls.Add(1) {
+			case 1:
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, `{"title":"Too Many Requests"}`)
+			case 2:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"title":"Service Unavailable"}`)
+			default:
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"items":[{"offset":2,"message":"p2"}],"next_cursor":"2"}`)
+			}
+		case "2":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"items":[{"offset":3,"message":"p3"}]}`)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"items":[]}`)
+		}
+	}))
+	defer retryServer.Close()
+
+	var retryOut bytes.Buffer
+	if err := fetchAllAttemptLogs(context.Background(), logsRequest{
+		endpoint:     retryServer.URL,
+		attemptID:    "att_01",
+		all:          true,
+		pollInterval: 10 * time.Millisecond,
+	}, &retryOut); err != nil {
+		t.Fatalf("logs --all transient recovery failed: %v", err)
+	}
+	if page2Calls.Load() != 3 {
+		t.Fatalf("page 2 calls = %d, want 3 (429, 503, then 200)", page2Calls.Load())
+	}
+	var recoveredPage attemptLogsPage
+	if err := json.Unmarshal(retryOut.Bytes(), &recoveredPage); err != nil {
+		t.Fatalf("decode recovered output: %v (%q)", err, retryOut.String())
+	}
+	if len(recoveredPage.Items) != 3 || recoveredPage.Items[0].Offset != 1 || recoveredPage.Items[1].Offset != 2 || recoveredPage.Items[2].Offset != 3 {
+		t.Fatalf("recovered items = %+v, want offsets 1, 2, 3", recoveredPage.Items)
+	}
+
+	// 4. Permanent 4xx during --all fails immediately without retrying.
+	var permCalls atomic.Int32
+	permServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		permCalls.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"title":"Not Found"}`)
+	}))
+	defer permServer.Close()
+
+	if _, _, err := runCLI(t, []string{"logs", "att_missing", "--all", "--endpoint", permServer.URL}, ""); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("logs --all 404 err = %v, want 404 error", err)
+	}
+	if permCalls.Load() != 1 {
+		t.Fatalf("logs --all 404 made %d calls, want 1", permCalls.Load())
+	}
+
+	// 5. Persistent 500 during --all fails after bounded retries.
+	var errCalls atomic.Int32
 	errServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		errCalls.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, `{"title":"Internal Server Error"}`)
 	}))
 	defer errServer.Close()
 
-	if _, _, err := runCLI(t, []string{"logs", "att_01", "--all", "--endpoint", errServer.URL}, ""); err == nil || !strings.Contains(err.Error(), "500") {
+	var errOut bytes.Buffer
+	if err := fetchAllAttemptLogs(context.Background(), logsRequest{
+		endpoint:     errServer.URL,
+		attemptID:    "att_01",
+		all:          true,
+		pollInterval: 10 * time.Millisecond,
+	}, &errOut); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("logs --all 500 err = %v, want 500 error", err)
+	}
+	if got := int(errCalls.Load()); got != maxFollowRetries+1 {
+		t.Fatalf("logs --all persistent 500 made %d calls, want %d", got, maxFollowRetries+1)
 	}
 }
 

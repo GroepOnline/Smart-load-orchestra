@@ -130,7 +130,9 @@ func fetchAllAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer)
 		seen[cursor] = true
 	}
 	for {
-		page, err := fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+		page, err := callWithFollowRetry(ctx, req.pollInterval, func() (attemptLogsPage, error) {
+			return fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+		})
 		if err != nil {
 			return err
 		}

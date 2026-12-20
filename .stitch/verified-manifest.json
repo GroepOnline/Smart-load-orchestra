@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "2d1586a00098c03e3f1bd3a77fa9acc08364f9dd",
   "base_tree_sha": "f5e6ed9df9100ba59ae136e5811339678e99ce24",
-  "diff_digest_sha256": "6cbed5d16e0e7d25bd53decdbda266b3de2ccef510e77bd9af6cbd1419ce1b36",
+  "diff_digest_sha256": "0aed725dc434aca3f76cd73843d6988182a77c55257fc11ca1de71484c611145",
   "checks": [
     "domain-proof",
     "go-build",
@@ -22,12 +22,12 @@
     {
       "path": "cmd/chef-cli/logs.go",
       "status": "M",
-      "sha256": "abf3fe226c794747a1874e038a499d5c9c97eb30644d42a182eabdbabba2c347"
+      "sha256": "80fb4122d9be582574bb1c43ed8ea419ae4fed7bfdf134a7131db023c5ba1ebc"
     },
     {
       "path": "cmd/chef-cli/logs_test.go",
       "status": "M",
-      "sha256": "c1ab12062aa598efeae4625f95da7c14c5342fe5a401070304a9edaeb95ffd54"
+      "sha256": "7d33fdbfbc3cb18a3867cf5e0e598d2b1ddc55c80090f8ffae8fa149a8dedbbb"
     },
     {
       "path": "docs/runbooks/operator-cli.md",
