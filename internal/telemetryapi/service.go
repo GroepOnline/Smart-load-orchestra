@@ -786,11 +786,16 @@ func (s *Service) GetAttemptLogs(ctx context.Context, attemptID string, cursor *
 	return page[telemetryhttp.LogRecord]{Items: items}, nil
 }
 
+type jobFilterIndexCardinalityReader interface {
+	JobFilterIndexCardinalities(ctx context.Context, indexes []redisstore.JobFilterIndex) ([]int64, error)
+}
+
 func (s *Service) scanCount(ctx context.Context, kind domain.EntityKind, match func(json.RawMessage) bool) (int, error) {
 	count := 0
 	cursor := ""
+	pageLimit := max(s.cfg.PageLimit, 256)
 	for {
-		raws, next, err := s.deps.Entities.Scan(ctx, kind, cursor, s.cfg.PageLimit)
+		raws, next, err := s.deps.Entities.Scan(ctx, kind, cursor, pageLimit)
 		if err != nil {
 			return 0, err
 		}
@@ -806,6 +811,25 @@ func (s *Service) scanCount(ctx context.Context, kind domain.EntityKind, match f
 	}
 }
 
+func (s *Service) countQueuedJobs(ctx context.Context) (int, error) {
+	if reader, ok := s.deps.Entities.(jobFilterIndexCardinalityReader); ok {
+		counts, err := reader.JobFilterIndexCardinalities(ctx, []redisstore.JobFilterIndex{
+			{Kind: redisstore.JobFilterState, State: domain.JobQueued},
+		})
+		if err != nil {
+			return 0, err
+		}
+		if len(counts) != 1 || counts[0] < 0 || counts[0] > math.MaxInt {
+			return 0, fmt.Errorf("telemetryapi: invalid queued job cardinality response")
+		}
+		return int(counts[0]), nil
+	}
+	return s.scanCount(ctx, domain.KindJob, func(raw json.RawMessage) bool {
+		var job domain.Job
+		return json.Unmarshal(raw, &job) == nil && job.State == domain.JobQueued
+	})
+}
+
 func (s *Service) Overview(ctx context.Context) (telemetryhttp.Overview, error) {
 	systems, err := s.scanCount(ctx, domain.KindSystem, func(raw json.RawMessage) bool {
 		var sys domain.System
@@ -814,10 +838,7 @@ func (s *Service) Overview(ctx context.Context) (telemetryhttp.Overview, error) 
 	if err != nil {
 		return telemetryhttp.Overview{}, err
 	}
-	queued, err := s.scanCount(ctx, domain.KindJob, func(raw json.RawMessage) bool {
-		var job domain.Job
-		return json.Unmarshal(raw, &job) == nil && job.State == domain.JobQueued
-	})
+	queued, err := s.countQueuedJobs(ctx)
 	if err != nil {
 		return telemetryhttp.Overview{}, err
 	}
