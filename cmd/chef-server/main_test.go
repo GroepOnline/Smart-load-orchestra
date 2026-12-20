@@ -350,23 +350,24 @@ func TestRunInvalidEnvSingle(t *testing.T) {
 	}
 }
 
-func TestEnvMillisBounds(t *testing.T) {
-	maxValid := math.MaxInt64 / int64(time.Millisecond)
-	t.Setenv("TEST_MILLIS_MAX", strconv.FormatInt(maxValid, 10))
-	d, err := envMillis("TEST_MILLIS_MAX")
-	if err != nil || d != time.Duration(maxValid)*time.Millisecond {
-		t.Fatalf("envMillis(maxValid) = %v, %v", d, err)
+func TestServingDependenciesUsesValkeyboot(t *testing.T) {
+	setServingEnv(t)
+	t.Setenv("CHEF_REDIS_ADDR", "")
+	t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "127.0.0.1:7000")
+	t.Setenv("CHEF_REDIS_TLS_ENABLED", "true")
+	t.Setenv("CHEF_REDIS_CLUSTER_ADDR_MAP", "bad-entry")
+	if _, _, _, err := servingDependencies(""); err == nil {
+		t.Fatal("expected malformed CHEF_REDIS_CLUSTER_ADDR_MAP error from servingDependencies")
 	}
-	for _, bad := range []string{
-		"-1",
-		strconv.FormatInt(maxValid+1, 10),
-		strconv.FormatInt(math.MaxInt64, 10),
-		"99999999999999999999999",
-	} {
-		t.Setenv("TEST_MILLIS_BAD", bad)
-		if got, err := envMillis("TEST_MILLIS_BAD"); err == nil {
-			t.Errorf("envMillis(%q) = %v, nil; want error", bad, got)
-		}
+	t.Setenv("CHEF_REDIS_CLUSTER_ADDR_MAP", "node1.internal:6379=127.0.0.1:7000")
+	t.Setenv("CHEF_REDIS_READINESS_TIMEOUT_MS", " 250 ")
+	_, check, conn, err := servingDependencies("")
+	if err != nil {
+		t.Fatalf("servingDependencies with valid cluster addr map: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if check.Name != "valkey" || conn.DurabilityPin() == nil {
+		t.Fatalf("unexpected readiness check %q or nil durability pin", check.Name)
 	}
 }
 
