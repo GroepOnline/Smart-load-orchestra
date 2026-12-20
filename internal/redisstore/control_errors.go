@@ -3,11 +3,44 @@ package redisstore
 import (
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
+
+// IdempotencyProblem describes the canonical HTTP error mapping for an
+// idempotency store sentinel.
+type IdempotencyProblem struct {
+	Status int
+	Code   string
+	Title  string
+	Detail string
+}
+
+// ClassifyIdempotencyError maps redisstore idempotency sentinels to their
+// canonical RFC 9457 HTTP status, code, title, and detail.
+func ClassifyIdempotencyError(err error) (IdempotencyProblem, bool) {
+	switch {
+	case errors.Is(err, ErrIdempotencyInflight):
+		return IdempotencyProblem{
+			Status: http.StatusConflict,
+			Code:   "ERR_IDEMPOTENCY_CONFLICT",
+			Title:  "Conflict",
+			Detail: "idempotency key request in progress",
+		}, true
+	case errors.Is(err, ErrIdempotencyMismatch):
+		return IdempotencyProblem{
+			Status: http.StatusUnprocessableEntity,
+			Code:   "ERR_IDEMPOTENCY_MISMATCH",
+			Title:  "Unprocessable Entity",
+			Detail: "idempotency key payload mismatch",
+		}, true
+	default:
+		return IdempotencyProblem{}, false
+	}
+}
 
 // Control-plane store error sentinels.
 var (

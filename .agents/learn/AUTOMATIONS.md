@@ -11,3 +11,7 @@ This checkout provides command-line tools. Hook registration depends on the host
 | Inspect supported browser operations | `bash scripts/cloud-agent-chrome.sh --help` |
 
 The repository layer writes tracked Markdown. Operations logs are local runtime data. An organization write, external audit flush or session transfer requires its own authorized task. Keep browser profiles, cookies and archives out of the repository.
+
+## Pull requests
+
+Use [pr-lifecycle](../skills/pr-lifecycle/SKILL.md) before opening, updating or consolidating proposals. Use the repository verification skill before publication.
