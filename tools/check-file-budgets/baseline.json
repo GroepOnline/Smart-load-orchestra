@@ -24,7 +24,6 @@
     "internal/control/mutation_journal.go": 626,
     "internal/control/rules.go": 647,
     "internal/control/systems.go": 533,
-    "internal/domain/validate.go": 1465,
     "internal/evidencepublish/httpapi.go": 548,
     "internal/httpapi/control/adapter_custom.go": 508,
     "internal/insight/parse.go": 821,
