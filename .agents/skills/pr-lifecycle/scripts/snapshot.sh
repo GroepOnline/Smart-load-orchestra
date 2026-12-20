@@ -8,7 +8,7 @@ if [ "$#" = 2 ]; then
   case "$2" in ''|*[!0-9]*|0*) exit 2 ;; esac
   exec gh pr view "$2" --repo "$repo" \
     --json number,url,state,baseRefName,headRefOid,mergeStateStatus,reviewDecision,mergeCommit,autoMergeRequest,statusCheckRollup \
-    --jq '{number,url,state,baseRefName,headRefOid,mergeStateStatus,reviewDecision,merge:.mergeCommit.oid,auto:.autoMergeRequest.mergeMethod,checks:([.statusCheckRollup[]|(if .conclusion == "" or .conclusion == null then (.state // .status) else .conclusion end)] | group_by(.) | map({status:.[0],count:length}))}'
+    --jq '{number,url,state,baseRefName,headRefOid,mergeStateStatus,reviewDecision,merge:.mergeCommit.oid,auto:.autoMergeRequest.mergeMethod,checks:([(.statusCheckRollup // [])[]|(if .conclusion == "" or .conclusion == null then (.state // .status) else .conclusion end)] | group_by(.) | map({status:.[0],count:length}))}'
 fi
 base=$(gh api "repos/$repo" --jq .default_branch)
 gh api "repos/$repo/commits/$base" --jq '.sha'
