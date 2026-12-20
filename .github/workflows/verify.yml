@@ -45,11 +45,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      # Keep Go's work dir in the per-job temp dir instead of shared host /tmp.
+      # Keep Go/cgo/compiler temp files in the per-job temp dir instead of shared host /tmp.
       - &setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         with:
           go-version-file: go.mod
           cache: false
@@ -72,7 +73,7 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: |
           cache_root="${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}/${EXPECTED_ARCH}"
-          mkdir -p "$cache_root/go-build" "$cache_root/go-mod" "$cache_root/.active-jobs"
+          mkdir -p "$cache_root/go-build" "$cache_root/go-mod" "$cache_root/.active-jobs" "$RUNNER_TEMP"
           job_lease="$cache_root/.active-jobs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}.lease"
           date +%s > "$job_lease"
           {
@@ -81,6 +82,7 @@ jobs:
             echo "GOCACHE=$cache_root/go-build"
             echo "GOMODCACHE=$cache_root/go-mod"
             echo "GOTMPDIR=$RUNNER_TEMP"
+            echo "TMPDIR=$RUNNER_TEMP"
           } >> "$GITHUB_ENV"
       - &disk-budget
         name: Keep Go cache inside runner disk budget
@@ -149,12 +151,14 @@ jobs:
         name: Build release binaries
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: make build
       # The testcontainers phase runs once, in verify-cluster.
       - &non-cluster
         name: Run non-cluster verification phases
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
       # verify-unit-pbt-cov already produced coverage.out and enforces the
       # hard coverage-threshold gate; this step only exports a report format
@@ -169,6 +173,7 @@ jobs:
         timeout-minutes: 2
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: make coverage-report
       - name: Upload coverage artifact
         id: coverage_artifact
@@ -230,6 +235,7 @@ jobs:
         name: Run cumulative cluster integration (testcontainers)
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
       - *release-cache-lease
 

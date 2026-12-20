@@ -252,10 +252,13 @@ class TriggerScopeContract(unittest.TestCase):
             cached_path.parent.mkdir(parents=True)
             cached_path.write_bytes(b"tampered-payload")
 
-            probe = (
-                helpers
-                + f'\nfetch_verified_archive "https://example.invalid/tool.tar.gz" "{good_sha}" "{cache_name}" "${{tmpdir}}/out.tar.gz"\n'
-                + f'fetch_verified_archive "https://example.invalid/tool.tar.gz" "{good_sha}" "{cache_name}" "${{tmpdir}}/out2.tar.gz"\n'
+            probe = "\n".join(
+                [
+                    helpers,
+                    f'fetch_verified_archive "https://example.invalid/tool.tar.gz" "{good_sha}" "{cache_name}" "${{tmpdir}}/out.tar.gz"',
+                    f'fetch_verified_archive "https://example.invalid/tool.tar.gz" "{good_sha}" "{cache_name}" "${{tmpdir}}/out2.tar.gz"',
+                    "",
+                ]
             )
             env = {
                 "PATH": f"{fake_bin}:/usr/bin:/bin",
@@ -271,6 +274,35 @@ class TriggerScopeContract(unittest.TestCase):
             self.assertEqual(len(curl_log.read_text().strip().splitlines()), 1)
             self.assertEqual(cached_path.read_bytes(), b"trusted-archive-bytes")
             self.assertEqual(list(cached_path.parent.glob("*.tmp.*")), [])
+
+    def test_verify_workflow_scopes_tmpdir_and_gotmpdir_to_runner_temp(self):
+        verify = yaml.safe_load((ROOT / ".github/workflows/verify.yml").read_text())
+        for job_name in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
+            steps = verify["jobs"][job_name]["steps"]
+            setup_go = next(s for s in steps if str(s.get("uses", "")).startswith("actions/setup-go@"))
+            self.assertEqual(setup_go.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
+            self.assertEqual(setup_go.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
+
+            scope_step = next(s for s in steps if s.get("name") == "Scope Go caches to shared host cache")
+            self.assertIn('echo "GOTMPDIR=$RUNNER_TEMP"', scope_step["run"])
+            self.assertIn('echo "TMPDIR=$RUNNER_TEMP"', scope_step["run"])
+
+        for step_name in (
+            "Build release binaries",
+            "Run non-cluster verification phases",
+            "Generate Cobertura coverage report",
+        ):
+            step = next(s for s in verify["jobs"]["native-amd64"]["steps"] if s.get("name") == step_name)
+            self.assertEqual(step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
+            self.assertEqual(step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
+
+        cluster_step = next(
+            s
+            for s in verify["jobs"]["verify-cluster"]["steps"]
+            if s.get("name") == "Run cumulative cluster integration (testcontainers)"
+        )
+        self.assertEqual(cluster_step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
+        self.assertEqual(cluster_step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
 
 
 class ReleaseChecks(unittest.TestCase):
