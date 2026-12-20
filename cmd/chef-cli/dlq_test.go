@@ -623,8 +623,8 @@ func TestTransportErrorUnwrapAndRedaction(t *testing.T) {
 		t.Fatalf("apiDo Unwrap should expose only sanitized sentinel, got %v", unwrapped)
 	}
 
-	readErr := errors.New("stream reset with " + secret)
-	res := &http.Response{Body: failingReadCloser{err: readErr}}
+	errRead := errors.New("stream reset with " + secret)
+	res := &http.Response{Body: failingReadCloser{err: errRead}}
 	_, err = readBody(res)
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("readBody error leaked secret or was nil: %v", err)
