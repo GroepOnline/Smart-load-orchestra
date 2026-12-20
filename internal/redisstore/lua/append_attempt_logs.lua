@@ -4,7 +4,7 @@
 -- validation and the monotonic log-field write are indivisible, so a reaper
 -- cannot advance the fence between validation and append.
 -- KEYS[1] = {pool:<pid>}:sys:<sid>       hash: status (shape/ownership check)
--- KEYS[2] = {pool:<pid>}:att:<aid>       hash: state, sys, fence, lease_exp
+-- KEYS[2] = {pool:<pid>}:att:<aid>       hash: state, sys, fence, lease_exp, log_max_offset
 -- KEYS[3] = {pool:<pid>}:att:<aid>:logs  hash: offset -> message
 -- ARGV[1] = now_ms
 -- ARGV[2] = fence
@@ -47,7 +47,7 @@ if not base or not base:match('^%{[^{}]+%}$') or sys_id == '' or aid == ''
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp')
+local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'log_max_offset')
 local state = att[1]
 if state == false then
   return redis.error_reply('ERR_NO_ATTEMPT')
@@ -79,6 +79,11 @@ end
 
 for i = 1, count do
   redis.call('HSET', KEYS[3], tostring(offset + i - 1), ARGV[8 + i])
+end
+local max_off = offset + count - 1
+local prev_max = tonumber(att[5])
+if not prev_max or max_off > prev_max then
+  redis.call('HSET', KEYS[2], 'log_max_offset', tostring(max_off))
 end
 redis.call('PEXPIRE', KEYS[3], ttl_ms)
 return count

@@ -946,3 +946,36 @@ func TestCompleteAttemptRejectsInvalidMeasuredDurationBeforeLua(t *testing.T) {
 		t.Fatalf("invalid duration mutated attempt state to %q", got)
 	}
 }
+
+func TestAppendAttemptLogsTracksMaxOffset(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a_logs", "offered", "jit_ephemeral")
+	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a_logs", time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := env.store.AppendAttemptLogs(ctx, "p1", "s1", "a_logs", fence, 0, []string{"zero"}, 10, time.Minute, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := env.attemptField(t, "p1", "a_logs", "log_max_offset"); !ok || got != "0" {
+		t.Fatalf("after first append: log_max_offset=%q ok=%v, want \"0\"", got, ok)
+	}
+
+	if err := env.store.AppendAttemptLogs(ctx, "p1", "s1", "a_logs", fence, 1, []string{"one", "two"}, 10, time.Minute, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := env.attemptField(t, "p1", "a_logs", "log_max_offset"); !ok || got != "2" {
+		t.Fatalf("after second append: log_max_offset=%q ok=%v, want \"2\"", got, ok)
+	}
+
+	// Out-of-order / retry append with smaller offset must not regress log_max_offset.
+	if err := env.store.AppendAttemptLogs(ctx, "p1", "s1", "a_logs", fence, 0, []string{"zero-retry"}, 10, time.Minute, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := env.attemptField(t, "p1", "a_logs", "log_max_offset"); !ok || got != "2" {
+		t.Fatalf("after retry append: log_max_offset=%q ok=%v, want \"2\"", got, ok)
+	}
+}
