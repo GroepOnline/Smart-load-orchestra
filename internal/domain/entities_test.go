@@ -203,7 +203,7 @@ func TestEntityValidation(t *testing.T) {
 		}, true},
 		{"registration system link", func() validator {
 			r := &Registration{
-				Envelope: env("reg"), Status: RegistrationApproved,
+				Envelope: env("reg"), OwnerSubject: "sys_01ARZ3NDEKTSV4RRFFQ69G5FAV", Status: RegistrationApproved,
 				Resources: Resources{CPUMillis: 1000, MemoryBytes: 1}, Capabilities: []string{},
 				SystemID: ptr("sys_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
 			}

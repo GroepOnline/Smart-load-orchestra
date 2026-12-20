@@ -605,10 +605,15 @@ func (s *Service) ChannelPollInterval() time.Duration { return s.cfg.ChannelPoll
 
 func (s *Service) MaxBodyBytes() int64 { return s.cfg.MaxBodyBytes }
 
-// EnrollNode creates a registration document. Approval/binding to a System is
-// deliberately control-plane work; the node plane never self-promotes.
-func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte, capabilities []string, resources domain.Resources) (Enrollment, int, []byte, error) {
-	rec, err := s.beginIdem(ctx, "enroll", idemKey, rawBody)
+// EnrollNode creates a registration document bound to subject. Approval/binding
+// to a System is deliberately control-plane work; the node plane never
+// self-promotes.
+func (s *Service) EnrollNode(ctx context.Context, subject, idemKey string, rawBody []byte, capabilities []string, resources domain.Resources) (Enrollment, int, []byte, error) {
+	if subject == "" {
+		return Enrollment{}, 0, nil, ErrForbidden
+	}
+	scope := "enroll:" + subject
+	rec, err := s.beginIdem(ctx, scope, idemKey, rawBody)
 	if err != nil {
 		return Enrollment{}, 0, nil, err
 	}
@@ -620,7 +625,7 @@ func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte
 		return replayed, rec.StatusCode, rec.Body, nil
 	}
 	if len(capabilities) == 0 || resources.CPUMillis < 1 || resources.MemoryBytes < 1 {
-		s.abortIdem(ctx, "enroll", idemKey, rawBody)
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Enrollment{}, 0, nil, fmt.Errorf("%w: capabilities and positive cpu/memory resources are required", ErrUnprocessable)
 	}
 	id, err := s.deps.IDs.NewEntityID(domain.KindRegistration)
@@ -630,6 +635,7 @@ func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte
 	now := s.deps.Clock.Now().UTC()
 	reg := domain.Registration{
 		Envelope:     domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		OwnerSubject: subject,
 		Status:       domain.RegistrationPending,
 		Resources:    resources,
 		Capabilities: append([]string(nil), capabilities...),
@@ -639,11 +645,11 @@ func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte
 		return Enrollment{}, 0, nil, err
 	}
 	if err := s.deps.Entities.Create(ctx, domain.KindRegistration, raw); err != nil {
-		s.abortIdem(ctx, "enroll", idemKey, rawBody)
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Enrollment{}, 0, nil, err
 	}
 	body, _ := json.Marshal(reg)
-	if err := s.commitIdem(ctx, "enroll", idemKey, rawBody, 201, body); err != nil {
+	if err := s.commitIdem(ctx, scope, idemKey, rawBody, 201, body); err != nil {
 		return Enrollment{}, 0, nil, err
 	}
 	return enrollmentFromDomain(reg), 201, body, nil
@@ -662,7 +668,10 @@ func enrollmentFromDomain(reg domain.Registration) Enrollment {
 	}
 }
 
-func (s *Service) GetEnrollment(ctx context.Context, regID string) (Enrollment, error) {
+func (s *Service) GetEnrollment(ctx context.Context, subject, regID string) (Enrollment, error) {
+	if subject == "" {
+		return Enrollment{}, ErrForbidden
+	}
 	raw, _, err := s.deps.Entities.Load(ctx, domain.KindRegistration, regID)
 	if err != nil {
 		return Enrollment{}, fmt.Errorf("%w: registration %q", ErrNotFound, regID)
@@ -670,6 +679,9 @@ func (s *Service) GetEnrollment(ctx context.Context, regID string) (Enrollment, 
 	var reg domain.Registration
 	if err := json.Unmarshal(raw, &reg); err != nil {
 		return Enrollment{}, fmt.Errorf("nodeapi: decode registration: %w", err)
+	}
+	if reg.OwnerSubject != subject {
+		return Enrollment{}, fmt.Errorf("%w: registration %q", ErrForbidden, regID)
 	}
 	return enrollmentFromDomain(reg), nil
 }

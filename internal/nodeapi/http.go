@@ -175,6 +175,11 @@ func enrollmentHTTP(e Enrollment) nodehttp.Registration {
 }
 
 func (t *transport) EnrollNode(w http.ResponseWriter, r *http.Request, params nodehttp.EnrollNodeParams) {
+	sub, err := principalSubject(r)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
 	raw, err := readBody(r, t.svc.MaxBodyBytes())
 	if err != nil {
 		writeProblem(w, err)
@@ -185,7 +190,7 @@ func (t *transport) EnrollNode(w http.ResponseWriter, r *http.Request, params no
 		writeProblem(w, err)
 		return
 	}
-	enr, status, out, err := t.svc.EnrollNode(r.Context(), params.IdempotencyKey, raw, body.Capabilities, intResources(body.Resources.CpuMillis, body.Resources.MemoryBytes, body.Resources.DiskBytes))
+	enr, status, out, err := t.svc.EnrollNode(r.Context(), sub, params.IdempotencyKey, raw, body.Capabilities, intResources(body.Resources.CpuMillis, body.Resources.MemoryBytes, body.Resources.DiskBytes))
 	if err != nil {
 		writeProblem(w, err)
 		return
@@ -198,7 +203,12 @@ func (t *transport) EnrollNode(w http.ResponseWriter, r *http.Request, params no
 }
 
 func (t *transport) GetEnrollment(w http.ResponseWriter, r *http.Request, regId string) {
-	enr, err := t.svc.GetEnrollment(r.Context(), regId)
+	sub, err := principalSubject(r)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	enr, err := t.svc.GetEnrollment(r.Context(), sub, regId)
 	if err != nil {
 		writeProblem(w, err)
 		return

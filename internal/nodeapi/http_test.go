@@ -396,3 +396,77 @@ func TestWriteProblemMappings(t *testing.T) {
 		t.Fatalf("internal error detail leaked: %s", rec.Body.String())
 	}
 }
+
+func TestHTTPEnrollmentSubjectIsolationAndIdempotency(t *testing.T) {
+	env := newNodeTestEnv(t)
+	const subA = "sys_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	const subB = "sys_01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	handlerA := testHandler(t, env, subA)
+	handlerB := testHandler(t, env, subB)
+	handlerEmpty := testHandler(t, env, "")
+
+	enrollBody := map[string]any{
+		"capabilities": []string{"linux"},
+		"resources":    map[string]any{"cpu_millis": 1000, "memory_bytes": 1024},
+	}
+
+	// Empty principal subject is rejected on both EnrollNode and GetEnrollment.
+	rec := doJSON(t, handlerEmpty, "POST", "/v1/node/enroll", enrollBody, map[string]string{"Idempotency-Key": "empty-sub"})
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_SUBJECT_MISMATCH") {
+		t.Fatalf("empty subject enroll status=%d body=%s, want 403 ERR_SUBJECT_MISMATCH", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, handlerEmpty, "GET", "/v1/node/enroll/reg_01ARZ3NDEKTSV4RRFFQ69G5FAV/status", nil, nil)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_SUBJECT_MISMATCH") {
+		t.Fatalf("empty subject get status=%d body=%s, want 403 ERR_SUBJECT_MISMATCH", rec.Code, rec.Body.String())
+	}
+
+	// Subject A enrolls with a given Idempotency-Key.
+	recA := doJSON(t, handlerA, "POST", "/v1/node/enroll", enrollBody, map[string]string{"Idempotency-Key": "shared-idem-key"})
+	if recA.Code != http.StatusCreated {
+		t.Fatalf("subject A enroll status=%d body=%s", recA.Code, recA.Body.String())
+	}
+	var regA domain.Registration
+	if err := json.Unmarshal(recA.Body.Bytes(), &regA); err != nil {
+		t.Fatal(err)
+	}
+
+	// Subject B uses the exact same Idempotency-Key and body; must get its own distinct registration.
+	recB := doJSON(t, handlerB, "POST", "/v1/node/enroll", enrollBody, map[string]string{"Idempotency-Key": "shared-idem-key"})
+	if recB.Code != http.StatusCreated {
+		t.Fatalf("subject B enroll status=%d body=%s", recB.Code, recB.Body.String())
+	}
+	var regB domain.Registration
+	if err := json.Unmarshal(recB.Body.Bytes(), &regB); err != nil {
+		t.Fatal(err)
+	}
+	if regA.ID == regB.ID {
+		t.Fatalf("shared Idempotency-Key replayed across subjects: both got %s", regA.ID)
+	}
+
+	// Subject A replaying with its own Idempotency-Key gets regA back.
+	replayA := doJSON(t, handlerA, "POST", "/v1/node/enroll", enrollBody, map[string]string{"Idempotency-Key": "shared-idem-key"})
+	if replayA.Code != http.StatusCreated {
+		t.Fatalf("subject A replay status=%d body=%s", replayA.Code, replayA.Body.String())
+	}
+	var regAReplay domain.Registration
+	if err := json.Unmarshal(replayA.Body.Bytes(), &regAReplay); err != nil {
+		t.Fatal(err)
+	}
+	if regAReplay.ID != regA.ID {
+		t.Fatalf("subject A replay got %s, want %s", regAReplay.ID, regA.ID)
+	}
+
+	// Subject A can read regA, but cannot read regB; Subject B can read regB, but cannot read regA.
+	if rec := doJSON(t, handlerA, "GET", "/v1/node/enroll/"+regA.ID+"/status", nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("subject A read own reg status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON(t, handlerB, "GET", "/v1/node/enroll/"+regB.ID+"/status", nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("subject B read own reg status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON(t, handlerA, "GET", "/v1/node/enroll/"+regB.ID+"/status", nil, nil); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_SUBJECT_MISMATCH") {
+		t.Fatalf("subject A read subject B reg status=%d body=%s, want 403 ERR_SUBJECT_MISMATCH", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON(t, handlerB, "GET", "/v1/node/enroll/"+regA.ID+"/status", nil, nil); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_SUBJECT_MISMATCH") {
+		t.Fatalf("subject B read subject A reg status=%d body=%s, want 403 ERR_SUBJECT_MISMATCH", rec.Code, rec.Body.String())
+	}
+}
