@@ -466,10 +466,10 @@ func TestHTTPEnrollmentSubjectIsolationAndIdempotency(t *testing.T) {
 	if rec := doJSON(t, handlerB, "GET", "/v1/node/enroll/"+regB.ID+"/status", nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("subject B read own reg status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if rec := doJSON(t, handlerA, "GET", "/v1/node/enroll/"+regB.ID+"/status", nil, nil); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_SUBJECT_MISMATCH") {
-		t.Fatalf("subject A read subject B reg status=%d body=%s, want 403 ERR_SUBJECT_MISMATCH", rec.Code, rec.Body.String())
+	if rec := doJSON(t, handlerA, "GET", "/v1/node/enroll/"+regB.ID+"/status", nil, nil); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "ERR_NOT_FOUND") {
+		t.Fatalf("subject A read subject B reg status=%d body=%s, want 404 ERR_NOT_FOUND", rec.Code, rec.Body.String())
 	}
-	if rec := doJSON(t, handlerB, "GET", "/v1/node/enroll/"+regA.ID+"/status", nil, nil); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_SUBJECT_MISMATCH") {
-		t.Fatalf("subject B read subject A reg status=%d body=%s, want 403 ERR_SUBJECT_MISMATCH", rec.Code, rec.Body.String())
+	if rec := doJSON(t, handlerB, "GET", "/v1/node/enroll/"+regA.ID+"/status", nil, nil); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "ERR_NOT_FOUND") {
+		t.Fatalf("subject B read subject A reg status=%d body=%s, want 404 ERR_NOT_FOUND", rec.Code, rec.Body.String())
 	}
 }

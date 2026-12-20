@@ -63,11 +63,11 @@ func TestEnrollmentLifecycleAndReplay(t *testing.T) {
 	if err != nil || got.ID != enr.ID {
 		t.Fatalf("get enrollment: %#v %v", got, err)
 	}
-	if _, err := env.svc.GetEnrollment(ctx, subB, enr.ID); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("cross-subject get enrollment err=%v, want ErrForbidden", err)
+	if _, err := env.svc.GetEnrollment(ctx, subB, enr.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-subject get enrollment err=%v, want ErrNotFound", err)
 	}
-	if _, err := env.svc.GetEnrollment(ctx, subA, enrB.ID); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("cross-subject get enrollment B err=%v, want ErrForbidden", err)
+	if _, err := env.svc.GetEnrollment(ctx, subA, enrB.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-subject get enrollment B err=%v, want ErrNotFound", err)
 	}
 	if _, err := env.svc.GetEnrollment(ctx, "", enr.ID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("empty subject get enrollment err=%v, want ErrForbidden", err)
@@ -91,8 +91,8 @@ func TestEnrollmentLifecycleAndReplay(t *testing.T) {
 	if err := env.entities.Create(ctx, domain.KindRegistration, unownedRaw); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.svc.GetEnrollment(ctx, subA, unownedID); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("unowned registration err=%v, want ErrForbidden", err)
+	if _, err := env.svc.GetEnrollment(ctx, subA, unownedID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unowned registration err=%v, want ErrNotFound", err)
 	}
 
 	if _, _, _, err := env.svc.EnrollNode(ctx, subA, "bad", []byte(`{}`), nil, resources); err == nil {

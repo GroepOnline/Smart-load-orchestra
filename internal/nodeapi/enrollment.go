@@ -113,10 +113,18 @@ func (s *Service) GetEnrollment(ctx context.Context, subject, regID string) (Enr
 		return Enrollment{}, ErrForbidden
 	}
 	raw, _, err := s.deps.Entities.Load(ctx, domain.KindRegistration, regID)
-	if err != nil {
-		return Enrollment{}, fmt.Errorf("%w: registration %q", ErrNotFound, regID)
+	if errors.Is(err, redisstore.ErrNotFound) || errors.Is(err, redisstore.ErrKey) {
+		return Enrollment{}, ErrNotFound
 	}
-	return ownedEnrollment(raw, subject)
+	if err != nil {
+		return Enrollment{}, fmt.Errorf("nodeapi: load registration: %w", err)
+	}
+	// A caller must not be able to distinguish a foreign ID from a missing one.
+	enrollment, err := ownedEnrollment(raw, subject)
+	if errors.Is(err, ErrForbidden) {
+		return Enrollment{}, ErrNotFound
+	}
+	return enrollment, err
 }
 
 func ownedEnrollment(raw []byte, subject string) (Enrollment, error) {
