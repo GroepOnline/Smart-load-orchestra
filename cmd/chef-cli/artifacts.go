@@ -276,6 +276,24 @@ func validateSafeArtifactPath(artifactPath string) error {
 	return nil
 }
 
+func rejectSymlinkComponents(baseDir, artifactPath string) error {
+	cur := baseDir
+	for _, seg := range strings.Split(artifactPath, "/") {
+		cur = filepath.Join(cur, seg)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("inspect destination %q: %w", cur, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("artifact path %q traverses symlink %q", artifactPath, cur)
+		}
+	}
+	return nil
+}
+
 func safeArtifactDestPath(baseDir, artifactPath string) (string, error) {
 	if err := validateSafeArtifactPath(artifactPath); err != nil {
 		return "", err
@@ -285,6 +303,9 @@ func safeArtifactDestPath(baseDir, artifactPath string) (string, error) {
 	rel, err := filepath.Rel(cleanBase, target)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", fmt.Errorf("artifact path %q escapes output directory", artifactPath)
+	}
+	if err := rejectSymlinkComponents(cleanBase, artifactPath); err != nil {
+		return "", err
 	}
 	return target, nil
 }

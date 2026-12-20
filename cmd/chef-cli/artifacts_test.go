@@ -165,4 +165,14 @@ func TestArtifactsDownloadRejectsUnsafePaths(t *testing.T) {
 	if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
 		t.Fatalf("output directory should not have been created on rejected path")
 	}
+
+	// Symlinked parent component under output directory must be rejected before writing outside.
+	outsideDir := t.TempDir()
+	symlinkBase := t.TempDir()
+	if err := os.Symlink(outsideDir, filepath.Join(symlinkBase, "reports")); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+	if _, err := safeArtifactDestPath(symlinkBase, "reports/junit.xml"); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("symlinked parent err=%v, want symlink rejection", err)
+	}
 }
