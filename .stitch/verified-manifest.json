@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "b8424e21de73f8a9df14285b07460b1588151a5e",
-  "base_tree_sha": "7f28cac016af6019c79b37db200179231e7d789c",
-  "diff_digest_sha256": "be929e928b2b16322d5d03f5bcaa792f9cb9716ce54293cb3961f6c3ba39fc57",
+  "base_sha": "dd2bf6d572dc7848fca04948ab9a992b7a744b6c",
+  "base_tree_sha": "c90cf4df332435736b95e233a49cedfd5492ee2a",
+  "diff_digest_sha256": "0d7e3af701acd6f5ba449948aa7511933368ce776e4f2261a600d56f642188c5",
   "checks": [
     "domain-proof",
     "go-build",
@@ -40,7 +40,7 @@
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "a0c7d752fb7f11e0ca9848b6ea5f0db93fbfcb2474a82dc0e2f9bc2d455bf0fe"
+      "sha256": "fdae6f5a89a62d0b7252b06c0d432f353a45303898a388ce283e11b54b2f8210"
     },
     {
       "path": "cmd/chef-bridge/direct.go",
@@ -90,7 +90,7 @@
     {
       "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "c39252330846cf2720ece0210f6ab172bc2f076be017f6a61f8a349f50632619"
+      "sha256": "e2e86dae48436a6108cf5d121c610078983a0653b85473d0e8e44f851c5893f1"
     },
     {
       "path": "internal/domain/validate.go",
