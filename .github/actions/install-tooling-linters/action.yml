@@ -4,6 +4,8 @@ runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        RUNNER_ENVIRONMENT: ${{ runner.environment }}
       run: |
         set -euo pipefail
         arch="$(uname -m)"
@@ -34,23 +36,86 @@ runs:
         shellcheck_version="0.11.0"
         ruff_version="0.17.6"
 
-        tmpdir="$(mktemp -d)"
-        trap 'rm -rf "$tmpdir"' EXIT
+        tmpdir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/tooling-linters.XXXXXX")"
+        staged_file=""
+        cleanup() {
+          rm -rf "$tmpdir"
+          if [ -n "${staged_file}" ]; then
+            rm -f "${staged_file}"
+          fi
+        }
+        trap cleanup EXIT
+
         bin_dir="${RUNNER_TEMP}/bin"
         mkdir -p "${bin_dir}"
 
-        curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${actionlint_version}/actionlint_${actionlint_version}_linux_${actionlint_arch}.tar.gz" -o "${tmpdir}/actionlint.tar.gz"
-        echo "${actionlint_sha256}  ${tmpdir}/actionlint.tar.gz" | sha256sum -c -
+        archive_cache_dir=""
+        if [ "${RUNNER_ENVIRONMENT}" = "self-hosted" ]; then
+          cache_base="${SLO_SHARED_CACHE_DIR:-${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}}"
+          case "$cache_base" in
+            *"/${actionlint_arch}") cache_root="$cache_base" ;;
+            *) cache_root="${cache_base}/${actionlint_arch}" ;;
+          esac
+          archive_cache_dir="${cache_root}/tooling-linters/archives"
+          mkdir -p "${archive_cache_dir}"
+        fi
+
+        atomic_install() {
+          local src="$1"
+          local dst="$2"
+          staged_file="$(mktemp "${dst}.tmp.XXXXXX")"
+          if install -m 0644 "${src}" "${staged_file}" && mv -f "${staged_file}" "${dst}"; then
+            staged_file=""
+            return 0
+          fi
+          rm -f "${staged_file}"
+          staged_file=""
+          return 1
+        }
+
+        fetch_verified_archive() {
+          local url="$1"
+          local expected_sha256="$2"
+          local cache_name="$3"
+          local dst_archive="$4"
+          local cached_archive=""
+
+          if [ -n "${archive_cache_dir}" ]; then
+            cached_archive="${archive_cache_dir}/${cache_name}"
+            if [ -f "${cached_archive}" ] && printf '%s  %s\n' "${expected_sha256}" "${cached_archive}" | sha256sum -c - >/dev/null 2>&1; then
+              cp "${cached_archive}" "${dst_archive}"
+              return 0
+            fi
+          fi
+
+          curl -fsSL "${url}" -o "${dst_archive}"
+          printf '%s  %s\n' "${expected_sha256}" "${dst_archive}" | sha256sum -c -
+          if [ -n "${cached_archive}" ]; then
+            atomic_install "${dst_archive}" "${cached_archive}"
+          fi
+        }
+
+        fetch_verified_archive \
+          "https://github.com/rhysd/actionlint/releases/download/v${actionlint_version}/actionlint_${actionlint_version}_linux_${actionlint_arch}.tar.gz" \
+          "${actionlint_sha256}" \
+          "actionlint_${actionlint_version}_${actionlint_arch}_${actionlint_sha256}.tar.gz" \
+          "${tmpdir}/actionlint.tar.gz"
         tar -xzf "${tmpdir}/actionlint.tar.gz" -C "${tmpdir}" actionlint
         install -m 0755 "${tmpdir}/actionlint" "${bin_dir}/actionlint"
 
-        curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${shellcheck_version}/shellcheck-v${shellcheck_version}.linux.${shellcheck_arch}.tar.xz" -o "${tmpdir}/shellcheck.tar.xz"
-        echo "${shellcheck_sha256}  ${tmpdir}/shellcheck.tar.xz" | sha256sum -c -
+        fetch_verified_archive \
+          "https://github.com/koalaman/shellcheck/releases/download/v${shellcheck_version}/shellcheck-v${shellcheck_version}.linux.${shellcheck_arch}.tar.xz" \
+          "${shellcheck_sha256}" \
+          "shellcheck_${shellcheck_version}_${shellcheck_arch}_${shellcheck_sha256}.tar.xz" \
+          "${tmpdir}/shellcheck.tar.xz"
         tar -xJf "${tmpdir}/shellcheck.tar.xz" -C "${tmpdir}" "shellcheck-v${shellcheck_version}/shellcheck"
         install -m 0755 "${tmpdir}/shellcheck-v${shellcheck_version}/shellcheck" "${bin_dir}/shellcheck"
 
-        curl -fsSL "https://github.com/astral-sh/ruff/releases/download/${ruff_version}/ruff-${ruff_arch}-unknown-linux-gnu.tar.gz" -o "${tmpdir}/ruff.tar.gz"
-        echo "${ruff_sha256}  ${tmpdir}/ruff.tar.gz" | sha256sum -c -
+        fetch_verified_archive \
+          "https://github.com/astral-sh/ruff/releases/download/${ruff_version}/ruff-${ruff_arch}-unknown-linux-gnu.tar.gz" \
+          "${ruff_sha256}" \
+          "ruff_${ruff_version}_${ruff_arch}_${ruff_sha256}.tar.gz" \
+          "${tmpdir}/ruff.tar.gz"
         tar -xzf "${tmpdir}/ruff.tar.gz" -C "${tmpdir}" "ruff-${ruff_arch}-unknown-linux-gnu/ruff"
         install -m 0755 "${tmpdir}/ruff-${ruff_arch}-unknown-linux-gnu/ruff" "${bin_dir}/ruff"
 

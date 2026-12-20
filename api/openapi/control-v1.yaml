@@ -3927,6 +3927,103 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/registrations:
+    get:
+      operationId: ListRegistrations
+      summary: List Registrations
+      description: List node enrollment registrations, optionally filtered by status using the status secondary index.
+      tags:
+        - control
+      parameters:
+        - name: status
+          in: query
+          description: Optional registration status filter.
+          required: false
+          schema:
+            type: string
+            enum:
+              - pending
+              - approved
+              - rejected
+            x-enum-varnames:
+              - ListRegistrationsStatusPending
+              - ListRegistrationsStatusApproved
+              - ListRegistrationsStatusRejected
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Maximum number of registrations to return in one page (bounded by server page limits).
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Registration'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/registrations/{id}:
+    get:
+      operationId: GetRegistration
+      summary: Get Registration
+      description: Get one node enrollment registration with its strong revision ETag.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Registration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/registrations/{id}/approve:
     post:
       operationId: ApproveRegistration
@@ -4848,6 +4945,71 @@ components:
         - matched
         - cancelled
         - already_inactive
+      additionalProperties: false
+    Registration:
+      description: Runner node enrollment registration record awaiting or holding control-plane approval. Node-plane enrollment never promotes itself or binds itself to a System; approval and exact System binding are separate control-plane decisions.
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^reg_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        status:
+          type: string
+          enum:
+            - pending
+            - approved
+            - rejected
+        resources:
+          type: object
+          properties:
+            cpu_millis:
+              type: integer
+              minimum: 1
+            memory_bytes:
+              type: integer
+              minimum: 1
+            disk_bytes:
+              type: integer
+              minimum: 0
+          required:
+            - cpu_millis
+            - memory_bytes
+          additionalProperties: false
+        capabilities:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        system_id:
+          type: string
+          minLength: 1
+          pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - status
+        - resources
+        - capabilities
       additionalProperties: false
     RegistrationApproval:
       description: Exact System binding evidence reviewed during registration approval.

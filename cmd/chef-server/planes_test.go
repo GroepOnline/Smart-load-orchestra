@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -68,10 +69,31 @@ func TestMountPlanesUnavailableModuleFailsClosed(t *testing.T) {
 	if ct := res.Header().Get("Content-Type"); ct != "application/problem+json" {
 		t.Fatalf("content-type = %q", ct)
 	}
-	for _, fragment := range []string{`"type":"about:blank"`, `"status":503`, `"plane":"node"`} {
-		if !strings.Contains(string(body), fragment) {
-			t.Fatalf("body = %s, missing %s", string(body), fragment)
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil {
+		t.Fatalf("unmarshal problem body %q: %v", string(body), err)
+	}
+	for k := range obj {
+		switch k {
+		case "type", "title", "status", "detail", "instance", "code":
+		default:
+			t.Fatalf("unexpected problem field %q (additionalProperties: false): %s", k, string(body))
 		}
+	}
+	if _, hasPlane := obj["plane"]; hasPlane {
+		t.Fatalf("body must not contain non-standard plane key: %s", string(body))
+	}
+	if obj["type"] != "about:blank" || obj["title"] != "Service Unavailable" || obj["status"] != float64(http.StatusServiceUnavailable) {
+		t.Fatalf("unexpected problem envelope: %v", obj)
+	}
+	if obj["code"] != "ERR_SERVICE_UNAVAILABLE" {
+		t.Fatalf("code = %v; want ERR_SERVICE_UNAVAILABLE", obj["code"])
+	}
+	if obj["instance"] != "/v1/node/sys/systems" {
+		t.Fatalf("instance = %v; want /v1/node/sys/systems", obj["instance"])
+	}
+	if detail, _ := obj["detail"].(string); !strings.Contains(detail, "node") {
+		t.Fatalf("detail = %q; want plane name included", detail)
 	}
 }
 

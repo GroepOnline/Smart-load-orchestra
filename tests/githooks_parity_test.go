@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -336,6 +337,7 @@ func TestStitchSystemPromptComplianceChecklist(t *testing.T) {
 	}
 	content := string(data)
 	required := []string{
+		"make hooks-install",
 		"git diff --name-only $(git merge-base origin/main HEAD)...HEAD",
 		"git add",
 		"git status --porcelain",
@@ -437,4 +439,37 @@ func TestPrePushHookStitchManifestFailClosed(t *testing.T) {
 	if err == nil || !strings.Contains(out, "uncovered changed file") {
 		t.Fatalf("expected uncovered file on stitch/* to fail closed, err=%v out=%s", err, out)
 	}
+}
+
+func TestDevcontainerHooksBootstrap(t *testing.T) {
+	t.Run("postCreateCommand activates git hooks", func(t *testing.T) {
+		data, err := os.ReadFile(filepath.Join("..", ".devcontainer", "devcontainer.json"))
+		if err != nil {
+			t.Fatalf("read .devcontainer/devcontainer.json: %v", err)
+		}
+		var cfg struct {
+			PostCreateCommand string `json:"postCreateCommand"`
+		}
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			t.Fatalf("parse .devcontainer/devcontainer.json: %v", err)
+		}
+		if !strings.Contains(cfg.PostCreateCommand, "make hooks-install") &&
+			!strings.Contains(cfg.PostCreateCommand, "scripts/verify-gate.sh install-hooks") {
+			t.Fatalf("postCreateCommand %q must invoke make hooks-install or scripts/verify-gate.sh install-hooks", cfg.PostCreateCommand)
+		}
+	})
+
+	t.Run("install-hooks is idempotent", func(t *testing.T) {
+		r := newHookTestRepo(t, "feat/hooks-idempotent")
+		r.mustGit("config", "--unset", "core.hooksPath")
+		for attempt := 1; attempt <= 2; attempt++ {
+			out, err := r.runCmd(nil, "", "sh", "scripts/verify-gate.sh", "install-hooks")
+			if err != nil {
+				t.Fatalf("install-hooks attempt %d failed: %v\n%s", attempt, err, out)
+			}
+			if got := r.mustGit("config", "--get", "core.hooksPath"); got != ".githooks" {
+				t.Fatalf("attempt %d: core.hooksPath = %q, want .githooks", attempt, got)
+			}
+		}
+	})
 }

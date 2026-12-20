@@ -1,0 +1,45 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+)
+
+const envMetaGateBin = "CHEF_META_GATE_BIN"
+
+// metaCmd forwards to the shared ChefGroep meta-harness (meta-gate / harness).
+// The implementation lives in GroepOnline/chefgroep-meta-harness; chef-cli only
+// provides the unified entry point so operators do not need a second PATH lookup.
+func metaCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	binary := os.Getenv(envMetaGateBin)
+	if binary == "" {
+		found, err := exec.LookPath("meta-gate")
+		if err != nil {
+			if errors.Is(err, exec.ErrNotFound) {
+				return fmt.Errorf("meta-gate not found on PATH (install GroepOnline/chefgroep-meta-harness or set %s)", envMetaGateBin)
+			}
+			return fmt.Errorf("resolve meta-gate on PATH: %w (install GroepOnline/chefgroep-meta-harness or set %s)", err, envMetaGateBin)
+		}
+		binary = found
+	}
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			if code := exit.ExitCode(); code >= 0 {
+				return fmt.Errorf("meta-gate exited with status %d", code)
+			}
+			return fmt.Errorf("meta-gate terminated: %s", exit.ProcessState)
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("run meta-gate (%s=%q): %w (install GroepOnline/chefgroep-meta-harness or set %s)", envMetaGateBin, binary, err, envMetaGateBin)
+		}
+		return fmt.Errorf("run meta-gate: %w", err)
+	}
+	return nil
+}

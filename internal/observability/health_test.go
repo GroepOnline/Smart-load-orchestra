@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 )
 
 func newTestHealth(t *testing.T, checks ...Check) *Health {
@@ -166,10 +168,13 @@ func TestNewHealthValidation(t *testing.T) {
 
 func TestWriteJSONMarshalFailure(t *testing.T) {
 	rec := httptest.NewRecorder()
-	writeJSON(rec, http.StatusOK, make(chan int))
+	problem.WriteJSONFallback(rec, http.StatusOK, make(chan int), http.StatusInternalServerError, healthMarshalFallback)
 	res := rec.Result()
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusInternalServerError {
 		t.Errorf("status = %d; want 500", res.StatusCode)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"status":"error"}` {
+		t.Errorf("body = %q; want %q", got, `{"status":"error"}`)
 	}
 }

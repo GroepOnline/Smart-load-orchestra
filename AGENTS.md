@@ -43,7 +43,7 @@ Lees [SPEC.md](SPEC.md) voor de productgrenzen. v2.4 heeft voorrang op oudere sp
 
 ## 5. Verificatie en overdracht
 
-Voer vóór elke PR of update `tools/verify-candidate.sh` uit vanuit een schone commit. Het script voert `make build` en `make verify` uit. Het standaardprofiel komt uit GNUmakefile. Alle vijf fasen moeten slagen.
+Activeer bij een verse clone of worktree eerst de repository-hooks met `make hooks-install` (stelt `core.hooksPath` in op `.githooks`). Voer vóór elke PR of update `tools/verify-candidate.sh` uit vanuit een schone commit. Het script voert `make build` en `make verify` uit. Het standaardprofiel komt uit GNUmakefile. Alle vijf fasen moeten slagen.
 
 | Fase | Bewijs |
 | --- | --- |
@@ -62,6 +62,7 @@ Verzwak geen gate, drempel, simulator of lintregel. Onderbouw elke `//nolint`. N
 - [openapi-contract](.agents/skills/openapi-contract/SKILL.md) voor HTTP en schema's
 - [redis-lua-atomic](.agents/skills/redis-lua-atomic/SKILL.md) voor opslag, leases en budgetten
 - [ilb-sim-verify](.agents/skills/ilb-sim-verify/SKILL.md) voor plaatsing en determinisme
+- [pr-lifecycle](.agents/skills/pr-lifecycle/SKILL.md) voor taakverdeling, PR-hergebruik en mergecontrole
 - [verify-before-pr](.agents/skills/verify-before-pr/SKILL.md) voor de volledige controle
 - [verify-chef-orchestrator](.cursor/skills/verify-chef-orchestrator/SKILL.md) voor snelle diagnose
 - [continual-learn](.agents/skills/continual-learn/SKILL.md) voor reproduceerbare lessen

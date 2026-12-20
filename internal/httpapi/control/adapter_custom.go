@@ -31,6 +31,8 @@ type customControlService interface {
 	DrainSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
 	ApproveSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
 	RejectSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
+	ListRegistrations(ctx context.Context, filter controlsvc.RegistrationListFilter, cursor string, limit int) (controlsvc.ListPage[domain.Registration], error)
+	GetRegistration(ctx context.Context, id string) (domain.Registration, int64, error)
 	ApproveRegistration(ctx context.Context, opts controlsvc.MutateOptions, id string, binding controlsvc.RegistrationBinding) (controlsvc.AcceptedResult, error)
 	RejectRegistration(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
 	PauseSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
@@ -356,6 +358,42 @@ func (a *CustomTransport) RejectSystem(ctx context.Context, request RejectSystem
 		return nil, err
 	}
 	return RejectSystem202JSONResponse(acceptedBody(result)), nil
+}
+
+func (a *CustomTransport) ListRegistrations(ctx context.Context, request ListRegistrationsRequestObject) (ListRegistrationsResponseObject, error) {
+	filter, limit, err := listRegistrationFilterAndLimit(request.Params, a.defaultLimit)
+	if err != nil {
+		return nil, err
+	}
+	page, err := a.svc.ListRegistrations(ctx, filter, listCursor(request.Params.Cursor), limit)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]Registration, 0, len(page.Items))
+	for _, item := range page.Items {
+		converted, err := convertJSON[domain.Registration, Registration](item)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, converted)
+	}
+	response := ListRegistrations200JSONResponse{Items: items}
+	if page.NextCursor != "" {
+		response.NextCursor = &page.NextCursor
+	}
+	return response, nil
+}
+
+func (a *CustomTransport) GetRegistration(ctx context.Context, request GetRegistrationRequestObject) (GetRegistrationResponseObject, error) {
+	item, rev, err := a.svc.GetRegistration(ctx, request.Id)
+	if err != nil {
+		return nil, err
+	}
+	body, err := convertJSON[domain.Registration, Registration](item)
+	if err != nil {
+		return nil, err
+	}
+	return GetRegistration200JSONResponse{Body: body, Headers: GetRegistration200ResponseHeaders{ETag: revisionETag(rev)}}, nil
 }
 
 func (a *CustomTransport) ApproveRegistration(ctx context.Context, request ApproveRegistrationRequestObject) (ApproveRegistrationResponseObject, error) {

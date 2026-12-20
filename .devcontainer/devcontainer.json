@@ -36,6 +36,6 @@
       "onAutoForward": "notify"
     }
   },
-  "postCreateCommand": "if [ -f go.mod ]; then go mod download; fi && go version && gitleaks version && make --version | head -n 1 && docker compose version",
+  "postCreateCommand": "if [ -f go.mod ]; then go mod download; fi && if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then make hooks-install; fi && go version && gitleaks version && make --version | head -n 1 && docker compose version",
   "remoteUser": "vscode"
 }
