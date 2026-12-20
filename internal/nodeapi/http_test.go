@@ -16,6 +16,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -234,9 +235,9 @@ func TestHTTPMalformedMutationBodies(t *testing.T) {
 
 func TestHTTPHelpersAndDiskResource(t *testing.T) {
 	rec := httptest.NewRecorder()
-	writeJSON(rec, 200, map[string]string{"ok": "true"})
+	problem.WriteJSON(rec, 200, map[string]string{"ok": "true"})
 	if rec.Code != 200 || rec.Body.Len() == 0 {
-		t.Fatalf("writeJSON %d", rec.Code)
+		t.Fatalf("WriteJSON %d", rec.Code)
 	}
 	disk := 1024
 	res := intResources(1, 2, &disk)
