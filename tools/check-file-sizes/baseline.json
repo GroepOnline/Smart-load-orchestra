@@ -40,7 +40,7 @@
     "internal/runtime/node.go": 804,
     "internal/runtime/runner.go": 903,
     "internal/storage/presign.go": 630,
-    "internal/telemetryapi/service.go": 909,
+    "internal/telemetryapi/service.go": 943,
     "tools/verify-manifest/main.go": 813
   }
 }

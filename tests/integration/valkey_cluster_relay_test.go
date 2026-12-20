@@ -114,12 +114,12 @@ func seedWebhookSecretAndDest(
 //  4. Outbox writers (chef-server API path) remain unaffected when a downstream
 //     webhook receiver stalls or times out.
 func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
-	cluster := startSharedValkeyCluster(t)
+	cluster := sharedA14Cluster.Start(t)
 	ctx := t.Context()
 
-	controlClient := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
-	relayClient := a14Client(t, cluster, "acl_relay", cluster.password(t, "acl_relay"))
-	telemetryClient := a14Client(t, cluster, "acl_telemetry", cluster.password(t, "acl_telemetry"))
+	controlClient := a14Client(t, cluster, "acl_control", cluster.Password(t, "acl_control"))
+	relayClient := a14Client(t, cluster, "acl_relay", cluster.Password(t, "acl_relay"))
+	telemetryClient := a14Client(t, cluster, "acl_telemetry", cluster.Password(t, "acl_telemetry"))
 
 	clock := &integrationClock{now: time.Now().UTC().Truncate(time.Millisecond)}
 	pin := a14Pin()

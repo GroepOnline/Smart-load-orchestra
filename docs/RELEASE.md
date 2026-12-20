@@ -80,27 +80,66 @@ retries only the `release.yml` dispatch. `release.yml` peels annotated tag
 objects before verifying that the tag still targets the validated commit.
 
 `.github/workflows/release.yml` runs on protected `v*` tag pushes or
-`workflow_dispatch` from the autonomous tagger. It validates
-the tag shape, verifies that the tagged commit is reachable from `origin/main`,
-builds both artifact archives, smoke-tests the native amd64 binaries, generates
-release notes and creates the GitHub prerelease/release. Tags containing a
-prerelease suffix produce a GitHub prerelease.
+`workflow_dispatch` from the autonomous tagger (and explicit reruns for an
+existing tag). The workflow keeps top-level `permissions: {}` and splits
+execution into three least-privilege jobs:
 
-The workflow is deliberately not a deploy pipeline and splits artifact
-publication into two jobs with minimal job-scoped permissions (top-level
-`permissions: {}`):
+1. **`validate-and-build`** (`chefgroep-ci-ephemeral` / `chefgroep-ci-oci`;
+   `actions: read`, `checks: read`, `contents: read`):
+   validates the tag shape, `origin/main` ancestry, exact-head required checks,
+   and `milestone-evidence` artifact; proves byte-for-byte reproducibility via
+   `tools/check-release-reproducibility.sh`; builds the static `linux/amd64` and
+   `linux/arm64` tarballs plus `SHA256SUMS`; renders `release-notes.md`; and
+   uploads `dist-release/` and `release-notes.md` as a workflow artifact. It
+   holds no write permissions.
+2. **`publish-github-release`** (`needs: validate-and-build`;
+   `chefgroep-ci-ephemeral` / `chefgroep-ci-oci`; `contents: write`,
+   `id-token: write`, `attestations: write`; no `packages: write`): re-verifies
+   the immutable tag SHA, downloads the workflow artifact, verifies `SHA256SUMS`
+   with `sha256sum -c`, creates or completes the GitHub Release/prerelease (tags
+   containing a prerelease suffix produce a GitHub prerelease; reruns upload
+   only missing assets without overwriting existing ones), and attaches GitHub
+   native SLSA build provenance attestations (`actions/attest-build-provenance`)
+   to both `.tar.gz` archives and `SHA256SUMS`.
+3. **`publish-oci-image`** (`needs: validate-and-build`; self-hosted
+   `slo-cluster` runner `["self-hosted", "Linux", "X64", "slo-cluster"]` where a
+   native Docker daemon and `buildx` are available; `contents: read`,
+   `packages: write`, `id-token: write`, `attestations: write`; no
+   `contents: write`): checks out the validated target commit, uses per-run
+   isolated `DOCKER_CONFIG` and `buildx` builder cleanup, builds and pushes the
+   multi-arch `ghcr.io/groeponline/chef-relay` OCI image with BuildKit
+   `--provenance=mode=max` and `--sbom=true` manifests, and attaches a GitHub
+   native SLSA build provenance attestation (`actions/attest-build-provenance`)
+   only when the workflow run actually built and pushed a fresh image
+   (`steps.oci_publish.outputs.built == 'true'`). On reruns, tag inspection
+   fails closed on unexpected registry/auth errors; if one or both immutable
+   version tags already exist, the job mirrors the existing manifest digest to
+   any missing version tag (and promotes `:latest` only for the highest stable
+   SemVer) via `docker buildx imagetools create` without rebuilding or re-attesting
+   (`built=false`).
 
-- `release` runs on the ephemeral OCI runner (`chefgroep-ci-ephemeral` /
-  `chefgroep-ci-oci`) with `actions: read` (download exact-head
-  `milestone-evidence`), `checks: read` (validate exact-head check runs), and
-  `contents: write` (create the GitHub Release and upload archives/`SHA256SUMS`).
-- `publish-oci-image` (`needs: release`) runs on the `slo-cluster` self-hosted
-  runner (`["self-hosted", "Linux", "X64", "slo-cluster"]`) where a native
-  Docker daemon and `buildx` are available, scoped to `contents: read` and
-  `packages: write`, with per-run isolated `DOCKER_CONFIG` and `buildx` builder
-  cleanup to publish the multi-arch `chef-relay` OCI image to GHCR.
+The workflow is deliberately not a deploy pipeline. See
+`docs/MILESTONE-VERIFICATION.md` for the cumulative profile contract.
 
-See `docs/MILESTONE-VERIFICATION.md` for the cumulative profile contract.
+### Verifying release provenance
+
+Consumers can verify every published tarball, `SHA256SUMS`, and `chef-relay`
+OCI image digest against the exact `GroepOnline/Smart-load-orchestra` release
+workflow using the GitHub CLI:
+
+```sh
+gh attestation verify chef-orchestrator_<version>_linux_amd64.tar.gz \
+  --repo GroepOnline/Smart-load-orchestra
+
+gh attestation verify chef-orchestrator_<version>_linux_arm64.tar.gz \
+  --repo GroepOnline/Smart-load-orchestra
+
+gh attestation verify SHA256SUMS \
+  --repo GroepOnline/Smart-load-orchestra
+
+gh attestation verify oci://ghcr.io/groeponline/chef-relay@sha256:<digest> \
+  --repo GroepOnline/Smart-load-orchestra
+```
 
 ## Releasechecklist
 

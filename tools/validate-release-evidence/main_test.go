@@ -193,3 +193,166 @@ func TestEvidenceValidation(t *testing.T) {
 		t.Fatalf("missing run-id expected 2, got %d", code)
 	}
 }
+
+func TestReleaseWorkflowTopLevelPermissionsEmptyAndJobsSplit(t *testing.T) {
+	doc := loadWorkflowYAML(t, ".github/workflows/release.yml")
+	perms, ok := doc["permissions"].(map[string]any)
+	if !ok || len(perms) != 0 {
+		t.Fatalf("top-level permissions = %#v, want empty map", doc["permissions"])
+	}
+	jobs := doc["jobs"].(map[string]any)
+	wantJobs := []string{"validate-and-build", "publish-github-release", "publish-oci-image"}
+	if len(jobs) != len(wantJobs) {
+		t.Fatalf("job count = %d, want %d (%v)", len(jobs), len(wantJobs), wantJobs)
+	}
+	for _, id := range wantJobs {
+		if _, exists := jobs[id]; !exists {
+			t.Fatalf("missing expected job %q", id)
+		}
+	}
+	for _, jobID := range []string{"validate-and-build", "publish-github-release"} {
+		runsOn, ok := jobs[jobID].(map[string]any)["runs-on"].(map[string]any)
+		if !ok || runsOn["group"] != "chefgroep-ci-ephemeral" || runsOn["labels"] != "chefgroep-ci-oci" {
+			t.Fatalf("job %s runs-on = %#v, want chefgroep-ci-ephemeral/chefgroep-ci-oci", jobID, jobs[jobID].(map[string]any)["runs-on"])
+		}
+	}
+	ociRunsOn := jobs["publish-oci-image"].(map[string]any)["runs-on"].([]any)
+	wantOCIRunsOn := []string{"self-hosted", "Linux", "X64", "slo-cluster"}
+	if len(ociRunsOn) != len(wantOCIRunsOn) {
+		t.Fatalf("publish-oci-image runs-on = %#v, want %v", ociRunsOn, wantOCIRunsOn)
+	}
+	for i, want := range wantOCIRunsOn {
+		if ociRunsOn[i] != want {
+			t.Fatalf("publish-oci-image runs-on[%d] = %#v, want %q", i, ociRunsOn[i], want)
+		}
+	}
+}
+
+func TestReleaseWorkflowLeastPrivilegeJobPermissionsAndDependencies(t *testing.T) {
+	doc := loadWorkflowYAML(t, ".github/workflows/release.yml")
+	jobs := doc["jobs"].(map[string]any)
+
+	validate := jobs["validate-and-build"].(map[string]any)
+	vPerms := validate["permissions"].(map[string]any)
+	if len(vPerms) != 3 || vPerms["actions"] != "read" || vPerms["checks"] != "read" || vPerms["contents"] != "read" {
+		t.Fatalf("validate-and-build permissions = %#v", vPerms)
+	}
+	vOutputs := validate["outputs"].(map[string]any)
+	for _, key := range []string{"tag", "version", "target", "milestone_profile", "milestone_run_url"} {
+		if _, ok := vOutputs[key]; !ok {
+			t.Fatalf("validate-and-build missing output %q", key)
+		}
+	}
+	if len(vOutputs) != 5 {
+		t.Fatalf("validate-and-build outputs = %#v, want 5 keys", vOutputs)
+	}
+
+	ghPub := jobs["publish-github-release"].(map[string]any)
+	if ghPub["needs"] != "validate-and-build" {
+		t.Fatalf("publish-github-release needs = %#v, want validate-and-build", ghPub["needs"])
+	}
+	ghPerms := ghPub["permissions"].(map[string]any)
+	if len(ghPerms) != 3 || ghPerms["contents"] != "write" || ghPerms["id-token"] != "write" || ghPerms["attestations"] != "write" {
+		t.Fatalf("publish-github-release permissions = %#v", ghPerms)
+	}
+	if _, hasPackages := ghPerms["packages"]; hasPackages {
+		t.Fatal("publish-github-release must not request packages permission")
+	}
+
+	ociPub := jobs["publish-oci-image"].(map[string]any)
+	if ociPub["needs"] != "validate-and-build" {
+		t.Fatalf("publish-oci-image needs = %#v, want validate-and-build", ociPub["needs"])
+	}
+	ociPerms := ociPub["permissions"].(map[string]any)
+	if len(ociPerms) != 4 || ociPerms["contents"] != "read" || ociPerms["packages"] != "write" || ociPerms["id-token"] != "write" || ociPerms["attestations"] != "write" {
+		t.Fatalf("publish-oci-image permissions = %#v", ociPerms)
+	}
+}
+
+func TestReleaseWorkflowAllActionsAreFullSHAPinned(t *testing.T) {
+	doc := loadWorkflowYAML(t, ".github/workflows/release.yml")
+	jobs := doc["jobs"].(map[string]any)
+	for jobID, rawJob := range jobs {
+		job := rawJob.(map[string]any)
+		for _, rawStep := range job["steps"].([]any) {
+			step := rawStep.(map[string]any)
+			uses, _ := step["uses"].(string)
+			if uses == "" {
+				continue
+			}
+			_, sha, ok := strings.Cut(uses, "@")
+			if !ok || len(sha) != 40 {
+				t.Fatalf("job %s step uses=%q is not pinned to a 40-char SHA", jobID, uses)
+			}
+			for _, ch := range sha {
+				if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
+					t.Fatalf("job %s step uses=%q has non-hex SHA character %q", jobID, uses, ch)
+				}
+			}
+		}
+	}
+}
+
+func TestReleaseWorkflowPublishJobsVerifyChecksumsAndAttachAttestations(t *testing.T) {
+	doc := loadWorkflowYAML(t, ".github/workflows/release.yml")
+	jobs := doc["jobs"].(map[string]any)
+
+	ghSteps := jobs["publish-github-release"].(map[string]any)["steps"].([]any)
+	hasChecksumVerify := false
+	var ghAttest map[string]any
+	for _, raw := range ghSteps {
+		step := raw.(map[string]any)
+		if runScript, _ := step["run"].(string); strings.Contains(runScript, "sha256sum -c SHA256SUMS") {
+			hasChecksumVerify = true
+		}
+		if uses, _ := step["uses"].(string); strings.HasPrefix(uses, "actions/attest-build-provenance@") {
+			ghAttest = step
+		}
+	}
+	if !hasChecksumVerify {
+		t.Fatal("publish-github-release missing sha256sum -c SHA256SUMS verification")
+	}
+	if ghAttest == nil {
+		t.Fatal("publish-github-release missing actions/attest-build-provenance step")
+	}
+	subjectPath, _ := ghAttest["with"].(map[string]any)["subject-path"].(string)
+	for _, needle := range []string{"_linux_amd64.tar.gz", "_linux_arm64.tar.gz", "SHA256SUMS"} {
+		if !strings.Contains(subjectPath, needle) {
+			t.Fatalf("publish-github-release attest subject-path missing %q", needle)
+		}
+	}
+
+	ociSteps := jobs["publish-oci-image"].(map[string]any)["steps"].([]any)
+	var buildStep, ociAttest map[string]any
+	for _, raw := range ociSteps {
+		step := raw.(map[string]any)
+		if step["id"] == "oci_publish" {
+			buildStep = step
+		}
+		if uses, _ := step["uses"].(string); strings.HasPrefix(uses, "actions/attest-build-provenance@") {
+			ociAttest = step
+		}
+	}
+	if buildStep == nil {
+		t.Fatal("publish-oci-image missing oci_publish step")
+	}
+	runScript, _ := buildStep["run"].(string)
+	for _, needle := range []string{"--provenance=mode=max", "--sbom=true", "--metadata-file"} {
+		if !strings.Contains(runScript, needle) {
+			t.Fatalf("oci_publish run script missing %q", needle)
+		}
+	}
+	if ociAttest == nil {
+		t.Fatal("publish-oci-image missing actions/attest-build-provenance step")
+	}
+	if ociAttest["if"] != "steps.oci_publish.outputs.built == 'true'" {
+		t.Fatalf("publish-oci-image attest if = %#v", ociAttest["if"])
+	}
+	ociWith := ociAttest["with"].(map[string]any)
+	if _, ok := ociWith["subject-name"]; !ok {
+		t.Fatal("publish-oci-image attest missing subject-name")
+	}
+	if _, ok := ociWith["subject-digest"]; !ok {
+		t.Fatal("publish-oci-image attest missing subject-digest")
+	}
+}

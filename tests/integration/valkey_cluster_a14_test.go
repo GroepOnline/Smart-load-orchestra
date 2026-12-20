@@ -20,6 +20,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -27,11 +28,11 @@ type integrationClock struct{ now time.Time }
 
 func (c *integrationClock) Now() time.Time { return c.now }
 
-func a14Client(t *testing.T, cluster *valkeyCluster, user, password string) *redis.ClusterClient {
+func a14Client(t *testing.T, cluster *harness.ValkeyCluster, user, password string) *redis.ClusterClient {
 	t.Helper()
 	client := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs:    cluster.addrs(),
-		Dialer:   cluster.dial,
+		Addrs:    cluster.Addrs(),
+		Dialer:   cluster.Dial,
 		Username: user,
 		Password: password,
 	})
@@ -80,14 +81,15 @@ func requireNoCrossSlot(t *testing.T, err error) {
 // unrestricted `default` user is still enabled. It is the live-state half of
 // the least-privilege proof: it asserts what the cluster actually provisioned
 // instead of only what the harness declarations claim.
-func requireProvisionedACLRoles(t *testing.T, cluster *valkeyCluster) {
+func requireProvisionedACLRoles(t *testing.T, cluster *harness.ValkeyCluster) {
 	t.Helper()
 	ctx := t.Context()
-	for i, port := range cluster.ports {
+	published := cluster.PublishedAddrs()
+	for i, port := range cluster.Ports() {
 		node := redis.NewClient(&redis.Options{
-			Addr:     cluster.published[i],
-			Username: cluster.adminUser,
-			Password: cluster.adminPassword,
+			Addr:     published[i],
+			Username: cluster.AdminUser(),
+			Password: cluster.AdminPassword(),
 		})
 		t.Cleanup(func() { _ = node.Close() })
 		lines, err := node.Do(ctx, "ACL", "LIST").StringSlice()
@@ -100,7 +102,7 @@ func requireProvisionedACLRoles(t *testing.T, cluster *valkeyCluster) {
 				state[fields[1]] = fields[2]
 			}
 		}
-		for _, role := range canonicalACLRoles {
+		for _, role := range harness.CanonicalACLRoles {
 			if state[role] != "on" {
 				t.Fatalf("node %d canonical role %q state = %q, want on", port, role, state[role])
 			}
@@ -112,13 +114,13 @@ func requireProvisionedACLRoles(t *testing.T, cluster *valkeyCluster) {
 }
 
 func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
-	cluster := startSharedValkeyCluster(t)
+	cluster := sharedA14Cluster.Start(t)
 	ctx := t.Context()
 	mk := keyMaker(t)
-	admin := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
-	execClient := a14Client(t, cluster, "acl_exec", cluster.password(t, "acl_exec"))
-	controlClient := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
-	relayClient := a14Client(t, cluster, "acl_relay", cluster.password(t, "acl_relay"))
+	admin := a14Client(t, cluster, cluster.AdminUser(), cluster.AdminPassword())
+	execClient := a14Client(t, cluster, "acl_exec", cluster.Password(t, "acl_exec"))
+	controlClient := a14Client(t, cluster, "acl_control", cluster.Password(t, "acl_control"))
+	relayClient := a14Client(t, cluster, "acl_relay", cluster.Password(t, "acl_relay"))
 	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
 	execStore := a14Store(t, execClient, clock)
 	controlStore := a14Store(t, controlClient, clock)
@@ -335,10 +337,10 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 }
 
 func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
-	cluster := startSharedValkeyCluster(t)
+	cluster := sharedA14Cluster.Start(t)
 	ctx := t.Context()
 	mk := keyMaker(t)
-	admin := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+	admin := a14Client(t, cluster, cluster.AdminUser(), cluster.AdminPassword())
 	const poolID = "acl-pool"
 	const budgetID = "acl-budget"
 	poolKey := mk(redisstore.PoolCtrKey(poolID))
@@ -373,12 +375,12 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 
 	// The harness disables Valkey's unrestricted `default` user on every node, so
 	// the matrix below can only pass through the named roles declared in
-	// canonicalACLRoles. Without this probe a deployment that leaves `default`
+	// harness.CanonicalACLRoles. Without this probe a deployment that leaves `default`
 	// open would silently bypass every least-privilege assertion. The rules are
 	// the harness's declaration of the A1.4 contract (no production ACL config
-	// exists yet, see canonicalACLRoles); the probes therefore prove the declared
+	// exists yet, see harness.CanonicalACLRoles); the probes therefore prove the declared
 	// rules are enforced, not that the service provisions them.
-	anonymous := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs(), Dialer: cluster.dial})
+	anonymous := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.Addrs(), Dialer: cluster.Dial})
 	t.Cleanup(func() { _ = anonymous.Close() })
 	if err := anonymous.Ping(ctx).Err(); err == nil || !strings.Contains(strings.ToUpper(err.Error()), "NOAUTH") {
 		t.Fatalf("unauthenticated ping error = %v, want NOAUTH", err)
@@ -533,17 +535,17 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 		}
 		covered[tt.user] = true
 	}
-	for _, role := range canonicalACLRoles {
+	for _, role := range harness.CanonicalACLRoles {
 		if !covered[role] {
 			t.Fatalf("ACL matrix has no case for canonical role %q", role)
 		}
 	}
-	if len(covered) != len(canonicalACLRoles) {
-		t.Fatalf("ACL matrix covers %d roles, want the %d A1.4 roles %v", len(covered), len(canonicalACLRoles), canonicalACLRoles)
+	if len(covered) != len(harness.CanonicalACLRoles) {
+		t.Fatalf("ACL matrix covers %d roles, want the %d A1.4 roles %v", len(covered), len(harness.CanonicalACLRoles), harness.CanonicalACLRoles)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := a14Client(t, cluster, tt.user, cluster.password(t, tt.user))
+			client := a14Client(t, cluster, tt.user, cluster.Password(t, tt.user))
 			if err := tt.positive(ctx, client); err != nil {
 				t.Fatalf("positive probe denied: %v", err)
 			}
@@ -578,11 +580,11 @@ func fixtureBootstrapKey(parts ...string) string {
 // and the runtime flow on imported IDs. The writer and its recovery semantics
 // are proven separately in the control-plane bootstrap activation tests.
 func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
-	cluster := startSharedValkeyCluster(t)
+	cluster := sharedA14Cluster.Start(t)
 	ctx := t.Context()
 	mk := keyMaker(t)
-	control := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
-	execClient := a14Client(t, cluster, "acl_exec", cluster.password(t, "acl_exec"))
+	control := a14Client(t, cluster, "acl_control", cluster.Password(t, "acl_control"))
+	execClient := a14Client(t, cluster, "acl_exec", cluster.Password(t, "acl_exec"))
 	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
 	execStore := a14Store(t, execClient, clock)
 	pin := a14Pin()
@@ -683,9 +685,9 @@ func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
 }
 
 func TestA14ControlMutationJournalRealCluster(t *testing.T) {
-	cluster := startSharedValkeyCluster(t)
+	cluster := sharedA14Cluster.Start(t)
 	ctx := t.Context()
-	client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+	client := a14Client(t, cluster, cluster.AdminUser(), cluster.AdminPassword())
 	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
 	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), clock, a14Pin())
 	if err != nil {
@@ -747,9 +749,9 @@ func TestA14ControlMutationJournalRealCluster(t *testing.T) {
 // been acknowledged as published must survive the TTL, otherwise an outage longer
 // than the TTL would destroy the only record of an owed event.
 func TestA14ControlMutationJournalServiceRecovery(t *testing.T) {
-	cluster := startSharedValkeyCluster(t)
+	cluster := sharedA14Cluster.Start(t)
 	ctx := t.Context()
-	controlClient := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+	controlClient := a14Client(t, cluster, "acl_control", cluster.Password(t, "acl_control"))
 	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
 	pin := a14Pin()
 	writePin := a14Pin()
@@ -838,9 +840,9 @@ func TestA14ControlMutationJournalServiceRecovery(t *testing.T) {
 // a pending (never acknowledged) journal is not reaped, so an outage longer than
 // the TTL cannot destroy the only record of an owed event.
 func TestA14ControlMutationJournalPendingSurvivesTTL(t *testing.T) {
-	cluster := startSharedValkeyCluster(t)
+	cluster := sharedA14Cluster.Start(t)
 	ctx := t.Context()
-	client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+	client := a14Client(t, cluster, cluster.AdminUser(), cluster.AdminPassword())
 	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
 	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), clock, a14Pin())
 	if err != nil {
@@ -876,9 +878,9 @@ func TestA14SharedResetIsolationProbe(t *testing.T) {
 	var before map[string][]string
 
 	t.Run("write contamination", func(t *testing.T) {
-		cluster := startSharedValkeyCluster(t)
+		cluster := sharedA14Cluster.Start(t)
 		ctx := t.Context()
-		client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+		client := a14Client(t, cluster, cluster.AdminUser(), cluster.AdminPassword())
 		tag := "{a14-reset-probe}"
 		canary := tag + ":canary"
 		stream := tag + ":stream"
@@ -895,9 +897,9 @@ func TestA14SharedResetIsolationProbe(t *testing.T) {
 	})
 
 	t.Run("acquisition resets contamination", func(t *testing.T) {
-		cluster := startSharedValkeyCluster(t)
+		cluster := sharedA14Cluster.Start(t)
 		ctx := t.Context()
-		client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+		client := a14Client(t, cluster, cluster.AdminUser(), cluster.AdminPassword())
 		tag := "{a14-reset-probe}"
 		canary := tag + ":canary"
 		stream := tag + ":stream"
@@ -917,14 +919,15 @@ func TestA14SharedResetIsolationProbe(t *testing.T) {
 	})
 }
 
-func sharedACLState(t *testing.T, cluster *valkeyCluster) map[string][]string {
+func sharedACLState(t *testing.T, cluster *harness.ValkeyCluster) map[string][]string {
 	t.Helper()
-	state := make(map[string][]string, len(cluster.ports))
-	for i := range cluster.ports {
+	published := cluster.PublishedAddrs()
+	state := make(map[string][]string, len(published))
+	for _, addr := range published {
 		node := redis.NewClient(&redis.Options{
-			Addr:     cluster.published[i],
-			Username: cluster.adminUser,
-			Password: cluster.adminPassword,
+			Addr:     addr,
+			Username: cluster.AdminUser(),
+			Password: cluster.AdminPassword(),
 		})
 		lines, err := node.Do(t.Context(), "ACL", "LIST").StringSlice()
 		if err != nil {
@@ -935,7 +938,7 @@ func sharedACLState(t *testing.T, cluster *valkeyCluster) map[string][]string {
 			t.Fatal(err)
 		}
 		sort.Strings(lines)
-		state[cluster.published[i]] = lines
+		state[addr] = lines
 	}
 	return state
 }

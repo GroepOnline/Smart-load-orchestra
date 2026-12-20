@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -173,6 +175,358 @@ func findStepByName(t *testing.T, job map[string]any, name string) map[string]an
 	return nil
 }
 
+func TestMain(m *testing.M) {
+	if os.Getenv("GO_WANT_DOCKER_STUB") == "1" {
+		os.Exit(runDockerStub(os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+type dockerInspectBehavior struct {
+	RC     int    `json:"rc"`
+	Stderr string `json:"stderr"`
+	Digest string `json:"digest"`
+}
+
+func runDockerStub(args []string) int {
+	logPath := os.Getenv("DOCKER_CALLS_LOG")
+	if logPath != "" {
+		raw, err := json.Marshal(args)
+		if err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "marshal args: %v\n", err)
+			return 98
+		}
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "open log: %v\n", err)
+			return 98
+		}
+		_, _ = f.Write(append(raw, '\n'))
+		_ = f.Close()
+	}
+
+	if len(args) >= 2 && (args[0] == "login" || args[0] == "logout") && args[1] == "ghcr.io" {
+		return 0
+	}
+	if len(args) >= 2 && args[0] == "buildx" && args[1] == "inspect" {
+		return 1
+	}
+	if len(args) >= 2 && args[0] == "buildx" && (args[1] == "create" || args[1] == "use" || args[1] == "rm") {
+		return 0
+	}
+	if len(args) >= 4 && args[0] == "buildx" && args[1] == "imagetools" && args[2] == "inspect" {
+		ref := args[3]
+		raw, err := os.ReadFile(os.Getenv("DOCKER_INSPECT_BEHAVIOR"))
+		if err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "read behavior: %v\n", err)
+			return 97
+		}
+		var behavior map[string]dockerInspectBehavior
+		if err := json.Unmarshal(raw, &behavior); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "unmarshal behavior: %v\n", err)
+			return 97
+		}
+		entry, ok := behavior[ref]
+		if !ok {
+			_, _ = fmt.Fprintf(os.Stderr, "unexpected inspect ref: %s\n", ref)
+			return 96
+		}
+		if entry.RC != 0 {
+			_, _ = fmt.Fprint(os.Stderr, entry.Stderr)
+			return entry.RC
+		}
+		if slices.Contains(args, "--format") {
+			b, _ := json.Marshal(entry.Digest)
+			_, _ = fmt.Fprintf(os.Stdout, "%s\n", b)
+		}
+		return 0
+	}
+	if len(args) >= 3 && args[0] == "buildx" && args[1] == "imagetools" && args[2] == "create" {
+		return 0
+	}
+	if len(args) >= 2 && args[0] == "buildx" && args[1] == "build" {
+		idx := slices.Index(args, "--metadata-file")
+		if idx >= 0 && idx+1 < len(args) {
+			meta := map[string]string{
+				"containerimage.digest": "sha256:freshbuild000000000000000000000000000000000000000000000000000000",
+			}
+			b, _ := json.Marshal(meta)
+			if err := os.WriteFile(args[idx+1], b, 0o600); err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "write metadata: %v\n", err)
+				return 95
+			}
+		}
+		return 0
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "unexpected docker args: %v\n", args)
+	return 99
+}
+
+func runOCIPublishStep(
+	t *testing.T,
+	version string,
+	behavior map[string]dockerInspectBehavior,
+) (int, string, string, [][]string, map[string]string) {
+	t.Helper()
+	doc := loadReleaseWorkflow(t)
+	jobs := doc["jobs"].(map[string]any)
+	ociJob := jobs["publish-oci-image"].(map[string]any)
+	var publishRun string
+	for _, raw := range ociJob["steps"].([]any) {
+		step := raw.(map[string]any)
+		if step["id"] == "oci_publish" {
+			publishRun = step["run"].(string)
+			break
+		}
+	}
+	if publishRun == "" {
+		t.Fatal("oci_publish step not found in release.yml")
+	}
+
+	tmpDir := t.TempDir()
+	repoDir := filepath.Join(tmpDir, "repo")
+	if err := os.MkdirAll(repoDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	gitEnv := append(os.Environ(),
+		"GIT_AUTHOR_NAME=Test",
+		"GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Test",
+		"GIT_COMMITTER_EMAIL=test@example.com",
+	)
+	runGit := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repoDir
+		cmd.Env = gitEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-q")
+	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("stub\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "README.md")
+	runGit("commit", "-q", "-m", "init")
+	target := runGit("rev-parse", "HEAD")
+	runGit("tag", "v"+version, target)
+
+	binDir := filepath.Join(tmpDir, "bin")
+	if err := os.MkdirAll(binDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	callsLog := filepath.Join(tmpDir, "docker-calls.jsonl")
+	behaviorFile := filepath.Join(tmpDir, "inspect-behavior.json")
+	behaviorRaw, err := json.Marshal(behavior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(behaviorFile, behaviorRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runnerTemp := filepath.Join(tmpDir, "runner-temp")
+	if err := os.MkdirAll(runnerTemp, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	githubOutput := filepath.Join(tmpDir, "github-output")
+	if err := os.WriteFile(githubOutput, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	selfExe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerWrapper := fmt.Sprintf("#!/bin/sh\nexport GO_WANT_DOCKER_STUB=1\nexec %q \"$@\"\n", selfExe)
+	dockerPath := filepath.Join(binDir, "docker")
+	if err := os.WriteFile(dockerPath, []byte(dockerWrapper), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", "-euo", "pipefail", "-c", publishRun)
+	cmd.Dir = repoDir
+	cmd.Env = append(os.Environ(),
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"DOCKER_CALLS_LOG="+callsLog,
+		"DOCKER_INSPECT_BEHAVIOR="+behaviorFile,
+		"RUNNER_TEMP="+runnerTemp,
+		"GITHUB_OUTPUT="+githubOutput,
+		"GITHUB_RUN_ID=42",
+		"GITHUB_RUN_ATTEMPT=1",
+		"GH_TOKEN=stub-token",
+		"GITHUB_ACTOR=release-bot",
+		"GITHUB_REPOSITORY_OWNER=GroepOnline",
+		"TAG=v"+version,
+		"VERSION="+version,
+		"TARGET="+target,
+	)
+	var stdoutBuf, stderrBuf bytes.Buffer
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+	runErr := cmd.Run()
+	exitCode := 0
+	if runErr != nil {
+		if ee, ok := runErr.(*exec.ExitError); ok {
+			exitCode = ee.ExitCode()
+		} else {
+			t.Fatalf("exec bash: %v", runErr)
+		}
+	}
+
+	var calls [][]string
+	if rawCalls, err := os.ReadFile(callsLog); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(rawCalls)), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			var call []string
+			if err := json.Unmarshal([]byte(line), &call); err != nil {
+				t.Fatalf("unmarshal call %q: %v", line, err)
+			}
+			calls = append(calls, call)
+		}
+	}
+
+	outputs := map[string]string{}
+	if rawOut, err := os.ReadFile(githubOutput); err == nil {
+		for _, line := range strings.Split(string(rawOut), "\n") {
+			if k, v, ok := strings.Cut(line, "="); ok {
+				outputs[k] = v
+			}
+		}
+	}
+	return exitCode, stdoutBuf.String(), stderrBuf.String(), calls, outputs
+}
+
+func TestOCIAttestationGatedOnBuiltOutputAndEmitsBuiltFalseOnReuse(t *testing.T) {
+	doc := loadReleaseWorkflow(t)
+	ociJob := doc["jobs"].(map[string]any)["publish-oci-image"].(map[string]any)
+	attestStep := findStepByName(t, ociJob, "Attest chef-relay OCI image")
+	if attestStep["if"] != "steps.oci_publish.outputs.built == 'true'" {
+		t.Fatalf("attest step if = %#v", attestStep["if"])
+	}
+
+	const image = "ghcr.io/groeponline/chef-relay"
+	const existingDigest = "sha256:existing00000000000000000000000000000000000000000000000000000000"
+
+	// Fresh build: both version tags not found -> builds and emits built=true.
+	rc, stdout, stderr, calls, outputs := runOCIPublishStep(t, "1.2.3", map[string]dockerInspectBehavior{
+		image + ":1.2.3":  {RC: 1, Stderr: "ERROR: manifest unknown\n"},
+		image + ":v1.2.3": {RC: 1, Stderr: "ERROR: 404 Not Found\n"},
+	})
+	if rc != 0 {
+		t.Fatalf("fresh build rc=%d\nstdout=%s\nstderr=%s", rc, stdout, stderr)
+	}
+	if outputs["built"] != "true" || outputs["image_name"] != image || !strings.HasPrefix(outputs["image_digest"], "sha256:freshbuild") {
+		t.Fatalf("fresh build outputs = %#v", outputs)
+	}
+	var buildCalls [][]string
+	for _, c := range calls {
+		if len(c) >= 2 && c[0] == "buildx" && c[1] == "build" {
+			buildCalls = append(buildCalls, c)
+		}
+	}
+	if len(buildCalls) != 1 {
+		t.Fatalf("expected 1 buildx build call, got %d", len(buildCalls))
+	}
+	for _, wantTag := range []string{image + ":1.2.3", image + ":v1.2.3", image + ":latest"} {
+		if !slices.Contains(buildCalls[0], wantTag) {
+			t.Fatalf("buildx build call missing tag %q: %v", wantTag, buildCalls[0])
+		}
+	}
+
+	// Full reuse: both version tags already exist -> skips build and emits built=false.
+	rc, stdout, stderr, calls, outputs = runOCIPublishStep(t, "1.2.3", map[string]dockerInspectBehavior{
+		image + ":1.2.3":  {RC: 0, Digest: existingDigest},
+		image + ":v1.2.3": {RC: 0, Digest: existingDigest},
+		image + ":latest": {RC: 0, Digest: existingDigest},
+	})
+	if rc != 0 {
+		t.Fatalf("reuse rc=%d\nstdout=%s\nstderr=%s", rc, stdout, stderr)
+	}
+	if outputs["built"] != "false" || outputs["image_digest"] != existingDigest {
+		t.Fatalf("reuse outputs = %#v", outputs)
+	}
+	for _, c := range calls {
+		if len(c) >= 2 && c[0] == "buildx" && c[1] == "build" {
+			t.Fatalf("unexpected buildx build on reuse: %v", c)
+		}
+		if len(c) >= 3 && c[0] == "buildx" && c[1] == "imagetools" && c[2] == "create" {
+			t.Fatalf("unexpected imagetools create on full reuse: %v", c)
+		}
+	}
+}
+
+func TestOCIImagetoolsInspectFailsClosedOnTransientRegistryOrAuthErrors(t *testing.T) {
+	const image = "ghcr.io/groeponline/chef-relay"
+	for _, errMsg := range []string{
+		"ERROR: 401 Unauthorized\n",
+		"ERROR: 503 Service Unavailable\n",
+		"ERROR: dial tcp: connection refused\n",
+	} {
+		t.Run(strings.TrimSpace(errMsg), func(t *testing.T) {
+			rc, _, stderr, calls, outputs := runOCIPublishStep(t, "1.2.3", map[string]dockerInspectBehavior{
+				image + ":1.2.3":  {RC: 1, Stderr: errMsg},
+				image + ":v1.2.3": {RC: 1, Stderr: "not found\n"},
+			})
+			if rc == 0 {
+				t.Fatalf("expected non-zero exit code for %q", errMsg)
+			}
+			if !strings.Contains(stderr, "failed to inspect OCI tag") {
+				t.Fatalf("stderr = %q, want 'failed to inspect OCI tag'", stderr)
+			}
+			if len(outputs) != 0 {
+				t.Fatalf("expected empty outputs on error, got %#v", outputs)
+			}
+			for _, c := range calls {
+				if len(c) >= 2 && c[0] == "buildx" && c[1] == "build" {
+					t.Fatalf("unexpected buildx build on inspect error: %v", c)
+				}
+				if len(c) >= 3 && c[0] == "buildx" && c[1] == "imagetools" && c[2] == "create" {
+					t.Fatalf("unexpected imagetools create on inspect error: %v", c)
+				}
+			}
+		})
+	}
+}
+
+func TestOCIPartialVersionTagMirrorsExistingDigestWithoutRebuilding(t *testing.T) {
+	const image = "ghcr.io/groeponline/chef-relay"
+	const existingDigest = "sha256:partial000000000000000000000000000000000000000000000000000000000"
+
+	rc, stdout, stderr, calls, outputs := runOCIPublishStep(t, "1.2.3", map[string]dockerInspectBehavior{
+		image + ":1.2.3":  {RC: 0, Digest: existingDigest},
+		image + ":v1.2.3": {RC: 1, Stderr: "ERROR: manifest unknown\n"},
+		image + ":latest": {RC: 1, Stderr: "not found\n"},
+	})
+	if rc != 0 {
+		t.Fatalf("partial mirror rc=%d\nstdout=%s\nstderr=%s", rc, stdout, stderr)
+	}
+	if outputs["built"] != "false" || outputs["image_name"] != image || outputs["image_digest"] != existingDigest {
+		t.Fatalf("partial mirror outputs = %#v", outputs)
+	}
+	var createCalls [][]string
+	for _, c := range calls {
+		if len(c) >= 2 && c[0] == "buildx" && c[1] == "build" {
+			t.Fatalf("unexpected buildx build on partial mirror: %v", c)
+		}
+		if len(c) >= 3 && c[0] == "buildx" && c[1] == "imagetools" && c[2] == "create" {
+			createCalls = append(createCalls, c)
+		}
+	}
+	wantCreate := []string{
+		"buildx", "imagetools", "create",
+		"-t", image + ":v1.2.3",
+		"-t", image + ":latest",
+		image + "@" + existingDigest,
+	}
+	if len(createCalls) != 1 || !slices.Equal(createCalls[0], wantCreate) {
+		t.Fatalf("createCalls = %#v, want [%#v]", createCalls, wantCreate)
+	}
+}
+
 func TestReleaseWorkflowSplitsOCIPublishToSLOClusterWithIsolation(t *testing.T) {
 	doc := loadReleaseWorkflow(t)
 	perms, ok := doc["permissions"].(map[string]any)
@@ -181,31 +535,33 @@ func TestReleaseWorkflowSplitsOCIPublishToSLOClusterWithIsolation(t *testing.T) 
 	}
 
 	jobs := doc["jobs"].(map[string]any)
-	releaseJob := jobs["release"].(map[string]any)
-	relPerms := releaseJob["permissions"].(map[string]any)
-	if len(relPerms) != 3 || relPerms["actions"] != "read" || relPerms["checks"] != "read" || relPerms["contents"] != "write" {
-		t.Fatalf("release permissions = %#v, want actions:read, checks:read, contents:write", relPerms)
+	validateJob := jobs["validate-and-build"].(map[string]any)
+	valPerms := validateJob["permissions"].(map[string]any)
+	if len(valPerms) != 3 || valPerms["actions"] != "read" || valPerms["checks"] != "read" || valPerms["contents"] != "read" {
+		t.Fatalf("validate-and-build permissions = %#v, want actions:read, checks:read, contents:read", valPerms)
 	}
-	if _, hasPackages := relPerms["packages"]; hasPackages {
-		t.Fatalf("release job must not request packages permission")
+	if _, hasPackages := valPerms["packages"]; hasPackages {
+		t.Fatalf("validate-and-build job must not request packages permission")
 	}
 
-	relOutputs := releaseJob["outputs"].(map[string]any)
+	valOutputs := validateJob["outputs"].(map[string]any)
 	wantOutputs := map[string]string{
-		"tag":     "${{ steps.validate.outputs.tag }}",
-		"version": "${{ steps.validate.outputs.version }}",
-		"target":  "${{ steps.validate.outputs.target }}",
+		"tag":               "${{ steps.validate.outputs.tag }}",
+		"version":           "${{ steps.validate.outputs.version }}",
+		"target":            "${{ steps.validate.outputs.target }}",
+		"milestone_profile": "${{ steps.validate.outputs.milestone_profile }}",
+		"milestone_run_url": "${{ steps.validate.outputs.milestone_run_url }}",
 	}
-	if len(relOutputs) != len(wantOutputs) {
-		t.Fatalf("release outputs = %#v, want %#v", relOutputs, wantOutputs)
+	if len(valOutputs) != len(wantOutputs) {
+		t.Fatalf("validate-and-build outputs = %#v, want %#v", valOutputs, wantOutputs)
 	}
 	for k, want := range wantOutputs {
-		if relOutputs[k] != want {
-			t.Fatalf("release output %s = %#v, want %q", k, relOutputs[k], want)
+		if valOutputs[k] != want {
+			t.Fatalf("validate-and-build output %s = %#v, want %q", k, valOutputs[k], want)
 		}
 	}
 
-	validate := findStepByName(t, releaseJob, "Validate immutable tag target")
+	validate := findStepByName(t, validateJob, "Validate immutable tag target")
 	if validate["id"] != "validate" {
 		t.Fatalf("validate step id = %#v, want validate", validate["id"])
 	}
@@ -220,8 +576,8 @@ func TestReleaseWorkflowSplitsOCIPublishToSLOClusterWithIsolation(t *testing.T) 
 	if publishJob["name"] != "Build and push multi-arch chef-relay OCI image" {
 		t.Fatalf("publish-oci-image name = %#v", publishJob["name"])
 	}
-	if publishJob["needs"] != "release" {
-		t.Fatalf("publish-oci-image needs = %#v, want release", publishJob["needs"])
+	if publishJob["needs"] != "validate-and-build" {
+		t.Fatalf("publish-oci-image needs = %#v, want validate-and-build", publishJob["needs"])
 	}
 	wantRunsOn := []string{"self-hosted", "Linux", "X64", "slo-cluster"}
 	gotRunsOn := publishJob["runs-on"].([]any)
@@ -237,8 +593,8 @@ func TestReleaseWorkflowSplitsOCIPublishToSLOClusterWithIsolation(t *testing.T) 
 		t.Fatalf("publish-oci-image timeout-minutes = %#v, want 20", publishJob["timeout-minutes"])
 	}
 	pubPerms := publishJob["permissions"].(map[string]any)
-	if len(pubPerms) != 2 || pubPerms["contents"] != "read" || pubPerms["packages"] != "write" {
-		t.Fatalf("publish-oci-image permissions = %#v, want contents:read, packages:write", pubPerms)
+	if len(pubPerms) != 4 || pubPerms["contents"] != "read" || pubPerms["packages"] != "write" || pubPerms["id-token"] != "write" || pubPerms["attestations"] != "write" {
+		t.Fatalf("publish-oci-image permissions = %#v, want contents:read, packages:write, id-token:write, attestations:write", pubPerms)
 	}
 
 	checkout := publishJob["steps"].([]any)[0].(map[string]any)
@@ -261,9 +617,9 @@ func TestReleaseWorkflowSplitsOCIPublishToSLOClusterWithIsolation(t *testing.T) 
 	publishStep := findStepByName(t, publishJob, "Build and push multi-arch chef-relay OCI image")
 	pubEnv := publishStep["env"].(map[string]any)
 	for k, want := range map[string]string{
-		"TAG":     "${{ needs.release.outputs.tag }}",
-		"VERSION": "${{ needs.release.outputs.version }}",
-		"TARGET":  "${{ needs.release.outputs.target }}",
+		"TAG":     "${{ needs.validate-and-build.outputs.tag }}",
+		"VERSION": "${{ needs.validate-and-build.outputs.version }}",
+		"TARGET":  "${{ needs.validate-and-build.outputs.target }}",
 	} {
 		if pubEnv[k] != want {
 			t.Fatalf("publish step env[%s] = %#v, want %q", k, pubEnv[k], want)
