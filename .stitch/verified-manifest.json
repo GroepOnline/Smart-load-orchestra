@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "0cf3e9905a94a6ae9a26e12a5916eb91b1a27aad",
-  "base_tree_sha": "c91c42e8172f08ba0bd78863b00c4420c3da6eeb",
-  "diff_digest_sha256": "796e74af276ca87267975b0c990beb789c64e557dfcfbba296114738c2a05a95",
+  "base_sha": "ed36bf422bd74a73ed85ffe985d4091b990a6d64",
+  "base_tree_sha": "0b7c90f6b18e029e886e633dd2cf3e54d17a4ddf",
+  "diff_digest_sha256": "4e58b9cb00eb612dc38b4fea52c04eb0db6e5726b57a4ad926194b6f683f488d",
   "checks": [
     "domain-proof",
     "go-build",
@@ -16,105 +16,46 @@
     "gofmt",
     "govulncheck",
     "secret-hygiene",
+    "verify-cluster",
     "verify-lint",
     "verify-openapi",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".github/actionlint.yaml",
+      "path": ".agents/learn/AUTOMATIONS.md",
+      "status": "M",
+      "sha256": "81d6b568d3fa4efc12722475497667b641ac9a8d7c985574ec5a592bbc01da08"
+    },
+    {
+      "path": ".agents/skills/pr-lifecycle/SKILL.md",
       "status": "A",
-      "sha256": "97fe6664edaddfb9567080d69ede1a956c3e12d0959d5449cc2874f4f98b2c6a"
+      "sha256": "be54337e8fbad74e22a3832caf23082c9c27aaa0adbb1437ebf5f801f0c587a6"
     },
     {
-      "path": ".github/actions/install-tooling-linters/action.yml",
+      "path": ".agents/skills/pr-lifecycle/references/stitch.md",
       "status": "A",
-      "sha256": "f549bc026e0217c64d51e327d4c0a6474fa16298d447a1cf061c09ba7037f419"
+      "sha256": "b833f9993560813a1b1b5301b61855df7cd733c6ef3c417009e626bb76c40ffa"
     },
     {
-      "path": ".github/workflows/auto-tag.yml",
+      "path": ".agents/skills/pr-lifecycle/scripts/snapshot.sh",
       "status": "A",
-      "sha256": "2d80bcb648b0b15b726f89d32d70ff063f96f5dfa20b8fe8c683fbd2eb31914e"
+      "sha256": "bc028c985d4f8fc641154585474c256ce307f3243a28a50575dd45ce0cc49e04"
     },
     {
-      "path": ".github/workflows/error-to-insight.yml",
+      "path": ".agents/skills/verify-before-pr/SKILL.md",
       "status": "M",
-      "sha256": "aff142bee1f36a1f6ab02e6e9f84439edf83b977615805ac034e8ae07685d79a"
+      "sha256": "f3f200cfc920360826405bf86e06286c80a00d40bbfc3877eeaace87277690b0"
     },
     {
-      "path": ".github/workflows/hygiene.yml",
+      "path": ".stitch/system-prompt.md",
       "status": "M",
-      "sha256": "5ce08c6ef5d13e2c96ad152e4df8a240d2a3d5a697c358fa06961df67ba2a3ba"
+      "sha256": "95426d32124215db31172dbf2337205806aa96da201561df052920d1646a21d5"
     },
     {
-      "path": ".github/workflows/release.yml",
+      "path": "AGENTS.md",
       "status": "M",
-      "sha256": "796ec244ed1d893f75eb9f29cd3d65adf0cb2e2f00df743c07ee784d1a0b4bce"
-    },
-    {
-      "path": ".github/workflows/verify.yml",
-      "status": "M",
-      "sha256": "30278f545fa9f15b19534a90c7057c0b1470d23c11e194d0b20259ce11314d7a"
-    },
-    {
-      "path": ".pre-commit-config.yaml",
-      "status": "M",
-      "sha256": "8d16ae9fba2e785a84bae4d05fab9bc6170bc3232b1a92f956d2eedb8e917d5f"
-    },
-    {
-      "path": "GNUmakefile",
-      "status": "M",
-      "sha256": "0f30e6ad440b9b80c2030ddf5d0f0d7d555a2e39dccc1e1c57ab4b63520d93d9"
-    },
-    {
-      "path": "README.md",
-      "status": "M",
-      "sha256": "e84b9aae12b1e0cddc05026fb922d7ddc56314706040d90cdf73b0c9ceac4186"
-    },
-    {
-      "path": "docs/MILESTONE-VERIFICATION.md",
-      "status": "M",
-      "sha256": "943224a33f3c64c9d9c1409f05e8e02fca82a641da87b2fc1c95ec6376ada610"
-    },
-    {
-      "path": "docs/RELEASE.md",
-      "status": "M",
-      "sha256": "f9f83792d15202fb7b9cff7b6d9930f557e8ac969a93d426dff32672acafa780"
-    },
-    {
-      "path": "scripts/tests/test_release_automation.py",
-      "status": "A",
-      "sha256": "164065da64f963fcdda13b55d4eb4ed7b0ed945c5c306411aab6745c0e9b06c2"
-    },
-    {
-      "path": "scripts/verify-gate.sh",
-      "status": "M",
-      "sha256": "820c41cad53447dbc5e5b87fc798eadef009eb9e1eb8d28f5ade88e06926bdc1"
-    },
-    {
-      "path": "tools/check-tooling-hygiene.sh",
-      "status": "A",
-      "sha256": "b7e85481085f956feaf688bfd5368c423fae42b37bfcc95b06c06b703a17f1c9"
-    },
-    {
-      "path": "tools/ensure-gh.sh",
-      "status": "M",
-      "sha256": "ba372b149628b0117d252ce1c49bc281f03b1ecff568f5f5c9a259646c7c250d"
-    },
-    {
-      "path": "tools/next-semver.py",
-      "status": "A",
-      "sha256": "bf166b9dc983653612b64a59ff47981b968907767bf2394646165ff12d9f703f"
-    },
-    {
-      "path": "tools/validate-release-evidence.py",
-      "status": "M",
-      "sha256": "0e84fe1549ddbb3c057cf0cde5fd1b11803891d7f964996b74d035a8b65541df"
-    },
-    {
-      "path": "tools/verify-candidate.sh",
-      "status": "M",
-      "sha256": "db6dabbfce29dc19022fb9b7da64ebc70438cc3bce87988a7e3a5d299f445b9a"
+      "sha256": "322f044bac3c724420300eaedf5200cb741b58feb6186baebb9542ea844b17c7"
     }
   ],
   "proof_artifacts": [
