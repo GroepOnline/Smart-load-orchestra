@@ -630,9 +630,9 @@ func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte
 		}
 		return replayed, rec.StatusCode, rec.Body, nil
 	}
-	if len(capabilities) == 0 || resources.CPUMillis < 1 || resources.MemoryBytes < 1 {
+	if err := validateEnrollmentRequest(capabilities, resources); err != nil {
 		s.abortIdem(ctx, "enroll", idemKey, rawBody)
-		return Enrollment{}, 0, nil, fmt.Errorf("%w: capabilities and positive cpu/memory resources are required", ErrUnprocessable)
+		return Enrollment{}, 0, nil, err
 	}
 	regID := candidateID
 	if rec.ResourceID != "" {
@@ -645,13 +645,8 @@ func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte
 		}
 		return Enrollment{}, 0, nil, err
 	}
-	if indexer, ok := s.deps.Entities.(registrationStatusIndexer); ok {
-		if err := indexer.SyncRegistrationStatusIndex(ctx, reg.ID, reg.Status); err != nil {
-			if created {
-				s.compensateFailedEnrollment(ctx, reg, idemKey, rawBody, err)
-			}
-			return Enrollment{}, 0, nil, err
-		}
+	if err := s.syncRegistrationStatusIndex(ctx, reg, created, idemKey, rawBody); err != nil {
+		return Enrollment{}, 0, nil, err
 	}
 	body, err := json.Marshal(reg)
 	if err != nil {
@@ -661,6 +656,27 @@ func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte
 		return Enrollment{}, 0, nil, err
 	}
 	return enrollmentFromDomain(reg), 201, body, nil
+}
+
+func validateEnrollmentRequest(capabilities []string, resources domain.Resources) error {
+	if len(capabilities) == 0 || resources.CPUMillis < 1 || resources.MemoryBytes < 1 {
+		return fmt.Errorf("%w: capabilities and positive cpu/memory resources are required", ErrUnprocessable)
+	}
+	return nil
+}
+
+func (s *Service) syncRegistrationStatusIndex(ctx context.Context, reg domain.Registration, created bool, idemKey string, rawBody []byte) error {
+	indexer, ok := s.deps.Entities.(registrationStatusIndexer)
+	if !ok {
+		return nil
+	}
+	if err := indexer.SyncRegistrationStatusIndex(ctx, reg.ID, reg.Status); err != nil {
+		if created {
+			s.compensateFailedEnrollment(ctx, reg, idemKey, rawBody, err)
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *Service) createOrRecoverRegistration(ctx context.Context, regID string, recovering bool, capabilities []string, resources domain.Resources) (domain.Registration, bool, error) {

@@ -379,15 +379,15 @@ func (f *faultyRegistrationIndexerStore) Remove(ctx context.Context, kind domain
 func TestEnrollmentStatusIndexSyncFailureRollsBackAndAllowsRetry(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
-	syncErr := errors.New("status index unavailable")
-	faulty := &faultyRegistrationIndexerStore{EntityStore: env.entities, syncErr: syncErr}
+	errSync := errors.New("status index unavailable")
+	faulty := &faultyRegistrationIndexerStore{EntityStore: env.entities, syncErr: errSync}
 	env.svc.deps.Entities = faulty
 
 	resources := domain.Resources{CPUMillis: 2000, MemoryBytes: 2048}
 	raw := []byte(`{"capabilities":["linux"],"resources":{"cpu_millis":2000,"memory_bytes":2048}}`)
 
-	if _, _, _, err := env.svc.EnrollNode(ctx, "enroll-sync-fail", raw, []string{"linux"}, resources); !errors.Is(err, syncErr) {
-		t.Fatalf("first EnrollNode err=%v, want %v", err, syncErr)
+	if _, _, _, err := env.svc.EnrollNode(ctx, "enroll-sync-fail", raw, []string{"linux"}, resources); !errors.Is(err, errSync) {
+		t.Fatalf("first EnrollNode err=%v, want %v", err, errSync)
 	}
 	items, _, err := env.entities.Scan(ctx, domain.KindRegistration, "", 10)
 	if err != nil {
@@ -417,16 +417,16 @@ func TestEnrollmentStatusIndexSyncFailureRollsBackAndAllowsRetry(t *testing.T) {
 func TestEnrollmentStatusIndexSyncFailureRecoversWhenRollbackFails(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
-	syncErr := errors.New("status index unavailable")
-	removeErr := errors.New("rollback unavailable")
-	faulty := &faultyRegistrationIndexerStore{EntityStore: env.entities, syncErr: syncErr, removeErr: removeErr}
+	errSync := errors.New("status index unavailable")
+	errRemove := errors.New("rollback unavailable")
+	faulty := &faultyRegistrationIndexerStore{EntityStore: env.entities, syncErr: errSync, removeErr: errRemove}
 	env.svc.deps.Entities = faulty
 
 	resources := domain.Resources{CPUMillis: 2000, MemoryBytes: 2048}
 	raw := []byte(`{"capabilities":["linux"],"resources":{"cpu_millis":2000,"memory_bytes":2048}}`)
 
-	if _, _, _, err := env.svc.EnrollNode(ctx, "enroll-recover", raw, []string{"linux"}, resources); !errors.Is(err, syncErr) {
-		t.Fatalf("first EnrollNode err=%v, want %v", err, syncErr)
+	if _, _, _, err := env.svc.EnrollNode(ctx, "enroll-recover", raw, []string{"linux"}, resources); !errors.Is(err, errSync) {
+		t.Fatalf("first EnrollNode err=%v, want %v", err, errSync)
 	}
 	items, _, err := env.entities.Scan(ctx, domain.KindRegistration, "", 10)
 	if err != nil || len(items) != 1 {
