@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "b8424e21de73f8a9df14285b07460b1588151a5e",
   "base_tree_sha": "7f28cac016af6019c79b37db200179231e7d789c",
-  "diff_digest_sha256": "c27df4f688d23f3500322a8be1b6d5bb9f3264555bc690dccccab60101648fdb",
+  "diff_digest_sha256": "be929e928b2b16322d5d03f5bcaa792f9cb9716ce54293cb3961f6c3ba39fc57",
   "checks": [
     "domain-proof",
     "go-build",
@@ -140,7 +140,7 @@
     {
       "path": "internal/redisstore/entity_projections.go",
       "status": "A",
-      "sha256": "e59c7d257100c4146f519c41a32a5eec6e2e20ce54044613c94422ee3392a4d0"
+      "sha256": "633deda8a5342706c410ab30b84893ae12f1269dbcd2bdced316403f4de86005"
     },
     {
       "path": "internal/redisstore/entity_store.go",
