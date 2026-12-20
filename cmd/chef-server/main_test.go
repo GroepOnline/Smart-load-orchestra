@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"math"
@@ -614,4 +615,45 @@ func TestRunMetricsDisabledByDefaultAndRejectsOccupiedAddr(t *testing.T) {
 	if err := run(context.Background(), nil); err == nil {
 		t.Fatal("run with occupied CHEF_METRICS_LISTEN_ADDR = nil; want error")
 	}
+}
+
+func TestStopAdminServerReportsShutdownTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			close(started)
+			<-release
+			w.WriteHeader(http.StatusOK)
+		}),
+		ReadHeaderTimeout: time.Second,
+	}
+	errs := make(chan error, 1)
+	go func() { errs <- srv.Serve(ln) }()
+
+	reqDone := make(chan struct{})
+	go func() {
+		defer close(reqDone)
+		resp, reqErr := http.Get("http://" + ln.Addr().String() + "/metrics")
+		if reqErr == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+
+	<-started
+	drain, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	stopErr := stopAdminServer(drain, "metrics", srv, errs)
+	if !errors.Is(stopErr, context.DeadlineExceeded) {
+		t.Fatalf("stopAdminServer() = %v; want error wrapping context.DeadlineExceeded", stopErr)
+	}
+	if !strings.Contains(stopErr.Error(), "shutdown metrics:") {
+		t.Fatalf("stopAdminServer() error = %q; want shutdown metrics prefix", stopErr.Error())
+	}
+	<-reqDone
 }

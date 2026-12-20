@@ -413,3 +413,24 @@ func TestTelemetryHandlerConstructorValidation(t *testing.T) {
 		t.Fatal("empty scopes accepted")
 	}
 }
+
+func TestReplayDeadLetterRejectsOversizedBodyWith413(t *testing.T) {
+	svc, _ := env(t)
+	svc.cfg.MaxBodyBytes = 32
+	h := authedHandler(t, svc)
+	oversized := `{"event_id":"` + strings.Repeat("a", 64) + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/telemetry/dlq/sub_1/replay", strings.NewReader(oversized))
+	req.Header.Set("Authorization", "Bearer ok")
+	req.Header.Set("Idempotency-Key", "oversized-replay")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized replay status=%d body=%s; want 413", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/problem+json" {
+		t.Fatalf("Content-Type=%q; want application/problem+json", got)
+	}
+	if !strings.Contains(rec.Body.String(), "request body exceeds configured limit") {
+		t.Fatalf("unexpected body=%s", rec.Body.String())
+	}
+}

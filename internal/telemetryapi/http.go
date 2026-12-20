@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"time"
 
@@ -231,17 +230,9 @@ func (t *transport) ListDeadLetters(w http.ResponseWriter, r *http.Request, subI
 
 func (t *transport) ReplayDeadLetter(w http.ResponseWriter, r *http.Request, subId string, params telemetryhttp.ReplayDeadLetterParams) {
 	defer func() { _ = r.Body.Close() }()
-	readCap := t.svc.MaxBodyBytes()
-	if readCap < math.MaxInt64 {
-		readCap++
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, readCap))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, t.svc.MaxBodyBytes()))
 	if err != nil {
 		writeProblem(w, err)
-		return
-	}
-	if int64(len(raw)) > t.svc.MaxBodyBytes() {
-		writeProblem(w, ErrBadRequest)
 		return
 	}
 	var body telemetryhttp.ReplayDeadLetterJSONBody

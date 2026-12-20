@@ -563,11 +563,16 @@ func stopAdminServer(drain context.Context, name string, srv *http.Server, errs 
 	if srv == nil {
 		return nil
 	}
-	if err := srv.Shutdown(drain); err != nil {
+	shutdownErr := srv.Shutdown(drain)
+	if shutdownErr != nil {
 		_ = srv.Close()
 	}
-	if err := <-errs; !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("shutdown %s: %w", name, err)
+	serveErr := <-errs
+	if shutdownErr != nil {
+		return fmt.Errorf("shutdown %s: %w", name, shutdownErr)
+	}
+	if !errors.Is(serveErr, http.ErrServerClosed) {
+		return fmt.Errorf("shutdown %s: %w", name, serveErr)
 	}
 	return nil
 }
