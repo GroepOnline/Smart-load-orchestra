@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "ed36bf422bd74a73ed85ffe985d4091b990a6d64",
   "base_tree_sha": "0b7c90f6b18e029e886e633dd2cf3e54d17a4ddf",
-  "diff_digest_sha256": "4e58b9cb00eb612dc38b4fea52c04eb0db6e5726b57a4ad926194b6f683f488d",
+  "diff_digest_sha256": "86d33593c3d57389253952b3bce8f44363b8f0b2d8b652d6669990674d4c5b54",
   "checks": [
     "domain-proof",
     "go-build",
@@ -40,7 +40,7 @@
     {
       "path": ".agents/skills/pr-lifecycle/scripts/snapshot.sh",
       "status": "A",
-      "sha256": "bc028c985d4f8fc641154585474c256ce307f3243a28a50575dd45ce0cc49e04"
+      "sha256": "a7e469870e0b3a81d6f917135576ab0b7ef07b22276d6adfb0f80ba5c61e6d69"
     },
     {
       "path": ".agents/skills/verify-before-pr/SKILL.md",
