@@ -346,6 +346,75 @@ func TestDeliverWithRetriesCumulativeBudgetWithCircuitOpen(t *testing.T) {
 	}
 }
 
+func TestDeliverWithRetriesAbortsWhenBudgetExhausted(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	policy := RetryPolicy{
+		InitialBackoff: 100 * time.Millisecond,
+		MaxBackoff:     400 * time.Millisecond,
+		MaxRetryAfter:  500 * time.Millisecond,
+	}
+	const maxAttempts = 4
+	budget := policy.worstCaseRemaining(1, maxAttempts)
+	if budget != 1500*time.Millisecond {
+		t.Fatalf("worstCaseRemaining(1, %d)=%s, want 1.5s", maxAttempts, budget)
+	}
+
+	var calls int32
+	client := deliveryFunc(func(_ *http.Request) (*http.Response, error) {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			// Consume the entire retry budget on the first retry wait.
+			return nil, &httpclient.CircuitOpenError{Key: "https://example.invalid", RetryIn: budget}
+		}
+		hdr := make(http.Header)
+		hdr.Set("Retry-After", "1")
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Header:     hdr,
+			Body:       http.NoBody,
+		}, nil
+	})
+
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	d, err := NewSubscriptionDispatcherWithClient(
+		client,
+		testSecrets,
+		slots,
+		testDLQWritePin,
+		func() time.Time { return now },
+		WithRetryPolicy(policy),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.randInt64N = func(int64) int64 { return int64(50 * time.Millisecond) }
+	var waits []time.Duration
+	d.sleep = func(_ context.Context, delay time.Duration) error {
+		waits = append(waits, delay)
+		return nil
+	}
+
+	res, dlqErr := d.DeliverWithRetries(context.Background(), "sub_budget_exhausted", Delivery{
+		ID:         "del_budget_exhausted",
+		Endpoint:   "https://example.invalid/hook",
+		EventType:  "job.finished",
+		Payload:    []byte(`{"ok":true}`),
+		SecretRefs: []string{"sec_01"},
+	}, maxAttempts)
+	if dlqErr != nil || res.OK || !res.DeadLettered {
+		t.Fatalf("DeliverWithRetries res=%+v dlqErr=%v, want dead-lettered failure", res, dlqErr)
+	}
+	if got := atomic.LoadInt32(&calls); got != 2 {
+		t.Fatalf("calls=%d, want 2 (must stop retrying once remainingBudget hits 0)", got)
+	}
+	if len(waits) != 1 || waits[0] != budget {
+		t.Fatalf("waits=%v, want [%s]", waits, budget)
+	}
+	entries, err := d.ListSubscription(context.Background(), "sub_budget_exhausted")
+	if err != nil || len(entries) != 1 || entries[0].Attempts != 2 {
+		t.Fatalf("dlq entries=%+v err=%v, want 1 entry with Attempts=2", entries, err)
+	}
+}
+
 type deliveryFunc func(*http.Request) (*http.Response, error)
 
 func (f deliveryFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }

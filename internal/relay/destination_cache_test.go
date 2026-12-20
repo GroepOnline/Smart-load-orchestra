@@ -200,3 +200,85 @@ func TestDestinationCacheRefreshTimeoutClearsInflight(t *testing.T) {
 		t.Fatalf("scans=%d, want 2", count)
 	}
 }
+
+func TestDestinationCachePanicRecovery(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var scans atomic.Int32
+
+	cache := newDestinationCache(5*time.Second, 5*time.Second, func(_ context.Context) ([]domain.WebhookDestination, error) {
+		if scans.Add(1) == 1 {
+			started <- struct{}{}
+			<-release
+			panic("simulated destination scan panic")
+		}
+		return []domain.WebhookDestination{{
+			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			Endpoint:   "https://healthy.example/hook",
+			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FD3"},
+			EventTypes: []string{"job.completed"},
+		}}, nil
+	}, func() time.Time { return now })
+
+	waiterAttached := make(chan struct{})
+	cache.onWaiterAttached = func() {
+		close(waiterAttached)
+	}
+
+	leaderErrCh := make(chan error, 1)
+	go func() {
+		_, err := cache.Get(context.Background())
+		leaderErrCh <- err
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for panicking scan to start")
+	}
+
+	waiterErrCh := make(chan error, 1)
+	go func() {
+		_, err := cache.Get(context.Background())
+		waiterErrCh <- err
+	}()
+
+	select {
+	case <-waiterAttached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for waiter to attach")
+	}
+
+	close(release)
+
+	for name, ch := range map[string]chan error{"leader": leaderErrCh, "waiter": waiterErrCh} {
+		select {
+		case err := <-ch:
+			if !errors.Is(err, errDestinationRefreshPanicked) {
+				t.Fatalf("%s err=%v, want errDestinationRefreshPanicked", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s result after panic", name)
+		}
+	}
+
+	cache.mu.Lock()
+	inflight := cache.inflight
+	cache.mu.Unlock()
+	if inflight != nil {
+		t.Fatal("expected cache.inflight to be cleared after panic")
+	}
+
+	// Subsequent Get with a healthy load must succeed cleanly.
+	got, err := cache.Get(context.Background())
+	if err != nil {
+		t.Fatalf("recovery Get err=%v, want nil", err)
+	}
+	if len(got) != 1 || got[0].ID != "sub_01ARZ3NDEKTSV4RRFFQ69G5FD3" {
+		t.Fatalf("recovery Get dests=%+v, want sub_01ARZ3NDEKTSV4RRFFQ69G5FD3", got)
+	}
+	if count := scans.Load(); count != 2 {
+		t.Fatalf("scans=%d, want 2", count)
+	}
+}

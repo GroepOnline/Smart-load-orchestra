@@ -18,9 +18,10 @@ type cacheRefresh struct {
 	err     error
 }
 
-// destinationCache caches scanned WebhookDestination entities for a short
-// Class-C TTL and deduplicates concurrent refreshes across all shard goroutines
-// so at most one Valkey scan runs per TTL window.
+// destinationCache deduplicates concurrent destination refreshes while in
+// flight across all shard goroutines and caches successful WebhookDestination
+// scans for the configured Class-C TTL. Transient scan errors are intentionally
+// not cached so subsequent poll cycles can recover immediately.
 type destinationCache struct {
 	ttl              time.Duration
 	refreshTimeout   time.Duration
@@ -94,10 +95,11 @@ func (c *destinationCache) runRefresh(parentCtx context.Context, call *cacheRefr
 		completed bool
 	)
 	defer func() {
+		r := recover()
 		c.mu.Lock()
 		c.inflight = nil
 		switch {
-		case !completed:
+		case r != nil || !completed:
 			call.err = errDestinationRefreshPanicked
 		case err == nil:
 			cloned := cloneDestinations(entries)

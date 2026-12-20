@@ -181,6 +181,9 @@ func (d *SubscriptionDispatcher) waitBeforeRetry(ctx context.Context, attempt in
 	if ctx.Err() != nil {
 		return false, remainingBudget
 	}
+	if budgetEnabled && remainingBudget <= 0 {
+		return false, remainingBudget
+	}
 	minWait, abort := d.retryPolicy.circuitOpenDecision(ctx, outcome.result.Err, remainingBudget, d.now)
 	if abort {
 		return false, remainingBudget
