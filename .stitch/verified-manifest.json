@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "b8424e21de73f8a9df14285b07460b1588151a5e",
-  "base_tree_sha": "7f28cac016af6019c79b37db200179231e7d789c",
-  "diff_digest_sha256": "40617519034793406ef90ece32ebd268f33d4b2c372d3c56e629f5996f553e33",
+  "base_sha": "dd2bf6d572dc7848fca04948ab9a992b7a744b6c",
+  "base_tree_sha": "c90cf4df332435736b95e233a49cedfd5492ee2a",
+  "diff_digest_sha256": "9460ab751c54f4c4f6c67e58cba07034b542d8b75bf37e732a62d3e66ed4598c",
   "checks": [
     "domain-proof",
     "go-build",
@@ -22,11 +22,6 @@
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/verify.yml",
-      "status": "M",
-      "sha256": "f58ebcee296403e231ddbf46dd795bd5a3ad3b009811bbaa849eece2c758306f"
-    },
-    {
       "path": "cmd/chef-cli/logs.go",
       "status": "M",
       "sha256": "80fb4122d9be582574bb1c43ed8ea419ae4fed7bfdf134a7131db023c5ba1ebc"
@@ -35,11 +30,6 @@
       "path": "cmd/chef-cli/logs_test.go",
       "status": "M",
       "sha256": "7d33fdbfbc3cb18a3867cf5e0e598d2b1ddc55c80090f8ffae8fa149a8dedbbb"
-    },
-    {
-      "path": "configs/sentinel-workflow-trust.json",
-      "status": "M",
-      "sha256": "c5a77ccd1ae8a7c253aab4fa2129d80c24efe52dfa33b5fd19c049772a52636d"
     },
     {
       "path": "docs/runbooks/operator-cli.md",
