@@ -355,4 +355,12 @@ func TestLogsCommandFollowTransientRecoveryAndPermanentFailure(t *testing.T) {
 	if d := followBackoff(2*time.Second, 4); d != maxFollowBackoff {
 		t.Fatalf("followBackoff(2s, 4) = %v; want %v", d, maxFollowBackoff)
 	}
+
+	// 5. Canceled transportError is not transient, while non-canceled transportError remains transient.
+	if isTransientFollowError(&transportError{msg: "canceled", err: context.Canceled}) {
+		t.Fatal("isTransientFollowError returned true for canceled transportError")
+	}
+	if !isTransientFollowError(&transportError{msg: "eof", err: io.ErrUnexpectedEOF}) {
+		t.Fatal("isTransientFollowError returned false for non-canceled transportError")
+	}
 }

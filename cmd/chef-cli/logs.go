@@ -203,7 +203,7 @@ func callWithFollowRetry[T any](ctx context.Context, pollInterval time.Duration,
 }
 
 func isTransientFollowError(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
 	var statusErr *httpStatusError

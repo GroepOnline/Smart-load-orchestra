@@ -85,9 +85,11 @@ least-privilege `acl_relay` Valkey role) into per-subscription hash-tagged keys
    chef-cli dlq replay <subId> --oldest 10 --dry-run
    ```
    After incident-channel approval, replay the oldest batch with automatic
-   per-event `Idempotency-Key` headers and 4xx stop-on-error protection:
+   per-event `Idempotency-Key` headers (HTTP `4xx` stop-on-error protection is
+   enabled by default; pass `--stop-on-4xx=false` only when intentionally
+   continuing past `4xx` responses):
    ```bash
-   chef-cli dlq replay <subId> --oldest 10 --stop-on-4xx
+   chef-cli dlq replay <subId> --oldest 10
    ```
    To replay one specific delivery ID from an incident ticket:
    ```bash

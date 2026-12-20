@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,8 +60,8 @@ func TestDLQListCommand(t *testing.T) {
 		t.Fatalf("unexpected --all page: %+v", page)
 	}
 
-	// Help succeeds without error.
-	if out, _, err := runCLI(t, []string{"dlq", "--help"}, ""); err != nil || !strings.Contains(out, "chef-cli dlq list") {
+	// Help succeeds without error and documents default 4xx stop behavior.
+	if out, _, err := runCLI(t, []string{"dlq", "--help"}, ""); err != nil || !strings.Contains(out, "chef-cli dlq list") || !strings.Contains(out, "--stop-on-4xx=false") {
 		t.Fatalf("dlq --help out=%q err=%v", out, err)
 	}
 	if _, _, err := runCLI(t, []string{"dlq", "list", "--help"}, ""); err != nil {
@@ -213,7 +217,24 @@ func TestDLQReplayOldestBatchAndStopOn4xx(t *testing.T) {
 		t.Fatalf("report=%+v replayed=%v keys=%d", report, replayed, len(keys))
 	}
 
-	// --stop-on-4xx halts after evt_2 (422) and does not attempt evt_3; returns error.
+	// Default (without --stop-on-4xx) halts after evt_2 (422), skips evt_3, sets stopped_on_4xx=true, and returns error.
+	mu.Lock()
+	replayed = nil
+	fail4xx = true
+	mu.Unlock()
+	out, _, err = runCLI(t, []string{"dlq", "replay", "sub_1", "--oldest", "3", "--endpoint", server.URL}, "")
+	if err == nil {
+		t.Fatal("expected non-zero error when batch replay hits 4xx by default")
+	}
+	var reportDefault4xx dlqBatchReplayReport
+	if err := json.Unmarshal([]byte(out), &reportDefault4xx); err != nil {
+		t.Fatalf("decode default 4xx report: %v (%s)", err, out)
+	}
+	if reportDefault4xx.Accepted != 1 || reportDefault4xx.Failed != 1 || reportDefault4xx.Skipped != 1 || !reportDefault4xx.StoppedOn4xx || len(replayed) != 2 {
+		t.Fatalf("default stop-on-4xx report=%+v replayed=%v", reportDefault4xx, replayed)
+	}
+
+	// Explicit --stop-on-4xx continues to work and halts after evt_2 (422).
 	mu.Lock()
 	replayed = nil
 	fail4xx = true
@@ -226,8 +247,25 @@ func TestDLQReplayOldestBatchAndStopOn4xx(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &report4xx); err != nil {
 		t.Fatalf("decode 4xx report: %v (%s)", err, out)
 	}
-	if report4xx.Accepted != 1 || report4xx.Failed != 1 || !report4xx.StoppedOn4xx || len(replayed) != 2 {
+	if report4xx.Accepted != 1 || report4xx.Failed != 1 || report4xx.Skipped != 1 || !report4xx.StoppedOn4xx || len(replayed) != 2 {
 		t.Fatalf("stop-on-4xx report=%+v replayed=%v", report4xx, replayed)
+	}
+
+	// Explicit --stop-on-4xx=false continues past evt_2 (422) and attempts evt_3.
+	mu.Lock()
+	replayed = nil
+	fail4xx = true
+	mu.Unlock()
+	out, _, err = runCLI(t, []string{"dlq", "replay", "sub_1", "--oldest", "3", "--stop-on-4xx=false", "--endpoint", server.URL}, "")
+	if err == nil {
+		t.Fatal("expected non-zero error when --stop-on-4xx=false encounters 422")
+	}
+	var reportContinue4xx dlqBatchReplayReport
+	if err := json.Unmarshal([]byte(out), &reportContinue4xx); err != nil {
+		t.Fatalf("decode continue 4xx report: %v (%s)", err, out)
+	}
+	if reportContinue4xx.Accepted != 2 || reportContinue4xx.Failed != 1 || reportContinue4xx.Skipped != 0 || reportContinue4xx.StoppedOn4xx || len(replayed) != 3 {
+		t.Fatalf("stop-on-4xx=false report=%+v replayed=%v", reportContinue4xx, replayed)
 	}
 
 	// 5xx with --stop-on-4xx continues to evt_3 and returns non-zero error.
@@ -280,3 +318,150 @@ func TestDLQValidationErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestDLQBatchReplayContextCancellation(t *testing.T) {
+	isolateEnv(t)
+	entries := []dlqSummaryItem{{EventID: "evt_1"}, {EventID: "evt_2"}, {EventID: "evt_3"}}
+
+	t.Run("canceled after event 1 stops before event 2", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var (
+			mu       sync.Mutex
+			replayed []string
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				EventID string `json:"event_id"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			replayed = append(replayed, body.EventID)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"id":"`+body.EventID+`","state":"accepted"}`)
+		}))
+		defer server.Close()
+
+		orig := postDLQReplayFn
+		t.Cleanup(func() { postDLQReplayFn = orig })
+		postDLQReplayFn = func(reqCtx context.Context, endpoint, subID, eventID, idemKey string, generatedKey bool) (int, []byte, error) {
+			status, body, err := orig(reqCtx, endpoint, subID, eventID, idemKey, generatedKey)
+			if eventID == "evt_1" {
+				cancel()
+			}
+			return status, body, err
+		}
+
+		var stdout, stderr bytes.Buffer
+		req := dlqReplayRequest{endpoint: server.URL, subID: "sub_1", oldest: 3, hasOldest: true, stopOn4xx: true}
+		err := executeDLQBatchReplay(ctx, req, entries, &stdout, &stderr)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want errors.Is(context.Canceled)", err)
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("expected zero transport error lines on stderr, got %q", stderr.String())
+		}
+		var report dlqBatchReplayReport
+		if unmarshalErr := json.Unmarshal(stdout.Bytes(), &report); unmarshalErr != nil {
+			t.Fatalf("decode partial report: %v (%s)", unmarshalErr, stdout.String())
+		}
+		if report.Accepted != 1 || report.Failed != 0 || !report.Canceled || report.Skipped != 2 || len(replayed) != 1 {
+			t.Fatalf("report=%+v replayed=%v", report, replayed)
+		}
+	})
+
+	t.Run("canceled mid-flight on event 2 records canceled and skips event 3", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		inFlight := make(chan struct{})
+		release := make(chan struct{})
+		var (
+			mu       sync.Mutex
+			replayed []string
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				EventID string `json:"event_id"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			replayed = append(replayed, body.EventID)
+			mu.Unlock()
+			if body.EventID == "evt_2" {
+				close(inFlight)
+				<-release
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"id":"`+body.EventID+`","state":"accepted"}`)
+		}))
+		defer func() {
+			close(release)
+			server.Close()
+		}()
+
+		go func() {
+			<-inFlight
+			cancel()
+		}()
+
+		var stdout, stderr bytes.Buffer
+		req := dlqReplayRequest{endpoint: server.URL, subID: "sub_1", oldest: 3, hasOldest: true, stopOn4xx: true}
+		err := executeDLQBatchReplay(ctx, req, entries, &stdout, &stderr)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want errors.Is(context.Canceled)", err)
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("expected zero transport error lines on stderr, got %q", stderr.String())
+		}
+		var report dlqBatchReplayReport
+		if unmarshalErr := json.Unmarshal(stdout.Bytes(), &report); unmarshalErr != nil {
+			t.Fatalf("decode in-flight report: %v (%s)", unmarshalErr, stdout.String())
+		}
+		if report.Accepted != 1 || report.Failed != 0 || !report.Canceled || report.Skipped != 1 || len(replayed) != 2 {
+			t.Fatalf("in-flight report=%+v replayed=%v", report, replayed)
+		}
+		if len(report.Results) != 2 || report.Results[1].Status != "canceled" || report.Results[1].EventID != "evt_2" {
+			t.Fatalf("unexpected results: %+v", report.Results)
+		}
+	})
+}
+
+func TestTransportErrorUnwrapAndRedaction(t *testing.T) {
+	isolateEnv(t)
+	secret := "tok-secret-cancel-test"
+	t.Setenv(envAuthToken, secret)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := apiDo(ctx, http.MethodGet, "http://127.0.0.1:1/"+secret, nil, nil, false)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("apiDo canceled err = %v, want errors.Is(context.Canceled)", err)
+	}
+	var te *transportError
+	if !errors.As(err, &te) {
+		t.Fatalf("apiDo canceled err = %T, want *transportError", err)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("apiDo error leaked secret: %q", err.Error())
+	}
+
+	res := &http.Response{
+		Body: io.NopCloser(errReader{err: fmt.Errorf("read failed with %s: %w", secret, context.Canceled)}),
+	}
+	_, readErr := readBody(res)
+	if !errors.Is(readErr, context.Canceled) {
+		t.Fatalf("readBody canceled err = %v, want errors.Is(context.Canceled)", readErr)
+	}
+	if strings.Contains(readErr.Error(), secret) {
+		t.Fatalf("readBody error leaked secret: %q", readErr.Error())
+	}
+}
+
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }
