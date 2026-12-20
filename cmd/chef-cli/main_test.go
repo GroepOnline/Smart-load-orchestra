@@ -696,3 +696,23 @@ func TestValidateInputErrors(t *testing.T) {
 		t.Error("validate with invalid schema succeeded; want error")
 	}
 }
+
+func TestMetaCommandForwardsToMetaGate(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "meta-gate")
+	script := "#!/bin/sh\nprintf 'args:%s\\n' \"$*\"\nprintf 'err:%s\\n' \"$*\" >&2\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envMetaGateBin, bin)
+	stdout, stderr, err := runCLI(t, []string{"meta", "profile", "--repo", "/tmp/x"}, "")
+	if err != nil {
+		t.Fatalf("meta command = %v", err)
+	}
+	if !strings.Contains(stdout, "args:profile --repo /tmp/x") {
+		t.Errorf("stdout = %q", stdout)
+	}
+	if !strings.Contains(stderr, "err:profile --repo /tmp/x") {
+		t.Errorf("stderr = %q", stderr)
+	}
+}
