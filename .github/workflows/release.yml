@@ -42,6 +42,18 @@ jobs:
       - name: Ensure GitHub CLI
         run: bash tools/ensure-gh.sh
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: go.mod
+
+      - name: Build slo-tool
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin"
+          go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
       - name: Validate immutable tag target
         id: validate
         env:
@@ -66,7 +78,7 @@ jobs:
           target="$(git rev-parse "$tag^{commit}")"
           git merge-base --is-ancestor "$target" origin/main
           gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json' | \
-            python3 tools/validate-release-evidence.py --target-sha "$target" --check-runs
+            slo-tool release-evidence --target-sha "$target" --check-runs
 
           expected_profile=""
           if [[ "$version" =~ -m([0-9]+)([.+-]|$) ]]; then
@@ -79,15 +91,7 @@ jobs:
             echo "milestone_profile=$milestone_profile" >> "$GITHUB_ENV"
           else
             runs_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$target&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | @json')"
-            RUNS_JSONL="$runs_jsonl" python3 <<'PYEOF' > /tmp/verify-run-ids
-          import json
-          import os
-
-          runs = [json.loads(line) for line in os.environ["RUNS_JSONL"].splitlines() if line.strip()]
-          runs.sort(key=lambda run: (run.get("created_at") or "", int(run.get("id") or 0)), reverse=True)
-          for run in runs:
-              print(run["id"])
-          PYEOF
+            printf '%s\n' "$runs_jsonl" | slo-tool sort-workflow-runs > /tmp/verify-run-ids
             if [ ! -s /tmp/verify-run-ids ]; then
               echo "no successful milestone verification run found for $target" >&2
               exit 1
@@ -103,7 +107,7 @@ jobs:
                 echo "milestone-evidence artifact missing from verification run $run_id; trying older exact-head candidate" >&2
                 continue
               fi
-              if profile="$(python3 tools/validate-release-evidence.py --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" --expected-profile "$expected_profile" 2>"$evidence_dir/validate.err")"; then
+              if profile="$(slo-tool release-evidence --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" --expected-profile "$expected_profile" 2>"$evidence_dir/validate.err")"; then
                 milestone_profile="$profile"
                 milestone_run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
                 {
@@ -136,11 +140,6 @@ jobs:
             echo "milestone_profile=$milestone_profile"
             echo "milestone_run_url=$milestone_run_url"
           } >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          cache: false
-          go-version-file: go.mod
 
       - name: Prove artifact reproducibility
         run: tools/check-release-reproducibility.sh "$version"
@@ -187,17 +186,7 @@ jobs:
           TARGET: ${{ needs.validate-and-build.outputs.target }}
         run: |
           set -euo pipefail
-          tag_ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG")"
-          TAG_REF_JSON="$tag_ref_json" python3 <<'PYEOF' > /tmp/tag-object
-          import json
-          import os
-
-          ref = json.loads(os.environ["TAG_REF_JSON"])
-          print(ref["object"]["type"])
-          print(ref["object"]["sha"])
-          PYEOF
-          tag_object_type="$(sed -n '1p' /tmp/tag-object)"
-          tag_object_sha="$(sed -n '2p' /tmp/tag-object)"
+          read -r tag_object_type tag_object_sha <<<"$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')"
           if [ "$tag_object_type" = "tag" ]; then
             tag_object_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq '.object.sha')"
           fi
@@ -290,6 +279,18 @@ jobs:
           docker info --format '{{.ServerVersion}}'
           docker buildx version
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: go.mod
+
+      - name: Build slo-tool
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin"
+          go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
       - name: Build and push multi-arch chef-relay OCI image
         id: oci_publish
         env:
@@ -351,28 +352,7 @@ jobs:
             fi
           done
           tags_list="$(git tag -l 'v*')"
-          is_highest_stable="$(VERSION="$VERSION" TAGS_LIST="$tags_list" python3 - <<'PYEOF'
-          import os
-          import re
-          import sys
-
-          stable_re = re.compile(r'^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$')
-          current = os.environ["VERSION"]
-          m = stable_re.match(current)
-          if not m:
-              print("0")
-              sys.exit(0)
-          cur_tuple = tuple(int(g) for g in m.groups())
-          highest = cur_tuple
-          for line in os.environ["TAGS_LIST"].splitlines():
-              tm = stable_re.match(line.strip())
-              if tm:
-                  t = tuple(int(g) for g in tm.groups())
-                  if t > highest:
-                      highest = t
-          print("1" if cur_tuple == highest else "0")
-          PYEOF
-          )"
+          is_highest_stable="$(printf '%s\n' "$tags_list" | slo-tool highest-stable --version "$VERSION")"
           if [ "${#existing_version_tags[@]}" -gt 0 ]; then
             src_tag="${existing_version_tags[0]}"
             src_digest="$(docker buildx imagetools inspect "$src_tag" --format '{{json .Manifest.Digest}}' | tr -d '"')"
@@ -426,18 +406,7 @@ jobs:
             "${tags[@]}" \
             --push \
             .
-          image_digest="$(METADATA_FILE="$metadata_file" python3 - <<'PYEOF'
-          import json
-          import os
-
-          with open(os.environ["METADATA_FILE"], encoding="utf-8") as handle:
-              metadata = json.load(handle)
-          digest = str(metadata.get("containerimage.digest") or "").strip()
-          if not digest.startswith("sha256:"):
-              raise SystemExit(f"missing containerimage.digest in buildx metadata: {digest!r}")
-          print(digest)
-          PYEOF
-          )"
+          image_digest="$(slo-tool extract-image-digest --metadata-file "$metadata_file")"
           {
             echo "image_name=${image}"
             echo "image_digest=${image_digest}"
