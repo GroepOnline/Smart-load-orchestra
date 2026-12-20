@@ -198,16 +198,21 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 		return req, nil
 	}, client.Do)
 	if err != nil {
-		return nil, &transportError{msg: fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken))}
+		return nil, &transportError{
+			msg: fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken)),
+			err: err,
+		}
 	}
 	return res, nil
 }
 
 type transportError struct {
 	msg string
+	err error
 }
 
 func (e *transportError) Error() string { return e.msg }
+func (e *transportError) Unwrap() error { return e.err }
 
 type httpStatusError struct {
 	statusCode int
@@ -289,7 +294,10 @@ func readBody(res *http.Response) ([]byte, error) {
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, &transportError{msg: fmt.Sprintf("read response body: %s", redactCredential(err.Error()))}
+		return nil, &transportError{
+			msg: fmt.Sprintf("read response body: %s", redactCredential(err.Error())),
+			err: err,
+		}
 	}
 	if len(body) > maxResponseBytes {
 		return nil, fmt.Errorf("response body exceeds %d bytes", maxResponseBytes)

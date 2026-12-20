@@ -50,7 +50,11 @@ type dlqReplayRequest struct {
 	hasEventID     bool
 	hasOldest      bool
 	dryRun         bool
+	onError        dlqErrorPolicy
+	onErrorRaw     string
+	hasOnError     bool
 	stopOn4xx      bool
+	hasStopOn4xx   bool
 	idempotencyKey string
 	explicitKey    bool
 }
@@ -73,19 +77,23 @@ type dlqReplayOutcome struct {
 }
 
 type dlqBatchReplayReport struct {
-	SubscriptionID string             `json:"subscription_id"`
-	Requested      int                `json:"requested"`
-	Accepted       int                `json:"accepted"`
-	Failed         int                `json:"failed"`
-	StoppedOn4xx   bool               `json:"stopped_on_4xx,omitempty"`
-	Results        []dlqReplayOutcome `json:"results"`
+	SubscriptionID    string             `json:"subscription_id"`
+	Policy            dlqErrorPolicy     `json:"policy,omitempty"`
+	Requested         int                `json:"requested"`
+	Accepted          int                `json:"accepted"`
+	Failed            int                `json:"failed"`
+	Skipped           int                `json:"skipped,omitempty"`
+	StoppedOn4xx      bool               `json:"stopped_on_4xx,omitempty"`
+	Canceled          bool               `json:"canceled,omitempty"`
+	RemainingEventIDs []string           `json:"remaining_event_ids,omitempty"`
+	Results           []dlqReplayOutcome `json:"results"`
 }
 
 func dlqUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli dlq list <subId> [--cursor <cursor>] [--limit <n>] [--all] [--endpoint <url>]
   chef-cli dlq replay <subId> --event-id <eventId> [--dry-run] [--idempotency-key <key>] [--endpoint <url>]
-  chef-cli dlq replay <subId> --oldest <n> [--dry-run] [--stop-on-4xx] [--endpoint <url>]
+  chef-cli dlq replay <subId> --oldest <n> [--dry-run] [--on-error <stop-permanent-4xx|stop-any-4xx|stop-all|continue>] [--stop-on-4xx] [--endpoint <url>]
 `)
 }
 
@@ -114,7 +122,7 @@ func extractDLQAction(args []string) (string, []string, bool) {
 
 func dlqFlagTakesValue(flag string) bool {
 	switch flag {
-	case "--endpoint", "--cursor", "--limit", "--event-id", "--oldest", "--idempotency-key":
+	case "--endpoint", "--cursor", "--limit", "--event-id", "--oldest", "--idempotency-key", "--on-error":
 		return true
 	default:
 		return false
@@ -249,7 +257,8 @@ func parseDLQReplayRequest(args []string, stderr io.Writer) (dlqReplayRequest, e
 	eventID := fs.String("event-id", "", "single dead-letter event ID to replay")
 	oldest := fs.Int("oldest", 0, "replay up to N oldest dead-letter entries")
 	dryRun := fs.Bool("dry-run", false, "preview target event IDs without sending POST replay requests")
-	stopOn4xx := fs.Bool("stop-on-4xx", false, "halt batch replay on the first HTTP 4xx response")
+	onError := fs.String("on-error", string(dlqPolicyStopPermanent4xx), "batch error policy: stop-permanent-4xx (default), stop-any-4xx, stop-all, or continue")
+	stopOn4xx := fs.Bool("stop-on-4xx", false, "compatibility alias for --on-error (true -> stop-any-4xx, false -> continue)")
 	idempotencyKey := fs.String("idempotency-key", "", "explicit Idempotency-Key header (only valid with --event-id)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -271,7 +280,10 @@ func parseDLQReplayRequest(args []string, stderr io.Writer) (dlqReplayRequest, e
 		hasEventID:     fs.Changed("event-id"),
 		hasOldest:      fs.Changed("oldest"),
 		dryRun:         *dryRun,
+		onErrorRaw:     *onError,
+		hasOnError:     fs.Changed("on-error"),
 		stopOn4xx:      *stopOn4xx,
+		hasStopOn4xx:   fs.Changed("stop-on-4xx"),
 		idempotencyKey: *idempotencyKey,
 		explicitKey:    fs.Changed("idempotency-key"),
 	}
@@ -287,6 +299,11 @@ func parseDLQReplayRequest(args []string, stderr io.Writer) (dlqReplayRequest, e
 }
 
 func validateDLQReplayFlags(req *dlqReplayRequest) error {
+	policy, err := resolveDLQErrorPolicy(req.onErrorRaw, req.hasOnError, req.stopOn4xx, req.hasStopOn4xx)
+	if err != nil {
+		return err
+	}
+	req.onError = policy
 	if req.hasEventID && req.hasOldest {
 		return fmt.Errorf("--event-id and --oldest cannot be used together")
 	}
@@ -345,7 +362,11 @@ func postDLQReplay(ctx context.Context, endpoint, subID, eventID, idemKey string
 		return 0, nil, withReplayHint(err, eventID, idemKey, generatedKey)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return res.StatusCode, body, responseError(http.MethodPost, path, res, body)
+		respErr := responseError(http.MethodPost, path, res, body)
+		if isRetryableDLQStatus(res.StatusCode) {
+			respErr = withReplayHint(respErr, eventID, idemKey, generatedKey)
+		}
+		return res.StatusCode, body, respErr
 	}
 	return res.StatusCode, body, nil
 }
@@ -423,51 +444,12 @@ func dlqReplayOldest(ctx context.Context, req dlqReplayRequest, stdout, stderr i
 }
 
 func executeDLQBatchReplay(ctx context.Context, req dlqReplayRequest, entries []dlqSummaryItem, stdout, stderr io.Writer) error {
-	report := dlqBatchReplayReport{
-		SubscriptionID: req.subID,
-		Requested:      len(entries),
-		Results:        make([]dlqReplayOutcome, 0, len(entries)),
-	}
-	for _, entry := range entries {
-		key, err := resolveIdempotencyKey("dlq-replay", entry.EventID, false, "", false)
-		if err != nil {
-			return err
-		}
-		status, _, replayErr := postDLQReplay(ctx, req.endpoint, req.subID, entry.EventID, key, true)
-		if replayErr == nil {
-			report.Accepted++
-			report.Results = append(report.Results, dlqReplayOutcome{
-				EventID:        entry.EventID,
-				Status:         "accepted",
-				StatusCode:     status,
-				IdempotencyKey: key,
-			})
-			continue
-		}
-		report.Failed++
-		var te *transportError
-		if errors.As(replayErr, &te) {
-			_, _ = fmt.Fprintf(stderr, "dlq replay transport error for %s: %v\n", entry.EventID, replayErr)
-		}
-		report.Results = append(report.Results, dlqReplayOutcome{
-			EventID:        entry.EventID,
-			Status:         "failed",
-			StatusCode:     status,
-			IdempotencyKey: key,
-			Error:          replayErr.Error(),
-		})
-		if req.stopOn4xx && status >= http.StatusBadRequest && status < http.StatusInternalServerError {
-			report.StoppedOn4xx = true
-			break
-		}
-	}
+	controller := dlqBatchReplayController{req: req, stderr: stderr}
+	report, runErr := controller.run(ctx, entries)
 	if err := writeJSONLine(stdout, report); err != nil {
 		return err
 	}
-	if report.Failed > 0 {
-		return fmt.Errorf("dlq replay: %d of %d deliveries failed", report.Failed, len(report.Results))
-	}
-	return nil
+	return runErr
 }
 
 func writeJSONLine(w io.Writer, v any) error {
