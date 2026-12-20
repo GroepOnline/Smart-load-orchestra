@@ -793,7 +793,7 @@ type jobFilterIndexCardinalityReader interface {
 func (s *Service) scanCount(ctx context.Context, kind domain.EntityKind, match func(json.RawMessage) bool) (int, error) {
 	count := 0
 	cursor := ""
-	pageLimit := max(s.cfg.PageLimit, 256)
+	pageLimit := s.cfg.PageLimit
 	for {
 		raws, next, err := s.deps.Entities.Scan(ctx, kind, cursor, pageLimit)
 		if err != nil {

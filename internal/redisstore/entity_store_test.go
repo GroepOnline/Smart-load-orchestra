@@ -2034,8 +2034,10 @@ func TestEntityStoreScanPipelinedParityErrorsAndRoundTrips(t *testing.T) {
 	var pagedIDs []string
 	cursor := ""
 	pages := 0
+	const pageSize = 100
+	const wantPages = (totalValid + pageSize - 1) / pageSize
 	for {
-		raws, nextCur, err := store.Scan(ctx, domain.KindPool, cursor, 100)
+		raws, nextCur, err := store.Scan(ctx, domain.KindPool, cursor, pageSize)
 		if err != nil {
 			t.Fatalf("paged Scan page %d: %v", pages, err)
 		}
@@ -2052,8 +2054,8 @@ func TestEntityStoreScanPipelinedParityErrorsAndRoundTrips(t *testing.T) {
 		}
 		cursor = nextCur
 	}
-	if pages != 3 || len(pagedIDs) != totalValid {
-		t.Fatalf("paged scan pages=%d len=%d, want 3 and %d", pages, len(pagedIDs), totalValid)
+	if pages != wantPages || len(pagedIDs) != totalValid {
+		t.Fatalf("paged scan pages=%d len=%d, want %d and %d", pages, len(pagedIDs), wantPages, totalValid)
 	}
 	for i := range wantIDs {
 		if pagedIDs[i] != wantIDs[i] {
@@ -2061,7 +2063,7 @@ func TestEntityStoreScanPipelinedParityErrorsAndRoundTrips(t *testing.T) {
 		}
 	}
 
-	// Reaching limit + 1 valid documents stops before inspecting malformed records later in the same chunk.
+	// The first read fetches only the requested rows and one lookahead.
 	badLateID := wantIDs[5]
 	badLateKey, err := EntitySlotKey(domain.KindPool, badLateID)
 	if err != nil {
@@ -2070,9 +2072,13 @@ func TestEntityStoreScanPipelinedParityErrorsAndRoundTrips(t *testing.T) {
 	if err := client.HSet(ctx, badLateKey, "rev", "not-a-number").Err(); err != nil {
 		t.Fatal(err)
 	}
+	hook.reset()
 	earlyItems, earlyNext, err := store.Scan(ctx, domain.KindPool, "", 3)
 	if err != nil {
 		t.Fatalf("Scan(limit=3) before later malformed key failed: %v", err)
+	}
+	if hook.commands != 5 {
+		t.Fatalf("limit=3 issued %d commands, want one ZRANGE and four HMGETs", hook.commands)
 	}
 	if len(earlyItems) != 3 || earlyNext != wantIDs[2] {
 		t.Fatalf("Scan(limit=3) len=%d next=%q, want 3 and %q", len(earlyItems), earlyNext, wantIDs[2])

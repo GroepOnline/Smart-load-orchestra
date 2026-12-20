@@ -1269,7 +1269,7 @@ type indexedMemEntities struct {
 	*memEntities
 	failJobScan       bool
 	scanCalls         map[domain.EntityKind]int
-	scanLimits        map[domain.EntityKind][]int
+	scanLimits        map[domain.EntityKind]int
 	cardinalityCalls  int
 	cardinalityResult []int64
 	cardinalityErr    error
@@ -1279,13 +1279,13 @@ func newIndexedMemEntities(base *memEntities) *indexedMemEntities {
 	return &indexedMemEntities{
 		memEntities: base,
 		scanCalls:   map[domain.EntityKind]int{},
-		scanLimits:  map[domain.EntityKind][]int{},
+		scanLimits:  map[domain.EntityKind]int{},
 	}
 }
 
 func (m *indexedMemEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
 	m.scanCalls[kind]++
-	m.scanLimits[kind] = append(m.scanLimits[kind], limit)
+	m.scanLimits[kind] = limit
 	if m.failJobScan && kind == domain.KindJob {
 		return nil, "", errors.New("unexpected full scan of domain.KindJob when JobFilterIndexCardinalities is available")
 	}
@@ -1392,8 +1392,8 @@ func TestOverviewQueuedJobsIndexParityAndFallback(t *testing.T) {
 	if indexedEntities.cardinalityCalls != 1 {
 		t.Fatalf("cardinalityCalls = %d, want 1", indexedEntities.cardinalityCalls)
 	}
-	if len(indexedEntities.scanLimits[domain.KindSystem]) != 1 || indexedEntities.scanLimits[domain.KindSystem][0] < 256 {
-		t.Fatalf("KindSystem scan limits = %v, want single scan with limit >= 256", indexedEntities.scanLimits[domain.KindSystem])
+	if indexedEntities.scanLimits[domain.KindSystem] != 20 {
+		t.Fatalf("KindSystem scan limits = %v, want configured limit 20", indexedEntities.scanLimits[domain.KindSystem])
 	}
 
 	errBoom := errors.New("cardinality failed")
