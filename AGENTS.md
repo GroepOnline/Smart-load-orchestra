@@ -43,7 +43,7 @@ Lees [SPEC.md](SPEC.md) voor de productgrenzen. v2.4 heeft voorrang op oudere sp
 
 ## 5. Verificatie en overdracht
 
-Voer vóór elke PR of update `tools/verify-candidate.sh` uit vanuit een schone commit. Het script voert `make build` en `make verify` uit. Het standaardprofiel komt uit GNUmakefile. Alle vijf fasen moeten slagen.
+Activeer bij een verse clone of worktree eerst de repository-hooks met `make hooks-install` (stelt `core.hooksPath` in op `.githooks`). Voer vóór elke PR of update `tools/verify-candidate.sh` uit vanuit een schone commit. Het script voert `make build` en `make verify` uit. Het standaardprofiel komt uit GNUmakefile. Alle vijf fasen moeten slagen.
 
 | Fase | Bewijs |
 | --- | --- |
