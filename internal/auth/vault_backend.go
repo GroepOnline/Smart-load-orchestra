@@ -28,9 +28,14 @@ type VaultBackendConfig struct {
 	Client           HTTPDoer
 }
 
+func validVaultAddress(addr string) bool {
+	u, err := url.Parse(strings.TrimSpace(addr))
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") &&
+		u.Hostname() != "" && u.User == nil && !strings.ContainsAny(addr, "?#")
+}
+
 func (c VaultBackendConfig) validate() error {
-	u, err := url.Parse(strings.TrimSpace(c.Address))
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+	if !validVaultAddress(c.Address) {
 		return fmt.Errorf("%w: vault address must be a valid http(s) URL", ErrInvalidSecretRef)
 	}
 	if strings.TrimSpace(c.Token) == "" || strings.ContainsAny(c.Token, "\r\n\x00") {
