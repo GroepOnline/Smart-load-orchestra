@@ -1,0 +1,222 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestImportConfigCommand(t *testing.T) {
+	isolateEnv(t)
+	var got applyRequest
+	server := applyServer(t, http.StatusAccepted, `{"id":"config","state":"accepted"}`, &got)
+	defer server.Close()
+	out, _, err := runCLI(t, []string{
+		"import-config", "--endpoint", server.URL, "--file", "-", "--if-match", "rev-2", "--dry-run",
+	}, `{"schema_version":1}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"state":"accepted"`) {
+		t.Errorf("import-config output = %q; want accepted body", out)
+	}
+	if got.method != http.MethodPut || got.path != "/v1/control/config/import" {
+		t.Errorf("request = %s %s; want PUT config import", got.method, got.path)
+	}
+	if got.query != "dry_run=true" || got.ifMatch != `"rev-2"` || got.body != `{"schema_version":1}` {
+		t.Errorf("unexpected import request: %+v", got)
+	}
+}
+
+func TestImportConfigValidation(t *testing.T) {
+	isolateEnv(t)
+	for _, tc := range []struct {
+		args  []string
+		stdin string
+	}{
+		{[]string{"import-config", "--endpoint", "http://127.0.0.1:1", "--if-match", "1"}, `{}`},
+		{[]string{"import-config", "--endpoint", "http://127.0.0.1:1", "--file", "-"}, `{}`},
+		{[]string{"import-config", "--endpoint", "http://127.0.0.1:1", "--file", "-", "--if-match", "bad"}, `{}`},
+		{[]string{"import-config", "--endpoint", "http://127.0.0.1:1", "--file", "-", "--if-match", "1"}, `{`},
+	} {
+		if _, _, err := runCLI(t, tc.args, tc.stdin); err == nil {
+			t.Errorf("%v succeeded; want validation error", tc.args)
+		}
+	}
+}
+
+func copyBootstrapFiles(t *testing.T, dst string) {
+	t.Helper()
+	src := "../../configs/bootstrap"
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(src, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dst, entry.Name()), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func copyBootstrapDir(t *testing.T) string {
+	t.Helper()
+	dst := t.TempDir()
+	copyBootstrapFiles(t, dst)
+	return dst
+}
+
+func copySchemaFiles(t *testing.T, dst string) {
+	t.Helper()
+	src := "../../schemas"
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".schema.json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(src, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dst, entry.Name()), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestValidateBootstrapCommand(t *testing.T) {
+	isolateEnv(t)
+	out, _, err := runCLI(t, []string{"validate-bootstrap", "--schemas", "../../schemas", "../../configs/bootstrap"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "valid: ") || !strings.Contains(out, "../../configs/bootstrap") {
+		t.Fatalf("validate-bootstrap output = %q", out)
+	}
+}
+
+func TestValidateBootstrapTreatsBootstrapDirAsLiteral(t *testing.T) {
+	isolateEnv(t)
+	root := t.TempDir()
+	literal := filepath.Join(root, "prod[1]")
+	if err := os.Mkdir(literal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	copyBootstrapFiles(t, filepath.Join(root, "prod1"))
+	out, stderr, err := runCLI(t, []string{"validate-bootstrap", "--schemas", "../../schemas", literal}, "")
+	if err == nil || !strings.Contains(err.Error(), "missing platform-policy.json") {
+		t.Fatalf("validate-bootstrap err=%v; want literal empty directory rejection", err)
+	}
+	if out != "" {
+		t.Fatalf("stdout=%q; want validation diagnostics only on stderr", out)
+	}
+	if !strings.Contains(stderr, "invalid: ") {
+		t.Fatalf("stderr=%q; want invalid diagnostic", stderr)
+	}
+}
+
+func TestValidateBootstrapTreatsSchemaDirAsLiteral(t *testing.T) {
+	isolateEnv(t)
+	root := t.TempDir()
+	literal := filepath.Join(root, "schemas[1]")
+	if err := os.Mkdir(literal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	copySchemaFiles(t, filepath.Join(root, "schemas1"))
+	_, _, err := runCLI(t, []string{"validate-bootstrap", "--schemas", literal, copyBootstrapDir(t)}, "")
+	if err == nil || !strings.Contains(err.Error(), "expected 20 schemas") {
+		t.Fatalf("validate-bootstrap err=%v; want literal empty schema directory rejection", err)
+	}
+}
+
+func TestValidateBootstrapRejectsLeaseInvariantViolation(t *testing.T) {
+	isolateEnv(t)
+	dir := copyBootstrapDir(t)
+	path := filepath.Join(dir, "platform-policy.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := strings.Replace(string(raw), `"running_lease_ttl_ms": 45000`, `"running_lease_ttl_ms": 1`, 1)
+	if broken == string(raw) {
+		t.Fatal("platform-policy fixture running lease TTL not found")
+	}
+	if err := os.WriteFile(path, []byte(broken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = runCLI(t, []string{"validate-bootstrap", "--schemas", "../../schemas", dir}, "")
+	if err == nil || !strings.Contains(err.Error(), "running_lease_ttl_ms") {
+		t.Fatalf("validate-bootstrap err = %v; want running_lease_ttl_ms rejection", err)
+	}
+}
+
+func TestValidateBootstrapValidation(t *testing.T) {
+	isolateEnv(t)
+	for _, args := range [][]string{
+		{"validate-bootstrap", "../../configs/bootstrap"},
+		{"validate-bootstrap", "--schemas", "../../schemas"},
+		{"validate-bootstrap", "--schemas", "../../schemas", "../../configs/bootstrap", "extra"},
+	} {
+		if _, _, err := runCLI(t, args, ""); err == nil {
+			t.Errorf("%v succeeded; want validation error", args)
+		}
+	}
+}
+
+func TestValidateBootstrapRequiresDirectoryAndPlatformPolicy(t *testing.T) {
+	isolateEnv(t)
+	empty := t.TempDir()
+	noPolicy := copyBootstrapDir(t)
+	notDir := filepath.Join(noPolicy, "platform-policy.json")
+	for _, tc := range []struct {
+		name string
+		dir  string
+		want string
+	}{
+		{"missing", filepath.Join(empty, "missing"), "inspect bootstrap directory"},
+		{"file", notDir, "is not a directory"},
+		{"empty", empty, "missing platform-policy.json"},
+		{"without policy", noPolicy, "missing platform-policy.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.dir == noPolicy {
+				if err := os.Remove(notDir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, _, err := runCLI(t, []string{"validate-bootstrap", "--json", "--schemas", "../../schemas", tc.dir}, "")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v; want %q", err, tc.want)
+			}
+			var report struct {
+				Valid *bool  `json:"valid"`
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(out), &report); err != nil {
+				t.Fatalf("invalid JSON report %q: %v", out, err)
+			}
+			if report.Valid == nil || *report.Valid || !strings.Contains(report.Error, tc.want) {
+				t.Fatalf("unexpected validation report: %s", out)
+			}
+		})
+	}
+}

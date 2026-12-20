@@ -349,3 +349,10 @@ func TestReplayDeadLetterHTTPContractAgainstOpenAPISchema(t *testing.T) {
 		})
 	}
 }
+
+func TestReplayBadInputIsBadRequest(t *testing.T) {
+	err := classifyReplayFailure(webhook.Result{Err: fmt.Errorf("invalid identifier: %w", redisstore.ErrBadInput)})
+	if !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("bad event identifier: %v", err)
+	}
+}

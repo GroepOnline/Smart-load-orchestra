@@ -280,3 +280,27 @@ func TestDLQValidationErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayRequiresExplicitNotFoundProblem(t *testing.T) {
+	for _, raw := range []string{"", "404 page not found", `{"title":"Not Found"}`, `{"code":"ERR_OTHER","failure_class":"not_found"}`} {
+		if !shouldStopOn4xx(http.StatusNotFound, decodeDLQProblem([]byte(raw))) {
+			t.Errorf("ambiguous response %q was counted as already drained", raw)
+		}
+	}
+	if shouldStopOn4xx(http.StatusNotFound, &dlqProblem{Code: "ERR_NOT_FOUND"}) {
+		t.Error("legacy ERR_NOT_FOUND should continue the batch")
+	}
+}
+
+func TestDLQReplayRetryHint(t *testing.T) {
+	isolateEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"title":"Unavailable","retryable":true}`)
+	}))
+	defer server.Close()
+	_, _, err := runCLI(t, []string{"dlq", "replay", "sub_1", "--event-id", "evt_1", "--endpoint", server.URL}, "")
+	if err == nil || !strings.Contains(err.Error(), "retry safely with --event-id evt_1 --idempotency-key cli-dlq-replay-") {
+		t.Fatalf("missing replay hint: %v", err)
+	}
+}

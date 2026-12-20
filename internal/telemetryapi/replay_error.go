@@ -69,8 +69,8 @@ func classifyReplayFailure(result webhook.Result) error {
 			Sentinel:     ErrNotFound,
 			Cause:        result.Err,
 		}
-	case errors.Is(result.Err, redisstore.ErrKey):
-		return fmt.Errorf("%w: invalid subscription id", ErrBadRequest)
+	case errors.Is(result.Err, redisstore.ErrKey), errors.Is(result.Err, redisstore.ErrBadInput):
+		return fmt.Errorf("%w: invalid subscription or event id", ErrBadRequest)
 	case errors.Is(result.Err, webhook.ErrInvalidEndpoint), errors.Is(result.Err, webhook.ErrBlockedAddress):
 		return &ReplayError{
 			HTTPStatus:   http.StatusBadRequest,

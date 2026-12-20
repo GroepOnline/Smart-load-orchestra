@@ -368,10 +368,11 @@ func formatProblemSummary(res *http.Response, body []byte) (string, bool) {
 // a bounded redacted snippet of the response body.
 func responseError(method, path string, res *http.Response, body []byte) error {
 	msg := fmt.Sprintf("%s %s failed: %s", method, path, responseStatusText(res))
-	if summary, ok := formatProblemSummary(res, body); ok {
-		return &httpStatusError{statusCode: res.StatusCode, msg: msg + ": " + summary}
+	snippet, ok := formatProblemSummary(res, body)
+	if !ok {
+		snippet = strings.TrimSpace(redactCredential(string(body)))
 	}
-	if snippet := strings.TrimSpace(redactCredential(string(body))); snippet != "" {
+	if snippet != "" {
 		if len(snippet) > 512 {
 			snippet = snippet[:512] + "..."
 		}
