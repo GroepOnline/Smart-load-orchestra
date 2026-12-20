@@ -17,6 +17,16 @@ Binaries:
 | `cmd/chef-relay` | Headless webhook relay worker; bridges sharded Valkey outbox events (`{ev:<shard>}`) into Valkey Streams (`{ev:<shard>}:stream`) consumer groups, delivers Standard Webhooks v1 signed payloads, isolates retryable failures in per-subscription DLQs (`{dlq:<subId>}`), and serves only `/healthz`, `/readyz`, and `/metrics`. Flags/env: `--config` (`CHEF_RELAY_CONFIG`, default `configs/relay.json`), `--listen` (`CHEF_LISTEN_ADDR`; empty validates config and exits), `--consumer` (`CHEF_RELAY_CONSUMER`), `--log-level` (`CHEF_LOG_LEVEL`); Valkey/secret env: `CHEF_REDIS_ADDR` or `CHEF_REDIS_CLUSTER_ADDRS`, `CHEF_REDIS_TLS_ENABLED`, `CHEF_REDIS_ACL_USER`, `CHEF_REDIS_ACL_PASSWORD`, `CHEF_REDIS_READINESS_TIMEOUT_MS`, `CHEF_SECRET_FILE_ROOT`, `CHEF_VAULT_ADDR`, `CHEF_VAULT_TOKEN`, `CHEF_VAULT_TOKEN_FILE` |
 | `cmd/chef-cli` | Headless operator CLI with `version`, `whoami`, `apply`, `validate`, `validate-bootstrap`, `health`, `ready`, `job`, `system`, `attempt`, `logs`, `enrollment`, `export-config`, `import-config`, `migrate-config`, `import-ci-runners` and `insight` commands; `insight` aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
 
+For Vault-backed signing secrets, configure `CHEF_VAULT_ADDR` and mount a
+read-only token file referenced by `CHEF_VAULT_TOKEN_FILE` for both relay delivery and
+telemetry replay. A nonempty `CHEF_VAULT_TOKEN` overrides the file. Unset it
+before rotating a file-based token and restart the affected processes.
+
+Node enrollment now returns HTTP 202. Only the original JWT subject can
+read the registration. Registrations without an owner must be reviewed by
+the control plane before re-enrollment. A missing or foreign registration
+returns HTTP 404.
+
 Primary store is Valkey 9.x (Redis 7.2+/8.2+ compatible; Redis 8.0 is avoided —
 EOL 1 Dec 2026). All policy, thresholds, timers and limits live as data (Class C);
 protocol constants carry `source:`/`checked:` citations (Class A); only the trust

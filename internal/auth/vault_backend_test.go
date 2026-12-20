@@ -98,8 +98,8 @@ func TestNewVaultBackendFromEnv(t *testing.T) {
 	if gotToken != "vault-inline-tok" {
 		t.Fatalf("X-Vault-Token = %q, want vault-inline-tok", gotToken)
 	}
-	if closer, ok := vb.(io.Closer); ok {
-		_ = closer.Close()
+	if closer, ok := vb.(io.Closer); !ok || closer.Close() != nil {
+		t.Fatal("expected inline-token Vault backend to close cleanly")
 	}
 
 	// Invalid CHEF_VAULT_ADDR URL fails validation.
