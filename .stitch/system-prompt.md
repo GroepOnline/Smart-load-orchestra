@@ -1,5 +1,7 @@
 # Stitch Loop Pre-Push & Proof-of-Compliance (`Smart-load-orchestra`)
 
+Prerequisite on every fresh clone or worktree: run `make hooks-install` once so `.githooks/pre-commit` and `.githooks/pre-push` are active (`core.hooksPath=.githooks`).
+
 Mandatory 5-step checklist before every push (fail-closed; Go + POSIX shell only):
 
 1. **Inspect exact PR diff**:
