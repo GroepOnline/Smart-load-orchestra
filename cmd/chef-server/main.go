@@ -406,48 +406,57 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	pprofSrv, pprofErr := startProfilerServer(cfg)
 	metricsSrv, metricsErr := startMetricsServer(cfg, metrics)
 
-	if err := waitForServeStop(ctx, ln, cfg, serveErr, pprofErr, metricsErr); err != nil {
-		return err
-	}
+	exited, waitErr := waitForServeStop(ctx, ln, cfg, serveErr, pprofErr, metricsErr)
 
 	drain, cancel := drainContext(ctx, cfg.shutdown)
 	defer cancel()
-	if err := srv.Shutdown(drain); err != nil {
-		_ = srv.Close()
-		return fmt.Errorf("shutdown: %w", err)
-	}
-	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	if err := stopAdminServer(drain, "pprof", pprofSrv, pprofErr); err != nil {
-		return err
-	}
-	if err := stopAdminServer(drain, "metrics", metricsSrv, metricsErr); err != nil {
+	if err := stopManagedServers(drain, exited, waitErr, []managedServer{
+		{name: "api", srv: srv, errs: serveErr},
+		{name: "pprof", srv: pprofSrv, errs: pprofErr},
+		{name: "metrics", srv: metricsSrv, errs: metricsErr},
+	}); err != nil {
 		return err
 	}
 	logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "chef-server stopped")
 	return nil
 }
 
-func waitForServeStop(ctx context.Context, ln net.Listener, cfg serverConfig, serveErr, pprofErr, metricsErr <-chan error) error {
+type managedServer struct {
+	name string
+	srv  *http.Server
+	errs <-chan error
+}
+
+func stopManagedServers(drain context.Context, exited string, waitErr error, servers []managedServer) error {
+	errs := []error{waitErr}
+	for _, s := range servers {
+		if s.srv == nil || s.name == exited {
+			continue
+		}
+		errs = append(errs, stopAdminServer(drain, s.name, s.srv, s.errs))
+	}
+	return errors.Join(errs...)
+}
+
+func waitForServeStop(ctx context.Context, ln net.Listener, cfg serverConfig, serveErr, pprofErr, metricsErr <-chan error) (string, error) {
 	select {
 	case err := <-serveErr:
 		if errors.Is(err, http.ErrServerClosed) {
-			return nil
+			return "api", nil
 		}
-		return fmt.Errorf("serve %s: %w", ln.Addr(), err)
+		return "api", fmt.Errorf("serve %s: %w", ln.Addr(), err)
 	case err := <-pprofErr:
 		if errors.Is(err, http.ErrServerClosed) {
-			return nil
+			return "pprof", nil
 		}
-		return fmt.Errorf("serve pprof %s: %w", cfg.pprofLn.Addr(), err)
+		return "pprof", fmt.Errorf("serve pprof %s: %w", cfg.pprofLn.Addr(), err)
 	case err := <-metricsErr:
 		if errors.Is(err, http.ErrServerClosed) {
-			return nil
+			return "metrics", nil
 		}
-		return fmt.Errorf("serve metrics %s: %w", cfg.metricsLn.Addr(), err)
+		return "metrics", fmt.Errorf("serve metrics %s: %w", cfg.metricsLn.Addr(), err)
 	case <-ctx.Done():
-		return nil
+		return "", nil
 	}
 }
 

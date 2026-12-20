@@ -657,3 +657,164 @@ func TestStopAdminServerReportsShutdownTimeout(t *testing.T) {
 	}
 	<-reqDone
 }
+
+func startTestHTTPServer(t *testing.T, handler http.Handler) (net.Listener, *http.Server, <-chan error) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler == nil {
+		handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+	}
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: time.Second,
+	}
+	errs := make(chan error, 1)
+	go func() { errs <- srv.Serve(ln) }()
+	return ln, srv, errs
+}
+
+func assertPortsReleased(t *testing.T, addrs ...string) {
+	t.Helper()
+	for _, addr := range addrs {
+		probe, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatalf("port %s still bound after shutdown: %v", addr, err)
+		}
+		_ = probe.Close()
+	}
+}
+
+func TestWaitForServeStopAndShutdownDoesNotDeadlockOnErrServerClosed(t *testing.T) {
+	for _, exitedName := range []string{"api", "pprof", "metrics"} {
+		t.Run(exitedName, func(t *testing.T) {
+			apiLn, apiSrv, apiErr := startTestHTTPServer(t, nil)
+			pprofLn, pprofSrv, pprofErr := startTestHTTPServer(t, nil)
+			metricsLn, metricsSrv, metricsErr := startTestHTTPServer(t, nil)
+			cfg := serverConfig{pprofLn: pprofLn, metricsLn: metricsLn}
+
+			switch exitedName {
+			case "api":
+				_ = apiSrv.Close()
+			case "pprof":
+				_ = pprofSrv.Close()
+			case "metrics":
+				_ = metricsSrv.Close()
+			}
+
+			exited, waitErr := waitForServeStop(context.Background(), apiLn, cfg, apiErr, pprofErr, metricsErr)
+			if exited != exitedName || waitErr != nil {
+				t.Fatalf("waitForServeStop() = (%q, %v); want (%q, nil)", exited, waitErr, exitedName)
+			}
+
+			drain, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			stopDone := make(chan error, 1)
+			go func() {
+				stopDone <- stopManagedServers(drain, exited, waitErr, []managedServer{
+					{name: "api", srv: apiSrv, errs: apiErr},
+					{name: "pprof", srv: pprofSrv, errs: pprofErr},
+					{name: "metrics", srv: metricsSrv, errs: metricsErr},
+				})
+			}()
+
+			select {
+			case err := <-stopDone:
+				if err != nil {
+					t.Fatalf("stopManagedServers() = %v; want nil", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("stopManagedServers deadlocked after %s exited with http.ErrServerClosed", exitedName)
+			}
+
+			assertPortsReleased(t, apiLn.Addr().String(), pprofLn.Addr().String(), metricsLn.Addr().String())
+		})
+	}
+}
+
+func TestStopManagedServersShutsDownMetricsAfterEarlierShutdownError(t *testing.T) {
+	for _, failingServer := range []string{"api", "pprof"} {
+		t.Run(failingServer+"_shutdown_timeout", func(t *testing.T) {
+			started := make(chan struct{})
+			release := make(chan struct{})
+			defer close(release)
+			blocking := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				close(started)
+				<-release
+				w.WriteHeader(http.StatusOK)
+			})
+
+			var apiHandler, pprofHandler http.Handler
+			if failingServer == "api" {
+				apiHandler = blocking
+			} else {
+				pprofHandler = blocking
+			}
+			apiLn, apiSrv, apiErr := startTestHTTPServer(t, apiHandler)
+			pprofLn, pprofSrv, pprofErr := startTestHTTPServer(t, pprofHandler)
+			metricsLn, metricsSrv, metricsErr := startTestHTTPServer(t, nil)
+
+			targetAddr := pprofLn.Addr().String()
+			if failingServer == "api" {
+				targetAddr = apiLn.Addr().String()
+			}
+			reqDone := make(chan struct{})
+			go func() {
+				defer close(reqDone)
+				resp, reqErr := http.Get("http://" + targetAddr + "/slow")
+				if reqErr == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+			<-started
+
+			drain, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			defer cancel()
+			stopErr := stopManagedServers(drain, "", nil, []managedServer{
+				{name: "api", srv: apiSrv, errs: apiErr},
+				{name: "pprof", srv: pprofSrv, errs: pprofErr},
+				{name: "metrics", srv: metricsSrv, errs: metricsErr},
+			})
+			if !errors.Is(stopErr, context.DeadlineExceeded) {
+				t.Fatalf("stopManagedServers() = %v; want error wrapping context.DeadlineExceeded", stopErr)
+			}
+			if !strings.Contains(stopErr.Error(), "shutdown "+failingServer+":") {
+				t.Fatalf("stopManagedServers() error = %q; want shutdown %s prefix", stopErr.Error(), failingServer)
+			}
+
+			assertPortsReleased(t, apiLn.Addr().String(), pprofLn.Addr().String(), metricsLn.Addr().String())
+			<-reqDone
+		})
+	}
+
+	t.Run("wait_error_still_stops_other_servers", func(t *testing.T) {
+		apiLn, apiSrv, apiErr := startTestHTTPServer(t, nil)
+		pprofLn, pprofSrv, pprofErr := startTestHTTPServer(t, nil)
+		metricsLn, metricsSrv, metricsErr := startTestHTTPServer(t, nil)
+		cfg := serverConfig{pprofLn: pprofLn, metricsLn: metricsLn}
+
+		// Close the underlying listener directly so pprof Serve returns a non-ErrServerClosed error.
+		_ = pprofLn.Close()
+		exited, waitErr := waitForServeStop(context.Background(), apiLn, cfg, apiErr, pprofErr, metricsErr)
+		if exited != "pprof" || waitErr == nil {
+			t.Fatalf("waitForServeStop() = (%q, %v); want (\"pprof\", non-nil)", exited, waitErr)
+		}
+
+		drain, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		stopErr := stopManagedServers(drain, exited, waitErr, []managedServer{
+			{name: "api", srv: apiSrv, errs: apiErr},
+			{name: "pprof", srv: pprofSrv, errs: pprofErr},
+			{name: "metrics", srv: metricsSrv, errs: metricsErr},
+		})
+		if !errors.Is(stopErr, waitErr) {
+			t.Fatalf("stopManagedServers() = %v; want error wrapping %v", stopErr, waitErr)
+		}
+
+		assertPortsReleased(t, apiLn.Addr().String(), pprofLn.Addr().String(), metricsLn.Addr().String())
+	})
+}

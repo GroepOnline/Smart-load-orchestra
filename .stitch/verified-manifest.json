@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "b8424e21de73f8a9df14285b07460b1588151a5e",
   "base_tree_sha": "7f28cac016af6019c79b37db200179231e7d789c",
-  "diff_digest_sha256": "6b1cdf7067f42eae09cb866bcc3a0e46f0d1b801ab713d9700e1c464f7b82fe3",
+  "diff_digest_sha256": "7caae0829835f36563ec44e0f8422f897463326b5290e7a507c9ee11f7b1875b",
   "checks": [
     "build",
     "golangci-lint",
@@ -34,12 +34,12 @@
     {
       "path": "cmd/chef-server/main.go",
       "status": "M",
-      "sha256": "361c0ffbce2e56331ce8e62778cedde14d2aa6fbdd9c4a571caaf7614cb85954"
+      "sha256": "e830c87a8674d95c90179e8b8dc98e08f12aa491b5865d531568a0366948ed12"
     },
     {
       "path": "cmd/chef-server/main_test.go",
       "status": "M",
-      "sha256": "a2dbb0fb4dfa44259489ecbb5891d4ae8fac2847c583a3c401d5503e6a97a066"
+      "sha256": "c006004f52e0a70ed066461cb2d8c1b2bb93df952f159f822e4a36220e915a7d"
     },
     {
       "path": "internal/nodeapi/http.go",
