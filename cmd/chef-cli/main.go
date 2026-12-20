@@ -61,6 +61,7 @@ var commands = map[string]commandFunc{
 	"dlq":                 dlqCmd,
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
 	"import-config":       importConfigCmd,
+	"meta":                metaCmd,
 }
 
 func main() {
@@ -116,6 +117,7 @@ Commands:
   dlq          List dead-lettered webhook deliveries or replay them
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
+  meta         Forward to the shared meta-gate harness (chefgroep-meta-harness)
   help       Show this help
 
 Environment:

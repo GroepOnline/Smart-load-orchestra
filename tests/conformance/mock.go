@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 )
 
 // mockAttempt is the server-side lease record the reference implementation
@@ -254,28 +256,13 @@ func asciiAlphanumeric(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		writeProblem(w, http.StatusInternalServerError, "ERR_INTERNAL", "internal error", "marshal failed")
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write(raw)
-}
-
 func writeProblem(w http.ResponseWriter, status int, code, title, detail string) {
-	raw, err := json.Marshal(map[string]any{
-		"type": "about:blank", "title": title, "status": status,
-		"detail": detail, "code": code,
+	problem.Write(w, problem.Problem{
+		Title:  title,
+		Status: status,
+		Detail: detail,
+		Code:   code,
 	})
-	if err != nil {
-		return
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_, _ = w.Write(raw)
 }
 
 func readBody(r *http.Request) ([]byte, error) {
@@ -635,7 +622,7 @@ func (m *mockState) hEnrollStatus(w http.ResponseWriter, r *http.Request, params
 	if reg.sysID != "" {
 		resp["system_id"] = reg.sysID
 	}
-	writeJSON(w, http.StatusOK, resp)
+	problem.WriteJSON(w, http.StatusOK, resp)
 }
 
 func (m *mockState) hWsTicket(w http.ResponseWriter, r *http.Request, params map[string]string, sub string) {

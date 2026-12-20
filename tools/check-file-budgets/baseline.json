@@ -26,7 +26,6 @@
     "internal/evidencepublish/httpapi.go": 548,
     "internal/httpapi/control/adapter_custom.go": 508,
     "internal/insight/parse.go": 821,
-    "internal/nodeapi/http.go": 503,
     "internal/nodeapi/service.go": 997,
     "internal/observability/tracing.go": 611,
     "internal/redisstore/job_indexes.go": 512,

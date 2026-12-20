@@ -187,6 +187,9 @@ func translateStoreError(err error) error {
 	if mapped := translateAdmissionStoreError(err); mapped != nil {
 		return mapped
 	}
+	if idem, ok := redisstore.ClassifyIdempotencyError(err); ok {
+		return newControlError(idem.Status, ErrorCode(idem.Code), idem.Title, idem.Detail, err)
+	}
 	switch {
 	case errors.Is(err, redisstore.ErrNotFound):
 		return notFound("resource not found", err)
@@ -194,10 +197,6 @@ func translateStoreError(err error) error {
 		return preconditionFailed("resource revision or existence precondition failed", err)
 	case errors.Is(err, redisstore.ErrPreconditionRequired):
 		return preconditionRequired("If-Match precondition is required", err)
-	case errors.Is(err, redisstore.ErrIdempotencyInflight):
-		return conflict(ErrCodeIdempotencyConflict, "idempotency key request in progress", err)
-	case errors.Is(err, redisstore.ErrIdempotencyMismatch):
-		return unprocessable(ErrCodeIdempotencyMismatch, "idempotency key payload mismatch", err)
 	case errors.Is(err, redisstore.ErrLeaseHeld):
 		return conflict(ErrCodeStateConflict, "exclusive lease is currently held", err)
 	case errors.Is(err, redisstore.ErrNoLease):

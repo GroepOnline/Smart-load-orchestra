@@ -2,12 +2,12 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 )
 
@@ -87,16 +87,6 @@ func (a *NodeAuthenticator) Authenticate(ctx context.Context, r *http.Request, t
 	return p, nil
 }
 
-// problem is the RFC 9457 body shared with the generated API contracts
-// (Problem: type, title, status, detail?, instance?, code?).
-type problem struct {
-	Type   string  `json:"type"`
-	Title  string  `json:"title"`
-	Status int     `json:"status"`
-	Detail *string `json:"detail,omitempty"`
-	Code   *string `json:"code,omitempty"`
-}
-
 // bearerToken extracts the RFC 6750 bearer credential from Authorization.
 func bearerToken(r *http.Request) (string, error) {
 	header := r.Header.Get("Authorization")
@@ -126,21 +116,15 @@ func writeProblem(w http.ResponseWriter, err error) {
 			break
 		}
 	}
-	body := problem{
-		Type:   "about:blank",
-		Title:  http.StatusText(status),
-		Status: status,
-		Code:   &code,
-	}
-	if detail != "" {
-		body.Detail = &detail
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
 	if status == http.StatusUnauthorized {
 		w.Header().Set("WWW-Authenticate", "Bearer"+BearerChallenge(err))
 	}
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	problem.Write(w, problem.Problem{
+		Title:  http.StatusText(status),
+		Status: status,
+		Detail: detail,
+		Code:   code,
+	})
 }
 
 // RequireAuthentication wraps next with plane-aware bearer authentication:
