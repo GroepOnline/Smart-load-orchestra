@@ -151,4 +151,8 @@ if [ -f "${repo_root}/go.mod" ]; then
     echo "BLOCKED: go vet ./... failed." >&2
     exit 1
   fi
+  if ! (cd "$repo_root" || exit 1; go run ./tools/check-file-budgets); then
+    echo "BLOCKED: Go file line-budget check failed." >&2
+    exit 1
+  fi
 fi

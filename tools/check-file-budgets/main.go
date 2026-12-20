@@ -1,0 +1,223 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+const (
+	defaultMaxLines     = 500
+	defaultBaselinePath = "tools/check-file-budgets/baseline.json"
+)
+
+var trackedRoots = []string{"cmd", "internal", "tools"}
+
+type baselineFile struct {
+	DefaultMaxLines int            `json:"default_max_lines,omitempty"`
+	Files           map[string]int `json:"files"`
+}
+
+func isCheckedProductionGoFile(relPath string) bool {
+	p := filepath.ToSlash(strings.TrimPrefix(relPath, "./"))
+	if !strings.HasSuffix(p, ".go") {
+		return false
+	}
+	if strings.HasSuffix(p, "_test.go") || strings.HasSuffix(p, ".gen.go") || strings.HasSuffix(p, "_gen.go") {
+		return false
+	}
+	for _, root := range trackedRoots {
+		if strings.HasPrefix(p, root+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func countLines(data []byte) int {
+	if len(data) == 0 {
+		return 0
+	}
+	n := bytes.Count(data, []byte{'\n'})
+	if data[len(data)-1] != '\n' {
+		n++
+	}
+	return n
+}
+
+func loadBaseline(path string) (map[string]int, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read baseline %s: %w", path, err)
+	}
+	var parsed baselineFile
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, fmt.Errorf("parse baseline %s: %w", path, err)
+	}
+	if parsed.Files == nil {
+		return map[string]int{}, nil
+	}
+	normalized := make(map[string]int, len(parsed.Files))
+	for name, limit := range parsed.Files {
+		normalized[filepath.ToSlash(strings.TrimPrefix(name, "./"))] = limit
+	}
+	return normalized, nil
+}
+
+func listTrackedFiles(root string) ([]string, error) {
+	args := append([]string{"-C", root, "ls-files", "-z", "--"}, trackedRoots...)
+	cmd := exec.Command("git", args...)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files in %s: %w", root, err)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	parts := bytes.Split(out, []byte{0})
+	files := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if len(part) == 0 {
+			continue
+		}
+		rel := filepath.ToSlash(string(part))
+		if isCheckedProductionGoFile(rel) {
+			files = append(files, rel)
+		}
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+func countTrackedFiles(root string, files []string) (map[string]int, error) {
+	counts := make(map[string]int, len(files))
+	for _, rel := range files {
+		if !isCheckedProductionGoFile(rel) {
+			continue
+		}
+		fullPath := filepath.Join(root, filepath.FromSlash(rel))
+		info, err := os.Lstat(fullPath)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("stat %s: %w", rel, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(fullPath)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", rel, err)
+		}
+		counts[rel] = countLines(data)
+	}
+	return counts, nil
+}
+
+func validateFileBudget(rel string, lines, maxLines int, capValue int, ratcheted bool) string {
+	if !ratcheted {
+		if lines > maxLines {
+			return fmt.Sprintf("%s: %d lines exceeds default budget of %d lines", rel, lines, maxLines)
+		}
+		return ""
+	}
+	if capValue <= maxLines {
+		return fmt.Sprintf("%s: ratchet cap %d is at or below default budget %d; remove entry from baseline", rel, capValue, maxLines)
+	}
+	if lines > capValue {
+		return fmt.Sprintf("%s: %d lines exceeds ratchet cap of %d lines", rel, lines, capValue)
+	}
+	if lines < capValue {
+		if lines <= maxLines {
+			return fmt.Sprintf("%s: %d lines is now within default budget %d (ratchet cap %d); remove entry from baseline", rel, lines, maxLines, capValue)
+		}
+		return fmt.Sprintf("%s: %d lines is below ratchet cap %d; lower ratchet cap to %d in baseline", rel, lines, capValue, lines)
+	}
+	return ""
+}
+
+func validate(out io.Writer, counts map[string]int, baseline map[string]int, maxLines int) error {
+	names := make([]string, 0, len(counts))
+	for name := range counts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var violations []string
+	for _, rel := range names {
+		capValue, ratcheted := baseline[rel]
+		if msg := validateFileBudget(rel, counts[rel], maxLines, capValue, ratcheted); msg != "" {
+			violations = append(violations, msg)
+		}
+	}
+
+	baselineNames := make([]string, 0, len(baseline))
+	for name := range baseline {
+		baselineNames = append(baselineNames, name)
+	}
+	sort.Strings(baselineNames)
+	for _, rel := range baselineNames {
+		if _, ok := counts[rel]; !ok {
+			violations = append(violations, fmt.Sprintf("%s: stale ratchet entry (file missing or out of scope); remove entry from baseline", rel))
+		}
+	}
+
+	if len(violations) > 0 {
+		for _, msg := range violations {
+			if _, err := fmt.Fprintf(out, "FAIL: %s\n", msg); err != nil {
+				return err
+			}
+		}
+		return fmt.Errorf("file line-budget check failed with %d violation(s)", len(violations))
+	}
+	_, err := fmt.Fprintf(out, "OK: %d production Go files within %d-line budget (%d ratcheted)\n", len(counts), maxLines, len(baseline))
+	return err
+}
+
+func run(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("check-file-budgets", flag.ContinueOnError)
+	flags.SetOutput(out)
+	root := flags.String("root", ".", "repository root directory")
+	maxLines := flags.Int("max-lines", defaultMaxLines, "default maximum lines per production Go file")
+	baselinePath := flags.String("baseline", defaultBaselinePath, "path to JSON ratchet baseline")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || *maxLines <= 0 || *baselinePath == "" {
+		return fmt.Errorf("expected --max-lines > 0, non-empty --baseline, and no positional arguments")
+	}
+
+	resolvedBaseline := *baselinePath
+	if !filepath.IsAbs(resolvedBaseline) {
+		resolvedBaseline = filepath.Join(*root, resolvedBaseline)
+	}
+	baseline, err := loadBaseline(resolvedBaseline)
+	if err != nil {
+		return err
+	}
+	files, err := listTrackedFiles(*root)
+	if err != nil {
+		return err
+	}
+	counts, err := countTrackedFiles(*root, files)
+	if err != nil {
+		return err
+	}
+	return validate(out, counts, baseline, *maxLines)
+}
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
