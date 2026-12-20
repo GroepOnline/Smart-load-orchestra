@@ -197,7 +197,7 @@ jobs:
     name: verify-static (arm64)
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: &arm64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
-    timeout-minutes: 35
+    timeout-minutes: 25
     env: &arm64-verify-env
       EXPECTED_ARCH: arm64
       GOMAXPROCS: "4"
@@ -226,7 +226,7 @@ jobs:
     # OpenAPI and lint pass on the same workflow checkout, in their own budget.
     needs: [native-arm64-static]
     runs-on: *arm64
-    timeout-minutes: 25
+    timeout-minutes: 35
     env: *arm64-verify-env
     steps:
       - *checkout

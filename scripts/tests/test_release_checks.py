@@ -120,7 +120,7 @@ class TriggerScopeContract(unittest.TestCase):
         self.assertEqual(static["runs-on"], native["runs-on"])
         self.assertEqual(static["env"], native["env"])
         self.assertEqual(static["timeout-minutes"], 25)
-        self.assertEqual(native["timeout-minutes"], 25)
+        self.assertEqual(native["timeout-minutes"], 35)
         self.assertEqual(native["name"], "verify (arm64)")
         self.assertIn("native-arm64", JOBS["verify"]["needs"])
         for job, commands, absent in (
