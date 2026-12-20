@@ -526,28 +526,33 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 	if err != nil {
 		return nil, err
 	}
-	var introspector *auth.Introspector
-	if url := os.Getenv("CHEF_AUTH_INTROSPECT_URL"); url != "" {
-		clientID, clientSecret, authMethod, err := readIntrospectAuthFromEnv()
-		if err != nil {
-			return nil, err
-		}
-		introspector, err = auth.NewIntrospector(auth.IntrospectorConfig{
-			URL:                    url,
-			Client:                 client,
-			Timeout:                time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
-			MaxBodyBytes:           cfg.Auth.IntrospectionMaxBodyBytes,
-			Audience:               cfg.Auth.Audience,
-			CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
-			ClientID:               clientID,
-			ClientSecret:           clientSecret,
-			AuthMethod:             authMethod,
-		})
-		if err != nil {
-			return nil, err
-		}
+	introspector, err := introspectorFromEnv(cfg, client)
+	if err != nil {
+		return nil, err
 	}
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
+}
+
+func introspectorFromEnv(cfg controlPlaneFile, client auth.Doer) (*auth.Introspector, error) {
+	url := os.Getenv("CHEF_AUTH_INTROSPECT_URL")
+	if url == "" {
+		return nil, nil
+	}
+	clientID, clientSecret, authMethod, err := readIntrospectAuthFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	return auth.NewIntrospector(auth.IntrospectorConfig{
+		URL:                    url,
+		Client:                 client,
+		Timeout:                time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
+		MaxBodyBytes:           cfg.Auth.IntrospectionMaxBodyBytes,
+		Audience:               cfg.Auth.Audience,
+		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
+		ClientID:               clientID,
+		ClientSecret:           clientSecret,
+		AuthMethod:             authMethod,
+	})
 }
 
 func readIntrospectAuthFromEnv() (clientID, clientSecret, authMethod string, err error) {
@@ -694,6 +699,13 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (aut
 	})
 	if err != nil {
 		return nil, err
+	}
+	introspector, err := introspectorFromEnv(cfg, httpClient)
+	if err != nil {
+		return nil, err
+	}
+	if introspector != nil {
+		return auth.NewIntrospectingAuthenticator(introspector, verifier)
 	}
 	return auth.NewNodeAuthenticator(verifier, nil)
 }
