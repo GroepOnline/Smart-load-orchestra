@@ -36,7 +36,7 @@ runs:
         shellcheck_version="0.11.0"
         ruff_version="0.17.6"
 
-        tmpdir="$(mktemp -d)"
+        tmpdir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/tooling-linters.XXXXXX")"
         trap 'rm -rf "$tmpdir"' EXIT
         if [ "${RUNNER_ENVIRONMENT}" = "self-hosted" ]; then
           cache_root="${SLO_SHARED_CACHE_DIR:-${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}/${actionlint_arch}}"
