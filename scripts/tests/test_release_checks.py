@@ -3,6 +3,7 @@ import ast
 import http.client
 from pathlib import Path
 import subprocess
+import tempfile
 import types
 import unittest
 import urllib.error
@@ -129,6 +130,175 @@ class TriggerScopeContract(unittest.TestCase):
             "github.event_name == 'pull_request' && github.event.pull_request.draft == true",
         )
         self.assertEqual(steps[1]["name"], "Require both architectures and both cluster lanes")
+
+    def test_verify_disk_budget_defers_destructive_prune_when_sibling_lease_active(self):
+        for job_key in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
+            with self.subTest(job=job_key):
+                step_names = [s.get("name") for s in JOBS[job_key]["steps"]]
+                self.assertIn("Scope Go caches to shared host cache", step_names)
+                self.assertIn("Release shared host cache lease", step_names)
+
+        disk_step = next(
+            s for s in JOBS["native-amd64"]["steps"] if s.get("name") == "Keep Go cache inside runner disk budget"
+        )
+        script = disk_step["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_dir = root / "cache"
+            (cache_dir / "go-build").mkdir(parents=True)
+            (cache_dir / "uv-cache").mkdir(parents=True)
+            (cache_dir / ".active-jobs").mkdir(parents=True)
+            (cache_dir / "uv-cache" / "wheel.whl").write_text("wheel")
+            own_lease = cache_dir / ".active-jobs" / "1-1-native-amd64.lease"
+            sibling_lease = cache_dir / ".active-jobs" / "1-1-verify-cluster.lease"
+            own_lease.write_text("1")
+            sibling_lease.write_text("1")
+
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            go_log = root / "go.log"
+            (fake_bin / "df").write_text("#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 11000 9000 55% /'\n")
+            (fake_bin / "df").chmod(0o755)
+            (fake_bin / "go").write_text(f"#!/usr/bin/env bash\necho \"$*\" >> '{go_log}'\n")
+            (fake_bin / "go").chmod(0o755)
+
+            env = {
+                "PATH": f"{fake_bin}:/usr/bin:/bin",
+                "SLO_SHARED_CACHE_DIR": str(cache_dir),
+                "SLO_CACHE_LEASE_FILE": str(own_lease),
+                "GOCACHE": str(cache_dir / "go-build"),
+                "VERIFY_RUNNER_CACHE_BUDGET_MIB": "12288",
+                "VERIFY_RUNNER_MIN_FREE_MIB": "8192",
+            }
+            res = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", script], check=False, env=env, capture_output=True, text=True
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertFalse(go_log.exists(), "go clean must not run while a sibling lease is active")
+            self.assertTrue((cache_dir / "uv-cache" / "wheel.whl").exists())
+
+            sibling_lease.unlink()
+            res2 = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", script], check=False, env=env, capture_output=True, text=True
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertIn("clean -cache", go_log.read_text())
+
+    def test_test_python_action_scopes_uv_cache_by_arch_with_shared_cache_dir(self):
+        action = yaml.safe_load((ROOT / ".github/actions/test-python/action.yml").read_text())
+        run_script = next(s["run"] for s in action["runs"]["steps"] if "run" in s)
+        prefix = run_script.split('venv="$RUNNER_TEMP/tooling-venv"')[0]
+        probe = prefix + '\necho "$UV_CACHE_DIR"\n'
+        for shared_dir, expected_suffix in (
+            ("/tmp/shared-cache", "/amd64/uv-cache"),
+            ("/tmp/shared-cache/amd64", "/amd64/uv-cache"),
+        ):
+            with self.subTest(shared_dir=shared_dir), tempfile.TemporaryDirectory() as tmp:
+                fake_bin = Path(tmp) / "bin"
+                fake_bin.mkdir()
+                (fake_bin / "uname").write_text("#!/usr/bin/env bash\necho x86_64\n")
+                (fake_bin / "uname").chmod(0o755)
+                base = Path(tmp) / shared_dir.lstrip("/")
+                env = {
+                    "PATH": f"{fake_bin}:/usr/bin:/bin",
+                    "RUNNER_ENVIRONMENT": "self-hosted",
+                    "SLO_SHARED_CACHE_DIR": str(base),
+                }
+                res = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", probe], check=False, env=env, capture_output=True, text=True
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                out = res.stdout.strip()
+                self.assertTrue(out.endswith(expected_suffix), out)
+                self.assertNotIn("/amd64/amd64/", out)
+
+    def test_install_tooling_linters_verifies_cached_archives_and_cleans_staged_files(self):
+        action = yaml.safe_load((ROOT / ".github/actions/install-tooling-linters/action.yml").read_text())
+        run_script = action["runs"]["steps"][0]["run"]
+        self.assertIn("fetch_verified_archive", run_script)
+        self.assertIn('bin_dir="${RUNNER_TEMP}/bin"', run_script)
+        self.assertIn("trap cleanup EXIT", run_script)
+        self.assertIn('rm -f "${staged_file}"', run_script)
+
+        # Extract helper definitions and verify tampered cache rejection + EXIT cleanup.
+        helpers_end = run_script.index("fetch_verified_archive \\")
+        helpers = run_script[:helpers_end]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner_temp = root / "runner-temp"
+            runner_temp.mkdir()
+            shared = root / "shared"
+            good_payload = root / "good.tar.gz"
+            good_payload.write_bytes(b"trusted-archive-bytes")
+            good_sha = subprocess.check_output(["sha256sum", str(good_payload)], text=True).split()[0]
+
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            curl_log = root / "curl.log"
+            (fake_bin / "curl").write_text(
+                f"#!/usr/bin/env bash\necho \"$*\" >> '{curl_log}'\n"
+                f"while [ $# -gt 0 ]; do if [ \"$1\" = '-o' ]; then cp '{good_payload}' \"$2\"; exit 0; fi; shift; done\nexit 1\n"
+            )
+            (fake_bin / "curl").chmod(0o755)
+            (fake_bin / "uname").write_text("#!/usr/bin/env bash\necho x86_64\n")
+            (fake_bin / "uname").chmod(0o755)
+
+            cache_name = f"tool_1.0_amd64_{good_sha}.tar.gz"
+            cached_path = shared / "amd64" / "tooling-linters" / "archives" / cache_name
+            cached_path.parent.mkdir(parents=True)
+            cached_path.write_bytes(b"tampered-payload")
+
+            probe = "\n".join(
+                [
+                    helpers,
+                    f'fetch_verified_archive "https://example.invalid/tool.tar.gz" "{good_sha}" "{cache_name}" "${{tmpdir}}/out.tar.gz"',
+                    f'fetch_verified_archive "https://example.invalid/tool.tar.gz" "{good_sha}" "{cache_name}" "${{tmpdir}}/out2.tar.gz"',
+                    "",
+                ]
+            )
+            env = {
+                "PATH": f"{fake_bin}:/usr/bin:/bin",
+                "RUNNER_ENVIRONMENT": "self-hosted",
+                "RUNNER_TEMP": str(runner_temp),
+                "SLO_SHARED_CACHE_DIR": str(shared),
+            }
+            res = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", probe], check=False, env=env, capture_output=True, text=True
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            # First call must reject tampered cache and download; second call must hit verified cache.
+            self.assertEqual(len(curl_log.read_text().strip().splitlines()), 1)
+            self.assertEqual(cached_path.read_bytes(), b"trusted-archive-bytes")
+            self.assertEqual(list(cached_path.parent.glob("*.tmp.*")), [])
+
+    def test_verify_workflow_scopes_tmpdir_and_gotmpdir_to_runner_temp(self):
+        verify = yaml.safe_load((ROOT / ".github/workflows/verify.yml").read_text())
+        for job_name in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
+            steps = verify["jobs"][job_name]["steps"]
+            setup_go = next(s for s in steps if str(s.get("uses", "")).startswith("actions/setup-go@"))
+            self.assertEqual(setup_go.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
+            self.assertEqual(setup_go.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
+
+            scope_step = next(s for s in steps if s.get("name") == "Scope Go caches to shared host cache")
+            self.assertIn('echo "GOTMPDIR=$RUNNER_TEMP"', scope_step["run"])
+            self.assertIn('echo "TMPDIR=$RUNNER_TEMP"', scope_step["run"])
+
+        for step_name in (
+            "Build release binaries",
+            "Run non-cluster verification phases",
+            "Generate Cobertura coverage report",
+        ):
+            step = next(s for s in verify["jobs"]["native-amd64"]["steps"] if s.get("name") == step_name)
+            self.assertEqual(step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
+            self.assertEqual(step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
+
+        cluster_step = next(
+            s
+            for s in verify["jobs"]["verify-cluster"]["steps"]
+            if s.get("name") == "Run cumulative cluster integration (testcontainers)"
+        )
+        self.assertEqual(cluster_step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
+        self.assertEqual(cluster_step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
 
 
 class ReleaseWorkflowContract(unittest.TestCase):

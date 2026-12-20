@@ -2,10 +2,13 @@ package observability
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 )
+
+var healthMarshalFallback = []byte(`{"status":"error"}`)
 
 // CheckFunc probes one readiness dependency; a nil error means the check
 // passes. Checks run on every /readyz request (and optionally at /metrics
@@ -52,10 +55,10 @@ func NewHealth(planes []string, checks []Check) (*Health, error) {
 // planes. Liveness intentionally runs no checks — a running process is alive
 // even while dependencies flap.
 func (h *Health) Live(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	problem.WriteJSONFallback(w, http.StatusOK, map[string]any{
 		"status": "ok",
 		"planes": h.planes,
-	})
+	}, http.StatusInternalServerError, healthMarshalFallback)
 }
 
 // Ready implements GET /readyz: it runs every configured check and answers 200
@@ -75,10 +78,10 @@ func (h *Health) Ready(w http.ResponseWriter, r *http.Request) {
 			detail[name] = "ok"
 		}
 	}
-	writeJSON(w, code, map[string]any{
+	problem.WriteJSONFallback(w, code, map[string]any{
 		"status": status,
 		"checks": detail,
-	})
+	}, http.StatusInternalServerError, healthMarshalFallback)
 }
 
 // CheckAll runs every readiness check once and returns per-name outcomes; it
@@ -89,15 +92,4 @@ func (h *Health) CheckAll(ctx context.Context) map[string]error {
 		results[check.Name] = check.Func(ctx)
 	}
 	return results
-}
-
-func writeJSON(w http.ResponseWriter, code int, body any) {
-	data, err := json.Marshal(body)
-	if err != nil {
-		code = http.StatusInternalServerError
-		data = []byte(`{"status":"error"}`)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	_, _ = w.Write(data)
 }
