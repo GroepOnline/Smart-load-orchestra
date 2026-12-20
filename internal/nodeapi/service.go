@@ -87,9 +87,12 @@ type ArtifactPresignRequest struct {
 }
 
 // PresignedArtifact is a time-bounded presigned object storage URL.
+// StorageKey carries the resolved Guard object key internally for Valkey
+// artifact indexing and is never serialized into the HTTP response.
 type PresignedArtifact struct {
-	URL       string    `json:"url"`
-	ExpiresAt time.Time `json:"expires_at"`
+	URL        string    `json:"url"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	StorageKey string    `json:"-"`
 }
 
 // ArtifactPresigner signs STS-scoped GET/PUT artifact URLs for an active
