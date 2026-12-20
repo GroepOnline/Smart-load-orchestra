@@ -4,8 +4,13 @@ import json
 import re
 import sys
 
-
-VERIFY_CHECKS = {"verify", "verify (amd64)", "verify (arm64)", "verify-cluster", "verify-cluster (arm64)"}
+VERIFY_CHECKS = {
+    "verify",
+    "verify (amd64)",
+    "verify (arm64)",
+    "verify-cluster",
+    "verify-cluster (arm64)",
+}
 VALID_PROFILE_RE = re.compile(r"m[0-4]")
 
 
@@ -14,7 +19,10 @@ def check_runs(target_sha: str) -> int:
     latest = {}
     for line in sys.stdin:
         run = json.loads(line)
-        if run.get("head_sha") != target_sha or (run.get("app") or {}).get("slug") != "github-actions":
+        if (
+            run.get("head_sha") != target_sha
+            or (run.get("app") or {}).get("slug") != "github-actions"
+        ):
             continue
         name = run["name"]
         # A newer queued check supersedes an earlier success even without a timestamp.
@@ -59,7 +67,9 @@ def main() -> int:
     if evidence.get("run_id") != args.run_id:
         problems.append("run_id does not match the selected verification run")
     checks = evidence.get("required_checks")
-    if not isinstance(checks, list) or not all(name in checks for name in VERIFY_CHECKS):
+    if not isinstance(checks, list) or not all(
+        name in checks for name in VERIFY_CHECKS
+    ):
         problems.append("required_checks does not cover every verification job")
     profile = evidence.get("profile", "")
     if not isinstance(profile, str) or not VALID_PROFILE_RE.fullmatch(profile):
@@ -71,7 +81,9 @@ def main() -> int:
             actual_rank = int(profile[1:])
             expected_rank = int(args.expected_profile[1:])
             if actual_rank < expected_rank:
-                problems.append(f"tag requires at least {args.expected_profile}, evidence has {profile}")
+                problems.append(
+                    f"tag requires at least {args.expected_profile}, evidence has {profile}"
+                )
 
     if problems:
         print("invalid milestone release evidence:", file=sys.stderr)
