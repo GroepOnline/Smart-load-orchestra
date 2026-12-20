@@ -10,7 +10,10 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 SENTINEL_PATH = REPO / "scripts" / "error_to_insight_sentinel.py"
-spec = importlib.util.spec_from_file_location("error_to_insight_sentinel", SENTINEL_PATH)
+spec = importlib.util.spec_from_file_location(
+    "error_to_insight_sentinel", SENTINEL_PATH
+)
+assert spec is not None and spec.loader is not None
 sentinel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sentinel)
 
@@ -52,7 +55,9 @@ class ExactSentinelEvidenceTests(unittest.TestCase):
 
     def test_other_failure_disables_sentinel_only(self):
         other = {"name": "verify (amd64)", "conclusion": "failure", "steps": []}
-        self.assertFalse(sentinel.classify_sentinel_only(RUN, [SENTINEL_JOB, other], True))
+        self.assertFalse(
+            sentinel.classify_sentinel_only(RUN, [SENTINEL_JOB, other], True)
+        )
 
 
 class MalformedEvidenceTests(unittest.TestCase):
@@ -66,30 +71,44 @@ class MalformedEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sentinel.validate_jobs_payload({"jobs": [None], "total_count": 1})
         with self.assertRaises(ValueError):
-            sentinel.validate_jobs_payload({"jobs": [{"id": 1, "steps": None}], "total_count": 1})
+            sentinel.validate_jobs_payload(
+                {"jobs": [{"id": 1, "steps": None}], "total_count": 1}
+            )
         with self.assertRaises(ValueError):
-            sentinel.validate_jobs_payload({"jobs": [{"id": 1, "steps": [None]}], "total_count": 1})
+            sentinel.validate_jobs_payload(
+                {"jobs": [{"id": 1, "steps": [None]}], "total_count": 1}
+            )
         with self.assertRaises(ValueError):
-            sentinel.exact_failed_step_names({"name": "verify", "conclusion": "failure", "steps": None})
+            sentinel.exact_failed_step_names(
+                {"name": "verify", "conclusion": "failure", "steps": None}
+            )
         with self.assertRaises(ValueError):
-            sentinel.exact_failed_step_names({"name": "verify", "conclusion": "failure", "steps": [None]})
+            sentinel.exact_failed_step_names(
+                {"name": "verify", "conclusion": "failure", "steps": [None]}
+            )
 
     def test_cli_writes_false_for_malformed_event_root(self):
         self.assert_cli_output(json.dumps([]), "false")
 
     def test_cli_writes_false_for_malformed_jobs_payload(self):
         event = {"workflow_run": dict(RUN)}
-        with mock.patch.object(sentinel, "fetch_jobs", side_effect=ValueError("jobs response is incomplete")):
+        with mock.patch.object(
+            sentinel,
+            "fetch_jobs",
+            side_effect=ValueError("jobs response is incomplete"),
+        ):
             self.assert_cli_output(json.dumps(event), "false")
 
     def test_cli_writes_true_only_for_trusted_exact_sentinel(self):
         event = {"workflow_run": dict(RUN)}
-        with mock.patch.object(sentinel, "fetch_jobs", return_value=[SENTINEL_JOB]), mock.patch.object(
-            sentinel, "sentinel_trust_for", return_value=True
+        with (
+            mock.patch.object(sentinel, "fetch_jobs", return_value=[SENTINEL_JOB]),
+            mock.patch.object(sentinel, "sentinel_trust_for", return_value=True),
         ):
             self.assert_cli_output(json.dumps(event), "true")
-        with mock.patch.object(sentinel, "fetch_jobs", return_value=[SENTINEL_JOB]), mock.patch.object(
-            sentinel, "sentinel_trust_for", return_value=False
+        with (
+            mock.patch.object(sentinel, "fetch_jobs", return_value=[SENTINEL_JOB]),
+            mock.patch.object(sentinel, "sentinel_trust_for", return_value=False),
         ):
             self.assert_cli_output(json.dumps(event), "false")
 
@@ -134,12 +153,21 @@ class JobsPaginationTests(unittest.TestCase):
 
         urls = []
 
-        def fake_request(url, token, accept="application/vnd.github+json", max_bytes=sentinel.MAX_JOBS_BYTES):
+        def fake_request(
+            url,
+            token,
+            accept="application/vnd.github+json",
+            max_bytes=sentinel.MAX_JOBS_BYTES,
+        ):
             urls.append(url)
-            page = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["page"][0])
+            page = int(
+                urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["page"][0]
+            )
             return payload(page)
 
-        with mock.patch.object(sentinel, "github_json_request", side_effect=fake_request):
+        with mock.patch.object(
+            sentinel, "github_json_request", side_effect=fake_request
+        ):
             jobs = sentinel.fetch_jobs("o/r", 123, "token")
         self.assertEqual(len(jobs), total)
         self.assertEqual(len(urls), 2)
@@ -148,29 +176,51 @@ class JobsPaginationTests(unittest.TestCase):
 
     def test_fetch_jobs_rejects_duplicate_job_ids_across_pages(self):
         pages = {
-            1: {"total_count": 101, "jobs": [{"id": index, "steps": []} for index in range(1, 101)]},
+            1: {
+                "total_count": 101,
+                "jobs": [{"id": index, "steps": []} for index in range(1, 101)],
+            },
             2: {"total_count": 101, "jobs": [{"id": 100, "steps": []}]},
         }
 
-        def fake_request(url, token, accept="application/vnd.github+json", max_bytes=sentinel.MAX_JOBS_BYTES):
+        def fake_request(
+            url,
+            token,
+            accept="application/vnd.github+json",
+            max_bytes=sentinel.MAX_JOBS_BYTES,
+        ):
             page = int(url.rsplit("page=", 1)[1])
             return json.dumps(pages[page]).encode()
 
-        with mock.patch.object(sentinel, "github_json_request", side_effect=fake_request):
+        with mock.patch.object(
+            sentinel, "github_json_request", side_effect=fake_request
+        ):
             with self.assertRaisesRegex(ValueError, "repeats a job id"):
                 sentinel.fetch_jobs("o/r", 123, "token")
 
     def test_fetch_jobs_rejects_total_count_mutation_between_pages(self):
         responses = {
-            1: {"total_count": 101, "jobs": [{"id": index, "steps": []} for index in range(1, 101)]},
+            1: {
+                "total_count": 101,
+                "jobs": [{"id": index, "steps": []} for index in range(1, 101)],
+            },
             2: {"total_count": 102, "jobs": [{"id": 100, "steps": []}]},
         }
 
-        def fake_request(url, token, accept="application/vnd.github+json", max_bytes=sentinel.MAX_JOBS_BYTES):
-            page = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["page"][0])
+        def fake_request(
+            url,
+            token,
+            accept="application/vnd.github+json",
+            max_bytes=sentinel.MAX_JOBS_BYTES,
+        ):
+            page = int(
+                urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["page"][0]
+            )
             return json.dumps(responses[page]).encode()
 
-        with mock.patch.object(sentinel, "github_json_request", side_effect=fake_request):
+        with mock.patch.object(
+            sentinel, "github_json_request", side_effect=fake_request
+        ):
             with self.assertRaisesRegex(ValueError, "total_count changed"):
                 sentinel.fetch_jobs("o/r", 123, "token")
 
@@ -209,15 +259,24 @@ class GitHubRequestHardeningTests(unittest.TestCase):
             handlers.extend(args)
             return Opener()
 
-        with mock.patch.object(sentinel.urllib.request, "build_opener", side_effect=fake_build_opener):
-            self.assertEqual(sentinel.github_json_request("https://api.github.com/test", "token"), payload)
+        with mock.patch.object(
+            sentinel.urllib.request, "build_opener", side_effect=fake_build_opener
+        ):
+            self.assertEqual(
+                sentinel.github_json_request("https://api.github.com/test", "token"),
+                payload,
+            )
         self.assertTrue(any(handler is sentinel.NoRedirect for handler in handlers))
-        self.assertIsNone(sentinel.NoRedirect().redirect_request(None, None, None, None, None, None))
+        self.assertIsNone(
+            sentinel.NoRedirect().redirect_request(None, None, None, None, None, None)
+        )
         request = captured["request"]
         self.assertEqual(request.get_header("Authorization"), "Bearer token")
         self.assertEqual(request.get_header("Accept"), "application/vnd.github+json")
         self.assertEqual(request.get_header("X-github-api-version"), "2026-03-10")
-        self.assertEqual(request.get_header("User-agent"), "chefgroep-exec-insight/0.1.0")
+        self.assertEqual(
+            request.get_header("User-agent"), "chefgroep-exec-insight/0.1.0"
+        )
         self.assertEqual(captured["timeout"], 30)
         self.assertEqual(captured["limit"], sentinel.MAX_JOBS_BYTES + 1)
 
@@ -236,9 +295,13 @@ class GitHubRequestHardeningTests(unittest.TestCase):
             def open(self, request, timeout):
                 return Response()
 
-        with mock.patch.object(sentinel.urllib.request, "build_opener", return_value=Opener()):
+        with mock.patch.object(
+            sentinel.urllib.request, "build_opener", return_value=Opener()
+        ):
             with self.assertRaisesRegex(ValueError, "bounded size"):
-                sentinel.github_json_request("https://api.github.com/test", "token", max_bytes=3)
+                sentinel.github_json_request(
+                    "https://api.github.com/test", "token", max_bytes=3
+                )
 
     def test_read_bounded_file_rejects_overlarge_input(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -249,9 +312,13 @@ class GitHubRequestHardeningTests(unittest.TestCase):
                 sentinel.read_bounded_file(path, 2, "test input")
 
     def test_fetch_head_workflow_uses_raw_bounded_exact_sha_endpoint(self):
-        with mock.patch.object(sentinel, "github_json_request", return_value=b"workflow") as request:
+        with mock.patch.object(
+            sentinel, "github_json_request", return_value=b"workflow"
+        ) as request:
             self.assertEqual(
-                sentinel.fetch_head_workflow("o/r", ".github/workflows/verify.yml", "a" * 40, "token"),
+                sentinel.fetch_head_workflow(
+                    "o/r", ".github/workflows/verify.yml", "a" * 40, "token"
+                ),
                 b"workflow",
             )
         request.assert_called_once_with(
@@ -262,10 +329,20 @@ class GitHubRequestHardeningTests(unittest.TestCase):
         )
 
     def test_fetch_head_workflow_rejects_non_exact_sha_refs(self):
-        for invalid in (None, "", "a" * 39, "a" * 41, "g" * 40, "A" * 40, "refs/heads/main"):
+        for invalid in (
+            None,
+            "",
+            "a" * 39,
+            "a" * 41,
+            "g" * 40,
+            "A" * 40,
+            "refs/heads/main",
+        ):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
-                    sentinel.fetch_head_workflow("o/r", ".github/workflows/verify.yml", invalid, "token")
+                    sentinel.fetch_head_workflow(
+                        "o/r", ".github/workflows/verify.yml", invalid, "token"
+                    )
 
 
 def canonical_workflow_bytes(filename="verify.yml"):
@@ -286,11 +363,15 @@ def write_contract_files(root, workflow_data=None, script_data=None):
     write_default_workflow(
         root,
         "error-to-insight.yml",
-        canonical_workflow_bytes("error-to-insight.yml") if workflow_data is None else workflow_data,
+        canonical_workflow_bytes("error-to-insight.yml")
+        if workflow_data is None
+        else workflow_data,
     )
     script_target = Path(root) / "scripts" / "error_to_insight_sentinel.py"
     script_target.parent.mkdir(parents=True, exist_ok=True)
-    script_target.write_bytes(canonical_script_bytes() if script_data is None else script_data)
+    script_target.write_bytes(
+        canonical_script_bytes() if script_data is None else script_data
+    )
 
 
 def write_trust_config(root):
@@ -306,9 +387,13 @@ class TrustedWorkflowTests(unittest.TestCase):
             write_default_workflow(tmp, "verify.yml", workflow)
             write_contract_files(tmp)
             write_trust_config(tmp)
-            with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
+            with mock.patch.object(
+                sentinel, "fetch_head_workflow", return_value=workflow
+            ):
                 self.assertTrue(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
-            with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow + b"# mutation\n"):
+            with mock.patch.object(
+                sentinel, "fetch_head_workflow", return_value=workflow + b"# mutation\n"
+            ):
                 self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
 
     def test_default_workflow_drift_is_not_trusted_even_when_head_matches_it(self):
@@ -317,42 +402,60 @@ class TrustedWorkflowTests(unittest.TestCase):
             write_default_workflow(tmp, "verify.yml", workflow)
             write_contract_files(tmp)
             write_trust_config(tmp)
-            with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
+            with mock.patch.object(
+                sentinel, "fetch_head_workflow", return_value=workflow
+            ):
                 self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
 
     def test_contract_workflow_drift_is_not_trusted(self):
         workflow = canonical_workflow_bytes()
         with tempfile.TemporaryDirectory() as tmp:
             write_default_workflow(tmp, "verify.yml", workflow)
-            write_contract_files(tmp, workflow_data=canonical_workflow_bytes("error-to-insight.yml") + b"# drift\n")
+            write_contract_files(
+                tmp,
+                workflow_data=canonical_workflow_bytes("error-to-insight.yml")
+                + b"# drift\n",
+            )
             write_trust_config(tmp)
             with self.assertRaisesRegex(ValueError, "contract workflow"):
                 sentinel.trusted_workflow_digests(tmp)
-            with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
+            with mock.patch.object(
+                sentinel, "fetch_head_workflow", return_value=workflow
+            ):
                 self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
 
         with tempfile.TemporaryDirectory() as tmp:
             write_default_workflow(tmp, "verify.yml", workflow)
             write_contract_files(tmp)
-            config = json.loads((REPO / sentinel.SENTINEL_TRUST_CONFIG).read_text(encoding="utf-8"))
-            config["contract_workflows"][".github/workflows/error-to-insight.yml"] = "0" * 64
+            config = json.loads(
+                (REPO / sentinel.SENTINEL_TRUST_CONFIG).read_text(encoding="utf-8")
+            )
+            config["contract_workflows"][".github/workflows/error-to-insight.yml"] = (
+                "0" * 64
+            )
             target = Path(tmp) / sentinel.SENTINEL_TRUST_CONFIG
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(json.dumps(config), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "contract workflow"):
                 sentinel.trusted_workflow_digests(tmp)
-            with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
+            with mock.patch.object(
+                sentinel, "fetch_head_workflow", return_value=workflow
+            ):
                 self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
 
     def test_contract_script_drift_is_not_trusted(self):
         workflow = canonical_workflow_bytes()
         with tempfile.TemporaryDirectory() as tmp:
             write_default_workflow(tmp, "verify.yml", workflow)
-            write_contract_files(tmp, script_data=canonical_script_bytes() + b"# drift\n")
+            write_contract_files(
+                tmp, script_data=canonical_script_bytes() + b"# drift\n"
+            )
             write_trust_config(tmp)
             with self.assertRaisesRegex(ValueError, "contract script"):
                 sentinel.trusted_workflow_digests(tmp)
-            with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
+            with mock.patch.object(
+                sentinel, "fetch_head_workflow", return_value=workflow
+            ):
                 self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
 
     def test_pinned_digests_match_canonical_workflows(self):
@@ -390,7 +493,9 @@ class TrustedWorkflowTests(unittest.TestCase):
             write_trust_config(tmp)
             target = Path(tmp) / sentinel.SENTINEL_TRUST_CONFIG
             target.write_text(nested, encoding="utf-8")
-            with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
+            with mock.patch.object(
+                sentinel, "fetch_head_workflow", return_value=workflow
+            ):
                 self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
 
     def test_malformed_trust_config_fails_open(self):
@@ -407,24 +512,38 @@ class TrustedWorkflowTests(unittest.TestCase):
                     target = Path(tmp) / sentinel.SENTINEL_TRUST_CONFIG
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(raw_config, encoding="utf-8")
-                    with mock.patch.object(sentinel, "fetch_head_workflow", return_value=workflow):
-                        self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
+                    with mock.patch.object(
+                        sentinel, "fetch_head_workflow", return_value=workflow
+                    ):
+                        self.assertFalse(
+                            sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp)
+                        )
 
     def test_same_display_name_on_another_workflow_path_is_not_trusted(self):
         wrong_path = {**RUN, "path": ".github/workflows/copycat.yml"}
         with tempfile.TemporaryDirectory() as tmp:
             write_default_workflow(tmp, "verify.yml", canonical_workflow_bytes())
             write_trust_config(tmp)
-            with mock.patch.object(sentinel, "fetch_head_workflow", side_effect=AssertionError("must not fetch")):
-                self.assertFalse(sentinel.sentinel_trust_for(wrong_path, "o/r", "token", tmp))
-                evidence = sentinel.sentinel_trust_evidence(wrong_path, "o/r", "token", tmp)
+            with mock.patch.object(
+                sentinel,
+                "fetch_head_workflow",
+                side_effect=AssertionError("must not fetch"),
+            ):
+                self.assertFalse(
+                    sentinel.sentinel_trust_for(wrong_path, "o/r", "token", tmp)
+                )
+                evidence = sentinel.sentinel_trust_evidence(
+                    wrong_path, "o/r", "token", tmp
+                )
         self.assertFalse(evidence["sentinel_trusted"])
         self.assertNotIn("sentinel_workflow_path", evidence)
         self.assertNotIn("sentinel_workflow_sha256", evidence)
 
     def test_oversized_default_workflow_records_bounded_evidence_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            write_default_workflow(tmp, "verify.yml", b"x" * (sentinel.MAX_WORKFLOW_BYTES + 1))
+            write_default_workflow(
+                tmp, "verify.yml", b"x" * (sentinel.MAX_WORKFLOW_BYTES + 1)
+            )
             write_trust_config(tmp)
             evidence = sentinel.sentinel_trust_evidence(RUN, "o/r", "token", tmp)
         self.assertFalse(evidence["sentinel_trusted"])
@@ -432,12 +551,19 @@ class TrustedWorkflowTests(unittest.TestCase):
 
     def test_missing_default_workflow_records_evidence_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(sentinel, "fetch_head_workflow", side_effect=AssertionError("must not fetch")):
+            with mock.patch.object(
+                sentinel,
+                "fetch_head_workflow",
+                side_effect=AssertionError("must not fetch"),
+            ):
                 evidence = sentinel.sentinel_trust_evidence(RUN, "o/r", "token", tmp)
         self.assertFalse(evidence["sentinel_trusted"])
-        self.assertEqual(evidence["sentinel_workflow_evidence_error"], "FileNotFoundError")
+        self.assertEqual(
+            evidence["sentinel_workflow_evidence_error"], "FileNotFoundError"
+        )
         self.assertNotIn("sentinel_workflow_path", evidence)
         self.assertNotIn("sentinel_workflow_sha256", evidence)
+
 
 if __name__ == "__main__":
     unittest.main()
