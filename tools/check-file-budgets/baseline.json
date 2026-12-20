@@ -8,7 +8,6 @@
     "cmd/chef-bridge/parity.go": 688,
     "cmd/chef-bridge/parity_project.go": 727,
     "cmd/chef-bridge/policy.go": 555,
-    "cmd/chef-bridge/workflow_binding.go": 1548,
     "cmd/chef-bridge/workflow_classification.go": 605,
     "cmd/chef-bridge/workflow_filter.go": 616,
     "cmd/chef-bridge/workflow_if.go": 546,
