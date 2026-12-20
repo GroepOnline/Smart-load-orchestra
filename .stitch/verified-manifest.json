@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "14d987a019eff3735c02929b3a67fda08fa8e80a",
-  "base_tree_sha": "d591725c81004cf7afaad6767c05d1b23226a9d5",
-  "diff_digest_sha256": "c49710ba532dc4278821b07937e62b630b5c8a4e9f70036c6144ea31cf4ddb84",
+  "base_sha": "b8424e21de73f8a9df14285b07460b1588151a5e",
+  "base_tree_sha": "7f28cac016af6019c79b37db200179231e7d789c",
+  "diff_digest_sha256": "6b1cdf7067f42eae09cb866bcc3a0e46f0d1b801ab713d9700e1c464f7b82fe3",
   "checks": [
     "build",
     "golangci-lint",
