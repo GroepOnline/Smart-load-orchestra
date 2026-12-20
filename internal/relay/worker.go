@@ -22,7 +22,7 @@ import (
 // events into per-shard Valkey Streams.
 type OutboxStore interface {
 	Pending(ctx context.Context, shard int64, afterID string, limit int) ([]domain.Event, error)
-	BridgeToStream(ctx context.Context, shard int, events []domain.Event) (int64, error)
+	BridgeToStream(ctx context.Context, shard int, events []domain.Event, streamMaxLen int64) (int64, error)
 }
 
 // DestinationStore reads configured WebhookDestination entities.
@@ -70,6 +70,8 @@ type Worker struct {
 	shards        []int
 	logger        *slog.Logger
 	metrics       *Metrics
+	destCache     *destinationCache
+	deliverySem   chan struct{}
 	reclaimMu     sync.Mutex
 	reclaimStarts map[int]string
 }
@@ -97,14 +99,17 @@ func NewWorker(cfg Config, deps Dependencies) (*Worker, error) {
 	if metrics == nil {
 		metrics = NewMetrics()
 	}
-	return &Worker{
+	w := &Worker{
 		cfg:           cfg,
 		deps:          deps,
 		shards:        shards,
 		logger:        logger,
 		metrics:       metrics,
+		deliverySem:   make(chan struct{}, cfg.MaxConcurrentDeliveries),
 		reclaimStarts: make(map[int]string, len(shards)),
-	}, nil
+	}
+	w.destCache = newDestinationCache(cfg.DestinationCacheTTL, cfg.WorkerShutdownTimeout, w.scanDestinations, nil)
+	return w, nil
 }
 
 // Metrics returns the worker's delivery metrics tracker.
@@ -152,7 +157,7 @@ func (w *Worker) BridgeShard(ctx context.Context, shard int) (int64, error) {
 	if len(events) == 0 {
 		return 0, nil
 	}
-	bridged, err := w.deps.Outbox.BridgeToStream(ctx, shard, events)
+	bridged, err := w.deps.Outbox.BridgeToStream(ctx, shard, events, w.cfg.StreamMaxLen)
 	if err != nil {
 		return 0, fmt.Errorf("relay: bridge outbox shard %d: %w", shard, err)
 	}
@@ -278,24 +283,8 @@ func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey 
 	if err != nil {
 		return err
 	}
-	for _, dest := range destinations {
-		if !slices.Contains(dest.EventTypes, ev.Type) {
-			continue
-		}
-		del := webhook.Delivery{
-			ID:         ev.ID,
-			Endpoint:   dest.Endpoint,
-			EventType:  ev.Type,
-			Payload:    []byte(rawPayload),
-			SecretRefs: dest.SecretRefs,
-		}
-		res, dlqErr := w.deps.Deliverer.DeliverWithRetries(ctx, dest.ID, del, w.cfg.MaxDeliveryAttempts)
-		if dlqErr != nil {
-			w.logger.LogAttrs(ctx, slog.LevelError, "relay failed to store dead letter; leaving stream entry pending",
-				slog.String("destination_id", dest.ID), slog.String("event_id", ev.ID), slog.String("error", dlqErr.Error()))
-			return dlqErr
-		}
-		w.recordOutcome(ctx, dest.ID, ev.ID, res)
+	if err := w.deliverFanOut(ctx, ev, rawPayload, destinations); err != nil {
+		return err
 	}
 	if err := c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err(); err != nil {
 		return fmt.Errorf("relay: xack %q %q: %w", streamKey, msg.ID, err)
@@ -303,27 +292,11 @@ func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey 
 	return nil
 }
 
-func (w *Worker) recordOutcome(ctx context.Context, subID, eventID string, res webhook.Result) {
-	switch {
-	case res.OK:
-		w.metrics.RecordDelivery(subID, OutcomeOK)
-	case res.Retryable:
-		w.metrics.RecordDelivery(subID, OutcomeRetryableDLQ)
-		w.logger.LogAttrs(ctx, slog.LevelWarn, "webhook delivery dead-lettered",
-			slog.String("destination_id", subID),
-			slog.String("event_id", eventID),
-			slog.Int("attempt_count", w.cfg.MaxDeliveryAttempts),
-			slog.Int("status_code", res.StatusCode))
-	default:
-		w.metrics.RecordDelivery(subID, OutcomePermanentError)
-		w.logger.LogAttrs(ctx, slog.LevelWarn, "webhook delivery permanently failed",
-			slog.String("destination_id", subID),
-			slog.String("event_id", eventID),
-			slog.Int("status_code", res.StatusCode))
-	}
+func (w *Worker) loadDestinations(ctx context.Context) ([]domain.WebhookDestination, error) {
+	return w.destCache.Get(ctx)
 }
 
-func (w *Worker) loadDestinations(ctx context.Context) ([]domain.WebhookDestination, error) {
+func (w *Worker) scanDestinations(ctx context.Context) ([]domain.WebhookDestination, error) {
 	var all []domain.WebhookDestination
 	cursor := ""
 	for {

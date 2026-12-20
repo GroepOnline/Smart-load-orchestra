@@ -22,11 +22,14 @@ type DeliveryClient interface {
 // breaker, and Standard Webhooks v1 dual-signing invariants. Each subscription
 // isolates its dead-letter state in its own "{dlq:<subId>}" Valkey hash.
 type SubscriptionDispatcher struct {
-	client   httpDoer
-	resolve  SecretResolver
-	slots    redisstore.SlotClientProvider
-	writePin redisstore.Pin
-	now      func() time.Time
+	client      httpDoer
+	resolve     SecretResolver
+	slots       redisstore.SlotClientProvider
+	writePin    redisstore.Pin
+	now         func() time.Time
+	retryPolicy RetryPolicy
+	randInt64N  func(int64) int64
+	sleep       func(context.Context, time.Duration) error
 
 	gateMu  sync.Mutex
 	replays map[string]*replayCall
@@ -35,7 +38,7 @@ type SubscriptionDispatcher struct {
 // NewSubscriptionDispatcher constructs a production SubscriptionDispatcher
 // backed by the SSRF-safe, circuit-breaking httpclient transport and
 // per-subscription Valkey DLQ hashes.
-func NewSubscriptionDispatcher(version string, resolve SecretResolver, slots redisstore.SlotClientProvider, writePin redisstore.Pin, timeout time.Duration) (*SubscriptionDispatcher, error) {
+func NewSubscriptionDispatcher(version string, resolve SecretResolver, slots redisstore.SlotClientProvider, writePin redisstore.Pin, timeout time.Duration, opts ...SubscriptionDispatcherOption) (*SubscriptionDispatcher, error) {
 	if resolve == nil {
 		return nil, fmt.Errorf("webhook: secret resolver is required")
 	}
@@ -52,20 +55,31 @@ func NewSubscriptionDispatcher(version string, resolve SecretResolver, slots red
 	if err != nil {
 		return nil, err
 	}
-	return &SubscriptionDispatcher{
-		client:   client,
-		resolve:  resolve,
-		slots:    slots,
-		writePin: writePin,
-		now:      time.Now,
-		replays:  make(map[string]*replayCall),
-	}, nil
+	d := &SubscriptionDispatcher{
+		client:     client,
+		resolve:    resolve,
+		slots:      slots,
+		writePin:   writePin,
+		now:        time.Now,
+		randInt64N: defaultRandInt64N,
+		sleep:      waitWithContext,
+		replays:    make(map[string]*replayCall),
+	}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		if err := opt(d); err != nil {
+			return nil, err
+		}
+	}
+	return d, nil
 }
 
 // NewSubscriptionDispatcherWithClient constructs a SubscriptionDispatcher with
 // an injected DeliveryClient for tests while keeping signing, validation, and
 // per-subscription DLQ behavior identical to production.
-func NewSubscriptionDispatcherWithClient(client DeliveryClient, resolve SecretResolver, slots redisstore.SlotClientProvider, writePin redisstore.Pin, now func() time.Time) (*SubscriptionDispatcher, error) {
+func NewSubscriptionDispatcherWithClient(client DeliveryClient, resolve SecretResolver, slots redisstore.SlotClientProvider, writePin redisstore.Pin, now func() time.Time, opts ...SubscriptionDispatcherOption) (*SubscriptionDispatcher, error) {
 	if client == nil {
 		return nil, fmt.Errorf("webhook: delivery client is required")
 	}
@@ -84,14 +98,25 @@ func NewSubscriptionDispatcherWithClient(client DeliveryClient, resolve SecretRe
 	if now == nil {
 		now = time.Now
 	}
-	return &SubscriptionDispatcher{
-		client:   client,
-		resolve:  resolve,
-		slots:    slots,
-		writePin: writePin,
-		now:      now,
-		replays:  make(map[string]*replayCall),
-	}, nil
+	d := &SubscriptionDispatcher{
+		client:     client,
+		resolve:    resolve,
+		slots:      slots,
+		writePin:   writePin,
+		now:        now,
+		randInt64N: defaultRandInt64N,
+		sleep:      waitWithContext,
+		replays:    make(map[string]*replayCall),
+	}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		if err := opt(d); err != nil {
+			return nil, err
+		}
+	}
+	return d, nil
 }
 
 // DeliverWithRetries attempts delivery up to maxAttempts times (must be >= 1).
@@ -109,16 +134,24 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	firstFailed := time.Time{}
 	var lastRes Result
 	attempts := 0
+	budgetEnabled := d.retryPolicy.enabled()
+	remainingBudget := d.retryPolicy.worstCaseRemaining(1, maxAttempts)
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		attempts++
-		lastRes = d.executeOnce(ctx, del)
+		outcome := d.executeAttempt(ctx, del)
+		lastRes = outcome.result
 		if lastRes.OK || !lastRes.Retryable {
 			return lastRes, nil
 		}
 		if firstFailed.IsZero() {
 			firstFailed = d.now()
 		}
-		if ctx.Err() != nil {
+		if attempt == maxAttempts {
+			break
+		}
+		var ok bool
+		ok, remainingBudget = d.waitBeforeRetry(ctx, attempt, outcome, budgetEnabled, remainingBudget)
+		if !ok {
 			break
 		}
 	}
@@ -142,6 +175,34 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	}
 	lastRes.DeadLettered = true
 	return lastRes, nil
+}
+
+func (d *SubscriptionDispatcher) waitBeforeRetry(ctx context.Context, attempt int, outcome attemptOutcome, budgetEnabled bool, remainingBudget time.Duration) (bool, time.Duration) {
+	if ctx.Err() != nil {
+		return false, remainingBudget
+	}
+	if budgetEnabled && remainingBudget <= 0 {
+		return false, remainingBudget
+	}
+	minWait, abort := d.retryPolicy.circuitOpenDecision(ctx, outcome.result.Err, remainingBudget, d.now)
+	if abort {
+		return false, remainingBudget
+	}
+	delay := d.retryPolicy.nextDelay(attempt-1, outcome.retryAfter, d.randInt64N)
+	delay = max(delay, minWait)
+	if budgetEnabled && delay > remainingBudget {
+		delay = remainingBudget
+	}
+	if delay <= 0 {
+		return ctx.Err() == nil, remainingBudget
+	}
+	if d.sleep(ctx, delay) != nil {
+		return false, remainingBudget
+	}
+	if budgetEnabled {
+		remainingBudget -= delay
+	}
+	return true, remainingBudget
 }
 
 // ListSubscription returns all dead-lettered deliveries stored under
@@ -226,27 +287,36 @@ func (d *SubscriptionDispatcher) acquireReplayGate(ctx context.Context, key stri
 	}, nil
 }
 
+type attemptOutcome struct {
+	result     Result
+	retryAfter time.Duration
+}
+
 func (d *SubscriptionDispatcher) executeOnce(ctx context.Context, del Delivery) Result {
+	return d.executeAttempt(ctx, del).result
+}
+
+func (d *SubscriptionDispatcher) executeAttempt(ctx context.Context, del Delivery) attemptOutcome {
 	res := Result{DeliveryID: del.ID}
 	if !validDeliveryEndpoint(del.Endpoint) {
 		res.Err = fmt.Errorf("%w: %q", ErrInvalidEndpoint, del.Endpoint)
-		return res
+		return attemptOutcome{result: res}
 	}
 	req, err := signedRequest(ctx, d.resolve, d.now, del)
 	if err != nil {
 		res.Err = err
 		res.Retryable = isRetryableSetupError(err)
-		return res
+		return attemptOutcome{result: res}
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
 		if errors.Is(err, ErrBlockedAddress) || errors.Is(err, ErrInvalidEndpoint) {
 			res.Err = fmt.Errorf("webhook: deliver %q: %w", del.ID, err)
-			return res
+			return attemptOutcome{result: res}
 		}
 		res.Err = fmt.Errorf("webhook: deliver %q: %w", del.ID, err)
 		res.Retryable = true
-		return res
+		return attemptOutcome{result: res}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -256,13 +326,14 @@ func (d *SubscriptionDispatcher) executeOnce(ctx context.Context, del Delivery) 
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		res.OK = true
-		return res
+		return attemptOutcome{result: res}
 	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		res.Err = fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody)
 		res.Retryable = true
-		return res
+		retryAfter, _ := parseRetryAfter(resp.Header.Get(retryAfterHeader), d.now())
+		return attemptOutcome{result: res, retryAfter: retryAfter}
 	default:
 		res.Err = fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody)
-		return res
+		return attemptOutcome{result: res}
 	}
 }

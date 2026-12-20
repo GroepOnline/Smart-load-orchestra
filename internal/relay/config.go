@@ -40,7 +40,13 @@ type FileConfig struct {
 	StreamClaimBatchSize     int           `json:"stream_claim_batch_size"`
 	MaxDeliveryAttempts      int           `json:"max_delivery_attempts"`
 	WebhookDeliveryTimeoutMS int64         `json:"webhook_delivery_timeout_ms"`
+	RetryInitialBackoffMS    int64         `json:"retry_initial_backoff_ms"`
+	RetryMaxBackoffMS        int64         `json:"retry_max_backoff_ms"`
+	RetryMaxRetryAfterMS     int64         `json:"retry_max_retry_after_ms"`
 	DestinationScanPageLimit int           `json:"destination_scan_page_limit"`
+	DestinationCacheTTLMS    int64         `json:"destination_cache_ttl_ms"`
+	MaxConcurrentDeliveries  int           `json:"max_concurrent_deliveries"`
+	StreamMaxLen             int64         `json:"stream_max_len"`
 	SecretMaxBytes           int64         `json:"secret_max_bytes"`
 	WebhookSecretBinding     string        `json:"webhook_secret_binding"`
 	HTTPReadHeaderTimeoutMS  int64         `json:"http_read_header_timeout_ms"`
@@ -64,7 +70,13 @@ type Config struct {
 	StreamClaimBatchSize     int
 	MaxDeliveryAttempts      int
 	WebhookDeliveryTimeout   time.Duration
+	RetryInitialBackoff      time.Duration
+	RetryMaxBackoff          time.Duration
+	RetryMaxRetryAfter       time.Duration
 	DestinationScanPageLimit int
+	DestinationCacheTTL      time.Duration
+	MaxConcurrentDeliveries  int
+	StreamMaxLen             int64
 	SecretMaxBytes           int64
 	WebhookSecretBinding     string
 	HTTPReadHeaderTimeout    time.Duration
@@ -119,15 +131,17 @@ func (c FileConfig) Validate() error {
 
 func (c FileConfig) validateTimersAndBatches() error {
 	if max(c.OutboxPollIntervalMS, c.StreamReadBlockMS, c.StreamClaimMinIdleMS,
-		c.StreamClaimIntervalMS, c.WebhookDeliveryTimeoutMS, c.HTTPReadHeaderTimeoutMS,
-		c.HTTPShutdownTimeoutMS, c.WorkerShutdownTimeoutMS, c.WaitAOF.TimeoutMS) > MaxDurationMillis {
+		c.StreamClaimIntervalMS, c.WebhookDeliveryTimeoutMS, c.RetryInitialBackoffMS,
+		c.RetryMaxBackoffMS, c.RetryMaxRetryAfterMS, c.DestinationCacheTTLMS,
+		c.HTTPReadHeaderTimeoutMS, c.HTTPShutdownTimeoutMS, c.WorkerShutdownTimeoutMS,
+		c.WaitAOF.TimeoutMS) > MaxDurationMillis {
 		return fmt.Errorf("relay: millisecond durations must not exceed %d", MaxDurationMillis)
 	}
 	if c.OutboxPollIntervalMS < 1 || c.OutboxBatchSize < 1 {
 		return fmt.Errorf("relay: outbox_poll_interval_ms and outbox_batch_size must be positive")
 	}
-	if c.StreamReadBlockMS < 1 || c.StreamReadBatchSize < 1 {
-		return fmt.Errorf("relay: stream_read_block_ms and stream_read_batch_size must be positive")
+	if c.StreamReadBlockMS < 1 || c.StreamReadBatchSize < 1 || c.StreamMaxLen < 1 {
+		return fmt.Errorf("relay: stream_read_block_ms, stream_read_batch_size, and stream_max_len must be positive")
 	}
 	if c.StreamClaimMinIdleMS < 1 || c.StreamClaimIntervalMS < 1 || c.StreamClaimBatchSize < 1 {
 		return fmt.Errorf("relay: stream claim idle, interval, and batch size must be positive")
@@ -135,7 +149,31 @@ func (c FileConfig) validateTimersAndBatches() error {
 	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeoutMS < 1 || c.DestinationScanPageLimit < 1 {
 		return fmt.Errorf("relay: delivery attempts, timeout, and destination scan page limit must be positive")
 	}
+	if err := c.validateRetryAndFanout(); err != nil {
+		return err
+	}
 	return c.validateShutdownTimeouts()
+}
+
+func (c FileConfig) validateRetryAndFanout() error {
+	if c.RetryInitialBackoffMS < 1 || c.RetryMaxBackoffMS < 1 || c.RetryMaxRetryAfterMS < 1 {
+		return fmt.Errorf("relay: retry_initial_backoff_ms, retry_max_backoff_ms, and retry_max_retry_after_ms must be positive")
+	}
+	if c.RetryMaxBackoffMS < c.RetryInitialBackoffMS {
+		return fmt.Errorf("relay: retry_max_backoff_ms %d must be >= retry_initial_backoff_ms %d", c.RetryMaxBackoffMS, c.RetryInitialBackoffMS)
+	}
+	if c.DestinationCacheTTLMS < 1 || c.MaxConcurrentDeliveries < 1 {
+		return fmt.Errorf("relay: destination_cache_ttl_ms and max_concurrent_deliveries must be positive")
+	}
+	return validateRetryBudgetMS(
+		c.MaxDeliveryAttempts,
+		c.RetryInitialBackoffMS,
+		c.RetryMaxBackoffMS,
+		c.RetryMaxRetryAfterMS,
+		c.WebhookDeliveryTimeoutMS,
+		c.StreamClaimMinIdleMS,
+		c.WorkerShutdownTimeoutMS,
+	)
 }
 
 func (c FileConfig) validateShutdownTimeouts() error {
@@ -174,7 +212,13 @@ func (c FileConfig) RuntimeConfig(consumerName string) (Config, error) {
 		StreamClaimBatchSize:     c.StreamClaimBatchSize,
 		MaxDeliveryAttempts:      c.MaxDeliveryAttempts,
 		WebhookDeliveryTimeout:   time.Duration(c.WebhookDeliveryTimeoutMS) * time.Millisecond,
+		RetryInitialBackoff:      time.Duration(c.RetryInitialBackoffMS) * time.Millisecond,
+		RetryMaxBackoff:          time.Duration(c.RetryMaxBackoffMS) * time.Millisecond,
+		RetryMaxRetryAfter:       time.Duration(c.RetryMaxRetryAfterMS) * time.Millisecond,
 		DestinationScanPageLimit: c.DestinationScanPageLimit,
+		DestinationCacheTTL:      time.Duration(c.DestinationCacheTTLMS) * time.Millisecond,
+		MaxConcurrentDeliveries:  c.MaxConcurrentDeliveries,
+		StreamMaxLen:             c.StreamMaxLen,
 		SecretMaxBytes:           c.SecretMaxBytes,
 		WebhookSecretBinding:     c.WebhookSecretBinding,
 		HTTPReadHeaderTimeout:    time.Duration(c.HTTPReadHeaderTimeoutMS) * time.Millisecond,
@@ -217,13 +261,30 @@ func (c Config) validateTimeoutsAndSecrets() error {
 	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeout < time.Millisecond || c.DestinationScanPageLimit < 1 {
 		return fmt.Errorf("relay: max delivery attempts, webhook delivery timeout, and destination scan page limit must be positive")
 	}
+	if c.RetryInitialBackoff < time.Millisecond || c.RetryMaxBackoff < time.Millisecond || c.RetryMaxRetryAfter < time.Millisecond {
+		return fmt.Errorf("relay: retry initial backoff, max backoff, and max retry-after must be positive")
+	}
+	if c.RetryMaxBackoff < c.RetryInitialBackoff {
+		return fmt.Errorf("relay: retry max backoff %s must be >= retry initial backoff %s", c.RetryMaxBackoff, c.RetryInitialBackoff)
+	}
+	if c.DestinationCacheTTL < time.Millisecond || c.MaxConcurrentDeliveries < 1 {
+		return fmt.Errorf("relay: destination cache ttl and max concurrent deliveries must be positive")
+	}
 	if c.HTTPReadHeaderTimeout < time.Millisecond || c.HTTPShutdownTimeout < time.Millisecond || c.WorkerShutdownTimeout < time.Millisecond {
 		return fmt.Errorf("relay: http read header, http shutdown, and worker shutdown timeouts must be positive")
 	}
 	if c.SecretMaxBytes < 1 || strings.TrimSpace(c.WebhookSecretBinding) == "" {
 		return fmt.Errorf("relay: secret max bytes must be positive and webhook secret binding is required")
 	}
-	return nil
+	return validateRetryBudgetDuration(
+		c.MaxDeliveryAttempts,
+		c.RetryInitialBackoff,
+		c.RetryMaxBackoff,
+		c.RetryMaxRetryAfter,
+		c.WebhookDeliveryTimeout,
+		c.StreamClaimMinIdle,
+		c.WorkerShutdownTimeout,
+	)
 }
 
 func (c Config) validateStreamSettings() error {
@@ -233,11 +294,64 @@ func (c Config) validateStreamSettings() error {
 	if c.OutboxPollInterval < time.Millisecond || c.OutboxBatchSize < 1 {
 		return fmt.Errorf("relay: outbox poll interval and batch size must be positive")
 	}
-	if c.StreamReadBlock < time.Millisecond || c.StreamReadBatchSize < 1 {
-		return fmt.Errorf("relay: stream read block and batch size must be positive")
+	if c.StreamReadBlock < time.Millisecond || c.StreamReadBatchSize < 1 || c.StreamMaxLen < 1 {
+		return fmt.Errorf("relay: stream read block, batch size, and stream max len must be positive")
 	}
 	if c.StreamClaimMinIdle < time.Millisecond || c.StreamClaimInterval < time.Millisecond || c.StreamClaimBatchSize < 1 {
 		return fmt.Errorf("relay: stream claim min idle, interval, and batch size must be positive")
+	}
+	return nil
+}
+
+// worstCaseRetryBackoff calculates the maximum total backoff wait across
+// (maxAttempts - 1) retry gaps without overflowing int64.
+func worstCaseRetryBackoff(maxAttempts int, initial, maxBackoff, maxRetryAfter, limit int64) (int64, bool) {
+	if maxAttempts <= 1 {
+		return 0, true
+	}
+	var total int64
+	expCap := initial
+	for attempt := 0; attempt < maxAttempts-1; attempt++ {
+		wait := max(expCap, maxRetryAfter)
+		if wait > limit-total {
+			return 0, false
+		}
+		total += wait
+		if expCap > maxBackoff-expCap {
+			expCap = maxBackoff
+		} else {
+			expCap *= 2
+		}
+	}
+	return total, true
+}
+
+func validateRetryBudgetMS(maxAttempts int, initialMS, maxBackoffMS, maxRetryAfterMS, deliveryTimeoutMS, claimIdleMS, shutdownMS int64) error {
+	worstMS, ok := worstCaseRetryBackoff(maxAttempts, initialMS, maxBackoffMS, maxRetryAfterMS, MaxDurationMillis)
+	if !ok || deliveryTimeoutMS > MaxDurationMillis-worstMS {
+		return fmt.Errorf("relay: worst-case retry backoff plus webhook_delivery_timeout_ms overflows duration bounds")
+	}
+	totalMS := worstMS + deliveryTimeoutMS
+	if totalMS >= claimIdleMS {
+		return fmt.Errorf("relay: worst-case retry backoff (%dms) + webhook_delivery_timeout_ms (%dms) must be < stream_claim_min_idle_ms (%dms)", worstMS, deliveryTimeoutMS, claimIdleMS)
+	}
+	if totalMS >= shutdownMS {
+		return fmt.Errorf("relay: worst-case retry backoff (%dms) + webhook_delivery_timeout_ms (%dms) must be < worker_shutdown_timeout_ms (%dms)", worstMS, deliveryTimeoutMS, shutdownMS)
+	}
+	return nil
+}
+
+func validateRetryBudgetDuration(maxAttempts int, initial, maxBackoff, maxRetryAfter, deliveryTimeout, claimIdle, shutdown time.Duration) error {
+	worst, ok := worstCaseRetryBackoff(maxAttempts, int64(initial), int64(maxBackoff), int64(maxRetryAfter), math.MaxInt64)
+	if !ok || int64(deliveryTimeout) > math.MaxInt64-worst {
+		return fmt.Errorf("relay: worst-case retry backoff plus webhook delivery timeout overflows duration bounds")
+	}
+	total := time.Duration(worst) + deliveryTimeout
+	if total >= claimIdle {
+		return fmt.Errorf("relay: worst-case retry backoff (%s) + webhook delivery timeout (%s) must be < stream claim min idle (%s)", time.Duration(worst), deliveryTimeout, claimIdle)
+	}
+	if total >= shutdown {
+		return fmt.Errorf("relay: worst-case retry backoff (%s) + webhook delivery timeout (%s) must be < worker shutdown timeout (%s)", time.Duration(worst), deliveryTimeout, shutdown)
 	}
 	return nil
 }

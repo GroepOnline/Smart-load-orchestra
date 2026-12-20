@@ -6,16 +6,21 @@
 -- KEYS[3] = shard stream
 -- KEYS[4] = shard stream metadata hash
 -- ARGV[1] = now_ms
--- ARGV[2] = event_count
--- ARGV[3 + i*2] = event_id_i
--- ARGV[4 + i*2] = event_type_i
+-- ARGV[2] = stream_max_len
+-- ARGV[3] = event_count
+-- ARGV[4 + i*2] = event_id_i
+-- ARGV[5 + i*2] = event_type_i
 -- The stored items payload is authoritative and is copied byte-for-byte into XADD.
 -- Returns the number of newly bridged events. Events already absent from both
 -- items and pending were bridged by a competing consumer and are skipped.
 
 local now_ms = tonumber(ARGV[1])
-local count = tonumber(ARGV[2])
-if not now_ms or now_ms < 0 or not count or count < 1 or count % 1 ~= 0 or #ARGV ~= 2 + count * 2 then
+local stream_max_len = tonumber(ARGV[2])
+local count = tonumber(ARGV[3])
+if not now_ms or now_ms < 0
+  or not stream_max_len or stream_max_len < 1 or stream_max_len % 1 ~= 0
+  or not count or count < 1 or count % 1 ~= 0
+  or #ARGV ~= 3 + count * 2 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -33,7 +38,7 @@ end
 
 local events = {}
 for i = 0, count - 1 do
-  local at = 3 + i * 2
+  local at = 4 + i * 2
   local id = ARGV[at]
   local event_type = ARGV[at + 1]
   if not id or id == '' or not event_type or event_type == '' then
@@ -75,6 +80,7 @@ if last_id then
 end
 
 local bridged = 0
+local max_len_arg = tostring(stream_max_len)
 for _, event in ipairs(events) do
   if now_ms > last_ms then
     last_ms = now_ms
@@ -83,7 +89,7 @@ for _, event in ipairs(events) do
     last_seq = last_seq + 1
   end
   local stream_id = tostring(last_ms) .. '-' .. tostring(last_seq)
-  redis.call('XADD', KEYS[3], stream_id,
+  redis.call('XADD', KEYS[3], 'MAXLEN', '~', max_len_arg, stream_id,
     'event_id', event.id,
     'event_type', event.event_type,
     'payload', event.payload)
