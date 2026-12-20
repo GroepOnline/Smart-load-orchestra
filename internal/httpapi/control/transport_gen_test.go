@@ -258,6 +258,12 @@ func (f strictFixture) ApproveSystem(_ context.Context, _ ApproveSystemRequestOb
 func (f strictFixture) RejectSystem(_ context.Context, _ RejectSystemRequestObject) (RejectSystemResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) ListRegistrations(_ context.Context, _ ListRegistrationsRequestObject) (ListRegistrationsResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) GetRegistration(_ context.Context, _ GetRegistrationRequestObject) (GetRegistrationResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ApproveRegistration(_ context.Context, _ ApproveRegistrationRequestObject) (ApproveRegistrationResponseObject, error) {
 	return nil, f.err
 }
@@ -2409,6 +2415,61 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"PUT", "/v1/control/quotas/m0", "PutTenantQuota", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PutTenantQuotadefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/control/registrations", "ListRegistrations", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListRegistrations200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/registrations", "ListRegistrations", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListRegistrations400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/registrations", "ListRegistrations", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListRegistrations401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/registrations", "ListRegistrations", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListRegistrations403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/registrations", "ListRegistrations", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListRegistrationsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/control/registrations/m0", "GetRegistration", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetRegistration200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/registrations/m0", "GetRegistration", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetRegistration400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/registrations/m0", "GetRegistration", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetRegistration401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/registrations/m0", "GetRegistration", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetRegistration403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/registrations/m0", "GetRegistration", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetRegistration404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/registrations/m0", "GetRegistration", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetRegistrationdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -5323,6 +5384,24 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !RateCardUnitVcpuSeconds.Valid() {
 		t.Errorf("RateCardUnitVcpuSeconds should be valid")
 	}
+	if RegistrationSchemaVersion("m0-invalid").Valid() {
+		t.Errorf("invalid RegistrationSchemaVersion should be rejected")
+	}
+	if !RegistrationSchemaVersionN10.Valid() {
+		t.Errorf("RegistrationSchemaVersionN10 should be valid")
+	}
+	if RegistrationStatus("m0-invalid").Valid() {
+		t.Errorf("invalid RegistrationStatus should be rejected")
+	}
+	if !RegistrationStatusApproved.Valid() {
+		t.Errorf("RegistrationStatusApproved should be valid")
+	}
+	if !RegistrationStatusPending.Valid() {
+		t.Errorf("RegistrationStatusPending should be valid")
+	}
+	if !RegistrationStatusRejected.Valid() {
+		t.Errorf("RegistrationStatusRejected should be valid")
+	}
 	if RuleSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid RuleSchemaVersion should be rejected")
 	}
@@ -5487,6 +5566,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !RetryJobExpectedDispatchModeShadow.Valid() {
 		t.Errorf("RetryJobExpectedDispatchModeShadow should be valid")
+	}
+	if ListRegistrationsParamsStatus("m0-invalid").Valid() {
+		t.Errorf("invalid ListRegistrationsParamsStatus should be rejected")
+	}
+	if !ListRegistrationsStatusApproved.Valid() {
+		t.Errorf("ListRegistrationsStatusApproved should be valid")
+	}
+	if !ListRegistrationsStatusPending.Valid() {
+		t.Errorf("ListRegistrationsStatusPending should be valid")
+	}
+	if !ListRegistrationsStatusRejected.Valid() {
+		t.Errorf("ListRegistrationsStatusRejected should be valid")
 	}
 	if PutSchemaParamsIfNoneMatch("m0-invalid").Valid() {
 		t.Errorf("invalid PutSchemaParamsIfNoneMatch should be rejected")

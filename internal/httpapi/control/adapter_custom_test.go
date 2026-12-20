@@ -11,10 +11,12 @@ import (
 )
 
 type customStubService struct {
-	principal   *auth.Principal
-	lastOpts    controlsvc.MutateOptions
-	lastID      string
-	lastBinding controlsvc.RegistrationBinding
+	principal     *auth.Principal
+	lastOpts      controlsvc.MutateOptions
+	lastID        string
+	lastBinding   controlsvc.RegistrationBinding
+	lastRegFilter controlsvc.RegistrationListFilter
+	lastRegLimit  int
 }
 
 func (s *customStubService) GetAdapterType(context.Context, string) (domain.AdapterType, int64, error) {
@@ -101,6 +103,28 @@ func (s *customStubService) RejectSystem(_ context.Context, opts controlsvc.Muta
 	s.lastID = id
 	s.lastOpts = opts
 	return controlsvc.AcceptedResult{ID: id, State: "rejected"}, nil
+}
+func (s *customStubService) ListRegistrations(_ context.Context, filter controlsvc.RegistrationListFilter, _ string, limit int) (controlsvc.ListPage[domain.Registration], error) {
+	s.lastRegFilter = filter
+	s.lastRegLimit = limit
+	return controlsvc.ListPage[domain.Registration]{
+		Items: []domain.Registration{{
+			Envelope:     domain.Envelope{ID: "reg_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1},
+			Status:       domain.RegistrationPending,
+			Resources:    domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
+			Capabilities: []string{"linux"},
+		}},
+		NextCursor: "reg_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+	}, nil
+}
+func (s *customStubService) GetRegistration(_ context.Context, id string) (domain.Registration, int64, error) {
+	s.lastID = id
+	return domain.Registration{
+		Envelope:     domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 2},
+		Status:       domain.RegistrationPending,
+		Resources:    domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
+		Capabilities: []string{"linux"},
+	}, 2, nil
 }
 func (s *customStubService) ApproveRegistration(_ context.Context, opts controlsvc.MutateOptions, id string, binding controlsvc.RegistrationBinding) (controlsvc.AcceptedResult, error) {
 	s.lastID = id
@@ -492,5 +516,47 @@ func TestCustomTransportCancelAndRetryJob(t *testing.T) {
 	}
 	if stub.lastOpts.ExpectedDispatchMode == nil || *stub.lastOpts.ExpectedDispatchMode != domain.DispatchLive {
 		t.Fatalf("expected dispatch mode=%v", stub.lastOpts.ExpectedDispatchMode)
+	}
+}
+
+func TestCustomTransportListAndGetRegistrations(t *testing.T) {
+	stub := &customStubService{}
+	adapter := NewCustomTransport(stub, 20)
+	ctx := context.Background()
+
+	status := ListRegistrationsStatusPending
+	limit := 15
+	cursor := "reg_01ARZ3NDEKTSV4RRFFQ69G5FAA"
+	listRes, err := adapter.ListRegistrations(ctx, ListRegistrationsRequestObject{
+		Params: ListRegistrationsParams{Status: &status, Cursor: &cursor, Limit: &limit},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotList := requireResponse[ListRegistrations200JSONResponse](t, listRes)
+	if len(gotList.Items) != 1 || gotList.NextCursor == nil || *gotList.NextCursor != "reg_01ARZ3NDEKTSV4RRFFQ69G5FAV" {
+		t.Fatalf("list response=%+v", gotList)
+	}
+	if stub.lastRegFilter.Status == nil || *stub.lastRegFilter.Status != domain.RegistrationPending || stub.lastRegLimit != 15 {
+		t.Fatalf("captured filter=%+v limit=%d", stub.lastRegFilter, stub.lastRegLimit)
+	}
+
+	badLimit := 0
+	if _, err := adapter.ListRegistrations(ctx, ListRegistrationsRequestObject{
+		Params: ListRegistrationsParams{Limit: &badLimit},
+	}); err == nil {
+		t.Fatal("limit=0 unexpectedly accepted")
+	}
+
+	getRes, err := adapter.GetRegistration(ctx, GetRegistrationRequestObject{Id: "reg_01ARZ3NDEKTSV4RRFFQ69G5FAV"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotGet := requireResponse[GetRegistration200JSONResponse](t, getRes)
+	if gotGet.Body.Id != "reg_01ARZ3NDEKTSV4RRFFQ69G5FAV" || gotGet.Body.Status != RegistrationStatusPending {
+		t.Fatalf("get body=%+v", gotGet.Body)
+	}
+	if gotGet.Headers.ETag == nil || *gotGet.Headers.ETag != `"rev-2"` {
+		t.Fatalf("get etag=%v, want \"rev-2\"", gotGet.Headers.ETag)
 	}
 }
