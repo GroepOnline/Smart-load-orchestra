@@ -55,6 +55,7 @@ jobs:
             echo "GOCACHE=$runner_work/.cache/go-build"
             echo "GOMODCACHE=$runner_work/.cache/go-mod"
             echo "GOTMPDIR=$RUNNER_TEMP"
+            echo "TMPDIR=$RUNNER_TEMP"
           } >> "$GITHUB_ENV"
       - &disk-budget
         name: Keep Go cache inside runner disk budget
@@ -83,6 +84,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         env:
           GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         with:
           go-version-file: go.mod
           cache: true

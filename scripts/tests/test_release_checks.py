@@ -110,7 +110,9 @@ class TriggerScopeContract(unittest.TestCase):
                 self.assertLess(disk_idx, setup_go_idx)
                 self.assertLess(setup_go_idx, resolve_idx)
                 self.assertIn('GOTMPDIR=$RUNNER_TEMP', steps[scope_idx]["run"])
+                self.assertIn('TMPDIR=$RUNNER_TEMP', steps[scope_idx]["run"])
                 self.assertEqual(steps[setup_go_idx].get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
+                self.assertEqual(steps[setup_go_idx].get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
                 self.assertTrue(steps[setup_go_idx]["with"].get("cache"))
 
     def test_native_arm64_skips_architecture_independent_checks(self):
