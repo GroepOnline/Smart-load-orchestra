@@ -38,7 +38,7 @@ for attempt in $(seq 1 60); do
 done
 exit 1
 `
-	cluster, err := testcontainers.Run(t.Context(), harness.ValkeyTestImage,
+	cluster, err := harness.RunValkeyContainer(t.Context(),
 		testcontainers.WithEntrypoint("sh", "-ec"),
 		testcontainers.WithCmd(startCluster),
 		testcontainers.WithWaitStrategy(wait.ForLog("M0 cluster ready").WithStartupTimeout(90*time.Second)),

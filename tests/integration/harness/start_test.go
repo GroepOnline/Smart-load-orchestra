@@ -1,0 +1,46 @@
+//go:build integration
+
+package harness
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/testcontainers/testcontainers-go"
+)
+
+func TestStartWithPortRetry(t *testing.T) {
+	collision := errors.New("RootlessKit PortManager.AddPort(): listen tcp4 127.0.0.1:32818: bind: address already in use")
+	other := errors.New("readiness timeout")
+	for _, tc := range []struct {
+		name      string
+		failures  int
+		cause     error
+		wantCalls int
+		wantErr   error
+	}{
+		{"fresh binding", 1, collision, 2, nil},
+		{"bounded", 4, collision, 3, collision},
+		{"unrelated", 1, other, 1, other},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls, cleaned := 0, 0
+			c, err := startWithPortRetry(t.Context(), func() (*testcontainers.DockerContainer, error) {
+				calls++
+				if calls <= tc.failures {
+					return &testcontainers.DockerContainer{}, tc.cause
+				}
+				return &testcontainers.DockerContainer{}, nil
+			}, func(*testcontainers.DockerContainer) error { cleaned++; return nil })
+			if calls != tc.wantCalls || cleaned != min(tc.failures, tc.wantCalls) || !errors.Is(err, tc.wantErr) || (c == nil) != (err != nil) {
+				t.Fatalf("calls=%d cleaned=%d err=%v", calls, cleaned, err)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := startWithPortRetry(ctx, nil, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}

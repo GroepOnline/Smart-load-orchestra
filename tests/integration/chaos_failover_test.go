@@ -21,7 +21,7 @@ var m7FailoverScript string
 // endpoints. All commands are scoped to the six loopback-only fixture children.
 func TestM7ValkeyReplicaTakeover(t *testing.T) {
 	const passed = "M7 Valkey replica takeover verified:"
-	c, err := testcontainers.Run(t.Context(), harness.ValkeyTestImage,
+	c, err := harness.RunValkeyContainer(t.Context(),
 		testcontainers.WithEntrypoint("sh", "-ec"),
 		testcontainers.WithCmd(m7FailoverScript+"\ncleanup\ntrap - EXIT\nexec tail -f /dev/null"),
 		testcontainers.WithWaitStrategyAndDeadline(120*time.Second, wait.ForLog(passed).WithStartupTimeout(120*time.Second)),

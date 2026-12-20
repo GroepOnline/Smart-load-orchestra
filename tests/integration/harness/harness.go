@@ -107,7 +107,7 @@ func StartValkeyInstance(t *testing.T) ValkeyInstance {
 // cleanup to a single test. Callers that reuse it across tests own termination;
 // terminating the returned Container also closes its loopback proxy.
 func RunValkeyInstance(ctx context.Context) (ValkeyInstance, error) {
-	c, err := testcontainers.Run(ctx, ValkeyTestImage,
+	c, err := RunValkeyContainer(ctx,
 		testcontainers.WithEntrypoint("valkey-server"),
 		testcontainers.WithCmd("--appendonly", "yes", "--appendfsync", "always"),
 		testcontainers.WithExposedPorts(valkeyContainerPort),

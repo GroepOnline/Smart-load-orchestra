@@ -128,7 +128,7 @@ func startValkeyCluster(t *testing.T) *ValkeyCluster {
 	}
 	script := buildValkeyClusterScript(cluster)
 	exposed, bindings := clusterPortBindings(cluster.ports)
-	running, err := testcontainers.Run(t.Context(), ValkeyTestImage,
+	running, err := RunValkeyContainer(t.Context(),
 		testcontainers.WithEntrypoint("sh", "-ec"),
 		testcontainers.WithCmd(script),
 		testcontainers.WithExposedPorts(exposed...),
