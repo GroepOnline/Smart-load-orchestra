@@ -19,6 +19,9 @@ export CHEF_AUTH_TOKEN
 chef-cli health
 chef-cli ready
 chef-cli job <job-id>
+chef-cli job submit --file <job-admission.json> --dry-run
+chef-cli job submit --file <job-admission.json> --expected-dispatch-mode live --watch --exit-status
+chef-cli job watch <job-id> --poll-interval 1s --timeout 10m --exit-status
 chef-cli system <system-id>
 chef-cli attempt <attempt-id>
 chef-cli logs <attempt-id>
@@ -26,6 +29,10 @@ chef-cli enrollment <enrollment-id>
 ```
 
 A non-2xx server response is an error. Authentication and authorization failures are never converted into successful output.
+
+`chef-cli job submit` posts a `JobAdmission` JSON document (from `--file <path>` or `--file -` for stdin) to `POST /v1/control/jobs` with a replay-safe `Idempotency-Key` header (auto-generated when `--idempotency-key` is omitted, with a replay hint printed on transport failure). Use `--dry-run` to validate admission without persisting, `--expected-dispatch-mode <shadow|canary|live>` to enforce active rollout-mode consistency, and `--watch` to poll until a terminal state (`succeeded`, `failed`, or `cancelled`). `--dry-run` cannot be combined with `--watch`.
+
+`chef-cli job watch <job-id>` polls `GET /v1/control/jobs/{id}` with transient `429`/`5xx` retry backoff, logs state transitions to `stderr`, writes the terminal `Job` JSON document to `stdout`, exits cleanly on `SIGINT`, and returns a non-zero exit error on `--timeout` expiry or when `--exit-status` is set and the job ends as `failed` or `cancelled`.
 
 
 ## Bridge admission smoke

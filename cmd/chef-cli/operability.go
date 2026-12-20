@@ -111,7 +111,8 @@ func extractJobAction(args []string) (string, []string, bool) {
 			}
 			continue
 		}
-		if arg == "list" || arg == "cancel" || arg == "retry" {
+		switch arg {
+		case "list", "submit", "watch", "cancel", "retry":
 			remaining := make([]string, 0, len(args)-1)
 			remaining = append(remaining, args[:i]...)
 			remaining = append(remaining, args[i+1:]...)
@@ -124,7 +125,8 @@ func extractJobAction(args []string) (string, []string, bool) {
 
 func jobFlagTakesValue(flag string) bool {
 	switch flag {
-	case "--endpoint", "--idempotency-key", "--expected-dispatch-mode",
+	case "--endpoint", "--file", "--idempotency-key", "--expected-dispatch-mode",
+		"--poll-interval", "--timeout",
 		"--state", "--tenant-id", "--repository-id", "--pool-id", "--cursor", "--limit":
 		return true
 	default:
@@ -134,10 +136,16 @@ func jobFlagTakesValue(flag string) bool {
 
 func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if action, remaining, ok := extractJobAction(args); ok {
-		if action == "list" {
+		switch action {
+		case "list":
 			return jobListCmd(ctx, remaining, stdout, stderr)
+		case "submit":
+			return jobSubmitCmd(ctx, remaining, stdin, stdout, stderr)
+		case "watch":
+			return jobWatchCmd(ctx, remaining, stdout, stderr)
+		default:
+			return jobActionCmd(ctx, action, remaining, stdout, stderr)
 		}
-		return jobActionCmd(ctx, action, remaining, stdout, stderr)
 	}
 	return idGetCmd("job", "/v1/control/jobs/{id}")(ctx, args, stdin, stdout, stderr)
 }
