@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -74,21 +74,12 @@ func (m *legacyWorkflowConcurrencyMigration) run(ctx context.Context, cfg contro
 func (m *legacyWorkflowConcurrencyMigration) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := m.incompleteErr(); err != nil {
-			problem := map[string]any{
-				"type":   "about:blank",
-				"title":  "Service Unavailable",
-				"status": http.StatusServiceUnavailable,
-				"code":   "ERR_SERVICE_UNAVAILABLE",
-				"detail": "workflow_concurrency_migration_incomplete",
-			}
-			if r != nil && r.URL != nil {
-				if instance := r.URL.EscapedPath(); instance != "" {
-					problem["instance"] = instance
-				}
-			}
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(problem)
+			problem.WriteForRequest(w, r, problem.Problem{
+				Status: http.StatusServiceUnavailable,
+				Title:  http.StatusText(http.StatusServiceUnavailable),
+				Detail: "workflow_concurrency_migration_incomplete",
+				Code:   "ERR_SERVICE_UNAVAILABLE",
+			})
 			return
 		}
 		next.ServeHTTP(w, r)
