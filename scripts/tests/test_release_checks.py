@@ -88,6 +88,62 @@ class TriggerScopeContract(unittest.TestCase):
     def test_verify_cluster_job_names_are_exact(self):
         self.assertEqual(JOBS["verify-cluster"]["name"], "verify-cluster")
         self.assertEqual(JOBS["verify-cluster-arm64"]["name"], "verify-cluster (arm64)")
+        self.assertEqual(JOBS["verify-cluster-arm64"]["timeout-minutes"], 35)
+
+    def test_verify_jobs_use_actions_go_cache_before_profile_resolution(self):
+        for job_key in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
+            with self.subTest(job=job_key):
+                steps = JOBS[job_key]["steps"]
+                setup_go_idx = next(
+                    i for i, s in enumerate(steps) if (s.get("uses") or "").startswith("actions/setup-go@")
+                )
+                resolve_idx = next(
+                    i for i, s in enumerate(steps) if s.get("id") == "verify_profile"
+                )
+                self.assertLess(setup_go_idx, resolve_idx)
+                self.assertTrue(steps[setup_go_idx]["with"].get("cache"))
+                self.assertFalse(
+                    any(s.get("name") == "Scope Go caches to this runner" for s in steps)
+                )
+
+    def test_native_arm64_skips_architecture_independent_checks(self):
+        arm64_steps = JOBS["native-arm64"]["steps"]
+        uses = [s.get("uses") or "" for s in arm64_steps]
+        runs = "\n".join(s.get("run") or "" for s in arm64_steps)
+        self.assertNotIn("./.github/actions/test-python", uses)
+        self.assertNotIn("./.github/actions/install-tooling-linters", uses)
+        self.assertIn("make build", runs)
+        self.assertIn("make verify-unit-pbt-cov", runs)
+        for skipped in ("verify-openapi", "verify-lint", "verify-security"):
+            self.assertNotIn(skipped, runs)
+
+        amd64_steps = JOBS["native-amd64"]["steps"]
+        amd64_uses = [s.get("uses") or "" for s in amd64_steps]
+        amd64_runs = "\n".join(s.get("run") or "" for s in amd64_steps)
+        self.assertIn("./.github/actions/test-python", amd64_uses)
+        self.assertIn("./.github/actions/install-tooling-linters", amd64_uses)
+        for enforced in ("verify-openapi", "verify-lint", "verify-unit-pbt-cov", "verify-security"):
+            self.assertIn(enforced, amd64_runs)
+
+    def test_composite_actions_enable_actions_caches(self):
+        linters = yaml.safe_load(
+            (ROOT / ".github/actions/install-tooling-linters/action.yml").read_text()
+        )
+        cache_step = next(
+            s for s in linters["runs"]["steps"] if (s.get("uses") or "").startswith("actions/cache@")
+        )
+        sha = cache_step["uses"].split("@", 1)[1]
+        self.assertEqual(len(sha), 40)
+        self.assertTrue(all(ch in "0123456789abcdef" for ch in sha))
+        self.assertIn("runner.arch", cache_step["with"]["key"])
+
+        test_python = yaml.safe_load(
+            (ROOT / ".github/actions/test-python/action.yml").read_text()
+        )
+        setup_uv = next(
+            s for s in test_python["runs"]["steps"] if (s.get("uses") or "").startswith("astral-sh/setup-uv@")
+        )
+        self.assertTrue(setup_uv["with"].get("enable-cache"))
 
     def test_error_to_insight_jobs_fetch_failure_degrades_to_incomplete_evidence(self):
         document = yaml.safe_load((ROOT / ".github/workflows/error-to-insight.yml").read_text())

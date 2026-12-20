@@ -46,16 +46,72 @@ run_integration_packages() {
   [[ "${1:-}" == -- ]] || { echo "run_integration_packages missing -- separator" >&2; exit 2; }
   shift
 
-  local pkg packages package_timeout
+  local pkg packages package_timeout shard_spec shard_index shard_total pkg_filter idx
+  local -a all_packages=()
+  local -a filtered_packages=()
+  local -a selected_packages=()
+
   package_timeout="${VERIFY_CLUSTER_TEST_TIMEOUT:-20m}"
+  if [[ -z "$package_timeout" ]]; then
+    echo "VERIFY_CLUSTER_TEST_TIMEOUT must not be empty" >&2
+    return 2
+  fi
+  shard_spec="${VERIFY_CLUSTER_SHARD:-}"
+  pkg_filter="${VERIFY_CLUSTER_PACKAGE_FILTER:-}"
+
+  if [[ -n "$shard_spec" ]]; then
+    if [[ ! "$shard_spec" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]]; then
+      echo "invalid VERIFY_CLUSTER_SHARD '$shard_spec' (expected <index>/<total>, 1-based)" >&2
+      return 2
+    fi
+    shard_index="${BASH_REMATCH[1]}"
+    shard_total="${BASH_REMATCH[2]}"
+    if (( shard_index > shard_total )); then
+      echo "invalid VERIFY_CLUSTER_SHARD '$shard_spec': shard index exceeds shard total" >&2
+      return 2
+    fi
+  fi
+
   packages=$(go list -tags=integration -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' "${list_args[@]}") || return "$?"
   if [[ -z "$packages" ]]; then
     echo "no integration test packages discovered" >&2
     return 1
   fi
   while IFS= read -r pkg; do
-    CGO_ENABLED=1 go test -v -race -count=1 -timeout "$package_timeout" -tags=integration "$@" "$pkg"
+    [[ -n "$pkg" ]] || continue
+    all_packages+=("$pkg")
   done <<< "$packages"
+
+  for pkg in "${all_packages[@]}"; do
+    if [[ -n "$pkg_filter" ]] && [[ ! "$pkg" =~ $pkg_filter ]]; then
+      continue
+    fi
+    filtered_packages+=("$pkg")
+  done
+
+  if (( ${#filtered_packages[@]} == 0 )); then
+    echo "no integration test packages matched VERIFY_CLUSTER_PACKAGE_FILTER='$pkg_filter'" >&2
+    return 1
+  fi
+
+  if [[ -n "$shard_spec" ]]; then
+    for (( idx = 0; idx < ${#filtered_packages[@]}; idx++ )); do
+      if (( idx % shard_total == shard_index - 1 )); then
+        selected_packages+=("${filtered_packages[idx]}")
+      fi
+    done
+    printf 'verify-cluster shard %s/%s: %d of %d integration package(s)\n' \
+      "$shard_index" "$shard_total" "${#selected_packages[@]}" "${#filtered_packages[@]}"
+    if (( ${#selected_packages[@]} == 0 )); then
+      return 0
+    fi
+  else
+    selected_packages=("${filtered_packages[@]}")
+  fi
+
+  for pkg in "${selected_packages[@]}"; do
+    CGO_ENABLED=1 go test -v -race -count=1 -timeout "$package_timeout" -tags=integration "$@" "$pkg"
+  done
 }
 
 if (( rank == 0 )); then

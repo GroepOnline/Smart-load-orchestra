@@ -45,6 +45,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: true
       - &resolve-profile
         name: Resolve active milestone verification profile
         id: verify_profile
@@ -59,19 +64,6 @@ jobs:
           fi
           echo "VERIFY_PROFILE=$profile" >> "$GITHUB_ENV"
           echo "profile=$profile" >> "$GITHUB_OUTPUT"
-      - &setup-go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-          cache: false
-      - &scope-cache
-        name: Scope Go caches to this runner
-        if: runner.environment == 'self-hosted'
-        run: |
-          runner_work="$(dirname "$RUNNER_TEMP")"
-          mkdir -p "$runner_work/.cache/go-build" "$runner_work/.cache/go-mod"
-          echo "GOCACHE=$runner_work/.cache/go-build" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$runner_work/.cache/go-mod" >> "$GITHUB_ENV"
       - &disk-budget
         name: Keep Go cache inside runner disk budget
         if: runner.environment == 'self-hosted'
@@ -93,8 +85,7 @@ jobs:
           fi
           echo "available disk ${avail_mib} MiB before verification"
       - uses: ./.github/actions/test-python
-      - &install-linters
-        uses: ./.github/actions/install-tooling-linters
+      - uses: ./.github/actions/install-tooling-linters
       - &compiler
         name: Confirm native toolchain
         run: |
@@ -108,8 +99,7 @@ jobs:
           GOTMPDIR: ${{ runner.temp }}
         run: make build
       # The testcontainers phase runs once, in verify-cluster.
-      - &non-cluster
-        name: Run non-cluster verification phases
+      - name: Run non-cluster verification phases
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
@@ -148,15 +138,19 @@ jobs:
       GOMAXPROCS: "2"
     steps:
       - *checkout
-      - *resolve-profile
       - *setup-go
-      - *scope-cache
+      - *resolve-profile
       - *disk-budget
-      - uses: ./.github/actions/test-python
-      - *install-linters
       - *compiler
       - *build
-      - *non-cluster
+      # Architecture-independent checks (OpenAPI/vacuum, lint, Python tooling,
+      # and govulncheck) are enforced on native-amd64; native-arm64 focuses on
+      # native compilation and race-enabled unit/PBT/coverage tests.
+      - name: Run native ARM64 unit, PBT, and coverage verification
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          VERIFY_SKIP_PYTHON_TESTS: "1"
+        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-unit-pbt-cov
 
   verify-cluster:
     name: verify-cluster
@@ -169,9 +163,8 @@ jobs:
       EXPECTED_ARCH: amd64
     steps:
       - *checkout
-      - *resolve-profile
       - *setup-go
-      - *scope-cache
+      - *resolve-profile
       - *disk-budget
       - &docker
         name: Confirm native Docker toolchain
@@ -187,20 +180,19 @@ jobs:
   verify-cluster-arm64:
     name: verify-cluster (arm64)
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    # Split arm64 testcontainers out of verify (arm64): the serial all-in-one
-    # lane hit the 25-minute cancellation boundary while tests were passing.
-    # Keep the fork-isolated runner expression and the 25-minute bound: cold
-    # lanes can spend several minutes compiling race-instrumented binaries.
+    # Split arm64 testcontainers out of verify (arm64): match amd64's 35-minute
+    # timeout budget and bound per-package test timeout so cold ARM64 lanes
+    # finish all m4 integration packages reliably.
     runs-on: *arm64
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       EXPECTED_ARCH: arm64
       GOMAXPROCS: "2"
+      VERIFY_CLUSTER_TEST_TIMEOUT: "15m"
     steps:
       - *checkout
-      - *resolve-profile
       - *setup-go
-      - *scope-cache
+      - *resolve-profile
       - *disk-budget
       - *docker
       - *cluster

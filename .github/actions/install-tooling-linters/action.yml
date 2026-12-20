@@ -3,7 +3,13 @@ description: Install SHA-256-verified ruff, shellcheck, and actionlint binaries 
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: cache-linters
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ${{ runner.temp }}/tooling-linters-bin
+        key: tooling-linters-${{ runner.os }}-${{ runner.arch }}-actionlint-1.7.12-shellcheck-0.11.0-ruff-0.17.6
+    - if: steps.cache-linters.outputs.cache-hit != 'true'
+      shell: bash
       run: |
         set -euo pipefail
         arch="$(uname -m)"
@@ -36,7 +42,7 @@ runs:
 
         tmpdir="$(mktemp -d)"
         trap 'rm -rf "$tmpdir"' EXIT
-        bin_dir="${RUNNER_TEMP}/bin"
+        bin_dir="${RUNNER_TEMP}/tooling-linters-bin"
         mkdir -p "${bin_dir}"
 
         curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${actionlint_version}/actionlint_${actionlint_version}_linux_${actionlint_arch}.tar.gz" -o "${tmpdir}/actionlint.tar.gz"
@@ -53,7 +59,10 @@ runs:
         echo "${ruff_sha256}  ${tmpdir}/ruff.tar.gz" | sha256sum -c -
         tar -xzf "${tmpdir}/ruff.tar.gz" -C "${tmpdir}" "ruff-${ruff_arch}-unknown-linux-gnu/ruff"
         install -m 0755 "${tmpdir}/ruff-${ruff_arch}-unknown-linux-gnu/ruff" "${bin_dir}/ruff"
-
+    - shell: bash
+      run: |
+        set -euo pipefail
+        bin_dir="${RUNNER_TEMP}/tooling-linters-bin"
         echo "${bin_dir}" >> "$GITHUB_PATH"
         "${bin_dir}/actionlint" --version
         "${bin_dir}/shellcheck" --version

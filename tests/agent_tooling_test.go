@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,9 @@ func TestAgentToolingSuite(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("scripts/tests read /proc; they only run on Linux")
 	}
+	if os.Getenv("VERIFY_SKIP_PYTHON_TESTS") == "1" {
+		t.Skip("skipping architecture-independent Python suite (VERIFY_SKIP_PYTHON_TESTS=1)")
+	}
 	root, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)
@@ -29,6 +33,9 @@ func TestAgentToolingSuite(t *testing.T) {
 }
 
 func TestCI03ShadowFixtures(t *testing.T) {
+	if os.Getenv("VERIFY_SKIP_PYTHON_TESTS") == "1" {
+		t.Skip("skipping architecture-independent Python fixture check (VERIFY_SKIP_PYTHON_TESTS=1)")
+	}
 	root, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)
