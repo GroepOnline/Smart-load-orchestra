@@ -7,15 +7,16 @@
   "base_ref": "origin/main",
   "base_sha": "2d1586a00098c03e3f1bd3a77fa9acc08364f9dd",
   "base_tree_sha": "f5e6ed9df9100ba59ae136e5811339678e99ce24",
-  "diff_digest_sha256": "905297f82cb38eb9d098025b16f14b24b92f187d41ccd3e516ededbf51c6db9a",
+  "diff_digest_sha256": "9f4719efc3a550ad4d6aebb575f828ed1ccc3ef73016dd31b2097a58d2b7b342",
   "checks": [
-    "domain-proof",
     "go-build",
     "go-test-race",
     "go-vet",
     "gofmt",
     "govulncheck",
     "secret-hygiene",
+    "verify-lint",
+    "verify-openapi",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
@@ -33,6 +34,11 @@
       "path": "cmd/chef-cli/logs_test.go",
       "status": "M",
       "sha256": "7d33fdbfbc3cb18a3867cf5e0e598d2b1ddc55c80090f8ffae8fa149a8dedbbb"
+    },
+    {
+      "path": "configs/sentinel-workflow-trust.json",
+      "status": "M",
+      "sha256": "c5a77ccd1ae8a7c253aab4fa2129d80c24efe52dfa33b5fd19c049772a52636d"
     },
     {
       "path": "docs/runbooks/operator-cli.md",
