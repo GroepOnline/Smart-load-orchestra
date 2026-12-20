@@ -76,11 +76,14 @@ func buildSloToolBinary(t *testing.T) string {
 func TestPhase1WorkflowsHaveZeroPython3References(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
+	// Note: tools/check-tooling-hygiene.sh intentionally retains a last-resort
+	// python3/PyYAML fallback when neither Go (slo-tool) nor mikefarah yq is
+	// available; its slo-tool-first precedence is verified in
+	// TestReleaseScriptsExecutableAndHygieneScript.
 	for _, rel := range []string{
 		".github/workflows/auto-tag.yml",
 		".github/workflows/release.yml",
 		".github/workflows/verify.yml",
-		"tools/check-tooling-hygiene.sh",
 		"tools/test-perf-report.sh",
 	} {
 		raw, err := os.ReadFile(filepath.Join(root, rel))
@@ -430,9 +433,14 @@ func TestReleaseScriptsExecutableAndHygieneScript(t *testing.T) {
 	if !strings.Contains(hygieneText, ".github/workflows/*.yaml") {
 		t.Error("check-tooling-hygiene.sh must scan .github/workflows/*.yaml")
 	}
+	sloIdx := strings.Index(hygieneText, "check-workflow-perms")
+	pyIdx := strings.Index(hygieneText, "python3")
+	if sloIdx < 0 || (pyIdx >= 0 && sloIdx > pyIdx) {
+		t.Error("check-tooling-hygiene.sh must prefer slo-tool check-workflow-perms before any python3 fallback")
+	}
 
 	// Verify a failed slo-tool go build reports the build error without also emitting
-	// the misleading "Go toolchain or mikefarah yq is required" fallback message.
+	// the misleading missing-toolchain fallback message.
 	tmpRepo := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(tmpRepo, ".github/workflows"), 0o755); err != nil {
 		t.Fatal(err)
@@ -481,7 +489,7 @@ func TestReleaseScriptsExecutableAndHygieneScript(t *testing.T) {
 	if !strings.Contains(outStr, "failed to build tools/cmd/slo-tool") {
 		t.Errorf("expected build failure message, got:\n%s", outStr)
 	}
-	if strings.Contains(outStr, "Go toolchain (tools/cmd/slo-tool) or mikefarah yq is required") {
+	if strings.Contains(outStr, "is required to parse workflow YAML permissions") {
 		t.Errorf("must not emit misleading missing-toolchain error after build failure:\n%s", outStr)
 	}
 }
