@@ -1159,3 +1159,245 @@ func BenchmarkGetAttemptLogsPagination(b *testing.B) {
 		}
 	})
 }
+
+type indexedMemEntities struct {
+	*memEntities
+	failJobScan       bool
+	scanCalls         map[domain.EntityKind]int
+	scanLimits        map[domain.EntityKind][]int
+	cardinalityCalls  int
+	cardinalityResult []int64
+	cardinalityErr    error
+}
+
+func newIndexedMemEntities(base *memEntities) *indexedMemEntities {
+	return &indexedMemEntities{
+		memEntities: base,
+		scanCalls:   map[domain.EntityKind]int{},
+		scanLimits:  map[domain.EntityKind][]int{},
+	}
+}
+
+func (m *indexedMemEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	m.scanCalls[kind]++
+	m.scanLimits[kind] = append(m.scanLimits[kind], limit)
+	if m.failJobScan && kind == domain.KindJob {
+		return nil, "", errors.New("unexpected full scan of domain.KindJob when JobFilterIndexCardinalities is available")
+	}
+	return m.memEntities.Scan(ctx, kind, cursor, limit)
+}
+
+func (m *indexedMemEntities) JobFilterIndexCardinalities(_ context.Context, indexes []redisstore.JobFilterIndex) ([]int64, error) {
+	m.cardinalityCalls++
+	if m.cardinalityErr != nil {
+		return nil, m.cardinalityErr
+	}
+	if m.cardinalityResult != nil {
+		return m.cardinalityResult, nil
+	}
+	counts := make([]int64, len(indexes))
+	for i, idx := range indexes {
+		if idx.Kind != redisstore.JobFilterState {
+			continue
+		}
+		var n int64
+		for _, raw := range m.items[domain.KindJob] {
+			var job domain.Job
+			if json.Unmarshal(raw, &job) == nil && job.State == idx.State {
+				n++
+			}
+		}
+		counts[i] = n
+	}
+	return counts, nil
+}
+
+func newOverviewTestService(tb testing.TB, entities domain.EntityStore, pageLimit int) *Service {
+	tb.Helper()
+	svc, err := NewService(
+		Config{
+			PageLimit:              pageLimit,
+			TicketTTL:              time.Minute,
+			TicketTenant:           "telemetry",
+			StreamPollInterval:     time.Millisecond,
+			MutationIdempotencyTTL: time.Minute,
+			MaxBodyBytes:           1 << 20,
+		},
+		Dependencies{
+			Entities:    entities,
+			Logs:        memLogs{},
+			Ledger:      memLedger{},
+			Tickets:     &memTickets{},
+			Idempotency: &memIdem{},
+			Clock:       fixedClock{},
+		},
+	)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return svc
+}
+
+func TestOverviewQueuedJobsIndexParityAndFallback(t *testing.T) {
+	ctx := context.Background()
+	fallbackEntities := newMemEntities()
+	for i, status := range []domain.SystemStatus{domain.SystemOnline, domain.SystemPaused, domain.SystemOnline} {
+		fallbackEntities.put(t, domain.KindSystem, domain.System{
+			Envelope: envelope("sys_" + strconv.Itoa(i+1)),
+			PoolID:   "pool_1",
+			Status:   status,
+		})
+	}
+	for i, state := range []domain.JobState{
+		domain.JobQueued,
+		domain.JobSucceeded,
+		domain.JobQueued,
+		domain.JobRunning,
+		domain.JobFailed,
+	} {
+		fallbackEntities.put(t, domain.KindJob, domain.Job{
+			Envelope: envelope("job_" + strconv.Itoa(i+1)),
+			State:    state,
+		})
+	}
+
+	indexedEntities := newIndexedMemEntities(fallbackEntities)
+	indexedEntities.failJobScan = true
+
+	fallbackSvc := newOverviewTestService(t, fallbackEntities, 20)
+	indexedSvc := newOverviewTestService(t, indexedEntities, 20)
+
+	want, err := fallbackSvc.Overview(ctx)
+	if err != nil {
+		t.Fatalf("fallback Overview: %v", err)
+	}
+	got, err := indexedSvc.Overview(ctx)
+	if err != nil {
+		t.Fatalf("indexed Overview: %v", err)
+	}
+	if got != want {
+		t.Fatalf("indexed Overview = %+v, want parity with fallback %+v", got, want)
+	}
+	if got.Systems != 2 || got.QueuedJobs != 2 {
+		t.Fatalf("Overview = %+v, want Systems=2 QueuedJobs=2", got)
+	}
+	if indexedEntities.scanCalls[domain.KindJob] != 0 {
+		t.Fatalf("indexed Overview scanned KindJob %d times, want 0", indexedEntities.scanCalls[domain.KindJob])
+	}
+	if indexedEntities.cardinalityCalls != 1 {
+		t.Fatalf("cardinalityCalls = %d, want 1", indexedEntities.cardinalityCalls)
+	}
+	if len(indexedEntities.scanLimits[domain.KindSystem]) != 1 || indexedEntities.scanLimits[domain.KindSystem][0] < 256 {
+		t.Fatalf("KindSystem scan limits = %v, want single scan with limit >= 256", indexedEntities.scanLimits[domain.KindSystem])
+	}
+
+	errBoom := errors.New("cardinality failed")
+	cases := []struct {
+		name   string
+		result []int64
+		err    error
+	}{
+		{name: "store error", err: errBoom},
+		{name: "empty slice", result: []int64{}},
+		{name: "too many elements", result: []int64{1, 2}},
+		{name: "negative count", result: []int64{-1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := newIndexedMemEntities(fallbackEntities)
+			bad.failJobScan = true
+			bad.cardinalityResult = tc.result
+			bad.cardinalityErr = tc.err
+			svc := newOverviewTestService(t, bad, 20)
+			if _, err := svc.Overview(ctx); err == nil {
+				t.Fatalf("Overview(%s) succeeded, want error", tc.name)
+			} else if tc.err != nil && !errors.Is(err, tc.err) {
+				t.Fatalf("Overview(%s) err = %v, want %v", tc.name, err, tc.err)
+			}
+		})
+	}
+}
+
+func seedOverviewBenchmarkEntities(tb testing.TB, totalJobs, queuedJobs, onlineSystems int) *memEntities {
+	tb.Helper()
+	entities := newMemEntities()
+	for i := range onlineSystems + 2 {
+		status := domain.SystemOnline
+		if i >= onlineSystems {
+			status = domain.SystemPaused
+		}
+		raw, err := json.Marshal(domain.System{
+			Envelope: envelope("sys_" + strconv.Itoa(1000+i)),
+			PoolID:   "pool_1",
+			Status:   status,
+		})
+		if err != nil {
+			tb.Fatal(err)
+		}
+		if err := entities.Create(context.Background(), domain.KindSystem, raw); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	for i := range totalJobs {
+		state := domain.JobSucceeded
+		if i < queuedJobs {
+			state = domain.JobQueued
+		}
+		raw, err := json.Marshal(domain.Job{
+			Envelope: envelope("job_" + strconv.Itoa(10000+i)),
+			State:    state,
+		})
+		if err != nil {
+			tb.Fatal(err)
+		}
+		if err := entities.Create(context.Background(), domain.KindJob, raw); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	return entities
+}
+
+func BenchmarkOverview_1000HistoricalJobs(b *testing.B) {
+	const (
+		totalJobs     = 1000
+		queuedJobs    = 7
+		onlineSystems = 10
+	)
+	ctx := context.Background()
+	base := seedOverviewBenchmarkEntities(b, totalJobs, queuedJobs, onlineSystems)
+
+	b.Run("IndexedZCard", func(b *testing.B) {
+		indexed := newIndexedMemEntities(base)
+		indexed.failJobScan = true
+		indexed.cardinalityResult = []int64{queuedJobs}
+		svc := newOverviewTestService(b, indexed, 20)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			ov, err := svc.Overview(ctx)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if ov.Systems != onlineSystems || ov.QueuedJobs != queuedJobs {
+				b.Fatalf("unexpected overview %+v", ov)
+			}
+		}
+		b.ReportMetric(float64(indexed.scanCalls[domain.KindSystem]+indexed.scanCalls[domain.KindJob])/float64(b.N), "scans/op")
+		b.ReportMetric(float64(indexed.cardinalityCalls)/float64(b.N), "zcard/op")
+	})
+
+	b.Run("FallbackScan", func(b *testing.B) {
+		svc := newOverviewTestService(b, base, 20)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			ov, err := svc.Overview(ctx)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if ov.Systems != onlineSystems || ov.QueuedJobs != queuedJobs {
+				b.Fatalf("unexpected overview %+v", ov)
+			}
+		}
+	})
+}
