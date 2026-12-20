@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -297,11 +299,80 @@ func readBody(res *http.Response) ([]byte, error) {
 	return []byte(redactCredential(string(body))), nil
 }
 
+type problemPayload struct {
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Status   int    `json:"status"`
+	Code     string `json:"code"`
+	Detail   string `json:"detail"`
+	Instance string `json:"instance"`
+}
+
+func responseStatusText(res *http.Response) string {
+	if status := strings.TrimSpace(res.Status); status != "" {
+		return redactCredential(status)
+	}
+	if text := http.StatusText(res.StatusCode); text != "" {
+		return fmt.Sprintf("%d %s", res.StatusCode, text)
+	}
+	return strconv.Itoa(res.StatusCode)
+}
+
+func formatProblemHeader(code, title string) string {
+	switch {
+	case code != "" && title != "":
+		return "[" + code + "] " + title
+	case code != "":
+		return "[" + code + "]"
+	default:
+		return title
+	}
+}
+
+func formatProblemSummary(res *http.Response, body []byte) (string, bool) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return "", false
+	}
+	var p problemPayload
+	if err := json.Unmarshal(trimmed, &p); err != nil {
+		return "", false
+	}
+	code := strings.TrimSpace(redactCredential(p.Code))
+	title := strings.TrimSpace(redactCredential(p.Title))
+	detail := strings.TrimSpace(redactCredential(p.Detail))
+	instance := strings.TrimSpace(redactCredential(p.Instance))
+	parts := make([]string, 0, 2)
+	if header := formatProblemHeader(code, title); header != "" {
+		parts = append(parts, header)
+	}
+	if detail != "" {
+		parts = append(parts, detail)
+	}
+	summary := strings.Join(parts, ": ")
+	if summary == "" {
+		mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+		if mediaType != "application/problem+json" || instance == "" {
+			return "", false
+		}
+		return "(instance: " + instance + ")", true
+	}
+	if instance != "" {
+		summary += " (instance: " + instance + ")"
+	}
+	return summary, true
+}
+
 // responseError builds the diagnostic returned for a non-2xx control-plane
-// response: status line plus a bounded snippet of the problem body.
+// response: status line plus either a formatted RFC 9457 problem summary or
+// a bounded redacted snippet of the response body.
 func responseError(method, path string, res *http.Response, body []byte) error {
-	msg := fmt.Sprintf("%s %s failed: %s", method, path, redactCredential(res.Status))
-	if snippet := strings.TrimSpace(string(body)); snippet != "" {
+	msg := fmt.Sprintf("%s %s failed: %s", method, path, responseStatusText(res))
+	snippet, ok := formatProblemSummary(res, body)
+	if !ok {
+		snippet = strings.TrimSpace(redactCredential(string(body)))
+	}
+	if snippet != "" {
 		if len(snippet) > 512 {
 			snippet = snippet[:512] + "..."
 		}

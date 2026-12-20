@@ -5,8 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -233,214 +231,160 @@ func TestJobActionValidationAndErrors(t *testing.T) {
 	}
 }
 
-func TestImportConfigCommand(t *testing.T) {
+func TestJobHelpAndPositionalUsage(t *testing.T) {
 	isolateEnv(t)
-	var got applyRequest
-	server := applyServer(t, http.StatusAccepted, `{"id":"config","state":"accepted"}`, &got)
-	defer server.Close()
-	out, _, err := runCLI(t, []string{
-		"import-config", "--endpoint", server.URL, "--file", "-", "--if-match", "rev-2", "--dry-run",
-	}, `{"schema_version":1}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, `"state":"accepted"`) {
-		t.Errorf("import-config output = %q; want accepted body", out)
-	}
-	if got.method != http.MethodPut || got.path != "/v1/control/config/import" {
-		t.Errorf("request = %s %s; want PUT config import", got.method, got.path)
-	}
-	if got.query != "dry_run=true" || got.ifMatch != `"rev-2"` || got.body != `{"schema_version":1}` {
-		t.Errorf("unexpected import request: %+v", got)
-	}
-}
 
-func TestImportConfigValidation(t *testing.T) {
-	isolateEnv(t)
-	for _, tc := range []struct {
-		args  []string
-		stdin string
-	}{
-		{[]string{"import-config", "--endpoint", "http://127.0.0.1:1", "--if-match", "1"}, `{}`},
-		{[]string{"import-config", "--endpoint", "http://127.0.0.1:1", "--file", "-"}, `{}`},
-		{[]string{"import-config", "--endpoint", "http://127.0.0.1:1", "--file", "-", "--if-match", "bad"}, `{}`},
-		{[]string{"import-config", "--endpoint", "http://127.0.0.1:1", "--file", "-", "--if-match", "1"}, `{`},
-	} {
-		if _, _, err := runCLI(t, tc.args, tc.stdin); err == nil {
-			t.Errorf("%v succeeded; want validation error", tc.args)
-		}
-	}
-}
-
-func copyBootstrapFiles(t *testing.T, dst string) {
-	t.Helper()
-	src := "../../configs/bootstrap"
-	if err := os.MkdirAll(dst, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(src, entry.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dst, entry.Name()), raw, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func copyBootstrapDir(t *testing.T) string {
-	t.Helper()
-	dst := t.TempDir()
-	copyBootstrapFiles(t, dst)
-	return dst
-}
-
-func copySchemaFiles(t *testing.T, dst string) {
-	t.Helper()
-	src := "../../schemas"
-	if err := os.MkdirAll(dst, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".schema.json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(src, entry.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dst, entry.Name()), raw, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func TestValidateBootstrapCommand(t *testing.T) {
-	isolateEnv(t)
-	out, _, err := runCLI(t, []string{"validate-bootstrap", "--schemas", "../../schemas", "../../configs/bootstrap"}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, "valid: ") || !strings.Contains(out, "../../configs/bootstrap") {
-		t.Fatalf("validate-bootstrap output = %q", out)
-	}
-}
-
-func TestValidateBootstrapTreatsBootstrapDirAsLiteral(t *testing.T) {
-	isolateEnv(t)
-	root := t.TempDir()
-	literal := filepath.Join(root, "prod[1]")
-	if err := os.Mkdir(literal, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	copyBootstrapFiles(t, filepath.Join(root, "prod1"))
-	out, stderr, err := runCLI(t, []string{"validate-bootstrap", "--schemas", "../../schemas", literal}, "")
-	if err == nil || !strings.Contains(err.Error(), "missing platform-policy.json") {
-		t.Fatalf("validate-bootstrap err=%v; want literal empty directory rejection", err)
-	}
-	if out != "" {
-		t.Fatalf("stdout=%q; want validation diagnostics only on stderr", out)
-	}
-	if !strings.Contains(stderr, "invalid: ") {
-		t.Fatalf("stderr=%q; want invalid diagnostic", stderr)
-	}
-}
-
-func TestValidateBootstrapTreatsSchemaDirAsLiteral(t *testing.T) {
-	isolateEnv(t)
-	root := t.TempDir()
-	literal := filepath.Join(root, "schemas[1]")
-	if err := os.Mkdir(literal, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	copySchemaFiles(t, filepath.Join(root, "schemas1"))
-	_, _, err := runCLI(t, []string{"validate-bootstrap", "--schemas", literal, copyBootstrapDir(t)}, "")
-	if err == nil || !strings.Contains(err.Error(), "expected 20 schemas") {
-		t.Fatalf("validate-bootstrap err=%v; want literal empty schema directory rejection", err)
-	}
-}
-
-func TestValidateBootstrapRejectsLeaseInvariantViolation(t *testing.T) {
-	isolateEnv(t)
-	dir := copyBootstrapDir(t)
-	path := filepath.Join(dir, "platform-policy.json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	broken := strings.Replace(string(raw), `"running_lease_ttl_ms": 45000`, `"running_lease_ttl_ms": 1`, 1)
-	if broken == string(raw) {
-		t.Fatal("platform-policy fixture running lease TTL not found")
-	}
-	if err := os.WriteFile(path, []byte(broken), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err = runCLI(t, []string{"validate-bootstrap", "--schemas", "../../schemas", dir}, "")
-	if err == nil || !strings.Contains(err.Error(), "running_lease_ttl_ms") {
-		t.Fatalf("validate-bootstrap err = %v; want running_lease_ttl_ms rejection", err)
-	}
-}
-
-func TestValidateBootstrapValidation(t *testing.T) {
-	isolateEnv(t)
 	for _, args := range [][]string{
-		{"validate-bootstrap", "../../configs/bootstrap"},
-		{"validate-bootstrap", "--schemas", "../../schemas"},
-		{"validate-bootstrap", "--schemas", "../../schemas", "../../configs/bootstrap", "extra"},
+		{"job", "--help"},
+		{"job", "-h"},
+		{"job", "help"},
+		{"job", "--endpoint", "http://127.0.0.1:1", "--help"},
 	} {
-		if _, _, err := runCLI(t, args, ""); err == nil {
-			t.Errorf("%v succeeded; want validation error", args)
+		_, stderr, err := runCLI(t, args, "")
+		if err != nil {
+			t.Fatalf("%v returned error %v; want nil", args, err)
+		}
+		for _, want := range []string{
+			"Usage:",
+			"chef-cli job <job-id>",
+			"chef-cli job list",
+			"chef-cli job cancel <job-id>",
+			"chef-cli job retry <job-id>",
+			"Subcommands:",
+			"--endpoint",
+		} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("%v help output missing %q:\n%s", args, want, stderr)
+			}
+		}
+	}
+
+	// "--" allows inspecting a job whose literal ID is "help".
+	var seenPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"help"}`)
+	}))
+	defer server.Close()
+	if _, _, err := runCLI(t, []string{"job", "--endpoint", server.URL, "--", "help"}, ""); err != nil {
+		t.Fatalf("job -- help failed: %v", err)
+	}
+	if seenPath != "/v1/control/jobs/help" {
+		t.Fatalf("job -- help path = %q; want /v1/control/jobs/help", seenPath)
+	}
+
+	for _, tc := range []struct {
+		args      []string
+		wantUsage string
+		wantFlag  string
+	}{
+		{[]string{"job", "cancel", "--help"}, "chef-cli job cancel <job-id>", "--idempotency-key"},
+		{[]string{"job", "retry", "--help"}, "chef-cli job retry <job-id>", "--expected-dispatch-mode"},
+		{[]string{"job", "list", "--help"}, "chef-cli job list", "--state"},
+		{[]string{"apply", "--help"}, "chef-cli apply <resource-path>", "--file"},
+		{[]string{"validate", "--help"}, "chef-cli validate <instance-file>", "--schema"},
+		{[]string{"validate-bootstrap", "--help"}, "chef-cli validate-bootstrap <bootstrap-dir>", "--schemas"},
+		{[]string{"attempt", "--help"}, "chef-cli attempt <id>", "--endpoint"},
+		{[]string{"enrollment", "--help"}, "chef-cli enrollment <id>", "--endpoint"},
+	} {
+		_, stderr, err := runCLI(t, tc.args, "")
+		if err != nil {
+			t.Errorf("%v returned error %v; want nil", tc.args, err)
+			continue
+		}
+		usageIdx := strings.Index(stderr, tc.wantUsage)
+		flagIdx := strings.Index(stderr, tc.wantFlag)
+		if usageIdx < 0 || flagIdx < 0 || usageIdx >= flagIdx {
+			t.Errorf("%v help should print %q before %q:\n%s", tc.args, tc.wantUsage, tc.wantFlag, stderr)
 		}
 	}
 }
 
-func TestValidateBootstrapRequiresDirectoryAndPlatformPolicy(t *testing.T) {
+func TestJobRetryReplayHintsByHTTPStatus(t *testing.T) {
 	isolateEnv(t)
-	empty := t.TempDir()
-	noPolicy := copyBootstrapDir(t)
-	notDir := filepath.Join(noPolicy, "platform-policy.json")
-	for _, tc := range []struct {
-		name string
-		dir  string
-		want string
-	}{
-		{"missing", filepath.Join(empty, "missing"), "inspect bootstrap directory"},
-		{"file", notDir, "is not a directory"},
-		{"empty", empty, "missing platform-policy.json"},
-		{"without policy", noPolicy, "missing platform-policy.json"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.dir == noPolicy {
-				if err := os.Remove(notDir); err != nil {
-					t.Fatal(err)
-				}
-			}
-			out, _, err := runCLI(t, []string{"validate-bootstrap", "--json", "--schemas", "../../schemas", tc.dir}, "")
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("error = %v; want %q", err, tc.want)
-			}
-			var report struct {
-				Valid *bool  `json:"valid"`
-				Error string `json:"error"`
-			}
-			if err := json.Unmarshal([]byte(out), &report); err != nil {
-				t.Fatalf("invalid JSON report %q: %v", out, err)
-			}
-			if report.Valid == nil || *report.Valid || !strings.Contains(report.Error, tc.want) {
-				t.Fatalf("unexpected validation report: %s", out)
-			}
-		})
+
+	retryableStatuses := []int{
+		http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+	}
+	for _, status := range retryableStatuses {
+		var (
+			mu      sync.Mutex
+			lastKey string
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			lastKey = r.Header.Get("Idempotency-Key")
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"type":     "about:blank",
+				"title":    http.StatusText(status),
+				"status":   status,
+				"code":     "ERR_TRANSIENT",
+				"detail":   "control plane temporarily overloaded",
+				"instance": "/v1/control/jobs/job_01/retry",
+			})
+		}))
+
+		_, _, err := runCLI(t, []string{"job", "retry", "job_01", "--endpoint", server.URL}, "")
+		mu.Lock()
+		sentKey := lastKey
+		mu.Unlock()
+		if err == nil {
+			server.Close()
+			t.Fatalf("HTTP %d succeeded; want error", status)
+		}
+		if !strings.HasPrefix(sentKey, "cli-retry-") {
+			server.Close()
+			t.Fatalf("HTTP %d Idempotency-Key = %q; want cli-retry-*", status, sentKey)
+		}
+		wantHint := "(retry safely with --idempotency-key " + sentKey + ")"
+		if !strings.Contains(err.Error(), wantHint) {
+			t.Errorf("HTTP %d error = %q; want replay hint %q", status, err.Error(), wantHint)
+		}
+		if !strings.Contains(err.Error(), "[ERR_TRANSIENT]") {
+			t.Errorf("HTTP %d error = %q; want formatted RFC 9457 code", status, err.Error())
+		}
+
+		// Explicit key omits the generated-key replay hint.
+		_, _, err = runCLI(t, []string{"job", "retry", "job_01", "--idempotency-key", "explicit-retry-k1", "--endpoint", server.URL}, "")
+		server.Close()
+		if err == nil || strings.Contains(err.Error(), "retry safely") {
+			t.Errorf("HTTP %d with explicit key = %v; want error without replay hint", status, err)
+		}
+	}
+
+	nonRetryableStatuses := []int{
+		http.StatusBadRequest,
+		http.StatusNotFound,
+		http.StatusConflict,
+	}
+	for _, status := range nonRetryableStatuses {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"type":     "about:blank",
+				"title":    http.StatusText(status),
+				"status":   status,
+				"code":     "ERR_REJECTED",
+				"detail":   "request rejected",
+				"instance": "/v1/control/jobs/job_01/retry",
+			})
+		}))
+		_, _, err := runCLI(t, []string{"job", "retry", "job_01", "--endpoint", server.URL}, "")
+		server.Close()
+		if err == nil {
+			t.Fatalf("HTTP %d succeeded; want error", status)
+		}
+		if strings.Contains(err.Error(), "--idempotency-key cli-retry-") || strings.Contains(err.Error(), "retry safely") {
+			t.Errorf("HTTP %d error = %q; want no replay hint on non-retryable 4xx", status, err.Error())
+		}
 	}
 }

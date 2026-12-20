@@ -102,10 +102,39 @@ least-privilege `acl_relay` Valkey role) into per-subscription hash-tagged keys
    printed `--event-id` and `--idempotency-key` hint. The server re-resolves
    active signing secrets from `SecretRef` entities and re-signs using Standard
    Webhooks v1 with a fresh timestamp while preserving `webhook-id`.
-2. On `2xx` from the downstream endpoint, the entry is automatically deleted
-   from `{dlq:<subId>}`. On a retryable failure (`5xx`, `429`, `408`, or
-   transport timeout), the entry's attempt count and `last_failed_at` are
-   updated and the entry is retained.
+2. Replay response semantics and structured failure metadata:
+   - `202 Accepted`: downstream returned `2xx`; the entry is automatically
+     deleted from `{dlq:<subId>}` and recorded in the CLI batch report with
+     `"status":"accepted"`.
+   - `503 Service Unavailable` (`code: "ERR_SERVICE_UNAVAILABLE"`,
+     `failure_class: "downstream_retryable"`, `retryable: true`, optional
+     `downstream_status`): downstream returned a retryable status (`5xx`,
+     `429`, `408`) or hit a transport timeout / open circuit breaker. The
+     entry's attempt count and `last_failed_at` are updated and the entry is
+     retained in `{dlq:<subId>}`. `--stop-on-4xx` continues draining remaining
+     entries.
+   - `404 Not Found` (`code: "ERR_NOT_FOUND"`, `failure_class: "not_found"`,
+     `retryable: false`): the entry is no longer in `{dlq:<subId>}` (for
+     example, already drained by a concurrent operator or worker). Under
+     `--stop-on-4xx`, `chef-cli` logs an already-drained warning to `stderr`,
+     records `"status":"not_found"` and increments `not_found` in the JSON
+     report, and continues draining remaining entries instead of halting.
+   - `422 Unprocessable Entity` (`code: "ERR_UNPROCESSABLE"`,
+     `failure_class: "downstream_rejected"`, `retryable: false`,
+     `downstream_status`): downstream permanently rejected the delivery (for
+     example `400`, `401`, `403`, `404`, `422`, or an unfollowed `3xx`
+     redirect). `--stop-on-4xx` halts immediately with `"stopped_on_4xx":true`.
+   - `400 Bad Request` (`code: "ERR_BAD_REQUEST"`,
+     `failure_class: "invalid_endpoint"`, `retryable: false`): destination URL
+     failed endpoint validation or SSRF policy. `--stop-on-4xx` halts
+     immediately.
+   - `500 Internal Server Error` (`code: "ERR_INTERNAL"`,
+     `failure_class: "internal_error"`, `retryable: false`): internal replay
+     or store error without exposing secrets or raw downstream response bodies.
+   Each item in the `chef-cli dlq replay --oldest` JSON report (`results[]`)
+   surfaces `status`, `status_code`, `code`, `failure_class`,
+   `downstream_status` (when a downstream HTTP response was received), and
+   `retryable` parsed directly from the RFC 9457 `Problem` response.
 3. Replay oldest-first in small batches; watch downstream `2xx` rate and
    `chef_relay_dlq_depth{subscription="<subId>"}` on `chef-relay`'s `/metrics`.
 4. Idempotency: receivers must tolerate duplicate `webhook-id`/`event_id`;
@@ -125,6 +154,13 @@ least-privilege `acl_relay` Valkey role) into per-subscription hash-tagged keys
 
 ## Escalation
 
-If replay itself fails with `4xx` (signature/contract rejection), stop —
-the problem is payload compatibility, not availability. Escalate to the
-webhook-destination owner; do not retry-loop.
+If replay fails with `422` (`failure_class: "downstream_rejected"`, inspect
+`downstream_status`, e.g. `401` signature mismatch or `400`/`422` schema
+rejection) or `400` (`failure_class: "invalid_endpoint"`), stop — the problem
+is payload compatibility, signing configuration, or endpoint policy, not
+availability. Escalate to the webhook-destination owner; do not retry-loop.
+By contrast, `404` (`ERR_NOT_FOUND` / `failure_class: "not_found"`) indicates
+an already-drained entry during concurrent recovery and does not require
+halting the batch, while `503` (`failure_class: "downstream_retryable"`,
+`retryable: true`) indicates continuing downstream availability/rate-limit
+pressure.

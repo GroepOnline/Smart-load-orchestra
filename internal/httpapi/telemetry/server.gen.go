@@ -413,6 +413,33 @@ func (e ProblemCode) Valid() bool {
 	}
 }
 
+// Defines values for ProblemFailureClass.
+const (
+	ProblemFailureClassDownstreamRejected  ProblemFailureClass = "downstream_rejected"
+	ProblemFailureClassDownstreamRetryable ProblemFailureClass = "downstream_retryable"
+	ProblemFailureClassInternalError       ProblemFailureClass = "internal_error"
+	ProblemFailureClassInvalidEndpoint     ProblemFailureClass = "invalid_endpoint"
+	ProblemFailureClassNotFound            ProblemFailureClass = "not_found"
+)
+
+// Valid indicates whether the value is a known member of the ProblemFailureClass enum.
+func (e ProblemFailureClass) Valid() bool {
+	switch e {
+	case ProblemFailureClassDownstreamRejected:
+		return true
+	case ProblemFailureClassDownstreamRetryable:
+		return true
+	case ProblemFailureClassInternalError:
+		return true
+	case ProblemFailureClassInvalidEndpoint:
+		return true
+	case ProblemFailureClassNotFound:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuntimeAttemptHandoffMode.
 const (
 	Cd           RuntimeAttemptHandoffMode = "cd"
@@ -691,16 +718,28 @@ type Overview struct {
 
 // Problem RFC 9457 Problem Details error payload.
 type Problem struct {
-	Code     *ProblemCode `json:"code,omitempty"`
-	Detail   *string      `json:"detail,omitempty"`
-	Instance *string      `json:"instance,omitempty"`
-	Status   int          `json:"status"`
-	Title    string       `json:"title"`
-	Type     string       `json:"type"`
+	Code   *ProblemCode `json:"code,omitempty"`
+	Detail *string      `json:"detail,omitempty"`
+
+	// DownstreamStatus HTTP status code returned by the downstream webhook endpoint when a response was received.
+	DownstreamStatus *int `json:"downstream_status,omitempty"`
+
+	// FailureClass Structured classification for dead-letter replay failures.
+	FailureClass *ProblemFailureClass `json:"failure_class,omitempty"`
+	Instance     *string              `json:"instance,omitempty"`
+
+	// Retryable Whether the failed replay may succeed if retried later.
+	Retryable *bool  `json:"retryable,omitempty"`
+	Status    int    `json:"status"`
+	Title     string `json:"title"`
+	Type      string `json:"type"`
 }
 
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
+
+// ProblemFailureClass Structured classification for dead-letter replay failures.
+type ProblemFailureClass string
 
 // RuntimeAttempt Live runtime projection of one execution attempt of a job on an assigned runner system.
 type RuntimeAttempt struct {
