@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -322,15 +323,12 @@ func TestDLQValidationErrors(t *testing.T) {
 func TestDLQBatchReplayContextCancellation(t *testing.T) {
 	isolateEnv(t)
 	entries := []dlqSummaryItem{{EventID: "evt_1"}, {EventID: "evt_2"}, {EventID: "evt_3"}}
-
-	t.Run("canceled after event 1 stops before event 2", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+	newServer := func(onEvent func(eventID string) bool) (*httptest.Server, func() []string) {
 		var (
 			mu       sync.Mutex
 			replayed []string
 		)
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var body struct {
 				EventID string `json:"event_id"`
 			}
@@ -338,10 +336,24 @@ func TestDLQBatchReplayContextCancellation(t *testing.T) {
 			mu.Lock()
 			replayed = append(replayed, body.EventID)
 			mu.Unlock()
+			if onEvent != nil && onEvent(body.EventID) {
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = io.WriteString(w, `{"id":"`+body.EventID+`","state":"accepted"}`)
 		}))
+		return srv, func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string(nil), replayed...)
+		}
+	}
+
+	t.Run("canceled after event 1 stops before event 2", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		server, getReplayed := newServer(nil)
 		defer server.Close()
 
 		orig := postDLQReplayFn
@@ -357,75 +369,91 @@ func TestDLQBatchReplayContextCancellation(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		req := dlqReplayRequest{endpoint: server.URL, subID: "sub_1", oldest: 3, hasOldest: true, stopOn4xx: true}
 		err := executeDLQBatchReplay(ctx, req, entries, &stdout, &stderr)
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("err = %v, want errors.Is(context.Canceled)", err)
-		}
-		if stderr.Len() != 0 {
-			t.Fatalf("expected zero transport error lines on stderr, got %q", stderr.String())
+		if !errors.Is(err, context.Canceled) || stderr.Len() != 0 {
+			t.Fatalf("err=%v stderr=%q", err, stderr.String())
 		}
 		var report dlqBatchReplayReport
 		if unmarshalErr := json.Unmarshal(stdout.Bytes(), &report); unmarshalErr != nil {
 			t.Fatalf("decode partial report: %v (%s)", unmarshalErr, stdout.String())
 		}
-		if report.Accepted != 1 || report.Failed != 0 || !report.Canceled || report.Skipped != 2 || len(replayed) != 1 {
-			t.Fatalf("report=%+v replayed=%v", report, replayed)
+		if got := getReplayed(); report.Accepted != 1 || report.Failed != 0 || !report.Canceled || report.Skipped != 2 || len(got) != 1 {
+			t.Fatalf("report=%+v replayed=%v", report, got)
 		}
 	})
 
 	t.Run("canceled mid-flight on event 2 records canceled and skips event 3", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		inFlight := make(chan struct{})
-		release := make(chan struct{})
-		var (
-			mu       sync.Mutex
-			replayed []string
-		)
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var body struct {
-				EventID string `json:"event_id"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			mu.Lock()
-			replayed = append(replayed, body.EventID)
-			mu.Unlock()
-			if body.EventID == "evt_2" {
+		inFlight, release := make(chan struct{}), make(chan struct{})
+		server, getReplayed := newServer(func(eventID string) bool {
+			if eventID == "evt_2" {
 				close(inFlight)
 				<-release
-				return
+				return true
 			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusAccepted)
-			_, _ = io.WriteString(w, `{"id":"`+body.EventID+`","state":"accepted"}`)
-		}))
+			return false
+		})
+		done, waiterDone := make(chan struct{}), make(chan struct{})
 		defer func() {
+			close(done)
+			<-waiterDone
 			close(release)
 			server.Close()
 		}()
-
 		go func() {
-			<-inFlight
-			cancel()
+			defer close(waiterDone)
+			select {
+			case <-inFlight:
+				cancel()
+			case <-done:
+			}
 		}()
 
 		var stdout, stderr bytes.Buffer
 		req := dlqReplayRequest{endpoint: server.URL, subID: "sub_1", oldest: 3, hasOldest: true, stopOn4xx: true}
 		err := executeDLQBatchReplay(ctx, req, entries, &stdout, &stderr)
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("err = %v, want errors.Is(context.Canceled)", err)
-		}
-		if stderr.Len() != 0 {
-			t.Fatalf("expected zero transport error lines on stderr, got %q", stderr.String())
+		if !errors.Is(err, context.Canceled) || stderr.Len() != 0 {
+			t.Fatalf("err=%v stderr=%q", err, stderr.String())
 		}
 		var report dlqBatchReplayReport
 		if unmarshalErr := json.Unmarshal(stdout.Bytes(), &report); unmarshalErr != nil {
 			t.Fatalf("decode in-flight report: %v (%s)", unmarshalErr, stdout.String())
 		}
-		if report.Accepted != 1 || report.Failed != 0 || !report.Canceled || report.Skipped != 1 || len(replayed) != 2 {
-			t.Fatalf("in-flight report=%+v replayed=%v", report, replayed)
+		if got := getReplayed(); report.Accepted != 1 || report.Failed != 0 || !report.Canceled || report.Skipped != 1 || len(got) != 2 {
+			t.Fatalf("in-flight report=%+v replayed=%v", report, got)
 		}
 		if len(report.Results) != 2 || report.Results[1].Status != "canceled" || report.Results[1].EventID != "evt_2" {
 			t.Fatalf("unexpected results: %+v", report.Results)
+		}
+	})
+
+	t.Run("http error racing with cancellation preserves failure and skips rest", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		orig := postDLQReplayFn
+		t.Cleanup(func() { postDLQReplayFn = orig })
+		var calls int
+		postDLQReplayFn = func(_ context.Context, _, _, eventID, _ string, _ bool) (int, []byte, error) {
+			calls++
+			if eventID == "evt_1" {
+				cancel()
+				return http.StatusServiceUnavailable, nil, &httpStatusError{statusCode: http.StatusServiceUnavailable, msg: "503 Service Unavailable"}
+			}
+			return http.StatusAccepted, nil, nil
+		}
+
+		var stdout, stderr bytes.Buffer
+		req := dlqReplayRequest{endpoint: "http://127.0.0.1:1", subID: "sub_1", oldest: 3, hasOldest: true, stopOn4xx: true}
+		if err := executeDLQBatchReplay(ctx, req, entries, &stdout, &stderr); !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want errors.Is(context.Canceled)", err)
+		}
+		var report dlqBatchReplayReport
+		if unmarshalErr := json.Unmarshal(stdout.Bytes(), &report); unmarshalErr != nil {
+			t.Fatalf("decode race report: %v (%s)", unmarshalErr, stdout.String())
+		}
+		if calls != 1 || report.Failed != 1 || !report.Canceled || report.Skipped != 2 ||
+			len(report.Results) != 1 || report.Results[0].Status != "failed" || report.Results[0].StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("race report=%+v calls=%d", report, calls)
 		}
 	})
 }
@@ -439,26 +467,20 @@ func TestTransportErrorUnwrapAndRedaction(t *testing.T) {
 	cancel()
 
 	_, err := apiDo(ctx, http.MethodGet, "http://127.0.0.1:1/"+secret, nil, nil, false)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("apiDo canceled err = %v, want errors.Is(context.Canceled)", err)
-	}
 	var te *transportError
-	if !errors.As(err, &te) {
-		t.Fatalf("apiDo canceled err = %T, want *transportError", err)
-	}
-	if strings.Contains(err.Error(), secret) {
-		t.Fatalf("apiDo error leaked secret: %q", err.Error())
+	var urlErr *url.Error
+	if !errors.Is(err, context.Canceled) || !errors.As(err, &te) || errors.As(err, &urlErr) || errors.Unwrap(err) != context.Canceled || strings.Contains(err.Error(), secret) {
+		t.Fatalf("apiDo canceled err=%v unwrap=%v urlErr=%v", err, errors.Unwrap(err), urlErr)
 	}
 
-	res := &http.Response{
-		Body: io.NopCloser(errReader{err: fmt.Errorf("read failed with %s: %w", secret, context.Canceled)}),
+	res := &http.Response{Body: io.NopCloser(errReader{err: fmt.Errorf("read failed with %s: %w", secret, context.Canceled)})}
+	if _, readErr := readBody(res); !errors.Is(readErr, context.Canceled) || errors.Unwrap(readErr) != context.Canceled || strings.Contains(readErr.Error(), secret) {
+		t.Fatalf("readBody canceled err=%v unwrap=%v", readErr, errors.Unwrap(readErr))
 	}
-	_, readErr := readBody(res)
-	if !errors.Is(readErr, context.Canceled) {
-		t.Fatalf("readBody canceled err = %v, want errors.Is(context.Canceled)", readErr)
-	}
-	if strings.Contains(readErr.Error(), secret) {
-		t.Fatalf("readBody error leaked secret: %q", readErr.Error())
+
+	resNonCancel := &http.Response{Body: io.NopCloser(errReader{err: fmt.Errorf("read failed with %s: %w", secret, io.ErrUnexpectedEOF)})}
+	if _, eofErr := readBody(resNonCancel); errors.Unwrap(eofErr) != nil || strings.Contains(eofErr.Error(), secret) || !isTransientFollowError(eofErr) {
+		t.Fatalf("readBody non-cancel err=%v unwrap=%v transient=%v", eofErr, errors.Unwrap(eofErr), isTransientFollowError(eofErr))
 	}
 }
 

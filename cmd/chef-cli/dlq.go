@@ -412,12 +412,7 @@ func dlqReplayOldest(ctx context.Context, req dlqReplayRequest, stdout, stderr i
 			ids = append(ids, item.EventID)
 		}
 		return writeJSONLine(stdout, dlqDryRunReport{
-			SubscriptionID: req.subID,
-			DryRun:         true,
-			TotalDepth:     totalDepth,
-			Count:          len(entries),
-			EventIDs:       ids,
-			Items:          entries,
+			SubscriptionID: req.subID, DryRun: true, TotalDepth: totalDepth, Count: len(entries), EventIDs: ids, Items: entries,
 		})
 	}
 	return executeDLQBatchReplay(ctx, req, entries, stdout, stderr)
@@ -482,13 +477,14 @@ func executeDLQBatchReplay(ctx context.Context, req dlqReplayRequest, entries []
 }
 
 func batchCancelErr(ctx context.Context, err error) error {
-	if cerr := ctx.Err(); cerr != nil {
-		return cerr
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		return nil
 	}
 	if errors.Is(err, context.Canceled) {
 		return context.Canceled
 	}
-	return nil
+	return ctx.Err()
 }
 
 func writeJSONLine(w io.Writer, v any) error {

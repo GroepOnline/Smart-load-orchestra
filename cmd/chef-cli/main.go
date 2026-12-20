@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -200,7 +201,7 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 	if err != nil {
 		return nil, &transportError{
 			msg: fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken)),
-			err: err,
+			err: safeTransportCause(err),
 		}
 	}
 	return res, nil
@@ -212,7 +213,18 @@ type transportError struct {
 }
 
 func (e *transportError) Error() string { return e.msg }
-func (e *transportError) Unwrap() error { return e.err }
+func (e *transportError) Unwrap() error { return safeTransportCause(e.err) }
+
+func safeTransportCause(err error) error {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
 
 type httpStatusError struct {
 	statusCode int
@@ -296,7 +308,7 @@ func readBody(res *http.Response) ([]byte, error) {
 	if err != nil {
 		return nil, &transportError{
 			msg: fmt.Sprintf("read response body: %s", redactCredential(err.Error())),
-			err: err,
+			err: safeTransportCause(err),
 		}
 	}
 	if len(body) > maxResponseBytes {
