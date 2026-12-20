@@ -56,11 +56,12 @@ var commands = map[string]commandFunc{
 	"job":                 jobCmd,
 	"attempt":             idGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
 	"system":              systemCmd,
-	"enrollment":          idGetCmd("enrollment", "/v1/node/enroll/{id}/status"),
+	"enrollment":          enrollmentCmd,
 	"logs":                logsCmd,
 	"dlq":                 dlqCmd,
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
 	"import-config":       importConfigCmd,
+	"meta":                metaCmd,
 }
 
 func main() {
@@ -111,11 +112,12 @@ Commands:
   job          List, inspect, cancel, or retry control-plane jobs
   attempt      Inspect one live runtime attempt
   system       Inspect, list, pause, resume, drain, approve, reject, or test a system
-  enrollment   Inspect one node enrollment registration
+  enrollment   List, inspect, approve (with optional --preflight), or reject node enrollments
   logs         Inspect or follow attempt logs
   dlq          List dead-lettered webhook deliveries or replay them
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
+  meta         Forward to the shared meta-gate harness (chefgroep-meta-harness)
   help       Show this help
 
 Environment:

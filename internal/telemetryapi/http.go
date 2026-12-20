@@ -12,6 +12,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
@@ -65,15 +66,16 @@ type transport struct {
 	sse *telemetry.SSEFormatter
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	if w.Header().Get("Content-Type") == "" {
-		w.Header().Set("Content-Type", "application/json")
-	}
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
 func writeProblem(w http.ResponseWriter, err error) {
+	if idem, ok := redisstore.ClassifyIdempotencyError(err); ok {
+		problem.Write(w, problem.Problem{
+			Status: idem.Status,
+			Title:  idem.Title,
+			Detail: idem.Detail,
+			Code:   idem.Code,
+		})
+		return
+	}
 	status := http.StatusInternalServerError
 	code := "ERR_INTERNAL"
 	title := "Internal Server Error"
@@ -84,10 +86,6 @@ func writeProblem(w http.ResponseWriter, err error) {
 		status, code, title, detail = http.StatusRequestEntityTooLarge, "ERR_BAD_REQUEST", http.StatusText(http.StatusRequestEntityTooLarge), "request body exceeds configured limit"
 	case errors.Is(err, ErrUnauthorized):
 		status, code, title, detail = http.StatusUnauthorized, "ERR_UNAUTHORIZED", "Unauthorized", "unauthorized"
-	case errors.Is(err, redisstore.ErrIdempotencyInflight):
-		status, code, title, detail = http.StatusConflict, "ERR_IDEMPOTENCY_CONFLICT", "Conflict", "idempotency key request in progress"
-	case errors.Is(err, redisstore.ErrIdempotencyMismatch):
-		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_IDEMPOTENCY_MISMATCH", "Unprocessable Entity", "idempotency key payload mismatch"
 	case errors.Is(err, ErrNotFound):
 		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", "not found"
 	case errors.Is(err, ErrBadRequest):
@@ -95,15 +93,13 @@ func writeProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrNotImplemented):
 		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", "backing service unavailable"
 	}
-	problem := telemetryhttp.Problem{Type: "about:blank", Title: title, Status: status, Code: ptr(telemetryhttp.ProblemCode(code))}
-	if detail != "" {
-		problem.Detail = ptr(detail)
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	writeJSON(w, status, problem)
+	problem.Write(w, problem.Problem{
+		Title:  title,
+		Status: status,
+		Detail: detail,
+		Code:   code,
+	})
 }
-
-func ptr[T any](v T) *T { return &v }
 
 func (t *transport) GetAttempt(w http.ResponseWriter, r *http.Request, attId string) {
 	attempt, err := t.svc.GetAttempt(r.Context(), attId)
@@ -111,7 +107,7 @@ func (t *transport) GetAttempt(w http.ResponseWriter, r *http.Request, attId str
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, attempt)
+	problem.WriteJSON(w, http.StatusOK, attempt)
 }
 
 func (t *transport) GetAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params telemetryhttp.GetAttemptLogsParams) {
@@ -120,7 +116,7 @@ func (t *transport) GetAttemptLogs(w http.ResponseWriter, r *http.Request, attId
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, telemetryhttp.GetAttemptLogs200JSONResponse{Items: page.Items, NextCursor: page.Next})
+	problem.WriteJSON(w, http.StatusOK, telemetryhttp.GetAttemptLogs200JSONResponse{Items: page.Items, NextCursor: page.Next})
 }
 
 func (t *transport) ListAudit(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListAuditParams) {
@@ -129,7 +125,7 @@ func (t *transport) ListAudit(w http.ResponseWriter, r *http.Request, params tel
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, telemetryhttp.ListAudit200JSONResponse{Items: page.Items, NextCursor: page.Next})
+	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListAudit200JSONResponse{Items: page.Items, NextCursor: page.Next})
 }
 
 func (t *transport) ListEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListEventsParams) {
@@ -138,7 +134,7 @@ func (t *transport) ListEvents(w http.ResponseWriter, r *http.Request, params te
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, telemetryhttp.ListEvents200JSONResponse{Items: page.Items, NextCursor: page.Next})
+	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListEvents200JSONResponse{Items: page.Items, NextCursor: page.Next})
 }
 
 func (t *transport) ListILBInsights(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListILBInsightsParams) {
@@ -147,7 +143,7 @@ func (t *transport) ListILBInsights(w http.ResponseWriter, r *http.Request, para
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, telemetryhttp.ListILBInsights200JSONResponse{Items: page.Items, NextCursor: page.Next})
+	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListILBInsights200JSONResponse{Items: page.Items, NextCursor: page.Next})
 }
 
 func (t *transport) ListLedger(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListLedgerParams) {
@@ -156,7 +152,7 @@ func (t *transport) ListLedger(w http.ResponseWriter, r *http.Request, params te
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, telemetryhttp.ListLedger200JSONResponse{Items: page.Items, NextCursor: page.Next})
+	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListLedger200JSONResponse{Items: page.Items, NextCursor: page.Next})
 }
 
 func (t *transport) GetOverview(w http.ResponseWriter, r *http.Request) {
@@ -165,7 +161,7 @@ func (t *transport) GetOverview(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, overview)
+	problem.WriteJSON(w, http.StatusOK, overview)
 }
 
 func writeEventSSE(w http.ResponseWriter, sse *telemetry.SSEFormatter, ev telemetryhttp.Event) error {
@@ -221,7 +217,7 @@ func (t *transport) ListDeadLetters(w http.ResponseWriter, r *http.Request, subI
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, telemetryhttp.ListDeadLetters200JSONResponse{
+	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListDeadLetters200JSONResponse{
 		Items:      page.Items,
 		NextCursor: page.Next,
 		TotalDepth: page.TotalDepth,

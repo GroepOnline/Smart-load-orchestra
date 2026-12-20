@@ -19,6 +19,132 @@ type RegistrationBinding struct {
 	SystemRevision int64  `json:"system_revision"`
 }
 
+// IsEmpty reports whether no filter predicates are set.
+func (f RegistrationListFilter) IsEmpty() bool {
+	return f.Status == nil
+}
+
+// Validate checks every populated registration filter predicate before querying storage.
+func (f RegistrationListFilter) Validate() error {
+	if f.Status != nil && !f.Status.Valid() {
+		return badRequest(fmt.Sprintf("invalid registration status %q", *f.Status), nil)
+	}
+	return nil
+}
+
+// GetRegistration loads one Registration and its current revision.
+func (s *Service) GetRegistration(ctx context.Context, id string) (domain.Registration, int64, error) {
+	return getEntity[domain.Registration](ctx, s, domain.KindRegistration, id)
+}
+
+// ListRegistrations returns a cursor-paginated page of Registrations, using the
+// secondary status index when filter.Status is set.
+func (s *Service) ListRegistrations(ctx context.Context, filter RegistrationListFilter, cursor string, limit int) (ListPage[domain.Registration], error) {
+	if err := filter.Validate(); err != nil {
+		return ListPage[domain.Registration]{}, err
+	}
+	if filter.IsEmpty() {
+		return listEntities[domain.Registration](ctx, s, domain.KindRegistration, cursor, limit)
+	}
+	return listRegistrationsFiltered(ctx, s, *filter.Status, cursor, limit)
+}
+
+func listRegistrationsFiltered(ctx context.Context, s *Service, status domain.RegistrationStatus, cursor string, limit int) (ListPage[domain.Registration], error) {
+	var zero ListPage[domain.Registration]
+	n, err := s.normalizeLimit(limit)
+	if err != nil {
+		return zero, err
+	}
+	if _, err := s.deps.Aux.BackfillRegistrationStatusIndexes(ctx, max(n, 64)); err != nil {
+		return zero, translateError(err)
+	}
+	batchSize := max(n+1, 32)
+	items := make([]domain.Registration, 0, n)
+	var staleIDs []string
+	scanCursor := cursor
+	seenCursors := map[string]bool{cursor: true}
+	hasMore := false
+
+	for !hasMore {
+		ids, batchNext, err := s.deps.Aux.ListRegistrationStatusIDs(ctx, status, scanCursor, batchSize)
+		if err != nil {
+			return zero, translateError(err)
+		}
+		var batchStale []string
+		items, batchStale, hasMore, err = collectFilteredRegistrationBatch(ctx, s, status, ids, items, n)
+		if err != nil {
+			return zero, err
+		}
+		staleIDs = append(staleIDs, batchStale...)
+		if hasMore || batchNext == "" {
+			break
+		}
+		if seenCursors[batchNext] {
+			return zero, conflict(ErrCodeStateConflict, "registration status index cursor did not make progress", nil)
+		}
+		seenCursors[batchNext] = true
+		scanCursor = batchNext
+	}
+
+	if len(staleIDs) > 0 {
+		// Best-effort lazy pruning: stale members are already excluded from the
+		// response, so a transient prune failure must not fail the read.
+		_ = s.deps.Aux.PruneRegistrationStatusIDs(ctx, status, staleIDs...)
+	}
+	var nextCursor string
+	if hasMore && len(items) > 0 {
+		nextCursor = items[len(items)-1].ID
+	}
+	return ListPage[domain.Registration]{Items: items, NextCursor: nextCursor}, nil
+}
+
+func collectFilteredRegistrationBatch(
+	ctx context.Context,
+	s *Service,
+	status domain.RegistrationStatus,
+	ids []string,
+	items []domain.Registration,
+	limit int,
+) ([]domain.Registration, []string, bool, error) {
+	if len(ids) == 0 {
+		return items, nil, false, nil
+	}
+	for _, id := range ids {
+		if err := domain.ValidateEntityID(domain.KindRegistration, id); err != nil {
+			return nil, nil, false, badRequest(err.Error(), err)
+		}
+	}
+	loaded, err := s.deps.Aux.LoadRegistrationsBatch(ctx, ids)
+	if err != nil {
+		return nil, nil, false, translateError(err)
+	}
+	if len(loaded) != len(ids) {
+		return nil, nil, false, fmt.Errorf("control: unexpected batch registration load count %d for %d ids", len(loaded), len(ids))
+	}
+	var stale []string
+	for i, entry := range loaded {
+		id := ids[i]
+		if !entry.Found {
+			stale = append(stale, id)
+			continue
+		}
+		var reg domain.Registration
+		if err := json.Unmarshal(entry.Payload, &reg); err != nil {
+			return nil, nil, false, fmt.Errorf("control: decode %s %q: %w", domain.KindRegistration, id, err)
+		}
+		if reg.Status != status {
+			stale = append(stale, id)
+			continue
+		}
+		if len(items) < limit {
+			items = append(items, reg)
+			continue
+		}
+		return items, stale, true, nil
+	}
+	return items, stale, false, nil
+}
+
 // ApproveRegistration approves a pending node Registration and binds it to a
 // pending node-daemon System after exact revision and capability validation.
 func (s *Service) ApproveRegistration(ctx context.Context, opts MutateOptions, id string, binding RegistrationBinding) (AcceptedResult, error) {
@@ -112,6 +238,9 @@ func (s *Service) executeRegistrationTransition(ctx context.Context, opts Mutate
 	}
 	if !opts.DryRun {
 		if _, err := s.deps.Entities.Save(ctx, domain.KindRegistration, prepared.raw, prepared.revision); err != nil {
+			return out, translateError(err)
+		}
+		if err := s.deps.Aux.SyncRegistrationStatusIndex(ctx, id, prepared.registration.Status); err != nil {
 			return out, translateError(err)
 		}
 		if err := s.emitEventWithID(ctx, sagaEventID(opts, "registration:"+string(event), id), "registration."+string(event), id, nil, bindingSystemID(event, binding), registrationTransitionEventData(event, prepared.registration, binding, opts)); err != nil {
@@ -211,6 +340,9 @@ func (s *Service) recoverRegistrationTransition(ctx context.Context, opts Mutate
 		return out, false, nil
 	}
 	if !opts.DryRun {
+		if err := s.deps.Aux.SyncRegistrationStatusIndex(ctx, id, reg.Status); err != nil {
+			return out, false, translateError(err)
+		}
 		if err := s.emitEventWithID(ctx, sagaEventID(opts, "registration:"+string(event), id), "registration."+string(event), id, nil, bindingSystemID(event, binding), registrationTransitionEventData(event, reg, binding, opts)); err != nil {
 			return out, false, err
 		}

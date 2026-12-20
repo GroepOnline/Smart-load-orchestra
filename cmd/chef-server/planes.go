@@ -1,16 +1,15 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
 
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
-
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 )
 
 type planeHandlers struct {
@@ -65,14 +64,11 @@ func mountPlanes(mux *http.ServeMux, planes []string, handlers planeHandlers) er
 
 func unavailablePlaneHandler(plane string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"type":   "about:blank",
-			"title":  "Service Unavailable",
-			"status": http.StatusServiceUnavailable,
-			"detail": "plane module unavailable",
-			"plane":  plane,
+		problem.WriteForRequest(w, r, problem.Problem{
+			Status: http.StatusServiceUnavailable,
+			Title:  http.StatusText(http.StatusServiceUnavailable),
+			Detail: fmt.Sprintf("%s plane module unavailable", plane),
+			Code:   "ERR_SERVICE_UNAVAILABLE",
 		})
 	})
 }
