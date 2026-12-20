@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "2d1586a00098c03e3f1bd3a77fa9acc08364f9dd",
   "base_tree_sha": "f5e6ed9df9100ba59ae136e5811339678e99ce24",
-  "diff_digest_sha256": "0aed725dc434aca3f76cd73843d6988182a77c55257fc11ca1de71484c611145",
+  "diff_digest_sha256": "905297f82cb38eb9d098025b16f14b24b92f187d41ccd3e516ededbf51c6db9a",
   "checks": [
     "domain-proof",
     "go-build",
@@ -19,6 +19,11 @@
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
+    {
+      "path": ".github/workflows/verify.yml",
+      "status": "M",
+      "sha256": "f58ebcee296403e231ddbf46dd795bd5a3ad3b009811bbaa849eece2c758306f"
+    },
     {
       "path": "cmd/chef-cli/logs.go",
       "status": "M",
