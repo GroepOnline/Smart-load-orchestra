@@ -1,11 +1,11 @@
 package control
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	chefRuntime "github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 )
 
@@ -14,9 +14,7 @@ import (
 func ProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
 	var approval *controlsvc.ApprovalRequiredError
 	if errors.As(err, &approval) && approval != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(map[string]string{
+		problem.WriteJSON(w, http.StatusAccepted, map[string]string{
 			"id":    approval.Approval.ID,
 			"state": string(approval.Approval.Status),
 		})
@@ -25,7 +23,7 @@ func ProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
 
 	status := http.StatusInternalServerError
 	title := http.StatusText(status)
-	code := ProblemCode(controlsvc.ErrCodeInternal)
+	code := string(controlsvc.ErrCodeInternal)
 	detail := ""
 	if ce, ok := controlsvc.AsControlError(err); ok && ce != nil {
 		if ce.StatusHint >= 400 && ce.StatusHint <= 599 {
@@ -38,29 +36,17 @@ func ProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
 			title = http.StatusText(status)
 		}
 		if ce.Code != "" {
-			code = ProblemCode(ce.Code)
+			code = string(ce.Code)
 		}
 	}
 
-	typeAttr := chefRuntime.ProblemTypeBlank
-	problem := Problem{
-		Type:   typeAttr,
+	problem.WriteForRequest(w, r, problem.Problem{
+		Type:   chefRuntime.ProblemTypeBlank,
 		Title:  title,
 		Status: status,
-		Code:   &code,
-	}
-	if detail != "" {
-		problem.Detail = &detail
-	}
-	if r != nil && r.URL != nil {
-		instance := r.URL.EscapedPath()
-		if instance != "" {
-			problem.Instance = &instance
-		}
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(problem)
+		Detail: detail,
+		Code:   code,
+	})
 }
 
 // Ensure the handler remains a pure response boundary rather than depending on
