@@ -167,10 +167,7 @@ func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *sl
 	if err != nil {
 		return nil, nil, err
 	}
-	authResolver, err := auth.NewResolver(auth.ResolverConfig{
-		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
-		MaxSecretBytes: cfg.SecretMaxBytes,
-	})
+	authResolver, err := auth.NewWebhookResolverFromEnv(cfg.WebhookDeliveryTimeout, cfg.SecretMaxBytes, "relay", version)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -20,15 +21,21 @@ import (
 type VaultBackendConfig struct {
 	Address          string
 	Token            string
+	Component        string
 	Version          string
 	Timeout          time.Duration
 	MaxResponseBytes int64
 	Client           HTTPDoer
 }
 
+func validVaultAddress(addr string) bool {
+	u, err := url.Parse(strings.TrimSpace(addr))
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") &&
+		u.Hostname() != "" && u.User == nil && !strings.ContainsAny(addr, "?#")
+}
+
 func (c VaultBackendConfig) validate() error {
-	u, err := url.Parse(strings.TrimSpace(c.Address))
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+	if !validVaultAddress(c.Address) {
 		return fmt.Errorf("%w: vault address must be a valid http(s) URL", ErrInvalidSecretRef)
 	}
 	if strings.TrimSpace(c.Token) == "" || strings.ContainsAny(c.Token, "\r\n\x00") {
@@ -55,6 +62,61 @@ type vaultBackend struct {
 	ownsClient bool
 }
 
+// Env variable names for Class-B Vault trust roots shared across chef-server
+// (node and telemetry planes) and chef-relay.
+const (
+	EnvVaultAddr      = "CHEF_VAULT_ADDR"
+	EnvVaultToken     = "CHEF_VAULT_TOKEN"
+	EnvVaultTokenFile = "CHEF_VAULT_TOKEN_FILE"
+)
+
+// NewVaultBackendFromEnv constructs a Vault secret backend when CHEF_VAULT_ADDR
+// is set in the process environment. When CHEF_VAULT_ADDR is empty it returns
+// (nil, nil). When CHEF_VAULT_ADDR is set, either CHEF_VAULT_TOKEN or a
+// non-empty CHEF_VAULT_TOKEN_FILE is required.
+func NewVaultBackendFromEnv(timeout time.Duration, maxResponseBytes int64, component, version string) (Backend, error) {
+	vaultAddr := strings.TrimSpace(os.Getenv(EnvVaultAddr))
+	if vaultAddr == "" {
+		return nil, nil
+	}
+	token, err := readOptionalSecret("", "", EnvVaultToken, EnvVaultTokenFile)
+	if err != nil {
+		return nil, err
+	}
+	if token == "" {
+		return nil, fmt.Errorf("auth: %s requires %s or %s", EnvVaultAddr, EnvVaultToken, EnvVaultTokenFile)
+	}
+	return NewVaultBackend(VaultBackendConfig{
+		Component:        component,
+		Address:          vaultAddr,
+		Token:            token,
+		Version:          version,
+		Timeout:          timeout,
+		MaxResponseBytes: maxResponseBytes,
+	})
+}
+
+// NewWebhookResolverFromEnv shares provider configuration between relay
+// deliveries and telemetry replays. The caller owns the returned resolver.
+func NewWebhookResolverFromEnv(timeout time.Duration, maxBytes int64, component, version string) (*Resolver, error) {
+	vault, err := NewVaultBackendFromEnv(timeout, maxBytes, component, version)
+	if err != nil {
+		return nil, fmt.Errorf("auth: vault backend: %w", err)
+	}
+	cfg := ResolverConfig{FileRoot: os.Getenv("CHEF_SECRET_FILE_ROOT"), MaxSecretBytes: maxBytes}
+	if vault != nil {
+		cfg.Custom = []Backend{vault}
+	}
+	resolver, err := NewResolver(cfg)
+	if err != nil {
+		if closer, ok := vault.(io.Closer); ok {
+			_ = closer.Close()
+		}
+		return nil, err
+	}
+	return resolver, nil
+}
+
 // NewVaultBackend constructs an auth.Backend for provider "vault". Outbound
 // calls use internal/httpclient with circuit-breaker protection and the
 // caller-supplied Class-C timeout.
@@ -65,7 +127,7 @@ func NewVaultBackend(cfg VaultBackendConfig) (Backend, error) {
 	client := cfg.Client
 	ownsClient := false
 	if client == nil {
-		hc, err := httpclient.New("server", cfg.Version)
+		hc, err := httpclient.New(firstTrimmed(cfg.Component, "server"), cfg.Version)
 		if err != nil {
 			return nil, fmt.Errorf("auth: vault http client: %w", err)
 		}
@@ -109,7 +171,8 @@ func validateVaultURI(uri string) (string, error) {
 		return "", fmt.Errorf("%w: invalid vault secret path", ErrInvalidSecretRef)
 	}
 	for _, seg := range strings.Split(trimmed, "/") {
-		if seg == "" || seg == "." || seg == ".." {
+		decoded, err := url.PathUnescape(seg)
+		if err != nil || decoded == "" || decoded == "." || decoded == ".." || strings.ContainsAny(decoded, "/\\\r\n\x00") {
 			return "", fmt.Errorf("%w: vault secret path contains invalid segment", ErrInvalidSecretRef)
 		}
 	}

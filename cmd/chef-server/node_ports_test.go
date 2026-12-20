@@ -284,45 +284,6 @@ func TestBuildNodeBrokerAndPresignerWiring(t *testing.T) {
 	}
 }
 
-func TestReadVaultTokenFromEnv(t *testing.T) {
-	t.Setenv("CHEF_VAULT_TOKEN_FILE", "")
-	t.Setenv("CHEF_VAULT_TOKEN", "")
-	if _, err := readVaultTokenFromEnv(); err == nil {
-		t.Fatal("expected error when neither vault token env is set")
-	}
-
-	t.Setenv("CHEF_VAULT_TOKEN", "vault-inline-tok")
-	tok, err := readVaultTokenFromEnv()
-	if err != nil || tok != "vault-inline-tok" {
-		t.Fatalf("readVaultTokenFromEnv=%q err=%v, want vault-inline-tok", tok, err)
-	}
-
-	tokenPath := filepath.Join(t.TempDir(), "vault-token")
-	if err := os.WriteFile(tokenPath, []byte("vault-file-tok\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CHEF_VAULT_TOKEN", "")
-	t.Setenv("CHEF_VAULT_TOKEN_FILE", tokenPath)
-	tok, err = readVaultTokenFromEnv()
-	if err != nil || tok != "vault-file-tok" {
-		t.Fatalf("readVaultTokenFromEnv file=%q err=%v, want vault-file-tok", tok, err)
-	}
-
-	emptyPath := filepath.Join(t.TempDir(), "empty-vault-token")
-	if err := os.WriteFile(emptyPath, []byte("  \n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CHEF_VAULT_TOKEN_FILE", emptyPath)
-	if _, err := readVaultTokenFromEnv(); err == nil {
-		t.Fatal("expected error for empty vault token file")
-	}
-
-	t.Setenv("CHEF_VAULT_TOKEN_FILE", filepath.Join(t.TempDir(), "missing"))
-	if _, err := readVaultTokenFromEnv(); err == nil {
-		t.Fatal("expected error for missing vault token file")
-	}
-}
-
 func TestBuildNodeBrokerAndPresignerValidationErrors(t *testing.T) {
 	cfg, err := loadControlPlaneFile("../../configs/control-plane.json")
 	if err != nil {

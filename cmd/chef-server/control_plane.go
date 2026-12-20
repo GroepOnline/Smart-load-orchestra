@@ -729,10 +729,7 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 	if err != nil {
 		return nil, nil, err
 	}
-	authResolver, err := auth.NewResolver(auth.ResolverConfig{
-		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
-		MaxSecretBytes: cfg.SecretMaxBytes,
-	})
+	authResolver, err := auth.NewWebhookResolverFromEnv(time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond, cfg.SecretMaxBytes, "server", version)
 	if err != nil {
 		return nil, nil, err
 	}

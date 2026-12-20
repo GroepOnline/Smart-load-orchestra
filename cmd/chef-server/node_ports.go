@@ -119,24 +119,6 @@ func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract,
 	return broker, presigner, closer, nil
 }
 
-func readVaultTokenFromEnv() (string, error) {
-	if token := strings.TrimSpace(os.Getenv("CHEF_VAULT_TOKEN")); token != "" {
-		return token, nil
-	}
-	if file := strings.TrimSpace(os.Getenv("CHEF_VAULT_TOKEN_FILE")); file != "" {
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			return "", fmt.Errorf("node plane: read CHEF_VAULT_TOKEN_FILE: %w", err)
-		}
-		tok := strings.TrimSpace(string(raw))
-		if tok == "" {
-			return "", fmt.Errorf("node plane: CHEF_VAULT_TOKEN_FILE is empty")
-		}
-		return tok, nil
-	}
-	return "", fmt.Errorf("node plane: CHEF_VAULT_ADDR requires CHEF_VAULT_TOKEN or CHEF_VAULT_TOKEN_FILE")
-}
-
 type ledgerFileBackend struct {
 	provider string
 	inner    auth.Backend
@@ -227,21 +209,11 @@ func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, p
 	}
 	timeout := time.Duration(cfg.Node.CredentialMintTimeoutMS) * time.Millisecond
 	var custom []auth.Backend
-	if vaultAddr := strings.TrimSpace(os.Getenv("CHEF_VAULT_ADDR")); vaultAddr != "" {
-		token, err := readVaultTokenFromEnv()
-		if err != nil {
-			return nil, nil, err
-		}
-		vb, err := auth.NewVaultBackend(auth.VaultBackendConfig{
-			Address:          vaultAddr,
-			Token:            token,
-			Version:          version,
-			Timeout:          timeout,
-			MaxResponseBytes: cfg.SecretMaxBytes,
-		})
-		if err != nil {
-			return nil, nil, fmt.Errorf("node plane: vault backend: %w", err)
-		}
+	vb, err := auth.NewVaultBackendFromEnv(timeout, cfg.SecretMaxBytes, "server", version)
+	if err != nil {
+		return nil, nil, fmt.Errorf("node plane: vault backend: %w", err)
+	}
+	if vb != nil {
 		custom = append(custom, vb)
 	}
 	handleKeyRef, extraBackend, err := resolveHandleLedgerKeyConfig(cfg)
