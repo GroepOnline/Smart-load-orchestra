@@ -416,21 +416,273 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
         dispatch = trigger_configuration(release)["workflow_dispatch"]["inputs"]["tag"]
         self.assertTrue(dispatch["required"])
-        steps = release["jobs"]["release"]["steps"]
-        self.assertEqual(steps[0]["with"]["fetch-depth"], 0)
-        self.assertIs(steps[0]["with"]["persist-credentials"], False)
+        validate_steps = release["jobs"]["validate-and-build"]["steps"]
+        self.assertEqual(validate_steps[0]["with"]["fetch-depth"], 0)
+        self.assertIs(validate_steps[0]["with"]["persist-credentials"], False)
         validate = next(
             step
-            for step in steps
+            for step in validate_steps
             if step.get("name") == "Validate immutable tag target"
         )
+        self.assertEqual(
+            validate["env"]["INPUT_TAG"], "${{ github.event.inputs.tag }}"
+        )
+        self.assertIn('tag="$INPUT_TAG"', validate["run"])
+        self.assertIn('target="$(git rev-parse "$tag^{commit}")"', validate["run"])
         self.assertIn('} >> "$GITHUB_ENV"', validate["run"])
+        publish_steps = release["jobs"]["publish-github-release"]["steps"]
         verify = next(
             step
-            for step in steps
+            for step in publish_steps
             if step.get("name") == "Verify immutable tag before publishing"
         )
+        self.assertIn(
+            'tag_ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG")"',
+            verify["run"],
+        )
         self.assertIn('if [ "$tag_object_type" = "tag" ]; then', verify["run"])
+        self.assertIn(
+            'tag_object_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq \'.object.sha\')"',
+            verify["run"],
+        )
+        self.assertIn('if [ "$tag_object_sha" != "$TARGET" ]; then', verify["run"])
+
+    def _run_oci_publish_step(self, version, inspect_behavior, extra_tags=()):
+        """Execute the real release.yml oci_publish script with a stubbed docker CLI."""
+        release_doc = yaml.safe_load(
+            (ROOT / ".github/workflows/release.yml").read_text()
+        )
+        publish_step = next(
+            step
+            for step in release_doc["jobs"]["publish-oci-image"]["steps"]
+            if step.get("id") == "oci_publish"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo_dir = tmp_path / "repo"
+            repo_dir.mkdir()
+            git_env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+            subprocess.run(["git", "init", "-q"], cwd=repo_dir, env=git_env, check=True)
+            (repo_dir / "README.md").write_text("stub\n")
+            subprocess.run(["git", "add", "README.md"], cwd=repo_dir, env=git_env, check=True)
+            subprocess.run(
+                ["git", "commit", "-q", "-m", "init"],
+                cwd=repo_dir,
+                env=git_env,
+                check=True,
+            )
+            target = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=repo_dir,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            for tag_name in (f"v{version}", *extra_tags):
+                subprocess.run(
+                    ["git", "tag", tag_name, target],
+                    cwd=repo_dir,
+                    env=git_env,
+                    check=True,
+                )
+
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            calls_log = tmp_path / "docker-calls.jsonl"
+            behavior_file = tmp_path / "inspect-behavior.json"
+            behavior_file.write_text(json.dumps(inspect_behavior))
+            runner_temp = tmp_path / "runner-temp"
+            runner_temp.mkdir()
+            github_output = tmp_path / "github-output"
+            github_output.write_text("")
+
+            docker_stub = bin_dir / "docker"
+            docker_stub.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys\n"
+                "args = sys.argv[1:]\n"
+                "with open(os.environ['DOCKER_CALLS_LOG'], 'a', encoding='utf-8') as f:\n"
+                "    f.write(json.dumps(args) + '\\n')\n"
+                "if args[:2] == ['login', 'ghcr.io'] or args[:2] == ['logout', 'ghcr.io']:\n"
+                "    sys.exit(0)\n"
+                "if args[:2] == ['buildx', 'inspect']:\n"
+                "    sys.exit(1)\n"
+                "if args[:2] in (['buildx', 'create'], ['buildx', 'use'], ['buildx', 'rm']):\n"
+                "    sys.exit(0)\n"
+                "if args[:3] == ['buildx', 'imagetools', 'inspect']:\n"
+                "    ref = args[3]\n"
+                "    behavior = json.loads(open(os.environ['DOCKER_INSPECT_BEHAVIOR'], encoding='utf-8').read())\n"
+                "    entry = behavior[ref]\n"
+                "    if entry.get('rc', 0) != 0:\n"
+                "        sys.stderr.write(entry.get('stderr', ''))\n"
+                "        sys.exit(entry['rc'])\n"
+                "    if '--format' in args:\n"
+                "        sys.stdout.write(json.dumps(entry['digest']) + '\\n')\n"
+                "    sys.exit(0)\n"
+                "if args[:3] == ['buildx', 'imagetools', 'create']:\n"
+                "    sys.exit(0)\n"
+                "if args[:2] == ['buildx', 'build']:\n"
+                "    meta_idx = args.index('--metadata-file') + 1\n"
+                "    with open(args[meta_idx], 'w', encoding='utf-8') as mf:\n"
+                "        json.dump({'containerimage.digest': 'sha256:freshbuild000000000000000000000000000000000000000000000000000000'}, mf)\n"
+                "    sys.exit(0)\n"
+                "sys.stderr.write(f'unexpected docker args: {args}\\n')\n"
+                "sys.exit(99)\n"
+            )
+            docker_stub.chmod(0o755)
+
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "DOCKER_CALLS_LOG": str(calls_log),
+                "DOCKER_INSPECT_BEHAVIOR": str(behavior_file),
+                "RUNNER_TEMP": str(runner_temp),
+                "GITHUB_OUTPUT": str(github_output),
+                "GITHUB_RUN_ID": "42",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GH_TOKEN": "stub-token",
+                "GITHUB_ACTOR": "release-bot",
+                "GITHUB_REPOSITORY_OWNER": "GroepOnline",
+                "TAG": f"v{version}",
+                "VERSION": version,
+                "TARGET": target,
+            }
+            result = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", publish_step["run"]],
+                cwd=repo_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            calls = [
+                json.loads(line)
+                for line in calls_log.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            outputs = dict(
+                line.split("=", 1)
+                for line in github_output.read_text(encoding="utf-8").splitlines()
+                if "=" in line
+            )
+            return result, calls, outputs
+
+    def test_oci_attestation_gated_on_built_output_and_emits_built_false_on_reuse(self):
+        release_doc = yaml.safe_load(
+            (ROOT / ".github/workflows/release.yml").read_text()
+        )
+        oci_steps = release_doc["jobs"]["publish-oci-image"]["steps"]
+        attest_step = next(
+            step
+            for step in oci_steps
+            if step.get("name") == "Attest chef-relay OCI image"
+        )
+        self.assertEqual(
+            attest_step.get("if"), "steps.oci_publish.outputs.built == 'true'"
+        )
+
+        image = "ghcr.io/groeponline/chef-relay"
+        existing_digest = "sha256:existing00000000000000000000000000000000000000000000000000000000"
+
+        # Fresh build: both version tags confirmed not found -> builds and emits built=true.
+        res, calls, outputs = self._run_oci_publish_step(
+            "1.2.3",
+            {
+                f"{image}:1.2.3": {"rc": 1, "stderr": "ERROR: manifest unknown\n"},
+                f"{image}:v1.2.3": {"rc": 1, "stderr": "ERROR: 404 Not Found\n"},
+            },
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertEqual(outputs["built"], "true")
+        self.assertEqual(outputs["image_name"], image)
+        self.assertTrue(outputs["image_digest"].startswith("sha256:freshbuild"))
+        build_calls = [c for c in calls if c[:2] == ["buildx", "build"]]
+        self.assertEqual(len(build_calls), 1)
+        self.assertIn(f"{image}:1.2.3", build_calls[0])
+        self.assertIn(f"{image}:v1.2.3", build_calls[0])
+        self.assertIn(f"{image}:latest", build_calls[0])
+
+        # Full reuse: both version tags already exist -> skips build and emits built=false.
+        res, calls, outputs = self._run_oci_publish_step(
+            "1.2.3",
+            {
+                f"{image}:1.2.3": {"rc": 0, "digest": existing_digest},
+                f"{image}:v1.2.3": {"rc": 0, "digest": existing_digest},
+                f"{image}:latest": {"rc": 0, "digest": existing_digest},
+            },
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertEqual(outputs["built"], "false")
+        self.assertEqual(outputs["image_digest"], existing_digest)
+        self.assertEqual([c for c in calls if c[:2] == ["buildx", "build"]], [])
+        self.assertEqual(
+            [c for c in calls if c[:3] == ["buildx", "imagetools", "create"]], []
+        )
+
+    def test_oci_imagetools_inspect_fails_closed_on_transient_registry_or_auth_errors(
+        self,
+    ):
+        image = "ghcr.io/groeponline/chef-relay"
+        for err_msg in (
+            "ERROR: 401 Unauthorized\n",
+            "ERROR: 503 Service Unavailable\n",
+            "ERROR: dial tcp: connection refused\n",
+        ):
+            with self.subTest(err_msg=err_msg.strip()):
+                res, calls, outputs = self._run_oci_publish_step(
+                    "1.2.3",
+                    {
+                        f"{image}:1.2.3": {"rc": 1, "stderr": err_msg},
+                        f"{image}:v1.2.3": {"rc": 1, "stderr": "not found\n"},
+                    },
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("failed to inspect OCI tag", res.stderr)
+                self.assertEqual(outputs, {})
+                self.assertEqual([c for c in calls if c[:2] == ["buildx", "build"]], [])
+                self.assertEqual(
+                    [c for c in calls if c[:3] == ["buildx", "imagetools", "create"]],
+                    [],
+                )
+
+    def test_oci_partial_version_tag_mirrors_existing_digest_without_rebuilding(self):
+        image = "ghcr.io/groeponline/chef-relay"
+        existing_digest = "sha256:partial000000000000000000000000000000000000000000000000000000000"
+
+        res, calls, outputs = self._run_oci_publish_step(
+            "1.2.3",
+            {
+                f"{image}:1.2.3": {"rc": 0, "digest": existing_digest},
+                f"{image}:v1.2.3": {"rc": 1, "stderr": "ERROR: manifest unknown\n"},
+                f"{image}:latest": {"rc": 1, "stderr": "not found\n"},
+            },
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertEqual(outputs["built"], "false")
+        self.assertEqual(outputs["image_name"], image)
+        self.assertEqual(outputs["image_digest"], existing_digest)
+        self.assertEqual([c for c in calls if c[:2] == ["buildx", "build"]], [])
+        create_calls = [c for c in calls if c[:3] == ["buildx", "imagetools", "create"]]
+        self.assertEqual(len(create_calls), 1)
+        self.assertEqual(
+            create_calls[0],
+            [
+                "buildx",
+                "imagetools",
+                "create",
+                "-t",
+                f"{image}:v1.2.3",
+                "-t",
+                f"{image}:latest",
+                f"{image}@{existing_digest}",
+            ],
+        )
 
     def test_release_workflow_splits_oci_publish_to_slo_cluster_with_isolation(self):
         release_doc = yaml.safe_load(
@@ -438,27 +690,29 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(release_doc["permissions"], {})
 
-        release_job = release_doc["jobs"]["release"]
+        validate_job = release_doc["jobs"]["validate-and-build"]
         self.assertEqual(
-            release_job["permissions"],
+            validate_job["permissions"],
             {
                 "actions": "read",
                 "checks": "read",
-                "contents": "write",
+                "contents": "read",
             },
         )
-        self.assertNotIn("packages", release_job["permissions"])
+        self.assertNotIn("packages", validate_job["permissions"])
         self.assertEqual(
-            release_job["outputs"],
+            validate_job["outputs"],
             {
                 "tag": "${{ steps.validate.outputs.tag }}",
                 "version": "${{ steps.validate.outputs.version }}",
                 "target": "${{ steps.validate.outputs.target }}",
+                "milestone_profile": "${{ steps.validate.outputs.milestone_profile }}",
+                "milestone_run_url": "${{ steps.validate.outputs.milestone_run_url }}",
             },
         )
         validate = next(
             step
-            for step in release_job["steps"]
+            for step in validate_job["steps"]
             if step.get("name") == "Validate immutable tag target"
         )
         self.assertEqual(validate.get("id"), "validate")
@@ -469,7 +723,7 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         self.assertEqual(
             publish_job["name"], "Build and push multi-arch chef-relay OCI image"
         )
-        self.assertEqual(publish_job["needs"], "release")
+        self.assertEqual(publish_job["needs"], "validate-and-build")
         self.assertEqual(
             publish_job["runs-on"],
             ["self-hosted", "Linux", "X64", "slo-cluster"],
@@ -480,6 +734,8 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
             {
                 "contents": "read",
                 "packages": "write",
+                "id-token": "write",
+                "attestations": "write",
             },
         )
 
@@ -505,13 +761,13 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
             if step.get("name") == "Build and push multi-arch chef-relay OCI image"
         )
         self.assertEqual(
-            publish_step["env"]["TAG"], "${{ needs.release.outputs.tag }}"
+            publish_step["env"]["TAG"], "${{ needs.validate-and-build.outputs.tag }}"
         )
         self.assertEqual(
-            publish_step["env"]["VERSION"], "${{ needs.release.outputs.version }}"
+            publish_step["env"]["VERSION"], "${{ needs.validate-and-build.outputs.version }}"
         )
         self.assertEqual(
-            publish_step["env"]["TARGET"], "${{ needs.release.outputs.target }}"
+            publish_step["env"]["TARGET"], "${{ needs.validate-and-build.outputs.target }}"
         )
         publish_run = publish_step["run"]
         self.assertNotIn("${{", publish_run)
