@@ -1812,3 +1812,28 @@ func TestDirectJobImpactCarriesExactSecondaryCheckouts(t *testing.T) {
 		t.Fatalf("impact with exact secondary checkout rejected: %v", err)
 	}
 }
+
+func TestVersionFileResolutionUsesRequirementOrder(t *testing.T) {
+	requirements := make([]domain.ImpactToolchainRequirement, 3)
+	pending := map[int]string{2: "later/go.mod", 1: "first/go.mod"}
+	var first string
+	err := resolvePortableWorkflowVersionFiles(requirements, pending, func(path string) ([]byte, string, error) {
+		first = path
+		return nil, "", errors.New("unavailable")
+	})
+	if err == nil || first != "first/go.mod" {
+		t.Fatalf("first file = %q, err = %v", first, err)
+	}
+}
+
+func TestEditedPullRequestPreservesCancellationOnResolutionFailure(t *testing.T) {
+	server, control := newCancellationControlServer(t, cancellationTestJob(t, "KA", domain.JobQueued, 7))
+	defer server.Close()
+	handler := cancellationIngressHandler(t, server.URL, &fakeTreeResolver{err: errors.New("resolution failed")}, lifecycleWorkflowClassifierForTests())
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestEditedPayload(true), "pull_request", "ff6a8cbc-a396-60f9-ef36-8ac29d6bf868")
+	_, body := serveIngress(handler, req)
+	response := decodeIngressResponse(t, body)
+	if len(response.Results) != 1 || response.Results[0].Cancellation == nil || response.Results[0].Cancellation.Cancelled != 1 || len(control.posts) != 0 {
+		t.Fatalf("lost cancellation or admitted after failure: %s", body)
+	}
+}

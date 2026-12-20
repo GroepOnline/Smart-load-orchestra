@@ -335,6 +335,10 @@ func attachDirectCancellationEvidence(reports []directAdmissionReport, cancellat
 func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, client *httpclient.Client, stderr io.Writer) ([]directAdmissionReport, int) {
 	preflight := preflightDirectAdmission(ctx, component, policy, event, resolver, classifier, routeInventory, target, client, stderr)
 	if !preflight.proceed {
+		// An edited PR may already have cancelled jobs before a later gate failed.
+		if len(preflight.reports) > 0 && preflight.reports[0].Cancellation == nil {
+			preflight.reports[0].Cancellation = preflight.cancellation
+		}
 		return preflight.reports, preflight.exitCode
 	}
 	event = preflight.event

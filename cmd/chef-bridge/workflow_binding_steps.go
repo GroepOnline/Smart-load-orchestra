@@ -150,7 +150,11 @@ func derivePortableWorkflowRunScripts(steps *yaml.Node, inheritedEnv map[string]
 }
 
 func resolvePortableWorkflowVersionFiles(requirements []domain.ImpactToolchainRequirement, pending map[int]string, fileResolver portableWorkflowFileResolver) error {
-	for requirementIndex, path := range pending {
+	for requirementIndex := range requirements {
+		path, ok := pending[requirementIndex]
+		if !ok {
+			continue
+		}
 		version, err := resolvePortableWorkflowGoVersionFile(path, fileResolver)
 		if err != nil {
 			return err
