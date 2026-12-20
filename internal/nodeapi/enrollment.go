@@ -3,6 +3,7 @@ package nodeapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -31,7 +32,14 @@ func (s *Service) EnrollNode(ctx context.Context, subject, idemKey string, rawBo
 	// Use a separate namespace from legacy enroll:<key> entries. A fixed-width
 	// digest prevents delimiters in subjects and keys from overlapping.
 	scope := "enroll/" + hashRequest([]byte(subject))
-	rec, err := s.beginIdem(ctx, scope, idemKey, rawBody)
+	if idemKey == "" {
+		return Enrollment{}, 0, nil, fmt.Errorf("%w: Idempotency-Key is required", ErrBadRequest)
+	}
+	candidateID, err := s.deps.IDs.NewEntityID(domain.KindRegistration)
+	if err != nil {
+		return Enrollment{}, 0, nil, err
+	}
+	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.IdempotencyTenant, scope+":"+idemKey, hashRequest(rawBody), candidateID, "", s.cfg.IdempotencyTTL)
 	if err != nil {
 		return Enrollment{}, 0, nil, err
 	}
@@ -46,14 +54,31 @@ func (s *Service) EnrollNode(ctx context.Context, subject, idemKey string, rawBo
 		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Enrollment{}, 0, nil, fmt.Errorf("%w: capabilities and positive cpu/memory resources are required", ErrUnprocessable)
 	}
-	id, err := s.deps.IDs.NewEntityID(domain.KindRegistration)
+	enrolled, raw, err := s.persistEnrollment(ctx, rec, subject, capabilities, resources)
 	if err != nil {
-		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Enrollment{}, 0, nil, err
+	}
+	if err := s.commitIdem(ctx, scope, idemKey, rawBody, 202, raw); err != nil {
+		return Enrollment{}, 0, nil, err
+	}
+	return enrolled, 202, raw, nil
+}
+
+// Keep the ID allocated by Begin across crashes between Create and Commit.
+func (s *Service) persistEnrollment(ctx context.Context, rec redisstore.IdempotencyRecord, subject string, capabilities []string, resources domain.Resources) (Enrollment, []byte, error) {
+	if rec.Outcome == redisstore.IdemRecover {
+		existing, _, err := s.deps.Entities.Load(ctx, domain.KindRegistration, rec.ResourceID)
+		if err == nil {
+			recovered, err := ownedEnrollment(existing, subject)
+			return recovered, existing, err
+		}
+		if !errors.Is(err, redisstore.ErrNotFound) {
+			return Enrollment{}, nil, err
+		}
 	}
 	now := s.deps.Clock.Now().UTC()
 	reg := domain.Registration{
-		Envelope:     domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Envelope:     domain.Envelope{ID: rec.ResourceID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
 		OwnerSubject: subject,
 		Status:       domain.RegistrationPending,
 		Resources:    resources,
@@ -61,17 +86,13 @@ func (s *Service) EnrollNode(ctx context.Context, subject, idemKey string, rawBo
 	}
 	raw, err := json.Marshal(reg)
 	if err != nil {
-		s.abortIdem(ctx, scope, idemKey, rawBody)
-		return Enrollment{}, 0, nil, err
+		return Enrollment{}, nil, err
 	}
 	if err := s.deps.Entities.Create(ctx, domain.KindRegistration, raw); err != nil {
-		s.abortIdem(ctx, scope, idemKey, rawBody)
-		return Enrollment{}, 0, nil, err
+		// A transport failure can arrive after the write. Keep the ID for recovery.
+		return Enrollment{}, nil, err
 	}
-	if err := s.commitIdem(ctx, scope, idemKey, rawBody, 202, raw); err != nil {
-		return Enrollment{}, 0, nil, err
-	}
-	return enrollmentFromDomain(reg), 202, raw, nil
+	return enrollmentFromDomain(reg), raw, nil
 }
 
 func enrollmentFromDomain(reg domain.Registration) Enrollment {

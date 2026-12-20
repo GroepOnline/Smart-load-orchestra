@@ -114,3 +114,40 @@ func TestEnrollmentScopeSeparatesDelimitedSubjects(t *testing.T) {
 		t.Fatal("overlapping subject and key replayed another registration")
 	}
 }
+
+func TestEnrollmentRecoversOriginalID(t *testing.T) {
+	for _, stored := range []bool{false, true} {
+		env := newNodeTestEnv(t)
+		svc := env.svc
+		ctx := t.Context()
+		const subject = "runner"
+		key := "enroll/" + hashRequest([]byte(subject)) + ":retry"
+		body := []byte(`{"capabilities":["linux"],"resources":{"cpu_millis":2,"memory_bytes":4}}`)
+		resources := domain.Resources{CPUMillis: 2, MemoryBytes: 4}
+		id := env.id(t, domain.KindRegistration)
+		if _, err := svc.deps.Idempotency.Begin(ctx, svc.cfg.IdempotencyTenant, key, hashRequest(body), id, "", svc.cfg.IdempotencyTTL); err != nil {
+			t.Fatal(err)
+		}
+		now := env.clock.Now().UTC()
+		if stored {
+			reg := domain.Registration{
+				Envelope:     domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				OwnerSubject: subject, Status: domain.RegistrationPending, Resources: resources, Capabilities: []string{"linux"},
+			}
+			raw, err := json.Marshal(reg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := env.entities.Create(ctx, domain.KindRegistration, raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+		env.clock.Advance(svc.cfg.IdempotencyTTL)
+		for range 2 {
+			got, status, _, err := svc.EnrollNode(ctx, subject, "retry", body, []string{"linux"}, resources)
+			if err != nil || status != 202 || got.ID != id || (stored && !got.CreatedAt.Equal(now)) {
+				t.Fatalf("recovery stored=%v: got %+v, status=%d err=%v, want %s", stored, got, status, err, id)
+			}
+		}
+	}
+}
