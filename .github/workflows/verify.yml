@@ -178,6 +178,7 @@ jobs:
       - *scope-cache
       - *disk-budget
       - uses: ./.github/actions/test-python
+      - *install-linters
       - *compiler
       - *build
       - name: Run ARM64 race tests and enforce coverage
