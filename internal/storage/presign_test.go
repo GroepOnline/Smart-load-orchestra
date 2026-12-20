@@ -88,13 +88,13 @@ func TestPresignerSTSSessionPolicyAndGuardIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Presign PUT: %v", err)
 	}
-	if putRes.Key != "untrusted/tenant-a/logs/build.tar.gz" {
+	if putRes.Key != "untrusted/tenant-a/attempts/att_01/logs/build.tar.gz" {
 		t.Fatalf("resolved key=%q", putRes.Key)
 	}
 	if !strings.Contains(putRes.URL, "X-Amz-Security-Token=temp-session-token-xyz") {
 		t.Fatalf("presigned PUT URL missing STS session token: %s", putRes.URL)
 	}
-	if !strings.Contains(putRes.URL, "/chef-artifacts/untrusted/tenant-a/logs/build.tar.gz") {
+	if !strings.Contains(putRes.URL, "/chef-artifacts/untrusted/tenant-a/attempts/att_01/logs/build.tar.gz") {
 		t.Fatalf("presigned PUT URL missing scoped object path: %s", putRes.URL)
 	}
 	if !strings.HasPrefix(lastAuthHeader, "AWS4-HMAC-SHA256 ") {
@@ -124,16 +124,22 @@ func TestPresignerSTSSessionPolicyAndGuardIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Presign GET: %v", err)
 	}
-	if getRes.Key != "trusted/tenant-b/dist/app.bin" {
+	if getRes.Key != "trusted/tenant-b/attempts/att_02/dist/app.bin" {
 		t.Fatalf("GET key=%q", getRes.Key)
 	}
 	if !strings.Contains(lastPolicy, `"s3:GetObject"`) || !strings.Contains(lastPolicy, `"arn:aws:s3:::chef-artifacts/trusted/tenant-b/*"`) {
 		t.Fatalf("unexpected GET session policy: %s", lastPolicy)
 	}
 
-	// Path traversal must fail closed before STS is called.
+	// Path traversal and invalid attemptID must fail closed before STS is called.
 	if _, err := presigner.Presign(context.Background(), ScopeUntrusted, "tenant-a", "att_03", "../trusted/secret", http.MethodGet); !errors.Is(err, ErrInvalidPresignInput) {
 		t.Fatalf("traversal err=%v, want ErrInvalidPresignInput", err)
+	}
+	if _, err := presigner.Presign(context.Background(), ScopeUntrusted, "tenant-a", "", "ok.txt", http.MethodGet); !errors.Is(err, ErrInvalidPresignInput) {
+		t.Fatalf("empty attemptID err=%v, want ErrInvalidPresignInput", err)
+	}
+	if _, err := presigner.Presign(context.Background(), ScopeUntrusted, "tenant-a", "../att_02", "ok.txt", http.MethodGet); !errors.Is(err, ErrInvalidPresignInput) {
+		t.Fatalf("traversal attemptID err=%v, want ErrInvalidPresignInput", err)
 	}
 	// Unsupported method must fail closed.
 	if _, err := presigner.Presign(context.Background(), ScopeUntrusted, "tenant-a", "att_03", "ok.txt", http.MethodDelete); !errors.Is(err, ErrInvalidPresignInput) {
@@ -244,7 +250,7 @@ func TestPresignerCacheReuseAcrossPathsAndAttempts(t *testing.T) {
 	if !strings.Contains(first.URL, "X-Amz-Security-Token=tok-1") || !strings.Contains(second.URL, "X-Amz-Security-Token=tok-1") {
 		t.Fatalf("expected reused session token tok-1: first=%s second=%s", first.URL, second.URL)
 	}
-	if first.Key != "untrusted/tenant-a/logs/build.tar.gz" || second.Key != "untrusted/tenant-a/dist/out.bin" {
+	if first.Key != "untrusted/tenant-a/attempts/att_01/logs/build.tar.gz" || second.Key != "untrusted/tenant-a/attempts/att_02/dist/out.bin" {
 		t.Fatalf("unexpected keys: first=%q second=%q", first.Key, second.Key)
 	}
 }

@@ -292,6 +292,102 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/attempts/{attId}/artifacts:
+    get:
+      operationId: ListAttemptArtifacts
+      summary: List Attempt Artifacts
+      description: List uploaded object-storage artifacts for one execution attempt with cursor pagination.
+      tags:
+        - telemetry
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: Continuation cursor from the previous page.
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Maximum number of artifacts to return in one page (bounded by server page limits).
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AttemptArtifact'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/attempts/{attId}/artifacts/download:
+    get:
+      operationId: DownloadAttemptArtifact
+      summary: Download Attempt Artifact
+      description: Issue a short-lived read-only presigned download URL for one uploaded attempt artifact.
+      tags:
+        - telemetry
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: query
+          description: Relative artifact path within the attempt prefix (required by the handler).
+          required: false
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtifactDownload'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/telemetry/ledger:
     get:
       operationId: ListLedger
@@ -1336,6 +1432,48 @@ components:
         - payload_sha256
         - payload_bytes
       additionalProperties: false
+    AttemptArtifact:
+      description: Metadata for one uploaded object-storage artifact belonging to an execution attempt.
+      type: object
+      properties:
+        path:
+          type: string
+          minLength: 1
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        etag:
+          type: string
+        last_modified:
+          type: string
+          format: date-time
+          pattern: Z$
+      required:
+        - path
+        - size_bytes
+        - etag
+        - last_modified
+      additionalProperties: false
+    ArtifactDownload:
+      description: Short-lived read-only presigned download URL for one attempt artifact.
+      type: object
+      properties:
+        path:
+          type: string
+          minLength: 1
+        url:
+          type: string
+          format: uri
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
+      required:
+        - path
+        - url
+        - expires_at
+      additionalProperties: false
   responses:
     BadRequest:
       description: Invalid request or missing idempotency key.
@@ -1381,6 +1519,12 @@ components:
             $ref: '#/components/schemas/Problem'
     IntrospectionUnavailable:
       description: Configured token introspection unavailable.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotImplemented:
+      description: Backing storage service is not configured.
       content:
         application/problem+json:
           schema:

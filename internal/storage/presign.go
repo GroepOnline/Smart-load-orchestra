@@ -127,13 +127,15 @@ type httpDoer interface {
 }
 
 type stsCacheKey struct {
-	scope  Scope
-	tenant string
-	action string
+	scope     Scope
+	tenant    string
+	attemptID string
+	action    string
 }
 
 type cachedSTSSession struct {
 	creds         aws.Credentials
+	s3Client      *s3.Client
 	presignClient *s3.PresignClient
 }
 
@@ -237,26 +239,34 @@ func iamActionForMethod(method string) (string, error) {
 }
 
 // BuildPrefixSessionPolicy renders a least-privilege IAM session policy
-// restricted to one action and one Guard-resolved tenant/tier prefix.
+// restricted to one action and one Guard-resolved prefix. For s3:ListBucket,
+// the resource is the bucket ARN conditioned with StringLike on s3:prefix.
 func BuildPrefixSessionPolicy(bucket, prefix, action string) (string, error) {
+	type statement struct {
+		Effect    string                    `json:"Effect"`
+		Action    []string                  `json:"Action"`
+		Resource  string                    `json:"Resource"`
+		Condition map[string]map[string]any `json:"Condition,omitempty"`
+	}
+	stmt := statement{
+		Effect:   "Allow",
+		Action:   []string{action},
+		Resource: "arn:aws:s3:::" + bucket + "/" + prefix + "*",
+	}
+	if action == "s3:ListBucket" {
+		stmt.Resource = "arn:aws:s3:::" + bucket
+		stmt.Condition = map[string]map[string]any{
+			"StringLike": {
+				"s3:prefix": []string{prefix + "*"},
+			},
+		}
+	}
 	doc := struct {
-		Version   string `json:"Version"`
-		Statement []struct {
-			Effect   string   `json:"Effect"`
-			Action   []string `json:"Action"`
-			Resource string   `json:"Resource"`
-		} `json:"Statement"`
+		Version   string      `json:"Version"`
+		Statement []statement `json:"Statement"`
 	}{
-		Version: "2012-10-17",
-		Statement: []struct {
-			Effect   string   `json:"Effect"`
-			Action   []string `json:"Action"`
-			Resource string   `json:"Resource"`
-		}{{
-			Effect:   "Allow",
-			Action:   []string{action},
-			Resource: "arn:aws:s3:::" + bucket + "/" + prefix + "*",
-		}},
+		Version:   "2012-10-17",
+		Statement: []statement{stmt},
 	}
 	raw, err := json.Marshal(doc)
 	if err != nil {
@@ -279,8 +289,13 @@ func sanitizeSessionName(key stsCacheKey) string {
 		actionLabel = "get"
 	case "s3:PutObject":
 		actionLabel = "put"
+	case "s3:ListBucket":
+		actionLabel = "list"
 	}
 	raw := "chef-" + string(key.scope) + "-" + actionLabel + "-" + key.tenant
+	if key.attemptID != "" {
+		raw += "-" + key.attemptID
+	}
 	var b strings.Builder
 	for _, r := range raw {
 		if isSafeSessionRune(r) {
@@ -311,18 +326,16 @@ func stsDurationSeconds(presignTTL, safetyMargin time.Duration) int32 {
 	return int32(sec)
 }
 
-// Presign resolves (scope, tenant, artifactPath) through storage.Guard,
+// Presign resolves (scope, tenant, attemptID, artifactPath) through
+// storage.Guard into <prefix>/<tenant>/attempts/<attemptID>/<artifactPath>,
 // assumes an STS session restricted to that tenant/tier prefix, and signs a
 // GET or PUT S3 URL with the temporary session credentials.
-// The attemptID parameter is retained for caller compatibility; cached STS
-// sessions use a tenant/scope-level role session name to avoid misattributing
-// reused sessions to the first attempt in audit logs.
-func (p *Presigner) Presign(ctx context.Context, scope Scope, tenant, _ /* attemptID */, artifactPath, method string) (PresignedURL, error) {
+func (p *Presigner) Presign(ctx context.Context, scope Scope, tenant, attemptID, artifactPath, method string) (PresignedURL, error) {
 	action, err := iamActionForMethod(method)
 	if err != nil {
 		return PresignedURL{}, err
 	}
-	resolvedKey, err := p.guard.Resolve(scope, tenant, artifactPath)
+	resolvedKey, err := p.guard.ResolveAttempt(scope, tenant, attemptID, artifactPath)
 	if err != nil {
 		return PresignedURL{}, fmt.Errorf("%w: %v", ErrInvalidPresignInput, err)
 	}
@@ -369,7 +382,7 @@ func (p *Presigner) pruneExpiredSessionsLocked(now time.Time) {
 	}
 }
 
-func (p *Presigner) newPresignClient(creds aws.Credentials) *s3.PresignClient {
+func (p *Presigner) newS3Clients(creds aws.Credentials) (*s3.Client, *s3.PresignClient) {
 	awsCfg := aws.Config{
 		Region:                     p.region,
 		Credentials:                staticCredentialsProvider{creds: creds},
@@ -381,7 +394,7 @@ func (p *Presigner) newPresignClient(creds aws.Credentials) *s3.PresignClient {
 		o.BaseEndpoint = aws.String(p.endpoint)
 		o.UsePathStyle = p.usePathStyle
 	})
-	return s3.NewPresignClient(s3Client)
+	return s3Client, s3.NewPresignClient(s3Client)
 }
 
 func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey, policy string) (cachedSTSSession, error) {
@@ -454,9 +467,11 @@ func (p *Presigner) assumeAndStoreSession(
 		completed = true
 		return
 	}
+	s3Client, presignClient := p.newS3Clients(creds)
 	session = cachedSTSSession{
 		creds:         creds,
-		presignClient: p.newPresignClient(creds),
+		s3Client:      s3Client,
+		presignClient: presignClient,
 	}
 	completed = true
 }

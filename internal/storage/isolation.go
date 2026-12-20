@@ -103,6 +103,60 @@ func (g *Guard) Prefix(scope Scope, tenant string) (string, error) {
 	return prefix + "/" + tenant + "/", nil
 }
 
+// AttemptPrefix returns the attempt-scoped listing prefix
+// (<prefix>/<tenant>/attempts/<attemptID>/) for a scope, tenant, and attempt.
+func (g *Guard) AttemptPrefix(scope Scope, tenant, attemptID string) (string, error) {
+	prefix, err := g.prefix(scope)
+	if err != nil {
+		return "", err
+	}
+	if err := validateTenant(tenant); err != nil {
+		return "", err
+	}
+	if err := validateAttemptID(attemptID); err != nil {
+		return "", err
+	}
+	resolved := prefix + "/" + tenant + "/attempts/" + attemptID + "/"
+	if len(resolved) > MaxObjectKeyBytes {
+		return "", fmt.Errorf("resolved attempt prefix exceeds %d bytes", MaxObjectKeyBytes)
+	}
+	return resolved, nil
+}
+
+// ResolveAttempt maps (scope, tenant, attemptID, key) to a fully qualified
+// attempt-scoped object key (<prefix>/<tenant>/attempts/<attemptID>/<key>),
+// rejecting traversal, empty identifiers, and oversized results.
+func (g *Guard) ResolveAttempt(scope Scope, tenant, attemptID, key string) (string, error) {
+	attemptPrefix, err := g.AttemptPrefix(scope, tenant, attemptID)
+	if err != nil {
+		return "", err
+	}
+	if err := validateObjectPath(key); err != nil {
+		return "", fmt.Errorf("artifact key: %w", err)
+	}
+	resolved := attemptPrefix + key
+	if len(resolved) > MaxObjectKeyBytes {
+		return "", fmt.Errorf("resolved object key exceeds %d bytes", MaxObjectKeyBytes)
+	}
+	return resolved, nil
+}
+
+// AuthorizeAttempt verifies that a fully qualified object key lives inside
+// the attempt-scoped namespace of the given scope, tenant, and attempt.
+func (g *Guard) AuthorizeAttempt(scope Scope, tenant, attemptID, objectKey string) error {
+	expected, err := g.AttemptPrefix(scope, tenant, attemptID)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(objectKey, expected) {
+		return fmt.Errorf("object key is outside the %s attempt namespace", scope)
+	}
+	if err := validateObjectPath(strings.TrimPrefix(objectKey, expected)); err != nil {
+		return fmt.Errorf("object key suffix: %w", err)
+	}
+	return nil
+}
+
 func (g *Guard) prefix(scope Scope) (string, error) {
 	switch scope {
 	case ScopeTrusted:
@@ -130,19 +184,27 @@ func namespacesOverlap(a, b string) bool {
 }
 
 func validateTenant(tenant string) error {
-	if tenant == "" {
-		return errors.New("cache tenant is empty")
+	return validateIdentifier("cache tenant", tenant)
+}
+
+func validateAttemptID(attemptID string) error {
+	return validateIdentifier("attempt id", attemptID)
+}
+
+func validateIdentifier(label, value string) error {
+	if value == "" {
+		return fmt.Errorf("%s is empty", label)
 	}
-	if tenant == "." || tenant == ".." {
-		return fmt.Errorf("cache tenant %q is a traversal segment", tenant)
+	if value == "." || value == ".." {
+		return fmt.Errorf("%s %q is a traversal segment", label, value)
 	}
-	for i := range len(tenant) {
-		c := tenant[i]
+	for i := range len(value) {
+		c := value[i]
 		switch {
 		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
 			c == '-', c == '_', c == '.':
 		default:
-			return fmt.Errorf("cache tenant contains invalid byte 0x%02x", c)
+			return fmt.Errorf("%s contains invalid byte 0x%02x", label, c)
 		}
 	}
 	return nil

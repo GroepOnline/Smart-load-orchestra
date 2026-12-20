@@ -749,6 +749,15 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
+	presigner, err := buildStoragePresigner(cfg)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, fmt.Errorf("telemetry plane: artifact presigner: %w", err)
+	}
+	var artifacts telemetryapi.ArtifactStore
+	if presigner != nil {
+		artifacts = presigner
+	}
 	svc, err := telemetryapi.NewService(telemetryapi.Config{
 		PageLimit:              cfg.DefaultPageLimit,
 		TicketTTL:              ticketTTL,
@@ -763,6 +772,7 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		Tickets:     tickets,
 		Idempotency: idem,
 		Replayer:    dispatcher,
+		Artifacts:   artifacts,
 		Clock:       clock,
 	})
 	if err != nil {

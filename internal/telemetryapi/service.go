@@ -271,6 +271,7 @@ type Dependencies struct {
 	Tickets     TicketStore
 	Idempotency IdempotencyStore
 	Replayer    DeadLetterReplayer
+	Artifacts   ArtifactStore
 	Clock       domain.Clock
 }
 

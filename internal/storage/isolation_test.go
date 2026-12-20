@@ -233,3 +233,55 @@ func TestValidateObjectPathUnicode(t *testing.T) {
 		t.Fatalf("unicode key mangled: %q", key)
 	}
 }
+
+func TestGuardAttemptScoping(t *testing.T) {
+	guard := testGuard(t)
+
+	prefix, err := guard.AttemptPrefix(ScopeUntrusted, "tnt_01", "att_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if err != nil {
+		t.Fatalf("AttemptPrefix: %v", err)
+	}
+	if want := "cache/untrusted/tnt_01/attempts/att_01ARZ3NDEKTSV4RRFFQ69G5FAV/"; prefix != want {
+		t.Fatalf("AttemptPrefix = %q; want %q", prefix, want)
+	}
+
+	key, err := guard.ResolveAttempt(ScopeTrusted, "tnt_01", "att_02", "dist/app.tar.gz")
+	if err != nil {
+		t.Fatalf("ResolveAttempt: %v", err)
+	}
+	if want := "cache/trusted/tnt_01/attempts/att_02/dist/app.tar.gz"; key != want {
+		t.Fatalf("ResolveAttempt = %q; want %q", key, want)
+	}
+
+	if err := guard.AuthorizeAttempt(ScopeTrusted, "tnt_01", "att_02", key); err != nil {
+		t.Fatalf("AuthorizeAttempt own key rejected: %v", err)
+	}
+	if err := guard.AuthorizeAttempt(ScopeTrusted, "tnt_01", "att_03", key); err == nil {
+		t.Fatal("AuthorizeAttempt allowed cross-attempt key")
+	}
+	if err := guard.AuthorizeAttempt(ScopeUntrusted, "tnt_01", "att_02", key); err == nil {
+		t.Fatal("AuthorizeAttempt allowed cross-scope key")
+	}
+
+	for _, bad := range []struct {
+		name      string
+		attemptID string
+		want      string
+	}{
+		{"empty", "", "attempt id is empty"},
+		{"dot", ".", "traversal segment"},
+		{"dotdot", "..", "traversal segment"},
+		{"slash", "att_1/other", "invalid byte"},
+		{"wildcard", "att_*", "invalid byte"},
+		{"nul", "att_\x001", "invalid byte"},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			if _, err := guard.AttemptPrefix(ScopeUntrusted, "t1", bad.attemptID); err == nil || !strings.Contains(err.Error(), bad.want) {
+				t.Fatalf("AttemptPrefix(%q) err=%v, want %q", bad.attemptID, err, bad.want)
+			}
+			if _, err := guard.ResolveAttempt(ScopeUntrusted, "t1", bad.attemptID, "a.bin"); err == nil || !strings.Contains(err.Error(), bad.want) {
+				t.Fatalf("ResolveAttempt(%q) err=%v, want %q", bad.attemptID, err, bad.want)
+			}
+		})
+	}
+}

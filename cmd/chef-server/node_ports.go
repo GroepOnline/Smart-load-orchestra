@@ -284,19 +284,19 @@ func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, p
 	return githubBrokerAdapter{broker: broker}, resolver, nil
 }
 
-func buildNodeArtifactPresigner(cfg controlPlaneFile, contract offlineContract) (nodeapi.ArtifactPresigner, error) {
+func buildStoragePresigner(cfg controlPlaneFile) (*storage.Presigner, error) {
 	endpoint := strings.TrimSpace(os.Getenv("CHEF_STORAGE_ENDPOINT"))
 	if endpoint == "" {
 		return nil, nil
 	}
-	if cfg.Node.StorageSTSTimeoutMS <= 0 || cfg.Node.StorageSTSTimeoutMS >= contract.RunningLeaseTTLMS {
-		return nil, fmt.Errorf("node plane: storage_sts_timeout_ms must be positive and shorter than running_lease_ttl_ms")
+	if cfg.Node.StorageSTSTimeoutMS <= 0 {
+		return nil, fmt.Errorf("storage: storage_sts_timeout_ms must be positive")
 	}
 	if cfg.Node.StoragePresignTTLSec <= 0 {
-		return nil, fmt.Errorf("node plane: storage_presign_ttl_sec must be positive")
+		return nil, fmt.Errorf("storage: storage_presign_ttl_sec must be positive")
 	}
 	usePathStyle, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv("CHEF_STORAGE_USE_PATH_STYLE")))
-	presigner, err := storage.NewPresigner(storage.PresignerConfig{
+	return storage.NewPresigner(storage.PresignerConfig{
 		Endpoint:    endpoint,
 		Bucket:      strings.TrimSpace(os.Getenv("CHEF_STORAGE_BUCKET")),
 		Region:      strings.TrimSpace(os.Getenv("CHEF_STORAGE_REGION")),
@@ -316,6 +316,19 @@ func buildNodeArtifactPresigner(cfg controlPlaneFile, contract offlineContract) 
 		UsePathStyle:     usePathStyle,
 		Version:          version,
 	})
+}
+
+func buildNodeArtifactPresigner(cfg controlPlaneFile, contract offlineContract) (nodeapi.ArtifactPresigner, error) {
+	if strings.TrimSpace(os.Getenv("CHEF_STORAGE_ENDPOINT")) == "" {
+		return nil, nil
+	}
+	if cfg.Node.StorageSTSTimeoutMS <= 0 || cfg.Node.StorageSTSTimeoutMS >= contract.RunningLeaseTTLMS {
+		return nil, fmt.Errorf("node plane: storage_sts_timeout_ms must be positive and shorter than running_lease_ttl_ms")
+	}
+	if cfg.Node.StoragePresignTTLSec <= 0 {
+		return nil, fmt.Errorf("node plane: storage_presign_ttl_sec must be positive")
+	}
+	presigner, err := buildStoragePresigner(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("node plane: artifact presigner: %w", err)
 	}
