@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -233,6 +234,12 @@ func TestLogsCommandCursorAndFollowStreaming(t *testing.T) {
 	wantOut := "line-1\nline-2\nline-3-final\n"
 	if stdout.String() != wantOut {
 		t.Fatalf("follow text output = %q, want %q", stdout.String(), wantOut)
+	}
+	mu.Lock()
+	gotCursors := append([]string(nil), logRequests...)
+	mu.Unlock()
+	if wantCursors := []string{"", "1", "2", "3"}; !slices.Equal(gotCursors, wantCursors) {
+		t.Fatalf("follow text cursors = %v, want %v", gotCursors, wantCursors)
 	}
 	if strings.Contains(stdout.String(), "tok-secret-logs-stream") || strings.Contains(stderr.String(), "tok-secret-logs-stream") {
 		t.Fatal("CHEF_AUTH_TOKEN leaked in output")
@@ -625,5 +632,79 @@ func TestLogsCommandValidationFailsBeforeHTTP(t *testing.T) {
 	}
 	if got := hits.Load(); got != 0 {
 		t.Fatalf("validation failures made %d HTTP requests, want 0", got)
+	}
+}
+
+func TestLogsCommandAllRetriesTransientFailures(t *testing.T) {
+	isolateEnv(t)
+
+	// Mid-pagination transient 429 and 503 recover cleanly without duplicating records.
+	var page2Attempts atomic.Int32
+	transientServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			_, _ = io.WriteString(w, `{"items":[{"offset":1,"message":"p1"}],"next_cursor":"1"}`)
+		case "1":
+			n := page2Attempts.Add(1)
+			if n == 1 {
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, `{"detail":"rate limited"}`)
+				return
+			}
+			if n == 2 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"detail":"temporarily unavailable"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"items":[{"offset":2,"message":"p2"}]}`)
+		default:
+			_, _ = io.WriteString(w, `{"items":[]}`)
+		}
+	}))
+	defer transientServer.Close()
+
+	out, _, err := runCLI(t, []string{"logs", "att_01", "--all", "--format", "jsonl", "--poll-interval", "10ms", "--endpoint", transientServer.URL}, "")
+	if err != nil {
+		t.Fatalf("logs --all transient recovery: %v", err)
+	}
+	if page2Attempts.Load() != 3 {
+		t.Fatalf("page2Attempts = %d, want 3", page2Attempts.Load())
+	}
+	wantStream := "{\"offset\":1,\"message\":\"p1\"}\n{\"offset\":2,\"message\":\"p2\"}\n"
+	if out != wantStream {
+		t.Fatalf("recovered jsonl output = %q, want %q", out, wantStream)
+	}
+
+	// Permanent 404 fails immediately without retry.
+	var notFoundHits atomic.Int32
+	notFoundServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		notFoundHits.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"detail":"attempt not found"}`)
+	}))
+	defer notFoundServer.Close()
+
+	if _, _, err := runCLI(t, []string{"logs", "att_01", "--all", "--poll-interval", "10ms", "--endpoint", notFoundServer.URL}, ""); err == nil {
+		t.Fatal("expected error on 404")
+	}
+	if got := notFoundHits.Load(); got != 1 {
+		t.Fatalf("404 made %d attempts, want 1", got)
+	}
+
+	// Retry exhaustion surfaces final 503 error.
+	var exhaustHits atomic.Int32
+	exhaustServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		exhaustHits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"detail":"still unavailable"}`)
+	}))
+	defer exhaustServer.Close()
+
+	if _, _, err := runCLI(t, []string{"logs", "att_01", "--all", "--poll-interval", "10ms", "--endpoint", exhaustServer.URL}, ""); err == nil || !strings.Contains(err.Error(), "503") {
+		t.Fatalf("exhaustion err = %v, want 503 error", err)
+	}
+	if got := exhaustHits.Load(); got != maxFollowRetries+1 {
+		t.Fatalf("exhaustion made %d attempts, want %d", got, maxFollowRetries+1)
 	}
 }

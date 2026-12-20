@@ -85,7 +85,7 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 	all := fs.Bool("all", false, "follow next_cursor to fetch all log pages")
 	follow := fs.Bool("follow", false, "poll and stream log records until the attempt reaches a terminal state (defaults to --format jsonl)")
 	format := fs.String("format", "", "output format: json, jsonl, or text (default: json; jsonl with --follow)")
-	pollInterval := fs.Duration("poll-interval", defaultLogPollInterval, "poll interval when --follow is set (clamped to >= 100ms)")
+	pollInterval := fs.Duration("poll-interval", defaultLogPollInterval, "poll and retry base interval for --follow and --all (clamped to >= 100ms)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return zero, errHelpShown
@@ -173,7 +173,9 @@ func fetchAllAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer)
 		seen[cursor] = true
 	}
 	for {
-		page, err := fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+		page, err := callWithFollowRetry(ctx, req.pollInterval, func() (attemptLogsPage, error) {
+			return fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+		})
 		if err != nil {
 			return err
 		}
