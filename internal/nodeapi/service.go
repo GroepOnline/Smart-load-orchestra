@@ -605,6 +605,10 @@ func (s *Service) ChannelPollInterval() time.Duration { return s.cfg.ChannelPoll
 
 func (s *Service) MaxBodyBytes() int64 { return s.cfg.MaxBodyBytes }
 
+type registrationStatusIndexer interface {
+	SyncRegistrationStatusIndex(ctx context.Context, id string, status domain.RegistrationStatus) error
+}
+
 // EnrollNode creates a registration document. Approval/binding to a System is
 // deliberately control-plane work; the node plane never self-promotes.
 func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte, capabilities []string, resources domain.Resources) (Enrollment, int, []byte, error) {
@@ -641,6 +645,11 @@ func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte
 	if err := s.deps.Entities.Create(ctx, domain.KindRegistration, raw); err != nil {
 		s.abortIdem(ctx, "enroll", idemKey, rawBody)
 		return Enrollment{}, 0, nil, err
+	}
+	if indexer, ok := s.deps.Entities.(registrationStatusIndexer); ok {
+		if err := indexer.SyncRegistrationStatusIndex(ctx, reg.ID, reg.Status); err != nil {
+			return Enrollment{}, 0, nil, err
+		}
 	}
 	body, _ := json.Marshal(reg)
 	if err := s.commitIdem(ctx, "enroll", idemKey, rawBody, 201, body); err != nil {

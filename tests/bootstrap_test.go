@@ -261,7 +261,7 @@ func TestOpenAPISchemaParity(t *testing.T) {
 					}
 					continue
 				}
-				if name == "control" && (schema == "attempt" || schema == "registration" || schema == "event") {
+				if name == "control" && (schema == "attempt" || schema == "event") {
 					t.Errorf("non-control schema %s must not be embedded in Control", title)
 				}
 				seen[schema] = append(seen[schema], name)

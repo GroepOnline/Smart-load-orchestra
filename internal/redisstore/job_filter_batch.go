@@ -88,12 +88,16 @@ func (s *EntityStore) JobFilterIndexCardinalities(ctx context.Context, indexes [
 // same-slot pipelined HMGet commands, preserving positional order. Missing
 // hashes are returned with Found=false instead of aborting the batch.
 func (s *EntityStore) LoadJobsBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
+	return s.loadEntitiesBatch(ctx, domain.KindJob, ids)
+}
+
+func (s *EntityStore) loadEntitiesBatch(ctx context.Context, kind domain.EntityKind, ids []string) ([]LoadedEntity, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	keys := make([]string, len(ids))
 	for i, id := range ids {
-		entKey, err := EntitySlotKey(domain.KindJob, id)
+		entKey, err := EntitySlotKey(kind, id)
 		if err != nil {
 			return nil, err
 		}
@@ -106,21 +110,21 @@ func (s *EntityStore) LoadJobsBatch(ctx context.Context, ids []string) ([]Loaded
 	out := make([]LoadedEntity, len(ids))
 	for start := 0; start < len(ids); start += maxJobBatchLoadChunk {
 		end := min(start+maxJobBatchLoadChunk, len(ids))
-		if err := loadJobBatchChunk(ctx, c, ids[start:end], keys[start:end], out[start:end]); err != nil {
+		if err := loadEntityBatchChunk(ctx, c, ids[start:end], keys[start:end], out[start:end]); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func loadJobBatchChunk(ctx context.Context, c redis.Cmdable, ids, keys []string, dst []LoadedEntity) error {
+func loadEntityBatchChunk(ctx context.Context, c redis.Cmdable, ids, keys []string, dst []LoadedEntity) error {
 	pipe := c.Pipeline()
 	cmds := make([]*redis.SliceCmd, len(keys))
 	for i, key := range keys {
 		cmds[i] = pipe.HMGet(ctx, key, "payload", "rev")
 	}
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		return fmt.Errorf("redisstore: pipeline load jobs: %w", err)
+		return fmt.Errorf("redisstore: pipeline load entities: %w", err)
 	}
 	for i, cmd := range cmds {
 		vals, err := cmd.Result()

@@ -330,6 +330,13 @@ func TestEnrollmentLifecycleAndReplay(t *testing.T) {
 	if status != 201 || enr.Status != domain.RegistrationPending || len(body) == 0 {
 		t.Fatalf("bad enrollment: %d %#v", status, enr)
 	}
+	indexed, _, err := env.entities.ListRegistrationStatusIDs(ctx, domain.RegistrationPending, "", 10)
+	if err != nil {
+		t.Fatalf("ListRegistrationStatusIDs: %v", err)
+	}
+	if len(indexed) != 1 || indexed[0] != enr.ID {
+		t.Fatalf("pending registration index=%v, want [%s]", indexed, enr.ID)
+	}
 	_, replayStatus, replayBody, err := env.svc.EnrollNode(ctx, "enroll-1", raw, []string{"linux"}, resources)
 	if err != nil {
 		t.Fatal(err)

@@ -354,6 +354,25 @@ func JobPoolIndexKey(poolID string) (string, error) {
 // JobPoolNoopIndexKey returns the sentinel key passed when a job has no pool index.
 func JobPoolNoopIndexKey() string { return "{tenant:ctl-job}:idx:pool:none" }
 
+// RegistrationStatusIndexKey returns the same-slot per-status sorted set
+// "{tenant:ctl-registration}:idx:status:<status>".
+func RegistrationStatusIndexKey(status domain.RegistrationStatus) (string, error) {
+	if !status.Valid() {
+		return "", fmt.Errorf("%w: invalid registration status %q", ErrKey, status)
+	}
+	base, err := TenantKey("ctl-" + string(domain.KindRegistration))
+	if err != nil {
+		return "", err
+	}
+	return base + ":idx:status:" + string(status), nil
+}
+
+// RegistrationStatusBackfillCompleteKey returns the same-slot durable
+// completion marker for the one-time registration status index backfill.
+func RegistrationStatusBackfillCompleteKey() string {
+	return "{tenant:ctl-registration}:idx-status-backfill-complete"
+}
+
 // PullRequestAdmissionBarrierKey returns the same-job-slot temporary barrier
 // key for one exact GitHub repository id and pull number.
 func PullRequestAdmissionBarrierKey(repositoryID int64, pullNumber int64) (string, error) {
