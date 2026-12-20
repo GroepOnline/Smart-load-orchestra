@@ -111,6 +111,48 @@ class TriggerScopeContract(unittest.TestCase):
             [2, 4, 1, 3],
         )
 
+    def test_arm64_static_checks_are_a_required_separate_budget(self):
+        static = JOBS["native-arm64-static"]
+        native = JOBS["native-arm64"]
+        self.assertEqual(static["if"], DRAFT_GUARD)
+        self.assertEqual(native["if"], DRAFT_GUARD)
+        self.assertEqual(native["needs"], ["native-arm64-static"])
+        self.assertEqual(static["runs-on"], native["runs-on"])
+        self.assertEqual(static["env"], native["env"])
+        self.assertEqual(static["timeout-minutes"], 25)
+        self.assertEqual(native["timeout-minutes"], 25)
+        self.assertEqual(native["name"], "verify (arm64)")
+        self.assertIn("native-arm64", JOBS["verify"]["needs"])
+        for job, commands, absent in (
+            (
+                static,
+                ("make verify-openapi", "make verify-lint"),
+                ("make build", "verify-unit-pbt-cov", "verify-security"),
+            ),
+            (
+                native,
+                ("make build", "make verify-unit-pbt-cov", "make verify-security"),
+                ("verify-openapi", "verify-lint"),
+            ),
+        ):
+            steps = job["steps"]
+            runs = [step["run"] for step in steps if "run" in step]
+            for command in commands:
+                self.assertEqual(sum(run.strip().endswith(command) for run in runs), 1)
+            for command in absent:
+                self.assertFalse(any(command in run for run in runs))
+            self.assertFalse(any("continue-on-error" in step for step in steps))
+            self.assertFalse(
+                any(
+                    "if" in step
+                    for step in steps
+                    if any(
+                        step.get("run", "").strip().endswith(command)
+                        for command in commands
+                    )
+                )
+            )
+
     def test_verify_cluster_job_names_are_exact(self):
         self.assertEqual(JOBS["verify-cluster"]["name"], "verify-cluster")
         self.assertEqual(JOBS["verify-cluster-arm64"]["name"], "verify-cluster (arm64)")
