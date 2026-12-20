@@ -12,17 +12,18 @@ func TestFileConfigMillisecondBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	const largest = math.MaxInt64 / int64(time.Millisecond)
-	for name, field := range map[string]*int64{
-		"OutboxPollIntervalMS":     &cfg.OutboxPollIntervalMS,
-		"StreamReadBlockMS":        &cfg.StreamReadBlockMS,
-		"StreamClaimMinIdleMS":     &cfg.StreamClaimMinIdleMS,
-		"StreamClaimIntervalMS":    &cfg.StreamClaimIntervalMS,
-		"WebhookDeliveryTimeoutMS": &cfg.WebhookDeliveryTimeoutMS,
-		"HTTPReadHeaderTimeoutMS":  &cfg.HTTPReadHeaderTimeoutMS,
-		"HTTPShutdownTimeoutMS":    &cfg.HTTPShutdownTimeoutMS,
-		"WorkerShutdownTimeoutMS":  &cfg.WorkerShutdownTimeoutMS,
-		"WaitAOF.TimeoutMS":        &cfg.WaitAOF.TimeoutMS,
-	} {
+	independentFields := map[string]*int64{
+		"OutboxPollIntervalMS":    &cfg.OutboxPollIntervalMS,
+		"StreamReadBlockMS":       &cfg.StreamReadBlockMS,
+		"StreamClaimMinIdleMS":    &cfg.StreamClaimMinIdleMS,
+		"StreamClaimIntervalMS":   &cfg.StreamClaimIntervalMS,
+		"DestinationCacheTTLMS":   &cfg.DestinationCacheTTLMS,
+		"HTTPReadHeaderTimeoutMS": &cfg.HTTPReadHeaderTimeoutMS,
+		"HTTPShutdownTimeoutMS":   &cfg.HTTPShutdownTimeoutMS,
+		"WorkerShutdownTimeoutMS": &cfg.WorkerShutdownTimeoutMS,
+		"WaitAOF.TimeoutMS":       &cfg.WaitAOF.TimeoutMS,
+	}
+	for name, field := range independentFields {
 		t.Run(name, func(t *testing.T) {
 			original := *field
 			defer func() { *field = original }()
@@ -32,6 +33,20 @@ func TestFileConfigMillisecondBounds(t *testing.T) {
 			}
 			*field = largest + 1
 			if err := cfg.Validate(); err == nil {
+				t.Error("unrepresentable interval accepted")
+			}
+		})
+	}
+	for name, mutate := range map[string]func(*FileConfig){
+		"WebhookDeliveryTimeoutMS": func(c *FileConfig) { c.WebhookDeliveryTimeoutMS = largest + 1 },
+		"RetryInitialBackoffMS":    func(c *FileConfig) { c.RetryInitialBackoffMS = largest + 1 },
+		"RetryMaxBackoffMS":        func(c *FileConfig) { c.RetryMaxBackoffMS = largest + 1 },
+		"RetryMaxRetryAfterMS":     func(c *FileConfig) { c.RetryMaxRetryAfterMS = largest + 1 },
+	} {
+		t.Run(name+"_overflow", func(t *testing.T) {
+			c := cfg
+			mutate(&c)
+			if err := c.Validate(); err == nil {
 				t.Error("unrepresentable interval accepted")
 			}
 		})

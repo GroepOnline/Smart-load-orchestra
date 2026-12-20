@@ -55,6 +55,10 @@ func loadClusterRelayConfig(t *testing.T, consumer string, shards []int) relay.C
 	cfg.StreamClaimMinIdle = 120 * time.Millisecond
 	cfg.StreamClaimInterval = 100 * time.Millisecond
 	cfg.MaxDeliveryAttempts = 2
+	cfg.WebhookDeliveryTimeout = 80 * time.Millisecond
+	cfg.RetryInitialBackoff = 5 * time.Millisecond
+	cfg.RetryMaxBackoff = 10 * time.Millisecond
+	cfg.RetryMaxRetryAfter = 10 * time.Millisecond
 	return cfg
 }
 
