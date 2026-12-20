@@ -903,6 +903,7 @@ type Registration struct {
 	Capabilities []string  `json:"capabilities"`
 	CreatedAt    time.Time `json:"created_at"`
 	Id           string    `json:"id"`
+	OwnerSubject *string   `json:"owner_subject,omitempty"`
 	Resources    struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`

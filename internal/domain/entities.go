@@ -161,6 +161,7 @@ type System struct {
 // Registration is a pending system enrolment (reg_).
 type Registration struct {
 	Envelope
+	OwnerSubject string             `json:"owner_subject,omitempty"`
 	Status       RegistrationStatus `json:"status"`
 	Resources    Resources          `json:"resources"`
 	Capabilities []string           `json:"capabilities"`

@@ -571,7 +571,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 	enrollBody := `{"capabilities":["linux"],"resources":{"cpu_millis":100,"memory_bytes":67108864,"disk_bytes":1073741824}}`
 	headers := http.Header{"Idempotency-Key": {"m4-enroll-1"}}
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/node/enroll", nodeToken, enrollBody, headers)
-	if status != http.StatusCreated {
+	if status != http.StatusAccepted {
 		t.Fatalf("enroll status=%d body=%s", status, body)
 	}
 	var enrollment struct {
@@ -581,7 +581,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 		t.Fatalf("decode enrollment id=%q err=%v body=%s", enrollment.ID, err, body)
 	}
 	status, replay, _ := harness.Request(t, http.MethodPost, base+"/v1/node/enroll", nodeToken, enrollBody, headers)
-	if status != http.StatusCreated || string(replay) != string(body) {
+	if status != http.StatusAccepted || string(replay) != string(body) {
 		t.Fatalf("idempotent enrollment replay status=%d body=%s want=%s", status, replay, body)
 	}
 	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/node/enroll/"+enrollment.ID+"/status", nodeToken, "", nil)
@@ -1556,7 +1556,7 @@ func TestM4NaturalCompletionAfterCancellationRequestFailsClosed(t *testing.T) {
 	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
 	enrollBody := `{"capabilities":["linux"],"resources":{"cpu_millis":100,"memory_bytes":67108864,"disk_bytes":1073741824}}`
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/node/enroll", nodeToken, enrollBody, http.Header{"Idempotency-Key": {"m4-cancel-race-enroll"}})
-	if status != http.StatusCreated {
+	if status != http.StatusAccepted {
 		t.Fatalf("enroll status=%d body=%s", status, body)
 	}
 	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-job-cancel-race","budget_id":%q}`, poolID, sourceID, profileID, budgetID)

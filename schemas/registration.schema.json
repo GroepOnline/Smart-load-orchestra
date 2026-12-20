@@ -30,6 +30,10 @@
       "format": "date-time",
       "pattern": "Z$"
     },
+    "owner_subject": {
+      "type": "string",
+      "minLength": 1
+    },
     "status": {
       "type": "string",
       "enum": [

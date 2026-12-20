@@ -219,7 +219,7 @@ func enrollAndBindBootstrapBoundaryNode(t *testing.T, base, operator, approver s
 	nodeToken := harness.ScopedToken(t, key, issuer, target.ID, "")
 	enrollPayload := `{"capabilities":["linux","oci_arc_partial_pod"],"resources":{"cpu_millis":4000,"memory_bytes":17179869184,"disk_bytes":34359738368}}`
 	status, body, _ := request(t, http.MethodPost, base+"/v1/node/enroll", nodeToken, enrollPayload, http.Header{"Idempotency-Key": {"bootstrap-boundary-enroll"}})
-	if status != http.StatusCreated {
+	if status != http.StatusAccepted {
 		t.Fatalf("node enrollment status=%d body=%s", status, body)
 	}
 	var enrollment struct {

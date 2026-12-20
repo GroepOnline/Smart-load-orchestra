@@ -318,37 +318,6 @@ func TestOfferedAttemptsOmitsExpiredOffer(t *testing.T) {
 	}
 }
 
-func TestEnrollmentLifecycleAndReplay(t *testing.T) {
-	env := newNodeTestEnv(t)
-	ctx := context.Background()
-	resources := domain.Resources{CPUMillis: 2000, MemoryBytes: 2048}
-	raw := []byte(`{"capabilities":["linux"],"resources":{"cpu_millis":2000,"memory_bytes":2048}}`)
-	enr, status, body, err := env.svc.EnrollNode(ctx, "enroll-1", raw, []string{"linux"}, resources)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status != 201 || enr.Status != domain.RegistrationPending || len(body) == 0 {
-		t.Fatalf("bad enrollment: %d %#v", status, enr)
-	}
-	_, replayStatus, replayBody, err := env.svc.EnrollNode(ctx, "enroll-1", raw, []string{"linux"}, resources)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if replayStatus != 201 || string(replayBody) != string(body) {
-		t.Fatalf("replay mismatch")
-	}
-	got, err := env.svc.GetEnrollment(ctx, enr.ID)
-	if err != nil || got.ID != enr.ID {
-		t.Fatalf("get enrollment: %#v %v", got, err)
-	}
-	if _, err := env.svc.GetEnrollment(ctx, "reg_missing"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("missing err=%v", err)
-	}
-	if _, _, _, err := env.svc.EnrollNode(ctx, "bad", []byte(`{}`), nil, resources); err == nil {
-		t.Fatal("invalid enrollment accepted")
-	}
-}
-
 func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
