@@ -368,17 +368,11 @@ func validateEnrollmentResources(regRes, sysRes domain.Resources) error {
 }
 
 func validateEnrollmentCapabilities(regCaps []string, sys domain.System) error {
-	required := make([]string, 0, len(sys.Capabilities)+len(sys.SupportedIsolation))
-	required = append(required, sys.Capabilities...)
-	required = append(required, sys.SupportedIsolation...)
-	seen := make(map[string]bool, len(required))
-	for _, capability := range required {
-		if seen[capability] {
-			continue
-		}
-		seen[capability] = true
-		if !slices.Contains(regCaps, capability) {
-			return fmt.Errorf("preflight failed: registration does not prove required system capability %q", capability)
+	for _, group := range [][]string{sys.Capabilities, sys.SupportedIsolation} {
+		for _, capability := range group {
+			if !slices.Contains(regCaps, capability) {
+				return fmt.Errorf("preflight failed: registration does not prove required system capability %q", capability)
+			}
 		}
 	}
 	return nil
