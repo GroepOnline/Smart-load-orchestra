@@ -32,7 +32,6 @@
     "internal/nodeapi/http.go": 503,
     "internal/nodeapi/service.go": 997,
     "internal/observability/tracing.go": 611,
-    "internal/redisstore/entity_store.go": 1648,
     "internal/redisstore/job_indexes.go": 512,
     "internal/redisstore/store.go": 726,
     "internal/runtime/materialize.go": 581,
