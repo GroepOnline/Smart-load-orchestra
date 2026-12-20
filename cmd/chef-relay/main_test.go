@@ -362,7 +362,7 @@ func (emptyOutbox) Pending(context.Context, int64, string, int) ([]domain.Event,
 	return nil, nil
 }
 
-func (emptyOutbox) BridgeToStream(context.Context, int, []domain.Event) (int64, error) {
+func (emptyOutbox) BridgeToStream(context.Context, int, []domain.Event, int64) (int64, error) {
 	return 0, nil
 }
 
@@ -404,6 +404,10 @@ func TestServeRelayAwaitsWorkerDrainBeforeValkeyClose(t *testing.T) {
 	cfg.OutboxPollInterval = 10 * time.Millisecond
 	cfg.StreamReadBlock = 10 * time.Millisecond
 	cfg.StreamClaimInterval = 100 * time.Millisecond
+	cfg.WebhookDeliveryTimeout = 200 * time.Millisecond
+	cfg.RetryInitialBackoff = 50 * time.Millisecond
+	cfg.RetryMaxBackoff = 100 * time.Millisecond
+	cfg.RetryMaxRetryAfter = 200 * time.Millisecond
 	cfg.WorkerShutdownTimeout = 2 * time.Second
 
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -515,6 +519,10 @@ func TestServeRelayBoundsWedgedWorkerShutdown(t *testing.T) {
 	cfg.OutboxPollInterval = 10 * time.Millisecond
 	cfg.StreamReadBlock = 10 * time.Millisecond
 	cfg.StreamClaimInterval = 100 * time.Millisecond
+	cfg.WebhookDeliveryTimeout = 5 * time.Millisecond
+	cfg.RetryInitialBackoff = time.Millisecond
+	cfg.RetryMaxBackoff = 2 * time.Millisecond
+	cfg.RetryMaxRetryAfter = 2 * time.Millisecond
 	cfg.WorkerShutdownTimeout = 20 * time.Millisecond
 	cfg.HTTPShutdownTimeout = 100 * time.Millisecond
 

@@ -1,0 +1,198 @@
+package webhook
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+)
+
+// retryAfterHeader is the standard HTTP header name for retry delay hints.
+//
+// Class A protocol constant.
+// source: https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3
+// checked: 2026-12-19
+const retryAfterHeader = "Retry-After"
+
+// RetryPolicy configures bounded full-jitter exponential backoff and Retry-After
+// clamping for transient webhook delivery retries. All values are supplied from
+// validated Class-C configuration with zero hardcoded defaults.
+type RetryPolicy struct {
+	InitialBackoff time.Duration
+	MaxBackoff     time.Duration
+	MaxRetryAfter  time.Duration
+}
+
+// Validate checks that every RetryPolicy bound is positive and consistent.
+func (p RetryPolicy) Validate() error {
+	if p.InitialBackoff <= 0 {
+		return fmt.Errorf("webhook: retry initial backoff must be positive")
+	}
+	if p.MaxBackoff < p.InitialBackoff {
+		return fmt.Errorf("webhook: retry max backoff %s must be >= initial backoff %s", p.MaxBackoff, p.InitialBackoff)
+	}
+	if p.MaxRetryAfter <= 0 {
+		return fmt.Errorf("webhook: retry max retry-after must be positive")
+	}
+	return nil
+}
+
+func (p RetryPolicy) enabled() bool {
+	return p.InitialBackoff > 0 && p.MaxBackoff >= p.InitialBackoff && p.MaxRetryAfter > 0
+}
+
+func (p RetryPolicy) expBackoffCap(attemptIdx int) time.Duration {
+	if !p.enabled() {
+		return 0
+	}
+	capDelay := p.InitialBackoff
+	for i := 0; i < attemptIdx; i++ {
+		if capDelay >= p.MaxBackoff/2 {
+			return p.MaxBackoff
+		}
+		capDelay *= 2
+	}
+	if capDelay > p.MaxBackoff {
+		return p.MaxBackoff
+	}
+	return capDelay
+}
+
+func (p RetryPolicy) clampRetryAfter(d time.Duration) time.Duration {
+	if !p.enabled() || d <= 0 {
+		return 0
+	}
+	if d > p.MaxRetryAfter {
+		return p.MaxRetryAfter
+	}
+	return d
+}
+
+// nextDelay returns max(full_jitter_exponential_backoff, capped_retry_after)
+// for zero-based retry gap attemptIdx.
+func (p RetryPolicy) nextDelay(attemptIdx int, retryAfter time.Duration, randInt64N func(int64) int64) time.Duration {
+	if !p.enabled() {
+		return 0
+	}
+	capDelay := p.expBackoffCap(attemptIdx)
+	var jittered time.Duration
+	if capDelay > 0 {
+		bound := int64(capDelay)
+		if bound < math.MaxInt64 {
+			bound++
+		}
+		jittered = time.Duration(randInt64N(bound))
+	}
+	cappedRA := p.clampRetryAfter(retryAfter)
+	return max(jittered, cappedRA)
+}
+
+// worstCaseRemaining returns the maximum remaining retry backoff budget after
+// completedAttempts have failed out of maxAttempts total attempts.
+func (p RetryPolicy) worstCaseRemaining(completedAttempts, maxAttempts int) time.Duration {
+	if !p.enabled() || completedAttempts >= maxAttempts {
+		return 0
+	}
+	var total int64
+	for idx := completedAttempts - 1; idx < maxAttempts-1; idx++ {
+		wait := int64(max(p.expBackoffCap(idx), p.MaxRetryAfter))
+		if wait > math.MaxInt64-total {
+			return time.Duration(math.MaxInt64)
+		}
+		total += wait
+	}
+	return time.Duration(total)
+}
+
+// circuitOpenDecision checks whether err is an httpclient.ErrCircuitOpen whose
+// cooldown exceeds the remaining retry budget. If abort is true, the caller
+// must stop retrying immediately; otherwise minWait carries any circuit
+// cooldown that fits inside the remaining budget.
+func (p RetryPolicy) circuitOpenDecision(ctx context.Context, err error, completedAttempts, maxAttempts int, now func() time.Time) (minWait time.Duration, abort bool) {
+	var openErr *httpclient.CircuitOpenError
+	if !errors.As(err, &openErr) {
+		return 0, false
+	}
+	budget := p.worstCaseRemaining(completedAttempts, maxAttempts)
+	if deadline, ok := ctx.Deadline(); ok {
+		rem := deadline.Sub(now())
+		if rem < 0 {
+			rem = 0
+		}
+		if rem < budget {
+			budget = rem
+		}
+	}
+	if openErr.RetryIn > budget {
+		return 0, true
+	}
+	return openErr.RetryIn, false
+}
+
+// parseRetryAfter parses an RFC 9110 Retry-After header value in either
+// delta-seconds or HTTP-date form relative to now.
+func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+		if secs < 0 {
+			return 0, false
+		}
+		if secs > math.MaxInt64/int64(time.Second) {
+			return time.Duration(math.MaxInt64), true
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	parsed, err := http.ParseTime(v)
+	if err != nil {
+		return 0, false
+	}
+	delay := parsed.Sub(now)
+	if delay < 0 {
+		delay = 0
+	}
+	return delay, true
+}
+
+func defaultRandInt64N(n int64) int64 {
+	return rand.Int64N(n)
+}
+
+func waitWithContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// SubscriptionDispatcherOption configures optional behavior on a
+// SubscriptionDispatcher at construction time.
+type SubscriptionDispatcherOption func(*SubscriptionDispatcher) error
+
+// WithRetryPolicy configures bounded full-jitter exponential backoff and
+// Retry-After clamping for DeliverWithRetries.
+func WithRetryPolicy(policy RetryPolicy) SubscriptionDispatcherOption {
+	return func(d *SubscriptionDispatcher) error {
+		if err := policy.Validate(); err != nil {
+			return err
+		}
+		d.retryPolicy = policy
+		return nil
+	}
+}

@@ -183,7 +183,10 @@ func (o *memOutbox) Pending(_ context.Context, shard int64, _ string, limit int)
 	return append([]domain.Event(nil), evs...), nil
 }
 
-func (o *memOutbox) BridgeToStream(_ context.Context, shard int, events []domain.Event) (int64, error) {
+func (o *memOutbox) BridgeToStream(_ context.Context, shard int, events []domain.Event, streamMaxLen int64) (int64, error) {
+	if streamMaxLen < 1 {
+		return 0, redisstore.ErrBadInput
+	}
 	if o.streams == nil {
 		return 0, errors.New("memOutbox has no stream store")
 	}
@@ -445,11 +448,18 @@ func TestWorkerBridgeConsumeReclaimAndMetrics(t *testing.T) {
 			},
 		},
 	}
-	var delivered []string
+	var (
+		deliveredMu sync.Mutex
+		delivered   []string
+	)
 	deliverer := stubDeliverer{fn: func(_ context.Context, subID string, del webhook.Delivery, _ int) (webhook.Result, error) {
+		deliveredMu.Lock()
 		delivered = append(delivered, subID+":"+del.ID)
+		deliveredMu.Unlock()
 		if subID == "sub_01ARZ3NDEKTSV4RRFFQ69G5FA2" {
+			slots.mu.Lock()
 			slots.dlqDepth["{dlq:"+subID+"}"] = 1
+			slots.mu.Unlock()
 			return webhook.Result{DeliveryID: del.ID, StatusCode: 503, Retryable: true, Err: errors.New("503")}, nil
 		}
 		return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
@@ -783,6 +793,10 @@ func TestWorkerRunDrainsInFlightDeliveryAndAcksOnCancel(t *testing.T) {
 	}}
 
 	cfg := testRelayConfig(t)
+	cfg.WebhookDeliveryTimeout = 200 * time.Millisecond
+	cfg.RetryInitialBackoff = 50 * time.Millisecond
+	cfg.RetryMaxBackoff = 100 * time.Millisecond
+	cfg.RetryMaxRetryAfter = 200 * time.Millisecond
 	cfg.WorkerShutdownTimeout = 2 * time.Second
 	w, err := NewWorker(cfg, Dependencies{
 		Slots:        slots,
@@ -866,6 +880,10 @@ func TestWorkerRunBoundsHungDeliveryByDrainBudget(t *testing.T) {
 	}}
 
 	cfg := testRelayConfig(t)
+	cfg.WebhookDeliveryTimeout = 10 * time.Millisecond
+	cfg.RetryInitialBackoff = 2 * time.Millisecond
+	cfg.RetryMaxBackoff = 5 * time.Millisecond
+	cfg.RetryMaxRetryAfter = 5 * time.Millisecond
 	cfg.WorkerShutdownTimeout = 40 * time.Millisecond
 	w, err := NewWorker(cfg, Dependencies{
 		Slots:        slots,
@@ -958,6 +976,10 @@ func TestWorkerRunLogsDrainErrorWhenPollCanceled(t *testing.T) {
 
 	var logs syncBuffer
 	cfg := testRelayConfig(t)
+	cfg.WebhookDeliveryTimeout = 200 * time.Millisecond
+	cfg.RetryInitialBackoff = 50 * time.Millisecond
+	cfg.RetryMaxBackoff = 100 * time.Millisecond
+	cfg.RetryMaxRetryAfter = 200 * time.Millisecond
 	cfg.WorkerShutdownTimeout = 2 * time.Second
 	w, err := NewWorker(cfg, Dependencies{
 		Slots:        slots,

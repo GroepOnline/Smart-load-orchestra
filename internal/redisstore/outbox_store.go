@@ -157,19 +157,20 @@ func outboxBridgeKeys(shard int) ([]string, error) {
 	return []string{itemsKey, pendingKey, streamKey, metaKey}, nil
 }
 
-// BridgeToStream atomically moves pending events into their shard stream and
-// removes them from the outbox in the same pinned single-slot script. Events
-// already bridged by a competing relay are skipped idempotently.
-func (s *OutboxStore) BridgeToStream(ctx context.Context, shard int, events []domain.Event) (int64, error) {
-	if shard < 0 || shard >= s.shardCount || len(events) == 0 {
+// BridgeToStream atomically moves pending events into their shard stream with
+// an approximate MAXLEN cap and removes them from the outbox in the same pinned
+// single-slot script. Events already bridged by a competing relay are skipped
+// idempotently.
+func (s *OutboxStore) BridgeToStream(ctx context.Context, shard int, events []domain.Event, streamMaxLen int64) (int64, error) {
+	if shard < 0 || shard >= s.shardCount || len(events) == 0 || streamMaxLen < 1 {
 		return 0, ErrBadInput
 	}
 	keys, err := outboxBridgeKeys(shard)
 	if err != nil {
 		return 0, err
 	}
-	args := make([]any, 0, 2+len(events)*2)
-	args = append(args, s.clock.Now().UnixMilli(), len(events))
+	args := make([]any, 0, 3+len(events)*2)
+	args = append(args, s.clock.Now().UnixMilli(), streamMaxLen, len(events))
 	for _, event := range events {
 		if err := event.Validate(); err != nil {
 			return 0, err

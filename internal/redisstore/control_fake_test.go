@@ -1936,15 +1936,19 @@ func mirrorControlOutboxAck(f *fakeServer, keys, args []string) (any, *replyErro
 }
 
 func mirrorControlOutboxBridge(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 4 || len(args) < 2 {
+	if len(keys) != 4 || len(args) < 3 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	nowMs, err := strconv.ParseInt(args[0], 10, 64)
 	if err != nil || nowMs < 0 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	count64, err := strconv.ParseInt(args[1], 10, 64)
-	if err != nil || count64 < 1 || count64 > int64((len(args)-2)/2) || len(args) != 2+int(count64)*2 {
+	streamMaxLen, err := strconv.ParseInt(args[1], 10, 64)
+	if err != nil || streamMaxLen < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	count64, err := strconv.ParseInt(args[2], 10, 64)
+	if err != nil || count64 < 1 || count64 > int64((len(args)-3)/2) || len(args) != 3+int(count64)*2 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[3], ":stream_meta")
@@ -1958,7 +1962,7 @@ func mirrorControlOutboxBridge(f *fakeServer, keys, args []string) (any, *replyE
 	}
 	events := make([]bridgeEvent, 0, count64)
 	for i := 0; i < int(count64); i++ {
-		at := 2 + i*2
+		at := 3 + i*2
 		id, eventType := args[at], args[at+1]
 		if id == "" || eventType == "" {
 			return nil, errReply("ERR_BAD_INPUT")
@@ -2002,12 +2006,16 @@ func mirrorControlOutboxBridge(f *fakeServer, keys, args []string) (any, *replyE
 			lastSeq++
 		}
 		streamID := strconv.FormatInt(lastMs, 10) + "-" + strconv.FormatInt(lastSeq, 10)
-		f.streams[keys[2]] = append(f.streams[keys[2]], map[string]string{
+		stream := append(f.streams[keys[2]], map[string]string{
 			"id":         streamID,
 			"event_id":   event.id,
 			"event_type": event.eventType,
 			"payload":    event.payload,
 		})
+		if int64(len(stream)) > streamMaxLen {
+			stream = stream[len(stream)-int(streamMaxLen):]
+		}
+		f.streams[keys[2]] = stream
 		f.hash(keys[3])["last_id"] = streamID
 		delete(f.zsets[keys[1]], event.id)
 		delete(f.db[keys[0]], event.id)
