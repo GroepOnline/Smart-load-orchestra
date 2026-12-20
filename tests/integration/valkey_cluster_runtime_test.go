@@ -23,9 +23,9 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 )
 
-func seedClusterRuntimeEntities(t *testing.T, cluster *valkeyCluster) (poolID, systemID, profileID, sourceID, budgetID string) {
+func seedClusterRuntimeEntities(t *testing.T, cluster *harness.ValkeyCluster) (poolID, systemID, profileID, sourceID, budgetID string) {
 	t.Helper()
-	client := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+	client := a14Client(t, cluster, "acl_control", cluster.Password(t, "acl_control"))
 	clock := &integrationClock{now: time.Now().UTC()}
 	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), clock, redisstore.Pin{})
 	if err != nil {
@@ -143,9 +143,9 @@ func clusterAttemptID(t *testing.T, base, operator string) string {
 
 func TestM4ClusteredWorkflowConcurrencyMigrationAndRunnerBudgetEvidence(t *testing.T) {
 	runnerBin := harness.BuildRunner(t)
-	cluster := startSharedValkeyCluster(t)
+	cluster := sharedA14Cluster.Start(t)
 	requireProvisionedACLRoles(t, cluster)
-	client := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+	client := a14Client(t, cluster, "acl_control", cluster.Password(t, "acl_control"))
 	clock := &integrationClock{now: time.Now().UTC()}
 	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), clock, redisstore.Pin{})
 	if err != nil {
@@ -169,7 +169,7 @@ func TestM4ClusteredWorkflowConcurrencyMigrationAndRunnerBudgetEvidence(t *testi
 			t.Fatalf("fresh clustered migration marker %s=%q err=%v, want exact activation evidence", markerKey, value, err)
 		}
 	}
-	flushSharedValkeyCluster(t, cluster)
+	cluster.Reset(t)
 	migrationJobID, err := ids.NewEntityID(domain.KindJob)
 	if err != nil {
 		t.Fatal(err)
@@ -186,17 +186,13 @@ func TestM4ClusteredWorkflowConcurrencyMigrationAndRunnerBudgetEvidence(t *testi
 	}
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID, budgetID := seedClusterRuntimeEntities(t, cluster)
-	addrs := cluster.addrs()
-	translations := make([]string, 0, len(addrs))
-	for i, addr := range addrs {
-		translations = append(translations, addr+"="+cluster.published[i])
-	}
+	addrs := cluster.Addrs()
 	base := harness.StartControlPlanesWithEnv(t, "", jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_REDIS_ADDR":             "",
 		"CHEF_REDIS_CLUSTER_ADDRS":    strings.Join(addrs, ","),
-		"CHEF_REDIS_CLUSTER_ADDR_MAP": strings.Join(translations, ","),
+		"CHEF_REDIS_CLUSTER_ADDR_MAP": cluster.AddressMap(),
 		"CHEF_REDIS_ACL_USER":         "acl_control",
-		"CHEF_REDIS_ACL_PASSWORD":     cluster.password(t, "acl_control"),
+		"CHEF_REDIS_ACL_PASSWORD":     cluster.Password(t, "acl_control"),
 		"CHEF_ACCEPT_TTL_MS":          "15000",
 		"CHEF_RUNNING_LEASE_TTL_MS":   "5000",
 		"CHEF_REAPER_INTERVAL_MS":     "100",
@@ -246,7 +242,7 @@ func TestM4ClusteredWorkflowConcurrencyMigrationAndRunnerBudgetEvidence(t *testi
 	)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		debug := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+		debug := a14Client(t, cluster, "acl_control", cluster.Password(t, "acl_control"))
 		mk := keyMaker(t)
 		sysKey := mk(redisstore.PoolSystemKey(poolID, systemID))
 		attKey := mk(redisstore.PoolAttemptKey(poolID, attemptID))
