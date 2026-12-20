@@ -45,6 +45,37 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - &scope-cache
+        name: Scope Go caches to this runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          runner_work="$(dirname "$RUNNER_TEMP")"
+          mkdir -p "$runner_work/.cache/go-build" "$runner_work/.cache/go-mod"
+          echo "GOCACHE=$runner_work/.cache/go-build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$runner_work/.cache/go-mod" >> "$GITHUB_ENV"
+      - &disk-budget
+        name: Keep Go cache inside runner disk budget
+        if: runner.environment == 'self-hosted'
+        run: |
+          avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
+            echo "available disk ${avail_mib} MiB is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning this runner's Go build cache"
+            rm -rf "$GOCACHE"
+            mkdir -p "$GOCACHE"
+            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
+          fi
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
+            echo "available disk ${avail_mib} MiB remains low; cleaning this runner's Go module cache"
+            chmod -R u+w "$GOMODCACHE" 2>/dev/null || true
+            rm -rf "$GOMODCACHE"
+            mkdir -p "$GOMODCACHE"
+            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
+          fi
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
+            echo "::error::only ${avail_mib} MiB available after runner-scoped Go cache cleanup; runner disk pressure is outside the workflow cache"
+            exit 1
+          fi
+          echo "available disk ${avail_mib} MiB before verification"
       - &setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
@@ -64,26 +95,6 @@ jobs:
           fi
           echo "VERIFY_PROFILE=$profile" >> "$GITHUB_ENV"
           echo "profile=$profile" >> "$GITHUB_OUTPUT"
-      - &disk-budget
-        name: Keep Go cache inside runner disk budget
-        if: runner.environment == 'self-hosted'
-        run: |
-          avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
-            echo "available disk ${avail_mib} MiB is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning this runner's Go build cache"
-            go clean -cache
-            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          fi
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
-            echo "available disk ${avail_mib} MiB remains low; cleaning this runner's Go module cache"
-            go clean -modcache
-            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          fi
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
-            echo "::error::only ${avail_mib} MiB available after runner-scoped Go cache cleanup; runner disk pressure is outside the workflow cache"
-            exit 1
-          fi
-          echo "available disk ${avail_mib} MiB before verification"
       - uses: ./.github/actions/test-python
       - uses: ./.github/actions/install-tooling-linters
       - &compiler
@@ -138,9 +149,10 @@ jobs:
       GOMAXPROCS: "2"
     steps:
       - *checkout
+      - *scope-cache
+      - *disk-budget
       - *setup-go
       - *resolve-profile
-      - *disk-budget
       - *compiler
       - *build
       # Architecture-independent checks (OpenAPI/vacuum, lint, Python tooling,
@@ -163,9 +175,10 @@ jobs:
       EXPECTED_ARCH: amd64
     steps:
       - *checkout
+      - *scope-cache
+      - *disk-budget
       - *setup-go
       - *resolve-profile
-      - *disk-budget
       - &docker
         name: Confirm native Docker toolchain
         run: |
@@ -191,9 +204,10 @@ jobs:
       VERIFY_CLUSTER_TEST_TIMEOUT: "15m"
     steps:
       - *checkout
+      - *scope-cache
+      - *disk-budget
       - *setup-go
       - *resolve-profile
-      - *disk-budget
       - *docker
       - *cluster
 

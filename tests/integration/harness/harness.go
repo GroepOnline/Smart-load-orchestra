@@ -361,7 +361,7 @@ func buildGoBinary(t *testing.T, name, pkg string) string {
 		}
 		defer func() { _ = os.RemoveAll(tmp) }()
 		out := filepath.Join(tmp, name)
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "go", "build", "-o", out, pkg)
 		cmd.Dir = root

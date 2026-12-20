@@ -51,7 +51,7 @@ run_integration_packages() {
   local -a filtered_packages=()
   local -a selected_packages=()
 
-  package_timeout="${VERIFY_CLUSTER_TEST_TIMEOUT:-20m}"
+  package_timeout="${VERIFY_CLUSTER_TEST_TIMEOUT-20m}"
   if [[ -z "$package_timeout" ]]; then
     echo "VERIFY_CLUSTER_TEST_TIMEOUT must not be empty" >&2
     return 2
@@ -103,7 +103,8 @@ run_integration_packages() {
     printf 'verify-cluster shard %s/%s: %d of %d integration package(s)\n' \
       "$shard_index" "$shard_total" "${#selected_packages[@]}" "${#filtered_packages[@]}"
     if (( ${#selected_packages[@]} == 0 )); then
-      return 0
+      echo "verify-cluster shard '$shard_spec' selected 0 of ${#filtered_packages[@]} integration package(s)" >&2
+      return 1
     fi
   else
     selected_packages=("${filtered_packages[@]}")

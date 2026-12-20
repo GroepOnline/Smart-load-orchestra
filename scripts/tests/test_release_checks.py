@@ -94,17 +94,22 @@ class TriggerScopeContract(unittest.TestCase):
         for job_key in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
             with self.subTest(job=job_key):
                 steps = JOBS[job_key]["steps"]
+                scope_idx = next(
+                    i for i, s in enumerate(steps) if s.get("name") == "Scope Go caches to this runner"
+                )
+                disk_idx = next(
+                    i for i, s in enumerate(steps) if s.get("name") == "Keep Go cache inside runner disk budget"
+                )
                 setup_go_idx = next(
                     i for i, s in enumerate(steps) if (s.get("uses") or "").startswith("actions/setup-go@")
                 )
                 resolve_idx = next(
                     i for i, s in enumerate(steps) if s.get("id") == "verify_profile"
                 )
+                self.assertLess(scope_idx, disk_idx)
+                self.assertLess(disk_idx, setup_go_idx)
                 self.assertLess(setup_go_idx, resolve_idx)
                 self.assertTrue(steps[setup_go_idx]["with"].get("cache"))
-                self.assertFalse(
-                    any(s.get("name") == "Scope Go caches to this runner" for s in steps)
-                )
 
     def test_native_arm64_skips_architecture_independent_checks(self):
         arm64_steps = JOBS["native-arm64"]["steps"]
@@ -136,6 +141,7 @@ class TriggerScopeContract(unittest.TestCase):
         self.assertEqual(len(sha), 40)
         self.assertTrue(all(ch in "0123456789abcdef" for ch in sha))
         self.assertIn("runner.arch", cache_step["with"]["key"])
+        self.assertIn("hashFiles('.github/actions/install-tooling-linters/action.yml')", cache_step["with"]["key"])
 
         test_python = yaml.safe_load(
             (ROOT / ".github/actions/test-python/action.yml").read_text()
