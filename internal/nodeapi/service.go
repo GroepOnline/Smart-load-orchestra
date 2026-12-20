@@ -612,7 +612,14 @@ type registrationStatusIndexer interface {
 // EnrollNode creates a registration document. Approval/binding to a System is
 // deliberately control-plane work; the node plane never self-promotes.
 func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte, capabilities []string, resources domain.Resources) (Enrollment, int, []byte, error) {
-	rec, err := s.beginIdem(ctx, "enroll", idemKey, rawBody)
+	if idemKey == "" {
+		return Enrollment{}, 0, nil, fmt.Errorf("%w: Idempotency-Key is required", ErrBadRequest)
+	}
+	candidateID, err := s.deps.IDs.NewEntityID(domain.KindRegistration)
+	if err != nil {
+		return Enrollment{}, 0, nil, err
+	}
+	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.IdempotencyTenant, "enroll:"+idemKey, hashRequest(rawBody), candidateID, "", s.cfg.IdempotencyTTL)
 	if err != nil {
 		return Enrollment{}, 0, nil, err
 	}
@@ -627,35 +634,76 @@ func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte
 		s.abortIdem(ctx, "enroll", idemKey, rawBody)
 		return Enrollment{}, 0, nil, fmt.Errorf("%w: capabilities and positive cpu/memory resources are required", ErrUnprocessable)
 	}
-	id, err := s.deps.IDs.NewEntityID(domain.KindRegistration)
+	regID := candidateID
+	if rec.ResourceID != "" {
+		regID = rec.ResourceID
+	}
+	reg, created, err := s.createOrRecoverRegistration(ctx, regID, rec.Outcome == redisstore.IdemRecover, capabilities, resources)
+	if err != nil {
+		if rec.Outcome != redisstore.IdemRecover {
+			s.abortIdem(ctx, "enroll", idemKey, rawBody)
+		}
+		return Enrollment{}, 0, nil, err
+	}
+	if indexer, ok := s.deps.Entities.(registrationStatusIndexer); ok {
+		if err := indexer.SyncRegistrationStatusIndex(ctx, reg.ID, reg.Status); err != nil {
+			if created {
+				s.compensateFailedEnrollment(ctx, reg, idemKey, rawBody, err)
+			}
+			return Enrollment{}, 0, nil, err
+		}
+	}
+	body, err := json.Marshal(reg)
 	if err != nil {
 		return Enrollment{}, 0, nil, err
 	}
+	if err := s.commitIdem(ctx, "enroll", idemKey, rawBody, 201, body); err != nil {
+		return Enrollment{}, 0, nil, err
+	}
+	return enrollmentFromDomain(reg), 201, body, nil
+}
+
+func (s *Service) createOrRecoverRegistration(ctx context.Context, regID string, recovering bool, capabilities []string, resources domain.Resources) (domain.Registration, bool, error) {
+	if recovering {
+		raw, _, err := s.deps.Entities.Load(ctx, domain.KindRegistration, regID)
+		if err == nil {
+			var existing domain.Registration
+			if err := json.Unmarshal(raw, &existing); err != nil {
+				return domain.Registration{}, false, fmt.Errorf("nodeapi: decode recovered registration %q: %w", regID, err)
+			}
+			return existing, false, nil
+		}
+		if !errors.Is(err, redisstore.ErrNotFound) {
+			return domain.Registration{}, false, err
+		}
+	}
 	now := s.deps.Clock.Now().UTC()
 	reg := domain.Registration{
-		Envelope:     domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Envelope:     domain.Envelope{ID: regID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
 		Status:       domain.RegistrationPending,
 		Resources:    resources,
 		Capabilities: append([]string(nil), capabilities...),
 	}
 	raw, err := json.Marshal(reg)
 	if err != nil {
-		return Enrollment{}, 0, nil, err
+		return domain.Registration{}, false, err
 	}
 	if err := s.deps.Entities.Create(ctx, domain.KindRegistration, raw); err != nil {
-		s.abortIdem(ctx, "enroll", idemKey, rawBody)
-		return Enrollment{}, 0, nil, err
+		return domain.Registration{}, false, err
 	}
-	if indexer, ok := s.deps.Entities.(registrationStatusIndexer); ok {
-		if err := indexer.SyncRegistrationStatusIndex(ctx, reg.ID, reg.Status); err != nil {
-			return Enrollment{}, 0, nil, err
-		}
+	return reg, true, nil
+}
+
+func (s *Service) compensateFailedEnrollment(ctx context.Context, reg domain.Registration, idemKey string, rawBody []byte, syncErr error) {
+	if removeErr := s.deps.Entities.Remove(ctx, domain.KindRegistration, reg.ID, reg.Revision); removeErr != nil && !errors.Is(removeErr, redisstore.ErrNotFound) {
+		s.cfg.Logger.Warn("nodeapi: failed to roll back registration after status index sync error",
+			"registration_id", reg.ID,
+			"sync_error", syncErr,
+			"rollback_error", removeErr,
+		)
+		return
 	}
-	body, _ := json.Marshal(reg)
-	if err := s.commitIdem(ctx, "enroll", idemKey, rawBody, 201, body); err != nil {
-		return Enrollment{}, 0, nil, err
-	}
-	return enrollmentFromDomain(reg), 201, body, nil
+	s.abortIdem(ctx, "enroll", idemKey, rawBody)
 }
 
 func enrollmentFromDomain(reg domain.Registration) Enrollment {
