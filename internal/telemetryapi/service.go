@@ -310,6 +310,7 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 var (
 	ErrNotFound       = errors.New("telemetryapi: not found")
 	ErrBadRequest     = errors.New("telemetryapi: bad request")
+	ErrUnauthorized   = errors.New("telemetryapi: unauthorized")
 	ErrNotImplemented = errors.New("telemetryapi: backing service unavailable")
 )
 

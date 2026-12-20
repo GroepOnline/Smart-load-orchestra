@@ -175,16 +175,23 @@ func TestServeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	metricsLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		_ = ln.Close()
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
 		done <- serve(ctx, ln, serverConfig{
-			planes:   []string{"control", "node", "telemetry"},
-			level:    slog.LevelInfo,
-			contract: validTestContract(),
+			planes:    []string{"control", "node", "telemetry"},
+			level:     slog.LevelInfo,
+			contract:  validTestContract(),
+			metricsLn: metricsLn,
 		})
 	}()
 
 	base := "http://" + ln.Addr().String()
+	metricsBase := "http://" + metricsLn.Addr().String()
 
 	res := waitForHTTP(t, base+"/healthz")
 	body := decodeBody(t, res)
@@ -216,7 +223,17 @@ func TestServeLifecycle(t *testing.T) {
 	}
 	_ = res.Body.Close()
 
-	res = waitForHTTP(t, base+"/metrics")
+	// The public API listener must never expose /metrics.
+	res, err = http.Get(base + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("public /metrics = %d; want 404", res.StatusCode)
+	}
+
+	res = waitForHTTP(t, metricsBase+"/metrics")
 	data, err := io.ReadAll(res.Body)
 	_ = res.Body.Close()
 	if err != nil {
@@ -244,7 +261,7 @@ func TestServeLifecycle(t *testing.T) {
 	}
 	_ = res.Body.Close()
 
-	res = waitForHTTP(t, base+"/metrics")
+	res = waitForHTTP(t, metricsBase+"/metrics")
 	data, err = io.ReadAll(res.Body)
 	_ = res.Body.Close()
 	if err != nil {
@@ -253,7 +270,7 @@ func TestServeLifecycle(t *testing.T) {
 	if strings.Contains(string(data), `path="/nope"`) {
 		t.Errorf("unmatched path leaked into /metrics:\n%s", string(data))
 	}
-	if !strings.Contains(string(data), `chef_orchestrator_http_requests_total{code="404",method="GET",path="_unmatched"} 1`) {
+	if !strings.Contains(string(data), `chef_orchestrator_http_requests_total{code="404",method="GET",path="_unmatched"} 2`) {
 		t.Errorf("expected _unmatched counter in /metrics:\n%s", string(data))
 	}
 
@@ -261,12 +278,14 @@ func TestServeLifecycle(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("serve returned %v; want nil", err)
 	}
-	// Port must be released after graceful shutdown.
-	probe, err := net.Listen("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatalf("port still bound after shutdown: %v", err)
+	// Both ports must be released after graceful shutdown.
+	for _, addr := range []string{ln.Addr().String(), metricsLn.Addr().String()} {
+		probe, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatalf("port %s still bound after shutdown: %v", addr, err)
+		}
+		_ = probe.Close()
 	}
-	_ = probe.Close()
 }
 
 func decodeBody(t *testing.T, res *http.Response) map[string]any {
@@ -470,12 +489,13 @@ func TestRunOTLPExport(t *testing.T) {
 	}
 }
 
-func TestRunProfilerAdminListener(t *testing.T) {
+func assertIsolatedAdminListener(t *testing.T, envVar, path, wantSubstr string) {
+	t.Helper()
 	apiAddr := freePort(t)
-	pprofAddr := freePort(t)
+	adminAddr := freePort(t)
 	setServingEnv(t)
 	t.Setenv("CHEF_LISTEN_ADDR", apiAddr)
-	t.Setenv("CHEF_PPROF_LISTEN_ADDR", pprofAddr)
+	t.Setenv(envVar, adminAddr)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, nil) }()
@@ -483,37 +503,41 @@ func TestRunProfilerAdminListener(t *testing.T) {
 	res := waitForHTTP(t, "http://"+apiAddr+"/healthz")
 	_ = res.Body.Close()
 
-	res = waitForHTTP(t, "http://"+pprofAddr+"/debug/pprof/")
+	res = waitForHTTP(t, "http://"+adminAddr+path)
 	body, err := io.ReadAll(res.Body)
 	_ = res.Body.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), "goroutine") {
-		t.Errorf("pprof index = %d %q; want 200 with profile listing", res.StatusCode, body)
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), wantSubstr) {
+		t.Errorf("admin %s = %d %q; want 200 containing %q", path, res.StatusCode, body, wantSubstr)
 	}
 
-	// The public API listener must never expose the profiling surface.
-	res, err = http.Get("http://" + apiAddr + "/debug/pprof/")
+	// The public API listener must never expose the admin surface.
+	res, err = http.Get("http://" + apiAddr + path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusNotFound {
-		t.Errorf("public /debug/pprof/ = %d; want 404", res.StatusCode)
+		t.Errorf("public %s = %d; want 404", path, res.StatusCode)
 	}
 
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("run returned %v; want nil", err)
 	}
-	for _, addr := range []string{apiAddr, pprofAddr} {
+	for _, addr := range []string{apiAddr, adminAddr} {
 		probe, err := net.Listen("tcp", addr)
 		if err != nil {
 			t.Fatalf("port %s still bound after shutdown: %v", addr, err)
 		}
 		_ = probe.Close()
 	}
+}
+
+func TestRunProfilerAdminListener(t *testing.T) {
+	assertIsolatedAdminListener(t, "CHEF_PPROF_LISTEN_ADDR", "/debug/pprof/", "goroutine")
 }
 
 func TestRunInvalidProfilerEnv(t *testing.T) {
@@ -547,5 +571,47 @@ func TestProfilerConfigParsing(t *testing.T) {
 	want := observability.ProfileConfig{MutexFraction: 5, BlockRate: 0, MemProfileRate: 1024}
 	if cfg != want {
 		t.Errorf("profilerConfig() = %+v; want %+v", cfg, want)
+	}
+}
+
+func TestRunMetricsAdminListener(t *testing.T) {
+	assertIsolatedAdminListener(t, "CHEF_METRICS_LISTEN_ADDR", "/metrics", `chef_orchestrator_build_info{version="dev"} 1`)
+}
+
+func TestRunMetricsDisabledByDefaultAndRejectsOccupiedAddr(t *testing.T) {
+	apiAddr := freePort(t)
+	setServingEnv(t)
+	t.Setenv("CHEF_LISTEN_ADDR", apiAddr)
+	t.Setenv("CHEF_METRICS_LISTEN_ADDR", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, nil) }()
+
+	res := waitForHTTP(t, "http://"+apiAddr+"/healthz")
+	_ = res.Body.Close()
+
+	res, err := http.Get("http://" + apiAddr + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("public /metrics when CHEF_METRICS_LISTEN_ADDR unset = %d; want 404", res.StatusCode)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned %v; want nil", err)
+	}
+
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = occupied.Close() }()
+	t.Setenv("CHEF_LISTEN_ADDR", freePort(t))
+	t.Setenv("CHEF_METRICS_LISTEN_ADDR", occupied.Addr().String())
+	if err := run(context.Background(), nil); err == nil {
+		t.Fatal("run with occupied CHEF_METRICS_LISTEN_ADDR = nil; want error")
 	}
 }

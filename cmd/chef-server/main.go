@@ -36,7 +36,7 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("chef-server", flag.ContinueOnError)
 	planes := flags.String("planes", "control,node,telemetry", "comma-separated planes")
-	listen := flags.String("listen", "", "listen address for /healthz, /readyz and /metrics (env CHEF_LISTEN_ADDR); empty only validates planes and exits")
+	listen := flags.String("listen", "", "listen address for /healthz, /readyz and plane APIs (env CHEF_LISTEN_ADDR); empty only validates planes and exits")
 	configDirFlag := flags.String("config-dir", "", "bootstrap config directory (env CHEF_BOOTSTRAP_CONFIG_DIR)")
 	bootstrapWriteFlag := flags.Bool("bootstrap-write", false, "write validated bootstrap config when the control plane has no ConfigRevision (env CHEF_BOOTSTRAP_WRITE)")
 	controlConfigFlag := flags.String("control-config", "", "control plane config file (env CHEF_CONTROL_CONFIG)")
@@ -127,6 +127,7 @@ func run(ctx context.Context, args []string) error {
 		valkeyCheck: valkeyCheck,
 		profiler:    listeners.profiler,
 		pprofLn:     listeners.pprof,
+		metricsLn:   listeners.metrics,
 	})
 }
 
@@ -187,24 +188,29 @@ func runtimeObservabilitySettings(levelValue string) (observabilitySettings, err
 	return settings, err
 }
 
-// servingListeners groups the API listener with the opt-in pprof admin
-// listener so run() can own a single close path.
+// servingListeners groups the API listener with the opt-in admin listeners
+// (pprof and metrics) so run() can own a single close path.
 type servingListeners struct {
 	api      net.Listener
 	profiler *observability.Profiler
 	pprof    net.Listener
+	metrics  net.Listener
 }
 
-// Close releases both listeners; safe to call when profiling is disabled.
+// Close releases all listeners; safe to call when admin listeners are disabled.
 func (s *servingListeners) Close() {
 	_ = s.api.Close()
 	if s.pprof != nil {
 		_ = s.pprof.Close()
 	}
+	if s.metrics != nil {
+		_ = s.metrics.Close()
+	}
 }
 
-// openServingListeners opens the public API listener and, when
-// CHEF_PPROF_LISTEN_ADDR is set, the dedicated pprof admin listener.
+// openServingListeners opens the public API listener and, when configured,
+// the dedicated pprof (CHEF_PPROF_LISTEN_ADDR) and metrics
+// (CHEF_METRICS_LISTEN_ADDR) admin listeners.
 func openServingListeners(ctx context.Context, addr string) (*servingListeners, error) {
 	api, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -213,11 +219,32 @@ func openServingListeners(ctx context.Context, addr string) (*servingListeners, 
 	listeners := &servingListeners{api: api}
 	profiler, pprofLn, err := servingProfiler(ctx)
 	if err != nil {
-		_ = api.Close()
+		listeners.Close()
 		return nil, err
 	}
 	listeners.profiler, listeners.pprof = profiler, pprofLn
+	metricsLn, err := servingMetrics(ctx)
+	if err != nil {
+		listeners.Close()
+		return nil, err
+	}
+	listeners.metrics = metricsLn
 	return listeners, nil
+}
+
+// servingMetrics opens the opt-in Prometheus metrics admin listener. An empty
+// CHEF_METRICS_LISTEN_ADDR keeps /metrics disabled: the public API listener
+// never exposes /metrics.
+func servingMetrics(ctx context.Context) (net.Listener, error) {
+	addr := os.Getenv("CHEF_METRICS_LISTEN_ADDR")
+	if addr == "" {
+		return nil, nil
+	}
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen metrics %s: %w", addr, err)
+	}
+	return ln, nil
 }
 
 // servingProfiler builds the opt-in pprof admin listener. An empty
@@ -317,6 +344,7 @@ type serverConfig struct {
 	handlers    planeHandlers
 	profiler    *observability.Profiler
 	pprofLn     net.Listener
+	metricsLn   net.Listener
 }
 
 // serve runs the M0 observability surface until ctx is canceled, then shuts
@@ -349,7 +377,6 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health.Live)
 	mux.HandleFunc("GET /readyz", health.Ready)
-	mux.Handle("GET /metrics", metrics.Handler())
 	if err := mountPlanes(mux, cfg.planes, cfg.handlers); err != nil {
 		return err
 	}
@@ -377,19 +404,10 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	go func() { serveErr <- srv.Serve(ln) }()
 
 	pprofSrv, pprofErr := startProfilerServer(cfg)
+	metricsSrv, metricsErr := startMetricsServer(cfg, metrics)
 
-	select {
-	case err := <-serveErr:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return fmt.Errorf("serve %s: %w", ln.Addr(), err)
-	case err := <-pprofErr:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return fmt.Errorf("serve pprof %s: %w", cfg.pprofLn.Addr(), err)
-	case <-ctx.Done():
+	if err := waitForServeStop(ctx, ln, cfg, serveErr, pprofErr, metricsErr); err != nil {
+		return err
 	}
 
 	drain, cancel := drainContext(ctx, cfg.shutdown)
@@ -401,11 +419,36 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
-	if err := stopProfilerServer(drain, pprofSrv, pprofErr); err != nil {
+	if err := stopAdminServer(drain, "pprof", pprofSrv, pprofErr); err != nil {
+		return err
+	}
+	if err := stopAdminServer(drain, "metrics", metricsSrv, metricsErr); err != nil {
 		return err
 	}
 	logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "chef-server stopped")
 	return nil
+}
+
+func waitForServeStop(ctx context.Context, ln net.Listener, cfg serverConfig, serveErr, pprofErr, metricsErr <-chan error) error {
+	select {
+	case err := <-serveErr:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("serve %s: %w", ln.Addr(), err)
+	case err := <-pprofErr:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("serve pprof %s: %w", cfg.pprofLn.Addr(), err)
+	case err := <-metricsErr:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("serve metrics %s: %w", cfg.metricsLn.Addr(), err)
+	case <-ctx.Done():
+		return nil
+	}
 }
 
 func closeErrorTracker(ctx context.Context, tracker *observability.ErrorTracker, timeout time.Duration) {
@@ -473,6 +516,9 @@ func listeningAttrs(ln net.Listener, cfg serverConfig, otlp bool, sentry bool) [
 	if cfg.pprofLn != nil {
 		attrs = append(attrs, slog.String("pprof_addr", cfg.pprofLn.Addr().String()))
 	}
+	if cfg.metricsLn != nil {
+		attrs = append(attrs, slog.String("metrics_addr", cfg.metricsLn.Addr().String()))
+	}
 	return attrs
 }
 
@@ -493,7 +539,27 @@ func startProfilerServer(cfg serverConfig) (*http.Server, <-chan error) {
 	return srv, errs
 }
 
-func stopProfilerServer(drain context.Context, srv *http.Server, errs <-chan error) error {
+// startMetricsServer runs the opt-in Prometheus /metrics surface on its own
+// admin listener so metrics are never exposed on the public API listener.
+func startMetricsServer(cfg serverConfig, metrics *observability.Metrics) (*http.Server, <-chan error) {
+	if cfg.metricsLn == nil || metrics == nil {
+		return nil, nil
+	}
+	metricsMux := http.NewServeMux()
+	metricsMux.Handle("GET /metrics", metrics.Handler())
+	srv := &http.Server{
+		Handler:           metricsMux,
+		ReadHeaderTimeout: cfg.timeouts.readHeader,
+		ReadTimeout:       cfg.timeouts.read,
+		WriteTimeout:      cfg.timeouts.write,
+		IdleTimeout:       cfg.timeouts.idle,
+	}
+	errs := make(chan error, 1)
+	go func() { errs <- srv.Serve(cfg.metricsLn) }()
+	return srv, errs
+}
+
+func stopAdminServer(drain context.Context, name string, srv *http.Server, errs <-chan error) error {
 	if srv == nil {
 		return nil
 	}
@@ -501,7 +567,7 @@ func stopProfilerServer(drain context.Context, srv *http.Server, errs <-chan err
 		_ = srv.Close()
 	}
 	if err := <-errs; !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("shutdown pprof: %w", err)
+		return fmt.Errorf("shutdown %s: %w", name, err)
 	}
 	return nil
 }

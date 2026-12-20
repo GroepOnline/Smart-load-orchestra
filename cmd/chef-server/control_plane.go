@@ -375,12 +375,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		Authenticator:    authenticator,
 		DefaultPageLimit: cfg.DefaultPageLimit,
 		Scopes:           cfg.Scopes,
-		WAF: controlhttp.WAFConfig{
-			MaxBodyBytes:      cfg.WAF.MaxBodyBytes,
-			RateLimitRequests: cfg.WAF.RateLimitRequests,
-			RateLimitWindow:   time.Duration(cfg.WAF.RateLimitWindowMS) * time.Millisecond,
-			MaxEntries:        cfg.WAF.MaxEntries,
-		},
+		WAF:              planeWAFConfig(cfg),
 	})
 	if err != nil {
 		return nil, err
@@ -649,7 +644,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		}
 		return nodePlaneRuntime{}, err
 	}
-	handler, err := nodeapi.NewHandler(svc, authenticator)
+	handler, err := wrapNodePlaneHandler(svc, authenticator, cfg)
 	if err != nil {
 		if closer != nil {
 			_ = closer.Close()
@@ -663,6 +658,14 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		reaperInterval:  time.Duration(contract.ReaperIntervalMS) * time.Millisecond,
 		reaperBatchSize: cfg.NodeReaperBatchSize,
 	}, nil
+}
+
+func wrapNodePlaneHandler(svc *nodeapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile) (http.Handler, error) {
+	handler, err := nodeapi.NewHandler(svc, authenticator)
+	if err != nil {
+		return nil, err
+	}
+	return controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), handler)
 }
 
 func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (auth.Authenticator, error) {
@@ -771,7 +774,21 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
+	handler, err = controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), handler)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
 	return handler, authResolver, nil
+}
+
+func planeWAFConfig(cfg controlPlaneFile) controlhttp.WAFConfig {
+	return controlhttp.WAFConfig{
+		MaxBodyBytes:      cfg.WAF.MaxBodyBytes,
+		RateLimitRequests: cfg.WAF.RateLimitRequests,
+		RateLimitWindow:   time.Duration(cfg.WAF.RateLimitWindowMS) * time.Millisecond,
+		MaxEntries:        cfg.WAF.MaxEntries,
+	}
 }
 
 func defaultedControlPlaneConfigPath(controlConfig string) string {

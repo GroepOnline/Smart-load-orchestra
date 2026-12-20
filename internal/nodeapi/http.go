@@ -58,7 +58,10 @@ func writeProblem(w http.ResponseWriter, err error) {
 	code := "ERR_INTERNAL"
 	title := "Internal Server Error"
 	detail := ""
+	var maxBytes *http.MaxBytesError
 	switch {
+	case errors.As(err, &maxBytes):
+		status, code, title, detail = http.StatusRequestEntityTooLarge, "ERR_BAD_REQUEST", http.StatusText(http.StatusRequestEntityTooLarge), "request body exceeds configured limit"
 	case errors.Is(err, redisstore.ErrIdempotencyInflight):
 		status, code, title, detail = http.StatusConflict, "ERR_IDEMPOTENCY_CONFLICT", "Conflict", "idempotency key request in progress"
 	case errors.Is(err, redisstore.ErrIdempotencyMismatch):

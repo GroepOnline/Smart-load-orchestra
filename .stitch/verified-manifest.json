@@ -5,116 +5,61 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "0cf3e9905a94a6ae9a26e12a5916eb91b1a27aad",
-  "base_tree_sha": "c91c42e8172f08ba0bd78863b00c4420c3da6eeb",
-  "diff_digest_sha256": "796e74af276ca87267975b0c990beb789c64e557dfcfbba296114738c2a05a95",
+  "base_sha": "2df81353d737d30045eb9d63a46a4f8d14be6587",
+  "base_tree_sha": "c84c7fd198bd58d43df47cf88691e62fd65cc385",
+  "diff_digest_sha256": "a396199a836e40d092a58d2fb50e38fd3f38979e49d675683c3b50c8ab324a41",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-test-race",
-    "go-vet",
-    "gofmt",
+    "build",
+    "golangci-lint",
     "govulncheck",
-    "secret-hygiene",
-    "verify-lint",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "revive",
+    "unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".github/actionlint.yaml",
-      "status": "A",
-      "sha256": "97fe6664edaddfb9567080d69ede1a956c3e12d0959d5449cc2874f4f98b2c6a"
-    },
-    {
-      "path": ".github/actions/install-tooling-linters/action.yml",
-      "status": "A",
-      "sha256": "f549bc026e0217c64d51e327d4c0a6474fa16298d447a1cf061c09ba7037f419"
-    },
-    {
-      "path": ".github/workflows/auto-tag.yml",
-      "status": "A",
-      "sha256": "2d80bcb648b0b15b726f89d32d70ff063f96f5dfa20b8fe8c683fbd2eb31914e"
-    },
-    {
-      "path": ".github/workflows/error-to-insight.yml",
+      "path": ".env.example",
       "status": "M",
-      "sha256": "aff142bee1f36a1f6ab02e6e9f84439edf83b977615805ac034e8ae07685d79a"
+      "sha256": "dbf8380d24f9143e8c59081cac6b349086bb9cf83e1297cfa0c523a14ce515d9"
     },
     {
-      "path": ".github/workflows/hygiene.yml",
+      "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "5ce08c6ef5d13e2c96ad152e4df8a240d2a3d5a697c358fa06961df67ba2a3ba"
+      "sha256": "4b701bf02e4f3cbc00503c8832543e738af3508dffe40eb2cc9647518f683c22"
     },
     {
-      "path": ".github/workflows/release.yml",
+      "path": "cmd/chef-server/control_plane_test.go",
       "status": "M",
-      "sha256": "796ec244ed1d893f75eb9f29cd3d65adf0cb2e2f00df743c07ee784d1a0b4bce"
+      "sha256": "930a36e2ed8b93896c90a0f085c40ab085265928de71fd12d66a96009d239176"
     },
     {
-      "path": ".github/workflows/verify.yml",
+      "path": "cmd/chef-server/main.go",
       "status": "M",
-      "sha256": "30278f545fa9f15b19534a90c7057c0b1470d23c11e194d0b20259ce11314d7a"
+      "sha256": "f58921ddaca07dd0435a16e3bbc40093c2492c8a343ef8291b65c6088b5b90e9"
     },
     {
-      "path": ".pre-commit-config.yaml",
+      "path": "cmd/chef-server/main_test.go",
       "status": "M",
-      "sha256": "8d16ae9fba2e785a84bae4d05fab9bc6170bc3232b1a92f956d2eedb8e917d5f"
+      "sha256": "9aa7029e195186714999db7eec23cfabeb7df6826f6078b3aead1d2b0fdf0d94"
     },
     {
-      "path": "GNUmakefile",
+      "path": "internal/nodeapi/http.go",
       "status": "M",
-      "sha256": "0f30e6ad440b9b80c2030ddf5d0f0d7d555a2e39dccc1e1c57ab4b63520d93d9"
+      "sha256": "d02442a76264baa2b9c0cc0de9298b38903c8b0f9da83be9b9e86482cb4f31ed"
     },
     {
-      "path": "README.md",
+      "path": "internal/telemetryapi/http.go",
       "status": "M",
-      "sha256": "e84b9aae12b1e0cddc05026fb922d7ddc56314706040d90cdf73b0c9ceac4186"
+      "sha256": "fb436bd4a12ab36d388dfe0ad01b4c4b7bf13c7d27b5e1ac5f05fcd5c7129411"
     },
     {
-      "path": "docs/MILESTONE-VERIFICATION.md",
+      "path": "internal/telemetryapi/http_test.go",
       "status": "M",
-      "sha256": "943224a33f3c64c9d9c1409f05e8e02fca82a641da87b2fc1c95ec6376ada610"
+      "sha256": "63cf83c73049889abaec7c3784193c8f515051dbbc4e63668268aed5aaad65de"
     },
     {
-      "path": "docs/RELEASE.md",
+      "path": "internal/telemetryapi/service.go",
       "status": "M",
-      "sha256": "f9f83792d15202fb7b9cff7b6d9930f557e8ac969a93d426dff32672acafa780"
-    },
-    {
-      "path": "scripts/tests/test_release_automation.py",
-      "status": "A",
-      "sha256": "164065da64f963fcdda13b55d4eb4ed7b0ed945c5c306411aab6745c0e9b06c2"
-    },
-    {
-      "path": "scripts/verify-gate.sh",
-      "status": "M",
-      "sha256": "820c41cad53447dbc5e5b87fc798eadef009eb9e1eb8d28f5ade88e06926bdc1"
-    },
-    {
-      "path": "tools/check-tooling-hygiene.sh",
-      "status": "A",
-      "sha256": "b7e85481085f956feaf688bfd5368c423fae42b37bfcc95b06c06b703a17f1c9"
-    },
-    {
-      "path": "tools/ensure-gh.sh",
-      "status": "M",
-      "sha256": "ba372b149628b0117d252ce1c49bc281f03b1ecff568f5f5c9a259646c7c250d"
-    },
-    {
-      "path": "tools/next-semver.py",
-      "status": "A",
-      "sha256": "bf166b9dc983653612b64a59ff47981b968907767bf2394646165ff12d9f703f"
-    },
-    {
-      "path": "tools/validate-release-evidence.py",
-      "status": "M",
-      "sha256": "0e84fe1549ddbb3c057cf0cde5fd1b11803891d7f964996b74d035a8b65541df"
-    },
-    {
-      "path": "tools/verify-candidate.sh",
-      "status": "M",
-      "sha256": "db6dabbfce29dc19022fb9b7da64ebc70438cc3bce87988a7e3a5d299f445b9a"
+      "sha256": "0154fd7bd82aaf0f10b29e7bb4c186881036a131103fcd79b59c185ad48a6278"
     }
   ],
   "proof_artifacts": [
