@@ -72,9 +72,12 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: |
           cache_root="${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}/${EXPECTED_ARCH}"
-          mkdir -p "$cache_root/go-build" "$cache_root/go-mod"
+          mkdir -p "$cache_root/go-build" "$cache_root/go-mod" "$cache_root/.active-jobs"
+          job_lease="$cache_root/.active-jobs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}.lease"
+          date +%s > "$job_lease"
           {
             echo "SLO_SHARED_CACHE_DIR=$cache_root"
+            echo "SLO_CACHE_LEASE_FILE=$job_lease"
             echo "GOCACHE=$cache_root/go-build"
             echo "GOMODCACHE=$cache_root/go-mod"
             echo "GOTMPDIR=$RUNNER_TEMP"
@@ -86,17 +89,34 @@ jobs:
           cache_fs="${SLO_SHARED_CACHE_DIR:-$GOCACHE}"
           prune_caches() {
             avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
-            if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
-              echo "available disk ${avail_mib} MiB on ${cache_fs} is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning shared Go build cache"
-              go clean -cache
-              avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+            if [ -d "$cache_fs/.active-jobs" ]; then
+              find "$cache_fs/.active-jobs" -type f -name '*.lease' -mmin +45 -delete 2>/dev/null || true
             fi
-            if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ] && [ -d "$cache_fs/uv-cache" ]; then
+            other_leases=""
+            if [ -d "$cache_fs/.active-jobs" ]; then
+              other_leases="$(find "$cache_fs/.active-jobs" -type f -name '*.lease' ! -path "${SLO_CACHE_LEASE_FILE:-}" 2>/dev/null || true)"
+            fi
+            if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
+              if [ -n "$other_leases" ]; then
+                echo "available disk ${avail_mib} MiB on ${cache_fs} is below budget, but sibling jobs hold active cache leases; pruning stale (>60m) cache files only"
+                for stale_dir in "$cache_fs/go-build" "$cache_fs/uv-cache"; do
+                  if [ -d "$stale_dir" ]; then
+                    find "$stale_dir" -type f -mmin +60 -delete 2>/dev/null || true
+                  fi
+                done
+                avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+              else
+                echo "available disk ${avail_mib} MiB on ${cache_fs} is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning shared Go build cache"
+                go clean -cache
+                avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+              fi
+            fi
+            if [ -z "$other_leases" ] && [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ] && [ -d "$cache_fs/uv-cache" ]; then
               echo "available disk ${avail_mib} MiB on ${cache_fs} remains low; cleaning shared uv wheel cache"
               rm -rf "$cache_fs/uv-cache"
               avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
             fi
-            if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
+            if [ -z "$other_leases" ] && [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
               echo "available disk ${avail_mib} MiB on ${cache_fs} remains low; cleaning shared Go module cache"
               go clean -modcache
               avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
@@ -160,12 +180,16 @@ jobs:
           name: coverage-report-go
           path: coverage.xml
           if-no-files-found: error
+      - &release-cache-lease
+        name: Release shared host cache lease
+        if: always() && runner.environment == 'self-hosted'
+        run: rm -f "${SLO_CACHE_LEASE_FILE:-}"
 
   native-arm64:
     name: verify (arm64)
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: &arm64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       EXPECTED_ARCH: arm64
       GOMAXPROCS: "4"
@@ -180,6 +204,7 @@ jobs:
       - *compiler
       - *build
       - *non-cluster
+      - *release-cache-lease
 
   verify-cluster:
     name: verify-cluster
@@ -206,6 +231,7 @@ jobs:
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
+      - *release-cache-lease
 
   verify-cluster-arm64:
     name: verify-cluster (arm64)
@@ -227,6 +253,7 @@ jobs:
       - *disk-budget
       - *docker
       - *cluster
+      - *release-cache-lease
 
   upload-coverage-go:
     name: upload-coverage (go)

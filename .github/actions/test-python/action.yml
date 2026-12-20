@@ -19,7 +19,11 @@ runs:
             aarch64|arm64) cache_arch="arm64" ;;
             *) cache_arch="$arch" ;;
           esac
-          cache_root="${SLO_SHARED_CACHE_DIR:-${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}/${cache_arch}}"
+          cache_base="${SLO_SHARED_CACHE_DIR:-${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}}"
+          case "$cache_base" in
+            *"/${cache_arch}") cache_root="$cache_base" ;;
+            *) cache_root="${cache_base}/${cache_arch}" ;;
+          esac
           uv_cache_dir="${cache_root}/uv-cache"
           mkdir -p "${uv_cache_dir}"
           export UV_CACHE_DIR="${uv_cache_dir}"
