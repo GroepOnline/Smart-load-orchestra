@@ -46,14 +46,14 @@ func TestStartWithPortRetry(t *testing.T) {
 }
 
 func TestStartWithPortRetryReturnsContainerWhenCleanupFails(t *testing.T) {
-	cause := errors.New("start failed")
-	cleanupErr := errors.New("terminate failed")
+	errStart := errors.New("start failed")
+	errCleanup := errors.New("terminate failed")
 	want := &testcontainers.DockerContainer{}
 	c, err := startWithPortRetry(t.Context(),
-		func() (*testcontainers.DockerContainer, error) { return want, cause },
-		func(*testcontainers.DockerContainer) error { return cleanupErr },
+		func() (*testcontainers.DockerContainer, error) { return want, errStart },
+		func(*testcontainers.DockerContainer) error { return errCleanup },
 	)
-	if c != want || !errors.Is(err, cause) || !errors.Is(err, cleanupErr) {
+	if c != want || !errors.Is(err, errStart) || !errors.Is(err, errCleanup) {
 		t.Fatalf("c=%v err=%v", c, err)
 	}
 }
