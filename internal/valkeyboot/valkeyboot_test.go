@@ -230,16 +230,16 @@ func TestReadinessCheckTimeout(t *testing.T) {
 	})
 	t.Run("zero timeout leaves context without extra deadline", func(t *testing.T) {
 		var hasDeadline bool
-		wantErr := errors.New("ping failed")
+		errPingFailed := errors.New("ping failed")
 		conn := &stubConnection{
 			pingFn: func(ctx context.Context) error {
 				_, hasDeadline = ctx.Deadline()
-				return wantErr
+				return errPingFailed
 			},
 		}
 		check := ReadinessCheck(conn, 0)
-		if err := check.Func(context.Background()); !errors.Is(err, wantErr) {
-			t.Fatalf("check.Func err = %v, want %v", err, wantErr)
+		if err := check.Func(context.Background()); !errors.Is(err, errPingFailed) {
+			t.Fatalf("check.Func err = %v, want %v", err, errPingFailed)
 		}
 		if hasDeadline {
 			t.Fatal("expected no deadline when readiness timeout is zero")
