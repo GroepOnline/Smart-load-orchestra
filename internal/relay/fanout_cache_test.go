@@ -134,7 +134,7 @@ func TestDestinationCacheHitDeduplicationAndTTLExpiry(t *testing.T) {
 		release: make(chan struct{}),
 	}
 
-	cache := newDestinationCache(5*time.Second, func(ctx context.Context) ([]domain.WebhookDestination, error) {
+	cache := newDestinationCache(5*time.Second, 5*time.Second, func(ctx context.Context) ([]domain.WebhookDestination, error) {
 		raws, _, err := dests.Scan(ctx, domain.KindWebhookDestination, "", 100)
 		if err != nil {
 			return nil, err

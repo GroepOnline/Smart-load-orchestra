@@ -54,7 +54,7 @@ func (p RetryPolicy) expBackoffCap(attemptIdx int) time.Duration {
 	}
 	capDelay := p.InitialBackoff
 	for i := 0; i < attemptIdx; i++ {
-		if capDelay >= p.MaxBackoff/2 {
+		if capDelay > p.MaxBackoff-capDelay {
 			return p.MaxBackoff
 		}
 		capDelay *= 2
@@ -115,12 +115,12 @@ func (p RetryPolicy) worstCaseRemaining(completedAttempts, maxAttempts int) time
 // cooldown exceeds the remaining retry budget. If abort is true, the caller
 // must stop retrying immediately; otherwise minWait carries any circuit
 // cooldown that fits inside the remaining budget.
-func (p RetryPolicy) circuitOpenDecision(ctx context.Context, err error, completedAttempts, maxAttempts int, now func() time.Time) (minWait time.Duration, abort bool) {
+func (p RetryPolicy) circuitOpenDecision(ctx context.Context, err error, remainingBudget time.Duration, now func() time.Time) (minWait time.Duration, abort bool) {
 	var openErr *httpclient.CircuitOpenError
 	if !errors.As(err, &openErr) {
 		return 0, false
 	}
-	budget := p.worstCaseRemaining(completedAttempts, maxAttempts)
+	budget := remainingBudget
 	if deadline, ok := ctx.Deadline(); ok {
 		rem := deadline.Sub(now())
 		if rem < 0 {

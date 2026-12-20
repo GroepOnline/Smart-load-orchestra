@@ -134,6 +134,8 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	firstFailed := time.Time{}
 	var lastRes Result
 	attempts := 0
+	budgetEnabled := d.retryPolicy.enabled()
+	remainingBudget := d.retryPolicy.worstCaseRemaining(1, maxAttempts)
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		attempts++
 		outcome := d.executeAttempt(ctx, del)
@@ -144,7 +146,12 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 		if firstFailed.IsZero() {
 			firstFailed = d.now()
 		}
-		if attempt == maxAttempts || !d.waitBeforeRetry(ctx, attempt, maxAttempts, outcome) {
+		if attempt == maxAttempts {
+			break
+		}
+		var ok bool
+		ok, remainingBudget = d.waitBeforeRetry(ctx, attempt, outcome, budgetEnabled, remainingBudget)
+		if !ok {
 			break
 		}
 	}
@@ -170,20 +177,29 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	return lastRes, nil
 }
 
-func (d *SubscriptionDispatcher) waitBeforeRetry(ctx context.Context, attempt, maxAttempts int, outcome attemptOutcome) bool {
+func (d *SubscriptionDispatcher) waitBeforeRetry(ctx context.Context, attempt int, outcome attemptOutcome, budgetEnabled bool, remainingBudget time.Duration) (bool, time.Duration) {
 	if ctx.Err() != nil {
-		return false
+		return false, remainingBudget
 	}
-	minWait, abort := d.retryPolicy.circuitOpenDecision(ctx, outcome.result.Err, attempt, maxAttempts, d.now)
+	minWait, abort := d.retryPolicy.circuitOpenDecision(ctx, outcome.result.Err, remainingBudget, d.now)
 	if abort {
-		return false
+		return false, remainingBudget
 	}
 	delay := d.retryPolicy.nextDelay(attempt-1, outcome.retryAfter, d.randInt64N)
 	delay = max(delay, minWait)
-	if delay <= 0 {
-		return ctx.Err() == nil
+	if budgetEnabled && delay > remainingBudget {
+		delay = remainingBudget
 	}
-	return d.sleep(ctx, delay) == nil
+	if delay <= 0 {
+		return ctx.Err() == nil, remainingBudget
+	}
+	if d.sleep(ctx, delay) != nil {
+		return false, remainingBudget
+	}
+	if budgetEnabled {
+		remainingBudget -= delay
+	}
+	return true, remainingBudget
 }
 
 // ListSubscription returns all dead-lettered deliveries stored under

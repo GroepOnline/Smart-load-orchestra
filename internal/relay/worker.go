@@ -108,7 +108,7 @@ func NewWorker(cfg Config, deps Dependencies) (*Worker, error) {
 		deliverySem:   make(chan struct{}, cfg.MaxConcurrentDeliveries),
 		reclaimStarts: make(map[int]string, len(shards)),
 	}
-	w.destCache = newDestinationCache(cfg.DestinationCacheTTL, w.scanDestinations, nil)
+	w.destCache = newDestinationCache(cfg.DestinationCacheTTL, cfg.WorkerShutdownTimeout, w.scanDestinations, nil)
 	return w, nil
 }
 

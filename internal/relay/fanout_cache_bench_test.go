@@ -48,7 +48,7 @@ func BenchmarkDestinationResolution(b *testing.B) {
 
 	b.Run("CachedTTL", func(b *testing.B) {
 		store := &countingDestinations{dests: destList}
-		cache := newDestinationCache(5*time.Second, func(ctx context.Context) ([]domain.WebhookDestination, error) {
+		cache := newDestinationCache(5*time.Second, 5*time.Second, func(ctx context.Context) ([]domain.WebhookDestination, error) {
 			raws, _, err := store.Scan(ctx, domain.KindWebhookDestination, "", 100)
 			if err != nil {
 				return nil, err

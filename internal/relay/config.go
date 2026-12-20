@@ -317,7 +317,7 @@ func worstCaseRetryBackoff(maxAttempts int, initial, maxBackoff, maxRetryAfter, 
 			return 0, false
 		}
 		total += wait
-		if expCap >= maxBackoff/2 {
+		if expCap > maxBackoff-expCap {
 			expCap = maxBackoff
 		} else {
 			expCap *= 2

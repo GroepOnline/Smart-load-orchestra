@@ -16,7 +16,7 @@ func TestDestinationCacheLeaderCancellationDoesNotPoisonWaiter(t *testing.T) {
 	release := make(chan struct{})
 	var scans atomic.Int32
 
-	cache := newDestinationCache(5*time.Second, func(ctx context.Context) ([]domain.WebhookDestination, error) {
+	cache := newDestinationCache(5*time.Second, 5*time.Second, func(ctx context.Context) ([]domain.WebhookDestination, error) {
 		scans.Add(1)
 		started <- struct{}{}
 		select {
@@ -108,7 +108,7 @@ func TestDestinationCacheLeaderCancellationDoesNotPoisonWaiter(t *testing.T) {
 
 func TestDestinationCacheClonesReturnedSlices(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
-	cache := newDestinationCache(5*time.Second, func(_ context.Context) ([]domain.WebhookDestination, error) {
+	cache := newDestinationCache(5*time.Second, 5*time.Second, func(_ context.Context) ([]domain.WebhookDestination, error) {
 		return []domain.WebhookDestination{{
 			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FB1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
 			Endpoint:   "https://original.example/hook",
@@ -157,5 +157,46 @@ func assertOriginalDestination(t *testing.T, got []domain.WebhookDestination) {
 	}
 	if len(got[0].EventTypes) != 2 || got[0].EventTypes[0] != "job.completed" || got[0].EventTypes[1] != "job.failed" {
 		t.Fatalf("cached EventTypes mutated: %+v", got[0].EventTypes)
+	}
+}
+
+func TestDestinationCacheRefreshTimeoutClearsInflight(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	var scans atomic.Int32
+	cache := newDestinationCache(5*time.Second, 25*time.Millisecond, func(ctx context.Context) ([]domain.WebhookDestination, error) {
+		if scans.Add(1) == 1 {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return []domain.WebhookDestination{{
+			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FC2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			Endpoint:   "https://recovered.example/hook",
+			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FC2"},
+			EventTypes: []string{"job.completed"},
+		}}, nil
+	}, func() time.Time { return now })
+
+	// First Get uses a background context with no caller deadline; the cache's
+	// bounded refreshTimeout must cancel the stalled load and clear inflight.
+	if _, err := cache.Get(context.Background()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("stalled Get err=%v, want context.DeadlineExceeded", err)
+	}
+	cache.mu.Lock()
+	inflight := cache.inflight
+	cache.mu.Unlock()
+	if inflight != nil {
+		t.Fatal("expected cache.inflight to be cleared after refresh timeout")
+	}
+
+	// Subsequent Get must start a fresh scan and succeed.
+	got, err := cache.Get(context.Background())
+	if err != nil {
+		t.Fatalf("recovery Get err=%v, want nil", err)
+	}
+	if len(got) != 1 || got[0].ID != "sub_01ARZ3NDEKTSV4RRFFQ69G5FC2" {
+		t.Fatalf("recovery Get dests=%+v, want sub_01ARZ3NDEKTSV4RRFFQ69G5FC2", got)
+	}
+	if count := scans.Load(); count != 2 {
+		t.Fatalf("scans=%d, want 2", count)
 	}
 }

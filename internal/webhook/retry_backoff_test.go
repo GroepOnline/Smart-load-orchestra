@@ -118,7 +118,7 @@ func TestDeliverWithRetriesHonorsRetryAfterDeltaAndHTTPDate(t *testing.T) {
 			w.Header().Set("Retry-After", "5") // clamped to 1s
 			w.WriteHeader(http.StatusTooManyRequests)
 		case 2:
-			w.Header().Set("Retry-After", now.Add(750*time.Millisecond).UTC().Format(http.TimeFormat))
+			w.Header().Set("Retry-After", now.Add(time.Second).UTC().Format(http.TimeFormat))
 			w.WriteHeader(http.StatusServiceUnavailable)
 		case 3:
 			w.Header().Set("Retry-After", "0")
@@ -159,13 +159,16 @@ func TestDeliverWithRetriesHonorsRetryAfterDeltaAndHTTPDate(t *testing.T) {
 		t.Fatalf("DeliverWithRetries res=%+v dlqErr=%v", res, dlqErr)
 	}
 	// Attempt 1 (429, Retry-After: 5s -> clamped 1s) vs 50ms -> 1s
-	// Attempt 2 (503, HTTP-date truncated to second by RFC1123 -> 0s) vs 50ms -> 50ms
+	// Attempt 2 (503, HTTP-date 1s ahead) vs 50ms -> 1s
 	// Attempt 3 (408, Retry-After: 0) vs 50ms -> 50ms
 	if len(waits) != 3 {
 		t.Fatalf("waits=%v, want 3 entries", waits)
 	}
 	if waits[0] != time.Second {
 		t.Fatalf("waits[0]=%s, want 1s (clamped Retry-After)", waits[0])
+	}
+	if waits[1] != time.Second {
+		t.Fatalf("waits[1]=%s, want 1s (HTTP-date Retry-After)", waits[1])
 	}
 	if waits[2] != 50*time.Millisecond {
 		t.Fatalf("waits[2]=%s, want 50ms (jittered backoff)", waits[2])
@@ -261,6 +264,85 @@ func TestDeliverWithRetriesAbortsOnCircuitOpenExceedingBudget(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&calls); got != 1 {
 		t.Fatalf("calls=%d, want 1 (must abort immediately when cooldown exceeds remaining budget)", got)
+	}
+}
+
+func TestDeliverWithRetriesCumulativeBudgetWithCircuitOpen(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	var calls int32
+	client := deliveryFunc(func(_ *http.Request) (*http.Response, error) {
+		switch atomic.AddInt32(&calls, 1) {
+		case 1:
+			// CircuitOpenError consumes 800ms out of the 1000ms total budget.
+			return nil, &httpclient.CircuitOpenError{Key: "https://example.invalid", RetryIn: 800 * time.Millisecond}
+		case 2:
+			// Retryable 503 with Retry-After: 5s (clamped to 500ms), which must be
+			// capped to the remaining 200ms budget so total wait <= worstCaseRemaining.
+			hdr := make(http.Header)
+			hdr.Set("Retry-After", "5")
+			return &http.Response{
+				StatusCode: http.StatusServiceUnavailable,
+				Header:     hdr,
+				Body:       http.NoBody,
+			}, nil
+		default:
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       http.NoBody,
+			}, nil
+		}
+	})
+
+	policy := RetryPolicy{
+		InitialBackoff: 100 * time.Millisecond,
+		MaxBackoff:     400 * time.Millisecond,
+		MaxRetryAfter:  500 * time.Millisecond,
+	}
+	const maxAttempts = 3
+	budget := policy.worstCaseRemaining(1, maxAttempts)
+	if budget != time.Second {
+		t.Fatalf("worstCaseRemaining(1, %d)=%s, want 1s", maxAttempts, budget)
+	}
+
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	d, err := NewSubscriptionDispatcherWithClient(
+		client,
+		testSecrets,
+		slots,
+		testDLQWritePin,
+		func() time.Time { return now },
+		WithRetryPolicy(policy),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.randInt64N = func(int64) int64 { return int64(50 * time.Millisecond) }
+	var waits []time.Duration
+	d.sleep = func(_ context.Context, delay time.Duration) error {
+		waits = append(waits, delay)
+		return nil
+	}
+
+	res, dlqErr := d.DeliverWithRetries(context.Background(), "sub_cb_budget", Delivery{
+		ID:         "del_cb_budget",
+		Endpoint:   "https://example.invalid/hook",
+		EventType:  "job.finished",
+		Payload:    []byte(`{"ok":true}`),
+		SecretRefs: []string{"sec_01"},
+	}, maxAttempts)
+	if dlqErr != nil || !res.OK {
+		t.Fatalf("DeliverWithRetries res=%+v dlqErr=%v, want OK", res, dlqErr)
+	}
+	if len(waits) != 2 {
+		t.Fatalf("waits=%v, want 2 sleeps", waits)
+	}
+	if waits[0] != 800*time.Millisecond || waits[1] != 200*time.Millisecond {
+		t.Fatalf("waits=%v, want [800ms 200ms]", waits)
+	}
+	totalWait := waits[0] + waits[1]
+	if totalWait > budget {
+		t.Fatalf("totalWait=%s exceeds worstCaseRemaining=%s", totalWait, budget)
 	}
 }
 

@@ -2,12 +2,15 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
+
+var errDestinationRefreshPanicked = errors.New("relay: destination cache refresh panicked")
 
 type cacheRefresh struct {
 	done    chan struct{}
@@ -20,6 +23,7 @@ type cacheRefresh struct {
 // so at most one Valkey scan runs per TTL window.
 type destinationCache struct {
 	ttl              time.Duration
+	refreshTimeout   time.Duration
 	load             func(context.Context) ([]domain.WebhookDestination, error)
 	now              func() time.Time
 	onWaiterAttached func()
@@ -31,14 +35,15 @@ type destinationCache struct {
 	inflight  *cacheRefresh
 }
 
-func newDestinationCache(ttl time.Duration, load func(context.Context) ([]domain.WebhookDestination, error), now func() time.Time) *destinationCache {
+func newDestinationCache(ttl, refreshTimeout time.Duration, load func(context.Context) ([]domain.WebhookDestination, error), now func() time.Time) *destinationCache {
 	if now == nil {
 		now = time.Now
 	}
 	return &destinationCache{
-		ttl:  ttl,
-		load: load,
-		now:  now,
+		ttl:            ttl,
+		refreshTimeout: refreshTimeout,
+		load:           load,
+		now:            now,
 	}
 }
 
@@ -58,8 +63,8 @@ func (c *destinationCache) Get(ctx context.Context) ([]domain.WebhookDestination
 		}
 		call = &cacheRefresh{done: make(chan struct{})}
 		c.inflight = call
-		loadCtx := context.WithoutCancel(ctx)
-		go c.runRefresh(loadCtx, call)
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.refreshTimeout)
+		go c.runRefresh(loadCtx, cancel, call)
 	} else {
 		onWaiter = c.onWaiterAttached
 	}
@@ -79,22 +84,35 @@ func (c *destinationCache) Get(ctx context.Context) ([]domain.WebhookDestination
 	}
 }
 
-func (c *destinationCache) runRefresh(ctx context.Context, call *cacheRefresh) {
-	entries, err := c.load(ctx)
+func (c *destinationCache) runRefresh(ctx context.Context, cancel context.CancelFunc, call *cacheRefresh) {
+	defer cancel()
 
-	c.mu.Lock()
-	c.inflight = nil
-	if err == nil {
-		cloned := cloneDestinations(entries)
-		c.entries = cloned
-		c.expiresAt = c.now().Add(c.ttl)
-		c.valid = true
-		call.entries = cloned
-	} else {
-		call.err = err
-	}
-	c.mu.Unlock()
-	close(call.done)
+	var (
+		entries   []domain.WebhookDestination
+		err       error
+		completed bool
+	)
+	defer func() {
+		c.mu.Lock()
+		c.inflight = nil
+		switch {
+		case !completed:
+			call.err = errDestinationRefreshPanicked
+		case err == nil:
+			cloned := cloneDestinations(entries)
+			c.entries = cloned
+			c.expiresAt = c.now().Add(c.ttl)
+			c.valid = true
+			call.entries = cloned
+		default:
+			call.err = err
+		}
+		c.mu.Unlock()
+		close(call.done)
+	}()
+
+	entries, err = c.load(ctx)
+	completed = true
 }
 
 func cloneDestinations(src []domain.WebhookDestination) []domain.WebhookDestination {
