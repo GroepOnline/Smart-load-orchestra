@@ -22,8 +22,18 @@ chef-cli job <job-id>
 chef-cli system <system-id>
 chef-cli attempt <attempt-id>
 chef-cli logs <attempt-id>
+chef-cli logs <attempt-id> --all
+chef-cli logs <attempt-id> --follow
+chef-cli logs <attempt-id> --follow --format text
 chef-cli enrollment <enrollment-id>
 ```
+
+`chef-cli logs` uses a JSON-first output contract controlled by `--format` (`json`, `jsonl`, or `text`):
+
+- Single-page reads (`chef-cli logs <attempt-id>`) default to `--format json` and write the raw API JSON page to standard output.
+- `--all` follows `next_cursor` across all pages (stopping on empty or repeated cursors) and defaults to `--format json`, writing one consolidated JSON document (`{"items":[...]}`). `--all` and `--follow` are mutually exclusive.
+- `--follow` streams records until the attempt reaches a terminal state and defaults to `--format jsonl`, writing one JSON object per line with `offset` and `message` fields. `--format json` is rejected with `--follow` (use `--format jsonl` or `--format text`).
+- `--format text` emits plain message lines in single-page, `--all`, and `--follow` modes.
 
 A non-2xx server response is an error. Authentication and authorization failures are never converted into successful output.
 

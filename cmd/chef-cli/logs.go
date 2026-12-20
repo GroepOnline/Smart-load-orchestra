@@ -22,6 +22,10 @@ const (
 	minLogPollInterval     = 100 * time.Millisecond
 	maxFollowRetries       = 5
 	maxFollowBackoff       = 5 * time.Second
+
+	logFormatJSON  = "json"
+	logFormatJSONL = "jsonl"
+	logFormatText  = "text"
 )
 
 type attemptLogRecord struct {
@@ -31,7 +35,7 @@ type attemptLogRecord struct {
 
 type attemptLogsPage struct {
 	Items      []attemptLogRecord `json:"items"`
-	NextCursor string             `json:"next_cursor"`
+	NextCursor string             `json:"next_cursor,omitempty"`
 }
 
 type attemptStatusDoc struct {
@@ -43,6 +47,8 @@ type logsRequest struct {
 	attemptID    string
 	cursor       string
 	follow       bool
+	all          bool
+	format       string
 	pollInterval time.Duration
 }
 
@@ -54,10 +60,20 @@ func logsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.
 	if err != nil {
 		return err
 	}
-	if !req.follow {
+	if req.follow {
+		return followAttemptLogs(ctx, req, stdout)
+	}
+	if req.all {
+		return fetchAllAttemptLogs(ctx, req, stdout)
+	}
+	if req.format == logFormatJSON {
 		return getPath(ctx, req.endpoint, attemptLogsPath(req.attemptID, req.cursor), stdout)
 	}
-	return followAttemptLogs(ctx, req, stdout)
+	page, err := fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, req.cursor)
+	if err != nil {
+		return err
+	}
+	return writeLogRecords(stdout, page.Items, req.format)
 }
 
 func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
@@ -66,7 +82,9 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	cursor := fs.String("cursor", "", "exclusive log offset cursor to start after")
-	follow := fs.Bool("follow", false, "poll and stream log lines until the attempt reaches a terminal state")
+	all := fs.Bool("all", false, "follow next_cursor to fetch all log pages")
+	follow := fs.Bool("follow", false, "poll and stream log records until the attempt reaches a terminal state (defaults to --format jsonl)")
+	format := fs.String("format", "", "output format: json, jsonl, or text (default: json; jsonl with --follow)")
 	pollInterval := fs.Duration("poll-interval", defaultLogPollInterval, "poll interval when --follow is set (clamped to >= 100ms)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -81,18 +99,16 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 	if err != nil {
 		return zero, err
 	}
-	ep, err := resolveEndpoint(*endpoint)
+	if *all && *follow {
+		return zero, fmt.Errorf("--all and --follow are mutually exclusive")
+	}
+	resolvedFormat, err := resolveLogsFormat(fs.Changed("format"), *format, *follow)
 	if err != nil {
 		return zero, err
 	}
-	var parsedCursor string
-	if fs.Changed("cursor") {
-		c := strings.TrimSpace(*cursor)
-		n, parseErr := strconv.ParseInt(c, 10, 64)
-		if parseErr != nil || n < 0 {
-			return zero, fmt.Errorf("invalid --cursor %q: want non-negative integer offset", *cursor)
-		}
-		parsedCursor = strconv.FormatInt(n, 10)
+	parsedCursor, err := parseLogsCursor(fs.Changed("cursor"), *cursor)
+	if err != nil {
+		return zero, err
 	}
 	interval := *pollInterval
 	if interval <= 0 {
@@ -101,13 +117,81 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 	if interval < minLogPollInterval {
 		interval = minLogPollInterval
 	}
+	ep, err := resolveEndpoint(*endpoint)
+	if err != nil {
+		return zero, err
+	}
 	return logsRequest{
 		endpoint:     ep,
 		attemptID:    attID,
 		cursor:       parsedCursor,
 		follow:       *follow,
+		all:          *all,
+		format:       resolvedFormat,
 		pollInterval: interval,
 	}, nil
+}
+
+func resolveLogsFormat(changed bool, raw string, follow bool) (string, error) {
+	if !changed {
+		if follow {
+			return logFormatJSONL, nil
+		}
+		return logFormatJSON, nil
+	}
+	val := strings.TrimSpace(raw)
+	switch val {
+	case logFormatJSON:
+		if follow {
+			return "", fmt.Errorf("--format json cannot be used with --follow; use --format jsonl or --format text")
+		}
+		return logFormatJSON, nil
+	case logFormatJSONL, logFormatText:
+		return val, nil
+	default:
+		return "", fmt.Errorf("invalid --format %q: want json, jsonl, or text", raw)
+	}
+}
+
+func parseLogsCursor(changed bool, raw string) (string, error) {
+	if !changed {
+		return "", nil
+	}
+	c := strings.TrimSpace(raw)
+	n, err := strconv.ParseInt(c, 10, 64)
+	if err != nil || n < 0 {
+		return "", fmt.Errorf("invalid --cursor %q: want non-negative integer offset", raw)
+	}
+	return strconv.FormatInt(n, 10), nil
+}
+
+func fetchAllAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) error {
+	allItems := make([]attemptLogRecord, 0)
+	cursor := req.cursor
+	seen := map[string]bool{}
+	if cursor != "" {
+		seen[cursor] = true
+	}
+	for {
+		page, err := fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+		if err != nil {
+			return err
+		}
+		if req.format == logFormatJSON {
+			allItems = append(allItems, page.Items...)
+		} else if err := writeLogRecords(stdout, page.Items, req.format); err != nil {
+			return err
+		}
+		if page.NextCursor == "" || seen[page.NextCursor] {
+			break
+		}
+		seen[page.NextCursor] = true
+		cursor = page.NextCursor
+	}
+	if req.format == logFormatJSON {
+		return writeJSONLine(stdout, attemptLogsPage{Items: allItems})
+	}
+	return nil
 }
 
 func attemptLogsPath(attemptID, cursor string) string {
@@ -133,7 +217,7 @@ func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) e
 			return err
 		}
 		var writeErr error
-		cursor, writeErr = emitLogRecords(stdout, page, cursor)
+		cursor, writeErr = emitLogRecords(stdout, page, cursor, req.format)
 		if writeErr != nil {
 			return writeErr
 		}
@@ -172,7 +256,7 @@ func drainAttemptLogs(ctx context.Context, req logsRequest, cursor string, stdou
 			}
 			return err
 		}
-		cursor, err = emitLogRecords(stdout, page, cursor)
+		cursor, err = emitLogRecords(stdout, page, cursor, req.format)
 		if err != nil {
 			return err
 		}
@@ -228,17 +312,9 @@ func followBackoff(pollInterval time.Duration, attempt int) time.Duration {
 	return delay
 }
 
-func emitLogRecords(stdout io.Writer, page attemptLogsPage, cursor string) (string, error) {
-	for _, item := range page.Items {
-		if strings.HasSuffix(item.Message, "\n") {
-			if _, err := io.WriteString(stdout, item.Message); err != nil {
-				return cursor, err
-			}
-		} else {
-			if _, err := fmt.Fprintln(stdout, item.Message); err != nil {
-				return cursor, err
-			}
-		}
+func emitLogRecords(stdout io.Writer, page attemptLogsPage, cursor, format string) (string, error) {
+	if err := writeLogRecords(stdout, page.Items, format); err != nil {
+		return cursor, err
 	}
 	if page.NextCursor != "" {
 		return page.NextCursor, nil
@@ -247,6 +323,25 @@ func emitLogRecords(stdout io.Writer, page attemptLogsPage, cursor string) (stri
 		return strconv.FormatInt(page.Items[len(page.Items)-1].Offset, 10), nil
 	}
 	return cursor, nil
+}
+
+func writeLogRecords(stdout io.Writer, items []attemptLogRecord, format string) error {
+	for _, item := range items {
+		if format == logFormatText {
+			if strings.HasSuffix(item.Message, "\n") {
+				if _, err := io.WriteString(stdout, item.Message); err != nil {
+					return err
+				}
+			} else if _, err := fmt.Fprintln(stdout, item.Message); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := writeJSONLine(stdout, item); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func fetchAttemptLogsPage(ctx context.Context, endpoint, attemptID, cursor string) (attemptLogsPage, error) {
