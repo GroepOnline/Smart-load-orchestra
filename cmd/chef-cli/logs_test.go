@@ -193,8 +193,8 @@ func TestLogsCommandCursorAndFollowStreaming(t *testing.T) {
 	if stdout.String() != wantOut {
 		t.Fatalf("follow output = %q, want %q", stdout.String(), wantOut)
 	}
-	if elapsed < minLogPollInterval {
-		t.Fatalf("follow elapsed=%v < minLogPollInterval=%v; polling frequency was not capped", elapsed, minLogPollInterval)
+	if elapsed < minPollInterval {
+		t.Fatalf("follow elapsed=%v < minPollInterval=%v; polling frequency was not capped", elapsed, minPollInterval)
 	}
 	if strings.Contains(stdout.String(), "tok-secret-logs-stream") {
 		t.Fatal("CHEF_AUTH_TOKEN leaked in stdout")

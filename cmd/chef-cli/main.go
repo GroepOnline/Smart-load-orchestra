@@ -110,7 +110,7 @@ Commands:
   register-toolchains  Probe node/python/rust/go exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
-  job          List, inspect, cancel, or retry control-plane jobs
+  job          List, inspect, submit, watch, cancel, or retry control-plane jobs
   attempt      Inspect one live runtime attempt
   system       Inspect, list, pause, resume, drain, approve, reject, or test a system
   enrollment   Inspect one node enrollment registration

@@ -18,10 +18,10 @@ import (
 )
 
 const (
-	defaultLogPollInterval = time.Second
-	minLogPollInterval     = 100 * time.Millisecond
-	maxFollowRetries       = 5
-	maxFollowBackoff       = 5 * time.Second
+	defaultPollInterval = time.Second
+	minPollInterval     = 100 * time.Millisecond
+	maxFollowRetries    = 5
+	maxFollowBackoff    = 5 * time.Second
 )
 
 type attemptLogRecord struct {
@@ -67,7 +67,7 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	cursor := fs.String("cursor", "", "exclusive log offset cursor to start after")
 	follow := fs.Bool("follow", false, "poll and stream log lines until the attempt reaches a terminal state")
-	pollInterval := fs.Duration("poll-interval", defaultLogPollInterval, "poll interval when --follow is set (clamped to >= 100ms)")
+	pollInterval := fs.Duration("poll-interval", defaultPollInterval, "poll interval when --follow is set (clamped to >= 100ms)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return zero, errHelpShown
@@ -98,8 +98,8 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 	if interval <= 0 {
 		return zero, fmt.Errorf("--poll-interval must be positive")
 	}
-	if interval < minLogPollInterval {
-		interval = minLogPollInterval
+	if interval < minPollInterval {
+		interval = minPollInterval
 	}
 	return logsRequest{
 		endpoint:     ep,

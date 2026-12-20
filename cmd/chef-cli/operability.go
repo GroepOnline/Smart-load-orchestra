@@ -115,7 +115,8 @@ func extractJobAction(args []string) (string, []string, bool) {
 			}
 			continue
 		}
-		if arg == "list" || arg == "cancel" || arg == "retry" {
+		switch arg {
+		case "list", "submit", "watch", "cancel", "retry":
 			remaining := make([]string, 0, len(args)-1)
 			remaining = append(remaining, args[:i]...)
 			remaining = append(remaining, args[i+1:]...)
@@ -128,7 +129,8 @@ func extractJobAction(args []string) (string, []string, bool) {
 
 func jobFlagTakesValue(flag string) bool {
 	switch flag {
-	case "--endpoint", "--idempotency-key", "--expected-dispatch-mode",
+	case "--endpoint", "--file", "--idempotency-key", "--expected-dispatch-mode",
+		"--poll-interval", "--timeout",
 		"--state", "--tenant-id", "--repository-id", "--pool-id", "--cursor", "--limit":
 		return true
 	default:
@@ -164,11 +166,15 @@ func printJobUsage(w io.Writer) {
 		UsageLines: []string{
 			"chef-cli job <job-id> [flags]",
 			"chef-cli job list [flags]",
+			"chef-cli job submit --file <path|-> [flags]",
+			"chef-cli job watch <job-id> [flags]",
 			"chef-cli job cancel <job-id> [flags]",
 			"chef-cli job retry <job-id> [flags]",
 		},
 		Subcommands: []subcommandUsage{
 			{Name: "list", Desc: "List jobs with optional state, tenant, repository, pool, and pagination filters"},
+			{Name: "submit", Desc: "Submit a job admission document and optionally watch it"},
+			{Name: "watch", Desc: "Wait for a job to reach a terminal state"},
 			{Name: "cancel", Desc: "Cancel a job (supports --idempotency-key, --dry-run)"},
 			{Name: "retry", Desc: "Retry a job (supports --idempotency-key, --dry-run, --expected-dispatch-mode)"},
 		},
@@ -177,10 +183,16 @@ func printJobUsage(w io.Writer) {
 
 func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if action, remaining, ok := extractJobAction(args); ok {
-		if action == "list" {
+		switch action {
+		case "list":
 			return jobListCmd(ctx, remaining, stdout, stderr)
+		case "submit":
+			return jobSubmitCmd(ctx, remaining, stdin, stdout, stderr)
+		case "watch":
+			return jobWatchCmd(ctx, remaining, stdout, stderr)
+		default:
+			return jobActionCmd(ctx, action, remaining, stdout, stderr)
 		}
-		return jobActionCmd(ctx, action, remaining, stdout, stderr)
 	}
 	if isJobHelpRequest(args) {
 		printJobUsage(stderr)
@@ -365,23 +377,31 @@ func jobActionCmd(ctx context.Context, action string, args []string, stdout, std
 	if err != nil {
 		return err
 	}
-	hdr := http.Header{"Idempotency-Key": {req.idempotencyKey}}
-	res, err := apiDo(ctx, http.MethodPost, req.rawurl, nil, hdr, req.dryRun)
+	body, err := postJobAction(ctx, req, nil)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return err
+	}
+	return writeBody(stdout, body)
+}
+
+func postJobAction(ctx context.Context, req jobActionRequest, payload []byte) ([]byte, error) {
+	hdr := http.Header{"Idempotency-Key": {req.idempotencyKey}}
+	res, err := apiDo(ctx, http.MethodPost, req.rawurl, payload, hdr, req.dryRun)
+	if err != nil {
+		return nil, withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
 	}
 	body, err := readBody(res)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return nil, withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
 		err := responseError(http.MethodPost, req.path, res, body)
 		if isRetryableHTTPStatus(res.StatusCode) {
-			return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+			return nil, withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
 		}
-		return err
+		return nil, err
 	}
-	return writeBody(stdout, body)
+	return body, nil
 }
 
 func resolveIdempotencyKey(action, id string, dryRun bool, raw string, explicit bool) (string, error) {

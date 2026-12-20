@@ -248,6 +248,8 @@ func TestJobHelpAndPositionalUsage(t *testing.T) {
 			"Usage:",
 			"chef-cli job <job-id>",
 			"chef-cli job list",
+			"chef-cli job submit --file",
+			"chef-cli job watch <job-id>",
 			"chef-cli job cancel <job-id>",
 			"chef-cli job retry <job-id>",
 			"Subcommands:",
@@ -281,6 +283,8 @@ func TestJobHelpAndPositionalUsage(t *testing.T) {
 	}{
 		{[]string{"job", "cancel", "--help"}, "chef-cli job cancel <job-id>", "--idempotency-key"},
 		{[]string{"job", "retry", "--help"}, "chef-cli job retry <job-id>", "--expected-dispatch-mode"},
+		{[]string{"job", "submit", "--help"}, "chef-cli job submit --file", "--watch"},
+		{[]string{"job", "watch", "--help"}, "chef-cli job watch <job-id>", "--timeout"},
 		{[]string{"job", "list", "--help"}, "chef-cli job list", "--state"},
 		{[]string{"apply", "--help"}, "chef-cli apply <resource-path>", "--file"},
 		{[]string{"validate", "--help"}, "chef-cli validate <instance-file>", "--schema"},
