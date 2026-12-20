@@ -273,18 +273,18 @@ func TestAttemptArtifactsJobLoadErrorClassification(t *testing.T) {
 	}
 
 	// Transient store outage while loading parent job must return 500, not 404.
-	storeOutage := errors.New("valkey dial timeout")
+	errStoreOutage := errors.New("valkey dial timeout")
 	entities.loadErr = func(kind domain.EntityKind, id string) error {
 		if kind == domain.KindJob && id == "job_outage" {
-			return storeOutage
+			return errStoreOutage
 		}
 		return nil
 	}
-	if _, err := svc.ListAttemptArtifacts(context.Background(), "att_outage", nil, nil); err == nil || errors.Is(err, ErrNotFound) || !errors.Is(err, storeOutage) {
-		t.Fatalf("ListAttemptArtifacts outage err = %v, want wrapped storeOutage (not ErrNotFound)", err)
+	if _, err := svc.ListAttemptArtifacts(context.Background(), "att_outage", nil, nil); err == nil || errors.Is(err, ErrNotFound) || !errors.Is(err, errStoreOutage) {
+		t.Fatalf("ListAttemptArtifacts outage err = %v, want wrapped errStoreOutage (not ErrNotFound)", err)
 	}
-	if _, err := svc.DownloadAttemptArtifact(context.Background(), "att_outage", "dist/app.tar.gz"); err == nil || errors.Is(err, ErrNotFound) || !errors.Is(err, storeOutage) {
-		t.Fatalf("DownloadAttemptArtifact outage err = %v, want wrapped storeOutage (not ErrNotFound)", err)
+	if _, err := svc.DownloadAttemptArtifact(context.Background(), "att_outage", "dist/app.tar.gz"); err == nil || errors.Is(err, ErrNotFound) || !errors.Is(err, errStoreOutage) {
+		t.Fatalf("DownloadAttemptArtifact outage err = %v, want wrapped errStoreOutage (not ErrNotFound)", err)
 	}
 	for _, endpoint := range []string{
 		"/v1/telemetry/attempts/att_outage/artifacts",
