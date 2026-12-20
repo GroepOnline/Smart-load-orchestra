@@ -69,8 +69,48 @@ if (( ${#workflow_files[@]} > 0 )); then
       fi
     done
   elif [ "$slo_tool_build_failed" -eq 0 ]; then
-    echo "FAIL: Go toolchain (tools/cmd/slo-tool) or mikefarah yq is required to parse workflow YAML permissions" >&2
-    failures=1
+    yaml_python=""
+    for candidate in python3 /usr/bin/python3; do
+      if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import yaml' >/dev/null 2>&1; then
+        yaml_python="$candidate"
+        break
+      fi
+    done
+    if [ -n "$yaml_python" ]; then
+      for wf in "${workflow_files[@]}"; do
+        rc=0
+        "$yaml_python" - "$wf" <<'PYEOF' || rc=$?
+import sys
+import yaml
+
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8") as handle:
+        doc = yaml.safe_load(handle)
+except yaml.YAMLError as exc:
+    print(f"FAIL: {path} is not valid YAML: {exc}", file=sys.stderr)
+    sys.exit(2)
+
+if not isinstance(doc, dict):
+    sys.exit(1)
+
+perms = doc.get("permissions")
+has_write = perms == "write-all" or (
+    isinstance(perms, dict) and any(value == "write" for value in perms.values())
+)
+sys.exit(0 if has_write else 1)
+PYEOF
+        if [ "$rc" -eq 0 ]; then
+          echo "FAIL: $wf declares workflow-level write permissions; set top-level permissions: {} and scope write permissions to the narrowest job with comments" >&2
+          failures=1
+        elif [ "$rc" -ne 1 ]; then
+          failures=1
+        fi
+      done
+    else
+      echo "FAIL: Go toolchain (tools/cmd/slo-tool), mikefarah yq, or python3 with PyYAML is required to parse workflow YAML permissions" >&2
+      failures=1
+    fi
   fi
 fi
 
