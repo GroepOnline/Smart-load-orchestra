@@ -4,6 +4,8 @@ runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        RUNNER_ENVIRONMENT: ${{ runner.environment }}
       run: |
         set -euo pipefail
         arch="$(uname -m)"
@@ -36,23 +38,46 @@ runs:
 
         tmpdir="$(mktemp -d)"
         trap 'rm -rf "$tmpdir"' EXIT
-        bin_dir="${RUNNER_TEMP}/bin"
+        if [ "${RUNNER_ENVIRONMENT}" = "self-hosted" ]; then
+          cache_root="${SLO_SHARED_CACHE_DIR:-${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}/${actionlint_arch}}"
+          bin_dir="${cache_root}/tooling-linters/actionlint-${actionlint_version}_shellcheck-${shellcheck_version}_ruff-${ruff_version}"
+        else
+          bin_dir="${RUNNER_TEMP}/bin"
+        fi
         mkdir -p "${bin_dir}"
 
-        curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${actionlint_version}/actionlint_${actionlint_version}_linux_${actionlint_arch}.tar.gz" -o "${tmpdir}/actionlint.tar.gz"
-        echo "${actionlint_sha256}  ${tmpdir}/actionlint.tar.gz" | sha256sum -c -
-        tar -xzf "${tmpdir}/actionlint.tar.gz" -C "${tmpdir}" actionlint
-        install -m 0755 "${tmpdir}/actionlint" "${bin_dir}/actionlint"
+        atomic_install() {
+          local src="$1"
+          local dst="$2"
+          local staged
+          staged="$(mktemp "${dst}.tmp.XXXXXX")"
+          if install -m 0755 "${src}" "${staged}" && mv -f "${staged}" "${dst}"; then
+            return 0
+          fi
+          rm -f "${staged}"
+          return 1
+        }
 
-        curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${shellcheck_version}/shellcheck-v${shellcheck_version}.linux.${shellcheck_arch}.tar.xz" -o "${tmpdir}/shellcheck.tar.xz"
-        echo "${shellcheck_sha256}  ${tmpdir}/shellcheck.tar.xz" | sha256sum -c -
-        tar -xJf "${tmpdir}/shellcheck.tar.xz" -C "${tmpdir}" "shellcheck-v${shellcheck_version}/shellcheck"
-        install -m 0755 "${tmpdir}/shellcheck-v${shellcheck_version}/shellcheck" "${bin_dir}/shellcheck"
+        if [ ! -x "${bin_dir}/actionlint" ]; then
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${actionlint_version}/actionlint_${actionlint_version}_linux_${actionlint_arch}.tar.gz" -o "${tmpdir}/actionlint.tar.gz"
+          echo "${actionlint_sha256}  ${tmpdir}/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "${tmpdir}/actionlint.tar.gz" -C "${tmpdir}" actionlint
+          atomic_install "${tmpdir}/actionlint" "${bin_dir}/actionlint"
+        fi
 
-        curl -fsSL "https://github.com/astral-sh/ruff/releases/download/${ruff_version}/ruff-${ruff_arch}-unknown-linux-gnu.tar.gz" -o "${tmpdir}/ruff.tar.gz"
-        echo "${ruff_sha256}  ${tmpdir}/ruff.tar.gz" | sha256sum -c -
-        tar -xzf "${tmpdir}/ruff.tar.gz" -C "${tmpdir}" "ruff-${ruff_arch}-unknown-linux-gnu/ruff"
-        install -m 0755 "${tmpdir}/ruff-${ruff_arch}-unknown-linux-gnu/ruff" "${bin_dir}/ruff"
+        if [ ! -x "${bin_dir}/shellcheck" ]; then
+          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${shellcheck_version}/shellcheck-v${shellcheck_version}.linux.${shellcheck_arch}.tar.xz" -o "${tmpdir}/shellcheck.tar.xz"
+          echo "${shellcheck_sha256}  ${tmpdir}/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf "${tmpdir}/shellcheck.tar.xz" -C "${tmpdir}" "shellcheck-v${shellcheck_version}/shellcheck"
+          atomic_install "${tmpdir}/shellcheck-v${shellcheck_version}/shellcheck" "${bin_dir}/shellcheck"
+        fi
+
+        if [ ! -x "${bin_dir}/ruff" ]; then
+          curl -fsSL "https://github.com/astral-sh/ruff/releases/download/${ruff_version}/ruff-${ruff_arch}-unknown-linux-gnu.tar.gz" -o "${tmpdir}/ruff.tar.gz"
+          echo "${ruff_sha256}  ${tmpdir}/ruff.tar.gz" | sha256sum -c -
+          tar -xzf "${tmpdir}/ruff.tar.gz" -C "${tmpdir}" "ruff-${ruff_arch}-unknown-linux-gnu/ruff"
+          atomic_install "${tmpdir}/ruff-${ruff_arch}-unknown-linux-gnu/ruff" "${bin_dir}/ruff"
+        fi
 
         echo "${bin_dir}" >> "$GITHUB_PATH"
         "${bin_dir}/actionlint" --version

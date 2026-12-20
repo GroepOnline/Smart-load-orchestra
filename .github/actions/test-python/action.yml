@@ -8,8 +8,22 @@ runs:
         version: "0.13.9"
         enable-cache: false
     - shell: bash
+      env:
+        RUNNER_ENVIRONMENT: ${{ runner.environment }}
       run: |
         set -euo pipefail
+        if [ "${RUNNER_ENVIRONMENT}" = "self-hosted" ]; then
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64|amd64) cache_arch="amd64" ;;
+            aarch64|arm64) cache_arch="arm64" ;;
+            *) cache_arch="$arch" ;;
+          esac
+          cache_root="${SLO_SHARED_CACHE_DIR:-${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}/${cache_arch}}"
+          uv_cache_dir="${cache_root}/uv-cache"
+          mkdir -p "${uv_cache_dir}"
+          export UV_CACHE_DIR="${uv_cache_dir}"
+        fi
         venv="$RUNNER_TEMP/tooling-venv"
         uv venv --python 3.12 "$venv"
         uv pip sync --python "$venv/bin/python" --only-binary :all: scripts/tests/requirements.txt
