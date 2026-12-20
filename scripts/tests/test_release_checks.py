@@ -217,15 +217,24 @@ class TriggerScopeContract(unittest.TestCase):
             steps[1]["name"], "Require both architectures and both cluster lanes"
         )
 
-    def test_verify_disk_budget_defers_destructive_prune_when_sibling_lease_active(self):
-        for job_key in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
+    def test_verify_disk_budget_defers_destructive_prune_when_sibling_lease_active(
+        self,
+    ):
+        for job_key in (
+            "native-amd64",
+            "native-arm64",
+            "verify-cluster",
+            "verify-cluster-arm64",
+        ):
             with self.subTest(job=job_key):
                 step_names = [s.get("name") for s in JOBS[job_key]["steps"]]
                 self.assertIn("Scope Go caches to shared host cache", step_names)
                 self.assertIn("Release shared host cache lease", step_names)
 
         disk_step = next(
-            s for s in JOBS["native-amd64"]["steps"] if s.get("name") == "Keep Go cache inside runner disk budget"
+            s
+            for s in JOBS["native-amd64"]["steps"]
+            if s.get("name") == "Keep Go cache inside runner disk budget"
         )
         script = disk_step["run"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -243,9 +252,13 @@ class TriggerScopeContract(unittest.TestCase):
             fake_bin = root / "bin"
             fake_bin.mkdir()
             go_log = root / "go.log"
-            (fake_bin / "df").write_text("#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 11000 9000 55% /'\n")
+            (fake_bin / "df").write_text(
+                "#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 11000 9000 55% /'\n"
+            )
             (fake_bin / "df").chmod(0o755)
-            (fake_bin / "go").write_text(f"#!/usr/bin/env bash\necho \"$*\" >> '{go_log}'\n")
+            (fake_bin / "go").write_text(
+                f"#!/usr/bin/env bash\necho \"$*\" >> '{go_log}'\n"
+            )
             (fake_bin / "go").chmod(0o755)
 
             env = {
@@ -257,21 +270,33 @@ class TriggerScopeContract(unittest.TestCase):
                 "VERIFY_RUNNER_MIN_FREE_MIB": "8192",
             }
             res = subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", script], check=False, env=env, capture_output=True, text=True
+                ["bash", "-euo", "pipefail", "-c", script],
+                check=False,
+                env=env,
+                capture_output=True,
+                text=True,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertFalse(go_log.exists(), "go clean must not run while a sibling lease is active")
+            self.assertFalse(
+                go_log.exists(), "go clean must not run while a sibling lease is active"
+            )
             self.assertTrue((cache_dir / "uv-cache" / "wheel.whl").exists())
 
             sibling_lease.unlink()
             res2 = subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", script], check=False, env=env, capture_output=True, text=True
+                ["bash", "-euo", "pipefail", "-c", script],
+                check=False,
+                env=env,
+                capture_output=True,
+                text=True,
             )
             self.assertEqual(res2.returncode, 0, res2.stderr)
             self.assertIn("clean -cache", go_log.read_text())
 
     def test_test_python_action_scopes_uv_cache_by_arch_with_shared_cache_dir(self):
-        action = yaml.safe_load((ROOT / ".github/actions/test-python/action.yml").read_text())
+        action = yaml.safe_load(
+            (ROOT / ".github/actions/test-python/action.yml").read_text()
+        )
         run_script = next(s["run"] for s in action["runs"]["steps"] if "run" in s)
         prefix = run_script.split('venv="$RUNNER_TEMP/tooling-venv"')[0]
         probe = prefix + '\necho "$UV_CACHE_DIR"\n'
@@ -279,7 +304,10 @@ class TriggerScopeContract(unittest.TestCase):
             ("/tmp/shared-cache", "/amd64/uv-cache"),
             ("/tmp/shared-cache/amd64", "/amd64/uv-cache"),
         ):
-            with self.subTest(shared_dir=shared_dir), tempfile.TemporaryDirectory() as tmp:
+            with (
+                self.subTest(shared_dir=shared_dir),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
                 fake_bin = Path(tmp) / "bin"
                 fake_bin.mkdir()
                 (fake_bin / "uname").write_text("#!/usr/bin/env bash\necho x86_64\n")
@@ -291,15 +319,23 @@ class TriggerScopeContract(unittest.TestCase):
                     "SLO_SHARED_CACHE_DIR": str(base),
                 }
                 res = subprocess.run(
-                    ["bash", "-euo", "pipefail", "-c", probe], check=False, env=env, capture_output=True, text=True
+                    ["bash", "-euo", "pipefail", "-c", probe],
+                    check=False,
+                    env=env,
+                    capture_output=True,
+                    text=True,
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
                 out = res.stdout.strip()
                 self.assertTrue(out.endswith(expected_suffix), out)
                 self.assertNotIn("/amd64/amd64/", out)
 
-    def test_install_tooling_linters_verifies_cached_archives_and_cleans_staged_files(self):
-        action = yaml.safe_load((ROOT / ".github/actions/install-tooling-linters/action.yml").read_text())
+    def test_install_tooling_linters_verifies_cached_archives_and_cleans_staged_files(
+        self,
+    ):
+        action = yaml.safe_load(
+            (ROOT / ".github/actions/install-tooling-linters/action.yml").read_text()
+        )
         run_script = action["runs"]["steps"][0]["run"]
         self.assertIn("fetch_verified_archive", run_script)
         self.assertIn('bin_dir="${RUNNER_TEMP}/bin"', run_script)
@@ -316,7 +352,9 @@ class TriggerScopeContract(unittest.TestCase):
             shared = root / "shared"
             good_payload = root / "good.tar.gz"
             good_payload.write_bytes(b"trusted-archive-bytes")
-            good_sha = subprocess.check_output(["sha256sum", str(good_payload)], text=True).split()[0]
+            good_sha = subprocess.check_output(
+                ["sha256sum", str(good_payload)], text=True
+            ).split()[0]
 
             fake_bin = root / "bin"
             fake_bin.mkdir()
@@ -349,7 +387,11 @@ class TriggerScopeContract(unittest.TestCase):
                 "SLO_SHARED_CACHE_DIR": str(shared),
             }
             res = subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", probe], check=False, env=env, capture_output=True, text=True
+                ["bash", "-euo", "pipefail", "-c", probe],
+                check=False,
+                env=env,
+                capture_output=True,
+                text=True,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             # First call must reject tampered cache and download; second call must hit verified cache.
@@ -359,13 +401,30 @@ class TriggerScopeContract(unittest.TestCase):
 
     def test_verify_workflow_scopes_tmpdir_and_gotmpdir_to_runner_temp(self):
         verify = yaml.safe_load((ROOT / ".github/workflows/verify.yml").read_text())
-        for job_name in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
+        for job_name in (
+            "native-amd64",
+            "native-arm64",
+            "verify-cluster",
+            "verify-cluster-arm64",
+        ):
             steps = verify["jobs"][job_name]["steps"]
-            setup_go = next(s for s in steps if str(s.get("uses", "")).startswith("actions/setup-go@"))
-            self.assertEqual(setup_go.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
-            self.assertEqual(setup_go.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
+            setup_go = next(
+                s
+                for s in steps
+                if str(s.get("uses", "")).startswith("actions/setup-go@")
+            )
+            self.assertEqual(
+                setup_go.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}"
+            )
+            self.assertEqual(
+                setup_go.get("env", {}).get("TMPDIR"), "${{ runner.temp }}"
+            )
 
-            scope_step = next(s for s in steps if s.get("name") == "Scope Go caches to shared host cache")
+            scope_step = next(
+                s
+                for s in steps
+                if s.get("name") == "Scope Go caches to shared host cache"
+            )
             self.assertIn('echo "GOTMPDIR=$RUNNER_TEMP"', scope_step["run"])
             self.assertIn('echo "TMPDIR=$RUNNER_TEMP"', scope_step["run"])
 
@@ -374,7 +433,11 @@ class TriggerScopeContract(unittest.TestCase):
             "Run non-cluster verification phases",
             "Generate Cobertura coverage report",
         ):
-            step = next(s for s in verify["jobs"]["native-amd64"]["steps"] if s.get("name") == step_name)
+            step = next(
+                s
+                for s in verify["jobs"]["native-amd64"]["steps"]
+                if s.get("name") == step_name
+            )
             self.assertEqual(step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
             self.assertEqual(step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
 
@@ -383,8 +446,12 @@ class TriggerScopeContract(unittest.TestCase):
             for s in verify["jobs"]["verify-cluster"]["steps"]
             if s.get("name") == "Run cumulative cluster integration (testcontainers)"
         )
-        self.assertEqual(cluster_step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
-        self.assertEqual(cluster_step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
+        self.assertEqual(
+            cluster_step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}"
+        )
+        self.assertEqual(
+            cluster_step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}"
+        )
 
 
 class ReleaseChecks(unittest.TestCase):
