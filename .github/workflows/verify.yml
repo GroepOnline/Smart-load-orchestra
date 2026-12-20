@@ -108,8 +108,7 @@ jobs:
           GOTMPDIR: ${{ runner.temp }}
         run: make build
       # The testcontainers phase runs once, in verify-cluster.
-      - &non-cluster
-        name: Run non-cluster verification phases
+      - name: Run non-cluster verification phases
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
@@ -138,12 +137,12 @@ jobs:
           path: coverage.xml
           if-no-files-found: error
 
-  native-arm64:
-    name: verify (arm64)
+  native-arm64-static:
+    name: verify-static (arm64)
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: &arm64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 25
-    env:
+    env: &arm64-verify-env
       EXPECTED_ARCH: arm64
       GOMAXPROCS: "2"
     steps:
@@ -154,9 +153,41 @@ jobs:
       - *disk-budget
       - uses: ./.github/actions/test-python
       - *install-linters
+      - name: Validate OpenAPI and generated sources
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi
+      - name: Run ARM64 linters
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-lint
+
+  native-arm64:
+    name: verify (arm64)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    # A default success() dependency keeps this required check closed unless
+    # OpenAPI and lint pass on the same workflow checkout, in their own budget.
+    needs: [native-arm64-static]
+    runs-on: *arm64
+    timeout-minutes: 25
+    env: *arm64-verify-env
+    steps:
+      - *checkout
+      - *resolve-profile
+      - *setup-go
+      - *scope-cache
+      - *disk-budget
+      - uses: ./.github/actions/test-python
       - *compiler
       - *build
-      - *non-cluster
+      - name: Run ARM64 race tests and enforce coverage
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-unit-pbt-cov
+      - name: Run ARM64 vulnerability checks
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-security
 
   verify-cluster:
     name: verify-cluster
