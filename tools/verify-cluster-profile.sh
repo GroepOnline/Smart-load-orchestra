@@ -30,6 +30,33 @@ if (( rank >= 4 )) && [[ ! -d tests/integration/node ]]; then
   exit 1
 fi
 
+SLO_PREBUILT_BIN_DIR=""
+cleanup_prebuilt_bins() {
+  if [[ -n "${SLO_PREBUILT_BIN_DIR:-}" ]]; then
+    rm -rf "$SLO_PREBUILT_BIN_DIR"
+  fi
+}
+
+prebuild_integration_binaries() {
+  if [[ -n "${SLO_INTEGRATION_BIN_DIR:-}" ]]; then
+    printf 'verify profile %s: reusing prebuilt integration binaries from %s\n' "$profile" "$SLO_INTEGRATION_BIN_DIR"
+    return 0
+  fi
+
+  local bin_dir
+  bin_dir="$(mktemp -d "${TMPDIR:-/tmp}/slo-integration-bin.XXXXXXXX")"
+  SLO_PREBUILT_BIN_DIR="$bin_dir"
+  trap cleanup_prebuilt_bins EXIT
+
+  printf 'verify profile %s: prebuilding integration binaries into %s\n' "$profile" "$bin_dir"
+  CGO_ENABLED=0 go build -o "${bin_dir}/" \
+    ./cmd/chef-server \
+    ./cmd/chef-runner \
+    ./cmd/chef-cli \
+    ./cmd/chef-bridge
+  export SLO_INTEGRATION_BIN_DIR="$bin_dir"
+}
+
 # Run every integration package through its own `go test` invocation.
 # testcontainers-go derives its session/reaper identity from the parent
 # `go test` process. Sharing one invocation across packages makes sequential
@@ -57,6 +84,8 @@ run_integration_packages() {
     CGO_ENABLED=1 go test -v -race -count=1 -timeout "$package_timeout" -tags=integration "$@" "$pkg"
   done <<< "$packages"
 }
+
+prebuild_integration_binaries
 
 if (( rank == 0 )); then
   run_integration_packages ./tests/integration -- -run '^TestM0ValkeyCluster$'

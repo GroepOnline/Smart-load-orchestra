@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ab7354d70249ed343b9384ec6d319abb4a0d8501",
-  "base_tree_sha": "a849f30b6dbfac6225edbf47c6f6de2a6b9b70cc",
-  "diff_digest_sha256": "ca55eaa8821593ed2ef39af1126e7e0d228654ff2f2d7384bd1136aef202b1bb",
+  "base_sha": "dd2bf6d572dc7848fca04948ab9a992b7a744b6c",
+  "base_tree_sha": "c90cf4df332435736b95e233a49cedfd5492ee2a",
+  "diff_digest_sha256": "1d722e49cf178a7e85ccc2db975c89fe2516925897b111bf6e91b82a3caf3a81",
   "checks": [
     "domain-proof",
     "go-build",
@@ -23,39 +23,29 @@
   ],
   "changed_files": [
     {
-      "path": ".agents/learn/AUTOMATIONS.md",
-      "status": "M",
-      "sha256": "81d6b568d3fa4efc12722475497667b641ac9a8d7c985574ec5a592bbc01da08"
-    },
-    {
-      "path": ".agents/skills/pr-lifecycle/SKILL.md",
-      "status": "A",
-      "sha256": "be54337e8fbad74e22a3832caf23082c9c27aaa0adbb1437ebf5f801f0c587a6"
-    },
-    {
-      "path": ".agents/skills/pr-lifecycle/references/stitch.md",
-      "status": "A",
-      "sha256": "b833f9993560813a1b1b5301b61855df7cd733c6ef3c417009e626bb76c40ffa"
-    },
-    {
-      "path": ".agents/skills/pr-lifecycle/scripts/snapshot.sh",
-      "status": "A",
-      "sha256": "a7e469870e0b3a81d6f917135576ab0b7ef07b22276d6adfb0f80ba5c61e6d69"
-    },
-    {
-      "path": ".agents/skills/verify-before-pr/SKILL.md",
-      "status": "M",
-      "sha256": "f3f200cfc920360826405bf86e06286c80a00d40bbfc3877eeaace87277690b0"
-    },
-    {
-      "path": ".stitch/system-prompt.md",
-      "status": "M",
-      "sha256": "fef76191aefb2d95fafe5bdc4bde86bdc1f92544c82bd82f9a10d3e5583fbd64"
-    },
-    {
       "path": "AGENTS.md",
       "status": "M",
-      "sha256": "abee27fed933b3dba9cd112a9e0a4edc97629d0071c818764b6575fbfca6ea5b"
+      "sha256": "e98c7dd6dd865ede8e8f50335e052b42bdd8f9c830ec021c820faeebb1e2bd96"
+    },
+    {
+      "path": "tests/integration/harness/binary_build.go",
+      "status": "A",
+      "sha256": "01fbcc1c97087295c61fc6a315e4520fe7aa5362f0bd5b4857d8d3834cec6b55"
+    },
+    {
+      "path": "tests/integration/harness/binary_build_test.go",
+      "status": "A",
+      "sha256": "d119036cd078b1ff441496b44596ff716f4aad93a830c7e345d6f5bf1410c93f"
+    },
+    {
+      "path": "tests/integration/harness/harness.go",
+      "status": "M",
+      "sha256": "abfc74da1f7e7b8ac1dafab96ddaefe77b5012f1570a0033d61c2495625a5f79"
+    },
+    {
+      "path": "tools/verify-cluster-profile.sh",
+      "status": "M",
+      "sha256": "4cc985c50e25c773a319dc395a0c841e7d7b2095318df42fc4fe79c64f67d74e"
     }
   ],
   "proof_artifacts": [
