@@ -100,7 +100,7 @@ func TestEnrollSubmitAndIdempotencyReplay(t *testing.T) {
 
 	// 2. Explicit --idempotency-key replay sends the exact caller key.
 	replayArgs := append(append([]string{}, baseArgs...), "--idempotency-key", "replay-key-42")
-	code, out, errOut = runCLI(t, replayArgs...)
+	code, _, errOut = runCLI(t, replayArgs...)
 	if code != 0 {
 		t.Fatalf("replay code=%d stderr=%q", code, errOut)
 	}
