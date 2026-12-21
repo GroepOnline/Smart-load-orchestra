@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "503e0ed8b4e6dc900ebff5917035c75f89e25c35",
-  "base_tree_sha": "87dde9cb660505423010f91551d917283474b37f",
-  "diff_digest_sha256": "eafc8586f43c2d40b913d0022fe95e720d86be5e09d458cb7dbea37873e5fc11",
+  "base_sha": "c3a59d87d4cb76c4e0b1ace5dda54bbd58b24938",
+  "base_tree_sha": "5de0641df2c2ba132625b5201ba744751e6c1c53",
+  "diff_digest_sha256": "a89313ad783d3a4ba88aaa06bfce35dad9604f291e9b37e92bf1ed92b7acf6ca",
   "checks": [
     "build",
     "golangci-lint",
@@ -24,7 +24,7 @@
     {
       "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "431f76a20087a161dedac8a71a4329d0a3d795f776bbbe4b719e35075b566f07"
+      "sha256": "7ca7f69ab342e37f3acf1de75970f88d63865fe74da65a082c487c6dc99e1dd8"
     },
     {
       "path": "cmd/chef-server/control_plane_test.go",
@@ -49,7 +49,7 @@
     {
       "path": "internal/telemetryapi/http.go",
       "status": "M",
-      "sha256": "c975855ae4dafd9fadabeb044483cfb935d2f72e93c73b9a559c0545bec7aaf1"
+      "sha256": "8974214c64ad518dd9fdd953f66db153184f677d07de8963ad561be671bb9ed4"
     },
     {
       "path": "internal/telemetryapi/http_test.go",
@@ -59,7 +59,7 @@
     {
       "path": "internal/telemetryapi/service.go",
       "status": "M",
-      "sha256": "0154fd7bd82aaf0f10b29e7bb4c186881036a131103fcd79b59c185ad48a6278"
+      "sha256": "10b28b915b6c2c56d80f1cb9cd0553422f31fb0961f02c0a41284e303dbac830"
     }
   ],
   "proof_artifacts": [
