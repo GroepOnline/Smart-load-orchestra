@@ -24,7 +24,12 @@ chef-cli attempt <attempt-id>
 chef-cli logs <attempt-id>
 chef-cli logs <attempt-id> --all
 chef-cli logs <attempt-id> --follow --json
+chef-cli enrollment list --status pending
 chef-cli enrollment <enrollment-id>
+chef-cli enrollment approve <enrollment-id> --system-id <system-id> --preflight
+chef-cli enrollment reject <enrollment-id> --if-match rev-<revision>
+chef-cli system approve <system-id> --if-match rev-<revision>
+chef-cli system reject <system-id> --if-match rev-<revision>
 ```
 
 One-shot `chef-cli logs <attempt-id>` and `chef-cli logs <attempt-id> --all` emit JSON (with `--all` following `next_cursor` to return one consolidated JSON document). `chef-cli logs <attempt-id> --follow` streams plain-text log lines by default; pass `--json` (`--follow --json`) to stream newline-delimited JSON (JSONL) records containing `offset` and `message`. `--all` and `--follow` cannot be combined.
@@ -321,33 +326,50 @@ This remains an offline dry-run mapper: it never writes to the control plane. Th
 
 ## System admission lifecycle
 
-A pending System is admitted or rejected only through the control-plane lifecycle actions:
+A pending System is admitted or rejected only through the control-plane lifecycle actions on Plane 1 (`CHEF_CONTROL_ENDPOINT`):
 
 ```sh
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: <unique-key>" \
-  -H 'If-Match: "rev-<reviewed-revision>"' \
-  "$CHEF_CONTROL_ENDPOINT/v1/control/systems/<system-id>/approve"
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: <unique-key>" \
-  -H 'If-Match: "rev-<reviewed-revision>"' \
-  "$CHEF_CONTROL_ENDPOINT/v1/control/systems/<system-id>/reject"
+chef-cli system <system-id>
+chef-cli system approve <system-id> --if-match rev-<reviewed-revision>
+chef-cli system reject <system-id> --if-match rev-<reviewed-revision>
 ```
 
-These are approval decisions, not ordinary writes: the caller needs the configured approval scope (`control:approve` in the checked-in control-plane config), while `control:write` alone is rejected. Approval transitions only a pending System to `online`; rejection transitions only a pending System to `rejected`. The required `If-Match` binds the decision to the exact reviewed System revision; a missing precondition returns 428 and a stale revision returns 412 before mutation. Both actions are idempotent under their exact key and fail closed on an illegal lifecycle state. They do not prove that a real host is enrolled, registered, healthy, capability-probed or placed; runtime registration/binding and operational placement remain separate gates. Do not use these endpoints as production activation authority without the owning rollout review.
+These are approval decisions, not ordinary writes: the caller needs the configured approval scope (`control:approve` in the checked-in control-plane config), while `control:write` alone is rejected. Approval transitions only a pending System to `online`; rejection transitions only a pending System to `rejected`. The required `--if-match` binds the decision to the exact reviewed System revision; a missing precondition returns 428 and a stale revision returns 412 before mutation. Both actions generate a replay-safe `Idempotency-Key` (or accept `--idempotency-key <unique-key>`) and fail closed on an illegal lifecycle state. They do not prove that a real host is enrolled, registered, healthy, capability-probed or placed; runtime registration/binding and operational placement remain separate gates. Do not use these endpoints as production activation authority without the owning rollout review.
 
 ## Registration-to-System binding
 
-`EnrollNode` creates only a pending Registration. It never promotes the node or attaches capacity by itself. A reviewer binds that registration to a System only through the control-plane lifecycle actions:
+Node enrollment and binding keep strict plane separation: the runner host enrolls on Plane 2 with node credentials using `chef-runner --enroll`, while the operator inspects and approves the registration on Plane 1 (`CHEF_CONTROL_ENDPOINT`) with operator credentials using `chef-cli`.
+
+### 1. Enroll the runner host (Plane 2)
 
 ```sh
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: <unique-key>" \
-  -H 'If-Match: "rev-<reviewed-registration-revision>"' \
-  -H 'Content-Type: application/json' \
-  -d '{"system_id":"sys_<system-ulid>","system_revision":<reviewed-system-revision>}' \
-  "$CHEF_CONTROL_ENDPOINT/v1/control/registrations/<registration-id>/approve"
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: <unique-key>" \
-  -H 'If-Match: "rev-<reviewed-registration-revision>"' \
-  "$CHEF_CONTROL_ENDPOINT/v1/control/registrations/<registration-id>/reject"
+chef-runner --enroll \
+  --node-endpoints <plane2-node-endpoints> \
+  --token-file <node-jwt-file> \
+  --capabilities linux,moby-rootless \
+  --cpu-millis 8000 \
+  --memory-bytes 17179869184 \
+  --disk-bytes 107374182400 \
+  --request-timeout 10s \
+  --node-max-response-bytes 65536
 ```
+
+`chef-runner --enroll` generates a replay-safe `Idempotency-Key` (printed on stderr so transient network failures can be replayed safely with `--idempotency-key <key>`), submits `POST /v1/node/enroll`, and prints the created pending `Registration` JSON to stdout. To block until an operator approves or rejects the registration and print the final `Registration` JSON with its bound `system_id`, add `--wait --poll-interval 2s --wait-timeout 10m`.
+
+### 2. Inspect and bind the registration (Plane 1)
+
+`chef-runner --enroll` creates only a pending Registration. It never promotes the node or attaches capacity by itself. A reviewer lists pending registrations, inspects the candidate on Plane 1, and binds or rejects it through `chef-cli`:
+
+```sh
+chef-cli enrollment list --status pending
+chef-cli enrollment <registration-id>
+chef-cli enrollment approve <registration-id> --system-id <system-id> --preflight
+chef-cli enrollment reject <registration-id> --if-match rev-<reviewed-registration-revision>
+```
+
+`--preflight` fetches the Registration, target System, and AdapterType from Plane 1, checks resource, capability, and `node-daemon` adapter compatibility, displays the reviewed revisions, and prompts for confirmation (pass `--yes` for non-interactive confirmation after printing the reviewed revisions). Operators who already reviewed exact revisions can also approve directly with `--if-match rev-<reviewed-registration-revision> --system-revision <reviewed-system-revision>`.
+
+Once the registration is approved and bound, activate the pending System separately with `chef-cli system approve <system-id> --if-match rev-<reviewed-system-revision>`.
 
 These are approval decisions and require the configured approval scope, not merely `control:write`. Approval is deliberately conservative: the target System must still be `pending`, must use the `node-daemon` adapter, and must match the exact positive `system_revision` reviewed by the caller. The registration must cover the reviewed System resources and prove its capabilities and supported isolation modes. Missing or unknown evidence fails closed before mutation. Approval stores only the immutable System identity on the Registration; it does not mutate or activate the System, widen runner groups, enroll additional capacity or authorize production placement.
 

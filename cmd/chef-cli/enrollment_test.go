@@ -78,7 +78,7 @@ func TestEnrollmentListAndInspectFallback(t *testing.T) {
 		t.Fatal("positional arg accepted")
 	}
 
-	// backward-compatible enrollment <id> lookup stays on /v1/node/enroll/{id}/status
+	// enrollment <id> lookup routes to Plane 1 /v1/control/registrations/{id}
 	out, _, err = runCLI(t, []string{"enrollment", "reg_01", "--endpoint", server.URL}, "")
 	if err != nil {
 		t.Fatalf("enrollment <id>: %v", err)
@@ -87,7 +87,7 @@ func TestEnrollmentListAndInspectFallback(t *testing.T) {
 		t.Fatalf("inspect output = %q", out)
 	}
 	req = lastReq()
-	if req.method != http.MethodGet || req.path != "/v1/node/enroll/reg_01/status" {
+	if req.method != http.MethodGet || req.path != "/v1/control/registrations/reg_01" {
 		t.Fatalf("unexpected inspect request: %+v", req)
 	}
 
@@ -97,7 +97,7 @@ func TestEnrollmentListAndInspectFallback(t *testing.T) {
 		t.Fatalf("enrollment -- list: %v", err)
 	}
 	req = lastReq()
-	if req.method != http.MethodGet || req.path != "/v1/node/enroll/list/status" {
+	if req.method != http.MethodGet || req.path != "/v1/control/registrations/list" {
 		t.Fatalf("unexpected -- list request: %+v", req)
 	}
 }
