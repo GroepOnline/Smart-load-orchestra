@@ -85,10 +85,17 @@ least-privilege `acl_relay` Valkey role) into per-subscription hash-tagged keys
    chef-cli dlq replay <subId> --oldest 10 --dry-run
    ```
    After incident-channel approval, replay the oldest batch with automatic
-   per-event `Idempotency-Key` headers and 4xx stop-on-error protection:
+   per-event `Idempotency-Key` headers. By default, `--on-error=stop-permanent-4xx`
+   halts immediately on permanent `4xx` rejections (`400`, `401`, `403`, `422`,
+   etc.) while continuing past retryable `408`, `429`, and `5xx` failures:
    ```bash
-   chef-cli dlq replay <subId> --oldest 10 --stop-on-4xx
+   chef-cli dlq replay <subId> --oldest 10
    ```
+   Supported `--on-error` policies:
+   - `stop-permanent-4xx` (default): halt on permanent `4xx` rejections, continue past retryable `408`, `429`, `5xx`, and transport errors.
+   - `stop-any-4xx`: halt on any `4xx` status, including `408` and `429` (equivalent to the legacy `--stop-on-4xx=true` alias).
+   - `stop-all`: halt on the first failure of any kind (`4xx`, `5xx`, or transport error).
+   - `continue`: attempt every entry in the batch regardless of HTTP or transport failures (equivalent to `--stop-on-4xx=false`).
    To replay one specific delivery ID from an incident ticket:
    ```bash
    chef-cli dlq replay <subId> --event-id <eventId>
@@ -98,10 +105,18 @@ least-privilege `acl_relay` Valkey role) into per-subscription hash-tagged keys
    The normal write scope is not enough. The API scope check does not replace the
    incident approval above. Each request sends `Content-Type: application/json`,
    a unique `Idempotency-Key`, and the body `{"event_id":"<event-id>"}`. If a
-   transport error makes the result uncertain, retry the same event using the
-   printed `--event-id` and `--idempotency-key` hint. The server re-resolves
-   active signing secrets from `SecretRef` entities and re-signs using Standard
-   Webhooks v1 with a fresh timestamp while preserving `webhook-id`.
+   transport error or retryable HTTP status (`408`, `429`, or `5xx`) leaves the
+   delivery unconfirmed, retry the same event using the printed `--event-id` and
+   `--idempotency-key` hint. The server re-resolves active signing secrets from
+   `SecretRef` entities and re-signs using Standard Webhooks v1 with a fresh
+   timestamp while preserving `webhook-id`.
+   If a batch halts early (policy stop or `Ctrl-C` interrupt), `chef-cli` emits a
+   JSON checkpoint report with `policy`, `stopped_on_4xx` / `canceled`, `skipped`,
+   and `remaining_event_ids` listing unattempted events. After re-verifying the
+   decision gate above, resume by replaying any interrupted in-flight event with
+   its reported `idempotency_key` (`--event-id <id> --idempotency-key <key>`),
+   then replaying the remaining unattempted event IDs or a fresh bounded
+   `--oldest <n>` batch.
 2. On `2xx` from the downstream endpoint, the entry is automatically deleted
    from `{dlq:<subId>}`. On a retryable failure (`5xx`, `429`, `408`, or
    transport timeout), the entry's attempt count and `last_failed_at` are
@@ -125,6 +140,8 @@ least-privilege `acl_relay` Valkey role) into per-subscription hash-tagged keys
 
 ## Escalation
 
-If replay itself fails with `4xx` (signature/contract rejection), stop —
-the problem is payload compatibility, not availability. Escalate to the
-webhook-destination owner; do not retry-loop.
+If replay itself fails with a permanent `4xx` (signature/contract rejection),
+stop — the problem is payload compatibility, not availability. Under the default
+`--on-error=stop-permanent-4xx` policy, `chef-cli` halts automatically and
+records `stopped_on_4xx: true` plus `remaining_event_ids` in the JSON report.
+Escalate to the webhook-destination owner; do not retry-loop.
