@@ -19,6 +19,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/relay"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
@@ -37,8 +38,8 @@ func (f fakeValkeyConn) Ping(ctx context.Context) *redis.StatusCmd {
 	return cmd
 }
 
-func (f fakeValkeyConn) Close() error                       { return nil }
-func (f fakeValkeyConn) Pin() redisstore.SlotClientProvider { return f.pin }
+func (f fakeValkeyConn) Close() error                                 { return nil }
+func (f fakeValkeyConn) DurabilityPin() redisstore.SlotClientProvider { return f.pin }
 
 type noopSlotProvider struct {
 	redisstore.SlotClientProvider
@@ -105,68 +106,36 @@ func TestRunValidateOnlyMode(t *testing.T) {
 	if name, err := resolveConsumerName(""); err != nil || name == "" {
 		t.Fatalf("resolveConsumerName default: name=%q err=%v", name, err)
 	}
-	if _, err := envMillis("CHEF_TEST_BAD_MS"); err != nil {
-		t.Fatalf("empty envMillis: %v", err)
-	}
-	t.Setenv("CHEF_TEST_BAD_MS", "-5")
-	if _, err := envMillis("CHEF_TEST_BAD_MS"); err == nil {
-		t.Fatal("expected error for negative envMillis")
-	}
 	if (systemClock{}).Now().IsZero() {
 		t.Fatal("systemClock returned zero time")
 	}
 }
 
-func TestOpenValkeyValidation(t *testing.T) {
-	t.Setenv("CHEF_REDIS_ADDR", "")
-	t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "")
-	if _, _, err := openValkey(); err == nil {
-		t.Fatal("expected error when no redis address is set")
-	}
-	t.Setenv("CHEF_REDIS_ADDR", "127.0.0.1:6379")
-	t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "127.0.0.1:7000")
-	if _, _, err := openValkey(); err == nil {
-		t.Fatal("expected error when both standalone and cluster are set")
-	}
-	t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "")
-	t.Setenv("CHEF_REDIS_TLS_ENABLED", "not-a-bool")
-	if _, _, err := openValkey(); err == nil {
-		t.Fatal("expected error for invalid TLS bool")
-	}
-	t.Setenv("CHEF_REDIS_TLS_ENABLED", "true")
-	t.Setenv("CHEF_REDIS_READINESS_TIMEOUT_MS", "250")
-	vk, timeout, err := openValkey()
-	if err != nil {
-		t.Fatalf("standalone openValkey: %v", err)
-	}
-	if timeout != 250*time.Millisecond {
-		t.Fatalf("timeout=%v, want 250ms", timeout)
-	}
-	if vk.Pin() == nil {
-		t.Fatal("standalone Pin returned nil")
-	}
-	_ = vk.Close()
-
+func TestRunClusterAddressMapValidation(t *testing.T) {
+	t.Setenv("CHEF_RELAY_CONFIG", "../../configs/relay.json")
 	t.Setenv("CHEF_REDIS_ADDR", "")
 	t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "127.0.0.1:7100,127.0.0.1:7101")
-	vkCluster, _, err := openValkey()
-	if err != nil {
-		t.Fatalf("cluster openValkey: %v", err)
-	}
-	if vkCluster.Pin() == nil {
-		t.Fatal("cluster Pin returned nil")
-	}
-	_ = vkCluster.Close()
+	t.Setenv("CHEF_REDIS_TLS_ENABLED", "true")
 
-	t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", " , ")
-	if _, _, err := openValkey(); err == nil {
-		t.Fatal("expected error for blank cluster addrs")
-	}
-	t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "127.0.0.1:7100")
-	t.Setenv("CHEF_REDIS_READINESS_TIMEOUT_MS", "bad")
-	if _, _, err := openValkey(); err == nil {
-		t.Fatal("expected error for invalid readiness timeout")
-	}
+	t.Run("rejects malformed CHEF_REDIS_CLUSTER_ADDR_MAP identically to valkeyboot", func(t *testing.T) {
+		t.Setenv("CHEF_REDIS_CLUSTER_ADDR_MAP", "bad-entry")
+		_, wantErr := valkeyboot.OpenFromEnv()
+		if wantErr == nil {
+			t.Fatal("expected valkeyboot.OpenFromEnv to reject malformed map")
+		}
+		err := run(context.Background(), []string{"--listen", "127.0.0.1:0"})
+		if err == nil || err.Error() != wantErr.Error() {
+			t.Fatalf("run err = %v, want %v", err, wantErr)
+		}
+	})
+
+	t.Run("accepts valid CHEF_REDIS_CLUSTER_ADDR_MAP pairs", func(t *testing.T) {
+		t.Setenv("CHEF_REDIS_CLUSTER_ADDR_MAP", "node1.internal:6379=127.0.0.1:7100,node2.internal:6379=127.0.0.1:7101")
+		err := run(context.Background(), []string{"--listen", "invalid-listen-addr"})
+		if err == nil || !strings.Contains(err.Error(), "listen invalid-listen-addr") {
+			t.Fatalf("expected valid cluster addr map to pass Valkey bootstrap and fail on listen, got: %v", err)
+		}
+	})
 }
 
 func TestServeRelayObservabilitySurface(t *testing.T) {
@@ -197,7 +166,7 @@ func TestServeRelayObservabilitySurface(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serveRelay(ctx, ln, fakeValkeyConn{pin: noopSlotProvider{}}, time.Second, cfg, worker, logger)
+		done <- serveRelay(ctx, ln, valkeyboot.ReadinessCheck(fakeValkeyConn{pin: noopSlotProvider{}}, time.Second), cfg, worker, logger)
 	}()
 
 	base := "http://" + ln.Addr().String()
@@ -454,7 +423,7 @@ func TestServeRelayAwaitsWorkerDrainBeforeValkeyClose(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		err := serveRelay(ctx, ln, fakeValkeyConn{pin: drainSlotProvider{cmd: cmdable}}, time.Second, cfg, worker, logger)
+		err := serveRelay(ctx, ln, valkeyboot.ReadinessCheck(fakeValkeyConn{pin: drainSlotProvider{cmd: cmdable}}, time.Second), cfg, worker, logger)
 		// Mirrors run()'s defer vk.Close() running after serveRelay returns.
 		vkClosed.Store(true)
 		done <- err
@@ -571,7 +540,7 @@ func TestServeRelayBoundsWedgedWorkerShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serveRelay(ctx, ln, fakeValkeyConn{pin: drainSlotProvider{cmd: cmdable}}, time.Second, cfg, worker, logger)
+		done <- serveRelay(ctx, ln, valkeyboot.ReadinessCheck(fakeValkeyConn{pin: drainSlotProvider{cmd: cmdable}}, time.Second), cfg, worker, logger)
 	}()
 
 	select {
