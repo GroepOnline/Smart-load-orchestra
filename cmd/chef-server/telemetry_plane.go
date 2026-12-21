@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
@@ -93,5 +95,27 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
+	handler, err = controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), handler)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
 	return handler, authResolver, nil
+}
+
+func wrapNodePlaneHandler(svc *nodeapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile) (http.Handler, error) {
+	handler, err := nodeapi.NewHandler(svc, authenticator)
+	if err != nil {
+		return nil, err
+	}
+	return controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), handler)
+}
+
+func planeWAFConfig(cfg controlPlaneFile) controlhttp.WAFConfig {
+	return controlhttp.WAFConfig{
+		MaxBodyBytes:      cfg.WAF.MaxBodyBytes,
+		RateLimitRequests: cfg.WAF.RateLimitRequests,
+		RateLimitWindow:   time.Duration(cfg.WAF.RateLimitWindowMS) * time.Millisecond,
+		MaxEntries:        cfg.WAF.MaxEntries,
+	}
 }

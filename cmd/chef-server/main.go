@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -37,7 +36,7 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("chef-server", flag.ContinueOnError)
 	planes := flags.String("planes", "control,node,telemetry", "comma-separated planes")
-	listen := flags.String("listen", "", "listen address for /healthz, /readyz and /metrics (env CHEF_LISTEN_ADDR); empty only validates planes and exits")
+	listen := flags.String("listen", "", "listen address for /healthz, /readyz and plane APIs (env CHEF_LISTEN_ADDR); empty only validates planes and exits")
 	configDirFlag := flags.String("config-dir", "", "bootstrap config directory (env CHEF_BOOTSTRAP_CONFIG_DIR)")
 	bootstrapWriteFlag := flags.Bool("bootstrap-write", false, "write validated bootstrap config when the control plane has no ConfigRevision (env CHEF_BOOTSTRAP_WRITE)")
 	controlConfigFlag := flags.String("control-config", "", "control plane config file (env CHEF_CONTROL_CONFIG)")
@@ -128,6 +127,7 @@ func run(ctx context.Context, args []string) error {
 		valkeyCheck: valkeyCheck,
 		profiler:    listeners.profiler,
 		pprofLn:     listeners.pprof,
+		metricsLn:   listeners.metrics,
 	})
 }
 
@@ -188,24 +188,29 @@ func runtimeObservabilitySettings(levelValue string) (observabilitySettings, err
 	return settings, err
 }
 
-// servingListeners groups the API listener with the opt-in pprof admin
-// listener so run() can own a single close path.
+// servingListeners groups the API listener with the opt-in admin listeners
+// (pprof and metrics) so run() can own a single close path.
 type servingListeners struct {
 	api      net.Listener
 	profiler *observability.Profiler
 	pprof    net.Listener
+	metrics  net.Listener
 }
 
-// Close releases both listeners; safe to call when profiling is disabled.
+// Close releases all listeners; safe to call when admin listeners are disabled.
 func (s *servingListeners) Close() {
 	_ = s.api.Close()
 	if s.pprof != nil {
 		_ = s.pprof.Close()
 	}
+	if s.metrics != nil {
+		_ = s.metrics.Close()
+	}
 }
 
-// openServingListeners opens the public API listener and, when
-// CHEF_PPROF_LISTEN_ADDR is set, the dedicated pprof admin listener.
+// openServingListeners opens the public API listener and, when configured,
+// the dedicated pprof (CHEF_PPROF_LISTEN_ADDR) and metrics
+// (CHEF_METRICS_LISTEN_ADDR) admin listeners.
 func openServingListeners(ctx context.Context, addr string) (*servingListeners, error) {
 	api, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -214,10 +219,16 @@ func openServingListeners(ctx context.Context, addr string) (*servingListeners, 
 	listeners := &servingListeners{api: api}
 	profiler, pprofLn, err := servingProfiler(ctx)
 	if err != nil {
-		_ = api.Close()
+		listeners.Close()
 		return nil, err
 	}
 	listeners.profiler, listeners.pprof = profiler, pprofLn
+	metricsLn, err := servingMetrics(ctx)
+	if err != nil {
+		listeners.Close()
+		return nil, err
+	}
+	listeners.metrics = metricsLn
 	return listeners, nil
 }
 
@@ -318,6 +329,7 @@ type serverConfig struct {
 	handlers    planeHandlers
 	profiler    *observability.Profiler
 	pprofLn     net.Listener
+	metricsLn   net.Listener
 }
 
 // serve runs the M0 observability surface until ctx is canceled, then shuts
@@ -350,7 +362,6 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health.Live)
 	mux.HandleFunc("GET /readyz", health.Ready)
-	mux.Handle("GET /metrics", metrics.Handler())
 	if err := mountPlanes(mux, cfg.planes, cfg.handlers); err != nil {
 		return err
 	}
@@ -378,31 +389,17 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	go func() { serveErr <- srv.Serve(ln) }()
 
 	pprofSrv, pprofErr := startProfilerServer(cfg)
+	metricsSrv, metricsErr := startMetricsServer(cfg, metrics)
 
-	select {
-	case err := <-serveErr:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return fmt.Errorf("serve %s: %w", ln.Addr(), err)
-	case err := <-pprofErr:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return fmt.Errorf("serve pprof %s: %w", cfg.pprofLn.Addr(), err)
-	case <-ctx.Done():
-	}
+	exited, waitErr := waitForServeStop(ctx, ln, cfg, serveErr, pprofErr, metricsErr)
 
 	drain, cancel := drainContext(ctx, cfg.shutdown)
 	defer cancel()
-	if err := srv.Shutdown(drain); err != nil {
-		_ = srv.Close()
-		return fmt.Errorf("shutdown: %w", err)
-	}
-	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	if err := stopProfilerServer(drain, pprofSrv, pprofErr); err != nil {
+	if err := stopManagedServers(drain, exited, waitErr, []managedServer{
+		{name: "api", srv: srv, errs: serveErr},
+		{name: "pprof", srv: pprofSrv, errs: pprofErr},
+		{name: "metrics", srv: metricsSrv, errs: metricsErr},
+	}); err != nil {
 		return err
 	}
 	logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "chef-server stopped")
@@ -474,47 +471,10 @@ func listeningAttrs(ln net.Listener, cfg serverConfig, otlp bool, sentry bool) [
 	if cfg.pprofLn != nil {
 		attrs = append(attrs, slog.String("pprof_addr", cfg.pprofLn.Addr().String()))
 	}
+	if cfg.metricsLn != nil {
+		attrs = append(attrs, slog.String("metrics_addr", cfg.metricsLn.Addr().String()))
+	}
 	return attrs
-}
-
-// startProfilerServer runs the opt-in pprof admin surface on its own listener.
-// It keeps WriteTimeout unset so long CPU/trace captures are not cut off; the
-// read-header and idle timeouts still protect the listener from slow clients.
-func startProfilerServer(cfg serverConfig) (*http.Server, <-chan error) {
-	if cfg.profiler == nil || cfg.pprofLn == nil {
-		return nil, nil
-	}
-	srv := &http.Server{
-		Handler:           cfg.profiler.Handler(),
-		ReadHeaderTimeout: cfg.timeouts.readHeader,
-		IdleTimeout:       cfg.timeouts.idle,
-	}
-	errs := make(chan error, 1)
-	go func() { errs <- srv.Serve(cfg.pprofLn) }()
-	return srv, errs
-}
-
-func stopProfilerServer(drain context.Context, srv *http.Server, errs <-chan error) error {
-	if srv == nil {
-		return nil
-	}
-	if err := srv.Shutdown(drain); err != nil {
-		_ = srv.Close()
-	}
-	if err := <-errs; !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("shutdown pprof: %w", err)
-	}
-	return nil
-}
-
-// drainContext derives a shutdown context: without a configured timeout the
-// drain is unbounded (ctx canceled only by the caller); with one it is capped.
-func drainContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
-	base := context.WithoutCancel(parent)
-	if timeout <= 0 {
-		return base, func() {}
-	}
-	return context.WithTimeout(base, timeout)
 }
 
 // errorTrackingConfig reads the Sentry Class-B/C inputs. Error tracking is
