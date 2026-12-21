@@ -1,0 +1,418 @@
+package domain
+
+import (
+	"fmt"
+	"math"
+)
+
+// Validate mirrors platform-policy.schema.json including the policy invariant
+// running_lease_ttl_ms >= 3*heartbeat + failover and
+// accept_ttl_ms >= failover + heartbeat (overflow-safe comparisons).
+func (p *PlatformPolicy) Validate() error {
+	const kind = KindPlatformPolicy
+	if err := p.validateKind(kind); err != nil {
+		return err
+	}
+	for _, f := range []struct {
+		name string
+		v    int64
+	}{
+		{"heartbeat_interval_ms", p.HeartbeatIntervalMs},
+		{"accept_ttl_ms", p.AcceptTTLMs},
+		{"running_lease_ttl_ms", p.RunningLeaseTTLMs},
+		{"reaper_interval_ms", p.ReaperIntervalMs},
+		{"self_fence_margin_ms", p.SelfFenceMarginMs},
+		{"offline_log_buffer_bytes", p.OfflineLogBufferBytes},
+		{"node_jwt_max_ttl_sec", p.NodeJWTMaxTTLSec},
+		{"runner_image_max_age_days", p.RunnerImageMaxAgeDays},
+	} {
+		if err := checkPos(kind, f.name, f.v); err != nil {
+			return err
+		}
+	}
+	for _, f := range []struct {
+		name string
+		v    int64
+	}{
+		{"failover_budget_ms", p.FailoverBudgetMs},
+		{"max_burst_starts_per_minute", p.MaxBurstStartsPerMinute},
+		{"burst_hold_sec", p.BurstHoldSec},
+		{"burst_cooldown_sec", p.BurstCooldownSec},
+	} {
+		if err := checkNonNeg(kind, f.name, f.v); err != nil {
+			return err
+		}
+	}
+	if err := p.validateLeaseTiming(); err != nil {
+		return err
+	}
+	if err := validatePolicyLimits(p.Limits); err != nil {
+		return err
+	}
+	if p.ControlEndpoints == nil {
+		return invalid(kind, "control_endpoints", "must be present")
+	}
+	for i, ep := range p.ControlEndpoints {
+		if err := checkURI(kind, fmt.Sprintf("control_endpoints[%d]", i), ep); err != nil {
+			return err
+		}
+	}
+	if !p.DispatchMode.Valid() {
+		return invalid(kind, "dispatch_mode", fmt.Sprintf("invalid value %q", p.DispatchMode))
+	}
+	if !p.DedupePolicy.Valid() {
+		return invalid(kind, "dedupe_policy", fmt.Sprintf("invalid value %q", p.DedupePolicy))
+	}
+	return nil
+}
+
+func (p *PlatformPolicy) validateLeaseTiming() error {
+	const kind = KindPlatformPolicy
+	// Guard: accept_ttl >= failover + heartbeat (subtraction avoids overflow).
+	if p.AcceptTTLMs < p.FailoverBudgetMs || p.AcceptTTLMs-p.FailoverBudgetMs < p.HeartbeatIntervalMs {
+		return invalid(kind, "accept_ttl_ms", "must be >= failover_budget_ms + heartbeat_interval_ms")
+	}
+	// Guard: running_lease_ttl >= 3*heartbeat + failover.
+	if p.RunningLeaseTTLMs < p.FailoverBudgetMs || (p.RunningLeaseTTLMs-p.FailoverBudgetMs)/3 < p.HeartbeatIntervalMs {
+		return invalid(kind, "running_lease_ttl_ms", "must be >= 3*heartbeat_interval_ms + failover_budget_ms")
+	}
+	return nil
+}
+
+func validatePolicyLimits(limits []Limit) error {
+	const kind = KindPlatformPolicy
+	if limits == nil {
+		return invalid(kind, "limits", "must be present")
+	}
+	for i, l := range limits {
+		field := fmt.Sprintf("limits[%d]", i)
+		if err := checkNonEmpty(kind, field+".name", l.Name); err != nil {
+			return err
+		}
+		if err := checkNonNeg(kind, field+".value", l.Value); err != nil {
+			return err
+		}
+		if err := checkNonEmpty(kind, field+".unit", l.Unit); err != nil {
+			return err
+		}
+		if l.SyncProposal != nil {
+			sp := l.SyncProposal
+			if err := checkNonNeg(kind, field+".sync_proposal.current_limit", sp.CurrentLimit); err != nil {
+				return err
+			}
+			if err := checkNonNeg(kind, field+".sync_proposal.proposed_limit", sp.ProposedLimit); err != nil {
+				return err
+			}
+			if err := checkURI(kind, field+".sync_proposal.source", sp.Source); err != nil {
+				return err
+			}
+			if err := checkUTC(sp.ObservedAt); err != nil {
+				return invalid(kind, field+".sync_proposal.observed_at", err.Error())
+			}
+		}
+	}
+	return nil
+}
+
+func (a *AdapterType) Validate() error {
+	const kind = KindAdapterType
+	if err := a.validateKind(kind); err != nil {
+		return err
+	}
+	if !a.Name.Valid() {
+		return invalid(kind, "name", fmt.Sprintf("invalid value %q", a.Name))
+	}
+	return checkMap(kind, "config_schema", a.ConfigSchema)
+}
+
+func (p *Pool) Validate() error {
+	const kind = KindPool
+	if err := p.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "name", p.Name); err != nil {
+		return err
+	}
+	if p.Tiers == nil {
+		return invalid(kind, "tiers", "must be present")
+	}
+	for i, t := range p.Tiers {
+		field := fmt.Sprintf("tiers[%d]", i)
+		if err := checkPos(kind, field+".tier", t.Tier); err != nil {
+			return err
+		}
+		if !t.Placement.Valid() {
+			return invalid(kind, field+".placement", fmt.Sprintf("invalid value %q", t.Placement))
+		}
+	}
+	return nil
+}
+
+func (s *System) Validate() error {
+	const kind = KindSystem
+	if err := s.validateKind(kind); err != nil {
+		return err
+	}
+	if err := s.validateShape(); err != nil {
+		return err
+	}
+	if err := s.validateGovernance(); err != nil {
+		return err
+	}
+	return s.validateOverrides()
+}
+
+func (s *System) validateShape() error {
+	const kind = KindSystem
+	if err := checkRef(kind, "adapter_type_id", s.AdapterTypeID, KindAdapterType); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "pool_id", s.PoolID, KindPool); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "tier", s.Tier); err != nil {
+		return err
+	}
+	if err := checkResources(kind, "resources", s.Resources); err != nil {
+		return err
+	}
+	for field, items := range map[string][]string{
+		"supported_isolation": s.SupportedIsolation,
+		"capabilities":        s.Capabilities,
+		"labels":              s.Labels,
+	} {
+		if err := checkStrings(kind, field, items); err != nil {
+			return err
+		}
+	}
+	if err := checkEnums(kind, "handoff_modes", s.HandoffModes, HandoffMode.Valid); err != nil {
+		return err
+	}
+	return validateToolchainCapabilities(kind, "toolchain_capabilities", s.ToolchainCapabilities)
+}
+
+func (s *System) validateGovernance() error {
+	const kind = KindSystem
+	if err := checkNonEmpty(kind, "trust_policy", s.TrustPolicy); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "rate_card_ref", s.RateCardRef, KindRateCard); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "budget_ref", s.BudgetRef, KindBudget); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "secret_ref", s.SecretRef, KindSecretRef); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "max_concurrency", s.MaxConcurrency); err != nil {
+		return err
+	}
+	if !s.Status.Valid() {
+		return invalid(kind, "status", fmt.Sprintf("invalid value %q", s.Status))
+	}
+	return nil
+}
+
+func (s *System) validateOverrides() error {
+	const kind = KindSystem
+	if s.LeaseTTLOverrideMs != nil {
+		if err := checkPos(kind, "lease_ttl_override_ms", *s.LeaseTTLOverrideMs); err != nil {
+			return err
+		}
+	}
+	for _, opt := range []struct {
+		name string
+		v    *int64
+	}{
+		{"max_burst_starts_per_minute", s.MaxBurstStartsPerMinute},
+		{"burst_hold_sec", s.BurstHoldSec},
+		{"burst_cooldown_sec", s.BurstCooldownSec},
+	} {
+		if opt.v != nil {
+			if err := checkNonNeg(kind, opt.name, *opt.v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Registration) Validate() error {
+	const kind = KindRegistration
+	if err := r.validateKind(kind); err != nil {
+		return err
+	}
+	if !r.Status.Valid() {
+		return invalid(kind, "status", fmt.Sprintf("invalid value %q", r.Status))
+	}
+	if err := checkResources(kind, "resources", r.Resources); err != nil {
+		return err
+	}
+	if err := checkStrings(kind, "capabilities", r.Capabilities); err != nil {
+		return err
+	}
+	return checkOptRef(kind, "system_id", r.SystemID, KindSystem)
+}
+
+func (p *ExecutionProfile) Validate() error {
+	const kind = KindExecutionProfile
+	if err := p.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkStrings(kind, "preferred_isolation_order", p.PreferredIsolationOrder); err != nil {
+		return err
+	}
+	if p.SpecsByIsolation == nil {
+		return invalid(kind, "specs_by_isolation", "must be present")
+	}
+	for k, spec := range p.SpecsByIsolation {
+		if spec == nil {
+			return invalid(kind, "specs_by_isolation."+k, "must be an object")
+		}
+	}
+	if err := checkResources(kind, "default_resources", p.DefaultResources); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "timeout_sec", p.TimeoutSec); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "cache_policy", p.CachePolicy); err != nil {
+		return err
+	}
+	return checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef)
+}
+
+func (c *CacheStore) Validate() error {
+	const kind = KindCacheStore
+	if err := c.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkURI(kind, "endpoint", c.Endpoint); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "bucket", c.Bucket); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "secret_ref", c.SecretRef, KindSecretRef); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "presign_ttl_sec", c.PresignTTLSec); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "part_size_bytes", c.PartSizeBytes); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "namespace_policy.trusted", c.NamespacePolicy.Trusted); err != nil {
+		return err
+	}
+	return checkNonEmpty(kind, "namespace_policy.untrusted", c.NamespacePolicy.Untrusted)
+}
+
+func (s *SecretRef) Validate() error {
+	const kind = KindSecretRef
+	if err := s.validateKind(kind); err != nil {
+		return err
+	}
+	if !s.Provider.Valid() {
+		return invalid(kind, "provider", fmt.Sprintf("invalid value %q", s.Provider))
+	}
+	if err := checkNonEmpty(kind, "external_uri", s.ExternalURI); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "rotation_version", s.RotationVersion); err != nil {
+		return err
+	}
+	return checkStrings(kind, "allowed_bindings", s.AllowedBindings)
+}
+
+func (s *Source) Validate() error {
+	const kind = KindSource
+	if err := s.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "trust_tier", s.TrustTier); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "secret_ref", s.SecretRef, KindSecretRef); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, "cron_priority_cap", s.CronPriorityCap); err != nil {
+		return err
+	}
+	if s.LabelMapping == nil {
+		return invalid(kind, "label_mapping", "must be present")
+	}
+	for k, v := range s.LabelMapping {
+		if v == "" {
+			return invalid(kind, "label_mapping."+k, "must not be empty")
+		}
+	}
+	return nil
+}
+
+func validateRuleWeights(kind EntityKind, weights map[string]float64) error {
+	canonical := map[string]bool{
+		"fit": true, "load": true, "pressure": true,
+		"latency": true, "health": true, "cost": true,
+	}
+	return validateCanonicalFloatMap(kind, "weights", weights, canonical, false)
+}
+
+func validateRulePsiThresholds(kind EntityKind, thresholds map[string]float64) error {
+	canonical := map[string]bool{
+		"cpu_avg10_micro_pct": true, "memory_avg10_micro_pct": true,
+		"io_avg10_micro_pct": true, "max_age_ms": true,
+	}
+	return validateCanonicalFloatMap(kind, "psi_thresholds", thresholds, canonical, true)
+}
+
+func validateCanonicalFloatMap(kind EntityKind, field string, values map[string]float64, canonical map[string]bool, integer bool) error {
+	if values == nil {
+		return invalid(kind, field, "must be present")
+	}
+	for k, v := range values {
+		if !canonical[k] {
+			return invalid(kind, field+"."+k, "unknown canonical key")
+		}
+		if err := checkNonNegFloat(kind, field+"."+k, v); err != nil {
+			return err
+		}
+		if integer && math.Trunc(v) != v {
+			return invalid(kind, field+"."+k, "must be an integer micro-unit")
+		}
+	}
+	return nil
+}
+
+func (r *Rule) Validate() error {
+	const kind = KindRule
+	if err := r.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkMap(kind, "when", r.When); err != nil {
+		return err
+	}
+	if err := checkMap(kind, "then", r.Then); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "pool_id", r.PoolID, KindPool); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "apply_profile", r.ApplyProfile, KindExecutionProfile); err != nil {
+		return err
+	}
+	if err := checkStrings(kind, "allowed_isolation", r.AllowedIsolation); err != nil {
+		return err
+	}
+	if err := validateRuleWeights(kind, r.Weights); err != nil {
+		return err
+	}
+	if err := validateRulePsiThresholds(kind, r.PsiThresholds); err != nil {
+		return err
+	}
+	if err := checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis); err != nil {
+		return err
+	}
+	return checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget)
+}

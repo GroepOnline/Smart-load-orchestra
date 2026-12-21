@@ -22,9 +22,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
@@ -699,88 +696,6 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (aut
 		return nil, err
 	}
 	return auth.NewNodeAuthenticator(verifier, nil)
-}
-
-func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider) (http.Handler, io.Closer, error) {
-	cfg, err := loadControlPlaneFile(configPath)
-	if err != nil {
-		return nil, nil, err
-	}
-	if pin == nil {
-		return nil, nil, fmt.Errorf("telemetry plane requires a Valkey durability pin")
-	}
-	authenticator, err := controlAuthenticator(cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	clock := systemClock{}
-	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
-	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
-	if err != nil {
-		return nil, nil, err
-	}
-	logs, ledger, err := telemetryapi.NewRedisReadModel(pin)
-	if err != nil {
-		return nil, nil, err
-	}
-	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
-	if err != nil {
-		return nil, nil, err
-	}
-	ticketTTL := time.Duration(cfg.TelemetryWSTicketTTLMS) * time.Millisecond
-	tickets, err := telemetryapi.NewRedisTicketStore(pin, cfg.TelemetryWSTicketTenant, clock)
-	if err != nil {
-		return nil, nil, err
-	}
-	authResolver, err := auth.NewResolver(auth.ResolverConfig{
-		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
-		MaxSecretBytes: cfg.SecretMaxBytes,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	resolver, err := webhook.NewEntitySecretResolver(entities, authResolver, cfg.WebhookSecretBinding)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	dispatcher, err := webhook.NewSubscriptionDispatcher(version, resolver, pin, writePin, time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	artifactPresigner, err := buildTelemetryArtifactPresigner(cfg)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	svc, err := telemetryapi.NewService(telemetryapi.Config{
-		PageLimit:              cfg.DefaultPageLimit,
-		TicketTTL:              ticketTTL,
-		TicketTenant:           cfg.TelemetryWSTicketTenant,
-		StreamPollInterval:     time.Duration(cfg.TelemetryStreamPollMS) * time.Millisecond,
-		MutationIdempotencyTTL: time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
-		MaxBodyBytes:           cfg.WAF.MaxBodyBytes,
-	}, telemetryapi.Dependencies{
-		Entities:          entities,
-		Logs:              logs,
-		Ledger:            ledger,
-		Tickets:           tickets,
-		Idempotency:       idem,
-		Replayer:          dispatcher,
-		ArtifactPresigner: artifactPresigner,
-		Clock:             clock,
-	})
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	handler, err := telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	return handler, authResolver, nil
 }
 
 func defaultedControlPlaneConfigPath(controlConfig string) string {
