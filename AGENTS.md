@@ -53,6 +53,8 @@ Activeer bij een verse clone of worktree eerst de repository-hooks met `make hoo
 | verify-cluster | Actieve cumulatieve suite met echte Valkey-containers |
 | verify-security | govulncheck |
 
+`tools/verify-cluster-profile.sh` bouwt `./cmd/{chef-server,chef-runner,chef-cli,chef-bridge}` eenmalig met `CGO_ENABLED=0` onder `${TMPDIR:-/tmp}` en exporteert `SLO_INTEGRATION_BIN_DIR` (hergebruikt bestaande uitvoerbare binaries wanneer gezet; faalt direct bij ontbrekende of niet-uitvoerbare binaries). Voor directe `go test -tags=integration`-runs gebruikt de harness-fallback standaard `SLO_INTEGRATION_BUILD_TIMEOUT=8m` (`time.ParseDuration`, strikt positief).
+
 Controleer voor oplevering de huidige PR-commit, geteste Git-tree en vereiste GitHub-checks op beide architecturen. Een lokale test is geen vrijgave voor merge of deploy. Volg [REVIEW.md](REVIEW.md) voor onafhankelijke beoordeling.
 
 Verzwak geen gate, drempel, simulator of lintregel. Onderbouw elke `//nolint`. Na vijf mislukte pogingen op dezelfde test of gate stop je die taak en escaleer je met de exacte fout zonder geheimen. Gebruik de status Blocked op het bevoegde Linear-issue wanneer schrijven is toegestaan.
