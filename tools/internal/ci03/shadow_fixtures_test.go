@@ -50,4 +50,30 @@ func TestGenerateShadowFixturesWriteAndValidateRoundTrip(t *testing.T) {
 	if rc := GenerateShadowFixtures(tmpRoot, false, &stdout, &stderr); rc != 0 {
 		t.Fatalf("validate after write failed: rc=%d stderr=%s", rc, stderr.String())
 	}
+
+	// Mutate a generated fixture to confirm validation fails closed on drift.
+	incumbentPath := filepath.Join(tmpRoot, "docs", "ci03", "shadow-fixture", "incumbent.jsonl")
+	if err := os.WriteFile(incumbentPath, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if rc := GenerateShadowFixtures(tmpRoot, false, &stdout, &stderr); rc == 0 {
+		t.Fatalf("expected validation failure after fixture drift, got rc=0 stdout=%q", stdout.String())
+	}
+}
+
+func TestGenerateShadowFixturesMissingCohortAndHelperEdgeCases(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	if rc := GenerateShadowFixtures(t.TempDir(), false, &stdout, &stderr); rc == 0 {
+		t.Fatal("expected failure when shadow-cohort.json is missing")
+	}
+
+	if isTruthy(nil) || isTruthy(false) || isTruthy("") || isTruthy([]any{}) || isTruthy(map[string]any{}) {
+		t.Fatal("expected falsy values to return false")
+	}
+	if !isTruthy(true) || !isTruthy("ok") || !isTruthy(float64(1)) || !isTruthy([]any{"x"}) || !isTruthy(map[string]any{"k": "v"}) {
+		t.Fatal("expected truthy values to return true")
+	}
 }

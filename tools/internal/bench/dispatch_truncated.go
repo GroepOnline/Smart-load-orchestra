@@ -52,9 +52,13 @@ func RunDispatchTruncated(cfg DispatchTruncatedConfig, stdout, stderr io.Writer)
 }
 
 func runDefaultDispatchTruncated() (time.Duration, int, string, error) {
-	cmd := exec.Command(
+	return runCommand(
 		"go", "test", "-race", "-run", "^TestDispatchDryRunTruncatedResponse$", "-count=1", "./cmd/chef-bridge",
 	)
+}
+
+func runCommand(name string, args ...string) (time.Duration, int, string, error) {
+	cmd := exec.Command(name, args...)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
 	var errBuf bytes.Buffer
 	cmd.Stderr = &errBuf

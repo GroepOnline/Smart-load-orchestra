@@ -49,3 +49,47 @@ func TestRunDispatchTruncatedPropagatesFailureExitCode(t *testing.T) {
 		t.Fatalf("expected stderr to contain race detected, got %q", stderr.String())
 	}
 }
+
+func TestRunDispatchTruncatedDefaultsAndFallbackError(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	var stdout, stderr bytes.Buffer
+	rc := RunDispatchTruncated(DispatchTruncatedConfig{
+		Samples: 0,
+		Runner: func() (time.Duration, int, string, error) {
+			calls++
+			return 500 * time.Millisecond, 0, "", nil
+		},
+	}, &stdout, &stderr)
+	if rc != 0 || calls != 3 {
+		t.Fatalf("expected default 3 samples with rc=0, got rc=%d calls=%d", rc, calls)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	rc = RunDispatchTruncated(DispatchTruncatedConfig{
+		Samples: 1,
+		Runner: func() (time.Duration, int, string, error) {
+			return 0, 0, "", errors.New("boom")
+		},
+	}, &stdout, &stderr)
+	if rc != 1 {
+		t.Fatalf("expected rc=1 on zero exit code error, got %d", rc)
+	}
+	if !strings.Contains(stderr.String(), "bench-dispatch-truncated: boom") {
+		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+}
+
+func TestRunCommandSuccessAndExitError(t *testing.T) {
+	t.Parallel()
+	elapsed, rc, errOut, err := runCommand("go", "version")
+	if err != nil || rc != 0 || elapsed < 0 || errOut != "" {
+		t.Fatalf("expected go version to succeed, got elapsed=%v rc=%d errOut=%q err=%v", elapsed, rc, errOut, err)
+	}
+
+	_, rc, _, err = runCommand("sh", "-c", "echo fail >&2; exit 3")
+	if err == nil || rc != 3 {
+		t.Fatalf("expected exit code 3, got rc=%d err=%v", rc, err)
+	}
+}

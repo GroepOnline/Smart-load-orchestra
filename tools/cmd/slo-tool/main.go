@@ -21,49 +21,62 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
+type subcommandFunc func(args []string, stdin io.Reader, stdout, stderr io.Writer) int
+
+var subcommands = map[string]subcommandFunc{
+	"next-semver":        runNextSemVer,
+	"release-evidence":   runReleaseEvidence,
+	"sort-workflow-runs": runSortWorkflowRuns,
+	"highest-stable":     runHighestStable,
+	"write-milestone-evidence": func(args []string, _ io.Reader, _, stderr io.Writer) int {
+		return runWriteMilestoneEvidence(args, stderr)
+	},
+	"ghcr-check-tags": func(args []string, _ io.Reader, _, stderr io.Writer) int {
+		return runGHCRCheckTags(args, stderr)
+	},
+	"extract-image-digest": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runExtractImageDigest(args, stdout, stderr)
+	},
+	"check-workflow-perms": func(args []string, _ io.Reader, _, stderr io.Writer) int {
+		return runCheckWorkflowPerms(args, stderr)
+	},
+	"check-no-new-python": func(args []string, _ io.Reader, _, stderr io.Writer) int {
+		return runCheckNoNewPython(args, stderr)
+	},
+	"check-ci03-shadow-canary": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runCheckCI03ShadowCanary(args, stdout, stderr)
+	},
+	"check-ci03-shadow-coverage": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runCheckCI03ShadowCoverage(args, stdout, stderr)
+	},
+	"generate-ci03-shadow-fixtures": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runGenerateCI03ShadowFixtures(args, stdout, stderr)
+	},
+	"bench-dispatch-truncated": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runBenchDispatchTruncated(args, stdout, stderr)
+	},
+	"test-perf-report": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runTestPerfReport(args, stdout, stderr)
+	},
+}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stderr)
 		return 2
 	}
 	cmd, rest := args[0], args[1:]
-	switch cmd {
-	case "next-semver":
-		return runNextSemVer(rest, stdin, stdout, stderr)
-	case "release-evidence":
-		return runReleaseEvidence(rest, stdin, stdout, stderr)
-	case "write-milestone-evidence":
-		return runWriteMilestoneEvidence(rest, stderr)
-	case "sort-workflow-runs":
-		return runSortWorkflowRuns(rest, stdin, stdout, stderr)
-	case "ghcr-check-tags":
-		return runGHCRCheckTags(rest, stderr)
-	case "highest-stable":
-		return runHighestStable(rest, stdin, stdout, stderr)
-	case "extract-image-digest":
-		return runExtractImageDigest(rest, stdout, stderr)
-	case "check-workflow-perms":
-		return runCheckWorkflowPerms(rest, stderr)
-	case "check-no-new-python":
-		return runCheckNoNewPython(rest, stderr)
-	case "check-ci03-shadow-canary":
-		return runCheckCI03ShadowCanary(rest, stdout, stderr)
-	case "check-ci03-shadow-coverage":
-		return runCheckCI03ShadowCoverage(rest, stdout, stderr)
-	case "generate-ci03-shadow-fixtures":
-		return runGenerateCI03ShadowFixtures(rest, stdout, stderr)
-	case "bench-dispatch-truncated":
-		return runBenchDispatchTruncated(rest, stdout, stderr)
-	case "test-perf-report":
-		return runTestPerfReport(rest, stdout, stderr)
-	case "-h", "--help", "help":
+	if cmd == "-h" || cmd == "--help" || cmd == "help" {
 		printUsage(stdout)
 		return 0
-	default:
+	}
+	handler, ok := subcommands[cmd]
+	if !ok {
 		_, _ = fmt.Fprintf(stderr, "slo-tool: unknown subcommand %q\n", cmd)
 		printUsage(stderr)
 		return 2
 	}
+	return handler(rest, stdin, stdout, stderr)
 }
 
 func printUsage(w io.Writer) {

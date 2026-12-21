@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "9660046c9171b7198ac71915b63631bc2bf7728f",
   "base_tree_sha": "9ae2d9405803a32377bbda3a2881b468b96ee776",
-  "diff_digest_sha256": "56e62edc07f429e3ee863a55809ab0851d9c9bcb976ceb33f2d1d8e7b1628de4",
+  "diff_digest_sha256": "b24a8eee302e3f3fbe6366e0cf27ae0a439b2b2bc7e3ab4381ebcc3c457ebb5d",
   "checks": [
     "verify-gate"
   ],
@@ -73,9 +73,14 @@
       "sha256": "8da262a8da417ffe11e60da18df5b67fe259b1ac62ccde6b7e8eac74ea09b04c"
     },
     {
+      "path": "tools/cmd/slo-tool/ci03_cmd_test.go",
+      "status": "A",
+      "sha256": "264f3724bd6c9ed7a9592cf98a737af1cea21edba7187b4a956a6d2157fbd026"
+    },
+    {
       "path": "tools/cmd/slo-tool/main.go",
       "status": "M",
-      "sha256": "80af52dbbdf216f24a79b5ffbf8c67f5e64b93b55835c3aedbb60dae10d8723a"
+      "sha256": "beeba9c52e260f2f49bca949e57bf8bd339222e902f9ed176fc006d87d6a9b74"
     },
     {
       "path": "tools/generate-ci03-shadow-fixtures.py",
@@ -85,12 +90,12 @@
     {
       "path": "tools/internal/bench/dispatch_truncated.go",
       "status": "A",
-      "sha256": "7737fbb6cc970835d280d122ed054ce2d8b7a954b5ae33ce4a125eb916382f8c"
+      "sha256": "80c1b949c190b843f562a984d0671a3841634fbcc8b0c0cce2cc4d869148324c"
     },
     {
       "path": "tools/internal/bench/dispatch_truncated_test.go",
       "status": "A",
-      "sha256": "bf02e559ee391519fd473fa71d9156809dcfc118193f7430c49f13e3f234d8c2"
+      "sha256": "6773918dd94bae4859be72595294569a5cfe7c8ec76c0e45f865dfba1dccbe43"
     },
     {
       "path": "tools/internal/ci03/shadow_canary.go",
@@ -120,7 +125,7 @@
     {
       "path": "tools/internal/ci03/shadow_fixtures_test.go",
       "status": "A",
-      "sha256": "cb0756d28a8b892ac3653ec5454fdd039530c417fc4ea498e74edcebe2bc574c"
+      "sha256": "86b73dced59a599ff62dc77f13c3b61f34f1d0b17a751503f32b8dcde8b126a8"
     },
     {
       "path": "tools/internal/hygiene/python_ratchet.go",
