@@ -13,6 +13,11 @@ import (
 // JobFilterConfig carries the Class-C selector configuration for the
 // workflow_job filter. Runner labels are deployment data and must arrive
 // here from configuration; they are never constants.
+//
+// Deprecated: JobFilter is currently unwired (production ingress in
+// cmd/chef-bridge handles workflow_job deliveries directly via VerifyRequest
+// and canaryPolicy) and is retained pending explicit human sign-off to wire
+// or remove it.
 type JobFilterConfig struct {
 	// LabelSelectors selects workflow_job deliveries: the job is kept when
 	// its labels contain every label of at least one selector group
@@ -31,6 +36,9 @@ type JobFilterConfig struct {
 }
 
 // Decision is the filter verdict for one webhook delivery.
+//
+// Deprecated: Used only by the unwired JobFilter; retained pending explicit
+// human sign-off to wire or remove JobFilter.
 type Decision struct {
 	// Keep reports whether the delivery should be processed downstream.
 	Keep bool
@@ -63,6 +71,10 @@ func (p workflowJobPayload) jobKey() string {
 // (mirroring ARC's capacity-reservation semantics). Check-run noise is
 // suppressed deterministically: skipped conclusions and successful
 // completions without a runner assignment are dropped.
+//
+// Deprecated: Currently unwired in production ingress (cmd/chef-bridge
+// handles workflow_job deliveries directly via VerifyRequest and
+// canaryPolicy). Retained pending explicit human sign-off to wire or remove.
 type JobFilter struct {
 	mu         sync.Mutex
 	selectors  [][]string
@@ -73,6 +85,9 @@ type JobFilter struct {
 }
 
 // NewJobFilter validates cfg and returns a ready filter.
+//
+// Deprecated: JobFilter is currently unwired and retained pending explicit
+// human sign-off to wire or remove it.
 func NewJobFilter(cfg JobFilterConfig) (*JobFilter, error) {
 	actions := cfg.AcceptedActions
 	if len(actions) == 0 {
