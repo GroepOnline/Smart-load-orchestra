@@ -762,3 +762,106 @@ func TestControlPlaneDualAudienceAndRequireScopeAuthorization(t *testing.T) {
 		})
 	}
 }
+
+func TestNodeAndTelemetryPlanesEnforceWAFBodyAndRateLimits(t *testing.T) {
+	setServingEnv(t)
+	raw, err := os.ReadFile(filepath.Join("..", "..", "configs", "control-plane.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeWAFVariant := func(maxBody int64, rateRequests int, windowMS int64) string {
+		t.Helper()
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		waf := doc["waf"].(map[string]any)
+		waf["max_body_bytes"] = maxBody
+		waf["rate_limit_requests"] = rateRequests
+		waf["rate_limit_window_ms"] = windowMS
+		waf["max_entries"] = 16
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "control-plane.json")
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	tightCfg := writeWAFVariant(32, 2, 60000)
+	nodeRT, err := buildNodePlaneRuntime(tightCfg, failingControlSlotPin{}, validTestContract(), nil)
+	if err != nil {
+		t.Fatalf("buildNodePlaneRuntime: %v", err)
+	}
+	if nodeRT.closer != nil {
+		t.Cleanup(func() { _ = nodeRT.closer.Close() })
+	}
+	telemetryHandler, telemetryCloser, err := buildTelemetryPlaneRuntime(tightCfg, failingControlSlotPin{})
+	if err != nil {
+		t.Fatalf("buildTelemetryPlaneRuntime: %v", err)
+	}
+	if telemetryCloser != nil {
+		t.Cleanup(func() { _ = telemetryCloser.Close() })
+	}
+
+	assertPlaneWAF := func(t *testing.T, h http.Handler, oversizedMethod, oversizedPath, wsPath string, wantWSStatus int) {
+		t.Helper()
+		// Oversized request body must be rejected with 413 before auth.
+		overReq := httptest.NewRequest(oversizedMethod, oversizedPath, strings.NewReader(strings.Repeat("x", 64)))
+		overReq.RemoteAddr = "198.51.100.10:4000"
+		overRec := httptest.NewRecorder()
+		h.ServeHTTP(overRec, overReq)
+		if overRec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("%s oversized status=%d body=%s; want 413", oversizedPath, overRec.Code, overRec.Body.String())
+		}
+
+		// Per-client rate limit must protect unauthenticated WebSocket upgrade routes.
+		for i := 0; i < 2; i++ {
+			wsReq := httptest.NewRequest(http.MethodGet, wsPath, nil)
+			wsReq.RemoteAddr = "198.51.100.20:4001"
+			wsRec := httptest.NewRecorder()
+			h.ServeHTTP(wsRec, wsReq)
+			if wsRec.Code != wantWSStatus {
+				t.Fatalf("%s attempt %d status=%d body=%s; want %d", wsPath, i+1, wsRec.Code, wsRec.Body.String(), wantWSStatus)
+			}
+		}
+		limitedReq := httptest.NewRequest(http.MethodGet, wsPath, nil)
+		limitedReq.RemoteAddr = "198.51.100.20:4002"
+		limitedRec := httptest.NewRecorder()
+		h.ServeHTTP(limitedRec, limitedReq)
+		if limitedRec.Code != http.StatusTooManyRequests || !strings.Contains(limitedRec.Body.String(), "ERR_RATE_LIMITED") {
+			t.Fatalf("%s rate-limited status=%d body=%s; want 429 ERR_RATE_LIMITED", wsPath, limitedRec.Code, limitedRec.Body.String())
+		}
+		if limitedRec.Header().Get("Retry-After") == "" {
+			t.Fatalf("%s rate-limited response missing Retry-After header", wsPath)
+		}
+
+		// Distinct client IP retains its own bucket.
+		otherReq := httptest.NewRequest(http.MethodGet, wsPath, nil)
+		otherReq.RemoteAddr = "198.51.100.21:4003"
+		otherRec := httptest.NewRecorder()
+		h.ServeHTTP(otherRec, otherReq)
+		if otherRec.Code != wantWSStatus {
+			t.Fatalf("%s other client status=%d body=%s; want %d", wsPath, otherRec.Code, otherRec.Body.String(), wantWSStatus)
+		}
+	}
+
+	t.Run("plane 2 node WAF", func(t *testing.T) {
+		assertPlaneWAF(t, nodeRT.handler, http.MethodPost, "/v1/node/enroll", "/v1/node/sys_1/channel", http.StatusBadRequest)
+	})
+	t.Run("plane 3 telemetry WAF", func(t *testing.T) {
+		assertPlaneWAF(t, telemetryHandler, http.MethodPost, "/v1/telemetry/dlq/sub_1/replay", "/v1/telemetry/ws", http.StatusUnauthorized)
+	})
+
+	// Invalid WAF rate limit config must fail closed on both planes.
+	badRateCfg := writeWAFVariant(32, 0, 60000)
+	if _, err := buildNodePlaneRuntime(badRateCfg, failingControlSlotPin{}, validTestContract(), nil); err == nil {
+		t.Fatal("buildNodePlaneRuntime accepted zero WAF rate_limit_requests")
+	}
+	if _, _, err := buildTelemetryPlaneRuntime(badRateCfg, failingControlSlotPin{}); err == nil {
+		t.Fatal("buildTelemetryPlaneRuntime accepted zero WAF rate_limit_requests")
+	}
+}
