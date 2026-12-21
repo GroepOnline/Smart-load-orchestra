@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ab7354d70249ed343b9384ec6d319abb4a0d8501",
-  "base_tree_sha": "a849f30b6dbfac6225edbf47c6f6de2a6b9b70cc",
-  "diff_digest_sha256": "ca55eaa8821593ed2ef39af1126e7e0d228654ff2f2d7384bd1136aef202b1bb",
+  "base_sha": "b8424e21de73f8a9df14285b07460b1588151a5e",
+  "base_tree_sha": "7f28cac016af6019c79b37db200179231e7d789c",
+  "diff_digest_sha256": "0903f1dd345e15711dec700966afe64a72de040f8966499bb5066b25d2499493",
   "checks": [
     "domain-proof",
     "go-build",
@@ -16,46 +16,20 @@
     "gofmt",
     "govulncheck",
     "secret-hygiene",
-    "verify-cluster",
     "verify-lint",
     "verify-openapi",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".agents/learn/AUTOMATIONS.md",
+      "path": ".github/workflows/flaky-nightly.yml",
       "status": "M",
-      "sha256": "81d6b568d3fa4efc12722475497667b641ac9a8d7c985574ec5a592bbc01da08"
+      "sha256": "8fd3e6042960bd164c74894c5dcee23f1fbe33e1750e0cab7429f88737456cc6"
     },
     {
-      "path": ".agents/skills/pr-lifecycle/SKILL.md",
-      "status": "A",
-      "sha256": "be54337e8fbad74e22a3832caf23082c9c27aaa0adbb1437ebf5f801f0c587a6"
-    },
-    {
-      "path": ".agents/skills/pr-lifecycle/references/stitch.md",
-      "status": "A",
-      "sha256": "b833f9993560813a1b1b5301b61855df7cd733c6ef3c417009e626bb76c40ffa"
-    },
-    {
-      "path": ".agents/skills/pr-lifecycle/scripts/snapshot.sh",
-      "status": "A",
-      "sha256": "a7e469870e0b3a81d6f917135576ab0b7ef07b22276d6adfb0f80ba5c61e6d69"
-    },
-    {
-      "path": ".agents/skills/verify-before-pr/SKILL.md",
+      "path": "scripts/tests/test_release_automation.py",
       "status": "M",
-      "sha256": "f3f200cfc920360826405bf86e06286c80a00d40bbfc3877eeaace87277690b0"
-    },
-    {
-      "path": ".stitch/system-prompt.md",
-      "status": "M",
-      "sha256": "fef76191aefb2d95fafe5bdc4bde86bdc1f92544c82bd82f9a10d3e5583fbd64"
-    },
-    {
-      "path": "AGENTS.md",
-      "status": "M",
-      "sha256": "abee27fed933b3dba9cd112a9e0a4edc97629d0071c818764b6575fbfca6ea5b"
+      "sha256": "e3a4cf2075ed2b5954676c8f437fceb019a0eac8dc311906bc11999b38029846"
     }
   ],
   "proof_artifacts": [
