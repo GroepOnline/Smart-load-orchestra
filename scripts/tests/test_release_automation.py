@@ -1082,6 +1082,30 @@ class ReleaseArtifactContractTests(unittest.TestCase):
                 self.assertNotIn("OK:", result.stdout)
                 self.assertIn(f"FAIL: {missing} is required on PATH", result.stderr)
 
+    def test_nightly_flaky_workflow_installs_tooling_linters_before_tests(self):
+        workflow = yaml.safe_load(
+            (ROOT / ".github/workflows/flaky-nightly.yml").read_text()
+        )
+        steps = workflow["jobs"]["flaky"]["steps"]
+        uses_indices = {
+            step["uses"]: idx for idx, step in enumerate(steps) if "uses" in step
+        }
+        sweep_idx = next(
+            idx for idx, step in enumerate(steps) if step.get("id") == "sweep"
+        )
+        perf_idx = next(
+            idx
+            for idx, step in enumerate(steps)
+            if "tools/test-perf-report.sh" in step.get("run", "")
+        )
+        for action in (
+            "./.github/actions/test-python",
+            "./.github/actions/install-tooling-linters",
+        ):
+            self.assertIn(action, uses_indices)
+            self.assertLess(uses_indices[action], sweep_idx)
+            self.assertLess(uses_indices[action], perf_idx)
+
     def test_release_build_ships_five_binaries_relay_config_and_checksums(self):
         script = (ROOT / "tools/release-build.sh").read_text()
         self.assertIn(

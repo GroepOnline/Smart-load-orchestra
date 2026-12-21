@@ -26,6 +26,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 )
 
 func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
@@ -198,7 +199,7 @@ func TestMigrateLegacyWorkflowConcurrencyFailsClosedWithoutValkey(t *testing.T) 
 	t.Setenv("CHEF_REDIS_ADDR", "127.0.0.1:1")
 	t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "")
 	t.Setenv("CHEF_REDIS_TLS_ENABLED", "false")
-	client, err := valkeyClient()
+	client, err := valkeyboot.OpenFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +246,7 @@ func TestMigrateLegacyWorkflowConcurrencyInputErrors(t *testing.T) {
 
 func TestControlPlaneHandlerMountedAndFailsClosedWithoutToken(t *testing.T) {
 	setServingEnv(t)
-	client, err := valkeyClient()
+	client, err := valkeyboot.OpenFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +320,7 @@ func TestControlPlaneHandlerServesCapabilitiesThroughIntrospection(t *testing.T)
 	t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_ID", wantClientID)
 	t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", wantClientSecret)
 
-	client, err := valkeyClient()
+	client, err := valkeyboot.OpenFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +509,7 @@ func controlPlaneOnlyLocalJWKS(t *testing.T) (*http.ServeMux, ed25519.PrivateKey
 	jwks, priv := controlTestJWKS(t)
 	t.Setenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL", jwks.URL)
 	t.Setenv("CHEF_AUTH_INTROSPECT_URL", "")
-	client, err := valkeyClient()
+	client, err := valkeyboot.OpenFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}

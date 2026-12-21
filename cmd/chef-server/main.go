@@ -19,6 +19,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 )
 
 // version is stamped at release time via -ldflags "-X main.version=<v>".
@@ -172,12 +173,12 @@ func runtimeObservabilitySettings(levelValue string) (observabilitySettings, err
 	if err != nil {
 		return settings, err
 	}
-	settings.shutdown, err = envMillis("CHEF_HTTP_SHUTDOWN_TIMEOUT_MS")
+	settings.shutdown, err = valkeyboot.ParseEnvMillis("CHEF_HTTP_SHUTDOWN_TIMEOUT_MS")
 	if err != nil {
 		return settings, err
 	}
 	settings.otlp = os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-	settings.otlpTimeout, err = envMillis("CHEF_OTLP_EXPORT_TIMEOUT_MS")
+	settings.otlpTimeout, err = valkeyboot.ParseEnvMillis("CHEF_OTLP_EXPORT_TIMEOUT_MS")
 	if err != nil {
 		return settings, err
 	}
@@ -306,7 +307,7 @@ func parsePlaneList(flags *flag.FlagSet, raw string) ([]string, error) {
 	return planes, nil
 }
 
-func servingDependencies(configDirFlag string) (offlineContract, observability.Check, valkeyConnection, error) {
+func servingDependencies(configDirFlag string) (offlineContract, observability.Check, valkeyboot.Connection, error) {
 	configDir := envOr(configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
 	if configDir == "" {
 		configDir = "configs/bootstrap"
@@ -315,7 +316,7 @@ func servingDependencies(configDirFlag string) (offlineContract, observability.C
 	if err != nil {
 		return offlineContract{}, observability.Check{}, nil, err
 	}
-	check, closer, err := valkeyReadiness()
+	check, closer, err := valkeyboot.OpenReadinessFromEnv()
 	if err != nil {
 		return offlineContract{}, observability.Check{}, nil, err
 	}
@@ -618,11 +619,11 @@ func errorTrackingConfig() (observability.ErrorTrackingConfig, time.Duration, er
 		return cfg, 0, err
 	}
 	cfg.MaxBreadcrumbs = breadcrumbs
-	cfg.HTTPTimeout, err = envMillis("CHEF_SENTRY_HTTP_TIMEOUT_MS")
+	cfg.HTTPTimeout, err = valkeyboot.ParseEnvMillis("CHEF_SENTRY_HTTP_TIMEOUT_MS")
 	if err != nil {
 		return cfg, 0, err
 	}
-	flush, err := envMillis("CHEF_SENTRY_FLUSH_TIMEOUT_MS")
+	flush, err := valkeyboot.ParseEnvMillis("CHEF_SENTRY_FLUSH_TIMEOUT_MS")
 	if err != nil {
 		return cfg, 0, err
 	}
@@ -642,20 +643,6 @@ func envOr(value, env string) string {
 		return value
 	}
 	return os.Getenv(env)
-}
-
-// envMillis reads a Class-C millisecond timeout. Empty means unset → zero
-// duration (no timeout), matching the repo's no-hardcoded-timeout doctrine.
-func envMillis(name string) (time.Duration, error) {
-	raw := os.Getenv(name)
-	if raw == "" {
-		return 0, nil
-	}
-	ms, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || ms < 0 || ms > math.MaxInt64/int64(time.Millisecond) {
-		return 0, fmt.Errorf("invalid %s %q: expected non-negative milliseconds", name, raw)
-	}
-	return time.Duration(ms) * time.Millisecond, nil
 }
 
 func envFloat(name string) (float64, error) {
@@ -693,7 +680,7 @@ func serverTimeouts() (httpTimeouts, error) {
 		{"CHEF_HTTP_WRITE_TIMEOUT_MS", &out.write},
 		{"CHEF_HTTP_IDLE_TIMEOUT_MS", &out.idle},
 	} {
-		d, err := envMillis(field.env)
+		d, err := valkeyboot.ParseEnvMillis(field.env)
 		if err != nil {
 			return out, err
 		}
