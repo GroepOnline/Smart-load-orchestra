@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "5eda8109286d0d2c41f54e986c2ef71ffbc96de7",
-  "base_tree_sha": "0b1f122bba05b49057cd3bbace5ee6fe805ad6a6",
-  "diff_digest_sha256": "901c84227ef5f5a6ebfc135256c2fed88ce43ac657aea41d6c467ce204d5320d",
+  "base_sha": "503e0ed8b4e6dc900ebff5917035c75f89e25c35",
+  "base_tree_sha": "87dde9cb660505423010f91551d917283474b37f",
+  "diff_digest_sha256": "1b252a0a9969868bc9bfe0959c80b11b48066b37c38f20ff66787c606fffd1be",
   "checks": [
     "domain-proof",
     "go-build",
@@ -16,36 +16,25 @@
     "gofmt",
     "govulncheck",
     "secret-hygiene",
-    "verify-cluster",
     "verify-lint",
     "verify-openapi",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "AGENTS.md",
+      "path": "cmd/chef-cli/logs.go",
       "status": "M",
-      "sha256": "e98c7dd6dd865ede8e8f50335e052b42bdd8f9c830ec021c820faeebb1e2bd96"
+      "sha256": "80fb4122d9be582574bb1c43ed8ea419ae4fed7bfdf134a7131db023c5ba1ebc"
     },
     {
-      "path": "tests/integration/harness/binary_build.go",
-      "status": "A",
-      "sha256": "01fbcc1c97087295c61fc6a315e4520fe7aa5362f0bd5b4857d8d3834cec6b55"
-    },
-    {
-      "path": "tests/integration/harness/binary_build_test.go",
-      "status": "A",
-      "sha256": "d119036cd078b1ff441496b44596ff716f4aad93a830c7e345d6f5bf1410c93f"
-    },
-    {
-      "path": "tests/integration/harness/harness.go",
+      "path": "cmd/chef-cli/logs_test.go",
       "status": "M",
-      "sha256": "abfc74da1f7e7b8ac1dafab96ddaefe77b5012f1570a0033d61c2495625a5f79"
+      "sha256": "7d33fdbfbc3cb18a3867cf5e0e598d2b1ddc55c80090f8ffae8fa149a8dedbbb"
     },
     {
-      "path": "tools/verify-cluster-profile.sh",
+      "path": "docs/runbooks/operator-cli.md",
       "status": "M",
-      "sha256": "4cc985c50e25c773a319dc395a0c841e7d7b2095318df42fc4fe79c64f67d74e"
+      "sha256": "1c03b180078fd3c726256e386f44d128d03928b3b98e9e5a2404ea5c5a4626a0"
     }
   ],
   "proof_artifacts": [
