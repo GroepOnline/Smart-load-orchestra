@@ -54,6 +54,18 @@ jobs:
       - name: Ensure GitHub CLI
         run: bash tools/ensure-gh.sh
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: go.mod
+
+      - name: Build slo-tool
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin"
+          go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
       - name: Validate verified main commit and compute next SemVer
         id: compute
         env:
@@ -67,7 +79,7 @@ jobs:
           # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
           # shellcheck disable=SC2016
           expected_profile="${VERIFY_PROFILE:-$(make -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)}"
-          # Align with tools/validate-release-evidence.py and tools/verify-cluster-profile.sh (m0..m4 only).
+          # Align with tools/internal/release/evidence.go and tools/verify-cluster-profile.sh (m0..m4 only).
           if [[ ! "$expected_profile" =~ ^m[0-4]$ ]]; then
             echo "invalid active milestone profile derived from GNUmakefile: $expected_profile (expected m0..m4)" >&2
             exit 1
@@ -117,81 +129,7 @@ jobs:
             owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
             image_version="${version/+/_}"
             local ghcr_rc=0
-            GHCR_OWNER="$owner" IMAGE_VERSION="$image_version" python3 - <<'PYEOF' || ghcr_rc=$?
-          import base64
-          import json
-          import os
-          import sys
-          import urllib.error
-          import urllib.request
-
-          owner = os.environ["GHCR_OWNER"]
-          image_version = os.environ["IMAGE_VERSION"]
-          actor = os.environ.get("GITHUB_ACTOR", "")
-          token_secret = os.environ.get("GH_TOKEN", "")
-          repo_path = f"{owner}/chef-relay"
-          token_url = f"https://ghcr.io/token?scope=repository:{repo_path}:pull&service=ghcr.io"
-          token_headers = {}
-          if actor and token_secret:
-              basic = base64.b64encode(f"{actor}:{token_secret}".encode("utf-8")).decode("ascii")
-              token_headers["Authorization"] = f"Basic {basic}"
-          try:
-              req = urllib.request.Request(token_url, headers=token_headers)
-              with urllib.request.urlopen(req, timeout=15) as resp:
-                  bearer = json.loads(resp.read().decode("utf-8")).get("token", "")
-          except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-              print(f"failed to obtain GHCR pull token for {repo_path}: {exc}", file=sys.stderr)
-              sys.exit(2)
-          if not bearer:
-              print(f"empty GHCR pull token for {repo_path}", file=sys.stderr)
-              sys.exit(2)
-          accept = ", ".join([
-              "application/vnd.oci.image.index.v1+json",
-              "application/vnd.docker.distribution.manifest.list.v2+json",
-              "application/vnd.oci.image.manifest.v1+json",
-              "application/vnd.docker.distribution.manifest.v2+json",
-          ])
-          # release.yml publishes both <version> and v<version> OCI tags; require both.
-          missing_tags = []
-          for required_tag in (image_version, f"v{image_version}"):
-              manifest_url = f"https://ghcr.io/v2/{repo_path}/manifests/{required_tag}"
-              mreq = urllib.request.Request(
-                  manifest_url,
-                  method="HEAD",
-                  headers={"Authorization": f"Bearer {bearer}", "Accept": accept},
-              )
-              try:
-                  with urllib.request.urlopen(mreq, timeout=15) as mresp:
-                      if mresp.status != 200:
-                          print(
-                              f"unexpected HTTP {mresp.status} checking ghcr.io/{repo_path}:{required_tag}",
-                              file=sys.stderr,
-                          )
-                          sys.exit(2)
-              except urllib.error.HTTPError as exc:
-                  if exc.code == 404:
-                      missing_tags.append(
-                          f"ghcr.io/{repo_path}:{required_tag} (HTTP 404)"
-                      )
-                  else:
-                      print(
-                          f"GHCR HTTP {exc.code} error checking ghcr.io/{repo_path}:{required_tag}: {exc}",
-                          file=sys.stderr,
-                      )
-                      sys.exit(2)
-              except (urllib.error.URLError, TimeoutError) as exc:
-                  print(
-                      f"GHCR transport error checking ghcr.io/{repo_path}:{required_tag}: {exc}",
-                      file=sys.stderr,
-                  )
-                  sys.exit(2)
-          if missing_tags:
-              print(
-                  "missing required OCI tag(s): " + ", ".join(missing_tags),
-                  file=sys.stderr,
-              )
-              sys.exit(1)
-          PYEOF
+            slo-tool ghcr-check-tags --owner "$owner" --version "$image_version" || ghcr_rc=$?
             if [ "$ghcr_rc" -eq 1 ]; then
               echo "GHCR OCI image tags for $tag are incomplete" >&2
               return 1
@@ -236,7 +174,7 @@ jobs:
             fi
 
             next_tag="$(git log -z --format=%B "${latest_tag}..${target}" | \
-              python3 tools/next-semver.py --latest-tag "$latest_tag" --prerelease "$expected_profile" --full-messages)"
+              slo-tool next-semver --latest-tag "$latest_tag" --prerelease "$expected_profile" --full-messages)"
             if [ -z "$next_tag" ]; then
               echo "no new commits between $latest_tag and $target"
               echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -266,39 +204,10 @@ jobs:
               sleep 15
               continue
             fi
-            if python3 tools/validate-release-evidence.py --target-sha "$target" --check-runs < "$checks_file" 2>"$evidence_root/check-runs.err"; then
+            if slo-tool release-evidence --target-sha "$target" --check-runs < "$checks_file" 2>"$evidence_root/check-runs.err"; then
               break
             fi
-            if CHECKS_FILE="$checks_file" python3 - "$target" <<'PYEOF'
-          import importlib.util
-          import json
-          import os
-          import sys
-
-          spec = importlib.util.spec_from_file_location(
-              "release_evidence", "tools/validate-release-evidence.py"
-          )
-          module = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(module)
-          required = module.VERIFY_CHECKS | {"Structural hygiene"}
-          target = sys.argv[1]
-          latest = {}
-          with open(os.environ["CHECKS_FILE"], encoding="utf-8") as handle:
-              for line in handle:
-                  run = json.loads(line)
-                  if run.get("head_sha") != target or (run.get("app") or {}).get("slug") != "github-actions":
-                      continue
-                  name = run["name"]
-                  if name not in latest or run["id"] > latest[name]["id"]:
-                      latest[name] = run
-          terminal_failure = any(
-              run.get("status") == "completed" and run.get("conclusion") != "success"
-              for run in latest.values()
-              if run.get("name") in required
-          )
-          sys.exit(1 if terminal_failure else 0)
-          PYEOF
-            then
+            if slo-tool release-evidence --target-sha "$target" --check-runs-pending < "$checks_file"; then
               echo "Required exact-head checks for $target are still pending; waiting within the bounded 600s window" >&2
             else
               echo "A required check for $target failed; refusing to wait or tag" >&2
@@ -314,15 +223,7 @@ jobs:
           done
 
           runs_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$target&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | @json')"
-          RUNS_JSONL="$runs_jsonl" python3 - <<'PYEOF' > "$run_ids"
-          import json
-          import os
-
-          runs = [json.loads(line) for line in os.environ["RUNS_JSONL"].splitlines() if line.strip()]
-          runs.sort(key=lambda run: (run.get("created_at") or "", int(run.get("id") or 0)), reverse=True)
-          for run in runs:
-              print(run["id"])
-          PYEOF
+          printf '%s\n' "$runs_jsonl" | slo-tool sort-workflow-runs > "$run_ids"
           if [ ! -s "$run_ids" ]; then
             echo "no successful milestone verification run found for $target" >&2
             exit 1
@@ -340,7 +241,7 @@ jobs:
             if [[ ! -f "$evidence_dir/milestone-evidence.json" ]]; then
               continue
             fi
-            if profile="$(python3 tools/validate-release-evidence.py \
+            if profile="$(slo-tool release-evidence \
               --evidence "$evidence_dir/milestone-evidence.json" \
               --target-sha "$target" \
               --run-id "$run_id" \
