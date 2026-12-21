@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
@@ -190,6 +194,170 @@ func TestTelemetryWebSocketConsumesTicketAndStreamsEvents(t *testing.T) {
 
 	if protocol, token, ok := websocketTicket(httptest.NewRequest("GET", "/", nil)); protocol != "" || token != "" || ok {
 		t.Fatal("missing ticket accepted")
+	}
+}
+
+type countingEntities struct {
+	*memEntities
+	scans atomic.Int64
+}
+
+func (c *countingEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	c.scans.Add(1)
+	return c.memEntities.Scan(ctx, kind, cursor, limit)
+}
+
+func issueTestWSTicket(t *testing.T, h http.Handler, idemKey string) string {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/v1/telemetry/ws-tickets", nil)
+	req.Header.Set("Authorization", "Bearer ok")
+	req.Header.Set("Idempotency-Key", idemKey)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ticket status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ticket); err != nil {
+		t.Fatal(err)
+	}
+	return ticket.Ticket
+}
+
+func newTelemetryWSServer(t *testing.T, pollInterval time.Duration) (*httptest.Server, *countingEntities, http.Handler, <-chan struct{}) {
+	t.Helper()
+	entities := &countingEntities{memEntities: newMemEntities()}
+	seed(t, entities.memEntities)
+	svc, err := NewService(Config{
+		PageLimit:              2,
+		TicketTTL:              time.Minute,
+		TicketTenant:           "telemetry",
+		StreamPollInterval:     pollInterval,
+		MutationIdempotencyTTL: time.Minute,
+		MaxBodyBytes:           1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &memTickets{},
+		Idempotency: &memIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := authedHandler(t, svc)
+	done := make(chan struct{}, 1)
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if r.URL.Path == "/v1/telemetry/ws" {
+				select {
+				case done <- struct{}{}:
+				default:
+				}
+			}
+		}()
+		h.ServeHTTP(w, r)
+	})
+	server := httptest.NewServer(wrapped)
+	t.Cleanup(server.Close)
+	return server, entities, h, done
+}
+
+func TestTelemetryWebSocketStopsPromptlyOnIdleClientClose(t *testing.T) {
+	// Use a long poll interval so exit must come from CloseRead, not poll.C.
+	server, entities, h, done := newTelemetryWSServer(t, 5*time.Second)
+	ticket := issueTestWSTicket(t, h, "ws-idle-close")
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws"
+	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	if _, _, err := conn.Read(context.Background()); err != nil {
+		t.Fatalf("read initial event: %v", err)
+	}
+	if err := conn.Close(websocket.StatusNormalClosure, "client closing while idle"); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("OpenTelemetryChannel did not stop promptly after idle client close")
+	}
+	afterExit := entities.scans.Load()
+	time.Sleep(20 * time.Millisecond)
+	if got := entities.scans.Load(); got != afterExit {
+		t.Fatalf("poll loop continued after handler exit: before=%d after=%d", afterExit, got)
+	}
+}
+
+func TestTelemetryWebSocketClosesUnresponsivePeerOnPingTimeout(t *testing.T) {
+	server, entities, h, done := newTelemetryWSServer(t, 15*time.Millisecond)
+	ticket := issueTestWSTicket(t, h, "ws-ping-timeout")
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws"
+	// Dial without reading so the peer never answers server Ping frames.
+	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("OpenTelemetryChannel did not stop promptly on unresponsive peer")
+	}
+	afterExit := entities.scans.Load()
+	time.Sleep(45 * time.Millisecond)
+	if got := entities.scans.Load(); got != afterExit {
+		t.Fatalf("poll loop continued after ping timeout: before=%d after=%d", afterExit, got)
+	}
+}
+
+func TestTelemetryWebSocketWriteTimeoutAndIOTimeoutBounds(t *testing.T) {
+	if got := telemetryWSIOTimeout(20 * time.Millisecond); got != 100*time.Millisecond {
+		t.Fatalf("telemetryWSIOTimeout(20ms) = %v, want 100ms", got)
+	}
+	if got := telemetryWSIOTimeout(math.MaxInt64); got != math.MaxInt64 {
+		t.Fatalf("telemetryWSIOTimeout(MaxInt64) = %v, want MaxInt64", got)
+	}
+	errCh := make(chan error, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		ev := telemetryhttp.Event{
+			Id:   "evt_big",
+			Type: "test",
+			Data: map[string]any{"pad": strings.Repeat("x", 64*1024)},
+		}
+		for range 512 {
+			if err := writeTelemetryEvent(r.Context(), conn, ev, 20*time.Millisecond); err != nil {
+				errCh <- err
+				return
+			}
+		}
+		errCh <- nil
+	}))
+	defer srv.Close()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	// Dial without reading so the TCP window fills and forces a write timeout.
+	conn, _, err := websocket.Dial(context.Background(), wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("writeTelemetryEvent err = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("writeTelemetryEvent did not time out on stalled peer")
 	}
 }
 

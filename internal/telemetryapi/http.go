@@ -1,6 +1,7 @@
 package telemetryapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -275,6 +276,31 @@ func writeJSONStatus(w http.ResponseWriter, status int, raw []byte) {
 	_, _ = w.Write(raw)
 }
 
+func telemetryWSIOTimeout(pollInterval time.Duration) time.Duration {
+	const multiplier = 5
+	if pollInterval > math.MaxInt64/multiplier {
+		return pollInterval
+	}
+	return pollInterval * multiplier
+}
+
+func writeTelemetryEvent(ctx context.Context, conn *websocket.Conn, ev telemetryhttp.Event, timeout time.Duration) error {
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		_ = conn.Close(websocket.StatusInternalError, "event encode failed")
+		return err
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return conn.Write(writeCtx, websocket.MessageText, raw)
+}
+
+func pingTelemetryConn(ctx context.Context, conn *websocket.Conn, timeout time.Duration) error {
+	pingCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return conn.Ping(pingCtx)
+}
+
 func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request) {
 	protocol, token, ok := websocketTicket(r)
 	if !ok {
@@ -293,30 +319,35 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request)
 		_ = conn.Close(websocket.StatusPolicyViolation, "invalid or expired ticket")
 		return
 	}
-	poll := time.NewTicker(t.svc.StreamPollInterval())
+	ctx := conn.CloseRead(r.Context())
+	pollInterval := t.svc.StreamPollInterval()
+	ioTimeout := telemetryWSIOTimeout(pollInterval)
+	poll := time.NewTicker(pollInterval)
 	defer poll.Stop()
 	cursor := ""
 	for {
-		page, err := t.svc.ListEvents(r.Context(), &cursor)
+		page, err := t.svc.ListEvents(ctx, &cursor)
 		if err != nil {
-			_ = conn.Close(websocket.StatusInternalError, "event read failed")
+			if ctx.Err() == nil {
+				_ = conn.Close(websocket.StatusInternalError, "event read failed")
+			}
 			return
 		}
 		for _, ev := range page.Items {
-			raw, err := json.Marshal(ev)
-			if err != nil {
-				_ = conn.Close(websocket.StatusInternalError, "event encode failed")
-				return
-			}
-			if err := conn.Write(r.Context(), websocket.MessageText, raw); err != nil {
+			if err := writeTelemetryEvent(ctx, conn, ev, ioTimeout); err != nil {
+				_ = conn.CloseNow()
 				return
 			}
 		}
 		cursor = eventCursor(page.Items, &cursor)
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case <-poll.C:
+			if err := pingTelemetryConn(ctx, conn, ioTimeout); err != nil {
+				_ = conn.CloseNow()
+				return
+			}
 		}
 	}
 }
