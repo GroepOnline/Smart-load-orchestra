@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "b8424e21de73f8a9df14285b07460b1588151a5e",
-  "base_tree_sha": "7f28cac016af6019c79b37db200179231e7d789c",
-  "diff_digest_sha256": "0903f1dd345e15711dec700966afe64a72de040f8966499bb5066b25d2499493",
+  "base_sha": "5eda8109286d0d2c41f54e986c2ef71ffbc96de7",
+  "base_tree_sha": "0b1f122bba05b49057cd3bbace5ee6fe805ad6a6",
+  "diff_digest_sha256": "901c84227ef5f5a6ebfc135256c2fed88ce43ac657aea41d6c467ce204d5320d",
   "checks": [
     "domain-proof",
     "go-build",
@@ -16,20 +16,36 @@
     "gofmt",
     "govulncheck",
     "secret-hygiene",
+    "verify-cluster",
     "verify-lint",
     "verify-openapi",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/flaky-nightly.yml",
+      "path": "AGENTS.md",
       "status": "M",
-      "sha256": "8fd3e6042960bd164c74894c5dcee23f1fbe33e1750e0cab7429f88737456cc6"
+      "sha256": "e98c7dd6dd865ede8e8f50335e052b42bdd8f9c830ec021c820faeebb1e2bd96"
     },
     {
-      "path": "scripts/tests/test_release_automation.py",
+      "path": "tests/integration/harness/binary_build.go",
+      "status": "A",
+      "sha256": "01fbcc1c97087295c61fc6a315e4520fe7aa5362f0bd5b4857d8d3834cec6b55"
+    },
+    {
+      "path": "tests/integration/harness/binary_build_test.go",
+      "status": "A",
+      "sha256": "d119036cd078b1ff441496b44596ff716f4aad93a830c7e345d6f5bf1410c93f"
+    },
+    {
+      "path": "tests/integration/harness/harness.go",
       "status": "M",
-      "sha256": "e3a4cf2075ed2b5954676c8f437fceb019a0eac8dc311906bc11999b38029846"
+      "sha256": "abfc74da1f7e7b8ac1dafab96ddaefe77b5012f1570a0033d61c2495625a5f79"
+    },
+    {
+      "path": "tools/verify-cluster-profile.sh",
+      "status": "M",
+      "sha256": "4cc985c50e25c773a319dc395a0c841e7d7b2095318df42fc4fe79c64f67d74e"
     }
   ],
   "proof_artifacts": [
