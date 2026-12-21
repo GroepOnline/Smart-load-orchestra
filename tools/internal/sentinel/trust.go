@@ -142,6 +142,47 @@ func DecodeStrictJSONObject(raw []byte) (map[string]any, error) {
 	return obj, nil
 }
 
+func decodeStrictObject(dec *json.Decoder, depth int) (map[string]any, error) {
+	obj := make(map[string]any)
+	for dec.More() {
+		kTok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := kTok.(string)
+		if !ok {
+			return nil, errors.New("JSON object key is not a string")
+		}
+		if _, dup := obj[key]; dup {
+			return nil, errors.New("sentinel workflow trust config contains a duplicate key")
+		}
+		v, err := decodeStrictValue(dec, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		obj[key] = v
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	return obj, nil
+}
+
+func decodeStrictArray(dec *json.Decoder, depth int) ([]any, error) {
+	arr := make([]any, 0)
+	for dec.More() {
+		v, err := decodeStrictValue(dec, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		arr = append(arr, v)
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	return arr, nil
+}
+
 func decodeStrictValue(dec *json.Decoder, depth int) (any, error) {
 	if depth > maxJSONDepth {
 		return nil, errors.New("JSON exceeds maximum nesting depth")
@@ -156,42 +197,9 @@ func decodeStrictValue(dec *json.Decoder, depth int) (any, error) {
 	}
 	switch delim {
 	case '{':
-		obj := make(map[string]any)
-		for dec.More() {
-			kTok, err := dec.Token()
-			if err != nil {
-				return nil, err
-			}
-			key, ok := kTok.(string)
-			if !ok {
-				return nil, errors.New("JSON object key is not a string")
-			}
-			if _, dup := obj[key]; dup {
-				return nil, errors.New("sentinel workflow trust config contains a duplicate key")
-			}
-			v, err := decodeStrictValue(dec, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			obj[key] = v
-		}
-		if _, err := dec.Token(); err != nil {
-			return nil, err
-		}
-		return obj, nil
+		return decodeStrictObject(dec, depth)
 	case '[':
-		arr := make([]any, 0)
-		for dec.More() {
-			v, err := decodeStrictValue(dec, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			arr = append(arr, v)
-		}
-		if _, err := dec.Token(); err != nil {
-			return nil, err
-		}
-		return arr, nil
+		return decodeStrictArray(dec, depth)
 	default:
 		return nil, fmt.Errorf("unexpected JSON delimiter %q", delim)
 	}
@@ -254,6 +262,33 @@ func stringSet(items []string) map[string]struct{} {
 	return s
 }
 
+func mapValueSet(m map[string]string) map[string]struct{} {
+	s := make(map[string]struct{}, len(m))
+	for _, v := range m {
+		s[v] = struct{}{}
+	}
+	return s
+}
+
+func verifyDigestGroup(digests map[string]string, root, description string) error {
+	for p, digest := range digests {
+		if _, err := VerifyPinnedFileDigest(p, digest, root, description); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mergeDigestMaps(groups ...map[string]string) map[string]string {
+	merged := make(map[string]string)
+	for _, g := range groups {
+		for k, v := range g {
+			merged[k] = v
+		}
+	}
+	return merged
+}
+
 // TrustedWorkflowDigests loads and verifies configs/sentinel-workflow-trust.json
 // and checks all pinned contract workflow and script digests on disk.
 func TrustedWorkflowDigests(root string) (map[string]string, error) {
@@ -276,10 +311,6 @@ func TrustedWorkflowDigests(root string) (map[string]string, error) {
 	if n, ok := data["schema_version"].(json.Number); !ok || n.String() != "1" {
 		return nil, errors.New("sentinel workflow trust config has an unsupported schema")
 	}
-	wfPaths := make(map[string]struct{}, len(WorkflowPaths))
-	for _, p := range WorkflowPaths {
-		wfPaths[p] = struct{}{}
-	}
 	contractWorkflows, err := ValidateTrustDigestMap(data["contract_workflows"], stringSet(ContractWorkflowPaths))
 	if err != nil {
 		return nil, err
@@ -288,31 +319,17 @@ func TrustedWorkflowDigests(root string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	workflows, err := ValidateTrustDigestMap(data["workflows"], wfPaths)
+	workflows, err := ValidateTrustDigestMap(data["workflows"], mapValueSet(WorkflowPaths))
 	if err != nil {
 		return nil, err
 	}
-	for p, digest := range contractWorkflows {
-		if _, err := VerifyPinnedFileDigest(p, digest, root, "contract workflow"); err != nil {
-			return nil, err
-		}
+	if err := verifyDigestGroup(contractWorkflows, root, "contract workflow"); err != nil {
+		return nil, err
 	}
-	for p, digest := range contractScripts {
-		if _, err := VerifyPinnedFileDigest(p, digest, root, "contract script"); err != nil {
-			return nil, err
-		}
+	if err := verifyDigestGroup(contractScripts, root, "contract script"); err != nil {
+		return nil, err
 	}
-	merged := make(map[string]string, len(workflows)+len(contractWorkflows)+len(contractScripts))
-	for k, v := range workflows {
-		merged[k] = v
-	}
-	for k, v := range contractWorkflows {
-		merged[k] = v
-	}
-	for k, v := range contractScripts {
-		merged[k] = v
-	}
-	return merged, nil
+	return mergeDigestMaps(workflows, contractWorkflows, contractScripts), nil
 }
 
 // TrustedDefaultWorkflow verifies and returns the canonical default-branch workflow bytes.

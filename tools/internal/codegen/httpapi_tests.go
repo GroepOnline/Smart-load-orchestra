@@ -12,17 +12,17 @@ import (
 )
 
 var (
-	routeRe        = regexp.MustCompile(`m\.HandleFunc\(http\.Method(\w+)\+" "\+options\.BaseURL\+"([^"]+)", wrapper\.(\w+)\)`)
-	visitRe        = regexp.MustCompile(`func \(response (\w+)\) Visit(\w+)Response\(`)
-	packageRe      = regexp.MustCompile(`(?m)^package (\w+)$`)
-	wrapperRe      = regexp.MustCompile(`(?ms)func \(siw \*ServerInterfaceWrapper\) (\w+)\([^\n]+\{(.*?)^\}`)
-	reqQueryRe     = regexp.MustCompile(`Required query parameter "([^"]+)"`)
-	codeRe         = regexp.MustCompile(`^(\d{3}|default)`)
-	pathParamRe    = regexp.MustCompile(`\{\w+\}`)
-	bodyRe         = regexp.MustCompile(`var body (\w+)JSONRequestBody`)
-	headerParamRe  = regexp.MustCompile(`(Required|Optional) header parameter "([^"]+)"`)
-	enumBlockRe    = regexp.MustCompile(`(?s)// Defines values for (\w+)\.\nconst \(\n(.*?)\n\)`)
-	intEnumTypes   = map[string]bool{"int": true, "int32": true, "int64": true}
+	routeRe       = regexp.MustCompile(`m\.HandleFunc\(http\.Method(\w+)\+" "\+options\.BaseURL\+"([^"]+)", wrapper\.(\w+)\)`)
+	visitRe       = regexp.MustCompile(`func \(response (\w+)\) Visit(\w+)Response\(`)
+	packageRe     = regexp.MustCompile(`(?m)^package (\w+)$`)
+	wrapperRe     = regexp.MustCompile(`(?ms)func \(siw \*ServerInterfaceWrapper\) (\w+)\([^\n]+\{(.*?)^\}`)
+	reqQueryRe    = regexp.MustCompile(`Required query parameter "([^"]+)"`)
+	codeRe        = regexp.MustCompile(`^(\d{3}|default)`)
+	pathParamRe   = regexp.MustCompile(`\{\w+\}`)
+	bodyRe        = regexp.MustCompile(`var body (\w+)JSONRequestBody`)
+	headerParamRe = regexp.MustCompile(`(Required|Optional) header parameter "([^"]+)"`)
+	enumBlockRe   = regexp.MustCompile(`(?s)// Defines values for (\w+)\.\nconst \(\n(.*?)\n\)`)
+	intEnumTypes  = map[string]bool{"int": true, "int32": true, "int64": true}
 )
 
 type routeSpec struct {

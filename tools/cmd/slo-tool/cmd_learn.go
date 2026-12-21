@@ -8,6 +8,19 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/learnlog"
 )
 
+var learnCommands = map[string]func([]string, io.Writer, io.Writer) int{
+	"init":            runLearnInit,
+	"paths":           runLearnPaths,
+	"add-change":      runLearnAddChange,
+	"add-learning":    runLearnAddLearning,
+	"prune":           runLearnPrune,
+	"lint":            runLearnLint,
+	"ops":             runLearnOps,
+	"ops-show":        runLearnOpsShow,
+	"external-flush":  runLearnExternalFlush,
+	"external-status": runLearnExternalStatus,
+}
+
 func runLearn(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		_, _ = fmt.Fprintln(stdout, "Usage: slo-tool learn <init|paths|add-change|add-learning|prune|lint|ops|ops-show|external-flush|external-status> [flags]")
@@ -17,31 +30,12 @@ func runLearn(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	sub, rest := args[0], args[1:]
-	switch sub {
-	case "init":
-		return runLearnInit(rest, stdout, stderr)
-	case "paths":
-		return runLearnPaths(rest, stdout, stderr)
-	case "add-change":
-		return runLearnAddChange(rest, stdout, stderr)
-	case "add-learning":
-		return runLearnAddLearning(rest, stdout, stderr)
-	case "prune":
-		return runLearnPrune(rest, stdout, stderr)
-	case "lint":
-		return runLearnLint(rest, stdout, stderr)
-	case "ops":
-		return runLearnOps(rest, stdout, stderr)
-	case "ops-show":
-		return runLearnOpsShow(rest, stdout, stderr)
-	case "external-flush":
-		return runLearnExternalFlush(rest, stdout, stderr)
-	case "external-status":
-		return runLearnExternalStatus(rest, stdout, stderr)
-	default:
+	handler, ok := learnCommands[sub]
+	if !ok {
 		_, _ = fmt.Fprintf(stderr, "slo-tool learn: unknown subcommand %q\n", sub)
 		return 2
 	}
+	return handler(rest, stdout, stderr)
 }
 
 func runLearnInit(args []string, stdout, stderr io.Writer) int {

@@ -33,10 +33,10 @@ var (
 			`|sk-[A-Za-z0-9_-]{20,}` +
 			`|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})`,
 	)
-	hex40Re          = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	requiredMapping  = []string{"artifact_mode", "budget", "cache_mode", "handoff_mode", "isolation", "pool_id", "profile_id"}
-	fitClasses       = []string{"conditional", "go-candidate", "no-go-excluded", "review-gap"}
-	regressionRepos  = []string{"GroepOnline/pi-agent-orchestrator", "GroepOnline/spoor"}
+	hex40Re         = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	requiredMapping = []string{"artifact_mode", "budget", "cache_mode", "handoff_mode", "isolation", "pool_id", "profile_id"}
+	fitClasses      = []string{"conditional", "go-candidate", "no-go-excluded", "review-gap"}
+	regressionRepos = []string{"GroepOnline/pi-agent-orchestrator", "GroepOnline/spoor"}
 )
 
 func asStrictInt(v any) (int, bool) {
@@ -336,25 +336,32 @@ func validateWorkloadProvenance(label, repo string, w, sourceRepos map[string]an
 	return errs
 }
 
-func validateWorkloadToolchainAndMapping(label string, w map[string]any) []string {
+func validateWorkloadToolchain(label string, w map[string]any) ([]string, []string) {
 	var errs []string
 	var runtimes []string
-	if tc, ok := w["toolchain"].([]any); ok {
-		for _, raw := range tc {
-			entry, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
-			rt, _ := entry["runtime"].(string)
-			if slices.Contains(runtimes, rt) {
-				errs = append(errs, fmt.Sprintf("%s: duplicate toolchain runtime %s", label, rt))
-			}
-			runtimes = append(runtimes, rt)
-			if !isTruthy(entry["evidence"]) {
-				errs = append(errs, fmt.Sprintf("%s: toolchain runtime %s lacks scan evidence", label, rt))
-			}
+	tc, ok := w["toolchain"].([]any)
+	if !ok {
+		return nil, nil
+	}
+	for _, raw := range tc {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		rt, _ := entry["runtime"].(string)
+		if slices.Contains(runtimes, rt) {
+			errs = append(errs, fmt.Sprintf("%s: duplicate toolchain runtime %s", label, rt))
+		}
+		runtimes = append(runtimes, rt)
+		if !isTruthy(entry["evidence"]) {
+			errs = append(errs, fmt.Sprintf("%s: toolchain runtime %s lacks scan evidence", label, rt))
 		}
 	}
+	return runtimes, errs
+}
+
+func validateWorkloadToolchainAndMapping(label string, w map[string]any) []string {
+	runtimes, errs := validateWorkloadToolchain(label, w)
 	if len(runtimes) > 0 && w["language"] != strings.Join(runtimes, "+") {
 		errs = append(errs, label+": language does not match ordered toolchain runtimes")
 	}
@@ -382,6 +389,26 @@ func validateWorkloadToolchainAndMapping(label string, w map[string]any) []strin
 	return errs
 }
 
+func validateGoCandidateConstraints(label string, w, mapping map[string]any) []string {
+	var errs []string
+	if isTruthy(w["gap"]) {
+		errs = append(errs, label+": go candidate must not carry a blocking gap")
+	}
+	if isTruthy(w["secret_ref_names"]) || isTruthy(w["services"]) || isTruthy(w["container"]) {
+		errs = append(errs, label+": secret/service/container workload cannot be unconditional go")
+	}
+	if isTruthy(w["write_permissions"]) || isTruthy(w["host_capabilities"]) {
+		errs = append(errs, label+": write-permission or host-capability workload cannot be unconditional go")
+	}
+	if isTruthy(w["artifact"]) || isTruthy(w["cache"]) {
+		errs = append(errs, label+": artifact or cache workload cannot be unconditional go")
+	}
+	if mapping["handoff_mode"] == "long-running" {
+		errs = append(errs, label+": long-running service workload must be excluded")
+	}
+	return errs
+}
+
 func validateWorkloadFitAndSecrets(label string, w map[string]any) []string {
 	var errs []string
 	fit, _ := w["fit"].(string)
@@ -390,21 +417,7 @@ func validateWorkloadFitAndSecrets(label string, w map[string]any) []string {
 		errs = append(errs, label+": non-go workload lacks explicit gap")
 	}
 	if fit == "go-candidate" {
-		if isTruthy(w["gap"]) {
-			errs = append(errs, label+": go candidate must not carry a blocking gap")
-		}
-		if isTruthy(w["secret_ref_names"]) || isTruthy(w["services"]) || isTruthy(w["container"]) {
-			errs = append(errs, label+": secret/service/container workload cannot be unconditional go")
-		}
-		if isTruthy(w["write_permissions"]) || isTruthy(w["host_capabilities"]) {
-			errs = append(errs, label+": write-permission or host-capability workload cannot be unconditional go")
-		}
-		if isTruthy(w["artifact"]) || isTruthy(w["cache"]) {
-			errs = append(errs, label+": artifact or cache workload cannot be unconditional go")
-		}
-		if mapping["handoff_mode"] == "long-running" {
-			errs = append(errs, label+": long-running service workload must be excluded")
-		}
+		errs = append(errs, validateGoCandidateConstraints(label, w, mapping)...)
 	}
 	expectedArtifact := "logs-only"
 	if isTruthy(w["artifact"]) {

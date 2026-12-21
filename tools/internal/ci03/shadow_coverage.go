@@ -72,11 +72,7 @@ func isNonEmptyStringList(v any) ([]string, bool) {
 	return out, true
 }
 
-// ValidateCohort validates the CI-03 shadow cohort manifest structure.
-func ValidateCohort(cohort map[string]any) []string {
-	if cohort == nil {
-		return []string{"cohort manifest must be a JSON object"}
-	}
+func validateCohortFields(cohort map[string]any) []string {
 	var problems []string
 	if cohort["schema_version"] != "ci03-shadow-cohort/v2" {
 		problems = append(problems, "schema_version must be ci03-shadow-cohort/v2")
@@ -90,6 +86,15 @@ func ValidateCohort(cohort map[string]any) []string {
 	if wfName, ok := cohort["workflow_name"].(string); !ok || wfName == "" {
 		problems = append(problems, "workflow_name must be the non-empty GitHub workflow display name")
 	}
+	return problems
+}
+
+// ValidateCohort validates the CI-03 shadow cohort manifest structure.
+func ValidateCohort(cohort map[string]any) []string {
+	if cohort == nil {
+		return []string{"cohort manifest must be a JSON object"}
+	}
+	problems := validateCohortFields(cohort)
 	labels, ok := isNonEmptyStringList(cohort["runner_labels"])
 	if !ok {
 		problems = append(problems, "runner_labels must be a non-empty string list")
@@ -106,11 +111,12 @@ func ValidateCohort(cohort map[string]any) []string {
 			problems = append(problems, name+" must be a non-empty string list")
 		}
 	}
-	problems = append(problems, validateCohortGatesAndEvidence(cohort)...)
+	problems = append(problems, validateCohortGates(cohort)...)
+	problems = append(problems, validateCohortEvidence(cohort)...)
 	return problems
 }
 
-func validateCohortGatesAndEvidence(cohort map[string]any) []string {
+func validateCohortGates(cohort map[string]any) []string {
 	var problems []string
 	rawGates, ok := cohort["required_gates"].([]any)
 	if !ok || len(rawGates) == 0 {
@@ -133,6 +139,11 @@ func validateCohortGatesAndEvidence(cohort map[string]any) []string {
 		}
 		seen[pair] = true
 	}
+	return problems
+}
+
+func validateCohortEvidence(cohort map[string]any) []string {
+	var problems []string
 	ev, ok := cohort["required_checks_evidence"].(map[string]any)
 	if !ok {
 		problems = append(problems, "required_checks_evidence must be an object")
@@ -161,6 +172,30 @@ func rowID(row map[string]any) rowIdentity {
 		eventType: fmt.Sprint(row["event_type"]),
 		injection: fmt.Sprint(row["injection"]),
 	}
+}
+
+func checkGroupedGates(name string, grouped map[rowIdentity]map[gatePair]bool, requiredGates map[gatePair]bool) []string {
+	var problems []string
+	for key, pairs := range grouped {
+		var missing, extra []gatePair
+		for req := range requiredGates {
+			if !pairs[req] {
+				missing = append(missing, req)
+			}
+		}
+		for got := range pairs {
+			if !requiredGates[got] {
+				extra = append(extra, got)
+			}
+		}
+		if len(missing) > 0 {
+			problems = append(problems, fmt.Sprintf("%s: input %s misses required gates %v", name, key.eventID, missing))
+		}
+		if len(extra) > 0 {
+			problems = append(problems, fmt.Sprintf("%s: input %s has non-cohort gates %v", name, key.eventID, extra))
+		}
+	}
+	return problems
 }
 
 func validateSide(name string, rows []map[string]any, cohort map[string]any) (map[rowIdentity]map[gatePair]bool, []string) {
@@ -197,25 +232,7 @@ func validateSide(name string, rows []map[string]any, cohort map[string]any) (ma
 		}
 		grouped[key][pair] = true
 	}
-	for key, pairs := range grouped {
-		var missing, extra []gatePair
-		for req := range requiredGates {
-			if !pairs[req] {
-				missing = append(missing, req)
-			}
-		}
-		for got := range pairs {
-			if !requiredGates[got] {
-				extra = append(extra, got)
-			}
-		}
-		if len(missing) > 0 {
-			problems = append(problems, fmt.Sprintf("%s: input %s misses required gates %v", name, key.eventID, missing))
-		}
-		if len(extra) > 0 {
-			problems = append(problems, fmt.Sprintf("%s: input %s has non-cohort gates %v", name, key.eventID, extra))
-		}
-	}
+	problems = append(problems, checkGroupedGates(name, grouped, requiredGates)...)
 	return grouped, problems
 }
 

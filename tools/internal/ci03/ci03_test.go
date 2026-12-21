@@ -139,11 +139,11 @@ func TestWorkloadClassification(t *testing.T) {
 	}
 
 	for url, want := range map[string]string{
-		"https://github.com/GroepOnline/.github":                         "GroepOnline/.github",
-		"https://github.com/GroepOnline/chefgroep.nl.git":                "GroepOnline/chefgroep.nl",
-		"git@github.com:GroepOnline/ChefFactory.git":                     "GroepOnline/ChefFactory",
-		"ssh://git@github.com/GroepOnline/Smart-load-orchestra.git":      "GroepOnline/Smart-load-orchestra",
-		"file:///tmp/not-github":                                         "",
+		"https://github.com/GroepOnline/.github":                    "GroepOnline/.github",
+		"https://github.com/GroepOnline/chefgroep.nl.git":           "GroepOnline/chefgroep.nl",
+		"git@github.com:GroepOnline/ChefFactory.git":                "GroepOnline/ChefFactory",
+		"ssh://git@github.com/GroepOnline/Smart-load-orchestra.git": "GroepOnline/Smart-load-orchestra",
+		"file:///tmp/not-github":                                    "",
 	} {
 		if got := CanonicalRepoFromRemote(url); got != want {
 			t.Errorf("CanonicalRepoFromRemote(%q)=%q, want %q", url, got, want)

@@ -56,14 +56,40 @@ func joinOrDash(items []string) string {
 	return strings.Join(items, ", ")
 }
 
+func formatLinearLine(cfg ReportConfig, rerun bool) string {
+	if cfg.LinearConclusion == "skipped" || cfg.LinearConclusion == "" {
+		reden := "geen 1GR-ids of geen LINEAR_API_KEY"
+		if rerun {
+			reden = "rerun: mutatie niet herhaald"
+		}
+		return fmt.Sprintf("- Linear: overgeslagen (%s)", reden)
+	}
+	posted := splitNonEmpty(cfg.LinearPosted)
+	failed := splitNonEmpty(cfg.LinearFailed)
+	linearStatus := formatStepStatus(cfg.LinearOutcome, cfg.LinearConclusion)
+	if len(posted) > 0 && len(failed) > 0 && cfg.LinearOutcome != "cancelled" {
+		linearStatus = "gedeeltelijk gelukt"
+	}
+	return fmt.Sprintf("- Linear: %s; geplaatst: %s; gefaald: %s", linearStatus, joinOrDash(posted), joinOrDash(failed))
+}
+
+func formatNotionLine(cfg ReportConfig, rerun bool) string {
+	if cfg.NotionConclusion == "skipped" || cfg.NotionConclusion == "" {
+		reden := "geen merge/push of geen NOTION_TOKEN"
+		if rerun {
+			reden = "rerun: mutatie niet herhaald"
+		}
+		return fmt.Sprintf("- Notion: overgeslagen (%s)", reden)
+	}
+	return fmt.Sprintf("- Notion: %s", formatStepStatus(cfg.NotionOutcome, cfg.NotionConclusion))
+}
+
 // RunReport writes the Dutch sync summary to GITHUB_STEP_SUMMARY and fails closed
 // on reruns (run_attempt > 1) or any failed/cancelled step outcome.
 func RunReport(cfg ReportConfig, stderr io.Writer) int {
 	attempt := 1
-	if cfg.RunAttempt != "" {
-		if n, err := strconv.Atoi(cfg.RunAttempt); err == nil {
-			attempt = n
-		}
+	if n, err := strconv.Atoi(cfg.RunAttempt); err == nil {
+		attempt = n
 	}
 	rerun := attempt > 1
 
@@ -75,33 +101,7 @@ func RunReport(cfg ReportConfig, stderr io.Writer) int {
 	if rerun {
 		lines = append(lines, fmt.Sprintf("- Modus: handmatige rerun (run_attempt=%d); mutatiestappen bewust overgeslagen", attempt))
 	}
-
-	if cfg.LinearConclusion == "skipped" || cfg.LinearConclusion == "" {
-		reden := "geen 1GR-ids of geen LINEAR_API_KEY"
-		if rerun {
-			reden = "rerun: mutatie niet herhaald"
-		}
-		lines = append(lines, fmt.Sprintf("- Linear: overgeslagen (%s)", reden))
-	} else {
-		posted := splitNonEmpty(cfg.LinearPosted)
-		failed := splitNonEmpty(cfg.LinearFailed)
-		linearStatus := formatStepStatus(cfg.LinearOutcome, cfg.LinearConclusion)
-		if len(posted) > 0 && len(failed) > 0 && cfg.LinearOutcome != "cancelled" {
-			linearStatus = "gedeeltelijk gelukt"
-		}
-		lines = append(lines, fmt.Sprintf("- Linear: %s; geplaatst: %s; gefaald: %s", linearStatus, joinOrDash(posted), joinOrDash(failed)))
-	}
-
-	if cfg.NotionConclusion == "skipped" || cfg.NotionConclusion == "" {
-		reden := "geen merge/push of geen NOTION_TOKEN"
-		if rerun {
-			reden = "rerun: mutatie niet herhaald"
-		}
-		lines = append(lines, fmt.Sprintf("- Notion: overgeslagen (%s)", reden))
-	} else {
-		lines = append(lines, fmt.Sprintf("- Notion: %s", formatStepStatus(cfg.NotionOutcome, cfg.NotionConclusion)))
-	}
-
+	lines = append(lines, formatLinearLine(cfg, rerun), formatNotionLine(cfg, rerun))
 	lines = append(lines,
 		"",
 		"Bij een time-out of fout is dit overzicht gedeeltelijk;",

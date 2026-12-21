@@ -47,31 +47,49 @@ func HostCapabilityHits(uses, runs []string) []string {
 	return out
 }
 
+type secretClassRule struct {
+	class    string
+	contains []string
+	prefixes []string
+}
+
+var secretClassRules = []secretClassRule{
+	{class: "notification-webhook", contains: []string{"WEBHOOK"}},
+	{class: "package-publish", contains: []string{"NPM", "PYPI"}},
+	{class: "cloud-edge", contains: []string{"CLOUDFLARE"}, prefixes: []string{"R2_"}},
+	{class: "ssh-deploy", contains: []string{"SSH", "KNOWN_HOSTS"}},
+	{class: "analytics", contains: []string{"POSTHOG", "DATADOG"}, prefixes: []string{"DD_"}},
+	{class: "control-plane-automation", contains: []string{"LINEAR", "NOTION", "FACTORY", "CHEF_"}},
+	{class: "tailscale-control", contains: []string{"TAILSCALE"}, prefixes: []string{"TS_"}},
+	{class: "data-plane", contains: []string{"CLICKHOUSE"}},
+}
+
+func matchesSecretRule(upper string, rule secretClassRule) bool {
+	for _, sub := range rule.contains {
+		if strings.Contains(upper, sub) {
+			return true
+		}
+	}
+	for _, pre := range rule.prefixes {
+		if strings.HasPrefix(upper, pre) {
+			return true
+		}
+	}
+	return false
+}
+
 // SecretClass classifies a GitHub Actions secret name.
 func SecretClass(name string) string {
 	upper := strings.ToUpper(name)
-	switch {
-	case upper == "GITHUB_TOKEN":
+	if upper == "GITHUB_TOKEN" {
 		return "github-actions-token"
-	case strings.Contains(upper, "WEBHOOK"):
-		return "notification-webhook"
-	case strings.Contains(upper, "NPM") || strings.Contains(upper, "PYPI"):
-		return "package-publish"
-	case strings.Contains(upper, "CLOUDFLARE") || strings.HasPrefix(upper, "R2_"):
-		return "cloud-edge"
-	case strings.Contains(upper, "SSH") || strings.Contains(upper, "KNOWN_HOSTS"):
-		return "ssh-deploy"
-	case strings.Contains(upper, "POSTHOG") || strings.HasPrefix(upper, "DD_") || strings.Contains(upper, "DATADOG"):
-		return "analytics"
-	case strings.Contains(upper, "LINEAR") || strings.Contains(upper, "NOTION") || strings.Contains(upper, "FACTORY") || strings.Contains(upper, "CHEF_"):
-		return "control-plane-automation"
-	case strings.HasPrefix(upper, "TS_") || strings.Contains(upper, "TAILSCALE"):
-		return "tailscale-control"
-	case strings.Contains(upper, "CLICKHOUSE"):
-		return "data-plane"
-	default:
-		return "external-service"
 	}
+	for _, rule := range secretClassRules {
+		if matchesSecretRule(upper, rule) {
+			return rule.class
+		}
+	}
+	return "external-service"
 }
 
 // ClassifyInput holds the parameters for classifying a workflow job.

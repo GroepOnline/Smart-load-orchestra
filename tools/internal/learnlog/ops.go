@@ -330,6 +330,10 @@ func RunOps(ctx context.Context, opts OpsOptions, stdout, stderr io.Writer) int 
 			_, _ = fmt.Fprintf(stdout, "ops %s: %s\n", l, p)
 		}
 	}
+	return dispatchOpsWebhook(ctx, baseRow, opts, stdout, stderr)
+}
+
+func dispatchOpsWebhook(ctx context.Context, baseRow map[string]any, opts OpsOptions, stdout, stderr io.Writer) int {
 	webhook, err := SafeWebhookURL()
 	if err != nil {
 		if !opts.Quiet {
@@ -337,16 +341,17 @@ func RunOps(ctx context.Context, opts OpsOptions, stdout, stderr io.Writer) int 
 		}
 		return 0
 	}
-	if webhook != "" {
-		if _, err := EnqueueExternal(ExternalPayload(baseRow)); err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
-			return 1
-		}
-		if !opts.DeferExternal {
-			sent, pending := FlushExternal(ctx, 1)
-			if !opts.Quiet {
-				_, _ = fmt.Fprintf(stdout, "external: sent=%d pending=%d\n", sent, pending)
-			}
+	if webhook == "" {
+		return 0
+	}
+	if _, err := EnqueueExternal(ExternalPayload(baseRow)); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if !opts.DeferExternal {
+		sent, pending := FlushExternal(ctx, 1)
+		if !opts.Quiet {
+			_, _ = fmt.Fprintf(stdout, "external: sent=%d pending=%d\n", sent, pending)
 		}
 	}
 	return 0
