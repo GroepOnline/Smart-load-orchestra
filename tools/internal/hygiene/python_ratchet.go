@@ -51,7 +51,7 @@ func CheckNoNewPython(opts PythonRatchetOptions, stderr io.Writer) int {
 		problems = append(problems, checkTrackedManifestRatchet(root, manifestPath)...)
 		if opts.BaseRef != "" {
 			problems = append(problems, checkGitDiffRatchet(root, opts.BaseRef, false)...)
-		} else if refExists(root, "origin/main") {
+		} else if hasMergeBase(root, "origin/main", "HEAD") {
 			problems = append(problems, checkGitDiffRatchet(root, "origin/main", false)...)
 		}
 	}
@@ -241,8 +241,8 @@ func extractDiffPath(header string) string {
 	return header[idx+3:]
 }
 
-func refExists(root, ref string) bool {
-	_, err := runGit(root, "rev-parse", "--verify", "--quiet", ref)
+func hasMergeBase(root, baseRef, headRef string) bool {
+	_, err := runGit(root, "merge-base", baseRef, headRef)
 	return err == nil
 }
 

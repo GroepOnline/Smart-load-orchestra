@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "9660046c9171b7198ac71915b63631bc2bf7728f",
   "base_tree_sha": "9ae2d9405803a32377bbda3a2881b468b96ee776",
-  "diff_digest_sha256": "1fa61e7017f68d4cd1f83148acf55b4c1a2a972c0fdcb6639df5543dd307155a",
+  "diff_digest_sha256": "56e62edc07f429e3ee863a55809ab0851d9c9bcb976ceb33f2d1d8e7b1628de4",
   "checks": [
     "verify-gate"
   ],
@@ -125,12 +125,12 @@
     {
       "path": "tools/internal/hygiene/python_ratchet.go",
       "status": "A",
-      "sha256": "08d6af6ea18fc4027465a02406019758fe5cc93fcf83120afb8da7e435804cc3"
+      "sha256": "574cc73abb70a521dc797444afcf6e4f97aa9d864e38f3753d8cbe7d742536ab"
     },
     {
       "path": "tools/internal/hygiene/python_ratchet_test.go",
       "status": "A",
-      "sha256": "8b5ae4774c5c10013e035a86bc6c2371649114af61595e0be8ea0a5829f2e052"
+      "sha256": "f41c1d326a66f5975da4a02148f5131da4182564b0679ad0128cd76914146b42"
     }
   ],
   "proof_artifacts": [

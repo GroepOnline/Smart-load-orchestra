@@ -151,3 +151,47 @@ func TestScanWorkflowDiffIgnoresCommentsAndAllowsNonPython(t *testing.T) {
 		t.Fatalf("expected 0 hits, got %+v", hits)
 	}
 }
+
+func TestCheckNoNewPythonHandlesShallowOriginMainWithoutMergeBase(t *testing.T) {
+	t.Parallel()
+	dir := initTempGitRepo(t)
+
+	// Create a disjoint orphan commit and point refs/remotes/origin/main to it,
+	// mimicking a shallow CI checkout where origin/main exists without a merge base.
+	cmd := exec.Command("git", "commit-tree", "-m", "orphan origin/main", "HEAD^{tree}")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=Test",
+		"GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Test",
+		"GIT_COMMITTER_EMAIL=test@example.com",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git commit-tree: %v\n%s", err, out)
+	}
+	orphanSHA := strings.TrimSpace(string(out))
+	runGitCmd(t, dir, "update-ref", "refs/remotes/origin/main", orphanSHA)
+
+	var stderr bytes.Buffer
+	rc := CheckNoNewPython(PythonRatchetOptions{RepoRoot: dir}, &stderr)
+	if rc != 0 {
+		t.Fatalf("expected rc=0 when origin/main has no merge base and tracked files match manifest, got %d; stderr=%s", rc, stderr.String())
+	}
+
+	// Tracked manifest ratchet must still fail closed if an unallowlisted .py file is added.
+	if err := os.WriteFile(filepath.Join(dir, "unallowlisted.py"), []byte("print('nope')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, dir, "add", "unallowlisted.py")
+	runGitCmd(t, dir, "commit", "-q", "-m", "add unallowlisted py")
+
+	stderr.Reset()
+	rc = CheckNoNewPython(PythonRatchetOptions{RepoRoot: dir}, &stderr)
+	if rc == 0 {
+		t.Fatalf("expected non-zero exit for unallowlisted .py even without origin/main merge base")
+	}
+	if !strings.Contains(stderr.String(), "unallowlisted.py") {
+		t.Fatalf("expected stderr to mention unallowlisted.py, got: %s", stderr.String())
+	}
+}
