@@ -265,13 +265,15 @@ type IdempotencyStore interface {
 }
 
 type Dependencies struct {
-	Entities    domain.EntityStore
-	Logs        LogReader
-	Ledger      LedgerReader
-	Tickets     TicketStore
-	Idempotency IdempotencyStore
-	Replayer    DeadLetterReplayer
-	Clock       domain.Clock
+	Entities          domain.EntityStore
+	Logs              LogReader
+	Artifacts         ArtifactReader
+	Ledger            LedgerReader
+	Tickets           TicketStore
+	Idempotency       IdempotencyStore
+	Replayer          DeadLetterReplayer
+	ArtifactPresigner ArtifactDownloadPresigner
+	Clock             domain.Clock
 }
 
 func (d Dependencies) validate() error {

@@ -299,11 +299,7 @@ func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, 
 		return PresignedArtifact{}, 0, nil, err
 	}
 	if rec.Outcome == redisstore.IdemReplay {
-		var replayed PresignedArtifact
-		if err := json.Unmarshal(rec.Body, &replayed); err != nil {
-			return PresignedArtifact{}, 0, nil, ErrConflict
-		}
-		return replayed, rec.StatusCode, rec.Body, nil
+		return replayPresignedArtifact(rec)
 	}
 	var job domain.Job
 	if err := s.loadEntityJSON(ctx, domain.KindJob, m.before.JobID, &job); err != nil {
@@ -320,11 +316,31 @@ func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, 
 	})
 	if err != nil {
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
-		if errors.Is(err, storage.ErrInvalidPresignInput) {
-			return PresignedArtifact{}, 0, nil, fmt.Errorf("%w: %v", ErrUnprocessable, err)
-		}
+		return PresignedArtifact{}, 0, nil, translatePresignErr(err)
+	}
+	if err := s.recordAttemptArtifactIfPut(ctx, method, m.poolID, attemptID, artifactPath, presigned.StorageKey, job); err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
 		return PresignedArtifact{}, 0, nil, err
 	}
+	return s.commitPresignedArtifact(ctx, m, presigned)
+}
+
+func replayPresignedArtifact(rec redisstore.IdempotencyRecord) (PresignedArtifact, int, []byte, error) {
+	var replayed PresignedArtifact
+	if err := json.Unmarshal(rec.Body, &replayed); err != nil {
+		return PresignedArtifact{}, 0, nil, ErrConflict
+	}
+	return replayed, rec.StatusCode, rec.Body, nil
+}
+
+func translatePresignErr(err error) error {
+	if errors.Is(err, storage.ErrInvalidPresignInput) {
+		return fmt.Errorf("%w: %v", ErrUnprocessable, err)
+	}
+	return err
+}
+
+func (s *Service) commitPresignedArtifact(ctx context.Context, m attemptMutation, presigned PresignedArtifact) (PresignedArtifact, int, []byte, error) {
 	body, err := json.Marshal(presigned)
 	if err != nil {
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
@@ -335,6 +351,38 @@ func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, 
 		return PresignedArtifact{}, 0, nil, err
 	}
 	return presigned, http.StatusOK, body, nil
+}
+
+func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID, attemptID, artifactPath, storageKey string, job domain.Job) error {
+	if method != http.MethodPut {
+		return nil
+	}
+	artKey, err := redisstore.PoolAttemptArtifactsKey(poolID, attemptID)
+	if err != nil {
+		return fmt.Errorf("nodeapi: artifact index key: %w", err)
+	}
+	c, err := s.cmd(ctx, artKey)
+	if err != nil {
+		return fmt.Errorf("nodeapi: artifact index slot: %w", err)
+	}
+	raw, err := json.Marshal(redisstore.AttemptArtifactRecord{
+		ArtifactPath: artifactPath,
+		StorageKey:   storageKey,
+		JobID:        job.ID,
+		TenantID:     job.TenantID,
+		TrustTier:    job.TrustTier,
+		RecordedAt:   s.deps.Clock.Now().UTC(),
+	})
+	if err != nil {
+		return fmt.Errorf("nodeapi: encode artifact index record: %w", err)
+	}
+	if err := c.HSet(ctx, artKey, artifactPath, string(raw)).Err(); err != nil {
+		return fmt.Errorf("nodeapi: write artifact index: %w", err)
+	}
+	if err := c.PExpire(ctx, artKey, s.cfg.LogRetentionTTL).Err(); err != nil {
+		return fmt.Errorf("nodeapi: expire artifact index: %w", err)
+	}
+	return nil
 }
 
 // revokeAttemptCredentials performs best-effort token revocation on attempt
