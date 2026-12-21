@@ -76,14 +76,15 @@ func buildSloToolBinary(t *testing.T) string {
 func TestPhase1WorkflowsHaveZeroPython3References(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	// Note: tools/check-tooling-hygiene.sh intentionally retains a last-resort
-	// python3/PyYAML fallback when neither Go (slo-tool) nor mikefarah yq is
-	// available; its slo-tool-first precedence is verified in
-	// TestReleaseScriptsExecutableAndHygieneScript.
 	for _, rel := range []string{
 		".github/workflows/auto-tag.yml",
+		".github/workflows/error-to-insight.yml",
+		".github/workflows/flaky-nightly.yml",
+		".github/workflows/hygiene.yml",
 		".github/workflows/release.yml",
+		".github/workflows/sync-linear-notion.yml",
 		".github/workflows/verify.yml",
+		"tools/check-tooling-hygiene.sh",
 		"tools/test-perf-report.sh",
 	} {
 		raw, err := os.ReadFile(filepath.Join(root, rel))
@@ -433,10 +434,8 @@ func TestReleaseScriptsExecutableAndHygieneScript(t *testing.T) {
 	if !strings.Contains(hygieneText, ".github/workflows/*.yaml") {
 		t.Error("check-tooling-hygiene.sh must scan .github/workflows/*.yaml")
 	}
-	sloIdx := strings.Index(hygieneText, "check-workflow-perms")
-	pyIdx := strings.Index(hygieneText, "python3")
-	if sloIdx < 0 || (pyIdx >= 0 && sloIdx > pyIdx) {
-		t.Error("check-tooling-hygiene.sh must prefer slo-tool check-workflow-perms before any python3 fallback")
+	if !strings.Contains(hygieneText, "check-workflow-perms") {
+		t.Error("check-tooling-hygiene.sh must invoke slo-tool check-workflow-perms")
 	}
 
 	// Verify a failed slo-tool go build reports the build error without also emitting
@@ -465,7 +464,7 @@ func TestReleaseScriptsExecutableAndHygieneScript(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stubBin, "go"), []byte("#!/usr/bin/env bash\necho 'simulated build error' >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"ruff", "shellcheck", "actionlint"} {
+	for _, tool := range []string{"shellcheck", "actionlint"} {
 		if err := os.WriteFile(filepath.Join(stubBin, tool), []byte("#!/usr/bin/env bash\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}

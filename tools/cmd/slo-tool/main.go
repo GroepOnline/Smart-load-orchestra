@@ -49,6 +49,7 @@ func subcommands() map[string]subcommandFunc {
 		"sync-linear":                    func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncLinear(a, o, e) },
 		"sync-notion":                    func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncNotion(a, o, e) },
 		"sync-report":                    func(a []string, _ io.Reader, _, e io.Writer) int { return runSyncReport(a, e) },
+		"learn":                          func(a []string, _ io.Reader, o, e io.Writer) int { return runLearn(a, o, e) },
 	}
 }
 
@@ -90,6 +91,14 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  check-ci03-shadow-canary       Validate CI-03 shadow canary contract alignment")
 	_, _ = fmt.Fprintln(w, "  check-ci03-shadow-coverage     Validate CI-03 shadow cohort coverage")
 	_, _ = fmt.Fprintln(w, "  generate-ci03-shadow-fixtures  Generate or validate CI-03 shadow fixtures")
+	_, _ = fmt.Fprintln(w, "  sentinel-classify              Fail-open draft-PR verification sentinel classifier")
+	_, _ = fmt.Fprintln(w, "  sentinel-collect               Collect workflow, dispatch, and Sentry error events")
+	_, _ = fmt.Fprintln(w, "  sentinel-summary               Publish error-to-insight Markdown job summary")
+	_, _ = fmt.Fprintln(w, "  sync-meta                      Extract GitHub event metadata and Linear issue IDs")
+	_, _ = fmt.Fprintln(w, "  sync-linear                    Post status comments to referenced Linear issues")
+	_, _ = fmt.Fprintln(w, "  sync-notion                    Append changelog entry to Notion spec page")
+	_, _ = fmt.Fprintln(w, "  sync-report                    Report Linear/Notion sync outcome and rerun guard")
+	_, _ = fmt.Fprintln(w, "  learn                          Manage two-layer CHANGELOG / LEARNED / operations.log")
 }
 
 func newFlagSet(name string, stderr io.Writer) *pflag.FlagSet {

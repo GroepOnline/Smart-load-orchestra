@@ -48,7 +48,6 @@ func TestNightlyFlakyWorkflowInstallsToolingLintersBeforeTests(t *testing.T) {
 	}
 
 	for _, action := range []string{
-		"./.github/actions/test-python",
 		"./.github/actions/install-tooling-linters",
 	} {
 		actionIdx, exists := usesIndices[action]
