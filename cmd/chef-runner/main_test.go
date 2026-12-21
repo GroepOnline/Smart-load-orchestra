@@ -514,12 +514,41 @@ func TestRunAttemptDerivationValidation(t *testing.T) {
 	timeoutArgs = append(timeoutArgs,
 		"--workspace-root", workspaceRoot,
 		"--git-base-url", "file:///tmp",
-		"--repo-materialize-timeout-ms", "1000", "--toolchain-probe-timeout-ms", "500",
+		"--repo-materialize-timeout-ms", "-1", "--toolchain-probe-timeout-ms", "500",
 		"--exec-env-allow", "PATH",
 	)
 	code, _, errOut = runCLI(t, timeoutArgs...)
-	if code != 2 || !strings.Contains(errOut, "lower than running_lease_ttl_ms") {
+	if code != 2 || !strings.Contains(errOut, "--repo-materialize-timeout-ms must be positive") {
 		t.Fatalf("timeout code=%d err=%q", code, errOut)
+	}
+}
+
+func TestValidateDerivationTimeoutsAllowsExceedingRunningLeaseTTL(t *testing.T) {
+	t.Parallel()
+	valid := []derivationCLIInput{
+		{repoMaterializeMS: 45000, toolchainProbeMS: 45000},
+		{repoMaterializeMS: 120000, toolchainProbeMS: 60000},
+		{repoMaterializeMS: 1, toolchainProbeMS: 1},
+	}
+	for _, in := range valid {
+		if err := validateDerivationTimeouts(in); err != nil {
+			t.Fatalf("validateDerivationTimeouts(%+v) = %v, want nil", in, err)
+		}
+	}
+	invalid := []struct {
+		in   derivationCLIInput
+		want string
+	}{
+		{in: derivationCLIInput{repoMaterializeMS: 0, toolchainProbeMS: 1000}, want: "--repo-materialize-timeout-ms must be positive"},
+		{in: derivationCLIInput{repoMaterializeMS: -5, toolchainProbeMS: 1000}, want: "--repo-materialize-timeout-ms must be positive"},
+		{in: derivationCLIInput{repoMaterializeMS: 1000, toolchainProbeMS: 0}, want: "--toolchain-probe-timeout-ms must be positive"},
+		{in: derivationCLIInput{repoMaterializeMS: 1000, toolchainProbeMS: -10}, want: "--toolchain-probe-timeout-ms must be positive"},
+	}
+	for _, tc := range invalid {
+		err := validateDerivationTimeouts(tc.in)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("validateDerivationTimeouts(%+v) = %v, want substring %q", tc.in, err, tc.want)
+		}
 	}
 }
 

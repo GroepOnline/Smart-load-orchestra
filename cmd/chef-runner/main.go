@@ -386,20 +386,20 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 	if endpointsRaw == "" || systemID == "" || (tokenFile == "" && !hasOAuthURL && !hasEnvToken) {
 		return in, fmt.Errorf("--node-endpoints, --system-id and one of --token-file, %s, or --oauth-token-url/%s are required", auth.EnvAuthToken, auth.EnvAuthTokenURL)
 	}
-	if err := validateDerivationInput(derivation, policy); err != nil {
+	if err := validateDerivationInput(derivation); err != nil {
 		return in, err
 	}
 	return in, nil
 }
 
-func validateDerivationInput(in derivationCLIInput, policy runtime.RuntimePolicy) error {
+func validateDerivationInput(in derivationCLIInput) error {
 	if err := validateDerivationMode(in); err != nil || !in.enabled {
 		return err
 	}
 	if err := validateDerivationRequiredFlags(in); err != nil {
 		return err
 	}
-	return validateDerivationTimeouts(in, policy)
+	return validateDerivationTimeouts(in)
 }
 
 func validateDerivationMode(in derivationCLIInput) error {
@@ -417,13 +417,12 @@ func validateDerivationRequiredFlags(in derivationCLIInput) error {
 	return nil
 }
 
-func validateDerivationTimeouts(in derivationCLIInput, policy runtime.RuntimePolicy) error {
-	runningLease := time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond
-	if in.repoMaterializeMS < 0 || time.Duration(in.repoMaterializeMS)*time.Millisecond >= runningLease {
-		return fmt.Errorf("--repo-materialize-timeout-ms must be positive and lower than running_lease_ttl_ms")
+func validateDerivationTimeouts(in derivationCLIInput) error {
+	if in.repoMaterializeMS <= 0 || time.Duration(in.repoMaterializeMS)*time.Millisecond/time.Millisecond != time.Duration(in.repoMaterializeMS) {
+		return fmt.Errorf("--repo-materialize-timeout-ms must be positive")
 	}
-	if in.toolchainProbeMS < 0 || time.Duration(in.toolchainProbeMS)*time.Millisecond >= runningLease {
-		return fmt.Errorf("--toolchain-probe-timeout-ms must be positive and lower than running_lease_ttl_ms")
+	if in.toolchainProbeMS <= 0 || time.Duration(in.toolchainProbeMS)*time.Millisecond/time.Millisecond != time.Duration(in.toolchainProbeMS) {
+		return fmt.Errorf("--toolchain-probe-timeout-ms must be positive")
 	}
 	return nil
 }

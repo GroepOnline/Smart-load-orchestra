@@ -10,7 +10,7 @@
     "cmd/chef-bridge/workflow_classification.go": 605,
     "cmd/chef-bridge/workflow_filter.go": 616,
     "cmd/chef-bridge/workflow_if.go": 546,
-    "cmd/chef-runner/main.go": 703,
+    "cmd/chef-runner/main.go": 702,
     "cmd/chef-server/control_plane.go": 757,
     "cmd/chef-server/main.go": 628,
     "internal/auth/broker.go": 690,
@@ -32,7 +32,7 @@
     "internal/redisstore/store.go": 726,
     "internal/runtime/materialize.go": 581,
     "internal/runtime/node.go": 804,
-    "internal/runtime/runner.go": 903,
+    "internal/runtime/runner.go": 893,
     "internal/storage/presign.go": 630,
     "internal/telemetryapi/service.go": 918,
     "tools/verify-manifest/main.go": 813
