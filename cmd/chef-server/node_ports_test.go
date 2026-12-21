@@ -24,6 +24,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -467,5 +468,98 @@ func TestBuildNodeCredentialBrokerClosesVaultOnError(t *testing.T) {
 	t.Setenv("CHEF_SECRET_FILE_ROOT", filepath.Join(t.TempDir(), "nonexistent-root"))
 	if _, _, err := buildNodeCredentialBroker(cfg, contract, pin, redisstore.Pin{}); err == nil {
 		t.Fatal("expected NewResolver error for nonexistent CHEF_SECRET_FILE_ROOT")
+	}
+}
+
+func TestBuildTelemetryArtifactPresigner(t *testing.T) {
+	cfg, err := loadControlPlaneFile("../../configs/control-plane.json")
+	if err != nil {
+		t.Fatalf("loadControlPlaneFile: %v", err)
+	}
+
+	// Unset CHEF_STORAGE_ENDPOINT returns (nil, nil) so telemetry plane returns 501.
+	t.Setenv("CHEF_STORAGE_ENDPOINT", "")
+	p, err := buildTelemetryArtifactPresigner(cfg)
+	if err != nil || p != nil {
+		t.Fatalf("unset endpoint=(%v,%v), want (nil,nil)", p, err)
+	}
+
+	var capturedPolicy string
+	stsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		capturedPolicy = r.FormValue("Policy")
+		w.Header().Set("Content-Type", "text/xml")
+		_, _ = fmt.Fprintf(w, `<AssumeRoleResponse><AssumeRoleResult><Credentials>
+			<AccessKeyId>ASIAEXAMPLE</AccessKeyId>
+			<SecretAccessKey>secret</SecretAccessKey>
+			<SessionToken>token</SessionToken>
+			<Expiration>%s</Expiration>
+		</Credentials></AssumeRoleResult></AssumeRoleResponse>`, time.Now().UTC().Add(time.Hour).Format(time.RFC3339))
+	}))
+	defer stsSrv.Close()
+
+	t.Setenv("CHEF_STORAGE_ENDPOINT", "https://s3.example.test")
+	t.Setenv("CHEF_STORAGE_BUCKET", "chef-artifacts")
+	t.Setenv("CHEF_STORAGE_REGION", "eu-central-1")
+	t.Setenv("CHEF_STORAGE_STS_ENDPOINT", stsSrv.URL)
+	t.Setenv("CHEF_STORAGE_STS_ROLE_ARN", "arn:aws:iam::123456789012:role/chef-storage")
+	t.Setenv("CHEF_STORAGE_ACCESS_KEY_ID", "AKIAEXAMPLE")
+	t.Setenv("CHEF_STORAGE_SECRET_ACCESS_KEY", "base-secret")
+	t.Setenv("CHEF_STORAGE_USE_PATH_STYLE", "true")
+
+	badCfg := cfg
+	badCfg.Node.StorageSTSTimeoutMS = 0
+	if _, err := buildTelemetryArtifactPresigner(badCfg); err == nil {
+		t.Fatal("expected error for non-positive StorageSTSTimeoutMS")
+	}
+	badCfg = cfg
+	badCfg.Node.StoragePresignTTLSec = 0
+	if _, err := buildTelemetryArtifactPresigner(badCfg); err == nil {
+		t.Fatal("expected error for non-positive StoragePresignTTLSec")
+	}
+
+	p, err = buildTelemetryArtifactPresigner(cfg)
+	if err != nil || p == nil {
+		t.Fatalf("buildTelemetryArtifactPresigner=(%v,%v), want non-nil", p, err)
+	}
+	dl, err := p.PresignArtifactDownload(context.Background(), telemetryapi.ArtifactDownloadRequest{
+		AttemptID:    "att_1",
+		JobID:        "job_1",
+		TenantID:     "tenant-a",
+		TrustTier:    "trusted",
+		ArtifactPath: "reports/junit.xml",
+	})
+	if err != nil {
+		t.Fatalf("PresignArtifactDownload err=%v", err)
+	}
+	if !strings.Contains(dl.URL, "/chef-artifacts/"+cfg.Node.StorageTrustedPrefix+"/tenant-a/reports/junit.xml") {
+		t.Fatalf("unexpected presigned URL: %s", dl.URL)
+	}
+	if !strings.Contains(capturedPolicy, `"s3:GetObject"`) || strings.Contains(capturedPolicy, `"s3:PutObject"`) {
+		t.Fatalf("telemetry STS policy must allow only s3:GetObject, got: %s", capturedPolicy)
+	}
+
+	// Verify node presigner adapter also populates internal StorageKey.
+	nodeP, err := buildNodeArtifactPresigner(cfg, offlineContract{RunningLeaseTTLMS: 45000})
+	if err != nil || nodeP == nil {
+		t.Fatalf("buildNodeArtifactPresigner=(%v,%v)", nodeP, err)
+	}
+	putRes, err := nodeP.PresignArtifact(context.Background(), nodeapi.ArtifactPresignRequest{
+		AttemptID:    "att_1",
+		JobID:        "job_1",
+		TenantID:     "tenant-a",
+		TrustTier:    "trusted",
+		ArtifactPath: "reports/junit.xml",
+		Method:       http.MethodPut,
+	})
+	if err != nil {
+		t.Fatalf("node PresignArtifact err=%v", err)
+	}
+	wantKey := cfg.Node.StorageTrustedPrefix + "/tenant-a/reports/junit.xml"
+	if putRes.StorageKey != wantKey {
+		t.Fatalf("StorageKey=%q, want %q", putRes.StorageKey, wantKey)
 	}
 }

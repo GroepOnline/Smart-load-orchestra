@@ -37,10 +37,20 @@ def generate(source):
         ]
     )
     operations = {operation: (method.upper(), route) for method, route, operation in routes}
+    wrappers = dict(re.findall(
+        r'func \(siw \*ServerInterfaceWrapper\) (\w+)\([^\n]+\{(.*?)^\}', source, re.M | re.S
+    ))
+    req_queries = {
+        operation: re.findall(r'Required query parameter "([^"]+)"', wrappers.get(operation, ""))
+        for operation in operations
+    }
     for response, operation in visits:
         code = re.match(r"(\d{3}|default)", response.removeprefix(operation))[0]
         method, route = operations[operation]
         route = re.sub(r"\{\w+\}", "m0", route)
+        if req_queries.get(operation):
+            q = "&".join(f"{name}=m0" for name in req_queries[operation])
+            route = f"{route}?{q}"
         value = ""
         if code == "default":
             code = "500"
@@ -61,7 +71,9 @@ def generate(source):
             "seen := map[string]bool{}",
             "for _, tc := range cases {",
             't.Run(tc.operation+"_"+http.StatusText(tc.status), func(t *testing.T) {',
-            'req := httptest.NewRequest(tc.method, tc.path+"?cursor=m0&dry_run=true", strings.NewReader("{}"))',
+            'sep := "?"',
+            'if strings.Contains(tc.path, "?") { sep = "&" }',
+            'req := httptest.NewRequest(tc.method, tc.path+sep+"cursor=m0&dry_run=true", strings.NewReader("{}"))',
             'req.Header.Set("Idempotency-Key", "m0-fixture")',
             'req.Header.Set("If-Match", "\\\"rev-1\\\"")',
             'req.Header.Set("If-None-Match", "*")',
@@ -108,9 +120,6 @@ def generate(source):
         "cases := []struct {name, method, path, body, duplicate, missing string}{",
     ])
     bodies = set(re.findall(r'var body (\w+)JSONRequestBody', source))
-    wrappers = dict(re.findall(
-        r'func \(siw \*ServerInterfaceWrapper\) (\w+)\([^\n]+\{(.*?)^\}', source, re.M | re.S
-    ))
     for operation, (method, route) in operations.items():
         route = re.sub(r"\{\w+\}", "m0", route)
         if operation in bodies:

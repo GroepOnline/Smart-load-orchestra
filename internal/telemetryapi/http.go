@@ -115,6 +115,24 @@ func (t *transport) GetAttemptLogs(w http.ResponseWriter, r *http.Request, attId
 	problem.WriteJSON(w, http.StatusOK, telemetryhttp.GetAttemptLogs200JSONResponse{Items: page.Items, NextCursor: page.Next})
 }
 
+func (t *transport) ListAttemptArtifacts(w http.ResponseWriter, r *http.Request, attId string, params telemetryhttp.ListAttemptArtifactsParams) {
+	page, err := t.svc.ListAttemptArtifacts(r.Context(), attId, params.Cursor)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, telemetryhttp.ListAttemptArtifacts200JSONResponse{Items: page.Items, NextCursor: page.Next})
+}
+
+func (t *transport) DownloadAttemptArtifact(w http.ResponseWriter, r *http.Request, attId string, params telemetryhttp.DownloadAttemptArtifactParams) {
+	dl, err := t.svc.DownloadAttemptArtifact(r.Context(), attId, params.Path)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, dl)
+}
+
 func (t *transport) ListAudit(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListAuditParams) {
 	page, err := t.svc.ListAudit(r.Context(), params.Cursor)
 	if err != nil {

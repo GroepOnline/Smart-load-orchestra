@@ -59,6 +59,7 @@ var commands = map[string]commandFunc{
 	"system":              systemCmd,
 	"enrollment":          enrollmentCmd,
 	"logs":                logsCmd,
+	"artifacts":           artifactsCmd,
 	"dlq":                 dlqCmd,
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
 	"import-config":       importConfigCmd,
@@ -115,6 +116,7 @@ Commands:
   system       Inspect, list, pause, resume, drain, approve, reject, or test a system
   enrollment   List, inspect, approve (with optional --preflight), or reject node enrollments
   logs         Inspect or follow attempt logs
+  artifacts    List or download attempt build artifacts
   dlq          List dead-lettered webhook deliveries or replay them
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
