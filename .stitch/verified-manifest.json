@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "503e0ed8b4e6dc900ebff5917035c75f89e25c35",
-  "base_tree_sha": "87dde9cb660505423010f91551d917283474b37f",
-  "diff_digest_sha256": "b287232bb210d68861dc1bab044b35f3e01cb9da4363d6a65540587e199d1abf",
+  "base_sha": "4626d6cdecc03a21de0593254b083bac9f2c0145",
+  "base_tree_sha": "905c229225e923fff6fe8219012365bc8b3c4ad8",
+  "diff_digest_sha256": "ca2c989789e2a5701452ac1135331b28f729b62f33d8d637b4d539977d3c3c42",
   "checks": [
     "domain-proof",
     "go-build",
@@ -16,6 +16,7 @@
     "gofmt",
     "govulncheck",
     "secret-hygiene",
+    "verify-cluster",
     "verify-lint",
     "verify-openapi",
     "verify-unit-pbt-cov"
@@ -144,12 +145,12 @@
     {
       "path": "internal/redisstore/entity_store.go",
       "status": "M",
-      "sha256": "b0d3ddfdd7db220e5d47def002c4f8abe1b0834d9d7a1edc431f122363f8c7a3"
+      "sha256": "91ad11888e92197f8054f58cbf291cdd7d5ac662e93d6aea115708ad2bd10fb5"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "A",
-      "sha256": "5775351015a62fdb3a91cf4db402df4611d60c5cf998f9b000d415159cc9cc60"
+      "sha256": "6f5d2ff179a7e453593a7aa9226a052a119e08ce268c2f98b4a02d15a7a1637c"
     },
     {
       "path": "tools/check-file-budgets/main.go",
