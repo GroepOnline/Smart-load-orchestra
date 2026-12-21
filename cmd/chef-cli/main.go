@@ -51,6 +51,7 @@ var commands = map[string]commandFunc{
 	"migrate-config":      migrateConfigCmd,
 	"import-ci-runners":   importCIRunnersCmd,
 	"insight":             insightCmd,
+	"tailscale-drift":     tailscaleDriftCmd,
 	"register-toolchains": registerToolchainsCmd,
 	"health":              fixedGetCmd("/healthz"),
 	"ready":               fixedGetCmd("/readyz"),
@@ -108,6 +109,7 @@ Commands:
   migrate-config   Upgrade a config document to the current schema version (dry-run only)
   import-ci-runners  Map source inventory documents into entities (dry-run only)
   insight      Aggregate error signals into deduplicated GitHub issue plans
+  tailscale-drift  Probe Tailscale fleet and ACL policy drift via chefgroep-auth
   register-toolchains  Probe node/python/rust/go exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz

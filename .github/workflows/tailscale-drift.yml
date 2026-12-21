@@ -1,0 +1,85 @@
+name: Tailscale Drift Prober
+
+# Runs `chef-cli tailscale-drift` daily against chefgroep-auth's scoped
+# `tailscale:read` endpoints and pipes findings into `chef-cli insight` so
+# expiring server keys, outdated online clients, duplicate/retired nodes, or
+# ACL policy drift open or update deduplicated tracking issues.
+
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tailscale-drift-prober
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Probe Tailscale fleet and policy drift
+    # Skips cleanly until an operator configures AUTH_TAILSCALE_GITOPS_ORIGIN.
+    if: vars.AUTH_TAILSCALE_GITOPS_ORIGIN != ''
+    permissions:
+      # Read repository files to build chef-cli.
+      contents: read
+      # Open or update deduplicated drift insight issues via chef-cli insight.
+      issues: write
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPOSITORY: ${{ github.repository }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      AUTH_TAILSCALE_GITOPS_ORIGIN: ${{ vars.AUTH_TAILSCALE_GITOPS_ORIGIN }}
+      AUTH_TAILSCALE_TEST_TOKEN: ${{ secrets.AUTH_TAILSCALE_TEST_TOKEN }}
+      TAILSCALE_DRIFT_TARGET: ${{ vars.TAILSCALE_DRIFT_TARGET }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build chef-cli
+        run: CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/bin/chef-cli" ./cmd/chef-cli
+
+      - name: Run Tailscale drift prober
+        run: |
+          set -euo pipefail
+          if [ -z "${AUTH_TAILSCALE_TEST_TOKEN}" ]; then
+            echo "::warning::AUTH_TAILSCALE_TEST_TOKEN is unset; skipping Tailscale drift probe"
+            exit 0
+          fi
+          mkdir -p "${RUNNER_TEMP}/tailscale-drift"
+          args=(--token-env AUTH_TAILSCALE_TEST_TOKEN)
+          if [ -n "${TAILSCALE_DRIFT_TARGET}" ]; then
+            args+=(--target "${TAILSCALE_DRIFT_TARGET}")
+          fi
+          "${RUNNER_TEMP}/bin/chef-cli" tailscale-drift "${args[@]}" \
+            > "${RUNNER_TEMP}/tailscale-drift/report.json"
+
+      - name: Sync drift findings to GitHub issues
+        run: |
+          set -euo pipefail
+          report="${RUNNER_TEMP}/tailscale-drift/report.json"
+          if [ ! -s "${report}" ]; then
+            echo "No Tailscale drift report generated; nothing to triage."
+            exit 0
+          fi
+          "${RUNNER_TEMP}/bin/chef-cli" insight \
+            --token-env GH_TOKEN \
+            --repo "${REPOSITORY}" \
+            --branch "${DEFAULT_BRANCH}" \
+            --apply \
+            --label insight:auto \
+            --labels tailscale-drift \
+            --input "alertmanager=${report}" \
+            | tee "${RUNNER_TEMP}/tailscale-drift/insight-summary.json"
