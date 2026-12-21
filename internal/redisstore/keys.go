@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -72,6 +73,27 @@ func PoolAttemptKey(poolID, attemptID string) (string, error) {
 		return "", err
 	}
 	return base + ":att:" + attemptID, nil
+}
+
+// PoolAttemptArtifactsKey is the {pool:<pid>}:att:<aid>:artifacts hash
+// indexing PUT-presigned build artifacts for an attempt in the same pool slot.
+func PoolAttemptArtifactsKey(poolID, attemptID string) (string, error) {
+	attKey, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return "", err
+	}
+	return attKey + ":artifacts", nil
+}
+
+// AttemptArtifactRecord is the JSON metadata stored per artifact_path field in
+// {pool:<pid>}:att:<aid>:artifacts when a worker presigns a PUT upload.
+type AttemptArtifactRecord struct {
+	ArtifactPath string    `json:"artifact_path"`
+	StorageKey   string    `json:"storage_key"`
+	JobID        string    `json:"job_id"`
+	TenantID     string    `json:"tenant_id"`
+	TrustTier    string    `json:"trust_tier"`
+	RecordedAt   time.Time `json:"recorded_at"`
 }
 
 // PoolLeasesKey is the {pool:<pid>}:leases zset (attempt_id -> lease expiry).

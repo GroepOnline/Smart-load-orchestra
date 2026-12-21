@@ -519,7 +519,11 @@ func TestStrictTransportResponses(t *testing.T) {
 	seen := map[string]bool{}
 	for _, tc := range cases {
 		t.Run(tc.operation+"_"+http.StatusText(tc.status), func(t *testing.T) {
-			req := httptest.NewRequest(tc.method, tc.path+"?cursor=m0&dry_run=true", strings.NewReader("{}"))
+			sep := "?"
+			if strings.Contains(tc.path, "?") {
+				sep = "&"
+			}
+			req := httptest.NewRequest(tc.method, tc.path+sep+"cursor=m0&dry_run=true", strings.NewReader("{}"))
 			req.Header.Set("Idempotency-Key", "m0-fixture")
 			req.Header.Set("If-Match", "\"rev-1\"")
 			req.Header.Set("If-None-Match", "*")

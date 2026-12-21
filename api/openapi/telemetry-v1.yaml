@@ -292,6 +292,93 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/attempts/{attId}/artifacts:
+    get:
+      operationId: ListAttemptArtifacts
+      summary: List Attempt Artifacts
+      description: List indexed build artifacts recorded for a running or completed attempt with deterministic cursor pagination.
+      tags:
+        - telemetry
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AttemptArtifact'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/attempts/{attId}/artifacts/download:
+    get:
+      operationId: DownloadAttemptArtifact
+      summary: Download Attempt Artifact
+      description: Issue a short-lived read-only presigned GET URL for an indexed artifact belonging to the attempt.
+      tags:
+        - telemetry
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: query
+          description: Relative artifact path recorded in the attempt artifact index.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtifactDownload'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/telemetry/ledger:
     get:
       operationId: ListLedger
@@ -1336,6 +1423,52 @@ components:
         - payload_sha256
         - payload_bytes
       additionalProperties: false
+    AttemptArtifact:
+      description: Indexed build artifact metadata recorded when an attempt presigns an upload.
+      type: object
+      properties:
+        artifact_path:
+          type: string
+          minLength: 1
+        storage_key:
+          type: string
+        job_id:
+          type: string
+        tenant_id:
+          type: string
+        trust_tier:
+          type: string
+        recorded_at:
+          type: string
+          format: date-time
+          pattern: Z$
+      required:
+        - artifact_path
+        - storage_key
+        - job_id
+        - tenant_id
+        - trust_tier
+        - recorded_at
+      additionalProperties: false
+    ArtifactDownload:
+      description: Short-lived read-only presigned object-storage download URL for an indexed attempt artifact.
+      type: object
+      properties:
+        artifact_path:
+          type: string
+          minLength: 1
+        url:
+          type: string
+          format: uri
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
+      required:
+        - artifact_path
+        - url
+        - expires_at
+      additionalProperties: false
   responses:
     BadRequest:
       description: Invalid request or missing idempotency key.
@@ -1381,6 +1514,12 @@ components:
             $ref: '#/components/schemas/Problem'
     IntrospectionUnavailable:
       description: Configured token introspection unavailable.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotImplemented:
+      description: Backing service unavailable or not configured.
       content:
         application/problem+json:
           schema:
