@@ -44,6 +44,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runExtractImageDigest(rest, stdout, stderr)
 	case "check-workflow-perms":
 		return runCheckWorkflowPerms(rest, stderr)
+	case "check-no-new-python":
+		return runCheckNoNewPython(rest, stderr)
+	case "check-ci03-shadow-canary":
+		return runCheckCI03ShadowCanary(rest, stdout, stderr)
+	case "check-ci03-shadow-coverage":
+		return runCheckCI03ShadowCoverage(rest, stdout, stderr)
+	case "generate-ci03-shadow-fixtures":
+		return runGenerateCI03ShadowFixtures(rest, stdout, stderr)
+	case "bench-dispatch-truncated":
+		return runBenchDispatchTruncated(rest, stdout, stderr)
 	case "test-perf-report":
 		return runTestPerfReport(rest, stdout, stderr)
 	case "-h", "--help", "help":
@@ -59,15 +69,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Usage: slo-tool <subcommand> [flags]")
 	_, _ = fmt.Fprintln(w, "Subcommands:")
-	_, _ = fmt.Fprintln(w, "  next-semver               Compute next SemVer tag from Conventional Commits")
-	_, _ = fmt.Fprintln(w, "  release-evidence          Validate release check-runs or milestone evidence")
-	_, _ = fmt.Fprintln(w, "  write-milestone-evidence  Write canonical milestone-evidence.json")
-	_, _ = fmt.Fprintln(w, "  sort-workflow-runs        Sort GitHub workflow runs JSONL newest-first")
-	_, _ = fmt.Fprintln(w, "  ghcr-check-tags           Verify required GHCR OCI image tags exist")
-	_, _ = fmt.Fprintln(w, "  highest-stable            Check if version is the highest stable SemVer tag")
-	_, _ = fmt.Fprintln(w, "  extract-image-digest      Extract containerimage.digest from buildx metadata")
-	_, _ = fmt.Fprintln(w, "  check-workflow-perms      Fail if workflows declare top-level write permissions")
-	_, _ = fmt.Fprintln(w, "  test-perf-report          Summarize go test -json output and slowest tests")
+	_, _ = fmt.Fprintln(w, "  next-semver                    Compute next SemVer tag from Conventional Commits")
+	_, _ = fmt.Fprintln(w, "  release-evidence               Validate release check-runs or milestone evidence")
+	_, _ = fmt.Fprintln(w, "  write-milestone-evidence       Write canonical milestone-evidence.json")
+	_, _ = fmt.Fprintln(w, "  sort-workflow-runs             Sort GitHub workflow runs JSONL newest-first")
+	_, _ = fmt.Fprintln(w, "  ghcr-check-tags                Verify required GHCR OCI image tags exist")
+	_, _ = fmt.Fprintln(w, "  highest-stable                 Check if version is the highest stable SemVer tag")
+	_, _ = fmt.Fprintln(w, "  extract-image-digest           Extract containerimage.digest from buildx metadata")
+	_, _ = fmt.Fprintln(w, "  check-workflow-perms           Fail if workflows declare top-level write permissions")
+	_, _ = fmt.Fprintln(w, "  check-no-new-python            Enforce no-new-Python ratchet across files and workflows")
+	_, _ = fmt.Fprintln(w, "  check-ci03-shadow-canary       Validate CI-03 shadow cohort and canary policy alignment")
+	_, _ = fmt.Fprintln(w, "  check-ci03-shadow-coverage     Validate CI-03 shadow required-gate coverage")
+	_, _ = fmt.Fprintln(w, "  generate-ci03-shadow-fixtures  Generate or validate CI-03 shadow parity fixtures")
+	_, _ = fmt.Fprintln(w, "  bench-dispatch-truncated       Measure median wall time for dispatch truncation test")
+	_, _ = fmt.Fprintln(w, "  test-perf-report               Summarize go test -json output and slowest tests")
 }
 
 func newFlagSet(name string, stderr io.Writer) *pflag.FlagSet {
