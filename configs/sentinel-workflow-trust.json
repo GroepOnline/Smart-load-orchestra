@@ -5,9 +5,11 @@
     ".github/workflows/hygiene.yml": "a72a8ad48861358b598b2095674c5d7f38f3e14ad302a89b80dec4f94bcb9cc2"
   },
   "contract_workflows": {
-    ".github/workflows/error-to-insight.yml": "4b9c0b19125b4a885e1e473fd2b98b7f02f75b24795c34861314c8eb598834ce"
+    ".github/workflows/error-to-insight.yml": "ec91b889fdb216e03c9459040f497118f6008e385cbdf17f9bfa1a8e2522109b"
   },
   "contract_scripts": {
-    "scripts/error_to_insight_sentinel.py": "8a7702b303183435c60889f574cbc682d05a5275ae7ef2f58956d163dbf3f209"
+    "tools/internal/sentinel/trust.go": "74195ec024d6e2b15546a92227a673918b7500c614d605595fdde05c11fa79df",
+    "tools/internal/sentinel/classify.go": "03392eb79d9c016ff4efaed326d72625c8ca0fe79324c4a62445a82376c1f4e9",
+    "tools/internal/sentinel/collect.go": "ad540e37b11ed98d995586826b2be3f3e77fe878078d991ce78b85dd14b288f2"
   }
 }

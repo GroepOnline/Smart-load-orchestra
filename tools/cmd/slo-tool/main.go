@@ -42,6 +42,13 @@ func subcommands() map[string]subcommandFunc {
 		"check-ci03-shadow-canary":       func(a []string, _ io.Reader, o, e io.Writer) int { return runCheckCI03ShadowCanary(a, o, e) },
 		"check-ci03-shadow-coverage":     func(a []string, _ io.Reader, o, e io.Writer) int { return runCheckCI03ShadowCoverage(a, o, e) },
 		"generate-ci03-shadow-fixtures":  func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateCI03ShadowFixtures(a, o, e) },
+		"sentinel-classify":              func(a []string, _ io.Reader, o, e io.Writer) int { return runSentinelClassify(a, o, e) },
+		"sentinel-collect":               func(a []string, _ io.Reader, o, e io.Writer) int { return runSentinelCollect(a, o, e) },
+		"sentinel-summary":               func(a []string, _ io.Reader, _, e io.Writer) int { return runSentinelSummary(a, e) },
+		"sync-meta":                      func(a []string, _ io.Reader, _, e io.Writer) int { return runSyncMeta(a, e) },
+		"sync-linear":                    func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncLinear(a, o, e) },
+		"sync-notion":                    func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncNotion(a, o, e) },
+		"sync-report":                    func(a []string, _ io.Reader, _, e io.Writer) int { return runSyncReport(a, e) },
 	}
 }
 
