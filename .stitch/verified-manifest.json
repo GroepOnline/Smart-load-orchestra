@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "b8424e21de73f8a9df14285b07460b1588151a5e",
-  "base_tree_sha": "7f28cac016af6019c79b37db200179231e7d789c",
-  "diff_digest_sha256": "7caae0829835f36563ec44e0f8422f897463326b5290e7a507c9ee11f7b1875b",
+  "base_sha": "2e93ea20ed5d6b6451eeb2913ccad633405f35ef",
+  "base_tree_sha": "08fa526e50c03b2acd8337bea73af461e444e9a8",
+  "diff_digest_sha256": "d6a7b21f9b5414d6383fbed1c3212eeede1ae4506ad529cfd5d38e0934060102",
   "checks": [
     "build",
     "golangci-lint",
@@ -29,17 +29,17 @@
     {
       "path": "cmd/chef-server/control_plane_test.go",
       "status": "M",
-      "sha256": "930a36e2ed8b93896c90a0f085c40ab085265928de71fd12d66a96009d239176"
+      "sha256": "a1e145e234925bd2c03531e7fc0bc39b295c06799e38a2f9290956769a56daf1"
     },
     {
       "path": "cmd/chef-server/main.go",
       "status": "M",
-      "sha256": "e830c87a8674d95c90179e8b8dc98e08f12aa491b5865d531568a0366948ed12"
+      "sha256": "f81d36175c5e4703731d71ac68761e77d84af7de4ed15e16da2f635525236856"
     },
     {
       "path": "cmd/chef-server/main_test.go",
       "status": "M",
-      "sha256": "c006004f52e0a70ed066461cb2d8c1b2bb93df952f159f822e4a36220e915a7d"
+      "sha256": "cd7f8b20a88ca2ef2d371a85294cb6625f86bcaa9f512e47bed811045749f008"
     },
     {
       "path": "internal/nodeapi/http.go",
