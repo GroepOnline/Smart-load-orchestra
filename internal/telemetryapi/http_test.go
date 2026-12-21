@@ -53,7 +53,9 @@ func TestWriteProblemMappingsAndInternalDetail(t *testing.T) {
 		code   string
 	}{
 		{ErrBadRequest, 400, "ERR_BAD_REQUEST"},
+		{ErrUnauthorized, 401, "ERR_UNAUTHORIZED"},
 		{ErrNotFound, 404, "ERR_NOT_FOUND"},
+		{&http.MaxBytesError{Limit: 16}, 413, "ERR_BAD_REQUEST"},
 		{ErrNotImplemented, 501, "ERR_NOT_IMPLEMENTED"},
 		{redisstore.ErrIdempotencyInflight, 409, "ERR_IDEMPOTENCY_CONFLICT"},
 		{redisstore.ErrIdempotencyMismatch, 422, "ERR_IDEMPOTENCY_MISMATCH"},
@@ -140,8 +142,8 @@ func TestHTTPEndpoints(t *testing.T) {
 		t.Fatalf("ticket replay status=%d body=%s", rec2.Code, rec2.Body.String())
 	}
 	rec = get(t, h, "/v1/telemetry/ws")
-	if rec.Code != 400 {
-		t.Fatalf("ws without ticket status=%d", rec.Code)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "ERR_UNAUTHORIZED") {
+		t.Fatalf("ws without ticket status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -361,22 +363,57 @@ func TestTelemetryWebSocketWriteTimeoutAndIOTimeoutBounds(t *testing.T) {
 	}
 }
 
-func TestTelemetryWebSocketRejectsUnknownTicketAfterUpgrade(t *testing.T) {
+func TestTelemetryWebSocketRejectsInvalidTicketsBeforeUpgrade(t *testing.T) {
 	svc, entities := env(t)
 	seed(t, entities)
 	h := authedHandler(t, svc)
 	server := httptest.NewServer(h)
 	defer server.Close()
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws"
-	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket.unknown"}})
-	if err != nil {
-		t.Fatalf("dial: %v", err)
+
+	// Issue and consume one valid ticket so we can also verify replay rejection.
+	req := httptest.NewRequest(http.MethodPost, "/v1/telemetry/ws-tickets", nil)
+	req.Header.Set("Authorization", "Bearer ok")
+	req.Header.Set("Idempotency-Key", "ws-replay-check")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("issue ticket status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "test done") }()
-	if _, _, err := conn.Read(context.Background()); err == nil {
-		t.Fatal("unknown ticket stream stayed open")
-	} else if got := websocket.CloseStatus(err); got != websocket.StatusPolicyViolation {
-		t.Fatalf("close status=%v, want policy violation", got)
+	var issued struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ConsumeTicket(context.Background(), issued.Ticket); err != nil {
+		t.Fatalf("consume ticket: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name         string
+		subprotocols []string
+	}{
+		{name: "missing ticket", subprotocols: nil},
+		{name: "unknown ticket", subprotocols: []string{"ticket.unknown"}},
+		{name: "reused ticket", subprotocols: []string{"ticket." + issued.Ticket}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, resp, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: tc.subprotocols})
+			if err == nil {
+				_ = conn.Close(websocket.StatusNormalClosure, "unexpected upgrade")
+				t.Fatal("expected pre-upgrade HTTP 401 rejection, got upgraded WebSocket")
+			}
+			if resp == nil {
+				t.Fatalf("dial failed without HTTP response: %v", err)
+			}
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("status=%d, want 401 (err=%v)", resp.StatusCode, err)
+			}
+			if got := resp.Header.Get("Content-Type"); !strings.Contains(got, "application/problem+json") {
+				t.Fatalf("Content-Type=%q, want application/problem+json", got)
+			}
+		})
 	}
 }
 
@@ -542,5 +579,26 @@ func TestTelemetryHandlerConstructorValidation(t *testing.T) {
 	}
 	if _, err := NewHandler(svc, auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) { return &auth.Principal{}, nil }), telemetry.Config{}, controlhttp.ScopePolicy{}); err == nil {
 		t.Fatal("empty scopes accepted")
+	}
+}
+
+func TestReplayDeadLetterRejectsOversizedBodyWith413(t *testing.T) {
+	svc, _ := env(t)
+	svc.cfg.MaxBodyBytes = 32
+	h := authedHandler(t, svc)
+	oversized := `{"event_id":"` + strings.Repeat("a", 64) + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/telemetry/dlq/sub_1/replay", strings.NewReader(oversized))
+	req.Header.Set("Authorization", "Bearer ok")
+	req.Header.Set("Idempotency-Key", "oversized-replay")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized replay status=%d body=%s; want 413", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/problem+json" {
+		t.Fatalf("Content-Type=%q; want application/problem+json", got)
+	}
+	if !strings.Contains(rec.Body.String(), "request body exceeds configured limit") {
+		t.Fatalf("unexpected body=%s", rec.Body.String())
 	}
 }

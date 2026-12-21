@@ -82,7 +82,12 @@ func writeProblem(w http.ResponseWriter, err error) {
 	code := "ERR_INTERNAL"
 	title := "Internal Server Error"
 	detail := ""
+	var maxBytes *http.MaxBytesError
 	switch {
+	case errors.As(err, &maxBytes):
+		status, code, title, detail = http.StatusRequestEntityTooLarge, "ERR_BAD_REQUEST", http.StatusText(http.StatusRequestEntityTooLarge), "request body exceeds configured limit"
+	case errors.Is(err, ErrUnauthorized):
+		status, code, title, detail = http.StatusUnauthorized, "ERR_UNAUTHORIZED", "Unauthorized", "unauthorized"
 	case errors.Is(err, ErrNotFound):
 		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", "not found"
 	case errors.Is(err, ErrBadRequest):
@@ -241,17 +246,9 @@ func (t *transport) ListDeadLetters(w http.ResponseWriter, r *http.Request, subI
 
 func (t *transport) ReplayDeadLetter(w http.ResponseWriter, r *http.Request, subId string, params telemetryhttp.ReplayDeadLetterParams) {
 	defer func() { _ = r.Body.Close() }()
-	readCap := t.svc.MaxBodyBytes()
-	if readCap < math.MaxInt64 {
-		readCap++
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, readCap))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, t.svc.MaxBodyBytes()))
 	if err != nil {
 		writeProblem(w, err)
-		return
-	}
-	if int64(len(raw)) > t.svc.MaxBodyBytes() {
-		writeProblem(w, ErrBadRequest)
 		return
 	}
 	var body telemetryhttp.ReplayDeadLetterJSONBody
@@ -304,7 +301,17 @@ func pingTelemetryConn(ctx context.Context, conn *websocket.Conn, timeout time.D
 func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request) {
 	protocol, token, ok := websocketTicket(r)
 	if !ok {
-		writeProblem(w, ErrBadRequest)
+		writeProblem(w, ErrUnauthorized)
+		return
+	}
+	// Validate and consume the one-time ticket before completing the WebSocket
+	// upgrade so unauthenticated clients cannot hold upgraded connections.
+	if err := t.svc.ConsumeTicket(r.Context(), token); err != nil {
+		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrBadRequest) {
+			writeProblem(w, ErrUnauthorized)
+			return
+		}
+		writeProblem(w, err)
 		return
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
@@ -312,13 +319,6 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "telemetry stream closed") }()
-	// Consume the one-time ticket only after the upgrade succeeded: a failed
-	// Accept must not burn the ticket. An invalid ticket closes the upgraded
-	// connection immediately with a policy violation.
-	if err := t.svc.ConsumeTicket(r.Context(), token); err != nil {
-		_ = conn.Close(websocket.StatusPolicyViolation, "invalid or expired ticket")
-		return
-	}
 	ctx := conn.CloseRead(r.Context())
 	pollInterval := t.svc.StreamPollInterval()
 	ioTimeout := telemetryWSIOTimeout(pollInterval)
