@@ -375,12 +375,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		Authenticator:    authenticator,
 		DefaultPageLimit: cfg.DefaultPageLimit,
 		Scopes:           cfg.Scopes,
-		WAF: controlhttp.WAFConfig{
-			MaxBodyBytes:      cfg.WAF.MaxBodyBytes,
-			RateLimitRequests: cfg.WAF.RateLimitRequests,
-			RateLimitWindow:   time.Duration(cfg.WAF.RateLimitWindowMS) * time.Millisecond,
-			MaxEntries:        cfg.WAF.MaxEntries,
-		},
+		WAF:              planeWAFConfig(cfg),
 	})
 	if err != nil {
 		return nil, err
@@ -649,7 +644,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		}
 		return nodePlaneRuntime{}, err
 	}
-	handler, err := nodeapi.NewHandler(svc, authenticator)
+	handler, err := wrapNodePlaneHandler(svc, authenticator, cfg)
 	if err != nil {
 		if closer != nil {
 			_ = closer.Close()

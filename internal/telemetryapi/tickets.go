@@ -10,6 +10,9 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
+// ErrUnauthorized indicates missing, unknown, expired, or reused ticket auth.
+var ErrUnauthorized = errors.New("telemetryapi: unauthorized")
+
 // IssueTicket mints a one-time ticket under the Idempotency-Key saga. Ticket
 // secrets are never accepted in a query string; clients present them as a
 // WebSocket subprotocol.
