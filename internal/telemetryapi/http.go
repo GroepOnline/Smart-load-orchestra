@@ -121,7 +121,7 @@ func (t *transport) ListAttemptArtifacts(w http.ResponseWriter, r *http.Request,
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, telemetryhttp.ListAttemptArtifacts200JSONResponse{Items: page.Items, NextCursor: page.Next})
+	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListAttemptArtifacts200JSONResponse{Items: page.Items, NextCursor: page.Next})
 }
 
 func (t *transport) DownloadAttemptArtifact(w http.ResponseWriter, r *http.Request, attId string, params telemetryhttp.DownloadAttemptArtifactParams) {
@@ -130,7 +130,7 @@ func (t *transport) DownloadAttemptArtifact(w http.ResponseWriter, r *http.Reque
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, dl)
+	problem.WriteJSON(w, http.StatusOK, dl)
 }
 
 func (t *transport) ListAudit(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListAuditParams) {
