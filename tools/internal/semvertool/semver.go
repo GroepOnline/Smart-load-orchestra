@@ -43,14 +43,30 @@ type versionTuple struct {
 	patch int
 }
 
-func (v versionTuple) greaterThan(other versionTuple) bool {
-	if v.major != other.major {
-		return v.major > other.major
+type stableVersion struct {
+	major string
+	minor string
+	patch string
+}
+
+func compareDecimal(a, b string) int {
+	if len(a) != len(b) {
+		if len(a) > len(b) {
+			return 1
+		}
+		return -1
 	}
-	if v.minor != other.minor {
-		return v.minor > other.minor
+	return strings.Compare(a, b)
+}
+
+func (v stableVersion) greaterThan(other stableVersion) bool {
+	if cmp := compareDecimal(v.major, other.major); cmp != 0 {
+		return cmp > 0
 	}
-	return v.patch > other.patch
+	if cmp := compareDecimal(v.minor, other.minor); cmp != 0 {
+		return cmp > 0
+	}
+	return compareDecimal(v.patch, other.patch) > 0
 }
 
 func parseSemVer(latestTag string) (versionTuple, string, error) {
@@ -231,24 +247,12 @@ func ComputeNext(latestTag string, messages []string, prereleaseOverride string)
 	return fmt.Sprintf("v%d.%d.%d%s", next.major, next.minor, next.patch, suffix), nil
 }
 
-func parseStableTuple(raw string) (versionTuple, bool) {
+func parseStableTuple(raw string) (stableVersion, bool) {
 	m := stableRe.FindStringSubmatch(strings.TrimSpace(raw))
 	if m == nil {
-		return versionTuple{}, false
+		return stableVersion{}, false
 	}
-	major, err := strconv.Atoi(m[1])
-	if err != nil {
-		return versionTuple{}, false
-	}
-	minor, err := strconv.Atoi(m[2])
-	if err != nil {
-		return versionTuple{}, false
-	}
-	patch, err := strconv.Atoi(m[3])
-	if err != nil {
-		return versionTuple{}, false
-	}
-	return versionTuple{major: major, minor: minor, patch: patch}, true
+	return stableVersion{major: m[1], minor: m[2], patch: m[3]}, true
 }
 
 // IsHighestStable returns true if version is a stable SemVer (no prerelease)
