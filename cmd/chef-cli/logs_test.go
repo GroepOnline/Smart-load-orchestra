@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -354,5 +355,333 @@ func TestLogsCommandFollowTransientRecoveryAndPermanentFailure(t *testing.T) {
 	// 4. Backoff is capped at maxFollowBackoff.
 	if d := followBackoff(2*time.Second, 4); d != maxFollowBackoff {
 		t.Fatalf("followBackoff(2s, 4) = %v; want %v", d, maxFollowBackoff)
+	}
+}
+
+func TestLogsCommandFollowJSON(t *testing.T) {
+	isolateEnv(t)
+	t.Setenv(envAuthToken, "tok-secret-logs-json")
+
+	var (
+		mu        sync.Mutex
+		attChecks int
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/telemetry/attempts/att_01/logs" {
+			mu.Lock()
+			checks := attChecks
+			mu.Unlock()
+			cursor := r.URL.Query().Get("cursor")
+			switch {
+			case cursor == "":
+				_, _ = io.WriteString(w, `{"items":[{"offset":1,"message":"line-1"}],"next_cursor":"1"}`)
+			case cursor == "1":
+				_, _ = io.WriteString(w, `{"items":[{"offset":2,"message":"line-2"}]}`)
+			case cursor == "2" && checks == 0:
+				_, _ = io.WriteString(w, `{"items":[]}`)
+			case cursor == "2" && checks >= 1:
+				_, _ = io.WriteString(w, `{"items":[{"offset":3,"message":"line-3-final\n"}]}`)
+			default:
+				_, _ = io.WriteString(w, `{"items":[]}`)
+			}
+			return
+		}
+		if r.URL.Path == "/v1/telemetry/attempts/att_01" {
+			mu.Lock()
+			attChecks++
+			c := attChecks
+			mu.Unlock()
+			if c == 1 {
+				_, _ = io.WriteString(w, `{"id":"att_01","state":"running"}`)
+			} else {
+				_, _ = io.WriteString(w, `{"id":"att_01","state":"succeeded"}`)
+			}
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	var stdout, stderr bytes.Buffer
+	err := logsCmd(context.Background(), []string{
+		"att_01", "--follow", "--json", "--poll-interval", "10ms", "--endpoint", server.URL,
+	}, strings.NewReader(""), &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("logs --follow --json: %v", err)
+	}
+	if strings.Contains(stdout.String(), "tok-secret-logs-json") || strings.Contains(stderr.String(), "tok-secret-logs-json") {
+		t.Fatal("CHEF_AUTH_TOKEN leaked in output")
+	}
+
+	rawLines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+	want := []attemptLogRecord{
+		{Offset: 1, Message: "line-1"},
+		{Offset: 2, Message: "line-2"},
+		{Offset: 3, Message: "line-3-final\n"},
+	}
+	if len(rawLines) != len(want) {
+		t.Fatalf("got %d JSONL lines (%q), want %d", len(rawLines), stdout.String(), len(want))
+	}
+	for i, line := range rawLines {
+		var got attemptLogRecord
+		if err := json.Unmarshal([]byte(line), &got); err != nil {
+			t.Fatalf("line %d is not valid JSON (%q): %v", i, line, err)
+		}
+		if got != want[i] {
+			t.Fatalf("line %d = %+v, want %+v", i, got, want[i])
+		}
+	}
+}
+
+func TestLogsCommandAllPaginationAndCycleDetection(t *testing.T) {
+	isolateEnv(t)
+
+	// 1. Multi-page pagination with --all, --all --json, single-page --json, and --cursor --all.
+	var (
+		mu      sync.Mutex
+		cursors []string
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/telemetry/attempts/att_01/logs" {
+			http.NotFound(w, r)
+			return
+		}
+		c := r.URL.Query().Get("cursor")
+		mu.Lock()
+		cursors = append(cursors, c)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch c {
+		case "":
+			_, _ = io.WriteString(w, `{"items":[{"offset":1,"message":"p1"}],"next_cursor":"1"}`)
+		case "1":
+			_, _ = io.WriteString(w, `{"items":[{"offset":2,"message":"p2"}],"next_cursor":"2"}`)
+		case "2":
+			_, _ = io.WriteString(w, `{"items":[{"offset":3,"message":"p3"}]}`)
+		default:
+			_, _ = io.WriteString(w, `{"items":[]}`)
+		}
+	}))
+	defer server.Close()
+
+	// Single-page mode accepts --json without error.
+	out, _, err := runCLI(t, []string{"logs", "att_01", "--json", "--endpoint", server.URL}, "")
+	if err != nil {
+		t.Fatalf("logs --json: %v", err)
+	}
+	var singlePage attemptLogsPage
+	if err := json.Unmarshal([]byte(out), &singlePage); err != nil {
+		t.Fatalf("decode logs --json: %v (%q)", err, out)
+	}
+	if len(singlePage.Items) != 1 || singlePage.Items[0].Offset != 1 || singlePage.NextCursor != "1" {
+		t.Fatalf("unexpected single-page --json: %+v", singlePage)
+	}
+
+	// --all and --all --json both consolidate all pages into one JSON object.
+	for _, args := range [][]string{
+		{"logs", "att_01", "--all", "--endpoint", server.URL},
+		{"logs", "att_01", "--all", "--json", "--endpoint", server.URL},
+	} {
+		mu.Lock()
+		cursors = nil
+		mu.Unlock()
+
+		out, _, err := runCLI(t, args, "")
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		var page attemptLogsPage
+		if err := json.Unmarshal([]byte(out), &page); err != nil {
+			t.Fatalf("decode %v output: %v (%q)", args, err, out)
+		}
+		if len(page.Items) != 3 || page.Items[0].Offset != 1 || page.Items[1].Offset != 2 || page.Items[2].Offset != 3 {
+			t.Fatalf("unexpected %v items: %+v", args, page.Items)
+		}
+		if page.NextCursor != "" || strings.Contains(out, `"next_cursor"`) {
+			t.Fatalf("expected consolidated output without next_cursor, got %q", out)
+		}
+		mu.Lock()
+		gotCursors := append([]string(nil), cursors...)
+		mu.Unlock()
+		if len(gotCursors) != 3 || gotCursors[0] != "" || gotCursors[1] != "1" || gotCursors[2] != "2" {
+			t.Fatalf("cursors = %v, want [\"\" \"1\" \"2\"]", gotCursors)
+		}
+	}
+
+	// Empty --all output encodes items as [] rather than null.
+	out, _, err = runCLI(t, []string{"logs", "att_01", "--all", "--cursor", "99", "--endpoint", server.URL}, "")
+	if err != nil {
+		t.Fatalf("logs --all empty: %v", err)
+	}
+	if strings.TrimSpace(out) != `{"items":[]}` {
+		t.Fatalf("empty --all output = %q, want %q", strings.TrimSpace(out), `{"items":[]}`)
+	}
+
+	// 2. Cursor cycle detection terminates cleanly without spinning forever.
+	var cycleHits atomic.Int32
+	cycleServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cycleHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			_, _ = io.WriteString(w, `{"items":[{"offset":1,"message":"a"}],"next_cursor":"1"}`)
+		case "1":
+			_, _ = io.WriteString(w, `{"items":[{"offset":2,"message":"b"}],"next_cursor":"2"}`)
+		default:
+			_, _ = io.WriteString(w, `{"items":[{"offset":3,"message":"c"}],"next_cursor":"1"}`)
+		}
+	}))
+	defer cycleServer.Close()
+
+	out, _, err = runCLI(t, []string{"logs", "att_01", "--all", "--endpoint", cycleServer.URL}, "")
+	if err != nil {
+		t.Fatalf("logs --all cycle: %v", err)
+	}
+	if cycleHits.Load() != 3 {
+		t.Fatalf("cycle hits = %d, want 3", cycleHits.Load())
+	}
+	var cyclePage attemptLogsPage
+	if err := json.Unmarshal([]byte(out), &cyclePage); err != nil {
+		t.Fatalf("decode cycle output: %v (%q)", err, out)
+	}
+	if len(cyclePage.Items) != 3 {
+		t.Fatalf("cycle items = %+v, want 3 items", cyclePage.Items)
+	}
+
+	// Initial --cursor cycle breaks on the first page.
+	cycleHits.Store(0)
+	out, _, err = runCLI(t, []string{"logs", "att_01", "--all", "--cursor", "1", "--endpoint", cycleServer.URL}, "")
+	if err != nil {
+		t.Fatalf("logs --all initial cursor cycle: %v", err)
+	}
+	if cycleHits.Load() != 2 {
+		t.Fatalf("initial cursor cycle hits = %d, want 2", cycleHits.Load())
+	}
+	if err := json.Unmarshal([]byte(out), &cyclePage); err != nil {
+		t.Fatalf("decode initial cursor cycle output: %v (%q)", err, out)
+	}
+	if len(cyclePage.Items) != 2 {
+		t.Fatalf("initial cursor cycle items = %+v, want 2 items", cyclePage.Items)
+	}
+
+	// 3. Transient 429/503 on a later page recovers and completes the export.
+	var page2Calls atomic.Int32
+	retryServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/telemetry/attempts/att_01/logs" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"items":[{"offset":1,"message":"p1"}],"next_cursor":"1"}`)
+		case "1":
+			switch page2Calls.Add(1) {
+			case 1:
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, `{"title":"Too Many Requests"}`)
+			case 2:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"title":"Service Unavailable"}`)
+			default:
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"items":[{"offset":2,"message":"p2"}],"next_cursor":"2"}`)
+			}
+		case "2":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"items":[{"offset":3,"message":"p3"}]}`)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"items":[]}`)
+		}
+	}))
+	defer retryServer.Close()
+
+	var retryOut bytes.Buffer
+	if err := fetchAllAttemptLogs(context.Background(), logsRequest{
+		endpoint:     retryServer.URL,
+		attemptID:    "att_01",
+		all:          true,
+		pollInterval: 10 * time.Millisecond,
+	}, &retryOut); err != nil {
+		t.Fatalf("logs --all transient recovery failed: %v", err)
+	}
+	if page2Calls.Load() != 3 {
+		t.Fatalf("page 2 calls = %d, want 3 (429, 503, then 200)", page2Calls.Load())
+	}
+	var recoveredPage attemptLogsPage
+	if err := json.Unmarshal(retryOut.Bytes(), &recoveredPage); err != nil {
+		t.Fatalf("decode recovered output: %v (%q)", err, retryOut.String())
+	}
+	if len(recoveredPage.Items) != 3 || recoveredPage.Items[0].Offset != 1 || recoveredPage.Items[1].Offset != 2 || recoveredPage.Items[2].Offset != 3 {
+		t.Fatalf("recovered items = %+v, want offsets 1, 2, 3", recoveredPage.Items)
+	}
+
+	// 4. Permanent 4xx during --all fails immediately without retrying.
+	var permCalls atomic.Int32
+	permServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		permCalls.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"title":"Not Found"}`)
+	}))
+	defer permServer.Close()
+
+	if _, _, err := runCLI(t, []string{"logs", "att_missing", "--all", "--endpoint", permServer.URL}, ""); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("logs --all 404 err = %v, want 404 error", err)
+	}
+	if permCalls.Load() != 1 {
+		t.Fatalf("logs --all 404 made %d calls, want 1", permCalls.Load())
+	}
+
+	// 5. Persistent 500 during --all fails after bounded retries.
+	var errCalls atomic.Int32
+	errServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		errCalls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"title":"Internal Server Error"}`)
+	}))
+	defer errServer.Close()
+
+	var errOut bytes.Buffer
+	if err := fetchAllAttemptLogs(context.Background(), logsRequest{
+		endpoint:     errServer.URL,
+		attemptID:    "att_01",
+		all:          true,
+		pollInterval: 10 * time.Millisecond,
+	}, &errOut); err == nil || !strings.Contains(err.Error(), "500") {
+		t.Fatalf("logs --all 500 err = %v, want 500 error", err)
+	}
+	if got := int(errCalls.Load()); got != maxFollowRetries+1 {
+		t.Fatalf("logs --all persistent 500 made %d calls, want %d", got, maxFollowRetries+1)
+	}
+}
+
+func TestLogsCommandAllFollowRejectionAndHelp(t *testing.T) {
+	isolateEnv(t)
+
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	_, _, err := runCLI(t, []string{"logs", "att_01", "--all", "--follow", "--endpoint", server.URL}, "")
+	if err == nil || !strings.Contains(err.Error(), "--all") || !strings.Contains(err.Error(), "--follow") {
+		t.Fatalf("logs --all --follow err = %v, want clear validation error mentioning --all and --follow", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("logs --all --follow sent %d HTTP requests, want 0", hits.Load())
+	}
+
+	_, stderr, err := runCLI(t, []string{"logs", "--help"}, "")
+	if err != nil {
+		t.Fatalf("logs --help: %v", err)
+	}
+	for _, want := range []string{"--follow", "plain text", "--json", "--all"} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("logs --help output missing %q:\n%s", want, stderr)
+		}
 	}
 }
