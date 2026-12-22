@@ -87,12 +87,12 @@ func newPrepareTestRunner(t *testing.T, node NodePlane, policy RuntimePolicy, pr
 
 func TestAttemptRunnerSlowPrepareExceedingLeaseTTLRenewsAndCompletes(t *testing.T) {
 	policy := RuntimePolicy{
-		HeartbeatIntervalMs:   20,
-		AcceptTTLMs:           100,
-		RunningLeaseTTLMs:     100,
-		ReaperIntervalMs:      10,
-		FailoverBudgetMs:      10,
-		SelfFenceMarginMs:     15,
+		HeartbeatIntervalMs:   30,
+		AcceptTTLMs:           200,
+		RunningLeaseTTLMs:     300,
+		ReaperIntervalMs:      30,
+		FailoverBudgetMs:      30,
+		SelfFenceMarginMs:     30,
 		OutputDrainTimeoutMs:  100,
 		OfflineLogBufferBytes: 4096,
 		NodeMaxResponseBytes:  65536,
@@ -105,8 +105,8 @@ func TestAttemptRunnerSlowPrepareExceedingLeaseTTLRenewsAndCompletes(t *testing.
 	var renewsAtPrepareEnd int64
 	prepare := func(ctx context.Context, _ Attempt) (PreparedCommand, error) {
 		started := time.Now()
-		// Sleep longer than RunningLeaseTTLMs (100ms) so multiple renewals must occur during Prepare.
-		timer := time.NewTimer(160 * time.Millisecond)
+		// Sleep longer than RunningLeaseTTLMs (300ms) so multiple renewals must occur during Prepare.
+		timer := time.NewTimer(360 * time.Millisecond)
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():
