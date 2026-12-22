@@ -5,76 +5,36 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "9dda5649152737ebf0e21557cd7fcdf36881d5c4",
-  "base_tree_sha": "cbba0d6fe99ea59925e9450b6c06cdddd9d315ff",
-  "diff_digest_sha256": "c3878e61ff04bc4518f324b462bd1efd297978469c0c914b22a140dc97ab27fa",
+  "base_sha": "ba97c86f3e389077d1d5b9f1c317bb7e1e997a40",
+  "base_tree_sha": "2feeb161571c5f02daddc1976994bea637878f57",
+  "diff_digest_sha256": "88cde582b6d50cd18f03e2cb0b6a5d33b87dab0fbb8cbcc98aa161ae6d04d069",
   "checks": [
-    "build",
-    "golangci-lint",
+    "domain-proof",
+    "go-build",
+    "go-test-race",
+    "go-vet",
+    "gofmt",
     "govulncheck",
-    "revive",
-    "unit-pbt-cov"
+    "secret-hygiene",
+    "verify-lint",
+    "verify-openapi",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".env.example",
+      "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "dbf8380d24f9143e8c59081cac6b349086bb9cf83e1297cfa0c523a14ce515d9"
+      "sha256": "13ffca814c79a9064ce7bb39c454b08ca1b8c21421a2a61b5cd284602401a206"
     },
     {
-      "path": "cmd/chef-server/admin_servers.go",
-      "status": "A",
-      "sha256": "bc45a12b6bfc0c0e31a3a57d91b0d7d69faf83ba34b60bc5c43049c461e5f674"
+      "path": "configs/sentinel-workflow-trust.json",
+      "status": "M",
+      "sha256": "2b2874b850ecbe823d359b7abba5c89bf4395b70c5164681cde38a1fb5b8480d"
     },
     {
-      "path": "cmd/chef-server/control_plane.go",
+      "path": "scripts/tests/test_release_checks.py",
       "status": "M",
-      "sha256": "5db7f990390cd36e5b96c350e5278d459d80ff805fbf256e457c95548786e6b5"
-    },
-    {
-      "path": "cmd/chef-server/control_plane_test.go",
-      "status": "M",
-      "sha256": "a1e145e234925bd2c03531e7fc0bc39b295c06799e38a2f9290956769a56daf1"
-    },
-    {
-      "path": "cmd/chef-server/main.go",
-      "status": "M",
-      "sha256": "329dc0c795987e23d11a8b0182c96eba277a4ae913f3688809c4d6d70a7ce5f4"
-    },
-    {
-      "path": "cmd/chef-server/main_test.go",
-      "status": "M",
-      "sha256": "cd7f8b20a88ca2ef2d371a85294cb6625f86bcaa9f512e47bed811045749f008"
-    },
-    {
-      "path": "cmd/chef-server/telemetry_plane.go",
-      "status": "M",
-      "sha256": "fc656e88bf196eeff3cc074506b4a5b4df639f6df59e64f731140b50bc351c59"
-    },
-    {
-      "path": "internal/nodeapi/http.go",
-      "status": "M",
-      "sha256": "6b5c5eeaf61a096fe813eb964895cbf3d57aabc1c92795e51bec742727ec40ad"
-    },
-    {
-      "path": "internal/telemetryapi/http.go",
-      "status": "M",
-      "sha256": "8974214c64ad518dd9fdd953f66db153184f677d07de8963ad561be671bb9ed4"
-    },
-    {
-      "path": "internal/telemetryapi/http_test.go",
-      "status": "M",
-      "sha256": "2ffe0405c007b3c9545871aaadb90308da6d3b34f83b43e8afc8607a89b9a9d9"
-    },
-    {
-      "path": "internal/telemetryapi/tickets.go",
-      "status": "M",
-      "sha256": "5105ece9937cb23fda5adee36d8ece7359f67889898d2365e056821663de2b71"
-    },
-    {
-      "path": "tools/check-file-budgets/baseline.json",
-      "status": "M",
-      "sha256": "4ad12556a46a694a6e712b7ff0018d3058de51890beb13a2702b78202d48b7f3"
+      "sha256": "fce85b42029b6c49455e1e4edf194cf5c18feca8e6b75b8dab1ee2e81702f2c7"
     }
   ],
   "proof_artifacts": [
