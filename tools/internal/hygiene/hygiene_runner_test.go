@@ -59,6 +59,21 @@ func makeMinimalHygieneRepo(t *testing.T, root string) string {
 	return dir
 }
 
+func isolatedTestPATH(t *testing.T, stubDir string) string {
+	t.Helper()
+	sysDir := t.TempDir()
+	for _, tool := range []string{"bash", "sh", "git", "grep", "uname", "dirname", "mktemp", "install", "mv", "rm", "mkdir"} {
+		resolved, err := exec.LookPath(tool)
+		if err != nil {
+			continue
+		}
+		if err := os.Symlink(resolved, filepath.Join(sysDir, tool)); err != nil {
+			t.Fatalf("symlink %s: %v", tool, err)
+		}
+	}
+	return stubDir + string(os.PathListSeparator) + sysDir
+}
+
 func TestCheckHygieneFailsClosedWhenRequiredBinaryMissing(t *testing.T) {
 	t.Parallel()
 	root := hygieneRepoRoot(t)
@@ -83,7 +98,7 @@ func TestCheckHygieneFailsClosedWhenRequiredBinaryMissing(t *testing.T) {
 			cmd := exec.Command("bash", filepath.Join(repoDir, "tools", "check-hygiene.sh"))
 			cmd.Dir = repoDir
 			cmd.Env = []string{
-				"PATH=" + stubDir + ":/usr/bin:/bin",
+				"PATH=" + isolatedTestPATH(t, stubDir),
 				"SLO_HYGIENE_BIN_DIR=" + binDir,
 				"SLO_HYGIENE_NO_DOWNLOAD=1",
 			}
@@ -112,7 +127,7 @@ func TestCheckHygieneRejectsNonMikefarahYQ(t *testing.T) {
 	cmd := exec.Command("bash", filepath.Join(repoDir, "tools", "check-hygiene.sh"))
 	cmd.Dir = repoDir
 	cmd.Env = []string{
-		"PATH=" + stubDir + ":/usr/bin:/bin",
+		"PATH=" + isolatedTestPATH(t, stubDir),
 		"SLO_HYGIENE_BIN_DIR=" + binDir,
 		"SLO_HYGIENE_NO_DOWNLOAD=1",
 	}
@@ -140,7 +155,7 @@ func TestCheckHygieneRunsAllChecksAndSharedCallersWired(t *testing.T) {
 	cmd := exec.Command("bash", filepath.Join(repoDir, "tools", "check-hygiene.sh"))
 	cmd.Dir = repoDir
 	cmd.Env = []string{
-		"PATH=" + stubDir + ":/usr/bin:/bin",
+		"PATH=" + isolatedTestPATH(t, stubDir),
 		"SLO_HYGIENE_BIN_DIR=" + binDir,
 		"SLO_HYGIENE_NO_DOWNLOAD=1",
 	}
