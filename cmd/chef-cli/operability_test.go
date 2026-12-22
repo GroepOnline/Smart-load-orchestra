@@ -30,7 +30,7 @@ func TestOperabilityReadCommands(t *testing.T) {
 		{[]string{"job", "job_01"}, "/v1/control/jobs/job_01"},
 		{[]string{"attempt", "att_01"}, "/v1/telemetry/attempts/att_01"},
 		{[]string{"system", "sys_01"}, "/v1/control/systems/sys_01"},
-		{[]string{"enrollment", "reg_01"}, "/v1/node/enroll/reg_01/status"},
+		{[]string{"enrollment", "reg_01"}, "/v1/control/registrations/reg_01"},
 		{[]string{"logs", "att_01"}, "/v1/telemetry/attempts/att_01/logs"},
 		{[]string{"export-config"}, "/v1/control/config/export"},
 	} {

@@ -44,6 +44,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	runAttempt := fs.String("run-attempt", "", "execute one explicitly assigned attempt and exit")
 	runNext := fs.Bool("run-next", false, "discover the next offered attempt through the node channel, execute it and exit")
 	daemonMode := fs.Bool("daemon", false, "run continuously, sending idle heartbeats and executing offered attempts until signaled")
+	enrollFlags := registerEnrollFlags(fs)
 	deriveJobCommand := fs.Bool("derive-job-command", false, "derive the exact command and repository checkout from canonical job impact")
 	workspaceRoot := fs.String("workspace-root", "", "absolute root for fresh per-attempt execution workspaces")
 	gitBaseURL := fs.String("git-base-url", "", "git remote base URL or absolute mirror root used to resolve owner/repo")
@@ -89,8 +90,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *daemonMode, *deriveJobCommand, *showVersion, *checkPSI, *validateTimers, stderr); done {
+	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *daemonMode, *deriveJobCommand, *showVersion, *checkPSI, *validateTimers, *enrollFlags.enabled, stderr); done {
 		return code
+	}
+
+	oauthIn := oauthCLIInput{
+		tokenURL: *oauthTokenURL, clientID: *oauthClientID, clientSecretFile: *oauthClientSecretFile,
+		privateKeyFile: *oauthPrivateKeyFile, privateKeyID: *oauthPrivateKeyID,
+		authMethod: *oauthAuthMethod, resource: *oauthResource, scope: *oauthScope,
 	}
 
 	switch {
@@ -99,22 +106,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case *checkPSI:
 		return checkPSIAction(*psiRoot, stdout, stderr)
+	case *enrollFlags.enabled:
+		return runEnrollAction(fs, stdout, stderr, *nodeEndpoints, *tokenFile, oauthIn,
+			*cpuMillis, *memoryBytes, *diskBytes, *nodeResponseBytes, enrollFlags)
 	case *daemonMode:
-		oauthIn := oauthCLIInput{
-			tokenURL: *oauthTokenURL, clientID: *oauthClientID, clientSecretFile: *oauthClientSecretFile,
-			privateKeyFile: *oauthPrivateKeyFile, privateKeyID: *oauthPrivateKeyID,
-			authMethod: *oauthAuthMethod, resource: *oauthResource, scope: *oauthScope,
-		}
 		return runDaemonAction(fs, stdin, stdout, stderr, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
 			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	case *runAttempt != "" || *runNext:
-		oauthIn := oauthCLIInput{
-			tokenURL: *oauthTokenURL, clientID: *oauthClientID, clientSecretFile: *oauthClientSecretFile,
-			privateKeyFile: *oauthPrivateKeyFile, privateKeyID: *oauthPrivateKeyID,
-			authMethod: *oauthAuthMethod, resource: *oauthResource, scope: *oauthScope,
-		}
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes, *runNext,
@@ -126,18 +126,23 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, daemonMode, deriveJobCommand, showVersion, checkPSI, validateTimers bool, stderr io.Writer) (int, bool) {
+func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, daemonMode, deriveJobCommand, showVersion, checkPSI, validateTimers, enrollMode bool, stderr io.Writer) (int, bool) {
 	if code, done := validateRunnerPositionalCommand(fs, runAttempt, runNext, daemonMode, deriveJobCommand, stderr); done {
 		return code, true
 	}
-	actions := countRunnerActions(showVersion, checkPSI, validateTimers, runAttempt != "", runNext, daemonMode)
+	actions := countRunnerActions(showVersion, checkPSI, validateTimers, runAttempt != "", runNext, daemonMode, enrollMode)
 	if actions == 0 {
-		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers, --run-attempt, --run-next or --daemon\n")
+		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers, --enroll, --run-attempt, --run-next or --daemon\n")
 		fs.Usage()
 		return 2, true
 	}
 	if actions > 1 {
 		report(stderr, "chef-runner: action flags are mutually exclusive\n")
+		fs.Usage()
+		return 2, true
+	}
+	if err := validateEnrollOnlyFlags(fs, enrollMode); err != nil {
+		report(stderr, "chef-runner: %v\n", err)
 		fs.Usage()
 		return 2, true
 	}
@@ -342,17 +347,6 @@ type derivationCLIInput struct {
 	execEnvAllow                         string
 	repoMaterializeMS                    int64
 	toolchainProbeMS                     int64
-}
-
-type oauthCLIInput struct {
-	tokenURL         string
-	clientID         string
-	clientSecretFile string
-	privateKeyFile   string
-	privateKeyID     string
-	authMethod       string
-	resource         string
-	scope            string
 }
 
 type attemptCLIInput struct {

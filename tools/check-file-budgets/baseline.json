@@ -10,7 +10,7 @@
     "cmd/chef-bridge/workflow_classification.go": 605,
     "cmd/chef-bridge/workflow_filter.go": 616,
     "cmd/chef-bridge/workflow_if.go": 546,
-    "cmd/chef-runner/main.go": 702,
+    "cmd/chef-runner/main.go": 696,
     "cmd/chef-server/control_plane.go": 752,
     "cmd/chef-server/main.go": 588,
     "internal/auth/broker.go": 690,
