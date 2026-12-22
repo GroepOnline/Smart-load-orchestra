@@ -204,7 +204,7 @@ func (r *AttemptRunner) completeBeforeStartWithRetry(ctx context.Context, attemp
 			if fenceFired(fenceEpoch) {
 				return true, nil
 			}
-			return false, errComplete
+			return false, ctx.Err()
 		case <-fenceEpoch:
 			timer.Stop()
 			return true, nil

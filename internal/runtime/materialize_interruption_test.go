@@ -3,12 +3,14 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -117,12 +119,37 @@ func waitForPIDFile(t *testing.T, pidFile string, timeout time.Duration) int {
 	return 0
 }
 
+func isProcStatZombie(stat string) bool {
+	idx := strings.LastIndexByte(stat, ')')
+	if idx < 0 || idx+1 >= len(stat) {
+		return false
+	}
+	fields := strings.Fields(stat[idx+1:])
+	return len(fields) > 0 && fields[0] == "Z"
+}
+
+func processIsGone(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	if errors.Is(err, syscall.ESRCH) {
+		return true
+	}
+	if goruntime.GOOS == "linux" {
+		raw, readErr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if errors.Is(readErr, os.ErrNotExist) {
+			return true
+		}
+		if readErr == nil && isProcStatZombie(string(raw)) {
+			return true
+		}
+	}
+	return false
+}
+
 func assertProcessGone(t *testing.T, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		err := syscall.Kill(pid, 0)
-		if errors.Is(err, syscall.ESRCH) {
+		if processIsGone(pid) {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -182,4 +209,103 @@ func TestMaterializeCancellationKillsGitProcessGroupBeforeCleanup(t *testing.T) 
 	if readErr != nil || len(files) != 0 {
 		t.Fatalf("cancelled materialize leaked workspace: %v, %v", files, readErr)
 	}
+}
+
+func TestObservedGitCommandFallsBackToDirectKillWhenGroupKillFails(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("requires Unix process groups")
+	}
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("requires POSIX shell")
+	}
+	fakeDir := t.TempDir()
+	readyFile := filepath.Join(t.TempDir(), "ready")
+	script := "#!/bin/sh\nprintf 'ready\\n' > '" + readyFile + "'\nexec sleep 30\n"
+	if err := os.WriteFile(filepath.Join(fakeDir, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var groupKillCalls atomic.Int32
+	origKill := killProcessGroupSignal
+	killProcessGroupSignal = func(pid int, sig syscall.Signal) error {
+		groupKillCalls.Add(1)
+		return syscall.EPERM
+	}
+	t.Cleanup(func() { killProcessGroupSignal = origKill })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd, cancelAccepted := observedGitCommand(ctx, "fetch")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("cmd.Start: %v", err)
+	}
+	waitDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		if _, err := os.Stat(readyFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(readyFile); err != nil {
+		t.Fatalf("timed out waiting for fake git process to start: %v", err)
+	}
+
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+	cancel()
+
+	select {
+	case err := <-waitCh:
+		if err == nil {
+			t.Fatal("expected cancelled command to return an error")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for direct-kill fallback to terminate git command")
+	}
+	if groupKillCalls.Load() == 0 {
+		t.Fatal("expected killProcessGroupSignal to be attempted")
+	}
+	if !cancelAccepted.Load() {
+		t.Fatal("expected cancelAccepted=true after direct-kill fallback succeeded")
+	}
+}
+
+func TestAssertProcessGoneTreatsZombieAsGone(t *testing.T) {
+	if !isProcStatZombie("1234 (sleep (1)) Z 1 2 3 0") {
+		t.Fatal("expected Z state with nested parens in comm to be recognized as zombie")
+	}
+	if isProcStatZombie("1234 (sleep) S 1 2 3 0") {
+		t.Fatal("expected S state not to be recognized as zombie")
+	}
+	if goruntime.GOOS != "linux" {
+		return
+	}
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("requires POSIX shell")
+	}
+	cmd := exec.Command("/bin/sh", "-c", "exit 0")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("cmd.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = cmd.Wait() })
+
+	pid := cmd.Process.Pid
+	deadline := time.Now().Add(2 * time.Second)
+	becameZombie := false
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err == nil && isProcStatZombie(string(raw)) {
+			becameZombie = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !becameZombie {
+		t.Fatalf("child pid %d did not reach zombie state before timeout", pid)
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("expected kill(pid, 0) to succeed for unreaped zombie %d, got %v", pid, err)
+	}
+	assertProcessGone(t, pid)
 }

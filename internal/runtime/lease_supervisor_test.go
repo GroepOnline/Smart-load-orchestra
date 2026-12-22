@@ -560,24 +560,38 @@ func TestCompleteStartFailureStopsOnFenceExpiryAndLeaseConflict(t *testing.T) {
 			},
 		}
 		var fenced atomic.Bool
+		var callsAtFence atomic.Int64
+		fencedCh := make(chan struct{})
 		prepare := func(context.Context, Attempt) (PreparedCommand, error) {
 			return PreparedCommand{}, errors.New("prepare failed")
 		}
-		runner := newPrepareTestRunner(t, node, policy, prepare, func(FenceEvent) { fenced.Store(true) })
+		runner := newPrepareTestRunner(t, node, policy, prepare, func(FenceEvent) {
+			callsAtFence.Store(node.completeCalls.Load())
+			fenced.Store(true)
+			close(fencedCh)
+		})
 		code, err := runner.Run(context.Background(), "att-start-fence-expiry")
 		if code != 125 || err != nil {
 			t.Fatalf("Run code=%d err=%v, want 125 nil on fence expiry", code, err)
 		}
+		select {
+		case <-fencedCh:
+		case <-time.After(time.Second):
+			t.Fatal("expected SelfFence callback to run")
+		}
 		if !fenced.Load() {
 			t.Fatal("expected SelfFence to fire")
 		}
-		callsAtReturn := node.completeCalls.Load()
-		if callsAtReturn < 1 {
-			t.Fatalf("CompleteAttempt calls=%d, want >= 1 before fence fired", callsAtReturn)
+		baseline := callsAtFence.Load()
+		if baseline < 1 {
+			t.Fatalf("CompleteAttempt calls=%d, want >= 1 before fence fired", baseline)
+		}
+		if afterRun := node.completeCalls.Load(); afterRun != baseline {
+			t.Fatalf("CompleteAttempt called between SelfFence and Run return: atFence=%d afterRun=%d", baseline, afterRun)
 		}
 		time.Sleep(50 * time.Millisecond)
-		if node.completeCalls.Load() != callsAtReturn {
-			t.Fatalf("CompleteAttempt was called after SelfFence fired")
+		if finalCalls := node.completeCalls.Load(); finalCalls != baseline {
+			t.Fatalf("CompleteAttempt called after SelfFence fired: atFence=%d final=%d", baseline, finalCalls)
 		}
 	})
 
@@ -606,4 +620,74 @@ func TestCompleteStartFailureStopsOnFenceExpiryAndLeaseConflict(t *testing.T) {
 			t.Fatalf("CompleteAttempt calls=%d, want 1 (no retry after 409 lease conflict)", calls)
 		}
 	})
+}
+
+type blockingCompleteNodePlane struct {
+	fakeNodePlane
+	firstCall chan struct{}
+	calls     atomic.Int64
+	err       error
+}
+
+func (n *blockingCompleteNodePlane) CompleteAttempt(context.Context, string, int64, Completion) (Attempt, error) {
+	if n.calls.Add(1) == 1 {
+		close(n.firstCall)
+	}
+	return Attempt{}, n.err
+}
+
+func TestCompleteBeforeStartWithRetryReturnsContextErrOnCancelDuringWait(t *testing.T) {
+	transientErr := errors.New("temporary transport failure")
+	node := &blockingCompleteNodePlane{
+		firstCall: make(chan struct{}),
+		err:       transientErr,
+	}
+	policy := runnerTestPolicy()
+	policy.HeartbeatIntervalMs = 500
+	policy.AcceptTTLMs = 600
+	policy.RunningLeaseTTLMs = 2000
+	prepare := func(context.Context, Attempt) (PreparedCommand, error) {
+		return PreparedCommand{}, errors.New("unused")
+	}
+	runner := newPrepareTestRunner(t, node, policy, prepare, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fenceEpoch := make(chan struct{})
+
+	type result struct {
+		fenced bool
+		err    error
+	}
+	resCh := make(chan result, 1)
+	go func() {
+		fenced, err := runner.completeBeforeStartWithRetry(ctx, "att-retry-cancel", 7, fenceEpoch, Completion{CompletionID: "att-retry-cancel:start"})
+		resCh <- result{fenced: fenced, err: err}
+	}()
+
+	select {
+	case <-node.firstCall:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for initial CompleteAttempt call")
+	}
+	cancel()
+
+	var res result
+	select {
+	case res = <-resCh:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for completeBeforeStartWithRetry to return after cancellation")
+	}
+	if res.fenced {
+		t.Fatal("expected fenced=false when cancelled by caller context")
+	}
+	if !errors.Is(res.err, context.Canceled) {
+		t.Fatalf("err=%v, want context.Canceled", res.err)
+	}
+	if errors.Is(res.err, transientErr) {
+		t.Fatalf("err=%v, must not return earlier transient error after context cancellation", res.err)
+	}
+	if calls := node.calls.Load(); calls != 1 {
+		t.Fatalf("CompleteAttempt calls=%d, want 1", calls)
+	}
 }
