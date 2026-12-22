@@ -289,7 +289,13 @@ func writeTelemetryEvent(ctx context.Context, conn *websocket.Conn, ev telemetry
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return conn.Write(writeCtx, websocket.MessageText, raw)
+	err = conn.Write(writeCtx, websocket.MessageText, raw)
+	// A deadline can close the socket as Write returns. Preserve the timeout
+	// even when the transport reports only a closed connection.
+	if cause := writeCtx.Err(); cause != nil && !errors.Is(err, cause) {
+		return errors.Join(cause, err)
+	}
+	return err
 }
 
 func pingTelemetryConn(ctx context.Context, conn *websocket.Conn, timeout time.Duration) error {
