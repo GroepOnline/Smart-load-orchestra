@@ -1,18 +1,5 @@
 {
   "schema_version": 1,
-  "max_files": 12,
-  "allowed_files": [
-    "scripts/cloud-agent-learn.py",
-    "scripts/error_to_insight_sentinel.py",
-    "scripts/tests/test_agent_contract.py",
-    "scripts/tests/test_ci03_catalog.py",
-    "scripts/tests/test_cloud_agent_chrome.py",
-    "scripts/tests/test_cloud_agent_learn.py",
-    "scripts/tests/test_error_to_insight_sentinel.py",
-    "scripts/tests/test_release_checks.py",
-    "tools/check-ci03-catalog.py",
-    "tools/ci03_workload_scan.py",
-    "tools/generate-control-crud-adapters.py",
-    "tools/generate-httpapi-tests.py"
-  ]
+  "max_files": 0,
+  "allowed_files": []
 }

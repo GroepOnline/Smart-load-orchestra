@@ -137,7 +137,6 @@ jobs:
           else
             prune_caches
           fi
-      - uses: ./.github/actions/test-python
       - &install-linters
         uses: ./.github/actions/install-tooling-linters
       - &compiler
@@ -204,7 +203,6 @@ jobs:
       - *resolve-profile
       - *scope-cache
       - *disk-budget
-      - uses: ./.github/actions/test-python
       - *install-linters
       - *compiler
       - *build

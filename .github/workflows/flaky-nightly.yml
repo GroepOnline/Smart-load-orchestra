@@ -29,7 +29,6 @@ jobs:
         with:
           cache: false
           go-version-file: go.mod
-      - uses: ./.github/actions/test-python
       - uses: ./.github/actions/install-tooling-linters
       - name: Flaky detection sweep (5 runs, shuffled)
         id: sweep
