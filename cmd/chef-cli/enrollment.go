@@ -71,7 +71,7 @@ func enrollmentCmd(ctx context.Context, args []string, stdin io.Reader, stdout, 
 			return enrollmentRejectCmd(ctx, remaining, stdout, stderr)
 		}
 	}
-	return idGetCmd("enrollment", "/v1/node/enroll/{id}/status")(ctx, args, stdin, stdout, stderr)
+	return idGetCmd("enrollment", "/v1/control/registrations/{id}")(ctx, args, stdin, stdout, stderr)
 }
 
 func enrollmentListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
