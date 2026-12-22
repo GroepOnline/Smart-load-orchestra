@@ -379,3 +379,60 @@ func TestAttemptRunnerLeaseConflictDuringPrepareAbortsWithoutComplete(t *testing
 		t.Fatalf("lease conflict during prepare must not call CompleteAttempt, got %+v", node.completed)
 	}
 }
+
+type blockingRenewHeartbeat struct {
+	*leaseTTLNodePlane
+	calls   atomic.Int32
+	blocked chan struct{}
+}
+
+func (n *blockingRenewHeartbeat) Heartbeat(ctx context.Context, hb Heartbeat) error {
+	if n.calls.Add(1) == 2 {
+		close(n.blocked)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return n.leaseTTLNodePlane.Heartbeat(ctx, hb)
+}
+
+func TestLeaseCancellationPrecedesSlowHeartbeat(t *testing.T) {
+	policy := RuntimePolicy{
+		HeartbeatIntervalMs:   20,
+		AcceptTTLMs:           100,
+		RunningLeaseTTLMs:     200,
+		ReaperIntervalMs:      10,
+		FailoverBudgetMs:      10,
+		SelfFenceMarginMs:     15,
+		OutputDrainTimeoutMs:  100,
+		OfflineLogBufferBytes: 4096,
+		NodeMaxResponseBytes:  65536,
+	}
+
+	node := &blockingRenewHeartbeat{leaseTTLNodePlane: &leaseTTLNodePlane{
+		fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 11}, cancelAfterRenew: 1}, leaseTTL: time.Minute,
+	}, blocked: make(chan struct{})}
+	marker := filepath.Join(t.TempDir(), "started")
+	prepare := func(ctx context.Context, _ Attempt) (PreparedCommand, error) {
+		select {
+		case <-ctx.Done():
+			return PreparedCommand{}, ctx.Err()
+		case <-node.blocked:
+			return PreparedCommand{Argv: []string{"touch", marker}}, nil
+		case <-time.After(3 * time.Second):
+			return PreparedCommand{}, errors.New("missing renewal")
+		}
+	}
+	runner := newPrepareTestRunner(t, node, policy, prepare, nil)
+	code, err := runner.Run(t.Context(), "att-cancel-renewal")
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Errorf("workload started after cancellation: %v", statErr)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if err != nil || code != 125 || node.completed == nil || node.completed.OutcomeClass == nil || *node.completed.OutcomeClass != string(domain.OutcomeClassCancelled) {
+		t.Fatalf("expected cancelled completion, got %d, %v, %+v", code, err, node.completed)
+	}
+}

@@ -323,7 +323,7 @@ func (r *AttemptRunner) tickLease(ctx context.Context, attemptID string, fenceTo
 	case leaseConflict(renewErr) || fenceFired(fenceEpoch):
 		return fenceEpoch, logOffset, true, false
 	}
-	if ctx.Err() != nil {
+	if cancelRequested || ctx.Err() != nil {
 		return fenceEpoch, logOffset, fenceFired(fenceEpoch), cancelRequested
 	}
 	if err := r.node.Heartbeat(fenceCtx, hb); err == nil && fenceFired(fenceEpoch) {
@@ -365,7 +365,6 @@ func (r *AttemptRunner) waitForSupervisedCommand(ctx context.Context, cancel con
 		out.waitErr = result.err
 		out.processFinishedAt = result.processFinishedAt
 	case <-supervisor.CancelRequestedChan():
-		out.cancelRequested = true
 		cancel()
 		result := <-done
 		out.waitErr = result.err
@@ -385,6 +384,7 @@ func (r *AttemptRunner) waitForSupervisedCommand(ctx context.Context, cancel con
 		out.processFinishedAt = result.processFinishedAt
 	}
 	state := supervisor.Stop()
+	out.cancelRequested = state.cancelRequested
 	out.logOffset = state.logOffset
 	out.fenceEpoch = state.fenceEpoch
 	if state.leaseLost || fenceFired(state.fenceEpoch) {
