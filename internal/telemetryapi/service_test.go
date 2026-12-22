@@ -9,6 +9,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -754,9 +755,28 @@ func TestReplayDeadLetterIdempotentAndAudit(t *testing.T) {
 	if err != nil || status2 != 202 || string(body2) != string(body) || replayer.called != 1 {
 		t.Fatalf("replay again status=%d err=%v calls=%d", status2, err, replayer.called)
 	}
-	raw, _, err := entities.Load(context.Background(), domain.KindEvent, "evt_9_replay")
-	if err != nil || len(raw) == 0 {
-		t.Fatalf("audit missing raw=%s err=%v", raw, err)
+	if len(entities.items[domain.KindEvent]) != 1 {
+		t.Fatal("retry must leave exactly one audit event")
+	}
+	status, _, err = svc.ReplayDeadLetter(t.Context(), "sub_2", "evt_9", "another-key", []byte(`{"event_id":"evt_9"}`))
+	if err != nil || status != 202 || replayer.called != 2 {
+		t.Fatalf("second replay status=%d err=%v calls=%d", status, err, replayer.called)
+	}
+	seen := map[string]bool{}
+	for id := range entities.items[domain.KindEvent] {
+		raw, _, err := entities.Load(t.Context(), domain.KindEvent, id)
+		var audit domain.Event
+		if err != nil || json.Unmarshal(raw, &audit) != nil || audit.Data["event_id"] != "evt_9" {
+			t.Fatalf("audit %s missing or invalid", id)
+		}
+		sub, _ := audit.Data["subscription_id"].(string)
+		seen[sub] = true
+		if _, err := domain.ParseULID(strings.TrimPrefix(id, "evt_")); err != nil || !strings.HasPrefix(id, "evt_") {
+			t.Errorf("invalid audit id %s", id)
+		}
+	}
+	if !seen["sub_1"] || !seen["sub_2"] || len(seen) != 2 {
+		t.Fatalf("audit subscriptions: %v", seen)
 	}
 }
 
