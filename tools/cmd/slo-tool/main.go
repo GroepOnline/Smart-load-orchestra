@@ -50,6 +50,8 @@ var subcommands = map[string]subcommandFunc{
 	"sync-notion":                    func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncNotion(a, o, e) },
 	"sync-report":                    func(a []string, _ io.Reader, _, e io.Writer) int { return runSyncReport(a, e) },
 	"learn":                          func(a []string, _ io.Reader, o, e io.Writer) int { return runLearn(a, o, e) },
+	"cloud-chrome":                   func(a []string, _ io.Reader, o, e io.Writer) int { return runCloudChrome(a, o, e) },
+	"verify-gate":                    func(a []string, _ io.Reader, o, e io.Writer) int { return runVerifyGate(a, o, e) },
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -100,6 +102,8 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  sync-notion                    Append changelog entry to Notion spec page")
 	_, _ = fmt.Fprintln(w, "  sync-report                    Report Linear/Notion sync outcome and rerun guard")
 	_, _ = fmt.Fprintln(w, "  learn                          Manage two-layer CHANGELOG / LEARNED / operations.log")
+	_, _ = fmt.Fprintln(w, "  cloud-chrome                   Manage persistent Chrome profiles for cloud agents")
+	_, _ = fmt.Fprintln(w, "  verify-gate                    Run fail-closed local CI parity gate and receipts")
 }
 
 func newFlagSet(name string, stderr io.Writer) *pflag.FlagSet {

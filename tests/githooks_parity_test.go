@@ -7,8 +7,43 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+var (
+	hookSloToolOnce sync.Once
+	hookSloToolBin  string
+	hookSloToolErr  error
+)
+
+func ensureHookSloToolBin(t *testing.T) string {
+	t.Helper()
+	hookSloToolOnce.Do(func() {
+		repoRoot, err := filepath.Abs("..")
+		if err != nil {
+			hookSloToolErr = err
+			return
+		}
+		tmpDir, err := os.MkdirTemp("", "slo-tool-hook-test-*")
+		if err != nil {
+			hookSloToolErr = err
+			return
+		}
+		bin := filepath.Join(tmpDir, "slo-tool")
+		cmd := exec.Command("go", "build", "-o", bin, "./tools/cmd/slo-tool")
+		cmd.Dir = repoRoot
+		if out, err := cmd.CombinedOutput(); err != nil {
+			hookSloToolErr = fmt.Errorf("build slo-tool: %w\n%s", err, out)
+			return
+		}
+		hookSloToolBin = bin
+	})
+	if hookSloToolErr != nil {
+		t.Fatalf("%v", hookSloToolErr)
+	}
+	return hookSloToolBin
+}
 
 type hookTestRepo struct {
 	t          *testing.T
@@ -81,7 +116,10 @@ func (r *hookTestRepo) runCmd(env []string, stdin string, name string, args ...s
 	r.t.Helper()
 	cmd := exec.Command(name, args...)
 	cmd.Dir = r.dir
-	cmd.Env = append(os.Environ(), "SLO_GATE_RECEIPT_DIR="+r.receiptDir)
+	cmd.Env = append(os.Environ(),
+		"SLO_GATE_RECEIPT_DIR="+r.receiptDir,
+		"SLO_TOOL_BIN="+ensureHookSloToolBin(r.t),
+	)
 	cmd.Env = append(cmd.Env, env...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
