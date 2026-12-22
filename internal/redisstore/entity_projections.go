@@ -120,11 +120,11 @@ func (s *EntityStore) SettleBudget(ctx context.Context, budgetID, reservationID 
 	if reservationID == "" {
 		return false, 0, ErrBadInput
 	}
-	keys, err := budgetKeys(budgetID)
+	keys, err := budgetSettleKeys(budgetID)
 	if err != nil {
 		return false, 0, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:], []any{reservationID, actualUnits}, s.writePin)
+	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:], []any{reservationID, actualUnits, s.nowMs(), s.ledgerRetention.MaxEntries, s.ledgerRetention.MinRetention.Milliseconds()}, s.writePin)
 	if err != nil {
 		return false, 0, translateControl(err)
 	}

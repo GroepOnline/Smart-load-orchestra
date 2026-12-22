@@ -17,9 +17,10 @@ import (
 // persistence (RuleOrder, RuleVersions, Schemas, SyncProposals, ConfigRevision,
 // and Pool/Budget projections) over single-slot Valkey Lua scripts.
 type EntityStore struct {
-	pin      SlotClientProvider
-	clock    domain.Clock
-	writePin Pin
+	pin             SlotClientProvider
+	clock           domain.Clock
+	writePin        Pin
+	ledgerRetention LedgerRetentionConfig
 }
 
 // NewEntityStore constructs a Control Plane EntityStore backed by pin and clock.
