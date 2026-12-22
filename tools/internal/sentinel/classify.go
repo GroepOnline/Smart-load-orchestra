@@ -307,8 +307,9 @@ func RunClassify(ctx context.Context, cfg ClassifyConfig, stdout, stderr io.Writ
 	}
 	if cfg.GitHubOutput != "" {
 		if wErr := writeSentinelOutput(cfg.GitHubOutput, result); wErr != nil {
-			_, _ = fmt.Fprintf(stderr, "sentinel-classify: write output: %v\n", wErr)
-			return 1
+			// The prefilter is fail-open: a missing output must not stop the
+			// workflow's collection and triage path.
+			_, _ = fmt.Fprintf(stderr, "::warning title=Draft sentinel prefilter output::%v\n", wErr)
 		}
 	}
 	if result {

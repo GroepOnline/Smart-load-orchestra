@@ -294,3 +294,19 @@ func TestHTTPNoRedirectFetchJobsAndRunClassify(t *testing.T) {
 		t.Fatal("expected duplicate job id error during pagination")
 	}
 }
+
+func TestRunClassifyFailsOpenWhenOutputCannotBeWritten(t *testing.T) {
+	t.Parallel()
+	blocked := filepath.Join(t.TempDir(), "output-dir")
+	if err := os.Mkdir(blocked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	rc := RunClassify(context.Background(), ClassifyConfig{EventName: "schedule", GitHubOutput: blocked}, &stdout, &stderr)
+	if rc != 0 {
+		t.Fatalf("RunClassify must fail open, rc=%d stderr=%s", rc, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "::warning title=Draft sentinel prefilter output::") {
+		t.Fatalf("missing fail-open warning: %q", stderr.String())
+	}
+}

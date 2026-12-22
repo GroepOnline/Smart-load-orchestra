@@ -120,8 +120,17 @@ func TestWorkloadClassification(t *testing.T) {
 			"permissions": map[string]any{"contents": "read"},
 			"steps":       []any{map[string]any{"run": "go test ./..."}},
 		}, "", map[string]any{"attestations": "write"})
-	if !slices.Equal(row["write_permissions"].([]string), []string{"attestations"}) || row["fit"] != "conditional" {
-		t.Fatalf("conservative write perms failed: %v", row)
+	if !slices.Equal(row["write_permissions"].([]string), []string{}) || row["fit"] != "go-candidate" {
+		t.Fatalf("job permissions must replace workflow permissions: %v", row)
+	}
+
+	rowInherit := BuildWorkloadRow("GroepOnline/example", "origin/main", strings.Repeat("0", 40), strings.Repeat("1", 40),
+		".github/workflows/ci.yml", "ci", "test", map[string]any{
+			"runs-on": "chefgroep-ci-oci",
+			"steps":   []any{map[string]any{"run": "go test ./..."}},
+		}, "", map[string]any{"attestations": "write"})
+	if !slices.Equal(rowInherit["write_permissions"].([]string), []string{"attestations"}) {
+		t.Fatalf("workflow permissions should apply without a job override: %v", rowInherit)
 	}
 
 	row2 := BuildWorkloadRow("GroepOnline/example", "origin/main", strings.Repeat("0", 40), strings.Repeat("1", 40),
@@ -588,5 +597,75 @@ jobs:
 	}
 	if got := compactValue(map[string]any{"a": 1}); !strings.Contains(got, `"a":1`) {
 		t.Errorf("compactValue=%q", got)
+	}
+}
+
+func TestRunCheckCatalogResolvesSchemaFromMainCatalog(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	mainDir := t.TempDir()
+	sampleDir := t.TempDir()
+	copyFile := func(src, dst string) {
+		t.Helper()
+		raw, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyFile(filepath.Join(root, "docs", "ci03", "workload-catalog.json"), filepath.Join(mainDir, "workload-catalog.json"))
+	copyFile(filepath.Join(root, "docs", "ci03", "workload-catalog.schema.json"), filepath.Join(mainDir, "workload-catalog.schema.json"))
+	shards, err := filepath.Glob(filepath.Join(root, "docs", "ci03", "workload-catalog.workloads-*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shard := range shards {
+		copyFile(shard, filepath.Join(mainDir, filepath.Base(shard)))
+	}
+	copyFile(filepath.Join(root, "docs", "ci03", "workload-sample.json"), filepath.Join(sampleDir, "workload-sample.json"))
+
+	var stdout, stderr bytes.Buffer
+	rc := RunCheckCatalog(filepath.Join(mainDir, "workload-catalog.json"), "", filepath.Join(sampleDir, "workload-sample.json"), &stdout, &stderr)
+	if rc != 0 {
+		t.Fatalf("sample in another directory must use the main catalog schema: rc=%d stderr=%s", rc, stderr.String())
+	}
+}
+
+func TestWriteShardedCatalogRemovesStaleShards(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	out := filepath.Join(dir, "catalog.json")
+	rows := make([]map[string]any, 201)
+	for i := range rows {
+		rows[i] = map[string]any{"job_id": "job"}
+	}
+	if err := WriteShardedCatalog(map[string]any{"schema_version": "1.0.0", "workloads": rows}, out); err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(dir, "catalog.workloads-0002.json")
+	if _, err := os.Stat(second); err != nil {
+		t.Fatalf("expected second shard: %v", err)
+	}
+	if err := WriteShardedCatalog(map[string]any{"schema_version": "1.0.0", "workloads": rows[:1]}, out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(second); !os.IsNotExist(err) {
+		t.Fatalf("stale shard must be removed, stat err=%v", err)
+	}
+}
+
+func TestNegativeRecordsRequiresEveryGate(t *testing.T) {
+	t.Parallel()
+	cohort, err := loadFixtureCohort(filepath.Join(repoRoot(t), "docs", "ci03", "shadow-cohort.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := negativeRecords(cohort); err != nil {
+		t.Fatalf("checked-in cohort must produce negative records: %v", err)
+	}
+	if _, err := negativeRecords(loadedCohort{}); err == nil {
+		t.Fatal("expected an error when the cohort lacks the required gates")
 	}
 }

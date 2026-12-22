@@ -233,7 +233,6 @@ func validateSourceRepositories(catalog map[string]any) (map[string]any, []strin
 	reqRaw, ok := catalog["required_source_repositories"].([]any)
 	if !ok {
 		errs = append(errs, "required_source_repositories must be an array")
-		reqRaw = nil
 	}
 	reqSet := make(map[string]struct{}, len(reqRaw))
 	for _, r := range reqRaw {
@@ -451,11 +450,14 @@ func RunCheckCatalog(catalogPath, schemaPath, samplePath string, stdout, stderr 
 		targets = append(targets, target{label: "sample", path: samplePath})
 	}
 	var allErrs []string
+	// The sample catalog may live in another directory, so the default schema
+	// is always resolved next to the primary catalog.
+	defaultSchema := schemaPath
+	if defaultSchema == "" {
+		defaultSchema = filepath.Join(filepath.Dir(catalogPath), "workload-catalog.schema.json")
+	}
 	for _, t := range targets {
-		sp := schemaPath
-		if sp == "" {
-			sp = filepath.Join(filepath.Dir(t.path), "workload-catalog.schema.json")
-		}
+		sp := defaultSchema
 		catalog, errs, err := ValidateCatalog(t.path, sp)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "%s: cannot validate: %v\n", t.label, err)

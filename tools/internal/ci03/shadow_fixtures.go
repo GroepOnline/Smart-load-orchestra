@@ -190,14 +190,16 @@ func positiveRecords(cohort loadedCohort, side string) []map[string]any {
 	return out
 }
 
-func negativeRecords(cohort loadedCohort) []map[string]any {
+func negativeRecords(cohort loadedCohort) ([]map[string]any, error) {
 	neg := positiveRecords(cohort, "orchestrator")
+	var missing []string
 	find := func(eventID, gate string) map[string]any {
 		for _, item := range neg {
 			if item["event_id"] == eventID && item["gate"] == gate {
 				return item
 			}
 		}
+		missing = append(missing, eventID+"/"+gate)
 		return nil
 	}
 	if r := find("pr-error-1", "test-build"); r != nil {
@@ -222,7 +224,10 @@ func negativeRecords(cohort loadedCohort) []map[string]any {
 	if r := find("main-success-1", "test-build"); r != nil {
 		r["stability"] = "unknown"
 	}
-	return neg
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("shadow fixture cohort is missing required event/gate pairs: %s", strings.Join(missing, ", "))
+	}
+	return neg, nil
 }
 
 func encodeJSONL(records []map[string]any) ([]byte, error) {
@@ -258,7 +263,12 @@ func RunShadowFixtures(repoRoot string, write bool, stdout, stderr io.Writer) in
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	negBytes, err := encodeJSONL(negativeRecords(cohort))
+	negRecords, err := negativeRecords(cohort)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	negBytes, err := encodeJSONL(negRecords)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1

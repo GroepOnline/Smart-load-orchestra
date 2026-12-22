@@ -193,7 +193,13 @@ func BuildWorkloadRow(repo, ref, commitSHA, treeSHA, path, workflowName, jobID s
 		arch = "arm64"
 	}
 	size := resourceSize(runsOn, workflowName, jobName)
-	writePerms := unionSorted(WritePermissionScopes(workflowPerms), WritePermissionScopes(job["permissions"]))
+	// GitHub Actions replaces workflow-level permissions with a job's own
+	// permissions block; unioning them would invent write scopes the job lacks.
+	effectivePerms := workflowPerms
+	if jobPerms, ok := job["permissions"]; ok {
+		effectivePerms = jobPerms
+	}
+	writePerms := WritePermissionScopes(effectivePerms)
 	hostCaps := HostCapabilityHits(uses, runs)
 
 	fit, gapStr := Classify(ClassifyInput{
@@ -418,6 +424,11 @@ func WriteShardedCatalog(catalog map[string]any, outputPath string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	type shardFile struct {
+		name string
+		body []byte
+	}
+	files := make([]shardFile, 0)
 	shards := make([]map[string]any, 0)
 	for i := 0; i < len(rows); i += shardLimit {
 		end := min(i+shardLimit, len(rows))
@@ -428,9 +439,7 @@ func WriteShardedCatalog(catalog map[string]any, outputPath string) error {
 			return err
 		}
 		payload = append(payload, '\n')
-		if err := os.WriteFile(filepath.Join(dir, shardName), payload, 0o644); err != nil {
-			return err
-		}
+		files = append(files, shardFile{name: shardName, body: payload})
 		sum := sha256.Sum256(payload)
 		shards = append(shards, map[string]any{
 			"path":           shardName,
@@ -450,7 +459,39 @@ func WriteShardedCatalog(catalog map[string]any, outputPath string) error {
 		return err
 	}
 	manifestBytes = append(manifestBytes, '\n')
-	return os.WriteFile(outputPath, manifestBytes, 0o644)
+
+	// Stage every shard before touching the published set, then swap them in.
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(dir, f.name+".tmp"), f.body, 0o644); err != nil {
+			return err
+		}
+	}
+	keep := make(map[string]struct{}, len(files))
+	for _, f := range files {
+		if err := os.Rename(filepath.Join(dir, f.name+".tmp"), filepath.Join(dir, f.name)); err != nil {
+			return err
+		}
+		keep[f.name] = struct{}{}
+	}
+	manifestTmp := outputPath + ".tmp"
+	if err := os.WriteFile(manifestTmp, manifestBytes, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(manifestTmp, outputPath); err != nil {
+		return err
+	}
+	// Drop shards from an earlier, larger run now that the manifest no longer
+	// references them.
+	stale, _ := filepath.Glob(filepath.Join(dir, stem+".workloads-*.json"))
+	for _, path := range stale {
+		if _, ok := keep[filepath.Base(path)]; ok {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 // RunWorkloadScan runs the CI-03 workload scan CLI workflow.

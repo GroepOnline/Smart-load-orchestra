@@ -257,9 +257,6 @@ func collectScheduledEvents(ctx context.Context, cfg CollectConfig, stdout io.Wr
 		}
 		collected = append(collected, slimRun(run))
 	}
-	if len(collected) > MaxJobLookups {
-		collected = collected[:MaxJobLookups]
-	}
 	return writeJSONFile(cfg.OutDir, "workflow.json", map[string]any{
 		"repository":    map[string]any{"full_name": cfg.Repository},
 		"workflow_runs": collected,

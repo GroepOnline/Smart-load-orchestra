@@ -101,15 +101,22 @@ jobs:
             if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
               if [ -n "$other_leases" ]; then
                 echo "available disk ${avail_mib} MiB on ${cache_fs} is below budget, but sibling jobs hold active cache leases; pruning stale (>60m) cache files only"
-                if [ -d "$cache_fs/go-build" ]; then
-                  find "$cache_fs/go-build" -type f -mmin +60 -delete 2>/dev/null || true
-                fi
+                for stale_dir in "$cache_fs/go-build" "$cache_fs/uv-cache"; do
+                  if [ -d "$stale_dir" ]; then
+                    find "$stale_dir" -type f -mmin +60 -delete 2>/dev/null || true
+                  fi
+                done
                 avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
               else
                 echo "available disk ${avail_mib} MiB on ${cache_fs} is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning shared Go build cache"
                 go clean -cache
                 avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
               fi
+            fi
+            if [ -z "$other_leases" ] && [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ] && [ -d "$cache_fs/uv-cache" ]; then
+              echo "available disk ${avail_mib} MiB on ${cache_fs} remains low; cleaning shared uv wheel cache"
+              rm -rf "$cache_fs/uv-cache"
+              avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
             fi
             if [ -z "$other_leases" ] && [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
               echo "available disk ${avail_mib} MiB on ${cache_fs} remains low; cleaning shared Go module cache"
