@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -533,4 +534,50 @@ func TestJobImpactPrepareProbesExactRustComponentReadback(t *testing.T) {
 	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
 		t.Fatal("mismatched rustfmt component probe readback accepted")
 	}
+}
+
+func TestProbeToolchainsCancellationKillsProcessGroup(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("requires Unix process groups")
+	}
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("requires POSIX shell")
+	}
+	bin := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "probe-child.pid")
+	script := "#!/bin/sh\nsleep 30 &\nprintf '%s\\n' \"$!\" > '" + pidFile + "'\nwait\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	preparer := &jobImpactPreparer{probeTimeout: 10 * time.Second}
+	bindings := []domain.ToolchainBinding{{
+		Toolchain:   domain.ToolchainGo,
+		VersionSpec: "1.27",
+		Version:     "1.27.0",
+		ProbeOutput: "go version go1.27.0 linux/amd64",
+		ProbedAt:    time.Unix(1700000000, 0).UTC(),
+	}}
+	env := []string{"PATH=" + os.Getenv("PATH")}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- preparer.probeToolchains(ctx, bindings, env)
+	}()
+
+	childPID := waitForPIDFile(t, pidFile, 3*time.Second)
+	t.Cleanup(func() { _ = syscall.Kill(childPID, syscall.SIGKILL) })
+	cancel()
+
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("probeToolchains succeeded despite cancellation")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cancelled probeToolchains to return")
+	}
+	assertProcessGone(t, childPID)
 }

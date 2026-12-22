@@ -6,7 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -95,5 +98,88 @@ func TestExternalGitSignalIsNotRelabelledOnLateCancellation(t *testing.T) {
 	cancel()
 	if got := gitInterruption(ctx, err, time.Second, false); got != nil {
 		t.Fatalf("external signal relabelled: %v", got)
+	}
+}
+
+func waitForPIDFile(t *testing.T, pidFile string, timeout time.Duration) int {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(pidFile)
+		if err == nil {
+			if pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw))); parseErr == nil && pid > 0 {
+				return pid
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for child pid file %s", pidFile)
+	return 0
+}
+
+func assertProcessGone(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		err := syscall.Kill(pid, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+	t.Fatalf("child process %d still alive after process-group cancellation", pid)
+}
+
+func TestMaterializeCancellationKillsGitProcessGroupBeforeCleanup(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("requires Unix process groups")
+	}
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("requires POSIX shell")
+	}
+	fakeDir := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	script := "#!/bin/sh\ncase \" $* \" in\n *' fetch '*)\n  sleep 30 &\n  printf '%s\\n' \"$!\" > '" + pidFile + "'\n  wait\n  ;;\nesac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(fakeDir, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root := t.TempDir()
+	sha := strings.Repeat("b", 40)
+	impact := testExactImpact("org/repo", sha, sha)
+	m, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{
+		WorkspaceRoot:      root,
+		RemoteBase:         "file://" + t.TempDir(),
+		MaterializeTimeout: 10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		_, materializeErr := m.Materialize(ctx, "att-pgid-git", impact)
+		errCh <- materializeErr
+	}()
+
+	childPID := waitForPIDFile(t, pidFile, 3*time.Second)
+	t.Cleanup(func() { _ = syscall.Kill(childPID, syscall.SIGKILL) })
+	cancel()
+
+	select {
+	case err = <-errCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cancelled Materialize to return")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Materialize err=%v, want context.Canceled", err)
+	}
+	assertProcessGone(t, childPID)
+	files, readErr := os.ReadDir(root)
+	if readErr != nil || len(files) != 0 {
+		t.Fatalf("cancelled materialize leaked workspace: %v, %v", files, readErr)
 	}
 }

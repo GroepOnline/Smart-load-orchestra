@@ -204,9 +204,15 @@ func TestRetryableNodeErrTreatsOnlyIdempotencyInflightConflictAsTransient(t *tes
 	if !retryableNodeErr(inflight) {
 		t.Fatal("idempotency inflight conflict must be retryable while the first completion response is pending")
 	}
+	if leaseConflict(inflight) {
+		t.Fatal("idempotency inflight conflict must not be treated as a terminal lease conflict")
+	}
 	stateConflict := &APIError{Status: http.StatusConflict, Problem: Problem{Code: "ERR_STATE_CONFLICT"}}
 	if retryableNodeErr(stateConflict) {
 		t.Fatal("ordinary state conflict must remain authoritative")
+	}
+	if !leaseConflict(stateConflict) {
+		t.Fatal("ordinary state conflict must be treated as a terminal lease conflict")
 	}
 }
 

@@ -183,17 +183,23 @@ func impactExecutionTimeout(seconds *int64) (time.Duration, error) {
 var errImpactExecutionTimeout = errors.New("job impact execution timeout elapsed")
 var errCancellationRequested = errors.New("canonical cancellation requested")
 
+func runProbeCommand(ctx context.Context, timeout time.Duration, argv, env []string) ([]byte, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, argv[0], argv[1:]...)
+	cmd.Env = append([]string(nil), env...)
+	configureProcessGroup(cmd)
+	cmd.Cancel = func() error { return killProcessGroup(cmd) }
+	return cmd.Output()
+}
+
 func (p *jobImpactPreparer) probeToolchains(ctx context.Context, bindings []domain.ToolchainBinding, env []string) error {
 	for _, binding := range bindings {
 		argv, err := domain.ToolchainProbeCommand(binding.Toolchain)
 		if err != nil {
 			return err
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, p.probeTimeout)
-		cmd := exec.CommandContext(probeCtx, argv[0], argv[1:]...)
-		cmd.Env = append([]string(nil), env...)
-		out, err := cmd.Output()
-		cancel()
+		out, err := runProbeCommand(ctx, p.probeTimeout, argv, env)
 		if err != nil {
 			return fmt.Errorf("runtime: %s toolchain version probe failed: %w", binding.Toolchain, err)
 		}
@@ -205,11 +211,7 @@ func (p *jobImpactPreparer) probeToolchains(ctx context.Context, bindings []doma
 			if err != nil {
 				return err
 			}
-			probeCtx, cancel := context.WithTimeout(ctx, p.probeTimeout)
-			cmd := exec.CommandContext(probeCtx, argv[0], argv[1:]...)
-			cmd.Env = append([]string(nil), env...)
-			out, err := cmd.Output()
-			cancel()
+			out, err := runProbeCommand(ctx, p.probeTimeout, argv, env)
 			if err != nil {
 				return fmt.Errorf("runtime: %s component probe failed: %w", componentProbe.Component, err)
 			}
