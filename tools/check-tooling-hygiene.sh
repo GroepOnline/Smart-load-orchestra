@@ -58,6 +58,9 @@ if (( ${#workflow_files[@]} > 0 )); then
     if ! "$slo_tool_bin" check-workflow-perms "${workflow_files[@]}"; then
       failures=1
     fi
+    if ! "$slo_tool_bin" check-no-new-python --root "$repo_root"; then
+      failures=1
+    fi
   elif [ "$slo_tool_build_failed" -eq 0 ] && command -v yq >/dev/null 2>&1 && yq --version 2>&1 | grep -q 'mikefarah'; then
     for wf in "${workflow_files[@]}"; do
       if ! yq '.' "$wf" >/dev/null 2>&1; then

@@ -33,7 +33,7 @@ func TestCI03ShadowFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)
 	}
-	cmd := exec.Command("python3", "tools/generate-ci03-shadow-fixtures.py")
+	cmd := exec.Command("go", "run", "./tools/cmd/slo-tool", "generate-ci03-shadow-fixtures", "--root", root)
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 	if err != nil {

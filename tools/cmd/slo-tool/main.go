@@ -21,53 +21,81 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
+type subcommandFunc func(args []string, stdin io.Reader, stdout, stderr io.Writer) int
+
+var subcommands = map[string]subcommandFunc{
+	"next-semver":        runNextSemVer,
+	"release-evidence":   runReleaseEvidence,
+	"sort-workflow-runs": runSortWorkflowRuns,
+	"highest-stable":     runHighestStable,
+	"write-milestone-evidence": func(args []string, _ io.Reader, _, stderr io.Writer) int {
+		return runWriteMilestoneEvidence(args, stderr)
+	},
+	"ghcr-check-tags": func(args []string, _ io.Reader, _, stderr io.Writer) int {
+		return runGHCRCheckTags(args, stderr)
+	},
+	"extract-image-digest": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runExtractImageDigest(args, stdout, stderr)
+	},
+	"check-workflow-perms": func(args []string, _ io.Reader, _, stderr io.Writer) int {
+		return runCheckWorkflowPerms(args, stderr)
+	},
+	"check-no-new-python": func(args []string, _ io.Reader, _, stderr io.Writer) int {
+		return runCheckNoNewPython(args, stderr)
+	},
+	"check-ci03-shadow-canary": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runCheckCI03ShadowCanary(args, stdout, stderr)
+	},
+	"check-ci03-shadow-coverage": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runCheckCI03ShadowCoverage(args, stdout, stderr)
+	},
+	"generate-ci03-shadow-fixtures": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runGenerateCI03ShadowFixtures(args, stdout, stderr)
+	},
+	"bench-dispatch-truncated": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runBenchDispatchTruncated(args, stdout, stderr)
+	},
+	"test-perf-report": func(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+		return runTestPerfReport(args, stdout, stderr)
+	},
+}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stderr)
 		return 2
 	}
 	cmd, rest := args[0], args[1:]
-	switch cmd {
-	case "next-semver":
-		return runNextSemVer(rest, stdin, stdout, stderr)
-	case "release-evidence":
-		return runReleaseEvidence(rest, stdin, stdout, stderr)
-	case "write-milestone-evidence":
-		return runWriteMilestoneEvidence(rest, stderr)
-	case "sort-workflow-runs":
-		return runSortWorkflowRuns(rest, stdin, stdout, stderr)
-	case "ghcr-check-tags":
-		return runGHCRCheckTags(rest, stderr)
-	case "highest-stable":
-		return runHighestStable(rest, stdin, stdout, stderr)
-	case "extract-image-digest":
-		return runExtractImageDigest(rest, stdout, stderr)
-	case "check-workflow-perms":
-		return runCheckWorkflowPerms(rest, stderr)
-	case "test-perf-report":
-		return runTestPerfReport(rest, stdout, stderr)
-	case "-h", "--help", "help":
+	if cmd == "-h" || cmd == "--help" || cmd == "help" {
 		printUsage(stdout)
 		return 0
-	default:
+	}
+	handler, ok := subcommands[cmd]
+	if !ok {
 		_, _ = fmt.Fprintf(stderr, "slo-tool: unknown subcommand %q\n", cmd)
 		printUsage(stderr)
 		return 2
 	}
+	return handler(rest, stdin, stdout, stderr)
 }
 
 func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Usage: slo-tool <subcommand> [flags]")
 	_, _ = fmt.Fprintln(w, "Subcommands:")
-	_, _ = fmt.Fprintln(w, "  next-semver               Compute next SemVer tag from Conventional Commits")
-	_, _ = fmt.Fprintln(w, "  release-evidence          Validate release check-runs or milestone evidence")
-	_, _ = fmt.Fprintln(w, "  write-milestone-evidence  Write canonical milestone-evidence.json")
-	_, _ = fmt.Fprintln(w, "  sort-workflow-runs        Sort GitHub workflow runs JSONL newest-first")
-	_, _ = fmt.Fprintln(w, "  ghcr-check-tags           Verify required GHCR OCI image tags exist")
-	_, _ = fmt.Fprintln(w, "  highest-stable            Check if version is the highest stable SemVer tag")
-	_, _ = fmt.Fprintln(w, "  extract-image-digest      Extract containerimage.digest from buildx metadata")
-	_, _ = fmt.Fprintln(w, "  check-workflow-perms      Fail if workflows declare top-level write permissions")
-	_, _ = fmt.Fprintln(w, "  test-perf-report          Summarize go test -json output and slowest tests")
+	_, _ = fmt.Fprintln(w, "  next-semver                    Compute next SemVer tag from Conventional Commits")
+	_, _ = fmt.Fprintln(w, "  release-evidence               Validate release check-runs or milestone evidence")
+	_, _ = fmt.Fprintln(w, "  write-milestone-evidence       Write canonical milestone-evidence.json")
+	_, _ = fmt.Fprintln(w, "  sort-workflow-runs             Sort GitHub workflow runs JSONL newest-first")
+	_, _ = fmt.Fprintln(w, "  ghcr-check-tags                Verify required GHCR OCI image tags exist")
+	_, _ = fmt.Fprintln(w, "  highest-stable                 Check if version is the highest stable SemVer tag")
+	_, _ = fmt.Fprintln(w, "  extract-image-digest           Extract containerimage.digest from buildx metadata")
+	_, _ = fmt.Fprintln(w, "  check-workflow-perms           Fail if workflows declare top-level write permissions")
+	_, _ = fmt.Fprintln(w, "  check-no-new-python            Enforce no-new-Python ratchet across files and workflows")
+	_, _ = fmt.Fprintln(w, "  check-ci03-shadow-canary       Validate CI-03 shadow cohort and canary policy alignment")
+	_, _ = fmt.Fprintln(w, "  check-ci03-shadow-coverage     Validate CI-03 shadow required-gate coverage")
+	_, _ = fmt.Fprintln(w, "  generate-ci03-shadow-fixtures  Generate or validate CI-03 shadow parity fixtures")
+	_, _ = fmt.Fprintln(w, "  bench-dispatch-truncated       Measure median wall time for dispatch truncation test")
+	_, _ = fmt.Fprintln(w, "  test-perf-report               Summarize go test -json output and slowest tests")
 }
 
 func newFlagSet(name string, stderr io.Writer) *pflag.FlagSet {
