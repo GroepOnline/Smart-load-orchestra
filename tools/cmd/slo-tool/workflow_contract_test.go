@@ -492,3 +492,37 @@ func TestReleaseScriptsExecutableAndHygieneScript(t *testing.T) {
 		t.Errorf("must not emit misleading missing-toolchain error after build failure:\n%s", outStr)
 	}
 }
+
+func TestSyncLinearNotionTimeoutBudget(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	doc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/sync-linear-notion.yml"))
+	jobs, _ := doc["jobs"].(map[string]any)
+	syncJob, _ := jobs["sync"].(map[string]any)
+	if syncJob == nil {
+		t.Fatal("sync-linear-notion.yml missing sync job")
+	}
+
+	jobTimeout, _ := syncJob["timeout-minutes"].(int)
+	steps, _ := syncJob["steps"].([]any)
+	stepBudget := 0
+	for _, raw := range steps {
+		step, _ := raw.(map[string]any)
+		if tm, ok := step["timeout-minutes"].(int); ok {
+			stepBudget += tm
+		}
+	}
+	// Ephemeral OCI runners need >= 9 min overhead reserve for checkout + setup-go + go build slo-tool
+	// on top of the explicit step budgets so Attempt 1 does not time out before sync-report runs.
+	const minOverheadReserve = 9
+	if jobTimeout < stepBudget+minOverheadReserve {
+		t.Errorf("sync job timeout-minutes=%d < step budgets (%d) + %d min overhead reserve", jobTimeout, stepBudget, minOverheadReserve)
+	}
+
+	setupGo := workflowStepByName(t, syncJob, "Set up Go")
+	withMap, _ := setupGo["with"].(map[string]any)
+	cacheVal, ok := withMap["cache"].(bool)
+	if !ok || cacheVal {
+		t.Errorf("sync Set up Go must set cache: false on ephemeral OCI runners, got %#v", withMap["cache"])
+	}
+}

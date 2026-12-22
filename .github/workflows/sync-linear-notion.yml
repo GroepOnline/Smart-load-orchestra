@@ -11,7 +11,7 @@ permissions:
   pull-requests: read
 
 # Time-outbudget (Klasse C-stijl, lokaal voor deze workflow):
-# job 8 min = 2 min job-overhead-reserve (checkout/setup/build slo-tool) + meta 1 + linear 2 + notion 2
+# job 15 min = 9 min job-overhead-reserve (checkout/setup-go/build slo-tool) + meta 1 + linear 2 + notion 2
 # + report 1 (6 min aan stapbudgets). De overhead-reserve dekt runner-bootstrap,
 # container/setup en stap-overhead die buiten de stap-budgets vallen; zonder
 # die reserve kon de job-timeout de report-stap doden zodra linear en
@@ -36,7 +36,7 @@ jobs:
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
-    timeout-minutes: 8
+    timeout-minutes: 15
     env:
       # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
       # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
@@ -53,6 +53,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
 
       - name: Build slo-tool
         run: CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
@@ -101,7 +102,7 @@ jobs:
         # Draait altijd — ook na time-out/falen van eerdere stappen — zodat
         # deeltjesresultaat expliciet in de job-summary staat en het job
         # alsnog faalt wanneer een actieve target faalde. De job-overhead-
-        # reserve (8 min job tegenover 6 min aan stapbudgets) waarborgt dat
+        # reserve (15 min job tegenover 6 min aan stapbudgets) waarborgt dat
         # deze stap binnen het jobbudget blijft. Op reruns (run_attempt > 1)
         # slaan de mutatiestappen bewust over en faalt deze stap expliciet:
         # een rerun herstelt geen ontbrekende writes, dus een "groene" rerun
