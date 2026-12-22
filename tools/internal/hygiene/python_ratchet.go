@@ -33,6 +33,15 @@ var workflowPythonRe = regexp.MustCompile(
 	`(?i)(^|[^A-Za-z0-9_.-])python3?(\s|$)|shell\s*:\s*["']?python3?\b|actions/setup-python|astral-sh/setup-uv`,
 )
 
+var docPythonDriftRe = regexp.MustCompile(
+	`(?i)(\.py\b|requirements\.txt\b|\bpip[0-9]*\s+install\b|\bruff\b)`,
+)
+
+var excludedPythonDriftDocs = map[string]struct{}{
+	".agents/learn/CHANGELOG.md": {},
+	".agents/learn/LEARNED.md":   {},
+}
+
 // CheckNoNewPython enforces the no-new-Python ratchet across tracked files and git diffs.
 func CheckNoNewPython(opts PythonRatchetOptions, stderr io.Writer) int {
 	root := opts.RepoRoot
@@ -103,6 +112,65 @@ func checkTrackedManifestRatchet(root, manifestPath string) []string {
 			problems = append(problems, fmt.Sprintf(
 				"new or unallowlisted Python file tracked: %s (no-new-Python ratchet forbids adding .py files; use Go in tools/cmd/slo-tool)",
 				path,
+			))
+		}
+	}
+	if manifest.MaxFiles == 0 {
+		problems = append(problems, checkDocsNoPythonDrift(root)...)
+	}
+	return problems
+}
+
+func checkDocsNoPythonDrift(root string) []string {
+	docs, err := listTrackedDocFiles(root)
+	if err != nil {
+		return []string{fmt.Sprintf("cannot list tracked markdown docs: %v", err)}
+	}
+	var problems []string
+	for _, rel := range docs {
+		if _, excluded := excludedPythonDriftDocs[filepath.ToSlash(rel)]; excluded {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			problems = append(problems, fmt.Sprintf("cannot read doc %s: %v", rel, err))
+			continue
+		}
+		problems = append(problems, scanDocForPythonDrift(rel, string(raw))...)
+	}
+	return problems
+}
+
+func listTrackedDocFiles(root string) ([]string, error) {
+	out, err := runGit(root, "ls-files", "-z", "--", "README.md", "docs/*.md", ".agents/*.md")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, part := range bytes.Split(out, []byte{0}) {
+		if len(part) == 0 {
+			continue
+		}
+		files = append(files, string(part))
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+func scanDocForPythonDrift(rel, content string) []string {
+	var problems []string
+	for idx, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if docPythonDriftRe.MatchString(trimmed) {
+			problems = append(problems, fmt.Sprintf(
+				"stale Python tooling reference in %s:%d: %s (Python tooling was retired; use Go slo-tool)",
+				rel, idx+1, trimmed,
 			))
 		}
 	}
