@@ -295,17 +295,6 @@ func sortedMapKeys(m map[string]any) []string {
 	return out
 }
 
-func unionSorted(a, b []string) []string {
-	seen := make(map[string]struct{}, len(a)+len(b))
-	for _, s := range a {
-		seen[s] = struct{}{}
-	}
-	for _, s := range b {
-		seen[s] = struct{}{}
-	}
-	return sortedKeys(seen)
-}
-
 // Scan scans all configured repositories under reposRoot.
 func Scan(reposRoot string) ([]map[string]any, []map[string]any, map[string]any, []string) {
 	rows := make([]map[string]any, 0)

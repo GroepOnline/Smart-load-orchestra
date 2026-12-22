@@ -11,20 +11,14 @@ import (
 	"strings"
 )
 
-// WriteShardedCatalog writes the sharded workload catalog manifest and shard JSON files.
-func WriteShardedCatalog(catalog map[string]any, outputPath string) error {
-	rows, _ := catalog["workloads"].([]map[string]any)
+type catalogShardFile struct {
+	name string
+	body []byte
+}
+
+func buildCatalogShards(rows []map[string]any, stem string) ([]catalogShardFile, []map[string]any, error) {
 	const shardLimit = 200
-	dir := filepath.Dir(outputPath)
-	stem := strings.TrimSuffix(filepath.Base(outputPath), filepath.Ext(outputPath))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	type shardFile struct {
-		name string
-		body []byte
-	}
-	files := make([]shardFile, 0)
+	files := make([]catalogShardFile, 0)
 	shards := make([]map[string]any, 0)
 	for i := 0; i < len(rows); i += shardLimit {
 		end := min(i+shardLimit, len(rows))
@@ -32,16 +26,44 @@ func WriteShardedCatalog(catalog map[string]any, outputPath string) error {
 		shardName := fmt.Sprintf("%s.workloads-%04d.json", stem, i/shardLimit+1)
 		payload, err := json.MarshalIndent(shardRows, "", "  ")
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		payload = append(payload, '\n')
-		files = append(files, shardFile{name: shardName, body: payload})
+		files = append(files, catalogShardFile{name: shardName, body: payload})
 		sum := sha256.Sum256(payload)
 		shards = append(shards, map[string]any{
 			"path":           shardName,
 			"workload_count": len(shardRows),
 			"sha256":         hex.EncodeToString(sum[:]),
 		})
+	}
+	return files, shards, nil
+}
+
+func removeStaleCatalogShards(dir, stem string, keep map[string]struct{}) error {
+	stale, _ := filepath.Glob(filepath.Join(dir, stem+".workloads-*.json"))
+	for _, path := range stale {
+		if _, ok := keep[filepath.Base(path)]; ok {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// WriteShardedCatalog writes the sharded workload catalog manifest and shard JSON files.
+func WriteShardedCatalog(catalog map[string]any, outputPath string) error {
+	rows, _ := catalog["workloads"].([]map[string]any)
+	dir := filepath.Dir(outputPath)
+	stem := strings.TrimSuffix(filepath.Base(outputPath), filepath.Ext(outputPath))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	files, shards, err := buildCatalogShards(rows, stem)
+	if err != nil {
+		return err
 	}
 	manifest := make(map[string]any, len(catalog))
 	for k, v := range catalog {
@@ -78,16 +100,7 @@ func WriteShardedCatalog(catalog map[string]any, outputPath string) error {
 	}
 	// Drop shards from an earlier, larger run now that the manifest no longer
 	// references them.
-	stale, _ := filepath.Glob(filepath.Join(dir, stem+".workloads-*.json"))
-	for _, path := range stale {
-		if _, ok := keep[filepath.Base(path)]; ok {
-			continue
-		}
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	return nil
+	return removeStaleCatalogShards(dir, stem, keep)
 }
 
 // RunWorkloadScan runs the CI-03 workload scan CLI workflow.

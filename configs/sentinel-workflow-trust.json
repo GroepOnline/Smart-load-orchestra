@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "workflows": {
-    ".github/workflows/verify.yml": "1e5fbb5d78d74ba0bde122a834e6d825138d11f654420671d034220bc397a4fc",
+    ".github/workflows/verify.yml": "c86223229710c8b8ef2e28535dc7ba99a7fb3f2876b29ddea9f55b9b867eeb2c",
     ".github/workflows/hygiene.yml": "a72a8ad48861358b598b2095674c5d7f38f3e14ad302a89b80dec4f94bcb9cc2"
   },
   "contract_workflows": {
@@ -9,7 +9,7 @@
   },
   "contract_scripts": {
     "tools/internal/sentinel/trust.go": "a4e16b50d37079b27fe9486d4d3359660ffe51b03468e6e679815c1274250bdf",
-    "tools/internal/sentinel/classify.go": "03392eb79d9c016ff4efaed326d72625c8ca0fe79324c4a62445a82376c1f4e9",
-    "tools/internal/sentinel/collect.go": "ad540e37b11ed98d995586826b2be3f3e77fe878078d991ce78b85dd14b288f2"
+    "tools/internal/sentinel/classify.go": "ab4687b19ddfe99b5eb5b2f8e28b63b881f6bc078637455142b626e5976476bc",
+    "tools/internal/sentinel/collect.go": "3e5113f2d6eaf7d1123f50c3c01b0bd3e2bfc4587971ee0899db80e944b35bfa"
   }
 }
