@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -285,5 +286,20 @@ func TestSessionTokenSourceRefreshAndRevoke(t *testing.T) {
 	defer revMu.Unlock()
 	if len(revokedTokens) != 2 || revokedTokens[0] != "refresh_token:rotated-refresh-1" || revokedTokens[1] != "access_token:refreshed-access-1" {
 		t.Fatalf("unexpected revoked tokens: %v", revokedTokens)
+	}
+}
+
+func TestClampDevicePollInterval(t *testing.T) {
+	if got := clampDevicePollInterval(0); got != defaultDevicePollInterval {
+		t.Fatalf("clampDevicePollInterval(0) = %v; want %v", got, defaultDevicePollInterval)
+	}
+	if got := clampDevicePollInterval(-10); got != defaultDevicePollInterval {
+		t.Fatalf("clampDevicePollInterval(-10) = %v; want %v", got, defaultDevicePollInterval)
+	}
+	if got := clampDevicePollInterval(7); got != 7*time.Second {
+		t.Fatalf("clampDevicePollInterval(7) = %v; want 7s", got)
+	}
+	if got := clampDevicePollInterval(math.MaxInt64); got != time.Hour {
+		t.Fatalf("clampDevicePollInterval(math.MaxInt64) = %v; want 1h", got)
 	}
 }
