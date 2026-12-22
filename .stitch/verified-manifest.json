@@ -5,13 +5,13 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "9ee532185ebb9f77a8ed37c9236dd2142cae98f8",
-  "base_tree_sha": "8cb671f08e733248c1d93c15fc1cb98d5a2d0a2b",
-  "diff_digest_sha256": "c755d58c1d544154d1356ffc4a34e6d0f80ab76e5c73919a398a8b4df899c836",
+  "base_sha": "a22e4631d126ff2dddf54616eae7e428f31d0ea5",
+  "base_tree_sha": "f54106a92c89e11a9c1edaa2beb44ec17caf141b",
+  "diff_digest_sha256": "c5de858b538a89ce481001e2fa8b1ff042d635cacf3d5bc883148fbf2b70cbf0",
   "checks": [
     "check-file-budgets",
     "go-build",
-    "golangci-lint",
+    "go-vet",
     "revive",
     "verify-unit-pbt-cov"
   ],
