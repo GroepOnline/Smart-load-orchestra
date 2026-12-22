@@ -44,6 +44,9 @@ type commandFunc func(ctx context.Context, args []string, stdin io.Reader, stdou
 
 var commands = map[string]commandFunc{
 	"version":             versionCmd,
+	"login":               loginCmd,
+	"logout":              logoutCmd,
+	"auth":                authCmd,
 	"whoami":              whoamiCmd,
 	"apply":               applyCmd,
 	"validate":            validateCmd,
@@ -101,6 +104,9 @@ Usage:
 
 Commands:
   version    Print binary version and build information
+  login      Sign in with OAuth 2.1 PKCE or RFC 8628 device flow
+  logout     Revoke and remove the cached interactive OAuth session
+  auth       Inspect active authentication status (auth status)
   whoami     Call GET `+whoamiPath+` on the control plane
   apply      PUT a JSON document with ETag preconditions
   validate   Validate a JSON document against a JSON schema
@@ -127,7 +133,8 @@ Environment:
   CHEF_CONTROL_ENDPOINT  Default control plane base URL (--endpoint flag wins)
   CHEF_AUTH_TOKEN        Optional static bearer token; never printed
   CHEF_AUTH_TOKEN_URL    Optional OAuth POST /oauth/token endpoint (private_key_jwt or client_credentials)
-  CHEF_AUTH_CLIENT_ID    OAuth client ID when CHEF_AUTH_TOKEN_URL is set
+  CHEF_AUTH_ISSUER       OAuth issuer URL for interactive login (default https://auth.chefgroep.online)
+  CHEF_AUTH_CLIENT_ID    OAuth client ID (M2M or interactive, default chef-cli)
   CHEF_AUTH_PRIVATE_KEY_FILE  PEM signing key path for private_key_jwt
   CHEF_AUTH_CLIENT_SECRET / CHEF_AUTH_CLIENT_SECRET_FILE  Secret for client_credentials
   CHEF_AUTH_RESOURCE / CHEF_AUTH_SCOPE  Optional dynamic OAuth resource and scope
@@ -238,7 +245,7 @@ type httpStatusError struct {
 func (e *httpStatusError) Error() string { return e.msg }
 
 type cliOAuthCacheKey struct {
-	tokenURL, clientID, secret, secretFile, keyFile, keyID, method, resource, scope string
+	mode, tokenURL, issuer, clientID, secret, secretFile, keyFile, keyID, method, resource, scope, sessionPath string
 }
 
 var (
@@ -247,12 +254,32 @@ var (
 	cliTokenCache auth.TokenSource
 )
 
+func resetCLITokenCache() {
+	cliTokenMu.Lock()
+	cliTokenKey = cliOAuthCacheKey{}
+	cliTokenCache = nil
+	cliTokenMu.Unlock()
+}
+
 func cliTokenSource() (auth.TokenSource, error) {
 	tokenURL := strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL))
-	if tokenURL == "" {
-		return auth.NewStaticTokenSource(strings.TrimSpace(os.Getenv(envAuthToken))), nil
+	if tokenURL != "" {
+		return cachedM2MTokenSource(tokenURL)
 	}
+	if staticTok := strings.TrimSpace(os.Getenv(envAuthToken)); staticTok != "" {
+		return auth.NewStaticTokenSource(staticTok), nil
+	}
+	if ts, ok, err := cachedSessionTokenSource(); err != nil {
+		return nil, err
+	} else if ok {
+		return ts, nil
+	}
+	return auth.NewStaticTokenSource(""), nil
+}
+
+func cachedM2MTokenSource(tokenURL string) (auth.TokenSource, error) {
 	key := cliOAuthCacheKey{
+		mode:       "m2m",
 		tokenURL:   tokenURL,
 		clientID:   os.Getenv(auth.EnvAuthClientID),
 		secret:     os.Getenv(auth.EnvAuthClientSecret),
@@ -278,6 +305,41 @@ func cliTokenSource() (auth.TokenSource, error) {
 	cliTokenKey = key
 	cliTokenCache = ts
 	return ts, nil
+}
+
+func cachedSessionTokenSource() (auth.TokenSource, bool, error) {
+	store, err := auth.DefaultSessionStore()
+	if err != nil {
+		return nil, false, nil
+	}
+	sessKey := resolveInteractiveSessionKey("", "", "")
+	if _, err := store.Load(sessKey); err != nil {
+		return nil, false, nil
+	}
+	cacheKey := cliOAuthCacheKey{
+		mode:        "session",
+		issuer:      sessKey.Issuer,
+		resource:    sessKey.Resource,
+		clientID:    sessKey.ClientID,
+		sessionPath: store.Path,
+	}
+	cliTokenMu.Lock()
+	defer cliTokenMu.Unlock()
+	if cliTokenCache != nil && cliTokenKey == cacheKey {
+		return cliTokenCache, true, nil
+	}
+	ts, err := auth.NewSessionTokenSource(auth.SessionTokenSourceConfig{
+		Store:     store,
+		Key:       sessKey,
+		Component: "cli",
+		Version:   cliVersion(),
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	cliTokenKey = cacheKey
+	cliTokenCache = ts
+	return ts, true, nil
 }
 
 func redactCredential(value string) string {
