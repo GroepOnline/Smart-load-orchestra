@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -13,6 +14,8 @@ import (
 const (
 	defaultDevicePollInterval = 5 * time.Second
 	deviceSlowDownIncrement   = 5 * time.Second
+	maxDurationSeconds        = math.MaxInt64 / int64(time.Second)
+	maxOAuthDuration          = time.Duration(maxDurationSeconds) * time.Second
 )
 
 // DeviceAuthorizationResponse represents an RFC 8628 §3.2 device authorization
@@ -129,9 +132,9 @@ func pollDeviceToken(
 ) (SessionRecord, error) {
 	interval := defaultDevicePollInterval
 	if authResp.Interval > 0 {
-		interval = time.Duration(authResp.Interval) * time.Second
+		interval = clampPositiveSeconds(authResp.Interval)
 	}
-	deadline := clock().Add(time.Duration(authResp.ExpiresIn) * time.Second)
+	deadline := clock().Add(clampPositiveSeconds(authResp.ExpiresIn))
 
 	for {
 		if !clock().Before(deadline) {
@@ -205,9 +208,9 @@ func handleDevicePollError(parsed interactiveTokenResponse, interval time.Durati
 	case "authorization_pending":
 		return SessionRecord{}, interval, false, nil
 	case "slow_down":
-		next := interval + deviceSlowDownIncrement
+		next := addDurationClamped(interval, deviceSlowDownIncrement)
 		if parsed.Interval > 0 {
-			if hinted := time.Duration(parsed.Interval) * time.Second; hinted > next {
+			if hinted := clampPositiveSeconds(parsed.Interval); hinted > next {
 				next = hinted
 			}
 		}
@@ -219,6 +222,26 @@ func handleDevicePollError(parsed interactiveTokenResponse, interval time.Durati
 	default:
 		return SessionRecord{}, interval, false, parseErr
 	}
+}
+
+func clampPositiveSeconds(sec int64) time.Duration {
+	if sec <= 0 {
+		return 0
+	}
+	if sec >= maxDurationSeconds {
+		return maxOAuthDuration
+	}
+	return time.Duration(sec) * time.Second
+}
+
+func addDurationClamped(base, delta time.Duration) time.Duration {
+	if base < 0 {
+		base = 0
+	}
+	if delta > 0 && base > time.Duration(math.MaxInt64)-delta {
+		return time.Duration(math.MaxInt64)
+	}
+	return base + delta
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {

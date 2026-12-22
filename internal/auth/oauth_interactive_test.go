@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -435,6 +436,87 @@ func TestLoginDeviceFlow(t *testing.T) {
 				t.Fatalf("error leaked device_code: %v", err)
 			}
 		})
+	}
+
+	t.Run("clamps overflowing expires_in, interval, and slow_down hint", func(t *testing.T) {
+		var pollCount atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/oauth/device_authorization":
+				_, _ = fmt.Fprintf(w, `{"device_code":"dev-big","user_code":"OVER-FLOW","verification_uri":"https://auth.example.invalid/device","expires_in":%d,"interval":%d}`, math.MaxInt64, math.MaxInt64)
+			case "/oauth/token":
+				switch pollCount.Add(1) {
+				case 1:
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = fmt.Fprintf(w, `{"error":"slow_down","interval":%d}`, math.MaxInt64)
+				case 2:
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":"slow_down"}`))
+				default:
+					_, _ = w.Write([]byte(`{"access_token":"device-access-tok","token_type":"Bearer","expires_in":300}`))
+				}
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+		var sleeps []time.Duration
+		rec, err := LoginDevice(context.Background(), DeviceLoginConfig{
+			Metadata: AuthorizationServerMetadata{
+				Issuer:                      srv.URL,
+				DeviceAuthorizationEndpoint: srv.URL + "/oauth/device_authorization",
+				TokenEndpoint:               srv.URL + "/oauth/token",
+			},
+			ClientID: "chef-cli",
+			Clock:    func() time.Time { return now },
+			Sleep: func(_ context.Context, d time.Duration) error {
+				sleeps = append(sleeps, d)
+				now = now.Add(time.Second)
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("LoginDevice failed: %v", err)
+		}
+		if rec.AccessToken != "device-access-tok" {
+			t.Fatalf("unexpected access token: %q", rec.AccessToken)
+		}
+		if len(sleeps) != 3 {
+			t.Fatalf("sleeps = %v; want 3 polls", sleeps)
+		}
+		for i, d := range sleeps {
+			if d <= 0 {
+				t.Fatalf("sleeps[%d] = %v; want strictly positive clamped duration", i, d)
+			}
+		}
+	})
+}
+
+func TestDeviceDurationClamping(t *testing.T) {
+	if got := clampPositiveSeconds(0); got != 0 {
+		t.Fatalf("clampPositiveSeconds(0) = %v; want 0", got)
+	}
+	if got := clampPositiveSeconds(-10); got != 0 {
+		t.Fatalf("clampPositiveSeconds(-10) = %v; want 0", got)
+	}
+	if got := clampPositiveSeconds(7); got != 7*time.Second {
+		t.Fatalf("clampPositiveSeconds(7) = %v; want 7s", got)
+	}
+	if got := clampPositiveSeconds(math.MaxInt64); got != maxOAuthDuration || got <= 0 {
+		t.Fatalf("clampPositiveSeconds(MaxInt64) = %v; want %v", got, maxOAuthDuration)
+	}
+
+	if got := addDurationClamped(-5*time.Second, 3*time.Second); got != 3*time.Second {
+		t.Fatalf("addDurationClamped(-5s, 3s) = %v; want 3s", got)
+	}
+	if got := addDurationClamped(time.Duration(math.MaxInt64)-time.Second, deviceSlowDownIncrement); got != time.Duration(math.MaxInt64) {
+		t.Fatalf("addDurationClamped near MaxInt64 = %v; want MaxInt64", got)
+	}
+	if got := addDurationClamped(maxOAuthDuration, deviceSlowDownIncrement); got != time.Duration(math.MaxInt64) {
+		t.Fatalf("addDurationClamped(maxOAuthDuration, 5s) = %v; want MaxInt64", got)
 	}
 }
 
