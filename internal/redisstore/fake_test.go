@@ -2,6 +2,7 @@ package redisstore
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
@@ -1513,9 +1514,10 @@ func newTestClock() *testClock {
 }
 
 type env struct {
-	fake  *fakeServer
-	store *Store
-	clock *testClock
+	fake     *fakeServer
+	store    *Store
+	entities *EntityStore
+	clock    *testClock
 }
 
 func newEnv(t *testing.T, dial func(addr string) DurabilityPin) *env {
@@ -1532,7 +1534,34 @@ func newEnv(t *testing.T, dial func(addr string) DurabilityPin) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{fake: f, store: store, clock: clock}
+	var entities *EntityStore
+	if scp, ok := pin.(SlotClientProvider); ok {
+		entities, err = NewEntityStore(scp, clock, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &env{fake: f, store: store, entities: entities, clock: clock}
+}
+
+func (e *env) claimWithTTL(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, claimRequest string, pin Pin) (int64, int64, error) {
+	leaseExpiresAt, err := e.store.LeaseExpiryMs(leaseTTL)
+	if err != nil {
+		return 0, 0, err
+	}
+	return e.store.ClaimAttemptWithRecoveryAt(ctx, poolID, sysID, attemptID, leaseExpiresAt, claimRequest, pin)
+}
+
+func (e *env) renewWithTTL(ctx context.Context, poolID, sysID, attemptID string, fence int64, leaseTTL time.Duration, pin Pin) (int64, error) {
+	leaseExpiresAt, err := e.store.LeaseExpiryMs(leaseTTL)
+	if err != nil {
+		return 0, err
+	}
+	return e.store.RenewLeaseAt(ctx, poolID, sysID, attemptID, fence, leaseExpiresAt, pin)
+}
+
+func (e *env) reserveWithTTL(ctx context.Context, budgetID, resvID string, est int64, resvTTL time.Duration) (int64, int64, error) {
+	return e.entities.ReserveBudget(ctx, budgetID, resvID, est, e.clock.Now().Add(resvTTL).UnixMilli())
 }
 
 func (e *env) seedSystem(t *testing.T, pool, sys, status string) {
