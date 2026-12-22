@@ -860,3 +860,32 @@ func TestLoadAttemptCLIInputAcceptsEnvAuthTokenFallback(t *testing.T) {
 		t.Fatal("expected error when no token-file, CHEF_AUTH_TOKEN, or OAuth URL is set")
 	}
 }
+
+func TestNodeClientRequestTimeout(t *testing.T) {
+	bootstrap := runtime.RuntimePolicy{
+		HeartbeatIntervalMs: 5000,
+		FailoverBudgetMs:    15000,
+		RunningLeaseTTLMs:   45000,
+	}
+	if got := nodeClientRequestTimeout(bootstrap, 1); got != 45*time.Second {
+		t.Fatalf("single-endpoint timeout = %v; want 45s", got)
+	}
+	if got := nodeClientRequestTimeout(bootstrap, 2); got != 15*time.Second {
+		t.Fatalf("multi-endpoint timeout = %v; want 15s (FailoverBudgetMs)", got)
+	}
+
+	noFailover := bootstrap
+	noFailover.FailoverBudgetMs = 0
+	if got := nodeClientRequestTimeout(noFailover, 2); got != 5*time.Second {
+		t.Fatalf("multi-endpoint zero-failover timeout = %v; want 5s (HeartbeatIntervalMs)", got)
+	}
+
+	smallFailover := runtime.RuntimePolicy{
+		HeartbeatIntervalMs: 20,
+		FailoverBudgetMs:    10,
+		RunningLeaseTTLMs:   120,
+	}
+	if got := nodeClientRequestTimeout(smallFailover, 2); got != 20*time.Millisecond {
+		t.Fatalf("multi-endpoint small-failover timeout = %v; want 20ms (HeartbeatIntervalMs)", got)
+	}
+}

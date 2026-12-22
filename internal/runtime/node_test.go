@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 type capturedRequest struct {
@@ -803,11 +805,11 @@ func TestValidatePathID(t *testing.T) {
 }
 
 // TestNodeClientFallbackSharesTimeoutBudget pins that RequestTimeout is a
-// budget for the whole call, not per endpoint: a stalled first endpoint
-// exhausts it, so the fallback does not multiply the wait by the number of
-// control endpoints (which would push a heartbeat past the self-fence window).
+// budget for the whole call subdivided across endpoints: each stalled endpoint
+// times out after its share so every endpoint is tried without multiplying the
+// total wait past the shared RequestTimeout budget.
 func TestNodeClientFallbackSharesTimeoutBudget(t *testing.T) {
-	const bound = 100 * time.Millisecond
+	const bound = 150 * time.Millisecond
 	c, err := NewNodeClient(NodeClientConfig{
 		Endpoints:        []string{"https://a.example", "https://b.example", "https://c.example"},
 		SystemID:         "sys_01",
@@ -830,10 +832,172 @@ func TestNodeClientFallbackSharesTimeoutBudget(t *testing.T) {
 		t.Fatal("stalled endpoints reported success")
 	}
 	elapsed := time.Since(start)
-	if _, _, calls := d.seen(); calls != 1 {
-		t.Fatalf("%d endpoint attempts; want the shared budget to stop after the first", calls)
+	if hosts, _, calls := d.seen(); calls != 3 || len(hosts) != 3 {
+		t.Fatalf("%d endpoint attempts (%v); want all 3 endpoints tried within the shared budget", calls, hosts)
 	}
 	if elapsed > 3*bound {
 		t.Fatalf("call took %v; want the shared %v budget to bound the fallback", elapsed, bound)
+	}
+}
+
+func TestNodeClientStalledPrimaryFailsOverToSecondary(t *testing.T) {
+	release := make(chan struct{})
+	var primaryMu sync.Mutex
+	var primaryKeys []string
+	primary := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		primaryMu.Lock()
+		primaryKeys = append(primaryKeys, r.Header.Get("Idempotency-Key"))
+		primaryMu.Unlock()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer primary.Close()
+	defer close(release)
+
+	secondaryTS := &testServer{
+		respond: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/lease/renew"):
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"id":"att_01","schema_version":"1.0","revision":2,"created_at":"2026-11-24T00:00:00Z","updated_at":"2026-11-24T00:00:00Z","job_id":"job_01HF7YAT004ZTR3BYN73C0QP75","system_id":"sys_01","fence_token":7,"lease_expires_at_ms":456,"handoff_mode":"jit_ephemeral","isolation_class":"container","estimated_units":1,"state":"running"}`))
+			case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+				w.WriteHeader(http.StatusAccepted)
+			case strings.HasSuffix(r.URL.Path, "/job"):
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"job_id":"job_01HF7YAT004ZTR3BYN73C0QP75","source_id":"src_01HF7YAT00WBSRZFD8Z37HR6B7","profile_id":"prf_01HF7YAT01JKA4Y4FW9RWGNGW3","trust_tier":"trusted","handoff_mode":"jit_ephemeral","impact":{"workload_id":"workload","workload_version":"v1","repo":"org/repo","head_sha":"1111111111111111111111111111111111111111","tree_sha":"2222222222222222222222222222222222222222","command":"go test ./...","lockfile_digest":"sha256:3333333333333333333333333333333333333333333333333333333333333333","platform":"linux/amd64","policy_digest":"sha256:4444444444444444444444444444444444444444444444444444444444444444","scan_freshness_sec":60,"scanned_at":"2026-12-10T00:00:00Z","dependency_closure":[],"unknown_changes":true}}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		},
+	}
+	secondary := httptest.NewServer(secondaryTS.handler(t))
+	defer secondary.Close()
+
+	c, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{primary.URL, secondary.URL},
+		SystemID:         "sys_01",
+		Token:            "tok",
+		Version:          "1.0.0",
+		MaxResponseBytes: testNodeResponseBytes,
+		RequestTimeout:   300 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	att, err := c.RenewLease(context.Background(), "att_01", 7)
+	if err != nil {
+		t.Fatalf("RenewLease failover failed: %v", err)
+	}
+	if att.LeaseExpiresAtMs != 456 {
+		t.Fatalf("renewed attempt = %+v", att)
+	}
+	if err := c.Heartbeat(context.Background(), validHeartbeat()); err != nil {
+		t.Fatalf("Heartbeat failover failed: %v", err)
+	}
+	job, err := c.GetAttemptJob(context.Background(), "att_01")
+	if err != nil {
+		t.Fatalf("GetAttemptJob failover failed: %v", err)
+	}
+	if job.JobID != "job_01HF7YAT004ZTR3BYN73C0QP75" {
+		t.Fatalf("attempt job = %+v", job)
+	}
+
+	primaryMu.Lock()
+	gotPrimaryKeys := append([]string(nil), primaryKeys...)
+	primaryMu.Unlock()
+	secondaryTS.mu.Lock()
+	gotSecondaryReqs := append([]capturedRequest(nil), secondaryTS.requests...)
+	secondaryTS.mu.Unlock()
+	if len(gotPrimaryKeys) != 3 || len(gotSecondaryReqs) != 3 {
+		t.Fatalf("primary=%d secondary=%d requests; want 3 each", len(gotPrimaryKeys), len(gotSecondaryReqs))
+	}
+	if gotPrimaryKeys[0] == "" || gotPrimaryKeys[0] != gotSecondaryReqs[0].Idempotency {
+		t.Fatalf("RenewLease idempotency key mismatch: primary=%q secondary=%q", gotPrimaryKeys[0], gotSecondaryReqs[0].Idempotency)
+	}
+	if gotPrimaryKeys[1] == "" || gotPrimaryKeys[1] != gotSecondaryReqs[1].Idempotency {
+		t.Fatalf("Heartbeat idempotency key mismatch: primary=%q secondary=%q", gotPrimaryKeys[1], gotSecondaryReqs[1].Idempotency)
+	}
+	if gotPrimaryKeys[2] != "" || gotSecondaryReqs[2].Idempotency != "" {
+		t.Fatalf("GetAttemptJob carried idempotency key: primary=%q secondary=%q", gotPrimaryKeys[2], gotSecondaryReqs[2].Idempotency)
+	}
+}
+
+func TestNodeClientOpenOfferChannelFailsOverWhenPrimaryBlackholes(t *testing.T) {
+	release := make(chan struct{})
+	primary := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer primary.Close()
+	defer close(release)
+
+	secondaryState, secondary := newDaemonTestServer(t, 1)
+	secondaryState.offers <- "att_ws_failover"
+
+	c, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{primary.URL, secondary.URL},
+		SystemID:         "sys_01",
+		Token:            "tok",
+		Version:          "1.0.0",
+		MaxResponseBytes: testNodeResponseBytes,
+		RequestTimeout:   300 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pass a context without a deadline (mirroring Daemon.awaitOffer's waitCtx).
+	conn, err := c.OpenOfferChannel(context.Background())
+	if err != nil {
+		t.Fatalf("OpenOfferChannel failover failed: %v", err)
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "test done") }()
+
+	readCtx, cancelRead := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelRead()
+	attemptID, err := WaitOffer(readCtx, conn)
+	if err != nil {
+		t.Fatalf("WaitOffer after failover failed: %v", err)
+	}
+	if attemptID != "att_ws_failover" {
+		t.Fatalf("attemptID = %q; want att_ws_failover", attemptID)
+	}
+}
+
+func TestNodeClientSingleEndpointRetainsFullTimeout(t *testing.T) {
+	const (
+		timeout = 200 * time.Millisecond
+		delay   = 120 * time.Millisecond
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			w.WriteHeader(http.StatusAccepted)
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+
+	c, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{srv.URL},
+		SystemID:         "sys_01",
+		Token:            "tok",
+		Version:          "1.0.0",
+		MaxResponseBytes: testNodeResponseBytes,
+		RequestTimeout:   timeout,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Heartbeat(context.Background(), validHeartbeat()); err != nil {
+		t.Fatalf("single-endpoint heartbeat truncated before %v timeout: %v", timeout, err)
 	}
 }
