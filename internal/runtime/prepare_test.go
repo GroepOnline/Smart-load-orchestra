@@ -206,7 +206,7 @@ func TestAttemptRunnerExecutesDerivedImpactCommandInExactTree(t *testing.T) {
 }
 
 func TestAttemptRunnerCancelsPreparationAtSelfFence(t *testing.T) {
-	node := &fakeNodePlane{attempt: Attempt{JobID: "job_test", FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli()}}
+	node := &fakeNodePlane{disableRenew: true, attempt: Attempt{JobID: "job_test", FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli()}}
 	prepare := func(ctx context.Context, attempt Attempt) (PreparedCommand, error) {
 		<-ctx.Done()
 		return PreparedCommand{}, ctx.Err()
@@ -245,7 +245,7 @@ func TestAttemptRunnerCancelsPreparationAtSelfFence(t *testing.T) {
 }
 
 func TestAttemptRunnerDoesNotStartAfterFenceEvenIfPrepareReturnsSuccess(t *testing.T) {
-	node := &fakeNodePlane{attempt: Attempt{JobID: "job_test", FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli()}}
+	node := &fakeNodePlane{disableRenew: true, attempt: Attempt{JobID: "job_test", FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli()}}
 	marker := filepath.Join(t.TempDir(), "started")
 	prepare := func(ctx context.Context, attempt Attempt) (PreparedCommand, error) {
 		<-ctx.Done()

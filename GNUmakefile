@@ -10,7 +10,7 @@ GOLANGCI_ARCH = $(shell go env GOARCH)
 GOLANGCI_SHA_amd64 := 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
 GOLANGCI_SHA_arm64 := b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
 
-.PHONY: build verify verify-openapi verify-codegen-clean verify-lint verify-unit-pbt-cov verify-cluster verify-security verify-deps verify-hygiene verify-gate verify-manifest verify-manifest-generate hooks-install review-receipt coverage-profile coverage-report test-perf
+.PHONY: build verify verify-openapi verify-codegen-clean verify-lint verify-unit-pbt-cov verify-cluster verify-security verify-deps verify-hygiene verify-gate verify-manifest verify-manifest-generate hooks-install review-receipt coverage-profile coverage-report test-perf autoresearch-ilb
 
 build:
 	CGO_ENABLED=0 go build ./cmd/...
@@ -95,3 +95,6 @@ review-receipt:
 
 test-perf:
 	tools/test-perf-report.sh
+
+autoresearch-ilb:
+	go run ./tools/ilb-autoresearch $(AUTORESEARCH_ARGS)
