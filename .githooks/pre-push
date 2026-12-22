@@ -67,6 +67,48 @@ for idx in "${!pushed_shas[@]}"; do
     exit 1
   }
 
+  # No-new-Python ratchet: reject pushed commits that add new .py files or python3 workflow invocations.
+  if git rev-parse --verify --quiet origin/main >/dev/null 2>&1 \
+    && git merge-base origin/main "$sha" >/dev/null 2>&1; then
+    if ! added_py="$(git diff --no-renames --name-only --diff-filter=A "origin/main...${sha}" -- '*.py')"; then
+      echo "BLOCKED: could not inspect pushed .py additions for ${sha}." >&2
+      exit 1
+    fi
+    if [ -n "$added_py" ]; then
+      echo "BLOCKED: no-new-Python ratchet forbids adding new .py files in pushed commit ${sha}:" >&2
+      printf '%s\n' "$added_py" >&2
+      exit 1
+    fi
+    if ! added_wf_lines="$(git diff --no-color --no-ext-diff --no-textconv --no-renames --no-relative -U0 "origin/main...${sha}" -- '.github/workflows/*.yml' '.github/workflows/*.yaml' \
+      | LC_ALL=C awk '
+          /^diff --git / { in_hunk = 0; next }
+          /^@@ / { in_hunk = 1; next }
+          in_hunk && /^\+/ {
+            line = substr($0, 2)
+            if (line !~ /^[[:space:]]*#/ && line ~ /[^[:space:]]/) print line
+          }
+        ')"; then
+      echo "BLOCKED: could not inspect pushed workflow additions for ${sha}." >&2
+      exit 1
+    fi
+    if [ -n "$added_wf_lines" ]; then
+      grep_rc=0
+      added_wf_py="$(LC_ALL=C grep -iE -e '(^|[^A-Za-z0-9_.-])python3?([[:space:]]|$)|shell[[:space:]]*:[[:space:]]*["'"'"']?python3?([^A-Za-z0-9_]|$)|actions/setup-python|astral-sh/setup-uv' <<<"$added_wf_lines")" || grep_rc=$?
+      case "$grep_rc" in
+        0)
+          echo "BLOCKED: no-new-Python ratchet forbids adding python/setup-python invocations to .github/workflows/*.yml in ${sha}:" >&2
+          printf '%s\n' "$added_wf_py" >&2
+          exit 1
+          ;;
+        1) ;;
+        *)
+          echo "BLOCKED: pushed workflow diff scanner failed for ${sha} (exit ${grep_rc})." >&2
+          exit 1
+          ;;
+      esac
+    fi
+  fi
+
   if ! "$gate_script" check-verify --tree "$pushed_tree"; then
     if [ "${SLO_PREPUSH_RUN_GATE:-0}" = "1" ] && [ "$sha" = "$head_sha" ]; then
       echo "INFO: running full local CI parity gate for HEAD tree ${pushed_tree}..." >&2

@@ -5,102 +5,137 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "c93e1d1b07102e9ac4968c91d6369f44bafe862c",
-  "base_tree_sha": "ecd742611c460b522ec0ba1f83f3ac274b5cb090",
-  "diff_digest_sha256": "958a5251f6df5afd61fe2cba85c55445cc46fa5a33adb4c828dec9592bd62c26",
+  "base_sha": "b7b1dbf3c53303bdd3cc80c96e1c160df0e1dc33",
+  "base_tree_sha": "5627c73050fdcd702af98357e11a923108c6acfe",
+  "diff_digest_sha256": "adf60343aecdc3c750695b2297a32a8a053218f3667a8767914b3cf01382104a",
   "checks": [
-    "autoresearch-ilb",
-    "check-file-budgets",
-    "check-large-files",
-    "gitleaks",
-    "go-test-race",
-    "golangci-lint",
-    "govulncheck",
-    "revive",
-    "verify-hygiene",
-    "verify-lint",
-    "verify-security"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "GNUmakefile",
+      "path": ".githooks/pre-commit",
       "status": "M",
-      "sha256": "14cd8b47ef6541209202a1dda4fe90f3b630ed84fbc65b2fa70f24df63dfba8d"
+      "sha256": "76551fa8ca908bf3412439ee956107bab2c0d357a78dad8bfc18c6d49fee265e"
     },
     {
-      "path": "internal/ilb/sim_test.go",
+      "path": ".githooks/pre-push",
       "status": "M",
-      "sha256": "1b06c00ff0f1c696141bb2cb6467867350a27834ce4bca90556b300a3e9cdf8a"
+      "sha256": "9a675d09e04cdb7a05c570e1436a4c1cf4a22c76b1f8fbccbfe0d744d537c7b7"
     },
     {
-      "path": "internal/ilbsim/bench.go",
+      "path": "configs/python-ratchet.json",
       "status": "A",
-      "sha256": "7470335eb3585c6173864423799d73e69484e009e404ecc036c0c8b26c52aa16"
+      "sha256": "b958b1de5b9e559b1e0d2d2dbacf22d5a69a30367880acaff984ec9240a10078"
     },
     {
-      "path": "internal/ilbsim/checks.go",
-      "status": "A",
-      "sha256": "00ff5cef4ffc9dcdbaf754df86420e4c7748bfb4d061e904a48d1e020db3c13c"
+      "path": "docs/ci03/shadow-parity-contract.md",
+      "status": "M",
+      "sha256": "d7b2a0fd2b34cc9c02500912529ec6de50d54b5f6cee8967d88e3ca11e6a2032"
     },
     {
-      "path": "internal/ilbsim/doc.go",
-      "status": "A",
-      "sha256": "0e19ead27df3f0b1333b17364c136f7563ccce9c480d9f52f9cf60719e336d4b"
-    },
-    {
-      "path": "internal/ilbsim/sim.go",
-      "status": "A",
-      "sha256": "e186641b981012de6f13000fc60b7dbebb53a779bea245d50d193b2db6764ee9"
-    },
-    {
-      "path": "internal/ilbsim/sim_test.go",
-      "status": "A",
-      "sha256": "1b963644986cac656e6789876cf821ea7527854c463bd561f0294a1191843f49"
-    },
-    {
-      "path": "scripts/autoresearch-ilb-metric.sh",
+      "path": "scripts/tests/test_ci03_shadow_canary.py",
       "status": "D",
       "sha256": ""
     },
     {
-      "path": "tools/ilb-autoresearch/bench.go",
-      "status": "A",
-      "sha256": "c8d2e39aa236fed403a2fb64ba230a717a914adebb47c7d145e3ec7ae8bffd27"
+      "path": "scripts/tests/test_ci03_shadow_coverage.py",
+      "status": "D",
+      "sha256": ""
     },
     {
-      "path": "tools/ilb-autoresearch/compare.go",
-      "status": "A",
-      "sha256": "b8565a0235c1e97000d5f2fbb873e575090ed67cbbb433f7ee28fecf46453619"
+      "path": "tests/agent_tooling_test.go",
+      "status": "M",
+      "sha256": "47fd3b20a095be0b23c90828211172b24aed64d2ee8373afd6fe7cdaba2e46af"
     },
     {
-      "path": "tools/ilb-autoresearch/compare_test.go",
-      "status": "A",
-      "sha256": "d25753dc93326f1246976c54a52cae0986019dfc89a12325d2273ac677f6688c"
+      "path": "tools/bench-dispatch-truncated.py",
+      "status": "D",
+      "sha256": ""
     },
     {
-      "path": "tools/ilb-autoresearch/ledger.go",
-      "status": "A",
-      "sha256": "b037aaec51bee6c9502492c949a3858dab2fecad5fa1e079f767565d5896a93c"
+      "path": "tools/check-ci03-shadow-canary.py",
+      "status": "D",
+      "sha256": ""
     },
     {
-      "path": "tools/ilb-autoresearch/main.go",
-      "status": "A",
-      "sha256": "811bad696b630ff0fffa5d1ab7d0068478f0defb9bfc473949afcee9e5b3e497"
+      "path": "tools/check-ci03-shadow-coverage.py",
+      "status": "D",
+      "sha256": ""
     },
     {
-      "path": "tools/ilb-autoresearch/main_test.go",
-      "status": "A",
-      "sha256": "22b5873a3ee7552a44f8c9e219c4c638fb6bdeae2a53b9ff8ad0354b504f5422"
+      "path": "tools/check-tooling-hygiene.sh",
+      "status": "M",
+      "sha256": "859fe28230511e78f08df6fbaeafc3e6263b0b1bf4c908b3cd4ca2292c617cd2"
     },
     {
-      "path": "tools/ilb-autoresearch/policy.go",
+      "path": "tools/cmd/slo-tool/ci03_cmd.go",
       "status": "A",
-      "sha256": "3e9fc8dbd376da466cebe330e45b835afa80859ceebbdbe2ee98257b596513cc"
+      "sha256": "8da262a8da417ffe11e60da18df5b67fe259b1ac62ccde6b7e8eac74ea09b04c"
     },
     {
-      "path": "tools/ilb-autoresearch/policy_test.go",
+      "path": "tools/cmd/slo-tool/ci03_cmd_test.go",
       "status": "A",
-      "sha256": "08856d8517e474d55447f1d428e7e836f504d28f95b0889d818fb5ab53f6c319"
+      "sha256": "c5c7227a50c75e580a5ebfb2c80d19a3d6e2a16c7604c41a097dda2f062a8042"
+    },
+    {
+      "path": "tools/cmd/slo-tool/main.go",
+      "status": "M",
+      "sha256": "beeba9c52e260f2f49bca949e57bf8bd339222e902f9ed176fc006d87d6a9b74"
+    },
+    {
+      "path": "tools/generate-ci03-shadow-fixtures.py",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "tools/internal/bench/dispatch_truncated.go",
+      "status": "A",
+      "sha256": "80c1b949c190b843f562a984d0671a3841634fbcc8b0c0cce2cc4d869148324c"
+    },
+    {
+      "path": "tools/internal/bench/dispatch_truncated_test.go",
+      "status": "A",
+      "sha256": "6773918dd94bae4859be72595294569a5cfe7c8ec76c0e45f865dfba1dccbe43"
+    },
+    {
+      "path": "tools/internal/ci03/shadow_canary.go",
+      "status": "A",
+      "sha256": "b01e84ba28bc6938adc1d5abd20e9cef363f335449f6cdd3e4444a26deebc3b1"
+    },
+    {
+      "path": "tools/internal/ci03/shadow_canary_test.go",
+      "status": "A",
+      "sha256": "aa92fbeb2162b6a4a5888b90038249e7925679ffff7e3f07211bb08a7d5ed1f8"
+    },
+    {
+      "path": "tools/internal/ci03/shadow_coverage.go",
+      "status": "A",
+      "sha256": "2217880760bcabe467d3d3ec5752042889756884bb25f08c58e97815331ed341"
+    },
+    {
+      "path": "tools/internal/ci03/shadow_coverage_test.go",
+      "status": "A",
+      "sha256": "d1bb6fe5aa5a9f78238d12956f433d9d064a012f9c4b039ce38c6231de261679"
+    },
+    {
+      "path": "tools/internal/ci03/shadow_fixtures.go",
+      "status": "A",
+      "sha256": "1a00246e27712c2783bc23e6aa897702f022247d24716ddefea5960201653008"
+    },
+    {
+      "path": "tools/internal/ci03/shadow_fixtures_test.go",
+      "status": "A",
+      "sha256": "86b73dced59a599ff62dc77f13c3b61f34f1d0b17a751503f32b8dcde8b126a8"
+    },
+    {
+      "path": "tools/internal/hygiene/python_ratchet.go",
+      "status": "A",
+      "sha256": "8279ff91aaceeb3905998890188a8a1175adad25f1a1c2de34a06ba342dda744"
+    },
+    {
+      "path": "tools/internal/hygiene/python_ratchet_test.go",
+      "status": "A",
+      "sha256": "1233a7f33bffe9421c045de4a197a554c75da7b24fc8fa0a2348eb8f63a424ce"
     }
   ],
   "proof_artifacts": [

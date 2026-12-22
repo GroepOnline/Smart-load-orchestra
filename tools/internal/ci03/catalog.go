@@ -61,23 +61,6 @@ func asStrictInt(v any) (int, bool) {
 	}
 }
 
-func isTruthy(v any) bool {
-	switch val := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return val
-	case string:
-		return val != ""
-	case []any:
-		return len(val) > 0
-	case map[string]any:
-		return len(val) > 0
-	default:
-		return true
-	}
-}
-
 // LoadCatalog reads a standalone or sharded CI-03 catalog JSON file and expands shards.
 func LoadCatalog(path string) (map[string]any, error) {
 	raw, err := os.ReadFile(path)

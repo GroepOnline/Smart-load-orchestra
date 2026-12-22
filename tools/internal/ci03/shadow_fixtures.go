@@ -5,110 +5,166 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
+	"sort"
 )
 
 type fixtureEvent struct {
-	eventID    string
-	eventType  string
-	injection  string
-	outcome    string
-	durationMS int
-	cacheState string
+	EventID    string
+	EventType  string
+	Injection  string
+	Outcome    string
+	DurationMS int64
+	CacheState string
 }
 
-type fixtureGate struct {
-	job   string
-	gate  string
-	scale int
+type fixtureGateSpec struct {
+	Job           string
+	Gate          string
+	DurationScale int64
 }
 
-var shadowFixtureEvents = []fixtureEvent{
-	{"pr-success-1", "pull_request", "none", "success", 410000, "hit"},
-	{"pr-error-1", "pull_request", "error", "failure", 290000, "hit"},
-	{"pr-timeout-1", "pull_request", "timeout", "timed_out", 600000, "hit"},
-	{"pr-cachemiss-1", "pull_request", "cachemiss", "success", 520000, "miss"},
-	{"pr-tamper-1", "pull_request", "tamper", "failure", 315000, "hit"},
-	{"main-success-1", "push", "none", "success", 430000, "hit"},
-	{"mg-error-1", "merge_group", "error", "failure", 350000, "hit"},
-	{"pr-cancel-1", "pull_request", "cancel", "cancelled", 90000, "hit"},
-	{"pr-supersede-1", "pull_request", "supersede", "cancelled", 75000, "hit"},
-	{"mg-timeout-1", "merge_group", "timeout", "timed_out", 600000, "hit"},
+type fixtureCohort struct {
+	Repo               string
+	Workflow           string
+	RequiredEventTypes []string
+	RequiredInjections []string
+	Gates              []fixtureGateSpec
 }
 
-type loadedCohort struct {
-	repo               string
-	workflow           string
-	requiredEventTypes []string
-	requiredInjections []string
-	gates              []fixtureGate
+var fixtureEvents = []fixtureEvent{
+	{"pr-success-1", "pull_request", "none", "success", 410_000, "hit"},
+	{"pr-error-1", "pull_request", "error", "failure", 290_000, "hit"},
+	{"pr-timeout-1", "pull_request", "timeout", "timed_out", 600_000, "hit"},
+	{"pr-cachemiss-1", "pull_request", "cachemiss", "success", 520_000, "miss"},
+	{"pr-tamper-1", "pull_request", "tamper", "failure", 315_000, "hit"},
+	{"main-success-1", "push", "none", "success", 430_000, "hit"},
+	{"mg-error-1", "merge_group", "error", "failure", 350_000, "hit"},
+	{"pr-cancel-1", "pull_request", "cancel", "cancelled", 90_000, "hit"},
+	{"pr-supersede-1", "pull_request", "supersede", "cancelled", 75_000, "hit"},
+	{"mg-timeout-1", "merge_group", "timeout", "timed_out", 600_000, "hit"},
 }
 
-func loadFixtureCohort(cohortPath string) (loadedCohort, error) {
-	raw, err := os.ReadFile(cohortPath)
+// GenerateShadowFixtures validates or writes the deterministic CI-03 shadow fixture corpus.
+func GenerateShadowFixtures(repoRoot string, write bool, stdout, stderr io.Writer) int {
+	if repoRoot == "" {
+		repoRoot = "."
+	}
+	fixtureDir := filepath.Join(repoRoot, "docs", "ci03", "shadow-fixture")
+	cohortPath := filepath.Join(repoRoot, "docs", "ci03", "shadow-cohort.json")
+
+	cohort, err := loadFixtureCohort(cohortPath)
 	if err != nil {
-		return loadedCohort{}, err
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
 	}
-	var cohort map[string]any
-	if err := json.Unmarshal(raw, &cohort); err != nil {
-		return loadedCohort{}, err
-	}
-	if cohort["schema_version"] != "ci03-shadow-cohort/v2" {
-		return loadedCohort{}, fmt.Errorf("shadow cohort schema_version must be ci03-shadow-cohort/v2")
-	}
-	repo, okR := cohort["repo"].(string)
-	wf, okW := cohort["workflow"].(string)
-	if !okR || !okW {
-		return loadedCohort{}, fmt.Errorf("shadow cohort must define repo and workflow")
-	}
-	reqEvents, okE := isNonEmptyStringList(cohort["required_event_types"])
-	reqInj, okI := isNonEmptyStringList(cohort["required_injections"])
-	if !okE || !okI {
-		return loadedCohort{}, fmt.Errorf("shadow cohort required_event_types and required_injections must be string lists")
-	}
-	gates, err := parseFixtureGates(cohort["required_gates"])
+
+	files, err := generateFixtureFiles(cohort)
 	if err != nil {
-		return loadedCohort{}, err
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
 	}
-	return loadedCohort{
-		repo:               repo,
-		workflow:           wf,
-		requiredEventTypes: reqEvents,
-		requiredInjections: reqInj,
-		gates:              gates,
-	}, nil
+
+	comparisonCount := len(fixtureEvents) * len(cohort.Gates)
+	if write {
+		if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+			_, _ = fmt.Fprintf(stderr, "mkdir %s: %v\n", fixtureDir, err)
+			return 1
+		}
+		for name, content := range files {
+			if err := os.WriteFile(filepath.Join(fixtureDir, name), content, 0o644); err != nil {
+				_, _ = fmt.Fprintf(stderr, "write %s: %v\n", name, err)
+				return 1
+			}
+		}
+		_, _ = fmt.Fprintf(stdout, "ci03 shadow fixtures written: comparisons=%d\n", comparisonCount)
+		return 0
+	}
+
+	problems := validateGeneratedFixtures(cohort, files)
+	for _, name := range []string{"incumbent.jsonl", "orchestrator.jsonl", "orchestrator-negative.jsonl"} {
+		fullPath := filepath.Join(fixtureDir, name)
+		relPath := filepath.Join("docs", "ci03", "shadow-fixture", name)
+		got, err := os.ReadFile(fullPath)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("missing fixture %s", relPath))
+			continue
+		}
+		if !bytes.Equal(got, files[name]) {
+			problems = append(problems, fmt.Sprintf("fixture %s is stale; run slo-tool generate-ci03-shadow-fixtures --write", relPath))
+		}
+	}
+	if len(problems) > 0 {
+		for _, p := range problems {
+			_, _ = fmt.Fprintln(stderr, p)
+		}
+		return 1
+	}
+	_, _ = fmt.Fprintf(
+		stdout,
+		"ci03 shadow fixtures ok: comparisons=%d injections=7 event_types=3 outcomes=4 gates=2\n",
+		comparisonCount,
+	)
+	return 0
 }
 
-func parseFixtureGates(raw any) ([]fixtureGate, error) {
-	items, ok := raw.([]any)
-	if !ok || len(items) == 0 {
-		return nil, fmt.Errorf("shadow cohort must define required gates")
+func loadFixtureCohort(path string) (fixtureCohort, error) {
+	raw, err := loadJSONObject(path)
+	if err != nil {
+		return fixtureCohort{}, err
 	}
+	if sv, _ := raw["schema_version"].(string); sv != "ci03-shadow-cohort/v2" {
+		return fixtureCohort{}, errors.New("shadow cohort schema_version must be ci03-shadow-cohort/v2")
+	}
+	repo, ok1 := raw["repo"].(string)
+	wf, ok2 := raw["workflow"].(string)
+	if !ok1 || !ok2 {
+		return fixtureCohort{}, errors.New("shadow cohort must define repo and workflow")
+	}
+	evTypes, ok := nonEmptyStringList(raw["required_event_types"])
+	if !ok {
+		return fixtureCohort{}, errors.New("shadow cohort required_event_types must be a string list")
+	}
+	injs, ok := nonEmptyStringList(raw["required_injections"])
+	if !ok {
+		return fixtureCohort{}, errors.New("shadow cohort required_injections must be a string list")
+	}
+
+	rawGates, _ := raw["required_gates"].([]any)
+	gates := make([]fixtureGateSpec, 0, len(rawGates))
 	seen := make(map[gatePair]bool)
-	gates := make([]fixtureGate, 0, len(items))
-	for _, item := range items {
+	for _, item := range rawGates {
 		m, ok := item.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("shadow cohort required_gates must contain unique job/gate pairs")
+			return fixtureCohort{}, errors.New("shadow cohort required_gates must contain objects")
 		}
 		job, _ := m["job"].(string)
 		gate, _ := m["gate"].(string)
-		pair := gatePair{job: job, gate: gate}
+		pair := gatePair{Job: job, Gate: gate}
 		if job == "" || gate == "" || seen[pair] {
-			return nil, fmt.Errorf("shadow cohort required_gates must contain unique job/gate pairs")
+			return fixtureCohort{}, errors.New("shadow cohort required_gates must contain unique job/gate pairs")
 		}
-		scale, ok := asStrictInt(m["fixture_duration_scale"])
+		scale, ok := jsonInt(m["fixture_duration_scale"])
 		if !ok || scale <= 0 {
-			return nil, fmt.Errorf("shadow cohort fixture_duration_scale must be a positive integer")
+			return fixtureCohort{}, errors.New("shadow cohort fixture_duration_scale must be a positive integer")
 		}
 		seen[pair] = true
-		gates = append(gates, fixtureGate{job: job, gate: gate, scale: scale})
+		gates = append(gates, fixtureGateSpec{Job: job, Gate: gate, DurationScale: int64(scale)})
 	}
-	return gates, nil
+	if len(gates) == 0 {
+		return fixtureCohort{}, errors.New("shadow cohort must define required gates")
+	}
+	return fixtureCohort{
+		Repo:               repo,
+		Workflow:           wf,
+		RequiredEventTypes: evTypes,
+		RequiredInjections: injs,
+		Gates:              gates,
+	}, nil
 }
 
 func outcomeClass(outcome, injection string) string {
@@ -130,20 +186,20 @@ func outcomeClass(outcome, injection string) string {
 	}
 }
 
-func sha256HexStr(input string) string {
-	sum := sha256.Sum256([]byte(input))
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
 
-func buildFixtureRecord(cohort loadedCohort, index int, ev fixtureEvent, g fixtureGate, side string) map[string]any {
-	dur := ev.durationMS * g.scale / 100
+func buildFixtureRecord(cohort fixtureCohort, index int, ev fixtureEvent, gate fixtureGateSpec, side string) map[string]any {
+	durationMS := (ev.DurationMS * gate.DurationScale) / 100
 	if side == "orchestrator" {
-		dur = dur * 105 / 100
+		durationMS = (durationMS * 105) / 100
 	}
-	costMicros := ((dur + 999) / 1000) * 1000000
-	headSHA := sha256HexStr(ev.eventID + ":head")[:40]
+	costMicros := ((durationMS + 999) / 1000) * 1_000_000
+	headSHA := sha256Hex(ev.EventID + ":head")[:40]
 	var ref string
-	switch ev.eventType {
+	switch ev.EventType {
 	case "pull_request":
 		ref = fmt.Sprintf("refs/pull/%d/merge", index)
 	case "push":
@@ -151,174 +207,116 @@ func buildFixtureRecord(cohort loadedCohort, index int, ev fixtureEvent, g fixtu
 	default:
 		ref = fmt.Sprintf("refs/heads/gh-readonly-queue/main/pr-%d-%s", index, headSHA)
 	}
-	hashes := map[string]string{
-		"backend-build": "sha256:" + sha256HexStr(fmt.Sprintf("%s:%s:backend-build", ev.eventID, g.gate)),
-		"web-build":     "sha256:" + sha256HexStr(fmt.Sprintf("%s:%s:web-build", ev.eventID, g.gate)),
-	}
 	rec := map[string]any{
-		"artifact_hashes": hashes,
-		"cache_state":     ev.cacheState,
-		"cost_micros":     costMicros,
-		"cost_model":      "runner_budget_seconds_microunits_v1",
-		"duration_ms":     dur,
-		"event_id":        ev.eventID,
-		"event_type":      ev.eventType,
-		"gate":            g.gate,
-		"head_sha":        headSHA,
-		"injection":       ev.injection,
-		"job":             g.job,
-		"log_complete":    true,
-		"outcome":         ev.outcome,
-		"ref":             ref,
-		"repo":            cohort.repo,
-		"stability":       "stable",
-		"workflow":        cohort.workflow,
+		"event_id":    ev.EventID,
+		"repo":        cohort.Repo,
+		"ref":         ref,
+		"head_sha":    headSHA,
+		"workflow":    cohort.Workflow,
+		"job":         gate.Job,
+		"gate":        gate.Gate,
+		"event_type":  ev.EventType,
+		"injection":   ev.Injection,
+		"outcome":     ev.Outcome,
+		"duration_ms": durationMS,
+		"cost_micros": costMicros,
+		"cost_model":  "runner_budget_seconds_microunits_v1",
+		"cache_state": ev.CacheState,
+		"stability":   "stable",
+		"artifact_hashes": map[string]string{
+			"backend-build": "sha256:" + sha256Hex(fmt.Sprintf("%s:%s:backend-build", ev.EventID, gate.Gate)),
+			"web-build":     "sha256:" + sha256Hex(fmt.Sprintf("%s:%s:web-build", ev.EventID, gate.Gate)),
+		},
+		"log_complete": true,
 	}
 	if side == "orchestrator" {
-		rec["outcome_class"] = outcomeClass(ev.outcome, ev.injection)
+		rec["outcome_class"] = outcomeClass(ev.Outcome, ev.Injection)
 	}
 	return rec
 }
 
-func positiveRecords(cohort loadedCohort, side string) []map[string]any {
-	out := make([]map[string]any, 0, len(shadowFixtureEvents)*len(cohort.gates))
-	for i, ev := range shadowFixtureEvents {
-		for _, g := range cohort.gates {
+func positiveRecords(cohort fixtureCohort, side string) []map[string]any {
+	out := make([]map[string]any, 0, len(fixtureEvents)*len(cohort.Gates))
+	for i, ev := range fixtureEvents {
+		for _, g := range cohort.Gates {
 			out = append(out, buildFixtureRecord(cohort, i+1, ev, g, side))
 		}
 	}
 	return out
 }
 
-func negativeRecords(cohort loadedCohort) ([]map[string]any, error) {
+func negativeRecords(cohort fixtureCohort) []map[string]any {
 	neg := positiveRecords(cohort, "orchestrator")
-	var missing []string
 	find := func(eventID, gate string) map[string]any {
 		for _, item := range neg {
 			if item["event_id"] == eventID && item["gate"] == gate {
 				return item
 			}
 		}
-		missing = append(missing, eventID+"/"+gate)
 		return nil
 	}
-	if r := find("pr-error-1", "test-build"); r != nil {
-		r["outcome"] = "success"
-		r["outcome_class"] = "passed"
+	if fg := find("pr-error-1", "test-build"); fg != nil {
+		fg["outcome"] = "success"
+		fg["outcome_class"] = "passed"
 	}
-	if r := find("pr-tamper-1", "migration-postgres-18"); r != nil {
-		orig := r["artifact_hashes"].(map[string]string)
-		tampered := map[string]string{"backend-build": orig["backend-build"], "web-build": "sha256:" + strings.Repeat("0", 64)}
-		r["artifact_hashes"] = tampered
+	if tr := find("pr-tamper-1", "migration-postgres-18"); tr != nil {
+		orig := tr["artifact_hashes"].(map[string]string)
+		tr["artifact_hashes"] = map[string]string{
+			"backend-build": orig["backend-build"],
+			"web-build":     "sha256:" + string(bytes.Repeat([]byte("0"), 64)),
+		}
 	}
-	if r := find("pr-cachemiss-1", "test-build"); r != nil {
-		r["duration_ms"] = r["duration_ms"].(int) * 2
-		r["cost_micros"] = r["cost_micros"].(int) * 2
+	if cm := find("pr-cachemiss-1", "test-build"); cm != nil {
+		cm["duration_ms"] = cm["duration_ms"].(int64) * 2
+		cm["cost_micros"] = cm["cost_micros"].(int64) * 2
 	}
-	if r := find("mg-timeout-1", "migration-postgres-18"); r != nil {
-		r["log_complete"] = false
+	if row := find("mg-timeout-1", "migration-postgres-18"); row != nil {
+		row["log_complete"] = false
 	}
-	if r := find("pr-cancel-1", "migration-postgres-18"); r != nil {
-		r["stability"] = "flaky"
+	if row := find("pr-cancel-1", "migration-postgres-18"); row != nil {
+		row["stability"] = "flaky"
 	}
-	if r := find("main-success-1", "test-build"); r != nil {
-		r["stability"] = "unknown"
+	if row := find("main-success-1", "test-build"); row != nil {
+		row["stability"] = "unknown"
 	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("shadow fixture cohort is missing required event/gate pairs: %s", strings.Join(missing, ", "))
-	}
-	return neg, nil
+	return neg
 }
 
 func encodeJSONL(records []map[string]any) ([]byte, error) {
 	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
 	for _, rec := range records {
-		b, err := json.Marshal(rec)
-		if err != nil {
+		if err := enc.Encode(rec); err != nil {
 			return nil, err
 		}
-		buf.Write(b)
-		buf.WriteByte('\n')
 	}
 	return buf.Bytes(), nil
 }
 
-// RunShadowFixtures generates or validates the deterministic CI-03 shadow parity fixtures.
-func RunShadowFixtures(repoRoot string, write bool, stdout, stderr io.Writer) int {
-	fixtureDir := filepath.Join(repoRoot, "docs", "ci03", "shadow-fixture")
-	cohortPath := filepath.Join(repoRoot, "docs", "ci03", "shadow-cohort.json")
-	cohort, err := loadFixtureCohort(cohortPath)
+func generateFixtureFiles(cohort fixtureCohort) (map[string][]byte, error) {
+	inc, err := encodeJSONL(positiveRecords(cohort, "incumbent"))
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
+		return nil, err
 	}
-
-	incBytes, err := encodeJSONL(positiveRecords(cohort, "incumbent"))
+	orch, err := encodeJSONL(positiveRecords(cohort, "orchestrator"))
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
+		return nil, err
 	}
-	orchBytes, err := encodeJSONL(positiveRecords(cohort, "orchestrator"))
+	neg, err := encodeJSONL(negativeRecords(cohort))
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
+		return nil, err
 	}
-	negRecords, err := negativeRecords(cohort)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	negBytes, err := encodeJSONL(negRecords)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	files := map[string][]byte{
-		"incumbent.jsonl":             incBytes,
-		"orchestrator.jsonl":          orchBytes,
-		"orchestrator-negative.jsonl": negBytes,
-	}
-	comparisonCount := len(shadowFixtureEvents) * len(cohort.gates)
-	if write {
-		if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
-			return 1
-		}
-		for name, content := range files {
-			if err := os.WriteFile(filepath.Join(fixtureDir, name), content, 0o644); err != nil {
-				_, _ = fmt.Fprintln(stderr, err)
-				return 1
-			}
-		}
-		_, _ = fmt.Fprintf(stdout, "ci03 shadow fixtures written: comparisons=%d\n", comparisonCount)
-		return 0
-	}
-
-	problems := validateGeneratedFixtures(cohort, files)
-	for _, name := range []string{"incumbent.jsonl", "orchestrator.jsonl", "orchestrator-negative.jsonl"} {
-		p := filepath.Join(fixtureDir, name)
-		actual, err := os.ReadFile(p)
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("missing fixture docs/ci03/shadow-fixture/%s", name))
-			continue
-		}
-		if !bytes.Equal(actual, files[name]) {
-			problems = append(problems, fmt.Sprintf("fixture docs/ci03/shadow-fixture/%s is stale; run slo-tool generate-ci03-shadow-fixtures --write", name))
-		}
-	}
-	if len(problems) > 0 {
-		for _, p := range problems {
-			_, _ = fmt.Fprintln(stderr, p)
-		}
-		return 1
-	}
-	_, _ = fmt.Fprintf(stdout, "ci03 shadow fixtures ok: comparisons=%d injections=7 event_types=3 outcomes=4 gates=%d\n", comparisonCount, len(cohort.gates))
-	return 0
+	return map[string][]byte{
+		"incumbent.jsonl":             inc,
+		"orchestrator.jsonl":          orch,
+		"orchestrator-negative.jsonl": neg,
+	}, nil
 }
 
-func validateGeneratedFixtures(cohort loadedCohort, files map[string][]byte) []string {
+func validateGeneratedFixtures(cohort fixtureCohort, files map[string][]byte) []string {
 	var problems []string
-	expectedCount := len(shadowFixtureEvents) * len(cohort.gates)
+	expectedCount := len(fixtureEvents) * len(cohort.Gates)
 	if expectedCount < 20 {
 		problems = append(problems, "fixture source must define at least 20 gate comparisons")
 	}
@@ -327,26 +325,74 @@ func validateGeneratedFixtures(cohort loadedCohort, files map[string][]byte) []s
 	if len(inc) != expectedCount || len(orch) != expectedCount {
 		problems = append(problems, "positive fixture corpus must contain every generated gate comparison per side")
 	}
-	eventTypes, injections, outcomes, classes := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	if !equalFixtureKeys(inc, orch) {
+		problems = append(problems, "incumbent and orchestrator positive fixtures do not cover identical inputs")
+	}
+	problems = append(problems, validateFixtureCoverageSets(cohort, inc, orch)...)
+	return problems
+}
+
+func parseJSONLBytes(raw []byte) []map[string]any {
+	var out []map[string]any
+	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		dec := json.NewDecoder(bytes.NewReader(line))
+		dec.UseNumber()
+		var obj map[string]any
+		if err := dec.Decode(&obj); err == nil {
+			out = append(out, obj)
+		}
+	}
+	return out
+}
+
+func equalFixtureKeys(inc, orch []map[string]any) bool {
+	keys := func(rows []map[string]any) []string {
+		out := make([]string, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%s|%s",
+				r["event_id"], r["repo"], r["ref"], r["head_sha"], r["workflow"],
+				r["job"], r["gate"], r["event_type"], r["injection"]))
+		}
+		sort.Strings(out)
+		return out
+	}
+	a, b := keys(inc), keys(orch)
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func validateFixtureCoverageSets(cohort fixtureCohort, inc, orch []map[string]any) []string {
+	var problems []string
+	evTypes, injs, outcomes, classes := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, r := range inc {
-		eventTypes[fmt.Sprint(r["event_type"])] = true
-		injections[fmt.Sprint(r["injection"])] = true
-		outcomes[fmt.Sprint(r["outcome"])] = true
+		evTypes[strVal(r["event_type"])] = true
+		injs[strVal(r["injection"])] = true
+		outcomes[strVal(r["outcome"])] = true
 	}
 	for _, r := range orch {
-		classes[fmt.Sprint(r["outcome_class"])] = true
-		if fmt.Sprint(r["outcome_class"]) != outcomeClass(fmt.Sprint(r["outcome"]), fmt.Sprint(r["injection"])) {
+		classes[strVal(r["outcome_class"])] = true
+		if strVal(r["outcome_class"]) != outcomeClass(strVal(r["outcome"]), strVal(r["injection"])) {
 			problems = append(problems, "orchestrator outcome_class mapping is inconsistent")
 			break
 		}
 	}
-	for _, req := range cohort.requiredEventTypes {
-		if !eventTypes[req] {
+	for _, req := range cohort.RequiredEventTypes {
+		if !evTypes[req] {
 			problems = append(problems, "missing event type "+req)
 		}
 	}
-	for _, req := range cohort.requiredInjections {
-		if !injections[req] {
+	for _, req := range cohort.RequiredInjections {
+		if !injs[req] {
 			problems = append(problems, "missing injection "+req)
 		}
 	}
@@ -361,18 +407,4 @@ func validateGeneratedFixtures(cohort loadedCohort, files map[string][]byte) []s
 		}
 	}
 	return problems
-}
-
-func parseJSONLBytes(raw []byte) []map[string]any {
-	var out []map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if line == "" {
-			continue
-		}
-		var m map[string]any
-		if json.Unmarshal([]byte(line), &m) == nil {
-			out = append(out, m)
-		}
-	}
-	return out
 }

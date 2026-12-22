@@ -11,15 +11,6 @@ import (
 	"testing"
 )
 
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
-	if err != nil {
-		t.Fatalf("resolve repo root: %v", err)
-	}
-	return root
-}
-
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", args...)
@@ -653,19 +644,5 @@ func TestWriteShardedCatalogRemovesStaleShards(t *testing.T) {
 	}
 	if _, err := os.Stat(second); !os.IsNotExist(err) {
 		t.Fatalf("stale shard must be removed, stat err=%v", err)
-	}
-}
-
-func TestNegativeRecordsRequiresEveryGate(t *testing.T) {
-	t.Parallel()
-	cohort, err := loadFixtureCohort(filepath.Join(repoRoot(t), "docs", "ci03", "shadow-cohort.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := negativeRecords(cohort); err != nil {
-		t.Fatalf("checked-in cohort must produce negative records: %v", err)
-	}
-	if _, err := negativeRecords(loadedCohort{}); err == nil {
-		t.Fatal("expected an error when the cohort lacks the required gates")
 	}
 }

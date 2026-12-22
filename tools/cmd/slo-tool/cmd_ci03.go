@@ -1,13 +1,11 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
-	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/bench"
 	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/ci03"
 	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/codegen"
 )
@@ -75,15 +73,6 @@ func findRepoRootFromWD() (string, error) {
 	}
 }
 
-func runBenchDispatchTruncated(args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("bench-dispatch-truncated", stderr)
-	samples := fs.Int("samples", bench.DefaultSamples, "Number of timing samples to take")
-	if rc, ok := parseFlags(fs, args); !ok {
-		return rc
-	}
-	return bench.RunDispatchTruncated(context.Background(), *samples, nil, stdout, stderr)
-}
-
 func runCI03WorkloadScan(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("ci03-workload-scan", stderr)
 	reposRoot := fs.String("repos-root", "", "Workspace directory containing GroepOnline repositories")
@@ -110,35 +99,4 @@ func runCheckCI03Catalog(args []string, stdout, stderr io.Writer) int {
 		*catalog = fs.Arg(0)
 	}
 	return ci03.RunCheckCatalog(*catalog, *schema, *sample, stdout, stderr)
-}
-
-func runCheckCI03ShadowCanary(args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("check-ci03-shadow-canary", stderr)
-	cohort := fs.String("cohort", filepath.Join("docs", "ci03", "shadow-cohort.json"), "Shadow cohort JSON path")
-	policy := fs.String("policy", filepath.Join("configs", "canary", "chefgroep-status.json"), "Shadow canary policy JSON path")
-	if rc, ok := parseFlags(fs, args); !ok {
-		return rc
-	}
-	return ci03.RunCheckShadowCanary(*cohort, *policy, stdout, stderr)
-}
-
-func runCheckCI03ShadowCoverage(args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("check-ci03-shadow-coverage", stderr)
-	cohort := fs.String("cohort", filepath.Join("docs", "ci03", "shadow-cohort.json"), "Shadow cohort JSON path")
-	incumbent := fs.String("incumbent", filepath.Join("docs", "ci03", "shadow-fixture", "incumbent.jsonl"), "Incumbent events JSONL path")
-	orchestrator := fs.String("orchestrator", filepath.Join("docs", "ci03", "shadow-fixture", "orchestrator.jsonl"), "Orchestrator events JSONL path")
-	if rc, ok := parseFlags(fs, args); !ok {
-		return rc
-	}
-	return ci03.RunCheckShadowCoverage(*cohort, *incumbent, *orchestrator, stdout, stderr)
-}
-
-func runGenerateCI03ShadowFixtures(args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("generate-ci03-shadow-fixtures", stderr)
-	root := fs.String("root", ".", "Repository root directory")
-	write := fs.Bool("write", false, "Write generated fixtures to disk instead of validating only")
-	if rc, ok := parseFlags(fs, args); !ok {
-		return rc
-	}
-	return ci03.RunShadowFixtures(*root, *write, stdout, stderr)
 }

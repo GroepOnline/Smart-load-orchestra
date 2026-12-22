@@ -3,62 +3,74 @@ package bench
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"slices"
+	"sort"
 	"time"
 )
 
-// RunFunc executes one benchmark sample and returns its exit code and stderr output.
-type RunFunc func(ctx context.Context) (int, []byte)
+// DispatchTruncatedConfig configures the median wall-time benchmark for TestDispatchDryRunTruncatedResponse.
+type DispatchTruncatedConfig struct {
+	Samples int
+	Runner  func() (time.Duration, int, string, error)
+}
 
-// DefaultSamples is the number of repetitions used to compute the median wall time.
-const DefaultSamples = 3
-
-// RunDispatchTruncated measures the median wall time of TestDispatchDryRunTruncatedResponse.
-func RunDispatchTruncated(ctx context.Context, samples int, runner RunFunc, stdout, stderr io.Writer) int {
+// RunDispatchTruncated runs TestDispatchDryRunTruncatedResponse and writes the median wall time in seconds.
+func RunDispatchTruncated(cfg DispatchTruncatedConfig, stdout, stderr io.Writer) int {
+	samples := cfg.Samples
 	if samples <= 0 {
-		samples = DefaultSamples
+		samples = 3
 	}
+	runner := cfg.Runner
 	if runner == nil {
-		runner = defaultDispatchRunner
+		runner = runDefaultDispatchTruncated
 	}
+
 	durations := make([]float64, 0, samples)
 	for range samples {
-		start := time.Now()
-		rc, errOut := runner(ctx)
-		elapsed := time.Since(start).Seconds()
-		if rc != 0 {
-			_, _ = stderr.Write(errOut)
-			return rc
+		elapsed, rc, errOut, err := runner()
+		if err != nil {
+			if errOut != "" {
+				_, _ = io.WriteString(stderr, errOut)
+			} else {
+				_, _ = fmt.Fprintf(stderr, "bench-dispatch-truncated: %v\n", err)
+			}
+			if rc > 0 {
+				return rc
+			}
+			return 1
 		}
-		durations = append(durations, elapsed)
+		durations = append(durations, elapsed.Seconds())
 	}
-	slices.Sort(durations)
-	_, _ = fmt.Fprintf(stdout, "%.3f\n", durations[len(durations)/2])
+
+	sort.Float64s(durations)
+	median := durations[len(durations)/2]
+	_, _ = fmt.Fprintf(stdout, "%.3f\n", median)
 	return 0
 }
 
-func defaultDispatchRunner(ctx context.Context) (int, []byte) {
-	return runExecCommand(ctx, "go", "test", "-race", "-run", "^TestDispatchDryRunTruncatedResponse$", "-count=1", "./cmd/chef-bridge")
+func runDefaultDispatchTruncated() (time.Duration, int, string, error) {
+	return runCommand(
+		"go", "test", "-race", "-run", "^TestDispatchDryRunTruncatedResponse$", "-count=1", "./cmd/chef-bridge",
+	)
 }
 
-func runExecCommand(ctx context.Context, name string, args ...string) (int, []byte) {
-	cmd := exec.CommandContext(ctx, name, args...)
+func runCommand(name string, args ...string) (time.Duration, int, string, error) {
+	cmd := exec.Command(name, args...)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
-	cmd.Stdout = io.Discard
 	var errBuf bytes.Buffer
 	cmd.Stderr = &errBuf
+	start := time.Now()
 	err := cmd.Run()
-	if err == nil {
-		return 0, nil
+	elapsed := time.Since(start)
+	if err != nil {
+		rc := 1
+		if ee, ok := err.(*exec.ExitError); ok {
+			rc = ee.ExitCode()
+		}
+		return elapsed, rc, errBuf.String(), err
 	}
-	if ee, ok := err.(*exec.ExitError); ok {
-		return ee.ExitCode(), errBuf.Bytes()
-	}
-	_, _ = fmt.Fprintf(&errBuf, "%v\n", err)
-	return 1, errBuf.Bytes()
+	return elapsed, 0, "", nil
 }

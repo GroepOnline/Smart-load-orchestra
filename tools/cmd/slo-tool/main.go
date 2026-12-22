@@ -23,34 +23,33 @@ func main() {
 
 type subcommandFunc func(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 
-func subcommands() map[string]subcommandFunc {
-	return map[string]subcommandFunc{
-		"next-semver":                    runNextSemVer,
-		"release-evidence":               runReleaseEvidence,
-		"write-milestone-evidence":       func(a []string, _ io.Reader, _, e io.Writer) int { return runWriteMilestoneEvidence(a, e) },
-		"sort-workflow-runs":             runSortWorkflowRuns,
-		"ghcr-check-tags":                func(a []string, _ io.Reader, _, e io.Writer) int { return runGHCRCheckTags(a, e) },
-		"highest-stable":                 runHighestStable,
-		"extract-image-digest":           func(a []string, _ io.Reader, o, e io.Writer) int { return runExtractImageDigest(a, o, e) },
-		"check-workflow-perms":           func(a []string, _ io.Reader, _, e io.Writer) int { return runCheckWorkflowPerms(a, e) },
-		"test-perf-report":               func(a []string, _ io.Reader, o, e io.Writer) int { return runTestPerfReport(a, o, e) },
-		"generate-httpapi-tests":         func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateHTTPAPITests(a, o, e) },
-		"generate-control-crud-adapters": func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateControlCRUDAdapters(a, o, e) },
-		"bench-dispatch-truncated":       func(a []string, _ io.Reader, o, e io.Writer) int { return runBenchDispatchTruncated(a, o, e) },
-		"ci03-workload-scan":             func(a []string, _ io.Reader, o, e io.Writer) int { return runCI03WorkloadScan(a, o, e) },
-		"check-ci03-catalog":             func(a []string, _ io.Reader, o, e io.Writer) int { return runCheckCI03Catalog(a, o, e) },
-		"check-ci03-shadow-canary":       func(a []string, _ io.Reader, o, e io.Writer) int { return runCheckCI03ShadowCanary(a, o, e) },
-		"check-ci03-shadow-coverage":     func(a []string, _ io.Reader, o, e io.Writer) int { return runCheckCI03ShadowCoverage(a, o, e) },
-		"generate-ci03-shadow-fixtures":  func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateCI03ShadowFixtures(a, o, e) },
-		"sentinel-classify":              func(a []string, _ io.Reader, o, e io.Writer) int { return runSentinelClassify(a, o, e) },
-		"sentinel-collect":               func(a []string, _ io.Reader, o, e io.Writer) int { return runSentinelCollect(a, o, e) },
-		"sentinel-summary":               func(a []string, _ io.Reader, _, e io.Writer) int { return runSentinelSummary(a, e) },
-		"sync-meta":                      func(a []string, _ io.Reader, _, e io.Writer) int { return runSyncMeta(a, e) },
-		"sync-linear":                    func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncLinear(a, o, e) },
-		"sync-notion":                    func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncNotion(a, o, e) },
-		"sync-report":                    func(a []string, _ io.Reader, _, e io.Writer) int { return runSyncReport(a, e) },
-		"learn":                          func(a []string, _ io.Reader, o, e io.Writer) int { return runLearn(a, o, e) },
-	}
+var subcommands = map[string]subcommandFunc{
+	"next-semver":                    runNextSemVer,
+	"release-evidence":               runReleaseEvidence,
+	"write-milestone-evidence":       func(a []string, _ io.Reader, _, e io.Writer) int { return runWriteMilestoneEvidence(a, e) },
+	"sort-workflow-runs":             runSortWorkflowRuns,
+	"ghcr-check-tags":                func(a []string, _ io.Reader, _, e io.Writer) int { return runGHCRCheckTags(a, e) },
+	"highest-stable":                 runHighestStable,
+	"extract-image-digest":           func(a []string, _ io.Reader, o, e io.Writer) int { return runExtractImageDigest(a, o, e) },
+	"check-workflow-perms":           func(a []string, _ io.Reader, _, e io.Writer) int { return runCheckWorkflowPerms(a, e) },
+	"check-no-new-python":            func(a []string, _ io.Reader, _, e io.Writer) int { return runCheckNoNewPython(a, e) },
+	"test-perf-report":               func(a []string, _ io.Reader, o, e io.Writer) int { return runTestPerfReport(a, o, e) },
+	"generate-httpapi-tests":         func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateHTTPAPITests(a, o, e) },
+	"generate-control-crud-adapters": func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateControlCRUDAdapters(a, o, e) },
+	"bench-dispatch-truncated":       func(a []string, _ io.Reader, o, e io.Writer) int { return runBenchDispatchTruncated(a, o, e) },
+	"ci03-workload-scan":             func(a []string, _ io.Reader, o, e io.Writer) int { return runCI03WorkloadScan(a, o, e) },
+	"check-ci03-catalog":             func(a []string, _ io.Reader, o, e io.Writer) int { return runCheckCI03Catalog(a, o, e) },
+	"check-ci03-shadow-canary":       func(a []string, _ io.Reader, o, e io.Writer) int { return runCheckCI03ShadowCanary(a, o, e) },
+	"check-ci03-shadow-coverage":     func(a []string, _ io.Reader, o, e io.Writer) int { return runCheckCI03ShadowCoverage(a, o, e) },
+	"generate-ci03-shadow-fixtures":  func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateCI03ShadowFixtures(a, o, e) },
+	"sentinel-classify":              func(a []string, _ io.Reader, o, e io.Writer) int { return runSentinelClassify(a, o, e) },
+	"sentinel-collect":               func(a []string, _ io.Reader, o, e io.Writer) int { return runSentinelCollect(a, o, e) },
+	"sentinel-summary":               func(a []string, _ io.Reader, _, e io.Writer) int { return runSentinelSummary(a, e) },
+	"sync-meta":                      func(a []string, _ io.Reader, _, e io.Writer) int { return runSyncMeta(a, e) },
+	"sync-linear":                    func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncLinear(a, o, e) },
+	"sync-notion":                    func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncNotion(a, o, e) },
+	"sync-report":                    func(a []string, _ io.Reader, _, e io.Writer) int { return runSyncReport(a, e) },
+	"learn":                          func(a []string, _ io.Reader, o, e io.Writer) int { return runLearn(a, o, e) },
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -63,12 +62,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		printUsage(stdout)
 		return 0
 	}
-	if fn, ok := subcommands()[cmd]; ok {
-		return fn(rest, stdin, stdout, stderr)
+	handler, ok := subcommands[cmd]
+	if !ok {
+		_, _ = fmt.Fprintf(stderr, "slo-tool: unknown subcommand %q\n", cmd)
+		printUsage(stderr)
+		return 2
 	}
-	_, _ = fmt.Fprintf(stderr, "slo-tool: unknown subcommand %q\n", cmd)
-	printUsage(stderr)
-	return 2
+	return handler(rest, stdin, stdout, stderr)
 }
 
 func printUsage(w io.Writer) {
@@ -82,15 +82,16 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  highest-stable                 Check if version is the highest stable SemVer tag")
 	_, _ = fmt.Fprintln(w, "  extract-image-digest           Extract containerimage.digest from buildx metadata")
 	_, _ = fmt.Fprintln(w, "  check-workflow-perms           Fail if workflows declare top-level write permissions")
+	_, _ = fmt.Fprintln(w, "  check-no-new-python            Enforce no-new-Python ratchet across files and workflows")
 	_, _ = fmt.Fprintln(w, "  test-perf-report               Summarize go test -json output and slowest tests")
 	_, _ = fmt.Fprintln(w, "  generate-httpapi-tests         Generate HTTP API server wrapper tests")
 	_, _ = fmt.Fprintln(w, "  generate-control-crud-adapters Generate control plane CRUD adapters and tests")
-	_, _ = fmt.Fprintln(w, "  bench-dispatch-truncated       Benchmark chef-bridge truncated dispatch test")
+	_, _ = fmt.Fprintln(w, "  bench-dispatch-truncated       Measure median wall time for dispatch truncation test")
 	_, _ = fmt.Fprintln(w, "  ci03-workload-scan             Scan candidate repos for CI-03 workload catalog")
 	_, _ = fmt.Fprintln(w, "  check-ci03-catalog             Validate CI-03 sharded workload catalog")
-	_, _ = fmt.Fprintln(w, "  check-ci03-shadow-canary       Validate CI-03 shadow canary contract alignment")
-	_, _ = fmt.Fprintln(w, "  check-ci03-shadow-coverage     Validate CI-03 shadow cohort coverage")
-	_, _ = fmt.Fprintln(w, "  generate-ci03-shadow-fixtures  Generate or validate CI-03 shadow fixtures")
+	_, _ = fmt.Fprintln(w, "  check-ci03-shadow-canary       Validate CI-03 shadow cohort and canary policy alignment")
+	_, _ = fmt.Fprintln(w, "  check-ci03-shadow-coverage     Validate CI-03 shadow required-gate coverage")
+	_, _ = fmt.Fprintln(w, "  generate-ci03-shadow-fixtures  Generate or validate CI-03 shadow parity fixtures")
 	_, _ = fmt.Fprintln(w, "  sentinel-classify              Fail-open draft-PR verification sentinel classifier")
 	_, _ = fmt.Fprintln(w, "  sentinel-collect               Collect workflow, dispatch, and Sentry error events")
 	_, _ = fmt.Fprintln(w, "  sentinel-summary               Publish error-to-insight Markdown job summary")
