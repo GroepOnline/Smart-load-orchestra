@@ -85,10 +85,17 @@ least-privilege `acl_relay` Valkey role) into per-subscription hash-tagged keys
    chef-cli dlq replay <subId> --oldest 10 --dry-run
    ```
    After incident-channel approval, replay the oldest batch with automatic
-   per-event `Idempotency-Key` headers and 4xx stop-on-error protection:
+   per-event `Idempotency-Key` headers. By default, `--on-error=stop-permanent-4xx`
+   halts immediately on permanent `4xx` rejections (`400`, `401`, `403`, `422`,
+   etc.) while continuing past retryable `408`, `429`, and `5xx` failures:
    ```bash
-   chef-cli dlq replay <subId> --oldest 10 --stop-on-4xx
+   chef-cli dlq replay <subId> --oldest 10
    ```
+   Supported `--on-error` policies:
+   - `stop-permanent-4xx` (default): halt on permanent `4xx` rejections, continue past retryable `408`, `429`, `5xx`, and transport errors.
+   - `stop-any-4xx`: halt on any `4xx` status, including `408` and `429` (equivalent to the legacy `--stop-on-4xx=true` alias).
+   - `stop-all`: halt on the first failure of any kind (`4xx`, `5xx`, or transport error).
+   - `continue`: attempt every entry in the batch regardless of HTTP or transport failures (equivalent to `--stop-on-4xx=false`).
    To replay one specific delivery ID from an incident ticket:
    ```bash
    chef-cli dlq replay <subId> --event-id <eventId>

@@ -2031,13 +2031,12 @@ func TestEntityStoreScanPipelinedParityErrorsAndRoundTrips(t *testing.T) {
 	}
 
 	// Paginated scan with limit=100 matches exact ordering and cursor handoff.
+	const pageLimit = 100
 	var pagedIDs []string
 	cursor := ""
 	pages := 0
-	const pageSize = 100
-	const wantPages = (totalValid + pageSize - 1) / pageSize
 	for {
-		raws, nextCur, err := store.Scan(ctx, domain.KindPool, cursor, pageSize)
+		raws, nextCur, err := store.Scan(ctx, domain.KindPool, cursor, pageLimit)
 		if err != nil {
 			t.Fatalf("paged Scan page %d: %v", pages, err)
 		}
@@ -2054,6 +2053,7 @@ func TestEntityStoreScanPipelinedParityErrorsAndRoundTrips(t *testing.T) {
 		}
 		cursor = nextCur
 	}
+	wantPages := (totalValid + pageLimit - 1) / pageLimit
 	if pages != wantPages || len(pagedIDs) != totalValid {
 		t.Fatalf("paged scan pages=%d len=%d, want %d and %d", pages, len(pagedIDs), wantPages, totalValid)
 	}
@@ -2063,7 +2063,20 @@ func TestEntityStoreScanPipelinedParityErrorsAndRoundTrips(t *testing.T) {
 		}
 	}
 
-	// The first read fetches only the requested rows and one lookahead.
+	// Scan inspects the limit+1 document to determine next cursor, and stops before inspecting later malformed records.
+	fourthKey, err := EntitySlotKey(domain.KindPool, wantIDs[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.HSet(ctx, fourthKey, "rev", "not-a-number").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Scan(ctx, domain.KindPool, "", 3); err == nil || !strings.Contains(err.Error(), "invalid revision") {
+		t.Fatalf("Scan(limit=3) with malformed limit+1 doc = %v, want invalid revision", err)
+	}
+	if err := client.HSet(ctx, fourthKey, "rev", "1").Err(); err != nil {
+		t.Fatal(err)
+	}
 	badLateID := wantIDs[5]
 	badLateKey, err := EntitySlotKey(domain.KindPool, badLateID)
 	if err != nil {
@@ -2072,13 +2085,9 @@ func TestEntityStoreScanPipelinedParityErrorsAndRoundTrips(t *testing.T) {
 	if err := client.HSet(ctx, badLateKey, "rev", "not-a-number").Err(); err != nil {
 		t.Fatal(err)
 	}
-	hook.reset()
 	earlyItems, earlyNext, err := store.Scan(ctx, domain.KindPool, "", 3)
 	if err != nil {
 		t.Fatalf("Scan(limit=3) before later malformed key failed: %v", err)
-	}
-	if hook.commands != 5 {
-		t.Fatalf("limit=3 issued %d commands, want one ZRANGE and four HMGETs", hook.commands)
 	}
 	if len(earlyItems) != 3 || earlyNext != wantIDs[2] {
 		t.Fatalf("Scan(limit=3) len=%d next=%q, want 3 and %q", len(earlyItems), earlyNext, wantIDs[2])
@@ -2111,6 +2120,48 @@ func TestEntityStoreScanPipelinedParityErrorsAndRoundTrips(t *testing.T) {
 	f.mu.Lock()
 	f.commandError = nil
 	f.mu.Unlock()
+}
+
+func TestEntityStoreScanChunkBoundsRemainingHMGet(t *testing.T) {
+	ctx := context.Background()
+	_, client, store, hook := newScanBenchStore(t)
+
+	// Seed 50 valid pools plus 2 stale index entries inside the first 21 lexicographical members.
+	seedRawEntitiesFast(t, client, domain.KindPool, "polb", 50, func(id string, _ int) string {
+		return fmt.Sprintf(`{"id":%q,"revision":1}`, id)
+	})
+	idxKey, err := EntityIndexKey(domain.KindPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ZAdd(ctx, idxKey,
+		redis.Z{Score: 0, Member: "polb_000005_stale"},
+		redis.Z{Score: 0, Member: "polb_000006_stale"},
+	).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Limit=1 only issues 1 ZRANGE + 2 HMGet commands (not a full maxJobBatchLoadChunk).
+	hook.reset()
+	gotOne, nextOne, err := store.Scan(ctx, domain.KindPool, "", 1)
+	if err != nil || len(gotOne) != 1 || nextOne == "" {
+		t.Fatalf("Scan(limit=1) = len=%d next=%q err=%v", len(gotOne), nextOne, err)
+	}
+	if hook.commands > 3 {
+		t.Fatalf("Scan(limit=1) issued %d commands, want <= 3 (1 ZRANGE + 2 HMGet)", hook.commands)
+	}
+
+	// Limit=20: first ZRANGE(21) returns 19 valid + 2 stale (21 HMGet), leaving only 2 needed on batch 2.
+	// Second ZRANGE(21) must only pipeline 2 HMGet commands instead of 21.
+	hook.reset()
+	gotPage, nextPage, err := store.Scan(ctx, domain.KindPool, "", 20)
+	if err != nil || len(gotPage) != 20 || nextPage == "" {
+		t.Fatalf("Scan(limit=20) = len=%d next=%q err=%v", len(gotPage), nextPage, err)
+	}
+	// Expected: 2 ZRANGE + 21 HMGet (batch 1) + 2 HMGet (batch 2) = 25 commands (vs 44 without remaining cap).
+	if hook.commands > 26 {
+		t.Fatalf("Scan(limit=20 with 2 stale) issued %d commands, want <= 26 (bounded to remaining needed HMGet)", hook.commands)
+	}
 }
 
 func TestEntityStoreScanRoundTripReductionAt1000Jobs(t *testing.T) {

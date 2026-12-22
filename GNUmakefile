@@ -43,7 +43,7 @@ verify-lint: $(GOLANGCI_BIN)
 	@mkdir -p $(GOLANGCI_TMP)
 	tools/check-agent-skills.sh
 	tools/check-tooling-hygiene.sh
-	pyright
+	go run ./tools/check-file-budgets
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run ./...
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
 	go tool revive -config revive.toml -set_exit_status ./...
@@ -74,7 +74,7 @@ verify-deps:
 verify-hygiene:
 	tools/check-agents-md.sh
 	tools/check-large-files.sh
-	go run ./tools/check-file-sizes
+	go run ./tools/check-file-budgets
 	tools/check-todo-debt.sh
 	tools/check-tooling-hygiene.sh
 

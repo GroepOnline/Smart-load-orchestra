@@ -20,7 +20,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -325,64 +324,6 @@ func ActivateDrainedJobConcurrencyIdentityCutover(t *testing.T, valkeyAddr strin
 	if err := client.Set(t.Context(), base+":conc-id-activated", "1", 0).Err(); err != nil {
 		t.Fatalf("activate drained workflow concurrency identity cutover: %v", err)
 	}
-}
-
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("harness source path unavailable")
-	}
-	root, err := filepath.Abs(filepath.Join(filepath.Dir(file), "../../.."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return root
-}
-
-type cachedGoBinary struct {
-	once sync.Once
-	data []byte
-	err  error
-}
-
-var goBinaryBuilds sync.Map
-
-func buildGoBinary(t *testing.T, name, pkg string) string {
-	t.Helper()
-	root := repoRoot(t)
-	cached, _ := goBinaryBuilds.LoadOrStore(root+" "+pkg, &cachedGoBinary{})
-	build := cached.(*cachedGoBinary)
-	build.once.Do(func() {
-		tmp, err := os.MkdirTemp("", "slo-go-build-*")
-		if err != nil {
-			build.err = err
-			return
-		}
-		defer func() { _ = os.RemoveAll(tmp) }()
-		out := filepath.Join(tmp, name)
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "go", "build", "-o", out, pkg)
-		cmd.Dir = root
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			build.err = fmt.Errorf("build %s: %w\n%s", pkg, err, output)
-			return
-		}
-		build.data, err = os.ReadFile(out)
-		if err != nil {
-			build.err = fmt.Errorf("read built %s: %w", pkg, err)
-		}
-	})
-	if build.err != nil {
-		t.Fatal(build.err)
-	}
-	bin := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(bin, build.data, 0o755); err != nil {
-		t.Fatalf("write cached %s: %v", pkg, err)
-	}
-	return bin
 }
 
 // StartControlPlanesWithEnv is StartControlPlanes with explicit test-local

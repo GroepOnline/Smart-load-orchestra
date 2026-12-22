@@ -9,6 +9,25 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
+// directAdmissionReport is one fanout result. ControlJobID is the canonical
+// Smart job id; SourceJobID is the workflow job id declared by the selector.
+type directAdmissionReport struct {
+	Selector                string                    `json:"selector"`
+	RouteID                 string                    `json:"route_id,omitempty"`
+	RouteTrustClass         string                    `json:"route_trust_class,omitempty"`
+	WorkflowPath            string                    `json:"workflow_path"`
+	SourceJobID             string                    `json:"source_job_id"`
+	Posted                  bool                      `json:"posted"`
+	HTTPStatus              int                       `json:"http_status,omitempty"`
+	ControlJobID            string                    `json:"control_job_id,omitempty"`
+	IdempotencyKey          string                    `json:"idempotency_key,omitempty"`
+	AdmissionReason         string                    `json:"admission_reason,omitempty"`
+	Cancellation            *directCancellationReport `json:"cancellation,omitempty"`
+	ControlPolicyHTTPStatus int                       `json:"control_policy_http_status,omitempty"`
+	ControlDispatchMode     string                    `json:"control_dispatch_mode,omitempty"`
+	Decision                routeDecision             `json:"decision"`
+}
+
 type directAdmissionPreflight struct {
 	cancellation   *directCancellationReport
 	selectors      []*canarySelector

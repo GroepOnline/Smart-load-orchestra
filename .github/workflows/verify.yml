@@ -58,14 +58,10 @@ jobs:
         name: Resolve active milestone verification profile
         id: verify_profile
         run: |
-          runner_tmp="${RUNNER_TEMP:-/tmp}/go-tmp"
-          mkdir -p /tmp "$runner_tmp" 2>/dev/null || mkdir -p "$runner_tmp"
-          echo "TMPDIR=$runner_tmp" >> "$GITHUB_ENV"
-          echo "GOTMPDIR=$runner_tmp" >> "$GITHUB_ENV"
           # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
           # shellcheck disable=SC2016
           profile="${INPUT_VERIFY_PROFILE:-$(make -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)}"
-          # Align with tools/validate-release-evidence.py and tools/verify-cluster-profile.sh (m0..m4 only).
+          # Align with tools/internal/release/evidence.go and tools/verify-cluster-profile.sh (m0..m4 only).
           if [[ ! "$profile" =~ ^m[0-4]$ ]]; then
             echo "::error::invalid active milestone profile derived from GNUmakefile: $profile (expected m0..m4)"
             exit 1
@@ -158,7 +154,8 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: make build
       # The testcontainers phase runs once, in verify-cluster.
-      - name: Run non-cluster verification phases
+      - &non-cluster
+        name: Run non-cluster verification phases
         env:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
@@ -193,12 +190,12 @@ jobs:
         if: always() && runner.environment == 'self-hosted'
         run: rm -f "${SLO_CACHE_LEASE_FILE:-}"
 
-  native-arm64-static:
-    name: verify-static (arm64)
+  native-arm64:
+    name: verify (arm64)
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: &arm64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
-    timeout-minutes: 25
-    env: &arm64-verify-env
+    timeout-minutes: 35
+    env:
       EXPECTED_ARCH: arm64
       GOMAXPROCS: "4"
     steps:
@@ -209,45 +206,9 @@ jobs:
       - *disk-budget
       - uses: ./.github/actions/test-python
       - *install-linters
-      - name: Validate OpenAPI and generated sources
-        env:
-          GOTMPDIR: ${{ runner.temp }}
-        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi
-      - name: Run ARM64 linters
-        env:
-          GOTMPDIR: ${{ runner.temp }}
-        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-lint
-      - *release-cache-lease
-
-  native-arm64:
-    name: verify (arm64)
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    # A default success() dependency keeps this required check closed unless
-    # OpenAPI and lint pass on the same workflow checkout, in their own budget.
-    needs: [native-arm64-static]
-    runs-on: *arm64
-    timeout-minutes: 35
-    env: *arm64-verify-env
-    steps:
-      - *checkout
-      - *resolve-profile
-      - *setup-go
-      - *scope-cache
-      - *disk-budget
-      - uses: ./.github/actions/test-python
-      - *install-linters
       - *compiler
       - *build
-      - name: Run ARM64 race tests and enforce coverage
-        env:
-          GOTMPDIR: ${{ runner.temp }}
-          TMPDIR: ${{ runner.temp }}
-        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-unit-pbt-cov
-      - name: Run ARM64 vulnerability checks
-        env:
-          GOTMPDIR: ${{ runner.temp }}
-          TMPDIR: ${{ runner.temp }}
-        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-security
+      - *non-cluster
       - *release-cache-lease
 
   verify-cluster:
@@ -355,6 +316,13 @@ jobs:
           test "$ARM64_RESULT" = success
           test "$CLUSTER_RESULT" = success
           test "$CLUSTER_ARM64_RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: Write milestone evidence
         env:
           VERIFY_PROFILE: ${{ needs.native-amd64.outputs.verify-profile }}
@@ -363,30 +331,13 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          mkdir -p milestone-evidence
-          python3 - <<'PYEOF'
-          import json
-          import os
-
-          evidence = {
-              "schema_version": 1,
-              "profile": os.environ["VERIFY_PROFILE"],
-              "sha": os.environ["HEAD_SHA"],
-              "run_id": int(os.environ["RUN_ID"]),
-              "run_attempt": int(os.environ["RUN_ATTEMPT"]),
-              "workflow_url": os.environ["WORKFLOW_URL"],
-              "required_checks": [
-                  "verify (amd64)",
-                  "verify (arm64)",
-                  "verify-cluster",
-                  "verify-cluster (arm64)",
-                  "verify",
-              ],
-          }
-          with open("milestone-evidence/milestone-evidence.json", "w", encoding="utf-8") as handle:
-              json.dump(evidence, handle, indent=2, sort_keys=True)
-              handle.write("\n")
-          PYEOF
+          go run ./tools/cmd/slo-tool write-milestone-evidence \
+            --output milestone-evidence/milestone-evidence.json \
+            --profile "$VERIFY_PROFILE" \
+            --sha "$HEAD_SHA" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --workflow-url "$WORKFLOW_URL"
       # Publication-only signal: org-level Actions artifact storage quota must not
       # fail the required verify gate (release.yml depends on a green run). The
       # milestone-evidence artifact is best-effort, mirroring the coverage upload.

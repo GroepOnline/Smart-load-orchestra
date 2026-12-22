@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
@@ -82,6 +84,26 @@ func (a storagePresignerAdapter) PresignArtifact(ctx context.Context, req nodeap
 		return nodeapi.PresignedArtifact{}, err
 	}
 	return nodeapi.PresignedArtifact{
+		URL:        res.URL,
+		ExpiresAt:  res.ExpiresAt,
+		StorageKey: res.Key,
+	}, nil
+}
+
+type telemetryPresignerAdapter struct {
+	presigner *storage.Presigner
+}
+
+func (a telemetryPresignerAdapter) PresignArtifactDownload(ctx context.Context, req telemetryapi.ArtifactDownloadRequest) (telemetryapi.PresignedArtifactDownload, error) {
+	scope, err := storage.ScopeForTrustTier(req.TrustTier)
+	if err != nil {
+		return telemetryapi.PresignedArtifactDownload{}, err
+	}
+	res, err := a.presigner.Presign(ctx, scope, req.TenantID, req.AttemptID, req.ArtifactPath, http.MethodGet)
+	if err != nil {
+		return telemetryapi.PresignedArtifactDownload{}, err
+	}
+	return telemetryapi.PresignedArtifactDownload{
 		URL:       res.URL,
 		ExpiresAt: res.ExpiresAt,
 	}, nil
@@ -256,16 +278,19 @@ func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, p
 	return githubBrokerAdapter{broker: broker}, resolver, nil
 }
 
-func buildNodeArtifactPresigner(cfg controlPlaneFile, contract offlineContract) (nodeapi.ArtifactPresigner, error) {
+func buildStoragePresigner(cfg controlPlaneFile, maxSTSTimeoutMS int64, planeLabel string) (*storage.Presigner, error) {
 	endpoint := strings.TrimSpace(os.Getenv("CHEF_STORAGE_ENDPOINT"))
 	if endpoint == "" {
 		return nil, nil
 	}
-	if cfg.Node.StorageSTSTimeoutMS <= 0 || cfg.Node.StorageSTSTimeoutMS >= contract.RunningLeaseTTLMS {
-		return nil, fmt.Errorf("node plane: storage_sts_timeout_ms must be positive and shorter than running_lease_ttl_ms")
+	if cfg.Node.StorageSTSTimeoutMS <= 0 || (maxSTSTimeoutMS > 0 && cfg.Node.StorageSTSTimeoutMS >= maxSTSTimeoutMS) {
+		if maxSTSTimeoutMS > 0 {
+			return nil, fmt.Errorf("%s: storage_sts_timeout_ms must be positive and shorter than running_lease_ttl_ms", planeLabel)
+		}
+		return nil, fmt.Errorf("%s: storage_sts_timeout_ms must be positive", planeLabel)
 	}
 	if cfg.Node.StoragePresignTTLSec <= 0 {
-		return nil, fmt.Errorf("node plane: storage_presign_ttl_sec must be positive")
+		return nil, fmt.Errorf("%s: storage_presign_ttl_sec must be positive", planeLabel)
 	}
 	usePathStyle, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv("CHEF_STORAGE_USE_PATH_STYLE")))
 	presigner, err := storage.NewPresigner(storage.PresignerConfig{
@@ -289,7 +314,23 @@ func buildNodeArtifactPresigner(cfg controlPlaneFile, contract offlineContract) 
 		Version:          version,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("node plane: artifact presigner: %w", err)
+		return nil, fmt.Errorf("%s: artifact presigner: %w", planeLabel, err)
+	}
+	return presigner, nil
+}
+
+func buildNodeArtifactPresigner(cfg controlPlaneFile, contract offlineContract) (nodeapi.ArtifactPresigner, error) {
+	presigner, err := buildStoragePresigner(cfg, contract.RunningLeaseTTLMS, "node plane")
+	if err != nil || presigner == nil {
+		return nil, err
 	}
 	return storagePresignerAdapter{presigner: presigner}, nil
+}
+
+func buildTelemetryArtifactPresigner(cfg controlPlaneFile) (telemetryapi.ArtifactDownloadPresigner, error) {
+	presigner, err := buildStoragePresigner(cfg, 0, "telemetry plane")
+	if err != nil || presigner == nil {
+		return nil, err
+	}
+	return telemetryPresignerAdapter{presigner: presigner}, nil
 }

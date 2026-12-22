@@ -1301,3 +1301,84 @@ func TestRevokeAttemptCredentialsNoneIssuedAndAuditOutcomeAgreement(t *testing.T
 		t.Fatalf("expected revocation_failed audit event for %s with outcome none_issued", attErr.ID)
 	}
 }
+
+func TestPresignArtifactIndexesPutWithRetentionAndSkipsGet(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-art", "trusted", true, []string{"github-app"})
+	attemptID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	h := testHandler(t, env, sysID)
+	claimRec := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attemptID}, map[string]string{"Idempotency-Key": "claim-art"})
+	if claimRec.Code != http.StatusOK {
+		t.Fatalf("claim status=%d body=%s", claimRec.Code, claimRec.Body.String())
+	}
+	var att Attempt
+	if err := json.Unmarshal(claimRec.Body.Bytes(), &att); err != nil {
+		t.Fatal(err)
+	}
+
+	env.svc.deps.Presigner = &stubArtifactPresigner{
+		fn: func(_ context.Context, req ArtifactPresignRequest) (PresignedArtifact, error) {
+			return PresignedArtifact{
+				URL:        "https://s3.local/bucket/trusted/" + req.TenantID + "/" + req.ArtifactPath,
+				ExpiresAt:  env.clock.Now().UTC().Add(5 * time.Minute),
+				StorageKey: "trusted/" + req.TenantID + "/" + req.ArtifactPath,
+			}, nil
+		},
+	}
+
+	artKey, err := redisstore.PoolAttemptArtifactsKey(poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pexpireTTL string
+	env.fake.onCommand = func(args []string) {
+		if len(args) >= 3 && strings.ToUpper(args[0]) == "PEXPIRE" && args[1] == artKey {
+			pexpireTTL = args[2]
+		}
+	}
+
+	// GET presign must not index anything.
+	_, status, _, err := env.svc.PresignArtifact(context.Background(), sysID, attemptID, att.FenceToken, "reports/read-only.xml", http.MethodGet, "idem-get-1", []byte(`{"artifact_path":"reports/read-only.xml","method":"GET"}`))
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("GET presign=(%d,%v), want 200", status, err)
+	}
+	env.fake.mu.Lock()
+	getEntries := len(env.fake.db[artKey])
+	env.fake.mu.Unlock()
+	if getEntries != 0 {
+		t.Fatalf("GET presign indexed %d entries, want 0", getEntries)
+	}
+
+	// PUT presign must index metadata under {pool:<pid>}:att:<aid>:artifacts with LogRetentionTTL.
+	_, status, rawBody, err := env.svc.PresignArtifact(context.Background(), sysID, attemptID, att.FenceToken, "reports/junit.xml", http.MethodPut, "idem-put-1", []byte(`{"artifact_path":"reports/junit.xml","method":"PUT"}`))
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("PUT presign=(%d,%v), want 200", status, err)
+	}
+	if strings.Contains(string(rawBody), "storage_key") {
+		t.Fatalf("wire response must not expose internal storage_key: %s", string(rawBody))
+	}
+	wantTTL := strconv.FormatInt(env.svc.cfg.LogRetentionTTL.Milliseconds(), 10)
+	if pexpireTTL != wantTTL {
+		t.Fatalf("PEXPIRE ttl=%q, want %q", pexpireTTL, wantTTL)
+	}
+	env.fake.mu.Lock()
+	rawRec, ok := env.fake.db[artKey]["reports/junit.xml"]
+	env.fake.mu.Unlock()
+	if !ok {
+		t.Fatalf("expected artifact index entry under %s", artKey)
+	}
+	var rec redisstore.AttemptArtifactRecord
+	if err := json.Unmarshal([]byte(rawRec), &rec); err != nil {
+		t.Fatalf("unmarshal artifact record: %v", err)
+	}
+	if rec.ArtifactPath != "reports/junit.xml" ||
+		rec.StorageKey != "trusted/tenant-art/reports/junit.xml" ||
+		rec.JobID != jobID ||
+		rec.TenantID != "tenant-art" ||
+		rec.TrustTier != "trusted" ||
+		!rec.RecordedAt.Equal(env.clock.Now().UTC()) {
+		t.Fatalf("unexpected artifact record: %+v", rec)
+	}
+}

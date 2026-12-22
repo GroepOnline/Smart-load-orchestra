@@ -1,0 +1,495 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/release"
+)
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	return root
+}
+
+func loadYAMLMap(t *testing.T, path string) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parse yaml %s: %v", path, err)
+	}
+	return doc
+}
+
+func workflowStepByName(t *testing.T, job map[string]any, name string) map[string]any {
+	t.Helper()
+	steps, _ := job["steps"].([]any)
+	for _, raw := range steps {
+		step, _ := raw.(map[string]any)
+		if step["name"] == name {
+			return step
+		}
+	}
+	t.Fatalf("step %q not found", name)
+	return nil
+}
+
+func workflowStepByID(t *testing.T, job map[string]any, id string) map[string]any {
+	t.Helper()
+	steps, _ := job["steps"].([]any)
+	for _, raw := range steps {
+		step, _ := raw.(map[string]any)
+		if step["id"] == id {
+			return step
+		}
+	}
+	t.Fatalf("step id %q not found", id)
+	return nil
+}
+
+func buildSloToolBinary(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "slo-tool")
+	cmd := exec.Command("go", "build", "-o", bin, "./tools/cmd/slo-tool")
+	cmd.Dir = repoRoot(t)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build slo-tool: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func TestPhase1WorkflowsHaveZeroPython3References(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	// Note: tools/check-tooling-hygiene.sh intentionally retains a last-resort
+	// python3/PyYAML fallback when neither Go (slo-tool) nor mikefarah yq is
+	// available; its slo-tool-first precedence is verified in
+	// TestReleaseScriptsExecutableAndHygieneScript.
+	for _, rel := range []string{
+		".github/workflows/auto-tag.yml",
+		".github/workflows/release.yml",
+		".github/workflows/verify.yml",
+		"tools/test-perf-report.sh",
+	} {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		if strings.Contains(string(raw), "python3") {
+			t.Errorf("%s still contains python3 invocation", rel)
+		}
+	}
+}
+
+func TestAutoTaggerAndReleaseWorkflowContracts(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+
+	autoDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/auto-tag.yml"))
+	autoJobs := autoDoc["jobs"].(map[string]any)
+	autoJob := autoJobs["auto-tag"].(map[string]any)
+
+	// Verify all shell steps in auto-tag.yml pass bash -n.
+	for _, raw := range autoJob["steps"].([]any) {
+		step := raw.(map[string]any)
+		runScript, ok := step["run"].(string)
+		if !ok {
+			continue
+		}
+		cmd := exec.Command("bash", "-n")
+		cmd.Stdin = strings.NewReader(runScript)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("auto-tag.yml step %v bash -n failed: %v\n%s", step["name"], err, out)
+		}
+	}
+
+	compute := workflowStepByName(t, autoJob, "Validate verified main commit and compute next SemVer")["run"].(string)
+	for _, want := range []string{
+		`git merge-base --is-ancestor "$target" origin/main`,
+		`VERIFY_PROFILE`,
+		`GNUmakefile`,
+		`slo-tool ghcr-check-tags --owner "$owner" --version "$image_version"`,
+		`slo-tool next-semver --latest-tag "$latest_tag" --prerelease "$expected_profile" --full-messages`,
+		`slo-tool release-evidence --target-sha "$target" --check-runs`,
+		`slo-tool release-evidence --target-sha "$target" --check-runs-pending`,
+		`slo-tool sort-workflow-runs`,
+		`--expected-profile "$expected_profile"`,
+		`deadline=$((SECONDS + 600))`,
+	} {
+		if !strings.Contains(compute, want) {
+			t.Errorf("auto-tag.yml compute step missing %q", want)
+		}
+	}
+
+	releaseDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/release.yml"))
+	releaseJobs := releaseDoc["jobs"].(map[string]any)
+	for jobID, rawJob := range releaseJobs {
+		job := rawJob.(map[string]any)
+		for _, rawStep := range job["steps"].([]any) {
+			step := rawStep.(map[string]any)
+			runScript, ok := step["run"].(string)
+			if !ok {
+				continue
+			}
+			if strings.Contains(runScript, "${{") {
+				t.Errorf("release.yml %s/%v contains unsafe ${{ interpolation", jobID, step["name"])
+			}
+			cmd := exec.Command("bash", "-n")
+			cmd.Stdin = strings.NewReader(runScript)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("release.yml %s/%v bash -n failed: %v\n%s", jobID, step["name"], err, out)
+			}
+		}
+	}
+}
+
+func TestWorkflowProfileResolutionMatchesValidator(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	autoDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/auto-tag.yml"))
+	autoCompute := workflowStepByName(
+		t,
+		autoDoc["jobs"].(map[string]any)["auto-tag"].(map[string]any),
+		"Validate verified main commit and compute next SemVer",
+	)["run"].(string)
+
+	verifyDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/verify.yml"))
+	verifyResolve := workflowStepByName(
+		t,
+		verifyDoc["jobs"].(map[string]any)["native-amd64"].(map[string]any),
+		"Resolve active milestone verification profile",
+	)["run"].(string)
+
+	autoRe := regexp.MustCompile(`\[\[ ! "\$expected_profile" =~ (\^[^]]+\]\$) \]\]`).FindStringSubmatch(autoCompute)
+	verifyRe := regexp.MustCompile(`\[\[ ! "\$profile" =~ (\^[^]]+\]\$) \]\]`).FindStringSubmatch(verifyResolve)
+	if len(autoRe) != 2 || len(verifyRe) != 2 {
+		t.Fatalf("missing profile regex in auto-tag.yml (%v) or verify.yml (%v)", autoRe, verifyRe)
+	}
+	autoCompiled := regexp.MustCompile(autoRe[1])
+	verifyCompiled := regexp.MustCompile(verifyRe[1])
+
+	candidates := []string{"m0", "m1", "m2", "m3", "m4", "m5", "m10", "m04", "m40", "v4", ""}
+	for _, c := range candidates {
+		want := c == "m0" || c == "m1" || c == "m2" || c == "m3" || c == "m4"
+		if release.ValidProfileRe.MatchString(c) != want || autoCompiled.MatchString(c) != want || verifyCompiled.MatchString(c) != want {
+			t.Errorf("profile regex mismatch for %q", c)
+		}
+	}
+}
+
+func TestOCIPublishStepWithStubbedDocker(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	sloToolBin := buildSloToolBinary(t)
+	releaseDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/release.yml"))
+	publishStep := workflowStepByID(
+		t,
+		releaseDoc["jobs"].(map[string]any)["publish-oci-image"].(map[string]any),
+		"oci_publish",
+	)
+	runScript := publishStep["run"].(string)
+
+	runOCI := func(version string, behavior map[string]map[string]any) (int, string, [][]string, map[string]string) {
+		t.Helper()
+		tmp := t.TempDir()
+		repoDir := filepath.Join(tmp, "repo")
+		if err := os.MkdirAll(repoDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitEnv := append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		runGit := func(args ...string) string {
+			c := exec.Command("git", args...)
+			c.Dir = repoDir
+			c.Env = gitEnv
+			out, err := c.CombinedOutput()
+			if err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+			return strings.TrimSpace(string(out))
+		}
+		runGit("init", "-q")
+		if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("stub\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit("add", "README.md")
+		runGit("commit", "-q", "-m", "init")
+		target := runGit("rev-parse", "HEAD")
+		runGit("tag", "v"+version, target)
+
+		binDir := filepath.Join(tmp, "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(sloToolBin, filepath.Join(binDir, "slo-tool")); err != nil {
+			t.Fatal(err)
+		}
+
+		callsLog := filepath.Join(tmp, "docker-calls.jsonl")
+		behaviorFile := filepath.Join(tmp, "inspect-behavior.json")
+		behaviorBytes, _ := json.Marshal(behavior)
+		if err := os.WriteFile(behaviorFile, behaviorBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runnerTemp := filepath.Join(tmp, "runner-temp")
+		if err := os.MkdirAll(runnerTemp, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		githubOutput := filepath.Join(tmp, "github-output")
+		if err := os.WriteFile(githubOutput, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		dockerStub := `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$DOCKER_CALLS_LOG"
+case "${1:-} ${2:-} ${3:-}" in
+  "login ghcr.io "*|"logout ghcr.io "*) exit 0 ;;
+  "buildx inspect "*) exit 1 ;;
+  "buildx create "*|"buildx use "*|"buildx rm "*) exit 0 ;;
+  "buildx imagetools create") exit 0 ;;
+  "buildx imagetools inspect")
+    ref="$4"
+    entry="$(grep -F "\"$ref\"" "$DOCKER_INSPECT_BEHAVIOR" || true)"
+    case "$ref" in
+      *"$FAIL_REF_1"*) echo "$FAIL_ERR_1" >&2; exit 1 ;;
+      *"$FAIL_REF_2"*) echo "$FAIL_ERR_2" >&2; exit 1 ;;
+    esac
+    if [[ "$*" == *"--format"* ]]; then
+      printf '"%s"\n' "$EXISTING_DIGEST"
+    fi
+    exit 0
+    ;;
+  "buildx build "*)
+    while (( $# )); do
+      if [ "$1" = "--metadata-file" ]; then
+        printf '{"containerimage.digest":"sha256:freshbuild000000000000000000000000000000000000000000000000000000"}\n' > "$2"
+        shift 2
+      else
+        shift
+      fi
+    done
+    exit 0
+    ;;
+esac
+exit 99
+`
+		stubPath := filepath.Join(binDir, "docker")
+		if err := os.WriteFile(stubPath, []byte(dockerStub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		failRef1, failErr1 := "NONE_MATCH_1", ""
+		failRef2, failErr2 := "NONE_MATCH_2", ""
+		existingDigest := ""
+		idx := 0
+		for ref, spec := range behavior {
+			if rc, _ := spec["rc"].(int); rc != 0 {
+				if idx == 0 {
+					failRef1 = ref
+					failErr1, _ = spec["stderr"].(string)
+				} else {
+					failRef2 = ref
+					failErr2, _ = spec["stderr"].(string)
+				}
+				idx++
+			} else if d, ok := spec["digest"].(string); ok {
+				existingDigest = d
+			}
+		}
+
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", runScript)
+		cmd.Dir = repoDir
+		cmd.Env = append(os.Environ(),
+			"PATH="+binDir+":"+os.Getenv("PATH"),
+			"DOCKER_CALLS_LOG="+callsLog,
+			"DOCKER_INSPECT_BEHAVIOR="+behaviorFile,
+			"FAIL_REF_1="+failRef1,
+			"FAIL_ERR_1="+failErr1,
+			"FAIL_REF_2="+failRef2,
+			"FAIL_ERR_2="+failErr2,
+			"EXISTING_DIGEST="+existingDigest,
+			"RUNNER_TEMP="+runnerTemp,
+			"GITHUB_OUTPUT="+githubOutput,
+			"GITHUB_RUN_ID=42",
+			"GITHUB_RUN_ATTEMPT=1",
+			"GH_TOKEN=stub-token",
+			"GITHUB_ACTOR=release-bot",
+			"GITHUB_REPOSITORY_OWNER=GroepOnline",
+			"TAG=v"+version,
+			"VERSION="+version,
+			"TARGET="+target,
+		)
+		out, err := cmd.CombinedOutput()
+		rc := 0
+		if err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				rc = ee.ExitCode()
+			} else {
+				t.Fatal(err)
+			}
+		}
+		var calls [][]string
+		if raw, err := os.ReadFile(callsLog); err == nil {
+			for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+				if line != "" {
+					calls = append(calls, strings.Fields(line))
+				}
+			}
+		}
+		outputs := map[string]string{}
+		if raw, err := os.ReadFile(githubOutput); err == nil {
+			for _, line := range strings.Split(string(raw), "\n") {
+				if k, v, ok := strings.Cut(line, "="); ok {
+					outputs[k] = v
+				}
+			}
+		}
+		return rc, string(out), calls, outputs
+	}
+
+	image := "ghcr.io/groeponline/chef-relay"
+	existingDigest := "sha256:existing00000000000000000000000000000000000000000000000000000000"
+
+	// Fresh build -> built=true
+	rc, out, _, outputs := runOCI("1.2.3", map[string]map[string]any{
+		image + ":1.2.3":  {"rc": 1, "stderr": "ERROR: manifest unknown"},
+		image + ":v1.2.3": {"rc": 1, "stderr": "ERROR: 404 Not Found"},
+	})
+	if rc != 0 || outputs["built"] != "true" || !strings.HasPrefix(outputs["image_digest"], "sha256:freshbuild") {
+		t.Fatalf("fresh build failed: rc=%d outputs=%v out=%s", rc, outputs, out)
+	}
+
+	// Full reuse -> built=false
+	rc, out, _, outputs = runOCI("1.2.3", map[string]map[string]any{
+		image + ":1.2.3":  {"rc": 0, "digest": existingDigest},
+		image + ":v1.2.3": {"rc": 0, "digest": existingDigest},
+		image + ":latest": {"rc": 0, "digest": existingDigest},
+	})
+	if rc != 0 || outputs["built"] != "false" || outputs["image_digest"] != existingDigest {
+		t.Fatalf("reuse failed: rc=%d outputs=%v out=%s", rc, outputs, out)
+	}
+
+	// Transient 503 fails closed.
+	rc, out, _, outputs = runOCI("1.2.3", map[string]map[string]any{
+		image + ":1.2.3":  {"rc": 1, "stderr": "ERROR: 503 Service Unavailable"},
+		image + ":v1.2.3": {"rc": 1, "stderr": "not found"},
+	})
+	if rc == 0 || !strings.Contains(out, "failed to inspect OCI tag") || len(outputs) != 0 {
+		t.Fatalf("expected fail-closed on 503: rc=%d outputs=%v out=%s", rc, outputs, out)
+	}
+}
+
+func TestReleaseScriptsExecutableAndHygieneScript(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	for _, rel := range []string{
+		"tools/release-build.sh",
+		"tools/release-notes.sh",
+		"tools/check-tooling-hygiene.sh",
+		"tools/ensure-gh.sh",
+		"tools/test-perf-report.sh",
+	} {
+		info, err := os.Stat(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("stat %s: %v", rel, err)
+		}
+		if info.Mode()&0o111 == 0 {
+			t.Errorf("%s is not executable", rel)
+		}
+		cmd := exec.Command("bash", "-n", filepath.Join(root, rel))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("bash -n %s failed: %v\n%s", rel, err, out)
+		}
+	}
+
+	hygieneBytes, err := os.ReadFile(filepath.Join(root, "tools/check-tooling-hygiene.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hygieneText := string(hygieneBytes)
+	if strings.Contains(hygieneText, "mapfile") {
+		t.Error("check-tooling-hygiene.sh must not use mapfile (macOS bash 3.2 compatibility)")
+	}
+	if !strings.Contains(hygieneText, ".github/workflows/*.yaml") {
+		t.Error("check-tooling-hygiene.sh must scan .github/workflows/*.yaml")
+	}
+	sloIdx := strings.Index(hygieneText, "check-workflow-perms")
+	pyIdx := strings.Index(hygieneText, "python3")
+	if sloIdx < 0 || (pyIdx >= 0 && sloIdx > pyIdx) {
+		t.Error("check-tooling-hygiene.sh must prefer slo-tool check-workflow-perms before any python3 fallback")
+	}
+
+	// Verify a failed slo-tool go build reports the build error without also emitting
+	// the misleading missing-toolchain fallback message.
+	tmpRepo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmpRepo, ".github/workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmpRepo, "tools"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpRepo, "go.mod"), []byte("module example.com/test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpRepo, ".github/workflows/ci.yml"), []byte("name: CI\non: push\npermissions: {}\njobs: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	copiedScript := filepath.Join(tmpRepo, "tools/check-tooling-hygiene.sh")
+	if err := os.WriteFile(copiedScript, hygieneBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubBin := filepath.Join(tmpRepo, "stubbin")
+	if err := os.MkdirAll(stubBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stubBin, "go"), []byte("#!/usr/bin/env bash\necho 'simulated build error' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"ruff", "shellcheck", "actionlint"} {
+		if err := os.WriteFile(filepath.Join(stubBin, tool), []byte("#!/usr/bin/env bash\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	initCmd := exec.Command("git", "init", "-q")
+	initCmd.Dir = tmpRepo
+	if out, err := initCmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	runCmd := exec.Command("bash", copiedScript)
+	runCmd.Dir = tmpRepo
+	runCmd.Env = []string{
+		"PATH=" + stubBin + ":/usr/bin:/bin",
+		"HOME=" + tmpRepo,
+	}
+	out, err := runCmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected check-tooling-hygiene.sh to fail when go build fails; output:\n%s", out)
+	}
+	outStr := string(out)
+	if !strings.Contains(outStr, "failed to build tools/cmd/slo-tool") {
+		t.Errorf("expected build failure message, got:\n%s", outStr)
+	}
+	if strings.Contains(outStr, "is required to parse workflow YAML permissions") {
+		t.Errorf("must not emit misleading missing-toolchain error after build failure:\n%s", outStr)
+	}
+}

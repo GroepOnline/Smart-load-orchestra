@@ -518,6 +518,23 @@ type Accepted struct {
 	State string `json:"state"`
 }
 
+// ArtifactDownload Short-lived read-only presigned object-storage download URL for an indexed attempt artifact.
+type ArtifactDownload struct {
+	ArtifactPath string    `json:"artifact_path"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	Url          string    `json:"url"`
+}
+
+// AttemptArtifact Indexed build artifact metadata recorded when an attempt presigns an upload.
+type AttemptArtifact struct {
+	ArtifactPath string    `json:"artifact_path"`
+	JobId        string    `json:"job_id"`
+	RecordedAt   time.Time `json:"recorded_at"`
+	StorageKey   string    `json:"storage_key"`
+	TenantId     string    `json:"tenant_id"`
+	TrustTier    string    `json:"trust_tier"`
+}
+
 // AuditRecord Control-plane audit log entry recording actor, action, and target resource.
 type AuditRecord struct {
 	Action     string    `json:"action"`
@@ -798,6 +815,9 @@ type IntrospectionUnavailable = Problem
 // NotFound RFC 9457 Problem Details error payload.
 type NotFound = Problem
 
+// NotImplemented RFC 9457 Problem Details error payload.
+type NotImplemented = Problem
+
 // Unauthorized RFC 9457 Problem Details error payload.
 type Unauthorized = Problem
 
@@ -806,6 +826,18 @@ type UnexpectedError = Problem
 
 // Unprocessable RFC 9457 Problem Details error payload.
 type Unprocessable = Problem
+
+// ListAttemptArtifactsParams defines parameters for ListAttemptArtifacts.
+type ListAttemptArtifactsParams struct {
+	// Cursor Exclusive cursor from the previous page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// DownloadAttemptArtifactParams defines parameters for DownloadAttemptArtifact.
+type DownloadAttemptArtifactParams struct {
+	// Path Relative artifact path recorded in the attempt artifact index.
+	Path string `form:"path" json:"path"`
+}
 
 // GetAttemptLogsParams defines parameters for GetAttemptLogs.
 type GetAttemptLogsParams struct {
@@ -877,6 +909,12 @@ type ServerInterface interface {
 	// GetAttempt Get Attempt
 	// (GET /v1/telemetry/attempts/{attId})
 	GetAttempt(w http.ResponseWriter, r *http.Request, attId string)
+	// ListAttemptArtifacts List Attempt Artifacts
+	// (GET /v1/telemetry/attempts/{attId}/artifacts)
+	ListAttemptArtifacts(w http.ResponseWriter, r *http.Request, attId string, params ListAttemptArtifactsParams)
+	// DownloadAttemptArtifact Download Attempt Artifact
+	// (GET /v1/telemetry/attempts/{attId}/artifacts/download)
+	DownloadAttemptArtifact(w http.ResponseWriter, r *http.Request, attId string, params DownloadAttemptArtifactParams)
 	// GetAttemptLogs Get Attempt Logs
 	// (GET /v1/telemetry/attempts/{attId}/logs)
 	GetAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params GetAttemptLogsParams)
@@ -938,6 +976,90 @@ func (siw *ServerInterfaceWrapper) GetAttempt(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAttempt(w, r, attId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAttemptArtifacts operation middleware
+func (siw *ServerInterfaceWrapper) ListAttemptArtifacts(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAttemptArtifactsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAttemptArtifacts(w, r, attId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadAttemptArtifact operation middleware
+func (siw *ServerInterfaceWrapper) DownloadAttemptArtifact(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DownloadAttemptArtifactParams
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadAttemptArtifact(w, r, attId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1464,6 +1586,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ilb/insights", wrapper.ListILBInsights)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}", wrapper.GetAttempt)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}/logs", wrapper.GetAttemptLogs)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}/artifacts", wrapper.ListAttemptArtifacts)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}/artifacts/download", wrapper.DownloadAttemptArtifact)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ledger", wrapper.ListLedger)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/audit", wrapper.ListAudit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/dlq/{subId}", wrapper.ListDeadLetters)
@@ -1481,6 +1605,8 @@ type ForbiddenApplicationProblemPlusJSONResponse Problem
 type IntrospectionUnavailableApplicationProblemPlusJSONResponse Problem
 
 type NotFoundApplicationProblemPlusJSONResponse Problem
+
+type NotImplementedApplicationProblemPlusJSONResponse Problem
 
 type UnauthorizedApplicationProblemPlusJSONResponse Problem
 
@@ -1580,6 +1706,233 @@ type GetAttemptdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetAttemptdefaultApplicationProblemPlusJSONResponse) VisitGetAttemptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttemptArtifactsRequestObject struct {
+	AttId  string `json:"attId"`
+	Params ListAttemptArtifactsParams
+}
+
+type ListAttemptArtifactsResponseObject interface {
+	VisitListAttemptArtifactsResponse(w http.ResponseWriter) error
+}
+
+type ListAttemptArtifacts200JSONResponse struct {
+	Items      []AttemptArtifact `json:"items"`
+	NextCursor *string           `json:"next_cursor,omitempty"`
+}
+
+func (response ListAttemptArtifacts200JSONResponse) VisitListAttemptArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttemptArtifacts400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListAttemptArtifacts400ApplicationProblemPlusJSONResponse) VisitListAttemptArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttemptArtifacts401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListAttemptArtifacts401ApplicationProblemPlusJSONResponse) VisitListAttemptArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttemptArtifacts403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ListAttemptArtifacts403ApplicationProblemPlusJSONResponse) VisitListAttemptArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttemptArtifacts404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListAttemptArtifacts404ApplicationProblemPlusJSONResponse) VisitListAttemptArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttemptArtifactsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListAttemptArtifactsdefaultApplicationProblemPlusJSONResponse) VisitListAttemptArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadAttemptArtifactRequestObject struct {
+	AttId  string `json:"attId"`
+	Params DownloadAttemptArtifactParams
+}
+
+type DownloadAttemptArtifactResponseObject interface {
+	VisitDownloadAttemptArtifactResponse(w http.ResponseWriter) error
+}
+
+type DownloadAttemptArtifact200JSONResponse ArtifactDownload
+
+func (response DownloadAttemptArtifact200JSONResponse) VisitDownloadAttemptArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadAttemptArtifact400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadAttemptArtifact400ApplicationProblemPlusJSONResponse) VisitDownloadAttemptArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadAttemptArtifact401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadAttemptArtifact401ApplicationProblemPlusJSONResponse) VisitDownloadAttemptArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadAttemptArtifact403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadAttemptArtifact403ApplicationProblemPlusJSONResponse) VisitDownloadAttemptArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadAttemptArtifact404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadAttemptArtifact404ApplicationProblemPlusJSONResponse) VisitDownloadAttemptArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadAttemptArtifact501ApplicationProblemPlusJSONResponse struct {
+	NotImplementedApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadAttemptArtifact501ApplicationProblemPlusJSONResponse) VisitDownloadAttemptArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotImplementedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(501)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadAttemptArtifactdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DownloadAttemptArtifactdefaultApplicationProblemPlusJSONResponse) VisitDownloadAttemptArtifactResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -2869,6 +3222,12 @@ type StrictServerInterface interface {
 	// GetAttempt Get Attempt
 	// (GET /v1/telemetry/attempts/{attId})
 	GetAttempt(ctx context.Context, request GetAttemptRequestObject) (GetAttemptResponseObject, error)
+	// ListAttemptArtifacts List Attempt Artifacts
+	// (GET /v1/telemetry/attempts/{attId}/artifacts)
+	ListAttemptArtifacts(ctx context.Context, request ListAttemptArtifactsRequestObject) (ListAttemptArtifactsResponseObject, error)
+	// DownloadAttemptArtifact Download Attempt Artifact
+	// (GET /v1/telemetry/attempts/{attId}/artifacts/download)
+	DownloadAttemptArtifact(ctx context.Context, request DownloadAttemptArtifactRequestObject) (DownloadAttemptArtifactResponseObject, error)
 	// GetAttemptLogs Get Attempt Logs
 	// (GET /v1/telemetry/attempts/{attId}/logs)
 	GetAttemptLogs(ctx context.Context, request GetAttemptLogsRequestObject) (GetAttemptLogsResponseObject, error)
@@ -2965,6 +3324,60 @@ func (sh *strictHandler) GetAttempt(w http.ResponseWriter, r *http.Request, attI
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetAttemptResponseObject); ok {
 		if err := validResponse.VisitGetAttemptResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAttemptArtifacts operation middleware
+func (sh *strictHandler) ListAttemptArtifacts(w http.ResponseWriter, r *http.Request, attId string, params ListAttemptArtifactsParams) {
+	var request ListAttemptArtifactsRequestObject
+
+	request.AttId = attId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListAttemptArtifacts(ctx, request.(ListAttemptArtifactsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAttemptArtifacts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAttemptArtifactsResponseObject); ok {
+		if err := validResponse.VisitListAttemptArtifactsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadAttemptArtifact operation middleware
+func (sh *strictHandler) DownloadAttemptArtifact(w http.ResponseWriter, r *http.Request, attId string, params DownloadAttemptArtifactParams) {
+	var request DownloadAttemptArtifactRequestObject
+
+	request.AttId = attId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DownloadAttemptArtifact(ctx, request.(DownloadAttemptArtifactRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadAttemptArtifact")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadAttemptArtifactResponseObject); ok {
+		if err := validResponse.VisitDownloadAttemptArtifactResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

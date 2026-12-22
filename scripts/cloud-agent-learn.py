@@ -12,7 +12,6 @@ Layers:
 Grammar matches skill-log v1 (dated entries, evidence required, secret scan).
 Stdlib only. Exit 0 ok, 1 usage/refused, 2 lint failures.
 """
-
 from __future__ import annotations
 
 import argparse
@@ -54,10 +53,7 @@ SECRET_PATTERNS = [
     (re.compile(r"\bcgat_[A-Za-z0-9_-]{16,}"), "chefgroep agent token (cgat_)"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), "api key (sk-)"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "aws access key (AKIA)"),
-    (
-        re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^@\s]+@"),
-        "DSN with credentials",
-    ),
+    (re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^@\s]+@"), "DSN with credentials"),
 ]
 URL_RE = re.compile(r"https?://\S+")
 BLOB_RE = re.compile(r"[A-Za-z0-9+/=]{41,}")
@@ -78,7 +74,7 @@ def today() -> str:
 
 
 def now_iso() -> str:
-    return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def scan_secrets(text: str) -> list[str]:
@@ -113,9 +109,7 @@ def repo_root() -> Path:
         return here
     cur = Path.cwd()
     for p in [cur, *cur.parents]:
-        if ((p / ".agents").is_dir() or (p / ".cursor").is_dir()) and (
-            p / "scripts"
-        ).is_dir():
+        if ((p / ".agents").is_dir() or (p / ".cursor").is_dir()) and (p / "scripts").is_dir():
             return p
     return here
 
@@ -136,9 +130,7 @@ def tracked_org_dir() -> Path | None:
     if env:
         p = Path(env).expanduser().resolve()
         return p if p.is_dir() else None
-    sibling = (
-        repo_root().parent / "chefgroep-skills" / "skills" / "continual-learn" / "org"
-    )
+    sibling = repo_root().parent / "chefgroep-skills" / "skills" / "continual-learn" / "org"
     if sibling.is_dir():
         return sibling
     return None
@@ -148,11 +140,7 @@ def embedded_org_dir() -> Path | None:
     """When this CLI is shipped inside the org skill, org markdown is the tracked org/ dir."""
     here = Path(__file__).resolve()
     skill_dir = here.parent.parent
-    if (
-        here.parent.name == "scripts"
-        and skill_dir.name == "continual-learn"
-        and (skill_dir / "SKILL.md").is_file()
-    ):
+    if here.parent.name == "scripts" and skill_dir.name == "continual-learn" and (skill_dir / "SKILL.md").is_file():
         return skill_dir / "org"
     return None
 
@@ -211,9 +199,7 @@ def hook_platform() -> str:
 def append_jsonl(path: Path, row: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = (json.dumps(row, separators=(",", ":"), sort_keys=True) + "\n").encode()
-    lock_fd = os.open(
-        path.with_suffix(path.suffix + ".lock"), os.O_RDWR | os.O_CREAT, 0o600
-    )
+    lock_fd = os.open(path.with_suffix(path.suffix + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -241,17 +227,11 @@ def safe_webhook_url() -> str:
     # request carries the bearer token (Authorization) and the HMAC signature, so
     # that opt-in put credentials on the wire; loopback is the only exception left.
     if parsed.scheme == "http" and not localhost:
-        raise ValueError(
-            "external webhook must use https; http is only allowed for localhost"
-        )
+        raise ValueError("external webhook must use https; http is only allowed for localhost")
     if parsed.scheme not in {"http", "https"}:
-        raise ValueError(
-            "external webhook must use https; http is only allowed for localhost"
-        )
+        raise ValueError("external webhook must use https; http is only allowed for localhost")
     if not parsed.netloc or parsed.username or parsed.password:
-        raise ValueError(
-            "external webhook URL must have a host and no embedded credentials"
-        )
+        raise ValueError("external webhook URL must have a host and no embedded credentials")
     if parsed.query or parsed.fragment:
         raise ValueError("external webhook URL must not contain a query or fragment")
     return url
@@ -267,9 +247,7 @@ def external_payload(row: dict[str, object]) -> dict[str, object]:
         "reason": row.get("reason", ""),
         "agentPlatform": row.get("agentPlatform", "unknown"),
         "repo": repo_slug(),
-        "sessionHash": hashlib.sha256(session.encode()).hexdigest()[:16]
-        if session
-        else "",
+        "sessionHash": hashlib.sha256(session.encode()).hexdigest()[:16] if session else "",
         "hostHash": hashlib.sha256(socket.gethostname().encode()).hexdigest()[:12],
         "os": platform.system().lower(),
     }
@@ -281,8 +259,7 @@ def external_payload(row: dict[str, object]) -> dict[str, object]:
 def enqueue_external(payload: dict[str, object]) -> Path:
     queue = external_queue_dir()
     queue.mkdir(parents=True, exist_ok=True)
-    timestamp = str(payload["timestamp"]).replace(":", "")
-    path = queue / f"{timestamp}-{payload['eventId']}.json"
+    path = queue / f"{payload['timestamp'].replace(':', '')}-{payload['eventId']}.json"
     tmp = path.with_suffix(".tmp")
     data = json.dumps(payload, separators=(",", ":"), sort_keys=True)
     refuse_secrets(data)
@@ -401,9 +378,7 @@ def locked_directory(path: Path):
 
 
 def write(path: Path, text: str) -> None:
-    with tempfile.NamedTemporaryFile(
-        dir=path.parent, delete=False, mode="w", encoding="utf-8"
-    ) as out:
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as out:
         tmp = Path(out.name)
         try:
             out.write(text)
@@ -434,9 +409,7 @@ def learned_format_error(text: str) -> str | None:
             return f"expected exactly one {heading} section"
     if FORMAT_MARKER not in text:
         return "missing learn-log v1 marker"
-    active, separator, history = text.split("## Active\n", 1)[1].partition(
-        "## History\n"
-    )
+    active, separator, history = text.split("## Active\n", 1)[1].partition("## History\n")
     if not separator or "</details>" not in history:
         return "invalid history section"
     if active.strip() and not active.lstrip().startswith("- ["):
@@ -453,19 +426,11 @@ def cmd_init(args: argparse.Namespace) -> None:
     layer = args.layer
     md = layer_md_dir(layer)
     tracked = tracked_org_dir() if layer == "org" else None
-    for name, skeleton in (
-        ("CHANGELOG.md", changelog_skeleton),
-        ("LEARNED.md", learned_skeleton),
-    ):
+    for name, skeleton in (("CHANGELOG.md", changelog_skeleton), ("LEARNED.md", learned_skeleton)):
         path = md / name
         if not path.exists():
             source = tracked / name if tracked else None
-            write(
-                path,
-                source.read_text(encoding="utf-8")
-                if source and source.is_file()
-                else skeleton(layer),
-            )
+            write(path, source.read_text(encoding="utf-8") if source and source.is_file() else skeleton(layer))
     ops_path(layer).parent.mkdir(parents=True, exist_ok=True)
     print(f"init {layer}: md={md} ops={ops_path(layer)}")
 
@@ -593,18 +558,14 @@ def lint_layer(layer: str) -> list[str]:
     if cpath.exists():
         text = cpath.read_text(encoding="utf-8")
         if scan_secrets(text):
-            errors.append(
-                f"{layer} CHANGELOG.md: secret-like content (details omitted)"
-            )
+            errors.append(f"{layer} CHANGELOG.md: secret-like content (details omitted)")
         for b in re.split(r"\n(?=## \[)", text):
             if not b.strip().startswith("## ["):
                 continue
             first = b.strip().splitlines()[0]
             m = ENTRY_RE.match(first)
             if not m:
-                errors.append(
-                    f"{layer} CHANGELOG.md: malformed entry header (details omitted)"
-                )
+                errors.append(f"{layer} CHANGELOG.md: malformed entry header (details omitted)")
                 continue
             lines = b.strip().splitlines()
             if (
@@ -618,9 +579,7 @@ def lint_layer(layer: str) -> list[str]:
                 continue
             ev = lines[2][len("Evidence: ") :].strip()
             if ev.lower() in WEAK_EVIDENCE or len(ev) < 6:
-                errors.append(
-                    f"{layer} CHANGELOG.md: entry [{m.group(1)}] has weak evidence"
-                )
+                errors.append(f"{layer} CHANGELOG.md: entry [{m.group(1)}] has weak evidence")
     if lpath.exists():
         text = lpath.read_text(encoding="utf-8")
         if scan_secrets(text):
@@ -634,11 +593,9 @@ def lint_layer(layer: str) -> list[str]:
                 f"the cap of {ACTIVE_CAP} — run prune"
             )
         for e in entries:
-            first = " ".join(line.strip() for line in e.splitlines())
+            first = " ".join(l.strip() for l in e.splitlines())
             if not LEARN_RE.match(first):
-                errors.append(
-                    f"{layer} LEARNED.md: malformed active entry (details omitted)"
-                )
+                errors.append(f"{layer} LEARNED.md: malformed active entry (details omitted)")
             if "[superseded]" in e:
                 errors.append(
                     f"{layer} LEARNED.md: [superseded] entry still in Active — run prune"
@@ -727,9 +684,7 @@ def cmd_external_flush(args: argparse.Namespace) -> None:
         sys.exit("cloud-agent-learn: CHEF_LEARN_WEBHOOK_URL is not set")
     sent, pending = flush_external(args.limit)
     payload = {"sent": sent, "pending": pending}
-    print(
-        json.dumps(payload) if args.json else f"external: sent={sent} pending={pending}"
-    )
+    print(json.dumps(payload) if args.json else f"external: sent={sent} pending={pending}")
 
 
 def cmd_external_status(args: argparse.Namespace) -> None:
@@ -747,11 +702,7 @@ def cmd_external_status(args: argparse.Namespace) -> None:
         "deadLetter": len(list(dead.glob("*.json"))),
         "queue": str(queue),
     }
-    print(
-        json.dumps(payload)
-        if args.json
-        else " ".join(f"{k}={v}" for k, v in payload.items())
-    )
+    print(json.dumps(payload) if args.json else " ".join(f"{k}={v}" for k, v in payload.items()))
 
 
 def main() -> None:

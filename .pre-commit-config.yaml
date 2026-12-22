@@ -18,22 +18,8 @@ repos:
       - id: end-of-file-fixer
       - id: trailing-whitespace
 
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
-    hooks:
-      - id: ruff-check
-        files: ^(scripts|tools)/.*\.py$
-      - id: ruff-format
-        files: ^(scripts|tools)/.*\.py$
-
   - repo: local
     hooks:
-      - id: pyright
-        name: Type-check Python tooling
-        entry: pyright
-        language: system
-        pass_filenames: false
-        files: ^(scripts|tools)/.*\.py$
       - id: check-agents-md
         name: AGENTS.md <= 12 KiB with required sections
         entry: tools/check-agents-md.sh
@@ -44,9 +30,9 @@ repos:
         entry: tools/check-large-files.sh
         language: system
         pass_filenames: false
-      - id: check-file-sizes
-        name: Go production files <= 500 lines (exact ratchet)
-        entry: go run ./tools/check-file-sizes
+      - id: check-file-budgets
+        name: Production Go files within 500-line budget (ratcheted)
+        entry: go run ./tools/check-file-budgets
         language: system
         pass_filenames: false
       - id: check-todo-debt

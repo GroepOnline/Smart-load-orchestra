@@ -59,9 +59,7 @@ def lower_first(value: str) -> str:
 
 def adapter_impl(name: str, plural: str) -> str:
     var = lower_first(name)
-    create_opts = (
-        "mutationOptions(ctx, request.Params.IdempotencyKey, request.Params.DryRun)"
-    )
+    create_opts = "mutationOptions(ctx, request.Params.IdempotencyKey, request.Params.DryRun)"
     extra_service_methods = ""
     if name == "ExclusiveLease":
         extra_service_methods = "\n\tAcquireWorkerLease(ctx context.Context, key, holderID string, ttlMS int64) (domain.ExclusiveLease, int64, error)\n\tRenewWorkerLease(ctx context.Context, id string, opts controlsvc.MutateOptions, ttlMS int64) (domain.ExclusiveLease, int64, error)\n\tReleaseWorkerLease(ctx context.Context, id string, opts controlsvc.MutateOptions) error"
@@ -94,7 +92,7 @@ func domainJobAdmissionFromGenerated(item JobAdmission) (domain.Job, error) {
 \t\treturn nil, err
 \t}
 \tpage, err := a.svc.ListJobs(ctx, filter, listCursor(request.Params.Cursor), limit)"""
-    return f"""
+    return f'''
 type {var}Service interface {{
 	{list_sig}
 	Create{name}(ctx context.Context, opts controlsvc.MutateOptions, item domain.{name}) (domain.{name}, int64, error)
@@ -199,7 +197,7 @@ func (a *{name}Transport) Delete{name}(ctx context.Context, request Delete{name}
 	}}
 	return Delete{name}204Response{{}}, nil
 }}
-"""
+'''
 
 
 def adapter_test(name: str, plural: str) -> str:
@@ -210,13 +208,11 @@ def adapter_test(name: str, plural: str) -> str:
     tenant_assert = ""
     if name in {"Job", "TenantQuota"}:
         body_init = f'{name}{{TenantId: "tenant-test"}}'
-        tenant_assert = """
+        tenant_assert = '''
 	if stub.lastOpts.TenantID != "tenant-test" {
 		t.Fatalf("create tenant=%q", stub.lastOpts.TenantID)
-	}"""
-    create_body_init = (
-        'JobAdmission{TenantId: "tenant-test"}' if name == "Job" else body_init
-    )
+	}'''
+    create_body_init = 'JobAdmission{TenantId: "tenant-test"}' if name == "Job" else body_init
     if name == "Job":
         create_body_decl = f"\n\tcreateBody := {create_body_init}"
         create_body_var = "createBody"
@@ -251,7 +247,7 @@ func (s *stubExclusiveLeaseService) ReleaseWorkerLease(_ context.Context, id str
 	s.lastLimit = limit
 	return s.page, s.err
 }"""
-    return f"""
+    return f'''
 type stub{name}Service struct {{
 	page       controlsvc.ListPage[domain.{name}]
 	item       domain.{name}
@@ -368,7 +364,7 @@ func Test{name}TransportCRUDMapping(t *testing.T) {{
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}}
 }}
-"""
+'''
 
 
 def write(path: Path, content: str) -> None:

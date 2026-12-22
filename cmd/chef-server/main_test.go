@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"math"
@@ -175,16 +176,23 @@ func TestServeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	metricsLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		_ = ln.Close()
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
 		done <- serve(ctx, ln, serverConfig{
-			planes:   []string{"control", "node", "telemetry"},
-			level:    slog.LevelInfo,
-			contract: validTestContract(),
+			planes:    []string{"control", "node", "telemetry"},
+			level:     slog.LevelInfo,
+			contract:  validTestContract(),
+			metricsLn: metricsLn,
 		})
 	}()
 
 	base := "http://" + ln.Addr().String()
+	metricsBase := "http://" + metricsLn.Addr().String()
 
 	res := waitForHTTP(t, base+"/healthz")
 	body := decodeBody(t, res)
@@ -216,7 +224,17 @@ func TestServeLifecycle(t *testing.T) {
 	}
 	_ = res.Body.Close()
 
-	res = waitForHTTP(t, base+"/metrics")
+	// The public API listener must never expose /metrics.
+	res, err = http.Get(base + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("public /metrics = %d; want 404", res.StatusCode)
+	}
+
+	res = waitForHTTP(t, metricsBase+"/metrics")
 	data, err := io.ReadAll(res.Body)
 	_ = res.Body.Close()
 	if err != nil {
@@ -244,7 +262,7 @@ func TestServeLifecycle(t *testing.T) {
 	}
 	_ = res.Body.Close()
 
-	res = waitForHTTP(t, base+"/metrics")
+	res = waitForHTTP(t, metricsBase+"/metrics")
 	data, err = io.ReadAll(res.Body)
 	_ = res.Body.Close()
 	if err != nil {
@@ -253,7 +271,7 @@ func TestServeLifecycle(t *testing.T) {
 	if strings.Contains(string(data), `path="/nope"`) {
 		t.Errorf("unmatched path leaked into /metrics:\n%s", string(data))
 	}
-	if !strings.Contains(string(data), `chef_orchestrator_http_requests_total{code="404",method="GET",path="_unmatched"} 1`) {
+	if !strings.Contains(string(data), `chef_orchestrator_http_requests_total{code="404",method="GET",path="_unmatched"} 2`) {
 		t.Errorf("expected _unmatched counter in /metrics:\n%s", string(data))
 	}
 
@@ -261,12 +279,14 @@ func TestServeLifecycle(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("serve returned %v; want nil", err)
 	}
-	// Port must be released after graceful shutdown.
-	probe, err := net.Listen("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatalf("port still bound after shutdown: %v", err)
+	// Both ports must be released after graceful shutdown.
+	for _, addr := range []string{ln.Addr().String(), metricsLn.Addr().String()} {
+		probe, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatalf("port %s still bound after shutdown: %v", addr, err)
+		}
+		_ = probe.Close()
 	}
-	_ = probe.Close()
 }
 
 func decodeBody(t *testing.T, res *http.Response) map[string]any {
@@ -350,23 +370,24 @@ func TestRunInvalidEnvSingle(t *testing.T) {
 	}
 }
 
-func TestEnvMillisBounds(t *testing.T) {
-	maxValid := math.MaxInt64 / int64(time.Millisecond)
-	t.Setenv("TEST_MILLIS_MAX", strconv.FormatInt(maxValid, 10))
-	d, err := envMillis("TEST_MILLIS_MAX")
-	if err != nil || d != time.Duration(maxValid)*time.Millisecond {
-		t.Fatalf("envMillis(maxValid) = %v, %v", d, err)
+func TestServingDependenciesUsesValkeyboot(t *testing.T) {
+	setServingEnv(t)
+	t.Setenv("CHEF_REDIS_ADDR", "")
+	t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "127.0.0.1:7000")
+	t.Setenv("CHEF_REDIS_TLS_ENABLED", "true")
+	t.Setenv("CHEF_REDIS_CLUSTER_ADDR_MAP", "bad-entry")
+	if _, _, _, err := servingDependencies(""); err == nil {
+		t.Fatal("expected malformed CHEF_REDIS_CLUSTER_ADDR_MAP error from servingDependencies")
 	}
-	for _, bad := range []string{
-		"-1",
-		strconv.FormatInt(maxValid+1, 10),
-		strconv.FormatInt(math.MaxInt64, 10),
-		"99999999999999999999999",
-	} {
-		t.Setenv("TEST_MILLIS_BAD", bad)
-		if got, err := envMillis("TEST_MILLIS_BAD"); err == nil {
-			t.Errorf("envMillis(%q) = %v, nil; want error", bad, got)
-		}
+	t.Setenv("CHEF_REDIS_CLUSTER_ADDR_MAP", "node1.internal:6379=127.0.0.1:7000")
+	t.Setenv("CHEF_REDIS_READINESS_TIMEOUT_MS", " 250 ")
+	_, check, conn, err := servingDependencies("")
+	if err != nil {
+		t.Fatalf("servingDependencies with valid cluster addr map: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if check.Name != "valkey" || conn.DurabilityPin() == nil {
+		t.Fatalf("unexpected readiness check %q or nil durability pin", check.Name)
 	}
 }
 
@@ -470,12 +491,13 @@ func TestRunOTLPExport(t *testing.T) {
 	}
 }
 
-func TestRunProfilerAdminListener(t *testing.T) {
+func assertIsolatedAdminListener(t *testing.T, envVar, path, wantSubstr string) {
+	t.Helper()
 	apiAddr := freePort(t)
-	pprofAddr := freePort(t)
+	adminAddr := freePort(t)
 	setServingEnv(t)
 	t.Setenv("CHEF_LISTEN_ADDR", apiAddr)
-	t.Setenv("CHEF_PPROF_LISTEN_ADDR", pprofAddr)
+	t.Setenv(envVar, adminAddr)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, nil) }()
@@ -483,37 +505,41 @@ func TestRunProfilerAdminListener(t *testing.T) {
 	res := waitForHTTP(t, "http://"+apiAddr+"/healthz")
 	_ = res.Body.Close()
 
-	res = waitForHTTP(t, "http://"+pprofAddr+"/debug/pprof/")
+	res = waitForHTTP(t, "http://"+adminAddr+path)
 	body, err := io.ReadAll(res.Body)
 	_ = res.Body.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), "goroutine") {
-		t.Errorf("pprof index = %d %q; want 200 with profile listing", res.StatusCode, body)
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), wantSubstr) {
+		t.Errorf("admin %s = %d %q; want 200 containing %q", path, res.StatusCode, body, wantSubstr)
 	}
 
-	// The public API listener must never expose the profiling surface.
-	res, err = http.Get("http://" + apiAddr + "/debug/pprof/")
+	// The public API listener must never expose the admin surface.
+	res, err = http.Get("http://" + apiAddr + path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusNotFound {
-		t.Errorf("public /debug/pprof/ = %d; want 404", res.StatusCode)
+		t.Errorf("public %s = %d; want 404", path, res.StatusCode)
 	}
 
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("run returned %v; want nil", err)
 	}
-	for _, addr := range []string{apiAddr, pprofAddr} {
+	for _, addr := range []string{apiAddr, adminAddr} {
 		probe, err := net.Listen("tcp", addr)
 		if err != nil {
 			t.Fatalf("port %s still bound after shutdown: %v", addr, err)
 		}
 		_ = probe.Close()
 	}
+}
+
+func TestRunProfilerAdminListener(t *testing.T) {
+	assertIsolatedAdminListener(t, "CHEF_PPROF_LISTEN_ADDR", "/debug/pprof/", "goroutine")
 }
 
 func TestRunInvalidProfilerEnv(t *testing.T) {
@@ -548,4 +574,248 @@ func TestProfilerConfigParsing(t *testing.T) {
 	if cfg != want {
 		t.Errorf("profilerConfig() = %+v; want %+v", cfg, want)
 	}
+}
+
+func TestRunMetricsAdminListener(t *testing.T) {
+	assertIsolatedAdminListener(t, "CHEF_METRICS_LISTEN_ADDR", "/metrics", `chef_orchestrator_build_info{version="dev"} 1`)
+}
+
+func TestRunMetricsDisabledByDefaultAndRejectsOccupiedAddr(t *testing.T) {
+	apiAddr := freePort(t)
+	setServingEnv(t)
+	t.Setenv("CHEF_LISTEN_ADDR", apiAddr)
+	t.Setenv("CHEF_METRICS_LISTEN_ADDR", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, nil) }()
+
+	res := waitForHTTP(t, "http://"+apiAddr+"/healthz")
+	_ = res.Body.Close()
+
+	res, err := http.Get("http://" + apiAddr + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("public /metrics when CHEF_METRICS_LISTEN_ADDR unset = %d; want 404", res.StatusCode)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned %v; want nil", err)
+	}
+
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = occupied.Close() }()
+	t.Setenv("CHEF_LISTEN_ADDR", freePort(t))
+	t.Setenv("CHEF_METRICS_LISTEN_ADDR", occupied.Addr().String())
+	if err := run(context.Background(), nil); err == nil {
+		t.Fatal("run with occupied CHEF_METRICS_LISTEN_ADDR = nil; want error")
+	}
+}
+
+func TestStopAdminServerReportsShutdownTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			close(started)
+			<-release
+			w.WriteHeader(http.StatusOK)
+		}),
+		ReadHeaderTimeout: time.Second,
+	}
+	errs := make(chan error, 1)
+	go func() { errs <- srv.Serve(ln) }()
+
+	reqDone := make(chan struct{})
+	go func() {
+		defer close(reqDone)
+		resp, reqErr := http.Get("http://" + ln.Addr().String() + "/metrics")
+		if reqErr == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+
+	<-started
+	drain, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	stopErr := stopAdminServer(drain, "metrics", srv, errs)
+	if !errors.Is(stopErr, context.DeadlineExceeded) {
+		t.Fatalf("stopAdminServer() = %v; want error wrapping context.DeadlineExceeded", stopErr)
+	}
+	if !strings.Contains(stopErr.Error(), "shutdown metrics:") {
+		t.Fatalf("stopAdminServer() error = %q; want shutdown metrics prefix", stopErr.Error())
+	}
+	<-reqDone
+}
+
+func startTestHTTPServer(t *testing.T, handler http.Handler) (net.Listener, *http.Server, <-chan error) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler == nil {
+		handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+	}
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: time.Second,
+	}
+	errs := make(chan error, 1)
+	go func() { errs <- srv.Serve(ln) }()
+	return ln, srv, errs
+}
+
+func assertPortsReleased(t *testing.T, addrs ...string) {
+	t.Helper()
+	for _, addr := range addrs {
+		probe, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatalf("port %s still bound after shutdown: %v", addr, err)
+		}
+		_ = probe.Close()
+	}
+}
+
+func TestWaitForServeStopAndShutdownDoesNotDeadlockOnErrServerClosed(t *testing.T) {
+	for _, exitedName := range []string{"api", "pprof", "metrics"} {
+		t.Run(exitedName, func(t *testing.T) {
+			apiLn, apiSrv, apiErr := startTestHTTPServer(t, nil)
+			pprofLn, pprofSrv, pprofErr := startTestHTTPServer(t, nil)
+			metricsLn, metricsSrv, metricsErr := startTestHTTPServer(t, nil)
+			cfg := serverConfig{pprofLn: pprofLn, metricsLn: metricsLn}
+
+			switch exitedName {
+			case "api":
+				_ = apiSrv.Close()
+			case "pprof":
+				_ = pprofSrv.Close()
+			case "metrics":
+				_ = metricsSrv.Close()
+			}
+
+			exited, waitErr := waitForServeStop(context.Background(), apiLn, cfg, apiErr, pprofErr, metricsErr)
+			if exited != exitedName || waitErr != nil {
+				t.Fatalf("waitForServeStop() = (%q, %v); want (%q, nil)", exited, waitErr, exitedName)
+			}
+
+			drain, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			stopDone := make(chan error, 1)
+			go func() {
+				stopDone <- stopManagedServers(drain, exited, waitErr, []managedServer{
+					{name: "api", srv: apiSrv, errs: apiErr},
+					{name: "pprof", srv: pprofSrv, errs: pprofErr},
+					{name: "metrics", srv: metricsSrv, errs: metricsErr},
+				})
+			}()
+
+			select {
+			case err := <-stopDone:
+				if err != nil {
+					t.Fatalf("stopManagedServers() = %v; want nil", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("stopManagedServers deadlocked after %s exited with http.ErrServerClosed", exitedName)
+			}
+
+			assertPortsReleased(t, apiLn.Addr().String(), pprofLn.Addr().String(), metricsLn.Addr().String())
+		})
+	}
+}
+
+func TestStopManagedServersShutsDownMetricsAfterEarlierShutdownError(t *testing.T) {
+	for _, failingServer := range []string{"api", "pprof"} {
+		t.Run(failingServer+"_shutdown_timeout", func(t *testing.T) {
+			started := make(chan struct{})
+			release := make(chan struct{})
+			defer close(release)
+			blocking := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				close(started)
+				<-release
+				w.WriteHeader(http.StatusOK)
+			})
+
+			var apiHandler, pprofHandler http.Handler
+			if failingServer == "api" {
+				apiHandler = blocking
+			} else {
+				pprofHandler = blocking
+			}
+			apiLn, apiSrv, apiErr := startTestHTTPServer(t, apiHandler)
+			pprofLn, pprofSrv, pprofErr := startTestHTTPServer(t, pprofHandler)
+			metricsLn, metricsSrv, metricsErr := startTestHTTPServer(t, nil)
+
+			targetAddr := pprofLn.Addr().String()
+			if failingServer == "api" {
+				targetAddr = apiLn.Addr().String()
+			}
+			reqDone := make(chan struct{})
+			go func() {
+				defer close(reqDone)
+				resp, reqErr := http.Get("http://" + targetAddr + "/slow")
+				if reqErr == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+			<-started
+
+			drain, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			defer cancel()
+			stopErr := stopManagedServers(drain, "", nil, []managedServer{
+				{name: "api", srv: apiSrv, errs: apiErr},
+				{name: "pprof", srv: pprofSrv, errs: pprofErr},
+				{name: "metrics", srv: metricsSrv, errs: metricsErr},
+			})
+			if !errors.Is(stopErr, context.DeadlineExceeded) {
+				t.Fatalf("stopManagedServers() = %v; want error wrapping context.DeadlineExceeded", stopErr)
+			}
+			if !strings.Contains(stopErr.Error(), "shutdown "+failingServer+":") {
+				t.Fatalf("stopManagedServers() error = %q; want shutdown %s prefix", stopErr.Error(), failingServer)
+			}
+
+			assertPortsReleased(t, apiLn.Addr().String(), pprofLn.Addr().String(), metricsLn.Addr().String())
+			<-reqDone
+		})
+	}
+
+	t.Run("wait_error_still_stops_other_servers", func(t *testing.T) {
+		apiLn, apiSrv, apiErr := startTestHTTPServer(t, nil)
+		pprofLn, pprofSrv, pprofErr := startTestHTTPServer(t, nil)
+		metricsLn, metricsSrv, metricsErr := startTestHTTPServer(t, nil)
+		cfg := serverConfig{pprofLn: pprofLn, metricsLn: metricsLn}
+
+		// Close the underlying listener directly so pprof Serve returns a non-ErrServerClosed error.
+		_ = pprofLn.Close()
+		exited, waitErr := waitForServeStop(context.Background(), apiLn, cfg, apiErr, pprofErr, metricsErr)
+		if exited != "pprof" || waitErr == nil {
+			t.Fatalf("waitForServeStop() = (%q, %v); want (\"pprof\", non-nil)", exited, waitErr)
+		}
+
+		drain, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		stopErr := stopManagedServers(drain, exited, waitErr, []managedServer{
+			{name: "api", srv: apiSrv, errs: apiErr},
+			{name: "pprof", srv: pprofSrv, errs: pprofErr},
+			{name: "metrics", srv: metricsSrv, errs: metricsErr},
+		})
+		if !errors.Is(stopErr, waitErr) {
+			t.Fatalf("stopManagedServers() = %v; want error wrapping %v", stopErr, waitErr)
+		}
+
+		assertPortsReleased(t, apiLn.Addr().String(), pprofLn.Addr().String(), metricsLn.Addr().String())
+	})
 }

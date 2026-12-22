@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "workflows": {
-    ".github/workflows/verify.yml": "ed2c580350b768e58c539804ff680fe4ca4ffd76a3a6fdcd6e019184178c21f8",
-    ".github/workflows/hygiene.yml": "4236801da61ef0acd4e6b85498f5b2cae00548f6ae59225f043908fb76a55786"
+    ".github/workflows/verify.yml": "fa95cf4c41c7eefc34043f09fafb7a811fff205df267368669ca6c2cf7f464cd",
+    ".github/workflows/hygiene.yml": "a72a8ad48861358b598b2095674c5d7f38f3e14ad302a89b80dec4f94bcb9cc2"
   },
   "contract_workflows": {
     ".github/workflows/error-to-insight.yml": "4b9c0b19125b4a885e1e473fd2b98b7f02f75b24795c34861314c8eb598834ce"
   },
   "contract_scripts": {
-    "scripts/error_to_insight_sentinel.py": "285a4e03c2fbf028870b40e6efb92bef27fab6618abb2b6587659b808141da25"
+    "scripts/error_to_insight_sentinel.py": "8a7702b303183435c60889f574cbc682d05a5275ae7ef2f58956d163dbf3f209"
   }
 }

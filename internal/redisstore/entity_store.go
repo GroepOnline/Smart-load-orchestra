@@ -188,8 +188,9 @@ func (s *EntityStore) scanIndex(ctx context.Context, idxKey, cursor string, limi
 		if len(ids) == 0 {
 			return items, "", nil
 		}
-		for start := 0; start < len(ids); start += maxJobBatchLoadChunk {
-			end := min(start+maxJobBatchLoadChunk, len(ids))
+		for start := 0; start < len(ids); {
+			step := min(maxJobBatchLoadChunk, limit-len(items)+1)
+			end := min(start+step, len(ids))
 			var nextCursor string
 			var done bool
 			items, nextCursor, done, err = scanIndexChunk(ctx, c, idxKey, ids[start:end], keyFor, items, limit)
@@ -199,6 +200,7 @@ func (s *EntityStore) scanIndex(ctx context.Context, idxKey, cursor string, limi
 			if done {
 				return items, nextCursor, nil
 			}
+			start = end
 		}
 		cur = ids[len(ids)-1]
 		if int64(len(ids)) < batch {

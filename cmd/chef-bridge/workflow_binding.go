@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/mod/modfile"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -212,53 +213,6 @@ func portableWorkflowJobSteps(root *yaml.Node, jobID string) (*yaml.Node, map[st
 	return steps, jobEnv, timeoutSec, nil
 }
 
-func portableWorkflowJobIfExpression(job *yaml.Node, jobID string) (*workflowIfNode, bool, error) {
-	ifValue := yamlMappingValue(job, "if")
-	if ifValue == nil {
-		return nil, false, nil
-	}
-	if ifValue.Kind != yaml.ScalarNode || ifValue.Tag != "!!str" || strings.TrimSpace(ifValue.Value) != ifValue.Value {
-		return nil, false, fmt.Errorf("workflow job %q if condition is not an exact scalar string", jobID)
-	}
-	expression := ifValue.Value
-	if strings.HasPrefix(expression, "${{") && strings.HasSuffix(expression, "}}") {
-		expression = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(expression, "${{"), "}}"))
-		if expression == "" || strings.Contains(expression, "${{") || strings.Contains(expression, "}}") {
-			return nil, false, fmt.Errorf("workflow job %q if condition is not an exact deterministic expression", jobID)
-		}
-	}
-	node, err := parseWorkflowIfExpression(expression)
-	if err != nil {
-		return nil, false, fmt.Errorf("workflow job %q if condition is unsupported for portable command binding: %v", jobID, err)
-	}
-	return node, true, nil
-}
-
-func validatePortableWorkflowJobIfShape(job *yaml.Node, jobID string) error {
-	_, _, err := portableWorkflowJobIfExpression(job, jobID)
-	return err
-}
-
-func validateDirectWorkflowJobIf(root *yaml.Node, jobID string, event directTriggerEvent) error {
-	jobs := yamlMappingValue(root, "jobs")
-	job := yamlMappingValue(jobs, jobID)
-	expression, present, err := portableWorkflowJobIfExpression(job, jobID)
-	if err != nil {
-		return err
-	}
-	if !present {
-		return nil
-	}
-	admit, err := evaluateWorkflowIfExpression(expression, event)
-	if err != nil {
-		return fmt.Errorf("workflow job %q if condition cannot be evaluated exactly for source event %q: %v", jobID, event.Event, err)
-	}
-	if !admit {
-		return fmt.Errorf("%w: workflow job %q does not run for this exact source event", errWorkflowJobIfSkipped, jobID)
-	}
-	return nil
-}
-
 func portableWorkflowJobTimeoutSeconds(job *yaml.Node, jobID string) (*int64, error) {
 	timeout := yamlMappingValue(job, "timeout-minutes")
 	if timeout == nil {
@@ -276,4 +230,233 @@ func portableWorkflowJobTimeoutSeconds(job *yaml.Node, jobID string) (*int64, er
 	}
 	seconds := minutes * 60
 	return &seconds, nil
+}
+
+type portableWorkflowRunScript struct {
+	script           string
+	env              map[string]string
+	workingDirectory string
+	explicitBash     bool
+}
+
+func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv map[string]string, fileResolver portableWorkflowFileResolver, secondaryResolver portableWorkflowSecondaryResolver) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, int64, []domain.ImpactSecondaryCheckout, error) {
+	scripts, requirements, checkoutFetchDepth, secondaryCheckouts, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, fileResolver, secondaryResolver)
+	if err != nil {
+		return nil, nil, 0, nil, err
+	}
+	matches := 0
+	for _, script := range scripts {
+		if script.script == command {
+			matches++
+		}
+	}
+	if matches == 0 {
+		return nil, nil, 0, nil, errors.New("workflow job does not contain the exact portable selector command")
+	}
+	if matches != 1 {
+		return nil, nil, 0, nil, errors.New("workflow job contains the exact portable selector command more than once")
+	}
+	return scripts, requirements, checkoutFetchDepth, secondaryCheckouts, nil
+}
+
+type portableWorkflowDerivation struct {
+	checkoutSeen        bool
+	checkoutFetchDepth  int64
+	scripts             []portableWorkflowRunScript
+	requirements        []domain.ImpactToolchainRequirement
+	requirementSeen     map[string]bool
+	pendingVersionFiles map[int]string
+	pendingSecondary    []portableWorkflowPendingSecondaryCheckout
+	secondaryPaths      map[string]bool
+}
+
+func newPortableWorkflowDerivation(stepCount int) *portableWorkflowDerivation {
+	return &portableWorkflowDerivation{
+		checkoutFetchDepth:  1,
+		scripts:             make([]portableWorkflowRunScript, 0, stepCount),
+		requirements:        make([]domain.ImpactToolchainRequirement, 0, 2),
+		requirementSeen:     map[string]bool{},
+		pendingVersionFiles: map[int]string{},
+		pendingSecondary:    make([]portableWorkflowPendingSecondaryCheckout, 0, 1),
+		secondaryPaths:      map[string]bool{},
+	}
+}
+
+func (d *portableWorkflowDerivation) addStep(result portableWorkflowStepResult, index int) error {
+	if result.checkout {
+		return d.addPrimaryCheckout(result)
+	}
+	if result.secondaryCheckout != nil {
+		return d.addSecondaryCheckout(result.secondaryCheckout, index)
+	}
+	if result.toolchain != nil {
+		return d.addToolchain(result, index)
+	}
+	if !d.checkoutSeen {
+		return fmt.Errorf("workflow run step %d precedes pinned checkout materialization", index)
+	}
+	d.scripts = append(d.scripts, result.script)
+	return nil
+}
+
+func (d *portableWorkflowDerivation) addPrimaryCheckout(result portableWorkflowStepResult) error {
+	if d.checkoutSeen {
+		return errors.New("workflow job contains primary checkout materialization more than once")
+	}
+	d.checkoutSeen = true
+	d.checkoutFetchDepth = result.checkoutFetchDepth
+	return nil
+}
+
+func (d *portableWorkflowDerivation) addSecondaryCheckout(checkout *portableWorkflowPendingSecondaryCheckout, index int) error {
+	if !d.checkoutSeen {
+		return fmt.Errorf("workflow secondary checkout step %d precedes primary checkout materialization", index)
+	}
+	if len(d.scripts) != 0 {
+		return fmt.Errorf("workflow secondary checkout step %d follows a run step", index)
+	}
+	if d.secondaryPaths[checkout.path] {
+		return fmt.Errorf("workflow secondary checkout step %d duplicates checkout path %q", index, checkout.path)
+	}
+	d.secondaryPaths[checkout.path] = true
+	d.pendingSecondary = append(d.pendingSecondary, *checkout)
+	return nil
+}
+
+func (d *portableWorkflowDerivation) addToolchain(result portableWorkflowStepResult, index int) error {
+	if !d.checkoutSeen {
+		return fmt.Errorf("workflow toolchain setup step %d precedes pinned checkout materialization", index)
+	}
+	if len(d.scripts) != 0 {
+		return fmt.Errorf("workflow toolchain setup step %d follows a run step", index)
+	}
+	if d.requirementSeen[result.toolchain.Toolchain] {
+		return fmt.Errorf("workflow toolchain setup step %d repeats toolchain %q", index, result.toolchain.Toolchain)
+	}
+	d.requirementSeen[result.toolchain.Toolchain] = true
+	requirementIndex := len(d.requirements)
+	d.requirements = append(d.requirements, *result.toolchain)
+	if result.toolchainVersionFile != "" {
+		d.pendingVersionFiles[requirementIndex] = result.toolchainVersionFile
+	}
+	return nil
+}
+
+func derivePortableWorkflowRunScripts(steps *yaml.Node, inheritedEnv map[string]string, fileResolver portableWorkflowFileResolver, secondaryResolver portableWorkflowSecondaryResolver) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, int64, []domain.ImpactSecondaryCheckout, error) {
+	derivation := newPortableWorkflowDerivation(len(steps.Content))
+	fail := func(err error) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, int64, []domain.ImpactSecondaryCheckout, error) {
+		return nil, nil, 0, nil, err
+	}
+	for index, step := range steps.Content {
+		result, err := portableWorkflowStep(index, step, inheritedEnv)
+		if err != nil {
+			return fail(err)
+		}
+		if err := derivation.addStep(result, index); err != nil {
+			return fail(err)
+		}
+	}
+	if !derivation.checkoutSeen {
+		return fail(errors.New("workflow job does not contain pinned checkout materialization"))
+	}
+	if err := resolvePortableWorkflowVersionFiles(derivation.requirements, derivation.pendingVersionFiles, fileResolver); err != nil {
+		return fail(err)
+	}
+	secondaryCheckouts, err := resolvePortableWorkflowSecondaryCheckouts(derivation.pendingSecondary, secondaryResolver)
+	if err != nil {
+		return fail(err)
+	}
+	return derivation.scripts, derivation.requirements, derivation.checkoutFetchDepth, secondaryCheckouts, nil
+}
+
+func resolvePortableWorkflowVersionFiles(requirements []domain.ImpactToolchainRequirement, pending map[int]string, fileResolver portableWorkflowFileResolver) error {
+	for requirementIndex := range requirements {
+		path, ok := pending[requirementIndex]
+		if !ok {
+			continue
+		}
+		version, err := resolvePortableWorkflowGoVersionFile(path, fileResolver)
+		if err != nil {
+			return err
+		}
+		requirements[requirementIndex].VersionSpec = version
+	}
+	return nil
+}
+
+func resolvePortableWorkflowSecondaryCheckouts(pending []portableWorkflowPendingSecondaryCheckout, resolver portableWorkflowSecondaryResolver) ([]domain.ImpactSecondaryCheckout, error) {
+	checkouts := make([]domain.ImpactSecondaryCheckout, 0, len(pending))
+	for _, checkout := range pending {
+		resolved, err := resolvePortableWorkflowSecondaryCheckout(checkout, resolver)
+		if err != nil {
+			return nil, err
+		}
+		checkouts = append(checkouts, resolved)
+	}
+	return checkouts, nil
+}
+
+func resolvePortableWorkflowSecondaryCheckout(pending portableWorkflowPendingSecondaryCheckout, resolver portableWorkflowSecondaryResolver) (domain.ImpactSecondaryCheckout, error) {
+	if resolver == nil {
+		return domain.ImpactSecondaryCheckout{}, fmt.Errorf("workflow secondary checkout repository %q lacks immutable repository resolution", pending.repository)
+	}
+	owner, repo, err := splitGitHubRepo(pending.repository)
+	if err != nil {
+		return domain.ImpactSecondaryCheckout{}, err
+	}
+	repositoryID, visibility, treeSHA, err := resolver(owner, repo, pending.ref)
+	if err != nil {
+		return domain.ImpactSecondaryCheckout{}, fmt.Errorf("%w: resolve exact secondary checkout repository %s commit %s: %v", errWorkflowCommandBindingUnverified, pending.repository, pending.ref, err)
+	}
+	if repositoryID <= 0 {
+		return domain.ImpactSecondaryCheckout{}, fmt.Errorf("%w: secondary checkout repository %s did not resolve to a positive immutable repository id", errWorkflowCommandBindingUnverified, pending.repository)
+	}
+	if visibility != "public" {
+		return domain.ImpactSecondaryCheckout{}, fmt.Errorf("workflow secondary checkout repository %q is not public credentialless checkout evidence", pending.repository)
+	}
+	if !validSHA1Hex(treeSHA) {
+		return domain.ImpactSecondaryCheckout{}, fmt.Errorf("%w: secondary checkout repository %s commit %s did not resolve to an exact tree", errWorkflowCommandBindingUnverified, pending.repository, pending.ref)
+	}
+	return domain.ImpactSecondaryCheckout{Repository: pending.repository, RepositoryID: repositoryID, HeadSHA: pending.ref, TreeSHA: treeSHA, Path: pending.path, FetchDepth: pending.fetchDepth}, nil
+}
+
+func resolvePortableWorkflowGoVersionFile(path string, fileResolver portableWorkflowFileResolver) (string, error) {
+	if fileResolver == nil {
+		return "", fmt.Errorf("workflow go version file %q lacks immutable source-file resolution", path)
+	}
+	content, blobSHA, err := fileResolver(path)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve exact go version file %s: %v", errWorkflowCommandBindingUnverified, path, err)
+	}
+	if !validSHA1Hex(blobSHA) || gitBlobSHA1(content) != blobSHA {
+		return "", fmt.Errorf("%w: go version file %s content does not match its exact blob identity", errWorkflowCommandBindingUnverified, path)
+	}
+	parsed, err := modfile.Parse(path, content, nil)
+	if err != nil {
+		return "", fmt.Errorf("workflow go version file %s is not parseable go.mod evidence: %v", path, err)
+	}
+	if parsed.Toolchain != nil {
+		return "", fmt.Errorf("workflow go version file %s carries a mutable toolchain directive", path)
+	}
+	if parsed.Go == nil || !validExactPortableVersion(parsed.Go.Version) {
+		return "", fmt.Errorf("workflow go version file %s does not declare exactly one exact major.minor.patch go directive", path)
+	}
+	return parsed.Go.Version, nil
+}
+
+func validExactPortableVersion(version string) bool {
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || len(part) > 4 {
+			return false
+		}
+		value, err := strconv.ParseUint(part, 10, 16)
+		if err != nil || strconv.FormatUint(value, 10) != part {
+			return false
+		}
+	}
+	return true
 }

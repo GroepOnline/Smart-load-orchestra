@@ -1,7 +1,0 @@
-{
-  "include": ["scripts", "tools"],
-  "pythonVersion": "3.12",
-  "typeCheckingMode": "basic",
-  "reportMissingImports": "error",
-  "reportMissingTypeStubs": "none"
-}

@@ -11,6 +11,53 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
+func portableWorkflowJobIfExpression(job *yaml.Node, jobID string) (*workflowIfNode, bool, error) {
+	ifValue := yamlMappingValue(job, "if")
+	if ifValue == nil {
+		return nil, false, nil
+	}
+	if ifValue.Kind != yaml.ScalarNode || ifValue.Tag != "!!str" || strings.TrimSpace(ifValue.Value) != ifValue.Value {
+		return nil, false, fmt.Errorf("workflow job %q if condition is not an exact scalar string", jobID)
+	}
+	expression := ifValue.Value
+	if strings.HasPrefix(expression, "${{") && strings.HasSuffix(expression, "}}") {
+		expression = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(expression, "${{"), "}}"))
+		if expression == "" || strings.Contains(expression, "${{") || strings.Contains(expression, "}}") {
+			return nil, false, fmt.Errorf("workflow job %q if condition is not an exact deterministic expression", jobID)
+		}
+	}
+	node, err := parseWorkflowIfExpression(expression)
+	if err != nil {
+		return nil, false, fmt.Errorf("workflow job %q if condition is unsupported for portable command binding: %v", jobID, err)
+	}
+	return node, true, nil
+}
+
+func validatePortableWorkflowJobIfShape(job *yaml.Node, jobID string) error {
+	_, _, err := portableWorkflowJobIfExpression(job, jobID)
+	return err
+}
+
+func validateDirectWorkflowJobIf(root *yaml.Node, jobID string, event directTriggerEvent) error {
+	jobs := yamlMappingValue(root, "jobs")
+	job := yamlMappingValue(jobs, jobID)
+	expression, present, err := portableWorkflowJobIfExpression(job, jobID)
+	if err != nil {
+		return err
+	}
+	if !present {
+		return nil
+	}
+	admit, err := evaluateWorkflowIfExpression(expression, event)
+	if err != nil {
+		return fmt.Errorf("workflow job %q if condition cannot be evaluated exactly for source event %q: %v", jobID, event.Event, err)
+	}
+	if !admit {
+		return fmt.Errorf("%w: workflow job %q does not run for this exact source event", errWorkflowJobIfSkipped, jobID)
+	}
+	return nil
+}
+
 // evaluatePortableWorkflowConcurrency evaluates only the deterministic subset
 // of GitHub workflow concurrency expressions Smart can prove from signed source
 // event identity. Anything outside that subset fails closed instead of being

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,18 +12,14 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
-
-	"github.com/redis/go-redis/v9"
-	"github.com/redis/go-redis/v9/maintnotifications"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/relay"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
@@ -58,24 +53,6 @@ func buildVersionLine() string {
 type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now().UTC() }
-
-type valkeyConn interface {
-	Ping(ctx context.Context) *redis.StatusCmd
-	Close() error
-	Pin() redisstore.SlotClientProvider
-}
-
-type standaloneConn struct{ *redis.Client }
-
-func (c standaloneConn) Pin() redisstore.SlotClientProvider {
-	return redisstore.NewStandalonePin(c.Client)
-}
-
-type clusterConn struct{ *redis.ClusterClient }
-
-func (c clusterConn) Pin() redisstore.SlotClientProvider {
-	return redisstore.NewClusterPin(c.ClusterClient)
-}
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -136,13 +113,13 @@ func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	logger := observability.NewLogger(level, os.Stderr)
 
-	vk, readyTimeout, err := openValkey()
+	valkeyCheck, vk, err := valkeyboot.OpenReadinessFromEnv()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = vk.Close() }()
 
-	worker, authResolver, err := buildWorker(workerCfg, vk.Pin(), logger)
+	worker, authResolver, err := buildWorker(workerCfg, vk.DurabilityPin(), logger)
 	if err != nil {
 		return err
 	}
@@ -154,7 +131,7 @@ func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	defer func() { _ = ln.Close() }()
 
-	return serveRelay(ctx, ln, vk, readyTimeout, workerCfg, worker, logger)
+	return serveRelay(ctx, ln, valkeyCheck, workerCfg, worker, logger)
 }
 
 func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *slog.Logger) (*relay.Worker, *auth.Resolver, error) {
@@ -206,18 +183,8 @@ func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *sl
 	return worker, authResolver, nil
 }
 
-func serveRelay(ctx context.Context, ln net.Listener, vk valkeyConn, readyTimeout time.Duration, cfg relay.Config, worker *relay.Worker, logger *slog.Logger) error {
-	health, err := observability.NewHealth([]string{"relay"}, []observability.Check{{
-		Name: "valkey",
-		Func: func(ctx context.Context) error {
-			if readyTimeout > 0 {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, readyTimeout)
-				defer cancel()
-			}
-			return vk.Ping(ctx).Err()
-		},
-	}})
+func serveRelay(ctx context.Context, ln net.Listener, valkeyCheck observability.Check, cfg relay.Config, worker *relay.Worker, logger *slog.Logger) error {
+	health, err := observability.NewHealth([]string{"relay"}, []observability.Check{valkeyCheck})
 	if err != nil {
 		return err
 	}
@@ -301,77 +268,9 @@ func resolveConsumerName(flagValue string) (string, error) {
 	return fmt.Sprintf("relay-%s-%d", host, os.Getpid()), nil
 }
 
-func openValkey() (valkeyConn, time.Duration, error) {
-	addr := strings.TrimSpace(os.Getenv("CHEF_REDIS_ADDR"))
-	clusterRaw := strings.TrimSpace(os.Getenv("CHEF_REDIS_CLUSTER_ADDRS"))
-	if addr != "" && clusterRaw != "" {
-		return nil, 0, fmt.Errorf("choose either CHEF_REDIS_ADDR or CHEF_REDIS_CLUSTER_ADDRS, not both")
-	}
-	if addr == "" && clusterRaw == "" {
-		return nil, 0, fmt.Errorf("CHEF_REDIS_ADDR or CHEF_REDIS_CLUSTER_ADDRS is required")
-	}
-	var tlsConfig *tls.Config
-	if raw := os.Getenv("CHEF_REDIS_TLS_ENABLED"); raw != "" {
-		enabled, err := strconv.ParseBool(raw)
-		if err != nil {
-			return nil, 0, fmt.Errorf("invalid CHEF_REDIS_TLS_ENABLED %q: expected boolean", raw)
-		}
-		if enabled {
-			tlsConfig = &tls.Config{MinVersion: tls.VersionTLS13}
-		}
-	}
-	readyTimeout, err := envMillis("CHEF_REDIS_READINESS_TIMEOUT_MS")
-	if err != nil {
-		return nil, 0, err
-	}
-	username := os.Getenv("CHEF_REDIS_ACL_USER")
-	password := os.Getenv("CHEF_REDIS_ACL_PASSWORD")
-	if clusterRaw != "" {
-		var addrs []string
-		for _, part := range strings.Split(clusterRaw, ",") {
-			if p := strings.TrimSpace(part); p != "" {
-				addrs = append(addrs, p)
-			}
-		}
-		if len(addrs) == 0 {
-			return nil, 0, fmt.Errorf("CHEF_REDIS_CLUSTER_ADDRS must contain at least one address")
-		}
-		client := redis.NewClusterClient(&redis.ClusterOptions{
-			Addrs:                    addrs,
-			Username:                 username,
-			Password:                 password,
-			DisableIdentity:          true,
-			TLSConfig:                tlsConfig,
-			MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
-		})
-		return clusterConn{client}, readyTimeout, nil
-	}
-	client := redis.NewClient(&redis.Options{
-		Addr:                     addr,
-		Username:                 username,
-		Password:                 password,
-		DisableIdentity:          true,
-		TLSConfig:                tlsConfig,
-		MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
-	})
-	return standaloneConn{client}, readyTimeout, nil
-}
-
 func envOr(flagValue, envKey string) string {
 	if flagValue != "" {
 		return flagValue
 	}
 	return os.Getenv(envKey)
-}
-
-func envMillis(envKey string) (time.Duration, error) {
-	raw := strings.TrimSpace(os.Getenv(envKey))
-	if raw == "" {
-		return 0, nil
-	}
-	ms, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || ms < 0 || ms > relay.MaxDurationMillis {
-		return 0, fmt.Errorf("invalid %s %q: expected milliseconds between 0 and %d", envKey, raw, relay.MaxDurationMillis)
-	}
-	return time.Duration(ms) * time.Millisecond, nil
 }

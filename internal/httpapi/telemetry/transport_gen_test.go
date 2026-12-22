@@ -37,6 +37,12 @@ func (f strictFixture) GetAttempt(_ context.Context, _ GetAttemptRequestObject) 
 func (f strictFixture) GetAttemptLogs(_ context.Context, _ GetAttemptLogsRequestObject) (GetAttemptLogsResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) ListAttemptArtifacts(_ context.Context, _ ListAttemptArtifactsRequestObject) (ListAttemptArtifactsResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) DownloadAttemptArtifact(_ context.Context, _ DownloadAttemptArtifactRequestObject) (DownloadAttemptArtifactResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ListLedger(_ context.Context, _ ListLedgerRequestObject) (ListLedgerResponseObject, error) {
 	return nil, f.err
 }
@@ -84,6 +90,71 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"GET", "/v1/telemetry/attempts/m0", "GetAttempt", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return GetAttemptdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts", "ListAttemptArtifacts", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttemptArtifacts200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts", "ListAttemptArtifacts", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttemptArtifacts400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts", "ListAttemptArtifacts", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttemptArtifacts401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts", "ListAttemptArtifacts", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttemptArtifacts403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts", "ListAttemptArtifacts", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttemptArtifacts404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts", "ListAttemptArtifacts", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttemptArtifactsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts/download?path=m0", "DownloadAttemptArtifact", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DownloadAttemptArtifact200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts/download?path=m0", "DownloadAttemptArtifact", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DownloadAttemptArtifact400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts/download?path=m0", "DownloadAttemptArtifact", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DownloadAttemptArtifact401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts/download?path=m0", "DownloadAttemptArtifact", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DownloadAttemptArtifact403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts/download?path=m0", "DownloadAttemptArtifact", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DownloadAttemptArtifact404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts/download?path=m0", "DownloadAttemptArtifact", 501, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DownloadAttemptArtifact501ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/artifacts/download?path=m0", "DownloadAttemptArtifact", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DownloadAttemptArtifactdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/telemetry/attempts/m0/logs", "GetAttemptLogs", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -450,7 +521,11 @@ func TestStrictTransportResponses(t *testing.T) {
 	seen := map[string]bool{}
 	for _, tc := range cases {
 		t.Run(tc.operation+"_"+http.StatusText(tc.status), func(t *testing.T) {
-			req := httptest.NewRequest(tc.method, tc.path+"?cursor=m0&dry_run=true", strings.NewReader("{}"))
+			sep := "?"
+			if strings.Contains(tc.path, "?") {
+				sep = "&"
+			}
+			req := httptest.NewRequest(tc.method, tc.path+sep+"cursor=m0&dry_run=true", strings.NewReader("{}"))
 			req.Header.Set("Idempotency-Key", "m0-fixture")
 			req.Header.Set("If-Match", "\"rev-1\"")
 			req.Header.Set("If-None-Match", "*")

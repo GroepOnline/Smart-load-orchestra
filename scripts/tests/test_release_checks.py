@@ -1,35 +1,19 @@
-"""Verify the release reader against the actual verification workflow."""
-
+"""Verify workflow trigger and error-to-insight contracts."""
 import ast
 import http.client
-import json
+from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import types
 import unittest
 import urllib.error
-from pathlib import Path
-from typing import Any
 
 import yaml
 
+
 ROOT = Path(__file__).resolve().parents[2]
-VALIDATE = [
-    sys.executable,
-    ROOT / "tools/validate-release-evidence.py",
-    "--target-sha",
-    "candidate",
-]
 JOBS = yaml.safe_load((ROOT / ".github/workflows/verify.yml").read_text())["jobs"]
-CHECKS = [JOBS[key]["name"] for key in [*JOBS["verify"]["needs"], "verify"]]
-PR_TRANSITION_TYPES = [
-    "opened",
-    "synchronize",
-    "reopened",
-    "ready_for_review",
-    "converted_to_draft",
-]
+PR_TRANSITION_TYPES = ["opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"]
 DRAFT_GUARD = "${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}"
 PR_CANCELLATION = "${{ github.event_name == 'pull_request' }}"
 
@@ -43,16 +27,11 @@ class TriggerScopeContract(unittest.TestCase):
     def test_private_runner_pr_lanes_cover_draft_transitions(self):
         for workflow_name in ("hygiene.yml", "verify.yml"):
             with self.subTest(workflow=workflow_name):
-                document = yaml.safe_load(
-                    (ROOT / ".github/workflows" / workflow_name).read_text()
-                )
+                document = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
                 pull_request = trigger_configuration(document).get("pull_request")
                 self.assertIsInstance(pull_request, dict)
-                assert isinstance(pull_request, dict)
                 self.assertEqual(pull_request.get("types"), PR_TRANSITION_TYPES)
-                self.assertEqual(
-                    document["concurrency"]["cancel-in-progress"], PR_CANCELLATION
-                )
+                self.assertEqual(document["concurrency"]["cancel-in-progress"], PR_CANCELLATION)
 
     def test_hygiene_remains_terminal_on_draft_pull_requests(self):
         document = yaml.safe_load((ROOT / ".github/workflows/hygiene.yml").read_text())
@@ -71,14 +50,8 @@ class TriggerScopeContract(unittest.TestCase):
         self.assertEqual(job["steps"][1]["name"], "Checkout")
 
     def test_scheduled_candidates_probe_real_failures_before_possible_sentinels(self):
-        document = yaml.safe_load(
-            (ROOT / ".github/workflows/error-to-insight.yml").read_text()
-        )
-        collect = next(
-            step
-            for step in document["jobs"]["triage"]["steps"]
-            if step.get("name") == "Collect error events"
-        )
+        document = yaml.safe_load((ROOT / ".github/workflows/error-to-insight.yml").read_text())
+        collect = next(step for step in document["jobs"]["triage"]["steps"] if step.get("name") == "Collect error events")
         script = collect["run"]
         compile(script, "error-to-insight-collect.py", "exec")
         tree = ast.parse(script, filename="error-to-insight-collect.py")
@@ -89,15 +62,12 @@ class TriggerScopeContract(unittest.TestCase):
             if isinstance(node, ast.FunctionDef) and node.name in wanted
         ]
         self.assertEqual({node.name for node in definitions}, wanted)
-        body: list[ast.stmt] = list(definitions)
-        module = ast.fix_missing_locations(ast.Module(body=body, type_ignores=[]))
-        namespace: dict[str, Any] = {
-            "sentinel_contract": types.SimpleNamespace(
-                WORKFLOW_PATHS={
-                    "Milestone verification": ".github/workflows/verify.yml",
-                    "Hygiene Gates": ".github/workflows/hygiene.yml",
-                }
-            )
+        module = ast.fix_missing_locations(ast.Module(body=definitions, type_ignores=[]))
+        namespace = {
+            "sentinel_contract": types.SimpleNamespace(WORKFLOW_PATHS={
+                "Milestone verification": ".github/workflows/verify.yml",
+                "Hygiene Gates": ".github/workflows/hygiene.yml",
+            })
         }
         exec(compile(module, "error-to-insight-collect.py", "exec"), namespace)
         candidates = [
@@ -111,61 +81,13 @@ class TriggerScopeContract(unittest.TestCase):
             [2, 4, 1, 3],
         )
 
-    def test_arm64_static_checks_are_a_required_separate_budget(self):
-        static = JOBS["native-arm64-static"]
-        native = JOBS["native-arm64"]
-        self.assertEqual(static["if"], DRAFT_GUARD)
-        self.assertEqual(native["if"], DRAFT_GUARD)
-        self.assertEqual(native["needs"], ["native-arm64-static"])
-        self.assertEqual(static["runs-on"], native["runs-on"])
-        self.assertEqual(static["env"], native["env"])
-        self.assertEqual(static["timeout-minutes"], 25)
-        self.assertEqual(native["timeout-minutes"], 35)
-        self.assertEqual(native["name"], "verify (arm64)")
-        self.assertIn("native-arm64", JOBS["verify"]["needs"])
-        for job, commands, absent in (
-            (
-                static,
-                ("make verify-openapi", "make verify-lint"),
-                ("make build", "verify-unit-pbt-cov", "verify-security"),
-            ),
-            (
-                native,
-                ("make build", "make verify-unit-pbt-cov", "make verify-security"),
-                ("verify-openapi", "verify-lint"),
-            ),
-        ):
-            steps = job["steps"]
-            runs = [step["run"] for step in steps if "run" in step]
-            for command in commands:
-                self.assertEqual(sum(run.strip().endswith(command) for run in runs), 1)
-            for command in absent:
-                self.assertFalse(any(command in run for run in runs))
-            self.assertFalse(any("continue-on-error" in step for step in steps))
-            self.assertFalse(
-                any(
-                    "if" in step
-                    for step in steps
-                    if any(
-                        step.get("run", "").strip().endswith(command)
-                        for command in commands
-                    )
-                )
-            )
-
     def test_verify_cluster_job_names_are_exact(self):
         self.assertEqual(JOBS["verify-cluster"]["name"], "verify-cluster")
         self.assertEqual(JOBS["verify-cluster-arm64"]["name"], "verify-cluster (arm64)")
 
     def test_error_to_insight_jobs_fetch_failure_degrades_to_incomplete_evidence(self):
-        document = yaml.safe_load(
-            (ROOT / ".github/workflows/error-to-insight.yml").read_text()
-        )
-        collect = next(
-            step
-            for step in document["jobs"]["triage"]["steps"]
-            if step.get("name") == "Collect error events"
-        )
+        document = yaml.safe_load((ROOT / ".github/workflows/error-to-insight.yml").read_text())
+        collect = next(step for step in document["jobs"]["triage"]["steps"] if step.get("name") == "Collect error events")
         script = collect["run"]
         compile(script, "error-to-insight-collect.py", "exec")
         tree = ast.parse(script, filename="error-to-insight-collect.py")
@@ -176,13 +98,12 @@ class TriggerScopeContract(unittest.TestCase):
             if isinstance(node, ast.FunctionDef) and node.name in wanted
         ]
         self.assertEqual({node.name for node in definitions}, wanted)
-        body: list[ast.stmt] = list(definitions)
-        module = ast.fix_missing_locations(ast.Module(body=body, type_ignores=[]))
+        module = ast.fix_missing_locations(ast.Module(body=definitions, type_ignores=[]))
 
         def fail_fetch(*_args):
             raise urllib.error.URLError("boom")
 
-        namespace: dict[str, Any] = {
+        namespace = {
             "repo": "o/r",
             "sentinel_contract": types.SimpleNamespace(fetch_jobs=fail_fetch),
             "os": types.SimpleNamespace(environ={"GH_TOKEN": "token"}),
@@ -194,12 +115,7 @@ class TriggerScopeContract(unittest.TestCase):
         self.assertEqual(namespace["jobs_for"](123), ([], False))
 
     def test_verify_jobs_skip_draft_pull_requests_without_skipping_required_gates(self):
-        for key in (
-            "native-amd64",
-            "native-arm64",
-            "verify-cluster",
-            "verify-cluster-arm64",
-        ):
+        for key in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
             with self.subTest(job=key):
                 self.assertEqual(JOBS[key].get("if"), DRAFT_GUARD)
         self.assertEqual(
@@ -213,28 +129,17 @@ class TriggerScopeContract(unittest.TestCase):
             steps[0]["if"],
             "github.event_name == 'pull_request' && github.event.pull_request.draft == true",
         )
-        self.assertEqual(
-            steps[1]["name"], "Require both architectures and both cluster lanes"
-        )
+        self.assertEqual(steps[1]["name"], "Require both architectures and both cluster lanes")
 
-    def test_verify_disk_budget_defers_destructive_prune_when_sibling_lease_active(
-        self,
-    ):
-        for job_key in (
-            "native-amd64",
-            "native-arm64",
-            "verify-cluster",
-            "verify-cluster-arm64",
-        ):
+    def test_verify_disk_budget_defers_destructive_prune_when_sibling_lease_active(self):
+        for job_key in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
             with self.subTest(job=job_key):
                 step_names = [s.get("name") for s in JOBS[job_key]["steps"]]
                 self.assertIn("Scope Go caches to shared host cache", step_names)
                 self.assertIn("Release shared host cache lease", step_names)
 
         disk_step = next(
-            s
-            for s in JOBS["native-amd64"]["steps"]
-            if s.get("name") == "Keep Go cache inside runner disk budget"
+            s for s in JOBS["native-amd64"]["steps"] if s.get("name") == "Keep Go cache inside runner disk budget"
         )
         script = disk_step["run"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -252,13 +157,9 @@ class TriggerScopeContract(unittest.TestCase):
             fake_bin = root / "bin"
             fake_bin.mkdir()
             go_log = root / "go.log"
-            (fake_bin / "df").write_text(
-                "#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 11000 9000 55% /'\n"
-            )
+            (fake_bin / "df").write_text("#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 11000 9000 55% /'\n")
             (fake_bin / "df").chmod(0o755)
-            (fake_bin / "go").write_text(
-                f"#!/usr/bin/env bash\necho \"$*\" >> '{go_log}'\n"
-            )
+            (fake_bin / "go").write_text(f"#!/usr/bin/env bash\necho \"$*\" >> '{go_log}'\n")
             (fake_bin / "go").chmod(0o755)
 
             env = {
@@ -270,33 +171,21 @@ class TriggerScopeContract(unittest.TestCase):
                 "VERIFY_RUNNER_MIN_FREE_MIB": "8192",
             }
             res = subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", script],
-                check=False,
-                env=env,
-                capture_output=True,
-                text=True,
+                ["bash", "-euo", "pipefail", "-c", script], check=False, env=env, capture_output=True, text=True
             )
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertFalse(
-                go_log.exists(), "go clean must not run while a sibling lease is active"
-            )
+            self.assertFalse(go_log.exists(), "go clean must not run while a sibling lease is active")
             self.assertTrue((cache_dir / "uv-cache" / "wheel.whl").exists())
 
             sibling_lease.unlink()
             res2 = subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", script],
-                check=False,
-                env=env,
-                capture_output=True,
-                text=True,
+                ["bash", "-euo", "pipefail", "-c", script], check=False, env=env, capture_output=True, text=True
             )
             self.assertEqual(res2.returncode, 0, res2.stderr)
             self.assertIn("clean -cache", go_log.read_text())
 
     def test_test_python_action_scopes_uv_cache_by_arch_with_shared_cache_dir(self):
-        action = yaml.safe_load(
-            (ROOT / ".github/actions/test-python/action.yml").read_text()
-        )
+        action = yaml.safe_load((ROOT / ".github/actions/test-python/action.yml").read_text())
         run_script = next(s["run"] for s in action["runs"]["steps"] if "run" in s)
         prefix = run_script.split('venv="$RUNNER_TEMP/tooling-venv"')[0]
         probe = prefix + '\necho "$UV_CACHE_DIR"\n'
@@ -304,10 +193,7 @@ class TriggerScopeContract(unittest.TestCase):
             ("/tmp/shared-cache", "/amd64/uv-cache"),
             ("/tmp/shared-cache/amd64", "/amd64/uv-cache"),
         ):
-            with (
-                self.subTest(shared_dir=shared_dir),
-                tempfile.TemporaryDirectory() as tmp,
-            ):
+            with self.subTest(shared_dir=shared_dir), tempfile.TemporaryDirectory() as tmp:
                 fake_bin = Path(tmp) / "bin"
                 fake_bin.mkdir()
                 (fake_bin / "uname").write_text("#!/usr/bin/env bash\necho x86_64\n")
@@ -319,23 +205,15 @@ class TriggerScopeContract(unittest.TestCase):
                     "SLO_SHARED_CACHE_DIR": str(base),
                 }
                 res = subprocess.run(
-                    ["bash", "-euo", "pipefail", "-c", probe],
-                    check=False,
-                    env=env,
-                    capture_output=True,
-                    text=True,
+                    ["bash", "-euo", "pipefail", "-c", probe], check=False, env=env, capture_output=True, text=True
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
                 out = res.stdout.strip()
                 self.assertTrue(out.endswith(expected_suffix), out)
                 self.assertNotIn("/amd64/amd64/", out)
 
-    def test_install_tooling_linters_verifies_cached_archives_and_cleans_staged_files(
-        self,
-    ):
-        action = yaml.safe_load(
-            (ROOT / ".github/actions/install-tooling-linters/action.yml").read_text()
-        )
+    def test_install_tooling_linters_verifies_cached_archives_and_cleans_staged_files(self):
+        action = yaml.safe_load((ROOT / ".github/actions/install-tooling-linters/action.yml").read_text())
         run_script = action["runs"]["steps"][0]["run"]
         self.assertIn("fetch_verified_archive", run_script)
         self.assertIn('bin_dir="${RUNNER_TEMP}/bin"', run_script)
@@ -352,9 +230,7 @@ class TriggerScopeContract(unittest.TestCase):
             shared = root / "shared"
             good_payload = root / "good.tar.gz"
             good_payload.write_bytes(b"trusted-archive-bytes")
-            good_sha = subprocess.check_output(
-                ["sha256sum", str(good_payload)], text=True
-            ).split()[0]
+            good_sha = subprocess.check_output(["sha256sum", str(good_payload)], text=True).split()[0]
 
             fake_bin = root / "bin"
             fake_bin.mkdir()
@@ -387,11 +263,7 @@ class TriggerScopeContract(unittest.TestCase):
                 "SLO_SHARED_CACHE_DIR": str(shared),
             }
             res = subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", probe],
-                check=False,
-                env=env,
-                capture_output=True,
-                text=True,
+                ["bash", "-euo", "pipefail", "-c", probe], check=False, env=env, capture_output=True, text=True
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             # First call must reject tampered cache and download; second call must hit verified cache.
@@ -401,30 +273,13 @@ class TriggerScopeContract(unittest.TestCase):
 
     def test_verify_workflow_scopes_tmpdir_and_gotmpdir_to_runner_temp(self):
         verify = yaml.safe_load((ROOT / ".github/workflows/verify.yml").read_text())
-        for job_name in (
-            "native-amd64",
-            "native-arm64",
-            "verify-cluster",
-            "verify-cluster-arm64",
-        ):
+        for job_name in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
             steps = verify["jobs"][job_name]["steps"]
-            setup_go = next(
-                s
-                for s in steps
-                if str(s.get("uses", "")).startswith("actions/setup-go@")
-            )
-            self.assertEqual(
-                setup_go.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}"
-            )
-            self.assertEqual(
-                setup_go.get("env", {}).get("TMPDIR"), "${{ runner.temp }}"
-            )
+            setup_go = next(s for s in steps if str(s.get("uses", "")).startswith("actions/setup-go@"))
+            self.assertEqual(setup_go.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
+            self.assertEqual(setup_go.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
 
-            scope_step = next(
-                s
-                for s in steps
-                if s.get("name") == "Scope Go caches to shared host cache"
-            )
+            scope_step = next(s for s in steps if s.get("name") == "Scope Go caches to shared host cache")
             self.assertIn('echo "GOTMPDIR=$RUNNER_TEMP"', scope_step["run"])
             self.assertIn('echo "TMPDIR=$RUNNER_TEMP"', scope_step["run"])
 
@@ -433,11 +288,7 @@ class TriggerScopeContract(unittest.TestCase):
             "Run non-cluster verification phases",
             "Generate Cobertura coverage report",
         ):
-            step = next(
-                s
-                for s in verify["jobs"]["native-amd64"]["steps"]
-                if s.get("name") == step_name
-            )
+            step = next(s for s in verify["jobs"]["native-amd64"]["steps"] if s.get("name") == step_name)
             self.assertEqual(step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
             self.assertEqual(step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
 
@@ -446,88 +297,13 @@ class TriggerScopeContract(unittest.TestCase):
             for s in verify["jobs"]["verify-cluster"]["steps"]
             if s.get("name") == "Run cumulative cluster integration (testcontainers)"
         )
-        self.assertEqual(
-            cluster_step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}"
-        )
-        self.assertEqual(
-            cluster_step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}"
-        )
-
-
-class ReleaseChecks(unittest.TestCase):
-    def setUp(self):
-        self.runs = [
-            dict(
-                id=i,
-                name=name,
-                status="completed",
-                conclusion="success",
-                app={"slug": "github-actions"},
-                head_sha="candidate",
-            )
-            for i, name in enumerate([*CHECKS, "Structural hygiene"], 1)
-        ]
-
-    def check(self, runs):
-        return subprocess.run(
-            [*VALIDATE, "--check-runs"],
-            input="\n".join(map(json.dumps, runs)),
-            capture_output=True,
-            text=True,
-        )
-
-    def test_requires_each_job_on_the_target(self):
-        self.assertIn("verify-cluster (arm64)", CHECKS)
-        self.assertEqual(self.check(self.runs).returncode, 0)
-        for run in self.runs:
-            with self.subTest(name=run["name"]):
-                others = [r for r in self.runs if r != run]
-                result = self.check(
-                    [
-                        *others,
-                        dict(run, head_sha="old"),
-                        dict(run, app={"slug": "other"}),
-                    ]
-                )
-                self.assertEqual(result.returncode, 1)
-                self.assertIn(run["name"], result.stderr)
-
-    def test_newer_pending_or_failed_check_overrides_success(self):
-        for status, conclusion in (
-            ("queued", None),
-            ("completed", "failure"),
-            ("completed", "skipped"),
-        ):
-            latest = dict(self.runs[0], id=999, status=status, conclusion=conclusion)
-            self.assertEqual(self.check([latest, *self.runs]).returncode, 1)
-
-    def test_milestone_requires_complete_job_list(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "evidence.json"
-            for checks, expected in ((CHECKS, 0), (CHECKS[1:], 1), (None, 1)):
-                path.write_text(
-                    json.dumps(
-                        dict(
-                            schema_version=1,
-                            sha="candidate",
-                            run_id=7,
-                            profile="m4",
-                            required_checks=checks,
-                        )
-                    )
-                )
-                result = subprocess.run(
-                    [*VALIDATE, "--evidence", path, "--run-id", "7"],
-                    capture_output=True,
-                )
-                self.assertEqual(result.returncode, expected, result.stderr)
+        self.assertEqual(cluster_step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
+        self.assertEqual(cluster_step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
 
 
 class ReleaseWorkflowContract(unittest.TestCase):
     def setUp(self):
-        self.workflow = yaml.safe_load(
-            (ROOT / ".github/workflows/release.yml").read_text()
-        )
+        self.workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
         self.jobs = self.workflow["jobs"]
 
     def test_top_level_permissions_empty_and_jobs_split(self):
@@ -593,10 +369,7 @@ class ReleaseWorkflowContract(unittest.TestCase):
     def test_publish_jobs_verify_checksums_and_attach_attestations(self):
         gh_steps = self.jobs["publish-github-release"]["steps"]
         self.assertTrue(
-            any(
-                "sha256sum -c SHA256SUMS" in (step.get("run") or "")
-                for step in gh_steps
-            )
+            any("sha256sum -c SHA256SUMS" in (step.get("run") or "") for step in gh_steps)
         )
         gh_attest = next(
             step

@@ -41,7 +41,7 @@ roots in `.env.example` are process-start configuration (Class B).
   ```bash
   python3.12 -m venv "$HOME/.venvs/smart-load-orchestra"
   source "$HOME/.venvs/smart-load-orchestra/bin/activate"
-  python3 -m pip install -r scripts/tests/requirements.txt -r tools/requirements-python-lint.txt
+  python3 -m pip install -r scripts/tests/requirements.txt
   ```
 - GCC / CGO toolchain — `go test -race` and `golangci-lint` run with
   `CGO_ENABLED=1` (and `go tool revive` inherits default CGO); only release
@@ -79,14 +79,6 @@ roots in `.env.example` are process-start configuration (Class B).
   toolchain + docker-in-docker + gitleaks; runs `make hooks-install`
   automatically via `postCreateCommand`); `.devpodignore` keeps remote
   workspace upload small and secret-free
-
-### Go file size control
-
-Run `go run ./tools/check-file-sizes` to check production Go files in
-`cmd/`, `internal/` and `tools/`. New files must stay within 500 lines.
-Existing oversized files may only shrink. After reducing or splitting
-one, run `go run ./tools/check-file-sizes --update` and check that the
-diff only lowers or removes entries in the baseline.
 
 ## Quick start
 

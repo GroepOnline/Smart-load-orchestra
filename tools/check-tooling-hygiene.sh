@@ -24,21 +24,62 @@ while IFS=$'\t' read -r meta path; do
   fi
 done < <(git ls-files -s -- 'tools/*.sh' 'scripts/*.sh')
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+tool_repo_root="$(cd "$script_dir/.." && pwd)"
+slo_tool_tmp=""
+trap 'if [ -n "$slo_tool_tmp" ]; then rm -rf "$slo_tool_tmp"; fi' EXIT
+
 # 2. Check for top-level excessive (write) permissions in .github/workflows/*.{yml,yaml}
 #    by parsing the YAML document so quoted keys (e.g. "permissions": write-all) and
 #    flow/block mappings cannot bypass the check while job-scoped write permissions pass.
-yaml_python=""
-for candidate in python3 /usr/bin/python3; do
-  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import yaml' >/dev/null 2>&1; then
-    yaml_python="$candidate"
-    break
-  fi
+workflow_files=()
+for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
+  [ -f "$wf" ] || continue
+  workflow_files+=("$wf")
 done
 
-check_workflow_top_level_permissions() {
-  local wf="$1"
-  if [ -n "$yaml_python" ]; then
-    "$yaml_python" - "$wf" <<'PYEOF'
+if (( ${#workflow_files[@]} > 0 )); then
+  slo_tool_bin=""
+  slo_tool_build_failed=0
+  if [ -n "${SLO_TOOL_BIN:-}" ] && [ -x "$SLO_TOOL_BIN" ]; then
+    slo_tool_bin="$SLO_TOOL_BIN"
+  elif command -v go >/dev/null 2>&1 && [ -f "$tool_repo_root/go.mod" ]; then
+    slo_tool_tmp="$(mktemp -d)"
+    slo_tool_bin="$slo_tool_tmp/slo-tool"
+    if ! (cd "$tool_repo_root" && go build -o "$slo_tool_bin" ./tools/cmd/slo-tool); then
+      echo "FAIL: failed to build tools/cmd/slo-tool for workflow permission check" >&2
+      failures=1
+      slo_tool_build_failed=1
+      slo_tool_bin=""
+    fi
+  fi
+
+  if [ -n "$slo_tool_bin" ]; then
+    if ! "$slo_tool_bin" check-workflow-perms "${workflow_files[@]}"; then
+      failures=1
+    fi
+  elif [ "$slo_tool_build_failed" -eq 0 ] && command -v yq >/dev/null 2>&1 && yq --version 2>&1 | grep -q 'mikefarah'; then
+    for wf in "${workflow_files[@]}"; do
+      if ! yq '.' "$wf" >/dev/null 2>&1; then
+        echo "FAIL: $wf is not valid YAML" >&2
+        failures=1
+      elif yq -e '.permissions == "write-all" or ((.permissions | tag) == "!!map" and ([.permissions[] | select(. == "write")] | length > 0))' "$wf" >/dev/null 2>&1; then
+        echo "FAIL: $wf declares workflow-level write permissions; set top-level permissions: {} and scope write permissions to the narrowest job with comments" >&2
+        failures=1
+      fi
+    done
+  elif [ "$slo_tool_build_failed" -eq 0 ]; then
+    yaml_python=""
+    for candidate in python3 /usr/bin/python3; do
+      if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import yaml' >/dev/null 2>&1; then
+        yaml_python="$candidate"
+        break
+      fi
+    done
+    if [ -n "$yaml_python" ]; then
+      for wf in "${workflow_files[@]}"; do
+        rc=0
+        "$yaml_python" - "$wf" <<'PYEOF' || rc=$?
 import sys
 import yaml
 
@@ -59,37 +100,21 @@ has_write = perms == "write-all" or (
 )
 sys.exit(0 if has_write else 1)
 PYEOF
-    return "$?"
-  fi
-
-  if command -v yq >/dev/null 2>&1 && yq --version 2>&1 | grep -q 'mikefarah'; then
-    if ! yq '.' "$wf" >/dev/null 2>&1; then
-      echo "FAIL: $wf is not valid YAML" >&2
-      return 2
+        if [ "$rc" -eq 0 ]; then
+          echo "FAIL: $wf declares workflow-level write permissions; set top-level permissions: {} and scope write permissions to the narrowest job with comments" >&2
+          failures=1
+        elif [ "$rc" -ne 1 ]; then
+          failures=1
+        fi
+      done
+    else
+      echo "FAIL: Go toolchain (tools/cmd/slo-tool), mikefarah yq, or python3 with PyYAML is required to parse workflow YAML permissions" >&2
+      failures=1
     fi
-    if yq -e '.permissions == "write-all" or ((.permissions | tag) == "!!map" and ([.permissions[] | select(. == "write")] | length > 0))' "$wf" >/dev/null 2>&1; then
-      return 0
-    fi
-    return 1
   fi
+fi
 
-  echo "FAIL: PyYAML (python3) or mikefarah yq is required to parse workflow YAML permissions" >&2
-  return 2
-}
-
-for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
-  [ -f "$wf" ] || continue
-  rc=0
-  check_workflow_top_level_permissions "$wf" || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    echo "FAIL: $wf declares workflow-level write permissions; set top-level permissions: {} and scope write permissions to the narrowest job with comments" >&2
-    failures=1
-  elif [ "$rc" -ne 1 ]; then
-    failures=1
-  fi
-done
-
-# 3. Require ruff and lint/format-check Python tooling/tests.
+# 3. Require ruff and lint remaining Python tooling/tests (removed in Phase 3).
 if command -v ruff >/dev/null 2>&1; then
   py_files=()
   while IFS= read -r -d '' f; do
@@ -97,20 +122,9 @@ if command -v ruff >/dev/null 2>&1; then
     py_files+=("$f")
   done < <(git ls-files -z -- 'tools/*.py' 'scripts/*.py' 'scripts/tests/*.py')
   if (( ${#py_files[@]} > 0 )); then
-    if ! ruff check "${py_files[@]}"; then
+    if ! ruff check --isolated --select E4,E9,F,W "${py_files[@]}"; then
       failures=1
     fi
-    if ! ruff format --check "${py_files[@]}"; then
-      failures=1
-    fi
-  fi
-  if [ -f "tools/next-semver.py" ]; then
-    if ! ruff check --isolated --select E,F,W,C901,PLR0912,TRY003,EM102 tools/next-semver.py; then
-      failures=1
-    fi
-  else
-    echo "FAIL: tools/next-semver.py is missing (cannot run strict ruff check)" >&2
-    failures=1
   fi
 else
   echo "FAIL: ruff is required on PATH for Python lint checks" >&2

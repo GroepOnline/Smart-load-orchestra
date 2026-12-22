@@ -30,5 +30,5 @@ runs:
         fi
         venv="$RUNNER_TEMP/tooling-venv"
         uv venv --python 3.12 "$venv"
-        uv pip sync --python "$venv/bin/python" --only-binary :all: scripts/tests/requirements.txt tools/requirements-python-lint.txt
+        uv pip sync --python "$venv/bin/python" --only-binary :all: scripts/tests/requirements.txt
         echo "$venv/bin" >> "$GITHUB_PATH"

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -60,6 +61,7 @@ var commands = map[string]commandFunc{
 	"system":              systemCmd,
 	"enrollment":          enrollmentCmd,
 	"logs":                logsCmd,
+	"artifacts":           artifactsCmd,
 	"dlq":                 dlqCmd,
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
 	"import-config":       importConfigCmd,
@@ -116,6 +118,7 @@ Commands:
   system       Inspect, list, pause, resume, drain, approve, reject, or test a system
   enrollment   List, inspect, approve (with optional --preflight), or reject node enrollments
   logs         Inspect or follow attempt logs
+  artifacts    List or download attempt build artifacts
   dlq          List dead-lettered webhook deliveries or replay them
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
@@ -202,16 +205,32 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 		return req, nil
 	}, client.Do)
 	if err != nil {
-		return nil, &transportError{msg: fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken))}
+		return nil, &transportError{
+			msg:   fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken)),
+			cause: sanitizedTransportCause(err),
+		}
 	}
 	return res, nil
 }
 
 type transportError struct {
-	msg string
+	msg   string
+	cause error
 }
 
 func (e *transportError) Error() string { return e.msg }
+func (e *transportError) Unwrap() error { return e.cause }
+
+func sanitizedTransportCause(err error) error {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
 
 type httpStatusError struct {
 	statusCode int
@@ -293,7 +312,10 @@ func readBody(res *http.Response) ([]byte, error) {
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, &transportError{msg: fmt.Sprintf("read response body: %s", redactCredential(err.Error()))}
+		return nil, &transportError{
+			msg:   fmt.Sprintf("read response body: %s", redactCredential(err.Error())),
+			cause: sanitizedTransportCause(err),
+		}
 	}
 	if len(body) > maxResponseBytes {
 		return nil, fmt.Errorf("response body exceeds %d bytes", maxResponseBytes)

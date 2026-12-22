@@ -1,0 +1,286 @@
+// Command slo-tool provides native Go CI, release, and hygiene tooling for Smart Load Orchestra.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/spf13/pflag"
+
+	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/hygiene"
+	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/release"
+	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/semvertool"
+	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/testperf"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printUsage(stderr)
+		return 2
+	}
+	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "next-semver":
+		return runNextSemVer(rest, stdin, stdout, stderr)
+	case "release-evidence":
+		return runReleaseEvidence(rest, stdin, stdout, stderr)
+	case "write-milestone-evidence":
+		return runWriteMilestoneEvidence(rest, stderr)
+	case "sort-workflow-runs":
+		return runSortWorkflowRuns(rest, stdin, stdout, stderr)
+	case "ghcr-check-tags":
+		return runGHCRCheckTags(rest, stderr)
+	case "highest-stable":
+		return runHighestStable(rest, stdin, stdout, stderr)
+	case "extract-image-digest":
+		return runExtractImageDigest(rest, stdout, stderr)
+	case "check-workflow-perms":
+		return runCheckWorkflowPerms(rest, stderr)
+	case "test-perf-report":
+		return runTestPerfReport(rest, stdout, stderr)
+	case "-h", "--help", "help":
+		printUsage(stdout)
+		return 0
+	default:
+		_, _ = fmt.Fprintf(stderr, "slo-tool: unknown subcommand %q\n", cmd)
+		printUsage(stderr)
+		return 2
+	}
+}
+
+func printUsage(w io.Writer) {
+	_, _ = fmt.Fprintln(w, "Usage: slo-tool <subcommand> [flags]")
+	_, _ = fmt.Fprintln(w, "Subcommands:")
+	_, _ = fmt.Fprintln(w, "  next-semver               Compute next SemVer tag from Conventional Commits")
+	_, _ = fmt.Fprintln(w, "  release-evidence          Validate release check-runs or milestone evidence")
+	_, _ = fmt.Fprintln(w, "  write-milestone-evidence  Write canonical milestone-evidence.json")
+	_, _ = fmt.Fprintln(w, "  sort-workflow-runs        Sort GitHub workflow runs JSONL newest-first")
+	_, _ = fmt.Fprintln(w, "  ghcr-check-tags           Verify required GHCR OCI image tags exist")
+	_, _ = fmt.Fprintln(w, "  highest-stable            Check if version is the highest stable SemVer tag")
+	_, _ = fmt.Fprintln(w, "  extract-image-digest      Extract containerimage.digest from buildx metadata")
+	_, _ = fmt.Fprintln(w, "  check-workflow-perms      Fail if workflows declare top-level write permissions")
+	_, _ = fmt.Fprintln(w, "  test-perf-report          Summarize go test -json output and slowest tests")
+}
+
+func newFlagSet(name string, stderr io.Writer) *pflag.FlagSet {
+	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	return fs
+}
+
+func parseFlags(fs *pflag.FlagSet, args []string) (int, bool) {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return 0, false
+		}
+		return 2, false
+	}
+	return 0, true
+}
+
+func runNextSemVer(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := newFlagSet("next-semver", stderr)
+	latestTag := fs.String("latest-tag", "", "Most recent reachable v* SemVer tag")
+	prerelease := fs.String("prerelease", "", "Optional explicit prerelease suffix override")
+	fullMessages := fs.Bool("full-messages", false, "Read NUL-separated full commit messages")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	if *latestTag == "" {
+		_, _ = fmt.Fprintln(stderr, "next-semver: --latest-tag is required")
+		return 2
+	}
+	raw, err := io.ReadAll(stdin)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "next-semver: read stdin: %v\n", err)
+		return 2
+	}
+	var messages []string
+	if *fullMessages {
+		messages = strings.Split(string(raw), "\x00")
+	} else {
+		messages = strings.Split(string(raw), "\n")
+	}
+	nextTag, err := semvertool.ComputeNext(*latestTag, messages, *prerelease)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "next-semver: %v\n", err)
+		return 2
+	}
+	if nextTag != "" {
+		_, _ = fmt.Fprintln(stdout, nextTag)
+	}
+	return 0
+}
+
+func runReleaseEvidence(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := newFlagSet("release-evidence", stderr)
+	targetSHA := fs.String("target-sha", "", "Target commit SHA")
+	checkRuns := fs.Bool("check-runs", false, "Validate required check runs from stdin JSONL")
+	checkPending := fs.Bool("check-runs-pending", false, "Exit 1 on terminal check-run failure, 0 if pending/green")
+	evidencePath := fs.String("evidence", "", "Path to milestone-evidence.json")
+	runID := fs.Int64("run-id", -1, "Verification workflow run ID")
+	expectedProfile := fs.String("expected-profile", "", "Expected cumulative milestone profile (m0..m4)")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	if *targetSHA == "" {
+		_, _ = fmt.Fprintln(stderr, "release-evidence: --target-sha is required")
+		return 2
+	}
+	modes := 0
+	if *checkRuns {
+		modes++
+	}
+	if *checkPending {
+		modes++
+	}
+	if *evidencePath != "" {
+		modes++
+	}
+	if modes != 1 {
+		_, _ = fmt.Fprintln(stderr, "release-evidence: specify exactly one of --check-runs, --check-runs-pending, or --evidence")
+		return 2
+	}
+	if *checkRuns {
+		return release.CheckRuns(*targetSHA, stdin, stdout, stderr)
+	}
+	if *checkPending {
+		return release.CheckRunsPending(*targetSHA, stdin, stderr)
+	}
+	if !fs.Changed("run-id") {
+		_, _ = fmt.Fprintln(stderr, "release-evidence: --run-id is required with --evidence")
+		return 2
+	}
+	return release.ValidateEvidence(*evidencePath, *targetSHA, *runID, *expectedProfile, stdout, stderr)
+}
+
+func runWriteMilestoneEvidence(args []string, stderr io.Writer) int {
+	fs := newFlagSet("write-milestone-evidence", stderr)
+	output := fs.String("output", "", "Destination JSON file path")
+	profile := fs.String("profile", "", "Active milestone profile (m0..m4)")
+	sha := fs.String("sha", "", "Head commit SHA")
+	runID := fs.Int64("run-id", 0, "GitHub Actions run ID")
+	runAttempt := fs.Int64("run-attempt", 1, "GitHub Actions run attempt")
+	workflowURL := fs.String("workflow-url", "", "GitHub Actions workflow run URL")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	if *output == "" || *profile == "" || *sha == "" || *runID <= 0 || *workflowURL == "" {
+		_, _ = fmt.Fprintln(stderr, "write-milestone-evidence: --output, --profile, --sha, --run-id, and --workflow-url are required")
+		return 2
+	}
+	if err := release.WriteMilestoneEvidence(*output, *profile, *sha, *runID, *runAttempt, *workflowURL); err != nil {
+		_, _ = fmt.Fprintf(stderr, "write-milestone-evidence: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runSortWorkflowRuns(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := newFlagSet("sort-workflow-runs", stderr)
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	if err := release.SortWorkflowRuns(stdin, stdout); err != nil {
+		_, _ = fmt.Fprintf(stderr, "sort-workflow-runs: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runGHCRCheckTags(args []string, stderr io.Writer) int {
+	fs := newFlagSet("ghcr-check-tags", stderr)
+	owner := fs.String("owner", "", "Lowercase GHCR repository owner")
+	version := fs.String("version", "", "OCI image version tag without v prefix")
+	baseURL := fs.String("base-url", "", "Optional GHCR base URL override")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	if *owner == "" || *version == "" {
+		_, _ = fmt.Fprintln(stderr, "ghcr-check-tags: --owner and --version are required")
+		return 2
+	}
+	cfg := release.GHCRConfig{
+		Owner:        *owner,
+		ImageVersion: *version,
+		Actor:        os.Getenv("GITHUB_ACTOR"),
+		Token:        os.Getenv("GH_TOKEN"),
+		BaseURL:      *baseURL,
+	}
+	return release.CheckGHCRTags(context.Background(), cfg, stderr)
+}
+
+func runHighestStable(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := newFlagSet("highest-stable", stderr)
+	version := fs.String("version", "", "Candidate release version")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	if *version == "" {
+		_, _ = fmt.Fprintln(stderr, "highest-stable: --version is required")
+		return 2
+	}
+	raw, err := io.ReadAll(stdin)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "highest-stable: read stdin: %v\n", err)
+		return 2
+	}
+	tags := strings.Split(string(raw), "\n")
+	if semvertool.IsHighestStable(*version, tags) {
+		_, _ = fmt.Fprintln(stdout, "1")
+	} else {
+		_, _ = fmt.Fprintln(stdout, "0")
+	}
+	return 0
+}
+
+func runExtractImageDigest(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("extract-image-digest", stderr)
+	metadataFile := fs.String("metadata-file", "", "Path to docker buildx metadata JSON")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	if *metadataFile == "" {
+		_, _ = fmt.Fprintln(stderr, "extract-image-digest: --metadata-file is required")
+		return 2
+	}
+	if err := release.ExtractImageDigest(*metadataFile, stdout); err != nil {
+		_, _ = fmt.Fprintf(stderr, "extract-image-digest: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runCheckWorkflowPerms(args []string, stderr io.Writer) int {
+	fs := newFlagSet("check-workflow-perms", stderr)
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	if fs.NArg() == 0 {
+		_, _ = fmt.Fprintln(stderr, "check-workflow-perms: at least one workflow file path is required")
+		return 2
+	}
+	return hygiene.CheckWorkflowPermissions(fs.Args(), stderr)
+}
+
+func runTestPerfReport(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("test-perf-report", stderr)
+	eventsPath := fs.String("events", "", "Path to go test -json output file")
+	goTestRC := fs.Int("go-test-rc", 0, "Exit code returned by go test")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	if *eventsPath == "" {
+		_, _ = fmt.Fprintln(stderr, "test-perf-report: --events is required")
+		return 2
+	}
+	return testperf.RunReport(*eventsPath, *goTestRC, stdout, stderr)
+}

@@ -319,27 +319,3 @@ func concurrencyScriptFlag(enabled bool) string {
 	}
 	return ""
 }
-
-func pullRequestAdmissionBarrierScriptKey(payload json.RawMessage) (string, bool, error) {
-	base, err := TenantKey("ctl-job")
-	if err != nil {
-		return "", false, err
-	}
-	noop := base + ":pr-cancel:none"
-	var job domain.Job
-	if err := json.Unmarshal(payload, &job); err != nil {
-		return "", false, fmt.Errorf("%w: decode pull-request admission payload: %v", ErrBadInput, err)
-	}
-	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.EventType != "pull_request" {
-		return noop, false, nil
-	}
-	pullNumber := int64(job.Impact.SourceEvent.PullNumber)
-	if job.Impact.RepositoryID < 1 || pullNumber < 1 {
-		return "", false, fmt.Errorf("%w: pull_request admission requires exact repository and pull identity", ErrBadInput)
-	}
-	key, err := PullRequestAdmissionBarrierKey(job.Impact.RepositoryID, pullNumber)
-	if err != nil {
-		return "", false, err
-	}
-	return key, true, nil
-}
