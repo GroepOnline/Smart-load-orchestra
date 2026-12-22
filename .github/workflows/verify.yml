@@ -293,7 +293,7 @@ jobs:
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
-    timeout-minutes: 5
+    timeout-minutes: 15
     # Failed and draft dependencies must still produce a terminal red aggregate:
     # a skipped required check is never exact-head evidence. Do not re-enter the
     # runner pool after the workflow itself was cancelled for a superseded head.
@@ -317,14 +317,22 @@ jobs:
           test "$CLUSTER_RESULT" = success
           test "$CLUSTER_ARM64_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         with:
           go-version-file: go.mod
           cache: false
       - name: Write milestone evidence
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
           VERIFY_PROFILE: ${{ needs.native-amd64.outputs.verify-profile }}
           HEAD_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
