@@ -446,3 +446,29 @@ func TestEventsFollowNonTransientErrorAndRedaction(t *testing.T) {
 		t.Fatalf("403 retried %d times; want 1", got)
 	}
 }
+
+func TestParseSSELineRetryBoundsAndOverflow(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+		want time.Duration
+	}{
+		{name: "valid_within_cap", line: "retry: 250", want: 250 * time.Millisecond},
+		{name: "exact_cap", line: "retry: 5000", want: maxFollowBackoff},
+		{name: "above_cap", line: "retry: 60000", want: maxFollowBackoff},
+		{name: "int64_max_no_overflow", line: "retry: 9223372036854775807", want: maxFollowBackoff},
+		{name: "zero_ignored", line: "retry: 0", want: defaultEventsRetryDelay},
+		{name: "negative_ignored", line: "retry: -50", want: defaultEventsRetryDelay},
+		{name: "non_numeric_ignored", line: "retry: abc", want: defaultEventsRetryDelay},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var frame sseFrame
+			state := &eventStreamState{retryDelay: defaultEventsRetryDelay}
+			parseSSELine(tc.line, &frame, state)
+			if state.retryDelay != tc.want {
+				t.Fatalf("retryDelay = %v; want %v", state.retryDelay, tc.want)
+			}
+		})
+	}
+}

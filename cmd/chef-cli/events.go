@@ -183,10 +183,7 @@ func matchesEventFilter(ev telemetryEvent, eventType, jobID string) bool {
 	if eventType != "" && ev.Type != eventType {
 		return false
 	}
-	if jobID != "" && eventJobID(ev) != jobID {
-		return false
-	}
-	return true
+	return jobID == "" || eventJobID(ev) == jobID
 }
 
 func eventJobID(ev telemetryEvent) string {
@@ -359,11 +356,12 @@ func parseSSELine(line string, frame *sseFrame, state *eventStreamState) {
 		frame.hasData = true
 	case "retry":
 		if ms, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && ms > 0 {
-			d := time.Duration(ms) * time.Millisecond
-			if d > maxFollowBackoff {
-				d = maxFollowBackoff
+			const maxRetryMS = int64(maxFollowBackoff / time.Millisecond)
+			if ms >= maxRetryMS {
+				state.retryDelay = maxFollowBackoff
+			} else {
+				state.retryDelay = time.Duration(ms) * time.Millisecond
 			}
-			state.retryDelay = d
 		}
 	}
 }
