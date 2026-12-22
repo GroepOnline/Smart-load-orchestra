@@ -335,6 +335,7 @@ func NewLogger(level slog.Level, w io.Writer) *slog.Logger {
 // sanitizeLogValue strips carriage returns and line feeds from untrusted
 // request fields before structured logging to prevent log-injection.
 func sanitizeLogValue(s string) string {
+	s = ScrubString(s)
 	s = strings.ReplaceAll(s, "\r", "")
 	s = strings.ReplaceAll(s, "\n", "")
 	return s
