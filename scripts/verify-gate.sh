@@ -176,13 +176,6 @@ check_secrets_and_hygiene() {
   fi
   rm -f "$tmp_files"
 
-  if command -v gitleaks >/dev/null 2>&1; then
-    gitleaks detect --source . --no-banner --redact --no-git
-    printf 'PASS: gitleaks\n'
-  else
-    printf 'INFO: gitleaks not installed on PATH; built-in POSIX secret scan passed\n'
-  fi
-
   if [ -x "tools/check-agents-md.sh" ]; then
     tools/check-agents-md.sh
   fi
@@ -198,15 +191,13 @@ check_secrets_and_hygiene() {
     fi
     tools/check-tooling-hygiene.sh
   fi
-  if command -v yq >/dev/null 2>&1; then
-    if [ -f ".pre-commit-config.yaml" ]; then
-      yq '.' .pre-commit-config.yaml >/dev/null
+  if [ -f "tools/check-hygiene.sh" ]; then
+    if [ ! -x "tools/check-hygiene.sh" ]; then
+      die "tools/check-hygiene.sh exists but is not executable (chmod +x)"
     fi
-    for wf in .github/workflows/*.yml; do
-      [ -f "$wf" ] || continue
-      yq '.' "$wf" >/dev/null
-    done
-    printf 'PASS: yaml-hygiene\n'
+    tools/check-hygiene.sh
+  elif [ -f "GNUmakefile" ]; then
+    die "tools/check-hygiene.sh is missing"
   fi
   printf 'PASS: secret-and-hygiene\n'
 }

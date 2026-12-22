@@ -136,7 +136,7 @@ func (v ValkeyInstance) Restart(t *testing.T) {
 	if err := v.Container.Start(t.Context()); err != nil {
 		t.Fatalf("start valkey: %v", err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := TestDeadline(10 * time.Second)
 	var endpoint string
 	for {
 		var err error
@@ -389,8 +389,8 @@ func StartControlPlanesWithEnv(t *testing.T, valkeyAddr, issuer, jwksURL, intros
 // process reports ready instead of racing the fail-closed boundary.
 func awaitControlReady(t *testing.T, base, logPath string, stopped <-chan struct{}, earlyExit func() error) {
 	t.Helper()
-	client := &http.Client{Timeout: 500 * time.Millisecond}
-	deadline := time.Now().Add(10 * time.Second)
+	client := &http.Client{Timeout: ScaledTimeout(3 * time.Second)}
+	deadline := TestDeadline(15 * time.Second)
 	last := "no readiness response yet"
 	for {
 		select {
@@ -461,7 +461,8 @@ func controlProcessEnv(valkeyAddr, issuer, jwksURL, introspectionURL string, ext
 // bounded to 15 seconds, exiting early when the process dies first.
 func AwaitControl(t *testing.T, logPath string, stopped <-chan struct{}, earlyExit func() error) string {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	timeout := ScaledTimeout(15 * time.Second)
+	deadline := time.Now().Add(timeout)
 	for {
 		select {
 		case <-stopped:
@@ -471,7 +472,7 @@ func AwaitControl(t *testing.T, logPath string, stopped <-chan struct{}, earlyEx
 		}
 		if time.Now().After(deadline) {
 			data, _ := os.ReadFile(logPath)
-			t.Fatalf("chef-server did not report listening within 15s\n%s", data)
+			t.Fatalf("chef-server did not report listening within %s\n%s", timeout, data)
 		}
 		if data, err := os.ReadFile(logPath); err == nil {
 			if addr := ListeningAddr(data); addr != "" {

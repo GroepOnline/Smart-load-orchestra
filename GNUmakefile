@@ -77,6 +77,7 @@ verify-hygiene:
 	go run ./tools/check-file-budgets
 	tools/check-todo-debt.sh
 	tools/check-tooling-hygiene.sh
+	tools/check-hygiene.sh
 
 hooks-install:
 	scripts/verify-gate.sh install-hooks

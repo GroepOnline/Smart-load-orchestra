@@ -34,58 +34,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install gitleaks, yq, and promtool
-        run: |
-          set -euo pipefail
-          version="8.30.1"
-          sha256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
-          yq_version="4.54.3"
-          yq_sha256="129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973"
-          prom_version="3.4.0"
-          prom_sha256="e9d80c21f9c4aeefebcc1ab909b1a0cbaaa0950c22ae34cdeda9143ac2392a46"
-          tmpdir="$(mktemp -d)"
-          trap 'rm -rf "$tmpdir"' EXIT
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" -o "${tmpdir}/gitleaks.tar.gz"
-          echo "${sha256}  ${tmpdir}/gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf "${tmpdir}/gitleaks.tar.gz" -C "${tmpdir}" gitleaks
-          curl -sSfL "https://github.com/mikefarah/yq/releases/download/v${yq_version}/yq_linux_amd64" -o "${tmpdir}/yq"
-          echo "${yq_sha256}  ${tmpdir}/yq" | sha256sum -c -
-          curl -sSfL "https://github.com/prometheus/prometheus/releases/download/v${prom_version}/prometheus-${prom_version}.linux-amd64.tar.gz" -o "${tmpdir}/prometheus.tar.gz"
-          echo "${prom_sha256}  ${tmpdir}/prometheus.tar.gz" | sha256sum -c -
-          tar -xzf "${tmpdir}/prometheus.tar.gz" -C "${tmpdir}" "prometheus-${prom_version}.linux-amd64/promtool"
-          bin_dir="${RUNNER_TEMP}/bin"
-          mkdir -p "${bin_dir}"
-          install -m 0755 "${tmpdir}/gitleaks" "${bin_dir}/gitleaks"
-          install -m 0755 "${tmpdir}/yq" "${bin_dir}/yq"
-          install -m 0755 "${tmpdir}/prometheus-${prom_version}.linux-amd64/promtool" "${bin_dir}/promtool"
-          echo "${bin_dir}" >> "$GITHUB_PATH"
-          "${bin_dir}/gitleaks" version
-          "${bin_dir}/yq" --version
-          "${bin_dir}/promtool" --version
-
-      - name: Secret scanning (gitleaks)
+      - name: Shared hygiene checks (gitleaks, yq, promtool)
         env:
           BASE_REF: ${{ github.base_ref }}
           BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          # Only judge the commits this change adds. fetch-depth: 0 leaves every
-          # branch in the clone, and an unscoped scan fails a pull request for a
-          # secret that lives on an unrelated branch.
-          range=""
-          if [ -n "${BASE_REF}" ] && git rev-parse --verify --quiet "origin/${BASE_REF}" >/dev/null; then
-            range="origin/${BASE_REF}..HEAD"
-          elif [ -n "${BEFORE_SHA}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ] \
-            && git rev-parse --verify --quiet "${BEFORE_SHA}^{commit}" >/dev/null; then
-            range="${BEFORE_SHA}..HEAD"
-          fi
-          if [ -z "${range}" ]; then
-            echo "no comparable range; scanning full history"
-            gitleaks detect --source . --no-banner --redact
-          else
-            echo "scanning ${range}"
-            gitleaks detect --source . --no-banner --redact --log-opts="${range}"
-          fi
+        run: tools/check-hygiene.sh --gitleaks-mode=ci
 
       - name: AGENTS.md contract
         run: tools/check-agents-md.sh
@@ -110,17 +63,3 @@ jobs:
 
       - name: Tooling hygiene (script modes, workflow permissions, linters)
         run: tools/check-tooling-hygiene.sh
-
-      - name: Validate YAML configs
-        run: |
-          "${RUNNER_TEMP}/bin/yq" '.' .pre-commit-config.yaml >/dev/null
-          for file in .github/workflows/*.yml configs/observability/*.yaml; do
-            "${RUNNER_TEMP}/bin/yq" '.' "$file" >/dev/null
-          done
-          echo "YAML OK"
-
-      - name: Validate Prometheus alert rules
-        run: |
-          "${RUNNER_TEMP}/bin/promtool" check rules \
-            configs/observability/alerts.yaml \
-            configs/observability/alerts-relay.yaml
