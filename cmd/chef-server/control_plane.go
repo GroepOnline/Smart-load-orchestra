@@ -101,15 +101,18 @@ type controlPlaneFile struct {
 		TimeoutMS int64 `json:"timeout_ms"`
 	} `json:"waitaof"`
 	Auth struct {
-		Audience                  string   `json:"audience"`
-		CompatibilityAudiences    []string `json:"compatibility_audiences"`
-		JWTMaxTTLSec              int64    `json:"jwt_max_ttl_sec"`
-		IntrospectionTimeoutMS    int64    `json:"introspection_timeout_ms"`
-		IntrospectionMaxBodyBytes int64    `json:"introspection_max_body_bytes"`
-		JWKSTimeoutMS             int64    `json:"jwks_timeout_ms"`
-		JWKSMaxDocumentBytes      int64    `json:"jwks_max_document_bytes"`
-		JWKSMaxKeys               int      `json:"jwks_max_keys"`
-		JWKSMinRefreshIntervalMS  int64    `json:"jwks_min_refresh_interval_ms"`
+		Audience                         string   `json:"audience"`
+		CompatibilityAudiences           []string `json:"compatibility_audiences"`
+		JWTMaxTTLSec                     int64    `json:"jwt_max_ttl_sec"`
+		IntrospectionTimeoutMS           int64    `json:"introspection_timeout_ms"`
+		IntrospectionMaxBodyBytes        int64    `json:"introspection_max_body_bytes"`
+		IntrospectionCacheTTLMS          int64    `json:"introspection_cache_ttl_ms"`
+		IntrospectionCacheMaxEntries     int      `json:"introspection_cache_max_entries"`
+		IntrospectionRevocationKeyPrefix string   `json:"introspection_revocation_key_prefix"`
+		JWKSTimeoutMS                    int64    `json:"jwks_timeout_ms"`
+		JWKSMaxDocumentBytes             int64    `json:"jwks_max_document_bytes"`
+		JWKSMaxKeys                      int      `json:"jwks_max_keys"`
+		JWKSMinRefreshIntervalMS         int64    `json:"jwks_min_refresh_interval_ms"`
 	} `json:"auth"`
 	ILB struct {
 		EWMADecay               float64          `json:"ewma_decay"`
@@ -202,7 +205,7 @@ func validateControlPlaneSecrets(cfg controlPlaneFile) error {
 			return fmt.Errorf("control plane config auth.compatibility_audiences entries must be non-empty non-wildcard audiences")
 		}
 	}
-	return nil
+	return validateControlPlaneAuthCache(cfg)
 }
 
 func loadControlPlaneFile(path string) (controlPlaneFile, error) {
@@ -521,26 +524,9 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 	if err != nil {
 		return nil, err
 	}
-	var introspector *auth.Introspector
-	if url := os.Getenv("CHEF_AUTH_INTROSPECT_URL"); url != "" {
-		clientID, clientSecret, authMethod, err := readIntrospectAuthFromEnv()
-		if err != nil {
-			return nil, err
-		}
-		introspector, err = auth.NewIntrospector(auth.IntrospectorConfig{
-			URL:                    url,
-			Client:                 client,
-			Timeout:                time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
-			MaxBodyBytes:           cfg.Auth.IntrospectionMaxBodyBytes,
-			Audience:               cfg.Auth.Audience,
-			CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
-			ClientID:               clientID,
-			ClientSecret:           clientSecret,
-			AuthMethod:             authMethod,
-		})
-		if err != nil {
-			return nil, err
-		}
+	introspector, err := buildIntrospectorFromEnv(cfg, client)
+	if err != nil {
+		return nil, err
 	}
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
 }
@@ -572,7 +558,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if pin == nil {
 		return nodePlaneRuntime{}, fmt.Errorf("node plane requires a Valkey durability pin")
 	}
-	authenticator, err := nodePlaneAuthenticator(cfg, contract)
+	authenticator, err := nodePlaneAuthenticatorWithPin(cfg, contract, pin)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
@@ -661,36 +647,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 }
 
 func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (auth.Authenticator, error) {
-	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
-	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
-	if issuer == "" || jwksURL == "" {
-		return nil, fmt.Errorf("node plane requires CHEF_BOOTSTRAP_OIDC_ISSUER and CHEF_BOOTSTRAP_OIDC_JWKS_URL")
-	}
-	httpClient, err := httpclient.New("server", version)
-	if err != nil {
-		return nil, err
-	}
-	jwks, err := auth.NewHTTPJWKSSource(auth.HTTPJWKSSource{
-		URL:              jwksURL,
-		Client:           httpClient,
-		Timeout:          time.Duration(cfg.Auth.JWKSTimeoutMS) * time.Millisecond,
-		MaxDocumentBytes: cfg.Auth.JWKSMaxDocumentBytes,
-		MaxKeys:          cfg.Auth.JWKSMaxKeys,
-	})
-	if err != nil {
-		return nil, err
-	}
-	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
-		Audience:               cfg.Auth.Audience,
-		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
-		Issuer:                 issuer,
-		MaxTokenTTL:            time.Duration(contract.NodeJWTMaxTTLSec) * time.Second,
-		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return auth.NewNodeAuthenticator(verifier, nil)
+	return nodePlaneAuthenticatorWithPin(cfg, contract, nil)
 }
 
 func defaultedControlPlaneConfigPath(controlConfig string) string {

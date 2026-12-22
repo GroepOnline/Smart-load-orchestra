@@ -46,13 +46,23 @@ func (f AuthenticatorFunc) Authenticate(ctx context.Context, r *http.Request, to
 }
 
 // NodeAuthenticator authenticates plane 2: a locally verified JWT whose
-// subject must equal the request's bound subject (jwt.sub == path.sysId).
+// subject must equal the request's bound subject (jwt.sub == path.sysId),
+// optionally backed by RFC 7662 token introspection and a bounded short-TTL
+// positive cache when CHEF_AUTH_INTROSPECT_URL is configured.
 type NodeAuthenticator struct {
 	// Verifier performs the local JWKS JWT verification.
 	Verifier *Verifier
 	// Subject extracts the path-bound subject, e.g. PathValueSubject("sysId").
 	// Nil means no subject binding.
 	Subject SubjectExtractor
+	// Introspector, when non-nil, enforces live token revocation via RFC 7662.
+	Introspector *Introspector
+	// Cache, when non-nil, caches positive introspection results by SHA-256
+	// token digest for routine requests.
+	Cache *IntrospectionCache
+	// BypassCache reports whether a request must skip the positive cache and
+	// perform live introspection (e.g. credential, presign, and ticket routes).
+	BypassCache func(*http.Request) bool
 }
 
 // NewNodeAuthenticator validates the authenticator configuration.
@@ -63,28 +73,116 @@ func NewNodeAuthenticator(verifier *Verifier, subject SubjectExtractor) (*NodeAu
 	return &NodeAuthenticator{Verifier: verifier, Subject: subject}, nil
 }
 
-// Authenticate implements Authenticator.
-func (a *NodeAuthenticator) Authenticate(ctx context.Context, r *http.Request, token string) (*Principal, error) {
-	expected := ""
-	if a.Subject != nil {
-		subject, err := a.Subject(r)
-		if err != nil {
-			if errors.Is(err, ErrSubjectMismatch) {
-				return nil, err
-			}
-			return nil, fmt.Errorf("%w: %w", ErrToken, err)
-		}
-		if subject == "" {
-			return nil, fmt.Errorf("%w: bound subject is empty", ErrSubjectMismatch)
-		}
-		expected = subject
-	}
-	p, err := a.Verifier.Verify(ctx, token, expected)
+// NewNodeAuthenticatorWithIntrospection constructs a NodeAuthenticator that
+// validates JWTs locally via JWKS and, when intro is non-nil, enforces token
+// revocation using optional positive caching and route-level cache bypass.
+func NewNodeAuthenticatorWithIntrospection(
+	verifier *Verifier,
+	subject SubjectExtractor,
+	intro *Introspector,
+	cache *IntrospectionCache,
+	bypass func(*http.Request) bool,
+) (*NodeAuthenticator, error) {
+	a, err := NewNodeAuthenticator(verifier, subject)
 	if err != nil {
 		return nil, err
 	}
-	p.Method = MethodNodeJWT
-	return p, nil
+	a.Introspector = intro
+	a.Cache = cache
+	a.BypassCache = bypass
+	return a, nil
+}
+
+// Authenticate implements Authenticator.
+func (a *NodeAuthenticator) Authenticate(ctx context.Context, r *http.Request, token string) (*Principal, error) {
+	expected, err := a.expectedSubject(r)
+	if err != nil {
+		return nil, err
+	}
+	local, err := a.Verifier.Verify(ctx, token, expected)
+	if err != nil {
+		return nil, err
+	}
+	local.Method = MethodNodeJWT
+	if a.Introspector == nil {
+		return local, nil
+	}
+	return a.authenticateWithIntrospection(ctx, r, token, local)
+}
+
+func (a *NodeAuthenticator) expectedSubject(r *http.Request) (string, error) {
+	if a.Subject == nil {
+		return "", nil
+	}
+	subject, err := a.Subject(r)
+	if err != nil {
+		if errors.Is(err, ErrSubjectMismatch) {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: %w", ErrToken, err)
+	}
+	if subject == "" {
+		return "", fmt.Errorf("%w: bound subject is empty", ErrSubjectMismatch)
+	}
+	return subject, nil
+}
+
+func (a *NodeAuthenticator) authenticateWithIntrospection(
+	ctx context.Context,
+	r *http.Request,
+	token string,
+	local *Principal,
+) (*Principal, error) {
+	bypass := r == nil || (a.BypassCache != nil && a.BypassCache(r))
+	if !bypass {
+		if cached, hit, err := a.cachedNodePrincipal(ctx, token, local.Subject); hit {
+			return cached, err
+		}
+	}
+	introPrincipal, err := a.Introspector.Introspect(ctx, token)
+	switch {
+	case err == nil:
+		return a.finishIntrospectedPrincipal(token, local, introPrincipal, bypass)
+	case errors.Is(err, ErrTokenInactive):
+		a.Cache.Evict(token)
+		return nil, err
+	case errors.Is(err, ErrIntrospectionUnavailable):
+		if r == nil || isMutating(r.Method) {
+			return nil, err
+		}
+		return local, nil
+	default:
+		return nil, err
+	}
+}
+
+func (a *NodeAuthenticator) cachedNodePrincipal(ctx context.Context, token, expectedSub string) (*Principal, bool, error) {
+	cached, ok := a.Cache.Get(ctx, token)
+	if !ok {
+		return nil, false, nil
+	}
+	if cached.Subject != expectedSub {
+		a.Cache.Evict(token)
+		return nil, true, fmt.Errorf("%w: cached introspection subject mismatch", ErrSubjectMismatch)
+	}
+	return cached, true, nil
+}
+
+func (a *NodeAuthenticator) finishIntrospectedPrincipal(
+	token string,
+	local, introPrincipal *Principal,
+	bypass bool,
+) (*Principal, error) {
+	if introPrincipal.Subject != local.Subject {
+		return nil, fmt.Errorf("%w: introspection subject mismatch", ErrSubjectMismatch)
+	}
+	if !local.ExpiresAt.IsZero() && (introPrincipal.ExpiresAt.IsZero() || local.ExpiresAt.Before(introPrincipal.ExpiresAt)) {
+		introPrincipal.ExpiresAt = local.ExpiresAt
+	}
+	if !bypass {
+		a.Cache.Set(token, introPrincipal)
+	}
+	return introPrincipal, nil
 }
 
 // bearerToken extracts the RFC 6750 bearer credential from Authorization.
