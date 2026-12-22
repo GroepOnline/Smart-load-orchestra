@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
@@ -90,7 +91,16 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
-	handler, err := telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes)
+	var handlerOpts []telemetryapi.HandlerOption
+	ingestHandler, err := buildSpoorEventIngest(cfg, entities, dispatcher)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
+	if ingestHandler != nil {
+		handlerOpts = append(handlerOpts, telemetryapi.WithEventIngest(ingestHandler))
+	}
+	handler, err := telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes, handlerOpts...)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err
@@ -101,6 +111,56 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		return nil, nil, err
 	}
 	return handler, authResolver, nil
+}
+
+func buildSpoorEventIngest(cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher) (http.Handler, error) {
+	secrets, err := readIngestSecretsFromEnv()
+	if err != nil || len(secrets) == 0 {
+		return nil, err
+	}
+	verifier, err := webhook.NewSigner(secrets)
+	if err != nil {
+		return nil, fmt.Errorf("telemetry plane: invalid ingest signing secret: %w", err)
+	}
+	subs, err := webhook.NewEntitySubscriptionSource(entities, cfg.MaxPageLimit)
+	if err != nil {
+		return nil, err
+	}
+	return webhook.NewIngestHandler(webhook.IngestConfig{
+		Deliverer:               dispatcher,
+		Subscriptions:           subs,
+		Verifier:                verifier,
+		MaxBodyBytes:            cfg.WAF.MaxBodyBytes,
+		MaxDeliveryAttempts:     cfg.jobCancellationMaxAttempts(),
+		MaxConcurrentDeliveries: max(cfg.DefaultPageLimit, 1),
+	})
+}
+
+func readIngestSecretsFromEnv() ([]string, error) {
+	raw := strings.TrimRight(os.Getenv("CHEF_SPOOR_INGEST_SECRET"), " \t\r\n")
+	if raw == "" {
+		if file := strings.TrimSpace(os.Getenv("CHEF_SPOOR_INGEST_SECRET_FILE")); file != "" {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				return nil, fmt.Errorf("telemetry plane: read CHEF_SPOOR_INGEST_SECRET_FILE: %w", err)
+			}
+			raw = strings.TrimRight(string(data), " \t\r\n")
+			if raw == "" {
+				return nil, fmt.Errorf("telemetry plane: CHEF_SPOOR_INGEST_SECRET_FILE is empty")
+			}
+		}
+	}
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	secrets := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			secrets = append(secrets, trimmed)
+		}
+	}
+	return secrets, nil
 }
 
 func wrapNodePlaneHandler(svc *nodeapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile) (http.Handler, error) {
