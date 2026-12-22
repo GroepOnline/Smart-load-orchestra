@@ -187,6 +187,9 @@ func (c *EnrollmentClient) GetEnrollment(ctx context.Context, regID string) (Reg
 	if err := validateRegistrationResponse(reg); err != nil {
 		return Registration{}, err
 	}
+	if reg.ID != regID {
+		return Registration{}, errors.New("enrollment response registration ID mismatch")
+	}
 	return reg, nil
 }
 

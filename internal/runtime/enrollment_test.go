@@ -259,3 +259,14 @@ func (s *rotatingTokenSource) Invalidate(failed string) bool {
 	}
 	return false
 }
+
+func TestGetEnrollmentRejectsMismatchedRegistration(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"reg_02","status":"approved","system_id":"sys_02"}`))
+	}))
+	defer srv.Close()
+	c := newTestEnrollmentClient(t, srv)
+	if _, err := c.GetEnrollment(t.Context(), "reg_01"); err == nil {
+		t.Fatal("accepted another registration's approval")
+	}
+}
