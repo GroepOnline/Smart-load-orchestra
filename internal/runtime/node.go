@@ -319,19 +319,19 @@ func (c *NodeClient) IssueTicket(ctx context.Context) (Ticket, error) {
 // OpenOfferChannel mints a ticket and opens the node channel with endpoint
 // fallback. The ticket is carried as a WebSocket subprotocol, never in a URL.
 func (c *NodeClient) OpenOfferChannel(ctx context.Context) (*websocket.Conn, error) {
-	ticket, err := c.IssueTicket(ctx)
+	callCtx, cancelCall := context.WithTimeout(ctx, c.timeout)
+	defer cancelCall()
+	ticket, err := c.IssueTicket(callCtx)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: issue node channel ticket: %w", err)
 	}
-	dialParentCtx, cancelDialParent := context.WithTimeout(ctx, c.timeout)
-	defer cancelDialParent()
 	failures := make([]error, 0, len(c.endpoints))
 	for i, endpoint := range c.endpoints {
 		wsURL, err := websocketEndpoint(endpoint, "/v1/node/"+c.sysID+"/channel")
 		if err != nil {
 			return nil, err
 		}
-		dialCtx, cancelDial := endpointAttemptContext(dialParentCtx, c.timeout, len(c.endpoints)-i)
+		dialCtx, cancelDial := endpointAttemptContext(callCtx, c.timeout, len(c.endpoints)-i)
 		conn, res, err := httpclient.Dial(dialCtx, wsURL, "runner", c.version, "ticket."+ticket.Ticket)
 		cancelDial()
 		if err == nil {
@@ -341,7 +341,7 @@ func (c *NodeClient) OpenOfferChannel(ctx context.Context) (*websocket.Conn, err
 			return nil, fmt.Errorf("runtime: node channel rejected with HTTP %d", res.StatusCode)
 		}
 		failures = append(failures, fmt.Errorf("%s: %w", endpoint, err))
-		if dialParentCtx.Err() != nil {
+		if callCtx.Err() != nil {
 			break
 		}
 	}

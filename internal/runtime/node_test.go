@@ -1001,3 +1001,54 @@ func TestNodeClientSingleEndpointRetainsFullTimeout(t *testing.T) {
 		t.Fatalf("single-endpoint heartbeat truncated before %v timeout: %v", timeout, err)
 	}
 }
+
+func TestNodeClientOpenOfferChannelSharesTimeoutAcrossTicketAndDial(t *testing.T) {
+	const (
+		timeout     = 200 * time.Millisecond
+		ticketDelay = 120 * time.Millisecond
+	)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/ws-ticket") {
+			timer := time.NewTimer(ticketDelay)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ticket":"tk_shared","expires_at":"2026-12-22T12:00:00Z"}`))
+			return
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	c, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{srv.URL},
+		SystemID:         "sys_01",
+		Token:            "tok",
+		Version:          "1.0.0",
+		MaxResponseBytes: testNodeResponseBytes,
+		RequestTimeout:   timeout,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	_, err = c.OpenOfferChannel(context.Background())
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected OpenOfferChannel to fail when WebSocket dial stalls")
+	}
+	// Without a shared deadline, ticketDelay (120ms) + dial timeout (200ms) >= 320ms.
+	if elapsed >= timeout+ticketDelay-20*time.Millisecond {
+		t.Fatalf("OpenOfferChannel took %v; expected shared %v timeout across ticket and dial", elapsed, timeout)
+	}
+}

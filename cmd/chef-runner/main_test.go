@@ -866,26 +866,62 @@ func TestNodeClientRequestTimeout(t *testing.T) {
 		HeartbeatIntervalMs: 5000,
 		FailoverBudgetMs:    15000,
 		RunningLeaseTTLMs:   45000,
+		SelfFenceMarginMs:   5000,
 	}
 	if got := nodeClientRequestTimeout(bootstrap, 1); got != 45*time.Second {
 		t.Fatalf("single-endpoint timeout = %v; want 45s", got)
 	}
-	if got := nodeClientRequestTimeout(bootstrap, 2); got != 15*time.Second {
-		t.Fatalf("multi-endpoint timeout = %v; want 15s (FailoverBudgetMs)", got)
+	if got := nodeClientRequestTimeout(bootstrap, 2); got != 40*time.Second {
+		t.Fatalf("multi-endpoint timeout = %v; want 40s (RunningLeaseTTLMs - SelfFenceMarginMs)", got)
 	}
 
-	noFailover := bootstrap
-	noFailover.FailoverBudgetMs = 0
-	if got := nodeClientRequestTimeout(noFailover, 2); got != 5*time.Second {
-		t.Fatalf("multi-endpoint zero-failover timeout = %v; want 5s (HeartbeatIntervalMs)", got)
+	noMargin := bootstrap
+	noMargin.SelfFenceMarginMs = 0
+	if got := nodeClientRequestTimeout(noMargin, 2); got != 45*time.Second {
+		t.Fatalf("multi-endpoint zero-margin timeout = %v; want 45s (RunningLeaseTTLMs)", got)
 	}
 
-	smallFailover := runtime.RuntimePolicy{
-		HeartbeatIntervalMs: 20,
-		FailoverBudgetMs:    10,
-		RunningLeaseTTLMs:   120,
+	smallHeartbeat := runtime.RuntimePolicy{
+		HeartbeatIntervalMs: 100,
+		FailoverBudgetMs:    100,
+		RunningLeaseTTLMs:   15000,
+		SelfFenceMarginMs:   20,
 	}
-	if got := nodeClientRequestTimeout(smallFailover, 2); got != 20*time.Millisecond {
-		t.Fatalf("multi-endpoint small-failover timeout = %v; want 20ms (HeartbeatIntervalMs)", got)
+	if got := nodeClientRequestTimeout(smallHeartbeat, 2); got != 14980*time.Millisecond {
+		t.Fatalf("multi-endpoint small-heartbeat timeout = %v; want 14980ms", got)
+	}
+}
+
+func TestBuildNodeClientMultiEndpointAllowsSlowSecondaryWithinLease(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		timer := time.NewTimer(120 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"lease_expires_at":"2026-12-22T12:00:00Z","fence_token":1,"cancel_requested":false}`))
+	}))
+	defer srv.Close()
+
+	in := attemptCLIInput{
+		endpointsRaw: "http://127.0.0.1:1," + srv.URL,
+		systemID:     "sys_01",
+		policy: runtime.RuntimePolicy{
+			HeartbeatIntervalMs:  100,
+			FailoverBudgetMs:     100,
+			RunningLeaseTTLMs:    15000,
+			SelfFenceMarginMs:    20,
+			NodeMaxResponseBytes: 65536,
+		},
+	}
+	client, err := buildNodeClient(in, auth.NewStaticTokenSource("tok"))
+	if err != nil {
+		t.Fatalf("buildNodeClient: %v", err)
+	}
+	if _, err := client.RenewLease(context.Background(), "att_01", 1); err != nil {
+		t.Fatalf("RenewLease against healthy secondary within RunningLeaseTTLMs failed: %v", err)
 	}
 }
