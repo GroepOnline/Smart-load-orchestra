@@ -281,10 +281,7 @@ func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg control
 	if err != nil {
 		return report, err
 	}
-	if _, err := entities.BackfillJobSecondaryIndexes(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
-		return report, err
-	}
-	if _, err := entities.BackfillRegistrationStatusIndexes(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
+	if err := backfillControlPlaneSecondaryIndexes(ctx, entities, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
 		return report, err
 	}
 	return report, nil

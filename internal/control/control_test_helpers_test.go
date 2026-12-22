@@ -196,6 +196,8 @@ type memStore struct {
 	jobFilterIdx        map[string]map[string]struct{}
 	regStatusIdx        map[domain.RegistrationStatus]map[string]struct{}
 	regStatusBackfilled bool
+	sysPoolIdx          map[string]map[string]struct{}
+	rulePoolIdx         map[string]map[string]struct{}
 	prBarriers          map[string]memPullRequestAdmissionBarrier
 	prReports           map[string]memPullRequestCancellationReport
 	// jobConcurrencyActivated mirrors the durable cutover marker; the
@@ -240,6 +242,8 @@ func newMemStore(clock domain.Clock) *memStore {
 		jobDedupeIdx:            make(map[string]map[string]struct{}),
 		jobFilterIdx:            make(map[string]map[string]struct{}),
 		regStatusIdx:            make(map[domain.RegistrationStatus]map[string]struct{}),
+		sysPoolIdx:              make(map[string]map[string]struct{}),
+		rulePoolIdx:             make(map[string]map[string]struct{}),
 		prBarriers:              make(map[string]memPullRequestAdmissionBarrier),
 		prReports:               make(map[string]memPullRequestCancellationReport),
 		jobConcurrencyActivated: true,
@@ -1119,6 +1123,91 @@ func (m *memStore) BackfillRegistrationStatusIndexes(_ context.Context, scanLimi
 	}
 	m.regStatusBackfilled = true
 	return report, nil
+}
+
+func (m *memStore) syncMemPoolIdx(idx map[string]map[string]struct{}, kind domain.EntityKind, id, prevPoolID, nextPoolID string) error {
+	if _, err := redisstore.EntitySlotKey(kind, id); err != nil {
+		return err
+	}
+	if prevPoolID == "" && nextPoolID == "" {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if prevPoolID != "" && prevPoolID != nextPoolID {
+		if set := idx[prevPoolID]; set != nil {
+			delete(set, id)
+		}
+	}
+	if nextPoolID != "" {
+		if idx[nextPoolID] == nil {
+			idx[nextPoolID] = make(map[string]struct{})
+		}
+		idx[nextPoolID][id] = struct{}{}
+	}
+	return nil
+}
+
+func (m *memStore) SyncSystemPoolIndex(_ context.Context, id, prevPoolID, nextPoolID string) error {
+	return m.syncMemPoolIdx(m.sysPoolIdx, domain.KindSystem, id, prevPoolID, nextPoolID)
+}
+
+func (m *memStore) ListSystemPoolIDs(_ context.Context, poolID, cursor string, limit int) ([]string, string, error) {
+	if _, err := redisstore.SystemPoolIndexKey(poolID); err != nil {
+		return nil, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return scanMemStringSet(m.sysPoolIdx[poolID], cursor, limit)
+}
+
+func (m *memStore) LoadSystemsBatch(_ context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	return m.loadEntitiesBatch(domain.KindSystem, ids)
+}
+
+func (m *memStore) PruneSystemPoolIDs(_ context.Context, poolID string, systemIDs ...string) error {
+	if _, err := redisstore.SystemPoolIndexKey(poolID); err != nil {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if set := m.sysPoolIdx[poolID]; set != nil {
+		for _, id := range systemIDs {
+			delete(set, id)
+		}
+	}
+	return nil
+}
+
+func (m *memStore) SyncRulePoolIndex(_ context.Context, id, prevPoolID, nextPoolID string) error {
+	return m.syncMemPoolIdx(m.rulePoolIdx, domain.KindRule, id, prevPoolID, nextPoolID)
+}
+
+func (m *memStore) ListRulePoolIDs(_ context.Context, poolID, cursor string, limit int) ([]string, string, error) {
+	if _, err := redisstore.RulePoolIndexKey(poolID); err != nil {
+		return nil, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return scanMemStringSet(m.rulePoolIdx[poolID], cursor, limit)
+}
+
+func (m *memStore) LoadRulesBatch(_ context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	return m.loadEntitiesBatch(domain.KindRule, ids)
+}
+
+func (m *memStore) PruneRulePoolIDs(_ context.Context, poolID string, ruleIDs ...string) error {
+	if _, err := redisstore.RulePoolIndexKey(poolID); err != nil {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if set := m.rulePoolIdx[poolID]; set != nil {
+		for _, id := range ruleIDs {
+			delete(set, id)
+		}
+	}
+	return nil
 }
 
 func (m *memStore) LoadTenantJobCounts(_ context.Context, tenantID string) (queued, active int64, err error) {
