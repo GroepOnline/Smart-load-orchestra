@@ -44,6 +44,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	runAttempt := fs.String("run-attempt", "", "execute one explicitly assigned attempt and exit")
 	runNext := fs.Bool("run-next", false, "discover the next offered attempt through the node channel, execute it and exit")
 	daemonMode := fs.Bool("daemon", false, "run continuously, sending idle heartbeats and executing offered attempts until signaled")
+	enrollFlags := registerEnrollFlags(fs)
 	deriveJobCommand := fs.Bool("derive-job-command", false, "derive the exact command and repository checkout from canonical job impact")
 	workspaceRoot := fs.String("workspace-root", "", "absolute root for fresh per-attempt execution workspaces")
 	gitBaseURL := fs.String("git-base-url", "", "git remote base URL or absolute mirror root used to resolve owner/repo")
@@ -89,8 +90,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *daemonMode, *deriveJobCommand, *showVersion, *checkPSI, *validateTimers, stderr); done {
+	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *daemonMode, *deriveJobCommand, *showVersion, *checkPSI, *validateTimers, *enrollFlags.enabled, stderr); done {
 		return code
+	}
+
+	oauthIn := oauthCLIInput{
+		tokenURL: *oauthTokenURL, clientID: *oauthClientID, clientSecretFile: *oauthClientSecretFile,
+		privateKeyFile: *oauthPrivateKeyFile, privateKeyID: *oauthPrivateKeyID,
+		authMethod: *oauthAuthMethod, resource: *oauthResource, scope: *oauthScope,
 	}
 
 	switch {
@@ -99,22 +106,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case *checkPSI:
 		return checkPSIAction(*psiRoot, stdout, stderr)
+	case *enrollFlags.enabled:
+		return runEnrollAction(fs, stdout, stderr, *nodeEndpoints, *tokenFile, oauthIn,
+			*cpuMillis, *memoryBytes, *diskBytes, *nodeResponseBytes, enrollFlags)
 	case *daemonMode:
-		oauthIn := oauthCLIInput{
-			tokenURL: *oauthTokenURL, clientID: *oauthClientID, clientSecretFile: *oauthClientSecretFile,
-			privateKeyFile: *oauthPrivateKeyFile, privateKeyID: *oauthPrivateKeyID,
-			authMethod: *oauthAuthMethod, resource: *oauthResource, scope: *oauthScope,
-		}
 		return runDaemonAction(fs, stdin, stdout, stderr, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
 			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	case *runAttempt != "" || *runNext:
-		oauthIn := oauthCLIInput{
-			tokenURL: *oauthTokenURL, clientID: *oauthClientID, clientSecretFile: *oauthClientSecretFile,
-			privateKeyFile: *oauthPrivateKeyFile, privateKeyID: *oauthPrivateKeyID,
-			authMethod: *oauthAuthMethod, resource: *oauthResource, scope: *oauthScope,
-		}
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes, *runNext,
@@ -126,18 +126,23 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, daemonMode, deriveJobCommand, showVersion, checkPSI, validateTimers bool, stderr io.Writer) (int, bool) {
+func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, daemonMode, deriveJobCommand, showVersion, checkPSI, validateTimers, enrollMode bool, stderr io.Writer) (int, bool) {
 	if code, done := validateRunnerPositionalCommand(fs, runAttempt, runNext, daemonMode, deriveJobCommand, stderr); done {
 		return code, true
 	}
-	actions := countRunnerActions(showVersion, checkPSI, validateTimers, runAttempt != "", runNext, daemonMode)
+	actions := countRunnerActions(showVersion, checkPSI, validateTimers, runAttempt != "", runNext, daemonMode, enrollMode)
 	if actions == 0 {
-		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers, --run-attempt, --run-next or --daemon\n")
+		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers, --enroll, --run-attempt, --run-next or --daemon\n")
 		fs.Usage()
 		return 2, true
 	}
 	if actions > 1 {
 		report(stderr, "chef-runner: action flags are mutually exclusive\n")
+		fs.Usage()
+		return 2, true
+	}
+	if err := validateEnrollOnlyFlags(fs, enrollMode); err != nil {
+		report(stderr, "chef-runner: %v\n", err)
 		fs.Usage()
 		return 2, true
 	}
@@ -344,17 +349,6 @@ type derivationCLIInput struct {
 	toolchainProbeMS                     int64
 }
 
-type oauthCLIInput struct {
-	tokenURL         string
-	clientID         string
-	clientSecretFile string
-	privateKeyFile   string
-	privateKeyID     string
-	authMethod       string
-	resource         string
-	scope            string
-}
-
 type attemptCLIInput struct {
 	policy                                            runtime.RuntimePolicy
 	attemptID, endpointsRaw, systemID, tokenFile      string
@@ -386,20 +380,20 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 	if endpointsRaw == "" || systemID == "" || (tokenFile == "" && !hasOAuthURL && !hasEnvToken) {
 		return in, fmt.Errorf("--node-endpoints, --system-id and one of --token-file, %s, or --oauth-token-url/%s are required", auth.EnvAuthToken, auth.EnvAuthTokenURL)
 	}
-	if err := validateDerivationInput(derivation, policy); err != nil {
+	if err := validateDerivationInput(derivation); err != nil {
 		return in, err
 	}
 	return in, nil
 }
 
-func validateDerivationInput(in derivationCLIInput, policy runtime.RuntimePolicy) error {
+func validateDerivationInput(in derivationCLIInput) error {
 	if err := validateDerivationMode(in); err != nil || !in.enabled {
 		return err
 	}
 	if err := validateDerivationRequiredFlags(in); err != nil {
 		return err
 	}
-	return validateDerivationTimeouts(in, policy)
+	return validateDerivationTimeouts(in)
 }
 
 func validateDerivationMode(in derivationCLIInput) error {
@@ -417,13 +411,12 @@ func validateDerivationRequiredFlags(in derivationCLIInput) error {
 	return nil
 }
 
-func validateDerivationTimeouts(in derivationCLIInput, policy runtime.RuntimePolicy) error {
-	runningLease := time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond
-	if in.repoMaterializeMS < 0 || time.Duration(in.repoMaterializeMS)*time.Millisecond >= runningLease {
-		return fmt.Errorf("--repo-materialize-timeout-ms must be positive and lower than running_lease_ttl_ms")
+func validateDerivationTimeouts(in derivationCLIInput) error {
+	if in.repoMaterializeMS <= 0 || time.Duration(in.repoMaterializeMS)*time.Millisecond/time.Millisecond != time.Duration(in.repoMaterializeMS) {
+		return fmt.Errorf("--repo-materialize-timeout-ms must be positive")
 	}
-	if in.toolchainProbeMS < 0 || time.Duration(in.toolchainProbeMS)*time.Millisecond >= runningLease {
-		return fmt.Errorf("--toolchain-probe-timeout-ms must be positive and lower than running_lease_ttl_ms")
+	if in.toolchainProbeMS <= 0 || time.Duration(in.toolchainProbeMS)*time.Millisecond/time.Millisecond != time.Duration(in.toolchainProbeMS) {
+		return fmt.Errorf("--toolchain-probe-timeout-ms must be positive")
 	}
 	return nil
 }

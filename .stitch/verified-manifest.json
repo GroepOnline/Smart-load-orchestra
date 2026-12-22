@@ -5,76 +5,102 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "9dda5649152737ebf0e21557cd7fcdf36881d5c4",
-  "base_tree_sha": "cbba0d6fe99ea59925e9450b6c06cdddd9d315ff",
-  "diff_digest_sha256": "c3878e61ff04bc4518f324b462bd1efd297978469c0c914b22a140dc97ab27fa",
+  "base_sha": "c93e1d1b07102e9ac4968c91d6369f44bafe862c",
+  "base_tree_sha": "ecd742611c460b522ec0ba1f83f3ac274b5cb090",
+  "diff_digest_sha256": "958a5251f6df5afd61fe2cba85c55445cc46fa5a33adb4c828dec9592bd62c26",
   "checks": [
-    "build",
+    "autoresearch-ilb",
+    "check-file-budgets",
+    "check-large-files",
+    "gitleaks",
+    "go-test-race",
     "golangci-lint",
     "govulncheck",
     "revive",
-    "unit-pbt-cov"
+    "verify-hygiene",
+    "verify-lint",
+    "verify-security"
   ],
   "changed_files": [
     {
-      "path": ".env.example",
+      "path": "GNUmakefile",
       "status": "M",
-      "sha256": "dbf8380d24f9143e8c59081cac6b349086bb9cf83e1297cfa0c523a14ce515d9"
+      "sha256": "14cd8b47ef6541209202a1dda4fe90f3b630ed84fbc65b2fa70f24df63dfba8d"
     },
     {
-      "path": "cmd/chef-server/admin_servers.go",
+      "path": "internal/ilb/sim_test.go",
+      "status": "M",
+      "sha256": "1b06c00ff0f1c696141bb2cb6467867350a27834ce4bca90556b300a3e9cdf8a"
+    },
+    {
+      "path": "internal/ilbsim/bench.go",
       "status": "A",
-      "sha256": "bc45a12b6bfc0c0e31a3a57d91b0d7d69faf83ba34b60bc5c43049c461e5f674"
+      "sha256": "7470335eb3585c6173864423799d73e69484e009e404ecc036c0c8b26c52aa16"
     },
     {
-      "path": "cmd/chef-server/control_plane.go",
-      "status": "M",
-      "sha256": "5db7f990390cd36e5b96c350e5278d459d80ff805fbf256e457c95548786e6b5"
+      "path": "internal/ilbsim/checks.go",
+      "status": "A",
+      "sha256": "00ff5cef4ffc9dcdbaf754df86420e4c7748bfb4d061e904a48d1e020db3c13c"
     },
     {
-      "path": "cmd/chef-server/control_plane_test.go",
-      "status": "M",
-      "sha256": "a1e145e234925bd2c03531e7fc0bc39b295c06799e38a2f9290956769a56daf1"
+      "path": "internal/ilbsim/doc.go",
+      "status": "A",
+      "sha256": "0e19ead27df3f0b1333b17364c136f7563ccce9c480d9f52f9cf60719e336d4b"
     },
     {
-      "path": "cmd/chef-server/main.go",
-      "status": "M",
-      "sha256": "329dc0c795987e23d11a8b0182c96eba277a4ae913f3688809c4d6d70a7ce5f4"
+      "path": "internal/ilbsim/sim.go",
+      "status": "A",
+      "sha256": "e186641b981012de6f13000fc60b7dbebb53a779bea245d50d193b2db6764ee9"
     },
     {
-      "path": "cmd/chef-server/main_test.go",
-      "status": "M",
-      "sha256": "cd7f8b20a88ca2ef2d371a85294cb6625f86bcaa9f512e47bed811045749f008"
+      "path": "internal/ilbsim/sim_test.go",
+      "status": "A",
+      "sha256": "1b963644986cac656e6789876cf821ea7527854c463bd561f0294a1191843f49"
     },
     {
-      "path": "cmd/chef-server/telemetry_plane.go",
-      "status": "M",
-      "sha256": "fc656e88bf196eeff3cc074506b4a5b4df639f6df59e64f731140b50bc351c59"
+      "path": "scripts/autoresearch-ilb-metric.sh",
+      "status": "D",
+      "sha256": ""
     },
     {
-      "path": "internal/nodeapi/http.go",
-      "status": "M",
-      "sha256": "6b5c5eeaf61a096fe813eb964895cbf3d57aabc1c92795e51bec742727ec40ad"
+      "path": "tools/ilb-autoresearch/bench.go",
+      "status": "A",
+      "sha256": "c8d2e39aa236fed403a2fb64ba230a717a914adebb47c7d145e3ec7ae8bffd27"
     },
     {
-      "path": "internal/telemetryapi/http.go",
-      "status": "M",
-      "sha256": "8974214c64ad518dd9fdd953f66db153184f677d07de8963ad561be671bb9ed4"
+      "path": "tools/ilb-autoresearch/compare.go",
+      "status": "A",
+      "sha256": "b8565a0235c1e97000d5f2fbb873e575090ed67cbbb433f7ee28fecf46453619"
     },
     {
-      "path": "internal/telemetryapi/http_test.go",
-      "status": "M",
-      "sha256": "2ffe0405c007b3c9545871aaadb90308da6d3b34f83b43e8afc8607a89b9a9d9"
+      "path": "tools/ilb-autoresearch/compare_test.go",
+      "status": "A",
+      "sha256": "d25753dc93326f1246976c54a52cae0986019dfc89a12325d2273ac677f6688c"
     },
     {
-      "path": "internal/telemetryapi/tickets.go",
-      "status": "M",
-      "sha256": "5105ece9937cb23fda5adee36d8ece7359f67889898d2365e056821663de2b71"
+      "path": "tools/ilb-autoresearch/ledger.go",
+      "status": "A",
+      "sha256": "b037aaec51bee6c9502492c949a3858dab2fecad5fa1e079f767565d5896a93c"
     },
     {
-      "path": "tools/check-file-budgets/baseline.json",
-      "status": "M",
-      "sha256": "4ad12556a46a694a6e712b7ff0018d3058de51890beb13a2702b78202d48b7f3"
+      "path": "tools/ilb-autoresearch/main.go",
+      "status": "A",
+      "sha256": "811bad696b630ff0fffa5d1ab7d0068478f0defb9bfc473949afcee9e5b3e497"
+    },
+    {
+      "path": "tools/ilb-autoresearch/main_test.go",
+      "status": "A",
+      "sha256": "22b5873a3ee7552a44f8c9e219c4c638fb6bdeae2a53b9ff8ad0354b504f5422"
+    },
+    {
+      "path": "tools/ilb-autoresearch/policy.go",
+      "status": "A",
+      "sha256": "3e9fc8dbd376da466cebe330e45b835afa80859ceebbdbe2ee98257b596513cc"
+    },
+    {
+      "path": "tools/ilb-autoresearch/policy_test.go",
+      "status": "A",
+      "sha256": "08856d8517e474d55447f1d428e7e836f504d28f95b0889d818fb5ab53f6c319"
     }
   ],
   "proof_artifacts": [
