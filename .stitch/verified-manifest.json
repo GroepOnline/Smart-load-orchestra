@@ -7,19 +7,19 @@
   "base_ref": "origin/main",
   "base_sha": "c93e1d1b07102e9ac4968c91d6369f44bafe862c",
   "base_tree_sha": "ecd742611c460b522ec0ba1f83f3ac274b5cb090",
-  "diff_digest_sha256": "cddc491223dcb8972fd7ed79c6e1024cd99612a3c86ba59144ad479324b3e431",
+  "diff_digest_sha256": "958a5251f6df5afd61fe2cba85c55445cc46fa5a33adb4c828dec9592bd62c26",
   "checks": [
     "autoresearch-ilb",
     "check-file-budgets",
     "check-large-files",
     "gitleaks",
-    "go-build",
     "go-test-race",
-    "go-vet",
-    "gofmt",
     "golangci-lint",
+    "govulncheck",
     "revive",
-    "verify-hygiene"
+    "verify-hygiene",
+    "verify-lint",
+    "verify-security"
   ],
   "changed_files": [
     {
@@ -50,12 +50,12 @@
     {
       "path": "internal/ilbsim/sim.go",
       "status": "A",
-      "sha256": "3bf7861b5a0277810c610b6ff8d9f9931130e8a61c23d247dba3fdd7fd51d98c"
+      "sha256": "e186641b981012de6f13000fc60b7dbebb53a779bea245d50d193b2db6764ee9"
     },
     {
       "path": "internal/ilbsim/sim_test.go",
       "status": "A",
-      "sha256": "223e42fb75a171d93c15f4ca9bb19fc2449cfa97562c07c30ac5714922ab9851"
+      "sha256": "1b963644986cac656e6789876cf821ea7527854c463bd561f0294a1191843f49"
     },
     {
       "path": "scripts/autoresearch-ilb-metric.sh",
@@ -65,7 +65,7 @@
     {
       "path": "tools/ilb-autoresearch/bench.go",
       "status": "A",
-      "sha256": "f3d3c23918353d47be81b4e7b8e0f3aa35bc72a0b81f00560af604d8fed56a14"
+      "sha256": "c8d2e39aa236fed403a2fb64ba230a717a914adebb47c7d145e3ec7ae8bffd27"
     },
     {
       "path": "tools/ilb-autoresearch/compare.go",
@@ -85,12 +85,12 @@
     {
       "path": "tools/ilb-autoresearch/main.go",
       "status": "A",
-      "sha256": "05225548f2e34acc5521dd4fb2da1ff1cae9b5196677a271f0fdcf6359c5a547"
+      "sha256": "811bad696b630ff0fffa5d1ab7d0068478f0defb9bfc473949afcee9e5b3e497"
     },
     {
       "path": "tools/ilb-autoresearch/main_test.go",
       "status": "A",
-      "sha256": "26c586c9f1c576179a2c92460fcf735440c53a505d765010a4604c61a12e126c"
+      "sha256": "22b5873a3ee7552a44f8c9e219c4c638fb6bdeae2a53b9ff8ad0354b504f5422"
     },
     {
       "path": "tools/ilb-autoresearch/policy.go",
