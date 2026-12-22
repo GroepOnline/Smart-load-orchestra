@@ -44,6 +44,8 @@ type commandFunc func(ctx context.Context, args []string, stdin io.Reader, stdou
 
 var commands = map[string]commandFunc{
 	"version":             versionCmd,
+	"login":               loginCmd,
+	"logout":              logoutCmd,
 	"whoami":              whoamiCmd,
 	"apply":               applyCmd,
 	"validate":            validateCmd,
@@ -101,6 +103,8 @@ Usage:
 
 Commands:
   version    Print binary version and build information
+  login      Authenticate interactively via OAuth 2.1 PKCE (or --device) and store session in OS keychain
+  logout     Revoke interactive OAuth tokens and remove stored keychain session
   whoami     Call GET `+whoamiPath+` on the control plane
   apply      PUT a JSON document with ETag preconditions
   validate   Validate a JSON document against a JSON schema
@@ -125,9 +129,13 @@ Commands:
 
 Environment:
   CHEF_CONTROL_ENDPOINT  Default control plane base URL (--endpoint flag wins)
-  CHEF_AUTH_TOKEN        Optional static bearer token; never printed
   CHEF_AUTH_TOKEN_URL    Optional OAuth POST /oauth/token endpoint (private_key_jwt or client_credentials)
-  CHEF_AUTH_CLIENT_ID    OAuth client ID when CHEF_AUTH_TOKEN_URL is set
+  CHEF_AUTH_CREDENTIAL_HELPER  Optional explicit absolute path to external JSON credential helper binary
+  CHEF_AUTH_TOKEN        Optional static bearer token; never printed
+  CHEF_AUTH_ISSUER       Optional OAuth 2.1 issuer for interactive login/logout (default `+auth.DefaultAuthIssuer+`)
+  CHEF_AUTH_CREDENTIAL_STORE  Interactive credential store backend: auto, keychain, or file
+  CHEF_AUTH_CREDENTIAL_FILE   Optional credential file path when CHEF_AUTH_CREDENTIAL_STORE=file
+  CHEF_AUTH_CLIENT_ID    OAuth client ID when CHEF_AUTH_TOKEN_URL or interactive login is used
   CHEF_AUTH_PRIVATE_KEY_FILE  PEM signing key path for private_key_jwt
   CHEF_AUTH_CLIENT_SECRET / CHEF_AUTH_CLIENT_SECRET_FILE  Secret for client_credentials
   CHEF_AUTH_RESOURCE / CHEF_AUTH_SCOPE  Optional dynamic OAuth resource and scope
@@ -237,22 +245,46 @@ type httpStatusError struct {
 
 func (e *httpStatusError) Error() string { return e.msg }
 
-type cliOAuthCacheKey struct {
+type cliTokenCacheKey struct {
+	kind                                                                            string
 	tokenURL, clientID, secret, secretFile, keyFile, keyID, method, resource, scope string
+	helper, endpoint, issuer, storeMode, storeFile                                  string
 }
 
 var (
 	cliTokenMu    sync.Mutex
-	cliTokenKey   cliOAuthCacheKey
+	cliTokenKey   cliTokenCacheKey
 	cliTokenCache auth.TokenSource
 )
 
+func resetCLITokenCache() {
+	cliTokenMu.Lock()
+	cliTokenKey = cliTokenCacheKey{}
+	cliTokenCache = nil
+	cliTokenMu.Unlock()
+}
+
+// cliTokenSource resolves credentials in strict precedence order:
+//  1. CHEF_AUTH_TOKEN_URL (M2M OAuth private_key_jwt or client_credentials)
+//  2. CHEF_AUTH_CREDENTIAL_HELPER (external exec JSON helper)
+//  3. CHEF_AUTH_TOKEN (static bearer token)
+//  4. Keychain-backed interactive OAuth session (or empty static fallback if none)
 func cliTokenSource() (auth.TokenSource, error) {
-	tokenURL := strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL))
-	if tokenURL == "" {
-		return auth.NewStaticTokenSource(strings.TrimSpace(os.Getenv(envAuthToken))), nil
+	if tokenURL := strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)); tokenURL != "" {
+		return cliOAuthTokenSource(tokenURL)
 	}
-	key := cliOAuthCacheKey{
+	if helper := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialHelper)); helper != "" {
+		return cliExecTokenSource(helper)
+	}
+	if tok := strings.TrimSpace(os.Getenv(envAuthToken)); tok != "" {
+		return auth.NewStaticTokenSource(tok), nil
+	}
+	return cliSessionTokenSource()
+}
+
+func cliOAuthTokenSource(tokenURL string) (auth.TokenSource, error) {
+	key := cliTokenCacheKey{
+		kind:       "oauth",
 		tokenURL:   tokenURL,
 		clientID:   os.Getenv(auth.EnvAuthClientID),
 		secret:     os.Getenv(auth.EnvAuthClientSecret),
@@ -263,15 +295,75 @@ func cliTokenSource() (auth.TokenSource, error) {
 		resource:   os.Getenv(auth.EnvAuthResource),
 		scope:      os.Getenv(auth.EnvAuthScope),
 	}
+	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
+		return auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
+			Component: "cli",
+			Version:   cliVersion(),
+		})
+	})
+}
+
+func cliExecTokenSource(helper string) (auth.TokenSource, error) {
+	key := cliTokenCacheKey{
+		kind:     "exec",
+		helper:   helper,
+		resource: strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
+		scope:    strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
+		endpoint: strings.TrimSpace(os.Getenv(envControlEndpoint)),
+	}
+	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
+		return auth.NewExecTokenSource(auth.ExecTokenSourceConfig{
+			Executable: helper,
+			Resource:   key.resource,
+			Scope:      key.scope,
+			Endpoint:   key.endpoint,
+		})
+	})
+}
+
+func cliSessionTokenSource() (auth.TokenSource, error) {
+	issuer := resolveAuthIssuer("")
+	storeMode := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialStore))
+	storeFile := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialFile))
+	store, err := credentialStoreOpener(auth.CredentialStoreOptions{
+		Mode:     storeMode,
+		FilePath: storeFile,
+	})
+	if err != nil {
+		if storeMode == "" && errors.Is(err, auth.ErrKeychainUnavailable) {
+			return auth.NewStaticTokenSource(""), nil
+		}
+		return nil, err
+	}
+	if _, err := store.Load(context.Background(), issuer); err != nil {
+		if errors.Is(err, auth.ErrCredentialsNotFound) || (storeMode == "" && errors.Is(err, auth.ErrKeychainUnavailable)) {
+			return auth.NewStaticTokenSource(""), nil
+		}
+		return nil, err
+	}
+	key := cliTokenCacheKey{
+		kind:      "session",
+		issuer:    issuer,
+		storeMode: storeMode,
+		storeFile: storeFile,
+	}
+	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
+		return auth.NewSessionTokenSource(auth.SessionTokenSourceConfig{
+			Store:     store,
+			Key:       issuer,
+			Component: "cli",
+			Version:   cliVersion(),
+		})
+	})
+}
+
+func getOrCreateCLITokenSource(key cliTokenCacheKey, build func() (auth.TokenSource, error)) (auth.TokenSource, error) {
 	cliTokenMu.Lock()
 	defer cliTokenMu.Unlock()
 	if cliTokenCache != nil && cliTokenKey == key {
 		return cliTokenCache, nil
 	}
-	ts, err := auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
-		Component: "cli",
-		Version:   cliVersion(),
-	})
+	ts, err := build()
 	if err != nil {
 		return nil, err
 	}

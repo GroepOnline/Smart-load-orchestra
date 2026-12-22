@@ -1,0 +1,289 @@
+package auth
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestLoginPKCEEndToEnd(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		savedChallenge string
+		savedRedirect  string
+		gotUserAgent   string
+		fixedNow       = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	)
+
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/oauth/token" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		gotUserAgent = r.Header.Get("User-Agent")
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, `{"error":"invalid_request"}`, http.StatusBadRequest)
+			return
+		}
+		if r.PostForm.Get("grant_type") != "authorization_code" || r.PostForm.Get("code") != "auth-code-123" {
+			http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+			return
+		}
+		verifier := r.PostForm.Get("code_verifier")
+		sum := sha256.Sum256([]byte(verifier))
+		computed := base64.RawURLEncoding.EncodeToString(sum[:])
+
+		mu.Lock()
+		wantChallenge := savedChallenge
+		wantRedirect := savedRedirect
+		mu.Unlock()
+
+		if computed != wantChallenge {
+			http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+			return
+		}
+		if r.PostForm.Get("redirect_uri") != wantRedirect {
+			http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"pkce-access-1","refresh_token":"pkce-refresh-1","token_type":"Bearer","expires_in":600,"scope":"control:read"}`))
+	}))
+	t.Cleanup(authSrv.Close)
+
+	creds, err := LoginPKCE(context.Background(), InteractiveOAuthConfig{
+		Issuer:    authSrv.URL,
+		ClientID:  "chef-cli",
+		Resource:  DefaultAuthResource,
+		Scope:     "control:read",
+		Component: "cli",
+		Version:   "1.0.0",
+		Clock:     func() time.Time { return fixedNow },
+		OnAuthURL: func(authURL string) error {
+			u, parseErr := url.Parse(authURL)
+			if parseErr != nil {
+				return parseErr
+			}
+			q := u.Query()
+			if q.Get("code_challenge_method") != "S256" || q.Get("response_type") != "code" {
+				return fmt.Errorf("unexpected authorize query: %s", u.RawQuery)
+			}
+			mu.Lock()
+			savedChallenge = q.Get("code_challenge")
+			savedRedirect = q.Get("redirect_uri")
+			mu.Unlock()
+
+			cbURL := fmt.Sprintf("%s?code=auth-code-123&state=%s", q.Get("redirect_uri"), url.QueryEscape(q.Get("state")))
+			go func() {
+				resp, getErr := http.Get(cbURL)
+				if getErr == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("LoginPKCE failed: %v", err)
+	}
+	if creds.AccessToken != "pkce-access-1" || creds.RefreshToken != "pkce-refresh-1" {
+		t.Fatalf("unexpected creds: %+v", creds)
+	}
+	if !creds.ExpiresAt.Equal(fixedNow.Add(600 * time.Second)) {
+		t.Fatalf("ExpiresAt = %v; want %v", creds.ExpiresAt, fixedNow.Add(600*time.Second))
+	}
+	if !strings.HasPrefix(gotUserAgent, "chefgroep-exec-cli/1.0.0") {
+		t.Fatalf("User-Agent = %q; want chefgroep-exec-cli/1.0.0", gotUserAgent)
+	}
+}
+
+func TestLoginPKCEStateMismatch(t *testing.T) {
+	_, err := LoginPKCE(context.Background(), InteractiveOAuthConfig{
+		Issuer: "https://auth.example.invalid",
+		OnAuthURL: func(authURL string) error {
+			u, _ := url.Parse(authURL)
+			cbURL := fmt.Sprintf("%s?code=abc&state=wrong-state", u.Query().Get("redirect_uri"))
+			go func() {
+				resp, getErr := http.Get(cbURL)
+				if getErr == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+			return nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "state mismatch") {
+		t.Fatalf("expected state mismatch error, got %v", err)
+	}
+}
+
+func TestLoginDevicePollingAndSlowDown(t *testing.T) {
+	var polls atomic.Int32
+	fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/oauth/device_authorization":
+			_, _ = w.Write([]byte(`{"device_code":"dev-code-1","user_code":"ABCD-EFGH","verification_uri":"https://auth.example.invalid/device","verification_uri_complete":"https://auth.example.invalid/device?user_code=ABCD-EFGH","expires_in":300,"interval":2}`))
+		case "/oauth/token":
+			n := polls.Add(1)
+			switch n {
+			case 1:
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"authorization_pending"}`))
+			case 2:
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"slow_down","interval":7}`))
+			default:
+				_, _ = w.Write([]byte(`{"access_token":"dev-access-1","refresh_token":"dev-refresh-1","token_type":"Bearer","expires_in":600}`))
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(authSrv.Close)
+
+	var slept []time.Duration
+	var gotPrompt DevicePrompt
+	creds, err := LoginDevice(context.Background(), InteractiveOAuthConfig{
+		Issuer:   authSrv.URL,
+		ClientID: "chef-cli",
+		Resource: DefaultAuthResource,
+		Clock:    func() time.Time { return fixedNow },
+		Sleep: func(_ context.Context, d time.Duration) error {
+			slept = append(slept, d)
+			return nil
+		},
+		OnDevicePrompt: func(p DevicePrompt) error {
+			gotPrompt = p
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("LoginDevice failed: %v", err)
+	}
+	if gotPrompt.UserCode != "ABCD-EFGH" || gotPrompt.VerificationURI != "https://auth.example.invalid/device" {
+		t.Fatalf("unexpected prompt: %+v", gotPrompt)
+	}
+	if creds.AccessToken != "dev-access-1" || creds.RefreshToken != "dev-refresh-1" {
+		t.Fatalf("unexpected creds: %+v", creds)
+	}
+	if len(slept) != 3 || slept[0] != 2*time.Second || slept[2] != 7*time.Second {
+		t.Fatalf("unexpected poll sleep intervals: %v", slept)
+	}
+}
+
+func TestSessionTokenSourceRefreshAndRevoke(t *testing.T) {
+	var refreshCalls atomic.Int32
+	var revokedTokens []string
+	var revMu sync.Mutex
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	clock := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch r.URL.Path {
+		case "/oauth/token":
+			if r.PostForm.Get("grant_type") != "refresh_token" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			n := refreshCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"access_token":"refreshed-access-%d","refresh_token":"rotated-refresh-%d","token_type":"Bearer","expires_in":600}`, n, n)
+		case "/oauth/revoke":
+			revMu.Lock()
+			revokedTokens = append(revokedTokens, r.PostForm.Get("token_type_hint")+":"+r.PostForm.Get("token"))
+			revMu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(authSrv.Close)
+
+	store, err := NewFileCredentialStore(filepath.Join(t.TempDir(), "creds.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := &SessionCredentials{
+		Issuer:       authSrv.URL,
+		ClientID:     "chef-cli",
+		AccessToken:  "initial-access",
+		RefreshToken: "initial-refresh",
+		TokenType:    "Bearer",
+		ExpiresAt:    now.Add(10 * time.Minute),
+		Resource:     DefaultAuthResource,
+	}
+	if err := store.Save(context.Background(), authSrv.URL, initial); err != nil {
+		t.Fatal(err)
+	}
+
+	ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+		Store:     store,
+		Key:       authSrv.URL,
+		Component: "cli",
+		Version:   "1.0.0",
+		Clock:     clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Valid cached token from store, no HTTP call.
+	tok, err := ts.Token(context.Background())
+	if err != nil || tok != "initial-access" {
+		t.Fatalf("Token #1 = %q, %v; want initial-access", tok, err)
+	}
+	if refreshCalls.Load() != 0 {
+		t.Fatalf("expected 0 refresh calls, got %d", refreshCalls.Load())
+	}
+
+	// Invalidate triggers refresh and persists rotated refresh token.
+	if !ts.Invalidate("initial-access") {
+		t.Fatal("Invalidate should return true when refresh_token is present")
+	}
+	tok2, err := ts.Token(context.Background())
+	if err != nil || tok2 != "refreshed-access-1" {
+		t.Fatalf("Token #2 = %q, %v; want refreshed-access-1", tok2, err)
+	}
+	persisted, err := store.Load(context.Background(), authSrv.URL)
+	if err != nil || persisted.RefreshToken != "rotated-refresh-1" {
+		t.Fatalf("persisted creds = %+v, %v; want rotated-refresh-1", persisted, err)
+	}
+
+	// SecretRedactor must redact both access and refresh tokens.
+	redacted := RedactTokenSource(ts, "leak initial-access rotated-refresh-1 refreshed-access-1", "")
+	for _, secret := range []string{"initial-access", "rotated-refresh-1", "refreshed-access-1"} {
+		if strings.Contains(redacted, secret) {
+			t.Fatalf("secret %q leaked in %q", secret, redacted)
+		}
+	}
+
+	// RevokeSession revokes both refresh and access tokens.
+	if err := RevokeSession(context.Background(), InteractiveOAuthConfig{}, persisted); err != nil {
+		t.Fatalf("RevokeSession failed: %v", err)
+	}
+	revMu.Lock()
+	defer revMu.Unlock()
+	if len(revokedTokens) != 2 || revokedTokens[0] != "refresh_token:rotated-refresh-1" || revokedTokens[1] != "access_token:refreshed-access-1" {
+		t.Fatalf("unexpected revoked tokens: %v", revokedTokens)
+	}
+}
