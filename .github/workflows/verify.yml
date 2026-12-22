@@ -293,7 +293,8 @@ jobs:
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
-    timeout-minutes: 5
+    # Cold Go setup on the ephemeral runner can consume five minutes by itself.
+    timeout-minutes: 15
     # Failed and draft dependencies must still produce a terminal red aggregate:
     # a skipped required check is never exact-head evidence. Do not re-enter the
     # runner pool after the workflow itself was cancelled for a superseded head.
