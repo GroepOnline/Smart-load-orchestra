@@ -97,6 +97,27 @@ func TestCheckNoNewPythonRejectsStagedNewPythonFile(t *testing.T) {
 	}
 }
 
+func TestCheckNoNewPythonRejectsRenamedNonPythonToPython(t *testing.T) {
+	t.Parallel()
+	dir := initTempGitRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "helper.txt"), []byte("print('renamed')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, dir, "add", "helper.txt")
+	runGitCmd(t, dir, "commit", "-q", "-m", "add helper.txt")
+
+	runGitCmd(t, dir, "mv", "helper.txt", "helper.py")
+
+	var stderr bytes.Buffer
+	rc := CheckNoNewPython(PythonRatchetOptions{RepoRoot: dir, Staged: true}, &stderr)
+	if rc == 0 {
+		t.Fatalf("expected non-zero exit when renaming non-Python file to .py")
+	}
+	if !strings.Contains(stderr.String(), "helper.py") {
+		t.Fatalf("expected stderr to mention helper.py, got: %s", stderr.String())
+	}
+}
+
 func TestCheckNoNewPythonRejectsUnallowlistedTrackedPythonFile(t *testing.T) {
 	t.Parallel()
 	dir := initTempGitRepo(t)

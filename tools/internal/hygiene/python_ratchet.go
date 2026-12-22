@@ -157,7 +157,7 @@ func checkGitDiffRatchet(root, baseRef string, staged bool) []string {
 }
 
 func diffAddedPythonFiles(root, baseRef string, staged bool) ([]string, error) {
-	args := []string{"diff", "--name-only", "--diff-filter=A", "-z"}
+	args := []string{"diff", "--no-renames", "--name-only", "--diff-filter=A", "-z"}
 	if staged {
 		args = append(args, "--cached")
 	} else {

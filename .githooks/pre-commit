@@ -124,7 +124,10 @@ scan_additions "potential hardcoded secret detected in staged diff." \
   '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}' "$added_lines"
 
 # No-new-Python ratchet: reject any newly added *.py file or newly added python3/setup-python workflow step.
-added_py_files="$(git diff --cached --name-only --diff-filter=A -- '*.py' || true)"
+if ! added_py_files="$(git diff --cached --no-renames --name-only --diff-filter=A -- '*.py')"; then
+  echo "BLOCKED: could not inspect staged .py additions for Python ratchet." >&2
+  exit 1
+fi
 if [ -n "$added_py_files" ]; then
   echo "BLOCKED: no-new-Python ratchet forbids adding new .py files (use Go in tools/cmd/slo-tool):" >&2
   printf '%s\n' "$added_py_files" >&2

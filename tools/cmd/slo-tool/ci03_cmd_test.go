@@ -22,11 +22,10 @@ func TestCI03AndRatchetSubcommands(t *testing.T) {
 	root := sloRepoRoot(t)
 
 	cases := []struct {
-		name     string
-		args     []string
-		wantRC   int
-		wantOut  string
-		checkErr bool
+		name    string
+		args    []string
+		wantRC  int
+		wantOut string
 	}{
 		{
 			name:   "check-no-new-python passes on repo root",

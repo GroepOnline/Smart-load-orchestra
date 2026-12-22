@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "c93e1d1b07102e9ac4968c91d6369f44bafe862c",
-  "base_tree_sha": "ecd742611c460b522ec0ba1f83f3ac274b5cb090",
-  "diff_digest_sha256": "6e441c420d879646959ed180a68edc4a3ca95706218e099a75a0591f7cac73f6",
+  "base_sha": "85786d5e7ca8260b2bbdce86feb5f7280036778b",
+  "base_tree_sha": "12ccb0ec97dc31f765ee491beb329d900f8e4752",
+  "diff_digest_sha256": "e0fe83edf268e1986875fef4f197605e57629ad3281d4cbba0496ac21fb0ee33",
   "checks": [
     "verify-gate"
   ],
@@ -15,12 +15,12 @@
     {
       "path": ".githooks/pre-commit",
       "status": "M",
-      "sha256": "193e9813b93281c9057c2a2a43b0dc83a5ed2d16191640d1a17246708bf95ef9"
+      "sha256": "76551fa8ca908bf3412439ee956107bab2c0d357a78dad8bfc18c6d49fee265e"
     },
     {
       "path": ".githooks/pre-push",
       "status": "M",
-      "sha256": "e90bcf77d8f9a67e40734369bfce67be540730bb2acecc87260f015b48724ddf"
+      "sha256": "9a675d09e04cdb7a05c570e1436a4c1cf4a22c76b1f8fbccbfe0d744d537c7b7"
     },
     {
       "path": "configs/python-ratchet.json",
@@ -75,7 +75,7 @@
     {
       "path": "tools/cmd/slo-tool/ci03_cmd_test.go",
       "status": "A",
-      "sha256": "264f3724bd6c9ed7a9592cf98a737af1cea21edba7187b4a956a6d2157fbd026"
+      "sha256": "c5c7227a50c75e580a5ebfb2c80d19a3d6e2a16c7604c41a097dda2f062a8042"
     },
     {
       "path": "tools/cmd/slo-tool/main.go",
@@ -130,12 +130,12 @@
     {
       "path": "tools/internal/hygiene/python_ratchet.go",
       "status": "A",
-      "sha256": "574cc73abb70a521dc797444afcf6e4f97aa9d864e38f3753d8cbe7d742536ab"
+      "sha256": "8279ff91aaceeb3905998890188a8a1175adad25f1a1c2de34a06ba342dda744"
     },
     {
       "path": "tools/internal/hygiene/python_ratchet_test.go",
       "status": "A",
-      "sha256": "f41c1d326a66f5975da4a02148f5131da4182564b0679ad0128cd76914146b42"
+      "sha256": "1233a7f33bffe9421c045de4a197a554c75da7b24fc8fa0a2348eb8f63a424ce"
     }
   ],
   "proof_artifacts": [
