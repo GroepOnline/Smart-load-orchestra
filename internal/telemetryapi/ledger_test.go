@@ -477,14 +477,14 @@ func BenchmarkListLedger_20Budgets5000Settled(b *testing.B) {
 
 func TestSettledPageErrorBranches(t *testing.T) {
 	ctx := context.Background()
-	boom := errors.New("boom")
+	errBoom := errors.New("boom")
 
-	_, ledger, err := NewRedisReadModel(fakeSlots{cmdableErr: boom})
+	_, ledger, err := NewRedisReadModel(fakeSlots{cmdableErr: errBoom})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ledger.SettledPage(ctx, "bud_1", "", 10); !errors.Is(err, boom) {
-		t.Fatalf("cmdableErr: got %v, want boom", err)
+	if _, _, err := ledger.SettledPage(ctx, "bud_1", "", 10); !errors.Is(err, errBoom) {
+		t.Fatalf("cmdableErr: got %v, want %v", err, errBoom)
 	}
 	if _, _, err := ledger.SettledPage(ctx, "bad{id", "", 10); err == nil {
 		t.Fatal("bad budget id accepted")
@@ -496,11 +496,11 @@ func TestSettledPageErrorBranches(t *testing.T) {
 	sk, _ := redisstore.BudgetSettledKey("bud_1")
 	ik, _ := redisstore.BudgetSettledIndexKey("bud_1")
 	for name, slots := range map[string]fakeSlots{
-		"zrange":  {zrangeArgsErr: boom},
-		"hmget":   {zsets: map[string][]string{ik: {makeSettledMember(1700000000000, "r1")}}, hmgetErr: boom},
-		"zcard":   {zcardErr: boom},
-		"hlen":    {hlenErr: boom},
-		"hgetall": {values: map[string]map[string]string{sk: {"r1": "1"}}, hgetallErr: boom},
+		"zrange":  {zrangeArgsErr: errBoom},
+		"hmget":   {zsets: map[string][]string{ik: {makeSettledMember(1700000000000, "r1")}}, hmgetErr: errBoom},
+		"zcard":   {zcardErr: errBoom},
+		"hlen":    {hlenErr: errBoom},
+		"hgetall": {values: map[string]map[string]string{sk: {"r1": "1"}}, hgetallErr: errBoom},
 	} {
 		_, l, err := NewRedisReadModel(slots)
 		if err != nil {
@@ -510,8 +510,8 @@ func TestSettledPageErrorBranches(t *testing.T) {
 		if name == "zcard" {
 			after = makeSettledMember(1700000000000, "r1")
 		}
-		if _, _, err := l.SettledPage(ctx, "bud_1", after, 10); !errors.Is(err, boom) {
-			t.Fatalf("%s: got %v, want boom", name, err)
+		if _, _, err := l.SettledPage(ctx, "bud_1", after, 10); !errors.Is(err, errBoom) {
+			t.Fatalf("%s: got %v, want %v", name, err, errBoom)
 		}
 	}
 }
