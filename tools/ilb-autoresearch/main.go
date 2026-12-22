@@ -1,0 +1,165 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
+)
+
+type cliConfig struct {
+	policyPath     string
+	benchFilter    string
+	ledgerPath     string
+	baselinePath   string
+	checkGolden    bool
+	checkGoldenSet bool
+	thresholds     CompareThresholds
+}
+
+type runtimeDeps struct {
+	runBench func(policy ilb.PolicyConfig, filter string) ([]BenchmarkMetric, error)
+	gitSHA   func() string
+	now      func() time.Time
+}
+
+func defaultDeps() runtimeDeps {
+	return runtimeDeps{
+		runBench: runBenchmarks,
+		gitSHA:   resolveGitSHA,
+		now:      func() time.Time { return time.Now().UTC() },
+	}
+}
+
+func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
+	fs := flag.NewFlagSet("ilb-autoresearch", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var cfg cliConfig
+	fs.StringVar(&cfg.policyPath, "policy", "", "path to JSON or YAML PolicyConfig file (defaults to standard policy)")
+	fs.StringVar(&cfg.benchFilter, "bench-filter", "^Schedule128$", "regex selecting in-process benchmarks to execute")
+	fs.StringVar(&cfg.ledgerPath, "ledger", "", "append JSONL experiment record to file path instead of stdout")
+	fs.StringVar(&cfg.baselinePath, "baseline", "", "path to baseline JSON record or JSONL ledger for regression comparison")
+	fs.Float64Var(&cfg.thresholds.MaxLatencyRegressionPct, "max-latency-regression-pct", 10.0, "maximum allowed ns/op regression percentage vs baseline")
+	fs.Float64Var(&cfg.thresholds.MaxAllocsRegressionPct, "max-allocs-regression-pct", 5.0, "maximum allowed allocs/op regression percentage vs baseline")
+	fs.Float64Var(&cfg.thresholds.MaxBytesRegressionPct, "max-bytes-regression-pct", 5.0, "maximum allowed B/op regression percentage vs baseline")
+	fs.BoolVar(&cfg.thresholds.AllowDigestDrift, "allow-digest-drift", false, "allow seed digest changes when comparing against a baseline")
+	fs.BoolVar(&cfg.checkGolden, "check-golden", false, "fail if any seed digest differs from goldenDigests (default true when --policy is omitted)")
+
+	if err := fs.Parse(args); err != nil {
+		return cliConfig{}, err
+	}
+	if fs.NArg() != 0 {
+		return cliConfig{}, fmt.Errorf("unexpected positional arguments: %v", fs.Args())
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "check-golden" {
+			cfg.checkGoldenSet = true
+		}
+	})
+	if !cfg.checkGoldenSet && strings.TrimSpace(cfg.policyPath) == "" {
+		cfg.checkGolden = true
+	}
+	if cfg.thresholds.MaxLatencyRegressionPct < 0 || cfg.thresholds.MaxAllocsRegressionPct < 0 || cfg.thresholds.MaxBytesRegressionPct < 0 {
+		return cliConfig{}, fmt.Errorf("regression thresholds must be >= 0")
+	}
+	return cfg, nil
+}
+
+func run(args []string, stdout, stderr io.Writer) error {
+	cfg, err := parseFlags(args, stderr)
+	if err != nil {
+		return err
+	}
+	return runWithDeps(cfg, stdout, stderr, defaultDeps())
+}
+
+func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) error {
+	policy, policySource, err := loadPolicy(cfg.policyPath)
+	if err != nil {
+		return err
+	}
+	polDigest, err := policyDigest(policy)
+	if err != nil {
+		return err
+	}
+	var baseline *LedgerRecord
+	if strings.TrimSpace(cfg.baselinePath) != "" {
+		base, loadErr := loadBaseline(cfg.baselinePath)
+		if loadErr != nil {
+			return loadErr
+		}
+		baseline = &base
+	}
+	benchmarks, err := deps.runBench(policy, cfg.benchFilter)
+	if err != nil {
+		return err
+	}
+	if len(benchmarks) == 0 {
+		return fmt.Errorf("benchmark execution returned empty results")
+	}
+	suite, err := ilbsim.RunAll(policy)
+	if err != nil {
+		return fmt.Errorf("simulation failed: %w", err)
+	}
+	simReport := buildSimulationReport(suite)
+	rec := newLedgerRecord(deps.gitSHA(), deps.now(), policySource, polDigest, simReport, benchmarks)
+
+	if err := writeLedgerRecord(cfg.ledgerPath, stdout, rec); err != nil {
+		return err
+	}
+	writeSummary(stderr, rec)
+
+	if failures := evaluateGates(cfg, rec, baseline); len(failures) > 0 {
+		return fmt.Errorf("autoresearch gate failed:\n- %s", strings.Join(failures, "\n- "))
+	}
+	return nil
+}
+
+func evaluateGates(cfg cliConfig, rec LedgerRecord, baseline *LedgerRecord) []string {
+	var failures []string
+	simReport := rec.Simulation
+	if simReport.TotalSafetyViolations > 0 {
+		failures = append(failures, fmt.Sprintf("safety invariants failed: offline=%d psi=%d",
+			simReport.TotalOfflineAssigns, simReport.TotalPSIAssigns))
+	}
+	if len(simReport.InvariantViolations) > 0 {
+		failures = append(failures, fmt.Sprintf("simulation invariants failed (%d): %s",
+			len(simReport.InvariantViolations), strings.Join(simReport.InvariantViolations, "; ")))
+	}
+	if cfg.checkGolden && !simReport.AllGoldenMatch {
+		failures = append(failures, "seed digests did not match goldenDigests")
+	}
+	if baseline != nil {
+		failures = append(failures, compareRecords(*baseline, rec, cfg.thresholds)...)
+	}
+	return failures
+}
+
+func writeSummary(w io.Writer, rec LedgerRecord) {
+	_, _ = fmt.Fprintf(w, "ilb-autoresearch: policy=%s digest=%s seeds=%d golden=%t safety_violations=%d mean_degraded_ratio=%.4f min_recovery_reentries=%d\n",
+		rec.PolicySource,
+		rec.PolicyDigest[:12],
+		rec.Simulation.SeedCount,
+		rec.Simulation.AllGoldenMatch,
+		rec.Simulation.TotalSafetyViolations,
+		rec.Simulation.MeanDegradedRatio,
+		rec.Simulation.MinRecoveryReentries,
+	)
+	for _, b := range rec.Benchmarks {
+		_, _ = fmt.Fprintf(w, "  bench %s: %d ns/op, %d B/op, %d allocs/op (%d iters)\n",
+			b.Name, b.NsPerOp, b.BytesPerOp, b.AllocsPerOp, b.Iterations)
+	}
+}
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
