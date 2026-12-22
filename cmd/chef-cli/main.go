@@ -44,6 +44,8 @@ type commandFunc func(ctx context.Context, args []string, stdin io.Reader, stdou
 
 var commands = map[string]commandFunc{
 	"version":             versionCmd,
+	"login":               loginCmd,
+	"logout":              logoutCmd,
 	"whoami":              whoamiCmd,
 	"apply":               applyCmd,
 	"validate":            validateCmd,
@@ -101,6 +103,8 @@ Usage:
 
 Commands:
   version    Print binary version and build information
+  login      Sign in with a personal OAuth session (RFC 8628 device flow)
+  logout     Revoke and remove the cached local OAuth session
   whoami     Call GET `+whoamiPath+` on the control plane
   apply      PUT a JSON document with ETag preconditions
   validate   Validate a JSON document against a JSON schema
@@ -127,7 +131,8 @@ Environment:
   CHEF_CONTROL_ENDPOINT  Default control plane base URL (--endpoint flag wins)
   CHEF_AUTH_TOKEN        Optional static bearer token; never printed
   CHEF_AUTH_TOKEN_URL    Optional OAuth POST /oauth/token endpoint (private_key_jwt or client_credentials)
-  CHEF_AUTH_CLIENT_ID    OAuth client ID when CHEF_AUTH_TOKEN_URL is set
+  CHEF_AUTH_ISSUER       Optional OAuth issuer URL for login (default https://auth.chefgroep.online)
+  CHEF_AUTH_CLIENT_ID    OAuth client ID when CHEF_AUTH_TOKEN_URL is set or for login
   CHEF_AUTH_PRIVATE_KEY_FILE  PEM signing key path for private_key_jwt
   CHEF_AUTH_CLIENT_SECRET / CHEF_AUTH_CLIENT_SECRET_FILE  Secret for client_credentials
   CHEF_AUTH_RESOURCE / CHEF_AUTH_SCOPE  Optional dynamic OAuth resource and scope
@@ -238,6 +243,7 @@ type httpStatusError struct {
 func (e *httpStatusError) Error() string { return e.msg }
 
 type cliOAuthCacheKey struct {
+	mode, sessionPath                                                               string
 	tokenURL, clientID, secret, secretFile, keyFile, keyID, method, resource, scope string
 }
 
@@ -249,10 +255,42 @@ var (
 
 func cliTokenSource() (auth.TokenSource, error) {
 	tokenURL := strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL))
-	if tokenURL == "" {
-		return auth.NewStaticTokenSource(strings.TrimSpace(os.Getenv(envAuthToken))), nil
+	if tokenURL != "" {
+		return cachedOAuthTokenSource(tokenURL)
 	}
+	if staticToken := strings.TrimSpace(os.Getenv(envAuthToken)); staticToken != "" {
+		ts := auth.NewStaticTokenSource(staticToken)
+		setCLITokenCache(cliOAuthCacheKey{mode: "static"}, ts)
+		return ts, nil
+	}
+	sessionPath, err := auth.DefaultSessionPath()
+	if err != nil {
+		ts := auth.NewStaticTokenSource("")
+		setCLITokenCache(cliOAuthCacheKey{mode: "none"}, ts)
+		return ts, nil
+	}
+	key := cliOAuthCacheKey{mode: "cached", sessionPath: sessionPath}
+	cliTokenMu.Lock()
+	defer cliTokenMu.Unlock()
+	if cliTokenCache != nil && cliTokenKey == key {
+		return cliTokenCache, nil
+	}
+	ts := auth.NewCachedTokenSource(sessionPath, authClock)
+	cliTokenKey = key
+	cliTokenCache = ts
+	return ts, nil
+}
+
+func setCLITokenCache(key cliOAuthCacheKey, ts auth.TokenSource) {
+	cliTokenMu.Lock()
+	cliTokenKey = key
+	cliTokenCache = ts
+	cliTokenMu.Unlock()
+}
+
+func cachedOAuthTokenSource(tokenURL string) (auth.TokenSource, error) {
 	key := cliOAuthCacheKey{
+		mode:       "oauth",
 		tokenURL:   tokenURL,
 		clientID:   os.Getenv(auth.EnvAuthClientID),
 		secret:     os.Getenv(auth.EnvAuthClientSecret),
