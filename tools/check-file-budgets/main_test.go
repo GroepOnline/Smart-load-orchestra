@@ -27,6 +27,8 @@ func TestIsCheckedProductionGoFile(t *testing.T) {
 		{"internal/domain/validate_test.go", false},
 		{"internal/httpapi/control/server.gen.go", false},
 		{"internal/httpapi/control/types_gen.go", false},
+		{"tests/conformance/mock.go", true},
+		{"tests/integration/harness/harness.go", true},
 		{"tests/architecture_test.go", false},
 		{"scripts/foo.go", false},
 		{"internal/domain/README.md", false},
@@ -143,6 +145,8 @@ func TestRunEndToEnd(t *testing.T) {
 	writeLines(t, filepath.Join(dir, "internal/ok/server.gen.go"), 600)
 	writeLines(t, filepath.Join(dir, "internal/ok/types_gen.go"), 600)
 	writeLines(t, filepath.Join(dir, "cmd/legacy/big.go"), 520)
+	writeLines(t, filepath.Join(dir, "tests/conformance/helper.go"), 100)
+	writeLines(t, filepath.Join(dir, "tests/conformance/helper_test.go"), 600)
 
 	baselinePath := filepath.Join(dir, "tools/check-file-budgets/baseline.json")
 	if err := os.MkdirAll(filepath.Dir(baselinePath), 0o755); err != nil {
@@ -156,7 +160,7 @@ func TestRunEndToEnd(t *testing.T) {
 
 	var out bytes.Buffer
 	checkError(t, run([]string{"--root", dir}, &out), "")
-	if !strings.Contains(out.String(), "OK: 2 production Go files within 500-line budget (1 ratcheted)") {
+	if !strings.Contains(out.String(), "OK: 3 production Go files within 500-line budget (1 ratcheted)") {
 		t.Fatalf("unexpected output: %q", out.String())
 	}
 
