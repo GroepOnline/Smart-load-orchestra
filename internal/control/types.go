@@ -214,7 +214,6 @@ type AuxStore interface {
 	SyncBudgetLimit(ctx context.Context, budgetID string, limit, entityRev int64) error
 	ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits, expiresAtMs int64) (reserved, remaining int64, err error)
 	ReleaseBudget(ctx context.Context, budgetID, reservationID string) (released bool, err error)
-	SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (applied bool, spent int64, err error)
 	MarkPoolJobMeta(ctx context.Context, poolID, jobID string) error
 	HasPoolJobMeta(ctx context.Context, poolID, jobID string) (bool, error)
 	CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error
