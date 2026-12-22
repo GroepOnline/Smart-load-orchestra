@@ -1,12 +1,16 @@
 package main
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestReadIngestSecretsFromEnv(t *testing.T) {
+	secret1 := "whsec_" + base64.StdEncoding.EncodeToString([]byte("test-ingest-secret-1"))
+	secret2 := "whsec_" + base64.StdEncoding.EncodeToString([]byte("test-ingest-secret-2"))
+
 	t.Run("unset returns nil", func(t *testing.T) {
 		t.Setenv("CHEF_SPOOR_INGEST_SECRET", "")
 		t.Setenv("CHEF_SPOOR_INGEST_SECRET_FILE", "")
@@ -17,7 +21,7 @@ func TestReadIngestSecretsFromEnv(t *testing.T) {
 	})
 
 	t.Run("comma-separated env secrets", func(t *testing.T) {
-		t.Setenv("CHEF_SPOOR_INGEST_SECRET", "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw, whsec_c2VjcmV0Mg== ")
+		t.Setenv("CHEF_SPOOR_INGEST_SECRET", secret1+", "+secret2+" ")
 		t.Setenv("CHEF_SPOOR_INGEST_SECRET_FILE", "")
 		got, err := readIngestSecretsFromEnv()
 		if err != nil || len(got) != 2 {
@@ -28,13 +32,13 @@ func TestReadIngestSecretsFromEnv(t *testing.T) {
 	t.Run("secret file", func(t *testing.T) {
 		dir := t.TempDir()
 		p := filepath.Join(dir, "ingest.secret")
-		if err := os.WriteFile(p, []byte("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw\n"), 0o600); err != nil {
+		if err := os.WriteFile(p, []byte(secret1+"\n"), 0o600); err != nil {
 			t.Fatalf("WriteFile: %v", err)
 		}
 		t.Setenv("CHEF_SPOOR_INGEST_SECRET", "")
 		t.Setenv("CHEF_SPOOR_INGEST_SECRET_FILE", p)
 		got, err := readIngestSecretsFromEnv()
-		if err != nil || len(got) != 1 || got[0] != "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw" {
+		if err != nil || len(got) != 1 || got[0] != secret1 {
 			t.Fatalf("got=%v err=%v", got, err)
 		}
 	})

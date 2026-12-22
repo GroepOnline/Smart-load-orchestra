@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -91,26 +92,28 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
-	var handlerOpts []telemetryapi.HandlerOption
-	ingestHandler, err := buildSpoorEventIngest(cfg, entities, dispatcher)
+	handler, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, entities, dispatcher)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err
+	}
+	return handler, authResolver, nil
+}
+
+func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher) (http.Handler, error) {
+	var handlerOpts []telemetryapi.HandlerOption
+	ingestHandler, err := buildSpoorEventIngest(cfg, entities, dispatcher)
+	if err != nil {
+		return nil, err
 	}
 	if ingestHandler != nil {
 		handlerOpts = append(handlerOpts, telemetryapi.WithEventIngest(ingestHandler))
 	}
 	handler, err := telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes, handlerOpts...)
 	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
+		return nil, err
 	}
-	handler, err = controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), handler)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	return handler, authResolver, nil
+	return controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), handler)
 }
 
 func buildSpoorEventIngest(cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher) (http.Handler, error) {
@@ -140,14 +143,14 @@ func readIngestSecretsFromEnv() ([]string, error) {
 	raw := strings.TrimRight(os.Getenv("CHEF_SPOOR_INGEST_SECRET"), " \t\r\n")
 	if raw == "" {
 		if file := strings.TrimSpace(os.Getenv("CHEF_SPOOR_INGEST_SECRET_FILE")); file != "" {
-			data, err := os.ReadFile(file)
+			content, err := readIngestSecretFile(file)
 			if err != nil {
 				return nil, fmt.Errorf("telemetry plane: read CHEF_SPOOR_INGEST_SECRET_FILE: %w", err)
 			}
-			raw = strings.TrimRight(string(data), " \t\r\n")
-			if raw == "" {
+			if content == "" {
 				return nil, fmt.Errorf("telemetry plane: CHEF_SPOOR_INGEST_SECRET_FILE is empty")
 			}
+			raw = content
 		}
 	}
 	if raw == "" {
@@ -161,6 +164,23 @@ func readIngestSecretsFromEnv() ([]string, error) {
 		}
 	}
 	return secrets, nil
+}
+
+func readIngestSecretFile(path string) (string, error) {
+	absPath, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(filepath.Dir(absPath))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	data, err := root.ReadFile(filepath.Base(absPath))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(data), " \t\r\n"), nil
 }
 
 func wrapNodePlaneHandler(svc *nodeapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile) (http.Handler, error) {
