@@ -300,6 +300,33 @@ class TriggerScopeContract(unittest.TestCase):
         self.assertEqual(cluster_step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
         self.assertEqual(cluster_step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
 
+        verify_steps = verify["jobs"]["verify"]["steps"]
+        verify_setup_go = next(s for s in verify_steps if str(s.get("uses", "")).startswith("actions/setup-go@"))
+        self.assertEqual(verify_setup_go.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
+        self.assertEqual(verify_setup_go.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
+
+        evidence_step = next(s for s in verify_steps if s.get("name") == "Write milestone evidence")
+        self.assertEqual(evidence_step.get("env", {}).get("GOTMPDIR"), "${{ runner.temp }}")
+        self.assertEqual(evidence_step.get("env", {}).get("TMPDIR"), "${{ runner.temp }}")
+
+    def test_verify_aggregate_job_timeout_and_evidence_step_gating(self):
+        verify_job = JOBS["verify"]
+        self.assertEqual(verify_job.get("timeout-minutes"), 15)
+        expected_gate = "github.event_name == 'push' || github.event_name == 'workflow_dispatch'"
+        steps = verify_job["steps"]
+        checkout_step = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@"))
+        setup_go_step = next(s for s in steps if str(s.get("uses", "")).startswith("actions/setup-go@"))
+        evidence_step = next(s for s in steps if s.get("name") == "Write milestone evidence")
+        upload_step = next(s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
+        for label, step in (
+            ("checkout", checkout_step),
+            ("setup-go", setup_go_step),
+            ("write-milestone-evidence", evidence_step),
+            ("upload-artifact", upload_step),
+        ):
+            with self.subTest(step=label):
+                self.assertEqual(step.get("if"), expected_gate)
+
 
 class ReleaseWorkflowContract(unittest.TestCase):
     def setUp(self):
