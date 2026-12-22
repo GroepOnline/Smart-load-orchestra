@@ -1,0 +1,451 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+)
+
+func loadWorkflowMap(t *testing.T, relPath string) map[string]any {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(relPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal %s: %v", relPath, err)
+	}
+	return doc
+}
+
+func workflowJobs(t *testing.T, doc map[string]any) map[string]map[string]any {
+	t.Helper()
+	raw, ok := doc["jobs"].(map[string]any)
+	if !ok {
+		t.Fatal("workflow missing jobs map")
+	}
+	out := make(map[string]map[string]any, len(raw))
+	for k, v := range raw {
+		if m, ok := v.(map[string]any); ok {
+			out[k] = m
+		}
+	}
+	return out
+}
+
+func jobSteps(t *testing.T, job map[string]any) []map[string]any {
+	t.Helper()
+	raw, _ := job["steps"].([]any)
+	out := make([]map[string]any, 0, len(raw))
+	for _, s := range raw {
+		if m, ok := s.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func findStep(t *testing.T, steps []map[string]any, name string) map[string]any {
+	t.Helper()
+	for _, s := range steps {
+		if s["name"] == name {
+			return s
+		}
+	}
+	t.Fatalf("step %q not found", name)
+	return nil
+}
+
+func TestTriggerScopeAndVerifyContracts(t *testing.T) {
+	t.Parallel()
+	wantTypes := []string{"opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"}
+	const draftGuard = "${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}"
+	const prCancel = "${{ github.event_name == 'pull_request' }}"
+
+	for _, wf := range []string{".github/workflows/hygiene.yml", ".github/workflows/verify.yml"} {
+		doc := loadWorkflowMap(t, wf)
+		onMap, _ := doc["on"].(map[string]any)
+		prMap, _ := onMap["pull_request"].(map[string]any)
+		rawTypes, _ := prMap["types"].([]any)
+		gotTypes := make([]string, 0, len(rawTypes))
+		for _, v := range rawTypes {
+			gotTypes = append(gotTypes, v.(string))
+		}
+		if !slices.Equal(gotTypes, wantTypes) {
+			t.Errorf("%s pull_request.types=%v, want %v", wf, gotTypes, wantTypes)
+		}
+		conc, _ := doc["concurrency"].(map[string]any)
+		if conc["cancel-in-progress"] != prCancel {
+			t.Errorf("%s cancel-in-progress=%v, want %s", wf, conc["cancel-in-progress"], prCancel)
+		}
+	}
+
+	hygiene := loadWorkflowMap(t, ".github/workflows/hygiene.yml")
+	hJob := workflowJobs(t, hygiene)["hygiene"]
+	if _, hasIf := hJob["if"]; hasIf {
+		t.Error("hygiene job must not have a job-level if")
+	}
+	hSteps := jobSteps(t, hJob)
+	if hSteps[0]["name"] != "Reject draft pull request" || hSteps[1]["name"] != "Checkout" {
+		t.Errorf("unexpected hygiene initial steps: %v, %v", hSteps[0]["name"], hSteps[1]["name"])
+	}
+
+	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
+	vJobs := workflowJobs(t, verify)
+	if vJobs["verify-cluster"]["name"] != "verify-cluster" || vJobs["verify-cluster-arm64"]["name"] != "verify-cluster (arm64)" {
+		t.Error("verify-cluster job names drifted")
+	}
+	for _, key := range []string{"native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"} {
+		if vJobs[key]["if"] != draftGuard {
+			t.Errorf("verify job %s if=%v, want %s", key, vJobs[key]["if"], draftGuard)
+		}
+		steps := jobSteps(t, vJobs[key])
+		scopeStep := findStep(t, steps, "Scope Go caches to shared host cache")
+		runText, _ := scopeStep["run"].(string)
+		if !strings.Contains(runText, `echo "GOTMPDIR=$RUNNER_TEMP"`) || !strings.Contains(runText, `echo "TMPDIR=$RUNNER_TEMP"`) {
+			t.Errorf("verify job %s missing TMPDIR/GOTMPDIR exports", key)
+		}
+		_ = findStep(t, steps, "Release shared host cache lease")
+	}
+	if vJobs["verify"]["if"] != "${{ !cancelled() }}" {
+		t.Errorf("verify aggregator if=%v", vJobs["verify"]["if"])
+	}
+}
+
+func findStepByUsesPrefix(t *testing.T, steps []map[string]any, prefix string) map[string]any {
+	t.Helper()
+	for _, s := range steps {
+		if uses, _ := s["uses"].(string); strings.HasPrefix(uses, prefix) {
+			return s
+		}
+	}
+	t.Fatalf("step with uses prefix %q not found", prefix)
+	return nil
+}
+
+func TestVerifyAggregateJobTimeoutAndEvidenceStepGating(t *testing.T) {
+	t.Parallel()
+	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
+	verifyJob := workflowJobs(t, verify)["verify"]
+	if verifyJob["timeout-minutes"] != 15 {
+		t.Errorf("verify timeout-minutes=%v, want 15", verifyJob["timeout-minutes"])
+	}
+
+	const expectedGate = "github.event_name == 'push' || github.event_name == 'workflow_dispatch'"
+	steps := jobSteps(t, verifyJob)
+	checkoutStep := findStepByUsesPrefix(t, steps, "actions/checkout@")
+	setupGoStep := findStepByUsesPrefix(t, steps, "actions/setup-go@")
+	evidenceStep := findStep(t, steps, "Write milestone evidence")
+	uploadStep := findStepByUsesPrefix(t, steps, "actions/upload-artifact@")
+
+	for _, tc := range []struct {
+		label string
+		step  map[string]any
+	}{
+		{"checkout", checkoutStep},
+		{"setup-go", setupGoStep},
+		{"write-milestone-evidence", evidenceStep},
+		{"upload-artifact", uploadStep},
+	} {
+		if tc.step["if"] != expectedGate {
+			t.Errorf("verify step %s if=%v, want %s", tc.label, tc.step["if"], expectedGate)
+		}
+	}
+
+	for _, tc := range []struct {
+		label string
+		step  map[string]any
+	}{
+		{"setup-go", setupGoStep},
+		{"write-milestone-evidence", evidenceStep},
+	} {
+		env, _ := tc.step["env"].(map[string]any)
+		if env["GOTMPDIR"] != "${{ runner.temp }}" || env["TMPDIR"] != "${{ runner.temp }}" {
+			t.Errorf("verify step %s env=%v, want GOTMPDIR and TMPDIR set to ${{ runner.temp }}", tc.label, env)
+		}
+	}
+}
+
+func TestVerifyDiskBudgetDefersPruneWhenSiblingLeaseActive(t *testing.T) {
+	t.Parallel()
+	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
+	vJobs := workflowJobs(t, verify)
+	diskStep := findStep(t, jobSteps(t, vJobs["native-amd64"]), "Keep Go cache inside runner disk budget")
+	script, _ := diskStep["run"].(string)
+
+	tmp := t.TempDir()
+	cacheDir := filepath.Join(tmp, "cache")
+	_ = os.MkdirAll(filepath.Join(cacheDir, "go-build"), 0o755)
+	_ = os.MkdirAll(filepath.Join(cacheDir, ".active-jobs"), 0o755)
+	ownLease := filepath.Join(cacheDir, ".active-jobs", "1-1-native-amd64.lease")
+	siblingLease := filepath.Join(cacheDir, ".active-jobs", "1-1-verify-cluster.lease")
+	_ = os.WriteFile(ownLease, []byte("1"), 0o644)
+	_ = os.WriteFile(siblingLease, []byte("1"), 0o644)
+
+	fakeBin := filepath.Join(tmp, "bin")
+	_ = os.MkdirAll(fakeBin, 0o755)
+	goLog := filepath.Join(tmp, "go.log")
+	_ = os.WriteFile(filepath.Join(fakeBin, "df"), []byte("#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 11000 9000 55% /'\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(fakeBin, "go"), []byte("#!/usr/bin/env bash\necho \"$*\" >> '"+goLog+"'\n"), 0o755)
+
+	env := []string{
+		"PATH=" + fakeBin + ":/usr/bin:/bin",
+		"SLO_SHARED_CACHE_DIR=" + cacheDir,
+		"SLO_CACHE_LEASE_FILE=" + ownLease,
+		"GOCACHE=" + filepath.Join(cacheDir, "go-build"),
+		"VERIFY_RUNNER_CACHE_BUDGET_MIB=12288",
+		"VERIFY_RUNNER_MIN_FREE_MIB=8192",
+	}
+	cmd1 := exec.Command("bash", "-euo", "pipefail", "-c", script)
+	cmd1.Env = env
+	if out, err := cmd1.CombinedOutput(); err != nil {
+		t.Fatalf("disk budget script with sibling lease failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(goLog); err == nil {
+		t.Fatal("go clean must not run while a sibling lease is active")
+	}
+
+	_ = os.Remove(siblingLease)
+	cmd2 := exec.Command("bash", "-euo", "pipefail", "-c", script)
+	cmd2.Env = env
+	if out, err := cmd2.CombinedOutput(); err != nil {
+		t.Fatalf("disk budget script without sibling lease failed: %v\n%s", err, out)
+	}
+	rawLog, err := os.ReadFile(goLog)
+	if err != nil || !strings.Contains(string(rawLog), "clean -cache") {
+		t.Fatalf("expected go clean -cache after sibling lease removed, got %q (err=%v)", string(rawLog), err)
+	}
+}
+
+func TestInstallToolingLintersVerifiesCachedArchives(t *testing.T) {
+	t.Parallel()
+	action := loadWorkflowMap(t, ".github/actions/install-tooling-linters/action.yml")
+	runs, _ := action["runs"].(map[string]any)
+	steps, _ := runs["steps"].([]any)
+	runScript, _ := steps[0].(map[string]any)["run"].(string)
+	for _, want := range []string{"fetch_verified_archive", `bin_dir="${RUNNER_TEMP}/bin"`, "trap cleanup EXIT", `rm -f "${staged_file}"`} {
+		if !strings.Contains(runScript, want) {
+			t.Errorf("install-tooling-linters missing %q", want)
+		}
+	}
+	idx := strings.Index(runScript, "fetch_verified_archive \\")
+	if idx < 0 {
+		t.Fatal("could not locate fetch_verified_archive invocation")
+	}
+	helpers := runScript[:idx]
+
+	tmp := t.TempDir()
+	runnerTemp := filepath.Join(tmp, "runner-temp")
+	_ = os.MkdirAll(runnerTemp, 0o755)
+	shared := filepath.Join(tmp, "shared")
+	goodPayload := filepath.Join(tmp, "good.tar.gz")
+	_ = os.WriteFile(goodPayload, []byte("trusted-archive-bytes"), 0o644)
+	sum := sha256.Sum256([]byte("trusted-archive-bytes"))
+	goodSHA := hex.EncodeToString(sum[:])
+
+	fakeBin := filepath.Join(tmp, "bin")
+	_ = os.MkdirAll(fakeBin, 0o755)
+	curlLog := filepath.Join(tmp, "curl.log")
+	curlScript := "#!/usr/bin/env bash\necho \"$*\" >> '" + curlLog + "'\nwhile [ $# -gt 0 ]; do if [ \"$1\" = '-o' ]; then cp '" + goodPayload + "' \"$2\"; exit 0; fi; shift; done\nexit 1\n"
+	_ = os.WriteFile(filepath.Join(fakeBin, "curl"), []byte(curlScript), 0o755)
+	_ = os.WriteFile(filepath.Join(fakeBin, "uname"), []byte("#!/usr/bin/env bash\necho x86_64\n"), 0o755)
+
+	cacheName := "tool_1.0_amd64_" + goodSHA + ".tar.gz"
+	cachedPath := filepath.Join(shared, "amd64", "tooling-linters", "archives", cacheName)
+	_ = os.MkdirAll(filepath.Dir(cachedPath), 0o755)
+	_ = os.WriteFile(cachedPath, []byte("tampered-payload"), 0o644)
+
+	probe := helpers + "\n" +
+		`fetch_verified_archive "https://example.invalid/tool.tar.gz" "` + goodSHA + `" "` + cacheName + `" "${tmpdir}/out.tar.gz"` + "\n" +
+		`fetch_verified_archive "https://example.invalid/tool.tar.gz" "` + goodSHA + `" "` + cacheName + `" "${tmpdir}/out2.tar.gz"` + "\n"
+	cmd := exec.Command("bash", "-euo", "pipefail", "-c", probe)
+	cmd.Env = []string{
+		"PATH=" + fakeBin + ":/usr/bin:/bin",
+		"RUNNER_ENVIRONMENT=self-hosted",
+		"RUNNER_TEMP=" + runnerTemp,
+		"SLO_SHARED_CACHE_DIR=" + shared,
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("install-tooling-linters probe failed: %v\n%s", err, out)
+	}
+	rawCurl, _ := os.ReadFile(curlLog)
+	if lines := strings.Split(strings.TrimSpace(string(rawCurl)), "\n"); len(lines) != 1 {
+		t.Fatalf("expected 1 curl call (tampered cache rejected, second call hit cache), got %d", len(lines))
+	}
+	gotCached, _ := os.ReadFile(cachedPath)
+	if string(gotCached) != "trusted-archive-bytes" {
+		t.Fatalf("cached archive not replaced with verified bytes: %q", string(gotCached))
+	}
+}
+
+func TestReleaseWorkflowContract(t *testing.T) {
+	t.Parallel()
+	wf := loadWorkflowMap(t, ".github/workflows/release.yml")
+	if perms, ok := wf["permissions"].(map[string]any); !ok || len(perms) != 0 {
+		t.Fatalf("release.yml top-level permissions must be empty, got %#v", wf["permissions"])
+	}
+	jobs := workflowJobs(t, wf)
+	if len(jobs) != 3 {
+		t.Fatalf("expected 3 release jobs, got %d", len(jobs))
+	}
+	for _, jobID := range []string{"validate-and-build", "publish-github-release", "publish-oci-image"} {
+		job, ok := jobs[jobID]
+		if !ok {
+			t.Fatalf("missing release job %s", jobID)
+		}
+		for _, step := range jobSteps(t, job) {
+			uses, _ := step["uses"].(string)
+			if uses == "" {
+				continue
+			}
+			parts := strings.SplitN(uses, "@", 2)
+			if len(parts) != 2 || len(parts[1]) != 40 {
+				t.Errorf("release job %s uses unpinned action %q", jobID, uses)
+			}
+		}
+	}
+	ghPub := jobs["publish-github-release"]
+	if ghPub["needs"] != "validate-and-build" {
+		t.Errorf("publish-github-release needs=%v", ghPub["needs"])
+	}
+	ociPub := jobs["publish-oci-image"]
+	if ociPub["needs"] != "validate-and-build" {
+		t.Errorf("publish-oci-image needs=%v", ociPub["needs"])
+	}
+	var foundChecksums bool
+	for _, step := range jobSteps(t, ghPub) {
+		if run, _ := step["run"].(string); strings.Contains(run, "sha256sum -c SHA256SUMS") {
+			foundChecksums = true
+		}
+	}
+	if !foundChecksums {
+		t.Error("publish-github-release missing sha256sum -c SHA256SUMS")
+	}
+}
+
+func TestVerifyWorkflowDecouplesRaceFromNormalCI(t *testing.T) {
+	t.Parallel()
+	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
+	topEnv, _ := verify["env"].(map[string]any)
+	if topEnv["VERIFY_RACE"] != "0" {
+		t.Errorf("verify.yml top-level env.VERIFY_RACE=%v, want \"0\"", topEnv["VERIFY_RACE"])
+	}
+	vJobs := workflowJobs(t, verify)
+	for _, key := range []string{"native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"} {
+		jobEnv, _ := vJobs[key]["env"].(map[string]any)
+		if jobEnv["VERIFY_RACE"] != "0" {
+			t.Errorf("verify.yml job %s env.VERIFY_RACE=%v, want \"0\"", key, jobEnv["VERIFY_RACE"])
+		}
+	}
+	for jobID, job := range vJobs {
+		for _, step := range jobSteps(t, job) {
+			run, _ := step["run"].(string)
+			if strings.Contains(run, "-race") || strings.Contains(strings.ToLower(run), "arena") {
+				t.Errorf("verify.yml job %s step %v must not invoke -race or arena", jobID, step["name"])
+			}
+		}
+	}
+
+	nightly := loadWorkflowMap(t, ".github/workflows/flaky-nightly.yml")
+	onMap, _ := nightly["on"].(map[string]any)
+	if _, hasSched := onMap["schedule"]; !hasSched {
+		t.Error("flaky-nightly.yml must retain schedule trigger")
+	}
+	if _, hasDispatch := onMap["workflow_dispatch"]; !hasDispatch {
+		t.Error("flaky-nightly.yml must retain workflow_dispatch trigger")
+	}
+	sweep := findStep(t, jobSteps(t, workflowJobs(t, nightly)["flaky"]), "Flaky detection sweep (5 runs, shuffled)")
+	if run, _ := sweep["run"].(string); !strings.Contains(run, "-race") {
+		t.Errorf("flaky-nightly.yml sweep must retain -race, got %q", run)
+	}
+}
+
+func TestMakefileCoverageProfileRaceFlag(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	cases := []struct {
+		name     string
+		env      []string
+		wantRace bool
+	}{
+		{name: "local-default", env: []string{"PATH=" + os.Getenv("PATH")}, wantRace: true},
+		{name: "github-actions", env: []string{"PATH=" + os.Getenv("PATH"), "GITHUB_ACTIONS=true"}, wantRace: false},
+		{name: "explicit-off", env: []string{"PATH=" + os.Getenv("PATH"), "VERIFY_RACE=0"}, wantRace: false},
+		{name: "ci-explicit-on", env: []string{"PATH=" + os.Getenv("PATH"), "GITHUB_ACTIONS=true", "VERIFY_RACE=1"}, wantRace: true},
+	}
+	for _, tc := range cases {
+		cmd := exec.Command("make", "-n", "coverage-profile")
+		cmd.Dir = root
+		cmd.Env = tc.env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: make -n coverage-profile failed: %v\n%s", tc.name, err, out)
+		}
+		gotRace := strings.Contains(string(out), " -race")
+		if gotRace != tc.wantRace {
+			t.Errorf("%s: gotRace=%v, want %v (out=%q)", tc.name, gotRace, tc.wantRace, strings.TrimSpace(string(out)))
+		}
+	}
+}
+
+func TestVerifyClusterProfileRaceFlag(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	tmp := t.TempDir()
+	fakeBin := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goStub := "#!/usr/bin/env bash\nif [ \"${1:-}\" = \"list\" ]; then echo 'example.com/pkg'; exit 0; fi\necho \"$*\" >> \"$GO_CALLS_LOG\"\n"
+	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(goStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prebuiltDir := filepath.Join(tmp, "prebuilt")
+	if err := os.MkdirAll(prebuiltDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name     string
+		extraEnv []string
+		wantRace bool
+	}{
+		{name: "local-default", wantRace: true},
+		{name: "github-actions", extraEnv: []string{"GITHUB_ACTIONS=true"}, wantRace: false},
+		{name: "explicit-off", extraEnv: []string{"VERIFY_RACE=0"}, wantRace: false},
+		{name: "ci-explicit-on", extraEnv: []string{"GITHUB_ACTIONS=true", "VERIFY_RACE=1"}, wantRace: true},
+	}
+	for _, tc := range cases {
+		logFile := filepath.Join(tmp, tc.name+".log")
+		cmd := exec.Command("bash", filepath.Join(root, "tools/verify-cluster-profile.sh"), "m0")
+		cmd.Dir = root
+		cmd.Env = append([]string{
+			"PATH=" + fakeBin + ":/usr/bin:/bin",
+			"SLO_INTEGRATION_BIN_DIR=" + prebuiltDir,
+			"GO_CALLS_LOG=" + logFile,
+		}, tc.extraEnv...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: verify-cluster-profile.sh failed: %v\n%s", tc.name, err, out)
+		}
+		raw, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatalf("%s: read log: %v", tc.name, err)
+		}
+		gotRace := strings.Contains(string(raw), " -race ")
+		if gotRace != tc.wantRace {
+			t.Errorf("%s: gotRace=%v, want %v (calls=%q)", tc.name, gotRace, tc.wantRace, strings.TrimSpace(string(raw)))
+		}
+	}
+}

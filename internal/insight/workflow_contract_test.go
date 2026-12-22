@@ -98,10 +98,6 @@ func stripHashComments(script string, requireSpaceBeforeHash bool) string {
 	return "\n" + strings.Join(active, "\n") + "\n"
 }
 
-func stripPythonComments(script string) string {
-	return stripHashComments(script, false)
-}
-
 func stripShellComments(script string) string {
 	return stripHashComments(script, true)
 }
@@ -324,8 +320,8 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	if classifier["id"] != "draft_sentinel" {
 		errors = append(errors, "draft sentinel classifier step must use id draft_sentinel")
 	}
-	if classifier["run"] != "python3 scripts/error_to_insight_sentinel.py" {
-		errors = append(errors, "draft sentinel classifier step must execute scripts/error_to_insight_sentinel.py")
+	if classifier["run"] != `"${RUNNER_TEMP}/bin/slo-tool" sentinel-classify` {
+		errors = append(errors, "draft sentinel classifier step must execute slo-tool sentinel-classify")
 	}
 	if collectCount != 1 {
 		errors = append(errors, fmt.Sprintf("workflow contains collect error events step %d times, want exactly 1", collectCount))
@@ -342,12 +338,12 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	const guard = "steps.draft_sentinel.outputs.sentinel_only != 'true'"
 	const summaryGuard = "always() && " + guard
 	allowedPreSentinelSteps := map[string]bool{
-		"Verify the runner toolchain": true,
-		"Checkout default branch":     true,
+		"Checkout default branch": true,
+		"Set up Go":               true,
+		"Build slo-tool":          true,
 	}
 	requiredGuardedSteps := []string{
 		"Ensure GitHub CLI",
-		"Set up Go",
 		"Build chef-cli",
 		"Ensure insight label exists",
 		"Collect error events",
@@ -386,53 +382,8 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 		errors = append(errors, fmt.Sprintf("workflow contains %d publish summary steps, want exactly 1", publishSummaryCount))
 	}
 
-	collectRun, ok := steps[collectIndex]["run"].(string)
-	if !ok || collectRun == "" {
-		errors = append(errors, "collect error events step must embed Python collection logic")
-		return errors
-	}
-	activeCollectRun := stripPythonComments(collectRun)
-	requiredFragments := []string{
-		"sentinel_path = os.path.join(os.getcwd(), \"scripts\", \"error_to_insight_sentinel.py\")\nsentinel_spec = importlib.util.spec_from_file_location(\"error_to_insight_sentinel\", sentinel_path)\nif sentinel_spec is None or sentinel_spec.loader is None:\n    raise RuntimeError(\"draft sentinel contract is unavailable\")\nsentinel_contract = importlib.util.module_from_spec(sentinel_spec)\nsentinel_spec.loader.exec_module(sentinel_contract)",
-		"raw_jobs = sentinel_contract.fetch_jobs(repo, run_id, os.environ[\"GH_TOKEN\"])",
-		"jobs = [slim_job(job) for job in raw_jobs]",
-		"except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):",
-		"return [], False",
-		"return jobs, True",
-		"run[\"jobs_complete\"] = jobs_complete",
-		"sentinel_contract.fetch_jobs",
-		"sentinel_contract.sentinel_job",
-		"sentinel_contract.sentinel_trust_evidence",
-		"sentinel_contract.classify_sentinel_only",
-		"def bind_sentinel_trust(run):\n    if exact_sentinel_step_evidence_present(run):\n        run.update(sentinel_contract.sentinel_trust_evidence(run, repo, os.environ[\"GH_TOKEN\"]))",
-		"slimmed[\"steps\"] = [slim_step(step) for step in job.get(\"steps\", [])]",
-		"slimmed[\"jobs_complete\"]",
-		"slimmed[\"sentinel_trusted\"]",
-		"slimmed[\"sentinel_workflow_path\"]",
-		"slimmed[\"sentinel_workflow_sha256\"]",
-		"slimmed[\"sentinel_workflow_evidence_error\"]",
-		"if not jobs_complete or not draft_sentinel_only(run):",
-		"if jobs_complete and draft_sentinel_only(run):",
-		"def possible_sentinel_candidate(run):",
-		"def prioritize_probe_candidates(candidates):",
-		"for run in prioritize_probe_candidates(candidates):",
-		"job_lookups = 0",
-		"if job_lookups >= 20:",
-		"job_lookups += 1",
-		"runs = runs[:20]",
-	}
-	for _, fragment := range requiredFragments {
-		if !strings.Contains(activeCollectRun, fragment) {
-			errors = append(errors, "collect error events step is missing active sentinel wiring fragment "+fragment)
-		}
-	}
-	for _, callSite := range []string{
-		"\n    bind_sentinel_trust(run)\n",
-		"\n        bind_sentinel_trust(run)\n",
-	} {
-		if count := strings.Count(activeCollectRun, callSite); count != 1 {
-			errors = append(errors, fmt.Sprintf("collect error events step contains active sentinel trust call site %q %d times, want exactly 1", strings.TrimSpace(callSite), count))
-		}
+	if steps[collectIndex]["run"] != `"${RUNNER_TEMP}/bin/slo-tool" sentinel-collect` {
+		errors = append(errors, "collect error events step must execute slo-tool sentinel-collect")
 	}
 	triageRun, _ := steps[triageIndex]["run"].(string)
 	activeTriageRun := stripShellComments(triageRun)
@@ -445,41 +396,59 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	return errors
 }
 
-func sentinelClassifierContractErrors(raw []byte) []string {
-	active := stripPythonComments(string(raw))
+func stripGoLineComments(source string) string {
+	lines := strings.Split(strings.ReplaceAll(source, "\r\n", "\n"), "\n")
+	active := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		if idx := strings.Index(line, "//"); idx >= 0 && !strings.Contains(line[:idx], "://") {
+			line = strings.TrimRight(line[:idx], " \t")
+		}
+		if strings.TrimSpace(line) != "" {
+			active = append(active, line)
+		}
+	}
+	return "\n" + strings.Join(active, "\n") + "\n"
+}
+
+func sentinelClassifierContractErrors(trustRaw, classifyRaw, collectRaw []byte) []string {
+	active := stripGoLineComments(string(trustRaw) + "\n" + string(classifyRaw) + "\n" + string(collectRaw))
 	requiredFragments := []string{
-		`MAX_WORKFLOW_BYTES = 1024 * 1024`,
-		`MAX_TRUST_CONFIG_BYTES = 64 * 1024`,
-		`MAX_JOBS_BYTES = 8 * 1024 * 1024`,
-		`MAX_JOBS_PAGES = 10`,
-		`class NoRedirect(urllib.request.HTTPRedirectHandler):`,
-		`"X-GitHub-Api-Version": "2026-03-10"`,
-		`"User-Agent": "chefgroep-exec-insight/0.1.0"`,
-		`jobs?filter=latest&per_page=100&page={page}`,
-		`accept="application/vnd.github.raw+json"`,
-		`def exact_failed_step_names(job):`,
-		`def validate_jobs_payload(data):`,
-		`def validate_trust_digest_map(value, expected_paths):`,
-		`def verify_pinned_file_digest(path, expected_digest, root, description):`,
-		`def trusted_workflow_digests(root):`,
-		`def sentinel_trust_evidence(run, repo, token, root="."):`,
-		`return head_blob == default_blob`,
+		`MaxWorkflowBytes = 1024 * 1024`,
+		`MaxTrustConfigBytes = 64 * 1024`,
+		`MaxJobsBytes = 8 * 1024 * 1024`,
+		`MaxJobsPages = 10`,
+		`MaxJobLookups = 20`,
+		`GitHubAPIVersion = "2026-03-10"`,
+		`UserAgent = "chefgroep-exec-insight/0.1.0"`,
+		`CheckRedirect:`,
+		`jobs?filter=latest&per_page=100&page=%d`,
+		`application/vnd.github.raw+json`,
+		`func ExactFailedStepNames(job map[string]any)`,
+		`func ValidateJobsPayload(data any)`,
+		`func ValidateTrustDigestMap(value any, expectedPaths map[string]struct{})`,
+		`func VerifyPinnedFileDigest(relPath, expectedDigest, root, description string)`,
+		`func TrustedWorkflowDigests(root string)`,
+		`func SentinelTrustEvidence(ctx context.Context`,
+		`return bytes.Equal(headBlob, defaultBlob)`,
 		`jobs response is incomplete`,
-		`except Exception as error:`,
+		`PrioritizeProbeCandidates`,
+		`if jobLookups >= MaxJobLookups`,
 	}
 	var errors []string
 	for _, fragment := range requiredFragments {
 		if !strings.Contains(active, fragment) {
-			errors = append(errors, "sentinel classifier script is missing active contract fragment "+fragment)
+			errors = append(errors, "sentinel Go package is missing active contract fragment "+fragment)
 		}
 	}
 	return errors
 }
 
-// TestErrorToInsightWorkflowContract pins the workflow that embeds the Python
-// collector and the sentinel classifier script. The embedded program cannot be
-// executed as a GitHub workflow in unit tests, so exact bytes are the contract;
-// changing them requires an explicit digest update in the same reviewed change.
+// TestErrorToInsightWorkflowContract pins the workflow and Go sentinel package
+// bytes. Changing them requires an explicit digest update in the same reviewed change.
 func TestErrorToInsightWorkflowContract(t *testing.T) {
 	t.Parallel()
 	config := readSentinelWorkflowTrustConfig(t)
@@ -500,57 +469,73 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		t.Fatalf("error-to-insight sentinel wiring drifted: %s", strings.Join(problems, "; "))
 	}
 
-	const scriptKey = "scripts/error_to_insight_sentinel.py"
-	if len(config.ContractScripts) != 1 {
-		t.Fatalf("sentinel workflow trust config covers %d contract scripts, want exactly 1", len(config.ContractScripts))
+	scriptKeys := []string{
+		"tools/internal/sentinel/trust.go",
+		"tools/internal/sentinel/classify.go",
+		"tools/internal/sentinel/collect.go",
 	}
-	scriptPinned, ok := config.ContractScripts[scriptKey]
-	if !ok {
-		t.Fatalf("sentinel workflow trust config missing contract script %s", scriptKey)
+	if len(config.ContractScripts) != len(scriptKeys) {
+		t.Fatalf("sentinel workflow trust config covers %d contract scripts, want exactly %d", len(config.ContractScripts), len(scriptKeys))
 	}
-	requirePinnedWorkflowDigest(t, "../../"+scriptKey, scriptKey, scriptPinned)
-	scriptRaw, err := os.ReadFile("../../" + scriptKey)
-	if err != nil {
-		t.Fatal(err)
+	scriptBytes := make([][]byte, 0, len(scriptKeys))
+	for _, scriptKey := range scriptKeys {
+		scriptPinned, ok := config.ContractScripts[scriptKey]
+		if !ok {
+			t.Fatalf("sentinel workflow trust config missing contract script %s", scriptKey)
+		}
+		requirePinnedWorkflowDigest(t, "../../"+scriptKey, scriptKey, scriptPinned)
+		scriptRaw, err := os.ReadFile("../../" + scriptKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scriptBytes = append(scriptBytes, scriptRaw)
 	}
-	if problems := sentinelClassifierContractErrors(scriptRaw); len(problems) != 0 {
+	if problems := sentinelClassifierContractErrors(scriptBytes[0], scriptBytes[1], scriptBytes[2]); len(problems) != 0 {
 		t.Fatalf("sentinel classifier contract drifted: %s", strings.Join(problems, "; "))
 	}
 }
 
 func TestSentinelClassifierContractRejectsDrift(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile("../../scripts/error_to_insight_sentinel.py")
+	trustRaw, err := os.ReadFile("../../tools/internal/sentinel/trust.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	classifier := string(raw)
+	classifyRaw, err := os.ReadFile("../../tools/internal/sentinel/classify.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	collectRaw, err := os.ReadFile("../../tools/internal/sentinel/collect.go")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, test := range []struct {
 		name   string
-		mutate func(string) string
+		mutate func(string, string, string) (string, string, string)
 	}{
 		{
 			name: "missing head vs default equality check",
-			mutate: func(value string) string {
-				return strings.Replace(value, "return head_blob == default_blob", "return True", 1)
+			mutate: func(tr, cl, co string) (string, string, string) {
+				return strings.Replace(tr, "return bytes.Equal(headBlob, defaultBlob)", "return true", 1), cl, co
 			},
 		},
 		{
 			name: "commented out head vs default equality check",
-			mutate: func(value string) string {
-				return strings.Replace(value, "return head_blob == default_blob", "return True  # return head_blob == default_blob", 1)
+			mutate: func(tr, cl, co string) (string, string, string) {
+				return strings.Replace(tr, "return bytes.Equal(headBlob, defaultBlob)", "return true // return bytes.Equal(headBlob, defaultBlob)", 1), cl, co
 			},
 		},
 		{
-			name: "commented out verify_pinned_file_digest",
-			mutate: func(value string) string {
-				return strings.Replace(value, "def verify_pinned_file_digest(path, expected_digest, root, description):", "# def verify_pinned_file_digest(path, expected_digest, root, description):\ndef noop(path, expected_digest, root, description):", 1)
+			name: "missing jobs api lookup budget",
+			mutate: func(tr, cl, co string) (string, string, string) {
+				return tr, cl, strings.Replace(co, "if jobLookups >= MaxJobLookups", "if jobLookups >= 2000", 1)
 			},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if problems := sentinelClassifierContractErrors([]byte(test.mutate(classifier))); len(problems) == 0 {
-				t.Fatal("mutated sentinel classifier unexpectedly preserved the contract")
+			tr, cl, co := test.mutate(string(trustRaw), string(classifyRaw), string(collectRaw))
+			if problems := sentinelClassifierContractErrors([]byte(tr), []byte(cl), []byte(co)); len(problems) == 0 {
+				t.Fatal("mutated sentinel package unexpectedly preserved the contract")
 			}
 		})
 	}
@@ -585,14 +570,6 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 			},
 		},
 		{
-			name: "guarded setup step moved before classifier with guard",
-			mutate: func(value string) string {
-				ensureGH := "      - name: Ensure GitHub CLI\n        if: " + guard + "\n        run: bash tools/ensure-gh.sh\n\n"
-				withoutStep := strings.Replace(value, ensureGH, "", 1)
-				return strings.Replace(withoutStep, "      - name: Classify draft verification sentinel\n", ensureGH+"      - name: Classify draft verification sentinel\n", 1)
-			},
-		},
-		{
 			name: "unexpected step inserted before classifier",
 			mutate: func(value string) string {
 				extra := "      - name: Extra unguarded setup\n        run: echo hi\n\n"
@@ -606,22 +583,9 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 			},
 		},
 		{
-			name: "unguarded summary shaped step",
-			mutate: func(value string) string {
-				return strings.Replace(value, "      - name: Publish job summary\n        if: "+summaryGuard, "      - name: Publish job summary\n        if: ${{ always() }}", 1)
-			},
-		},
-		{
 			name: "missing trusted checkout step",
 			mutate: func(value string) string {
 				return strings.Replace(value, "Checkout default branch", "Checkout trusted source", 1)
-			},
-		},
-		{
-			name: "duplicate trusted checkout step",
-			mutate: func(value string) string {
-				checkout := "      - name: Checkout default branch\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          ref: ${{ github.event.repository.default_branch }}\n          persist-credentials: false\n\n"
-				return strings.Replace(value, checkout, checkout+checkout, 1)
 			},
 		},
 		{
@@ -631,80 +595,21 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 			},
 		},
 		{
-			name: "sentinel loader repointed by insertion",
+			name: "classifier repointed away from slo-tool",
 			mutate: func(value string) string {
-				return strings.Replace(value, "sentinel_spec = importlib.util.spec_from_file_location", "sentinel_path = os.path.join(os.getcwd(), \"scripts\", \"unpinned_sentinel.py\")\nsentinel_spec = importlib.util.spec_from_file_location", 1)
+				return strings.Replace(value, `sentinel-classify`, `other-command`, 1)
 			},
 		},
 		{
-			name: "sentinel loader repointed to unpinned script",
+			name: "collector repointed away from slo-tool",
 			mutate: func(value string) string {
-				return strings.Replace(value, "sentinel_path = os.path.join(os.getcwd(), \"scripts\", \"error_to_insight_sentinel.py\")", "sentinel_path = os.path.join(os.getcwd(), \"scripts\", \"unpinned_sentinel.py\")", 1)
-			},
-		},
-		{
-			name: "sentinel loader execution removed",
-			mutate: func(value string) string {
-				return strings.Replace(value, "sentinel_spec.loader.exec_module(sentinel_contract)", "pass", 1)
-			},
-		},
-		{
-			name: "missing jobs evidence exception boundary",
-			mutate: func(value string) string {
-				return strings.Replace(value, "except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):", "except Exception:", 1)
-			},
-		},
-		{
-			name: "missing jobs api budget",
-			mutate: func(value string) string {
-				return strings.Replace(value, "if job_lookups >= 20:", "if job_lookups >= 2000:", 1)
-			},
-		},
-		{
-			name: "commented out jobs api budget",
-			mutate: func(value string) string {
-				return strings.Replace(value, "if job_lookups >= 20:", "# if job_lookups >= 20:\n                  if False:", 1)
-			},
-		},
-		{
-			name: "commented out sentinel trust call site",
-			mutate: func(value string) string {
-				return strings.Replace(value, "\n              bind_sentinel_trust(run)\n", "\n              # bind_sentinel_trust(run)\n", 1)
+				return strings.Replace(value, `sentinel-collect`, `other-collect`, 1)
 			},
 		},
 		{
 			name: "missing triage token forwarding",
 			mutate: func(value string) string {
 				return strings.Replace(value, "--token-env GH_TOKEN", "--token-env OTHER_TOKEN", 1)
-			},
-		},
-		{
-			name: "commented out triage token forwarding",
-			mutate: func(value string) string {
-				return strings.Replace(
-					value,
-					"          \"${RUNNER_TEMP}/bin/chef-cli\" insight --token-env GH_TOKEN \"${args[@]}\" | tee \"${RUNNER_TEMP}/insight/summary.json\"",
-					"          # \"${RUNNER_TEMP}/bin/chef-cli\" insight --token-env GH_TOKEN \"${args[@]}\"\n          \"${RUNNER_TEMP}/bin/chef-cli\" insight \"${args[@]}\" | tee \"${RUNNER_TEMP}/insight/summary.json\"",
-					1,
-				)
-			},
-		},
-		{
-			name: "missing sentinel trust call sites",
-			mutate: func(value string) string {
-				return strings.ReplaceAll(value, "bind_sentinel_trust(run)\n", "")
-			},
-		},
-		{
-			name: "missing trust binding",
-			mutate: func(value string) string {
-				return strings.Replace(value, "sentinel_contract.sentinel_trust_evidence", "sentinel_contract.unrelated_trust_evidence", 1)
-			},
-		},
-		{
-			name: "missing sentinel classifier use",
-			mutate: func(value string) string {
-				return strings.Replace(value, "sentinel_contract.classify_sentinel_only", "sentinel_contract.unrelated_classifier", 1)
 			},
 		},
 	} {

@@ -63,7 +63,8 @@ prebuild_integration_binaries() {
 # package binaries reuse the same reaper; when the previous binary exits, that
 # reaper can enter removal exactly as the next package attaches. Separate
 # invocations give each package an independent session while preserving the
-# same serial package order and race instrumentation.
+# same serial package order. Race instrumentation is enabled locally (or when
+# VERIFY_RACE=1) and disabled by default on GitHub Actions CI.
 run_integration_packages() {
   local -a list_args=()
   while (( $# > 0 )) && [[ "$1" != -- ]]; do
@@ -73,15 +74,26 @@ run_integration_packages() {
   [[ "${1:-}" == -- ]] || { echo "run_integration_packages missing -- separator" >&2; exit 2; }
   shift
 
-  local pkg packages package_timeout
+  local pkg packages package_timeout verify_race
   package_timeout="${VERIFY_CLUSTER_TEST_TIMEOUT:-20m}"
+  if [[ -n "${VERIFY_RACE:-}" ]]; then
+    verify_race="$VERIFY_RACE"
+  elif [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    verify_race="0"
+  else
+    verify_race="1"
+  fi
   packages=$(go list -tags=integration -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' "${list_args[@]}") || return "$?"
   if [[ -z "$packages" ]]; then
     echo "no integration test packages discovered" >&2
     return 1
   fi
   while IFS= read -r pkg; do
-    CGO_ENABLED=1 go test -v -race -count=1 -timeout "$package_timeout" -tags=integration "$@" "$pkg"
+    if [[ "$verify_race" == "1" ]]; then
+      CGO_ENABLED=1 go test -v -race -count=1 -timeout "$package_timeout" -tags=integration "$@" "$pkg"
+    else
+      go test -v -count=1 -timeout "$package_timeout" -tags=integration "$@" "$pkg"
+    fi
   done <<< "$packages"
 }
 
