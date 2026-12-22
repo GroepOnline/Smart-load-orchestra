@@ -39,10 +39,14 @@ type RunnerConfig struct {
 	AvailableSlots int64
 	Command        []string
 	Prepare        PrepareCommand
+	ArtifactLimits ArtifactUploadLimits
 }
 
 func (c RunnerConfig) validate() error {
 	if err := c.Policy.Validate(); err != nil {
+		return err
+	}
+	if err := c.ArtifactLimits.validate(); err != nil {
 		return err
 	}
 	hb := Heartbeat{Capacity: c.Capacity, AvailableSlots: c.AvailableSlots}
@@ -201,6 +205,7 @@ type attemptWaitResult struct {
 	logOffset         int64
 	processFinishedAt time.Time
 	fenceEpoch        <-chan struct{}
+	artifactFailed    bool
 }
 
 type commandOutputPipes struct {
@@ -348,7 +353,7 @@ func (r *AttemptRunner) tickLease(ctx context.Context, attemptID string, fenceTo
 func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.CancelFunc, attemptID string, fenceToken int64, hb Heartbeat, done <-chan commandWaitResult, pipes *commandOutputPipes, fenceEpoch <-chan struct{}, timeout <-chan time.Time, timeoutDeadline time.Time) attemptWaitResult {
 	supervisor := r.startLeaseSupervisor(ctx, attemptID, fenceToken, hb, fenceEpoch)
 	defer supervisor.Stop()
-	return r.waitForSupervisedCommand(ctx, cancel, done, pipes, supervisor, timeout, timeoutDeadline)
+	return finalizeSupervisedWait(supervisor, r.waitForSupervisedCommand(ctx, cancel, done, pipes, supervisor, timeout, timeoutDeadline))
 }
 
 func (r *AttemptRunner) waitForSupervisedCommand(ctx context.Context, cancel context.CancelFunc, done <-chan commandWaitResult, pipes *commandOutputPipes, supervisor *attemptLeaseSupervisor, timeout <-chan time.Time, timeoutDeadline time.Time) attemptWaitResult {
@@ -383,12 +388,6 @@ func (r *AttemptRunner) waitForSupervisedCommand(ctx context.Context, cancel con
 		result := <-done
 		out.waitErr = result.err
 		out.processFinishedAt = result.processFinishedAt
-	}
-	state := supervisor.Stop()
-	out.logOffset = state.logOffset
-	out.fenceEpoch = state.fenceEpoch
-	if state.leaseLost || fenceFired(state.fenceEpoch) {
-		out.cancelledByFence = true
 	}
 	return out
 }
@@ -846,13 +845,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	done := make(chan commandWaitResult, 1)
 	go func() { done <- r.waitForProcessAndCopies(processDone, process.cmd, process.pipes) }()
 	result := r.waitForSupervisedCommand(ctx, cancel, done, process.pipes, supervisor, timeout, timeoutDeadline)
-	process.stdout.Flush()
-	process.stderr.Flush()
-	if result.cancelledByFence || fenceFired(result.fenceEpoch) {
-		return 125, nil
-	}
-
-	return r.completeCommandResult(ctx, attemptID, att.FenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
+	return r.finishSupervisedExecution(ctx, attemptID, att.FenceToken, prepared, process, supervisor, result)
 }
 
 func cleanupPreparedCommand(cleanup func() error, runErr *error) {
@@ -868,6 +861,9 @@ func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID str
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
 	exitCode := commandExitCode(result.waitErr, result.cancelRequested, result.timedOut)
+	if result.artifactFailed && exitCode == 0 {
+		exitCode = 1
+	}
 	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, fenceToken, result, exitCode, executorDigest, usageStartedAt)
 	if leaseConflict(errFlush) || leaseConflict(errComplete) || fenceFired(result.fenceEpoch) {
 		return 125, nil

@@ -179,6 +179,36 @@ func (s *attemptLeaseSupervisor) Context(ctx context.Context) (context.Context, 
 	return childCtx, cancel
 }
 
+// LeaseContext derives a child context that is cancelled immediately when the
+// supervisor observes lease loss (self-fence or conflict), without cancelling
+// on canonical workload cancellation during post-exit phases such as artifact
+// upload.
+func (s *attemptLeaseSupervisor) LeaseContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	childCtx, cancel := context.WithCancel(ctx)
+	if s.LeaseLost() {
+		cancel()
+		return childCtx, cancel
+	}
+	go func() {
+		select {
+		case <-s.leaseLostCh:
+			cancel()
+		case <-childCtx.Done():
+		}
+	}()
+	return childCtx, cancel
+}
+
+func finalizeSupervisedWait(supervisor *attemptLeaseSupervisor, out attemptWaitResult) attemptWaitResult {
+	state := supervisor.Stop()
+	out.logOffset = state.logOffset
+	out.fenceEpoch = state.fenceEpoch
+	if state.leaseLost || fenceFired(state.fenceEpoch) {
+		out.cancelledByFence = true
+	}
+	return out
+}
+
 func (r *AttemptRunner) handlePreStartFailure(ctx context.Context, attemptID string, fenceToken int64, supervisor *attemptLeaseSupervisor, err error, usageStartedAt time.Time) (int, error) {
 	state := supervisor.Stop()
 	if state.leaseLost || fenceFired(state.fenceEpoch) {

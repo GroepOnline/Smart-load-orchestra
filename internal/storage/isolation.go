@@ -148,6 +148,13 @@ func validateTenant(tenant string) error {
 	return nil
 }
 
+// ValidateObjectPath validates a relative artifact or cache object path
+// against storage key length, control-character, empty-segment, and path
+// traversal rules.
+func ValidateObjectPath(path string) error {
+	return validateObjectPath(path)
+}
+
 func validateObjectPath(path string) error {
 	if path == "" {
 		return errors.New("object path is empty")

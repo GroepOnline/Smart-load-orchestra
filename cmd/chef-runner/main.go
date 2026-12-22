@@ -45,6 +45,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	runNext := fs.Bool("run-next", false, "discover the next offered attempt through the node channel, execute it and exit")
 	daemonMode := fs.Bool("daemon", false, "run continuously, sending idle heartbeats and executing offered attempts until signaled")
 	enrollFlags := registerEnrollFlags(fs)
+	artifactFlags := registerArtifactFlags(fs)
 	deriveJobCommand := fs.Bool("derive-job-command", false, "derive the exact command and repository checkout from canonical job impact")
 	workspaceRoot := fs.String("workspace-root", "", "absolute root for fresh per-attempt execution workspaces")
 	gitBaseURL := fs.String("git-base-url", "", "git remote base URL or absolute mirror root used to resolve owner/repo")
@@ -113,12 +114,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runDaemonAction(fs, stdin, stdout, stderr, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow, artifacts: artifactFlags}, fs.Args())
 	case *runAttempt != "" || *runNext:
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes, *runNext,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow, artifacts: artifactFlags}, fs.Args())
 	default:
 		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
 			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
@@ -347,6 +348,7 @@ type derivationCLIInput struct {
 	execEnvAllow                         string
 	repoMaterializeMS                    int64
 	toolchainProbeMS                     int64
+	artifacts                            artifactCLIInput
 }
 
 type attemptCLIInput struct {
@@ -381,6 +383,9 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 		return in, fmt.Errorf("--node-endpoints, --system-id and one of --token-file, %s, or --oauth-token-url/%s are required", auth.EnvAuthToken, auth.EnvAuthTokenURL)
 	}
 	if err := validateDerivationInput(derivation); err != nil {
+		return in, err
+	}
+	if _, err := derivation.artifacts.toLimits(); err != nil {
 		return in, err
 	}
 	return in, nil
@@ -476,24 +481,6 @@ func buildNodeClient(in attemptCLIInput, tokens auth.TokenSource) (*runtime.Node
 		return nil, fmt.Errorf("node client: %w", err)
 	}
 	return client, nil
-}
-
-func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.RunnerConfig, error) {
-	runnerConfig := runtime.RunnerConfig{
-		Policy:         in.policy,
-		Capacity:       runtime.Capacity{CPUMillis: in.cpuMillis, MemoryBytes: in.memoryBytes, DiskBytes: in.diskBytes},
-		AvailableSlots: in.availableSlots,
-		Command:        in.command,
-	}
-	if in.derivation.enabled {
-		prepare, err := jobImpactPrepareFromCLI(client, in.derivation)
-		if err != nil {
-			return runtime.RunnerConfig{}, err
-		}
-		runnerConfig.Command = nil
-		runnerConfig.Prepare = prepare
-	}
-	return runnerConfig, nil
 }
 
 func buildAttemptRunner(in attemptCLIInput, tokens auth.TokenSource) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
