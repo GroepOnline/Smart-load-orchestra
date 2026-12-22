@@ -7,16 +7,9 @@
   "base_ref": "origin/main",
   "base_sha": "9ee532185ebb9f77a8ed37c9236dd2142cae98f8",
   "base_tree_sha": "8cb671f08e733248c1d93c15fc1cb98d5a2d0a2b",
-  "diff_digest_sha256": "6a2aef12bae3cf8b5678ad67d3d72f0d13f5e744784da044f529613fbdda851d",
+  "diff_digest_sha256": "8972fa7ba34cdb6c50604d025208285239fd8f04d273f32f7c0c92d8f9aaa47c",
   "checks": [
-    "check-file-budgets",
-    "go-build",
-    "go-generate",
-    "go-test-race",
-    "gofmt",
-    "golangci-lint",
-    "python-less-exec",
-    "revive"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -62,7 +55,7 @@
     {
       "path": "tools/internal/cloudchrome/archive.go",
       "status": "A",
-      "sha256": "4df2ced3fd583143227f141637d0ca6c31d32b0d78a15ea837ea65414d775a84"
+      "sha256": "4ac9d0c449cd1d10c03fa91f6a8774e226652ff307aa407e20c3abf4a80d33a7"
     },
     {
       "path": "tools/internal/cloudchrome/cli.go",
@@ -72,7 +65,7 @@
     {
       "path": "tools/internal/cloudchrome/cloudchrome_test.go",
       "status": "A",
-      "sha256": "ef5a739d2324708f10208a063edee2d842c58c0ae08905bb973099d7e57531e1"
+      "sha256": "c7617e452ffb9fa70458761df7ce0e480f6266ecb32f9dd0872be35be2e5d833"
     },
     {
       "path": "tools/internal/cloudchrome/proc.go",

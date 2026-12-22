@@ -370,3 +370,90 @@ func TestCloudChromeErrorBranches(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractStrippedTarballRejectsZipSlip(t *testing.T) {
+	cases := []struct {
+		name  string
+		entry tarEntrySpec
+	}{
+		{
+			name:  "parent traversal",
+			entry: tarEntrySpec{name: "session/../escape.txt", kind: tar.TypeReg, content: []byte("pwned")},
+		},
+		{
+			name:  "nested traversal",
+			entry: tarEntrySpec{name: "session/sub/../../escape.txt", kind: tar.TypeReg, content: []byte("pwned")},
+		},
+		{
+			name:  "absolute path",
+			entry: tarEntrySpec{name: "/tmp/escape.txt", kind: tar.TypeReg, content: []byte("pwned")},
+		},
+		{
+			name:  "backslash traversal",
+			entry: tarEntrySpec{name: `session/..\escape.txt`, kind: tar.TypeReg, content: []byte("pwned")},
+		},
+		{
+			name:  "symlink member",
+			entry: tarEntrySpec{name: "session/link", kind: tar.TypeSymlink, link: "/tmp"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			profileDir := filepath.Join(root, "profile")
+			if err := os.MkdirAll(profileDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			tb := filepath.Join(root, "evil.tgz")
+			writeCustomTarball(t, tb, []tarEntrySpec{tc.entry})
+
+			if err := extractStrippedTarball(tb, profileDir); err == nil {
+				t.Fatalf("extractStrippedTarball unexpectedly succeeded for %q", tc.entry.name)
+			}
+			if _, err := os.Stat(filepath.Join(root, "escape.txt")); !os.IsNotExist(err) {
+				t.Fatalf("zip slip wrote file outside profileDir for %q", tc.entry.name)
+			}
+		})
+	}
+}
+
+func TestImportProfileRejectsDecompressionBomb(t *testing.T) {
+	origMember, origTotal := maxArchiveMemberBytes, maxArchiveTotalBytes
+	t.Cleanup(func() {
+		maxArchiveMemberBytes = origMember
+		maxArchiveTotalBytes = origTotal
+	})
+
+	t.Run("member exceeds limit", func(t *testing.T) {
+		maxArchiveMemberBytes = 64
+		maxArchiveTotalBytes = 1024
+		root := t.TempDir()
+		profileDir := filepath.Join(root, "profile")
+		tb := filepath.Join(root, "bomb.tgz")
+		writeCustomTarball(t, tb, []tarEntrySpec{
+			{name: "session/big.bin", kind: tar.TypeReg, content: bytes.Repeat([]byte("A"), 128)},
+		})
+		if err := ImportProfile(tb, profileDir); err == nil || !strings.Contains(err.Error(), "exceeds maximum size") {
+			t.Fatalf("expected member size limit error, got %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(profileDir, "big.bin")); !os.IsNotExist(err) {
+			t.Fatal("oversized member file should be removed on failure")
+		}
+	})
+
+	t.Run("total exceeds limit", func(t *testing.T) {
+		maxArchiveMemberBytes = 64
+		maxArchiveTotalBytes = 100
+		root := t.TempDir()
+		profileDir := filepath.Join(root, "profile")
+		tb := filepath.Join(root, "total-bomb.tgz")
+		writeCustomTarball(t, tb, []tarEntrySpec{
+			{name: "session/a.bin", kind: tar.TypeReg, content: bytes.Repeat([]byte("A"), 60)},
+			{name: "session/b.bin", kind: tar.TypeReg, content: bytes.Repeat([]byte("B"), 60)},
+		})
+		if err := ImportProfile(tb, profileDir); err == nil || !strings.Contains(err.Error(), "exceeds maximum size") {
+			t.Fatalf("expected total size limit error, got %v", err)
+		}
+	})
+}

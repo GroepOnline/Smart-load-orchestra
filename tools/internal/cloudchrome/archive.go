@@ -162,9 +162,18 @@ func VerifyArchiveMembers(tarballPath, profileDir string) ([]string, error) {
 	return problems, nil
 }
 
+// Maximum extracted file size (256 MiB) and total profile size (1 GiB) to guard against decompression bombs.
+var (
+	maxArchiveMemberBytes int64 = 256 << 20
+	maxArchiveTotalBytes  int64 = 1 << 30
+)
+
 func validateTarHeader(hdr *tar.Header, profileDir string) string {
+	if strings.HasPrefix(hdr.Name, "/") || strings.Contains(hdr.Name, "\\") || strings.Contains(hdr.Name, "..") {
+		return fmt.Sprintf("unsafe path: %s", hdr.Name)
+	}
 	parts := splitTarParts(hdr.Name)
-	if strings.HasPrefix(hdr.Name, "/") || containsDotDot(parts) {
+	if containsDotDot(parts) {
 		return fmt.Sprintf("unsafe path: %s", hdr.Name)
 	}
 	if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir {
@@ -173,13 +182,25 @@ func validateTarHeader(hdr *tar.Header, profileDir string) string {
 	if len(parts) < 2 {
 		return ""
 	}
+	rel := filepath.Join(parts[1:]...)
+	if !filepath.IsLocal(rel) {
+		return fmt.Sprintf("unsafe path: %s", hdr.Name)
+	}
 	return checkProfileIntermediateDirs(profileDir, parts[1:len(parts)-1])
 }
 
 func checkProfileIntermediateDirs(profileDir string, intermediate []string) string {
-	current := profileDir
+	cleanBase := filepath.Clean(profileDir)
+	prefix := cleanBase + string(os.PathSeparator)
+	current := cleanBase
 	for _, part := range intermediate {
-		current = filepath.Join(current, part)
+		if strings.Contains(part, "..") || !filepath.IsLocal(part) {
+			return fmt.Sprintf("unsafe path: %s", part)
+		}
+		current = filepath.Clean(filepath.Join(current, part))
+		if !strings.HasPrefix(current, prefix) {
+			return fmt.Sprintf("unsafe path: %s", current)
+		}
 		info, err := os.Lstat(current)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -228,6 +249,7 @@ func extractStrippedTarball(tarballPath, profileDir string) error {
 	defer func() { _ = gz.Close() }()
 
 	tr := tar.NewReader(gz)
+	remaining := maxArchiveTotalBytes
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -236,24 +258,44 @@ func extractStrippedTarball(tarballPath, profileDir string) error {
 		if err != nil {
 			return err
 		}
-		if err := extractOneMember(tr, hdr, profileDir); err != nil {
+		if err := extractOneMember(tr, hdr, profileDir, &remaining); err != nil {
 			return err
 		}
 	}
 }
 
-func extractOneMember(tr *tar.Reader, hdr *tar.Header, profileDir string) error {
+func extractOneMember(tr *tar.Reader, hdr *tar.Header, profileDir string, remaining *int64) error {
+	if prob := validateTarHeader(hdr, profileDir); prob != "" {
+		return errors.New(prob)
+	}
 	parts := splitTarParts(hdr.Name)
 	if len(parts) < 2 {
 		return nil
 	}
-	dest := filepath.Join(append([]string{profileDir}, parts[1:]...)...)
+	rel := filepath.Join(parts[1:]...)
+	if !filepath.IsLocal(rel) {
+		return fmt.Errorf("unsafe path: %s", hdr.Name)
+	}
+	cleanBase := filepath.Clean(profileDir)
+	prefix := cleanBase + string(os.PathSeparator)
+	dest := filepath.Clean(filepath.Join(cleanBase, rel))
+	if !strings.HasPrefix(dest, prefix) {
+		return fmt.Errorf("unsafe path: %s", hdr.Name)
+	}
 	if hdr.Typeflag == tar.TypeDir {
 		return os.MkdirAll(dest, 0o700)
 	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+	parent := filepath.Dir(dest)
+	if parent != cleanBase && !strings.HasPrefix(parent, prefix) {
+		return fmt.Errorf("unsafe path: %s", hdr.Name)
+	}
+	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return err
 	}
+	return writeExtractedFile(tr, hdr, dest, remaining)
+}
+
+func writeExtractedFile(tr *tar.Reader, hdr *tar.Header, dest string, remaining *int64) error {
 	mode := fs.FileMode(hdr.Mode) & 0o777
 	if mode == 0 {
 		mode = 0o600
@@ -262,11 +304,29 @@ func extractOneMember(tr *tar.Reader, hdr *tar.Header, profileDir string) error 
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, tr); err != nil {
+	limit := min(maxArchiveMemberBytes, *remaining)
+	written, err := copyBounded(out, tr, limit)
+	if err != nil {
 		_ = out.Close()
+		_ = os.Remove(dest)
 		return err
 	}
+	*remaining -= written
 	return out.Close()
+}
+
+func copyBounded(dst io.Writer, src io.Reader, limit int64) (int64, error) {
+	if limit < 0 {
+		return 0, errors.New("archive exceeds maximum total extracted size")
+	}
+	n, err := io.CopyN(dst, src, limit+1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return n, err
+	}
+	if n > limit {
+		return n, fmt.Errorf("archive member exceeds maximum size of %d bytes", limit)
+	}
+	return n, nil
 }
 
 func splitTarParts(name string) []string {
