@@ -92,8 +92,16 @@ atomic_install_bin() {
   die "failed to install ${dst}"
 }
 
+bootstrap_tmpdir=""
+cleanup_bootstrap_tmpdir() {
+  if [ -n "${bootstrap_tmpdir:-}" ]; then
+    rm -rf "$bootstrap_tmpdir"
+    bootstrap_tmpdir=""
+  fi
+}
+
 ensure_gitleaks() {
-  local candidate pinned arch gl_arch sha url tmpdir
+  local candidate pinned arch gl_arch sha url
   if candidate="$(command -v gitleaks 2>/dev/null)" && [ -x "$candidate" ]; then
     printf '%s\n' "$candidate"
     return 0
@@ -117,18 +125,17 @@ ensure_gitleaks() {
       ;;
   esac
   url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${gl_arch}.tar.gz"
-  tmpdir="$(mktemp -d)"
-  # shellcheck disable=SC2064
-  trap "rm -rf '$tmpdir'" RETURN
-  curl -fsSL "$url" -o "${tmpdir}/gitleaks.tar.gz"
-  printf '%s  %s\n' "$sha" "${tmpdir}/gitleaks.tar.gz" | sha256sum -c - >&2
-  tar -xzf "${tmpdir}/gitleaks.tar.gz" -C "$tmpdir" gitleaks
-  atomic_install_bin "${tmpdir}/gitleaks" "$pinned"
+  bootstrap_tmpdir="$(mktemp -d)"
+  trap 'cleanup_bootstrap_tmpdir' EXIT RETURN
+  curl -fsSL "$url" -o "${bootstrap_tmpdir}/gitleaks.tar.gz"
+  printf '%s  %s\n' "$sha" "${bootstrap_tmpdir}/gitleaks.tar.gz" | sha256sum -c - >&2
+  tar -xzf "${bootstrap_tmpdir}/gitleaks.tar.gz" -C "$bootstrap_tmpdir" gitleaks
+  atomic_install_bin "${bootstrap_tmpdir}/gitleaks" "$pinned"
   printf '%s\n' "$pinned"
 }
 
 ensure_yq() {
-  local candidate pinned arch sha url tmpdir
+  local candidate pinned arch sha url
   if candidate="$(command -v yq 2>/dev/null)" && [ -x "$candidate" ]; then
     if "$candidate" --version 2>&1 | grep -q 'mikefarah'; then
       printf '%s\n' "$candidate"
@@ -147,17 +154,16 @@ ensure_yq() {
     arm64) sha="$YQ_SHA_arm64" ;;
   esac
   url="https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${arch}"
-  tmpdir="$(mktemp -d)"
-  # shellcheck disable=SC2064
-  trap "rm -rf '$tmpdir'" RETURN
-  curl -fsSL "$url" -o "${tmpdir}/yq"
-  printf '%s  %s\n' "$sha" "${tmpdir}/yq" | sha256sum -c - >&2
-  atomic_install_bin "${tmpdir}/yq" "$pinned"
+  bootstrap_tmpdir="$(mktemp -d)"
+  trap 'cleanup_bootstrap_tmpdir' EXIT RETURN
+  curl -fsSL "$url" -o "${bootstrap_tmpdir}/yq"
+  printf '%s  %s\n' "$sha" "${bootstrap_tmpdir}/yq" | sha256sum -c - >&2
+  atomic_install_bin "${bootstrap_tmpdir}/yq" "$pinned"
   printf '%s\n' "$pinned"
 }
 
 ensure_promtool() {
-  local candidate pinned arch sha url tmpdir
+  local candidate pinned arch sha url
   if candidate="$(command -v promtool 2>/dev/null)" && [ -x "$candidate" ]; then
     printf '%s\n' "$candidate"
     return 0
@@ -175,13 +181,12 @@ ensure_promtool() {
     arm64) sha="$PROMTOOL_SHA_arm64" ;;
   esac
   url="https://github.com/prometheus/prometheus/releases/download/v${PROMTOOL_VERSION}/prometheus-${PROMTOOL_VERSION}.linux-${arch}.tar.gz"
-  tmpdir="$(mktemp -d)"
-  # shellcheck disable=SC2064
-  trap "rm -rf '$tmpdir'" RETURN
-  curl -fsSL "$url" -o "${tmpdir}/prometheus.tar.gz"
-  printf '%s  %s\n' "$sha" "${tmpdir}/prometheus.tar.gz" | sha256sum -c - >&2
-  tar -xzf "${tmpdir}/prometheus.tar.gz" -C "$tmpdir" "prometheus-${PROMTOOL_VERSION}.linux-${arch}/promtool"
-  atomic_install_bin "${tmpdir}/prometheus-${PROMTOOL_VERSION}.linux-${arch}/promtool" "$pinned"
+  bootstrap_tmpdir="$(mktemp -d)"
+  trap 'cleanup_bootstrap_tmpdir' EXIT RETURN
+  curl -fsSL "$url" -o "${bootstrap_tmpdir}/prometheus.tar.gz"
+  printf '%s  %s\n' "$sha" "${bootstrap_tmpdir}/prometheus.tar.gz" | sha256sum -c - >&2
+  tar -xzf "${bootstrap_tmpdir}/prometheus.tar.gz" -C "$bootstrap_tmpdir" "prometheus-${PROMTOOL_VERSION}.linux-${arch}/promtool"
+  atomic_install_bin "${bootstrap_tmpdir}/prometheus-${PROMTOOL_VERSION}.linux-${arch}/promtool" "$pinned"
   printf '%s\n' "$pinned"
 }
 
