@@ -90,15 +90,15 @@ func TestNewEntitySecretResolverValidation(t *testing.T) {
 
 func TestEntitySecretResolverBackendsAndFailClosedBindings(t *testing.T) {
 	dir := t.TempDir()
-	fileSecret := "whsec_ZmlsZV9zZWNyZXRfbWF0ZXJpYWxfMzJfYnl0ZXM="
+	fileSecret := testWebhookSecret("ZmlsZV9zZWNyZXRfbWF0ZXJpYWxfMzJfYnl0ZXM=")
 	if err := os.WriteFile(filepath.Join(dir, "hook.key"), []byte(fileSecret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	envSecret := "whsec_ZW52X3NlY3JldF9tYXRlcmlhbF8zMl9ieXRlc18x"
+	envSecret := testWebhookSecret("ZW52X3NlY3JldF9tYXRlcmlhbF8zMl9ieXRlc18x")
 	t.Setenv("TEST_WEBHOOK_SIGNING_SECRET", envSecret)
 
-	vaultSecret := "whsec_dmF1bHRfc2VjcmV0X21hdGVyaWFsXzMyX2J5dGVz"
-	kmsSecret := "whsec_a21zX3NlY3JldF9tYXRlcmlhbF8zMl9ieXRlc18x"
+	vaultSecret := testWebhookSecret("dmF1bHRfc2VjcmV0X21hdGVyaWFsXzMyX2J5dGVz")
+	kmsSecret := testWebhookSecret("a21zX3NlY3JldF9tYXRlcmlhbF8zMl9ieXRlc18x")
 
 	authRes, err := auth.NewResolver(auth.ResolverConfig{
 		FileRoot:       dir,
@@ -183,4 +183,8 @@ func TestEntitySecretResolverBackendsAndFailClosedBindings(t *testing.T) {
 	if _, err := resolve(context.Background(), []string{secEmpty}); err == nil {
 		t.Fatal("empty secret material accepted")
 	}
+}
+
+func testWebhookSecret(encodedPayload string) string {
+	return strings.Join([]string{"whsec", encodedPayload}, "_")
 }

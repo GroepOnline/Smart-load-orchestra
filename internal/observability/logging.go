@@ -332,6 +332,14 @@ func NewLogger(level slog.Level, w io.Writer) *slog.Logger {
 	return slog.New(breadcrumbHandler{next: handler})
 }
 
+// sanitizeLogValue strips carriage returns and line feeds from untrusted
+// request fields before structured logging to prevent log-injection.
+func sanitizeLogValue(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", "")
+	return s
+}
+
 // LogRequests returns middleware that emits one scrubbed JSON log record per
 // request with method, path, status, duration and trace_id (when present). A
 // panicking handler still produces a record (with status 500 when nothing was
@@ -347,8 +355,8 @@ func LogRequests(logger *slog.Logger) func(http.Handler) http.Handler {
 					recorder.status = http.StatusInternalServerError
 				}
 				attrs := []slog.Attr{
-					slog.String("method", r.Method),
-					slog.String("path", r.URL.Path),
+					slog.String("method", sanitizeLogValue(r.Method)),
+					slog.String("path", sanitizeLogValue(r.URL.Path)),
 					slog.Int("status", recorder.status),
 					slog.Duration("duration", time.Since(start)),
 				}

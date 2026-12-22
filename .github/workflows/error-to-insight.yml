@@ -12,6 +12,7 @@ on:
       - Hygiene Gates
       - Nightly flaky & perf gates
       - Sync Linear & Notion (Event-Driven)
+    branches: [main]
     types: [completed]
   schedule:
     - cron: '17 5 * * *'

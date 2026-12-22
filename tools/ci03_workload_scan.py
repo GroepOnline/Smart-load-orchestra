@@ -549,12 +549,22 @@ def scan(repos_root):
 
 def write_sharded_catalog(catalog, output):
     rows = catalog["workloads"]
-    shard_limit = 200
+    max_shard_bytes = 250 * 1024
     shards = []
+    chunks = []
+    current = []
+    for row in rows:
+        candidate = [*current, row]
+        payload_size = len(json.dumps(candidate, indent=2, sort_keys=True).encode() + b"\n")
+        if current and payload_size > max_shard_bytes:
+            chunks.append(current)
+            current = [row]
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
     output.parent.mkdir(parents=True, exist_ok=True)
-    for index in range(0, len(rows), shard_limit):
-        shard_rows = rows[index:index + shard_limit]
-        shard_number = index // shard_limit + 1
+    for shard_number, shard_rows in enumerate(chunks, start=1):
         shard_name = f"{output.stem}.workloads-{shard_number:04d}.json"
         payload = json.dumps(shard_rows, indent=2, sort_keys=True).encode() + b"\n"
         (output.parent / shard_name).write_bytes(payload)

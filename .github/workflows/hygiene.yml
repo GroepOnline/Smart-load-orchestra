@@ -93,6 +93,9 @@ jobs:
       - name: Large files
         run: tools/check-large-files.sh
 
+      - name: Repository hygiene (350 KiB, 0-byte, scratch dirs, CRLF/BOM)
+        run: scripts/ci-repo-hygiene.sh
+
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:

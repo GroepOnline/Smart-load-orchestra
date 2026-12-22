@@ -338,3 +338,25 @@ func TestLevelForStatus(t *testing.T) {
 		t.Error("levelForStatus boundaries wrong")
 	}
 }
+
+func TestLogRequestsSanitizesCRLF(t *testing.T) {
+	var buf bytes.Buffer
+	logger := NewLogger(slog.LevelDebug, &buf)
+	handler := LogRequests(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/safe", nil)
+	req.Method = "GET\r\nINJECTED"
+	req.URL.Path = "/ok\r\nfake=true\n"
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	var entry map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, buf.String())
+	}
+	if entry["method"] != "GETINJECTED" {
+		t.Errorf("method = %q; want CR/LF stripped", entry["method"])
+	}
+	if entry["path"] != "/okfake=true" {
+		t.Errorf("path = %q; want CR/LF stripped", entry["path"])
+	}
+}

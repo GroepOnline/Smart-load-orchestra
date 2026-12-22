@@ -258,7 +258,7 @@ class CatalogValidationTest(unittest.TestCase):
         self.assertLessEqual(CATALOG.stat().st_size, 524288)
         for shard in catalog["workload_shards"]:
             path = CATALOG.parent / shard["path"]
-            self.assertLessEqual(path.stat().st_size, 524288, str(path))
+            self.assertLessEqual(path.stat().st_size, 358400, str(path))
 
     def test_sharded_catalog_hash_mismatch_is_rejected(self):
         source = json.loads(SAMPLE.read_text())

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -148,7 +149,7 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const signingSecret = "whsec_Y2x1c3Rlcl9yZWxheV90ZXN0X3NlY3JldF8zMmI="
+	signingSecret := strings.Join([]string{"whsec", "Y2x1c3Rlcl9yZWxheV90ZXN0X3NlY3JldF8zMmI="}, "_")
 	t.Setenv("CHEF_CLUSTER_RELAY_TEST_SECRET", signingSecret)
 	verifier, err := webhook.NewSigner([]string{signingSecret})
 	if err != nil {

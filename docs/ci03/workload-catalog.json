@@ -259,18 +259,18 @@
   "workload_shards": [
     {
       "path": "workload-catalog.workloads-0001.json",
-      "sha256": "a8503bd3ddb2dcf551cf55392923de0970f9e8cdb3d321d64f4529673ce15f69",
-      "workload_count": 200
+      "sha256": "c011f34f74862cf4fe3e0b085e5bff36a9ede2c5107bb99417cd5d41d7eab2b9",
+      "workload_count": 139
     },
     {
       "path": "workload-catalog.workloads-0002.json",
-      "sha256": "ea37c5dc2da2b0cd4bfd12d991560afe4cf874056c609d7a2e4d44b1f37b25b6",
-      "workload_count": 200
+      "sha256": "4418e15606e57f0b8d351805bfe43e0e2151f192c078ce400a8d1970374ebf05",
+      "workload_count": 150
     },
     {
       "path": "workload-catalog.workloads-0003.json",
-      "sha256": "63451a69393c8aa27a4a98af416579f409b31463d875c9cb6b5df070d20f3264",
-      "workload_count": 24
+      "sha256": "d323f5da05711b9fff9070fad69e31e09edd8875da64aa27b3681c077a0df68e",
+      "workload_count": 135
     }
   ]
 }

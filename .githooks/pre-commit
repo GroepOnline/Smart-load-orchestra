@@ -176,3 +176,11 @@ if [ -f "${repo_root}/go.mod" ]; then
     fi
   fi
 fi
+
+# Fail-closed repository hygiene gate (<= 350 KiB, 0-byte, scratch dirs, CRLF/BOM).
+if [ -x "${repo_root}/scripts/ci-repo-hygiene.sh" ]; then
+  if ! (cd "$repo_root" || exit 1; "${repo_root}/scripts/ci-repo-hygiene.sh"); then
+    echo "BLOCKED: scripts/ci-repo-hygiene.sh failed." >&2
+    exit 1
+  fi
+fi
