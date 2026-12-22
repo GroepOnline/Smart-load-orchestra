@@ -68,6 +68,7 @@ func enrollmentUsage(w io.Writer) {
 }
 
 func isEnrollmentHelpRequest(args []string) bool {
+	seenPositional := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -82,7 +83,10 @@ func isEnrollmentHelpRequest(args []string) bool {
 			}
 			continue
 		}
-		return arg == "help"
+		if !seenPositional && arg == "help" {
+			return true
+		}
+		seenPositional = true
 	}
 	return false
 }

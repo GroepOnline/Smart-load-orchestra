@@ -479,7 +479,7 @@ func TestEnrollmentMutationRetryHints(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Non-retryable 4xx responses must omit the generated --idempotency-key hint.
+	// Non-retryable 4xx and permanent 501/505 responses must omit the generated --idempotency-key hint.
 	for _, code := range []int{
 		http.StatusBadRequest,
 		http.StatusForbidden,
@@ -488,6 +488,8 @@ func TestEnrollmentMutationRetryHints(t *testing.T) {
 		http.StatusPreconditionFailed,
 		http.StatusUnprocessableEntity,
 		http.StatusPreconditionRequired,
+		http.StatusNotImplemented,
+		http.StatusHTTPVersionNotSupported,
 	} {
 		mu.Lock()
 		statusCode = code
@@ -565,10 +567,20 @@ func TestEnrollmentHelpOutput(t *testing.T) {
 		{"enrollment", "--help"},
 		{"enrollment", "-h"},
 		{"enrollment", "help"},
+		{"enrollment", "reg-1", "--help"},
+		{"enrollment", "reg-1", "-h"},
+		{"enrollment", "reg-1", "--endpoint", "https://control.example", "--help"},
 	} {
 		out, _, err := runCLI(t, args, "")
 		if err != nil {
 			t.Fatalf("%v returned error: %v", args, err)
+		}
+		if strings.Contains(out, `\n`) {
+			t.Errorf("%v output contains literal \\n sequence:\n%s", args, out)
+		}
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		if len(lines) < 5 || lines[0] != "Usage:" {
+			t.Errorf("%v output should format usage entries on separate lines, got %d lines:\n%s", args, len(lines), out)
 		}
 		for _, want := range []string{"<id>", "list", "approve", "reject", "--preflight", "--dry-run", "--yes"} {
 			if !strings.Contains(out, want) {
@@ -586,7 +598,7 @@ func TestEnrollmentHelpOutput(t *testing.T) {
 		t.Fatalf("approve --help missing flags: %q", errOut)
 	}
 
-	// "-- help" still inspects registration ID "help".
+	// "-- help" still inspects registration ID "help", and "--" stops --help scanning after an ID.
 	var gotPath string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
@@ -598,5 +610,11 @@ func TestEnrollmentHelpOutput(t *testing.T) {
 	}
 	if gotPath != "/v1/control/registrations/help" {
 		t.Fatalf("enrollment -- help path = %q; want /v1/control/registrations/help", gotPath)
+	}
+	if isEnrollmentHelpRequest([]string{"reg-1", "--", "--help"}) {
+		t.Fatalf("isEnrollmentHelpRequest should return false when --help appears after --")
+	}
+	if isEnrollmentHelpRequest([]string{"reg-1", "help"}) {
+		t.Fatalf("isEnrollmentHelpRequest should return false when help is a second positional arg")
 	}
 }

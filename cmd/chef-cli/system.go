@@ -158,7 +158,9 @@ func parseSystemActionIfMatch(action string, ifMatch *string) (string, error) {
 }
 
 func isRetryableHTTPStatus(statusCode int) bool {
-	return (statusCode >= http.StatusInternalServerError && statusCode < 600) ||
+	return (statusCode >= http.StatusInternalServerError && statusCode < 600 &&
+		statusCode != http.StatusNotImplemented &&
+		statusCode != http.StatusHTTPVersionNotSupported) ||
 		statusCode == http.StatusRequestTimeout ||
 		statusCode == http.StatusTooManyRequests
 }

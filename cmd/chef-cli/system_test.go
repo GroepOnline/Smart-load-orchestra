@@ -372,7 +372,7 @@ func TestSystemActionReplayHintsStatusFiltering(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Non-retryable 4xx responses must not include a generated --idempotency-key hint.
+	// Non-retryable 4xx and permanent 501/505 responses must not include a generated --idempotency-key hint.
 	for _, code := range []int{
 		http.StatusBadRequest,
 		http.StatusForbidden,
@@ -381,6 +381,8 @@ func TestSystemActionReplayHintsStatusFiltering(t *testing.T) {
 		http.StatusPreconditionFailed,
 		http.StatusUnprocessableEntity,
 		http.StatusPreconditionRequired,
+		http.StatusNotImplemented,
+		http.StatusHTTPVersionNotSupported,
 	} {
 		mu.Lock()
 		statusCode = code
