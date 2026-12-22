@@ -199,6 +199,13 @@ func TestHTTPNoRedirectFetchJobsAndRunClassify(t *testing.T) {
 	if _, err := GitHubRequest(context.Background(), client, srv.URL+"/redirect", "tok", "", MaxJobsBytes); err == nil {
 		t.Fatal("expected redirect to be rejected")
 	}
+	callerClient := &http.Client{}
+	if _, err := GitHubRequest(context.Background(), callerClient, srv.URL+"/redirect", "tok", "", MaxJobsBytes); err == nil {
+		t.Fatal("expected redirect to be rejected for caller-supplied client without CheckRedirect")
+	}
+	if callerClient.CheckRedirect != nil {
+		t.Fatal("GitHubRequest must not mutate caller-supplied http.Client")
+	}
 
 	// End-to-end RunClassify -> sentinel_only=true
 	eventFile := filepath.Join(t.TempDir(), "event.json")

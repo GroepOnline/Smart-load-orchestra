@@ -137,6 +137,38 @@ func TestWorkloadClassification(t *testing.T) {
 	if row2["fit"] != "conditional" || mapping["artifact_mode"] != "artifact-contract-required" || mapping["cache_mode"] != "namespaced-cachestore-required" {
 		t.Fatalf("artifact/cache mapping failed: %v", row2)
 	}
+	if row2["timeout_minutes"] != 30 {
+		t.Fatalf("missing timeout-minutes should default to 30 consistently with budget, got %v", row2["timeout_minutes"])
+	}
+	budget := mapping["budget"].(map[string]any)
+	if budget["estimated_units"] != 30*60 {
+		t.Fatalf("budget estimated_units=%v, want %d", budget["estimated_units"], 30*60)
+	}
+
+	// ARM arch detection must respect token boundaries (e.g. gpu-farm -> x64, ubuntu-24.04-arm -> arm64).
+	for _, tc := range []struct {
+		runsOn   string
+		wantArch string
+	}{
+		{"gpu-farm", "x64"},
+		{"swarm-runner", "x64"},
+		{"ubuntu-24.04-arm", "arm64"},
+		{"chefgroep-ci-oci-arm64", "arm64"},
+		{"aarch64", "arm64"},
+	} {
+		r := BuildWorkloadRow("GroepOnline/example", "origin/main", strings.Repeat("0", 40), strings.Repeat("1", 40),
+			".github/workflows/ci.yml", "ci", "test", map[string]any{
+				"runs-on":         tc.runsOn,
+				"timeout-minutes": 15,
+				"steps":           []any{map[string]any{"run": "go test ./..."}},
+			}, "", nil)
+		if r["arch"] != tc.wantArch {
+			t.Errorf("runs-on %q: arch=%v, want %q", tc.runsOn, r["arch"], tc.wantArch)
+		}
+		if r["timeout_minutes"] != 15 {
+			t.Errorf("runs-on %q: timeout_minutes=%v, want 15", tc.runsOn, r["timeout_minutes"])
+		}
+	}
 
 	for url, want := range map[string]string{
 		"https://github.com/GroepOnline/.github":                    "GroepOnline/.github",

@@ -75,6 +75,12 @@ func NewNoRedirectClient(timeout time.Duration) *http.Client {
 func GitHubRequest(ctx context.Context, client *http.Client, rawURL, token, accept string, maxBytes int64) ([]byte, error) {
 	if client == nil {
 		client = NewNoRedirectClient(30 * time.Second)
+	} else {
+		clientCopy := *client
+		clientCopy.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return errors.New("redirects are not allowed")
+		}
+		client = &clientCopy
 	}
 	if accept == "" {
 		accept = "application/vnd.github+json"

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -155,6 +156,8 @@ func parseNeeds(raw any) []string {
 	}
 }
 
+var armRunnerRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(arm64|aarch64|arm(?:v[0-9]+)?)(?:$|[^a-z0-9])`)
+
 // BuildWorkloadRow constructs a catalog workload row from a parsed workflow job.
 func BuildWorkloadRow(repo, ref, commitSHA, treeSHA, path, workflowName, jobID string, job map[string]any, repoPath string, workflowPerms any) map[string]any {
 	if job == nil {
@@ -186,7 +189,7 @@ func BuildWorkloadRow(repo, ref, commitSHA, treeSHA, path, workflowName, jobID s
 	toolchain := DetectToolchain(uses, runs, steps, repoPath, ref)
 	lang := ToolchainLanguage(toolchain)
 	arch := "x64"
-	if strings.Contains(strings.ToLower(runsOn), "arm") {
+	if armRunnerRe.MatchString(runsOn) {
 		arch = "arm64"
 	}
 	size := resourceSize(runsOn, workflowName, jobName)
@@ -237,7 +240,7 @@ func BuildWorkloadRow(repo, ref, commitSHA, treeSHA, path, workflowName, jobID s
 		"language":          lang,
 		"toolchain":         toolchain,
 		"arch":              arch,
-		"timeout_minutes":   timeout,
+		"timeout_minutes":   timeoutInt,
 		"artifact":          artifact,
 		"cache":             cache,
 		"services":          sortedMapKeys(servicesMap),

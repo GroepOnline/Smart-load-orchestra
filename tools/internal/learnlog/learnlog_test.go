@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func setupLearnEnv(t *testing.T) (string, string) {
@@ -37,12 +38,19 @@ func setupLearnEnv(t *testing.T) (string, string) {
 
 func TestSecretScanningAndSHA256Exemption(t *testing.T) {
 	t.Parallel()
-	sha256Hex := strings.Repeat("a1b2c3d4", 8) // 64 hex chars
-	if f := ScanSecrets("commit " + sha256Hex); len(f) != 0 {
-		t.Fatalf("SHA-256 hex evidence should be allowed, got %v", f)
-	}
-	if f := ScanSecrets("see https://example.invalid/" + strings.Repeat("Z", 60)); len(f) != 0 {
-		t.Fatalf("long URL should not trigger blob detector, got %v", f)
+	sha256Hex := strings.Repeat("a1b2c3d4", 8)  // 64 hex chars
+	sha512Hex := strings.Repeat("a1b2c3d4", 16) // 128 hex chars
+	for _, allowed := range []string{
+		"commit " + sha256Hex,
+		"sha256:" + sha256Hex,
+		"sha512:" + sha512Hex,
+		"digest=" + sha512Hex,
+		"packages/frontend/src/components/dashboard",
+		"see https://example.invalid/packages/frontend/src/components/dashboard/overview",
+	} {
+		if f := ScanSecrets(allowed); len(f) != 0 {
+			t.Fatalf("expected %q to be allowed, got %v", allowed, f)
+		}
 	}
 	for _, sample := range []string{
 		"tskey-auth-123456",
@@ -52,6 +60,10 @@ func TestSecretScanningAndSHA256Exemption(t *testing.T) {
 		"AKIAIOSFODNN7EXAMPLE",
 		"postgres://user:pass@db.internal/app",
 		strings.Repeat("Q", 45),
+		sha256Hex,
+		"signing_key=" + sha256Hex,
+		"https://example.invalid/callback?key=" + strings.Repeat("Z", 50),
+		"https://example.invalid/callback?key=" + sha256Hex,
 	} {
 		if f := ScanSecrets(sample); len(f) == 0 {
 			t.Errorf("expected secret detection for %q", sample)
@@ -242,8 +254,21 @@ func TestLearnlogValidationRotationAndEdgeCases(t *testing.T) {
 		t.Fatalf("SafeWebhookURL https failed: u=%q err=%v", u, err)
 	}
 	t.Setenv("CHEF_LEARN_WEBHOOK_URL", "ftp://hooks.example.com/ingest")
-	if _, err := SafeWebhookURL(); err == nil {
-		t.Fatal("expected ftp scheme to be rejected")
+	if _, err := SafeWebhookURL(); err == nil || !strings.Contains(err.Error(), "unsupported scheme") {
+		t.Fatalf("expected distinct unsupported scheme error for ftp, got %v", err)
+	}
+	if h, err := WebhookHeaders([]byte(`{"event":"test"}`)); err != nil {
+		t.Fatalf("WebhookHeaders without eventId: %v", err)
+	} else if _, exists := h["Idempotency-Key"]; exists {
+		t.Fatalf("expected Idempotency-Key to be omitted when eventId is missing, got %q", h.Get("Idempotency-Key"))
+	}
+	if h, err := WebhookHeaders([]byte(`{"eventId":""}`)); err != nil {
+		t.Fatalf("WebhookHeaders empty eventId: %v", err)
+	} else if _, exists := h["Idempotency-Key"]; exists {
+		t.Fatalf("expected Idempotency-Key to be omitted when eventId is empty, got %q", h.Get("Idempotency-Key"))
+	}
+	if h, err := WebhookHeaders([]byte(`{"eventId":"evt-123"}`)); err != nil || h.Get("Idempotency-Key") != "evt-123" {
+		t.Fatalf("expected Idempotency-Key=evt-123, got %q (err=%v)", h.Get("Idempotency-Key"), err)
 	}
 	t.Setenv("CHEF_LEARN_WEBHOOK_URL", "")
 	t.Setenv("CHEF_LEARN_WEBHOOK_TIMEOUT", "0.05")
@@ -263,6 +288,15 @@ func TestLearnlogValidationRotationAndEdgeCases(t *testing.T) {
 	// Helper & invalid-layer checks
 	if got := truncateStr("abcdef", 3); got != "abc" {
 		t.Errorf("truncateStr=%q, want abc", got)
+	}
+	if got := truncateStr(strings.Repeat("a", 239)+"é", 240); !utf8.ValidString(got) || got != strings.Repeat("a", 239) {
+		t.Errorf("truncateStr multibyte 2-byte=%q (valid=%v)", got, utf8.ValidString(got))
+	}
+	if got := truncateStr("a🎉b", 3); !utf8.ValidString(got) || got != "a" {
+		t.Errorf("truncateStr multibyte 4-byte=%q (valid=%v), want a", got, utf8.ValidString(got))
+	}
+	if got := truncateStr("abc", 0); got != "" {
+		t.Errorf("truncateStr(0)=%q, want empty", got)
 	}
 	if got := expandHome("~/sub"); !strings.HasSuffix(got, "/sub") {
 		t.Errorf("expandHome=%q", got)

@@ -32,10 +32,18 @@ var (
 		{regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), "aws access key (AKIA)"},
 		{regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^@\s]+@`), "DSN with credentials"},
 	}
-	urlRe         = regexp.MustCompile(`https?://\S+`)
-	blobRe        = regexp.MustCompile(`[A-Za-z0-9+/=]{41,}`)
-	hexEvidenceRe = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	urlRe         = regexp.MustCompile(`https?://[^/\s?#]+`)
+	blobRe        = regexp.MustCompile(`[A-Za-z0-9+]{41,}={0,2}`)
+	hexEvidenceRe = regexp.MustCompile(`^[0-9a-f]{41,128}$`)
+	hexContextRe  = regexp.MustCompile(`(?i)(?:^|[\s(\["'` + "`" + `@/])(?:commit|sha(?:256|384|512|-256|-384|-512)?|digest)\s*[:=\s]\s*$`)
 )
+
+func isHexEvidence(stripped string, start, end int) bool {
+	if !hexEvidenceRe.MatchString(stripped[start:end]) {
+		return false
+	}
+	return hexContextRe.MatchString(stripped[:start])
+}
 
 // ScanSecrets returns labels describing secret-like tokens found in text.
 func ScanSecrets(text string) []string {
@@ -46,8 +54,8 @@ func ScanSecrets(text string) []string {
 		}
 	}
 	stripped := urlRe.ReplaceAllString(text, " ")
-	for _, blob := range blobRe.FindAllString(stripped, -1) {
-		if hexEvidenceRe.MatchString(blob) {
+	for _, loc := range blobRe.FindAllStringIndex(stripped, -1) {
+		if isHexEvidence(stripped, loc[0], loc[1]) {
 			continue
 		}
 		findings = append(findings, "long secret-like blob")
@@ -80,10 +88,10 @@ func SafeWebhookURL() (string, error) {
 	}
 	host := parsed.Hostname()
 	localhost := host == "127.0.0.1" || host == "localhost" || host == "::1"
-	if parsed.Scheme == "http" && !localhost {
-		return "", errors.New("external webhook must use https; http is only allowed for localhost")
-	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", errors.New("external webhook URL has unsupported scheme; only https (or http for localhost) is allowed")
+	}
+	if parsed.Scheme == "http" && !localhost {
 		return "", errors.New("external webhook must use https; http is only allowed for localhost")
 	}
 	if parsed.Host == "" || parsed.User != nil {
@@ -101,11 +109,13 @@ func WebhookHeaders(data []byte) (http.Header, error) {
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		return nil, err
 	}
-	eventID, _ := parsed["eventId"].(string)
+	eventID, ok := parsed["eventId"].(string)
 	h := make(http.Header)
 	h.Set("Content-Type", "application/json")
 	h.Set("User-Agent", "chefgroep-continual-learn/1")
-	h.Set("Idempotency-Key", eventID)
+	if ok && strings.TrimSpace(eventID) != "" {
+		h.Set("Idempotency-Key", eventID)
+	}
 	if token := os.Getenv("CHEF_LEARN_WEBHOOK_TOKEN"); token != "" {
 		h.Set("Authorization", "Bearer "+token)
 	}
