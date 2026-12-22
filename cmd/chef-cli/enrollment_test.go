@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -350,5 +353,250 @@ func TestEnrollmentApprovePreflightWorkflow(t *testing.T) {
 		"--yes",
 	}, ""); err == nil || !strings.Contains(err.Error(), "node-daemon") {
 		t.Fatalf("expected adapter mismatch error, got %v", err)
+	}
+}
+
+func TestEnrollmentPreflightDryRunSummaryAndEOF(t *testing.T) {
+	isolateEnv(t)
+	regJSON := `{"id":"reg_01","schema_version":"1.0","revision":2,"status":"pending","resources":{"cpu_millis":8000,"memory_bytes":8192,"disk_bytes":20480},"capabilities":["linux","moby-rootless"]}`
+	sysJSON := `{"id":"sys_01","schema_version":"1.0","revision":5,"adapter_type_id":"adp_01","status":"pending","resources":{"cpu_millis":4000,"memory_bytes":4096,"disk_bytes":10240},"capabilities":["linux"],"supported_isolation":["moby-rootless"]}`
+	adapterJSON := `{"id":"adp_01","schema_version":"1.0","revision":1,"name":"node-daemon"}`
+
+	var (
+		mu        sync.Mutex
+		postCount int
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			mu.Lock()
+			postCount++
+			mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"id":"reg_01","state":"approved"}`)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/control/registrations/reg_01":
+			_, _ = io.WriteString(w, regJSON)
+		case "/v1/control/systems/sys_01":
+			_, _ = io.WriteString(w, sysJSON)
+		case "/v1/control/adapter-types/adp_01":
+			_, _ = io.WriteString(w, adapterJSON)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	// 1. --preflight --dry-run prints full evidence, exits 0, and sends zero POSTs.
+	out, errOut, err := runCLI(t, []string{
+		"enrollment", "approve", "reg_01",
+		"--endpoint", server.URL,
+		"--system-id", "sys_01",
+		"--preflight",
+		"--dry-run",
+	}, "")
+	if err != nil {
+		t.Fatalf("preflight --dry-run: %v", err)
+	}
+	if out != "" {
+		t.Fatalf("expected empty stdout on dry-run, got %q", out)
+	}
+	for _, want := range []string{
+		"cpu_millis=8000/4000",
+		"memory_bytes=8192/4096",
+		"disk_bytes=20480/10240",
+		"reg=[linux,moby-rootless]",
+		"required=[linux]",
+		"supported_isolation=[moby-rootless]",
+	} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("preflight summary missing %q in:\n%s", want, errOut)
+		}
+	}
+	mu.Lock()
+	if postCount != 0 {
+		mu.Unlock()
+		t.Fatalf("expected 0 POST requests on --dry-run, got %d", postCount)
+	}
+	mu.Unlock()
+
+	// 2. Empty stdin EOF returns non-interactive guidance mentioning --yes and --dry-run.
+	_, _, err = runCLI(t, []string{
+		"enrollment", "approve", "reg_01",
+		"--endpoint", server.URL,
+		"--system-id", "sys_01",
+		"--preflight",
+	}, "")
+	if err == nil {
+		t.Fatal("expected error on empty stdin EOF")
+	}
+	for _, want := range []string{"non-interactive", "--yes", "--dry-run"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("EOF error %q missing %q", err.Error(), want)
+		}
+	}
+	mu.Lock()
+	if postCount != 0 {
+		mu.Unlock()
+		t.Fatalf("expected 0 POST requests on EOF, got %d", postCount)
+	}
+	mu.Unlock()
+
+	// 3. Omitted disk_bytes and empty capabilities print "none" without panicking.
+	regJSON = `{"id":"reg_01","schema_version":"1.0","revision":2,"status":"pending","resources":{"cpu_millis":8000,"memory_bytes":8192},"capabilities":[]}`
+	sysJSON = `{"id":"sys_01","schema_version":"1.0","revision":5,"adapter_type_id":"adp_01","status":"pending","resources":{"cpu_millis":4000,"memory_bytes":4096},"capabilities":[],"supported_isolation":[]}`
+	_, errOut, err = runCLI(t, []string{
+		"enrollment", "approve", "reg_01",
+		"--endpoint", server.URL,
+		"--system-id", "sys_01",
+		"--dry-run",
+	}, "")
+	if err != nil {
+		t.Fatalf("dry-run with nil disk_bytes: %v", err)
+	}
+	if !strings.Contains(errOut, "disk_bytes=none/none") || !strings.Contains(errOut, "supported_isolation=[none]") {
+		t.Fatalf("unexpected nil/empty summary: %q", errOut)
+	}
+}
+
+func TestEnrollmentMutationRetryHints(t *testing.T) {
+	isolateEnv(t)
+	var (
+		mu         sync.Mutex
+		statusCode int
+		lastKey    string
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		code := statusCode
+		lastKey = r.Header.Get("Idempotency-Key")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_, _ = io.WriteString(w, `{"title":"Error","detail":"status test"}`)
+	}))
+	defer server.Close()
+
+	// Non-retryable 4xx responses must omit the generated --idempotency-key hint.
+	for _, code := range []int{
+		http.StatusBadRequest,
+		http.StatusForbidden,
+		http.StatusNotFound,
+		http.StatusConflict,
+		http.StatusPreconditionFailed,
+		http.StatusUnprocessableEntity,
+		http.StatusPreconditionRequired,
+	} {
+		mu.Lock()
+		statusCode = code
+		mu.Unlock()
+		_, _, err := runCLI(t, []string{
+			"enrollment", "reject", "reg_01",
+			"--endpoint", server.URL,
+			"--if-match", "rev-1",
+		}, "")
+		if err == nil || !strings.Contains(err.Error(), strconv.Itoa(code)) {
+			t.Fatalf("status %d err = %v; want error containing %d", code, err, code)
+		}
+		if strings.Contains(err.Error(), "retry safely") || strings.Contains(err.Error(), "--idempotency-key") {
+			t.Errorf("status %d unexpectedly included retry hint: %v", code, err)
+		}
+	}
+
+	// Retryable statuses (500, 408, 429) preserve the generated --idempotency-key hint.
+	for _, code := range []int{
+		http.StatusInternalServerError,
+		http.StatusRequestTimeout,
+		http.StatusTooManyRequests,
+	} {
+		mu.Lock()
+		statusCode = code
+		mu.Unlock()
+		_, _, err := runCLI(t, []string{
+			"enrollment", "reject", "reg_01",
+			"--endpoint", server.URL,
+			"--if-match", "rev-1",
+		}, "")
+		mu.Lock()
+		wantHint := "retry safely with --idempotency-key " + lastKey
+		mu.Unlock()
+		if err == nil || !strings.Contains(err.Error(), wantHint) {
+			t.Errorf("status %d err = %v; want hint %q", code, err, wantHint)
+		}
+	}
+
+	// Transport error preserves the generated --idempotency-key hint.
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+	if _, _, err := runCLI(t, []string{
+		"enrollment", "reject", "reg_01",
+		"--endpoint", closedURL,
+		"--if-match", "rev-1",
+	}, ""); err == nil || !strings.Contains(err.Error(), "retry safely with --idempotency-key cli-enrollment-reject-") {
+		t.Fatalf("transport error = %v; want generated key hint", err)
+	}
+
+	// Stdout write error preserves the generated --idempotency-key hint.
+	mu.Lock()
+	statusCode = http.StatusAccepted
+	mu.Unlock()
+	errWrite := errors.New("broken pipe")
+	var stderr bytes.Buffer
+	err := run(
+		[]string{"enrollment", "reject", "reg_01", "--endpoint", server.URL, "--if-match", "rev-1"},
+		strings.NewReader(""),
+		failingWriter{err: errWrite},
+		&stderr,
+	)
+	mu.Lock()
+	wantHint := "retry safely with --idempotency-key " + lastKey
+	mu.Unlock()
+	if !errors.Is(err, errWrite) || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("stdout write error = %v; want wrapped %v with %q", err, errWrite, wantHint)
+	}
+}
+
+func TestEnrollmentHelpOutput(t *testing.T) {
+	isolateEnv(t)
+	for _, args := range [][]string{
+		{"enrollment", "--help"},
+		{"enrollment", "-h"},
+		{"enrollment", "help"},
+	} {
+		out, _, err := runCLI(t, args, "")
+		if err != nil {
+			t.Fatalf("%v returned error: %v", args, err)
+		}
+		for _, want := range []string{"<id>", "list", "approve", "reject", "--preflight", "--dry-run", "--yes"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v output missing %q:\n%s", args, want, out)
+			}
+		}
+	}
+
+	// Subcommand help still prints subcommand flags.
+	_, errOut, err := runCLI(t, []string{"enrollment", "approve", "--help"}, "")
+	if err != nil {
+		t.Fatalf("enrollment approve --help: %v", err)
+	}
+	if !strings.Contains(errOut, "--dry-run") || !strings.Contains(errOut, "--preflight") {
+		t.Fatalf("approve --help missing flags: %q", errOut)
+	}
+
+	// "-- help" still inspects registration ID "help".
+	var gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_, _ = io.WriteString(w, `{"id":"help","status":"pending"}`)
+	}))
+	defer server.Close()
+	if _, _, err := runCLI(t, []string{"enrollment", "--endpoint", server.URL, "--", "help"}, ""); err != nil {
+		t.Fatalf("enrollment -- help: %v", err)
+	}
+	if gotPath != "/v1/control/registrations/help" {
+		t.Fatalf("enrollment -- help path = %q; want /v1/control/registrations/help", gotPath)
 	}
 }
