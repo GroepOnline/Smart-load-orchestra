@@ -124,6 +124,60 @@ func TestTriggerScopeAndVerifyContracts(t *testing.T) {
 	}
 }
 
+func findStepByUsesPrefix(t *testing.T, steps []map[string]any, prefix string) map[string]any {
+	t.Helper()
+	for _, s := range steps {
+		if uses, _ := s["uses"].(string); strings.HasPrefix(uses, prefix) {
+			return s
+		}
+	}
+	t.Fatalf("step with uses prefix %q not found", prefix)
+	return nil
+}
+
+func TestVerifyAggregateJobTimeoutAndEvidenceStepGating(t *testing.T) {
+	t.Parallel()
+	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
+	verifyJob := workflowJobs(t, verify)["verify"]
+	if verifyJob["timeout-minutes"] != 15 {
+		t.Errorf("verify timeout-minutes=%v, want 15", verifyJob["timeout-minutes"])
+	}
+
+	const expectedGate = "github.event_name == 'push' || github.event_name == 'workflow_dispatch'"
+	steps := jobSteps(t, verifyJob)
+	checkoutStep := findStepByUsesPrefix(t, steps, "actions/checkout@")
+	setupGoStep := findStepByUsesPrefix(t, steps, "actions/setup-go@")
+	evidenceStep := findStep(t, steps, "Write milestone evidence")
+	uploadStep := findStepByUsesPrefix(t, steps, "actions/upload-artifact@")
+
+	for _, tc := range []struct {
+		label string
+		step  map[string]any
+	}{
+		{"checkout", checkoutStep},
+		{"setup-go", setupGoStep},
+		{"write-milestone-evidence", evidenceStep},
+		{"upload-artifact", uploadStep},
+	} {
+		if tc.step["if"] != expectedGate {
+			t.Errorf("verify step %s if=%v, want %s", tc.label, tc.step["if"], expectedGate)
+		}
+	}
+
+	for _, tc := range []struct {
+		label string
+		step  map[string]any
+	}{
+		{"setup-go", setupGoStep},
+		{"write-milestone-evidence", evidenceStep},
+	} {
+		env, _ := tc.step["env"].(map[string]any)
+		if env["GOTMPDIR"] != "${{ runner.temp }}" || env["TMPDIR"] != "${{ runner.temp }}" {
+			t.Errorf("verify step %s env=%v, want GOTMPDIR and TMPDIR set to ${{ runner.temp }}", tc.label, env)
+		}
+	}
+}
+
 func TestVerifyDiskBudgetDefersPruneWhenSiblingLeaseActive(t *testing.T) {
 	t.Parallel()
 	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")

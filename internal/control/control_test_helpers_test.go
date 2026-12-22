@@ -1831,35 +1831,6 @@ func (m *memStore) ReleaseBudget(_ context.Context, budgetID, reservationID stri
 	return true, nil
 }
 
-func (m *memStore) SettleBudget(_ context.Context, budgetID, reservationID string, actualUnits int64) (bool, int64, error) {
-	if actualUnits < 0 || reservationID == "" {
-		return false, 0, redisstore.ErrBadInput
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	account := m.budgetAccountLocked(budgetID)
-	if _, exists := account.settled[reservationID]; exists {
-		return false, account.spent, nil
-	}
-	reservation, exists := account.reservations[reservationID]
-	if !exists {
-		return false, 0, redisstore.ErrNoReservation
-	}
-	nextReserved := account.reserved - reservation.est
-	if nextReserved < 0 {
-		nextReserved = 0
-	}
-	if actualUnits > account.limit-account.spent-nextReserved {
-		return false, 0, redisstore.ErrBudgetExceeded
-	}
-	account.spent += actualUnits
-	account.reserved = nextReserved
-	delete(account.reservations, reservationID)
-	account.settled[reservationID] = actualUnits
-	m.writes++
-	return true, account.spent, nil
-}
-
 func (m *memStore) EnqueueBudgetAction(_ context.Context, poolID, attemptID string, dueAtMs int64, _ redisstore.Pin) error {
 	if poolID == "" || attemptID == "" || dueAtMs < 0 {
 		return redisstore.ErrBadInput

@@ -60,7 +60,10 @@ func writeProblem(w http.ResponseWriter, err error) {
 	code := "ERR_INTERNAL"
 	title := "Internal Server Error"
 	detail := ""
+	var maxBytes *http.MaxBytesError
 	switch {
+	case errors.As(err, &maxBytes):
+		status, code, title, detail = http.StatusRequestEntityTooLarge, "ERR_BAD_REQUEST", http.StatusText(http.StatusRequestEntityTooLarge), "request body exceeds configured limit"
 	case errors.Is(err, ErrBadRequest):
 		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", "bad request"
 	case errors.Is(err, ErrUnprocessable):
