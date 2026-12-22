@@ -47,6 +47,7 @@ func runSchedule128Benchmark(policy ilb.PolicyConfig) (testing.BenchmarkResult, 
 			if _, callErr := scheduler.Schedule(in); callErr != nil {
 				schedErr = callErr
 				b.StopTimer()
+				b.Fail()
 				return
 			}
 		}

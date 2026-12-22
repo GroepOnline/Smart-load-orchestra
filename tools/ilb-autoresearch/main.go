@@ -88,6 +88,14 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	if err != nil {
 		return err
 	}
+	var baseline *LedgerRecord
+	if strings.TrimSpace(cfg.baselinePath) != "" {
+		base, loadErr := loadBaseline(cfg.baselinePath)
+		if loadErr != nil {
+			return loadErr
+		}
+		baseline = &base
+	}
 	benchmarks, err := deps.runBench(policy, cfg.benchFilter)
 	if err != nil {
 		return err
@@ -107,7 +115,15 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	}
 	writeSummary(stderr, rec)
 
+	if failures := evaluateGates(cfg, rec, baseline); len(failures) > 0 {
+		return fmt.Errorf("autoresearch gate failed:\n- %s", strings.Join(failures, "\n- "))
+	}
+	return nil
+}
+
+func evaluateGates(cfg cliConfig, rec LedgerRecord, baseline *LedgerRecord) []string {
 	var failures []string
+	simReport := rec.Simulation
 	if simReport.TotalSafetyViolations > 0 {
 		failures = append(failures, fmt.Sprintf("safety invariants failed: offline=%d psi=%d",
 			simReport.TotalOfflineAssigns, simReport.TotalPSIAssigns))
@@ -119,17 +135,10 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	if cfg.checkGolden && !simReport.AllGoldenMatch {
 		failures = append(failures, "seed digests did not match goldenDigests")
 	}
-	if strings.TrimSpace(cfg.baselinePath) != "" {
-		base, loadErr := loadBaseline(cfg.baselinePath)
-		if loadErr != nil {
-			return loadErr
-		}
-		failures = append(failures, compareRecords(base, rec, cfg.thresholds)...)
+	if baseline != nil {
+		failures = append(failures, compareRecords(*baseline, rec, cfg.thresholds)...)
 	}
-	if len(failures) > 0 {
-		return fmt.Errorf("autoresearch gate failed:\n- %s", strings.Join(failures, "\n- "))
-	}
-	return nil
+	return failures
 }
 
 func writeSummary(w io.Writer, rec LedgerRecord) {

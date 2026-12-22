@@ -331,19 +331,23 @@ func findSystem(systems []*simSystem, id string) *simSystem {
 	return nil
 }
 
+func exceedsPSILimits(psi ilb.PSI, limits ilb.PSILimits) bool {
+	return (limits.CPUAvg10 > 0 && psi.CPUAvg10 > limits.CPUAvg10) ||
+		(limits.MemoryAvg10 > 0 && psi.MemoryAvg10 > limits.MemoryAvg10) ||
+		(limits.IOAvg10 > 0 && psi.IOAvg10 > limits.IOAvg10)
+}
+
 func recordOutcome(
 	chosen *simSystem,
 	stats *Stats,
-	limits ilb.PSILimits,
+	limits, safetyLimits ilb.PSILimits,
 	rng *rand.Rand,
 	step, now, gamma, peakGamma int64,
 ) {
 	if chosen.sys.Status != ilb.StatusOnline {
 		stats.OfflineAssigns++
 	}
-	if chosen.sys.PSI.CPUAvg10 > limits.CPUAvg10 ||
-		chosen.sys.PSI.MemoryAvg10 > limits.MemoryAvg10 ||
-		chosen.sys.PSI.IOAvg10 > limits.IOAvg10 {
+	if exceedsPSILimits(chosen.sys.PSI, limits) || exceedsPSILimits(chosen.sys.PSI, safetyLimits) {
 		stats.PSIAssigns++
 	}
 	lat := mul(chosen.latMs, 0.9+mul(0.2, rng.Float64()))
@@ -376,6 +380,7 @@ func RunSeed(seed byte, policy ilb.PolicyConfig) (SeedResult, error) {
 	peakGamma := ilb.Quantize(pol.PeakDecay)
 	disc := ilb.Quantize(pol.DiscountGamma)
 	limits := pol.PSILimits
+	safetyLimits := DefaultPolicy().PSILimits
 	stats := Stats{Assigns: map[string]map[string]int{}}
 	var stream []byte
 
@@ -416,7 +421,7 @@ func RunSeed(seed byte, policy ilb.PolicyConfig) (SeedResult, error) {
 		if chosen == nil {
 			return SeedResult{}, fmt.Errorf("scheduler returned foreign system %q at step %d", dec.Chosen.SystemID, step)
 		}
-		recordOutcome(chosen, &stats, limits, rng, step, now, gamma, peakGamma)
+		recordOutcome(chosen, &stats, limits, safetyLimits, rng, step, now, gamma, peakGamma)
 		stream = appendDigestRecord(stream, 0, step, poolID, chosen.sys.ID, dec.Chosen.ScoreMicro, len(dec.Trace.Candidates), dec.Trace.TierEscalation)
 	}
 	sum := sha256.Sum256(stream)

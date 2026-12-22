@@ -117,6 +117,76 @@ func TestCLIEndToEndDefaultLedgerAndBaseline(t *testing.T) {
 	}
 }
 
+func TestCLISameFileLedgerAndBaselineDetectsRegression(t *testing.T) {
+	dir := t.TempDir()
+	ledgerPath := filepath.Join(dir, "experiments.jsonl")
+
+	// Seed the ledger with a fast baseline record.
+	var stdout, stderr bytes.Buffer
+	cfgSeed, err := parseFlags([]string{"--ledger", ledgerPath}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	if err := runWithDeps(cfgSeed, &stdout, &stderr, stubDeps(100000, 70000, 500)); err != nil {
+		t.Fatalf("seed runWithDeps failed: %v", err)
+	}
+
+	// Pass the SAME file to both --ledger and --baseline with a regressed candidate.
+	// Baseline must be loaded BEFORE appending the candidate so the regression is caught.
+	stdout.Reset()
+	stderr.Reset()
+	cfgSame, err := parseFlags([]string{
+		"--ledger", ledgerPath,
+		"--baseline", ledgerPath,
+		"--max-latency-regression-pct", "5",
+	}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	err = runWithDeps(cfgSame, &stdout, &stderr, stubDeps(130000, 70000, 500))
+	if err == nil || !strings.Contains(err.Error(), "latency regressed") {
+		t.Fatalf("expected latency regression error when --ledger == --baseline, got %v", err)
+	}
+
+	// Both the baseline record and the new candidate record must be present in the JSONL ledger.
+	raw, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatalf("read ledger failed: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("got %d ledger lines, want 2", len(lines))
+	}
+}
+
+func TestCLIUnreadableBaselineFailsFastWithoutMutatingLedger(t *testing.T) {
+	dir := t.TempDir()
+	ledgerPath := filepath.Join(dir, "experiments.jsonl")
+	missingBaseline := filepath.Join(dir, "does-not-exist.jsonl")
+
+	benchCalled := false
+	deps := stubDeps(100000, 70000, 500)
+	deps.runBench = func(_ ilb.PolicyConfig, _ string) ([]BenchmarkMetric, error) {
+		benchCalled = true
+		return nil, nil
+	}
+
+	var stdout, stderr bytes.Buffer
+	cfg, err := parseFlags([]string{"--ledger", ledgerPath, "--baseline", missingBaseline}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	if err := runWithDeps(cfg, &stdout, &stderr, deps); err == nil {
+		t.Fatal("expected error for unreadable baseline")
+	}
+	if benchCalled {
+		t.Fatal("expected baseline load to fail fast before running benchmarks")
+	}
+	if _, statErr := os.Stat(ledgerPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected ledger file not to be created on unreadable baseline, statErr=%v", statErr)
+	}
+}
+
 func TestCLISafetyViolationFailsNonZero(t *testing.T) {
 	dir := t.TempDir()
 	unsafePolicyPath := filepath.Join(dir, "unsafe.json")

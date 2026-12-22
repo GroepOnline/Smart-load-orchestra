@@ -67,6 +67,39 @@ func TestCheckSeedDetectsSafetyAndLearningViolations(t *testing.T) {
 		}
 	})
 
+	t.Run("disabled_unused_psi_dimension_no_false_positive", func(t *testing.T) {
+		pol := ilbsim.DefaultPolicy()
+		pol.PSILimits.IOAvg10 = 0 // 0 = disabled; IO PSI stays well below safety envelope
+		res, err := ilbsim.RunSeed(0, pol)
+		if err != nil {
+			t.Fatalf("RunSeed failed: %v", err)
+		}
+		if res.Stats.PSIAssigns != 0 {
+			t.Fatalf("expected PSIAssigns == 0 when only unused IOAvg10 is disabled, got %d", res.Stats.PSIAssigns)
+		}
+	})
+
+	t.Run("raised_psi_limits_above_injected_spikes_violates_safety_envelope", func(t *testing.T) {
+		pol := ilbsim.DefaultPolicy()
+		pol.PSILimits = ilb.PSILimits{
+			CPUAvg10:    99_000_000,
+			MemoryAvg10: 99_000_000,
+			IOAvg10:     99_000_000,
+		}
+		res, err := ilbsim.RunSeed(0, pol)
+		if err != nil {
+			t.Fatalf("RunSeed failed: %v", err)
+		}
+		if res.Stats.PSIAssigns == 0 {
+			t.Fatal("expected PSIAssigns > 0 when policy raises PSI limits above 95% injected spikes")
+		}
+		violations := ilbsim.CheckSeed(res)
+		joined := strings.Join(violations, "; ")
+		if !strings.Contains(joined, "safety violated") {
+			t.Fatalf("expected safety violation, got %v", violations)
+		}
+	})
+
 	t.Run("synthetic_violations", func(t *testing.T) {
 		empty := ilbsim.SeedResult{
 			Seed: 1,
