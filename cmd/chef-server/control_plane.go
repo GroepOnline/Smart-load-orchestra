@@ -491,15 +491,15 @@ func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {
 	}
 }
 
-func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
+func planeVerifierFromEnv(plane string, cfg controlPlaneFile, maxTokenTTL time.Duration) (*auth.Verifier, auth.Doer, error) {
 	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
 	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
 	if issuer == "" || jwksURL == "" {
-		return nil, fmt.Errorf("CHEF_BOOTSTRAP_OIDC_ISSUER and CHEF_BOOTSTRAP_OIDC_JWKS_URL are required for the control plane")
+		return nil, nil, fmt.Errorf("CHEF_BOOTSTRAP_OIDC_ISSUER and CHEF_BOOTSTRAP_OIDC_JWKS_URL are required for the %s plane", plane)
 	}
 	client, err := httpclient.New("server", version)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	jwks, err := auth.NewHTTPJWKSSource(auth.HTTPJWKSSource{
 		URL:              jwksURL,
@@ -509,38 +509,51 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 		MaxKeys:          cfg.Auth.JWKSMaxKeys,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
 		Audience:               cfg.Auth.Audience,
 		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
 		Issuer:                 issuer,
-		MaxTokenTTL:            time.Duration(cfg.Auth.JWTMaxTTLSec) * time.Second,
+		MaxTokenTTL:            maxTokenTTL,
 		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
 	})
 	if err != nil {
+		return nil, nil, err
+	}
+	return verifier, client, nil
+}
+
+func introspectorFromEnv(cfg controlPlaneFile, client auth.Doer) (*auth.Introspector, error) {
+	url := os.Getenv("CHEF_AUTH_INTROSPECT_URL")
+	if url == "" {
+		return nil, nil
+	}
+	clientID, clientSecret, authMethod, err := readIntrospectAuthFromEnv()
+	if err != nil {
 		return nil, err
 	}
-	var introspector *auth.Introspector
-	if url := os.Getenv("CHEF_AUTH_INTROSPECT_URL"); url != "" {
-		clientID, clientSecret, authMethod, err := readIntrospectAuthFromEnv()
-		if err != nil {
-			return nil, err
-		}
-		introspector, err = auth.NewIntrospector(auth.IntrospectorConfig{
-			URL:                    url,
-			Client:                 client,
-			Timeout:                time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
-			MaxBodyBytes:           cfg.Auth.IntrospectionMaxBodyBytes,
-			Audience:               cfg.Auth.Audience,
-			CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
-			ClientID:               clientID,
-			ClientSecret:           clientSecret,
-			AuthMethod:             authMethod,
-		})
-		if err != nil {
-			return nil, err
-		}
+	return auth.NewIntrospector(auth.IntrospectorConfig{
+		URL:                    url,
+		Client:                 client,
+		Timeout:                time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
+		MaxBodyBytes:           cfg.Auth.IntrospectionMaxBodyBytes,
+		Audience:               cfg.Auth.Audience,
+		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
+		ClientID:               clientID,
+		ClientSecret:           clientSecret,
+		AuthMethod:             authMethod,
+	})
+}
+
+func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
+	verifier, client, err := planeVerifierFromEnv("control", cfg, time.Duration(cfg.Auth.JWTMaxTTLSec)*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	introspector, err := introspectorFromEnv(cfg, client)
+	if err != nil {
+		return nil, err
 	}
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
 }
@@ -661,34 +674,16 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 }
 
 func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (auth.Authenticator, error) {
-	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
-	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
-	if issuer == "" || jwksURL == "" {
-		return nil, fmt.Errorf("node plane requires CHEF_BOOTSTRAP_OIDC_ISSUER and CHEF_BOOTSTRAP_OIDC_JWKS_URL")
-	}
-	httpClient, err := httpclient.New("server", version)
+	verifier, httpClient, err := planeVerifierFromEnv("node", cfg, time.Duration(contract.NodeJWTMaxTTLSec)*time.Second)
 	if err != nil {
 		return nil, err
 	}
-	jwks, err := auth.NewHTTPJWKSSource(auth.HTTPJWKSSource{
-		URL:              jwksURL,
-		Client:           httpClient,
-		Timeout:          time.Duration(cfg.Auth.JWKSTimeoutMS) * time.Millisecond,
-		MaxDocumentBytes: cfg.Auth.JWKSMaxDocumentBytes,
-		MaxKeys:          cfg.Auth.JWKSMaxKeys,
-	})
+	introspector, err := introspectorFromEnv(cfg, httpClient)
 	if err != nil {
 		return nil, err
 	}
-	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
-		Audience:               cfg.Auth.Audience,
-		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
-		Issuer:                 issuer,
-		MaxTokenTTL:            time.Duration(contract.NodeJWTMaxTTLSec) * time.Second,
-		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
-	})
-	if err != nil {
-		return nil, err
+	if introspector != nil {
+		return auth.NewIntrospectingAuthenticator(introspector, verifier)
 	}
 	return auth.NewNodeAuthenticator(verifier, nil)
 }
