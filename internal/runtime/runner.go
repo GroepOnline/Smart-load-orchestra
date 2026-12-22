@@ -323,11 +323,17 @@ func (r *AttemptRunner) tickLease(ctx context.Context, attemptID string, fenceTo
 	case leaseConflict(renewErr) || fenceFired(fenceEpoch):
 		return fenceEpoch, logOffset, true, false
 	}
+	if ctx.Err() != nil {
+		return fenceEpoch, logOffset, fenceFired(fenceEpoch), cancelRequested
+	}
 	if err := r.node.Heartbeat(fenceCtx, hb); err == nil && fenceFired(fenceEpoch) {
 		return fenceEpoch, logOffset, true, false
 	}
 	if fenceFired(fenceEpoch) {
 		return fenceEpoch, logOffset, true, false
+	}
+	if ctx.Err() != nil {
+		return fenceEpoch, logOffset, false, cancelRequested
 	}
 	cancel()
 	fenceCtx, cancel = contextUntilFence(ctx, fenceEpoch)
@@ -340,67 +346,51 @@ func (r *AttemptRunner) tickLease(ctx context.Context, attemptID string, fenceTo
 }
 
 func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.CancelFunc, attemptID string, fenceToken int64, hb Heartbeat, done <-chan commandWaitResult, pipes *commandOutputPipes, fenceEpoch <-chan struct{}, timeout <-chan time.Time, timeoutDeadline time.Time) attemptWaitResult {
-	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	supervisor := r.startLeaseSupervisor(ctx, attemptID, fenceToken, hb, fenceEpoch)
+	defer supervisor.Stop()
+	return r.waitForSupervisedCommand(ctx, cancel, done, pipes, supervisor, timeout, timeoutDeadline)
+}
+
+func (r *AttemptRunner) waitForSupervisedCommand(ctx context.Context, cancel context.CancelFunc, done <-chan commandWaitResult, pipes *commandOutputPipes, supervisor *attemptLeaseSupervisor, timeout <-chan time.Time, timeoutDeadline time.Time) attemptWaitResult {
 	var out attemptWaitResult
-	for {
-		select {
-		case result := <-done:
-			out.waitErr = result.err
-			out.processFinishedAt = result.processFinishedAt
-			out.fenceEpoch = fenceEpoch
-			return out
-		case <-fenceEpoch:
-			out.cancelledByFence = true
-			cancel()
-			pipes.closeReaders()
-			result := <-done
-			out.waitErr = result.err
-			out.processFinishedAt = result.processFinishedAt
-			out.fenceEpoch = fenceEpoch
-			return out
-		case <-timeout:
-			cancel()
-			pipes.closeReaders()
-			result := <-done
-			out.waitErr = result.err
-			out.processFinishedAt = result.processFinishedAt
-			out.timedOut = timeoutDeadline.IsZero() || result.processFinishedAt.IsZero() || result.processFinishedAt.After(timeoutDeadline)
-			out.fenceEpoch = fenceEpoch
-			return out
-		case <-ctx.Done():
-			cancel()
-			pipes.closeReaders()
-			result := <-done
-			out.waitErr = result.err
-			out.processFinishedAt = result.processFinishedAt
-			out.fenceEpoch = fenceEpoch
-			return out
-		case <-ticker.C:
-			var fenced, cancelRequested bool
-			fenceEpoch, out.logOffset, fenced, cancelRequested = r.tickLease(ctx, attemptID, fenceToken, hb, fenceEpoch, out.logOffset)
-			if cancelRequested {
-				out.cancelRequested = true
-				cancel()
-				result := <-done
-				out.waitErr = result.err
-				out.processFinishedAt = result.processFinishedAt
-				out.fenceEpoch = fenceEpoch
-				return out
-			}
-			if fenced {
-				out.cancelledByFence = true
-				cancel()
-				pipes.closeReaders()
-				result := <-done
-				out.waitErr = result.err
-				out.processFinishedAt = result.processFinishedAt
-				out.fenceEpoch = fenceEpoch
-				return out
-			}
-		}
+	select {
+	case result := <-done:
+		out.waitErr = result.err
+		out.processFinishedAt = result.processFinishedAt
+	case <-supervisor.LeaseLostChan():
+		out.cancelledByFence = true
+		cancel()
+		pipes.closeReaders()
+		result := <-done
+		out.waitErr = result.err
+		out.processFinishedAt = result.processFinishedAt
+	case <-supervisor.CancelRequestedChan():
+		out.cancelRequested = true
+		cancel()
+		result := <-done
+		out.waitErr = result.err
+		out.processFinishedAt = result.processFinishedAt
+	case <-timeout:
+		cancel()
+		pipes.closeReaders()
+		result := <-done
+		out.waitErr = result.err
+		out.processFinishedAt = result.processFinishedAt
+		out.timedOut = timeoutDeadline.IsZero() || result.processFinishedAt.IsZero() || result.processFinishedAt.After(timeoutDeadline)
+	case <-ctx.Done():
+		cancel()
+		pipes.closeReaders()
+		result := <-done
+		out.waitErr = result.err
+		out.processFinishedAt = result.processFinishedAt
 	}
+	state := supervisor.Stop()
+	out.logOffset = state.logOffset
+	out.fenceEpoch = state.fenceEpoch
+	if state.leaseLost || fenceFired(state.fenceEpoch) {
+		out.cancelledByFence = true
+	}
+	return out
 }
 
 // retryableNodeErr reports whether a node-plane failure is transient and worth
@@ -715,10 +705,10 @@ func commandExitCode(waitErr error, cancelled, timedOut bool) int {
 	return code
 }
 
-func (r *AttemptRunner) prepareExecutionCommand(ctx context.Context, att Attempt, fenceEpoch <-chan struct{}) (PreparedCommand, error) {
+func (r *AttemptRunner) prepareExecutionCommand(ctx context.Context, att Attempt, supervisor *attemptLeaseSupervisor) (PreparedCommand, error) {
 	prepared := PreparedCommand{Argv: append([]string(nil), r.cfg.Command...)}
 	if r.cfg.Prepare != nil {
-		prepareCtx, prepareCancel := contextUntilFence(ctx, fenceEpoch)
+		prepareCtx, prepareCancel := supervisor.Context(ctx)
 		derived, err := r.cfg.Prepare(prepareCtx, att)
 		prepareCancel()
 		if err != nil {
@@ -821,12 +811,12 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 		return r.completeCancellationBeforeStart(ctx, attemptID, att.FenceToken, fenceEpoch, time.Time{})
 	}
 
-	prepared, err := r.prepareExecutionCommand(ctx, att, fenceEpoch)
+	supervisor := r.startLeaseSupervisor(ctx, attemptID, att.FenceToken, hb, fenceEpoch)
+	defer supervisor.Stop()
+
+	prepared, err := r.prepareExecutionCommand(ctx, att, supervisor)
 	if err != nil {
-		if errors.Is(err, errCancellationRequested) {
-			return r.completeCancellationBeforeStart(ctx, attemptID, att.FenceToken, fenceEpoch, wallClockUsageStartedAtFromError(err))
-		}
-		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err, wallClockUsageStartedAtFromError(err))
+		return r.handlePreStartFailure(ctx, attemptID, att.FenceToken, supervisor, err, wallClockUsageStartedAtFromError(err))
 	}
 	defer cleanupPreparedCommand(prepared.Cleanup, &runErr)
 
@@ -834,28 +824,28 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	defer cancel()
 	timeout, timeoutTimer, timeoutDeadline, timeoutExpired := newExecutionTimeoutTimer(prepared)
 	if timeoutExpired {
-		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, errImpactExecutionTimeout, prepared.WallClockUsageStartedAt)
+		return r.handlePreStartFailure(ctx, attemptID, att.FenceToken, supervisor, errImpactExecutionTimeout, prepared.WallClockUsageStartedAt)
 	}
 	defer stopExecutionTimeoutTimer(timeoutTimer)
-	if fenceFired(fenceEpoch) {
-		return 125, nil
+	if code, aborted, err := r.abortBeforeStart(ctx, attemptID, att.FenceToken, supervisor, prepared.WallClockUsageStartedAt); aborted {
+		return code, err
 	}
 	process, err := r.newPreparedProcess(runCtx, prepared)
 	if err != nil {
-		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err, prepared.WallClockUsageStartedAt)
+		return r.handlePreStartFailure(ctx, attemptID, att.FenceToken, supervisor, err, prepared.WallClockUsageStartedAt)
 	}
-	if fenceFired(fenceEpoch) {
+	if code, aborted, err := r.abortBeforeStart(ctx, attemptID, att.FenceToken, supervisor, prepared.WallClockUsageStartedAt); aborted {
 		process.pipes.closeFiles()
-		return 125, nil
+		return code, err
 	}
 	if err := process.start(cancel); err != nil {
-		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err, prepared.WallClockUsageStartedAt)
+		return r.handlePreStartFailure(ctx, attemptID, att.FenceToken, supervisor, err, prepared.WallClockUsageStartedAt)
 	}
 	processDone := make(chan error, 1)
 	go func() { processDone <- process.cmd.Wait() }()
 	done := make(chan commandWaitResult, 1)
 	go func() { done <- r.waitForProcessAndCopies(processDone, process.cmd, process.pipes) }()
-	result := r.waitForCommand(ctx, cancel, attemptID, att.FenceToken, hb, done, process.pipes, fenceEpoch, timeout, timeoutDeadline)
+	result := r.waitForSupervisedCommand(ctx, cancel, done, process.pipes, supervisor, timeout, timeoutDeadline)
 	process.stdout.Flush()
 	process.stderr.Flush()
 	if result.cancelledByFence || fenceFired(result.fenceEpoch) {

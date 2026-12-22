@@ -1,0 +1,229 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
+)
+
+type policyWeightsDTO struct {
+	Fit      float64 `json:"fit" yaml:"fit"`
+	Load     float64 `json:"load" yaml:"load"`
+	Pressure float64 `json:"pressure" yaml:"pressure"`
+	Latency  float64 `json:"latency" yaml:"latency"`
+	Health   float64 `json:"health" yaml:"health"`
+	Cost     float64 `json:"cost" yaml:"cost"`
+}
+
+type policyPSILimitsDTO struct {
+	CPUAvg10            *int64 `json:"cpu_avg10,omitempty" yaml:"cpu_avg10,omitempty"`
+	MemoryAvg10         *int64 `json:"memory_avg10,omitempty" yaml:"memory_avg10,omitempty"`
+	IOAvg10             *int64 `json:"io_avg10,omitempty" yaml:"io_avg10,omitempty"`
+	CPUAvg10MicroPct    *int64 `json:"cpu_avg10_micro_pct,omitempty" yaml:"cpu_avg10_micro_pct,omitempty"`
+	MemoryAvg10MicroPct *int64 `json:"memory_avg10_micro_pct,omitempty" yaml:"memory_avg10_micro_pct,omitempty"`
+	IOAvg10MicroPct     *int64 `json:"io_avg10_micro_pct,omitempty" yaml:"io_avg10_micro_pct,omitempty"`
+	MaxAgeMs            int64  `json:"max_age_ms" yaml:"max_age_ms"`
+}
+
+type policyFileDTO struct {
+	EWMADecay               float64            `json:"ewma_decay" yaml:"ewma_decay"`
+	PeakDecay               float64            `json:"peak_decay" yaml:"peak_decay"`
+	UCB1Mu                  float64            `json:"ucb1_mu" yaml:"ucb1_mu"`
+	DiscountGamma           float64            `json:"discount_gamma" yaml:"discount_gamma"`
+	Weights                 policyWeightsDTO   `json:"weights" yaml:"weights"`
+	PSILimits               policyPSILimitsDTO `json:"psi_limits" yaml:"psi_limits"`
+	MaxErrorStreak          int64              `json:"max_error_streak" yaml:"max_error_streak"`
+	ErrorStreakCooldownMs   int64              `json:"error_streak_cooldown_ms" yaml:"error_streak_cooldown_ms"`
+	LatencySaturationMs     int64              `json:"latency_saturation_ms" yaml:"latency_saturation_ms"`
+	CostSaturationUnits     float64            `json:"cost_saturation_units" yaml:"cost_saturation_units"`
+	FitSaturation           float64            `json:"fit_saturation" yaml:"fit_saturation"`
+	TierHysteresis          float64            `json:"tier_hysteresis" yaml:"tier_hysteresis"`
+	TopKPerBudget           int                `json:"top_k_per_budget" yaml:"top_k_per_budget"`
+	MaxBurstStartsPerMinute int64              `json:"max_burst_starts_per_minute" yaml:"max_burst_starts_per_minute"`
+	SourceClassCaps         map[string]int64   `json:"source_class_caps" yaml:"source_class_caps"`
+	MinEstimatedUnits       int64              `json:"min_estimated_units" yaml:"min_estimated_units"`
+}
+
+type canonicalPSILimits struct {
+	CPUAvg10    int64 `json:"cpu_avg10"`
+	MemoryAvg10 int64 `json:"memory_avg10"`
+	IOAvg10     int64 `json:"io_avg10"`
+	MaxAgeMs    int64 `json:"max_age_ms"`
+}
+
+type canonicalPolicy struct {
+	EWMADecay               float64            `json:"ewma_decay"`
+	PeakDecay               float64            `json:"peak_decay"`
+	UCB1Mu                  float64            `json:"ucb1_mu"`
+	DiscountGamma           float64            `json:"discount_gamma"`
+	Weights                 policyWeightsDTO   `json:"weights"`
+	PSILimits               canonicalPSILimits `json:"psi_limits"`
+	MaxErrorStreak          int64              `json:"max_error_streak"`
+	ErrorStreakCooldownMs   int64              `json:"error_streak_cooldown_ms"`
+	LatencySaturationMs     int64              `json:"latency_saturation_ms"`
+	CostSaturationUnits     float64            `json:"cost_saturation_units"`
+	FitSaturation           float64            `json:"fit_saturation"`
+	TierHysteresis          float64            `json:"tier_hysteresis"`
+	TopKPerBudget           int                `json:"top_k_per_budget"`
+	MaxBurstStartsPerMinute int64              `json:"max_burst_starts_per_minute"`
+	SourceClassCaps         map[string]int64   `json:"source_class_caps"`
+	MinEstimatedUnits       int64              `json:"min_estimated_units"`
+}
+
+func pickInt64Alias(primary, alias *int64, name string) (int64, error) {
+	if primary != nil && alias != nil && *primary != *alias {
+		return 0, fmt.Errorf("conflicting values for %s (%d vs %d)", name, *primary, *alias)
+	}
+	if primary != nil {
+		return *primary, nil
+	}
+	if alias != nil {
+		return *alias, nil
+	}
+	return 0, nil
+}
+
+func (dto policyFileDTO) toPolicyConfig() (ilb.PolicyConfig, error) {
+	cpu, err := pickInt64Alias(dto.PSILimits.CPUAvg10, dto.PSILimits.CPUAvg10MicroPct, "psi_limits.cpu_avg10")
+	if err != nil {
+		return ilb.PolicyConfig{}, err
+	}
+	mem, err := pickInt64Alias(dto.PSILimits.MemoryAvg10, dto.PSILimits.MemoryAvg10MicroPct, "psi_limits.memory_avg10")
+	if err != nil {
+		return ilb.PolicyConfig{}, err
+	}
+	ioLim, err := pickInt64Alias(dto.PSILimits.IOAvg10, dto.PSILimits.IOAvg10MicroPct, "psi_limits.io_avg10")
+	if err != nil {
+		return ilb.PolicyConfig{}, err
+	}
+	pol := ilb.PolicyConfig{
+		EWMADecay:     dto.EWMADecay,
+		PeakDecay:     dto.PeakDecay,
+		UCB1Mu:        dto.UCB1Mu,
+		DiscountGamma: dto.DiscountGamma,
+		Weights: ilb.Weights{
+			Fit:      dto.Weights.Fit,
+			Load:     dto.Weights.Load,
+			Pressure: dto.Weights.Pressure,
+			Latency:  dto.Weights.Latency,
+			Health:   dto.Weights.Health,
+			Cost:     dto.Weights.Cost,
+		},
+		PSILimits: ilb.PSILimits{
+			CPUAvg10:    cpu,
+			MemoryAvg10: mem,
+			IOAvg10:     ioLim,
+			MaxAgeMs:    dto.PSILimits.MaxAgeMs,
+		},
+		MaxErrorStreak:          dto.MaxErrorStreak,
+		ErrorStreakCooldownMs:   dto.ErrorStreakCooldownMs,
+		LatencySaturationMs:     dto.LatencySaturationMs,
+		CostSaturationUnits:     dto.CostSaturationUnits,
+		FitSaturation:           dto.FitSaturation,
+		TierHysteresis:          dto.TierHysteresis,
+		TopKPerBudget:           dto.TopKPerBudget,
+		MaxBurstStartsPerMinute: dto.MaxBurstStartsPerMinute,
+		SourceClassCaps:         dto.SourceClassCaps,
+		MinEstimatedUnits:       dto.MinEstimatedUnits,
+	}
+	if err := pol.Validate(); err != nil {
+		return ilb.PolicyConfig{}, fmt.Errorf("invalid policy config: %w", err)
+	}
+	return pol, nil
+}
+
+func decodePolicyBytes(path string, raw []byte) (policyFileDTO, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return policyFileDTO{}, fmt.Errorf("policy file %s is empty", path)
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	var dto policyFileDTO
+	if ext == ".json" || (ext == "" && trimmed[0] == '{') {
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&dto); err != nil {
+			return policyFileDTO{}, fmt.Errorf("decode JSON policy %s: %w", path, err)
+		}
+		if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+			return policyFileDTO{}, fmt.Errorf("policy file %s has trailing JSON data", path)
+		}
+		return dto, nil
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(trimmed))
+	dec.KnownFields(true)
+	if err := dec.Decode(&dto); err != nil {
+		return policyFileDTO{}, fmt.Errorf("decode YAML policy %s: %w", path, err)
+	}
+	return dto, nil
+}
+
+func loadPolicy(path string) (ilb.PolicyConfig, string, error) {
+	if strings.TrimSpace(path) == "" {
+		return ilbsim.DefaultPolicy(), "default", nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ilb.PolicyConfig{}, "", fmt.Errorf("read policy %s: %w", path, err)
+	}
+	dto, err := decodePolicyBytes(path, raw)
+	if err != nil {
+		return ilb.PolicyConfig{}, "", err
+	}
+	pol, err := dto.toPolicyConfig()
+	if err != nil {
+		return ilb.PolicyConfig{}, "", err
+	}
+	return pol, filepath.ToSlash(path), nil
+}
+
+func policyDigest(pol ilb.PolicyConfig) (string, error) {
+	canon := canonicalPolicy{
+		EWMADecay:     pol.EWMADecay,
+		PeakDecay:     pol.PeakDecay,
+		UCB1Mu:        pol.UCB1Mu,
+		DiscountGamma: pol.DiscountGamma,
+		Weights: policyWeightsDTO{
+			Fit:      pol.Weights.Fit,
+			Load:     pol.Weights.Load,
+			Pressure: pol.Weights.Pressure,
+			Latency:  pol.Weights.Latency,
+			Health:   pol.Weights.Health,
+			Cost:     pol.Weights.Cost,
+		},
+		PSILimits: canonicalPSILimits{
+			CPUAvg10:    pol.PSILimits.CPUAvg10,
+			MemoryAvg10: pol.PSILimits.MemoryAvg10,
+			IOAvg10:     pol.PSILimits.IOAvg10,
+			MaxAgeMs:    pol.PSILimits.MaxAgeMs,
+		},
+		MaxErrorStreak:          pol.MaxErrorStreak,
+		ErrorStreakCooldownMs:   pol.ErrorStreakCooldownMs,
+		LatencySaturationMs:     pol.LatencySaturationMs,
+		CostSaturationUnits:     pol.CostSaturationUnits,
+		FitSaturation:           pol.FitSaturation,
+		TierHysteresis:          pol.TierHysteresis,
+		TopKPerBudget:           pol.TopKPerBudget,
+		MaxBurstStartsPerMinute: pol.MaxBurstStartsPerMinute,
+		SourceClassCaps:         pol.SourceClassCaps,
+		MinEstimatedUnits:       pol.MinEstimatedUnits,
+	}
+	encoded, err := json.Marshal(canon)
+	if err != nil {
+		return "", fmt.Errorf("marshal canonical policy: %w", err)
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
