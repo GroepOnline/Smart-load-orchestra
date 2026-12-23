@@ -404,19 +404,13 @@ func formatKeychainCmdError(op string, err error, stderr string, secrets ...stri
 	return fmt.Errorf("auth: %s: %w", op, err)
 }
 
-const (
-	exclusiveFileLockPollInterval = 5 * time.Millisecond
-	staleExclusiveFileLockAge     = 30 * time.Second
-)
+const exclusiveFileLockPollInterval = 5 * time.Millisecond
 
 // acquireExclusiveFileLock provides portable cross-process mutual exclusion
 // using atomic O_CREATE|O_EXCL lockfile creation for platforms without flock
-// or LockFileEx.
+// or LockFileEx. It never expires or removes an existing lockfile by age;
+// callers rely on context cancellation/timeout if a lock is held indefinitely.
 func acquireExclusiveFileLock(ctx context.Context, lockPath string) (func(), error) {
-	return acquireExclusiveFileLockWithAge(ctx, lockPath, staleExclusiveFileLockAge)
-}
-
-func acquireExclusiveFileLockWithAge(ctx context.Context, lockPath string, staleAge time.Duration) (func(), error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -430,12 +424,6 @@ func acquireExclusiveFileLockWithAge(ctx context.Context, lockPath string, stale
 		}
 		if !errors.Is(err, os.ErrExist) {
 			return nil, fmt.Errorf("auth: acquire credential file lock: %w", err)
-		}
-		if staleAge > 0 {
-			if info, statErr := os.Lstat(lockPath); statErr == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) > staleAge {
-				_ = os.Remove(lockPath)
-				continue
-			}
 		}
 		if err := sleepWithContext(ctx, exclusiveFileLockPollInterval); err != nil {
 			return nil, err

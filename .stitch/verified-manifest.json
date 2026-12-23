@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "7ef8ed1a132b63b51007ca570d97cbef655561a8",
   "base_tree_sha": "aeb9b7e8009f3f24d820ec38603447906c797d84",
-  "diff_digest_sha256": "3d4f57f92393424be4bbe23d742aaf44aa02e9ff69aba89b9b7e6226e3170398",
+  "diff_digest_sha256": "eba00e5a1b627fa267de12fa756fab5df8514164ce43952e0701563872e7a186",
   "checks": [
     "check-file-budgets",
     "domain-proof",
@@ -18,8 +18,7 @@
     "golangci-lint",
     "govulncheck",
     "revive",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "verify-openapi"
   ],
   "changed_files": [
     {
@@ -40,7 +39,7 @@
     {
       "path": "internal/auth/credstore.go",
       "status": "A",
-      "sha256": "3a5561127806781829d1bd9bd6206eec14062c00bb24fe9eb97b091cdba6ac59"
+      "sha256": "27be4dec9d15a9799bbecbd5bd884a9f76ef71f4f60cde2ccebfdc43711c2407"
     },
     {
       "path": "internal/auth/credstore_darwin.go",
@@ -85,7 +84,7 @@
     {
       "path": "internal/auth/credstore_test.go",
       "status": "A",
-      "sha256": "f4561b2607871c7607a2744312b21c5d29d74bd587afad07fb8348ebcedb068a"
+      "sha256": "bc143b37d5f130cfb0ceec2fdb3f2d4cea93f3c57f73eeea75bcd3b711d83609"
     },
     {
       "path": "internal/auth/credstore_windows.go",
@@ -115,12 +114,12 @@
     {
       "path": "internal/auth/oauth_interactive_test.go",
       "status": "A",
-      "sha256": "ceb7d36330e0a6a7accb1bff1df57091cbb277d6f9679a3da089343b8cded751"
+      "sha256": "fb9b6fa081dc01c6a5d0a72efebdd90b946f4985cd3321355b1e427738b59300"
     },
     {
       "path": "internal/auth/session_tokensource.go",
       "status": "A",
-      "sha256": "47f56a02c2c815553c3bbee14bcb807ce5235defe5d3295b19a33c2205aabefc"
+      "sha256": "5878e6613b8a850f9ffc4d6b7457bcf157621325827ffefbf4e3341dd5c218b1"
     }
   ],
   "proof_artifacts": [

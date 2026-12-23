@@ -122,54 +122,15 @@ func (s *SessionTokenSource) runFlight(callerCtx context.Context, flight *tokenF
 }
 
 func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) {
-	var current *SessionCredentials
-	var persistPending bool
-	var invalidatedTok string
-	s.mu.Lock()
-	persistPending = s.persistPending
-	invalidatedTok = s.invalidatedAccessToken
-	if persistPending && s.cached != nil {
-		copied := *s.cached
-		current = &copied
-	}
-	s.mu.Unlock()
-
-	if !persistPending {
-		loaded, err := s.store.Load(ctx, s.key)
-		if err != nil {
-			if errors.Is(err, ErrCredentialsNotFound) {
-				s.mu.Lock()
-				s.cached = nil
-				s.refreshAt = time.Time{}
-				s.invalidatedAccessToken = ""
-				s.mu.Unlock()
-			}
-			return "", err
-		}
-		copied := *loaded
-		current = &copied
-		s.mu.Lock()
-		s.recordSecretLocked(current.AccessToken)
-		s.recordSecretLocked(current.RefreshToken)
-		s.mu.Unlock()
+	current, persistPending, err := s.loadCurrentSession(ctx)
+	if err != nil {
+		return "", err
 	}
 
-	now := s.clock()
-	refreshAt := s.computeRefreshAt(now, current.ExpiresAt)
-	if current.AccessToken != "" && current.AccessToken != invalidatedTok && now.Before(refreshAt) {
-		if persistPending {
-			if err := s.store.Save(ctx, s.key, current); err != nil {
-				return "", fmt.Errorf("auth: persist refreshed session: %s", s.redactAll(err.Error(), current.AccessToken, current.RefreshToken))
-			}
-		}
-		cachedCopy := *current
-		s.mu.Lock()
-		s.cached = &cachedCopy
-		s.refreshAt = refreshAt
-		s.persistPending = false
-		s.invalidatedAccessToken = ""
-		s.mu.Unlock()
-		return current.AccessToken, nil
+	if tok, ok, err := s.tryUseCurrentSession(ctx, current, persistPending); err != nil {
+		return "", err
+	} else if ok {
+		return tok, nil
 	}
 
 	if strings.TrimSpace(current.RefreshToken) == "" {
@@ -197,6 +158,64 @@ func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) 
 	s.persistPending = false
 	s.mu.Unlock()
 	return refreshed.AccessToken, nil
+}
+
+func (s *SessionTokenSource) loadCurrentSession(ctx context.Context) (*SessionCredentials, bool, error) {
+	s.mu.Lock()
+	if s.persistPending && s.cached != nil {
+		copied := *s.cached
+		s.mu.Unlock()
+		return &copied, true, nil
+	}
+	s.mu.Unlock()
+
+	loaded, err := s.store.Load(ctx, s.key)
+	if err != nil {
+		if errors.Is(err, ErrCredentialsNotFound) {
+			s.mu.Lock()
+			s.cached = nil
+			s.refreshAt = time.Time{}
+			s.invalidatedAccessToken = ""
+			s.mu.Unlock()
+		}
+		return nil, false, err
+	}
+	copied := *loaded
+	s.mu.Lock()
+	s.recordSecretLocked(copied.AccessToken)
+	s.recordSecretLocked(copied.RefreshToken)
+	s.mu.Unlock()
+	return &copied, false, nil
+}
+
+func (s *SessionTokenSource) tryUseCurrentSession(ctx context.Context, current *SessionCredentials, persistPending bool) (string, bool, error) {
+	now := s.clock()
+	refreshAt := s.computeRefreshAt(now, current.ExpiresAt)
+	s.mu.Lock()
+	invalidatedTok := s.invalidatedAccessToken
+	s.mu.Unlock()
+	if current.AccessToken == "" || current.AccessToken == invalidatedTok || !now.Before(refreshAt) {
+		return "", false, nil
+	}
+	if persistPending {
+		if err := s.store.Save(ctx, s.key, current); err != nil {
+			return "", false, fmt.Errorf("auth: persist refreshed session: %s", s.redactAll(err.Error(), current.AccessToken, current.RefreshToken))
+		}
+	}
+	cachedCopy := *current
+	s.mu.Lock()
+	if persistPending {
+		s.persistPending = false
+	}
+	if current.AccessToken == s.invalidatedAccessToken {
+		s.mu.Unlock()
+		return "", false, nil
+	}
+	s.cached = &cachedCopy
+	s.refreshAt = refreshAt
+	s.invalidatedAccessToken = ""
+	s.mu.Unlock()
+	return current.AccessToken, true, nil
 }
 
 func (s *SessionTokenSource) computeRefreshAt(now, expiresAt time.Time) time.Time {

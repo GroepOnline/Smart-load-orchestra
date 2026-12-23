@@ -685,3 +685,131 @@ func TestSessionTokenSourceConcurrentInvalidateAndRefreshRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+type blockingLoadCredStore struct {
+	mu     sync.Mutex
+	creds  *SessionCredentials
+	onLoad func()
+}
+
+func (b *blockingLoadCredStore) Backend() string { return "blocking-mem" }
+
+func (b *blockingLoadCredStore) Load(_ context.Context, _ string) (*SessionCredentials, error) {
+	b.mu.Lock()
+	hook := b.onLoad
+	b.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.creds == nil {
+		return nil, ErrCredentialsNotFound
+	}
+	cp := *b.creds
+	return &cp, nil
+}
+
+func (b *blockingLoadCredStore) Save(_ context.Context, _ string, creds *SessionCredentials) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cp := *creds
+	b.creds = &cp
+	return nil
+}
+
+func (b *blockingLoadCredStore) Delete(_ context.Context, _ string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.creds = nil
+	return nil
+}
+
+func TestSessionTokenSourceInvalidateDuringStoreLoadRefreshes(t *testing.T) {
+	var refreshCalls atomic.Int32
+	var clockMu sync.Mutex
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		refreshCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"access-v2","refresh_token":"refresh-v2","token_type":"Bearer","expires_in":3600}`))
+	}))
+	t.Cleanup(authSrv.Close)
+
+	store := &blockingLoadCredStore{
+		creds: &SessionCredentials{
+			Issuer:       authSrv.URL,
+			ClientID:     "chef-cli",
+			AccessToken:  "access-v1",
+			RefreshToken: "refresh-v1",
+			TokenType:    "Bearer",
+			ExpiresAt:    now.Add(10 * time.Minute),
+		},
+	}
+	ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+		Store: store,
+		Key:   authSrv.URL,
+		Clock: func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Prime cache with access-v1 (refreshAt = now + 8m).
+	tok1, err := ts.Token(context.Background())
+	if err != nil || tok1 != "access-v1" {
+		t.Fatalf("Token #1 = %q, %v; want access-v1", tok1, err)
+	}
+
+	// Store still holds access-v1 with a longer expiry so loadOrRefresh would
+	// consider it valid unless concurrent Invalidate("access-v1") is observed.
+	store.mu.Lock()
+	store.creds.ExpiresAt = now.Add(2 * time.Hour)
+	loadEntered := make(chan struct{})
+	releaseLoad := make(chan struct{})
+	var once sync.Once
+	store.onLoad = func() {
+		once.Do(func() {
+			close(loadEntered)
+			<-releaseLoad
+		})
+	}
+	store.mu.Unlock()
+
+	// Advance past initial refreshAt (now + 9m30s) so Token() enters loadOrRefresh -> store.Load.
+	clockMu.Lock()
+	now = now.Add(10 * time.Minute)
+	clockMu.Unlock()
+
+	type res struct {
+		tok string
+		err error
+	}
+	resCh := make(chan res, 1)
+	go func() {
+		tok, err := ts.Token(context.Background())
+		resCh <- res{tok: tok, err: err}
+	}()
+
+	<-loadEntered
+	if !ts.Invalidate("access-v1") {
+		t.Fatal("expected Invalidate(access-v1) to return true")
+	}
+	close(releaseLoad)
+
+	got := <-resCh
+	if got.err != nil {
+		t.Fatalf("Token #2 failed: %v", got.err)
+	}
+	if got.tok != "access-v2" {
+		t.Fatalf("Token #2 = %q; want access-v2 after concurrent Invalidate during store.Load", got.tok)
+	}
+	if refreshCalls.Load() != 1 {
+		t.Fatalf("refresh calls = %d; want 1", refreshCalls.Load())
+	}
+}

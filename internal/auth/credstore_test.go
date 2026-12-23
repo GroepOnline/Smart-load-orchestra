@@ -268,7 +268,7 @@ func TestFormatKeychainCmdErrorRedactsSecrets(t *testing.T) {
 	}
 }
 
-func TestAcquireExclusiveFileLockSerializesAndRecoversStale(t *testing.T) {
+func TestAcquireExclusiveFileLockSerializesAndPreservesAgedLock(t *testing.T) {
 	lockPath := filepath.Join(t.TempDir(), "creds.lock.excl")
 
 	// Acquire lock and confirm a second caller respects context cancellation.
@@ -322,17 +322,32 @@ func TestAcquireExclusiveFileLockSerializesAndRecoversStale(t *testing.T) {
 		t.Fatalf("maxOverlap = %d; want 1", maxOverlap)
 	}
 
-	// Stale lockfile from a crashed process must be reclaimed.
-	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	staleTime := time.Now().Add(-2 * time.Minute)
-	if err := os.Chtimes(lockPath, staleTime, staleTime); err != nil {
-		t.Fatal(err)
-	}
-	rel, err := acquireExclusiveFileLockWithAge(context.Background(), lockPath, time.Second)
+	// An aged lockfile held by a slow/paused writer must NOT be removed solely by age.
+	relAged, err := acquireExclusiveFileLock(context.Background(), lockPath)
 	if err != nil {
-		t.Fatalf("expected stale lockfile to be reclaimed, got %v", err)
+		t.Fatalf("acquireExclusiveFileLock failed: %v", err)
 	}
-	rel()
+	agedTime := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(lockPath, agedTime, agedTime); err != nil {
+		relAged()
+		t.Fatal(err)
+	}
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer waitCancel()
+	if _, err := acquireExclusiveFileLock(waitCtx, lockPath); !errors.Is(err, context.DeadlineExceeded) {
+		relAged()
+		t.Fatalf("expected competing caller to wait on aged live lock, got %v", err)
+	}
+	if _, err := os.Lstat(lockPath); err != nil {
+		relAged()
+		t.Fatalf("aged live lockfile should still exist while held: %v", err)
+	}
+	relAged()
+
+	// Once released by the holder, the next caller acquires immediately.
+	relNext, err := acquireExclusiveFileLock(context.Background(), lockPath)
+	if err != nil {
+		t.Fatalf("acquireExclusiveFileLock after release failed: %v", err)
+	}
+	relNext()
 }
