@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -291,8 +293,9 @@ func TestCLISkipLatencyGateAndArchMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseFlags failed: %v", err)
 	}
+	wantMismatch := fmt.Sprintf("is for %s/%s, expected %s/%s", rec.GOOS, rec.GOARCH, runtime.GOOS, runtime.GOARCH)
 	if err := runWithDeps(cfgMismatch, &stdout, &stderr, stubDeps(100000, 70000, 500)); err == nil ||
-		!strings.Contains(err.Error(), "expected") {
-		t.Fatalf("expected arch mismatch baseline error, got %v", err)
+		!strings.Contains(err.Error(), wantMismatch) {
+		t.Fatalf("expected arch mismatch baseline error containing %q, got %v", wantMismatch, err)
 	}
 }

@@ -34,7 +34,8 @@ func loadBaselineForArch(path, targetOS, targetArch string) (LedgerRecord, error
 		return LedgerRecord{}, fmt.Errorf("baseline file %s is empty", path)
 	}
 	var rec LedgerRecord
-	if err := json.Unmarshal(trimmed, &rec); err == nil {
+	singleErr := json.Unmarshal(trimmed, &rec)
+	if singleErr == nil {
 		validated, valErr := validateBaselineRecord(path, rec)
 		if valErr != nil {
 			return LedgerRecord{}, valErr
@@ -47,10 +48,10 @@ func loadBaselineForArch(path, targetOS, targetArch string) (LedgerRecord, error
 		}
 		return validated, nil
 	}
-	return loadBaselineJSONLForArch(path, trimmed, targetOS, targetArch)
+	return loadBaselineJSONLForArch(path, trimmed, targetOS, targetArch, singleErr)
 }
 
-func loadBaselineJSONLForArch(path string, trimmed []byte, targetOS, targetArch string) (LedgerRecord, error) {
+func loadBaselineJSONLForArch(path string, trimmed []byte, targetOS, targetArch string, singleErr error) (LedgerRecord, error) {
 	var (
 		matched    LedgerRecord
 		hasMatch   bool
@@ -67,7 +68,7 @@ func loadBaselineJSONLForArch(path string, trimmed []byte, targetOS, targetArch 
 		totalLines++
 		var rec LedgerRecord
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			return LedgerRecord{}, fmt.Errorf("decode baseline record line %d in %s: %w", lineNo, path, err)
+			return LedgerRecord{}, formatBaselineDecodeError(path, lineNo, line, err, singleErr)
 		}
 		if rec.GOOS != "" || rec.GOARCH != "" {
 			seenArches[rec.GOOS+"/"+rec.GOARCH] = struct{}{}
@@ -87,6 +88,13 @@ func loadBaselineJSONLForArch(path string, trimmed []byte, targetOS, targetArch 
 		return LedgerRecord{}, formatMissingArchError(path, targetOS, targetArch, seenArches)
 	}
 	return validateBaselineRecord(path, matched)
+}
+
+func formatBaselineDecodeError(path string, lineNo int, line string, lineErr, singleErr error) error {
+	if lineNo == 1 && line == "{" && singleErr != nil {
+		return fmt.Errorf("decode baseline %s: %w", path, singleErr)
+	}
+	return fmt.Errorf("decode baseline record line %d in %s: %w", lineNo, path, lineErr)
 }
 
 func formatMissingArchError(path, targetOS, targetArch string, seen map[string]struct{}) error {

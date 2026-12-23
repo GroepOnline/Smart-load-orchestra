@@ -204,6 +204,17 @@ func TestLoadBaselineJSONAndJSONL(t *testing.T) {
 	if _, err := loadBaseline(missingArchPath); err == nil || !strings.Contains(err.Error(), "missing goos/goarch") {
 		t.Fatalf("expected missing goos/goarch error, got %v", err)
 	}
+
+	malformedPrettyPath := filepath.Join(dir, "malformed-pretty.json")
+	malformedPretty := "{\n  \"schema_version\": \"ilb-autoresearch/v1\",\n  \"goos\": 12345\n}\n"
+	if err := os.WriteFile(malformedPrettyPath, []byte(malformedPretty), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadBaseline(malformedPrettyPath); err == nil ||
+		!strings.Contains(err.Error(), "cannot unmarshal number") ||
+		strings.Contains(err.Error(), "record line 1") {
+		t.Fatalf("expected whole-object decode error for malformed pretty-printed baseline, got %v", err)
+	}
 }
 
 func TestLoadBaselineMultiArchSelectionAndMismatch(t *testing.T) {
