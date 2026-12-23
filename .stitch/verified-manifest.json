@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "639e1f1257fe0871c9b00b30d3c72a12672df37e",
-  "base_tree_sha": "555ec1fdd128d5545580fed4f47577eb9570764f",
-  "diff_digest_sha256": "74d5cfa2a347469c9370eb7c7d414f13dee1a436288cd7e3070a0a4efe6b71cb",
+  "base_sha": "7ef8ed1a132b63b51007ca570d97cbef655561a8",
+  "base_tree_sha": "aeb9b7e8009f3f24d820ec38603447906c797d84",
+  "diff_digest_sha256": "3d4f57f92393424be4bbe23d742aaf44aa02e9ff69aba89b9b7e6226e3170398",
   "checks": [
     "check-file-budgets",
     "domain-proof",
@@ -15,8 +15,10 @@
     "go-test-race",
     "go-vet",
     "gofmt",
+    "golangci-lint",
     "govulncheck",
     "revive",
+    "verify-openapi",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
@@ -33,7 +35,7 @@
     {
       "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "c676fed1f1aa5e11afabf2ed5de85bc621ab81833fabb6c666a4f8a5444f1ef2"
+      "sha256": "c9b0416f307dc85ea3aace112eee39d78c9245456f19cc0a6c196e0031bda823"
     },
     {
       "path": "internal/auth/credstore.go",
