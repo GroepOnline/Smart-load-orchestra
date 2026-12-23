@@ -180,6 +180,9 @@ type VerifierConfig struct {
 	// (EdDSA, ES256/384/512, RS256/384/512, PS256/384/512). Symmetric
 	// algorithms (HS256/384/512) and alg:none are always rejected.
 	AllowedAlgorithms []jwa.SignatureAlgorithm
+	// Denylist optionally rejects revoked subjects (sub) and token IDs (jti)
+	// received via push lifecycle webhooks before MaxTokenTTL expires.
+	Denylist *RevocationDenylist
 	// Now returns the current time; nil uses the system clock. Injected so
 	// tests can pin verification time.
 	Now func() time.Time
@@ -452,6 +455,12 @@ func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Pr
 	sub, err := v.checkSubject(tok, expectedSubject)
 	if err != nil {
 		return nil, err
+	}
+	if v.cfg.Denylist != nil {
+		jti, _ := tok.JwtID()
+		if v.cfg.Denylist.IsRevoked(sub, jti) {
+			return nil, fmt.Errorf("%w", ErrTokenRevoked)
+		}
 	}
 	return &Principal{
 		Subject:   sub,

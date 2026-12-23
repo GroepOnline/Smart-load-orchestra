@@ -1,0 +1,153 @@
+package auth
+
+import (
+	"strings"
+	"sync"
+	"time"
+)
+
+// DefaultDenylistMaxEntries bounds in-memory revocation entries when callers do
+// not specify a smaller cap.
+const DefaultDenylistMaxEntries = 4096
+
+// RevocationDenylist tracks revoked JWT subjects (sub) and token IDs (jti) in
+// bounded memory so offline JWT verification rejects suspended accounts before
+// MaxTokenTTL expires.
+type RevocationDenylist struct {
+	mu         sync.RWMutex
+	maxEntries int
+	now        func() time.Time
+	subjects   map[string]time.Time
+	jtis       map[string]time.Time
+}
+
+// NewRevocationDenylist constructs a bounded in-memory revocation denylist.
+// If maxEntries <= 0, DefaultDenylistMaxEntries is used.
+func NewRevocationDenylist(maxEntries int, now func() time.Time) *RevocationDenylist {
+	if maxEntries <= 0 {
+		maxEntries = DefaultDenylistMaxEntries
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &RevocationDenylist{
+		maxEntries: maxEntries,
+		now:        now,
+		subjects:   make(map[string]time.Time, min(maxEntries, 64)),
+		jtis:       make(map[string]time.Time, min(maxEntries, 64)),
+	}
+}
+
+// RevokeSubject marks sub as revoked until now + ttl.
+func (d *RevocationDenylist) RevokeSubject(sub string, ttl time.Duration) {
+	sub = strings.TrimSpace(sub)
+	if d == nil || sub == "" || ttl <= 0 {
+		return
+	}
+	now := d.now()
+	exp := now.Add(ttl)
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pruneLocked(now)
+	d.evictIfFullLocked()
+	if prev, ok := d.subjects[sub]; !ok || exp.After(prev) {
+		d.subjects[sub] = exp
+	}
+}
+
+// RevokeJTI marks jti as revoked until now + ttl.
+func (d *RevocationDenylist) RevokeJTI(jti string, ttl time.Duration) {
+	jti = strings.TrimSpace(jti)
+	if d == nil || jti == "" || ttl <= 0 {
+		return
+	}
+	now := d.now()
+	exp := now.Add(ttl)
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pruneLocked(now)
+	d.evictIfFullLocked()
+	if prev, ok := d.jtis[jti]; !ok || exp.After(prev) {
+		d.jtis[jti] = exp
+	}
+}
+
+// IsRevoked reports whether either sub or jti is actively revoked at the current time.
+func (d *RevocationDenylist) IsRevoked(sub, jti string) bool {
+	if d == nil {
+		return false
+	}
+	sub = strings.TrimSpace(sub)
+	jti = strings.TrimSpace(jti)
+	if sub == "" && jti == "" {
+		return false
+	}
+	now := d.now()
+
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if sub != "" {
+		if exp, ok := d.subjects[sub]; ok && now.Before(exp) {
+			return true
+		}
+	}
+	if jti != "" {
+		if exp, ok := d.jtis[jti]; ok && now.Before(exp) {
+			return true
+		}
+	}
+	return false
+}
+
+// Len returns the current number of tracked subject and jti entries.
+func (d *RevocationDenylist) Len() int {
+	if d == nil {
+		return 0
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return len(d.subjects) + len(d.jtis)
+}
+
+func (d *RevocationDenylist) pruneLocked(now time.Time) {
+	for k, exp := range d.subjects {
+		if !now.Before(exp) {
+			delete(d.subjects, k)
+		}
+	}
+	for k, exp := range d.jtis {
+		if !now.Before(exp) {
+			delete(d.jtis, k)
+		}
+	}
+}
+
+func (d *RevocationDenylist) evictIfFullLocked() {
+	if len(d.subjects)+len(d.jtis) < d.maxEntries {
+		return
+	}
+	// Evict the entry closest to expiry to preserve the longest-lived active revocations.
+	var (
+		foundSub bool
+		foundJTI bool
+		minKey   string
+		minExp   time.Time
+	)
+	for k, exp := range d.subjects {
+		if (!foundSub && !foundJTI) || exp.Before(minExp) {
+			foundSub, foundJTI, minKey, minExp = true, false, k, exp
+		}
+	}
+	for k, exp := range d.jtis {
+		if (!foundSub && !foundJTI) || exp.Before(minExp) {
+			foundSub, foundJTI, minKey, minExp = false, true, k, exp
+		}
+	}
+	if foundSub {
+		delete(d.subjects, minKey)
+	} else if foundJTI {
+		delete(d.jtis, minKey)
+	}
+}
