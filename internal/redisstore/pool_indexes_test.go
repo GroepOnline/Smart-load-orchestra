@@ -462,53 +462,115 @@ func TestPrunePoolIDsSkipsLiveMemberConcurrentlyMovedBack(t *testing.T) {
 
 	poolA := "pool_01J00000000000000000000001"
 	poolB := "pool_01J00000000000000000000002"
-	sysLive := "sys_01J00000000000000000000041"
+	sysMoveBack := "sys_01J00000000000000000000041"
 	sysOther := "sys_01J00000000000000000000042"
 	sysMissing := "sys_01J00000000000000000000043"
 
-	if err := env.entities.Create(ctx, domain.KindSystem, makeTestSystemPayload(t, sysLive, poolA)); err != nil {
+	// Seed sysMoveBack in poolB while it still has a stale entry in poolA's index.
+	if err := env.entities.Create(ctx, domain.KindSystem, makeTestSystemPayload(t, sysMoveBack, poolB)); err != nil {
 		t.Fatal(err)
 	}
 	if err := env.entities.Create(ctx, domain.KindSystem, makeTestSystemPayload(t, sysOther, poolB)); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{sysLive, sysOther, sysMissing} {
+	for _, id := range []string{sysMoveBack, sysOther, sysMissing} {
 		if err := env.entities.SyncSystemPoolIndex(ctx, id, "", poolA); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	// PruneSystemPoolIDs must remove sysOther (belongs to poolB) and sysMissing
-	// (deleted), while preserving sysLive (currently belongs to poolA).
-	if err := env.entities.PruneSystemPoolIDs(ctx, poolA, sysLive, sysOther, sysMissing); err != nil {
-		t.Fatalf("PruneSystemPoolIDs: %v", err)
-	}
-	gotSys, _, err := env.entities.ListSystemPoolIDs(ctx, poolA, "", 10)
-	if err != nil || !slices.Equal(gotSys, []string{sysLive}) {
-		t.Fatalf("poolA systems after race-safe prune=(%v, %v), want [%s]", gotSys, err, sysLive)
+	// Simulate the reader observing sysMoveBack while it is still in poolB and
+	// therefore classifying it as stale in poolA.
+	loadedSys, err := env.entities.LoadSystemsBatch(ctx, []string{sysMoveBack})
+	if err != nil || len(loadedSys) != 1 || !loadedSys[0].Found || !strings.Contains(string(loadedSys[0].Payload), poolB) {
+		t.Fatalf("pre-prune LoadSystemsBatch=(%+v, %v), want sysMoveBack in %s", loadedSys, err, poolB)
 	}
 
-	// Same check for rules.
-	rulLive := "rul_01J00000000000000000000041"
+	sysEntKey, err := EntitySlotKey(domain.KindSystem, sysMoveBack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sysMovedBackPayload := string(makeTestSystemPayload(t, sysMoveBack, poolA))
+
+	// Simulate a concurrent PutSystem moving sysMoveBack back from poolB to poolA
+	// landing right before the delayed lazy prune executes.
+	sysTransitioned := false
+	env.fake.mu.Lock()
+	env.fake.onCommand = func(args []string) {
+		if sysTransitioned || len(args) < 2 {
+			return
+		}
+		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlPoolIndexPrune.SHA) {
+			sysTransitioned = true
+			env.fake.hash(sysEntKey)["payload"] = sysMovedBackPayload
+			env.fake.hash(sysEntKey)["rev"] = "2"
+		}
+	}
+	env.fake.mu.Unlock()
+
+	// PruneSystemPoolIDs must remove sysOther (belongs to poolB) and sysMissing
+	// (deleted), while preserving sysMoveBack (atomically observed in poolA).
+	if err := env.entities.PruneSystemPoolIDs(ctx, poolA, sysMoveBack, sysOther, sysMissing); err != nil {
+		t.Fatalf("PruneSystemPoolIDs: %v", err)
+	}
+	if !sysTransitioned {
+		t.Fatalf("expected PruneSystemPoolIDs to invoke ControlPoolIndexPrune")
+	}
+	gotSys, _, err := env.entities.ListSystemPoolIDs(ctx, poolA, "", 10)
+	if err != nil || !slices.Equal(gotSys, []string{sysMoveBack}) {
+		t.Fatalf("poolA systems after race-safe prune=(%v, %v), want [%s]", gotSys, err, sysMoveBack)
+	}
+
+	// Same concurrent move-back race for rules.
+	rulMoveBack := "rul_01J00000000000000000000041"
 	rulOther := "rul_01J00000000000000000000042"
 	rulMissing := "rul_01J00000000000000000000043"
-	if err := env.entities.Create(ctx, domain.KindRule, makeTestRulePayload(t, rulLive, poolA)); err != nil {
+	if err := env.entities.Create(ctx, domain.KindRule, makeTestRulePayload(t, rulMoveBack, poolB)); err != nil {
 		t.Fatal(err)
 	}
 	if err := env.entities.Create(ctx, domain.KindRule, makeTestRulePayload(t, rulOther, poolB)); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{rulLive, rulOther, rulMissing} {
+	for _, id := range []string{rulMoveBack, rulOther, rulMissing} {
 		if err := env.entities.SyncRulePoolIndex(ctx, id, "", poolA); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := env.entities.PruneRulePoolIDs(ctx, poolA, rulLive, rulOther, rulMissing); err != nil {
+
+	loadedRules, err := env.entities.LoadRulesBatch(ctx, []string{rulMoveBack})
+	if err != nil || len(loadedRules) != 1 || !loadedRules[0].Found || !strings.Contains(string(loadedRules[0].Payload), poolB) {
+		t.Fatalf("pre-prune LoadRulesBatch=(%+v, %v), want rulMoveBack in %s", loadedRules, err, poolB)
+	}
+
+	rulEntKey, err := EntitySlotKey(domain.KindRule, rulMoveBack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rulMovedBackPayload := string(makeTestRulePayload(t, rulMoveBack, poolA))
+
+	rulTransitioned := false
+	env.fake.mu.Lock()
+	env.fake.onCommand = func(args []string) {
+		if rulTransitioned || len(args) < 2 {
+			return
+		}
+		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlPoolIndexPrune.SHA) {
+			rulTransitioned = true
+			env.fake.hash(rulEntKey)["payload"] = rulMovedBackPayload
+			env.fake.hash(rulEntKey)["rev"] = "2"
+		}
+	}
+	env.fake.mu.Unlock()
+
+	if err := env.entities.PruneRulePoolIDs(ctx, poolA, rulMoveBack, rulOther, rulMissing); err != nil {
 		t.Fatalf("PruneRulePoolIDs: %v", err)
 	}
+	if !rulTransitioned {
+		t.Fatalf("expected PruneRulePoolIDs to invoke ControlPoolIndexPrune")
+	}
 	gotRules, _, err := env.entities.ListRulePoolIDs(ctx, poolA, "", 10)
-	if err != nil || !slices.Equal(gotRules, []string{rulLive}) {
-		t.Fatalf("poolA rules after race-safe prune=(%v, %v), want [%s]", gotRules, err, rulLive)
+	if err != nil || !slices.Equal(gotRules, []string{rulMoveBack}) {
+		t.Fatalf("poolA rules after race-safe prune=(%v, %v), want [%s]", gotRules, err, rulMoveBack)
 	}
 }
 
