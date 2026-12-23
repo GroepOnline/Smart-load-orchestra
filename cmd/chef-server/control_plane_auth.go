@@ -4,21 +4,50 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
+func defaultedControlPlaneConfigPath(controlConfig string) string {
+	if controlConfig == "" {
+		return "configs/control-plane.json"
+	}
+	return controlConfig
+}
+
+func firstRevocationList(lists []*auth.SubjectRevocationList) *auth.SubjectRevocationList {
+	for _, list := range lists {
+		if list != nil {
+			return list
+		}
+	}
+	return nil
+}
+
+func sharedPlaneRevocations(planes []string, configPath string) (*auth.SubjectRevocationList, error) {
+	if !slices.Contains(planes, domain.Control) || !slices.Contains(planes, domain.Telemetry) {
+		return nil, nil
+	}
+	cfg, err := loadControlPlaneFile(configPath)
+	if err != nil {
+		return nil, err
+	}
+	return auth.NewSubjectRevocationList(time.Duration(cfg.Auth.JWTMaxTTLSec)*time.Second, nil), nil
+}
+
 func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
-	authn, _, err := controlAuthenticatorWithRevocations(cfg)
+	authn, _, err := controlAuthenticatorWithRevocations(cfg, nil)
 	return authn, err
 }
 
-func controlAuthAndWebhook(cfg controlPlaneFile) (auth.Authenticator, http.Handler, error) {
-	authn, revocations, err := controlAuthenticatorWithRevocations(cfg)
+func controlAuthAndWebhook(cfg controlPlaneFile, shared *auth.SubjectRevocationList) (auth.Authenticator, http.Handler, error) {
+	authn, revocations, err := controlAuthenticatorWithRevocations(cfg, shared)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -29,7 +58,7 @@ func controlAuthAndWebhook(cfg controlPlaneFile) (auth.Authenticator, http.Handl
 	return authn, webhookHandler, nil
 }
 
-func controlAuthenticatorWithRevocations(cfg controlPlaneFile) (auth.Authenticator, *auth.SubjectRevocationList, error) {
+func controlAuthenticatorWithRevocations(cfg controlPlaneFile, shared *auth.SubjectRevocationList) (auth.Authenticator, *auth.SubjectRevocationList, error) {
 	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
 	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
 	if issuer == "" || jwksURL == "" {
@@ -55,6 +84,7 @@ func controlAuthenticatorWithRevocations(cfg controlPlaneFile) (auth.Authenticat
 		Issuer:                 issuer,
 		MaxTokenTTL:            time.Duration(cfg.Auth.JWTMaxTTLSec) * time.Second,
 		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
+		Revocations:            shared,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -87,6 +117,14 @@ func controlAuthenticatorWithRevocations(cfg controlPlaneFile) (auth.Authenticat
 	return authn, verifier.Revocations(), nil
 }
 
+func identityWebhookDedupeTTL(jwtMaxTTLSec int64) time.Duration {
+	dedupeTTL := time.Duration(jwtMaxTTLSec) * time.Second
+	if minReplayTTL := 2 * time.Duration(webhook.StandardWebhookToleranceSec) * time.Second; dedupeTTL < minReplayTTL {
+		return minReplayTTL
+	}
+	return dedupeTTL
+}
+
 func controlIdentityWebhook(cfg controlPlaneFile, revocations *auth.SubjectRevocationList) (http.Handler, error) {
 	raw := strings.TrimSpace(os.Getenv("CHEF_IDENTITY_WEBHOOK_SECRETS"))
 	if raw == "" {
@@ -110,7 +148,7 @@ func controlIdentityWebhook(cfg controlPlaneFile, revocations *auth.SubjectRevoc
 		Verifier:         signer,
 		Revocations:      revocations,
 		MaxBodyBytes:     cfg.WAF.MaxBodyBytes,
-		DedupeTTL:        time.Duration(cfg.Auth.JWTMaxTTLSec) * time.Second,
+		DedupeTTL:        identityWebhookDedupeTTL(cfg.Auth.JWTMaxTTLSec),
 		DedupeMaxEntries: cfg.WAF.MaxEntries,
 	})
 }

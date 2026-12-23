@@ -179,6 +179,10 @@ type VerifierConfig struct {
 	// (EdDSA, ES256/384/512, RS256/384/512, PS256/384/512). Symmetric
 	// algorithms (HS256/384/512) and alg:none are always rejected.
 	AllowedAlgorithms []jwa.SignatureAlgorithm
+	// Revocations optionally supplies a shared SubjectRevocationList so
+	// multiple planes (e.g. control and telemetry) enforce the same webhook
+	// revocations. Nil creates an isolated list scoped to this Verifier.
+	Revocations *SubjectRevocationList
 	// Now returns the current time; nil uses the system clock. Injected so
 	// tests can pin verification time.
 	Now func() time.Time
@@ -242,12 +246,16 @@ func NewVerifier(source KeySetSource, cfg VerifierConfig) (*Verifier, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	revocations := cfg.Revocations
+	if revocations == nil {
+		revocations = NewSubjectRevocationList(cfg.MaxTokenTTL, cfg.Now)
+	}
 	return &Verifier{
 		cfg:              cfg,
 		source:           source,
 		allowedAlg:       allowed,
 		allowedAudiences: allowedAudiences,
-		revocations:      NewSubjectRevocationList(cfg.MaxTokenTTL, cfg.Now),
+		revocations:      revocations,
 	}, nil
 }
 

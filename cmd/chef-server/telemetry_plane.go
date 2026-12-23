@@ -16,7 +16,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
-func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider) (http.Handler, io.Closer, error) {
+func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider, revocations ...*auth.SubjectRevocationList) (http.Handler, io.Closer, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, nil, err
@@ -24,7 +24,7 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 	if pin == nil {
 		return nil, nil, fmt.Errorf("telemetry plane requires a Valkey durability pin")
 	}
-	authenticator, err := controlAuthenticator(cfg)
+	authenticator, _, err := controlAuthenticatorWithRevocations(cfg, firstRevocationList(revocations))
 	if err != nil {
 		return nil, nil, err
 	}

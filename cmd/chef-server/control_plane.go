@@ -298,7 +298,7 @@ func migrateLegacyWorkflowConcurrency(ctx context.Context, configPath string, pi
 	return migrateLegacyWorkflowConcurrencyWithConfig(ctx, cfg, pin)
 }
 
-func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions) (*controlPlaneRuntime, error) {
+func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, revocations ...*auth.SubjectRevocationList) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -339,7 +339,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	authenticator, identityWebhook, err := controlAuthAndWebhook(cfg)
+	authenticator, identityWebhook, err := controlAuthAndWebhook(cfg, firstRevocationList(revocations))
 	if err != nil {
 		return nil, err
 	}
@@ -621,13 +621,6 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (aut
 	return auth.NewNodeAuthenticator(verifier, nil)
 }
 
-func defaultedControlPlaneConfigPath(controlConfig string) string {
-	if controlConfig == "" {
-		return "configs/control-plane.json"
-	}
-	return controlConfig
-}
-
 func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, contracts ...offlineContract) (planeHandlers, error) {
 	return buildPlaneHandlersWithBootstrap(context.Background(), planes, controlConfig, schemaDir, pin, logger, controlPlaneBootstrapOptions{}, contracts...)
 }
@@ -638,10 +631,14 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	if schemaDir == "" {
 		schemaDir = "schemas"
 	}
+	sharedRevocations, err := sharedPlaneRevocations(planes, controlConfig)
+	if err != nil {
+		return planeHandlers{}, err
+	}
 	for _, plane := range planes {
 		switch plane {
 		case domain.Control:
-			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite)
+			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite, sharedRevocations)
 			if err != nil {
 				return planeHandlers{}, err
 			}
@@ -665,7 +662,7 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 				handlers.closers = append(handlers.closers, runtime.closer)
 			}
 		case domain.Telemetry:
-			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin)
+			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin, sharedRevocations)
 			if err != nil {
 				handlers.Close()
 				return planeHandlers{}, err

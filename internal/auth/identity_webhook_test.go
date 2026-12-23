@@ -222,3 +222,177 @@ func TestIdentityWebhookRevokesOfflineJWTs(t *testing.T) {
 		}
 	}
 }
+
+func newTestIdentityWebhookFixture(t *testing.T, now *time.Time, dedupeMax int) (ed25519.PrivateKey, *auth.Verifier, *webhook.Signer, http.Handler) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwkKey, err := jwk.Import[jwk.Key](pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jwkKey.Set(jwk.KeyIDKey, "test-key-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := jwkKey.Set(jwk.AlgorithmKey, jwa.EdDSA()); err != nil {
+		t.Fatal(err)
+	}
+	set := jwk.NewSet()
+	if err := set.AddKey(jwkKey); err != nil {
+		t.Fatal(err)
+	}
+	clock := func() time.Time { return *now }
+	verifier, err := auth.NewVerifier(auth.KeySetSourceFunc(func(context.Context) (jwk.Set, error) {
+		return set, nil
+	}), auth.VerifierConfig{
+		Audience:           "plane-control-test",
+		Issuer:             "chef-test-issuer",
+		MaxTokenTTL:        10 * time.Minute,
+		MinRefreshInterval: time.Second,
+		Now:                clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("slo-fixture-webhook-secret-32byt"))
+	signer, err := webhook.NewSigner([]string{secret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := auth.NewIdentityWebhookHandler(auth.IdentityWebhookConfig{
+		Verifier:         signer,
+		Revocations:      verifier.Revocations(),
+		MaxBodyBytes:     16 * 1024,
+		DedupeTTL:        10 * time.Minute,
+		DedupeMaxEntries: dedupeMax,
+		Now:              clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return priv, verifier, signer, handler
+}
+
+func sendSignedWebhook(t *testing.T, handler http.Handler, signer *webhook.Signer, id string, ts time.Time, body []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/v1/webhooks/identity", bytes.NewReader(body))
+	if err := signer.ApplyHeaders(req.Header, id, ts, body); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestIdentityWebhookDedupeCapacityFailClosedAndExpiry(t *testing.T) {
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	_, _, signer, handler := newTestIdentityWebhookFixture(t, &now, 2)
+
+	body1 := []byte(`{"event_type":"session.revoked","subject_id":"user-1"}`)
+	body2 := []byte(`{"event_type":"session.revoked","subject_id":"user-2"}`)
+	body3 := []byte(`{"event_type":"session.revoked","subject_id":"user-3"}`)
+
+	if rec := sendSignedWebhook(t, handler, signer, "msg_1", now, body1); rec.Code != http.StatusOK {
+		t.Fatalf("msg_1 status = %d, want 200", rec.Code)
+	}
+	if rec := sendSignedWebhook(t, handler, signer, "msg_2", now, body2); rec.Code != http.StatusOK {
+		t.Fatalf("msg_2 status = %d, want 200", rec.Code)
+	}
+
+	// Cache is full of unexpired IDs: msg_3 must fail closed (503) rather than evicting msg_1.
+	if rec := sendSignedWebhook(t, handler, signer, "msg_3", now, body3); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("msg_3 when dedupe full status = %d, want 503; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Replaying msg_1 within the replay window must still be deduplicated.
+	dupRec := sendSignedWebhook(t, handler, signer, "msg_1", now, body1)
+	if dupRec.Code != http.StatusOK {
+		t.Fatalf("msg_1 replay status = %d, want 200", dupRec.Code)
+	}
+	var dupResp map[string]any
+	if err := json.Unmarshal(dupRec.Body.Bytes(), &dupResp); err != nil {
+		t.Fatal(err)
+	}
+	if dupResp["deduplicated"] != true {
+		t.Fatalf("msg_1 replay must be deduplicated, got %+v", dupResp)
+	}
+
+	// Once TTL elapses, expired entries are popped from the expiry heap and msg_3 succeeds.
+	now = now.Add(11 * time.Minute)
+	if rec := sendSignedWebhook(t, handler, signer, "msg_3", now, body3); rec.Code != http.StatusOK {
+		t.Fatalf("msg_3 after TTL expiry status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestIdentityWebhookValidationBeforeDedupeAndWhitespaceEventType(t *testing.T) {
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	priv, verifier, signer, handler := newTestIdentityWebhookFixture(t, &now, 16)
+
+	// Invalid JSON must return 400 and MUST NOT be recorded in the dedupe cache.
+	badJSON := []byte(`{not-json`)
+	if rec := sendSignedWebhook(t, handler, signer, "msg_bad_json", now, badJSON); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad JSON first attempt status = %d, want 400", rec.Code)
+	}
+	if rec := sendSignedWebhook(t, handler, signer, "msg_bad_json", now, badJSON); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad JSON retry status = %d, want 400 (must not be deduplicated)", rec.Code)
+	}
+
+	// Subject-scoped events without subject_id must be rejected with 400 and not deduplicated.
+	for _, tc := range []struct {
+		id   string
+		body string
+	}{
+		{"msg_no_sub_suspend", `{"event_type":"account.suspended"}`},
+		{"msg_blank_sub_resume", `{"event_type":"account.resumed","subject_id":"   "}`},
+		{"msg_session_only", `{"event_type":"session.revoked","session_id":"sess_123"}`},
+		{"msg_grant_only", `{"event_type":"grant.revoked","grant_id":"grant_123"}`},
+		{"msg_group_member_only", `{"event_type":"group.membership_changed","group_id":"grp_123"}`},
+	} {
+		rec1 := sendSignedWebhook(t, handler, signer, tc.id, now, []byte(tc.body))
+		if rec1.Code != http.StatusBadRequest {
+			t.Fatalf("%s first attempt status = %d, want 400; body=%s", tc.id, rec1.Code, rec1.Body.String())
+		}
+		rec2 := sendSignedWebhook(t, handler, signer, tc.id, now, []byte(tc.body))
+		if rec2.Code != http.StatusBadRequest {
+			t.Fatalf("%s retry status = %d, want 400; body=%s", tc.id, rec2.Code, rec2.Body.String())
+		}
+	}
+
+	// Event type with stray whitespace must be trimmed and applied.
+	tokWS := mintSignedTestJWT(t, priv, "user-ws", now.Add(-time.Minute), now.Add(5*time.Minute))
+	if _, err := verifier.Verify(context.Background(), tokWS, ""); err != nil {
+		t.Fatalf("initial verify failed: %v", err)
+	}
+	wsBody := []byte("{\"event_type\":\"account.suspended\\n\",\"subject_id\":\" user-ws \"}")
+	wsRec := sendSignedWebhook(t, handler, signer, "msg_ws_suspend", now, wsBody)
+	if wsRec.Code != http.StatusOK {
+		t.Fatalf("whitespace event_type status = %d, want 200; body=%s", wsRec.Code, wsRec.Body.String())
+	}
+	if _, err := verifier.Verify(context.Background(), tokWS, ""); !errors.Is(err, auth.ErrTokenInactive) {
+		t.Fatalf("user-ws token after whitespace-padded suspension err = %v, want ErrTokenInactive", err)
+	}
+}
+
+func TestRevocationSameSecondSuspendResumeAcceptsFreshJWT(t *testing.T) {
+	now := time.Date(2026, 11, 24, 12, 0, 10, 500_000_000, time.UTC)
+	priv, verifier, _, _ := newTestIdentityWebhookFixture(t, &now, 16)
+
+	preTok := mintSignedTestJWT(t, priv, "carol", time.Date(2026, 11, 24, 12, 0, 9, 0, time.UTC), now.Add(5*time.Minute))
+	verifier.SuspendSubject("carol")
+
+	now = time.Date(2026, 11, 24, 12, 0, 10, 600_000_000, time.UTC)
+	verifier.ResumeSubject("carol")
+
+	// Mint a fresh token at 10.7s; JWT NumericDate iat truncates to 10.0s.
+	now = time.Date(2026, 11, 24, 12, 0, 10, 700_000_000, time.UTC)
+	freshTok := mintSignedTestJWT(t, priv, "carol", time.Date(2026, 11, 24, 12, 0, 10, 0, time.UTC), now.Add(5*time.Minute))
+
+	if _, err := verifier.Verify(context.Background(), freshTok, ""); err != nil {
+		t.Fatalf("post-resume token minted in same second should be accepted, got %v", err)
+	}
+	if _, err := verifier.Verify(context.Background(), preTok, ""); !errors.Is(err, auth.ErrTokenInactive) {
+		t.Fatalf("pre-suspension token should remain rejected, got %v", err)
+	}
+}

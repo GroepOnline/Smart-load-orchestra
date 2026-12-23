@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"container/heap"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -45,9 +46,29 @@ type IdentityWebhookConfig struct {
 	Now func() time.Time
 }
 
+type dedupeExpiry struct {
+	id  string
+	exp time.Time
+}
+
+type dedupeExpiryHeap []dedupeExpiry
+
+func (h dedupeExpiryHeap) Len() int           { return len(h) }
+func (h dedupeExpiryHeap) Less(i, j int) bool { return h[i].exp.Before(h[j].exp) }
+func (h dedupeExpiryHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *dedupeExpiryHeap) Push(x any)        { *h = append(*h, x.(dedupeExpiry)) }
+func (h *dedupeExpiryHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	*h = old[:n-1]
+	return item
+}
+
 type webhookDedupeCache struct {
 	mu         sync.Mutex
 	seen       map[string]time.Time
+	expiries   dedupeExpiryHeap
 	ttl        time.Duration
 	maxEntries int
 }
@@ -60,32 +81,29 @@ func newWebhookDedupeCache(ttl time.Duration, maxEntries int) *webhookDedupeCach
 	}
 }
 
-func (c *webhookDedupeCache) checkAndMark(id string, now time.Time) bool {
+// checkAndMark checks whether id was already processed within its TTL. If not,
+// it records id unless maxEntries unexpired IDs are already tracked, in which
+// case full=true is returned so unexpired IDs are never evicted inside the
+// replay window.
+func (c *webhookDedupeCache) checkAndMark(id string, now time.Time) (duplicate bool, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for k, exp := range c.seen {
-		if !now.Before(exp) {
-			delete(c.seen, k)
+	for len(c.expiries) > 0 && !now.Before(c.expiries[0].exp) {
+		oldest := heap.Pop(&c.expiries).(dedupeExpiry)
+		if exp, ok := c.seen[oldest.id]; ok && exp.Equal(oldest.exp) {
+			delete(c.seen, oldest.id)
 		}
 	}
 	if _, exists := c.seen[id]; exists {
-		return true
+		return true, false
 	}
 	if len(c.seen) >= c.maxEntries {
-		var oldestKey string
-		var oldestExp time.Time
-		for k, exp := range c.seen {
-			if oldestKey == "" || exp.Before(oldestExp) {
-				oldestKey = k
-				oldestExp = exp
-			}
-		}
-		if oldestKey != "" {
-			delete(c.seen, oldestKey)
-		}
+		return false, true
 	}
-	c.seen[id] = now.Add(c.ttl)
-	return false
+	exp := now.Add(c.ttl)
+	c.seen[id] = exp
+	heap.Push(&c.expiries, dedupeExpiry{id: id, exp: exp})
+	return false, false
 }
 
 // NewIdentityWebhookHandler returns an http.Handler that verifies Standard
@@ -142,15 +160,21 @@ func (h *identityWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		writeIdentityWebhookJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_signature"})
 		return
 	}
-	webhookID := strings.TrimSpace(r.Header.Get(standardwebhooks.HeaderWebhookID))
-	if h.dedupe.checkAndMark(webhookID, now) {
-		writeIdentityWebhookJSON(w, http.StatusOK, map[string]any{"ok": true, "deduplicated": true})
+
+	event, errCode := parseAndValidateIdentityLifecycleEvent(rawBody)
+	if errCode != "" {
+		writeIdentityWebhookJSON(w, http.StatusBadRequest, map[string]any{"error": errCode})
 		return
 	}
 
-	var event IdentityLifecycleEvent
-	if err := json.Unmarshal(rawBody, &event); err != nil || strings.TrimSpace(event.EventType) == "" {
-		writeIdentityWebhookJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_payload"})
+	webhookID := strings.TrimSpace(r.Header.Get(standardwebhooks.HeaderWebhookID))
+	duplicate, full := h.dedupe.checkAndMark(webhookID, now)
+	if duplicate {
+		writeIdentityWebhookJSON(w, http.StatusOK, map[string]any{"ok": true, "deduplicated": true})
+		return
+	}
+	if full {
+		writeIdentityWebhookJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "dedupe_capacity_exhausted"})
 		return
 	}
 
@@ -159,6 +183,25 @@ func (h *identityWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		"ok":         true,
 		"event_type": event.EventType,
 	})
+}
+
+func parseAndValidateIdentityLifecycleEvent(rawBody []byte) (IdentityLifecycleEvent, string) {
+	var event IdentityLifecycleEvent
+	if err := json.Unmarshal(rawBody, &event); err != nil {
+		return IdentityLifecycleEvent{}, "invalid_payload"
+	}
+	event.EventType = strings.TrimSpace(event.EventType)
+	event.SubjectID = strings.TrimSpace(event.SubjectID)
+	if event.EventType == "" {
+		return IdentityLifecycleEvent{}, "invalid_payload"
+	}
+	switch event.EventType {
+	case "account.suspended", "account.resumed", "session.revoked", "grant.revoked", "group.membership_changed":
+		if event.SubjectID == "" {
+			return IdentityLifecycleEvent{}, "missing_subject_id"
+		}
+	}
+	return event, ""
 }
 
 func (h *identityWebhookHandler) readBody(r *http.Request) ([]byte, int, string) {
@@ -177,7 +220,7 @@ func (h *identityWebhookHandler) readBody(r *http.Request) ([]byte, int, string)
 
 func applyIdentityLifecycleEvent(revocations *SubjectRevocationList, event IdentityLifecycleEvent) {
 	sub := strings.TrimSpace(event.SubjectID)
-	switch event.EventType {
+	switch strings.TrimSpace(event.EventType) {
 	case "account.suspended":
 		revocations.Suspend(sub)
 	case "account.resumed":
