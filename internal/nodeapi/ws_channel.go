@@ -38,6 +38,25 @@ func pingNodeConn(ctx context.Context, conn *websocket.Conn, timeout time.Durati
 	return conn.Ping(pingCtx)
 }
 
+func pruneSentOffers(sent map[string]struct{}, attempts []Attempt) {
+	if len(sent) == 0 {
+		return
+	}
+	if len(attempts) == 0 {
+		clear(sent)
+		return
+	}
+	active := make(map[string]struct{}, len(attempts))
+	for _, attempt := range attempts {
+		active[attempt.ID] = struct{}{}
+	}
+	for id := range sent {
+		if _, ok := active[id]; !ok {
+			delete(sent, id)
+		}
+	}
+}
+
 func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, poolID *string, sequence *int64, sent map[string]struct{}, ioTimeout time.Duration) error {
 	attempts, err := svc.OfferedAttemptsInPool(ctx, *poolID, sysID)
 	if err != nil {
@@ -59,6 +78,7 @@ func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, s
 			return err
 		}
 	}
+	pruneSentOffers(sent, attempts)
 	for _, attempt := range attempts {
 		if _, ok := sent[attempt.ID]; ok {
 			continue

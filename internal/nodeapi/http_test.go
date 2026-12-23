@@ -502,3 +502,119 @@ func TestNodeWebSocketWriteTimeoutAndIOTimeoutBounds(t *testing.T) {
 		t.Fatal("writeNodeFrame did not time out on stalled peer")
 	}
 }
+
+func TestWriteOfferFramesPrunesStaleSentIDs(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	att1ID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, att1ID, env.id(t, domain.KindJob))
+	att2ID := env.id(t, domain.KindAttempt)
+
+	step1Done := make(chan error, 1)
+	step2Ready := make(chan struct{})
+	step2Done := make(chan error, 1)
+	step3Ready := make(chan struct{})
+	step3Done := make(chan error, 1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			step1Done <- err
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+
+		curPool := poolID
+		var seq int64
+		sent := make(map[string]struct{})
+		ioTimeout := 200 * time.Millisecond
+
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, &curPool, &seq, sent, ioTimeout); err != nil {
+			step1Done <- err
+			return
+		}
+		if len(sent) != 1 {
+			step1Done <- errors.New("expected 1 sent entry after first offer")
+			return
+		}
+		if _, ok := sent[att1ID]; !ok {
+			step1Done <- errors.New("expected att1 in sent after first offer")
+			return
+		}
+		step1Done <- nil
+
+		<-step2Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, &curPool, &seq, sent, ioTimeout); err != nil {
+			step2Done <- err
+			return
+		}
+		if _, ok := sent[att1ID]; ok {
+			step2Done <- errors.New("expected claimed att1 to be pruned from sent")
+			return
+		}
+		if _, ok := sent[att2ID]; !ok || len(sent) != 1 {
+			step2Done <- errors.New("expected only att2 in sent after second offer")
+			return
+		}
+		step2Done <- nil
+
+		<-step3Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, &curPool, &seq, sent, ioTimeout); err != nil {
+			step3Done <- err
+			return
+		}
+		if len(sent) != 0 {
+			step3Done <- errors.New("expected sent to be empty when no attempts are offered")
+			return
+		}
+		step3Done <- nil
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	_, frame1, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read frame1: %v", err)
+	}
+	if !bytes.Contains(frame1, []byte(att1ID)) {
+		t.Fatalf("frame1 = %s, want %s", frame1, att1ID)
+	}
+	if err := <-step1Done; err != nil {
+		t.Fatalf("step1: %v", err)
+	}
+
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-prune-1", []byte(`{"attempt_id":"`+att1ID+`"}`), att1ID); err != nil {
+		t.Fatalf("claim att1: %v", err)
+	}
+	offerTestAttempt(t, env.store, poolID, sysID, att2ID, env.id(t, domain.KindJob))
+	close(step2Ready)
+
+	_, frame2, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read frame2: %v", err)
+	}
+	if !bytes.Contains(frame2, []byte(att2ID)) {
+		t.Fatalf("frame2 = %s, want %s", frame2, att2ID)
+	}
+	if err := <-step2Done; err != nil {
+		t.Fatalf("step2: %v", err)
+	}
+
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-prune-2", []byte(`{"attempt_id":"`+att2ID+`"}`), att2ID); err != nil {
+		t.Fatalf("claim att2: %v", err)
+	}
+	close(step3Ready)
+
+	if err := <-step3Done; err != nil {
+		t.Fatalf("step3: %v", err)
+	}
+}
