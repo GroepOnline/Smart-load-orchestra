@@ -184,4 +184,17 @@ func TestRevocationDenylistBoundedCapacity(t *testing.T) {
 	if !d.IsRevoked("sub_4", "") || !d.IsRevoked("", "jti_3") {
 		t.Fatal("expected newer entries to remain revoked")
 	}
+
+	// Re-revoking an existing entry at capacity must extend its expiry without evicting others.
+	d.RevokeSubject("sub_2", 20*time.Minute)
+	if d.Len() != 3 {
+		t.Fatalf("expected denylist len == 3 after re-revoke, got %d", d.Len())
+	}
+	if !d.IsRevoked("sub_2", "") || !d.IsRevoked("sub_4", "") || !d.IsRevoked("", "jti_3") {
+		t.Fatal("expected all 3 active entries to remain revoked when re-revoking at capacity")
+	}
+	d.RevokeJTI("jti_3", 25*time.Minute)
+	if d.Len() != 3 || !d.IsRevoked("sub_2", "") || !d.IsRevoked("sub_4", "") || !d.IsRevoked("", "jti_3") {
+		t.Fatal("expected all 3 active entries to remain revoked when re-revoking jti at capacity")
+	}
 }

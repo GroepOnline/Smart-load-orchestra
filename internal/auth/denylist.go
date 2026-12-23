@@ -50,10 +50,14 @@ func (d *RevocationDenylist) RevokeSubject(sub string, ttl time.Duration) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.pruneLocked(now)
-	d.evictIfFullLocked()
-	if prev, ok := d.subjects[sub]; !ok || exp.After(prev) {
-		d.subjects[sub] = exp
+	if prev, ok := d.subjects[sub]; ok {
+		if exp.After(prev) {
+			d.subjects[sub] = exp
+		}
+		return
 	}
+	d.evictIfFullLocked()
+	d.subjects[sub] = exp
 }
 
 // RevokeJTI marks jti as revoked until now + ttl.
@@ -68,10 +72,14 @@ func (d *RevocationDenylist) RevokeJTI(jti string, ttl time.Duration) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.pruneLocked(now)
-	d.evictIfFullLocked()
-	if prev, ok := d.jtis[jti]; !ok || exp.After(prev) {
-		d.jtis[jti] = exp
+	if prev, ok := d.jtis[jti]; ok {
+		if exp.After(prev) {
+			d.jtis[jti] = exp
+		}
+		return
 	}
+	d.evictIfFullLocked()
+	d.jtis[jti] = exp
 }
 
 // IsRevoked reports whether either sub or jti is actively revoked at the current time.

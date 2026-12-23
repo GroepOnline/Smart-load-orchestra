@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -508,28 +507,4 @@ func (v *Verifier) checkSubject(tok jwt.Token, expectedSubject string) (string, 
 		return "", fmt.Errorf("%w: path %q", ErrSubjectMismatch, expectedSubject)
 	}
 	return sub, nil
-}
-
-// tokenScopes reads a space-delimited or JSON-array "scope" claim when present.
-func tokenScopes(tok jwt.Token) []string {
-	raw, ok := tok.Field("scope")
-	if !ok {
-		return nil
-	}
-	switch scope := raw.(type) {
-	case string:
-		return strings.Fields(scope)
-	case []string:
-		return slices.Clone(scope)
-	case []any:
-		out := make([]string, 0, len(scope))
-		for _, item := range scope {
-			if s, ok := item.(string); ok && s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
 }
