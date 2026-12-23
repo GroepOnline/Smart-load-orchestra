@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "639e1f1257fe0871c9b00b30d3c72a12672df37e",
-  "base_tree_sha": "555ec1fdd128d5545580fed4f47577eb9570764f",
-  "diff_digest_sha256": "75ffddfed96abc454d99b55a34fa115a3edf62a8660fa9e1d7a4fe4b9695e674",
+  "base_sha": "7ef8ed1a132b63b51007ca570d97cbef655561a8",
+  "base_tree_sha": "aeb9b7e8009f3f24d820ec38603447906c797d84",
+  "diff_digest_sha256": "5f71ffdbc9269e9868e906e6eabd5160f8bb983b462c16dae3b12482fa5de96f",
   "checks": [
     "check-file-budgets",
     "check-no-new-python",

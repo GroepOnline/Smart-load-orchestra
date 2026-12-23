@@ -58,7 +58,10 @@ var commands = map[string]commandFunc{
 	"attempt":             idGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
 	"system":              systemCmd,
 	"enrollment":          enrollmentCmd,
+	"approval":            approvalCmd,
 	"logs":                logsCmd,
+	"overview":            overviewCmd,
+	"events":              eventsCmd,
 	"artifacts":           artifactsCmd,
 	"dlq":                 dlqCmd,
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
@@ -115,7 +118,10 @@ Commands:
   attempt      Inspect one live runtime attempt
   system       Inspect, list, pause, resume, drain, approve, reject, or test a system
   enrollment   List, inspect, approve (with optional --preflight), or reject node enrollments
+  approval     List, inspect, create, approve, or reject control-plane approval gates
   logs         Inspect or follow attempt logs
+  overview     Inspect telemetry overview (systems, queued jobs, snapshot cursor)
+  events       List or stream (--follow) telemetry events
   artifacts    List or download attempt build artifacts
   dlq          List dead-lettered webhook deliveries or replay them
   export-config  Export the control config bundle
