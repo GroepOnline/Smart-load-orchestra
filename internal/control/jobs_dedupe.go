@@ -206,11 +206,8 @@ func jobSupersedeMutation(existing domain.Job, now time.Time) (redisstore.JobSup
 	}, nil
 }
 
-func (s *Service) emitSupersededJobEvents(ctx context.Context, jobs []domain.Job) error {
+func (s *Service) emitSupersededJobEvents(ctx context.Context, jobs []domain.Job) {
 	for _, existing := range jobs {
-		if err := s.emitEvent(ctx, "job.superseded", existing.ID, nil, nil, map[string]any{"job_id": existing.ID}); err != nil {
-			return err
-		}
+		_ = s.emitEvent(ctx, "job.superseded", existing.ID, nil, nil, map[string]any{"job_id": existing.ID})
 	}
-	return nil
 }

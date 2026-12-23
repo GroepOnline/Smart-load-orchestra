@@ -243,12 +243,13 @@ func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, j
 		committed.State = domain.JobCancelled
 		s.activateCommittedCancellation(ctx, committed)
 	}
-	if err := s.emitSupersededJobEvents(ctx, superseded); err != nil {
-		return err
-	}
 	if err := s.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, job.ID); err != nil {
 		return translateError(err)
 	}
+	// Best-effort post-commit notification: the new job and superseded
+	// cancellations are already durable, so a failed superseded-job event must
+	// not skip the pool job marker or return an error for a committed job.
+	s.emitSupersededJobEvents(ctx, superseded)
 	return nil
 }
 
