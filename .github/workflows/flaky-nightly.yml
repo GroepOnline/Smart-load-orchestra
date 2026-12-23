@@ -36,6 +36,9 @@ jobs:
       - name: Test performance report
         if: ${{ !cancelled() && (steps.sweep.outcome == 'success' || steps.sweep.outcome == 'failure') }}
         run: tools/test-perf-report.sh
+      - name: ILB autoresearch regression gate
+        if: ${{ !cancelled() && (steps.sweep.outcome == 'success' || steps.sweep.outcome == 'failure') }}
+        run: go run ./tools/ilb-autoresearch --baseline "tools/ilb-autoresearch/baselines/$(go env GOOS)-$(go env GOARCH).jsonl"
   deps-tidy:
     name: Dependency tidy check
     runs-on:

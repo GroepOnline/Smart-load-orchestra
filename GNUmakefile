@@ -20,7 +20,7 @@ GOLANGCI_ARCH = $(shell go env GOARCH)
 GOLANGCI_SHA_amd64 := 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
 GOLANGCI_SHA_arm64 := b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
 
-.PHONY: build verify verify-openapi verify-codegen-clean verify-lint verify-unit-pbt-cov verify-cluster verify-security verify-deps verify-hygiene verify-gate verify-manifest verify-manifest-generate hooks-install review-receipt coverage-profile coverage-report test-race test-perf autoresearch-ilb
+.PHONY: build verify verify-openapi verify-codegen-clean verify-lint verify-unit-pbt-cov verify-cluster verify-security verify-deps verify-hygiene verify-gate verify-manifest verify-manifest-generate hooks-install review-receipt coverage-profile coverage-report test-race test-perf autoresearch-ilb autoresearch-ilb-gate autoresearch-ilb-baseline
 
 build:
 	CGO_ENABLED=0 go build ./cmd/...
@@ -109,5 +109,19 @@ review-receipt:
 test-perf:
 	tools/test-perf-report.sh
 
+AUTORESEARCH_BASELINE_DIR := tools/ilb-autoresearch/baselines
+AUTORESEARCH_BASELINE ?= $(AUTORESEARCH_BASELINE_DIR)/$(shell go env GOOS)-$(shell go env GOARCH).jsonl
+
 autoresearch-ilb:
 	go run ./tools/ilb-autoresearch $(AUTORESEARCH_ARGS)
+
+autoresearch-ilb-gate:
+	go run ./tools/ilb-autoresearch --baseline "$(AUTORESEARCH_BASELINE)" --skip-latency-gate $(AUTORESEARCH_ARGS)
+
+# Refresh the committed architecture-scoped ILB autoresearch baseline for the current host.
+autoresearch-ilb-baseline:
+	@mkdir -p "$(AUTORESEARCH_BASELINE_DIR)"
+	@set -eu; \
+	  tmp="$$(mktemp "$(AUTORESEARCH_BASELINE_DIR)/.baseline.XXXXXX")"; trap 'rm -f "$$tmp"' EXIT; \
+	  go run ./tools/ilb-autoresearch --ledger "$$tmp" $(AUTORESEARCH_ARGS); \
+	  mv "$$tmp" "$(AUTORESEARCH_BASELINE)"

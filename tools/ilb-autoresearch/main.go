@@ -49,6 +49,7 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	fs.Float64Var(&cfg.thresholds.MaxAllocsRegressionPct, "max-allocs-regression-pct", 5.0, "maximum allowed allocs/op regression percentage vs baseline")
 	fs.Float64Var(&cfg.thresholds.MaxBytesRegressionPct, "max-bytes-regression-pct", 5.0, "maximum allowed B/op regression percentage vs baseline")
 	fs.BoolVar(&cfg.thresholds.AllowDigestDrift, "allow-digest-drift", false, "allow seed digest changes when comparing against a baseline")
+	fs.BoolVar(&cfg.thresholds.SkipLatencyGate, "skip-latency-gate", false, "skip wall-clock ns/op latency regression check while enforcing invariants, digests, allocs/op, and B/op")
 	fs.BoolVar(&cfg.checkGolden, "check-golden", false, "fail if any seed digest differs from goldenDigests (default true when --policy is omitted)")
 
 	if err := fs.Parse(args); err != nil {

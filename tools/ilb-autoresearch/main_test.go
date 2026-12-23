@@ -234,3 +234,65 @@ func TestParseFlagsErrorsAndInvalidBenchFilter(t *testing.T) {
 		t.Fatal("expected error for non-matching benchmark filter")
 	}
 }
+
+func TestCLISkipLatencyGateAndArchMismatch(t *testing.T) {
+	dir := t.TempDir()
+	baselinePath := filepath.Join(dir, "baseline.jsonl")
+
+	var stdout, stderr bytes.Buffer
+	cfgSeed, err := parseFlags([]string{"--ledger", baselinePath}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	if err := runWithDeps(cfgSeed, &stdout, &stderr, stubDeps(100000, 70000, 500)); err != nil {
+		t.Fatalf("seed runWithDeps failed: %v", err)
+	}
+
+	// Huge latency increase passes when --skip-latency-gate is set and allocs/bytes stay stable.
+	stdout.Reset()
+	stderr.Reset()
+	cfgSkipPass, err := parseFlags([]string{"--baseline", baselinePath, "--skip-latency-gate"}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	if err := runWithDeps(cfgSkipPass, &stdout, &stderr, stubDeps(500000, 70000, 500)); err != nil {
+		t.Fatalf("expected --skip-latency-gate to pass on latency-only increase, got %v", err)
+	}
+
+	// Allocation regression still fails when --skip-latency-gate is set.
+	stdout.Reset()
+	stderr.Reset()
+	cfgSkipAllocFail, err := parseFlags([]string{"--baseline", baselinePath, "--skip-latency-gate"}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	err = runWithDeps(cfgSkipAllocFail, &stdout, &stderr, stubDeps(500000, 70000, 600))
+	if err == nil || !strings.Contains(err.Error(), "allocs regressed") {
+		t.Fatalf("expected allocs regression error under --skip-latency-gate, got %v", err)
+	}
+
+	// Baseline recorded for a different architecture fails fast.
+	otherArchPath := filepath.Join(dir, "other-arch.jsonl")
+	rec, err := loadBaseline(baselinePath)
+	if err != nil {
+		t.Fatalf("loadBaseline failed: %v", err)
+	}
+	if rec.GOARCH == "amd64" {
+		rec.GOARCH = "arm64"
+	} else {
+		rec.GOARCH = "amd64"
+	}
+	if err := writeLedgerRecord(otherArchPath, nil, rec); err != nil {
+		t.Fatalf("write other-arch baseline failed: %v", err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	cfgMismatch, err := parseFlags([]string{"--baseline", otherArchPath}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	if err := runWithDeps(cfgMismatch, &stdout, &stderr, stubDeps(100000, 70000, 500)); err == nil ||
+		!strings.Contains(err.Error(), "expected") {
+		t.Fatalf("expected arch mismatch baseline error, got %v", err)
+	}
+}
