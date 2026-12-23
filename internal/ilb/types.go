@@ -370,6 +370,36 @@ type Candidate struct {
 	Placement      string
 }
 
+// Subscores holds the quantized per-factor score breakdown for a candidate
+// without allocating a map on the scheduler hot path.
+type Subscores struct {
+	Fit         int64
+	Load        int64
+	Pressure    int64
+	Latency     int64
+	Health      int64
+	Cost        int64
+	Exploration int64
+	TierPenalty int64
+	Base        int64
+}
+
+// Map materializes the 9-entry trace subscores map for wire and domain
+// encoding.
+func (s Subscores) Map() map[string]int64 {
+	return map[string]int64{
+		"fit":          s.Fit,
+		"load":         s.Load,
+		"pressure":     s.Pressure,
+		"latency":      s.Latency,
+		"health":       s.Health,
+		"cost":         s.Cost,
+		"exploration":  s.Exploration,
+		"tier_penalty": s.TierPenalty,
+		"base":         s.Base,
+	}
+}
+
 // ScoredCandidate is ScorePool's output: the quantized score, the per-factor
 // breakdown for the trace, and the filter reasons when the candidate was
 // ineligible.
@@ -378,7 +408,7 @@ type ScoredCandidate struct {
 	BudgetRef        string
 	Tier             int
 	ScoreMicro       int64
-	Subscores        map[string]int64
+	Subscores        Subscores
 	RejectionReasons []string
 }
 

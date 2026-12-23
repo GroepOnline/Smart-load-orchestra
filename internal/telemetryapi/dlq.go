@@ -30,6 +30,12 @@ type SubscriptionDeadLetterLister interface {
 	ListSubscription(ctx context.Context, subID string) ([]webhook.DeadLetter, error)
 }
 
+// SubscriptionDeadLetterPager reads one bounded oldest-first page of
+// dead-lettered deliveries from its indexed DLQ store ("{dlq:<subId>}:idx").
+type SubscriptionDeadLetterPager interface {
+	ListSubscriptionPage(ctx context.Context, subID string, cursor *webhook.DeadLetterCursor, limit int) (webhook.DeadLetterPage, error)
+}
+
 // DeadLetterPage holds one page of redacted dead-letter summaries plus the
 // total current DLQ depth for the subscription.
 type DeadLetterPage struct {
@@ -70,31 +76,56 @@ func deadLetterSummary(d webhook.DeadLetter) telemetryhttp.DeadLetterSummary {
 	}
 }
 
-func filterDeadLettersAfterCursor(entries []webhook.DeadLetter, cursor *string) ([]webhook.DeadLetter, error) {
-	if cursor == nil || *cursor == "" {
-		return entries, nil
+func buildDeadLetterPage(entries []webhook.DeadLetter, hasMore bool, totalDepth int) DeadLetterPage {
+	items := make([]telemetryhttp.DeadLetterSummary, 0, len(entries))
+	for _, entry := range entries {
+		items = append(items, deadLetterSummary(entry))
 	}
-	cursorTime, cursorID, err := parseDeadLetterCursor(*cursor)
+	var next *string
+	if hasMore && len(entries) > 0 {
+		c := encodeDeadLetterCursor(entries[len(entries)-1])
+		next = &c
+	}
+	return DeadLetterPage{Items: items, Next: next, TotalDepth: totalDepth}
+}
+
+func listDeadLettersFromLister(ctx context.Context, lister SubscriptionDeadLetterLister, subID string, cursor *webhook.DeadLetterCursor, pageLimit int) (DeadLetterPage, error) {
+	rawEntries, err := lister.ListSubscription(ctx, subID)
 	if err != nil {
-		return nil, err
+		return DeadLetterPage{}, translateError(err)
 	}
-	start := 0
-	for start < len(entries) {
-		c := entries[start].FirstFailedAt.UTC().Compare(cursorTime)
-		if c > 0 || (c == 0 && cmp.Compare(entries[start].ID, cursorID) > 0) {
-			break
+	entries := slices.Clone(rawEntries)
+	slices.SortFunc(entries, func(a, b webhook.DeadLetter) int {
+		if c := a.FirstFailedAt.UTC().Compare(b.FirstFailedAt.UTC()); c != 0 {
+			return c
 		}
-		start++
+		return cmp.Compare(a.ID, b.ID)
+	})
+	start := 0
+	if cursor != nil {
+		for start < len(entries) {
+			c := entries[start].FirstFailedAt.UTC().Compare(cursor.FirstFailedAt)
+			if c > 0 || (c == 0 && cmp.Compare(entries[start].ID, cursor.ID) > 0) {
+				break
+			}
+			start++
+		}
 	}
-	return entries[start:], nil
+	remaining := entries[start:]
+	hasMore := len(remaining) > pageLimit
+	if hasMore {
+		remaining = remaining[:pageLimit]
+	}
+	return buildDeadLetterPage(remaining, hasMore, len(entries)), nil
 }
 
 // ListDeadLetters returns a deterministic oldest-first page of redacted
 // dead-letter summaries for subID. Raw payload bytes and secret references are
 // never included in the response.
 func (s *Service) ListDeadLetters(ctx context.Context, subID string, cursor *string, limit *int) (DeadLetterPage, error) {
-	lister, ok := s.deps.Replayer.(SubscriptionDeadLetterLister)
-	if s.deps.Replayer == nil || !ok {
+	pager, canPage := s.deps.Replayer.(SubscriptionDeadLetterPager)
+	lister, canList := s.deps.Replayer.(SubscriptionDeadLetterLister)
+	if s.deps.Replayer == nil || (!canPage && !canList) {
 		return DeadLetterPage{}, ErrNotImplemented
 	}
 	if subID == "" {
@@ -109,36 +140,22 @@ func (s *Service) ListDeadLetters(ctx context.Context, subID string, cursor *str
 			pageLimit = *limit
 		}
 	}
-	rawEntries, err := lister.ListSubscription(ctx, subID)
-	if err != nil {
-		return DeadLetterPage{}, translateError(err)
-	}
-	entries := slices.Clone(rawEntries)
-	slices.SortFunc(entries, func(a, b webhook.DeadLetter) int {
-		if c := a.FirstFailedAt.UTC().Compare(b.FirstFailedAt.UTC()); c != 0 {
-			return c
+	var parsedCursor *webhook.DeadLetterCursor
+	if cursor != nil && *cursor != "" {
+		ts, id, err := parseDeadLetterCursor(*cursor)
+		if err != nil {
+			return DeadLetterPage{}, err
 		}
-		return cmp.Compare(a.ID, b.ID)
-	})
-	totalDepth := len(entries)
-	remaining, err := filterDeadLettersAfterCursor(entries, cursor)
-	if err != nil {
-		return DeadLetterPage{}, err
+		parsedCursor = &webhook.DeadLetterCursor{FirstFailedAt: ts, ID: id}
 	}
-	hasMore := len(remaining) > pageLimit
-	if hasMore {
-		remaining = remaining[:pageLimit]
+	if canPage {
+		paged, err := pager.ListSubscriptionPage(ctx, subID, parsedCursor, pageLimit)
+		if err != nil {
+			return DeadLetterPage{}, translateError(err)
+		}
+		return buildDeadLetterPage(paged.Items, paged.HasMore, paged.TotalDepth), nil
 	}
-	items := make([]telemetryhttp.DeadLetterSummary, 0, len(remaining))
-	for _, entry := range remaining {
-		items = append(items, deadLetterSummary(entry))
-	}
-	var next *string
-	if hasMore && len(remaining) > 0 {
-		c := encodeDeadLetterCursor(remaining[len(remaining)-1])
-		next = &c
-	}
-	return DeadLetterPage{Items: items, Next: next, TotalDepth: totalDepth}, nil
+	return listDeadLettersFromLister(ctx, lister, subID, parsedCursor, pageLimit)
 }
 
 func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey string, rawBody []byte) (int, []byte, error) {
