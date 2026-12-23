@@ -354,7 +354,9 @@ chef-runner --enroll \
   --node-max-response-bytes 65536
 ```
 
-`chef-runner --enroll` generates a replay-safe `Idempotency-Key` (printed on stderr so transient network failures can be replayed safely with `--idempotency-key <key>`), submits `POST /v1/node/enroll`, and prints the created pending `Registration` JSON to stdout. To block until an operator approves or rejects the registration and print the final `Registration` JSON with its bound `system_id`, add `--wait --poll-interval 2s --wait-timeout 10m`.
+`chef-runner --enroll` generates a replay-safe `Idempotency-Key` (printed on stderr so transient network failures can be replayed safely with `--idempotency-key <key>`), submits `POST /v1/node/enroll`, and prints the created pending `Registration` JSON to stdout.
+
+To block until an operator approves or rejects the registration and print the final `Registration` JSON with its bound `system_id`, add `--wait --poll-interval 2s --wait-timeout 10m` (`--poll-interval` must not exceed `--wait-timeout`). Before polling starts, `chef-runner` prints the pending registration ID and waiting status to stderr so the operator can copy `<registration-id>` directly into `chef-cli enrollment approve`. While waiting, transient poll failures (HTTP `429`, HTTP `5xx`, network/transport errors, and single-request timeouts) are logged to stderr and retried on `--poll-interval` within `--wait-timeout` up to a bounded consecutive error limit, whereas terminal `4xx` responses (such as `401` or `404`) fail fast. If waiting exits non-zero (due to rejection, `--wait-timeout` expiration, `SIGINT`/`SIGTERM` interruption, or a poll failure), `chef-runner` still writes the last-known `Registration` JSON to stdout and prints the registration ID with an `--idempotency-key` replay hint on stderr.
 
 ### 2. Inspect and bind the registration (Plane 1)
 

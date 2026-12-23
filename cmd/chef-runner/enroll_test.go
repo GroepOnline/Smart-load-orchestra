@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"flag"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,8 +13,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 )
 
 func writeTestTokenFile(t *testing.T, token string) string {
@@ -162,6 +167,9 @@ func TestEnrollWaitApproved(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%q", code, errOut)
 	}
+	if !strings.Contains(errOut, "reg_01") || !strings.Contains(errOut, "waiting for approval") {
+		t.Fatalf("expected registration ID and waiting status on stderr, got %q", errOut)
+	}
 	var reg map[string]any
 	if err := json.Unmarshal([]byte(out), &reg); err != nil {
 		t.Fatalf("decode stdout: %v (%q)", err, out)
@@ -224,7 +232,7 @@ func TestEnrollWaitRejectedAndTimeout(t *testing.T) {
 	}))
 	defer pendingSrv.Close()
 
-	code, _, errOut = runCLI(t,
+	code, out, errOut = runCLI(t,
 		"--enroll",
 		"--node-endpoints", pendingSrv.URL,
 		"--token-file", tokFile,
@@ -233,12 +241,350 @@ func TestEnrollWaitRejectedAndTimeout(t *testing.T) {
 		"--memory-bytes", "4096",
 		"--request-timeout", "5s",
 		"--node-max-response-bytes", "65536",
+		"--idempotency-key", "timeout-replay-key",
 		"--wait",
 		"--poll-interval", "15ms",
 		"--wait-timeout", "60ms",
 	)
-	if code == 0 || !strings.Contains(errOut, "timed out") {
-		t.Fatalf("timeout wait: code=%d err=%q", code, errOut)
+	if code != 1 || !strings.Contains(errOut, "timed out") || !strings.Contains(errOut, "reg_pend") || !strings.Contains(errOut, "--idempotency-key timeout-replay-key") {
+		t.Fatalf("timeout wait: code=%d out=%q err=%q", code, out, errOut)
+	}
+	var timedOutReg map[string]any
+	if err := json.Unmarshal([]byte(out), &timedOutReg); err != nil {
+		t.Fatalf("decode timeout stdout JSON: %v (%q)", err, out)
+	}
+	if timedOutReg["id"] != "reg_pend" || timedOutReg["status"] != "pending" {
+		t.Fatalf("unexpected timeout registration JSON: %+v", timedOutReg)
+	}
+}
+
+func TestEnrollWaitTransientPollRetries(t *testing.T) {
+	isolateRunnerAuthEnv(t)
+	tokFile := writeTestTokenFile(t, "secret-retry-jwt")
+
+	t.Run("recovers from 429, 503, and closed connection", func(t *testing.T) {
+		var polls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/node/enroll":
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":"reg_retry","schema_version":"1.0","revision":1,"status":"pending","resources":{"cpu_millis":2000,"memory_bytes":4096},"capabilities":["linux"]}`))
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/node/enroll/reg_retry/status":
+				switch polls.Add(1) {
+				case 1:
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"title":"rate limited","status":429}`))
+				case 2:
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"title":"temporarily unavailable","status":503}`))
+				case 3:
+					if hj, ok := w.(http.Hijacker); ok {
+						conn, _, err := hj.Hijack()
+						if err == nil {
+							_ = conn.Close()
+							return
+						}
+					}
+					w.WriteHeader(http.StatusBadGateway)
+				default:
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(`{"id":"reg_retry","schema_version":"1.0","revision":2,"status":"approved","resources":{"cpu_millis":2000,"memory_bytes":4096},"capabilities":["linux"],"system_id":"sys_retry_01"}`))
+				}
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		code, out, errOut := runCLI(t,
+			"--enroll",
+			"--node-endpoints", srv.URL,
+			"--token-file", tokFile,
+			"--capabilities", "linux",
+			"--cpu-millis", "2000",
+			"--memory-bytes", "4096",
+			"--request-timeout", "2s",
+			"--node-max-response-bytes", "65536",
+			"--wait",
+			"--poll-interval", "10ms",
+			"--wait-timeout", "2s",
+		)
+		if code != 0 {
+			t.Fatalf("code=%d out=%q stderr=%q", code, out, errOut)
+		}
+		if strings.Contains(out, "secret-retry-jwt") || strings.Contains(errOut, "secret-retry-jwt") {
+			t.Fatalf("bearer token leaked in output: stdout=%q stderr=%q", out, errOut)
+		}
+		if polls.Load() != 4 {
+			t.Fatalf("expected 4 status polls (3 transient + 1 approved), got %d", polls.Load())
+		}
+		if !strings.Contains(errOut, "transient poll error") {
+			t.Fatalf("expected transient retry warning on stderr, got %q", errOut)
+		}
+		var reg map[string]any
+		if err := json.Unmarshal([]byte(out), &reg); err != nil {
+			t.Fatalf("decode stdout: %v (%q)", err, out)
+		}
+		if reg["status"] != "approved" || reg["system_id"] != "sys_retry_01" {
+			t.Fatalf("unexpected approved registration: %+v", reg)
+		}
+	})
+
+	t.Run("recovers from single-request deadline exceeded", func(t *testing.T) {
+		var polls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/node/enroll":
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":"reg_slow","schema_version":"1.0","revision":1,"status":"pending","resources":{"cpu_millis":2000,"memory_bytes":4096},"capabilities":["linux"]}`))
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/node/enroll/reg_slow/status":
+				if polls.Add(1) == 1 {
+					select {
+					case <-time.After(150 * time.Millisecond):
+					case <-r.Context().Done():
+					}
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"id":"reg_slow","schema_version":"1.0","revision":2,"status":"approved","resources":{"cpu_millis":2000,"memory_bytes":4096},"capabilities":["linux"],"system_id":"sys_slow_01"}`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		code, out, errOut := runCLI(t,
+			"--enroll",
+			"--node-endpoints", srv.URL,
+			"--token-file", tokFile,
+			"--capabilities", "linux",
+			"--cpu-millis", "2000",
+			"--memory-bytes", "4096",
+			"--request-timeout", "50ms",
+			"--node-max-response-bytes", "65536",
+			"--wait",
+			"--poll-interval", "10ms",
+			"--wait-timeout", "2s",
+		)
+		if code != 0 {
+			t.Fatalf("code=%d out=%q stderr=%q", code, out, errOut)
+		}
+		if polls.Load() < 2 {
+			t.Fatalf("expected retry after single-request timeout, got %d polls", polls.Load())
+		}
+		var reg map[string]any
+		if err := json.Unmarshal([]byte(out), &reg); err != nil {
+			t.Fatalf("decode stdout: %v (%q)", err, out)
+		}
+		if reg["status"] != "approved" || reg["system_id"] != "sys_slow_01" {
+			t.Fatalf("unexpected approved registration: %+v", reg)
+		}
+	})
+
+	t.Run("stops after bounded consecutive transient errors", func(t *testing.T) {
+		var polls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodPost && r.URL.Path == "/v1/node/enroll" {
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":"reg_limit","schema_version":"1.0","revision":1,"status":"pending","resources":{"cpu_millis":2000,"memory_bytes":4096},"capabilities":["linux"]}`))
+				return
+			}
+			polls.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"title":"still unavailable","status":503}`))
+		}))
+		defer srv.Close()
+
+		code, out, errOut := runCLI(t,
+			"--enroll",
+			"--node-endpoints", srv.URL,
+			"--token-file", tokFile,
+			"--capabilities", "linux",
+			"--cpu-millis", "2000",
+			"--memory-bytes", "4096",
+			"--request-timeout", "2s",
+			"--node-max-response-bytes", "65536",
+			"--idempotency-key", "limit-replay-key",
+			"--wait",
+			"--poll-interval", "5ms",
+			"--wait-timeout", "5s",
+		)
+		if code != 1 {
+			t.Fatalf("expected exit 1 after consecutive transient errors, got code=%d stderr=%q", code, errOut)
+		}
+		if int(polls.Load()) != maxConsecutiveEnrollPollErrors {
+			t.Fatalf("expected %d polls before stopping, got %d", maxConsecutiveEnrollPollErrors, polls.Load())
+		}
+		if !strings.Contains(errOut, "consecutive transient errors") || !strings.Contains(errOut, "--idempotency-key limit-replay-key") {
+			t.Fatalf("expected consecutive error limit and replay hint on stderr, got %q", errOut)
+		}
+		var reg map[string]any
+		if err := json.Unmarshal([]byte(out), &reg); err != nil {
+			t.Fatalf("decode last-known stdout JSON: %v (%q)", err, out)
+		}
+		if reg["id"] != "reg_limit" || reg["status"] != "pending" {
+			t.Fatalf("unexpected last-known registration: %+v", reg)
+		}
+	})
+}
+
+func TestEnrollWaitTerminalPollErrors(t *testing.T) {
+	isolateRunnerAuthEnv(t)
+	tokFile := writeTestTokenFile(t, "node-jwt")
+
+	cases := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{
+			name:   "http 401 unauthorized",
+			status: http.StatusUnauthorized,
+			body:   `{"title":"unauthorized","status":401}`,
+		},
+		{
+			name:   "http 404 not found",
+			status: http.StatusNotFound,
+			body:   `{"title":"not found","status":404}`,
+		},
+		{
+			name:   "malformed json decode error",
+			status: http.StatusOK,
+			body:   `{"id":"reg_term",`,
+		},
+		{
+			name:   "oversized response body",
+			status: http.StatusOK,
+			body:   strings.Repeat("x", 1024),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var polls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodPost && r.URL.Path == "/v1/node/enroll" {
+					w.WriteHeader(http.StatusCreated)
+					_, _ = w.Write([]byte(`{"id":"reg_term","schema_version":"1.0","revision":1,"status":"pending","resources":{"cpu_millis":2000,"memory_bytes":4096},"capabilities":["linux"]}`))
+					return
+				}
+				polls.Add(1)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			code, out, errOut := runCLI(t,
+				"--enroll",
+				"--node-endpoints", srv.URL,
+				"--token-file", tokFile,
+				"--capabilities", "linux",
+				"--cpu-millis", "2000",
+				"--memory-bytes", "4096",
+				"--request-timeout", "2s",
+				"--node-max-response-bytes", "512",
+				"--idempotency-key", "term-replay-key",
+				"--wait",
+				"--poll-interval", "10ms",
+				"--wait-timeout", "2s",
+			)
+			if code != 1 {
+				t.Fatalf("expected exit 1, got code=%d stderr=%q", code, errOut)
+			}
+			if polls.Load() != 1 {
+				t.Fatalf("expected fail-fast with 1 poll (no retries), got %d", polls.Load())
+			}
+			if !strings.Contains(errOut, "reg_term") || !strings.Contains(errOut, "--idempotency-key term-replay-key") {
+				t.Fatalf("expected registration ID and replay hint on stderr, got %q", errOut)
+			}
+			var reg map[string]any
+			if err := json.Unmarshal([]byte(out), &reg); err != nil {
+				t.Fatalf("decode last-known stdout JSON: %v (%q)", err, out)
+			}
+			if reg["id"] != "reg_term" || reg["status"] != "pending" {
+				t.Fatalf("unexpected last-known registration: %+v", reg)
+			}
+		})
+	}
+}
+
+func TestEnrollWaitCanceledContext(t *testing.T) {
+	var (
+		errBuf          syncBuffer
+		outBuf          bytes.Buffer
+		sawIDBeforePoll atomic.Bool
+		polls           atomic.Int32
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/node/enroll/reg_cancel/status" {
+			n := polls.Add(1)
+			if n == 1 {
+				if strings.Contains(errBuf.String(), "reg_cancel") {
+					sawIDBeforePoll.Store(true)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"id":"reg_cancel","schema_version":"1.0","revision":2,"status":"pending","resources":{"cpu_millis":2000,"memory_bytes":4096},"capabilities":["linux"]}`))
+				return
+			}
+			cancel()
+			<-r.Context().Done()
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	client, err := runtime.NewEnrollmentClient(runtime.EnrollmentClientConfig{
+		Endpoints:        []string{srv.URL},
+		Token:            "node-jwt",
+		Version:          "test",
+		MaxResponseBytes: 65536,
+		RequestTimeout:   2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	initial := runtime.Registration{
+		ID:            "reg_cancel",
+		SchemaVersion: "1.0",
+		Revision:      1,
+		Status:        "pending",
+		Resources:     runtime.Capacity{CPUMillis: 2000, MemoryBytes: 4096},
+		Capabilities:  []string{"linux"},
+	}
+
+	code := waitForEnrollmentDecision(ctx, client, initial, "cancel-replay-key", 10*time.Millisecond, 5*time.Second, &outBuf, &errBuf)
+	if code != 1 {
+		t.Fatalf("expected exit 1 on canceled context, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if !sawIDBeforePoll.Load() {
+		t.Fatalf("expected reg_cancel on stderr before first poll tick, got %q", errBuf.String())
+	}
+	errOut := errBuf.String()
+	if !strings.Contains(errOut, "interrupted") || strings.Contains(errOut, "timed out") {
+		t.Fatalf("expected distinct interrupted message on stderr, got %q", errOut)
+	}
+	if !strings.Contains(errOut, "reg_cancel") || !strings.Contains(errOut, "--idempotency-key cancel-replay-key") {
+		t.Fatalf("expected registration ID and replay hint on stderr, got %q", errOut)
+	}
+	var reg runtime.Registration
+	if err := json.Unmarshal(outBuf.Bytes(), &reg); err != nil {
+		t.Fatalf("decode last-known stdout JSON: %v (%q)", err, outBuf.String())
+	}
+	if reg.ID != "reg_cancel" || reg.Revision != 2 || reg.Status != "pending" {
+		t.Fatalf("expected latest known revision 2 registration on stdout, got %+v", reg)
 	}
 }
 
@@ -311,6 +657,11 @@ func TestEnrollFailClosedValidation(t *testing.T) {
 			args: []string{"--enroll", "--node-endpoints", "http://127.0.0.1:8080", "--token-file", tokFile, "--capabilities", "linux", "--cpu-millis", "1000", "--memory-bytes", "1024", "--request-timeout", "5s", "--node-max-response-bytes", "65536", "--poll-interval", "1s"},
 			want: "require --wait",
 		},
+		{
+			name: "poll interval exceeds wait timeout",
+			args: []string{"--enroll", "--node-endpoints", "http://127.0.0.1:8080", "--token-file", tokFile, "--capabilities", "linux", "--cpu-millis", "1000", "--memory-bytes", "1024", "--request-timeout", "5s", "--node-max-response-bytes", "65536", "--wait", "--poll-interval", "2s", "--wait-timeout", "1s"},
+			want: "--poll-interval must not exceed --wait-timeout",
+		},
 	}
 
 	for _, tc := range cases {
@@ -321,4 +672,16 @@ func TestEnrollFailClosedValidation(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("request-timeout flag help marks required with enroll", func(t *testing.T) {
+		fs := flag.NewFlagSet("chef-runner", flag.ContinueOnError)
+		registerEnrollFlags(fs)
+		f := fs.Lookup("request-timeout")
+		if f == nil {
+			t.Fatal("missing --request-timeout flag")
+		}
+		if !strings.Contains(f.Usage, "(required with --enroll)") {
+			t.Fatalf("--request-timeout usage = %q, want substring %q", f.Usage, "(required with --enroll)")
+		}
+	})
 }

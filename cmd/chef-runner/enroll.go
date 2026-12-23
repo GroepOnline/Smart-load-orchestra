@@ -7,14 +7,21 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 )
+
+const maxConsecutiveEnrollPollErrors = 5
 
 type oauthCLIInput struct {
 	tokenURL         string
@@ -45,7 +52,7 @@ func registerEnrollFlags(fs *flag.FlagSet) enrollFlags {
 		wait:           fs.Bool("wait", false, "with --enroll, poll enrollment status until approved or rejected"),
 		pollInterval:   fs.Duration("poll-interval", 0, "polling interval for --enroll --wait (required with --wait)"),
 		waitTimeout:    fs.Duration("wait-timeout", 0, "maximum wait duration for --enroll --wait (required with --wait)"),
-		requestTimeout: fs.Duration("request-timeout", 0, "explicit per-request timeout for --enroll Plane 2 HTTP calls"),
+		requestTimeout: fs.Duration("request-timeout", 0, "explicit per-request timeout for --enroll Plane 2 HTTP calls (required with --enroll)"),
 	}
 }
 
@@ -150,6 +157,9 @@ func validateEnrollWaitFlags(in enrollCLIInput) error {
 	if in.pollInterval <= 0 || in.waitTimeout <= 0 {
 		return errors.New("--wait requires positive --poll-interval and --wait-timeout")
 	}
+	if in.pollInterval > in.waitTimeout {
+		return errors.New("--poll-interval must not exceed --wait-timeout")
+	}
 	return nil
 }
 
@@ -200,7 +210,10 @@ func runEnrollAction(fs *flag.FlagSet, stdout, stderr io.Writer,
 		report(stderr, "chef-runner: idempotency key: %v\n", err)
 		return 1
 	}
-	reg, err := client.Enroll(context.Background(), runtime.EnrollmentRequest{
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	reg, err := client.Enroll(ctx, runtime.EnrollmentRequest{
 		Capabilities: in.capabilities,
 		Resources: runtime.Capacity{
 			CPUMillis:   in.cpuMillis,
@@ -215,7 +228,7 @@ func runEnrollAction(fs *flag.FlagSet, stdout, stderr io.Writer,
 	if !in.wait {
 		return encodeRegistration(stdout, stderr, reg, 0)
 	}
-	return waitForEnrollmentDecision(context.Background(), client, reg, in.pollInterval, in.waitTimeout, stdout, stderr)
+	return waitForEnrollmentDecision(ctx, client, reg, key, in.pollInterval, in.waitTimeout, stdout, stderr)
 }
 
 func resolveEnrollIdempotencyKey(in enrollCLIInput, stderr io.Writer) (string, error) {
@@ -231,36 +244,97 @@ func resolveEnrollIdempotencyKey(in enrollCLIInput, stderr io.Writer) (string, e
 }
 
 func waitForEnrollmentDecision(ctx context.Context, client *runtime.EnrollmentClient, initial runtime.Registration,
-	pollInterval, waitTimeout time.Duration, stdout, stderr io.Writer) int {
+	idempotencyKey string, pollInterval, waitTimeout time.Duration, stdout, stderr io.Writer) int {
 	if code, done := finalizeEnrollmentStatus(initial, stdout, stderr); done {
 		return code
 	}
+	report(stderr, "chef-runner: enrollment %s pending; waiting for approval (poll=%s timeout=%s)\n",
+		initial.ID, pollInterval, waitTimeout)
+
 	waitCtx, cancel := context.WithTimeout(ctx, waitTimeout)
 	defer cancel()
 
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
+	lastKnown := initial
+	consecutiveErrors := 0
+
 	for {
 		select {
 		case <-waitCtx.Done():
-			report(stderr, "chef-runner: enroll wait timed out waiting for approval of %s: %v\n", initial.ID, waitCtx.Err())
-			return 1
+			reportEnrollWaitDone(ctx, waitCtx, lastKnown.ID, idempotencyKey, stderr)
+			return encodeRegistration(stdout, stderr, lastKnown, 1)
 		case <-ticker.C:
 			current, err := client.GetEnrollment(waitCtx, initial.ID)
 			if err != nil {
-				if errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
-					report(stderr, "chef-runner: enroll wait timed out waiting for approval of %s: %v\n", initial.ID, waitCtx.Err())
-					return 1
+				if waitCtx.Err() != nil {
+					reportEnrollWaitDone(ctx, waitCtx, lastKnown.ID, idempotencyKey, stderr)
+					return encodeRegistration(stdout, stderr, lastKnown, 1)
 				}
-				report(stderr, "chef-runner: poll enrollment %s: %v\n", initial.ID, err)
-				return 1
+				if code, done := handleEnrollPollError(waitCtx, err, &consecutiveErrors, lastKnown, idempotencyKey, stdout, stderr); done {
+					return code
+				}
+				continue
 			}
+			consecutiveErrors = 0
+			lastKnown = current
 			if code, done := finalizeEnrollmentStatus(current, stdout, stderr); done {
 				return code
 			}
 		}
 	}
+}
+
+func reportEnrollWaitDone(parentCtx, waitCtx context.Context, regID, idempotencyKey string, stderr io.Writer) {
+	if parentCtx.Err() != nil {
+		report(stderr, "chef-runner: enroll wait interrupted for %s: %v (replay with --idempotency-key %s)\n",
+			regID, parentCtx.Err(), idempotencyKey)
+		return
+	}
+	report(stderr, "chef-runner: enroll wait timed out waiting for approval of %s: %v (replay with --idempotency-key %s)\n",
+		regID, waitCtx.Err(), idempotencyKey)
+}
+
+func handleEnrollPollError(waitCtx context.Context, err error, consecutiveErrors *int,
+	lastKnown runtime.Registration, idempotencyKey string, stdout, stderr io.Writer) (int, bool) {
+	if !isTransientEnrollPollError(waitCtx, err) {
+		report(stderr, "chef-runner: poll enrollment %s failed: %v (replay with --idempotency-key %s)\n",
+			lastKnown.ID, err, idempotencyKey)
+		return encodeRegistration(stdout, stderr, lastKnown, 1), true
+	}
+	*consecutiveErrors++
+	if *consecutiveErrors >= maxConsecutiveEnrollPollErrors {
+		report(stderr, "chef-runner: poll enrollment %s failed after %d consecutive transient errors: %v (replay with --idempotency-key %s)\n",
+			lastKnown.ID, *consecutiveErrors, err, idempotencyKey)
+		return encodeRegistration(stdout, stderr, lastKnown, 1), true
+	}
+	report(stderr, "chef-runner: transient poll error for %s (%d/%d), retrying: %v\n",
+		lastKnown.ID, *consecutiveErrors, maxConsecutiveEnrollPollErrors, err)
+	return 0, false
+}
+
+func isTransientEnrollPollError(waitCtx context.Context, err error) bool {
+	if err == nil || waitCtx.Err() != nil {
+		return false
+	}
+	var apiErr *runtime.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Status == http.StatusTooManyRequests ||
+			(apiErr.Status >= http.StatusInternalServerError && apiErr.Status <= 599)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func finalizeEnrollmentStatus(reg runtime.Registration, stdout, stderr io.Writer) (int, bool) {
