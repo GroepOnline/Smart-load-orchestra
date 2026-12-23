@@ -83,4 +83,10 @@ func TestMigrateDeadLetterIndexesWithConfigRequiresPin(t *testing.T) {
 	if _, err := migrateDeadLetterIndexesWithConfig(t.Context(), cfg, nil); err == nil {
 		t.Fatal("expected error for nil Valkey pin in migrateDeadLetterIndexesWithConfig")
 	}
+	if err := runTelemetryDeadLetterIndexMigration(t.Context(), []string{"control", "telemetry"}, cfg, nil, nil); err != nil {
+		t.Fatalf("expected combined control+telemetry planes to skip DLQ migration, got: %v", err)
+	}
+	if err := runTelemetryDeadLetterIndexMigration(t.Context(), []string{"telemetry"}, cfg, nil, nil); err == nil {
+		t.Fatal("expected telemetry-only plane to invoke DLQ migration and fail on nil pin")
+	}
 }

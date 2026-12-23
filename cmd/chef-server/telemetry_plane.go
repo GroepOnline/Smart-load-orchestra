@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -102,6 +105,24 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		return nil, nil, err
 	}
 	return handler, authResolver, nil
+}
+
+func runTelemetryDeadLetterIndexMigration(ctx context.Context, planes []string, cfg controlPlaneFile, pin redisstore.SlotClientProvider, logger *slog.Logger) error {
+	if !slices.Contains(planes, domain.Telemetry) || slices.Contains(planes, domain.Control) {
+		return nil
+	}
+	report, err := migrateDeadLetterIndexesWithConfig(ctx, cfg, pin)
+	if err != nil {
+		return err
+	}
+	logger.LogAttrs(ctx, slog.LevelInfo, "dead-letter index migration complete",
+		slog.Bool("already_completed", report.AlreadyCompleted),
+		slog.Int("scanned_destinations", report.ScannedDestinations),
+		slog.Int("backfilled_queues", report.BackfilledQueues),
+		slog.Int("scanned_entries", report.ScannedEntries),
+		slog.Int("indexed_entries", report.IndexedEntries),
+	)
+	return nil
 }
 
 func migrateDeadLetterIndexesWithConfig(ctx context.Context, cfg controlPlaneFile, pin redisstore.SlotClientProvider) (webhook.DeadLetterIndexMigrationReport, error) {

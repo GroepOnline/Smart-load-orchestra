@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -86,18 +85,8 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer listeners.Close()
 
-	if slices.Contains(planeList, domain.Telemetry) && !slices.Contains(planeList, domain.Control) {
-		report, err := migrateDeadLetterIndexesWithConfig(ctx, controlCfg, valkeyClient.DurabilityPin())
-		if err != nil {
-			return err
-		}
-		logger.LogAttrs(ctx, slog.LevelInfo, "dead-letter index migration complete",
-			slog.Bool("already_completed", report.AlreadyCompleted),
-			slog.Int("scanned_destinations", report.ScannedDestinations),
-			slog.Int("backfilled_queues", report.BackfilledQueues),
-			slog.Int("scanned_entries", report.ScannedEntries),
-			slog.Int("indexed_entries", report.IndexedEntries),
-		)
+	if err := runTelemetryDeadLetterIndexMigration(ctx, planeList, controlCfg, valkeyClient.DurabilityPin(), logger); err != nil {
+		return err
 	}
 
 	bootstrapWrite, err := bootstrapWriteEnabled(*bootstrapWriteFlag)
@@ -144,21 +133,6 @@ func run(ctx context.Context, args []string) error {
 		pprofLn:     listeners.pprof,
 		metricsLn:   listeners.metrics,
 	})
-}
-
-func bootstrapWriteEnabled(flagValue bool) (bool, error) {
-	if flagValue {
-		return true, nil
-	}
-	raw := os.Getenv("CHEF_BOOTSTRAP_WRITE")
-	if raw == "" {
-		return false, nil
-	}
-	value, err := strconv.ParseBool(raw)
-	if err != nil {
-		return false, fmt.Errorf("invalid CHEF_BOOTSTRAP_WRITE %q: expected boolean", raw)
-	}
-	return value, nil
 }
 
 type observabilitySettings struct {

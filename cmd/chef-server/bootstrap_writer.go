@@ -4,10 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"strconv"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
+
+func bootstrapWriteEnabled(flagValue bool) (bool, error) {
+	if flagValue {
+		return true, nil
+	}
+	raw := os.Getenv("CHEF_BOOTSTRAP_WRITE")
+	if raw == "" {
+		return false, nil
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("invalid CHEF_BOOTSTRAP_WRITE %q: expected boolean", raw)
+	}
+	return value, nil
+}
 
 // loadEffectiveBootstrapRecords validates the bootstrap documents and returns
 // the exact records the first-boot writer may persist. The Offline Contract
