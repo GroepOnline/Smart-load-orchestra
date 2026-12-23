@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -103,6 +104,33 @@ func TestOpenNodeChannelClosesOnInitialDecommissionedSystem(t *testing.T) {
 	}
 }
 
+func armInitialChannelPollSignal(t *testing.T, env *nodeTestEnv, poolID, sysID string) <-chan struct{} {
+	t.Helper()
+	offersKey, err := redisstore.PoolSystemOffersKey(poolID, sysID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{})
+	var once sync.Once
+	env.fake.mu.Lock()
+	env.fake.onCommand = func(args []string) {
+		if len(args) >= 2 && (strings.EqualFold(args[0], "ZRANGE") || strings.EqualFold(args[0], "ZRANGEBYSCORE")) && args[1] == offersKey {
+			once.Do(func() { close(ready) })
+		}
+	}
+	env.fake.mu.Unlock()
+	return ready
+}
+
+func waitInitialChannelPoll(t *testing.T, ready <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ready:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial node channel offer poll")
+	}
+}
+
 func TestOpenNodeChannelClosesCleanlyOnBindingDriftOrDecommission(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -141,14 +169,16 @@ func TestOpenNodeChannelClosesCleanlyOnBindingDriftOrDecommission(t *testing.T) 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newNodeTestEnv(t)
-			_, sysID := env.createSystem(t, domain.SystemOnline)
+			poolID, sysID := env.createSystem(t, domain.SystemOnline)
 			h := testHandler(t, env, sysID)
 
+			initialPoll := armInitialChannelPollSignal(t, env, poolID, sysID)
 			ticket := issueTestChannelTicket(t, h, sysID, "ws-drift-"+tc.name)
 			srv, conn := dialTestNodeChannelWithTicket(t, h, sysID, ticket)
 			defer srv.Close()
 			defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
+			waitInitialChannelPoll(t, initialPoll)
 			tc.mutate(t, env, sysID)
 
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -183,28 +213,13 @@ func TestOpenNodeChannelBlocksOldPoolOffersImmediatelyOnPoolChange(t *testing.T)
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	h := testHandler(t, env, sysID)
 
-	offersKey, err := redisstore.PoolSystemOffersKey(poolID, sysID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var initialPollDone atomic.Bool
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
-		if len(args) >= 2 && (strings.EqualFold(args[0], "ZRANGE") || strings.EqualFold(args[0], "ZRANGEBYSCORE")) && args[1] == offersKey {
-			initialPollDone.Store(true)
-		}
-	}
-	env.fake.mu.Unlock()
-
+	initialPoll := armInitialChannelPollSignal(t, env, poolID, sysID)
 	ticket := issueTestChannelTicket(t, h, sysID, "ws-pool-change-no-old-offer")
 	srv, conn := dialTestNodeChannelWithTicket(t, h, sysID, ticket)
 	defer srv.Close()
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
-	deadline := time.Now().Add(time.Second)
-	for !initialPollDone.Load() && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
-	}
+	waitInitialChannelPoll(t, initialPoll)
 
 	nextPool := env.id(t, domain.KindPool)
 	updateTestSystemEntity(t, env, sysID, func(sys *domain.System) {
