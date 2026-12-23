@@ -339,8 +339,8 @@ func journalProjectionPayloadValid(journal entityMutationJournal) bool {
 func projectionPayloadDecodable(journal entityMutationJournal) bool {
 	switch projectionOf(journal) {
 	case systemPutProjection:
-		var next domain.System
-		return json.Unmarshal(journal.ResponsePayload, &next) == nil
+		var prev, next domain.System
+		return json.Unmarshal(journal.PreviousPayload, &prev) == nil && json.Unmarshal(journal.ResponsePayload, &next) == nil
 	case systemDeleteProjection:
 		var prev domain.System
 		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
@@ -393,10 +393,12 @@ func journalNeedsReplay(kind domain.EntityKind, op string) bool {
 
 // journalReplaySurvivesSupersede reports whether a post-commit effect remains
 // required even after a later mutation superseded the journaled live state.
-// Rule revision snapshots are immutable history: every committed revision must
-// be recorded for rollback, regardless of which revision is current now.
+// Rule revision snapshots are immutable history that must be recorded for
+// rollback, and a superseded system put that changed PoolID still owes the
+// revision-fenced decommission of the previous pool projection.
 func journalReplaySurvivesSupersede(kind domain.EntityKind, op string) bool {
-	return projectionKey{op: op, kind: kind} == rulePutProjection
+	key := projectionKey{op: op, kind: kind}
+	return key == rulePutProjection || key == systemPutProjection
 }
 
 // replayHook runs a post-commit hook when the kind+op actually has a replayable
@@ -412,15 +414,26 @@ func replayHook(fn func() error, current bool, kind domain.EntityKind, op string
 
 // replayMutationProjection reapplies the post-commit side effect recorded by a
 // journal during maintenance replay. It mirrors the projections installed by
-// the inline mutation path via the same named Service methods.
-func replayMutationProjection(ctx context.Context, s *Service, journal entityMutationJournal) error {
+// the inline mutation path via the same named Service methods. When current is
+// false, only effects that survive supersession (such as old-pool decommission
+// on a pool reassignment or immutable rule history) are applied.
+func replayMutationProjection(ctx context.Context, s *Service, journal entityMutationJournal, current bool) error {
 	switch projectionOf(journal) {
 	case systemPutProjection:
-		var next domain.System
+		var prev, next domain.System
+		if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
+			return fmt.Errorf("control: decode journaled previous system %q: %w", journal.EntityID, err)
+		}
 		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
 			return fmt.Errorf("control: decode journaled system %q: %w", journal.EntityID, err)
 		}
-		return s.syncSystemProjection(ctx, next)
+		if !current {
+			if prev.PoolID != "" && prev.PoolID != next.PoolID {
+				return s.syncDecommissionedPoolProjection(ctx, prev, next.Revision)
+			}
+			return nil
+		}
+		return s.syncUpdatedSystemProjection(ctx, prev, next)
 	case systemDeleteProjection:
 		var prev domain.System
 		if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
@@ -565,7 +578,7 @@ func publishPendingMutationJournal(ctx context.Context, s *Service, store mutati
 		return false, err
 	}
 	if journalNeedsReplay(domain.EntityKind(journal.Kind), journal.Op) && (current || journalReplaySurvivesSupersede(domain.EntityKind(journal.Kind), journal.Op)) {
-		if err := replayMutationProjection(ctx, s, journal); err != nil {
+		if err := replayMutationProjection(ctx, s, journal, current); err != nil {
 			return false, err
 		}
 	}

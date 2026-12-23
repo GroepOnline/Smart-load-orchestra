@@ -19,8 +19,37 @@ func (s *Service) syncSystemProjection(ctx context.Context, sys domain.System) e
 }
 
 func (s *Service) syncDeletedSystemProjection(ctx context.Context, sys domain.System) error {
-	sys.Status = domain.SystemDecommissioned
-	return translateError(s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision))
+	return s.syncDecommissionedPoolProjection(ctx, sys, sys.Revision)
+}
+
+func (s *Service) syncDecommissionedPoolProjection(ctx context.Context, prev domain.System, entityRev int64) error {
+	decommissioned := prev
+	decommissioned.Status = domain.SystemDecommissioned
+	decommissioned.Revision = entityRev
+	return s.syncSystemProjection(ctx, decommissioned)
+}
+
+func (s *Service) syncUpdatedSystemProjection(ctx context.Context, prev, next domain.System) error {
+	if prev.PoolID != "" && prev.PoolID != next.PoolID {
+		if err := s.syncDecommissionedPoolProjection(ctx, prev, next.Revision); err != nil {
+			return err
+		}
+	}
+	return s.syncSystemProjection(ctx, next)
+}
+
+func (s *Service) ensureSystemPoolChangeAllowed(ctx context.Context, prev domain.System) error {
+	if prev.Status == domain.SystemOnline {
+		return conflict(ErrCodeStateConflict, "system must be drained or paused before changing pool_id", nil)
+	}
+	reserved, err := s.deps.Aux.PoolSystemReservedSlots(ctx, prev.PoolID, prev.ID)
+	if err != nil {
+		return translateError(err)
+	}
+	if reserved > 0 {
+		return conflict(ErrCodeStateConflict, "system still holds reserved attempt slots in its current pool; drain before changing pool_id", nil)
+	}
+	return nil
 }
 
 func (s *Service) syncBudgetProjection(ctx context.Context, b domain.Budget) error {
@@ -62,10 +91,20 @@ func (s *Service) GetSystem(ctx context.Context, id string) (domain.System, int6
 
 // PutSystem updates a System with If-Match CAS and syncs its pool projection.
 func (s *Service) PutSystem(ctx context.Context, id string, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
+	guard := func(ctx context.Context) error {
+		prev, _, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+		if err != nil {
+			return err
+		}
+		if prev.PoolID == sys.PoolID {
+			return nil
+		}
+		return s.ensureSystemPoolChangeAllowed(ctx, prev)
+	}
 	return putEntity(ctx, s, domain.KindSystem, id, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
-		func(ctx context.Context, _, next domain.System) error {
-			return s.syncSystemProjection(ctx, next)
-		})
+		func(ctx context.Context, prev, next domain.System) error {
+			return s.syncUpdatedSystemProjection(ctx, prev, next)
+		}, guard)
 }
 
 // DeleteSystem enforces ApprovalPolicy(systems:delete) inside the same

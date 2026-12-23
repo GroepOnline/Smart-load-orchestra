@@ -409,16 +409,30 @@ type nodeFrame struct {
 	Payload  map[string]any `json:"payload"`
 }
 
-func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, poolID *string, sequence *int64, sent map[string]struct{}) error {
-	attempts, err := svc.OfferedAttemptsInPool(ctx, *poolID, sysID)
+func refreshChannelPool(ctx context.Context, svc *Service, sysID string, poolID *string, sent map[string]struct{}) error {
+	nextPoolID, err := svc.ResolveSystemPool(ctx, sysID)
 	if err != nil {
-		nextPoolID, poolErr := svc.ResolveSystemPool(ctx, sysID)
-		if poolErr != nil {
-			return err
+		return err
+	}
+	if nextPoolID != *poolID {
+		*poolID = nextPoolID
+		clear(sent)
+	}
+	return nil
+}
+
+func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, poolID *string, sequence *int64, sent map[string]struct{}) error {
+	attempts, decommissioned, err := svc.pollOfferedAttemptsInPool(ctx, *poolID, sysID)
+	if err != nil || decommissioned {
+		prevPoolID := *poolID
+		if poolErr := refreshChannelPool(ctx, svc, sysID, poolID, sent); poolErr != nil {
+			if err != nil {
+				return err
+			}
+			return poolErr
 		}
-		if nextPoolID != *poolID {
-			*poolID = nextPoolID
-			attempts, err = svc.OfferedAttemptsInPool(ctx, *poolID, sysID)
+		if *poolID != prevPoolID {
+			attempts, _, err = svc.pollOfferedAttemptsInPool(ctx, *poolID, sysID)
 		}
 		if err != nil {
 			return err
