@@ -257,7 +257,7 @@ func observedGitCommand(ctx context.Context, args ...string) (*exec.Cmd, *atomic
 	var cancelAccepted atomic.Bool
 	cmd.Cancel = func() error {
 		err := killProcessGroup(cmd)
-		if err == nil {
+		if cancelKillAccepted(err) {
 			cancelAccepted.Store(true)
 		}
 		return err

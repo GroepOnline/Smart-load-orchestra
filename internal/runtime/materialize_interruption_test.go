@@ -269,6 +269,28 @@ func TestObservedGitCommandFallsBackToDirectKillWhenGroupKillFails(t *testing.T)
 	if !cancelAccepted.Load() {
 		t.Fatal("expected cancelAccepted=true after direct-kill fallback succeeded")
 	}
+
+	// Verify killProcessGroup directly surfaces the group-kill error (EPERM)
+	// rather than masking it as nil when the direct-child kill succeeds.
+	directCmd := exec.Command("/bin/sh", "-c", "exec sleep 30")
+	configureProcessGroup(directCmd)
+	if err := directCmd.Start(); err != nil {
+		t.Fatalf("directCmd.Start: %v", err)
+	}
+	t.Cleanup(func() {
+		if directCmd.Process != nil {
+			_ = directCmd.Process.Kill()
+			_ = directCmd.Wait()
+		}
+	})
+	killErr := killProcessGroup(directCmd)
+	if !errors.Is(killErr, syscall.EPERM) {
+		t.Fatalf("killProcessGroup err=%v, want wrapped syscall.EPERM", killErr)
+	}
+	if !cancelKillAccepted(killErr) {
+		t.Fatalf("cancelKillAccepted(%v)=false, want true after direct-child fallback", killErr)
+	}
+	_ = directCmd.Wait()
 }
 
 func TestAssertProcessGoneTreatsZombieAsGone(t *testing.T) {

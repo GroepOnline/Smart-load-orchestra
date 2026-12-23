@@ -581,3 +581,46 @@ func TestProbeToolchainsCancellationKillsProcessGroup(t *testing.T) {
 	}
 	assertProcessGone(t, childPID)
 }
+
+func TestRunProbeCommandWaitDelayBoundsSurvivingDescendantWhenGroupKillFails(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("requires Unix process groups")
+	}
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("requires POSIX shell")
+	}
+	bin := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "probe-descendant.pid")
+	script := "#!/bin/sh\nsleep 30 &\nprintf '%s\\n' \"$!\" > '" + pidFile + "'\nwait\n"
+	probePath := filepath.Join(bin, "probe")
+	if err := os.WriteFile(probePath, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	origKill := killProcessGroupSignal
+	killProcessGroupSignal = func(pid int, sig syscall.Signal) error {
+		return syscall.EPERM
+	}
+	t.Cleanup(func() { killProcessGroupSignal = origKill })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := runProbeCommand(ctx, 150*time.Millisecond, []string{probePath}, os.Environ())
+		errCh <- err
+	}()
+
+	childPID := waitForPIDFile(t, pidFile, 3*time.Second)
+	t.Cleanup(func() { _ = syscall.Kill(childPID, syscall.SIGKILL) })
+	cancel()
+
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("runProbeCommand succeeded despite cancellation")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("runProbeCommand hung waiting on surviving descendant holding stdout")
+	}
+}

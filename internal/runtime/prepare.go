@@ -190,6 +190,7 @@ func runProbeCommand(ctx context.Context, timeout time.Duration, argv, env []str
 	cmd.Env = append([]string(nil), env...)
 	configureProcessGroup(cmd)
 	cmd.Cancel = func() error { return killProcessGroup(cmd) }
+	cmd.WaitDelay = timeout
 	return cmd.Output()
 }
 
