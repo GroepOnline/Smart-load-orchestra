@@ -13,6 +13,28 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
+func entityJournalKeys(kind domain.EntityKind, id string) (entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey string, err error) {
+	if entKey, err = EntitySlotKey(kind, id); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	if idxKey, err = EntityIndexKey(kind); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	if itemsKey, err = EntityOutboxItemsKey(kind); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	if pendingKey, err = EntityOutboxPendingKey(kind); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	if expiresKey, err = EntityOutboxExpiresKey(kind); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	if metaKey, err = EntityOutboxMetaKey(kind); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	return entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, nil
+}
+
 // SaveWithJournal atomically updates an entity and writes its same-slot mutation journal.
 func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
 	if ifMatch < 1 {
@@ -28,27 +50,7 @@ func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKin
 	if err != nil {
 		return 0, err
 	}
-	entKey, err := EntitySlotKey(kind, id)
-	if err != nil {
-		return 0, err
-	}
-	idxKey, err := EntityIndexKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	itemsKey, err := EntityOutboxItemsKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	pendingKey, err := EntityOutboxPendingKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	expiresKey, err := EntityOutboxExpiresKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	metaKey, err := EntityOutboxMetaKey(kind)
+	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, err := entityJournalKeys(kind, id)
 	if err != nil {
 		return 0, err
 	}

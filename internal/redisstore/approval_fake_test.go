@@ -60,54 +60,37 @@ func mirrorControlApprovalCreateLifecycle(f *fakeServer, keys, args []string) (a
 }
 
 func mirrorControlApprovalSave(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 5 || len(args) != 6 {
-		return nil, errReply("ERR_BAD_INPUT")
-	}
-	id, isActive, consumedToken := args[1], args[4], args[5]
-	if isActive != "0" && isActive != "1" {
-		return nil, errReply("ERR_BAD_INPUT")
-	}
-	base, ok := poolShapeBase(keys[1], ":idx")
-	activePrefix := base + ":idx:active:"
-	if !ok || keys[0] != base+":ent:"+id ||
-		!fakeValidApprovalActiveOrNone(keys[2], activePrefix) ||
-		!fakeValidApprovalActiveOrNone(keys[3], activePrefix) ||
-		keys[4] != base+":idx:consumed" {
-		return nil, errReply("ERR_BAD_INPUT")
-	}
-	oldPayload, _ := fakeGet(f, keys[0], "payload")
-	oldToken := fakeExtractApprovalConsumedToken(oldPayload)
-	res, rerr := mirrorControlEntitySave(f, keys[:2], args[:4])
-	if rerr != nil {
-		return nil, rerr
-	}
-	mirrorApprovalUpdateSecondaryIndexes(f, id, activePrefix, keys[2], keys[3], keys[4], isActive, oldToken, consumedToken)
-	return res, nil
+	return mirrorApprovalSaveCommon(f, keys, args, 2, 4, mirrorControlEntitySave)
 }
 
 func mirrorControlApprovalSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 9 || len(args) != 10 {
+	return mirrorApprovalSaveCommon(f, keys, args, 6, 8, mirrorControlEntitySaveJournal)
+}
+
+func mirrorApprovalSaveCommon(f *fakeServer, keys, args []string, baseKeyCount, baseArgCount int, saveFn func(*fakeServer, []string, []string) (any, *replyError)) (any, *replyError) {
+	if len(keys) != baseKeyCount+3 || len(args) != baseArgCount+2 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	id, isActive, consumedToken := args[1], args[8], args[9]
+	id, isActive, consumedToken := args[1], args[baseArgCount], args[baseArgCount+1]
 	if isActive != "0" && isActive != "1" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[1], ":idx")
 	activePrefix := base + ":idx:active:"
+	oldActiveKey, newActiveKey, consumedKey := keys[baseKeyCount], keys[baseKeyCount+1], keys[baseKeyCount+2]
 	if !ok || keys[0] != base+":ent:"+id ||
-		!fakeValidApprovalActiveOrNone(keys[6], activePrefix) ||
-		!fakeValidApprovalActiveOrNone(keys[7], activePrefix) ||
-		keys[8] != base+":idx:consumed" {
+		!fakeValidApprovalActiveOrNone(oldActiveKey, activePrefix) ||
+		!fakeValidApprovalActiveOrNone(newActiveKey, activePrefix) ||
+		consumedKey != base+":idx:consumed" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	oldPayload, _ := fakeGet(f, keys[0], "payload")
 	oldToken := fakeExtractApprovalConsumedToken(oldPayload)
-	res, rerr := mirrorControlEntitySaveJournal(f, keys[:6], args[:8])
+	res, rerr := saveFn(f, keys[:baseKeyCount], args[:baseArgCount])
 	if rerr != nil {
 		return nil, rerr
 	}
-	mirrorApprovalUpdateSecondaryIndexes(f, id, activePrefix, keys[6], keys[7], keys[8], isActive, oldToken, consumedToken)
+	mirrorApprovalUpdateSecondaryIndexes(f, id, activePrefix, oldActiveKey, newActiveKey, consumedKey, isActive, oldToken, consumedToken)
 	return res, nil
 }
 
@@ -134,55 +117,37 @@ func mirrorApprovalUpdateSecondaryIndexes(f *fakeServer, id, activePrefix, oldAc
 }
 
 func mirrorControlApprovalRemove(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 4 || len(args) != 2 {
-		return nil, errReply("ERR_BAD_INPUT")
-	}
-	id := args[0]
-	base, ok := poolShapeBase(keys[1], ":idx")
-	activePrefix := base + ":idx:active:"
-	if !ok || keys[0] != base+":ent:"+id ||
-		!fakeValidApprovalActiveOrNone(keys[2], activePrefix) ||
-		keys[3] != base+":idx:consumed" {
-		return nil, errReply("ERR_BAD_INPUT")
-	}
-	oldPayload, _ := fakeGet(f, keys[0], "payload")
-	oldToken := fakeExtractApprovalConsumedToken(oldPayload)
-	res, rerr := mirrorControlEntityRemove(f, keys[:2], args[:2])
-	if rerr != nil {
-		return nil, rerr
-	}
-	if keys[2] != activePrefix+"none" {
-		delete(f.zset(keys[2]), id)
-	}
-	if oldToken != "" && f.hash(keys[3])[oldToken] == id {
-		delete(f.hash(keys[3]), oldToken)
-	}
-	return res, nil
+	return mirrorApprovalRemoveCommon(f, keys, args, 2, 2, mirrorControlEntityRemove)
 }
 
 func mirrorControlApprovalRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 8 || len(args) != 7 {
+	return mirrorApprovalRemoveCommon(f, keys, args, 6, 7, mirrorControlEntityRemoveJournal)
+}
+
+func mirrorApprovalRemoveCommon(f *fakeServer, keys, args []string, baseKeyCount, baseArgCount int, removeFn func(*fakeServer, []string, []string) (any, *replyError)) (any, *replyError) {
+	if len(keys) != baseKeyCount+2 || len(args) != baseArgCount {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	id := args[0]
 	base, ok := poolShapeBase(keys[1], ":idx")
 	activePrefix := base + ":idx:active:"
+	activeKey, consumedKey := keys[baseKeyCount], keys[baseKeyCount+1]
 	if !ok || keys[0] != base+":ent:"+id ||
-		!fakeValidApprovalActiveOrNone(keys[6], activePrefix) ||
-		keys[7] != base+":idx:consumed" {
+		!fakeValidApprovalActiveOrNone(activeKey, activePrefix) ||
+		consumedKey != base+":idx:consumed" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	oldPayload, _ := fakeGet(f, keys[0], "payload")
 	oldToken := fakeExtractApprovalConsumedToken(oldPayload)
-	res, rerr := mirrorControlEntityRemoveJournal(f, keys[:6], args[:7])
+	res, rerr := removeFn(f, keys[:baseKeyCount], args[:baseArgCount])
 	if rerr != nil {
 		return nil, rerr
 	}
-	if keys[6] != activePrefix+"none" {
-		delete(f.zset(keys[6]), id)
+	if activeKey != activePrefix+"none" {
+		delete(f.zset(activeKey), id)
 	}
-	if oldToken != "" && f.hash(keys[7])[oldToken] == id {
-		delete(f.hash(keys[7]), oldToken)
+	if oldToken != "" && f.hash(consumedKey)[oldToken] == id {
+		delete(f.hash(consumedKey), oldToken)
 	}
 	return res, nil
 }

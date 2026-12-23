@@ -108,7 +108,7 @@ func TestFindApprovalForConsumptionSelectionPrecedence(t *testing.T) {
 	ctx := context.Background()
 	action := domain.ApprovalSystemsDelete
 	resID := "sys_01ARZ3NDEKTSV4RRFFQ69G5FA1"
-	replayToken := "evt_01ARZ3NDEKTSV4RRFFQ69G5FA9"
+	replayToken := "evt_replay_token_1"
 
 	// Create pending1 (earliest), approved1, approved2, pending2.
 	p1, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "p1"}, domain.Approval{Action: action, ResourceID: resID})
