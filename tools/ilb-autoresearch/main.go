@@ -51,7 +51,7 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	fs.StringVar(&cfg.policyPath, "policy", "", "path to JSON or YAML PolicyConfig file (defaults to standard policy)")
 	fs.StringVar(&cfg.benchFilter, "bench-filter", "^Schedule128$", "regex selecting in-process benchmarks to execute")
 	fs.StringVar(&cfg.ledgerPath, "ledger", "", "append JSONL experiment record to file path instead of stdout")
-	fs.StringVar(&cfg.rollingLedgerPath, "rolling-ledger", "", "compare against latest matching-arch record in this JSONL ledger (falling back to --baseline if absent) and append the new record")
+	fs.StringVar(&cfg.rollingLedgerPath, "rolling-ledger", "", "compare against latest matching-arch record in this JSONL ledger (falling back to --baseline if absent) and append the new record on pass")
 	fs.StringVar(&cfg.baselinePath, "baseline", "", "path to baseline JSON record or JSONL ledger for regression comparison")
 	fs.Float64Var(&cfg.thresholds.MaxLatencyRegressionPct, "max-latency-regression-pct", 10.0, "maximum allowed ns/op regression percentage vs baseline")
 	fs.Float64Var(&cfg.thresholds.MaxAllocsRegressionPct, "max-allocs-regression-pct", 5.0, "maximum allowed allocs/op regression percentage vs baseline")
@@ -109,10 +109,12 @@ func resolveBaseline(cfg cliConfig, goos, goarch string) (*LedgerRecord, error) 
 	if rolling != "" {
 		if _, err := os.Stat(rolling); err == nil {
 			base, loadErr := loadBaselineForPlatform(rolling, goos, goarch)
-			if loadErr != nil {
+			if loadErr == nil {
+				return &base, nil
+			}
+			if fallback == "" || !errors.Is(loadErr, errNoMatchingPlatformBaseline) {
 				return nil, loadErr
 			}
-			return &base, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("stat rolling ledger %s: %w", rolling, err)
 		}
@@ -157,17 +159,21 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	rec.GOOS = goos
 	rec.GOARCH = goarch
 
-	outputLedgerPath := cfg.ledgerPath
-	if strings.TrimSpace(cfg.rollingLedgerPath) != "" {
-		outputLedgerPath = cfg.rollingLedgerPath
-	}
-	if err := writeLedgerRecord(outputLedgerPath, stdout, rec); err != nil {
-		return err
+	rollingPath := strings.TrimSpace(cfg.rollingLedgerPath)
+	if rollingPath == "" {
+		if err := writeLedgerRecord(cfg.ledgerPath, stdout, rec); err != nil {
+			return err
+		}
 	}
 	writeSummary(stderr, rec)
 
 	if failures := evaluateGates(cfg, rec, baseline); len(failures) > 0 {
 		return fmt.Errorf("autoresearch gate failed:\n- %s", strings.Join(failures, "\n- "))
+	}
+	if rollingPath != "" {
+		if err := writeLedgerRecord(rollingPath, stdout, rec); err != nil {
+			return err
+		}
 	}
 	return nil
 }

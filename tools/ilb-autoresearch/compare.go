@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
 	"strings"
 )
+
+var errNoMatchingPlatformBaseline = errors.New("no baseline record matching target platform")
 
 // CompareThresholds controls baseline regression budgets.
 type CompareThresholds struct {
@@ -39,8 +42,8 @@ func loadBaselineForPlatform(path, targetGOOS, targetGOARCH string) (LedgerRecor
 			return LedgerRecord{}, valErr
 		}
 		if validated.GOOS != targetGOOS || validated.GOARCH != targetGOARCH {
-			return LedgerRecord{}, fmt.Errorf("baseline %s platform %s/%s does not match target %s/%s",
-				path, validated.GOOS, validated.GOARCH, targetGOOS, targetGOARCH)
+			return LedgerRecord{}, fmt.Errorf("baseline %s platform %s/%s does not match target %s/%s: %w",
+				path, validated.GOOS, validated.GOARCH, targetGOOS, targetGOARCH, errNoMatchingPlatformBaseline)
 		}
 		return validated, nil
 	}
@@ -77,7 +80,8 @@ func scanMatchingBaseline(trimmed []byte, path, targetGOOS, targetGOARCH string)
 		return LedgerRecord{}, fmt.Errorf("baseline ledger %s has no records", path)
 	}
 	if !found {
-		return LedgerRecord{}, fmt.Errorf("baseline ledger %s has no record matching %s/%s", path, targetGOOS, targetGOARCH)
+		return LedgerRecord{}, fmt.Errorf("baseline ledger %s has no record matching %s/%s: %w",
+			path, targetGOOS, targetGOARCH, errNoMatchingPlatformBaseline)
 	}
 	return validateBaselineRecord(path, matched)
 }
