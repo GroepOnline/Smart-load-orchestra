@@ -68,6 +68,27 @@ var controlJobIndexBackfillEntryLua string
 //go:embed lua/control_job_index_backfill_complete.lua
 var controlJobIndexBackfillCompleteLua string
 
+//go:embed lua/control_approval_create_lifecycle.lua
+var controlApprovalCreateLifecycleLua string
+
+//go:embed lua/control_approval_save.lua
+var controlApprovalSaveLua string
+
+//go:embed lua/control_approval_save_journal.lua
+var controlApprovalSaveJournalLua string
+
+//go:embed lua/control_approval_remove.lua
+var controlApprovalRemoveLua string
+
+//go:embed lua/control_approval_remove_journal.lua
+var controlApprovalRemoveJournalLua string
+
+//go:embed lua/control_approval_index_backfill_entry.lua
+var controlApprovalIndexBackfillEntryLua string
+
+//go:embed lua/control_approval_index_backfill_complete.lua
+var controlApprovalIndexBackfillCompleteLua string
+
 //go:embed lua/control_pr_admission_barrier_acquire.lua
 var controlPRAdmissionBarrierAcquireLua string
 
@@ -177,6 +198,20 @@ var (
 	ControlJobIndexBackfillEntry = newScript("control_job_index_backfill_entry", controlJobIndexBackfillEntryLua)
 	// ControlJobIndexBackfillComplete atomically publishes durable secondary-index backfill completion.
 	ControlJobIndexBackfillComplete = newScript("control_job_index_backfill_complete", controlJobIndexBackfillCompleteLua)
+	// ControlApprovalCreateLifecycle atomically creates an Approval, advances its incarnation, and updates secondary indexes.
+	ControlApprovalCreateLifecycle = newScript("control_approval_create_lifecycle", controlApprovalCreateLifecycleLua)
+	// ControlApprovalSave atomically updates an Approval with CAS and maintains its secondary indexes.
+	ControlApprovalSave = newScript("control_approval_save", controlApprovalSaveLua)
+	// ControlApprovalSaveJournal atomically updates an Approval, writes its mutation journal, and maintains secondary indexes.
+	ControlApprovalSaveJournal = newScript("control_approval_save_journal", controlApprovalSaveJournalLua)
+	// ControlApprovalRemove atomically deletes an Approval with CAS and cleans up its secondary indexes.
+	ControlApprovalRemove = newScript("control_approval_remove", controlApprovalRemoveLua)
+	// ControlApprovalRemoveJournal atomically deletes an Approval, writes its mutation journal, and cleans up secondary indexes.
+	ControlApprovalRemoveJournal = newScript("control_approval_remove_journal", controlApprovalRemoveJournalLua)
+	// ControlApprovalIndexBackfillEntry atomically rechecks live approval state before backfilling its secondary indexes.
+	ControlApprovalIndexBackfillEntry = newScript("control_approval_index_backfill_entry", controlApprovalIndexBackfillEntryLua)
+	// ControlApprovalIndexBackfillComplete atomically publishes durable approval secondary-index backfill completion.
+	ControlApprovalIndexBackfillComplete = newScript("control_approval_index_backfill_complete", controlApprovalIndexBackfillCompleteLua)
 	// ControlPRAdmissionBarrierAcquire atomically acquires or refreshes a pull-request admission barrier.
 	ControlPRAdmissionBarrierAcquire = newScript("control_pr_admission_barrier_acquire", controlPRAdmissionBarrierAcquireLua)
 	// ControlPRAdmissionBarrierRelease atomically releases a pull-request admission barrier.
@@ -246,6 +281,13 @@ var ControlScripts = []*Script{
 	ControlJobConcurrencyActivateMigration,
 	ControlJobIndexBackfillEntry,
 	ControlJobIndexBackfillComplete,
+	ControlApprovalCreateLifecycle,
+	ControlApprovalSave,
+	ControlApprovalSaveJournal,
+	ControlApprovalRemove,
+	ControlApprovalRemoveJournal,
+	ControlApprovalIndexBackfillEntry,
+	ControlApprovalIndexBackfillComplete,
 	ControlPRAdmissionBarrierAcquire,
 	ControlPRAdmissionBarrierRelease,
 	ControlRuleVersionPut,

@@ -196,6 +196,9 @@ type memStore struct {
 	jobFilterIdx        map[string]map[string]struct{}
 	regStatusIdx        map[domain.RegistrationStatus]map[string]struct{}
 	regStatusBackfilled bool
+	approvalActiveIdx   map[string]map[string]struct{}
+	approvalConsumedIdx map[string]string
+	approvalBackfilled  bool
 	prBarriers          map[string]memPullRequestAdmissionBarrier
 	prReports           map[string]memPullRequestCancellationReport
 	// jobConcurrencyActivated mirrors the durable cutover marker; the
@@ -240,6 +243,8 @@ func newMemStore(clock domain.Clock) *memStore {
 		jobDedupeIdx:            make(map[string]map[string]struct{}),
 		jobFilterIdx:            make(map[string]map[string]struct{}),
 		regStatusIdx:            make(map[domain.RegistrationStatus]map[string]struct{}),
+		approvalActiveIdx:       make(map[string]map[string]struct{}),
+		approvalConsumedIdx:     make(map[string]string),
 		prBarriers:              make(map[string]memPullRequestAdmissionBarrier),
 		prReports:               make(map[string]memPullRequestCancellationReport),
 		jobConcurrencyActivated: true,
@@ -315,6 +320,9 @@ func (m *memStore) Create(_ context.Context, kind domain.EntityKind, payload jso
 		return redisstore.ErrAlreadyExists
 	}
 	m.entities[kind][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...), lifecycle: m.nextLifecycleLocked(kind, env.ID)}
+	if kind == domain.KindApproval {
+		m.syncApprovalIndexesLocked(env.ID, nil, payload)
+	}
 	m.writes++
 	return nil
 }
@@ -340,6 +348,9 @@ func (m *memStore) Save(_ context.Context, kind domain.EntityKind, payload json.
 	}
 	next := ifMatch + 1
 	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
+	if kind == domain.KindApproval {
+		m.syncApprovalIndexesLocked(env.ID, ent.payload, payload)
+	}
 	m.writes++
 	return next, nil
 }
@@ -358,6 +369,9 @@ func (m *memStore) Remove(_ context.Context, kind domain.EntityKind, id string, 
 		return redisstore.ErrRevisionMismatch
 	}
 	delete(m.entities[kind], id)
+	if kind == domain.KindApproval {
+		m.syncApprovalIndexesLocked(id, ent.payload, nil)
+	}
 	m.writes++
 	return nil
 }
@@ -410,6 +424,9 @@ func (m *memStore) SaveWithJournal(_ context.Context, kind domain.EntityKind, pa
 	}
 	next := ifMatch + 1
 	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
+	if kind == domain.KindApproval {
+		m.syncApprovalIndexesLocked(env.ID, ent.payload, payload)
+	}
 	m.journalBucketLocked(kind)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[kind][mutationID] = true
 	m.journalExpiryLocked(kind)[mutationID] = m.clock.Now().Add(journalTTL)
@@ -437,6 +454,9 @@ func (m *memStore) RemoveWithJournal(_ context.Context, kind domain.EntityKind, 
 		return redisstore.ErrRevisionMismatch
 	}
 	delete(m.entities[kind], id)
+	if kind == domain.KindApproval {
+		m.syncApprovalIndexesLocked(id, ent.payload, nil)
+	}
 	m.journalBucketLocked(kind)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[kind][mutationID] = true
 	m.journalExpiryLocked(kind)[mutationID] = m.clock.Now().Add(journalTTL)
@@ -1118,6 +1138,143 @@ func (m *memStore) BackfillRegistrationStatusIndexes(_ context.Context, scanLimi
 		report.IndexedRegistrations++
 	}
 	m.regStatusBackfilled = true
+	return report, nil
+}
+
+func memApprovalActiveKey(action domain.ApprovalAction, resourceID string) string {
+	return string(action) + "\x00" + resourceID
+}
+
+func (m *memStore) syncApprovalIndexesLocked(id string, oldPayload, newPayload json.RawMessage) {
+	if len(oldPayload) > 0 {
+		var prev domain.Approval
+		if json.Unmarshal(oldPayload, &prev) == nil {
+			key := memApprovalActiveKey(prev.Action, prev.ResourceID)
+			if set := m.approvalActiveIdx[key]; set != nil {
+				delete(set, id)
+			}
+			if prev.Consumption != nil && prev.Consumption.Token != "" && m.approvalConsumedIdx[prev.Consumption.Token] == id {
+				delete(m.approvalConsumedIdx, prev.Consumption.Token)
+			}
+		}
+	}
+	if len(newPayload) == 0 {
+		return
+	}
+	var cur domain.Approval
+	if json.Unmarshal(newPayload, &cur) != nil {
+		return
+	}
+	if cur.Consumption == nil && (cur.Status == domain.ApprovalPending || cur.Status == domain.ApprovalApproved) {
+		key := memApprovalActiveKey(cur.Action, cur.ResourceID)
+		if m.approvalActiveIdx[key] == nil {
+			m.approvalActiveIdx[key] = make(map[string]struct{})
+		}
+		m.approvalActiveIdx[key][id] = struct{}{}
+	}
+	if cur.Consumption != nil && cur.Consumption.Token != "" && cur.Status == domain.ApprovalApproved {
+		m.approvalConsumedIdx[cur.Consumption.Token] = id
+	}
+}
+
+func (m *memStore) LookupConsumedApprovalID(_ context.Context, token string) (string, bool, error) {
+	if token == "" {
+		return "", false, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.approvalConsumedIdx[token]
+	return id, ok, nil
+}
+
+func (m *memStore) ListActiveApprovalIDs(_ context.Context, action domain.ApprovalAction, resourceID, cursor string, limit int) ([]string, string, error) {
+	if !action.Valid() || resourceID == "" || limit < 1 {
+		return nil, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	set := m.approvalActiveIdx[memApprovalActiveKey(action, resourceID)]
+	ids := make([]string, 0, len(set))
+	for id := range set {
+		if cursor == "" || id > cursor {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	if len(ids) > limit {
+		page := ids[:limit]
+		return page, page[len(page)-1], nil
+	}
+	return ids, "", nil
+}
+
+func (m *memStore) LoadApprovalsBatch(_ context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]redisstore.LoadedEntity, len(ids))
+	for i, id := range ids {
+		ent, ok := m.entities[domain.KindApproval][id]
+		if !ok {
+			out[i] = redisstore.LoadedEntity{ID: id, Found: false}
+			continue
+		}
+		out[i] = redisstore.LoadedEntity{
+			ID:       id,
+			Payload:  append(json.RawMessage(nil), ent.payload...),
+			Revision: ent.rev,
+			Found:    true,
+		}
+	}
+	return out, nil
+}
+
+func (m *memStore) PruneActiveApprovalIDs(_ context.Context, action domain.ApprovalAction, resourceID string, approvalIDs ...string) error {
+	if !action.Valid() || resourceID == "" {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if set := m.approvalActiveIdx[memApprovalActiveKey(action, resourceID)]; set != nil {
+		for _, id := range approvalIDs {
+			delete(set, id)
+		}
+	}
+	return nil
+}
+
+func (m *memStore) BackfillApprovalSecondaryIndexes(_ context.Context, scanLimit int) (redisstore.ApprovalSecondaryIndexMigrationReport, error) {
+	var report redisstore.ApprovalSecondaryIndexMigrationReport
+	if scanLimit < 1 {
+		return report, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.approvalBackfilled {
+		report.AlreadyCompleted = true
+		return report, nil
+	}
+	for id, entry := range m.entities[domain.KindApproval] {
+		report.ScannedApprovals++
+		var a domain.Approval
+		if err := json.Unmarshal(entry.payload, &a); err != nil {
+			return report, err
+		}
+		if a.Consumption == nil && (a.Status == domain.ApprovalPending || a.Status == domain.ApprovalApproved) {
+			key := memApprovalActiveKey(a.Action, a.ResourceID)
+			if m.approvalActiveIdx[key] == nil {
+				m.approvalActiveIdx[key] = make(map[string]struct{})
+			}
+			m.approvalActiveIdx[key][id] = struct{}{}
+			report.IndexedActiveApprovals++
+		} else if a.Consumption != nil && a.Consumption.Token != "" && a.Status == domain.ApprovalApproved {
+			m.approvalConsumedIdx[a.Consumption.Token] = id
+			report.IndexedConsumedTokens++
+		}
+	}
+	m.approvalBackfilled = true
 	return report, nil
 }
 

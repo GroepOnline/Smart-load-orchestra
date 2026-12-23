@@ -94,6 +94,9 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 	if err != nil {
 		return err
 	}
+	if kind == domain.KindApproval {
+		return s.createApprovalDoc(ctx, entKey, idxKey, lifeKey, id, payload)
+	}
 	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, id, payload)
 }
 
@@ -121,6 +124,9 @@ func (s *EntityStore) Save(ctx context.Context, kind domain.EntityKind, payload 
 	if err != nil {
 		return 0, err
 	}
+	if kind == domain.KindApproval {
+		return s.saveApprovalDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
+	}
 	return s.saveDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 }
 
@@ -136,6 +142,9 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 	idxKey, err := EntityIndexKey(kind)
 	if err != nil {
 		return err
+	}
+	if kind == domain.KindApproval {
+		return s.removeApprovalDoc(ctx, entKey, idxKey, id, ifMatch)
 	}
 	return s.removeDoc(ctx, entKey, idxKey, id, ifMatch)
 }

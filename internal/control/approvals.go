@@ -187,49 +187,139 @@ func (s *Service) consumeApproval(ctx context.Context, approval domain.Approval,
 	return err
 }
 
-func (s *Service) findApprovalForConsumption(ctx context.Context, action domain.ApprovalAction, resourceID, token string) (*domain.Approval, *domain.Approval, error) {
-	cursor := ""
-	// A replay of an already-spent mutation must find its consumed approval
-	// wherever it lives, so the scan runs to the last page before an
-	// unconsumed approval is selected for a new spend.
-	var active, pending *domain.Approval
-	for {
-		page, err := listEntities[domain.Approval](ctx, s, domain.KindApproval, cursor, s.cfg.MaxPageLimit)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, a := range page.Items {
-			if a.Action != action || a.ResourceID != resourceID {
-				continue
-			}
-			if a.Consumption != nil {
-				if a.Status == domain.ApprovalApproved && a.Consumption.Token == token {
-					consumed := a
-					return nil, &consumed, nil
-				}
-				continue
-			}
-			switch a.Status {
-			case domain.ApprovalApproved:
-				if active == nil {
-					candidate := a
-					active = &candidate
-				}
-			case domain.ApprovalPending:
-				if pending == nil {
-					candidate := a
-					pending = &candidate
-				}
-			}
-		}
-		if page.NextCursor == "" {
-			if active != nil {
-				return active, nil, nil
-			}
-			return pending, nil, nil
-		}
-		cursor = page.NextCursor
+func (s *Service) ensureApprovalIndexesReady(ctx context.Context) error {
+	if s.approvalIndexBackfilled.Load() {
+		return nil
 	}
+	if _, err := s.deps.Aux.BackfillApprovalSecondaryIndexes(ctx, s.cfg.MaxPageLimit); err != nil {
+		return translateError(err)
+	}
+	s.approvalIndexBackfilled.Store(true)
+	return nil
+}
+
+func (s *Service) lookupConsumedApproval(ctx context.Context, action domain.ApprovalAction, resourceID, token string) (*domain.Approval, error) {
+	id, found, err := s.deps.Aux.LookupConsumedApprovalID(ctx, token)
+	if err != nil {
+		return nil, translateError(err)
+	}
+	if !found {
+		return nil, nil
+	}
+	if err := domain.ValidateEntityID(domain.KindApproval, id); err != nil {
+		return nil, nil
+	}
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindApproval, id)
+	if err != nil {
+		if ce, ok := AsControlError(translateError(err)); ok && ce.Code == ErrCodeNotFound {
+			return nil, nil
+		}
+		return nil, translateError(err)
+	}
+	var a domain.Approval
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, fmt.Errorf("control: decode %s %q: %w", domain.KindApproval, id, err)
+	}
+	if a.Action == action && a.ResourceID == resourceID && a.Status == domain.ApprovalApproved && a.Consumption != nil && a.Consumption.Token == token {
+		return &a, nil
+	}
+	return nil, nil
+}
+
+func (s *Service) findApprovalForConsumption(ctx context.Context, action domain.ApprovalAction, resourceID, token string) (*domain.Approval, *domain.Approval, error) {
+	if err := s.ensureApprovalIndexesReady(ctx); err != nil {
+		return nil, nil, err
+	}
+	// Check the consumption token secondary index first so crash-recovery
+	// replays resolve in O(1) without touching active or historical records.
+	if consumed, err := s.lookupConsumedApproval(ctx, action, resourceID, token); err != nil {
+		return nil, nil, err
+	} else if consumed != nil {
+		return nil, consumed, nil
+	}
+
+	var pending *domain.Approval
+	var staleIDs []string
+	cursor := ""
+	seenCursors := map[string]bool{cursor: true}
+	for {
+		ids, nextCursor, err := s.deps.Aux.ListActiveApprovalIDs(ctx, action, resourceID, cursor, s.cfg.MaxPageLimit)
+		if err != nil {
+			return nil, nil, translateError(err)
+		}
+		if len(ids) > 0 {
+			approved, batchPending, batchStale, err := s.selectActiveApprovalFromBatch(ctx, action, resourceID, ids)
+			if err != nil {
+				return nil, nil, err
+			}
+			staleIDs = append(staleIDs, batchStale...)
+			if approved != nil {
+				if len(staleIDs) > 0 {
+					_ = s.deps.Aux.PruneActiveApprovalIDs(ctx, action, resourceID, staleIDs...)
+				}
+				return approved, nil, nil
+			}
+			if pending == nil && batchPending != nil {
+				pending = batchPending
+			}
+		}
+		if nextCursor == "" {
+			break
+		}
+		if seenCursors[nextCursor] {
+			return nil, nil, conflict(ErrCodeStateConflict, "approval active index cursor did not make progress", nil)
+		}
+		seenCursors[nextCursor] = true
+		cursor = nextCursor
+	}
+	if len(staleIDs) > 0 {
+		// Best-effort lazy pruning: stale members are already excluded from selection.
+		_ = s.deps.Aux.PruneActiveApprovalIDs(ctx, action, resourceID, staleIDs...)
+	}
+	return pending, nil, nil
+}
+
+func (s *Service) selectActiveApprovalFromBatch(
+	ctx context.Context,
+	action domain.ApprovalAction,
+	resourceID string,
+	ids []string,
+) (approved, pending *domain.Approval, stale []string, err error) {
+	loaded, err := s.deps.Aux.LoadApprovalsBatch(ctx, ids)
+	if err != nil {
+		return nil, nil, nil, translateError(err)
+	}
+	if len(loaded) != len(ids) {
+		return nil, nil, nil, fmt.Errorf("control: unexpected batch approval load count %d for %d ids", len(loaded), len(ids))
+	}
+	for i, entry := range loaded {
+		id := ids[i]
+		if !entry.Found {
+			stale = append(stale, id)
+			continue
+		}
+		var a domain.Approval
+		if err := json.Unmarshal(entry.Payload, &a); err != nil {
+			return nil, nil, nil, fmt.Errorf("control: decode %s %q: %w", domain.KindApproval, id, err)
+		}
+		if a.Action != action || a.ResourceID != resourceID || a.Consumption != nil {
+			stale = append(stale, id)
+			continue
+		}
+		switch a.Status {
+		case domain.ApprovalApproved:
+			candidate := a
+			return &candidate, pending, stale, nil
+		case domain.ApprovalPending:
+			if pending == nil {
+				candidate := a
+				pending = &candidate
+			}
+		default:
+			stale = append(stale, id)
+		}
+	}
+	return nil, pending, stale, nil
 }
 
 func (s *Service) newPendingApproval(action domain.ApprovalAction, resourceID string) (domain.Approval, error) {

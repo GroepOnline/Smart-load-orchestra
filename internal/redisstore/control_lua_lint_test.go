@@ -7,22 +7,26 @@ import (
 
 func TestControlLuaSourceInvariants(t *testing.T) {
 	needsClock := map[string]bool{
-		"control_entity_create":           true,
-		"control_entity_create_lifecycle": true,
-		"control_entity_save":             true,
-		"control_entity_save_journal":     true,
-		"control_entity_remove_journal":   true,
-		"entity_journal_reap":             true,
-		"control_rule_version_put":        true,
-		"control_exl_acquire":             true,
-		"control_exl_acquire_next":        true,
-		"control_exl_renew":               true,
-		"control_exl_release":             true,
-		"control_exl_reap":                true,
-		"control_idem_begin":              true,
-		"control_idem_commit":             true,
-		"control_pool_job_meta":           true,
-		"control_outbox_bridge":           true,
+		"control_entity_create":             true,
+		"control_entity_create_lifecycle":   true,
+		"control_entity_save":               true,
+		"control_entity_save_journal":       true,
+		"control_entity_remove_journal":     true,
+		"control_approval_create_lifecycle": true,
+		"control_approval_save":             true,
+		"control_approval_save_journal":     true,
+		"control_approval_remove_journal":   true,
+		"entity_journal_reap":               true,
+		"control_rule_version_put":          true,
+		"control_exl_acquire":               true,
+		"control_exl_acquire_next":          true,
+		"control_exl_renew":                 true,
+		"control_exl_release":               true,
+		"control_exl_reap":                  true,
+		"control_idem_begin":                true,
+		"control_idem_commit":               true,
+		"control_pool_job_meta":             true,
+		"control_outbox_bridge":             true,
 	}
 	for _, s := range ControlScripts {
 		if strings.Contains(s.Src, "redis.call('TIME'") ||
@@ -52,8 +56,8 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 }
 
 func TestControlScriptRegistry(t *testing.T) {
-	if len(ControlScripts) != 43 {
-		t.Fatalf("len(ControlScripts)=%d, want 43", len(ControlScripts))
+	if len(ControlScripts) != 50 {
+		t.Fatalf("len(ControlScripts)=%d, want 50", len(ControlScripts))
 	}
 	for _, s := range ControlScripts {
 		if ControlScriptBySHA(s.SHA) != s {

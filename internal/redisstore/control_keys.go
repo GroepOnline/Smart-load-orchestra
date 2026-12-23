@@ -373,6 +373,42 @@ func RegistrationStatusBackfillCompleteKey() string {
 	return "{tenant:ctl-registration}:idx-status-backfill-complete"
 }
 
+// ApprovalActiveIndexKey returns the same-slot sorted set
+// "{tenant:ctl-approval}:idx:active:<sha256>" tracking unconsumed pending and
+// approved approval IDs for one exact (action, resource_id).
+func ApprovalActiveIndexKey(action domain.ApprovalAction, resourceID string) (string, error) {
+	if !action.Valid() {
+		return "", fmt.Errorf("%w: invalid approval action %q", ErrKey, action)
+	}
+	if resourceID == "" {
+		return "", fmt.Errorf("%w: empty resource_id for approval active index", ErrKey)
+	}
+	base, err := TenantKey("ctl-" + string(domain.KindApproval))
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte("approval-active\x00" + string(action) + "\x00" + resourceID))
+	return base + ":idx:active:" + hex.EncodeToString(sum[:]), nil
+}
+
+// ApprovalActiveNoopIndexKey returns the sentinel key passed when an approval
+// has no active secondary index entry.
+func ApprovalActiveNoopIndexKey() string {
+	return "{tenant:ctl-approval}:idx:active:none"
+}
+
+// ApprovalConsumedIndexKey returns the same-slot hash
+// "{tenant:ctl-approval}:idx:consumed" mapping consumption tokens to approval IDs.
+func ApprovalConsumedIndexKey() string {
+	return "{tenant:ctl-approval}:idx:consumed"
+}
+
+// ApprovalSecondaryIndexBackfillCompleteKey returns the same-slot durable
+// completion marker for the one-time approval secondary index startup backfill.
+func ApprovalSecondaryIndexBackfillCompleteKey() string {
+	return "{tenant:ctl-approval}:idx-backfill-complete"
+}
+
 // PullRequestAdmissionBarrierKey returns the same-job-slot temporary barrier
 // key for one exact GitHub repository id and pull number.
 func PullRequestAdmissionBarrierKey(repositoryID int64, pullNumber int64) (string, error) {

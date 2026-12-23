@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -245,6 +246,11 @@ type AuxStore interface {
 	LoadRegistrationsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 	PruneRegistrationStatusIDs(ctx context.Context, status domain.RegistrationStatus, registrationIDs ...string) error
 	BackfillRegistrationStatusIndexes(ctx context.Context, scanLimit int) (redisstore.RegistrationStatusIndexMigrationReport, error)
+	LookupConsumedApprovalID(ctx context.Context, token string) (string, bool, error)
+	ListActiveApprovalIDs(ctx context.Context, action domain.ApprovalAction, resourceID, cursor string, limit int) ([]string, string, error)
+	LoadApprovalsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	PruneActiveApprovalIDs(ctx context.Context, action domain.ApprovalAction, resourceID string, approvalIDs ...string) error
+	BackfillApprovalSecondaryIndexes(ctx context.Context, scanLimit int) (redisstore.ApprovalSecondaryIndexMigrationReport, error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;
@@ -316,9 +322,10 @@ func (d Dependencies) validate() error {
 
 // Service is the transport-neutral Plane 1 Control Plane application service.
 type Service struct {
-	cfg       Config
-	deps      Dependencies
-	scheduler ilb.Scheduler
+	cfg                     Config
+	deps                    Dependencies
+	scheduler               ilb.Scheduler
+	approvalIndexBackfilled atomic.Bool
 }
 
 // NewService validates cfg and deps and constructs a ready Control Plane Service.

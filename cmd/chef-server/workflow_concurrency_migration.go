@@ -85,3 +85,13 @@ func (m *legacyWorkflowConcurrencyMigration) wrap(next http.Handler) http.Handle
 		next.ServeHTTP(w, r)
 	})
 }
+
+func backfillApprovalAndRegistrationIndexes(ctx context.Context, entities *redisstore.EntityStore, batchSize int) error {
+	if _, err := entities.BackfillRegistrationStatusIndexes(ctx, batchSize); err != nil {
+		return err
+	}
+	if _, err := entities.BackfillApprovalSecondaryIndexes(ctx, batchSize); err != nil {
+		return err
+	}
+	return nil
+}
