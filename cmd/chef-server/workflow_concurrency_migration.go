@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -86,7 +87,7 @@ func (m *legacyWorkflowConcurrencyMigration) wrap(next http.Handler) http.Handle
 	})
 }
 
-func (m *legacyWorkflowConcurrencyMigration) attach(handlers *planeHandlers, valkeyCheckFunc *func(context.Context) error) {
+func (m *legacyWorkflowConcurrencyMigration) attach(handlers *planeHandlers, valkeyCheckFunc *observability.CheckFunc) {
 	handlers.controlMigration = m
 	for _, handler := range []*http.Handler{&handlers.control, &handlers.node, &handlers.telemetry} {
 		if *handler != nil {
