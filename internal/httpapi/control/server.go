@@ -56,13 +56,25 @@ func NewStrictHTTPHandler(ssi StrictServerInterface) http.Handler {
 	return requireSingleJobAdmissionJSONBody(HandlerWithOptions(strict, StdHTTPServerOptions{ErrorHandlerFunc: requestProblemErrorHandler}))
 }
 
+func isJobRetryPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/v1/control/jobs/")
+	if !ok || !strings.HasSuffix(rest, "/retry") {
+		return false
+	}
+	id := strings.TrimSuffix(rest, "/retry")
+	return id != "" && !strings.Contains(id, "/")
+}
+
 // requireSingleJobAdmissionJSONBody closes the streaming-decoder gap for job
-// admission: the generated binder passes only the first JSON value to
-// JobAdmission.UnmarshalJSON, while clients must not smuggle a second value
-// after a valid admission. Production body-size enforcement stays in the WAF.
+// admission and optional retry overrides: the generated binder passes only the
+// first JSON value to UnmarshalJSON, while clients must not smuggle a second
+// value after a valid JSON object. Production body-size enforcement stays in
+// the WAF.
 func requireSingleJobAdmissionJSONBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/control/jobs" || r.Body == nil {
+		isCreate := r.Method == http.MethodPost && r.URL.Path == "/v1/control/jobs"
+		isRetry := r.Method == http.MethodPost && isJobRetryPath(r.URL.Path)
+		if (!isCreate && !isRetry) || r.Body == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -72,8 +84,13 @@ func requireSingleJobAdmissionJSONBody(next http.Handler) http.Handler {
 			requestProblemErrorHandler(w, r, err)
 			return
 		}
+		if isRetry && len(bytes.TrimSpace(raw)) == 0 {
+			r.Body = io.NopCloser(bytes.NewReader(nil))
+			next.ServeHTTP(w, r)
+			return
+		}
 		if !json.Valid(raw) {
-			requestProblemErrorHandler(w, r, errors.New("job admission body must be exactly one JSON value"))
+			requestProblemErrorHandler(w, r, errors.New("request body must be exactly one JSON value"))
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(raw))

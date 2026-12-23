@@ -125,7 +125,8 @@ func extractJobAction(args []string) (string, []string, bool) {
 func jobFlagTakesValue(flag string) bool {
 	switch flag {
 	case "--endpoint", "--idempotency-key", "--expected-dispatch-mode",
-		"--state", "--tenant-id", "--repository-id", "--pool-id", "--cursor", "--limit":
+		"--state", "--tenant-id", "--repository-id", "--pool-id", "--cursor", "--limit",
+		"--profile-id", "--priority", "--cpu-millis", "--memory-bytes", "--disk-bytes", "--budget-id":
 		return true
 	default:
 		return false
@@ -227,6 +228,7 @@ type jobActionRequest struct {
 	idempotencyKey string
 	generatedKey   bool
 	dryRun         bool
+	body           []byte
 }
 
 func parseJobActionRequest(action string, args []string, stderr io.Writer) (jobActionRequest, error) {
@@ -241,8 +243,10 @@ func parseJobActionRequest(action string, args []string, stderr io.Writer) (jobA
 	idempotencyKey := fs.String("idempotency-key", "", keyHelp)
 	dryRun := fs.Bool("dry-run", false, "validate without persisting")
 	var expectedDispatchMode *string
+	var retryFlags retryJobOverrideFlags
 	if action == "retry" {
 		expectedDispatchMode = fs.String("expected-dispatch-mode", "", "optional expected dispatch mode (shadow, canary, or live)")
+		retryFlags = registerRetryJobOverrideFlags(fs)
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -256,6 +260,13 @@ func parseJobActionRequest(action string, args []string, stderr io.Writer) (jobA
 	id, err := resourceID(fs.Arg(0), "job id")
 	if err != nil {
 		return zero, err
+	}
+	var reqBody []byte
+	if action == "retry" {
+		reqBody, err = buildRetryJobRequestBody(fs, retryFlags)
+		if err != nil {
+			return zero, err
+		}
 	}
 	explicitKey := fs.Changed("idempotency-key")
 	key, err := resolveIdempotencyKey(action, id, *dryRun, *idempotencyKey, explicitKey)
@@ -278,6 +289,7 @@ func parseJobActionRequest(action string, args []string, stderr io.Writer) (jobA
 		idempotencyKey: key,
 		generatedKey:   !explicitKey,
 		dryRun:         *dryRun,
+		body:           reqBody,
 	}, nil
 }
 
@@ -309,7 +321,7 @@ func jobActionCmd(ctx context.Context, action string, args []string, stdout, std
 		return err
 	}
 	hdr := http.Header{"Idempotency-Key": {req.idempotencyKey}}
-	res, err := apiDo(ctx, http.MethodPost, req.rawurl, nil, hdr, req.dryRun)
+	res, err := apiDo(ctx, http.MethodPost, req.rawurl, req.body, hdr, req.dryRun)
 	if err != nil {
 		if req.generatedKey {
 			return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, req.idempotencyKey)

@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -2322,6 +2323,24 @@ type RegistrationApproval struct {
 	SystemRevision int64  `json:"system_revision"`
 }
 
+// RetryJobRequest Optional scheduling, resource, and budget overrides applied when retrying a terminal job while preserving immutable security, concurrency, and retry lineage fields.
+type RetryJobRequest struct {
+	BudgetId  *string `json:"budget_id,omitempty"`
+	PoolId    *string `json:"pool_id,omitempty"`
+	Priority  *int64  `json:"priority,omitempty"`
+	ProfileId *string `json:"profile_id,omitempty"`
+
+	// ResourcesOverride Optional resource overrides applied when retrying a terminal job. Partial updates merge with the source job's existing resources_override and must yield positive cpu_millis and memory_bytes.
+	ResourcesOverride *RetryJobResourcesOverride `json:"resources_override,omitempty"`
+}
+
+// RetryJobResourcesOverride Optional resource overrides applied when retrying a terminal job. Partial updates merge with the source job's existing resources_override and must yield positive cpu_millis and memory_bytes.
+type RetryJobResourcesOverride struct {
+	CpuMillis   *int64 `json:"cpu_millis,omitempty"`
+	DiskBytes   *int64 `json:"disk_bytes,omitempty"`
+	MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+}
+
 // Rule Ordered routing and scoring rule evaluated against incoming jobs.
 type Rule struct {
 	AllowedIsolation []string           `json:"allowed_isolation"`
@@ -3182,6 +3201,9 @@ type CreateJobJSONRequestBody = JobAdmission
 
 // PutJobJSONRequestBody defines body for PutJob for application/json ContentType.
 type PutJobJSONRequestBody = Job
+
+// RetryJobJSONRequestBody defines body for RetryJob for application/json ContentType.
+type RetryJobJSONRequestBody = RetryJobRequest
 
 // PutPlatformPolicyJSONRequestBody defines body for PutPlatformPolicy for application/json ContentType.
 type PutPlatformPolicyJSONRequestBody = PlatformPolicy
@@ -13314,6 +13336,7 @@ func (response CancelJobdefaultApplicationProblemPlusJSONResponse) VisitCancelJo
 type RetryJobRequestObject struct {
 	Id     string `json:"id"`
 	Params RetryJobParams
+	Body   *RetryJobJSONRequestBody
 }
 
 type RetryJobResponseObject interface {
@@ -24484,6 +24507,16 @@ func (sh *strictHandler) RetryJob(w http.ResponseWriter, r *http.Request, id str
 
 	request.Id = id
 	request.Params = params
+
+	var body RetryJobJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.RetryJob(ctx, request.(RetryJobRequestObject))

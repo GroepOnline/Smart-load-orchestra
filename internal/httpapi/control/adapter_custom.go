@@ -42,7 +42,7 @@ type customControlService interface {
 	ReceiveWebhook(ctx context.Context, opts controlsvc.MutateOptions, sourceID string, payload map[string]any) (controlsvc.AcceptedResult, error)
 	CancelPullRequestJobsMutation(ctx context.Context, opts controlsvc.MutateOptions, repositoryID, pullNumber int64) (controlsvc.PullRequestCancellationReport, error)
 	CancelJob(ctx context.Context, opts controlsvc.MutateOptions, id string) (domain.Job, int64, error)
-	RetryJob(ctx context.Context, opts controlsvc.MutateOptions, id string) (domain.Job, int64, error)
+	RetryJob(ctx context.Context, opts controlsvc.MutateOptions, id string, overrides controlsvc.RetryJobOverrides) (domain.Job, int64, error)
 }
 
 var _ customControlService = (*controlsvc.Service)(nil)
@@ -496,7 +496,7 @@ func (a *CustomTransport) RetryJob(ctx context.Context, request RetryJobRequestO
 		expected := domain.DispatchMode(string(*request.Params.ExpectedDispatchMode))
 		opts.ExpectedDispatchMode = &expected
 	}
-	job, rev, err := a.svc.RetryJob(ctx, opts, request.Id)
+	job, rev, err := a.svc.RetryJob(ctx, opts, request.Id, retryJobOverridesFromRequest(request.Body))
 	if err != nil {
 		return nil, err
 	}

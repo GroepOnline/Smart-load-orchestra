@@ -2153,7 +2153,7 @@ paths:
     post:
       operationId: RetryJob
       summary: Retry Job
-      description: Clones the immutable specification of a terminal job (failed, cancelled, or succeeded) into a new queued job linked via retry_of_job_id and routes it through standard job admission, enforcing budgets, tenant quotas, deduplication policy, and CD freshness. Rejects active jobs with 409 Conflict.
+      description: Clones the immutable specification of a terminal job (failed, cancelled, or succeeded) into a new queued job linked via retry_of_job_id, applying optional RetryJobRequest overrides for pool_id, profile_id, priority, resources_override, or budget_id, and routes it through standard job admission, enforcing budgets, tenant quotas, deduplication policy, and CD freshness. Rejects active jobs with 409 Conflict.
       tags:
         - control
       parameters:
@@ -2190,6 +2190,13 @@ paths:
               - RetryJobExpectedDispatchModeShadow
               - RetryJobExpectedDispatchModeCanary
               - RetryJobExpectedDispatchModeLive
+      requestBody:
+        description: Optional scheduling, resource, and budget overrides to apply when cloning the source job. Omit or send an empty object to clone the source job verbatim.
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetryJobRequest'
       responses:
         '201':
           description: Successful response.
@@ -7628,6 +7635,45 @@ components:
         - endpoint
         - secret_refs
         - event_types
+      additionalProperties: false
+    RetryJobResourcesOverride:
+      description: Optional resource overrides applied when retrying a terminal job. Partial updates merge with the source job's existing resources_override and must yield positive cpu_millis and memory_bytes.
+      type: object
+      properties:
+        cpu_millis:
+          type: integer
+          format: int64
+          minimum: 1
+        memory_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+        disk_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+      additionalProperties: false
+    RetryJobRequest:
+      description: Optional scheduling, resource, and budget overrides applied when retrying a terminal job while preserving immutable security, concurrency, and retry lineage fields.
+      type: object
+      properties:
+        pool_id:
+          type: string
+          minLength: 1
+          pattern: ^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        profile_id:
+          type: string
+          minLength: 1
+          pattern: ^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        priority:
+          type: integer
+          format: int64
+        resources_override:
+          $ref: '#/components/schemas/RetryJobResourcesOverride'
+        budget_id:
+          type: string
+          minLength: 1
+          pattern: ^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$
       additionalProperties: false
   responses:
     BadRequest:

@@ -11,12 +11,13 @@ import (
 )
 
 type customStubService struct {
-	principal     *auth.Principal
-	lastOpts      controlsvc.MutateOptions
-	lastID        string
-	lastBinding   controlsvc.RegistrationBinding
-	lastRegFilter controlsvc.RegistrationListFilter
-	lastRegLimit  int
+	principal          *auth.Principal
+	lastOpts           controlsvc.MutateOptions
+	lastID             string
+	lastBinding        controlsvc.RegistrationBinding
+	lastRegFilter      controlsvc.RegistrationListFilter
+	lastRegLimit       int
+	lastRetryOverrides controlsvc.RetryJobOverrides
 }
 
 func (s *customStubService) GetAdapterType(context.Context, string) (domain.AdapterType, int64, error) {
@@ -184,9 +185,10 @@ func (s *customStubService) CancelJob(_ context.Context, opts controlsvc.MutateO
 	}, 2, nil
 }
 
-func (s *customStubService) RetryJob(_ context.Context, opts controlsvc.MutateOptions, id string) (domain.Job, int64, error) {
+func (s *customStubService) RetryJob(_ context.Context, opts controlsvc.MutateOptions, id string, overrides controlsvc.RetryJobOverrides) (domain.Job, int64, error) {
 	s.lastID = id
 	s.lastOpts = opts
+	s.lastRetryOverrides = overrides
 	sourceID := id
 	return domain.Job{
 		Envelope:       domain.Envelope{ID: "job_01KE5Q8600YP1F1M7WM20HANKB", SchemaVersion: domain.SchemaV1, Revision: 1},
@@ -493,12 +495,24 @@ func TestCustomTransportCancelAndRetryJob(t *testing.T) {
 	}
 
 	mode := RetryJobExpectedDispatchModeLive
+	poolID := "polp_01KE5Q8600YP1F1M7WM20HANKZ"
+	prio := int64(15)
+	cpu := int64(2000)
+	mem := int64(4096)
 	retryRes, err := adapter.RetryJob(ctx, RetryJobRequestObject{
 		Id: jobID,
 		Params: RetryJobParams{
 			IdempotencyKey:       "retry-job-key",
 			DryRun:               &dryRun,
 			ExpectedDispatchMode: &mode,
+		},
+		Body: &RetryJobRequest{
+			PoolId:   &poolID,
+			Priority: &prio,
+			ResourcesOverride: &RetryJobResourcesOverride{
+				CpuMillis:   &cpu,
+				MemoryBytes: &mem,
+			},
 		},
 	})
 	if err != nil {
@@ -516,6 +530,13 @@ func TestCustomTransportCancelAndRetryJob(t *testing.T) {
 	}
 	if stub.lastOpts.ExpectedDispatchMode == nil || *stub.lastOpts.ExpectedDispatchMode != domain.DispatchLive {
 		t.Fatalf("expected dispatch mode=%v", stub.lastOpts.ExpectedDispatchMode)
+	}
+	if stub.lastRetryOverrides.PoolID == nil || *stub.lastRetryOverrides.PoolID != poolID ||
+		stub.lastRetryOverrides.Priority == nil || *stub.lastRetryOverrides.Priority != prio ||
+		stub.lastRetryOverrides.ResourcesOverride == nil ||
+		stub.lastRetryOverrides.ResourcesOverride.CPUMillis == nil || *stub.lastRetryOverrides.ResourcesOverride.CPUMillis != cpu ||
+		stub.lastRetryOverrides.ResourcesOverride.MemoryBytes == nil || *stub.lastRetryOverrides.ResourcesOverride.MemoryBytes != mem {
+		t.Fatalf("retry overrides=%+v", stub.lastRetryOverrides)
 	}
 }
 

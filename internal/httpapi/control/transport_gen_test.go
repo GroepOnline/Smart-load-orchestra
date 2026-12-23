@@ -4491,6 +4491,7 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutJob/missing_If-Match", "PUT", "/v1/control/jobs/m0", "{}", "", "If-Match"},
 		{"CancelJob/duplicate_Idempotency-Key", "POST", "/v1/control/jobs/m0/cancel", "{}", "Idempotency-Key", ""},
 		{"CancelJob/missing_Idempotency-Key", "POST", "/v1/control/jobs/m0/cancel", "{}", "", "Idempotency-Key"},
+		{"RetryJob/malformed_json", "POST", "/v1/control/jobs/m0/retry", "{", "", ""},
 		{"RetryJob/duplicate_Idempotency-Key", "POST", "/v1/control/jobs/m0/retry", "{}", "Idempotency-Key", ""},
 		{"RetryJob/missing_Idempotency-Key", "POST", "/v1/control/jobs/m0/retry", "{}", "", "Idempotency-Key"},
 		{"CreateSource/malformed_json", "POST", "/v1/control/sources", "{", "", ""},
