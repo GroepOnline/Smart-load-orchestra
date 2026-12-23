@@ -85,6 +85,7 @@ func TestHTTPEndpoints(t *testing.T) {
 		"/v1/telemetry/ilb/insights":        200,
 		"/v1/telemetry/ledger":              200,
 		"/v1/telemetry/overview":            200,
+		"/v1/telemetry/attempts":            200,
 		"/v1/telemetry/attempts/att_1/logs": 200,
 	} {
 		rec := get(t, h, path)

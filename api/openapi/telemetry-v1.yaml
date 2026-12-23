@@ -214,6 +214,47 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/attempts:
+    get:
+      operationId: ListAttempts
+      summary: List Active Attempts
+      description: List active execution attempts (offered, claimed, running, or reconciling) for runner occupancy telemetry.
+      tags:
+        - telemetry
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ActiveAttempt'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/telemetry/attempts/{attId}:
     get:
       operationId: GetAttempt
@@ -1422,6 +1463,32 @@ components:
         - last_failed_at
         - payload_sha256
         - payload_bytes
+      additionalProperties: false
+    ActiveAttempt:
+      description: Active execution attempt placement record for runner occupancy telemetry.
+      type: object
+      properties:
+        attempt_id:
+          type: string
+          minLength: 1
+        job_id:
+          type: string
+          minLength: 1
+        system_id:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          enum:
+            - offered
+            - claimed
+            - running
+            - reconciling
+      required:
+        - attempt_id
+        - job_id
+        - system_id
+        - state
       additionalProperties: false
     AttemptArtifact:
       description: Indexed build artifact metadata recorded when an attempt presigns an upload.
