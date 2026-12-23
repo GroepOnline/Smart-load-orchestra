@@ -850,6 +850,12 @@ type ListILBInsightsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// ListJobAttemptsParams defines parameters for ListJobAttempts.
+type ListJobAttemptsParams struct {
+	// Cursor Exclusive cursor from the previous page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // ListLedgerParams defines parameters for ListLedger.
 type ListLedgerParams struct {
 	// Cursor Exclusive cursor from the previous page.
@@ -897,6 +903,9 @@ type ServerInterface interface {
 	// ListILBInsights List ILBInsights
 	// (GET /v1/telemetry/ilb/insights)
 	ListILBInsights(w http.ResponseWriter, r *http.Request, params ListILBInsightsParams)
+	// ListJobAttempts List Job Attempts
+	// (GET /v1/telemetry/jobs/{job_id}/attempts)
+	ListJobAttempts(w http.ResponseWriter, r *http.Request, jobId string, params ListJobAttemptsParams)
 	// ListLedger List Ledger
 	// (GET /v1/telemetry/ledger)
 	ListLedger(w http.ResponseWriter, r *http.Request, params ListLedgerParams)
@@ -1313,6 +1322,48 @@ func (siw *ServerInterfaceWrapper) ListILBInsights(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ListJobAttempts operation middleware
+func (siw *ServerInterfaceWrapper) ListJobAttempts(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "job_id" -------------
+	var jobId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "job_id", r.PathValue("job_id"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "job_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListJobAttemptsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListJobAttempts(w, r, jobId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListLedger operation middleware
 func (siw *ServerInterfaceWrapper) ListLedger(w http.ResponseWriter, r *http.Request) {
 
@@ -1545,6 +1596,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/ws-tickets", wrapper.IssueTelemetryTicket)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ws", wrapper.OpenTelemetryChannel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ilb/insights", wrapper.ListILBInsights)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/jobs/{job_id}/attempts", wrapper.ListJobAttempts)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}", wrapper.GetAttempt)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}/logs", wrapper.GetAttemptLogs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}/artifacts", wrapper.ListAttemptArtifacts)
@@ -2723,6 +2775,113 @@ func (response ListILBInsightsdefaultApplicationProblemPlusJSONResponse) VisitLi
 	return err
 }
 
+type ListJobAttemptsRequestObject struct {
+	JobId  string `json:"job_id"`
+	Params ListJobAttemptsParams
+}
+
+type ListJobAttemptsResponseObject interface {
+	VisitListJobAttemptsResponse(w http.ResponseWriter) error
+}
+
+type ListJobAttempts200JSONResponse struct {
+	Items      []RuntimeAttempt `json:"items"`
+	NextCursor *string          `json:"next_cursor,omitempty"`
+}
+
+func (response ListJobAttempts200JSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListJobAttempts400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListJobAttempts400ApplicationProblemPlusJSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListJobAttempts401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListJobAttempts401ApplicationProblemPlusJSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListJobAttempts403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ListJobAttempts403ApplicationProblemPlusJSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListJobAttempts404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListJobAttempts404ApplicationProblemPlusJSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListJobAttemptsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListJobAttemptsdefaultApplicationProblemPlusJSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListLedgerRequestObject struct {
 	Params ListLedgerParams
 }
@@ -3210,6 +3369,9 @@ type StrictServerInterface interface {
 	// ListILBInsights List ILBInsights
 	// (GET /v1/telemetry/ilb/insights)
 	ListILBInsights(ctx context.Context, request ListILBInsightsRequestObject) (ListILBInsightsResponseObject, error)
+	// ListJobAttempts List Job Attempts
+	// (GET /v1/telemetry/jobs/{job_id}/attempts)
+	ListJobAttempts(ctx context.Context, request ListJobAttemptsRequestObject) (ListJobAttemptsResponseObject, error)
 	// ListLedger List Ledger
 	// (GET /v1/telemetry/ledger)
 	ListLedger(ctx context.Context, request ListLedgerRequestObject) (ListLedgerResponseObject, error)
@@ -3531,6 +3693,33 @@ func (sh *strictHandler) ListILBInsights(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListILBInsightsResponseObject); ok {
 		if err := validResponse.VisitListILBInsightsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListJobAttempts operation middleware
+func (sh *strictHandler) ListJobAttempts(w http.ResponseWriter, r *http.Request, jobId string, params ListJobAttemptsParams) {
+	var request ListJobAttemptsRequestObject
+
+	request.JobId = jobId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListJobAttempts(ctx, request.(ListJobAttemptsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListJobAttempts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListJobAttemptsResponseObject); ok {
+		if err := validResponse.VisitListJobAttemptsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

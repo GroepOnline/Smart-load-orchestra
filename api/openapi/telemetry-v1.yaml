@@ -214,6 +214,53 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/jobs/{job_id}/attempts:
+    get:
+      operationId: ListJobAttempts
+      summary: List Job Attempts
+      description: List ordered execution attempts recorded for a job with deterministic cursor pagination.
+      tags:
+        - telemetry
+      parameters:
+        - name: job_id
+          in: path
+          description: Identifier of the job whose execution attempts are listed.
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RuntimeAttempt'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/telemetry/attempts/{attId}:
     get:
       operationId: GetAttempt

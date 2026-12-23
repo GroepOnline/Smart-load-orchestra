@@ -5969,6 +5969,11 @@ components:
           type: string
           minLength: 1
           pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        latest_attempt_id:
+          description: Optional identifier of the latest execution attempt recorded for this job. Omitted when the job has not been dispatched yet.
+          type: string
+          minLength: 1
+          pattern: ^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$
         impact:
           type: object
           properties:

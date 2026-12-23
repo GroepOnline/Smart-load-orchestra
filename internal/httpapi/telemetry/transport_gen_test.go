@@ -31,6 +31,9 @@ func (f strictFixture) OpenTelemetryChannel(_ context.Context, _ OpenTelemetryCh
 func (f strictFixture) ListILBInsights(_ context.Context, _ ListILBInsightsRequestObject) (ListILBInsightsResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) ListJobAttempts(_ context.Context, _ ListJobAttemptsRequestObject) (ListJobAttemptsResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) GetAttempt(_ context.Context, _ GetAttemptRequestObject) (GetAttemptResponseObject, error) {
 	return nil, f.err
 }
@@ -380,6 +383,36 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"GET", "/v1/telemetry/ilb/insights", "ListILBInsights", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return ListILBInsightsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/jobs/m0/attempts", "ListJobAttempts", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListJobAttempts200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/jobs/m0/attempts", "ListJobAttempts", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListJobAttempts400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/jobs/m0/attempts", "ListJobAttempts", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListJobAttempts401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/jobs/m0/attempts", "ListJobAttempts", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListJobAttempts403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/jobs/m0/attempts", "ListJobAttempts", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListJobAttempts404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/jobs/m0/attempts", "ListJobAttempts", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListJobAttemptsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/telemetry/ledger", "ListLedger", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {

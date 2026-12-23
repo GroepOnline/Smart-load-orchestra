@@ -17,9 +17,9 @@ func (s *Service) ListJobs(ctx context.Context, filter JobListFilter, cursor str
 	return listJobs(ctx, s, filter, cursor, limit)
 }
 
-// GetJob loads a Job by ID.
+// GetJob loads a Job by ID and populates latest_attempt_id when an attempt exists.
 func (s *Service) GetJob(ctx context.Context, id string) (domain.Job, int64, error) {
-	return getEntity[domain.Job](ctx, s, domain.KindJob, id)
+	return s.getJobWithLatestAttempt(ctx, id)
 }
 
 // PutJob updates a Job with If-Match CAS and moves tenant admission counters atomically.

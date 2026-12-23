@@ -114,15 +114,15 @@ Commands:
   register-toolchains  Probe node/python/rust/go exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
-  job          List, inspect, cancel, or retry control-plane jobs
+  job          List, inspect, list attempts for, cancel, or retry control-plane jobs
   attempt      Inspect one live runtime attempt
   system       Inspect, list, pause, resume, drain, approve, reject, or test a system
   enrollment   List, inspect, approve (with optional --preflight), or reject node enrollments
   approval     List, inspect, create, approve, or reject control-plane approval gates
-  logs         Inspect or follow attempt logs
+  logs         Inspect or follow attempt logs (by attempt ID or --job)
   overview     Inspect telemetry overview (systems, queued jobs, snapshot cursor)
   events       List or stream (--follow) telemetry events
-  artifacts    List or download attempt build artifacts
+  artifacts    List or download build artifacts (by attempt ID or --job)
   dlq          List dead-lettered webhook deliveries or replay them
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition

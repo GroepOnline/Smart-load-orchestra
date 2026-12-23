@@ -1990,9 +1990,12 @@ type Job struct {
 		WorkloadId      string `json:"workload_id"`
 		WorkloadVersion string `json:"workload_version"`
 	} `json:"impact,omitempty"`
-	PoolId            string `json:"pool_id"`
-	Priority          int    `json:"priority"`
-	ProfileId         string `json:"profile_id"`
+
+	// LatestAttemptId Optional identifier of the latest execution attempt recorded for this job. Omitted when the job has not been dispatched yet.
+	LatestAttemptId   *string `json:"latest_attempt_id,omitempty"`
+	PoolId            string  `json:"pool_id"`
+	Priority          int     `json:"priority"`
+	ProfileId         string  `json:"profile_id"`
 	ResourcesOverride *struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`

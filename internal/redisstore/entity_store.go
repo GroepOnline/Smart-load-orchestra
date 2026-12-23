@@ -94,7 +94,17 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 	if err != nil {
 		return err
 	}
-	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, id, payload)
+	if err := s.createEntityDoc(ctx, entKey, idxKey, lifeKey, id, payload); err != nil {
+		return err
+	}
+	if kind == domain.KindAttempt {
+		if jobID, ok := extractAttemptJobID(payload); ok {
+			if err := s.SyncAttemptJobIndex(ctx, jobID, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Save updates an existing entity if its current revision equals ifMatch.
@@ -137,7 +147,19 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 	if err != nil {
 		return err
 	}
-	return s.removeDoc(ctx, entKey, idxKey, id, ifMatch)
+	var attemptJobID string
+	if kind == domain.KindAttempt {
+		if raw, _, loadErr := s.loadDoc(ctx, entKey); loadErr == nil {
+			attemptJobID, _ = extractAttemptJobID(raw)
+		}
+	}
+	if err := s.removeDoc(ctx, entKey, idxKey, id, ifMatch); err != nil {
+		return err
+	}
+	if attemptJobID != "" {
+		_ = s.RemoveAttemptJobIndex(ctx, attemptJobID, id)
+	}
+	return nil
 }
 
 // Scan returns up to limit entities of kind ordered lexicographically after cursor.

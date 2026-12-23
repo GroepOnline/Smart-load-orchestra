@@ -111,7 +111,7 @@ func extractJobAction(args []string) (string, []string, bool) {
 			}
 			continue
 		}
-		if arg == "list" || arg == "cancel" || arg == "retry" {
+		if arg == "list" || arg == "cancel" || arg == "retry" || arg == "attempts" {
 			remaining := make([]string, 0, len(args)-1)
 			remaining = append(remaining, args[:i]...)
 			remaining = append(remaining, args[i+1:]...)
@@ -134,10 +134,14 @@ func jobFlagTakesValue(flag string) bool {
 
 func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if action, remaining, ok := extractJobAction(args); ok {
-		if action == "list" {
+		switch action {
+		case "list":
 			return jobListCmd(ctx, remaining, stdout, stderr)
+		case "attempts":
+			return jobAttemptsCmd(ctx, remaining, stdout, stderr)
+		default:
+			return jobActionCmd(ctx, action, remaining, stdout, stderr)
 		}
-		return jobActionCmd(ctx, action, remaining, stdout, stderr)
 	}
 	return idGetCmd("job", "/v1/control/jobs/{id}")(ctx, args, stdin, stdout, stderr)
 }

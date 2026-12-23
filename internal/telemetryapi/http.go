@@ -103,6 +103,15 @@ func writeProblem(w http.ResponseWriter, err error) {
 	})
 }
 
+func (t *transport) ListJobAttempts(w http.ResponseWriter, r *http.Request, jobId string, params telemetryhttp.ListJobAttemptsParams) {
+	page, err := t.svc.ListJobAttempts(r.Context(), jobId, params.Cursor)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListJobAttempts200JSONResponse{Items: page.Items, NextCursor: page.Next})
+}
+
 func (t *transport) GetAttempt(w http.ResponseWriter, r *http.Request, attId string) {
 	attempt, err := t.svc.GetAttempt(r.Context(), attId)
 	if err != nil {
