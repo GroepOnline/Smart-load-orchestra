@@ -51,12 +51,22 @@ Mandatory 5-step checklist before every push (fail-closed; Go + POSIX shell only
 - Never forge `PASS` manifests, force-push, or push empty commits.
 - Never dump raw CI logs into context or checkouts.
 
+## Full-Agent-Lane Invariants
+
+Stitch operates as a full ChefGroep agent lane with end-to-end engineering accountability:
+
+- **Owning repo gates:** Always run `Smart-load-orchestra`'s owning repo gate (`make hooks-install`, `make verify-gate`, `make verify-manifest-generate`, `make verify-manifest`, `make review-receipt`) as the authoritative compliance contract rather than generic CI folklore; if a repo gate contract is broken, fix the contract before using it as evidence.
+- **Workflow-change review boundary:** Automated Stitch tasks in `Smart-load-orchestra` must observe the hard prohibition against `.github/workflows/**` edits; across GroepOnline, workflow changes are reviewable collaboration scope via dedicated CI/tooling PRs covering runner trust, permissions/secrets, owning-repo workflow tests, exact-head CI, rollback, and deploy boundaries (never direct-push to base branches, bypass hooks, forge `PASS` manifests, or self-approve).
+- **Post-task memory & skill evolution:** After every task, PR, or CI run, capture durable lessons into memory (`~/memory/default/tasks/` and continual learning records) and evolve workspace skills and `chefgroep-meta-harness` checks so recurring issues are prevented deterministically.
+- **Zero-blocker execution:** Drive tasks end-to-end — investigate, implement, verify locally, repair valid CI/review findings, and land autonomously when green without stalling on solvable blockers; escalate only genuine operator preconditions or retry-cap blockers (`Linear: Blocked`) with concise, exact evidence.
+- **GitHub Pull Request Artifacts:** GitHub Pull Request Artifacts are enabled on `GroepOnline` — attach structured PR review proofs, verification evidence, and showcase outputs to PRs so reviewers can inspect exact-head compliance without reading raw CI logs.
+
 ## Versie SLO-1 / `pr-lifecycle` Ownership & Completion
 
 Before editing, follow `.agents/skills/pr-lifecycle/SKILL.md`:
 
-- **Pre-edit inventory:** Inventory `origin/main`, all open/closed/merged PRs, and active branches before editing. If the change is already realized on `origin/main`, report the merge SHA and stop without pushing.
-- **Atomic claim & WIP limits:** Reserve a single atomic claim per repo/issue/acceptance criterion with a stable `Task-Key:` and `Linear: 1GR-xxxx` in the PR body. Enforce `WIP <= 3` active `stitch/*` PRs per repo and **zero competing sibling coding-task fan-out** (select one winning solution and dispatch one coding task). Reuse the matching PR for updates and corrections.
+- **Pre-edit inventory:** Inventory `origin/main`, all open/closed/merged PRs, active branches, and `~/memory/default/tasks/` before editing. If the change is already realized on `origin/main`, report the merge SHA and stop without pushing.
+- **Atomic claim & coordinated parallel batches:** Working in larger/parallel coordinated batches is explicitly allowed (no hard per-repo active PR cap). Every active task and PR MUST maintain awareness of all other active tasks and PRs — inventory live PRs, `~/memory/default/tasks/`, `Task-Key:` / cluster ownership, and sibling coordination — so batches do not create blind overlapping duplicates or step on each other. Reserve a single atomic claim per repo/issue/acceptance criterion with a stable `Task-Key:` and `Linear: 1GR-xxxx` in the PR body, avoid blind competing sibling fan-out, and reuse the matching PR for updates and corrections.
 - **PR scoping & file budgets:** Keep **mechanical file splits**, **behavioral changes**, and **CI/tooling migrations** in separate PRs (while keeping API contracts, OpenAPI codegen, and tests together in one PR). Treat 500 lines as a **per-file** budget (`tools/check-file-budgets`), not a whole-PR line cap. Keep one acceptance criterion and rollback per change, and check the current base before publication.
 - **Linear (`1groeponline`) system of record:** Track every task in Linear (`1groeponline`) from start; escalate as `Blocked` if a gate hits its retry cap; mark Linear `Done` **ONLY** after verified merge to `main` plus SemVer release and deploy verification.
 - **Verified completion:** Check the head and tested merge tree after each update and record review and CI evidence for that exact revision. A pending queue or enabled auto-merge is not completion. Verify GitHub reports `MERGED` and the actual resulting merge commit SHA is reachable on refreshed `main` before closing duplicates or marking Linear `Done`. Account for unique work before retiring duplicates, keep raw logs out of context/checkouts, and never use another login to approve your own work.
