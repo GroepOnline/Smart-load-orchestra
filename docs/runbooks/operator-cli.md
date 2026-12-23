@@ -6,12 +6,14 @@
 
 ```bash
 export CHEF_CONTROL_ENDPOINT=http://127.0.0.1:8080
+# In split-plane deployments where Plane 3 runs on a separate address:
+export CHEF_TELEMETRY_ENDPOINT=http://127.0.0.1:8082
 read -rs -p 'Operator token: ' CHEF_AUTH_TOKEN
 printf '\n'
 export CHEF_AUTH_TOKEN
 ```
 
-`--endpoint` overrides `CHEF_CONTROL_ENDPOINT` for commands that contact a server. Never write the token to shell history, bootstrap files, or committed configuration.
+Control-plane commands use `CHEF_CONTROL_ENDPOINT`. Telemetry-plane commands (`overview`, `events`, `attempt`, `logs`, `artifacts`, and `dlq`) use `CHEF_TELEMETRY_ENDPOINT` when set and automatically fall back to `CHEF_CONTROL_ENDPOINT` in single-process combined-plane setups. Passing `--endpoint` overrides both environment variables for a single invocation. Never write the token to shell history, bootstrap files, or committed configuration.
 
 ## Server inspection smoke
 
