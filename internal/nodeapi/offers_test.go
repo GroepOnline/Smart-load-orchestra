@@ -245,11 +245,11 @@ func TestOpenNodeChannelCachesPoolIDAcrossPollTicks(t *testing.T) {
 	if scans := offerIndexScans.Load(); scans < 3 {
 		t.Fatalf("expected >=3 offer index polls, got %d", scans)
 	}
-	if reads := sysEntityReads.Load(); reads != 1 {
-		t.Fatalf("system entity loaded %d times across %d polls, want 1 (cached on connect)", reads, offerIndexScans.Load())
+	if reads := sysEntityReads.Load(); reads < 3 {
+		t.Fatalf("system entity loaded %d times across %d polls, want >=3 (verified per poll cycle)", reads, offerIndexScans.Load())
 	}
 
-	// Offer a new attempt while connected and verify it is delivered without reloading the system entity.
+	// Offer a new attempt while connected and verify it is delivered cleanly.
 	attID := env.id(t, domain.KindAttempt)
 	offerTestAttempt(t, env.store, poolID, sysID, attID, env.id(t, domain.KindJob))
 	select {
@@ -262,8 +262,8 @@ func TestOpenNodeChannelCachesPoolIDAcrossPollTicks(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatalf("timed out waiting for offer frame")
 	}
-	if reads := sysEntityReads.Load(); reads != 1 {
-		t.Fatalf("system entity loaded %d times after offer delivery, want 1", reads)
+	if reads := sysEntityReads.Load(); reads < offerIndexScans.Load() {
+		t.Fatalf("system entity reads=%d < offer index scans=%d, want binding verified before every poll", reads, offerIndexScans.Load())
 	}
 }
 

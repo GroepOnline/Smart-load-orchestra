@@ -39,6 +39,7 @@ type fakeServer struct {
 	waitAOF     func(numLocal, numReplicas int, timeout int64) []int64
 	dropLoads   bool
 	onCommand   func(args []string)
+	failCommand func(args []string) string
 }
 
 type scriptImpl func(f *fakeServer, keys, args []string) (any, *replyError)
@@ -226,6 +227,11 @@ func (f *fakeServer) exec(args []string) any {
 	defer f.mu.Unlock()
 	if f.onCommand != nil {
 		f.onCommand(args)
+	}
+	if f.failCommand != nil {
+		if msg := f.failCommand(args); msg != "" {
+			return errReply(msg)
+		}
 	}
 	switch name {
 	case "HELLO":

@@ -9,10 +9,6 @@ import (
 	"github.com/coder/websocket"
 )
 
-// channelPoolVerifyTicks bounds how many offer-poll ticks elapse between
-// periodic system status and pool-binding checks on a live node WebSocket.
-const channelPoolVerifyTicks = 10
-
 type nodeFrame struct {
 	Type     string         `json:"type"`
 	Sequence int64          `json:"sequence"`
@@ -26,7 +22,7 @@ func closeStatusForBindingError(err error) (websocket.StatusCode, string) {
 	case errors.Is(err, ErrSystemDecommissioned):
 		return websocket.StatusGoingAway, "system decommissioned"
 	default:
-		return websocket.StatusInternalError, "offer projection failed"
+		return websocket.StatusInternalError, "system pool lookup failed"
 	}
 }
 
@@ -50,7 +46,9 @@ func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, s
 		}
 		return err
 	}
+	active := make(map[string]struct{}, len(attempts))
 	for _, attempt := range attempts {
+		active[attempt.ID] = struct{}{}
 		if _, ok := sent[attempt.ID]; ok {
 			continue
 		}
@@ -64,6 +62,11 @@ func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, s
 			return err
 		}
 		sent[attempt.ID] = struct{}{}
+	}
+	for id := range sent {
+		if _, ok := active[id]; !ok {
+			delete(sent, id)
+		}
 	}
 	return nil
 }
@@ -83,7 +86,6 @@ func (t *transport) serveNodeChannel(ctx context.Context, conn *websocket.Conn, 
 	}
 	ticker := time.NewTicker(t.svc.ChannelPollInterval())
 	defer ticker.Stop()
-	var pollTicks int
 	for {
 		select {
 		case <-ctx.Done():
@@ -92,15 +94,12 @@ func (t *transport) serveNodeChannel(ctx context.Context, conn *websocket.Conn, 
 			if err := conn.Ping(ctx); err != nil {
 				return
 			}
-			pollTicks++
-			if pollTicks >= channelPoolVerifyTicks {
-				pollTicks = 0
-				if status, reason, closeNow := verifyChannelBinding(ctx, t.svc, sysID, poolID); closeNow {
-					_ = conn.Close(status, reason)
-					return
-				}
+			if status, reason, closeNow := verifyChannelBinding(ctx, t.svc, sysID, poolID); closeNow {
+				_ = conn.Close(status, reason)
+				return
 			}
 			if err := writeOfferFrames(ctx, conn, t.svc, sysID, poolID, &sequence, sent); err != nil {
+				_ = conn.Close(websocket.StatusInternalError, "offer projection failed")
 				return
 			}
 		}

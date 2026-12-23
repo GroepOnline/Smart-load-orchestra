@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func issueTestChannelTicket(t *testing.T, h http.Handler, sysID, idemKey string) string {
@@ -159,5 +161,191 @@ func TestOpenNodeChannelClosesCleanlyOnBindingDriftOrDecommission(t *testing.T) 
 				t.Fatalf("%s: close status=%v (err=%v), want %v", tc.name, got, err, websocket.StatusGoingAway)
 			}
 		})
+	}
+}
+
+func assertWebSocketClose(t *testing.T, err error, wantCode websocket.StatusCode, wantReason string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected WebSocket close (%v %q), got nil", wantCode, wantReason)
+	}
+	var closeErr websocket.CloseError
+	if !errors.As(err, &closeErr) {
+		t.Fatalf("expected websocket.CloseError, got %T (%v)", err, err)
+	}
+	if closeErr.Code != wantCode || closeErr.Reason != wantReason {
+		t.Fatalf("close=(%v, %q), want (%v, %q)", closeErr.Code, closeErr.Reason, wantCode, wantReason)
+	}
+}
+
+func TestOpenNodeChannelBlocksOldPoolOffersImmediatelyOnPoolChange(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	h := testHandler(t, env, sysID)
+
+	offersKey, err := redisstore.PoolSystemOffersKey(poolID, sysID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var initialPollDone atomic.Bool
+	env.fake.mu.Lock()
+	env.fake.onCommand = func(args []string) {
+		if len(args) >= 2 && (strings.EqualFold(args[0], "ZRANGE") || strings.EqualFold(args[0], "ZRANGEBYSCORE")) && args[1] == offersKey {
+			initialPollDone.Store(true)
+		}
+	}
+	env.fake.mu.Unlock()
+
+	ticket := issueTestChannelTicket(t, h, sysID, "ws-pool-change-no-old-offer")
+	srv, conn := dialTestNodeChannelWithTicket(t, h, sysID, ticket)
+	defer srv.Close()
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+
+	deadline := time.Now().Add(time.Second)
+	for !initialPollDone.Load() && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	nextPool := env.id(t, domain.KindPool)
+	updateTestSystemEntity(t, env, sysID, func(sys *domain.System) {
+		sys.PoolID = nextPool
+	})
+	// Immediately enqueue an offer in the old pool; the very next poll tick must
+	// detect the pool change and close without sending this stale-pool offer.
+	offerTestAttempt(t, env.store, poolID, sysID, env.id(t, domain.KindAttempt), env.id(t, domain.KindJob))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, payload, readErr := conn.Read(ctx)
+	if readErr == nil {
+		t.Fatalf("unexpected frame delivered from old pool after pool change: %s", string(payload))
+	}
+	assertWebSocketClose(t, readErr, websocket.StatusGoingAway, "system pool binding changed")
+}
+
+func TestOpenNodeChannelClosesWithLookupReasonOnTransientPoolError(t *testing.T) {
+	env := newNodeTestEnv(t)
+	_, sysID := env.createSystem(t, domain.SystemOnline)
+	h := testHandler(t, env, sysID)
+
+	ticket := issueTestChannelTicket(t, h, sysID, "ws-transient-pool-lookup")
+	env.fake.mu.Lock()
+	env.fake.failCommand = func(args []string) string {
+		if len(args) >= 2 && (strings.EqualFold(args[0], "HGETALL") || strings.EqualFold(args[0], "HMGET") || strings.EqualFold(args[0], "HGET")) && strings.Contains(args[1], ":ent:"+sysID) {
+			return "ERR transient db failure"
+		}
+		return ""
+	}
+	env.fake.mu.Unlock()
+
+	srv, conn := dialTestNodeChannelWithTicket(t, h, sysID, ticket)
+	defer srv.Close()
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _, err := conn.Read(ctx)
+	assertWebSocketClose(t, err, websocket.StatusInternalError, "system pool lookup failed")
+}
+
+func TestOpenNodeChannelClosesWithInternalErrorOnPollProjectionFailure(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	h := testHandler(t, env, sysID)
+
+	offersKey, err := redisstore.PoolSystemOffersKey(poolID, sysID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offerScans atomic.Int64
+	env.fake.mu.Lock()
+	env.fake.failCommand = func(args []string) string {
+		if len(args) >= 2 && (strings.EqualFold(args[0], "ZRANGE") || strings.EqualFold(args[0], "ZRANGEBYSCORE")) && args[1] == offersKey {
+			if offerScans.Add(1) >= 2 {
+				return "ERR transient offer index failure"
+			}
+		}
+		return ""
+	}
+	env.fake.mu.Unlock()
+
+	ticket := issueTestChannelTicket(t, h, sysID, "ws-poll-offer-fail")
+	srv, conn := dialTestNodeChannelWithTicket(t, h, sysID, ticket)
+	defer srv.Close()
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _, readErr := conn.Read(ctx)
+	assertWebSocketClose(t, readErr, websocket.StatusInternalError, "offer projection failed")
+}
+
+func TestWriteOfferFramesPrunesInactiveSentOffers(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+
+	serverConnCh := make(chan *websocket.Conn, 1)
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		serverConnCh <- c
+		<-done
+	}))
+	defer srv.Close()
+	defer close(done)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	clientConn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial test ws: %v", err)
+	}
+	defer func() { _ = clientConn.CloseNow() }()
+
+	serverConn := <-serverConnCh
+	defer func() { _ = serverConn.CloseNow() }()
+
+	var sequence int64
+	sent := make(map[string]struct{})
+
+	att1 := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, att1, env.id(t, domain.KindJob))
+	if err := writeOfferFrames(ctx, serverConn, env.svc, sysID, poolID, &sequence, sent); err != nil {
+		t.Fatalf("writeOfferFrames(att1): %v", err)
+	}
+	if _, _, err := clientConn.Read(ctx); err != nil {
+		t.Fatalf("read att1 frame: %v", err)
+	}
+	if len(sent) != 1 {
+		t.Fatalf("len(sent) after att1 = %d, want 1", len(sent))
+	}
+
+	// Expire att1 and offer att2: att1 must be pruned from sent so the map stays bounded.
+	env.clock.Advance(31 * time.Second)
+	att2 := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, att2, env.id(t, domain.KindJob))
+	if err := writeOfferFrames(ctx, serverConn, env.svc, sysID, poolID, &sequence, sent); err != nil {
+		t.Fatalf("writeOfferFrames(att2): %v", err)
+	}
+	if _, _, err := clientConn.Read(ctx); err != nil {
+		t.Fatalf("read att2 frame: %v", err)
+	}
+	if _, stillTracked := sent[att1]; stillTracked {
+		t.Fatalf("expired offer %q was not pruned from sent map", att1)
+	}
+	if len(sent) != 1 {
+		t.Fatalf("len(sent) after att2 = %d, want 1", len(sent))
+	}
+
+	// Expire att2: sent map must return to empty.
+	env.clock.Advance(31 * time.Second)
+	if err := writeOfferFrames(ctx, serverConn, env.svc, sysID, poolID, &sequence, sent); err != nil {
+		t.Fatalf("writeOfferFrames(empty): %v", err)
+	}
+	if len(sent) != 0 {
+		t.Fatalf("len(sent) after all offers expired = %d, want 0", len(sent))
 	}
 }
