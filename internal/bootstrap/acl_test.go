@@ -264,7 +264,7 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 		t.Fatalf("DLQ selector keys=%q", dlqSelector.KeyPatterns)
 	}
 	dlqCommands := aclTokenSet(dlqSelector.Commands)
-	for _, required := range []string{"+evalsha", "+script|load", "+waitaof", "+hget", "+hset", "+hvals", "+hdel", "+hlen"} {
+	for _, required := range []string{"+evalsha", "+script|load", "+waitaof", "+hget", "+hset", "+hvals", "+hdel", "+hlen", "+zadd", "+zrem"} {
 		if !dlqCommands[required] {
 			t.Errorf("DLQ selector missing command %q", required)
 		}
