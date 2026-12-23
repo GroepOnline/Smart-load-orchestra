@@ -216,6 +216,65 @@ const (
 	poolIndexBackfillSkipped int64 = 3
 )
 
+type poolIndexBackfillTarget struct {
+	id     string
+	poolID string
+	entKey string
+	idxKey string
+}
+
+func resolvePoolIndexBackfillTarget(
+	kind domain.EntityKind,
+	raw json.RawMessage,
+	keyFn func(string) (string, error),
+) (poolIndexBackfillTarget, bool) {
+	var rec struct {
+		ID     string `json:"id"`
+		PoolID string `json:"pool_id"`
+	}
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return poolIndexBackfillTarget{}, false
+	}
+	if rec.ID == "" || rec.PoolID == "" {
+		return poolIndexBackfillTarget{}, false
+	}
+	entKey, err := EntitySlotKey(kind, rec.ID)
+	if err != nil {
+		return poolIndexBackfillTarget{}, false
+	}
+	idxKey, err := keyFn(rec.PoolID)
+	if err != nil {
+		return poolIndexBackfillTarget{}, false
+	}
+	return poolIndexBackfillTarget{
+		id:     rec.ID,
+		poolID: rec.PoolID,
+		entKey: entKey,
+		idxKey: idxKey,
+	}, true
+}
+
+func (s *EntityStore) runPoolIndexBackfillAttempt(
+	ctx context.Context,
+	target poolIndexBackfillTarget,
+) (int64, error) {
+	reply, err := s.pin.Run(
+		ctx,
+		ControlPoolIndexBackfillEntry,
+		[]string{target.entKey, target.idxKey},
+		[]any{target.id, target.poolID},
+		s.writePin,
+	)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	code, ok := reply.(int64)
+	if !ok {
+		return 0, fmt.Errorf("redisstore: malformed pool index backfill reply %T", reply)
+	}
+	return code, nil
+}
+
 func (s *EntityStore) backfillOnePoolIndexEntry(
 	ctx context.Context,
 	kind domain.EntityKind,
@@ -226,38 +285,14 @@ func (s *EntityStore) backfillOnePoolIndexEntry(
 	const maxAttempts = 3
 	var lastID string
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		var rec struct {
-			ID     string `json:"id"`
-			PoolID string `json:"pool_id"`
-		}
-		if decErr := json.Unmarshal(curRaw, &rec); decErr != nil {
-			return false, true, nil
-		}
-		if rec.ID == "" || rec.PoolID == "" {
-			return false, true, nil
-		}
-		lastID = rec.ID
-		entKey, keyErr := EntitySlotKey(kind, rec.ID)
-		if keyErr != nil {
-			return false, true, nil
-		}
-		idxKey, idxErr := keyFn(rec.PoolID)
-		if idxErr != nil {
-			return false, true, nil
-		}
-		reply, runErr := s.pin.Run(
-			ctx,
-			ControlPoolIndexBackfillEntry,
-			[]string{entKey, idxKey},
-			[]any{rec.ID, rec.PoolID},
-			s.writePin,
-		)
-		if runErr != nil {
-			return false, false, translateControl(runErr)
-		}
-		code, ok := reply.(int64)
+		target, ok := resolvePoolIndexBackfillTarget(kind, curRaw, keyFn)
 		if !ok {
-			return false, false, fmt.Errorf("redisstore: malformed pool index backfill reply %T", reply)
+			return false, true, nil
+		}
+		lastID = target.id
+		code, runErr := s.runPoolIndexBackfillAttempt(ctx, target)
+		if runErr != nil {
+			return false, false, runErr
 		}
 		switch code {
 		case poolIndexBackfillDeleted:
@@ -270,7 +305,7 @@ func (s *EntityStore) backfillOnePoolIndexEntry(
 			if attempt+1 == maxAttempts {
 				return false, false, fmt.Errorf("%w: %s %s changed pool concurrently during pool index backfill after %d attempts", ErrRevisionMismatch, kind, lastID, maxAttempts)
 			}
-			reloaded, _, loadErr := s.Load(ctx, kind, rec.ID)
+			reloaded, _, loadErr := s.Load(ctx, kind, target.id)
 			if errors.Is(loadErr, ErrNotFound) {
 				return false, false, nil
 			}
