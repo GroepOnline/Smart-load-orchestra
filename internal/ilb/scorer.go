@@ -216,16 +216,16 @@ func scorePool(
 		SystemID:  sys.ID,
 		BudgetRef: sys.BudgetRef,
 		Tier:      sys.Tier,
-		Subscores: map[string]int64{
-			"fit":          ScoreMicro(fit),
-			"load":         ScoreMicro(load),
-			"pressure":     ScoreMicro(pressure),
-			"latency":      ScoreMicro(latency),
-			"health":       ScoreMicro(health),
-			"cost":         ScoreMicro(cost),
-			"exploration":  bonus,
-			"tier_penalty": ScoreMicro(penalty),
-			"base":         ScoreMicro(base),
+		Subscores: Subscores{
+			Fit:         ScoreMicro(fit),
+			Load:        ScoreMicro(load),
+			Pressure:    ScoreMicro(pressure),
+			Latency:     ScoreMicro(latency),
+			Health:      ScoreMicro(health),
+			Cost:        ScoreMicro(cost),
+			Exploration: bonus,
+			TierPenalty: ScoreMicro(penalty),
+			Base:        ScoreMicro(base),
 		},
 	}
 	if reasons := filterReasons(sys, job, policy, nowMs); len(reasons) > 0 {

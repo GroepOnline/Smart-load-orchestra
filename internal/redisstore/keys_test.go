@@ -104,10 +104,17 @@ func TestKeyBuilderValidation(t *testing.T) {
 		if _, err := DeadLetterKey(id); !errors.Is(err, ErrKey) {
 			t.Fatalf("dlq id=%q err=%v, want ErrKey", id, err)
 		}
+		if _, err := DeadLetterIndexKey(id); !errors.Is(err, ErrKey) {
+			t.Fatalf("dlq index id=%q err=%v, want ErrKey", id, err)
+		}
 	}
 	dlqKey, err := DeadLetterKey("sub_01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	if err != nil || dlqKey != "{dlq:sub_01ARZ3NDEKTSV4RRFFQ69G5FAV}" || HashTag(dlqKey) != "dlq:sub_01ARZ3NDEKTSV4RRFFQ69G5FAV" {
 		t.Fatalf("dlqKey=%q err=%v", dlqKey, err)
+	}
+	dlqIdxKey, err := DeadLetterIndexKey("sub_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if err != nil || dlqIdxKey != "{dlq:sub_01ARZ3NDEKTSV4RRFFQ69G5FAV}:idx" || !SameSlot(dlqKey, dlqIdxKey) {
+		t.Fatalf("dlqIdxKey=%q err=%v, want same slot as %q", dlqIdxKey, err, dlqKey)
 	}
 	streamKey, err := OutboxStreamKey(3)
 	if err != nil || streamKey != "{ev:3}:stream" {

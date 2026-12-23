@@ -805,6 +805,102 @@ func TestListDeadLettersPaginationSortingAndRedaction(t *testing.T) {
 	}
 }
 
+type fakeDLQPager struct {
+	listCalls int
+	pageCalls int
+	lastCur   *webhook.DeadLetterCursor
+	lastLimit int
+	page      webhook.DeadLetterPage
+	err       error
+}
+
+func (f *fakeDLQPager) ReplaySubscription(_ context.Context, _, id string) webhook.Result {
+	return webhook.Result{DeliveryID: id, OK: true, StatusCode: 204}
+}
+
+func (f *fakeDLQPager) ListSubscription(_ context.Context, _ string) ([]webhook.DeadLetter, error) {
+	f.listCalls++
+	return nil, errors.New("ListSubscription should not be called when SubscriptionDeadLetterPager is implemented")
+}
+
+func (f *fakeDLQPager) ListSubscriptionPage(_ context.Context, _ string, cursor *webhook.DeadLetterCursor, limit int) (webhook.DeadLetterPage, error) {
+	f.pageCalls++
+	f.lastCur = cursor
+	f.lastLimit = limit
+	if f.err != nil {
+		return webhook.DeadLetterPage{}, f.err
+	}
+	return f.page, nil
+}
+
+func TestListDeadLettersUsesPagerAndValidatesCursorBeforeValkey(t *testing.T) {
+	svc, _ := env(t)
+	ctx := context.Background()
+	base := time.Date(2026, 12, 1, 9, 0, 0, 123456789, time.UTC)
+	payload := []byte(`{"secret":"never-exposed"}`)
+	pager := &fakeDLQPager{
+		page: webhook.DeadLetterPage{
+			Items: []webhook.DeadLetter{
+				{
+					ID:            "evt_1",
+					Endpoint:      "https://hook.example/1",
+					EventType:     "job.failed",
+					Payload:       payload,
+					SecretRefs:    []string{"sec_1"},
+					StatusCode:    503,
+					LastError:     "503 unavailable",
+					Attempts:      2,
+					FirstFailedAt: base,
+					LastFailedAt:  base.Add(time.Second),
+				},
+			},
+			HasMore:    true,
+			TotalDepth: 42,
+		},
+	}
+	svc.deps.Replayer = pager
+
+	// Invalid cursor must fail before touching Valkey.
+	bad := "not-a-cursor"
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", &bad, nil); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("bad cursor err=%v, want ErrBadRequest", err)
+	}
+	if pager.pageCalls != 0 || pager.listCalls != 0 {
+		t.Fatalf("invalid cursor touched Valkey: pageCalls=%d listCalls=%d", pager.pageCalls, pager.listCalls)
+	}
+
+	// Valid paged call uses ListSubscriptionPage, preserves redaction and RFC3339Nano|ID Next cursor.
+	got, err := svc.ListDeadLetters(ctx, "sub_1", nil, nil)
+	if err != nil {
+		t.Fatalf("ListDeadLetters: %v", err)
+	}
+	if pager.pageCalls != 1 || pager.listCalls != 0 || pager.lastCur != nil || pager.lastLimit != svc.cfg.PageLimit {
+		t.Fatalf("pager state: pageCalls=%d listCalls=%d lastCur=%v lastLimit=%d", pager.pageCalls, pager.listCalls, pager.lastCur, pager.lastLimit)
+	}
+	wantNext := base.UTC().Format(time.RFC3339Nano) + "|evt_1"
+	wantHash := sha256.Sum256(payload)
+	if got.TotalDepth != 42 || len(got.Items) != 1 || got.Next == nil || *got.Next != wantNext {
+		t.Fatalf("got=%+v wantNext=%q", got, wantNext)
+	}
+	if got.Items[0].PayloadSha256 != hex.EncodeToString(wantHash[:]) || got.Items[0].PayloadBytes != len(payload) {
+		t.Fatalf("redacted summary=%+v", got.Items[0])
+	}
+
+	// Passing Next cursor forwards parsed DeadLetterCursor to pager.
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", got.Next, nil); err != nil {
+		t.Fatalf("ListDeadLetters with cursor: %v", err)
+	}
+	if pager.lastCur == nil || !pager.lastCur.FirstFailedAt.Equal(base) || pager.lastCur.ID != "evt_1" {
+		t.Fatalf("forwarded cursor=%+v, want (%v, evt_1)", pager.lastCur, base)
+	}
+
+	// Error translation from pager.
+	pager.err = redisstore.ErrKey
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", nil, nil); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("pager ErrKey translation err=%v, want ErrBadRequest", err)
+	}
+}
+
 func TestReplayDeadLetterIdempotentAndAudit(t *testing.T) {
 	svc, entities := env(t)
 	replayer := &okReplayer{}
