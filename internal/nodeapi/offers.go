@@ -38,12 +38,20 @@ func decodeAttemptFields(poolID, attemptID string, fields map[string]string) (At
 	return out, applyAttemptOptionalEvidence(fields, attemptID, &out)
 }
 
+// ErrSystemDecommissioned signals that a system is decommissioned and can no
+// longer receive offers on a live node channel.
+var ErrSystemDecommissioned = fmt.Errorf("%w: system is decommissioned", ErrConflict)
+
 // ResolveSystemPool loads the system entity and returns its assigned pool ID.
-// Long-lived WebSocket channels call this once on connect and re-check on error.
+// Long-lived WebSocket channels call this on connect and on a bounded periodic
+// interval to detect missing, decommissioned, or re-bound systems.
 func (s *Service) ResolveSystemPool(ctx context.Context, sysID string) (string, error) {
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err != nil {
 		return "", err
+	}
+	if sys.Status == domain.SystemDecommissioned {
+		return "", ErrSystemDecommissioned
 	}
 	return sys.PoolID, nil
 }

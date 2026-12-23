@@ -65,7 +65,7 @@ func (s *Service) PutSystem(ctx context.Context, id string, opts MutateOptions, 
 	return putEntity(ctx, s, domain.KindSystem, id, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, _, next domain.System) error {
 			return s.syncSystemProjection(ctx, next)
-		})
+		}, s.immutableSystemPoolGuard(id, sys.PoolID))
 }
 
 // DeleteSystem enforces ApprovalPolicy(systems:delete) inside the same

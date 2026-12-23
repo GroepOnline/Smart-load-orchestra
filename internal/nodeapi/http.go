@@ -1,7 +1,6 @@
 package nodeapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/coder/websocket"
 
@@ -403,45 +401,6 @@ func (t *transport) IssueNodeTicket(w http.ResponseWriter, r *http.Request, sysI
 	writeRaw(w, status, body)
 }
 
-type nodeFrame struct {
-	Type     string         `json:"type"`
-	Sequence int64          `json:"sequence"`
-	Payload  map[string]any `json:"payload"`
-}
-
-func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, poolID *string, sequence *int64, sent map[string]struct{}) error {
-	attempts, err := svc.OfferedAttemptsInPool(ctx, *poolID, sysID)
-	if err != nil {
-		nextPoolID, poolErr := svc.ResolveSystemPool(ctx, sysID)
-		if poolErr != nil {
-			return err
-		}
-		if nextPoolID != *poolID {
-			*poolID = nextPoolID
-			attempts, err = svc.OfferedAttemptsInPool(ctx, *poolID, sysID)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	for _, attempt := range attempts {
-		if _, ok := sent[attempt.ID]; ok {
-			continue
-		}
-		frame := nodeFrame{Type: "offer", Sequence: *sequence, Payload: map[string]any{"attempt": attempt}}
-		*sequence++
-		raw, err := json.Marshal(frame)
-		if err != nil {
-			return err
-		}
-		if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
-			return err
-		}
-		sent[attempt.ID] = struct{}{}
-	}
-	return nil
-}
-
 func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysId string) {
 	protocol, token, ok := wsticket.FromSubprotocols(r)
 	if !ok {
@@ -457,33 +416,7 @@ func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysI
 		return
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "node channel closed") }()
-	ctx := conn.CloseRead(r.Context())
-	poolID, err := t.svc.ResolveSystemPool(ctx, sysId)
-	if err != nil {
-		_ = conn.Close(websocket.StatusInternalError, "offer projection failed")
-		return
-	}
-	var sequence int64
-	sent := make(map[string]struct{})
-	if err := writeOfferFrames(ctx, conn, t.svc, sysId, &poolID, &sequence, sent); err != nil {
-		_ = conn.Close(websocket.StatusInternalError, "offer projection failed")
-		return
-	}
-	ticker := time.NewTicker(t.svc.ChannelPollInterval())
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := conn.Ping(ctx); err != nil {
-				return
-			}
-			if err := writeOfferFrames(ctx, conn, t.svc, sysId, &poolID, &sequence, sent); err != nil {
-				return
-			}
-		}
-	}
+	t.serveNodeChannel(conn.CloseRead(r.Context()), conn, sysId)
 }
 
 var _ nodehttp.ServerInterface = (*transport)(nil)
