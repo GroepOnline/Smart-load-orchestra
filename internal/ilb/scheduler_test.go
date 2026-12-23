@@ -302,8 +302,8 @@ func TestHysteresisPenalizesEscalatedScore(t *testing.T) {
 		t.Fatalf("hysteresis did not penalize: %d >= %d",
 			withPenalty.Chosen.ScoreMicro, withoutPenalty.Chosen.ScoreMicro)
 	}
-	if withPenalty.Chosen.Subscores["tier_penalty"] != 50_000 {
-		t.Fatalf("tier penalty = %d", withPenalty.Chosen.Subscores["tier_penalty"])
+	if withPenalty.Chosen.Subscores.TierPenalty != 50_000 {
+		t.Fatalf("tier penalty = %d", withPenalty.Chosen.Subscores.TierPenalty)
 	}
 }
 

@@ -5,49 +5,52 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "9ee532185ebb9f77a8ed37c9236dd2142cae98f8",
-  "base_tree_sha": "8cb671f08e733248c1d93c15fc1cb98d5a2d0a2b",
-  "diff_digest_sha256": "94ceb0b88d6f66abf87c794d96ac5c178eb791db966d3cff0eeaf85fd2e0bc60",
+  "base_sha": "a22e4631d126ff2dddf54616eae7e428f31d0ea5",
+  "base_tree_sha": "f54106a92c89e11a9c1edaa2beb44ec17caf141b",
+  "diff_digest_sha256": "23946234d4b5f1f8220d77f3c75789ae3455828949c0bb01562fc247e74bbcab",
   "checks": [
+    "domain-proof",
     "go-build",
+    "go-test-race",
     "go-vet",
     "gofmt",
-    "tooling-hygiene",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-cluster",
     "verify-lint",
     "verify-openapi",
-    "verify-security",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/verify.yml",
+      "path": "internal/control/rules.go",
       "status": "M",
-      "sha256": "bdd37ca7d98ffc33f1e9b0033f5a14d8d89f2963e0f42849239ee23774b388a0"
+      "sha256": "66621dd533b348ecc9e645ab309b290408c7c38e897d6c45f93723d6c5422c87"
     },
     {
-      "path": "GNUmakefile",
+      "path": "internal/ilb/scheduler_test.go",
       "status": "M",
-      "sha256": "f75cfa70cca2bfbb97da556a9b5d912f33a9e2d432ab04f6b2f95a61c09228df"
+      "sha256": "42626de69796388aa3d3dfe2d7c81ff36c6c23bbca843fa351fbbd45845723c1"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
+      "path": "internal/ilb/scorer.go",
       "status": "M",
-      "sha256": "688b066f9b5cf6186c4f9ffe12205f0c6d2282c158b492a76c43f27a30c2227e"
+      "sha256": "1aa8a927f13d40cd085554e5db680c69c344a1f5329469f673397df4175a4228"
     },
     {
-      "path": "tools/cmd/slo-tool/release_checks_test.go",
+      "path": "internal/ilb/scorer_test.go",
       "status": "M",
-      "sha256": "d545dabf5149b34eceefd8824c23455501838425b3a16c3cdafa3e8433ef11b6"
+      "sha256": "38255f67b0ee55baebf218f382732d81d2aeba34ec2e67fff2525006c8d02082"
     },
     {
-      "path": "tools/internal/learnlog/learnlog_test.go",
+      "path": "internal/ilb/types.go",
       "status": "M",
-      "sha256": "8ad4cfcb87c7b75984463b813223006b8f4c86203e6a3b69ab04162fe0904ec5"
+      "sha256": "5a7a5812981cecf6e9e2584e8cf5ab0d15124b4d211e3b701b06e186ae192f27"
     },
     {
-      "path": "tools/verify-cluster-profile.sh",
+      "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "17edbb45b20db9f9c44bb35b1722e1677d5f67ecf7f21984d1dd04fe183fa79c"
+      "sha256": "db8e35b25ee73ed185d9a2a1577b5a8e5bbf05b4099a65bc88c4ea936af24153"
     }
   ],
   "proof_artifacts": [
