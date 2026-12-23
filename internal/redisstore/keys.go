@@ -197,6 +197,17 @@ func DeadLetterIndexKey(subID string) (string, error) {
 	return base + ":idx", nil
 }
 
+// DeadLetterIndexReadyKey returns the same-slot readiness marker key
+// "{dlq:<subId>}:idx:ready" indicating that "{dlq:<subId>}:idx" contains
+// every entry stored in "{dlq:<subId>}".
+func DeadLetterIndexReadyKey(subID string) (string, error) {
+	idxKey, err := DeadLetterIndexKey(subID)
+	if err != nil {
+		return "", err
+	}
+	return idxKey + ":ready", nil
+}
+
 // HashTag extracts the {tag} a key is routed on: the substring between the
 // first '{' and the first '}' after it, when non-empty; otherwise the key.
 func HashTag(key string) string {
