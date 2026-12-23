@@ -529,7 +529,7 @@ func TestWriteOfferFramesPrunesStaleSentIDs(t *testing.T) {
 
 		curPool := poolID
 		var seq int64
-		sent := make(map[string]struct{})
+		sent := make(map[string]int64)
 		ioTimeout := 200 * time.Millisecond
 
 		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, &curPool, &seq, sent, ioTimeout); err != nil {
@@ -616,5 +616,186 @@ func TestWriteOfferFramesPrunesStaleSentIDs(t *testing.T) {
 
 	if err := <-step3Done; err != nil {
 		t.Fatalf("step3: %v", err)
+	}
+}
+
+func TestWriteOfferFramesRetainsSentIDsAcrossPageShift(t *testing.T) {
+	env := newNodeTestEnv(t)
+	env.svc.cfg.ChannelPageLimit = 1
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	offerWithTTL := func(attemptID string, ttl time.Duration) {
+		t.Helper()
+		_, err := env.store.OfferAttempt(ctx, redisstore.OfferAttemptInput{
+			PoolID: poolID, SystemID: sysID, AttemptID: attemptID, JobID: env.id(t, domain.KindJob),
+			HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
+			Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 100}, AcceptTTL: ttl,
+		}, redisstore.Pin{})
+		if err != nil {
+			t.Fatalf("offer %s: %v", attemptID, err)
+		}
+	}
+
+	attA := env.id(t, domain.KindAttempt)
+	attB := env.id(t, domain.KindAttempt)
+	offerWithTTL(attA, 60*time.Second)
+
+	step1Done := make(chan error, 1)
+	step2Ready := make(chan struct{})
+	step2Done := make(chan error, 1)
+	step3Ready := make(chan struct{})
+	step3Done := make(chan error, 1)
+	step4Ready := make(chan struct{})
+	step4Done := make(chan error, 1)
+	step5Ready := make(chan struct{})
+	step5Done := make(chan error, 1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			step1Done <- err
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+
+		curPool := poolID
+		var seq int64
+		sent := make(map[string]int64)
+		ioTimeout := 200 * time.Millisecond
+
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, &curPool, &seq, sent, ioTimeout); err != nil {
+			step1Done <- err
+			return
+		}
+		if seq != 1 {
+			step1Done <- errors.New("expected seq=1 after sending attA")
+			return
+		}
+		step1Done <- nil
+
+		<-step2Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, &curPool, &seq, sent, ioTimeout); err != nil {
+			step2Done <- err
+			return
+		}
+		if seq != 2 {
+			step2Done <- errors.New("expected seq=2 after sending attB")
+			return
+		}
+		if _, ok := sent[attA]; !ok {
+			step2Done <- errors.New("expected attA to remain in sent while pushed past page limit")
+			return
+		}
+		if _, ok := sent[attB]; !ok {
+			step2Done <- errors.New("expected attB in sent")
+			return
+		}
+		step2Done <- nil
+
+		<-step3Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, &curPool, &seq, sent, ioTimeout); err != nil {
+			step3Done <- err
+			return
+		}
+		if seq != 2 {
+			step3Done <- errors.New("expected attA not to be re-sent when returning to page")
+			return
+		}
+		if _, ok := sent[attA]; !ok {
+			step3Done <- errors.New("expected attA still in sent")
+			return
+		}
+		step3Done <- nil
+
+		<-step4Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, &curPool, &seq, sent, ioTimeout); err != nil {
+			step4Done <- err
+			return
+		}
+		if seq != 2 {
+			step4Done <- errors.New("expected no duplicate frame after clock advance")
+			return
+		}
+		if _, ok := sent[attB]; ok {
+			step4Done <- errors.New("expected expired attB to be pruned even when page is full")
+			return
+		}
+		if _, ok := sent[attA]; !ok {
+			step4Done <- errors.New("expected unexpired attA to remain in sent")
+			return
+		}
+		step4Done <- nil
+
+		<-step5Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, &curPool, &seq, sent, ioTimeout); err != nil {
+			step5Done <- err
+			return
+		}
+		if len(sent) != 0 {
+			step5Done <- errors.New("expected sent to be cleared once no offers remain")
+			return
+		}
+		step5Done <- nil
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	_, frame1, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read frame1: %v", err)
+	}
+	if !bytes.Contains(frame1, []byte(attA)) {
+		t.Fatalf("frame1 = %s, want %s", frame1, attA)
+	}
+	if err := <-step1Done; err != nil {
+		t.Fatalf("step1: %v", err)
+	}
+
+	// Offer attB with an earlier deadline so it sorts ahead of attA and pushes attA past the 1-item page.
+	offerWithTTL(attB, 30*time.Second)
+	close(step2Ready)
+
+	_, frame2, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read frame2: %v", err)
+	}
+	if !bytes.Contains(frame2, []byte(attB)) {
+		t.Fatalf("frame2 = %s, want %s", frame2, attB)
+	}
+	if err := <-step2Done; err != nil {
+		t.Fatalf("step2: %v", err)
+	}
+
+	// Claim attB so attA returns to the 1-item page; attA must not be re-delivered.
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-page-shift-b", []byte(`{"attempt_id":"`+attB+`"}`), attB); err != nil {
+		t.Fatalf("claim attB: %v", err)
+	}
+	close(step3Ready)
+	if err := <-step3Done; err != nil {
+		t.Fatalf("step3: %v", err)
+	}
+
+	// Advance past attB's original offer deadline while attA still fills the 1-item page.
+	env.clock.Advance(31 * time.Second)
+	close(step4Ready)
+	if err := <-step4Done; err != nil {
+		t.Fatalf("step4: %v", err)
+	}
+
+	// Claim attA so the offer set becomes empty and sent is cleared.
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-page-shift-a", []byte(`{"attempt_id":"`+attA+`"}`), attA); err != nil {
+		t.Fatalf("claim attA: %v", err)
+	}
+	close(step5Ready)
+	if err := <-step5Done; err != nil {
+		t.Fatalf("step5: %v", err)
 	}
 }

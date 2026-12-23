@@ -38,26 +38,35 @@ func pingNodeConn(ctx context.Context, conn *websocket.Conn, timeout time.Durati
 	return conn.Ping(pingCtx)
 }
 
-func pruneSentOffers(sent map[string]struct{}, attempts []Attempt) {
+func pruneSentOffers(sent map[string]int64, attempts []Attempt, pageLimit int, nowMs int64) {
 	if len(sent) == 0 {
 		return
 	}
-	if len(attempts) == 0 {
-		clear(sent)
+	if len(attempts) < pageLimit {
+		if len(attempts) == 0 {
+			clear(sent)
+			return
+		}
+		active := make(map[string]struct{}, len(attempts))
+		for _, attempt := range attempts {
+			active[attempt.ID] = struct{}{}
+		}
+		for id := range sent {
+			if _, ok := active[id]; !ok {
+				delete(sent, id)
+			}
+		}
 		return
 	}
-	active := make(map[string]struct{}, len(attempts))
-	for _, attempt := range attempts {
-		active[attempt.ID] = struct{}{}
-	}
-	for id := range sent {
-		if _, ok := active[id]; !ok {
+	for id, expiresAtMs := range sent {
+		if expiresAtMs > 0 && expiresAtMs <= nowMs {
 			delete(sent, id)
 		}
 	}
 }
 
-func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, poolID *string, sequence *int64, sent map[string]struct{}, ioTimeout time.Duration) error {
+func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, poolID *string, sequence *int64, sent map[string]int64, ioTimeout time.Duration) error {
+	nowMs := svc.deps.Store.NowMs()
 	attempts, err := svc.OfferedAttemptsInPool(ctx, *poolID, sysID)
 	if err != nil {
 		nextPoolID, poolErr := svc.ResolveSystemPool(ctx, sysID)
@@ -78,7 +87,7 @@ func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, s
 			return err
 		}
 	}
-	pruneSentOffers(sent, attempts)
+	pruneSentOffers(sent, attempts, svc.cfg.ChannelPageLimit, nowMs)
 	for _, attempt := range attempts {
 		if _, ok := sent[attempt.ID]; ok {
 			continue
@@ -96,7 +105,7 @@ func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, s
 			_ = conn.CloseNow()
 			return err
 		}
-		sent[attempt.ID] = struct{}{}
+		sent[attempt.ID] = attempt.LeaseExpiresAtMs
 	}
 	return nil
 }
@@ -127,7 +136,7 @@ func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysI
 	pollInterval := t.svc.ChannelPollInterval()
 	ioTimeout := nodeWSIOTimeout(pollInterval)
 	var sequence int64
-	sent := make(map[string]struct{})
+	sent := make(map[string]int64)
 	if err := writeOfferFrames(ctx, conn, t.svc, sysId, &poolID, &sequence, sent, ioTimeout); err != nil {
 		return
 	}
