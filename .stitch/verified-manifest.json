@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "639e1f1257fe0871c9b00b30d3c72a12672df37e",
-  "base_tree_sha": "555ec1fdd128d5545580fed4f47577eb9570764f",
-  "diff_digest_sha256": "1cb2320f6b110308484700bfb700cefaa2dc5e6752f3a8d66bd547064862b23e",
+  "base_sha": "7ef8ed1a132b63b51007ca570d97cbef655561a8",
+  "base_tree_sha": "aeb9b7e8009f3f24d820ec38603447906c797d84",
+  "diff_digest_sha256": "535e8a47d068627b799b99c50c4028b01808502da368944f0ac0fe72b9da2194",
   "checks": [
     "domain-proof",
     "go-build",
@@ -15,34 +15,20 @@
     "go-vet",
     "gofmt",
     "govulncheck",
+    "secret-hygiene",
     "verify-lint",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/ilb/detmath.go",
+      "path": ".github/workflows/hygiene.yml",
       "status": "M",
-      "sha256": "64350fba47cad5d9127729a308582bec2da6bc4a802bb10e54cefbf3d1fff088"
+      "sha256": "63b501c5ecedab303b8196887cd7338d62bedc4b43adb9bf77cea239d5427af1"
     },
     {
-      "path": "internal/ilb/detmath_test.go",
+      "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "e1044b5b320e5aed7be290317050c002470aa85db7a8affe2e2cb47c03886384"
-    },
-    {
-      "path": "internal/ilb/scheduler.go",
-      "status": "M",
-      "sha256": "0d3c95a53394bf28c0a6441fa539c3a425c88768ba6ba1b721edf4d6364c1cce"
-    },
-    {
-      "path": "internal/ilb/scheduler_test.go",
-      "status": "M",
-      "sha256": "9143e68c12de372461e8d2cf22398d8fcacaa1936326ff7a37fdc0b8926c4e6e"
-    },
-    {
-      "path": "internal/ilb/scorer.go",
-      "status": "M",
-      "sha256": "ad8b0f873eff3f3747b47d787c1f34416aee3496884e1e674179003512e69793"
+      "sha256": "0e1025aba19dd7aba1a6c8fa14132cfd874474973f0b75203f1a3b358ffd645c"
     }
   ],
   "proof_artifacts": [
