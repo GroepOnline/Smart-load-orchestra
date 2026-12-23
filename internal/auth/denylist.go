@@ -56,8 +56,9 @@ func (d *RevocationDenylist) RevokeSubject(sub string, ttl time.Duration) {
 		}
 		return
 	}
-	d.evictIfFullLocked()
-	d.subjects[sub] = exp
+	if d.evictForIncomingLocked(exp) {
+		d.subjects[sub] = exp
+	}
 }
 
 // RevokeJTI marks jti as revoked until now + ttl.
@@ -78,8 +79,9 @@ func (d *RevocationDenylist) RevokeJTI(jti string, ttl time.Duration) {
 		}
 		return
 	}
-	d.evictIfFullLocked()
-	d.jtis[jti] = exp
+	if d.evictForIncomingLocked(exp) {
+		d.jtis[jti] = exp
+	}
 }
 
 // IsRevoked reports whether either sub or jti is actively revoked at the current time.
@@ -132,30 +134,41 @@ func (d *RevocationDenylist) pruneLocked(now time.Time) {
 	}
 }
 
-func (d *RevocationDenylist) evictIfFullLocked() {
+// evictForIncomingLocked ensures capacity for a new entry expiring at incomingExp.
+// When at capacity, it evicts the earliest-expiring active entry only if incomingExp
+// expires strictly later, preserving longer-lived revocations.
+func (d *RevocationDenylist) evictForIncomingLocked(incomingExp time.Time) bool {
 	if len(d.subjects)+len(d.jtis) < d.maxEntries {
-		return
+		return true
 	}
-	// Evict the entry closest to expiry to preserve the longest-lived active revocations.
+	isSub, minKey, minExp, ok := d.earliestExpiryLocked()
+	if !ok || !incomingExp.After(minExp) {
+		return false
+	}
+	if isSub {
+		delete(d.subjects, minKey)
+	} else {
+		delete(d.jtis, minKey)
+	}
+	return true
+}
+
+func (d *RevocationDenylist) earliestExpiryLocked() (bool, string, time.Time, bool) {
 	var (
-		foundSub bool
-		foundJTI bool
-		minKey   string
-		minExp   time.Time
+		found bool
+		isSub bool
+		key   string
+		minT  time.Time
 	)
 	for k, exp := range d.subjects {
-		if (!foundSub && !foundJTI) || exp.Before(minExp) {
-			foundSub, foundJTI, minKey, minExp = true, false, k, exp
+		if !found || exp.Before(minT) {
+			found, isSub, key, minT = true, true, k, exp
 		}
 	}
 	for k, exp := range d.jtis {
-		if (!foundSub && !foundJTI) || exp.Before(minExp) {
-			foundSub, foundJTI, minKey, minExp = false, true, k, exp
+		if !found || exp.Before(minT) {
+			found, isSub, key, minT = true, false, k, exp
 		}
 	}
-	if foundSub {
-		delete(d.subjects, minKey)
-	} else if foundJTI {
-		delete(d.jtis, minKey)
-	}
+	return isSub, key, minT, found
 }

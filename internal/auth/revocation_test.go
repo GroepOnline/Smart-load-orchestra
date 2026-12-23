@@ -198,3 +198,94 @@ func TestRevocationDenylistBoundedCapacity(t *testing.T) {
 		t.Fatal("expected all 3 active entries to remain revoked when re-revoking jti at capacity")
 	}
 }
+
+func TestRevocationDenylistPreservesLongerLivedAtCapacity(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	d := NewRevocationDenylist(2, func() time.Time { return now })
+
+	d.RevokeSubject("sub_1h", 1*time.Hour)
+	d.RevokeJTI("jti_2h", 2*time.Hour)
+
+	// Incoming revocations that expire sooner (or no later) than existing entries
+	// must be dropped rather than displacing longer-lived active revocations.
+	d.RevokeSubject("sub_short", 5*time.Minute)
+	d.RevokeJTI("jti_short", 10*time.Minute)
+	d.RevokeSubject("sub_tie", 1*time.Hour)
+
+	if d.Len() != 2 {
+		t.Fatalf("expected denylist len == 2, got %d", d.Len())
+	}
+	if !d.IsRevoked("sub_1h", "") || !d.IsRevoked("", "jti_2h") {
+		t.Fatal("expected existing longer-lived revocations to remain active")
+	}
+	if d.IsRevoked("sub_short", "") || d.IsRevoked("", "jti_short") || d.IsRevoked("sub_tie", "") {
+		t.Fatal("expected shorter-or-equal incoming revocations to be dropped at capacity")
+	}
+
+	// A strictly longer-lived incoming revocation evicts the earliest-expiring entry (sub_1h).
+	d.RevokeSubject("sub_3h", 3*time.Hour)
+	if d.Len() != 2 {
+		t.Fatalf("expected denylist len == 2 after longer-lived admission, got %d", d.Len())
+	}
+	if d.IsRevoked("sub_1h", "") {
+		t.Fatal("expected earliest-expiring entry sub_1h to be evicted")
+	}
+	if !d.IsRevoked("", "jti_2h") || !d.IsRevoked("sub_3h", "") {
+		t.Fatal("expected longest-lived entries jti_2h and sub_3h to remain revoked")
+	}
+}
+
+func TestLifecycleWebhookReplayCacheFailClosedAtCapacity(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("slo-replay-cap-secret-32-bytes!!"))
+
+	denylist := NewRevocationDenylist(16, nowFn)
+	whHandler, err := NewLifecycleWebhookHandler(LifecycleWebhookConfig{
+		Secrets:               []string{secret},
+		Denylist:              denylist,
+		RevocationTTL:         10 * time.Minute,
+		ReplayCacheMaxEntries: 2,
+		Now:                   nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewLifecycleWebhookHandler: %v", err)
+	}
+
+	deliver := func(id, acct string) *httptest.ResponseRecorder {
+		body := []byte(fmt.Sprintf(`{"type":"account.suspended","data":{"accountId":%q}}`, acct))
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/auth-lifecycle", bytes.NewReader(body))
+		req.Header = signSLOStandardWebhook(t, id, now.Unix(), body, secret)
+		rec := httptest.NewRecorder()
+		whHandler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := deliver("msg_cap_1", "acct_1"); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for msg_cap_1, got %d", rec.Code)
+	}
+	if rec := deliver("msg_cap_2", "acct_2"); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for msg_cap_2, got %d", rec.Code)
+	}
+
+	// Cache is now full of unexpired IDs: a third distinct ID must fail closed
+	// without clearing previously recorded IDs.
+	if rec := deliver("msg_cap_3", "acct_3"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when replay cache is saturated, got %d", rec.Code)
+	}
+	if denylist.IsRevoked("acct_3", "") {
+		t.Fatal("saturated replay cache must reject before mutating denylist")
+	}
+	if rec := deliver("msg_cap_1", "acct_1"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on replay of msg_cap_1 after saturation, got %d", rec.Code)
+	}
+
+	// Once recorded replay IDs expire, pruning frees capacity and new IDs succeed.
+	now = now.Add(defaultWebhookReplayTTL + time.Second)
+	if rec := deliver("msg_cap_3", "acct_3"); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for msg_cap_3 after replay TTL expiry, got %d", rec.Code)
+	}
+	if !denylist.IsRevoked("acct_3", "") {
+		t.Fatal("expected acct_3 to be revoked once replay cache pruned expired entries")
+	}
+}

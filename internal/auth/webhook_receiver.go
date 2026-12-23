@@ -76,7 +76,7 @@ func (s *webhookReplayStore) checkAndRecord(id string, now time.Time) bool {
 			}
 		}
 		if len(s.entries) >= s.cap {
-			s.entries = make(map[string]time.Time, min(s.cap, 64))
+			return false
 		}
 	}
 	s.entries[id] = now.Add(s.ttl)
