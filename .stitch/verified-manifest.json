@@ -7,27 +7,26 @@
   "base_ref": "origin/main",
   "base_sha": "639e1f1257fe0871c9b00b30d3c72a12672df37e",
   "base_tree_sha": "555ec1fdd128d5545580fed4f47577eb9570764f",
-  "diff_digest_sha256": "2605faeb3d7291308b9e02bf62b251d30a571eb0a4a63a0f0968ec765758b58d",
+  "diff_digest_sha256": "8686575fc282b310183ef6cd0c6abf91c36fda28316523760c5c7c3bcce50f9f",
   "checks": [
+    "check-file-budgets",
+    "check-no-new-python",
     "go-build",
     "go-vet",
     "gofmt",
-    "tooling-hygiene",
     "verify-lint",
-    "verify-openapi",
-    "verify-security",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
       "path": "scripts/cloud-agent-chrome.sh",
       "status": "M",
-      "sha256": "5b2b7fe26e4f27c2c21d46c265b20bfe30bc9065304c4fb6b646e7058554d8b1"
+      "sha256": "1def7ac3690f436762b41c0fc3123d9591bcee6eb69bc316fa142ddf119c8faa"
     },
     {
       "path": "scripts/verify-gate.sh",
       "status": "M",
-      "sha256": "9d6c1e30d9c290586429749b4eb974267606353b589d8891e8e1461845b68cc7"
+      "sha256": "c4ac33ee846cd1002a511193437a0b339ad5052de233e678c5a877a3505a951c"
     },
     {
       "path": "tests/cloud_agent_chrome_test.go",
@@ -67,12 +66,17 @@
     {
       "path": "tools/internal/cloudchrome/archive.go",
       "status": "A",
-      "sha256": "4ac9d0c449cd1d10c03fa91f6a8774e226652ff307aa407e20c3abf4a80d33a7"
+      "sha256": "78b33c135d2de244b7a09871eaae76f55de6c5b87c8b039b326c6155944d5777"
     },
     {
       "path": "tools/internal/cloudchrome/cli.go",
       "status": "A",
-      "sha256": "f6530f4303c98145f702b4a7ba06a6e2ea2c2337e97aea4a777b2b0c3261c922"
+      "sha256": "6d80e330ac08882d7e477aa25e0075fef7e43cd18890e67063e5f7ef4221f67b"
+    },
+    {
+      "path": "tools/internal/cloudchrome/cloudchrome_regression_test.go",
+      "status": "A",
+      "sha256": "a6ee969e9fe77ea8305cea829c55313949939b8cccffba5bde357f94487b7c4d"
     },
     {
       "path": "tools/internal/cloudchrome/cloudchrome_test.go",
@@ -82,12 +86,12 @@
     {
       "path": "tools/internal/cloudchrome/proc.go",
       "status": "A",
-      "sha256": "6abc7e4fd7bcb13aef03977329775f37bb3b4af50df4e8a95b9cc0629445e908"
+      "sha256": "3f2d94968311a4eb598dae31cef43ee5613adb04cb3e94e87e5db07e762733e5"
     },
     {
       "path": "tools/internal/verifygate/checks.go",
       "status": "A",
-      "sha256": "b724ad816042475005216f7d86a3d4e0a6c325eede90bc00dff515b0418102d8"
+      "sha256": "38f1c1d68f49fa7d48703c2da78b5c0dda6cca4d99a1ccd1777fb7c9f559d662"
     },
     {
       "path": "tools/internal/verifygate/exec.go",
@@ -97,12 +101,17 @@
     {
       "path": "tools/internal/verifygate/gate.go",
       "status": "A",
-      "sha256": "8527d0ff88f108db99d0139004db0aa130c607afbdeb3a8db08883824b7a0870"
+      "sha256": "a9ceee8e841505acec4e0e732fb57a1846ca483232836720cf64b24a2e126f92"
     },
     {
       "path": "tools/internal/verifygate/receipts.go",
       "status": "A",
       "sha256": "b306a6328dd9a9e18a9c8bc62a39e82a5a7cd847b376b06ed0b1727544fb03c0"
+    },
+    {
+      "path": "tools/internal/verifygate/verifygate_regression_test.go",
+      "status": "A",
+      "sha256": "0d749aacf92bbb9e0e9307a2610a66f387782d4fab8c7f1fffbb6041e819e85f"
     },
     {
       "path": "tools/internal/verifygate/verifygate_test.go",

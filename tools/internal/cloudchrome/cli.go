@@ -171,7 +171,7 @@ exec %s \
 export CHEF_CHROME_USER_DATA_DIR="%s"
 export CHEF_CHROME_BIN="%s"
 export PLAYWRIGHT_CHROMIUM_USER_DATA_DIR="%s"
-`, cfg.Profile, cfg.ChromeBin, cfg.Profile)
+`, cfg.Profile, chromeTarget, cfg.Profile)
 	if err := os.WriteFile(cfg.EnvFile, []byte(envContent), 0o600); err != nil {
 		logErr(stderr, fmt.Sprintf("write envfile: %v", err))
 		return 1

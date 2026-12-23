@@ -144,6 +144,7 @@ func VerifyArchiveMembers(tarballPath, profileDir string) ([]string, error) {
 
 	tr := tar.NewReader(gz)
 	var problems []string
+	remaining := maxArchiveTotalBytes
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -154,12 +155,34 @@ func VerifyArchiveMembers(tarballPath, profileDir string) ([]string, error) {
 		}
 		if prob := validateTarHeader(hdr, profileDir); prob != "" {
 			problems = append(problems, prob)
+			continue
+		}
+		if hdr.Typeflag == tar.TypeReg {
+			if prob := verifyMemberSize(tr, hdr, &remaining); prob != "" {
+				problems = append(problems, prob)
+			}
 		}
 	}
 	if len(problems) > 10 {
 		problems = problems[:10]
 	}
 	return problems, nil
+}
+
+func verifyMemberSize(tr *tar.Reader, hdr *tar.Header, remaining *int64) string {
+	if hdr.Size < 0 || hdr.Size > maxArchiveMemberBytes {
+		return fmt.Sprintf("archive member %s exceeds maximum size of %d bytes", hdr.Name, maxArchiveMemberBytes)
+	}
+	if hdr.Size > *remaining {
+		return fmt.Sprintf("archive member %s exceeds maximum size of %d bytes (total limit)", hdr.Name, *remaining)
+	}
+	limit := min(maxArchiveMemberBytes, *remaining)
+	n, err := copyBounded(io.Discard, tr, limit)
+	if err != nil {
+		return fmt.Sprintf("%s: %v", hdr.Name, err)
+	}
+	*remaining -= n
+	return ""
 }
 
 // Maximum extracted file size (256 MiB) and total profile size (1 GiB) to guard against decompression bombs.
@@ -186,7 +209,33 @@ func validateTarHeader(hdr *tar.Header, profileDir string) string {
 	if !filepath.IsLocal(rel) {
 		return fmt.Sprintf("unsafe path: %s", hdr.Name)
 	}
-	return checkProfileIntermediateDirs(profileDir, parts[1:len(parts)-1])
+	if prob := checkProfileIntermediateDirs(profileDir, parts[1:len(parts)-1]); prob != "" {
+		return prob
+	}
+	return checkProfileFinalTarget(profileDir, parts[1:], hdr.Typeflag)
+}
+
+func checkProfileFinalTarget(profileDir string, relParts []string, typeflag byte) string {
+	cleanBase := filepath.Clean(profileDir)
+	prefix := cleanBase + string(os.PathSeparator)
+	dest := filepath.Clean(filepath.Join(append([]string{cleanBase}, relParts...)...))
+	if !strings.HasPrefix(dest, prefix) {
+		return fmt.Sprintf("unsafe path: %s", dest)
+	}
+	info, err := os.Lstat(dest)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ""
+		}
+		return fmt.Sprintf("cannot inspect profile path %s: %v", dest, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if typeflag == tar.TypeDir {
+			return fmt.Sprintf("symlinked profile directory in the way: %s", dest)
+		}
+		return fmt.Sprintf("symlinked profile path in the way: %s", dest)
+	}
+	return ""
 }
 
 func checkProfileIntermediateDirs(profileDir string, intermediate []string) string {
@@ -300,7 +349,20 @@ func writeExtractedFile(tr *tar.Reader, hdr *tar.Header, dest string, remaining 
 	if mode == 0 {
 		mode = 0o600
 	}
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if info, err := os.Lstat(dest); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlinked profile path in the way: %s", dest)
+		}
+		if info.IsDir() {
+			return fmt.Errorf("profile path is a directory: %s", dest)
+		}
+		if err := os.Remove(dest); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}

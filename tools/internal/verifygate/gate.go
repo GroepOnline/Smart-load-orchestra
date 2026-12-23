@@ -176,7 +176,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 }
 
 func executeGateChecks(root string, env []string, opts runOptions, stdout, stderr io.Writer) (string, error) {
-	checks := []string{"gofmt", "go-vet", "go-build", "go-test-race", "govulncheck", "secret-hygiene"}
+	checks := []string{"gofmt", "go-vet", "go-build"}
 	if err := checkGofmt(root, env, stdout); err != nil {
 		return "", err
 	}
@@ -193,13 +193,15 @@ func executeGateChecks(root string, env []string, opts runOptions, stdout, stder
 			return "", fmt.Errorf("make verify-unit-pbt-cov failed: %w", err)
 		}
 		checks = append(checks, "verify-unit-pbt-cov")
+		_, _ = fmt.Fprintln(stdout, "PASS: verify-unit-pbt-cov")
 	} else {
 		cgoEnv := append(append([]string{}, env...), "CGO_ENABLED=1")
 		if err := runStreaming(root, cgoEnv, stdout, stderr, "go", "test", "-race", "-count=1", "./..."); err != nil {
 			return "", fmt.Errorf("go test -race failed: %w", err)
 		}
+		checks = append(checks, "go-test-race")
+		_, _ = fmt.Fprintln(stdout, "PASS: go-test-race")
 	}
-	_, _ = fmt.Fprintln(stdout, "PASS: go-test-race")
 
 	if isDirPath(filepath.Join(root, "internal/ilb")) && isDirPath(filepath.Join(root, "internal/bootstrap")) && isDirPath(filepath.Join(root, "tests")) {
 		if err := checkDomainProof(root, env, stdout, stderr); err != nil {
@@ -210,9 +212,11 @@ func executeGateChecks(root string, env []string, opts runOptions, stdout, stder
 	if err := checkGovulncheck(root, env, stdout, stderr); err != nil {
 		return "", err
 	}
+	checks = append(checks, "govulncheck")
 	if err := checkSecretsAndHygiene(root, env, stdout, stderr); err != nil {
 		return "", err
 	}
+	checks = append(checks, "secret-hygiene")
 	if hasMakefile {
 		extra, err := runMakefilePhases(root, env, opts, stdout, stderr)
 		if err != nil {

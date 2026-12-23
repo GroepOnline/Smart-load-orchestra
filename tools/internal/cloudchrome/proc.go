@@ -75,9 +75,12 @@ func extractChromeDir(cmdlinePath string) (string, bool) {
 	if len(argv) == 0 || shouldSkipProcess(argv) || !looksLikeChrome(argv) {
 		return "", false
 	}
-	for _, arg := range argv {
+	for i, arg := range argv {
 		if value, ok := strings.CutPrefix(arg, userDataDirFlag); ok && value != "" {
 			return value, true
+		}
+		if arg == "--user-data-dir" && i+1 < len(argv) && argv[i+1] != "" {
+			return argv[i+1], true
 		}
 	}
 	return "", false
@@ -95,10 +98,23 @@ func parseCmdline(raw []byte) []string {
 }
 
 func shouldSkipProcess(argv []string) bool {
-	joined := strings.Join(argv, " ")
-	for _, skip := range skipProcessSubstrings {
-		if strings.Contains(joined, skip) {
-			return true
+	skipNext := false
+	for _, arg := range argv {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if arg == "--user-data-dir" {
+			skipNext = true
+			continue
+		}
+		if strings.HasPrefix(arg, userDataDirFlag) {
+			continue
+		}
+		for _, skip := range skipProcessSubstrings {
+			if strings.Contains(arg, skip) {
+				return true
+			}
 		}
 	}
 	return false

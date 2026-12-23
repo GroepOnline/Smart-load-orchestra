@@ -169,7 +169,10 @@ func scanFilesForPatterns(root string, files []string) error {
 	for _, rel := range files {
 		sHits, cHits, err := scanSingleFile(filepath.Join(root, rel), rel)
 		if err != nil {
-			continue
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("secret/conflict scanner failed on %s: %w", rel, err)
 		}
 		secretHits = append(secretHits, sHits...)
 		conflictHits = append(conflictHits, cHits...)
@@ -201,6 +204,9 @@ func scanSingleFile(absPath, relPath string) ([]string, []string, error) {
 		if conflictPattern.MatchString(line) {
 			cHits = append(cHits, fmt.Sprintf("%s:%d:%s", relPath, lineNo, line))
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		return sHits, cHits, fmt.Errorf("scan lines: %w", err)
 	}
 	return sHits, cHits, nil
 }
