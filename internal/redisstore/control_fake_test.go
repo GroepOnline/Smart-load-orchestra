@@ -41,6 +41,8 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_job_concurrency_activate_migration": mirrorControlJobConcurrencyActivateMigration,
 	"control_job_index_backfill_entry":           mirrorControlJobIndexBackfillEntry,
 	"control_job_index_backfill_complete":        mirrorControlJobIndexBackfillComplete,
+	"control_pool_index_backfill_entry":          mirrorControlPoolIndexBackfillEntry,
+	"control_pool_index_prune":                   mirrorControlPoolIndexPrune,
 	"control_rule_version_put":                   mirrorControlRuleVersionPut,
 	"control_exl_acquire":                        mirrorControlExlAcquire,
 	"control_exl_acquire_next":                   mirrorControlExlAcquireNext,
@@ -1349,6 +1351,79 @@ func mirrorControlJobIndexBackfillComplete(f *fakeServer, keys, args []string) (
 	}
 	f.hash(keys[0])["__str__"] = "2"
 	return int64(1), nil
+}
+
+func mirrorControlPoolIndexBackfillEntry(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 2 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id, expectedPool := args[0], args[1]
+	if id == "" || expectedPool == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":ent:"+id)
+	if !ok || keys[1] != base+":idx:pool:"+expectedPool {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	raw, exists := fakeGet(f, keys[0], "payload")
+	if !exists || raw == "" {
+		return int64(0), nil
+	}
+	var decoded struct {
+		ID     string `json:"id"`
+		PoolID string `json:"pool_id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.ID != id || decoded.PoolID == "" {
+		return int64(3), nil
+	}
+	if decoded.PoolID != expectedPool {
+		return int64(2), nil
+	}
+	f.zset(keys[1])[id] = 0
+	return int64(1), nil
+}
+
+func mirrorControlPoolIndexPrune(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(keys) != len(args) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	poolID := args[0]
+	if poolID == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":idx:pool:"+poolID)
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	for i := 1; i < len(keys); i++ {
+		id := args[i]
+		if id == "" || keys[i] != base+":ent:"+id {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	var pruned int64
+	z := f.zset(keys[0])
+	for i := 1; i < len(keys); i++ {
+		id := args[i]
+		raw, exists := fakeGet(f, keys[i], "payload")
+		stillMember := false
+		if exists && raw != "" {
+			var decoded struct {
+				ID     string `json:"id"`
+				PoolID string `json:"pool_id"`
+			}
+			if err := json.Unmarshal([]byte(raw), &decoded); err == nil && decoded.ID == id && decoded.PoolID == poolID {
+				stillMember = true
+			}
+		}
+		if !stillMember {
+			if _, present := z[id]; present {
+				delete(z, id)
+				pruned++
+			}
+		}
+	}
+	return pruned, nil
 }
 
 func fakeMigrationConcurrencyKeyParts(key string) (string, bool) {

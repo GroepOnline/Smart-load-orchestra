@@ -290,6 +290,8 @@ func (s *Service) findFirstValidPoolRule(ctx context.Context, poolID string, can
 		if len(loaded) != len(chunk) {
 			return ilb.RuleInput{}, false, stale, fmt.Errorf("control: unexpected batch rule load count %d for %d ids", len(loaded), len(chunk))
 		}
+		var matched ilb.RuleInput
+		found := false
 		for i, entry := range loaded {
 			id := chunk[i]
 			if !entry.Found {
@@ -298,13 +300,22 @@ func (s *Service) findFirstValidPoolRule(ctx context.Context, poolID string, can
 			}
 			var r domain.Rule
 			if err := json.Unmarshal(entry.Payload, &r); err != nil {
-				return ilb.RuleInput{}, false, stale, fmt.Errorf("control: decode rule %q: %w", id, err)
+				if !found {
+					return ilb.RuleInput{}, false, stale, fmt.Errorf("control: decode rule %q: %w", id, err)
+				}
+				continue
 			}
 			if r.PoolID != poolID {
 				stale = append(stale, id)
 				continue
 			}
-			return toILBRule(r), true, stale, nil
+			if !found {
+				matched = toILBRule(r)
+				found = true
+			}
+		}
+		if found {
+			return matched, true, stale, nil
 		}
 	}
 	return ilb.RuleInput{}, false, stale, nil

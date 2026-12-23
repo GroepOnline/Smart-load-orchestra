@@ -18,8 +18,10 @@ const poolIndexBackfillMarkerVersion = "1"
 type PoolIndexMigrationReport struct {
 	ScannedSystems   int
 	IndexedSystems   int
+	SkippedSystems   int
 	ScannedRules     int
 	IndexedRules     int
+	SkippedRules     int
 	AlreadyCompleted bool
 }
 
@@ -92,17 +94,47 @@ func (s *EntityStore) ListSystemPoolIDs(ctx context.Context, poolID, cursor stri
 	return s.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
-// PruneSystemPoolIDs lazily removes stale system IDs from one same-slot pool
-// secondary index.
-func (s *EntityStore) PruneSystemPoolIDs(ctx context.Context, poolID string, systemIDs ...string) error {
-	if len(systemIDs) == 0 {
+func (s *EntityStore) prunePoolIndex(
+	ctx context.Context,
+	kind domain.EntityKind,
+	poolID string,
+	keyFn func(string) (string, error),
+	ids ...string,
+) error {
+	if len(ids) == 0 {
 		return nil
 	}
-	idxKey, err := SystemPoolIndexKey(poolID)
+	idxKey, err := keyFn(poolID)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.pruneIndexMembers(ctx, idxKey, systemIDs...)
+	for start := 0; start < len(ids); start += maxJobBatchLoadChunk {
+		end := min(start+maxJobBatchLoadChunk, len(ids))
+		chunk := ids[start:end]
+		keys := make([]string, 0, 1+len(chunk))
+		args := make([]any, 0, 1+len(chunk))
+		keys = append(keys, idxKey)
+		args = append(args, poolID)
+		for _, id := range chunk {
+			entKey, keyErr := EntitySlotKey(kind, id)
+			if keyErr != nil {
+				return fmt.Errorf("%w: %w", ErrBadInput, keyErr)
+			}
+			keys = append(keys, entKey)
+			args = append(args, id)
+		}
+		if _, err := s.pin.Run(ctx, ControlPoolIndexPrune, keys, args, s.writePin); err != nil {
+			return translateControl(err)
+		}
+	}
+	return nil
+}
+
+// PruneSystemPoolIDs atomically removes stale system IDs from one same-slot
+// pool secondary index, skipping any system whose live record currently
+// belongs to poolID.
+func (s *EntityStore) PruneSystemPoolIDs(ctx context.Context, poolID string, systemIDs ...string) error {
+	return s.prunePoolIndex(ctx, domain.KindSystem, poolID, SystemPoolIndexKey, systemIDs...)
 }
 
 // LoadSystemsBatch loads payload and revision for every system ID in ids using
@@ -134,17 +166,11 @@ func (s *EntityStore) ListRulePoolIDs(ctx context.Context, poolID, cursor string
 	return s.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
-// PruneRulePoolIDs lazily removes stale rule IDs from one same-slot pool
-// secondary index.
+// PruneRulePoolIDs atomically removes stale rule IDs from one same-slot pool
+// secondary index, skipping any rule whose live record currently belongs to
+// poolID.
 func (s *EntityStore) PruneRulePoolIDs(ctx context.Context, poolID string, ruleIDs ...string) error {
-	if len(ruleIDs) == 0 {
-		return nil
-	}
-	idxKey, err := RulePoolIndexKey(poolID)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrBadInput, err)
-	}
-	return s.pruneIndexMembers(ctx, idxKey, ruleIDs...)
+	return s.prunePoolIndex(ctx, domain.KindRule, poolID, RulePoolIndexKey, ruleIDs...)
 }
 
 // LoadRulesBatch loads payload and revision for every rule ID in ids using
@@ -183,42 +209,114 @@ func markPoolIndexBackfillComplete(ctx context.Context, s *EntityStore, key stri
 	return nil
 }
 
+const (
+	poolIndexBackfillDeleted int64 = 0
+	poolIndexBackfillIndexed int64 = 1
+	poolIndexBackfillRetry   int64 = 2
+	poolIndexBackfillSkipped int64 = 3
+)
+
+func (s *EntityStore) backfillOnePoolIndexEntry(
+	ctx context.Context,
+	kind domain.EntityKind,
+	raw json.RawMessage,
+	keyFn func(string) (string, error),
+) (indexed, skipped bool, err error) {
+	curRaw := raw
+	const maxAttempts = 3
+	var lastID string
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		var rec struct {
+			ID     string `json:"id"`
+			PoolID string `json:"pool_id"`
+		}
+		if decErr := json.Unmarshal(curRaw, &rec); decErr != nil {
+			return false, true, nil
+		}
+		if rec.ID == "" || rec.PoolID == "" {
+			return false, true, nil
+		}
+		lastID = rec.ID
+		entKey, keyErr := EntitySlotKey(kind, rec.ID)
+		if keyErr != nil {
+			return false, true, nil
+		}
+		idxKey, idxErr := keyFn(rec.PoolID)
+		if idxErr != nil {
+			return false, true, nil
+		}
+		reply, runErr := s.pin.Run(
+			ctx,
+			ControlPoolIndexBackfillEntry,
+			[]string{entKey, idxKey},
+			[]any{rec.ID, rec.PoolID},
+			s.writePin,
+		)
+		if runErr != nil {
+			return false, false, translateControl(runErr)
+		}
+		code, ok := reply.(int64)
+		if !ok {
+			return false, false, fmt.Errorf("redisstore: malformed pool index backfill reply %T", reply)
+		}
+		switch code {
+		case poolIndexBackfillDeleted:
+			return false, false, nil
+		case poolIndexBackfillIndexed:
+			return true, false, nil
+		case poolIndexBackfillSkipped:
+			return false, true, nil
+		case poolIndexBackfillRetry:
+			if attempt+1 == maxAttempts {
+				return false, false, fmt.Errorf("%w: %s %s changed pool concurrently during pool index backfill after %d attempts", ErrRevisionMismatch, kind, lastID, maxAttempts)
+			}
+			reloaded, _, loadErr := s.Load(ctx, kind, rec.ID)
+			if errors.Is(loadErr, ErrNotFound) {
+				return false, false, nil
+			}
+			if loadErr != nil {
+				return false, false, loadErr
+			}
+			curRaw = reloaded
+		default:
+			return false, false, fmt.Errorf("redisstore: unexpected pool index backfill reply code %d", code)
+		}
+	}
+	return false, false, fmt.Errorf("%w: %s %s changed pool concurrently during pool index backfill after %d attempts", ErrRevisionMismatch, kind, lastID, maxAttempts)
+}
+
 func (s *EntityStore) backfillKindPoolIndexes(
 	ctx context.Context,
 	kind domain.EntityKind,
 	completeKey string,
 	scanLimit int,
-	syncFn func(ctx context.Context, id, prevPoolID, nextPoolID string) error,
-) (scanned, indexed int, alreadyCompleted bool, err error) {
+	keyFn func(string) (string, error),
+) (scanned, indexed, skipped int, alreadyCompleted bool, err error) {
 	completed, err := poolIndexBackfillCompleted(ctx, s, completeKey)
 	if err != nil {
-		return 0, 0, false, err
+		return 0, 0, 0, false, err
 	}
 	if completed {
-		return 0, 0, true, nil
+		return 0, 0, 0, true, nil
 	}
 	cursor := ""
 	for {
 		raws, next, scanErr := s.Scan(ctx, kind, cursor, scanLimit)
 		if scanErr != nil {
-			return scanned, indexed, false, scanErr
+			return scanned, indexed, skipped, false, scanErr
 		}
 		for _, raw := range raws {
 			scanned++
-			var rec struct {
-				ID     string `json:"id"`
-				PoolID string `json:"pool_id"`
+			didIndex, didSkip, entryErr := s.backfillOnePoolIndexEntry(ctx, kind, raw, keyFn)
+			if entryErr != nil {
+				return scanned, indexed, skipped, false, entryErr
 			}
-			if decErr := json.Unmarshal(raw, &rec); decErr != nil {
-				return scanned, indexed, false, fmt.Errorf("%w: decode %s during pool index backfill: %v", ErrBadInput, kind, decErr)
+			if didIndex {
+				indexed++
 			}
-			if rec.ID == "" || rec.PoolID == "" {
-				return scanned, indexed, false, fmt.Errorf("%w: %s %q missing id or pool_id during pool index backfill", ErrBadInput, kind, rec.ID)
+			if didSkip {
+				skipped++
 			}
-			if syncErr := syncFn(ctx, rec.ID, "", rec.PoolID); syncErr != nil {
-				return scanned, indexed, false, syncErr
-			}
-			indexed++
 		}
 		if next == "" {
 			break
@@ -226,9 +324,9 @@ func (s *EntityStore) backfillKindPoolIndexes(
 		cursor = next
 	}
 	if err := markPoolIndexBackfillComplete(ctx, s, completeKey); err != nil {
-		return scanned, indexed, false, err
+		return scanned, indexed, skipped, false, err
 	}
-	return scanned, indexed, false, nil
+	return scanned, indexed, skipped, false, nil
 }
 
 // BackfillPoolIndexes performs a one-time idempotent startup backfill
@@ -240,19 +338,21 @@ func (s *EntityStore) BackfillPoolIndexes(ctx context.Context, scanLimit int) (P
 	if scanLimit < 1 {
 		return report, ErrBadInput
 	}
-	sysScanned, sysIndexed, sysDone, err := s.backfillKindPoolIndexes(
-		ctx, domain.KindSystem, SystemPoolIndexBackfillCompleteKey(), scanLimit, s.SyncSystemPoolIndex,
+	sysScanned, sysIndexed, sysSkipped, sysDone, err := s.backfillKindPoolIndexes(
+		ctx, domain.KindSystem, SystemPoolIndexBackfillCompleteKey(), scanLimit, SystemPoolIndexKey,
 	)
 	report.ScannedSystems = sysScanned
 	report.IndexedSystems = sysIndexed
+	report.SkippedSystems = sysSkipped
 	if err != nil {
 		return report, err
 	}
-	ruleScanned, ruleIndexed, ruleDone, err := s.backfillKindPoolIndexes(
-		ctx, domain.KindRule, RulePoolIndexBackfillCompleteKey(), scanLimit, s.SyncRulePoolIndex,
+	ruleScanned, ruleIndexed, ruleSkipped, ruleDone, err := s.backfillKindPoolIndexes(
+		ctx, domain.KindRule, RulePoolIndexBackfillCompleteKey(), scanLimit, RulePoolIndexKey,
 	)
 	report.ScannedRules = ruleScanned
 	report.IndexedRules = ruleIndexed
+	report.SkippedRules = ruleSkipped
 	if err != nil {
 		return report, err
 	}

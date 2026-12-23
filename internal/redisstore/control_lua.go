@@ -68,6 +68,12 @@ var controlJobIndexBackfillEntryLua string
 //go:embed lua/control_job_index_backfill_complete.lua
 var controlJobIndexBackfillCompleteLua string
 
+//go:embed lua/control_pool_index_backfill_entry.lua
+var controlPoolIndexBackfillEntryLua string
+
+//go:embed lua/control_pool_index_prune.lua
+var controlPoolIndexPruneLua string
+
 //go:embed lua/control_pr_admission_barrier_acquire.lua
 var controlPRAdmissionBarrierAcquireLua string
 
@@ -177,6 +183,10 @@ var (
 	ControlJobIndexBackfillEntry = newScript("control_job_index_backfill_entry", controlJobIndexBackfillEntryLua)
 	// ControlJobIndexBackfillComplete atomically publishes durable secondary-index backfill completion.
 	ControlJobIndexBackfillComplete = newScript("control_job_index_backfill_complete", controlJobIndexBackfillCompleteLua)
+	// ControlPoolIndexBackfillEntry atomically rechecks live pool_id before backfilling one pool secondary index entry.
+	ControlPoolIndexBackfillEntry = newScript("control_pool_index_backfill_entry", controlPoolIndexBackfillEntryLua)
+	// ControlPoolIndexPrune atomically prunes stale members from one pool secondary index unless live entity still belongs to the pool.
+	ControlPoolIndexPrune = newScript("control_pool_index_prune", controlPoolIndexPruneLua)
 	// ControlPRAdmissionBarrierAcquire atomically acquires or refreshes a pull-request admission barrier.
 	ControlPRAdmissionBarrierAcquire = newScript("control_pr_admission_barrier_acquire", controlPRAdmissionBarrierAcquireLua)
 	// ControlPRAdmissionBarrierRelease atomically releases a pull-request admission barrier.
@@ -246,6 +256,8 @@ var ControlScripts = []*Script{
 	ControlJobConcurrencyActivateMigration,
 	ControlJobIndexBackfillEntry,
 	ControlJobIndexBackfillComplete,
+	ControlPoolIndexBackfillEntry,
+	ControlPoolIndexPrune,
 	ControlPRAdmissionBarrierAcquire,
 	ControlPRAdmissionBarrierRelease,
 	ControlRuleVersionPut,

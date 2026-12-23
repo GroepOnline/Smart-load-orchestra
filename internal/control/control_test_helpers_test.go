@@ -1165,17 +1165,36 @@ func (m *memStore) LoadSystemsBatch(_ context.Context, ids []string) ([]redissto
 	return m.loadEntitiesBatch(domain.KindSystem, ids)
 }
 
+func (m *memStore) pruneMemPoolIdx(idx map[string]map[string]struct{}, kind domain.EntityKind, poolID string, ids ...string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	set := idx[poolID]
+	if set == nil {
+		return
+	}
+	bucket := m.entities[kind]
+	for _, id := range ids {
+		stillMember := false
+		if rec, ok := bucket[id]; ok {
+			var decoded struct {
+				ID     string `json:"id"`
+				PoolID string `json:"pool_id"`
+			}
+			if err := json.Unmarshal(rec.payload, &decoded); err == nil && decoded.ID == id && decoded.PoolID == poolID {
+				stillMember = true
+			}
+		}
+		if !stillMember {
+			delete(set, id)
+		}
+	}
+}
+
 func (m *memStore) PruneSystemPoolIDs(_ context.Context, poolID string, systemIDs ...string) error {
 	if _, err := redisstore.SystemPoolIndexKey(poolID); err != nil {
 		return redisstore.ErrBadInput
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if set := m.sysPoolIdx[poolID]; set != nil {
-		for _, id := range systemIDs {
-			delete(set, id)
-		}
-	}
+	m.pruneMemPoolIdx(m.sysPoolIdx, domain.KindSystem, poolID, systemIDs...)
 	return nil
 }
 
@@ -1200,13 +1219,7 @@ func (m *memStore) PruneRulePoolIDs(_ context.Context, poolID string, ruleIDs ..
 	if _, err := redisstore.RulePoolIndexKey(poolID); err != nil {
 		return redisstore.ErrBadInput
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if set := m.rulePoolIdx[poolID]; set != nil {
-		for _, id := range ruleIDs {
-			delete(set, id)
-		}
-	}
+	m.pruneMemPoolIdx(m.rulePoolIdx, domain.KindRule, poolID, ruleIDs...)
 	return nil
 }
 

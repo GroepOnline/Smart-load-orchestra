@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -326,6 +327,188 @@ func TestBackfillPoolIndexesIdempotentAndPartialRecovery(t *testing.T) {
 	}
 	if _, err := env.entities.BackfillPoolIndexes(ctx, 10); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("malformed marker err=%v, want ErrBadInput", err)
+	}
+}
+
+func TestBackfillPoolIndexesSkipsMalformedLegacyRecords(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	poolA := "pool_01J00000000000000000000001"
+	sysValid := "sys_01J00000000000000000000021"
+	sysBadJSON := "sys_01J00000000000000000000022"
+	sysNoPool := "sys_01J00000000000000000000023"
+	rulValid := "rul_01J00000000000000000000021"
+	rulNoPool := "rul_01J00000000000000000000022"
+
+	if err := env.entities.Create(ctx, domain.KindSystem, makeTestSystemPayload(t, sysValid, poolA)); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindRule, makeTestRulePayload(t, rulValid, poolA)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inject malformed legacy records directly into the entity hashes and primary kind indexes.
+	injectRaw := func(kind domain.EntityKind, id, payload string) {
+		t.Helper()
+		entKey, err := EntitySlotKey(kind, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idxKey, err := EntityIndexKey(kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.fake.mu.Lock()
+		env.fake.hash(entKey)["payload"] = payload
+		env.fake.hash(entKey)["rev"] = "1"
+		env.fake.zset(idxKey)[id] = 0
+		env.fake.mu.Unlock()
+	}
+	injectRaw(domain.KindSystem, sysBadJSON, "{not-json")
+	injectRaw(domain.KindSystem, sysNoPool, fmt.Sprintf(`{"id":%q,"revision":1,"status":"online"}`, sysNoPool))
+	injectRaw(domain.KindRule, rulNoPool, fmt.Sprintf(`{"id":%q,"revision":1,"when":{},"then":{}}`, rulNoPool))
+
+	report, err := env.entities.BackfillPoolIndexes(ctx, 10)
+	if err != nil {
+		t.Fatalf("BackfillPoolIndexes with malformed legacy records: %v", err)
+	}
+	if report.AlreadyCompleted || report.ScannedSystems != 3 || report.IndexedSystems != 1 || report.SkippedSystems != 2 ||
+		report.ScannedRules != 2 || report.IndexedRules != 1 || report.SkippedRules != 1 {
+		t.Fatalf("unexpected backfill report: %+v", report)
+	}
+	gotSys, _, err := env.entities.ListSystemPoolIDs(ctx, poolA, "", 10)
+	if err != nil || !slices.Equal(gotSys, []string{sysValid}) {
+		t.Fatalf("poolA systems=(%v, %v), want [%s]", gotSys, err, sysValid)
+	}
+	gotRules, _, err := env.entities.ListRulePoolIDs(ctx, poolA, "", 10)
+	if err != nil || !slices.Equal(gotRules, []string{rulValid}) {
+		t.Fatalf("poolA rules=(%v, %v), want [%s]", gotRules, err, rulValid)
+	}
+	// Completion markers must be written so subsequent startups short-circuit.
+	second, err := env.entities.BackfillPoolIndexes(ctx, 10)
+	if err != nil || !second.AlreadyCompleted {
+		t.Fatalf("second BackfillPoolIndexes=(%+v, %v), want AlreadyCompleted=true", second, err)
+	}
+}
+
+func TestBackfillPoolIndexesConcurrentMoveAndDeleteDoesNotPolluteOldPool(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	poolA := "pool_01J00000000000000000000001"
+	poolB := "pool_01J00000000000000000000002"
+	sysMove := "sys_01J00000000000000000000031"
+	sysDel := "sys_01J00000000000000000000032"
+
+	if err := env.entities.Create(ctx, domain.KindSystem, makeTestSystemPayload(t, sysMove, poolA)); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindSystem, makeTestSystemPayload(t, sysDel, poolA)); err != nil {
+		t.Fatal(err)
+	}
+
+	moveEntKey, err := EntitySlotKey(domain.KindSystem, sysMove)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delEntKey, err := EntitySlotKey(domain.KindSystem, sysDel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movedPayload := string(makeTestSystemPayload(t, sysMove, poolB))
+
+	// Simulate concurrent PutSystem (poolA -> poolB) and DeleteSystem landing
+	// after Scan read the old poolA snapshots, right before backfill indexes them.
+	transitioned := false
+	env.fake.mu.Lock()
+	env.fake.onCommand = func(args []string) {
+		if transitioned || len(args) < 2 {
+			return
+		}
+		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlPoolIndexBackfillEntry.SHA) {
+			transitioned = true
+			env.fake.hash(moveEntKey)["payload"] = movedPayload
+			env.fake.hash(moveEntKey)["rev"] = "2"
+			delete(env.fake.db, delEntKey)
+		}
+	}
+	env.fake.mu.Unlock()
+
+	report, err := env.entities.BackfillPoolIndexes(ctx, 10)
+	if err != nil {
+		t.Fatalf("BackfillPoolIndexes: %v", err)
+	}
+	if !transitioned {
+		t.Fatalf("expected backfill to invoke ControlPoolIndexBackfillEntry")
+	}
+	if report.ScannedSystems != 2 || report.IndexedSystems != 1 || report.SkippedSystems != 0 {
+		t.Fatalf("unexpected backfill report after concurrent move/delete: %+v", report)
+	}
+
+	gotA, _, err := env.entities.ListSystemPoolIDs(ctx, poolA, "", 10)
+	if err != nil || len(gotA) != 0 {
+		t.Fatalf("poolA systems=(%v, %v), want empty (moved/deleted systems must not pollute old pool)", gotA, err)
+	}
+	gotB, _, err := env.entities.ListSystemPoolIDs(ctx, poolB, "", 10)
+	if err != nil || !slices.Equal(gotB, []string{sysMove}) {
+		t.Fatalf("poolB systems=(%v, %v), want [%s]", gotB, err, sysMove)
+	}
+}
+
+func TestPrunePoolIDsSkipsLiveMemberConcurrentlyMovedBack(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	poolA := "pool_01J00000000000000000000001"
+	poolB := "pool_01J00000000000000000000002"
+	sysLive := "sys_01J00000000000000000000041"
+	sysOther := "sys_01J00000000000000000000042"
+	sysMissing := "sys_01J00000000000000000000043"
+
+	if err := env.entities.Create(ctx, domain.KindSystem, makeTestSystemPayload(t, sysLive, poolA)); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindSystem, makeTestSystemPayload(t, sysOther, poolB)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{sysLive, sysOther, sysMissing} {
+		if err := env.entities.SyncSystemPoolIndex(ctx, id, "", poolA); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// PruneSystemPoolIDs must remove sysOther (belongs to poolB) and sysMissing
+	// (deleted), while preserving sysLive (currently belongs to poolA).
+	if err := env.entities.PruneSystemPoolIDs(ctx, poolA, sysLive, sysOther, sysMissing); err != nil {
+		t.Fatalf("PruneSystemPoolIDs: %v", err)
+	}
+	gotSys, _, err := env.entities.ListSystemPoolIDs(ctx, poolA, "", 10)
+	if err != nil || !slices.Equal(gotSys, []string{sysLive}) {
+		t.Fatalf("poolA systems after race-safe prune=(%v, %v), want [%s]", gotSys, err, sysLive)
+	}
+
+	// Same check for rules.
+	rulLive := "rul_01J00000000000000000000041"
+	rulOther := "rul_01J00000000000000000000042"
+	rulMissing := "rul_01J00000000000000000000043"
+	if err := env.entities.Create(ctx, domain.KindRule, makeTestRulePayload(t, rulLive, poolA)); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindRule, makeTestRulePayload(t, rulOther, poolB)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{rulLive, rulOther, rulMissing} {
+		if err := env.entities.SyncRulePoolIndex(ctx, id, "", poolA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := env.entities.PruneRulePoolIDs(ctx, poolA, rulLive, rulOther, rulMissing); err != nil {
+		t.Fatalf("PruneRulePoolIDs: %v", err)
+	}
+	gotRules, _, err := env.entities.ListRulePoolIDs(ctx, poolA, "", 10)
+	if err != nil || !slices.Equal(gotRules, []string{rulLive}) {
+		t.Fatalf("poolA rules after race-safe prune=(%v, %v), want [%s]", gotRules, err, rulLive)
 	}
 }
 

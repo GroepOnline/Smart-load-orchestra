@@ -411,3 +411,61 @@ func TestMutationJournalReplayRuleDeleteAndSupersededRulePut(t *testing.T) {
 		t.Fatalf("ruleDelete replay left %v in poolB index", ids)
 	}
 }
+
+func TestMatchRuleForPoolPrunesTrailingStaleEntriesInChunk(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+
+	poolA, _, prf, _, _ := seedBasicInfra(t, h)
+	poolB, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "pool-b"}, domain.Pool{
+		Name:  "pool-b",
+		Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	validRule, _, err := h.svc.CreateRule(ctx, MutateOptions{IdempotencyKey: "r-valid"}, domain.Rule{
+		When: map[string]any{}, Then: map[string]any{}, PoolID: poolA.ID, ApplyProfile: prf.ID,
+		AllowedIsolation: []string{"moby-rootless"}, TierHysteresis: 0.3,
+		Weights: map[string]float64{"fit": 1}, PsiThresholds: map[string]float64{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPoolRule, _, err := h.svc.CreateRule(ctx, MutateOptions{IdempotencyKey: "r-other"}, domain.Rule{
+		When: map[string]any{}, Then: map[string]any{}, PoolID: poolB.ID, ApplyProfile: prf.ID,
+		AllowedIsolation: []string{"moby-rootless"}, TierHysteresis: 0.9,
+		Weights: map[string]float64{"fit": 1}, PsiThresholds: map[string]float64{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Inject stale rule IDs that sort AFTER validRule in poolA's rule index.
+	ghostRuleAfter := "rul_7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+	if err := h.store.SyncRulePoolIndex(ctx, ghostRuleAfter, "", poolA.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SyncRulePoolIndex(ctx, otherPoolRule.ID, "", poolA.ID); err != nil {
+		t.Fatal(err)
+	}
+	orderRaw, err := json.Marshal(RuleOrder{
+		RuleIDs: []string{validRule.ID, otherPoolRule.ID, ghostRuleAfter},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.CreateRuleOrder(ctx, orderRaw); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := h.svc.matchRuleForPool(ctx, poolA.ID)
+	if err != nil || got.TierHysteresis == nil || *got.TierHysteresis != 0.3 {
+		t.Fatalf("matchRuleForPool=(%+v, %v), want validRule hysteresis=0.3", got, err)
+	}
+	ids, _, err := h.store.ListRulePoolIDs(ctx, poolA.ID, "", 10)
+	if err != nil || !slices.Equal(ids, []string{validRule.ID}) {
+		t.Fatalf("poolA rule index after match=(%v, %v), want [%s] (trailing stale entries must be pruned)", ids, err, validRule.ID)
+	}
+}
