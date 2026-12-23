@@ -148,7 +148,16 @@ func verifyStandardWebhookRequest(
 		return "", errors.New("auth: missing v1 webhook-signature")
 	}
 	signedPayload := webhookID + "." + timestampStr + "." + string(rawBody)
-	matched := false
+	if !matchesStandardWebhookSignature(signedPayload, candidates, secrets) {
+		return "", errors.New("auth: invalid webhook signature")
+	}
+	if replay != nil && !replay.checkAndRecord(webhookID, now) {
+		return "", errors.New("auth: duplicate webhook-id replay")
+	}
+	return webhookID, nil
+}
+
+func matchesStandardWebhookSignature(signedPayload string, candidates [][]byte, secrets []string) bool {
 	for _, secret := range secrets {
 		key, err := decodeWebhookSecret(secret)
 		if err != nil || len(key) == 0 {
@@ -159,21 +168,11 @@ func verifyStandardWebhookRequest(
 		expected := mac.Sum(nil)
 		for _, candidate := range candidates {
 			if len(candidate) == len(expected) && subtle.ConstantTimeCompare(candidate, expected) == 1 {
-				matched = true
-				break
+				return true
 			}
 		}
-		if matched {
-			break
-		}
 	}
-	if !matched {
-		return "", errors.New("auth: invalid webhook signature")
-	}
-	if replay != nil && !replay.checkAndRecord(webhookID, now) {
-		return "", errors.New("auth: duplicate webhook-id replay")
-	}
-	return webhookID, nil
+	return false
 }
 
 type lifecycleWebhookPayload struct {
