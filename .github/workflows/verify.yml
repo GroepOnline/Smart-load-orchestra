@@ -162,6 +162,12 @@ jobs:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
+      - &ilb-autoresearch
+        name: Run deterministic ILB autoresearch gate
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: go run ./tools/ilb-autoresearch --deterministic-only --baseline configs/ilb-autoresearch-baseline.jsonl
       # verify-unit-pbt-cov already produced coverage.out and enforces the
       # hard coverage-threshold gate; this step only exports a report format
       # for the coverage API. continue-on-error keeps a converter/artifact
@@ -211,6 +217,7 @@ jobs:
       - *compiler
       - *build
       - *non-cluster
+      - *ilb-autoresearch
       - *release-cache-lease
 
   verify-cluster:

@@ -233,4 +233,99 @@ func TestParseFlagsErrorsAndInvalidBenchFilter(t *testing.T) {
 	if err := run([]string{"--bench-filter", "^NoMatchingBenchmark$"}, &stdout, &stderr); err == nil {
 		t.Fatal("expected error for non-matching benchmark filter")
 	}
+	if _, err := parseFlags([]string{"--ledger", "a.jsonl", "--rolling-ledger", "b.jsonl"}, &stderr); err == nil {
+		t.Fatal("expected error when combining --ledger and --rolling-ledger")
+	}
+}
+
+func TestCLIDeterministicOnlyMode(t *testing.T) {
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "baseline.jsonl")
+
+	var stdout, stderr bytes.Buffer
+	seedCfg, err := parseFlags([]string{"--ledger", basePath}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	if err := runWithDeps(seedCfg, &stdout, &stderr, stubDeps(100000, 70000, 500)); err != nil {
+		t.Fatalf("seed runWithDeps failed: %v", err)
+	}
+
+	// Huge latency regression is ignored in --deterministic-only mode.
+	stdout.Reset()
+	stderr.Reset()
+	detPassCfg, err := parseFlags([]string{"--deterministic-only", "--baseline", basePath}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	if err := runWithDeps(detPassCfg, &stdout, &stderr, stubDeps(900000, 70000, 500)); err != nil {
+		t.Fatalf("expected --deterministic-only to ignore latency regression, got %v", err)
+	}
+
+	// Allocation regression still fails in --deterministic-only mode.
+	stdout.Reset()
+	stderr.Reset()
+	if err := runWithDeps(detPassCfg, &stdout, &stderr, stubDeps(900000, 70000, 600)); err == nil || !strings.Contains(err.Error(), "allocs regressed") {
+		t.Fatalf("expected allocs regression error in --deterministic-only mode, got %v", err)
+	}
+}
+
+func TestCLIRollingLedgerFallbackAndAppend(t *testing.T) {
+	dir := t.TempDir()
+	seedPath := filepath.Join(dir, "seed.jsonl")
+	rollingPath := filepath.Join(dir, "rolling.jsonl")
+
+	// Seed multi-arch baseline file with both amd64 and arm64 records.
+	var stdout, stderr bytes.Buffer
+	seedCfg, err := parseFlags([]string{"--ledger", seedPath}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	amdDeps := stubDeps(200000, 21760, 2)
+	amdDeps.goos, amdDeps.goarch = "linux", "amd64"
+	if err := runWithDeps(seedCfg, &stdout, &stderr, amdDeps); err != nil {
+		t.Fatalf("seed amd64 failed: %v", err)
+	}
+	armDeps := stubDeps(300000, 21760, 2)
+	armDeps.goos, armDeps.goarch = "linux", "arm64"
+	if err := runWithDeps(seedCfg, &stdout, &stderr, armDeps); err != nil {
+		t.Fatalf("seed arm64 failed: %v", err)
+	}
+
+	// Run 1: rolling ledger does not exist -> falls back to seed arm64 (300000 ns/op), writes 150000 ns/op.
+	stdout.Reset()
+	stderr.Reset()
+	rollCfg, err := parseFlags([]string{
+		"--rolling-ledger", rollingPath,
+		"--baseline", seedPath,
+		"--max-latency-regression-pct", "10",
+	}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	armRun1 := stubDeps(150000, 21760, 2)
+	armRun1.goos, armRun1.goarch = "linux", "arm64"
+	if err := runWithDeps(rollCfg, &stdout, &stderr, armRun1); err != nil {
+		t.Fatalf("rolling run 1 failed: %v", err)
+	}
+
+	// Run 2: rolling ledger now exists with 150000 ns/op -> 200000 ns/op (+33%) must fail
+	// even though 200000 < seed 300000, proving rolling ledger took precedence over seed.
+	stdout.Reset()
+	stderr.Reset()
+	armRun2 := stubDeps(200000, 21760, 2)
+	armRun2.goos, armRun2.goarch = "linux", "arm64"
+	err = runWithDeps(rollCfg, &stdout, &stderr, armRun2)
+	if err == nil || !strings.Contains(err.Error(), "latency regressed") {
+		t.Fatalf("expected latency regression against rolling ledger, got %v", err)
+	}
+
+	raw, err := os.ReadFile(rollingPath)
+	if err != nil {
+		t.Fatalf("read rolling ledger: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("got %d rolling ledger lines, want 2", len(lines))
+	}
 }
