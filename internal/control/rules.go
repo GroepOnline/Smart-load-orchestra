@@ -615,10 +615,6 @@ func toDomainTrace(traceID, jobID string, tr ilb.DecisionTrace, now time.Time) d
 	}
 	cands := make([]domain.TraceCandidate, 0, len(tr.Candidates))
 	for _, c := range tr.Candidates {
-		subs := c.Subscores
-		if subs == nil {
-			subs = map[string]int64{}
-		}
 		rejs := c.RejectionReasons
 		if rejs == nil {
 			rejs = []string{}
@@ -626,7 +622,7 @@ func toDomainTrace(traceID, jobID string, tr ilb.DecisionTrace, now time.Time) d
 		cands = append(cands, domain.TraceCandidate{
 			SystemID:         c.SystemID,
 			ScoreMicro:       c.ScoreMicro,
-			Subscores:        subs,
+			Subscores:        c.Subscores.Map(),
 			RejectionReasons: rejs,
 		})
 	}
