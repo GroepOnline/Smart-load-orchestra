@@ -674,16 +674,9 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 }
 
 func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (auth.Authenticator, error) {
-	verifier, httpClient, err := planeVerifierFromEnv("node", cfg, time.Duration(contract.NodeJWTMaxTTLSec)*time.Second)
+	verifier, _, err := planeVerifierFromEnv("node", cfg, time.Duration(contract.NodeJWTMaxTTLSec)*time.Second)
 	if err != nil {
 		return nil, err
-	}
-	introspector, err := introspectorFromEnv(cfg, httpClient)
-	if err != nil {
-		return nil, err
-	}
-	if introspector != nil {
-		return auth.NewIntrospectingAuthenticator(introspector, verifier)
 	}
 	return auth.NewNodeAuthenticator(verifier, nil)
 }
