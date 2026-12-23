@@ -130,3 +130,24 @@ func (l *SubjectRevocationList) IsRevoked(sub string, issuedAt time.Time) bool {
 	}
 	return !issuedAt.After(entry.revokedBefore)
 }
+
+// Revocations returns the Verifier's subject revocation list for wiring
+// identity lifecycle webhook receivers.
+func (v *Verifier) Revocations() *SubjectRevocationList {
+	return v.revocations
+}
+
+// RevokeSubject immediately rejects offline JWTs for sub issued at or before now.
+func (v *Verifier) RevokeSubject(sub string) {
+	v.revocations.Revoke(sub)
+}
+
+// SuspendSubject immediately rejects all offline JWTs for sub until ResumeSubject is called.
+func (v *Verifier) SuspendSubject(sub string) {
+	v.revocations.Suspend(sub)
+}
+
+// ResumeSubject lifts a subject suspension while continuing to reject pre-suspension tokens.
+func (v *Verifier) ResumeSubject(sub string) {
+	v.revocations.Resume(sub)
+}

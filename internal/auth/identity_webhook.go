@@ -108,60 +108,83 @@ func NewIdentityWebhookHandler(cfg IdentityWebhookConfig) (http.Handler, error) 
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	dedupe := newWebhookDedupeCache(cfg.DedupeTTL, cfg.DedupeMaxEntries)
+	return &identityWebhookHandler{
+		verifier:     cfg.Verifier,
+		revocations:  cfg.Revocations,
+		maxBodyBytes: cfg.MaxBodyBytes,
+		now:          nowFn,
+		dedupe:       newWebhookDedupeCache(cfg.DedupeTTL, cfg.DedupeMaxEntries),
+	}, nil
+}
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			writeIdentityWebhookJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
-			return
-		}
-		if r.Body == nil {
-			writeIdentityWebhookJSON(w, http.StatusBadRequest, map[string]any{"error": "empty_body"})
-			return
-		}
-		rawBody, err := io.ReadAll(io.LimitReader(r.Body, cfg.MaxBodyBytes+1))
-		if err != nil {
-			writeIdentityWebhookJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_body"})
-			return
-		}
-		if int64(len(rawBody)) > cfg.MaxBodyBytes {
-			writeIdentityWebhookJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "payload_too_large"})
-			return
-		}
+type identityWebhookHandler struct {
+	verifier     WebhookVerifier
+	revocations  *SubjectRevocationList
+	maxBodyBytes int64
+	now          func() time.Time
+	dedupe       *webhookDedupeCache
+}
 
-		now := nowFn()
-		if err := cfg.Verifier.Verify(rawBody, r.Header, now); err != nil {
-			writeIdentityWebhookJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_signature"})
-			return
-		}
-		webhookID := strings.TrimSpace(r.Header.Get(standardwebhooks.HeaderWebhookID))
-		if dedupe.checkAndMark(webhookID, now) {
-			writeIdentityWebhookJSON(w, http.StatusOK, map[string]any{"ok": true, "deduplicated": true})
-			return
-		}
+func (h *identityWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeIdentityWebhookJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
+		return
+	}
+	rawBody, status, errCode := h.readBody(r)
+	if errCode != "" {
+		writeIdentityWebhookJSON(w, status, map[string]any{"error": errCode})
+		return
+	}
 
-		var event IdentityLifecycleEvent
-		if err := json.Unmarshal(rawBody, &event); err != nil || strings.TrimSpace(event.EventType) == "" {
-			writeIdentityWebhookJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_payload"})
-			return
-		}
+	now := h.now()
+	if err := h.verifier.Verify(rawBody, r.Header, now); err != nil {
+		writeIdentityWebhookJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_signature"})
+		return
+	}
+	webhookID := strings.TrimSpace(r.Header.Get(standardwebhooks.HeaderWebhookID))
+	if h.dedupe.checkAndMark(webhookID, now) {
+		writeIdentityWebhookJSON(w, http.StatusOK, map[string]any{"ok": true, "deduplicated": true})
+		return
+	}
 
-		sub := strings.TrimSpace(event.SubjectID)
-		switch event.EventType {
-		case "account.suspended":
-			cfg.Revocations.Suspend(sub)
-		case "account.resumed":
-			cfg.Revocations.Resume(sub)
-		case "session.revoked", "grant.revoked", "group.membership_changed":
-			cfg.Revocations.Revoke(sub)
-		}
+	var event IdentityLifecycleEvent
+	if err := json.Unmarshal(rawBody, &event); err != nil || strings.TrimSpace(event.EventType) == "" {
+		writeIdentityWebhookJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_payload"})
+		return
+	}
 
-		writeIdentityWebhookJSON(w, http.StatusOK, map[string]any{
-			"ok":         true,
-			"event_type": event.EventType,
-		})
-	}), nil
+	applyIdentityLifecycleEvent(h.revocations, event)
+	writeIdentityWebhookJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"event_type": event.EventType,
+	})
+}
+
+func (h *identityWebhookHandler) readBody(r *http.Request) ([]byte, int, string) {
+	if r.Body == nil {
+		return nil, http.StatusBadRequest, "empty_body"
+	}
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodyBytes+1))
+	if err != nil {
+		return nil, http.StatusBadRequest, "invalid_body"
+	}
+	if int64(len(rawBody)) > h.maxBodyBytes {
+		return nil, http.StatusRequestEntityTooLarge, "payload_too_large"
+	}
+	return rawBody, 0, ""
+}
+
+func applyIdentityLifecycleEvent(revocations *SubjectRevocationList, event IdentityLifecycleEvent) {
+	sub := strings.TrimSpace(event.SubjectID)
+	switch event.EventType {
+	case "account.suspended":
+		revocations.Suspend(sub)
+	case "account.resumed":
+		revocations.Resume(sub)
+	case "session.revoked", "grant.revoked", "group.membership_changed":
+		revocations.Revoke(sub)
+	}
 }
 
 func writeIdentityWebhookJSON(w http.ResponseWriter, status int, payload map[string]any) {
