@@ -83,6 +83,15 @@ func (s *webhookReplayStore) checkAndRecord(id string, now time.Time) bool {
 	return true
 }
 
+func (s *webhookReplayStore) forget(id string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.entries, id)
+}
+
 func decodeWebhookSecret(secret string) ([]byte, error) {
 	trimmed := strings.TrimSpace(secret)
 	if trimmed == "" {
@@ -221,7 +230,8 @@ func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
-		if _, err := verifyStandardWebhookRequest(r.Header, body, secrets, maxSkew, nowFn(), replay); err != nil {
+		webhookID, err := verifyStandardWebhookRequest(r.Header, body, secrets, maxSkew, nowFn(), replay)
+		if err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -230,19 +240,11 @@ func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error
 			http.Error(w, "invalid json", http.StatusBadRequest)
 			return
 		}
-		sub := firstNonEmptyString(payload.Data.Subject, payload.Data.Sub, payload.Data.AccountID)
-		jti := strings.TrimSpace(payload.Data.JTI)
-		revoked := false
-		switch payload.Type {
-		case "account.suspended", "session.revoked", "grant.revoked", "group.membership_changed":
-			if sub != "" {
-				cfg.Denylist.RevokeSubject(sub, cfg.RevocationTTL)
-				revoked = true
-			}
-			if jti != "" {
-				cfg.Denylist.RevokeJTI(jti, cfg.RevocationTTL)
-				revoked = true
-			}
+		revoked, ok := applyLifecycleRevocation(cfg.Denylist, cfg.RevocationTTL, payload)
+		if !ok {
+			replay.forget(webhookID)
+			http.Error(w, "revocation denylist at capacity", http.StatusServiceUnavailable)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -252,6 +254,34 @@ func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error
 			"revoked":    revoked,
 		})
 	}), nil
+}
+
+func applyLifecycleRevocation(
+	denylist *RevocationDenylist,
+	ttl time.Duration,
+	payload lifecycleWebhookPayload,
+) (bool, bool) {
+	switch payload.Type {
+	case "account.suspended", "session.revoked", "grant.revoked", "group.membership_changed":
+	default:
+		return false, true
+	}
+	sub := firstNonEmptyString(payload.Data.Subject, payload.Data.Sub, payload.Data.AccountID)
+	jti := strings.TrimSpace(payload.Data.JTI)
+	revoked := false
+	if sub != "" {
+		if !denylist.RevokeSubject(sub, ttl) {
+			return false, false
+		}
+		revoked = true
+	}
+	if jti != "" {
+		if !denylist.RevokeJTI(jti, ttl) {
+			return false, false
+		}
+		revoked = true
+	}
+	return revoked, true
 }
 
 func firstNonEmptyString(vals ...string) string {

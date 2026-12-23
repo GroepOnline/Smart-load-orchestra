@@ -38,11 +38,12 @@ func NewRevocationDenylist(maxEntries int, now func() time.Time) *RevocationDeny
 	}
 }
 
-// RevokeSubject marks sub as revoked until now + ttl.
-func (d *RevocationDenylist) RevokeSubject(sub string, ttl time.Duration) {
+// RevokeSubject marks sub as revoked until now + ttl and reports whether the
+// revocation is active in the denylist.
+func (d *RevocationDenylist) RevokeSubject(sub string, ttl time.Duration) bool {
 	sub = strings.TrimSpace(sub)
 	if d == nil || sub == "" || ttl <= 0 {
-		return
+		return false
 	}
 	now := d.now()
 	exp := now.Add(ttl)
@@ -54,18 +55,22 @@ func (d *RevocationDenylist) RevokeSubject(sub string, ttl time.Duration) {
 		if exp.After(prev) {
 			d.subjects[sub] = exp
 		}
-		return
+		return true
 	}
-	if d.evictForIncomingLocked(exp) {
-		d.subjects[sub] = exp
+	if !d.evictForIncomingSubjectLocked(exp) {
+		return false
 	}
+	d.subjects[sub] = exp
+	return true
 }
 
-// RevokeJTI marks jti as revoked until now + ttl.
-func (d *RevocationDenylist) RevokeJTI(jti string, ttl time.Duration) {
+// RevokeJTI marks jti as revoked until now + ttl and reports whether the
+// revocation is active in the denylist. A JTI revocation never evicts an
+// active subject revocation.
+func (d *RevocationDenylist) RevokeJTI(jti string, ttl time.Duration) bool {
 	jti = strings.TrimSpace(jti)
 	if d == nil || jti == "" || ttl <= 0 {
-		return
+		return false
 	}
 	now := d.now()
 	exp := now.Add(ttl)
@@ -77,11 +82,13 @@ func (d *RevocationDenylist) RevokeJTI(jti string, ttl time.Duration) {
 		if exp.After(prev) {
 			d.jtis[jti] = exp
 		}
-		return
+		return true
 	}
-	if d.evictForIncomingLocked(exp) {
-		d.jtis[jti] = exp
+	if !d.evictForIncomingJTILocked(exp) {
+		return false
 	}
+	d.jtis[jti] = exp
+	return true
 }
 
 // IsRevoked reports whether either sub or jti is actively revoked at the current time.
@@ -134,10 +141,11 @@ func (d *RevocationDenylist) pruneLocked(now time.Time) {
 	}
 }
 
-// evictForIncomingLocked ensures capacity for a new entry expiring at incomingExp.
-// When at capacity, it evicts the earliest-expiring active entry only if incomingExp
-// expires strictly later, preserving longer-lived revocations.
-func (d *RevocationDenylist) evictForIncomingLocked(incomingExp time.Time) bool {
+// evictForIncomingSubjectLocked ensures capacity for a new subject entry
+// expiring at incomingExp. When at capacity, it evicts the earliest-expiring
+// active entry (preferring JTI entries on ties) only if incomingExp expires
+// strictly later, preserving longer-lived revocations.
+func (d *RevocationDenylist) evictForIncomingSubjectLocked(incomingExp time.Time) bool {
 	if len(d.subjects)+len(d.jtis) < d.maxEntries {
 		return true
 	}
@@ -153,22 +161,42 @@ func (d *RevocationDenylist) evictForIncomingLocked(incomingExp time.Time) bool 
 	return true
 }
 
+// evictForIncomingJTILocked ensures capacity for a new JTI entry expiring at
+// incomingExp without ever evicting an active subject revocation.
+func (d *RevocationDenylist) evictForIncomingJTILocked(incomingExp time.Time) bool {
+	if len(d.subjects)+len(d.jtis) < d.maxEntries {
+		return true
+	}
+	minKey, minExp, ok := earliestInMapLocked(d.jtis)
+	if !ok || !incomingExp.After(minExp) {
+		return false
+	}
+	delete(d.jtis, minKey)
+	return true
+}
+
 func (d *RevocationDenylist) earliestExpiryLocked() (bool, string, time.Time, bool) {
+	subKey, subExp, subOK := earliestInMapLocked(d.subjects)
+	jtiKey, jtiExp, jtiOK := earliestInMapLocked(d.jtis)
+	if !subOK && !jtiOK {
+		return false, "", time.Time{}, false
+	}
+	if !subOK || (jtiOK && !jtiExp.After(subExp)) {
+		return false, jtiKey, jtiExp, true
+	}
+	return true, subKey, subExp, true
+}
+
+func earliestInMapLocked(m map[string]time.Time) (string, time.Time, bool) {
 	var (
 		found bool
-		isSub bool
 		key   string
 		minT  time.Time
 	)
-	for k, exp := range d.subjects {
+	for k, exp := range m {
 		if !found || exp.Before(minT) {
-			found, isSub, key, minT = true, true, k, exp
+			found, key, minT = true, k, exp
 		}
 	}
-	for k, exp := range d.jtis {
-		if !found || exp.Before(minT) {
-			found, isSub, key, minT = true, false, k, exp
-		}
-	}
-	return isSub, key, minT, found
+	return key, minT, found
 }

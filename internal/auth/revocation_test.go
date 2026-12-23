@@ -208,9 +208,15 @@ func TestRevocationDenylistPreservesLongerLivedAtCapacity(t *testing.T) {
 
 	// Incoming revocations that expire sooner (or no later) than existing entries
 	// must be dropped rather than displacing longer-lived active revocations.
-	d.RevokeSubject("sub_short", 5*time.Minute)
-	d.RevokeJTI("jti_short", 10*time.Minute)
-	d.RevokeSubject("sub_tie", 1*time.Hour)
+	if d.RevokeSubject("sub_short", 5*time.Minute) {
+		t.Fatal("expected shorter incoming subject revocation to return false")
+	}
+	if d.RevokeJTI("jti_short", 10*time.Minute) {
+		t.Fatal("expected shorter incoming jti revocation to return false")
+	}
+	if d.RevokeSubject("sub_tie", 1*time.Hour) {
+		t.Fatal("expected equal-expiry incoming subject revocation to return false")
+	}
 
 	if d.Len() != 2 {
 		t.Fatalf("expected denylist len == 2, got %d", d.Len())
@@ -223,7 +229,9 @@ func TestRevocationDenylistPreservesLongerLivedAtCapacity(t *testing.T) {
 	}
 
 	// A strictly longer-lived incoming revocation evicts the earliest-expiring entry (sub_1h).
-	d.RevokeSubject("sub_3h", 3*time.Hour)
+	if !d.RevokeSubject("sub_3h", 3*time.Hour) {
+		t.Fatal("expected strictly longer-lived subject revocation to be admitted")
+	}
 	if d.Len() != 2 {
 		t.Fatalf("expected denylist len == 2 after longer-lived admission, got %d", d.Len())
 	}
@@ -232,6 +240,106 @@ func TestRevocationDenylistPreservesLongerLivedAtCapacity(t *testing.T) {
 	}
 	if !d.IsRevoked("", "jti_2h") || !d.IsRevoked("sub_3h", "") {
 		t.Fatal("expected longest-lived entries jti_2h and sub_3h to remain revoked")
+	}
+}
+
+func TestRevocationDenylistJTICannotEvictSubject(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	// When all slots are held by active subject revocations, RevokeJTI must fail
+	// without evicting any subject even if the incoming JTI has a longer TTL.
+	d1 := NewRevocationDenylist(2, func() time.Time { return now })
+	if !d1.RevokeSubject("alice", 1*time.Hour) || !d1.RevokeSubject("bob", 2*time.Hour) {
+		t.Fatal("expected initial subject revocations to succeed")
+	}
+	if d1.RevokeJTI("jti_longer", 5*time.Hour) {
+		t.Fatal("expected RevokeJTI to fail when all slots are held by active subjects")
+	}
+	if !d1.IsRevoked("alice", "") || !d1.IsRevoked("bob", "") {
+		t.Fatal("expected active subject revocations to remain intact after RevokeJTI")
+	}
+	if d1.IsRevoked("", "jti_longer") {
+		t.Fatal("expected rejected JTI not to be marked revoked")
+	}
+
+	// When both a subject and a JTI are present and the subject expires sooner,
+	// a longer-lived JTI must evict the existing JTI rather than the subject.
+	d2 := NewRevocationDenylist(2, func() time.Time { return now })
+	if !d2.RevokeSubject("alice", 1*time.Hour) || !d2.RevokeJTI("jti_2h", 2*time.Hour) {
+		t.Fatal("expected initial revocations to succeed")
+	}
+	if !d2.RevokeJTI("jti_3h", 3*time.Hour) {
+		t.Fatal("expected longer-lived JTI to evict shorter-lived JTI")
+	}
+	if !d2.IsRevoked("alice", "") {
+		t.Fatal("expected active subject revocation alice to remain intact")
+	}
+	if d2.IsRevoked("", "jti_2h") || !d2.IsRevoked("", "jti_3h") {
+		t.Fatal("expected jti_2h to be replaced by jti_3h")
+	}
+}
+
+func TestLifecycleWebhookRejectsWhenDenylistFullAndAllowsRetry(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("slo-denylist-cap-secret-32-bytes"))
+
+	denylist := NewRevocationDenylist(1, nowFn)
+	whHandler, err := NewLifecycleWebhookHandler(LifecycleWebhookConfig{
+		Secrets:       []string{secret},
+		Denylist:      denylist,
+		RevocationTTL: 10 * time.Minute,
+		Now:           nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewLifecycleWebhookHandler: %v", err)
+	}
+
+	deliver := func(id string, body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/auth-lifecycle", bytes.NewReader(body))
+		req.Header = signSLOStandardWebhook(t, id, now.Unix(), body, secret)
+		rec := httptest.NewRecorder()
+		whHandler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Fill the 1-entry denylist with an active subject revocation.
+	body1 := []byte(`{"type":"account.suspended","data":{"accountId":"acct_1"}}`)
+	if rec := deliver("msg_full_1", body1); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for msg_full_1, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// A second subject revocation with equal TTL cannot be admitted: the handler
+	// must fail closed with 503 instead of returning 200 with revoked=true.
+	body2 := []byte(`{"type":"account.suspended","data":{"accountId":"acct_2"}}`)
+	if rec := deliver("msg_full_2", body2); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when denylist is full, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !denylist.IsRevoked("acct_1", "") || denylist.IsRevoked("acct_2", "") {
+		t.Fatal("expected acct_1 to remain revoked and acct_2 not revoked on 503")
+	}
+
+	// A JTI revocation must also return 503 rather than evicting acct_1.
+	bodyJTI := []byte(`{"type":"session.revoked","data":{"jti":"jti_blocked"}}`)
+	if rec := deliver("msg_full_jti", bodyJTI); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for JTI when denylist is full of subjects, got %d", rec.Code)
+	}
+	if !denylist.IsRevoked("acct_1", "") || denylist.IsRevoked("", "jti_blocked") {
+		t.Fatal("expected acct_1 to remain revoked and jti_blocked rejected")
+	}
+
+	// Once acct_1 expires, retrying msg_full_2 with the same webhook-id must
+	// succeed (replay cache rolled back on 503) and revoke acct_2.
+	now = now.Add(11 * time.Minute)
+	if rec := deliver("msg_full_2", body2); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on retry of msg_full_2 after expiry, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !denylist.IsRevoked("acct_2", "") {
+		t.Fatal("expected acct_2 to be revoked after successful retry")
+	}
+	// Replaying msg_full_2 after it succeeded must be rejected with 401.
+	if rec := deliver("msg_full_2", body2); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on replay of msg_full_2 after success, got %d", rec.Code)
 	}
 }
 
