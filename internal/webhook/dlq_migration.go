@@ -142,14 +142,8 @@ func BackfillDeadLetterIndexes(
 	batchSize int,
 ) (DeadLetterIndexMigrationReport, error) {
 	var report DeadLetterIndexMigrationReport
-	if destinations == nil {
-		return report, fmt.Errorf("webhook: destination scanner is required")
-	}
-	if slots == nil {
-		return report, fmt.Errorf("webhook: slot client provider is required")
-	}
-	if batchSize < 1 {
-		return report, fmt.Errorf("webhook: dead-letter index backfill batch size must be positive")
+	if err := validateDeadLetterBackfillArgs(destinations, slots, batchSize); err != nil {
+		return report, err
 	}
 	completeKey := redisstore.DeadLetterIndexBackfillCompleteKey()
 	completed, err := deadLetterIndexBackfillCompleted(ctx, slots, completeKey)
@@ -197,4 +191,21 @@ func BackfillDeadLetterIndexes(
 		return report, fmt.Errorf("webhook: mark dead-letter index backfill complete: %w", err)
 	}
 	return report, nil
+}
+
+func validateDeadLetterBackfillArgs(
+	destinations DeadLetterDestinationScanner,
+	slots redisstore.SlotClientProvider,
+	batchSize int,
+) error {
+	if destinations == nil {
+		return fmt.Errorf("webhook: destination scanner is required")
+	}
+	if slots == nil {
+		return fmt.Errorf("webhook: slot client provider is required")
+	}
+	if batchSize < 1 {
+		return fmt.Errorf("webhook: dead-letter index backfill batch size must be positive")
+	}
+	return nil
 }

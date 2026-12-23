@@ -102,19 +102,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	defer handlers.Close()
-	handlers.controlMigration = controlMigration
-	for _, handler := range []*http.Handler{&handlers.control, &handlers.node, &handlers.telemetry} {
-		if *handler != nil {
-			*handler = controlMigration.wrap(*handler)
-		}
-	}
-	pingValkey := valkeyCheck.Func
-	valkeyCheck.Func = func(ctx context.Context) error {
-		if err := controlMigration.incompleteErr(); err != nil {
-			return err
-		}
-		return pingValkey(ctx)
-	}
+	controlMigration.attach(&handlers, &valkeyCheck.Func)
 
 	return serve(ctx, listeners.api, serverConfig{
 		planes:      planeList,

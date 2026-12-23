@@ -85,3 +85,19 @@ func (m *legacyWorkflowConcurrencyMigration) wrap(next http.Handler) http.Handle
 		next.ServeHTTP(w, r)
 	})
 }
+
+func (m *legacyWorkflowConcurrencyMigration) attach(handlers *planeHandlers, valkeyCheckFunc *func(context.Context) error) {
+	handlers.controlMigration = m
+	for _, handler := range []*http.Handler{&handlers.control, &handlers.node, &handlers.telemetry} {
+		if *handler != nil {
+			*handler = m.wrap(*handler)
+		}
+	}
+	pingValkey := *valkeyCheckFunc
+	*valkeyCheckFunc = func(ctx context.Context) error {
+		if err := m.incompleteErr(); err != nil {
+			return err
+		}
+		return pingValkey(ctx)
+	}
+}
