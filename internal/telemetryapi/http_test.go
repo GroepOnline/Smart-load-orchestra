@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -600,5 +601,125 @@ func TestReplayDeadLetterRejectsOversizedBodyWith413(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "request body exceeds configured limit") {
 		t.Fatalf("unexpected body=%s", rec.Body.String())
+	}
+}
+
+func TestListEventsHTTPFiltersAndValidation(t *testing.T) {
+	svc, entities := env(t) // PageLimit = 2
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_01"), Type: "system.heartbeat", Shard: 0, Data: map[string]any{}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_02"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_03"), Type: "attempt.started", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_04"), Type: "job.queued", Shard: 2, Data: map[string]any{"job_id": "job_B"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_05"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
+	h := authedHandler(t, svc)
+
+	// Invalid limit <= 0 returns 400 Problem JSON.
+	for _, path := range []string{
+		"/v1/telemetry/events?limit=0",
+		"/v1/telemetry/events?limit=-2",
+		"/v1/telemetry/events?type=",
+		"/v1/telemetry/events?job_id=",
+	} {
+		rec := get(t, h, path)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s status=%d body=%s; want 400", path, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); !strings.Contains(got, "application/problem+json") {
+			t.Fatalf("%s Content-Type=%q; want application/problem+json", path, got)
+		}
+	}
+
+	// Combined filter + limit=1 returns first matching event with next_cursor.
+	rec := get(t, h, "/v1/telemetry/events?type=job.queued&job_id=job_A&limit=1")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("filtered list status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var p1 telemetryhttp.ListEvents200JSONResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &p1); err != nil {
+		t.Fatal(err)
+	}
+	if len(p1.Items) != 1 || p1.Items[0].Id != "evt_02" || p1.NextCursor == nil || *p1.NextCursor != "evt_02" {
+		t.Fatalf("p1 = %+v; want [evt_02] next=evt_02", p1)
+	}
+
+	// Follow next_cursor to get second matching event.
+	rec2 := get(t, h, "/v1/telemetry/events?type=job.queued&job_id=job_A&cursor="+*p1.NextCursor)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("filtered list page2 status=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+	var p2 telemetryhttp.ListEvents200JSONResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &p2); err != nil {
+		t.Fatal(err)
+	}
+	if len(p2.Items) != 1 || p2.Items[0].Id != "evt_05" || p2.NextCursor != nil {
+		t.Fatalf("p2 = %+v; want [evt_05] next=nil", p2)
+	}
+}
+
+func TestStreamEventsHTTPFiltersLimitAndPreHeaderValidation(t *testing.T) {
+	svc, entities := env(t) // PageLimit = 2
+	// Seed 40 non-matching events followed by 3 matching events to verify
+	// sparse cursor progression and limit > PageLimit (3 > 2).
+	for i := range 40 {
+		id := "evt_" + string(rune('a'+i/26)) + string(rune('a'+i%26))
+		entities.put(t, domain.KindEvent, domain.Event{
+			Envelope: envelope(id),
+			Type:     "system.heartbeat",
+			Shard:    0,
+			Data:     map[string]any{"job_id": "job_noise"},
+		})
+	}
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_z1"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_target"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_z2"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_target"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_z3"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_target"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_z4"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_target"}})
+	h := authedHandler(t, svc)
+
+	// Invalid limit <= 0 returns 400 Problem JSON before SSE headers.
+	for _, path := range []string{
+		"/v1/telemetry/events/stream?limit=0",
+		"/v1/telemetry/events/stream?limit=-1",
+		"/v1/telemetry/events/stream?type=",
+		"/v1/telemetry/events/stream?job_id=",
+	} {
+		rec := get(t, h, path)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s status=%d body=%s; want 400", path, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); !strings.Contains(got, "application/problem+json") {
+			t.Fatalf("%s Content-Type=%q; want application/problem+json", path, got)
+		}
+	}
+
+	// Filtered SSE stream with limit=3 skips non-matching batches, emits 3 matching events, and closes cleanly.
+	server := httptest.NewServer(h)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/telemetry/events/stream?type=job.queued&job_id=job_target&limit=3", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer ok")
+	res, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("stream status=%d; want 200", res.StatusCode)
+	}
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatalf("read SSE body: %v", err)
+	}
+	body := string(raw)
+	for _, want := range []string{"id: evt_z1", "id: evt_z2", "id: evt_z3"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("SSE body missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "evt_z4") || strings.Contains(body, "system.heartbeat") {
+		t.Fatalf("SSE body leaked extra/unmatched events:\n%s", body)
 	}
 }

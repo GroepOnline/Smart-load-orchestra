@@ -203,11 +203,11 @@ func TestServiceReadModels(t *testing.T) {
 	svc, entities := env(t)
 	seed(t, entities)
 	ctx := context.Background()
-	events, err := svc.ListEvents(ctx, nil)
+	events, err := svc.ListEvents(ctx, nil, EventFilter{})
 	if err != nil || len(events.Items) != 2 || events.Next == nil {
 		t.Fatalf("events %#v %v", events, err)
 	}
-	rest, err := svc.ListEvents(ctx, events.Next)
+	rest, err := svc.ListEvents(ctx, events.Next, EventFilter{})
 	if err != nil || len(rest.Items) != 1 {
 		t.Fatalf("events page2 %#v %v", rest, err)
 	}
@@ -1605,4 +1605,135 @@ func BenchmarkOverview_1000HistoricalJobs(b *testing.B) {
 			}
 		}
 	})
+}
+
+func strPtr(v string) *string { return &v }
+func intPtr(v int) *int       { return &v }
+
+func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
+	svc, entities := env(t) // PageLimit = 2
+	ctx := context.Background()
+
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_01"), Type: "system.heartbeat", Shard: 0, Data: map[string]any{}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_02"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_03"), Type: "attempt.started", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_04"), Type: "job.queued", Shard: 2, Data: map[string]any{"job_id": "job_B"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_05"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_06"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
+
+	// Filter by type only; limit > PageLimit is clamped to PageLimit (2).
+	p1, err := svc.ListEvents(ctx, nil, EventFilter{Type: strPtr("job.queued"), Limit: intPtr(10)})
+	if err != nil {
+		t.Fatalf("filter by type: %v", err)
+	}
+	if len(p1.Items) != 2 || p1.Items[0].Id != "evt_02" || p1.Items[1].Id != "evt_04" {
+		t.Fatalf("p1 items = %+v; want [evt_02, evt_04]", p1.Items)
+	}
+	if p1.Next == nil || *p1.Next != "evt_04" {
+		t.Fatalf("p1.Next = %v; want evt_04", p1.Next)
+	}
+
+	// Next page with type filter continues from evt_04.
+	p2, err := svc.ListEvents(ctx, p1.Next, EventFilter{Type: strPtr("job.queued")})
+	if err != nil {
+		t.Fatalf("filter by type page 2: %v", err)
+	}
+	if len(p2.Items) != 2 || p2.Items[0].Id != "evt_05" || p2.Items[1].Id != "evt_06" || p2.Next != nil {
+		t.Fatalf("p2 = %+v; want [evt_05, evt_06] with nil Next", p2)
+	}
+
+	// Filter by job_id only with limit=1 (mid-batch cutoff sets Next to evt_02).
+	j1, err := svc.ListEvents(ctx, nil, EventFilter{JobID: strPtr("job_A"), Limit: intPtr(1)})
+	if err != nil {
+		t.Fatalf("filter by job_id: %v", err)
+	}
+	if len(j1.Items) != 1 || j1.Items[0].Id != "evt_02" || j1.Next == nil || *j1.Next != "evt_02" {
+		t.Fatalf("j1 = %+v; want [evt_02] with Next=evt_02", j1)
+	}
+
+	// Combined type + job_id filter across non-matching batches.
+	c1, err := svc.ListEvents(ctx, nil, EventFilter{Type: strPtr("job.queued"), JobID: strPtr("job_A")})
+	if err != nil {
+		t.Fatalf("combined filter: %v", err)
+	}
+	if len(c1.Items) != 2 || c1.Items[0].Id != "evt_02" || c1.Items[1].Id != "evt_05" {
+		t.Fatalf("c1 items = %+v; want [evt_02, evt_05]", c1.Items)
+	}
+	if c1.Next == nil || *c1.Next != "evt_05" {
+		t.Fatalf("c1.Next = %v; want evt_05", c1.Next)
+	}
+	c2, err := svc.ListEvents(ctx, c1.Next, EventFilter{Type: strPtr("job.queued"), JobID: strPtr("job_A")})
+	if err != nil {
+		t.Fatalf("combined filter page 2: %v", err)
+	}
+	if len(c2.Items) != 1 || c2.Items[0].Id != "evt_06" || c2.Next != nil {
+		t.Fatalf("c2 = %+v; want [evt_06] with nil Next", c2)
+	}
+
+	// Unfiltered limit=1 respects limit and sets Next.
+	u1, err := svc.ListEvents(ctx, nil, EventFilter{Limit: intPtr(1)})
+	if err != nil {
+		t.Fatalf("unfiltered limit=1: %v", err)
+	}
+	if len(u1.Items) != 1 || u1.Items[0].Id != "evt_01" || u1.Next == nil || *u1.Next != "evt_01" {
+		t.Fatalf("u1 = %+v; want [evt_01] with Next=evt_01", u1)
+	}
+
+	// Invalid filters return ErrBadRequest.
+	for _, bad := range []EventFilter{
+		{Limit: intPtr(0)},
+		{Limit: intPtr(-5)},
+		{Type: strPtr("")},
+		{JobID: strPtr("")},
+	} {
+		if _, err := svc.ListEvents(ctx, nil, bad); !errors.Is(err, ErrBadRequest) {
+			t.Fatalf("ListEvents(%+v) err = %v; want ErrBadRequest", bad, err)
+		}
+		if err := svc.ValidateEventFilter(bad); !errors.Is(err, ErrBadRequest) {
+			t.Fatalf("ValidateEventFilter(%+v) err = %v; want ErrBadRequest", bad, err)
+		}
+	}
+}
+
+func TestListEventsSparseFilterAdvancesWatermarkAcrossScanBudget(t *testing.T) {
+	svc, entities := env(t) // PageLimit = 2, maxFilteredEventScanBatches = 16 -> 32 events per request
+	ctx := context.Background()
+
+	// Seed 40 non-matching events followed by 1 matching event.
+	for i := range 40 {
+		id := "evt_" + strconv.Itoa(100+i)
+		entities.put(t, domain.KindEvent, domain.Event{
+			Envelope: envelope(id),
+			Type:     "system.heartbeat",
+			Shard:    0,
+			Data:     map[string]any{"job_id": "job_other"},
+		})
+	}
+	entities.put(t, domain.KindEvent, domain.Event{
+		Envelope: envelope("evt_140"),
+		Type:     "job.completed",
+		Shard:    1,
+		Data:     map[string]any{"job_id": "job_target"},
+	})
+
+	// First call hits scan batch budget and returns empty items with a non-empty watermark cursor.
+	p1, err := svc.ListEvents(ctx, nil, EventFilter{Type: strPtr("job.completed"), JobID: strPtr("job_target")})
+	if err != nil {
+		t.Fatalf("sparse filter page 1: %v", err)
+	}
+	if len(p1.Items) != 0 {
+		t.Fatalf("p1.Items = %+v; want empty on first bounded scan", p1.Items)
+	}
+	if p1.Next == nil || *p1.Next != "evt_131" {
+		t.Fatalf("p1.Next = %v; want evt_131 watermark", p1.Next)
+	}
+
+	// Second call resumes from watermark and finds evt_140.
+	p2, err := svc.ListEvents(ctx, p1.Next, EventFilter{Type: strPtr("job.completed"), JobID: strPtr("job_target")})
+	if err != nil {
+		t.Fatalf("sparse filter page 2: %v", err)
+	}
+	if len(p2.Items) != 1 || p2.Items[0].Id != "evt_140" || p2.Next != nil {
+		t.Fatalf("p2 = %+v; want [evt_140] with nil Next", p2)
+	}
 }

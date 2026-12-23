@@ -351,16 +351,6 @@ func (s *Service) StreamPollInterval() time.Duration { return s.cfg.StreamPollIn
 
 func (s *Service) MaxBodyBytes() int64 { return s.cfg.MaxBodyBytes }
 
-func eventCursor(items []telemetryhttp.Event, fallback *string) string {
-	if len(items) != 0 {
-		return items[len(items)-1].Id
-	}
-	if fallback != nil {
-		return *fallback
-	}
-	return ""
-}
-
 func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey string, rawBody []byte) (int, []byte, error) {
 	if s.deps.Replayer == nil {
 		return 0, nil, ErrNotImplemented
@@ -399,10 +389,6 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	return 202, body, nil
 }
 
-func (s *Service) ListEvents(ctx context.Context, cursor *string) (page[telemetryhttp.Event], error) {
-	return listConverted[telemetryhttp.Event](ctx, s, domain.KindEvent, cursor)
-}
-
 func (s *Service) ListILBInsights(ctx context.Context, cursor *string) (page[telemetryhttp.DecisionTrace], error) {
 	return listConverted[telemetryhttp.DecisionTrace](ctx, s, domain.KindDecisionTrace, cursor)
 }
@@ -417,7 +403,7 @@ func resourceFromData(data map[string]any, fallback string) string {
 }
 
 func (s *Service) ListAudit(ctx context.Context, cursor *string) (page[telemetryhttp.AuditRecord], error) {
-	events, err := s.ListEvents(ctx, cursor)
+	events, err := s.ListEvents(ctx, cursor, EventFilter{})
 	if err != nil {
 		return page[telemetryhttp.AuditRecord]{}, err
 	}

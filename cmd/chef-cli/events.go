@@ -111,12 +111,23 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 	}, nil
 }
 
-func eventsQueryPath(basePath, cursor string) string {
-	if cursor == "" {
+func eventsQueryPath(basePath, cursor, eventType, jobID string, limit int) string {
+	q := url.Values{}
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	if eventType != "" {
+		q.Set("type", eventType)
+	}
+	if jobID != "" {
+		q.Set("job_id", jobID)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	if len(q) == 0 {
 		return basePath
 	}
-	q := url.Values{}
-	q.Set("cursor", cursor)
 	return basePath + "?" + q.Encode()
 }
 
@@ -129,7 +140,11 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 	}
 	var nextCursor string
 	for {
-		page, err := fetchEventsPage(ctx, req.endpoint, cursor)
+		remaining := 0
+		if req.hasLimit {
+			remaining = req.limit - len(matched)
+		}
+		page, err := fetchEventsPage(ctx, req.endpoint, cursor, req.eventType, req.jobID, remaining)
 		if err != nil {
 			return err
 		}
@@ -166,8 +181,8 @@ func appendFilteredEvents(dst []telemetryEvent, page telemetryEventsPage, req ev
 	return dst, page.NextCursor, false
 }
 
-func fetchEventsPage(ctx context.Context, endpoint, cursor string) (telemetryEventsPage, error) {
-	path := eventsQueryPath(telemetryEventsPath, cursor)
+func fetchEventsPage(ctx context.Context, endpoint, cursor, eventType, jobID string, limit int) (telemetryEventsPage, error) {
+	path := eventsQueryPath(telemetryEventsPath, cursor, eventType, jobID, limit)
 	body, err := getJSONBody(ctx, endpoint, path)
 	if err != nil {
 		return telemetryEventsPage{}, err
@@ -272,7 +287,11 @@ func followEvents(ctx context.Context, req eventsRequest, stdout io.Writer) erro
 }
 
 func streamEventsOnce(ctx context.Context, req eventsRequest, state *eventStreamState, stdout io.Writer) (bool, bool, error) {
-	path := eventsQueryPath(telemetryEventsStreamPath, state.cursor)
+	remaining := 0
+	if req.hasLimit {
+		remaining = req.limit - state.emitted
+	}
+	path := eventsQueryPath(telemetryEventsStreamPath, state.cursor, req.eventType, req.jobID, remaining)
 	hdr := http.Header{"Accept": []string{"text/event-stream"}}
 	res, err := apiDo(ctx, http.MethodGet, req.endpoint+path, nil, hdr, false)
 	if err != nil {

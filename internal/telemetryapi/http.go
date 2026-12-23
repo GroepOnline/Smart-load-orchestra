@@ -149,7 +149,12 @@ func (t *transport) ListAudit(w http.ResponseWriter, r *http.Request, params tel
 }
 
 func (t *transport) ListEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListEventsParams) {
-	page, err := t.svc.ListEvents(r.Context(), params.Cursor)
+	filter := EventFilter{
+		Type:  params.Type,
+		JobID: params.JobId,
+		Limit: params.Limit,
+	}
+	page, err := t.svc.ListEvents(r.Context(), params.Cursor, filter)
 	if err != nil {
 		writeProblem(w, err)
 		return
@@ -192,7 +197,44 @@ func writeEventSSE(w http.ResponseWriter, sse *telemetry.SSEFormatter, ev teleme
 	return sse.WriteFrame(w, telemetry.Frame{ID: ev.Id, Event: ev.Type, Data: raw})
 }
 
+func nextStreamCursor(p page[telemetryhttp.Event], watermark, current string) string {
+	if len(p.Items) != 0 {
+		return p.Items[len(p.Items)-1].Id
+	}
+	if p.Next != nil && *p.Next != "" {
+		return *p.Next
+	}
+	if watermark != "" {
+		return watermark
+	}
+	return current
+}
+
+func emitSSEEventBatch(w http.ResponseWriter, sse *telemetry.SSEFormatter, items []telemetryhttp.Event, hasLimit bool, remaining *int) (bool, error) {
+	for _, ev := range items {
+		if err := writeEventSSE(w, sse, ev); err != nil {
+			return false, err
+		}
+		if hasLimit {
+			*remaining--
+			if *remaining == 0 {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.StreamEventsParams) {
+	baseFilter := EventFilter{
+		Type:  params.Type,
+		JobID: params.JobId,
+		Limit: params.Limit,
+	}
+	if err := t.svc.ValidateEventFilter(baseFilter); err != nil {
+		writeProblem(w, err)
+		return
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
@@ -207,21 +249,34 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	if params.Cursor != nil {
 		cursor = *params.Cursor
 	}
+	hasLimit := params.Limit != nil
+	remaining := 0
+	if hasLimit {
+		remaining = *params.Limit
+	}
 	poll := time.NewTicker(t.svc.StreamPollInterval())
 	defer poll.Stop()
 	for {
-		page, err := t.svc.ListEvents(r.Context(), &cursor)
+		pollFilter := EventFilter{Type: params.Type, JobID: params.JobId}
+		if hasLimit {
+			lim := remaining
+			pollFilter.Limit = &lim
+		}
+		page, watermark, err := t.svc.listEventsWithWatermark(r.Context(), &cursor, pollFilter)
 		if err != nil {
 			_ = t.sse.WriteComment(w, "event read failed")
 			flush()
 			return
 		}
-		for _, ev := range page.Items {
-			if err := writeEventSSE(w, t.sse, ev); err != nil {
-				return
-			}
+		done, err := emitSSEEventBatch(w, t.sse, page.Items, hasLimit, &remaining)
+		if err != nil {
+			return
 		}
-		cursor = eventCursor(page.Items, &cursor)
+		if done {
+			flush()
+			return
+		}
+		cursor = nextStreamCursor(page, watermark, cursor)
 		flush()
 		select {
 		case <-r.Context().Done():
@@ -326,7 +381,7 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request)
 	defer poll.Stop()
 	cursor := ""
 	for {
-		page, err := t.svc.ListEvents(ctx, &cursor)
+		page, err := t.svc.ListEvents(ctx, &cursor, EventFilter{})
 		if err != nil {
 			if ctx.Err() == nil {
 				_ = conn.Close(websocket.StatusInternalError, "event read failed")
