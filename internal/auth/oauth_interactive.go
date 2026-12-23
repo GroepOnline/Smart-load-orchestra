@@ -61,6 +61,9 @@ func (c InteractiveOAuthConfig) normalized() (InteractiveOAuthConfig, error) {
 		out.ClientID = DefaultAuthClientID
 	}
 	out.Resource = strings.TrimSpace(out.Resource)
+	if out.Resource == "" {
+		out.Resource = DefaultAuthResource
+	}
 	out.Scope = strings.TrimSpace(out.Scope)
 	if out.Timeout <= 0 {
 		out.Timeout = defaultTokenRequestTimeout

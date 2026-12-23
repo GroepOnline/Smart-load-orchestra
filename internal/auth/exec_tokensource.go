@@ -210,8 +210,11 @@ func (s *ExecTokenSource) recordRecentTokenLocked(tok string) {
 	s.recentTokens = append(s.recentTokens, tok)
 }
 
-// Invalidate clears the cached token if it still matches staleToken so the
-// caller can retry once with a freshly minted token.
+// Invalidate clears the cached token only if it still matches staleToken,
+// preventing concurrent 401 responses from triggering a refresh storm. Per the
+// TokenSource contract it returns true for any non-empty staleToken so callers
+// whose stale token was already replaced by another goroutine still retry once
+// with the freshly minted token.
 func (s *ExecTokenSource) Invalidate(staleToken string) bool {
 	if staleToken == "" {
 		return false

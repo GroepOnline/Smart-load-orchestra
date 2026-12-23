@@ -3,10 +3,12 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -147,5 +149,121 @@ func TestOpenCredentialStoreModes(t *testing.T) {
 		if err != nil || st.Backend() != "file" {
 			t.Fatalf("auto with fallback = %v, %v; want file backend", st, err)
 		}
+	}
+}
+
+func TestFileCredentialStoreEnforcesMaxBytesOnWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "creds.json")
+	store, err := NewFileCredentialStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.maxBytes = 512
+
+	ctx := context.Background()
+	small := &SessionCredentials{
+		Issuer:      DefaultAuthIssuer,
+		ClientID:    "chef-cli",
+		AccessToken: "small-tok",
+		ExpiresAt:   time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC),
+	}
+	if err := store.Save(ctx, DefaultAuthIssuer, small); err != nil {
+		t.Fatalf("Save small failed: %v", err)
+	}
+
+	oversized := &SessionCredentials{
+		Issuer:      "https://oversized.example.invalid",
+		ClientID:    "chef-cli",
+		AccessToken: strings.Repeat("x", 600),
+		ExpiresAt:   time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC),
+	}
+	if err := store.Save(ctx, oversized.Issuer, oversized); err == nil || !strings.Contains(err.Error(), "exceeds maximum size") {
+		t.Fatalf("Save oversized err = %v; want exceeds maximum size error", err)
+	}
+
+	// Existing session must remain readable and deletable.
+	got, err := store.Load(ctx, DefaultAuthIssuer)
+	if err != nil || got.AccessToken != "small-tok" {
+		t.Fatalf("Load after rejected oversized save = %+v, %v; want small-tok", got, err)
+	}
+	if err := store.Delete(ctx, DefaultAuthIssuer); err != nil {
+		t.Fatalf("Delete after rejected oversized save failed: %v", err)
+	}
+}
+
+func TestFileCredentialStoreConcurrentSavesPreserveAllIssuers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "creds.json")
+	const workers = 16
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers)
+	for i := range workers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			// Separate store instances per goroutine simulate separate processes
+			// racing on the same credential file.
+			st, err := NewFileCredentialStore(path)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			issuer := fmt.Sprintf("https://issuer-%02d.example.invalid", idx)
+			creds := &SessionCredentials{
+				Issuer:      issuer,
+				ClientID:    "chef-cli",
+				AccessToken: fmt.Sprintf("tok-%02d", idx),
+				ExpiresAt:   time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC),
+			}
+			if err := st.Save(context.Background(), issuer, creds); err != nil {
+				errCh <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent Save failed: %v", err)
+	}
+
+	reader, err := NewFileCredentialStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range workers {
+		issuer := fmt.Sprintf("https://issuer-%02d.example.invalid", i)
+		got, err := reader.Load(context.Background(), issuer)
+		if err != nil {
+			t.Fatalf("missing issuer %s after concurrent saves: %v", issuer, err)
+		}
+		wantTok := fmt.Sprintf("tok-%02d", i)
+		if got.AccessToken != wantTok {
+			t.Fatalf("issuer %s token = %q; want %q", issuer, got.AccessToken, wantTok)
+		}
+	}
+}
+
+func TestFormatKeychainCmdErrorRedactsSecrets(t *testing.T) {
+	baseErr := errors.New("exit status 36")
+	err := formatKeychainCmdError(
+		"macOS keychain save failed",
+		baseErr,
+		"security: SecKeychainItemCreateFromContent: User interaction is not allowed (secret-tok-1)\n",
+		"secret-tok-1",
+	)
+	if !errors.Is(err, baseErr) {
+		t.Fatalf("formatted error does not wrap baseErr: %v", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "User interaction is not allowed") {
+		t.Fatalf("expected stderr detail in %q", msg)
+	}
+	if strings.Contains(msg, "secret-tok-1") {
+		t.Fatalf("secret leaked in formatted error: %q", msg)
+	}
+
+	plain := formatKeychainCmdError("macOS keychain save failed", baseErr, "   ")
+	if plain.Error() != "auth: macOS keychain save failed: exit status 36" {
+		t.Fatalf("plain formatted error = %q", plain.Error())
 	}
 }

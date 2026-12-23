@@ -184,7 +184,7 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 	if dryRun {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
-	ts, err := cliTokenSource()
+	ts, err := cliTokenSource(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("init auth token source: %w", err)
 	}
@@ -269,7 +269,7 @@ func resetCLITokenCache() {
 //  2. CHEF_AUTH_CREDENTIAL_HELPER (external exec JSON helper)
 //  3. CHEF_AUTH_TOKEN (static bearer token)
 //  4. Keychain-backed interactive OAuth session (or empty static fallback if none)
-func cliTokenSource() (auth.TokenSource, error) {
+func cliTokenSource(ctx context.Context) (auth.TokenSource, error) {
 	if tokenURL := strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)); tokenURL != "" {
 		return cliOAuthTokenSource(tokenURL)
 	}
@@ -279,7 +279,7 @@ func cliTokenSource() (auth.TokenSource, error) {
 	if tok := strings.TrimSpace(os.Getenv(envAuthToken)); tok != "" {
 		return auth.NewStaticTokenSource(tok), nil
 	}
-	return cliSessionTokenSource()
+	return cliSessionTokenSource(ctx)
 }
 
 func cliOAuthTokenSource(tokenURL string) (auth.TokenSource, error) {
@@ -321,7 +321,7 @@ func cliExecTokenSource(helper string) (auth.TokenSource, error) {
 	})
 }
 
-func cliSessionTokenSource() (auth.TokenSource, error) {
+func cliSessionTokenSource(ctx context.Context) (auth.TokenSource, error) {
 	issuer := resolveAuthIssuer("")
 	storeMode := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialStore))
 	storeFile := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialFile))
@@ -335,7 +335,7 @@ func cliSessionTokenSource() (auth.TokenSource, error) {
 		}
 		return nil, err
 	}
-	if _, err := store.Load(context.Background(), issuer); err != nil {
+	if _, err := store.Load(ctx, issuer); err != nil {
 		if errors.Is(err, auth.ErrCredentialsNotFound) || (storeMode == "" && errors.Is(err, auth.ErrKeychainUnavailable)) {
 			return auth.NewStaticTokenSource(""), nil
 		}

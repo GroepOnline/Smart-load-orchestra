@@ -244,5 +244,9 @@ func openSystemBrowser(targetURL string) error {
 		args = []string{targetURL}
 	}
 	cmd := exec.Command(name, args...)
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }

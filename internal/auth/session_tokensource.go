@@ -118,8 +118,12 @@ func (s *SessionTokenSource) runFlight(callerCtx context.Context, flight *tokenF
 }
 
 func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) {
+	var current *SessionCredentials
 	s.mu.Lock()
-	current := s.cached
+	if s.cached != nil {
+		copied := *s.cached
+		current = &copied
+	}
 	s.mu.Unlock()
 
 	if current == nil {
@@ -127,7 +131,8 @@ func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) 
 		if err != nil {
 			return "", err
 		}
-		current = loaded
+		copied := *loaded
+		current = &copied
 		s.mu.Lock()
 		s.recordSecretLocked(current.AccessToken)
 		s.recordSecretLocked(current.RefreshToken)
@@ -137,8 +142,9 @@ func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) 
 	now := s.clock()
 	refreshAt := s.computeRefreshAt(now, current.ExpiresAt)
 	if current.AccessToken != "" && now.Before(refreshAt) {
+		cachedCopy := *current
 		s.mu.Lock()
-		s.cached = current
+		s.cached = &cachedCopy
 		s.refreshAt = refreshAt
 		s.mu.Unlock()
 		return current.AccessToken, nil
@@ -152,15 +158,16 @@ func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if err := s.store.Save(ctx, s.key, refreshed); err != nil {
-		return "", fmt.Errorf("auth: persist refreshed session: %s", s.redactAll(err.Error(), refreshed.AccessToken, refreshed.RefreshToken))
-	}
+	cachedCopy := *refreshed
 	s.mu.Lock()
-	s.cached = refreshed
+	s.cached = &cachedCopy
 	s.refreshAt = s.computeRefreshAt(s.clock(), refreshed.ExpiresAt)
 	s.recordSecretLocked(refreshed.AccessToken)
 	s.recordSecretLocked(refreshed.RefreshToken)
 	s.mu.Unlock()
+	if err := s.store.Save(ctx, s.key, refreshed); err != nil {
+		return "", fmt.Errorf("auth: persist refreshed session: %s", s.redactAll(err.Error(), refreshed.AccessToken, refreshed.RefreshToken))
+	}
 	return refreshed.AccessToken, nil
 }
 
@@ -270,7 +277,9 @@ func (s *SessionTokenSource) Invalidate(staleToken string) bool {
 		return false
 	}
 	if s.cached.AccessToken == staleToken {
-		s.cached.AccessToken = ""
+		updated := *s.cached
+		updated.AccessToken = ""
+		s.cached = &updated
 		s.refreshAt = time.Time{}
 	}
 	return true
@@ -296,11 +305,6 @@ func (s *SessionTokenSource) recordSecretLocked(secret string) {
 		if existing == secret {
 			return
 		}
-	}
-	const maxRemembered = 8
-	if len(s.recentSecrets) >= maxRemembered {
-		s.recentSecrets = append(s.recentSecrets[1:], secret)
-		return
 	}
 	s.recentSecrets = append(s.recentSecrets, secret)
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -233,7 +234,7 @@ func TestCLITokenSourceResolutionPrecedence(t *testing.T) {
 	t.Setenv(auth.EnvAuthCredentialFile, credFile)
 
 	// Priority 4: stored session only
-	ts, err := cliTokenSource()
+	ts, err := cliTokenSource(context.Background())
 	if err != nil {
 		t.Fatalf("priority 4 err: %v", err)
 	}
@@ -244,7 +245,7 @@ func TestCLITokenSourceResolutionPrecedence(t *testing.T) {
 
 	// Priority 3: CHEF_AUTH_TOKEN beats stored session
 	t.Setenv(envAuthToken, "tok-static")
-	ts, err = cliTokenSource()
+	ts, err = cliTokenSource(context.Background())
 	if err != nil {
 		t.Fatalf("priority 3 err: %v", err)
 	}
@@ -255,7 +256,7 @@ func TestCLITokenSourceResolutionPrecedence(t *testing.T) {
 
 	// Priority 2: CHEF_AUTH_CREDENTIAL_HELPER beats CHEF_AUTH_TOKEN and session
 	t.Setenv(auth.EnvAuthCredentialHelper, helperPath)
-	ts, err = cliTokenSource()
+	ts, err = cliTokenSource(context.Background())
 	if err != nil {
 		t.Fatalf("priority 2 err: %v", err)
 	}
@@ -272,7 +273,7 @@ func TestCLITokenSourceResolutionPrecedence(t *testing.T) {
 	t.Setenv(auth.EnvAuthTokenURL, m2mSrv.URL+"/oauth/token")
 	t.Setenv(auth.EnvAuthClientID, "svc-cli")
 	t.Setenv(auth.EnvAuthClientSecret, "svc-secret")
-	ts, err = cliTokenSource()
+	ts, err = cliTokenSource(context.Background())
 	if err != nil {
 		t.Fatalf("priority 1 err: %v", err)
 	}
@@ -303,5 +304,34 @@ func TestLoginAndLogoutHelpAndArgValidation(t *testing.T) {
 	err := run([]string{"login"}, strings.NewReader(""), &out, &errb)
 	if err == nil || !strings.Contains(err.Error(), "--allow-file-store") {
 		t.Fatalf("expected headless fallback hint, got: %v", err)
+	}
+}
+
+type blockingCredStore struct{}
+
+func (blockingCredStore) Backend() string { return "blocking-mock" }
+
+func (blockingCredStore) Load(ctx context.Context, _ string) (*auth.SessionCredentials, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (blockingCredStore) Save(context.Context, string, *auth.SessionCredentials) error { return nil }
+func (blockingCredStore) Delete(context.Context, string) error                         { return nil }
+
+func TestCLISessionTokenSourceHonorsContextCancellation(t *testing.T) {
+	isolateAuthEnv(t)
+	origOpener := credentialStoreOpener
+	t.Cleanup(func() { credentialStoreOpener = origOpener })
+	credentialStoreOpener = func(auth.CredentialStoreOptions) (auth.CredentialStore, error) {
+		return blockingCredStore{}, nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := cliTokenSource(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cliTokenSource(canceled) err = %v; want context.Canceled", err)
 	}
 }

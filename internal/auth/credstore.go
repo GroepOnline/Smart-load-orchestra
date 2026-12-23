@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -160,6 +161,7 @@ type fileCredentialBundle struct {
 // FileCredentialStore is an explicit opt-in CredentialStore for headless hosts
 // without an OS keychain. Files are written atomically with 0600 permissions.
 type FileCredentialStore struct {
+	mu       sync.Mutex
 	path     string
 	maxBytes int64
 }
@@ -191,7 +193,10 @@ func (f *FileCredentialStore) Backend() string { return "file" }
 func (f *FileCredentialStore) Path() string { return f.path }
 
 // Load reads the session stored under key.
-func (f *FileCredentialStore) Load(_ context.Context, key string) (*SessionCredentials, error) {
+func (f *FileCredentialStore) Load(ctx context.Context, key string) (*SessionCredentials, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	normKey, err := NormalizeCredentialKey(key)
 	if err != nil {
 		return nil, err
@@ -212,7 +217,7 @@ func (f *FileCredentialStore) Load(_ context.Context, key string) (*SessionCrede
 }
 
 // Save persists creds under key using an atomic 0600 file write.
-func (f *FileCredentialStore) Save(_ context.Context, key string, creds *SessionCredentials) error {
+func (f *FileCredentialStore) Save(ctx context.Context, key string, creds *SessionCredentials) error {
 	normKey, err := NormalizeCredentialKey(key)
 	if err != nil {
 		return err
@@ -220,42 +225,77 @@ func (f *FileCredentialStore) Save(_ context.Context, key string, creds *Session
 	if err := creds.Validate(); err != nil {
 		return err
 	}
-	bundle, err := f.readBundle()
-	if err != nil && !errors.Is(err, ErrCredentialsNotFound) {
-		return err
-	}
-	if bundle == nil {
-		bundle = &fileCredentialBundle{
-			Version:  credentialStoreSchemaVer,
-			Sessions: map[string]*SessionCredentials{},
+	return f.withLock(ctx, func() error {
+		bundle, err := f.readBundle()
+		if err != nil && !errors.Is(err, ErrCredentialsNotFound) {
+			return err
 		}
-	}
-	clone := *creds
-	bundle.Sessions[normKey] = &clone
-	return f.writeBundle(bundle)
+		if bundle == nil {
+			bundle = &fileCredentialBundle{
+				Version:  credentialStoreSchemaVer,
+				Sessions: map[string]*SessionCredentials{},
+			}
+		}
+		clone := *creds
+		bundle.Sessions[normKey] = &clone
+		return f.writeBundle(bundle)
+	})
 }
 
 // Delete removes the session stored under key.
-func (f *FileCredentialStore) Delete(_ context.Context, key string) error {
+func (f *FileCredentialStore) Delete(ctx context.Context, key string) error {
 	normKey, err := NormalizeCredentialKey(key)
 	if err != nil {
 		return err
 	}
-	bundle, err := f.readBundle()
+	return f.withLock(ctx, func() error {
+		bundle, err := f.readBundle()
+		if err != nil {
+			return err
+		}
+		if _, ok := bundle.Sessions[normKey]; !ok {
+			return ErrCredentialsNotFound
+		}
+		delete(bundle.Sessions, normKey)
+		if len(bundle.Sessions) == 0 {
+			if err := os.Remove(f.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("auth: remove empty credential file: %w", err)
+			}
+			return nil
+		}
+		return f.writeBundle(bundle)
+	})
+}
+
+func (f *FileCredentialStore) withLock(ctx context.Context, fn func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	dir := filepath.Dir(f.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("auth: create credential directory: %w", err)
+	}
+	lockPath := f.path + ".lock"
+	if info, err := os.Lstat(lockPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return errors.New("auth: credential lock file must be a regular non-symlink file")
+		}
+	}
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("auth: open credential lock file: %w", err)
+	}
+	defer func() { _ = lockFile.Close() }()
+
+	unlock, err := acquireFileLock(ctx, lockFile)
 	if err != nil {
 		return err
 	}
-	if _, ok := bundle.Sessions[normKey]; !ok {
-		return ErrCredentialsNotFound
-	}
-	delete(bundle.Sessions, normKey)
-	if len(bundle.Sessions) == 0 {
-		if err := os.Remove(f.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("auth: remove empty credential file: %w", err)
-		}
-		return nil
-	}
-	return f.writeBundle(bundle)
+	defer unlock()
+	return fn()
 }
 
 func (f *FileCredentialStore) readBundle() (*fileCredentialBundle, error) {
@@ -306,6 +346,9 @@ func (f *FileCredentialStore) writeBundle(bundle *fileCredentialBundle) error {
 		return fmt.Errorf("auth: encode credential bundle: %w", err)
 	}
 	payload = append(payload, '\n')
+	if int64(len(payload)) > f.maxBytes {
+		return errors.New("auth: credential bundle exceeds maximum size")
+	}
 	tmp, err := os.CreateTemp(dir, ".chef-cli-creds-*")
 	if err != nil {
 		return fmt.Errorf("auth: create temporary credential file: %w", err)
@@ -351,4 +394,12 @@ func decodeSessionPayload(raw []byte) (*SessionCredentials, error) {
 		return nil, err
 	}
 	return &creds, nil
+}
+
+func formatKeychainCmdError(op string, err error, stderr string, secrets ...string) error {
+	detail := strings.TrimSpace(redactValues(stderr, secrets...))
+	if detail != "" {
+		return fmt.Errorf("auth: %s (%s): %w", op, detail, err)
+	}
+	return fmt.Errorf("auth: %s: %w", op, err)
 }

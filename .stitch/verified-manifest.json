@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "639e1f1257fe0871c9b00b30d3c72a12672df37e",
   "base_tree_sha": "555ec1fdd128d5545580fed4f47577eb9570764f",
-  "diff_digest_sha256": "f7ebfed2dbfe829f5df2d7ec390c8363ea8756021ca791624c484c8c52b7c802",
+  "diff_digest_sha256": "d105234928637450c9cef60532c504baea11929b1514303b0d87e2054441a0dd",
   "checks": [
     "check-file-budgets",
     "domain-proof",
@@ -23,27 +23,32 @@
     {
       "path": "cmd/chef-cli/auth.go",
       "status": "A",
-      "sha256": "3aaf70ae2210eb93bc321f30b4a3d498ae3dad4b07511cf3dd6c751e59c18243"
+      "sha256": "219d3c5316da3752fc30dd9e4b466527c4be51548f9ac384b034fa5d5d6b3849"
     },
     {
       "path": "cmd/chef-cli/auth_test.go",
       "status": "A",
-      "sha256": "9a9c7d0fba9b0b70f290e0b326fefe49dd8b00794dd667490a740e40384e1b00"
+      "sha256": "54eb3c877cba6459db3475feec3492ae9b31c19030b5bd6098ce728ef227c3d0"
     },
     {
       "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "f434f3726e391787bd3968199d3c84eba3270395bc70eecc1633c903744c1a8e"
+      "sha256": "c676fed1f1aa5e11afabf2ed5de85bc621ab81833fabb6c666a4f8a5444f1ef2"
     },
     {
       "path": "internal/auth/credstore.go",
       "status": "A",
-      "sha256": "130db4397b7612e2ebaac3406e20218c9b68293c446bc4069d2675f045b53510"
+      "sha256": "5d75f35c02361ef6d35818b2852a4454059d7518323acbe9645f873452016d57"
     },
     {
       "path": "internal/auth/credstore_darwin.go",
       "status": "A",
-      "sha256": "ed971fa51b42115f4c0d60e92e7686aeefb6bff3b4f18ae8bd421863df8cc5e9"
+      "sha256": "3837d3011e7d2c48baf6bcd56e8043b5377ba70d68a346152702cd819d2bc62c"
+    },
+    {
+      "path": "internal/auth/credstore_darwin_test.go",
+      "status": "A",
+      "sha256": "1449826cb985324ec60969f47bd051d63483b079f294597ad399cf082c3b087f"
     },
     {
       "path": "internal/auth/credstore_linux.go",
@@ -56,6 +61,21 @@
       "sha256": "73556b4468e1bfb762a9b4626d13b991429d8ab4e11c9d7e9478ad494296b274"
     },
     {
+      "path": "internal/auth/credstore_lock_other.go",
+      "status": "A",
+      "sha256": "15764a213cafd574f86e6179a26fd6afdee527d03b946c57112feb00707db2cc"
+    },
+    {
+      "path": "internal/auth/credstore_lock_unix.go",
+      "status": "A",
+      "sha256": "844bbc3e189ee5e5711a34a1f284766b68e55b928ce0d14525a6d4f2b8c2efce"
+    },
+    {
+      "path": "internal/auth/credstore_lock_windows.go",
+      "status": "A",
+      "sha256": "cc885785d546e93363fce9f69cfc271feb074760c0e0298944e1de5ccf629619"
+    },
+    {
       "path": "internal/auth/credstore_other.go",
       "status": "A",
       "sha256": "f49de91b746e204d54ea8b6ba4c6b464c1bad8abd966c3e930cb4f23d122f8bd"
@@ -63,7 +83,7 @@
     {
       "path": "internal/auth/credstore_test.go",
       "status": "A",
-      "sha256": "266a9351c7d7ccec102783711c455db50d50a26067c5ea7e53876ecb555947f2"
+      "sha256": "643f0b7b59769a7fa0e1d55fc674abae1a33cdc2c0aa39d3b66a0f44225c169a"
     },
     {
       "path": "internal/auth/credstore_windows.go",
@@ -73,7 +93,7 @@
     {
       "path": "internal/auth/exec_tokensource.go",
       "status": "A",
-      "sha256": "7c11cf24bee450b2955469acd4bed9fd5bec07f9550c3155e7756c0b1ef8c07a"
+      "sha256": "c969472cc22875c969ed96d4d85f953e6625654200c554cc66f29ce365c91317"
     },
     {
       "path": "internal/auth/exec_tokensource_test.go",
@@ -83,22 +103,22 @@
     {
       "path": "internal/auth/oauth_device.go",
       "status": "A",
-      "sha256": "14682589d0ed5329f069e17e3482faec6fe6fb6a3d5ab1071b713e373bf5dc9e"
+      "sha256": "63996670745b2631192c2b82f18b43d1657692c0ff93835ac4654ef541303060"
     },
     {
       "path": "internal/auth/oauth_interactive.go",
       "status": "A",
-      "sha256": "f329a2b2cdf1ecdb901a33e912c07a53d5ee3f37b4bcd9caf2c6e1796e3a95a6"
+      "sha256": "f70e93cd8c33bab2e20322cb10b8e362b0b09b0f407ed3e9dd60331a21ee470e"
     },
     {
       "path": "internal/auth/oauth_interactive_test.go",
       "status": "A",
-      "sha256": "eb11affcdcf5c025cbdc2dbbd74784fa6f6954dc400806c60225af846e0ca137"
+      "sha256": "4342dd28d041ce4751f42e1eb92921d3de3fa26033344dfc681241cd90b02689"
     },
     {
       "path": "internal/auth/session_tokensource.go",
       "status": "A",
-      "sha256": "15d8ad3b5a48252425c4793c055115c4a52fda25e26c419c28dbff588518942c"
+      "sha256": "08d4cc060cd2cdc9e730ee38c9f08a1621719373e25f48cd323c5dc2099596ca"
     }
   ],
   "proof_artifacts": [

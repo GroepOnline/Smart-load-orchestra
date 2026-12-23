@@ -124,6 +124,9 @@ func pollDeviceToken(ctx context.Context, cfg InteractiveOAuthConfig, deviceCode
 		if err := cfg.Sleep(ctx, interval); err != nil {
 			return nil, err
 		}
+		if !cfg.Clock().Before(deadline) {
+			return nil, errors.New("auth: device authorization code expired")
+		}
 		form := url.Values{
 			"grant_type":  {deviceGrantType},
 			"device_code": {deviceCode},

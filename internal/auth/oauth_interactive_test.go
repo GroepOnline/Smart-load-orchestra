@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -302,4 +303,262 @@ func TestClampDevicePollInterval(t *testing.T) {
 	if got := clampDevicePollInterval(math.MaxInt64); got != time.Hour {
 		t.Fatalf("clampDevicePollInterval(math.MaxInt64) = %v; want 1h", got)
 	}
+}
+
+func TestInteractiveOAuthDefaultsResourceAudience(t *testing.T) {
+	cfg, err := (InteractiveOAuthConfig{
+		Issuer: "https://auth.example.invalid",
+	}).normalized()
+	if err != nil {
+		t.Fatalf("normalized failed: %v", err)
+	}
+	if cfg.Resource != DefaultAuthResource {
+		t.Fatalf("Resource = %q; want %q", cfg.Resource, DefaultAuthResource)
+	}
+	authURL := buildAuthorizeURL(cfg, "http://127.0.0.1:12345/callback", "chal", "st")
+	u, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatalf("parse authURL: %v", err)
+	}
+	if got := u.Query().Get("resource"); got != DefaultAuthResource {
+		t.Fatalf("authorize resource query = %q; want %q", got, DefaultAuthResource)
+	}
+}
+
+func TestLoginDeviceDoesNotPollAfterSleepPassesDeadline(t *testing.T) {
+	var polls atomic.Int32
+	var clockMu sync.Mutex
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/oauth/device_authorization":
+			_, _ = w.Write([]byte(`{"device_code":"dev-code-exp","user_code":"EXPI-RING","verification_uri":"https://auth.example.invalid/device","expires_in":10,"interval":5}`))
+		case "/oauth/token":
+			polls.Add(1)
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"authorization_pending"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(authSrv.Close)
+
+	_, err := LoginDevice(context.Background(), InteractiveOAuthConfig{
+		Issuer: authSrv.URL,
+		Clock: func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		},
+		Sleep: func(_ context.Context, d time.Duration) error {
+			clockMu.Lock()
+			now = now.Add(d)
+			clockMu.Unlock()
+			return nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("expected expired error, got %v", err)
+	}
+	// At t=0: sleep 5s -> t=5 (<10) -> poll #1 (pending).
+	// Next iter at t=5: sleep 5s -> t=10 (>=10) -> must return expired without poll #2.
+	if got := polls.Load(); got != 1 {
+		t.Fatalf("polls = %d; want 1 (must not poll at/after deadline)", got)
+	}
+}
+
+type failingSaveCredStore struct {
+	mu       sync.Mutex
+	creds    *SessionCredentials
+	failSave atomic.Bool
+}
+
+func (f *failingSaveCredStore) Backend() string { return "mock" }
+
+func (f *failingSaveCredStore) Load(_ context.Context, _ string) (*SessionCredentials, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.creds == nil {
+		return nil, ErrCredentialsNotFound
+	}
+	cp := *f.creds
+	return &cp, nil
+}
+
+func (f *failingSaveCredStore) Save(_ context.Context, _ string, creds *SessionCredentials) error {
+	if f.failSave.Load() {
+		return errors.New("keychain locked")
+	}
+	f.mu.Lock()
+	cp := *creds
+	f.creds = &cp
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *failingSaveCredStore) Delete(_ context.Context, _ string) error {
+	f.mu.Lock()
+	f.creds = nil
+	f.mu.Unlock()
+	return nil
+}
+
+func TestSessionTokenSourcePreservesRotatedTokensWhenSaveFails(t *testing.T) {
+	var seenRefreshTokens []string
+	var mu sync.Mutex
+	var calls atomic.Int32
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		mu.Lock()
+		seenRefreshTokens = append(seenRefreshTokens, r.PostForm.Get("refresh_token"))
+		mu.Unlock()
+		n := calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":"access-rot-%d","refresh_token":"refresh-rot-%d","token_type":"Bearer","expires_in":600}`, n, n)
+	}))
+	t.Cleanup(authSrv.Close)
+
+	store := &failingSaveCredStore{
+		creds: &SessionCredentials{
+			Issuer:       authSrv.URL,
+			ClientID:     "chef-cli",
+			AccessToken:  "expired-access",
+			RefreshToken: "refresh-init",
+			TokenType:    "Bearer",
+			ExpiresAt:    now.Add(-1 * time.Minute),
+		},
+	}
+	store.failSave.Store(true)
+
+	ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+		Store: store,
+		Key:   authSrv.URL,
+		Clock: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// First call refreshes successfully on the server, then fails to persist.
+	if _, err := ts.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "persist refreshed session") {
+		t.Fatalf("expected persist error, got %v", err)
+	}
+
+	// Next call must return the rotated access token cached in memory.
+	tok, err := ts.Token(context.Background())
+	if err != nil || tok != "access-rot-1" {
+		t.Fatalf("Token after failed save = %q, %v; want access-rot-1", tok, err)
+	}
+
+	// Once persistence recovers and the token is invalidated, refresh must use refresh-rot-1 (not stale refresh-init).
+	store.failSave.Store(false)
+	ts.Invalidate("access-rot-1")
+	tok2, err := ts.Token(context.Background())
+	if err != nil || tok2 != "access-rot-2" {
+		t.Fatalf("Token after recovery = %q, %v; want access-rot-2", tok2, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seenRefreshTokens) != 2 || seenRefreshTokens[0] != "refresh-init" || seenRefreshTokens[1] != "refresh-rot-1" {
+		t.Fatalf("seen refresh tokens = %v; want [refresh-init refresh-rot-1]", seenRefreshTokens)
+	}
+}
+
+func TestSessionTokenSourceRedactsMoreThanEightSecrets(t *testing.T) {
+	var calls atomic.Int32
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":"rot-access-%d","refresh_token":"rot-refresh-%d","token_type":"Bearer","expires_in":600}`, n, n)
+	}))
+	t.Cleanup(authSrv.Close)
+
+	store := &failingSaveCredStore{
+		creds: &SessionCredentials{
+			Issuer:       authSrv.URL,
+			ClientID:     "chef-cli",
+			AccessToken:  "rot-access-0",
+			RefreshToken: "rot-refresh-0",
+			TokenType:    "Bearer",
+			ExpiresAt:    now.Add(-1 * time.Minute),
+		},
+	}
+	ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+		Store: store,
+		Key:   authSrv.URL,
+		Clock: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 1; i <= 5; i++ {
+		tok, err := ts.Token(context.Background())
+		if err != nil {
+			t.Fatalf("rotation %d failed: %v", i, err)
+		}
+		ts.Invalidate(tok)
+	}
+
+	// 12 distinct secrets have now been observed; the very first ones must still be redacted.
+	redacted := ts.Redact("old=rot-access-0 oldref=rot-refresh-0 latest=rot-access-5")
+	for _, secret := range []string{"rot-access-0", "rot-refresh-0", "rot-access-5"} {
+		if strings.Contains(redacted, secret) {
+			t.Fatalf("secret %q leaked in %q", secret, redacted)
+		}
+	}
+}
+
+func TestSessionTokenSourceConcurrentInvalidateAndRefreshRace(t *testing.T) {
+	var calls atomic.Int32
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":"race-access-%d","refresh_token":"race-refresh-%d","token_type":"Bearer","expires_in":600}`, n, n)
+	}))
+	t.Cleanup(authSrv.Close)
+
+	store := &failingSaveCredStore{
+		creds: &SessionCredentials{
+			Issuer:       authSrv.URL,
+			ClientID:     "chef-cli",
+			AccessToken:  "race-access-0",
+			RefreshToken: "race-refresh-0",
+			TokenType:    "Bearer",
+			ExpiresAt:    now.Add(-1 * time.Minute),
+		},
+	}
+	ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+		Store: store,
+		Key:   authSrv.URL,
+		Clock: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				tok, err := ts.Token(context.Background())
+				if err != nil {
+					t.Errorf("Token failed: %v", err)
+					return
+				}
+				ts.Invalidate(tok)
+			}
+		}()
+	}
+	wg.Wait()
 }

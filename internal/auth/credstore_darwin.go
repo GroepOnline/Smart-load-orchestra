@@ -47,7 +47,7 @@ func (s *macOSKeychainStore) Load(ctx context.Context, key string) (*SessionCred
 		if isMacOSKeychainNotFound(err, stderr.String()) {
 			return nil, ErrCredentialsNotFound
 		}
-		return nil, fmt.Errorf("auth: macOS keychain lookup failed: %w", err)
+		return nil, formatKeychainCmdError("macOS keychain lookup failed", err, stderr.String())
 	}
 	raw := bytes.TrimSpace(stdout.Bytes())
 	if len(raw) == 0 {
@@ -69,10 +69,11 @@ func (s *macOSKeychainStore) Save(ctx context.Context, key string, creds *Sessio
 	if err != nil {
 		return err
 	}
+	hexPayload := hex.EncodeToString(payload)
 	// Pass the hex-encoded payload via stdin to `security -i` so the secret
 	// never appears in process arguments (ps).
 	cmdLine := fmt.Sprintf("add-generic-password -U -s %s -a %s -X %s\n",
-		strconv.Quote(s.service), strconv.Quote(normKey), hex.EncodeToString(payload))
+		strconv.Quote(s.service), strconv.Quote(normKey), hexPayload)
 	cmdCtx, cancel := context.WithTimeout(ctx, defaultKeychainTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cmdCtx, s.binPath, "-i")
@@ -80,7 +81,7 @@ func (s *macOSKeychainStore) Save(ctx context.Context, key string, creds *Sessio
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("auth: macOS keychain save failed: %w", err)
+		return formatKeychainCmdError("macOS keychain save failed", err, stderr.String(), hexPayload, creds.AccessToken, creds.RefreshToken)
 	}
 	return nil
 }
@@ -99,7 +100,7 @@ func (s *macOSKeychainStore) Delete(ctx context.Context, key string) error {
 		if isMacOSKeychainNotFound(err, stderr.String()) {
 			return ErrCredentialsNotFound
 		}
-		return fmt.Errorf("auth: macOS keychain delete failed: %w", err)
+		return formatKeychainCmdError("macOS keychain delete failed", err, stderr.String())
 	}
 	return nil
 }
