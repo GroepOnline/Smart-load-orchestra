@@ -39,8 +39,13 @@ func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, s
 			}
 			return poolErr
 		}
-		if *poolID != prevPoolID {
-			attempts, _, err = svc.pollOfferedAttemptsInPool(ctx, *poolID, sysID)
+		if decommissioned && *poolID == prevPoolID {
+			attempts = nil
+		} else if *poolID != prevPoolID {
+			attempts, decommissioned, err = svc.pollOfferedAttemptsInPool(ctx, *poolID, sysID)
+			if err == nil && decommissioned {
+				attempts = nil
+			}
 		}
 		if err != nil {
 			return err
@@ -102,6 +107,7 @@ func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysI
 				return
 			}
 			if err := writeOfferFrames(ctx, conn, t.svc, sysId, &poolID, &sequence, sent); err != nil {
+				_ = conn.Close(websocket.StatusInternalError, "offer projection failed")
 				return
 			}
 		}
