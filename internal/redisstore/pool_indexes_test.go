@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -420,14 +421,14 @@ func TestBackfillPoolIndexesConcurrentMoveAndDeleteDoesNotPolluteOldPool(t *test
 
 	// Simulate concurrent PutSystem (poolA -> poolB) and DeleteSystem landing
 	// after Scan read the old poolA snapshots, right before backfill indexes them.
-	transitioned := false
+	var transitioned atomic.Bool
 	env.fake.mu.Lock()
 	env.fake.onCommand = func(args []string) {
-		if transitioned || len(args) < 2 {
+		if transitioned.Load() || len(args) < 2 {
 			return
 		}
 		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlPoolIndexBackfillEntry.SHA) {
-			transitioned = true
+			transitioned.Store(true)
 			env.fake.hash(moveEntKey)["payload"] = movedPayload
 			env.fake.hash(moveEntKey)["rev"] = "2"
 			delete(env.fake.db, delEntKey)
@@ -439,7 +440,7 @@ func TestBackfillPoolIndexesConcurrentMoveAndDeleteDoesNotPolluteOldPool(t *test
 	if err != nil {
 		t.Fatalf("BackfillPoolIndexes: %v", err)
 	}
-	if !transitioned {
+	if !transitioned.Load() {
 		t.Fatalf("expected backfill to invoke ControlPoolIndexBackfillEntry")
 	}
 	if report.ScannedSystems != 2 || report.IndexedSystems != 1 || report.SkippedSystems != 0 {
@@ -494,14 +495,14 @@ func TestPrunePoolIDsSkipsLiveMemberConcurrentlyMovedBack(t *testing.T) {
 
 	// Simulate a concurrent PutSystem moving sysMoveBack back from poolB to poolA
 	// landing right before the delayed lazy prune executes.
-	sysTransitioned := false
+	var sysTransitioned atomic.Bool
 	env.fake.mu.Lock()
 	env.fake.onCommand = func(args []string) {
-		if sysTransitioned || len(args) < 2 {
+		if sysTransitioned.Load() || len(args) < 2 {
 			return
 		}
 		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlPoolIndexPrune.SHA) {
-			sysTransitioned = true
+			sysTransitioned.Store(true)
 			env.fake.hash(sysEntKey)["payload"] = sysMovedBackPayload
 			env.fake.hash(sysEntKey)["rev"] = "2"
 		}
@@ -513,7 +514,7 @@ func TestPrunePoolIDsSkipsLiveMemberConcurrentlyMovedBack(t *testing.T) {
 	if err := env.entities.PruneSystemPoolIDs(ctx, poolA, sysMoveBack, sysOther, sysMissing); err != nil {
 		t.Fatalf("PruneSystemPoolIDs: %v", err)
 	}
-	if !sysTransitioned {
+	if !sysTransitioned.Load() {
 		t.Fatalf("expected PruneSystemPoolIDs to invoke ControlPoolIndexPrune")
 	}
 	gotSys, _, err := env.entities.ListSystemPoolIDs(ctx, poolA, "", 10)
@@ -548,14 +549,14 @@ func TestPrunePoolIDsSkipsLiveMemberConcurrentlyMovedBack(t *testing.T) {
 	}
 	rulMovedBackPayload := string(makeTestRulePayload(t, rulMoveBack, poolA))
 
-	rulTransitioned := false
+	var rulTransitioned atomic.Bool
 	env.fake.mu.Lock()
 	env.fake.onCommand = func(args []string) {
-		if rulTransitioned || len(args) < 2 {
+		if rulTransitioned.Load() || len(args) < 2 {
 			return
 		}
 		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlPoolIndexPrune.SHA) {
-			rulTransitioned = true
+			rulTransitioned.Store(true)
 			env.fake.hash(rulEntKey)["payload"] = rulMovedBackPayload
 			env.fake.hash(rulEntKey)["rev"] = "2"
 		}
@@ -565,7 +566,7 @@ func TestPrunePoolIDsSkipsLiveMemberConcurrentlyMovedBack(t *testing.T) {
 	if err := env.entities.PruneRulePoolIDs(ctx, poolA, rulMoveBack, rulOther, rulMissing); err != nil {
 		t.Fatalf("PruneRulePoolIDs: %v", err)
 	}
-	if !rulTransitioned {
+	if !rulTransitioned.Load() {
 		t.Fatalf("expected PruneRulePoolIDs to invoke ControlPoolIndexPrune")
 	}
 	gotRules, _, err := env.entities.ListRulePoolIDs(ctx, poolA, "", 10)
