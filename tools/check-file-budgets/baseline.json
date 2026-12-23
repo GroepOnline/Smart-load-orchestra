@@ -21,7 +21,7 @@
     "internal/control/crud.go": 543,
     "internal/control/jobs.go": 966,
     "internal/control/mutation_journal.go": 625,
-    "internal/control/rules.go": 602,
+    "internal/control/rules.go": 598,
     "internal/control/systems.go": 522,
     "internal/evidencepublish/httpapi.go": 548,
     "internal/httpapi/control/adapter_custom.go": 508,
