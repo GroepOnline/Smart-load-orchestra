@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "7ef8ed1a132b63b51007ca570d97cbef655561a8",
   "base_tree_sha": "aeb9b7e8009f3f24d820ec38603447906c797d84",
-  "diff_digest_sha256": "97ec77f53864312f28aee8691fb83ab861668ac0495b2ef366b4ddad36e48e96",
+  "diff_digest_sha256": "992d1b7105ec5c5c746574b30df260d6701738e0e5c859780a18caa466a8ce2b",
   "checks": [
     "domain-proof",
     "go-build",
@@ -25,7 +25,7 @@
     {
       "path": ".stitch/system-prompt.md",
       "status": "M",
-      "sha256": "e6cd9090f22e0ebe7ee29f0df00ab8d15d39d05986a22891c9a520ca2de31a18"
+      "sha256": "05792ddf8517237308990de777840554377f1e83a9e57e545758993a68506acb"
     }
   ],
   "proof_artifacts": [
