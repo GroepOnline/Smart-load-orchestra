@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -395,5 +396,109 @@ func TestWriteProblemMappings(t *testing.T) {
 	writeProblem(rec, errors.New("redis internal detail"))
 	if strings.Contains(rec.Body.String(), "redis internal detail") {
 		t.Fatalf("internal error detail leaked: %s", rec.Body.String())
+	}
+}
+
+func TestNodeWebSocketClosesUnresponsivePeerOnPingTimeout(t *testing.T) {
+	env := newNodeTestEnv(t)
+	_, sysID := env.createSystem(t, domain.SystemOnline)
+	h := testHandler(t, env, sysID)
+
+	rec := doJSON(t, h, "POST", "/v1/node/"+sysID+"/ws-ticket", nil, map[string]string{"Idempotency-Key": "ws-ping-timeout"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ticket status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var issued struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil {
+		t.Fatal(err)
+	}
+
+	channelPath := "/v1/node/" + sysID + "/channel"
+	done := make(chan struct{}, 1)
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if r.URL.Path == channelPath {
+				select {
+				case done <- struct{}{}:
+				default:
+				}
+			}
+		}()
+		h.ServeHTTP(w, r)
+	})
+	server := httptest.NewServer(wrapped)
+	defer server.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + channelPath
+	// Dial without reading so the peer never answers server Ping frames.
+	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + issued.Ticket}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("OpenNodeChannel did not stop promptly on unresponsive peer")
+	}
+}
+
+func TestNodeWebSocketWriteTimeoutAndIOTimeoutBounds(t *testing.T) {
+	if got := nodeWSIOTimeout(20 * time.Millisecond); got != 100*time.Millisecond {
+		t.Fatalf("nodeWSIOTimeout(20ms) = %v, want 100ms", got)
+	}
+	if got := nodeWSIOTimeout(math.MaxInt64); got != math.MaxInt64 {
+		t.Fatalf("nodeWSIOTimeout(MaxInt64) = %v, want MaxInt64", got)
+	}
+	if over := time.Duration(math.MaxInt64/5 + 1); nodeWSIOTimeout(over) != over {
+		t.Fatalf("nodeWSIOTimeout(%v) overflowed: got %v", over, nodeWSIOTimeout(over))
+	}
+
+	errCh := make(chan error, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		frame := nodeFrame{
+			Type:     "offer",
+			Sequence: 0,
+			Payload:  map[string]any{"pad": strings.Repeat("x", 64*1024)},
+		}
+		raw, err := json.Marshal(frame)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		for range 512 {
+			if err := writeNodeFrame(r.Context(), conn, raw, 20*time.Millisecond); err != nil {
+				errCh <- err
+				return
+			}
+		}
+		errCh <- nil
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	// Dial without reading so the TCP window fills and forces a write timeout.
+	conn, _, err := websocket.Dial(context.Background(), wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("writeNodeFrame err = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("writeNodeFrame did not time out on stalled peer")
 	}
 }
