@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "639e1f1257fe0871c9b00b30d3c72a12672df37e",
   "base_tree_sha": "555ec1fdd128d5545580fed4f47577eb9570764f",
-  "diff_digest_sha256": "8686575fc282b310183ef6cd0c6abf91c36fda28316523760c5c7c3bcce50f9f",
+  "diff_digest_sha256": "75ffddfed96abc454d99b55a34fa115a3edf62a8660fa9e1d7a4fe4b9695e674",
   "checks": [
     "check-file-budgets",
     "check-no-new-python",
@@ -21,12 +21,12 @@
     {
       "path": "scripts/cloud-agent-chrome.sh",
       "status": "M",
-      "sha256": "1def7ac3690f436762b41c0fc3123d9591bcee6eb69bc316fa142ddf119c8faa"
+      "sha256": "90ae705cc5f8e01458bd4cddb8a4f0d7eda6487783be0393cd81993eb199b9e6"
     },
     {
       "path": "scripts/verify-gate.sh",
       "status": "M",
-      "sha256": "c4ac33ee846cd1002a511193437a0b339ad5052de233e678c5a877a3505a951c"
+      "sha256": "758f354785847f5cf1ec8619422b1cecdb8cbaf82fd9b41b5c853d401e585bd9"
     },
     {
       "path": "tests/cloud_agent_chrome_test.go",
@@ -66,17 +66,17 @@
     {
       "path": "tools/internal/cloudchrome/archive.go",
       "status": "A",
-      "sha256": "78b33c135d2de244b7a09871eaae76f55de6c5b87c8b039b326c6155944d5777"
+      "sha256": "53068754c5c2cfaa4473f3dbeab4f741c397e1d4df9f0b0ec5fe25215cedcc0b"
     },
     {
       "path": "tools/internal/cloudchrome/cli.go",
       "status": "A",
-      "sha256": "6d80e330ac08882d7e477aa25e0075fef7e43cd18890e67063e5f7ef4221f67b"
+      "sha256": "f7ee17f04ef8293926d1b324cf90313a78921ad5f9526420a430e44f531806ac"
     },
     {
       "path": "tools/internal/cloudchrome/cloudchrome_regression_test.go",
       "status": "A",
-      "sha256": "a6ee969e9fe77ea8305cea829c55313949939b8cccffba5bde357f94487b7c4d"
+      "sha256": "635bd2069026929d79e0d4b7a2913eb5f5fb0ef0fc99b6018d5717ed7c1f0648"
     },
     {
       "path": "tools/internal/cloudchrome/cloudchrome_test.go",
@@ -111,7 +111,7 @@
     {
       "path": "tools/internal/verifygate/verifygate_regression_test.go",
       "status": "A",
-      "sha256": "0d749aacf92bbb9e0e9307a2610a66f387782d4fab8c7f1fffbb6041e819e85f"
+      "sha256": "66c620576072041ae83fca3d9cac460a57e25ea7cf8a594a7faee6a0c82422ae"
     },
     {
       "path": "tools/internal/verifygate/verifygate_test.go",

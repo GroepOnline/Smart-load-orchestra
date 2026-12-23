@@ -192,7 +192,7 @@ var (
 )
 
 func validateTarHeader(hdr *tar.Header, profileDir string) string {
-	if strings.HasPrefix(hdr.Name, "/") || strings.Contains(hdr.Name, "\\") || strings.Contains(hdr.Name, "..") {
+	if strings.HasPrefix(hdr.Name, "/") || strings.Contains(hdr.Name, "\\") {
 		return fmt.Sprintf("unsafe path: %s", hdr.Name)
 	}
 	parts := splitTarParts(hdr.Name)
@@ -235,6 +235,12 @@ func checkProfileFinalTarget(profileDir string, relParts []string, typeflag byte
 		}
 		return fmt.Sprintf("symlinked profile path in the way: %s", dest)
 	}
+	if typeflag == tar.TypeDir && !info.IsDir() {
+		return fmt.Sprintf("profile path is not a directory: %s", dest)
+	}
+	if typeflag != tar.TypeDir && info.IsDir() {
+		return fmt.Sprintf("profile path is a directory: %s", dest)
+	}
 	return ""
 }
 
@@ -243,7 +249,7 @@ func checkProfileIntermediateDirs(profileDir string, intermediate []string) stri
 	prefix := cleanBase + string(os.PathSeparator)
 	current := cleanBase
 	for _, part := range intermediate {
-		if strings.Contains(part, "..") || !filepath.IsLocal(part) {
+		if part == ".." || !filepath.IsLocal(part) {
 			return fmt.Sprintf("unsafe path: %s", part)
 		}
 		current = filepath.Clean(filepath.Join(current, part))
