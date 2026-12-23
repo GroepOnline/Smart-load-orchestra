@@ -41,6 +41,7 @@ func (p ScopePolicy) validate() error {
 type HandlerConfig struct {
 	Service          *controlsvc.Service
 	Authenticator    auth.Authenticator
+	IdentityWebhook  http.Handler
 	DefaultPageLimit int
 	Scopes           ScopePolicy
 	WAF              WAFConfig
@@ -134,6 +135,16 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 	core := NewStrictHTTPHandler(NewTransport(cfg.Service, cfg.DefaultPageLimit))
 	scoped := RequireScopeAuthorization(cfg.Scopes, core)
 	authed := auth.RequireAuthentication(cfg.Authenticator, scoped)
+	if cfg.IdentityWebhook != nil {
+		next := authed
+		authed = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/webhooks/identity" {
+				cfg.IdentityWebhook.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 	return NewWAFMiddleware(cfg.WAF, authed)
 }
 

@@ -198,6 +198,7 @@ type Verifier struct {
 	source           KeySetSource
 	allowedAlg       map[string]struct{}
 	allowedAudiences []string
+	revocations      *SubjectRevocationList
 
 	mu                 sync.RWMutex
 	keys               jwk.Set
@@ -242,7 +243,34 @@ func NewVerifier(source KeySetSource, cfg VerifierConfig) (*Verifier, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Verifier{cfg: cfg, source: source, allowedAlg: allowed, allowedAudiences: allowedAudiences}, nil
+	return &Verifier{
+		cfg:              cfg,
+		source:           source,
+		allowedAlg:       allowed,
+		allowedAudiences: allowedAudiences,
+		revocations:      NewSubjectRevocationList(cfg.MaxTokenTTL, cfg.Now),
+	}, nil
+}
+
+// Revocations returns the Verifier's subject revocation list for wiring
+// identity lifecycle webhook receivers.
+func (v *Verifier) Revocations() *SubjectRevocationList {
+	return v.revocations
+}
+
+// RevokeSubject immediately rejects offline JWTs for sub issued at or before now.
+func (v *Verifier) RevokeSubject(sub string) {
+	v.revocations.Revoke(sub)
+}
+
+// SuspendSubject immediately rejects all offline JWTs for sub until ResumeSubject is called.
+func (v *Verifier) SuspendSubject(sub string) {
+	v.revocations.Suspend(sub)
+}
+
+// ResumeSubject lifts a subject suspension while continuing to reject pre-suspension tokens.
+func (v *Verifier) ResumeSubject(sub string) {
+	v.revocations.Resume(sub)
 }
 
 func (v *Verifier) isAllowedAlg(alg string) bool {
@@ -445,13 +473,16 @@ func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Pr
 	if err != nil {
 		return nil, err
 	}
-	exp, err := v.checkLifetime(tok)
+	exp, iat, err := v.checkLifetime(tok)
 	if err != nil {
 		return nil, err
 	}
 	sub, err := v.checkSubject(tok, expectedSubject)
 	if err != nil {
 		return nil, err
+	}
+	if v.revocations != nil && v.revocations.IsRevoked(sub, iat) {
+		return nil, fmt.Errorf("%w: subject revoked", ErrTokenInactive)
 	}
 	return &Principal{
 		Subject:   sub,
@@ -474,19 +505,19 @@ func (v *Verifier) checkAudience(tok jwt.Token) ([]string, error) {
 
 // checkLifetime enforces the required exp/iat claims, a non-future iat and the
 // configured maximum token TTL.
-func (v *Verifier) checkLifetime(tok jwt.Token) (time.Time, error) {
+func (v *Verifier) checkLifetime(tok jwt.Token) (time.Time, time.Time, error) {
 	exp, hasExp := tok.Expiration()
 	iat, hasIat := tok.IssuedAt()
 	if !hasExp || !hasIat {
-		return time.Time{}, fmt.Errorf("%w: exp and iat claims are required", ErrToken)
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: exp and iat claims are required", ErrToken)
 	}
 	if iat.After(v.cfg.Now()) {
-		return time.Time{}, fmt.Errorf("%w: iat claim is in the future", ErrToken)
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: iat claim is in the future", ErrToken)
 	}
 	if ttl := exp.Sub(iat); ttl <= 0 || ttl > v.cfg.MaxTokenTTL {
-		return time.Time{}, fmt.Errorf("%w: %s exceeds %s", ErrTokenTTLExceeded, ttl, v.cfg.MaxTokenTTL)
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: %s exceeds %s", ErrTokenTTLExceeded, ttl, v.cfg.MaxTokenTTL)
 	}
-	return exp, nil
+	return exp, iat, nil
 }
 
 // checkSubject enforces the required sub claim and the caller's expectation.
