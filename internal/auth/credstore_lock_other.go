@@ -7,9 +7,6 @@ import (
 	"os"
 )
 
-func acquireFileLock(ctx context.Context, _ *os.File) (func(), error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return func() {}, nil
+func acquireFileLock(ctx context.Context, file *os.File) (func(), error) {
+	return acquireExclusiveFileLock(ctx, file.Name()+".excl")
 }

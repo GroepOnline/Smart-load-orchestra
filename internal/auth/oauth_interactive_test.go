@@ -448,23 +448,146 @@ func TestSessionTokenSourcePreservesRotatedTokensWhenSaveFails(t *testing.T) {
 		t.Fatalf("expected persist error, got %v", err)
 	}
 
-	// Next call must return the rotated access token cached in memory.
-	tok, err := ts.Token(context.Background())
-	if err != nil || tok != "access-rot-1" {
-		t.Fatalf("Token after failed save = %q, %v; want access-rot-1", tok, err)
+	// While persistence still fails, subsequent calls must keep surfacing the
+	// persist error (not hide the failure) without issuing another refresh.
+	if _, err := ts.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "persist refreshed session") {
+		t.Fatalf("expected persist error on retry while store still failing, got %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("refresh calls while persist failing = %d; want 1", got)
 	}
 
-	// Once persistence recovers and the token is invalidated, refresh must use refresh-rot-1 (not stale refresh-init).
+	// Once persistence recovers, the next call persists the preserved rotated
+	// session without issuing another refresh and returns access-rot-1.
 	store.failSave.Store(false)
+	tok, err := ts.Token(context.Background())
+	if err != nil || tok != "access-rot-1" {
+		t.Fatalf("Token after persistence recovery = %q, %v; want access-rot-1", tok, err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("refresh calls after persistence recovery = %d; want 1", got)
+	}
+	persisted, err := store.Load(context.Background(), authSrv.URL)
+	if err != nil || persisted.RefreshToken != "refresh-rot-1" {
+		t.Fatalf("persisted after recovery = %+v, %v; want refresh-rot-1", persisted, err)
+	}
+
+	// When invalidated, refresh must use refresh-rot-1 (not stale refresh-init).
 	ts.Invalidate("access-rot-1")
 	tok2, err := ts.Token(context.Background())
 	if err != nil || tok2 != "access-rot-2" {
-		t.Fatalf("Token after recovery = %q, %v; want access-rot-2", tok2, err)
+		t.Fatalf("Token after invalidate = %q, %v; want access-rot-2", tok2, err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	if len(seenRefreshTokens) != 2 || seenRefreshTokens[0] != "refresh-init" || seenRefreshTokens[1] != "refresh-rot-1" {
 		t.Fatalf("seen refresh tokens = %v; want [refresh-init refresh-rot-1]", seenRefreshTokens)
+	}
+}
+
+func TestSessionTokenSourceReloadsUpdatedSessionFromStore(t *testing.T) {
+	var refreshCalls atomic.Int32
+	var clockMu sync.Mutex
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		refreshCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"server-refresh","refresh_token":"server-rt","token_type":"Bearer","expires_in":600}`))
+	}))
+	t.Cleanup(authSrv.Close)
+
+	store := &failingSaveCredStore{
+		creds: &SessionCredentials{
+			Issuer:       authSrv.URL,
+			ClientID:     "chef-cli",
+			AccessToken:  "access-v1",
+			RefreshToken: "refresh-v1",
+			TokenType:    "Bearer",
+			ExpiresAt:    now.Add(10 * time.Minute),
+		},
+	}
+	ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+		Store: store,
+		Key:   authSrv.URL,
+		Clock: func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tok1, err := ts.Token(context.Background())
+	if err != nil || tok1 != "access-v1" {
+		t.Fatalf("Token #1 = %q, %v; want access-v1", tok1, err)
+	}
+
+	// Simulate another process re-logging in and updating the store.
+	if err := store.Save(context.Background(), authSrv.URL, &SessionCredentials{
+		Issuer:       authSrv.URL,
+		ClientID:     "chef-cli",
+		AccessToken:  "access-v2",
+		RefreshToken: "refresh-v2",
+		TokenType:    "Bearer",
+		ExpiresAt:    now.Add(2 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance past v1 expiry; Token must reload v2 from the store without hitting /oauth/token.
+	clockMu.Lock()
+	now = now.Add(15 * time.Minute)
+	clockMu.Unlock()
+
+	tok2, err := ts.Token(context.Background())
+	if err != nil || tok2 != "access-v2" {
+		t.Fatalf("Token #2 = %q, %v; want access-v2", tok2, err)
+	}
+	if got := refreshCalls.Load(); got != 0 {
+		t.Fatalf("refresh calls = %d; want 0 when store has fresh session", got)
+	}
+
+	// Simulate another process running `chef-cli logout` (deleting from store).
+	if err := store.Delete(context.Background(), authSrv.URL); err != nil {
+		t.Fatal(err)
+	}
+	ts.Invalidate("access-v2")
+	if _, err := ts.Token(context.Background()); !errors.Is(err, ErrCredentialsNotFound) {
+		t.Fatalf("Token after external logout = %v; want ErrCredentialsNotFound", err)
+	}
+}
+
+func TestSessionTokenSourceRecentSecretsBounded(t *testing.T) {
+	store := &failingSaveCredStore{}
+	ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+		Store: store,
+		Key:   DefaultAuthIssuer,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	total := maxRecentSessionSecrets + 20
+	ts.mu.Lock()
+	for i := range total {
+		ts.recordSecretLocked(fmt.Sprintf("secret-token-%03d", i))
+	}
+	gotLen := len(ts.recentSecrets)
+	ts.mu.Unlock()
+
+	if gotLen != maxRecentSessionSecrets {
+		t.Fatalf("len(recentSecrets) = %d; want %d", gotLen, maxRecentSessionSecrets)
+	}
+	// Newest secret must be redacted; evicted oldest secret must no longer be retained.
+	newest := fmt.Sprintf("secret-token-%03d", total-1)
+	if redacted := ts.Redact("leak=" + newest); strings.Contains(redacted, newest) {
+		t.Fatalf("newest secret %q was not redacted: %q", newest, redacted)
+	}
+	if redacted := ts.Redact("old=secret-token-000"); !strings.Contains(redacted, "secret-token-000") {
+		t.Fatalf("expected evicted oldest secret to no longer be retained, got %q", redacted)
 	}
 }
 

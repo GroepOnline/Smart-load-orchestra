@@ -244,15 +244,15 @@ func TestFileCredentialStoreConcurrentSavesPreserveAllIssuers(t *testing.T) {
 }
 
 func TestFormatKeychainCmdErrorRedactsSecrets(t *testing.T) {
-	baseErr := errors.New("exit status 36")
+	errBase := errors.New("exit status 36")
 	err := formatKeychainCmdError(
 		"macOS keychain save failed",
-		baseErr,
+		errBase,
 		"security: SecKeychainItemCreateFromContent: User interaction is not allowed (secret-tok-1)\n",
 		"secret-tok-1",
 	)
-	if !errors.Is(err, baseErr) {
-		t.Fatalf("formatted error does not wrap baseErr: %v", err)
+	if !errors.Is(err, errBase) {
+		t.Fatalf("formatted error does not wrap errBase: %v", err)
 	}
 	msg := err.Error()
 	if !strings.Contains(msg, "User interaction is not allowed") {
@@ -262,8 +262,77 @@ func TestFormatKeychainCmdErrorRedactsSecrets(t *testing.T) {
 		t.Fatalf("secret leaked in formatted error: %q", msg)
 	}
 
-	plain := formatKeychainCmdError("macOS keychain save failed", baseErr, "   ")
+	plain := formatKeychainCmdError("macOS keychain save failed", errBase, "   ")
 	if plain.Error() != "auth: macOS keychain save failed: exit status 36" {
 		t.Fatalf("plain formatted error = %q", plain.Error())
 	}
+}
+
+func TestAcquireExclusiveFileLockSerializesAndRecoversStale(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "creds.lock.excl")
+
+	// Acquire lock and confirm a second caller respects context cancellation.
+	unlock, err := acquireExclusiveFileLock(context.Background(), lockPath)
+	if err != nil {
+		t.Fatalf("acquireExclusiveFileLock failed: %v", err)
+	}
+	cancelCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	if _, err := acquireExclusiveFileLock(cancelCtx, lockPath); !errors.Is(err, context.DeadlineExceeded) {
+		unlock()
+		t.Fatalf("expected DeadlineExceeded while lock held, got %v", err)
+	}
+	unlock()
+
+	// Concurrent callers must serialize without overlapping critical sections.
+	var inCritical int
+	var maxOverlap int
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	const workers = 8
+	errCh := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rel, err := acquireExclusiveFileLock(context.Background(), lockPath)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			mu.Lock()
+			inCritical++
+			if inCritical > maxOverlap {
+				maxOverlap = inCritical
+			}
+			mu.Unlock()
+			time.Sleep(2 * time.Millisecond)
+			mu.Lock()
+			inCritical--
+			mu.Unlock()
+			rel()
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent acquireExclusiveFileLock failed: %v", err)
+	}
+	if maxOverlap != 1 {
+		t.Fatalf("maxOverlap = %d; want 1", maxOverlap)
+	}
+
+	// Stale lockfile from a crashed process must be reclaimed.
+	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staleTime := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(lockPath, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := acquireExclusiveFileLockWithAge(context.Background(), lockPath, time.Second)
+	if err != nil {
+		t.Fatalf("expected stale lockfile to be reclaimed, got %v", err)
+	}
+	rel()
 }

@@ -38,12 +38,16 @@ type SessionTokenSource struct {
 	client      Doer
 	clock       func() time.Time
 
-	mu            sync.Mutex
-	cached        *SessionCredentials
-	refreshAt     time.Time
-	inFlight      *tokenFlight
-	recentSecrets []string
+	mu                     sync.Mutex
+	cached                 *SessionCredentials
+	refreshAt              time.Time
+	persistPending         bool
+	invalidatedAccessToken string
+	inFlight               *tokenFlight
+	recentSecrets          []string
 }
+
+const maxRecentSessionSecrets = 64
 
 // NewSessionTokenSource constructs a SessionTokenSource.
 func NewSessionTokenSource(cfg SessionTokenSourceConfig) (*SessionTokenSource, error) {
@@ -85,7 +89,7 @@ func NewSessionTokenSource(cfg SessionTokenSourceConfig) (*SessionTokenSource, e
 func (s *SessionTokenSource) Token(ctx context.Context) (string, error) {
 	now := s.clock()
 	s.mu.Lock()
-	if s.cached != nil && s.cached.AccessToken != "" && now.Before(s.refreshAt) {
+	if s.cached != nil && !s.persistPending && s.cached.AccessToken != "" && now.Before(s.refreshAt) {
 		tok := s.cached.AccessToken
 		s.mu.Unlock()
 		return tok, nil
@@ -119,16 +123,27 @@ func (s *SessionTokenSource) runFlight(callerCtx context.Context, flight *tokenF
 
 func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) {
 	var current *SessionCredentials
+	var persistPending bool
+	var invalidatedTok string
 	s.mu.Lock()
-	if s.cached != nil {
+	persistPending = s.persistPending
+	invalidatedTok = s.invalidatedAccessToken
+	if persistPending && s.cached != nil {
 		copied := *s.cached
 		current = &copied
 	}
 	s.mu.Unlock()
 
-	if current == nil {
+	if !persistPending {
 		loaded, err := s.store.Load(ctx, s.key)
 		if err != nil {
+			if errors.Is(err, ErrCredentialsNotFound) {
+				s.mu.Lock()
+				s.cached = nil
+				s.refreshAt = time.Time{}
+				s.invalidatedAccessToken = ""
+				s.mu.Unlock()
+			}
 			return "", err
 		}
 		copied := *loaded
@@ -141,11 +156,18 @@ func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) 
 
 	now := s.clock()
 	refreshAt := s.computeRefreshAt(now, current.ExpiresAt)
-	if current.AccessToken != "" && now.Before(refreshAt) {
+	if current.AccessToken != "" && current.AccessToken != invalidatedTok && now.Before(refreshAt) {
+		if persistPending {
+			if err := s.store.Save(ctx, s.key, current); err != nil {
+				return "", fmt.Errorf("auth: persist refreshed session: %s", s.redactAll(err.Error(), current.AccessToken, current.RefreshToken))
+			}
+		}
 		cachedCopy := *current
 		s.mu.Lock()
 		s.cached = &cachedCopy
 		s.refreshAt = refreshAt
+		s.persistPending = false
+		s.invalidatedAccessToken = ""
 		s.mu.Unlock()
 		return current.AccessToken, nil
 	}
@@ -159,15 +181,21 @@ func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) 
 		return "", err
 	}
 	cachedCopy := *refreshed
+	nextRefreshAt := s.computeRefreshAt(s.clock(), refreshed.ExpiresAt)
 	s.mu.Lock()
 	s.cached = &cachedCopy
-	s.refreshAt = s.computeRefreshAt(s.clock(), refreshed.ExpiresAt)
+	s.refreshAt = nextRefreshAt
+	s.persistPending = true
+	s.invalidatedAccessToken = ""
 	s.recordSecretLocked(refreshed.AccessToken)
 	s.recordSecretLocked(refreshed.RefreshToken)
 	s.mu.Unlock()
 	if err := s.store.Save(ctx, s.key, refreshed); err != nil {
 		return "", fmt.Errorf("auth: persist refreshed session: %s", s.redactAll(err.Error(), refreshed.AccessToken, refreshed.RefreshToken))
 	}
+	s.mu.Lock()
+	s.persistPending = false
+	s.mu.Unlock()
 	return refreshed.AccessToken, nil
 }
 
@@ -281,6 +309,7 @@ func (s *SessionTokenSource) Invalidate(staleToken string) bool {
 		updated.AccessToken = ""
 		s.cached = &updated
 		s.refreshAt = time.Time{}
+		s.invalidatedAccessToken = staleToken
 	}
 	return true
 }
@@ -301,10 +330,18 @@ func (s *SessionTokenSource) recordSecretLocked(secret string) {
 	if secret == "" {
 		return
 	}
-	for _, existing := range s.recentSecrets {
+	for i, existing := range s.recentSecrets {
 		if existing == secret {
+			// Move to most-recent position so active tokens are never evicted.
+			copy(s.recentSecrets[i:], s.recentSecrets[i+1:])
+			s.recentSecrets[len(s.recentSecrets)-1] = secret
 			return
 		}
+	}
+	if len(s.recentSecrets) >= maxRecentSessionSecrets {
+		copy(s.recentSecrets, s.recentSecrets[1:])
+		s.recentSecrets[len(s.recentSecrets)-1] = secret
+		return
 	}
 	s.recentSecrets = append(s.recentSecrets, secret)
 }
