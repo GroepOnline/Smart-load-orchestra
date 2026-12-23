@@ -167,6 +167,17 @@ func (r redisReadModel) SettledPage(ctx context.Context, budgetID, afterMember s
 	if legacyAfter, isLegacy := strings.CutPrefix(afterMember, legacySettledCursorPrefix); isLegacy {
 		return r.settledLegacyFallback(ctx, c, idxKey, settledKey, legacyAfter, limit)
 	}
+	entries, hasMore, err := settledIndexedPage(ctx, c, idxKey, settledKey, afterMember, limit)
+	if err != nil {
+		return nil, false, err
+	}
+	if hasMore {
+		return entries, true, nil
+	}
+	return r.settledTailLegacy(ctx, c, idxKey, settledKey, afterMember, entries, limit)
+}
+
+func settledIndexedPage(ctx context.Context, c redis.Cmdable, idxKey, settledKey, afterMember string, limit int) ([]SettledEntry, bool, error) {
 	entries := make([]SettledEntry, 0, limit)
 	cur := afterMember
 	for len(entries) < limit {
@@ -206,6 +217,16 @@ func (r redisReadModel) SettledPage(ctx context.Context, budgetID, afterMember s
 		}
 		cur = members[len(members)-1]
 	}
+	return entries, false, nil
+}
+
+func (r redisReadModel) settledTailLegacy(
+	ctx context.Context,
+	c redis.Cmdable,
+	idxKey, settledKey, afterMember string,
+	entries []SettledEntry,
+	limit int,
+) ([]SettledEntry, bool, error) {
 	legacyAfter := ""
 	if afterMember != "" && len(entries) == 0 {
 		if _, _, isIdx := parseSettledIndexMember(afterMember); !isIdx {
