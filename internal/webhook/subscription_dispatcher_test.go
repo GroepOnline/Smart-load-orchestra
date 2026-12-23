@@ -21,6 +21,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
@@ -38,7 +39,9 @@ type fakeSlotProvider struct {
 	zsets       map[string]map[string]struct{}
 	runs        []recordedScriptRun
 	hvalsCalls  int64
+	hscanCalls  int64
 	zrangeCalls int64
+	zcardCalls  int64
 	hmgetCalls  int64
 	hlenCalls   int64
 	existsCalls int64
@@ -208,6 +211,90 @@ func (c *fakeHashCmdable) HLen(_ context.Context, key string) *redis.IntCmd {
 	n := int64(len(c.provider.hashes[key]))
 	c.provider.mu.RUnlock()
 	cmd.SetVal(n)
+	return cmd
+}
+
+func (c *fakeHashCmdable) HSet(_ context.Context, key string, values ...any) *redis.IntCmd {
+	cmd := redis.NewIntCmd(context.Background())
+	c.provider.mu.Lock()
+	if c.provider.hashes == nil {
+		c.provider.hashes = make(map[string]map[string]string)
+	}
+	if c.provider.hashes[key] == nil {
+		c.provider.hashes[key] = make(map[string]string)
+	}
+	var added int64
+	for i := 0; i+1 < len(values); i += 2 {
+		field := fmt.Sprint(values[i])
+		val := fmt.Sprint(values[i+1])
+		if _, exists := c.provider.hashes[key][field]; !exists {
+			added++
+		}
+		c.provider.hashes[key][field] = val
+	}
+	c.provider.mu.Unlock()
+	cmd.SetVal(added)
+	return cmd
+}
+
+func (c *fakeHashCmdable) HScan(_ context.Context, key string, cursor uint64, _ string, count int64) *redis.ScanCmd {
+	atomic.AddInt64(&c.provider.hscanCalls, 1)
+	cmd := redis.NewScanCmd(context.Background(), nil)
+	c.provider.mu.RLock()
+	h := c.provider.hashes[key]
+	fields := make([]string, 0, len(h))
+	for field := range h {
+		fields = append(fields, field)
+	}
+	slices.Sort(fields)
+	start := int(cursor)
+	if start >= len(fields) {
+		c.provider.mu.RUnlock()
+		cmd.SetVal(nil, 0)
+		return cmd
+	}
+	step := len(fields) - start
+	if count > 0 && int(count) < step {
+		step = int(count)
+	}
+	end := start + step
+	kvs := make([]string, 0, step*2)
+	for _, field := range fields[start:end] {
+		kvs = append(kvs, field, h[field])
+	}
+	c.provider.mu.RUnlock()
+	var next uint64
+	if end < len(fields) {
+		next = uint64(end)
+	}
+	cmd.SetVal(kvs, next)
+	return cmd
+}
+
+func (c *fakeHashCmdable) ZCard(_ context.Context, key string) *redis.IntCmd {
+	atomic.AddInt64(&c.provider.zcardCalls, 1)
+	cmd := redis.NewIntCmd(context.Background())
+	c.provider.mu.RLock()
+	n := int64(len(c.provider.zsets[key]))
+	c.provider.mu.RUnlock()
+	cmd.SetVal(n)
+	return cmd
+}
+
+func (c *fakeHashCmdable) ZAdd(_ context.Context, key string, members ...redis.Z) *redis.IntCmd {
+	cmd := redis.NewIntCmd(context.Background())
+	c.provider.mu.Lock()
+	set := c.provider.ensureZSet(key)
+	var added int64
+	for _, m := range members {
+		member := fmt.Sprint(m.Member)
+		if _, exists := set[member]; !exists {
+			added++
+		}
+		set[member] = struct{}{}
+	}
+	c.provider.mu.Unlock()
+	cmd.SetVal(added)
 	return cmd
 }
 
@@ -1092,6 +1179,197 @@ func TestRedisDeadLetterQueueListPageStaleMembersAndLegacyFallback(t *testing.T)
 	}
 	if lp2.TotalDepth != 3 || lp2.HasMore || len(lp2.Items) != 1 || lp2.Items[0].ID != "evt_c" {
 		t.Fatalf("legacy page2=%+v", lp2)
+	}
+}
+
+func TestRedisDeadLetterQueueListPagePartialIndexFallback(t *testing.T) {
+	ctx := context.Background()
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	dlq, err := newRedisDeadLetterQueue(slots, "sub_partial", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed 3 pre-upgrade legacy dead letters directly in the hash with no ZSET index.
+	slots.hashes["{dlq:sub_partial}"] = make(map[string]string)
+	for _, entry := range []DeadLetter{
+		{ID: "evt_b", FirstFailedAt: base.Add(time.Second)},
+		{ID: "evt_a", FirstFailedAt: base},
+		{ID: "evt_c", FirstFailedAt: base.Add(2 * time.Second)},
+	} {
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slots.hashes["{dlq:sub_partial}"][entry.ID] = string(raw)
+	}
+	// One post-upgrade Put creates a partial {dlq:sub_partial}:idx with ZCARD=1 < HLEN=4.
+	if err := dlq.Put(ctx, DeadLetter{ID: "evt_d", FirstFailedAt: base.Add(3 * time.Second)}); err != nil {
+		t.Fatalf("Put post-upgrade entry: %v", err)
+	}
+
+	var gotIDs []string
+	var cursor *DeadLetterCursor
+	for {
+		page, err := dlq.ListPage(ctx, cursor, 2)
+		if err != nil {
+			t.Fatalf("ListPage partial index: %v", err)
+		}
+		if page.TotalDepth != 4 {
+			t.Fatalf("TotalDepth=%d, want 4", page.TotalDepth)
+		}
+		for _, item := range page.Items {
+			gotIDs = append(gotIDs, item.ID)
+		}
+		if !page.HasMore {
+			break
+		}
+		last := page.Items[len(page.Items)-1]
+		cursor = &DeadLetterCursor{FirstFailedAt: last.FirstFailedAt, ID: last.ID}
+	}
+	wantIDs := []string{"evt_a", "evt_b", "evt_c", "evt_d"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("partial-index fallback order=%v, want %v", gotIDs, wantIDs)
+	}
+	if got := atomic.LoadInt64(&slots.zcardCalls); got == 0 {
+		t.Fatalf("expected ZCARD guard to be consulted, got 0 calls")
+	}
+	if got := atomic.LoadInt64(&slots.hvalsCalls); got == 0 {
+		t.Fatalf("expected legacy HVALS fallback when ZCARD < HLEN, got 0 calls")
+	}
+}
+
+type fakeDestinationScanner struct {
+	ids   []string
+	calls int
+}
+
+func (f *fakeDestinationScanner) Scan(_ context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	f.calls++
+	if kind != domain.KindWebhookDestination {
+		return nil, "", fmt.Errorf("unexpected kind %q", kind)
+	}
+	start := 0
+	if cursor != "" {
+		for start < len(f.ids) && f.ids[start] <= cursor {
+			start++
+		}
+	}
+	end := min(start+limit, len(f.ids))
+	out := make([]json.RawMessage, 0, end-start)
+	for _, id := range f.ids[start:end] {
+		out = append(out, json.RawMessage(fmt.Sprintf(`{"id":%q}`, id)))
+	}
+	next := ""
+	if end < len(f.ids) {
+		next = f.ids[end-1]
+	}
+	return out, next, nil
+}
+
+func TestBackfillDeadLetterIndexesIdempotentAndBounded(t *testing.T) {
+	ctx := context.Background()
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	// sub_empty has no dead letters.
+	// sub_legacy has 5 pre-upgrade entries with no ZSET index.
+	slots.hashes["{dlq:sub_legacy}"] = make(map[string]string)
+	for i := range 5 {
+		entry := DeadLetter{
+			ID:            fmt.Sprintf("evt_%02d", i),
+			FirstFailedAt: base.Add(time.Duration(i) * time.Second),
+		}
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slots.hashes["{dlq:sub_legacy}"][entry.ID] = string(raw)
+	}
+	// sub_partial has 2 legacy entries plus 1 indexed entry.
+	slots.hashes["{dlq:sub_partial}"] = make(map[string]string)
+	for i := range 2 {
+		entry := DeadLetter{
+			ID:            fmt.Sprintf("old_%02d", i),
+			FirstFailedAt: base.Add(time.Duration(i) * time.Second),
+		}
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slots.hashes["{dlq:sub_partial}"][entry.ID] = string(raw)
+	}
+	partialDLQ, err := newRedisDeadLetterQueue(slots, "sub_partial", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := partialDLQ.Put(ctx, DeadLetter{ID: "new_02", FirstFailedAt: base.Add(2 * time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+
+	dests := &fakeDestinationScanner{ids: []string{"sub_empty", "sub_legacy", "sub_partial"}}
+
+	// Invalid arguments are rejected before touching Valkey.
+	if _, err := BackfillDeadLetterIndexes(ctx, nil, slots, 2); err == nil {
+		t.Fatal("expected error for nil destination scanner")
+	}
+	if _, err := BackfillDeadLetterIndexes(ctx, dests, nil, 2); err == nil {
+		t.Fatal("expected error for nil slot provider")
+	}
+	if _, err := BackfillDeadLetterIndexes(ctx, dests, slots, 0); err == nil {
+		t.Fatal("expected error for non-positive batch size")
+	}
+
+	// First migration pass backfills all missing entries in bounded batches of 2.
+	report, err := BackfillDeadLetterIndexes(ctx, dests, slots, 2)
+	if err != nil {
+		t.Fatalf("BackfillDeadLetterIndexes first pass: %v", err)
+	}
+	if report.AlreadyCompleted {
+		t.Fatalf("first pass unexpectedly reported AlreadyCompleted=true")
+	}
+	if report.ScannedDestinations != 3 || report.BackfilledQueues != 2 || report.ScannedEntries != 8 || report.IndexedEntries != 7 {
+		t.Fatalf("first pass report=%+v, want ScannedDestinations=3 BackfilledQueues=2 ScannedEntries=8 IndexedEntries=7", report)
+	}
+	if got := atomic.LoadInt64(&slots.hscanCalls); got < 4 {
+		t.Fatalf("expected bounded multi-batch HSCAN calls (>=4), got %d", got)
+	}
+
+	// Post-migration ListPage uses the ZSET index with zero HVALS calls.
+	legacyDLQ, err := newRedisDeadLetterQueue(slots, "sub_legacy", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atomic.StoreInt64(&slots.hvalsCalls, 0)
+	page, err := legacyDLQ.ListPage(ctx, nil, 3)
+	if err != nil {
+		t.Fatalf("ListPage after backfill: %v", err)
+	}
+	if page.TotalDepth != 5 || !page.HasMore || len(page.Items) != 3 || page.Items[0].ID != "evt_00" || page.Items[2].ID != "evt_02" {
+		t.Fatalf("page after backfill=%+v", page)
+	}
+	if got := atomic.LoadInt64(&slots.hvalsCalls); got != 0 {
+		t.Fatalf("HVALS calls after backfill=%d, want 0", got)
+	}
+
+	// Second migration pass is a no-op once the completion marker is recorded.
+	scanCallsBefore := dests.calls
+	report2, err := BackfillDeadLetterIndexes(ctx, dests, slots, 2)
+	if err != nil {
+		t.Fatalf("BackfillDeadLetterIndexes second pass: %v", err)
+	}
+	if !report2.AlreadyCompleted || report2.ScannedDestinations != 0 || report2.IndexedEntries != 0 {
+		t.Fatalf("second pass report=%+v, want AlreadyCompleted=true and zero work", report2)
+	}
+	if dests.calls != scanCallsBefore {
+		t.Fatalf("second pass scanned destinations (%d -> %d), want no-op", scanCallsBefore, dests.calls)
+	}
+
+	// Malformed completion marker fails closed.
+	slots.hashes[redisstore.DeadLetterIndexBackfillCompleteKey()][dlqIndexBackfillMarkerField] = "corrupt"
+	if _, err := BackfillDeadLetterIndexes(ctx, dests, slots, 2); err == nil {
+		t.Fatal("expected error for malformed completion marker")
 	}
 }
 

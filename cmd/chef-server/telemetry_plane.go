@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -101,6 +102,19 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		return nil, nil, err
 	}
 	return handler, authResolver, nil
+}
+
+func migrateDeadLetterIndexesWithConfig(ctx context.Context, cfg controlPlaneFile, pin redisstore.SlotClientProvider) (webhook.DeadLetterIndexMigrationReport, error) {
+	var report webhook.DeadLetterIndexMigrationReport
+	if pin == nil {
+		return report, fmt.Errorf("telemetry plane requires a Valkey durability pin")
+	}
+	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
+	entities, err := redisstore.NewEntityStore(pin, systemClock{}, writePin)
+	if err != nil {
+		return report, err
+	}
+	return webhook.BackfillDeadLetterIndexes(ctx, entities, pin, cfg.WorkflowConcurrencyMigrationScanBatchSize)
 }
 
 func wrapNodePlaneHandler(svc *nodeapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile) (http.Handler, error) {

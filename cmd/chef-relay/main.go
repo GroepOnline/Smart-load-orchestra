@@ -131,6 +131,10 @@ func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	defer func() { _ = ln.Close() }()
 
+	if _, err := migrateDeadLetterIndexes(ctx, workerCfg, vk.DurabilityPin(), logger); err != nil {
+		return err
+	}
+
 	return serveRelay(ctx, ln, valkeyCheck, workerCfg, worker, logger)
 }
 
@@ -184,6 +188,31 @@ func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *sl
 		return nil, nil, err
 	}
 	return worker, authResolver, nil
+}
+
+func migrateDeadLetterIndexes(ctx context.Context, cfg relay.Config, pin redisstore.SlotClientProvider, logger *slog.Logger) (webhook.DeadLetterIndexMigrationReport, error) {
+	var report webhook.DeadLetterIndexMigrationReport
+	if pin == nil {
+		return report, fmt.Errorf("relay: Valkey durability pin is required for dead-letter index migration")
+	}
+	entities, err := redisstore.NewEntityStore(pin, systemClock{}, cfg.WritePin)
+	if err != nil {
+		return report, err
+	}
+	report, err = webhook.BackfillDeadLetterIndexes(ctx, entities, pin, cfg.DestinationScanPageLimit)
+	if err != nil {
+		return report, err
+	}
+	if logger != nil {
+		logger.LogAttrs(ctx, slog.LevelInfo, "dead-letter index migration complete",
+			slog.Bool("already_completed", report.AlreadyCompleted),
+			slog.Int("scanned_destinations", report.ScannedDestinations),
+			slog.Int("backfilled_queues", report.BackfilledQueues),
+			slog.Int("scanned_entries", report.ScannedEntries),
+			slog.Int("indexed_entries", report.IndexedEntries),
+		)
+	}
+	return report, nil
 }
 
 func serveRelay(ctx context.Context, ln net.Listener, valkeyCheck observability.Check, cfg relay.Config, worker *relay.Worker, logger *slog.Logger) error {

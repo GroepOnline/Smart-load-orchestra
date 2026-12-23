@@ -559,3 +559,98 @@ func TestServeRelayBoundsWedgedWorkerShutdown(t *testing.T) {
 		t.Fatal("serveRelay blocked indefinitely waiting for wedged worker")
 	}
 }
+
+type migrationFakeSlotProvider struct {
+	redisstore.SlotClientProvider
+	mu     sync.Mutex
+	hashes map[string]map[string]string
+}
+
+type migrationFakeCmdable struct {
+	redis.Cmdable
+	p *migrationFakeSlotProvider
+}
+
+func (p *migrationFakeSlotProvider) Cmdable(context.Context, string) (redis.Cmdable, error) {
+	return migrationFakeCmdable{p: p}, nil
+}
+
+func (c migrationFakeCmdable) HGet(ctx context.Context, key, field string) *redis.StringCmd {
+	cmd := redis.NewStringCmd(ctx)
+	c.p.mu.Lock()
+	val, ok := c.p.hashes[key][field]
+	c.p.mu.Unlock()
+	if !ok {
+		cmd.SetErr(redis.Nil)
+		return cmd
+	}
+	cmd.SetVal(val)
+	return cmd
+}
+
+func (c migrationFakeCmdable) HSet(ctx context.Context, key string, values ...any) *redis.IntCmd {
+	cmd := redis.NewIntCmd(ctx)
+	c.p.mu.Lock()
+	if c.p.hashes == nil {
+		c.p.hashes = make(map[string]map[string]string)
+	}
+	if c.p.hashes[key] == nil {
+		c.p.hashes[key] = make(map[string]string)
+	}
+	var added int64
+	for i := 0; i+1 < len(values); i += 2 {
+		k, v := values[i].(string), values[i+1].(string)
+		if _, ok := c.p.hashes[key][k]; !ok {
+			added++
+		}
+		c.p.hashes[key][k] = v
+	}
+	c.p.mu.Unlock()
+	cmd.SetVal(added)
+	return cmd
+}
+
+func (c migrationFakeCmdable) ZRangeArgs(ctx context.Context, _ redis.ZRangeArgs) *redis.StringSliceCmd {
+	cmd := redis.NewStringSliceCmd(ctx)
+	cmd.SetVal(nil)
+	return cmd
+}
+
+func TestMigrateDeadLetterIndexes(t *testing.T) {
+	fc, err := relay.LoadFileConfig("../../configs/relay.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fc.RuntimeConfig("relay-dlq-migration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if _, err := migrateDeadLetterIndexes(context.Background(), cfg, nil, logger); err == nil {
+		t.Fatal("expected error for nil Valkey pin")
+	}
+	slots := &migrationFakeSlotProvider{}
+	report, err := migrateDeadLetterIndexes(context.Background(), cfg, slots, logger)
+	if err != nil {
+		t.Fatalf("first migrateDeadLetterIndexes: %v", err)
+	}
+	if report.AlreadyCompleted {
+		t.Fatalf("first migration report=%+v, want AlreadyCompleted=false", report)
+	}
+	report2, err := migrateDeadLetterIndexes(context.Background(), cfg, slots, logger)
+	if err != nil {
+		t.Fatalf("second migrateDeadLetterIndexes: %v", err)
+	}
+	if !report2.AlreadyCompleted {
+		t.Fatalf("second migration report=%+v, want AlreadyCompleted=true", report2)
+	}
+	badPinCfg := cfg
+	badPinCfg.WritePin = redisstore.Pin{Local: -1}
+	if _, err := migrateDeadLetterIndexes(context.Background(), badPinCfg, slots, logger); err == nil {
+		t.Fatal("expected error for invalid write pin")
+	}
+	slots.hashes[redisstore.DeadLetterIndexBackfillCompleteKey()]["version"] = "corrupt"
+	if _, err := migrateDeadLetterIndexes(context.Background(), cfg, slots, logger); err == nil {
+		t.Fatal("expected error for malformed completion marker")
+	}
+}

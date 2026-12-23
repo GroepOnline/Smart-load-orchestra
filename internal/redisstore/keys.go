@@ -197,6 +197,10 @@ func DeadLetterIndexKey(subID string) (string, error) {
 	return base + ":idx", nil
 }
 
+// DeadLetterIndexBackfillCompleteKey returns the completion marker key for the
+// one-time startup DLQ ZSET index backfill in the {dlq:*} keyspace.
+func DeadLetterIndexBackfillCompleteKey() string { return "{dlq:meta}:idx-backfill-complete" }
+
 // HashTag extracts the {tag} a key is routed on: the substring between the
 // first '{' and the first '}' after it, when non-empty; otherwise the key.
 func HashTag(key string) string {

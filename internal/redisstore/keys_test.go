@@ -114,6 +114,9 @@ func TestKeyBuilderValidation(t *testing.T) {
 	if err != nil || dlqIdxKey != "{dlq:sub_01ARZ3NDEKTSV4RRFFQ69G5FAV}:idx" || !SameSlot(dlqKey, dlqIdxKey) {
 		t.Fatalf("dlqIdxKey=%q err=%v, want same slot as %q", dlqIdxKey, err, dlqKey)
 	}
+	if got := DeadLetterIndexBackfillCompleteKey(); got != "{dlq:meta}:idx-backfill-complete" || HashTag(got) != "dlq:meta" {
+		t.Fatalf("DeadLetterIndexBackfillCompleteKey=%q tag=%q", got, HashTag(got))
+	}
 	streamKey, err := OutboxStreamKey(3)
 	if err != nil || streamKey != "{ev:3}:stream" {
 		t.Fatalf("streamKey=%q err=%v", streamKey, err)

@@ -22,7 +22,7 @@
         },
         {
           "key_patterns": "\"%RW~{dlq:*\"",
-          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hvals\" \"+hdel\" \"+hlen\" \"+zadd\" \"+zrem\""
+          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hvals\" \"+hdel\" \"+hlen\" \"+hscan\" \"+zadd\" \"+zrem\" \"+zcard\""
         },
         {
           "key_patterns": "\"%R~{tenant:ctl-secret-ref}:*\" \"%R~{tenant:ctl-webhook-destination}:*\"",
@@ -37,7 +37,13 @@
     {
       "name": "acl_relay",
       "key_patterns": "\"%R~{tenant:ctl-webhook-destination}:*\" \"%R~{tenant:ctl-secret-ref}:*\" \"%RW~{bud:*\" \"%RW~{ev:*\" \"%RW~{dlq:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+xadd\" \"+xgroup\" \"+xreadgroup\" \"+xack\" \"+xautoclaim\" \"+xlen\" \"+xinfo\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hvals\" \"+hlen\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\""
+      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+xadd\" \"+xgroup\" \"+xreadgroup\" \"+xack\" \"+xautoclaim\" \"+xlen\" \"+xinfo\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hvals\" \"+hlen\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\"",
+      "selectors": [
+        {
+          "key_patterns": "\"%RW~{dlq:*\"",
+          "commands": "\"+hscan\" \"+zcard\""
+        }
+      ]
     },
     {
       "name": "acl_auth_sync",

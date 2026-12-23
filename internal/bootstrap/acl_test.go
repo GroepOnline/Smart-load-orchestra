@@ -180,6 +180,22 @@ func TestCanonicalRelayACLCoversOutboxBridge(t *testing.T) {
 	if keys["%R~{cfg}:*"] {
 		t.Errorf("acl_relay keys=%q, unexpectedly grants unused read access to {cfg:*", relay.KeyPatterns)
 	}
+	if len(relay.Selectors) != 1 {
+		t.Fatalf("acl_relay selectors len=%d, want 1", len(relay.Selectors))
+	}
+	relayDLQKeys := aclTokenSet(relay.Selectors[0].KeyPatterns)
+	if !relayDLQKeys["%RW~{dlq:*"] || len(relayDLQKeys) != 1 {
+		t.Fatalf("acl_relay DLQ selector keys=%q", relay.Selectors[0].KeyPatterns)
+	}
+	relayDLQCommands := aclTokenSet(relay.Selectors[0].Commands)
+	for _, required := range []string{"+hscan", "+zcard"} {
+		if !relayDLQCommands[required] {
+			t.Errorf("acl_relay DLQ selector missing command %q", required)
+		}
+	}
+	if len(relayDLQCommands) != 2 {
+		t.Fatalf("acl_relay DLQ selector commands=%q", relay.Selectors[0].Commands)
+	}
 }
 
 func TestCanonicalControlACLCoversWorkflowConcurrencyMigrationScan(t *testing.T) {
@@ -264,7 +280,7 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 		t.Fatalf("DLQ selector keys=%q", dlqSelector.KeyPatterns)
 	}
 	dlqCommands := aclTokenSet(dlqSelector.Commands)
-	for _, required := range []string{"+evalsha", "+script|load", "+waitaof", "+hget", "+hset", "+hvals", "+hdel", "+hlen", "+zadd", "+zrem"} {
+	for _, required := range []string{"+evalsha", "+script|load", "+waitaof", "+hget", "+hset", "+hvals", "+hdel", "+hlen", "+hscan", "+zadd", "+zrem", "+zcard"} {
 		if !dlqCommands[required] {
 			t.Errorf("DLQ selector missing command %q", required)
 		}

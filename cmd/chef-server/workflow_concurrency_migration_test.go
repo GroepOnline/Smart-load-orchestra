@@ -74,3 +74,13 @@ func TestLegacyWorkflowConcurrencyMigrationWrapPassesThroughAfterCompletion(t *t
 		t.Fatalf("wrapped response called=%v status=%d, want pass-through 204", called, res.Code)
 	}
 }
+
+func TestMigrateDeadLetterIndexesWithConfigRequiresPin(t *testing.T) {
+	cfg, err := loadControlPlaneFile("../../configs/control-plane.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrateDeadLetterIndexesWithConfig(t.Context(), cfg, nil); err == nil {
+		t.Fatal("expected error for nil Valkey pin in migrateDeadLetterIndexesWithConfig")
+	}
+}

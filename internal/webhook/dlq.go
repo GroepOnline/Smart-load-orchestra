@@ -198,6 +198,13 @@ func (q *redisDeadLetterQueue) ListPage(ctx context.Context, cursor *DeadLetterC
 	if exists == 0 {
 		return q.listLegacyPage(ctx, cursor, limit)
 	}
+	zcard, err := c.ZCard(ctx, q.idxKey).Result()
+	if err != nil {
+		return DeadLetterPage{}, err
+	}
+	if zcard < totalDepth {
+		return q.listLegacyPage(ctx, cursor, limit)
+	}
 	return q.listIndexedPage(ctx, c, cursor, limit, int(totalDepth))
 }
 
