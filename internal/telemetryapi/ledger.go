@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,61 +74,77 @@ func parseSettledIndexMember(member string) (string, *time.Time, bool) {
 	return resvID, &t, true
 }
 
-func paginateLegacySettled(settled map[string]string, afterMember string, limit int) ([]SettledEntry, bool) {
+const legacySettledCursorPrefix = "legacy:"
+
+func paginateLegacySettled(settled map[string]string, indexedIDs map[string]struct{}, afterID string, limit int) ([]SettledEntry, bool) {
 	if limit <= 0 || len(settled) == 0 {
 		return []SettledEntry{}, false
 	}
-	ids := make([]string, 0, len(settled))
+	all := make([]SettledEntry, 0, len(settled))
 	for id, raw := range settled {
-		if afterMember != "" && id <= afterMember {
+		if _, indexed := indexedIDs[id]; indexed {
 			continue
 		}
-		if _, err := strconv.Atoi(raw); err != nil {
+		if afterID != "" && id <= afterID {
 			continue
 		}
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	items := make([]SettledEntry, 0, min(limit, len(ids)))
-	for _, id := range ids {
-		if len(items) == limit {
-			return items, true
-		}
-		units, err := strconv.Atoi(settled[id])
+		units, err := strconv.Atoi(raw)
 		if err != nil {
 			continue
 		}
-		items = append(items, SettledEntry{
-			Member: id,
+		all = append(all, SettledEntry{
+			Member: legacySettledCursorPrefix + id,
 			ItemID: id,
 			Units:  units,
 		})
 	}
-	return items, false
+	slices.SortFunc(all, func(a, b SettledEntry) int {
+		return strings.Compare(a.ItemID, b.ItemID)
+	})
+	if len(all) > limit {
+		return all[:limit], true
+	}
+	return all, false
 }
 
-func (r redisReadModel) settledLegacyFallback(ctx context.Context, c redis.Cmdable, idxKey, settledKey, afterMember string, limit int) ([]SettledEntry, bool, error) {
-	if afterMember != "" {
-		idxCount, err := c.ZCard(ctx, idxKey).Result()
-		if err != nil {
-			return nil, false, err
-		}
-		if idxCount > 0 {
-			return []SettledEntry{}, false, nil
-		}
+func (r redisReadModel) settledLegacyFallback(ctx context.Context, c redis.Cmdable, idxKey, settledKey, afterID string, limit int) ([]SettledEntry, bool, error) {
+	if limit <= 0 {
+		return []SettledEntry{}, false, nil
+	}
+	idxCount, err := c.ZCard(ctx, idxKey).Result()
+	if err != nil {
+		return nil, false, err
 	}
 	total, err := c.HLen(ctx, settledKey).Result()
 	if err != nil {
 		return nil, false, err
 	}
-	if total == 0 {
+	if total == 0 || (idxCount > 0 && total <= idxCount) {
 		return []SettledEntry{}, false, nil
+	}
+	var indexedIDs map[string]struct{}
+	if idxCount > 0 {
+		idxMembers, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
+			Key:   idxKey,
+			Start: "-",
+			Stop:  "+",
+			ByLex: true,
+		}).Result()
+		if err != nil {
+			return nil, false, err
+		}
+		indexedIDs = make(map[string]struct{}, len(idxMembers))
+		for _, m := range idxMembers {
+			if itemID, _, ok := parseSettledIndexMember(m); ok {
+				indexedIDs[itemID] = struct{}{}
+			}
+		}
 	}
 	all, err := c.HGetAll(ctx, settledKey).Result()
 	if err != nil {
 		return nil, false, err
 	}
-	paged, hasMore := paginateLegacySettled(all, afterMember, limit)
+	paged, hasMore := paginateLegacySettled(all, indexedIDs, afterID, limit)
 	return paged, hasMore, nil
 }
 
@@ -147,6 +163,9 @@ func (r redisReadModel) SettledPage(ctx context.Context, budgetID, afterMember s
 	c, err := r.slots.Cmdable(ctx, idxKey)
 	if err != nil {
 		return nil, false, err
+	}
+	if legacyAfter, isLegacy := strings.CutPrefix(afterMember, legacySettledCursorPrefix); isLegacy {
+		return r.settledLegacyFallback(ctx, c, idxKey, settledKey, legacyAfter, limit)
 	}
 	entries := make([]SettledEntry, 0, limit)
 	cur := afterMember
@@ -168,10 +187,7 @@ func (r redisReadModel) SettledPage(ctx context.Context, budgetID, afterMember s
 			return nil, false, err
 		}
 		if len(members) == 0 {
-			if len(entries) > 0 {
-				return entries, false, nil
-			}
-			return r.settledLegacyFallback(ctx, c, idxKey, settledKey, afterMember, limit)
+			break
 		}
 		hasMore := len(members) > need
 		if hasMore {
@@ -182,12 +198,34 @@ func (r redisReadModel) SettledPage(ctx context.Context, budgetID, afterMember s
 			return nil, false, err
 		}
 		entries = append(entries, batchEntries...)
-		if len(entries) >= limit || !hasMore {
-			return entries, hasMore, nil
+		if hasMore && len(entries) >= limit {
+			return entries, true, nil
+		}
+		if !hasMore {
+			break
 		}
 		cur = members[len(members)-1]
 	}
-	return entries, false, nil
+	legacyAfter := ""
+	if afterMember != "" && len(entries) == 0 {
+		if _, _, isIdx := parseSettledIndexMember(afterMember); !isIdx {
+			legacyAfter = afterMember
+		}
+	}
+	remaining := limit - len(entries)
+	if remaining > 0 {
+		legacyEntries, legacyHasMore, err := r.settledLegacyFallback(ctx, c, idxKey, settledKey, legacyAfter, remaining)
+		if err != nil {
+			return nil, false, err
+		}
+		entries = append(entries, legacyEntries...)
+		return entries, legacyHasMore, nil
+	}
+	probe, _, err := r.settledLegacyFallback(ctx, c, idxKey, settledKey, legacyAfter, 1)
+	if err != nil {
+		return nil, false, err
+	}
+	return entries, len(probe) > 0, nil
 }
 
 func fetchSettledEntries(ctx context.Context, c redis.Cmdable, settledKey string, members []string) ([]SettledEntry, error) {

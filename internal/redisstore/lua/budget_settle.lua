@@ -15,8 +15,9 @@
 -- ARGV[1] = resv_id          reservation identifier
 -- ARGV[2] = actual           actual cost in units (integer, >= 0)
 -- ARGV[3] = now_ms           settlement timestamp in Unix milliseconds (integer, >= 0)
--- ARGV[4] = max_entries      maximum retained settled entries (integer, >= 0; 0 disables pruning)
--- ARGV[5] = min_retention_ms minimum idempotency retention window in ms (integer, >= 0)
+-- ARGV[4] = max_entries      soft cap on retained settled entries (integer, >= 0; 0 disables pruning);
+--                            entries are only pruned when both cardinality > max_entries AND age > min_retention_ms
+-- ARGV[5] = min_retention_ms minimum idempotency retention window in ms (integer, >= 0; takes precedence over max_entries)
 -- Returns {applied, actual, spent, reserved} or redis.error_reply;
 -- applied is 0 when the settle was already recorded.
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -216,4 +217,61 @@ func TestEntityStoreSettleBudgetPopulatesIndexAndPrunes(t *testing.T) {
 	if _, ok := env.fake.db[settledKey]["e1"]; ok {
 		t.Fatalf("expected e1 to be pruned")
 	}
+}
+
+func TestSetLedgerRetentionConcurrentSettle(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedBudget(t, "b_race", 100000)
+	entities, err := NewEntityStore(NewStandalonePin(newClient(t, env.fake.addr)), env.clock, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const iterations = 25
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := range iterations {
+			_ = env.store.SetLedgerRetention(LedgerRetentionConfig{
+				MaxEntries:   int64(10 + i),
+				MinRetention: time.Duration(i) * time.Second,
+			})
+			_ = entities.SetLedgerRetention(LedgerRetentionConfig{
+				MaxEntries:   int64(10 + i),
+				MinRetention: time.Duration(i) * time.Second,
+			})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range iterations {
+			id := fmt.Sprintf("s_%d", i)
+			if _, _, err := env.store.BudgetReserve(ctx, "b_race", id, 1, time.Minute, Pin{}); err != nil {
+				t.Errorf("reserve %s: %v", id, err)
+				return
+			}
+			if _, _, err := env.store.BudgetSettle(ctx, "b_race", id, 1, Pin{}); err != nil {
+				t.Errorf("settle %s: %v", id, err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range iterations {
+			id := fmt.Sprintf("e_%d", i)
+			exp := env.clock.Now().Add(time.Minute).UnixMilli()
+			if _, _, err := entities.ReserveBudget(ctx, "b_race", id, 1, exp); err != nil {
+				t.Errorf("entity reserve %s: %v", id, err)
+				return
+			}
+			if _, _, err := entities.SettleBudget(ctx, "b_race", id, 1); err != nil {
+				t.Errorf("entity settle %s: %v", id, err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
 }

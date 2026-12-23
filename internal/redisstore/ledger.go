@@ -2,6 +2,7 @@ package redisstore
 
 import (
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -10,6 +11,26 @@ import (
 type LedgerRetentionConfig struct {
 	MaxEntries   int64
 	MinRetention time.Duration
+}
+
+type atomicLedgerRetention struct {
+	v atomic.Pointer[LedgerRetentionConfig]
+}
+
+func (a *atomicLedgerRetention) store(cfg LedgerRetentionConfig) {
+	c := cfg
+	a.v.Store(&c)
+}
+
+func (a *atomicLedgerRetention) load() LedgerRetentionConfig {
+	if p := a.v.Load(); p != nil {
+		return *p
+	}
+	return LedgerRetentionConfig{}
+}
+
+func budgetSettleArgs(resvID string, actual, nowMs int64, cfg LedgerRetentionConfig) []any {
+	return []any{resvID, actual, nowMs, cfg.MaxEntries, cfg.MinRetention.Milliseconds()}
 }
 
 // Validate checks that retention parameters are non-negative.
@@ -28,7 +49,7 @@ func (s *Store) SetLedgerRetention(cfg LedgerRetentionConfig) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	s.ledgerRetention = cfg
+	s.ledgerRetention.store(cfg)
 	return nil
 }
 
@@ -37,7 +58,7 @@ func (s *EntityStore) SetLedgerRetention(cfg LedgerRetentionConfig) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	s.ledgerRetention = cfg
+	s.ledgerRetention.store(cfg)
 	return nil
 }
 

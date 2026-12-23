@@ -20,7 +20,7 @@ type EntityStore struct {
 	pin             SlotClientProvider
 	clock           domain.Clock
 	writePin        Pin
-	ledgerRetention LedgerRetentionConfig
+	ledgerRetention atomicLedgerRetention
 }
 
 // NewEntityStore constructs a Control Plane EntityStore backed by pin and clock.

@@ -24,7 +24,7 @@ const (
 type Store struct {
 	pin             DurabilityPin
 	clock           domain.Clock
-	ledgerRetention LedgerRetentionConfig
+	ledgerRetention atomicLedgerRetention
 }
 
 // NewStore wires a DurabilityPin and clock into the typed store API.
@@ -659,7 +659,7 @@ func (s *Store) BudgetSettle(ctx context.Context, budgetID, resvID string, actua
 	if err != nil {
 		return false, 0, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:], []any{resvID, actual, s.nowMs(), s.ledgerRetention.MaxEntries, s.ledgerRetention.MinRetention.Milliseconds()}, pin)
+	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:], budgetSettleArgs(resvID, actual, s.nowMs(), s.ledgerRetention.load()), pin)
 	if err != nil {
 		return false, 0, err
 	}

@@ -124,7 +124,8 @@ func (l memLedger) Settled(ctx context.Context, budgetID string) (map[string]str
 }
 
 func (l memLedger) SettledPage(ctx context.Context, budgetID, afterMember string, limit int) ([]SettledEntry, bool, error) {
-	items, hasMore := paginateLegacySettled(l[budgetID], afterMember, limit)
+	afterID := strings.TrimPrefix(afterMember, legacySettledCursorPrefix)
+	items, hasMore := paginateLegacySettled(l[budgetID], nil, afterID, limit)
 	return items, hasMore, nil
 }
 
@@ -415,12 +416,17 @@ func TestValidationAndLedger(t *testing.T) {
 }
 
 type fakeRedisCounts struct {
-	hGet       int
-	hGetAll    int
-	hMGet      int
-	hLen       int
-	zRangeArgs int
-	zCard      int
+	hGet        int
+	hGetAll     int
+	hGetAllKeys []string
+	hMGet       int
+	hLen        int
+	zRangeArgs  int
+	zCard       int
+}
+
+func (c *fakeRedisCounts) total() int {
+	return c.hGet + c.hGetAll + c.hMGet + c.hLen + c.zRangeArgs + c.zCard
 }
 
 type fakeSlots struct {
@@ -491,6 +497,7 @@ func (f fakeCmdable) HGet(ctx context.Context, key, field string) *redis.StringC
 func (f fakeCmdable) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
 	if f.counts != nil {
 		f.counts.hGetAll++
+		f.counts.hGetAllKeys = append(f.counts.hGetAllKeys, key)
 	}
 	if f.hgetallErr != nil {
 		return redis.NewMapStringStringResult(nil, f.hgetallErr)

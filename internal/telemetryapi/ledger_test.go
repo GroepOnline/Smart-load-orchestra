@@ -167,9 +167,198 @@ func TestListLedgerPaginationMultiBudgetIndexedAndLegacy(t *testing.T) {
 		t.Fatalf("unexpected last indexed record: %+v", got[11])
 	}
 	// HGetAll should only have been used for legacy bud_03 (2 pages touch bud_03), never for indexed bud_01/bud_04.
-	if counts.hGetAll > 2 {
-		t.Fatalf("unexpected hGetAll count=%d (should only hit legacy bud_03)", counts.hGetAll)
+	if counts.hGetAll != 2 {
+		t.Fatalf("unexpected hGetAll count=%d, want 2 (keys=%v)", counts.hGetAll, counts.hGetAllKeys)
 	}
+	for _, k := range counts.hGetAllKeys {
+		if k != legacyKey {
+			t.Fatalf("HGetAll called on non-legacy key %q, want only %q", k, legacyKey)
+		}
+	}
+}
+
+func TestListLedgerMixedIndexedAndLegacyBudget(t *testing.T) {
+	t.Run("MixedMidPageAndExactBoundary", func(t *testing.T) {
+		entities := newMemEntities()
+		baseTime := time.UnixMilli(1700000000000).UTC()
+		seedBudgetEntity(t, entities, "bud_mix_mid", baseTime)
+		seedBudgetEntity(t, entities, "bud_mix_exact", baseTime)
+
+		skMid, _ := redisstore.BudgetSettledKey("bud_mix_mid")
+		ikMid, _ := redisstore.BudgetSettledIndexKey("bud_mix_mid")
+		skExact, _ := redisstore.BudgetSettledKey("bud_mix_exact")
+		ikExact, _ := redisstore.BudgetSettledIndexKey("bud_mix_exact")
+
+		// bud_mix_mid: 2 indexed + 4 legacy (PageLimit=3 -> page 1 mixes indexed + legacy, page 2 continues legacy).
+		// bud_mix_exact: 3 indexed + 2 legacy (PageLimit=3 -> page boundary lands right at end of index).
+		values := map[string]map[string]string{
+			skMid: {
+				"0000_leg_01": "11",
+				"leg_02":      "12",
+				"leg_03":      "13",
+				"leg_04":      "14",
+				"new_01":      "21",
+				"new_02":      "22",
+			},
+			skExact: {
+				"0000_old_01": "31",
+				"old_02":      "32",
+				"idx_01":      "41",
+				"idx_02":      "42",
+				"idx_03":      "43",
+			},
+		}
+		zsets := map[string][]string{
+			ikMid: {
+				makeSettledMember(1700001000000, "new_01"),
+				makeSettledMember(1700001001000, "new_02"),
+			},
+			ikExact: {
+				makeSettledMember(1700002000000, "idx_01"),
+				makeSettledMember(1700002001000, "idx_02"),
+				makeSettledMember(1700002002000, "idx_03"),
+			},
+		}
+
+		logs, ledger, err := NewRedisReadModel(fakeSlots{values: values, zsets: zsets})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc, err := NewService(Config{
+			PageLimit:              3,
+			TicketTTL:              time.Minute,
+			TicketTenant:           "telemetry",
+			StreamPollInterval:     time.Millisecond,
+			MutationIdempotencyTTL: time.Minute,
+			MaxBodyBytes:           1 << 20,
+		}, Dependencies{
+			Entities:    entities,
+			Logs:        logs,
+			Ledger:      ledger,
+			Tickets:     &memTickets{},
+			Idempotency: &memIdem{},
+			Clock:       fixedClock{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		ctx := context.Background()
+		var got []telemetryhttp.LedgerRecord
+		seen := map[string]bool{}
+		var cur *string
+		for pages := 0; pages < 20; pages++ {
+			p, err := svc.ListLedger(ctx, cur)
+			if err != nil {
+				t.Fatalf("page %d: %v", pages, err)
+			}
+			if len(p.Items) > 3 {
+				t.Fatalf("page %d returned %d items, exceeds PageLimit=3", pages, len(p.Items))
+			}
+			for _, item := range p.Items {
+				key := item.BudgetId + "/" + item.ItemId
+				if seen[key] {
+					t.Fatalf("duplicate ledger item %s", key)
+				}
+				seen[key] = true
+				got = append(got, item)
+			}
+			if p.Next == nil || *p.Next == "" {
+				break
+			}
+			cur = p.Next
+		}
+
+		wantOrder := []string{
+			"bud_mix_exact/idx_01",
+			"bud_mix_exact/idx_02",
+			"bud_mix_exact/idx_03",
+			"bud_mix_exact/0000_old_01",
+			"bud_mix_exact/old_02",
+			"bud_mix_mid/new_01",
+			"bud_mix_mid/new_02",
+			"bud_mix_mid/0000_leg_01",
+			"bud_mix_mid/leg_02",
+			"bud_mix_mid/leg_03",
+			"bud_mix_mid/leg_04",
+		}
+		if len(got) != len(wantOrder) {
+			t.Fatalf("got %d items, want %d: %+v", len(got), len(wantOrder), got)
+		}
+		for i, want := range wantOrder {
+			if actual := got[i].BudgetId + "/" + got[i].ItemId; actual != want {
+				t.Fatalf("item[%d]=%s, want %s", i, actual, want)
+			}
+		}
+		if !got[0].OccurredAt.Equal(time.UnixMilli(1700002000000).UTC()) {
+			t.Fatalf("indexed OccurredAt=%v, want 1700002000000", got[0].OccurredAt)
+		}
+		if !got[3].OccurredAt.Equal(baseTime) {
+			t.Fatalf("legacy OccurredAt=%v, want %v", got[3].OccurredAt, baseTime)
+		}
+	})
+
+	t.Run("NewIndexedSettlementDuringLegacyPagination", func(t *testing.T) {
+		entities := newMemEntities()
+		baseTime := time.UnixMilli(1700000000000).UTC()
+		seedBudgetEntity(t, entities, "bud_mig", baseTime)
+
+		sk, _ := redisstore.BudgetSettledKey("bud_mig")
+		ik, _ := redisstore.BudgetSettledIndexKey("bud_mig")
+		values := map[string]map[string]string{
+			sk: {
+				"leg_01": "1",
+				"leg_02": "2",
+				"leg_03": "3",
+				"leg_04": "4",
+			},
+		}
+		zsets := map[string][]string{}
+
+		logs, ledger, err := NewRedisReadModel(fakeSlots{values: values, zsets: zsets})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc, err := NewService(Config{
+			PageLimit:              2,
+			TicketTTL:              time.Minute,
+			TicketTenant:           "telemetry",
+			StreamPollInterval:     time.Millisecond,
+			MutationIdempotencyTTL: time.Minute,
+			MaxBodyBytes:           1 << 20,
+		}, Dependencies{
+			Entities:    entities,
+			Logs:        logs,
+			Ledger:      ledger,
+			Tickets:     &memTickets{},
+			Idempotency: &memIdem{},
+			Clock:       fixedClock{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		ctx := context.Background()
+		p1, err := svc.ListLedger(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p1.Items) != 2 || p1.Items[0].ItemId != "leg_01" || p1.Items[1].ItemId != "leg_02" || p1.Next == nil {
+			t.Fatalf("unexpected page 1: %+v", p1)
+		}
+
+		// A new indexed settlement arrives while the caller is mid-way through legacy pagination.
+		values[sk]["new_01"] = "99"
+		zsets[ik] = []string{makeSettledMember(1700003000000, "new_01")}
+
+		p2, err := svc.ListLedger(ctx, p1.Next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p2.Items) != 2 || p2.Items[0].ItemId != "leg_03" || p2.Items[1].ItemId != "leg_04" || p2.Next != nil {
+			t.Fatalf("unexpected page 2 after concurrent indexed settle: %+v", p2)
+		}
+	})
 }
 
 func TestListLedgerMalformedCursorReturns400(t *testing.T) {
@@ -424,8 +613,7 @@ func BenchmarkListLedger_20Budgets5000Settled(b *testing.B) {
 				b.Fatalf("len=%d, want %d", len(p.Items), pageLimit)
 			}
 		}
-		totalCmds := counts.zRangeArgs + counts.hMGet + counts.hGetAll + counts.hLen + counts.zCard
-		b.ReportMetric(float64(totalCmds)/float64(b.N), "valkey-cmds/op")
+		b.ReportMetric(float64(counts.total())/float64(b.N), "valkey-cmds/op")
 		b.ReportMetric(float64(counts.hGetAll)/float64(b.N), "hgetall/op")
 	})
 
@@ -470,7 +658,7 @@ func BenchmarkListLedger_20Budgets5000Settled(b *testing.B) {
 				b.Fatalf("len=%d, want %d", len(items), budgets*settledPerBudget)
 			}
 		}
-		b.ReportMetric(float64(counts.hGetAll)/float64(b.N), "valkey-cmds/op")
+		b.ReportMetric(float64(counts.total())/float64(b.N), "valkey-cmds/op")
 		b.ReportMetric(float64(counts.hGetAll)/float64(b.N), "hgetall/op")
 	})
 }
