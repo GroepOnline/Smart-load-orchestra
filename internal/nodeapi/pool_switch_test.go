@@ -157,10 +157,21 @@ func TestOpenNodeChannelSwitchesPoolWhenOldOffersEmpty(t *testing.T) {
 	}
 }
 
-func TestOpenNodeChannelDropsOffersWhenPoolDecommissionedWithoutReassign(t *testing.T) {
+func TestOpenNodeChannelClosesWhenPoolDecommissionedWithoutReassign(t *testing.T) {
 	env := newNodeTestEnv(t)
 	poolA, sysID := env.createSystem(t, domain.SystemOnline)
-	poolB := env.id(t, domain.KindPool)
+
+	polledPoolA, stopWatch := watchPoolOfferPolls(t, env, poolA, sysID, 1)
+	srv, conn := dialTestNodeChannel(t, env, sysID, "ws-decommissioned-same-pool")
+	defer srv.Close()
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+
+	select {
+	case <-polledPoolA:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial pool-a poll")
+	}
+	stopWatch()
 
 	// Seed an unexpired offer in pool-a, then mark pool-a's system projection
 	// decommissioned while the system entity still resolves to pool-a.
@@ -184,30 +195,14 @@ func TestOpenNodeChannelDropsOffersWhenPoolDecommissionedWithoutReassign(t *test
 		t.Fatalf("decommission pool-a projection: %v", err)
 	}
 
-	polledPoolA, stopWatch := watchPoolOfferPolls(t, env, poolA, sysID, 1)
-	srv, conn := dialTestNodeChannel(t, env, sysID, "ws-decommissioned-same-pool")
-	defer srv.Close()
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
-
-	select {
-	case <-polledPoolA:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for channel to poll decommissioned pool-a")
-	}
-	stopWatch()
-
-	// Reassign to pool-b and offer a fresh attempt. Receiving freshAttID at
-	// sequence 0 proves staleAttID from decommissioned pool-a was suppressed.
-	reassignTestSystemPool(t, env, sysID, poolB)
-	freshAttID := env.id(t, domain.KindAttempt)
-	freshJobID := env.id(t, domain.KindJob)
-	offerTestAttempt(t, env.store, poolB, sysID, freshAttID, freshJobID)
-
 	readCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	frame, att := readOfferAttemptFrame(readCtx, t, conn)
-	if frame.Type != "offer" || frame.Sequence != 0 || att.ID != freshAttID || att.JobID != freshJobID {
-		t.Fatalf("first frame=%+v attempt=%+v, want seq=0 fresh attempt %s job %s", frame, att, freshAttID, freshJobID)
+	_, payload, err := conn.Read(readCtx)
+	if err == nil {
+		t.Fatalf("expected websocket close without stale offer frame, got payload=%s", string(payload))
+	}
+	if got := websocket.CloseStatus(err); got != websocket.StatusGoingAway {
+		t.Fatalf("close status=%v (err=%v), want %v", got, err, websocket.StatusGoingAway)
 	}
 }
 

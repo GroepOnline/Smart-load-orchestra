@@ -3,6 +3,7 @@ package nodeapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
+
+var errSystemPoolDecommissioned = errors.New("nodeapi: system pool projection decommissioned")
 
 type nodeFrame struct {
 	Type     string         `json:"type"`
@@ -29,24 +32,42 @@ func refreshChannelPool(ctx context.Context, svc *Service, sysID string, poolID 
 	return nil
 }
 
+func resolveDecommissionedOrFailedPoll(ctx context.Context, svc *Service, sysID string, poolID *string, sent map[string]struct{}, decommissioned bool, pollErr error) ([]Attempt, error) {
+	prevPoolID := *poolID
+	if poolErrRefresh := refreshChannelPool(ctx, svc, sysID, poolID, sent); poolErrRefresh != nil {
+		if pollErr != nil {
+			return nil, pollErr
+		}
+		return nil, poolErrRefresh
+	}
+	if *poolID == prevPoolID {
+		if decommissioned {
+			return nil, errSystemPoolDecommissioned
+		}
+		return nil, pollErr
+	}
+	attempts, nextDecommissioned, err := svc.pollOfferedAttemptsInPool(ctx, *poolID, sysID)
+	if err != nil {
+		return nil, err
+	}
+	if nextDecommissioned {
+		return nil, errSystemPoolDecommissioned
+	}
+	return attempts, nil
+}
+
+func closeChannelForOfferError(conn *websocket.Conn, err error) {
+	if errors.Is(err, errSystemPoolDecommissioned) {
+		_ = conn.Close(websocket.StatusGoingAway, "system pool decommissioned")
+		return
+	}
+	_ = conn.Close(websocket.StatusInternalError, "offer projection failed")
+}
+
 func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, poolID *string, sequence *int64, sent map[string]struct{}) error {
 	attempts, decommissioned, err := svc.pollOfferedAttemptsInPool(ctx, *poolID, sysID)
 	if err != nil || decommissioned {
-		prevPoolID := *poolID
-		if poolErr := refreshChannelPool(ctx, svc, sysID, poolID, sent); poolErr != nil {
-			if err != nil {
-				return err
-			}
-			return poolErr
-		}
-		if decommissioned && *poolID == prevPoolID {
-			attempts = nil
-		} else if *poolID != prevPoolID {
-			attempts, decommissioned, err = svc.pollOfferedAttemptsInPool(ctx, *poolID, sysID)
-			if err == nil && decommissioned {
-				attempts = nil
-			}
-		}
+		attempts, err = resolveDecommissionedOrFailedPoll(ctx, svc, sysID, poolID, sent, decommissioned, err)
 		if err != nil {
 			return err
 		}
@@ -93,7 +114,7 @@ func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysI
 	var sequence int64
 	sent := make(map[string]struct{})
 	if err := writeOfferFrames(ctx, conn, t.svc, sysId, &poolID, &sequence, sent); err != nil {
-		_ = conn.Close(websocket.StatusInternalError, "offer projection failed")
+		closeChannelForOfferError(conn, err)
 		return
 	}
 	ticker := time.NewTicker(t.svc.ChannelPollInterval())
@@ -107,7 +128,7 @@ func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysI
 				return
 			}
 			if err := writeOfferFrames(ctx, conn, t.svc, sysId, &poolID, &sequence, sent); err != nil {
-				_ = conn.Close(websocket.StatusInternalError, "offer projection failed")
+				closeChannelForOfferError(conn, err)
 				return
 			}
 		}
