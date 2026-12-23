@@ -123,20 +123,7 @@ func replayHook(fn func() error, current bool, kind domain.EntityKind, op string
 func replayMutationProjection(ctx context.Context, s *Service, journal entityMutationJournal, current bool) error {
 	switch projectionOf(journal) {
 	case systemPutProjection:
-		var prev, next domain.System
-		if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
-			return fmt.Errorf("control: decode journaled previous system %q: %w", journal.EntityID, err)
-		}
-		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
-			return fmt.Errorf("control: decode journaled system %q: %w", journal.EntityID, err)
-		}
-		if !current {
-			if prev.PoolID != "" && prev.PoolID != next.PoolID {
-				return s.syncDecommissionedPoolProjection(ctx, prev, next.Revision)
-			}
-			return nil
-		}
-		return s.syncUpdatedSystemProjection(ctx, prev, next)
+		return replaySystemPutProjection(ctx, s, journal, current)
 	case systemDeleteProjection:
 		var prev domain.System
 		if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
@@ -164,4 +151,21 @@ func replayMutationProjection(ctx context.Context, s *Service, journal entityMut
 	default:
 		return fmt.Errorf("control: %s %s journal has no replay path", journal.Op, journal.Kind)
 	}
+}
+
+func replaySystemPutProjection(ctx context.Context, s *Service, journal entityMutationJournal, current bool) error {
+	var prev, next domain.System
+	if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
+		return fmt.Errorf("control: decode journaled previous system %q: %w", journal.EntityID, err)
+	}
+	if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
+		return fmt.Errorf("control: decode journaled system %q: %w", journal.EntityID, err)
+	}
+	if !current {
+		if prev.PoolID != "" && prev.PoolID != next.PoolID {
+			return s.syncDecommissionedPoolProjection(ctx, prev, next.Revision)
+		}
+		return nil
+	}
+	return s.syncUpdatedSystemProjection(ctx, prev, next)
 }
