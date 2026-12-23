@@ -5,15 +5,14 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "639e1f1257fe0871c9b00b30d3c72a12672df37e",
-  "base_tree_sha": "555ec1fdd128d5545580fed4f47577eb9570764f",
-  "diff_digest_sha256": "cab28fc4eb0e53995f1bc0185c69acdd75b1ac278bffd6918c9f4a2f32f3c057",
+  "base_sha": "7ef8ed1a132b63b51007ca570d97cbef655561a8",
+  "base_tree_sha": "aeb9b7e8009f3f24d820ec38603447906c797d84",
+  "diff_digest_sha256": "6e453a2ef5a553e887beb8168ed10c983d903b7f8cb74c7fba4e39dfea54d49b",
   "checks": [
     "check-file-budgets",
     "go-build",
     "go-test-race",
     "go-vet",
-    "revive",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
@@ -30,27 +29,32 @@
     {
       "path": "internal/runtime/materialize.go",
       "status": "M",
-      "sha256": "d809c106ff142f0a4fefe7c88b384203c8f2c72f85c3df40dd83ea93f8139853"
+      "sha256": "24b0701e82ed4a5735eb99501cd40dd00d880f58c283ef450643f7270df2b692"
     },
     {
       "path": "internal/runtime/materialize_interruption_test.go",
       "status": "M",
-      "sha256": "9cace8d058bbf2bb9aae96f9f692170f51bbefffeb99fac50cea87f7b34fa640"
+      "sha256": "b89139a47b7d9553906fe1fb58a142bd91b4ab6f4c23effd654592073c88d2ff"
     },
     {
       "path": "internal/runtime/prepare.go",
       "status": "M",
-      "sha256": "c7e8c11cdc07b254a343162c4738b2f7210d3fc316f63c52e179ccb4191aa04a"
+      "sha256": "3966724339253eddef0439a49f58c60697f121d62a942cc92eabcf89f5784f54"
     },
     {
       "path": "internal/runtime/prepare_test.go",
       "status": "M",
-      "sha256": "c147f4be61adc03ac4b8e18040bae429d416506ebaf3e05ee2ca40e66bb1f984"
+      "sha256": "932fa375176d6241e902b370c97c095402b08f9fc0a288b1c8569a1e4b57e5e3"
+    },
+    {
+      "path": "internal/runtime/procgroup_other.go",
+      "status": "M",
+      "sha256": "11ae4cf2e5a18ed57c306f168e2d7b7d87c157d92bc48a088d2146a7f1d9cdb0"
     },
     {
       "path": "internal/runtime/procgroup_unix.go",
       "status": "M",
-      "sha256": "479cf6cb42aead36d166515d2b5b4b55886528f8cfdb5de0c36b9120803b0589"
+      "sha256": "e0adc7646774ac708a34f60e0013b4ec6e751e09ed8232b3dc2bd8d5e4c7d0de"
     },
     {
       "path": "internal/runtime/runner.go",
@@ -60,12 +64,12 @@
     {
       "path": "internal/runtime/runner_test.go",
       "status": "M",
-      "sha256": "b123ccdc148c7a44aa96b666d7205004af56afb4b4d8d892f2598c2100d71169"
+      "sha256": "64742e106a61defc8d6dcf160f043b3f159a16b056f664a2a20f2c8d027d88ce"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "406aff736444a3c7486b6d14ca7b3fab38a82f79284531a6b2086374b34c9114"
+      "sha256": "ad4bbf1c9cdcc10022c046f1a9a39ca5e7777ca3611c55c5c53a7c78a9f1efd6"
     }
   ],
   "proof_artifacts": [
