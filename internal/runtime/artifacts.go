@@ -1,0 +1,279 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
+)
+
+// ArtifactDirEnvVar is the workload environment variable carrying the absolute
+// path of the fresh per-attempt artifact staging directory.
+var ArtifactDirEnvVar = "CHEF_ARTIFACT_DIR"
+
+// ArtifactUploader is the optional Plane 2 surface used to upload attempt
+// artifacts via presigned PUT URLs. *NodeClient implements it in production.
+type ArtifactUploader interface {
+	UploadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body io.Reader) error
+}
+
+// ArtifactConfig controls optional per-attempt artifact collection on the
+// runner. When Dir is empty, artifact collection is disabled with zero extra
+// filesystem or network overhead.
+type ArtifactConfig struct {
+	Dir      string
+	MaxFiles int
+	MaxBytes int64
+}
+
+func (c ArtifactConfig) enabled() bool {
+	return c.Dir != ""
+}
+
+func (c ArtifactConfig) validate() error {
+	if c.MaxFiles < 0 {
+		return fmt.Errorf("runtime: artifact max files must be >= 0 (got %d)", c.MaxFiles)
+	}
+	if c.MaxBytes < 0 {
+		return fmt.Errorf("runtime: artifact max bytes must be >= 0 (got %d)", c.MaxBytes)
+	}
+	if !c.enabled() {
+		if c.MaxFiles > 0 || c.MaxBytes > 0 {
+			return errors.New("runtime: artifact limits require artifact dir")
+		}
+		return nil
+	}
+	for _, r := range c.Dir {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("runtime: artifact dir contains a control character")
+		}
+	}
+	if !filepath.IsAbs(c.Dir) {
+		return errors.New("runtime: artifact dir must be an absolute path")
+	}
+	return nil
+}
+
+func (r *AttemptRunner) prepareAttemptArtifacts(prepared *PreparedCommand) error {
+	if !r.cfg.Artifacts.enabled() {
+		return nil
+	}
+	if err := os.MkdirAll(r.cfg.Artifacts.Dir, 0o700); err != nil {
+		_ = callCleanup(prepared.Cleanup)
+		return fmt.Errorf("runtime: create artifact staging root: %w", err)
+	}
+	artifactDir, err := os.MkdirTemp(r.cfg.Artifacts.Dir, "attempt-*")
+	if err != nil {
+		_ = callCleanup(prepared.Cleanup)
+		return fmt.Errorf("runtime: create per-attempt artifact dir: %w", err)
+	}
+	absDir, err := filepath.Abs(artifactDir)
+	if err != nil {
+		_ = os.RemoveAll(artifactDir)
+		_ = callCleanup(prepared.Cleanup)
+		return fmt.Errorf("runtime: resolve per-attempt artifact dir: %w", err)
+	}
+	prepared.ArtifactDir = absDir
+	prepared.Env = setEnvVar(prepared.Env, ArtifactDirEnvVar, absDir)
+	prevCleanup := prepared.Cleanup
+	prepared.Cleanup = func() error {
+		return errors.Join(os.RemoveAll(absDir), callCleanup(prevCleanup))
+	}
+	return nil
+}
+
+func callCleanup(fn func() error) error {
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+func setEnvVar(env []string, key, value string) []string {
+	base := env
+	if base == nil {
+		base = os.Environ()
+	} else {
+		base = append([]string(nil), base...)
+	}
+	prefix := key + "="
+	entry := prefix + value
+	for i, existing := range base {
+		if strings.HasPrefix(existing, prefix) {
+			base[i] = entry
+			return base
+		}
+	}
+	return append(base, entry)
+}
+
+var (
+	errArtifactUploadFenced   = errors.New("runtime: artifact upload fenced")
+	errArtifactUploadDisabled = errors.New("runtime: artifact upload disabled")
+)
+
+type artifactUploadState struct {
+	runner     *AttemptRunner
+	uploader   ArtifactUploader
+	root       *os.Root
+	dir        string
+	attemptID  string
+	fenceToken int64
+	fenceEpoch <-chan struct{}
+	uploadCtx  context.Context
+	uploaded   int
+	bytes      int64
+	skipped    int
+	failed     int
+}
+
+func (r *AttemptRunner) logArtifactLine(format string, args ...any) {
+	r.logbuf.Append([]byte(fmt.Sprintf(format, args...)))
+}
+
+func (r *AttemptRunner) uploadAttemptArtifacts(ctx context.Context, attemptID string, fenceToken int64, artifactDir string, fenceEpoch <-chan struct{}) bool {
+	if artifactDir == "" {
+		return false
+	}
+	if fenceFired(fenceEpoch) {
+		return true
+	}
+	uploader, ok := r.node.(ArtifactUploader)
+	if !ok {
+		r.logArtifactLine("artifacts: node client does not support artifact uploads; skipping")
+		return false
+	}
+	root, err := os.OpenRoot(artifactDir)
+	if err != nil {
+		r.logArtifactLine("artifacts: open artifact dir failed: %v", err)
+		return false
+	}
+	defer func() { _ = root.Close() }()
+
+	uploadCtx, cancel := contextUntilFence(ctx, fenceEpoch)
+	defer cancel()
+
+	state := &artifactUploadState{
+		runner:     r,
+		uploader:   uploader,
+		root:       root,
+		dir:        artifactDir,
+		attemptID:  attemptID,
+		fenceToken: fenceToken,
+		fenceEpoch: fenceEpoch,
+		uploadCtx:  uploadCtx,
+	}
+	walkErr := filepath.WalkDir(artifactDir, state.visitEntry)
+	if errors.Is(walkErr, errArtifactUploadFenced) || fenceFired(fenceEpoch) {
+		return true
+	}
+	if walkErr != nil && !errors.Is(walkErr, errArtifactUploadDisabled) {
+		r.logArtifactLine("artifacts: walk failed: %v", walkErr)
+	}
+	if state.uploaded > 0 || state.skipped > 0 || state.failed > 0 {
+		r.logArtifactLine("artifacts: uploaded %d file(s) (%d bytes), skipped %d, failed %d",
+			state.uploaded, state.bytes, state.skipped, state.failed)
+	}
+	return false
+}
+
+func (s *artifactUploadState) visitEntry(path string, entry fs.DirEntry, walkErr error) error {
+	if fenceFired(s.fenceEpoch) {
+		return errArtifactUploadFenced
+	}
+	if walkErr != nil {
+		s.failed++
+		s.runner.logArtifactLine("artifacts: error inspecting %s: %v", path, walkErr)
+		return nil
+	}
+	if path == s.dir {
+		return nil
+	}
+	rel, err := filepath.Rel(s.dir, path)
+	if err != nil {
+		s.skipped++
+		s.runner.logArtifactLine("artifacts: skipped (relative path error): %s: %v", path, err)
+		return nil
+	}
+	artifactPath := filepath.ToSlash(rel)
+	if entry.Type()&os.ModeSymlink != 0 {
+		s.skipped++
+		s.runner.logArtifactLine("artifacts: skipped (symlink): %s", artifactPath)
+		return nil
+	}
+	if entry.IsDir() {
+		return nil
+	}
+	if !entry.Type().IsRegular() {
+		s.skipped++
+		s.runner.logArtifactLine("artifacts: skipped (not a regular file): %s", artifactPath)
+		return nil
+	}
+	if err := storage.ValidateObjectPath(artifactPath); err != nil {
+		s.skipped++
+		s.runner.logArtifactLine("artifacts: skipped (invalid path): %s: %v", artifactPath, err)
+		return nil
+	}
+	return s.uploadRegularFile(rel, artifactPath)
+}
+
+func (s *artifactUploadState) uploadRegularFile(rel, artifactPath string) error {
+	cfg := s.runner.cfg.Artifacts
+	if cfg.MaxFiles > 0 && s.uploaded >= cfg.MaxFiles {
+		s.skipped++
+		s.runner.logArtifactLine("artifacts: skipped (max files limit %d reached): %s", cfg.MaxFiles, artifactPath)
+		return nil
+	}
+	f, err := s.root.Open(rel)
+	if err != nil {
+		s.skipped++
+		s.runner.logArtifactLine("artifacts: skipped (open failed): %s: %v", artifactPath, err)
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		s.skipped++
+		s.runner.logArtifactLine("artifacts: skipped (not a regular file): %s", artifactPath)
+		return nil
+	}
+	size := info.Size()
+	if cfg.MaxBytes > 0 && s.bytes+size > cfg.MaxBytes {
+		s.skipped++
+		s.runner.logArtifactLine("artifacts: skipped (max bytes limit %d exceeded): %s (%d bytes)", cfg.MaxBytes, artifactPath, size)
+		return nil
+	}
+	if err := s.uploader.UploadArtifact(s.uploadCtx, s.attemptID, s.fenceToken, artifactPath, io.LimitReader(f, size)); err != nil {
+		return s.handleUploadError(artifactPath, err)
+	}
+	s.uploaded++
+	s.bytes += size
+	return nil
+}
+
+func (s *artifactUploadState) handleUploadError(artifactPath string, err error) error {
+	if fenceFired(s.fenceEpoch) || leaseConflict(err) {
+		return errArtifactUploadFenced
+	}
+	if isArtifactNotImplemented(err) {
+		s.failed++
+		s.runner.logArtifactLine("artifacts: presign disabled on server (HTTP 501); skipping remaining uploads")
+		return errArtifactUploadDisabled
+	}
+	s.failed++
+	s.runner.logArtifactLine("artifacts: upload failed for %s: %v", artifactPath, err)
+	return nil
+}
+
+func isArtifactNotImplemented(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotImplemented
+}
