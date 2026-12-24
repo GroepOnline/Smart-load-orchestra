@@ -1,8 +1,11 @@
 package ilb
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -552,5 +555,59 @@ func TestScheduleOptimizedEquivalence(t *testing.T) {
 	}
 	if len(dec.Winners) != 20 {
 		t.Fatalf("winners = %d, want 20", len(dec.Winners))
+	}
+}
+
+func TestSortEvaluatedEquivalenceAndHeapFallback(t *testing.T) {
+	refCompare := func(a, b ScoredCandidate) int {
+		if c := compareRanked(a, b); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Tier, b.Tier)
+	}
+
+	// Empty and single-element slices.
+	sortEvaluated(nil)
+	single := []ScoredCandidate{{SystemID: "sys_0", ScoreMicro: 100, Tier: 1}}
+	sortEvaluated(single)
+	if single[0].SystemID != "sys_0" {
+		t.Fatalf("single element mutated: %+v", single)
+	}
+
+	// Score ties broken by SystemID, then Tier, plus rejected candidates,
+	// both within stackRankLimit (<=128) and above stackRankLimit (200).
+	// Using unique (SystemID, Tier) pairs makes the total order strict.
+	for _, n := range []int{2, 17, 128, 200} {
+		input := make([]ScoredCandidate, n)
+		for i := range n {
+			score := int64((i * 37) % 11 * 100_000)
+			var reasons []string
+			if i%9 == 0 {
+				score = rejectedScoreMicro
+				reasons = []string{"psi_cpu"}
+			}
+			input[i] = ScoredCandidate{
+				SystemID:         fmt.Sprintf("sys_%03d", (i*7)%max(1, min(n, 16))),
+				BudgetRef:        fmt.Sprintf("bud_%d", i%5),
+				Tier:             1 + (n - i),
+				ScoreMicro:       score,
+				Subscores:        Subscores{Fit: int64(i), Base: score},
+				RejectionReasons: reasons,
+			}
+		}
+		got := slices.Clone(input)
+		want := slices.Clone(input)
+		sortEvaluated(got)
+		slices.SortFunc(want, refCompare)
+		for i := range want {
+			if got[i].SystemID != want[i].SystemID ||
+				got[i].Tier != want[i].Tier ||
+				got[i].ScoreMicro != want[i].ScoreMicro ||
+				got[i].Subscores != want[i].Subscores ||
+				got[i].BudgetRef != want[i].BudgetRef ||
+				!slices.Equal(got[i].RejectionReasons, want[i].RejectionReasons) {
+				t.Fatalf("n=%d mismatch at index %d: got %+v, want %+v", n, i, got[i], want[i])
+			}
+		}
 	}
 }
