@@ -324,11 +324,12 @@ func TestWriteOfferFramesPrunesInactiveSentOffers(t *testing.T) {
 	defer func() { _ = serverConn.CloseNow() }()
 
 	var sequence int64
-	sent := make(map[string]struct{})
+	sent := make(map[string]int64)
+	ioTimeout := 200 * time.Millisecond
 
 	att1 := env.id(t, domain.KindAttempt)
 	offerTestAttempt(t, env.store, poolID, sysID, att1, env.id(t, domain.KindJob))
-	if err := writeOfferFrames(ctx, serverConn, env.svc, sysID, poolID, &sequence, sent); err != nil {
+	if err := writeOfferFrames(ctx, serverConn, env.svc, sysID, poolID, &sequence, sent, ioTimeout); err != nil {
 		t.Fatalf("writeOfferFrames(att1): %v", err)
 	}
 	if _, _, err := clientConn.Read(ctx); err != nil {
@@ -342,7 +343,7 @@ func TestWriteOfferFramesPrunesInactiveSentOffers(t *testing.T) {
 	env.clock.Advance(31 * time.Second)
 	att2 := env.id(t, domain.KindAttempt)
 	offerTestAttempt(t, env.store, poolID, sysID, att2, env.id(t, domain.KindJob))
-	if err := writeOfferFrames(ctx, serverConn, env.svc, sysID, poolID, &sequence, sent); err != nil {
+	if err := writeOfferFrames(ctx, serverConn, env.svc, sysID, poolID, &sequence, sent, ioTimeout); err != nil {
 		t.Fatalf("writeOfferFrames(att2): %v", err)
 	}
 	if _, _, err := clientConn.Read(ctx); err != nil {
@@ -357,7 +358,7 @@ func TestWriteOfferFramesPrunesInactiveSentOffers(t *testing.T) {
 
 	// Expire att2: sent map must return to empty.
 	env.clock.Advance(31 * time.Second)
-	if err := writeOfferFrames(ctx, serverConn, env.svc, sysID, poolID, &sequence, sent); err != nil {
+	if err := writeOfferFrames(ctx, serverConn, env.svc, sysID, poolID, &sequence, sent, ioTimeout); err != nil {
 		t.Fatalf("writeOfferFrames(empty): %v", err)
 	}
 	if len(sent) != 0 {

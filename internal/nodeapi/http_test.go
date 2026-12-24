@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -395,5 +396,404 @@ func TestWriteProblemMappings(t *testing.T) {
 	writeProblem(rec, errors.New("redis internal detail"))
 	if strings.Contains(rec.Body.String(), "redis internal detail") {
 		t.Fatalf("internal error detail leaked: %s", rec.Body.String())
+	}
+}
+
+func TestNodeWebSocketClosesUnresponsivePeerOnPingTimeout(t *testing.T) {
+	env := newNodeTestEnv(t)
+	_, sysID := env.createSystem(t, domain.SystemOnline)
+	h := testHandler(t, env, sysID)
+
+	rec := doJSON(t, h, "POST", "/v1/node/"+sysID+"/ws-ticket", nil, map[string]string{"Idempotency-Key": "ws-ping-timeout"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ticket status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var issued struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil {
+		t.Fatal(err)
+	}
+
+	channelPath := "/v1/node/" + sysID + "/channel"
+	done := make(chan struct{}, 1)
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if r.URL.Path == channelPath {
+				select {
+				case done <- struct{}{}:
+				default:
+				}
+			}
+		}()
+		h.ServeHTTP(w, r)
+	})
+	server := httptest.NewServer(wrapped)
+	defer server.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + channelPath
+	// Dial without reading so the peer never answers server Ping frames.
+	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + issued.Ticket}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("OpenNodeChannel did not stop promptly on unresponsive peer")
+	}
+}
+
+func TestNodeWebSocketWriteTimeoutAndIOTimeoutBounds(t *testing.T) {
+	if got := nodeWSIOTimeout(20 * time.Millisecond); got != 100*time.Millisecond {
+		t.Fatalf("nodeWSIOTimeout(20ms) = %v, want 100ms", got)
+	}
+	if got := nodeWSIOTimeout(math.MaxInt64); got != math.MaxInt64 {
+		t.Fatalf("nodeWSIOTimeout(MaxInt64) = %v, want MaxInt64", got)
+	}
+	if over := time.Duration(math.MaxInt64/5 + 1); nodeWSIOTimeout(over) != over {
+		t.Fatalf("nodeWSIOTimeout(%v) overflowed: got %v", over, nodeWSIOTimeout(over))
+	}
+
+	errCh := make(chan error, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		frame := nodeFrame{
+			Type:     "offer",
+			Sequence: 0,
+			Payload:  map[string]any{"pad": strings.Repeat("x", 64*1024)},
+		}
+		raw, err := json.Marshal(frame)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		for range 512 {
+			if err := writeNodeFrame(r.Context(), conn, raw, 20*time.Millisecond); err != nil {
+				errCh <- err
+				return
+			}
+		}
+		errCh <- nil
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	// Dial without reading so the TCP window fills and forces a write timeout.
+	conn, _, err := websocket.Dial(context.Background(), wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("writeNodeFrame err = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("writeNodeFrame did not time out on stalled peer")
+	}
+}
+
+func TestWriteOfferFramesPrunesStaleSentIDs(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	att1ID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, att1ID, env.id(t, domain.KindJob))
+	att2ID := env.id(t, domain.KindAttempt)
+
+	step1Done := make(chan error, 1)
+	step2Ready := make(chan struct{})
+	step2Done := make(chan error, 1)
+	step3Ready := make(chan struct{})
+	step3Done := make(chan error, 1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			step1Done <- err
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+
+		var seq int64
+		sent := make(map[string]int64)
+		ioTimeout := 200 * time.Millisecond
+
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, poolID, &seq, sent, ioTimeout); err != nil {
+			step1Done <- err
+			return
+		}
+		if len(sent) != 1 {
+			step1Done <- errors.New("expected 1 sent entry after first offer")
+			return
+		}
+		if _, ok := sent[att1ID]; !ok {
+			step1Done <- errors.New("expected att1 in sent after first offer")
+			return
+		}
+		step1Done <- nil
+
+		<-step2Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, poolID, &seq, sent, ioTimeout); err != nil {
+			step2Done <- err
+			return
+		}
+		if _, ok := sent[att1ID]; ok {
+			step2Done <- errors.New("expected claimed att1 to be pruned from sent")
+			return
+		}
+		if _, ok := sent[att2ID]; !ok || len(sent) != 1 {
+			step2Done <- errors.New("expected only att2 in sent after second offer")
+			return
+		}
+		step2Done <- nil
+
+		<-step3Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, poolID, &seq, sent, ioTimeout); err != nil {
+			step3Done <- err
+			return
+		}
+		if len(sent) != 0 {
+			step3Done <- errors.New("expected sent to be empty when no attempts are offered")
+			return
+		}
+		step3Done <- nil
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	_, frame1, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read frame1: %v", err)
+	}
+	if !bytes.Contains(frame1, []byte(att1ID)) {
+		t.Fatalf("frame1 = %s, want %s", frame1, att1ID)
+	}
+	if err := <-step1Done; err != nil {
+		t.Fatalf("step1: %v", err)
+	}
+
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-prune-1", []byte(`{"attempt_id":"`+att1ID+`"}`), att1ID); err != nil {
+		t.Fatalf("claim att1: %v", err)
+	}
+	offerTestAttempt(t, env.store, poolID, sysID, att2ID, env.id(t, domain.KindJob))
+	close(step2Ready)
+
+	_, frame2, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read frame2: %v", err)
+	}
+	if !bytes.Contains(frame2, []byte(att2ID)) {
+		t.Fatalf("frame2 = %s, want %s", frame2, att2ID)
+	}
+	if err := <-step2Done; err != nil {
+		t.Fatalf("step2: %v", err)
+	}
+
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-prune-2", []byte(`{"attempt_id":"`+att2ID+`"}`), att2ID); err != nil {
+		t.Fatalf("claim att2: %v", err)
+	}
+	close(step3Ready)
+
+	if err := <-step3Done; err != nil {
+		t.Fatalf("step3: %v", err)
+	}
+}
+
+func TestWriteOfferFramesRetainsSentIDsAcrossPageShift(t *testing.T) {
+	env := newNodeTestEnv(t)
+	env.svc.cfg.ChannelPageLimit = 1
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	offerWithTTL := func(attemptID string, ttl time.Duration) {
+		t.Helper()
+		_, err := env.store.OfferAttempt(ctx, redisstore.OfferAttemptInput{
+			PoolID: poolID, SystemID: sysID, AttemptID: attemptID, JobID: env.id(t, domain.KindJob),
+			HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
+			Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 100}, AcceptTTL: ttl,
+		}, redisstore.Pin{})
+		if err != nil {
+			t.Fatalf("offer %s: %v", attemptID, err)
+		}
+	}
+
+	attA := env.id(t, domain.KindAttempt)
+	attB := env.id(t, domain.KindAttempt)
+	offerWithTTL(attA, 60*time.Second)
+
+	step1Done := make(chan error, 1)
+	step2Ready := make(chan struct{})
+	step2Done := make(chan error, 1)
+	step3Ready := make(chan struct{})
+	step3Done := make(chan error, 1)
+	step4Ready := make(chan struct{})
+	step4Done := make(chan error, 1)
+	step5Ready := make(chan struct{})
+	step5Done := make(chan error, 1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			step1Done <- err
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+
+		var seq int64
+		sent := make(map[string]int64)
+		ioTimeout := 200 * time.Millisecond
+
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, poolID, &seq, sent, ioTimeout); err != nil {
+			step1Done <- err
+			return
+		}
+		if seq != 1 {
+			step1Done <- errors.New("expected seq=1 after sending attA")
+			return
+		}
+		step1Done <- nil
+
+		<-step2Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, poolID, &seq, sent, ioTimeout); err != nil {
+			step2Done <- err
+			return
+		}
+		if seq != 2 {
+			step2Done <- errors.New("expected seq=2 after sending attB")
+			return
+		}
+		if _, ok := sent[attA]; !ok {
+			step2Done <- errors.New("expected attA to remain in sent while pushed past page limit")
+			return
+		}
+		if _, ok := sent[attB]; !ok {
+			step2Done <- errors.New("expected attB in sent")
+			return
+		}
+		step2Done <- nil
+
+		<-step3Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, poolID, &seq, sent, ioTimeout); err != nil {
+			step3Done <- err
+			return
+		}
+		if seq != 2 {
+			step3Done <- errors.New("expected attA not to be re-sent when returning to page")
+			return
+		}
+		if _, ok := sent[attA]; !ok {
+			step3Done <- errors.New("expected attA still in sent")
+			return
+		}
+		step3Done <- nil
+
+		<-step4Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, poolID, &seq, sent, ioTimeout); err != nil {
+			step4Done <- err
+			return
+		}
+		if seq != 2 {
+			step4Done <- errors.New("expected no duplicate frame after clock advance")
+			return
+		}
+		if _, ok := sent[attB]; ok {
+			step4Done <- errors.New("expected expired attB to be pruned even when page is full")
+			return
+		}
+		if _, ok := sent[attA]; !ok {
+			step4Done <- errors.New("expected unexpired attA to remain in sent")
+			return
+		}
+		step4Done <- nil
+
+		<-step5Ready
+		if err := writeOfferFrames(r.Context(), conn, env.svc, sysID, poolID, &seq, sent, ioTimeout); err != nil {
+			step5Done <- err
+			return
+		}
+		if len(sent) != 0 {
+			step5Done <- errors.New("expected sent to be cleared once no offers remain")
+			return
+		}
+		step5Done <- nil
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	_, frame1, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read frame1: %v", err)
+	}
+	if !bytes.Contains(frame1, []byte(attA)) {
+		t.Fatalf("frame1 = %s, want %s", frame1, attA)
+	}
+	if err := <-step1Done; err != nil {
+		t.Fatalf("step1: %v", err)
+	}
+
+	// Offer attB with an earlier deadline so it sorts ahead of attA and pushes attA past the 1-item page.
+	offerWithTTL(attB, 30*time.Second)
+	close(step2Ready)
+
+	_, frame2, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read frame2: %v", err)
+	}
+	if !bytes.Contains(frame2, []byte(attB)) {
+		t.Fatalf("frame2 = %s, want %s", frame2, attB)
+	}
+	if err := <-step2Done; err != nil {
+		t.Fatalf("step2: %v", err)
+	}
+
+	// Claim attB so attA returns to the 1-item page; attA must not be re-delivered.
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-page-shift-b", []byte(`{"attempt_id":"`+attB+`"}`), attB); err != nil {
+		t.Fatalf("claim attB: %v", err)
+	}
+	close(step3Ready)
+	if err := <-step3Done; err != nil {
+		t.Fatalf("step3: %v", err)
+	}
+
+	// Advance past attB's original offer deadline while attA still fills the 1-item page.
+	env.clock.Advance(31 * time.Second)
+	close(step4Ready)
+	if err := <-step4Done; err != nil {
+		t.Fatalf("step4: %v", err)
+	}
+
+	// Claim attA so the offer set becomes empty and sent is cleared.
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-page-shift-a", []byte(`{"attempt_id":"`+attA+`"}`), attA); err != nil {
+		t.Fatalf("claim attA: %v", err)
+	}
+	close(step5Ready)
+	if err := <-step5Done; err != nil {
+		t.Fatalf("step5: %v", err)
 	}
 }

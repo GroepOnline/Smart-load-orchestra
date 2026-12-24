@@ -9,14 +9,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/coder/websocket"
-
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	nodehttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/node"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
 // Handler composes plane-2 bearer authentication with the generated OpenAPI
@@ -399,24 +396,6 @@ func (t *transport) IssueNodeTicket(w http.ResponseWriter, r *http.Request, sysI
 		return
 	}
 	writeRaw(w, status, body)
-}
-
-func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysId string) {
-	protocol, token, ok := wsticket.FromSubprotocols(r)
-	if !ok {
-		writeProblem(w, ErrBadRequest)
-		return
-	}
-	if err := t.svc.ConsumeTicket(r.Context(), sysId, token); err != nil {
-		writeProblem(w, err)
-		return
-	}
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
-	if err != nil {
-		return
-	}
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "node channel closed") }()
-	t.serveNodeChannel(conn.CloseRead(r.Context()), conn, sysId)
 }
 
 var _ nodehttp.ServerInterface = (*transport)(nil)
