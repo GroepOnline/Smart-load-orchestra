@@ -1,7 +1,6 @@
 package telemetryapi
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,16 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"github.com/redis/go-redis/v9"
 )
@@ -31,6 +27,8 @@ type Config struct {
 	StreamPollInterval     time.Duration
 	MutationIdempotencyTTL time.Duration
 	MaxBodyBytes           int64
+	LedgerMaxEntries       int64
+	LedgerMinRetention     time.Duration
 }
 
 func (c Config) validate() error {
@@ -52,6 +50,12 @@ func (c Config) validate() error {
 	if c.MaxBodyBytes < 1 {
 		return errors.New("telemetryapi: max body bytes must be positive")
 	}
+	if c.LedgerMaxEntries < 0 {
+		return errors.New("telemetryapi: ledger max entries must be non-negative")
+	}
+	if c.LedgerMinRetention < 0 {
+		return errors.New("telemetryapi: ledger min retention must be non-negative")
+	}
 	return nil
 }
 
@@ -68,6 +72,7 @@ type LogReader interface {
 // LedgerReader reads immutable settled reservation records for one budget.
 type LedgerReader interface {
 	Settled(ctx context.Context, budgetID string) (map[string]string, error)
+	SettledPage(ctx context.Context, budgetID, afterMember string, limit int) ([]SettledEntry, bool, error)
 }
 
 func NewRedisTicketStore(slots redisstore.SlotClientProvider, tenant string, clock domain.Clock) (TicketStore, error) {
@@ -363,129 +368,6 @@ func eventCursor(items []telemetryhttp.Event, fallback *string) string {
 		return *fallback
 	}
 	return ""
-}
-
-// DeadLetterReplayer is the owning webhook dispatcher replay port for
-// per-subscription hash-tagged DLQ stores ("{dlq:<subId>}").
-type DeadLetterReplayer interface {
-	ReplaySubscription(ctx context.Context, subID, id string) webhook.Result
-}
-
-// SubscriptionDeadLetterLister reads dead-lettered deliveries for one
-// subscription from its per-subscription hash-tagged DLQ store ("{dlq:<subId>}").
-type SubscriptionDeadLetterLister interface {
-	ListSubscription(ctx context.Context, subID string) ([]webhook.DeadLetter, error)
-}
-
-// DeadLetterPage holds one page of redacted dead-letter summaries plus the
-// total current DLQ depth for the subscription.
-type DeadLetterPage struct {
-	Items      []telemetryhttp.DeadLetterSummary
-	Next       *string
-	TotalDepth int
-}
-
-func encodeDeadLetterCursor(d webhook.DeadLetter) string {
-	return d.FirstFailedAt.UTC().Format(time.RFC3339Nano) + "|" + d.ID
-}
-
-func parseDeadLetterCursor(raw string) (time.Time, string, error) {
-	tsStr, id, ok := strings.Cut(raw, "|")
-	if !ok || id == "" {
-		return time.Time{}, "", fmt.Errorf("%w: invalid dead-letter cursor", ErrBadRequest)
-	}
-	ts, err := time.Parse(time.RFC3339Nano, tsStr)
-	if err != nil {
-		return time.Time{}, "", fmt.Errorf("%w: invalid dead-letter cursor", ErrBadRequest)
-	}
-	return ts.UTC(), id, nil
-}
-
-func deadLetterSummary(d webhook.DeadLetter) telemetryhttp.DeadLetterSummary {
-	sum := sha256.Sum256(d.Payload)
-	return telemetryhttp.DeadLetterSummary{
-		EventId:       d.ID,
-		Endpoint:      d.Endpoint,
-		EventType:     d.EventType,
-		StatusCode:    d.StatusCode,
-		LastError:     d.LastError,
-		Attempts:      d.Attempts,
-		FirstFailedAt: d.FirstFailedAt.UTC(),
-		LastFailedAt:  d.LastFailedAt.UTC(),
-		PayloadSha256: hex.EncodeToString(sum[:]),
-		PayloadBytes:  len(d.Payload),
-	}
-}
-
-func filterDeadLettersAfterCursor(entries []webhook.DeadLetter, cursor *string) ([]webhook.DeadLetter, error) {
-	if cursor == nil || *cursor == "" {
-		return entries, nil
-	}
-	cursorTime, cursorID, err := parseDeadLetterCursor(*cursor)
-	if err != nil {
-		return nil, err
-	}
-	start := 0
-	for start < len(entries) {
-		c := entries[start].FirstFailedAt.UTC().Compare(cursorTime)
-		if c > 0 || (c == 0 && cmp.Compare(entries[start].ID, cursorID) > 0) {
-			break
-		}
-		start++
-	}
-	return entries[start:], nil
-}
-
-// ListDeadLetters returns a deterministic oldest-first page of redacted
-// dead-letter summaries for subID. Raw payload bytes and secret references are
-// never included in the response.
-func (s *Service) ListDeadLetters(ctx context.Context, subID string, cursor *string, limit *int) (DeadLetterPage, error) {
-	lister, ok := s.deps.Replayer.(SubscriptionDeadLetterLister)
-	if s.deps.Replayer == nil || !ok {
-		return DeadLetterPage{}, ErrNotImplemented
-	}
-	if subID == "" {
-		return DeadLetterPage{}, ErrBadRequest
-	}
-	pageLimit := s.cfg.PageLimit
-	if limit != nil {
-		if *limit < 1 {
-			return DeadLetterPage{}, fmt.Errorf("%w: limit must be positive", ErrBadRequest)
-		}
-		if *limit < pageLimit {
-			pageLimit = *limit
-		}
-	}
-	rawEntries, err := lister.ListSubscription(ctx, subID)
-	if err != nil {
-		return DeadLetterPage{}, translateError(err)
-	}
-	entries := slices.Clone(rawEntries)
-	slices.SortFunc(entries, func(a, b webhook.DeadLetter) int {
-		if c := a.FirstFailedAt.UTC().Compare(b.FirstFailedAt.UTC()); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.ID, b.ID)
-	})
-	totalDepth := len(entries)
-	remaining, err := filterDeadLettersAfterCursor(entries, cursor)
-	if err != nil {
-		return DeadLetterPage{}, err
-	}
-	hasMore := len(remaining) > pageLimit
-	if hasMore {
-		remaining = remaining[:pageLimit]
-	}
-	items := make([]telemetryhttp.DeadLetterSummary, 0, len(remaining))
-	for _, entry := range remaining {
-		items = append(items, deadLetterSummary(entry))
-	}
-	var next *string
-	if hasMore && len(remaining) > 0 {
-		c := encodeDeadLetterCursor(remaining[len(remaining)-1])
-		next = &c
-	}
-	return DeadLetterPage{Items: items, Next: next, TotalDepth: totalDepth}, nil
 }
 
 func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey string, rawBody []byte) (int, []byte, error) {
@@ -852,42 +734,7 @@ func (s *Service) Overview(ctx context.Context) (telemetryhttp.Overview, error) 
 }
 
 func (s *Service) ListLedger(ctx context.Context, cursor *string) (page[telemetryhttp.LedgerRecord], error) {
-	start := ""
-	if cursor != nil {
-		start = *cursor
-	}
-	raws, next, err := s.deps.Entities.Scan(ctx, domain.KindBudget, start, s.cfg.PageLimit)
-	if err != nil {
-		return page[telemetryhttp.LedgerRecord]{}, err
-	}
-	items := make([]telemetryhttp.LedgerRecord, 0)
-	for _, raw := range raws {
-		var budget domain.Budget
-		if err := json.Unmarshal(raw, &budget); err != nil {
-			return page[telemetryhttp.LedgerRecord]{}, fmt.Errorf("telemetryapi: decode budget: %w", err)
-		}
-		settled, err := s.deps.Ledger.Settled(ctx, budget.ID)
-		if err != nil {
-			return page[telemetryhttp.LedgerRecord]{}, fmt.Errorf("telemetryapi: read ledger: %w", err)
-		}
-		ids := make([]string, 0, len(settled))
-		for id := range settled {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			units, err := strconv.Atoi(settled[id])
-			if err != nil {
-				continue
-			}
-			items = append(items, telemetryhttp.LedgerRecord{BudgetId: budget.ID, ItemId: id, Units: units, OccurredAt: budget.UpdatedAt})
-		}
-	}
-	var nextp *string
-	if next != "" {
-		nextp = &next
-	}
-	return page[telemetryhttp.LedgerRecord]{Items: items, Next: nextp}, nil
+	return s.listLedger(ctx, cursor)
 }
 
 func translateError(err error) error {

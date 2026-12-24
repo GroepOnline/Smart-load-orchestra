@@ -9,6 +9,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +121,12 @@ type memLedger map[string]map[string]string
 
 func (l memLedger) Settled(ctx context.Context, budgetID string) (map[string]string, error) {
 	return l[budgetID], nil
+}
+
+func (l memLedger) SettledPage(ctx context.Context, budgetID, afterMember string, limit int) ([]SettledEntry, bool, error) {
+	afterID := strings.TrimPrefix(afterMember, legacySettledCursorPrefix)
+	items, hasMore := paginateLegacySettled(l[budgetID], nil, afterID, limit)
+	return items, hasMore, nil
 }
 
 type fixedClock struct{}
@@ -409,20 +416,30 @@ func TestValidationAndLedger(t *testing.T) {
 }
 
 type fakeRedisCounts struct {
-	hGet    int
-	hGetAll int
-	hMGet   int
-	hLen    int
+	hGet        int
+	hGetAll     int
+	hGetAllKeys []string
+	hMGet       int
+	hLen        int
+	zRangeArgs  int
+	zCard       int
+}
+
+func (c *fakeRedisCounts) total() int {
+	return c.hGet + c.hGetAll + c.hMGet + c.hLen + c.zRangeArgs + c.zCard
 }
 
 type fakeSlots struct {
-	values     map[string]map[string]string
-	counts     *fakeRedisCounts
-	cmdableErr error
-	hgetErr    error
-	hmgetErr   error
-	hlenErr    error
-	hgetallErr error
+	values        map[string]map[string]string
+	zsets         map[string][]string
+	counts        *fakeRedisCounts
+	cmdableErr    error
+	hgetErr       error
+	hmgetErr      error
+	hlenErr       error
+	hgetallErr    error
+	zrangeArgsErr error
+	zcardErr      error
 }
 
 func (f fakeSlots) Run(ctx context.Context, script *redisstore.Script, keys []string, args []any, pin redisstore.Pin) (any, error) {
@@ -438,23 +455,29 @@ func (f fakeSlots) Cmdable(ctx context.Context, key string) (redis.Cmdable, erro
 		return nil, f.cmdableErr
 	}
 	return fakeCmdable{
-		values:     f.values,
-		counts:     f.counts,
-		hgetErr:    f.hgetErr,
-		hmgetErr:   f.hmgetErr,
-		hlenErr:    f.hlenErr,
-		hgetallErr: f.hgetallErr,
+		values:        f.values,
+		zsets:         f.zsets,
+		counts:        f.counts,
+		hgetErr:       f.hgetErr,
+		hmgetErr:      f.hmgetErr,
+		hlenErr:       f.hlenErr,
+		hgetallErr:    f.hgetallErr,
+		zrangeArgsErr: f.zrangeArgsErr,
+		zcardErr:      f.zcardErr,
 	}, nil
 }
 
 type fakeCmdable struct {
 	redis.Cmdable
-	values     map[string]map[string]string
-	counts     *fakeRedisCounts
-	hgetErr    error
-	hmgetErr   error
-	hlenErr    error
-	hgetallErr error
+	values        map[string]map[string]string
+	zsets         map[string][]string
+	counts        *fakeRedisCounts
+	hgetErr       error
+	hmgetErr      error
+	hlenErr       error
+	hgetallErr    error
+	zrangeArgsErr error
+	zcardErr      error
 }
 
 func (f fakeCmdable) HGet(ctx context.Context, key, field string) *redis.StringCmd {
@@ -474,6 +497,7 @@ func (f fakeCmdable) HGet(ctx context.Context, key, field string) *redis.StringC
 func (f fakeCmdable) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
 	if f.counts != nil {
 		f.counts.hGetAll++
+		f.counts.hGetAllKeys = append(f.counts.hGetAllKeys, key)
 	}
 	if f.hgetallErr != nil {
 		return redis.NewMapStringStringResult(nil, f.hgetallErr)
@@ -506,6 +530,52 @@ func (f fakeCmdable) HLen(ctx context.Context, key string) *redis.IntCmd {
 		return redis.NewIntResult(0, f.hlenErr)
 	}
 	return redis.NewIntResult(int64(len(f.values[key])), nil)
+}
+
+func (f fakeCmdable) ZCard(ctx context.Context, key string) *redis.IntCmd {
+	if f.counts != nil {
+		f.counts.zCard++
+	}
+	if f.zcardErr != nil {
+		return redis.NewIntResult(0, f.zcardErr)
+	}
+	return redis.NewIntResult(int64(len(f.zsets[key])), nil)
+}
+
+func (f fakeCmdable) ZRangeArgs(ctx context.Context, z redis.ZRangeArgs) *redis.StringSliceCmd {
+	if f.counts != nil {
+		f.counts.zRangeArgs++
+	}
+	if f.zrangeArgsErr != nil {
+		return redis.NewStringSliceResult(nil, f.zrangeArgsErr)
+	}
+	members := f.zsets[z.Key]
+	if len(members) == 0 {
+		return redis.NewStringSliceResult([]string{}, nil)
+	}
+	startIdx := 0
+	if z.ByLex {
+		if start, ok := z.Start.(string); ok && start != "-" {
+			if after, exclusive := strings.CutPrefix(start, "("); exclusive {
+				startIdx = sort.Search(len(members), func(i int) bool { return members[i] > after })
+			} else if from, inclusive := strings.CutPrefix(start, "["); inclusive {
+				startIdx = sort.Search(len(members), func(i int) bool { return members[i] >= from })
+			}
+		}
+	}
+	if z.Offset > 0 {
+		startIdx += int(z.Offset)
+	}
+	if startIdx >= len(members) {
+		return redis.NewStringSliceResult([]string{}, nil)
+	}
+	endIdx := len(members)
+	if z.Count > 0 && startIdx+int(z.Count) < endIdx {
+		endIdx = startIdx + int(z.Count)
+	}
+	out := make([]string, endIdx-startIdx)
+	copy(out, members[startIdx:endIdx])
+	return redis.NewStringSliceResult(out, nil)
 }
 
 func TestRedisReadModel(t *testing.T) {
@@ -739,6 +809,102 @@ func TestListDeadLettersPaginationSortingAndRedaction(t *testing.T) {
 	lister.err = redisstore.ErrKey
 	if _, err := svc.ListDeadLetters(ctx, "sub_1", nil, nil); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("ErrKey translation err=%v, want ErrBadRequest", err)
+	}
+}
+
+type fakeDLQPager struct {
+	listCalls int
+	pageCalls int
+	lastCur   *webhook.DeadLetterCursor
+	lastLimit int
+	page      webhook.DeadLetterPage
+	err       error
+}
+
+func (f *fakeDLQPager) ReplaySubscription(_ context.Context, _, id string) webhook.Result {
+	return webhook.Result{DeliveryID: id, OK: true, StatusCode: 204}
+}
+
+func (f *fakeDLQPager) ListSubscription(_ context.Context, _ string) ([]webhook.DeadLetter, error) {
+	f.listCalls++
+	return nil, errors.New("ListSubscription should not be called when SubscriptionDeadLetterPager is implemented")
+}
+
+func (f *fakeDLQPager) ListSubscriptionPage(_ context.Context, _ string, cursor *webhook.DeadLetterCursor, limit int) (webhook.DeadLetterPage, error) {
+	f.pageCalls++
+	f.lastCur = cursor
+	f.lastLimit = limit
+	if f.err != nil {
+		return webhook.DeadLetterPage{}, f.err
+	}
+	return f.page, nil
+}
+
+func TestListDeadLettersUsesPagerAndValidatesCursorBeforeValkey(t *testing.T) {
+	svc, _ := env(t)
+	ctx := context.Background()
+	base := time.Date(2026, 12, 1, 9, 0, 0, 123456789, time.UTC)
+	payload := []byte(`{"secret":"never-exposed"}`)
+	pager := &fakeDLQPager{
+		page: webhook.DeadLetterPage{
+			Items: []webhook.DeadLetter{
+				{
+					ID:            "evt_1",
+					Endpoint:      "https://hook.example/1",
+					EventType:     "job.failed",
+					Payload:       payload,
+					SecretRefs:    []string{"sec_1"},
+					StatusCode:    503,
+					LastError:     "503 unavailable",
+					Attempts:      2,
+					FirstFailedAt: base,
+					LastFailedAt:  base.Add(time.Second),
+				},
+			},
+			HasMore:    true,
+			TotalDepth: 42,
+		},
+	}
+	svc.deps.Replayer = pager
+
+	// Invalid cursor must fail before touching Valkey.
+	bad := "not-a-cursor"
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", &bad, nil); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("bad cursor err=%v, want ErrBadRequest", err)
+	}
+	if pager.pageCalls != 0 || pager.listCalls != 0 {
+		t.Fatalf("invalid cursor touched Valkey: pageCalls=%d listCalls=%d", pager.pageCalls, pager.listCalls)
+	}
+
+	// Valid paged call uses ListSubscriptionPage, preserves redaction and RFC3339Nano|ID Next cursor.
+	got, err := svc.ListDeadLetters(ctx, "sub_1", nil, nil)
+	if err != nil {
+		t.Fatalf("ListDeadLetters: %v", err)
+	}
+	if pager.pageCalls != 1 || pager.listCalls != 0 || pager.lastCur != nil || pager.lastLimit != svc.cfg.PageLimit {
+		t.Fatalf("pager state: pageCalls=%d listCalls=%d lastCur=%v lastLimit=%d", pager.pageCalls, pager.listCalls, pager.lastCur, pager.lastLimit)
+	}
+	wantNext := base.UTC().Format(time.RFC3339Nano) + "|evt_1"
+	wantHash := sha256.Sum256(payload)
+	if got.TotalDepth != 42 || len(got.Items) != 1 || got.Next == nil || *got.Next != wantNext {
+		t.Fatalf("got=%+v wantNext=%q", got, wantNext)
+	}
+	if got.Items[0].PayloadSha256 != hex.EncodeToString(wantHash[:]) || got.Items[0].PayloadBytes != len(payload) {
+		t.Fatalf("redacted summary=%+v", got.Items[0])
+	}
+
+	// Passing Next cursor forwards parsed DeadLetterCursor to pager.
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", got.Next, nil); err != nil {
+		t.Fatalf("ListDeadLetters with cursor: %v", err)
+	}
+	if pager.lastCur == nil || !pager.lastCur.FirstFailedAt.Equal(base) || pager.lastCur.ID != "evt_1" {
+		t.Fatalf("forwarded cursor=%+v, want (%v, evt_1)", pager.lastCur, base)
+	}
+
+	// Error translation from pager.
+	pager.err = redisstore.ErrKey
+	if _, err := svc.ListDeadLetters(ctx, "sub_1", nil, nil); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("pager ErrKey translation err=%v, want ErrBadRequest", err)
 	}
 }
 
