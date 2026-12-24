@@ -185,7 +185,10 @@ func TestApproveApprovalAuthorizationAndPreconditions(t *testing.T) {
 		t.Fatalf("consumed approve err=%v, want 409", err)
 	}
 	// PutApproval unchanged status on approved gate -> 409 without revision bump.
-	cur, _, _ := h.svc.GetApproval(ctx, apr.ID)
+	cur, _, err := h.svc.GetApproval(ctx, apr.ID)
+	if err != nil {
+		t.Fatalf("GetApproval before consumed put: %v", err)
+	}
 	if _, _, err := h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions(etag), cur); err == nil {
 		t.Fatal("expected 409 on consumed/unchanged PutApproval")
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {

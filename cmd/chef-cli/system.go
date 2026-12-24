@@ -168,11 +168,7 @@ func withGeneratedKeyHint(err error, key string, generated, dryRun bool) error {
 		}
 		return err
 	}
-	var transErr *transportError
-	if errors.As(err, &transErr) {
-		return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
-	}
-	return err
+	return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
 }
 
 func withCommittedWriteKeyHint(err error, key string, generated, dryRun bool) error {

@@ -470,6 +470,38 @@ func TestApprovalApproveAndReject(t *testing.T) {
 	if gotCount != 3 {
 		t.Fatalf("aborted/invalid checks sent unexpected POST (count=%d; want 3)", gotCount)
 	}
+
+	// Explicit --idempotency-key retry reaches the server even when GET shows
+	// the gate is already approved/consumed at a newer revision, forwarding
+	// the caller's --if-match so the server can replay the committed result.
+	mu.Lock()
+	current.Status = domain.ApprovalApproved
+	current.Revision = 3
+	current.Consumption = &domain.ApprovalConsumption{Token: "tok", ConsumedAt: now}
+	mu.Unlock()
+	out, _, err = runCLI(t, []string{
+		"approval", "approve", stored.ID,
+		"--endpoint", server.URL,
+		"--idempotency-key", "replay-key-1",
+		"--if-match", "rev-2",
+		"--yes",
+	}, "")
+	if err != nil {
+		t.Fatalf("explicit idempotency-key retry failed: %v", err)
+	}
+	if !strings.Contains(out, `"status":"approved"`) {
+		t.Fatalf("explicit retry output = %q", out)
+	}
+	mu.Lock()
+	if postCount != 4 {
+		mu.Unlock()
+		t.Fatalf("explicit retry postCount = %d; want 4", postCount)
+	}
+	fourth := posts[3]
+	mu.Unlock()
+	if fourth.path != "/v1/control/approvals/"+stored.ID+"/approve" || fourth.ifMatch != `"rev-2"` || fourth.idemKey != "replay-key-1" {
+		t.Fatalf("unexpected replay POST: %+v", fourth)
+	}
 }
 
 func TestApprovalHTTPErrors(t *testing.T) {

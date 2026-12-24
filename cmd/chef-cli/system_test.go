@@ -352,4 +352,14 @@ func TestSystemActionReplayHintsOnServerAndWriteErrors(t *testing.T) {
 		strings.Contains(err.Error(), "retry safely") {
 		t.Fatalf("explicit-key stdout write error = %v; want wrapped %v without generated key hint", err, errStdoutWrite)
 	}
+
+	// Non-HTTP read errors (e.g. oversized 2xx response body) must also preserve the generated key hint.
+	oversizedErr := errors.New("response body exceeds 1048576 bytes")
+	wrapped := withGeneratedKeyHint(oversizedErr, "cli-drain-oversized", true, false)
+	if !errors.Is(wrapped, oversizedErr) || !strings.Contains(wrapped.Error(), "retry safely with --idempotency-key cli-drain-oversized") {
+		t.Fatalf("oversized response error = %v; want generated key hint", wrapped)
+	}
+	if dryWrapped := withGeneratedKeyHint(oversizedErr, "cli-drain-oversized", true, true); strings.Contains(dryWrapped.Error(), "retry safely") {
+		t.Fatalf("dry-run oversized response unexpectedly included hint: %v", dryWrapped)
+	}
 }

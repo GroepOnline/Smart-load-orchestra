@@ -371,14 +371,23 @@ func prepareApprovalDecision(ctx context.Context, req approvalDecisionRequest, v
 		return "", fmt.Errorf("approval %s response is missing a positive revision (%d)", req.id, current.Revision)
 	}
 	etag := fmt.Sprintf(`"rev-%d"`, current.Revision)
-	if req.wantIfMatch != "" && req.wantIfMatch != etag {
-		return "", fmt.Errorf("approval revision mismatch: %s is %s, not %s", req.id, etag, req.wantIfMatch)
-	}
-	if current.Consumption != nil {
-		return "", fmt.Errorf("approval %s has already been consumed", req.id)
-	}
-	if current.Status != domain.ApprovalPending {
-		return "", fmt.Errorf("approval %s has status %q, want %q", req.id, current.Status, domain.ApprovalPending)
+	if !req.generatedKey && !req.dryRun {
+		// Explicit --idempotency-key may be replaying a committed decision whose
+		// response was lost; let the request reach the server with the caller's
+		// --if-match precondition when provided.
+		if req.wantIfMatch != "" {
+			etag = req.wantIfMatch
+		}
+	} else {
+		if req.wantIfMatch != "" && req.wantIfMatch != etag {
+			return "", fmt.Errorf("approval revision mismatch: %s is %s, not %s", req.id, etag, req.wantIfMatch)
+		}
+		if current.Consumption != nil {
+			return "", fmt.Errorf("approval %s has already been consumed", req.id)
+		}
+		if current.Status != domain.ApprovalPending {
+			return "", fmt.Errorf("approval %s has status %q, want %q", req.id, current.Status, domain.ApprovalPending)
+		}
 	}
 	if err := printApprovalGatePreview(stderr, current); err != nil {
 		return "", err
@@ -389,6 +398,10 @@ func prepareApprovalDecision(ctx context.Context, req approvalDecisionRequest, v
 		}
 	}
 	return etag, nil
+}
+
+func approvalDecisionHintKey(key, etag string) string {
+	return key + " --if-match " + strings.Trim(etag, `"`)
 }
 
 func approvalDecisionCmd(ctx context.Context, verb string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -411,16 +424,17 @@ func approvalDecisionCmd(ctx context.Context, verb string, args []string, stdin 
 		"Idempotency-Key": {req.idempotencyKey},
 		"If-Match":        {etag},
 	}
+	hintKey := approvalDecisionHintKey(req.idempotencyKey, etag)
 	res, err := apiDo(ctx, http.MethodPost, rawurl, nil, hdr, req.dryRun)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
+		return withGeneratedKeyHint(err, hintKey, req.generatedKey, req.dryRun)
 	}
 	body, err := readBody(res)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
+		return withGeneratedKeyHint(err, hintKey, req.generatedKey, req.dryRun)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, req.actionPath, res, body), req.idempotencyKey, req.generatedKey, req.dryRun)
+		return withGeneratedKeyHint(responseError(http.MethodPost, req.actionPath, res, body), hintKey, req.generatedKey, req.dryRun)
 	}
-	return withCommittedWriteKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey, req.dryRun)
+	return withCommittedWriteKeyHint(writeBody(stdout, body), hintKey, req.generatedKey, req.dryRun)
 }
