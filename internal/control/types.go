@@ -186,6 +186,11 @@ type RegistrationListFilter struct {
 	Status *domain.RegistrationStatus
 }
 
+// ApprovalListFilter constrains GET /v1/control/approvals by status.
+type ApprovalListFilter struct {
+	Status *domain.ApprovalStatus
+}
+
 // AuxStore captures Control Plane persistence operations outside the 5-method
 // domain.EntityStore interface; *redisstore.EntityStore implements it directly.
 type AuxStore interface {
