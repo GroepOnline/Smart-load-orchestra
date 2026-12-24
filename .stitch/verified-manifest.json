@@ -7,15 +7,9 @@
   "base_ref": "origin/main",
   "base_sha": "63edfd389fdc4e046b8b59c583ec8e425551fe34",
   "base_tree_sha": "49fcd49adb407c2e0a9ec9d1b310ef757e894ce7",
-  "diff_digest_sha256": "1792e7b10f1c4d0e7f7888500a7dad798b95c47c0c053068e92be7a8bc437f03",
+  "diff_digest_sha256": "312a7e4376f9b7cf375020357dbbf06c48c5b0a51cd484d8cdae3bca90f47dae",
   "checks": [
-    "check-file-budgets",
-    "check-no-new-python",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "verify-lint",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -59,9 +53,14 @@
       "sha256": "dd6d20ba99af061455b9cf94b865619d6da9310cdd41391b251efbeb22e80cd1"
     },
     {
+      "path": "tools/cmd/slo-tool/release_checks_test.go",
+      "status": "M",
+      "sha256": "041c090fa3c352b3a579e29e6514f0facc82dedd40e642f7b913389f7f9920f7"
+    },
+    {
       "path": "tools/cmd/slo-tool/workflow_contract_test.go",
       "status": "M",
-      "sha256": "5df9a227ea9b4b8fed7e06f467f9447d2ced70c66e05b13b31491956f4b6a5f8"
+      "sha256": "24e715556390d06ae4bed6a2b5f606a89a63340cd863a14b0aeaa4252ecd7896"
     },
     {
       "path": "tools/internal/cloudchrome/archive.go",
