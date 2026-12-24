@@ -117,10 +117,11 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 	callRE := regexp.MustCompile(`redis\.call\(['"]([A-Z]+)`)
 	keyspaceRE := regexp.MustCompile(`\{([a-z][a-z0-9]*)[^}\n]*\}`)
 	nonControlScripts := map[string]bool{
-		"control_outbox_bridge.lua":      true, // owned by acl_relay
-		"control_webhook_dlq_put.lua":    true, // owned by acl_relay/acl_telemetry
-		"control_webhook_dlq_update.lua": true, // owned by acl_relay/acl_telemetry
-		"control_webhook_dlq_delete.lua": true, // owned by acl_relay/acl_telemetry
+		"control_outbox_bridge.lua":        true, // owned by acl_relay
+		"control_webhook_dlq_put.lua":      true, // owned by acl_relay/acl_telemetry
+		"control_webhook_dlq_update.lua":   true, // owned by acl_relay/acl_telemetry
+		"control_webhook_dlq_delete.lua":   true, // owned by acl_relay/acl_telemetry
+		"control_webhook_dlq_backfill.lua": true, // owned by acl_telemetry
 	}
 	for _, script := range scripts {
 		if nonControlScripts[filepath.Base(script)] {
@@ -264,7 +265,7 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 		t.Fatalf("DLQ selector keys=%q", dlqSelector.KeyPatterns)
 	}
 	dlqCommands := aclTokenSet(dlqSelector.Commands)
-	for _, required := range []string{"+evalsha", "+script|load", "+waitaof", "+hget", "+hset", "+hvals", "+hdel", "+hlen"} {
+	for _, required := range []string{"+evalsha", "+script|load", "+waitaof", "+hget", "+hset", "+hvals", "+hdel", "+hlen", "+zadd", "+zrem"} {
 		if !dlqCommands[required] {
 			t.Errorf("DLQ selector missing command %q", required)
 		}

@@ -1,9 +1,7 @@
 package ilb
 
 import (
-	"cmp"
 	"math"
-	"slices"
 )
 
 func addNonnegative(a, b int64) int64 {
@@ -370,13 +368,6 @@ func selectChosenAndWinners(evaluated []ScoredCandidate, chosenTier, chosenCount
 	return chosen, winners
 }
 
-func compareEvaluated(a, b ScoredCandidate) int {
-	if c := compareRanked(a, b); c != 0 {
-		return c
-	}
-	return cmp.Compare(a.Tier, b.Tier)
-}
-
 func (s Scheduler) resolvePolicy(rule RuleInput) (PolicyConfig, preparedScorePolicy, error) {
 	if s.validated && !ruleHasPolicyOverrides(rule) {
 		return s.policy, s.prepared, nil
@@ -456,7 +447,7 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 			}
 		}
 	}
-	slices.SortFunc(evaluated, compareEvaluated)
+	sortEvaluated(evaluated)
 	dec.Trace.Candidates = evaluated
 
 	if !foundTier {

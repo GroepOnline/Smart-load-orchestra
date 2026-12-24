@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -32,6 +33,19 @@ type DeadLetter struct {
 	LastFailedAt  time.Time
 }
 
+// DeadLetterCursor identifies the exclusive lower bound for paginated DLQ reads.
+type DeadLetterCursor struct {
+	FirstFailedAt time.Time
+	ID            string
+}
+
+// DeadLetterPage holds one bounded oldest-first page of dead-letter entries.
+type DeadLetterPage struct {
+	Items      []DeadLetter
+	HasMore    bool
+	TotalDepth int
+}
+
 // DeadLetterQueue is the storage port for failed deliveries.
 type DeadLetterQueue interface {
 	Put(ctx context.Context, d DeadLetter) error
@@ -50,16 +64,19 @@ func sortDeadLetters(items []DeadLetter) {
 	})
 }
 
+func formatDeadLetterIndexMember(firstFailedAt time.Time, id string) string {
+	return firstFailedAt.UTC().Format("2006-01-02T15:04:05.000000000Z") + "|" + id
+}
+
 type redisDeadLetterQueue struct {
 	slots    redisstore.SlotClientProvider
 	key      string
+	idxKey   string
+	readyKey string
 	writePin redisstore.Pin
 }
 
-// NewRedisDeadLetterQueue stores dead letters as JSON fields in one Valkey
-// hash keyed by "{dlq:<subId>}". Hash-tagging per subscription isolates DLQ
-// entries across subscriptions and matches the Valkey ACL contract.
-func NewRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, writePin redisstore.Pin) (DeadLetterQueue, error) {
+func newRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, writePin redisstore.Pin) (*redisDeadLetterQueue, error) {
 	if slots == nil {
 		return nil, fmt.Errorf("webhook: nil slot client provider")
 	}
@@ -73,7 +90,23 @@ func NewRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, 
 	if err != nil {
 		return nil, err
 	}
-	return &redisDeadLetterQueue{slots: slots, key: key, writePin: writePin}, nil
+	idxKey, err := redisstore.DeadLetterIndexKey(subID)
+	if err != nil {
+		return nil, err
+	}
+	readyKey, err := redisstore.DeadLetterIndexReadyKey(subID)
+	if err != nil {
+		return nil, err
+	}
+	return &redisDeadLetterQueue{slots: slots, key: key, idxKey: idxKey, readyKey: readyKey, writePin: writePin}, nil
+}
+
+// NewRedisDeadLetterQueue stores dead letters as JSON fields in one Valkey
+// hash keyed by "{dlq:<subId>}" and maintains a same-slot lexicographic ZSET
+// index at "{dlq:<subId>}:idx". Hash-tagging per subscription isolates DLQ
+// entries across subscriptions and matches the Valkey ACL contract.
+func NewRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, writePin redisstore.Pin) (DeadLetterQueue, error) {
+	return newRedisDeadLetterQueue(slots, subID, writePin)
 }
 
 // DeadLetterDepth returns the current number of dead-lettered entries stored
@@ -98,13 +131,16 @@ func (q *redisDeadLetterQueue) client(ctx context.Context) (redis.Cmdable, error
 }
 
 func (q *redisDeadLetterQueue) Put(ctx context.Context, d DeadLetter) error {
+	d.FirstFailedAt = d.FirstFailedAt.UTC()
 	raw, err := json.Marshal(d)
 	if err != nil {
 		return err
 	}
-	_, err = q.slots.Run(ctx, redisstore.ControlWebhookDLQPut, []string{q.key}, []any{d.ID, string(raw)}, q.writePin)
+	member := formatDeadLetterIndexMember(d.FirstFailedAt, d.ID)
+	_, err = q.slots.Run(ctx, redisstore.ControlWebhookDLQPut, []string{q.key, q.idxKey, q.readyKey}, []any{d.ID, string(raw), member}, q.writePin)
 	return err
 }
+
 func (q *redisDeadLetterQueue) Get(ctx context.Context, id string) (DeadLetter, error) {
 	c, err := q.client(ctx)
 	if err != nil {
@@ -123,6 +159,7 @@ func (q *redisDeadLetterQueue) Get(ctx context.Context, id string) (DeadLetter, 
 	}
 	return out, nil
 }
+
 func (q *redisDeadLetterQueue) List(ctx context.Context) ([]DeadLetter, error) {
 	c, err := q.client(ctx)
 	if err != nil {
@@ -143,6 +180,165 @@ func (q *redisDeadLetterQueue) List(ctx context.Context) ([]DeadLetter, error) {
 	sortDeadLetters(out)
 	return out, nil
 }
+
+func (q *redisDeadLetterQueue) ListPage(ctx context.Context, cursor *DeadLetterCursor, limit int) (DeadLetterPage, error) {
+	if limit < 1 {
+		return DeadLetterPage{}, fmt.Errorf("webhook: dead-letter page limit must be positive")
+	}
+	c, err := q.client(ctx)
+	if err != nil {
+		return DeadLetterPage{}, err
+	}
+	totalDepth, err := c.HLen(ctx, q.key).Result()
+	if err != nil {
+		return DeadLetterPage{}, err
+	}
+	if totalDepth == 0 {
+		return DeadLetterPage{Items: []DeadLetter{}}, nil
+	}
+	ready, err := c.Exists(ctx, q.readyKey).Result()
+	if err != nil {
+		return DeadLetterPage{}, err
+	}
+	if ready == 0 {
+		entries, err := q.List(ctx)
+		if err != nil {
+			return DeadLetterPage{}, err
+		}
+		if len(entries) == 0 {
+			return DeadLetterPage{Items: []DeadLetter{}}, nil
+		}
+		if err := q.backfillIndex(ctx, entries); err != nil {
+			return listLegacyPage(entries, cursor, limit), nil
+		}
+		return q.listIndexedPage(ctx, c, cursor, limit, int(totalDepth))
+	}
+	return q.listIndexedPage(ctx, c, cursor, limit, int(totalDepth))
+}
+
+func (q *redisDeadLetterQueue) backfillIndex(ctx context.Context, entries []DeadLetter) error {
+	keys := []string{q.key, q.idxKey, q.readyKey}
+	chunkSize := 256
+	for start := 0; start < len(entries); start += chunkSize {
+		end := min(start+chunkSize, len(entries))
+		markReady := "0"
+		if end == len(entries) {
+			markReady = "1"
+		}
+		args := make([]any, 1, 1+2*(end-start))
+		args[0] = markReady
+		for _, entry := range entries[start:end] {
+			args = append(args, entry.ID, formatDeadLetterIndexMember(entry.FirstFailedAt, entry.ID))
+		}
+		if _, err := q.slots.Run(ctx, redisstore.ControlWebhookDLQBackfill, keys, args, q.writePin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func listLegacyPage(entries []DeadLetter, cursor *DeadLetterCursor, limit int) DeadLetterPage {
+	totalDepth := len(entries)
+	start := 0
+	if cursor != nil {
+		cursorTime := cursor.FirstFailedAt.UTC()
+		for start < len(entries) {
+			cmpTime := entries[start].FirstFailedAt.UTC().Compare(cursorTime)
+			if cmpTime > 0 || (cmpTime == 0 && cmp.Compare(entries[start].ID, cursor.ID) > 0) {
+				break
+			}
+			start++
+		}
+	}
+	remaining := entries[start:]
+	hasMore := len(remaining) > limit
+	if hasMore {
+		remaining = remaining[:limit]
+	}
+	return DeadLetterPage{Items: remaining, HasMore: hasMore, TotalDepth: totalDepth}
+}
+
+func (q *redisDeadLetterQueue) listIndexedPage(ctx context.Context, c redis.Cmdable, cursor *DeadLetterCursor, limit, totalDepth int) (DeadLetterPage, error) {
+	batch := int64(limit) + 1
+	items := make([]DeadLetter, 0, limit)
+	start := "-"
+	if cursor != nil {
+		start = "(" + formatDeadLetterIndexMember(cursor.FirstFailedAt, cursor.ID)
+	}
+	for {
+		members, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
+			Key:   q.idxKey,
+			Start: start,
+			Stop:  "+",
+			ByLex: true,
+			Count: batch,
+		}).Result()
+		if err != nil {
+			return DeadLetterPage{}, err
+		}
+		if len(members) == 0 {
+			return DeadLetterPage{Items: items, TotalDepth: totalDepth}, nil
+		}
+		var hasMore bool
+		items, hasMore, err = q.appendIndexedMembers(ctx, c, members, items, limit)
+		if err != nil {
+			return DeadLetterPage{}, err
+		}
+		if hasMore {
+			return DeadLetterPage{Items: items, HasMore: true, TotalDepth: totalDepth}, nil
+		}
+		if int64(len(members)) < batch {
+			return DeadLetterPage{Items: items, TotalDepth: totalDepth}, nil
+		}
+		start = "(" + members[len(members)-1]
+	}
+}
+
+func (q *redisDeadLetterQueue) appendIndexedMembers(ctx context.Context, c redis.Cmdable, members []string, items []DeadLetter, limit int) ([]DeadLetter, bool, error) {
+	ids := make([]string, 0, len(members))
+	for _, member := range members {
+		if _, id, ok := strings.Cut(member, "|"); ok && id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return items, false, nil
+	}
+	vals, err := c.HMGet(ctx, q.key, ids...).Result()
+	if err != nil {
+		return nil, false, err
+	}
+	for _, val := range vals {
+		if val == nil {
+			continue
+		}
+		raw, err := deadLetterRawBytes(val)
+		if err != nil {
+			return nil, false, err
+		}
+		var d DeadLetter
+		if err := json.Unmarshal(raw, &d); err != nil {
+			return nil, false, err
+		}
+		if len(items) == limit {
+			return items, true, nil
+		}
+		items = append(items, d)
+	}
+	return items, false, nil
+}
+
+func deadLetterRawBytes(v any) ([]byte, error) {
+	switch raw := v.(type) {
+	case string:
+		return []byte(raw), nil
+	case []byte:
+		return raw, nil
+	default:
+		return nil, fmt.Errorf("webhook: unexpected dead-letter value type %T", v)
+	}
+}
+
 func (q *redisDeadLetterQueue) RecordRetry(ctx context.Context, id string, statusCode int, lastError string, failedAt time.Time) error {
 	_, err := q.slots.Run(ctx, redisstore.ControlWebhookDLQUpdate, []string{q.key}, []any{
 		id,
@@ -154,6 +350,6 @@ func (q *redisDeadLetterQueue) RecordRetry(ctx context.Context, id string, statu
 }
 
 func (q *redisDeadLetterQueue) Delete(ctx context.Context, id string) error {
-	_, err := q.slots.Run(ctx, redisstore.ControlWebhookDLQDelete, []string{q.key}, []any{id}, q.writePin)
+	_, err := q.slots.Run(ctx, redisstore.ControlWebhookDLQDelete, []string{q.key, q.idxKey, q.readyKey}, []any{id}, q.writePin)
 	return err
 }

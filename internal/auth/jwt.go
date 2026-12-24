@@ -183,6 +183,9 @@ type VerifierConfig struct {
 	// multiple planes (e.g. control and telemetry) enforce the same webhook
 	// revocations. Nil creates an isolated list scoped to this Verifier.
 	Revocations *SubjectRevocationList
+	// Denylist optionally rejects revoked subjects (sub) and token IDs (jti)
+	// received via push lifecycle webhooks before MaxTokenTTL expires.
+	Denylist *RevocationDenylist
 	// Now returns the current time; nil uses the system clock. Injected so
 	// tests can pin verification time.
 	Now func() time.Time
@@ -467,8 +470,8 @@ func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Pr
 	if err != nil {
 		return nil, err
 	}
-	if v.revocations != nil && v.revocations.IsRevoked(sub, iat) {
-		return nil, fmt.Errorf("%w: subject revoked", ErrTokenInactive)
+	if err := v.checkRevocation(tok, sub, iat); err != nil {
+		return nil, err
 	}
 	return &Principal{
 		Subject:   sub,

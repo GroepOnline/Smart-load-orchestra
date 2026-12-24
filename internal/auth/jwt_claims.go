@@ -48,6 +48,21 @@ func (v *Verifier) checkSubject(tok jwt.Token, expectedSubject string) (string, 
 	return sub, nil
 }
 
+// checkRevocation enforces both subject-level lifecycle revocations and the
+// optional bounded subject/jti denylist.
+func (v *Verifier) checkRevocation(tok jwt.Token, sub string, iat time.Time) error {
+	if v.revocations != nil && v.revocations.IsRevoked(sub, iat) {
+		return fmt.Errorf("%w: subject revoked", ErrTokenInactive)
+	}
+	if v.cfg.Denylist != nil {
+		jti, _ := tok.JwtID()
+		if v.cfg.Denylist.IsRevoked(sub, jti) {
+			return fmt.Errorf("%w", ErrTokenRevoked)
+		}
+	}
+	return nil
+}
+
 // tokenScopes reads a space-delimited or JSON-array "scope" claim when present.
 func tokenScopes(tok jwt.Token) []string {
 	raw, ok := tok.Field("scope")

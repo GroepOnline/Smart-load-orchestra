@@ -154,7 +154,9 @@ func lnMicro(x int64) int64 {
 	return out
 }
 
-// isqrt returns floor(sqrt(n)) for n >= 0 via integer Newton iteration.
+// isqrt returns floor(sqrt(n)) for n >= 0 using hardware-assisted IEEE-754
+// sqrt followed by exact uint64 correction so results are bit-for-bit
+// identical across amd64 and arm64 for every int64 in [0, math.MaxInt64].
 func isqrt(n int64) int64 {
 	if n < 2 {
 		if n < 0 {
@@ -163,16 +165,16 @@ func isqrt(n int64) int64 {
 		return n
 	}
 	u := uint64(n)
-	// Seed Newton iteration just above the binary order of sqrt(n), instead of
-	// at n/2+1, so large inputs converge in a small constant number of steps.
-	x := uint64(1) << ((bits.Len64(u) + 1) >> 1)
-	for {
-		y := (x + u/x) >> 1
-		if y >= x {
-			return int64(x)
-		}
-		x = y
+	r := uint64(math.Sqrt(float64(u)))
+	// Since u <= math.MaxInt64, r <= 3037000499 and (r+1)^2 < 2^64,
+	// so r*r and (r+1)*(r+1) never overflow uint64.
+	for r*r > u {
+		r--
 	}
+	for (r+1)*(r+1) <= u {
+		r++
+	}
+	return int64(r)
 }
 
 // sqrtMicro returns sqrt(x/microScale) in micro units, i.e. floor of the
