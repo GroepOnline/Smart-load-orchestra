@@ -287,3 +287,62 @@ func TestApprovalSecondaryIndexesReadHelpers(t *testing.T) {
 		t.Fatalf("corrupt marker err = %v, want ErrBadInput", err)
 	}
 }
+
+func TestApprovalConsumedTokenCollisionRejected(t *testing.T) {
+	env := newControlTestEnv(t, 4)
+	ctx := context.Background()
+	action := domain.ApprovalSystemsDelete
+	resID := "sys_01ARZ3NDEKTSV4RRFFQ69G5FA1"
+	id1 := "apr_01ARZ3NDEKTSV4RRFFQ69G5FA1"
+	id2 := "apr_01ARZ3NDEKTSV4RRFFQ69G5FA2"
+	id3 := "apr_01ARZ3NDEKTSV4RRFFQ69G5FA3"
+	token := "tok-collision-1"
+
+	// 1. Create an approved, already-consumed approval owning token.
+	a1 := sampleApproval(id1, action, resID, domain.ApprovalApproved, token)
+	if err := env.entities.Create(ctx, domain.KindApproval, makeApprovalJSON(t, a1)); err != nil {
+		t.Fatalf("Create a1: %v", err)
+	}
+
+	// 2. Creating a second approval with the same consumed token must fail with ErrAlreadyExists
+	//    and leave neither entity nor index mutated.
+	a2 := sampleApproval(id2, action, resID, domain.ApprovalApproved, token)
+	if err := env.entities.Create(ctx, domain.KindApproval, makeApprovalJSON(t, a2)); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("Create colliding token err = %v, want ErrAlreadyExists", err)
+	}
+	if _, _, err := env.entities.Load(ctx, domain.KindApproval, id2); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Load rejected a2 err = %v, want ErrNotFound", err)
+	}
+	if owner, found, err := env.entities.LookupConsumedApprovalID(ctx, token); err != nil || !found || owner != id1 {
+		t.Fatalf("LookupConsumedApprovalID after Create collision = (%q, %v, %v), want (%q, true, nil)", owner, found, err, id1)
+	}
+
+	// 3. Create an unconsumed approved approval (id3), then attempt Save and SaveWithJournal
+	//    with id1's consumed token; both must fail with ErrAlreadyExists without mutating id3 or the index.
+	a3 := sampleApproval(id3, action, resID, domain.ApprovalApproved, "")
+	if err := env.entities.Create(ctx, domain.KindApproval, makeApprovalJSON(t, a3)); err != nil {
+		t.Fatalf("Create a3: %v", err)
+	}
+	a3Colliding := sampleApproval(id3, action, resID, domain.ApprovalApproved, token)
+	if _, err := env.entities.Save(ctx, domain.KindApproval, makeApprovalJSON(t, a3Colliding), 1); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("Save colliding token err = %v, want ErrAlreadyExists", err)
+	}
+	journal := json.RawMessage(`{"op":"consume"}`)
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindApproval, makeApprovalJSON(t, a3Colliding), 1, "mut_collide", journal, time.Minute, "1"); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("SaveWithJournal colliding token err = %v, want ErrAlreadyExists", err)
+	}
+	if _, rev, err := env.entities.Load(ctx, domain.KindApproval, id3); err != nil || rev != 1 {
+		t.Fatalf("a3 after rejected saves rev=%d err=%v, want rev=1", rev, err)
+	}
+	if ids, _, err := env.entities.ListActiveApprovalIDs(ctx, action, resID, "", 10); err != nil || len(ids) != 1 || ids[0] != id3 {
+		t.Fatalf("ListActiveApprovalIDs after rejected saves = (%v, %v), want [%s]", ids, err, id3)
+	}
+	if owner, found, err := env.entities.LookupConsumedApprovalID(ctx, token); err != nil || !found || owner != id1 {
+		t.Fatalf("LookupConsumedApprovalID after Save collisions = (%q, %v, %v), want (%q, true, nil)", owner, found, err, id1)
+	}
+
+	// 4. Saving the same approval that already owns token must still succeed.
+	if rev, err := env.entities.Save(ctx, domain.KindApproval, makeApprovalJSON(t, a1), 1); err != nil || rev != 2 {
+		t.Fatalf("Save same owner rev=%d err=%v, want rev=2", rev, err)
+	}
+}

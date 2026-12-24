@@ -116,6 +116,12 @@ end
 
 local old_payload = redis.call('HGET', KEYS[1], 'payload')
 local old_token = extract_consumed_token(old_payload)
+if consumed_token ~= '' then
+  local owner = redis.call('HGET', KEYS[9], consumed_token)
+  if owner and owner ~= id then
+    return redis.error_reply('ERR_ALREADY_EXISTS')
+  end
+end
 
 local next_rev = if_match + 1
 redis.call('HSET', KEYS[1],

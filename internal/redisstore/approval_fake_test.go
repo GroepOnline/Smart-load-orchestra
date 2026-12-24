@@ -32,6 +32,30 @@ func fakeExtractApprovalConsumedToken(raw string) string {
 	return doc.Consumption.Token
 }
 
+func fakeCheckApprovalConsumedTokenOwner(f *fakeServer, consumedKey, id, consumedToken string) *replyError {
+	if consumedToken == "" {
+		return nil
+	}
+	if owner, ok := fakeGet(f, consumedKey, consumedToken); ok && owner != id {
+		return errReply("ERR_ALREADY_EXISTS")
+	}
+	return nil
+}
+
+func fakeApprovalSavePreconditionsMatch(f *fakeServer, entKey string, args []string, baseArgCount int) bool {
+	cur, exists := fakeGet(f, entKey, "rev")
+	if !exists || atoi(cur) != atoi(args[2]) {
+		return false
+	}
+	if baseArgCount == 8 && args[7] != "" {
+		gen, ok := fakeGet(f, entKey, "generation")
+		if !ok || gen != args[7] {
+			return false
+		}
+	}
+	return true
+}
+
 func mirrorControlApprovalCreateLifecycle(f *fakeServer, keys, args []string) (any, *replyError) {
 	if len(keys) != 5 || len(args) != 5 {
 		return nil, errReply("ERR_BAD_INPUT")
@@ -45,6 +69,12 @@ func mirrorControlApprovalCreateLifecycle(f *fakeServer, keys, args []string) (a
 	if !ok || keys[0] != base+":ent:"+id || keys[2] != base+":life:"+id ||
 		!fakeValidApprovalActiveOrNone(keys[3], activePrefix) || keys[4] != base+":idx:consumed" {
 		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, exists := f.db[keys[0]]; exists {
+		return nil, errReply("ERR_ALREADY_EXISTS")
+	}
+	if rerr := fakeCheckApprovalConsumedTokenOwner(f, keys[4], id, consumedToken); rerr != nil {
+		return nil, rerr
 	}
 	res, rerr := mirrorControlEntityCreateLifecycle(f, keys[:3], args[:3])
 	if rerr != nil {
@@ -83,6 +113,11 @@ func mirrorApprovalSaveCommon(f *fakeServer, keys, args []string, baseKeyCount, 
 		!fakeValidApprovalActiveOrNone(newActiveKey, activePrefix) ||
 		consumedKey != base+":idx:consumed" {
 		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if fakeApprovalSavePreconditionsMatch(f, keys[0], args, baseArgCount) {
+		if rerr := fakeCheckApprovalConsumedTokenOwner(f, consumedKey, id, consumedToken); rerr != nil {
+			return nil, rerr
+		}
 	}
 	oldPayload, _ := fakeGet(f, keys[0], "payload")
 	oldToken := fakeExtractApprovalConsumedToken(oldPayload)

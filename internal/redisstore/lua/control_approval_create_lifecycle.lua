@@ -64,6 +64,12 @@ end
 if redis.call('EXISTS', KEYS[1]) == 1 then
   return redis.error_reply('ERR_ALREADY_EXISTS')
 end
+if consumed_token ~= '' then
+  local owner = redis.call('HGET', KEYS[5], consumed_token)
+  if owner and owner ~= id then
+    return redis.error_reply('ERR_ALREADY_EXISTS')
+  end
+end
 
 local generation = redis.call('HINCRBY', KEYS[3], 'value', 1)
 redis.call('HSET', KEYS[1],
