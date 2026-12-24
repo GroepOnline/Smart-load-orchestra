@@ -192,3 +192,60 @@ func TestCheckHygieneRunsAllChecksAndSharedCallersWired(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckHygieneCIModeScopesMergeGroupBaseSHA(t *testing.T) {
+	t.Parallel()
+	root := hygieneRepoRoot(t)
+	repoDir := makeMinimalHygieneRepo(t, root)
+	stubDir := t.TempDir()
+	binDir := t.TempDir()
+	logFile := filepath.Join(t.TempDir(), "calls.log")
+
+	runGit := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = repoDir
+		c.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	runGit("init", "-q")
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "base")
+	baseSHA := runGit("rev-parse", "HEAD")
+
+	writeStubTool(t, stubDir, "gitleaks", fmt.Sprintf("printf 'gitleaks %%s\\n' \"$*\" >> %q\nexit 0\n", logFile))
+	writeStubTool(t, stubDir, "yq", "if [ \"$1\" = \"--version\" ]; then echo 'yq (https://github.com/mikefarah/yq/) version v4.54.3'; fi\nexit 0\n")
+	writeStubTool(t, stubDir, "promtool", "exit 0\n")
+
+	cmd := exec.Command("bash", filepath.Join(repoDir, "tools", "check-hygiene.sh"), "--gitleaks-mode=ci")
+	cmd.Dir = repoDir
+	cmd.Env = []string{
+		"PATH=" + isolatedTestPATH(t, stubDir),
+		"SLO_HYGIENE_BIN_DIR=" + binDir,
+		"SLO_HYGIENE_NO_DOWNLOAD=1",
+		"MERGE_GROUP_BASE_SHA=" + baseSHA,
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("check-hygiene.sh --gitleaks-mode=ci failed: %v\n%s", err, out)
+	}
+
+	loggedBytes, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read log file: %v", err)
+	}
+	want := fmt.Sprintf("gitleaks detect --source . --no-banner --redact --log-opts=%s..HEAD", baseSHA)
+	if !strings.Contains(string(loggedBytes), want) {
+		t.Fatalf("expected invocation %q in:\n%s", want, loggedBytes)
+	}
+}

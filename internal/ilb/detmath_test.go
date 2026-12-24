@@ -2,6 +2,8 @@ package ilb
 
 import (
 	"math"
+	"math/bits"
+	"math/rand/v2"
 	"testing"
 )
 
@@ -255,5 +257,83 @@ func TestISqrtBoundaries(t *testing.T) {
 	}
 	if got := isqrt(math.MaxInt64); got != 3_037_000_499 {
 		t.Fatalf("isqrt(MaxInt64) = %d, want 3037000499", got)
+	}
+}
+
+func isqrtNewtonRef(n int64) int64 {
+	if n < 2 {
+		if n < 0 {
+			return 0
+		}
+		return n
+	}
+	u := uint64(n)
+	x := uint64(1) << ((bits.Len64(u) + 1) >> 1)
+	for {
+		y := (x + u/x) >> 1
+		if y >= x {
+			return int64(x)
+		}
+		x = y
+	}
+}
+
+func assertISqrtExact(t *testing.T, n int64) {
+	t.Helper()
+	got := isqrt(n)
+	want := isqrtNewtonRef(n)
+	if got != want {
+		t.Fatalf("isqrt(%d) = %d, Newton ref = %d", n, got, want)
+	}
+	if n < 0 {
+		if got != 0 {
+			t.Fatalf("isqrt(%d) = %d, want 0", n, got)
+		}
+		return
+	}
+	u := uint64(n)
+	r := uint64(got)
+	if r*r > u || (r+1)*(r+1) <= u {
+		t.Fatalf("isqrt(%d) = %d violates r^2 <= n < (r+1)^2", n, got)
+	}
+}
+
+func TestISqrtPrecisionAndNewtonEquivalence(t *testing.T) {
+	// Explicit boundary cases including 0..4, 2^53 ± 1, (3037000499)^2 ± 1,
+	// MaxInt64, and squares above 2^53 that force both float64 overshoot (r--)
+	// and float64 undershoot (r++) correction loops.
+	const maxRoot uint64 = 3_037_000_499
+	const two53 int64 = 1 << 53
+	boundaries := []int64{
+		math.MinInt64, -1, 0, 1, 2, 3, 4, 5, 8, 9, 10,
+		two53 - 1, two53, two53 + 1,
+		int64(maxRoot*maxRoot - 1),
+		int64(maxRoot * maxRoot),
+		int64(maxRoot*maxRoot + 1),
+		math.MaxInt64 - 1,
+		math.MaxInt64,
+	}
+	for _, n := range boundaries {
+		assertISqrtExact(t, n)
+	}
+
+	// Squares above 2^53 where float64(r^2 ± 1) rounds both up and down.
+	for _, r := range []uint64{(1 << 27) + 1, (1 << 27) + 3, (1 << 28) + 5, (1 << 30) + 7, maxRoot - 1, maxRoot} {
+		sq := r * r
+		for delta := int64(-4); delta <= 4; delta++ {
+			v := int64(sq) + delta
+			if v >= 0 {
+				assertISqrtExact(t, v)
+			}
+		}
+	}
+
+	// Randomized equivalence against reference integer Newton loop across
+	// small, near-2^53, and full 63-bit domains.
+	rng := rand.New(rand.NewPCG(0x16a52550, 0x9e3779b97f4a7c15))
+	for range 20_000 {
+		assertISqrtExact(t, rng.Int64())
+		assertISqrtExact(t, rng.Int64N(1_000_000))
+		assertISqrtExact(t, two53+rng.Int64N(1<<20)-(1<<19))
 	}
 }

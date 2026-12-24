@@ -37,6 +37,7 @@ jobs:
       - name: Shared hygiene checks (gitleaks, yq, promtool)
         env:
           BASE_REF: ${{ github.base_ref }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           BEFORE_SHA: ${{ github.event.before }}
         run: tools/check-hygiene.sh --gitleaks-mode=ci
 
