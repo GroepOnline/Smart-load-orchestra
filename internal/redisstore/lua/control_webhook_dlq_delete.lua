@@ -1,12 +1,14 @@
--- control_webhook_dlq_delete.lua — durably delete one webhook dead-letter entry
--- and remove its member from the same-slot lexicographic ZSET index.
+-- control_webhook_dlq_delete.lua — durably delete one webhook dead-letter entry,
+-- remove its member from the same-slot lexicographic ZSET index, and clear the
+-- readiness marker when the hash becomes empty.
 --
 -- KEYS[1] = per-subscription dead-letter hash ("{dlq:<subId>}")
 -- KEYS[2] = per-subscription dead-letter ZSET index ("{dlq:<subId>}:idx")
+-- KEYS[3] = per-subscription index readiness marker ("{dlq:<subId>}:idx:ready")
 -- ARGV[1] = delivery/dead-letter ID
 -- Returns the number of deleted fields.
 
-if #KEYS ~= 2 or #ARGV ~= 1 or not KEYS[1]:match('^%{dlq:[^{}]+%}$') or KEYS[2] ~= (KEYS[1] .. ':idx') or ARGV[1] == '' then
+if #KEYS ~= 3 or #ARGV ~= 1 or not KEYS[1]:match('^%{dlq:[^{}]+%}$') or KEYS[2] ~= (KEYS[1] .. ':idx') or KEYS[3] ~= (KEYS[1] .. ':idx:ready') or ARGV[1] == '' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -37,4 +39,8 @@ if prev then
   end
 end
 
-return redis.call('HDEL', KEYS[1], ARGV[1])
+local deleted = redis.call('HDEL', KEYS[1], ARGV[1])
+if redis.call('HLEN', KEYS[1]) == 0 then
+  redis.call('HDEL', KEYS[3], 'v')
+end
+return deleted
