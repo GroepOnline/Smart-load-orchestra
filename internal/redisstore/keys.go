@@ -187,6 +187,27 @@ func LogKey(logID string) (string, error) { return tagged("log", logID) }
 // DeadLetterKey returns the per-subscription hash-tagged DLQ key "{dlq:<subId>}".
 func DeadLetterKey(subID string) (string, error) { return tagged("dlq", subID) }
 
+// DeadLetterIndexKey returns the same-slot ZSET index key "{dlq:<subId>}:idx"
+// ordering dead-letter entries by FirstFailedAt then ID.
+func DeadLetterIndexKey(subID string) (string, error) {
+	base, err := DeadLetterKey(subID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":idx", nil
+}
+
+// DeadLetterIndexReadyKey returns the same-slot readiness marker key
+// "{dlq:<subId>}:idx:ready" indicating that "{dlq:<subId>}:idx" contains
+// every entry stored in "{dlq:<subId>}".
+func DeadLetterIndexReadyKey(subID string) (string, error) {
+	idxKey, err := DeadLetterIndexKey(subID)
+	if err != nil {
+		return "", err
+	}
+	return idxKey + ":ready", nil
+}
+
 // HashTag extracts the {tag} a key is routed on: the substring between the
 // first '{' and the first '}' after it, when non-empty; otherwise the key.
 func HashTag(key string) string {
