@@ -20,6 +20,8 @@ var (
 	ErrSubjectMismatch = errors.New("auth: token subject does not match request subject")
 	// ErrTokenInactive indicates the introspection endpoint reported the token as inactive.
 	ErrTokenInactive = errors.New("auth: token inactive")
+	// ErrTokenRevoked indicates the token subject or jti was revoked via push lifecycle webhook.
+	ErrTokenRevoked = errors.New("auth: token revoked")
 	// ErrJWKSUnavailable indicates the JWKS document could not be retrieved at all.
 	ErrJWKSUnavailable = errors.New("auth: JWKS source unavailable")
 	// ErrIntrospectionUnavailable indicates the configured introspection endpoint
@@ -66,6 +68,8 @@ func ProblemCode(err error) string {
 		return "subject_mismatch"
 	case errors.Is(err, ErrTokenInactive):
 		return "token_inactive"
+	case errors.Is(err, ErrTokenRevoked):
+		return "token_revoked"
 	case errors.Is(err, ErrJWKSUnavailable):
 		return "jwks_unavailable"
 	case errors.Is(err, ErrIntrospectionUnavailable):
