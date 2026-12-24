@@ -5,11 +5,18 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "63edfd389fdc4e046b8b59c583ec8e425551fe34",
-  "base_tree_sha": "49fcd49adb407c2e0a9ec9d1b310ef757e894ce7",
-  "diff_digest_sha256": "ae381c2a02f380c842e73cff7640a832f2c3f677a3cbb0006c30eb95784dd73f",
+  "base_sha": "efc58c34ca1a51cb7fb4c60740a1bc2b5a719a50",
+  "base_tree_sha": "499a7f4a957ebbfd2c308c2f35934c1e4d64412f",
+  "diff_digest_sha256": "a4492e432827da02c412ca784fb2f8938a82c9aa356ba08679fc1e31b54c9a12",
   "checks": [
-    "verify-gate"
+    "domain-proof",
+    "go-build",
+    "go-test-race",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
