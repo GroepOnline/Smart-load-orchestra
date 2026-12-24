@@ -22,8 +22,9 @@ const (
 // Store is the typed single-slot API on top of DurabilityPin. All timing is
 // derived from the injected clock — never wall-clock inside scripts.
 type Store struct {
-	pin   DurabilityPin
-	clock domain.Clock
+	pin             DurabilityPin
+	clock           domain.Clock
+	ledgerRetention atomicLedgerRetention
 }
 
 // NewStore wires a DurabilityPin and clock into the typed store API.
@@ -594,23 +595,4 @@ func poolKeys(poolID, sysID, attemptID string) (ctr, sys, att, leases string, er
 		return "", "", "", "", err
 	}
 	return ctr, sys, att, leases, nil
-}
-
-func budgetKeys(budgetID string) ([5]string, error) {
-	var keys [5]string
-	var err error
-	if keys[0], err = BudgetKey(budgetID); err != nil {
-		return keys, err
-	}
-	if keys[1], err = BudgetReservationsKey(budgetID); err != nil {
-		return keys, err
-	}
-	if keys[2], err = BudgetReservationExpiryKey(budgetID); err != nil {
-		return keys, err
-	}
-	if keys[3], err = BudgetSettledKey(budgetID); err != nil {
-		return keys, err
-	}
-	keys[4], err = BudgetActiveExpiryKey(budgetID)
-	return keys, err
 }
