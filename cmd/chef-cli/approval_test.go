@@ -235,6 +235,83 @@ func TestApprovalCreate(t *testing.T) {
 	if strings.Contains(err.Error(), "retry safely with --idempotency-key") {
 		t.Fatalf("unexpected replay hint for explicit key: %v", err)
 	}
+
+	// 429 Too Many Requests with generated key appends replay hint
+	mu.Lock()
+	statusCode = http.StatusTooManyRequests
+	mu.Unlock()
+	_, _, err = runCLI(t, []string{
+		"approval", "create",
+		"--endpoint", server.URL,
+		"--action", "dlq:replay",
+		"--resource-id", "dlq:evt_2",
+	}, "")
+	if err == nil || !strings.Contains(err.Error(), "retry safely with --idempotency-key cli-approval-create-") {
+		t.Fatalf("expected replay hint on 429, got: %v", err)
+	}
+
+	// 4xx client error with generated key omits replay hint
+	for _, code := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusForbidden} {
+		mu.Lock()
+		statusCode = code
+		mu.Unlock()
+		_, _, err = runCLI(t, []string{
+			"approval", "create",
+			"--endpoint", server.URL,
+			"--action", "deploy:prod",
+			"--resource-id", "deploy:prod:api",
+		}, "")
+		if err == nil {
+			t.Fatalf("expected error on %d response", code)
+		}
+		if strings.Contains(err.Error(), "retry safely with --idempotency-key") {
+			t.Fatalf("unexpected replay hint on %d response: %v", code, err)
+		}
+	}
+
+	// --dry-run failure (503 and transport) omits replay hint even with generated key
+	mu.Lock()
+	statusCode = http.StatusServiceUnavailable
+	mu.Unlock()
+	_, _, err = runCLI(t, []string{
+		"approval", "create",
+		"--endpoint", server.URL,
+		"--action", "deploy:prod",
+		"--resource-id", "deploy:prod:api",
+		"--dry-run",
+	}, "")
+	if err == nil {
+		t.Fatal("expected error on dry-run 503 response")
+	}
+	if strings.Contains(err.Error(), "retry safely with --idempotency-key") {
+		t.Fatalf("unexpected replay hint on dry-run 503: %v", err)
+	}
+
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+	_, _, err = runCLI(t, []string{
+		"approval", "create",
+		"--endpoint", closedURL,
+		"--action", "deploy:prod",
+		"--resource-id", "deploy:prod:api",
+	}, "")
+	if err == nil || !strings.Contains(err.Error(), "retry safely with --idempotency-key cli-approval-create-") {
+		t.Fatalf("expected replay hint on transport error, got: %v", err)
+	}
+	_, _, err = runCLI(t, []string{
+		"approval", "create",
+		"--endpoint", closedURL,
+		"--action", "deploy:prod",
+		"--resource-id", "deploy:prod:api",
+		"--dry-run",
+	}, "")
+	if err == nil {
+		t.Fatal("expected error on dry-run transport error")
+	}
+	if strings.Contains(err.Error(), "retry safely with --idempotency-key") {
+		t.Fatalf("unexpected replay hint on dry-run transport error: %v", err)
+	}
 }
 
 func TestApprovalApproveAndReject(t *testing.T) {
@@ -297,13 +374,21 @@ func TestApprovalApproveAndReject(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// approve with automatic If-Match derived from fetched revision
-	out, _, err := runCLI(t, []string{"approval", "approve", stored.ID, "--endpoint", server.URL}, "")
+	// Interactive approve prints preview to stderr, prompts [y/N], and sends PUT on "y\n"
+	out, stderrOut, err := runCLI(t, []string{"approval", "approve", stored.ID, "--endpoint", server.URL}, "y\n")
 	if err != nil {
-		t.Fatalf("approval approve: %v", err)
+		t.Fatalf("approval approve interactive: %v", err)
 	}
 	if !strings.Contains(out, `"status":"approved"`) {
 		t.Fatalf("approval approve output = %q", out)
+	}
+	for _, want := range []string{stored.ID, string(stored.Action), stored.ResourceID, "pending", "rev-2", "unconsumed", "[y/N]"} {
+		if !strings.Contains(stderrOut, want) {
+			t.Fatalf("stderr preview missing %q:\n%s", want, stderrOut)
+		}
+	}
+	if strings.Contains(out, "Approval approve preview") {
+		t.Fatalf("stdout polluted with preview:\n%s", out)
 	}
 	mu.Lock()
 	first := puts[0]
@@ -315,8 +400,31 @@ func TestApprovalApproveAndReject(t *testing.T) {
 		t.Fatalf("approve PUT mutated immutable fields or wrong status: %+v", first.body)
 	}
 
-	// reject with matching explicit --if-match and --dry-run (and leading flags)
-	out, _, err = runCLI(t, []string{
+	// Non-interactive approve with --yes skips prompt and sends PUT
+	out, stderrOut, err = runCLI(t, []string{"approval", "approve", stored.ID, "--endpoint", server.URL, "--yes"}, "")
+	if err != nil {
+		t.Fatalf("approval approve --yes: %v", err)
+	}
+	if !strings.Contains(out, `"status":"approved"`) {
+		t.Fatalf("approval approve --yes output = %q", out)
+	}
+	if strings.Contains(stderrOut, "[y/N]") {
+		t.Fatalf("--yes should not prompt for confirmation:\n%s", stderrOut)
+	}
+
+	// Interactive approve aborts without PUT on "n\n" and on EOF ("")
+	for _, input := range []string{"n\n", ""} {
+		_, stderrOut, err = runCLI(t, []string{"approval", "approve", stored.ID, "--endpoint", server.URL}, input)
+		if err == nil || !strings.Contains(err.Error(), "aborted by operator") {
+			t.Fatalf("input %q: expected aborted error, got: %v", input, err)
+		}
+		if !strings.Contains(stderrOut, "[y/N]") {
+			t.Fatalf("input %q: expected confirmation prompt on stderr:\n%s", input, stderrOut)
+		}
+	}
+
+	// reject with matching explicit --if-match and --dry-run (and leading flags) skips prompt
+	out, stderrOut, err = runCLI(t, []string{
 		"approval", "--endpoint", server.URL, "--dry-run",
 		"reject", "--if-match", "rev-2", stored.ID,
 	}, "")
@@ -326,8 +434,11 @@ func TestApprovalApproveAndReject(t *testing.T) {
 	if !strings.Contains(out, `"status":"rejected"`) {
 		t.Fatalf("approval reject output = %q", out)
 	}
+	if strings.Contains(stderrOut, "[y/N]") {
+		t.Fatalf("--dry-run should not prompt for confirmation:\n%s", stderrOut)
+	}
 	mu.Lock()
-	second := puts[1]
+	second := puts[2]
 	mu.Unlock()
 	if second.path != "/v1/control/approvals/"+stored.ID || second.query != "dry_run=true" || second.ifMatch != `"rev-2"` {
 		t.Fatalf("unexpected reject PUT: %+v", second)
@@ -341,6 +452,7 @@ func TestApprovalApproveAndReject(t *testing.T) {
 		"approval", "approve", stored.ID,
 		"--endpoint", server.URL,
 		"--if-match", "rev-1",
+		"--yes",
 	}, "")
 	if err == nil || !strings.Contains(err.Error(), "revision mismatch") {
 		t.Fatalf("expected revision mismatch error, got: %v", err)
@@ -348,8 +460,152 @@ func TestApprovalApproveAndReject(t *testing.T) {
 	mu.Lock()
 	gotCount := putCount
 	mu.Unlock()
-	if gotCount != 2 {
-		t.Fatalf("mismatched --if-match sent unexpected PUT (count=%d; want 2)", gotCount)
+	if gotCount != 3 {
+		t.Fatalf("unexpected PUT count (count=%d; want 3)", gotCount)
+	}
+}
+
+func TestApprovalDecisionRejectsResolvedOrConsumedGates(t *testing.T) {
+	isolateEnv(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	consumedAt := now.Add(5 * time.Minute)
+
+	cases := []struct {
+		name     string
+		approval domain.Approval
+		wantSubs []string
+	}{
+		{
+			name: "already approved",
+			approval: domain.Approval{
+				Envelope:   domain.Envelope{ID: "apr_01J00000000000000000000021", SchemaVersion: domain.SchemaV1, Revision: 2, CreatedAt: now, UpdatedAt: now},
+				Action:     domain.ApprovalDeployProd,
+				ResourceID: "deploy:prod:api",
+				Status:     domain.ApprovalApproved,
+			},
+			wantSubs: []string{"status=approved", "consumption=unconsumed"},
+		},
+		{
+			name: "already rejected",
+			approval: domain.Approval{
+				Envelope:   domain.Envelope{ID: "apr_01J00000000000000000000022", SchemaVersion: domain.SchemaV1, Revision: 2, CreatedAt: now, UpdatedAt: now},
+				Action:     domain.ApprovalSystemsDelete,
+				ResourceID: "sys_01",
+				Status:     domain.ApprovalRejected,
+			},
+			wantSubs: []string{"status=rejected", "consumption=unconsumed"},
+		},
+		{
+			name: "already consumed",
+			approval: domain.Approval{
+				Envelope:    domain.Envelope{ID: "apr_01J00000000000000000000023", SchemaVersion: domain.SchemaV1, Revision: 3, CreatedAt: now, UpdatedAt: now},
+				Action:      domain.ApprovalDeployProd,
+				ResourceID:  "deploy:prod:api",
+				Status:      domain.ApprovalApproved,
+				Consumption: &domain.ApprovalConsumption{Token: "tok-1", ConsumedAt: consumedAt},
+			},
+			wantSubs: []string{"status=approved", "consumed (2026-06-01T12:05:00Z)"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			putCalled := false
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPut {
+					putCalled = true
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(tc.approval)
+			}))
+			defer server.Close()
+
+			_, _, err := runCLI(t, []string{"approval", "approve", tc.approval.ID, "--endpoint", server.URL, "--yes"}, "")
+			if err == nil {
+				t.Fatalf("expected error for %s gate", tc.name)
+			}
+			for _, sub := range tc.wantSubs {
+				if !strings.Contains(err.Error(), sub) {
+					t.Fatalf("error %q missing %q", err.Error(), sub)
+				}
+			}
+			if putCalled {
+				t.Fatalf("PUT should not be called for %s gate", tc.name)
+			}
+		})
+	}
+}
+
+func TestApprovalListFiltersTableAndCursorValidation(t *testing.T) {
+	isolateEnv(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	reviewer := "alice"
+	page := approvalListPage{
+		Items: []domain.Approval{
+			{
+				Envelope:   domain.Envelope{ID: "apr_01", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				Action:     domain.ApprovalDeployProd,
+				ResourceID: "deploy:prod:api",
+				Status:     domain.ApprovalPending,
+			},
+			{
+				Envelope:    domain.Envelope{ID: "apr_02", SchemaVersion: domain.SchemaV1, Revision: 3, CreatedAt: now, UpdatedAt: now},
+				Action:      domain.ApprovalSystemsDelete,
+				ResourceID:  "sys_01",
+				Status:      domain.ApprovalApproved,
+				Reviewer:    &reviewer,
+				Consumption: &domain.ApprovalConsumption{Token: "tok", ConsumedAt: now},
+			},
+		},
+		NextCursor: "cur_next",
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	}))
+	defer server.Close()
+
+	// --status pending filters JSON items while preserving next_cursor
+	out, _, err := runCLI(t, []string{"approval", "list", "--endpoint", server.URL, "--status", "pending"}, "")
+	if err != nil {
+		t.Fatalf("approval list --status pending: %v", err)
+	}
+	var got approvalListPage
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("unmarshal filtered list: %v (raw=%q)", err, out)
+	}
+	if len(got.Items) != 1 || got.Items[0].ID != "apr_01" || got.NextCursor != "cur_next" {
+		t.Fatalf("unexpected filtered page: %+v", got)
+	}
+
+	// --status rejected with no matches returns empty JSON array [] (not null)
+	out, _, err = runCLI(t, []string{"approval", "--status", "rejected", "list", "--endpoint", server.URL}, "")
+	if err != nil {
+		t.Fatalf("approval list --status rejected: %v", err)
+	}
+	if !strings.Contains(out, `"items":[]`) {
+		t.Fatalf("expected empty JSON array, got: %q", out)
+	}
+
+	// --table prints aligned columns for all items
+	out, _, err = runCLI(t, []string{"approval", "list", "--endpoint", server.URL, "--table"}, "")
+	if err != nil {
+		t.Fatalf("approval list --table: %v", err)
+	}
+	for _, want := range []string{"ID", "STATUS", "ACTION", "RESOURCE_ID", "REVISION", "REVIEWER", "CONSUMPTION", "apr_01", "pending", "rev-1", "-", "unconsumed", "apr_02", "approved", "alice", "consumed (2026-06-01T12:00:00Z)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("table output missing %q:\n%s", want, out)
+		}
+	}
+
+	// --status pending --table prints only pending rows
+	out, _, err = runCLI(t, []string{"approval", "list", "--endpoint", server.URL, "--status", "pending", "--table"}, "")
+	if err != nil {
+		t.Fatalf("approval list --status pending --table: %v", err)
+	}
+	if !strings.Contains(out, "apr_01") || strings.Contains(out, "apr_02") {
+		t.Fatalf("filtered table output unexpected:\n%s", out)
 	}
 }
 
@@ -408,7 +664,7 @@ func TestApprovalHTTPErrors(t *testing.T) {
 			}))
 			defer server.Close()
 
-			_, _, err := runCLI(t, []string{"approval", "approve", stored.ID, "--endpoint", server.URL}, "")
+			_, _, err := runCLI(t, []string{"approval", "approve", stored.ID, "--endpoint", server.URL, "--yes"}, "")
 			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("expected error containing %q, got: %v", tc.wantSub, err)
 			}
@@ -448,6 +704,10 @@ func TestApprovalValidationAndHelp(t *testing.T) {
 		args []string
 	}{
 		{"list extra arg", []string{"approval", "list", "extra", "--endpoint", "http://127.0.0.1:1"}},
+		{"list empty cursor", []string{"approval", "list", "--cursor", "", "--endpoint", "http://127.0.0.1:1"}},
+		{"list whitespace cursor", []string{"approval", "list", "--cursor", "   ", "--endpoint", "http://127.0.0.1:1"}},
+		{"list invalid status", []string{"approval", "list", "--status", "bogus", "--endpoint", "http://127.0.0.1:1"}},
+		{"list empty status", []string{"approval", "list", "--status", "", "--endpoint", "http://127.0.0.1:1"}},
 		{"create missing action", []string{"approval", "create", "--resource-id", "sys_1", "--endpoint", "http://127.0.0.1:1"}},
 		{"create invalid action", []string{"approval", "create", "--action", "bogus:op", "--resource-id", "sys_1", "--endpoint", "http://127.0.0.1:1"}},
 		{"create missing resource-id", []string{"approval", "create", "--action", "deploy:prod", "--endpoint", "http://127.0.0.1:1"}},

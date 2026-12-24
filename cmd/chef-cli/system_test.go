@@ -269,6 +269,9 @@ func TestSystemValidationAndErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "412") {
 		t.Fatalf("system approve 412 err = %v; want 412 error", err)
 	}
+	if strings.Contains(err.Error(), "retry safely with --idempotency-key") {
+		t.Fatalf("system approve 412 should not include retry hint: %v", err)
+	}
 	if strings.Contains(err.Error(), "super-secret-bearer") || !strings.Contains(err.Error(), "[REDACTED]") {
 		t.Fatalf("system approve error did not redact bearer token: %v", err)
 	}

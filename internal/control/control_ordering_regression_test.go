@@ -636,12 +636,78 @@ func TestPutApprovalPreservesServiceOwnedConsumption(t *testing.T) {
 	}
 	attempt := consumed
 	attempt.Consumption = nil
-	updated, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr("\"rev-" + strconv.FormatInt(rev, 10) + "\"")}}, attempt)
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr("\"rev-" + strconv.FormatInt(rev, 10) + "\"")}}, attempt); err == nil {
+		t.Fatal("expected 409 conflict when mutating consumed approval")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 || ce.Code != ErrCodeStateConflict {
+		t.Fatalf("err=%v, want 409 ERR_STATE_CONFLICT", err)
+	}
+	after, afterRev, err := h.svc.GetApproval(ctx, apr.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.Consumption == nil || updated.Consumption.Token != consumed.Consumption.Token {
-		t.Fatalf("caller altered service-owned consumption: %+v", updated.Consumption)
+	if afterRev != rev {
+		t.Fatalf("consumed approval revision bumped from %d to %d", rev, afterRev)
+	}
+	if after.Consumption == nil || after.Consumption.Token != consumed.Consumption.Token {
+		t.Fatalf("caller altered service-owned consumption: %+v", after.Consumption)
+	}
+}
+
+func TestPutApprovalRejectsSameStatusWithoutIncrementingRevision(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+
+	// pending -> pending must return 409 Conflict without bumping revision.
+	pending, rev, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "apr-same-pending"}, domain.Approval{
+		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:api", Status: domain.ApprovalPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.PutApproval(ctx, pending.ID, approvalDecisionOptions(`"rev-1"`), pending); err == nil {
+		t.Fatal("expected 409 conflict on pending -> pending")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 || ce.Code != ErrCodeStateConflict {
+		t.Fatalf("pending -> pending err=%v, want 409 ERR_STATE_CONFLICT", err)
+	}
+	if _, gotRev, err := h.svc.GetApproval(ctx, pending.ID); err != nil || gotRev != rev {
+		t.Fatalf("pending rev=%d err=%v, want rev=%d", gotRev, err, rev)
+	}
+
+	// approved -> approved must return 409 Conflict without bumping revision.
+	approved := pending
+	approved.Status = domain.ApprovalApproved
+	approved, rev, err = h.svc.PutApproval(ctx, pending.ID, approvalDecisionOptions(`"rev-1"`), approved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.PutApproval(ctx, approved.ID, approvalDecisionOptions(`"rev-2"`), approved); err == nil {
+		t.Fatal("expected 409 conflict on approved -> approved")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 || ce.Code != ErrCodeStateConflict {
+		t.Fatalf("approved -> approved err=%v, want 409 ERR_STATE_CONFLICT", err)
+	}
+	if _, gotRev, err := h.svc.GetApproval(ctx, approved.ID); err != nil || gotRev != rev {
+		t.Fatalf("approved rev=%d err=%v, want rev=%d", gotRev, err, rev)
+	}
+
+	// rejected -> rejected must return 409 Conflict without bumping revision.
+	toReject, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "apr-same-rejected"}, domain.Approval{
+		Action: domain.ApprovalSystemsDelete, ResourceID: "sys_01", Status: domain.ApprovalPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toReject.Status = domain.ApprovalRejected
+	rejected, rev, err := h.svc.PutApproval(ctx, toReject.ID, approvalDecisionOptions(`"rev-1"`), toReject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.PutApproval(ctx, rejected.ID, approvalDecisionOptions(`"rev-2"`), rejected); err == nil {
+		t.Fatal("expected 409 conflict on rejected -> rejected")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 || ce.Code != ErrCodeStateConflict {
+		t.Fatalf("rejected -> rejected err=%v, want 409 ERR_STATE_CONFLICT", err)
+	}
+	if _, gotRev, err := h.svc.GetApproval(ctx, rejected.ID); err != nil || gotRev != rev {
+		t.Fatalf("rejected rev=%d err=%v, want rev=%d", gotRev, err, rev)
 	}
 }
 

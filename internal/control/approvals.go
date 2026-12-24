@@ -40,30 +40,32 @@ func (s *Service) PutApproval(ctx context.Context, id string, opts MutateOptions
 	if a.Action != prev.Action || a.ResourceID != prev.ResourceID {
 		return domain.Approval{}, 0, unprocessable(ErrCodeUnprocessable, "approval action and resource_id are immutable", nil)
 	}
-	if a.Status != prev.Status {
-		check := prev
-		var ev domain.DecisionEvent
-		switch a.Status {
-		case domain.ApprovalApproved:
-			ev = domain.DecisionApprove
-		case domain.ApprovalRejected:
-			ev = domain.DecisionReject
-		default:
-			return domain.Approval{}, 0, conflict(ErrCodeStateConflict, fmt.Sprintf("cannot transition approval from %q to %q", prev.Status, a.Status), domain.ErrIllegalTransition)
-		}
-		if err := check.Apply(ev); err != nil {
-			return domain.Approval{}, 0, translateError(err)
-		}
-		if opts.Reviewer == "" {
-			return domain.Approval{}, 0, forbidden("approval decisions require an authenticated reviewer")
-		}
-		if !s.cfg.ApprovalPolicy.AllowsReviewer(opts.Scopes) {
-			return domain.Approval{}, 0, forbidden("principal lacks an approval-reviewer scope")
-		}
-		a.Reviewer = &opts.Reviewer
-	} else {
-		a.Reviewer = prev.Reviewer
+	if prev.Consumption != nil {
+		return domain.Approval{}, 0, conflict(ErrCodeStateConflict, "approval has already been consumed", domain.ErrIllegalTransition)
 	}
+	if a.Status == prev.Status {
+		return domain.Approval{}, 0, conflict(ErrCodeStateConflict, fmt.Sprintf("approval is already in status %q", prev.Status), domain.ErrIllegalTransition)
+	}
+	check := prev
+	var ev domain.DecisionEvent
+	switch a.Status {
+	case domain.ApprovalApproved:
+		ev = domain.DecisionApprove
+	case domain.ApprovalRejected:
+		ev = domain.DecisionReject
+	default:
+		return domain.Approval{}, 0, conflict(ErrCodeStateConflict, fmt.Sprintf("cannot transition approval from %q to %q", prev.Status, a.Status), domain.ErrIllegalTransition)
+	}
+	if err := check.Apply(ev); err != nil {
+		return domain.Approval{}, 0, translateError(err)
+	}
+	if opts.Reviewer == "" {
+		return domain.Approval{}, 0, forbidden("approval decisions require an authenticated reviewer")
+	}
+	if !s.cfg.ApprovalPolicy.AllowsReviewer(opts.Scopes) {
+		return domain.Approval{}, 0, forbidden("principal lacks an approval-reviewer scope")
+	}
+	a.Reviewer = &opts.Reviewer
 	// Consumption is service-owned. A caller can no more unspend an approval
 	// than it can mint a reviewer identity.
 	a.Consumption = prev.Consumption
