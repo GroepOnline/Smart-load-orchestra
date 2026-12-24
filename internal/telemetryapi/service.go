@@ -20,6 +20,8 @@ type Config struct {
 	StreamPollInterval     time.Duration
 	MutationIdempotencyTTL time.Duration
 	MaxBodyBytes           int64
+	LedgerMaxEntries       int64
+	LedgerMinRetention     time.Duration
 }
 
 func (c Config) validate() error {
@@ -40,6 +42,12 @@ func (c Config) validate() error {
 	}
 	if c.MaxBodyBytes < 1 {
 		return errors.New("telemetryapi: max body bytes must be positive")
+	}
+	if c.LedgerMaxEntries < 0 {
+		return errors.New("telemetryapi: ledger max entries must be non-negative")
+	}
+	if c.LedgerMinRetention < 0 {
+		return errors.New("telemetryapi: ledger min retention must be non-negative")
 	}
 	return nil
 }

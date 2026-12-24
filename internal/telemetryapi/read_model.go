@@ -28,6 +28,7 @@ type LogReader interface {
 // LedgerReader reads immutable settled reservation records for one budget.
 type LedgerReader interface {
 	Settled(ctx context.Context, budgetID string) (map[string]string, error)
+	SettledPage(ctx context.Context, budgetID, afterMember string, limit int) ([]SettledEntry, bool, error)
 }
 
 func NewRedisTicketStore(slots redisstore.SlotClientProvider, tenant string, clock domain.Clock) (TicketStore, error) {
