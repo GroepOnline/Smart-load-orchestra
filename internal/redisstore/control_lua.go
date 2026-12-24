@@ -155,6 +155,9 @@ var controlWebhookDLQUpdateLua string
 //go:embed lua/control_webhook_dlq_delete.lua
 var controlWebhookDLQDeleteLua string
 
+//go:embed lua/control_webhook_dlq_backfill.lua
+var controlWebhookDLQBackfillLua string
+
 var (
 	// ControlEntityCreate atomically creates a control entity and registers it in the kind index.
 	ControlEntityCreate = newScript("control_entity_create", controlEntityCreateLua)
@@ -256,6 +259,8 @@ var (
 	ControlWebhookDLQUpdate = newScript("control_webhook_dlq_update", controlWebhookDLQUpdateLua)
 	// ControlWebhookDLQDelete durably deletes one webhook dead-letter entry.
 	ControlWebhookDLQDelete = newScript("control_webhook_dlq_delete", controlWebhookDLQDeleteLua)
+	// ControlWebhookDLQBackfill durably backfills missing DLQ ZSET index members and sets the readiness marker.
+	ControlWebhookDLQBackfill = newScript("control_webhook_dlq_backfill", controlWebhookDLQBackfillLua)
 )
 
 // ControlScripts lists every Control Plane embedded Lua script in a stable order.
@@ -310,6 +315,7 @@ var ControlScripts = []*Script{
 	ControlWebhookDLQPut,
 	ControlWebhookDLQUpdate,
 	ControlWebhookDLQDelete,
+	ControlWebhookDLQBackfill,
 }
 
 var controlScriptBySHA = func() map[string]*Script {
