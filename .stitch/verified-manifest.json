@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "5220351a7a95926c2cc2e7fba2865dc268d66a49",
-  "base_tree_sha": "d078c813b40173607a74feb44a7469ddda76416b",
-  "diff_digest_sha256": "6555691e3056fb9d43214bc549d2e0855c18b4753b6303fab0190484d64dee5b",
+  "base_sha": "bacc3becd2012e722da6ca5852e3a1a129131bb4",
+  "base_tree_sha": "38ead66ac0086b5a1cbd372da3042ad3ca986b84",
+  "diff_digest_sha256": "9e5d5a6d83c4f3de6b50694adafba5fd334a311b8bd97cc4fa46288b6c479fb4",
   "checks": [
     "domain-proof",
     "go-build",
@@ -16,6 +16,7 @@
     "gofmt",
     "govulncheck",
     "secret-hygiene",
+    "verify-cluster",
     "verify-lint",
     "verify-unit-pbt-cov"
   ],
