@@ -275,6 +275,7 @@ func TestSystemValidationAndErrors(t *testing.T) {
 	// Subcommand-level help flags exit cleanly without making requests.
 	for _, args := range [][]string{
 		{"system", "list", "--help"},
+		{"system", "list", "-h"},
 		{"system", "pause", "-h"},
 		{"system", "approve", "-h"},
 	} {
