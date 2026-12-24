@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7ef8ed1a132b63b51007ca570d97cbef655561a8",
-  "base_tree_sha": "aeb9b7e8009f3f24d820ec38603447906c797d84",
-  "diff_digest_sha256": "6e453a2ef5a553e887beb8168ed10c983d903b7f8cb74c7fba4e39dfea54d49b",
+  "base_sha": "63edfd389fdc4e046b8b59c583ec8e425551fe34",
+  "base_tree_sha": "49fcd49adb407c2e0a9ec9d1b310ef757e894ce7",
+  "diff_digest_sha256": "cd504e767b9de01fa993e35ebce6e2d15f3c9121c38ba14aafd9ef6ca4c55571",
   "checks": [
     "check-file-budgets",
     "go-build",
