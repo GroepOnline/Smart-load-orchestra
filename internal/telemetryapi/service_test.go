@@ -9,6 +9,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +121,12 @@ type memLedger map[string]map[string]string
 
 func (l memLedger) Settled(ctx context.Context, budgetID string) (map[string]string, error) {
 	return l[budgetID], nil
+}
+
+func (l memLedger) SettledPage(ctx context.Context, budgetID, afterMember string, limit int) ([]SettledEntry, bool, error) {
+	afterID := strings.TrimPrefix(afterMember, legacySettledCursorPrefix)
+	items, hasMore := paginateLegacySettled(l[budgetID], nil, afterID, limit)
+	return items, hasMore, nil
 }
 
 type fixedClock struct{}
@@ -409,20 +416,30 @@ func TestValidationAndLedger(t *testing.T) {
 }
 
 type fakeRedisCounts struct {
-	hGet    int
-	hGetAll int
-	hMGet   int
-	hLen    int
+	hGet        int
+	hGetAll     int
+	hGetAllKeys []string
+	hMGet       int
+	hLen        int
+	zRangeArgs  int
+	zCard       int
+}
+
+func (c *fakeRedisCounts) total() int {
+	return c.hGet + c.hGetAll + c.hMGet + c.hLen + c.zRangeArgs + c.zCard
 }
 
 type fakeSlots struct {
-	values     map[string]map[string]string
-	counts     *fakeRedisCounts
-	cmdableErr error
-	hgetErr    error
-	hmgetErr   error
-	hlenErr    error
-	hgetallErr error
+	values        map[string]map[string]string
+	zsets         map[string][]string
+	counts        *fakeRedisCounts
+	cmdableErr    error
+	hgetErr       error
+	hmgetErr      error
+	hlenErr       error
+	hgetallErr    error
+	zrangeArgsErr error
+	zcardErr      error
 }
 
 func (f fakeSlots) Run(ctx context.Context, script *redisstore.Script, keys []string, args []any, pin redisstore.Pin) (any, error) {
@@ -438,23 +455,29 @@ func (f fakeSlots) Cmdable(ctx context.Context, key string) (redis.Cmdable, erro
 		return nil, f.cmdableErr
 	}
 	return fakeCmdable{
-		values:     f.values,
-		counts:     f.counts,
-		hgetErr:    f.hgetErr,
-		hmgetErr:   f.hmgetErr,
-		hlenErr:    f.hlenErr,
-		hgetallErr: f.hgetallErr,
+		values:        f.values,
+		zsets:         f.zsets,
+		counts:        f.counts,
+		hgetErr:       f.hgetErr,
+		hmgetErr:      f.hmgetErr,
+		hlenErr:       f.hlenErr,
+		hgetallErr:    f.hgetallErr,
+		zrangeArgsErr: f.zrangeArgsErr,
+		zcardErr:      f.zcardErr,
 	}, nil
 }
 
 type fakeCmdable struct {
 	redis.Cmdable
-	values     map[string]map[string]string
-	counts     *fakeRedisCounts
-	hgetErr    error
-	hmgetErr   error
-	hlenErr    error
-	hgetallErr error
+	values        map[string]map[string]string
+	zsets         map[string][]string
+	counts        *fakeRedisCounts
+	hgetErr       error
+	hmgetErr      error
+	hlenErr       error
+	hgetallErr    error
+	zrangeArgsErr error
+	zcardErr      error
 }
 
 func (f fakeCmdable) HGet(ctx context.Context, key, field string) *redis.StringCmd {
@@ -474,6 +497,7 @@ func (f fakeCmdable) HGet(ctx context.Context, key, field string) *redis.StringC
 func (f fakeCmdable) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
 	if f.counts != nil {
 		f.counts.hGetAll++
+		f.counts.hGetAllKeys = append(f.counts.hGetAllKeys, key)
 	}
 	if f.hgetallErr != nil {
 		return redis.NewMapStringStringResult(nil, f.hgetallErr)
@@ -506,6 +530,52 @@ func (f fakeCmdable) HLen(ctx context.Context, key string) *redis.IntCmd {
 		return redis.NewIntResult(0, f.hlenErr)
 	}
 	return redis.NewIntResult(int64(len(f.values[key])), nil)
+}
+
+func (f fakeCmdable) ZCard(ctx context.Context, key string) *redis.IntCmd {
+	if f.counts != nil {
+		f.counts.zCard++
+	}
+	if f.zcardErr != nil {
+		return redis.NewIntResult(0, f.zcardErr)
+	}
+	return redis.NewIntResult(int64(len(f.zsets[key])), nil)
+}
+
+func (f fakeCmdable) ZRangeArgs(ctx context.Context, z redis.ZRangeArgs) *redis.StringSliceCmd {
+	if f.counts != nil {
+		f.counts.zRangeArgs++
+	}
+	if f.zrangeArgsErr != nil {
+		return redis.NewStringSliceResult(nil, f.zrangeArgsErr)
+	}
+	members := f.zsets[z.Key]
+	if len(members) == 0 {
+		return redis.NewStringSliceResult([]string{}, nil)
+	}
+	startIdx := 0
+	if z.ByLex {
+		if start, ok := z.Start.(string); ok && start != "-" {
+			if after, exclusive := strings.CutPrefix(start, "("); exclusive {
+				startIdx = sort.Search(len(members), func(i int) bool { return members[i] > after })
+			} else if from, inclusive := strings.CutPrefix(start, "["); inclusive {
+				startIdx = sort.Search(len(members), func(i int) bool { return members[i] >= from })
+			}
+		}
+	}
+	if z.Offset > 0 {
+		startIdx += int(z.Offset)
+	}
+	if startIdx >= len(members) {
+		return redis.NewStringSliceResult([]string{}, nil)
+	}
+	endIdx := len(members)
+	if z.Count > 0 && startIdx+int(z.Count) < endIdx {
+		endIdx = startIdx + int(z.Count)
+	}
+	out := make([]string, endIdx-startIdx)
+	copy(out, members[startIdx:endIdx])
+	return redis.NewStringSliceResult(out, nil)
 }
 
 func TestRedisReadModel(t *testing.T) {
