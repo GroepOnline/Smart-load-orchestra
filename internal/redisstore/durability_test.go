@@ -16,7 +16,7 @@ func TestStandalonePinNOSCRIPTReload(t *testing.T) {
 	env.seedSystem(t, "p1", "s1", "online")
 	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
-	if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{}); err != nil {
+	if _, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "", Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	env.fake.mu.Lock()
@@ -29,7 +29,7 @@ func TestStandalonePinNOSCRIPTReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.seedAttempt(t, "p1", "a2", "offered", "cd")
-	if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a2", time.Second, Pin{}); err != nil {
+	if _, _, err := env.claimWithTTL(ctx, "p1", "s1", "a2", time.Second, "", Pin{}); err != nil {
 		t.Fatalf("claim after flush: %v", err)
 	}
 	env.fake.mu.Lock()
@@ -53,7 +53,7 @@ func TestStandalonePinNOSCRIPTPropagates(t *testing.T) {
 	}
 	env.fake.mu.Unlock()
 
-	_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
+	_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "", Pin{})
 	if err == nil || !strings.Contains(err.Error(), "NOSCRIPT") {
 		t.Fatalf("err=%v, want NOSCRIPT", err)
 	}
@@ -71,7 +71,7 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 			return []int64{int64(local), int64(replicas)}
 		}
 		env.fake.mu.Unlock()
-		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second,
+		_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "",
 			Pin{Local: 1, Replicas: 0, Timeout: time.Second})
 		if err != nil {
 			t.Fatal(err)
@@ -83,7 +83,7 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 		env.fake.waitAOF = func(_, _ int, _ int64) []int64 { return []int64{0, 0} }
 		env.fake.mu.Unlock()
 		env.seedAttempt(t, "p1", "a2", "offered", "cd")
-		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a2", time.Second,
+		_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a2", time.Second, "",
 			Pin{Local: 1, Timeout: time.Second})
 		if !errors.Is(err, ErrDurabilityNotMet) {
 			t.Fatalf("err=%v, want ErrDurabilityNotMet", err)
@@ -96,7 +96,7 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 		env.fake.waitAOF = nil
 		env.fake.mu.Unlock()
 		env.seedAttempt(t, "p1", "a3", "offered", "cd")
-		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a3", time.Second,
+		_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a3", time.Second, "",
 			Pin{Local: 1, Timeout: time.Second})
 		if err == nil || !strings.Contains(err.Error(), "WAITAOF") {
 			t.Fatalf("err=%v, want WAITAOF failure", err)
@@ -113,7 +113,7 @@ func TestPinValidation(t *testing.T) {
 		{Local: 1},
 		{Replicas: 2},
 	} {
-		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, pin)
+		_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "", pin)
 		if !errors.Is(err, ErrPinConfig) {
 			t.Fatalf("pin=%+v err=%v, want ErrPinConfig", pin, err)
 		}
@@ -139,7 +139,7 @@ func TestPinRejectsUnmeetableLocalBeforeWrite(t *testing.T) {
 			}
 		}
 		env.fake.mu.Unlock()
-		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, pin)
+		_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "", pin)
 		if !errors.Is(err, ErrPinConfig) {
 			t.Fatalf("err=%v, want ErrPinConfig", err)
 		}
@@ -189,7 +189,7 @@ func TestClusterPin(t *testing.T) {
 	env.seedSystem(t, "p1", "s1", "online")
 	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
-	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{Local: 1, Timeout: time.Second})
+	fence, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "", Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
