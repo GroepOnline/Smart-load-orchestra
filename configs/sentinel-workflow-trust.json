@@ -2,7 +2,7 @@
   "schema_version": 1,
   "workflows": {
     ".github/workflows/verify.yml": "567142eb90747efc6f3ffe3763ea806f06f50c5e80f3e1c633a5d56fcdf97a81",
-    ".github/workflows/hygiene.yml": "a72a8ad48861358b598b2095674c5d7f38f3e14ad302a89b80dec4f94bcb9cc2"
+    ".github/workflows/hygiene.yml": "63b501c5ecedab303b8196887cd7338d62bedc4b43adb9bf77cea239d5427af1"
   },
   "contract_workflows": {
     ".github/workflows/error-to-insight.yml": "ec91b889fdb216e03c9459040f497118f6008e385cbdf17f9bfa1a8e2522109b"
