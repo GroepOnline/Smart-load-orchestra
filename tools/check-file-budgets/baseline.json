@@ -14,7 +14,7 @@
     "cmd/chef-server/control_plane.go": 752,
     "cmd/chef-server/main.go": 588,
     "internal/auth/broker.go": 690,
-    "internal/auth/jwt.go": 526,
+    "internal/auth/jwt.go": 510,
     "internal/auth/tokensource.go": 661,
     "internal/bootstrap/import.go": 596,
     "internal/control/config.go": 527,
