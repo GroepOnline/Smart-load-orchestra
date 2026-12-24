@@ -142,3 +142,33 @@ func TestBuildSchedule128Input(t *testing.T) {
 		t.Fatal("expected non-empty chosen system")
 	}
 }
+
+func BenchmarkRunSeed(b *testing.B) {
+	pol := ilbsim.DefaultPolicy()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		res, err := ilbsim.RunSeed(0, pol)
+		if err != nil {
+			b.Fatalf("RunSeed failed: %v", err)
+		}
+		if res.Digest != ilbsim.GoldenDigests[0] {
+			b.Fatalf("unexpected digest: %s", res.Digest)
+		}
+	}
+}
+
+func BenchmarkRunAll(b *testing.B) {
+	pol := ilbsim.DefaultPolicy()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		suite, err := ilbsim.RunAll(pol)
+		if err != nil {
+			b.Fatalf("RunAll failed: %v", err)
+		}
+		if len(suite.Seeds) != ilbsim.SeedCount {
+			b.Fatalf("got %d seeds, want %d", len(suite.Seeds), ilbsim.SeedCount)
+		}
+	}
+}

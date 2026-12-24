@@ -5,30 +5,22 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7ef8ed1a132b63b51007ca570d97cbef655561a8",
-  "base_tree_sha": "aeb9b7e8009f3f24d820ec38603447906c797d84",
-  "diff_digest_sha256": "535e8a47d068627b799b99c50c4028b01808502da368944f0ac0fe72b9da2194",
+  "base_sha": "63edfd389fdc4e046b8b59c583ec8e425551fe34",
+  "base_tree_sha": "49fcd49adb407c2e0a9ec9d1b310ef757e894ce7",
+  "diff_digest_sha256": "ae381c2a02f380c842e73cff7640a832f2c3f677a3cbb0006c30eb95784dd73f",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-test-race",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-lint",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/hygiene.yml",
+      "path": "internal/ilbsim/sim.go",
       "status": "M",
-      "sha256": "63b501c5ecedab303b8196887cd7338d62bedc4b43adb9bf77cea239d5427af1"
+      "sha256": "c00e8bfb9cf89d7c8b661af0a95835ef6e7bf33f6ad3589048e1f4df94c301c2"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
+      "path": "internal/ilbsim/sim_test.go",
       "status": "M",
-      "sha256": "0e1025aba19dd7aba1a6c8fa14132cfd874474973f0b75203f1a3b358ffd645c"
+      "sha256": "5ffbd1c408e9a61705e4346c46e758b152e1520449949b03d16a1f6f586919d8"
     }
   ],
   "proof_artifacts": [
