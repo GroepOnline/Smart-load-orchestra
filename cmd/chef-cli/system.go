@@ -157,11 +157,20 @@ func parseSystemActionIfMatch(action string, ifMatch *string) (string, error) {
 	return normalizeIfMatch(*ifMatch)
 }
 
-func withGeneratedKeyHint(err error, key string, generated bool) error {
-	if err == nil || !generated {
+func withGeneratedKeyHint(err error, key string, generated, dryRun bool) error {
+	if err == nil || !generated || dryRun || !isRetryableKeyHintError(err) {
 		return err
 	}
 	return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
+}
+
+func isRetryableKeyHintError(err error) bool {
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.statusCode == http.StatusTooManyRequests ||
+			statusErr.statusCode >= http.StatusInternalServerError
+	}
+	return true
 }
 
 func systemActionCmd(ctx context.Context, action string, args []string, stdout, stderr io.Writer) error {
@@ -178,14 +187,14 @@ func systemActionCmd(ctx context.Context, action string, args []string, stdout, 
 	}
 	res, err := apiDo(ctx, http.MethodPost, req.endpoint+req.path, nil, hdr, false)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}
 	body, err := readBody(res)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, req.path, res, body), req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(responseError(http.MethodPost, req.path, res, body), req.idempotencyKey, req.generatedKey, false)
 	}
-	return withGeneratedKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey)
+	return withGeneratedKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey, false)
 }

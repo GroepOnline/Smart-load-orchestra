@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/pflag"
 
@@ -26,7 +28,7 @@ func isApprovalSubcommand(arg string) bool {
 
 func approvalFlagTakesValue(flag string) bool {
 	switch flag {
-	case "--endpoint", "--cursor", "--action", "--resource-id", "--idempotency-key", "--if-match":
+	case "--endpoint", "--cursor", "--status", "--action", "--resource-id", "--idempotency-key", "--if-match":
 		return true
 	default:
 		return false
@@ -66,43 +68,139 @@ func approvalCmd(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		case "create":
 			return approvalCreateCmd(ctx, remaining, stdout, stderr)
 		case "approve":
-			return approvalDecisionCmd(ctx, "approve", domain.ApprovalApproved, remaining, stdout, stderr)
+			return approvalDecisionCmd(ctx, "approve", domain.ApprovalApproved, remaining, stdin, stdout, stderr)
 		case "reject":
-			return approvalDecisionCmd(ctx, "reject", domain.ApprovalRejected, remaining, stdout, stderr)
+			return approvalDecisionCmd(ctx, "reject", domain.ApprovalRejected, remaining, stdin, stdout, stderr)
 		}
 	}
 	return idGetCmd("approval", "/v1/control/approvals/{id}")(ctx, args, stdin, stdout, stderr)
 }
 
-func approvalListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+type approvalListRequest struct {
+	endpoint string
+	path     string
+	status   domain.ApprovalStatus
+	table    bool
+}
+
+type approvalListResponse struct {
+	Items      []domain.Approval `json:"items"`
+	NextCursor *string           `json:"next_cursor,omitempty"`
+}
+
+func parseApprovalListRequest(args []string, stderr io.Writer) (approvalListRequest, error) {
+	var zero approvalListRequest
 	fs := pflag.NewFlagSet("approval list", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	cursor := fs.String("cursor", "", "exclusive cursor from the previous page")
+	status := fs.String("status", "", "filter returned approvals by status (pending, approved, rejected)")
+	table := fs.Bool("table", false, "render approvals as a human-readable table")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
-			return nil
+			return zero, errHelpShown
 		}
-		return err
+		return zero, err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("approval list does not accept positional arguments: %v", fs.Args())
+		return zero, fmt.Errorf("approval list does not accept positional arguments: %v", fs.Args())
+	}
+	var statusFilter domain.ApprovalStatus
+	if fs.Changed("status") {
+		statusFilter = domain.ApprovalStatus(strings.TrimSpace(*status))
+		if !statusFilter.Valid() {
+			return zero, fmt.Errorf("invalid --status %q: want pending, approved, or rejected", *status)
+		}
+	}
+	path, err := approvalListPath(*cursor, fs.Changed("cursor"))
+	if err != nil {
+		return zero, err
 	}
 	ep, err := resolveEndpoint(*endpoint)
 	if err != nil {
-		return err
+		return zero, err
 	}
-	return getPath(ctx, ep, approvalListPath(*cursor), stdout)
+	return approvalListRequest{
+		endpoint: ep,
+		path:     path,
+		status:   statusFilter,
+		table:    *table,
+	}, nil
 }
 
-func approvalListPath(cursor string) string {
-	path := "/v1/control/approvals"
-	if trimmed := strings.TrimSpace(cursor); trimmed != "" {
-		query := url.Values{}
-		query.Set("cursor", trimmed)
-		path += "?" + query.Encode()
+func approvalListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	req, err := parseApprovalListRequest(args, stderr)
+	if errors.Is(err, errHelpShown) {
+		return nil
 	}
-	return path
+	if err != nil {
+		return err
+	}
+	if req.status == "" && !req.table {
+		return getPath(ctx, req.endpoint, req.path, stdout)
+	}
+	body, err := getJSONBody(ctx, req.endpoint, req.path)
+	if err != nil {
+		return err
+	}
+	var doc approvalListResponse
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return fmt.Errorf("decode %s response: %w", req.path, err)
+	}
+	if req.status != "" {
+		doc.Items = filterApprovalsByStatus(doc.Items, req.status)
+	}
+	if req.table {
+		return writeApprovalsTable(stdout, doc.Items)
+	}
+	return writeJSONLine(stdout, doc)
+}
+
+func approvalListPath(cursor string, cursorSet bool) (string, error) {
+	path := "/v1/control/approvals"
+	if !cursorSet {
+		return path, nil
+	}
+	trimmed := strings.TrimSpace(cursor)
+	if trimmed == "" {
+		return "", fmt.Errorf("--cursor must not be empty")
+	}
+	query := url.Values{}
+	query.Set("cursor", trimmed)
+	return path + "?" + query.Encode(), nil
+}
+
+func filterApprovalsByStatus(items []domain.Approval, status domain.ApprovalStatus) []domain.Approval {
+	filtered := make([]domain.Approval, 0, len(items))
+	for _, item := range items {
+		if item.Status == status {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
+}
+
+func writeApprovalsTable(w io.Writer, items []domain.Approval) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	if _, err := fmt.Fprintln(tw, "ID\tSTATUS\tACTION\tRESOURCE_ID\tREVISION\tCONSUMED"); err != nil {
+		return err
+	}
+	for _, item := range items {
+		rev := "-"
+		if item.Revision > 0 {
+			rev = fmt.Sprintf("rev-%d", item.Revision)
+		}
+		consumed := "no"
+		if item.Consumption != nil {
+			consumed = "yes"
+		}
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			item.ID, item.Status, item.Action, item.ResourceID, rev, consumed,
+		); err != nil {
+			return err
+		}
+	}
+	return tw.Flush()
 }
 
 type approvalCreateRequest struct {
@@ -186,16 +284,16 @@ func approvalCreateCmd(ctx context.Context, args []string, stdout, stderr io.Wri
 	hdr := http.Header{"Idempotency-Key": {req.idempotencyKey}}
 	res, err := apiDo(ctx, http.MethodPost, req.rawurl, payload, hdr, req.dryRun)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
 	}
 	body, err := readBody(res)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, "/v1/control/approvals", res, body), req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(responseError(http.MethodPost, "/v1/control/approvals", res, body), req.idempotencyKey, req.generatedKey, req.dryRun)
 	}
-	return withGeneratedKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey)
+	return withGeneratedKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey, req.dryRun)
 }
 
 type approvalDecisionRequest struct {
@@ -204,6 +302,7 @@ type approvalDecisionRequest struct {
 	path        string
 	wantIfMatch string
 	dryRun      bool
+	yes         bool
 }
 
 func parseApprovalDecisionRequest(verb string, args []string, stderr io.Writer) (approvalDecisionRequest, error) {
@@ -213,6 +312,7 @@ func parseApprovalDecisionRequest(verb string, args []string, stderr io.Writer) 
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	ifMatch := fs.String("if-match", "", "optional revision precondition to verify against fetched record, e.g. rev-1")
 	dryRun := fs.Bool("dry-run", false, "validate without persisting")
+	yes := fs.Bool("yes", false, "skip interactive confirmation prompt")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return zero, errHelpShown
@@ -243,10 +343,51 @@ func parseApprovalDecisionRequest(verb string, args []string, stderr io.Writer) 
 		path:        "/v1/control/approvals/" + id,
 		wantIfMatch: wantETag,
 		dryRun:      *dryRun,
+		yes:         *yes,
 	}, nil
 }
 
-func approvalDecisionCmd(ctx context.Context, verb string, targetStatus domain.ApprovalStatus, args []string, stdout, stderr io.Writer) error {
+func validateApprovalDecisionTarget(id string, current domain.Approval, wantIfMatch string) (string, error) {
+	if current.Revision < 1 {
+		return "", fmt.Errorf("approval %s response is missing a positive revision (%d)", id, current.Revision)
+	}
+	etag := fmt.Sprintf(`"rev-%d"`, current.Revision)
+	if wantIfMatch != "" && wantIfMatch != etag {
+		return "", fmt.Errorf("approval revision mismatch: %s is %s, not %s", id, etag, wantIfMatch)
+	}
+	if current.Consumption != nil {
+		return "", fmt.Errorf("approval %s is already consumed", id)
+	}
+	if current.Status != domain.ApprovalPending {
+		return "", fmt.Errorf("approval %s has status %q, want %q", id, current.Status, domain.ApprovalPending)
+	}
+	return etag, nil
+}
+
+func printApprovalSummary(w io.Writer, a domain.Approval) error {
+	_, err := fmt.Fprintf(w,
+		"Approval gate:\n  id:          %s\n  action:      %s\n  resource_id: %s\n  status:      %s\n  revision:    rev-%d\n",
+		a.ID, a.Action, a.ResourceID, a.Status, a.Revision,
+	)
+	return err
+}
+
+func confirmApprovalDecision(stdin io.Reader, stderr io.Writer, verb string, a domain.Approval) error {
+	if _, err := fmt.Fprintf(stderr, "Confirm approval %s for %s (%s on %s, rev-%d)? [y/N]: ", verb, a.ID, a.Action, a.ResourceID, a.Revision); err != nil {
+		return err
+	}
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read confirmation: %w", err)
+	}
+	answer := strings.ToLower(strings.TrimSpace(line))
+	if answer != "y" && answer != "yes" {
+		return fmt.Errorf("approval %s aborted by operator", verb)
+	}
+	return nil
+}
+
+func approvalDecisionCmd(ctx context.Context, verb string, targetStatus domain.ApprovalStatus, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	req, err := parseApprovalDecisionRequest(verb, args, stderr)
 	if errors.Is(err, errHelpShown) {
 		return nil
@@ -258,12 +399,17 @@ func approvalDecisionCmd(ctx context.Context, verb string, targetStatus domain.A
 	if err := getJSON(ctx, req.endpoint, req.path, &current); err != nil {
 		return err
 	}
-	if current.Revision < 1 {
-		return fmt.Errorf("approval %s response is missing a positive revision (%d)", req.id, current.Revision)
+	etag, err := validateApprovalDecisionTarget(req.id, current, req.wantIfMatch)
+	if err != nil {
+		return err
 	}
-	etag := fmt.Sprintf(`"rev-%d"`, current.Revision)
-	if req.wantIfMatch != "" && req.wantIfMatch != etag {
-		return fmt.Errorf("approval revision mismatch: %s is %s, not %s", req.id, etag, req.wantIfMatch)
+	if err := printApprovalSummary(stderr, current); err != nil {
+		return err
+	}
+	if !req.yes && !req.dryRun {
+		if err := confirmApprovalDecision(stdin, stderr, verb, current); err != nil {
+			return err
+		}
 	}
 	current.Status = targetStatus
 	payload, err := json.Marshal(current)

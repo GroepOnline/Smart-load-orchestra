@@ -272,6 +272,9 @@ func TestSystemValidationAndErrors(t *testing.T) {
 	if strings.Contains(err.Error(), "super-secret-bearer") || !strings.Contains(err.Error(), "[REDACTED]") {
 		t.Fatalf("system approve error did not redact bearer token: %v", err)
 	}
+	if strings.Contains(err.Error(), "retry safely with --idempotency-key") {
+		t.Fatalf("412 client error unexpectedly appended retry hint: %v", err)
+	}
 }
 
 type failingWriter struct {
