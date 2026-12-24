@@ -1,7 +1,9 @@
 package ilb
 
 import (
+	"cmp"
 	"math"
+	"slices"
 )
 
 // clamp01 bounds a float factor into [0,1] with two comparisons; never NaN for
@@ -216,16 +218,16 @@ func scorePool(
 		SystemID:  sys.ID,
 		BudgetRef: sys.BudgetRef,
 		Tier:      sys.Tier,
-		Subscores: map[string]int64{
-			"fit":          ScoreMicro(fit),
-			"load":         ScoreMicro(load),
-			"pressure":     ScoreMicro(pressure),
-			"latency":      ScoreMicro(latency),
-			"health":       ScoreMicro(health),
-			"cost":         ScoreMicro(cost),
-			"exploration":  bonus,
-			"tier_penalty": ScoreMicro(penalty),
-			"base":         ScoreMicro(base),
+		Subscores: Subscores{
+			Fit:         ScoreMicro(fit),
+			Load:        ScoreMicro(load),
+			Pressure:    ScoreMicro(pressure),
+			Latency:     ScoreMicro(latency),
+			Health:      ScoreMicro(health),
+			Cost:        ScoreMicro(cost),
+			Exploration: bonus,
+			TierPenalty: ScoreMicro(penalty),
+			Base:        ScoreMicro(base),
 		},
 	}
 	if reasons := filterReasons(sys, job, policy, nowMs); len(reasons) > 0 {
@@ -263,4 +265,62 @@ func compareRanked(a, b ScoredCandidate) int {
 
 func lessRanked(a, b ScoredCandidate) bool {
 	return compareRanked(a, b) < 0
+}
+
+const stackRankLimit = 128
+
+type rankKey struct {
+	scoreMicro int64
+	index      int
+}
+
+// sortEvaluated sorts evaluated candidates in-place by descending ScoreMicro,
+// ascending SystemID, and ascending Tier. Sorting compact 16-byte keys and
+// permuting once avoids copying 144-byte ScoredCandidate values on every
+// comparison and swap while staying stack-backed for pools up to 128 systems.
+func sortEvaluated(evaluated []ScoredCandidate) {
+	if len(evaluated) < 2 {
+		return
+	}
+	var stackKeys [stackRankLimit]rankKey
+	var keys []rankKey
+	if len(evaluated) <= stackRankLimit {
+		keys = stackKeys[:len(evaluated)]
+	} else {
+		keys = make([]rankKey, len(evaluated))
+	}
+	for i := range evaluated {
+		keys[i] = rankKey{scoreMicro: evaluated[i].ScoreMicro, index: i}
+	}
+	slices.SortFunc(keys, func(a, b rankKey) int {
+		if c := cmp.Compare(b.scoreMicro, a.scoreMicro); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(evaluated[a.index].SystemID, evaluated[b.index].SystemID); c != 0 {
+			return c
+		}
+		return cmp.Compare(evaluated[a.index].Tier, evaluated[b.index].Tier)
+	})
+	permuteEvaluated(evaluated, keys)
+}
+
+func permuteEvaluated(evaluated []ScoredCandidate, keys []rankKey) {
+	for i := range keys {
+		src := keys[i].index
+		if src < 0 || src == i {
+			keys[i].index = -1
+			continue
+		}
+		saved := evaluated[i]
+		for cur := i; ; {
+			next := keys[cur].index
+			keys[cur].index = -1
+			if next == i {
+				evaluated[cur] = saved
+				break
+			}
+			evaluated[cur] = evaluated[next]
+			cur = next
+		}
+	}
 }

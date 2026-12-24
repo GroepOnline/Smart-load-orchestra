@@ -59,6 +59,8 @@ type controlPlaneFile struct {
 	WorkflowConcurrencyMigrationScanBatchSize int                     `json:"workflow_concurrency_migration_scan_batch_size"`
 	WorkflowConcurrencyMigrationRetryMS       int64                   `json:"workflow_concurrency_migration_retry_ms"`
 	DefaultPageLimit                          int                     `json:"default_page_limit"`
+	BudgetLedgerMaxEntries                    int64                   `json:"budget_ledger_max_entries"`
+	BudgetLedgerMinRetentionMS                int64                   `json:"budget_ledger_min_retention_ms"`
 	TelemetryWSTicketTTLMS                    int64                   `json:"telemetry_ws_ticket_ttl_ms"`
 	TelemetryWSTicketTenant                   string                  `json:"telemetry_ws_ticket_tenant"`
 	NodeWSTicketTTLMS                         int64                   `json:"node_ws_ticket_ttl_ms"`
@@ -138,16 +140,6 @@ func (cfg controlPlaneFile) jobCancellationMaxAttempts() int {
 	return *cfg.JobCancellationMaxAttempts
 }
 
-func validateControlPlaneCancellation(cfg controlPlaneFile) error {
-	if cfg.PullRequestCancellationBarrierTTLMS < 0 {
-		return fmt.Errorf("control plane config pull request cancellation barrier ttl must be non-negative")
-	}
-	if cfg.JobCancellationMaxAttempts != nil && *cfg.JobCancellationMaxAttempts < 1 {
-		return fmt.Errorf("control plane config job_cancellation_max_attempts must be positive")
-	}
-	return nil
-}
-
 func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.SchemaVersion != 1 {
 		return fmt.Errorf("control plane config schema_version must be 1")
@@ -183,7 +175,7 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
 		return fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
 	}
-	return validateControlPlaneSecrets(cfg)
+	return validateControlPlaneSecretsAndLedger(cfg)
 }
 
 func validateControlPlaneSecrets(cfg controlPlaneFile) error {
@@ -308,7 +300,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	}
 	clock := systemClock{}
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
-	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
+	entities, err := newConfiguredEntityStore(pin, clock, writePin, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +327,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	attemptStore, err := redisstore.NewStore(pin, clock)
+	attemptStore, err := newConfiguredStore(pin, clock, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -591,11 +583,11 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	}
 	clock := systemClock{}
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
-	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
+	entities, err := newConfiguredEntityStore(pin, clock, writePin, cfg)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
-	store, err := redisstore.NewStore(pin, clock)
+	store, err := newConfiguredStore(pin, clock, cfg)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
