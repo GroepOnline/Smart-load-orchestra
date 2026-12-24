@@ -32,6 +32,7 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 	add(BudgetReservationExpiryKey("b1"))
 	add(BudgetActiveExpiryKey("b1"))
 	add(BudgetSettledKey("b1"))
+	add(BudgetSettledIndexKey("b1"))
 	add(TenantKey("t1"))
 	add(EventStreamKey(7))
 	add(LogKey("l1"))
@@ -46,7 +47,7 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 			t.Fatalf("%s not in pool slot", k)
 		}
 	}
-	for _, k := range keys[9:15] {
+	for _, k := range keys[9:16] {
 		if HashTag(k) != "bud:b1" || !SameSlot(k, keys[9]) {
 			t.Fatalf("%s not in bud slot", k)
 		}
@@ -86,6 +87,7 @@ func TestKeyBuilderValidation(t *testing.T) {
 			"budget reservation expiry": BudgetReservationExpiryKey,
 			"budget active expiry":      BudgetActiveExpiryKey,
 			"budget settled":            BudgetSettledKey,
+			"budget settled index":      BudgetSettledIndexKey,
 		} {
 			if _, err := build(id); !errors.Is(err, ErrKey) {
 				t.Fatalf("%s id=%q err=%v, want ErrKey", name, id, err)
@@ -105,6 +107,9 @@ func TestKeyBuilderValidation(t *testing.T) {
 		if _, err := DeadLetterIndexKey(id); !errors.Is(err, ErrKey) {
 			t.Fatalf("dlq index id=%q err=%v, want ErrKey", id, err)
 		}
+		if _, err := DeadLetterIndexReadyKey(id); !errors.Is(err, ErrKey) {
+			t.Fatalf("dlq index ready id=%q err=%v, want ErrKey", id, err)
+		}
 	}
 	dlqKey, err := DeadLetterKey("sub_01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	if err != nil || dlqKey != "{dlq:sub_01ARZ3NDEKTSV4RRFFQ69G5FAV}" || HashTag(dlqKey) != "dlq:sub_01ARZ3NDEKTSV4RRFFQ69G5FAV" {
@@ -113,6 +118,10 @@ func TestKeyBuilderValidation(t *testing.T) {
 	dlqIdxKey, err := DeadLetterIndexKey("sub_01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	if err != nil || dlqIdxKey != "{dlq:sub_01ARZ3NDEKTSV4RRFFQ69G5FAV}:idx" || !SameSlot(dlqKey, dlqIdxKey) {
 		t.Fatalf("dlqIdxKey=%q err=%v, want same slot as %q", dlqIdxKey, err, dlqKey)
+	}
+	dlqReadyKey, err := DeadLetterIndexReadyKey("sub_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if err != nil || dlqReadyKey != "{dlq:sub_01ARZ3NDEKTSV4RRFFQ69G5FAV}:idx:ready" || !SameSlot(dlqKey, dlqReadyKey) {
+		t.Fatalf("dlqReadyKey=%q err=%v, want same slot as %q", dlqReadyKey, err, dlqKey)
 	}
 	streamKey, err := OutboxStreamKey(3)
 	if err != nil || streamKey != "{ev:3}:stream" {

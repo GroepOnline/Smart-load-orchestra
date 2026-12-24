@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7ef8ed1a132b63b51007ca570d97cbef655561a8",
-  "base_tree_sha": "aeb9b7e8009f3f24d820ec38603447906c797d84",
-  "diff_digest_sha256": "535e8a47d068627b799b99c50c4028b01808502da368944f0ac0fe72b9da2194",
+  "base_sha": "63edfd389fdc4e046b8b59c583ec8e425551fe34",
+  "base_tree_sha": "49fcd49adb407c2e0a9ec9d1b310ef757e894ce7",
+  "diff_digest_sha256": "89c2cdf2a061967a6c57a78b6619503a20e6e3880f6556d1690ff48dacd0a9b1",
   "checks": [
     "domain-proof",
     "go-build",
@@ -16,19 +16,16 @@
     "gofmt",
     "govulncheck",
     "secret-hygiene",
+    "verify-cluster",
     "verify-lint",
+    "verify-openapi",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/hygiene.yml",
+      "path": ".stitch/system-prompt.md",
       "status": "M",
-      "sha256": "63b501c5ecedab303b8196887cd7338d62bedc4b43adb9bf77cea239d5427af1"
-    },
-    {
-      "path": "configs/sentinel-workflow-trust.json",
-      "status": "M",
-      "sha256": "0e1025aba19dd7aba1a6c8fa14132cfd874474973f0b75203f1a3b358ffd645c"
+      "sha256": "45f09780e45a199119a4f83d0541528d908796889992b4d1ec73d7365b167d25"
     }
   ],
   "proof_artifacts": [
