@@ -126,6 +126,10 @@ func identityWebhookDedupeTTL(jwtMaxTTLSec int64) time.Duration {
 }
 
 func controlIdentityWebhook(cfg controlPlaneFile, revocations *auth.SubjectRevocationList) (http.Handler, error) {
+	return controlIdentityWebhookWithClock(cfg, revocations, nil)
+}
+
+func controlIdentityWebhookWithClock(cfg controlPlaneFile, revocations *auth.SubjectRevocationList, now func() time.Time) (http.Handler, error) {
 	raw := strings.TrimSpace(os.Getenv("CHEF_IDENTITY_WEBHOOK_SECRETS"))
 	if raw == "" {
 		return nil, nil
@@ -150,6 +154,7 @@ func controlIdentityWebhook(cfg controlPlaneFile, revocations *auth.SubjectRevoc
 		MaxBodyBytes:     cfg.WAF.MaxBodyBytes,
 		DedupeTTL:        identityWebhookDedupeTTL(cfg.Auth.JWTMaxTTLSec),
 		DedupeMaxEntries: cfg.WAF.MaxEntries,
+		Now:              now,
 	})
 }
 

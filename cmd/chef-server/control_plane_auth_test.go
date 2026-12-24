@@ -150,10 +150,12 @@ func TestControlIdentityWebhookDedupeTTLCoversReplayWindow(t *testing.T) {
 	// Set JWTMaxTTLSec smaller than the Standard Webhooks replay tolerance (300s).
 	cfg.Auth.JWTMaxTTLSec = 60
 
-	revocations := auth.NewSubjectRevocationList(60*time.Second, nil)
-	handler, err := controlIdentityWebhook(cfg, revocations)
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	revocations := auth.NewSubjectRevocationList(60*time.Second, clock)
+	handler, err := controlIdentityWebhookWithClock(cfg, revocations, clock)
 	if err != nil {
-		t.Fatalf("controlIdentityWebhook: %v", err)
+		t.Fatalf("controlIdentityWebhookWithClock: %v", err)
 	}
 	if handler == nil {
 		t.Fatal("expected non-nil identity webhook handler")
@@ -164,10 +166,10 @@ func TestControlIdentityWebhookDedupeTTLCoversReplayWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := []byte(`{"event_type":"account.suspended","subject_id":"user-short-ttl"}`)
-	now := time.Now().UTC()
+	signedAt := now
 
 	req1 := httptest.NewRequest(http.MethodPost, "/v1/webhooks/identity", bytes.NewReader(body))
-	if err := signer.ApplyHeaders(req1.Header, "msg_short_ttl_1", now, body); err != nil {
+	if err := signer.ApplyHeaders(req1.Header, "msg_short_ttl_1", signedAt, body); err != nil {
 		t.Fatal(err)
 	}
 	rec1 := httptest.NewRecorder()
@@ -176,22 +178,43 @@ func TestControlIdentityWebhookDedupeTTLCoversReplayWindow(t *testing.T) {
 		t.Fatalf("first delivery status = %d, want 200", rec1.Code)
 	}
 
-	// Replay immediately must be deduplicated; and verify DedupeTTL >= 2*StandardWebhookToleranceSec
-	// by checking that a second delivery with the same ID returns deduplicated=true.
+	// Advance clock well past JWTMaxTTLSec (60s) to near the end of the 300s Standard Webhooks
+	// replay window: the original signed request is still within the signature replay tolerance
+	// and MUST still be deduplicated by the handler's dedupe store.
+	now = signedAt.Add(time.Duration(webhook.StandardWebhookToleranceSec-10) * time.Second)
 	req2 := httptest.NewRequest(http.MethodPost, "/v1/webhooks/identity", bytes.NewReader(body))
-	if err := signer.ApplyHeaders(req2.Header, "msg_short_ttl_1", now, body); err != nil {
+	if err := signer.ApplyHeaders(req2.Header, "msg_short_ttl_1", signedAt, body); err != nil {
 		t.Fatal(err)
 	}
 	rec2 := httptest.NewRecorder()
 	handler.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusOK {
-		t.Fatalf("replay status = %d, want 200", rec2.Code)
+		t.Fatalf("replay status = %d, want 200; body=%s", rec2.Code, rec2.Body.String())
 	}
 	var resp map[string]any
 	if err := json.Unmarshal(rec2.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
 	if resp["deduplicated"] != true {
-		t.Fatalf("expected deduplicated=true, got %+v", resp)
+		t.Fatalf("expected deduplicated=true across replay window, got %+v", resp)
+	}
+
+	// Once minReplayTTL elapses, the dedupe entry expires and the ID is accepted fresh.
+	now = signedAt.Add(minReplayTTL + time.Second)
+	req3 := httptest.NewRequest(http.MethodPost, "/v1/webhooks/identity", bytes.NewReader(body))
+	if err := signer.ApplyHeaders(req3.Header, "msg_short_ttl_1", now, body); err != nil {
+		t.Fatal(err)
+	}
+	rec3 := httptest.NewRecorder()
+	handler.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("post-expiry status = %d, want 200; body=%s", rec3.Code, rec3.Body.String())
+	}
+	var postResp map[string]any
+	if err := json.Unmarshal(rec3.Body.Bytes(), &postResp); err != nil {
+		t.Fatal(err)
+	}
+	if postResp["deduplicated"] == true {
+		t.Fatalf("expected dedupe entry to expire after %s, got %+v", minReplayTTL, postResp)
 	}
 }

@@ -375,24 +375,37 @@ func TestIdentityWebhookValidationBeforeDedupeAndWhitespaceEventType(t *testing.
 	}
 }
 
-func TestRevocationSameSecondSuspendResumeAcceptsFreshJWT(t *testing.T) {
-	now := time.Date(2026, 11, 24, 12, 0, 10, 500_000_000, time.UTC)
+func TestRevocationSameSecondFailClosedAndNextSecondResumeAccepts(t *testing.T) {
+	now := time.Date(2026, 11, 24, 12, 0, 10, 700_000_000, time.UTC)
 	priv, verifier, _, _ := newTestIdentityWebhookFixture(t, &now, 16)
 
-	preTok := mintSignedTestJWT(t, priv, "carol", time.Date(2026, 11, 24, 12, 0, 9, 0, time.UTC), now.Add(5*time.Minute))
+	// Token minted earlier in the same second as Revoke (iat = 12:00:10, revoke at 12:00:10.7)
+	// MUST be rejected (fail closed).
+	sameSecRevokeTok := mintSignedTestJWT(t, priv, "dave", time.Date(2026, 11, 24, 12, 0, 10, 0, time.UTC), now.Add(5*time.Minute))
+	if _, err := verifier.Verify(context.Background(), sameSecRevokeTok, ""); err != nil {
+		t.Fatalf("pre-revoke token should verify, got %v", err)
+	}
+	verifier.RevokeSubject("dave")
+	if _, err := verifier.Verify(context.Background(), sameSecRevokeTok, ""); !errors.Is(err, auth.ErrTokenInactive) {
+		t.Fatalf("token issued in the same second as Revoke must be rejected, got %v", err)
+	}
+
+	// Suspend at 12:00:10.5 and Resume at 12:00:10.6: pre-suspension tokens (including same-second iat=10)
+	// remain rejected, while a fresh token minted in the next second (iat=11) is accepted.
+	now = time.Date(2026, 11, 24, 12, 0, 10, 500_000_000, time.UTC)
+	sameSecPreSuspendTok := mintSignedTestJWT(t, priv, "carol", time.Date(2026, 11, 24, 12, 0, 10, 0, time.UTC), now.Add(5*time.Minute))
 	verifier.SuspendSubject("carol")
 
 	now = time.Date(2026, 11, 24, 12, 0, 10, 600_000_000, time.UTC)
 	verifier.ResumeSubject("carol")
 
-	// Mint a fresh token at 10.7s; JWT NumericDate iat truncates to 10.0s.
-	now = time.Date(2026, 11, 24, 12, 0, 10, 700_000_000, time.UTC)
-	freshTok := mintSignedTestJWT(t, priv, "carol", time.Date(2026, 11, 24, 12, 0, 10, 0, time.UTC), now.Add(5*time.Minute))
-
-	if _, err := verifier.Verify(context.Background(), freshTok, ""); err != nil {
-		t.Fatalf("post-resume token minted in same second should be accepted, got %v", err)
+	if _, err := verifier.Verify(context.Background(), sameSecPreSuspendTok, ""); !errors.Is(err, auth.ErrTokenInactive) {
+		t.Fatalf("same-second pre-suspension token must remain rejected after resume, got %v", err)
 	}
-	if _, err := verifier.Verify(context.Background(), preTok, ""); !errors.Is(err, auth.ErrTokenInactive) {
-		t.Fatalf("pre-suspension token should remain rejected, got %v", err)
+
+	now = time.Date(2026, 11, 24, 12, 0, 11, 0, time.UTC)
+	freshTok := mintSignedTestJWT(t, priv, "carol", now, now.Add(5*time.Minute))
+	if _, err := verifier.Verify(context.Background(), freshTok, ""); err != nil {
+		t.Fatalf("post-resume token minted in next second should be accepted, got %v", err)
 	}
 }

@@ -128,10 +128,12 @@ func (l *SubjectRevocationList) IsRevoked(sub string, issuedAt time.Time) bool {
 	if !entry.expiresAt.IsZero() && !now.Before(entry.expiresAt) {
 		return false
 	}
-	// JWT iat claims (RFC 7519 NumericDate) have whole-second precision.
-	// Compare at whole-second resolution so a token minted immediately after
-	// a same-second suspend+resume is not falsely rejected for up to a full TTL.
-	return issuedAt.Truncate(time.Second).Before(entry.revokedBefore.Truncate(time.Second))
+	// Fail closed at full precision: because JWT iat claims (RFC 7519 NumericDate)
+	// have whole-second resolution, a token whose iat falls in the same second as
+	// revokedBefore cannot be distinguished from one minted before the revocation
+	// and must be rejected. Tokens minted in any subsequent second (iat > revokedBefore)
+	// are accepted once a suspension is resumed.
+	return !issuedAt.After(entry.revokedBefore)
 }
 
 // Revocations returns the Verifier's subject revocation list for wiring
