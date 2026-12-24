@@ -61,6 +61,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_webhook_dlq_put":                    mirrorControlWebhookDLQPut,
 	"control_webhook_dlq_update":                 mirrorControlWebhookDLQUpdate,
 	"control_webhook_dlq_delete":                 mirrorControlWebhookDLQDelete,
+	"control_webhook_dlq_backfill":               mirrorControlWebhookDLQBackfill,
 	"control_pr_admission_barrier_acquire":       mirrorControlPRAdmissionBarrierAcquire,
 	"control_pr_admission_barrier_release":       mirrorControlPRAdmissionBarrierRelease,
 }
@@ -2054,9 +2055,10 @@ func dlqIndexMemberFromRaw(raw, id string) (string, bool) {
 }
 
 func mirrorControlWebhookDLQPut(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 2 || len(args) != 3 || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || args[0] == "" || args[1] == "" || args[2] == "" {
+	if len(keys) != 3 || len(args) != 3 || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || keys[2] != keys[0]+":idx:ready" || args[0] == "" || args[1] == "" || args[2] == "" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	wasEmpty := len(f.db[keys[0]]) == 0
 	if prev, ok := fakeGet(f, keys[0], args[0]); ok {
 		if prevMember, ok := dlqIndexMemberFromRaw(prev, args[0]); ok && prevMember != args[2] {
 			delete(f.zset(keys[1]), prevMember)
@@ -2064,6 +2066,9 @@ func mirrorControlWebhookDLQPut(f *fakeServer, keys, args []string) (any, *reply
 	}
 	f.hash(keys[0])[args[0]] = args[1]
 	f.zset(keys[1])[args[2]] = 0
+	if wasEmpty {
+		f.hash(keys[2])["v"] = "1"
+	}
 	return int64(1), nil
 }
 
@@ -2100,19 +2105,44 @@ func mirrorControlWebhookDLQUpdate(f *fakeServer, keys, args []string) (any, *re
 }
 
 func mirrorControlWebhookDLQDelete(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 2 || len(args) != 1 || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || args[0] == "" {
+	if len(keys) != 3 || len(args) != 1 || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || keys[2] != keys[0]+":idx:ready" || args[0] == "" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	h := f.hash(keys[0])
 	prev, ok := h[args[0]]
-	if !ok {
-		return int64(0), nil
+	deleted := int64(0)
+	if ok {
+		if prevMember, ok := dlqIndexMemberFromRaw(prev, args[0]); ok {
+			delete(f.zset(keys[1]), prevMember)
+		}
+		delete(h, args[0])
+		deleted = 1
 	}
-	if prevMember, ok := dlqIndexMemberFromRaw(prev, args[0]); ok {
-		delete(f.zset(keys[1]), prevMember)
+	if len(h) == 0 {
+		delete(f.db, keys[2])
 	}
-	delete(h, args[0])
-	return int64(1), nil
+	return deleted, nil
+}
+
+func mirrorControlWebhookDLQBackfill(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) < 1 || (len(args)-1)%2 != 0 || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || keys[2] != keys[0]+":idx:ready" || (args[0] != "0" && args[0] != "1") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	var indexed int64
+	for i := 1; i < len(args); i += 2 {
+		id, member := args[i], args[i+1]
+		if id == "" || member == "" {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		if _, ok := fakeGet(f, keys[0], id); ok {
+			f.zset(keys[1])[member] = 0
+			indexed++
+		}
+	}
+	if args[0] == "1" && len(f.db[keys[0]]) > 0 {
+		f.hash(keys[2])["v"] = "1"
+	}
+	return indexed, nil
 }
 
 func mirrorControlPoolSyncSys(f *fakeServer, keys, args []string) (any, *replyError) {
