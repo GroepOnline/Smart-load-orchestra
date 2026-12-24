@@ -32,6 +32,7 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 	add(BudgetReservationExpiryKey("b1"))
 	add(BudgetActiveExpiryKey("b1"))
 	add(BudgetSettledKey("b1"))
+	add(BudgetSettledIndexKey("b1"))
 	add(TenantKey("t1"))
 	add(EventStreamKey(7))
 	add(LogKey("l1"))
@@ -46,7 +47,7 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 			t.Fatalf("%s not in pool slot", k)
 		}
 	}
-	for _, k := range keys[9:15] {
+	for _, k := range keys[9:16] {
 		if HashTag(k) != "bud:b1" || !SameSlot(k, keys[9]) {
 			t.Fatalf("%s not in bud slot", k)
 		}
@@ -86,6 +87,7 @@ func TestKeyBuilderValidation(t *testing.T) {
 			"budget reservation expiry": BudgetReservationExpiryKey,
 			"budget active expiry":      BudgetActiveExpiryKey,
 			"budget settled":            BudgetSettledKey,
+			"budget settled index":      BudgetSettledIndexKey,
 		} {
 			if _, err := build(id); !errors.Is(err, ErrKey) {
 				t.Fatalf("%s id=%q err=%v, want ErrKey", name, id, err)
