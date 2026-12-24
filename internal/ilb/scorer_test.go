@@ -74,8 +74,12 @@ func TestScorePoolEligible(t *testing.T) {
 	if out.ScoreMicro <= 0 {
 		t.Fatalf("score = %d", out.ScoreMicro)
 	}
+	if out.Subscores.Fit <= 0 || out.Subscores.Base <= 0 {
+		t.Fatalf("expected populated positive subscores, got %+v", out.Subscores)
+	}
+	subMap := out.Subscores.Map()
 	for _, factor := range []string{"fit", "load", "pressure", "latency", "health", "cost", "exploration", "tier_penalty", "base"} {
-		if _, ok := out.Subscores[factor]; !ok {
+		if _, ok := subMap[factor]; !ok {
 			t.Errorf("missing subscore %q", factor)
 		}
 	}
@@ -104,7 +108,7 @@ func TestScorePoolLatentSystemScoresLower(t *testing.T) {
 	if slowOut.ScoreMicro >= fastOut.ScoreMicro {
 		t.Fatalf("slow %d >= fast %d", slowOut.ScoreMicro, fastOut.ScoreMicro)
 	}
-	if slowOut.Subscores["latency"] >= fastOut.Subscores["latency"] {
+	if slowOut.Subscores.Latency >= fastOut.Subscores.Latency {
 		t.Fatal("latency subscore did not discriminate")
 	}
 }
@@ -121,8 +125,77 @@ func TestScorePoolRejected(t *testing.T) {
 		t.Fatalf("reasons = %v", out.RejectionReasons)
 	}
 	// Subscores remain populated for the trace even when rejected.
-	if _, ok := out.Subscores["fit"]; !ok {
-		t.Fatal("rejected candidate lost its subscores")
+	if out.Subscores.Fit <= 0 {
+		t.Fatalf("rejected candidate lost its fit subscore: %+v", out.Subscores)
+	}
+	if _, ok := out.Subscores.Map()["fit"]; !ok {
+		t.Fatal("rejected candidate lost its subscores map entry")
+	}
+}
+
+func TestSubscoresMapExactKeysAndValues(t *testing.T) {
+	policy := testPolicy()
+	cases := []struct {
+		name     string
+		mutate   func(*Candidate)
+		rejected bool
+	}{
+		{
+			name: "eligible_escalated",
+			mutate: func(c *Candidate) {
+				c.TierOffset = 1
+				c.System.Learn = LearnState{
+					AssignmentsMicro: 2 * microScale,
+					LatencyMicro:     120 * microScale,
+					LatencyPeakMicro: 150 * microScale,
+					CostMicro:        250 * microScale,
+					ErrStreak:        1,
+					LastOutcomeMs:    9_000,
+				}
+			},
+		},
+		{
+			name: "rejected_offline",
+			mutate: func(c *Candidate) {
+				c.System.Status = "draining"
+				c.TierOffset = 2
+			},
+			rejected: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cand := testCandidate(testSystem("sys_a1"), policy)
+			tc.mutate(&cand)
+			out := ScorePool(cand, policy, 10_000)
+			if tc.rejected && len(out.RejectionReasons) == 0 {
+				t.Fatal("expected rejected candidate")
+			}
+			got := out.Subscores.Map()
+			want := map[string]int64{
+				"fit":          out.Subscores.Fit,
+				"load":         out.Subscores.Load,
+				"pressure":     out.Subscores.Pressure,
+				"latency":      out.Subscores.Latency,
+				"health":       out.Subscores.Health,
+				"cost":         out.Subscores.Cost,
+				"exploration":  out.Subscores.Exploration,
+				"tier_penalty": out.Subscores.TierPenalty,
+				"base":         out.Subscores.Base,
+			}
+			if len(got) != len(want) {
+				t.Fatalf("len(Map()) = %d, want %d", len(got), len(want))
+			}
+			for k, w := range want {
+				v, ok := got[k]
+				if !ok {
+					t.Errorf("missing key %q in Subscores.Map()", k)
+				}
+				if v != w {
+					t.Errorf("Subscores.Map()[%q] = %d, want %d", k, v, w)
+				}
+			}
+		})
 	}
 }
 
@@ -135,11 +208,11 @@ func TestScorePoolZeroWeightsStillExplores(t *testing.T) {
 	if len(out.RejectionReasons) != 0 {
 		t.Fatalf("rejected: %v", out.RejectionReasons)
 	}
-	if out.Subscores["base"] != 0 {
-		t.Fatalf("base = %d", out.Subscores["base"])
+	if out.Subscores.Base != 0 {
+		t.Fatalf("base = %d", out.Subscores.Base)
 	}
-	if out.ScoreMicro != out.Subscores["exploration"] {
-		t.Fatalf("score %d should equal the exploration bonus %d", out.ScoreMicro, out.Subscores["exploration"])
+	if out.ScoreMicro != out.Subscores.Exploration {
+		t.Fatalf("score %d should equal the exploration bonus %d", out.ScoreMicro, out.Subscores.Exploration)
 	}
 }
 
@@ -268,7 +341,7 @@ func TestScorePoolSingleRoundingBoundary(t *testing.T) {
 	}
 	// The regressed integer-addition-after-rounding form returns
 	// rejectedScoreMicro + exploration bonus at this exact boundary.
-	if regressed := rejectedScoreMicro + out.Subscores["exploration"]; out.ScoreMicro == regressed {
+	if regressed := rejectedScoreMicro + out.Subscores.Exploration; out.ScoreMicro == regressed {
 		t.Fatalf("score %d still comes from integer addition after rounding", out.ScoreMicro)
 	}
 }

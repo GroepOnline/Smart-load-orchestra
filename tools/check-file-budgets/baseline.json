@@ -21,7 +21,7 @@
     "internal/control/crud.go": 543,
     "internal/control/jobs.go": 966,
     "internal/control/mutation_journal.go": 626,
-    "internal/control/rules.go": 647,
+    "internal/control/rules.go": 643,
     "internal/control/systems.go": 533,
     "internal/evidencepublish/httpapi.go": 548,
     "internal/httpapi/control/adapter_custom.go": 508,
@@ -34,7 +34,7 @@
     "internal/runtime/node.go": 804,
     "internal/runtime/runner.go": 889,
     "internal/storage/presign.go": 630,
-    "internal/telemetryapi/service.go": 918,
+    "internal/telemetryapi/service.go": 791,
     "tools/verify-manifest/main.go": 813
   }
 }

@@ -57,7 +57,7 @@ func TestSecretScanningAndSHA256Exemption(t *testing.T) {
 		"ghp_" + strings.Repeat("a", 24),
 		"cgat_" + strings.Repeat("b", 20),
 		"sk-" + strings.Repeat("c", 20),
-		"AKIAIOSFODNN7EXAMPLE",
+		"AKIA" + "IOSFODNN7EXAMPLE",
 		"postgres://user:pass@db.internal/app",
 		strings.Repeat("Q", 45),
 		sha256Hex,
