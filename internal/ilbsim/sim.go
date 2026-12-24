@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/rand/v2"
+	"strconv"
+	"sync"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 )
@@ -90,14 +92,56 @@ type SuiteResult struct {
 	Seeds []SeedResult
 }
 
-type simSystem struct {
-	sys   ilb.SystemInput
-	latMs float64
-	errP  float64
-	ends  []int64
-	saved bool
-	sLat  float64
-	sErr  float64
+const (
+	simSystemCount = 6
+	simPoolHCount  = 4
+	simSysH1Idx    = 0
+	simSysD1Idx    = 4
+	simSysD2Idx    = 5
+)
+
+var (
+	simSupportedIsolation = []string{"container", "vm"}
+	simHandoffModes       = []string{ilb.HandoffJITEphemeral, ilb.HandoffExternalCI, ilb.HandoffBurst, ilb.HandoffCD}
+	simCapabilities       = []string{"docker"}
+	simRule               = ilb.RuleInput{AllowedIsolation: simSupportedIsolation}
+	simBudgetRefs         = [3]string{"bud_x", "bud_y", ""}
+	simPoolH              = ilb.PoolInput{
+		ID: "polp_h",
+		Tiers: []ilb.PoolTier{
+			{Tier: 1, Placement: ilb.PlacementSpread},
+			{Tier: 2, Placement: ilb.PlacementBinpack},
+		},
+	}
+	simPoolD = ilb.PoolInput{
+		ID: "polp_d",
+		Tiers: []ilb.PoolTier{
+			{Tier: 1, Placement: ilb.PlacementSpread},
+		},
+	}
+	simSafetyLimits = DefaultPolicy().PSILimits
+	simStepJobIDs   [Steps]string
+)
+
+func init() {
+	for i := range simStepJobIDs {
+		simStepJobIDs[i] = "job_s" + strconv.Itoa(i)
+	}
+}
+
+type simMeta struct {
+	latMs   float64
+	errP    float64
+	ends    []int64
+	endsBuf [8]int64
+	saved   bool
+	sLat    float64
+	sErr    float64
+}
+
+type simState struct {
+	inputs [simSystemCount]ilb.SystemInput
+	meta   [simSystemCount]simMeta
 }
 
 // mul forces rounding of a*b before callers can add it to anything, blocking
@@ -138,49 +182,31 @@ func DefaultPolicy() ilb.PolicyConfig {
 	}
 }
 
-func simFleet() map[string][]*simSystem {
-	mk := func(id, pool string, tier int, lat, err float64, conc int64) *simSystem {
-		return &simSystem{
-			sys: ilb.SystemInput{
-				ID:                 id,
-				PoolID:             pool,
-				Tier:               tier,
-				Status:             ilb.StatusOnline,
-				Resources:          ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30, DiskBytes: 200 << 30},
-				MaxConcurrency:     conc,
-				SupportedIsolation: []string{"container", "vm"},
-				HandoffModes:       []string{ilb.HandoffJITEphemeral, ilb.HandoffExternalCI, ilb.HandoffBurst, ilb.HandoffCD},
-				Capabilities:       []string{"docker"},
-				PSI:                ilb.PSI{CPUAvg10: 30_000_000, MemoryAvg10: 40_000_000, IOAvg10: 10_000_000},
-			},
-			latMs: lat,
-			errP:  err,
+func initSimState(st *simState) {
+	set := func(idx int, id, pool string, tier int, lat, err float64, conc int64) {
+		st.inputs[idx] = ilb.SystemInput{
+			ID:                 id,
+			PoolID:             pool,
+			Tier:               tier,
+			Status:             ilb.StatusOnline,
+			Resources:          ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30, DiskBytes: 200 << 30},
+			MaxConcurrency:     conc,
+			SupportedIsolation: simSupportedIsolation,
+			HandoffModes:       simHandoffModes,
+			Capabilities:       simCapabilities,
+			PSI:                ilb.PSI{CPUAvg10: 30_000_000, MemoryAvg10: 40_000_000, IOAvg10: 10_000_000},
 		}
+		m := &st.meta[idx]
+		m.latMs = lat
+		m.errP = err
+		m.ends = m.endsBuf[:0]
 	}
-	return map[string][]*simSystem{
-		"polp_h": {
-			mk("sys_h1", "polp_h", 1, 45, 0.010, 4),
-			mk("sys_h2", "polp_h", 1, 55, 0.015, 4),
-			mk("sys_h3", "polp_h", 1, 60, 0.012, 4),
-			mk("sys_b1", "polp_h", 2, 85, 0.020, 2),
-		},
-		"polp_d": {
-			mk("sys_d1", "polp_d", 1, 50, 0.020, 4),
-			mk("sys_d2", "polp_d", 1, 60, 0.020, 4),
-		},
-	}
-}
-
-func simPools() map[string]ilb.PoolInput {
-	return map[string]ilb.PoolInput{
-		"polp_h": {ID: "polp_h", Tiers: []ilb.PoolTier{
-			{Tier: 1, Placement: ilb.PlacementSpread},
-			{Tier: 2, Placement: ilb.PlacementBinpack},
-		}},
-		"polp_d": {ID: "polp_d", Tiers: []ilb.PoolTier{
-			{Tier: 1, Placement: ilb.PlacementSpread},
-		}},
-	}
+	set(0, "sys_h1", "polp_h", 1, 45, 0.010, 4)
+	set(1, "sys_h2", "polp_h", 1, 55, 0.015, 4)
+	set(2, "sys_h3", "polp_h", 1, 60, 0.012, 4)
+	set(3, "sys_b1", "polp_h", 2, 85, 0.020, 2)
+	set(4, "sys_d1", "polp_d", 1, 50, 0.020, 4)
+	set(5, "sys_d2", "polp_d", 1, 60, 0.020, 4)
 }
 
 // Phase maps a simulation step index to its scenario phase name.
@@ -195,31 +221,24 @@ func Phase(step int) string {
 	}
 }
 
-func allSystems(fleet map[string][]*simSystem) []*simSystem {
-	var out []*simSystem
-	for _, pool := range []string{"polp_h", "polp_d"} {
-		out = append(out, fleet[pool]...)
-	}
-	return out
-}
-
-func appendDigestRecord(stream []byte, tag byte, step int64, poolID, sysID string, scoreMicro int64, candidates int, escalated bool) []byte {
-	stream = binary.LittleEndian.AppendUint64(stream, uint64(tag))
-	stream = binary.LittleEndian.AppendUint64(stream, uint64(step))
-	stream = binary.LittleEndian.AppendUint16(stream, uint16(len(poolID)))
-	stream = append(stream, poolID...)
-	stream = binary.LittleEndian.AppendUint16(stream, uint16(len(sysID)))
-	stream = append(stream, sysID...)
-	stream = binary.LittleEndian.AppendUint64(stream, uint64(scoreMicro))
-	stream = binary.LittleEndian.AppendUint64(stream, uint64(candidates))
+func appendDigestRecord(buf []byte, tag byte, step int64, poolID, idPrefix, sysID string, scoreMicro int64, candidates int, escalated bool) []byte {
+	buf = binary.LittleEndian.AppendUint64(buf, uint64(tag))
+	buf = binary.LittleEndian.AppendUint64(buf, uint64(step))
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(len(poolID)))
+	buf = append(buf, poolID...)
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(len(idPrefix)+len(sysID)))
+	buf = append(buf, idPrefix...)
+	buf = append(buf, sysID...)
+	buf = binary.LittleEndian.AppendUint64(buf, uint64(scoreMicro))
+	buf = binary.LittleEndian.AppendUint64(buf, uint64(candidates))
 	if escalated {
-		return append(stream, 1)
+		return append(buf, 1)
 	}
-	return append(stream, 0)
+	return append(buf, 0)
 }
 
-func applyEnvironment(fleet map[string][]*simSystem, systems []*simSystem, rng *rand.Rand, step, now int64) {
-	d2 := fleet["polp_d"][1]
+func applyEnvironment(st *simState, rng *rand.Rand, step, now int64) {
+	d2 := &st.meta[simSysD2Idx]
 	if step == DegradeFrom && !d2.saved {
 		d2.saved, d2.sLat, d2.sErr = true, d2.latMs, d2.errP
 		d2.latMs, d2.errP = 340, 0.30
@@ -227,15 +246,16 @@ func applyEnvironment(fleet map[string][]*simSystem, systems []*simSystem, rng *
 	if step == DegradeTill && d2.saved {
 		d2.latMs, d2.errP = d2.sLat, d2.sErr
 	}
-	for _, s := range systems {
-		s.sys.Status = ilb.StatusOnline
+	for i := range st.inputs {
+		sys := &st.inputs[i]
+		sys.Status = ilb.StatusOnline
 		delta := rng.Int64N(4_000_000) - 2_000_000
-		s.sys.PSI.CPUAvg10 = clampInt64(s.sys.PSI.CPUAvg10+delta, 5_000_000, 70_000_000)
-		s.sys.PSI.MemoryAvg10 = s.sys.PSI.CPUAvg10 + 10_000_000
-		s.sys.PSI.IOAvg10 = s.sys.PSI.CPUAvg10 / 3
-		s.sys.PSI.AsOfMs = now
+		sys.PSI.CPUAvg10 = clampInt64(sys.PSI.CPUAvg10+delta, 5_000_000, 70_000_000)
+		sys.PSI.MemoryAvg10 = sys.PSI.CPUAvg10 + 10_000_000
+		sys.PSI.IOAvg10 = sys.PSI.CPUAvg10 / 3
+		sys.PSI.AsOfMs = now
 	}
-	applyOutageWindows(fleet, systems, d2, step)
+	applyOutageWindows(st, step)
 }
 
 func clampInt64(v, lo, hi int64) int64 {
@@ -248,50 +268,53 @@ func clampInt64(v, lo, hi int64) int64 {
 	return v
 }
 
-func applyOutageWindows(fleet map[string][]*simSystem, systems []*simSystem, d2 *simSystem, step int64) {
+func applyOutageWindows(st *simState, step int64) {
 	if step >= 150 && step < 160 {
-		fleet["polp_h"][0].sys.PSI.CPUAvg10 = 95_000_000
+		st.inputs[simSysH1Idx].PSI.CPUAvg10 = 95_000_000
 	}
 	if step >= 300 && step < 305 {
-		fleet["polp_d"][0].sys.PSI.MemoryAvg10 = 95_000_000
+		st.inputs[simSysD1Idx].PSI.MemoryAvg10 = 95_000_000
 	}
 	if step >= 500 && step < 510 {
-		for _, s := range fleet["polp_h"][:3] {
-			s.sys.Status = "draining"
+		for i := range 3 {
+			st.inputs[i].Status = "draining"
 		}
 	}
 	if step >= 555 && step < 558 {
-		for _, s := range systems {
-			s.sys.Status = "draining"
+		for i := range st.inputs {
+			st.inputs[i].Status = "draining"
 		}
 	}
 	if step >= 250 && step < 260 {
-		d2.sys.Status = "draining"
+		st.inputs[simSysD2Idx].Status = "draining"
 	}
 }
 
-func reapAndDecay(systems []*simSystem, step, disc int64) {
-	for _, s := range systems {
-		keep := s.ends[:0]
-		for _, end := range s.ends {
+func reapAndDecay(st *simState, step, disc int64) {
+	for i := range st.inputs {
+		m := &st.meta[i]
+		keep := m.ends[:0]
+		for _, end := range m.ends {
 			if end > step {
 				keep = append(keep, end)
 			}
 		}
-		s.ends = keep
-		s.sys.InFlight = int64(len(s.ends))
-		s.sys.Learn.AssignmentsMicro = ilb.DecayCounts(s.sys.Learn.AssignmentsMicro, disc)
+		m.ends = keep
+		st.inputs[i].InFlight = int64(len(keep))
+		st.inputs[i].Learn.AssignmentsMicro = ilb.DecayCounts(st.inputs[i].Learn.AssignmentsMicro, disc)
 	}
 }
 
-func buildStepJob(fleet map[string][]*simSystem, rng *rand.Rand, step int64) (string, ilb.JobInput) {
-	poolID := "polp_h"
+func buildStepJob(st *simState, rng *rand.Rand, step int64) (ilb.PoolInput, ilb.JobInput) {
+	pool := simPoolH
+	poolStart, poolEnd := 0, simPoolHCount
 	if step%2 == 1 {
-		poolID = "polp_d"
+		pool = simPoolD
+		poolStart, poolEnd = simPoolHCount, simSystemCount
 	}
 	job := ilb.JobInput{
-		ID:                fmt.Sprintf("job_s%d", step),
-		PoolID:            poolID,
+		ID:                simStepJobIDs[step],
+		PoolID:            pool.ID,
 		SourceClass:       "webhook",
 		HandoffMode:       ilb.HandoffJITEphemeral,
 		RequiredIsolation: "container",
@@ -299,7 +322,7 @@ func buildStepJob(fleet map[string][]*simSystem, rng *rand.Rand, step int64) (st
 			CPUMillis:   1000 + rng.Int64N(3)*1000,
 			MemoryBytes: (1 + rng.Int64N(2)) << 30,
 		},
-		BudgetRef:      []string{"bud_x", "bud_y", ""}[step%3],
+		BudgetRef:      simBudgetRefs[step%3],
 		EstimatedUnits: 50 + rng.Int64N(350),
 	}
 	switch step % 17 {
@@ -315,20 +338,20 @@ func buildStepJob(fleet map[string][]*simSystem, rng *rand.Rand, step int64) (st
 		job.SourceInflight = 5
 	}
 	if job.HandoffMode == ilb.HandoffBurst {
-		for _, s := range fleet[poolID] {
-			s.sys.BurstStartsRecent = rng.Int64N(120)
+		for i := poolStart; i < poolEnd; i++ {
+			st.inputs[i].BurstStartsRecent = rng.Int64N(120)
 		}
 	}
-	return poolID, job
+	return pool, job
 }
 
-func findSystem(systems []*simSystem, id string) *simSystem {
-	for _, s := range systems {
-		if s.sys.ID == id {
-			return s
+func findSystemIndex(inputs *[simSystemCount]ilb.SystemInput, id string) int {
+	for i := range inputs {
+		if inputs[i].ID == id {
+			return i
 		}
 	}
-	return nil
+	return -1
 }
 
 func exceedsPSILimits(psi ilb.PSI, limits ilb.PSILimits) bool {
@@ -338,31 +361,28 @@ func exceedsPSILimits(psi ilb.PSI, limits ilb.PSILimits) bool {
 }
 
 func recordOutcome(
-	chosen *simSystem,
+	sys *ilb.SystemInput,
+	meta *simMeta,
 	stats *Stats,
 	limits, safetyLimits ilb.PSILimits,
 	rng *rand.Rand,
 	step, now, gamma, peakGamma int64,
 ) {
-	if chosen.sys.Status != ilb.StatusOnline {
+	if sys.Status != ilb.StatusOnline {
 		stats.OfflineAssigns++
 	}
-	if exceedsPSILimits(chosen.sys.PSI, limits) || exceedsPSILimits(chosen.sys.PSI, safetyLimits) {
+	if exceedsPSILimits(sys.PSI, limits) || exceedsPSILimits(sys.PSI, safetyLimits) {
 		stats.PSIAssigns++
 	}
-	lat := mul(chosen.latMs, 0.9+mul(0.2, rng.Float64()))
+	lat := mul(meta.latMs, 0.9+mul(0.2, rng.Float64()))
 	latMs := int64(lat)
-	failed := rng.Float64() < chosen.errP
+	failed := rng.Float64() < meta.errP
 	cost := int64(lat * 10_000)
-	chosen.sys.Learn = ilb.UpdateOnAssign(chosen.sys.Learn)
-	chosen.sys.Learn = ilb.UpdateOnOutcome(chosen.sys.Learn, latMs, cost, failed, gamma, peakGamma, now)
+	sys.Learn = ilb.UpdateOnAssign(sys.Learn)
+	sys.Learn = ilb.UpdateOnOutcome(sys.Learn, latMs, cost, failed, gamma, peakGamma, now)
 	dur := latMs/StepMs + 1
-	chosen.ends = append(chosen.ends, step+dur)
-	phase := Phase(int(step))
-	if stats.Assigns[phase] == nil {
-		stats.Assigns[phase] = map[string]int{}
-	}
-	stats.Assigns[phase][chosen.sys.ID]++
+	meta.ends = append(meta.ends, step+dur)
+	stats.Assigns[Phase(int(step))][sys.ID]++
 }
 
 // RunSeed executes the 600-step deterministic simulator for one ChaCha8 seed
@@ -372,44 +392,54 @@ func RunSeed(seed byte, policy ilb.PolicyConfig) (SeedResult, error) {
 	if err != nil {
 		return SeedResult{}, fmt.Errorf("create scheduler: %w", err)
 	}
+	return runSeedWithScheduler(seed, sched)
+}
+
+func runSeedWithScheduler(seed byte, sched ilb.Scheduler) (SeedResult, error) {
 	rng := chacha(seed)
-	fleet := simFleet()
-	pools := simPools()
+	var state simState
+	initSimState(&state)
+
 	pol := sched.Policy()
 	gamma := ilb.Quantize(pol.EWMADecay)
 	peakGamma := ilb.Quantize(pol.PeakDecay)
 	disc := ilb.Quantize(pol.DiscountGamma)
 	limits := pol.PSILimits
-	safetyLimits := DefaultPolicy().PSILimits
-	stats := Stats{Assigns: map[string]map[string]int{}}
-	var stream []byte
+	safetyLimits := simSafetyLimits
+	stats := Stats{
+		Assigns: map[string]map[string]int{
+			"warmup":    make(map[string]int, simSystemCount),
+			"degraded":  make(map[string]int, simSystemCount),
+			"recovered": make(map[string]int, simSystemCount),
+		},
+	}
+
+	hasher := sha256.New()
+	recBuf := make([]byte, 0, 128)
+	systems := state.inputs[:]
 
 	for step := int64(0); step < Steps; step++ {
 		now := step * StepMs
-		systems := allSystems(fleet)
-		applyEnvironment(fleet, systems, rng, step, now)
-		reapAndDecay(systems, step, disc)
-		poolID, job := buildStepJob(fleet, rng, step)
+		applyEnvironment(&state, rng, step, now)
+		reapAndDecay(&state, step, disc)
+		pool, job := buildStepJob(&state, rng, step)
 
-		inputs := make([]ilb.SystemInput, 0, len(systems))
-		for _, s := range systems {
-			inputs = append(inputs, s.sys)
-		}
 		dec, schedErr := sched.Schedule(ilb.ScheduleInput{
 			Job:     job,
-			Rule:    ilb.RuleInput{AllowedIsolation: []string{"container", "vm"}},
-			Pool:    pools[poolID],
-			Systems: inputs,
+			Rule:    simRule,
+			Pool:    pool,
+			Systems: systems,
 			NowMs:   now,
 		})
 		if schedErr != nil {
 			if ae, ok := schedErr.(*ilb.AdmissionError); ok {
 				stats.Admissions++
-				stream = appendDigestRecord(stream, 1, step, poolID, "!admission:"+ae.Reasons[0], 0, len(dec.Trace.Candidates), false)
+				recBuf = appendDigestRecord(recBuf[:0], 1, step, pool.ID, "!admission:", ae.Reasons[0], 0, len(dec.Trace.Candidates), false)
 			} else {
 				stats.DeadSelectors++
-				stream = appendDigestRecord(stream, 2, step, poolID, "!dead", 0, len(dec.Trace.Candidates), false)
+				recBuf = appendDigestRecord(recBuf[:0], 2, step, pool.ID, "", "!dead", 0, len(dec.Trace.Candidates), false)
 			}
+			_, _ = hasher.Write(recBuf)
 			continue
 		}
 
@@ -417,14 +447,16 @@ func RunSeed(seed byte, policy ilb.PolicyConfig) (SeedResult, error) {
 		if dec.Trace.TierEscalation {
 			stats.Escalations++
 		}
-		chosen := findSystem(systems, dec.Chosen.SystemID)
-		if chosen == nil {
+		idx := findSystemIndex(&state.inputs, dec.Chosen.SystemID)
+		if idx < 0 {
 			return SeedResult{}, fmt.Errorf("scheduler returned foreign system %q at step %d", dec.Chosen.SystemID, step)
 		}
-		recordOutcome(chosen, &stats, limits, safetyLimits, rng, step, now, gamma, peakGamma)
-		stream = appendDigestRecord(stream, 0, step, poolID, chosen.sys.ID, dec.Chosen.ScoreMicro, len(dec.Trace.Candidates), dec.Trace.TierEscalation)
+		recordOutcome(&state.inputs[idx], &state.meta[idx], &stats, limits, safetyLimits, rng, step, now, gamma, peakGamma)
+		recBuf = appendDigestRecord(recBuf[:0], 0, step, pool.ID, "", state.inputs[idx].ID, dec.Chosen.ScoreMicro, len(dec.Trace.Candidates), dec.Trace.TierEscalation)
+		_, _ = hasher.Write(recBuf)
 	}
-	sum := sha256.Sum256(stream)
+	var sum [sha256.Size]byte
+	hasher.Sum(sum[:0])
 	return SeedResult{
 		Seed:   seed,
 		Digest: hex.EncodeToString(sum[:]),
@@ -432,15 +464,27 @@ func RunSeed(seed byte, policy ilb.PolicyConfig) (SeedResult, error) {
 	}, nil
 }
 
-// RunAll executes all 10 deterministic seeds (0..9) for the given policy.
+// RunAll executes all 10 deterministic seeds (0..9) concurrently for the given policy.
 func RunAll(policy ilb.PolicyConfig) (SuiteResult, error) {
-	seeds := make([]SeedResult, 0, SeedCount)
-	for seed := byte(0); seed < SeedCount; seed++ {
-		res, err := RunSeed(seed, policy)
-		if err != nil {
-			return SuiteResult{}, fmt.Errorf("seed %d: %w", seed, err)
+	sched, err := ilb.NewScheduler(policy)
+	if err != nil {
+		return SuiteResult{}, fmt.Errorf("seed 0: create scheduler: %w", err)
+	}
+	seeds := make([]SeedResult, SeedCount)
+	errs := make([]error, SeedCount)
+	var wg sync.WaitGroup
+	wg.Add(SeedCount)
+	for seed := range SeedCount {
+		go func(idx int) {
+			defer wg.Done()
+			seeds[idx], errs[idx] = runSeedWithScheduler(byte(idx), sched)
+		}(seed)
+	}
+	wg.Wait()
+	for i, seedErr := range errs {
+		if seedErr != nil {
+			return SuiteResult{}, fmt.Errorf("seed %d: %w", i, seedErr)
 		}
-		seeds = append(seeds, res)
 	}
 	return SuiteResult{Seeds: seeds}, nil
 }

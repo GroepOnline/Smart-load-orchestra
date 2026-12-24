@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -180,6 +179,9 @@ type VerifierConfig struct {
 	// (EdDSA, ES256/384/512, RS256/384/512, PS256/384/512). Symmetric
 	// algorithms (HS256/384/512) and alg:none are always rejected.
 	AllowedAlgorithms []jwa.SignatureAlgorithm
+	// Denylist optionally rejects revoked subjects (sub) and token IDs (jti)
+	// received via push lifecycle webhooks before MaxTokenTTL expires.
+	Denylist *RevocationDenylist
 	// Now returns the current time; nil uses the system clock. Injected so
 	// tests can pin verification time.
 	Now func() time.Time
@@ -453,6 +455,12 @@ func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Pr
 	if err != nil {
 		return nil, err
 	}
+	if v.cfg.Denylist != nil {
+		jti, _ := tok.JwtID()
+		if v.cfg.Denylist.IsRevoked(sub, jti) {
+			return nil, fmt.Errorf("%w", ErrTokenRevoked)
+		}
+	}
 	return &Principal{
 		Subject:   sub,
 		Audience:  aud,
@@ -499,28 +507,4 @@ func (v *Verifier) checkSubject(tok jwt.Token, expectedSubject string) (string, 
 		return "", fmt.Errorf("%w: path %q", ErrSubjectMismatch, expectedSubject)
 	}
 	return sub, nil
-}
-
-// tokenScopes reads a space-delimited or JSON-array "scope" claim when present.
-func tokenScopes(tok jwt.Token) []string {
-	raw, ok := tok.Field("scope")
-	if !ok {
-		return nil
-	}
-	switch scope := raw.(type) {
-	case string:
-		return strings.Fields(scope)
-	case []string:
-		return slices.Clone(scope)
-	case []any:
-		out := make([]string, 0, len(scope))
-		for _, item := range scope {
-			if s, ok := item.(string); ok && s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
 }
