@@ -31,6 +31,7 @@ type fakeNodePlane struct {
 	renewErr         error
 	disableRenew     bool
 	cancelAfterRenew int
+	cancelAfterLog   string
 }
 
 func (f *fakeNodePlane) Heartbeat(context.Context, Heartbeat) error {
@@ -57,7 +58,11 @@ func (f *fakeNodePlane) RenewLease(_ context.Context, _ string, fence int64) (At
 	}
 	f.attempt.FenceToken = fence
 	f.attempt.LeaseExpiresAtMs = time.Now().Add(time.Hour).UnixMilli()
-	if f.cancelAfterRenew > 0 && f.renews >= f.cancelAfterRenew {
+	if f.cancelAfterLog != "" {
+		if strings.Contains(strings.Join(f.logs, "\n"), f.cancelAfterLog) {
+			f.attempt.CancelRequested = true
+		}
+	} else if f.cancelAfterRenew > 0 && f.renews >= f.cancelAfterRenew {
 		f.attempt.CancelRequested = true
 	}
 	return f.attempt, nil
@@ -715,7 +720,7 @@ func TestAttemptRunnerCompletesCancellationBeforeStart(t *testing.T) {
 }
 
 func TestAttemptRunnerCancelsRunningCommandFromLeaseResponse(t *testing.T) {
-	node := &fakeNodePlane{cancelAfterRenew: 1, attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	node := &fakeNodePlane{cancelAfterLog: "before-cancel", attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
 	prepare := func(context.Context, Attempt) (PreparedCommand, error) {
 		return PreparedCommand{Argv: []string{"sh", "-c", "printf 'before-cancel\n'; sleep 5; printf 'after-cancel\n'"}, WallClockUsageStartedAt: time.Now()}, nil
 	}
