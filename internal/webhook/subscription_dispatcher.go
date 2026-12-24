@@ -208,11 +208,22 @@ func (d *SubscriptionDispatcher) waitBeforeRetry(ctx context.Context, attempt in
 // ListSubscription returns all dead-lettered deliveries stored under
 // "{dlq:<subId>}", sorted oldest-first by FirstFailedAt then ID.
 func (d *SubscriptionDispatcher) ListSubscription(ctx context.Context, subID string) ([]DeadLetter, error) {
-	dlq, err := NewRedisDeadLetterQueue(d.slots, subID, d.writePin)
+	dlq, err := newRedisDeadLetterQueue(d.slots, subID, d.writePin)
 	if err != nil {
 		return nil, err
 	}
 	return dlq.List(ctx)
+}
+
+// ListSubscriptionPage returns one bounded oldest-first page of dead-lettered
+// deliveries stored under "{dlq:<subId>}" using the same-slot ZSET index when
+// present and falling back to List for pre-upgrade hashes.
+func (d *SubscriptionDispatcher) ListSubscriptionPage(ctx context.Context, subID string, cursor *DeadLetterCursor, limit int) (DeadLetterPage, error) {
+	dlq, err := newRedisDeadLetterQueue(d.slots, subID, d.writePin)
+	if err != nil {
+		return DeadLetterPage{}, err
+	}
+	return dlq.ListPage(ctx, cursor, limit)
 }
 
 // ReplaySubscription re-delivers a dead-lettered event from "{dlq:<subId>}",
