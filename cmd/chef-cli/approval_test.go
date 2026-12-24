@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -510,10 +511,10 @@ func TestApprovalDecisionRejectsResolvedOrConsumedGates(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			putCalled := false
+			var putCalled atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPut {
-					putCalled = true
+					putCalled.Store(true)
 				}
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(tc.approval)
@@ -529,7 +530,7 @@ func TestApprovalDecisionRejectsResolvedOrConsumedGates(t *testing.T) {
 					t.Fatalf("error %q missing %q", err.Error(), sub)
 				}
 			}
-			if putCalled {
+			if putCalled.Load() {
 				t.Fatalf("PUT should not be called for %s gate", tc.name)
 			}
 		})
@@ -727,10 +728,10 @@ func TestApprovalValidationAndHelp(t *testing.T) {
 	}
 
 	// Missing positive revision in GET response fails before PUT
-	putCalled := false
+	var putCalled atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut {
-			putCalled = true
+			putCalled.Store(true)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"id":"apr_1","action":"deploy:prod","resource_id":"x","status":"pending","revision":0}`)
@@ -739,7 +740,7 @@ func TestApprovalValidationAndHelp(t *testing.T) {
 	if _, _, err := runCLI(t, []string{"approval", "approve", "apr_1", "--endpoint", server.URL}, ""); err == nil || !strings.Contains(err.Error(), "positive revision") {
 		t.Fatalf("expected missing positive revision error, got: %v", err)
 	}
-	if putCalled {
+	if putCalled.Load() {
 		t.Fatal("PUT should not be called when GET response has non-positive revision")
 	}
 }

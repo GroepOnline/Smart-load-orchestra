@@ -163,7 +163,7 @@ func withGeneratedKeyHint(err error, key string, generated, dryRun bool) error {
 	}
 	var statusErr *httpStatusError
 	if errors.As(err, &statusErr) {
-		if statusErr.statusCode != http.StatusTooManyRequests && statusErr.statusCode < http.StatusInternalServerError {
+		if statusErr.statusCode != http.StatusTooManyRequests && statusErr.statusCode != http.StatusRequestTimeout && statusErr.statusCode < http.StatusInternalServerError {
 			return err
 		}
 	}

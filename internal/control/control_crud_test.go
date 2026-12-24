@@ -444,7 +444,7 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 	// Illegal terminal -> terminal transition rejected with 409
 	aprBad := apr
 	aprBad.Status = domain.ApprovalRejected
-	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, aprBad); err == nil {
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions(`"rev-2"`), aprBad); err == nil {
 		t.Fatal("expected 409 on illegal approval transition")
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
 		t.Fatalf("err=%v, want 409", err)

@@ -611,7 +611,7 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	}
 	aprPending := apr
 	aprPending.Status = "bogus"
-	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, aprPending); err == nil {
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions(`"rev-1"`), aprPending); err == nil {
 		t.Fatal("expected 409 on bogus approval status transition")
 	}
 

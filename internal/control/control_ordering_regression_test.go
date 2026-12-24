@@ -536,6 +536,20 @@ func TestPutApprovalRequiresReviewerScopeAndBindsReviewer(t *testing.T) {
 	if rev != 2 || updated.Reviewer == nil || *updated.Reviewer != "reviewer-1" {
 		t.Fatalf("approved reviewer=%v rev=%d", updated.Reviewer, rev)
 	}
+	// An unauthorized caller attempting an illegal transition must receive 403
+	// Forbidden rather than 409 Conflict so current approval state is not leaked.
+	illegal := updated
+	illegal.Status = domain.ApprovalRejected
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}, Reviewer: "reviewer-1"}, illegal); err == nil {
+		t.Fatal("expected illegal transition without reviewer scope to be forbidden")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 403 || ce.Code != ErrCodeForbidden {
+		t.Fatalf("err=%v, want 403 ERR_FORBIDDEN", err)
+	}
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, illegal); err == nil {
+		t.Fatal("expected illegal transition without authenticated reviewer to be forbidden")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 403 || ce.Code != ErrCodeForbidden {
+		t.Fatalf("err=%v, want 403 ERR_FORBIDDEN", err)
+	}
 }
 
 func TestPutApprovalRejectsActionAndResourceMutation(t *testing.T) {
@@ -636,7 +650,7 @@ func TestPutApprovalPreservesServiceOwnedConsumption(t *testing.T) {
 	}
 	attempt := consumed
 	attempt.Consumption = nil
-	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr("\"rev-" + strconv.FormatInt(rev, 10) + "\"")}}, attempt); err == nil {
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions("\"rev-"+strconv.FormatInt(rev, 10)+"\""), attempt); err == nil {
 		t.Fatal("expected 409 conflict when mutating consumed approval")
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 || ce.Code != ErrCodeStateConflict {
 		t.Fatalf("err=%v, want 409 ERR_STATE_CONFLICT", err)

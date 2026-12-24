@@ -319,6 +319,28 @@ func TestSystemActionReplayHintsOnServerAndWriteErrors(t *testing.T) {
 		t.Fatalf("explicit-key 500 error = %v; want 500 without generated key hint", err)
 	}
 
+	// 408 Request Timeout must also surface the generated Idempotency-Key for safe replay.
+	err408Server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		lastKey = r.Header.Get("Idempotency-Key")
+		mu.Unlock()
+		w.WriteHeader(http.StatusRequestTimeout)
+		_, _ = io.WriteString(w, `{"title":"Request Timeout","detail":"request timed out before completion"}`)
+	}))
+	defer err408Server.Close()
+
+	_, _, err = runCLI(t, []string{"system", "pause", "sys_01", "--endpoint", err408Server.URL}, "")
+	wantHint = "retry safely with --idempotency-key " + getLastKey()
+	if err == nil || !strings.Contains(err.Error(), "408") || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("408 timeout error = %v; want 408 with %q", err, wantHint)
+	}
+	_, _, err = runCLI(t, []string{"system", "pause", "sys_01", "--idempotency-key", "pause-408-k1", "--endpoint", err408Server.URL}, "")
+	if err == nil || !strings.Contains(err.Error(), "408") ||
+		strings.Contains(err.Error(), "--idempotency-key cli-pause-") ||
+		strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("explicit-key 408 error = %v; want 408 without generated key hint", err)
+	}
+
 	// Failing stdout write on an accepted action must surface the generated Idempotency-Key.
 	okServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()

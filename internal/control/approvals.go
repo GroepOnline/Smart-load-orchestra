@@ -33,6 +33,12 @@ func (s *Service) PutApproval(ctx context.Context, id string, opts MutateOptions
 	if err := domain.ValidateEntityID(domain.KindApproval, id); err != nil {
 		return domain.Approval{}, 0, badRequest(err.Error(), err)
 	}
+	if opts.Reviewer == "" {
+		return domain.Approval{}, 0, forbidden("approval decisions require an authenticated reviewer")
+	}
+	if !s.cfg.ApprovalPolicy.AllowsReviewer(opts.Scopes) {
+		return domain.Approval{}, 0, forbidden("principal lacks an approval-reviewer scope")
+	}
 	prev, _, err := getEntity[domain.Approval](ctx, s, domain.KindApproval, id)
 	if err != nil {
 		return domain.Approval{}, 0, err
@@ -58,12 +64,6 @@ func (s *Service) PutApproval(ctx context.Context, id string, opts MutateOptions
 	}
 	if err := check.Apply(ev); err != nil {
 		return domain.Approval{}, 0, translateError(err)
-	}
-	if opts.Reviewer == "" {
-		return domain.Approval{}, 0, forbidden("approval decisions require an authenticated reviewer")
-	}
-	if !s.cfg.ApprovalPolicy.AllowsReviewer(opts.Scopes) {
-		return domain.Approval{}, 0, forbidden("principal lacks an approval-reviewer scope")
 	}
 	a.Reviewer = &opts.Reviewer
 	// Consumption is service-owned. A caller can no more unspend an approval
