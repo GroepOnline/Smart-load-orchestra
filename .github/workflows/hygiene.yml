@@ -66,15 +66,20 @@ jobs:
       - name: Secret scanning (gitleaks)
         env:
           BASE_REF: ${{ github.base_ref }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
           # Only judge the commits this change adds. fetch-depth: 0 leaves every
-          # branch in the clone, and an unscoped scan fails a pull request for a
-          # secret that lives on an unrelated branch.
+          # branch in the clone, and an unscoped scan fails a pull request or
+          # merge_group for a secret that lives on an unrelated branch or in
+          # older history.
           range=""
           if [ -n "${BASE_REF}" ] && git rev-parse --verify --quiet "origin/${BASE_REF}" >/dev/null; then
             range="origin/${BASE_REF}..HEAD"
+          elif [ -n "${MERGE_GROUP_BASE_SHA}" ] && [ "${MERGE_GROUP_BASE_SHA}" != "0000000000000000000000000000000000000000" ] \
+            && git rev-parse --verify --quiet "${MERGE_GROUP_BASE_SHA}^{commit}" >/dev/null; then
+            range="${MERGE_GROUP_BASE_SHA}..HEAD"
           elif [ -n "${BEFORE_SHA}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ] \
             && git rev-parse --verify --quiet "${BEFORE_SHA}^{commit}" >/dev/null; then
             range="${BEFORE_SHA}..HEAD"

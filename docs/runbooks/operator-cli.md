@@ -26,6 +26,10 @@ chef-cli attempt <attempt-id>
 chef-cli logs <attempt-id>
 chef-cli logs <attempt-id> --all
 chef-cli logs <attempt-id> --follow --json
+chef-cli artifacts list <attempt-id>
+chef-cli artifacts list <attempt-id> --all
+chef-cli artifacts download <attempt-id> --output ./artifacts/
+chef-cli artifacts download <attempt-id> --path reports/junit.xml --output ./artifacts/
 chef-cli enrollment list --status pending
 chef-cli enrollment <enrollment-id>
 chef-cli enrollment approve <enrollment-id> --system-id <system-id> --preflight
@@ -35,6 +39,8 @@ chef-cli system reject <system-id> --if-match rev-<revision>
 ```
 
 One-shot `chef-cli logs <attempt-id>` and `chef-cli logs <attempt-id> --all` emit JSON (with `--all` following `next_cursor` to return one consolidated JSON document). `chef-cli logs <attempt-id> --follow` streams plain-text log lines by default; pass `--json` (`--follow --json`) to stream newline-delimited JSON (JSONL) records containing `offset` and `message`. `--all` and `--follow` cannot be combined.
+
+`chef-cli artifacts list <attempt-id>` returns one page of attempt artifacts as JSON (add `--all` to follow `next_cursor` with retry backoff on transient errors). `chef-cli artifacts download <attempt-id>` downloads either a single artifact (`--path <artifact-path>`) or all attempt artifacts into `--output` (a trailing `/` on `--output` always treats the destination as a directory, even when it does not exist yet). Transient HTTP 429, HTTP 5xx, and transport errors are retried with bounded backoff, and presigned URL query strings are redacted from transport errors. On partial batch failure or `SIGINT`, `chef-cli artifacts download` still writes a JSON checkpoint report to stdout (`attempt_id`, completed `items`, `failed`, `canceled`, and `remaining_paths`) before exiting non-zero.
 
 A non-2xx server response is an error. Authentication and authorization failures are never converted into successful output.
 
