@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,15 +33,33 @@ func testSecrets(_ context.Context, _ []string) ([]string, error) {
 
 type fakeSlotProvider struct {
 	redisstore.SlotClientProvider
-	mu     sync.RWMutex
-	hashes map[string]map[string]string
-	runs   []recordedScriptRun
+	mu          sync.RWMutex
+	hashes      map[string]map[string]string
+	zsets       map[string]map[string]struct{}
+	runs        []recordedScriptRun
+	backfillErr error
+	hvalsCalls  int64
+	zrangeCalls int64
+	hmgetCalls  int64
+	hlenCalls   int64
+	existsCalls int64
+	bytesRead   int64
 }
 
 type recordedScriptRun struct {
 	script string
 	keys   []string
 	pin    redisstore.Pin
+}
+
+func (p *fakeSlotProvider) ensureZSet(key string) map[string]struct{} {
+	if p.zsets == nil {
+		p.zsets = make(map[string]map[string]struct{})
+	}
+	if p.zsets[key] == nil {
+		p.zsets[key] = make(map[string]struct{})
+	}
+	return p.zsets[key]
 }
 
 func (p *fakeSlotProvider) Run(_ context.Context, script *redisstore.Script, keys []string, args []any, pin redisstore.Pin) (any, error) {
@@ -49,20 +69,47 @@ func (p *fakeSlotProvider) Run(_ context.Context, script *redisstore.Script, key
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.runs = append(p.runs, recordedScriptRun{script: script.Name, keys: append([]string(nil), keys...), pin: pin})
-	if len(keys) != 1 || len(args) < 1 {
+	if len(keys) < 1 || len(args) < 1 {
 		return nil, errors.New("bad script invocation")
 	}
 	key := keys[0]
+	if p.hashes == nil {
+		p.hashes = make(map[string]map[string]string)
+	}
 	if p.hashes[key] == nil {
 		p.hashes[key] = make(map[string]string)
 	}
 	id, _ := args[0].(string)
 	switch script.Name {
 	case redisstore.ControlWebhookDLQPut.Name:
+		if len(keys) != 3 || len(args) != 3 || keys[1] != key+":idx" || keys[2] != key+":idx:ready" {
+			return nil, errors.New("bad dlq put script invocation")
+		}
+		wasEmpty := len(p.hashes[key]) == 0
 		raw, _ := args[1].(string)
+		member, _ := args[2].(string)
+		if prevRaw, ok := p.hashes[key][id]; ok {
+			var prev DeadLetter
+			if err := json.Unmarshal([]byte(prevRaw), &prev); err == nil {
+				prevMember := formatDeadLetterIndexMember(prev.FirstFailedAt, id)
+				if prevMember != member && p.zsets[keys[1]] != nil {
+					delete(p.zsets[keys[1]], prevMember)
+				}
+			}
+		}
 		p.hashes[key][id] = raw
+		p.ensureZSet(keys[1])[member] = struct{}{}
+		if wasEmpty {
+			if p.hashes[keys[2]] == nil {
+				p.hashes[keys[2]] = make(map[string]string)
+			}
+			p.hashes[keys[2]]["v"] = "1"
+		}
 		return int64(1), nil
 	case redisstore.ControlWebhookDLQUpdate.Name:
+		if len(keys) != 1 || len(args) != 4 {
+			return nil, errors.New("bad dlq update script invocation")
+		}
 		raw, ok := p.hashes[key][id]
 		if !ok {
 			return int64(0), nil
@@ -86,11 +133,47 @@ func (p *fakeSlotProvider) Run(_ context.Context, script *redisstore.Script, key
 		p.hashes[key][id] = string(updated)
 		return int64(1), nil
 	case redisstore.ControlWebhookDLQDelete.Name:
-		if _, ok := p.hashes[key][id]; !ok {
-			return int64(0), nil
+		if len(keys) != 3 || len(args) != 1 || keys[1] != key+":idx" || keys[2] != key+":idx:ready" {
+			return nil, errors.New("bad dlq delete script invocation")
 		}
-		delete(p.hashes[key], id)
-		return int64(1), nil
+		prevRaw, ok := p.hashes[key][id]
+		deleted := int64(0)
+		if ok {
+			var prev DeadLetter
+			if err := json.Unmarshal([]byte(prevRaw), &prev); err == nil && p.zsets[keys[1]] != nil {
+				delete(p.zsets[keys[1]], formatDeadLetterIndexMember(prev.FirstFailedAt, id))
+			}
+			delete(p.hashes[key], id)
+			deleted = 1
+		}
+		if len(p.hashes[key]) == 0 {
+			delete(p.hashes, keys[2])
+		}
+		return deleted, nil
+	case redisstore.ControlWebhookDLQBackfill.Name:
+		if len(keys) != 3 || len(args) < 1 || (len(args)-1)%2 != 0 || keys[1] != key+":idx" || keys[2] != key+":idx:ready" {
+			return nil, errors.New("bad dlq backfill script invocation")
+		}
+		if p.backfillErr != nil {
+			return nil, p.backfillErr
+		}
+		markReady, _ := args[0].(string)
+		var indexed int64
+		for i := 1; i < len(args); i += 2 {
+			entryID, _ := args[i].(string)
+			member, _ := args[i+1].(string)
+			if _, ok := p.hashes[key][entryID]; ok {
+				p.ensureZSet(keys[1])[member] = struct{}{}
+				indexed++
+			}
+		}
+		if markReady == "1" && len(p.hashes[key]) > 0 {
+			if p.hashes[keys[2]] == nil {
+				p.hashes[keys[2]] = make(map[string]string)
+			}
+			p.hashes[keys[2]]["v"] = "1"
+		}
+		return indexed, nil
 	default:
 		return nil, errors.New("unexpected script " + script.Name)
 	}
@@ -114,28 +197,111 @@ func (c *fakeHashCmdable) HGet(_ context.Context, key, field string) *redis.Stri
 		cmd.SetErr(redis.Nil)
 		return cmd
 	}
+	atomic.AddInt64(&c.provider.bytesRead, int64(len(val)))
 	cmd.SetVal(val)
 	return cmd
 }
 
+func (c *fakeHashCmdable) HMGet(_ context.Context, key string, fields ...string) *redis.SliceCmd {
+	atomic.AddInt64(&c.provider.hmgetCalls, 1)
+	cmd := redis.NewSliceCmd(context.Background())
+	c.provider.mu.RLock()
+	h := c.provider.hashes[key]
+	out := make([]any, len(fields))
+	var n int64
+	for i, field := range fields {
+		if val, ok := h[field]; ok {
+			out[i] = val
+			n += int64(len(val))
+		}
+	}
+	c.provider.mu.RUnlock()
+	atomic.AddInt64(&c.provider.bytesRead, n)
+	cmd.SetVal(out)
+	return cmd
+}
+
 func (c *fakeHashCmdable) HVals(_ context.Context, key string) *redis.StringSliceCmd {
+	atomic.AddInt64(&c.provider.hvalsCalls, 1)
 	cmd := redis.NewStringSliceCmd(context.Background())
 	c.provider.mu.RLock()
 	out := make([]string, 0, len(c.provider.hashes[key]))
+	var n int64
 	for _, v := range c.provider.hashes[key] {
 		out = append(out, v)
+		n += int64(len(v))
 	}
 	c.provider.mu.RUnlock()
+	atomic.AddInt64(&c.provider.bytesRead, n)
 	cmd.SetVal(out)
 	return cmd
 }
 
 func (c *fakeHashCmdable) HLen(_ context.Context, key string) *redis.IntCmd {
+	atomic.AddInt64(&c.provider.hlenCalls, 1)
 	cmd := redis.NewIntCmd(context.Background())
 	c.provider.mu.RLock()
 	n := int64(len(c.provider.hashes[key]))
 	c.provider.mu.RUnlock()
 	cmd.SetVal(n)
+	return cmd
+}
+
+func (c *fakeHashCmdable) Exists(_ context.Context, keys ...string) *redis.IntCmd {
+	atomic.AddInt64(&c.provider.existsCalls, 1)
+	cmd := redis.NewIntCmd(context.Background())
+	c.provider.mu.RLock()
+	var n int64
+	for _, key := range keys {
+		if len(c.provider.hashes[key]) > 0 || len(c.provider.zsets[key]) > 0 {
+			n++
+		}
+	}
+	c.provider.mu.RUnlock()
+	cmd.SetVal(n)
+	return cmd
+}
+
+func (c *fakeHashCmdable) ZRangeArgs(_ context.Context, z redis.ZRangeArgs) *redis.StringSliceCmd {
+	atomic.AddInt64(&c.provider.zrangeCalls, 1)
+	cmd := redis.NewStringSliceCmd(context.Background())
+	c.provider.mu.RLock()
+	set := c.provider.zsets[z.Key]
+	members := make([]string, 0, len(set))
+	for m := range set {
+		members = append(members, m)
+	}
+	c.provider.mu.RUnlock()
+	slices.Sort(members)
+
+	startStr, _ := z.Start.(string)
+	filtered := make([]string, 0, len(members))
+	for _, m := range members {
+		if startStr == "-" || startStr == "" {
+			filtered = append(filtered, m)
+			continue
+		}
+		if strings.HasPrefix(startStr, "(") {
+			if m > startStr[1:] {
+				filtered = append(filtered, m)
+			}
+			continue
+		}
+		if strings.HasPrefix(startStr, "[") {
+			if m >= startStr[1:] {
+				filtered = append(filtered, m)
+			}
+		}
+	}
+	if z.Count > 0 && int64(len(filtered)) > z.Count {
+		filtered = filtered[:z.Count]
+	}
+	var n int64
+	for _, m := range filtered {
+		n += int64(len(m))
+	}
+	atomic.AddInt64(&c.provider.bytesRead, n)
+	cmd.SetVal(filtered)
 	return cmd
 }
 
@@ -379,8 +545,12 @@ func TestSubscriptionDispatcherDeliverAndReplay(t *testing.T) {
 		if run.script != want {
 			t.Fatalf("run[%d].script=%q, want %q", i, run.script, want)
 		}
-		if len(run.keys) != 1 || run.keys[0] != "{dlq:sub_1}" {
-			t.Fatalf("run[%d].keys=%v, want {dlq:sub_1}", i, run.keys)
+		wantKeys := []string{"{dlq:sub_1}", "{dlq:sub_1}:idx", "{dlq:sub_1}:idx:ready"}
+		if want == redisstore.ControlWebhookDLQUpdate.Name {
+			wantKeys = []string{"{dlq:sub_1}"}
+		}
+		if !slices.Equal(run.keys, wantKeys) {
+			t.Fatalf("run[%d].keys=%v, want %v", i, run.keys, wantKeys)
 		}
 		if run.pin != testDLQWritePin || !run.pin.Required() {
 			t.Fatalf("run[%d].pin=%+v, want required pin %+v", i, run.pin, testDLQWritePin)
@@ -836,4 +1006,443 @@ func TestSubscriptionDispatcherBreakerFailsFastForFailingReceiver(t *testing.T) 
 	if !strings.Contains(items[0].LastError, "circuit breaker open") {
 		t.Errorf("last error = %q; want the fail-fast attempt recorded", items[0].LastError)
 	}
+}
+
+func TestRedisDeadLetterQueueIndexedPaginationAndTieBreaks(t *testing.T) {
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	dlq, err := newRedisDeadLetterQueue(slots, "sub_idx", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	entries := []DeadLetter{
+		{ID: "evt_d", FirstFailedAt: base.Add(time.Second), LastFailedAt: base.Add(2 * time.Second)},
+		{ID: "evt_b", FirstFailedAt: base, LastFailedAt: base.Add(time.Second)},
+		{ID: "evt_c", FirstFailedAt: base.Add(500 * time.Nanosecond), LastFailedAt: base.Add(time.Second)},
+		{ID: "evt_a", FirstFailedAt: base, LastFailedAt: base.Add(time.Second)},
+	}
+	ctx := context.Background()
+	for _, entry := range entries {
+		if err := dlq.Put(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Overwriting evt_d with an earlier timestamp must remove its old ZSET member.
+	if err := dlq.Put(ctx, DeadLetter{ID: "evt_d", FirstFailedAt: base.Add(-time.Second), LastFailedAt: base}); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(slots.zsets["{dlq:sub_idx}:idx"]); got != 4 {
+		t.Fatalf("index cardinality after overwrite = %d, want 4", got)
+	}
+
+	var gotIDs []string
+	var cursor *DeadLetterCursor
+	for {
+		page, err := dlq.ListPage(ctx, cursor, 2)
+		if err != nil {
+			t.Fatalf("ListPage: %v", err)
+		}
+		if page.TotalDepth != 4 {
+			t.Fatalf("TotalDepth=%d, want 4", page.TotalDepth)
+		}
+		for _, item := range page.Items {
+			gotIDs = append(gotIDs, item.ID)
+		}
+		if !page.HasMore {
+			break
+		}
+		last := page.Items[len(page.Items)-1]
+		cursor = &DeadLetterCursor{FirstFailedAt: last.FirstFailedAt, ID: last.ID}
+	}
+	wantIDs := []string{"evt_d", "evt_a", "evt_b", "evt_c"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("indexed pagination order=%v, want %v", gotIDs, wantIDs)
+	}
+}
+
+func TestRedisDeadLetterQueueListPageStaleMembersAndLegacyFallback(t *testing.T) {
+	ctx := context.Background()
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	// Stale ZSET members whose hash fields were concurrently deleted are skipped.
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	dlq, err := newRedisDeadLetterQueue(slots, "sub_stale", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		if err := dlq.Put(ctx, DeadLetter{
+			ID:            fmt.Sprintf("evt_%02d", i),
+			FirstFailedAt: base.Add(time.Duration(i) * time.Second),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Simulate concurrent hash deletion leaving stale index entries for evt_01 and evt_02.
+	delete(slots.hashes["{dlq:sub_stale}"], "evt_01")
+	delete(slots.hashes["{dlq:sub_stale}"], "evt_02")
+
+	page1, err := dlq.ListPage(ctx, nil, 2)
+	if err != nil {
+		t.Fatalf("ListPage with stale members: %v", err)
+	}
+	if page1.TotalDepth != 3 || !page1.HasMore || len(page1.Items) != 2 || page1.Items[0].ID != "evt_00" || page1.Items[1].ID != "evt_03" {
+		t.Fatalf("page1=%+v, want [evt_00 evt_03] HasMore=true TotalDepth=3", page1)
+	}
+	page2, err := dlq.ListPage(ctx, &DeadLetterCursor{FirstFailedAt: page1.Items[1].FirstFailedAt, ID: page1.Items[1].ID}, 2)
+	if err != nil {
+		t.Fatalf("page2: %v", err)
+	}
+	if page2.HasMore || len(page2.Items) != 1 || page2.Items[0].ID != "evt_04" {
+		t.Fatalf("page2=%+v, want [evt_04] HasMore=false", page2)
+	}
+
+	// Legacy fallback: hash exists with entries, but {dlq:<subId>}:idx does not exist.
+	legacySlots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	legacyDLQ, err := newRedisDeadLetterQueue(legacySlots, "sub_legacy", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacySlots.hashes["{dlq:sub_legacy}"] = make(map[string]string)
+	for _, entry := range []DeadLetter{
+		{ID: "evt_b", FirstFailedAt: base.Add(time.Second)},
+		{ID: "evt_a", FirstFailedAt: base},
+		{ID: "evt_c", FirstFailedAt: base.Add(2 * time.Second)},
+	} {
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacySlots.hashes["{dlq:sub_legacy}"][entry.ID] = string(raw)
+	}
+	lp1, err := legacyDLQ.ListPage(ctx, nil, 2)
+	if err != nil {
+		t.Fatalf("legacy page1: %v", err)
+	}
+	if lp1.TotalDepth != 3 || !lp1.HasMore || len(lp1.Items) != 2 || lp1.Items[0].ID != "evt_a" || lp1.Items[1].ID != "evt_b" {
+		t.Fatalf("legacy page1=%+v", lp1)
+	}
+	lp2, err := legacyDLQ.ListPage(ctx, &DeadLetterCursor{FirstFailedAt: lp1.Items[1].FirstFailedAt, ID: lp1.Items[1].ID}, 2)
+	if err != nil {
+		t.Fatalf("legacy page2: %v", err)
+	}
+	if lp2.TotalDepth != 3 || lp2.HasMore || len(lp2.Items) != 1 || lp2.Items[0].ID != "evt_c" {
+		t.Fatalf("legacy page2=%+v", lp2)
+	}
+}
+
+func TestListSubscriptionPageBoundedCommandsZeroHVals(t *testing.T) {
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	dlq, err := newRedisDeadLetterQueue(slots, "sub_bounded", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for i := range 50 {
+		if err := dlq.Put(ctx, DeadLetter{
+			ID:            fmt.Sprintf("evt_%03d", i),
+			Endpoint:      "https://hook.example/events",
+			EventType:     "job.failed",
+			Payload:       bytes.Repeat([]byte("x"), 256),
+			FirstFailedAt: base.Add(time.Duration(i) * time.Millisecond),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("unexpected request")
+	})
+	disp, err := NewSubscriptionDispatcherWithClient(client, testSecrets, slots, testDLQWritePin, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	page, err := disp.ListSubscriptionPage(ctx, "sub_bounded", nil, 20)
+	if err != nil {
+		t.Fatalf("ListSubscriptionPage: %v", err)
+	}
+	if page.TotalDepth != 50 || len(page.Items) != 20 || !page.HasMore {
+		t.Fatalf("page=%+v", page)
+	}
+	if got := atomic.LoadInt64(&slots.hvalsCalls); got != 0 {
+		t.Fatalf("HVALS calls=%d, want 0 on indexed queue", got)
+	}
+	if got := atomic.LoadInt64(&slots.hlenCalls); got != 1 {
+		t.Fatalf("HLEN calls=%d, want 1", got)
+	}
+	if got := atomic.LoadInt64(&slots.zrangeCalls); got != 1 {
+		t.Fatalf("ZRANGE calls=%d, want 1", got)
+	}
+	if got := atomic.LoadInt64(&slots.hmgetCalls); got != 1 {
+		t.Fatalf("HMGET calls=%d, want 1", got)
+	}
+	if _, err := disp.ListSubscriptionPage(ctx, "sub_bounded", nil, 0); err == nil {
+		t.Fatal("expected error for non-positive limit")
+	}
+}
+
+func seedLegacyDLQHash(t *testing.T, slots *fakeSlotProvider, subID string, entries []DeadLetter) {
+	t.Helper()
+	key, err := redisstore.DeadLetterKey(subID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slots.hashes == nil {
+		slots.hashes = make(map[string]map[string]string)
+	}
+	slots.hashes[key] = make(map[string]string, len(entries))
+	for _, entry := range entries {
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slots.hashes[key][entry.ID] = string(raw)
+	}
+}
+
+func collectAllDeadLetterIDs(t *testing.T, dlq *redisDeadLetterQueue, pageSize, wantTotal int) []string {
+	t.Helper()
+	ctx := context.Background()
+	var gotIDs []string
+	var cursor *DeadLetterCursor
+	for {
+		page, err := dlq.ListPage(ctx, cursor, pageSize)
+		if err != nil {
+			t.Fatalf("ListPage: %v", err)
+		}
+		if page.TotalDepth != wantTotal {
+			t.Fatalf("TotalDepth=%d, want %d", page.TotalDepth, wantTotal)
+		}
+		for _, item := range page.Items {
+			gotIDs = append(gotIDs, item.ID)
+		}
+		if !page.HasMore {
+			break
+		}
+		last := page.Items[len(page.Items)-1]
+		cursor = &DeadLetterCursor{FirstFailedAt: last.FirstFailedAt, ID: last.ID}
+	}
+	return gotIDs
+}
+
+func TestRedisDeadLetterQueueLegacyHashPutAndLazyBackfill(t *testing.T) {
+	ctx := context.Background()
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	dlq, err := newRedisDeadLetterQueue(slots, "sub_upgrade", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed N=3 pre-existing legacy hash entries with no ZSET and no readiness marker.
+	seedLegacyDLQHash(t, slots, "sub_upgrade", []DeadLetter{
+		{ID: "evt_02", FirstFailedAt: base.Add(2 * time.Second)},
+		{ID: "evt_00", FirstFailedAt: base},
+		{ID: "evt_01", FirstFailedAt: base.Add(time.Second)},
+	})
+
+	// One post-upgrade Put adds evt_03 to hash and ZSET without setting the readiness marker.
+	if err := dlq.Put(ctx, DeadLetter{ID: "evt_03", FirstFailedAt: base.Add(3 * time.Second)}); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	if len(slots.hashes["{dlq:sub_upgrade}:idx:ready"]) != 0 {
+		t.Fatalf("Put on non-empty legacy hash must not set readiness marker")
+	}
+
+	// First full pagination pass triggers one lazy backfill under WAITAOF and returns all N+1 entries oldest-first.
+	gotIDs := collectAllDeadLetterIDs(t, dlq, 2, 4)
+	wantIDs := []string{"evt_00", "evt_01", "evt_02", "evt_03"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("first pagination order=%v, want %v", gotIDs, wantIDs)
+	}
+	if len(slots.hashes["{dlq:sub_upgrade}:idx:ready"]) == 0 {
+		t.Fatalf("readiness marker was not set after lazy backfill")
+	}
+	if got := atomic.LoadInt64(&slots.hvalsCalls); got != 1 {
+		t.Fatalf("HVALS calls after first pagination=%d, want 1 (single backfill)", got)
+	}
+	var backfillRuns int
+	for _, run := range slots.runs {
+		if run.script == redisstore.ControlWebhookDLQBackfill.Name {
+			backfillRuns++
+			if run.pin != testDLQWritePin || !run.pin.Required() {
+				t.Fatalf("backfill pin=%+v, want required pin %+v", run.pin, testDLQWritePin)
+			}
+		}
+	}
+	if backfillRuns != 1 {
+		t.Fatalf("backfill runs=%d, want 1", backfillRuns)
+	}
+
+	// Subsequent paged reads use listIndexedPage with zero HVALS calls.
+	atomic.StoreInt64(&slots.hvalsCalls, 0)
+	gotIDs2 := collectAllDeadLetterIDs(t, dlq, 2, 4)
+	if !slices.Equal(gotIDs2, wantIDs) {
+		t.Fatalf("second pagination order=%v, want %v", gotIDs2, wantIDs)
+	}
+	if got := atomic.LoadInt64(&slots.hvalsCalls); got != 0 {
+		t.Fatalf("HVALS calls on ready queue=%d, want 0", got)
+	}
+}
+
+func TestRedisDeadLetterQueueSelfHealsPartialIndex(t *testing.T) {
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	dlq, err := newRedisDeadLetterQueue(slots, "sub_partial", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate pre-existing partial-index corruption: 4 hash entries, only evt_03 in ZSET, no readiness marker.
+	seedLegacyDLQHash(t, slots, "sub_partial", []DeadLetter{
+		{ID: "evt_00", FirstFailedAt: base},
+		{ID: "evt_01", FirstFailedAt: base.Add(time.Second)},
+		{ID: "evt_02", FirstFailedAt: base.Add(2 * time.Second)},
+		{ID: "evt_03", FirstFailedAt: base.Add(3 * time.Second)},
+	})
+	slots.ensureZSet("{dlq:sub_partial}:idx")[formatDeadLetterIndexMember(base.Add(3*time.Second), "evt_03")] = struct{}{}
+
+	gotIDs := collectAllDeadLetterIDs(t, dlq, 2, 4)
+	wantIDs := []string{"evt_00", "evt_01", "evt_02", "evt_03"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("self-healed pagination order=%v, want %v", gotIDs, wantIDs)
+	}
+	if len(slots.hashes["{dlq:sub_partial}:idx:ready"]) == 0 {
+		t.Fatalf("readiness marker was not set after self-healing partial index")
+	}
+
+	atomic.StoreInt64(&slots.hvalsCalls, 0)
+	gotIDs2 := collectAllDeadLetterIDs(t, dlq, 2, 4)
+	if !slices.Equal(gotIDs2, wantIDs) {
+		t.Fatalf("post-heal pagination order=%v, want %v", gotIDs2, wantIDs)
+	}
+	if got := atomic.LoadInt64(&slots.hvalsCalls); got != 0 {
+		t.Fatalf("HVALS calls after self-heal=%d, want 0", got)
+	}
+}
+
+func TestRedisDeadLetterQueueBackfillFailureFallsBackToLegacy(t *testing.T) {
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	slots := &fakeSlotProvider{
+		hashes:      make(map[string]map[string]string),
+		backfillErr: errors.New("waitaof timeout"),
+	}
+	dlq, err := newRedisDeadLetterQueue(slots, "sub_fallback", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedLegacyDLQHash(t, slots, "sub_fallback", []DeadLetter{
+		{ID: "evt_02", FirstFailedAt: base.Add(2 * time.Second)},
+		{ID: "evt_00", FirstFailedAt: base},
+		{ID: "evt_01", FirstFailedAt: base.Add(time.Second)},
+	})
+
+	// Even when backfill write fails, ListPage returns complete oldest-first pages without setting readiness.
+	gotIDs := collectAllDeadLetterIDs(t, dlq, 2, 3)
+	wantIDs := []string{"evt_00", "evt_01", "evt_02"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("fallback pagination order=%v, want %v", gotIDs, wantIDs)
+	}
+	if len(slots.hashes["{dlq:sub_fallback}:idx:ready"]) != 0 {
+		t.Fatalf("readiness marker must remain unset when backfill fails")
+	}
+}
+
+func TestRedisDeadLetterQueueDeleteFinalEntryClearsReadinessMarker(t *testing.T) {
+	ctx := context.Background()
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	dlq, err := newRedisDeadLetterQueue(slots, "sub_cleanup", testDLQWritePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dlq.Put(ctx, DeadLetter{ID: "evt_00", FirstFailedAt: base}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dlq.Put(ctx, DeadLetter{ID: "evt_01", FirstFailedAt: base.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(slots.hashes["{dlq:sub_cleanup}:idx:ready"]) == 0 {
+		t.Fatalf("new subscription first Put must set readiness marker")
+	}
+	// Deleting non-final entry keeps readiness marker.
+	if err := dlq.Delete(ctx, "evt_00"); err != nil {
+		t.Fatal(err)
+	}
+	if len(slots.hashes["{dlq:sub_cleanup}:idx:ready"]) == 0 {
+		t.Fatalf("deleting non-final entry must preserve readiness marker")
+	}
+	// Deleting final entry clears readiness marker.
+	if err := dlq.Delete(ctx, "evt_01"); err != nil {
+		t.Fatal(err)
+	}
+	if len(slots.hashes["{dlq:sub_cleanup}:idx:ready"]) != 0 {
+		t.Fatalf("deleting final entry must clear readiness marker")
+	}
+}
+
+func BenchmarkDeadLetterListPageVsList(b *testing.B) {
+	const (
+		entryCount = 2000
+		pageLimit  = 20
+	)
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	dlq, err := newRedisDeadLetterQueue(slots, "sub_bench", testDLQWritePin)
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	payload := bytes.Repeat([]byte("a"), 1024)
+	for i := range entryCount {
+		if err := dlq.Put(ctx, DeadLetter{
+			ID:            fmt.Sprintf("evt_%04d", i),
+			Endpoint:      "https://hook.example/events",
+			EventType:     "job.failed",
+			Payload:       payload,
+			StatusCode:    503,
+			LastError:     "503 unavailable",
+			Attempts:      3,
+			FirstFailedAt: base.Add(time.Duration(i) * time.Millisecond),
+			LastFailedAt:  base.Add(time.Duration(i)*time.Millisecond + time.Second),
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	b.Run("IndexedListPage_2000x20", func(b *testing.B) {
+		atomic.StoreInt64(&slots.bytesRead, 0)
+		b.ResetTimer()
+		for b.Loop() {
+			var cursor *DeadLetterCursor
+			for {
+				page, err := dlq.ListPage(ctx, cursor, pageLimit)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if !page.HasMore {
+					break
+				}
+				last := page.Items[len(page.Items)-1]
+				cursor = &DeadLetterCursor{FirstFailedAt: last.FirstFailedAt, ID: last.ID}
+			}
+		}
+		b.ReportMetric(float64(atomic.LoadInt64(&slots.bytesRead))/float64(b.N), "valkey-bytes/op")
+	})
+
+	b.Run("LegacyFullList_2000x20", func(b *testing.B) {
+		atomic.StoreInt64(&slots.bytesRead, 0)
+		b.ResetTimer()
+		for b.Loop() {
+			for pageIdx := 0; pageIdx < entryCount/pageLimit; pageIdx++ {
+				if _, err := dlq.List(ctx); err != nil {
+					b.Fatal(err)
+				}
+			}
+		}
+		b.ReportMetric(float64(atomic.LoadInt64(&slots.bytesRead))/float64(b.N), "valkey-bytes/op")
+	})
 }
