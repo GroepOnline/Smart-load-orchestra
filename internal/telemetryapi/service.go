@@ -27,6 +27,8 @@ type Config struct {
 	StreamPollInterval     time.Duration
 	MutationIdempotencyTTL time.Duration
 	MaxBodyBytes           int64
+	LedgerMaxEntries       int64
+	LedgerMinRetention     time.Duration
 }
 
 func (c Config) validate() error {
@@ -48,6 +50,12 @@ func (c Config) validate() error {
 	if c.MaxBodyBytes < 1 {
 		return errors.New("telemetryapi: max body bytes must be positive")
 	}
+	if c.LedgerMaxEntries < 0 {
+		return errors.New("telemetryapi: ledger max entries must be non-negative")
+	}
+	if c.LedgerMinRetention < 0 {
+		return errors.New("telemetryapi: ledger min retention must be non-negative")
+	}
 	return nil
 }
 
@@ -64,6 +72,7 @@ type LogReader interface {
 // LedgerReader reads immutable settled reservation records for one budget.
 type LedgerReader interface {
 	Settled(ctx context.Context, budgetID string) (map[string]string, error)
+	SettledPage(ctx context.Context, budgetID, afterMember string, limit int) ([]SettledEntry, bool, error)
 }
 
 func NewRedisTicketStore(slots redisstore.SlotClientProvider, tenant string, clock domain.Clock) (TicketStore, error) {
@@ -711,42 +720,7 @@ func (s *Service) Overview(ctx context.Context) (telemetryhttp.Overview, error) 
 }
 
 func (s *Service) ListLedger(ctx context.Context, cursor *string) (page[telemetryhttp.LedgerRecord], error) {
-	start := ""
-	if cursor != nil {
-		start = *cursor
-	}
-	raws, next, err := s.deps.Entities.Scan(ctx, domain.KindBudget, start, s.cfg.PageLimit)
-	if err != nil {
-		return page[telemetryhttp.LedgerRecord]{}, err
-	}
-	items := make([]telemetryhttp.LedgerRecord, 0)
-	for _, raw := range raws {
-		var budget domain.Budget
-		if err := json.Unmarshal(raw, &budget); err != nil {
-			return page[telemetryhttp.LedgerRecord]{}, fmt.Errorf("telemetryapi: decode budget: %w", err)
-		}
-		settled, err := s.deps.Ledger.Settled(ctx, budget.ID)
-		if err != nil {
-			return page[telemetryhttp.LedgerRecord]{}, fmt.Errorf("telemetryapi: read ledger: %w", err)
-		}
-		ids := make([]string, 0, len(settled))
-		for id := range settled {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			units, err := strconv.Atoi(settled[id])
-			if err != nil {
-				continue
-			}
-			items = append(items, telemetryhttp.LedgerRecord{BudgetId: budget.ID, ItemId: id, Units: units, OccurredAt: budget.UpdatedAt})
-		}
-	}
-	var nextp *string
-	if next != "" {
-		nextp = &next
-	}
-	return page[telemetryhttp.LedgerRecord]{Items: items, Next: nextp}, nil
+	return s.listLedger(ctx, cursor)
 }
 
 func translateError(err error) error {
