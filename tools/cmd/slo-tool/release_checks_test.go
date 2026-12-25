@@ -185,47 +185,241 @@ func TestVerifyDiskBudgetDefersPruneWhenSiblingLeaseActive(t *testing.T) {
 	diskStep := findStep(t, jobSteps(t, vJobs["native-amd64"]), "Keep Go cache inside runner disk budget")
 	script, _ := diskStep["run"].(string)
 
-	tmp := t.TempDir()
-	cacheDir := filepath.Join(tmp, "cache")
-	_ = os.MkdirAll(filepath.Join(cacheDir, "go-build"), 0o755)
-	_ = os.MkdirAll(filepath.Join(cacheDir, ".active-jobs"), 0o755)
-	ownLease := filepath.Join(cacheDir, ".active-jobs", "1-1-native-amd64.lease")
-	siblingLease := filepath.Join(cacheDir, ".active-jobs", "1-1-verify-cluster.lease")
-	_ = os.WriteFile(ownLease, []byte("1"), 0o644)
-	_ = os.WriteFile(siblingLease, []byte("1"), 0o644)
-
-	fakeBin := filepath.Join(tmp, "bin")
-	_ = os.MkdirAll(fakeBin, 0o755)
-	goLog := filepath.Join(tmp, "go.log")
-	_ = os.WriteFile(filepath.Join(fakeBin, "df"), []byte("#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 11000 9000 55% /'\n"), 0o755)
-	_ = os.WriteFile(filepath.Join(fakeBin, "go"), []byte("#!/usr/bin/env bash\necho \"$*\" >> '"+goLog+"'\n"), 0o755)
-
-	env := []string{
-		"PATH=" + fakeBin + ":/usr/bin:/bin",
-		"SLO_SHARED_CACHE_DIR=" + cacheDir,
-		"SLO_CACHE_LEASE_FILE=" + ownLease,
-		"GOCACHE=" + filepath.Join(cacheDir, "go-build"),
-		"VERIFY_RUNNER_CACHE_BUDGET_MIB=12288",
-		"VERIFY_RUNNER_MIN_FREE_MIB=8192",
-	}
-	cmd1 := exec.Command("bash", "-euo", "pipefail", "-c", script)
-	cmd1.Env = env
-	if out, err := cmd1.CombinedOutput(); err != nil {
-		t.Fatalf("disk budget script with sibling lease failed: %v\n%s", err, out)
-	}
-	if _, err := os.Stat(goLog); err == nil {
-		t.Fatal("go clean must not run while a sibling lease is active")
+	type diskBudgetResult struct {
+		exitCode    int
+		output      string
+		goCalls     []string
+		dockerCalls []string
 	}
 
-	_ = os.Remove(siblingLease)
-	cmd2 := exec.Command("bash", "-euo", "pipefail", "-c", script)
-	cmd2.Env = env
-	if out, err := cmd2.CombinedOutput(); err != nil {
-		t.Fatalf("disk budget script without sibling lease failed: %v\n%s", err, out)
+	readLines := func(path string) []string {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed == "" {
+			return nil
+		}
+		return strings.Split(trimmed, "\n")
 	}
-	rawLog, err := os.ReadFile(goLog)
-	if err != nil || !strings.Contains(string(rawLog), "clean -cache") {
-		t.Fatalf("expected go clean -cache after sibling lease removed, got %q (err=%v)", string(rawLog), err)
+
+	runDiskBudget := func(t *testing.T, withSiblingLease bool, dfScript, dockerScript string) diskBudgetResult {
+		t.Helper()
+		tmp := t.TempDir()
+		cacheDir := filepath.Join(tmp, "cache")
+		if err := os.MkdirAll(filepath.Join(cacheDir, "go-build"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(cacheDir, ".active-jobs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ownLease := filepath.Join(cacheDir, ".active-jobs", "1-1-native-amd64.lease")
+		if err := os.WriteFile(ownLease, []byte("1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if withSiblingLease {
+			siblingLease := filepath.Join(cacheDir, ".active-jobs", "1-1-verify-cluster.lease")
+			if err := os.WriteFile(siblingLease, []byte("1"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		fakeBin := filepath.Join(tmp, "bin")
+		if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		goLog := filepath.Join(tmp, "go.log")
+		dockerLog := filepath.Join(tmp, "docker.log")
+		stateFile := filepath.Join(tmp, "avail_mib")
+		if err := os.WriteFile(filepath.Join(fakeBin, "df"), []byte(dfScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		goStub := "#!/usr/bin/env bash\necho \"$*\" >> \"$GO_LOG\"\n"
+		if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(goStub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if dockerScript != "" {
+			if err := os.WriteFile(filepath.Join(fakeBin, "docker"), []byte(dockerScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", script)
+		cmd.Env = []string{
+			"PATH=" + fakeBin + ":/usr/bin:/bin",
+			"SLO_SHARED_CACHE_DIR=" + cacheDir,
+			"SLO_CACHE_LEASE_FILE=" + ownLease,
+			"GOCACHE=" + filepath.Join(cacheDir, "go-build"),
+			"VERIFY_RUNNER_CACHE_BUDGET_MIB=12288",
+			"VERIFY_RUNNER_MIN_FREE_MIB=8192",
+			"GO_LOG=" + goLog,
+			"DOCKER_LOG=" + dockerLog,
+			"AVAIL_STATE_FILE=" + stateFile,
+		}
+		out, err := cmd.CombinedOutput()
+		rc := 0
+		if err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				rc = ee.ExitCode()
+			} else {
+				t.Fatalf("exec disk budget script: %v", err)
+			}
+		}
+		return diskBudgetResult{
+			exitCode:    rc,
+			output:      string(out),
+			goCalls:     readLines(goLog),
+			dockerCalls: readLines(dockerLog),
+		}
+	}
+
+	const statefulDF = "#!/usr/bin/env bash\n" +
+		"avail=\"$(cat \"$AVAIL_STATE_FILE\" 2>/dev/null || echo 7400)\"\n" +
+		"echo 'Filesystem 1M-blocks Used Available Capacity Mounted on'\n" +
+		"echo \"/dev/sda1 20000 12600 ${avail} 63% /\"\n"
+
+	t.Run("sibling-lease-defers-go-clean-and-aggressive-docker-prune", func(t *testing.T) {
+		t.Parallel()
+		const aboveMinDF = "#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 11000 9000 55% /'\n"
+		resWithLease := runDiskBudget(t, true, aboveMinDF, "")
+		if resWithLease.exitCode != 0 {
+			t.Fatalf("expected exit 0 with sibling lease above min free, got %d:\n%s", resWithLease.exitCode, resWithLease.output)
+		}
+		if len(resWithLease.goCalls) != 0 {
+			t.Fatalf("go clean must not run while a sibling lease is active, got %v", resWithLease.goCalls)
+		}
+
+		resNoLease := runDiskBudget(t, false, aboveMinDF, "")
+		if resNoLease.exitCode != 0 {
+			t.Fatalf("expected exit 0 without sibling lease, got %d:\n%s", resNoLease.exitCode, resNoLease.output)
+		}
+		if !slices.Contains(resNoLease.goCalls, "clean -cache") {
+			t.Fatalf("expected go clean -cache after sibling lease removed, got %v", resNoLease.goCalls)
+		}
+
+		// When free space is below MIN_FREE_MIB and a sibling lease is active,
+		// only stale (>60m) stopped containers may be pruned — never images/builder/volumes.
+		const siblingDocker = "#!/usr/bin/env bash\n" +
+			"echo \"$*\" >> \"$DOCKER_LOG\"\n" +
+			"if [ \"$1\" = \"info\" ]; then exit 0; fi\n" +
+			"if [ \"$*\" = \"container prune -f --filter until=60m\" ]; then echo 9100 > \"$AVAIL_STATE_FILE\"; exit 0; fi\n" +
+			"exit 0\n"
+		resLowWithLease := runDiskBudget(t, true, statefulDF, siblingDocker)
+		if resLowWithLease.exitCode != 0 {
+			t.Fatalf("expected exit 0 when stale container prune recovers space under sibling lease, got %d:\n%s", resLowWithLease.exitCode, resLowWithLease.output)
+		}
+		if len(resLowWithLease.goCalls) != 0 {
+			t.Fatalf("go clean must not run under sibling lease, got %v", resLowWithLease.goCalls)
+		}
+		if !slices.Contains(resLowWithLease.dockerCalls, "container prune -f --filter until=60m") {
+			t.Fatalf("expected stale container prune under sibling lease, got %v", resLowWithLease.dockerCalls)
+		}
+		for _, call := range resLowWithLease.dockerCalls {
+			if strings.HasPrefix(call, "image prune") || strings.HasPrefix(call, "builder prune") || strings.HasPrefix(call, "volume prune") {
+				t.Fatalf("aggressive docker prune %q must not run while sibling lease is active (all calls: %v)", call, resLowWithLease.dockerCalls)
+			}
+		}
+	})
+
+	t.Run("graduated-docker-reclamation-stops-once-space-recovered", func(t *testing.T) {
+		t.Parallel()
+		const recoverAtStage2Docker = "#!/usr/bin/env bash\n" +
+			"echo \"$*\" >> \"$DOCKER_LOG\"\n" +
+			"case \"$*\" in\n" +
+			"  info) exit 0 ;;\n" +
+			"  'container prune -f') echo 7600 > \"$AVAIL_STATE_FILE\" ;;\n" +
+			"  'builder prune -af') echo 9500 > \"$AVAIL_STATE_FILE\" ;;\n" +
+			"esac\n" +
+			"exit 0\n"
+		res := runDiskBudget(t, false, statefulDF, recoverAtStage2Docker)
+		if res.exitCode != 0 {
+			t.Fatalf("expected exit 0 after stage 2 Docker reclamation, got %d:\n%s", res.exitCode, res.output)
+		}
+		wantCalls := []string{"info", "container prune -f", "image prune -af", "builder prune -af"}
+		if !slices.Equal(res.dockerCalls, wantCalls) {
+			t.Fatalf("docker calls=%v, want %v (volume prune should be skipped once recovered)", res.dockerCalls, wantCalls)
+		}
+		if !slices.Contains(res.goCalls, "clean -cache") || !slices.Contains(res.goCalls, "clean -modcache") {
+			t.Fatalf("expected go clean -cache and -modcache before docker prune, got %v", res.goCalls)
+		}
+	})
+
+	t.Run("unrecoverable-disk-pressure-logs-diagnostics-and-fails", func(t *testing.T) {
+		t.Parallel()
+		const stuckLowDF = "#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 12633 7367 64% /'\n"
+		const diagDocker = "#!/usr/bin/env bash\n" +
+			"echo \"$*\" >> \"$DOCKER_LOG\"\n" +
+			"if [ \"$*\" = \"system df\" ]; then echo 'TYPE TOTAL ACTIVE SIZE RECLAIMABLE'; echo 'Images 12 0 4.2GB 4.2GB (100%)'; fi\n" +
+			"exit 0\n"
+		res := runDiskBudget(t, false, stuckLowDF, diagDocker)
+		if res.exitCode == 0 {
+			t.Fatalf("expected non-zero exit on unrecoverable disk pressure, got 0:\n%s", res.output)
+		}
+		wantCalls := []string{"info", "container prune -f", "image prune -af", "builder prune -af", "volume prune -f", "system df"}
+		if !slices.Equal(res.dockerCalls, wantCalls) {
+			t.Fatalf("docker calls=%v, want %v", res.dockerCalls, wantCalls)
+		}
+		for _, want := range []string{"shared cache disk usage (MiB):", "docker disk usage:", "TYPE TOTAL ACTIVE SIZE RECLAIMABLE", "::error::only 7367 MiB available"} {
+			if !strings.Contains(res.output, want) {
+				t.Errorf("unrecoverable disk pressure output missing %q:\n%s", want, res.output)
+			}
+		}
+	})
+
+	t.Run("unreachable-docker-daemon-handled-gracefully", func(t *testing.T) {
+		t.Parallel()
+		const unreachableDocker = "#!/usr/bin/env bash\necho \"$*\" >> \"$DOCKER_LOG\"\nexit 1\n"
+		const aboveMinDF = "#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 11000 9000 55% /'\n"
+		resOK := runDiskBudget(t, false, aboveMinDF, unreachableDocker)
+		if resOK.exitCode != 0 {
+			t.Fatalf("expected exit 0 when space is above min and docker is unreachable, got %d:\n%s", resOK.exitCode, resOK.output)
+		}
+
+		resLow := runDiskBudget(t, false, statefulDF, unreachableDocker)
+		if resLow.exitCode == 0 {
+			t.Fatalf("expected non-zero exit when space remains low and docker is unreachable:\n%s", resLow.output)
+		}
+		if !slices.Equal(resLow.dockerCalls, []string{"info"}) {
+			t.Fatalf("expected only docker info when daemon is unreachable, got %v", resLow.dockerCalls)
+		}
+		if !strings.Contains(resLow.output, "shared cache disk usage (MiB):") || strings.Contains(resLow.output, "docker disk usage:") {
+			t.Fatalf("expected cache du diagnostics without docker system df when daemon unreachable:\n%s", resLow.output)
+		}
+	})
+}
+
+func TestVerifyClusterPostCleanupContract(t *testing.T) {
+	t.Parallel()
+	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
+	vJobs := workflowJobs(t, verify)
+
+	// Ensure every shell step in verify.yml passes bash -n.
+	for jobID, job := range vJobs {
+		for _, step := range jobSteps(t, job) {
+			runScript, ok := step["run"].(string)
+			if !ok {
+				continue
+			}
+			cmd := exec.Command("bash", "-n")
+			cmd.Stdin = strings.NewReader(runScript)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("verify.yml %s/%v bash -n failed: %v\n%s", jobID, step["name"], err, out)
+			}
+		}
+	}
+
+	const wantStepName = "Prune exited testcontainers and dangling Docker state"
+	const wantIf = "always() && runner.environment == 'self-hosted'"
+	for _, jobID := range []string{"verify-cluster", "verify-cluster-arm64"} {
+		steps := jobSteps(t, vJobs[jobID])
+		cleanupStep := findStep(t, steps, wantStepName)
+		if cleanupStep["if"] != wantIf {
+			t.Errorf("%s cleanup step if=%v, want %q", jobID, cleanupStep["if"], wantIf)
+		}
+		if cont, _ := cleanupStep["continue-on-error"].(bool); !cont {
+			t.Errorf("%s cleanup step must set continue-on-error: true", jobID)
+		}
 	}
 }
 
