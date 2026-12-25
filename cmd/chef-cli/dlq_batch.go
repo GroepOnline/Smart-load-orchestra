@@ -144,6 +144,7 @@ func (c dlqBatchReplayController) run(ctx context.Context, entries []dlqSummaryI
 			return report, err
 		}
 		status, _, replayErr := replay(ctx, c.req.endpoint, c.req.subID, entry.EventID, key, true)
+		replayErr = annotateTelemetry404(replayErr, c.req.controlFallback)
 		if replayErr == nil {
 			report.Accepted++
 			report.Results = append(report.Results, dlqReplayOutcome{

@@ -305,7 +305,13 @@ func completeWithoutInlineSettlement(t *testing.T, client *redis.ClusterClient, 
 	t.Helper()
 	ctx := t.Context()
 	clock := &integrationClock{now: time.Now().UTC()}
-	store, err := redisstore.NewStore(redisstore.NewClusterPin(client), clock)
+	clusterPin := redisstore.NewClusterPin(client)
+	store, err := redisstore.NewStore(clusterPin, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := redisstore.Pin{}
+	entities, err := redisstore.NewEntityStore(clusterPin, clock, pin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,8 +327,7 @@ func completeWithoutInlineSettlement(t *testing.T, client *redis.ClusterClient, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	pin := redisstore.Pin{}
-	if _, _, err := store.BudgetReserve(ctx, budgetID, attemptID, 1, time.Minute, pin); err != nil {
+	if _, _, err := entities.ReserveBudget(ctx, budgetID, attemptID, 1, clock.Now().Add(time.Minute).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.OfferAttempt(ctx, redisstore.OfferAttemptInput{
@@ -332,11 +337,15 @@ func completeWithoutInlineSettlement(t *testing.T, client *redis.ClusterClient, 
 	}, pin); err != nil {
 		t.Fatal(err)
 	}
-	fence, _, err := store.ClaimAttempt(ctx, poolID, systemID, attemptID, 5*time.Second, pin)
+	leaseExp, err := store.LeaseExpiryMs(5 * time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CompleteAttempt(ctx, poolID, systemID, attemptID, fence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, pin); err != nil {
+	fence, _, err := store.ClaimAttemptWithRecoveryAt(ctx, poolID, systemID, attemptID, leaseExp, "", pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, systemID, attemptID, fence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", pin); err != nil {
 		t.Fatal(err)
 	}
 	return attemptID

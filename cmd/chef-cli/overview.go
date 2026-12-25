@@ -20,8 +20,9 @@ type overviewDoc struct {
 }
 
 type overviewRequest struct {
-	endpoint string
-	asJSON   bool
+	endpoint        string
+	controlFallback bool
+	asJSON          bool
 }
 
 func overviewCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
@@ -32,7 +33,7 @@ func overviewCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr
 	if err != nil {
 		return err
 	}
-	body, err := getJSONBody(ctx, req.endpoint, telemetryOverviewPath)
+	body, err := telemetryGetJSONBody(ctx, req.endpoint, req.controlFallback, telemetryOverviewPath)
 	if err != nil {
 		return err
 	}
@@ -50,7 +51,7 @@ func parseOverviewRequest(args []string, stderr io.Writer) (overviewRequest, err
 	var zero overviewRequest
 	fs := pflag.NewFlagSet("overview", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
 	asJSON := fs.Bool("json", false, "emit overview as JSON")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -61,13 +62,14 @@ func parseOverviewRequest(args []string, stderr io.Writer) (overviewRequest, err
 	if fs.NArg() != 0 {
 		return zero, fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
-	ep, err := resolveEndpoint(*endpoint)
+	ep, err := resolveTelemetryEndpoint(*endpoint)
 	if err != nil {
 		return zero, err
 	}
 	return overviewRequest{
-		endpoint: ep,
-		asJSON:   *asJSON,
+		endpoint:        ep.baseURL,
+		controlFallback: ep.controlFallback,
+		asJSON:          *asJSON,
 	}, nil
 }
 
