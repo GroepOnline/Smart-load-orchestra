@@ -146,7 +146,9 @@ func TestRunServesProtectedResourceMetadata(t *testing.T) {
 	res, err := http.Get("http://" + addr + protectedResourceMetadataPath)
 	if err != nil {
 		cancel()
-		<-done
+		if runErr := <-done; runErr != nil {
+			t.Fatalf("GET %s: %v (server run error: %v)", protectedResourceMetadataPath, err, runErr)
+		}
 		t.Fatalf("GET %s: %v", protectedResourceMetadataPath, err)
 	}
 	defer func() { _ = res.Body.Close() }()
