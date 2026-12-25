@@ -28,6 +28,7 @@ func runCLI(t *testing.T, args []string, stdin string) (stdout, stderr string, e
 func isolateEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv(envControlEndpoint, "")
+	t.Setenv(envTelemetryEndpoint, "")
 	t.Setenv(envAuthToken, "")
 }
 

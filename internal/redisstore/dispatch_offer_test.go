@@ -125,11 +125,11 @@ func TestOfferAttemptLeaseExpiryAndCompletionReleaseCapacity(t *testing.T) {
 		t.Fatalf("capacity was not released after accept-lease reap: %v", err)
 	}
 
-	claimFence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a2", time.Second, Pin{})
+	claimFence, _, err := env.claimWithTTL(ctx, "p1", "s1", "a2", time.Second, "", Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", claimFence, OutcomeSucceeded, domain.OutcomeClassPassed, "done", "", 1, Pin{}); err != nil {
+	if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", "a2", claimFence, OutcomeSucceeded, domain.OutcomeClassPassed, "done", "", 1, nil, nil, "", Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a3", "j3"), Pin{}); err != nil {
@@ -336,7 +336,7 @@ func TestCancelOfferedAttemptActiveAndTerminalStatesDoNotFabricate(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", in.AttemptID, time.Minute, Pin{})
+	fence, _, err := env.claimWithTTL(ctx, "p1", "s1", in.AttemptID, time.Minute, "", Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func TestCancelOfferedAttemptActiveAndTerminalStatesDoNotFabricate(t *testing.T)
 	if _, ok := env.attemptField(t, "p1", in.AttemptID, "measured_usage"); ok {
 		t.Fatal("claimed cancellation probe fabricated measured usage")
 	}
-	if err := env.store.CompleteAttempt(ctx, "p1", "s1", in.AttemptID, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "done", "", 1, Pin{}); err != nil {
+	if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", in.AttemptID, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "done", "", 1, nil, nil, "", Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	state, err = env.store.CancelOfferedAttempt(ctx, "p1", "s1", in.AttemptID, in.JobID, Pin{})
@@ -416,7 +416,7 @@ func TestOfferAttemptReplayRepairsMissingOfferIndex(t *testing.T) {
 	}
 
 	// Once claimed, an idempotent replay must NOT re-add the attempt to :offers.
-	if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", in.AttemptID, time.Minute, Pin{}); err != nil {
+	if _, _, err := env.claimWithTTL(ctx, "p1", "s1", in.AttemptID, time.Minute, "", Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.store.OfferAttempt(ctx, in, Pin{}); err != nil {

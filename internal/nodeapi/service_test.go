@@ -716,7 +716,7 @@ func TestCompletionSettlementRecoversFromDurableIntent(t *testing.T) {
 	}
 	// Commit the pool-slot completion without performing the inline settlement,
 	// modeling a process crash immediately after the atomic write. No Job exists.
-	if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, redisstore.Pin{}); err != nil {
+	if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	processed, err := env.svc.ReconcileBudgetActions(ctx, env.svc.cfg.SettlementRetryInterval)
@@ -767,7 +767,7 @@ func TestSettlementFailureDoesNotBlockLaterIntents(t *testing.T) {
 			}
 			return
 		}
-		if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, redisstore.Pin{}); err != nil {
+		if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", redisstore.Pin{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := env.store.BudgetRelease(ctx, budgetID, attemptID, redisstore.Pin{}); err != nil {
@@ -1545,7 +1545,7 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 	if err != nil || status != 200 || done.State != domain.AttemptSucceeded {
 		t.Fatalf("complete: %d %#v %v", status, done, err)
 	}
-	if applied, spent, err := env.store.BudgetSettle(ctx, budgetID, attemptID, 1, redisstore.Pin{}); err != nil || applied || spent != 1 {
+	if applied, spent, err := env.entities.SettleBudget(ctx, budgetID, attemptID, 1); err != nil || applied || spent != 1 {
 		t.Fatalf("settlement replay applied=%v spent=%d err=%v, want idempotent spent 1", applied, spent, err)
 	}
 	if err := env.svc.releaseAttemptBudget(ctx, done); err != nil {
@@ -1758,7 +1758,7 @@ func TestLegacyBudgetedAttemptExtendsAndSettlesFallbackReservation(t *testing.T)
 	if _, status, _, err := restarted.CompleteAttempt(ctx, sysID, attemptID, claimed.FenceToken, 0, nil, "legacy-complete", []byte("{}")); err != nil || status != 200 {
 		t.Fatalf("legacy completion status=%d err=%v", status, err)
 	}
-	if applied, spent, err := env.store.BudgetSettle(ctx, budgetID, attemptID, 1, redisstore.Pin{}); err != nil || applied || spent != 1 {
+	if applied, spent, err := env.entities.SettleBudget(ctx, budgetID, attemptID, 1); err != nil || applied || spent != 1 {
 		t.Fatalf("legacy settlement replay applied=%v spent=%d err=%v, want idempotent spent 1", applied, spent, err)
 	}
 }
