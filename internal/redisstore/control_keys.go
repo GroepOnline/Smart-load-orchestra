@@ -373,6 +373,44 @@ func RegistrationStatusBackfillCompleteKey() string {
 	return "{tenant:ctl-registration}:idx-status-backfill-complete"
 }
 
+// SystemPoolIndexKey returns the same-slot per-pool sorted set
+// "{tenant:ctl-system}:idx:pool:<poolID>" tracking system IDs in poolID.
+func SystemPoolIndexKey(poolID string) (string, error) {
+	if err := checkID("pool", poolID); err != nil {
+		return "", err
+	}
+	base, err := TenantKey("ctl-" + string(domain.KindSystem))
+	if err != nil {
+		return "", err
+	}
+	return base + ":idx:pool:" + poolID, nil
+}
+
+// SystemPoolIndexBackfillCompleteKey returns the same-slot durable completion
+// marker for the one-time system pool index startup backfill.
+func SystemPoolIndexBackfillCompleteKey() string {
+	return "{tenant:ctl-system}:idx-pool-backfill-complete"
+}
+
+// RulePoolIndexKey returns the same-slot per-pool sorted set
+// "{tenant:ctl-rule}:idx:pool:<poolID>" tracking rule IDs in poolID.
+func RulePoolIndexKey(poolID string) (string, error) {
+	if err := checkID("pool", poolID); err != nil {
+		return "", err
+	}
+	base, err := TenantKey("ctl-" + string(domain.KindRule))
+	if err != nil {
+		return "", err
+	}
+	return base + ":idx:pool:" + poolID, nil
+}
+
+// RulePoolIndexBackfillCompleteKey returns the same-slot durable completion
+// marker for the one-time rule pool index startup backfill.
+func RulePoolIndexBackfillCompleteKey() string {
+	return "{tenant:ctl-rule}:idx-pool-backfill-complete"
+}
+
 // PullRequestAdmissionBarrierKey returns the same-job-slot temporary barrier
 // key for one exact GitHub repository id and pull number.
 func PullRequestAdmissionBarrierKey(repositoryID int64, pullNumber int64) (string, error) {
