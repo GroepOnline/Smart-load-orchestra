@@ -7,12 +7,12 @@
   "base_ref": "origin/main",
   "base_sha": "418a8cab1a4e3ca2d89de69b6197e802b89fab18",
   "base_tree_sha": "df4d56507661492b688759513b6a051a369e9fa9",
-  "diff_digest_sha256": "31a4cec881ab3dd8071e3ff4e20b742d8182e768ac27829dbb0a0c700dcfbafc",
+  "diff_digest_sha256": "50ef840057b54f0895fc313b719b18c2f0dfb1b74c6ce0a1ce3b502aea79062a",
   "checks": [
     "check-file-budgets",
     "cross-build-cgo0",
     "go-test-race",
-    "go-vet",
+    "golangci-lint",
     "revive",
     "zero-hardcode"
   ],
@@ -115,7 +115,7 @@
     {
       "path": "internal/auth/session_tokensource.go",
       "status": "A",
-      "sha256": "3849e93091406bc4485ba74965d93c468e6ed8329641b166b0912efc68409b1b"
+      "sha256": "c042fc659df726887f7d24531de7c19129854d58d101d50d8b27eea0c2285510"
     }
   ],
   "proof_artifacts": [
