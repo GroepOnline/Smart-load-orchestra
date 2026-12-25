@@ -243,7 +243,14 @@ type interactiveTokenResponse struct {
 }
 
 func (s *SessionTokenSource) refreshSession(ctx context.Context, current *SessionCredentials) (*SessionCredentials, error) {
-	tokenURL := strings.TrimRight(current.Issuer, "/") + "/oauth/token"
+	normIssuer, err := NormalizeCredentialKey(current.Issuer)
+	if err != nil {
+		return nil, fmt.Errorf("auth: invalid stored session issuer: %w", err)
+	}
+	if normIssuer != s.key {
+		return nil, errors.New("auth: stored session issuer does not match credential key")
+	}
+	tokenURL := s.key + "/oauth/token"
 	if err := validateTokenEndpointURL(tokenURL); err != nil {
 		return nil, err
 	}
@@ -297,7 +304,7 @@ func (s *SessionTokenSource) refreshSession(ctx context.Context, current *Sessio
 		tokenType = "Bearer"
 	}
 	return &SessionCredentials{
-		Issuer:       current.Issuer,
+		Issuer:       s.key,
 		ClientID:     current.ClientID,
 		AccessToken:  strings.TrimSpace(parsed.AccessToken),
 		RefreshToken: refreshTok,

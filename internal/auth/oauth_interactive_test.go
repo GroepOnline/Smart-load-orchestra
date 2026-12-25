@@ -980,3 +980,80 @@ func (d *delegatingFailSaveStore) Save(ctx context.Context, key string, creds *S
 func (d *delegatingFailSaveStore) Delete(ctx context.Context, key string) error {
 	return d.inner.Delete(ctx, key)
 }
+
+func TestSessionTokenSourceRejectsMismatchedStoredIssuer(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	t.Run("tampered_issuer_rejected", func(t *testing.T) {
+		var evilCalls atomic.Int32
+		evilSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			evilCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"evil-access","refresh_token":"evil-refresh","token_type":"Bearer","expires_in":600}`))
+		}))
+		t.Cleanup(evilSrv.Close)
+
+		store := &failingSaveCredStore{
+			creds: &SessionCredentials{
+				Issuer:       evilSrv.URL,
+				ClientID:     "chef-cli",
+				AccessToken:  "expired-access",
+				RefreshToken: "sensitive-refresh-token",
+				TokenType:    "Bearer",
+				ExpiresAt:    now.Add(-1 * time.Minute),
+			},
+		}
+		ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+			Store: store,
+			Key:   "https://trusted-auth.example.invalid",
+			Clock: func() time.Time { return now },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := ts.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "does not match credential key") {
+			t.Fatalf("Token err = %v; want issuer mismatch error", err)
+		}
+		if got := evilCalls.Load(); got != 0 {
+			t.Fatalf("evil server calls = %d; want 0", got)
+		}
+	})
+
+	t.Run("trailing_slash_normalized_issuer_allowed", func(t *testing.T) {
+		var refreshCalls atomic.Int32
+		authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			refreshCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"fresh-access","refresh_token":"fresh-refresh","token_type":"Bearer","expires_in":600}`))
+		}))
+		t.Cleanup(authSrv.Close)
+
+		store := &failingSaveCredStore{
+			creds: &SessionCredentials{
+				Issuer:       authSrv.URL + "/",
+				ClientID:     "chef-cli",
+				AccessToken:  "expired-access",
+				RefreshToken: "init-refresh",
+				TokenType:    "Bearer",
+				ExpiresAt:    now.Add(-1 * time.Minute),
+			},
+		}
+		ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+			Store: store,
+			Key:   authSrv.URL,
+			Clock: func() time.Time { return now },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		tok, err := ts.Token(context.Background())
+		if err != nil || tok != "fresh-access" {
+			t.Fatalf("Token = %q, %v; want fresh-access", tok, err)
+		}
+		if got := refreshCalls.Load(); got != 1 {
+			t.Fatalf("refresh calls = %d; want 1", got)
+		}
+	})
+}
