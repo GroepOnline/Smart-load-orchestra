@@ -373,40 +373,42 @@ func RegistrationStatusBackfillCompleteKey() string {
 	return "{tenant:ctl-registration}:idx-status-backfill-complete"
 }
 
-// ApprovalActiveIndexKey returns the same-slot sorted set
-// "{tenant:ctl-approval}:idx:active:<sha256>" tracking unconsumed pending and
-// approved approval IDs for one exact (action, resource_id).
-func ApprovalActiveIndexKey(action domain.ApprovalAction, resourceID string) (string, error) {
-	if !action.Valid() {
-		return "", fmt.Errorf("%w: invalid approval action %q", ErrKey, action)
+// SystemPoolIndexKey returns the same-slot per-pool sorted set
+// "{tenant:ctl-system}:idx:pool:<poolID>" tracking system IDs in poolID.
+func SystemPoolIndexKey(poolID string) (string, error) {
+	if err := checkID("pool", poolID); err != nil {
+		return "", err
 	}
-	if resourceID == "" {
-		return "", fmt.Errorf("%w: empty resource_id for approval active index", ErrKey)
-	}
-	base, err := TenantKey("ctl-" + string(domain.KindApproval))
+	base, err := TenantKey("ctl-" + string(domain.KindSystem))
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256([]byte("approval-active\x00" + string(action) + "\x00" + resourceID))
-	return base + ":idx:active:" + hex.EncodeToString(sum[:]), nil
+	return base + ":idx:pool:" + poolID, nil
 }
 
-// ApprovalActiveNoopIndexKey returns the sentinel key passed when an approval
-// has no active secondary index entry.
-func ApprovalActiveNoopIndexKey() string {
-	return "{tenant:ctl-approval}:idx:active:none"
+// SystemPoolIndexBackfillCompleteKey returns the same-slot durable completion
+// marker for the one-time system pool index startup backfill.
+func SystemPoolIndexBackfillCompleteKey() string {
+	return "{tenant:ctl-system}:idx-pool-backfill-complete"
 }
 
-// ApprovalConsumedIndexKey returns the same-slot hash
-// "{tenant:ctl-approval}:idx:consumed" mapping consumption tokens to approval IDs.
-func ApprovalConsumedIndexKey() string {
-	return "{tenant:ctl-approval}:idx:consumed"
+// RulePoolIndexKey returns the same-slot per-pool sorted set
+// "{tenant:ctl-rule}:idx:pool:<poolID>" tracking rule IDs in poolID.
+func RulePoolIndexKey(poolID string) (string, error) {
+	if err := checkID("pool", poolID); err != nil {
+		return "", err
+	}
+	base, err := TenantKey("ctl-" + string(domain.KindRule))
+	if err != nil {
+		return "", err
+	}
+	return base + ":idx:pool:" + poolID, nil
 }
 
-// ApprovalSecondaryIndexBackfillCompleteKey returns the same-slot durable
-// completion marker for the one-time approval secondary index startup backfill.
-func ApprovalSecondaryIndexBackfillCompleteKey() string {
-	return "{tenant:ctl-approval}:idx-backfill-complete"
+// RulePoolIndexBackfillCompleteKey returns the same-slot durable completion
+// marker for the one-time rule pool index startup backfill.
+func RulePoolIndexBackfillCompleteKey() string {
+	return "{tenant:ctl-rule}:idx-pool-backfill-complete"
 }
 
 // PullRequestAdmissionBarrierKey returns the same-job-slot temporary barrier

@@ -89,6 +89,12 @@ var controlApprovalIndexBackfillEntryLua string
 //go:embed lua/control_approval_index_backfill_complete.lua
 var controlApprovalIndexBackfillCompleteLua string
 
+//go:embed lua/control_pool_index_backfill_entry.lua
+var controlPoolIndexBackfillEntryLua string
+
+//go:embed lua/control_pool_index_prune.lua
+var controlPoolIndexPruneLua string
+
 //go:embed lua/control_pr_admission_barrier_acquire.lua
 var controlPRAdmissionBarrierAcquireLua string
 
@@ -215,6 +221,10 @@ var (
 	ControlApprovalIndexBackfillEntry = newScript("control_approval_index_backfill_entry", controlApprovalIndexBackfillEntryLua)
 	// ControlApprovalIndexBackfillComplete atomically publishes durable approval secondary-index backfill completion.
 	ControlApprovalIndexBackfillComplete = newScript("control_approval_index_backfill_complete", controlApprovalIndexBackfillCompleteLua)
+	// ControlPoolIndexBackfillEntry atomically rechecks live pool_id before backfilling one pool secondary index entry.
+	ControlPoolIndexBackfillEntry = newScript("control_pool_index_backfill_entry", controlPoolIndexBackfillEntryLua)
+	// ControlPoolIndexPrune atomically prunes stale members from one pool secondary index unless live entity still belongs to the pool.
+	ControlPoolIndexPrune = newScript("control_pool_index_prune", controlPoolIndexPruneLua)
 	// ControlPRAdmissionBarrierAcquire atomically acquires or refreshes a pull-request admission barrier.
 	ControlPRAdmissionBarrierAcquire = newScript("control_pr_admission_barrier_acquire", controlPRAdmissionBarrierAcquireLua)
 	// ControlPRAdmissionBarrierRelease atomically releases a pull-request admission barrier.
@@ -293,6 +303,8 @@ var ControlScripts = []*Script{
 	ControlApprovalRemoveJournal,
 	ControlApprovalIndexBackfillEntry,
 	ControlApprovalIndexBackfillComplete,
+	ControlPoolIndexBackfillEntry,
+	ControlPoolIndexPrune,
 	ControlPRAdmissionBarrierAcquire,
 	ControlPRAdmissionBarrierRelease,
 	ControlRuleVersionPut,
