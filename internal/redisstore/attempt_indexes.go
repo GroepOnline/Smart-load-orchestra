@@ -11,7 +11,25 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-const latestAttemptBatchSize = 8
+const (
+	latestAttemptBatchSize               = 8
+	attemptJobIndexBackfillMarkerVersion = "1"
+)
+
+// AttemptJobIndexMigrationReport summarizes one idempotent backfill pass for
+// the same-slot per-job attempt secondary indexes.
+type AttemptJobIndexMigrationReport struct {
+	ScannedAttempts  int
+	IndexedAttempts  int
+	SkippedAttempts  int
+	AlreadyCompleted bool
+}
+
+// AttemptJobIndexBackfillCompleteKey returns the same-slot durable completion
+// marker for the one-time per-job attempt index startup backfill.
+func AttemptJobIndexBackfillCompleteKey() string {
+	return "{tenant:ctl-attempt}:idx-job-backfill-complete"
+}
 
 // AttemptJobIndexKey returns the same-slot sorted set "{tenant:ctl-attempt}:idx:job:<jobID>"
 // tracking attempt IDs belonging to jobID in deterministic lexicographical order.
@@ -105,11 +123,16 @@ func (s *EntityStore) LatestJobAttemptID(ctx context.Context, jobID string) (str
 			return "", false, nil
 		}
 		found, stale, err := s.firstExistingAttemptID(ctx, ids)
+		if len(stale) > 0 {
+			if pruneErr := s.pruneIndexMembers(ctx, idxKey, stale...); pruneErr != nil {
+				if err != nil {
+					return "", false, errors.Join(err, pruneErr)
+				}
+				return "", false, pruneErr
+			}
+		}
 		if err != nil {
 			return "", false, err
-		}
-		if len(stale) > 0 {
-			_ = s.pruneIndexMembers(ctx, idxKey, stale...)
 		}
 		if found != "" {
 			return found, true, nil
@@ -150,4 +173,76 @@ func extractAttemptJobID(payload json.RawMessage) (string, bool) {
 		return "", false
 	}
 	return att.JobID, true
+}
+
+func attemptJobIndexBackfillCompleted(ctx context.Context, s *EntityStore, key string) (bool, error) {
+	c, err := s.pin.Cmdable(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	raw, err := c.Get(ctx, key).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("redisstore: read attempt job index backfill completion: %w", err)
+	}
+	if raw == attemptJobIndexBackfillMarkerVersion {
+		return true, nil
+	}
+	return false, fmt.Errorf("%w: malformed attempt job index backfill completion marker", ErrBadInput)
+}
+
+// BackfillAttemptJobIndexes performs a one-time idempotent startup backfill
+// populating {tenant:ctl-attempt}:idx:job:<jobID> from pre-existing attempts
+// and records a durable completion marker in the same slot.
+func (s *EntityStore) BackfillAttemptJobIndexes(ctx context.Context, scanLimit int) (AttemptJobIndexMigrationReport, error) {
+	var report AttemptJobIndexMigrationReport
+	if scanLimit < 1 {
+		return report, ErrBadInput
+	}
+	completeKey := AttemptJobIndexBackfillCompleteKey()
+	completed, err := attemptJobIndexBackfillCompleted(ctx, s, completeKey)
+	if err != nil {
+		return report, err
+	}
+	if completed {
+		report.AlreadyCompleted = true
+		return report, nil
+	}
+	cursor := ""
+	for {
+		raws, next, err := s.Scan(ctx, domain.KindAttempt, cursor, scanLimit)
+		if err != nil {
+			return report, err
+		}
+		for _, raw := range raws {
+			report.ScannedAttempts++
+			attID, err := extractPayloadID(raw)
+			if err != nil {
+				return report, fmt.Errorf("%w: decode attempt during job index backfill: %v", ErrBadInput, err)
+			}
+			jobID, ok := extractAttemptJobID(raw)
+			if !ok {
+				report.SkippedAttempts++
+				continue
+			}
+			if err := s.SyncAttemptJobIndex(ctx, jobID, attID); err != nil {
+				return report, err
+			}
+			report.IndexedAttempts++
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	c, err := s.pin.Cmdable(ctx, completeKey)
+	if err != nil {
+		return report, err
+	}
+	if err := c.Set(ctx, completeKey, attemptJobIndexBackfillMarkerVersion, 0).Err(); err != nil {
+		return report, fmt.Errorf("redisstore: mark attempt job index backfill complete: %w", err)
+	}
+	return report, nil
 }

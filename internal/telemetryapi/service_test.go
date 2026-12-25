@@ -46,7 +46,7 @@ func (m *memEntities) Load(ctx context.Context, kind domain.EntityKind, id strin
 	if raw, ok := m.items[kind][id]; ok {
 		return raw, 1, nil
 	}
-	return nil, 0, errors.New("missing")
+	return nil, 0, redisstore.ErrNotFound
 }
 func (m *memEntities) LoadWithLifecycle(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, string, error) {
 	raw, rev, err := m.Load(ctx, kind, id)

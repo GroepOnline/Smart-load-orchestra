@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -58,7 +57,10 @@ func (s *Service) ensureJobExists(ctx context.Context, jobID string) error {
 	if errors.Is(err, redisstore.ErrBadInput) || errors.Is(err, redisstore.ErrKey) {
 		return fmt.Errorf("%w: invalid job_id", ErrBadRequest)
 	}
-	return fmt.Errorf("%w: job %q", ErrNotFound, jobID)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return fmt.Errorf("%w: job %q", ErrNotFound, jobID)
+	}
+	return fmt.Errorf("telemetryapi: load job %q: %w", jobID, err)
 }
 
 func (s *Service) loadJobAttemptsPage(ctx context.Context, jobID, cursor string) ([]domain.Attempt, string, error) {
@@ -85,9 +87,9 @@ func (s *Service) loadJobAttemptsPage(ctx context.Context, jobID, cursor string)
 
 func (s *Service) scanJobAttemptsFallback(ctx context.Context, jobID, cursor string) ([]domain.Attempt, string, error) {
 	var matched []domain.Attempt
-	scanCursor := ""
+	scanCursor := cursor
 	batchLimit := max(s.cfg.PageLimit, 256)
-	for {
+	for len(matched) <= s.cfg.PageLimit {
 		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindAttempt, scanCursor, batchLimit)
 		if err != nil {
 			return nil, "", fmt.Errorf("telemetryapi: scan attempts: %w", err)
@@ -99,6 +101,9 @@ func (s *Service) scanJobAttemptsFallback(ctx context.Context, jobID, cursor str
 			}
 			if att.JobID == jobID && (cursor == "" || att.ID > cursor) {
 				matched = append(matched, att)
+				if len(matched) > s.cfg.PageLimit {
+					break
+				}
 			}
 		}
 		if next == "" {
@@ -106,7 +111,6 @@ func (s *Service) scanJobAttemptsFallback(ctx context.Context, jobID, cursor str
 		}
 		scanCursor = next
 	}
-	sort.Slice(matched, func(i, j int) bool { return matched[i].ID < matched[j].ID })
 	if len(matched) <= s.cfg.PageLimit {
 		return matched, "", nil
 	}

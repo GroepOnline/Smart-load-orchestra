@@ -251,3 +251,85 @@ func TestListJobAttemptsScanFallback(t *testing.T) {
 		t.Fatalf("missing job err=%v, want ErrNotFound", err)
 	}
 }
+
+type failingJobLoadEntities struct {
+	*memEntities
+	loadErr error
+}
+
+func (f *failingJobLoadEntities) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	if kind == domain.KindJob && f.loadErr != nil {
+		return nil, 0, f.loadErr
+	}
+	return f.memEntities.Load(ctx, kind, id)
+}
+
+func TestListJobAttemptsJobLoadStorageErrorReturnsInternalError(t *testing.T) {
+	entities := newMemEntities()
+	storeErr := errors.New("valkey connection refused")
+	svc, err := NewService(
+		Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20},
+		Dependencies{Entities: &failingJobLoadEntities{memEntities: entities, loadErr: storeErr}, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.ListJobAttempts(context.Background(), "job_1", nil)
+	if !errors.Is(err, storeErr) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrBadRequest) {
+		t.Fatalf("storage error should propagate as internal error, got %v", err)
+	}
+	h := authedHandler(t, svc)
+	rec := get(t, h, "/v1/telemetry/jobs/job_1/attempts")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("storage error HTTP status=%d, want 500 body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+type recordingScanEntities struct {
+	*memEntities
+	scanCursors []string
+}
+
+func (r *recordingScanEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	if kind == domain.KindAttempt {
+		r.scanCursors = append(r.scanCursors, cursor)
+	}
+	return r.memEntities.Scan(ctx, kind, cursor, limit)
+}
+
+func TestListJobAttemptsScanFallbackResumesFromCursor(t *testing.T) {
+	base := newMemEntities()
+	seed(t, base)
+	for _, id := range []string{"att_2", "att_3"} {
+		base.put(t, domain.KindAttempt, domain.Attempt{
+			Envelope:       envelope(id),
+			JobID:          "job_1",
+			SystemID:       "sys_1",
+			FenceToken:     1,
+			HandoffMode:    domain.HandoffJITEphemeral,
+			IsolationClass: "moby-rootless",
+			EstimatedUnits: 1,
+			State:          domain.AttemptSucceeded,
+		})
+	}
+	rec := &recordingScanEntities{memEntities: base}
+	svc, err := NewService(
+		Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20},
+		Dependencies{Entities: rec, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, err := svc.ListJobAttempts(context.Background(), "job_1", nil)
+	if err != nil || p1.Next == nil || *p1.Next != "att_2" {
+		t.Fatalf("page1=(%+v, %v)", p1, err)
+	}
+	rec.scanCursors = nil
+	p2, err := svc.ListJobAttempts(context.Background(), "job_1", p1.Next)
+	if err != nil || len(p2.Items) != 1 || p2.Items[0].Id != "att_3" {
+		t.Fatalf("page2=(%+v, %v)", p2, err)
+	}
+	if len(rec.scanCursors) != 1 || rec.scanCursors[0] != "att_2" {
+		t.Fatalf("expected fallback scan to resume from cursor att_2, got cursors=%v", rec.scanCursors)
+	}
+}
