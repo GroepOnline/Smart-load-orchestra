@@ -691,3 +691,29 @@ func TestCompleteBeforeStartWithRetryReturnsContextErrOnCancelDuringWait(t *test
 		t.Fatalf("CompleteAttempt calls=%d, want 1", calls)
 	}
 }
+
+func TestAttemptLeaseSupervisorLeaseContextIgnoresCancelRequestedAndCancelsOnLeaseLoss(t *testing.T) {
+	fenceEpoch := make(chan struct{})
+	sup := &attemptLeaseSupervisor{
+		leaseLostCh:       make(chan struct{}),
+		cancelRequestedCh: make(chan struct{}),
+		state:             leaseSupervisorState{fenceEpoch: fenceEpoch},
+	}
+
+	leaseCtx, leaseCancel := sup.LeaseContext(context.Background())
+	defer leaseCancel()
+
+	sup.markCancelRequested(fenceEpoch)
+	select {
+	case <-leaseCtx.Done():
+		t.Fatal("LeaseContext must not cancel on CancelRequested")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	sup.markLeaseLost(fenceEpoch)
+	select {
+	case <-leaseCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("LeaseContext did not cancel on LeaseLost")
+	}
+}

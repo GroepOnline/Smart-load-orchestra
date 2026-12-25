@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
 )
@@ -28,9 +30,10 @@ type ArtifactUploader interface {
 // runner. When Dir is empty, artifact collection is disabled with zero extra
 // filesystem or network overhead.
 type ArtifactConfig struct {
-	Dir      string
-	MaxFiles int
-	MaxBytes int64
+	Dir           string
+	MaxFiles      int
+	MaxBytes      int64
+	UploadTimeout time.Duration
 }
 
 func (c ArtifactConfig) enabled() bool {
@@ -44,8 +47,11 @@ func (c ArtifactConfig) validate() error {
 	if c.MaxBytes < 0 {
 		return fmt.Errorf("runtime: artifact max bytes must be >= 0 (got %d)", c.MaxBytes)
 	}
+	if c.UploadTimeout < 0 {
+		return fmt.Errorf("runtime: artifact upload timeout must be >= 0 (got %s)", c.UploadTimeout)
+	}
 	if !c.enabled() {
-		if c.MaxFiles > 0 || c.MaxBytes > 0 {
+		if c.MaxFiles > 0 || c.MaxBytes > 0 || c.UploadTimeout > 0 {
 			return errors.New("runtime: artifact limits require artifact dir")
 		}
 		return nil
@@ -115,8 +121,10 @@ func setEnvVar(env []string, key, value string) []string {
 }
 
 var (
-	errArtifactUploadFenced   = errors.New("runtime: artifact upload fenced")
-	errArtifactUploadDisabled = errors.New("runtime: artifact upload disabled")
+	errArtifactUploadFenced    = errors.New("runtime: artifact upload fenced")
+	errArtifactUploadDisabled  = errors.New("runtime: artifact upload disabled")
+	errArtifactUploadTimedOut  = errors.New("runtime: artifact upload timed out")
+	errArtifactUploadCancelled = errors.New("runtime: artifact upload cancelled")
 )
 
 type artifactUploadState struct {
@@ -126,7 +134,7 @@ type artifactUploadState struct {
 	dir        string
 	attemptID  string
 	fenceToken int64
-	fenceEpoch <-chan struct{}
+	supervisor *attemptLeaseSupervisor
 	uploadCtx  context.Context
 	uploaded   int
 	bytes      int64
@@ -138,11 +146,22 @@ func (r *AttemptRunner) logArtifactLine(format string, args ...any) {
 	r.logbuf.Append([]byte(fmt.Sprintf(format, args...)))
 }
 
-func (r *AttemptRunner) uploadAttemptArtifacts(ctx context.Context, attemptID string, fenceToken int64, artifactDir string, fenceEpoch <-chan struct{}) bool {
+func (r *AttemptRunner) artifactUploadTimeout() time.Duration {
+	if r.cfg.Artifacts.UploadTimeout > 0 {
+		return r.cfg.Artifacts.UploadTimeout
+	}
+	leaseTTL := msDuration(r.cfg.Policy.RunningLeaseTTLMs)
+	if leaseTTL <= 0 || leaseTTL > math.MaxInt64/4 {
+		return math.MaxInt64
+	}
+	return leaseTTL * 4
+}
+
+func (r *AttemptRunner) uploadAttemptArtifacts(ctx context.Context, attemptID string, fenceToken int64, artifactDir string, supervisor *attemptLeaseSupervisor) bool {
 	if artifactDir == "" {
 		return false
 	}
-	if fenceFired(fenceEpoch) {
+	if supervisor.LeaseLost() {
 		return true
 	}
 	uploader, ok := r.node.(ArtifactUploader)
@@ -157,8 +176,11 @@ func (r *AttemptRunner) uploadAttemptArtifacts(ctx context.Context, attemptID st
 	}
 	defer func() { _ = root.Close() }()
 
-	uploadCtx, cancel := contextUntilFence(ctx, fenceEpoch)
-	defer cancel()
+	leaseCtx, leaseCancel := supervisor.LeaseContext(ctx)
+	defer leaseCancel()
+	uploadTimeout := r.artifactUploadTimeout()
+	uploadCtx, timeoutCancel := context.WithTimeout(leaseCtx, uploadTimeout)
+	defer timeoutCancel()
 
 	state := &artifactUploadState{
 		runner:     r,
@@ -167,26 +189,53 @@ func (r *AttemptRunner) uploadAttemptArtifacts(ctx context.Context, attemptID st
 		dir:        artifactDir,
 		attemptID:  attemptID,
 		fenceToken: fenceToken,
-		fenceEpoch: fenceEpoch,
+		supervisor: supervisor,
 		uploadCtx:  uploadCtx,
 	}
 	walkErr := filepath.WalkDir(artifactDir, state.visitEntry)
-	if errors.Is(walkErr, errArtifactUploadFenced) || fenceFired(fenceEpoch) {
+	if errors.Is(walkErr, errArtifactUploadFenced) || supervisor.LeaseLost() {
 		return true
 	}
-	if walkErr != nil && !errors.Is(walkErr, errArtifactUploadDisabled) {
+	r.logArtifactWalkOutcome(walkErr, uploadTimeout, state)
+	return false
+}
+
+func (r *AttemptRunner) logArtifactWalkOutcome(walkErr error, uploadTimeout time.Duration, state *artifactUploadState) {
+	switch {
+	case errors.Is(walkErr, errArtifactUploadTimedOut):
+		r.logArtifactLine("artifacts: upload timed out after %s; uploaded %d file(s) (%d bytes), skipped %d, failed %d",
+			uploadTimeout, state.uploaded, state.bytes, state.skipped, state.failed)
+		return
+	case errors.Is(walkErr, errArtifactUploadDisabled), errors.Is(walkErr, errArtifactUploadCancelled):
+	case walkErr != nil:
 		r.logArtifactLine("artifacts: walk failed: %v", walkErr)
 	}
 	if state.uploaded > 0 || state.skipped > 0 || state.failed > 0 {
 		r.logArtifactLine("artifacts: uploaded %d file(s) (%d bytes), skipped %d, failed %d",
 			state.uploaded, state.bytes, state.skipped, state.failed)
 	}
-	return false
+}
+
+func (s *artifactUploadState) checkUploadState() error {
+	if s.supervisor.LeaseLost() {
+		return errArtifactUploadFenced
+	}
+	if errors.Is(s.uploadCtx.Err(), context.DeadlineExceeded) {
+		return errArtifactUploadTimedOut
+	}
+	if s.uploadCtx.Err() != nil {
+		return s.uploadCtx.Err()
+	}
+	if s.supervisor.CancelRequested() {
+		s.runner.logArtifactLine("artifacts: cancellation requested; stopping remaining uploads")
+		return errArtifactUploadCancelled
+	}
+	return nil
 }
 
 func (s *artifactUploadState) visitEntry(path string, entry fs.DirEntry, walkErr error) error {
-	if fenceFired(s.fenceEpoch) {
-		return errArtifactUploadFenced
+	if err := s.checkUploadState(); err != nil {
+		return err
 	}
 	if walkErr != nil {
 		s.failed++
@@ -260,8 +309,18 @@ func (s *artifactUploadState) uploadRegularFile(rel, artifactPath string) error 
 }
 
 func (s *artifactUploadState) handleUploadError(artifactPath string, err error) error {
-	if fenceFired(s.fenceEpoch) || leaseConflict(err) {
+	if s.supervisor.LeaseLost() || leaseConflict(err) {
 		return errArtifactUploadFenced
+	}
+	if errors.Is(s.uploadCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		s.failed++
+		s.runner.logArtifactLine("artifacts: upload timed out for %s: %v", artifactPath, err)
+		return errArtifactUploadTimedOut
+	}
+	if s.uploadCtx.Err() != nil {
+		s.failed++
+		s.runner.logArtifactLine("artifacts: upload aborted for %s: %v", artifactPath, err)
+		return s.uploadCtx.Err()
 	}
 	if isArtifactNotImplemented(err) {
 		s.failed++
