@@ -70,10 +70,36 @@ var commands = map[string]commandFunc{
 	"meta":                metaCmd,
 }
 
+type exitCodeError struct {
+	code   int
+	msg    string
+	silent bool
+}
+
+func (e *exitCodeError) Error() string { return e.msg }
+
+func handleRunError(err error, stderr io.Writer) int {
+	if err == nil {
+		return 0
+	}
+	var exitErr *exitCodeError
+	if errors.As(err, &exitErr) {
+		code := exitErr.code
+		if code <= 0 {
+			code = 1
+		}
+		if !exitErr.silent {
+			_, _ = fmt.Fprintln(stderr, "chef-cli:", err)
+		}
+		return code
+	}
+	_, _ = fmt.Fprintln(stderr, "chef-cli:", err)
+	return 1
+}
+
 func main() {
-	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "chef-cli:", err)
-		os.Exit(1)
+	if code := handleRunError(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr), os.Stderr); code != 0 {
+		os.Exit(code)
 	}
 }
 
