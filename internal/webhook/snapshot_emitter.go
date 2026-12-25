@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -86,6 +88,7 @@ type SnapshotEmitter struct {
 	retryPolicy      RetryPolicy
 	client           httpDoer
 	now              func() time.Time
+	pushMu           sync.Mutex
 	lastSeq          atomic.Int64
 }
 
@@ -95,51 +98,13 @@ func NewSnapshotEmitter(cfg SnapshotEmitterConfig) (*SnapshotEmitter, error) {
 	if !cfg.Enabled {
 		return &SnapshotEmitter{enabled: false}, nil
 	}
-	if !validSnapshotEndpoint(cfg.Endpoint, cfg.AllowInsecureLoopback) {
-		return nil, fmt.Errorf("webhook: invalid snapshot push endpoint")
+	provider, scopeKey, maxAttempts, err := validateSnapshotEmitterConfig(cfg)
+	if err != nil {
+		return nil, err
 	}
-	provider := strings.TrimSpace(cfg.Provider)
-	if provider == "" {
-		return nil, fmt.Errorf("webhook: snapshot provider slug is required")
-	}
-	scopeKey := strings.TrimSpace(cfg.ScopeKey)
-	if scopeKey == "" {
-		return nil, fmt.Errorf("webhook: snapshot scope_key is required")
-	}
-	if len(cfg.SecretFiles) == 0 && len(cfg.Secrets) == 0 && cfg.SecretResolver == nil {
-		return nil, fmt.Errorf("webhook: at least one signing secret source is required")
-	}
-	if cfg.Timeout <= 0 {
-		return nil, fmt.Errorf("webhook: snapshot push timeout must be positive")
-	}
-	if cfg.FreshnessSeconds < 0 {
-		return nil, fmt.Errorf("webhook: freshness_seconds must be non-negative")
-	}
-	maxAttempts := cfg.MaxAttempts
-	if maxAttempts <= 0 {
-		maxAttempts = 1
-	}
-	if maxAttempts > 1 && cfg.RetryPolicy.enabled() {
-		if err := cfg.RetryPolicy.Validate(); err != nil {
-			return nil, err
-		}
-	}
-
-	client := cfg.Client
-	if client == nil {
-		ver := strings.TrimSpace(cfg.Version)
-		if ver == "" {
-			ver = "dev"
-		}
-		httpClient, err := httpclient.New("status-push", ver)
-		if err != nil {
-			return nil, fmt.Errorf("webhook: snapshot push http client: %w", err)
-		}
-		httpClient.Timeout = cfg.Timeout
-		httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		}
-		client = httpClient
+	client, err := resolveSnapshotHTTPClient(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	nowFn := cfg.Now
@@ -161,6 +126,58 @@ func NewSnapshotEmitter(cfg SnapshotEmitterConfig) (*SnapshotEmitter, error) {
 		client:           client,
 		now:              nowFn,
 	}, nil
+}
+
+func validateSnapshotEmitterConfig(cfg SnapshotEmitterConfig) (string, string, int, error) {
+	if !validSnapshotEndpoint(cfg.Endpoint, cfg.AllowInsecureLoopback) {
+		return "", "", 0, fmt.Errorf("webhook: invalid snapshot push endpoint")
+	}
+	provider := strings.TrimSpace(cfg.Provider)
+	if provider == "" {
+		return "", "", 0, fmt.Errorf("webhook: snapshot provider slug is required")
+	}
+	scopeKey := strings.TrimSpace(cfg.ScopeKey)
+	if scopeKey == "" {
+		return "", "", 0, fmt.Errorf("webhook: snapshot scope_key is required")
+	}
+	if len(cfg.SecretFiles) == 0 && len(cfg.Secrets) == 0 && cfg.SecretResolver == nil {
+		return "", "", 0, fmt.Errorf("webhook: at least one signing secret source is required")
+	}
+	if cfg.Timeout <= 0 {
+		return "", "", 0, fmt.Errorf("webhook: snapshot push timeout must be positive")
+	}
+	if cfg.FreshnessSeconds < 0 {
+		return "", "", 0, fmt.Errorf("webhook: freshness_seconds must be non-negative")
+	}
+	maxAttempts := cfg.MaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = 1
+	}
+	if maxAttempts > 1 && cfg.RetryPolicy.enabled() {
+		if err := cfg.RetryPolicy.Validate(); err != nil {
+			return "", "", 0, err
+		}
+	}
+	return provider, scopeKey, maxAttempts, nil
+}
+
+func resolveSnapshotHTTPClient(cfg SnapshotEmitterConfig) (httpDoer, error) {
+	if cfg.Client != nil {
+		return cfg.Client, nil
+	}
+	ver := strings.TrimSpace(cfg.Version)
+	if ver == "" {
+		ver = "dev"
+	}
+	httpClient, err := httpclient.New("status-push", ver)
+	if err != nil {
+		return nil, fmt.Errorf("webhook: snapshot push http client: %w", err)
+	}
+	httpClient.Timeout = cfg.Timeout
+	httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return httpClient, nil
 }
 
 // Enabled reports whether snapshot pushing is active.
@@ -185,7 +202,7 @@ func (e *SnapshotEmitter) PushFromCollector(
 	if err != nil {
 		return SnapshotPushResult{Err: err}, err
 	}
-	if snapshot == nil {
+	if isNilSnapshot(snapshot) {
 		return SnapshotPushResult{Err: ErrNilSnapshot}, ErrNilSnapshot
 	}
 	return e.Push(ctx, snapshot)
@@ -196,7 +213,7 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 	if !e.Enabled() {
 		return SnapshotPushResult{Skipped: true}, nil
 	}
-	if snapshot == nil {
+	if isNilSnapshot(snapshot) {
 		return SnapshotPushResult{Err: ErrNilSnapshot}, ErrNilSnapshot
 	}
 	if ctx == nil {
@@ -209,6 +226,12 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 	}
 	signer, err := NewSigner(secrets)
 	if err != nil {
+		return SnapshotPushResult{Err: err}, err
+	}
+
+	e.pushMu.Lock()
+	defer e.pushMu.Unlock()
+	if err := ctx.Err(); err != nil {
 		return SnapshotPushResult{Err: err}, err
 	}
 
@@ -359,6 +382,19 @@ func validSnapshotEndpoint(endpoint string, allowLoopback bool) bool {
 		}
 	}
 	return false
+}
+
+func isNilSnapshot(snapshot any) bool {
+	if snapshot == nil {
+		return true
+	}
+	v := reflect.ValueOf(snapshot)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 func isRetryableSnapshotStatus(code int) bool {

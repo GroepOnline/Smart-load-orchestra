@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -190,11 +191,11 @@ func TestSnapshotEmitterRetriesTransient503AndSkipsOnCollectorFailure(t *testing
 	}
 
 	// Collector error must not push anything.
-	collectErr := errors.New("valkey unavailable")
+	errCollect := errors.New("valkey unavailable")
 	res, err := emitter.PushFromCollector(context.Background(), func(context.Context) (any, error) {
-		return nil, collectErr
+		return nil, errCollect
 	})
-	if !errors.Is(err, collectErr) || res.OK || attempts.Load() != 0 {
+	if !errors.Is(err, errCollect) || res.OK || attempts.Load() != 0 {
 		t.Fatalf("collector failure must skip push: res=%+v err=%v attempts=%d", res, err, attempts.Load())
 	}
 
@@ -248,5 +249,116 @@ func TestSnapshotEmitterValidationRejectsInvalidConfig(t *testing.T) {
 				t.Fatalf("expected validation error for %s", tc.name)
 			}
 		})
+	}
+}
+
+func TestSnapshotEmitterRejectsTypedNilSnapshots(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	emitter, err := NewSnapshotEmitter(SnapshotEmitterConfig{
+		Enabled:               true,
+		Endpoint:              srv.URL + "/v1/projects/proj-1/provider-snapshots",
+		Provider:              "orchestra",
+		ScopeKey:              "default",
+		Secrets:               []string{testSigningSecret("typed-nil-secret-32bytes!!!!!!!!")},
+		Timeout:               2 * time.Second,
+		AllowInsecureLoopback: true,
+	})
+	if err != nil {
+		t.Fatalf("new emitter: %v", err)
+	}
+
+	var nilPtr *struct{ Name string }
+	var nilSlice []string
+	var nilMap map[string]any
+	for _, payload := range []any{nilPtr, nilSlice, nilMap} {
+		if _, err := emitter.Push(context.Background(), payload); !errors.Is(err, ErrNilSnapshot) {
+			t.Fatalf("expected ErrNilSnapshot for %T, got %v", payload, err)
+		}
+		if _, err := emitter.PushFromCollector(context.Background(), func(context.Context) (any, error) {
+			return payload, nil
+		}); !errors.Is(err, ErrNilSnapshot) {
+			t.Fatalf("expected ErrNilSnapshot from collector for %T, got %v", payload, err)
+		}
+	}
+	if requests.Load() != 0 {
+		t.Fatalf("typed-nil snapshots must not trigger HTTP requests, got %d", requests.Load())
+	}
+}
+
+func TestSnapshotEmitterSerializesConcurrentPushesAndRetries(t *testing.T) {
+	var mu sync.Mutex
+	var receivedSeqs []int64
+	var firstFailed atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var env SnapshotEnvelope
+		if err := json.Unmarshal(body, &env); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if !firstFailed.Swap(true) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		mu.Lock()
+		receivedSeqs = append(receivedSeqs, env.SequenceID)
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	emitter, err := NewSnapshotEmitter(SnapshotEmitterConfig{
+		Enabled:               true,
+		Endpoint:              srv.URL + "/v1/projects/proj-1/provider-snapshots",
+		Provider:              "orchestra",
+		ScopeKey:              "default",
+		Secrets:               []string{testSigningSecret("concurrent-order-secret-32bytes!")},
+		Timeout:               2 * time.Second,
+		MaxAttempts:           3,
+		RetryPolicy:           RetryPolicy{InitialBackoff: 5 * time.Millisecond, MaxBackoff: 10 * time.Millisecond, MaxRetryAfter: 20 * time.Millisecond},
+		AllowInsecureLoopback: true,
+	})
+	if err != nil {
+		t.Fatalf("new emitter: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			_, pushErr := emitter.Push(context.Background(), map[string]any{"idx": idx})
+			if pushErr != nil {
+				errs <- pushErr
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for pushErr := range errs {
+		t.Fatalf("concurrent push failed: %v", pushErr)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(receivedSeqs) != 4 {
+		t.Fatalf("expected 4 accepted pushes, got %d", len(receivedSeqs))
+	}
+	for i := 1; i < len(receivedSeqs); i++ {
+		if receivedSeqs[i] <= receivedSeqs[i-1] {
+			t.Fatalf("expected strictly increasing sequence_ids at server, got %v", receivedSeqs)
+		}
 	}
 }
