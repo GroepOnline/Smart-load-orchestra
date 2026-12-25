@@ -10,21 +10,11 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-// Post-commit projections are kept as named methods so the inline recovery
-// path and maintenance journal replay apply the exact same side effect.
-func (s *Service) syncSystemProjection(ctx context.Context, sys domain.System) error {
-	return translateError(s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision))
-}
-
-func (s *Service) syncDeletedSystemProjection(ctx context.Context, sys domain.System) error {
-	return s.syncDecommissionedPoolProjection(ctx, sys, sys.Revision)
-}
-
 func (s *Service) syncDecommissionedPoolProjection(ctx context.Context, prev domain.System, entityRev int64) error {
 	decommissioned := prev
 	decommissioned.Status = domain.SystemDecommissioned
 	decommissioned.Revision = entityRev
-	return s.syncSystemProjection(ctx, decommissioned)
+	return translateError(s.deps.Aux.SyncPoolSystem(ctx, decommissioned, decommissioned.Revision))
 }
 
 func (s *Service) syncUpdatedSystemProjection(ctx context.Context, prev, next domain.System) error {
@@ -33,7 +23,7 @@ func (s *Service) syncUpdatedSystemProjection(ctx context.Context, prev, next do
 			return err
 		}
 	}
-	return s.syncSystemProjection(ctx, next)
+	return s.syncSystemProjection(ctx, prev.PoolID, next)
 }
 
 func (s *Service) ensureSystemPoolChangeAllowed(ctx context.Context, prev domain.System) error {
@@ -63,7 +53,7 @@ func (s *Service) ListSystems(ctx context.Context, cursor string, limit int) (Li
 func (s *Service) CreateSystem(ctx context.Context, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
 	return createEntity(ctx, s, domain.KindSystem, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.System) error {
-			return s.syncSystemProjection(ctx, created)
+			return s.syncSystemProjection(ctx, "", created)
 		})
 }
 

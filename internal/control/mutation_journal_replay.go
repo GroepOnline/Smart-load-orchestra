@@ -16,7 +16,8 @@ var (
 	// Rule put records an immutable revision snapshot (RecordRuleVersion); the
 	// snapshot is idempotent for an identical payload and refuses a different
 	// one, so replaying it is safe and cannot overwrite history.
-	rulePutProjection = projectionKey{op: "put", kind: domain.KindRule}
+	rulePutProjection    = projectionKey{op: "put", kind: domain.KindRule}
+	ruleDeleteProjection = projectionKey{op: "delete", kind: domain.KindRule}
 )
 
 // projectionKey identifies the post-commit effect one journal entry records.
@@ -56,6 +57,9 @@ func projectionPayloadDecodable(journal entityMutationJournal) bool {
 	case rulePutProjection:
 		var next domain.Rule
 		return json.Unmarshal(journal.ResponsePayload, &next) == nil
+	case ruleDeleteProjection:
+		var prev domain.Rule
+		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
 	default:
 		return false
 	}
@@ -72,6 +76,7 @@ var mutationJournalProjections = map[projectionKey]bool{
 	budgetPutProjection:    true,
 	leaseDeleteProjection:  true,
 	rulePutProjection:      true,
+	ruleDeleteProjection:   true,
 }
 
 // requireJournalableMutation fails closed for a kind+op that has no written
@@ -143,11 +148,9 @@ func replayMutationProjection(ctx context.Context, s *Service, journal entityMut
 		}
 		return s.releaseLeaseProjection(ctx, prev)
 	case rulePutProjection:
-		var next domain.Rule
-		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
-			return fmt.Errorf("control: decode journaled rule %q: %w", journal.EntityID, err)
-		}
-		return s.recordRuleProjection(ctx, next)
+		return s.replayRulePutJournal(ctx, journal, current)
+	case ruleDeleteProjection:
+		return s.replayRuleDeleteJournal(ctx, journal)
 	default:
 		return fmt.Errorf("control: %s %s journal has no replay path", journal.Op, journal.Kind)
 	}
