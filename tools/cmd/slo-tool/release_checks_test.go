@@ -449,3 +449,126 @@ func TestVerifyClusterProfileRaceFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyArm64EphemeralRunnerSelection(t *testing.T) {
+	t.Parallel()
+	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
+	vJobs := workflowJobs(t, verify)
+
+	const wantRunsOn = `${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}`
+	wantNames := map[string]string{
+		"native-arm64":         "verify (arm64)",
+		"verify-cluster-arm64": "verify-cluster (arm64)",
+	}
+	for jobID, wantName := range wantNames {
+		job := vJobs[jobID]
+		if job["name"] != wantName {
+			t.Errorf("%s name=%v, want %q", jobID, job["name"], wantName)
+		}
+		if job["runs-on"] != wantRunsOn {
+			t.Errorf("%s runs-on=%v, want %s", jobID, job["runs-on"], wantRunsOn)
+		}
+		if job["timeout-minutes"] != 35 {
+			t.Errorf("%s timeout-minutes=%v, want 35", jobID, job["timeout-minutes"])
+		}
+		jobEnv, _ := job["env"].(map[string]any)
+		if jobEnv["EXPECTED_ARCH"] != "arm64" {
+			t.Errorf("%s EXPECTED_ARCH=%v, want arm64", jobID, jobEnv["EXPECTED_ARCH"])
+		}
+		if jobEnv["VERIFY_RACE"] != "0" {
+			t.Errorf("%s VERIFY_RACE=%v, want \"0\"", jobID, jobEnv["VERIFY_RACE"])
+		}
+		steps := jobSteps(t, job)
+		for _, stepName := range []string{
+			"Scope Go caches to shared host cache",
+			"Keep Go cache inside runner disk budget",
+		} {
+			step := findStep(t, steps, stepName)
+			if step["if"] != "runner.environment == 'self-hosted'" {
+				t.Errorf("%s step %q if=%v, want runner.environment == 'self-hosted'", jobID, stepName, step["if"])
+			}
+		}
+		releaseStep := findStep(t, steps, "Release shared host cache lease")
+		if releaseStep["if"] != "always() && runner.environment == 'self-hosted'" {
+			t.Errorf("%s release lease if=%v, want always() && runner.environment == 'self-hosted'", jobID, releaseStep["if"])
+		}
+	}
+}
+
+func TestVerifyDiskBudgetFailureEmitsDiagnostics(t *testing.T) {
+	t.Parallel()
+	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
+	vJobs := workflowJobs(t, verify)
+	diskStep := findStep(t, jobSteps(t, vJobs["native-arm64"]), "Keep Go cache inside runner disk budget")
+	script, _ := diskStep["run"].(string)
+
+	runProbe := func(withDocker bool) (error, string, string) {
+		t.Helper()
+		tmp := t.TempDir()
+		cacheDir := filepath.Join(tmp, "cache")
+		if err := os.MkdirAll(filepath.Join(cacheDir, "go-build"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(cacheDir, ".active-jobs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ownLease := filepath.Join(cacheDir, ".active-jobs", "1-1-native-arm64.lease")
+		if err := os.WriteFile(ownLease, []byte("1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		fakeBin := filepath.Join(tmp, "bin")
+		if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dfStub := "#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 12633 7367 64% /'\n"
+		if err := os.WriteFile(filepath.Join(fakeBin, "df"), []byte(dfStub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte("#!/usr/bin/env bash\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if withDocker {
+			dockerStub := "#!/usr/bin/env bash\nif [ \"$1\" = 'system' ] && [ \"$2\" = 'df' ]; then echo 'TYPE TOTAL ACTIVE SIZE RECLAIMABLE'; echo 'Images 12 0 4.2GB 4.2GB (100%)'; exit 0; fi\nexit 1\n"
+			if err := os.WriteFile(filepath.Join(fakeBin, "docker"), []byte(dockerStub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", script)
+		cmd.Env = []string{
+			"PATH=" + fakeBin + ":/usr/bin:/bin",
+			"SLO_SHARED_CACHE_DIR=" + cacheDir,
+			"SLO_CACHE_LEASE_FILE=" + ownLease,
+			"GOCACHE=" + filepath.Join(cacheDir, "go-build"),
+			"VERIFY_RUNNER_CACHE_BUDGET_MIB=12288",
+			"VERIFY_RUNNER_MIN_FREE_MIB=8192",
+		}
+		out, err := cmd.CombinedOutput()
+		return err, string(out), cacheDir
+	}
+
+	err, out, cacheDir := runProbe(true)
+	if err == nil {
+		t.Fatalf("expected disk budget failure below floor, got success:\n%s", out)
+	}
+	for _, want := range []string{
+		"disk usage diagnostics for " + cacheDir,
+		cacheDir,
+		"docker disk usage diagnostics:",
+		"Images 12 0 4.2GB 4.2GB (100%)",
+		"::error::only 7367 MiB available on " + cacheDir,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("disk budget failure output missing %q:\n%s", want, out)
+		}
+	}
+
+	errNoDocker, outNoDocker, cacheDirNoDocker := runProbe(false)
+	if errNoDocker == nil {
+		t.Fatalf("expected disk budget failure without docker, got success:\n%s", outNoDocker)
+	}
+	if !strings.Contains(outNoDocker, "::error::only 7367 MiB available on "+cacheDirNoDocker) {
+		t.Errorf("missing error annotation without docker:\n%s", outNoDocker)
+	}
+}
