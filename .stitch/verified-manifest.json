@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "418a8cab1a4e3ca2d89de69b6197e802b89fab18",
   "base_tree_sha": "df4d56507661492b688759513b6a051a369e9fa9",
-  "diff_digest_sha256": "9ea33bf6c511f5681c6edfb23ffa0352233d7482d21bc07da341e84184d968ad",
+  "diff_digest_sha256": "9e3c3cd5b7b864b80d672acb11950a01ff6e2cd4b8f8de77f4cf8c52e5d88c8e",
   "checks": [
     "check-file-budgets",
     "domain-proof",
@@ -29,12 +29,12 @@
     {
       "path": "cmd/chef-cli/auth_test.go",
       "status": "A",
-      "sha256": "54eb3c877cba6459db3475feec3492ae9b31c19030b5bd6098ce728ef227c3d0"
+      "sha256": "622a6b24381c0a6c28e0ceb7d7a6a3d7891406878c1f3acc42745f4ff4043b38"
     },
     {
       "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "751c59a0326ebf2d8ad281cd27f3a9feaf30d19353b4de3770520359db13b24e"
+      "sha256": "c821b1a5c83a2e00e6fe132094744eb83c3484d5da54c1bf972b32edfda82e24"
     },
     {
       "path": "internal/auth/credstore.go",
@@ -114,12 +114,12 @@
     {
       "path": "internal/auth/oauth_interactive_test.go",
       "status": "A",
-      "sha256": "fb9b6fa081dc01c6a5d0a72efebdd90b946f4985cd3321355b1e427738b59300"
+      "sha256": "e779c973f4a78faf535fac3818340bd7cf63d0d5dd4c9068d414c813788e0e3e"
     },
     {
       "path": "internal/auth/session_tokensource.go",
       "status": "A",
-      "sha256": "5878e6613b8a850f9ffc4d6b7457bcf157621325827ffefbf4e3341dd5c218b1"
+      "sha256": "e30866d9d4ede66d7b3aff322a0823a63b4d161f5ad73936614e77b16d428ff7"
     }
   ],
   "proof_artifacts": [
