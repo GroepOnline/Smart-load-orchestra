@@ -341,7 +341,7 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		t.Fatalf("publish-github-release missing required steps: checksum=%d attest=%d verifyAttest=%d create=%d",
 			checksumIdx, attestIdx, verifyAttestIdx, createIdx)
 	}
-	if !(checksumIdx < attestIdx && attestIdx < verifyAttestIdx && verifyAttestIdx < createIdx) {
+	if checksumIdx >= attestIdx || attestIdx >= verifyAttestIdx || verifyAttestIdx >= createIdx {
 		t.Errorf("publish-github-release step order must be checksum (%d) < attest (%d) < verifyAttest (%d) < create (%d)",
 			checksumIdx, attestIdx, verifyAttestIdx, createIdx)
 	}
