@@ -45,7 +45,13 @@ type initialConfigItem struct {
 	id     string
 	raw    json.RawMessage
 	system *domain.System
+	rule   *domain.Rule
 	budget *domain.Budget
+}
+
+type poolIndexSyncStore interface {
+	SyncSystemPoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error
+	SyncRulePoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error
 }
 
 // WriteInitialConfig persists a validated bootstrap bundle only while the
@@ -151,6 +157,12 @@ func parseInitialConfigRecord(record EntityRecord) (initialConfigItem, error) {
 			return initialConfigItem{}, fmt.Errorf("bootstrap: decode system %s: %w", env.ID, err)
 		}
 		item.system = &system
+	case domain.KindRule:
+		var rule domain.Rule
+		if err := json.Unmarshal(record.Raw, &rule); err != nil {
+			return initialConfigItem{}, fmt.Errorf("bootstrap: decode rule %s: %w", env.ID, err)
+		}
+		item.rule = &rule
 	case domain.KindBudget:
 		var budget domain.Budget
 		if err := json.Unmarshal(record.Raw, &budget); err != nil {
@@ -234,10 +246,22 @@ func createMissingInitialConfigItem(ctx context.Context, store InitialConfigStor
 }
 
 func syncInitialConfigProjection(ctx context.Context, store InitialConfigStore, item initialConfigItem) error {
+	poolIndexer, _ := store.(poolIndexSyncStore)
 	switch {
 	case item.system != nil:
 		if err := store.SyncPoolSystem(ctx, *item.system, item.system.Revision); err != nil {
 			return fmt.Errorf("bootstrap: project system %s: %w", item.id, err)
+		}
+		if poolIndexer != nil {
+			if err := poolIndexer.SyncSystemPoolIndex(ctx, item.system.ID, "", item.system.PoolID); err != nil {
+				return fmt.Errorf("bootstrap: index system %s: %w", item.id, err)
+			}
+		}
+	case item.rule != nil:
+		if poolIndexer != nil {
+			if err := poolIndexer.SyncRulePoolIndex(ctx, item.rule.ID, "", item.rule.PoolID); err != nil {
+				return fmt.Errorf("bootstrap: index rule %s: %w", item.id, err)
+			}
 		}
 	case item.budget != nil:
 		if err := store.SyncBudgetLimit(ctx, item.budget.ID, item.budget.Limit, item.budget.Revision); err != nil {
