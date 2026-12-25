@@ -112,7 +112,7 @@ func fenceFired(fenceEpoch <-chan struct{}) bool {
 
 func leaseConflict(err error) bool {
 	var apiErr *APIError
-	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict && apiErr.Problem.Code != "ERR_IDEMPOTENCY_CONFLICT"
 }
 
 func contextUntilFence(ctx context.Context, fenceEpoch <-chan struct{}) (context.Context, context.CancelFunc) {

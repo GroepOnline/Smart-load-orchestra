@@ -177,29 +177,12 @@ func (r *AttemptRunner) completeCancellationBeforeStart(ctx context.Context, att
 	logStats := r.logbuf.Stats()
 	logComplete := logStats.DroppedBytes == 0 && logStats.DroppedChunks == 0
 	completion := Completion{ExitCode: 125, CompletionID: attemptID + ":cancel", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: ptrBool(logComplete), OutcomeClass: ptrOutcomeClass(domain.OutcomeClassCancelled)}
-	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
-	for {
-		if fenceFired(fenceEpoch) {
-			return 125, nil
-		}
-		_, errComplete := r.node.CompleteAttempt(ctx, attemptID, fenceToken, completion)
-		if errComplete == nil {
-			return 125, nil
-		}
-		if leaseConflict(errComplete) || !retryableNodeErr(errComplete) {
-			return 125, fmt.Errorf("runtime: complete cancellation: %w", errComplete)
-		}
-		timer := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return 125, fmt.Errorf("runtime: complete cancellation: %w", errComplete)
-		case <-fenceEpoch:
-			timer.Stop()
-			return 125, nil
-		case <-timer.C:
-		}
+	if fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion); fenced {
+		return 125, nil
+	} else if errComplete != nil {
+		return 125, fmt.Errorf("runtime: complete cancellation: %w", errComplete)
 	}
+	return 125, nil
 }
 
 func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID string, fenceToken int64, fenceEpoch <-chan struct{}, err error, usageStartedAt time.Time) (int, error) {
@@ -221,7 +204,10 @@ func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID stri
 	}
 	logStats := r.logbuf.Stats()
 	logComplete := logStats.DroppedBytes == 0 && logStats.DroppedChunks == 0 && !errors.Is(err, errCommandOutputCopy)
-	if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, fenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: ptrBool(logComplete), OutcomeClass: ptrOutcomeClass(outcome)}); errComplete != nil {
+	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: ptrBool(logComplete), OutcomeClass: ptrOutcomeClass(outcome)}
+	if fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion); fenced {
+		return 125, nil
+	} else if errComplete != nil {
 		err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
 	}
 	return exitCode, err

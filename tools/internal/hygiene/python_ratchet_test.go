@@ -216,3 +216,106 @@ func TestCheckNoNewPythonHandlesShallowOriginMainWithoutMergeBase(t *testing.T) 
 		t.Fatalf("expected stderr to mention unallowlisted.py, got: %s", stderr.String())
 	}
 }
+
+func initZeroPythonGitRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	runGitCmd(t, dir, "init", "-q", "-b", "main")
+	for _, sub := range []string{
+		"configs",
+		filepath.Join("docs", "ci03"),
+		filepath.Join(".agents", "learn"),
+		filepath.Join(".agents", "skills", "continual-learn"),
+	} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := PythonRatchetManifest{
+		SchemaVersion: 1,
+		MaxFiles:      0,
+		AllowedFiles:  []string{},
+	}
+	raw, _ := json.MarshalIndent(manifest, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, "configs", "python-ratchet.json"), append(raw, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"README.md": "# Project\n\nUse `go run ./tools/cmd/slo-tool` and `shellcheck`.\n",
+		filepath.Join("docs", "ci03", "guide.md"):                         "# CI-03\n\nRun `go test ./tools/internal/ci03/...`.\n",
+		filepath.Join(".agents", "learn", "CHANGELOG.md"):                 "# Changelog\n\nRetired `scripts/old.py` and `ruff`.\n",
+		filepath.Join(".agents", "learn", "LEARNED.md"):                   "# Learned\n\nOld note mentioning `requirements.txt` and `pip install`.\n",
+		filepath.Join(".agents", "skills", "continual-learn", "SKILL.md"): "# Skill\n\nRun `go run ./tools/cmd/slo-tool learn lint`.\n",
+	}
+	for rel, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGitCmd(t, dir, "add", ".")
+	runGitCmd(t, dir, "commit", "-q", "-m", "init zero python repo")
+	return dir
+}
+
+func TestCheckNoNewPythonDocDriftPassesOnCleanDocsAndExcludesHistoryLogs(t *testing.T) {
+	t.Parallel()
+	dir := initZeroPythonGitRepo(t)
+	var stderr bytes.Buffer
+	rc := CheckNoNewPython(PythonRatchetOptions{RepoRoot: dir, BaseRef: "main"}, &stderr)
+	if rc != 0 {
+		t.Fatalf("expected rc=0 on clean docs with excluded history logs, got %d; stderr=%s", rc, stderr.String())
+	}
+}
+
+func TestCheckNoNewPythonDocDriftRejectsPythonScriptInReadme(t *testing.T) {
+	t.Parallel()
+	dir := initZeroPythonGitRepo(t)
+	readme := "# Project\n\nRun `python3 tools/next-semver.py` before tagging.\n"
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(readme), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	rc := CheckNoNewPython(PythonRatchetOptions{RepoRoot: dir, BaseRef: "main"}, &stderr)
+	if rc == 0 {
+		t.Fatalf("expected non-zero exit when README.md references a .py script")
+	}
+	out := stderr.String()
+	if !strings.Contains(out, "README.md:3") || !strings.Contains(out, "tools/next-semver.py") {
+		t.Fatalf("expected stderr to cite README.md:3 and tools/next-semver.py, got: %s", out)
+	}
+}
+
+func TestCheckNoNewPythonDocDriftRejectsStalePipInstallInDocs(t *testing.T) {
+	t.Parallel()
+	dir := initZeroPythonGitRepo(t)
+	docPath := filepath.Join(dir, "docs", "ci03", "guide.md")
+	content := "# CI-03\n\nInstall deps with `python3 -m pip install -r scripts/tests/requirements.txt` and run `ruff`.\n"
+	if err := os.WriteFile(docPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	rc := CheckNoNewPython(PythonRatchetOptions{RepoRoot: dir, BaseRef: "main"}, &stderr)
+	if rc == 0 {
+		t.Fatalf("expected non-zero exit when docs/ contains pip install / requirements.txt / ruff")
+	}
+	out := stderr.String()
+	if !strings.Contains(out, "docs/ci03/guide.md:3") || !strings.Contains(out, "pip install") {
+		t.Fatalf("expected stderr to cite docs/ci03/guide.md:3 and pip install, got: %s", out)
+	}
+}
+
+func TestCheckNoNewPythonSkipsDocDriftWhenMaxFilesNonZero(t *testing.T) {
+	t.Parallel()
+	dir := initTempGitRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("Run `python3 legacy.py`.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, dir, "add", "README.md")
+	runGitCmd(t, dir, "commit", "-q", "-m", "add readme referencing legacy.py")
+
+	var stderr bytes.Buffer
+	rc := CheckNoNewPython(PythonRatchetOptions{RepoRoot: dir, BaseRef: "main"}, &stderr)
+	if rc != 0 {
+		t.Fatalf("expected rc=0 when max_files > 0 even if README mentions .py, got %d; stderr=%s", rc, stderr.String())
+	}
+}

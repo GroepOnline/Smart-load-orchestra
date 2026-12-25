@@ -39,8 +39,14 @@ replay or import it through the new per-subscription endpoint.
      `permanent_error`) exceed 10 % over 5 m.
    - Store: DLQ entries live under the webhook destination's Redis keys
      (hash-tagged per destination id) — query depth and oldest-entry age.
-   - CLI / API: inspect oldest-first entries without opening Valkey directly:
+   - CLI / API: inspect oldest-first entries without opening Valkey directly
+     (in split-plane deployments export `CHEF_TELEMETRY_ENDPOINT` to target the
+     Plane 3 Telemetry server or pass `--endpoint`; in combined-plane
+     deployments `chef-cli` falls back to `CHEF_CONTROL_ENDPOINT` when
+     `CHEF_TELEMETRY_ENDPOINT` is unset):
      ```bash
+     # Split-plane deployments only (omit for single-process combined-plane):
+     export CHEF_TELEMETRY_ENDPOINT=http://127.0.0.1:8082
      chef-cli dlq list <subId>
      # or paginate / fetch all pages:
      chef-cli dlq list <subId> --limit 25
@@ -80,7 +86,10 @@ least-privilege `acl_relay` Valkey role) into per-subscription hash-tagged keys
 `file` via `CHEF_SECRET_FILE_ROOT`, or pluggable custom backends such as
 `vault` / `kms_envelope`) with fail-closed `allowed_bindings` enforcement.
 
-1. Preview the oldest bounded batch before sending any replay mutations:
+1. Ensure `CHEF_TELEMETRY_ENDPOINT` points to the Telemetry Plane (Plane 3)
+   base URL in split-plane deployments (or pass `--endpoint`; single-process
+   combined-plane deployments fall back to `CHEF_CONTROL_ENDPOINT`), then
+   preview the oldest bounded batch before sending any replay mutations:
    ```bash
    chef-cli dlq replay <subId> --oldest 10 --dry-run
    ```

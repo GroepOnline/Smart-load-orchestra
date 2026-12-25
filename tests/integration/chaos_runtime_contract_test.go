@@ -64,8 +64,16 @@ func runM7ScriptFlushAndZombieFence(t *testing.T, admin chaosHashes, store *redi
 			t.Fatal(err)
 		}
 	}
+	leaseExp := func(ttl time.Duration) int64 {
+		t.Helper()
+		exp, err := store.LeaseExpiryMs(ttl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return exp
+	}
 	seedOffered(zombieKey, zombie, 2*time.Second)
-	zombieFence, _, err := store.ClaimAttempt(ctx, pool, system, zombie, 2*time.Second, pin)
+	zombieFence, _, err := store.ClaimAttemptWithRecoveryAt(ctx, pool, system, zombie, leaseExp(2*time.Second), "", pin)
 	if err != nil || zombieFence < 1 {
 		t.Fatalf("initial claim fence=%d err=%v", zombieFence, err)
 	}
@@ -73,7 +81,7 @@ func runM7ScriptFlushAndZombieFence(t *testing.T, admin chaosHashes, store *redi
 		t.Fatalf("flush disposable script caches: %v", err)
 	}
 	clock.now = clock.now.Add(time.Second)
-	until, err := store.RenewLease(ctx, pool, system, zombie, zombieFence, 2*time.Second, pin)
+	until, err := store.RenewLeaseAt(ctx, pool, system, zombie, zombieFence, leaseExp(2*time.Second), pin)
 	if err != nil || until != clock.now.Add(2*time.Second).UnixMilli() {
 		t.Fatalf("renew after SCRIPT FLUSH expiry=%d err=%v", until, err)
 	}
@@ -91,20 +99,20 @@ func runM7ScriptFlushAndZombieFence(t *testing.T, admin chaosHashes, store *redi
 	// Explicitly seed a separately offered attempt; this proves the fencing
 	// invariant across generations, not automatic retry policy.
 	seedOffered(nextKey, next, 3*time.Second)
-	newFence, _, err := store.ClaimAttempt(ctx, pool, system, next, 3*time.Second, pin)
+	newFence, _, err := store.ClaimAttemptWithRecoveryAt(ctx, pool, system, next, leaseExp(3*time.Second), "", pin)
 	if err != nil || newFence <= fence {
 		t.Fatalf("successor fence=%d err=%v; want new generation after %d", newFence, err, fence)
 	}
-	if _, err := store.RenewLease(ctx, pool, system, zombie, zombieFence, time.Second, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+	if _, err := store.RenewLeaseAt(ctx, pool, system, zombie, zombieFence, leaseExp(time.Second), pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("zombie renew=%v; want fence mismatch", err)
 	}
 	if err := store.AppendAttemptLogs(ctx, pool, system, zombie, zombieFence, 0, []string{"stale"}, 10, time.Minute, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("zombie log write=%v; want fence mismatch", err)
 	}
-	if err := store.CompleteAttempt(ctx, pool, system, zombie, zombieFence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "stale completion", "", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+	if err := store.CompleteAttemptWithLegacyBudgetEvidence(ctx, pool, system, zombie, zombieFence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "stale completion", "", 1, nil, nil, "", pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("zombie completion=%v; want fence mismatch", err)
 	}
-	if err := store.CompleteAttempt(ctx, pool, system, next, newFence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "replacement completed", "", 1, pin); err != nil {
+	if err := store.CompleteAttemptWithLegacyBudgetEvidence(ctx, pool, system, next, newFence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "replacement completed", "", 1, nil, nil, "", pin); err != nil {
 		t.Fatal(err)
 	}
 	successor, err := admin.HGetAll(ctx, nextKey).Result()
