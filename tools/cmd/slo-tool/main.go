@@ -29,6 +29,7 @@ var subcommands = map[string]subcommandFunc{
 	"write-milestone-evidence":       func(a []string, _ io.Reader, _, e io.Writer) int { return runWriteMilestoneEvidence(a, e) },
 	"sort-workflow-runs":             runSortWorkflowRuns,
 	"ghcr-check-tags":                func(a []string, _ io.Reader, _, e io.Writer) int { return runGHCRCheckTags(a, e) },
+	"check-attestations":             func(a []string, _ io.Reader, _, e io.Writer) int { return runCheckAttestations(a, e) },
 	"highest-stable":                 runHighestStable,
 	"extract-image-digest":           func(a []string, _ io.Reader, o, e io.Writer) int { return runExtractImageDigest(a, o, e) },
 	"check-workflow-perms":           func(a []string, _ io.Reader, _, e io.Writer) int { return runCheckWorkflowPerms(a, e) },
@@ -79,6 +80,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  write-milestone-evidence       Write canonical milestone-evidence.json")
 	_, _ = fmt.Fprintln(w, "  sort-workflow-runs             Sort GitHub workflow runs JSONL newest-first")
 	_, _ = fmt.Fprintln(w, "  ghcr-check-tags                Verify required GHCR OCI image tags exist")
+	_, _ = fmt.Fprintln(w, "  check-attestations             Verify SLSA provenance attestations for release assets and OCI digest")
 	_, _ = fmt.Fprintln(w, "  highest-stable                 Check if version is the highest stable SemVer tag")
 	_, _ = fmt.Fprintln(w, "  extract-image-digest           Extract containerimage.digest from buildx metadata")
 	_, _ = fmt.Fprintln(w, "  check-workflow-perms           Fail if workflows declare top-level write permissions")
@@ -248,6 +250,47 @@ func runGHCRCheckTags(args []string, stderr io.Writer) int {
 		BaseURL:      *baseURL,
 	}
 	return release.CheckGHCRTags(context.Background(), cfg, stderr)
+}
+
+func runCheckAttestations(args []string, stderr io.Writer) int {
+	fs := newFlagSet("check-attestations", stderr)
+	repo := fs.String("repo", "", "GitHub repository in owner/repo format")
+	tag := fs.String("tag", "", "Release Git tag (e.g. v0.1.0-m4) to verify release assets and OCI digest")
+	owner := fs.String("owner", "", "Optional lowercase GHCR repository owner override")
+	version := fs.String("version", "", "Optional release version override without leading v")
+	digest := fs.String("digest", "", "Single sha256:<hex> digest to verify instead of full release")
+	githubAPIURL := fs.String("github-api-url", "", "Optional GitHub REST API base URL override")
+	ghcrBaseURL := fs.String("ghcr-base-url", "", "Optional GHCR base URL override")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	if *repo == "" {
+		_, _ = fmt.Fprintln(stderr, "check-attestations: --repo is required")
+		return 2
+	}
+	if (*tag == "" && *digest == "") || (*tag != "" && *digest != "") {
+		_, _ = fmt.Fprintln(stderr, "check-attestations: specify exactly one of --tag or --digest")
+		return 2
+	}
+	apiURL := *githubAPIURL
+	if apiURL == "" {
+		apiURL = os.Getenv("GITHUB_API_URL")
+	}
+	cfg := release.AttestationConfig{
+		Repo:         *repo,
+		Tag:          *tag,
+		Version:      *version,
+		Owner:        *owner,
+		Digest:       *digest,
+		Actor:        os.Getenv("GITHUB_ACTOR"),
+		Token:        os.Getenv("GH_TOKEN"),
+		GitHubAPIURL: apiURL,
+		GHCRBaseURL:  *ghcrBaseURL,
+	}
+	if *digest != "" {
+		return release.CheckDigestAttestation(context.Background(), cfg, stderr)
+	}
+	return release.CheckReleaseAttestations(context.Background(), cfg, stderr)
 }
 
 func runHighestStable(args []string, stdin io.Reader, stdout, stderr io.Writer) int {

@@ -211,6 +211,30 @@ jobs:
           test -f "chef-orchestrator_${VERSION}_linux_amd64.tar.gz"
           test -f "chef-orchestrator_${VERSION}_linux_arm64.tar.gz"
 
+      - name: Attest release artifacts
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-bundle/dist-release/chef-orchestrator_${{ needs.validate-and-build.outputs.version }}_linux_amd64.tar.gz
+            release-bundle/dist-release/chef-orchestrator_${{ needs.validate-and-build.outputs.version }}_linux_arm64.tar.gz
+            release-bundle/dist-release/SHA256SUMS
+
+      - name: Verify release artifact attestations
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd release-bundle/dist-release
+          for file in \
+            "chef-orchestrator_${VERSION}_linux_amd64.tar.gz" \
+            "chef-orchestrator_${VERSION}_linux_arm64.tar.gz" \
+            SHA256SUMS; do
+            gh attestation verify "$file" \
+              --repo "$GITHUB_REPOSITORY" \
+              --predicate-type https://slsa.dev/provenance/v1
+          done
+
       - name: Create or complete GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -248,14 +272,6 @@ jobs:
               gh release upload "$TAG" "$file"
             fi
           done
-
-      - name: Attest release artifacts
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            release-bundle/dist-release/chef-orchestrator_${{ needs.validate-and-build.outputs.version }}_linux_amd64.tar.gz
-            release-bundle/dist-release/chef-orchestrator_${{ needs.validate-and-build.outputs.version }}_linux_arm64.tar.gz
-            release-bundle/dist-release/SHA256SUMS
 
   publish-oci-image:
     name: Build and push multi-arch chef-relay OCI image
@@ -413,8 +429,33 @@ jobs:
             echo "built=true"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Check chef-relay OCI attestation
+        id: oci_attestation_check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILT: ${{ steps.oci_publish.outputs.built }}
+          IMAGE_DIGEST: ${{ steps.oci_publish.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          if [ "$BUILT" = "true" ]; then
+            echo "needs_attestation=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          attest_rc=0
+          slo-tool check-attestations --repo "$GITHUB_REPOSITORY" --digest "$IMAGE_DIGEST" || attest_rc=$?
+          if [ "$attest_rc" -eq 0 ]; then
+            echo "OCI image digest ${IMAGE_DIGEST} already has a verified SLSA attestation"
+            echo "needs_attestation=false" >> "$GITHUB_OUTPUT"
+          elif [ "$attest_rc" -eq 1 ]; then
+            echo "OCI image digest ${IMAGE_DIGEST} is missing a verified SLSA attestation; attesting existing digest"
+            echo "needs_attestation=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "failed to verify OCI attestation state for ${IMAGE_DIGEST} (exit ${attest_rc}); failing closed" >&2
+            exit 1
+          fi
+
       - name: Attest chef-relay OCI image
-        if: steps.oci_publish.outputs.built == 'true'
+        if: steps.oci_publish.outputs.built == 'true' || steps.oci_attestation_check.outputs.needs_attestation == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.oci_publish.outputs.image_name }}

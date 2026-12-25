@@ -59,7 +59,7 @@ func CheckGHCRTags(ctx context.Context, cfg GHCRConfig, stderr io.Writer) int {
 
 	var missing []string
 	for _, tag := range []string{cfg.ImageVersion, "v" + cfg.ImageVersion} {
-		status, err := headManifest(ctx, client, baseURL, repoPath, tag, bearer)
+		status, _, err := headManifest(ctx, client, baseURL, repoPath, tag, bearer)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "GHCR transport error checking ghcr.io/%s:%s: %v\n", repoPath, tag, err)
 			return 2
@@ -108,19 +108,19 @@ func fetchGHCRToken(ctx context.Context, client *http.Client, baseURL, repoPath,
 	return payload.Token, nil
 }
 
-func headManifest(ctx context.Context, client *http.Client, baseURL, repoPath, tag, bearer string) (int, error) {
+func headManifest(ctx context.Context, client *http.Client, baseURL, repoPath, tag, bearer string) (int, string, error) {
 	manifestURL := fmt.Sprintf("%s/v2/%s/manifests/%s", baseURL, repoPath, tag)
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, manifestURL, nil)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	req.Header.Set("User-Agent", sloToolUserAgent)
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", ociAcceptHeader)
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	return resp.StatusCode, nil
+	return resp.StatusCode, strings.TrimSpace(resp.Header.Get("Docker-Content-Digest")), nil
 }

@@ -102,8 +102,15 @@ func TestAutoTaggerAndReleaseWorkflowContracts(t *testing.T) {
 	root := repoRoot(t)
 
 	autoDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/auto-tag.yml"))
+	if perms, ok := autoDoc["permissions"].(map[string]any); !ok || len(perms) != 0 {
+		t.Errorf("auto-tag.yml top-level permissions must be empty, got %#v", autoDoc["permissions"])
+	}
 	autoJobs := autoDoc["jobs"].(map[string]any)
 	autoJob := autoJobs["auto-tag"].(map[string]any)
+	autoPerms, _ := autoJob["permissions"].(map[string]any)
+	if autoPerms["attestations"] != "read" {
+		t.Errorf("auto-tag job permissions.attestations=%v, want \"read\"", autoPerms["attestations"])
+	}
 
 	// Verify all shell steps in auto-tag.yml pass bash -n.
 	for _, raw := range autoJob["steps"].([]any) {
@@ -125,6 +132,7 @@ func TestAutoTaggerAndReleaseWorkflowContracts(t *testing.T) {
 		`VERIFY_PROFILE`,
 		`GNUmakefile`,
 		`slo-tool ghcr-check-tags --owner "$owner" --version "$image_version"`,
+		`slo-tool check-attestations --repo "$GITHUB_REPOSITORY" --tag "$tag" --owner "$owner" --version "$version"`,
 		`slo-tool next-semver --latest-tag "$latest_tag" --prerelease "$expected_profile" --full-messages`,
 		`slo-tool release-evidence --target-sha "$target" --check-runs`,
 		`slo-tool release-evidence --target-sha "$target" --check-runs-pending`,

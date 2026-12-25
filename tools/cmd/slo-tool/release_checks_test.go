@@ -324,14 +324,52 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	if ociPub["needs"] != "validate-and-build" {
 		t.Errorf("publish-oci-image needs=%v", ociPub["needs"])
 	}
-	var foundChecksums bool
-	for _, step := range jobSteps(t, ghPub) {
-		if run, _ := step["run"].(string); strings.Contains(run, "sha256sum -c SHA256SUMS") {
-			foundChecksums = true
+	ghSteps := jobSteps(t, ghPub)
+	stepIndex := func(steps []map[string]any, name string) int {
+		for i, step := range steps {
+			if step["name"] == name {
+				return i
+			}
+		}
+		return -1
+	}
+	checksumIdx := stepIndex(ghSteps, "Verify artifact checksums")
+	attestIdx := stepIndex(ghSteps, "Attest release artifacts")
+	verifyAttestIdx := stepIndex(ghSteps, "Verify release artifact attestations")
+	createIdx := stepIndex(ghSteps, "Create or complete GitHub release")
+	if checksumIdx < 0 || attestIdx < 0 || verifyAttestIdx < 0 || createIdx < 0 {
+		t.Fatalf("publish-github-release missing required steps: checksum=%d attest=%d verifyAttest=%d create=%d",
+			checksumIdx, attestIdx, verifyAttestIdx, createIdx)
+	}
+	if !(checksumIdx < attestIdx && attestIdx < verifyAttestIdx && verifyAttestIdx < createIdx) {
+		t.Errorf("publish-github-release step order must be checksum (%d) < attest (%d) < verifyAttest (%d) < create (%d)",
+			checksumIdx, attestIdx, verifyAttestIdx, createIdx)
+	}
+	if run, _ := ghSteps[checksumIdx]["run"].(string); !strings.Contains(run, "sha256sum -c SHA256SUMS") {
+		t.Error("publish-github-release missing sha256sum -c SHA256SUMS")
+	}
+	verifyRun, _ := ghSteps[verifyAttestIdx]["run"].(string)
+	for _, want := range []string{
+		"gh attestation verify",
+		`chef-orchestrator_${VERSION}_linux_amd64.tar.gz`,
+		`chef-orchestrator_${VERSION}_linux_arm64.tar.gz`,
+		"SHA256SUMS",
+	} {
+		if !strings.Contains(verifyRun, want) {
+			t.Errorf("Verify release artifact attestations step missing %q", want)
 		}
 	}
-	if !foundChecksums {
-		t.Error("publish-github-release missing sha256sum -c SHA256SUMS")
+
+	ociSteps := jobSteps(t, ociPub)
+	ociCheckStep := findStep(t, ociSteps, "Check chef-relay OCI attestation")
+	ociCheckRun, _ := ociCheckStep["run"].(string)
+	if !strings.Contains(ociCheckRun, `slo-tool check-attestations --repo "$GITHUB_REPOSITORY" --digest "$IMAGE_DIGEST"`) {
+		t.Errorf("Check chef-relay OCI attestation missing slo-tool check-attestations invocation")
+	}
+	ociAttestStep := findStep(t, ociSteps, "Attest chef-relay OCI image")
+	ociAttestIf, _ := ociAttestStep["if"].(string)
+	if !strings.Contains(ociAttestIf, "steps.oci_attestation_check.outputs.needs_attestation == 'true'") {
+		t.Errorf("Attest chef-relay OCI image must allow rerun attestation when needs_attestation is true, got if=%q", ociAttestIf)
 	}
 }
 

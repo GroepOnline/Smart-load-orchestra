@@ -35,6 +35,7 @@ func TestCLIDispatchAndHelp(t *testing.T) {
 		"write-milestone-evidence",
 		"sort-workflow-runs",
 		"ghcr-check-tags",
+		"check-attestations",
 		"highest-stable",
 		"extract-image-digest",
 		"check-workflow-perms",
@@ -190,6 +191,21 @@ func TestCLISortHighestDigestGHCRPermsPerf(t *testing.T) {
 	}
 	if rc := run([]string{"ghcr-check-tags"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
 		t.Errorf("ghcr-check-tags missing flags rc=%d, want 2", rc)
+	}
+
+	// check-attestations
+	if rc := run([]string{"check-attestations"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("check-attestations missing flags rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"check-attestations", "--repo", "o/r", "--tag", "v1.0.0", "--digest", "sha256:" + strings.Repeat("a", 64)}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("check-attestations conflicting flags rc=%d, want 2", rc)
+	}
+	digest404Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer digest404Srv.Close()
+	if rc := run([]string{"check-attestations", "--repo", "o/r", "--digest", "sha256:" + strings.Repeat("a", 64), "--github-api-url", digest404Srv.URL}, strings.NewReader(""), &stdout, &stderr); rc != 1 {
+		t.Errorf("check-attestations 404 digest rc=%d, want 1", rc)
 	}
 
 	// check-workflow-perms
