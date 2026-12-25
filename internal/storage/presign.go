@@ -21,7 +21,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 // Class A: minimum AWS STS AssumeRole session duration in seconds (15 minutes).
@@ -133,8 +132,9 @@ type stsCacheKey struct {
 }
 
 type cachedSTSSession struct {
-	creds         aws.Credentials
-	presignClient *s3.PresignClient
+	creds       aws.Credentials
+	signingDate string
+	signingKey  [32]byte
 }
 
 type stsInFlight struct {
@@ -144,20 +144,49 @@ type stsInFlight struct {
 	err     error
 }
 
+// s3PresignConfig holds pre-parsed endpoint and TTL metadata used by the
+// direct S3 SigV4 query presigner on every presign call.
+type s3PresignConfig struct {
+	scheme        string
+	host          string
+	canonicalHost string
+	pathPrefix    string
+	region        string
+	expiresSecStr string
+}
+
+// sanitizeSigV4Host strips default HTTP/HTTPS ports for the canonical host header.
+func sanitizeSigV4Host(scheme, host, port string) string {
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		return strings.TrimSuffix(host, ":"+port)
+	}
+	return host
+}
+
+// s3OperationXID maps an HTTP method to the AWS SDK v2 S3 x-id query
+// parameter value for SigV4 compatibility.
+func s3OperationXID(method string) (string, error) {
+	switch method {
+	case http.MethodGet:
+		return "GetObject", nil
+	case http.MethodPut:
+		return "PutObject", nil
+	default:
+		return "", fmt.Errorf("%w: unsupported method %q", ErrInvalidPresignInput, method)
+	}
+}
+
 // Presigner combines storage.Guard namespace isolation with per-tenant,
 // per-tier IAM session policies assumed via STS before signing GET/PUT URLs.
 type Presigner struct {
-	guard        *Guard
-	assumer      STSAssumer
-	endpoint     string
-	bucket       string
-	region       string
-	roleARN      string
-	presignTTL   time.Duration
-	stsTimeout   time.Duration
-	usePathStyle bool
-	httpClient   httpDoer
-	now          func() time.Time
+	guard      *Guard
+	assumer    STSAssumer
+	presignCfg s3PresignConfig
+	bucket     string
+	roleARN    string
+	presignTTL time.Duration
+	stsTimeout time.Duration
+	now        func() time.Time
 
 	cacheMu  sync.RWMutex
 	sessions map[stsCacheKey]cachedSTSSession
@@ -170,17 +199,21 @@ func NewPresigner(cfg PresignerConfig) (*Presigner, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
+	presignCfg, err := newS3PresignConfig(cfg.Endpoint, cfg.Bucket, cfg.Region, cfg.PresignTTL, cfg.UsePathStyle)
+	if err != nil {
+		return nil, err
+	}
 	guard, err := NewGuard(cfg.Namespaces)
 	if err != nil {
 		return nil, err
 	}
-	client, err := httpclient.New("storage", cfg.Version)
-	if err != nil {
-		return nil, fmt.Errorf("storage: http client: %w", err)
-	}
-	client.Timeout = cfg.STSTimeout
 	assumer := cfg.Assumer
 	if assumer == nil {
+		client, err := httpclient.New("storage", cfg.Version)
+		if err != nil {
+			return nil, fmt.Errorf("storage: http client: %w", err)
+		}
+		client.Timeout = cfg.STSTimeout
 		assumer = &HTTPSTSAssumer{
 			Endpoint:    strings.TrimRight(strings.TrimSpace(cfg.STSEndpoint), "/"),
 			Region:      cfg.Region,
@@ -196,19 +229,16 @@ func NewPresigner(cfg PresignerConfig) (*Presigner, error) {
 		clock = time.Now
 	}
 	return &Presigner{
-		guard:        guard,
-		assumer:      assumer,
-		endpoint:     cfg.Endpoint,
-		bucket:       cfg.Bucket,
-		region:       cfg.Region,
-		roleARN:      strings.TrimSpace(cfg.STSRoleARN),
-		presignTTL:   cfg.PresignTTL,
-		stsTimeout:   cfg.STSTimeout,
-		usePathStyle: cfg.UsePathStyle,
-		httpClient:   client,
-		now:          clock,
-		sessions:     make(map[stsCacheKey]cachedSTSSession),
-		inFlight:     make(map[stsCacheKey]*stsInFlight),
+		guard:      guard,
+		assumer:    assumer,
+		presignCfg: presignCfg,
+		bucket:     cfg.Bucket,
+		roleARN:    strings.TrimSpace(cfg.STSRoleARN),
+		presignTTL: cfg.PresignTTL,
+		stsTimeout: cfg.STSTimeout,
+		now:        clock,
+		sessions:   make(map[stsCacheKey]cachedSTSSession),
+		inFlight:   make(map[stsCacheKey]*stsInFlight),
 	}, nil
 }
 
@@ -326,20 +356,12 @@ func (p *Presigner) Presign(ctx context.Context, scope Scope, tenant, _ /* attem
 	if err != nil {
 		return PresignedURL{}, fmt.Errorf("%w: %v", ErrInvalidPresignInput, err)
 	}
-	prefix, err := p.guard.Prefix(scope, tenant)
-	if err != nil {
-		return PresignedURL{}, fmt.Errorf("%w: %v", ErrInvalidPresignInput, err)
-	}
-	policy, err := BuildPrefixSessionPolicy(p.bucket, prefix, action)
-	if err != nil {
-		return PresignedURL{}, err
-	}
 	key := stsCacheKey{scope: scope, tenant: tenant, action: action}
-	session, err := p.getOrAssumeSession(ctx, key, policy)
+	session, err := p.getOrAssumeSession(ctx, key)
 	if err != nil {
 		return PresignedURL{}, err
 	}
-	return p.signWithCredentials(ctx, session, resolvedKey, method)
+	return p.signWithCredentials(session, resolvedKey, method)
 }
 
 func (p *Presigner) refreshSafetyMargin() time.Duration {
@@ -369,22 +391,7 @@ func (p *Presigner) pruneExpiredSessionsLocked(now time.Time) {
 	}
 }
 
-func (p *Presigner) newPresignClient(creds aws.Credentials) *s3.PresignClient {
-	awsCfg := aws.Config{
-		Region:                     p.region,
-		Credentials:                staticCredentialsProvider{creds: creds},
-		HTTPClient:                 p.httpClient,
-		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
-		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
-	}
-	s3Client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
-		o.BaseEndpoint = aws.String(p.endpoint)
-		o.UsePathStyle = p.usePathStyle
-	})
-	return s3.NewPresignClient(s3Client)
-}
-
-func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey, policy string) (cachedSTSSession, error) {
+func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey) (cachedSTSSession, error) {
 	now := p.now().UTC()
 	p.cacheMu.RLock()
 	if session, ok := p.sessions[key]; ok && p.isSessionReusable(session.creds, now) {
@@ -407,6 +414,16 @@ func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey, pol
 	if err := ctx.Err(); err != nil {
 		p.cacheMu.Unlock()
 		return cachedSTSSession{}, fmt.Errorf("storage: assume scoped STS session: %w", err)
+	}
+	prefix, err := p.guard.Prefix(key.scope, key.tenant)
+	if err != nil {
+		p.cacheMu.Unlock()
+		return cachedSTSSession{}, fmt.Errorf("%w: %v", ErrInvalidPresignInput, err)
+	}
+	policy, err := BuildPrefixSessionPolicy(p.bucket, prefix, key.action)
+	if err != nil {
+		p.cacheMu.Unlock()
+		return cachedSTSSession{}, err
 	}
 	call := &stsInFlight{done: make(chan struct{})}
 	p.inFlight[key] = call
@@ -454,9 +471,11 @@ func (p *Presigner) assumeAndStoreSession(
 		completed = true
 		return
 	}
+	signDate := p.now().UTC().Format(sigV4DateFormat)
 	session = cachedSTSSession{
-		creds:         creds,
-		presignClient: p.newPresignClient(creds),
+		creds:       creds,
+		signingDate: signDate,
+		signingKey:  deriveS3SigningKey(creds.SecretAccessKey, signDate, p.presignCfg.region),
 	}
 	completed = true
 }
@@ -490,34 +509,15 @@ func (p *Presigner) finishInFlight(
 	close(call.done)
 }
 
-func (p *Presigner) signWithCredentials(ctx context.Context, session cachedSTSSession, resolvedKey, method string) (PresignedURL, error) {
-	presignClient := session.presignClient
-	expiresAt := p.now().UTC().Add(p.presignTTL)
+func (p *Presigner) signWithCredentials(session cachedSTSSession, resolvedKey, method string) (PresignedURL, error) {
+	now := p.now().UTC()
+	expiresAt := now.Add(p.presignTTL)
 	if !session.creds.Expires.IsZero() && session.creds.Expires.UTC().Before(expiresAt) {
 		expiresAt = session.creds.Expires.UTC()
 	}
-	var signedURL string
-	switch method {
-	case http.MethodGet:
-		res, err := presignClient.PresignGetObject(ctx, &s3.GetObjectInput{
-			Bucket: aws.String(p.bucket),
-			Key:    aws.String(resolvedKey),
-		}, s3.WithPresignExpires(p.presignTTL))
-		if err != nil {
-			return PresignedURL{}, fmt.Errorf("storage: presign GET: %w", err)
-		}
-		signedURL = res.URL
-	case http.MethodPut:
-		res, err := presignClient.PresignPutObject(ctx, &s3.PutObjectInput{
-			Bucket: aws.String(p.bucket),
-			Key:    aws.String(resolvedKey),
-		}, s3.WithPresignExpires(p.presignTTL))
-		if err != nil {
-			return PresignedURL{}, fmt.Errorf("storage: presign PUT: %w", err)
-		}
-		signedURL = res.URL
-	default:
-		return PresignedURL{}, fmt.Errorf("%w: unsupported method %q", ErrInvalidPresignInput, method)
+	signedURL, err := presignS3URL(p.presignCfg, session.creds, session.signingDate, session.signingKey, resolvedKey, method, now)
+	if err != nil {
+		return PresignedURL{}, fmt.Errorf("storage: presign %s: %w", method, err)
 	}
 	return PresignedURL{URL: signedURL, Key: resolvedKey, ExpiresAt: expiresAt}, nil
 }
