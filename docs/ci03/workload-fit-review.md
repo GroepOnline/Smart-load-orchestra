@@ -1,6 +1,6 @@
 # CI-03 workloadcatalog en fit-review
 
-Bron: [`workload-catalog.json`](workload-catalog.json), gegenereerd met `tools/ci03_workload_scan.py` uit exacte git refs van de aanwezige GroepOnline-checkouts. De scan bevat 424 jobs uit 35 repositories en 0 scanerrors.
+Bron: [`workload-catalog.json`](workload-catalog.json), gegenereerd met `go run ./tools/cmd/slo-tool ci03-workload-scan` uit exacte git refs van de aanwezige GroepOnline-checkouts. De scan bevat 424 jobs uit 35 repositories en 0 scanerrors.
 
 Dit is een evidence snapshot voor O1-O3. Het is geen runtimeconfig en geen cutover.
 
@@ -118,17 +118,17 @@ De 30 `review-gap`-jobs gebruiken dynamische runnerexpressies, matrixinputs of o
 De catalog en het bijgeleverde sample-manifest zijn gevalideerd tegen [`workload-catalog.schema.json`](workload-catalog.schema.json); de inhoudelijke fail-closed checks lopen via:
 
 ```sh
-python3 tools/check-ci03-catalog.py docs/ci03/workload-catalog.json
-python3 tools/check-ci03-catalog.py docs/ci03/workload-catalog.json --sample docs/ci03/workload-sample.json
+go run ./tools/cmd/slo-tool check-ci03-catalog docs/ci03/workload-catalog.json
+go run ./tools/cmd/slo-tool check-ci03-catalog docs/ci03/workload-catalog.json --sample docs/ci03/workload-sample.json
 ```
 
-Dit is bewust een **handmatige gate** tot CI er een job voor heeft: eigenaar is het CI-03/O2-spoor (repo-maintainers), uitvoeren bij elke regeneratie van de catalog en vóór elke O-gate-signoff. Verplichte checks: exitcode 0, `ci03 catalog ok`, plus de unittest-suite (`python3 scripts/tests/test_ci03_catalog.py`, 34/34). De check draait niet automatisch in `.github/workflows/`; dat is een bewuste afweging tot de runner-image jsonschema/PyYAML gegarandeerd biedt, geen vergeten gate.
+Dit is bewust een **handmatige gate** tot CI er een job voor heeft: eigenaar is het CI-03/O2-spoor (repo-maintainers), uitvoeren bij elke regeneratie van de catalog en vóór elke O-gate-signoff. Verplichte checks: exitcode 0, `ci03 catalog ok`, plus de Go-unittest-suite (`go test ./tools/internal/ci03/...`). De catalog-validatie draait niet automatisch op externe repos in `.github/workflows/` omdat regeneratie lokale governance-checkouts vereist; de Go-tests onder `tools/internal/ci03/...` draaien wel mee in `make verify-unit-pbt-cov`.
 
 Regeneratie vereist een volledige repos-root met alle governance-checkouts op de bedoelde exacte refs. Een incomplete root is geen geldige catalogusinput: de scanner produceert dan wel een JSON-artifact, maar met expliciete `checkout missing`/coverage-errors die de validator fail-closed afkeurt. Die afkeuring is bewust; er is nog geen GitHub-exact scannerpad dat zonder lokale checkouts dezelfde volledige tree-inhoud bewijst.
 
 Resultaat op deze snapshot: `ci03 catalog ok: workloads=424 counts={'conditional': 199, 'go-candidate': 62, 'no-go-excluded': 133, 'review-gap': 30}`.
 
-De schema-check controleert verplichte velden, enumwaarden en mappingvorm. De validator controleert daarnaast dat elke workload een pool/profile/isolation/artifact/cache/budget-mapping heeft, dat toolchainruntimes uniek zijn, scanbewijs dragen, exact met `language` overeenkomen en in `profile_id` zijn geëncodeerd, dat niet-go workloads een expliciete gap hebben, dat secret/service/container-, write-permission-, host-capability-, artifact- en cacheworkloads niet onvoorwaardelijk go zijn en dat artifact/cache-mapping exact met de booleans overeenkomt, dat elke gedeclareerde verplichte governancerepository exacte source-provenance heeft en dat er geen waarschijnlijke secretwaarden in de catalog staan. `python3 scripts/tests/test_ci03_catalog.py` dekt 34 regressies voor migration-verification differential, provenance, fit-telling, long-running uitsluiting, remote-identiteit, machineleesbare deployment-governance-coverage, multi-runtime detectie, Bun/Node/Vite-inferentie, dynamische GitHub-expressies en validator-mismatches; alle 34 passen op deze snapshot.
+De schema-check controleert verplichte velden, enumwaarden en mappingvorm. De validator controleert daarnaast dat elke workload een pool/profile/isolation/artifact/cache/budget-mapping heeft, dat toolchainruntimes uniek zijn, scanbewijs dragen, exact met `language` overeenkomen en in `profile_id` zijn geëncodeerd, dat niet-go workloads een expliciete gap hebben, dat secret/service/container-, write-permission-, host-capability-, artifact- en cacheworkloads niet onvoorwaardelijk go zijn en dat artifact/cache-mapping exact met de booleans overeenkomt, dat elke gedeclareerde verplichte governancerepository exacte source-provenance heeft en dat er geen waarschijnlijke secretwaarden in de catalog staan. `go test ./tools/internal/ci03/...` dekt de regressies voor migration-verification differential, provenance, fit-telling, long-running uitsluiting, remote-identiteit, machineleesbare deployment-governance-coverage, multi-runtime detectie, Bun/Node/Vite-inferentie, dynamische GitHub-expressies en validator-mismatches op deze snapshot.
 
 ## Beperkingen
 

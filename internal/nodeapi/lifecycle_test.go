@@ -566,7 +566,7 @@ func TestLifecycleCancellationAcknowledgesRecoveredTerminalEvidence(t *testing.T
 	sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
 	jobID, attemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
 	claimed := claimLifecycleAttempt(t, env, sysID, attemptID)
-	if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, claimed.FenceToken, redisstore.OutcomeCancelled, domain.OutcomeClassCancelled, "cancelled runner completion", "", 1, redisstore.Pin{}); err != nil {
+	if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, sysID, attemptID, claimed.FenceToken, redisstore.OutcomeCancelled, domain.OutcomeClassCancelled, "cancelled runner completion", "", 1, nil, nil, "", redisstore.Pin{}); err != nil {
 		t.Fatalf("terminal cancelled completion: %v", err)
 	}
 	cancelCanonicalLifecycleJob(t, env, jobID)
@@ -598,7 +598,7 @@ func TestLifecycleCancellationDoesNotAcknowledgeNonCancelledTerminalEvidence(t *
 	if state, err := env.store.RequestAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != string(domain.AttemptClaimed) {
 		t.Fatalf("request cancellation state=%q err=%v, want claimed", state, err)
 	}
-	if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, claimed.FenceToken, redisstore.OutcomeCancelled, domain.OutcomeClassSkipped, "skipped before cancellation activation", "", 1, redisstore.Pin{}); err != nil {
+	if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, sysID, attemptID, claimed.FenceToken, redisstore.OutcomeCancelled, domain.OutcomeClassSkipped, "skipped before cancellation activation", "", 1, nil, nil, "", redisstore.Pin{}); err != nil {
 		t.Fatalf("terminal skipped completion before activation: %v", err)
 	}
 	cancelCanonicalLifecycleJob(t, env, jobID)

@@ -186,7 +186,7 @@ func TestStoreBadReplies(t *testing.T) {
 		return "bogus", nil
 	}
 	env.fake.mu.Unlock()
-	_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
+	_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "", Pin{})
 	if err == nil || !strings.Contains(err.Error(), "malformed") {
 		t.Fatalf("err=%v, want malformed", err)
 	}

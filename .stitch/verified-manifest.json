@@ -5,29 +5,71 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "efc58c34ca1a51cb7fb4c60740a1bc2b5a719a50",
-  "base_tree_sha": "499a7f4a957ebbfd2c308c2f35934c1e4d64412f",
-  "diff_digest_sha256": "a4492e432827da02c412ca784fb2f8938a82c9aa356ba08679fc1e31b54c9a12",
+  "base_sha": "4395769f1455372af485f59dbdfd6a7243acb213",
+  "base_tree_sha": "ad864ed05e0fdaf8ed669f84f4009d8355a5e0fd",
+  "diff_digest_sha256": "812af28ab5cc7e53cd76e175e32755f484e96e95835b7128ac9d1b2f36f028a8",
   "checks": [
-    "domain-proof",
+    "check-file-budgets",
     "go-build",
     "go-test-race",
     "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/ilbsim/sim.go",
+      "path": "internal/runtime/lease_supervisor.go",
       "status": "M",
-      "sha256": "c00e8bfb9cf89d7c8b661af0a95835ef6e7bf33f6ad3589048e1f4df94c301c2"
+      "sha256": "a4cf3aa69212a4f1af1c1235ae0b4a9dffe5c05f5fa386ab650adaf6ca4bba99"
     },
     {
-      "path": "internal/ilbsim/sim_test.go",
+      "path": "internal/runtime/lease_supervisor_test.go",
       "status": "M",
-      "sha256": "5ffbd1c408e9a61705e4346c46e758b152e1520449949b03d16a1f6f586919d8"
+      "sha256": "34d1789ded9a51ab6046d47c141fc545f68e1b604af29aa025561a20e185ff05"
+    },
+    {
+      "path": "internal/runtime/materialize.go",
+      "status": "M",
+      "sha256": "24b0701e82ed4a5735eb99501cd40dd00d880f58c283ef450643f7270df2b692"
+    },
+    {
+      "path": "internal/runtime/materialize_interruption_test.go",
+      "status": "M",
+      "sha256": "b89139a47b7d9553906fe1fb58a142bd91b4ab6f4c23effd654592073c88d2ff"
+    },
+    {
+      "path": "internal/runtime/prepare.go",
+      "status": "M",
+      "sha256": "3966724339253eddef0439a49f58c60697f121d62a942cc92eabcf89f5784f54"
+    },
+    {
+      "path": "internal/runtime/prepare_test.go",
+      "status": "M",
+      "sha256": "932fa375176d6241e902b370c97c095402b08f9fc0a288b1c8569a1e4b57e5e3"
+    },
+    {
+      "path": "internal/runtime/procgroup_other.go",
+      "status": "M",
+      "sha256": "11ae4cf2e5a18ed57c306f168e2d7b7d87c157d92bc48a088d2146a7f1d9cdb0"
+    },
+    {
+      "path": "internal/runtime/procgroup_unix.go",
+      "status": "M",
+      "sha256": "e0adc7646774ac708a34f60e0013b4ec6e751e09ed8232b3dc2bd8d5e4c7d0de"
+    },
+    {
+      "path": "internal/runtime/runner.go",
+      "status": "M",
+      "sha256": "1bc656296166fcfeb2e8d278237cfd47192406f5abd265d5ac4b0772d24f62c0"
+    },
+    {
+      "path": "internal/runtime/runner_test.go",
+      "status": "M",
+      "sha256": "64742e106a61defc8d6dcf160f043b3f159a16b056f664a2a20f2c8d027d88ce"
+    },
+    {
+      "path": "tools/check-file-budgets/baseline.json",
+      "status": "M",
+      "sha256": "85a207f7b9c84eedb3f15a7f17207aeea426aae2d6a460d3c034f73e998b6380"
     }
   ],
   "proof_artifacts": [
