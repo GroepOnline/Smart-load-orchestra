@@ -65,6 +65,7 @@ type validatedBundleItem struct {
 	id      string
 	raw     json.RawMessage
 	poolSys *domain.System
+	rule    *domain.Rule
 	budget  *domain.Budget
 }
 
@@ -324,14 +325,17 @@ func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawM
 }
 
 var bundleValidators = map[domain.EntityKind]func(domain.EntityKind, string, json.RawMessage) (validatedBundleItem, error){
-	domain.KindPlatformPolicy:     simpleBundleValidator[domain.PlatformPolicy],
-	domain.KindAdapterType:        simpleBundleValidator[domain.AdapterType],
-	domain.KindPool:               simpleBundleValidator[domain.Pool],
-	domain.KindExecutionProfile:   simpleBundleValidator[domain.ExecutionProfile],
-	domain.KindCacheStore:         simpleBundleValidator[domain.CacheStore],
-	domain.KindSecretRef:          simpleBundleValidator[domain.SecretRef],
-	domain.KindSource:             simpleBundleValidator[domain.Source],
-	domain.KindRule:               simpleBundleValidator[domain.Rule],
+	domain.KindPlatformPolicy:   simpleBundleValidator[domain.PlatformPolicy],
+	domain.KindAdapterType:      simpleBundleValidator[domain.AdapterType],
+	domain.KindPool:             simpleBundleValidator[domain.Pool],
+	domain.KindExecutionProfile: simpleBundleValidator[domain.ExecutionProfile],
+	domain.KindCacheStore:       simpleBundleValidator[domain.CacheStore],
+	domain.KindSecretRef:        simpleBundleValidator[domain.SecretRef],
+	domain.KindSource:           simpleBundleValidator[domain.Source],
+	domain.KindRule: func(kind domain.EntityKind, id string, raw json.RawMessage) (validatedBundleItem, error) {
+		v, err := decodeValidated[domain.Rule](raw)
+		return validatedBundleItem{kind: kind, id: id, raw: raw, rule: v}, err
+	},
 	domain.KindJob:                simpleBundleValidator[domain.Job],
 	domain.KindDecisionTrace:      simpleBundleValidator[domain.DecisionTrace],
 	domain.KindRateCard:           simpleBundleValidator[domain.RateCard],
@@ -471,13 +475,17 @@ func (s *Service) persistBundleItems(ctx context.Context, items []validatedBundl
 
 func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem, recovering bool) error {
 	existing, curRev, err := s.deps.Entities.Load(ctx, it.kind, it.id)
-	if err == nil && recovering {
-		applied, appliedErr := bundleItemAlreadyApplied(existing, it.raw)
-		if appliedErr != nil {
-			return appliedErr
-		}
-		if applied {
-			return s.syncBundleItemProjections(ctx, it, curRev)
+	prevPoolID := ""
+	if err == nil {
+		prevPoolID = bundleExistingPoolID(existing)
+		if recovering {
+			applied, appliedErr := bundleItemAlreadyApplied(existing, it.raw)
+			if appliedErr != nil {
+				return appliedErr
+			}
+			if applied {
+				return s.syncBundleItemProjections(ctx, it, prevPoolID, curRev)
+			}
 		}
 	}
 	projectionRev := int64(0)
@@ -509,19 +517,5 @@ func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem,
 	default:
 		return translateError(err)
 	}
-	return s.syncBundleItemProjections(ctx, it, projectionRev)
-}
-
-func (s *Service) syncBundleItemProjections(ctx context.Context, it validatedBundleItem, entityRev int64) error {
-	if it.poolSys != nil {
-		if err := s.deps.Aux.SyncPoolSystem(ctx, *it.poolSys, entityRev); err != nil {
-			return translateError(err)
-		}
-	}
-	if it.budget != nil {
-		if err := s.deps.Aux.SyncBudgetLimit(ctx, it.budget.ID, it.budget.Limit, entityRev); err != nil {
-			return translateError(err)
-		}
-	}
-	return nil
+	return s.syncBundleItemProjections(ctx, it, prevPoolID, projectionRev)
 }
