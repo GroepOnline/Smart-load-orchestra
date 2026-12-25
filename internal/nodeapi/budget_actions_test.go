@@ -108,7 +108,7 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 	}
 	// Commit only the terminal pool transition, as if the node process crashed
 	// before making any budget-slot write or sending the HTTP response.
-	if err := env.store.CompleteAttempt(ctx, poolID, sysID, completed.ID, completed.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, redisstore.Pin{}); err != nil {
+	if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, sysID, completed.ID, completed.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	// A crash after the pool claim but before promotion leaves an ordinary
@@ -125,7 +125,11 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 	}, redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.store.ClaimAttempt(ctx, poolID, sysID, poolOnly, time.Second, redisstore.Pin{}); err != nil {
+	poolOnlyExp, err := env.store.LeaseExpiryMs(time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.store.ClaimAttemptWithRecoveryAt(ctx, poolID, sysID, poolOnly, poolOnlyExp, "", redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	env.clock.Advance(time.Minute)
@@ -156,7 +160,7 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 	if pending, err := env.store.PendingBudgetActions(ctx, poolID, 10); err != nil || len(pending) != 0 {
 		t.Fatalf("pending budget actions=%v, err=%v", pending, err)
 	}
-	if applied, spent, err := env.store.BudgetSettle(ctx, budgetID, completed.ID, 1, redisstore.Pin{}); err != nil || applied || spent != 1 {
+	if applied, spent, err := env.entities.SettleBudget(ctx, budgetID, completed.ID, 1); err != nil || applied || spent != 1 {
 		t.Fatalf("settle replay applied=%v, spent=%d, err=%v", applied, spent, err)
 	}
 }
