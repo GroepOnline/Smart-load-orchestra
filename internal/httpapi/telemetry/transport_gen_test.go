@@ -31,6 +31,9 @@ func (f strictFixture) OpenTelemetryChannel(_ context.Context, _ OpenTelemetryCh
 func (f strictFixture) ListILBInsights(_ context.Context, _ ListILBInsightsRequestObject) (ListILBInsightsResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) ListAttempts(_ context.Context, _ ListAttemptsRequestObject) (ListAttemptsResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) GetAttempt(_ context.Context, _ GetAttemptRequestObject) (GetAttemptResponseObject, error) {
 	return nil, f.err
 }
@@ -62,6 +65,36 @@ func TestStrictTransportResponses(t *testing.T) {
 		status                  int
 		middleware              StrictMiddlewareFunc
 	}{
+		{"GET", "/v1/telemetry/attempts", "ListAttempts", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttempts200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts", "ListAttempts", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttempts400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts", "ListAttempts", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttempts401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts", "ListAttempts", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttempts403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts", "ListAttempts", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttempts404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts", "ListAttempts", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListAttemptsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"GET", "/v1/telemetry/attempts/m0", "GetAttempt", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return GetAttempt200JSONResponse{}, nil
@@ -612,6 +645,21 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
+	if ActiveAttemptState("m0-invalid").Valid() {
+		t.Errorf("invalid ActiveAttemptState should be rejected")
+	}
+	if !ActiveAttemptStateClaimed.Valid() {
+		t.Errorf("ActiveAttemptStateClaimed should be valid")
+	}
+	if !ActiveAttemptStateOffered.Valid() {
+		t.Errorf("ActiveAttemptStateOffered should be valid")
+	}
+	if !ActiveAttemptStateReconciling.Valid() {
+		t.Errorf("ActiveAttemptStateReconciling should be valid")
+	}
+	if !ActiveAttemptStateRunning.Valid() {
+		t.Errorf("ActiveAttemptStateRunning should be valid")
+	}
 	if DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution should be rejected")
 	}
@@ -924,25 +972,25 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if RuntimeAttemptState("m0-invalid").Valid() {
 		t.Errorf("invalid RuntimeAttemptState should be rejected")
 	}
-	if !Cancelled.Valid() {
-		t.Errorf("Cancelled should be valid")
+	if !RuntimeAttemptStateCancelled.Valid() {
+		t.Errorf("RuntimeAttemptStateCancelled should be valid")
 	}
-	if !Claimed.Valid() {
-		t.Errorf("Claimed should be valid")
+	if !RuntimeAttemptStateClaimed.Valid() {
+		t.Errorf("RuntimeAttemptStateClaimed should be valid")
 	}
-	if !Failed.Valid() {
-		t.Errorf("Failed should be valid")
+	if !RuntimeAttemptStateFailed.Valid() {
+		t.Errorf("RuntimeAttemptStateFailed should be valid")
 	}
-	if !Offered.Valid() {
-		t.Errorf("Offered should be valid")
+	if !RuntimeAttemptStateOffered.Valid() {
+		t.Errorf("RuntimeAttemptStateOffered should be valid")
 	}
-	if !Reconciling.Valid() {
-		t.Errorf("Reconciling should be valid")
+	if !RuntimeAttemptStateReconciling.Valid() {
+		t.Errorf("RuntimeAttemptStateReconciling should be valid")
 	}
-	if !Running.Valid() {
-		t.Errorf("Running should be valid")
+	if !RuntimeAttemptStateRunning.Valid() {
+		t.Errorf("RuntimeAttemptStateRunning should be valid")
 	}
-	if !Succeeded.Valid() {
-		t.Errorf("Succeeded should be valid")
+	if !RuntimeAttemptStateSucceeded.Valid() {
+		t.Errorf("RuntimeAttemptStateSucceeded should be valid")
 	}
 }
