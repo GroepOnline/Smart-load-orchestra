@@ -9,8 +9,6 @@ import (
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 )
 
-const maxFilteredEventScanBatches = 16
-
 // EventFilter narrows telemetry event listing and streaming.
 type EventFilter struct {
 	Type  *string
@@ -153,7 +151,7 @@ func (s *Service) listFilteredEvents(ctx context.Context, start string, f valida
 	items := make([]telemetryhttp.Event, 0, f.limit)
 	scanCursor := start
 	watermark := start
-	for range maxFilteredEventScanBatches {
+	for range s.cfg.MaxFilteredEventScanBatches {
 		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEvent, scanCursor, s.cfg.PageLimit)
 		if err != nil {
 			return page[telemetryhttp.Event]{}, "", err

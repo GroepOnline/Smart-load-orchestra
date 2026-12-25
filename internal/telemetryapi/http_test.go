@@ -234,12 +234,13 @@ func newTelemetryWSServer(t *testing.T, pollInterval time.Duration) (*httptest.S
 	entities := &countingEntities{memEntities: newMemEntities()}
 	seed(t, entities.memEntities)
 	svc, err := NewService(Config{
-		PageLimit:              2,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "telemetry",
-		StreamPollInterval:     pollInterval,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1 << 20,
+		PageLimit:                   2,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          pollInterval,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
 	}, Dependencies{
 		Entities:    entities,
 		Logs:        memLogs{},
