@@ -243,6 +243,33 @@ type interactiveTokenResponse struct {
 }
 
 func (s *SessionTokenSource) refreshSession(ctx context.Context, current *SessionCredentials) (*SessionCredentials, error) {
+	req, err := s.buildRefreshRequest(ctx, current)
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("auth: refresh token request failed: %s", s.redactAll(err.Error(), current.RefreshToken))
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		return nil, fmt.Errorf("auth: refresh token endpoint attempted redirect (HTTP %d)", res.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, defaultTokenMaxBodyBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("auth: read refresh token response: %s", s.redactAll(err.Error(), current.RefreshToken))
+	}
+	if int64(len(raw)) > defaultTokenMaxBodyBytes {
+		return nil, errors.New("auth: refresh token response exceeds byte limit")
+	}
+	parsed, err := parseInteractiveTokenResponse(res.StatusCode, raw, s.redactAll)
+	if err != nil {
+		return nil, err
+	}
+	return s.buildRefreshedCredentials(current, parsed), nil
+}
+
+func (s *SessionTokenSource) buildRefreshRequest(ctx context.Context, current *SessionCredentials) (*http.Request, error) {
 	normIssuer, err := NormalizeCredentialKey(current.Issuer)
 	if err != nil {
 		return nil, fmt.Errorf("auth: invalid stored session issuer: %w", err)
@@ -271,26 +298,10 @@ func (s *SessionTokenSource) refreshSession(ctx context.Context, current *Sessio
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	return req, nil
+}
 
-	res, err := s.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("auth: refresh token request failed: %s", s.redactAll(err.Error(), current.RefreshToken))
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode >= 300 && res.StatusCode < 400 {
-		return nil, fmt.Errorf("auth: refresh token endpoint attempted redirect (HTTP %d)", res.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, defaultTokenMaxBodyBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("auth: read refresh token response: %s", s.redactAll(err.Error(), current.RefreshToken))
-	}
-	if int64(len(raw)) > defaultTokenMaxBodyBytes {
-		return nil, errors.New("auth: refresh token response exceeds byte limit")
-	}
-	parsed, err := parseInteractiveTokenResponse(res.StatusCode, raw, s.redactAll)
-	if err != nil {
-		return nil, err
-	}
+func (s *SessionTokenSource) buildRefreshedCredentials(current *SessionCredentials, parsed *interactiveTokenResponse) *SessionCredentials {
 	refreshTok := strings.TrimSpace(parsed.RefreshToken)
 	if refreshTok == "" {
 		refreshTok = current.RefreshToken
@@ -312,7 +323,7 @@ func (s *SessionTokenSource) refreshSession(ctx context.Context, current *Sessio
 		ExpiresAt:    s.clock().UTC().Add(clampExpiresIn(parsed.ExpiresIn)),
 		Scope:        scope,
 		Resource:     current.Resource,
-	}, nil
+	}
 }
 
 // Invalidate marks the cached access token as stale when it matches staleToken.
