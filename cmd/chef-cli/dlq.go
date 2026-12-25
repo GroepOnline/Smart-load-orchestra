@@ -34,29 +34,31 @@ type dlqListPage struct {
 }
 
 type dlqListRequest struct {
-	endpoint string
-	subID    string
-	cursor   string
-	limit    int
-	hasLimit bool
-	all      bool
+	endpoint        string
+	controlFallback bool
+	subID           string
+	cursor          string
+	limit           int
+	hasLimit        bool
+	all             bool
 }
 
 type dlqReplayRequest struct {
-	endpoint       string
-	subID          string
-	eventID        string
-	oldest         int
-	hasEventID     bool
-	hasOldest      bool
-	dryRun         bool
-	onError        dlqErrorPolicy
-	onErrorRaw     string
-	hasOnError     bool
-	stopOn4xx      bool
-	hasStopOn4xx   bool
-	idempotencyKey string
-	explicitKey    bool
+	endpoint        string
+	controlFallback bool
+	subID           string
+	eventID         string
+	oldest          int
+	hasEventID      bool
+	hasOldest       bool
+	dryRun          bool
+	onError         dlqErrorPolicy
+	onErrorRaw      string
+	hasOnError      bool
+	stopOn4xx       bool
+	hasStopOn4xx    bool
+	idempotencyKey  string
+	explicitKey     bool
 }
 
 type dlqDryRunReport struct {
@@ -149,7 +151,7 @@ func parseDLQListRequest(args []string, stderr io.Writer) (dlqListRequest, error
 	var zero dlqListRequest
 	fs := pflag.NewFlagSet("dlq list", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
 	cursor := fs.String("cursor", "", "exclusive pagination cursor from the previous page")
 	limit := fs.Int("limit", 0, "maximum number of dead letters per page (>= 1; bounded by server page limit)")
 	all := fs.Bool("all", false, "follow next_cursor to fetch all dead-letter pages")
@@ -169,17 +171,18 @@ func parseDLQListRequest(args []string, stderr io.Writer) (dlqListRequest, error
 	if fs.Changed("limit") && *limit < 1 {
 		return zero, fmt.Errorf("--limit must be at least 1")
 	}
-	ep, err := resolveEndpoint(*endpoint)
+	ep, err := resolveTelemetryEndpoint(*endpoint)
 	if err != nil {
 		return zero, err
 	}
 	return dlqListRequest{
-		endpoint: ep,
-		subID:    subID,
-		cursor:   strings.TrimSpace(*cursor),
-		limit:    *limit,
-		hasLimit: fs.Changed("limit"),
-		all:      *all,
+		endpoint:        ep.baseURL,
+		controlFallback: ep.controlFallback,
+		subID:           subID,
+		cursor:          strings.TrimSpace(*cursor),
+		limit:           *limit,
+		hasLimit:        fs.Changed("limit"),
+		all:             *all,
 	}, nil
 }
 
@@ -198,18 +201,11 @@ func dlqListPath(subID, cursor string, limit int, hasLimit bool) string {
 	return path
 }
 
-func fetchDLQPage(ctx context.Context, endpoint, subID, cursor string, limit int, hasLimit bool) (dlqListPage, error) {
+func fetchDLQPage(ctx context.Context, endpoint string, controlFallback bool, subID, cursor string, limit int, hasLimit bool) (dlqListPage, error) {
 	path := dlqListPath(subID, cursor, limit, hasLimit)
-	res, err := apiDo(ctx, http.MethodGet, endpoint+path, nil, nil, false)
+	body, err := telemetryGetJSONBody(ctx, endpoint, controlFallback, path)
 	if err != nil {
 		return dlqListPage{}, err
-	}
-	body, err := readBody(res)
-	if err != nil {
-		return dlqListPage{}, err
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return dlqListPage{}, responseError(http.MethodGet, path, res, body)
 	}
 	var page dlqListPage
 	if err := json.Unmarshal(body, &page); err != nil {
@@ -227,7 +223,7 @@ func dlqListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return err
 	}
 	if !req.all {
-		return getPath(ctx, req.endpoint, dlqListPath(req.subID, req.cursor, req.limit, req.hasLimit), stdout)
+		return telemetryGetPath(ctx, req.endpoint, req.controlFallback, dlqListPath(req.subID, req.cursor, req.limit, req.hasLimit), stdout)
 	}
 	allItems := make([]dlqSummaryItem, 0)
 	totalDepth := 0
@@ -237,7 +233,7 @@ func dlqListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		seen[cursor] = true
 	}
 	for {
-		page, err := fetchDLQPage(ctx, req.endpoint, req.subID, cursor, req.limit, req.hasLimit)
+		page, err := fetchDLQPage(ctx, req.endpoint, req.controlFallback, req.subID, cursor, req.limit, req.hasLimit)
 		if err != nil {
 			return err
 		}
@@ -256,7 +252,7 @@ func parseDLQReplayRequest(args []string, stderr io.Writer) (dlqReplayRequest, e
 	var zero dlqReplayRequest
 	fs := pflag.NewFlagSet("dlq replay", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
 	eventID := fs.String("event-id", "", "single dead-letter event ID to replay")
 	oldest := fs.Int("oldest", 0, "replay up to N oldest dead-letter entries")
 	dryRun := fs.Bool("dry-run", false, "preview target event IDs without sending POST replay requests")
@@ -293,11 +289,12 @@ func parseDLQReplayRequest(args []string, stderr io.Writer) (dlqReplayRequest, e
 	if err := validateDLQReplayFlags(&req); err != nil {
 		return zero, err
 	}
-	ep, err := resolveEndpoint(*endpoint)
+	ep, err := resolveTelemetryEndpoint(*endpoint)
 	if err != nil {
 		return zero, err
 	}
-	req.endpoint = ep
+	req.endpoint = ep.baseURL
+	req.controlFallback = ep.controlFallback
 	return req, nil
 }
 
@@ -406,19 +403,19 @@ func dlqReplaySingle(ctx context.Context, req dlqReplayRequest, stdout io.Writer
 	}
 	_, body, err := postDLQReplay(ctx, req.endpoint, req.subID, req.eventID, req.idempotencyKey, !req.explicitKey)
 	if err != nil {
-		return err
+		return annotateTelemetry404(err, req.controlFallback)
 	}
 	return writeBody(stdout, body)
 }
 
-func fetchOldestDLQEntries(ctx context.Context, endpoint, subID string, count int) ([]dlqSummaryItem, int, error) {
+func fetchOldestDLQEntries(ctx context.Context, endpoint string, controlFallback bool, subID string, count int) ([]dlqSummaryItem, int, error) {
 	entries := make([]dlqSummaryItem, 0, count)
 	totalDepth := 0
 	cursor := ""
 	seen := map[string]bool{}
 	for len(entries) < count {
 		remaining := count - len(entries)
-		page, err := fetchDLQPage(ctx, endpoint, subID, cursor, remaining, true)
+		page, err := fetchDLQPage(ctx, endpoint, controlFallback, subID, cursor, remaining, true)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -439,7 +436,7 @@ func fetchOldestDLQEntries(ctx context.Context, endpoint, subID string, count in
 }
 
 func dlqReplayOldest(ctx context.Context, req dlqReplayRequest, stdout, stderr io.Writer) error {
-	entries, totalDepth, err := fetchOldestDLQEntries(ctx, req.endpoint, req.subID, req.oldest)
+	entries, totalDepth, err := fetchOldestDLQEntries(ctx, req.endpoint, req.controlFallback, req.subID, req.oldest)
 	if err != nil {
 		return err
 	}
