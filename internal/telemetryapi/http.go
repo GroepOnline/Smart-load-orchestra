@@ -192,41 +192,96 @@ func writeEventSSE(w http.ResponseWriter, sse *telemetry.SSEFormatter, ev teleme
 	return sse.WriteFrame(w, telemetry.Frame{ID: ev.Id, Event: ev.Type, Data: raw})
 }
 
+func setStreamWriteDeadline(rc *http.ResponseController, deadline time.Time) error {
+	if err := rc.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	return nil
+}
+
+func writeSSEWithDeadline(rc *http.ResponseController, timeout time.Duration, writeFn func() error) error {
+	if err := setStreamWriteDeadline(rc, time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	if err := writeFn(); err != nil {
+		return err
+	}
+	if err := setStreamWriteDeadline(rc, time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	if err := rc.Flush(); err != nil {
+		return err
+	}
+	return setStreamWriteDeadline(rc, time.Time{})
+}
+
+func writeSSEBatch(w http.ResponseWriter, sse *telemetry.SSEFormatter, items []telemetryhttp.Event) error {
+	for _, ev := range items {
+		if err := writeEventSSE(w, sse, ev); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeSSEPollResult(w http.ResponseWriter, rc *http.ResponseController, sse *telemetry.SSEFormatter, items []telemetryhttp.Event, sendKeepalive bool, timeout time.Duration) error {
+	if len(items) > 0 {
+		return writeSSEWithDeadline(rc, timeout, func() error {
+			return writeSSEBatch(w, sse, items)
+		})
+	}
+	if !sendKeepalive {
+		return nil
+	}
+	return writeSSEWithDeadline(rc, timeout, func() error {
+		return sse.WriteComment(w, "keepalive")
+	})
+}
+
 func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.StreamEventsParams) {
+	rc := http.NewResponseController(w)
+	if err := setStreamWriteDeadline(rc, time.Time{}); err != nil {
+		return
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
-	_ = t.sse.WriteRetry(w)
-	flush := func() {
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
-		}
+
+	pollInterval := t.svc.StreamPollInterval()
+	ioTimeout := telemetryWSIOTimeout(pollInterval)
+	if err := writeSSEWithDeadline(rc, ioTimeout, func() error {
+		return t.sse.WriteRetry(w)
+	}); err != nil {
+		return
 	}
-	flush()
+
 	cursor := ""
 	if params.Cursor != nil {
 		cursor = *params.Cursor
 	}
-	poll := time.NewTicker(t.svc.StreamPollInterval())
+	poll := time.NewTicker(pollInterval)
 	defer poll.Stop()
+	sendKeepalive := false
 	for {
 		page, err := t.svc.ListEvents(r.Context(), &cursor)
 		if err != nil {
-			_ = t.sse.WriteComment(w, "event read failed")
-			flush()
+			_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
+				return t.sse.WriteComment(w, "event read failed")
+			})
 			return
 		}
-		for _, ev := range page.Items {
-			if err := writeEventSSE(w, t.sse, ev); err != nil {
-				return
-			}
+		if err := writeSSEPollResult(w, rc, t.sse, page.Items, sendKeepalive, ioTimeout); err != nil {
+			return
 		}
 		cursor = eventCursor(page.Items, &cursor)
-		flush()
+		if err := setStreamWriteDeadline(rc, time.Time{}); err != nil {
+			return
+		}
 		select {
 		case <-r.Context().Done():
 			return
 		case <-poll.C:
+			sendKeepalive = true
 		}
 	}
 }
