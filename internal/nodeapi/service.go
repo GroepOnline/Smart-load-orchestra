@@ -522,66 +522,6 @@ func (s *Service) IssueTicket(ctx context.Context, sysID, idemKey string) (wstic
 	return ticket, 200, body, nil
 }
 
-// ReapExpiredLeases runs the durable failover boundary for every configured
-// pool. Expired claimed/running attempts become reconciling with a fresh fence
-// generation; they are never blindly returned to queued. The scan is bounded
-// by the same Class-C page/batch knobs as the rest of the node plane.
-func (s *Service) ReapExpiredLeases(ctx context.Context) (int64, error) {
-	var total int64
-	cursor := ""
-	for {
-		items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, cursor, s.cfg.ChannelPageLimit)
-		if err != nil {
-			return total, fmt.Errorf("nodeapi: scan pools for reaper: %w", err)
-		}
-		for _, raw := range items {
-			var pool domain.Pool
-			if err := json.Unmarshal(raw, &pool); err != nil {
-				return total, fmt.Errorf("nodeapi: decode pool for reaper: %w", err)
-			}
-			reaped, err := s.deps.Store.ReapExpiredLeases(ctx, pool.ID, s.cfg.ReaperBatchSize, s.cfg.WritePin)
-			if err != nil {
-				return total, fmt.Errorf("nodeapi: reap pool %q: %w", pool.ID, err)
-			}
-			if err := s.releaseReapedAttemptBudgets(ctx, pool.ID, reaped); err != nil {
-				return total, err
-			}
-			total += int64(len(reaped))
-		}
-		if next == "" {
-			break
-		}
-		cursor = next
-	}
-
-	// Budget reservations share the lease lifetime chosen at dispatch. When
-	// the holder disappears, expiring the lease must also expire the reserved
-	// units exactly once; settlement remains the only path that converts them
-	// into spend.
-	cursor = ""
-	for {
-		items, next, err := s.deps.Entities.Scan(ctx, domain.KindBudget, cursor, s.cfg.ChannelPageLimit)
-		if err != nil {
-			return total, fmt.Errorf("nodeapi: scan budgets for reaper: %w", err)
-		}
-		for _, raw := range items {
-			var budget domain.Budget
-			if err := json.Unmarshal(raw, &budget); err != nil {
-				return total, fmt.Errorf("nodeapi: decode budget for reaper: %w", err)
-			}
-			released, err := s.deps.Store.ReapExpiredReservations(ctx, budget.ID, s.cfg.ReaperBatchSize, s.cfg.WritePin)
-			if err != nil {
-				return total, fmt.Errorf("nodeapi: reap budget %q: %w", budget.ID, err)
-			}
-			total += released
-		}
-		if next == "" {
-			return total, nil
-		}
-		cursor = next
-	}
-}
-
 // ConsumeTicket atomically consumes a ticket and binds it to sysID.
 func (s *Service) ConsumeTicket(ctx context.Context, sysID, token string) error {
 	if sysID == "" || token == "" {
@@ -827,21 +767,6 @@ func translateLeaseErr(err error) error {
 	default:
 		return err
 	}
-}
-
-func (s *Service) releaseReapedAttemptBudgets(ctx context.Context, poolID string, reaped []string) error {
-	for _, attemptID := range reaped {
-		att, err := s.readAttempt(ctx, poolID, attemptID)
-		if err != nil {
-			return fmt.Errorf("nodeapi: read reaped attempt %q: %w", attemptID, err)
-		}
-		s.pruneReapedOffer(ctx, poolID, att)
-		s.revokeAttemptCredentials(ctx, att, "lease_expired")
-		if err := s.releaseAttemptBudget(ctx, att); err != nil {
-			return fmt.Errorf("nodeapi: release reaped attempt %q budget: %w", attemptID, err)
-		}
-	}
-	return nil
 }
 
 // attemptBudgetID reads the immutable dispatch snapshot. Legacy attempts fall
