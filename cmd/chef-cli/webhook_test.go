@@ -1,0 +1,114 @@
+package main
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestWebhookTestCommand(t *testing.T) {
+	isolateEnv(t)
+	type captured struct {
+		method string
+		path   string
+		key    string
+		ua     string
+	}
+	var (
+		mu         sync.Mutex
+		got        captured
+		statusCode = http.StatusOK
+		respBody   = `{"delivery_id":"evt_01PING","event_type":"webhook.ping","ok":true,"status_code":200,"latency_ms":12,"retryable":false}`
+	)
+	lastReq := func() captured {
+		mu.Lock()
+		defer mu.Unlock()
+		return got
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got = captured{
+			method: r.Method,
+			path:   r.URL.Path,
+			key:    r.Header.Get("Idempotency-Key"),
+			ua:     r.Header.Get("User-Agent"),
+		}
+		sc := statusCode
+		body := respBody
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(sc)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer server.Close()
+
+	// Generated Idempotency-Key
+	out, _, err := runCLI(t, []string{"webhook", "test", "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV", "--endpoint", server.URL}, "")
+	if err != nil {
+		t.Fatalf("webhook test: %v", err)
+	}
+	if !strings.Contains(out, `"event_type":"webhook.ping"`) || !strings.Contains(out, `"ok":true`) {
+		t.Fatalf("unexpected stdout: %q", out)
+	}
+	req := lastReq()
+	if req.method != http.MethodPost || req.path != "/v1/control/webhooks/out/sub_01ARZ3NDEKTSV4RRFFQ69G5FAV/test" {
+		t.Fatalf("unexpected request: %+v", req)
+	}
+	if req.key == "" {
+		t.Fatal("expected generated Idempotency-Key header")
+	}
+	if !strings.HasPrefix(req.ua, "chefgroep-exec-cli/") {
+		t.Fatalf("User-Agent = %q; want chefgroep-exec-cli/*", req.ua)
+	}
+
+	// Explicit --idempotency-key and leading --endpoint
+	out, _, err = runCLI(t, []string{"webhook", "--endpoint", server.URL, "test", "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV", "--idempotency-key", "custom-key-42"}, "")
+	if err != nil {
+		t.Fatalf("webhook test explicit key: %v", err)
+	}
+	if !strings.Contains(out, `"delivery_id":"evt_01PING"`) {
+		t.Fatalf("unexpected stdout: %q", out)
+	}
+	if req := lastReq(); req.key != "custom-key-42" {
+		t.Fatalf("Idempotency-Key = %q; want custom-key-42", req.key)
+	}
+
+	// Non-2xx API error exits non-zero with replay hint for generated key
+	mu.Lock()
+	statusCode = http.StatusNotFound
+	respBody = `{"title":"Not Found","status":404,"code":"ERR_NOT_FOUND"}`
+	mu.Unlock()
+	_, _, err = runCLI(t, []string{"webhook", "test", "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV", "--endpoint", server.URL}, "")
+	if err == nil {
+		t.Fatal("expected error on 404 response")
+	}
+	if !strings.Contains(err.Error(), "404") || !strings.Contains(err.Error(), "--idempotency-key") {
+		t.Fatalf("expected 404 and replay hint in error, got: %v", err)
+	}
+}
+
+func TestWebhookCommandValidationAndHelp(t *testing.T) {
+	isolateEnv(t)
+
+	out, _, err := runCLI(t, []string{"webhook", "--help"}, "")
+	if err != nil {
+		t.Fatalf("webhook --help: %v", err)
+	}
+	if !strings.Contains(out, "chef-cli webhook test <id>") {
+		t.Fatalf("unexpected help output: %q", out)
+	}
+
+	for _, args := range [][]string{
+		{"webhook"},
+		{"webhook", "create"},
+		{"webhook", "test"},
+		{"webhook", "test", "sub_1", "sub_2"},
+	} {
+		if _, _, err := runCLI(t, args, ""); err == nil {
+			t.Fatalf("expected error for args %v", args)
+		}
+	}
+}
