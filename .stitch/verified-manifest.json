@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
   "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
-  "diff_digest_sha256": "78023cb6f275baed52d261f60d0e77e78c6fae3cc2097702e9ca87292e898013",
+  "diff_digest_sha256": "f9586fa74ca42f0e57c4b7b304065e325787a7e9898291e82c3043b5e9953afb",
   "checks": [
     "verify-gate"
   ],
@@ -25,12 +25,12 @@
     {
       "path": "internal/runtime/lease_supervisor.go",
       "status": "M",
-      "sha256": "54cd17c28636b53a9ae7187896dac9b27da001236f2b65f7ce2d4c7749523857"
+      "sha256": "c51f4502ba6be7dc3ba0541160db99e8a53a5b939e2bffd70a3e7934d059c5b1"
     },
     {
       "path": "internal/runtime/lease_supervisor_test.go",
       "status": "M",
-      "sha256": "16744ca9feb397c25590b12529f342772428ddc2fe7ebb13612902fa781fef99"
+      "sha256": "ff4aa4b186ef4f47428c2856d19ac3774b6d5420809a4ce3e54980230430672b"
     },
     {
       "path": "internal/runtime/runner.go",

@@ -717,3 +717,37 @@ func TestAttemptLeaseSupervisorLeaseContextIgnoresCancelRequestedAndCancelsOnLea
 		t.Fatal("LeaseContext did not cancel on LeaseLost")
 	}
 }
+
+func TestAttemptLeaseSupervisorStopClosesLeaseLostChanWhenFenceFiredAfterLoopExit(t *testing.T) {
+	fenceEpoch := make(chan struct{})
+	done := make(chan struct{})
+	close(done)
+	sup := &attemptLeaseSupervisor{
+		loopCancel:        func() {},
+		done:              done,
+		leaseLostCh:       make(chan struct{}),
+		cancelRequestedCh: make(chan struct{}),
+		state:             leaseSupervisorState{fenceEpoch: fenceEpoch},
+	}
+
+	leaseCtx, leaseCancel := sup.LeaseContext(context.Background())
+	defer leaseCancel()
+
+	close(fenceEpoch)
+
+	state := sup.Stop()
+	if !state.leaseLost {
+		t.Fatal("Stop() must report leaseLost=true when fenceEpoch fired after loop exit")
+	}
+
+	select {
+	case <-leaseCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("LeaseContext was not cancelled when Stop() observed fence firing after loop exit")
+	}
+
+	state2 := sup.Stop()
+	if !state2.leaseLost {
+		t.Fatal("second Stop() must still report leaseLost=true")
+	}
+}

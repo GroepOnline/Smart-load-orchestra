@@ -131,8 +131,9 @@ func (s *attemptLeaseSupervisor) Stop() leaseSupervisorState {
 	<-s.done
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if fenceFired(s.state.fenceEpoch) {
+	if fenceFired(s.state.fenceEpoch) && !s.state.leaseLost {
 		s.state.leaseLost = true
+		close(s.leaseLostCh)
 	}
 	return s.state
 }
