@@ -813,3 +813,170 @@ func TestSessionTokenSourceInvalidateDuringStoreLoadRefreshes(t *testing.T) {
 		t.Fatalf("refresh calls = %d; want 1", refreshCalls.Load())
 	}
 }
+
+func TestSessionTokenSourceFlushesPersistPendingBeforeRefresh(t *testing.T) {
+	t.Run("expired_while_persist_pending", func(t *testing.T) {
+		var calls atomic.Int32
+		var failRefresh atomic.Bool
+		var clockMu sync.Mutex
+		now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+		authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			n := calls.Add(1)
+			if failRefresh.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"access_token":"access-rot-%d","refresh_token":"refresh-rot-%d","token_type":"Bearer","expires_in":600}`, n, n)
+		}))
+		t.Cleanup(authSrv.Close)
+
+		store := &failingSaveCredStore{
+			creds: &SessionCredentials{
+				Issuer:       authSrv.URL,
+				ClientID:     "chef-cli",
+				AccessToken:  "access-init",
+				RefreshToken: "refresh-init",
+				TokenType:    "Bearer",
+				ExpiresAt:    now.Add(-1 * time.Minute),
+			},
+		}
+		store.failSave.Store(true)
+
+		ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+			Store: store,
+			Key:   authSrv.URL,
+			Clock: func() time.Time {
+				clockMu.Lock()
+				defer clockMu.Unlock()
+				return now
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Initial refresh rotates to refresh-rot-1, but Save fails -> persistPending = true.
+		if _, err := ts.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "persist refreshed session") {
+			t.Fatalf("first Token err = %v; want persist error", err)
+		}
+
+		// Advance clock past access-rot-1 expiry while Save still fails.
+		clockMu.Lock()
+		now = now.Add(20 * time.Minute)
+		clockMu.Unlock()
+
+		if _, err := ts.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "persist refreshed session") {
+			t.Fatalf("expired retry while Save failing err = %v; want persist error", err)
+		}
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("refresh calls while Save failing = %d; want 1 (must not spend unsaved refresh token)", got)
+		}
+
+		// Now Save recovers, but the next refresh fails. The rotated session must
+		// be flushed to the store BEFORE refreshSession is attempted.
+		store.failSave.Store(false)
+		failRefresh.Store(true)
+
+		if _, err := ts.Token(context.Background()); err == nil {
+			t.Fatal("expected refresh failure from HTTP 500")
+		}
+		persisted, err := store.Load(context.Background(), authSrv.URL)
+		if err != nil || persisted.RefreshToken != "refresh-rot-1" {
+			t.Fatalf("persisted = %+v, %v; want refresh-rot-1 flushed before refresh", persisted, err)
+		}
+		if got := calls.Load(); got != 2 {
+			t.Fatalf("refresh calls after flush = %d; want 2", got)
+		}
+	})
+
+	t.Run("invalidated_while_persist_pending", func(t *testing.T) {
+		var calls atomic.Int32
+		now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+		authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			n := calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"access_token":"access-rot-%d","refresh_token":"refresh-rot-%d","token_type":"Bearer","expires_in":600}`, n, n)
+		}))
+		t.Cleanup(authSrv.Close)
+
+		credPath := filepath.Join(t.TempDir(), "creds.json")
+		fileStore, err := NewFileCredentialStore(credPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fileStore.Save(context.Background(), authSrv.URL, &SessionCredentials{
+			Issuer:       authSrv.URL,
+			ClientID:     "chef-cli",
+			AccessToken:  "access-init",
+			RefreshToken: "refresh-init",
+			TokenType:    "Bearer",
+			ExpiresAt:    now.Add(-1 * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		var failSave atomic.Bool
+		failSave.Store(true)
+		store := &delegatingFailSaveStore{inner: fileStore, failSave: &failSave}
+
+		ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+			Store: store,
+			Key:   authSrv.URL,
+			Clock: func() time.Time { return now },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := ts.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "persist refreshed session") {
+			t.Fatalf("first Token err = %v; want persist error", err)
+		}
+		if !ts.Invalidate("access-rot-1") {
+			t.Fatal("expected Invalidate(access-rot-1) to return true")
+		}
+
+		// While Save still fails, Token must not spend refresh-rot-1.
+		if _, err := ts.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "persist refreshed session") {
+			t.Fatalf("invalidated retry while Save failing err = %v; want persist error", err)
+		}
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("refresh calls while Save failing = %d; want 1", got)
+		}
+
+		// Once Save recovers, flush persists access-rot-1/refresh-rot-1 cleanly
+		// (passing FileCredentialStore.Save Validate) and then refreshes to access-rot-2.
+		failSave.Store(false)
+		tok, err := ts.Token(context.Background())
+		if err != nil || tok != "access-rot-2" {
+			t.Fatalf("Token after recovery = %q, %v; want access-rot-2", tok, err)
+		}
+		if got := calls.Load(); got != 2 {
+			t.Fatalf("refresh calls after recovery = %d; want 2", got)
+		}
+	})
+}
+
+type delegatingFailSaveStore struct {
+	inner    CredentialStore
+	failSave *atomic.Bool
+}
+
+func (d *delegatingFailSaveStore) Backend() string { return d.inner.Backend() }
+
+func (d *delegatingFailSaveStore) Load(ctx context.Context, key string) (*SessionCredentials, error) {
+	return d.inner.Load(ctx, key)
+}
+
+func (d *delegatingFailSaveStore) Save(ctx context.Context, key string, creds *SessionCredentials) error {
+	if d.failSave.Load() {
+		return errors.New("keychain locked")
+	}
+	return d.inner.Save(ctx, key, creds)
+}
+
+func (d *delegatingFailSaveStore) Delete(ctx context.Context, key string) error {
+	return d.inner.Delete(ctx, key)
+}

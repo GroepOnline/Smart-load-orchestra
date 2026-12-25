@@ -335,3 +335,86 @@ func TestCLISessionTokenSourceHonorsContextCancellation(t *testing.T) {
 		t.Fatalf("cliTokenSource(canceled) err = %v; want context.Canceled", err)
 	}
 }
+
+type unavailableLoadCredStore struct{}
+
+func (unavailableLoadCredStore) Backend() string { return "unavailable-mock" }
+
+func (unavailableLoadCredStore) Load(context.Context, string) (*auth.SessionCredentials, error) {
+	return nil, auth.ErrKeychainUnavailable
+}
+
+func (unavailableLoadCredStore) Save(context.Context, string, *auth.SessionCredentials) error {
+	return auth.ErrKeychainUnavailable
+}
+
+func (unavailableLoadCredStore) Delete(context.Context, string) error {
+	return auth.ErrKeychainUnavailable
+}
+
+func TestCLISessionTokenSourceAutoModeFallbackOnUnavailableKeychain(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		storeMode string
+		openErr   error
+		loadStore auth.CredentialStore
+		wantErr   bool
+	}{
+		{
+			name:      "unset_open_unavailable_falls_back",
+			storeMode: "",
+			openErr:   auth.ErrKeychainUnavailable,
+		},
+		{
+			name:      "auto_open_unavailable_falls_back",
+			storeMode: "auto",
+			openErr:   auth.ErrKeychainUnavailable,
+		},
+		{
+			name:      "auto_upper_load_unavailable_falls_back",
+			storeMode: "AUTO",
+			loadStore: unavailableLoadCredStore{},
+		},
+		{
+			name:      "keychain_open_unavailable_errors",
+			storeMode: "keychain",
+			openErr:   auth.ErrKeychainUnavailable,
+			wantErr:   true,
+		},
+		{
+			name:      "keychain_load_unavailable_errors",
+			storeMode: "keychain",
+			loadStore: unavailableLoadCredStore{},
+			wantErr:   true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateAuthEnv(t)
+			t.Setenv(auth.EnvAuthCredentialStore, tc.storeMode)
+
+			origOpener := credentialStoreOpener
+			t.Cleanup(func() { credentialStoreOpener = origOpener })
+			credentialStoreOpener = func(auth.CredentialStoreOptions) (auth.CredentialStore, error) {
+				if tc.openErr != nil {
+					return nil, tc.openErr
+				}
+				return tc.loadStore, nil
+			}
+
+			ts, err := cliTokenSource(context.Background())
+			if tc.wantErr {
+				if !errors.Is(err, auth.ErrKeychainUnavailable) {
+					t.Fatalf("cliTokenSource err = %v; want ErrKeychainUnavailable", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("cliTokenSource unexpected err = %v", err)
+			}
+			tok, err := ts.Token(context.Background())
+			if err != nil || tok != "" {
+				t.Fatalf("Token() = %q, %v; want empty static token", tok, err)
+			}
+		})
+	}
+}

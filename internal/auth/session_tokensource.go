@@ -127,9 +127,16 @@ func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) 
 		return "", err
 	}
 
-	if tok, ok, err := s.tryUseCurrentSession(ctx, current, persistPending); err != nil {
-		return "", err
-	} else if ok {
+	if persistPending {
+		if err := s.store.Save(ctx, s.key, current); err != nil {
+			return "", fmt.Errorf("auth: persist refreshed session: %s", s.redactAll(err.Error(), current.AccessToken, current.RefreshToken))
+		}
+		s.mu.Lock()
+		s.persistPending = false
+		s.mu.Unlock()
+	}
+
+	if tok, ok := s.tryUseCurrentSession(current); ok {
 		return tok, nil
 	}
 
@@ -188,34 +195,23 @@ func (s *SessionTokenSource) loadCurrentSession(ctx context.Context) (*SessionCr
 	return &copied, false, nil
 }
 
-func (s *SessionTokenSource) tryUseCurrentSession(ctx context.Context, current *SessionCredentials, persistPending bool) (string, bool, error) {
+func (s *SessionTokenSource) tryUseCurrentSession(current *SessionCredentials) (string, bool) {
 	now := s.clock()
 	refreshAt := s.computeRefreshAt(now, current.ExpiresAt)
-	s.mu.Lock()
-	invalidatedTok := s.invalidatedAccessToken
-	s.mu.Unlock()
-	if current.AccessToken == "" || current.AccessToken == invalidatedTok || !now.Before(refreshAt) {
-		return "", false, nil
-	}
-	if persistPending {
-		if err := s.store.Save(ctx, s.key, current); err != nil {
-			return "", false, fmt.Errorf("auth: persist refreshed session: %s", s.redactAll(err.Error(), current.AccessToken, current.RefreshToken))
-		}
+	if current.AccessToken == "" || !now.Before(refreshAt) {
+		return "", false
 	}
 	cachedCopy := *current
 	s.mu.Lock()
-	if persistPending {
-		s.persistPending = false
-	}
 	if current.AccessToken == s.invalidatedAccessToken {
 		s.mu.Unlock()
-		return "", false, nil
+		return "", false
 	}
 	s.cached = &cachedCopy
 	s.refreshAt = refreshAt
 	s.invalidatedAccessToken = ""
 	s.mu.Unlock()
-	return current.AccessToken, true, nil
+	return current.AccessToken, true
 }
 
 func (s *SessionTokenSource) computeRefreshAt(now, expiresAt time.Time) time.Time {
@@ -325,7 +321,9 @@ func (s *SessionTokenSource) Invalidate(staleToken string) bool {
 	}
 	if s.cached.AccessToken == staleToken {
 		updated := *s.cached
-		updated.AccessToken = ""
+		if !s.persistPending {
+			updated.AccessToken = ""
+		}
 		s.cached = &updated
 		s.refreshAt = time.Time{}
 		s.invalidatedAccessToken = staleToken

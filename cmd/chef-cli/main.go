@@ -337,18 +337,19 @@ func cliSessionTokenSource(ctx context.Context) (auth.TokenSource, error) {
 	issuer := resolveAuthIssuer("")
 	storeMode := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialStore))
 	storeFile := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialFile))
+	isAutoMode := storeMode == "" || strings.EqualFold(storeMode, auth.CredentialStoreModeAuto)
 	store, err := credentialStoreOpener(auth.CredentialStoreOptions{
 		Mode:     storeMode,
 		FilePath: storeFile,
 	})
 	if err != nil {
-		if storeMode == "" && errors.Is(err, auth.ErrKeychainUnavailable) {
+		if isAutoMode && errors.Is(err, auth.ErrKeychainUnavailable) {
 			return auth.NewStaticTokenSource(""), nil
 		}
 		return nil, err
 	}
 	if _, err := store.Load(ctx, issuer); err != nil {
-		if errors.Is(err, auth.ErrCredentialsNotFound) || (storeMode == "" && errors.Is(err, auth.ErrKeychainUnavailable)) {
+		if errors.Is(err, auth.ErrCredentialsNotFound) || (isAutoMode && errors.Is(err, auth.ErrKeychainUnavailable)) {
 			return auth.NewStaticTokenSource(""), nil
 		}
 		return nil, err
