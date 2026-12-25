@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
@@ -177,6 +179,17 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	return lastRes, nil
 }
 
+// Probe executes a single signed delivery attempt without retries and without
+// writing to the Valkey dead-letter queue. It enforces every A5.2 invariant
+// (HTTPS-only URLs, SSRF blocking, no redirect following, circuit breaker, and
+// Standard Webhooks v1 dual-signing) by reusing executeOnce directly.
+func (d *SubscriptionDispatcher) Probe(ctx context.Context, del Delivery) Result {
+	if del.EventType == "" {
+		del.EventType = EventTypePing
+	}
+	return d.executeOnce(ctx, del)
+}
+
 func (d *SubscriptionDispatcher) waitBeforeRetry(ctx context.Context, attempt int, outcome attemptOutcome, budgetEnabled bool, remainingBudget time.Duration) (bool, time.Duration) {
 	if ctx.Err() != nil {
 		return false, remainingBudget
@@ -334,6 +347,7 @@ func (d *SubscriptionDispatcher) executeAttempt(ctx context.Context, del Deliver
 	res.StatusCode = resp.StatusCode
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, deadLetterSnippetBytes))
 	resBody := string(snippet)
+	res.ResponseSnippet = boundedUTF8Snippet(snippet, probeResponseSnippetBytes)
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		res.OK = true
@@ -347,4 +361,20 @@ func (d *SubscriptionDispatcher) executeAttempt(ctx context.Context, del Deliver
 		res.Err = fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody)
 		return attemptOutcome{result: res}
 	}
+}
+
+func boundedUTF8Snippet(raw []byte, maxBytes int) string {
+	if len(raw) == 0 || maxBytes <= 0 {
+		return ""
+	}
+	s := strings.ToValidUTF8(string(raw), "")
+	if len(s) <= maxBytes {
+		return s
+	}
+	// Trim on a UTF-8 rune boundary so JSON serialization stays valid.
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }

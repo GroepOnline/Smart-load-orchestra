@@ -178,25 +178,6 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	return validateControlPlaneSecretsAndLedger(cfg)
 }
 
-func validateControlPlaneSecrets(cfg controlPlaneFile) error {
-	if cfg.SecretMaxBytes < 1 {
-		return fmt.Errorf("control plane config secret_max_bytes must be positive")
-	}
-	if cfg.WebhookSecretBinding == "" {
-		return fmt.Errorf("control plane config webhook_secret_binding is required")
-	}
-	if strings.TrimSpace(cfg.Auth.Audience) == "" || strings.Contains(cfg.Auth.Audience, "*") {
-		return fmt.Errorf("control plane config auth.audience must be a non-empty non-wildcard audience")
-	}
-	for _, compat := range cfg.Auth.CompatibilityAudiences {
-		trimmed := strings.TrimSpace(compat)
-		if trimmed == "" || strings.Contains(trimmed, "*") {
-			return fmt.Errorf("control plane config auth.compatibility_audiences entries must be non-empty non-wildcard audiences")
-		}
-	}
-	return nil
-}
-
 func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	var cfg controlPlaneFile
 	raw, err := os.ReadFile(path)
@@ -230,6 +211,7 @@ type controlPlaneBootstrapOptions struct {
 type controlPlaneRuntime struct {
 	handler             http.Handler
 	service             *controlsvc.Service
+	closer              io.Closer
 	maintenanceInterval time.Duration
 	maintenanceBatch    int
 }
@@ -332,46 +314,18 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	required := map[domain.ApprovalAction]bool{}
-	for _, action := range cfg.ApprovalRequiredActions {
-		required[domain.ApprovalAction(action)] = true
-	}
-	svc, err := controlsvc.NewService(controlsvc.Config{
-		Planes:                            []string{domain.Control},
-		SchemaCount:                       len(domain.EntityKinds()),
-		IdemInflightTTL:                   time.Duration(cfg.IdempotencyInflightTTLMS) * time.Millisecond,
-		IdemDoneTTL:                       time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
-		MutationJournalTTL:                time.Duration(cfg.MutationJournalTTLMS) * time.Millisecond,
-		DefaultPageLimit:                  cfg.DefaultPageLimit,
-		MaxPageLimit:                      cfg.MaxPageLimit,
-		EventShardCount:                   cfg.EventShardCount,
-		DefaultDispatchMode:               domain.DispatchMode(cfg.DefaultDispatchMode),
-		DefaultDedupePolicy:               domain.DedupePolicy(cfg.DefaultDedupePolicy),
-		ApprovalPolicy:                    controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
-		ILBPolicy:                         controlILBPolicy(cfg),
-		PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
-		JobCancellationMaxAttempts:        cfg.jobCancellationMaxAttempts(),
-	}, controlsvc.Dependencies{
+	svc, handler, proberCloser, err := buildControlPlaneServiceAndHandler(cfg, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
 		Attempts: attemptStore, AttemptPin: writePin,
-	})
-	if err != nil {
-		return nil, err
-	}
-	handler, err := controlhttp.NewHandler(controlhttp.HandlerConfig{
-		Service:          svc,
-		Authenticator:    authenticator,
-		DefaultPageLimit: cfg.DefaultPageLimit,
-		Scopes:           cfg.Scopes,
-		WAF:              planeWAFConfig(cfg),
-	})
+	}, authenticator, entities, pin, writePin)
 	if err != nil {
 		return nil, err
 	}
 	return &controlPlaneRuntime{
 		handler:             handler,
 		service:             svc,
+		closer:              proberCloser,
 		maintenanceInterval: time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
 		maintenanceBatch:    cfg.MutationJournalBatchSize,
 	}, nil
@@ -710,6 +664,9 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			handlers.controlService = runtime.service
 			handlers.controlMaintenanceInterval = runtime.maintenanceInterval
 			handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
+			if runtime.closer != nil {
+				handlers.closers = append(handlers.closers, runtime.closer)
+			}
 		case domain.Node:
 			if len(contracts) == 0 {
 				return planeHandlers{}, fmt.Errorf("node plane requires the offline contract")

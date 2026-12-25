@@ -19,25 +19,27 @@ type Transport struct {
 	*SystemTransport
 	*TenantQuotaTransport
 	*WebhookDestinationTransport
+	*WebhookDestinationTestTransport
 	*CustomTransport
 }
 
 func NewTransport(svc *controlsvc.Service, defaultLimit int) *Transport {
 	return &Transport{
-		ApprovalTransport:           NewApprovalTransport(svc, defaultLimit),
-		BudgetTransport:             NewBudgetTransport(svc, defaultLimit),
-		CacheStoreTransport:         NewCacheStoreTransport(svc, defaultLimit),
-		ExclusiveLeaseTransport:     NewExclusiveLeaseTransport(svc, defaultLimit),
-		ExecutionProfileTransport:   NewExecutionProfileTransport(svc, defaultLimit),
-		JobTransport:                NewJobTransport(svc, defaultLimit),
-		PoolTransport:               NewPoolTransport(svc, defaultLimit),
-		RuleTransport:               NewRuleTransport(svc, defaultLimit),
-		SecretRefTransport:          NewSecretRefTransport(svc, defaultLimit),
-		SourceTransport:             NewSourceTransport(svc, defaultLimit),
-		SystemTransport:             NewSystemTransport(svc, defaultLimit),
-		TenantQuotaTransport:        NewTenantQuotaTransport(svc, defaultLimit),
-		WebhookDestinationTransport: NewWebhookDestinationTransport(svc, defaultLimit),
-		CustomTransport:             NewCustomTransport(svc, defaultLimit),
+		ApprovalTransport:               NewApprovalTransport(svc, defaultLimit),
+		BudgetTransport:                 NewBudgetTransport(svc, defaultLimit),
+		CacheStoreTransport:             NewCacheStoreTransport(svc, defaultLimit),
+		ExclusiveLeaseTransport:         NewExclusiveLeaseTransport(svc, defaultLimit),
+		ExecutionProfileTransport:       NewExecutionProfileTransport(svc, defaultLimit),
+		JobTransport:                    NewJobTransport(svc, defaultLimit),
+		PoolTransport:                   NewPoolTransport(svc, defaultLimit),
+		RuleTransport:                   NewRuleTransport(svc, defaultLimit),
+		SecretRefTransport:              NewSecretRefTransport(svc, defaultLimit),
+		SourceTransport:                 NewSourceTransport(svc, defaultLimit),
+		SystemTransport:                 NewSystemTransport(svc, defaultLimit),
+		TenantQuotaTransport:            NewTenantQuotaTransport(svc, defaultLimit),
+		WebhookDestinationTransport:     NewWebhookDestinationTransport(svc, defaultLimit),
+		WebhookDestinationTestTransport: NewWebhookDestinationTestTransport(svc),
+		CustomTransport:                 NewCustomTransport(svc, defaultLimit),
 	}
 }
 

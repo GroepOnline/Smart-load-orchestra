@@ -65,6 +65,7 @@ var commands = map[string]commandFunc{
 	"events":              eventsCmd,
 	"artifacts":           artifactsCmd,
 	"dlq":                 dlqCmd,
+	"webhook":             webhookCmd,
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
 	"import-config":       importConfigCmd,
 	"meta":                metaCmd,
@@ -125,6 +126,7 @@ Commands:
   events       List or stream (--follow) telemetry events
   artifacts    List or download attempt build artifacts
   dlq          List dead-lettered webhook deliveries or replay them
+  webhook      Send a signed test ping to an outbound webhook destination
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
   meta         Forward to the shared meta-gate harness (chefgroep-meta-harness)

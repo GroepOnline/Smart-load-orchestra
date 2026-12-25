@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
@@ -137,6 +138,25 @@ func validateControlPlaneSecretsAndLedger(cfg controlPlaneFile) error {
 		return err
 	}
 	return validateControlPlaneSecrets(cfg)
+}
+
+func validateControlPlaneSecrets(cfg controlPlaneFile) error {
+	if cfg.SecretMaxBytes < 1 {
+		return fmt.Errorf("control plane config secret_max_bytes must be positive")
+	}
+	if cfg.WebhookSecretBinding == "" {
+		return fmt.Errorf("control plane config webhook_secret_binding is required")
+	}
+	if strings.TrimSpace(cfg.Auth.Audience) == "" || strings.Contains(cfg.Auth.Audience, "*") {
+		return fmt.Errorf("control plane config auth.audience must be a non-empty non-wildcard audience")
+	}
+	for _, compat := range cfg.Auth.CompatibilityAudiences {
+		trimmed := strings.TrimSpace(compat)
+		if trimmed == "" || strings.Contains(trimmed, "*") {
+			return fmt.Errorf("control plane config auth.compatibility_audiences entries must be non-empty non-wildcard audiences")
+		}
+	}
+	return nil
 }
 
 func validateControlPlaneLedger(cfg controlPlaneFile) error {

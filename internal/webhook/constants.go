@@ -22,3 +22,20 @@ const StandardWebhookToleranceSec = 300
 // source: https://www.rfc-editor.org/rfc/rfc8259
 // checked: 2026-11-24
 const eventJSONContentType = "application/json"
+
+// EventTypePing is the synthetic event type sent by outbound webhook test
+// probes to verify reachability, TLS/SSRF policy, and Standard Webhooks v1
+// signing without dead-lettering failures.
+//
+// Class A protocol constant.
+// source: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/SPEC.md
+// checked: 2026-12-25
+const EventTypePing = "webhook.ping"
+
+// probeResponseSnippetBytes bounds the upstream HTTP response body snippet
+// returned in synchronous probe diagnostics.
+//
+// Class A protocol constant.
+// source: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/SPEC.md
+// checked: 2026-12-25
+const probeResponseSnippetBytes = 512

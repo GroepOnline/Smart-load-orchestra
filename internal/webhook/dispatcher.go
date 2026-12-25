@@ -39,12 +39,13 @@ type Delivery struct {
 // Permanent failures return Retryable=false and are never queued. StatusCode
 // is 0 when no HTTP response was received.
 type Result struct {
-	DeliveryID   string
-	StatusCode   int
-	OK           bool
-	Retryable    bool
-	DeadLettered bool
-	Err          error
+	DeliveryID      string
+	StatusCode      int
+	OK              bool
+	Retryable       bool
+	DeadLettered    bool
+	ResponseSnippet string
+	Err             error
 }
 
 // replayCall is one in-flight Replay gate: concurrent callers wait on done

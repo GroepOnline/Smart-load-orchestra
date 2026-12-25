@@ -273,6 +273,31 @@ type SystemProber interface {
 	Probe(ctx context.Context, sys domain.System) error
 }
 
+// WebhookProbeRequest describes one synthetic webhook.ping delivery attempt.
+type WebhookProbeRequest struct {
+	DeliveryID string
+	Endpoint   string
+	EventType  string
+	Payload    []byte
+	SecretRefs []string
+}
+
+// WebhookProbeResult reports the single-attempt outcome of a webhook probe.
+type WebhookProbeResult struct {
+	DeliveryID      string
+	StatusCode      int
+	OK              bool
+	Retryable       bool
+	Error           string
+	ResponseSnippet string
+}
+
+// WebhookProber executes a single non-DLQ signed delivery for
+// TestWebhookDestination.
+type WebhookProber interface {
+	ProbeWebhook(ctx context.Context, req WebhookProbeRequest) WebhookProbeResult
+}
+
 // AttemptOfferStore is the runtime pool-slot write boundary used by live
 // dispatch. *redisstore.Store implements it; tests can substitute a fake.
 type AttemptOfferStore interface {
@@ -285,18 +310,19 @@ type AttemptOfferStore interface {
 
 // Dependencies bundles all ports and adapters required by Service.
 type Dependencies struct {
-	Entities    domain.EntityStore
-	Aux         AuxStore
-	Leases      domain.ExclusiveLeasePort
-	Outbox      domain.EventOutbox
-	Idempotency IdempotencyStore
-	Validator   domain.SchemaValidator
-	Clock       domain.Clock
-	IDs         *domain.ULIDGenerator
-	Pricing     PricingSource
-	Prober      SystemProber
-	Attempts    AttemptOfferStore
-	AttemptPin  redisstore.Pin
+	Entities      domain.EntityStore
+	Aux           AuxStore
+	Leases        domain.ExclusiveLeasePort
+	Outbox        domain.EventOutbox
+	Idempotency   IdempotencyStore
+	Validator     domain.SchemaValidator
+	Clock         domain.Clock
+	IDs           *domain.ULIDGenerator
+	Pricing       PricingSource
+	Prober        SystemProber
+	WebhookProber WebhookProber
+	Attempts      AttemptOfferStore
+	AttemptPin    redisstore.Pin
 }
 
 func (d Dependencies) validate() error {
