@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -377,5 +380,314 @@ func TestAttemptRunnerLeaseConflictDuringPrepareAbortsWithoutComplete(t *testing
 	defer node.mu.Unlock()
 	if node.completed != nil {
 		t.Fatalf("lease conflict during prepare must not call CompleteAttempt, got %+v", node.completed)
+	}
+}
+
+func TestAttemptRunnerCancelRequestedDuringGitPrepareKillsProcessGroupAndCompletesCancel(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("requires Unix process groups")
+	}
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("requires POSIX shell")
+	}
+	fakeDir := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "git-child.pid")
+	script := "#!/bin/sh\ncase \" $* \" in\n *' fetch '*)\n  sleep 30 &\n  printf '%s\\n' \"$!\" > '" + pidFile + "'\n  wait\n  ;;\nesac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(fakeDir, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
+	materializer, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{
+		WorkspaceRoot:      workspaceRoot,
+		RemoteBase:         "file://" + t.TempDir(),
+		MaterializeTimeout: 10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.Repeat("c", 40)
+	impact := validPrepareImpact(sha, sha, "true")
+	prepare, err := NewJobImpactPrepareCommand(&fakeAttemptJobPlane{job: AttemptJob{JobID: "job_git_cancel", Impact: impact}}, materializer, []string{"PATH"}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	policy := RuntimePolicy{
+		HeartbeatIntervalMs:   20,
+		AcceptTTLMs:           100,
+		RunningLeaseTTLMs:     300,
+		ReaperIntervalMs:      10,
+		FailoverBudgetMs:      10,
+		SelfFenceMarginMs:     20,
+		OutputDrainTimeoutMs:  100,
+		OfflineLogBufferBytes: 4096,
+		NodeMaxResponseBytes:  65536,
+	}
+	node := &leaseTTLNodePlane{
+		fakeNodePlane: fakeNodePlane{
+			attempt: Attempt{ID: "att-cancel-git-prepare", JobID: "job_git_cancel", FenceToken: 17},
+		},
+		leaseTTL: time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
+	}
+
+	runner := newPrepareTestRunner(t, node, policy, prepare, nil)
+	type runResult struct {
+		code int
+		err  error
+	}
+	resCh := make(chan runResult, 1)
+	go func() {
+		code, runErr := runner.Run(context.Background(), "att-cancel-git-prepare")
+		resCh <- runResult{code: code, err: runErr}
+	}()
+
+	childPID := waitForPIDFile(t, pidFile, 3*time.Second)
+	t.Cleanup(func() { _ = syscall.Kill(childPID, syscall.SIGKILL) })
+
+	node.mu.Lock()
+	node.cancelAfterRenew = 1
+	node.mu.Unlock()
+
+	var res runResult
+	select {
+	case res = <-resCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Run to abort git prepare on CancelRequested")
+	}
+	if res.err != nil {
+		t.Fatalf("Run error=%v, want nil", res.err)
+	}
+	if res.code != 125 {
+		t.Fatalf("exit code=%d, want 125", res.code)
+	}
+	assertProcessGone(t, childPID)
+	entries, readErr := os.ReadDir(workspaceRoot)
+	if readErr != nil || len(entries) != 0 {
+		t.Fatalf("cancelled git prepare leaked workspace: %v, %v", entries, readErr)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.CompletionID != "att-cancel-git-prepare:cancel" || node.completed.OutcomeClass == nil || *node.completed.OutcomeClass != string(domain.OutcomeClassCancelled) {
+		t.Fatalf("completion=%+v, want cancelled :cancel completion", node.completed)
+	}
+}
+
+type scriptedCompleteNodePlane struct {
+	leaseTTLNodePlane
+	completeErrs  []error
+	completeCalls atomic.Int64
+}
+
+func (n *scriptedCompleteNodePlane) CompleteAttempt(ctx context.Context, attemptID string, fence int64, completion Completion) (Attempt, error) {
+	idx := int(n.completeCalls.Add(1) - 1)
+	if idx < len(n.completeErrs) && n.completeErrs[idx] != nil {
+		return Attempt{}, n.completeErrs[idx]
+	}
+	return n.leaseTTLNodePlane.CompleteAttempt(ctx, attemptID, fence, completion)
+}
+
+func TestCompleteStartFailureRetriesTransientAndIdempotencyConflictUntilSuccess(t *testing.T) {
+	policy := RuntimePolicy{
+		HeartbeatIntervalMs:   15,
+		AcceptTTLMs:           100,
+		RunningLeaseTTLMs:     500,
+		ReaperIntervalMs:      10,
+		FailoverBudgetMs:      10,
+		SelfFenceMarginMs:     20,
+		OutputDrainTimeoutMs:  100,
+		OfflineLogBufferBytes: 4096,
+		NodeMaxResponseBytes:  65536,
+	}
+	node := &scriptedCompleteNodePlane{
+		leaseTTLNodePlane: leaseTTLNodePlane{
+			fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 21}},
+			leaseTTL:      time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
+		},
+		completeErrs: []error{
+			errors.New("temporary transport failure"),
+			&APIError{Status: http.StatusConflict, Problem: Problem{Code: "ERR_IDEMPOTENCY_CONFLICT"}},
+		},
+	}
+	prepareErr := errors.New("freshness check failed")
+	prepare := func(context.Context, Attempt) (PreparedCommand, error) {
+		return PreparedCommand{}, prepareErr
+	}
+
+	runner := newPrepareTestRunner(t, node, policy, prepare, nil)
+	code, err := runner.Run(context.Background(), "att-start-retry")
+	if code != 126 {
+		t.Fatalf("exit code=%d, want 126", code)
+	}
+	if !errors.Is(err, prepareErr) || strings.Contains(err.Error(), "complete attempt") {
+		t.Fatalf("Run err=%v, want original prepareErr without complete attempt failure", err)
+	}
+	if calls := node.completeCalls.Load(); calls != 3 {
+		t.Fatalf("CompleteAttempt calls=%d, want 3 (transport err + idempotency conflict + success)", calls)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.CompletionID != "att-start-retry:start" || node.completed.ExitCode != 126 {
+		t.Fatalf("completion=%+v, want :start exit 126", node.completed)
+	}
+}
+
+func TestCompleteStartFailureStopsOnFenceExpiryAndLeaseConflict(t *testing.T) {
+	t.Run("stops on fence expiry", func(t *testing.T) {
+		policy := RuntimePolicy{
+			HeartbeatIntervalMs:   20,
+			AcceptTTLMs:           100,
+			RunningLeaseTTLMs:     90,
+			ReaperIntervalMs:      10,
+			FailoverBudgetMs:      10,
+			SelfFenceMarginMs:     20,
+			OutputDrainTimeoutMs:  100,
+			OfflineLogBufferBytes: 4096,
+			NodeMaxResponseBytes:  65536,
+		}
+		node := &scriptedCompleteNodePlane{
+			leaseTTLNodePlane: leaseTTLNodePlane{
+				fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 22}},
+				leaseTTL:      time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
+			},
+			completeErrs: []error{
+				errors.New("transport err 1"),
+				errors.New("transport err 2"),
+				errors.New("transport err 3"),
+				errors.New("transport err 4"),
+				errors.New("transport err 5"),
+			},
+		}
+		var fenced atomic.Bool
+		var callsAtFence atomic.Int64
+		fencedCh := make(chan struct{})
+		prepare := func(context.Context, Attempt) (PreparedCommand, error) {
+			return PreparedCommand{}, errors.New("prepare failed")
+		}
+		runner := newPrepareTestRunner(t, node, policy, prepare, func(FenceEvent) {
+			callsAtFence.Store(node.completeCalls.Load())
+			fenced.Store(true)
+			close(fencedCh)
+		})
+		code, err := runner.Run(context.Background(), "att-start-fence-expiry")
+		if code != 125 || err != nil {
+			t.Fatalf("Run code=%d err=%v, want 125 nil on fence expiry", code, err)
+		}
+		select {
+		case <-fencedCh:
+		case <-time.After(time.Second):
+			t.Fatal("expected SelfFence callback to run")
+		}
+		if !fenced.Load() {
+			t.Fatal("expected SelfFence to fire")
+		}
+		baseline := callsAtFence.Load()
+		if baseline < 1 {
+			t.Fatalf("CompleteAttempt calls=%d, want >= 1 before fence fired", baseline)
+		}
+		if afterRun := node.completeCalls.Load(); afterRun != baseline {
+			t.Fatalf("CompleteAttempt called between SelfFence and Run return: atFence=%d afterRun=%d", baseline, afterRun)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if finalCalls := node.completeCalls.Load(); finalCalls != baseline {
+			t.Fatalf("CompleteAttempt called after SelfFence fired: atFence=%d final=%d", baseline, finalCalls)
+		}
+	})
+
+	t.Run("does not retry 409 lease conflict", func(t *testing.T) {
+		policy := runnerTestPolicy()
+		leaseErr := &APIError{Status: http.StatusConflict, Problem: Problem{Code: "ERR_FENCE_MISMATCH"}}
+		node := &scriptedCompleteNodePlane{
+			leaseTTLNodePlane: leaseTTLNodePlane{
+				fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 23}},
+				leaseTTL:      time.Hour,
+			},
+			completeErrs: []error{leaseErr},
+		}
+		prepare := func(context.Context, Attempt) (PreparedCommand, error) {
+			return PreparedCommand{}, errors.New("prepare failed")
+		}
+		runner := newPrepareTestRunner(t, node, policy, prepare, nil)
+		code, err := runner.Run(context.Background(), "att-start-lease-conflict")
+		if code != 126 {
+			t.Fatalf("Run code=%d, want 126", code)
+		}
+		if !errors.Is(err, leaseErr) {
+			t.Fatalf("Run err=%v, want wrapped lease conflict", err)
+		}
+		if calls := node.completeCalls.Load(); calls != 1 {
+			t.Fatalf("CompleteAttempt calls=%d, want 1 (no retry after 409 lease conflict)", calls)
+		}
+	})
+}
+
+type blockingCompleteNodePlane struct {
+	fakeNodePlane
+	firstCall chan struct{}
+	calls     atomic.Int64
+	err       error
+}
+
+func (n *blockingCompleteNodePlane) CompleteAttempt(context.Context, string, int64, Completion) (Attempt, error) {
+	if n.calls.Add(1) == 1 {
+		close(n.firstCall)
+	}
+	return Attempt{}, n.err
+}
+
+func TestCompleteBeforeStartWithRetryReturnsContextErrOnCancelDuringWait(t *testing.T) {
+	transientErr := errors.New("temporary transport failure")
+	node := &blockingCompleteNodePlane{
+		firstCall: make(chan struct{}),
+		err:       transientErr,
+	}
+	policy := runnerTestPolicy()
+	policy.HeartbeatIntervalMs = 500
+	policy.AcceptTTLMs = 600
+	policy.RunningLeaseTTLMs = 2000
+	prepare := func(context.Context, Attempt) (PreparedCommand, error) {
+		return PreparedCommand{}, errors.New("unused")
+	}
+	runner := newPrepareTestRunner(t, node, policy, prepare, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fenceEpoch := make(chan struct{})
+
+	type result struct {
+		fenced bool
+		err    error
+	}
+	resCh := make(chan result, 1)
+	go func() {
+		fenced, err := runner.completeBeforeStartWithRetry(ctx, "att-retry-cancel", 7, fenceEpoch, Completion{CompletionID: "att-retry-cancel:start"})
+		resCh <- result{fenced: fenced, err: err}
+	}()
+
+	select {
+	case <-node.firstCall:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for initial CompleteAttempt call")
+	}
+	cancel()
+
+	var res result
+	select {
+	case res = <-resCh:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for completeBeforeStartWithRetry to return after cancellation")
+	}
+	if res.fenced {
+		t.Fatal("expected fenced=false when cancelled by caller context")
+	}
+	if !errors.Is(res.err, context.Canceled) {
+		t.Fatalf("err=%v, want context.Canceled", res.err)
+	}
+	if errors.Is(res.err, transientErr) {
+		t.Fatalf("err=%v, must not return earlier transient error after context cancellation", res.err)
+	}
+	if calls := node.calls.Load(); calls != 1 {
+		t.Fatalf("CompleteAttempt calls=%d, want 1", calls)
 	}
 }
