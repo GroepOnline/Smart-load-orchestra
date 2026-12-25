@@ -253,11 +253,11 @@ var errMaterializeDeadline = errors.New("repository materialization deadline exc
 // can mislabel an unrelated SIGKILL when a deadline expires later.
 func observedGitCommand(ctx context.Context, args ...string) (*exec.Cmd, *atomic.Bool) {
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cancel := cmd.Cancel
+	configureProcessGroup(cmd)
 	var cancelAccepted atomic.Bool
 	cmd.Cancel = func() error {
-		err := cancel()
-		if err == nil {
+		err := killProcessGroup(cmd)
+		if cancelKillAccepted(err) {
 			cancelAccepted.Store(true)
 		}
 		return err
