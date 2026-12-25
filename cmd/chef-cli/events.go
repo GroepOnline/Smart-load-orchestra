@@ -44,14 +44,15 @@ type telemetryEventsPage struct {
 }
 
 type eventsRequest struct {
-	endpoint  string
-	cursor    string
-	eventType string
-	jobID     string
-	limit     int
-	hasLimit  bool
-	follow    bool
-	asJSON    bool
+	endpoint        string
+	controlFallback bool
+	cursor          string
+	eventType       string
+	jobID           string
+	limit           int
+	hasLimit        bool
+	follow          bool
+	asJSON          bool
 }
 
 func eventsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
@@ -72,7 +73,7 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 	var zero eventsRequest
 	fs := pflag.NewFlagSet("events", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
 	limit := fs.Int("limit", 0, "maximum number of matching events to return (must be > 0)")
 	cursor := fs.String("cursor", "", "exclusive event cursor to start after")
 	eventType := fs.String("type", "", "filter events by exact event type")
@@ -95,19 +96,20 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 		}
 		hasLimit = true
 	}
-	ep, err := resolveEndpoint(*endpoint)
+	ep, err := resolveTelemetryEndpoint(*endpoint)
 	if err != nil {
 		return zero, err
 	}
 	return eventsRequest{
-		endpoint:  ep,
-		cursor:    strings.TrimSpace(*cursor),
-		eventType: strings.TrimSpace(*eventType),
-		jobID:     strings.TrimSpace(*jobID),
-		limit:     *limit,
-		hasLimit:  hasLimit,
-		follow:    *follow,
-		asJSON:    *asJSON,
+		endpoint:        ep.baseURL,
+		controlFallback: ep.controlFallback,
+		cursor:          strings.TrimSpace(*cursor),
+		eventType:       strings.TrimSpace(*eventType),
+		jobID:           strings.TrimSpace(*jobID),
+		limit:           *limit,
+		hasLimit:        hasLimit,
+		follow:          *follow,
+		asJSON:          *asJSON,
 	}, nil
 }
 
@@ -144,7 +146,7 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 		if req.hasLimit {
 			remaining = req.limit - len(matched)
 		}
-		page, err := fetchEventsPage(ctx, req.endpoint, cursor, req.eventType, req.jobID, remaining)
+		page, err := fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor, req.eventType, req.jobID, remaining)
 		if err != nil {
 			return err
 		}
@@ -181,9 +183,9 @@ func appendFilteredEvents(dst []telemetryEvent, page telemetryEventsPage, req ev
 	return dst, page.NextCursor, false
 }
 
-func fetchEventsPage(ctx context.Context, endpoint, cursor, eventType, jobID string, limit int) (telemetryEventsPage, error) {
+func fetchEventsPage(ctx context.Context, endpoint string, controlFallback bool, cursor, eventType, jobID string, limit int) (telemetryEventsPage, error) {
 	path := eventsQueryPath(telemetryEventsPath, cursor, eventType, jobID, limit)
-	body, err := getJSONBody(ctx, endpoint, path)
+	body, err := telemetryGetJSONBody(ctx, endpoint, controlFallback, path)
 	if err != nil {
 		return telemetryEventsPage{}, err
 	}
@@ -302,7 +304,7 @@ func streamEventsOnce(ctx context.Context, req eventsRequest, state *eventStream
 		if readErr != nil {
 			return false, false, readErr
 		}
-		return false, false, responseError(http.MethodGet, path, res, body)
+		return false, false, annotateTelemetry404(responseError(http.MethodGet, path, res, body), req.controlFallback)
 	}
 	defer func() { _ = res.Body.Close() }()
 	return consumeSSEStream(ctx, res.Body, req, state, stdout)

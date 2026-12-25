@@ -29,7 +29,7 @@
     "internal/nodeapi/service.go": 948,
     "internal/observability/tracing.go": 611,
     "internal/redisstore/job_indexes.go": 512,
-    "internal/redisstore/store.go": 708,
+    "internal/redisstore/store.go": 598,
     "internal/runtime/materialize.go": 581,
     "internal/runtime/node.go": 804,
     "internal/runtime/runner.go": 888,
