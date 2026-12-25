@@ -2095,6 +2095,116 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/jobs/bulk/cancel:
+    post:
+      operationId: BulkCancelJobs
+      summary: Bulk Cancel Jobs
+      description: Synchronously cancels a bounded batch of jobs selected by explicit job_ids or indexed filter predicates. Enforces single-job active-state CAS rules, supports dry_run preview without persistence, and replays identically under the same Idempotency-Key.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate and preview matched targets without persisting mutations or releasing counters.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkJobActionRequest'
+      responses:
+        '200':
+          description: Bulk cancellation report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkJobActionReport'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/jobs/bulk/retry:
+    post:
+      operationId: BulkRetryJobs
+      summary: Bulk Retry Jobs
+      description: Synchronously retries a bounded batch of terminal jobs selected by explicit job_ids or indexed filter predicates. Clones eligible terminal jobs through standard CreateJob admission, supports dry_run preview and expected_dispatch_mode consistency checks, and replays identically under the same Idempotency-Key.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate and preview matched targets without persisting new jobs or spending quotas.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: expected_dispatch_mode
+          in: query
+          description: Optional rollout-mode consistency evidence. When present, retry admission fails closed if the active platform policy uses a different dispatch mode.
+          required: false
+          schema:
+            type: string
+            enum:
+              - shadow
+              - canary
+              - live
+            x-enum-varnames:
+              - BulkRetryJobsExpectedDispatchModeShadow
+              - BulkRetryJobsExpectedDispatchModeCanary
+              - BulkRetryJobsExpectedDispatchModeLive
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkJobActionRequest'
+      responses:
+        '200':
+          description: Bulk retry report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkJobActionReport'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/jobs/{id}/cancel:
     post:
       operationId: CancelJob
@@ -4945,6 +5055,150 @@ components:
         - matched
         - cancelled
         - already_inactive
+      additionalProperties: false
+    BulkJobFilter:
+      description: Indexed job filter predicates for synchronous bulk job actions.
+      type: object
+      properties:
+        state:
+          type: string
+          enum:
+            - queued
+            - dispatching
+            - running
+            - reconciling
+            - succeeded
+            - failed
+            - cancelled
+          x-enum-varnames:
+            - BulkJobFilterStateQueued
+            - BulkJobFilterStateDispatching
+            - BulkJobFilterStateRunning
+            - BulkJobFilterStateReconciling
+            - BulkJobFilterStateSucceeded
+            - BulkJobFilterStateFailed
+            - BulkJobFilterStateCancelled
+        tenant_id:
+          type: string
+          minLength: 1
+        repository_id:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        pool_id:
+          type: string
+          minLength: 1
+      additionalProperties: false
+    BulkJobActionRequest:
+      description: Request payload for synchronous bulk job cancel or retry. Exactly one of job_ids or filter must be provided.
+      type: object
+      properties:
+        job_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        filter:
+          $ref: '#/components/schemas/BulkJobFilter'
+        cursor:
+          type: string
+          description: Optional exclusive pagination cursor for resuming a truncated filter batch.
+        limit:
+          type: integer
+          minimum: 1
+          description: Optional maximum number of jobs to process in this batch, bounded by the server max batch limit.
+        reason:
+          type: string
+          maxLength: 512
+          description: Optional operator reason recorded with the bulk operation report.
+      additionalProperties: false
+    BulkJobResultItem:
+      description: Per-job outcome entry in a synchronous bulk job report.
+      type: object
+      properties:
+        job_id:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+            - succeeded
+            - already_inactive
+            - skipped
+            - failed
+          x-enum-varnames:
+            - BulkJobResultStatusSucceeded
+            - BulkJobResultStatusAlreadyInactive
+            - BulkJobResultStatusSkipped
+            - BulkJobResultStatusFailed
+        state:
+          type: string
+        new_job_id:
+          type: string
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        error_code:
+          type: string
+        error_detail:
+          type: string
+      required:
+        - job_id
+        - status
+      additionalProperties: false
+    BulkJobActionReport:
+      description: Deterministic per-job report for one synchronous bulk cancel or retry request.
+      type: object
+      properties:
+        action:
+          type: string
+          enum:
+            - cancel
+            - retry
+          x-enum-varnames:
+            - BulkJobActionCancel
+            - BulkJobActionRetry
+        dry_run:
+          type: boolean
+        reason:
+          type: string
+        requested:
+          type: integer
+          minimum: 0
+        matched:
+          type: integer
+          minimum: 0
+        succeeded:
+          type: integer
+          minimum: 0
+        already_inactive:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        truncated:
+          type: boolean
+        next_cursor:
+          type: string
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/BulkJobResultItem'
+      required:
+        - action
+        - dry_run
+        - requested
+        - matched
+        - succeeded
+        - already_inactive
+        - skipped
+        - failed
+        - truncated
+        - results
       additionalProperties: false
     Registration:
       description: Runner node enrollment registration record awaiting or holding control-plane approval. Node-plane enrollment never promotes itself or binds itself to a System; approval and exact System binding are separate control-plane decisions.

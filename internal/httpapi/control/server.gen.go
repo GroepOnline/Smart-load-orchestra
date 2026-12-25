@@ -178,6 +178,81 @@ func (e BudgetWindow) Valid() bool {
 	}
 }
 
+// Defines values for BulkJobActionReportAction.
+const (
+	BulkJobActionCancel BulkJobActionReportAction = "cancel"
+	BulkJobActionRetry  BulkJobActionReportAction = "retry"
+)
+
+// Valid indicates whether the value is a known member of the BulkJobActionReportAction enum.
+func (e BulkJobActionReportAction) Valid() bool {
+	switch e {
+	case BulkJobActionCancel:
+		return true
+	case BulkJobActionRetry:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BulkJobFilterState.
+const (
+	BulkJobFilterStateCancelled   BulkJobFilterState = "cancelled"
+	BulkJobFilterStateDispatching BulkJobFilterState = "dispatching"
+	BulkJobFilterStateFailed      BulkJobFilterState = "failed"
+	BulkJobFilterStateQueued      BulkJobFilterState = "queued"
+	BulkJobFilterStateReconciling BulkJobFilterState = "reconciling"
+	BulkJobFilterStateRunning     BulkJobFilterState = "running"
+	BulkJobFilterStateSucceeded   BulkJobFilterState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the BulkJobFilterState enum.
+func (e BulkJobFilterState) Valid() bool {
+	switch e {
+	case BulkJobFilterStateCancelled:
+		return true
+	case BulkJobFilterStateDispatching:
+		return true
+	case BulkJobFilterStateFailed:
+		return true
+	case BulkJobFilterStateQueued:
+		return true
+	case BulkJobFilterStateReconciling:
+		return true
+	case BulkJobFilterStateRunning:
+		return true
+	case BulkJobFilterStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BulkJobResultItemStatus.
+const (
+	BulkJobResultStatusAlreadyInactive BulkJobResultItemStatus = "already_inactive"
+	BulkJobResultStatusFailed          BulkJobResultItemStatus = "failed"
+	BulkJobResultStatusSkipped         BulkJobResultItemStatus = "skipped"
+	BulkJobResultStatusSucceeded       BulkJobResultItemStatus = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the BulkJobResultItemStatus enum.
+func (e BulkJobResultItemStatus) Valid() bool {
+	switch e {
+	case BulkJobResultStatusAlreadyInactive:
+		return true
+	case BulkJobResultStatusFailed:
+		return true
+	case BulkJobResultStatusSkipped:
+		return true
+	case BulkJobResultStatusSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CacheStoreSchemaVersion.
 const (
 	CacheStoreSchemaVersionN10 CacheStoreSchemaVersion = "1.0"
@@ -1546,6 +1621,27 @@ func (e CreateJobParamsExpectedDispatchMode) Valid() bool {
 	}
 }
 
+// Defines values for BulkRetryJobsParamsExpectedDispatchMode.
+const (
+	BulkRetryJobsExpectedDispatchModeCanary BulkRetryJobsParamsExpectedDispatchMode = "canary"
+	BulkRetryJobsExpectedDispatchModeLive   BulkRetryJobsParamsExpectedDispatchMode = "live"
+	BulkRetryJobsExpectedDispatchModeShadow BulkRetryJobsParamsExpectedDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the BulkRetryJobsParamsExpectedDispatchMode enum.
+func (e BulkRetryJobsParamsExpectedDispatchMode) Valid() bool {
+	switch e {
+	case BulkRetryJobsExpectedDispatchModeCanary:
+		return true
+	case BulkRetryJobsExpectedDispatchModeLive:
+		return true
+	case BulkRetryJobsExpectedDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RetryJobParamsExpectedDispatchMode.
 const (
 	RetryJobExpectedDispatchModeCanary RetryJobParamsExpectedDispatchMode = "canary"
@@ -1674,6 +1770,65 @@ type BudgetUnit string
 
 // BudgetWindow defines model for Budget.Window.
 type BudgetWindow string
+
+// BulkJobActionReport Deterministic per-job report for one synchronous bulk cancel or retry request.
+type BulkJobActionReport struct {
+	Action          BulkJobActionReportAction `json:"action"`
+	AlreadyInactive int                       `json:"already_inactive"`
+	DryRun          bool                      `json:"dry_run"`
+	Failed          int                       `json:"failed"`
+	Matched         int                       `json:"matched"`
+	NextCursor      *string                   `json:"next_cursor,omitempty"`
+	Reason          *string                   `json:"reason,omitempty"`
+	Requested       int                       `json:"requested"`
+	Results         []BulkJobResultItem       `json:"results"`
+	Skipped         int                       `json:"skipped"`
+	Succeeded       int                       `json:"succeeded"`
+	Truncated       bool                      `json:"truncated"`
+}
+
+// BulkJobActionReportAction defines model for BulkJobActionReport.Action.
+type BulkJobActionReportAction string
+
+// BulkJobActionRequest Request payload for synchronous bulk job cancel or retry. Exactly one of job_ids or filter must be provided.
+type BulkJobActionRequest struct {
+	// Cursor Optional exclusive pagination cursor for resuming a truncated filter batch.
+	Cursor *string `json:"cursor,omitempty"`
+
+	// Filter Indexed job filter predicates for synchronous bulk job actions.
+	Filter *BulkJobFilter `json:"filter,omitempty"`
+	JobIds *[]string      `json:"job_ids,omitempty"`
+
+	// Limit Optional maximum number of jobs to process in this batch, bounded by the server max batch limit.
+	Limit *int `json:"limit,omitempty"`
+
+	// Reason Optional operator reason recorded with the bulk operation report.
+	Reason *string `json:"reason,omitempty"`
+}
+
+// BulkJobFilter Indexed job filter predicates for synchronous bulk job actions.
+type BulkJobFilter struct {
+	PoolId       *string             `json:"pool_id,omitempty"`
+	RepositoryId *int64              `json:"repository_id,omitempty"`
+	State        *BulkJobFilterState `json:"state,omitempty"`
+	TenantId     *string             `json:"tenant_id,omitempty"`
+}
+
+// BulkJobFilterState defines model for BulkJobFilter.State.
+type BulkJobFilterState string
+
+// BulkJobResultItem Per-job outcome entry in a synchronous bulk job report.
+type BulkJobResultItem struct {
+	ErrorCode   *string                 `json:"error_code,omitempty"`
+	ErrorDetail *string                 `json:"error_detail,omitempty"`
+	JobId       string                  `json:"job_id"`
+	NewJobId    *string                 `json:"new_job_id,omitempty"`
+	State       *string                 `json:"state,omitempty"`
+	Status      BulkJobResultItemStatus `json:"status"`
+}
+
+// BulkJobResultItemStatus defines model for BulkJobResultItem.Status.
+type BulkJobResultItemStatus string
 
 // CacheStore Object-storage cache bucket configuration and trust-tier namespace policy.
 type CacheStore struct {
@@ -2695,6 +2850,30 @@ type CreateJobParams struct {
 // CreateJobParamsExpectedDispatchMode defines parameters for CreateJob.
 type CreateJobParamsExpectedDispatchMode string
 
+// BulkCancelJobsParams defines parameters for BulkCancelJobs.
+type BulkCancelJobsParams struct {
+	// DryRun Validate and preview matched targets without persisting mutations or releasing counters.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// BulkRetryJobsParams defines parameters for BulkRetryJobs.
+type BulkRetryJobsParams struct {
+	// DryRun Validate and preview matched targets without persisting new jobs or spending quotas.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// ExpectedDispatchMode Optional rollout-mode consistency evidence. When present, retry admission fails closed if the active platform policy uses a different dispatch mode.
+	ExpectedDispatchMode *BulkRetryJobsParamsExpectedDispatchMode `form:"expected_dispatch_mode,omitempty" json:"expected_dispatch_mode,omitempty"`
+
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// BulkRetryJobsParamsExpectedDispatchMode defines parameters for BulkRetryJobs.
+type BulkRetryJobsParamsExpectedDispatchMode string
+
 // DeleteJobParams defines parameters for DeleteJob.
 type DeleteJobParams struct {
 	// IfMatch Strong revision ETag.
@@ -3180,6 +3359,12 @@ type RenewExclusiveLeaseJSONRequestBody = ExclusiveLeaseRenewal
 // CreateJobJSONRequestBody defines body for CreateJob for application/json ContentType.
 type CreateJobJSONRequestBody = JobAdmission
 
+// BulkCancelJobsJSONRequestBody defines body for BulkCancelJobs for application/json ContentType.
+type BulkCancelJobsJSONRequestBody = BulkJobActionRequest
+
+// BulkRetryJobsJSONRequestBody defines body for BulkRetryJobs for application/json ContentType.
+type BulkRetryJobsJSONRequestBody = BulkJobActionRequest
+
 // PutJobJSONRequestBody defines body for PutJob for application/json ContentType.
 type PutJobJSONRequestBody = Job
 
@@ -3341,6 +3526,12 @@ type ServerInterface interface {
 	// CreateJob Create Job
 	// (POST /v1/control/jobs)
 	CreateJob(w http.ResponseWriter, r *http.Request, params CreateJobParams)
+	// BulkCancelJobs Bulk Cancel Jobs
+	// (POST /v1/control/jobs/bulk/cancel)
+	BulkCancelJobs(w http.ResponseWriter, r *http.Request, params BulkCancelJobsParams)
+	// BulkRetryJobs Bulk Retry Jobs
+	// (POST /v1/control/jobs/bulk/retry)
+	BulkRetryJobs(w http.ResponseWriter, r *http.Request, params BulkRetryJobsParams)
 	// DeleteJob Delete Job
 	// (DELETE /v1/control/jobs/{id})
 	DeleteJob(w http.ResponseWriter, r *http.Request, id string, params DeleteJobParams)
@@ -4903,6 +5094,135 @@ func (siw *ServerInterfaceWrapper) CreateJob(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateJob(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BulkCancelJobs operation middleware
+func (siw *ServerInterfaceWrapper) BulkCancelJobs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BulkCancelJobsParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BulkCancelJobs(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BulkRetryJobs operation middleware
+func (siw *ServerInterfaceWrapper) BulkRetryJobs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BulkRetryJobsParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "expected_dispatch_mode" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_dispatch_mode", r.URL.Query(), &params.ExpectedDispatchMode, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_dispatch_mode"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_dispatch_mode", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BulkRetryJobs(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8635,6 +8955,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/jobs/{id}", wrapper.DeleteJob)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/jobs/{id}", wrapper.GetJob)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/jobs/{id}", wrapper.PutJob)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/bulk/cancel", wrapper.BulkCancelJobs)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/bulk/retry", wrapper.BulkRetryJobs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/{id}/cancel", wrapper.CancelJob)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/{id}/retry", wrapper.RetryJob)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/sources", wrapper.ListSource)
@@ -12714,6 +13036,278 @@ type CreateJobdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response CreateJobdefaultApplicationProblemPlusJSONResponse) VisitCreateJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkCancelJobsRequestObject struct {
+	Params BulkCancelJobsParams
+	Body   *BulkCancelJobsJSONRequestBody
+}
+
+type BulkCancelJobsResponseObject interface {
+	VisitBulkCancelJobsResponse(w http.ResponseWriter) error
+}
+
+type BulkCancelJobs200JSONResponse BulkJobActionReport
+
+func (response BulkCancelJobs200JSONResponse) VisitBulkCancelJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkCancelJobs400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response BulkCancelJobs400ApplicationProblemPlusJSONResponse) VisitBulkCancelJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkCancelJobs401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response BulkCancelJobs401ApplicationProblemPlusJSONResponse) VisitBulkCancelJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkCancelJobs403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response BulkCancelJobs403ApplicationProblemPlusJSONResponse) VisitBulkCancelJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkCancelJobs409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response BulkCancelJobs409ApplicationProblemPlusJSONResponse) VisitBulkCancelJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkCancelJobs422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response BulkCancelJobs422ApplicationProblemPlusJSONResponse) VisitBulkCancelJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkCancelJobs503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response BulkCancelJobs503ApplicationProblemPlusJSONResponse) VisitBulkCancelJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkCancelJobsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response BulkCancelJobsdefaultApplicationProblemPlusJSONResponse) VisitBulkCancelJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkRetryJobsRequestObject struct {
+	Params BulkRetryJobsParams
+	Body   *BulkRetryJobsJSONRequestBody
+}
+
+type BulkRetryJobsResponseObject interface {
+	VisitBulkRetryJobsResponse(w http.ResponseWriter) error
+}
+
+type BulkRetryJobs200JSONResponse BulkJobActionReport
+
+func (response BulkRetryJobs200JSONResponse) VisitBulkRetryJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkRetryJobs400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response BulkRetryJobs400ApplicationProblemPlusJSONResponse) VisitBulkRetryJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkRetryJobs401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response BulkRetryJobs401ApplicationProblemPlusJSONResponse) VisitBulkRetryJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkRetryJobs403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response BulkRetryJobs403ApplicationProblemPlusJSONResponse) VisitBulkRetryJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkRetryJobs409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response BulkRetryJobs409ApplicationProblemPlusJSONResponse) VisitBulkRetryJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkRetryJobs422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response BulkRetryJobs422ApplicationProblemPlusJSONResponse) VisitBulkRetryJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkRetryJobs503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response BulkRetryJobs503ApplicationProblemPlusJSONResponse) VisitBulkRetryJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkRetryJobsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response BulkRetryJobsdefaultApplicationProblemPlusJSONResponse) VisitBulkRetryJobsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -23283,6 +23877,12 @@ type StrictServerInterface interface {
 	// CreateJob Create Job
 	// (POST /v1/control/jobs)
 	CreateJob(ctx context.Context, request CreateJobRequestObject) (CreateJobResponseObject, error)
+	// BulkCancelJobs Bulk Cancel Jobs
+	// (POST /v1/control/jobs/bulk/cancel)
+	BulkCancelJobs(ctx context.Context, request BulkCancelJobsRequestObject) (BulkCancelJobsResponseObject, error)
+	// BulkRetryJobs Bulk Retry Jobs
+	// (POST /v1/control/jobs/bulk/retry)
+	BulkRetryJobs(ctx context.Context, request BulkRetryJobsRequestObject) (BulkRetryJobsResponseObject, error)
 	// DeleteJob Delete Job
 	// (DELETE /v1/control/jobs/{id})
 	DeleteJob(ctx context.Context, request DeleteJobRequestObject) (DeleteJobResponseObject, error)
@@ -24357,6 +24957,72 @@ func (sh *strictHandler) CreateJob(w http.ResponseWriter, r *http.Request, param
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateJobResponseObject); ok {
 		if err := validResponse.VisitCreateJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BulkCancelJobs operation middleware
+func (sh *strictHandler) BulkCancelJobs(w http.ResponseWriter, r *http.Request, params BulkCancelJobsParams) {
+	var request BulkCancelJobsRequestObject
+
+	request.Params = params
+
+	var body BulkCancelJobsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BulkCancelJobs(ctx, request.(BulkCancelJobsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BulkCancelJobs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BulkCancelJobsResponseObject); ok {
+		if err := validResponse.VisitBulkCancelJobsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BulkRetryJobs operation middleware
+func (sh *strictHandler) BulkRetryJobs(w http.ResponseWriter, r *http.Request, params BulkRetryJobsParams) {
+	var request BulkRetryJobsRequestObject
+
+	request.Params = params
+
+	var body BulkRetryJobsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BulkRetryJobs(ctx, request.(BulkRetryJobsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BulkRetryJobs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BulkRetryJobsResponseObject); ok {
+		if err := validResponse.VisitBulkRetryJobsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
