@@ -138,10 +138,10 @@ func TestBulkJobTransportCancelAndRetry(t *testing.T) {
 	})
 
 	t.Run("nil body rejected directly", func(t *testing.T) {
-		if _, err := transport.BulkJobTransport.BulkCancelJobs(context.Background(), BulkCancelJobsRequestObject{}); err == nil {
+		if _, err := transport.BulkCancelJobs(context.Background(), BulkCancelJobsRequestObject{}); err == nil {
 			t.Fatal("BulkCancelJobs(nil body) succeeded; want error")
 		}
-		if _, err := transport.BulkJobTransport.BulkRetryJobs(context.Background(), BulkRetryJobsRequestObject{}); err == nil {
+		if _, err := transport.BulkRetryJobs(context.Background(), BulkRetryJobsRequestObject{}); err == nil {
 			t.Fatal("BulkRetryJobs(nil body) succeeded; want error")
 		}
 	})

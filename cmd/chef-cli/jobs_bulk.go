@@ -281,7 +281,7 @@ func resolveBulkIdempotencyKey(action string, body []byte, dryRun bool, raw stri
 		h := sha256.New()
 		_, _ = h.Write([]byte("bulk-cancel\x00"))
 		_, _ = h.Write(body)
-		_, _ = h.Write([]byte(fmt.Sprintf("\x00%t", dryRun)))
+		_, _ = fmt.Fprintf(h, "\x00%t", dryRun)
 		return fmt.Sprintf("cli-bulk-cancel-%s", hex.EncodeToString(h.Sum(nil)[:16])), nil
 	}
 	var buf [16]byte
