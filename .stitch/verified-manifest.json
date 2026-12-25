@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "0b5e1a1871109c29f579ce2e4ec5c45186afab6b",
-  "base_tree_sha": "a35aa9ec4deb34970224377201b65da076ce6e4a",
-  "diff_digest_sha256": "2d8a17db89ab6dea67c089a36d069512124ba7020a32f35618b87410dfdfe63d",
+  "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
+  "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
+  "diff_digest_sha256": "d4a29db4ad1889e1a54c362767e15d246e0568b76e6819a388aa00f0bb33d23e",
   "checks": [
     "verify-gate"
   ],
@@ -115,17 +115,17 @@
     {
       "path": "internal/runtime/lease_supervisor.go",
       "status": "M",
-      "sha256": "c2a589b296123142044fbd9801f1cd32c74374bb07a96937709d1b4154d967d3"
+      "sha256": "99b22f9d6b21342158a30ac9f305aad27acffcacb4954861cd19dd2123ae3554"
     },
     {
       "path": "internal/runtime/prepare.go",
       "status": "M",
-      "sha256": "6bafd689c61ec2fd303b7fb19915c99054991f87358c7c2b70b7bb0c64dcf238"
+      "sha256": "9fbae41b8afdcdf410ab64549e551ec34adb0b722958ad624f68505fd09850cb"
     },
     {
       "path": "internal/runtime/runner.go",
       "status": "M",
-      "sha256": "0e5ed88d5cbc2b844924dbdc9cd6c5b0e12db7e67a866e3df5f2580880ade170"
+      "sha256": "66a6dc17e28498922593f1c2e9f79a25bd91e41240a85d26f50262856af464bc"
     },
     {
       "path": "schemas/decision-trace.schema.json",
@@ -140,7 +140,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "b02e8cc7d76e2d153466e6e948303dcae61d008a2b9c21570a0187806124f459"
+      "sha256": "be7eec6144705e2dfeda4b404f63bff090a77f16898035c90999a5a5ea9cdc0e"
     }
   ],
   "proof_artifacts": [
