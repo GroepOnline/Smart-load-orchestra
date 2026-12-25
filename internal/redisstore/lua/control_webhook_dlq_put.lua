@@ -1,14 +1,15 @@
 -- control_webhook_dlq_put.lua — durably write one webhook dead-letter entry
--- and maintain its same-slot lexicographic ZSET index.
+-- and maintain its same-slot lexicographic ZSET index and readiness marker.
 --
 -- KEYS[1] = per-subscription dead-letter hash ("{dlq:<subId>}")
 -- KEYS[2] = per-subscription dead-letter ZSET index ("{dlq:<subId>}:idx")
+-- KEYS[3] = per-subscription index readiness marker ("{dlq:<subId>}:idx:ready")
 -- ARGV[1] = delivery/dead-letter ID
 -- ARGV[2] = JSON payload
 -- ARGV[3] = index member ("YYYY-MM-DDTHH:MM:SS.fffffffffZ|<id>")
 -- Returns 1 after the write.
 
-if #KEYS ~= 2 or #ARGV ~= 3 or not KEYS[1]:match('^%{dlq:[^{}]+%}$') or KEYS[2] ~= (KEYS[1] .. ':idx') or ARGV[1] == '' or ARGV[2] == '' or ARGV[3] == '' then
+if #KEYS ~= 3 or #ARGV ~= 3 or not KEYS[1]:match('^%{dlq:[^{}]+%}$') or KEYS[2] ~= (KEYS[1] .. ':idx') or KEYS[3] ~= (KEYS[1] .. ':idx:ready') or ARGV[1] == '' or ARGV[2] == '' or ARGV[3] == '' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -28,6 +29,8 @@ local function normalize_utc_ts(ts)
   return base .. '.' .. frac .. 'Z'
 end
 
+local was_empty = redis.call('HLEN', KEYS[1]) == 0
+
 local prev = redis.call('HGET', KEYS[1], ARGV[1])
 if prev then
   local ok, entry = pcall(cjson.decode, prev)
@@ -44,4 +47,7 @@ end
 
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 redis.call('ZADD', KEYS[2], 0, ARGV[3])
+if was_empty then
+  redis.call('HSET', KEYS[3], 'v', '1')
+end
 return 1

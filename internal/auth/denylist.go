@@ -1,0 +1,202 @@
+package auth
+
+import (
+	"strings"
+	"sync"
+	"time"
+)
+
+// DefaultDenylistMaxEntries bounds in-memory revocation entries when callers do
+// not specify a smaller cap.
+const DefaultDenylistMaxEntries = 4096
+
+// RevocationDenylist tracks revoked JWT subjects (sub) and token IDs (jti) in
+// bounded memory so offline JWT verification rejects suspended accounts before
+// MaxTokenTTL expires.
+type RevocationDenylist struct {
+	mu         sync.RWMutex
+	maxEntries int
+	now        func() time.Time
+	subjects   map[string]time.Time
+	jtis       map[string]time.Time
+}
+
+// NewRevocationDenylist constructs a bounded in-memory revocation denylist.
+// If maxEntries <= 0, DefaultDenylistMaxEntries is used.
+func NewRevocationDenylist(maxEntries int, now func() time.Time) *RevocationDenylist {
+	if maxEntries <= 0 {
+		maxEntries = DefaultDenylistMaxEntries
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &RevocationDenylist{
+		maxEntries: maxEntries,
+		now:        now,
+		subjects:   make(map[string]time.Time, min(maxEntries, 64)),
+		jtis:       make(map[string]time.Time, min(maxEntries, 64)),
+	}
+}
+
+// RevokeSubject marks sub as revoked until now + ttl and reports whether the
+// revocation is active in the denylist.
+func (d *RevocationDenylist) RevokeSubject(sub string, ttl time.Duration) bool {
+	sub = strings.TrimSpace(sub)
+	if d == nil || sub == "" || ttl <= 0 {
+		return false
+	}
+	now := d.now()
+	exp := now.Add(ttl)
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pruneLocked(now)
+	if prev, ok := d.subjects[sub]; ok {
+		if exp.After(prev) {
+			d.subjects[sub] = exp
+		}
+		return true
+	}
+	if !d.evictForIncomingSubjectLocked(exp) {
+		return false
+	}
+	d.subjects[sub] = exp
+	return true
+}
+
+// RevokeJTI marks jti as revoked until now + ttl and reports whether the
+// revocation is active in the denylist. A JTI revocation never evicts an
+// active subject revocation.
+func (d *RevocationDenylist) RevokeJTI(jti string, ttl time.Duration) bool {
+	jti = strings.TrimSpace(jti)
+	if d == nil || jti == "" || ttl <= 0 {
+		return false
+	}
+	now := d.now()
+	exp := now.Add(ttl)
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pruneLocked(now)
+	if prev, ok := d.jtis[jti]; ok {
+		if exp.After(prev) {
+			d.jtis[jti] = exp
+		}
+		return true
+	}
+	if !d.evictForIncomingJTILocked(exp) {
+		return false
+	}
+	d.jtis[jti] = exp
+	return true
+}
+
+// IsRevoked reports whether either sub or jti is actively revoked at the current time.
+func (d *RevocationDenylist) IsRevoked(sub, jti string) bool {
+	if d == nil {
+		return false
+	}
+	sub = strings.TrimSpace(sub)
+	jti = strings.TrimSpace(jti)
+	if sub == "" && jti == "" {
+		return false
+	}
+	now := d.now()
+
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if sub != "" {
+		if exp, ok := d.subjects[sub]; ok && now.Before(exp) {
+			return true
+		}
+	}
+	if jti != "" {
+		if exp, ok := d.jtis[jti]; ok && now.Before(exp) {
+			return true
+		}
+	}
+	return false
+}
+
+// Len returns the current number of tracked subject and jti entries.
+func (d *RevocationDenylist) Len() int {
+	if d == nil {
+		return 0
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return len(d.subjects) + len(d.jtis)
+}
+
+func (d *RevocationDenylist) pruneLocked(now time.Time) {
+	for k, exp := range d.subjects {
+		if !now.Before(exp) {
+			delete(d.subjects, k)
+		}
+	}
+	for k, exp := range d.jtis {
+		if !now.Before(exp) {
+			delete(d.jtis, k)
+		}
+	}
+}
+
+// evictForIncomingSubjectLocked ensures capacity for a new subject entry
+// expiring at incomingExp. When at capacity, it evicts the earliest-expiring
+// active entry (preferring JTI entries on ties) only if incomingExp expires
+// strictly later, preserving longer-lived revocations.
+func (d *RevocationDenylist) evictForIncomingSubjectLocked(incomingExp time.Time) bool {
+	if len(d.subjects)+len(d.jtis) < d.maxEntries {
+		return true
+	}
+	isSub, minKey, minExp, ok := d.earliestExpiryLocked()
+	if !ok || !incomingExp.After(minExp) {
+		return false
+	}
+	if isSub {
+		delete(d.subjects, minKey)
+	} else {
+		delete(d.jtis, minKey)
+	}
+	return true
+}
+
+// evictForIncomingJTILocked ensures capacity for a new JTI entry expiring at
+// incomingExp without ever evicting an active subject revocation.
+func (d *RevocationDenylist) evictForIncomingJTILocked(incomingExp time.Time) bool {
+	if len(d.subjects)+len(d.jtis) < d.maxEntries {
+		return true
+	}
+	minKey, minExp, ok := earliestInMapLocked(d.jtis)
+	if !ok || !incomingExp.After(minExp) {
+		return false
+	}
+	delete(d.jtis, minKey)
+	return true
+}
+
+func (d *RevocationDenylist) earliestExpiryLocked() (bool, string, time.Time, bool) {
+	subKey, subExp, subOK := earliestInMapLocked(d.subjects)
+	jtiKey, jtiExp, jtiOK := earliestInMapLocked(d.jtis)
+	if !subOK && !jtiOK {
+		return false, "", time.Time{}, false
+	}
+	if !subOK || (jtiOK && !jtiExp.After(subExp)) {
+		return false, jtiKey, jtiExp, true
+	}
+	return true, subKey, subExp, true
+}
+
+func earliestInMapLocked(m map[string]time.Time) (string, time.Time, bool) {
+	var (
+		found bool
+		key   string
+		minT  time.Time
+	)
+	for k, exp := range m {
+		if !found || exp.Before(minT) {
+			found, key, minT = true, k, exp
+		}
+	}
+	return key, minT, found
+}
