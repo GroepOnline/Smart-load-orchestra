@@ -502,7 +502,7 @@ func TestVerifyDiskBudgetFailureEmitsDiagnostics(t *testing.T) {
 	diskStep := findStep(t, jobSteps(t, vJobs["native-arm64"]), "Keep Go cache inside runner disk budget")
 	script, _ := diskStep["run"].(string)
 
-	runProbe := func(withDocker bool) (error, string, string) {
+	runProbe := func(withDocker bool) (string, string, error) {
 		t.Helper()
 		tmp := t.TempDir()
 		cacheDir := filepath.Join(tmp, "cache")
@@ -521,6 +521,11 @@ func TestVerifyDiskBudgetFailureEmitsDiagnostics(t *testing.T) {
 		if err := os.MkdirAll(fakeBin, 0o755); err != nil {
 			t.Fatal(err)
 		}
+		for _, tool := range []string{"awk", "bash", "du", "env", "find", "flock", "rm"} {
+			if p, err := exec.LookPath(tool); err == nil {
+				_ = os.Symlink(p, filepath.Join(fakeBin, tool))
+			}
+		}
 		dfStub := "#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 12633 7367 64% /'\n"
 		if err := os.WriteFile(filepath.Join(fakeBin, "df"), []byte(dfStub), 0o755); err != nil {
 			t.Fatal(err)
@@ -537,7 +542,7 @@ func TestVerifyDiskBudgetFailureEmitsDiagnostics(t *testing.T) {
 
 		cmd := exec.Command("bash", "-euo", "pipefail", "-c", script)
 		cmd.Env = []string{
-			"PATH=" + fakeBin + ":/usr/bin:/bin",
+			"PATH=" + fakeBin,
 			"SLO_SHARED_CACHE_DIR=" + cacheDir,
 			"SLO_CACHE_LEASE_FILE=" + ownLease,
 			"GOCACHE=" + filepath.Join(cacheDir, "go-build"),
@@ -545,10 +550,10 @@ func TestVerifyDiskBudgetFailureEmitsDiagnostics(t *testing.T) {
 			"VERIFY_RUNNER_MIN_FREE_MIB=8192",
 		}
 		out, err := cmd.CombinedOutput()
-		return err, string(out), cacheDir
+		return string(out), cacheDir, err
 	}
 
-	err, out, cacheDir := runProbe(true)
+	out, cacheDir, err := runProbe(true)
 	if err == nil {
 		t.Fatalf("expected disk budget failure below floor, got success:\n%s", out)
 	}
@@ -564,9 +569,12 @@ func TestVerifyDiskBudgetFailureEmitsDiagnostics(t *testing.T) {
 		}
 	}
 
-	errNoDocker, outNoDocker, cacheDirNoDocker := runProbe(false)
+	outNoDocker, cacheDirNoDocker, errNoDocker := runProbe(false)
 	if errNoDocker == nil {
 		t.Fatalf("expected disk budget failure without docker, got success:\n%s", outNoDocker)
+	}
+	if strings.Contains(outNoDocker, "docker disk usage diagnostics:") {
+		t.Errorf("unexpected docker diagnostics when docker is absent:\n%s", outNoDocker)
 	}
 	if !strings.Contains(outNoDocker, "::error::only 7367 MiB available on "+cacheDirNoDocker) {
 		t.Errorf("missing error annotation without docker:\n%s", outNoDocker)
