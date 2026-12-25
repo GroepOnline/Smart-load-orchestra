@@ -39,14 +39,15 @@ type attemptStatusDoc struct {
 }
 
 type logsRequest struct {
-	endpoint     string
-	attemptID    string
-	jobID        string
-	cursor       string
-	follow       bool
-	asJSON       bool
-	all          bool
-	pollInterval time.Duration
+	endpoint        string
+	controlFallback bool
+	attemptID       string
+	jobID           string
+	cursor          string
+	follow          bool
+	asJSON          bool
+	all             bool
+	pollInterval    time.Duration
 }
 
 func logsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
@@ -57,7 +58,7 @@ func logsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.
 	if err != nil {
 		return err
 	}
-	req.attemptID, err = resolveTargetAttemptID(ctx, req.endpoint, req.attemptID, req.jobID)
+	req.attemptID, err = resolveTargetAttemptID(ctx, req.endpoint, req.controlFallback, req.attemptID, req.jobID)
 	if err != nil {
 		return err
 	}
@@ -67,14 +68,14 @@ func logsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.
 	if req.all {
 		return fetchAllAttemptLogs(ctx, req, stdout)
 	}
-	return getPath(ctx, req.endpoint, attemptLogsPath(req.attemptID, req.cursor), stdout)
+	return telemetryGetPath(ctx, req.endpoint, req.controlFallback, attemptLogsPath(req.attemptID, req.cursor), stdout)
 }
 
 func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 	var zero logsRequest
 	fs := pflag.NewFlagSet("logs", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
 	jobIDFlag := fs.String("job", "", "resolve logs for the latest attempt of this job ID (cannot be combined with positional attempt ID)")
 	cursor := fs.String("cursor", "", "exclusive log offset cursor to start after")
 	follow := fs.Bool("follow", false, "poll and stream log lines as plain text until the attempt reaches a terminal state (pass --json for newline-delimited JSON)")
@@ -94,7 +95,7 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 	if err != nil {
 		return zero, err
 	}
-	ep, err := resolveEndpoint(*endpoint)
+	ep, err := resolveTelemetryEndpoint(*endpoint)
 	if err != nil {
 		return zero, err
 	}
@@ -115,14 +116,15 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 		interval = minLogPollInterval
 	}
 	return logsRequest{
-		endpoint:     ep,
-		attemptID:    attID,
-		jobID:        jobID,
-		cursor:       parsedCursor,
-		follow:       *follow,
-		asJSON:       *asJSON,
-		all:          *all,
-		pollInterval: interval,
+		endpoint:        ep.baseURL,
+		controlFallback: ep.controlFallback,
+		attemptID:       attID,
+		jobID:           jobID,
+		cursor:          parsedCursor,
+		follow:          *follow,
+		asJSON:          *asJSON,
+		all:             *all,
+		pollInterval:    interval,
 	}, nil
 }
 
@@ -135,7 +137,7 @@ func fetchAllAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer)
 	}
 	for {
 		page, err := callWithFollowRetry(ctx, req.pollInterval, func() (attemptLogsPage, error) {
-			return fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+			return fetchAttemptLogsPage(ctx, req.endpoint, req.controlFallback, req.attemptID, cursor)
 		})
 		if err != nil {
 			return err
@@ -164,7 +166,7 @@ func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) e
 	cursor := req.cursor
 	for {
 		page, err := callWithFollowRetry(ctx, req.pollInterval, func() (attemptLogsPage, error) {
-			return fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+			return fetchAttemptLogsPage(ctx, req.endpoint, req.controlFallback, req.attemptID, cursor)
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -184,7 +186,7 @@ func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) e
 			continue
 		}
 		terminal, err := callWithFollowRetry(ctx, req.pollInterval, func() (bool, error) {
-			return isAttemptTerminal(ctx, req.endpoint, req.attemptID)
+			return isAttemptTerminal(ctx, req.endpoint, req.controlFallback, req.attemptID)
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -204,7 +206,7 @@ func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) e
 func drainAttemptLogs(ctx context.Context, req logsRequest, cursor string, stdout io.Writer) error {
 	for {
 		page, err := callWithFollowRetry(ctx, req.pollInterval, func() (attemptLogsPage, error) {
-			return fetchAttemptLogsPage(ctx, req.endpoint, req.attemptID, cursor)
+			return fetchAttemptLogsPage(ctx, req.endpoint, req.controlFallback, req.attemptID, cursor)
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -295,9 +297,9 @@ func emitLogRecords(stdout io.Writer, page attemptLogsPage, cursor string, asJSO
 	return cursor, nil
 }
 
-func fetchAttemptLogsPage(ctx context.Context, endpoint, attemptID, cursor string) (attemptLogsPage, error) {
+func fetchAttemptLogsPage(ctx context.Context, endpoint string, controlFallback bool, attemptID, cursor string) (attemptLogsPage, error) {
 	path := attemptLogsPath(attemptID, cursor)
-	body, err := getJSONBody(ctx, endpoint, path)
+	body, err := telemetryGetJSONBody(ctx, endpoint, controlFallback, path)
 	if err != nil {
 		return attemptLogsPage{}, err
 	}
@@ -308,9 +310,9 @@ func fetchAttemptLogsPage(ctx context.Context, endpoint, attemptID, cursor strin
 	return page, nil
 }
 
-func isAttemptTerminal(ctx context.Context, endpoint, attemptID string) (bool, error) {
+func isAttemptTerminal(ctx context.Context, endpoint string, controlFallback bool, attemptID string) (bool, error) {
 	path := "/v1/telemetry/attempts/" + attemptID
-	body, err := getJSONBody(ctx, endpoint, path)
+	body, err := telemetryGetJSONBody(ctx, endpoint, controlFallback, path)
 	if err != nil {
 		return false, err
 	}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -44,24 +43,29 @@ type downloadedArtifactSummary struct {
 }
 
 type artifactDownloadReport struct {
-	AttemptID string                      `json:"attempt_id"`
-	Items     []downloadedArtifactSummary `json:"items"`
+	AttemptID      string                      `json:"attempt_id"`
+	Items          []downloadedArtifactSummary `json:"items"`
+	Failed         []failedArtifactSummary     `json:"failed,omitempty"`
+	Canceled       bool                        `json:"canceled,omitempty"`
+	RemainingPaths []string                    `json:"remaining_paths,omitempty"`
 }
 
 type artifactsListRequest struct {
-	endpoint  string
-	attemptID string
-	jobID     string
-	cursor    string
-	all       bool
+	endpoint        string
+	controlFallback bool
+	attemptID       string
+	jobID           string
+	cursor          string
+	all             bool
 }
 
 type artifactsDownloadRequest struct {
-	endpoint     string
-	attemptID    string
-	jobID        string
-	artifactPath string
-	output       string
+	endpoint        string
+	controlFallback bool
+	attemptID       string
+	jobID           string
+	artifactPath    string
+	output          string
 }
 
 func artifactsUsage(w io.Writer) {
@@ -123,7 +127,7 @@ func parseArtifactsListRequest(args []string, stderr io.Writer) (artifactsListRe
 	var zero artifactsListRequest
 	fs := pflag.NewFlagSet("artifacts list", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
 	jobIDFlag := fs.String("job", "", "resolve artifacts for the latest attempt of this job ID (cannot be combined with positional attempt ID)")
 	cursor := fs.String("cursor", "", "exclusive pagination cursor from the previous page")
 	all := fs.Bool("all", false, "follow next_cursor to fetch all artifact pages")
@@ -137,16 +141,17 @@ func parseArtifactsListRequest(args []string, stderr io.Writer) (artifactsListRe
 	if err != nil {
 		return zero, err
 	}
-	ep, err := resolveEndpoint(*endpoint)
+	ep, err := resolveTelemetryEndpoint(*endpoint)
 	if err != nil {
 		return zero, err
 	}
 	return artifactsListRequest{
-		endpoint:  ep,
-		attemptID: attID,
-		jobID:     jobID,
-		cursor:    strings.TrimSpace(*cursor),
-		all:       *all,
+		endpoint:        ep.baseURL,
+		controlFallback: ep.controlFallback,
+		attemptID:       attID,
+		jobID:           jobID,
+		cursor:          strings.TrimSpace(*cursor),
+		all:             *all,
 	}, nil
 }
 
@@ -166,9 +171,9 @@ func attemptArtifactDownloadPath(attemptID, artifactPath string) string {
 	return "/v1/telemetry/attempts/" + attemptID + "/artifacts/download?" + q.Encode()
 }
 
-func fetchAttemptArtifactsPage(ctx context.Context, endpoint, attemptID, cursor string) (attemptArtifactsPage, error) {
+func fetchAttemptArtifactsPage(ctx context.Context, endpoint string, controlFallback bool, attemptID, cursor string) (attemptArtifactsPage, error) {
 	path := attemptArtifactsPath(attemptID, cursor)
-	body, err := getJSONBody(ctx, endpoint, path)
+	body, err := telemetryGetJSONBody(ctx, endpoint, controlFallback, path)
 	if err != nil {
 		return attemptArtifactsPage{}, err
 	}
@@ -179,12 +184,17 @@ func fetchAttemptArtifactsPage(ctx context.Context, endpoint, attemptID, cursor 
 	return page, nil
 }
 
-func fetchAllAttemptArtifacts(ctx context.Context, endpoint, attemptID, startCursor string) ([]attemptArtifactItem, error) {
+func fetchAllAttemptArtifacts(ctx context.Context, endpoint string, controlFallback bool, attemptID, startCursor string) ([]attemptArtifactItem, error) {
 	allItems := make([]attemptArtifactItem, 0)
 	cursor := startCursor
 	seen := map[string]bool{}
+	if cursor != "" {
+		seen[cursor] = true
+	}
 	for {
-		page, err := fetchAttemptArtifactsPage(ctx, endpoint, attemptID, cursor)
+		page, err := callWithFollowRetry(ctx, artifactRetryBaseInterval, func() (attemptArtifactsPage, error) {
+			return fetchAttemptArtifactsPage(ctx, endpoint, controlFallback, attemptID, cursor)
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -206,14 +216,14 @@ func artifactsListCmd(ctx context.Context, args []string, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	req.attemptID, err = resolveTargetAttemptID(ctx, req.endpoint, req.attemptID, req.jobID)
+	req.attemptID, err = resolveTargetAttemptID(ctx, req.endpoint, req.controlFallback, req.attemptID, req.jobID)
 	if err != nil {
 		return err
 	}
 	if !req.all {
-		return getPath(ctx, req.endpoint, attemptArtifactsPath(req.attemptID, req.cursor), stdout)
+		return telemetryGetPath(ctx, req.endpoint, req.controlFallback, attemptArtifactsPath(req.attemptID, req.cursor), stdout)
 	}
-	items, err := fetchAllAttemptArtifacts(ctx, req.endpoint, req.attemptID, req.cursor)
+	items, err := fetchAllAttemptArtifacts(ctx, req.endpoint, req.controlFallback, req.attemptID, req.cursor)
 	if err != nil {
 		return err
 	}
@@ -224,7 +234,7 @@ func parseArtifactsDownloadRequest(args []string, stderr io.Writer) (artifactsDo
 	var zero artifactsDownloadRequest
 	fs := pflag.NewFlagSet("artifacts download", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
 	jobIDFlag := fs.String("job", "", "resolve artifacts for the latest attempt of this job ID (cannot be combined with positional attempt ID)")
 	artifactPath := fs.String("path", "", "relative artifact path to download (omit to download all attempt artifacts)")
 	output := fs.String("output", "", "destination file path (with --path) or output directory")
@@ -246,16 +256,17 @@ func parseArtifactsDownloadRequest(args []string, stderr io.Writer) (artifactsDo
 	if strings.IndexByte(*output, 0) >= 0 {
 		return zero, fmt.Errorf("invalid --output: path contains NUL byte")
 	}
-	ep, err := resolveEndpoint(*endpoint)
+	ep, err := resolveTelemetryEndpoint(*endpoint)
 	if err != nil {
 		return zero, err
 	}
 	return artifactsDownloadRequest{
-		endpoint:     ep,
-		attemptID:    attID,
-		jobID:        jobID,
-		artifactPath: *artifactPath,
-		output:       *output,
+		endpoint:        ep.baseURL,
+		controlFallback: ep.controlFallback,
+		attemptID:       attID,
+		jobID:           jobID,
+		artifactPath:    *artifactPath,
+		output:          *output,
 	}, nil
 }
 
@@ -314,6 +325,14 @@ func safeArtifactDestPath(baseDir, artifactPath string) (string, error) {
 	return target, nil
 }
 
+func hasTrailingPathSeparator(p string) bool {
+	if p == "" {
+		return false
+	}
+	last := p[len(p)-1]
+	return last == '/' || last == os.PathSeparator
+}
+
 func resolveSingleDownloadDest(output, artifactPath string) (string, error) {
 	if err := validateSafeArtifactPath(artifactPath); err != nil {
 		return "", err
@@ -321,15 +340,24 @@ func resolveSingleDownloadDest(output, artifactPath string) (string, error) {
 	if output == "" {
 		return safeArtifactDestPath(".", artifactPath)
 	}
+	if hasTrailingPathSeparator(output) {
+		return safeArtifactDestPath(output, artifactPath)
+	}
 	if info, err := os.Stat(output); err == nil && info.IsDir() {
 		return safeArtifactDestPath(output, artifactPath)
 	}
 	return filepath.Clean(output), nil
 }
 
-func fetchArtifactDownloadURL(ctx context.Context, endpoint, attemptID, artifactPath string) (artifactDownloadDoc, error) {
+func fetchArtifactDownloadURL(ctx context.Context, endpoint string, controlFallback bool, attemptID, artifactPath string) (artifactDownloadDoc, error) {
+	return callWithFollowRetry(ctx, artifactRetryBaseInterval, func() (artifactDownloadDoc, error) {
+		return fetchArtifactDownloadURLOnce(ctx, endpoint, controlFallback, attemptID, artifactPath)
+	})
+}
+
+func fetchArtifactDownloadURLOnce(ctx context.Context, endpoint string, controlFallback bool, attemptID, artifactPath string) (artifactDownloadDoc, error) {
 	path := attemptArtifactDownloadPath(attemptID, artifactPath)
-	body, err := getJSONBody(ctx, endpoint, path)
+	body, err := telemetryGetJSONBody(ctx, endpoint, controlFallback, path)
 	if err != nil {
 		return artifactDownloadDoc{}, err
 	}
@@ -341,33 +369,6 @@ func fetchArtifactDownloadURL(ctx context.Context, endpoint, attemptID, artifact
 		return artifactDownloadDoc{}, fmt.Errorf("download response for %q missing url", artifactPath)
 	}
 	return doc, nil
-}
-
-func downloadPresignedFile(ctx context.Context, artifactPath, rawURL, destPath string) (int64, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return 0, fmt.Errorf("invalid presigned download URL for %q", artifactPath)
-	}
-	client, err := httpclient.New("cli", cliVersion())
-	if err != nil {
-		return 0, fmt.Errorf("init http client: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return 0, fmt.Errorf("build artifact download request for %q: %w", artifactPath, err)
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("download artifact %q failed: %w", artifactPath, err)
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode == http.StatusNotFound {
-		return 0, fmt.Errorf("artifact %q not found in object storage (HTTP 404)", artifactPath)
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return 0, fmt.Errorf("download artifact %q failed: object storage returned %s", artifactPath, res.Status)
-	}
-	return writeStreamAtomically(destPath, res.Body)
 }
 
 func writeStreamAtomically(destPath string, src io.Reader) (int64, error) {
@@ -408,7 +409,7 @@ func artifactsDownloadCmd(ctx context.Context, args []string, stdout, stderr io.
 	if err != nil {
 		return err
 	}
-	req.attemptID, err = resolveTargetAttemptID(ctx, req.endpoint, req.attemptID, req.jobID)
+	req.attemptID, err = resolveTargetAttemptID(ctx, req.endpoint, req.controlFallback, req.attemptID, req.jobID)
 	if err != nil {
 		return err
 	}
@@ -417,11 +418,15 @@ func artifactsDownloadCmd(ctx context.Context, args []string, stdout, stderr io.
 		if err != nil {
 			return err
 		}
-		doc, err := fetchArtifactDownloadURL(ctx, req.endpoint, req.attemptID, req.artifactPath)
+		client, err := httpclient.New("cli", cliVersion())
+		if err != nil {
+			return fmt.Errorf("init http client: %w", err)
+		}
+		doc, err := fetchArtifactDownloadURL(ctx, req.endpoint, req.controlFallback, req.attemptID, req.artifactPath)
 		if err != nil {
 			return err
 		}
-		n, err := downloadPresignedFile(ctx, req.artifactPath, doc.URL, dest)
+		n, err := downloadPresignedFile(ctx, client, req.artifactPath, doc.URL, dest)
 		if err != nil {
 			return err
 		}
@@ -438,7 +443,7 @@ func downloadAllAttemptArtifacts(ctx context.Context, req artifactsDownloadReque
 	if outDir == "" {
 		outDir = "."
 	}
-	items, err := fetchAllAttemptArtifacts(ctx, req.endpoint, req.attemptID, "")
+	items, err := fetchAllAttemptArtifacts(ctx, req.endpoint, req.controlFallback, req.attemptID, "")
 	if err != nil {
 		return err
 	}
@@ -450,24 +455,5 @@ func downloadAllAttemptArtifacts(ctx context.Context, req artifactsDownloadReque
 		}
 		dests[i] = dest
 	}
-	report := artifactDownloadReport{
-		AttemptID: req.attemptID,
-		Items:     make([]downloadedArtifactSummary, 0, len(items)),
-	}
-	for i, item := range items {
-		doc, err := fetchArtifactDownloadURL(ctx, req.endpoint, req.attemptID, item.ArtifactPath)
-		if err != nil {
-			return err
-		}
-		n, err := downloadPresignedFile(ctx, item.ArtifactPath, doc.URL, dests[i])
-		if err != nil {
-			return err
-		}
-		report.Items = append(report.Items, downloadedArtifactSummary{
-			ArtifactPath: item.ArtifactPath,
-			OutputPath:   dests[i],
-			Bytes:        n,
-		})
-	}
-	return writeJSONLine(stdout, report)
+	return executeArtifactBatchDownload(ctx, req, items, dests, stdout)
 }

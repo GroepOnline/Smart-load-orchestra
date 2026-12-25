@@ -154,3 +154,50 @@ func TestArtifactsListAndDownloadResolveJobFlag(t *testing.T) {
 		t.Fatalf("artifacts download no-attempts err=%v", err)
 	}
 }
+
+func TestJobAttemptsTelemetryEndpointRouting(t *testing.T) {
+	isolateEnv(t)
+	controlHits := 0
+	telemetryHits := 0
+	controlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		controlHits++
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"title":"not found"}`)
+	}))
+	defer controlSrv.Close()
+	telemetrySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		telemetryHits++
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/telemetry/jobs/job_77/attempts":
+			_, _ = io.WriteString(w, `{"items":[{"id":"att_77"}]}`)
+		case "/v1/telemetry/attempts/att_77/logs":
+			_, _ = io.WriteString(w, `{"items":[{"offset":0,"message":"ok"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer telemetrySrv.Close()
+
+	// CHEF_TELEMETRY_ENDPOINT wins over CHEF_CONTROL_ENDPOINT for job attempts and logs --job.
+	t.Setenv(envControlEndpoint, controlSrv.URL)
+	t.Setenv(envTelemetryEndpoint, telemetrySrv.URL)
+	if _, _, err := runCLI(t, []string{"job", "attempts", "job_77"}, ""); err != nil {
+		t.Fatalf("job attempts with telemetry env: %v", err)
+	}
+	if _, _, err := runCLI(t, []string{"logs", "--job", "job_77"}, ""); err != nil {
+		t.Fatalf("logs --job with telemetry env: %v", err)
+	}
+	if telemetryHits != 3 || controlHits != 0 {
+		t.Fatalf("hits telemetry=%d control=%d; want 3, 0", telemetryHits, controlHits)
+	}
+
+	// Fallback to CHEF_CONTROL_ENDPOINT annotates 404 with split-plane hint.
+	t.Setenv(envTelemetryEndpoint, "")
+	if _, _, err := runCLI(t, []string{"job", "attempts", "job_77"}, ""); err == nil || !strings.Contains(err.Error(), telemetry404Hint) {
+		t.Fatalf("expected telemetry 404 hint on job attempts fallback, got %v", err)
+	}
+	if _, _, err := runCLI(t, []string{"logs", "--job", "job_77"}, ""); err == nil || !strings.Contains(err.Error(), telemetry404Hint) {
+		t.Fatalf("expected telemetry 404 hint on logs --job fallback, got %v", err)
+	}
+}

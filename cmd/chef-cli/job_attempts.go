@@ -34,7 +34,7 @@ func jobAttemptsPath(jobID, cursor string) string {
 func jobAttemptsCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("job attempts", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
 	cursor := fs.String("cursor", "", "exclusive pagination cursor from the previous page")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -49,11 +49,11 @@ func jobAttemptsCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	if err != nil {
 		return err
 	}
-	ep, err := resolveEndpoint(*endpoint)
+	ep, err := resolveTelemetryEndpoint(*endpoint)
 	if err != nil {
 		return err
 	}
-	return getPath(ctx, ep, jobAttemptsPath(jobID, strings.TrimSpace(*cursor)), stdout)
+	return telemetryGetPath(ctx, ep.baseURL, ep.controlFallback, jobAttemptsPath(jobID, strings.TrimSpace(*cursor)), stdout)
 }
 
 func parseAttemptOrJobTarget(fs *pflag.FlagSet, jobFlag, commandName, argLabel string) (string, string, error) {
@@ -78,9 +78,9 @@ func parseAttemptOrJobTarget(fs *pflag.FlagSet, jobFlag, commandName, argLabel s
 	return attID, "", nil
 }
 
-func fetchJobAttemptsPage(ctx context.Context, endpoint, jobID, cursor string) (jobAttemptsPage, error) {
+func fetchJobAttemptsPage(ctx context.Context, endpoint string, controlFallback bool, jobID, cursor string) (jobAttemptsPage, error) {
 	path := jobAttemptsPath(jobID, cursor)
-	body, err := getJSONBody(ctx, endpoint, path)
+	body, err := telemetryGetJSONBody(ctx, endpoint, controlFallback, path)
 	if err != nil {
 		return jobAttemptsPage{}, err
 	}
@@ -91,7 +91,7 @@ func fetchJobAttemptsPage(ctx context.Context, endpoint, jobID, cursor string) (
 	return page, nil
 }
 
-func resolveTargetAttemptID(ctx context.Context, endpoint, attemptID, jobID string) (string, error) {
+func resolveTargetAttemptID(ctx context.Context, endpoint string, controlFallback bool, attemptID, jobID string) (string, error) {
 	if attemptID != "" {
 		return attemptID, nil
 	}
@@ -102,7 +102,7 @@ func resolveTargetAttemptID(ctx context.Context, endpoint, attemptID, jobID stri
 	seen := map[string]bool{}
 	latest := ""
 	for {
-		page, err := fetchJobAttemptsPage(ctx, endpoint, jobID, cursor)
+		page, err := fetchJobAttemptsPage(ctx, endpoint, controlFallback, jobID, cursor)
 		if err != nil {
 			return "", err
 		}
