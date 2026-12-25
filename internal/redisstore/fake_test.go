@@ -1219,8 +1219,28 @@ func mirrorRelease(f *fakeServer, keys, args []string) (any, *replyError) {
 }
 
 func mirrorSettle(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 6 || keys[5] == "" || len(args) < 3 || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
 	rid := args[0]
 	actual := atof(args[1])
+	nowMs, err := strconv.ParseInt(args[2], 10, 64)
+	if err != nil || nowMs < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	var maxEntries, minRetentionMs int64
+	if len(args) >= 4 && args[3] != "" {
+		maxEntries, err = strconv.ParseInt(args[3], 10, 64)
+		if err != nil || maxEntries < 0 {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	if len(args) >= 5 && args[4] != "" {
+		minRetentionMs, err = strconv.ParseInt(args[4], 10, 64)
+		if err != nil || minRetentionMs < 0 {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
 	bud := f.hash(keys[0])
 	if prior, ok := fakeGet(f, keys[3], rid); ok {
 		return []any{int64(0), atoi(prior), atoi(bud["spent"]), atoi(bud["reserved"])}, nil
@@ -1247,6 +1267,34 @@ func mirrorSettle(f *fakeServer, keys, args []string) (any, *replyError) {
 	delete(f.zset(keys[2]), rid)
 	delete(f.zsets[keys[4]], rid)
 	f.hash(keys[3])[rid] = strconv.FormatInt(int64(actual), 10)
+	idx := f.zset(keys[5])
+	idx[fmt.Sprintf("%016d:%s", nowMs, rid)] = 0
+	if maxEntries > 0 {
+		if excess := int64(len(idx)) - maxEntries; excess > 0 {
+			batch := min(int(excess), 64)
+			members := make([]string, 0, len(idx))
+			for m := range idx {
+				members = append(members, m)
+			}
+			sort.Strings(members)
+			cutoff := nowMs - minRetentionMs
+			for _, m := range members[:batch] {
+				tsRaw, oldRID, ok := strings.Cut(m, ":")
+				if !ok {
+					continue
+				}
+				ts, parseErr := strconv.ParseInt(tsRaw, 10, 64)
+				if parseErr == nil && ts < cutoff {
+					delete(idx, m)
+					if oldRID != "" {
+						delete(f.hash(keys[3]), oldRID)
+					}
+				} else {
+					break
+				}
+			}
+		}
+	}
 	return []any{int64(1), int64(actual), spent, reserved}, nil
 }
 

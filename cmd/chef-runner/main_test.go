@@ -836,7 +836,7 @@ func TestLoadAttemptCLIInputAcceptsEnvAuthTokenFallback(t *testing.T) {
 		1000, 1024, 1024, 1,
 		timersJSON, "",
 		0, 0, 0, 0, 0, 0, 0, 0, 0,
-		derivationCLIInput{}, []string{"/bin/true"})
+		derivationCLIInput{}, artifactCLIInput{}, []string{"/bin/true"})
 	if err != nil {
 		t.Fatalf("loadAttemptCLIInput with CHEF_AUTH_TOKEN failed: %v", err)
 	}
@@ -856,7 +856,7 @@ func TestLoadAttemptCLIInputAcceptsEnvAuthTokenFallback(t *testing.T) {
 		1000, 1024, 1024, 1,
 		timersJSON, "",
 		0, 0, 0, 0, 0, 0, 0, 0, 0,
-		derivationCLIInput{}, []string{"/bin/true"}); err == nil {
+		derivationCLIInput{}, artifactCLIInput{}, []string{"/bin/true"}); err == nil {
 		t.Fatal("expected error when no token-file, CHEF_AUTH_TOKEN, or OAuth URL is set")
 	}
 }
