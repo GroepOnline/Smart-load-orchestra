@@ -38,7 +38,11 @@ func seedClaimedPoolAttempts(tb testing.TB, env *nodeTestEnv, poolID string, cou
 		attID := fmt.Sprintf("att_active_%03d", i)
 		jobID := fmt.Sprintf("job_active_%03d", i)
 		offerTestAttempt(tb, env.store, poolID, busySys, attID, jobID)
-		if _, _, err := env.store.ClaimAttempt(ctx, poolID, busySys, attID, time.Minute, redisstore.Pin{}); err != nil {
+		leaseExp, err := env.store.LeaseExpiryMs(time.Minute)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		if _, _, err := env.store.ClaimAttemptWithRecoveryAt(ctx, poolID, busySys, attID, leaseExp, "", redisstore.Pin{}); err != nil {
 			tb.Fatalf("claim active attempt %d: %v", i, err)
 		}
 	}
@@ -113,7 +117,11 @@ func TestOfferedAttemptsPipelinedFetchAndStaleExpiredPruning(t *testing.T) {
 
 	claimedAttID := env.id(t, domain.KindAttempt)
 	offerTestAttempt(t, env.store, poolID, sysID, claimedAttID, env.id(t, domain.KindJob))
-	if _, _, err := env.store.ClaimAttempt(ctx, poolID, sysID, claimedAttID, time.Minute, redisstore.Pin{}); err != nil {
+	claimedLeaseExp, err := env.store.LeaseExpiryMs(time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.store.ClaimAttemptWithRecoveryAt(ctx, poolID, sysID, claimedAttID, claimedLeaseExp, "", redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -29,11 +29,12 @@ import (
 var version = "dev"
 
 const (
-	envControlEndpoint = "CHEF_CONTROL_ENDPOINT"
-	envAuthToken       = "CHEF_AUTH_TOKEN"
-	whoamiPath         = "/v1/control/whoami"
-	componentName      = "chef-cli"
-	maxResponseBytes   = 8 << 20
+	envControlEndpoint   = "CHEF_CONTROL_ENDPOINT"
+	envTelemetryEndpoint = "CHEF_TELEMETRY_ENDPOINT"
+	envAuthToken         = "CHEF_AUTH_TOKEN"
+	whoamiPath           = "/v1/control/whoami"
+	componentName        = "chef-cli"
+	maxResponseBytes     = 8 << 20
 )
 
 // versionToken mirrors the User-Agent token rule enforced by
@@ -57,7 +58,7 @@ var commands = map[string]commandFunc{
 	"health":              fixedGetCmd("/healthz"),
 	"ready":               fixedGetCmd("/readyz"),
 	"job":                 jobCmd,
-	"attempt":             idGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
+	"attempt":             telemetryIDGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
 	"system":              systemCmd,
 	"enrollment":          enrollmentCmd,
 	"approval":            approvalCmd,
@@ -134,7 +135,8 @@ Commands:
   help       Show this help
 
 Environment:
-  CHEF_CONTROL_ENDPOINT  Default control plane base URL (--endpoint flag wins)
+  CHEF_CONTROL_ENDPOINT    Default control plane base URL (--endpoint flag wins)
+  CHEF_TELEMETRY_ENDPOINT  Default telemetry plane base URL for overview, events, attempt, logs, artifacts, and dlq (--endpoint overrides CHEF_TELEMETRY_ENDPOINT; falls back to CHEF_CONTROL_ENDPOINT)
   CHEF_AUTH_TOKEN_URL    Optional OAuth POST /oauth/token endpoint (private_key_jwt or client_credentials)
   CHEF_AUTH_CREDENTIAL_HELPER  Optional explicit absolute path to external JSON credential helper binary
   CHEF_AUTH_TOKEN        Optional static bearer token; never printed
@@ -171,11 +173,15 @@ func resolveEndpoint(flagValue string) (string, error) {
 	if endpoint == "" {
 		return "", fmt.Errorf("no control endpoint: pass --endpoint or set %s", envControlEndpoint)
 	}
-	u, err := url.Parse(endpoint)
+	return validateEndpointURL("control", endpoint)
+}
+
+func validateEndpointURL(kind, raw string) (string, error) {
+	u, err := url.Parse(raw)
 	if err != nil || u.User != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", fmt.Errorf("invalid control endpoint: want an absolute http(s) URL without credentials")
+		return "", fmt.Errorf("invalid %s endpoint: want an absolute http(s) URL without credentials", kind)
 	}
-	return strings.TrimRight(endpoint, "/"), nil
+	return strings.TrimRight(raw, "/"), nil
 }
 
 // apiDo performs one control-plane request through the User-Agent-enforcing
