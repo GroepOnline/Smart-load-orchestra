@@ -25,6 +25,47 @@ type RetryJobOverrides struct {
 	BudgetID          *string                    `json:"budget_id,omitempty"`
 }
 
+func (o RetryJobOverrides) isEmpty() bool {
+	return o.PoolID == nil &&
+		o.ProfileID == nil &&
+		o.Priority == nil &&
+		o.ResourcesOverride == nil &&
+		o.BudgetID == nil
+}
+
+func nonEmptyRetryJobOverrides(o RetryJobOverrides) *RetryJobOverrides {
+	if o.isEmpty() {
+		return nil
+	}
+	cp := o
+	return &cp
+}
+
+type retryJobIdempotencyPayload struct {
+	ExpectedDispatchMode *domain.DispatchMode `json:"expected_dispatch_mode,omitempty"`
+	Overrides            *RetryJobOverrides   `json:"overrides,omitempty"`
+}
+
+func retryJobRequestPayload(expectedDispatchMode *domain.DispatchMode, o RetryJobOverrides) retryJobIdempotencyPayload {
+	return retryJobIdempotencyPayload{
+		ExpectedDispatchMode: expectedDispatchMode,
+		Overrides:            nonEmptyRetryJobOverrides(o),
+	}
+}
+
+func resolveAndValidateRetryJobOverrides(overrides []RetryJobOverrides) (RetryJobOverrides, error) {
+	if len(overrides) > 1 {
+		return RetryJobOverrides{}, badRequest("at most one RetryJobOverrides argument may be provided", nil)
+	}
+	if len(overrides) == 0 {
+		return RetryJobOverrides{}, nil
+	}
+	if err := validateRetryJobOverrides(overrides[0]); err != nil {
+		return RetryJobOverrides{}, err
+	}
+	return overrides[0], nil
+}
+
 func validateRetryJobOverrides(overrides RetryJobOverrides) error {
 	if overrides.PoolID != nil {
 		if err := domain.ValidateEntityID(domain.KindPool, *overrides.PoolID); err != nil {

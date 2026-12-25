@@ -42,7 +42,7 @@ type customControlService interface {
 	ReceiveWebhook(ctx context.Context, opts controlsvc.MutateOptions, sourceID string, payload map[string]any) (controlsvc.AcceptedResult, error)
 	CancelPullRequestJobsMutation(ctx context.Context, opts controlsvc.MutateOptions, repositoryID, pullNumber int64) (controlsvc.PullRequestCancellationReport, error)
 	CancelJob(ctx context.Context, opts controlsvc.MutateOptions, id string) (domain.Job, int64, error)
-	RetryJob(ctx context.Context, opts controlsvc.MutateOptions, id string, overrides controlsvc.RetryJobOverrides) (domain.Job, int64, error)
+	RetryJob(ctx context.Context, opts controlsvc.MutateOptions, id string, overrides ...controlsvc.RetryJobOverrides) (domain.Job, int64, error)
 }
 
 var _ customControlService = (*controlsvc.Service)(nil)

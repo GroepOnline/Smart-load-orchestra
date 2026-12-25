@@ -250,25 +250,20 @@ func (s *Service) CancelJob(ctx context.Context, opts MutateOptions, id string) 
 // queued Job linked via retry_of_job_id, applying any validated overrides, and
 // routes it through CreateJob admission so budgets, tenant quotas, dedupe
 // policy, and CD freshness apply.
-func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string, overrides RetryJobOverrides) (domain.Job, int64, error) {
+func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string, overrides ...RetryJobOverrides) (domain.Job, int64, error) {
 	var zero domain.Job
 	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
 		return zero, 0, badRequest(err.Error(), err)
 	}
-	if err := validateRetryJobOverrides(overrides); err != nil {
+	override, err := resolveAndValidateRetryJobOverrides(overrides)
+	if err != nil {
 		return zero, 0, err
 	}
 	candidateID, err := s.deps.IDs.NewEntityID(domain.KindJob)
 	if err != nil {
 		return zero, 0, err
 	}
-	reqPayload := struct {
-		ExpectedDispatchMode *domain.DispatchMode `json:"expected_dispatch_mode,omitempty"`
-		Overrides            RetryJobOverrides    `json:"overrides"`
-	}{
-		ExpectedDispatchMode: opts.ExpectedDispatchMode,
-		Overrides:            overrides,
-	}
+	reqPayload := retryJobRequestPayload(opts.ExpectedDispatchMode, override)
 	res, err := runIdempotent(ctx, s, opts, "retry:job", id, reqPayload, candidateID, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
 			var out idemOutcome[domain.Job]
@@ -284,7 +279,7 @@ func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string, o
 			if !jobRetryableTerminal(source.State) {
 				return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in active state %q and cannot be retried", id, source.State), nil))
 			}
-			cloned, changedFields, err := applyRetryJobOverrides(source, opts.IdempotencyKey, overrides)
+			cloned, changedFields, err := applyRetryJobOverrides(source, opts.IdempotencyKey, override)
 			if err != nil {
 				return out, beforeSideEffects(err)
 			}

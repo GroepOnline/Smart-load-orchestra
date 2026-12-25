@@ -19,7 +19,7 @@
     "internal/bootstrap/import.go": 596,
     "internal/control/config.go": 521,
     "internal/control/crud.go": 543,
-    "internal/control/jobs.go": 962,
+    "internal/control/jobs.go": 957,
     "internal/control/mutation_journal.go": 625,
     "internal/control/rules.go": 598,
     "internal/control/systems.go": 522,

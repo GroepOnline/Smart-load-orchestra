@@ -185,10 +185,14 @@ func (s *customStubService) CancelJob(_ context.Context, opts controlsvc.MutateO
 	}, 2, nil
 }
 
-func (s *customStubService) RetryJob(_ context.Context, opts controlsvc.MutateOptions, id string, overrides controlsvc.RetryJobOverrides) (domain.Job, int64, error) {
+func (s *customStubService) RetryJob(_ context.Context, opts controlsvc.MutateOptions, id string, overrides ...controlsvc.RetryJobOverrides) (domain.Job, int64, error) {
 	s.lastID = id
 	s.lastOpts = opts
-	s.lastRetryOverrides = overrides
+	if len(overrides) > 0 {
+		s.lastRetryOverrides = overrides[0]
+	} else {
+		s.lastRetryOverrides = controlsvc.RetryJobOverrides{}
+	}
 	sourceID := id
 	return domain.Job{
 		Envelope:       domain.Envelope{ID: "job_01KE5Q8600YP1F1M7WM20HANKB", SchemaVersion: domain.SchemaV1, Revision: 1},
