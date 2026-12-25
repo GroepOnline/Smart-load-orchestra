@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ad098a7476fc240c961d3dde89b5ac7db91223e0",
-  "base_tree_sha": "f641e58387528892570655bc4a6df26c22f75924",
-  "diff_digest_sha256": "901834f7a042c638db6e577d6e7209564f987f9a21c0bd033c26e7a51dececda",
+  "base_sha": "418a8cab1a4e3ca2d89de69b6197e802b89fab18",
+  "base_tree_sha": "df4d56507661492b688759513b6a051a369e9fa9",
+  "diff_digest_sha256": "5f1ea3dd7d5c2dd82b9dbde5494a2f9f1e1569ba6a2e5e7bfb471d9c201e128e",
   "checks": [
     "verify-gate"
   ],
@@ -45,7 +45,7 @@
     {
       "path": "docs/runbooks/operator-cli.md",
       "status": "M",
-      "sha256": "136ea23a89c2e58b56d5ab48e0f6fef412771afc2906e0f99e32120e8ae41eef"
+      "sha256": "d09ed4ddc612762841ce895ad3ce95f366784d8c77cf703d54a0aeef20377c6e"
     },
     {
       "path": "internal/runtime/runner_test.go",
