@@ -28,7 +28,17 @@ type PreparedCommand struct {
 	// execution, whose budget unit is wall-clock seconds. The runner measures
 	// from runner-side job preparation through direct workload process exit.
 	WallClockUsageStartedAt time.Time
+	ArtifactDir             string
 	Cleanup                 func() error
+}
+
+func cleanupPreparedCommand(cleanup func() error, runErr *error) {
+	if cleanup == nil {
+		return
+	}
+	if err := cleanup(); err != nil && *runErr == nil {
+		*runErr = fmt.Errorf("runtime: cleanup execution workspace: %w", err)
+	}
 }
 
 // PrepareCommand derives execution input after the lease is claimed. The

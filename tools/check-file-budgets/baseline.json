@@ -32,7 +32,7 @@
     "internal/redisstore/store.go": 708,
     "internal/runtime/materialize.go": 581,
     "internal/runtime/node.go": 804,
-    "internal/runtime/runner.go": 879,
+    "internal/runtime/runner.go": 874,
     "internal/storage/presign.go": 630,
     "internal/telemetryapi/service.go": 765,
     "tools/verify-manifest/main.go": 813

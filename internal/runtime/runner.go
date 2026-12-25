@@ -39,6 +39,7 @@ type RunnerConfig struct {
 	AvailableSlots int64
 	Command        []string
 	Prepare        PrepareCommand
+	Artifacts      ArtifactConfig
 }
 
 func (c RunnerConfig) validate() error {
@@ -62,7 +63,7 @@ func (c RunnerConfig) validate() error {
 			}
 		}
 	}
-	return nil
+	return c.Artifacts.validate()
 }
 
 // AttemptRunner executes exactly one leased attempt with heartbeat, lease
@@ -705,6 +706,9 @@ func (r *AttemptRunner) prepareExecutionCommand(ctx context.Context, att Attempt
 	if len(prepared.Argv) == 0 || strings.TrimSpace(prepared.Argv[0]) == "" {
 		return PreparedCommand{}, errors.New("runtime: prepared execution command is empty")
 	}
+	if err := r.prepareAttemptArtifacts(&prepared); err != nil {
+		return PreparedCommand{}, err
+	}
 	return prepared, nil
 }
 
@@ -834,20 +838,11 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	result := r.waitForSupervisedCommand(ctx, cancel, done, process.pipes, supervisor, timeout, timeoutDeadline)
 	process.stdout.Flush()
 	process.stderr.Flush()
-	if result.cancelledByFence || fenceFired(result.fenceEpoch) {
+	if result.cancelledByFence || fenceFired(result.fenceEpoch) || r.uploadAttemptArtifacts(ctx, attemptID, att.FenceToken, prepared.ArtifactDir, result.fenceEpoch) {
 		return 125, nil
 	}
 
 	return r.completeCommandResult(ctx, attemptID, att.FenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
-}
-
-func cleanupPreparedCommand(cleanup func() error, runErr *error) {
-	if cleanup == nil {
-		return
-	}
-	if err := cleanup(); err != nil && *runErr == nil {
-		*runErr = fmt.Errorf("runtime: cleanup execution workspace: %w", err)
-	}
 }
 
 func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string, usageStartedAt time.Time) (int, error) {
