@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "418a8cab1a4e3ca2d89de69b6197e802b89fab18",
-  "base_tree_sha": "df4d56507661492b688759513b6a051a369e9fa9",
-  "diff_digest_sha256": "50ef840057b54f0895fc313b719b18c2f0dfb1b74c6ce0a1ce3b502aea79062a",
+  "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
+  "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
+  "diff_digest_sha256": "b1bfb2c21a956aa9cbcb18cb0aa5446cecac449eb81c00b496e06984ec922240",
   "checks": [
     "check-file-budgets",
     "cross-build-cgo0",
