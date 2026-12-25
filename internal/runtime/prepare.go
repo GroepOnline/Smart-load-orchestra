@@ -34,6 +34,15 @@ type PreparedCommand struct {
 	Cleanup                 func() error
 }
 
+func cleanupPreparedCommand(cleanup func() error, runErr *error) {
+	if cleanup == nil {
+		return
+	}
+	if err := cleanup(); err != nil && *runErr == nil {
+		*runErr = fmt.Errorf("runtime: cleanup execution workspace: %w", err)
+	}
+}
+
 // PrepareCommand derives execution input after the lease is claimed. The
 // derivation receives the exact claimed Attempt so it can bind job identity to
 // that lease instead of trusting channel or operator input.

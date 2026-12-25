@@ -5,56 +5,122 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
 )
 
-// AttemptArtifactPlane is the optional Plane 2 surface used to upload attempt
-// artifacts before attempt completion. *NodeClient implements it in production.
-type AttemptArtifactPlane interface {
+// ArtifactDirEnvVar is the workload environment variable carrying the absolute
+// path of the fresh per-attempt artifact staging directory.
+var ArtifactDirEnvVar = "CHEF_ARTIFACT_DIR"
+
+// ArtifactUploader is the optional Plane 2 surface used to upload attempt
+// artifacts via presigned PUT URLs. *NodeClient implements it in production.
+type ArtifactUploader interface {
 	UploadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body io.Reader) error
 }
 
-// ArtifactUploadLimits carries Class-C artifact upload caps supplied by the
-// runner operator. Zero means uncapped; negative values are rejected.
-type ArtifactUploadLimits struct {
-	MaxFiles      int64
-	MaxFileBytes  int64
-	MaxTotalBytes int64
+// ArtifactConfig controls optional per-attempt artifact collection on the
+// runner. When Dir is empty, explicit staging-dir creation is disabled, while
+// derived jobs can still collect from workspace CHEF_ARTIFACT_DIR and
+// declarative job.artifact_paths.
+type ArtifactConfig struct {
+	Dir          string
+	MaxFiles     int
+	MaxFileBytes int64
+	MaxBytes     int64
 }
 
-func (l ArtifactUploadLimits) validate() error {
-	if l.MaxFiles < 0 {
-		return errors.New("runtime: artifact max files must be non-negative")
+func (c ArtifactConfig) enabled() bool {
+	return c.Dir != ""
+}
+
+func (c ArtifactConfig) validate() error {
+	return c.validateForMode(false)
+}
+
+func (c ArtifactConfig) validateForMode(allowLimitsWithoutDir bool) error {
+	if c.MaxFiles < 0 {
+		return fmt.Errorf("runtime: artifact max files must be >= 0 (got %d)", c.MaxFiles)
 	}
-	if l.MaxFileBytes < 0 {
-		return errors.New("runtime: artifact max file bytes must be non-negative")
+	if c.MaxFileBytes < 0 {
+		return fmt.Errorf("runtime: artifact max file bytes must be >= 0 (got %d)", c.MaxFileBytes)
 	}
-	if l.MaxTotalBytes < 0 {
-		return errors.New("runtime: artifact max total bytes must be non-negative")
+	if c.MaxBytes < 0 {
+		return fmt.Errorf("runtime: artifact max bytes must be >= 0 (got %d)", c.MaxBytes)
+	}
+	if !c.enabled() {
+		if !allowLimitsWithoutDir && (c.MaxFiles > 0 || c.MaxFileBytes > 0 || c.MaxBytes > 0) {
+			return errors.New("runtime: artifact limits require artifact dir")
+		}
+		return nil
+	}
+	for _, r := range c.Dir {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("runtime: artifact dir contains a control character")
+		}
+	}
+	if !filepath.IsAbs(c.Dir) {
+		return errors.New("runtime: artifact dir must be an absolute path")
 	}
 	return nil
 }
 
-type artifactCandidate struct {
-	relPath  string
-	fullPath string
-	size     int64
+func (r *AttemptRunner) prepareAttemptArtifacts(prepared *PreparedCommand) error {
+	if !r.cfg.Artifacts.enabled() {
+		return nil
+	}
+	if err := os.MkdirAll(r.cfg.Artifacts.Dir, 0o700); err != nil {
+		_ = callCleanup(prepared.Cleanup)
+		return fmt.Errorf("runtime: create artifact staging root: %w", err)
+	}
+	artifactDir, err := os.MkdirTemp(r.cfg.Artifacts.Dir, "attempt-*")
+	if err != nil {
+		_ = callCleanup(prepared.Cleanup)
+		return fmt.Errorf("runtime: create per-attempt artifact dir: %w", err)
+	}
+	absDir, err := filepath.Abs(artifactDir)
+	if err != nil {
+		_ = os.RemoveAll(artifactDir)
+		_ = callCleanup(prepared.Cleanup)
+		return fmt.Errorf("runtime: resolve per-attempt artifact dir: %w", err)
+	}
+	prepared.ArtifactDir = absDir
+	prepared.Env = setEnvVar(prepared.Env, ArtifactDirEnvVar, absDir)
+	prevCleanup := prepared.Cleanup
+	prepared.Cleanup = func() error {
+		return errors.Join(os.RemoveAll(absDir), callCleanup(prevCleanup))
+	}
+	return nil
 }
 
-type artifactCollector struct {
-	seen       map[string]struct{}
-	candidates []artifactCandidate
-	skipped    int
-	logs       []string
+func callCleanup(fn func() error) error {
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+func setEnvVar(env []string, key, value string) []string {
+	base := env
+	if base == nil {
+		base = os.Environ()
+	} else {
+		base = append([]string(nil), base...)
+	}
+	prefix := key + "="
+	entry := prefix + value
+	for i, existing := range base {
+		if strings.HasPrefix(existing, prefix) {
+			base[i] = entry
+			return base
+		}
+	}
+	return append(base, entry)
 }
 
 type artifactUploadOutcome struct {
@@ -66,240 +132,15 @@ type artifactUploadOutcome struct {
 	failAttempt bool
 }
 
-func (c *artifactCollector) recordSkip(target, reason string) {
-	c.skipped++
-	c.logs = append(c.logs, fmt.Sprintf("[artifacts] skipped %q: %s", target, reason))
-}
+var errArtifactLimitExceeded = errors.New("runtime: artifact limit exceeded")
 
-func (c *artifactCollector) addRegularFile(rootResolved, relSlash, fullPath string, info fs.FileInfo) {
-	if err := storage.ValidateObjectPath(relSlash); err != nil {
-		c.recordSkip(relSlash, fmt.Sprintf("invalid artifact path: %v", err))
-		return
-	}
-	if !info.Mode().IsRegular() {
-		c.recordSkip(relSlash, "not a regular file")
-		return
-	}
-	if err := verifyNoSymlinkEscape(rootResolved, relSlash, fullPath); err != nil {
-		c.recordSkip(relSlash, err.Error())
-		return
-	}
-	if _, exists := c.seen[relSlash]; exists {
-		return
-	}
-	c.seen[relSlash] = struct{}{}
-	c.candidates = append(c.candidates, artifactCandidate{
-		relPath:  relSlash,
-		fullPath: fullPath,
-		size:     info.Size(),
-	})
-}
-
-func verifyNoSymlinkEscape(rootResolved, relSlash, fullPath string) error {
-	cur := rootResolved
-	for _, seg := range strings.Split(relSlash, "/") {
-		cur = filepath.Join(cur, seg)
-		linfo, err := os.Lstat(cur)
-		if err != nil {
-			return fmt.Errorf("stat path component: %v", err)
-		}
-		if linfo.Mode()&os.ModeSymlink != 0 {
-			return errors.New("symlink is not allowed")
-		}
-	}
-	resolved, err := filepath.EvalSymlinks(fullPath)
-	if err != nil {
-		return fmt.Errorf("resolve path: %v", err)
-	}
-	rel, err := filepath.Rel(rootResolved, resolved)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return errors.New("path escapes workspace root")
-	}
-	return nil
-}
-
-func resolveExistingRoot(dir string) (string, bool, error) {
-	if strings.TrimSpace(dir) == "" {
-		return "", false, nil
-	}
-	info, err := os.Lstat(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if !info.IsDir() {
-		return "", false, errors.New("not a directory")
-	}
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", false, err
-	}
-	return resolved, true, nil
-}
-
-func (c *artifactCollector) collectConventionDir(artifactDir string) {
-	root, ok, err := resolveExistingRoot(artifactDir)
-	if err != nil {
-		c.recordSkip(artifactDir, fmt.Sprintf("artifact directory error: %v", err))
-		return
-	}
-	if !ok {
-		return
-	}
-	_ = filepath.WalkDir(root, func(walkPath string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			c.recordSkip(walkPath, walkErr.Error())
-			return nil
-		}
-		if walkPath == root {
-			return nil
-		}
-		rel, err := filepath.Rel(root, walkPath)
-		if err != nil {
-			c.recordSkip(walkPath, err.Error())
-			return nil
-		}
-		relSlash := filepath.ToSlash(rel)
-		if entry.Type()&os.ModeSymlink != 0 {
-			c.recordSkip(relSlash, "symlink is not allowed")
-			return nil
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		info, err := os.Lstat(walkPath)
-		if err != nil {
-			c.recordSkip(relSlash, err.Error())
-			return nil
-		}
-		c.addRegularFile(root, relSlash, walkPath, info)
-		return nil
-	})
-}
-
-func validateDeclarativePattern(pattern string) error {
-	if strings.TrimSpace(pattern) == "" {
-		return errors.New("empty artifact path pattern")
-	}
-	if strings.HasPrefix(pattern, "/") || strings.ContainsRune(pattern, '\\') {
-		return errors.New("artifact path must be slash-separated and workspace-relative")
-	}
-	for i := range len(pattern) {
-		if ch := pattern[i]; ch < 0x20 || ch == 0x7f {
-			return fmt.Errorf("artifact path contains control character 0x%02x", ch)
-		}
-	}
-	for _, seg := range strings.Split(pattern, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return fmt.Errorf("artifact path contains forbidden segment %q", seg)
-		}
-		if _, err := path.Match(seg, "x"); err != nil {
-			return fmt.Errorf("invalid glob segment %q: %v", seg, err)
-		}
-	}
-	return nil
-}
-
-func matchGlobSegments(patSegs, pathSegs []string) bool {
-	if len(patSegs) == 0 {
-		return len(pathSegs) == 0
-	}
-	if patSegs[0] == "**" {
-		if matchGlobSegments(patSegs[1:], pathSegs) {
-			return true
-		}
-		return len(pathSegs) > 0 && matchGlobSegments(patSegs, pathSegs[1:])
-	}
-	if len(pathSegs) == 0 {
-		return false
-	}
-	ok, err := path.Match(patSegs[0], pathSegs[0])
-	if err != nil || !ok {
-		return false
-	}
-	return matchGlobSegments(patSegs[1:], pathSegs[1:])
-}
-
-func matchesAnyPattern(relSlash string, patterns [][]string) bool {
-	pathSegs := strings.Split(relSlash, "/")
-	for _, pat := range patterns {
-		if matchGlobSegments(pat, pathSegs) {
-			return true
-		}
-	}
-	return false
-}
-
-func (c *artifactCollector) walkDeclarativeEntry(root, walkPath string, entry fs.DirEntry, walkErr error, patterns [][]string) error {
-	if walkErr != nil {
-		c.recordSkip(walkPath, walkErr.Error())
-		return nil
-	}
-	if walkPath == root {
-		return nil
-	}
-	rel, err := filepath.Rel(root, walkPath)
-	if err != nil {
-		return nil
-	}
-	relSlash := filepath.ToSlash(rel)
-	if entry.Type()&os.ModeSymlink != 0 {
-		if matchesAnyPattern(relSlash, patterns) {
-			c.recordSkip(relSlash, "symlink is not allowed")
-		}
-		return nil
-	}
-	if entry.IsDir() {
-		if entry.Name() == ".git" {
-			return filepath.SkipDir
-		}
-		return nil
-	}
-	if !matchesAnyPattern(relSlash, patterns) {
-		return nil
-	}
-	info, err := os.Lstat(walkPath)
-	if err != nil {
-		c.recordSkip(relSlash, err.Error())
-		return nil
-	}
-	c.addRegularFile(root, relSlash, walkPath, info)
-	return nil
-}
-
-func (c *artifactCollector) collectDeclarativePaths(workDir string, rawPatterns []string) {
-	if len(rawPatterns) == 0 {
-		return
-	}
-	validPatterns := make([][]string, 0, len(rawPatterns))
-	for _, pat := range rawPatterns {
-		if err := validateDeclarativePattern(pat); err != nil {
-			c.recordSkip(pat, err.Error())
-			continue
-		}
-		validPatterns = append(validPatterns, strings.Split(pat, "/"))
-	}
-	if len(validPatterns) == 0 {
-		return
-	}
-	root, ok, err := resolveExistingRoot(workDir)
-	if err != nil {
-		c.recordSkip(workDir, fmt.Sprintf("workspace error: %v", err))
-		return
-	}
-	if !ok {
-		return
-	}
-	_ = filepath.WalkDir(root, func(walkPath string, entry fs.DirEntry, walkErr error) error {
-		return c.walkDeclarativeEntry(root, walkPath, entry, walkErr, validPatterns)
-	})
-}
-
-func isPresignNotImplemented(err error) bool {
+func isArtifactNotImplemented(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotImplemented
+}
+
+func (r *AttemptRunner) logArtifactLine(format string, args ...any) {
+	r.logbuf.Append([]byte(fmt.Sprintf(format, args...)))
 }
 
 func (r *AttemptRunner) appendArtifactLogs(lines []string) {
@@ -324,11 +165,27 @@ func (r *AttemptRunner) finishSupervisedExecution(ctx context.Context, attemptID
 	return r.completeCommandResult(ctx, attemptID, fenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
 }
 
+func (r *AttemptRunner) uploadAttemptArtifacts(ctx context.Context, attemptID string, fenceToken int64, artifactDir string, fenceEpoch <-chan struct{}) bool {
+	if artifactDir == "" {
+		return false
+	}
+	if fenceFired(fenceEpoch) {
+		return true
+	}
+	supervisor := &attemptLeaseSupervisor{
+		leaseLostCh:       make(chan struct{}),
+		cancelRequestedCh: make(chan struct{}),
+		state:             leaseSupervisorState{fenceEpoch: fenceEpoch},
+	}
+	outcome := r.runArtifactUploadPhase(ctx, attemptID, fenceToken, PreparedCommand{ArtifactDir: artifactDir}, supervisor)
+	return outcome.fenced || fenceFired(fenceEpoch)
+}
+
 func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID string, fenceToken int64, prepared PreparedCommand, supervisor *attemptLeaseSupervisor) artifactUploadOutcome {
 	if prepared.ArtifactDir == "" && len(prepared.ArtifactPaths) == 0 {
 		return artifactUploadOutcome{}
 	}
-	collector := &artifactCollector{seen: map[string]struct{}{}}
+	collector := &artifactCollector{seen: map[string]string{}}
 	collector.collectConventionDir(prepared.ArtifactDir)
 	collector.collectDeclarativePaths(prepared.Dir, prepared.ArtifactPaths)
 	sort.Slice(collector.candidates, func(i, j int) bool {
@@ -340,18 +197,18 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 
 	if len(collector.candidates) == 0 {
 		if outcome.skipped > 0 {
-			r.logbuf.Append([]byte(fmt.Sprintf("[artifacts] uploaded=0 skipped=%d failed=0 bytes=0", outcome.skipped)))
+			r.logArtifactLine("artifacts: uploaded 0 file(s) (0 bytes), skipped %d, failed 0", outcome.skipped)
 			outcome.failAttempt = prepared.ArtifactFailurePolicy == domain.ArtifactFailurePolicyFail
 		}
 		return outcome
 	}
 
-	uploader, ok := r.node.(AttemptArtifactPlane)
+	uploader, ok := r.node.(ArtifactUploader)
 	if !ok {
-		r.logbuf.Append([]byte("[artifacts] warning: node client does not support artifact uploads"))
+		r.logArtifactLine("artifacts: node client does not support artifact uploads; skipping")
 		outcome.failed = len(collector.candidates)
 		outcome.failAttempt = prepared.ArtifactFailurePolicy == domain.ArtifactFailurePolicyFail
-		r.logbuf.Append([]byte(fmt.Sprintf("[artifacts] uploaded=0 skipped=%d failed=%d bytes=0", outcome.skipped, outcome.failed)))
+		r.logArtifactLine("artifacts: uploaded 0 file(s) (0 bytes), skipped %d, failed %d", outcome.skipped, outcome.failed)
 		return outcome
 	}
 
@@ -362,7 +219,10 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 	if outcome.fenced {
 		return outcome
 	}
-	r.logbuf.Append([]byte(fmt.Sprintf("[artifacts] uploaded=%d skipped=%d failed=%d bytes=%d", outcome.uploaded, outcome.skipped, outcome.failed, outcome.totalBytes)))
+	if outcome.uploaded > 0 || outcome.skipped > 0 || outcome.failed > 0 {
+		r.logArtifactLine("artifacts: uploaded %d file(s) (%d bytes), skipped %d, failed %d",
+			outcome.uploaded, outcome.totalBytes, outcome.skipped, outcome.failed)
+	}
 	if prepared.ArtifactFailurePolicy == domain.ArtifactFailurePolicyFail && (outcome.failed > 0 || outcome.skipped > 0) {
 		outcome.failAttempt = true
 	}
@@ -370,25 +230,32 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 }
 
 func (r *AttemptRunner) checkCandidateLimits(cand artifactCandidate, outcome *artifactUploadOutcome) (string, bool) {
-	limits := r.cfg.ArtifactLimits
-	if limits.MaxFiles > 0 && int64(outcome.uploaded) >= limits.MaxFiles {
-		return fmt.Sprintf("exceeds max artifact file count (%d)", limits.MaxFiles), false
+	limits := r.cfg.Artifacts
+	if limits.MaxFiles > 0 && outcome.uploaded >= limits.MaxFiles {
+		return fmt.Sprintf("max files limit %d reached", limits.MaxFiles), false
 	}
 	if limits.MaxFileBytes > 0 && cand.size > limits.MaxFileBytes {
-		return fmt.Sprintf("file size %d exceeds max single-file bytes (%d)", cand.size, limits.MaxFileBytes), false
+		return fmt.Sprintf("max single-file bytes limit %d exceeded (%d bytes)", limits.MaxFileBytes, cand.size), false
 	}
-	if limits.MaxTotalBytes > 0 && outcome.totalBytes+cand.size > limits.MaxTotalBytes {
-		return fmt.Sprintf("total upload size %d exceeds max total bytes (%d)", outcome.totalBytes+cand.size, limits.MaxTotalBytes), false
+	if limits.MaxBytes > 0 && outcome.totalBytes+cand.size > limits.MaxBytes {
+		return fmt.Sprintf("max bytes limit %d exceeded (%d bytes)", limits.MaxBytes, cand.size), false
 	}
 	return "", true
 }
 
-func (r *AttemptRunner) uploadOneArtifact(ctx context.Context, uploader AttemptArtifactPlane, attemptID string, fenceToken int64, cand artifactCandidate) (int64, error) {
-	f, err := os.Open(cand.fullPath)
+func (r *AttemptRunner) uploadOneArtifact(ctx context.Context, uploader ArtifactUploader, attemptID string, fenceToken int64, cand artifactCandidate, currentTotalBytes int64) (int64, error) {
+	root, err := os.OpenRoot(cand.rootDir)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = root.Close() }()
+
+	f, err := root.Open(cand.relOS)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = f.Close() }()
+
 	info, err := f.Stat()
 	if err != nil {
 		return 0, err
@@ -397,8 +264,11 @@ func (r *AttemptRunner) uploadOneArtifact(ctx context.Context, uploader AttemptA
 		return 0, errors.New("not a regular file")
 	}
 	size := info.Size()
-	if r.cfg.ArtifactLimits.MaxFileBytes > 0 && size > r.cfg.ArtifactLimits.MaxFileBytes {
-		return 0, fmt.Errorf("file size %d exceeds max single-file bytes (%d)", size, r.cfg.ArtifactLimits.MaxFileBytes)
+	if r.cfg.Artifacts.MaxFileBytes > 0 && size > r.cfg.Artifacts.MaxFileBytes {
+		return 0, fmt.Errorf("%w: file size %d exceeds max single-file bytes (%d)", errArtifactLimitExceeded, size, r.cfg.Artifacts.MaxFileBytes)
+	}
+	if r.cfg.Artifacts.MaxBytes > 0 && currentTotalBytes+size > r.cfg.Artifacts.MaxBytes {
+		return 0, fmt.Errorf("%w: total upload size %d exceeds max bytes (%d)", errArtifactLimitExceeded, currentTotalBytes+size, r.cfg.Artifacts.MaxBytes)
 	}
 	var reader io.Reader = f
 	if size >= 0 {
@@ -410,38 +280,54 @@ func (r *AttemptRunner) uploadOneArtifact(ctx context.Context, uploader AttemptA
 	return size, nil
 }
 
-func (r *AttemptRunner) uploadArtifactCandidates(ctx context.Context, uploader AttemptArtifactPlane, attemptID string, fenceToken int64, candidates []artifactCandidate, supervisor *attemptLeaseSupervisor, outcome *artifactUploadOutcome) {
-	for _, cand := range candidates {
+func (r *AttemptRunner) uploadArtifactCandidates(ctx context.Context, uploader ArtifactUploader, attemptID string, fenceToken int64, candidates []artifactCandidate, supervisor *attemptLeaseSupervisor, outcome *artifactUploadOutcome) {
+	for i, cand := range candidates {
 		if supervisor.LeaseLost() || ctx.Err() != nil {
 			if supervisor.LeaseLost() {
 				outcome.fenced = true
 				return
 			}
-			outcome.failed++
-			r.logbuf.Append([]byte(fmt.Sprintf("[artifacts] failed %q: %v", cand.relPath, ctx.Err())))
+			remaining := len(candidates) - i
+			outcome.failed += remaining
+			r.logArtifactLine("artifacts: aborted %q and %d remaining upload(s): %v", cand.relPath, remaining-1, ctx.Err())
 			return
 		}
 		if reason, ok := r.checkCandidateLimits(cand, outcome); !ok {
 			outcome.skipped++
-			r.logbuf.Append([]byte(fmt.Sprintf("[artifacts] skipped %q: %s", cand.relPath, reason)))
+			r.logArtifactLine("artifacts: skipped (%s): %s", reason, cand.relPath)
 			continue
 		}
-		size, err := r.uploadOneArtifact(ctx, uploader, attemptID, fenceToken, cand)
+		uploadedBytes, err := r.uploadOneArtifact(ctx, uploader, attemptID, fenceToken, cand, outcome.totalBytes)
 		if err != nil {
-			if supervisor.LeaseLost() || leaseConflict(err) {
-				outcome.fenced = true
+			if r.handleCandidateUploadError(cand.relPath, len(candidates)-i-1, err, supervisor, outcome) {
 				return
 			}
-			if isPresignNotImplemented(err) {
-				outcome.failed++
-				r.logbuf.Append([]byte("[artifacts] warning: control plane artifact presigning is not configured (HTTP 501); skipping remaining uploads"))
-				return
-			}
-			outcome.failed++
-			r.logbuf.Append([]byte(fmt.Sprintf("[artifacts] failed %q: %v", cand.relPath, err)))
 			continue
 		}
 		outcome.uploaded++
-		outcome.totalBytes += size
+		outcome.totalBytes += uploadedBytes
 	}
+}
+
+func (r *AttemptRunner) handleCandidateUploadError(relPath string, remaining int, err error, supervisor *attemptLeaseSupervisor, outcome *artifactUploadOutcome) bool {
+	if supervisor.LeaseLost() || leaseConflict(err) {
+		outcome.fenced = true
+		return true
+	}
+	if errors.Is(err, errArtifactLimitExceeded) {
+		outcome.skipped++
+		r.logArtifactLine("artifacts: skipped %q: %v", relPath, err)
+		return false
+	}
+	if isArtifactNotImplemented(err) {
+		outcome.failed++
+		if remaining > 0 {
+			outcome.skipped += remaining
+		}
+		r.logArtifactLine("artifacts: presign disabled on server (HTTP 501); skipping remaining uploads")
+		return true
+	}
+	outcome.failed++
+	r.logArtifactLine("artifacts: upload failed for %s: %v", relPath, err)
+	return false
 }

@@ -39,14 +39,11 @@ type RunnerConfig struct {
 	AvailableSlots int64
 	Command        []string
 	Prepare        PrepareCommand
-	ArtifactLimits ArtifactUploadLimits
+	Artifacts      ArtifactConfig
 }
 
 func (c RunnerConfig) validate() error {
 	if err := c.Policy.Validate(); err != nil {
-		return err
-	}
-	if err := c.ArtifactLimits.validate(); err != nil {
 		return err
 	}
 	hb := Heartbeat{Capacity: c.Capacity, AvailableSlots: c.AvailableSlots}
@@ -66,7 +63,7 @@ func (c RunnerConfig) validate() error {
 			}
 		}
 	}
-	return nil
+	return c.Artifacts.validateForMode(c.Prepare != nil)
 }
 
 // AttemptRunner executes exactly one leased attempt with heartbeat, lease
@@ -718,6 +715,9 @@ func (r *AttemptRunner) prepareExecutionCommand(ctx context.Context, att Attempt
 	if len(prepared.Argv) == 0 || strings.TrimSpace(prepared.Argv[0]) == "" {
 		return PreparedCommand{}, errors.New("runtime: prepared execution command is empty")
 	}
+	if err := r.prepareAttemptArtifacts(&prepared); err != nil {
+		return PreparedCommand{}, err
+	}
 	return prepared, nil
 }
 
@@ -846,15 +846,6 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	go func() { done <- r.waitForProcessAndCopies(processDone, process.cmd, process.pipes) }()
 	result := r.waitForSupervisedCommand(ctx, cancel, done, process.pipes, supervisor, timeout, timeoutDeadline)
 	return r.finishSupervisedExecution(ctx, attemptID, att.FenceToken, prepared, process, supervisor, result)
-}
-
-func cleanupPreparedCommand(cleanup func() error, runErr *error) {
-	if cleanup == nil {
-		return
-	}
-	if err := cleanup(); err != nil && *runErr == nil {
-		*runErr = fmt.Errorf("runtime: cleanup execution workspace: %w", err)
-	}
 }
 
 func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string, usageStartedAt time.Time) (int, error) {

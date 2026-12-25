@@ -9,279 +9,483 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
-
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-type artifactNodePlane struct {
+type artifactFakeNodePlane struct {
 	fakeNodePlane
-	uploadMu     sync.Mutex
-	uploads      map[string][]byte
-	uploadOrder  []string
-	uploadErr    error
-	uploadHook   func(ctx context.Context, path string) error
-	completeSeen bool
+	uploadMu             sync.Mutex
+	uploads              map[string][]byte
+	uploadOrder          []string
+	uploadedBeforeFinish bool
+	uploadHook           func(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body []byte) error
 }
 
-func newArtifactNodePlane(attemptID string) *artifactNodePlane {
-	return &artifactNodePlane{
-		fakeNodePlane: fakeNodePlane{
-			attempt: Attempt{
-				ID:               attemptID,
-				JobID:            "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				SystemID:         "sys_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				FenceToken:       1,
-				LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
-				State:            "running",
-			},
-		},
-		uploads: map[string][]byte{},
+func newArtifactFakeNodePlane(attempt Attempt) *artifactFakeNodePlane {
+	return &artifactFakeNodePlane{
+		fakeNodePlane: fakeNodePlane{attempt: attempt},
+		uploads:       make(map[string][]byte),
 	}
 }
 
-func (a *artifactNodePlane) UploadArtifact(ctx context.Context, _ string, _ int64, artifactPath string, body io.Reader) error {
-	if a.uploadHook != nil {
-		if err := a.uploadHook(ctx, artifactPath); err != nil {
-			return err
-		}
-	}
-	if a.uploadErr != nil {
-		return a.uploadErr
-	}
+func (f *artifactFakeNodePlane) UploadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body io.Reader) error {
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return err
 	}
-	a.uploadMu.Lock()
-	defer a.uploadMu.Unlock()
-	a.mu.Lock()
-	if a.completed != nil {
-		a.completeSeen = true
+	f.uploadMu.Lock()
+	f.mu.Lock()
+	completedAlready := f.completed != nil
+	f.mu.Unlock()
+	if !completedAlready {
+		f.uploadedBeforeFinish = true
 	}
-	a.mu.Unlock()
-	a.uploads[artifactPath] = data
-	a.uploadOrder = append(a.uploadOrder, artifactPath)
+	hook := f.uploadHook
+	f.uploadOrder = append(f.uploadOrder, artifactPath)
+	f.uploadMu.Unlock()
+
+	if hook != nil {
+		if err := hook(ctx, attemptID, fenceToken, artifactPath, data); err != nil {
+			return err
+		}
+	}
+	f.uploadMu.Lock()
+	f.uploads[artifactPath] = data
+	f.uploadMu.Unlock()
 	return nil
 }
 
-func newArtifactTestRunner(t *testing.T, node NodePlane, prepare PrepareCommand, limits ArtifactUploadLimits) *AttemptRunner {
+func newArtifactTestRunner(t *testing.T, node NodePlane, cfg RunnerConfig) *AttemptRunner {
 	t.Helper()
-	policy := runnerTestPolicy()
-	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if cfg.Policy == (RuntimePolicy{}) {
+		cfg.Policy = runnerTestPolicy()
+	}
+	if cfg.Capacity == (Capacity{}) {
+		cfg.Capacity = Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20}
+	}
+	if cfg.AvailableSlots == 0 {
+		cfg.AvailableSlots = 1
+	}
+	fence, err := NewSelfFence(cfg.Policy, realClock{}, func(FenceEvent) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	buf, err := NewLogBuffer(cfg.Policy.OfflineLogBufferBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner, err := NewAttemptRunner(node, RunnerConfig{
-		Policy:         policy,
-		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
-		AvailableSlots: 1,
-		Prepare:        prepare,
-		ArtifactLimits: limits,
-	}, fence, buf)
+	runner, err := NewAttemptRunner(node, cfg, fence, buf)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return runner
 }
 
-func prepareWorkspaceCommand(t *testing.T, script string, paths []string, policy domain.ArtifactFailurePolicy) (PrepareCommand, *bool) {
-	t.Helper()
-	cleaned := false
-	return func(_ context.Context, _ Attempt) (PreparedCommand, error) {
-		ws := t.TempDir()
-		workDir := filepath.Join(ws, "repo")
-		if err := os.MkdirAll(workDir, 0o700); err != nil {
-			return PreparedCommand{}, err
-		}
-		env, err := executableEnv(ws, []string{"PATH"})
-		if err != nil {
-			return PreparedCommand{}, err
-		}
-		return PreparedCommand{
-			Argv:                  []string{"sh", "-c", script},
-			Dir:                   workDir,
-			Env:                   env,
-			ArtifactDir:           filepath.Join(ws, "artifacts"),
-			ArtifactPaths:         paths,
-			ArtifactFailurePolicy: policy,
-			Cleanup: func() error {
-				cleaned = true
-				return os.RemoveAll(ws)
-			},
-		}, nil
-	}, &cleaned
-}
-
-func TestAttemptRunnerUploadsConventionDirAndDeclarativePaths(t *testing.T) {
-	node := newArtifactNodePlane("att_01ARZ3NDEKTSV4RRFFQ69G5FAV")
-	script := `
-mkdir -p "$CHEF_ARTIFACT_DIR/nested" dist reports/unit
-printf 'from-env' > "$CHEF_ARTIFACT_DIR/summary.txt"
-printf 'nested-env' > "$CHEF_ARTIFACT_DIR/nested/info.txt"
-printf 'binary-data' > dist/app.bin
-printf 'xml-report' > reports/unit/junit.xml
-printf 'ignored' > dist/ignored.tmp
-printf 'duplicate-from-work' > summary.txt
-`
-	prepare, cleaned := prepareWorkspaceCommand(t, script, []string{"dist/*.bin", "reports/**/*.xml", "summary.txt"}, domain.ArtifactFailurePolicyWarn)
-	runner := newArtifactTestRunner(t, node, prepare, ArtifactUploadLimits{})
-
-	code, err := runner.Run(context.Background(), node.attempt.ID)
-	if err != nil || code != 0 {
-		t.Fatalf("Run() = (%d, %v), want (0, nil)", code, err)
-	}
-	if !*cleaned {
-		t.Fatal("expected workspace cleanup after completion")
-	}
-	if node.completeSeen {
-		t.Fatal("UploadArtifact was called after CompleteAttempt")
-	}
-	if node.completed == nil || node.completed.ExitCode != 0 {
-		t.Fatalf("unexpected completion: %+v", node.completed)
-	}
-	want := map[string]string{
-		"summary.txt":            "from-env",
-		"nested/info.txt":        "nested-env",
-		"dist/app.bin":           "binary-data",
-		"reports/unit/junit.xml": "xml-report",
-	}
-	if len(node.uploads) != len(want) {
-		t.Fatalf("uploaded %d files (%v), want %d", len(node.uploads), node.uploadOrder, len(want))
-	}
-	for k, v := range want {
-		if got := string(node.uploads[k]); got != v {
-			t.Fatalf("artifact %q = %q, want %q", k, got, v)
-		}
-	}
-	joinedLogs := strings.Join(node.logs, "\n")
-	if !strings.Contains(joinedLogs, "[artifacts] uploaded=4 skipped=0 failed=0") {
-		t.Fatalf("missing artifact summary in logs: %s", joinedLogs)
-	}
-}
-
-func TestAttemptRunnerRejectsSymlinksAndTraversal(t *testing.T) {
-	outside := filepath.Join(t.TempDir(), "secret.txt")
-	if err := os.WriteFile(outside, []byte("top-secret"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	node := newArtifactNodePlane("att_01ARZ3NDEKTSV4RRFFQ69G5FAV")
-	script := `
-ln -s "` + outside + `" "$CHEF_ARTIFACT_DIR/leak.txt"
-ln -s "` + outside + `" escape.txt
-printf 'safe' > "$CHEF_ARTIFACT_DIR/safe.txt"
-`
-	prepare, _ := prepareWorkspaceCommand(t, script, []string{"../secret.txt", "/etc/passwd", "escape.txt"}, domain.ArtifactFailurePolicyWarn)
-	runner := newArtifactTestRunner(t, node, prepare, ArtifactUploadLimits{})
-
-	code, err := runner.Run(context.Background(), node.attempt.ID)
-	if err != nil || code != 0 {
-		t.Fatalf("Run() = (%d, %v), want (0, nil)", code, err)
-	}
-	if len(node.uploads) != 1 || string(node.uploads["safe.txt"]) != "safe" {
-		t.Fatalf("unexpected uploads: %v", node.uploads)
-	}
-	joinedLogs := strings.Join(node.logs, "\n")
-	if !strings.Contains(joinedLogs, "symlink is not allowed") || !strings.Contains(joinedLogs, "forbidden segment") {
-		t.Fatalf("expected symlink and traversal skip messages in logs: %s", joinedLogs)
-	}
-}
-
-func TestAttemptRunnerArtifactLimitsAndFailurePolicy(t *testing.T) {
-	node := newArtifactNodePlane("att_01ARZ3NDEKTSV4RRFFQ69G5FAV")
-	script := `
-printf '12345' > "$CHEF_ARTIFACT_DIR/a.txt"
-printf '1234567890' > "$CHEF_ARTIFACT_DIR/b.txt"
-printf '12345' > "$CHEF_ARTIFACT_DIR/c.txt"
-printf '12345' > "$CHEF_ARTIFACT_DIR/d.txt"
-`
-	prepare, _ := prepareWorkspaceCommand(t, script, nil, domain.ArtifactFailurePolicyFail)
-	limits := ArtifactUploadLimits{MaxFiles: 2, MaxFileBytes: 6, MaxTotalBytes: 8}
-	runner := newArtifactTestRunner(t, node, prepare, limits)
-
-	code, err := runner.Run(context.Background(), node.attempt.ID)
-	if err != nil || code != 1 {
-		t.Fatalf("Run() = (%d, %v), want (1, nil) under fail policy", code, err)
-	}
-	if len(node.uploads) != 1 || string(node.uploads["a.txt"]) != "12345" {
-		t.Fatalf("expected only a.txt uploaded under total/file limits, got %v", node.uploads)
-	}
-	if node.completed == nil || node.completed.ExitCode != 1 {
-		t.Fatalf("expected failed completion exit code 1, got %+v", node.completed)
-	}
-	joinedLogs := strings.Join(node.logs, "\n")
-	if !strings.Contains(joinedLogs, "exceeds max single-file bytes") || !strings.Contains(joinedLogs, "exceeds max total bytes") {
-		t.Fatalf("expected limit skip messages in logs: %s", joinedLogs)
-	}
-}
-
-func TestAttemptRunnerArtifactPresign501NonFatalAndStrict(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		policy   domain.ArtifactFailurePolicy
-		wantCode int
+func TestArtifactConfigValidation(t *testing.T) {
+	validDir := t.TempDir()
+	cases := []struct {
+		name    string
+		cfg     ArtifactConfig
+		wantErr string
 	}{
-		{"default warn", domain.ArtifactFailurePolicyWarn, 0},
-		{"strict fail", domain.ArtifactFailurePolicyFail, 1},
-	} {
+		{name: "disabled", cfg: ArtifactConfig{}},
+		{name: "enabled no limits", cfg: ArtifactConfig{Dir: validDir}},
+		{name: "enabled with limits", cfg: ArtifactConfig{Dir: validDir, MaxFiles: 10, MaxBytes: 1024}},
+		{name: "negative max files", cfg: ArtifactConfig{Dir: validDir, MaxFiles: -1}, wantErr: "max files"},
+		{name: "negative max bytes", cfg: ArtifactConfig{Dir: validDir, MaxBytes: -1}, wantErr: "max bytes"},
+		{name: "max files without dir", cfg: ArtifactConfig{MaxFiles: 5}, wantErr: "require artifact dir"},
+		{name: "max bytes without dir", cfg: ArtifactConfig{MaxBytes: 5}, wantErr: "require artifact dir"},
+		{name: "relative dir", cfg: ArtifactConfig{Dir: "relative/artifacts"}, wantErr: "absolute path"},
+		{name: "control char in dir", cfg: ArtifactConfig{Dir: validDir + "\nfoo"}, wantErr: "control character"},
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			node := newArtifactNodePlane("att_01ARZ3NDEKTSV4RRFFQ69G5FAV")
-			node.uploadErr = &APIError{Status: http.StatusNotImplemented, Problem: Problem{Title: "not implemented"}}
-			prepare, _ := prepareWorkspaceCommand(t, `printf 'ok' > "$CHEF_ARTIFACT_DIR/a.txt"; printf 'ok' > "$CHEF_ARTIFACT_DIR/b.txt"`, nil, tc.policy)
-			runner := newArtifactTestRunner(t, node, prepare, ArtifactUploadLimits{})
-
-			code, err := runner.Run(context.Background(), node.attempt.ID)
-			if err != nil || code != tc.wantCode {
-				t.Fatalf("Run() = (%d, %v), want (%d, nil)", code, err, tc.wantCode)
+			err := tc.cfg.validate()
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
 			}
-			joinedLogs := strings.Join(node.logs, "\n")
-			if !strings.Contains(joinedLogs, "HTTP 501") {
-				t.Fatalf("expected HTTP 501 warning in logs: %s", joinedLogs)
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
 			}
 		})
 	}
 }
 
-func TestAttemptRunnerSelfFenceDuringArtifactUpload(t *testing.T) {
-	node := newArtifactNodePlane("att_01ARZ3NDEKTSV4RRFFQ69G5FAV")
-	node.attempt.LeaseExpiresAtMs = time.Now().Add(80 * time.Millisecond).UnixMilli()
-	node.disableRenew = true
-	node.uploadHook = func(ctx context.Context, _ string) error {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(2 * time.Second):
-			return errors.New("expected fence cancellation")
-		}
-	}
-	prepare, _ := prepareWorkspaceCommand(t, `printf 'ok' > "$CHEF_ARTIFACT_DIR/a.txt"`, nil, domain.ArtifactFailurePolicyWarn)
-	runner := newArtifactTestRunner(t, node, prepare, ArtifactUploadLimits{})
+func TestAttemptRunnerUploadsArtifactsBeforeComplete(t *testing.T) {
+	stageRoot := t.TempDir()
+	node := newArtifactFakeNodePlane(Attempt{
+		ID:               "att_art_1",
+		JobID:            "job_1",
+		FenceToken:       9,
+		LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+	})
+	runner := newArtifactTestRunner(t, node, RunnerConfig{
+		Command: []string{"sh", "-c", `
+set -eu
+test -n "$CHEF_ARTIFACT_DIR"
+printf 'hello-root' > "$CHEF_ARTIFACT_DIR/report.txt"
+mkdir -p "$CHEF_ARTIFACT_DIR/nested/dir"
+printf '{"ok":true}' > "$CHEF_ARTIFACT_DIR/nested/dir/result.json"
+echo "$CHEF_ARTIFACT_DIR"
+`},
+		Artifacts: ArtifactConfig{Dir: stageRoot, MaxFiles: 10, MaxBytes: 4096},
+	})
 
-	code, err := runner.Run(context.Background(), node.attempt.ID)
-	if err != nil || code != 125 {
-		t.Fatalf("Run() = (%d, %v), want (125, nil) on self-fence", code, err)
+	code, err := runner.Run(context.Background(), "att_art_1")
+	if err != nil || code != 0 {
+		t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
 	}
-	if node.completed != nil {
-		t.Fatalf("CompleteAttempt should be skipped after self-fence, got %+v", node.completed)
+	if node.completed == nil || node.completed.ExitCode != 0 {
+		t.Fatalf("completed = %+v, want exit code 0", node.completed)
+	}
+	if !node.uploadedBeforeFinish {
+		t.Fatal("expected uploads to happen before CompleteAttempt")
+	}
+	if got := string(node.uploads["report.txt"]); got != "hello-root" {
+		t.Fatalf("report.txt = %q, want hello-root", got)
+	}
+	if got := string(node.uploads["nested/dir/result.json"]); got != `{"ok":true}` {
+		t.Fatalf("nested/dir/result.json = %q, want {\"ok\":true}", got)
+	}
+	if len(node.uploads) != 2 {
+		t.Fatalf("uploaded %d files, want 2: %v", len(node.uploads), node.uploadOrder)
+	}
+
+	joinedLogs := strings.Join(node.logs, "\n")
+	if !strings.Contains(joinedLogs, "artifacts: uploaded 2 file(s)") {
+		t.Fatalf("expected upload summary in logs, got:\n%s", joinedLogs)
+	}
+
+	// Per-attempt staging directory must be cleaned up after Run returns.
+	entries, err := os.ReadDir(stageRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected staging root to be empty after cleanup, found %d entries", len(entries))
 	}
 }
 
-func TestArtifactUploadLimitsValidation(t *testing.T) {
-	if err := (ArtifactUploadLimits{MaxFiles: -1}).validate(); err == nil {
-		t.Fatal("expected error for negative MaxFiles")
+func TestAttemptRunnerDeriveJobCommandExportsArtifactDir(t *testing.T) {
+	stageRoot := t.TempDir()
+	workDir := t.TempDir()
+	workspaceCleaned := false
+
+	node := newArtifactFakeNodePlane(Attempt{
+		ID:               "att_art_derive",
+		JobID:            "job_derive",
+		FenceToken:       3,
+		LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+	})
+	runner := newArtifactTestRunner(t, node, RunnerConfig{
+		Prepare: func(_ context.Context, _ Attempt) (PreparedCommand, error) {
+			return PreparedCommand{
+				Argv: []string{"sh", "-c", `printf 'derived-out' > "$CHEF_ARTIFACT_DIR/build.log"`},
+				Dir:  workDir,
+				Env:  []string{"PATH=" + os.Getenv("PATH"), "CHEF_ARTIFACT_DIR=/should/be/overwritten"},
+				Cleanup: func() error {
+					workspaceCleaned = true
+					return nil
+				},
+			}, nil
+		},
+		Artifacts: ArtifactConfig{Dir: stageRoot},
+	})
+
+	code, err := runner.Run(context.Background(), "att_art_derive")
+	if err != nil || code != 0 {
+		t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
 	}
-	if err := (ArtifactUploadLimits{MaxFileBytes: -1}).validate(); err == nil {
-		t.Fatal("expected error for negative MaxFileBytes")
+	if !workspaceCleaned {
+		t.Fatal("expected prepared workspace cleanup to run")
 	}
-	if err := (ArtifactUploadLimits{MaxTotalBytes: -1}).validate(); err == nil {
-		t.Fatal("expected error for negative MaxTotalBytes")
+	if got := string(node.uploads["build.log"]); got != "derived-out" {
+		t.Fatalf("build.log = %q, want derived-out", got)
 	}
-	if err := validateEnvAllowlist([]string{"PATH", "CHEF_ARTIFACT_DIR"}); err == nil {
-		t.Fatal("expected CHEF_ARTIFACT_DIR to be rejected in exec-env-allow")
+	entries, err := os.ReadDir(stageRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected artifact staging root cleaned, found %d entries", len(entries))
+	}
+}
+
+func TestAttemptRunnerArtifactsEmptyAndDisabledNoOp(t *testing.T) {
+	t.Run("empty dir", func(t *testing.T) {
+		node := newArtifactFakeNodePlane(Attempt{
+			ID:               "att_empty",
+			FenceToken:       2,
+			LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+		})
+		runner := newArtifactTestRunner(t, node, RunnerConfig{
+			Command:   []string{"sh", "-c", `test -d "$CHEF_ARTIFACT_DIR"`},
+			Artifacts: ArtifactConfig{Dir: t.TempDir()},
+		})
+
+		code, err := runner.Run(context.Background(), "att_empty")
+		if err != nil || code != 0 {
+			t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
+		}
+		if len(node.uploadOrder) != 0 {
+			t.Fatalf("expected 0 upload calls for empty dir, got %v", node.uploadOrder)
+		}
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		t.Setenv(ArtifactDirEnvVar, "")
+		node := newArtifactFakeNodePlane(Attempt{
+			ID:               "att_disabled",
+			FenceToken:       2,
+			LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+		})
+		runner := newArtifactTestRunner(t, node, RunnerConfig{
+			Command: []string{"sh", "-c", `test -z "${CHEF_ARTIFACT_DIR:-}"`},
+		})
+
+		code, err := runner.Run(context.Background(), "att_disabled")
+		if err != nil || code != 0 {
+			t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
+		}
+		if len(node.uploadOrder) != 0 {
+			t.Fatalf("expected 0 upload calls when disabled, got %v", node.uploadOrder)
+		}
+	})
+}
+
+func TestAttemptRunnerArtifactsSkipsSymlinksAndSpecialFiles(t *testing.T) {
+	stageRoot := t.TempDir()
+	outsideFile := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outsideDir, "escaped.txt"), []byte("escaped"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	node := newArtifactFakeNodePlane(Attempt{
+		ID:               "att_special",
+		FenceToken:       4,
+		LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+	})
+	runner := newArtifactTestRunner(t, node, RunnerConfig{
+		Prepare: func(_ context.Context, _ Attempt) (PreparedCommand, error) {
+			return PreparedCommand{
+				Argv: []string{"sh", "-c", `
+set -eu
+printf 'good' > "$CHEF_ARTIFACT_DIR/good.txt"
+ln -s "$OUTSIDE_FILE" "$CHEF_ARTIFACT_DIR/link-file.txt"
+ln -s "$OUTSIDE_DIR" "$CHEF_ARTIFACT_DIR/link-dir"
+mkfifo "$CHEF_ARTIFACT_DIR/pipe.fifo"
+`},
+				Env: []string{
+					"PATH=" + os.Getenv("PATH"),
+					"OUTSIDE_FILE=" + outsideFile,
+					"OUTSIDE_DIR=" + outsideDir,
+				},
+			}, nil
+		},
+		Artifacts: ArtifactConfig{Dir: stageRoot},
+	})
+
+	// Verify mkfifo is supported in this environment.
+	testPipe := filepath.Join(t.TempDir(), "probe.fifo")
+	if err := syscall.Mkfifo(testPipe, 0o600); err != nil {
+		t.Skipf("mkfifo unsupported: %v", err)
+	}
+
+	code, err := runner.Run(context.Background(), "att_special")
+	if err != nil || code != 0 {
+		t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
+	}
+	if len(node.uploads) != 1 || string(node.uploads["good.txt"]) != "good" {
+		t.Fatalf("uploads = %v, want only good.txt", node.uploads)
+	}
+	joinedLogs := strings.Join(node.logs, "\n")
+	for _, want := range []string{
+		"skipped (symlink): link-file.txt",
+		"skipped (symlink): link-dir",
+		"skipped (not a regular file): pipe.fifo",
+		"skipped 3",
+	} {
+		if !strings.Contains(joinedLogs, want) {
+			t.Fatalf("missing %q in logs:\n%s", want, joinedLogs)
+		}
+	}
+}
+
+func TestAttemptRunnerArtifactsEnforcesLimits(t *testing.T) {
+	stageRoot := t.TempDir()
+	node := newArtifactFakeNodePlane(Attempt{
+		ID:               "att_limits",
+		FenceToken:       5,
+		LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+	})
+	runner := newArtifactTestRunner(t, node, RunnerConfig{
+		Command: []string{"sh", "-c", `
+set -eu
+printf '1234' > "$CHEF_ARTIFACT_DIR/a.txt"
+printf '12345678901' > "$CHEF_ARTIFACT_DIR/b_too_big.txt"
+printf '5678' > "$CHEF_ARTIFACT_DIR/c.txt"
+printf '9' > "$CHEF_ARTIFACT_DIR/d_over_count.txt"
+`},
+		Artifacts: ArtifactConfig{Dir: stageRoot, MaxFiles: 2, MaxBytes: 10},
+	})
+
+	code, err := runner.Run(context.Background(), "att_limits")
+	if err != nil || code != 0 {
+		t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
+	}
+	if len(node.uploads) != 2 {
+		t.Fatalf("uploaded %d files, want 2: %v", len(node.uploads), node.uploadOrder)
+	}
+	if string(node.uploads["a.txt"]) != "1234" || string(node.uploads["c.txt"]) != "5678" {
+		t.Fatalf("unexpected uploads: %v", node.uploads)
+	}
+	joinedLogs := strings.Join(node.logs, "\n")
+	if !strings.Contains(joinedLogs, "max bytes limit 10 exceeded") {
+		t.Fatalf("expected max bytes skip log, got:\n%s", joinedLogs)
+	}
+	if !strings.Contains(joinedLogs, "max files limit 2 reached") {
+		t.Fatalf("expected max files skip log, got:\n%s", joinedLogs)
+	}
+}
+
+func TestAttemptRunnerArtifactsHTTP501AndUploadErrorNonFatal(t *testing.T) {
+	t.Run("HTTP 501 stops remaining uploads", func(t *testing.T) {
+		node := newArtifactFakeNodePlane(Attempt{
+			ID:               "att_501",
+			FenceToken:       6,
+			LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+		})
+		node.uploadHook = func(context.Context, string, int64, string, []byte) error {
+			return &APIError{Status: http.StatusNotImplemented, Problem: Problem{Title: "Not Implemented"}}
+		}
+		runner := newArtifactTestRunner(t, node, RunnerConfig{
+			Command: []string{"sh", "-c", `
+printf '1' > "$CHEF_ARTIFACT_DIR/a.txt"
+printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"
+printf '3' > "$CHEF_ARTIFACT_DIR/c.txt"
+`},
+			Artifacts: ArtifactConfig{Dir: t.TempDir()},
+		})
+
+		code, err := runner.Run(context.Background(), "att_501")
+		if err != nil || code != 0 {
+			t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
+		}
+		if len(node.uploadOrder) != 1 {
+			t.Fatalf("expected upload loop to stop after first 501, got %d calls", len(node.uploadOrder))
+		}
+		if node.completed == nil || node.completed.ExitCode != 0 {
+			t.Fatalf("expected attempt to complete normally, got %+v", node.completed)
+		}
+		joinedLogs := strings.Join(node.logs, "\n")
+		if !strings.Contains(joinedLogs, "HTTP 501") {
+			t.Fatalf("expected HTTP 501 log message, got:\n%s", joinedLogs)
+		}
+	})
+
+	t.Run("non-501 upload error is non-fatal", func(t *testing.T) {
+		node := newArtifactFakeNodePlane(Attempt{
+			ID:               "att_err",
+			FenceToken:       6,
+			LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+		})
+		node.uploadHook = func(_ context.Context, _ string, _ int64, path string, _ []byte) error {
+			if path == "a.txt" {
+				return errors.New("transient object store error")
+			}
+			return nil
+		}
+		runner := newArtifactTestRunner(t, node, RunnerConfig{
+			Command: []string{"sh", "-c", `
+printf '1' > "$CHEF_ARTIFACT_DIR/a.txt"
+printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"
+`},
+			Artifacts: ArtifactConfig{Dir: t.TempDir()},
+		})
+
+		code, err := runner.Run(context.Background(), "att_err")
+		if err != nil || code != 0 {
+			t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
+		}
+		if string(node.uploads["b.txt"]) != "2" {
+			t.Fatalf("expected b.txt to upload despite a.txt failure, uploads=%v", node.uploads)
+		}
+		joinedLogs := strings.Join(node.logs, "\n")
+		if !strings.Contains(joinedLogs, "upload failed for a.txt") || !strings.Contains(joinedLogs, "failed 1") {
+			t.Fatalf("expected upload error log, got:\n%s", joinedLogs)
+		}
+	})
+}
+
+func TestAttemptRunnerArtifactsSelfFenceAbortsUpload(t *testing.T) {
+	node := newArtifactFakeNodePlane(Attempt{
+		ID:               "att_fenced",
+		FenceToken:       7,
+		LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+	})
+	node.uploadHook = func(_ context.Context, _ string, _ int64, _ string, _ []byte) error {
+		// Simulate self-fence firing during the first upload by returning 409 conflict.
+		return &APIError{Status: http.StatusConflict, Problem: Problem{Title: "Fence mismatch", Code: "ERR_FENCE_MISMATCH"}}
+	}
+	runner := newArtifactTestRunner(t, node, RunnerConfig{
+		Command: []string{"sh", "-c", `
+printf '1' > "$CHEF_ARTIFACT_DIR/a.txt"
+printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"
+`},
+		Artifacts: ArtifactConfig{Dir: t.TempDir()},
+	})
+
+	code, err := runner.Run(context.Background(), "att_fenced")
+	if err != nil || code != 125 {
+		t.Fatalf("Run = (%d, %v), want (125, nil)", code, err)
+	}
+	if node.completed != nil {
+		t.Fatalf("CompleteAttempt must not be called after self-fence, got %+v", node.completed)
+	}
+	if len(node.uploadOrder) != 1 {
+		t.Fatalf("expected remaining uploads to abort immediately, got %v", node.uploadOrder)
+	}
+
+	// Direct fenceEpoch firing must also abort immediately without calling UploadArtifact.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pending.txt"), []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closedEpoch := make(chan struct{})
+	close(closedEpoch)
+	if !runner.uploadAttemptArtifacts(context.Background(), "att_fenced", 7, dir, closedEpoch) {
+		t.Fatal("expected uploadAttemptArtifacts to report fenced when fenceEpoch is closed")
+	}
+}
+
+func TestAttemptRunnerArtifactsNodeWithoutUploaderCompletes(t *testing.T) {
+	node := &fakeNodePlane{
+		attempt: Attempt{
+			ID:               "att_no_uploader",
+			FenceToken:       1,
+			LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+		},
+	}
+	runner := newArtifactTestRunner(t, node, RunnerConfig{
+		Command:   []string{"sh", "-c", `printf 'x' > "$CHEF_ARTIFACT_DIR/x.txt"`},
+		Artifacts: ArtifactConfig{Dir: t.TempDir()},
+	})
+
+	code, err := runner.Run(context.Background(), "att_no_uploader")
+	if err != nil || code != 0 {
+		t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
+	}
+	if node.completed == nil {
+		t.Fatal("expected attempt to complete")
+	}
+	joinedLogs := strings.Join(node.logs, "\n")
+	if !strings.Contains(joinedLogs, "does not support artifact uploads") {
+		t.Fatalf("expected unsupported uploader log, got:\n%s", joinedLogs)
 	}
 }

@@ -185,13 +185,19 @@ func (s *attemptLeaseSupervisor) Context(ctx context.Context) (context.Context, 
 // upload.
 func (s *attemptLeaseSupervisor) LeaseContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	childCtx, cancel := context.WithCancel(ctx)
-	if s.LeaseLost() {
+	s.mu.Lock()
+	lost := s.state.leaseLost || fenceFired(s.state.fenceEpoch)
+	fenceEpoch := s.state.fenceEpoch
+	s.mu.Unlock()
+	if lost {
 		cancel()
 		return childCtx, cancel
 	}
 	go func() {
 		select {
 		case <-s.leaseLostCh:
+			cancel()
+		case <-fenceEpoch:
 			cancel()
 		case <-childCtx.Done():
 		}
@@ -205,6 +211,9 @@ func finalizeSupervisedWait(supervisor *attemptLeaseSupervisor, out attemptWaitR
 	out.fenceEpoch = state.fenceEpoch
 	if state.leaseLost || fenceFired(state.fenceEpoch) {
 		out.cancelledByFence = true
+	}
+	if state.cancelRequested {
+		out.cancelRequested = true
 	}
 	return out
 }

@@ -269,7 +269,7 @@ func TestRunnerArtifactUploadAndTelemetryDownloadE2E(t *testing.T) {
 		"--exec-env-allow", "PATH",
 		"--artifact-max-files", "10",
 		"--artifact-max-file-bytes", "1048576",
-		"--artifact-max-total-bytes", "4194304",
+		"--artifact-max-bytes", "4194304",
 	)
 	if code != 0 {
 		t.Fatalf("chef-runner exit=%d out=%s err=%s", code, out, errOut)
@@ -323,7 +323,7 @@ func TestRunnerArtifactUploadAndTelemetryDownloadE2E(t *testing.T) {
 }
 
 func TestRunnerCLIRejectsNegativeArtifactLimitFlags(t *testing.T) {
-	for _, flagName := range []string{"--artifact-max-files", "--artifact-max-file-bytes", "--artifact-max-total-bytes"} {
+	for _, flagName := range []string{"--artifact-max-files", "--artifact-max-file-bytes", "--artifact-max-bytes"} {
 		code, _, errOut := runCLI(t,
 			"--run-attempt", "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 			"--node-endpoints", "http://127.0.0.1:8080",

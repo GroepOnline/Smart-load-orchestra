@@ -61,7 +61,7 @@ func (g *Guard) Resolve(scope Scope, tenant, key string) (string, error) {
 	if err := validateTenant(tenant); err != nil {
 		return "", err
 	}
-	if err := validateObjectPath(key); err != nil {
+	if err := ValidateObjectPath(key); err != nil {
 		return "", fmt.Errorf("cache key: %w", err)
 	}
 	resolved := prefix + "/" + tenant + "/" + key
@@ -85,7 +85,7 @@ func (g *Guard) Authorize(scope Scope, tenant, objectKey string) error {
 	if !strings.HasPrefix(objectKey, expected) {
 		return fmt.Errorf("object key is outside the %s cache namespace", scope)
 	}
-	if err := validateObjectPath(strings.TrimPrefix(objectKey, expected)); err != nil {
+	if err := ValidateObjectPath(strings.TrimPrefix(objectKey, expected)); err != nil {
 		return fmt.Errorf("object key suffix: %w", err)
 	}
 	return nil
@@ -119,7 +119,7 @@ func normalizeNamespace(name, raw string) (string, error) {
 	if trimmed == "" {
 		return "", fmt.Errorf("%s cache namespace prefix is empty", name)
 	}
-	if err := validateObjectPath(trimmed); err != nil {
+	if err := ValidateObjectPath(trimmed); err != nil {
 		return "", fmt.Errorf("%s cache namespace prefix: %w", name, err)
 	}
 	return trimmed, nil
@@ -148,14 +148,10 @@ func validateTenant(tenant string) error {
 	return nil
 }
 
-// ValidateObjectPath validates a relative artifact or cache object path
-// against storage key length, control-character, empty-segment, and path
-// traversal rules.
+// ValidateObjectPath validates a slash-normalized relative object path for
+// presigned artifact and cache keys, rejecting empty paths, oversized keys,
+// control characters, empty segments, and "."/".." traversal segments.
 func ValidateObjectPath(path string) error {
-	return validateObjectPath(path)
-}
-
-func validateObjectPath(path string) error {
 	if path == "" {
 		return errors.New("object path is empty")
 	}

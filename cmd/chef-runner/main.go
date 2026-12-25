@@ -114,12 +114,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runDaemonAction(fs, stdin, stdout, stderr, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow, artifacts: artifactFlags}, fs.Args())
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, artifactFlags.input(), fs.Args())
 	case *runAttempt != "" || *runNext:
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes, *runNext,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow, artifacts: artifactFlags}, fs.Args())
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, artifactFlags.input(), fs.Args())
 	default:
 		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
 			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
@@ -143,6 +143,11 @@ func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, daem
 		return 2, true
 	}
 	if err := validateEnrollOnlyFlags(fs, enrollMode); err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+		fs.Usage()
+		return 2, true
+	}
+	if err := validateArtifactOnlyFlags(fs, runAttempt != "" || runNext || daemonMode); err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		fs.Usage()
 		return 2, true
@@ -348,7 +353,6 @@ type derivationCLIInput struct {
 	execEnvAllow                         string
 	repoMaterializeMS                    int64
 	toolchainProbeMS                     int64
-	artifacts                            artifactCLIInput
 }
 
 type attemptCLIInput struct {
@@ -358,6 +362,7 @@ type attemptCLIInput struct {
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64
 	command                                           []string
 	derivation                                        derivationCLIInput
+	artifacts                                         artifactCLIInput
 }
 
 func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
@@ -365,9 +370,9 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64,
-	derivation derivationCLIInput, command []string) (attemptCLIInput, error) {
+	derivation derivationCLIInput, artifacts artifactCLIInput, command []string) (attemptCLIInput, error) {
 	in := attemptCLIInput{attemptID: attemptID, endpointsRaw: endpointsRaw, systemID: systemID, tokenFile: tokenFile, oauth: oauth,
-		cpuMillis: cpuMillis, memoryBytes: memoryBytes, diskBytes: diskBytes, availableSlots: availableSlots, command: command, derivation: derivation}
+		cpuMillis: cpuMillis, memoryBytes: memoryBytes, diskBytes: diskBytes, availableSlots: availableSlots, command: command, derivation: derivation, artifacts: artifacts}
 	policy, _, err := loadTimersPolicy(fs, stdin, timersJSON, timersFile,
 		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes)
 	if err != nil {
@@ -385,7 +390,7 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 	if err := validateDerivationInput(derivation); err != nil {
 		return in, err
 	}
-	if _, err := derivation.artifacts.toLimits(); err != nil {
+	if err := validateArtifactInputForMode(artifacts, derivation.enabled); err != nil {
 		return in, err
 	}
 	return in, nil
@@ -483,6 +488,24 @@ func buildNodeClient(in attemptCLIInput, tokens auth.TokenSource) (*runtime.Node
 	return client, nil
 }
 
+func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.RunnerConfig, error) {
+	runnerConfig := runtime.RunnerConfig{
+		Policy:         in.policy,
+		Capacity:       runtime.Capacity{CPUMillis: in.cpuMillis, MemoryBytes: in.memoryBytes, DiskBytes: in.diskBytes},
+		AvailableSlots: in.availableSlots,
+		Command:        in.command,
+		Artifacts:      in.artifacts.config(),
+	}
+	if in.derivation.enabled {
+		prepare, err := jobImpactPrepareFromCLI(client, in.derivation)
+		if err != nil {
+			return runtime.RunnerConfig{}, err
+		}
+		runnerConfig.Command = nil
+		runnerConfig.Prepare = prepare
+	}
+	return runnerConfig, nil
+}
 func buildAttemptRunner(in attemptCLIInput, tokens auth.TokenSource) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
 	client, err := buildNodeClient(in, tokens)
 	if err != nil {
@@ -528,17 +551,6 @@ func buildDaemon(in attemptCLIInput, tokens auth.TokenSource, stdout, stderr io.
 	return daemon, nil
 }
 
-func csvValues(raw string) []string {
-	values := make([]string, 0)
-	for _, item := range strings.Split(raw, ",") {
-		item = strings.TrimSpace(item)
-		if item != "" {
-			values = append(values, item)
-		}
-	}
-	return values
-}
-
 func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) (runtime.PrepareCommand, error) {
 	materializer, err := runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
 		WorkspaceRoot:      in.workspaceRoot,
@@ -561,11 +573,11 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64, discover bool,
-	derivation derivationCLIInput, command []string) int {
+	derivation derivationCLIInput, artifacts artifactCLIInput, command []string) int {
 
 	in, err := loadAttemptCLIInput(fs, stdin, attemptID, endpointsRaw, systemID, tokenFile, oauth,
 		cpuMillis, memoryBytes, diskBytes, availableSlots, timersJSON, timersFile,
-		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes, derivation, command)
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes, derivation, artifacts, command)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
@@ -654,11 +666,11 @@ func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64,
-	derivation derivationCLIInput, command []string) int {
+	derivation derivationCLIInput, artifacts artifactCLIInput, command []string) int {
 
 	in, err := loadAttemptCLIInput(fs, stdin, "", endpointsRaw, systemID, tokenFile, oauth,
 		cpuMillis, memoryBytes, diskBytes, availableSlots, timersJSON, timersFile,
-		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes, derivation, command)
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes, derivation, artifacts, command)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
