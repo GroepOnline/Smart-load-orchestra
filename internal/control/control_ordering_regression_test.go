@@ -735,9 +735,10 @@ func (f *failingSupersededEventOutbox) Append(ctx context.Context, event domain.
 	return f.EventOutbox.Append(ctx, event)
 }
 
-// Regression: once CreateJobAdmission commits, a failed job.superseded event
-// must not skip MarkPoolJobMeta or return an error for the already-created job.
-func TestPersistAdmittedJobSupersededEventFailureKeepsPoolMarkerAndSucceeds(t *testing.T) {
+// Regression: once CreateJobAdmission commits, MarkPoolJobMeta must run before
+// emitSupersededJobEvents so a failed job.superseded emit does not skip the
+// pool job marker while still propagating the emit error.
+func TestPersistAdmittedJobSupersededEventFailureKeepsPoolMarkerAndReturnsError(t *testing.T) {
 	var outbox *failingSupersededEventOutbox
 	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
 		outbox = &failingSupersededEventOutbox{EventOutbox: d.Outbox}
@@ -756,20 +757,30 @@ func TestPersistAdmittedJobSupersededEventFailureKeepsPoolMarkerAndSucceeds(t *t
 		t.Fatal(err)
 	}
 
-	second, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-sup-ev-2", TenantID: "t-sup-ev"}, jobReq)
-	if err != nil {
-		t.Fatalf("CreateJob returned error after committing superseded admission: %v", err)
-	}
-	if second.ID == first.ID {
-		t.Fatal("superseding create reused the old job id")
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-sup-ev-2", TenantID: "t-sup-ev"}, jobReq); err == nil {
+		t.Fatal("expected CreateJob to propagate job.superseded outbox error")
 	}
 
-	hasMeta, err := h.store.HasPoolJobMeta(ctx, pool.ID, second.ID)
+	page, err := h.svc.ListJobs(ctx, JobListFilter{}, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secondID string
+	for _, job := range page.Items {
+		if job.TenantID == "t-sup-ev" && job.ID != first.ID {
+			secondID = job.ID
+		}
+	}
+	if secondID == "" {
+		t.Fatal("expected committed replacement job in store")
+	}
+
+	hasMeta, err := h.store.HasPoolJobMeta(ctx, pool.ID, secondID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !hasMeta {
-		t.Fatalf("pool job marker missing for committed job %q after superseded event failure", second.ID)
+		t.Fatalf("pool job marker missing for committed job %q after superseded event failure", secondID)
 	}
 
 	afterFirst, _, err := h.svc.GetJob(ctx, first.ID)

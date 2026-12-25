@@ -246,11 +246,7 @@ func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, j
 	if err := s.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, job.ID); err != nil {
 		return translateError(err)
 	}
-	// Best-effort post-commit notification: the new job and superseded
-	// cancellations are already durable, so a failed superseded-job event must
-	// not skip the pool job marker or return an error for a committed job.
-	s.emitSupersededJobEvents(ctx, superseded)
-	return nil
+	return s.emitSupersededJobEvents(ctx, superseded)
 }
 
 func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID, jobID string, recovering bool, policy domain.PlatformPolicy) (idemOutcome[domain.Job], bool, error) {
