@@ -68,6 +68,12 @@ var controlJobIndexBackfillEntryLua string
 //go:embed lua/control_job_index_backfill_complete.lua
 var controlJobIndexBackfillCompleteLua string
 
+//go:embed lua/control_pool_index_backfill_entry.lua
+var controlPoolIndexBackfillEntryLua string
+
+//go:embed lua/control_pool_index_prune.lua
+var controlPoolIndexPruneLua string
+
 //go:embed lua/control_pr_admission_barrier_acquire.lua
 var controlPRAdmissionBarrierAcquireLua string
 
@@ -134,6 +140,9 @@ var controlWebhookDLQUpdateLua string
 //go:embed lua/control_webhook_dlq_delete.lua
 var controlWebhookDLQDeleteLua string
 
+//go:embed lua/control_webhook_dlq_backfill.lua
+var controlWebhookDLQBackfillLua string
+
 var (
 	// ControlEntityCreate atomically creates a control entity and registers it in the kind index.
 	ControlEntityCreate = newScript("control_entity_create", controlEntityCreateLua)
@@ -177,6 +186,10 @@ var (
 	ControlJobIndexBackfillEntry = newScript("control_job_index_backfill_entry", controlJobIndexBackfillEntryLua)
 	// ControlJobIndexBackfillComplete atomically publishes durable secondary-index backfill completion.
 	ControlJobIndexBackfillComplete = newScript("control_job_index_backfill_complete", controlJobIndexBackfillCompleteLua)
+	// ControlPoolIndexBackfillEntry atomically rechecks live pool_id before backfilling one pool secondary index entry.
+	ControlPoolIndexBackfillEntry = newScript("control_pool_index_backfill_entry", controlPoolIndexBackfillEntryLua)
+	// ControlPoolIndexPrune atomically prunes stale members from one pool secondary index unless live entity still belongs to the pool.
+	ControlPoolIndexPrune = newScript("control_pool_index_prune", controlPoolIndexPruneLua)
 	// ControlPRAdmissionBarrierAcquire atomically acquires or refreshes a pull-request admission barrier.
 	ControlPRAdmissionBarrierAcquire = newScript("control_pr_admission_barrier_acquire", controlPRAdmissionBarrierAcquireLua)
 	// ControlPRAdmissionBarrierRelease atomically releases a pull-request admission barrier.
@@ -221,6 +234,8 @@ var (
 	ControlWebhookDLQUpdate = newScript("control_webhook_dlq_update", controlWebhookDLQUpdateLua)
 	// ControlWebhookDLQDelete durably deletes one webhook dead-letter entry.
 	ControlWebhookDLQDelete = newScript("control_webhook_dlq_delete", controlWebhookDLQDeleteLua)
+	// ControlWebhookDLQBackfill durably backfills missing DLQ ZSET index members and sets the readiness marker.
+	ControlWebhookDLQBackfill = newScript("control_webhook_dlq_backfill", controlWebhookDLQBackfillLua)
 )
 
 // ControlScripts lists every Control Plane embedded Lua script in a stable order.
@@ -246,6 +261,8 @@ var ControlScripts = []*Script{
 	ControlJobConcurrencyActivateMigration,
 	ControlJobIndexBackfillEntry,
 	ControlJobIndexBackfillComplete,
+	ControlPoolIndexBackfillEntry,
+	ControlPoolIndexPrune,
 	ControlPRAdmissionBarrierAcquire,
 	ControlPRAdmissionBarrierRelease,
 	ControlRuleVersionPut,
@@ -268,6 +285,7 @@ var ControlScripts = []*Script{
 	ControlWebhookDLQPut,
 	ControlWebhookDLQUpdate,
 	ControlWebhookDLQDelete,
+	ControlWebhookDLQBackfill,
 }
 
 var controlScriptBySHA = func() map[string]*Script {

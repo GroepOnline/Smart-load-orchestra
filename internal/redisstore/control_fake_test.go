@@ -41,6 +41,8 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_job_concurrency_activate_migration": mirrorControlJobConcurrencyActivateMigration,
 	"control_job_index_backfill_entry":           mirrorControlJobIndexBackfillEntry,
 	"control_job_index_backfill_complete":        mirrorControlJobIndexBackfillComplete,
+	"control_pool_index_backfill_entry":          mirrorControlPoolIndexBackfillEntry,
+	"control_pool_index_prune":                   mirrorControlPoolIndexPrune,
 	"control_rule_version_put":                   mirrorControlRuleVersionPut,
 	"control_exl_acquire":                        mirrorControlExlAcquire,
 	"control_exl_acquire_next":                   mirrorControlExlAcquireNext,
@@ -61,6 +63,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_webhook_dlq_put":                    mirrorControlWebhookDLQPut,
 	"control_webhook_dlq_update":                 mirrorControlWebhookDLQUpdate,
 	"control_webhook_dlq_delete":                 mirrorControlWebhookDLQDelete,
+	"control_webhook_dlq_backfill":               mirrorControlWebhookDLQBackfill,
 	"control_pr_admission_barrier_acquire":       mirrorControlPRAdmissionBarrierAcquire,
 	"control_pr_admission_barrier_release":       mirrorControlPRAdmissionBarrierRelease,
 }
@@ -1351,6 +1354,79 @@ func mirrorControlJobIndexBackfillComplete(f *fakeServer, keys, args []string) (
 	return int64(1), nil
 }
 
+func mirrorControlPoolIndexBackfillEntry(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 2 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id, expectedPool := args[0], args[1]
+	if id == "" || expectedPool == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":ent:"+id)
+	if !ok || keys[1] != base+":idx:pool:"+expectedPool {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	raw, exists := fakeGet(f, keys[0], "payload")
+	if !exists || raw == "" {
+		return int64(0), nil
+	}
+	var decoded struct {
+		ID     string `json:"id"`
+		PoolID string `json:"pool_id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.ID != id || decoded.PoolID == "" {
+		return int64(3), nil
+	}
+	if decoded.PoolID != expectedPool {
+		return int64(2), nil
+	}
+	f.zset(keys[1])[id] = 0
+	return int64(1), nil
+}
+
+func mirrorControlPoolIndexPrune(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(keys) != len(args) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	poolID := args[0]
+	if poolID == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":idx:pool:"+poolID)
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	for i := 1; i < len(keys); i++ {
+		id := args[i]
+		if id == "" || keys[i] != base+":ent:"+id {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	var pruned int64
+	z := f.zset(keys[0])
+	for i := 1; i < len(keys); i++ {
+		id := args[i]
+		raw, exists := fakeGet(f, keys[i], "payload")
+		stillMember := false
+		if exists && raw != "" {
+			var decoded struct {
+				ID     string `json:"id"`
+				PoolID string `json:"pool_id"`
+			}
+			if err := json.Unmarshal([]byte(raw), &decoded); err == nil && decoded.ID == id && decoded.PoolID == poolID {
+				stillMember = true
+			}
+		}
+		if !stillMember {
+			if _, present := z[id]; present {
+				delete(z, id)
+				pruned++
+			}
+		}
+	}
+	return pruned, nil
+}
+
 func fakeMigrationConcurrencyKeyParts(key string) (string, bool) {
 	prefixEnd := strings.LastIndex(key, ":conc:")
 	if prefixEnd < 0 {
@@ -2054,9 +2130,10 @@ func dlqIndexMemberFromRaw(raw, id string) (string, bool) {
 }
 
 func mirrorControlWebhookDLQPut(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 2 || len(args) != 3 || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || args[0] == "" || args[1] == "" || args[2] == "" {
+	if len(keys) != 3 || len(args) != 3 || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || keys[2] != keys[0]+":idx:ready" || args[0] == "" || args[1] == "" || args[2] == "" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	wasEmpty := len(f.db[keys[0]]) == 0
 	if prev, ok := fakeGet(f, keys[0], args[0]); ok {
 		if prevMember, ok := dlqIndexMemberFromRaw(prev, args[0]); ok && prevMember != args[2] {
 			delete(f.zset(keys[1]), prevMember)
@@ -2064,6 +2141,9 @@ func mirrorControlWebhookDLQPut(f *fakeServer, keys, args []string) (any, *reply
 	}
 	f.hash(keys[0])[args[0]] = args[1]
 	f.zset(keys[1])[args[2]] = 0
+	if wasEmpty {
+		f.hash(keys[2])["v"] = "1"
+	}
 	return int64(1), nil
 }
 
@@ -2100,19 +2180,44 @@ func mirrorControlWebhookDLQUpdate(f *fakeServer, keys, args []string) (any, *re
 }
 
 func mirrorControlWebhookDLQDelete(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 2 || len(args) != 1 || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || args[0] == "" {
+	if len(keys) != 3 || len(args) != 1 || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || keys[2] != keys[0]+":idx:ready" || args[0] == "" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	h := f.hash(keys[0])
 	prev, ok := h[args[0]]
-	if !ok {
-		return int64(0), nil
+	deleted := int64(0)
+	if ok {
+		if prevMember, ok := dlqIndexMemberFromRaw(prev, args[0]); ok {
+			delete(f.zset(keys[1]), prevMember)
+		}
+		delete(h, args[0])
+		deleted = 1
 	}
-	if prevMember, ok := dlqIndexMemberFromRaw(prev, args[0]); ok {
-		delete(f.zset(keys[1]), prevMember)
+	if len(h) == 0 {
+		delete(f.db, keys[2])
 	}
-	delete(h, args[0])
-	return int64(1), nil
+	return deleted, nil
+}
+
+func mirrorControlWebhookDLQBackfill(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) < 1 || (len(args)-1)%2 != 0 || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || keys[2] != keys[0]+":idx:ready" || (args[0] != "0" && args[0] != "1") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	var indexed int64
+	for i := 1; i < len(args); i += 2 {
+		id, member := args[i], args[i+1]
+		if id == "" || member == "" {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		if _, ok := fakeGet(f, keys[0], id); ok {
+			f.zset(keys[1])[member] = 0
+			indexed++
+		}
+	}
+	if args[0] == "1" && len(f.db[keys[0]]) > 0 {
+		f.hash(keys[2])["v"] = "1"
+	}
+	return indexed, nil
 }
 
 func mirrorControlPoolSyncSys(f *fakeServer, keys, args []string) (any, *replyError) {

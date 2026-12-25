@@ -245,6 +245,14 @@ type AuxStore interface {
 	LoadRegistrationsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 	PruneRegistrationStatusIDs(ctx context.Context, status domain.RegistrationStatus, registrationIDs ...string) error
 	BackfillRegistrationStatusIndexes(ctx context.Context, scanLimit int) (redisstore.RegistrationStatusIndexMigrationReport, error)
+	SyncSystemPoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error
+	ListSystemPoolIDs(ctx context.Context, poolID, cursor string, limit int) ([]string, string, error)
+	LoadSystemsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	PruneSystemPoolIDs(ctx context.Context, poolID string, systemIDs ...string) error
+	SyncRulePoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error
+	ListRulePoolIDs(ctx context.Context, poolID, cursor string, limit int) ([]string, string, error)
+	LoadRulesBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	PruneRulePoolIDs(ctx context.Context, poolID string, ruleIDs ...string) error
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;
