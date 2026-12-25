@@ -4,6 +4,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lestrrat-go/jwx/v4/jwt"
 )
 
 // DefaultDenylistMaxEntries bounds in-memory revocation entries when callers do
@@ -91,6 +93,25 @@ func (d *RevocationDenylist) RevokeJTI(jti string, ttl time.Duration) bool {
 	return true
 }
 
+// UnrevokeSubject clears any active revocation entry for sub and reports
+// whether an active entry was removed.
+func (d *RevocationDenylist) UnrevokeSubject(sub string) bool {
+	sub = strings.TrimSpace(sub)
+	if d == nil || sub == "" {
+		return false
+	}
+	now := d.now()
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pruneLocked(now)
+	if _, ok := d.subjects[sub]; !ok {
+		return false
+	}
+	delete(d.subjects, sub)
+	return true
+}
+
 // IsRevoked reports whether either sub or jti is actively revoked at the current time.
 func (d *RevocationDenylist) IsRevoked(sub, jti string) bool {
 	if d == nil {
@@ -113,6 +134,24 @@ func (d *RevocationDenylist) IsRevoked(sub, jti string) bool {
 	if jti != "" {
 		if exp, ok := d.jtis[jti]; ok && now.Before(exp) {
 			return true
+		}
+	}
+	return false
+}
+
+// isTokenRevoked reports whether tok's subject, jti, or OIDC sid claim is
+// actively revoked in the denylist.
+func (d *RevocationDenylist) isTokenRevoked(sub string, tok jwt.Token) bool {
+	if d == nil {
+		return false
+	}
+	jti, _ := tok.JwtID()
+	if d.IsRevoked(sub, jti) {
+		return true
+	}
+	if rawSID, ok := tok.Field("sid"); ok {
+		if sid, ok := rawSID.(string); ok && sid != "" {
+			return d.IsRevoked("", sid)
 		}
 	}
 	return false

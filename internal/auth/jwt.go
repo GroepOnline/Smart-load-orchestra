@@ -455,11 +455,8 @@ func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Pr
 	if err != nil {
 		return nil, err
 	}
-	if v.cfg.Denylist != nil {
-		jti, _ := tok.JwtID()
-		if v.cfg.Denylist.IsRevoked(sub, jti) {
-			return nil, fmt.Errorf("%w", ErrTokenRevoked)
-		}
+	if v.cfg.Denylist != nil && v.cfg.Denylist.isTokenRevoked(sub, tok) {
+		return nil, fmt.Errorf("%w", ErrTokenRevoked)
 	}
 	return &Principal{
 		Subject:   sub,

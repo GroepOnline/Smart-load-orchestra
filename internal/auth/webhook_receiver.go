@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -38,6 +39,8 @@ type LifecycleWebhookConfig struct {
 	MaxTimestampSkew time.Duration
 	// ReplayCacheMaxEntries bounds tracked webhook-id entries (defaults to 2048).
 	ReplayCacheMaxEntries int
+	// Logger optionally receives structured telemetry for verified lifecycle events.
+	Logger *slog.Logger
 	// Now optionally overrides the clock for tests.
 	Now func() time.Time
 }
@@ -99,12 +102,18 @@ func decodeWebhookSecret(secret string) ([]byte, error) {
 	}
 	if strings.HasPrefix(trimmed, whsecPrefix) {
 		raw := strings.TrimPrefix(trimmed, whsecPrefix)
+		if raw == "" {
+			return nil, errors.New("empty base64 webhook secret")
+		}
 		b, err := base64.StdEncoding.DecodeString(raw)
 		if err != nil {
 			b, err = base64.RawStdEncoding.DecodeString(raw)
 			if err != nil {
 				return nil, fmt.Errorf("invalid base64 webhook secret: %w", err)
 			}
+		}
+		if len(b) == 0 {
+			return nil, errors.New("empty decoded webhook secret")
 		}
 		return b, nil
 	}
@@ -185,22 +194,52 @@ func matchesStandardWebhookSignature(signedPayload string, candidates [][]byte, 
 }
 
 type lifecycleWebhookPayload struct {
-	Type string `json:"type"`
-	Data struct {
-		AccountID string `json:"accountId"`
-		Subject   string `json:"subject"`
-		Sub       string `json:"sub"`
-		JTI       string `json:"jti"`
-	} `json:"data"`
+	EventType    string   `json:"event_type"`
+	EventID      string   `json:"event_id"`
+	ApprovalID   string   `json:"approval_id"`
+	Plane        string   `json:"plane"`
+	Environment  string   `json:"environment"`
+	SubjectID    string   `json:"subject_id"`
+	ActorID      string   `json:"actor_id"`
+	SessionID    string   `json:"session_id"`
+	GrantID      string   `json:"grant_id"`
+	ConnectionID string   `json:"connection_id"`
+	GroupID      string   `json:"group_id"`
+	GroupName    string   `json:"group_name"`
+	Groups       []string `json:"groups"`
+	Reason       string   `json:"reason"`
+	DispatchedAt string   `json:"dispatched_at"`
+}
+
+type lifecycleRevocationResult struct {
+	action  string
+	revoked bool
+	cleared bool
+	ok      bool
+}
+
+func validateWebhookSecrets(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("auth: at least one webhook secret is required")
+	}
+	secrets := make([]string, 0, len(raw))
+	for i, s := range raw {
+		if _, err := decodeWebhookSecret(s); err != nil {
+			return nil, fmt.Errorf("auth: invalid webhook secret at index %d: %w", i, err)
+		}
+		secrets = append(secrets, strings.TrimSpace(s))
+	}
+	return secrets, nil
 }
 
 // NewLifecycleWebhookHandler returns an http.Handler that verifies Standard
 // Webhooks v1 HMAC-SHA256 signatures (with dual-secret rotation and bounded
-// webhook-id replay protection) and records revoked subjects/JTIs into the
-// configured RevocationDenylist.
+// webhook-id replay protection) and applies verified chefgroep-auth identity
+// lifecycle events to the configured RevocationDenylist.
 func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error) {
-	if len(cfg.Secrets) == 0 {
-		return nil, errors.New("auth: at least one webhook secret is required")
+	secrets, err := validateWebhookSecrets(cfg.Secrets)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.Denylist == nil {
 		return nil, errors.New("auth: revocation denylist is required")
@@ -216,7 +255,6 @@ func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	secrets := append([]string(nil), cfg.Secrets...)
 	replay := newWebhookReplayStore(cfg.ReplayCacheMaxEntries, max(2*maxSkew, defaultWebhookReplayTTL))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -240,18 +278,26 @@ func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error
 			http.Error(w, "invalid json", http.StatusBadRequest)
 			return
 		}
-		revoked, ok := applyLifecycleRevocation(cfg.Denylist, cfg.RevocationTTL, payload)
-		if !ok {
+		payload.EventType = strings.TrimSpace(payload.EventType)
+		if payload.EventType == "" {
+			http.Error(w, "missing event_type", http.StatusBadRequest)
+			return
+		}
+		result := applyLifecycleRevocation(cfg.Denylist, cfg.RevocationTTL, payload)
+		if !result.ok {
 			replay.forget(webhookID)
 			http.Error(w, "revocation denylist at capacity", http.StatusServiceUnavailable)
 			return
 		}
+		logLifecycleWebhookEvent(r, cfg.Logger, webhookID, payload, result)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":         true,
-			"event_type": payload.Type,
-			"revoked":    revoked,
+			"event_type": payload.EventType,
+			"action":     result.action,
+			"revoked":    result.revoked,
+			"cleared":    result.cleared,
 		})
 	}), nil
 }
@@ -260,35 +306,62 @@ func applyLifecycleRevocation(
 	denylist *RevocationDenylist,
 	ttl time.Duration,
 	payload lifecycleWebhookPayload,
-) (bool, bool) {
-	switch payload.Type {
-	case "account.suspended", "session.revoked", "grant.revoked", "group.membership_changed":
+) lifecycleRevocationResult {
+	switch payload.EventType {
+	case "account.suspended", "group.membership_changed":
+		return revokeIdentifiers(denylist, ttl, payload.SubjectID, "")
+	case "session.revoked":
+		return revokeIdentifiers(denylist, ttl, payload.SubjectID, payload.SessionID)
+	case "grant.revoked":
+		return revokeIdentifiers(denylist, ttl, payload.SubjectID, payload.GrantID)
+	case "account.resumed":
+		cleared := denylist.UnrevokeSubject(payload.SubjectID)
+		return lifecycleRevocationResult{action: "resumed", cleared: cleared, ok: true}
+	case "group.created", "group.updated", "group.removed":
+		return lifecycleRevocationResult{action: "acknowledged", ok: true}
 	default:
-		return false, true
+		return lifecycleRevocationResult{action: "ignored", ok: true}
 	}
-	sub := firstNonEmptyString(payload.Data.Subject, payload.Data.Sub, payload.Data.AccountID)
-	jti := strings.TrimSpace(payload.Data.JTI)
+}
+
+func revokeIdentifiers(denylist *RevocationDenylist, ttl time.Duration, subjectID, tokenID string) lifecycleRevocationResult {
+	sub := strings.TrimSpace(subjectID)
+	tokID := strings.TrimSpace(tokenID)
 	revoked := false
 	if sub != "" {
 		if !denylist.RevokeSubject(sub, ttl) {
-			return false, false
+			return lifecycleRevocationResult{ok: false}
 		}
 		revoked = true
 	}
-	if jti != "" {
-		if !denylist.RevokeJTI(jti, ttl) {
-			return false, false
+	if tokID != "" {
+		if !denylist.RevokeJTI(tokID, ttl) {
+			return lifecycleRevocationResult{ok: false}
 		}
 		revoked = true
 	}
-	return revoked, true
+	return lifecycleRevocationResult{action: "revoked", revoked: revoked, ok: true}
 }
 
-func firstNonEmptyString(vals ...string) string {
-	for _, v := range vals {
-		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			return trimmed
-		}
+func logLifecycleWebhookEvent(r *http.Request, logger *slog.Logger, webhookID string, payload lifecycleWebhookPayload, result lifecycleRevocationResult) {
+	if logger == nil {
+		return
 	}
-	return ""
+	level := slog.LevelInfo
+	if result.action == "ignored" {
+		level = slog.LevelWarn
+	}
+	logger.LogAttrs(r.Context(), level, "auth lifecycle webhook processed",
+		slog.String("webhook_id", webhookID),
+		slog.String("event_type", payload.EventType),
+		slog.String("event_id", strings.TrimSpace(payload.EventID)),
+		slog.String("action", result.action),
+		slog.Bool("revoked", result.revoked),
+		slog.Bool("cleared", result.cleared),
+		slog.String("subject_id", strings.TrimSpace(payload.SubjectID)),
+		slog.String("session_id", strings.TrimSpace(payload.SessionID)),
+		slog.String("grant_id", strings.TrimSpace(payload.GrantID)),
+		slog.String("group_id", strings.TrimSpace(payload.GroupID)),
+		slog.Int("group_count", len(payload.Groups)),
+	)
 }

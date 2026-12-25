@@ -1,12 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -395,7 +401,7 @@ func TestControlAuthenticatorIntrospectSecretFileAndValidation(t *testing.T) {
 		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", secretPath)
 		t.Setenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD", "client_secret_post")
 
-		authn, err := controlAuthenticator(cfg)
+		authn, err := controlAuthenticator(cfg, nil)
 		if err != nil {
 			t.Fatalf("controlAuthenticator: %v", err)
 		}
@@ -415,7 +421,7 @@ func TestControlAuthenticatorIntrospectSecretFileAndValidation(t *testing.T) {
 		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "")
 		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", filepath.Join(t.TempDir(), "does-not-exist"))
 		t.Setenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD", "")
-		if _, err := controlAuthenticator(cfg); err == nil {
+		if _, err := controlAuthenticator(cfg, nil); err == nil {
 			t.Fatal("expected error for missing CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE")
 		}
 	})
@@ -430,7 +436,7 @@ func TestControlAuthenticatorIntrospectSecretFileAndValidation(t *testing.T) {
 		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "")
 		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", secretPath)
 		t.Setenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD", "")
-		if _, err := controlAuthenticator(cfg); err == nil {
+		if _, err := controlAuthenticator(cfg, nil); err == nil {
 			t.Fatal("expected error for empty CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE")
 		}
 	})
@@ -441,13 +447,13 @@ func TestControlAuthenticatorIntrospectSecretFileAndValidation(t *testing.T) {
 		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "")
 		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", "")
 		t.Setenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD", "")
-		if _, err := controlAuthenticator(cfg); err == nil {
+		if _, err := controlAuthenticator(cfg, nil); err == nil {
 			t.Fatal("expected error for client_id without secret")
 		}
 
 		t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "sec")
 		t.Setenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD", "private_key_jwt")
-		if _, err := controlAuthenticator(cfg); err == nil {
+		if _, err := controlAuthenticator(cfg, nil); err == nil {
 			t.Fatal("expected error for unsupported CHEF_AUTH_INTROSPECT_AUTH_METHOD")
 		}
 	})
@@ -639,7 +645,7 @@ func TestTelemetryPlaneSecretConfigValidation(t *testing.T) {
 	if err := validateControlPlaneFile(badBinding); err == nil {
 		t.Fatal("expected error for empty webhook_secret_binding")
 	}
-	if _, _, err := buildTelemetryPlaneRuntime("../../configs/control-plane.json", nil); err == nil {
+	if _, _, err := buildTelemetryPlaneRuntime("../../configs/control-plane.json", nil, nil); err == nil {
 		t.Fatal("expected error for nil Valkey pin in buildTelemetryPlaneRuntime")
 	}
 }
@@ -679,7 +685,7 @@ func TestControlPlaneDualAudienceAndRequireScopeAuthorization(t *testing.T) {
 	t.Setenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL", jwksSrv.URL)
 	t.Setenv("CHEF_AUTH_INTROSPECT_URL", "")
 
-	authn, err := controlAuthenticator(cfg)
+	authn, err := controlAuthenticator(cfg, nil)
 	if err != nil {
 		t.Fatalf("controlAuthenticator: %v", err)
 	}
@@ -801,14 +807,14 @@ func TestNodeAndTelemetryPlanesEnforceWAFBodyAndRateLimits(t *testing.T) {
 	}
 
 	tightCfg := writeWAFVariant(32, 2, 60000)
-	nodeRT, err := buildNodePlaneRuntime(tightCfg, failingControlSlotPin{}, validTestContract(), nil)
+	nodeRT, err := buildNodePlaneRuntime(tightCfg, failingControlSlotPin{}, validTestContract(), nil, nil)
 	if err != nil {
 		t.Fatalf("buildNodePlaneRuntime: %v", err)
 	}
 	if nodeRT.closer != nil {
 		t.Cleanup(func() { _ = nodeRT.closer.Close() })
 	}
-	telemetryHandler, telemetryCloser, err := buildTelemetryPlaneRuntime(tightCfg, failingControlSlotPin{})
+	telemetryHandler, telemetryCloser, err := buildTelemetryPlaneRuntime(tightCfg, failingControlSlotPin{}, nil)
 	if err != nil {
 		t.Fatalf("buildTelemetryPlaneRuntime: %v", err)
 	}
@@ -867,10 +873,287 @@ func TestNodeAndTelemetryPlanesEnforceWAFBodyAndRateLimits(t *testing.T) {
 
 	// Invalid WAF rate limit config must fail closed on both planes.
 	badRateCfg := writeWAFVariant(32, 0, 60000)
-	if _, err := buildNodePlaneRuntime(badRateCfg, failingControlSlotPin{}, validTestContract(), nil); err == nil {
+	if _, err := buildNodePlaneRuntime(badRateCfg, failingControlSlotPin{}, validTestContract(), nil, nil); err == nil {
 		t.Fatal("buildNodePlaneRuntime accepted zero WAF rate_limit_requests")
 	}
-	if _, _, err := buildTelemetryPlaneRuntime(badRateCfg, failingControlSlotPin{}); err == nil {
+	if _, _, err := buildTelemetryPlaneRuntime(badRateCfg, failingControlSlotPin{}, nil); err == nil {
 		t.Fatal("buildTelemetryPlaneRuntime accepted zero WAF rate_limit_requests")
 	}
+}
+
+func signServerWebhook(t *testing.T, id string, ts int64, body []byte, secret string) http.Header {
+	t.Helper()
+	rawKey, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
+	if err != nil {
+		t.Fatalf("decode test webhook secret: %v", err)
+	}
+	tsStr := strconv.FormatInt(ts, 10)
+	mac := hmac.New(sha256.New, rawKey)
+	_, _ = mac.Write([]byte(id + "." + tsStr + "." + string(body)))
+	h := http.Header{}
+	h.Set("webhook-id", id)
+	h.Set("webhook-timestamp", tsStr)
+	h.Set("webhook-signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	return h
+}
+
+func TestControlAndNodePlanesEnforceSharedDenylistAcrossAllLifecycleEvents(t *testing.T) {
+	jwksSrv, priv := controlTestJWKS(t)
+
+	newSecret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("chef-server-new-webhook-secret!!"))
+	oldSecret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("chef-server-old-webhook-secret!!"))
+
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_ISSUER", "https://auth.chefgroep.online")
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL", jwksSrv.URL)
+	t.Setenv("CHEF_AUTH_INTROSPECT_URL", "")
+	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS", newSecret+","+oldSecret)
+	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRET", "")
+	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", "")
+
+	controlCfgPath := filepath.Join("..", "..", "configs", "control-plane.json")
+	schemaDir := filepath.Join("..", "..", "schemas")
+	contract := validTestContract()
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	handlers, err := buildPlaneHandlers([]string{"control", "node"}, controlCfgPath, schemaDir, failingControlSlotPin{}, logger, contract)
+	if err != nil {
+		t.Fatalf("buildPlaneHandlers: %v", err)
+	}
+	t.Cleanup(handlers.Close)
+	if handlers.denylist == nil {
+		t.Fatal("expected buildPlaneHandlers to initialize shared denylist")
+	}
+	if handlers.lifecycleWebhook == nil {
+		t.Fatal("expected buildPlaneHandlers to initialize lifecycleWebhook handler")
+	}
+
+	mux := http.NewServeMux()
+	mountLifecycleWebhook(mux, handlers)
+	if err := mountPlanes(mux, []string{"control", "node"}, handlers); err != nil {
+		t.Fatalf("mountPlanes: %v", err)
+	}
+
+	// Non-POST requests to the dedicated webhook route return 405 rather than falling through to control plane auth.
+	getRec := httptest.NewRecorder()
+	mux.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, lifecycleWebhookRoute, nil))
+	if getRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET %s status = %d; want 405", lifecycleWebhookRoute, getRec.Code)
+	}
+
+	cfg, err := loadControlPlaneFile(controlCfgPath)
+	if err != nil {
+		t.Fatalf("loadControlPlaneFile: %v", err)
+	}
+	nodeAuth, err := nodePlaneAuthenticator(cfg, contract, handlers.denylist)
+	if err != nil {
+		t.Fatalf("nodePlaneAuthenticator: %v", err)
+	}
+
+	now := time.Now().UTC()
+	mintToken := func(sub, jti, sid string) string {
+		t.Helper()
+		return signedControlJWT(t, priv, func(b *jwt.Builder) *jwt.Builder {
+			b = b.Subject(sub).
+				JwtID(jti).
+				Issuer("https://auth.chefgroep.online").
+				Audience([]string{"https://orchestra.chefgroep.online"}).
+				IssuedAt(now).
+				Expiration(now.Add(5*time.Minute)).
+				Claim("scope", "control:read")
+			if sid != "" {
+				b = b.Claim("sid", sid)
+			}
+			return b
+		})
+	}
+
+	callControl := func(tok string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/v1/control/meta/capabilities", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	verifyNode := func(sub, tok string) error {
+		req := httptest.NewRequest(http.MethodPost, "/v1/node/sys/"+sub+"/heartbeat", nil)
+		req.SetPathValue("sysId", sub)
+		_, err := nodeAuth.Authenticate(t.Context(), req, tok)
+		return err
+	}
+
+	deliverFixture := func(eventType, msgID, secret string) {
+		t.Helper()
+		fixturePath := filepath.Join("..", "..", "internal", "auth", "testdata", "lifecycle_webhooks", eventType+".json")
+		body, err := os.ReadFile(fixturePath)
+		if err != nil {
+			t.Fatalf("read golden fixture %s: %v", fixturePath, err)
+		}
+		req := httptest.NewRequest(http.MethodPost, lifecycleWebhookRoute, bytes.NewReader(body))
+		req.Header = signServerWebhook(t, msgID, now.Unix(), body, secret)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: webhook status = %d body=%s; want 200", eventType, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 1. account.suspended (signed with oldSecret to verify dual-secret rotation): rejects on both control and node planes.
+	acctTok := mintToken("acct_lifecycle_1", "jti_acct_1", "")
+	if rec := callControl(acctTok); rec.Code == http.StatusUnauthorized {
+		t.Fatalf("expected control plane token to pass before suspension, got 401: %s", rec.Body.String())
+	}
+	if err := verifyNode("acct_lifecycle_1", acctTok); err != nil {
+		t.Fatalf("expected node plane token to pass before suspension, got %v", err)
+	}
+
+	deliverFixture("account.suspended", "msg_srv_1", oldSecret)
+
+	if rec := callControl(acctTok); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "token_revoked") {
+		t.Fatalf("control plane after account.suspended: status=%d body=%s; want 401 token_revoked", rec.Code, rec.Body.String())
+	}
+	if err := verifyNode("acct_lifecycle_1", acctTok); !errors.Is(err, auth.ErrTokenRevoked) {
+		t.Fatalf("node plane after account.suspended: err=%v; want ErrTokenRevoked", err)
+	}
+
+	// 2. account.resumed (signed with newSecret): clears subject revocation on both planes.
+	deliverFixture("account.resumed", "msg_srv_2", newSecret)
+
+	freshAcctTok := mintToken("acct_lifecycle_1", "jti_acct_2", "")
+	if rec := callControl(freshAcctTok); rec.Code == http.StatusUnauthorized {
+		t.Fatalf("control plane after account.resumed: unexpected 401: %s", rec.Body.String())
+	}
+	if err := verifyNode("acct_lifecycle_1", freshAcctTok); err != nil {
+		t.Fatalf("node plane after account.resumed: err=%v; want nil", err)
+	}
+
+	// 3. session.revoked: rejects subject and sid on both planes.
+	deliverFixture("session.revoked", "msg_srv_3", newSecret)
+	sessionTok := mintToken("acct_session_1", "jti_sess_1", "")
+	if rec := callControl(sessionTok); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "token_revoked") {
+		t.Fatalf("control plane after session.revoked: status=%d body=%s; want 401 token_revoked", rec.Code, rec.Body.String())
+	}
+	if err := verifyNode("acct_session_1", sessionTok); !errors.Is(err, auth.ErrTokenRevoked) {
+		t.Fatalf("node plane after session.revoked: err=%v; want ErrTokenRevoked", err)
+	}
+	sidTok := mintToken("acct_sid_only", "jti_sid_only", "sess_lifecycle_1")
+	if err := verifyNode("acct_sid_only", sidTok); !errors.Is(err, auth.ErrTokenRevoked) {
+		t.Fatalf("node plane sid after session.revoked: err=%v; want ErrTokenRevoked", err)
+	}
+
+	// 4. grant.revoked: rejects subject and grant_id on both planes.
+	deliverFixture("grant.revoked", "msg_srv_4", newSecret)
+	grantTok := mintToken("acct_grant_1", "jti_grant_1", "")
+	if rec := callControl(grantTok); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "token_revoked") {
+		t.Fatalf("control plane after grant.revoked: status=%d body=%s; want 401 token_revoked", rec.Code, rec.Body.String())
+	}
+	if err := verifyNode("acct_grant_1", grantTok); !errors.Is(err, auth.ErrTokenRevoked) {
+		t.Fatalf("node plane after grant.revoked: err=%v; want ErrTokenRevoked", err)
+	}
+
+	// 5. group.membership_changed: rejects subject on both planes.
+	deliverFixture("group.membership_changed", "msg_srv_5", newSecret)
+	groupTok := mintToken("acct_group_1", "jti_grp_1", "")
+	if rec := callControl(groupTok); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "token_revoked") {
+		t.Fatalf("control plane after group.membership_changed: status=%d body=%s; want 401 token_revoked", rec.Code, rec.Body.String())
+	}
+	if err := verifyNode("acct_group_1", groupTok); !errors.Is(err, auth.ErrTokenRevoked) {
+		t.Fatalf("node plane after group.membership_changed: err=%v; want ErrTokenRevoked", err)
+	}
+
+	// 6-8. group.created, group.updated, group.removed: acknowledged cleanly with telemetry.
+	for i, eventType := range []string{"group.created", "group.updated", "group.removed"} {
+		deliverFixture(eventType, fmt.Sprintf("msg_srv_grp_%d", i), newSecret)
+		if !strings.Contains(logBuf.String(), `"event_type":"`+eventType+`"`) {
+			t.Fatalf("missing structured log for %s: %s", eventType, logBuf.String())
+		}
+	}
+}
+
+func TestLifecycleWebhookStartupConfigAndFailClosed(t *testing.T) {
+	controlCfgPath := filepath.Join("..", "..", "configs", "control-plane.json")
+	cfg, err := loadControlPlaneFile(controlCfgPath)
+	if err != nil {
+		t.Fatalf("loadControlPlaneFile: %v", err)
+	}
+	contract := validTestContract()
+	contract.NodeJWTMaxTTLSec = 900
+	if got := lifecycleWebhookRevocationTTL(cfg, contract); got != 900*time.Second {
+		t.Fatalf("lifecycleWebhookRevocationTTL = %s; want 900s", got)
+	}
+
+	denylist := auth.NewRevocationDenylist(16, nil)
+
+	// Unset env vars disable the receiver cleanly.
+	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS", "")
+	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRET", "")
+	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", "")
+	h, err := buildLifecycleWebhookHandlerFromPath(controlCfgPath, contract, denylist, nil)
+	if err != nil || h != nil {
+		t.Fatalf("unset webhook env: handler=%v err=%v; want (nil, nil)", h, err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	attrsDisabled := listeningAttrs(ln, serverConfig{planes: []string{"control"}}, false, false)
+	if !hasSlogBoolAttr(attrsDisabled, "lifecycle_webhook", false) {
+		t.Fatalf("expected lifecycle_webhook=false in listeningAttrs, got %v", attrsDisabled)
+	}
+
+	// Secrets file succeeds and startup attributes report enabled + path.
+	secretFile := filepath.Join(t.TempDir(), "webhook.secrets")
+	validSecret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("file-loaded-webhook-secret-32byt"))
+	if err := os.WriteFile(secretFile, []byte(validSecret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", secretFile)
+	h, err = buildLifecycleWebhookHandlerFromPath(controlCfgPath, contract, denylist, nil)
+	if err != nil || h == nil {
+		t.Fatalf("valid secrets file: handler=%v err=%v; want non-nil handler", h, err)
+	}
+	attrsEnabled := listeningAttrs(ln, serverConfig{
+		planes:   []string{"control"},
+		handlers: planeHandlers{lifecycleWebhook: h},
+	}, false, false)
+	if !hasSlogBoolAttr(attrsEnabled, "lifecycle_webhook", true) {
+		t.Fatalf("expected lifecycle_webhook=true in listeningAttrs, got %v", attrsEnabled)
+	}
+
+	// Invalid configurations must fail closed at startup.
+	badCases := []struct {
+		name  string
+		env   string
+		value string
+	}{
+		{name: "invalid base64", env: "CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS", value: "whsec_!!!invalid!!!"},
+		{name: "empty whsec", env: "CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS", value: "whsec_"},
+		{name: "empty comma segment", env: "CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS", value: validSecret + ","},
+		{name: "blank single secret", env: "CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRET", value: "   "},
+		{name: "missing secrets file", env: "CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", value: filepath.Join(t.TempDir(), "missing")},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS", "")
+			t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRET", "")
+			t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", "")
+			t.Setenv(tc.env, tc.value)
+			if _, err := buildLifecycleWebhookHandlerFromPath(controlCfgPath, contract, denylist, nil); err == nil {
+				t.Fatalf("%s: expected startup error, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func hasSlogBoolAttr(attrs []slog.Attr, key string, want bool) bool {
+	for _, a := range attrs {
+		if a.Key == key && a.Value.Kind() == slog.KindBool && a.Value.Bool() == want {
+			return true
+		}
+	}
+	return false
 }

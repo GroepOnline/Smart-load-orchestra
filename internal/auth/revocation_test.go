@@ -9,10 +9,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -125,7 +129,7 @@ func TestOfflineJWTRejectedAfterAccountSuspendedWebhook(t *testing.T) {
 	}
 
 	// Deliver account.suspended signed with oldSecret (dual-secret rotation).
-	body := []byte(`{"type":"account.suspended","data":{"accountId":"acct_suspended_1"}}`)
+	body := []byte(`{"event_type":"account.suspended","event_id":"id_1","subject_id":"acct_suspended_1"}`)
 	req := httptest.NewRequest(http.MethodPost, "/webhooks/auth-lifecycle", bytes.NewReader(body))
 	req.Header = signSLOStandardWebhook(t, "msg_slo_1", now.Unix(), body, oldSecret)
 	rec := httptest.NewRecorder()
@@ -153,7 +157,7 @@ func TestOfflineJWTRejectedAfterAccountSuspendedWebhook(t *testing.T) {
 	}
 
 	// Invalid signature must be rejected with 401 and must not mutate denylist.
-	badBody := []byte(`{"type":"account.suspended","data":{"accountId":"acct_innocent"}}`)
+	badBody := []byte(`{"event_type":"account.suspended","event_id":"id_bad","subject_id":"acct_innocent"}`)
 	badReq := httptest.NewRequest(http.MethodPost, "/webhooks/auth-lifecycle", bytes.NewReader(badBody))
 	badReq.Header = signSLOStandardWebhook(t, "msg_slo_bad", now.Unix(), badBody, "whsec_d3Jvbmctc2VjcmV0")
 	badRec := httptest.NewRecorder()
@@ -304,14 +308,14 @@ func TestLifecycleWebhookRejectsWhenDenylistFullAndAllowsRetry(t *testing.T) {
 	}
 
 	// Fill the 1-entry denylist with an active subject revocation.
-	body1 := []byte(`{"type":"account.suspended","data":{"accountId":"acct_1"}}`)
+	body1 := []byte(`{"event_type":"account.suspended","event_id":"id_full_1","subject_id":"acct_1"}`)
 	if rec := deliver("msg_full_1", body1); rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for msg_full_1, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// A second subject revocation with equal TTL cannot be admitted: the handler
 	// must fail closed with 503 instead of returning 200 with revoked=true.
-	body2 := []byte(`{"type":"account.suspended","data":{"accountId":"acct_2"}}`)
+	body2 := []byte(`{"event_type":"account.suspended","event_id":"id_full_2","subject_id":"acct_2"}`)
 	if rec := deliver("msg_full_2", body2); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 when denylist is full, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -319,8 +323,8 @@ func TestLifecycleWebhookRejectsWhenDenylistFullAndAllowsRetry(t *testing.T) {
 		t.Fatal("expected acct_1 to remain revoked and acct_2 not revoked on 503")
 	}
 
-	// A JTI revocation must also return 503 rather than evicting acct_1.
-	bodyJTI := []byte(`{"type":"session.revoked","data":{"jti":"jti_blocked"}}`)
+	// A JTI/session revocation must also return 503 rather than evicting acct_1.
+	bodyJTI := []byte(`{"event_type":"session.revoked","event_id":"id_full_jti","session_id":"jti_blocked"}`)
 	if rec := deliver("msg_full_jti", bodyJTI); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 for JTI when denylist is full of subjects, got %d", rec.Code)
 	}
@@ -361,7 +365,7 @@ func TestLifecycleWebhookReplayCacheFailClosedAtCapacity(t *testing.T) {
 	}
 
 	deliver := func(id, acct string) *httptest.ResponseRecorder {
-		body := []byte(fmt.Sprintf(`{"type":"account.suspended","data":{"accountId":%q}}`, acct))
+		body := []byte(fmt.Sprintf(`{"event_type":"account.suspended","event_id":"id_%s","subject_id":%q}`, id, acct))
 		req := httptest.NewRequest(http.MethodPost, "/webhooks/auth-lifecycle", bytes.NewReader(body))
 		req.Header = signSLOStandardWebhook(t, id, now.Unix(), body, secret)
 		rec := httptest.NewRecorder()
@@ -395,5 +399,270 @@ func TestLifecycleWebhookReplayCacheFailClosedAtCapacity(t *testing.T) {
 	}
 	if !denylist.IsRevoked("acct_3", "") {
 		t.Fatal("expected acct_3 to be revoked once replay cache pruned expired entries")
+	}
+}
+
+func TestLifecycleWebhookGoldenFixturesAllEightEvents(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ecdsa key: %v", err)
+	}
+	privKey, err := jwk.Import[jwk.Key](priv)
+	if err != nil {
+		t.Fatalf("import priv key: %v", err)
+	}
+	_ = privKey.Set(jwk.KeyIDKey, "slo-golden-k1")
+	_ = privKey.Set(jwk.AlgorithmKey, jwa.ES256())
+	pubKey, err := privKey.PublicKey()
+	if err != nil {
+		t.Fatalf("public key: %v", err)
+	}
+	set := jwk.NewSet()
+	if err := set.AddKey(pubKey); err != nil {
+		t.Fatalf("add pub key: %v", err)
+	}
+
+	denylist := NewRevocationDenylist(128, nowFn)
+	verifier, err := NewVerifier(
+		KeySetSourceFunc(func(context.Context) (jwk.Set, error) { return set, nil }),
+		VerifierConfig{
+			Issuer:             "https://auth.chefgroep.online",
+			Audience:           "https://orchestra.chefgroep.online",
+			MaxTokenTTL:        10 * time.Minute,
+			KeyRefresh:         5 * time.Minute,
+			MinRefreshInterval: time.Second,
+			Denylist:           denylist,
+			Now:                nowFn,
+		},
+	)
+	if err != nil {
+		t.Fatalf("NewVerifier: %v", err)
+	}
+
+	mintToken := func(sub, jti, sid string) string {
+		t.Helper()
+		b := jwt.NewBuilder().
+			Issuer("https://auth.chefgroep.online").
+			Audience([]string{"https://orchestra.chefgroep.online"}).
+			Subject(sub).
+			JwtID(jti).
+			IssuedAt(now).
+			Expiration(now.Add(5 * time.Minute))
+		if sid != "" {
+			b = b.Claim("sid", sid)
+		}
+		tok, err := b.Build()
+		if err != nil {
+			t.Fatalf("build token: %v", err)
+		}
+		hdrs := jws.NewHeaders()
+		_ = hdrs.Set(jws.KeyIDKey, "slo-golden-k1")
+		signed, err := jwt.Sign(tok, jwt.WithKey(jwa.ES256(), privKey, jws.WithProtectedHeaders(hdrs)))
+		if err != nil {
+			t.Fatalf("sign token: %v", err)
+		}
+		return string(signed)
+	}
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("slo-golden-webhook-secret-32byte"))
+	whHandler, err := NewLifecycleWebhookHandler(LifecycleWebhookConfig{
+		Secrets:       []string{secret},
+		Denylist:      denylist,
+		RevocationTTL: 10 * time.Minute,
+		Logger:        logger,
+		Now:           nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewLifecycleWebhookHandler: %v", err)
+	}
+
+	deliverFixture := func(eventType, msgID string) map[string]any {
+		t.Helper()
+		fixturePath := filepath.Join("testdata", "lifecycle_webhooks", eventType+".json")
+		body, err := os.ReadFile(fixturePath)
+		if err != nil {
+			t.Fatalf("read fixture %s: %v", fixturePath, err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/control/webhooks/auth-lifecycle", bytes.NewReader(body))
+		req.Header = signSLOStandardWebhook(t, msgID, now.Unix(), body, secret)
+		rec := httptest.NewRecorder()
+		whHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d: %s", eventType, rec.Code, rec.Body.String())
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("%s: decode response: %v", eventType, err)
+		}
+		if resp["event_type"] != eventType {
+			t.Fatalf("%s: response event_type = %v", eventType, resp["event_type"])
+		}
+		return resp
+	}
+
+	// 1. account.suspended -> rejects subject JWT immediately.
+	suspendedTok := mintToken("acct_lifecycle_1", "jti_susp_1", "")
+	if _, err := verifier.Verify(context.Background(), suspendedTok, "acct_lifecycle_1"); err != nil {
+		t.Fatalf("initial verify failed: %v", err)
+	}
+	resp := deliverFixture("account.suspended", "msg_golden_1")
+	if resp["revoked"] != true || resp["action"] != "revoked" {
+		t.Fatalf("account.suspended response = %v", resp)
+	}
+	if _, err := verifier.Verify(context.Background(), suspendedTok, "acct_lifecycle_1"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("expected ErrTokenRevoked after account.suspended, got %v", err)
+	}
+
+	// 2. account.resumed -> clears subject revocation so fresh tokens pass.
+	resp = deliverFixture("account.resumed", "msg_golden_2")
+	if resp["cleared"] != true || resp["action"] != "resumed" || resp["revoked"] != false {
+		t.Fatalf("account.resumed response = %v", resp)
+	}
+	resumedTok := mintToken("acct_lifecycle_1", "jti_resumed_1", "")
+	if _, err := verifier.Verify(context.Background(), resumedTok, "acct_lifecycle_1"); err != nil {
+		t.Fatalf("expected resumed account token to pass, got %v", err)
+	}
+
+	// 3. session.revoked -> rejects subject and tokens carrying revoked sid/jti.
+	resp = deliverFixture("session.revoked", "msg_golden_3")
+	if resp["revoked"] != true || resp["action"] != "revoked" {
+		t.Fatalf("session.revoked response = %v", resp)
+	}
+	sessionSubTok := mintToken("acct_session_1", "jti_other", "")
+	if _, err := verifier.Verify(context.Background(), sessionSubTok, "acct_session_1"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("expected ErrTokenRevoked for session.revoked subject, got %v", err)
+	}
+	sessionSIDTok := mintToken("acct_other_user", "jti_other_2", "sess_lifecycle_1")
+	if _, err := verifier.Verify(context.Background(), sessionSIDTok, "acct_other_user"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("expected ErrTokenRevoked for token with revoked sid, got %v", err)
+	}
+
+	// 4. grant.revoked -> rejects subject and grant_id token.
+	resp = deliverFixture("grant.revoked", "msg_golden_4")
+	if resp["revoked"] != true || resp["action"] != "revoked" {
+		t.Fatalf("grant.revoked response = %v", resp)
+	}
+	grantSubTok := mintToken("acct_grant_1", "jti_grant_other", "")
+	if _, err := verifier.Verify(context.Background(), grantSubTok, "acct_grant_1"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("expected ErrTokenRevoked for grant.revoked subject, got %v", err)
+	}
+	grantJTITok := mintToken("acct_other_grant", "grant_lifecycle_1", "")
+	if _, err := verifier.Verify(context.Background(), grantJTITok, "acct_other_grant"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("expected ErrTokenRevoked for grant.revoked grant_id, got %v", err)
+	}
+
+	// 5. group.membership_changed -> revokes subject_id so stale claims are rejected.
+	resp = deliverFixture("group.membership_changed", "msg_golden_5")
+	if resp["revoked"] != true || resp["action"] != "revoked" {
+		t.Fatalf("group.membership_changed response = %v", resp)
+	}
+	groupMemberTok := mintToken("acct_group_1", "jti_grp_1", "")
+	if _, err := verifier.Verify(context.Background(), groupMemberTok, "acct_group_1"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("expected ErrTokenRevoked for group.membership_changed subject, got %v", err)
+	}
+
+	// 6-8. group.created, group.updated, group.removed -> explicitly acknowledged with structured telemetry.
+	for i, eventType := range []string{"group.created", "group.updated", "group.removed"} {
+		resp = deliverFixture(eventType, fmt.Sprintf("msg_golden_grp_%d", i))
+		if resp["action"] != "acknowledged" || resp["revoked"] != false {
+			t.Fatalf("%s response = %v; want action=acknowledged revoked=false", eventType, resp)
+		}
+		if !strings.Contains(logBuf.String(), `"event_type":"`+eventType+`"`) || !strings.Contains(logBuf.String(), `"action":"acknowledged"`) {
+			t.Fatalf("%s missing structured telemetry log: %s", eventType, logBuf.String())
+		}
+	}
+}
+
+func TestLifecycleWebhookRejectsEmptyOrLegacyNestedEventType(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("slo-bad-payload-secret-32-bytes!"))
+	denylist := NewRevocationDenylist(16, nowFn)
+	whHandler, err := NewLifecycleWebhookHandler(LifecycleWebhookConfig{
+		Secrets:       []string{secret},
+		Denylist:      denylist,
+		RevocationTTL: 10 * time.Minute,
+		Now:           nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewLifecycleWebhookHandler: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{name: "legacy nested payload", body: `{"type":"account.suspended","data":{"accountId":"acct_legacy"}}`},
+		{name: "missing event_type", body: `{"subject_id":"acct_missing"}`},
+		{name: "blank event_type", body: `{"event_type":"   ","subject_id":"acct_blank"}`},
+		{name: "malformed json", body: `{not-json`},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.body)
+			req := httptest.NewRequest(http.MethodPost, "/v1/control/webhooks/auth-lifecycle", bytes.NewReader(raw))
+			req.Header = signSLOStandardWebhook(t, fmt.Sprintf("msg_bad_%d", i), now.Unix(), raw, secret)
+			rec := httptest.NewRecorder()
+			whHandler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("%s: expected 400, got %d: %s", tc.name, rec.Code, rec.Body.String())
+			}
+		})
+	}
+	if denylist.Len() != 0 {
+		t.Fatalf("expected denylist to remain empty, got %d", denylist.Len())
+	}
+}
+
+func TestNewLifecycleWebhookHandlerRejectsInvalidSecrets(t *testing.T) {
+	denylist := NewRevocationDenylist(16, nil)
+	for _, tc := range []struct {
+		name    string
+		secrets []string
+	}{
+		{name: "empty slice", secrets: nil},
+		{name: "blank secret", secrets: []string{"   "}},
+		{name: "empty whsec prefix", secrets: []string{"whsec_"}},
+		{name: "invalid base64 whsec", secrets: []string{"whsec_not-valid-base64!!!"}},
+		{name: "one valid one invalid", secrets: []string{"whsec_" + base64.StdEncoding.EncodeToString([]byte("valid-secret")), "whsec_!!!"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := NewLifecycleWebhookHandler(LifecycleWebhookConfig{
+				Secrets:       tc.secrets,
+				Denylist:      denylist,
+				RevocationTTL: 10 * time.Minute,
+			}); err == nil {
+				t.Fatalf("%s: expected constructor error, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func TestRevocationDenylistUnrevokeSubject(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	var nilDenylist *RevocationDenylist
+	if nilDenylist.UnrevokeSubject("acct_1") {
+		t.Fatal("nil denylist should return false")
+	}
+	d := NewRevocationDenylist(8, func() time.Time { return now })
+	if d.UnrevokeSubject("") || d.UnrevokeSubject("missing") {
+		t.Fatal("expected false for empty or missing subject")
+	}
+	if !d.RevokeSubject("acct_1", 5*time.Minute) {
+		t.Fatal("expected RevokeSubject to succeed")
+	}
+	if !d.UnrevokeSubject("acct_1") {
+		t.Fatal("expected UnrevokeSubject to clear active revocation")
+	}
+	if d.IsRevoked("acct_1", "") {
+		t.Fatal("expected acct_1 to no longer be revoked")
+	}
+	if d.UnrevokeSubject("acct_1") {
+		t.Fatal("expected second UnrevokeSubject to return false")
 	}
 }

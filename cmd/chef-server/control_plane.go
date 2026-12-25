@@ -287,7 +287,7 @@ func migrateLegacyWorkflowConcurrency(ctx context.Context, configPath string, pi
 	return migrateLegacyWorkflowConcurrencyWithConfig(ctx, cfg, pin)
 }
 
-func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions) (*controlPlaneRuntime, error) {
+func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -328,7 +328,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	authenticator, err := controlAuthenticator(cfg)
+	authenticator, err := controlAuthenticator(cfg, denylist)
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +480,7 @@ func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {
 	}
 }
 
-func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
+func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylist) (auth.Authenticator, error) {
 	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
 	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
 	if issuer == "" || jwksURL == "" {
@@ -506,6 +506,7 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 		Issuer:                 issuer,
 		MaxTokenTTL:            time.Duration(cfg.Auth.JWTMaxTTLSec) * time.Second,
 		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
+		Denylist:               denylist,
 	})
 	if err != nil {
 		return nil, err
@@ -534,26 +535,7 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
 }
 
-func readIntrospectAuthFromEnv() (clientID, clientSecret, authMethod string, err error) {
-	clientID = strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_ID"))
-	authMethod = strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD"))
-	if secret := strings.TrimRight(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET"), " \t\r\n"); secret != "" {
-		clientSecret = secret
-	} else if file := strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE")); file != "" {
-		raw, readErr := os.ReadFile(file)
-		if readErr != nil {
-			return "", "", "", fmt.Errorf("control plane: read CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE: %w", readErr)
-		}
-		secret := strings.TrimRight(string(raw), " \t\r\n")
-		if secret == "" {
-			return "", "", "", fmt.Errorf("control plane: CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE is empty")
-		}
-		clientSecret = secret
-	}
-	return clientID, clientSecret, authMethod, nil
-}
-
-func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger) (nodePlaneRuntime, error) {
+func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger, denylist *auth.RevocationDenylist) (nodePlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nodePlaneRuntime{}, err
@@ -561,7 +543,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if pin == nil {
 		return nodePlaneRuntime{}, fmt.Errorf("node plane requires a Valkey durability pin")
 	}
-	authenticator, err := nodePlaneAuthenticator(cfg, contract)
+	authenticator, err := nodePlaneAuthenticator(cfg, contract, denylist)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
@@ -649,7 +631,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	}, nil
 }
 
-func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (auth.Authenticator, error) {
+func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract, denylist *auth.RevocationDenylist) (auth.Authenticator, error) {
 	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
 	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
 	if issuer == "" || jwksURL == "" {
@@ -675,6 +657,7 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (aut
 		Issuer:                 issuer,
 		MaxTokenTTL:            time.Duration(contract.NodeJWTMaxTTLSec) * time.Second,
 		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
+		Denylist:               denylist,
 	})
 	if err != nil {
 		return nil, err
@@ -694,15 +677,25 @@ func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin re
 }
 
 func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts ...offlineContract) (planeHandlers, error) {
-	var handlers planeHandlers
+	denylist := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nil)
+	handlers := planeHandlers{denylist: denylist}
 	controlConfig = defaultedControlPlaneConfigPath(controlConfig)
 	if schemaDir == "" {
 		schemaDir = "schemas"
 	}
+	var contract offlineContract
+	if len(contracts) > 0 {
+		contract = contracts[0]
+	}
+	lifecycleHandler, err := buildLifecycleWebhookHandlerFromPath(controlConfig, contract, denylist, logger)
+	if err != nil {
+		return planeHandlers{}, err
+	}
+	handlers.lifecycleWebhook = lifecycleHandler
 	for _, plane := range planes {
 		switch plane {
 		case domain.Control:
-			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite)
+			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite, denylist)
 			if err != nil {
 				return planeHandlers{}, err
 			}
@@ -714,7 +707,7 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			if len(contracts) == 0 {
 				return planeHandlers{}, fmt.Errorf("node plane requires the offline contract")
 			}
-			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger)
+			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger, denylist)
 			if err != nil {
 				return planeHandlers{}, err
 			}
@@ -726,7 +719,7 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 				handlers.closers = append(handlers.closers, runtime.closer)
 			}
 		case domain.Telemetry:
-			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin)
+			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin, denylist)
 			if err != nil {
 				handlers.Close()
 				return planeHandlers{}, err

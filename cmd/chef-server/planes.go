@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
@@ -16,6 +17,8 @@ type planeHandlers struct {
 	control                     http.Handler
 	node                        http.Handler
 	telemetry                   http.Handler
+	lifecycleWebhook            http.Handler
+	denylist                    *auth.RevocationDenylist
 	controlService              *controlsvc.Service
 	controlMigration            *legacyWorkflowConcurrencyMigration
 	controlMaintenanceInterval  time.Duration

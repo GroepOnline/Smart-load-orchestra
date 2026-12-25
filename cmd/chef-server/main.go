@@ -362,6 +362,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health.Live)
 	mux.HandleFunc("GET /readyz", health.Ready)
+	mountLifecycleWebhook(mux, cfg.handlers)
 	if err := mountPlanes(mux, cfg.planes, cfg.handlers); err != nil {
 		return err
 	}
@@ -474,7 +475,7 @@ func listeningAttrs(ln net.Listener, cfg serverConfig, otlp bool, sentry bool) [
 	if cfg.metricsLn != nil {
 		attrs = append(attrs, slog.String("metrics_addr", cfg.metricsLn.Addr().String()))
 	}
-	return attrs
+	return appendLifecycleWebhookAttrs(attrs, cfg.handlers)
 }
 
 // errorTrackingConfig reads the Sentry Class-B/C inputs. Error tracking is
@@ -516,13 +517,6 @@ func errorTrackingConfig() (observability.ErrorTrackingConfig, time.Duration, er
 		}
 	}
 	return cfg, flush, nil
-}
-
-func envOr(value, env string) string {
-	if value != "" {
-		return value
-	}
-	return os.Getenv(env)
 }
 
 func envFloat(name string) (float64, error) {
