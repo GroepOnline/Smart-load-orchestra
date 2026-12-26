@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "0a67aab6973739305496f25963a18278bb59a489",
   "base_tree_sha": "257d7cda5756e72adf87822445324f3871fefc5e",
-  "diff_digest_sha256": "c87833b5a563b28ac98442e84ff8770bc68701fe340c6d763c71cc6c1b931c1f",
+  "diff_digest_sha256": "bd3cf043af747491d3dbbf036f99b3cd033c6cb924fbd32126e4ad86f8a65119",
   "checks": [
     "verify-gate"
   ],
@@ -30,17 +30,17 @@
     {
       "path": "internal/ilbopt/mutate.go",
       "status": "A",
-      "sha256": "9a03db58b0ae00922b7fb78629d5203e204c27c17acde710b60f363c58dff3ce"
+      "sha256": "2c66f399941b4b5da37b224bc4cfc995c7b0982d040ff9f6121b573837149d71"
     },
     {
       "path": "internal/ilbopt/optimizer.go",
       "status": "A",
-      "sha256": "3ebd21d021fa57e2397af10ae50bb583b77057c63e77d721e3a7f85af8330f9d"
+      "sha256": "403a85cb9789e295f0463900874fc3166ac63c37050d73579a562721dc9933c1"
     },
     {
       "path": "internal/ilbopt/optimizer_test.go",
       "status": "A",
-      "sha256": "daa8af327647df5972493805b61c519e4d874f6e60363bbff969bbb8b46796fc"
+      "sha256": "537a4c8769eaf6b4addccef3bd6450a7848ea3b321de668b4e805c8941f1aa8e"
     },
     {
       "path": "internal/ilbopt/score.go",
@@ -61,6 +61,16 @@
       "path": "internal/ilbsim/telemetry_test.go",
       "status": "A",
       "sha256": "1b129dc8e8a9146027868a360528059c2a52eddbe7385a0646925b5a78cb379b"
+    },
+    {
+      "path": "tools/ilb-autoresearch/compare.go",
+      "status": "M",
+      "sha256": "0583be4b622d21ccbe3bdf43cfb4f4bfc466cb55f4af20cff6c23369c3c80a30"
+    },
+    {
+      "path": "tools/ilb-autoresearch/compare_test.go",
+      "status": "M",
+      "sha256": "8c58d02c8ab346941aa78d957768bb820dbfd12f2001bd727da7b05f8aa0b53d"
     },
     {
       "path": "tools/ilb-autoresearch/ledger.go",
@@ -85,7 +95,7 @@
     {
       "path": "tools/ilb-autoresearch/optimize_test.go",
       "status": "A",
-      "sha256": "b70f1ca255d0a2e8311af294ae46a3527a5be4edf34558074d4d38343626c7ff"
+      "sha256": "29a9e5a45a89f04b06c54fa8ff9f3331504c24fe3cb2099554df152b83cbfddd"
     },
     {
       "path": "tools/ilb-autoresearch/policy.go",
