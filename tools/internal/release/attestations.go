@@ -3,7 +3,7 @@ package release
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -22,16 +22,20 @@ const (
 
 // AttestationConfig configures GitHub SLSA build provenance attestation checks.
 type AttestationConfig struct {
-	Repo         string
-	Tag          string
-	Owner        string
-	ImageVersion string
-	Digests      []string
-	Actor        string
-	Token        string
-	APIBaseURL   string
-	GHCRBaseURL  string
-	Client       *http.Client
+	Repo                     string
+	Tag                      string
+	Owner                    string
+	ImageVersion             string
+	Digests                  []string
+	SignerWorkflow           string
+	TrustedRootFile          string
+	TrustedRootPool          *x509.CertPool
+	TrustedRootIntermediates *x509.CertPool
+	Actor                    string
+	Token                    string
+	APIBaseURL               string
+	GHCRBaseURL              string
+	Client                   *http.Client
 }
 
 type githubReleaseAsset struct {
@@ -48,22 +52,14 @@ type githubReleaseResponse struct {
 
 type githubAttestationsResponse struct {
 	Attestations []struct {
-		Bundle struct {
-			DSSEEnvelope struct {
-				Payload string `json:"payload"`
-			} `json:"dsseEnvelope"`
-		} `json:"bundle"`
+		Bundle sigstoreBundle `json:"bundle"`
 	} `json:"attestations"`
 }
 
-type inTotoStatement struct {
-	PredicateType string `json:"predicateType"`
-}
-
-// CheckAttestations verifies that SLSA v1 provenance attestations exist on GitHub
-// for either explicit subject digests (Digests) or a full release tag (Tag + Owner + ImageVersion).
+// CheckAttestations verifies that cryptographically valid SLSA v1 provenance attestations exist
+// on GitHub for either explicit subject digests (Digests) or a full release tag (Tag + Owner + ImageVersion).
 // Returns 0 if all required attestations are verified, 1 if the release is draft/missing or any
-// required attestation is missing, or 2 on auth/API/transport/configuration errors (fail closed).
+// required attestation is missing or invalid, or 2 on auth/API/transport/configuration errors (fail closed).
 func CheckAttestations(ctx context.Context, cfg AttestationConfig, stderr io.Writer) int {
 	if !isValidRepoSlug(cfg.Repo) {
 		_, _ = fmt.Fprintf(stderr, "invalid GitHub repository slug: %q\n", cfg.Repo)
@@ -82,7 +78,16 @@ func CheckAttestations(ctx context.Context, cfg AttestationConfig, stderr io.Wri
 	if rc != 0 {
 		return rc
 	}
-	return verifyDigestAttestations(ctx, client, apiBaseURL, cfg.Repo, cfg.Token, digests, stderr)
+	roots, intermediates, err := resolveTrustedRootPools(ctx, cfg)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "failed to load Sigstore trusted root: %v\n", err)
+		return 2
+	}
+	signerWorkflow := strings.TrimSpace(cfg.SignerWorkflow)
+	if signerWorkflow == "" {
+		signerWorkflow = fmt.Sprintf("%s/%s", cfg.Repo, defaultReleaseWorkflowRel)
+	}
+	return verifyDigestAttestations(ctx, client, apiBaseURL, cfg.Repo, signerWorkflow, cfg.Token, digests, roots, intermediates, stderr)
 }
 
 func collectSubjectDigests(
@@ -236,13 +241,14 @@ func resolveSingleAssetDigest(
 func verifyDigestAttestations(
 	ctx context.Context,
 	client *http.Client,
-	apiBaseURL, repo, token string,
+	apiBaseURL, repo, signerWorkflow, token string,
 	digests []string,
+	roots, intermediates *x509.CertPool,
 	stderr io.Writer,
 ) int {
 	var missing []string
 	for _, digest := range digests {
-		rc := checkSingleDigestAttestation(ctx, client, apiBaseURL, repo, token, digest, stderr)
+		rc := checkSingleDigestAttestation(ctx, client, apiBaseURL, repo, signerWorkflow, token, digest, roots, intermediates, stderr)
 		if rc == 2 {
 			return 2
 		}
@@ -260,7 +266,8 @@ func verifyDigestAttestations(
 func checkSingleDigestAttestation(
 	ctx context.Context,
 	client *http.Client,
-	apiBaseURL, repo, token, digest string,
+	apiBaseURL, repo, signerWorkflow, token, digest string,
+	roots, intermediates *x509.CertPool,
 	stderr io.Writer,
 ) int {
 	attURL := fmt.Sprintf(
@@ -287,30 +294,18 @@ func checkSingleDigestAttestation(
 		_, _ = fmt.Fprintf(stderr, "failed to decode attestation response for %s: %v\n", digest, err)
 		return 2
 	}
+	var lastErr error
 	for _, att := range payload.Attestations {
-		if hasSLSAProvenancePredicate(att.Bundle.DSSEEnvelope.Payload) {
+		if err := verifyAttestationBundle(att.Bundle, repo, signerWorkflow, digest, roots, intermediates); err == nil {
 			return 0
+		} else {
+			lastErr = err
 		}
+	}
+	if lastErr != nil {
+		_, _ = fmt.Fprintf(stderr, "attestation verification rejected for %s: %v\n", digest, lastErr)
 	}
 	return 1
-}
-
-func hasSLSAProvenancePredicate(encoded string) bool {
-	if encoded == "" {
-		return false
-	}
-	decoded, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		decoded, err = base64.RawStdEncoding.DecodeString(encoded)
-		if err != nil {
-			return false
-		}
-	}
-	var stmt inTotoStatement
-	if err := json.Unmarshal(decoded, &stmt); err != nil {
-		return false
-	}
-	return stmt.PredicateType == slsaProvenanceV1Type
 }
 
 func githubAPIGet(

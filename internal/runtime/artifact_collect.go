@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,11 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
 )
 
+var (
+	defaultMaxArtifactWalkEntries = 100000
+	errArtifactWalkLimitExceeded  = errors.New("runtime: artifact walk entry limit exceeded")
+)
+
 type artifactCandidate struct {
 	relPath  string
 	rootDir  string
@@ -21,10 +27,46 @@ type artifactCandidate struct {
 }
 
 type artifactCollector struct {
-	seen       map[string]string
-	candidates []artifactCandidate
-	skipped    int
-	logs       []string
+	seen           map[string]string
+	candidates     []artifactCandidate
+	skipped        int
+	logs           []string
+	maxWalkEntries int
+	walkedEntries  int
+	walkLimitHit   bool
+	timedOut       bool
+	aborted        bool
+	abortErr       error
+}
+
+func newArtifactCollector(maxWalkEntries int) *artifactCollector {
+	limit := maxWalkEntries
+	if limit <= 0 {
+		limit = defaultMaxArtifactWalkEntries
+	}
+	return &artifactCollector{
+		seen:           map[string]string{},
+		maxWalkEntries: limit,
+	}
+}
+
+func (c *artifactCollector) checkWalkBudget(ctx context.Context, walkPath string) error {
+	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			c.timedOut = true
+		} else {
+			c.aborted = true
+			c.abortErr = err
+		}
+		return err
+	}
+	c.walkedEntries++
+	if c.maxWalkEntries > 0 && c.walkedEntries > c.maxWalkEntries {
+		c.walkLimitHit = true
+		c.recordSkip(walkPath, fmt.Sprintf("walk entry limit %d exceeded", c.maxWalkEntries))
+		return errArtifactWalkLimitExceeded
+	}
+	return nil
 }
 
 func (c *artifactCollector) recordSkip(target, reason string) {
@@ -105,7 +147,10 @@ func resolveExistingRoot(dir string) (string, bool, error) {
 	return resolved, true, nil
 }
 
-func (c *artifactCollector) collectConventionDir(artifactDir string) {
+func (c *artifactCollector) collectConventionDir(ctx context.Context, artifactDir string) {
+	if c.checkWalkBudget(ctx, artifactDir) != nil {
+		return
+	}
 	root, ok, err := resolveExistingRoot(artifactDir)
 	if err != nil {
 		c.recordSkip(artifactDir, fmt.Sprintf("artifact directory error: %v", err))
@@ -115,17 +160,20 @@ func (c *artifactCollector) collectConventionDir(artifactDir string) {
 		return
 	}
 	_ = filepath.WalkDir(root, func(walkPath string, entry fs.DirEntry, walkErr error) error {
-		return c.walkConventionEntry(root, walkPath, entry, walkErr)
+		return c.walkConventionEntry(ctx, root, walkPath, entry, walkErr)
 	})
 }
 
-func (c *artifactCollector) walkConventionEntry(root, walkPath string, entry fs.DirEntry, walkErr error) error {
+func (c *artifactCollector) walkConventionEntry(ctx context.Context, root, walkPath string, entry fs.DirEntry, walkErr error) error {
 	if walkErr != nil {
 		c.recordSkip(walkPath, walkErr.Error())
 		return nil
 	}
 	if walkPath == root {
 		return nil
+	}
+	if err := c.checkWalkBudget(ctx, walkPath); err != nil {
+		return err
 	}
 	rel, err := filepath.Rel(root, walkPath)
 	if err != nil {
@@ -172,24 +220,47 @@ func validateDeclarativePattern(pattern string) error {
 	return nil
 }
 
-func matchGlobSegments(patSegs, pathSegs []string) bool {
-	if len(patSegs) == 0 {
-		return len(pathSegs) == 0
-	}
-	if patSegs[0] == "**" {
-		if matchGlobSegments(patSegs[1:], pathSegs) {
-			return true
+func collapseGlobstars(patSegs []string) []string {
+	out := make([]string, 0, len(patSegs))
+	for _, seg := range patSegs {
+		if seg == "**" && len(out) > 0 && out[len(out)-1] == "**" {
+			continue
 		}
-		return len(pathSegs) > 0 && matchGlobSegments(patSegs, pathSegs[1:])
+		out = append(out, seg)
 	}
-	if len(pathSegs) == 0 {
-		return false
+	return out
+}
+
+func matchGlobSegments(patSegs, pathSegs []string) bool {
+	pat := collapseGlobstars(patSegs)
+	n := len(pathSegs)
+	dp := make([]bool, n+1)
+	dp[0] = true
+	next := make([]bool, n+1)
+	for _, p := range pat {
+		clear(next)
+		if p == "**" {
+			matched := false
+			for j := 0; j <= n; j++ {
+				if dp[j] {
+					matched = true
+				}
+				next[j] = matched
+			}
+		} else {
+			for j := 0; j < n; j++ {
+				if !dp[j] {
+					continue
+				}
+				ok, err := path.Match(p, pathSegs[j])
+				if err == nil && ok {
+					next[j+1] = true
+				}
+			}
+		}
+		dp, next = next, dp
 	}
-	ok, err := path.Match(patSegs[0], pathSegs[0])
-	if err != nil || !ok {
-		return false
-	}
-	return matchGlobSegments(patSegs[1:], pathSegs[1:])
+	return dp[n]
 }
 
 func matchesAnyPattern(relSlash string, patterns [][]string) bool {
@@ -202,13 +273,16 @@ func matchesAnyPattern(relSlash string, patterns [][]string) bool {
 	return false
 }
 
-func (c *artifactCollector) walkDeclarativeEntry(root, walkPath string, entry fs.DirEntry, walkErr error, patterns [][]string) error {
+func (c *artifactCollector) walkDeclarativeEntry(ctx context.Context, root, walkPath string, entry fs.DirEntry, walkErr error, patterns [][]string) error {
 	if walkErr != nil {
 		c.recordSkip(walkPath, walkErr.Error())
 		return nil
 	}
 	if walkPath == root {
 		return nil
+	}
+	if err := c.checkWalkBudget(ctx, walkPath); err != nil {
+		return err
 	}
 	rel, err := filepath.Rel(root, walkPath)
 	if err != nil {
@@ -239,8 +313,14 @@ func (c *artifactCollector) walkDeclarativeEntry(root, walkPath string, entry fs
 	return nil
 }
 
-func (c *artifactCollector) collectDeclarativePaths(workDir string, rawPatterns []string) {
+func (c *artifactCollector) collectDeclarativePaths(ctx context.Context, workDir string, rawPatterns []string) {
 	if len(rawPatterns) == 0 {
+		return
+	}
+	if c.timedOut || c.aborted || c.walkLimitHit {
+		return
+	}
+	if c.checkWalkBudget(ctx, workDir) != nil {
 		return
 	}
 	validPatterns := make([][]string, 0, len(rawPatterns))
@@ -249,7 +329,7 @@ func (c *artifactCollector) collectDeclarativePaths(workDir string, rawPatterns 
 			c.recordSkip(pat, err.Error())
 			continue
 		}
-		validPatterns = append(validPatterns, strings.Split(pat, "/"))
+		validPatterns = append(validPatterns, collapseGlobstars(strings.Split(pat, "/")))
 	}
 	if len(validPatterns) == 0 {
 		return
@@ -263,6 +343,6 @@ func (c *artifactCollector) collectDeclarativePaths(workDir string, rawPatterns 
 		return
 	}
 	_ = filepath.WalkDir(root, func(walkPath string, entry fs.DirEntry, walkErr error) error {
-		return c.walkDeclarativeEntry(root, walkPath, entry, walkErr, validPatterns)
+		return c.walkDeclarativeEntry(ctx, root, walkPath, entry, walkErr, validPatterns)
 	})
 }

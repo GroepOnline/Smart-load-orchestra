@@ -31,11 +31,12 @@ type ArtifactUploader interface {
 // derived jobs can still collect from workspace CHEF_ARTIFACT_DIR and
 // declarative job.artifact_paths.
 type ArtifactConfig struct {
-	Dir           string
-	MaxFiles      int
-	MaxFileBytes  int64
-	MaxBytes      int64
-	UploadTimeout time.Duration
+	Dir            string
+	MaxFiles       int
+	MaxFileBytes   int64
+	MaxBytes       int64
+	MaxWalkEntries int
+	UploadTimeout  time.Duration
 }
 
 func (c ArtifactConfig) enabled() bool {
@@ -44,6 +45,22 @@ func (c ArtifactConfig) enabled() bool {
 
 func (c ArtifactConfig) validate() error {
 	return c.validateForMode(false)
+}
+
+func (c ArtifactConfig) hasLimits() bool {
+	return c.MaxFiles > 0 || c.MaxFileBytes > 0 || c.MaxBytes > 0 || c.MaxWalkEntries > 0 || c.UploadTimeout > 0
+}
+
+func validateArtifactDirPath(dir string) error {
+	for _, r := range dir {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("runtime: artifact dir contains a control character")
+		}
+	}
+	if !filepath.IsAbs(dir) {
+		return errors.New("runtime: artifact dir must be an absolute path")
+	}
+	return nil
 }
 
 func (c ArtifactConfig) validateForMode(allowLimitsWithoutDir bool) error {
@@ -56,24 +73,19 @@ func (c ArtifactConfig) validateForMode(allowLimitsWithoutDir bool) error {
 	if c.MaxBytes < 0 {
 		return fmt.Errorf("runtime: artifact max bytes must be >= 0 (got %d)", c.MaxBytes)
 	}
+	if c.MaxWalkEntries < 0 {
+		return fmt.Errorf("runtime: artifact max walk entries must be >= 0 (got %d)", c.MaxWalkEntries)
+	}
 	if c.UploadTimeout < 0 {
 		return fmt.Errorf("runtime: artifact upload timeout must be >= 0 (got %s)", c.UploadTimeout)
 	}
 	if !c.enabled() {
-		if !allowLimitsWithoutDir && (c.MaxFiles > 0 || c.MaxFileBytes > 0 || c.MaxBytes > 0 || c.UploadTimeout > 0) {
+		if !allowLimitsWithoutDir && c.hasLimits() {
 			return errors.New("runtime: artifact limits require artifact dir")
 		}
 		return nil
 	}
-	for _, r := range c.Dir {
-		if r < 0x20 || r == 0x7f {
-			return errors.New("runtime: artifact dir contains a control character")
-		}
-	}
-	if !filepath.IsAbs(c.Dir) {
-		return errors.New("runtime: artifact dir must be an absolute path")
-	}
-	return nil
+	return validateArtifactDirPath(c.Dir)
 }
 
 func (r *AttemptRunner) prepareAttemptArtifacts(prepared *PreparedCommand) error {
@@ -157,9 +169,18 @@ func (r *AttemptRunner) appendArtifactLogs(lines []string) {
 	}
 }
 
+// artifactUploadTimeout resolves the post-exit artifact collection and upload
+// bound in priority order:
+//  1. Explicit ArtifactConfig.UploadTimeout (CLI --artifact-upload-timeout-ms)
+//  2. Class-C RuntimePolicy.ArtifactUploadTimeoutMs (configs/bootstrap/platform-policy.json)
+//  3. Derived fallback bound: 4 * RunningLeaseTTLMs (overflow-guarded) when
+//     neither explicit config nor policy limit was supplied.
 func (r *AttemptRunner) artifactUploadTimeout() time.Duration {
 	if r.cfg.Artifacts.UploadTimeout > 0 {
 		return r.cfg.Artifacts.UploadTimeout
+	}
+	if r.cfg.Policy.ArtifactUploadTimeoutMs > 0 {
+		return msDuration(r.cfg.Policy.ArtifactUploadTimeoutMs)
 	}
 	leaseTTL := msDuration(r.cfg.Policy.RunningLeaseTTLMs)
 	if leaseTTL <= 0 || leaseTTL > math.MaxInt64/4 {
@@ -202,21 +223,37 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 	if supervisor.LeaseLost() {
 		return artifactUploadOutcome{fenced: true}
 	}
-	collector := &artifactCollector{seen: map[string]string{}}
-	collector.collectConventionDir(prepared.ArtifactDir)
-	collector.collectDeclarativePaths(prepared.Dir, prepared.ArtifactPaths)
+
+	leaseCtx, leaseCancel := supervisor.LeaseContext(ctx)
+	defer leaseCancel()
+	uploadTimeout := r.artifactUploadTimeout()
+	uploadCtx, timeoutCancel := context.WithTimeout(leaseCtx, uploadTimeout)
+	defer timeoutCancel()
+
+	collector := newArtifactCollector(r.cfg.Artifacts.MaxWalkEntries)
+	collector.collectConventionDir(uploadCtx, prepared.ArtifactDir)
+	collector.collectDeclarativePaths(uploadCtx, prepared.Dir, prepared.ArtifactPaths)
 	sort.Slice(collector.candidates, func(i, j int) bool {
 		return collector.candidates[i].relPath < collector.candidates[j].relPath
 	})
 
-	outcome := artifactUploadOutcome{skipped: collector.skipped}
+	outcome := artifactUploadOutcome{skipped: collector.skipped, timedOut: collector.timedOut}
 	r.appendArtifactLogs(collector.logs)
+	if supervisor.LeaseLost() {
+		outcome.fenced = true
+		return outcome
+	}
+	if outcome.timedOut || collector.aborted {
+		if collector.aborted {
+			outcome.failed++
+			r.logArtifactLine("artifacts: collection aborted: %v", collector.abortErr)
+		}
+		r.finalizeArtifactUploadOutcome(&outcome, uploadTimeout, prepared.ArtifactFailurePolicy)
+		return outcome
+	}
 
 	if len(collector.candidates) == 0 {
-		if outcome.skipped > 0 {
-			r.logArtifactLine("artifacts: uploaded 0 file(s) (0 bytes), skipped %d, failed 0", outcome.skipped)
-			outcome.failAttempt = prepared.ArtifactFailurePolicy == domain.ArtifactFailurePolicyFail
-		}
+		r.handleEmptyArtifactCollection(&outcome, prepared.ArtifactFailurePolicy)
 		return outcome
 	}
 
@@ -229,12 +266,6 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 		return outcome
 	}
 
-	leaseCtx, leaseCancel := supervisor.LeaseContext(ctx)
-	defer leaseCancel()
-	uploadTimeout := r.artifactUploadTimeout()
-	uploadCtx, timeoutCancel := context.WithTimeout(leaseCtx, uploadTimeout)
-	defer timeoutCancel()
-
 	r.uploadArtifactCandidates(uploadCtx, uploader, attemptID, fenceToken, collector.candidates, supervisor, &outcome)
 	if outcome.fenced || supervisor.LeaseLost() {
 		outcome.fenced = true
@@ -242,6 +273,19 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 	}
 	r.finalizeArtifactUploadOutcome(&outcome, uploadTimeout, prepared.ArtifactFailurePolicy)
 	return outcome
+}
+
+func (r *AttemptRunner) handleEmptyArtifactCollection(outcome *artifactUploadOutcome, failurePolicy domain.ArtifactFailurePolicy) {
+	if outcome.skipped > 0 {
+		r.logArtifactLine("artifacts: uploaded 0 file(s) (0 bytes), skipped %d, failed 0", outcome.skipped)
+		outcome.failAttempt = failurePolicy == domain.ArtifactFailurePolicyFail
+		return
+	}
+	if failurePolicy == domain.ArtifactFailurePolicyFail {
+		r.logArtifactLine("artifacts: collection found 0 matching files under artifact_failure_policy=fail")
+		r.logArtifactLine("artifacts: uploaded 0 file(s) (0 bytes), skipped 0, failed 0")
+		outcome.failAttempt = true
+	}
 }
 
 func (r *AttemptRunner) finalizeArtifactUploadOutcome(outcome *artifactUploadOutcome, uploadTimeout time.Duration, failurePolicy domain.ArtifactFailurePolicy) {

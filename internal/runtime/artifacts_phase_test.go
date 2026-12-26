@@ -380,6 +380,9 @@ func TestArtifactConfigMaxFileBytesAndEnvAllowlistValidation(t *testing.T) {
 	if err := (ArtifactConfig{MaxFileBytes: -1}).validate(); err == nil {
 		t.Fatal("expected error for negative MaxFileBytes")
 	}
+	if err := (ArtifactConfig{MaxWalkEntries: -1}).validate(); err == nil {
+		t.Fatal("expected error for negative MaxWalkEntries")
+	}
 	if err := (ArtifactConfig{MaxFileBytes: 100}).validate(); err == nil {
 		t.Fatal("expected error for MaxFileBytes without Dir")
 	}
@@ -388,5 +391,165 @@ func TestArtifactConfigMaxFileBytesAndEnvAllowlistValidation(t *testing.T) {
 	}
 	if err := validateEnvAllowlist([]string{"PATH", "CHEF_ARTIFACT_DIR"}); err == nil {
 		t.Fatal("expected CHEF_ARTIFACT_DIR to be rejected in exec-env-allow")
+	}
+}
+
+func TestMatchGlobSegmentsBoundedRepeatedGlobstars(t *testing.T) {
+	t.Parallel()
+	repeated := strings.Split(strings.Repeat("**/", 40)+"x", "/")
+	pathSegs := strings.Split("a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/y", "/")
+
+	start := time.Now()
+	if matchGlobSegments(repeated, pathSegs) {
+		t.Fatal("expected repeated globstars not to match mismatched tail")
+	}
+	pathMatch := append(append([]string(nil), pathSegs[:len(pathSegs)-1]...), "x")
+	if !matchGlobSegments(repeated, pathMatch) {
+		t.Fatal("expected repeated globstars to match tail x")
+	}
+	alternating := strings.Split("**/a/**/b/**/c/**/d/**/e/**/x", "/")
+	deepMiss := strings.Split("a/b/a/b/c/a/b/c/d/a/b/c/d/e/a/b/c/d/e/z", "/")
+	if matchGlobSegments(alternating, deepMiss) {
+		t.Fatal("expected alternating globstars not to match mismatched tail")
+	}
+	deepHit := append(append([]string(nil), deepMiss[:len(deepMiss)-1]...), "x")
+	if !matchGlobSegments(alternating, deepHit) {
+		t.Fatal("expected alternating globstars to match tail x")
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("matchGlobSegments took %s; expected bounded polynomial time", elapsed)
+	}
+}
+
+func TestArtifactCollectionWalkEntryCapAndBoundedContext(t *testing.T) {
+	t.Run("walk entry cap bounds collection and fails under fail policy", func(t *testing.T) {
+		node := newArtifactFakeNodePlane(Attempt{
+			ID:               "att_walk_cap",
+			JobID:            "job_walk_cap",
+			FenceToken:       7,
+			LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+		})
+		script := `
+mkdir -p out
+for i in 1 2 3 4 5 6 7 8; do
+  printf 'x' > "out/f${i}.txt"
+done
+`
+		prepare, _ := prepareWorkspaceCommand(t, script, []string{"out/*.txt"}, domain.ArtifactFailurePolicyFail)
+		runner := newArtifactTestRunner(t, node, RunnerConfig{
+			Prepare:   prepare,
+			Artifacts: ArtifactConfig{MaxWalkEntries: 4},
+		})
+
+		code, err := runner.Run(context.Background(), node.attempt.ID)
+		if err != nil || code != 1 {
+			t.Fatalf("Run() = (%d, %v), want (1, nil) when walk entry cap exceeded under fail policy", code, err)
+		}
+		joinedLogs := strings.Join(node.logs, "\n")
+		if !strings.Contains(joinedLogs, "walk entry limit 4 exceeded") {
+			t.Fatalf("expected walk entry limit log, got:\n%s", joinedLogs)
+		}
+	})
+
+	t.Run("expired context aborts collection immediately", func(t *testing.T) {
+		ws := t.TempDir()
+		if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("ok"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+
+		c := newArtifactCollector(0)
+		c.collectConventionDir(expiredCtx, ws)
+		if !c.timedOut || len(c.candidates) != 0 {
+			t.Fatalf("expected timedOut=true and 0 candidates on expired ctx, got timedOut=%v candidates=%d", c.timedOut, len(c.candidates))
+		}
+
+		c2 := newArtifactCollector(0)
+		c2.collectDeclarativePaths(expiredCtx, ws, []string{"*.txt"})
+		if !c2.timedOut || len(c2.candidates) != 0 {
+			t.Fatalf("expected declarative timedOut=true and 0 candidates on expired ctx, got timedOut=%v candidates=%d", c2.timedOut, len(c2.candidates))
+		}
+	})
+}
+
+func TestAttemptRunnerZeroCollectedArtifactsUnderFailPolicy(t *testing.T) {
+	cases := []struct {
+		name     string
+		paths    []string
+		policy   domain.ArtifactFailurePolicy
+		wantCode int
+		wantLog  string
+	}{
+		{
+			name:     "unmatched declarative paths under fail policy fails attempt",
+			paths:    []string{"dist/*.bin"},
+			policy:   domain.ArtifactFailurePolicyFail,
+			wantCode: 1,
+			wantLog:  "collection found 0 matching files under artifact_failure_policy=fail",
+		},
+		{
+			name:     "empty convention dir under fail policy fails attempt",
+			paths:    nil,
+			policy:   domain.ArtifactFailurePolicyFail,
+			wantCode: 1,
+			wantLog:  "collection found 0 matching files under artifact_failure_policy=fail",
+		},
+		{
+			name:     "unmatched declarative paths under warn policy succeeds",
+			paths:    []string{"dist/*.bin"},
+			policy:   domain.ArtifactFailurePolicyWarn,
+			wantCode: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			node := newArtifactFakeNodePlane(Attempt{
+				ID:               "att_zero_match",
+				JobID:            "job_zero_match",
+				FenceToken:       7,
+				LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+			})
+			prepare, _ := prepareWorkspaceCommand(t, `mkdir -p "$CHEF_ARTIFACT_DIR"`, tc.paths, tc.policy)
+			runner := newArtifactTestRunner(t, node, RunnerConfig{Prepare: prepare})
+
+			code, err := runner.Run(context.Background(), node.attempt.ID)
+			if err != nil || code != tc.wantCode {
+				t.Fatalf("Run() = (%d, %v), want (%d, nil)", code, err, tc.wantCode)
+			}
+			if tc.wantLog != "" {
+				joinedLogs := strings.Join(node.logs, "\n")
+				if !strings.Contains(joinedLogs, tc.wantLog) {
+					t.Fatalf("expected log %q, got:\n%s", tc.wantLog, joinedLogs)
+				}
+			}
+		})
+	}
+}
+
+func TestArtifactUploadTimeoutPrecedenceAndDerivedBound(t *testing.T) {
+	t.Parallel()
+	basePolicy := runnerTestPolicy()
+	basePolicy.RunningLeaseTTLMs = 30000
+
+	rDerived := &AttemptRunner{cfg: RunnerConfig{Policy: basePolicy}}
+	if got := rDerived.artifactUploadTimeout(); got != 120*time.Second {
+		t.Fatalf("derived timeout = %s, want 120s (4x running_lease_ttl_ms)", got)
+	}
+
+	policyWithTimeout := basePolicy
+	policyWithTimeout.ArtifactUploadTimeoutMs = 45000
+	rPolicy := &AttemptRunner{cfg: RunnerConfig{Policy: policyWithTimeout}}
+	if got := rPolicy.artifactUploadTimeout(); got != 45*time.Second {
+		t.Fatalf("policy timeout = %s, want 45s", got)
+	}
+
+	rExplicit := &AttemptRunner{cfg: RunnerConfig{
+		Policy:    policyWithTimeout,
+		Artifacts: ArtifactConfig{UploadTimeout: 15 * time.Second},
+	}}
+	if got := rExplicit.artifactUploadTimeout(); got != 15*time.Second {
+		t.Fatalf("explicit timeout = %s, want 15s", got)
 	}
 }

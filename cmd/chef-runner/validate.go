@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -176,4 +177,43 @@ func validateDerivationTimeouts(in derivationCLIInput) error {
 
 func validDurationMillis(ms int64) bool {
 	return time.Duration(ms)*time.Millisecond/time.Millisecond == time.Duration(ms)
+}
+
+func policyLimitValue(data []byte, name, unit string) int64 {
+	var doc struct {
+		Limits []struct {
+			Name  string `json:"name"`
+			Value int64  `json:"value"`
+			Unit  string `json:"unit"`
+		} `json:"limits"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return 0
+	}
+	for _, limit := range doc.Limits {
+		if limit.Name == name && limit.Unit == unit {
+			return limit.Value
+		}
+	}
+	return 0
+}
+
+func decodeTimersPolicy(data []byte) (runtime.RuntimePolicy, error) {
+	var policy runtime.RuntimePolicy
+	if err := json.Unmarshal(data, &policy); err != nil {
+		return policy, err
+	}
+	for _, fallback := range []struct {
+		dst        *int64
+		name, unit string
+	}{
+		{&policy.OutputDrainTimeoutMs, "command_output_drain", "milliseconds"},
+		{&policy.ArtifactUploadTimeoutMs, "artifact_upload_timeout", "milliseconds"},
+		{&policy.NodeMaxResponseBytes, "node_response_body", "bytes"},
+	} {
+		if *fallback.dst == 0 {
+			*fallback.dst = policyLimitValue(data, fallback.name, fallback.unit)
+		}
+	}
+	return policy, nil
 }

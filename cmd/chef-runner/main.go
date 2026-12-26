@@ -181,39 +181,6 @@ func validateTimersAction(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersF
 	return 0
 }
 
-func policyLimitValue(data []byte, name, unit string) int64 {
-	var doc struct {
-		Limits []struct {
-			Name  string `json:"name"`
-			Value int64  `json:"value"`
-			Unit  string `json:"unit"`
-		} `json:"limits"`
-	}
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return 0
-	}
-	for _, limit := range doc.Limits {
-		if limit.Name == name && limit.Unit == unit {
-			return limit.Value
-		}
-	}
-	return 0
-}
-
-func decodeTimersPolicy(data []byte) (runtime.RuntimePolicy, error) {
-	var policy runtime.RuntimePolicy
-	if err := json.Unmarshal(data, &policy); err != nil {
-		return policy, err
-	}
-	if policy.OutputDrainTimeoutMs == 0 {
-		policy.OutputDrainTimeoutMs = policyLimitValue(data, "command_output_drain", "milliseconds")
-	}
-	if policy.NodeMaxResponseBytes == 0 {
-		policy.NodeMaxResponseBytes = policyLimitValue(data, "node_response_body", "bytes")
-	}
-	return policy, nil
-}
-
 func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64) (runtime.RuntimePolicy, string, error) {
 

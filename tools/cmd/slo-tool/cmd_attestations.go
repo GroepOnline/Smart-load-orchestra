@@ -18,6 +18,8 @@ func runCheckAttestations(args []string, stderr io.Writer) int {
 	version := fs.String("version", "", "OCI image version tag without v prefix (required with --tag)")
 	apiURL := fs.String("api-url", "", "Optional GitHub API base URL override")
 	ghcrBaseURL := fs.String("ghcr-base-url", "", "Optional GHCR base URL override")
+	signerWorkflow := fs.String("signer-workflow", "", "Expected signer workflow in owner/repo/.github/workflows/<file> format (default: <repo>/.github/workflows/release.yml)")
+	trustedRoot := fs.String("trusted-root", "", "Optional path to Sigstore trusted_root.json or PEM root bundle (default: gh attestation trusted-root)")
 	if rc, ok := parseFlags(fs, args); !ok {
 		return rc
 	}
@@ -34,15 +36,17 @@ func runCheckAttestations(args []string, stderr io.Writer) int {
 		token = os.Getenv("GITHUB_TOKEN")
 	}
 	cfg := release.AttestationConfig{
-		Repo:         *repo,
-		Tag:          *tag,
-		Owner:        *owner,
-		ImageVersion: *version,
-		Digests:      *digests,
-		Actor:        os.Getenv("GITHUB_ACTOR"),
-		Token:        token,
-		APIBaseURL:   *apiURL,
-		GHCRBaseURL:  *ghcrBaseURL,
+		Repo:            *repo,
+		Tag:             *tag,
+		Owner:           *owner,
+		ImageVersion:    *version,
+		Digests:         *digests,
+		SignerWorkflow:  *signerWorkflow,
+		TrustedRootFile: *trustedRoot,
+		Actor:           os.Getenv("GITHUB_ACTOR"),
+		Token:           token,
+		APIBaseURL:      *apiURL,
+		GHCRBaseURL:     *ghcrBaseURL,
 	}
 	return release.CheckAttestations(context.Background(), cfg, stderr)
 }

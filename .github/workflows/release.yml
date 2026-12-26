@@ -310,6 +310,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
+
       - name: Verify native Docker daemon and buildx
         run: |
           set -euo pipefail
