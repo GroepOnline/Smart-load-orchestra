@@ -233,3 +233,97 @@ func TestMetricsFiltersInvalidBucketsAndCopiesConfig(t *testing.T) {
 		t.Errorf("expected fallback default buckets when all supplied bounds are invalid:\n%s", fbOut)
 	}
 }
+
+func TestObserveRequestZeroAllocs(t *testing.T) {
+	m := NewMetrics(MetricsConfig{Version: "1.0.0", Planes: []string{"control"}})
+	m.ObserveRequest(http.MethodGet, "/healthz", http.StatusOK, 5*time.Millisecond)
+	allocs := testing.AllocsPerRun(100, func() {
+		m.ObserveRequest(http.MethodGet, "/healthz", http.StatusOK, 5*time.Millisecond)
+	})
+	if allocs != 0 {
+		t.Fatalf("ObserveRequest steady-state allocs = %v; want 0", allocs)
+	}
+}
+
+func TestMetricsExpositionGoldenParity(t *testing.T) {
+	errDown := errors.New("down")
+	m := NewMetrics(MetricsConfig{
+		Version:         "v\"1\\2\n3",
+		Planes:          []string{"control", "node"},
+		DurationBuckets: []float64{0.1, 1},
+		Readiness: func(context.Context) map[string]error {
+			return map[string]error{"valkey": errDown, "planes": nil}
+		},
+		BudgetSettlementCounts: func() (uint64, uint64) { return 7, 2 },
+		ExtraExposition: func(_ context.Context, out *strings.Builder) {
+			out.WriteString("# HELP custom_metric Custom.\n# TYPE custom_metric gauge\ncustom_metric 1\n")
+		},
+	})
+	// Include unusual status codes to verify exact lexicographical code ordering:
+	// "-1" < "100" < "1000" < "200" < "99".
+	m.ObserveRequest(http.MethodGet, "/a\"b\\c\nd", 99, 50*time.Millisecond)
+	m.ObserveRequest(http.MethodGet, "/a\"b\\c\nd", 200, 500*time.Millisecond)
+	m.ObserveRequest(http.MethodGet, "/a\"b\\c\nd", 1000, 1500*time.Millisecond)
+	m.ObserveRequest(http.MethodGet, "/a\"b\\c\nd", 100, 100*time.Millisecond)
+	m.ObserveRequest(http.MethodGet, "/a\"b\\c\nd", -1, 10*time.Millisecond)
+
+	got := scrape(t, m)
+	want := strings.Join([]string{
+		`# HELP chef_orchestrator_build_info Build and version information for the chef orchestrator.`,
+		`# TYPE chef_orchestrator_build_info gauge`,
+		`chef_orchestrator_build_info{version="v\"1\\2\n3"} 1`,
+		`# HELP chef_orchestrator_plane_active Configured planes that are active in this process.`,
+		`# TYPE chef_orchestrator_plane_active gauge`,
+		`chef_orchestrator_plane_active{plane="control"} 1`,
+		`chef_orchestrator_plane_active{plane="node"} 1`,
+		`# HELP chef_orchestrator_readiness Readiness check outcome at scrape time (1 ready, 0 failing).`,
+		`# TYPE chef_orchestrator_readiness gauge`,
+		`chef_orchestrator_readiness{check="planes"} 1`,
+		`chef_orchestrator_readiness{check="valkey"} 0`,
+		`# HELP chef_orchestrator_budget_settlement_calls_total Budget settlement calls by result, including retries.`,
+		`# TYPE chef_orchestrator_budget_settlement_calls_total counter`,
+		`chef_orchestrator_budget_settlement_calls_total{result="settled"} 7`,
+		`chef_orchestrator_budget_settlement_calls_total{result="failed"} 2`,
+		`# HELP custom_metric Custom.`,
+		`# TYPE custom_metric gauge`,
+		`custom_metric 1`,
+		`# HELP chef_orchestrator_http_requests_total HTTP requests handled, partitioned by method, path and response code.`,
+		`# TYPE chef_orchestrator_http_requests_total counter`,
+		`chef_orchestrator_http_requests_total{code="-1",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_requests_total{code="100",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_requests_total{code="1000",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_requests_total{code="200",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_requests_total{code="99",method="GET",path="/a\"b\\c\nd"} 1`,
+		`# HELP chef_orchestrator_http_request_duration_seconds HTTP request duration in seconds.`,
+		`# TYPE chef_orchestrator_http_request_duration_seconds histogram`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="-1",le="0.1",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="-1",le="1",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="-1",le="+Inf",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_sum{code="-1",method="GET",path="/a\"b\\c\nd"} 0.01`,
+		`chef_orchestrator_http_request_duration_seconds_count{code="-1",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="100",le="0.1",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="100",le="1",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="100",le="+Inf",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_sum{code="100",method="GET",path="/a\"b\\c\nd"} 0.1`,
+		`chef_orchestrator_http_request_duration_seconds_count{code="100",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="1000",le="0.1",method="GET",path="/a\"b\\c\nd"} 0`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="1000",le="1",method="GET",path="/a\"b\\c\nd"} 0`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="1000",le="+Inf",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_sum{code="1000",method="GET",path="/a\"b\\c\nd"} 1.5`,
+		`chef_orchestrator_http_request_duration_seconds_count{code="1000",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="200",le="0.1",method="GET",path="/a\"b\\c\nd"} 0`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="200",le="1",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="200",le="+Inf",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_sum{code="200",method="GET",path="/a\"b\\c\nd"} 0.5`,
+		`chef_orchestrator_http_request_duration_seconds_count{code="200",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="99",le="0.1",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="99",le="1",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_bucket{code="99",le="+Inf",method="GET",path="/a\"b\\c\nd"} 1`,
+		`chef_orchestrator_http_request_duration_seconds_sum{code="99",method="GET",path="/a\"b\\c\nd"} 0.05`,
+		`chef_orchestrator_http_request_duration_seconds_count{code="99",method="GET",path="/a\"b\\c\nd"} 1`,
+		"",
+	}, "\n")
+	if got != want {
+		t.Fatalf("exposition mismatch:\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}

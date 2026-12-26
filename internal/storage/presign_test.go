@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 func TestPresignerSTSSessionPolicyAndGuardIsolation(t *testing.T) {
@@ -773,6 +775,310 @@ func TestPresignerCacheShortSTSLifetimeClampsAndRefreshes(t *testing.T) {
 	}
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("AssumeRole calls=%d, want 2", got)
+	}
+}
+
+type fixedTimeS3Presigner struct {
+	signer *v4.Signer
+	now    time.Time
+}
+
+func newFixedTimeS3Presigner(now time.Time) fixedTimeS3Presigner {
+	return fixedTimeS3Presigner{
+		signer: v4.NewSigner(func(so *v4.SignerOptions) {
+			so.DisableURIPathEscaping = true
+		}),
+		now: now,
+	}
+}
+
+func (f fixedTimeS3Presigner) PresignHTTP(
+	ctx context.Context,
+	credentials aws.Credentials,
+	r *http.Request,
+	payloadHash string,
+	service string,
+	region string,
+	_ time.Time,
+	optFns ...func(*v4.SignerOptions),
+) (string, http.Header, error) {
+	return f.signer.PresignHTTP(ctx, credentials, r, payloadHash, service, region, f.now, optFns...)
+}
+
+func TestPresignerSigV4MatchesAWSSDK(t *testing.T) {
+	baseTime := time.Date(2026, 12, 14, 23, 59, 50, 0, time.UTC)
+
+	cases := []struct {
+		name         string
+		endpoint     string
+		bucket       string
+		region       string
+		usePathStyle bool
+		method       string
+		artifactPath string
+		ttl          time.Duration
+		creds        aws.Credentials
+		signTime     time.Time
+	}{
+		{
+			name:         "path-style PUT with session token",
+			endpoint:     "https://s3.local:9000",
+			bucket:       "chef-artifacts",
+			region:       "eu-west-1",
+			usePathStyle: true,
+			method:       http.MethodPut,
+			artifactPath: "logs/build.tar.gz",
+			ttl:          5 * time.Minute,
+			creds: aws.Credentials{
+				AccessKeyID:     "ASIATEMPKEY123456",
+				SecretAccessKey: "temp-secret-key+with/chars=",
+				SessionToken:    "tok+with/special=chars%20end",
+				CanExpire:       true,
+				Expires:         baseTime.Add(30 * time.Minute),
+			},
+			signTime: baseTime,
+		},
+		{
+			name:         "virtual-hosted GET with session token",
+			endpoint:     "https://s3.eu-west-1.amazonaws.com",
+			bucket:       "chef-artifacts",
+			region:       "eu-west-1",
+			usePathStyle: false,
+			method:       http.MethodGet,
+			artifactPath: "dist/app.bin",
+			ttl:          15 * time.Minute,
+			creds: aws.Credentials{
+				AccessKeyID:     "ASIATEMPKEY789",
+				SecretAccessKey: "another-secret",
+				SessionToken:    "session-token-abc",
+				CanExpire:       true,
+				Expires:         baseTime.Add(45 * time.Minute),
+			},
+			signTime: baseTime,
+		},
+		{
+			name:         "path-style GET without session token and default http port 80",
+			endpoint:     "http://minio.local:80",
+			bucket:       "chef-artifacts",
+			region:       "us-east-1",
+			usePathStyle: true,
+			method:       http.MethodGet,
+			artifactPath: "nested/dir/file.txt",
+			ttl:          30 * time.Second,
+			creds: aws.Credentials{
+				AccessKeyID:     "AKIAPLAIN",
+				SecretAccessKey: "plain-secret",
+				CanExpire:       true,
+				Expires:         baseTime.Add(30 * time.Minute),
+			},
+			signTime: baseTime,
+		},
+		{
+			name:         "path-style PUT with default https port 443 and endpoint base path",
+			endpoint:     "https://storage.local:443/s3-prefix",
+			bucket:       "chef-artifacts",
+			region:       "eu-central-1",
+			usePathStyle: true,
+			method:       http.MethodPut,
+			artifactPath: "special/a b+c%20d~e_f-g.h/café&x=1?y#z.tar.gz",
+			ttl:          2 * time.Minute,
+			creds: aws.Credentials{
+				AccessKeyID:     "ASIASPECIAL",
+				SecretAccessKey: "secret-special",
+				SessionToken:    "tok-special",
+				CanExpire:       true,
+				Expires:         baseTime.Add(30 * time.Minute),
+			},
+			signTime: baseTime,
+		},
+		{
+			name:         "virtual-hosted PUT with custom port and special characters",
+			endpoint:     "https://s3.local:9443",
+			bucket:       "chef-artifacts",
+			region:       "ap-southeast-1",
+			usePathStyle: false,
+			method:       http.MethodPut,
+			artifactPath: "builds/v1.0+rc1 (final)/out[0].bin",
+			ttl:          10 * time.Minute,
+			creds: aws.Credentials{
+				AccessKeyID:     "ASIAVHOST",
+				SecretAccessKey: "vhost-secret",
+				SessionToken:    "vhost-tok",
+				CanExpire:       true,
+				Expires:         baseTime.Add(30 * time.Minute),
+			},
+			signTime: baseTime,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assumer := stubSTSAssumer{fn: func(_ context.Context, _ STSAssumeRoleInput) (aws.Credentials, error) {
+				return tc.creds, nil
+			}}
+			p, err := NewPresigner(PresignerConfig{
+				Endpoint:         tc.endpoint,
+				Bucket:           tc.bucket,
+				Region:           tc.region,
+				STSRoleARN:       "arn:aws:iam::123456789012:role/chef-artifact-presigner",
+				Namespaces:       NamespacePolicy{Trusted: "trusted", Untrusted: "untrusted"},
+				PresignTTL:       tc.ttl,
+				STSTimeout:       time.Second,
+				MaxResponseBytes: 16384,
+				UsePathStyle:     tc.usePathStyle,
+				Version:          "test",
+				Assumer:          assumer,
+				Clock:            func() time.Time { return tc.signTime },
+			})
+			if err != nil {
+				t.Fatalf("NewPresigner: %v", err)
+			}
+
+			got, err := p.Presign(context.Background(), ScopeUntrusted, "tenant-a", "att_01", tc.artifactPath, tc.method)
+			if err != nil {
+				t.Fatalf("Presign: %v", err)
+			}
+
+			// Reference AWS SDK v2 s3.PresignClient with the exact same fixed clock.
+			awsCfg := aws.Config{
+				Region:                     tc.region,
+				Credentials:                staticCredentialsProvider{creds: tc.creds},
+				RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+				ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+			}
+			s3Client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+				o.BaseEndpoint = aws.String(tc.endpoint)
+				o.UsePathStyle = tc.usePathStyle
+			})
+			refClient := s3.NewPresignClient(s3Client, func(o *s3.PresignOptions) {
+				o.Presigner = newFixedTimeS3Presigner(tc.signTime)
+			})
+
+			var wantURL string
+			switch tc.method {
+			case http.MethodGet:
+				res, err := refClient.PresignGetObject(context.Background(), &s3.GetObjectInput{
+					Bucket: aws.String(tc.bucket),
+					Key:    aws.String(got.Key),
+				}, s3.WithPresignExpires(tc.ttl))
+				if err != nil {
+					t.Fatalf("ref PresignGetObject: %v", err)
+				}
+				wantURL = res.URL
+			case http.MethodPut:
+				res, err := refClient.PresignPutObject(context.Background(), &s3.PutObjectInput{
+					Bucket: aws.String(tc.bucket),
+					Key:    aws.String(got.Key),
+				}, s3.WithPresignExpires(tc.ttl))
+				if err != nil {
+					t.Fatalf("ref PresignPutObject: %v", err)
+				}
+				wantURL = res.URL
+			}
+
+			if got.URL != wantURL {
+				t.Fatalf("presigned URL mismatch:\ngot:  %s\nwant: %s", got.URL, wantURL)
+			}
+		})
+	}
+}
+
+func TestPresignerSigV4MidnightRolloverMatchesAWSSDK(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 14, 23, 59, 50, 0, time.UTC)
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	creds := aws.Credentials{
+		AccessKeyID:     "ASIAMIDNIGHT",
+		SecretAccessKey: "midnight-secret",
+		SessionToken:    "tok-midnight",
+		CanExpire:       true,
+		Expires:         now.Add(15 * time.Minute),
+	}
+	var calls atomic.Int64
+	assumer := stubSTSAssumer{fn: func(_ context.Context, _ STSAssumeRoleInput) (aws.Credentials, error) {
+		calls.Add(1)
+		return creds, nil
+	}}
+	p := newTestPresignerWithAssumer(t, assumer, 5*time.Minute, clock)
+
+	// First call populates cached session with 20261214 signing key.
+	if _, err := p.Presign(context.Background(), ScopeUntrusted, "tenant-mid", "att_1", "a.bin", http.MethodPut); err != nil {
+		t.Fatalf("first Presign: %v", err)
+	}
+
+	// Advance past UTC midnight while cached STS session is still valid.
+	mu.Lock()
+	now = now.Add(20 * time.Second) // 2026-12-15T00:00:10Z
+	afterMidnight := now
+	mu.Unlock()
+
+	got, err := p.Presign(context.Background(), ScopeUntrusted, "tenant-mid", "att_2", "b.bin", http.MethodPut)
+	if err != nil {
+		t.Fatalf("after-midnight Presign: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("AssumeRole calls=%d, want 1 (cached across midnight)", calls.Load())
+	}
+
+	awsCfg := aws.Config{
+		Region:                     "eu-west-1",
+		Credentials:                staticCredentialsProvider{creds: creds},
+		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+	}
+	s3Client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+		o.BaseEndpoint = aws.String("https://s3.local:9000")
+		o.UsePathStyle = true
+	})
+	refClient := s3.NewPresignClient(s3Client, func(o *s3.PresignOptions) {
+		o.Presigner = newFixedTimeS3Presigner(afterMidnight)
+	})
+	ref, err := refClient.PresignPutObject(context.Background(), &s3.PutObjectInput{
+		Bucket: aws.String("chef-artifacts"),
+		Key:    aws.String(got.Key),
+	}, s3.WithPresignExpires(5*time.Minute))
+	if err != nil {
+		t.Fatalf("ref PresignPutObject: %v", err)
+	}
+	if got.URL != ref.URL {
+		t.Fatalf("after-midnight URL mismatch:\ngot:  %s\nwant: %s", got.URL, ref.URL)
+	}
+}
+
+func TestPresignerPolicyTooLargeFailsOnMissWithoutSTS(t *testing.T) {
+	now := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	var calls atomic.Int64
+	assumer := stubSTSAssumer{fn: func(_ context.Context, _ STSAssumeRoleInput) (aws.Credentials, error) {
+		calls.Add(1)
+		return aws.Credentials{}, nil
+	}}
+	p, err := NewPresigner(PresignerConfig{
+		Endpoint:         "https://s3.local:9000",
+		Bucket:           strings.Repeat("b", MaxSTSSessionPolicyBytes),
+		Region:           "eu-west-1",
+		STSRoleARN:       "arn:aws:iam::123456789012:role/chef-artifact-presigner",
+		Namespaces:       NamespacePolicy{Trusted: "trusted", Untrusted: "untrusted"},
+		PresignTTL:       5 * time.Minute,
+		STSTimeout:       time.Second,
+		MaxResponseBytes: 16384,
+		UsePathStyle:     true,
+		Version:          "test",
+		Assumer:          assumer,
+		Clock:            func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewPresigner: %v", err)
+	}
+	_, err = p.Presign(context.Background(), ScopeUntrusted, "tenant-a", "att_1", "a.bin", http.MethodPut)
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("err=%v, want session policy size limit error", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("AssumeRole calls=%d, want 0 when policy exceeds limit", calls.Load())
 	}
 }
 

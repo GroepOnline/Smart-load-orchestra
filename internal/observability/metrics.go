@@ -2,7 +2,7 @@ package observability
 
 import (
 	"context"
-	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"slices"
@@ -47,10 +47,18 @@ type MetricsConfig struct {
 type seriesKey struct {
 	method string
 	path   string
-	code   string
+	code   int
 }
 
 type series struct {
+	count   uint64
+	sum     float64
+	buckets []uint64
+}
+
+type seriesSnapshot struct {
+	key     seriesKey
+	codeStr string
 	count   uint64
 	sum     float64
 	buckets []uint64
@@ -60,10 +68,11 @@ type series struct {
 // OpenMetrics 0.0.4 text format. It tracks build info, active planes, per-check
 // readiness, HTTP request counts and request duration histograms.
 type Metrics struct {
-	cfg     MetricsConfig
-	buckets []float64
-	mu      sync.Mutex
-	series  map[seriesKey]*series
+	cfg          MetricsConfig
+	buckets      []float64
+	bucketLabels []string
+	mu           sync.Mutex
+	series       map[seriesKey]*series
 }
 
 // NewMetrics validates bucket configuration and returns an empty registry.
@@ -82,13 +91,18 @@ func NewMetrics(cfg MetricsConfig) *Metrics {
 	}
 	slices.Sort(buckets)
 	buckets = slices.Compact(buckets)
+	bucketLabels := make([]string, len(buckets))
+	for i, b := range buckets {
+		bucketLabels[i] = quote(formatBound(b))
+	}
 	cfgCopy := cfg
 	cfgCopy.Planes = append([]string(nil), cfg.Planes...)
 	cfgCopy.DurationBuckets = nil
 	return &Metrics{
-		cfg:     cfgCopy,
-		buckets: buckets,
-		series:  make(map[seriesKey]*series),
+		cfg:          cfgCopy,
+		buckets:      buckets,
+		bucketLabels: bucketLabels,
+		series:       make(map[seriesKey]*series),
 	}
 }
 
@@ -107,7 +121,7 @@ func normalizeMethod(method string) string {
 func (m *Metrics) ObserveRequest(method, path string, code int, d time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := seriesKey{method: normalizeMethod(method), path: path, code: strconv.Itoa(code)}
+	key := seriesKey{method: normalizeMethod(method), path: path, code: code}
 	entry, ok := m.series[key]
 	if !ok {
 		entry = &series{buckets: make([]uint64, len(m.buckets)+1)}
@@ -157,17 +171,53 @@ func (m *Metrics) Handler() http.Handler {
 		var body strings.Builder
 		m.writeExposition(r.Context(), &body)
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		_, _ = w.Write([]byte(body.String()))
+		_, _ = io.WriteString(w, body.String())
 	})
 }
 
 func (m *Metrics) writeExposition(ctx context.Context, out *strings.Builder) {
+	var numBuf [32]byte
+	out.Grow(256 + len(m.cfg.Planes)*64)
+
+	m.writeStaticExposition(ctx, out, &numBuf)
+
+	snaps := m.snapshotSeries()
+	out.Grow(len(snaps) * (len(m.buckets) + 4) * 112)
+
+	writeMetricHead(out, metricRequestsTotal, "HTTP requests handled, partitioned by method, path and response code.", "counter")
+	for i := range snaps {
+		snap := &snaps[i]
+		out.WriteString(metricRequestsTotal)
+		out.WriteString(`{code="`)
+		out.WriteString(snap.codeStr)
+		out.WriteString(`",method=`)
+		writeQuoted(out, snap.key.method)
+		out.WriteString(",path=")
+		writeQuoted(out, snap.key.path)
+		out.WriteString("} ")
+		out.Write(strconv.AppendUint(numBuf[:0], snap.count, 10))
+		out.WriteByte('\n')
+	}
+
+	writeMetricHead(out, metricDuration, "HTTP request duration in seconds.", "histogram")
+	for i := range snaps {
+		m.writeDurationSeries(out, &snaps[i], &numBuf)
+	}
+}
+
+func (m *Metrics) writeStaticExposition(ctx context.Context, out *strings.Builder, numBuf *[32]byte) {
 	writeMetricHead(out, metricBuildInfo, "Build and version information for the chef orchestrator.", "gauge")
-	fmt.Fprintf(out, "%s{version=%s} 1\n", metricBuildInfo, quote(m.cfg.Version))
+	out.WriteString(metricBuildInfo)
+	out.WriteString("{version=")
+	writeQuoted(out, m.cfg.Version)
+	out.WriteString("} 1\n")
 
 	writeMetricHead(out, metricPlaneActive, "Configured planes that are active in this process.", "gauge")
 	for _, plane := range m.cfg.Planes {
-		fmt.Fprintf(out, "%s{plane=%s} 1\n", metricPlaneActive, quote(plane))
+		out.WriteString(metricPlaneActive)
+		out.WriteString("{plane=")
+		writeQuoted(out, plane)
+		out.WriteString("} 1\n")
 	}
 
 	if m.cfg.Readiness != nil {
@@ -179,71 +229,129 @@ func (m *Metrics) writeExposition(ctx context.Context, out *strings.Builder) {
 		}
 		slices.Sort(names)
 		for _, name := range names {
-			ready := 0
+			out.WriteString(metricReadiness)
+			out.WriteString("{check=")
+			writeQuoted(out, name)
 			if checks[name] == nil {
-				ready = 1
+				out.WriteString("} 1\n")
+			} else {
+				out.WriteString("} 0\n")
 			}
-			fmt.Fprintf(out, "%s{check=%s} %d\n", metricReadiness, quote(name), ready)
 		}
 	}
 	if m.cfg.BudgetSettlementCounts != nil {
 		settled, failed := m.cfg.BudgetSettlementCounts()
 		writeMetricHead(out, metricSettlement, "Budget settlement calls by result, including retries.", "counter")
-		fmt.Fprintf(out, "%s{result=\"settled\"} %d\n", metricSettlement, settled)
-		fmt.Fprintf(out, "%s{result=\"failed\"} %d\n", metricSettlement, failed)
+		out.WriteString(metricSettlement)
+		out.WriteString("{result=\"settled\"} ")
+		out.Write(strconv.AppendUint(numBuf[:0], settled, 10))
+		out.WriteByte('\n')
+		out.WriteString(metricSettlement)
+		out.WriteString("{result=\"failed\"} ")
+		out.Write(strconv.AppendUint(numBuf[:0], failed, 10))
+		out.WriteByte('\n')
 	}
 	if m.cfg.ExtraExposition != nil {
 		m.cfg.ExtraExposition(ctx, out)
 	}
+}
 
+func (m *Metrics) snapshotSeries() []seriesSnapshot {
+	bucketWidth := len(m.buckets) + 1
 	m.mu.Lock()
-	snapshot := make(map[seriesKey]series, len(m.series))
+	n := len(m.series)
+	snaps := make([]seriesSnapshot, 0, n)
+	slab := make([]uint64, n*bucketWidth)
+	offset := 0
 	for key, entry := range m.series {
-		copied := series{count: entry.count, sum: entry.sum, buckets: append([]uint64(nil), entry.buckets...)}
-		snapshot[key] = copied
+		dst := slab[offset : offset+bucketWidth]
+		copy(dst, entry.buckets)
+		offset += bucketWidth
+		snaps = append(snaps, seriesSnapshot{
+			key:     key,
+			count:   entry.count,
+			sum:     entry.sum,
+			buckets: dst,
+		})
 	}
 	m.mu.Unlock()
 
-	keys := make([]seriesKey, 0, len(snapshot))
-	for key := range snapshot {
-		keys = append(keys, key)
+	for i := range snaps {
+		snaps[i].codeStr = strconv.Itoa(snaps[i].key.code)
 	}
-	slices.SortFunc(keys, func(a, b seriesKey) int {
-		if cmp := strings.Compare(a.path, b.path); cmp != 0 {
+	slices.SortFunc(snaps, func(a, b seriesSnapshot) int {
+		if cmp := strings.Compare(a.key.path, b.key.path); cmp != 0 {
 			return cmp
 		}
-		if cmp := strings.Compare(a.method, b.method); cmp != 0 {
+		if cmp := strings.Compare(a.key.method, b.key.method); cmp != 0 {
 			return cmp
 		}
-		return strings.Compare(a.code, b.code)
+		return strings.Compare(a.codeStr, b.codeStr)
 	})
+	return snaps
+}
 
-	writeMetricHead(out, metricRequestsTotal, "HTTP requests handled, partitioned by method, path and response code.", "counter")
-	for _, key := range keys {
-		fmt.Fprintf(out, "%s{code=%s,method=%s,path=%s} %d\n",
-			metricRequestsTotal, quote(key.code), quote(key.method), quote(key.path), snapshot[key].count)
+func (m *Metrics) writeDurationSeries(out *strings.Builder, snap *seriesSnapshot, numBuf *[32]byte) {
+	var cumulative uint64
+	for i, leLabel := range m.bucketLabels {
+		cumulative += snap.buckets[i]
+		out.WriteString(metricDuration)
+		out.WriteString(`_bucket{code="`)
+		out.WriteString(snap.codeStr)
+		out.WriteString(`",le=`)
+		out.WriteString(leLabel)
+		out.WriteString(",method=")
+		writeQuoted(out, snap.key.method)
+		out.WriteString(",path=")
+		writeQuoted(out, snap.key.path)
+		out.WriteString("} ")
+		out.Write(strconv.AppendUint(numBuf[:0], cumulative, 10))
+		out.WriteByte('\n')
 	}
+	out.WriteString(metricDuration)
+	out.WriteString(`_bucket{code="`)
+	out.WriteString(snap.codeStr)
+	out.WriteString(`",le="+Inf",method=`)
+	writeQuoted(out, snap.key.method)
+	out.WriteString(",path=")
+	writeQuoted(out, snap.key.path)
+	out.WriteString("} ")
+	out.Write(strconv.AppendUint(numBuf[:0], snap.count, 10))
+	out.WriteByte('\n')
 
-	writeMetricHead(out, metricDuration, "HTTP request duration in seconds.", "histogram")
-	for _, key := range keys {
-		entry := snapshot[key]
-		var cumulative uint64
-		for i, bound := range m.buckets {
-			cumulative += entry.buckets[i]
-			fmt.Fprintf(out, "%s_bucket{code=%s,le=%s,method=%s,path=%s} %d\n",
-				metricDuration, quote(key.code), quote(formatBound(bound)), quote(key.method), quote(key.path), cumulative)
-		}
-		fmt.Fprintf(out, "%s_bucket{code=%s,le=\"+Inf\",method=%s,path=%s} %d\n",
-			metricDuration, quote(key.code), quote(key.method), quote(key.path), entry.count)
-		fmt.Fprintf(out, "%s_sum{code=%s,method=%s,path=%s} %s\n",
-			metricDuration, quote(key.code), quote(key.method), quote(key.path), formatBound(entry.sum))
-		fmt.Fprintf(out, "%s_count{code=%s,method=%s,path=%s} %d\n",
-			metricDuration, quote(key.code), quote(key.method), quote(key.path), entry.count)
-	}
+	out.WriteString(metricDuration)
+	out.WriteString(`_sum{code="`)
+	out.WriteString(snap.codeStr)
+	out.WriteString(`",method=`)
+	writeQuoted(out, snap.key.method)
+	out.WriteString(",path=")
+	writeQuoted(out, snap.key.path)
+	out.WriteString("} ")
+	out.Write(strconv.AppendFloat(numBuf[:0], snap.sum, 'g', -1, 64))
+	out.WriteByte('\n')
+
+	out.WriteString(metricDuration)
+	out.WriteString(`_count{code="`)
+	out.WriteString(snap.codeStr)
+	out.WriteString(`",method=`)
+	writeQuoted(out, snap.key.method)
+	out.WriteString(",path=")
+	writeQuoted(out, snap.key.path)
+	out.WriteString("} ")
+	out.Write(strconv.AppendUint(numBuf[:0], snap.count, 10))
+	out.WriteByte('\n')
 }
 
 func writeMetricHead(out *strings.Builder, name, help, kind string) {
-	fmt.Fprintf(out, "# HELP %s %s\n# TYPE %s %s\n", name, help, name, kind)
+	out.WriteString("# HELP ")
+	out.WriteString(name)
+	out.WriteByte(' ')
+	out.WriteString(help)
+	out.WriteString("\n# TYPE ")
+	out.WriteString(name)
+	out.WriteByte(' ')
+	out.WriteString(kind)
+	out.WriteByte('\n')
 }
 
 func formatBound(v float64) string {
@@ -251,8 +359,37 @@ func formatBound(v float64) string {
 }
 
 func quote(value string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
-	return `"` + replacer.Replace(value) + `"`
+	var b strings.Builder
+	b.Grow(len(value) + 2)
+	writeQuoted(&b, value)
+	return b.String()
+}
+
+func writeQuoted(out *strings.Builder, value string) {
+	out.WriteByte('"')
+	start := 0
+	for i := 0; i < len(value); i++ {
+		var esc string
+		switch value[i] {
+		case '\\':
+			esc = `\\`
+		case '"':
+			esc = `\"`
+		case '\n':
+			esc = `\n`
+		default:
+			continue
+		}
+		if i > start {
+			out.WriteString(value[start:i])
+		}
+		out.WriteString(esc)
+		start = i + 1
+	}
+	if start < len(value) {
+		out.WriteString(value[start:])
+	}
+	out.WriteByte('"')
 }
 
 // statusRecorder captures the response status code for middleware.
