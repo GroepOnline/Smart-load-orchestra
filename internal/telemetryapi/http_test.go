@@ -445,11 +445,12 @@ func TestTelemetryWebSocketWriteTimeoutAndIOTimeoutBounds(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.CloseNow() }()
-		ev := telemetryhttp.Event{
-			Id:   "evt_stalled",
-			Type: "test",
-			Data: map[string]any{"pad": strings.Repeat("x", 1024)},
+		raw, marshalErr := json.Marshal(map[string]any{"id": "evt_stalled", "type": "test", "pad": strings.Repeat("x", 1024)})
+		if marshalErr != nil {
+			resCh <- writeResult{err: marshalErr}
+			return
 		}
+		ev := rawEvent{ID: "evt_stalled", Type: "test", Raw: raw}
 		blockWrites.Store(true)
 		start := time.Now()
 		err = writeTelemetryEvent(r.Context(), conn, ev, writeTimeout)
