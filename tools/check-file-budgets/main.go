@@ -19,7 +19,7 @@ const (
 	defaultBaselinePath = "tools/check-file-budgets/baseline.json"
 )
 
-var trackedRoots = []string{"cmd", "internal", "tools"}
+var trackedRoots = []string{"cmd", "internal", "tests", "tools"}
 
 type baselineFile struct {
 	DefaultMaxLines int            `json:"default_max_lines,omitempty"`
