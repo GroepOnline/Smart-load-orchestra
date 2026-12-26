@@ -12,7 +12,7 @@
     "cmd/chef-bridge/workflow_if.go": 546,
     "cmd/chef-runner/main.go": 696,
     "cmd/chef-server/control_plane.go": 741,
-    "cmd/chef-server/main.go": 588,
+    "cmd/chef-server/main.go": 584,
     "internal/auth/broker.go": 690,
     "internal/auth/jwt.go": 510,
     "internal/auth/tokensource.go": 661,

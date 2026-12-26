@@ -113,21 +113,22 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	return serve(ctx, listeners.api, serverConfig{
-		planes:      planeList,
-		handlers:    handlers,
-		level:       settings.level,
-		buckets:     settings.buckets,
-		timeouts:    settings.timeouts,
-		shutdown:    settings.shutdown,
-		otlp:        settings.otlp,
-		otlpTimeout: settings.otlpTimeout,
-		sentry:      settings.sentry,
-		sentryFlush: settings.sentryFlush,
-		contract:    contract,
-		valkeyCheck: valkeyCheck,
-		profiler:    listeners.profiler,
-		pprofLn:     listeners.pprof,
-		metricsLn:   listeners.metrics,
+		planes:            planeList,
+		handlers:          handlers,
+		level:             settings.level,
+		buckets:           settings.buckets,
+		timeouts:          settings.timeouts,
+		shutdown:          settings.shutdown,
+		otlp:              settings.otlp,
+		otlpTimeout:       settings.otlpTimeout,
+		sentry:            settings.sentry,
+		sentryFlush:       settings.sentryFlush,
+		contract:          contract,
+		valkeyCheck:       valkeyCheck,
+		protectedResource: newProtectedResourceMetadata(controlCfg),
+		profiler:          listeners.profiler,
+		pprofLn:           listeners.pprof,
+		metricsLn:         listeners.metrics,
 	})
 }
 
@@ -315,21 +316,22 @@ type httpTimeouts struct {
 }
 
 type serverConfig struct {
-	planes      []string
-	level       slog.Level
-	buckets     []float64
-	timeouts    httpTimeouts
-	shutdown    time.Duration
-	otlp        string
-	otlpTimeout time.Duration
-	sentry      observability.ErrorTrackingConfig
-	sentryFlush time.Duration
-	contract    offlineContract
-	valkeyCheck observability.Check
-	handlers    planeHandlers
-	profiler    *observability.Profiler
-	pprofLn     net.Listener
-	metricsLn   net.Listener
+	planes            []string
+	level             slog.Level
+	buckets           []float64
+	timeouts          httpTimeouts
+	shutdown          time.Duration
+	otlp              string
+	otlpTimeout       time.Duration
+	sentry            observability.ErrorTrackingConfig
+	sentryFlush       time.Duration
+	contract          offlineContract
+	valkeyCheck       observability.Check
+	protectedResource *protectedResourceMetadata
+	handlers          planeHandlers
+	profiler          *observability.Profiler
+	pprofLn           net.Listener
+	metricsLn         net.Listener
 }
 
 // serve runs the M0 observability surface until ctx is canceled, then shuts
@@ -362,6 +364,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health.Live)
 	mux.HandleFunc("GET /readyz", health.Ready)
+	mountProtectedResourceMetadata(mux, cfg.protectedResource)
 	if err := mountPlanes(mux, cfg.planes, cfg.handlers); err != nil {
 		return err
 	}
@@ -516,13 +519,6 @@ func errorTrackingConfig() (observability.ErrorTrackingConfig, time.Duration, er
 		}
 	}
 	return cfg, flush, nil
-}
-
-func envOr(value, env string) string {
-	if value != "" {
-		return value
-	}
-	return os.Getenv(env)
 }
 
 func envFloat(name string) (float64, error) {
