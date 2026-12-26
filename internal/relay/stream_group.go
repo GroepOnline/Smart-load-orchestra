@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -14,12 +15,13 @@ import (
 // EnsureGroups creates the Valkey Streams consumer group on every configured
 // shard stream ("{ev:<shard>}:stream"), tolerating already-existing groups.
 func (w *Worker) EnsureGroups(ctx context.Context) error {
+	var errs []error
 	for _, shard := range w.shards {
 		if err := w.ensureShardGroup(ctx, shard); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (w *Worker) ensureShardGroup(ctx context.Context, shard int) error {
@@ -49,8 +51,11 @@ func (w *Worker) recoverMissingGroup(ctx context.Context, c redis.Cmdable, shard
 		slog.String("group", w.cfg.StreamGroup),
 		slog.String("op", op),
 		slog.String("error", cause.Error()))
+	if err := w.ensureStreamGroup(ctx, c, streamKey); err != nil {
+		return err
+	}
 	w.setReclaimCursor(shard, "0-0")
-	return w.ensureStreamGroup(ctx, c, streamKey)
+	return nil
 }
 
 func isBusyGroupError(err error) bool {
