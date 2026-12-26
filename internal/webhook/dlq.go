@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/redis/go-redis/v9"
 )
@@ -22,10 +23,14 @@ var ErrNotFound = errors.New("webhook: dead letter not found")
 // re-resolve current keys and re-sign with a fresh timestamp.
 type DeadLetter struct {
 	ID            string
+	Revision      int64 `json:",omitempty"`
 	Endpoint      string
 	EventType     string
 	Payload       []byte
 	SecretRefs    []string
+	Auth          *domain.WebhookAuth `json:",omitempty"`
+	Headers       map[string]string   `json:",omitempty"`
+	SecretHeaders map[string]string   `json:",omitempty"`
 	StatusCode    int
 	LastError     string
 	Attempts      int
