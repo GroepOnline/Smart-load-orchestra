@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,10 +27,8 @@ func (p *noopSlotProvider) Run(context.Context, *redisstore.Script, []string, []
 
 func TestDispatcherWebhookProberEndToEnd(t *testing.T) {
 	t.Parallel()
-	const (
-		secretA = "whsec_dGVzdC1zZWNyZXQtZm9yLXByb2JlLWFhYWFhYWFhYWE="
-		secretB = "whsec_dGVzdC1zZWNyZXQtZm9yLXByb2JlLWJiYmJiYmJiYmI="
-	)
+	secretA := "whsec_" + base64.StdEncoding.EncodeToString([]byte("test-secret-for-probe-aaaaaaaaaa"))
+	secretB := "whsec_" + base64.StdEncoding.EncodeToString([]byte("test-secret-for-probe-bbbbbbbbbb"))
 	now := time.Date(2026, 12, 25, 14, 0, 0, 0, time.UTC)
 
 	var gotHeaders http.Header
