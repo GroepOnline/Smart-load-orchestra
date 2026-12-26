@@ -184,57 +184,30 @@ func (t *transport) catchUpAndAttach(
 	}
 
 	lastID := cursor
-	ringCap := t.hub.ringCapacity()
-	var recent []rawEvent
-	var seenIDs []string
-	scannedFromStart := cursor == ""
-	coversPrefix := scannedFromStart
+	state := newCatchUpState(cursor, t.hub.ringCapacity())
 	attachAttempts := 0
 	for {
 		page, ok := t.scanCatchUpPage(ctx, lastID, onReadErr)
 		if !ok {
 			return nil, lastID, false
 		}
-		if len(page.Items) > 0 {
-			if scannedFromStart {
-				for _, ev := range page.Items {
-					if ev.ID != "" {
-						seenIDs = append(seenIDs, ev.ID)
-					}
-				}
-			}
-			var wasTruncated bool
-			recent, wasTruncated = appendRecentBounded(recent, page.Items, ringCap)
-			if wasTruncated {
-				coversPrefix = false
-			}
-		}
+		state.recordPage(page.Items)
 		if page.Next != "" {
-			if len(page.Items) > 0 {
-				var err error
-				lastID, err = writeBatch(page.Items, lastID, true)
-				if err != nil {
-					return nil, lastID, false
-				}
+			var err error
+			if lastID, err = flushCatchUpItems(page.Items, lastID, writeBatch); err != nil {
+				return nil, lastID, false
 			}
 			lastID = page.Next
 			continue
 		}
-		candidateLastID := lastID
-		for _, ev := range page.Items {
-			if ev.ID != "" && (candidateLastID == "" || compareEventIDs(ev.ID, candidateLastID) > 0) {
-				candidateLastID = ev.ID
-			}
-		}
-		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(candidateLastID, recent, seenIDs, coversPrefix, scannedFromStart)
+		candidateLastID := maxCatchUpEventID(lastID, page.Items)
+		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(candidateLastID, state.recent, state.seenIDs, state.coversPrefix, state.scannedFromStart)
 		if err != nil {
 			return nil, lastID, false
 		}
 		if needsMore {
-			if len(page.Items) > 0 {
-				if lastID, err = writeBatch(page.Items, lastID, true); err != nil {
-					return nil, lastID, false
-				}
+			if lastID, err = flushCatchUpItems(page.Items, lastID, writeBatch); err != nil {
+				return nil, lastID, false
 			}
 			attachAttempts++
 			if attachAttempts >= maxCatchUpAttachAttempts {
@@ -242,11 +215,9 @@ func (t *transport) catchUpAndAttach(
 			}
 			continue
 		}
-		if len(page.Items) > 0 {
-			if lastID, err = writeBatch(page.Items, lastID, true); err != nil {
-				sub.Unsubscribe()
-				return nil, lastID, false
-			}
+		if lastID, err = flushCatchUpItems(page.Items, lastID, writeBatch); err != nil {
+			sub.Unsubscribe()
+			return nil, lastID, false
 		}
 		if lastID, err = writeBatch(bridge, lastID, false); err != nil {
 			sub.Unsubscribe()

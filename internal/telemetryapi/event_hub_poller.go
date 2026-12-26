@@ -163,3 +163,59 @@ func (h *eventHub) deliverLocked(msg hubDelivery, baseline bool) {
 		}
 	}
 }
+
+type catchUpState struct {
+	ringCap          int
+	recent           []rawEvent
+	seenIDs          []string
+	scannedFromStart bool
+	coversPrefix     bool
+}
+
+func newCatchUpState(cursor string, ringCap int) catchUpState {
+	scannedFromStart := cursor == ""
+	return catchUpState{
+		ringCap:          ringCap,
+		scannedFromStart: scannedFromStart,
+		coversPrefix:     scannedFromStart,
+	}
+}
+
+func (s *catchUpState) recordPage(items []rawEvent) {
+	if len(items) == 0 {
+		return
+	}
+	if s.scannedFromStart {
+		for _, ev := range items {
+			if ev.ID != "" {
+				s.seenIDs = append(s.seenIDs, ev.ID)
+			}
+		}
+	}
+	var wasTruncated bool
+	s.recent, wasTruncated = appendRecentBounded(s.recent, items, s.ringCap)
+	if wasTruncated {
+		s.coversPrefix = false
+	}
+}
+
+func maxCatchUpEventID(lastID string, items []rawEvent) string {
+	candidate := lastID
+	for _, ev := range items {
+		if ev.ID != "" && (candidate == "" || compareEventIDs(ev.ID, candidate) > 0) {
+			candidate = ev.ID
+		}
+	}
+	return candidate
+}
+
+func flushCatchUpItems(
+	items []rawEvent,
+	lastID string,
+	writeBatch func(items []rawEvent, lastID string, checkOrder bool) (string, error),
+) (string, error) {
+	if len(items) == 0 {
+		return lastID, nil
+	}
+	return writeBatch(items, lastID, true)
+}

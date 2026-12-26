@@ -96,6 +96,35 @@ func (c *APIClient) ListEventsFiltered(ctx context.Context, query EventQuery) (E
 	return page, nil
 }
 
+func fetchEventHistoryPage(
+	ctx context.Context,
+	source EventSource,
+	filtered FilteredEventSource,
+	canFilter bool,
+	cursor, eventType string,
+	effectiveLimit int,
+) (EventPage, int, error) {
+	if !canFilter {
+		page, err := source.ListEvents(ctx, cursor)
+		return page, effectiveLimit, err
+	}
+	for {
+		page, err := filtered.ListEventsFiltered(ctx, EventQuery{
+			Cursor: cursor,
+			Type:   eventType,
+			Limit:  effectiveLimit,
+		})
+		if err == nil {
+			return page, effectiveLimit, nil
+		}
+		nextLimit, adapted := adaptEventPageLimit(err, effectiveLimit)
+		if !adapted {
+			return page, effectiveLimit, err
+		}
+		effectiveLimit = nextLimit
+	}
+}
+
 // ListCompleteEventHistoryFiltered scans a bounded complete telemetry history
 // narrowed by eventType and pageLimit when source implements FilteredEventSource,
 // falling back to source.ListEvents otherwise.
@@ -113,21 +142,7 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 			page EventPage
 			err  error
 		)
-		if canFilter {
-			page, err = filtered.ListEventsFiltered(ctx, EventQuery{
-				Cursor: cursor,
-				Type:   eventType,
-				Limit:  effectiveLimit,
-			})
-			if err != nil {
-				if nextLimit, adapted := adaptEventPageLimit(err, effectiveLimit); adapted {
-					effectiveLimit = nextLimit
-					continue
-				}
-			}
-		} else {
-			page, err = source.ListEvents(ctx, cursor)
-		}
+		page, effectiveLimit, err = fetchEventHistoryPage(ctx, source, filtered, canFilter, cursor, eventType, effectiveLimit)
 		if err != nil {
 			return nil, err
 		}
