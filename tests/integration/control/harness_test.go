@@ -12,7 +12,12 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 )
 
-func startValkey(t *testing.T) string { return harness.StartValkey(t) }
+var sharedControlValkey harness.SharedValkey
+
+func startValkey(t *testing.T) string {
+	t.Helper()
+	return sharedControlValkey.Start(t)
+}
 func startJWKS(t *testing.T) (*httptest.Server, ed25519.PrivateKey, *atomic.Bool) {
 	return harness.StartJWKS(t)
 }
