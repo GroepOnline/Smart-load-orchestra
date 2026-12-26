@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ff0b6200d0b086e5f1879e36116abe050f98b034",
-  "base_tree_sha": "4c667cbc1ac0c9bcebe21962fc055c92ba5eb14a",
-  "diff_digest_sha256": "8a16e6c75b1f2d07bf323248c9986b8cf933159c7b5f8cfbaf61509a0e18aef8",
+  "base_sha": "0a67aab6973739305496f25963a18278bb59a489",
+  "base_tree_sha": "257d7cda5756e72adf87822445324f3871fefc5e",
+  "diff_digest_sha256": "34a6d69b97ee3ab9088516977d37c4e6f47e81cc7e309bc92d80ed0371320d4b",
   "checks": [
     "verify-gate"
   ],
@@ -16,6 +16,11 @@
       "path": "cmd/chef-relay/main.go",
       "status": "M",
       "sha256": "737134853af5cf2fe35fc594c33e4d279fbaa97c36f053a118cf011c1fa8ff7c"
+    },
+    {
+      "path": "cmd/chef-server/background_workers_test.go",
+      "status": "M",
+      "sha256": "aa9d72e009a7b85e696927b1ff1a48ade601bffedd518a4263f65d64909df0f3"
     },
     {
       "path": "cmd/chef-server/config.go",
@@ -35,12 +40,12 @@
     {
       "path": "cmd/chef-server/main.go",
       "status": "M",
-      "sha256": "e2079a779c4ba3cf564ec6f9ae08752c9a4e6f9a50a59df944f88b6e7090dcbf"
+      "sha256": "0a79ff3187049f7ceb3a5b8d2b2f6ed2e44af1ab67c500f03da06254bdb7542c"
     },
     {
       "path": "configs/bootstrap/platform-policy.json",
       "status": "M",
-      "sha256": "9be22af5903735c687094f0e3420da5b187908f2fa0043d50551f55f80bc3efa"
+      "sha256": "7ab71eaf55be2e5ecd920720bffb8ac588e441ce5325f0e8da3719522ea99108"
     },
     {
       "path": "configs/relay.json",
@@ -120,7 +125,7 @@
     {
       "path": "tests/control_contract_test.go",
       "status": "M",
-      "sha256": "3b148f693f401f21ea5100cc4bf73d3b67bc34da814817ad5d1fdea96610fea2"
+      "sha256": "2c7d827659146f818a9cb5ac35e6807de9111a938ebe285d6d95b580904d1aa6"
     },
     {
       "path": "tests/integration/chaos_failover_test.go",
@@ -136,7 +141,7 @@
   "proof_artifacts": [
     {
       "path": "configs/bootstrap/platform-policy.json",
-      "sha256": "9be22af5903735c687094f0e3420da5b187908f2fa0043d50551f55f80bc3efa"
+      "sha256": "7ab71eaf55be2e5ecd920720bffb8ac588e441ce5325f0e8da3719522ea99108"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
