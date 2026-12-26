@@ -452,7 +452,7 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 	if _, _, err := h.svc.GetApproval(ctx, apr.ID); err != nil {
 		t.Fatal(err)
 	}
-	if page, err := h.svc.ListApprovals(ctx, "", 10); err != nil || len(page.Items) != 1 {
+	if page, err := h.svc.ListApprovals(ctx, ApprovalListFilter{}, "", 10); err != nil || len(page.Items) != 1 {
 		t.Fatalf("ListApprovals err=%v", err)
 	}
 

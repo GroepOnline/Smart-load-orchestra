@@ -186,18 +186,25 @@ func isRetryableHTTPStatus(statusCode int) bool {
 		statusCode == http.StatusTooManyRequests
 }
 
-func withGeneratedKeyHint(err error, key string, generated bool) error {
-	if err == nil || !generated {
+func withGeneratedKeyHint(err error, key string, generated, dryRun bool) error {
+	if err == nil || !generated || dryRun {
+		return err
+	}
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		if isRetryableHTTPStatus(statusErr.statusCode) {
+			return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
+		}
 		return err
 	}
 	return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
 }
 
-func withGeneratedKeyHintForStatus(err error, statusCode int, key string, generated bool) error {
-	if !isRetryableHTTPStatus(statusCode) {
+func withCommittedWriteKeyHint(err error, key string, generated, dryRun bool) error {
+	if err == nil || !generated || dryRun {
 		return err
 	}
-	return withGeneratedKeyHint(err, key, generated)
+	return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
 }
 
 func systemActionCmd(ctx context.Context, action string, args []string, stdout, stderr io.Writer) error {
@@ -214,14 +221,14 @@ func systemActionCmd(ctx context.Context, action string, args []string, stdout, 
 	}
 	res, err := apiDo(ctx, http.MethodPost, req.endpoint+req.path, nil, hdr, false)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}
 	body, err := readBody(res)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHintForStatus(responseError(http.MethodPost, req.path, res, body), res.StatusCode, req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(responseError(http.MethodPost, req.path, res, body), req.idempotencyKey, req.generatedKey, false)
 	}
-	return withGeneratedKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey)
+	return withCommittedWriteKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey, false)
 }

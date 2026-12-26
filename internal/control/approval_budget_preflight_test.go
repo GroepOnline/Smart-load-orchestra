@@ -91,7 +91,7 @@ func TestRequireApprovalReplayOfConsumedMutationShortCircuits(t *testing.T) {
 	if err := h.svc.requireApproval(ctx, domain.ApprovalBudgetsIncrease, bud.ID, opts, "put:budget:"+reqHash); err != nil {
 		t.Fatalf("replay of the same guarded mutation should short-circuit: %v", err)
 	}
-	page, err := h.svc.ListApprovals(ctx, "", 10)
+	page, err := h.svc.ListApprovals(ctx, ApprovalListFilter{}, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
