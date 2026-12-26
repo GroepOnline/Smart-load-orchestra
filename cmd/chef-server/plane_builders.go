@@ -1,0 +1,337 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
+	"log/slog"
+	"os"
+	"time"
+)
+
+func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
+	svc := handlers.controlService
+	if svc == nil || workers == nil {
+		return
+	}
+	interval := handlers.controlMaintenanceInterval
+	batch := handlers.controlMaintenanceBatchSize
+	if interval < time.Millisecond || batch < 1 {
+		logger.Error("mutation journal maintenance disabled by invalid runtime config", "interval", interval, "batch_size", batch)
+		return
+	}
+	runOnce := func(ctx context.Context) {
+		if handlers.controlMigration != nil {
+			if err := handlers.controlMigration.incompleteErr(); err != nil {
+				logger.Warn("control maintenance deferred until legacy workflow concurrency migration completes", "error", err)
+				return
+			}
+		}
+		if _, err := svc.PublishMutationJournals(ctx, batch); err != nil {
+			logger.Warn("mutation journal publish pass failed", "error", err)
+		}
+		if _, err := svc.ReapMutationJournals(ctx, batch); err != nil {
+			logger.Warn("mutation journal reap pass failed", "error", err)
+		}
+		if _, err := svc.ReconcileWorkflowConcurrency(ctx, batch); err != nil {
+			logger.Warn("workflow concurrency reconciliation pass failed", "error", err)
+		}
+	}
+	workers.Go("mutation_journal_maintenance", func(ctx context.Context) {
+		runPeriodicWorker(ctx, interval, runOnce)
+	})
+}
+
+func startNodeReaperMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
+	svc := handlers.nodeService
+	if svc == nil || workers == nil {
+		return
+	}
+	interval := handlers.nodeReaperInterval
+	batch := handlers.nodeReaperBatchSize
+	if interval < time.Millisecond || batch < 1 {
+		logger.Error("node reaper disabled by invalid runtime config", "interval", interval, "batch_size", batch)
+		return
+	}
+	runOnce := func(ctx context.Context) {
+		if handlers.controlMigration != nil {
+			if err := handlers.controlMigration.incompleteErr(); err != nil {
+				logger.Warn("node maintenance deferred until legacy workflow concurrency migration completes", "error", err)
+				return
+			}
+		}
+		if _, err := svc.ReapExpiredLeases(ctx); err != nil {
+			logger.Warn("node lease reaper pass failed", "error", err)
+		}
+		if _, err := svc.ReconcileBudgetActions(ctx, interval); err != nil {
+			logger.Warn("node budget action pass failed", "error", err)
+		}
+	}
+	workers.Go("node_reaper_maintenance", func(ctx context.Context) {
+		runPeriodicWorker(ctx, interval, runOnce)
+	})
+}
+
+func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {
+	return ilb.PolicyConfig{
+		EWMADecay: cfg.ILB.EWMADecay, PeakDecay: cfg.ILB.PeakDecay, UCB1Mu: cfg.ILB.UCB1Mu,
+		DiscountGamma: cfg.ILB.DiscountGamma,
+		Weights: ilb.Weights{
+			Fit: cfg.ILB.Weights.Fit, Load: cfg.ILB.Weights.Load, Pressure: cfg.ILB.Weights.Pressure,
+			Latency: cfg.ILB.Weights.Latency, Health: cfg.ILB.Weights.Health, Cost: cfg.ILB.Weights.Cost,
+		},
+		PSILimits: ilb.PSILimits{
+			CPUAvg10: cfg.ILB.PSILimits.CPUAvg10MicroPct, MemoryAvg10: cfg.ILB.PSILimits.MemoryAvg10MicroPct,
+			IOAvg10: cfg.ILB.PSILimits.IOAvg10MicroPct, MaxAgeMs: cfg.ILB.PSILimits.MaxAgeMs,
+		},
+		MaxErrorStreak: cfg.ILB.MaxErrorStreak, ErrorStreakCooldownMs: cfg.ILB.ErrorStreakCooldownMS,
+		LatencySaturationMs: cfg.ILB.LatencySaturationMS, CostSaturationUnits: cfg.ILB.CostSaturationUnits,
+		FitSaturation: cfg.ILB.FitSaturation, TierHysteresis: cfg.ILB.TierHysteresis,
+		TopKPerBudget: cfg.ILB.TopKPerBudget, MaxBurstStartsPerMinute: cfg.ILB.MaxBurstStartsPerMinute,
+		SourceClassCaps: cfg.ILB.SourceClassCaps, MinEstimatedUnits: cfg.ILB.MinEstimatedUnits,
+	}
+}
+
+func planeVerifierFromEnv(plane string, cfg controlPlaneFile, maxTokenTTL time.Duration, denylist *auth.RevocationDenylist) (*auth.Verifier, auth.Doer, error) {
+	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
+	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
+	if issuer == "" || jwksURL == "" {
+		return nil, nil, fmt.Errorf("CHEF_BOOTSTRAP_OIDC_ISSUER and CHEF_BOOTSTRAP_OIDC_JWKS_URL are required for the %s plane", plane)
+	}
+	client, err := httpclient.New("server", version)
+	if err != nil {
+		return nil, nil, err
+	}
+	jwks, err := auth.NewHTTPJWKSSource(auth.HTTPJWKSSource{
+		URL:              jwksURL,
+		Client:           client,
+		Timeout:          time.Duration(cfg.Auth.JWKSTimeoutMS) * time.Millisecond,
+		MaxDocumentBytes: cfg.Auth.JWKSMaxDocumentBytes,
+		MaxKeys:          cfg.Auth.JWKSMaxKeys,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
+		Audience:               cfg.Auth.Audience,
+		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
+		Issuer:                 issuer,
+		MaxTokenTTL:            maxTokenTTL,
+		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
+		Denylist:               denylist,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return verifier, client, nil
+}
+
+func introspectorFromEnv(cfg controlPlaneFile, client auth.Doer, denylist *auth.RevocationDenylist) (*auth.Introspector, error) {
+	url := os.Getenv("CHEF_AUTH_INTROSPECT_URL")
+	if url == "" {
+		return nil, nil
+	}
+	clientID, clientSecret, authMethod, err := readIntrospectAuthFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	return auth.NewIntrospector(auth.IntrospectorConfig{
+		URL:                    url,
+		Client:                 client,
+		Timeout:                time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
+		MaxBodyBytes:           cfg.Auth.IntrospectionMaxBodyBytes,
+		Audience:               cfg.Auth.Audience,
+		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
+		ClientID:               clientID,
+		ClientSecret:           clientSecret,
+		AuthMethod:             authMethod,
+		Denylist:               denylist,
+	})
+}
+
+func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylist) (auth.Authenticator, error) {
+	verifier, client, err := planeVerifierFromEnv("control", cfg, time.Duration(cfg.Auth.JWTMaxTTLSec)*time.Second, denylist)
+	if err != nil {
+		return nil, err
+	}
+	introspector, err := introspectorFromEnv(cfg, client, denylist)
+	if err != nil {
+		return nil, err
+	}
+	return auth.NewIntrospectingAuthenticator(introspector, verifier)
+}
+
+func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger, denylist *auth.RevocationDenylist) (nodePlaneRuntime, error) {
+	cfg, err := loadControlPlaneFile(configPath)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	if pin == nil {
+		return nodePlaneRuntime{}, fmt.Errorf("node plane requires a Valkey durability pin")
+	}
+	authenticator, err := nodePlaneAuthenticator(cfg, contract, denylist)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	clock := systemClock{}
+	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
+	entities, err := newConfiguredEntityStore(pin, clock, writePin, cfg)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	store, err := newConfiguredStore(pin, clock, cfg)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	tickets, err := wsticket.NewRedisStore(pin, cfg.NodeWSTicketTenant, clock)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	svc, err := nodeapi.NewService(nodeapi.Config{
+		AcceptLeaseTTL:          time.Duration(contract.AcceptTTLMS) * time.Millisecond,
+		RunningLeaseTTL:         time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
+		IdempotencyTTL:          time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		IdempotencyTenant:       "node",
+		TicketTTL:               time.Duration(cfg.NodeWSTicketTTLMS) * time.Millisecond,
+		TicketTenant:            cfg.NodeWSTicketTenant,
+		ChannelPollInterval:     time.Duration(contract.HeartbeatIntervalMS) * time.Millisecond,
+		SettlementRetryInterval: time.Duration(contract.ReaperIntervalMS) * time.Millisecond,
+		SettlementScanPageSize:  cfg.DefaultPageLimit,
+		ChannelPageLimit:        cfg.DefaultPageLimit,
+		ReaperBatchSize:         cfg.NodeReaperBatchSize,
+		MaxBodyBytes:            cfg.WAF.MaxBodyBytes,
+		MaxLogMessages:          cfg.Node.LogBatchMaxMessages,
+		MaxLogMessageBytes:      cfg.Node.LogMessageMaxBytes,
+		MaxStoredLogLines:       cfg.Node.LogMaxStoredLines,
+		LogRetentionTTL:         time.Duration(cfg.Node.LogRetentionTTLMS) * time.Millisecond,
+		EventShardCount:         cfg.EventShardCount,
+		WritePin:                writePin,
+		Logger:                  logger,
+	}, nodeapi.Dependencies{
+		Entities:    entities,
+		Outbox:      outbox,
+		Store:       store,
+		Slots:       pin,
+		Idempotency: idem,
+		Tickets:     tickets,
+		Presigner:   artifactPresigner,
+		Credentials: credBroker,
+		Clock:       clock,
+		IDs:         ids,
+	})
+	if err != nil {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nodePlaneRuntime{}, err
+	}
+	handler, err := wrapNodePlaneHandler(svc, authenticator, cfg)
+	if err != nil {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nodePlaneRuntime{}, err
+	}
+	return nodePlaneRuntime{
+		handler:         handler,
+		service:         svc,
+		closer:          closer,
+		reaperInterval:  time.Duration(contract.ReaperIntervalMS) * time.Millisecond,
+		reaperBatchSize: cfg.NodeReaperBatchSize,
+	}, nil
+}
+
+func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract, denylist *auth.RevocationDenylist) (auth.Authenticator, error) {
+	verifier, _, err := planeVerifierFromEnv("node", cfg, time.Duration(contract.NodeJWTMaxTTLSec)*time.Second, denylist)
+	if err != nil {
+		return nil, err
+	}
+	return auth.NewNodeAuthenticator(verifier, nil)
+}
+
+func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, contracts ...offlineContract) (planeHandlers, error) {
+	return buildPlaneHandlersWithBootstrap(context.Background(), planes, controlConfig, schemaDir, pin, logger, controlPlaneBootstrapOptions{}, contracts...)
+}
+
+func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts ...offlineContract) (planeHandlers, error) {
+	denylist := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nil)
+	handlers := planeHandlers{denylist: denylist}
+	ok := false
+	defer func() {
+		if !ok {
+			handlers.Close()
+		}
+	}()
+	controlConfig = defaultedControlPlaneConfigPath(controlConfig)
+	if schemaDir == "" {
+		schemaDir = "schemas"
+	}
+	var contract offlineContract
+	if len(contracts) > 0 {
+		contract = contracts[0]
+	}
+	lifecycleHandler, err := buildLifecycleWebhookHandlerFromPath(controlConfig, contract, denylist, logger)
+	if err != nil {
+		return planeHandlers{}, err
+	}
+	handlers.lifecycleWebhook = lifecycleHandler
+	for _, plane := range planes {
+		switch plane {
+		case domain.Control:
+			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite, denylist)
+			if err != nil {
+				return planeHandlers{}, err
+			}
+			applyControlPlaneRuntime(&handlers, runtime)
+		case domain.Node:
+			if len(contracts) == 0 {
+				return planeHandlers{}, fmt.Errorf("node plane requires the offline contract")
+			}
+			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger, denylist)
+			if err != nil {
+				return planeHandlers{}, err
+			}
+			handlers.node = runtime.handler
+			handlers.nodeService = runtime.service
+			handlers.nodeReaperInterval = runtime.reaperInterval
+			handlers.nodeReaperBatchSize = runtime.reaperBatchSize
+			if runtime.closer != nil {
+				handlers.closers = append(handlers.closers, runtime.closer)
+			}
+		case domain.Telemetry:
+			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin, denylist)
+			if err != nil {
+				return planeHandlers{}, err
+			}
+			handlers.telemetry = handler
+			if closer != nil {
+				handlers.closers = append(handlers.closers, closer)
+			}
+		}
+	}
+	ok = true
+	return handlers, nil
+}
