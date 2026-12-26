@@ -113,7 +113,7 @@ func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	logger := observability.NewLogger(level, os.Stderr)
 
-	valkeyCheck, vk, err := valkeyboot.OpenReadinessFromEnv()
+	valkeyCheck, vk, err := valkeyboot.OpenReadinessFromEnv(valkeyboot.WithClusterConfig(workerCfg.ValkeyCluster))
 	if err != nil {
 		return err
 	}

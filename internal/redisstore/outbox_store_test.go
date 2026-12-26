@@ -301,6 +301,10 @@ func (p fixedReplySlotProvider) Cmdable(context.Context, string) (redis.Cmdable,
 	return nil, errors.New("unexpected Cmdable")
 }
 
+func (p fixedReplySlotProvider) ScanSlot(context.Context, string, string, int64) ([]string, error) {
+	return nil, errors.New("unexpected ScanSlot")
+}
+
 func TestOutboxBridgeRejectsOutOfRangeScriptCount(t *testing.T) {
 	now := time.UnixMilli(1_700_000_000_000).UTC()
 	ev := domain.Event{

@@ -75,6 +75,10 @@ func (p *blockingSlotPin) Cmdable(ctx context.Context, _ string) (redis.Cmdable,
 	return nil, p.waitCall(ctx)
 }
 
+func (p *blockingSlotPin) ScanSlot(ctx context.Context, _, _ string, _ int64) ([]string, error) {
+	return nil, p.waitCall(ctx)
+}
+
 type failingAcceptListener struct {
 	addr    net.Addr
 	trigger chan struct{}

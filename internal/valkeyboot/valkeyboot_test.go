@@ -113,7 +113,13 @@ func TestOpenFromEnvStandaloneAndCluster(t *testing.T) {
 		t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "127.0.0.1:7000, 127.0.0.1:7001")
 		t.Setenv("CHEF_REDIS_CLUSTER_ADDR_MAP", "node1.internal:6379=127.0.0.1:7000, node2.internal:6379=127.0.0.1:7001")
 		t.Setenv("CHEF_REDIS_TLS_ENABLED", "true")
-		conn, err := OpenFromEnv()
+		clusterCfg := ClusterRetryConfig{
+			StateReloadInterval: 5 * time.Second,
+			MaxRedirects:        4,
+			MinRetryBackoff:     10 * time.Millisecond,
+			MaxRetryBackoff:     250 * time.Millisecond,
+		}
+		conn, err := OpenFromEnv(WithClusterConfig(clusterCfg))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,8 +141,37 @@ func TestOpenFromEnvStandaloneAndCluster(t *testing.T) {
 		if opts.MaintNotificationsConfig == nil || opts.MaintNotificationsConfig.Mode != maintnotifications.ModeDisabled {
 			t.Fatalf("MaintNotificationsConfig = %+v, want ModeDisabled", opts.MaintNotificationsConfig)
 		}
+		if opts.ClusterStateReloadInterval != clusterCfg.StateReloadInterval {
+			t.Fatalf("ClusterStateReloadInterval = %s, want %s", opts.ClusterStateReloadInterval, clusterCfg.StateReloadInterval)
+		}
+		if opts.MaxRedirects != clusterCfg.MaxRedirects {
+			t.Fatalf("MaxRedirects = %d, want %d", opts.MaxRedirects, clusterCfg.MaxRedirects)
+		}
+		if opts.MinRetryBackoff != clusterCfg.MinRetryBackoff {
+			t.Fatalf("MinRetryBackoff = %s, want %s", opts.MinRetryBackoff, clusterCfg.MinRetryBackoff)
+		}
+		if opts.MaxRetryBackoff != clusterCfg.MaxRetryBackoff {
+			t.Fatalf("MaxRetryBackoff = %s, want %s", opts.MaxRetryBackoff, clusterCfg.MaxRetryBackoff)
+		}
 		if opts.Dialer == nil {
 			t.Fatal("expected mapped cluster dialer when CHEF_REDIS_CLUSTER_ADDR_MAP is set")
+		}
+	})
+	t.Run("cluster rejects invalid retry config", func(t *testing.T) {
+		t.Setenv("CHEF_REDIS_ADDR", "")
+		t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "127.0.0.1:7000")
+		t.Setenv("CHEF_REDIS_TLS_ENABLED", "false")
+		t.Setenv("CHEF_REDIS_CLUSTER_ADDR_MAP", "")
+		for _, bad := range []ClusterRetryConfig{
+			{StateReloadInterval: -time.Second},
+			{MaxRedirects: -2},
+			{MinRetryBackoff: -2},
+			{MaxRetryBackoff: -2},
+			{MinRetryBackoff: 100 * time.Millisecond, MaxRetryBackoff: 50 * time.Millisecond},
+		} {
+			if _, err := OpenFromEnv(WithClusterConfig(bad)); err == nil {
+				t.Errorf("OpenFromEnv(%+v) = nil error, want validation error", bad)
+			}
 		}
 	})
 	t.Run("cluster rejects malformed addr map", func(t *testing.T) {
