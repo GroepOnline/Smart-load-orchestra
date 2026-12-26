@@ -194,7 +194,7 @@ jobs:
   native-arm64:
     name: verify (arm64)
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    runs-on: &arm64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
+    runs-on: &arm64 ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 35
     env:
       EXPECTED_ARCH: arm64
@@ -293,9 +293,9 @@ jobs:
 
   verify:
     name: verify
-    runs-on:
-      group: chefgroep-ci-ephemeral
-      labels: chefgroep-ci-oci
+    # Required check: keep PR and merge-queue aggregation off the shared OCI
+    # pool. Push/dispatch keeps the persistent x64 runner like native-amd64.
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}
     timeout-minutes: 15
     # Failed and draft dependencies must still produce a terminal red aggregate:
     # a skipped required check is never exact-head evidence. Do not re-enter the

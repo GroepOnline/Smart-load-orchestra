@@ -139,9 +139,20 @@ func TestAMD64ReviewJobsUseDisposableRunners(t *testing.T) {
 	t.Parallel()
 	jobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
 	const route = `${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}`
-	for _, key := range []string{"native-amd64", "verify-cluster"} {
+	for _, key := range []string{"native-amd64", "verify-cluster", "verify"} {
 		if got := jobs[key]["runs-on"]; got != route {
 			t.Errorf("%s: PR and merge queue must use hosted x64; push and dispatch must keep slo-cluster, got %v", key, got)
+		}
+	}
+}
+
+func TestARM64ReviewJobsUseDisposableRunners(t *testing.T) {
+	t.Parallel()
+	jobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
+	const route = `${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}`
+	for _, key := range []string{"native-arm64", "verify-cluster-arm64"} {
+		if got := jobs[key]["runs-on"]; got != route {
+			t.Errorf("%s: PR and merge queue must use hosted arm64; push and dispatch must keep the chef-af lanes, got %v", key, got)
 		}
 	}
 }
