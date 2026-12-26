@@ -646,38 +646,36 @@ func (c *NodeClient) roundTrip(ctx context.Context, method, path string, raw []b
 	return nil, nil, fmt.Errorf("runtime: %s %s: no control endpoint answered: %w", method, path, errors.Join(failures...))
 }
 
-func (c *NodeClient) doEndpoint(ctx context.Context, method, target string, raw []byte, key string, fenceToken *int64) (*http.Response, error, error) {
-	tok, err := c.tokens.Token(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("runtime: acquire node token: %s", auth.RedactTokenSource(c.tokens, err.Error(), ""))
-	}
-	req, err := c.newRequest(ctx, method, target, raw, key, fenceToken, tok)
-	if err != nil {
-		return nil, nil, err
-	}
-	res, err := c.client.Do(req)
-	if err != nil {
-		return nil, auth.RedactError(c.tokens, err, tok), nil
-	}
-	if res.StatusCode != http.StatusUnauthorized || !c.tokens.Invalidate(tok) {
-		return res, nil, nil
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
-	_ = res.Body.Close()
+type endpointTransportError struct {
+	err error
+}
 
-	refreshed, err := c.tokens.Token(ctx)
+func (e *endpointTransportError) Error() string { return e.err.Error() }
+func (e *endpointTransportError) Unwrap() error { return e.err }
+
+func (c *NodeClient) doEndpoint(ctx context.Context, method, target string, raw []byte, key string, fenceToken *int64) (*http.Response, error, error) {
+	res, usedToken, err := auth.DoWithAuthRetry(
+		ctx,
+		c.tokens,
+		func(tok string) (*http.Request, error) {
+			return c.newRequest(ctx, method, target, raw, key, fenceToken, tok)
+		},
+		func(req *http.Request) (*http.Response, error) {
+			resp, doErr := c.client.Do(req)
+			if doErr != nil {
+				return nil, &endpointTransportError{err: doErr}
+			}
+			return resp, nil
+		},
+	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("runtime: refresh node token: %s", auth.RedactTokenSource(c.tokens, err.Error(), tok))
+		var transportErr *endpointTransportError
+		if errors.As(err, &transportErr) {
+			return nil, auth.RedactError(c.tokens, transportErr.err, usedToken), nil
+		}
+		return nil, nil, auth.RedactError(c.tokens, err, usedToken)
 	}
-	retryReq, err := c.newRequest(ctx, method, target, raw, key, fenceToken, refreshed)
-	if err != nil {
-		return nil, nil, err
-	}
-	retryRes, err := c.client.Do(retryReq)
-	if err != nil {
-		return nil, auth.RedactError(c.tokens, err, refreshed), nil
-	}
-	return retryRes, nil, nil
+	return res, nil, nil
 }
 
 func (c *NodeClient) newRequest(ctx context.Context, method, target string, raw []byte, key string, fenceToken *int64, bearer string) (*http.Request, error) {

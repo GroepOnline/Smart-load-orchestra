@@ -466,53 +466,56 @@ func TestLifecycleCancellationCancelsUnclaimedOfferAndConvergesTerminal(t *testi
 	}
 }
 
-func TestLifecycleCancellationBeforeOfferSurvivesAndConverges(t *testing.T) {
+func TestLifecycleCancellationCleansLegacyPlaceholdersAndUncancelledEntries(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
 	poolID := createLifecyclePool(t, env)
 	sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
-	var jobID, attemptID string
-	jobID, attemptID, _ = createLifecycleCanonicalPairWithPreOfferHook(t, env, poolID, sysID, func(jobID, attemptID string) {
-		if state, err := env.store.RequestAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != "missing" {
-			t.Fatalf("pre-offer cancellation request state=%q err=%v, want missing", state, err)
-		}
-		cancelCanonicalLifecycleJob(t, env, jobID)
-		if state, err := env.store.ActivateAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != "missing" {
-			t.Fatalf("pre-offer cancellation activation state=%q err=%v, want missing", state, err)
-		}
-		if processed, err := env.svc.ReconcileBudgetActions(ctx, time.Millisecond); err != nil || processed != 1 {
-			t.Fatalf("missing-placeholder cancellation reconciliation processed=%d err=%v, want one deferred obligation", processed, err)
-		}
-		env.clock.Advance(2 * time.Millisecond)
-	})
 
-	processed, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond)
-	if err != nil {
-		t.Fatalf("pre-offer cancellation reconciliation: %v", err)
-	}
-	if processed != 2 {
-		t.Fatalf("processed=%d, want cancellation plus terminal convergence", processed)
-	}
-	runtimeAttempt, err := env.svc.readAttempt(ctx, poolID, attemptID)
+	// 1. Pre-existing stateless placeholder hash + cancel_actions entry for a cancelled job.
+	cancelledJobID := env.id(t, domain.KindJob)
+	legacyAttemptID := env.id(t, domain.KindAttempt)
+	attKey, err := redisstore.PoolAttemptKey(poolID, legacyAttemptID)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if runtimeAttempt.State != domain.AttemptCancelled || runtimeAttempt.MeasuredUsage == nil || *runtimeAttempt.MeasuredUsage != 0 {
-		t.Fatalf("pre-offer runtime attempt=%+v, want exact zero-use cancellation", runtimeAttempt)
-	}
-	canonical := loadLifecycleEntity[domain.Attempt](t, env, domain.KindAttempt, attemptID)
-	if canonical.State != domain.AttemptCancelled || canonical.MeasuredUsage == nil || *canonical.MeasuredUsage != 0 {
-		t.Fatalf("pre-offer canonical attempt=%+v, want exact zero-use cancellation", canonical)
-	}
-	if job := loadLifecycleEntity[domain.Job](t, env, domain.KindJob, jobID); job.State != domain.JobCancelled {
-		t.Fatalf("pre-offer canonical job state=%s, want cancelled", job.State)
 	}
 	cancelActionsKey, err := redisstore.PoolCancelActionsKey(poolID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; ok {
-		t.Fatal("fulfilled pre-offer cancellation obligation remained open")
+	env.fake.mu.Lock()
+	env.fake.hash(attKey)["job"] = cancelledJobID
+	env.fake.hash(attKey)["cancel_requested"] = "1"
+	env.fake.zset(cancelActionsKey)[legacyAttemptID] = env.clock.Now().UnixMilli()
+	env.fake.mu.Unlock()
+
+	// 2. Real offered attempt whose canonical job is NOT cancelled, with a stale cancel_actions entry.
+	liveJobID, liveAttemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
+	env.fake.mu.Lock()
+	env.fake.zset(cancelActionsKey)[liveAttemptID] = env.clock.Now().UnixMilli()
+	env.fake.mu.Unlock()
+
+	if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil {
+		t.Fatalf("legacy placeholder and uncancelled cleanup failed: %v", err)
+	}
+	env.fake.mu.Lock()
+	_, placeholderExists := env.fake.db[attKey]
+	_, legacyQueued := env.fake.zset(cancelActionsKey)[legacyAttemptID]
+	_, liveQueued := env.fake.zset(cancelActionsKey)[liveAttemptID]
+	env.fake.mu.Unlock()
+	if placeholderExists {
+		t.Fatalf("legacy stateless placeholder hash %q was not deleted", attKey)
+	}
+	if legacyQueued {
+		t.Fatal("legacy stateless cancel_actions entry was not acknowledged")
+	}
+	if liveQueued {
+		t.Fatal("uncancelled job cancel_actions entry was not acknowledged")
+	}
+	// The live attempt for the uncancelled job must remain intact.
+	liveAtt, err := env.svc.readAttempt(ctx, poolID, liveAttemptID)
+	if err != nil || liveAtt.State != domain.AttemptOffered || liveAtt.JobID != liveJobID {
+		t.Fatalf("uncancelled live attempt=%+v err=%v, want preserved offered attempt", liveAtt, err)
 	}
 }
 
@@ -588,7 +591,7 @@ func TestLifecycleCancellationAcknowledgesRecoveredTerminalEvidence(t *testing.T
 	}
 }
 
-func TestLifecycleCancellationDoesNotAcknowledgeNonCancelledTerminalEvidence(t *testing.T) {
+func TestLifecycleCancellationAcknowledgesAnyTerminalEvidence(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
 	poolID := createLifecyclePool(t, env)
@@ -603,15 +606,15 @@ func TestLifecycleCancellationDoesNotAcknowledgeNonCancelledTerminalEvidence(t *
 	}
 	cancelCanonicalLifecycleJob(t, env, jobID)
 
-	if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err == nil {
-		t.Fatal("non-cancelled terminal evidence was accepted as fulfilled cancellation propagation")
+	if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil {
+		t.Fatalf("terminal evidence should acknowledge cancellation obligation cleanly: %v", err)
 	}
 	cancelActionsKey, err := redisstore.PoolCancelActionsKey(poolID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok {
-		t.Fatal("non-cancelled terminal evidence removed the cancellation obligation")
+	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; ok {
+		t.Fatal("terminal evidence did not acknowledge the cancellation obligation")
 	}
 }
 

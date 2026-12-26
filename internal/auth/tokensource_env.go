@@ -18,6 +18,7 @@ const (
 	EnvAuthClientSecretFile = "CHEF_AUTH_CLIENT_SECRET_FILE"
 	EnvAuthPrivateKeyFile   = "CHEF_AUTH_PRIVATE_KEY_FILE"
 	EnvAuthPrivateKeyID     = "CHEF_AUTH_PRIVATE_KEY_ID"
+	EnvAuthDPoPKeyFile      = "CHEF_AUTH_DPOP_KEY_FILE"
 	EnvAuthMethod           = "CHEF_AUTH_METHOD"
 	EnvAuthResource         = "CHEF_AUTH_RESOURCE"
 	EnvAuthScope            = "CHEF_AUTH_SCOPE"
@@ -32,6 +33,7 @@ type TokenSourceEnvOptions struct {
 	ClientSecretFile string
 	PrivateKeyFile   string
 	PrivateKeyID     string
+	DPoPKeyFile      string
 	AuthMethod       string
 	Resource         string
 	Scope            string
@@ -63,7 +65,11 @@ func NewTokenSourceFromEnv(opts TokenSourceEnvOptions) (TokenSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	keyPEM, err := readOptionalKeyFile(opts.PrivateKeyFile, EnvAuthPrivateKeyFile)
+	keyPEM, err := readOptionalKeyFile(opts.PrivateKeyFile, EnvAuthPrivateKeyFile, "private key file flag")
+	if err != nil {
+		return nil, err
+	}
+	dpopKeyPEM, err := readOptionalKeyFile(opts.DPoPKeyFile, EnvAuthDPoPKeyFile, "dpop key file flag")
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +79,7 @@ func NewTokenSourceFromEnv(opts TokenSourceEnvOptions) (TokenSource, error) {
 		AuthMethod:    authMethod,
 		ClientSecret:  clientSecret,
 		PrivateKeyPEM: keyPEM,
+		DPoPKeyPEM:    dpopKeyPEM,
 		KeyID:         keyID,
 		Resource:      resource,
 		Scope:         scope,
@@ -136,9 +143,9 @@ func readTrimmedSecretFile(path, source string) (string, error) {
 	return secret, nil
 }
 
-func readOptionalKeyFile(flagFile, envFile string) ([]byte, error) {
+func readOptionalKeyFile(flagFile, envFile, flagSource string) ([]byte, error) {
 	path := strings.TrimSpace(flagFile)
-	source := "private key file flag"
+	source := flagSource
 	if path == "" {
 		path = strings.TrimSpace(os.Getenv(envFile))
 		source = envFile
