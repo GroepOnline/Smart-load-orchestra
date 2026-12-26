@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -323,5 +324,153 @@ func TestSingletonLeaseRejectsSubMillisecondTTL(t *testing.T) {
 	cfg.RenewInterval = time.Nanosecond
 	if _, err := AcquireSingletonLease(context.Background(), &fakeExclusiveLeaseClient{}, cfg); err == nil {
 		t.Fatal("sub-millisecond ttl accepted")
+	}
+}
+
+func TestSingletonLeaseRunWaitsForInFlightRenewalETagOnShutdown(t *testing.T) {
+	const leaseID = "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	now := time.Now().UTC()
+	var (
+		mu             sync.Mutex
+		revision       int64
+		releaseIfMatch string
+		releaseStatus  int
+		renewOnce      sync.Once
+		responseOnce   sync.Once
+	)
+	renewCommitted := make(chan struct{})
+	allowRenewResponse := make(chan struct{})
+	defer responseOnce.Do(func() { close(allowRenewResponse) })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/control/exclusive-leases/acquire":
+			mu.Lock()
+			revision = 1
+			mu.Unlock()
+			w.Header().Set("ETag", `"rev-1"`)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(domain.ExclusiveLease{
+				Envelope:   domain.Envelope{ID: leaseID, SchemaVersion: domain.SchemaV1, Revision: 1},
+				Key:        "worker:smart-ci-evidence:projection",
+				HolderID:   "projector-1",
+				FenceToken: 1,
+				ExpiresAt:  now.Add(2 * time.Second),
+			})
+		case "/v1/control/exclusive-leases/" + leaseID + "/renew":
+			mu.Lock()
+			expectedETag := fmt.Sprintf(`"rev-%d"`, revision)
+			gotETag := r.Header.Get("If-Match")
+			if gotETag != expectedETag {
+				mu.Unlock()
+				w.WriteHeader(http.StatusPreconditionFailed)
+				_, _ = fmt.Fprintf(w, `{"title":"Precondition Failed","status":412,"detail":"revision mismatch: expected %d","code":"ERR_PRECONDITION_FAILED"}`, revision)
+				return
+			}
+			revision++
+			nextRev := revision
+			mu.Unlock()
+
+			renewOnce.Do(func() { close(renewCommitted) })
+			select {
+			case <-allowRenewResponse:
+			case <-r.Context().Done():
+				return
+			}
+
+			w.Header().Set("ETag", fmt.Sprintf(`"rev-%d"`, nextRev))
+			_ = json.NewEncoder(w).Encode(domain.ExclusiveLease{
+				Envelope:   domain.Envelope{ID: leaseID, SchemaVersion: domain.SchemaV1, Revision: nextRev},
+				Key:        "worker:smart-ci-evidence:projection",
+				HolderID:   "projector-1",
+				FenceToken: 1,
+				ExpiresAt:  now.Add(4 * time.Second),
+			})
+		case "/v1/control/exclusive-leases/" + leaseID + "/release":
+			mu.Lock()
+			expectedETag := fmt.Sprintf(`"rev-%d"`, revision)
+			gotETag := r.Header.Get("If-Match")
+			releaseIfMatch = gotETag
+			if gotETag != expectedETag {
+				releaseStatus = http.StatusPreconditionFailed
+				rev := revision
+				mu.Unlock()
+				w.WriteHeader(http.StatusPreconditionFailed)
+				_, _ = fmt.Fprintf(w, `{"title":"Precondition Failed","status":412,"detail":"revision mismatch: expected %d, got %s","code":"ERR_PRECONDITION_FAILED"}`, rev, gotETag)
+				return
+			}
+			releaseStatus = http.StatusNoContent
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewAPIClient(server.URL, "secret-token", "test-version", 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := SingletonLeaseConfig{
+		Key:           "worker:smart-ci-evidence:projection",
+		HolderID:      "projector-1",
+		TTL:           2 * time.Second,
+		RenewInterval: 5 * time.Millisecond,
+	}
+	guard, err := AcquireSingletonLease(context.Background(), client, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = guard.Run(context.Background(), func(runCtx context.Context) error {
+		<-renewCommitted
+		// Unblock the HTTP renewal response only after Run has entered
+		// shutdown and cancelled runCtx.
+		go func() {
+			<-runCtx.Done()
+			responseOnce.Do(func() { close(allowRenewResponse) })
+		}()
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("guard.Run failed on concurrent renew-vs-shutdown: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if releaseStatus != http.StatusNoContent {
+		t.Fatalf("release status=%d, want 204", releaseStatus)
+	}
+	if releaseIfMatch != `"rev-2"` {
+		t.Fatalf("release If-Match=%q, want %q", releaseIfMatch, `"rev-2"`)
+	}
+}
+
+func TestSingletonLeaseRunParentCancellationAbortsInFlightRenewalPromptly(t *testing.T) {
+	cfg := testLeaseConfig()
+	cfg.TTL = 10 * time.Second
+	cfg.RenewInterval = time.Millisecond
+	client := &fakeExclusiveLeaseClient{renewHold: true, renewStarted: make(chan struct{}, 1)}
+	guard, err := AcquireSingletonLease(context.Background(), client, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentCtx, parentCancel := context.WithCancel(context.Background())
+	defer parentCancel()
+
+	start := time.Now()
+	err = guard.Run(parentCtx, func(runCtx context.Context) error {
+		<-client.renewStarted
+		parentCancel()
+		<-runCtx.Done()
+		return runCtx.Err()
+	})
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v, want context.Canceled", err)
+	}
+	if elapsed >= 2*time.Second {
+		t.Fatalf("parent cancellation waited %v instead of aborting in-flight renewal promptly", elapsed)
 	}
 }
