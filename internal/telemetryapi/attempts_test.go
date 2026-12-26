@@ -12,7 +12,9 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 )
 
@@ -136,10 +138,10 @@ func TestListAttemptsEmptyAndErrors(t *testing.T) {
 		t.Fatal("expected decode error for corrupt attempt json")
 	}
 
-	wantErr := errors.New("scan failed")
-	svc.deps.Entities = failingAttemptScanEntities{memEntities: entities, err: wantErr}
-	if _, err := svc.ListAttempts(context.Background(), nil); !errors.Is(err, wantErr) {
-		t.Fatalf("expected %v, got %v", wantErr, err)
+	errScanFailed := errors.New("scan failed")
+	svc.deps.Entities = failingAttemptScanEntities{memEntities: entities, err: errScanFailed}
+	if _, err := svc.ListAttempts(context.Background(), nil); !errors.Is(err, errScanFailed) {
+		t.Fatalf("expected %v, got %v", errScanFailed, err)
 	}
 }
 
@@ -185,6 +187,20 @@ func TestHTTPListAttemptsEndpoint(t *testing.T) {
 	forbidRec := get(t, restrictedHandler, "/v1/telemetry/attempts")
 	if forbidRec.Code != http.StatusForbidden {
 		t.Fatalf("missing read scope status=%d, want 403", forbidRec.Code)
+	}
+
+	// Invalid cursor (redisstore.ErrBadInput) maps to 400 ERR_BAD_REQUEST.
+	svc.deps.Entities = failingAttemptScanEntities{memEntities: entities, err: redisstore.ErrBadInput}
+	badRec := get(t, h, "/v1/telemetry/attempts?cursor=%7Bbad%7D")
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid cursor status=%d, want 400, body=%s", badRec.Code, badRec.Body.String())
+	}
+	var badProb problem.Problem
+	if err := json.Unmarshal(badRec.Body.Bytes(), &badProb); err != nil {
+		t.Fatalf("decode bad-request problem: %v", err)
+	}
+	if badProb.Code != "ERR_BAD_REQUEST" || badProb.Status != http.StatusBadRequest {
+		t.Fatalf("unexpected bad-request problem: %+v", badProb)
 	}
 
 	// Store failure maps to 500 Problem Details.
