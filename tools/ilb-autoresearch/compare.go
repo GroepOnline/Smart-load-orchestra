@@ -9,6 +9,8 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
 )
 
 var errNoMatchingPlatformBaseline = errors.New("no baseline record matching target platform")
@@ -56,6 +58,10 @@ func loadBaselineForPlatform(path, targetGOOS, targetGOARCH string) (LedgerRecor
 	return scanMatchingBaseline(trimmed, path, targetGOOS, targetGOARCH)
 }
 
+func isRevertedOptimizationRecord(rec LedgerRecord) bool {
+	return rec.Optimization != nil && rec.Optimization.Decision == ilbopt.DecisionRevert
+}
+
 func scanMatchingBaseline(trimmed []byte, path, targetGOOS, targetGOARCH string) (LedgerRecord, error) {
 	var (
 		matched LedgerRecord
@@ -74,7 +80,7 @@ func scanMatchingBaseline(trimmed []byte, path, targetGOOS, targetGOARCH string)
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			return LedgerRecord{}, fmt.Errorf("decode baseline record %d in %s: %w", records, path, err)
 		}
-		if rec.GOOS == targetGOOS && rec.GOARCH == targetGOARCH {
+		if rec.GOOS == targetGOOS && rec.GOARCH == targetGOARCH && !isRevertedOptimizationRecord(rec) {
 			matched = rec
 			found = true
 		}
@@ -93,6 +99,9 @@ func scanMatchingBaseline(trimmed []byte, path, targetGOOS, targetGOARCH string)
 }
 
 func validateBaselineRecord(path string, rec LedgerRecord) (LedgerRecord, error) {
+	if isRevertedOptimizationRecord(rec) {
+		return LedgerRecord{}, fmt.Errorf("baseline %s is a reverted optimization candidate", path)
+	}
 	if rec.SchemaVersion == "" {
 		return LedgerRecord{}, fmt.Errorf("baseline %s missing schema_version", path)
 	}

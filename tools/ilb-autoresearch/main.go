@@ -11,8 +11,50 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
+
+type objectiveOverrides struct {
+	optConfigPath      string
+	refMeanLatencyMs   float64
+	refP95LatencyMs    float64
+	refCostPerDecision float64
+}
+
+func registerObjectiveFlags(fs *flag.FlagSet, ov *objectiveOverrides) {
+	fs.StringVar(&ov.optConfigPath, "opt-config", "", "path to JSON optimizer config overriding default weights, scaling, and bounds")
+	fs.Float64Var(&ov.refMeanLatencyMs, "ref-mean-latency-ms", 0, "override objective scaling reference mean latency in ms (> 0)")
+	fs.Float64Var(&ov.refP95LatencyMs, "ref-p95-latency-ms", 0, "override objective scaling reference p95 latency in ms (> 0)")
+	fs.Float64Var(&ov.refCostPerDecision, "ref-cost-per-decision", 0, "override objective scaling reference cost per decision (> 0)")
+}
+
+func resolveOptimizerConfig(ov objectiveOverrides) (ilbopt.Config, error) {
+	optCfg := ilbopt.DefaultConfig()
+	if strings.TrimSpace(ov.optConfigPath) != "" {
+		loaded, err := ilbopt.LoadConfig(ov.optConfigPath)
+		if err != nil {
+			return ilbopt.Config{}, err
+		}
+		optCfg = loaded
+	}
+	if ov.refMeanLatencyMs < 0 || ov.refP95LatencyMs < 0 || ov.refCostPerDecision < 0 {
+		return ilbopt.Config{}, fmt.Errorf("objective scaling reference overrides must be > 0 when set")
+	}
+	if ov.refMeanLatencyMs > 0 {
+		optCfg.Objective.Scaling.RefMeanLatencyMs = ov.refMeanLatencyMs
+	}
+	if ov.refP95LatencyMs > 0 {
+		optCfg.Objective.Scaling.RefP95LatencyMs = ov.refP95LatencyMs
+	}
+	if ov.refCostPerDecision > 0 {
+		optCfg.Objective.Scaling.RefCostPerDecision = ov.refCostPerDecision
+	}
+	if err := optCfg.Validate(); err != nil {
+		return ilbopt.Config{}, err
+	}
+	return optCfg, nil
+}
 
 type cliConfig struct {
 	policyPath        string
@@ -23,6 +65,7 @@ type cliConfig struct {
 	checkGolden       bool
 	checkGoldenSet    bool
 	thresholds        CompareThresholds
+	objective         objectiveOverrides
 }
 
 type runtimeDeps struct {
@@ -43,6 +86,30 @@ func defaultDeps() runtimeDeps {
 	}
 }
 
+func registerThresholdFlags(fs *flag.FlagSet, th *CompareThresholds, defaultAllowDigestDrift bool) {
+	fs.Float64Var(&th.MaxLatencyRegressionPct, "max-latency-regression-pct", 10.0, "maximum allowed ns/op regression percentage vs baseline")
+	fs.Float64Var(&th.MaxAllocsRegressionPct, "max-allocs-regression-pct", 5.0, "maximum allowed allocs/op regression percentage vs baseline")
+	fs.Float64Var(&th.MaxBytesRegressionPct, "max-bytes-regression-pct", 5.0, "maximum allowed B/op regression percentage vs baseline")
+	fs.Float64Var(&th.MaxDegradedRatioRegression, "max-degraded-ratio-regression", 0.02, "maximum allowed absolute increase in mean degraded ratio vs baseline")
+	fs.IntVar(&th.MaxRecoveryReentriesDrop, "max-recovery-reentries-drop", 0, "maximum allowed drop in min recovery re-entries vs baseline")
+	fs.Float64Var(&th.MaxSimMeanLatencyRegressionPct, "max-sim-mean-latency-regression-pct", 5.0, "maximum allowed simulated mean latency regression percentage vs baseline")
+	fs.Float64Var(&th.MaxSimP95LatencyRegressionPct, "max-sim-p95-latency-regression-pct", 5.0, "maximum allowed simulated p95 latency regression percentage vs baseline")
+	fs.Float64Var(&th.MaxFailureRateRegression, "max-failure-rate-regression", 0.01, "maximum allowed absolute increase in simulated failure rate vs baseline")
+	fs.Float64Var(&th.MaxCostRegressionPct, "max-cost-regression-pct", 5.0, "maximum allowed simulated total cost regression percentage vs baseline")
+	fs.BoolVar(&th.AllowDigestDrift, "allow-digest-drift", defaultAllowDigestDrift, "allow seed digest changes when comparing against a baseline")
+	fs.BoolVar(&th.SkipLatencyCheck, "deterministic-only", false, "PR mode: skip ns/op latency checks while enforcing invariants, digests, allocs/op, and B/op")
+}
+
+func validateThresholds(th CompareThresholds) error {
+	if th.MaxLatencyRegressionPct < 0 || th.MaxAllocsRegressionPct < 0 || th.MaxBytesRegressionPct < 0 ||
+		th.MaxDegradedRatioRegression < 0 || th.MaxRecoveryReentriesDrop < 0 ||
+		th.MaxSimMeanLatencyRegressionPct < 0 || th.MaxSimP95LatencyRegressionPct < 0 ||
+		th.MaxFailureRateRegression < 0 || th.MaxCostRegressionPct < 0 {
+		return fmt.Errorf("regression thresholds must be >= 0")
+	}
+	return nil
+}
+
 func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	fs := flag.NewFlagSet("ilb-autoresearch", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -53,17 +120,8 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	fs.StringVar(&cfg.ledgerPath, "ledger", "", "append JSONL experiment record to file path instead of stdout")
 	fs.StringVar(&cfg.rollingLedgerPath, "rolling-ledger", "", "compare against latest matching-arch record in this JSONL ledger (falling back to --baseline if absent) and append the new record on pass")
 	fs.StringVar(&cfg.baselinePath, "baseline", "", "path to baseline JSON record or JSONL ledger for regression comparison")
-	fs.Float64Var(&cfg.thresholds.MaxLatencyRegressionPct, "max-latency-regression-pct", 10.0, "maximum allowed ns/op regression percentage vs baseline")
-	fs.Float64Var(&cfg.thresholds.MaxAllocsRegressionPct, "max-allocs-regression-pct", 5.0, "maximum allowed allocs/op regression percentage vs baseline")
-	fs.Float64Var(&cfg.thresholds.MaxBytesRegressionPct, "max-bytes-regression-pct", 5.0, "maximum allowed B/op regression percentage vs baseline")
-	fs.Float64Var(&cfg.thresholds.MaxDegradedRatioRegression, "max-degraded-ratio-regression", 0.02, "maximum allowed absolute increase in mean degraded ratio vs baseline")
-	fs.IntVar(&cfg.thresholds.MaxRecoveryReentriesDrop, "max-recovery-reentries-drop", 0, "maximum allowed drop in min recovery re-entries vs baseline")
-	fs.Float64Var(&cfg.thresholds.MaxSimMeanLatencyRegressionPct, "max-sim-mean-latency-regression-pct", 5.0, "maximum allowed simulated mean latency regression percentage vs baseline")
-	fs.Float64Var(&cfg.thresholds.MaxSimP95LatencyRegressionPct, "max-sim-p95-latency-regression-pct", 5.0, "maximum allowed simulated p95 latency regression percentage vs baseline")
-	fs.Float64Var(&cfg.thresholds.MaxFailureRateRegression, "max-failure-rate-regression", 0.01, "maximum allowed absolute increase in simulated failure rate vs baseline")
-	fs.Float64Var(&cfg.thresholds.MaxCostRegressionPct, "max-cost-regression-pct", 5.0, "maximum allowed simulated total cost regression percentage vs baseline")
-	fs.BoolVar(&cfg.thresholds.AllowDigestDrift, "allow-digest-drift", false, "allow seed digest changes when comparing against a baseline")
-	fs.BoolVar(&cfg.thresholds.SkipLatencyCheck, "deterministic-only", false, "PR mode: skip ns/op latency checks while enforcing invariants, digests, allocs/op, and B/op")
+	registerThresholdFlags(fs, &cfg.thresholds, false)
+	registerObjectiveFlags(fs, &cfg.objective)
 	fs.BoolVar(&cfg.checkGolden, "check-golden", false, "fail if any seed digest differs from goldenDigests (default true when --policy is omitted)")
 
 	if err := fs.Parse(args); err != nil {
@@ -89,17 +147,14 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	return cfg, nil
 }
 
-func validateThresholds(th CompareThresholds) error {
-	if th.MaxLatencyRegressionPct < 0 || th.MaxAllocsRegressionPct < 0 || th.MaxBytesRegressionPct < 0 ||
-		th.MaxDegradedRatioRegression < 0 || th.MaxRecoveryReentriesDrop < 0 ||
-		th.MaxSimMeanLatencyRegressionPct < 0 || th.MaxSimP95LatencyRegressionPct < 0 ||
-		th.MaxFailureRateRegression < 0 || th.MaxCostRegressionPct < 0 {
-		return fmt.Errorf("regression thresholds must be >= 0")
-	}
-	return nil
-}
-
 func run(args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "optimize" {
+		cfg, err := parseOptimizeFlags(args[1:], stderr)
+		if err != nil {
+			return err
+		}
+		return runOptimizeWithDeps(cfg, stdout, stderr, defaultDeps())
+	}
 	cfg, err := parseFlags(args, stderr)
 	if err != nil {
 		return err
@@ -174,7 +229,11 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	if err != nil {
 		return fmt.Errorf("scenario simulation failed: %w", err)
 	}
-	simReport := buildSimulationReport(suite, scenarios)
+	optCfg, err := resolveOptimizerConfig(cfg.objective)
+	if err != nil {
+		return err
+	}
+	simReport := buildSimulationReport(suite, scenarios, optCfg.Objective)
 	rec := newLedgerRecord(deps.gitSHA(), deps.now(), policySource, polDigest, simReport, benchmarks)
 	rec.GOOS = goos
 	rec.GOARCH = goarch
@@ -223,7 +282,7 @@ func evaluateGates(cfg cliConfig, rec LedgerRecord, baseline *LedgerRecord) []st
 }
 
 func writeSummary(w io.Writer, rec LedgerRecord) {
-	_, _ = fmt.Fprintf(w, "ilb-autoresearch: policy=%s digest=%s seeds=%d golden=%t safety_violations=%d mean_degraded_ratio=%.4f min_recovery_reentries=%d mean_latency_ms=%.2f p95_latency_ms=%.2f failure_rate=%.4f total_cost=%d scenarios=%d scenario_violations=%d\n",
+	_, _ = fmt.Fprintf(w, "ilb-autoresearch: policy=%s digest=%s seeds=%d golden=%t safety_violations=%d mean_degraded_ratio=%.4f min_recovery_reentries=%d mean_latency_ms=%.2f p95_latency_ms=%.2f failure_rate=%.4f total_cost=%d scenarios=%d scenario_violations=%d score=%.6f\n",
 		rec.PolicySource,
 		rec.PolicyDigest[:12],
 		rec.Simulation.SeedCount,
@@ -237,6 +296,7 @@ func writeSummary(w io.Writer, rec LedgerRecord) {
 		rec.Simulation.TotalCost,
 		len(rec.Simulation.Scenarios),
 		len(rec.Simulation.ScenarioViolations),
+		rec.Simulation.ObjectiveScore,
 	)
 	for _, b := range rec.Benchmarks {
 		_, _ = fmt.Fprintf(w, "  bench %s: %d ns/op, %d B/op, %d allocs/op (%d iters)\n",

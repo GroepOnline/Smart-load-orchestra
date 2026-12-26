@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
 
@@ -34,6 +35,7 @@ type SeedReport struct {
 	P95LatencyMs        int64    `json:"p95_latency_ms"`
 	FailureRate         float64  `json:"failure_rate"`
 	TotalCost           int64    `json:"total_cost"`
+	ObjectiveScore      float64  `json:"objective_score"`
 	InvariantViolations []string `json:"invariant_violations,omitempty"`
 }
 
@@ -50,11 +52,22 @@ type SimulationReport struct {
 	P95LatencyMs          float64                 `json:"p95_latency_ms"`
 	FailureRate           float64                 `json:"failure_rate"`
 	TotalCost             int64                   `json:"total_cost"`
+	ObjectiveScore        float64                 `json:"objective_score"`
+	Objective             *ilbopt.ObjectiveConfig `json:"objective,omitempty"`
 	AllGoldenMatch        bool                    `json:"all_golden_match"`
 	InvariantViolations   []string                `json:"invariant_violations,omitempty"`
 	Scenarios             []ilbsim.ScenarioResult `json:"scenarios,omitempty"`
 	ScenarioViolations    []string                `json:"scenario_violations,omitempty"`
 	Seeds                 []SeedReport            `json:"seeds"`
+}
+
+// OptimizationMeta records iteration decision context during optimize sweeps.
+type OptimizationMeta struct {
+	Iteration int     `json:"iteration"`
+	Decision  string  `json:"decision"`
+	Mutation  string  `json:"mutation"`
+	Reason    string  `json:"reason"`
+	BestScore float64 `json:"best_score"`
 }
 
 // LedgerRecord is one versioned JSONL experiment record.
@@ -69,21 +82,27 @@ type LedgerRecord struct {
 	PolicyDigest  string            `json:"policy_digest"`
 	Simulation    SimulationReport  `json:"simulation"`
 	Benchmarks    []BenchmarkMetric `json:"benchmarks"`
+	Optimization  *OptimizationMeta `json:"optimization,omitempty"`
 }
 
-func buildSimulationReport(suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult) SimulationReport {
+func buildSimulationReport(suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult, obj ilbopt.ObjectiveConfig) SimulationReport {
+	objCopy := obj
+	tel := suite.Telemetry()
 	report := SimulationReport{
-		SeedCount:      len(suite.Seeds),
-		AllGoldenMatch: len(suite.Seeds) == ilbsim.SeedCount,
-		Scenarios:      scenarios,
-		Seeds:          make([]SeedReport, 0, len(suite.Seeds)),
+		SeedCount:            len(suite.Seeds),
+		MeanDegradedRatio:    tel.MeanDegradedRatio,
+		MinRecoveryReentries: tel.MinRecoveryReentries,
+		MeanLatencyMs:        tel.MeanLatencyMs,
+		P95LatencyMs:         tel.P95LatencyMs,
+		FailureRate:          tel.FailureRate,
+		TotalCost:            tel.TotalCost,
+		ObjectiveScore:       ilbopt.ScoreWithConfig(ilbopt.MetricsFromSuite(suite), obj),
+		Objective:            &objCopy,
+		AllGoldenMatch:       len(suite.Seeds) == ilbsim.SeedCount,
+		Scenarios:            scenarios,
+		Seeds:                make([]SeedReport, 0, len(suite.Seeds)),
 	}
-	var sumDegradedRatio float64
-	var sumP95Latency int64
-	var totalOutcomes int
-	var totalFailures int
-	var totalLatencyMs int64
-	for i, res := range suite.Seeds {
+	for _, res := range suite.Seeds {
 		violations := ilbsim.CheckSeed(res)
 		goldenMatch := int(res.Seed) < len(ilbsim.GoldenDigests) && res.Digest == ilbsim.GoldenDigests[res.Seed]
 		if !goldenMatch {
@@ -91,16 +110,7 @@ func buildSimulationReport(suite ilbsim.SuiteResult, scenarios []ilbsim.Scenario
 		}
 		degradedRatio := res.Stats.DegradedRatio()
 		reentries := res.Stats.RecoveryReentries()
-		if i == 0 || reentries < report.MinRecoveryReentries {
-			report.MinRecoveryReentries = reentries
-		}
-		sumDegradedRatio += degradedRatio
 		out := res.Stats.Outcomes
-		totalOutcomes += out.Count
-		totalFailures += out.Failures
-		totalLatencyMs += out.TotalLatencyMs
-		sumP95Latency += out.P95LatencyMs
-		report.TotalCost += out.TotalCost
 		report.TotalDecisions += res.Stats.Decisions
 		report.TotalOfflineAssigns += res.Stats.OfflineAssigns
 		report.TotalPSIAssigns += res.Stats.PSIAssigns
@@ -125,16 +135,9 @@ func buildSimulationReport(suite ilbsim.SuiteResult, scenarios []ilbsim.Scenario
 			P95LatencyMs:        out.P95LatencyMs,
 			FailureRate:         out.FailureRate,
 			TotalCost:           out.TotalCost,
+			ObjectiveScore:      ilbopt.ScoreWithConfig(ilbopt.MetricsFromStats(res.Stats), obj),
 			InvariantViolations: violations,
 		})
-	}
-	if len(suite.Seeds) > 0 {
-		report.MeanDegradedRatio = sumDegradedRatio / float64(len(suite.Seeds))
-		report.P95LatencyMs = float64(sumP95Latency) / float64(len(suite.Seeds))
-	}
-	if totalOutcomes > 0 {
-		report.MeanLatencyMs = float64(totalLatencyMs) / float64(totalOutcomes)
-		report.FailureRate = float64(totalFailures) / float64(totalOutcomes)
 	}
 	for _, sc := range scenarios {
 		for _, v := range sc.Violations {

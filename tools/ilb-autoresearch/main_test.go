@@ -463,3 +463,26 @@ func TestCLIControlPlaneConfigWritesTelemetryAndScenarios(t *testing.T) {
 		t.Fatalf("expected 2 clean scenarios, got %+v (violations=%v)", rec.Simulation.Scenarios, rec.Simulation.ScenarioViolations)
 	}
 }
+
+func TestLedgerRecordIncludesOutcomeTelemetryAndObjectiveScore(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	cfg, err := parseFlags(nil, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	if err := runWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500)); err != nil {
+		t.Fatalf("runWithDeps failed: %v", err)
+	}
+	var rec LedgerRecord
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &rec); err != nil {
+		t.Fatalf("unmarshal stdout record failed: %v", err)
+	}
+	if rec.Simulation.MeanLatencyMs <= 0 || rec.Simulation.P95LatencyMs <= 0 || rec.Simulation.FailureRate <= 0 || rec.Simulation.TotalCost <= 0 || rec.Simulation.ObjectiveScore <= 0 {
+		t.Fatalf("expected positive telemetry and objective score, got %+v", rec.Simulation)
+	}
+	for _, sr := range rec.Simulation.Seeds {
+		if sr.MeanLatencyMs <= 0 || sr.P95LatencyMs <= 0 || sr.TotalCost <= 0 || sr.ObjectiveScore <= 0 {
+			t.Fatalf("seed %d missing telemetry/score: %+v", sr.Seed, sr)
+		}
+	}
+}
