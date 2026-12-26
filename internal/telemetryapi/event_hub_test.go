@@ -82,12 +82,13 @@ func newHubTestServer(tb testing.TB, pageLimit int, pollInterval time.Duration, 
 	tb.Helper()
 	entities := newCountingSyncEntities()
 	svc, err := NewService(Config{
-		PageLimit:              pageLimit,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "telemetry",
-		StreamPollInterval:     pollInterval,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1 << 20,
+		PageLimit:                   pageLimit,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          pollInterval,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
 	}, Dependencies{
 		Entities:    entities,
 		Logs:        memLogs{},
@@ -471,12 +472,13 @@ func TestOlderCursorUnthrottledCatchUpNoDuplicatesOrGaps(t *testing.T) {
 func TestSlowConsumerDisconnectedWithoutBlockingOthers(t *testing.T) {
 	entities := newCountingSyncEntities()
 	svc, err := NewService(Config{
-		PageLimit:              10,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "telemetry",
-		StreamPollInterval:     time.Hour,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1 << 20,
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
 	}, Dependencies{
 		Entities:    entities,
 		Logs:        memLogs{},
@@ -647,12 +649,13 @@ func TestEventHubStreamIDNumericOrderAcrossDigitBoundary(t *testing.T) {
 
 	entities := newCountingSyncEntities()
 	svc, err := NewService(Config{
-		PageLimit:              10,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "telemetry",
-		StreamPollInterval:     time.Hour,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1 << 20,
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
 	}, Dependencies{
 		Entities:    entities,
 		Logs:        memLogs{},

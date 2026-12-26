@@ -17,9 +17,10 @@ const defaultSubscriberQueueSize = 256
 var errEventHubClosed = errors.New("telemetryapi: event hub closed")
 
 type rawEvent struct {
-	ID   string
-	Type string
-	Raw  []byte
+	ID    string
+	Type  string
+	JobID string
+	Raw   []byte
 }
 
 type rawEventPage struct {
@@ -62,14 +63,19 @@ func (s *Service) scanRawEvents(ctx context.Context, cursor string) (rawEventPag
 		var meta struct {
 			ID   string `json:"id"`
 			Type string `json:"type"`
+			Data struct {
+				JobID any `json:"job_id"`
+			} `json:"data"`
 		}
 		if err := json.Unmarshal(raw, &meta); err != nil {
 			return rawEventPage{}, fmt.Errorf("telemetryapi: decode event metadata: %w", err)
 		}
+		jobID, _ := meta.Data.JobID.(string)
 		items = append(items, rawEvent{
-			ID:   meta.ID,
-			Type: meta.Type,
-			Raw:  raw,
+			ID:    meta.ID,
+			Type:  meta.Type,
+			JobID: jobID,
+			Raw:   raw,
 		})
 	}
 	return rawEventPage{Items: items, Next: next}, nil

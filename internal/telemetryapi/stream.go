@@ -78,33 +78,44 @@ func writeSSEWithDeadline(rc *http.ResponseController, timeout time.Duration, wr
 	return setStreamWriteDeadline(rc, time.Time{})
 }
 
-func writeSSEBatch(w http.ResponseWriter, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string) (string, error) {
+var errStreamLimitReached = errors.New("telemetryapi: stream limit reached")
+
+func writeSSEBatch(w http.ResponseWriter, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string, filter *sseStreamFilter) (string, error) {
 	for _, ev := range items {
 		if ev.ID != "" && lastSentID != "" && compareEventIDs(ev.ID, lastSentID) <= 0 {
+			continue
+		}
+		if ev.ID != "" {
+			lastSentID = ev.ID
+		}
+		if !filter.matches(ev) {
 			continue
 		}
 		if err := writeEventSSE(w, sse, ev); err != nil {
 			return lastSentID, err
 		}
-		if ev.ID != "" {
-			lastSentID = ev.ID
+		if filter.consume() {
+			return lastSentID, nil
 		}
 	}
 	return lastSentID, nil
 }
 
-func writeSSEEvents(w http.ResponseWriter, rc *http.ResponseController, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string, timeout time.Duration) (string, error) {
+func writeSSEEvents(w http.ResponseWriter, rc *http.ResponseController, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string, filter *sseStreamFilter, timeout time.Duration) (string, error) {
 	if len(items) == 0 {
 		return lastSentID, nil
 	}
 	var updated string
 	err := writeSSEWithDeadline(rc, timeout, func() error {
 		var writeErr error
-		updated, writeErr = writeSSEBatch(w, sse, items, lastSentID)
+		updated, writeErr = writeSSEBatch(w, sse, items, lastSentID, filter)
 		return writeErr
 	})
 	if err != nil {
 		return lastSentID, err
+	}
+	if filter.done() {
+		return updated, errStreamLimitReached
 	}
 	return updated, nil
 }
@@ -203,6 +214,14 @@ func (t *transport) catchUpAndAttach(
 }
 
 func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.StreamEventsParams) {
+	if err := t.svc.ValidateEventFilter(EventFilter{
+		Type:  params.Type,
+		JobID: params.JobId,
+		Limit: params.Limit,
+	}); err != nil {
+		writeProblem(w, err)
+		return
+	}
 	rc := http.NewResponseController(w)
 	if err := setStreamWriteDeadline(rc, time.Time{}); err != nil {
 		return
@@ -222,6 +241,7 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 		return
 	}
 
+	filter := newSSEStreamFilter(params)
 	cursor := ""
 	if params.Cursor != nil {
 		cursor = *params.Cursor
@@ -230,7 +250,7 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 		r.Context(),
 		cursor,
 		func(items []rawEvent, last string) (string, error) {
-			return writeSSEEvents(w, rc, t.sse, items, last, ioTimeout)
+			return writeSSEEvents(w, rc, t.sse, items, last, &filter, ioTimeout)
 		},
 		func() {
 			_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
@@ -243,7 +263,7 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	}
 	defer sub.Unsubscribe()
 
-	t.streamLiveSSE(r.Context(), w, rc, sub, lastID, pollInterval, ioTimeout)
+	t.streamLiveSSE(r.Context(), w, rc, sub, lastID, &filter, pollInterval, ioTimeout)
 }
 
 func (t *transport) streamLiveSSE(
@@ -252,6 +272,7 @@ func (t *transport) streamLiveSSE(
 	rc *http.ResponseController,
 	sub *eventSubscriber,
 	lastID string,
+	filter *sseStreamFilter,
 	pollInterval time.Duration,
 	ioTimeout time.Duration,
 ) {
@@ -274,13 +295,19 @@ func (t *transport) streamLiveSSE(
 			if msg.event.ID != "" && lastID != "" && compareEventIDs(msg.event.ID, lastID) <= 0 {
 				continue
 			}
+			if msg.event.ID != "" {
+				lastID = msg.event.ID
+			}
+			if !filter.matches(msg.event) {
+				continue
+			}
 			if err := writeSSEWithDeadline(rc, ioTimeout, func() error {
 				return writeEventSSE(w, t.sse, msg.event)
 			}); err != nil {
 				return
 			}
-			if msg.event.ID != "" {
-				lastID = msg.event.ID
+			if filter.consume() {
+				return
 			}
 		case <-keepalive.C:
 			if err := writeSSEWithDeadline(rc, ioTimeout, func() error {

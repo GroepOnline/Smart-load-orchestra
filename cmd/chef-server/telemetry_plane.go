@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
@@ -71,14 +72,15 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		return nil, nil, err
 	}
 	svc, err := telemetryapi.NewService(telemetryapi.Config{
-		PageLimit:              cfg.DefaultPageLimit,
-		TicketTTL:              ticketTTL,
-		TicketTenant:           cfg.TelemetryWSTicketTenant,
-		StreamPollInterval:     time.Duration(cfg.TelemetryStreamPollMS) * time.Millisecond,
-		MutationIdempotencyTTL: time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
-		MaxBodyBytes:           cfg.WAF.MaxBodyBytes,
-		LedgerMaxEntries:       cfg.BudgetLedgerMaxEntries,
-		LedgerMinRetention:     time.Duration(cfg.BudgetLedgerMinRetentionMS) * time.Millisecond,
+		PageLimit:                   cfg.DefaultPageLimit,
+		MaxFilteredEventScanBatches: cfg.TelemetryMaxFilteredEventScanBatches,
+		TicketTTL:                   ticketTTL,
+		TicketTenant:                cfg.TelemetryWSTicketTenant,
+		StreamPollInterval:          time.Duration(cfg.TelemetryStreamPollMS) * time.Millisecond,
+		MutationIdempotencyTTL:      time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		MaxBodyBytes:                cfg.WAF.MaxBodyBytes,
+		LedgerMaxEntries:            cfg.BudgetLedgerMaxEntries,
+		LedgerMinRetention:          time.Duration(cfg.BudgetLedgerMinRetentionMS) * time.Millisecond,
 	}, telemetryapi.Dependencies{
 		Entities:          entities,
 		Logs:              logs,
@@ -154,7 +156,29 @@ func validateControlPlaneSecretsAndLedger(cfg controlPlaneFile) error {
 	if err := validateControlPlaneLedger(cfg); err != nil {
 		return err
 	}
+	if cfg.TelemetryMaxFilteredEventScanBatches < 1 {
+		return fmt.Errorf("control plane config telemetry_max_filtered_event_scan_batches must be positive")
+	}
 	return validateControlPlaneSecrets(cfg)
+}
+
+func validateControlPlaneSecrets(cfg controlPlaneFile) error {
+	if cfg.SecretMaxBytes < 1 {
+		return fmt.Errorf("control plane config secret_max_bytes must be positive")
+	}
+	if cfg.WebhookSecretBinding == "" {
+		return fmt.Errorf("control plane config webhook_secret_binding is required")
+	}
+	if strings.TrimSpace(cfg.Auth.Audience) == "" || strings.Contains(cfg.Auth.Audience, "*") {
+		return fmt.Errorf("control plane config auth.audience must be a non-empty non-wildcard audience")
+	}
+	for _, compat := range cfg.Auth.CompatibilityAudiences {
+		trimmed := strings.TrimSpace(compat)
+		if trimmed == "" || strings.Contains(trimmed, "*") {
+			return fmt.Errorf("control plane config auth.compatibility_audiences entries must be non-empty non-wildcard audiences")
+		}
+	}
+	return nil
 }
 
 func validateControlPlaneLedger(cfg controlPlaneFile) error {

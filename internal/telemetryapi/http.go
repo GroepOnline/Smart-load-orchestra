@@ -157,7 +157,12 @@ func (t *transport) ListAudit(w http.ResponseWriter, r *http.Request, params tel
 }
 
 func (t *transport) ListEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListEventsParams) {
-	page, err := t.svc.ListEvents(r.Context(), params.Cursor)
+	filter := EventFilter{
+		Type:  params.Type,
+		JobID: params.JobId,
+		Limit: params.Limit,
+	}
+	page, err := t.svc.ListEvents(r.Context(), params.Cursor, filter)
 	if err != nil {
 		writeProblem(w, err)
 		return
