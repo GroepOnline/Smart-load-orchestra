@@ -115,37 +115,6 @@ func NewWorker(cfg Config, deps Dependencies) (*Worker, error) {
 // Metrics returns the worker's delivery metrics tracker.
 func (w *Worker) Metrics() *Metrics { return w.metrics }
 
-// EnsureGroups creates the Valkey Streams consumer group on every configured
-// shard stream ("{ev:<shard>}:stream"), tolerating already-existing groups.
-func (w *Worker) EnsureGroups(ctx context.Context) error {
-	for _, shard := range w.shards {
-		if err := w.ensureShardGroup(ctx, shard); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (w *Worker) ensureShardGroup(ctx context.Context, shard int) error {
-	streamKey, err := redisstore.OutboxStreamKey(shard)
-	if err != nil {
-		return err
-	}
-	c, err := w.deps.Slots.Cmdable(ctx, streamKey)
-	if err != nil {
-		return err
-	}
-	err = c.XGroupCreateMkStream(ctx, streamKey, w.cfg.StreamGroup, "0").Err()
-	if err != nil && !isBusyGroupError(err) {
-		return fmt.Errorf("relay: create consumer group %q on %q: %w", w.cfg.StreamGroup, streamKey, err)
-	}
-	return nil
-}
-
-func isBusyGroupError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "BUSYGROUP")
-}
-
 // BridgeShard drains up to OutboxBatchSize pending records from shard's
 // OutboxStore into "{ev:<shard>}:stream". The store performs stream insertion
 // and outbox removal in one pinned single-slot Valkey script.
@@ -179,18 +148,12 @@ func (w *Worker) consumeShard(pollCtx, drainCtx context.Context, shard int) (int
 	if err != nil {
 		return 0, err
 	}
-	streams, err := c.XReadGroup(pollCtx, &redis.XReadGroupArgs{
-		Group:    w.cfg.StreamGroup,
-		Consumer: w.cfg.ConsumerName,
-		Streams:  []string{streamKey, ">"},
-		Count:    int64(w.cfg.StreamReadBatchSize),
-		Block:    w.cfg.StreamReadBlock,
-	}).Result()
+	streams, err := w.readShardGroup(pollCtx, c, shard, streamKey)
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return 0, nil
 		}
-		return 0, fmt.Errorf("relay: xreadgroup %q: %w", streamKey, err)
+		return 0, err
 	}
 	processed := 0
 	for _, stream := range streams {
@@ -205,6 +168,36 @@ func (w *Worker) consumeShard(pollCtx, drainCtx context.Context, shard int) (int
 		}
 	}
 	return processed, nil
+}
+
+func (w *Worker) readShardGroup(ctx context.Context, c redis.Cmdable, shard int, streamKey string) ([]redis.XStream, error) {
+	args := &redis.XReadGroupArgs{
+		Group:    w.cfg.StreamGroup,
+		Consumer: w.cfg.ConsumerName,
+		Streams:  []string{streamKey, ">"},
+		Count:    int64(w.cfg.StreamReadBatchSize),
+		Block:    w.cfg.StreamReadBlock,
+	}
+	streams, err := c.XReadGroup(ctx, args).Result()
+	if err == nil {
+		return streams, nil
+	}
+	if errors.Is(err, redis.Nil) {
+		return nil, redis.Nil
+	}
+	if isNoGroupError(err) {
+		if recErr := w.recoverMissingGroup(ctx, c, shard, streamKey, "xreadgroup", err); recErr != nil {
+			return nil, recErr
+		}
+		streams, err = c.XReadGroup(ctx, args).Result()
+		if err == nil {
+			return streams, nil
+		}
+		if errors.Is(err, redis.Nil) {
+			return nil, redis.Nil
+		}
+	}
+	return nil, fmt.Errorf("relay: xreadgroup %q: %w", streamKey, err)
 }
 
 // ReclaimShard recovers pending entries on shard that have been idle for at
@@ -238,6 +231,12 @@ func (w *Worker) reclaimShard(pollCtx, drainCtx context.Context, shard int) (int
 	}).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
+			return 0, nil
+		}
+		if isNoGroupError(err) {
+			if recErr := w.recoverMissingGroup(pollCtx, c, shard, streamKey, "xautoclaim", err); recErr != nil {
+				return 0, recErr
+			}
 			return 0, nil
 		}
 		return 0, fmt.Errorf("relay: xautoclaim %q: %w", streamKey, err)

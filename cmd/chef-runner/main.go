@@ -575,7 +575,6 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 	timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64, discover bool,
 	derivation derivationCLIInput, artifacts artifactCLIInput, command []string) int {
-
 	in, err := loadAttemptCLIInput(fs, stdin, attemptID, endpointsRaw, systemID, tokenFile, oauth,
 		cpuMillis, memoryBytes, diskBytes, availableSlots, timersJSON, timersFile,
 		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes, derivation, artifacts, command)
@@ -593,21 +592,22 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
+	ctx, stop := oneShotSignalContext(context.Background())
+	defer stop()
 	if discover {
-		conn, err := client.OpenOfferChannel(context.Background())
+		conn, err := client.OpenOfferChannel(ctx)
 		if err != nil {
 			report(stderr, "chef-runner: discover attempt: %v\n", err)
 			return 1
 		}
-		discovered, err := runtime.WaitOffer(context.Background(), conn)
+		attemptID, err = runtime.WaitOffer(ctx, conn)
 		_ = conn.Close(websocket.StatusNormalClosure, "attempt discovered")
 		if err != nil {
 			report(stderr, "chef-runner: discover attempt: %v\n", err)
 			return 1
 		}
-		attemptID = discovered
 	}
-	code, err := runner.Run(context.Background(), attemptID)
+	code, err := runner.Run(ctx, attemptID)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 	}
