@@ -32,6 +32,7 @@ fi
 
 SLO_PREBUILT_BIN_DIR=""
 SLO_TEMP_LOG_DIR=""
+SLO_CLUSTER_LOG_DIR=""
 cleanup_temp_dirs() {
   if [[ -n "${SLO_PREBUILT_BIN_DIR:-}" ]]; then
     rm -rf "$SLO_PREBUILT_BIN_DIR"
@@ -64,13 +65,13 @@ prebuild_integration_binaries() {
 resolve_cluster_log_dir() {
   if [[ -n "${VERIFY_CLUSTER_LOG_DIR:-}" ]]; then
     mkdir -p "$VERIFY_CLUSTER_LOG_DIR"
-    printf '%s' "$VERIFY_CLUSTER_LOG_DIR"
+    SLO_CLUSTER_LOG_DIR="$VERIFY_CLUSTER_LOG_DIR"
     return 0
   fi
   if [[ -z "${SLO_TEMP_LOG_DIR:-}" ]]; then
     SLO_TEMP_LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/slo-cluster-logs.XXXXXXXX")"
   fi
-  printf '%s' "$SLO_TEMP_LOG_DIR"
+  SLO_CLUSTER_LOG_DIR="$SLO_TEMP_LOG_DIR"
 }
 
 print_cluster_failure_summary() {
@@ -121,7 +122,8 @@ run_integration_packages() {
   else
     verify_race="1"
   fi
-  log_dir="$(resolve_cluster_log_dir)"
+  resolve_cluster_log_dir
+  log_dir="$SLO_CLUSTER_LOG_DIR"
   packages=$(go list -tags=integration -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' "${list_args[@]}") || return "$?"
   if [[ -z "$packages" ]]; then
     echo "no integration test packages discovered" >&2

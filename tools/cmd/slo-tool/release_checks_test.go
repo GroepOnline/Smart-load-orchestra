@@ -740,50 +740,15 @@ func TestVerifyClusterProfileRaceFlag(t *testing.T) {
 	}
 }
 
-func TestMakefileVerifyUnitPBTRaceFlag(t *testing.T) {
-	t.Parallel()
-	root := repoRoot(t)
-	cases := []struct {
-		name     string
-		env      []string
-		wantRace bool
-	}{
-		{name: "local-default", env: []string{"PATH=" + os.Getenv("PATH")}, wantRace: true},
-		{name: "github-actions", env: []string{"PATH=" + os.Getenv("PATH"), "GITHUB_ACTIONS=true"}, wantRace: false},
-		{name: "explicit-off", env: []string{"PATH=" + os.Getenv("PATH"), "VERIFY_RACE=0"}, wantRace: false},
-	}
-	for _, tc := range cases {
-		cmd := exec.Command("make", "-n", "verify-unit-pbt")
-		cmd.Dir = root
-		cmd.Env = tc.env
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s: make -n verify-unit-pbt failed: %v\n%s", tc.name, err, out)
-		}
-		text := string(out)
-		if strings.Contains(text, "-coverpkg") || strings.Contains(text, "-coverprofile") {
-			t.Errorf("%s: verify-unit-pbt must not run coverage profiling: %q", tc.name, strings.TrimSpace(text))
-		}
-		gotRace := strings.Contains(text, " -race")
-		if gotRace != tc.wantRace {
-			t.Errorf("%s: gotRace=%v, want %v (out=%q)", tc.name, gotRace, tc.wantRace, strings.TrimSpace(text))
-		}
-	}
-}
-
-func TestVerifyArm64SkipsCoverageAndClusterUploadsFailureLogs(t *testing.T) {
+func TestVerifyBothArchesEnforceCoverageAndClusterUploadsFailureLogs(t *testing.T) {
 	t.Parallel()
 	vJobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
 
-	amd64Step := findStep(t, jobSteps(t, vJobs["native-amd64"]), "Run non-cluster verification phases")
-	if run, _ := amd64Step["run"].(string); !strings.Contains(run, "verify-unit-pbt-cov") {
-		t.Errorf("native-amd64 must retain verify-unit-pbt-cov, got %q", run)
-	}
-
-	arm64Step := findStep(t, jobSteps(t, vJobs["native-arm64"]), "Run non-cluster verification phases (without coverage)")
-	arm64Run, _ := arm64Step["run"].(string)
-	if !strings.Contains(arm64Run, "verify-unit-pbt") || strings.Contains(arm64Run, "verify-unit-pbt-cov") {
-		t.Errorf("native-arm64 must run verify-unit-pbt without coverage, got %q", arm64Run)
+	for _, jobID := range []string{"native-amd64", "native-arm64"} {
+		step := findStep(t, jobSteps(t, vJobs[jobID]), "Run non-cluster verification phases")
+		if run, _ := step["run"].(string); !strings.Contains(run, "verify-unit-pbt-cov") {
+			t.Errorf("%s must enforce verify-unit-pbt-cov, got %q", jobID, run)
+		}
 	}
 
 	for _, jobID := range []string{"verify-cluster", "verify-cluster-arm64"} {
@@ -797,6 +762,53 @@ func TestVerifyArm64SkipsCoverageAndClusterUploadsFailureLogs(t *testing.T) {
 		if uploadStep["if"] != "failure()" {
 			t.Errorf("%s: upload cluster failure logs if=%v, want failure()", jobID, uploadStep["if"])
 		}
+	}
+}
+
+func TestVerifyClusterProfileCleansTempLogDirOnExit(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	tmp := t.TempDir()
+	fakeBin := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goStub := `#!/usr/bin/env bash
+if [ "${1:-}" = "list" ]; then
+  echo 'github.com/GroepOnline/Smart-load-orchestra/tests/integration/control'
+  exit 0
+fi
+echo "PASS"
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(goStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prebuiltDir := filepath.Join(tmp, "prebuilt")
+	if err := os.MkdirAll(prebuiltDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	isolatedTmp := filepath.Join(tmp, "tmpdir")
+	if err := os.MkdirAll(isolatedTmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", filepath.Join(root, "tools/verify-cluster-profile.sh"), "m0")
+	cmd.Dir = root
+	cmd.Env = []string{
+		"PATH=" + fakeBin + ":/usr/bin:/bin",
+		"SLO_INTEGRATION_BIN_DIR=" + prebuiltDir,
+		"TMPDIR=" + isolatedTmp,
+		"VERIFY_RACE=0",
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("verify-cluster-profile.sh failed: %v\n%s", err, out)
+	}
+	leftovers, err := filepath.Glob(filepath.Join(isolatedTmp, "slo-cluster-logs.*"))
+	if err != nil {
+		t.Fatalf("glob temp log dirs: %v", err)
+	}
+	if len(leftovers) != 0 {
+		t.Errorf("expected EXIT trap to remove temp log dir, found leftovers: %v", leftovers)
 	}
 }
 

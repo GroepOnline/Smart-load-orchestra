@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ff0b6200d0b086e5f1879e36116abe050f98b034",
-  "base_tree_sha": "4c667cbc1ac0c9bcebe21962fc055c92ba5eb14a",
-  "diff_digest_sha256": "e0e14f1d7244e90828498a12474c02021145be99b6e06254df5779227995ce42",
+  "base_sha": "d747eb177d59461e21a5824e90ba08ab1c62f014",
+  "base_tree_sha": "4ba7c0d23e8597ca755d2b9c1d58243011d1dccd",
+  "diff_digest_sha256": "00cef507230dc3928e45fcbf78078be56e709fd16a1b950a8f26d5d9ccdf206a",
   "checks": [
     "verify-gate"
   ],
@@ -15,17 +15,12 @@
     {
       "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "b8c2c79a80692fe695b17b01846c29273e625a89ecdda01c299e6427c56c3d81"
-    },
-    {
-      "path": "GNUmakefile",
-      "status": "M",
-      "sha256": "f9282f1da19d110933f5119b8d496a6c7dff5a27dd08805fdd652915dc798dc5"
+      "sha256": "79c51fa26952d9310f1aa15456bf1a667a4954ea9860c05b279ec09753f0a2b1"
     },
     {
       "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "47c1985340cb6969e19795bf5d19253c706f03a85a562d62c91810ae7a15c82c"
+      "sha256": "7874e7cc8e9b5f43047834d33978c3a282c9ca4420f56824d8d184aa4cd9a6ea"
     },
     {
       "path": "internal/telemetryapi/http_test.go",
@@ -80,12 +75,12 @@
     {
       "path": "tools/cmd/slo-tool/release_checks_test.go",
       "status": "M",
-      "sha256": "a5c8f4f24f26e563b23d65ecd5421a41325a349988d8af7917830445b272d0fd"
+      "sha256": "b6cbbdfb79734b8102d96a924e9bf9922a82af03adc786cc697b00db74e7bacb"
     },
     {
       "path": "tools/verify-cluster-profile.sh",
       "status": "M",
-      "sha256": "e24f5be96482663cc57333a4c7bb6e604562bd3c7f14774a4bcd7910422e6f1a"
+      "sha256": "56eb2f22750bed7261a4af895410fff0c748b1e801ded7785db035d93795ebe2"
     }
   ],
   "proof_artifacts": [

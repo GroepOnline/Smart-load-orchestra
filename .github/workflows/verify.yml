@@ -188,7 +188,8 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: make build
       # The testcontainers phase runs once, in verify-cluster.
-      - name: Run non-cluster verification phases
+      - &non-cluster
+        name: Run non-cluster verification phases
         env:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
@@ -241,11 +242,7 @@ jobs:
       - *install-linters
       - *compiler
       - *build
-      - name: Run non-cluster verification phases (without coverage)
-        env:
-          GOTMPDIR: ${{ runner.temp }}
-          TMPDIR: ${{ runner.temp }}
-        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt verify-security
+      - *non-cluster
       - *release-cache-lease
 
   verify-cluster:
@@ -350,7 +347,7 @@ jobs:
     # Publication-only signal: must never flip the workflow run's own
     # conclusion to failure, since release.yml gates on a green verify.yml
     # run for the target SHA. The coverage threshold is still enforced,
-    # hard, inside verify-unit-pbt-cov (native-amd64).
+    # hard, inside verify-unit-pbt-cov (native-amd64/native-arm64).
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
