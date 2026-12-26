@@ -19,7 +19,7 @@
     "internal/bootstrap/import.go": 596,
     "internal/control/config.go": 521,
     "internal/control/crud.go": 543,
-    "internal/control/jobs.go": 966,
+    "internal/control/jobs.go": 926,
     "internal/control/rules.go": 598,
     "internal/evidencepublish/httpapi.go": 548,
     "internal/httpapi/control/adapter_custom.go": 508,

@@ -59,9 +59,19 @@ func TestRequestAttemptCancellationBoundaries(t *testing.T) {
 	if state, err := env.store.RequestAttemptCancellation(ctx, "p1", "a-missing", "j1", Pin{}); err != nil || state != "missing" {
 		t.Fatalf("missing request state=%q err=%v", state, err)
 	}
+	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a-missing", "j1", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("missing activation state=%q err=%v", state, err)
+	}
 	pending, err := env.store.PendingCancellationActions(ctx, "p1", 10)
-	if err != nil || len(pending) != 1 || pending[0] != "a-missing" {
-		t.Fatalf("missing cancellation obligation pending=%v err=%v", pending, err)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("missing cancellation must not enqueue cancel_actions: pending=%v err=%v", pending, err)
+	}
+	attKey, err := PoolAttemptKey("p1", "a-missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := env.fake.db[attKey]; exists {
+		t.Fatalf("missing cancellation created placeholder hash %q", attKey)
 	}
 
 	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
@@ -85,8 +95,11 @@ func TestAttemptCancellationInputAndPoolRuntimeBoundaries(t *testing.T) {
 	if state, err := env.store.RequestAttemptCancellation(ctx, "p-cancel-only", "a1", "j1", Pin{}); err != nil || state != "missing" {
 		t.Fatalf("cancellation-only request state=%q err=%v", state, err)
 	}
-	if active, err := env.store.HasPoolRuntimeState(ctx, "p-cancel-only"); err != nil || !active {
-		t.Fatalf("cancellation-only pool runtime state=%v err=%v, want active", active, err)
+	if state, err := env.store.ActivateAttemptCancellation(ctx, "p-cancel-only", "a1", "j1", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("cancellation-only activate state=%q err=%v", state, err)
+	}
+	if active, err := env.store.HasPoolRuntimeState(ctx, "p-cancel-only"); err != nil || active {
+		t.Fatalf("missing-attempt pool runtime state=%v err=%v, want false", active, err)
 	}
 	if _, err := env.store.RequestAttemptCancellation(ctx, "bad{", "a1", "j1", Pin{}); !errors.Is(err, ErrKey) {
 		t.Fatalf("bad cancellation pool err=%v, want ErrKey", err)
@@ -105,31 +118,10 @@ func TestAttemptCancellationInputAndPoolRuntimeBoundaries(t *testing.T) {
 func TestCancellationActionRepeatDoesNotOverwriteDeferredRetry(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
-	if state, err := env.store.RequestAttemptCancellation(ctx, "p1", "a-missing", "j1", Pin{}); err != nil || state != "missing" {
-		t.Fatalf("missing request state=%q err=%v", state, err)
-	}
 	retryAt := env.store.NowMs() + 60_000
-	if err := env.store.DeferCancellationAction(ctx, "p1", "a-missing", retryAt, Pin{}); err != nil {
-		t.Fatal(err)
-	}
-	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a-missing", "j1", Pin{}); err != nil || state != "missing" {
-		t.Fatalf("missing activation state=%q err=%v", state, err)
-	}
 	key, err := PoolCancelActionsKey("p1")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if score := env.fake.zset(key)["a-missing"]; score >= retryAt {
-		t.Fatalf("first missing activation score=%d, want immediate reconciliation evidence before deferred retry %d", score, retryAt)
-	}
-	if err := env.store.DeferCancellationAction(ctx, "p1", "a-missing", retryAt, Pin{}); err != nil {
-		t.Fatal(err)
-	}
-	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a-missing", "j1", Pin{}); err != nil || state != "missing" {
-		t.Fatalf("repeated missing activation state=%q err=%v", state, err)
-	}
-	if score := env.fake.zset(key)["a-missing"]; score != retryAt {
-		t.Fatalf("repeated missing activation overwrote deferred score=%d, want %d", score, retryAt)
 	}
 
 	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
@@ -150,27 +142,56 @@ func TestCancellationActionRepeatDoesNotOverwriteDeferredRetry(t *testing.T) {
 	}
 }
 
-func TestCancellationRequestBeforeOfferSurvivesOfferCreation(t *testing.T) {
+func TestCleanupCancellationPlaceholderRemovesStatelessAndPreservesStateful(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
-	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
-	if state, err := env.store.RequestAttemptCancellation(ctx, "p1", "a1", "j1", Pin{}); err != nil || state != "missing" {
-		t.Fatalf("pre-offer request state=%q err=%v", state, err)
-	}
-	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a1", "j1", Pin{}); err != nil || state != "missing" {
-		t.Fatalf("pre-offer activation state=%q err=%v", state, err)
-	}
-	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a1", "j1"), Pin{}); err != nil {
+
+	// Seed a legacy stateless placeholder hash and cancel_actions entry.
+	attKey, err := PoolAttemptKey("p1", "a-legacy")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if marker, ok := env.attemptField(t, "p1", "a1", "cancel_requested"); !ok || marker != "1" {
-		t.Fatalf("post-offer cancel marker=%q ok=%v, want exact propagation", marker, ok)
+	cancelKey, err := PoolCancelActionsKey("p1")
+	if err != nil {
+		t.Fatal(err)
 	}
-	conflictInput := dispatchOfferInput("p1", "s1", "a2", "other-job")
-	if state, err := env.store.RequestAttemptCancellation(ctx, "p1", "a2", "j2", Pin{}); err != nil || state != "missing" {
-		t.Fatalf("second pre-offer request state=%q err=%v", state, err)
+	env.fake.hash(attKey)["job"] = "j-legacy"
+	env.fake.hash(attKey)["cancel_pending"] = "1"
+	env.fake.zset(cancelKey)["a-legacy"] = env.store.NowMs()
+
+	if active, err := env.store.HasPoolRuntimeState(ctx, "p1"); err != nil || !active {
+		t.Fatalf("pool runtime state before cleanup=%v err=%v, want true", active, err)
 	}
-	if _, err := env.store.OfferAttempt(ctx, conflictInput, Pin{}); !errors.Is(err, ErrAttemptConflict) {
-		t.Fatalf("mismatched pre-offer cancellation ownership err=%v, want conflict", err)
+	cleaned, err := env.store.CleanupCancellationPlaceholder(ctx, "p1", "a-legacy", Pin{})
+	if err != nil || !cleaned {
+		t.Fatalf("CleanupCancellationPlaceholder(legacy) cleaned=%v err=%v, want true", cleaned, err)
+	}
+	if _, exists := env.fake.db[attKey]; exists {
+		t.Fatalf("legacy placeholder hash %q was not deleted", attKey)
+	}
+	if _, exists := env.fake.zset(cancelKey)["a-legacy"]; exists {
+		t.Fatal("legacy cancel_actions entry was not acknowledged")
+	}
+	if active, err := env.store.HasPoolRuntimeState(ctx, "p1"); err != nil || active {
+		t.Fatalf("pool runtime state after cleanup=%v err=%v, want false", active, err)
+	}
+
+	// Stateful attempts must never be deleted or unqueued by placeholder cleanup.
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
+	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a-live", "j-live"), Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a-live", "j-live", Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	cleaned, err = env.store.CleanupCancellationPlaceholder(ctx, "p1", "a-live", Pin{})
+	if err != nil || cleaned {
+		t.Fatalf("CleanupCancellationPlaceholder(live) cleaned=%v err=%v, want false", cleaned, err)
+	}
+	if state, ok := env.attemptField(t, "p1", "a-live", "state"); !ok || state != "offered" {
+		t.Fatalf("stateful attempt state=%q ok=%v, want preserved offered", state, ok)
+	}
+	if _, exists := env.fake.zset(cancelKey)["a-live"]; !exists {
+		t.Fatal("stateful cancel_actions entry was unexpectedly removed")
 	}
 }

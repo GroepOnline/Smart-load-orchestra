@@ -191,6 +191,13 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 	}
 	expected := domain.JobState(att.State)
 	if job.State == domain.JobSucceeded || job.State == domain.JobFailed || job.State == domain.JobCancelled {
+		if job.State == domain.JobCancelled && (att.State == domain.AttemptSucceeded || att.State == domain.AttemptFailed) {
+			// A running attempt may finish naturally before post-commit
+			// cancellation reaches the pool slot. Preserve canonical
+			// JobCancelled while allowing attempt.completed telemetry and
+			// budget settlement to converge.
+			return nil
+		}
 		if job.State != expected {
 			return fmt.Errorf("nodeapi: canonical job %q already has conflicting terminal state %q", job.ID, job.State)
 		}
