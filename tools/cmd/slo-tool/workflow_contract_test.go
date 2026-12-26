@@ -556,7 +556,7 @@ func TestSyncLinearNotionPRIsolationContract(t *testing.T) {
 	if jobEnv, ok := syncJob["env"].(map[string]any); ok {
 		for k, v := range jobEnv {
 			s, _ := v.(string)
-			if strings.Contains(s, "secrets.") || k == "LINEAR_API_KEY" || k == "NOTION_TOKEN" {
+			if strings.Contains(s, "secrets.") || k == "LINEAR_API_KEY" || k == "LINEAR_ACCESS_KEY" || k == "NOTION_TOKEN" {
 				t.Errorf("sync job env must not declare secret %q=%q at job level", k, s)
 			}
 		}
@@ -600,8 +600,8 @@ func TestSyncLinearNotionPRIsolationContract(t *testing.T) {
 
 	linearStep := workflowStepByID(t, syncJob, "linear")
 	linearEnv, _ := linearStep["env"].(map[string]any)
-	if got, _ := linearEnv["LINEAR_API_KEY"].(string); got != "${{ secrets.LINEAR_API_KEY }}" {
-		t.Errorf("linear step must scope LINEAR_API_KEY, got %#v", linearEnv["LINEAR_API_KEY"])
+	if got, _ := linearEnv["LINEAR_API_KEY"].(string); got != "${{ secrets.LINEAR_ACCESS_KEY || secrets.LINEAR_API_KEY }}" {
+		t.Errorf("linear step must scope LINEAR_API_KEY to secrets.LINEAR_ACCESS_KEY (with LINEAR_API_KEY fallback), got %#v", linearEnv["LINEAR_API_KEY"])
 	}
 	if linearIf, _ := linearStep["if"].(string); !strings.Contains(linearIf, "github.run_attempt == 1") {
 		t.Errorf("linear step must preserve rerun guard github.run_attempt == 1, got %q", linearIf)
@@ -668,7 +668,7 @@ func TestSyncLinearNotionMissingCredentialsReportedAsSkipped(t *testing.T) {
 		}
 		cmd := exec.Command("bash", "-euo", "pipefail", "-c", runScript)
 		cmd.Env = []string{
-			"PATH=" + os.Getenv("PATH"),
+			"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
 			"RUNNER_TEMP=" + tmp,
 			"GITHUB_OUTPUT=" + ghOut,
 			tc.secretEnv + "=",

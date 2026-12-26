@@ -72,7 +72,7 @@ jobs:
         timeout-minutes: 2
         if: github.run_attempt == 1 && steps.meta.outputs.issue_ids != ''
         env:
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_ACCESS_KEY || secrets.LINEAR_API_KEY }}
           SUMMARY: ${{ steps.meta.outputs.summary }}
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
