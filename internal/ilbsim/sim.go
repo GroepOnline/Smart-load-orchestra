@@ -90,7 +90,9 @@ type SeedResult struct {
 
 // SuiteResult holds the ordered results across all 10 deterministic seeds.
 type SuiteResult struct {
-	Seeds []SeedResult
+	Seeds              []SeedResult
+	pooledP95LatencyMs int64
+	hasPooledP95       bool
 }
 
 const (
@@ -394,10 +396,11 @@ func RunSeed(seed byte, policy ilb.PolicyConfig) (SeedResult, error) {
 	if err != nil {
 		return SeedResult{}, fmt.Errorf("create scheduler: %w", err)
 	}
-	return runSeedWithScheduler(seed, sched)
+	res, _, err := runSeedWithScheduler(seed, sched)
+	return res, err
 }
 
-func runSeedWithScheduler(seed byte, sched ilb.Scheduler) (SeedResult, error) {
+func runSeedWithScheduler(seed byte, sched ilb.Scheduler) (SeedResult, []int64, error) {
 	rng := chacha(seed)
 	var state simState
 	initSimState(&state)
@@ -451,20 +454,20 @@ func runSeedWithScheduler(seed byte, sched ilb.Scheduler) (SeedResult, error) {
 		}
 		idx := findSystemIndex(&state.inputs, dec.Chosen.SystemID)
 		if idx < 0 {
-			return SeedResult{}, fmt.Errorf("scheduler returned foreign system %q at step %d", dec.Chosen.SystemID, step)
+			return SeedResult{}, nil, fmt.Errorf("scheduler returned foreign system %q at step %d", dec.Chosen.SystemID, step)
 		}
 		recordOutcome(&state.inputs[idx], &state.meta[idx], &stats, limits, safetyLimits, rng, step, now, gamma, peakGamma)
 		recBuf = appendDigestRecord(recBuf[:0], 0, step, pool.ID, "", state.inputs[idx].ID, dec.Chosen.ScoreMicro, len(dec.Trace.Candidates), dec.Trace.TierEscalation)
 		_, _ = hasher.Write(recBuf)
 	}
-	stats.Outcomes.finalize()
+	samples := stats.Outcomes.finalizeWithSamples()
 	var sum [sha256.Size]byte
 	hasher.Sum(sum[:0])
 	return SeedResult{
 		Seed:   seed,
 		Digest: hex.EncodeToString(sum[:]),
 		Stats:  stats,
-	}, nil
+	}, samples, nil
 }
 
 // RunAll executes all 10 deterministic seeds (0..9) concurrently for the given policy.
@@ -474,13 +477,14 @@ func RunAll(policy ilb.PolicyConfig) (SuiteResult, error) {
 		return SuiteResult{}, fmt.Errorf("seed 0: create scheduler: %w", err)
 	}
 	seeds := make([]SeedResult, SeedCount)
+	seedSamples := make([][]int64, SeedCount)
 	errs := make([]error, SeedCount)
 	var wg sync.WaitGroup
 	wg.Add(SeedCount)
 	for seed := range SeedCount {
 		go func(idx int) {
 			defer wg.Done()
-			seeds[idx], errs[idx] = runSeedWithScheduler(byte(idx), sched)
+			seeds[idx], seedSamples[idx], errs[idx] = runSeedWithScheduler(byte(idx), sched)
 		}(seed)
 	}
 	wg.Wait()
@@ -489,5 +493,6 @@ func RunAll(policy ilb.PolicyConfig) (SuiteResult, error) {
 			return SuiteResult{}, fmt.Errorf("seed %d: %w", i, seedErr)
 		}
 	}
-	return SuiteResult{Seeds: seeds}, nil
+	pooledP95, hasPooled := computePooledP95(seedSamples)
+	return SuiteResult{Seeds: seeds, pooledP95LatencyMs: pooledP95, hasPooledP95: hasPooled}, nil
 }

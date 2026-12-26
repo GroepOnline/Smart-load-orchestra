@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
 )
 
 func sampleRecord() LedgerRecord {
@@ -327,5 +329,44 @@ func TestLoadBaselineFiltersByPlatform(t *testing.T) {
 	}
 	if _, err := loadBaselineForPlatform(singleArmPath, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "does not match target linux/amd64") {
 		t.Fatalf("expected single-record platform mismatch error, got %v", err)
+	}
+}
+
+func TestLoadBaselineSkipsRevertedOptimizationRecords(t *testing.T) {
+	dir := t.TempDir()
+	ledgerPath := filepath.Join(dir, "optimize.jsonl")
+
+	baseRec := sampleRecord()
+	baseRec.GitSHA = "iter-0-base"
+	baseRec.Optimization = &OptimizationMeta{Iteration: 0, Decision: ilbopt.DecisionBaseline}
+
+	keptRec := sampleRecord()
+	keptRec.GitSHA = "iter-1-kept"
+	keptRec.Optimization = &OptimizationMeta{Iteration: 1, Decision: ilbopt.DecisionKeep}
+
+	revertedRec := sampleRecord()
+	revertedRec.GitSHA = "iter-2-reverted"
+	revertedRec.Optimization = &OptimizationMeta{Iteration: 2, Decision: ilbopt.DecisionRevert}
+
+	for _, rec := range []LedgerRecord{baseRec, keptRec, revertedRec} {
+		if err := writeLedgerRecord(ledgerPath, nil, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := loadBaseline(ledgerPath)
+	if err != nil {
+		t.Fatalf("loadBaseline on optimize ledger failed: %v", err)
+	}
+	if got.GitSHA != "iter-1-kept" {
+		t.Fatalf("got GitSHA=%q, want iter-1-kept (must skip trailing reverted record)", got.GitSHA)
+	}
+
+	singleRevertPath := filepath.Join(dir, "reverted-only.json")
+	if err := writeLedgerRecord(singleRevertPath, nil, revertedRec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadBaseline(singleRevertPath); err == nil {
+		t.Fatal("expected loadBaseline to reject standalone reverted optimization record")
 	}
 }
