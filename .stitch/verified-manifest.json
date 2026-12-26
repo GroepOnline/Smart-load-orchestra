@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "5d5c34889a6d45e01249e38fbccff92368ca6771",
-  "base_tree_sha": "393676fe17273509429ecf359ba4c754dec3c444",
-  "diff_digest_sha256": "823fb0fff43e0e34526d2abe2ed7beb56245ba88214e8192a7b7c42452112d27",
+  "base_sha": "8495408b7e8c3c70a3587f23d4a6c8b32fb5c781",
+  "base_tree_sha": "e1e6493904bf7640f8e85e90cfaa3f38b6dc6851",
+  "diff_digest_sha256": "449492e512122fa606b2cfca087ecfc6ecf6b1bc3fc6104cccce61b3d0aaae08",
   "checks": [
     "verify-gate"
   ],
@@ -48,9 +48,14 @@
       "sha256": "a8d502b925c9838d2594704fa1dcd2329128ab6f6c6dc33955e60adf0ae2fb63"
     },
     {
+      "path": "cmd/chef-cli/jobs_bulk.go",
+      "status": "M",
+      "sha256": "6cd5c926dfbb185b45cd8a37f4a58e3c25d717cc07cda88035af99d3601f8cd5"
+    },
+    {
       "path": "cmd/chef-cli/overview_events_test.go",
       "status": "M",
-      "sha256": "956bcb0d995a36941b9aa3fb935f88a0d66f8a7d063c77de6f8538ef51a0ad73"
+      "sha256": "a35548b356d0709fc3fa7a8a8ec0f50bb4fa885f0c6f558cc00f9c7bdb3a1e02"
     },
     {
       "path": "cmd/chef-server/background_workers.go",
@@ -81,6 +86,11 @@
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
       "sha256": "ebd7d2806a4d13bb4c491bb4ead548cbbb10a16bf9cc097661874cd01c1ac1ba"
+    },
+    {
+      "path": "internal/control/jobs_bulk.go",
+      "status": "M",
+      "sha256": "353ce08f0d68923e61fe939faa04796df8a202634c0bd6f685ce3b3b79c45c1f"
     },
     {
       "path": "internal/control/pull_request_cancellation.go",
@@ -125,7 +135,7 @@
     {
       "path": "internal/redisstore/control_fake_test.go",
       "status": "M",
-      "sha256": "28e8aeaacd944fb3a5d370f89683273dcaae42518d81fb101f39f2eb1afde662"
+      "sha256": "92d0bd9e67b4ccdb792d476c8af9577f80d3dae9a0ef68b9d78b70569f8d8a9e"
     },
     {
       "path": "internal/redisstore/control_lua.go",
@@ -150,7 +160,7 @@
     {
       "path": "internal/redisstore/fake_test.go",
       "status": "M",
-      "sha256": "b9e5ddc7913f5e5366d5107861e4100c9f83924c0eaae981a00b204b33c9f5d6"
+      "sha256": "bd324d5d0ccf1e36427b6b5e77d867d3c84c3fe237562e77b66621cb3b908c2a"
     },
     {
       "path": "internal/redisstore/idempotency_store.go",
@@ -205,12 +215,12 @@
     {
       "path": "internal/redisstore/lua/control_entity_create_lifecycle.lua",
       "status": "M",
-      "sha256": "7b8437b50e14590a9cb31b8267cfa9a28960891c993f9df24bf17e868df88933"
+      "sha256": "3931150741d7aee3b556fb5346ad2247ed12abbde394b26c830a7a3bf65c2006"
     },
     {
       "path": "internal/redisstore/lua/control_entity_remove.lua",
       "status": "M",
-      "sha256": "55a269198710a8091177b8952c11f4cf68d12214b49b03dea7b4e6ebd1725c0f"
+      "sha256": "464eeddebf61f507b592cb9da5d3f4c3d967c6733709c81db8a705785678e983"
     },
     {
       "path": "internal/redisstore/lua/control_entity_remove_journal.lua",
