@@ -1021,22 +1021,28 @@ func TestWorkerRunLogsDrainErrorWhenPollCanceled(t *testing.T) {
 
 type noGroupRecoveryCmdable struct {
 	redis.Cmdable
-	mu             sync.Mutex
-	readErrs       []error
-	claimErrs      []error
-	createErr      error
-	readCalls      int
-	claimCalls     int
-	claimStarts    []string
-	createCalls    int
-	createStartIDs []string
+	mu                sync.Mutex
+	readErrs          []error
+	claimErrs         []error
+	createErr         error
+	createErrByStream map[string]error
+	readCalls         int
+	claimCalls        int
+	claimStarts       []string
+	createCalls       int
+	createStartIDs    []string
+	createdStreams    []string
 }
 
 func (c *noGroupRecoveryCmdable) XGroupCreateMkStream(ctx context.Context, stream, group, start string) *redis.StatusCmd {
 	c.mu.Lock()
 	c.createCalls++
 	c.createStartIDs = append(c.createStartIDs, start)
+	c.createdStreams = append(c.createdStreams, stream)
 	err := c.createErr
+	if streamErr, ok := c.createErrByStream[stream]; ok {
+		err = streamErr
+	}
 	c.mu.Unlock()
 	if err != nil {
 		cmd := redis.NewStatusCmd(ctx)
@@ -1098,15 +1104,60 @@ func newTestNoGroupWorker(t *testing.T, cmd redis.Cmdable, logs *syncBuffer) *Wo
 	return w
 }
 
+func TestEnsureGroupsContinuesAfterShardError(t *testing.T) {
+	store := newMemStreamStore()
+	errShard0 := errors.New("READONLY shard 0")
+	errShard2 := errors.New("CLUSTERDOWN shard 2")
+	cmd := &noGroupRecoveryCmdable{
+		Cmdable: &memStreamCmdable{store: store},
+		createErrByStream: map[string]error{
+			"{ev:0}:stream": errShard0,
+			"{ev:2}:stream": errShard2,
+		},
+	}
+	cfg := testRelayConfig(t)
+	cfg.Shards = []int{0, 1, 2}
+	var logs syncBuffer
+	w, err := NewWorker(cfg, Dependencies{
+		Slots:        staticCmdableProvider{cmd: cmd},
+		Outbox:       &memOutbox{events: map[int64][]domain.Event{}},
+		Destinations: &memDestinations{},
+		Deliverer: stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+			return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
+		}},
+		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = w.EnsureGroups(context.Background())
+	if err == nil || !errors.Is(err, errShard0) || !errors.Is(err, errShard2) {
+		t.Fatalf("EnsureGroups err=%v, want joined errors containing shard 0 and shard 2", err)
+	}
+	wantStreams := []string{"{ev:0}:stream", "{ev:1}:stream", "{ev:2}:stream"}
+	if len(cmd.createdStreams) != len(wantStreams) {
+		t.Fatalf("createdStreams=%v, want %v", cmd.createdStreams, wantStreams)
+	}
+	for i, want := range wantStreams {
+		if cmd.createdStreams[i] != want {
+			t.Fatalf("createdStreams[%d]=%q, want %q", i, cmd.createdStreams[i], want)
+		}
+	}
+	if !store.groups["{ev:1}:stream"][cfg.StreamGroup] {
+		t.Fatalf("expected shard 1 consumer group to be created despite shard 0 error")
+	}
+}
+
 func TestConsumeShardRecoversMissingGroupAndResetsReclaimCursor(t *testing.T) {
-	noGroupErr := errors.New("NOGROUP No such key '{ev:0}:stream' or consumer group 'relay' in XREADGROUP")
+	errNoGroup := errors.New("NOGROUP No such key '{ev:0}:stream' or consumer group 'relay' in XREADGROUP")
 
 	t.Run("recreates group and retries once", func(t *testing.T) {
 		store := newMemStreamStore()
 		store.streams["{ev:0}:stream"] = []redis.XMessage{{ID: "1-0", Values: map[string]any{}}}
 		cmd := &noGroupRecoveryCmdable{
 			Cmdable:  &memStreamCmdable{store: store},
-			readErrs: []error{noGroupErr},
+			readErrs: []error{errNoGroup},
 		}
 		var logs syncBuffer
 		w := newTestNoGroupWorker(t, cmd, &logs)
@@ -1134,7 +1185,7 @@ func TestConsumeShardRecoversMissingGroupAndResetsReclaimCursor(t *testing.T) {
 		store := newMemStreamStore()
 		cmd := &noGroupRecoveryCmdable{
 			Cmdable:   &memStreamCmdable{store: store},
-			readErrs:  []error{noGroupErr},
+			readErrs:  []error{errNoGroup},
 			createErr: errors.New("BUSYGROUP Consumer Group name already exists"),
 		}
 		var logs syncBuffer
@@ -1153,13 +1204,13 @@ func TestConsumeShardRecoversMissingGroupAndResetsReclaimCursor(t *testing.T) {
 		store := newMemStreamStore()
 		cmd := &noGroupRecoveryCmdable{
 			Cmdable:  &memStreamCmdable{store: store},
-			readErrs: []error{noGroupErr, noGroupErr},
+			readErrs: []error{errNoGroup, errNoGroup},
 		}
 		var logs syncBuffer
 		w := newTestNoGroupWorker(t, cmd, &logs)
 
 		n, err := w.ConsumeShard(context.Background(), 0)
-		if err == nil || !errors.Is(err, noGroupErr) || n != 0 {
+		if err == nil || !errors.Is(err, errNoGroup) || n != 0 {
 			t.Fatalf("ConsumeShard n=%d err=%v, want 0 and wrapped NOGROUP", n, err)
 		}
 		if cmd.createCalls != 1 || cmd.readCalls != 2 {
@@ -1169,33 +1220,37 @@ func TestConsumeShardRecoversMissingGroupAndResetsReclaimCursor(t *testing.T) {
 
 	t.Run("propagates recreation failure without retrying XReadGroup", func(t *testing.T) {
 		store := newMemStreamStore()
-		createErr := errors.New("READONLY You can't write against a read only replica")
+		errCreate := errors.New("READONLY You can't write against a read only replica")
 		cmd := &noGroupRecoveryCmdable{
 			Cmdable:   &memStreamCmdable{store: store},
-			readErrs:  []error{noGroupErr},
-			createErr: createErr,
+			readErrs:  []error{errNoGroup},
+			createErr: errCreate,
 		}
 		var logs syncBuffer
 		w := newTestNoGroupWorker(t, cmd, &logs)
+		w.setReclaimCursor(0, "8-0")
 
 		n, err := w.ConsumeShard(context.Background(), 0)
-		if err == nil || !errors.Is(err, createErr) || n != 0 {
-			t.Fatalf("ConsumeShard n=%d err=%v, want 0 and wrapped createErr", n, err)
+		if err == nil || !errors.Is(err, errCreate) || n != 0 {
+			t.Fatalf("ConsumeShard n=%d err=%v, want 0 and wrapped errCreate", n, err)
 		}
 		if cmd.createCalls != 1 || cmd.readCalls != 1 {
 			t.Fatalf("createCalls=%d readCalls=%d, want 1 and 1", cmd.createCalls, cmd.readCalls)
+		}
+		if got := w.reclaimStarts[0]; got != "8-0" {
+			t.Fatalf("reclaimStarts[0]=%q, want 8-0 unchanged on failed recreation", got)
 		}
 	})
 }
 
 func TestReclaimShardRecoversMissingGroupAndResetsCursor(t *testing.T) {
-	noGroupErr := errors.New("NOGROUP No such consumer group 'relay' for key name '{ev:0}:stream'")
+	errNoGroup := errors.New("NOGROUP No such consumer group 'relay' for key name '{ev:0}:stream'")
 
 	t.Run("recreates group resets cursor and returns zero", func(t *testing.T) {
 		store := newMemStreamStore()
 		cmd := &noGroupRecoveryCmdable{
 			Cmdable:   &memStreamCmdable{store: store},
-			claimErrs: []error{noGroupErr},
+			claimErrs: []error{errNoGroup},
 		}
 		var logs syncBuffer
 		w := newTestNoGroupWorker(t, cmd, &logs)
@@ -1223,7 +1278,7 @@ func TestReclaimShardRecoversMissingGroupAndResetsCursor(t *testing.T) {
 		store := newMemStreamStore()
 		cmd := &noGroupRecoveryCmdable{
 			Cmdable:   &memStreamCmdable{store: store},
-			claimErrs: []error{noGroupErr},
+			claimErrs: []error{errNoGroup},
 			createErr: errors.New("BUSYGROUP Consumer Group name already exists"),
 		}
 		var logs syncBuffer
@@ -1241,18 +1296,22 @@ func TestReclaimShardRecoversMissingGroupAndResetsCursor(t *testing.T) {
 
 	t.Run("propagates recreation failure", func(t *testing.T) {
 		store := newMemStreamStore()
-		createErr := errors.New("READONLY You can't write against a read only replica")
+		errCreate := errors.New("READONLY You can't write against a read only replica")
 		cmd := &noGroupRecoveryCmdable{
 			Cmdable:   &memStreamCmdable{store: store},
-			claimErrs: []error{noGroupErr},
-			createErr: createErr,
+			claimErrs: []error{errNoGroup},
+			createErr: errCreate,
 		}
 		var logs syncBuffer
 		w := newTestNoGroupWorker(t, cmd, &logs)
+		w.setReclaimCursor(0, "6-0")
 
 		n, err := w.ReclaimShard(context.Background(), 0)
-		if err == nil || !errors.Is(err, createErr) || n != 0 {
-			t.Fatalf("ReclaimShard n=%d err=%v, want 0 and wrapped createErr", n, err)
+		if err == nil || !errors.Is(err, errCreate) || n != 0 {
+			t.Fatalf("ReclaimShard n=%d err=%v, want 0 and wrapped errCreate", n, err)
+		}
+		if got := w.reclaimStarts[0]; got != "6-0" {
+			t.Fatalf("reclaimStarts[0]=%q, want 6-0 unchanged on failed recreation", got)
 		}
 	})
 }
