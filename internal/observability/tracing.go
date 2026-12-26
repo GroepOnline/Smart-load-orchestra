@@ -41,6 +41,7 @@ const (
 	// Cap drained OTLP response bodies so a misbehaving collector cannot force
 	// unbounded reads on the export worker.
 	maxExportResponseBytes = 64 * 1024
+	hexDigits              = "0123456789abcdef"
 )
 
 // defaultExportBuffer bounds the queued span backlog when ExporterConfig does
@@ -71,7 +72,12 @@ func (c SpanContext) SpanIDHex() string {
 
 // Traceparent renders the context as a W3C traceparent header value.
 func (c SpanContext) Traceparent() string {
-	return "00-" + c.TraceIDHex() + "-" + c.SpanIDHex() + "-" + hex.EncodeToString([]byte{c.Flags & flagSampled})
+	buf := [55]byte{'0', '0', '-', 35: '-', 52: '-'}
+	hex.Encode(buf[3:35], c.TraceID[:])
+	hex.Encode(buf[36:52], c.SpanID[:])
+	flags := c.Flags & flagSampled
+	buf[53], buf[54] = hexDigits[flags>>4], hexDigits[flags&0x0f]
+	return string(buf[:])
 }
 
 // Span describes one in-flight server operation; it is stored in the request
@@ -100,13 +106,41 @@ func SpanFromContext(ctx context.Context) *Span {
 	return span
 }
 
-func isLowerHex(s string) bool {
-	for _, c := range s {
-		if c < '0' || (c > '9' && c < 'a') || c > 'f' {
+// decodeLowerHexNibble decodes one lowercase ASCII hex byte (0-9, a-f).
+func decodeLowerHexNibble(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+// decodeLowerHexByte decodes two lowercase ASCII hex bytes into one byte.
+func decodeLowerHexByte(hi, lo byte) (byte, bool) {
+	h, ok1 := decodeLowerHexNibble(hi)
+	l, ok2 := decodeLowerHexNibble(lo)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return (h << 4) | l, true
+}
+
+// decodeLowerHexNonZero decodes lowercase hex directly into dst and rejects
+// all-zero identifiers without heap allocation.
+func decodeLowerHexNonZero(dst []byte, src string) bool {
+	var nonZero byte
+	for i := range dst {
+		b, ok := decodeLowerHexByte(src[2*i], src[2*i+1])
+		if !ok {
 			return false
 		}
+		dst[i] = b
+		nonZero |= b
 	}
-	return len(s) > 0
+	return nonZero != 0
 }
 
 // ParseTraceparent validates a W3C traceparent header
@@ -115,60 +149,26 @@ func isLowerHex(s string) bool {
 // fields (future versions may append fields).
 func ParseTraceparent(header string) (SpanContext, bool) {
 	var out SpanContext
-	if strings.Contains(header, ",") {
+	if len(header) < 55 || header[2] != '-' || header[35] != '-' || header[52] != '-' {
 		return out, false
 	}
-	parts := strings.Split(header, "-")
-	if len(parts) < 4 {
+	version, ok := decodeLowerHexByte(header[0], header[1])
+	if !ok || version == 0xff {
 		return out, false
 	}
-	version, traceID, spanID, flags := parts[0], parts[1], parts[2], parts[3]
-	if !validTraceparentFields(version, traceID, spanID, flags, len(parts)) {
+	if len(header) > 55 && (header[55] != '-' || version == 0x00 || strings.IndexByte(header[56:], ',') >= 0) {
 		return out, false
 	}
-	rawTrace, ok := decodeNonZeroHex(traceID)
+	if !decodeLowerHexNonZero(out.TraceID[:], header[3:35]) || !decodeLowerHexNonZero(out.SpanID[:], header[36:52]) {
+		return SpanContext{}, false
+	}
+	flags, ok := decodeLowerHexByte(header[53], header[54])
 	if !ok {
-		return out, false
+		return SpanContext{}, false
 	}
-	rawSpan, ok := decodeNonZeroHex(spanID)
-	if !ok {
-		return out, false
-	}
-	rawFlags, err := strconv.ParseUint(flags, 16, 8)
-	if err != nil {
-		return out, false
-	}
-	copy(out.TraceID[:], rawTrace)
-	copy(out.SpanID[:], rawSpan)
-	out.Flags = byte(rawFlags)
+	out.Flags = flags
 	out.HasParent = true
 	return out, true
-}
-
-// validTraceparentFields checks the textual shape of a traceparent header.
-func validTraceparentFields(version, traceID, spanID, flags string, partCount int) bool {
-	switch {
-	case len(version) != 2 || !isLowerHex(version) || version == "ff":
-		return false
-	case version == "00" && partCount != 4:
-		return false
-	case len(traceID) != 32 || !isLowerHex(traceID):
-		return false
-	case len(spanID) != 16 || !isLowerHex(spanID):
-		return false
-	case len(flags) != 2 || !isLowerHex(flags):
-		return false
-	}
-	return true
-}
-
-// decodeNonZeroHex decodes hex and rejects the all-zero id.
-func decodeNonZeroHex(text string) ([]byte, bool) {
-	raw, err := hex.DecodeString(text)
-	if err != nil || isZero(raw) {
-		return nil, false
-	}
-	return raw, true
 }
 
 func isZero(b []byte) bool {
