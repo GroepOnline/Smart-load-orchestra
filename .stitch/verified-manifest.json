@@ -5,102 +5,107 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "186a74dc09897d6ab3fc68fcae3a9ed91bc6a1e6",
-  "base_tree_sha": "7b9eab8b4788863c6a1a1abaf7aee8a1ef5cf4ce",
-  "diff_digest_sha256": "572627de51b67466db8fa1cdf2a007295c62fcd1dcef3a8e68e1961fcd984b71",
+  "base_sha": "1a91efa492f2b32c37b2b4fb8965d770eb37b094",
+  "base_tree_sha": "fe041f7381f28fff68b46d79f5c3ac402c75c84c",
+  "diff_digest_sha256": "4d423735da1992bf7eb8c1a9181dcd67b9990afd608bf02e8a2915c2dd306017",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "docs/ci03/outcome-state-contract.md",
-      "status": "M",
-      "sha256": "e79159d87427d0366dbec81f9a1dc4d2e872b62910a80ce59c1d2c04f3159e96"
-    },
-    {
-      "path": "docs/runbooks/operator-cli.md",
-      "status": "M",
-      "sha256": "a1ba221432fd5916f4d5a04b150860f6424242a9cbea2dd398cf35a552cdbbc8"
-    },
-    {
-      "path": "internal/runtime/artifacts.go",
-      "status": "M",
-      "sha256": "62f773fe1b6c5befe623f7cec5ea2294bcb41f42a00a160be3539332a062fa55"
-    },
-    {
-      "path": "internal/runtime/cleanup.go",
+      "path": "configs/embed.go",
       "status": "A",
-      "sha256": "e55508fa5e102a6f56c12cc93b9f1f4c8587ba6f6b4762e1ec341e3d2479c095"
+      "sha256": "ba6a792eeecfdc2f847a2c28159a7d88266df1fb4ae5d09ae191cb1f486c762a"
     },
     {
-      "path": "internal/runtime/cleanup_chmod_linux.go",
+      "path": "configs/ilb-optimizer.json",
       "status": "A",
-      "sha256": "05650e552b2a28fa0b890ed882f91a2fd23cdf2145e56167db9f04d9e56851bb"
+      "sha256": "a81cd31fb7d21cc1662190f3f4ebe76aedab568198752cbef4224f3c9c14e105"
     },
     {
-      "path": "internal/runtime/cleanup_chmod_other.go",
+      "path": "internal/ilbopt/config.go",
       "status": "A",
-      "sha256": "6ceaeb7ff7c6b474bd43d5d6874dc44990561b8135a73919fc37f15462d08367"
+      "sha256": "3ecfdfb4f0fad1d6b2b6c920eea70693e9bb4a7e9e6f3a54c3a084e6561fbf0c"
     },
     {
-      "path": "internal/runtime/cleanup_lock_other.go",
+      "path": "internal/ilbopt/mutate.go",
       "status": "A",
-      "sha256": "a4e8c3f4df6aa48059e3ace3b49ab09c5e12902fbe8dffd6d6d9591f4b6487ee"
+      "sha256": "2c66f399941b4b5da37b224bc4cfc995c7b0982d040ff9f6121b573837149d71"
     },
     {
-      "path": "internal/runtime/cleanup_lock_unix.go",
+      "path": "internal/ilbopt/optimizer.go",
       "status": "A",
-      "sha256": "cc6c342a23c8f2ad5f8523ed5e669b6be22687ef1f44ea1c21e6e692399d0059"
+      "sha256": "403a85cb9789e295f0463900874fc3166ac63c37050d73579a562721dc9933c1"
     },
     {
-      "path": "internal/runtime/cleanup_test.go",
+      "path": "internal/ilbopt/optimizer_test.go",
       "status": "A",
-      "sha256": "5ee588e2c32a4fba3f9a16774c7d6eb1a7ed6083a59992a40d59b0fe071d5942"
+      "sha256": "537a4c8769eaf6b4addccef3bd6450a7848ea3b321de668b4e805c8941f1aa8e"
     },
     {
-      "path": "internal/runtime/daemon.go",
-      "status": "M",
-      "sha256": "48674efaa6177fdd300a3330bd876435ccbbd2138941e32023164442e4b1ae64"
+      "path": "internal/ilbopt/score.go",
+      "status": "A",
+      "sha256": "d695ae97805125a878f740eab50e0e19989be30cba3d56a75bfcf2743930d1eb"
     },
     {
-      "path": "internal/runtime/materialize.go",
+      "path": "internal/ilbsim/sim.go",
       "status": "M",
-      "sha256": "66756249c13d601dc64b16b35c3013ee65fedc5b24b9c4667d31bec1ab90e001"
+      "sha256": "675de126a116413d7c03f40befbafa62e5d652b71d3709523dd825ca22a7d4d5"
     },
     {
-      "path": "internal/runtime/materialize_checkout.go",
+      "path": "internal/ilbsim/telemetry.go",
       "status": "M",
-      "sha256": "679b74d137d40dbc851a01b0220ace27b976fe721f75ddbb9fad9b9984a6e933"
+      "sha256": "ab09b1c5ed90a08a8d8a9b70e72be3c39d85fb1c95bfcef5e8d036622c436973"
     },
     {
-      "path": "internal/runtime/materialize_test.go",
-      "status": "M",
-      "sha256": "3370cd65186c8c81701af1650e2232742b1e0838c3d33c6566f3a991a312576c"
+      "path": "internal/ilbsim/telemetry_test.go",
+      "status": "A",
+      "sha256": "1b129dc8e8a9146027868a360528059c2a52eddbe7385a0646925b5a78cb379b"
     },
     {
-      "path": "internal/runtime/prepare.go",
+      "path": "tools/ilb-autoresearch/compare.go",
       "status": "M",
-      "sha256": "280d557f48034198b0e983c16f847c8e8eb6f99252181056a5fd2fabda63b379"
+      "sha256": "0583be4b622d21ccbe3bdf43cfb4f4bfc466cb55f4af20cff6c23369c3c80a30"
     },
     {
-      "path": "internal/runtime/prepare_test.go",
+      "path": "tools/ilb-autoresearch/compare_test.go",
       "status": "M",
-      "sha256": "117386cfbe504916147dc16e6a46204c08b551a9d3840611b5467b188dfc75ab"
+      "sha256": "8c58d02c8ab346941aa78d957768bb820dbfd12f2001bd727da7b05f8aa0b53d"
     },
     {
-      "path": "internal/runtime/runner.go",
+      "path": "tools/ilb-autoresearch/ledger.go",
       "status": "M",
-      "sha256": "0a02fd192cb71c531ad31d47c1a8250c10ec4fd32fda9af1814feb2612e81ac9"
+      "sha256": "39fe0df06cdffd2cf16c57b7f3286a37487879c2adcd175436b63367f5cbdf96"
     },
     {
-      "path": "internal/runtime/runner_completion.go",
+      "path": "tools/ilb-autoresearch/main.go",
       "status": "M",
-      "sha256": "c7f1222408ab017265e2ec2bc74ee330cbfef03507426898cf29cb4697184a24"
+      "sha256": "48384bf6cb7a32b6d9bec046626f6dad1c9e1bcae8cb8d48fb8fcfb2efd1051e"
     },
     {
-      "path": "internal/runtime/runner_test.go",
+      "path": "tools/ilb-autoresearch/main_test.go",
       "status": "M",
-      "sha256": "2d235232fa3c39032ff57be1d14e5aaa9c39761ee4e706a9d8ab4b0ac1b682c8"
+      "sha256": "681c6e59bdf5823b877f3f3e0aa32028f13bce9315bba1d880718c129fb4ab02"
+    },
+    {
+      "path": "tools/ilb-autoresearch/optimize.go",
+      "status": "A",
+      "sha256": "92d9fff7f4b4ca74c586973ffe25f9cab50067d5f17b9da209077e826b5457bd"
+    },
+    {
+      "path": "tools/ilb-autoresearch/optimize_test.go",
+      "status": "A",
+      "sha256": "29a9e5a45a89f04b06c54fa8ff9f3331504c24fe3cb2099554df152b83cbfddd"
+    },
+    {
+      "path": "tools/ilb-autoresearch/policy.go",
+      "status": "M",
+      "sha256": "9219effa49fdc1a20214eb6c8c21a8d3b382a4e57b4674805fa3e9d7baa2d77f"
+    },
+    {
+      "path": "tools/ilb-autoresearch/policy_test.go",
+      "status": "M",
+      "sha256": "383ff270318286b332cbaf6bd11d773ab33460a7f64b7fe329414ffdfc5b9fcb"
     }
   ],
   "proof_artifacts": [
