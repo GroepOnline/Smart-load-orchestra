@@ -20,6 +20,7 @@ var (
 	ruleDeleteProjection        = projectionKey{op: "delete", kind: domain.KindRule}
 	tenantQuotaPutProjection    = projectionKey{op: "put", kind: domain.KindTenantQuota}
 	tenantQuotaDeleteProjection = projectionKey{op: "delete", kind: domain.KindTenantQuota}
+	jobPutProjection            = projectionKey{op: "put", kind: domain.KindJob}
 )
 
 // projectionKey identifies the post-commit effect one journal entry records.
@@ -68,6 +69,9 @@ func projectionPayloadDecodable(journal entityMutationJournal) bool {
 	case tenantQuotaDeleteProjection:
 		var prev domain.TenantQuota
 		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
+	case jobPutProjection:
+		var next domain.Job
+		return json.Unmarshal(journal.ResponsePayload, &next) == nil
 	default:
 		return false
 	}
@@ -87,6 +91,7 @@ var mutationJournalProjections = map[projectionKey]bool{
 	ruleDeleteProjection:        true,
 	tenantQuotaPutProjection:    true,
 	tenantQuotaDeleteProjection: true,
+	jobPutProjection:            true,
 }
 
 // requireJournalableMutation fails closed for a kind+op that has no written
@@ -116,7 +121,7 @@ func journalNeedsReplay(kind domain.EntityKind, op string) bool {
 // revision-fenced decommission of the previous pool projection.
 func journalReplaySurvivesSupersede(kind domain.EntityKind, op string) bool {
 	key := projectionKey{op: op, kind: kind}
-	return key == rulePutProjection || key == systemPutProjection
+	return key == rulePutProjection || key == systemPutProjection || key == jobPutProjection
 }
 
 // replayHook runs a post-commit hook when the kind+op actually has a replayable
@@ -165,6 +170,12 @@ func replayMutationProjection(ctx context.Context, s *Service, journal entityMut
 		return s.replayTenantQuotaPutJournal(ctx, journal)
 	case tenantQuotaDeleteProjection:
 		return s.replayTenantQuotaDeleteJournal(ctx, journal)
+	case jobPutProjection:
+		var next domain.Job
+		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
+			return fmt.Errorf("control: decode journaled job %q: %w", journal.EntityID, err)
+		}
+		return s.syncCancelledJobProjection(ctx, next)
 	default:
 		return fmt.Errorf("control: %s %s journal has no replay path", journal.Op, journal.Kind)
 	}
