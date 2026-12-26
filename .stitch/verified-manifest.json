@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "30d5aa2bf91732c232ce26866652f7a46c0d007f",
-  "base_tree_sha": "27638d8fcc7c48dda3f2b57660673f51a4ec407e",
-  "diff_digest_sha256": "88a3fd01e1059ba7d7f8a9f320b38aa743f325cecce3cbb7762bbe59599693e6",
+  "base_sha": "8b5b26ed311827d2a10b88cadfafe3b9816d0a0b",
+  "base_tree_sha": "b3c3c424deb8697b7917ecc506044c68aba426a4",
+  "diff_digest_sha256": "f15994b6a05612dcde812897af57eab2acc51e1d7e70c0405b2cb382916317ee",
   "checks": [
     "verify-gate"
   ],
@@ -60,7 +60,7 @@
     {
       "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "7ad16e91f7a5ddb5d0dccc558b9fc9145b4aa5b57fa83c24e6998987a9e81fcb"
+      "sha256": "58834defe9c18d2992a18575d34bfbcfaccf25925eeb854a1c1d6e76dca2234e"
     },
     {
       "path": "docs/runbooks/script-flush-recovery.md",
@@ -501,11 +501,6 @@
       "path": "tools/cmd/slo-tool/main.go",
       "status": "M",
       "sha256": "462309b5bf23022c832ebe3d847c842423f8b282ca77e5a6ca18a7139bc89c65"
-    },
-    {
-      "path": "tools/cmd/slo-tool/workflow_contract_test.go",
-      "status": "M",
-      "sha256": "1cae8a0cb47138e45da12e40f2020236f705dfc931de9339d83c3d1d62507e88"
     },
     {
       "path": "tools/internal/bench/dispatch_truncated.go",
