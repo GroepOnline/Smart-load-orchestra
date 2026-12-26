@@ -5,16 +5,15 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "2d14a5d44d154f3f9a928626ae8ba7f9262ef688",
-  "base_tree_sha": "217046fb7c38796e65fea398674f902eda81f335",
-  "diff_digest_sha256": "3c0f6664ccfcb899e1b29e74bc1c578db6c7ff5f3bdf5a9ab88311b7eda1eb02",
+  "base_sha": "1213b524e55eb06285318de63b5e014600cca342",
+  "base_tree_sha": "98d84d56daed696dab7087c71da0e020cb56a135",
+  "diff_digest_sha256": "7b67a657f2d1612e8630b061eefc60a27b4c3479213f5da80c4e5b960d6806d8",
   "checks": [
     "check-domain-exports",
     "check-file-budgets",
     "go-build",
     "go-test",
     "go-vet",
-    "golangci-lint",
     "revive"
   ],
   "changed_files": [
