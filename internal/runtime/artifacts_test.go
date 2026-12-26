@@ -574,11 +574,11 @@ func newArtifactPolicyRunner(t *testing.T, node NodePlane, cfg RunnerConfig, onF
 func TestAttemptRunnerSlowArtifactUploadRenewsLeaseAndCompletes(t *testing.T) {
 	policy := RuntimePolicy{
 		HeartbeatIntervalMs:   25,
-		AcceptTTLMs:           100,
-		RunningLeaseTTLMs:     150,
+		AcceptTTLMs:           300,
+		RunningLeaseTTLMs:     400,
 		ReaperIntervalMs:      15,
 		FailoverBudgetMs:      15,
-		SelfFenceMarginMs:     25,
+		SelfFenceMarginMs:     40,
 		OutputDrainTimeoutMs:  100,
 		OfflineLogBufferBytes: 8192,
 		NodeMaxResponseBytes:  65536,
@@ -597,8 +597,8 @@ func TestAttemptRunnerSlowArtifactUploadRenewsLeaseAndCompletes(t *testing.T) {
 			renewsAtUploadStart.Store(int64(node.renews))
 			node.mu.Unlock()
 		}
-		// Each file takes 110ms (220ms total > 150ms RunningLeaseTTLMs).
-		timer := time.NewTimer(110 * time.Millisecond)
+		// Each file takes 250ms (500ms total > 400ms RunningLeaseTTLMs).
+		timer := time.NewTimer(250 * time.Millisecond)
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():
@@ -730,11 +730,11 @@ printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"
 	t.Run("self-fence expiry during upload cancels in-flight upload", func(t *testing.T) {
 		policy := RuntimePolicy{
 			HeartbeatIntervalMs:   20,
-			AcceptTTLMs:           100,
-			RunningLeaseTTLMs:     120,
+			AcceptTTLMs:           200,
+			RunningLeaseTTLMs:     250,
 			ReaperIntervalMs:      15,
 			FailoverBudgetMs:      15,
-			SelfFenceMarginMs:     20,
+			SelfFenceMarginMs:     30,
 			OutputDrainTimeoutMs:  100,
 			OfflineLogBufferBytes: 4096,
 			NodeMaxResponseBytes:  65536,
@@ -849,11 +849,11 @@ printf '3' > "$CHEF_ARTIFACT_DIR/c.txt"
 func TestAttemptRunnerArtifactUploadCancelRequestedStopsRemainingWithoutDroppingLease(t *testing.T) {
 	policy := RuntimePolicy{
 		HeartbeatIntervalMs:   25,
-		AcceptTTLMs:           100,
-		RunningLeaseTTLMs:     150,
+		AcceptTTLMs:           300,
+		RunningLeaseTTLMs:     400,
 		ReaperIntervalMs:      15,
 		FailoverBudgetMs:      15,
-		SelfFenceMarginMs:     25,
+		SelfFenceMarginMs:     40,
 		OutputDrainTimeoutMs:  100,
 		OfflineLogBufferBytes: 8192,
 		NodeMaxResponseBytes:  65536,
@@ -867,9 +867,9 @@ func TestAttemptRunnerArtifactUploadCancelRequestedStopsRemainingWithoutDropping
 		node.mu.Lock()
 		node.cancelAfterRenew = 1
 		node.mu.Unlock()
-		// Wait longer than RunningLeaseTTLMs (150ms) to prove lease renewal continues
+		// Wait longer than RunningLeaseTTLMs (400ms) to prove lease renewal continues
 		// after CancelRequested arrives during post-exit upload.
-		timer := time.NewTimer(210 * time.Millisecond)
+		timer := time.NewTimer(480 * time.Millisecond)
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():

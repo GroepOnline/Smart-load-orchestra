@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "c22b1aa25cde1c5af448a641f6ed8466fe35b3b4",
   "base_tree_sha": "81c7d8dd09ec6019b8e8e282a08ece5ae8ff840c",
-  "diff_digest_sha256": "f98f483b03d1b667df20134baaf2279998d24b332bec2b25ccb6ab4c4d8dd17e",
+  "diff_digest_sha256": "ef2604f9ed296a390c71b86b0a42ae841f4d725e9e5a9ca04f602e7db7db5e94",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,7 @@
     {
       "path": "internal/runtime/artifacts_test.go",
       "status": "M",
-      "sha256": "f0922454532eeb6dc4065812a0f9eb9f1238289bad0c5add0a9d2e1251ac9094"
+      "sha256": "087fa008b36f55d1ffa25f4faff391d7fbea2904dbae55b99f62ce18f113008f"
     },
     {
       "path": "internal/runtime/lease_supervisor.go",
