@@ -127,6 +127,12 @@ jobs:
               avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
             fi
             if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
+              echo "disk usage diagnostics for ${cache_fs}:"
+              du -sm "$cache_fs" "$cache_fs"/* 2>/dev/null || true
+              if command -v docker >/dev/null 2>&1; then
+                echo "docker disk usage diagnostics:"
+                docker system df 2>&1 || true
+              fi
               echo "::error::only ${avail_mib} MiB available on ${cache_fs} after shared cache cleanup; runner disk pressure is outside the workflow cache"
               exit 1
             fi
@@ -195,7 +201,9 @@ jobs:
   native-arm64:
     name: verify (arm64)
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    runs-on: &arm64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
+    # Route PR and merge-queue ARM64 runs to ephemeral GitHub-hosted runners
+    # with Docker Engine so persistent host disk pressure cannot block merges.
+    runs-on: &arm64 ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 35
     env:
       EXPECTED_ARCH: arm64
