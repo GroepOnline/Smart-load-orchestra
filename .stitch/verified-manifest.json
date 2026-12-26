@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
   "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
-  "diff_digest_sha256": "950afd2bd6c7ac99f44e6196314334a7160467d228449a1d98ea1c43a17f4538",
+  "diff_digest_sha256": "a80ffcd4fe5b0280bf523d0fd20a1a9d19e49f6a8d95f0348a908998e99b9f5c",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,7 @@
     {
       "path": "internal/nodeapi/reaper_test.go",
       "status": "A",
-      "sha256": "09edee082a3c7dc2c73131e82f3924acfe815a7859aa9d8a1b449ebda4a9f25c"
+      "sha256": "8bc338ef5f230b1eac8010de172cf1fcb3af4c69a5c7829e83d725fd076c628f"
     },
     {
       "path": "internal/nodeapi/service.go",

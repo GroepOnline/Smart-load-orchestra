@@ -153,20 +153,20 @@ func TestReleaseReapedAttemptBudgetsContinuesAfterBudgetReleaseError(t *testing.
 
 	attempt2, _ := seedReaperOfferWithBudget(t, env, poolID, sysID, budgetID)
 
-	budgetLoadErr := errors.New("job store unavailable")
+	errBudgetLoad := errors.New("job store unavailable")
 	env.svc.deps.Entities = &stubReaperEntities{
 		EntityStore: env.entities,
 		loadFn: func(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
 			if kind == domain.KindJob && id == job1 {
-				return nil, 0, budgetLoadErr
+				return nil, 0, errBudgetLoad
 			}
 			return env.entities.Load(ctx, kind, id)
 		},
 	}
 
 	err = env.svc.releaseReapedAttemptBudgets(ctx, poolID, []string{attempt1, attempt2})
-	if !errors.Is(err, budgetLoadErr) {
-		t.Fatalf("err=%v, want wrapped %v", err, budgetLoadErr)
+	if !errors.Is(err, errBudgetLoad) {
+		t.Fatalf("err=%v, want wrapped %v", err, errBudgetLoad)
 	}
 	if offerPresentInZSet(t, env, poolID, sysID, attempt1) {
 		t.Fatalf("attempt1 %s offer was not pruned", attempt1)
@@ -339,12 +339,12 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		poolScanErr := errors.New("pool index unavailable")
+		errPoolScan := errors.New("pool index unavailable")
 		env.svc.deps.Entities = &stubReaperEntities{
 			EntityStore: env.entities,
 			scanFn: func(_ context.Context, kind domain.EntityKind, _ string, _ int) ([]json.RawMessage, string, error) {
 				if kind == domain.KindPool {
-					return nil, "", poolScanErr
+					return nil, "", errPoolScan
 				}
 				if kind == domain.KindBudget {
 					return []json.RawMessage{budgetRaw}, "", nil
@@ -356,8 +356,8 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 		env.clock.Advance(time.Minute)
 
 		total, err := env.svc.ReapExpiredLeases(ctx)
-		if !errors.Is(err, poolScanErr) {
-			t.Fatalf("err=%v, want wrapped %v", err, poolScanErr)
+		if !errors.Is(err, errPoolScan) {
+			t.Fatalf("err=%v, want wrapped %v", err, errPoolScan)
 		}
 		if total != 1 {
 			t.Fatalf("total=%d, want 1 reaped budget reservation", total)
@@ -385,7 +385,7 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 			t.Fatalf("ClaimLease: %v", err)
 		}
 
-		budgetScanErr := errors.New("budget index unavailable")
+		errBudgetScan := errors.New("budget index unavailable")
 		env.svc.deps.Entities = &stubReaperEntities{
 			EntityStore: env.entities,
 			scanFn: func(_ context.Context, kind domain.EntityKind, _ string, _ int) ([]json.RawMessage, string, error) {
@@ -393,7 +393,7 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 					return []json.RawMessage{poolRaw}, "", nil
 				}
 				if kind == domain.KindBudget {
-					return nil, "", budgetScanErr
+					return nil, "", errBudgetScan
 				}
 				return nil, "", nil
 			},
@@ -402,8 +402,8 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 		env.clock.Advance(env.svc.cfg.RunningLeaseTTL + 2*time.Minute)
 
 		total, err := env.svc.ReapExpiredLeases(ctx)
-		if !errors.Is(err, budgetScanErr) {
-			t.Fatalf("err=%v, want wrapped %v", err, budgetScanErr)
+		if !errors.Is(err, errBudgetScan) {
+			t.Fatalf("err=%v, want wrapped %v", err, errBudgetScan)
 		}
 		if total != 1 {
 			t.Fatalf("total=%d, want 1 reaped lease", total)
