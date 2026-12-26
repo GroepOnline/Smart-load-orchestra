@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -198,15 +203,166 @@ wait`
 		t.Fatalf("flushed logs=%q; want buffered workload output", flushed)
 	}
 
+	assertProcessGone(t, childPID)
+}
+
+func isProcStatZombie(stat string) bool {
+	idx := strings.LastIndexByte(stat, ')')
+	if idx < 0 || idx+1 >= len(stat) {
+		return false
+	}
+	fields := strings.Fields(stat[idx+1:])
+	return len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X")
+}
+
+func processIsGone(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	if errors.Is(err, syscall.ESRCH) {
+		return true
+	}
+	if goruntime.GOOS == "linux" {
+		raw, readErr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if errors.Is(readErr, os.ErrNotExist) {
+			return true
+		}
+		if readErr == nil && isProcStatZombie(string(raw)) {
+			return true
+		}
+	}
+	return false
+}
+
+func assertProcessGone(t *testing.T, pid int) {
+	t.Helper()
 	deadline := time.Now().Add(time.Second)
 	for {
-		err := syscall.Kill(childPID, 0)
-		if errors.Is(err, syscall.ESRCH) {
-			break
+		if processIsGone(pid) {
+			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("child process %d still alive after SIGTERM cancellation: %v", childPID, err)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("child process %d still alive after SIGTERM cancellation", pid)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestAssertProcessGoneTreatsZombieAsGone(t *testing.T) {
+	if !isProcStatZombie("1234 (sleep (1)) Z 1 2 3 0") {
+		t.Fatal("expected Z state with nested parens in comm to be recognized as zombie")
+	}
+	if isProcStatZombie("1234 (sleep) S 1 2 3 0") {
+		t.Fatal("expected S state not to be recognized as zombie")
+	}
+	if goruntime.GOOS != "linux" {
+		return
+	}
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("requires POSIX shell")
+	}
+	cmd := exec.Command("/bin/sh", "-c", "exit 0")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("cmd.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = cmd.Wait() })
+
+	pid := cmd.Process.Pid
+	deadline := time.Now().Add(2 * time.Second)
+	becameZombie := false
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err == nil && isProcStatZombie(string(raw)) {
+			becameZombie = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !becameZombie {
+		t.Fatalf("child pid %d did not reach zombie state before timeout", pid)
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("expected kill(pid, 0) to succeed for unreaped zombie %d, got %v", pid, err)
+	}
+	assertProcessGone(t, pid)
+}
+
+func TestOneShotSignalContextRestoresDefaultOnSecondSignal(t *testing.T) {
+	if os.Getenv("CHEF_RUNNER_ONESHOT_SIGNAL_HELPER") == "1" {
+		ctx, stop := oneShotSignalContext(context.Background())
+		defer stop()
+		_, _ = fmt.Fprintln(os.Stdout, "ready")
+		<-ctx.Done()
+		_, _ = fmt.Fprintln(os.Stdout, "cancelled")
+		// Simulate a runner that is slow to exit after the first signal.
+		select {}
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestOneShotSignalContextRestoresDefaultOnSecondSignal$")
+	cmd.Env = append(os.Environ(), "CHEF_RUNNER_ONESHOT_SIGNAL_HELPER=1")
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("StdoutPipe: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("cmd.Start: %v", err)
+	}
+	defer func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+	}()
+
+	lineCh := make(chan string, 4)
+	go func() {
+		scanner := bufio.NewScanner(stdoutPipe)
+		for scanner.Scan() {
+			lineCh <- scanner.Text()
+		}
+		close(lineCh)
+	}()
+
+	select {
+	case line := <-lineCh:
+		if line != "ready" {
+			t.Fatalf("first helper line = %q; want ready", line)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for helper ready signal")
+	}
+
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("first SIGTERM: %v", err)
+	}
+
+	select {
+	case line := <-lineCh:
+		if line != "cancelled" {
+			t.Fatalf("second helper line = %q; want cancelled", line)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for helper context cancellation on first SIGTERM")
+	}
+
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("second SIGTERM: %v", err)
+	}
+
+	waitCh := make(chan error, 1)
+	go func() {
+		waitCh <- cmd.Wait()
+	}()
+
+	select {
+	case err := <-waitCh:
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			t.Fatalf("Wait err = %v; want *exec.ExitError from second SIGTERM", err)
+		}
+		status, ok := exitErr.Sys().(syscall.WaitStatus)
+		if !ok || !status.Signaled() || status.Signal() != syscall.SIGTERM {
+			t.Fatalf("wait status = %v (signaled=%v, signal=%v); want SIGTERM", status, status.Signaled(), status.Signal())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for second SIGTERM to terminate helper process")
 	}
 }
