@@ -234,6 +234,12 @@ func (f strictFixture) GetApproval(_ context.Context, _ GetApprovalRequestObject
 func (f strictFixture) PutApproval(_ context.Context, _ PutApprovalRequestObject) (PutApprovalResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) ApproveApproval(_ context.Context, _ ApproveApprovalRequestObject) (ApproveApprovalResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) RejectApproval(_ context.Context, _ RejectApprovalRequestObject) (RejectApprovalResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ListWebhookDestination(_ context.Context, _ ListWebhookDestinationRequestObject) (ListWebhookDestinationResponseObject, error) {
 	return nil, f.err
 }
@@ -527,6 +533,11 @@ func TestStrictTransportResponses(t *testing.T) {
 				return PutApproval404ApplicationProblemPlusJSONResponse{}, nil
 			}
 		}},
+		{"PUT", "/v1/control/approvals/m0", "PutApproval", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutApproval409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
 		{"PUT", "/v1/control/approvals/m0", "PutApproval", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PutApproval412ApplicationProblemPlusJSONResponse{}, nil
@@ -545,6 +556,116 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"PUT", "/v1/control/approvals/m0", "PutApproval", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PutApprovaldefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/approve", "ApproveApproval", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveApproval200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/approve", "ApproveApproval", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveApproval400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/approve", "ApproveApproval", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveApproval401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/approve", "ApproveApproval", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveApproval403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/approve", "ApproveApproval", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveApproval404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/approve", "ApproveApproval", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveApproval409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/approve", "ApproveApproval", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveApproval412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/approve", "ApproveApproval", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveApproval422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/approve", "ApproveApproval", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveApproval428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/approve", "ApproveApproval", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveApproval503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/approve", "ApproveApproval", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveApprovaldefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/reject", "RejectApproval", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectApproval200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/reject", "RejectApproval", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectApproval400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/reject", "RejectApproval", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectApproval401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/reject", "RejectApproval", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectApproval403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/reject", "RejectApproval", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectApproval404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/reject", "RejectApproval", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectApproval409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/reject", "RejectApproval", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectApproval412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/reject", "RejectApproval", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectApproval422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/reject", "RejectApproval", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectApproval428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/reject", "RejectApproval", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectApproval503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/approvals/m0/reject", "RejectApproval", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectApprovaldefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/control/budgets", "ListBudget", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -4539,6 +4660,14 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutApproval/malformed_json", "PUT", "/v1/control/approvals/m0", "{", "", ""},
 		{"PutApproval/duplicate_If-Match", "PUT", "/v1/control/approvals/m0", "{}", "If-Match", ""},
 		{"PutApproval/missing_If-Match", "PUT", "/v1/control/approvals/m0", "{}", "", "If-Match"},
+		{"ApproveApproval/duplicate_Idempotency-Key", "POST", "/v1/control/approvals/m0/approve", "{}", "Idempotency-Key", ""},
+		{"ApproveApproval/missing_Idempotency-Key", "POST", "/v1/control/approvals/m0/approve", "{}", "", "Idempotency-Key"},
+		{"ApproveApproval/duplicate_If-Match", "POST", "/v1/control/approvals/m0/approve", "{}", "If-Match", ""},
+		{"ApproveApproval/missing_If-Match", "POST", "/v1/control/approvals/m0/approve", "{}", "", "If-Match"},
+		{"RejectApproval/duplicate_Idempotency-Key", "POST", "/v1/control/approvals/m0/reject", "{}", "Idempotency-Key", ""},
+		{"RejectApproval/missing_Idempotency-Key", "POST", "/v1/control/approvals/m0/reject", "{}", "", "Idempotency-Key"},
+		{"RejectApproval/duplicate_If-Match", "POST", "/v1/control/approvals/m0/reject", "{}", "If-Match", ""},
+		{"RejectApproval/missing_If-Match", "POST", "/v1/control/approvals/m0/reject", "{}", "", "If-Match"},
 		{"CreateWebhookDestination/malformed_json", "POST", "/v1/control/webhooks/out", "{", "", ""},
 		{"CreateWebhookDestination/duplicate_Idempotency-Key", "POST", "/v1/control/webhooks/out", "{}", "Idempotency-Key", ""},
 		{"CreateWebhookDestination/missing_Idempotency-Key", "POST", "/v1/control/webhooks/out", "{}", "", "Idempotency-Key"},
@@ -5522,6 +5651,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !WebhookDestinationSchemaVersionN10.Valid() {
 		t.Errorf("WebhookDestinationSchemaVersionN10 should be valid")
+	}
+	if ListApprovalParamsStatus("m0-invalid").Valid() {
+		t.Errorf("invalid ListApprovalParamsStatus should be rejected")
+	}
+	if !ListApprovalStatusApproved.Valid() {
+		t.Errorf("ListApprovalStatusApproved should be valid")
+	}
+	if !ListApprovalStatusPending.Valid() {
+		t.Errorf("ListApprovalStatusPending should be valid")
+	}
+	if !ListApprovalStatusRejected.Valid() {
+		t.Errorf("ListApprovalStatusRejected should be valid")
 	}
 	if ListJobParamsState("m0-invalid").Valid() {
 		t.Errorf("invalid ListJobParamsState should be rejected")

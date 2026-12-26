@@ -19,9 +19,11 @@ type stubApprovalService struct {
 	lastID     string
 	lastCursor string
 	lastLimit  int
+	lastFilter controlsvc.ApprovalListFilter
 }
 
-func (s *stubApprovalService) ListApprovals(_ context.Context, cursor string, limit int) (controlsvc.ListPage[domain.Approval], error) {
+func (s *stubApprovalService) ListApprovals(_ context.Context, filter controlsvc.ApprovalListFilter, cursor string, limit int) (controlsvc.ListPage[domain.Approval], error) {
+	s.lastFilter = filter
 	s.lastCursor = cursor
 	s.lastLimit = limit
 	return s.page, s.err
@@ -43,6 +45,17 @@ func (s *stubApprovalService) DeleteApproval(_ context.Context, id string, opts 
 	s.lastID = id
 	s.lastOpts = opts
 	return s.err
+}
+
+func (s *stubApprovalService) ApproveApproval(_ context.Context, id string, opts controlsvc.MutateOptions) (domain.Approval, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.item, s.rev, s.err
+}
+func (s *stubApprovalService) RejectApproval(_ context.Context, id string, opts controlsvc.MutateOptions) (domain.Approval, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.item, s.rev, s.err
 }
 
 func TestApprovalTransportCRUDMapping(t *testing.T) {

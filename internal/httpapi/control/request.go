@@ -88,3 +88,19 @@ func listRegistrationFilterAndLimit(params ListRegistrationsParams, defaultLimit
 	}
 	return filter, limit, nil
 }
+
+func listApprovalFilterAndLimit(params ListApprovalParams, defaultLimit int) (controlsvc.ApprovalListFilter, int, error) {
+	var filter controlsvc.ApprovalListFilter
+	if params.Status != nil {
+		status := domain.ApprovalStatus(string(*params.Status))
+		filter.Status = &status
+	}
+	limit := defaultLimit
+	if params.Limit != nil {
+		if *params.Limit < 1 {
+			return controlsvc.ApprovalListFilter{}, 0, transportBadRequest("limit must be a positive integer")
+		}
+		limit = *params.Limit
+	}
+	return filter, limit, nil
+}
