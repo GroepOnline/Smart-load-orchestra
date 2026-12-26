@@ -206,21 +206,49 @@ func TestSingletonLeaseRunReleasesAfterSuccessfulWorkload(t *testing.T) {
 }
 
 func TestSingletonLeaseRunIgnoresRenewalAbortedByShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	cfg := testLeaseConfig()
 	cfg.RenewInterval = time.Millisecond
 	client := &fakeExclusiveLeaseClient{renewHold: true, renewStarted: make(chan struct{}, 1)}
-	guard, err := AcquireSingletonLease(context.Background(), client, cfg)
+	guard, err := AcquireSingletonLease(ctx, client, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := guard.Run(context.Background(), func(context.Context) error {
+	if err := guard.Run(ctx, func(context.Context) error {
 		<-client.renewStarted
+		// Cancel the parent context shortly after the workload returns so the
+		// in-flight renewal is genuinely pending when shutdown begins and then
+		// aborts with context.Canceled after stop has closed.
+		go func() {
+			time.Sleep(15 * time.Millisecond)
+			cancel()
+		}()
 		return nil
 	}); err != nil {
 		t.Fatalf("in-flight renewal during shutdown reported as failure: %v", err)
 	}
-	if len(client.releases) != 1 || client.releases[0].etag != `"rev-2"` {
-		t.Fatalf("releases=%#v, want rev-2 after draining in-flight renewal", client.releases)
+	if len(client.releases) != 1 || client.releases[0].etag != `"rev-1"` {
+		t.Fatalf("releases=%#v, want rev-1 after aborted in-flight renewal", client.releases)
+	}
+}
+
+func TestRenewUntilStopDoesNotStartNewRenewalAfterStopClosed(t *testing.T) {
+	cfg := testLeaseConfig()
+	cfg.RenewInterval = time.Millisecond
+	client := &fakeExclusiveLeaseClient{}
+	guard, err := AcquireSingletonLease(context.Background(), client, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	close(stop)
+	renewErr := make(chan error, 1)
+	for range 20 {
+		guard.renewUntilStop(context.Background(), stop, renewErr, func() {})
+	}
+	if len(client.renews) != 0 {
+		t.Fatalf("started %d renewals after stop closed, want 0", len(client.renews))
 	}
 }
 

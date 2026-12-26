@@ -153,12 +153,18 @@ func (g *SingletonLeaseGuard) renewUntilStop(renewCtx context.Context, stop <-ch
 		case <-renewCtx.Done():
 			return
 		case <-ticker.C:
+			if stopping(stop) || renewCtx.Err() != nil {
+				return
+			}
 			if err := g.renew(renewCtx); err != nil {
 				if stopping(stop) {
 					return
 				}
 				renewErr <- err
 				cancel()
+				return
+			}
+			if stopping(stop) {
 				return
 			}
 		}

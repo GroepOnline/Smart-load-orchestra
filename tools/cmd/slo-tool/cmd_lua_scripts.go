@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -14,17 +16,55 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-type luaScriptLoader interface {
+type luaScriptTarget interface {
 	ScriptLoad(ctx context.Context, script string) *redis.StringCmd
+}
+
+type luaScriptLoader interface {
+	ForEachTarget(ctx context.Context, fn func(ctx context.Context, addr string, target luaScriptTarget) error) error
 	Close() error
 }
 
-var openLuaScriptLoader = func(redisURL string) (luaScriptLoader, error) {
+type standaloneLuaScriptLoader struct {
+	addr   string
+	client *redis.Client
+}
+
+func (l *standaloneLuaScriptLoader) ForEachTarget(ctx context.Context, fn func(ctx context.Context, addr string, target luaScriptTarget) error) error {
+	return fn(ctx, l.addr, l.client)
+}
+
+func (l *standaloneLuaScriptLoader) Close() error {
+	return l.client.Close()
+}
+
+type clusterLuaScriptLoader struct {
+	client *redis.ClusterClient
+}
+
+func (l *clusterLuaScriptLoader) ForEachTarget(ctx context.Context, fn func(ctx context.Context, addr string, target luaScriptTarget) error) error {
+	return l.client.ForEachMaster(ctx, func(ctx context.Context, master *redis.Client) error {
+		return fn(ctx, master.Options().Addr, master)
+	})
+}
+
+func (l *clusterLuaScriptLoader) Close() error {
+	return l.client.Close()
+}
+
+var openLuaScriptLoader = func(redisURL string, cluster bool) (luaScriptLoader, error) {
+	if cluster {
+		opts, err := redis.ParseClusterURL(redisURL)
+		if err != nil {
+			return nil, fmt.Errorf("parse redis cluster url: %w", err)
+		}
+		return &clusterLuaScriptLoader{client: redis.NewClusterClient(opts)}, nil
+	}
 	opts, err := redis.ParseURL(redisURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse redis url: %w", err)
 	}
-	return redis.NewClient(opts), nil
+	return &standaloneLuaScriptLoader{addr: opts.Addr, client: redis.NewClient(opts)}, nil
 }
 
 func allComposedLuaScripts() []*redisstore.Script {
@@ -34,9 +74,27 @@ func allComposedLuaScripts() []*redisstore.Script {
 	return all
 }
 
+func parseTargetURLs(raw string, cluster bool) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if cluster {
+		return []string{trimmed}
+	}
+	var urls []string
+	for _, part := range strings.Split(trimmed, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			urls = append(urls, part)
+		}
+	}
+	return urls
+}
+
 func runLoadLuaScripts(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("load-lua-scripts", stderr)
-	redisURL := fs.String("redis-url", "", "Valkey/Redis URL for SCRIPT LOAD (defaults to VALKEY_URL or REDIS_URL)")
+	redisURL := fs.String("redis-url", "", "Valkey/Redis URL for SCRIPT LOAD (defaults to VALKEY_URL or REDIS_URL); accepts comma-separated node URLs in standalone mode")
+	cluster := fs.Bool("cluster", false, "Connect in Valkey/Redis Cluster mode and SCRIPT LOAD onto every primary shard")
 	writeDir := fs.String("write-dir", "", "Write composed <name>.lua files to this directory instead of connecting")
 	timeout := fs.Duration("timeout", 30*time.Second, "Timeout for Valkey SCRIPT LOAD operations")
 	if rc, ok := parseFlags(fs, args); !ok {
@@ -60,11 +118,12 @@ func runLoadLuaScripts(args []string, stdout, stderr io.Writer) int {
 	if targetURL == "" {
 		targetURL = strings.TrimSpace(os.Getenv("REDIS_URL"))
 	}
-	if targetURL == "" {
+	targetURLs := parseTargetURLs(targetURL, *cluster)
+	if len(targetURLs) == 0 {
 		_, _ = fmt.Fprintln(stderr, "load-lua-scripts: specify --redis-url (or VALKEY_URL/REDIS_URL) or --write-dir")
 		return 2
 	}
-	if err := loadComposedLuaScripts(targetURL, *timeout, stdout); err != nil {
+	if err := loadComposedLuaScripts(targetURLs, *cluster, *timeout, stdout); err != nil {
 		_, _ = fmt.Fprintf(stderr, "load-lua-scripts: %v\n", err)
 		return 1
 	}
@@ -87,26 +146,63 @@ func writeComposedLuaScripts(dir string, stdout io.Writer) error {
 	return nil
 }
 
-func loadComposedLuaScripts(redisURL string, timeout time.Duration, stdout io.Writer) error {
-	loader, err := openLuaScriptLoader(redisURL)
+func loadComposedLuaScripts(targetURLs []string, cluster bool, timeout time.Duration, stdout io.Writer) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	scripts := allComposedLuaScripts()
+	var outMu sync.Mutex
+	for _, redisURL := range targetURLs {
+		if err := loadScriptsForEndpoint(ctx, redisURL, cluster, scripts, stdout, &outMu); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func loadScriptsForEndpoint(ctx context.Context, redisURL string, cluster bool, scripts []*redisstore.Script, stdout io.Writer, outMu *sync.Mutex) error {
+	loader, err := openLuaScriptLoader(redisURL, cluster)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = loader.Close() }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
+	var targets atomic.Int64
+	err = loader.ForEachTarget(ctx, func(ctx context.Context, addr string, target luaScriptTarget) error {
+		targets.Add(1)
+		return loadScriptsOnTarget(ctx, addr, target, scripts, stdout, outMu)
+	})
+	if err != nil {
+		return err
+	}
+	if targets.Load() == 0 {
+		return fmt.Errorf("no Valkey target nodes discovered")
+	}
+	return nil
+}
 
-	for _, s := range allComposedLuaScripts() {
-		sha, err := loader.ScriptLoad(ctx, s.Src).Result()
+func loadScriptsOnTarget(ctx context.Context, addr string, target luaScriptTarget, scripts []*redisstore.Script, stdout io.Writer, outMu *sync.Mutex) error {
+	for _, s := range scripts {
+		sha, err := target.ScriptLoad(ctx, s.Src).Result()
 		if err != nil {
+			if addr != "" {
+				return fmt.Errorf("SCRIPT LOAD %s on %s: %w", s.Name, addr, err)
+			}
 			return fmt.Errorf("SCRIPT LOAD %s: %w", s.Name, err)
 		}
 		if sha != s.SHA {
 			return fmt.Errorf("SCRIPT LOAD %s: server SHA %s != embedded SHA %s", s.Name, sha, s.SHA)
 		}
-		if _, err := fmt.Fprintf(stdout, "%s  %s\n", sha, s.Name); err != nil {
-			return err
+		outMu.Lock()
+		var writeErr error
+		if addr != "" {
+			_, writeErr = fmt.Fprintf(stdout, "%s  %s  %s\n", addr, sha, s.Name)
+		} else {
+			_, writeErr = fmt.Fprintf(stdout, "%s  %s\n", sha, s.Name)
+		}
+		outMu.Unlock()
+		if writeErr != nil {
+			return writeErr
 		}
 	}
 	return nil

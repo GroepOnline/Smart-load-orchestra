@@ -32,7 +32,11 @@ first call per script until the client reloads.
    loader **before** reopening traffic so Valkey loads the exact composed
    `Script.Src` payloads matching the compiled binary's `Script.SHA` digests:
    ```sh
+   # Standalone Valkey (or comma-separated per-node URLs):
    go run ./tools/cmd/slo-tool load-lua-scripts --redis-url "$VALKEY_URL"
+
+   # Valkey Cluster (discovers and pre-warms every primary shard via ForEachMaster):
+   go run ./tools/cmd/slo-tool load-lua-scripts --cluster --redis-url "$VALKEY_URL"
    ```
    (or emit the composed `.lua` files first with `--write-dir /tmp/slo-lua`
    and feed them to `valkey-cli -x SCRIPT LOAD` when loading from a jump host).
