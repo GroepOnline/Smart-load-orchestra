@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "8876361ff59b4b1f0f6d592783139daafa28ad55",
-  "base_tree_sha": "a1162dbc22e2635d527dea16874b25fda35e180c",
-  "diff_digest_sha256": "977505e30b37320bed3081d3ffbd57d73d0d9ea7a56824ad906638e3b2f07684",
+  "base_sha": "c987b96e934ddcfaeb8ab513cd80507939ce5fa9",
+  "base_tree_sha": "1c42d54188b138da3cb1b088798058d36907f82d",
+  "diff_digest_sha256": "b9a0611bee2366ed99a701ad2326f2636721e82a8fab78847f5a888a848e74f0",
   "checks": [
     "verify-gate"
   ],
@@ -80,7 +80,7 @@
     {
       "path": "internal/control/pull_request_cancellation.go",
       "status": "M",
-      "sha256": "a635ee2a3a13c03de9b74f7635f5ea2070f83a0940ece1511bedf6f14280a990"
+      "sha256": "2ad6bc5abc1490ed4725673a143229affc532528880204c2bfd5ca8cd1290750"
     },
     {
       "path": "internal/domain/impact.go",
@@ -466,6 +466,11 @@
       "path": "tools/check-coverage/main.go",
       "status": "M",
       "sha256": "990637b80bd1bbfbe6624ca14afa31d30c9b8381399a90b04abb6f84c3b99d54"
+    },
+    {
+      "path": "tools/check-domain-exports/main.go",
+      "status": "M",
+      "sha256": "2b982762900b85e5fdcf9fee1631a20d1e1bd2e1256bc19d8e49b51b40f64806"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",
