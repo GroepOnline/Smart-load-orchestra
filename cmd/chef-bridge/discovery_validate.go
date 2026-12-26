@@ -1,0 +1,277 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func validateSourceDiscoveryReport(report *sourceDiscoveryReport) error {
+	if err := validateDiscoveryReportEnvelope(report); err != nil {
+		return err
+	}
+	seenRepositories := map[string]bool{}
+	seenRepositoryIDs := map[int64]string{}
+	for _, repo := range report.Repositories {
+		repoKey := strings.ToLower(repo.Repository)
+		if seenRepositories[repoKey] {
+			return fmt.Errorf("discovery repository %s is duplicated", repo.Repository)
+		}
+		seenRepositories[repoKey] = true
+		if previous, exists := seenRepositoryIDs[repo.RepositoryID]; exists {
+			return fmt.Errorf("discovery repository id %d is duplicated by %s and %s", repo.RepositoryID, previous, repo.Repository)
+		}
+		seenRepositoryIDs[repo.RepositoryID] = repo.Repository
+		if err := validateDiscoveryRepository(repo); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateDiscoveryReportEnvelope(report *sourceDiscoveryReport) error {
+	if report.SchemaVersion != ciRunnersDiscoverySchemaVersion {
+		return fmt.Errorf("discovery schema_version must be %d", ciRunnersDiscoverySchemaVersion)
+	}
+	if report.Mode != ciRunnersDiscoveryMode {
+		return errors.New("discovery mode must be READ_ONLY_SOURCE_DISCOVERY_NO_ADMISSION")
+	}
+	if strings.TrimSpace(report.ObservedAt) == "" {
+		return errors.New("discovery observed_at is required")
+	}
+	if _, err := time.Parse(time.RFC3339Nano, report.ObservedAt); err != nil {
+		return errors.New("discovery observed_at must be RFC3339")
+	}
+	if len(report.Repositories) == 0 {
+		return errors.New("discovery report contains no repositories")
+	}
+	if report.RepositoriesTotal == nil || *report.RepositoriesTotal != len(report.Repositories) {
+		return errors.New("discovery repositories_total does not match the repository records")
+	}
+	if err := validateDiscoveryControlEvidence(report); err != nil {
+		return err
+	}
+	return validateDiscoverySummary(report)
+}
+
+func validateDiscoverySummary(report *sourceDiscoveryReport) error {
+	statusTally := map[string]int{}
+	candidateCount := 0
+	for _, repo := range report.Repositories {
+		statusTally[repo.Status]++
+		candidateCount += len(repo.Candidates)
+	}
+	if report.SourceCandidates == nil || *report.SourceCandidates != candidateCount {
+		return errors.New("discovery source_candidates does not match the candidate records")
+	}
+	if len(report.RepositoriesByStatus) == 0 {
+		return errors.New("discovery repositories_by_status summary is required")
+	}
+	for status, count := range report.RepositoriesByStatus {
+		if count < 0 || statusTally[status] != count {
+			return errors.New("discovery repositories_by_status summary does not match the repository records")
+		}
+		delete(statusTally, status)
+	}
+	for _, count := range statusTally {
+		if count != 0 {
+			return errors.New("discovery repositories_by_status summary omits an observed repository status")
+		}
+	}
+	return nil
+}
+
+func validateDiscoveryControlEvidence(report *sourceDiscoveryReport) error {
+	controls := map[string]bool{}
+	for _, control := range report.RequiredControls {
+		if !exactNonEmptyContractString(control) || controls[control] {
+			return errors.New("discovery required_controls must be exact and unique")
+		}
+		controls[control] = true
+	}
+	for _, required := range requiredDiscoveryControls {
+		if !controls[required] {
+			return errors.New("discovery required_controls are incomplete")
+		}
+	}
+	return nil
+}
+
+func validateDiscoveryRepository(repo sourceDiscoveryRepository) error {
+	if _, _, err := splitGitHubRepo(repo.Repository); err != nil {
+		return fmt.Errorf("discovery repository %q is not canonical owner/repo: %w", repo.Repository, err)
+	}
+	if repo.RepositoryID <= 0 {
+		return fmt.Errorf("discovery repository %s missing exact positive repository id", repo.Repository)
+	}
+	if err := validateDiscoveryRepositoryStatus(repo); err != nil {
+		return err
+	}
+	if err := validateDiscoveryRepositoryMetadata(repo); err != nil {
+		return err
+	}
+	seenCandidateIdentities := map[string]bool{}
+	for _, candidate := range repo.Candidates {
+		identity := candidate.SourceType + "|" + candidate.Ref
+		if candidate.SourceType == "pull_request" {
+			identity = fmt.Sprintf("%s|pull/%d", candidate.SourceType, candidate.PullNumber)
+		}
+		if seenCandidateIdentities[identity] {
+			return fmt.Errorf("discovery repository %s has duplicate %s candidate identity", repo.Repository, identity)
+		}
+		seenCandidateIdentities[identity] = true
+		if err := validateDiscoveryCandidate(repo, candidate); err != nil {
+			return fmt.Errorf("discovery candidate %s %s: %w", repo.Repository, candidate.HeadSHA, err)
+		}
+	}
+	return nil
+}
+
+func validateDiscoveryRepositoryStatus(repo sourceDiscoveryRepository) error {
+	switch repo.Status {
+	case "OBSERVED", "SKIPPED_ARCHIVED", "OUT_OF_SCOPE_PUBLIC_OR_UNKNOWN_VISIBILITY":
+	case "UNKNOWN", "PARTIAL":
+		return fmt.Errorf("discovery coverage for %s is incomplete with status %s", repo.Repository, repo.Status)
+	default:
+		return fmt.Errorf("discovery repository %s has unknown status %q", repo.Repository, repo.Status)
+	}
+	if repo.Status != "OBSERVED" && len(repo.Candidates) != 0 {
+		return fmt.Errorf("discovery repository %s status %s must not carry candidates", repo.Repository, repo.Status)
+	}
+	if repo.Status == "OBSERVED" && repo.Visibility != "private" && repo.Visibility != "internal" {
+		return fmt.Errorf("discovery repository %s observed visibility %q is outside the private/internal scope", repo.Repository, repo.Visibility)
+	}
+	return nil
+}
+
+func validateDiscoveryRepositoryMetadata(repo sourceDiscoveryRepository) error {
+	switch repo.Visibility {
+	case "public", "private", "internal":
+	default:
+		return fmt.Errorf("discovery repository %s visibility %q is not exact provenance", repo.Repository, repo.Visibility)
+	}
+	if repo.Private == nil {
+		return fmt.Errorf("discovery repository %s private boolean provenance is missing", repo.Repository)
+	}
+	if (repo.Visibility == "public") == *repo.Private {
+		return fmt.Errorf("discovery repository %s visibility/private metadata is internally inconsistent", repo.Repository)
+	}
+	return nil
+}
+
+func validateDiscoveryCandidate(repo sourceDiscoveryRepository, candidate sourceDiscoveryCandidate) error {
+	if err := validateDiscoveryCandidateControls(candidate); err != nil {
+		return err
+	}
+	switch candidate.SourceType {
+	case "default_branch":
+		if err := validateDefaultBranchDiscoveryCandidate(candidate); err != nil {
+			return err
+		}
+	case "pull_request":
+		if err := validatePullRequestDiscoveryCandidate(repo, candidate); err != nil {
+			return err
+		}
+	default:
+		return errors.New("source_type must be default_branch or pull_request")
+	}
+	if candidate.TreeResolution == "RESOLVED_AUTHENTICATED_READ" && !validNonZeroBridgeGitSHA(candidate.TreeSHA) {
+		return errors.New("resolved tree_sha must be a non-zero lowercase 40-character hex SHA")
+	}
+	return nil
+}
+
+func validateDiscoveryCandidateControls(candidate sourceDiscoveryCandidate) error {
+	if candidate.AdmissionReady {
+		return errors.New("admission_ready must remain false in a read-only discovery report")
+	}
+	if candidate.FreshnessCheck != "REQUIRED_BEFORE_EXECUTION" || candidate.EventDedupe != "REQUIRED_BY_CONSUMER" || candidate.WorkloadClassification != "REQUIRED_BEFORE_EXECUTION" {
+		return errors.New("required downstream control markers are missing or changed")
+	}
+	if !validNonZeroBridgeGitSHA(candidate.HeadSHA) {
+		return errors.New("head_sha must be a non-zero lowercase 40-character hex SHA")
+	}
+	return nil
+}
+
+func validateDefaultBranchDiscoveryCandidate(candidate sourceDiscoveryCandidate) error {
+	if candidate.PullNumber != 0 {
+		return errors.New("default_branch candidate must not carry a pull number")
+	}
+	if !strings.HasPrefix(candidate.Ref, "refs/heads/") || !domain.ValidFreshnessRef(candidate.Ref) {
+		return errors.New("default_branch ref must be an exact conservative branch ref")
+	}
+	return nil
+}
+
+func validatePullRequestDiscoveryCandidate(repo sourceDiscoveryRepository, candidate sourceDiscoveryCandidate) error {
+	if err := validatePullRequestDiscoveryProvenance(repo, candidate); err != nil {
+		return err
+	}
+	if err := validatePullRequestDiscoveryRepoIdentity(repo, candidate); err != nil {
+		return err
+	}
+	if *candidate.SameRepository && candidate.BaseSHA == "" {
+		return errors.New("same-repository pull_request base_sha exact provenance is required")
+	}
+	if candidate.TreeResolution != "RESOLVED_AUTHENTICATED_READ" {
+		return nil
+	}
+	if !*candidate.SameRepository {
+		return errors.New("resolved pull_request candidate must be same-repository")
+	}
+	return nil
+}
+
+func validatePullRequestDiscoveryProvenance(repo sourceDiscoveryRepository, candidate sourceDiscoveryCandidate) error {
+	if candidate.PullNumber <= 0 {
+		return errors.New("pull_request candidate requires a positive pull number")
+	}
+	if !exactNonEmptyContractString(candidate.Ref) || strings.HasPrefix(candidate.Ref, "refs/") || !domain.ValidFreshnessRef("refs/heads/"+candidate.Ref) {
+		return errors.New("pull_request ref must be exact branch-name provenance")
+	}
+	if candidate.Draft == nil {
+		return errors.New("pull_request draft boolean provenance is required")
+	}
+	if candidate.SameRepository == nil || candidate.BaseRepositoryExact == nil {
+		return errors.New("pull_request repository equality boolean provenance is required")
+	}
+	if candidate.RepositoryID <= 0 || candidate.RepositoryID != repo.RepositoryID {
+		return errors.New("pull_request repository_id must equal exact repository identity")
+	}
+	if !exactNonEmptyContractString(candidate.BaseRef) || strings.HasPrefix(candidate.BaseRef, "refs/") || !domain.ValidFreshnessRef("refs/heads/"+candidate.BaseRef) {
+		return errors.New("pull_request base_ref must be exact branch-name provenance")
+	}
+	if candidate.BaseSHA != "" && !validNonZeroBridgeGitSHA(candidate.BaseSHA) {
+		return errors.New("pull_request base_sha must be exact non-zero lowercase provenance when present")
+	}
+	return nil
+}
+
+func validatePullRequestDiscoveryRepoIdentity(repo sourceDiscoveryRepository, candidate sourceDiscoveryCandidate) error {
+	if _, _, err := splitGitHubRepo(candidate.HeadRepo); err != nil {
+		return fmt.Errorf("pull_request head_repo is not exact repository identity: %w", err)
+	}
+	if _, _, err := splitGitHubRepo(candidate.BaseRepo); err != nil {
+		return fmt.Errorf("pull_request base_repo is not exact repository identity: %w", err)
+	}
+	if candidate.HeadRepoID <= 0 || candidate.BaseRepoID <= 0 {
+		return errors.New("pull_request head/base repository ids must be positive exact provenance")
+	}
+	baseExact := strings.EqualFold(candidate.BaseRepo, repo.Repository) && candidate.BaseRepoID == repo.RepositoryID
+	if !baseExact || !*candidate.BaseRepositoryExact {
+		return errors.New("pull_request base repository must exactly match discovery repository identity")
+	}
+	headNameMatches := strings.EqualFold(candidate.HeadRepo, repo.Repository)
+	if headNameMatches && candidate.HeadRepoID != repo.RepositoryID {
+		return errors.New("same-name pull_request head repository id contradicts discovery repository identity")
+	}
+	headExact := headNameMatches && candidate.HeadRepoID == repo.RepositoryID
+	if *candidate.SameRepository != headExact {
+		return errors.New("pull_request same_repository evidence is inconsistent with exact repository ids")
+	}
+	return nil
+}
