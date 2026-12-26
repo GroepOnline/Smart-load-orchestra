@@ -33,18 +33,15 @@ concurrency:
 
 jobs:
   sync:
+    # Skip fork pull requests so untrusted external PRs never trigger internal sync jobs.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
-      # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
-      NOTION_SPEC_PAGE_ID: ${{ vars.NOTION_SPEC_PAGE_ID || '4217107f-fb23-8182-b472-dd84620da490' }}
-      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-      NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Set up Go
@@ -73,12 +70,19 @@ jobs:
         # herhalen (de report-stap rapporteert dan reconciliatie).
         continue-on-error: true
         timeout-minutes: 2
-        if: github.run_attempt == 1 && steps.meta.outputs.issue_ids != '' && env.LINEAR_API_KEY != ''
+        if: github.run_attempt == 1 && steps.meta.outputs.issue_ids != ''
         env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_ACCESS_KEY || secrets.LINEAR_API_KEY }}
           SUMMARY: ${{ steps.meta.outputs.summary }}
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
-        run: '"${RUNNER_TEMP}/bin/slo-tool" sync-linear'
+        run: |
+          if [ -z "${LINEAR_API_KEY:-}" ]; then
+            echo "LINEAR_API_KEY is not configured; skipping Linear sync"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          "${RUNNER_TEMP}/bin/slo-tool" sync-linear
 
       - name: Append compact changelog entry to Notion SPEC-BUILD-EXEC-01 (on merge / push to main)
         id: notion
@@ -88,12 +92,22 @@ jobs:
         # de append is niet idempotent (dubbele changelog-regels bij rerun).
         continue-on-error: true
         timeout-minutes: 2
-        if: github.run_attempt == 1 && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true)) && env.NOTION_TOKEN != ''
+        if: github.run_attempt == 1 && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true))
         env:
+          # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
+          # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
+          NOTION_SPEC_PAGE_ID: ${{ vars.NOTION_SPEC_PAGE_ID || '4217107f-fb23-8182-b472-dd84620da490' }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           SUMMARY: ${{ steps.meta.outputs.summary }}
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
-        run: '"${RUNNER_TEMP}/bin/slo-tool" sync-notion'
+        run: |
+          if [ -z "${NOTION_TOKEN:-}" ]; then
+            echo "NOTION_TOKEN is not configured; skipping Notion sync"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          "${RUNNER_TEMP}/bin/slo-tool" sync-notion
 
       - name: Report sync outcome (partial completion visible)
         id: report
@@ -110,11 +124,11 @@ jobs:
         env:
           META_OUTCOME: ${{ steps.meta.outcome }}
           META_CONCLUSION: ${{ steps.meta.conclusion }}
-          LINEAR_OUTCOME: ${{ steps.linear.outcome }}
-          LINEAR_CONCLUSION: ${{ steps.linear.conclusion }}
+          LINEAR_OUTCOME: ${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.outcome }}
+          LINEAR_CONCLUSION: ${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.conclusion }}
           LINEAR_POSTED: ${{ steps.linear.outputs.linear_posted }}
           LINEAR_FAILED: ${{ steps.linear.outputs.linear_failed }}
-          NOTION_OUTCOME: ${{ steps.notion.outcome }}
-          NOTION_CONCLUSION: ${{ steps.notion.conclusion }}
+          NOTION_OUTCOME: ${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.outcome }}
+          NOTION_CONCLUSION: ${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.conclusion }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: '"${RUNNER_TEMP}/bin/slo-tool" sync-report'
