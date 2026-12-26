@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"sync"
 	"testing"
@@ -504,4 +505,377 @@ func TestValidatePullRequestAdmissionDryRunBarrier(t *testing.T) {
 	if err := validatePullRequestAdmissionDryRunBarrier(ctx, h.svc, job); err != nil {
 		t.Fatalf("expired barrier dry-run validation: %v", err)
 	}
+}
+
+type spyPullRequestCancelAuxStore struct {
+	AuxStore
+	jobMutationJournalStore
+	loadBatchCalls      int
+	barrierAcquireCalls int
+	listPRCalls         int
+	prunePRCalls        int
+	onListPR            func()
+	onSaveJobMutation   func()
+}
+
+func (s *spyPullRequestCancelAuxStore) LoadJobsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	s.loadBatchCalls++
+	return s.AuxStore.LoadJobsBatch(ctx, ids)
+}
+
+func (s *spyPullRequestCancelAuxStore) AcquirePullRequestAdmissionBarrier(ctx context.Context, repositoryID, pullNumber int64, holder string, ttl time.Duration) (int64, error) {
+	s.barrierAcquireCalls++
+	return s.AuxStore.AcquirePullRequestAdmissionBarrier(ctx, repositoryID, pullNumber, holder, ttl)
+}
+
+func (s *spyPullRequestCancelAuxStore) ListPullRequestJobIDs(ctx context.Context, repositoryID, pullNumber int64, cursor string, limit int) ([]string, string, error) {
+	s.listPRCalls++
+	if s.onListPR != nil {
+		s.onListPR()
+	}
+	return s.AuxStore.ListPullRequestJobIDs(ctx, repositoryID, pullNumber, cursor, limit)
+}
+
+func (s *spyPullRequestCancelAuxStore) PrunePullRequestJobIDs(ctx context.Context, repositoryID, pullNumber int64, ids ...string) error {
+	s.prunePRCalls++
+	return s.AuxStore.PrunePullRequestJobIDs(ctx, repositoryID, pullNumber, ids...)
+}
+
+func (s *spyPullRequestCancelAuxStore) SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
+	if s.onSaveJobMutation != nil {
+		s.onSaveJobMutation()
+	}
+	return s.jobMutationJournalStore.SaveJobAdmissionWithJournal(ctx, payload, ifMatch, tenantID, oldClass, newClass, mutationID, journal, journalTTL, lifecycle)
+}
+
+type spyPullRequestCancelEntityStore struct {
+	domain.EntityStore
+	mutationJournalEntityStore
+	loadCalls int
+}
+
+func (s *spyPullRequestCancelEntityStore) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	s.loadCalls++
+	return s.EntityStore.Load(ctx, kind, id)
+}
+
+func seedControlPRCancelBenchJobs(b *testing.B, h *testControlHarness, poolID, srcID, prfID string, repoID, pullNum int64, activeCount, staleCount, iter int) {
+	b.Helper()
+	ctx := context.Background()
+	now := h.clock.Now().UTC()
+	prKey, err := redisstore.JobPullRequestIndexKey(repoID, pullNum)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < activeCount; i++ {
+		id := fmt.Sprintf("job_01J0000000000000%04dA%05d", iter%10000, i)
+		impact := controlPullRequestImpact(now, repoID, int(pullNum))
+		impact.SourceEvent.Concurrency = nil
+		job := controlImpactJob(poolID, srcID, prfID, fmt.Sprintf("bench-active-%d-%d", iter, i), impact)
+		job.Envelope = domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
+		job.State = domain.JobQueued
+		raw, err := json.Marshal(job)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := h.store.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), 0, 0, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for i := 0; i < staleCount; i++ {
+		id := fmt.Sprintf("job_01J0000000000000%04dS%05d", iter%10000, i)
+		if i%2 == 0 {
+			impact := controlPullRequestImpact(now, repoID, int(pullNum))
+			impact.SourceEvent.Concurrency = nil
+			job := controlImpactJob(poolID, srcID, prfID, fmt.Sprintf("bench-stale-%d-%d", iter, i), impact)
+			job.Envelope = domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 2, CreatedAt: now, UpdatedAt: now}
+			job.State = domain.JobSucceeded
+			raw, err := json.Marshal(job)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if err := h.store.Create(ctx, domain.KindJob, raw); err != nil {
+				b.Fatal(err)
+			}
+		}
+		h.store.mu.Lock()
+		h.store.addSetMemberLocked(h.store.jobPRIdx, prKey, id)
+		h.store.mu.Unlock()
+	}
+}
+
+func BenchmarkCancelPullRequestJobs_100Active100Stale(b *testing.B) {
+	t := &testing.T{}
+	var auxSpy *spyPullRequestCancelAuxStore
+	var entSpy *spyPullRequestCancelEntityStore
+	h := newTestControlHarness(t, func(cfg *Config, d *Dependencies) {
+		cfg.MaxPageLimit = 100
+		journal, ok := d.Aux.(jobMutationJournalStore)
+		if !ok {
+			b.Fatal("test aux store does not implement jobMutationJournalStore")
+		}
+		entJournal, ok := d.Entities.(mutationJournalEntityStore)
+		if !ok {
+			b.Fatal("test entity store does not implement mutationJournalEntityStore")
+		}
+		auxSpy = &spyPullRequestCancelAuxStore{AuxStore: d.Aux, jobMutationJournalStore: journal}
+		entSpy = &spyPullRequestCancelEntityStore{EntityStore: d.Entities, mutationJournalEntityStore: entJournal}
+		d.Aux = auxSpy
+		d.Entities = entSpy
+	})
+	if t.Failed() {
+		b.Fatal("failed to initialize control harness")
+	}
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	if t.Failed() {
+		b.Fatal("failed to seed infra")
+	}
+
+	var totalRPCs int64
+	var totalBarrierRPCs int64
+	var totalLoadRPCs int64
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		b.StopTimer()
+		pullNum := int64(100 + i)
+		seedControlPRCancelBenchJobs(b, h, pool.ID, src.ID, prf.ID, 1001, pullNum, 100, 100, i)
+		startLoad := entSpy.loadCalls
+		startBatch := auxSpy.loadBatchCalls
+		startBarrier := auxSpy.barrierAcquireCalls
+		startList := auxSpy.listPRCalls
+		startPrune := auxSpy.prunePRCalls
+		b.StartTimer()
+
+		report, err := h.svc.CancelPullRequestJobs(ctx, 1001, pullNum)
+		if err != nil {
+			b.Fatal(err)
+		}
+
+		b.StopTimer()
+		loadDiff := (entSpy.loadCalls - startLoad) + (auxSpy.loadBatchCalls - startBatch)
+		barrierDiff := auxSpy.barrierAcquireCalls - startBarrier
+		listDiff := auxSpy.listPRCalls - startList
+		pruneDiff := auxSpy.prunePRCalls - startPrune
+		totalLoadRPCs += int64(loadDiff)
+		totalBarrierRPCs += int64(barrierDiff)
+		totalRPCs += int64(loadDiff + barrierDiff + listDiff + pruneDiff)
+		if report.Scanned != 200 || report.Matched != 100 || report.Cancelled != 100 {
+			b.Fatalf("unexpected report: %+v", report)
+		}
+	}
+	b.ReportMetric(float64(totalRPCs)/float64(b.N), "scan+barrier-rpcs/op")
+	b.ReportMetric(float64(totalLoadRPCs)/float64(b.N), "load-rpcs/op")
+	b.ReportMetric(float64(totalBarrierRPCs)/float64(b.N), "barrier-rpcs/op")
+}
+
+func TestCancelPullRequestJobsBatchLoadsMixedPagesAndPrunesStale(t *testing.T) {
+	var auxSpy *spyPullRequestCancelAuxStore
+	var entSpy *spyPullRequestCancelEntityStore
+	h := newTestControlHarness(t, func(cfg *Config, d *Dependencies) {
+		cfg.DefaultPageLimit = 2
+		cfg.MaxPageLimit = 2
+		journal, ok := d.Aux.(jobMutationJournalStore)
+		if !ok {
+			t.Fatal("test aux store does not implement jobMutationJournalStore")
+		}
+		entJournal, ok := d.Entities.(mutationJournalEntityStore)
+		if !ok {
+			t.Fatal("test entity store does not implement mutationJournalEntityStore")
+		}
+		auxSpy = &spyPullRequestCancelAuxStore{AuxStore: d.Aux, jobMutationJournalStore: journal}
+		entSpy = &spyPullRequestCancelEntityStore{EntityStore: d.Entities, mutationJournalEntityStore: entJournal}
+		d.Aux = auxSpy
+		d.Entities = entSpy
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	now := h.clock.Now().UTC()
+	var activeIDs []string
+	for i := 0; i < 3; i++ {
+		impact := controlPullRequestImpact(now, 1001, 42)
+		impact.SourceEvent.Concurrency = nil
+		job := controlImpactJob(pool.ID, src.ID, prf.ID, fmt.Sprintf("logical-batch-active-%d", i), impact)
+		created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: fmt.Sprintf("http-batch-active-%d", i), TenantID: "t-impact"}, job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		activeIDs = append(activeIDs, created.ID)
+	}
+
+	// Create a job belonging to a different PR and inject it as a mismatched stale entry on PR 42.
+	otherImpact := controlPullRequestImpact(now, 1001, 99)
+	otherImpact.SourceEvent.Concurrency = nil
+	otherJob := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-batch-other-pr", otherImpact)
+	otherCreated, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-batch-other-pr", TenantID: "t-impact"}, otherJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a terminal job indexed on PR 42.
+	terminalID, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminalImpact := controlPullRequestImpact(now, 1001, 42)
+	terminalImpact.SourceEvent.Concurrency = nil
+	terminalJob := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-batch-terminal", terminalImpact)
+	terminalJob.Envelope = domain.Envelope{ID: terminalID, SchemaVersion: domain.SchemaV1, Revision: 2, CreatedAt: now, UpdatedAt: now}
+	terminalJob.State = domain.JobSucceeded
+	terminalRaw, err := json.Marshal(terminalJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Create(ctx, domain.KindJob, terminalRaw); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inject missing (Found=false), mismatched, and terminal IDs into PR 42's index.
+	missingID := "job_01J00000000000000000008881"
+	prKey, err := redisstore.JobPullRequestIndexKey(1001, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.mu.Lock()
+	h.store.addSetMemberLocked(h.store.jobPRIdx, prKey, missingID)
+	h.store.addSetMemberLocked(h.store.jobPRIdx, prKey, otherCreated.ID)
+	h.store.addSetMemberLocked(h.store.jobPRIdx, prKey, terminalID)
+	h.store.mu.Unlock()
+
+	loadBefore := entSpy.loadCalls
+	batchBefore := auxSpy.loadBatchCalls
+	listBefore := auxSpy.listPRCalls
+	pruneBefore := auxSpy.prunePRCalls
+
+	report, err := h.svc.CancelPullRequestJobs(ctx, 1001, 42)
+	if err != nil {
+		t.Fatalf("CancelPullRequestJobs: %v", err)
+	}
+
+	if report.Scanned != 6 || report.Matched != 3 || report.Cancelled != 3 || report.AlreadyInactive != 0 {
+		t.Fatalf("report=%+v, want scanned=6 matched=3 cancelled=3 alreadyInactive=0", report)
+	}
+	if len(report.JobIDs) != 3 {
+		t.Fatalf("job_ids=%v, want 3 cancelled IDs", report.JobIDs)
+	}
+	for i, wantID := range activeIDs {
+		if report.JobIDs[i] != wantID {
+			t.Fatalf("job_ids[%d]=%s, want %s (all=%v)", i, report.JobIDs[i], wantID, report.JobIDs)
+		}
+	}
+	// With MaxPageLimit=2 and 6 indexed IDs, we expect 3 pages => 3 LoadJobsBatch calls and 0 serial scan Load calls.
+	if got := auxSpy.loadBatchCalls - batchBefore; got != 3 {
+		t.Fatalf("LoadJobsBatch calls=%d, want 3 (one per page of 2)", got)
+	}
+	if got := auxSpy.listPRCalls - listBefore; got != 3 {
+		t.Fatalf("ListPullRequestJobIDs calls=%d, want 3", got)
+	}
+	if got := entSpy.loadCalls - loadBefore; got != 0 {
+		t.Fatalf("serial Entities.Load calls=%d, want 0 during batched scan", got)
+	}
+	if got := auxSpy.prunePRCalls - pruneBefore; got != 1 {
+		t.Fatalf("PrunePullRequestJobIDs calls=%d, want 1", got)
+	}
+	// Confirm stale IDs were pruned and other PR job remained queued.
+	if remaining, _, err := h.store.ListPullRequestJobIDs(ctx, 1001, 42, "", 20); err != nil || len(remaining) != 0 {
+		t.Fatalf("remaining PR index entries=%v err=%v, want empty", remaining, err)
+	}
+	otherAfter, _, err := h.svc.GetJob(ctx, otherCreated.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherAfter.State != domain.JobQueued {
+		t.Fatalf("other PR job state=%s, want queued", otherAfter.State)
+	}
+}
+
+func TestCancelPullRequestJobsThrottlesAndRenewsBarrier(t *testing.T) {
+	t.Run("fresh_ttl_skips_redundant_barrier_refreshes", func(t *testing.T) {
+		var auxSpy *spyPullRequestCancelAuxStore
+		h := newTestControlHarness(t, func(cfg *Config, d *Dependencies) {
+			cfg.DefaultPageLimit = 2
+			cfg.MaxPageLimit = 2
+			cfg.PullRequestCancellationBarrierTTL = 30 * time.Second
+			journal, ok := d.Aux.(jobMutationJournalStore)
+			if !ok {
+				t.Fatal("test aux store does not implement jobMutationJournalStore")
+			}
+			auxSpy = &spyPullRequestCancelAuxStore{AuxStore: d.Aux, jobMutationJournalStore: journal}
+			d.Aux = auxSpy
+		})
+		ctx := context.Background()
+		seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+		pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+		for i := 0; i < 4; i++ {
+			impact := controlPullRequestImpact(h.clock.Now().UTC(), 1001, 51)
+			impact.SourceEvent.Concurrency = nil
+			job := controlImpactJob(pool.ID, src.ID, prf.ID, fmt.Sprintf("logical-throttle-%d", i), impact)
+			if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: fmt.Sprintf("http-throttle-%d", i), TenantID: "t-impact"}, job); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		barrierBefore := auxSpy.barrierAcquireCalls
+		report, err := h.svc.CancelPullRequestJobs(ctx, 1001, 51)
+		if err != nil {
+			t.Fatalf("CancelPullRequestJobs: %v", err)
+		}
+		if report.Cancelled != 4 {
+			t.Fatalf("cancelled=%d, want 4", report.Cancelled)
+		}
+		if got := auxSpy.barrierAcquireCalls - barrierBefore; got != 1 {
+			t.Fatalf("barrier acquire calls=%d, want 1 (initial acquire only when TTL is fresh)", got)
+		}
+	})
+
+	t.Run("elapsed_past_threshold_renews_barrier", func(t *testing.T) {
+		var auxSpy *spyPullRequestCancelAuxStore
+		h := newTestControlHarness(t, func(cfg *Config, d *Dependencies) {
+			cfg.DefaultPageLimit = 2
+			cfg.MaxPageLimit = 2
+			cfg.PullRequestCancellationBarrierTTL = 9 * time.Second // refresh threshold = 3s
+			journal, ok := d.Aux.(jobMutationJournalStore)
+			if !ok {
+				t.Fatal("test aux store does not implement jobMutationJournalStore")
+			}
+			auxSpy = &spyPullRequestCancelAuxStore{AuxStore: d.Aux, jobMutationJournalStore: journal}
+			d.Aux = auxSpy
+		})
+		ctx := context.Background()
+		seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+		pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+		for i := 0; i < 4; i++ {
+			impact := controlPullRequestImpact(h.clock.Now().UTC(), 1001, 52)
+			impact.SourceEvent.Concurrency = nil
+			job := controlImpactJob(pool.ID, src.ID, prf.ID, fmt.Sprintf("logical-renew-%d", i), impact)
+			if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: fmt.Sprintf("http-renew-%d", i), TenantID: "t-impact"}, job); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Advance clock by 2s on each page scan and 2s on each job cancel mutation:
+		// Total elapsed across 2 pages + 4 cancels = 12s (> 9s TTL), so without renewal
+		// the barrier would expire before release!
+		auxSpy.onListPR = func() { h.clock.Advance(2 * time.Second) }
+		auxSpy.onSaveJobMutation = func() { h.clock.Advance(2 * time.Second) }
+
+		barrierBefore := auxSpy.barrierAcquireCalls
+		report, err := h.svc.CancelPullRequestJobs(ctx, 1001, 52)
+		if err != nil {
+			t.Fatalf("CancelPullRequestJobs: %v", err)
+		}
+		if report.Cancelled != 4 {
+			t.Fatalf("cancelled=%d, want 4", report.Cancelled)
+		}
+		// Expect initial acquire + renewals when elapsed >= 3s, fewer than unthrottled (1 + 2 + 4 = 7).
+		got := auxSpy.barrierAcquireCalls - barrierBefore
+		if got < 3 || got >= 7 {
+			t.Fatalf("barrier acquire calls=%d, want >=3 renewals and <7 unthrottled calls", got)
+		}
+	})
 }

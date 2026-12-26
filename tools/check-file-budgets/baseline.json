@@ -10,7 +10,7 @@
     "cmd/chef-bridge/workflow_classification.go": 605,
     "cmd/chef-bridge/workflow_filter.go": 616,
     "cmd/chef-bridge/workflow_if.go": 546,
-    "cmd/chef-runner/main.go": 696,
+    "cmd/chef-runner/main.go": 566,
     "cmd/chef-server/control_plane.go": 723,
     "cmd/chef-server/main.go": 588,
     "internal/auth/broker.go": 690,
@@ -33,6 +33,10 @@
     "internal/runtime/runner.go": 874,
     "internal/storage/presign.go": 630,
     "internal/telemetryapi/service.go": 711,
+    "scripts/verify-gate.sh": 557,
+    "tests/conformance/checks.go": 812,
+    "tests/conformance/mock.go": 987,
+    "tests/integration/harness/harness.go": 668,
     "tools/verify-manifest/main.go": 813
   }
 }

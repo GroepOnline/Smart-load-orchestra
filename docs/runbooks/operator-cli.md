@@ -247,6 +247,7 @@ Run this command on the target execution host with the same `PATH` the runner wi
 ```sh
 chef-runner --run-attempt <attempt-id> \
   --derive-job-command \
+  --timers-file configs/bootstrap/platform-policy.json \
   --workspace-root <absolute-workspace-root> \
   --git-base-url <https-or-file-remote-base> \
   --git-ca-file <absolute-ca-bundle-for-https> \
@@ -256,10 +257,13 @@ chef-runner --run-attempt <attempt-id> \
   --node-endpoints <control-endpoints> \
   --system-id <system-id> \
   --token-file <node-jwt-file> \
-  [timer and capacity flags]
+  --cpu-millis <cpu-millis> \
+  --memory-bytes <memory-bytes> \
+  --disk-bytes <disk-bytes> \
+  --available-slots <slots>
 ```
 
-For private repositories over HTTPS, the runner no longer accepts a static `--git-token-file`; instead it requests a single-repository, lease-bounded installation token from Plane 2 via `POST /v1/node/attempts/{attId}/credentials` (authorized by `Source.secret_ref` and `ExecutionProfile.allowed_secret_refs`, and revoked on attempt completion or lease expiry). For a private CA or enterprise GitHub TLS root add `--git-ca-file <absolute-ca-bundle-file>`. The minted token and CA path are passed to git only through per-process, exact-remote-scoped environment configuration; the token is never embedded in the remote URL, written to `.git/config`, logged, or treated as evidence, and no caller `GIT_*` state is inherited. The direct-source rehearsal now materializes through an authenticated TLS smart-HTTP fixture with wrong/missing token fail-closed evidence. The same derivation mode is valid for `run-next`. Positional argv and `--derive-job-command` are mutually exclusive: positional argv remains the legacy explicit-executor primitive, while derivation binds execution to the claimed lease's canonical job impact.
+For private repositories over HTTPS, the runner no longer accepts a static `--git-token-file`; instead it requests a single-repository, lease-bounded installation token from Plane 2 via `POST /v1/node/attempts/{attId}/credentials` (authorized by `Source.secret_ref` and `ExecutionProfile.allowed_secret_refs`, and revoked on attempt completion or lease expiry). For a private CA or enterprise GitHub TLS root add `--git-ca-file <absolute-ca-bundle-file>`. The minted token and CA path are passed to git only through per-process, exact-remote-scoped environment configuration; the token is never embedded in the remote URL, written to `.git/config`, logged, or treated as evidence, and no caller `GIT_*` state is inherited. The direct-source rehearsal now materializes through an authenticated TLS smart-HTTP fixture with wrong/missing token fail-closed evidence. The same derivation mode is valid for `--run-next` and `--daemon`. Positional argv and `--derive-job-command` are mutually exclusive: positional argv remains the legacy explicit-executor primitive, while derivation binds execution to the claimed lease's canonical job impact.
 
 Derivation is fail-closed. `GET /v1/node/attempts/{attId}/job` returns input provenance only for the live claimed/running holder and carries `job_id`, `source_id`, `profile_id`, trust tier, handoff mode and `Job.impact`; terminal, expired or foreign attempts do not expose it. The runner refuses mismatched job identity, missing impact, invalid impact and a platform other than the runner's exact `GOOS/GOARCH`. For direct-source impacts, `impact.source_event.selectors` is exact static original-lane `runs-on` evidence consumed from ci-runners classification: exactly one selector with non-empty unique labels and an explicit nullable group. Smart validates that evidence fail-closed but does not treat it as a Smart execution lane or permission. When the workflow declares `concurrency`, `impact.source_event.concurrency` carries the exactly evaluated printable-ASCII group and source-event-derived `cancel_in_progress` evidence; only deterministic `github`-context forms Smart can bind from the concrete source event are admitted, while `inputs`, `vars`, other contexts or expressions, `queue`, malformed templates and non-printable/non-ASCII groups fail closed. Evidence keeps the evaluated casing while canonical identity follows GitHub case-insensitive group semantics; control-plane enforcement is conservatively fail-closed: for each exact positive GitHub repository id plus case-insensitively normalized group at most one non-terminal Job holder may exist atomically; the mutable owner/repo display name is not occupancy identity, so same-id repository rename continuity is preserved and same-name conflicting repository ids remain isolated; because the durable occupancy key is now derived from the exact repository id, pre-identity name-keyed occupancy is not implicitly authoritative: nothing id-keyed is dispatched until the cutover drain has run and the activation marker exists (see Workflow-concurrency cutover below); conflicting admission is rejected and terminal state/delete releases the holder in the same mutation. Pending occupants are superseded atomically when a newer exact admission enters the same group; with `cancel_in_progress` the active holder is cancelled through the independent cancellation-obligation path, and without it an active collision blocks admission. `queue: max` and job-level `concurrency` remain unsupported. Distributed ordering outside the single control-plane atomic admission boundary remains an explicit non-claim. It materializes `impact.head_sha` into a fresh per-attempt workspace through the explicit git remote base, checks out that commit and proves `HEAD^{tree}` equals `impact.tree_sha` before starting work. Portable checkout depth is exact impact input: absent legacy impact keeps the depth-one default, an explicit positive `checkout_fetch_depth` bounds the fetch, and zero performs full branch/tag/history materialization. When `impact.freshness_ref` is present, it also performs an exact `git ls-remote` readback immediately before handing the prepared command to the executor; a moved, missing or malformed ref fails closed without execution. `repo-materialize-timeout-ms` and `toolchain-probe-timeout-ms` must be positive and may exceed `running_lease_ttl_ms` because the runner renews the attempt lease and sends heartbeats throughout preparation; preparation is still cancelled by the monotonic self-fence and by canonical cancellation requests, so an expired or cancelled lease cannot continue into execution.
 
@@ -414,6 +418,53 @@ Once the registration is approved and bound, activate the pending System separat
 These are approval decisions and require the configured approval scope, not merely `control:write`. Approval is deliberately conservative: the target System must still be `pending`, must use the `node-daemon` adapter, and must match the exact positive `system_revision` reviewed by the caller. The registration must cover the reviewed System resources and prove its capabilities and supported isolation modes. Missing or unknown evidence fails closed before mutation. Approval stores only the immutable System identity on the Registration; it does not mutate or activate the System, widen runner groups, enroll additional capacity or authorize production placement.
 
 Binding validation is exact at decision time but does not claim a distributed cross-entity lock on the System. If the System is concurrently changed or separately approved, that transition still requires its own exact System revision precondition; the node binding itself is never production activation authority. Online scale-out for an already online System is intentionally out of scope and must be a separate contract rather than a silent rebinding or self-promotion path.
+
+### 3. Start the runner daemon (Plane 2)
+
+After `chef-cli system approve <system-id> --if-match rev-<reviewed-system-revision>` transitions the bound System to `online`, validate the Class-C timers policy file on the runner host before launching the daemon:
+
+```sh
+chef-runner --validate-timers --timers-file configs/bootstrap/platform-policy.json
+```
+
+#### Direct CLI launch
+
+Run `chef-runner --daemon` in canonical job-derivation mode with the bound `<system-id>`, the validated timers policy, explicit host capacity, and workspace/git derivation flags:
+
+```sh
+chef-runner --daemon \
+  --derive-job-command \
+  --timers-file configs/bootstrap/platform-policy.json \
+  --node-endpoints <plane2-node-endpoints> \
+  --system-id <system-id> \
+  --token-file <node-jwt-file> \
+  --cpu-millis 8000 \
+  --memory-bytes 17179869184 \
+  --disk-bytes 107374182400 \
+  --available-slots 1 \
+  --workspace-root /var/lib/chef-runner/workspaces \
+  --git-base-url <https-or-file-remote-base> \
+  --repo-materialize-timeout-ms 120000 \
+  --toolchain-probe-timeout-ms 10000 \
+  --exec-env-allow PATH
+```
+
+If any required startup flag is missing or invalid, `chef-runner` reports every violation together on stderr and exits with code `2`. On `SIGINT` or `SIGTERM`, the daemon stops accepting new offers, drains the active attempt cleanly, and exits `0`; a second signal aborts the active attempt immediately.
+
+#### Managed `systemd` service
+
+For persistent runner hosts, install the checked-in service unit and environment file templates from `configs/systemd/`:
+
+1. Copy `configs/bootstrap/platform-policy.json` (or your reviewed environment policy) to `/etc/chef-runner/platform-policy.json` and verify it with `chef-runner --validate-timers --timers-file /etc/chef-runner/platform-policy.json`.
+2. Copy `configs/systemd/chef-runner.env.example` to `/etc/chef-runner/chef-runner.env` (mode `0640`, owned by `root:chef-runner`) and populate `CHEF_RUNNER_NODE_ENDPOINTS`, `CHEF_RUNNER_SYSTEM_ID`, `CHEF_RUNNER_TOKEN_FILE`, host capacity, and derivation paths.
+3. Install `configs/systemd/chef-runner.service` to `/etc/systemd/system/chef-runner.service`, reload `systemd`, and start the daemon:
+
+```sh
+sudo install -m 0644 configs/systemd/chef-runner.service /etc/systemd/system/chef-runner.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now chef-runner.service
+sudo systemctl status chef-runner.service
+```
 
 ## Configuration transfer
 
