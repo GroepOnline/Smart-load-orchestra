@@ -49,6 +49,9 @@ type IntrospectorConfig struct {
 	// Headers are copied onto every introspection request, e.g. for custom
 	// headers. Authorization cannot be combined with ClientID.
 	Headers http.Header
+	// Denylist optionally enforces push-revoked subjects/JTIs/SIDs even when
+	// the introspection endpoint still reports a token as active.
+	Denylist *RevocationDenylist
 	// Now returns the current time; nil uses the system clock. Injected so
 	// tests can pin expiry validation.
 	Now func() time.Time
@@ -179,6 +182,8 @@ type introspectionResponse struct {
 	Scope    string `json:"scope"`
 	ClientID string `json:"client_id"`
 	Username string `json:"username"`
+	JTI      string `json:"jti"`
+	SID      string `json:"sid"`
 	Exp      int64  `json:"exp"`
 	Aud      any    `json:"aud"`
 }
@@ -228,6 +233,9 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 	if len(i.allowedAudiences) > 0 && !hasAllowedAudience(aud, i.allowedAudiences) {
 		return nil, fmt.Errorf("%w: introspection audience mismatch", ErrToken)
 	}
+	if i.isRevoked(subject, parsed.JTI, parsed.SID) {
+		return nil, fmt.Errorf("%w: token or subject revoked", ErrTokenRevoked)
+	}
 	return &Principal{
 		Subject:   subject,
 		Scopes:    strings.Fields(parsed.Scope),
@@ -235,6 +243,13 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 		Method:    MethodIntrospection,
 		ExpiresAt: expiresAt,
 	}, nil
+}
+
+func (i *Introspector) isRevoked(subject, jti, sid string) bool {
+	if i.cfg.Denylist == nil {
+		return false
+	}
+	return i.cfg.Denylist.IsRevoked(subject, jti) || (sid != "" && i.cfg.Denylist.IsRevoked("", sid))
 }
 
 // expiry converts the response "exp" claim, rejecting an already expired token.
@@ -303,6 +318,9 @@ func (a *IntrospectingAuthenticator) Authenticate(ctx context.Context, r *http.R
 		p, err := a.intro.Introspect(ctx, token)
 		switch {
 		case err == nil:
+			if a.local != nil && a.local.cfg.Denylist != nil && a.local.cfg.Denylist.IsRevoked(p.Subject, "") {
+				return nil, fmt.Errorf("%w: token or subject revoked", ErrTokenRevoked)
+			}
 			return p, nil
 		case errors.Is(err, ErrIntrospectionUnavailable):
 			if isMutating(r.Method) || a.local == nil {

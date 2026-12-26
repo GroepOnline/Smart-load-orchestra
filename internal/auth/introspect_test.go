@@ -724,3 +724,66 @@ func TestIntrospectorDualAudiences(t *testing.T) {
 		<-srv.lastToken
 	}
 }
+
+func TestIntrospectingAuthenticatorRejectsRevokedAccount(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	denylist := NewRevocationDenylist(16, nowFn)
+
+	jwks := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
+	local, err := NewVerifier(newSource(t, jwks.URL), VerifierConfig{
+		Issuer:             testIssuer,
+		Audience:           testAudience,
+		MaxTokenTTL:        10 * time.Minute,
+		KeyRefresh:         5 * time.Minute,
+		MinRefreshInterval: time.Second,
+		Denylist:           denylist,
+		Now:                nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	responseBody := `{"active":true,"sub":"acct_revoked","scope":"control:read","jti":"jti_1","sid":"sid_1"}`
+	srv := newIntrospection(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(responseBody))
+	})
+
+	// Case 1: Introspector itself has no Denylist, only local Verifier has Denylist.
+	introNoDeny := newIntrospector(t, srv.URL, time.Second)
+	authViaLocal, err := NewIntrospectingAuthenticator(introNoDeny, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/control/jobs", nil)
+	if p, err := authViaLocal.Authenticate(t.Context(), req, "opaque-tok"); err != nil || p.Subject != "acct_revoked" {
+		t.Fatalf("before revocation: p=%+v err=%v", p, err)
+	}
+	denylist.RevokeSubject("acct_revoked", 10*time.Minute)
+	if _, err := authViaLocal.Authenticate(t.Context(), req, "opaque-tok"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after subject revocation (local denylist): err=%v; want ErrTokenRevoked", err)
+	}
+
+	// Case 2: Introspector configured with shared Denylist rejects revoked jti and sid too.
+	denylist.UnrevokeSubject("acct_revoked")
+	client, err := httpclient.New("test", "0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	introWithDeny, err := NewIntrospector(IntrospectorConfig{
+		URL:          srv.URL,
+		Client:       client,
+		Timeout:      time.Second,
+		MaxBodyBytes: 4096,
+		Denylist:     denylist,
+		Now:          nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	denylist.RevokeJTI("sid_1", 10*time.Minute)
+	if _, err := introWithDeny.Introspect(t.Context(), "opaque-tok"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after sid revocation (introspector denylist): err=%v; want ErrTokenRevoked", err)
+	}
+}

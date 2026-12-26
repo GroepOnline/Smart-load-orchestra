@@ -527,6 +527,7 @@ func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylis
 			ClientID:               clientID,
 			ClientSecret:           clientSecret,
 			AuthMethod:             authMethod,
+			Denylist:               denylist,
 		})
 		if err != nil {
 			return nil, err
@@ -665,13 +666,6 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract, deny
 	return auth.NewNodeAuthenticator(verifier, nil)
 }
 
-func defaultedControlPlaneConfigPath(controlConfig string) string {
-	if controlConfig == "" {
-		return "configs/control-plane.json"
-	}
-	return controlConfig
-}
-
 func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, contracts ...offlineContract) (planeHandlers, error) {
 	return buildPlaneHandlersWithBootstrap(context.Background(), planes, controlConfig, schemaDir, pin, logger, controlPlaneBootstrapOptions{}, contracts...)
 }
@@ -679,6 +673,12 @@ func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin re
 func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts ...offlineContract) (planeHandlers, error) {
 	denylist := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nil)
 	handlers := planeHandlers{denylist: denylist}
+	ok := false
+	defer func() {
+		if !ok {
+			handlers.Close()
+		}
+	}()
 	controlConfig = defaultedControlPlaneConfigPath(controlConfig)
 	if schemaDir == "" {
 		schemaDir = "schemas"
@@ -721,7 +721,6 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 		case domain.Telemetry:
 			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin, denylist)
 			if err != nil {
-				handlers.Close()
 				return planeHandlers{}, err
 			}
 			handlers.telemetry = handler
@@ -730,5 +729,6 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			}
 		}
 	}
+	ok = true
 	return handlers, nil
 }

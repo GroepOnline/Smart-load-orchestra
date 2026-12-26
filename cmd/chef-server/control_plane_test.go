@@ -1135,6 +1135,8 @@ func TestLifecycleWebhookStartupConfigAndFailClosed(t *testing.T) {
 		{name: "empty comma segment", env: "CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS", value: validSecret + ","},
 		{name: "blank single secret", env: "CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRET", value: "   "},
 		{name: "missing secrets file", env: "CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", value: filepath.Join(t.TempDir(), "missing")},
+		{name: "path traversal secrets file", env: "CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", value: t.TempDir() + "/../secret"},
+		{name: "directory as secrets file", env: "CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", value: t.TempDir()},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1147,6 +1149,19 @@ func TestLifecycleWebhookStartupConfigAndFailClosed(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("introspect secret file rejects traversal and directory", func(t *testing.T) {
+		for _, badPath := range []string{
+			t.TempDir() + "/../secret",
+			t.TempDir(),
+		} {
+			t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "")
+			t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", badPath)
+			if _, _, _, err := readIntrospectAuthFromEnv(); err == nil {
+				t.Fatalf("readIntrospectAuthFromEnv(%q): expected error, got nil", badPath)
+			}
+		}
+	})
 }
 
 func hasSlogBoolAttr(attrs []slog.Attr, key string, want bool) bool {

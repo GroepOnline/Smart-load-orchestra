@@ -12,6 +12,11 @@ import (
 // not specify a smaller cap.
 const DefaultDenylistMaxEntries = 4096
 
+type subjectRevocationEntry struct {
+	expiresAt time.Time
+	eventAt   time.Time
+}
+
 // RevocationDenylist tracks revoked JWT subjects (sub) and token IDs (jti) in
 // bounded memory so offline JWT verification rejects suspended accounts before
 // MaxTokenTTL expires.
@@ -19,7 +24,7 @@ type RevocationDenylist struct {
 	mu         sync.RWMutex
 	maxEntries int
 	now        func() time.Time
-	subjects   map[string]time.Time
+	subjects   map[string]subjectRevocationEntry
 	jtis       map[string]time.Time
 }
 
@@ -35,7 +40,7 @@ func NewRevocationDenylist(maxEntries int, now func() time.Time) *RevocationDeny
 	return &RevocationDenylist{
 		maxEntries: maxEntries,
 		now:        now,
-		subjects:   make(map[string]time.Time, min(maxEntries, 64)),
+		subjects:   make(map[string]subjectRevocationEntry, min(maxEntries, 64)),
 		jtis:       make(map[string]time.Time, min(maxEntries, 64)),
 	}
 }
@@ -43,6 +48,13 @@ func NewRevocationDenylist(maxEntries int, now func() time.Time) *RevocationDeny
 // RevokeSubject marks sub as revoked until now + ttl and reports whether the
 // revocation is active in the denylist.
 func (d *RevocationDenylist) RevokeSubject(sub string, ttl time.Duration) bool {
+	return d.RevokeSubjectAt(sub, ttl, time.Time{})
+}
+
+// RevokeSubjectAt marks sub as revoked until now + ttl while recording the
+// originating event timestamp eventAt so older resume events cannot clear a
+// newer suspension.
+func (d *RevocationDenylist) RevokeSubjectAt(sub string, ttl time.Duration, eventAt time.Time) bool {
 	sub = strings.TrimSpace(sub)
 	if d == nil || sub == "" || ttl <= 0 {
 		return false
@@ -54,15 +66,19 @@ func (d *RevocationDenylist) RevokeSubject(sub string, ttl time.Duration) bool {
 	defer d.mu.Unlock()
 	d.pruneLocked(now)
 	if prev, ok := d.subjects[sub]; ok {
-		if exp.After(prev) {
-			d.subjects[sub] = exp
+		if exp.After(prev.expiresAt) {
+			prev.expiresAt = exp
 		}
+		if eventAt.After(prev.eventAt) {
+			prev.eventAt = eventAt
+		}
+		d.subjects[sub] = prev
 		return true
 	}
 	if !d.evictForIncomingSubjectLocked(exp) {
 		return false
 	}
-	d.subjects[sub] = exp
+	d.subjects[sub] = subjectRevocationEntry{expiresAt: exp, eventAt: eventAt}
 	return true
 }
 
@@ -96,6 +112,12 @@ func (d *RevocationDenylist) RevokeJTI(jti string, ttl time.Duration) bool {
 // UnrevokeSubject clears any active revocation entry for sub and reports
 // whether an active entry was removed.
 func (d *RevocationDenylist) UnrevokeSubject(sub string) bool {
+	return d.UnrevokeSubjectAt(sub, time.Time{})
+}
+
+// UnrevokeSubjectAt clears an active revocation entry for sub unless eventAt is
+// strictly older than the active revocation's recorded event timestamp.
+func (d *RevocationDenylist) UnrevokeSubjectAt(sub string, eventAt time.Time) bool {
 	sub = strings.TrimSpace(sub)
 	if d == nil || sub == "" {
 		return false
@@ -105,7 +127,11 @@ func (d *RevocationDenylist) UnrevokeSubject(sub string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.pruneLocked(now)
-	if _, ok := d.subjects[sub]; !ok {
+	entry, ok := d.subjects[sub]
+	if !ok {
+		return false
+	}
+	if !eventAt.IsZero() && !entry.eventAt.IsZero() && eventAt.Before(entry.eventAt) {
 		return false
 	}
 	delete(d.subjects, sub)
@@ -127,7 +153,7 @@ func (d *RevocationDenylist) IsRevoked(sub, jti string) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if sub != "" {
-		if exp, ok := d.subjects[sub]; ok && now.Before(exp) {
+		if entry, ok := d.subjects[sub]; ok && now.Before(entry.expiresAt) {
 			return true
 		}
 	}
@@ -168,8 +194,8 @@ func (d *RevocationDenylist) Len() int {
 }
 
 func (d *RevocationDenylist) pruneLocked(now time.Time) {
-	for k, exp := range d.subjects {
-		if !now.Before(exp) {
+	for k, entry := range d.subjects {
+		if !now.Before(entry.expiresAt) {
 			delete(d.subjects, k)
 		}
 	}
@@ -215,7 +241,7 @@ func (d *RevocationDenylist) evictForIncomingJTILocked(incomingExp time.Time) bo
 }
 
 func (d *RevocationDenylist) earliestExpiryLocked() (bool, string, time.Time, bool) {
-	subKey, subExp, subOK := earliestInMapLocked(d.subjects)
+	subKey, subExp, subOK := earliestSubjectLocked(d.subjects)
 	jtiKey, jtiExp, jtiOK := earliestInMapLocked(d.jtis)
 	if !subOK && !jtiOK {
 		return false, "", time.Time{}, false
@@ -224,6 +250,20 @@ func (d *RevocationDenylist) earliestExpiryLocked() (bool, string, time.Time, bo
 		return false, jtiKey, jtiExp, true
 	}
 	return true, subKey, subExp, true
+}
+
+func earliestSubjectLocked(m map[string]subjectRevocationEntry) (string, time.Time, bool) {
+	var (
+		found bool
+		key   string
+		minT  time.Time
+	)
+	for k, entry := range m {
+		if !found || entry.expiresAt.Before(minT) {
+			found, key, minT = true, k, entry.expiresAt
+		}
+	}
+	return key, minT, found
 }
 
 func earliestInMapLocked(m map[string]time.Time) (string, time.Time, bool) {

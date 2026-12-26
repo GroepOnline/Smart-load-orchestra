@@ -75,3 +75,10 @@ func unavailablePlaneHandler(plane string) http.Handler {
 		})
 	})
 }
+
+func defaultedControlPlaneConfigPath(controlConfig string) string {
+	if controlConfig == "" {
+		return "configs/control-plane.json"
+	}
+	return controlConfig
+}

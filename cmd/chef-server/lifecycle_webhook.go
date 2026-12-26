@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,15 +14,43 @@ import (
 
 const lifecycleWebhookRoute = "/v1/control/webhooks/auth-lifecycle"
 
+func readSecretFileChecked(envName, rawPath string) ([]byte, error) {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" {
+		return nil, fmt.Errorf("%s must not be blank", envName)
+	}
+	if strings.ContainsRune(trimmed, 0) {
+		return nil, fmt.Errorf("%s contains invalid NUL byte", envName)
+	}
+	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return nil, fmt.Errorf("%s must not contain path traversal segments", envName)
+		}
+	}
+	clean := filepath.Clean(trimmed)
+	info, err := os.Stat(clean)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", envName, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s must reference a regular file", envName)
+	}
+	raw, err := os.ReadFile(clean)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", envName, err)
+	}
+	return raw, nil
+}
+
 func readIntrospectAuthFromEnv() (clientID, clientSecret, authMethod string, err error) {
 	clientID = strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_ID"))
 	authMethod = strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD"))
 	if secret := strings.TrimRight(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET"), " \t\r\n"); secret != "" {
 		clientSecret = secret
 	} else if file := strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE")); file != "" {
-		raw, readErr := os.ReadFile(file)
+		raw, readErr := readSecretFileChecked("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", file)
 		if readErr != nil {
-			return "", "", "", fmt.Errorf("control plane: read CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE: %w", readErr)
+			return "", "", "", fmt.Errorf("control plane: %w", readErr)
 		}
 		secret := strings.TrimRight(string(raw), " \t\r\n")
 		if secret == "" {
@@ -82,12 +111,9 @@ func parseCommaSeparatedSecrets(envName, raw string) ([]string, error) {
 }
 
 func readSecretsFile(path string) ([]string, error) {
-	if path == "" {
-		return nil, fmt.Errorf("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE must not be blank")
-	}
-	raw, err := os.ReadFile(path)
+	raw, err := readSecretFileChecked("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", path)
 	if err != nil {
-		return nil, fmt.Errorf("read CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE: %w", err)
+		return nil, err
 	}
 	var out []string
 	for _, line := range strings.Split(string(raw), "\n") {

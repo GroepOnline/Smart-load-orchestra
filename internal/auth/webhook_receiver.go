@@ -142,16 +142,16 @@ func verifyStandardWebhookRequest(
 	maxSkew time.Duration,
 	now time.Time,
 	replay *webhookReplayStore,
-) (string, error) {
+) (string, time.Time, error) {
 	webhookID := strings.TrimSpace(headers.Get("webhook-id"))
 	timestampStr := strings.TrimSpace(headers.Get("webhook-timestamp"))
 	sigHeader := strings.TrimSpace(headers.Get("webhook-signature"))
 	if webhookID == "" || timestampStr == "" || sigHeader == "" {
-		return "", errors.New("auth: missing Standard Webhooks headers")
+		return "", time.Time{}, errors.New("auth: missing Standard Webhooks headers")
 	}
 	tsSec, err := strconv.ParseInt(timestampStr, 10, 64)
 	if err != nil {
-		return "", errors.New("auth: invalid webhook-timestamp")
+		return "", time.Time{}, errors.New("auth: invalid webhook-timestamp")
 	}
 	skewSec := int64(maxSkew.Seconds())
 	if skewSec <= 0 {
@@ -159,20 +159,20 @@ func verifyStandardWebhookRequest(
 	}
 	diff := now.Unix() - tsSec
 	if diff < -skewSec || diff > skewSec {
-		return "", errors.New("auth: webhook-timestamp outside tolerance window")
+		return "", time.Time{}, errors.New("auth: webhook-timestamp outside tolerance window")
 	}
 	candidates := extractStandardV1Signatures(sigHeader)
 	if len(candidates) == 0 {
-		return "", errors.New("auth: missing v1 webhook-signature")
+		return "", time.Time{}, errors.New("auth: missing v1 webhook-signature")
 	}
 	signedPayload := webhookID + "." + timestampStr + "." + string(rawBody)
 	if !matchesStandardWebhookSignature(signedPayload, candidates, secrets) {
-		return "", errors.New("auth: invalid webhook signature")
+		return "", time.Time{}, errors.New("auth: invalid webhook signature")
 	}
 	if replay != nil && !replay.checkAndRecord(webhookID, now) {
-		return "", errors.New("auth: duplicate webhook-id replay")
+		return "", time.Time{}, errors.New("auth: duplicate webhook-id replay")
 	}
-	return webhookID, nil
+	return webhookID, time.Unix(tsSec, 0).UTC(), nil
 }
 
 func matchesStandardWebhookSignature(signedPayload string, candidates [][]byte, secrets []string) bool {
@@ -268,7 +268,7 @@ func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
-		webhookID, err := verifyStandardWebhookRequest(r.Header, body, secrets, maxSkew, nowFn(), replay)
+		webhookID, webhookTime, err := verifyStandardWebhookRequest(r.Header, body, secrets, maxSkew, nowFn(), replay)
 		if err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -279,11 +279,12 @@ func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error
 			return
 		}
 		payload.EventType = strings.TrimSpace(payload.EventType)
-		if payload.EventType == "" {
-			http.Error(w, "missing event_type", http.StatusBadRequest)
+		if badMsg := validateLifecyclePayload(payload); badMsg != "" {
+			http.Error(w, badMsg, http.StatusBadRequest)
 			return
 		}
-		result := applyLifecycleRevocation(cfg.Denylist, cfg.RevocationTTL, payload)
+		eventTime := resolveLifecycleEventTime(payload.DispatchedAt, webhookTime)
+		result := applyLifecycleRevocation(cfg.Denylist, cfg.RevocationTTL, payload, eventTime)
 		if !result.ok {
 			replay.forget(webhookID)
 			http.Error(w, "revocation denylist at capacity", http.StatusServiceUnavailable)
@@ -302,20 +303,52 @@ func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error
 	}), nil
 }
 
+func validateLifecyclePayload(payload lifecycleWebhookPayload) string {
+	if payload.EventType == "" {
+		return "missing event_type"
+	}
+	sub := strings.TrimSpace(payload.SubjectID)
+	switch payload.EventType {
+	case "account.suspended", "group.membership_changed", "account.resumed":
+		if sub == "" {
+			return "missing subject_id"
+		}
+	case "session.revoked":
+		if sub == "" && strings.TrimSpace(payload.SessionID) == "" {
+			return "missing subject_id or session_id"
+		}
+	case "grant.revoked":
+		if sub == "" && strings.TrimSpace(payload.GrantID) == "" {
+			return "missing subject_id or grant_id"
+		}
+	}
+	return ""
+}
+
+func resolveLifecycleEventTime(dispatchedAt string, webhookTime time.Time) time.Time {
+	if trimmed := strings.TrimSpace(dispatchedAt); trimmed != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+			return parsed.UTC()
+		}
+	}
+	return webhookTime
+}
+
 func applyLifecycleRevocation(
 	denylist *RevocationDenylist,
 	ttl time.Duration,
 	payload lifecycleWebhookPayload,
+	eventTime time.Time,
 ) lifecycleRevocationResult {
 	switch payload.EventType {
 	case "account.suspended", "group.membership_changed":
-		return revokeIdentifiers(denylist, ttl, payload.SubjectID, "")
+		return revokeIdentifiers(denylist, ttl, payload.SubjectID, "", eventTime)
 	case "session.revoked":
-		return revokeIdentifiers(denylist, ttl, payload.SubjectID, payload.SessionID)
+		return revokeIdentifiers(denylist, ttl, payload.SubjectID, payload.SessionID, eventTime)
 	case "grant.revoked":
-		return revokeIdentifiers(denylist, ttl, payload.SubjectID, payload.GrantID)
+		return revokeIdentifiers(denylist, ttl, payload.SubjectID, payload.GrantID, eventTime)
 	case "account.resumed":
-		cleared := denylist.UnrevokeSubject(payload.SubjectID)
+		cleared := denylist.UnrevokeSubjectAt(payload.SubjectID, eventTime)
 		return lifecycleRevocationResult{action: "resumed", cleared: cleared, ok: true}
 	case "group.created", "group.updated", "group.removed":
 		return lifecycleRevocationResult{action: "acknowledged", ok: true}
@@ -324,12 +357,12 @@ func applyLifecycleRevocation(
 	}
 }
 
-func revokeIdentifiers(denylist *RevocationDenylist, ttl time.Duration, subjectID, tokenID string) lifecycleRevocationResult {
+func revokeIdentifiers(denylist *RevocationDenylist, ttl time.Duration, subjectID, tokenID string, eventTime time.Time) lifecycleRevocationResult {
 	sub := strings.TrimSpace(subjectID)
 	tokID := strings.TrimSpace(tokenID)
 	revoked := false
 	if sub != "" {
-		if !denylist.RevokeSubject(sub, ttl) {
+		if !denylist.RevokeSubjectAt(sub, ttl, eventTime) {
 			return lifecycleRevocationResult{ok: false}
 		}
 		revoked = true

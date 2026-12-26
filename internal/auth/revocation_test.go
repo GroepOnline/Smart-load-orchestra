@@ -568,12 +568,17 @@ func TestLifecycleWebhookGoldenFixturesAllEightEvents(t *testing.T) {
 
 	// 6-8. group.created, group.updated, group.removed -> explicitly acknowledged with structured telemetry.
 	for i, eventType := range []string{"group.created", "group.updated", "group.removed"} {
+		logBuf.Reset()
 		resp = deliverFixture(eventType, fmt.Sprintf("msg_golden_grp_%d", i))
 		if resp["action"] != "acknowledged" || resp["revoked"] != false {
 			t.Fatalf("%s response = %v; want action=acknowledged revoked=false", eventType, resp)
 		}
-		if !strings.Contains(logBuf.String(), `"event_type":"`+eventType+`"`) || !strings.Contains(logBuf.String(), `"action":"acknowledged"`) {
-			t.Fatalf("%s missing structured telemetry log: %s", eventType, logBuf.String())
+		var entry map[string]any
+		if err := json.Unmarshal(bytes.TrimSpace(logBuf.Bytes()), &entry); err != nil {
+			t.Fatalf("%s decode structured telemetry log %q: %v", eventType, logBuf.String(), err)
+		}
+		if entry["event_type"] != eventType || entry["action"] != "acknowledged" {
+			t.Fatalf("%s structured telemetry log = %v; want event_type=%q action=acknowledged", eventType, entry, eventType)
 		}
 	}
 }
@@ -598,6 +603,11 @@ func TestLifecycleWebhookRejectsEmptyOrLegacyNestedEventType(t *testing.T) {
 		body string
 	}{
 		{name: "legacy nested payload", body: `{"type":"account.suspended","data":{"accountId":"acct_legacy"}}`},
+		{name: "hybrid flat event_type with nested data only", body: `{"event_type":"account.suspended","data":{"subject":"acct_legacy"}}`},
+		{name: "account.suspended missing subject_id", body: `{"event_type":"account.suspended","event_id":"evt_no_sub"}`},
+		{name: "account.resumed missing subject_id", body: `{"event_type":"account.resumed","event_id":"evt_no_sub"}`},
+		{name: "session.revoked missing subject_id and session_id", body: `{"event_type":"session.revoked","event_id":"evt_no_sess"}`},
+		{name: "grant.revoked missing subject_id and grant_id", body: `{"event_type":"grant.revoked","event_id":"evt_no_grant"}`},
 		{name: "missing event_type", body: `{"subject_id":"acct_missing"}`},
 		{name: "blank event_type", body: `{"event_type":"   ","subject_id":"acct_blank"}`},
 		{name: "malformed json", body: `{not-json`},
@@ -664,5 +674,72 @@ func TestRevocationDenylistUnrevokeSubject(t *testing.T) {
 	}
 	if d.UnrevokeSubject("acct_1") {
 		t.Fatal("expected second UnrevokeSubject to return false")
+	}
+}
+
+func TestLifecycleWebhookDelayedResumeDoesNotUndoNewerSuspension(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 30, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("slo-order-guard-secret-32-bytes!"))
+	denylist := NewRevocationDenylist(16, nowFn)
+	whHandler, err := NewLifecycleWebhookHandler(LifecycleWebhookConfig{
+		Secrets:       []string{secret},
+		Denylist:      denylist,
+		RevocationTTL: 10 * time.Minute,
+		Now:           nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewLifecycleWebhookHandler: %v", err)
+	}
+
+	deliver := func(msgID, body string) map[string]any {
+		t.Helper()
+		raw := []byte(body)
+		req := httptest.NewRequest(http.MethodPost, "/v1/control/webhooks/auth-lifecycle", bytes.NewReader(raw))
+		req.Header = signSLOStandardWebhook(t, msgID, now.Unix(), raw, secret)
+		rec := httptest.NewRecorder()
+		whHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d: %s", msgID, rec.Code, rec.Body.String())
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("%s: decode response: %v", msgID, err)
+		}
+		return resp
+	}
+
+	// Newer suspension at T+20s arrives first.
+	resp := deliver("msg_susp_new", `{"event_type":"account.suspended","event_id":"evt_susp_2","subject_id":"acct_order_1","dispatched_at":"2026-06-01T12:00:20Z"}`)
+	if resp["revoked"] != true {
+		t.Fatalf("expected revoked=true, got %v", resp)
+	}
+	if !denylist.IsRevoked("acct_order_1", "") {
+		t.Fatal("expected acct_order_1 to be revoked")
+	}
+
+	// Older delayed resume from T+10s arrives later: must NOT clear the newer suspension.
+	resp = deliver("msg_resume_stale", `{"event_type":"account.resumed","event_id":"evt_res_1","subject_id":"acct_order_1","dispatched_at":"2026-06-01T12:00:10Z"}`)
+	if resp["cleared"] != false {
+		t.Fatalf("expected delayed resume cleared=false, got %v", resp)
+	}
+	if !denylist.IsRevoked("acct_order_1", "") {
+		t.Fatal("delayed account.resumed must not undo a newer suspension")
+	}
+
+	// Newer resume at T+25s arrives: MUST clear the suspension.
+	resp = deliver("msg_resume_new", `{"event_type":"account.resumed","event_id":"evt_res_2","subject_id":"acct_order_1","dispatched_at":"2026-06-01T12:00:25Z"}`)
+	if resp["cleared"] != true {
+		t.Fatalf("expected newer resume cleared=true, got %v", resp)
+	}
+	if denylist.IsRevoked("acct_order_1", "") {
+		t.Fatal("expected newer account.resumed to clear suspension")
+	}
+}
+
+func TestSanitizeWebhookLogFieldStripsControlChars(t *testing.T) {
+	got := sanitizeWebhookLogField("  acct_1\r\nfake=true\x00\x1f\x7f  ")
+	if got != "acct_1fake=true" {
+		t.Fatalf("sanitizeWebhookLogField = %q; want %q", got, "acct_1fake=true")
 	}
 }
