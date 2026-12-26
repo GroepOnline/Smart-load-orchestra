@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "d787eb6c58734ae1bbbc192825147b138520dadc",
   "base_tree_sha": "f6c18d4d57e1bfd033711e3527e26800fbbfe556",
-  "diff_digest_sha256": "33a52f96f014806c7a13f5cd73289eee86ad2226e30c1b8e0f32b4fe41a4089a",
+  "diff_digest_sha256": "df98dfc3d82e7890f529d63d1a60a1b8a31e8eb61d55028d5e920102f1a3bfc2",
   "checks": [
     "domain-proof",
     "go-build",
@@ -24,12 +24,12 @@
     {
       "path": "internal/auth/dpop.go",
       "status": "A",
-      "sha256": "7abccd2ca575ec18777fe9db807a9e72138f034748774fd08e827610101a431a"
+      "sha256": "cb5ba23a1c8f6542087c6e98abd4ce26e8a4f1375ed60689aafb484fbcaa080e"
     },
     {
       "path": "internal/auth/dpop_env_retry_test.go",
       "status": "A",
-      "sha256": "cbacc81bfb5e25f42ce982b054460645b5a6e232b1cd4e0742a28e866ee6950d"
+      "sha256": "90486aadae57a9f3e581ae30ffa867386922dba69ed0aa2d887689a56919b599"
     },
     {
       "path": "internal/auth/dpop_exchange_test.go",
@@ -44,7 +44,7 @@
     {
       "path": "internal/auth/tokensource.go",
       "status": "M",
-      "sha256": "e84acd6cec78744c5a6752194d9e638fe1f2a6e4e721fafe91a750a4c1dfda76"
+      "sha256": "429bd684faa6c3f4db7da89905f5366712c952a311a032f54cd949dd62a49039"
     },
     {
       "path": "internal/auth/tokensource_env.go",
@@ -54,7 +54,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "f58aed5f755f26e8bc3832a5dfb60a118d197e493df0b78f9554be79f997e0fc"
+      "sha256": "7a67278d79f2260f51e8e7dd3802c2cae60ab6efefeb044535341e75c966495d"
     }
   ],
   "proof_artifacts": [
