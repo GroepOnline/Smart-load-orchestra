@@ -102,7 +102,9 @@ func (p *ClusterPin) prepareScanRetry(ctx context.Context, slotKey, targetAddr s
 		return "", false, err
 	}
 	if attempt >= maxAttempts || ctx.Err() != nil {
-		p.reloadState(ctx)
+		if ctx.Err() == nil {
+			p.reloadState(ctx)
+		}
 		return "", false, err
 	}
 	if moved, _, addr := parseRedirectError(err); moved {

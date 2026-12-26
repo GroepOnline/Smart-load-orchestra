@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "1e1b900e5fa47bd4f35c8af83595d312e2c2afa7",
   "base_tree_sha": "2843f6f05929f4136ef1a4975274e01ca56309ca",
-  "diff_digest_sha256": "28593597968bcd38c5dfd55a163264327ca925954a1fba7ddcb18aff83025a31",
+  "diff_digest_sha256": "0951fa66e2e1dadc0e754841e1183a70ea2d567a8d9e0905eb09c95642482e3f",
   "checks": [
     "verify-gate"
   ],
@@ -65,22 +65,22 @@
     {
       "path": "internal/redisstore/cluster_retry.go",
       "status": "A",
-      "sha256": "5c2ab62a3a254460570b25bb822c2c762faa88383db348ece6e6489141ce8b52"
+      "sha256": "3a05691d53595eeef0d221c0c4b4be57f3641c0f01a4b0ba99fc62d1b5b2bda9"
     },
     {
       "path": "internal/redisstore/cluster_retry_test.go",
       "status": "A",
-      "sha256": "46f830fb09e1b5864280edcc9014a8eb6df385763bb76824c562bd59bafdc636"
+      "sha256": "a1066e00fafa6ca28d14c0cba955d8d599befb432594241fd74487c3696b5085"
     },
     {
       "path": "internal/redisstore/control_pin.go",
       "status": "M",
-      "sha256": "98ba4f06ebe0768ec56df8b14930e6276e59fbe4ef0fdcc43389483900bd3575"
+      "sha256": "2242b615fefcdf639b58c004dd92c31974fdc0d3a96b2c71b6771ee1cd51f10b"
     },
     {
       "path": "internal/redisstore/durability.go",
       "status": "M",
-      "sha256": "f6a24d8f19a3c60e5906e2c91ae26ff9e53e04fdc1d89225366f2915c2a25fff"
+      "sha256": "db741e8b4571dad72cd3a08cf8ac03676e897642c43f1ab133f4e36ef8cca31c"
     },
     {
       "path": "internal/redisstore/durability_test.go",

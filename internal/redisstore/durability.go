@@ -185,7 +185,7 @@ func (p *ClusterPin) handleResolveFailure(ctx context.Context, key, lastAddr str
 }
 
 func (p *ClusterPin) handleWaitAOFErr(ctx context.Context, err error) error {
-	if isClusterReloadError(err) {
+	if ctx.Err() == nil && isClusterReloadError(err) {
 		p.reloadState(ctx)
 	}
 	return err
@@ -250,10 +250,12 @@ func (p *ClusterPin) classifyPreExecRetry(ctx context.Context, key, targetAddr s
 			}
 			return "", "", true, true
 		}
-		p.reloadState(ctx)
+		if ctx.Err() == nil {
+			p.reloadState(ctx)
+		}
 		return "", "", false, false
 	}
-	if isClusterReloadError(err) {
+	if ctx.Err() == nil && isClusterReloadError(err) {
 		p.reloadState(ctx)
 	}
 	return "", "", false, false

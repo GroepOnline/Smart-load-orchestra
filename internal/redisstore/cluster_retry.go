@@ -70,11 +70,14 @@ func isDialError(err error) bool {
 }
 
 func isRetryableClusterError(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
 	if errors.Is(err, redis.ErrClosed) || isDialError(err) {
 		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return false
 	}
 	return isClusterStateProtocolError(err)
 }
@@ -91,11 +94,18 @@ func isClusterStateProtocolError(err error) bool {
 // isClusterReloadError reports whether an error indicates a stale topology or
 // broken node connection where triggering ReloadState helps subsequent calls.
 func isClusterReloadError(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
 	if errors.Is(err, redis.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return false
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) {

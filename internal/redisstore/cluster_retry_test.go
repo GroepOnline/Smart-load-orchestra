@@ -2,6 +2,8 @@ package redisstore
 
 import (
 	"context"
+	"errors"
+	"net"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -303,4 +305,188 @@ func TestMasterAddrForShards(t *testing.T) {
 	if got := shardNodeAddr(redis.Node{Endpoint: "10.0.0.1", Port: 0}, false); got != "" {
 		t.Fatalf("zero port=%q, want empty", got)
 	}
+}
+
+func TestClusterErrorClassificationDialTimeout(t *testing.T) {
+	dialTimeout := &net.OpError{Op: "dial", Net: "tcp", Err: context.DeadlineExceeded}
+	if !isRetryableClusterError(dialTimeout) {
+		t.Fatal("isRetryableClusterError(dial timeout)=false, want true")
+	}
+	if !isClusterReloadError(dialTimeout) {
+		t.Fatal("isClusterReloadError(dial timeout)=false, want true")
+	}
+
+	readTimeout := &net.OpError{Op: "read", Net: "tcp", Err: context.DeadlineExceeded}
+	if isRetryableClusterError(readTimeout) {
+		t.Fatal("isRetryableClusterError(read timeout)=true, want false (non-idempotent write safety)")
+	}
+	if !isClusterReloadError(readTimeout) {
+		t.Fatal("isClusterReloadError(read timeout)=false, want true")
+	}
+
+	dialCanceled := &net.OpError{Op: "dial", Net: "tcp", Err: context.Canceled}
+	if isRetryableClusterError(dialCanceled) || isClusterReloadError(dialCanceled) {
+		t.Fatal("dial context.Canceled must not retry or reload")
+	}
+	if isRetryableClusterError(context.DeadlineExceeded) || isClusterReloadError(context.DeadlineExceeded) {
+		t.Fatal("bare context.DeadlineExceeded must not retry or reload")
+	}
+}
+
+// TestClusterPinDialTimeoutBlackholedPrimary verifies that a per-dial
+// *net.OpError{Op:"dial", Err:context.DeadlineExceeded} against a dead or
+// blackholed primary reloads topology and retries while the caller context is
+// alive (for both Run and ScanSlot), whereas a genuinely expired caller context
+// stops retrying immediately.
+func TestClusterPinDialTimeoutBlackholedPrimary(t *testing.T) {
+	ctx := context.Background()
+	healthySrv := newFakeServer(t)
+
+	clock := newTestClock()
+	seedEnv := &env{fake: healthySrv, clock: clock}
+	seedEnv.seedSystem(t, "p1", "s1", "online")
+	seedEnv.seedAttempt(t, "p1", "a1", "offered", "cd")
+
+	base, _ := TenantKey("ctl-dial")
+	concKey := base + ":conc:one"
+	healthySrv.mu.Lock()
+	healthySrv.hash(concKey)["holder"] = "job-1"
+	healthySrv.waitAOF = func(local, replicas int, _ int64) []int64 {
+		return []int64{int64(local), int64(replicas)}
+	}
+	healthySrv.mu.Unlock()
+
+	const blackholedAddr = "192.0.2.1:6379"
+	newBlackholedClient := func(t *testing.T, dialFn func(context.Context, string, string) (net.Conn, error)) *redis.Client {
+		t.Helper()
+		c := redis.NewClient(&redis.Options{
+			Addr:                     blackholedAddr,
+			MaxRetries:               -1,
+			DialerRetries:            1,
+			Dialer:                   dialFn,
+			MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
+		})
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+
+	t.Run("Run recovers from dial timeout with live caller context", func(t *testing.T) {
+		var dialAttempts, reloads atomic.Int32
+		deadClient := newBlackholedClient(t, func(context.Context, string, string) (net.Conn, error) {
+			dialAttempts.Add(1)
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: context.DeadlineExceeded}
+		})
+		healthyClient := newClient(t, healthySrv.addr)
+		resolver := &switchableResolver{master: deadClient}
+		pin := &ClusterPin{
+			resolver: resolver,
+			reload: func(context.Context) {
+				reloads.Add(1)
+				resolver.setMaster(healthyClient)
+			},
+			maxRedirectCap: 2,
+			backoff:        func(int) time.Duration { return time.Millisecond },
+		}
+		store, err := NewStore(pin, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runEnv := &env{fake: healthySrv, store: store, clock: clock}
+		fence, _, err := runEnv.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "", Pin{Local: 1, Timeout: time.Second})
+		if err != nil {
+			t.Fatalf("Run after dial timeout: %v", err)
+		}
+		if fence != 1 {
+			t.Fatalf("fence=%d, want 1", fence)
+		}
+		if got := dialAttempts.Load(); got != 1 {
+			t.Fatalf("dead primary dial attempts=%d, want 1", got)
+		}
+		if got := reloads.Load(); got != 1 {
+			t.Fatalf("reloads=%d, want 1", got)
+		}
+	})
+
+	t.Run("ScanSlot recovers from dial timeout with live caller context", func(t *testing.T) {
+		var dialAttempts, reloads atomic.Int32
+		deadClient := newBlackholedClient(t, func(context.Context, string, string) (net.Conn, error) {
+			dialAttempts.Add(1)
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: context.DeadlineExceeded}
+		})
+		healthyClient := newClient(t, healthySrv.addr)
+		resolver := &switchableResolver{master: deadClient}
+		pin := &ClusterPin{
+			resolver: resolver,
+			reload: func(context.Context) {
+				reloads.Add(1)
+				resolver.setMaster(healthyClient)
+			},
+			maxRedirectCap: 2,
+			backoff:        func(int) time.Duration { return time.Millisecond },
+		}
+		got, err := pin.ScanSlot(ctx, base, base+":conc:*", 10)
+		if err != nil {
+			t.Fatalf("ScanSlot after dial timeout: %v", err)
+		}
+		if len(got) != 1 || got[0] != concKey {
+			t.Fatalf("ScanSlot=%v, want [%s]", got, concKey)
+		}
+		if got := dialAttempts.Load(); got != 1 {
+			t.Fatalf("dead primary dial attempts=%d, want 1", got)
+		}
+		if got := reloads.Load(); got != 1 {
+			t.Fatalf("reloads=%d, want 1", got)
+		}
+	})
+
+	t.Run("Run and ScanSlot stop retrying when caller context expires", func(t *testing.T) {
+		var runDials, runReloads atomic.Int32
+		expRunCtx, cancelRun := context.WithTimeout(ctx, 5*time.Millisecond)
+		defer cancelRun()
+		runDeadClient := newBlackholedClient(t, func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+			runDials.Add(1)
+			<-dialCtx.Done()
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: dialCtx.Err()}
+		})
+		runPin := &ClusterPin{
+			resolver:       &switchableResolver{master: runDeadClient},
+			reload:         func(context.Context) { runReloads.Add(1) },
+			maxRedirectCap: 3,
+			backoff:        func(int) time.Duration { return time.Millisecond },
+		}
+		key, _ := PoolCtrKey("p1")
+		if _, err := runPin.Run(expRunCtx, ClaimAttempt, []string{key}, nil, Pin{}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Run expired ctx err=%v, want context.DeadlineExceeded", err)
+		}
+		if got := runDials.Load(); got != 1 {
+			t.Fatalf("Run expired ctx dial attempts=%d, want 1", got)
+		}
+		if got := runReloads.Load(); got != 0 {
+			t.Fatalf("Run expired ctx reloads=%d, want 0", got)
+		}
+
+		var scanDials, scanReloads atomic.Int32
+		expScanCtx, cancelScan := context.WithTimeout(ctx, 5*time.Millisecond)
+		defer cancelScan()
+		scanDeadClient := newBlackholedClient(t, func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+			scanDials.Add(1)
+			<-dialCtx.Done()
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: dialCtx.Err()}
+		})
+		scanPin := &ClusterPin{
+			resolver:       &switchableResolver{master: scanDeadClient},
+			reload:         func(context.Context) { scanReloads.Add(1) },
+			maxRedirectCap: 3,
+			backoff:        func(int) time.Duration { return time.Millisecond },
+		}
+		if _, err := scanPin.ScanSlot(expScanCtx, base, base+":conc:*", 10); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("ScanSlot expired ctx err=%v, want context.DeadlineExceeded", err)
+		}
+		if got := scanDials.Load(); got != 1 {
+			t.Fatalf("ScanSlot expired ctx dial attempts=%d, want 1", got)
+		}
+		if got := scanReloads.Load(); got != 0 {
+			t.Fatalf("ScanSlot expired ctx reloads=%d, want 0", got)
+		}
+	})
 }
