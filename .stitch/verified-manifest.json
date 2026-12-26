@@ -7,11 +7,21 @@
   "base_ref": "origin/main",
   "base_sha": "0a67aab6973739305496f25963a18278bb59a489",
   "base_tree_sha": "257d7cda5756e72adf87822445324f3871fefc5e",
-  "diff_digest_sha256": "12860ac34f9905641d8d2b050cbff54d07383412690f01b053ed2a2661897955",
+  "diff_digest_sha256": "4e5b1bde26713302186ce4e304365a47282f546330eadad44bf8bfbfaf149c62",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
+    {
+      "path": "docs/ci03/outcome-state-contract.md",
+      "status": "M",
+      "sha256": "e79159d87427d0366dbec81f9a1dc4d2e872b62910a80ce59c1d2c04f3159e96"
+    },
+    {
+      "path": "docs/runbooks/operator-cli.md",
+      "status": "M",
+      "sha256": "a1ba221432fd5916f4d5a04b150860f6424242a9cbea2dd398cf35a552cdbbc8"
+    },
     {
       "path": "internal/runtime/artifacts.go",
       "status": "M",
@@ -20,7 +30,32 @@
     {
       "path": "internal/runtime/cleanup.go",
       "status": "A",
-      "sha256": "8da6ca4240bca45056080f6eccdf822dd251ad137a9d0926301ccd16449e2d52"
+      "sha256": "e55508fa5e102a6f56c12cc93b9f1f4c8587ba6f6b4762e1ec341e3d2479c095"
+    },
+    {
+      "path": "internal/runtime/cleanup_chmod_linux.go",
+      "status": "A",
+      "sha256": "05650e552b2a28fa0b890ed882f91a2fd23cdf2145e56167db9f04d9e56851bb"
+    },
+    {
+      "path": "internal/runtime/cleanup_chmod_other.go",
+      "status": "A",
+      "sha256": "6ceaeb7ff7c6b474bd43d5d6874dc44990561b8135a73919fc37f15462d08367"
+    },
+    {
+      "path": "internal/runtime/cleanup_lock_other.go",
+      "status": "A",
+      "sha256": "a4e8c3f4df6aa48059e3ace3b49ab09c5e12902fbe8dffd6d6d9591f4b6487ee"
+    },
+    {
+      "path": "internal/runtime/cleanup_lock_unix.go",
+      "status": "A",
+      "sha256": "cc6c342a23c8f2ad5f8523ed5e669b6be22687ef1f44ea1c21e6e692399d0059"
+    },
+    {
+      "path": "internal/runtime/cleanup_test.go",
+      "status": "A",
+      "sha256": "5ee588e2c32a4fba3f9a16774c7d6eb1a7ed6083a59992a40d59b0fe071d5942"
     },
     {
       "path": "internal/runtime/daemon.go",
@@ -30,17 +65,17 @@
     {
       "path": "internal/runtime/materialize.go",
       "status": "M",
-      "sha256": "9071634d71cb8bcbf8385cf34b10c484a5ba152e40715265219c0eda03935ed6"
+      "sha256": "66756249c13d601dc64b16b35c3013ee65fedc5b24b9c4667d31bec1ab90e001"
     },
     {
       "path": "internal/runtime/materialize_checkout.go",
       "status": "M",
-      "sha256": "b70b30b09f663e4281aca88ce639c5881429b05b3ea81b62166e093ffd990d92"
+      "sha256": "679b74d137d40dbc851a01b0220ace27b976fe721f75ddbb9fad9b9984a6e933"
     },
     {
       "path": "internal/runtime/materialize_test.go",
       "status": "M",
-      "sha256": "fc56709762639b4811eb83a5380c1cf8ab97ef310e90ca12040ea3b8e8c2fff2"
+      "sha256": "3370cd65186c8c81701af1650e2232742b1e0838c3d33c6566f3a991a312576c"
     },
     {
       "path": "internal/runtime/prepare.go",
