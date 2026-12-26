@@ -428,6 +428,9 @@ func TestRemoveAllWritableDeletesReadOnlyAndUnreadableTreesWithoutChmoddingSymli
 	if err := os.WriteFile(outsideFile, []byte("keep-readonly\n"), 0o444); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(outsideFile, 0o444); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = os.Chmod(outsideFile, 0o600) })
 
 	outsideDir := filepath.Join(outsideRoot, "host-dir")
