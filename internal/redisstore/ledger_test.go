@@ -33,7 +33,7 @@ func TestBudgetSettleIndexesAndPrunesWithIdempotencyWindow(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
 	env.seedBudget(t, "b1", 10000)
-	if err := env.store.SetLedgerRetention(LedgerRetentionConfig{
+	if err := env.entities.SetLedgerRetention(LedgerRetentionConfig{
 		MaxEntries:   3,
 		MinRetention: 60 * time.Second,
 	}); err != nil {
@@ -51,10 +51,10 @@ func TestBudgetSettleIndexesAndPrunesWithIdempotencyWindow(t *testing.T) {
 
 	settle := func(id string, units int64) (bool, int64) {
 		t.Helper()
-		if _, _, err := env.store.BudgetReserve(ctx, "b1", id, units, time.Minute, Pin{}); err != nil {
+		if _, _, err := env.reserveWithTTL(ctx, "b1", id, units, time.Minute); err != nil {
 			t.Fatalf("reserve %s: %v", id, err)
 		}
-		applied, spent, err := env.store.BudgetSettle(ctx, "b1", id, units, Pin{})
+		applied, spent, err := env.entities.SettleBudget(ctx, "b1", id, units)
 		if err != nil {
 			t.Fatalf("settle %s: %v", id, err)
 		}
@@ -82,7 +82,7 @@ func TestBudgetSettleIndexesAndPrunesWithIdempotencyWindow(t *testing.T) {
 	}
 
 	// Idempotent replay of r1 must not double-charge spent or duplicate index entries.
-	applied, spent, err := env.store.BudgetSettle(ctx, "b1", "r1", 10, Pin{})
+	applied, spent, err := env.entities.SettleBudget(ctx, "b1", "r1", 10)
 	if err != nil || applied || spent != 40 {
 		t.Fatalf("replay r1: applied=%v spent=%d err=%v, want false/40/nil", applied, spent, err)
 	}
@@ -118,7 +118,7 @@ func TestBudgetSettlePruningIsBoundedPerWrite(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
 	env.seedBudget(t, "b2", 100000)
-	if err := env.store.SetLedgerRetention(LedgerRetentionConfig{
+	if err := env.entities.SetLedgerRetention(LedgerRetentionConfig{
 		MaxEntries:   5,
 		MinRetention: 30 * time.Second,
 	}); err != nil {
@@ -137,10 +137,10 @@ func TestBudgetSettlePruningIsBoundedPerWrite(t *testing.T) {
 	// Accumulate 75 entries inside the retention window.
 	for i := range 75 {
 		id := fmt.Sprintf("r_%03d", i)
-		if _, _, err := env.store.BudgetReserve(ctx, "b2", id, 1, time.Minute, Pin{}); err != nil {
+		if _, _, err := env.reserveWithTTL(ctx, "b2", id, 1, time.Minute); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := env.store.BudgetSettle(ctx, "b2", id, 1, Pin{}); err != nil {
+		if _, _, err := env.entities.SettleBudget(ctx, "b2", id, 1); err != nil {
 			t.Fatal(err)
 		}
 		env.clock.Advance(10 * time.Millisecond)
@@ -151,10 +151,10 @@ func TestBudgetSettlePruningIsBoundedPerWrite(t *testing.T) {
 
 	// Advance past retention window and settle one more: at most 64 entries may be evicted in one call.
 	env.clock.Advance(40 * time.Second)
-	if _, _, err := env.store.BudgetReserve(ctx, "b2", "r_trigger_1", 1, time.Minute, Pin{}); err != nil {
+	if _, _, err := env.reserveWithTTL(ctx, "b2", "r_trigger_1", 1, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.store.BudgetSettle(ctx, "b2", "r_trigger_1", 1, Pin{}); err != nil {
+	if _, _, err := env.entities.SettleBudget(ctx, "b2", "r_trigger_1", 1); err != nil {
 		t.Fatal(err)
 	}
 	// 75 + 1 - 64 = 12 entries remaining after bounded batch of 64.
@@ -167,10 +167,10 @@ func TestBudgetSettlePruningIsBoundedPerWrite(t *testing.T) {
 
 	// Next settle evicts the remaining excess (12 + 1 - 5 = 8 old entries) down to MaxEntries=5.
 	env.clock.Advance(10 * time.Millisecond)
-	if _, _, err := env.store.BudgetReserve(ctx, "b2", "r_trigger_2", 1, time.Minute, Pin{}); err != nil {
+	if _, _, err := env.reserveWithTTL(ctx, "b2", "r_trigger_2", 1, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.store.BudgetSettle(ctx, "b2", "r_trigger_2", 1, Pin{}); err != nil {
+	if _, _, err := env.entities.SettleBudget(ctx, "b2", "r_trigger_2", 1); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(env.fake.zsets[idxKey]); got != 5 {
@@ -238,6 +238,10 @@ func TestSetLedgerRetentionConcurrentSettle(t *testing.T) {
 				MaxEntries:   int64(10 + i),
 				MinRetention: time.Duration(i) * time.Second,
 			})
+			_ = env.entities.SetLedgerRetention(LedgerRetentionConfig{
+				MaxEntries:   int64(10 + i),
+				MinRetention: time.Duration(i) * time.Second,
+			})
 			_ = entities.SetLedgerRetention(LedgerRetentionConfig{
 				MaxEntries:   int64(10 + i),
 				MinRetention: time.Duration(i) * time.Second,
@@ -248,11 +252,11 @@ func TestSetLedgerRetentionConcurrentSettle(t *testing.T) {
 		defer wg.Done()
 		for i := range iterations {
 			id := fmt.Sprintf("s_%d", i)
-			if _, _, err := env.store.BudgetReserve(ctx, "b_race", id, 1, time.Minute, Pin{}); err != nil {
+			if _, _, err := env.reserveWithTTL(ctx, "b_race", id, 1, time.Minute); err != nil {
 				t.Errorf("reserve %s: %v", id, err)
 				return
 			}
-			if _, _, err := env.store.BudgetSettle(ctx, "b_race", id, 1, Pin{}); err != nil {
+			if _, _, err := env.entities.SettleBudget(ctx, "b_race", id, 1); err != nil {
 				t.Errorf("settle %s: %v", id, err)
 				return
 			}

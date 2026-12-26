@@ -124,11 +124,22 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
 	execStore := a14Store(t, execClient, clock)
 	controlStore := a14Store(t, controlClient, clock)
-	relayStore := a14Store(t, relayClient, clock)
 	pin := a14Pin()
 	entityStore, err := redisstore.NewEntityStore(redisstore.NewClusterPin(controlClient), clock, pin)
 	if err != nil {
 		t.Fatal(err)
+	}
+	relayEntityStore, err := redisstore.NewEntityStore(redisstore.NewClusterPin(relayClient), clock, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaseExp := func(ttl time.Duration) int64 {
+		t.Helper()
+		exp, err := execStore.LeaseExpiryMs(ttl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return exp
 	}
 
 	const poolID = "pa14"
@@ -155,11 +166,11 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	if err := admin.HSet(ctx, attNilFence, "state", "claimed", "sys", sysID, "lease_exp", clock.now.Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptNilFence, 1, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "missing fence", "", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+	if err := execStore.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, sysID, attemptNilFence, 1, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "missing fence", "", 1, nil, nil, "", pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("missing-fence complete error = %v, want ErrFenceMismatch", err)
 	}
 
-	fence, expiry, err := execStore.ClaimAttempt(ctx, poolID, sysID, attemptA, 20*time.Second, pin)
+	fence, expiry, err := execStore.ClaimAttemptWithRecoveryAt(ctx, poolID, sysID, attemptA, leaseExp(20*time.Second), "", pin)
 	requireNoCrossSlot(t, err)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
@@ -171,14 +182,14 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	if err := admin.HSet(ctx, sys, "status", "paused").Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := execStore.RenewLease(ctx, poolID, sysID, attemptA, fence, 30*time.Second, pin); !errors.Is(err, redisstore.ErrSystemNotOnline) {
+	if _, err := execStore.RenewLeaseAt(ctx, poolID, sysID, attemptA, fence, leaseExp(30*time.Second), pin); !errors.Is(err, redisstore.ErrSystemNotOnline) {
 		t.Fatalf("paused renew error = %v, want ErrSystemNotOnline", err)
 	}
 	if err := admin.HSet(ctx, sys, "status", "online").Err(); err != nil {
 		t.Fatal(err)
 	}
 	clock.now = clock.now.Add(time.Second)
-	renewed, err := execStore.RenewLease(ctx, poolID, sysID, attemptA, fence, 30*time.Second, pin)
+	renewed, err := execStore.RenewLeaseAt(ctx, poolID, sysID, attemptA, fence, leaseExp(30*time.Second), pin)
 	requireNoCrossSlot(t, err)
 	if err != nil {
 		t.Fatalf("renew: %v", err)
@@ -186,10 +197,10 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	if renewed != clock.now.Add(30*time.Second).UnixMilli() {
 		t.Fatalf("renew expiry = %d", renewed)
 	}
-	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptA, fence+1, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "wrong fence", "", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+	if err := execStore.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, sysID, attemptA, fence+1, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "wrong fence", "", 1, nil, nil, "", pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("stale complete error = %v, want ErrFenceMismatch", err)
 	}
-	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptA, fence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "proof", "", 1, pin); err != nil {
+	if err := execStore.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, sysID, attemptA, fence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "proof", "", 1, nil, nil, "", pin); err != nil {
 		t.Fatalf("complete: %v", err)
 	}
 	if state, err := admin.HGet(ctx, attA, "state").Result(); err != nil || state != "succeeded" {
@@ -197,7 +208,7 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	}
 
 	clock.now = clock.now.Add(time.Second)
-	fenceB, _, err := execStore.ClaimAttempt(ctx, poolID, sysID, attemptB, time.Second, pin)
+	fenceB, _, err := execStore.ClaimAttemptWithRecoveryAt(ctx, poolID, sysID, attemptB, leaseExp(time.Second), "", pin)
 	if err != nil {
 		t.Fatalf("claim expiring attempt: %v", err)
 	}
@@ -210,7 +221,7 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	if len(reaped) != 1 || reaped[0] != attemptB {
 		t.Fatalf("reaped = %v, want [%s]", reaped, attemptB)
 	}
-	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptB, fenceB, redisstore.OutcomeFailed, domain.OutcomeClassFailed, "stale holder", "", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+	if err := execStore.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, sysID, attemptB, fenceB, redisstore.OutcomeFailed, domain.OutcomeClassFailed, "stale holder", "", 1, nil, nil, "", pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("reaped stale complete error = %v, want ErrFenceMismatch", err)
 	}
 
@@ -276,7 +287,7 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	if err := admin.HSet(ctx, budget, "limit", 100, "spent", 0, "reserved", 0).Err(); err != nil {
 		t.Fatal(err)
 	}
-	reserved, remaining, err := controlStore.BudgetReserve(ctx, budgetID, "resv-release", 40, time.Minute, pin)
+	reserved, remaining, err := entityStore.ReserveBudget(ctx, budgetID, "resv-release", 40, clock.now.Add(time.Minute).UnixMilli())
 	requireNoCrossSlot(t, err)
 	if err != nil || reserved != 40 || remaining != 60 {
 		t.Fatalf("reserve = %d/%d, %v", reserved, remaining, err)
@@ -289,18 +300,18 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("release replay = %v, %v", ok, err)
 	}
-	if _, _, err := controlStore.BudgetReserve(ctx, budgetID, "resv-settle", 30, time.Minute, pin); err != nil {
+	if _, _, err := entityStore.ReserveBudget(ctx, budgetID, "resv-settle", 30, clock.now.Add(time.Minute).UnixMilli()); err != nil {
 		t.Fatalf("reserve settle: %v", err)
 	}
-	applied, spent, err := relayStore.BudgetSettle(ctx, budgetID, "resv-settle", 25, pin)
+	applied, spent, err := relayEntityStore.SettleBudget(ctx, budgetID, "resv-settle", 25)
 	if err != nil || !applied || spent != 25 {
 		t.Fatalf("settle = %v/%d, %v", applied, spent, err)
 	}
-	applied, spent, err = relayStore.BudgetSettle(ctx, budgetID, "resv-settle", 25, pin)
+	applied, spent, err = relayEntityStore.SettleBudget(ctx, budgetID, "resv-settle", 25)
 	if err != nil || applied || spent != 25 {
 		t.Fatalf("settle replay = %v/%d, %v", applied, spent, err)
 	}
-	if _, _, err := controlStore.BudgetReserve(ctx, budgetID, "resv-expire", 10, time.Second, pin); err != nil {
+	if _, _, err := entityStore.ReserveBudget(ctx, budgetID, "resv-expire", 10, clock.now.Add(time.Second).UnixMilli()); err != nil {
 		t.Fatalf("reserve expire: %v", err)
 	}
 	clock.now = clock.now.Add(2 * time.Second)
@@ -672,14 +683,18 @@ func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
 	if err := control.HSet(ctx, attKey, "state", "offered", "kind", "ci", "lease_exp", clock.now.Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
-	fence, expiry, err := execStore.ClaimAttempt(ctx, poolID, system.ID, attemptID, 20*time.Second, pin)
+	bootstrapExp, err := execStore.LeaseExpiryMs(20 * time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence, expiry, err := execStore.ClaimAttemptWithRecoveryAt(ctx, poolID, system.ID, attemptID, bootstrapExp, "", pin)
 	if err != nil {
 		t.Fatalf("claim imported system attempt: %v", err)
 	}
 	if expiry != clock.now.Add(20*time.Second).UnixMilli() {
 		t.Fatalf("ARGV-derived lease expiry = %d", expiry)
 	}
-	if err := execStore.CompleteAttempt(ctx, poolID, system.ID, attemptID, fence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "bootstrap proof", "", 1, pin); err != nil {
+	if err := execStore.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, system.ID, attemptID, fence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "bootstrap proof", "", 1, nil, nil, "", pin); err != nil {
 		t.Fatalf("complete imported system attempt: %v", err)
 	}
 }
