@@ -199,29 +199,41 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 func (i *Introspector) introspect(ctx context.Context, token string, extraDenylist *RevocationDenylist) (*Principal, error) {
 	ctx, cancel := context.WithTimeout(ctx, i.cfg.Timeout)
 	defer cancel()
-	req, err := i.buildRequest(ctx, token)
+	parsed, err := i.fetchIntrospection(ctx, token)
 	if err != nil {
 		return nil, err
 	}
+	return i.principalFromIntrospection(parsed, extraDenylist)
+}
+
+func (i *Introspector) fetchIntrospection(ctx context.Context, token string) (introspectionResponse, error) {
+	req, err := i.buildRequest(ctx, token)
+	if err != nil {
+		return introspectionResponse{}, err
+	}
 	res, err := i.cfg.Client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
+		return introspectionResponse{}, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return nil, fmt.Errorf("%w: endpoint answered %s", ErrIntrospectionUnavailable, res.Status)
+		return introspectionResponse{}, fmt.Errorf("%w: endpoint answered %s", ErrIntrospectionUnavailable, res.Status)
 	}
 	payload, err := io.ReadAll(io.LimitReader(res.Body, i.cfg.MaxBodyBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
+		return introspectionResponse{}, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
 	}
 	if int64(len(payload)) > i.cfg.MaxBodyBytes {
-		return nil, fmt.Errorf("%w: response exceeds configured byte limit", ErrIntrospectionUnavailable)
+		return introspectionResponse{}, fmt.Errorf("%w: response exceeds configured byte limit", ErrIntrospectionUnavailable)
 	}
 	var parsed introspectionResponse
 	if err := json.Unmarshal(payload, &parsed); err != nil {
-		return nil, fmt.Errorf("%w: malformed response", ErrIntrospectionUnavailable)
+		return introspectionResponse{}, fmt.Errorf("%w: malformed response", ErrIntrospectionUnavailable)
 	}
+	return parsed, nil
+}
+
+func (i *Introspector) principalFromIntrospection(parsed introspectionResponse, extraDenylist *RevocationDenylist) (*Principal, error) {
 	if !parsed.Active {
 		return nil, ErrTokenInactive
 	}
@@ -237,8 +249,7 @@ func (i *Introspector) introspect(ctx context.Context, token string, extraDenyli
 	if len(i.allowedAudiences) > 0 && !hasAllowedAudience(aud, i.allowedAudiences) {
 		return nil, fmt.Errorf("%w: introspection audience mismatch", ErrToken)
 	}
-	if isIntrospectedTokenRevoked(i.cfg.Denylist, subject, parsed.JTI, parsed.SID) ||
-		(extraDenylist != nil && extraDenylist != i.cfg.Denylist && isIntrospectedTokenRevoked(extraDenylist, subject, parsed.JTI, parsed.SID)) {
+	if i.isRevoked(extraDenylist, subject, parsed.JTI, parsed.SID) {
 		return nil, fmt.Errorf("%w: token or subject revoked", ErrTokenRevoked)
 	}
 	return &Principal{
@@ -248,6 +259,16 @@ func (i *Introspector) introspect(ctx context.Context, token string, extraDenyli
 		Method:    MethodIntrospection,
 		ExpiresAt: expiresAt,
 	}, nil
+}
+
+func (i *Introspector) isRevoked(extraDenylist *RevocationDenylist, subject, jti, sid string) bool {
+	if isIntrospectedTokenRevoked(i.cfg.Denylist, subject, jti, sid) {
+		return true
+	}
+	if extraDenylist == nil || extraDenylist == i.cfg.Denylist {
+		return false
+	}
+	return isIntrospectedTokenRevoked(extraDenylist, subject, jti, sid)
 }
 
 func isIntrospectedTokenRevoked(denylist *RevocationDenylist, subject, jti, sid string) bool {
