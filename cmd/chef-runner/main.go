@@ -592,8 +592,12 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
-	ctx, stop := oneShotSignalContext(context.Background())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 	if discover {
 		conn, err := client.OpenOfferChannel(ctx)
 		if err != nil {
