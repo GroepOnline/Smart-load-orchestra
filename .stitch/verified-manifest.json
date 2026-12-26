@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "186a74dc09897d6ab3fc68fcae3a9ed91bc6a1e6",
-  "base_tree_sha": "7b9eab8b4788863c6a1a1abaf7aee8a1ef5cf4ce",
-  "diff_digest_sha256": "3fe2270ee98b5b0b7ab7c5b958ac54f8f4791fcebf370db8762123bffc6e98ce",
+  "base_sha": "1a91efa492f2b32c37b2b4fb8965d770eb37b094",
+  "base_tree_sha": "fe041f7381f28fff68b46d79f5c3ac402c75c84c",
+  "diff_digest_sha256": "3cf020f5d8d71c253ede814c98aec4555ed81bdd9e20ab80ca99f63c1e59b2e8",
   "checks": [
     "verify-gate"
   ],
@@ -140,7 +140,7 @@
     {
       "path": "docs/runbooks/operator-cli.md",
       "status": "M",
-      "sha256": "09b95402078dda042aa590cd4d0357d486b7cabe312f71cc1640325e601ca2d3"
+      "sha256": "63fc9b29fb4ceed52a72d8afd8762dc66e38d15d16c9fb3eaf1e048dafdb69a2"
     },
     {
       "path": "internal/auth/credstore.go",
