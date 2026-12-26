@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "2523ba22b3a058c8613ed244745a0029e21be619",
   "base_tree_sha": "36daaab173ad7f936cb6cc963e758110febe5c1d",
-  "diff_digest_sha256": "096469ac318bf0450381d925e8ad09966e134b3e4932cb831ee318ede4156f05",
+  "diff_digest_sha256": "0583076293703d95398769926ea0f4f24116ea7c13d7d2fc63d5175dbcb5de80",
   "checks": [
     "verify-gate"
   ],
@@ -155,7 +155,7 @@
     {
       "path": "cmd/chef-runner/artifacts_e2e_test.go",
       "status": "A",
-      "sha256": "a05dfc7520fc4eea6945e85068d2b4159703f8f666697a544b39640deece12bf"
+      "sha256": "47d3070f4dc3391e9cda8e360ce9f09223472b8ac99d5c5ac6624f659abc6157"
     },
     {
       "path": "cmd/chef-runner/attempt.go",

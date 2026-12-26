@@ -277,7 +277,7 @@ func TestRunnerArtifactUploadAndTelemetryDownloadE2E(t *testing.T) {
 
 	env := domain.Envelope{SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
 	sysRaw, _ := json.Marshal(domain.System{Envelope: domain.Envelope{ID: sysID, SchemaVersion: env.SchemaVersion, Revision: 1, CreatedAt: now, UpdatedAt: now}, PoolID: poolID, Status: domain.SystemOnline})
-	jobRaw, _ := json.Marshal(domain.Job{Envelope: domain.Envelope{ID: jobID, SchemaVersion: env.SchemaVersion, Revision: 1, CreatedAt: now, UpdatedAt: now}, TenantID: tenantID, TrustTier: "trusted", State: domain.JobSucceeded})
+	jobRaw, _ := json.Marshal(domain.Job{Envelope: domain.Envelope{ID: jobID, SchemaVersion: env.SchemaVersion, Revision: 1, CreatedAt: now, UpdatedAt: now}, TenantID: tenantID, PoolID: poolID, TrustTier: "trusted", State: domain.JobSucceeded})
 	attRaw, _ := json.Marshal(domain.Attempt{Envelope: domain.Envelope{ID: attID, SchemaVersion: env.SchemaVersion, Revision: 1, CreatedAt: now, UpdatedAt: now}, JobID: jobID, SystemID: sysID, State: domain.AttemptSucceeded})
 
 	telSvc, err := telemetryapi.NewService(telemetryapi.Config{
