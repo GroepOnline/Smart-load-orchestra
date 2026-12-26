@@ -208,29 +208,47 @@ func (t *transport) catchUpAndAttach(
 			if wasTruncated {
 				coversPrefix = false
 			}
-			var err error
-			lastID, err = writeBatch(page.Items, lastID, true)
-			if err != nil {
-				return nil, lastID, false
-			}
 		}
 		if page.Next != "" {
+			if len(page.Items) > 0 {
+				var err error
+				lastID, err = writeBatch(page.Items, lastID, true)
+				if err != nil {
+					return nil, lastID, false
+				}
+			}
 			lastID = page.Next
 			continue
 		}
-		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(lastID, recent, seenIDs, coversPrefix, scannedFromStart)
+		candidateLastID := lastID
+		for _, ev := range page.Items {
+			if ev.ID != "" && (candidateLastID == "" || compareEventIDs(ev.ID, candidateLastID) > 0) {
+				candidateLastID = ev.ID
+			}
+		}
+		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(candidateLastID, recent, seenIDs, coversPrefix, scannedFromStart)
 		if err != nil {
 			return nil, lastID, false
 		}
 		if needsMore {
+			if len(page.Items) > 0 {
+				if lastID, err = writeBatch(page.Items, lastID, true); err != nil {
+					return nil, lastID, false
+				}
+			}
 			attachAttempts++
 			if attachAttempts >= maxCatchUpAttachAttempts {
 				return nil, lastID, false
 			}
 			continue
 		}
-		lastID, err = writeBatch(bridge, lastID, false)
-		if err != nil {
+		if len(page.Items) > 0 {
+			if lastID, err = writeBatch(page.Items, lastID, true); err != nil {
+				sub.Unsubscribe()
+				return nil, lastID, false
+			}
+		}
+		if lastID, err = writeBatch(bridge, lastID, false); err != nil {
 			sub.Unsubscribe()
 			return nil, lastID, false
 		}
