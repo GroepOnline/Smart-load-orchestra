@@ -106,7 +106,7 @@ func TestControlledRepeatShadowMeasurementEndToEnd(t *testing.T) {
 	scenario := localEvidencePushScenario()
 	runnerBin := harness.BuildRunner(t)
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	harness.ActivateDrainedJobConcurrencyIdentityCutover(t, valkeyAddr)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithTimingAndNodeMode(t, valkeyAddr, 15000, 15000, "22.23.2", domain.DispatchShadow)
