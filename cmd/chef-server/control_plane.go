@@ -18,7 +18,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
@@ -174,6 +173,9 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	// be exactly 1; standalone runs legitimately have no replicas.
 	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
 		return fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
+	}
+	if err := controlILBPolicy(cfg).Validate(); err != nil {
+		return fmt.Errorf("control plane config ilb: %w", err)
 	}
 	return validateControlPlaneSecretsAndLedger(cfg)
 }
@@ -441,26 +443,6 @@ func startNodeReaperMaintenance(ctx context.Context, logger *slog.Logger, handle
 			}
 		}
 	}()
-}
-
-func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {
-	return ilb.PolicyConfig{
-		EWMADecay: cfg.ILB.EWMADecay, PeakDecay: cfg.ILB.PeakDecay, UCB1Mu: cfg.ILB.UCB1Mu,
-		DiscountGamma: cfg.ILB.DiscountGamma,
-		Weights: ilb.Weights{
-			Fit: cfg.ILB.Weights.Fit, Load: cfg.ILB.Weights.Load, Pressure: cfg.ILB.Weights.Pressure,
-			Latency: cfg.ILB.Weights.Latency, Health: cfg.ILB.Weights.Health, Cost: cfg.ILB.Weights.Cost,
-		},
-		PSILimits: ilb.PSILimits{
-			CPUAvg10: cfg.ILB.PSILimits.CPUAvg10MicroPct, MemoryAvg10: cfg.ILB.PSILimits.MemoryAvg10MicroPct,
-			IOAvg10: cfg.ILB.PSILimits.IOAvg10MicroPct, MaxAgeMs: cfg.ILB.PSILimits.MaxAgeMs,
-		},
-		MaxErrorStreak: cfg.ILB.MaxErrorStreak, ErrorStreakCooldownMs: cfg.ILB.ErrorStreakCooldownMS,
-		LatencySaturationMs: cfg.ILB.LatencySaturationMS, CostSaturationUnits: cfg.ILB.CostSaturationUnits,
-		FitSaturation: cfg.ILB.FitSaturation, TierHysteresis: cfg.ILB.TierHysteresis,
-		TopKPerBudget: cfg.ILB.TopKPerBudget, MaxBurstStartsPerMinute: cfg.ILB.MaxBurstStartsPerMinute,
-		SourceClassCaps: cfg.ILB.SourceClassCaps, MinEstimatedUnits: cfg.ILB.MinEstimatedUnits,
-	}
 }
 
 func planeVerifierFromEnv(plane string, cfg controlPlaneFile, maxTokenTTL time.Duration, denylist *auth.RevocationDenylist) (*auth.Verifier, auth.Doer, error) {

@@ -21,11 +21,15 @@ type dispatcherWebhookProber struct {
 func (p *dispatcherWebhookProber) ProbeWebhook(ctx context.Context, sub domain.WebhookDestination, deliveryID string, payload []byte) (controlsvc.WebhookProbeResult, error) {
 	start := time.Now()
 	res := p.dispatcher.Probe(ctx, webhook.Delivery{
-		ID:         deliveryID,
-		Endpoint:   sub.Endpoint,
-		EventType:  webhook.PingEventType,
-		Payload:    payload,
-		SecretRefs: sub.SecretRefs,
+		ID:            deliveryID,
+		Revision:      sub.Revision,
+		Endpoint:      sub.Endpoint,
+		EventType:     webhook.PingEventType,
+		Payload:       payload,
+		SecretRefs:    sub.SecretRefs,
+		Auth:          sub.Auth,
+		Headers:       sub.Headers,
+		SecretHeaders: sub.SecretHeaders,
 	})
 	out := controlsvc.WebhookProbeResult{
 		DeliveryID:      deliveryID,

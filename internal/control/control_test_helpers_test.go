@@ -2417,8 +2417,8 @@ func defaultTestConfig() Config {
 		JobCancellationMaxAttempts: 3,
 		ApprovalPolicy:             ApprovalPolicy{ReviewerScopes: []string{"control:approve"}},
 		ILBPolicy: ilb.PolicyConfig{
-			EWMADecay:         0.2,
-			PeakDecay:         0.1,
+			EWMADecay:         0.85,
+			PeakDecay:         0.95,
 			UCB1Mu:            0.5,
 			DiscountGamma:     0.95,
 			Weights:           ilb.Weights{Fit: 1, Load: 1, Pressure: 1, Latency: 1, Health: 1, Cost: 1},

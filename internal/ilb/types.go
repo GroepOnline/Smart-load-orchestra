@@ -145,7 +145,9 @@ func (p PolicyConfig) Validate() error {
 	return nil
 }
 
-// validateDecay checks the discount factors, which must lie strictly inside (0,1).
+// validateDecay checks the discount factors, which must lie strictly inside (0,1),
+// and ensures peak_decay >= ewma_decay so peak tracking does not forget faster
+// than base EWMA.
 func (p PolicyConfig) validateDecay() error {
 	for _, f := range []struct {
 		name string
@@ -158,6 +160,9 @@ func (p PolicyConfig) validateDecay() error {
 		if !(f.v > 0 && f.v < 1) {
 			return fmt.Errorf("%s must be in (0,1), got %v", f.name, f.v)
 		}
+	}
+	if p.PeakDecay < p.EWMADecay {
+		return fmt.Errorf("peak_decay (%v) must be >= ewma_decay (%v)", p.PeakDecay, p.EWMADecay)
 	}
 	return nil
 }
