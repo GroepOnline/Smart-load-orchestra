@@ -35,4 +35,8 @@ regexes = [
   # The test now uses a lower-entropy fixture, but the introducing commit remains in
   # pull-request patch ranges.
   '''explicit-500-k1''',
+  # A fake Idempotency-Key test fixture formerly used in internal/control/jobs_bulk_test.go.
+  # The test now uses a lower-entropy fixture, but the introducing commit remains in
+  # pull-request patch ranges.
+  '''k-long-utf8-reason''',
 ]

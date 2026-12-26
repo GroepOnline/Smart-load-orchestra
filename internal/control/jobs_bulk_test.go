@@ -98,7 +98,7 @@ func TestBulkJobValidationRejectsInvalidSelectors(t *testing.T) {
 		},
 		{
 			name: "multibyte reason too long",
-			opts: MutateOptions{IdempotencyKey: "k-long-utf8-reason"},
+			opts: MutateOptions{IdempotencyKey: "k-utf8-max"},
 			req:  BulkJobRequest{JobIDs: []string{id1}, Reason: strings.Repeat("é", maxBulkJobReasonLen+1)},
 			want: "reason must be at most",
 		},
