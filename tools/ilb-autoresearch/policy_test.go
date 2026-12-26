@@ -267,3 +267,32 @@ func TestLoadPolicyErrors(t *testing.T) {
 		t.Fatal("expected error for missing policy file")
 	}
 }
+
+func TestWritePolicyJSONRoundTrip(t *testing.T) {
+	cpPath := filepath.Join("..", "..", "configs", "control-plane.json")
+	pol, _, err := loadPolicy(cpPath)
+	if err != nil {
+		t.Fatalf("loadPolicy(%s) failed: %v", cpPath, err)
+	}
+
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "out", "best.json")
+	if err := writePolicyJSON(outPath, pol); err != nil {
+		t.Fatalf("writePolicyJSON failed: %v", err)
+	}
+	reloaded, _, err := loadPolicy(outPath)
+	if err != nil {
+		t.Fatalf("reload written policy failed: %v", err)
+	}
+	d1, err := policyDigest(pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, err := policyDigest(reloaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d1 != d2 {
+		t.Fatalf("round-trip digest mismatch: %s != %s", d1, d2)
+	}
+}
