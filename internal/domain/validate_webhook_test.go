@@ -149,6 +149,144 @@ func TestWebhookDestinationValidateAuthAndHeaders(t *testing.T) {
 				d.Headers = map[string]string{"X-Big": strings.Repeat("a", domain.MaxWebhookHeadersBytes)}
 			},
 		},
+		{
+			name: "crlf_in_auth_field",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:     domain.WebhookAuthModeStaticBearer,
+					TokenRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW\r\n",
+				}
+			},
+		},
+		{
+			name: "invalid_auth_mode",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{Mode: "basic"}
+			},
+		},
+		{
+			name: "client_credentials_empty_token_url",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:            domain.WebhookAuthModeClientCredentials,
+					ClientID:        "orch",
+					ClientSecretRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+				}
+			},
+		},
+		{
+			name: "client_credentials_empty_client_id",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:            domain.WebhookAuthModeClientCredentials,
+					TokenURL:        "https://auth.example.com/oauth/token",
+					ClientSecretRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+				}
+			},
+		},
+		{
+			name: "client_credentials_invalid_secret_ref",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:            domain.WebhookAuthModeClientCredentials,
+					TokenURL:        "https://auth.example.com/oauth/token",
+					ClientID:        "orch",
+					ClientSecretRef: "not-a-secret-ref",
+				}
+			},
+		},
+		{
+			name: "client_credentials_invalid_auth_method",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:                   domain.WebhookAuthModeClientCredentials,
+					TokenURL:               "https://auth.example.com/oauth/token",
+					ClientID:               "orch",
+					ClientSecretRef:        "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+					ClientSecretAuthMethod: "client_secret_jwt",
+				}
+			},
+		},
+		{
+			name: "client_credentials_forbidden_fields",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:            domain.WebhookAuthModeClientCredentials,
+					TokenURL:        "https://auth.example.com/oauth/token",
+					ClientID:        "orch",
+					ClientSecretRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+					PrivateKeyRef:   "sec_01ARZ3NDEKTSV4RRFFQ69G5FAX",
+				}
+			},
+		},
+		{
+			name: "private_key_jwt_non_https_token_url",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:          domain.WebhookAuthModePrivateKeyJWT,
+					TokenURL:      "http://auth.example.com/oauth/token",
+					ClientID:      "orch",
+					PrivateKeyRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+				}
+			},
+		},
+		{
+			name: "private_key_jwt_empty_client_id",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:          domain.WebhookAuthModePrivateKeyJWT,
+					TokenURL:      "https://auth.example.com/oauth/token",
+					PrivateKeyRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+				}
+			},
+		},
+		{
+			name: "private_key_jwt_invalid_key_ref",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:          domain.WebhookAuthModePrivateKeyJWT,
+					TokenURL:      "https://auth.example.com/oauth/token",
+					ClientID:      "orch",
+					PrivateKeyRef: "raw-pem",
+				}
+			},
+		},
+		{
+			name: "private_key_jwt_forbidden_fields",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:            domain.WebhookAuthModePrivateKeyJWT,
+					TokenURL:        "https://auth.example.com/oauth/token",
+					ClientID:        "orch",
+					PrivateKeyRef:   "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+					ClientSecretRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAX",
+				}
+			},
+		},
+		{
+			name: "static_bearer_invalid_token_ref",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:     domain.WebhookAuthModeStaticBearer,
+					TokenRef: "raw-bearer-token",
+				}
+			},
+		},
+		{
+			name: "too_many_headers",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Headers = make(map[string]string, domain.MaxWebhookHeaders+1)
+				for i := 0; i <= domain.MaxWebhookHeaders; i++ {
+					d.Headers["X-Header-"+strings.Repeat("a", i+1)] = "v"
+				}
+			},
+		},
+		{
+			name: "invalid_header_name_chars",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Headers = map[string]string{"X Bad Header": "v"}
+			},
+		},
 	}
 
 	for _, tc := range invalidCases {
