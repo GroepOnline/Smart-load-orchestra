@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "30d5aa2bf91732c232ce26866652f7a46c0d007f",
   "base_tree_sha": "27638d8fcc7c48dda3f2b57660673f51a4ec407e",
-  "diff_digest_sha256": "f07e22a13a3c87b95f86bbefafac205f89719b6a4684b768ea8ad603297b9ee9",
+  "diff_digest_sha256": "f485405f52e151cc9bfc43ef4f79d560b8f7ddcfb215f843549d55b2b6caaddc",
   "checks": [
     "domain-proof",
     "go-build",
@@ -16,25 +16,51 @@
     "gofmt",
     "govulncheck",
     "secret-hygiene",
+    "verify-cluster",
     "verify-lint",
     "verify-openapi",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
+      "path": "cmd/chef-bridge/dispatch.go",
+      "status": "M",
+      "sha256": "448367838671c6d0c3dda0fafd61183b296332d0df0e85e1a9a5155fd458d778"
+    },
+    {
+      "path": "cmd/chef-bridge/tokensource_test.go",
+      "status": "M",
+      "sha256": "6f301a04fe416dd9acf4f92810bcd0f3e63e5bad436a11e52918015f77cbf62e"
+    },
+    {
+      "path": "cmd/chef-cli/main.go",
+      "status": "M",
+      "sha256": "d40149cfeedd6d3fe7bee558abbe7c77ff845eb08d6158b50aa1a1ff64c8a768"
+    },
+    {
+      "path": "cmd/chef-cli/tokensource_test.go",
+      "status": "M",
+      "sha256": "08a374454ad3af243da121cee5fbf071dee9a84a89b44db82e85d25c8bcdf358"
+    },
+    {
       "path": "internal/auth/dpop.go",
       "status": "A",
-      "sha256": "cb5ba23a1c8f6542087c6e98abd4ce26e8a4f1375ed60689aafb484fbcaa080e"
+      "sha256": "2cd26614489167f7928f9576f51400fe1a88428c746a2dba736c6ac277709557"
     },
     {
       "path": "internal/auth/dpop_env_retry_test.go",
       "status": "A",
-      "sha256": "90486aadae57a9f3e581ae30ffa867386922dba69ed0aa2d887689a56919b599"
+      "sha256": "30f506b0d2f5abdf81663ba514ace44024c0bf5b10e53d8a79837245f8c33b63"
     },
     {
       "path": "internal/auth/dpop_exchange_test.go",
       "status": "A",
       "sha256": "cd0e2256fa15270466f67dd734c74f7e8545d23a5ef81620449b2fda360e3ace"
+    },
+    {
+      "path": "internal/auth/dpop_retry.go",
+      "status": "A",
+      "sha256": "8fd117ad1a76f7d2f8ce15c687e693cf3ae95674542f9c01f8ca3b6205d7c2ee"
     },
     {
       "path": "internal/auth/token_exchange.go",
@@ -44,7 +70,7 @@
     {
       "path": "internal/auth/tokensource.go",
       "status": "M",
-      "sha256": "429bd684faa6c3f4db7da89905f5366712c952a311a032f54cd949dd62a49039"
+      "sha256": "7e31b2f182554f8f9edebe0e5aaac1885a99dd2dffb1a7afea1ad2bc142ffad5"
     },
     {
       "path": "internal/auth/tokensource_env.go",
@@ -52,9 +78,19 @@
       "sha256": "6e8d5a306ceead700c2833136f0fa16b0e4973cd8eaf3ea8d2c7ae28653333d9"
     },
     {
+      "path": "internal/runtime/node.go",
+      "status": "M",
+      "sha256": "5ccd267ecb8590ae0a90a583e12c3c121fce7299396f6d9f309432f624984d22"
+    },
+    {
+      "path": "internal/runtime/node_tokensource_test.go",
+      "status": "M",
+      "sha256": "fff885969a12c183e78dfe6710df7ee26cc15b282787fadf047a630be1c81170"
+    },
+    {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "fc16d7a1fa26263531d0a00c273117543c53507840dde1192703a4e266713cca"
+      "sha256": "b51068ce6d32618cdc7b325c2afb2c1f84fc1b86298a9847d50fd74f300ce282"
     }
   ],
   "proof_artifacts": [
