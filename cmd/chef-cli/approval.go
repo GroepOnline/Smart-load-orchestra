@@ -56,7 +56,22 @@ func extractApprovalAction(args []string) (string, []string, bool) {
 	return "", nil, false
 }
 
+func approvalUsage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  chef-cli approval <approvalId> [--endpoint <url>]
+  chef-cli approval get <approvalId> [--endpoint <url>]
+  chef-cli approval list [--cursor <cursor>] [--endpoint <url>]
+  chef-cli approval create --action <systems:delete|budgets:increase|deploy:prod|dlq:replay> --resource-id <id> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
+  chef-cli approval approve <approvalId> [--if-match <rev>] [--dry-run] [--endpoint <url>]
+  chef-cli approval reject <approvalId> [--if-match <rev>] [--dry-run] [--endpoint <url>]
+`)
+}
+
 func approvalCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		approvalUsage(stderr)
+		return fmt.Errorf("approval requires a subcommand or approval id")
+	}
 	if action, remaining, ok := extractApprovalAction(args); ok {
 		switch action {
 		case "list":
@@ -70,6 +85,10 @@ func approvalCmd(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		case "reject":
 			return approvalDecisionCmd(ctx, "reject", domain.ApprovalRejected, remaining, stdout, stderr)
 		}
+	}
+	if hasCommandHelpArg(args, approvalFlagTakesValue) {
+		approvalUsage(stdout)
+		return nil
 	}
 	return idGetCmd("approval", "/v1/control/approvals/{id}")(ctx, args, stdin, stdout, stderr)
 }

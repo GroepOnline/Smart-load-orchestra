@@ -12,17 +12,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-// Post-commit projections are kept as named methods so the inline recovery
-// path and maintenance journal replay apply the exact same side effect.
-func (s *Service) syncSystemProjection(ctx context.Context, sys domain.System) error {
-	return translateError(s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision))
-}
-
-func (s *Service) syncDeletedSystemProjection(ctx context.Context, sys domain.System) error {
-	sys.Status = domain.SystemDecommissioned
-	return translateError(s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision))
-}
-
 func (s *Service) syncBudgetProjection(ctx context.Context, b domain.Budget) error {
 	return translateError(s.deps.Aux.SyncBudgetLimit(ctx, b.ID, b.Limit, b.Revision))
 }
@@ -51,7 +40,7 @@ func (s *Service) ListSystems(ctx context.Context, cursor string, limit int) (Li
 func (s *Service) CreateSystem(ctx context.Context, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
 	return createEntity(ctx, s, domain.KindSystem, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.System) error {
-			return s.syncSystemProjection(ctx, created)
+			return s.syncSystemProjection(ctx, "", created)
 		})
 }
 
@@ -63,8 +52,8 @@ func (s *Service) GetSystem(ctx context.Context, id string) (domain.System, int6
 // PutSystem updates a System with If-Match CAS and syncs its pool projection.
 func (s *Service) PutSystem(ctx context.Context, id string, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
 	return putEntity(ctx, s, domain.KindSystem, id, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
-		func(ctx context.Context, _, next domain.System) error {
-			return s.syncSystemProjection(ctx, next)
+		func(ctx context.Context, prev, next domain.System) error {
+			return s.syncSystemProjection(ctx, prev.PoolID, next)
 		})
 }
 

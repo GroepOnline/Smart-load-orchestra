@@ -1,13 +1,18 @@
 package telemetryapi
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +21,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
@@ -233,12 +239,13 @@ func newTelemetryWSServer(t *testing.T, pollInterval time.Duration) (*httptest.S
 	entities := &countingEntities{memEntities: newMemEntities()}
 	seed(t, entities.memEntities)
 	svc, err := NewService(Config{
-		PageLimit:              2,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "telemetry",
-		StreamPollInterval:     pollInterval,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1 << 20,
+		PageLimit:                   2,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          pollInterval,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
 	}, Dependencies{
 		Entities:    entities,
 		Logs:        memLogs{},
@@ -600,5 +607,470 @@ func TestReplayDeadLetterRejectsOversizedBodyWith413(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "request body exceeds configured limit") {
 		t.Fatalf("unexpected body=%s", rec.Body.String())
+	}
+}
+
+func TestListEventsHTTPFiltersAndValidation(t *testing.T) {
+	svc, entities := env(t) // PageLimit = 2
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_01"), Type: "system.heartbeat", Shard: 0, Data: map[string]any{}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_02"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_03"), Type: "attempt.started", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_04"), Type: "job.queued", Shard: 2, Data: map[string]any{"job_id": "job_B"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_05"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
+	h := authedHandler(t, svc)
+
+	// Invalid limit <= 0 returns 400 Problem JSON.
+	for _, path := range []string{
+		"/v1/telemetry/events?limit=0",
+		"/v1/telemetry/events?limit=-2",
+		"/v1/telemetry/events?type=",
+		"/v1/telemetry/events?job_id=",
+	} {
+		rec := get(t, h, path)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s status=%d body=%s; want 400", path, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); !strings.Contains(got, "application/problem+json") {
+			t.Fatalf("%s Content-Type=%q; want application/problem+json", path, got)
+		}
+	}
+
+	// Combined filter + limit=1 returns first matching event with next_cursor.
+	rec := get(t, h, "/v1/telemetry/events?type=job.queued&job_id=job_A&limit=1")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("filtered list status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var p1 telemetryhttp.ListEvents200JSONResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &p1); err != nil {
+		t.Fatal(err)
+	}
+	if len(p1.Items) != 1 || p1.Items[0].Id != "evt_02" || p1.NextCursor == nil || *p1.NextCursor != "evt_02" {
+		t.Fatalf("p1 = %+v; want [evt_02] next=evt_02", p1)
+	}
+
+	// Follow next_cursor to get second matching event.
+	rec2 := get(t, h, "/v1/telemetry/events?type=job.queued&job_id=job_A&cursor="+*p1.NextCursor)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("filtered list page2 status=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+	var p2 telemetryhttp.ListEvents200JSONResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &p2); err != nil {
+		t.Fatal(err)
+	}
+	if len(p2.Items) != 1 || p2.Items[0].Id != "evt_05" || p2.NextCursor != nil {
+		t.Fatalf("p2 = %+v; want [evt_05] next=nil", p2)
+	}
+}
+
+func TestStreamEventsHTTPFiltersLimitAndPreHeaderValidation(t *testing.T) {
+	svc, entities := env(t) // PageLimit = 2
+	// Seed 40 non-matching events followed by 3 matching events to verify
+	// sparse cursor progression and limit > PageLimit (3 > 2).
+	for i := range 40 {
+		id := "evt_" + string(rune('a'+i/26)) + string(rune('a'+i%26))
+		entities.put(t, domain.KindEvent, domain.Event{
+			Envelope: envelope(id),
+			Type:     "system.heartbeat",
+			Shard:    0,
+			Data:     map[string]any{"job_id": "job_noise"},
+		})
+	}
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_z1"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_target"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_z2"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_target"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_z3"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_target"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_z4"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_target"}})
+	h := authedHandler(t, svc)
+
+	// Invalid limit <= 0 returns 400 Problem JSON before SSE headers.
+	for _, path := range []string{
+		"/v1/telemetry/events/stream?limit=0",
+		"/v1/telemetry/events/stream?limit=-1",
+		"/v1/telemetry/events/stream?type=",
+		"/v1/telemetry/events/stream?job_id=",
+	} {
+		rec := get(t, h, path)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s status=%d body=%s; want 400", path, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); !strings.Contains(got, "application/problem+json") {
+			t.Fatalf("%s Content-Type=%q; want application/problem+json", path, got)
+		}
+	}
+
+	// Filtered SSE stream with limit=3 skips non-matching batches, emits 3 matching events, and closes cleanly.
+	server := httptest.NewServer(h)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/telemetry/events/stream?type=job.queued&job_id=job_target&limit=3", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer ok")
+	res, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("stream status=%d; want 200", res.StatusCode)
+	}
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatalf("read SSE body: %v", err)
+	}
+	body := string(raw)
+	for _, want := range []string{"id: evt_z1", "id: evt_z2", "id: evt_z3"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("SSE body missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "evt_z4") || strings.Contains(body, "system.heartbeat") {
+		t.Fatalf("SSE body leaked extra/unmatched events:\n%s", body)
+	}
+}
+
+type syncMemEntities struct {
+	mu    sync.Mutex
+	inner *memEntities
+}
+
+func newSyncMemEntities() *syncMemEntities {
+	return &syncMemEntities{inner: newMemEntities()}
+}
+
+func (s *syncMemEntities) put(t *testing.T, kind domain.EntityKind, v any) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inner.put(t, kind, v)
+}
+
+func (s *syncMemEntities) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inner.Load(ctx, kind, id)
+}
+
+func (s *syncMemEntities) LoadWithLifecycle(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inner.LoadWithLifecycle(ctx, kind, id)
+}
+
+func (s *syncMemEntities) LoadLifecycle(ctx context.Context, kind domain.EntityKind, id string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inner.LoadLifecycle(ctx, kind, id)
+}
+
+func (s *syncMemEntities) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inner.Create(ctx, kind, payload)
+}
+
+func (s *syncMemEntities) Save(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inner.Save(ctx, kind, payload, ifMatch)
+}
+
+func (s *syncMemEntities) Remove(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inner.Remove(ctx, kind, id, ifMatch)
+}
+
+func (s *syncMemEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inner.Scan(ctx, kind, cursor, limit)
+}
+
+func readSSEUntil(t *testing.T, r *bufio.Reader, match string, timeout time.Duration) string {
+	t.Helper()
+	type result struct {
+		text string
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		var sb strings.Builder
+		for {
+			line, err := r.ReadString('\n')
+			sb.WriteString(line)
+			if strings.Contains(sb.String(), match) {
+				ch <- result{text: sb.String()}
+				return
+			}
+			if err != nil {
+				ch <- result{text: sb.String(), err: err}
+				return
+			}
+		}
+	}()
+	select {
+	case res := <-ch:
+		if res.err != nil {
+			t.Fatalf("reading SSE waiting for %q: %v (got %q)", match, res.err, res.text)
+		}
+		return res.text
+	case <-time.After(timeout):
+		t.Fatalf("timed out waiting for SSE substring %q", match)
+		return ""
+	}
+}
+
+func TestStreamEventsObservabilityMiddlewareAndWriteTimeout(t *testing.T) {
+	entities := newSyncMemEntities()
+	entities.put(t, domain.KindEvent, domain.Event{
+		Envelope: envelope("evt_1"),
+		Type:     "attempt.offered",
+		Shard:    1,
+		Data:     map[string]any{"attempt_id": "att_1"},
+	})
+	svc, err := NewService(Config{
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          25 * time.Millisecond,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &memTickets{},
+		Idempotency: &memIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticator := auth.AuthenticatorFunc(func(ctx context.Context, r *http.Request, token string) (*auth.Principal, error) {
+		if token != "ok" {
+			return nil, errors.New("bad token")
+		}
+		return &auth.Principal{Subject: "tester", Scopes: []string{"control:read", "control:write", "control:approve"}, Method: auth.MethodIntrospection}, nil
+	})
+	baseHandler, err := NewHandler(
+		svc,
+		authenticator,
+		telemetry.Config{RetryDelay: 250 * time.Millisecond},
+		controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	metrics := observability.NewMetrics(observability.MetricsConfig{Version: "test", Planes: []string{"telemetry"}})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	tracker, err := observability.NewErrorTracker(observability.ErrorTrackingConfig{
+		DSN:         "https://abc@example.invalid/1",
+		Release:     "test",
+		HTTPTimeout: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tracker.Close)
+
+	done := make(chan struct{}, 1)
+	tracked := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+		}()
+		baseHandler.ServeHTTP(w, r)
+	})
+	// Mirror cmd/chef-server/main.go middleware stack with all four observability layers.
+	handler := metrics.Instrument(tracked)
+	handler = observability.LogRequests(logger)(handler)
+	handler = tracker.Middleware()(handler)
+	handler = observability.Trace(nil)(handler)
+
+	const serverWriteTimeout = 40 * time.Millisecond
+	srv := httptest.NewUnstartedServer(handler)
+	srv.Config.WriteTimeout = serverWriteTimeout
+	srv.Start()
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/telemetry/events/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer ok")
+
+	started := time.Now()
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET stream: %v", err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.StatusCode)
+	}
+
+	reader := bufio.NewReader(res.Body)
+	initial := readSSEUntil(t, reader, "event: attempt.offered", time.Second)
+	if !strings.Contains(initial, "retry: 250") {
+		t.Fatalf("initial SSE payload missing retry hint: %q", initial)
+	}
+
+	// Hold the stream open across multiple idle poll ticks past http.Server.WriteTimeout.
+	for i := range 3 {
+		_ = readSSEUntil(t, reader, ": keepalive", time.Second)
+		if i == 2 && time.Since(started) <= serverWriteTimeout {
+			time.Sleep(serverWriteTimeout)
+			_ = readSSEUntil(t, reader, ": keepalive", time.Second)
+		}
+	}
+	if elapsed := time.Since(started); elapsed <= serverWriteTimeout {
+		t.Fatalf("elapsed = %v, expected stream to stay open past WriteTimeout (%v)", elapsed, serverWriteTimeout)
+	}
+
+	// Publish a new event after idle ticks and verify immediate delivery.
+	entities.put(t, domain.KindEvent, domain.Event{
+		Envelope: envelope("evt_2"),
+		Type:     "job.queued",
+		Shard:    1,
+		Data:     map[string]any{"job_id": "job_live"},
+	})
+	live := readSSEUntil(t, reader, `"job_live"`, time.Second)
+	if !strings.Contains(live, "event: job.queued") {
+		t.Fatalf("live SSE payload missing event type: %q", live)
+	}
+
+	cancel()
+	_ = res.Body.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("StreamEvents handler did not exit promptly after client disconnect")
+	}
+}
+
+type failingResponseWriter struct {
+	header   http.Header
+	writeErr error
+	flushErr error
+}
+
+func (f *failingResponseWriter) Header() http.Header {
+	if f.header == nil {
+		f.header = make(http.Header)
+	}
+	return f.header
+}
+
+func (f *failingResponseWriter) WriteHeader(int) {}
+
+func (f *failingResponseWriter) Write(p []byte) (int, error) {
+	if f.writeErr != nil {
+		return 0, f.writeErr
+	}
+	return len(p), nil
+}
+
+func (f *failingResponseWriter) FlushError() error {
+	return f.flushErr
+}
+
+func TestStreamEventsResponseRecorderAndWriteFlushErrors(t *testing.T) {
+	svc, entities := env(t)
+	seed(t, entities)
+	h := authedHandler(t, svc)
+
+	// httptest.ResponseRecorder returns http.ErrNotSupported for SetWriteDeadline.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/v1/telemetry/events/stream", nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer ok")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ResponseRecorder status = %d, want 200", rec.Code)
+	}
+
+	// Write failure must terminate StreamEvents immediately.
+	fw := &failingResponseWriter{writeErr: errors.New("broken pipe")}
+	req2 := httptest.NewRequest(http.MethodGet, "/v1/telemetry/events/stream", nil)
+	req2.Header.Set("Authorization", "Bearer ok")
+	h.ServeHTTP(fw, req2)
+
+	// Flush failure must terminate StreamEvents immediately.
+	ffw := &failingResponseWriter{flushErr: errors.New("flush failed")}
+	req3 := httptest.NewRequest(http.MethodGet, "/v1/telemetry/events/stream", nil)
+	req3.Header.Set("Authorization", "Bearer ok")
+	h.ServeHTTP(ffw, req3)
+}
+
+func TestStreamEventsExitsOnStalledClientWriteDeadline(t *testing.T) {
+	entities := newSyncMemEntities()
+	pad := strings.Repeat("x", 64*1024)
+	for i := range 256 {
+		id := fmt.Sprintf("evt_%04d", i)
+		entities.put(t, domain.KindEvent, domain.Event{
+			Envelope: envelope(id),
+			Type:     "attempt.offered",
+			Shard:    1,
+			Data:     map[string]any{"pad": pad},
+		})
+	}
+	svc, err := NewService(Config{
+		PageLimit:                   256,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          15 * time.Millisecond,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &memTickets{},
+		Idempotency: &memIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseHandler := authedHandler(t, svc)
+	done := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+		}()
+		baseHandler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/v1/telemetry/events/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer ok")
+	// Connect and deliberately never read from res.Body so the TCP send buffer fills
+	// and the bounded per-write deadline expires.
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET stream: %v", err)
+	}
+	defer func() { _ = res.Body.Close() }()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("StreamEvents did not exit within bounded write deadline for stalled client")
 	}
 }
