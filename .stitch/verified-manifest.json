@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "f04f000461b5ad102c24ffa2cb20c24c7fd673a8",
-  "base_tree_sha": "bf686ade7991f7da274cee7bf038955b1a8d10d3",
-  "diff_digest_sha256": "36a820e84333ecf3b083e39b95d96796e59e608dc90ca8774c1b82887f0c63cb",
+  "base_sha": "30d5aa2bf91732c232ce26866652f7a46c0d007f",
+  "base_tree_sha": "27638d8fcc7c48dda3f2b57660673f51a4ec407e",
+  "diff_digest_sha256": "88a3fd01e1059ba7d7f8a9f320b38aa743f325cecce3cbb7762bbe59599693e6",
   "checks": [
     "verify-gate"
   ],
@@ -75,7 +75,7 @@
     {
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
-      "sha256": "bfea96f547f0ce19c88a89e9f544336189b3fa69eeafb8d01c8d004e2224e160"
+      "sha256": "c79c91c9f40fcf8a7295f2b04de5225e61daa556570b629604b62c70de0dfeec"
     },
     {
       "path": "internal/control/pull_request_cancellation.go",
@@ -480,7 +480,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "9b8a08f1ff791da92ee3ab416e07d6fdbd167f903f8840dbe1f51452cb913228"
+      "sha256": "26ab5a617a936f7927e0bd3475d19890bc93f3e0b5e789ce4659b4fbe19c497b"
     },
     {
       "path": "tools/check-file-budgets/main.go",
