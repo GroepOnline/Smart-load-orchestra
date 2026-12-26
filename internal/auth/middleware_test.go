@@ -236,6 +236,11 @@ func TestNodeAuthenticatorFailsClosedOnMissingPathSubject(t *testing.T) {
 	if rec2.Code != http.StatusForbidden {
 		t.Fatalf("empty extractor status = %d; want 403 (fail closed)", rec2.Code)
 	}
+
+	// Case 4: Nil request with bound SubjectExtractor fails closed with ErrToken instead of panicking.
+	if _, err := nodeAuth.Authenticate(t.Context(), nil, token); !errors.Is(err, ErrToken) {
+		t.Fatalf("nil request err = %v; want ErrToken", err)
+	}
 }
 
 func TestProblemCodeDeterministic(t *testing.T) {

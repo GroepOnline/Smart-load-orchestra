@@ -1,0 +1,14 @@
+{
+  "event_type": "group.membership_changed",
+  "event_id": "id_48d2ad49-8ecc-449b-8848-345890fcda84",
+  "approval_id": "acct_group_1",
+  "plane": "internal",
+  "environment": "production",
+  "subject_id": "acct_group_1",
+  "actor_id": "admin_1",
+  "groups": [
+    "platform-sre"
+  ],
+  "reason": "Membership updated",
+  "dispatched_at": "2026-06-01T12:07:00.000Z"
+}
