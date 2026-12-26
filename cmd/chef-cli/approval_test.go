@@ -428,10 +428,45 @@ func TestApprovalValidationAndHelp(t *testing.T) {
 		t.Fatalf("usage missing approval command:\n%s", out)
 	}
 
-	// Subcommand help flags return nil
+	// Command-level help prints complete subcommand usage to stdout and returns nil.
 	for _, args := range [][]string{
+		{"approval", "help"},
 		{"approval", "-h"},
-		{"approval", "list", "-h"},
+		{"approval", "--help"},
+		{"approval", "--endpoint", "http://127.0.0.1:1", "--help"},
+		{"approval", "--endpoint=http://127.0.0.1:1", "-h"},
+		{"approval", "--endpoint", "http://127.0.0.1:1", "help"},
+	} {
+		out, errOut, err := runCLI(t, args, "")
+		if err != nil {
+			t.Errorf("run(%v) = %v; want nil", args, err)
+			continue
+		}
+		if errOut != "" {
+			t.Errorf("run(%v) stderr = %q; want empty", args, errOut)
+		}
+		for _, want := range []string{
+			"chef-cli approval <approvalId>",
+			"chef-cli approval get",
+			"chef-cli approval list",
+			"chef-cli approval create",
+			"chef-cli approval approve",
+			"chef-cli approval reject",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("run(%v) stdout missing %q:\n%s", args, want, out)
+			}
+		}
+	}
+
+	// Empty arguments print usage to stderr and return a nonzero error.
+	if out, errOut, err := runCLI(t, []string{"approval"}, ""); err == nil || out != "" || !strings.Contains(errOut, "chef-cli approval list") {
+		t.Fatalf("run(approval) = out:%q stderr:%q err:%v; want usage on stderr and error", out, errOut, err)
+	}
+
+	// Subcommand-level help flags return nil.
+	for _, args := range [][]string{
+		{"approval", "list", "--help"},
 		{"approval", "get", "-h"},
 		{"approval", "create", "-h"},
 		{"approval", "approve", "-h"},

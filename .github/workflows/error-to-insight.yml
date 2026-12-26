@@ -35,9 +35,7 @@ jobs:
       actions: read
       # Open or update deduplicated insight issues via chef-cli insight.
       issues: write
-    runs-on:
-      group: chefgroep-ci-ephemeral
-      labels: chefgroep-ci-oci
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out' || github.event.workflow_run.conclusion == 'startup_failure' || github.event.workflow_run.conclusion == 'action_required' }}
     env:
