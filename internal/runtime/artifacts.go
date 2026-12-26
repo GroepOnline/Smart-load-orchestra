@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -233,8 +234,8 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 	collector := newArtifactCollector(r.cfg.Artifacts.MaxWalkEntries)
 	collector.collectConventionDir(uploadCtx, prepared.ArtifactDir)
 	collector.collectDeclarativePaths(uploadCtx, prepared.Dir, prepared.ArtifactPaths)
-	sort.Slice(collector.candidates, func(i, j int) bool {
-		return collector.candidates[i].relPath < collector.candidates[j].relPath
+	slices.SortFunc(collector.candidates, func(a, b artifactCandidate) int {
+		return cmp.Compare(a.relPath, b.relPath)
 	})
 
 	outcome := artifactUploadOutcome{skipped: collector.skipped, timedOut: collector.timedOut}

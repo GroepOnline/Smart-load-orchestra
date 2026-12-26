@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"cmp"
 	"slices"
 	"strings"
 )
@@ -118,7 +118,9 @@ func listChangedFiles(root, baseSHA, targetRef, excludeRel string, commitRange b
 		}
 		entries = append(entries, FileEntry{Path: p, Status: status})
 	}
-	slices.SortFunc(entries, func(a, b FileEntry) int { return cmp.Compare(a.Path, b.Path) })
+	slices.SortFunc(entries, func(a, b FileEntry) int {
+		return cmp.Compare(a.Path, b.Path)
+	})
 	return entries, nil
 }
 
