@@ -131,11 +131,11 @@ jobs:
               docker_available=1
               if [ -n "$other_leases" ]; then
                 echo "available disk ${avail_mib} MiB on ${cache_fs} remains low with sibling leases active; pruning Docker containers stopped for >60m only"
-                docker container prune -f --filter 'until=60m' || true
+                docker container prune -f --filter 'label=org.testcontainers=true' --filter 'until=60m' || true
                 avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
               else
                 echo "available disk ${avail_mib} MiB on ${cache_fs} remains low; pruning stopped Docker containers"
-                docker container prune -f || true
+                docker container prune -f --filter 'label=org.testcontainers=true' || true
                 avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
                 if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
                   echo "available disk ${avail_mib} MiB on ${cache_fs} remains low; pruning unused Docker images and build cache"
