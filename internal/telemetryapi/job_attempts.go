@@ -42,7 +42,8 @@ func (s *Service) ListJobAttempts(ctx context.Context, jobID string, cursor *str
 		}
 		start = *cursor
 	}
-	if err := s.ensureJobExists(ctx, jobID); err != nil {
+	job, err := s.loadJob(ctx, jobID)
+	if err != nil {
 		return page[telemetryhttp.RuntimeAttempt]{}, err
 	}
 	attempts, next, err := s.loadJobAttemptsPage(ctx, jobID, start)
@@ -51,27 +52,13 @@ func (s *Service) ListJobAttempts(ctx context.Context, jobID string, cursor *str
 	}
 	items := make([]telemetryhttp.RuntimeAttempt, 0, len(attempts))
 	for _, att := range attempts {
-		items = append(items, s.projectRuntimeAttempt(ctx, att))
+		items = append(items, s.projectRuntimeAttempt(ctx, job.PoolID, att))
 	}
 	var nextp *string
 	if next != "" {
 		nextp = &next
 	}
 	return page[telemetryhttp.RuntimeAttempt]{Items: items, Next: nextp}, nil
-}
-
-func (s *Service) ensureJobExists(ctx context.Context, jobID string) error {
-	_, _, err := s.deps.Entities.Load(ctx, domain.KindJob, jobID)
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, redisstore.ErrBadInput) || errors.Is(err, redisstore.ErrKey) {
-		return fmt.Errorf("%w: invalid job_id", ErrBadRequest)
-	}
-	if errors.Is(err, redisstore.ErrNotFound) {
-		return fmt.Errorf("%w: job %q", ErrNotFound, jobID)
-	}
-	return fmt.Errorf("telemetryapi: load job %q: %w", jobID, err)
 }
 
 func (s *Service) loadJobAttemptsPage(ctx context.Context, jobID, cursor string) ([]domain.Attempt, string, error) {
@@ -129,16 +116,15 @@ func (s *Service) scanJobAttemptsFallback(ctx context.Context, jobID, cursor str
 	return pageItems, pageItems[len(pageItems)-1].ID, nil
 }
 
-func (s *Service) projectRuntimeAttempt(ctx context.Context, att domain.Attempt) telemetryhttp.RuntimeAttempt {
-	if live, ok := s.tryLiveRuntimeAttempt(ctx, att); ok {
+func (s *Service) projectRuntimeAttempt(ctx context.Context, poolID string, att domain.Attempt) telemetryhttp.RuntimeAttempt {
+	if live, ok := s.tryLiveRuntimeAttempt(ctx, poolID, att); ok {
 		return live
 	}
 	return runtimeAttemptFromDomain(att)
 }
 
-func (s *Service) tryLiveRuntimeAttempt(ctx context.Context, att domain.Attempt) (telemetryhttp.RuntimeAttempt, bool) {
-	poolID, err := s.loadSystemPool(ctx, att.SystemID)
-	if err != nil {
+func (s *Service) tryLiveRuntimeAttempt(ctx context.Context, poolID string, att domain.Attempt) (telemetryhttp.RuntimeAttempt, bool) {
+	if poolID == "" {
 		return telemetryhttp.RuntimeAttempt{}, false
 	}
 	fields, err := s.deps.Logs.AttemptRuntime(ctx, poolID, att.ID)

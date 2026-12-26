@@ -47,8 +47,8 @@ func (m *jobAttemptIndexedEntities) ListJobAttempts(_ context.Context, jobID, cu
 func TestListJobAttemptsHTTPAndPagination(t *testing.T) {
 	entities := newMemEntities()
 	now := time.UnixMilli(1700000000000).UTC()
-	entities.put(t, domain.KindSystem, domain.System{Envelope: envelope("sys_1"), PoolID: "pool_1", Status: domain.SystemOnline})
-	entities.put(t, domain.KindJob, domain.Job{Envelope: envelope("job_1"), State: domain.JobRunning})
+	entities.put(t, domain.KindSystem, domain.System{Envelope: envelope("sys_1"), PoolID: "pool_moved", Status: domain.SystemOnline})
+	entities.put(t, domain.KindJob, domain.Job{Envelope: envelope("job_1"), PoolID: "pool_1", State: domain.JobRunning})
 	entities.put(t, domain.KindJob, domain.Job{Envelope: envelope("job_queued"), State: domain.JobQueued})
 	entities.put(t, domain.KindJob, domain.Job{Envelope: envelope("job_other"), State: domain.JobRunning})
 
