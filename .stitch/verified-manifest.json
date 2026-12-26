@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "857a7f3cdcf8c68226f9ed9e7654dfbabf000181",
-  "base_tree_sha": "68628fd7b0953cadd065da94d3ac07b0c3e36a27",
-  "diff_digest_sha256": "69c40923557df1ed2c04167ef5cf39fe0416a75202d7a7e7fc821af2fbf5485c",
+  "base_sha": "e50c9e907598744a3adefc9cc56bd0f22dba08fa",
+  "base_tree_sha": "83a5b50c8e69f1fd37eff829db40a3f069c5c3c0",
+  "diff_digest_sha256": "839cc79c4ca4388057ea53c75deb4ff8a6f0cbfa130cb9addf5b83cc2d9b5061",
   "checks": [
     "verify-gate"
   ],
@@ -50,17 +50,17 @@
     {
       "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "f08156313fafd60f8ff86fc7b812921ff3ea5841ca1caec18294cea5fb722b1e"
+      "sha256": "6c8574d8dbb4adba1316077f68d313949e63fd9a4267b23c2c7729b666b01d55"
     },
     {
       "path": "cmd/chef-server/control_plane_test.go",
       "status": "M",
-      "sha256": "f26e978c4412caa56c9f38ba6c55e1cd1341a2c6190c2855c491f645fe1661e2"
+      "sha256": "fbc6a53806b7a731aa83a2c10327576c5cbdc29102dd400ee536adeb87007d6f"
     },
     {
       "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
-      "sha256": "77d935d09cf5a7d0f7ae4cf180e21f81978b44db1195b433f94794082f07eb87"
+      "sha256": "7c5efb57cdff84e3c39beeb70776c64b117710a30f6d4bdb95d3ca7d526a8048"
     },
     {
       "path": "cmd/chef-server/workflow_concurrency_migration.go",
@@ -70,7 +70,7 @@
     {
       "path": "configs/control-plane.json",
       "status": "M",
-      "sha256": "5d9c99902d65af63afbd3d8fd8f1471ea9bf0c27ad32667850ebf839c7778b91"
+      "sha256": "b90d2e47c95dcc4425a50671a7e800299a3204974b9b114c5f3c145fbd1fced4"
     },
     {
       "path": "configs/valkey-acl.json",
@@ -115,7 +115,7 @@
     {
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
-      "sha256": "d7aff50e565b8839fdbf0e5e459edcc08b22e36874ef211d7cc677fece397b14"
+      "sha256": "7bf3583dd8ba8e9d762232da9fa560c6174f8b2a5cb3e98b7777511f25e9c940"
     },
     {
       "path": "internal/control/crud.go",
@@ -205,7 +205,7 @@
     {
       "path": "internal/redisstore/approval_indexes_e2e_test.go",
       "status": "A",
-      "sha256": "15615062f61566a8509cd260ce6c5cc5c3475260c737de35835fda7c871bf748"
+      "sha256": "230d638dc604babe28837f1307e8721e6f6bc058e44cd8aa570fe38f8433dbf5"
     },
     {
       "path": "internal/redisstore/approval_indexes_test.go",
@@ -420,7 +420,7 @@
     {
       "path": "internal/telemetryapi/service.go",
       "status": "M",
-      "sha256": "78365fa5281d61c72eb8a140646f54eb42bce2127f3e5051a6816f7bdfd0cc4e"
+      "sha256": "a5ce50502d9c57d07df15d13d82dae153fc42abee418fb081329f4369b240b8f"
     },
     {
       "path": "internal/telemetryapi/stream.go",
@@ -445,7 +445,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "297ec3d0349cf6129b93cf8e85902842a328ea0d2a6977293e5d2759006f7533"
+      "sha256": "ecda12b2baeec10db66fe45d7770758f736ad1ee0dc4a154fd00996aa139ffed"
     }
   ],
   "proof_artifacts": [
