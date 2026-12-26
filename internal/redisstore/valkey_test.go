@@ -85,9 +85,32 @@ func TestRealValkey(t *testing.T) {
 	}
 
 	clock := newTestClock()
-	store, err := NewStore(NewStandalonePin(client), clock)
+	standalonePin := NewStandalonePin(client)
+	store, err := NewStore(standalonePin, clock)
 	if err != nil {
 		t.Fatal(err)
+	}
+	entities, err := NewEntityStore(standalonePin, clock, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	durableEntities, err := NewEntityStore(standalonePin, clock, Pin{Local: 1, Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimWithTTL := func(poolID, sysID, attemptID string, leaseTTL time.Duration, claimReq string, pin Pin) (int64, int64, error) {
+		leaseExpiresAt, err := store.LeaseExpiryMs(leaseTTL)
+		if err != nil {
+			return 0, 0, err
+		}
+		return store.ClaimAttemptWithRecoveryAt(ctx, poolID, sysID, attemptID, leaseExpiresAt, claimReq, pin)
+	}
+	renewWithTTL := func(poolID, sysID, attemptID string, fence int64, leaseTTL time.Duration, pin Pin) (int64, error) {
+		leaseExpiresAt, err := store.LeaseExpiryMs(leaseTTL)
+		if err != nil {
+			return 0, err
+		}
+		return store.RenewLeaseAt(ctx, poolID, sysID, attemptID, fence, leaseExpiresAt, pin)
 	}
 
 	sysKey, _ := PoolSystemKey("rv", "s1")
@@ -104,7 +127,7 @@ func TestRealValkey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fence, exp, err := store.ClaimAttempt(ctx, "rv", "s1", "a1", 20*time.Second,
+	fence, exp, err := claimWithTTL("rv", "s1", "a1", 20*time.Second, "",
 		Pin{Local: 1, Timeout: 2 * time.Second})
 	if err != nil {
 		t.Fatalf("real claim: %v", err)
@@ -122,16 +145,16 @@ func TestRealValkey(t *testing.T) {
 	if acked, err := store.AckLifecycleAction(ctx, "rv", "a1", "claimed", Pin{}); err != nil || !acked {
 		t.Fatalf("exact claimed lifecycle ack=%v err=%v, want true nil", acked, err)
 	}
-	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence, 45*time.Second, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
+	if _, err := renewWithTTL("rv", "s1", "a1", fence, 45*time.Second, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
 		t.Fatalf("real renew: %v", err)
 	}
 	if got, err := client.ZScore(ctx, actionsKey, "a1").Result(); err != nil || int64(got) != clock.Now().UnixMilli() {
 		t.Fatalf("first renew lifecycle action score=%v err=%v, want %d", got, err, clock.Now().UnixMilli())
 	}
-	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence+9, time.Second, Pin{}); !errors.Is(err, ErrFenceMismatch) {
+	if _, err := renewWithTTL("rv", "s1", "a1", fence+9, time.Second, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 		t.Fatalf("real stale renew: %v", err)
 	}
-	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, domain.OutcomeClassFailed, "boom", "", 1, Pin{}); err != nil {
+	if err := store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "rv", "s1", "a1", fence, OutcomeFailed, domain.OutcomeClassFailed, "boom", "", 1, nil, nil, "", Pin{}); err != nil {
 		t.Fatalf("real complete: %v", err)
 	}
 	if got := client.HGet(ctx, attKey, "state").Val(); got != "failed" {
@@ -202,13 +225,13 @@ func TestRealValkey(t *testing.T) {
 		t.Fatalf("real cancelled offer remained in offer index err=%v, want redis.Nil", err)
 	}
 
-	if _, _, err := store.BudgetReserve(ctx, "rb", "r1", 30, time.Minute, Pin{}); err != nil {
+	if _, _, err := entities.ReserveBudget(ctx, "rb", "r1", 30, clock.Now().Add(time.Minute).UnixMilli()); err != nil {
 		t.Fatalf("real reserve: %v", err)
 	}
-	if _, _, err := store.BudgetSettle(ctx, "rb", "r1", 25, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
+	if _, _, err := durableEntities.SettleBudget(ctx, "rb", "r1", 25); err != nil {
 		t.Fatalf("real settle: %v", err)
 	}
-	applied, spent, err := store.BudgetSettle(ctx, "rb", "r1", 25, Pin{})
+	applied, spent, err := entities.SettleBudget(ctx, "rb", "r1", 25)
 	if err != nil || applied || spent != 25 {
 		t.Fatalf("real idempotent settle applied=%v spent=%d err=%v", applied, spent, err)
 	}
@@ -221,7 +244,7 @@ func TestRealValkey(t *testing.T) {
 	if err := client.HSet(ctx, att2, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.ClaimAttempt(ctx, "rv", "s1", "a2", time.Second, Pin{}); err != nil {
+	if _, _, err := claimWithTTL("rv", "s1", "a2", time.Second, "", Pin{}); err != nil {
 		t.Fatalf("claim after real SCRIPT FLUSH: %v", err)
 	}
 	clock.Advance(time.Second)
@@ -235,7 +258,7 @@ func TestRealValkey(t *testing.T) {
 	if err := client.HSet(ctx, att3, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.ClaimAttempt(ctx, "rv", "s1", "a3", time.Minute, Pin{}); err != nil {
+	if _, _, err := claimWithTTL("rv", "s1", "a3", time.Minute, "", Pin{}); err != nil {
 		t.Fatalf("claim a3: %v", err)
 	}
 	ctr, sys, _, leases, err := poolKeys("rv", "s1", "a3")
@@ -279,7 +302,7 @@ func TestRealValkey(t *testing.T) {
 	}
 
 	for _, id := range []string{"r2", "r3"} {
-		if _, _, err := store.BudgetReserve(ctx, "rb", id, 10, time.Second, Pin{}); err != nil {
+		if _, _, err := entities.ReserveBudget(ctx, "rb", id, 10, clock.Now().Add(time.Second).UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -301,17 +324,17 @@ func TestRealValkey(t *testing.T) {
 		if err := client.HSet(ctx, att, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
 			t.Fatal(err)
 		}
-		fence, _, err := store.ClaimAttempt(ctx, pool, "s1", attempt, time.Minute, Pin{})
+		fence, _, err := claimWithTTL(pool, "s1", attempt, time.Minute, "", Pin{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence+1, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, budget, Pin{}); !errors.Is(err, ErrFenceMismatch) {
+		if err := store.CompleteAttemptWithLegacyBudgetEvidence(ctx, pool, "s1", attempt, fence+1, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, budget, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("stale completion = %v, want fence mismatch", err)
 		}
 		if err := client.HGet(ctx, att, "budget_id").Err(); !errors.Is(err, redis.Nil) {
 			t.Fatalf("stale completion wrote a budget snapshot: %v", err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, budget, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
+		if err := store.CompleteAttemptWithLegacyBudgetEvidence(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, budget, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := client.HGet(ctx, att, "budget_id").Result(); err != nil || got != budget {
@@ -323,7 +346,7 @@ func TestRealValkey(t *testing.T) {
 		if err := store.AckBudgetAction(ctx, pool, attempt, Pin{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, "changed", Pin{}); err != nil {
+		if err := store.CompleteAttemptWithLegacyBudgetEvidence(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "changed", Pin{}); err != nil {
 			t.Fatal(err)
 		}
 		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 0 {
@@ -342,15 +365,19 @@ func TestRealValkey(t *testing.T) {
 		}
 		const completed, interrupted = "a-budget-done", "a-budget-interrupted"
 		pin := Pin{Local: 1, Timeout: time.Second}
+		pinnedEntities, err := NewEntityStore(standalonePin, clock, pin)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, id := range []string{completed, interrupted} {
 			key, _ := PoolAttemptKey(pool, id)
 			if err := client.HSet(ctx, key, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli(), "budget_id", "rb").Err(); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := store.BudgetReserve(ctx, "rb", id, 1, time.Second, pin); err != nil {
+			if _, _, err := pinnedEntities.ReserveBudget(ctx, "rb", id, 1, clock.Now().Add(time.Second).UnixMilli()); err != nil {
 				t.Fatal(err)
 			}
-			fence, expiry, err := store.ClaimAttemptWithRecovery(ctx, pool, "s1", id, 2*time.Second, "request-"+id, pin)
+			fence, expiry, err := claimWithTTL(pool, "s1", id, 2*time.Second, "request-"+id, pin)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -361,12 +388,12 @@ func TestRealValkey(t *testing.T) {
 				t.Fatalf("monotonic expiry=%d want=%d err=%v", got, expiry, err)
 			}
 			if id == completed {
-				if err := store.CompleteAttempt(ctx, pool, "s1", id, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, pin); err != nil {
+				if err := store.CompleteAttemptWithLegacyBudgetEvidence(ctx, pool, "s1", id, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", pin); err != nil {
 					t.Fatal(err)
 				}
 			}
 		}
-		if _, _, err := store.BudgetReserve(ctx, "rb", "unclaimed", 1, time.Second, pin); err != nil {
+		if _, _, err := pinnedEntities.ReserveBudget(ctx, "rb", "unclaimed", 1, clock.Now().Add(time.Second).UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 		clock.Advance(3 * time.Second)
@@ -379,10 +406,10 @@ func TestRealValkey(t *testing.T) {
 		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 2 {
 			t.Fatalf("pending actions=%v, err=%v", pending, err)
 		}
-		if applied, _, err := store.BudgetSettle(ctx, "rb", completed, 1, pin); err != nil || !applied {
+		if applied, _, err := pinnedEntities.SettleBudget(ctx, "rb", completed, 1); err != nil || !applied {
 			t.Fatalf("settle applied=%v, err=%v", applied, err)
 		}
-		if applied, _, err := store.BudgetSettle(ctx, "rb", completed, 1, pin); err != nil || applied {
+		if applied, _, err := pinnedEntities.SettleBudget(ctx, "rb", completed, 1); err != nil || applied {
 			t.Fatalf("settle replay applied=%v, err=%v", applied, err)
 		}
 		if released, err := store.BudgetRelease(ctx, "rb", interrupted, pin); err != nil || !released {

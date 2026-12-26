@@ -49,7 +49,9 @@ func (c artifactBatchDownloadController) run(ctx context.Context, items []attemp
 	}
 	fetchURL := c.fetchURLFn
 	if fetchURL == nil {
-		fetchURL = fetchArtifactDownloadURL
+		fetchURL = func(ctx context.Context, endpoint, attemptID, artifactPath string) (artifactDownloadDoc, error) {
+			return fetchArtifactDownloadURL(ctx, endpoint, c.req.controlFallback, attemptID, artifactPath)
+		}
 	}
 	download := c.downloadFn
 	if download == nil {

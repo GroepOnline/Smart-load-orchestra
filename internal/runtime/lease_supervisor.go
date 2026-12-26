@@ -179,6 +179,40 @@ func (s *attemptLeaseSupervisor) Context(ctx context.Context) (context.Context, 
 	return childCtx, cancel
 }
 
+func (r *AttemptRunner) completeBeforeStartWithRetry(ctx context.Context, attemptID string, fenceToken int64, fenceEpoch <-chan struct{}, completion Completion) (bool, error) {
+	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
+	fenceCtx, cancel := contextUntilFence(ctx, fenceEpoch)
+	defer cancel()
+	for {
+		if fenceFired(fenceEpoch) {
+			return true, nil
+		}
+		_, errComplete := r.node.CompleteAttempt(fenceCtx, attemptID, fenceToken, completion)
+		if errComplete == nil {
+			return false, nil
+		}
+		if fenceFired(fenceEpoch) {
+			return true, nil
+		}
+		if leaseConflict(errComplete) || !retryableNodeErr(errComplete) {
+			return false, errComplete
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			if fenceFired(fenceEpoch) {
+				return true, nil
+			}
+			return false, ctx.Err()
+		case <-fenceEpoch:
+			timer.Stop()
+			return true, nil
+		case <-timer.C:
+		}
+	}
+}
+
 func (r *AttemptRunner) handlePreStartFailure(ctx context.Context, attemptID string, fenceToken int64, supervisor *attemptLeaseSupervisor, err error, usageStartedAt time.Time) (int, error) {
 	state := supervisor.Stop()
 	if state.leaseLost || fenceFired(state.fenceEpoch) {
