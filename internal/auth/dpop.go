@@ -28,9 +28,14 @@ const dpopJWTType = "dpop+jwt"
 // (scheme, host, and path without query or fragment).
 func NormalizeDPoPHTU(rawURL string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	if err != nil {
 		return "", errors.New("auth: dpop htu requires a valid http(s) URL")
 	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	if parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", errors.New("auth: dpop htu requires a valid http(s) URL")
+	}
+	parsed.Host = strings.ToLower(parsed.Host)
 	parsed.User = nil
 	parsed.RawQuery = ""
 	parsed.Fragment = ""
@@ -50,7 +55,7 @@ func JWKThumbprint(pub crypto.PublicKey) (string, error) {
 	var canonical string
 	switch k := pub.(type) {
 	case *ecdsa.PublicKey:
-		if k.Curve != elliptic.P256() {
+		if k == nil || k.Curve != elliptic.P256() {
 			return "", errors.New("auth: dpop EC key must use curve P-256")
 		}
 		uncompressed, err := k.Bytes()
@@ -204,7 +209,11 @@ func (s *OAuthTokenSource) attachTokenDPoPHeader(req *http.Request, dpopNonce, a
 	}
 	proof, err := SignDPoPProof(s.dpopSigner, http.MethodPost, s.tokenURL, "", dpopNonce, s.clock(), s.rng)
 	if err != nil {
-		return fmt.Errorf("auth: sign dpop proof: %s", s.redactExchange(err.Error(), assertion, ""))
+		msg := s.redactExchange(err.Error(), assertion, "")
+		if !strings.HasPrefix(msg, "auth: ") {
+			msg = "auth: sign dpop proof: " + msg
+		}
+		return &redactedError{msg: msg, cause: err}
 	}
 	req.Header.Set("DPoP", proof)
 	return nil

@@ -44,7 +44,7 @@ type tokenExchangeResponse struct {
 	AccessToken      string `json:"access_token"`
 	TokenType        string `json:"token_type"`
 	IssuedTokenType  string `json:"issued_token_type"`
-	ExpiresIn        int64  `json:"expires_in"`
+	ExpiresIn        *int64 `json:"expires_in"`
 	Scope            string `json:"scope"`
 	Error            string `json:"error"`
 	ErrorDescription string `json:"error_description"`
@@ -136,8 +136,12 @@ func (s *OAuthTokenSource) parseTokenExchangeResponse(res *http.Response, raw []
 		return TokenExchangeResult{}, "", errors.New("auth: token exchange response contains control character")
 	}
 	const maxExpiresInSeconds = math.MaxInt64 / int64(time.Second)
-	if parsed.ExpiresIn <= 0 || parsed.ExpiresIn > maxExpiresInSeconds {
-		return TokenExchangeResult{}, "", errors.New("auth: token exchange response has invalid expires_in")
+	var expiresIn time.Duration
+	if parsed.ExpiresIn != nil {
+		if *parsed.ExpiresIn <= 0 || *parsed.ExpiresIn > maxExpiresInSeconds {
+			return TokenExchangeResult{}, "", errors.New("auth: token exchange response has invalid expires_in")
+		}
+		expiresIn = time.Duration(*parsed.ExpiresIn) * time.Second
 	}
 	s.mu.Lock()
 	s.recordRecentTokenLocked(tok)
@@ -146,7 +150,7 @@ func (s *OAuthTokenSource) parseTokenExchangeResponse(res *http.Response, raw []
 		AccessToken:     tok,
 		TokenType:       firstNonEmpty(parsed.TokenType, "Bearer"),
 		IssuedTokenType: firstNonEmpty(parsed.IssuedTokenType, AccessTokenType),
-		ExpiresIn:       time.Duration(parsed.ExpiresIn) * time.Second,
+		ExpiresIn:       expiresIn,
 		Scope:           strings.TrimSpace(parsed.Scope),
 	}, "", nil
 }

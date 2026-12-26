@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -216,4 +217,131 @@ func TestExchangeTokenRejectsOverflowExpiresIn(t *testing.T) {
 	if _, err := src.ExchangeToken(context.Background(), TokenExchangeRequest{SubjectToken: "sub-tok"}); err == nil {
 		t.Fatal("expected error for overflowing expires_in, got nil")
 	}
+}
+
+func TestNormalizeDPoPHTUNormalizesSchemeAndHostCase(t *testing.T) {
+	got, err := NormalizeDPoPHTU("HTTPS://API.EXAMPLE.COM:8443/v1/Items?page=1#frag")
+	if err != nil {
+		t.Fatalf("NormalizeDPoPHTU: %v", err)
+	}
+	if got != "https://api.example.com:8443/v1/Items" {
+		t.Fatalf("expected lowercase scheme and host, got %q", got)
+	}
+}
+
+func TestJWKThumbprintRejectsNilECPublicKey(t *testing.T) {
+	var nilEC *ecdsa.PublicKey
+	if _, err := JWKThumbprint(nilEC); err == nil {
+		t.Fatal("expected error for nil *ecdsa.PublicKey, got nil")
+	}
+}
+
+type failingRandReader struct {
+	err error
+}
+
+func (f failingRandReader) Read(_ []byte) (int, error) {
+	return 0, f.err
+}
+
+func TestAttachTokenDPoPHeaderPreservesWrappedCauseAndPrefix(t *testing.T) {
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ec key: %v", err)
+	}
+	sentinel := errors.New("entropy unavailable: secret-assertion-xyz")
+	src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+		TokenURL:     "https://auth.example.com/oauth/token",
+		ClientID:     "svc-orchestra",
+		ClientSecret: "secret-123",
+		DPoPKey:      ecKey,
+		Rand:         failingRandReader{err: sentinel},
+	})
+	if err != nil {
+		t.Fatalf("NewOAuthTokenSource: %v", err)
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://auth.example.com/oauth/token", http.NoBody)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	err = src.attachTokenDPoPHeader(req, "", "secret-assertion-xyz")
+	if err == nil {
+		t.Fatal("expected signing error, got nil")
+	}
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("expected errors.Is(err, sentinel) to be true, got %v", err)
+	}
+	if strings.Count(err.Error(), "auth:") != 1 {
+		t.Fatalf("expected single auth: prefix, got %q", err.Error())
+	}
+	if strings.Contains(err.Error(), "secret-assertion-xyz") {
+		t.Fatalf("expected assertion redacted from error message, got %q", err.Error())
+	}
+
+	// Also verify errors already carrying an "auth: " prefix are not double-prefixed.
+	src.tokenURL = "ftp://invalid.example.com/oauth/token"
+	err = src.attachTokenDPoPHeader(req, "", "secret-assertion-xyz")
+	if err == nil {
+		t.Fatal("expected invalid tokenURL error, got nil")
+	}
+	if strings.Count(err.Error(), "auth:") != 1 {
+		t.Fatalf("expected single auth: prefix for auth-prefixed cause, got %q", err.Error())
+	}
+}
+
+func TestExchangeTokenAllowsMissingExpiresInAndRejectsNonPositive(t *testing.T) {
+	t.Run("missing expires_in succeeds", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":      "delegated-no-exp",
+				"token_type":        "Bearer",
+				"issued_token_type": AccessTokenType,
+			})
+		}))
+		defer srv.Close()
+
+		src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+			TokenURL:     srv.URL + "/oauth/token",
+			ClientID:     "svc-orchestra",
+			ClientSecret: "secret-123",
+		})
+		if err != nil {
+			t.Fatalf("NewOAuthTokenSource: %v", err)
+		}
+		res, err := src.ExchangeToken(context.Background(), TokenExchangeRequest{SubjectToken: "sub-tok"})
+		if err != nil {
+			t.Fatalf("ExchangeToken: %v", err)
+		}
+		if res.AccessToken != "delegated-no-exp" || res.ExpiresIn != 0 {
+			t.Fatalf("unexpected exchange result: %+v", res)
+		}
+	})
+
+	t.Run("explicit zero or negative expires_in rejected", func(t *testing.T) {
+		for _, badVal := range []int64{0, -10} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token": "delegated-bad-exp",
+					"token_type":   "Bearer",
+					"expires_in":   badVal,
+				})
+			}))
+			src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+				TokenURL:     srv.URL + "/oauth/token",
+				ClientID:     "svc-orchestra",
+				ClientSecret: "secret-123",
+			})
+			if err != nil {
+				srv.Close()
+				t.Fatalf("NewOAuthTokenSource: %v", err)
+			}
+			_, exErr := src.ExchangeToken(context.Background(), TokenExchangeRequest{SubjectToken: "sub-tok"})
+			srv.Close()
+			if exErr == nil {
+				t.Fatalf("expected error for expires_in=%d, got nil", badVal)
+			}
+		}
+	})
 }
