@@ -183,3 +183,37 @@ func TestOAuthTokenSource_DPoPNonceRetryAndExchangeToken(t *testing.T) {
 		t.Fatalf("DPoPProof failed: %v", err)
 	}
 }
+
+func TestNormalizeDPoPHTUStripsUserinfo(t *testing.T) {
+	got, err := NormalizeDPoPHTU("https://alice:secret@api.example.com/v1/items?page=1#frag")
+	if err != nil {
+		t.Fatalf("NormalizeDPoPHTU: %v", err)
+	}
+	if got != "https://api.example.com/v1/items" {
+		t.Fatalf("expected userinfo stripped, got %q", got)
+	}
+}
+
+func TestExchangeTokenRejectsOverflowExpiresIn(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "tok-overflow",
+			"token_type":   "Bearer",
+			"expires_in":   int64(1<<62 - 1),
+		})
+	}))
+	defer srv.Close()
+
+	src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+		TokenURL:     srv.URL + "/oauth/token",
+		ClientID:     "svc-orchestra",
+		ClientSecret: "secret-123",
+	})
+	if err != nil {
+		t.Fatalf("NewOAuthTokenSource: %v", err)
+	}
+	if _, err := src.ExchangeToken(context.Background(), TokenExchangeRequest{SubjectToken: "sub-tok"}); err == nil {
+		t.Fatal("expected error for overflowing expires_in, got nil")
+	}
+}

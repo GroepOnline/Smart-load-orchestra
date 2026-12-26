@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -30,6 +31,7 @@ func NormalizeDPoPHTU(rawURL string) (string, error) {
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return "", errors.New("auth: dpop htu requires a valid http(s) URL")
 	}
+	parsed.User = nil
 	parsed.RawQuery = ""
 	parsed.Fragment = ""
 	parsed.ForceQuery = false
@@ -51,10 +53,15 @@ func JWKThumbprint(pub crypto.PublicKey) (string, error) {
 		if k.Curve != elliptic.P256() {
 			return "", errors.New("auth: dpop EC key must use curve P-256")
 		}
-		xBuf := make([]byte, 32)
-		yBuf := make([]byte, 32)
-		k.X.FillBytes(xBuf)
-		k.Y.FillBytes(yBuf)
+		uncompressed, err := k.Bytes()
+		if err != nil {
+			return "", fmt.Errorf("auth: encode dpop EC public key: %w", err)
+		}
+		if len(uncompressed) != 65 || uncompressed[0] != 0x04 {
+			return "", errors.New("auth: invalid P-256 public key encoding")
+		}
+		xBuf := uncompressed[1:33]
+		yBuf := uncompressed[33:65]
 		raw, err := json.Marshal(struct {
 			Crv string `json:"crv"`
 			Kty string `json:"kty"`
@@ -160,4 +167,56 @@ func resolveDPoPSigner(explicit crypto.Signer, pemBytes []byte) (crypto.Signer, 
 		return nil, nil
 	}
 	return resolveAssertionSigner(explicit, pemBytes)
+}
+
+// TokenType returns the OAuth token_type of the most recently minted token
+// ("DPoP" or "Bearer", defaulting to "Bearer").
+func (s *OAuthTokenSource) TokenType() string {
+	s.mu.Lock()
+	tt := s.cachedTokenType
+	s.mu.Unlock()
+	if tt == "" {
+		return "Bearer"
+	}
+	return tt
+}
+
+// DPoPThumbprint returns the RFC 7638 JWK thumbprint of the configured DPoP
+// key, or an error when DPoP is not configured.
+func (s *OAuthTokenSource) DPoPThumbprint() (string, error) {
+	if s.dpopSigner == nil {
+		return "", errors.New("auth: dpop key is not configured")
+	}
+	return JWKThumbprint(s.dpopSigner.Public())
+}
+
+// DPoPProof signs an RFC 9449 DPoP proof JWT for an outbound resource request.
+func (s *OAuthTokenSource) DPoPProof(method, rawURL, accessToken, nonce string) (string, error) {
+	if s.dpopSigner == nil {
+		return "", errors.New("auth: dpop key is not configured")
+	}
+	return SignDPoPProof(s.dpopSigner, method, rawURL, accessToken, nonce, s.clock(), s.rng)
+}
+
+func (s *OAuthTokenSource) attachTokenDPoPHeader(req *http.Request, dpopNonce, assertion string) error {
+	if s.dpopSigner == nil {
+		return nil
+	}
+	proof, err := SignDPoPProof(s.dpopSigner, http.MethodPost, s.tokenURL, "", dpopNonce, s.clock(), s.rng)
+	if err != nil {
+		return fmt.Errorf("auth: sign dpop proof: %s", s.redactExchange(err.Error(), assertion, ""))
+	}
+	req.Header.Set("DPoP", proof)
+	return nil
+}
+
+func extractDPoPNonceChallenge(res *http.Response, errCode string) (string, bool) {
+	if errCode != "use_dpop_nonce" {
+		return "", false
+	}
+	nextNonce := strings.TrimSpace(res.Header.Get("DPoP-Nonce"))
+	if nextNonce == "" {
+		return "", false
+	}
+	return nextNonce, true
 }
