@@ -366,3 +366,114 @@ func TestOneShotSignalContextRestoresDefaultOnSecondSignal(t *testing.T) {
 		t.Fatal("timed out waiting for second SIGTERM to terminate helper process")
 	}
 }
+
+func TestOneShotSignalContextReRaisesBufferedSecondSignal(t *testing.T) {
+	t.Run("buffered_before_stop_completes", func(t *testing.T) {
+		var sigCh chan<- os.Signal
+		var stopped atomic.Bool
+		var stopOnce sync.Once
+		reraised := make(chan os.Signal, 1)
+		stoppedBeforeReRaise := false
+
+		ctx, stop := oneShotSignalContextWith(
+			context.Background(),
+			func(c chan<- os.Signal, _ ...os.Signal) {
+				sigCh = c
+			},
+			func(c chan<- os.Signal) {
+				stopOnce.Do(func() {
+					// Simulate a second signal arriving in the window between
+					// receiving the first signal and signal.Stop completing.
+					c <- os.Interrupt
+					stopped.Store(true)
+				})
+			},
+			func(sig os.Signal) {
+				stoppedBeforeReRaise = stopped.Load()
+				reraised <- sig
+			},
+		)
+		defer stop()
+
+		sigCh <- syscall.SIGTERM
+
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for context cancellation")
+		}
+		select {
+		case got := <-reraised:
+			if got != os.Interrupt {
+				t.Fatalf("re-raised signal = %v; want %v", got, os.Interrupt)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected buffered second signal to be re-raised")
+		}
+		if !stoppedBeforeReRaise {
+			t.Fatal("expected signal.Stop to complete before re-raising second signal")
+		}
+	})
+
+	t.Run("two_signals_buffered_before_wakeup", func(t *testing.T) {
+		var stopped atomic.Bool
+		reraised := make(chan os.Signal, 1)
+
+		ctx, stop := oneShotSignalContextWith(
+			context.Background(),
+			func(c chan<- os.Signal, _ ...os.Signal) {
+				c <- os.Interrupt
+				c <- syscall.SIGTERM
+			},
+			func(_ chan<- os.Signal) {
+				stopped.Store(true)
+			},
+			func(sig os.Signal) {
+				reraised <- sig
+			},
+		)
+		defer stop()
+
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for context cancellation")
+		}
+		select {
+		case got := <-reraised:
+			if got != syscall.SIGTERM {
+				t.Fatalf("re-raised signal = %v; want %v", got, syscall.SIGTERM)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected second buffered signal to be re-raised")
+		}
+		if !stopped.Load() {
+			t.Fatal("expected stopNotify to be called")
+		}
+	})
+
+	t.Run("single_signal_does_not_reraise", func(t *testing.T) {
+		var reraised atomic.Bool
+		ctx, stop := oneShotSignalContextWith(
+			context.Background(),
+			func(c chan<- os.Signal, _ ...os.Signal) {
+				c <- syscall.SIGTERM
+			},
+			func(_ chan<- os.Signal) {},
+			func(_ os.Signal) {
+				reraised.Store(true)
+			},
+		)
+		defer stop()
+
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for context cancellation")
+		}
+		stop()
+		if reraised.Load() {
+			t.Fatal("did not expect reRaise on a single signal")
+		}
+	})
+}
