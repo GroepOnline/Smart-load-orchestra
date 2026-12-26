@@ -76,7 +76,7 @@ func (r *AttemptRunner) prepareAttemptArtifacts(prepared *PreparedCommand) error
 	}
 	absDir, err := filepath.Abs(artifactDir)
 	if err != nil {
-		_ = os.RemoveAll(artifactDir)
+		_ = removeAllWritable(artifactDir)
 		_ = callCleanup(prepared.Cleanup)
 		return fmt.Errorf("runtime: resolve per-attempt artifact dir: %w", err)
 	}
@@ -84,7 +84,7 @@ func (r *AttemptRunner) prepareAttemptArtifacts(prepared *PreparedCommand) error
 	prepared.Env = setEnvVar(prepared.Env, ArtifactDirEnvVar, absDir)
 	prevCleanup := prepared.Cleanup
 	prepared.Cleanup = func() error {
-		return errors.Join(os.RemoveAll(absDir), callCleanup(prevCleanup))
+		return errors.Join(removeAllWritable(absDir), callCleanup(prevCleanup))
 	}
 	return nil
 }

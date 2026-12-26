@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -40,6 +41,7 @@ type RunnerConfig struct {
 	Command        []string
 	Prepare        PrepareCommand
 	Artifacts      ArtifactConfig
+	OnCleanupError func(error)
 }
 
 func (c RunnerConfig) validate() error {
@@ -69,10 +71,11 @@ func (c RunnerConfig) validate() error {
 // AttemptRunner executes exactly one leased attempt with heartbeat, lease
 // renewal, monotonic self-fencing and bounded offline log buffering.
 type AttemptRunner struct {
-	node   NodePlane
-	cfg    RunnerConfig
-	fence  *SelfFence
-	logbuf *LogBuffer
+	node            NodePlane
+	cfg             RunnerConfig
+	fence           *SelfFence
+	logbuf          *LogBuffer
+	cleanupFailures atomic.Int64
 }
 
 func NewAttemptRunner(node NodePlane, cfg RunnerConfig, fence *SelfFence, logbuf *LogBuffer) (*AttemptRunner, error) {
@@ -808,7 +811,8 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	if err != nil {
 		return r.handlePreStartFailure(ctx, attemptID, att.FenceToken, supervisor, err, wallClockUsageStartedAtFromError(err))
 	}
-	defer cleanupPreparedCommand(prepared.Cleanup, &runErr)
+	var completed bool
+	defer cleanupPreparedCommand(prepared.Cleanup, &completed, r.reportCleanupError, &runErr)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -842,33 +846,23 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 		return 125, nil
 	}
 
-	return r.completeCommandResult(ctx, attemptID, att.FenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
+	exitCode, completed, runErr = r.completeCommandResult(ctx, attemptID, att.FenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
+	return exitCode, runErr
 }
 
-func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string, usageStartedAt time.Time) (int, error) {
+func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string, usageStartedAt time.Time) (int, bool, error) {
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
 	exitCode := commandExitCode(result.waitErr, result.cancelRequested, result.timedOut)
 	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, fenceToken, result, exitCode, executorDigest, usageStartedAt)
 	if leaseConflict(errFlush) || leaseConflict(errComplete) || fenceFired(result.fenceEpoch) {
-		return 125, nil
+		return 125, false, nil
 	}
 	if err := finishError(errFlush, errComplete); err != nil {
-		return exitCode, err
+		return exitCode, errComplete == nil, err
 	}
 	if errors.Is(result.waitErr, errOutputDrainDeadline) || (result.waitErr != nil && exitCode == 0) {
-		return exitCode, fmt.Errorf("runtime: wait command: %w", result.waitErr)
+		return exitCode, true, fmt.Errorf("runtime: wait command: %w", result.waitErr)
 	}
-	return exitCode, nil
-}
-
-func exitCodeFor(err error) int {
-	if err == nil {
-		return 0
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return exitErr.ExitCode()
-	}
-	return 1
+	return exitCode, true, nil
 }

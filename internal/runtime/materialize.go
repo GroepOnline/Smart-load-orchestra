@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,8 @@ type ExactRepoMaterializer struct {
 	gitToken      string
 	gitCAFile     string
 	timeout       time.Duration
+	activeMu      sync.Mutex
+	active        map[string]struct{}
 }
 
 type ExactRepoCheckout struct {
@@ -183,19 +186,6 @@ func (m *ExactRepoMaterializer) remote(repo string) (string, error) {
 	return strings.TrimSuffix(m.remoteBase, "/") + "/" + repo, nil
 }
 
-func workspacePrefix(attemptID string) string {
-	var b strings.Builder
-	for _, r := range attemptID {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
-			b.WriteRune(r)
-		}
-	}
-	if b.Len() == 0 {
-		return "attempt-"
-	}
-	return b.String() + "-"
-}
-
 // RequiresHTTPSAuth reports whether the materializer's remote base uses HTTPS
 // and therefore expects per-attempt dynamic git credentials from Plane 2.
 func (m *ExactRepoMaterializer) RequiresHTTPSAuth() bool {
@@ -324,13 +314,16 @@ func (m *ExactRepoMaterializer) prepareWorkspace(attemptID string) (string, stri
 	if err := os.MkdirAll(m.workspaceRoot, 0o700); err != nil {
 		return "", "", fmt.Errorf("runtime: create workspace root: %w", err)
 	}
+	m.SweepOrphanWorkspaces()
 	workspace, err := os.MkdirTemp(m.workspaceRoot, workspacePrefix(attemptID))
 	if err != nil {
 		return "", "", fmt.Errorf("runtime: create attempt workspace: %w", err)
 	}
+	m.trackWorkspace(workspace)
 	repoDir := filepath.Join(workspace, "repo")
 	if err := os.Mkdir(repoDir, 0o700); err != nil {
-		_ = os.RemoveAll(workspace)
+		m.untrackWorkspace(workspace)
+		_ = removeAllWritable(workspace)
 		return "", "", fmt.Errorf("runtime: create repository workspace: %w", err)
 	}
 	return workspace, repoDir, nil
@@ -435,7 +428,10 @@ func (m *ExactRepoMaterializer) MaterializeWithToken(ctx context.Context, attemp
 	if err != nil {
 		return nil, err
 	}
-	checkout := &ExactRepoCheckout{Workspace: workspace, Dir: repoDir, cleanup: func() error { return os.RemoveAll(workspace) }}
+	checkout := &ExactRepoCheckout{Workspace: workspace, Dir: repoDir, cleanup: func() error {
+		defer m.untrackWorkspace(workspace)
+		return removeAllWritable(workspace)
+	}}
 	fail := func(err error) (*ExactRepoCheckout, error) {
 		_ = checkout.Cleanup()
 		return nil, err

@@ -1024,3 +1024,157 @@ func TestCeilDurationMillisecondsExactRounding(t *testing.T) {
 		}
 	}
 }
+
+func TestAttemptRunnerPostCompletionCleanupErrorPreservesSuccess(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{
+		JobID:            "job_cleanup_ok",
+		FenceToken:       7,
+		LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
+	}}
+	cleanupErr := errors.New("remove go-mod cache: permission denied")
+	prepare := func(_ context.Context, _ Attempt) (PreparedCommand, error) {
+		return PreparedCommand{
+			Argv:    []string{"sh", "-c", "exit 0"},
+			Cleanup: func() error { return cleanupErr },
+		}, nil
+	}
+	policy := runnerTestPolicy()
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reported []error
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Prepare:        prepare,
+		OnCleanupError: func(err error) { reported = append(reported, err) },
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, runErr := runner.Run(context.Background(), "att_cleanup_ok")
+	if runErr != nil {
+		t.Fatalf("post-completion cleanup error masked succeeded attempt: runErr=%v", runErr)
+	}
+	if code != 0 {
+		t.Fatalf("exit=%d, want 0", code)
+	}
+	node.mu.Lock()
+	completed := node.completed
+	node.mu.Unlock()
+	if completed == nil || completed.ExitCode != 0 {
+		t.Fatalf("completed=%+v, want exit 0", completed)
+	}
+	if runner.CleanupFailures() != 1 {
+		t.Fatalf("CleanupFailures=%d, want 1", runner.CleanupFailures())
+	}
+	if len(reported) != 1 || !errors.Is(reported[0], cleanupErr) {
+		t.Fatalf("reported cleanup errors=%v, want wrapped %v", reported, cleanupErr)
+	}
+}
+
+func TestAttemptRunnerPreCompletionCleanupErrorPropagatesWhenFenced(t *testing.T) {
+	node := &fakeNodePlane{
+		disableRenew: true,
+		attempt: Attempt{
+			JobID:            "job_cleanup_fenced",
+			FenceToken:       9,
+			LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli(),
+		},
+	}
+	cleanupErr := errors.New("cleanup failed before completion")
+	prepare := func(_ context.Context, _ Attempt) (PreparedCommand, error) {
+		return PreparedCommand{
+			Argv:    []string{"sh", "-c", "sleep 2"},
+			Cleanup: func() error { return cleanupErr },
+		}, nil
+	}
+	policy := runnerTestPolicy()
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reported []error
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Prepare:        prepare,
+		OnCleanupError: func(err error) { reported = append(reported, err) },
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, runErr := runner.Run(context.Background(), "att_cleanup_fenced")
+	if code != 125 {
+		t.Fatalf("exit=%d, want 125", code)
+	}
+	if !errors.Is(runErr, cleanupErr) {
+		t.Fatalf("runErr=%v, want wrapped %v when attempt never completed", runErr, cleanupErr)
+	}
+	if runner.CleanupFailures() != 1 || len(reported) != 1 {
+		t.Fatalf("CleanupFailures=%d reported=%d, want 1/1", runner.CleanupFailures(), len(reported))
+	}
+}
+
+func TestAttemptRunnerCleansReadOnlyArtifactDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission enforcement test requires a non-root user")
+	}
+
+	artifactRoot := t.TempDir()
+	node := &fakeNodePlane{attempt: Attempt{
+		JobID:            "job_ro_artifacts",
+		FenceToken:       11,
+		LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
+	}}
+	policy := runnerTestPolicy()
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Command:        []string{"sh", "-c", "mkdir -p \"$CHEF_ARTIFACT_DIR/ro\" && printf data > \"$CHEF_ARTIFACT_DIR/ro/out.txt\" && chmod 0444 \"$CHEF_ARTIFACT_DIR/ro/out.txt\" && chmod 0555 \"$CHEF_ARTIFACT_DIR/ro\""},
+		Artifacts:      ArtifactConfig{Dir: artifactRoot},
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, runErr := runner.Run(context.Background(), "att_ro_artifacts")
+	if runErr != nil {
+		t.Fatalf("runErr=%v", runErr)
+	}
+	if code != 0 {
+		t.Fatalf("exit=%d, want 0", code)
+	}
+	if runner.CleanupFailures() != 0 {
+		t.Fatalf("CleanupFailures=%d, want 0", runner.CleanupFailures())
+	}
+	entries, err := os.ReadDir(artifactRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("artifact root leaked entries=%v", entries)
+	}
+}
