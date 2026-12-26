@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,7 +47,7 @@ func (m *memEntities) Load(ctx context.Context, kind domain.EntityKind, id strin
 	if raw, ok := m.items[kind][id]; ok {
 		return raw, 1, nil
 	}
-	return nil, 0, errors.New("missing")
+	return nil, 0, redisstore.ErrNotFound
 }
 func (m *memEntities) LoadWithLifecycle(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, string, error) {
 	raw, rev, err := m.Load(ctx, kind, id)
@@ -201,7 +202,7 @@ func seed(t *testing.T, entities *memEntities) {
 	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_3"), Type: "job.queued", Shard: 2, Data: map[string]any{"job_id": "job_1"}})
 	entities.put(t, domain.KindDecisionTrace, domain.DecisionTrace{Envelope: envelope("trc_1"), JobID: "job_1"})
 	entities.put(t, domain.KindSystem, domain.System{Envelope: envelope("sys_1"), PoolID: "pool_1", Status: domain.SystemOnline})
-	entities.put(t, domain.KindJob, domain.Job{Envelope: envelope("job_1"), State: domain.JobQueued})
+	entities.put(t, domain.KindJob, domain.Job{Envelope: envelope("job_1"), PoolID: "pool_1", State: domain.JobQueued})
 	entities.put(t, domain.KindAttempt, domain.Attempt{Envelope: envelope("att_1"), JobID: "job_1", SystemID: "sys_1"})
 	entities.put(t, domain.KindBudget, domain.Budget{Envelope: envelope("bud_1")})
 }
@@ -1024,11 +1025,15 @@ func newRedisBackedLogServiceWithMeta(t testing.TB, pageLimit int, attHash, logH
 		env := domain.Envelope{SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
 		sysEnv := env
 		sysEnv.ID = "sys_1"
+		jobEnv := env
+		jobEnv.ID = "job_1"
 		attEnv := env
 		attEnv.ID = "att_1"
 		sysRaw, _ := json.Marshal(domain.System{Envelope: sysEnv, PoolID: "pool_1", Status: domain.SystemOnline})
+		jobRaw, _ := json.Marshal(domain.Job{Envelope: jobEnv, PoolID: "pool_1", State: domain.JobRunning})
 		attRaw, _ := json.Marshal(domain.Attempt{Envelope: attEnv, JobID: "job_1", SystemID: "sys_1"})
 		_ = entities.Create(context.Background(), domain.KindSystem, sysRaw)
+		_ = entities.Create(context.Background(), domain.KindJob, jobRaw)
 		_ = entities.Create(context.Background(), domain.KindAttempt, attRaw)
 	}
 	svc, err := NewService(Config{
@@ -1841,4 +1846,208 @@ func TestListEventsSparseFilterAdvancesWatermarkAcrossScanBudget(t *testing.T) {
 	if len(smallPage.Items) != 0 || smallPage.Next == nil || *smallPage.Next != "evt_105" {
 		t.Fatalf("smallPage = %+v; want empty items with Next=evt_105", smallPage)
 	}
+}
+
+type failingLoadEntities struct {
+	*memEntities
+	failKind domain.EntityKind
+	failErr  error
+	loads    map[domain.EntityKind]int
+}
+
+func (f *failingLoadEntities) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	if f.loads != nil {
+		f.loads[kind]++
+	}
+	if f.failErr != nil && kind == f.failKind {
+		return nil, 0, f.failErr
+	}
+	return f.memEntities.Load(ctx, kind, id)
+}
+
+func TestAttemptReadsSurviveSystemPoolReassignmentAndDeletion(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		mutate func(t *testing.T, entities *memEntities)
+	}{
+		{
+			name: "system moved to new pool",
+			mutate: func(t *testing.T, entities *memEntities) {
+				entities.put(t, domain.KindSystem, domain.System{
+					Envelope: envelope("sys_1"),
+					PoolID:   "pool_2",
+					Status:   domain.SystemOnline,
+				})
+			},
+		},
+		{
+			name: "system deleted",
+			mutate: func(_ *testing.T, entities *memEntities) {
+				delete(entities.items[domain.KindSystem], "sys_1")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entities := newMemEntities()
+			seed(t, entities)
+			tc.mutate(t, entities)
+
+			logs := memLogs{
+				"pool_1/runtime/att_1": runtimeAttemptFields(),
+				"pool_1/att_1":         {"0": "line-0", "1": "line-1"},
+			}
+			svc, err := NewService(Config{
+				PageLimit:                   10,
+				MaxFilteredEventScanBatches: 16,
+				TicketTTL:                   time.Minute,
+				TicketTenant:                "telemetry",
+				StreamPollInterval:          time.Millisecond,
+				MutationIdempotencyTTL:      time.Minute,
+				MaxBodyBytes:                1 << 20,
+			}, Dependencies{
+				Entities:    entities,
+				Logs:        logs,
+				Ledger:      memLedger{},
+				Tickets:     &memTickets{},
+				Idempotency: &memIdem{},
+				Clock:       fixedClock{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			att, err := svc.GetAttempt(ctx, "att_1")
+			if err != nil {
+				t.Fatalf("GetAttempt err=%v", err)
+			}
+			if att.Id != "att_1" || att.JobId != "job_1" || att.SystemId != "sys_1" || att.State != "succeeded" {
+				t.Fatalf("unexpected attempt=%+v", att)
+			}
+
+			logPage, err := svc.GetAttemptLogs(ctx, "att_1", nil)
+			if err != nil {
+				t.Fatalf("GetAttemptLogs err=%v", err)
+			}
+			if len(logPage.Items) != 2 || logPage.Items[0].Message != "line-0" || logPage.Items[1].Message != "line-1" {
+				t.Fatalf("unexpected logs=%+v", logPage.Items)
+			}
+		})
+	}
+}
+
+func TestAttemptReadsClassifyValkeyLoadErrorsAndRejectEmptyJobPool(t *testing.T) {
+	connErr := errors.New("dial tcp 127.0.0.1:6379: connection refused")
+	cases := []struct {
+		name       string
+		kind       domain.EntityKind
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{"attempt not found", domain.KindAttempt, redisstore.ErrNotFound, http.StatusNotFound, "ERR_NOT_FOUND"},
+		{"job not found", domain.KindJob, redisstore.ErrNotFound, http.StatusNotFound, "ERR_NOT_FOUND"},
+		{"attempt bad input", domain.KindAttempt, redisstore.ErrBadInput, http.StatusBadRequest, "ERR_BAD_REQUEST"},
+		{"job bad key", domain.KindJob, redisstore.ErrKey, http.StatusBadRequest, "ERR_BAD_REQUEST"},
+		{"attempt timeout", domain.KindAttempt, context.DeadlineExceeded, http.StatusInternalServerError, "ERR_INTERNAL"},
+		{"job timeout", domain.KindJob, context.DeadlineExceeded, http.StatusInternalServerError, "ERR_INTERNAL"},
+		{"attempt conn error", domain.KindAttempt, connErr, http.StatusInternalServerError, "ERR_INTERNAL"},
+		{"job conn error", domain.KindJob, connErr, http.StatusInternalServerError, "ERR_INTERNAL"},
+		{"attempt canceled", domain.KindAttempt, context.Canceled, http.StatusInternalServerError, "ERR_INTERNAL"},
+		{"job canceled", domain.KindJob, context.Canceled, http.StatusInternalServerError, "ERR_INTERNAL"},
+	}
+
+	paths := []string{
+		"/v1/telemetry/attempts/att_1",
+		"/v1/telemetry/attempts/att_1/logs",
+	}
+
+	for _, tc := range cases {
+		for _, path := range paths {
+			t.Run(tc.name+" "+path, func(t *testing.T) {
+				base := newMemEntities()
+				seed(t, base)
+				entities := &failingLoadEntities{
+					memEntities: base,
+					failKind:    tc.kind,
+					failErr:     tc.err,
+				}
+				logs := memLogs{
+					"pool_1/runtime/att_1": runtimeAttemptFields(),
+					"pool_1/att_1":         {"0": "line-0"},
+				}
+				svc, err := NewService(Config{
+					PageLimit:                   10,
+					MaxFilteredEventScanBatches: 16,
+					TicketTTL:                   time.Minute,
+					TicketTenant:                "telemetry",
+					StreamPollInterval:          time.Millisecond,
+					MutationIdempotencyTTL:      time.Minute,
+					MaxBodyBytes:                1 << 20,
+				}, Dependencies{
+					Entities:    entities,
+					Logs:        logs,
+					Ledger:      memLedger{},
+					Tickets:     &memTickets{},
+					Idempotency: &memIdem{},
+					Clock:       fixedClock{},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := authedHandler(t, svc)
+				rec := get(t, h, path)
+				if rec.Code != tc.wantStatus || !strings.Contains(rec.Body.String(), tc.wantCode) {
+					t.Fatalf("GET %s status=%d body=%s, want %d %s", path, rec.Code, rec.Body.String(), tc.wantStatus, tc.wantCode)
+				}
+				if tc.wantStatus == http.StatusInternalServerError && strings.Contains(rec.Body.String(), "connection refused") {
+					t.Fatalf("internal error detail leaked: %s", rec.Body.String())
+				}
+			})
+		}
+	}
+
+	t.Run("empty job pool rejected without querying Valkey", func(t *testing.T) {
+		entities := newMemEntities()
+		seed(t, entities)
+		entities.put(t, domain.KindJob, domain.Job{
+			Envelope: envelope("job_1"),
+			PoolID:   "",
+			State:    domain.JobRunning,
+		})
+		counts := &fakeRedisCounts{}
+		logs, ledger, err := NewRedisReadModel(fakeSlots{counts: counts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc, err := NewService(Config{
+			PageLimit:                   10,
+			MaxFilteredEventScanBatches: 16,
+			TicketTTL:                   time.Minute,
+			TicketTenant:                "telemetry",
+			StreamPollInterval:          time.Millisecond,
+			MutationIdempotencyTTL:      time.Minute,
+			MaxBodyBytes:                1 << 20,
+		}, Dependencies{
+			Entities:    entities,
+			Logs:        logs,
+			Ledger:      ledger,
+			Tickets:     &memTickets{},
+			Idempotency: &memIdem{},
+			Clock:       fixedClock{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := authedHandler(t, svc)
+		for _, path := range paths {
+			rec := get(t, h, path)
+			if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "ERR_INTERNAL") {
+				t.Fatalf("GET %s status=%d body=%s, want 500 ERR_INTERNAL", path, rec.Code, rec.Body.String())
+			}
+		}
+		if counts.total() != 0 {
+			t.Fatalf("expected zero Valkey queries when job.PoolID is empty, got %+v", counts)
+		}
+	})
 }

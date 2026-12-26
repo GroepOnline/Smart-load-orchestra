@@ -1,11 +1,9 @@
 -- request_attempt_cancellation.lua — publish a durable cancellation request in the pool slot.
 --
--- The control plane writes pending evidence before committing the canonical
--- Job cancellation, then promotes it to runner-visible active evidence only
--- after that commit (or during canonical lifecycle recovery). Keeping both
--- phases in the attempt hash lets claim, renewal and completion arbitration
--- read active evidence in the same single-slot runtime projection instead of
--- inventing a cross-plane transaction.
+-- The control plane activates runner-visible cancellation evidence only after
+-- the canonical Job cancellation commits (or during mutation-journal replay /
+-- lifecycle recovery). When no attempt exists in the pool slot yet, return
+-- "missing" without writing a placeholder hash or queuing cancel_actions.
 -- KEYS[1] = pool ctr hash, used for exact slot/key-shape validation
 -- KEYS[2] = pool attempt hash
 -- KEYS[3] = pool cancel_actions zset
@@ -40,20 +38,6 @@ local state = att[1]
 if state == false then
   if att[2] ~= false and att[2] ~= job_id then
     return redis.error_reply('ERR_ATTEMPT_CONFLICT')
-  end
-  local dirty = false
-  if mode == 'active' then
-    if att[3] ~= '1' then
-      redis.call('HSET', KEYS[2], 'job', job_id, 'cancel_requested', '1')
-      redis.call('HDEL', KEYS[2], 'cancel_pending')
-      dirty = true
-    end
-  elseif att[3] ~= '1' and att[4] ~= '1' then
-    redis.call('HSET', KEYS[2], 'job', job_id, 'cancel_pending', '1')
-    dirty = true
-  end
-  if dirty then
-    redis.call('ZADD', KEYS[3], now_ms, aid)
   end
   return 'missing'
 end
