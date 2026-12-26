@@ -310,37 +310,14 @@ func verifyDigestAttestations(
 		}
 	}
 	if len(missing) > 0 && expectedSourceSHA != "" && (cfg.AllowLegacyReceipt || len(cfg.LegacyReceiptFiles) > 0) {
-		receipts, rc := loadAndVerifyLegacyReceipts(
+		var rc int
+		missing, rc = filterAdmittedByLegacyReceipts(
 			ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA,
-			releaseReceiptBytes, roots, intermediates, stderr,
+			missing, releaseReceiptBytes, roots, intermediates, stderr,
 		)
 		if rc == 2 {
 			return 2
 		}
-		var stillMissing []string
-		for _, digest := range missing {
-			admitted := false
-			for _, receipt := range receipts {
-				if _, covered := receipt.subjects[digest]; !covered {
-					continue
-				}
-				subRC := checkSingleDigestAttestation(
-					ctx, client, apiBaseURL, cfg.Repo, signerWorkflow, cfg.Token,
-					digest, receipt.workflowSHA, trustedDefaultBranchRef, roots, intermediates, stderr,
-				)
-				if subRC == 2 {
-					return 2
-				}
-				if subRC == 0 {
-					admitted = true
-					break
-				}
-			}
-			if !admitted {
-				stillMissing = append(stillMissing, digest)
-			}
-		}
-		missing = stillMissing
 	}
 	if len(missing) > 0 {
 		_, _ = fmt.Fprintf(stderr, "missing verified SLSA provenance attestation(s) for: %s\n", strings.Join(missing, ", "))

@@ -100,37 +100,14 @@ func runWriteTargetSourceReceipt(args []string, stderr io.Writer) int {
 	if rc, ok := parseFlags(fs, args); !ok {
 		return rc
 	}
-	if *output == "" || *repo == "" || *tag == "" || *targetSHA == "" || *workflowRef == "" || *workflowSHA == "" || *runID == "" || *runAttempt == "" || len(*subjectsRaw) == 0 {
+	if anyEmpty(*output, *repo, *tag, *targetSHA, *workflowRef, *workflowSHA, *runID, *runAttempt) || len(*subjectsRaw) == 0 {
 		_, _ = fmt.Fprintln(stderr, "write-target-source-receipt: --output, --repo, --tag, --target-sha, --workflow-ref, --workflow-sha, --run-id, --run-attempt, and at least one --subject are required")
 		return 2
 	}
-	subjects := make([]release.TargetSourceReceiptSubject, 0, len(*subjectsRaw))
-	for _, spec := range *subjectsRaw {
-		name, val, ok := strings.Cut(spec, "=")
-		if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(val) == "" {
-			_, _ = fmt.Fprintf(stderr, "write-target-source-receipt: invalid --subject %q (expected name=sha256:<hex> or name=file:<path>)\n", spec)
-			return 2
-		}
-		var hexDigest string
-		if strings.HasPrefix(val, "file:") {
-			path := strings.TrimPrefix(val, "file:")
-			data, err := os.ReadFile(path)
-			if err != nil {
-				_, _ = fmt.Fprintf(stderr, "write-target-source-receipt: read subject file %q: %v\n", path, err)
-				return 2
-			}
-			sum := sha256.Sum256(data)
-			hexDigest = hex.EncodeToString(sum[:])
-		} else if strings.HasPrefix(strings.ToLower(val), "sha256:") {
-			hexDigest = strings.ToLower(strings.TrimPrefix(strings.ToLower(val), "sha256:"))
-		} else {
-			_, _ = fmt.Fprintf(stderr, "write-target-source-receipt: invalid --subject digest %q\n", val)
-			return 2
-		}
-		subjects = append(subjects, release.TargetSourceReceiptSubject{
-			Name:   strings.TrimSpace(name),
-			Digest: map[string]string{"sha256": hexDigest},
-		})
+	subjects, err := parseReceiptSubjectFlags(*subjectsRaw)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "write-target-source-receipt: %v\n", err)
+		return 2
 	}
 	receipt := release.TargetSourceReceipt{
 		SchemaVersion:               release.TargetSourceReceiptSchemaVersion,
@@ -150,4 +127,51 @@ func runWriteTargetSourceReceipt(args []string, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func anyEmpty(vals ...string) bool {
+	for _, v := range vals {
+		if v == "" {
+			return true
+		}
+	}
+	return false
+}
+
+func parseReceiptSubjectFlags(raw []string) ([]release.TargetSourceReceiptSubject, error) {
+	subjects := make([]release.TargetSourceReceiptSubject, 0, len(raw))
+	for _, spec := range raw {
+		subj, err := parseReceiptSubjectFlag(spec)
+		if err != nil {
+			return nil, err
+		}
+		subjects = append(subjects, subj)
+	}
+	return subjects, nil
+}
+
+func parseReceiptSubjectFlag(spec string) (release.TargetSourceReceiptSubject, error) {
+	name, val, ok := strings.Cut(spec, "=")
+	if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(val) == "" {
+		return release.TargetSourceReceiptSubject{}, fmt.Errorf("invalid --subject %q (expected name=sha256:<hex> or name=file:<path>)", spec)
+	}
+	var hexDigest string
+	switch {
+	case strings.HasPrefix(val, "file:"):
+		path := strings.TrimPrefix(val, "file:")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return release.TargetSourceReceiptSubject{}, fmt.Errorf("read subject file %q: %w", path, err)
+		}
+		sum := sha256.Sum256(data)
+		hexDigest = hex.EncodeToString(sum[:])
+	case strings.HasPrefix(strings.ToLower(val), "sha256:"):
+		hexDigest = strings.ToLower(strings.TrimPrefix(strings.ToLower(val), "sha256:"))
+	default:
+		return release.TargetSourceReceiptSubject{}, fmt.Errorf("invalid --subject digest %q", val)
+	}
+	return release.TargetSourceReceiptSubject{
+		Name:   strings.TrimSpace(name),
+		Digest: map[string]string{"sha256": hexDigest},
+	}, nil
 }

@@ -131,10 +131,14 @@ func validateTargetSourceReceipt(r TargetSourceReceipt) error {
 	if !r.LegacyTagWorkflowIneligible {
 		return errors.New("target-source receipt must assert legacy_tag_workflow_ineligible=true")
 	}
-	if len(r.Subjects) == 0 {
+	return validateTargetSourceReceiptSubjects(r.Subjects)
+}
+
+func validateTargetSourceReceiptSubjects(subjects []TargetSourceReceiptSubject) error {
+	if len(subjects) == 0 {
 		return errors.New("target-source receipt must list at least one subject")
 	}
-	for i, subj := range r.Subjects {
+	for i, subj := range subjects {
 		if strings.TrimSpace(subj.Name) == "" {
 			return fmt.Errorf("target-source receipt subject[%d] missing name", i)
 		}
@@ -156,6 +160,63 @@ func CheckReleaseWorkflowEligibility(raw []byte) error {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return fmt.Errorf("parse release workflow yaml: %w", err)
 	}
+	if err := validateReleaseWorkflowTriggers(doc); err != nil {
+		return err
+	}
+	jobs, ok := doc["jobs"].(map[string]any)
+	if !ok {
+		return errors.New("release workflow missing jobs map")
+	}
+	for _, jobID := range []string{"validate-and-build", "publish-github-release", "publish-oci-image", "stage-m4-release"} {
+		if _, exists := jobs[jobID]; !exists {
+			return fmt.Errorf("release workflow missing required job %q", jobID)
+		}
+	}
+	checks := []struct {
+		jobID   string
+		desc    string
+		needles []string
+	}{
+		{
+			jobID: "validate-and-build",
+			desc:  "source-binding guard",
+			needles: []string{
+				`expected_tag_ref="refs/tags/${tag}"`,
+				`wrong-ref dispatch denied`,
+				`WORKFLOW_REF`,
+				`WORKFLOW_SHA`,
+			},
+		},
+		{
+			jobID: "publish-github-release",
+			desc:  "hardened verification contract",
+			needles: []string{
+				`--draft`,
+				`gh attestation verify`,
+				`--signer-workflow`,
+				`--source-sha "$TARGET"`,
+				`gh release edit "$TAG" --draft=false`,
+			},
+		},
+		{
+			jobID:   "publish-oci-image",
+			desc:    "source-bound OCI verification",
+			needles: []string{`--source-sha "$TARGET"`, `gh attestation verify`},
+		},
+	}
+	for _, c := range checks {
+		if err := requireJobStepNeedles(jobs[c.jobID], c.jobID, c.desc, c.needles); err != nil {
+			return err
+		}
+	}
+	stageJob, _ := jobs["stage-m4-release"].(map[string]any)
+	if !jobNeedsAll(stageJob["needs"], "validate-and-build", "publish-github-release", "publish-oci-image") {
+		return errors.New("stage-m4-release must wait for validate-and-build, publish-github-release, and publish-oci-image")
+	}
+	return nil
+}
+
+func validateReleaseWorkflowTriggers(doc map[string]any) error {
 	if perms, ok := doc["permissions"].(map[string]any); !ok || len(perms) != 0 {
 		return errors.New("release workflow must declare empty top-level permissions")
 	}
@@ -171,55 +232,15 @@ func CheckReleaseWorkflowEligibility(raw []byte) error {
 	if !ok || inputsMap["tag"] == nil {
 		return errors.New("release workflow missing workflow_dispatch.inputs.tag")
 	}
+	return nil
+}
 
-	jobs, ok := doc["jobs"].(map[string]any)
-	if !ok {
-		return errors.New("release workflow missing jobs map")
-	}
-	for _, jobID := range []string{"validate-and-build", "publish-github-release", "publish-oci-image", "stage-m4-release"} {
-		if _, exists := jobs[jobID]; !exists {
-			return fmt.Errorf("release workflow missing required job %q", jobID)
+func requireJobStepNeedles(rawJob any, jobID, desc string, needles []string) error {
+	run := concatJobStepRuns(rawJob)
+	for _, needle := range needles {
+		if !strings.Contains(run, needle) {
+			return fmt.Errorf("%s missing %s %q", jobID, desc, needle)
 		}
-	}
-
-	validateRun := concatJobStepRuns(jobs["validate-and-build"])
-	for _, needle := range []string{
-		`expected_tag_ref="refs/tags/${tag}"`,
-		`wrong-ref dispatch denied`,
-		`WORKFLOW_REF`,
-		`WORKFLOW_SHA`,
-	} {
-		if !strings.Contains(validateRun, needle) {
-			return fmt.Errorf("validate-and-build missing source-binding guard %q", needle)
-		}
-	}
-
-	publishGHRun := concatJobStepRuns(jobs["publish-github-release"])
-	for _, needle := range []string{
-		`--draft`,
-		`gh attestation verify`,
-		`--signer-workflow`,
-		`--source-sha "$TARGET"`,
-		`gh release edit "$TAG" --draft=false`,
-	} {
-		if !strings.Contains(publishGHRun, needle) {
-			return fmt.Errorf("publish-github-release missing hardened verification contract %q", needle)
-		}
-	}
-
-	publishOCIRun := concatJobStepRuns(jobs["publish-oci-image"])
-	for _, needle := range []string{
-		`--source-sha "$TARGET"`,
-		`gh attestation verify`,
-	} {
-		if !strings.Contains(publishOCIRun, needle) {
-			return fmt.Errorf("publish-oci-image missing source-bound OCI verification %q", needle)
-		}
-	}
-
-	stageJob, _ := jobs["stage-m4-release"].(map[string]any)
-	if !jobNeedsAll(stageJob["needs"], "validate-and-build", "publish-github-release", "publish-oci-image") {
-		return errors.New("stage-m4-release must wait for validate-and-build, publish-github-release, and publish-oci-image")
 	}
 	return nil
 }

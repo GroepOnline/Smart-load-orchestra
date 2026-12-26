@@ -652,9 +652,10 @@ func TestReleaseValidateDeniesWrongRefManualDispatch(t *testing.T) {
 		}
 
 		actualSHA := wfSHA
-		if actualSHA == "COMMIT_A" {
+		switch actualSHA {
+		case "COMMIT_A":
 			actualSHA = commitA
-		} else if actualSHA == "COMMIT_B" {
+		case "COMMIT_B":
 			actualSHA = commitB
 		}
 
