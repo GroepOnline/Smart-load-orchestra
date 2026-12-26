@@ -1,0 +1,185 @@
+package auth
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jws"
+	"github.com/lestrrat-go/jwx/v4/jwt"
+)
+
+func TestSignDPoPProofAndThumbprint(t *testing.T) {
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ec key: %v", err)
+	}
+	_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ed25519 key: %v", err)
+	}
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	t.Run("ES256 proof with ath and nonce", func(t *testing.T) {
+		proof, err := SignDPoPProof(ecKey, "post", "https://api.example.com/v1/items?page=2#frag", "tok-123", "nonce-abc", now, rand.Reader)
+		if err != nil {
+			t.Fatalf("SignDPoPProof: %v", err)
+		}
+		msg, err := jws.ParseString(proof)
+		if err != nil {
+			t.Fatalf("parse jws: %v", err)
+		}
+		hdr := msg.Signatures()[0].ProtectedHeaders()
+		typ, ok := hdr.Type()
+		if !ok || typ != "dpop+jwt" {
+			t.Fatalf("expected typ=dpop+jwt, got %q", typ)
+		}
+		parsed, err := jwt.ParseString(proof, jwt.WithKey(jwa.ES256(), &ecKey.PublicKey), jwt.WithValidate(false))
+		if err != nil {
+			t.Fatalf("verify ES256 proof: %v", err)
+		}
+		htm, _ := jwt.Get[string](parsed, "htm")
+		htu, _ := jwt.Get[string](parsed, "htu")
+		ath, _ := jwt.Get[string](parsed, "ath")
+		nonce, _ := jwt.Get[string](parsed, "nonce")
+		if htm != "POST" || htu != "https://api.example.com/v1/items" || ath != AccessTokenHash("tok-123") || nonce != "nonce-abc" {
+			t.Fatalf("unexpected dpop claims: htm=%q htu=%q ath=%q nonce=%q", htm, htu, ath, nonce)
+		}
+		jkt, err := JWKThumbprint(&ecKey.PublicKey)
+		if err != nil || len(jkt) < 40 {
+			t.Fatalf("unexpected thumbprint: %q err=%v", jkt, err)
+		}
+	})
+
+	t.Run("EdDSA proof", func(t *testing.T) {
+		proof, err := SignDPoPProof(edPriv, "GET", "https://api.example.com/v1/status", "", "", now, rand.Reader)
+		if err != nil {
+			t.Fatalf("SignDPoPProof EdDSA: %v", err)
+		}
+		if _, err := jwt.ParseString(proof, jwt.WithKey(jwa.EdDSA(), edPriv.Public()), jwt.WithValidate(false)); err != nil {
+			t.Fatalf("verify EdDSA proof: %v", err)
+		}
+		jkt, err := JWKThumbprint(edPriv.Public())
+		if err != nil || len(jkt) < 40 {
+			t.Fatalf("unexpected EdDSA thumbprint: %q err=%v", jkt, err)
+		}
+	})
+}
+
+func TestOAuthTokenSource_DPoPNonceRetryAndExchangeToken(t *testing.T) {
+	clientKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate client key: %v", err)
+	}
+	dpopKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate dpop key: %v", err)
+	}
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "bad form", http.StatusBadRequest)
+			return
+		}
+		dpopHdr := r.Header.Get("DPoP")
+		if dpopHdr == "" {
+			http.Error(w, "missing dpop", http.StatusBadRequest)
+			return
+		}
+		parsedProof, err := jwt.ParseString(dpopHdr, jwt.WithKey(jwa.ES256(), &dpopKey.PublicKey), jwt.WithValidate(false))
+		if err != nil {
+			http.Error(w, "invalid dpop", http.StatusBadRequest)
+			return
+		}
+		nonce, _ := jwt.Get[string](parsedProof, "nonce")
+		n := calls.Add(1)
+		if nonce == "" {
+			w.Header().Set("DPoP-Nonce", "server-nonce-1")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "use_dpop_nonce"})
+			return
+		}
+		if nonce != "server-nonce-1" {
+			http.Error(w, "wrong nonce", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Form.Get("grant_type") {
+		case "client_credentials":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "dpop-cc-token",
+				"token_type":   "DPoP",
+				"expires_in":   300,
+			})
+		case TokenExchangeGrantType:
+			if r.Form.Get("subject_token") != "user-subject-tok" || r.Form.Get("resource") != "https://downstream.example.com" || r.Form.Get("scope") != "items:read" {
+				http.Error(w, "unexpected exchange params", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":      "delegated-tok-xyz",
+				"token_type":        "DPoP",
+				"issued_token_type": AccessTokenType,
+				"expires_in":        180,
+				"scope":             "items:read",
+			})
+		default:
+			t.Errorf("unexpected grant_type on call %d: %s", n, r.Form.Get("grant_type"))
+			http.Error(w, "bad grant", http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+
+	src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+		TokenURL:   srv.URL + "/oauth/token",
+		ClientID:   "svc-orchestra",
+		PrivateKey: clientKey,
+		KeyID:      "kid-1",
+		DPoPKey:    dpopKey,
+		Resource:   "https://api.example.com",
+		Scope:      "api:read",
+	})
+	if err != nil {
+		t.Fatalf("NewOAuthTokenSource: %v", err)
+	}
+
+	tok, err := src.Token(context.Background())
+	if err != nil {
+		t.Fatalf("Token: %v", err)
+	}
+	if tok != "dpop-cc-token" || src.TokenType() != "DPoP" {
+		t.Fatalf("expected dpop-cc-token/DPoP, got %q/%q", tok, src.TokenType())
+	}
+
+	exRes, err := src.ExchangeToken(context.Background(), TokenExchangeRequest{
+		SubjectToken: "user-subject-tok",
+		Resource:     "https://downstream.example.com",
+		Scope:        "items:read",
+	})
+	if err != nil {
+		t.Fatalf("ExchangeToken: %v", err)
+	}
+	if exRes.AccessToken != "delegated-tok-xyz" || exRes.TokenType != "DPoP" || exRes.Scope != "items:read" || exRes.ExpiresIn != 180*time.Second {
+		t.Fatalf("unexpected exchange result: %+v", exRes)
+	}
+	if strings.Contains(src.Redact("leaked delegated-tok-xyz"), "delegated-tok-xyz") {
+		t.Fatal("expected exchanged token to be redacted")
+	}
+	proof, err := src.DPoPProof("GET", "https://downstream.example.com/v1/items", exRes.AccessToken, "")
+	if err != nil || proof == "" {
+		t.Fatalf("DPoPProof failed: %v", err)
+	}
+}

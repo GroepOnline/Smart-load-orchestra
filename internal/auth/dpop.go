@@ -1,0 +1,163 @@
+package auth
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jws"
+	"github.com/lestrrat-go/jwx/v4/jwt"
+)
+
+const dpopJWTType = "dpop+jwt"
+
+// NormalizeDPoPHTU normalizes rawURL to the RFC 9449 §4.2 htu claim value
+// (scheme, host, and path without query or fragment).
+func NormalizeDPoPHTU(rawURL string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", errors.New("auth: dpop htu requires a valid http(s) URL")
+	}
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	parsed.ForceQuery = false
+	return parsed.String(), nil
+}
+
+// AccessTokenHash computes the RFC 9449 §4.2 ath claim: base64url(SHA-256(token)).
+func AccessTokenHash(accessToken string) string {
+	sum := sha256.Sum256([]byte(accessToken))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// JWKThumbprint computes the RFC 7638 SHA-256 JWK thumbprint for a supported
+// EC P-256 or Ed25519 public key.
+func JWKThumbprint(pub crypto.PublicKey) (string, error) {
+	var canonical string
+	switch k := pub.(type) {
+	case *ecdsa.PublicKey:
+		if k.Curve != elliptic.P256() {
+			return "", errors.New("auth: dpop EC key must use curve P-256")
+		}
+		xBuf := make([]byte, 32)
+		yBuf := make([]byte, 32)
+		k.X.FillBytes(xBuf)
+		k.Y.FillBytes(yBuf)
+		raw, err := json.Marshal(struct {
+			Crv string `json:"crv"`
+			Kty string `json:"kty"`
+			X   string `json:"x"`
+			Y   string `json:"y"`
+		}{
+			Crv: "P-256",
+			Kty: "EC",
+			X:   base64.RawURLEncoding.EncodeToString(xBuf),
+			Y:   base64.RawURLEncoding.EncodeToString(yBuf),
+		})
+		if err != nil {
+			return "", err
+		}
+		canonical = string(raw)
+	case ed25519.PublicKey:
+		if len(k) != ed25519.PublicKeySize {
+			return "", errors.New("auth: invalid Ed25519 public key")
+		}
+		raw, err := json.Marshal(struct {
+			Crv string `json:"crv"`
+			Kty string `json:"kty"`
+			X   string `json:"x"`
+		}{
+			Crv: "Ed25519",
+			Kty: "OKP",
+			X:   base64.RawURLEncoding.EncodeToString(k),
+		})
+		if err != nil {
+			return "", err
+		}
+		canonical = string(raw)
+	default:
+		return "", errors.New("auth: dpop requires an ES256 (P-256) or EdDSA (Ed25519) key")
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
+}
+
+// SignDPoPProof creates an RFC 9449 DPoP proof JWT bound to method, rawURL,
+// optional accessToken (ath), and optional server nonce.
+func SignDPoPProof(signer crypto.Signer, method, rawURL, accessToken, nonce string, now time.Time, rng io.Reader) (string, error) {
+	if signer == nil {
+		return "", errors.New("auth: dpop signer is nil")
+	}
+	alg, err := assertionAlgorithm(signer)
+	if err != nil {
+		return "", err
+	}
+	htm := strings.ToUpper(strings.TrimSpace(method))
+	if htm == "" {
+		return "", errors.New("auth: dpop htm method is required")
+	}
+	htu, err := NormalizeDPoPHTU(rawURL)
+	if err != nil {
+		return "", err
+	}
+	if rng == nil {
+		rng = rand.Reader
+	}
+	jti, err := randomJTI(rng)
+	if err != nil {
+		return "", err
+	}
+	pubJWK, err := jwk.Import[jwk.Key](signer.Public())
+	if err != nil {
+		return "", fmt.Errorf("auth: export dpop public jwk: %w", err)
+	}
+	if err := pubJWK.Set(jwk.AlgorithmKey, alg); err != nil {
+		return "", fmt.Errorf("auth: set dpop jwk alg: %w", err)
+	}
+	builder := jwt.NewBuilder().
+		JwtID(jti).
+		IssuedAt(now.UTC()).
+		Claim("htm", htm).
+		Claim("htu", htu)
+	if strings.TrimSpace(accessToken) != "" {
+		builder = builder.Claim("ath", AccessTokenHash(accessToken))
+	}
+	if strings.TrimSpace(nonce) != "" {
+		builder = builder.Claim("nonce", strings.TrimSpace(nonce))
+	}
+	tok, err := builder.Build()
+	if err != nil {
+		return "", fmt.Errorf("auth: build dpop proof claims: %w", err)
+	}
+	headers := jws.NewHeaders()
+	if err := headers.Set(jws.TypeKey, dpopJWTType); err != nil {
+		return "", fmt.Errorf("auth: set dpop typ header: %w", err)
+	}
+	if err := headers.Set(jws.JWKKey, pubJWK); err != nil {
+		return "", fmt.Errorf("auth: set dpop jwk header: %w", err)
+	}
+	signed, err := jwt.Sign(tok, jwt.WithKey(alg, signer, jws.WithProtectedHeaders(headers)))
+	if err != nil {
+		return "", fmt.Errorf("auth: sign dpop proof: %w", err)
+	}
+	return string(signed), nil
+}
+
+func resolveDPoPSigner(explicit crypto.Signer, pemBytes []byte) (crypto.Signer, error) {
+	if explicit == nil && len(pemBytes) == 0 {
+		return nil, nil
+	}
+	return resolveAssertionSigner(explicit, pemBytes)
+}

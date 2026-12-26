@@ -96,6 +96,12 @@ type OAuthTokenSourceConfig struct {
 	// PrivateKeyPEM is optional PEM-encoded PKCS#8 or EC private key material
 	// parsed when PrivateKey is nil.
 	PrivateKeyPEM []byte
+	// DPoPKey is an optional ES256 (P-256) or EdDSA (Ed25519) signing key used
+	// to bind issued tokens via RFC 9449 DPoP proof headers.
+	DPoPKey crypto.Signer
+	// DPoPKeyPEM is optional PEM-encoded PKCS#8 or EC private key material
+	// parsed when DPoPKey is nil.
+	DPoPKeyPEM []byte
 	// KeyID is an optional JWS "kid" header included in private_key_jwt
 	// assertions.
 	KeyID string
@@ -146,6 +152,7 @@ type OAuthTokenSource struct {
 	clientSecretAuthMethod string
 	basicAuthHeader        string
 	signer                 crypto.Signer
+	dpopSigner             crypto.Signer
 	keyID                  string
 	audience               string
 	assertionTTL           time.Duration
@@ -159,11 +166,12 @@ type OAuthTokenSource struct {
 	rng                    io.Reader
 	staticSecrets          []string
 
-	mu           sync.Mutex
-	cachedToken  string
-	refreshAt    time.Time
-	inFlight     *tokenFlight
-	recentTokens []string
+	mu              sync.Mutex
+	cachedToken     string
+	cachedTokenType string
+	refreshAt       time.Time
+	inFlight        *tokenFlight
+	recentTokens    []string
 }
 
 // NewOAuthTokenSource validates cfg and constructs an OAuthTokenSource.
@@ -175,6 +183,10 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 		return nil, errors.New("auth: oauth token source requires client_id")
 	}
 	authMethod, signer, secretMethod, err := resolveTokenAuthConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	dpopSigner, err := resolveDPoPSigner(cfg.DPoPKey, cfg.DPoPKeyPEM)
 	if err != nil {
 		return nil, err
 	}
@@ -213,6 +225,7 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 		clientSecret:           cfg.ClientSecret,
 		clientSecretAuthMethod: secretMethod,
 		signer:                 signer,
+		dpopSigner:             dpopSigner,
 		keyID:                  strings.TrimSpace(cfg.KeyID),
 		audience:               aud,
 		assertionTTL:           assertionTTL,
@@ -225,7 +238,7 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 		clock:                  clock,
 		rng:                    rng,
 	}
-	src.initStaticSecrets(cfg.PrivateKeyPEM)
+	src.initStaticSecrets(cfg.PrivateKeyPEM, cfg.DPoPKeyPEM)
 	return src, nil
 }
 
@@ -338,7 +351,7 @@ func resolveTokenHTTPClient(cfg OAuthTokenSourceConfig) (Doer, error) {
 	return hc, nil
 }
 
-func (s *OAuthTokenSource) initStaticSecrets(pemBytes []byte) {
+func (s *OAuthTokenSource) initStaticSecrets(pemBytes ...[]byte) {
 	if s.clientSecret != "" {
 		s.staticSecrets = append(s.staticSecrets, s.clientSecret, url.QueryEscape(s.clientSecret))
 		if s.clientSecretAuthMethod == IntrospectAuthMethodBasic {
@@ -346,8 +359,10 @@ func (s *OAuthTokenSource) initStaticSecrets(pemBytes []byte) {
 			s.staticSecrets = append(s.staticSecrets, s.basicAuthHeader, strings.TrimPrefix(s.basicAuthHeader, "Basic "))
 		}
 	}
-	if trimmed := strings.TrimSpace(string(pemBytes)); trimmed != "" {
-		s.staticSecrets = append(s.staticSecrets, trimmed)
+	for _, raw := range pemBytes {
+		if trimmed := strings.TrimSpace(string(raw)); trimmed != "" {
+			s.staticSecrets = append(s.staticSecrets, trimmed)
+		}
 	}
 }
 
@@ -390,11 +405,12 @@ func (s *OAuthTokenSource) runFlight(callerCtx context.Context, flight *tokenFli
 	exchangeCtx, cancel := context.WithTimeout(context.WithoutCancel(callerCtx), s.timeout)
 	defer cancel()
 
-	tok, expiresIn, err := s.exchangeToken(exchangeCtx)
+	tok, tokenType, expiresIn, err := s.exchangeToken(exchangeCtx)
 
 	s.mu.Lock()
 	if err == nil {
 		s.cachedToken = tok
+		s.cachedTokenType = tokenType
 		s.refreshAt = s.computeRefreshAt(s.clock(), expiresIn)
 		s.recordRecentTokenLocked(tok)
 	}
@@ -466,30 +482,80 @@ type oauthTokenResponse struct {
 	ErrorDescription string `json:"error_description"`
 }
 
-func (s *OAuthTokenSource) exchangeToken(ctx context.Context) (string, time.Duration, error) {
-	req, assertion, err := s.buildTokenRequest(ctx)
+// TokenType returns the OAuth token_type of the most recently minted token
+// ("DPoP" or "Bearer", defaulting to "Bearer").
+func (s *OAuthTokenSource) TokenType() string {
+	s.mu.Lock()
+	tt := s.cachedTokenType
+	s.mu.Unlock()
+	if tt == "" {
+		return "Bearer"
+	}
+	return tt
+}
+
+// DPoPThumbprint returns the RFC 7638 JWK thumbprint of the configured DPoP
+// key, or an error when DPoP is not configured.
+func (s *OAuthTokenSource) DPoPThumbprint() (string, error) {
+	if s.dpopSigner == nil {
+		return "", errors.New("auth: dpop key is not configured")
+	}
+	return JWKThumbprint(s.dpopSigner.Public())
+}
+
+// DPoPProof signs an RFC 9449 DPoP proof JWT for an outbound resource request.
+func (s *OAuthTokenSource) DPoPProof(method, rawURL, accessToken, nonce string) (string, error) {
+	if s.dpopSigner == nil {
+		return "", errors.New("auth: dpop key is not configured")
+	}
+	return SignDPoPProof(s.dpopSigner, method, rawURL, accessToken, nonce, s.clock(), s.rng)
+}
+
+func (s *OAuthTokenSource) exchangeToken(ctx context.Context) (string, string, time.Duration, error) {
+	tok, tokenType, expiresIn, nonce, err := s.doClientCredentialsExchange(ctx, "")
+	if err != nil && nonce != "" && s.dpopSigner != nil {
+		tok, tokenType, expiresIn, _, err = s.doClientCredentialsExchange(ctx, nonce)
+	}
+	return tok, tokenType, expiresIn, err
+}
+
+func (s *OAuthTokenSource) doClientCredentialsExchange(ctx context.Context, dpopNonce string) (string, string, time.Duration, string, error) {
+	req, assertion, err := s.buildTokenRequestWithNonce(ctx, dpopNonce)
 	if err != nil {
-		return "", 0, err
+		return "", "", 0, "", err
 	}
 	res, err := s.client.Do(req)
 	if err != nil {
-		return "", 0, fmt.Errorf("auth: oauth token request failed: %s", s.redactExchange(err.Error(), assertion, ""))
+		return "", "", 0, "", fmt.Errorf("auth: oauth token request failed: %s", s.redactExchange(err.Error(), assertion, ""))
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
-		return "", 0, fmt.Errorf("auth: oauth token endpoint attempted redirect (HTTP %d)", res.StatusCode)
+		return "", "", 0, "", fmt.Errorf("auth: oauth token endpoint attempted redirect (HTTP %d)", res.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, s.maxBodyBytes+1))
 	if err != nil {
-		return "", 0, fmt.Errorf("auth: read oauth token response: %s", s.redactExchange(err.Error(), assertion, ""))
+		return "", "", 0, "", fmt.Errorf("auth: read oauth token response: %s", s.redactExchange(err.Error(), assertion, ""))
 	}
 	if int64(len(raw)) > s.maxBodyBytes {
-		return "", 0, errors.New("auth: oauth token response exceeds configured byte limit")
+		return "", "", 0, "", errors.New("auth: oauth token response exceeds configured byte limit")
 	}
-	return s.parseTokenResponse(res.StatusCode, raw, assertion)
+	if res.StatusCode == http.StatusBadRequest {
+		var errBody oauthTokenResponse
+		if json.Unmarshal(raw, &errBody) == nil && errBody.Error == "use_dpop_nonce" {
+			if nextNonce := strings.TrimSpace(res.Header.Get("DPoP-Nonce")); nextNonce != "" {
+				return "", "", 0, nextNonce, errors.New("auth: oauth token endpoint requested DPoP-Nonce")
+			}
+		}
+	}
+	tok, tokenType, expiresIn, err := s.parseTokenResponseWithType(res.StatusCode, raw, assertion)
+	return tok, tokenType, expiresIn, "", err
 }
 
 func (s *OAuthTokenSource) buildTokenRequest(ctx context.Context) (*http.Request, string, error) {
+	return s.buildTokenRequestWithNonce(ctx, "")
+}
+
+func (s *OAuthTokenSource) buildTokenRequestWithNonce(ctx context.Context, dpopNonce string) (*http.Request, string, error) {
 	form := url.Values{"grant_type": {"client_credentials"}}
 	if s.resource != "" {
 		form.Set("resource", s.resource)
@@ -497,6 +563,10 @@ func (s *OAuthTokenSource) buildTokenRequest(ctx context.Context) (*http.Request
 	if s.scope != "" {
 		form.Set("scope", s.scope)
 	}
+	return s.buildFormTokenRequest(ctx, form, dpopNonce)
+}
+
+func (s *OAuthTokenSource) buildFormTokenRequest(ctx context.Context, form url.Values, dpopNonce string) (*http.Request, string, error) {
 	var assertion string
 	if s.authMethod == TokenAuthMethodPrivateKeyJWT {
 		var err error
@@ -520,36 +590,52 @@ func (s *OAuthTokenSource) buildTokenRequest(ctx context.Context) (*http.Request
 	if s.authMethod == TokenAuthMethodClientCredentials && s.basicAuthHeader != "" {
 		req.Header.Set("Authorization", s.basicAuthHeader)
 	}
+	if s.dpopSigner != nil {
+		proof, err := SignDPoPProof(s.dpopSigner, http.MethodPost, s.tokenURL, "", dpopNonce, s.clock(), s.rng)
+		if err != nil {
+			return nil, "", fmt.Errorf("auth: sign dpop proof: %s", s.redactExchange(err.Error(), assertion, ""))
+		}
+		req.Header.Set("DPoP", proof)
+	}
 	return req, assertion, nil
 }
 
 func (s *OAuthTokenSource) parseTokenResponse(statusCode int, raw []byte, assertion string) (string, time.Duration, error) {
+	tok, _, expiresIn, err := s.parseTokenResponseWithType(statusCode, raw, assertion)
+	return tok, expiresIn, err
+}
+
+func (s *OAuthTokenSource) parseTokenResponseWithType(statusCode int, raw []byte, assertion string) (string, string, time.Duration, error) {
 	var parsed oauthTokenResponse
 	decodeErr := json.Unmarshal(raw, &parsed)
 	if statusCode < 200 || statusCode >= 300 {
 		if decodeErr == nil && parsed.Error != "" {
-			return "", 0, fmt.Errorf("auth: oauth token endpoint returned HTTP %d (%s)", statusCode, s.redactExchange(parsed.Error, assertion, parsed.AccessToken))
+			return "", "", 0, fmt.Errorf("auth: oauth token endpoint returned HTTP %d (%s)", statusCode, s.redactExchange(parsed.Error, assertion, parsed.AccessToken))
 		}
-		return "", 0, fmt.Errorf("auth: oauth token endpoint returned HTTP %d", statusCode)
+		return "", "", 0, fmt.Errorf("auth: oauth token endpoint returned HTTP %d", statusCode)
 	}
 	if decodeErr != nil {
-		return "", 0, errors.New("auth: malformed oauth token response")
+		return "", "", 0, errors.New("auth: malformed oauth token response")
 	}
 	tok := strings.TrimSpace(parsed.AccessToken)
 	if tok == "" {
-		return "", 0, errors.New("auth: oauth token response missing access_token")
+		return "", "", 0, errors.New("auth: oauth token response missing access_token")
 	}
 	if strings.ContainsAny(tok, "\r\n\x00") {
-		return "", 0, errors.New("auth: oauth token response contains control character")
+		return "", "", 0, errors.New("auth: oauth token response contains control character")
 	}
 	if parsed.ExpiresIn <= 0 {
-		return "", 0, errors.New("auth: oauth token response missing positive expires_in")
+		return "", "", 0, errors.New("auth: oauth token response missing positive expires_in")
+	}
+	tokenType := strings.TrimSpace(parsed.TokenType)
+	if tokenType == "" {
+		tokenType = "Bearer"
 	}
 	const maxExpiresInSeconds = math.MaxInt64 / int64(time.Second)
 	if parsed.ExpiresIn > maxExpiresInSeconds {
-		return tok, time.Duration(maxExpiresInSeconds) * time.Second, nil
+		return tok, tokenType, time.Duration(maxExpiresInSeconds) * time.Second, nil
 	}
-	return tok, time.Duration(parsed.ExpiresIn) * time.Second, nil
+	return tok, tokenType, time.Duration(parsed.ExpiresIn) * time.Second, nil
 }
 
 func (s *OAuthTokenSource) redactExchange(text, assertion, accessToken string) string {
