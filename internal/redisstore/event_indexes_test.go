@@ -220,7 +220,7 @@ func TestBackfillEventSecondaryIndexesIdempotentAndMarkerValidation(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := env.entities.createEntityDoc(ctx, entKey, idxKey, lifeKey, tc.id, makeTestEventPayload(t, tc.id, tc.typ, tc.job)); err != nil {
+		if err := env.entities.createEntityDoc(ctx, entKey, idxKey, lifeKey, "", tc.id, makeTestEventPayload(t, tc.id, tc.typ, tc.job)); err != nil {
 			t.Fatalf("seed legacy event %s: %v", tc.id, err)
 		}
 	}

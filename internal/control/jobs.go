@@ -16,9 +16,9 @@ func (s *Service) ListJobs(ctx context.Context, filter JobListFilter, cursor str
 	return listJobs(ctx, s, filter, cursor, limit)
 }
 
-// GetJob loads a Job by ID.
+// GetJob loads a Job by ID and populates latest_attempt_id when an attempt exists.
 func (s *Service) GetJob(ctx context.Context, id string) (domain.Job, int64, error) {
-	return getEntity[domain.Job](ctx, s, domain.KindJob, id)
+	return s.getJobWithLatestAttempt(ctx, id)
 }
 
 // PutJob updates a Job with If-Match CAS and moves tenant admission counters atomically.
@@ -209,22 +209,23 @@ func (s *Service) CancelJob(ctx context.Context, opts MutateOptions, id string) 
 }
 
 // RetryJob clones the immutable specification of a terminal Job into a new
-// queued Job linked via retry_of_job_id and routes it through CreateJob
-// admission so budgets, tenant quotas, dedupe policy, and CD freshness apply.
-func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string) (domain.Job, int64, error) {
+// queued Job linked via retry_of_job_id, applying any validated overrides, and
+// routes it through CreateJob admission so budgets, tenant quotas, dedupe
+// policy, and CD freshness apply.
+func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string, overrides ...RetryJobOverrides) (domain.Job, int64, error) {
 	var zero domain.Job
 	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
 		return zero, 0, badRequest(err.Error(), err)
+	}
+	override, err := resolveAndValidateRetryJobOverrides(overrides)
+	if err != nil {
+		return zero, 0, err
 	}
 	candidateID, err := s.deps.IDs.NewEntityID(domain.KindJob)
 	if err != nil {
 		return zero, 0, err
 	}
-	reqPayload := struct {
-		ExpectedDispatchMode *domain.DispatchMode `json:"expected_dispatch_mode,omitempty"`
-	}{
-		ExpectedDispatchMode: opts.ExpectedDispatchMode,
-	}
+	reqPayload := retryJobRequestPayload(opts.ExpectedDispatchMode, override)
 	res, err := runIdempotent(ctx, s, opts, "retry:job", id, reqPayload, candidateID, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
 			var out idemOutcome[domain.Job]
@@ -240,10 +241,14 @@ func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string) (
 			if !jobRetryableTerminal(source.State) {
 				return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in active state %q and cannot be retried", id, source.State), nil))
 			}
-			cloned := cloneJobForRetry(source, opts.IdempotencyKey)
+			cloned, changedFields, err := applyRetryJobOverrides(source, opts.IdempotencyKey, override)
+			if err != nil {
+				return out, beforeSideEffects(err)
+			}
 			cloned.ID = assignedID
 			createOpts := opts
 			createOpts.TenantID = source.TenantID
+			createOpts.retryOverrideFields = changedFields
 			created, rev, err := s.CreateJob(ctx, createOpts, cloned)
 			if err != nil {
 				return out, err
@@ -254,33 +259,6 @@ func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string) (
 		return zero, 0, err
 	}
 	return res.Value, res.Revision, nil
-}
-
-func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {
-	sourceID := source.ID
-	cloned := domain.Job{
-		TenantID:       source.TenantID,
-		PoolID:         source.PoolID,
-		SourceID:       source.SourceID,
-		ProfileID:      source.ProfileID,
-		Priority:       source.Priority,
-		TrustTier:      source.TrustTier,
-		HandoffMode:    source.HandoffMode,
-		EstimatedUnits: source.EstimatedUnits,
-		IdempotencyKey: idempotencyKey,
-		State:          domain.JobQueued,
-		RetryOfJobID:   &sourceID,
-		Impact:         source.Impact,
-	}
-	if source.ResourcesOverride != nil {
-		override := *source.ResourcesOverride
-		cloned.ResourcesOverride = &override
-	}
-	if source.BudgetID != nil {
-		budgetID := *source.BudgetID
-		cloned.BudgetID = &budgetID
-	}
-	return cloned
 }
 
 // ReceiveWebhook validates sourceId, enforces Idempotency-Key, and emits an inbound event.

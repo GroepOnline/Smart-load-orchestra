@@ -129,7 +129,7 @@ func writeProblem(w http.ResponseWriter, err error) {
 		status, code, title, detail = http.StatusUnauthorized, "ERR_UNAUTHORIZED", "Unauthorized", "unauthorized"
 	case errors.Is(err, ErrNotFound):
 		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", "not found"
-	case errors.Is(err, ErrBadRequest):
+	case errors.Is(err, ErrBadRequest), errors.Is(err, redisstore.ErrBadInput):
 		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", "bad request"
 		var badReq badRequestDetailError
 		if errors.As(err, &badReq) && badReq.detail != "" {

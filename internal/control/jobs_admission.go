@@ -60,7 +60,7 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 		return out, err
 	}
 	eventID := sagaEventID(opts, "create:job", "")
-	if recovered, ok, err := s.recoverCreatedJobOutcome(ctx, eventID, job.PoolID, assignedID, recovering, policy); err != nil {
+	if recovered, ok, err := s.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, job.PoolID, assignedID, recovering, policy, opts.retryOverrideFields); err != nil {
 		return out, err
 	} else if ok {
 		return recovered, nil
@@ -112,7 +112,7 @@ func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOpt
 			}
 			return out, err
 		}
-		if err := s.finalizeAcceptedJob(ctx, eventID, job, policy, impactDecision); err != nil {
+		if err := s.finalizeAcceptedJob(ctx, eventID, job, policy, impactDecision, opts.retryOverrideFields); err != nil {
 			return out, err
 		}
 		return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
@@ -182,15 +182,24 @@ func validateCDFreshness(job domain.Job) error {
 	return nil
 }
 
-func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID string, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision) error {
+func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID string, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, retryOverrideFields []string) error {
 	if err := s.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
 		return err
 	}
-	if err := s.emitEventWithID(ctx, eventID, "job.queued", job.ID, nil, nil, map[string]any{
+	eventData := map[string]any{
 		"job_id":        job.ID,
 		"pool_id":       job.PoolID,
 		"dispatch_mode": string(policy.DispatchMode),
-	}); err != nil {
+	}
+	if job.RetryOfJobID != nil {
+		eventData["retry_of_job_id"] = *job.RetryOfJobID
+	}
+	if len(retryOverrideFields) > 0 {
+		fields := make([]string, len(retryOverrideFields))
+		copy(fields, retryOverrideFields)
+		eventData["override_fields"] = fields
+	}
+	if err := s.emitEventWithID(ctx, eventID, "job.queued", job.ID, nil, nil, eventData); err != nil {
 		return err
 	}
 	if workflowConcurrencyNonterminal(job.State) {
@@ -219,6 +228,10 @@ func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, j
 }
 
 func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID, jobID string, recovering bool, policy domain.PlatformPolicy) (idemOutcome[domain.Job], bool, error) {
+	return s.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, poolID, jobID, recovering, policy, nil)
+}
+
+func (s *Service) recoverCreatedJobOutcomeWithOverrides(ctx context.Context, eventID, poolID, jobID string, recovering bool, policy domain.PlatformPolicy, retryOverrideFields []string) (idemOutcome[domain.Job], bool, error) {
 	recovered, ok, err := s.recoverCreatedJob(ctx, poolID, jobID, recovering)
 	if err != nil || !ok {
 		return idemOutcome[domain.Job]{}, false, err
@@ -227,7 +240,7 @@ func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID,
 	if impactDecision != nil && impactDecision.reason == "no_queued_match" {
 		impactDecision.reason = "recovered_without_dedupe_context"
 	}
-	if err := s.finalizeAcceptedJob(ctx, eventID, recovered, policy, impactDecision); err != nil {
+	if err := s.finalizeAcceptedJob(ctx, eventID, recovered, policy, impactDecision, retryOverrideFields); err != nil {
 		return idemOutcome[domain.Job]{}, false, err
 	}
 	return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, true, nil

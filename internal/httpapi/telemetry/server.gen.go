@@ -17,6 +17,30 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for ActiveAttemptState.
+const (
+	ActiveAttemptStateClaimed     ActiveAttemptState = "claimed"
+	ActiveAttemptStateOffered     ActiveAttemptState = "offered"
+	ActiveAttemptStateReconciling ActiveAttemptState = "reconciling"
+	ActiveAttemptStateRunning     ActiveAttemptState = "running"
+)
+
+// Valid indicates whether the value is a known member of the ActiveAttemptState enum.
+func (e ActiveAttemptState) Valid() bool {
+	switch e {
+	case ActiveAttemptStateClaimed:
+		return true
+	case ActiveAttemptStateOffered:
+		return true
+	case ActiveAttemptStateReconciling:
+		return true
+	case ActiveAttemptStateRunning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactInputsArtifactFailurePolicy.
 const (
 	Fail DecisionTraceImpactInputsArtifactFailurePolicy = "fail"
@@ -472,31 +496,31 @@ func (e RuntimeAttemptSchemaVersion) Valid() bool {
 
 // Defines values for RuntimeAttemptState.
 const (
-	Cancelled   RuntimeAttemptState = "cancelled"
-	Claimed     RuntimeAttemptState = "claimed"
-	Failed      RuntimeAttemptState = "failed"
-	Offered     RuntimeAttemptState = "offered"
-	Reconciling RuntimeAttemptState = "reconciling"
-	Running     RuntimeAttemptState = "running"
-	Succeeded   RuntimeAttemptState = "succeeded"
+	RuntimeAttemptStateCancelled   RuntimeAttemptState = "cancelled"
+	RuntimeAttemptStateClaimed     RuntimeAttemptState = "claimed"
+	RuntimeAttemptStateFailed      RuntimeAttemptState = "failed"
+	RuntimeAttemptStateOffered     RuntimeAttemptState = "offered"
+	RuntimeAttemptStateReconciling RuntimeAttemptState = "reconciling"
+	RuntimeAttemptStateRunning     RuntimeAttemptState = "running"
+	RuntimeAttemptStateSucceeded   RuntimeAttemptState = "succeeded"
 )
 
 // Valid indicates whether the value is a known member of the RuntimeAttemptState enum.
 func (e RuntimeAttemptState) Valid() bool {
 	switch e {
-	case Cancelled:
+	case RuntimeAttemptStateCancelled:
 		return true
-	case Claimed:
+	case RuntimeAttemptStateClaimed:
 		return true
-	case Failed:
+	case RuntimeAttemptStateFailed:
 		return true
-	case Offered:
+	case RuntimeAttemptStateOffered:
 		return true
-	case Reconciling:
+	case RuntimeAttemptStateReconciling:
 		return true
-	case Running:
+	case RuntimeAttemptStateRunning:
 		return true
-	case Succeeded:
+	case RuntimeAttemptStateSucceeded:
 		return true
 	default:
 		return false
@@ -508,6 +532,17 @@ type Accepted struct {
 	Id    string `json:"id"`
 	State string `json:"state"`
 }
+
+// ActiveAttempt Active execution attempt placement summary for runner occupancy telemetry.
+type ActiveAttempt struct {
+	AttemptId string             `json:"attempt_id"`
+	JobId     string             `json:"job_id"`
+	State     ActiveAttemptState `json:"state"`
+	SystemId  string             `json:"system_id"`
+}
+
+// ActiveAttemptState defines model for ActiveAttempt.State.
+type ActiveAttemptState string
 
 // ArtifactDownload Short-lived read-only presigned object-storage download URL for an indexed attempt artifact.
 type ArtifactDownload struct {
@@ -815,6 +850,12 @@ type UnexpectedError = Problem
 // Unprocessable RFC 9457 Problem Details error payload.
 type Unprocessable = Problem
 
+// ListAttemptsParams defines parameters for ListAttempts.
+type ListAttemptsParams struct {
+	// Cursor Exclusive cursor from the previous page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // ListAttemptArtifactsParams defines parameters for ListAttemptArtifacts.
 type ListAttemptArtifactsParams struct {
 	// Cursor Exclusive cursor from the previous page.
@@ -895,6 +936,12 @@ type ListILBInsightsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// ListJobAttemptsParams defines parameters for ListJobAttempts.
+type ListJobAttemptsParams struct {
+	// Cursor Exclusive cursor from the previous page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // ListLedgerParams defines parameters for ListLedger.
 type ListLedgerParams struct {
 	// Cursor Exclusive cursor from the previous page.
@@ -918,6 +965,9 @@ type ReplayDeadLetterJSONRequestBody ReplayDeadLetterJSONBody
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListAttempts List Active Attempts
+	// (GET /v1/telemetry/attempts)
+	ListAttempts(w http.ResponseWriter, r *http.Request, params ListAttemptsParams)
 	// GetAttempt Get Attempt
 	// (GET /v1/telemetry/attempts/{attId})
 	GetAttempt(w http.ResponseWriter, r *http.Request, attId string)
@@ -948,6 +998,9 @@ type ServerInterface interface {
 	// ListILBInsights List ILBInsights
 	// (GET /v1/telemetry/ilb/insights)
 	ListILBInsights(w http.ResponseWriter, r *http.Request, params ListILBInsightsParams)
+	// ListJobAttempts List Job Attempts
+	// (GET /v1/telemetry/jobs/{job_id}/attempts)
+	ListJobAttempts(w http.ResponseWriter, r *http.Request, jobId string, params ListJobAttemptsParams)
 	// ListLedger List Ledger
 	// (GET /v1/telemetry/ledger)
 	ListLedger(w http.ResponseWriter, r *http.Request, params ListLedgerParams)
@@ -970,6 +1023,39 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// ListAttempts operation middleware
+func (siw *ServerInterfaceWrapper) ListAttempts(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAttemptsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAttempts(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetAttempt operation middleware
 func (siw *ServerInterfaceWrapper) GetAttempt(w http.ResponseWriter, r *http.Request) {
@@ -1442,6 +1528,48 @@ func (siw *ServerInterfaceWrapper) ListILBInsights(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ListJobAttempts operation middleware
+func (siw *ServerInterfaceWrapper) ListJobAttempts(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "job_id" -------------
+	var jobId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "job_id", r.PathValue("job_id"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "job_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListJobAttemptsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListJobAttempts(w, r, jobId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListLedger operation middleware
 func (siw *ServerInterfaceWrapper) ListLedger(w http.ResponseWriter, r *http.Request) {
 
@@ -1693,6 +1821,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/ws-tickets", wrapper.IssueTelemetryTicket)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ws", wrapper.OpenTelemetryChannel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ilb/insights", wrapper.ListILBInsights)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/jobs/{job_id}/attempts", wrapper.ListJobAttempts)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts", wrapper.ListAttempts)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}", wrapper.GetAttempt)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}/logs", wrapper.GetAttemptLogs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}/artifacts", wrapper.ListAttemptArtifacts)
@@ -1722,6 +1852,112 @@ type UnauthorizedApplicationProblemPlusJSONResponse Problem
 type UnexpectedErrorApplicationProblemPlusJSONResponse Problem
 
 type UnprocessableApplicationProblemPlusJSONResponse Problem
+
+type ListAttemptsRequestObject struct {
+	Params ListAttemptsParams
+}
+
+type ListAttemptsResponseObject interface {
+	VisitListAttemptsResponse(w http.ResponseWriter) error
+}
+
+type ListAttempts200JSONResponse struct {
+	Items      []ActiveAttempt `json:"items"`
+	NextCursor *string         `json:"next_cursor,omitempty"`
+}
+
+func (response ListAttempts200JSONResponse) VisitListAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttempts400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListAttempts400ApplicationProblemPlusJSONResponse) VisitListAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttempts401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListAttempts401ApplicationProblemPlusJSONResponse) VisitListAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttempts403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ListAttempts403ApplicationProblemPlusJSONResponse) VisitListAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttempts404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListAttempts404ApplicationProblemPlusJSONResponse) VisitListAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttemptsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListAttemptsdefaultApplicationProblemPlusJSONResponse) VisitListAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type GetAttemptRequestObject struct {
 	AttId string `json:"attId"`
@@ -2871,6 +3107,113 @@ func (response ListILBInsightsdefaultApplicationProblemPlusJSONResponse) VisitLi
 	return err
 }
 
+type ListJobAttemptsRequestObject struct {
+	JobId  string `json:"job_id"`
+	Params ListJobAttemptsParams
+}
+
+type ListJobAttemptsResponseObject interface {
+	VisitListJobAttemptsResponse(w http.ResponseWriter) error
+}
+
+type ListJobAttempts200JSONResponse struct {
+	Items      []RuntimeAttempt `json:"items"`
+	NextCursor *string          `json:"next_cursor,omitempty"`
+}
+
+func (response ListJobAttempts200JSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListJobAttempts400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListJobAttempts400ApplicationProblemPlusJSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListJobAttempts401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListJobAttempts401ApplicationProblemPlusJSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListJobAttempts403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ListJobAttempts403ApplicationProblemPlusJSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListJobAttempts404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListJobAttempts404ApplicationProblemPlusJSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListJobAttemptsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListJobAttemptsdefaultApplicationProblemPlusJSONResponse) VisitListJobAttemptsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListLedgerRequestObject struct {
 	Params ListLedgerParams
 }
@@ -3329,6 +3672,9 @@ func (response IssueTelemetryTicketdefaultApplicationProblemPlusJSONResponse) Vi
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// ListAttempts List Active Attempts
+	// (GET /v1/telemetry/attempts)
+	ListAttempts(ctx context.Context, request ListAttemptsRequestObject) (ListAttemptsResponseObject, error)
 	// GetAttempt Get Attempt
 	// (GET /v1/telemetry/attempts/{attId})
 	GetAttempt(ctx context.Context, request GetAttemptRequestObject) (GetAttemptResponseObject, error)
@@ -3359,6 +3705,9 @@ type StrictServerInterface interface {
 	// ListILBInsights List ILBInsights
 	// (GET /v1/telemetry/ilb/insights)
 	ListILBInsights(ctx context.Context, request ListILBInsightsRequestObject) (ListILBInsightsResponseObject, error)
+	// ListJobAttempts List Job Attempts
+	// (GET /v1/telemetry/jobs/{job_id}/attempts)
+	ListJobAttempts(ctx context.Context, request ListJobAttemptsRequestObject) (ListJobAttemptsResponseObject, error)
 	// ListLedger List Ledger
 	// (GET /v1/telemetry/ledger)
 	ListLedger(ctx context.Context, request ListLedgerRequestObject) (ListLedgerResponseObject, error)
@@ -3413,6 +3762,32 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// ListAttempts operation middleware
+func (sh *strictHandler) ListAttempts(w http.ResponseWriter, r *http.Request, params ListAttemptsParams) {
+	var request ListAttemptsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListAttempts(ctx, request.(ListAttemptsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAttempts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAttemptsResponseObject); ok {
+		if err := validResponse.VisitListAttemptsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // GetAttempt operation middleware
@@ -3680,6 +4055,33 @@ func (sh *strictHandler) ListILBInsights(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListILBInsightsResponseObject); ok {
 		if err := validResponse.VisitListILBInsightsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListJobAttempts operation middleware
+func (sh *strictHandler) ListJobAttempts(w http.ResponseWriter, r *http.Request, jobId string, params ListJobAttemptsParams) {
+	var request ListJobAttemptsRequestObject
+
+	request.JobId = jobId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListJobAttempts(ctx, request.(ListJobAttemptsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListJobAttempts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListJobAttemptsResponseObject); ok {
+		if err := validResponse.VisitListJobAttemptsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

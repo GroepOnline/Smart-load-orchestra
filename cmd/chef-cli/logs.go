@@ -42,6 +42,7 @@ type logsRequest struct {
 	endpoint        string
 	controlFallback bool
 	attemptID       string
+	jobID           string
 	cursor          string
 	follow          bool
 	asJSON          bool
@@ -54,6 +55,10 @@ func logsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.
 	if errors.Is(err, errHelpShown) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	req.attemptID, err = resolveTargetAttemptID(ctx, req.endpoint, req.controlFallback, req.attemptID, req.jobID)
 	if err != nil {
 		return err
 	}
@@ -71,6 +76,7 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 	fs := pflag.NewFlagSet("logs", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
+	jobIDFlag := fs.String("job", "", "resolve logs for the latest attempt of this job ID (cannot be combined with positional attempt ID)")
 	cursor := fs.String("cursor", "", "exclusive log offset cursor to start after")
 	follow := fs.Bool("follow", false, "poll and stream log lines as plain text until the attempt reaches a terminal state (pass --json for newline-delimited JSON)")
 	asJSON := fs.Bool("json", false, "emit newline-delimited JSON records with offset and message when --follow is set (one-shot and --all always emit JSON)")
@@ -85,10 +91,7 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 	if *all && *follow {
 		return zero, fmt.Errorf("--all and --follow cannot be combined")
 	}
-	if fs.NArg() != 1 {
-		return zero, fmt.Errorf("logs requires exactly one attempt id")
-	}
-	attID, err := resourceID(fs.Arg(0), "logs id")
+	attID, jobID, err := parseAttemptOrJobTarget(fs, *jobIDFlag, "logs", "logs id")
 	if err != nil {
 		return zero, err
 	}
@@ -116,6 +119,7 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 		endpoint:        ep.baseURL,
 		controlFallback: ep.controlFallback,
 		attemptID:       attID,
+		jobID:           jobID,
 		cursor:          parsedCursor,
 		follow:          *follow,
 		asJSON:          *asJSON,

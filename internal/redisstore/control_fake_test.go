@@ -121,6 +121,12 @@ func mirrorControlEntityCreateLifecycle(f *fakeServer, keys, args []string) (any
 	if !ok || keys[2] != base+":life:"+id {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	if len(keys) >= 4 {
+		prefix := base + ":idx:job:"
+		if len(keys[3]) <= len(prefix) || keys[3][:len(prefix)] != prefix {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
 	res, rerr := mirrorControlEntityCreate(f, keys[:2], args)
 	if rerr != nil {
 		return nil, rerr
@@ -128,6 +134,9 @@ func mirrorControlEntityCreateLifecycle(f *fakeServer, keys, args []string) (any
 	generation := atoi(f.hash(keys[2])["value"]) + 1
 	f.hash(keys[2])["value"] = strconv.FormatInt(generation, 10)
 	f.hash(keys[0])["generation"] = strconv.FormatInt(generation, 10)
+	if len(keys) >= 4 {
+		f.zset(keys[3])[id] = 0
+	}
 	return res, nil
 }
 
@@ -338,6 +347,12 @@ func mirrorControlEntityRemove(f *fakeServer, keys, args []string) (any, *replyE
 	if !ok || id == "" || ifMatch < 1 || keys[0] != base+":ent:"+id {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	if len(keys) >= 3 {
+		prefix := base + ":idx:job:"
+		if len(keys[2]) <= len(prefix) || keys[2][:len(prefix)] != prefix {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
 	cur, ok := fakeGet(f, keys[0], "rev")
 	if !ok {
 		return nil, errReply("ERR_NOT_FOUND")
@@ -347,6 +362,9 @@ func mirrorControlEntityRemove(f *fakeServer, keys, args []string) (any, *replyE
 	}
 	delete(f.db, keys[0])
 	delete(f.zsets[keys[1]], id)
+	if len(keys) >= 3 {
+		delete(f.zsets[keys[2]], id)
+	}
 	return int64(1), nil
 }
 

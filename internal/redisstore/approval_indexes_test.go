@@ -197,7 +197,7 @@ func TestBackfillApprovalSecondaryIndexesIdempotent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EntityLifecycleKey: %v", err)
 		}
-		if err := env.entities.createEntityDoc(ctx, entKey, idxKey, lifeKey, a.ID, makeApprovalJSON(t, a)); err != nil {
+		if err := env.entities.createEntityDoc(ctx, entKey, idxKey, lifeKey, "", a.ID, makeApprovalJSON(t, a)); err != nil {
 			t.Fatalf("seed legacy approval %s: %v", a.ID, err)
 		}
 	}

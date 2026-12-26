@@ -166,7 +166,7 @@ func (a *CustomTransport) RetryJob(ctx context.Context, request RetryJobRequestO
 		expected := domain.DispatchMode(string(*request.Params.ExpectedDispatchMode))
 		opts.ExpectedDispatchMode = &expected
 	}
-	job, rev, err := a.svc.RetryJob(ctx, opts, request.Id)
+	job, rev, err := a.svc.RetryJob(ctx, opts, request.Id, retryJobOverridesFromRequest(request.Body))
 	if err != nil {
 		return nil, err
 	}
