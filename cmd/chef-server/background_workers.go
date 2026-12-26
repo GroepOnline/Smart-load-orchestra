@@ -124,13 +124,13 @@ func (g *backgroundWorkerGroup) activeWorkerNames() []string {
 func (g *backgroundWorkerGroup) shutdownWithDrain(parent context.Context, timeout time.Duration, logger *slog.Logger, errOut *error) {
 	drain, cancel := drainContext(parent, timeout)
 	defer cancel()
-	if err := g.Shutdown(drain); err != nil {
-		if logger != nil {
-			logger.Error("background worker shutdown failed", "error", err, "active_workers", g.activeWorkerNames())
-		}
-		if errOut != nil {
-			*errOut = errors.Join(*errOut, err)
-		}
+	var prevErr error
+	if errOut != nil {
+		prevErr = *errOut
+	}
+	err := shutdownWorkerGroup(drain, g, logger, prevErr)
+	if errOut != nil {
+		*errOut = err
 	}
 }
 

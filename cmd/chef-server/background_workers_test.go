@@ -151,6 +151,17 @@ func TestBackgroundWorkerGroupNormalDrainAndGuards(t *testing.T) {
 	if err := group.Shutdown(context.Background()); err != nil {
 		t.Fatalf("second Shutdown() = %v; want nil", err)
 	}
+	// Workers registered after Shutdown must be ignored and never started.
+	var postShutdownCalled atomic.Bool
+	group.Go("post-shutdown", func(context.Context) {
+		postShutdownCalled.Store(true)
+	})
+	if err := group.Shutdown(context.Background()); err != nil {
+		t.Fatalf("post-Go Shutdown() = %v; want nil", err)
+	}
+	if postShutdownCalled.Load() {
+		t.Fatal("worker registered after Shutdown unexpectedly executed")
+	}
 }
 
 func TestBackgroundWorkerGroupDrainTimeoutReportsActiveWorkersAndLogs(t *testing.T) {
@@ -177,16 +188,16 @@ func TestBackgroundWorkerGroupDrainTimeoutReportsActiveWorkersAndLogs(t *testing
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelError}))
-	prevErr := errors.New("listener stopped")
+	errListenerStopped := errors.New("listener stopped")
 
 	drain, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	err := shutdownWorkerGroup(drain, group, logger, prevErr)
+	err := shutdownWorkerGroup(drain, group, logger, errListenerStopped)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("shutdownWorkerGroup err = %v; want DeadlineExceeded", err)
 	}
-	if !errors.Is(err, prevErr) {
-		t.Fatalf("shutdownWorkerGroup err = %v; want joined prevErr", err)
+	if !errors.Is(err, errListenerStopped) {
+		t.Fatalf("shutdownWorkerGroup err = %v; want joined errListenerStopped", err)
 	}
 	if !strings.Contains(err.Error(), "alpha_worker, zeta_worker") {
 		t.Fatalf("shutdownWorkerGroup err = %q; want sorted active workers", err.Error())
@@ -236,6 +247,22 @@ func TestRunPeriodicWorkerRespectsImmediateCancellationAndTicks(t *testing.T) {
 	}
 	if called.Load() < 2 {
 		t.Fatalf("called = %d; want at least 2", called.Load())
+	}
+
+	// Verify a buffered tick never triggers an extra pass after ctx is canceled
+	// during an overrunning ticked pass.
+	for range 20 {
+		overrunCtx, cancelOverrun := context.WithCancel(context.Background())
+		var overrunCalls atomic.Int32
+		runPeriodicWorker(overrunCtx, time.Millisecond, func(context.Context) {
+			if overrunCalls.Add(1) == 2 {
+				time.Sleep(5 * time.Millisecond)
+				cancelOverrun()
+			}
+		})
+		if got := overrunCalls.Load(); got != 2 {
+			t.Fatalf("overrunCalls = %d after cancellation with buffered tick; want 2", got)
+		}
 	}
 }
 
@@ -316,8 +343,8 @@ func TestServeDrainsMaintenanceWorkersBeforeReturnOnListenerError(t *testing.T) 
 	pin := newBlockingSlotPin(&valkeyClosed, 2)
 	handlers := buildTestMaintenanceHandlers(t, pin)
 
-	injectedErr := errors.New("injected api listener failure")
-	ln := newFailingAcceptListener(injectedErr)
+	errInjected := errors.New("injected api listener failure")
+	ln := newFailingAcceptListener(errInjected)
 
 	// Parent context stays active to verify listener errors still cancel and drain workers.
 	ctx := context.Background()
@@ -342,7 +369,7 @@ func TestServeDrainsMaintenanceWorkersBeforeReturnOnListenerError(t *testing.T) 
 	ln.fail()
 	select {
 	case err := <-done:
-		if !errors.Is(err, injectedErr) {
+		if !errors.Is(err, errInjected) {
 			t.Fatalf("serve() = %v; want injected listener error", err)
 		}
 	case <-time.After(2 * time.Second):
@@ -366,7 +393,7 @@ func TestEarlyStartupFailureDrainsLegacyMigrationBeforeValkeyClose(t *testing.T)
 	var valkeyClosed atomic.Bool
 	pin := newBlockingSlotPin(&valkeyClosed, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
-	startupErr := errors.New("openServingListeners failed")
+	errStartup := errors.New("openServingListeners failed")
 
 	runLike := func(ctx context.Context) (runErr error) {
 		defer func() { valkeyClosed.Store(true) }()
@@ -378,13 +405,13 @@ func TestEarlyStartupFailureDrainsLegacyMigrationBeforeValkeyClose(t *testing.T)
 		case <-time.After(2 * time.Second):
 			return errors.New("migration worker did not start")
 		}
-		return startupErr
+		return errStartup
 	}
 
 	// Parent context remains active, simulating an early startup failure.
 	err = runLike(context.Background())
-	if !errors.Is(err, startupErr) {
-		t.Fatalf("runLike() = %v; want startupErr", err)
+	if !errors.Is(err, errStartup) {
+		t.Fatalf("runLike() = %v; want errStartup", err)
 	}
 	if !valkeyClosed.Load() {
 		t.Fatal("expected Valkey closer to execute on early startup failure")
