@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "c987b96e934ddcfaeb8ab513cd80507939ce5fa9",
   "base_tree_sha": "1c42d54188b138da3cb1b088798058d36907f82d",
-  "diff_digest_sha256": "f97b0fce7528330f597e8d7cc3716cd75627b8f1f4783512f0d81c1786d05bd1",
+  "diff_digest_sha256": "8df3a7d43105941a37f30cb349320b324722b4fffe41c1e02a3b742ad24e2b04",
   "checks": [
     "verify-gate"
   ],
@@ -28,9 +28,14 @@
       "sha256": "60e574e4ff1836cc32d7f263a93c29eb64ddaf872e43efa2e634b0afb0a6353e"
     },
     {
+      "path": "cmd/chef-relay/serve_error_test.go",
+      "status": "A",
+      "sha256": "426cfe04e98551a63e08c76dd27bdd2d1670a04233696284c751417054a3503b"
+    },
+    {
       "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
-      "sha256": "bdec75412a8f3b4125e681d8f1773ab96263a44729363f3d74fb36d28dacca76"
+      "sha256": "e739d23dbabcc5af8df8866512aa891231a81f787c88ec659d8564234ae7c263"
     },
     {
       "path": "internal/domain/entities.go",
