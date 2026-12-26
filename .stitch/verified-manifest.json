@@ -5,45 +5,40 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
-  "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
-  "diff_digest_sha256": "70e74214b88ee6bc9676c0f4ee9b05d33b409cae5e6ac83e1d87f8d3ef5343c7",
+  "base_sha": "82a41aa0621b60d8aa8bf42e9df3747b7418bf6e",
+  "base_tree_sha": "fe8d9e2f083dabb69eb1d17bae861040afdb64df",
+  "diff_digest_sha256": "2c170786256f3fe3857cc5afb636b6c5138afbade5a954f4a045cb12ef2a0a2f",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-test-race",
+    "check-file-budgets",
+    "go-test-auth",
     "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-lint",
-    "verify-unit-pbt-cov"
+    "golangci-lint"
   ],
   "changed_files": [
     {
-      "path": "internal/ilb/detmath.go",
-      "status": "M",
-      "sha256": "80642849aa965727f02cd4ec5064e7dc5352e2e45cf427616fc9a60224e67809"
+      "path": "internal/auth/dpop.go",
+      "status": "A",
+      "sha256": "91ca6ce3b1c4025a0f555614eb581c7b210f1c9d78efd27357fd98419640934f"
     },
     {
-      "path": "internal/ilb/detmath_test.go",
-      "status": "M",
-      "sha256": "2738e47a28929c104260f42b1b4f6bfedbb62bc69665767cb094c2cc864ff474"
+      "path": "internal/auth/dpop_exchange_test.go",
+      "status": "A",
+      "sha256": "2dfed1be8cf54cd5bce22385b5341aa6d83006e681ad5e7ca3450695db1b0aa7"
     },
     {
-      "path": "internal/ilb/scheduler.go",
-      "status": "M",
-      "sha256": "6ff6cdf11cb9765cc4c266ee130b77deac4fc8a09f73c077a3859644803fef6d"
+      "path": "internal/auth/token_exchange.go",
+      "status": "A",
+      "sha256": "b219607c6ed6bfc33c6d6117f2d8b01a963f649e632c6fb3d9d747aa07a1ebfc"
     },
     {
-      "path": "internal/ilb/scorer.go",
+      "path": "internal/auth/tokensource.go",
       "status": "M",
-      "sha256": "a6798e4497d435b4f06263985df547735b74ed3979367f1450d95260ca4f4651"
+      "sha256": "dd13c8ba7b71e35813c895f9c85031867b17ea1490d59fbb5a53c75b52f556ca"
     },
     {
-      "path": "internal/ilb/scorer_test.go",
+      "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "7e18027ee19d6072fc3ff998cb35ebf1b6f4c2ce1fb269c5d3871ae10178f2a4"
+      "sha256": "ca9b1d574e7a9eee708fb96ace6c1b68fe04bcb1b2b6a9f6352b2c25750af737"
     }
   ],
   "proof_artifacts": [

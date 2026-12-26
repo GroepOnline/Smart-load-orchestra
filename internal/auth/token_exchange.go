@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,13 +42,13 @@ type TokenExchangeResult struct {
 }
 
 type tokenExchangeResponse struct {
-	AccessToken      string `json:"access_token"`
-	TokenType        string `json:"token_type"`
-	IssuedTokenType  string `json:"issued_token_type"`
-	ExpiresIn        *int64 `json:"expires_in"`
-	Scope            string `json:"scope"`
-	Error            string `json:"error"`
-	ErrorDescription string `json:"error_description"`
+	AccessToken      string          `json:"access_token"`
+	TokenType        string          `json:"token_type"`
+	IssuedTokenType  string          `json:"issued_token_type"`
+	ExpiresIn        json.RawMessage `json:"expires_in"`
+	Scope            string          `json:"scope"`
+	Error            string          `json:"error"`
+	ErrorDescription string          `json:"error_description"`
 }
 
 // ExchangeToken performs an RFC 8693 Token Exchange against POST /oauth/token
@@ -135,13 +136,9 @@ func (s *OAuthTokenSource) parseTokenExchangeResponse(res *http.Response, raw []
 	if strings.ContainsAny(tok, "\r\n\x00") {
 		return TokenExchangeResult{}, "", errors.New("auth: token exchange response contains control character")
 	}
-	const maxExpiresInSeconds = math.MaxInt64 / int64(time.Second)
-	var expiresIn time.Duration
-	if parsed.ExpiresIn != nil {
-		if *parsed.ExpiresIn <= 0 || *parsed.ExpiresIn > maxExpiresInSeconds {
-			return TokenExchangeResult{}, "", errors.New("auth: token exchange response has invalid expires_in")
-		}
-		expiresIn = time.Duration(*parsed.ExpiresIn) * time.Second
+	expiresIn, err := parseOptionalExpiresIn(parsed.ExpiresIn)
+	if err != nil {
+		return TokenExchangeResult{}, "", err
 	}
 	s.mu.Lock()
 	s.recordRecentTokenLocked(tok)
@@ -153,6 +150,25 @@ func (s *OAuthTokenSource) parseTokenExchangeResponse(res *http.Response, raw []
 		ExpiresIn:       expiresIn,
 		Scope:           strings.TrimSpace(parsed.Scope),
 	}, "", nil
+}
+
+func parseOptionalExpiresIn(raw json.RawMessage) (time.Duration, error) {
+	if len(raw) == 0 {
+		return 0, nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return 0, errors.New("auth: token exchange response has invalid expires_in")
+	}
+	var expiresSec int64
+	if err := json.Unmarshal(trimmed, &expiresSec); err != nil {
+		return 0, errors.New("auth: malformed token exchange response")
+	}
+	const maxExpiresInSeconds = math.MaxInt64 / int64(time.Second)
+	if expiresSec <= 0 || expiresSec > maxExpiresInSeconds {
+		return 0, errors.New("auth: token exchange response has invalid expires_in")
+	}
+	return time.Duration(expiresSec) * time.Second, nil
 }
 
 func (s *OAuthTokenSource) redactTokenExchange(text, assertion, subjectToken, actorToken, accessToken string) string {

@@ -249,13 +249,13 @@ func TestAttachTokenDPoPHeaderPreservesWrappedCauseAndPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate ec key: %v", err)
 	}
-	sentinel := errors.New("entropy unavailable: secret-assertion-xyz")
+	errSentinel := errors.New("entropy unavailable: secret-assertion-xyz")
 	src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
 		TokenURL:     "https://auth.example.com/oauth/token",
 		ClientID:     "svc-orchestra",
 		ClientSecret: "secret-123",
 		DPoPKey:      ecKey,
-		Rand:         failingRandReader{err: sentinel},
+		Rand:         failingRandReader{err: errSentinel},
 	})
 	if err != nil {
 		t.Fatalf("NewOAuthTokenSource: %v", err)
@@ -268,8 +268,8 @@ func TestAttachTokenDPoPHeaderPreservesWrappedCauseAndPrefix(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected signing error, got nil")
 	}
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("expected errors.Is(err, sentinel) to be true, got %v", err)
+	if !errors.Is(err, errSentinel) {
+		t.Fatalf("expected errors.Is(err, errSentinel) to be true, got %v", err)
 	}
 	if strings.Count(err.Error(), "auth:") != 1 {
 		t.Fatalf("expected single auth: prefix, got %q", err.Error())
@@ -318,8 +318,8 @@ func TestExchangeTokenAllowsMissingExpiresInAndRejectsNonPositive(t *testing.T) 
 		}
 	})
 
-	t.Run("explicit zero or negative expires_in rejected", func(t *testing.T) {
-		for _, badVal := range []int64{0, -10} {
+	t.Run("explicit zero, negative, or null expires_in rejected", func(t *testing.T) {
+		for _, badVal := range []any{int64(0), int64(-10), nil} {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -340,7 +340,7 @@ func TestExchangeTokenAllowsMissingExpiresInAndRejectsNonPositive(t *testing.T) 
 			_, exErr := src.ExchangeToken(context.Background(), TokenExchangeRequest{SubjectToken: "sub-tok"})
 			srv.Close()
 			if exErr == nil {
-				t.Fatalf("expected error for expires_in=%d, got nil", badVal)
+				t.Fatalf("expected error for expires_in=%v, got nil", badVal)
 			}
 		}
 	})
