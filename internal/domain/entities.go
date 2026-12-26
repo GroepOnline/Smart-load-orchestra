@@ -445,14 +445,6 @@ type ExclusiveLease struct {
 	ExpiresAt  time.Time `json:"expires_at"`
 }
 
-// WebhookDestination subscribes to event types (sub_).
-type WebhookDestination struct {
-	Envelope
-	Endpoint   string   `json:"endpoint"`
-	SecretRefs []string `json:"secret_refs"`
-	EventTypes []string `json:"event_types"`
-}
-
 // Event is a shard-routed outbox record (evt_).
 type Event struct {
 	Envelope

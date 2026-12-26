@@ -5837,6 +5837,27 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !TenantQuotaSchemaVersionN10.Valid() {
 		t.Errorf("TenantQuotaSchemaVersionN10 should be valid")
 	}
+	if WebhookDestinationAuthClientSecretAuthMethod("m0-invalid").Valid() {
+		t.Errorf("invalid WebhookDestinationAuthClientSecretAuthMethod should be rejected")
+	}
+	if !ClientSecretBasic.Valid() {
+		t.Errorf("ClientSecretBasic should be valid")
+	}
+	if !ClientSecretPost.Valid() {
+		t.Errorf("ClientSecretPost should be valid")
+	}
+	if WebhookDestinationAuthMode("m0-invalid").Valid() {
+		t.Errorf("invalid WebhookDestinationAuthMode should be rejected")
+	}
+	if !ClientCredentials.Valid() {
+		t.Errorf("ClientCredentials should be valid")
+	}
+	if !PrivateKeyJwt.Valid() {
+		t.Errorf("PrivateKeyJwt should be valid")
+	}
+	if !StaticBearer.Valid() {
+		t.Errorf("StaticBearer should be valid")
+	}
 	if WebhookDestinationSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid WebhookDestinationSchemaVersion should be rejected")
 	}

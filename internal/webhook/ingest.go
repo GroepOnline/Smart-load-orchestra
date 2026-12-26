@@ -364,11 +364,15 @@ func (h *IngestHandler) fanOut(ctx context.Context, eventID, canonicalType strin
 			defer wg.Done()
 			defer func() { <-sem }()
 			del := Delivery{
-				ID:         eventID,
-				Endpoint:   dest.Endpoint,
-				EventType:  canonicalType,
-				Payload:    rawBody,
-				SecretRefs: dest.SecretRefs,
+				ID:            eventID,
+				Revision:      dest.Revision,
+				Endpoint:      dest.Endpoint,
+				EventType:     canonicalType,
+				Payload:       rawBody,
+				SecretRefs:    dest.SecretRefs,
+				Auth:          dest.Auth,
+				Headers:       dest.Headers,
+				SecretHeaders: dest.SecretHeaders,
 			}
 			res, dlqErr := h.cfg.Deliverer.DeliverWithRetries(ctx, dest.ID, del, h.cfg.MaxDeliveryAttempts)
 			mu.Lock()

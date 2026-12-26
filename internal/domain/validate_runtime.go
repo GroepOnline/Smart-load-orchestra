@@ -325,7 +325,13 @@ func (w *WebhookDestination) Validate() error {
 	if err := checkIDSlice(kind, "secret_refs", w.SecretRefs, KindSecretRef); err != nil {
 		return err
 	}
-	return checkStrings(kind, "event_types", w.EventTypes)
+	if err := checkStrings(kind, "event_types", w.EventTypes); err != nil {
+		return err
+	}
+	if err := validateWebhookAuth(kind, w.Auth); err != nil {
+		return err
+	}
+	return validateWebhookHeaders(kind, w.Headers, w.SecretHeaders)
 }
 
 func (e *Event) Validate() error {
