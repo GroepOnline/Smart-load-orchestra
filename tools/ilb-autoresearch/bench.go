@@ -30,15 +30,26 @@ func benchmarkRegistry() []registeredBenchmark {
 			name: "Schedule128",
 			run:  runSchedule128Benchmark,
 		},
+		{
+			name: "Schedule128ToolchainPSI",
+			run:  runSchedule128ToolchainPSIBenchmark,
+		},
 	}
 }
 
 func runSchedule128Benchmark(policy ilb.PolicyConfig) (testing.BenchmarkResult, error) {
+	return runScheduleBenchmark("Schedule128", policy, ilbsim.BuildSchedule128Input())
+}
+
+func runSchedule128ToolchainPSIBenchmark(policy ilb.PolicyConfig) (testing.BenchmarkResult, error) {
+	return runScheduleBenchmark("Schedule128ToolchainPSI", policy, ilbsim.BuildSchedule128ToolchainPSIInput())
+}
+
+func runScheduleBenchmark(name string, policy ilb.PolicyConfig, in ilb.ScheduleInput) (testing.BenchmarkResult, error) {
 	scheduler, err := ilb.NewScheduler(policy)
 	if err != nil {
 		return testing.BenchmarkResult{}, fmt.Errorf("create benchmark scheduler: %w", err)
 	}
-	in := ilbsim.BuildSchedule128Input()
 	var schedErr error
 	res := testing.Benchmark(func(b *testing.B) {
 		b.ReportAllocs()
@@ -53,7 +64,7 @@ func runSchedule128Benchmark(policy ilb.PolicyConfig) (testing.BenchmarkResult, 
 		}
 	})
 	if schedErr != nil {
-		return testing.BenchmarkResult{}, fmt.Errorf("Schedule128 failed: %w", schedErr)
+		return testing.BenchmarkResult{}, fmt.Errorf("%s failed: %w", name, schedErr)
 	}
 	return res, nil
 }
