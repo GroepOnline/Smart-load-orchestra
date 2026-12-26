@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "f04f000461b5ad102c24ffa2cb20c24c7fd673a8",
-  "base_tree_sha": "bf686ade7991f7da274cee7bf038955b1a8d10d3",
-  "diff_digest_sha256": "d3b004fede9984dc2b1cf29a4cad1b7c78a6cd4ef4e143eb00aa088ef2ee2c77",
+  "base_sha": "33c2babe3722ce7c877ad7f4ef19222ad9574bd8",
+  "base_tree_sha": "68b0bf99df4912426cee338f98e45aca619b0192",
+  "diff_digest_sha256": "7a72abd866c79d543156e1f2ab29b7fc12cd570eabbf861e361b6712aa7b8b46",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "cmd/chef-cli/enrollment.go",
       "status": "M",
-      "sha256": "3b50b8fcc028a839f31f2f7f99ac067d0a54147eca2ae2c1f600a7e1e2b94ee6"
+      "sha256": "31cb595177f52b3fd2baff6a1635aa948b228e9b2828aaef2b24ac2caaa31c4b"
     },
     {
       "path": "cmd/chef-cli/enrollment_preflight.go",
@@ -35,12 +35,12 @@
     {
       "path": "cmd/chef-cli/system.go",
       "status": "M",
-      "sha256": "bfbca75efe62421282c4e4f3ea7734d69ce756e515ea500847610c6d48bcbbda"
+      "sha256": "ddbc64298be37b8d2c9ca390a2edcfb68e4fcda217718b41368399697f7c0874"
     },
     {
       "path": "cmd/chef-cli/system_test.go",
       "status": "M",
-      "sha256": "42004f9a7debb3b1566f5d3bacad3fd21c3175a2cabbe096a4fcd6b676c4b116"
+      "sha256": "d45b4e520eb7b1b216739932900f5d504a2612dfa3240e4d4d52a8847bf1909b"
     },
     {
       "path": "docs/runbooks/operator-cli.md",
