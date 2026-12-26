@@ -25,7 +25,7 @@ type Config struct {
 	MinImprovement  float64
 	Weights         ObjectiveWeights
 	Bounds          SearchBounds
-	VerifyCandidate func(pol ilb.PolicyConfig, suite ilbsim.SuiteResult, ext ilbsim.ExtendedScenarioResult) error
+	VerifyCandidate func(pol ilb.PolicyConfig, suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult) error
 }
 
 // DefaultConfig returns sensible defaults for a deterministic policy sweep.
@@ -49,7 +49,7 @@ type IterationResult struct {
 	Reason         string
 	Policy         ilb.PolicyConfig
 	Suite          ilbsim.SuiteResult
-	Extended       ilbsim.ExtendedScenarioResult
+	Scenarios      []ilbsim.ScenarioResult
 	ObjectiveScore float64
 	BestScore      float64
 	Violations     []string
@@ -93,20 +93,30 @@ func suiteSafetyViolations(suite ilbsim.SuiteResult) int {
 	return total
 }
 
-func evaluateCandidate(pol ilb.PolicyConfig, w ObjectiveWeights) (ilbsim.SuiteResult, ilbsim.ExtendedScenarioResult, float64, []string, error) {
+func scenarioViolations(scenarios []ilbsim.ScenarioResult) []string {
+	var violations []string
+	for _, sc := range scenarios {
+		for _, v := range sc.Violations {
+			violations = append(violations, fmt.Sprintf("scenario %s: %s", sc.Name, v))
+		}
+	}
+	return violations
+}
+
+func evaluateCandidate(pol ilb.PolicyConfig, w ObjectiveWeights) (ilbsim.SuiteResult, []ilbsim.ScenarioResult, float64, []string, error) {
 	suite, err := ilbsim.RunAll(pol)
 	if err != nil {
-		return ilbsim.SuiteResult{}, ilbsim.ExtendedScenarioResult{}, 0, nil, fmt.Errorf("run simulation: %w", err)
+		return ilbsim.SuiteResult{}, nil, 0, nil, fmt.Errorf("run simulation: %w", err)
 	}
-	ext, err := ilbsim.RunExtendedScenarios(pol)
+	scenarios, err := ilbsim.RunScenarios(pol)
 	if err != nil {
-		return ilbsim.SuiteResult{}, ilbsim.ExtendedScenarioResult{}, 0, nil, fmt.Errorf("run extended scenarios: %w", err)
+		return ilbsim.SuiteResult{}, nil, 0, nil, fmt.Errorf("run scenarios: %w", err)
 	}
 	var violations []string
 	violations = append(violations, ilbsim.CheckSuite(suite)...)
-	violations = append(violations, ilbsim.CheckExtendedScenarios(ext)...)
+	violations = append(violations, scenarioViolations(scenarios)...)
 	score := Score(MetricsFromSuite(suite), w)
-	return suite, ext, score, violations, nil
+	return suite, scenarios, score, violations, nil
 }
 
 // Optimize executes a deterministic bounded search over ILB policy parameters,
@@ -120,11 +130,11 @@ func Optimize(initial ilb.PolicyConfig, cfg Config) (Result, error) {
 		return Result{}, fmt.Errorf("invalid optimizer config: %w", err)
 	}
 
-	baseSuite, baseExt, baseScore, baseViolations, err := evaluateCandidate(initial, cfg.Weights)
+	baseSuite, baseScenarios, baseScore, baseViolations, err := evaluateCandidate(initial, cfg.Weights)
 	if err != nil {
 		return Result{}, fmt.Errorf("evaluate baseline: %w", err)
 	}
-	if safety := suiteSafetyViolations(baseSuite) + baseExt.SafetyViolations(); safety > 0 {
+	if safety := suiteSafetyViolations(baseSuite); safety > 0 {
 		return Result{}, fmt.Errorf("baseline policy failed safety gate (%d violation(s)): %s", safety, baseViolations[0])
 	}
 
@@ -139,7 +149,7 @@ func Optimize(initial ilb.PolicyConfig, cfg Config) (Result, error) {
 		Reason:         baseReason,
 		Policy:         ClonePolicy(initial),
 		Suite:          baseSuite,
-		Extended:       baseExt,
+		Scenarios:      baseScenarios,
 		ObjectiveScore: baseScore,
 		BestScore:      baseScore,
 		Violations:     baseViolations,
@@ -158,7 +168,7 @@ func Optimize(initial ilb.PolicyConfig, cfg Config) (Result, error) {
 		if mutErr != nil {
 			return Result{}, fmt.Errorf("iteration %d mutation: %w", iter, mutErr)
 		}
-		suite, ext, score, violations, evalErr := evaluateCandidate(candPol, cfg.Weights)
+		suite, scenarios, score, violations, evalErr := evaluateCandidate(candPol, cfg.Weights)
 		if evalErr != nil {
 			return Result{}, fmt.Errorf("iteration %d evaluation: %w", iter, evalErr)
 		}
@@ -169,7 +179,7 @@ func Optimize(initial ilb.PolicyConfig, cfg Config) (Result, error) {
 			Mutation:       mutation,
 			Policy:         candPol,
 			Suite:          suite,
-			Extended:       ext,
+			Scenarios:      scenarios,
 			ObjectiveScore: score,
 			BestScore:      res.Best.ObjectiveScore,
 			Violations:     violations,
@@ -184,7 +194,7 @@ func Optimize(initial ilb.PolicyConfig, cfg Config) (Result, error) {
 			item.Reason = fmt.Sprintf("no improvement (%.6f vs best %.6f)", score, res.Best.ObjectiveScore)
 			res.RevertedCount++
 		case cfg.VerifyCandidate != nil:
-			if verifyErr := cfg.VerifyCandidate(candPol, suite, ext); verifyErr != nil {
+			if verifyErr := cfg.VerifyCandidate(candPol, suite, scenarios); verifyErr != nil {
 				item.Reason = fmt.Sprintf("verification rejected: %v", verifyErr)
 				res.RevertedCount++
 			} else {

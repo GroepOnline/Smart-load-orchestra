@@ -144,7 +144,35 @@ func (dto policyFileDTO) toPolicyConfig() (ilb.PolicyConfig, error) {
 	return pol, nil
 }
 
-func decodeJSONStrict(path string, payload []byte) (policyFileDTO, error) {
+func decodePolicyBytes(path string, raw []byte) (policyFileDTO, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return policyFileDTO{}, fmt.Errorf("policy file %s is empty", path)
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == ".json" || (ext == "" && trimmed[0] == '{') {
+		return decodeJSONPolicy(path, trimmed)
+	}
+	return decodeYAMLPolicy(path, trimmed)
+}
+
+func decodeJSONPolicy(path string, trimmed []byte) (policyFileDTO, error) {
+	topDec := json.NewDecoder(bytes.NewReader(trimmed))
+	var top map[string]json.RawMessage
+	if err := topDec.Decode(&top); err != nil {
+		return policyFileDTO{}, fmt.Errorf("decode JSON policy %s: %w", path, err)
+	}
+	if err := topDec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return policyFileDTO{}, fmt.Errorf("policy file %s has trailing JSON data", path)
+	}
+	payload := trimmed
+	if ilbRaw, ok := top["ilb"]; ok {
+		ilbTrimmed := bytes.TrimSpace(ilbRaw)
+		if len(ilbTrimmed) == 0 || bytes.Equal(ilbTrimmed, []byte("null")) {
+			return policyFileDTO{}, fmt.Errorf("decode JSON policy %s: ilb section is empty or null", path)
+		}
+		payload = ilbTrimmed
+	}
 	var dto policyFileDTO
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	dec.DisallowUnknownFields()
@@ -157,25 +185,22 @@ func decodeJSONStrict(path string, payload []byte) (policyFileDTO, error) {
 	return dto, nil
 }
 
-func decodeJSONPolicy(path string, trimmed []byte) (policyFileDTO, error) {
-	var envelope map[string]json.RawMessage
-	envDec := json.NewDecoder(bytes.NewReader(trimmed))
-	if err := envDec.Decode(&envelope); err == nil {
-		if err := envDec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-			return policyFileDTO{}, fmt.Errorf("policy file %s has trailing JSON data", path)
-		}
-		if rawILB, ok := envelope["ilb"]; ok {
-			trimmedILB := bytes.TrimSpace(rawILB)
-			if len(trimmedILB) == 0 || bytes.Equal(trimmedILB, []byte("null")) {
-				return policyFileDTO{}, fmt.Errorf("decode JSON policy %s: nested .ilb section is empty or null", path)
-			}
-			return decodeJSONStrict(path, trimmedILB)
-		}
+func decodeYAMLPolicy(path string, trimmed []byte) (policyFileDTO, error) {
+	var root yaml.Node
+	if err := yaml.Unmarshal(trimmed, &root); err != nil {
+		return policyFileDTO{}, fmt.Errorf("decode YAML policy %s: %w", path, err)
 	}
-	return decodeJSONStrict(path, trimmed)
-}
-
-func decodeYAMLStrict(path string, payload []byte) (policyFileDTO, error) {
+	payload := trimmed
+	if ilbNode, ok := findYAMLMappingKey(&root, "ilb"); ok {
+		if ilbNode.Kind == 0 || ilbNode.Tag == "!!null" {
+			return policyFileDTO{}, fmt.Errorf("decode YAML policy %s: ilb section is empty or null", path)
+		}
+		encoded, err := yaml.Marshal(ilbNode)
+		if err != nil {
+			return policyFileDTO{}, fmt.Errorf("decode YAML policy %s: marshal ilb section: %w", path, err)
+		}
+		payload = encoded
+	}
 	var dto policyFileDTO
 	dec := yaml.NewDecoder(bytes.NewReader(payload))
 	dec.KnownFields(true)
@@ -185,33 +210,20 @@ func decodeYAMLStrict(path string, payload []byte) (policyFileDTO, error) {
 	return dto, nil
 }
 
-func decodeYAMLPolicy(path string, trimmed []byte) (policyFileDTO, error) {
-	var root yaml.Node
-	if err := yaml.Unmarshal(trimmed, &root); err == nil && len(root.Content) == 1 && root.Content[0].Kind == yaml.MappingNode {
-		mapping := root.Content[0]
-		for i := 0; i+1 < len(mapping.Content); i += 2 {
-			if mapping.Content[i].Value == "ilb" {
-				encoded, encErr := yaml.Marshal(mapping.Content[i+1])
-				if encErr != nil {
-					return policyFileDTO{}, fmt.Errorf("decode YAML policy %s: %w", path, encErr)
-				}
-				return decodeYAMLStrict(path, encoded)
-			}
+func findYAMLMappingKey(root *yaml.Node, key string) (*yaml.Node, bool) {
+	doc := root
+	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
+		doc = doc.Content[0]
+	}
+	if doc.Kind != yaml.MappingNode {
+		return nil, false
+	}
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		if doc.Content[i].Value == key {
+			return doc.Content[i+1], true
 		}
 	}
-	return decodeYAMLStrict(path, trimmed)
-}
-
-func decodePolicyBytes(path string, raw []byte) (policyFileDTO, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return policyFileDTO{}, fmt.Errorf("policy file %s is empty", path)
-	}
-	ext := strings.ToLower(filepath.Ext(path))
-	if ext == ".json" || (ext == "" && trimmed[0] == '{') {
-		return decodeJSONPolicy(path, trimmed)
-	}
-	return decodeYAMLPolicy(path, trimmed)
+	return nil, false
 }
 
 func toCanonicalPolicy(pol ilb.PolicyConfig) canonicalPolicy {

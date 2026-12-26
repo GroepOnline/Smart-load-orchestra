@@ -28,23 +28,21 @@ func benchmarkRegistry() []registeredBenchmark {
 	return []registeredBenchmark{
 		{
 			name: "Schedule128",
-			run: func(policy ilb.PolicyConfig) (testing.BenchmarkResult, error) {
-				return runScheduleBenchmark("Schedule128", policy, ilbsim.BuildSchedule128Input())
-			},
+			run:  runSchedule128Benchmark,
 		},
 		{
-			name: "Schedule128PSIStale",
-			run: func(policy ilb.PolicyConfig) (testing.BenchmarkResult, error) {
-				return runScheduleBenchmark("Schedule128PSIStale", policy, ilbsim.BuildSchedule128PSIStaleInput())
-			},
-		},
-		{
-			name: "Schedule128Toolchain",
-			run: func(policy ilb.PolicyConfig) (testing.BenchmarkResult, error) {
-				return runScheduleBenchmark("Schedule128Toolchain", policy, ilbsim.BuildSchedule128ToolchainInput())
-			},
+			name: "Schedule128ToolchainPSI",
+			run:  runSchedule128ToolchainPSIBenchmark,
 		},
 	}
+}
+
+func runSchedule128Benchmark(policy ilb.PolicyConfig) (testing.BenchmarkResult, error) {
+	return runScheduleBenchmark("Schedule128", policy, ilbsim.BuildSchedule128Input())
+}
+
+func runSchedule128ToolchainPSIBenchmark(policy ilb.PolicyConfig) (testing.BenchmarkResult, error) {
+	return runScheduleBenchmark("Schedule128ToolchainPSI", policy, ilbsim.BuildSchedule128ToolchainPSIInput())
 }
 
 func runScheduleBenchmark(name string, policy ilb.PolicyConfig, in ilb.ScheduleInput) (testing.BenchmarkResult, error) {

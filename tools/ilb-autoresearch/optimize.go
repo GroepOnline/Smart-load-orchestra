@@ -71,11 +71,11 @@ func buildBaselineRecord(initial ilb.PolicyConfig, policySource, gitSHA string, 
 	if err != nil {
 		return LedgerRecord{}, "", nil, fmt.Errorf("baseline simulation failed: %w", err)
 	}
-	baseExt, err := ilbsim.RunExtendedScenarios(initial)
+	baseScenarios, err := ilbsim.RunScenarios(initial)
 	if err != nil {
-		return LedgerRecord{}, "", nil, fmt.Errorf("baseline extended scenarios failed: %w", err)
+		return LedgerRecord{}, "", nil, fmt.Errorf("baseline scenario simulation failed: %w", err)
 	}
-	baseReport := buildSimulationReport(baseSuite, ilbsim.CheckExtendedScenarios(baseExt))
+	baseReport := buildSimulationReport(baseSuite, baseScenarios)
 	rec := newLedgerRecord(gitSHA, deps.now(), policySource, baseDigest, baseReport, baseBench)
 	return rec, baseDigest, baseBench, nil
 }
@@ -86,7 +86,7 @@ func writeOptimizeHistory(cfg optimizeConfig, stdout io.Writer, gitSHA, policySo
 		if err != nil {
 			return err
 		}
-		simRep := buildSimulationReport(item.Suite, ilbsim.CheckExtendedScenarios(item.Extended))
+		simRep := buildSimulationReport(item.Suite, item.Scenarios)
 		rec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benchByDigest[dig])
 		rec.Optimization = &OptimizationMeta{
 			Iteration: item.Iteration,
@@ -118,7 +118,7 @@ func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runt
 	optCfg.Iterations = cfg.iterations
 	optCfg.Seed = cfg.seed
 	optCfg.StepScale = cfg.stepScale
-	optCfg.VerifyCandidate = func(pol ilb.PolicyConfig, suite ilbsim.SuiteResult, ext ilbsim.ExtendedScenarioResult) error {
+	optCfg.VerifyCandidate = func(pol ilb.PolicyConfig, suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult) error {
 		benches, bErr := deps.runBench(pol, cfg.benchFilter)
 		if bErr != nil {
 			return bErr
@@ -131,7 +131,7 @@ func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runt
 			return dErr
 		}
 		candBenchByDigest[dig] = benches
-		simRep := buildSimulationReport(suite, ilbsim.CheckExtendedScenarios(ext))
+		simRep := buildSimulationReport(suite, scenarios)
 		candRec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benches)
 		if failures := compareRecords(baselineRec, candRec, cfg.thresholds); len(failures) > 0 {
 			return fmt.Errorf("%s", strings.Join(failures, "; "))

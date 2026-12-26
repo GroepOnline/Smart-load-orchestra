@@ -48,7 +48,7 @@ type Stats struct {
 	OfflineAssigns int
 	PSIAssigns     int
 	Decisions      int
-	OutcomeStats
+	Outcomes       OutcomeTelemetry
 }
 
 // SafetyViolations returns the total number of offline and PSI safety breaches.
@@ -379,12 +379,12 @@ func recordOutcome(
 	latMs := int64(lat)
 	failed := rng.Float64() < meta.errP
 	cost := int64(lat * 10_000)
+	stats.Outcomes.record(latMs, cost, failed)
 	sys.Learn = ilb.UpdateOnAssign(sys.Learn)
 	sys.Learn = ilb.UpdateOnOutcome(sys.Learn, latMs, cost, failed, gamma, peakGamma, now)
 	dur := latMs/StepMs + 1
 	meta.ends = append(meta.ends, step+dur)
 	stats.Assigns[Phase(int(step))][sys.ID]++
-	stats.recordOutcomeTelemetry(latMs, cost, failed)
 }
 
 // RunSeed executes the 600-step deterministic simulator for one ChaCha8 seed
@@ -457,7 +457,7 @@ func runSeedWithScheduler(seed byte, sched ilb.Scheduler) (SeedResult, error) {
 		recBuf = appendDigestRecord(recBuf[:0], 0, step, pool.ID, "", state.inputs[idx].ID, dec.Chosen.ScoreMicro, len(dec.Trace.Candidates), dec.Trace.TierEscalation)
 		_, _ = hasher.Write(recBuf)
 	}
-	stats.finalizeTelemetry()
+	stats.Outcomes.finalize()
 	var sum [sha256.Size]byte
 	hasher.Sum(sum[:0])
 	return SeedResult{

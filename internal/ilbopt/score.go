@@ -75,16 +75,17 @@ type Metrics struct {
 
 // MetricsFromStats builds objective Metrics from a single seed's Stats.
 func MetricsFromStats(st ilbsim.Stats) Metrics {
-	decisions := st.OutcomeCount
+	o := st.Outcomes
+	decisions := o.Count
 	if decisions <= 0 {
 		decisions = st.Decisions
 	}
 	return Metrics{
-		MeanLatencyMs: st.MeanLatencyMs,
-		P95LatencyMs:  st.P95LatencyMs,
-		FailureRate:   st.FailureRate,
+		MeanLatencyMs: o.MeanLatencyMs,
+		P95LatencyMs:  float64(o.P95LatencyMs),
+		FailureRate:   o.FailureRate,
 		DegradedRatio: st.DegradedRatio(),
-		TotalCost:     st.TotalCost,
+		TotalCost:     o.TotalCost,
 		Decisions:     decisions,
 	}
 }

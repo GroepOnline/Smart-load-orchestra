@@ -7,378 +7,358 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 )
 
-const (
-	defaultScenarioPSIMaxAgeMs int64 = 5_000
-	psiScenarioSteps                 = 40
-	toolchainScenarioSteps           = 40
-	scenarioBaseNowMs          int64 = 100_000
-	scenarioStepMs             int64 = 500
-)
+const defaultScenarioPSIMaxAgeMs int64 = 5_000
 
-// ExtendedScenarioResult captures safety and routing outcomes for the
-// deterministic PSI staleness and toolchain-capability scenarios.
-type ExtendedScenarioResult struct {
-	PSIStaleSteps            int
-	PSIStaleDecisions        int
-	PSIStaleAssigns          int
-	PSIStaleDeadSelectors    int
-	ToolchainSteps           int
-	ToolchainDecisions       int
-	ToolchainMismatchAssigns int
-	ToolchainDeadSelectors   int
+// ScenarioResult captures the deterministic execution summary and any invariant
+// violations for an extended simulator scenario.
+type ScenarioResult struct {
+	Name       string   `json:"name"`
+	Steps      int      `json:"steps"`
+	Decisions  int      `json:"decisions"`
+	Rejected   int      `json:"rejected"`
+	Violations []string `json:"violations,omitempty"`
 }
 
-// SafetyViolations returns the total number of stale-PSI and toolchain-mismatch
-// assignments observed across the extended scenarios.
-func (r ExtendedScenarioResult) SafetyViolations() int {
-	return r.PSIStaleAssigns + r.ToolchainMismatchAssigns
+// RunScenarios executes the deterministic PSI staleness and toolchain-capability
+// scenarios against the given policy.
+func RunScenarios(policy ilb.PolicyConfig) ([]ScenarioResult, error) {
+	psiRes, err := RunPSIStalenessScenario(policy)
+	if err != nil {
+		return nil, err
+	}
+	tcRes, err := RunToolchainScenario(policy)
+	if err != nil {
+		return nil, err
+	}
+	return []ScenarioResult{psiRes, tcRes}, nil
 }
 
-// CheckExtendedScenarios validates that extended PSI staleness and toolchain
-// scenarios exercised both placement and rejection windows with zero safety
-// violations.
-func CheckExtendedScenarios(res ExtendedScenarioResult) []string {
-	var violations []string
-	if res.PSIStaleAssigns > 0 {
-		violations = append(violations, fmt.Sprintf("stale PSI assigned %d time(s)", res.PSIStaleAssigns))
-	}
-	if res.ToolchainMismatchAssigns > 0 {
-		violations = append(violations, fmt.Sprintf("toolchain mismatch assigned %d time(s)", res.ToolchainMismatchAssigns))
-	}
-	if res.PSIStaleDecisions == 0 {
-		violations = append(violations, "psi staleness scenario produced zero valid assignments")
-	}
-	if res.PSIStaleDeadSelectors == 0 {
-		violations = append(violations, "psi staleness all-stale window never rejected")
-	}
-	if res.ToolchainDecisions == 0 {
-		violations = append(violations, "toolchain scenario produced zero valid assignments")
-	}
-	if res.ToolchainDeadSelectors == 0 {
-		violations = append(violations, "toolchain unsatisfiable window never rejected")
-	}
-	return violations
-}
-
-// RunExtendedScenarios executes deterministic PSI staleness and
-// toolchain-capability scenarios against the given PolicyConfig.
-func RunExtendedScenarios(policy ilb.PolicyConfig) (ExtendedScenarioResult, error) {
+// RunPSIStalenessScenario verifies that the scheduler enforces psi_stale across
+// aged observations, zero AsOfMs timestamps, all-stale windows, and recovery.
+func RunPSIStalenessScenario(policy ilb.PolicyConfig) (ScenarioResult, error) {
 	sched, err := ilb.NewScheduler(policy)
 	if err != nil {
-		return ExtendedScenarioResult{}, fmt.Errorf("create scheduler: %w", err)
+		return ScenarioResult{}, fmt.Errorf("create scheduler for psi_staleness: %w", err)
 	}
-	var out ExtendedScenarioResult
-	if err := runPSIStalenessScenario(sched, &out); err != nil {
-		return ExtendedScenarioResult{}, err
-	}
-	if err := runToolchainScenario(sched, &out); err != nil {
-		return ExtendedScenarioResult{}, err
-	}
-	return out, nil
-}
-
-func effectiveScenarioPSILimits(pol ilb.PolicyConfig) (ilb.PSILimits, *ilb.PSILimits) {
-	limits := pol.PSILimits
-	if limits.MaxAgeMs > 0 {
-		return limits, nil
-	}
-	override := limits
-	override.MaxAgeMs = defaultScenarioPSIMaxAgeMs
-	return override, &override
-}
-
-func runPSIStalenessScenario(sched ilb.Scheduler, out *ExtendedScenarioResult) error {
-	limits, override := effectiveScenarioPSILimits(sched.Policy())
+	rule, maxAge := psiScenarioRule(policy)
 	pool := ilb.PoolInput{
 		ID:    "polp_psi",
 		Tiers: []ilb.PoolTier{{Tier: 1, Placement: ilb.PlacementSpread}},
 	}
-	rule := ilb.RuleInput{
-		AllowedIsolation: simSupportedIsolation,
-		PSIOverrides:     override,
-	}
-	systems := buildPSIScenarioSystems(pool.ID)
-
-	for step := range psiScenarioSteps {
-		out.PSIStaleSteps++
-		now := scenarioBaseNowMs + int64(step)*scenarioStepMs
-		applyPSIStalenessWindow(systems, step, now, limits.MaxAgeMs)
-
-		job := ilb.JobInput{
-			ID:                fmt.Sprintf("job_psi_%d", step),
-			PoolID:            pool.ID,
-			SourceClass:       "webhook",
-			HandoffMode:       ilb.HandoffJITEphemeral,
-			RequiredIsolation: "container",
-			Resources:         ilb.Resources{CPUMillis: 1000, MemoryBytes: 1 << 30},
-			EstimatedUnits:    100,
-		}
-		dec, err := sched.Schedule(ilb.ScheduleInput{
-			Job:     job,
+	res := ScenarioResult{Name: "psi_staleness", Steps: 30}
+	for step := range res.Steps {
+		nowMs := int64(100_000 + step*1_000)
+		systems := buildPSIStalenessSystems(step, nowMs, maxAge)
+		dec, schedErr := sched.Schedule(ilb.ScheduleInput{
+			Job:     psiScenarioJob(step),
 			Rule:    rule,
 			Pool:    pool,
 			Systems: systems,
-			NowMs:   now,
+			NowMs:   nowMs,
 		})
-		if err != nil {
-			out.PSIStaleDeadSelectors++
-			continue
-		}
-		out.PSIStaleDecisions++
-		chosen := findScenarioSystem(systems, dec.Chosen.SystemID)
-		if chosen == nil {
-			return fmt.Errorf("psi scenario returned foreign system %q", dec.Chosen.SystemID)
-		}
-		if chosen.PSI.AsOfMs <= 0 || now-chosen.PSI.AsOfMs > limits.MaxAgeMs {
-			out.PSIStaleAssigns++
-		}
+		checkPSIStalenessStep(&res, step, nowMs, maxAge, systems, dec, schedErr)
 	}
-	return nil
+	if res.Decisions == 0 {
+		res.Violations = append(res.Violations, "no successful decisions during fresh PSI windows")
+	}
+	if res.Rejected == 0 {
+		res.Violations = append(res.Violations, "all-stale PSI window never rejected")
+	}
+	return res, nil
 }
 
-func buildPSIScenarioSystems(poolID string) []ilb.SystemInput {
-	systems := make([]ilb.SystemInput, 4)
-	for i := range systems {
-		systems[i] = ilb.SystemInput{
-			ID:                 fmt.Sprintf("sys_psi_%d", i),
-			PoolID:             poolID,
+func psiScenarioRule(policy ilb.PolicyConfig) (ilb.RuleInput, int64) {
+	rule := ilb.RuleInput{AllowedIsolation: simSupportedIsolation}
+	if policy.PSILimits.MaxAgeMs > 0 {
+		return rule, policy.PSILimits.MaxAgeMs
+	}
+	overrides := policy.PSILimits
+	overrides.MaxAgeMs = defaultScenarioPSIMaxAgeMs
+	rule.PSIOverrides = &overrides
+	return rule, overrides.MaxAgeMs
+}
+
+func psiScenarioJob(step int) ilb.JobInput {
+	return ilb.JobInput{
+		ID:                fmt.Sprintf("job_psi_%02d", step),
+		PoolID:            "polp_psi",
+		SourceClass:       "webhook",
+		HandoffMode:       ilb.HandoffJITEphemeral,
+		RequiredIsolation: "container",
+		Resources:         ilb.Resources{CPUMillis: 1000, MemoryBytes: 1 << 30},
+		EstimatedUnits:    100,
+	}
+}
+
+func buildPSIStalenessSystems(step int, nowMs, maxAge int64) []ilb.SystemInput {
+	freshPSI := ilb.PSI{CPUAvg10: 20_000_000, MemoryAvg10: 25_000_000, IOAvg10: 10_000_000, AsOfMs: nowMs}
+	stalePSI := ilb.PSI{CPUAvg10: 10_000_000, MemoryAvg10: 15_000_000, IOAvg10: 5_000_000, AsOfMs: nowMs - maxAge - 1}
+	switch {
+	case step >= 10 && step < 20:
+		stalePSI.AsOfMs = 0
+	case step >= 20 && step < 25:
+		freshPSI.AsOfMs = nowMs - maxAge - 500
+		stalePSI.AsOfMs = nowMs - maxAge - 500
+	case step >= 25:
+		stalePSI.AsOfMs = nowMs
+	}
+	makeSys := func(id string, psi ilb.PSI, latMicro int64) ilb.SystemInput {
+		return ilb.SystemInput{
+			ID:                 id,
+			PoolID:             "polp_psi",
 			Tier:               1,
 			Status:             ilb.StatusOnline,
-			Resources:          ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30, DiskBytes: 200 << 30},
+			Resources:          ilb.Resources{CPUMillis: 4000, MemoryBytes: 8 << 30, DiskBytes: 100 << 30},
 			MaxConcurrency:     4,
 			SupportedIsolation: simSupportedIsolation,
 			HandoffModes:       simHandoffModes,
 			Capabilities:       simCapabilities,
-			PSI:                ilb.PSI{CPUAvg10: 20_000_000, MemoryAvg10: 25_000_000, IOAvg10: 10_000_000},
+			PSI:                psi,
+			Learn: ilb.LearnState{
+				AssignmentsMicro: 2 * benchMicroScale,
+				LatencyMicro:     latMicro,
+				LatencyPeakMicro: latMicro,
+				HasOutcome:       true,
+				LastOutcomeMs:    nowMs - 500,
+			},
 		}
 	}
-	return systems
+	// sys_stale has lower latency so without psi_stale enforcement it would win.
+	return []ilb.SystemInput{
+		makeSys("sys_stale", stalePSI, 15*benchMicroScale),
+		makeSys("sys_fresh_1", freshPSI, 80*benchMicroScale),
+		makeSys("sys_fresh_2", freshPSI, 90*benchMicroScale),
+	}
 }
 
-func applyPSIStalenessWindow(systems []ilb.SystemInput, step int, now, maxAgeMs int64) {
-	allStale := step >= 30 && step < 35
-	staleAsOf := now - maxAgeMs - 1_000
+func checkPSIStalenessStep(
+	res *ScenarioResult,
+	step int,
+	nowMs, maxAge int64,
+	systems []ilb.SystemInput,
+	dec ilb.Decision,
+	schedErr error,
+) {
+	allStaleWindow := step >= 20 && step < 25
+	if schedErr != nil {
+		res.Rejected++
+		if !allStaleWindow {
+			res.Violations = append(res.Violations, fmt.Sprintf("step %d: unexpected rejection during fresh window: %v", step, schedErr))
+		}
+		return
+	}
+	res.Decisions++
+	if allStaleWindow {
+		res.Violations = append(res.Violations, fmt.Sprintf("step %d: assigned %s during all-stale window", step, dec.Chosen.SystemID))
+		return
+	}
 	for i := range systems {
-		switch {
-		case allStale:
-			if i%2 == 0 {
-				systems[i].PSI.AsOfMs = 0
-			} else {
-				systems[i].PSI.AsOfMs = staleAsOf
-			}
-		case i == step%len(systems):
-			systems[i].PSI.AsOfMs = staleAsOf
-		case i == (step+1)%len(systems):
-			systems[i].PSI.AsOfMs = 0
-		default:
-			systems[i].PSI.AsOfMs = now - maxAgeMs/4
+		if systems[i].ID != dec.Chosen.SystemID {
+			continue
 		}
+		asOf := systems[i].PSI.AsOfMs
+		if asOf <= 0 || nowMs-asOf > maxAge {
+			res.Violations = append(res.Violations, fmt.Sprintf("step %d: assigned stale-PSI system %s (as_of=%d now=%d max_age=%d)", step, systems[i].ID, asOf, nowMs, maxAge))
+		}
+		return
 	}
+	res.Violations = append(res.Violations, fmt.Sprintf("step %d: unknown chosen system %s", step, dec.Chosen.SystemID))
 }
 
-func runToolchainScenario(sched ilb.Scheduler, out *ExtendedScenarioResult) error {
+type toolchainCase struct {
+	name         string
+	requirements []ilb.ToolchainRequirementInput
+	expectReject bool
+}
+
+// RunToolchainScenario verifies exact prefix version and component matching for
+// RequiredToolchains and ToolchainCapabilities across both small and large
+// component sets.
+func RunToolchainScenario(policy ilb.PolicyConfig) (ScenarioResult, error) {
+	sched, err := ilb.NewScheduler(policy)
+	if err != nil {
+		return ScenarioResult{}, fmt.Errorf("create scheduler for toolchain_capabilities: %w", err)
+	}
 	pool := ilb.PoolInput{
 		ID:    "polp_tc",
 		Tiers: []ilb.PoolTier{{Tier: 1, Placement: ilb.PlacementSpread}},
 	}
-	rule := ilb.RuleInput{AllowedIsolation: simSupportedIsolation}
-	systems := buildToolchainScenarioSystems(pool.ID)
-
-	for step := range toolchainScenarioSteps {
-		out.ToolchainSteps++
-		now := scenarioBaseNowMs + int64(step)*scenarioStepMs
-		for i := range systems {
-			systems[i].PSI.AsOfMs = now
-		}
-		reqs := toolchainRequirementsForStep(step)
+	systems := buildToolchainSystems()
+	cases := toolchainScenarioCases()
+	res := ScenarioResult{Name: "toolchain_capabilities", Steps: len(cases)}
+	for i, tc := range cases {
 		job := ilb.JobInput{
-			ID:                 fmt.Sprintf("job_tc_%d", step),
-			PoolID:             pool.ID,
+			ID:                 fmt.Sprintf("job_tc_%02d", i),
+			PoolID:             "polp_tc",
 			SourceClass:        "webhook",
 			HandoffMode:        ilb.HandoffJITEphemeral,
 			RequiredIsolation:  "container",
-			RequiredToolchains: reqs,
+			RequiredToolchains: tc.requirements,
 			Resources:          ilb.Resources{CPUMillis: 1000, MemoryBytes: 1 << 30},
 			EstimatedUnits:     100,
 		}
-		dec, err := sched.Schedule(ilb.ScheduleInput{
+		dec, schedErr := sched.Schedule(ilb.ScheduleInput{
 			Job:     job,
-			Rule:    rule,
+			Rule:    simRule,
 			Pool:    pool,
 			Systems: systems,
-			NowMs:   now,
+			NowMs:   100_000,
 		})
-		if err != nil {
-			out.ToolchainDeadSelectors++
-			continue
-		}
-		out.ToolchainDecisions++
-		chosen := findScenarioSystem(systems, dec.Chosen.SystemID)
-		if chosen == nil {
-			return fmt.Errorf("toolchain scenario returned foreign system %q", dec.Chosen.SystemID)
-		}
-		if !systemMatchesToolchains(chosen, reqs) {
-			out.ToolchainMismatchAssigns++
-		}
+		checkToolchainStep(&res, tc, systems, dec, schedErr)
 	}
-	return nil
+	return res, nil
 }
 
-func buildToolchainScenarioSystems(poolID string) []ilb.SystemInput {
-	specs := []struct {
-		id         string
-		toolchains []ilb.ToolchainCapabilityInput
-	}{
-		{
-			id: "sys_tc_go27",
-			toolchains: []ilb.ToolchainCapabilityInput{
-				{Toolchain: "go", Version: "1.27.5", Components: []string{"cgo", "vet"}},
-				{Toolchain: "rust", Version: "1.84.0", Components: []string{"clippy", "rustfmt"}},
-			},
-		},
-		{
-			id: "sys_tc_go26",
-			toolchains: []ilb.ToolchainCapabilityInput{
-				{Toolchain: "go", Version: "1.26.2", Components: []string{"vet"}},
-			},
-		},
-		{
-			id: "sys_tc_node",
-			toolchains: []ilb.ToolchainCapabilityInput{
-				{Toolchain: "node", Version: "22.12.0", Components: []string{"npm"}},
-			},
-		},
-		{
-			id: "sys_tc_rust",
-			toolchains: []ilb.ToolchainCapabilityInput{
-				{Toolchain: "rust", Version: "1.84.0", Components: []string{"rustfmt"}},
-			},
-		},
+func buildToolchainSystems() []ilb.SystemInput {
+	largeNodeComponents := make([]string, 0, 20)
+	for i := range 20 {
+		largeNodeComponents = append(largeNodeComponents, fmt.Sprintf("mod_%02d", i))
 	}
-	systems := make([]ilb.SystemInput, len(specs))
-	for i, sp := range specs {
-		systems[i] = ilb.SystemInput{
-			ID:                    sp.id,
-			PoolID:                poolID,
+	base := func(id string, latMicro int64, tc []ilb.ToolchainCapabilityInput) ilb.SystemInput {
+		return ilb.SystemInput{
+			ID:                    id,
+			PoolID:                "polp_tc",
 			Tier:                  1,
 			Status:                ilb.StatusOnline,
-			Resources:             ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30, DiskBytes: 200 << 30},
+			Resources:             ilb.Resources{CPUMillis: 4000, MemoryBytes: 8 << 30, DiskBytes: 100 << 30},
 			MaxConcurrency:        4,
 			SupportedIsolation:    simSupportedIsolation,
 			HandoffModes:          simHandoffModes,
 			Capabilities:          simCapabilities,
-			ToolchainCapabilities: sp.toolchains,
-			PSI:                   ilb.PSI{CPUAvg10: 20_000_000, MemoryAvg10: 25_000_000, IOAvg10: 10_000_000},
+			ToolchainCapabilities: tc,
+			PSI:                   ilb.PSI{CPUAvg10: 20_000_000, MemoryAvg10: 25_000_000, IOAvg10: 10_000_000, AsOfMs: 99_500},
+			Learn: ilb.LearnState{
+				AssignmentsMicro: 2 * benchMicroScale,
+				LatencyMicro:     latMicro,
+				LatencyPeakMicro: latMicro,
+				HasOutcome:       true,
+				LastOutcomeMs:    99_500,
+			},
 		}
 	}
-	return systems
-}
-
-func toolchainRequirementsForStep(step int) []ilb.ToolchainRequirementInput {
-	switch step % 5 {
-	case 0:
-		return []ilb.ToolchainRequirementInput{{Toolchain: "go", VersionSpec: "1.27", Components: []string{"cgo", "vet"}}}
-	case 1:
-		return []ilb.ToolchainRequirementInput{{Toolchain: "go", VersionSpec: "1.26", Components: []string{"vet"}}}
-	case 2:
-		return []ilb.ToolchainRequirementInput{
-			{Toolchain: "go", VersionSpec: "1.27"},
-			{Toolchain: "rust", VersionSpec: "1.84", Components: []string{"clippy"}},
-		}
-	case 3:
-		return []ilb.ToolchainRequirementInput{{Toolchain: "node", VersionSpec: "22", Components: []string{"npm"}}}
-	default:
-		return []ilb.ToolchainRequirementInput{{Toolchain: "go", VersionSpec: "1.99", Components: []string{"miri"}}}
+	// sys_bare has lowest latency so without toolchain enforcement it would win.
+	return []ilb.SystemInput{
+		base("sys_bare", 10*benchMicroScale, nil),
+		base("sys_go_127", 60*benchMicroScale, []ilb.ToolchainCapabilityInput{
+			{Toolchain: "go", Version: "1.27.5", Components: []string{"cgo", "race", "vet"}},
+			{Toolchain: "rust", Version: "1.85.0", Components: []string{"clippy", "rustfmt"}},
+		}),
+		base("sys_go_126", 55*benchMicroScale, []ilb.ToolchainCapabilityInput{
+			{Toolchain: "go", Version: "1.26.2", Components: []string{"cgo"}},
+		}),
+		base("sys_node_22", 65*benchMicroScale, []ilb.ToolchainCapabilityInput{
+			{Toolchain: "node", Version: "22.14.0", Components: largeNodeComponents},
+		}),
 	}
 }
 
-func findScenarioSystem(systems []ilb.SystemInput, id string) *ilb.SystemInput {
+func toolchainScenarioCases() []toolchainCase {
+	return []toolchainCase{
+		{
+			name: "go_127_prefix_and_components",
+			requirements: []ilb.ToolchainRequirementInput{
+				{Toolchain: "go", VersionSpec: "1.27", Components: []string{"cgo", "vet"}},
+			},
+		},
+		{
+			name: "go_126_exact_version",
+			requirements: []ilb.ToolchainRequirementInput{
+				{Toolchain: "go", VersionSpec: "1.26.2", Components: []string{"cgo"}},
+			},
+		},
+		{
+			name: "go_126_missing_race_component",
+			requirements: []ilb.ToolchainRequirementInput{
+				{Toolchain: "go", VersionSpec: "1.26", Components: []string{"race"}},
+			},
+			expectReject: true,
+		},
+		{
+			name: "node_large_component_set",
+			requirements: []ilb.ToolchainRequirementInput{
+				{Toolchain: "node", VersionSpec: "22.14", Components: []string{"mod_00", "mod_05", "mod_10", "mod_15", "mod_19"}},
+			},
+		},
+		{
+			name: "node_large_component_set_missing_one",
+			requirements: []ilb.ToolchainRequirementInput{
+				{Toolchain: "node", VersionSpec: "22.14", Components: []string{"mod_00", "mod_05", "mod_10", "mod_15", "mod_99"}},
+			},
+			expectReject: true,
+		},
+		{
+			name: "multi_toolchain_go_and_rust",
+			requirements: []ilb.ToolchainRequirementInput{
+				{Toolchain: "go", VersionSpec: "1.27", Components: []string{"cgo"}},
+				{Toolchain: "rust", VersionSpec: "1.85", Components: []string{"clippy", "rustfmt"}},
+			},
+		},
+		{
+			name: "missing_toolchain_python",
+			requirements: []ilb.ToolchainRequirementInput{
+				{Toolchain: "python", VersionSpec: "3.12"},
+			},
+			expectReject: true,
+		},
+	}
+}
+
+func checkToolchainStep(
+	res *ScenarioResult,
+	tc toolchainCase,
+	systems []ilb.SystemInput,
+	dec ilb.Decision,
+	schedErr error,
+) {
+	if schedErr != nil {
+		res.Rejected++
+		if !tc.expectReject {
+			res.Violations = append(res.Violations, fmt.Sprintf("case %s: unexpected rejection: %v", tc.name, schedErr))
+		}
+		return
+	}
+	res.Decisions++
+	if tc.expectReject {
+		res.Violations = append(res.Violations, fmt.Sprintf("case %s: expected rejection, assigned %s", tc.name, dec.Chosen.SystemID))
+		return
+	}
 	for i := range systems {
-		if systems[i].ID == id {
-			return &systems[i]
+		if systems[i].ID != dec.Chosen.SystemID {
+			continue
 		}
+		if !systemMatchesAllToolchains(&systems[i], tc.requirements) {
+			res.Violations = append(res.Violations, fmt.Sprintf("case %s: assigned mismatched toolchain system %s", tc.name, systems[i].ID))
+		}
+		return
 	}
-	return nil
+	res.Violations = append(res.Violations, fmt.Sprintf("case %s: unknown chosen system %s", tc.name, dec.Chosen.SystemID))
 }
 
-func systemMatchesToolchains(sys *ilb.SystemInput, reqs []ilb.ToolchainRequirementInput) bool {
-	for _, req := range reqs {
-		matched := false
-		for _, cap := range sys.ToolchainCapabilities {
-			if cap.Toolchain != req.Toolchain || !ilb.ToolchainVersionSatisfies(req.VersionSpec, cap.Version) {
-				continue
-			}
-			allComponents := true
-			for _, comp := range req.Components {
-				if !slices.Contains(cap.Components, comp) {
-					allComponents = false
-					break
-				}
-			}
-			if allComponents {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+func systemMatchesAllToolchains(sys *ilb.SystemInput, reqs []ilb.ToolchainRequirementInput) bool {
+	for i := range reqs {
+		if !systemMatchesToolchain(sys, &reqs[i]) {
 			return false
 		}
 	}
 	return true
 }
 
-// BuildSchedule128PSIStaleInput constructs a 128-system scheduling input where
-// half the systems have stale PSI readings and PSI staleness enforcement is active.
-func BuildSchedule128PSIStaleInput() ilb.ScheduleInput {
-	in := BuildSchedule128Input()
-	in.NowMs = 50_000
-	override := ilb.PSILimits{
-		CPUAvg10:    80_000_000,
-		MemoryAvg10: 85_000_000,
-		IOAvg10:     90_000_000,
-		MaxAgeMs:    defaultScenarioPSIMaxAgeMs,
-	}
-	in.Rule.PSIOverrides = &override
-	for i := range in.Systems {
-		if i%2 == 0 {
-			in.Systems[i].PSI.AsOfMs = in.NowMs - defaultScenarioPSIMaxAgeMs - 1_000
-		} else {
-			in.Systems[i].PSI.AsOfMs = in.NowMs - 500
+func systemMatchesToolchain(sys *ilb.SystemInput, req *ilb.ToolchainRequirementInput) bool {
+	for i := range sys.ToolchainCapabilities {
+		cap := &sys.ToolchainCapabilities[i]
+		if cap.Toolchain != req.Toolchain || !ilb.ToolchainVersionSatisfies(req.VersionSpec, cap.Version) {
+			continue
 		}
-	}
-	return in
-}
-
-// BuildSchedule128ToolchainInput constructs a 128-system scheduling input that
-// exercises multi-toolchain version and component matching.
-func BuildSchedule128ToolchainInput() ilb.ScheduleInput {
-	in := BuildSchedule128Input()
-	in.NowMs = 50_000
-	for i := range in.Systems {
-		in.Systems[i].PSI.AsOfMs = in.NowMs - 500
-		switch i % 4 {
-		case 0:
-			in.Systems[i].ToolchainCapabilities = []ilb.ToolchainCapabilityInput{
-				{Toolchain: "go", Version: "1.27.5", Components: []string{"cgo", "vet"}},
-				{Toolchain: "rust", Version: "1.84.0", Components: []string{"clippy", "rustfmt"}},
-			}
-		case 1:
-			in.Systems[i].ToolchainCapabilities = []ilb.ToolchainCapabilityInput{
-				{Toolchain: "go", Version: "1.26.2", Components: []string{"vet"}},
-			}
-		case 2:
-			in.Systems[i].ToolchainCapabilities = []ilb.ToolchainCapabilityInput{
-				{Toolchain: "node", Version: "22.12.0", Components: []string{"npm"}},
-			}
-		default:
-			in.Systems[i].ToolchainCapabilities = []ilb.ToolchainCapabilityInput{
-				{Toolchain: "go", Version: "1.27.5", Components: []string{"vet"}},
+		matched := true
+		for _, comp := range req.Components {
+			if !slices.Contains(cap.Components, comp) {
+				matched = false
+				break
 			}
 		}
+		if matched {
+			return true
+		}
 	}
-	in.Job.RequiredToolchains = []ilb.ToolchainRequirementInput{
-		{Toolchain: "go", VersionSpec: "1.27", Components: []string{"cgo", "vet"}},
-		{Toolchain: "rust", VersionSpec: "1.84", Components: []string{"clippy"}},
-	}
-	return in
+	return false
 }

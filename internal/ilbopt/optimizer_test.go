@@ -118,7 +118,7 @@ func TestOptimizeDeterministicAndGatesPromotions(t *testing.T) {
 
 	// VerifyCandidate rejection prevents promotion.
 	rejectCfg := cfg
-	rejectCfg.VerifyCandidate = func(_ ilb.PolicyConfig, _ ilbsim.SuiteResult, _ ilbsim.ExtendedScenarioResult) error {
+	rejectCfg.VerifyCandidate = func(_ ilb.PolicyConfig, _ ilbsim.SuiteResult, _ []ilbsim.ScenarioResult) error {
 		return errors.New("benchmark regressed")
 	}
 	rReject, err := ilbopt.Optimize(ilbsim.DefaultPolicy(), rejectCfg)

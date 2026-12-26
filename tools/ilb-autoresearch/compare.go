@@ -14,11 +14,11 @@ type CompareThresholds struct {
 	MaxLatencyRegressionPct        float64
 	MaxAllocsRegressionPct         float64
 	MaxBytesRegressionPct          float64
-	MaxDegradedRatioIncrease       float64
+	MaxDegradedRatioRegression     float64
 	MaxRecoveryReentriesDrop       int
 	MaxSimMeanLatencyRegressionPct float64
 	MaxSimP95LatencyRegressionPct  float64
-	MaxFailureRateIncrease         float64
+	MaxFailureRateRegression       float64
 	MaxCostRegressionPct           float64
 	AllowDigestDrift               bool
 }
@@ -90,14 +90,14 @@ func regressionPctFloat(base, cand float64) float64 {
 	return (cand - base) * 100.0 / base
 }
 
-func compareQuality(base, cand SimulationReport, th CompareThresholds) []string {
+func compareSimulationQuality(base, cand SimulationReport, th CompareThresholds) []string {
 	var failures []string
-	if delta := cand.MeanDegradedRatio - base.MeanDegradedRatio; delta > th.MaxDegradedRatioIncrease {
-		failures = append(failures, fmt.Sprintf("mean degraded ratio regressed by +%.4f (%.4f -> %.4f, max +%.4f)",
-			delta, base.MeanDegradedRatio, cand.MeanDegradedRatio, th.MaxDegradedRatioIncrease))
+	if delta := cand.MeanDegradedRatio - base.MeanDegradedRatio; delta > th.MaxDegradedRatioRegression {
+		failures = append(failures, fmt.Sprintf("simulation mean degraded ratio regressed by %.4f (%.4f -> %.4f, max %.4f)",
+			delta, base.MeanDegradedRatio, cand.MeanDegradedRatio, th.MaxDegradedRatioRegression))
 	}
 	if drop := base.MinRecoveryReentries - cand.MinRecoveryReentries; drop > th.MaxRecoveryReentriesDrop {
-		failures = append(failures, fmt.Sprintf("min recovery re-entries dropped by %d (%d -> %d, max drop %d)",
+		failures = append(failures, fmt.Sprintf("simulation min recovery re-entries regressed by %d (%d -> %d, max drop %d)",
 			drop, base.MinRecoveryReentries, cand.MinRecoveryReentries, th.MaxRecoveryReentriesDrop))
 	}
 	if pct := regressionPctFloat(base.MeanLatencyMs, cand.MeanLatencyMs); pct > th.MaxSimMeanLatencyRegressionPct {
@@ -108,9 +108,9 @@ func compareQuality(base, cand SimulationReport, th CompareThresholds) []string 
 		failures = append(failures, fmt.Sprintf("simulation p95 latency regressed by %.2f%% (%.2f -> %.2f ms, max %.2f%%)",
 			pct, base.P95LatencyMs, cand.P95LatencyMs, th.MaxSimP95LatencyRegressionPct))
 	}
-	if delta := cand.FailureRate - base.FailureRate; delta > th.MaxFailureRateIncrease {
-		failures = append(failures, fmt.Sprintf("simulation failure rate regressed by +%.4f (%.4f -> %.4f, max +%.4f)",
-			delta, base.FailureRate, cand.FailureRate, th.MaxFailureRateIncrease))
+	if delta := cand.FailureRate - base.FailureRate; delta > th.MaxFailureRateRegression {
+		failures = append(failures, fmt.Sprintf("simulation failure rate regressed by %.4f (%.4f -> %.4f, max %.4f)",
+			delta, base.FailureRate, cand.FailureRate, th.MaxFailureRateRegression))
 	}
 	if pct := regressionPct(base.TotalCost, cand.TotalCost); pct > th.MaxCostRegressionPct {
 		failures = append(failures, fmt.Sprintf("simulation total cost regressed by %.2f%% (%d -> %d, max %.2f%%)",
@@ -174,15 +174,15 @@ func compareRecords(baseline, candidate LedgerRecord, th CompareThresholds) []st
 			len(candidate.Simulation.InvariantViolations),
 			strings.Join(candidate.Simulation.InvariantViolations, "; ")))
 	}
-	if len(candidate.Simulation.ExtendedViolations) > 0 {
-		failures = append(failures, fmt.Sprintf("candidate failed %d extended scenario check(s): %s",
-			len(candidate.Simulation.ExtendedViolations),
-			strings.Join(candidate.Simulation.ExtendedViolations, "; ")))
+	if len(candidate.Simulation.ScenarioViolations) > 0 {
+		failures = append(failures, fmt.Sprintf("candidate failed %d scenario invariant(s): %s",
+			len(candidate.Simulation.ScenarioViolations),
+			strings.Join(candidate.Simulation.ScenarioViolations, "; ")))
 	}
 	if !th.AllowDigestDrift {
 		failures = append(failures, compareDigests(baseline.Simulation.Seeds, candidate.Simulation.Seeds)...)
 	}
-	failures = append(failures, compareQuality(baseline.Simulation, candidate.Simulation, th)...)
+	failures = append(failures, compareSimulationQuality(baseline.Simulation, candidate.Simulation, th)...)
 	failures = append(failures, compareBenchmarks(baseline.Benchmarks, candidate.Benchmarks, th)...)
 	return failures
 }

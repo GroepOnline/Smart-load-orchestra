@@ -10,7 +10,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func seedBasicInfra(t *testing.T, h *testControlHarness) (domain.Pool, domain.System, domain.ExecutionProfile, domain.Source, domain.RateCard) {
+func seedBasicInfra(t testing.TB, h *testControlHarness) (domain.Pool, domain.System, domain.ExecutionProfile, domain.Source, domain.RateCard) {
 	t.Helper()
 	ctx := context.Background()
 	now := h.clock.Now().UTC()
