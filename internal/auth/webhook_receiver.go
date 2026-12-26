@@ -352,16 +352,26 @@ func logLifecycleWebhookEvent(r *http.Request, logger *slog.Logger, webhookID st
 		level = slog.LevelWarn
 	}
 	logger.LogAttrs(r.Context(), level, "auth lifecycle webhook processed",
-		slog.String("webhook_id", webhookID),
-		slog.String("event_type", payload.EventType),
-		slog.String("event_id", strings.TrimSpace(payload.EventID)),
+		slog.String("webhook_id", sanitizeWebhookLogField(webhookID)),
+		slog.String("event_type", sanitizeWebhookLogField(payload.EventType)),
+		slog.String("event_id", sanitizeWebhookLogField(payload.EventID)),
 		slog.String("action", result.action),
 		slog.Bool("revoked", result.revoked),
 		slog.Bool("cleared", result.cleared),
-		slog.String("subject_id", strings.TrimSpace(payload.SubjectID)),
-		slog.String("session_id", strings.TrimSpace(payload.SessionID)),
-		slog.String("grant_id", strings.TrimSpace(payload.GrantID)),
-		slog.String("group_id", strings.TrimSpace(payload.GroupID)),
+		slog.String("subject_id", sanitizeWebhookLogField(payload.SubjectID)),
+		slog.String("session_id", sanitizeWebhookLogField(payload.SessionID)),
+		slog.String("grant_id", sanitizeWebhookLogField(payload.GrantID)),
+		slog.String("group_id", sanitizeWebhookLogField(payload.GroupID)),
 		slog.Int("group_count", len(payload.Groups)),
 	)
+}
+
+func sanitizeWebhookLogField(v string) string {
+	v = strings.TrimSpace(v)
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, v)
 }
