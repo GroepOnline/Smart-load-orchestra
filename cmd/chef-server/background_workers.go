@@ -22,6 +22,7 @@ type backgroundWorkerGroup struct {
 	wg     sync.WaitGroup
 
 	mu     sync.Mutex
+	closed bool
 	nextID uint64
 	active map[uint64]string
 }
@@ -48,12 +49,15 @@ func (g *backgroundWorkerGroup) Go(name string, fn func(context.Context)) {
 		workerName = "worker"
 	}
 	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return
+	}
 	g.nextID++
 	id := g.nextID
 	g.active[id] = workerName
-	g.mu.Unlock()
-
 	g.wg.Add(1)
+	g.mu.Unlock()
 	go func() {
 		defer func() {
 			g.mu.Lock()
@@ -74,6 +78,9 @@ func (g *backgroundWorkerGroup) Shutdown(drain context.Context) error {
 	if drain == nil {
 		drain = context.Background()
 	}
+	g.mu.Lock()
+	g.closed = true
+	g.mu.Unlock()
 	g.cancel()
 
 	done := make(chan struct{})
@@ -165,6 +172,9 @@ func runPeriodicWorker(ctx context.Context, interval time.Duration, pass func(co
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if ctx.Err() != nil {
+				return
+			}
 			pass(ctx)
 		}
 	}
