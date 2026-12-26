@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "0a67aab6973739305496f25963a18278bb59a489",
   "base_tree_sha": "257d7cda5756e72adf87822445324f3871fefc5e",
-  "diff_digest_sha256": "e0c1c093e648828bd136c12d3ee8cc71f64fdafcab7141b033458b8dff1e3197",
+  "diff_digest_sha256": "68cfdc67873e513a6c819071d57efab3d5facff61ff0ff1649be4fcbc4a2600b",
   "checks": [
     "verify-gate"
   ],
@@ -51,6 +51,11 @@
       "path": "cmd/chef-cli/overview_events_test.go",
       "status": "M",
       "sha256": "956bcb0d995a36941b9aa3fb935f88a0d66f8a7d063c77de6f8538ef51a0ad73"
+    },
+    {
+      "path": "cmd/chef-server/background_workers.go",
+      "status": "M",
+      "sha256": "36970b149968cdac439e518463051ea3406067edff4f10b9ff0389681c2f31cc"
     },
     {
       "path": "cmd/chef-server/config.go",
@@ -438,9 +443,19 @@
       "sha256": "4666f0e7205bfd3fecd15cc53ded7761fda7184646b6c8e4d80ed903eca35846"
     },
     {
+      "path": "internal/redisstore/store_lifecycle.go",
+      "status": "M",
+      "sha256": "ae614ec2cf7fe9476078411d7afff61f0d47a3a4292df3066ff2dc1fe4bd862a"
+    },
+    {
       "path": "internal/redisstore/valkey_test.go",
       "status": "M",
       "sha256": "3ba7b58acc20d3dea38e37a380c6cb757b5ae1a7f2954b7187af90f3f52a9aa5"
+    },
+    {
+      "path": "internal/runtime/artifacts.go",
+      "status": "M",
+      "sha256": "e3174f3a30f8350785699a19265f1f245ba555dbb86b3cb22f99532f4472da36"
     },
     {
       "path": "internal/telemetryapi/ledger_test.go",
@@ -523,6 +538,11 @@
       "sha256": "d8ed6a5e699c3baf79e907f2f764baef2b2bbeb86794273c61aaf72b7e6f6666"
     },
     {
+      "path": "tools/internal/cloudchrome/proc.go",
+      "status": "M",
+      "sha256": "9ff028bec87dde1dd693014a8443c8ee695e8aeaff137fdf36842fae89d86f49"
+    },
+    {
       "path": "tools/internal/hygiene/python_ratchet.go",
       "status": "M",
       "sha256": "efdfdaac489cfe6f0fc3ed509bda666260d82a33a6aa8a6049c47c643f5e278e"
@@ -538,6 +558,11 @@
       "sha256": "1f3c058c3f8795ad5d494459efeff1010434ae683e5475487df954a33022c008"
     },
     {
+      "path": "tools/internal/release/m4_handoff.go",
+      "status": "M",
+      "sha256": "d05ed04fd2880e4f90d1f8632306f4449cbb4ba6a8cac925c70bfcccedcf4a68"
+    },
+    {
       "path": "tools/internal/sentinel/collect.go",
       "status": "M",
       "sha256": "01d8b91cb1654136b62ce8ec1b5ddbfdfda2408e3aa6f35e4d85803135470ace"
@@ -550,7 +575,7 @@
     {
       "path": "tools/verify-manifest/git_fs.go",
       "status": "M",
-      "sha256": "da4d15957417882ecf2a6aa82f96e4fb3a86153eac185792e2cd8b6187d2e09c"
+      "sha256": "aaa96b600a6901d2c11acacff9b903d7f79107a29e8811d4abc64c5883544887"
     },
     {
       "path": "tools/verify-manifest/main.go",
