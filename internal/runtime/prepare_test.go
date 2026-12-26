@@ -628,3 +628,63 @@ func TestRunProbeCommandWaitDelayBoundsSurvivingDescendantWhenGroupKillFails(t *
 		t.Fatal("runProbeCommand hung waiting on surviving descendant holding stdout")
 	}
 }
+
+func envValuesForKey(env []string, key string) []string {
+	prefix := key + "="
+	var values []string
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			values = append(values, strings.TrimPrefix(entry, prefix))
+		}
+	}
+	return values
+}
+
+func TestExecutableEnvSetsAndPreservesModCacheRWInGOFLAGS(t *testing.T) {
+	t.Run("sets -modcacherw without leaking unallowlisted host GOFLAGS", func(t *testing.T) {
+		t.Setenv("GOFLAGS", "-tags=hostonly")
+		workspace := t.TempDir()
+		env, err := executableEnv(workspace, []string{"PATH"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := envValuesForKey(env, "GOFLAGS")
+		if len(got) != 1 || got[0] != "-modcacherw" {
+			t.Fatalf("GOFLAGS=%v, want [-modcacherw]", got)
+		}
+	})
+
+	t.Run("preserves allowlisted GOFLAGS tokens and appends -modcacherw once", func(t *testing.T) {
+		t.Setenv("GOFLAGS", "-trimpath -tags=netgo")
+		workspace := t.TempDir()
+		env, err := executableEnv(workspace, []string{"PATH", "GOFLAGS"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := envValuesForKey(env, "GOFLAGS")
+		if len(got) != 1 || got[0] != "-trimpath -tags=netgo -modcacherw" {
+			t.Fatalf("GOFLAGS=%v, want [-trimpath -tags=netgo -modcacherw]", got)
+		}
+	})
+
+	t.Run("does not duplicate -modcacherw when already present", func(t *testing.T) {
+		for _, existing := range []string{"-modcacherw", "-trimpath -modcacherw -race", "--modcacherw", "-modcacherw=true"} {
+			t.Setenv("GOFLAGS", existing)
+			workspace := t.TempDir()
+			env, err := executableEnv(workspace, []string{"PATH", "GOFLAGS"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := envValuesForKey(env, "GOFLAGS")
+			if len(got) != 1 || got[0] != existing {
+				t.Fatalf("existing=%q: GOFLAGS=%v, want [%q]", existing, got, existing)
+			}
+		}
+	})
+
+	t.Run("still rejects GOMODCACHE override in env allowlist", func(t *testing.T) {
+		if err := validateEnvAllowlist([]string{"PATH", "GOMODCACHE"}); err == nil {
+			t.Fatal("GOMODCACHE allowlist override unexpectedly accepted")
+		}
+	})
+}

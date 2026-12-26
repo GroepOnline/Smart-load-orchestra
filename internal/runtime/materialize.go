@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -37,6 +38,8 @@ type ExactRepoMaterializer struct {
 	gitToken      string
 	gitCAFile     string
 	timeout       time.Duration
+	activeMu      sync.Mutex
+	active        map[string]struct{}
 }
 
 type ExactRepoCheckout struct {
@@ -59,6 +62,10 @@ func NewExactRepoMaterializer(cfg ExactRepoMaterializerConfig) (*ExactRepoMateri
 	if strings.ContainsAny(cfg.WorkspaceRoot, "\x00\r\n") {
 		return nil, errors.New("runtime: workspace root contains a control character")
 	}
+	workspaceRoot, err := filepath.Abs(filepath.Clean(cfg.WorkspaceRoot))
+	if err != nil {
+		return nil, fmt.Errorf("runtime: normalize workspace root: %w", err)
+	}
 	if err := validateRemoteBase(cfg.RemoteBase); err != nil {
 		return nil, err
 	}
@@ -75,7 +82,7 @@ func NewExactRepoMaterializer(cfg ExactRepoMaterializerConfig) (*ExactRepoMateri
 		return nil, errors.New("runtime: repository materialize timeout must be positive")
 	}
 	return &ExactRepoMaterializer{
-		workspaceRoot: cfg.WorkspaceRoot,
+		workspaceRoot: workspaceRoot,
 		remoteBase:    strings.TrimSuffix(cfg.RemoteBase, "/"),
 		gitToken:      cfg.GitToken,
 		gitCAFile:     cfg.GitCAFile,
@@ -179,19 +186,6 @@ func (m *ExactRepoMaterializer) remote(repo string) (string, error) {
 		return "", fmt.Errorf("runtime: invalid repository slug %q", repo)
 	}
 	return strings.TrimSuffix(m.remoteBase, "/") + "/" + repo, nil
-}
-
-func workspacePrefix(attemptID string) string {
-	var b strings.Builder
-	for _, r := range attemptID {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
-			b.WriteRune(r)
-		}
-	}
-	if b.Len() == 0 {
-		return "attempt-"
-	}
-	return b.String() + "-"
 }
 
 // RequiresHTTPSAuth reports whether the materializer's remote base uses HTTPS
