@@ -337,3 +337,67 @@ func TestISqrtPrecisionAndNewtonEquivalence(t *testing.T) {
 		assertISqrtExact(t, two53+rng.Int64N(1<<20)-(1<<19))
 	}
 }
+
+func TestQuantizeNonNegParity(t *testing.T) {
+	halfMicro := 0.5 / float64(microScale)
+	cases := []float64{
+		0,
+		math.Copysign(0, -1),
+		math.SmallestNonzeroFloat64,
+		math.Nextafter(halfMicro, 0),
+		halfMicro,
+		math.Nextafter(halfMicro, 1),
+		1.5 / float64(microScale),
+		math.Nextafter(1.5/float64(microScale), 0),
+		math.Nextafter(1.5/float64(microScale), 1),
+		2.5 / float64(microScale),
+		math.Nextafter(2.5/float64(microScale), 0),
+		0.25,
+		0.5,
+		0.9999994,
+		0.9999995,
+		math.Nextafter(1, 0),
+		1,
+		math.Nextafter(1, 2),
+		1.5,
+		quantizeFastLimit,
+		math.Nextafter(quantizeFastLimit, 0),
+		math.Nextafter(quantizeFastLimit, math.Inf(1)),
+		quantizeFastLimit * 10,
+		-math.SmallestNonzeroFloat64,
+		-halfMicro,
+		-0.5,
+		-1,
+		-quantizeFastLimit,
+		-1e13,
+		1e13,
+		math.NaN(),
+		math.Inf(1),
+		math.Inf(-1),
+	}
+	// Probe every 0.5-ULP boundary around integer micro values across powers of two.
+	for _, k := range []int64{0, 1, 2, 3, 7, 15, 31, 63, 127, 255, 1023, 65_535, 500_000, 999_999, 1_000_000, 1<<20 - 1, 1 << 20} {
+		mid := (float64(k) + 0.5) / float64(microScale)
+		cases = append(cases, math.Nextafter(mid, 0), mid, math.Nextafter(mid, math.Inf(1)))
+	}
+	for _, x := range cases {
+		got := quantizeNonNeg(x)
+		want := Quantize(x)
+		if got != want {
+			t.Errorf("quantizeNonNeg(%g [0x%x]) = %d, want %d", x, math.Float64bits(x), got, want)
+		}
+	}
+	rng := rand.New(rand.NewPCG(0x2618c3, 0x9e3779b97f4a7c15))
+	for range 20_000 {
+		for _, x := range []float64{
+			rng.Float64(),
+			rng.Float64() * 100,
+			rng.Float64() * quantizeFastLimit,
+			-rng.Float64() * 100,
+		} {
+			if got, want := quantizeNonNeg(x), Quantize(x); got != want {
+				t.Fatalf("quantizeNonNeg(%g [0x%x]) = %d, want %d", x, math.Float64bits(x), got, want)
+			}
+		}
+	}
+}
