@@ -10,6 +10,7 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 		"control_entity_create":           true,
 		"control_entity_create_lifecycle": true,
 		"control_event_create_lifecycle":  true,
+		"control_event_save":              true,
 		"control_entity_save":             true,
 		"control_entity_save_journal":     true,
 		"control_entity_remove_journal":   true,
@@ -53,8 +54,8 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 }
 
 func TestControlScriptRegistry(t *testing.T) {
-	if len(ControlScripts) != 49 {
-		t.Fatalf("len(ControlScripts)=%d, want 49", len(ControlScripts))
+	if len(ControlScripts) != 51 {
+		t.Fatalf("len(ControlScripts)=%d, want 51", len(ControlScripts))
 	}
 	for _, s := range ControlScripts {
 		if ControlScriptBySHA(s.SHA) != s {

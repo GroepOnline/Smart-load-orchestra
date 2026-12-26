@@ -177,19 +177,35 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 }
 
 func appendFilteredEvents(dst []telemetryEvent, page telemetryEventsPage, req eventsRequest) ([]telemetryEvent, string, bool) {
+	lastID := ""
 	for i, ev := range page.Items {
+		if ev.ID != "" {
+			lastID = ev.ID
+		}
 		if !matchesEventFilter(ev, req.eventType, req.jobID) {
 			continue
 		}
 		dst = append(dst, ev)
 		if req.hasLimit && len(dst) >= req.limit {
-			if i+1 < len(page.Items) && ev.ID != "" {
-				return dst, ev.ID, true
+			if i+1 < len(page.Items) && hasMatchingEvent(page.Items[i+1:], req.eventType, req.jobID) {
+				if lastID != "" {
+					return dst, lastID, true
+				}
+				return dst, "", true
 			}
 			return dst, page.NextCursor, true
 		}
 	}
 	return dst, page.NextCursor, false
+}
+
+func hasMatchingEvent(items []telemetryEvent, eventType, jobID string) bool {
+	for _, ev := range items {
+		if matchesEventFilter(ev, eventType, jobID) {
+			return true
+		}
+	}
+	return false
 }
 
 func fetchEventsPage(ctx context.Context, endpoint string, controlFallback bool, cursor, eventType, jobID string, limit int) (telemetryEventsPage, error) {

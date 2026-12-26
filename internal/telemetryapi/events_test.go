@@ -312,3 +312,39 @@ func TestListEventsAndStreamEventsHTTPValidationAndSSEFiltering(t *testing.T) {
 		t.Fatalf("SSE emitted IDs=%v, want [evt_02]", seenIDs)
 	}
 }
+
+func TestListEventsFilteredTrimsWhitespaceOnTypeAndJobID(t *testing.T) {
+	store := newSpyIndexedEventStore(true)
+	store.putEvent(t, domain.Event{
+		Envelope: envelope("evt_01"),
+		Type:     "attempt.completed",
+		Shard:    1,
+		Data:     map[string]any{"job_id": "job_trim"},
+	})
+	store.putEvent(t, domain.Event{
+		Envelope: envelope("evt_02"),
+		Type:     "attempt.started",
+		Shard:    1,
+		Data:     map[string]any{"job_id": "job_trim"},
+	})
+
+	svc := newTestEventService(t, store, 20, 200)
+	paddedType := "  attempt.completed \t"
+	paddedJobID := "\n job_trim  "
+
+	norm, err := svc.validateEventListFilter(EventListFilter{Type: &paddedType, JobID: &paddedJobID})
+	if err != nil {
+		t.Fatalf("validateEventListFilter: %v", err)
+	}
+	if norm.eventType != "attempt.completed" || norm.jobID != "job_trim" {
+		t.Fatalf("normalized=(%q, %q), want (%q, %q)", norm.eventType, norm.jobID, "attempt.completed", "job_trim")
+	}
+
+	page, err := svc.ListEventsFiltered(context.Background(), EventListFilter{Type: &paddedType, JobID: &paddedJobID})
+	if err != nil {
+		t.Fatalf("ListEventsFiltered padded: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].Id != "evt_01" {
+		t.Fatalf("padded items=%+v, want [evt_01]", page.Items)
+	}
+}

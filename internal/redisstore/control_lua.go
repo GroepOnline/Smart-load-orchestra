@@ -14,6 +14,12 @@ var controlEntityCreateLifecycleLua string
 //go:embed lua/control_event_create_lifecycle.lua
 var controlEventCreateLifecycleLua string
 
+//go:embed lua/control_event_save.lua
+var controlEventSaveLua string
+
+//go:embed lua/control_event_remove.lua
+var controlEventRemoveLua string
+
 //go:embed lua/control_event_index_backfill_entry.lua
 var controlEventIndexBackfillEntryLua string
 
@@ -247,6 +253,10 @@ var (
 	ControlWebhookDLQBackfill = newScript("control_webhook_dlq_backfill", controlWebhookDLQBackfillLua)
 	// ControlEventCreateLifecycle atomically creates a KindEvent entity and updates its type and job_id secondary indexes.
 	ControlEventCreateLifecycle = newScript("control_event_create_lifecycle", controlEventCreateLifecycleLua)
+	// ControlEventSave atomically updates a KindEvent entity and reconciles its type and job_id secondary indexes.
+	ControlEventSave = newScript("control_event_save", controlEventSaveLua)
+	// ControlEventRemove atomically removes a KindEvent entity and its type and job_id secondary index entries.
+	ControlEventRemove = newScript("control_event_remove", controlEventRemoveLua)
 	// ControlEventIndexBackfillEntry idempotently backfills one pre-existing KindEvent into its secondary indexes.
 	ControlEventIndexBackfillEntry = newScript("control_event_index_backfill_entry", controlEventIndexBackfillEntryLua)
 	// ControlEventIndexBackfillComplete atomically publishes the event secondary index backfill completion marker.
@@ -302,6 +312,8 @@ var ControlScripts = []*Script{
 	ControlWebhookDLQDelete,
 	ControlWebhookDLQBackfill,
 	ControlEventCreateLifecycle,
+	ControlEventSave,
+	ControlEventRemove,
 	ControlEventIndexBackfillEntry,
 	ControlEventIndexBackfillComplete,
 }

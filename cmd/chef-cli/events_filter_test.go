@@ -105,3 +105,40 @@ func TestEventsCmdFollowSendsServerSideFiltersAndClampsLimit(t *testing.T) {
 		t.Fatalf("boundedEventPageLimit(500, 450)=%d, want 50", got)
 	}
 }
+
+func TestAppendFilteredEventsEmptyIDMidPageCursorFallback(t *testing.T) {
+	ev1 := telemetryEvent{ID: "evt_01", Type: "attempt.completed", Data: map[string]any{"job_id": "job_1"}}
+	evEmpty := telemetryEvent{ID: "", Type: "attempt.completed", Data: map[string]any{"job_id": "job_1"}}
+	ev3 := telemetryEvent{ID: "evt_03", Type: "attempt.completed", Data: map[string]any{"job_id": "job_1"}}
+	evOther := telemetryEvent{ID: "evt_04", Type: "attempt.started", Data: map[string]any{"job_id": "job_2"}}
+
+	// Case 1: Limit reached mid-page on an entry with empty ID; earlier item has a
+	// non-empty ID so cursor falls back to that ID instead of page.NextCursor.
+	items, next, reached := appendFilteredEvents(nil, telemetryEventsPage{
+		Items:      []telemetryEvent{ev1, evEmpty, ev3},
+		NextCursor: "evt_03",
+	}, eventsRequest{hasLimit: true, limit: 2})
+	if !reached || len(items) != 2 || next != "evt_01" {
+		t.Fatalf("mid-page empty ID with prior ID: reached=%v len=%d next=%q, want reached=true len=2 next=%q", reached, len(items), next, "evt_01")
+	}
+
+	// Case 2: Limit reached on first item with empty ID and another matching item
+	// follows; must not skip trailing items by returning page.NextCursor.
+	items, next, reached = appendFilteredEvents(nil, telemetryEventsPage{
+		Items:      []telemetryEvent{evEmpty, ev3},
+		NextCursor: "evt_03",
+	}, eventsRequest{hasLimit: true, limit: 1})
+	if !reached || len(items) != 1 || next != "" {
+		t.Fatalf("leading empty ID with remaining match: reached=%v len=%d next=%q, want reached=true len=1 next=\"\"", reached, len(items), next)
+	}
+
+	// Case 3: Limit reached on an empty ID, but trailing items on the page do not
+	// match the filter; safe to advance to page.NextCursor.
+	items, next, reached = appendFilteredEvents(nil, telemetryEventsPage{
+		Items:      []telemetryEvent{evEmpty, evOther},
+		NextCursor: "evt_04",
+	}, eventsRequest{hasLimit: true, limit: 1, eventType: "attempt.completed"})
+	if !reached || len(items) != 1 || next != "evt_04" {
+		t.Fatalf("empty ID with non-matching tail: reached=%v len=%d next=%q, want reached=true len=1 next=%q", reached, len(items), next, "evt_04")
+	}
+}

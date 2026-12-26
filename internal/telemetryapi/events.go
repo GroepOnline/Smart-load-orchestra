@@ -51,16 +51,18 @@ func (s *Service) validateEventListFilter(filter EventListFilter) (normalizedEve
 		norm.cursor = *filter.Cursor
 	}
 	if filter.Type != nil {
-		if strings.TrimSpace(*filter.Type) == "" {
+		trimmed := strings.TrimSpace(*filter.Type)
+		if trimmed == "" {
 			return normalizedEventFilter{}, fmt.Errorf("%w: type filter must be non-empty", ErrBadRequest)
 		}
-		norm.eventType = *filter.Type
+		norm.eventType = trimmed
 	}
 	if filter.JobID != nil {
-		if strings.TrimSpace(*filter.JobID) == "" {
+		trimmed := strings.TrimSpace(*filter.JobID)
+		if trimmed == "" {
 			return normalizedEventFilter{}, fmt.Errorf("%w: job_id filter must be non-empty", ErrBadRequest)
 		}
-		norm.jobID = *filter.JobID
+		norm.jobID = trimmed
 	}
 	if filter.Limit != nil {
 		maxLimit := s.maxEventPageLimit()
@@ -129,10 +131,7 @@ func matchesEventFilter(ev telemetryhttp.Event, eventType, jobID string) bool {
 	if eventType != "" && ev.Type != eventType {
 		return false
 	}
-	if jobID != "" && eventDataJobID(ev) != jobID {
-		return false
-	}
-	return true
+	return jobID == "" || eventDataJobID(ev) == jobID
 }
 
 func matchesPrimaryEventIndex(ev telemetryhttp.Event, primary redisstore.EventFilterIndex) bool {

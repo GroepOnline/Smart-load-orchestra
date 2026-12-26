@@ -130,6 +130,67 @@ func TestEventCreateAtomicallyMaintainsSecondaryIndexes(t *testing.T) {
 	}
 }
 
+func TestEventSaveAndRemoveMaintainSecondaryIndexes(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	id1 := "evt_01J00000000000000000000031"
+	jobA := "job_01J00000000000000000003A"
+	jobB := "job_01J00000000000000000003B"
+
+	if err := env.entities.Create(ctx, domain.KindEvent, makeTestEventPayload(t, id1, "attempt.started", jobA)); err != nil {
+		t.Fatalf("create id1: %v", err)
+	}
+
+	// Wrong revision fails closed without mutating secondary indexes.
+	if _, err := env.entities.Save(ctx, domain.KindEvent, makeTestEventPayload(t, id1, "attempt.completed", jobB), 99); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("save bad rev err=%v, want ErrRevisionMismatch", err)
+	}
+
+	// Save changing both type and job_id moves id1 out of old indexes and into new indexes.
+	rev2, err := env.entities.Save(ctx, domain.KindEvent, makeTestEventPayload(t, id1, "attempt.completed", jobB), 1)
+	if err != nil || rev2 != 2 {
+		t.Fatalf("save id1=(%d, %v), want (2, nil)", rev2, err)
+	}
+
+	oldTypeIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.started"}, "", 10)
+	if err != nil || len(oldTypeIDs) != 0 {
+		t.Fatalf("oldTypeIDs=(%v, %v), want empty", oldTypeIDs, err)
+	}
+	newTypeIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.completed"}, "", 10)
+	if err != nil || !slices.Equal(newTypeIDs, []string{id1}) {
+		t.Fatalf("newTypeIDs=(%v, %v), want [%s]", newTypeIDs, err, id1)
+	}
+	oldJobIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: jobA}, "", 10)
+	if err != nil || len(oldJobIDs) != 0 {
+		t.Fatalf("oldJobIDs=(%v, %v), want empty", oldJobIDs, err)
+	}
+	newJobIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: jobB}, "", 10)
+	if err != nil || !slices.Equal(newJobIDs, []string{id1}) {
+		t.Fatalf("newJobIDs=(%v, %v), want [%s]", newJobIDs, err, id1)
+	}
+
+	// Remove with wrong revision fails closed; correct revision removes canonical and secondary entries.
+	if err := env.entities.Remove(ctx, domain.KindEvent, id1, 1); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("remove bad rev err=%v, want ErrRevisionMismatch", err)
+	}
+	if err := env.entities.Remove(ctx, domain.KindEvent, id1, rev2); err != nil {
+		t.Fatalf("remove id1: %v", err)
+	}
+	if err := env.entities.Remove(ctx, domain.KindEvent, id1, rev2); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("remove missing err=%v, want ErrNotFound", err)
+	}
+
+	afterTypeIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.completed"}, "", 10)
+	if err != nil || len(afterTypeIDs) != 0 {
+		t.Fatalf("afterTypeIDs=(%v, %v), want empty", afterTypeIDs, err)
+	}
+	afterJobIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: jobB}, "", 10)
+	if err != nil || len(afterJobIDs) != 0 {
+		t.Fatalf("afterJobIDs=(%v, %v), want empty", afterJobIDs, err)
+	}
+}
+
 func TestBackfillEventSecondaryIndexesIdempotentAndMarkerValidation(t *testing.T) {
 	env := newControlTestEnv(t, 1)
 	ctx := context.Background()

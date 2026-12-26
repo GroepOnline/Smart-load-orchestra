@@ -129,6 +129,51 @@ func (s *EntityStore) createEventDoc(ctx context.Context, entKey, idxKey, lifeKe
 	return translateControl(err)
 }
 
+func (s *EntityStore) saveEventDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
+	curRaw, curRev, err := s.loadDoc(ctx, entKey)
+	if err != nil {
+		return 0, err
+	}
+	if curRev != ifMatch {
+		return 0, ErrRevisionMismatch
+	}
+	oldKeys, err := eventSecondaryIndexKeysFromPayload(curRaw)
+	if err != nil {
+		return 0, err
+	}
+	newKeys, err := eventSecondaryIndexKeysFromPayload(payload)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, ControlEventSave,
+		[]string{entKey, idxKey, oldKeys.typeKey, oldKeys.jobKey, newKeys.typeKey, newKeys.jobKey},
+		[]any{s.nowMs(), id, ifMatch, string(payload)},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
+}
+
+func (s *EntityStore) removeEventDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {
+	curRaw, curRev, err := s.loadDoc(ctx, entKey)
+	if err != nil {
+		return err
+	}
+	if curRev != ifMatch {
+		return ErrRevisionMismatch
+	}
+	oldKeys, err := eventSecondaryIndexKeysFromPayload(curRaw)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlEventRemove,
+		[]string{entKey, idxKey, oldKeys.typeKey, oldKeys.jobKey},
+		[]any{id, ifMatch},
+		s.writePin)
+	return translateControl(err)
+}
+
 func resolveEventFilterIndexKey(idx EventFilterIndex) (string, error) {
 	switch idx.Kind {
 	case EventFilterType:
