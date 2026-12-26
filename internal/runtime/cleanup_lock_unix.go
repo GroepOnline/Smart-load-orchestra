@@ -19,7 +19,10 @@ func acquireWorkspaceLock(workspace string) (*workspaceLock, error) {
 	}
 	defer func() { _ = root.Close() }()
 
-	f, err := root.OpenFile(workspaceLockFileName, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
+	// Sweepers act only on the marker name, so publish it after the flock is held;
+	// otherwise one can claim and delete the workspace in between.
+	pending := workspaceLockFileName + ".pending"
+	f, err := root.OpenFile(pending, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -28,6 +31,10 @@ func acquireWorkspaceLock(workspace string) (*workspaceLock, error) {
 		return nil, errLock
 	}
 	_, _ = fmt.Fprintf(f, "pid=%d\n", os.Getpid())
+	if err := root.Rename(pending, workspaceLockFileName); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
 	return &workspaceLock{file: f}, nil
 }
 
