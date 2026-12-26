@@ -90,6 +90,95 @@ func TestCompareRecordsPassAndRegressions(t *testing.T) {
 	})
 }
 
+func TestCompareRecordsQualityRegressionsUnderDigestDrift(t *testing.T) {
+	base := sampleRecord()
+	base.Simulation.MeanDegradedRatio = 0.12
+	base.Simulation.MinRecoveryReentries = 10
+	base.Simulation.MeanLatencyMs = 60.0
+	base.Simulation.P95LatencyMs = 100.0
+	base.Simulation.FailureRate = 0.02
+	base.Simulation.TotalCost = 1_000_000
+
+	th := CompareThresholds{
+		MaxLatencyRegressionPct:        10,
+		MaxAllocsRegressionPct:         5,
+		MaxBytesRegressionPct:          5,
+		MaxDegradedRatioRegression:     0.02,
+		MaxRecoveryReentriesDrop:       1,
+		MaxSimMeanLatencyRegressionPct: 5,
+		MaxSimP95LatencyRegressionPct:  5,
+		MaxFailureRateRegression:       0.01,
+		MaxCostRegressionPct:           5,
+		AllowDigestDrift:               true,
+	}
+
+	makeCand := func() LedgerRecord {
+		c := base
+		c.Simulation.Seeds = append([]SeedReport(nil), base.Simulation.Seeds...)
+		c.Simulation.Seeds[0].Digest = "drifted_digest"
+		return c
+	}
+
+	if failures := compareRecords(base, makeCand(), th); len(failures) != 0 {
+		t.Fatalf("expected drifted candidate with identical quality to pass, got %v", failures)
+	}
+
+	cases := []struct {
+		name    string
+		mutate  func(*LedgerRecord)
+		wantSub string
+	}{
+		{
+			name:    "degraded_ratio_regression",
+			mutate:  func(c *LedgerRecord) { c.Simulation.MeanDegradedRatio = 0.20 },
+			wantSub: "degraded ratio regressed",
+		},
+		{
+			name:    "recovery_reentries_regression",
+			mutate:  func(c *LedgerRecord) { c.Simulation.MinRecoveryReentries = 7 },
+			wantSub: "recovery re-entries regressed",
+		},
+		{
+			name:    "mean_latency_regression",
+			mutate:  func(c *LedgerRecord) { c.Simulation.MeanLatencyMs = 70.0 },
+			wantSub: "mean latency regressed",
+		},
+		{
+			name:    "p95_latency_regression",
+			mutate:  func(c *LedgerRecord) { c.Simulation.P95LatencyMs = 120.0 },
+			wantSub: "p95 latency regressed",
+		},
+		{
+			name:    "failure_rate_regression",
+			mutate:  func(c *LedgerRecord) { c.Simulation.FailureRate = 0.05 },
+			wantSub: "failure rate regressed",
+		},
+		{
+			name:    "cost_regression",
+			mutate:  func(c *LedgerRecord) { c.Simulation.TotalCost = 1_200_000 },
+			wantSub: "total cost regressed",
+		},
+		{
+			name: "scenario_violations",
+			mutate: func(c *LedgerRecord) {
+				c.Simulation.ScenarioViolations = []string{"scenario psi_staleness: assigned stale-PSI system"}
+			},
+			wantSub: "scenario invariant",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cand := makeCand()
+			tc.mutate(&cand)
+			failures := compareRecords(base, cand, th)
+			if len(failures) != 1 || !strings.Contains(failures[0], tc.wantSub) {
+				t.Fatalf("got %v, want single failure containing %q", failures, tc.wantSub)
+			}
+		})
+	}
+}
+
 func TestLoadBaselineJSONAndJSONL(t *testing.T) {
 	dir := t.TempDir()
 	base1 := sampleRecord()
