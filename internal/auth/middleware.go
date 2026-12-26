@@ -67,6 +67,9 @@ func NewNodeAuthenticator(verifier *Verifier, subject SubjectExtractor) (*NodeAu
 func (a *NodeAuthenticator) Authenticate(ctx context.Context, r *http.Request, token string) (*Principal, error) {
 	expected := ""
 	if a.Subject != nil {
+		if r == nil {
+			return nil, fmt.Errorf("%w: request is nil", ErrToken)
+		}
 		subject, err := a.Subject(r)
 		if err != nil {
 			if errors.Is(err, ErrSubjectMismatch) {

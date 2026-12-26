@@ -1,0 +1,11 @@
+{
+  "event_type": "account.suspended",
+  "event_id": "id_cc68103b-38a9-4e3d-bf30-b890f4dd3e26",
+  "approval_id": "acct_lifecycle_1",
+  "plane": "internal",
+  "environment": "production",
+  "subject_id": "acct_lifecycle_1",
+  "actor_id": "admin_1",
+  "reason": "Offboarded",
+  "dispatched_at": "2026-06-01T12:00:00.000Z"
+}
