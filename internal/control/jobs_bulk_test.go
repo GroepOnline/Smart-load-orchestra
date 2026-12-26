@@ -2,10 +2,13 @@ package control
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestBulkJobValidationRejectsInvalidSelectors(t *testing.T) {
@@ -91,6 +94,12 @@ func TestBulkJobValidationRejectsInvalidSelectors(t *testing.T) {
 			name: "reason too long",
 			opts: MutateOptions{IdempotencyKey: "k-long-reason"},
 			req:  BulkJobRequest{JobIDs: []string{id1}, Reason: strings.Repeat("a", maxBulkJobReasonLen+1)},
+			want: "reason must be at most",
+		},
+		{
+			name: "multibyte reason too long",
+			opts: MutateOptions{IdempotencyKey: "k-long-utf8-reason"},
+			req:  BulkJobRequest{JobIDs: []string{id1}, Reason: strings.Repeat("é", maxBulkJobReasonLen+1)},
 			want: "reason must be at most",
 		},
 		{
@@ -375,5 +384,116 @@ func TestBulkRetryJobsAdmissionQuotaExpectedModeDryRunAndReplay(t *testing.T) {
 		if r.Status == BulkJobResultSucceeded && r.NewJobID != createdJobID {
 			t.Fatalf("replayed new_job_id = %q; want %q", r.NewJobID, createdJobID)
 		}
+	}
+	if queued, _, err := h.svc.countTenantJobs(ctx, "t-limited"); err != nil || queued != 1 {
+		t.Fatalf("tenant queued count after replay = %d err=%v; want 1", queued, err)
+	}
+	limitedTenant := "t-limited"
+	listed, err := h.svc.ListJobs(ctx, JobListFilter{TenantID: &limitedTenant}, "", 10)
+	if err != nil {
+		t.Fatalf("ListJobs(t-limited): %v", err)
+	}
+	if len(listed.Items) != 1 || listed.Items[0].ID != createdJobID {
+		t.Fatalf("t-limited indexed jobs after replay = %+v; want only [%s]", listed.Items, createdJobID)
+	}
+}
+
+func TestBulkCancelJobsDryRunAndRealWithSameIdempotencyKeyAndUTF8Reason(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	activeJob := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "dry-real-1", "t-dry-real", domain.JobRunning)
+	utf8Reason := strings.Repeat("é", maxBulkJobReasonLen)
+	req := BulkJobRequest{
+		JobIDs: []string{activeJob.ID},
+		Reason: utf8Reason,
+	}
+
+	dryReport, err := h.svc.BulkCancelJobs(ctx, MutateOptions{IdempotencyKey: "same-key-dry-real", DryRun: true}, req)
+	if err != nil {
+		t.Fatalf("dry-run BulkCancelJobs: %v", err)
+	}
+	if !dryReport.DryRun || dryReport.Succeeded != 1 || dryReport.Reason != utf8Reason {
+		t.Fatalf("unexpected dry-run report: %+v", dryReport)
+	}
+	storedAfterDry, _, err := h.svc.GetJob(ctx, activeJob.ID)
+	if err != nil || storedAfterDry.State != domain.JobRunning {
+		t.Fatalf("job after dry-run = %+v err=%v; want running", storedAfterDry, err)
+	}
+
+	// Sending a real run with the same Idempotency-Key must not replay the dry-run report.
+	realReport, err := h.svc.BulkCancelJobs(ctx, MutateOptions{IdempotencyKey: "same-key-dry-real", DryRun: false}, req)
+	if err != nil {
+		t.Fatalf("real BulkCancelJobs: %v", err)
+	}
+	if realReport.DryRun || realReport.Succeeded != 1 {
+		t.Fatalf("unexpected real report: %+v", realReport)
+	}
+	storedAfterReal, _, err := h.svc.GetJob(ctx, activeJob.ID)
+	if err != nil || storedAfterReal.State != domain.JobCancelled {
+		t.Fatalf("job after real run = %+v err=%v; want cancelled", storedAfterReal, err)
+	}
+}
+
+type failOnNthBeginIdempotency struct {
+	IdempotencyStore
+	failAt int
+	calls  int
+	err    error
+}
+
+func (f *failOnNthBeginIdempotency) Begin(ctx context.Context, tenant, key, reqHash, candidateID, poolID string, ttl time.Duration) (redisstore.IdempotencyRecord, error) {
+	f.calls++
+	if f.calls == f.failAt {
+		return redisstore.IdempotencyRecord{}, f.err
+	}
+	return f.IdempotencyStore.Begin(ctx, tenant, key, reqHash, candidateID, poolID, ttl)
+}
+
+func TestBulkCancelJobsPreservesPartialReportOnNonControlError(t *testing.T) {
+	injectedErr := errors.New("transient valkey connection lost")
+	var fault *failOnNthBeginIdempotency
+	h := newTestControlHarness(t, func(_ *Config, deps *Dependencies) {
+		fault = &failOnNthBeginIdempotency{
+			IdempotencyStore: deps.Idempotency,
+			err:              injectedErr,
+		}
+		deps.Idempotency = fault
+	})
+	ctx := context.Background()
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+	j1 := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "part-1", "t-partial", domain.JobRunning)
+	j2 := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "part-2", "t-partial", domain.JobRunning)
+
+	// Arm fault after fixture setup: 1 = outer bulk op, 2 = first job cancel succeeds, 3 = second job fails.
+	fault.calls = 0
+	fault.failAt = 3
+
+	firstID := j1.ID
+	secondID := j2.ID
+	if secondID < firstID {
+		firstID, secondID = secondID, firstID
+	}
+
+	report, err := h.svc.BulkCancelJobs(ctx, MutateOptions{IdempotencyKey: "bulk-partial-err"}, BulkJobRequest{
+		JobIDs: []string{j1.ID, j2.ID},
+	})
+	if !errors.Is(err, injectedErr) {
+		t.Fatalf("err = %v; want %v", err, injectedErr)
+	}
+	if report.Action != BulkJobActionCancel || report.Requested != 2 || report.Matched != 1 || report.Succeeded != 1 || len(report.Results) != 1 {
+		t.Fatalf("partial report = %+v; want 1 succeeded result preserved", report)
+	}
+	if report.Results[0].JobID != firstID || report.Results[0].Status != BulkJobResultSucceeded {
+		t.Fatalf("partial report result[0] = %+v; want %s succeeded", report.Results[0], firstID)
+	}
+	storedFirst, _, err := h.svc.GetJob(ctx, firstID)
+	if err != nil || storedFirst.State != domain.JobCancelled {
+		t.Fatalf("first job = %+v err=%v; want cancelled", storedFirst, err)
+	}
+	storedSecond, _, err := h.svc.GetJob(ctx, secondID)
+	if err != nil || storedSecond.State != domain.JobRunning {
+		t.Fatalf("second job = %+v err=%v; want running", storedSecond, err)
 	}
 }

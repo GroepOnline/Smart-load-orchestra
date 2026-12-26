@@ -141,6 +141,20 @@ func TestJobBulkCancelAndRetryCommands(t *testing.T) {
 	if req = lastReq(); req.path != "/v1/control/jobs/bulk/cancel" || len(req.body.JobIDs) != 1 || req.body.JobIDs[0] != "job_01" {
 		t.Fatalf("unexpected leading-flag bulk cancel request: %+v", req)
 	}
+
+	// Multi-byte UTF-8 --reason up to 512 runes (> 512 bytes) is accepted.
+	utf8Reason := strings.Repeat("é", 512)
+	if _, _, err := runCLI(t, []string{
+		"job", "cancel",
+		"--ids", "job_01",
+		"--reason", utf8Reason,
+		"--endpoint", server.URL,
+	}, ""); err != nil {
+		t.Fatalf("bulk cancel with 512-rune UTF-8 reason: %v", err)
+	}
+	if req = lastReq(); req.body.Reason != utf8Reason {
+		t.Fatalf("UTF-8 reason length = %d; want %d", len(req.body.Reason), len(utf8Reason))
+	}
 }
 
 func TestJobBulkValidationRefusesUnsafeOrInvalidInvocations(t *testing.T) {
@@ -194,6 +208,10 @@ func TestJobBulkValidationRefusesUnsafeOrInvalidInvocations(t *testing.T) {
 		{
 			args: []string{"job", "cancel", "--ids", "../bad", "--endpoint", noRequestServer.URL},
 			want: "job id",
+		},
+		{
+			args: []string{"job", "cancel", "--ids", "job_01", "--reason", strings.Repeat("é", 513), "--endpoint", noRequestServer.URL},
+			want: "--reason must be at most 512 characters",
 		},
 	} {
 		_, _, err := runCLI(t, tc.args, "")

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -132,16 +133,18 @@ func (s *Service) executeBulkJobAction(ctx context.Context, opts MutateOptions, 
 	}
 	op := "bulk:" + string(action) + ":jobs"
 	candidateID := "bulk-" + string(action) + ":" + candidateEntityID
+	var partialReport BulkJobReport
 	res, err := runIdempotent(ctx, s, opts, op, "jobs", payload, candidateID, "",
 		func(ctx context.Context, _ string, _ bool) (idemOutcome[BulkJobReport], error) {
 			report, runErr := s.runBulkJobAction(ctx, opts, action, norm)
 			if runErr != nil {
+				partialReport = report
 				return idemOutcome[BulkJobReport]{}, runErr
 			}
 			return idemOutcome[BulkJobReport]{Value: report, Status: 200}, nil
 		})
 	if err != nil {
-		return zero, err
+		return partialReport, err
 	}
 	return res.Value, nil
 }
@@ -154,7 +157,7 @@ func (s *Service) normalizeBulkJobRequest(req BulkJobRequest) (normalizedBulkJob
 		return zero, badRequest("exactly one of job_ids or filter must be provided", nil)
 	}
 	reason := strings.TrimSpace(req.Reason)
-	if len(reason) > maxBulkJobReasonLen {
+	if utf8.RuneCountInString(reason) > maxBulkJobReasonLen {
 		return zero, badRequest(fmt.Sprintf("reason must be at most %d characters", maxBulkJobReasonLen), nil)
 	}
 	maxBatch := s.cfg.MaxPageLimit
@@ -269,12 +272,13 @@ func (s *Service) runBulkJobAction(ctx context.Context, opts MutateOptions, acti
 		Results:    make([]BulkJobResult, 0, len(targets)),
 	}
 	for _, target := range targets {
-		if target.found {
-			report.Matched++
-		}
 		item, runErr := s.applyBulkJobTarget(ctx, opts, action, target)
 		if runErr != nil {
-			return BulkJobReport{}, runErr
+			sort.Slice(report.Results, func(i, j int) bool { return report.Results[i].JobID < report.Results[j].JobID })
+			return report, runErr
+		}
+		if target.found {
+			report.Matched++
 		}
 		recordBulkJobResult(&report, item)
 	}
