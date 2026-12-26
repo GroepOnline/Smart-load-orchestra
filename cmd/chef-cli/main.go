@@ -302,7 +302,7 @@ type httpStatusError struct {
 func (e *httpStatusError) Error() string { return e.msg }
 
 type cliOAuthCacheKey struct {
-	tokenURL, clientID, secret, secretFile, keyFile, keyID, method, resource, scope string
+	tokenURL, clientID, secret, secretFile, keyFile, keyID, dpopKeyFile, method, resource, scope string
 }
 
 var (
@@ -317,15 +317,16 @@ func cliTokenSource() (auth.TokenSource, error) {
 		return auth.NewStaticTokenSource(strings.TrimSpace(os.Getenv(envAuthToken))), nil
 	}
 	key := cliOAuthCacheKey{
-		tokenURL:   tokenURL,
-		clientID:   os.Getenv(auth.EnvAuthClientID),
-		secret:     os.Getenv(auth.EnvAuthClientSecret),
-		secretFile: os.Getenv(auth.EnvAuthClientSecretFile),
-		keyFile:    os.Getenv(auth.EnvAuthPrivateKeyFile),
-		keyID:      os.Getenv(auth.EnvAuthPrivateKeyID),
-		method:     os.Getenv(auth.EnvAuthMethod),
-		resource:   os.Getenv(auth.EnvAuthResource),
-		scope:      os.Getenv(auth.EnvAuthScope),
+		tokenURL:    tokenURL,
+		clientID:    os.Getenv(auth.EnvAuthClientID),
+		secret:      os.Getenv(auth.EnvAuthClientSecret),
+		secretFile:  os.Getenv(auth.EnvAuthClientSecretFile),
+		keyFile:     os.Getenv(auth.EnvAuthPrivateKeyFile),
+		keyID:       os.Getenv(auth.EnvAuthPrivateKeyID),
+		dpopKeyFile: os.Getenv(auth.EnvAuthDPoPKeyFile),
+		method:      os.Getenv(auth.EnvAuthMethod),
+		resource:    os.Getenv(auth.EnvAuthResource),
+		scope:       os.Getenv(auth.EnvAuthScope),
 	}
 	cliTokenMu.Lock()
 	defer cliTokenMu.Unlock()
