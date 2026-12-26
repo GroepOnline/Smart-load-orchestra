@@ -1231,8 +1231,8 @@ func TestConsumeShardRecoversMissingGroupAndResetsReclaimCursor(t *testing.T) {
 		w.setReclaimCursor(0, "8-0")
 
 		n, err := w.ConsumeShard(context.Background(), 0)
-		if err == nil || !errors.Is(err, errCreate) || n != 0 {
-			t.Fatalf("ConsumeShard n=%d err=%v, want 0 and wrapped errCreate", n, err)
+		if err == nil || !errors.Is(err, errCreate) || !errors.Is(err, errNoGroup) || n != 0 {
+			t.Fatalf("ConsumeShard n=%d err=%v, want 0 and wrapped errCreate+errNoGroup", n, err)
 		}
 		if cmd.createCalls != 1 || cmd.readCalls != 1 {
 			t.Fatalf("createCalls=%d readCalls=%d, want 1 and 1", cmd.createCalls, cmd.readCalls)
@@ -1307,8 +1307,8 @@ func TestReclaimShardRecoversMissingGroupAndResetsCursor(t *testing.T) {
 		w.setReclaimCursor(0, "6-0")
 
 		n, err := w.ReclaimShard(context.Background(), 0)
-		if err == nil || !errors.Is(err, errCreate) || n != 0 {
-			t.Fatalf("ReclaimShard n=%d err=%v, want 0 and wrapped errCreate", n, err)
+		if err == nil || !errors.Is(err, errCreate) || !errors.Is(err, errNoGroup) || n != 0 {
+			t.Fatalf("ReclaimShard n=%d err=%v, want 0 and wrapped errCreate+errNoGroup", n, err)
 		}
 		if got := w.reclaimStarts[0]; got != "6-0" {
 			t.Fatalf("reclaimStarts[0]=%q, want 6-0 unchanged on failed recreation", got)

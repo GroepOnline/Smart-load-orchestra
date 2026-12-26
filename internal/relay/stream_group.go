@@ -52,7 +52,7 @@ func (w *Worker) recoverMissingGroup(ctx context.Context, c redis.Cmdable, shard
 		slog.String("op", op),
 		slog.String("error", cause.Error()))
 	if err := w.ensureStreamGroup(ctx, c, streamKey); err != nil {
-		return err
+		return errors.Join(err, cause)
 	}
 	w.setReclaimCursor(shard, "0-0")
 	return nil
