@@ -60,10 +60,10 @@ func extractEnrollmentAction(args []string) (string, []string, bool) {
 
 func enrollmentUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
-  chef-cli enrollment <id> [--endpoint <url>]
+  chef-cli enrollment <registrationId> [--endpoint <url>]
   chef-cli enrollment list [--status <pending|approved|rejected>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
-  chef-cli enrollment approve <id> --system-id <sys_id> [--if-match <rev>] [--system-revision <n>] [--preflight] [--dry-run] [--yes] [--idempotency-key <key>] [--endpoint <url>]
-  chef-cli enrollment reject <id> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli enrollment approve <registrationId> --system-id <systemId> [--if-match <rev> --system-revision <n> | --preflight [--dry-run] [--yes] | --dry-run] [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli enrollment reject <registrationId> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
 `)
 }
 
@@ -92,6 +92,10 @@ func isEnrollmentHelpRequest(args []string) bool {
 }
 
 func enrollmentCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		enrollmentUsage(stderr)
+		return fmt.Errorf("enrollment requires a subcommand or registration id")
+	}
 	if action, remaining, ok := extractEnrollmentAction(args); ok {
 		switch action {
 		case "list":

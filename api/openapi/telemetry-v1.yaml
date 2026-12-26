@@ -54,6 +54,27 @@ paths:
           required: false
           schema:
             type: string
+        - name: type
+          in: query
+          description: Filter events by exact event type.
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: job_id
+          in: query
+          description: Filter events by exact data.job_id value.
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: limit
+          in: query
+          description: Maximum number of matching events to return in one page (bounded by server page limits).
+          required: false
+          schema:
+            type: integer
+            minimum: 1
       responses:
         '200':
           description: Successful response.
@@ -95,6 +116,27 @@ paths:
           required: false
           schema:
             type: string
+        - name: type
+          in: query
+          description: Filter events by exact event type.
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: job_id
+          in: query
+          description: Filter events by exact data.job_id value.
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: limit
+          in: query
+          description: Maximum number of matching events to stream before closing the connection.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
       responses:
         '200':
           description: Successful response.

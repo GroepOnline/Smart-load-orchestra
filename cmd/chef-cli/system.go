@@ -57,12 +57,33 @@ func extractSystemAction(args []string) (string, []string, bool) {
 	return "", nil, false
 }
 
+func systemUsage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  chef-cli system <systemId> [--endpoint <url>]
+  chef-cli system list [--cursor <cursor>] [--endpoint <url>]
+  chef-cli system pause <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system resume <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system drain <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system test <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system approve <systemId> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system reject <systemId> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
+`)
+}
+
 func systemCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		systemUsage(stderr)
+		return fmt.Errorf("system requires a subcommand or system id")
+	}
 	if action, remaining, ok := extractSystemAction(args); ok {
 		if action == "list" {
 			return systemListCmd(ctx, remaining, stdout, stderr)
 		}
 		return systemActionCmd(ctx, action, remaining, stdout, stderr)
+	}
+	if hasCommandHelpArg(args, systemFlagTakesValue) {
+		systemUsage(stdout)
+		return nil
 	}
 	return idGetCmd("system", "/v1/control/systems/{id}")(ctx, args, stdin, stdout, stderr)
 }

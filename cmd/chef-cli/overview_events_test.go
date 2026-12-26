@@ -496,3 +496,112 @@ func TestParseSSELineRetryBoundsAndOverflow(t *testing.T) {
 		})
 	}
 }
+
+func TestEventsQueryParametersForwardedInOneShotAndFollow(t *testing.T) {
+	isolateEnv(t)
+	ev1 := makeTestEvent("evt_21", "2026-12-22T12:00:00Z", "job.queued", 1, "job_Q")
+	ev2 := makeTestEvent("evt_22", "2026-12-22T12:00:01Z", "job.queued", 1, "job_Q")
+	raw1, _ := json.Marshal(ev1)
+	raw2, _ := json.Marshal(ev2)
+
+	type recordedQuery struct {
+		path      string
+		cursor    string
+		eventType string
+		jobID     string
+		limit     string
+	}
+	var (
+		mu      sync.Mutex
+		queries []recordedQuery
+		sseHits int
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		rec := recordedQuery{
+			path:      r.URL.Path,
+			cursor:    q.Get("cursor"),
+			eventType: q.Get("type"),
+			jobID:     q.Get("job_id"),
+			limit:     q.Get("limit"),
+		}
+		mu.Lock()
+		queries = append(queries, rec)
+		if r.URL.Path == telemetryEventsStreamPath {
+			sseHits++
+		}
+		curSSE := sseHits
+		mu.Unlock()
+
+		switch r.URL.Path {
+		case telemetryEventsPath:
+			w.Header().Set("Content-Type", "application/json")
+			if rec.cursor == "" {
+				_ = json.NewEncoder(w).Encode(telemetryEventsPage{
+					Items:      []telemetryEvent{ev1},
+					NextCursor: "evt_21",
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(telemetryEventsPage{
+				Items: []telemetryEvent{ev2},
+			})
+		case telemetryEventsStreamPath:
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			if curSSE == 1 {
+				_, _ = fmt.Fprintf(w, "retry: 5\n\nid: evt_21\nevent: job.queued\ndata: %s\n\n", raw1)
+				return
+			}
+			_, _ = fmt.Fprintf(w, "id: evt_22\nevent: job.queued\ndata: %s\n\n", raw2)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	// One-shot mode sends type, job_id, and decremented remaining limit across pages.
+	out, _, err := runCLI(t, []string{
+		"events", "--endpoint", server.URL,
+		"--type", "job.queued", "--job-id", "job_Q", "--limit", "2", "--json",
+	}, "")
+	if err != nil {
+		t.Fatalf("events one-shot: %v", err)
+	}
+	var page telemetryEventsPage
+	if err := json.Unmarshal([]byte(out), &page); err != nil {
+		t.Fatalf("unmarshal one-shot: %v", err)
+	}
+	if len(page.Items) != 2 {
+		t.Fatalf("len(page.Items) = %d; want 2", len(page.Items))
+	}
+
+	// Follow mode sends type, job_id, and decremented remaining limit across reconnects.
+	var stdout, stderr bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := eventsCmd(ctx, []string{
+		"--endpoint", server.URL, "--follow", "--json",
+		"--type", "job.queued", "--job-id", "job_Q", "--limit", "2",
+	}, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatalf("events --follow: %v", err)
+	}
+
+	mu.Lock()
+	got := append([]recordedQuery(nil), queries...)
+	mu.Unlock()
+	want := []recordedQuery{
+		{path: telemetryEventsPath, cursor: "", eventType: "job.queued", jobID: "job_Q", limit: "2"},
+		{path: telemetryEventsPath, cursor: "evt_21", eventType: "job.queued", jobID: "job_Q", limit: "1"},
+		{path: telemetryEventsStreamPath, cursor: "", eventType: "job.queued", jobID: "job_Q", limit: "2"},
+		{path: telemetryEventsStreamPath, cursor: "evt_21", eventType: "job.queued", jobID: "job_Q", limit: "1"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("recorded queries = %+v; want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("query[%d] = %+v; want %+v", i, got[i], want[i])
+		}
+	}
+}

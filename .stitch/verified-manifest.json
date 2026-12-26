@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
-  "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
-  "diff_digest_sha256": "edcd70caef46655d49e2ebb27e74eda07baa352aea569cdd0917b00a8da18513",
+  "base_sha": "f04f000461b5ad102c24ffa2cb20c24c7fd673a8",
+  "base_tree_sha": "bf686ade7991f7da274cee7bf038955b1a8d10d3",
+  "diff_digest_sha256": "d3b004fede9984dc2b1cf29a4cad1b7c78a6cd4ef4e143eb00aa088ef2ee2c77",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "cmd/chef-cli/enrollment.go",
       "status": "M",
-      "sha256": "5b05281fa75c624d98c53f6d866263e0da471eeb2ca59210679c1234d49ff031"
+      "sha256": "3b50b8fcc028a839f31f2f7f99ac067d0a54147eca2ae2c1f600a7e1e2b94ee6"
     },
     {
       "path": "cmd/chef-cli/enrollment_preflight.go",
@@ -25,27 +25,27 @@
     {
       "path": "cmd/chef-cli/enrollment_test.go",
       "status": "M",
-      "sha256": "ef6cb6d195a8e6a091dfe500a7ebe32cd7a026f34ea6571bc48d9897c30cdcde"
+      "sha256": "326c7e9ba202a91923f0925a282db1fd1a9fba9eceb31f464eeb2d522099a1a3"
     },
     {
       "path": "cmd/chef-cli/overview_events_test.go",
       "status": "M",
-      "sha256": "df081d9359e342524a62927185c570587458fa34b40e8c1ca3d607ee66de5bdf"
+      "sha256": "6e4d90dee7aac582b65bd154ca0ec7ea2e9a59493bcfc59f4afda0aaf200a700"
     },
     {
       "path": "cmd/chef-cli/system.go",
       "status": "M",
-      "sha256": "1ae3b984802c9874121b131264dcacc5665e5148bb25917998bbc428c2f47beb"
+      "sha256": "bfbca75efe62421282c4e4f3ea7734d69ce756e515ea500847610c6d48bcbbda"
     },
     {
       "path": "cmd/chef-cli/system_test.go",
       "status": "M",
-      "sha256": "ad84b0b8ce36c64663847fc58d82a2b1a998efca11f3109279fc42fff8e6282d"
+      "sha256": "42004f9a7debb3b1566f5d3bacad3fd21c3175a2cabbe096a4fcd6b676c4b116"
     },
     {
       "path": "docs/runbooks/operator-cli.md",
       "status": "M",
-      "sha256": "d09ed4ddc612762841ce895ad3ce95f366784d8c77cf703d54a0aeef20377c6e"
+      "sha256": "c70c63b5c57cc94f93c9ae2b70ea91279cbc22bd9cd411cb92ba62e1ec070d51"
     }
   ],
   "proof_artifacts": [
