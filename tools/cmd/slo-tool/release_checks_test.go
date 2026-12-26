@@ -8,10 +8,25 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
 )
+
+// writeExecutableFile writes an executable test stub while holding
+// syscall.ForkLock.RLock so concurrent t.Parallel() exec.Command forks cannot
+// inherit the writable file descriptor and trigger ETXTBSY ("Text file busy")
+// when the stub is executed (golang/go#22315).
+func writeExecutableFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, data, 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func loadWorkflowMap(t *testing.T, relPath string) map[string]any {
 	t.Helper()
@@ -208,8 +223,8 @@ func TestVerifyDiskBudgetDefersPruneWhenSiblingLeaseActive(t *testing.T) {
 	fakeBin := filepath.Join(tmp, "bin")
 	_ = os.MkdirAll(fakeBin, 0o755)
 	goLog := filepath.Join(tmp, "go.log")
-	_ = os.WriteFile(filepath.Join(fakeBin, "df"), []byte("#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 11000 9000 55% /'\n"), 0o755)
-	_ = os.WriteFile(filepath.Join(fakeBin, "go"), []byte("#!/usr/bin/env bash\necho \"$*\" >> '"+goLog+"'\n"), 0o755)
+	writeExecutableFile(t, filepath.Join(fakeBin, "df"), []byte("#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Capacity Mounted on'\necho '/dev/sda1 20000 11000 9000 55% /'\n"))
+	writeExecutableFile(t, filepath.Join(fakeBin, "go"), []byte("#!/usr/bin/env bash\necho \"$*\" >> '"+goLog+"'\n"))
 
 	env := []string{
 		"PATH=" + fakeBin + ":/usr/bin:/bin",
@@ -270,8 +285,8 @@ func TestInstallToolingLintersVerifiesCachedArchives(t *testing.T) {
 	_ = os.MkdirAll(fakeBin, 0o755)
 	curlLog := filepath.Join(tmp, "curl.log")
 	curlScript := "#!/usr/bin/env bash\necho \"$*\" >> '" + curlLog + "'\nwhile [ $# -gt 0 ]; do if [ \"$1\" = '-o' ]; then cp '" + goodPayload + "' \"$2\"; exit 0; fi; shift; done\nexit 1\n"
-	_ = os.WriteFile(filepath.Join(fakeBin, "curl"), []byte(curlScript), 0o755)
-	_ = os.WriteFile(filepath.Join(fakeBin, "uname"), []byte("#!/usr/bin/env bash\necho x86_64\n"), 0o755)
+	writeExecutableFile(t, filepath.Join(fakeBin, "curl"), []byte(curlScript))
+	writeExecutableFile(t, filepath.Join(fakeBin, "uname"), []byte("#!/usr/bin/env bash\necho x86_64\n"))
 
 	cacheName := "tool_1.0_amd64_" + goodSHA + ".tar.gz"
 	cachedPath := filepath.Join(shared, "amd64", "tooling-linters", "archives", cacheName)
@@ -476,9 +491,7 @@ func TestVerifyClusterProfileRaceFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	goStub := "#!/usr/bin/env bash\nif [ \"${1:-}\" = \"list\" ]; then echo 'example.com/pkg'; exit 0; fi\necho \"$*\" >> \"$GO_CALLS_LOG\"\n"
-	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(goStub), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutableFile(t, filepath.Join(fakeBin, "go"), []byte(goStub))
 	prebuiltDir := filepath.Join(tmp, "prebuilt")
 	if err := os.MkdirAll(prebuiltDir, 0o755); err != nil {
 		t.Fatal(err)

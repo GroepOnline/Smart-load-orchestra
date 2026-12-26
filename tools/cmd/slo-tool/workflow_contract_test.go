@@ -303,9 +303,7 @@ esac
 exit 99
 `
 		stubPath := filepath.Join(binDir, "docker")
-		if err := os.WriteFile(stubPath, []byte(dockerStub), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeExecutableFile(t, stubPath, []byte(dockerStub))
 
 		failRef1, failErr1 := "NONE_MATCH_1", ""
 		failRef2, failErr2 := "NONE_MATCH_2", ""
@@ -488,20 +486,14 @@ func TestReleaseScriptsExecutableAndHygieneScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	copiedScript := filepath.Join(tmpRepo, "tools/check-tooling-hygiene.sh")
-	if err := os.WriteFile(copiedScript, hygieneBytes, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutableFile(t, copiedScript, hygieneBytes)
 	stubBin := filepath.Join(tmpRepo, "stubbin")
 	if err := os.MkdirAll(stubBin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stubBin, "go"), []byte("#!/usr/bin/env bash\necho 'simulated build error' >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutableFile(t, filepath.Join(stubBin, "go"), []byte("#!/usr/bin/env bash\necho 'simulated build error' >&2\nexit 1\n"))
 	for _, tool := range []string{"shellcheck", "actionlint"} {
-		if err := os.WriteFile(filepath.Join(stubBin, tool), []byte("#!/usr/bin/env bash\nexit 0\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeExecutableFile(t, filepath.Join(stubBin, tool), []byte("#!/usr/bin/env bash\nexit 0\n"))
 	}
 	initCmd := exec.Command("git", "init", "-q")
 	initCmd.Dir = tmpRepo

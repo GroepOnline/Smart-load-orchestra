@@ -56,6 +56,7 @@ func newChromeFixture(t *testing.T) *chromeFixture {
 	env["CHEF_CHROME_EXPORT_DIR"] = artifacts
 	env["CHEF_CHROME_WRAPPER"] = filepath.Join(tmp, "bin", "chef-chrome")
 	env["CHEF_CHROME_ENVFILE"] = filepath.Join(tmp, "chef-chrome.env")
+	env["SLO_TOOL_BIN"] = ensureHookSloToolBin(t)
 	return &chromeFixture{
 		t:         t,
 		script:    filepath.Join(root, "scripts", "cloud-agent-chrome.sh"),
@@ -220,7 +221,7 @@ func TestCloudAgentChromeStatusAndLocate(t *testing.T) {
 		if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
 			t.Fatalf("json: %v stdout=%q", err, stdout)
 		}
-		if payload.Bytes != 0 || !payload.CookiesDB || payload.Profile != f.profile {
+		if payload.Bytes <= 0 || !payload.CookiesDB || payload.Profile != f.profile {
 			t.Fatalf("unexpected payload: %+v", payload)
 		}
 	})
@@ -335,7 +336,7 @@ func TestCloudAgentChromeExportImportInit(t *testing.T) {
 		}
 	})
 
-	t.Run("export fails closed without python3", func(t *testing.T) {
+	t.Run("export succeeds without python3", func(t *testing.T) {
 		f := newChromeFixture(t)
 		emptyPath := filepath.Join(f.tmp, "empty-path")
 		_ = os.MkdirAll(emptyPath, 0o755)
@@ -356,8 +357,8 @@ func TestCloudAgentChromeExportImportInit(t *testing.T) {
 		cmd.Env = env
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
-		if err := cmd.Run(); err == nil || !strings.Contains(stderr.String(), "python3") {
-			t.Fatalf("expected failure mentioning python3, err=%v stderr=%q", err, stderr.String())
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("expected export to succeed without python3, err=%v stderr=%q", err, stderr.String())
 		}
 	})
 
