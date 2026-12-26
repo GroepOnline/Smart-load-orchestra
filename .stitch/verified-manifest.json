@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "158c8b0c3ff3d6d3344c3d63f0b80bf198fcde8a",
   "base_tree_sha": "013f8d6bd58e2235baddd0114b7299f44c57d7d8",
-  "diff_digest_sha256": "a98e454bfd664129cd8988521aa74d7970a3d20e821402b1996173ad1b279c82",
+  "diff_digest_sha256": "418a16a2dc290f9e5551b6cb4b9d45755e6b2f57e6be10c3960af482f147cd01",
   "checks": [
     "verify-gate"
   ],
@@ -486,6 +486,11 @@
       "path": "tools/cmd/slo-tool/main.go",
       "status": "M",
       "sha256": "462309b5bf23022c832ebe3d847c842423f8b282ca77e5a6ca18a7139bc89c65"
+    },
+    {
+      "path": "tools/cmd/slo-tool/workflow_contract_test.go",
+      "status": "M",
+      "sha256": "1cae8a0cb47138e45da12e40f2020236f705dfc931de9339d83c3d1d62507e88"
     },
     {
       "path": "tools/internal/bench/dispatch_truncated.go",

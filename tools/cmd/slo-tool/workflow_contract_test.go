@@ -264,7 +264,13 @@ func TestOCIPublishStepWithStubbedDocker(t *testing.T) {
 set -euo pipefail
 printf '%s\n' "$*" >> "$DOCKER_CALLS_LOG"
 case "${1:-} ${2:-} ${3:-}" in
-  "login ghcr.io "*|"logout ghcr.io "*) exit 0 ;;
+  "login ghcr.io "*)
+    if [[ "$*" == *"--password-stdin"* ]]; then
+      cat >/dev/null
+    fi
+    exit 0
+    ;;
+  "logout ghcr.io "*) exit 0 ;;
   "buildx inspect "*) exit 1 ;;
   "buildx create "*|"buildx use "*|"buildx rm "*) exit 0 ;;
   "buildx imagetools create") exit 0 ;;
