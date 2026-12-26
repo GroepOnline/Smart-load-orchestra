@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -303,8 +304,22 @@ type attemptOutcome struct {
 	retryAfter time.Duration
 }
 
+// Probe performs a single synchronous, signed, SSRF-checked delivery attempt
+// without retries and without writing anything to the Valkey dead-letter queue.
+func (d *SubscriptionDispatcher) Probe(ctx context.Context, del Delivery) Result {
+	return d.executeOnce(ctx, del)
+}
+
 func (d *SubscriptionDispatcher) executeOnce(ctx context.Context, del Delivery) Result {
 	return d.executeAttempt(ctx, del).result
+}
+
+func boundedResponseSnippet(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) <= probeSnippetMaxBytes {
+		return trimmed
+	}
+	return trimmed[:probeSnippetMaxBytes] + "..."
 }
 
 func (d *SubscriptionDispatcher) executeAttempt(ctx context.Context, del Delivery) attemptOutcome {
@@ -334,6 +349,7 @@ func (d *SubscriptionDispatcher) executeAttempt(ctx context.Context, del Deliver
 	res.StatusCode = resp.StatusCode
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, deadLetterSnippetBytes))
 	resBody := string(snippet)
+	res.ResponseSnippet = boundedResponseSnippet(resBody)
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		res.OK = true

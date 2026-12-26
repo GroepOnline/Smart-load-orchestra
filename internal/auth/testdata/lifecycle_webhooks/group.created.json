@@ -1,0 +1,11 @@
+{
+  "event_type": "group.created",
+  "event_id": "id_3255c427-7ec4-4a39-a42d-9b325db0c374",
+  "approval_id": "platform-ops",
+  "plane": "internal",
+  "environment": "production",
+  "actor_id": "admin_1",
+  "group_name": "platform-ops",
+  "reason": "New operations group",
+  "dispatched_at": "2026-06-01T12:04:00.000Z"
+}

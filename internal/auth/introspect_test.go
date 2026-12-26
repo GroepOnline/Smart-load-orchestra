@@ -16,6 +16,8 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jws"
+	"github.com/lestrrat-go/jwx/v4/jwt"
 )
 
 // introspectServer is a configurable RFC 7662 test endpoint.
@@ -722,5 +724,182 @@ func TestIntrospectorDualAudiences(t *testing.T) {
 		}
 		<-srv.lastUA
 		<-srv.lastToken
+	}
+}
+
+func TestIntrospectingAuthenticatorRejectsRevokedAccount(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	denylist := NewRevocationDenylist(16, nowFn)
+
+	jwks := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
+	local, err := NewVerifier(newSource(t, jwks.URL), VerifierConfig{
+		Issuer:             testIssuer,
+		Audience:           testAudience,
+		MaxTokenTTL:        10 * time.Minute,
+		KeyRefresh:         5 * time.Minute,
+		MinRefreshInterval: time.Second,
+		Denylist:           denylist,
+		Now:                nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	responseBody := `{"active":true,"sub":"acct_revoked","scope":"control:read","jti":"jti_1","sid":"sid_1"}`
+	srv := newIntrospection(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(responseBody))
+	})
+
+	// Case 1: Introspector itself has no Denylist, only local Verifier has Denylist.
+	introNoDeny := newIntrospector(t, srv.URL, time.Second)
+	authViaLocal, err := NewIntrospectingAuthenticator(introNoDeny, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/control/jobs", nil)
+	if p, err := authViaLocal.Authenticate(t.Context(), req, "opaque-tok"); err != nil || p.Subject != "acct_revoked" {
+		t.Fatalf("before revocation: p=%+v err=%v", p, err)
+	}
+	denylist.RevokeSubject("acct_revoked", 10*time.Minute)
+	if _, err := authViaLocal.Authenticate(t.Context(), req, "opaque-tok"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after subject revocation (local denylist): err=%v; want ErrTokenRevoked", err)
+	}
+
+	// Revoking only JTI or SID in the local verifier's denylist must also reject introspected tokens.
+	denylist.UnrevokeSubject("acct_revoked")
+	denylist.RevokeJTI("jti_1", 10*time.Minute)
+	if _, err := authViaLocal.Authenticate(t.Context(), req, "opaque-tok"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after jti revocation (local denylist): err=%v; want ErrTokenRevoked", err)
+	}
+
+	responseBody = `{"active":true,"sub":"acct_revoked","scope":"control:read","jti":"jti_2","sid":"sid_1"}`
+	if p, err := authViaLocal.Authenticate(t.Context(), req, "opaque-tok"); err != nil || p.Subject != "acct_revoked" {
+		t.Fatalf("with unrevoked jti_2 before sid revocation: p=%+v err=%v", p, err)
+	}
+	denylist.RevokeJTI("sid_1", 10*time.Minute)
+	if _, err := authViaLocal.Authenticate(t.Context(), req, "opaque-tok"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after sid revocation (local denylist): err=%v; want ErrTokenRevoked", err)
+	}
+
+	// Case 2: Introspector configured with shared Denylist rejects revoked jti and sid too.
+	client, err := httpclient.New("test", "0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	introWithDeny, err := NewIntrospector(IntrospectorConfig{
+		URL:          srv.URL,
+		Client:       client,
+		Timeout:      time.Second,
+		MaxBodyBytes: 4096,
+		Denylist:     denylist,
+		Now:          nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := introWithDeny.Introspect(t.Context(), "opaque-tok"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after sid revocation (introspector denylist): err=%v; want ErrTokenRevoked", err)
+	}
+}
+
+func TestIntrospectingAuthenticatorOutageFallbackEnforcesIntrospectorDenylist(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	introDenylist := NewRevocationDenylist(16, nowFn)
+
+	jwks := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
+	// Local verifier intentionally has NO denylist; only Introspector has one.
+	local, err := NewVerifier(newSource(t, jwks.URL), VerifierConfig{
+		Issuer:             testIssuer,
+		Audience:           testAudience,
+		MaxTokenTTL:        10 * time.Minute,
+		KeyRefresh:         5 * time.Minute,
+		MinRefreshInterval: time.Second,
+		Now:                nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Introspection endpoint is down (503), triggering read-only local fallback.
+	outageSrv := newIntrospection(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	client, err := httpclient.New("test", "0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intro, err := NewIntrospector(IntrospectorConfig{
+		URL:          outageSrv.URL,
+		Client:       client,
+		Timeout:      time.Second,
+		MaxBodyBytes: 4096,
+		Denylist:     introDenylist,
+		Now:          nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := NewIntrospectingAuthenticator(intro, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mintJWT := func(sub, jti, sid string) string {
+		t.Helper()
+		b := jwt.NewBuilder().
+			Issuer(testIssuer).
+			Audience([]string{testAudience}).
+			Subject(sub).
+			JwtID(jti).
+			IssuedAt(now).
+			Expiration(now.Add(5 * time.Minute))
+		if sid != "" {
+			b = b.Claim("sid", sid)
+		}
+		tok, err := b.Build()
+		if err != nil {
+			t.Fatalf("build token: %v", err)
+		}
+		hdrs := jws.NewHeaders()
+		_ = hdrs.Set(jws.KeyIDKey, testKID)
+		signed, err := jwt.Sign(tok, jwt.WithKey(jwa.EdDSA(), testSigner, jws.WithProtectedHeaders(hdrs)))
+		if err != nil {
+			t.Fatalf("sign token: %v", err)
+		}
+		return string(signed)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/control/jobs", nil)
+	tok := mintJWT("acct_outage", "jti_outage_1", "sid_outage_1")
+
+	// Before revocation, read-only local fallback succeeds during introspection outage.
+	if p, err := auth.Authenticate(t.Context(), req, tok); err != nil || p.Subject != "acct_outage" {
+		t.Fatalf("before revocation: p=%+v err=%v", p, err)
+	}
+
+	// Subject revoked only in Introspector's denylist must be rejected on read-only outage fallback.
+	introDenylist.RevokeSubject("acct_outage", 10*time.Minute)
+	if _, err := auth.Authenticate(t.Context(), req, tok); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after subject revocation during outage: err=%v; want ErrTokenRevoked", err)
+	}
+
+	// JTI revoked only in Introspector's denylist must be rejected on read-only outage fallback.
+	introDenylist.UnrevokeSubject("acct_outage")
+	introDenylist.RevokeJTI("jti_outage_1", 10*time.Minute)
+	if _, err := auth.Authenticate(t.Context(), req, tok); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after jti revocation during outage: err=%v; want ErrTokenRevoked", err)
+	}
+
+	// SID revoked only in Introspector's denylist must be rejected on read-only outage fallback.
+	tok2 := mintJWT("acct_outage", "jti_outage_2", "sid_outage_1")
+	if p, err := auth.Authenticate(t.Context(), req, tok2); err != nil || p.Subject != "acct_outage" {
+		t.Fatalf("before sid revocation: p=%+v err=%v", p, err)
+	}
+	introDenylist.RevokeJTI("sid_outage_1", 10*time.Minute)
+	if _, err := auth.Authenticate(t.Context(), req, tok2); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after sid revocation during outage: err=%v; want ErrTokenRevoked", err)
 	}
 }
