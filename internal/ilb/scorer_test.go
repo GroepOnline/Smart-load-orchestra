@@ -1,7 +1,11 @@
 package ilb
 
 import (
+	"cmp"
+	"fmt"
 	"math"
+	"math/rand/v2"
+	"slices"
 	"testing"
 )
 
@@ -362,5 +366,110 @@ func TestScorePoolSaturatedBonus(t *testing.T) {
 	}
 	if out.ScoreMicro != math.MaxInt64 {
 		t.Fatalf("saturated bonus score = %d, want MaxInt64", out.ScoreMicro)
+	}
+}
+
+func refSortEvaluated(evaluated []ScoredCandidate) {
+	slices.SortFunc(evaluated, func(a, b ScoredCandidate) int {
+		if c := cmp.Compare(b.ScoreMicro, a.ScoreMicro); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.SystemID, b.SystemID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Tier, b.Tier)
+	})
+}
+
+func assertSortEvaluatedParity(t *testing.T, name string, input []ScoredCandidate) {
+	t.Helper()
+	got := append([]ScoredCandidate(nil), input...)
+	want := append([]ScoredCandidate(nil), input...)
+	sortEvaluated(got)
+	refSortEvaluated(want)
+	if len(got) != len(want) {
+		t.Fatalf("%s: len = %d, want %d", name, len(got), len(want))
+	}
+	for i := range got {
+		if got[i].ScoreMicro != want[i].ScoreMicro ||
+			got[i].SystemID != want[i].SystemID ||
+			got[i].Tier != want[i].Tier {
+			t.Fatalf("%s[%d] = {%s tier=%d score=%d}, want {%s tier=%d score=%d}",
+				name, i,
+				got[i].SystemID, got[i].Tier, got[i].ScoreMicro,
+				want[i].SystemID, want[i].Tier, want[i].ScoreMicro)
+		}
+	}
+}
+
+func TestSortEvaluatedParityAndEdgeCases(t *testing.T) {
+	assertSortEvaluatedParity(t, "empty", nil)
+	assertSortEvaluatedParity(t, "single", []ScoredCandidate{{SystemID: "sys_0", ScoreMicro: 100}})
+	assertSortEvaluatedParity(t, "tie_break_id_and_tier", []ScoredCandidate{
+		{SystemID: "sys_b", Tier: 2, ScoreMicro: 500},
+		{SystemID: "sys_a", Tier: 3, ScoreMicro: 500},
+		{SystemID: "sys_a", Tier: 1, ScoreMicro: 500},
+		{SystemID: "sys_c", Tier: 1, ScoreMicro: rejectedScoreMicro},
+		{SystemID: "sys_a", Tier: 2, ScoreMicro: rejectedScoreMicro},
+		{SystemID: "sys_z", Tier: 1, ScoreMicro: 900},
+	})
+
+	allEqual := make([]ScoredCandidate, 40)
+	for i := range allEqual {
+		allEqual[i] = ScoredCandidate{SystemID: "sys_same", Tier: 1, ScoreMicro: 42}
+	}
+	assertSortEvaluatedParity(t, "all_equal", allEqual)
+
+	// Exercise insertion sort (n <= 16), stack introsort (n = 128), and heap
+	// backing (> stackRankLimit = 128) across random, sorted, and reverse inputs.
+	rng := rand.New(rand.NewPCG(0x2618, 0x517cc1b727220a95))
+	for _, n := range []int{2, 15, 16, 17, 64, 128, 200} {
+		items := make([]ScoredCandidate, n)
+		for i := range items {
+			score := rng.Int64N(25) * 1000
+			if i%9 == 0 {
+				score = rejectedScoreMicro
+			}
+			items[i] = ScoredCandidate{
+				SystemID:   fmt.Sprintf("sys_%03d", rng.IntN(n/2+1)),
+				BudgetRef:  fmt.Sprintf("bud_%d", i%5),
+				Tier:       1 + rng.IntN(3),
+				ScoreMicro: score,
+			}
+		}
+		assertSortEvaluatedParity(t, fmt.Sprintf("random_%d", n), items)
+
+		sorted := append([]ScoredCandidate(nil), items...)
+		refSortEvaluated(sorted)
+		assertSortEvaluatedParity(t, fmt.Sprintf("sorted_%d", n), sorted)
+
+		reversed := append([]ScoredCandidate(nil), sorted...)
+		slices.Reverse(reversed)
+		assertSortEvaluatedParity(t, fmt.Sprintf("reversed_%d", n), reversed)
+	}
+
+	// Directly exercise the heapsort fallback path (maxDepth == 0).
+	heapItems := make([]ScoredCandidate, 48)
+	for i := range heapItems {
+		heapItems[i] = ScoredCandidate{
+			SystemID:   fmt.Sprintf("sys_%02d", (i*7)%16),
+			Tier:       1 + (i % 3),
+			ScoreMicro: int64((i * 13) % 11),
+		}
+	}
+	wantHeap := append([]ScoredCandidate(nil), heapItems...)
+	refSortEvaluated(wantHeap)
+	keys := make([]rankKey, len(heapItems))
+	for i := range heapItems {
+		keys[i] = rankKey{scoreMicro: heapItems[i].ScoreMicro, index: i}
+	}
+	introSortRankKeys(keys, heapItems, 0)
+	permuteEvaluated(heapItems, keys)
+	for i := range heapItems {
+		if heapItems[i].ScoreMicro != wantHeap[i].ScoreMicro ||
+			heapItems[i].SystemID != wantHeap[i].SystemID ||
+			heapItems[i].Tier != wantHeap[i].Tier {
+			t.Fatalf("heapsort fallback[%d] = %+v, want %+v", i, heapItems[i], wantHeap[i])
+		}
 	}
 }
