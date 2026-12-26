@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "8495408b7e8c3c70a3587f23d4a6c8b32fb5c781",
-  "base_tree_sha": "e1e6493904bf7640f8e85e90cfaa3f38b6dc6851",
-  "diff_digest_sha256": "c89dd28955081c58e3b53cea0caf11d1871900080e88a64102510a9b2981aeed",
+  "base_sha": "31b0a321fb3056000d64093378550b173e2874fd",
+  "base_tree_sha": "de0ee2cb64326195bb5094b25a7439d1539d8413",
+  "diff_digest_sha256": "90694b684f43adaff2df3e3898dd606f61deec282ec25303ba037c9e581501c1",
   "checks": [
     "verify-gate"
   ],
@@ -376,16 +376,6 @@
       "path": "internal/redisstore/tenant_quota_mutations.go",
       "status": "A",
       "sha256": "72e03cd978aa7569a25340c536177ebf4dc390a6960d913e4071b4b327f9cf86"
-    },
-    {
-      "path": "internal/runtime/cleanup.go",
-      "status": "M",
-      "sha256": "c307fff9a023364c7ce6c62943a179b56e4bf04aec7ff1b21c6455feea6a707c"
-    },
-    {
-      "path": "internal/runtime/cleanup_lock_unix.go",
-      "status": "M",
-      "sha256": "fed31f71ff2b77e6bf859a7e1105e3bd3ad88540078d28d97130228d3802b155"
     },
     {
       "path": "internal/telemetry/sse.go",
