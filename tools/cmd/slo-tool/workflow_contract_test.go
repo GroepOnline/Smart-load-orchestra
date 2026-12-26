@@ -740,7 +740,7 @@ func TestSyncLinearNotionMissingCredentialsReportedAsSkipped(t *testing.T) {
 	}
 }
 
-func TestHygieneWorkflowForkRunnerRouting(t *testing.T) {
+func TestHygieneWorkflowUsesHostedRunner(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	doc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/hygiene.yml"))
@@ -752,16 +752,9 @@ func TestHygieneWorkflowForkRunnerRouting(t *testing.T) {
 
 	runsOn, ok := hygieneJob["runs-on"].(string)
 	if !ok {
-		t.Fatalf("hygiene job runs-on must be a fork-routing expression string, got %T (%#v)", hygieneJob["runs-on"], hygieneJob["runs-on"])
+		t.Fatalf("hygiene job runs-on must be a string, got %T (%#v)", hygieneJob["runs-on"], hygieneJob["runs-on"])
 	}
-	for _, want := range []string{
-		"github.event_name == 'pull_request'",
-		"github.event.pull_request.head.repo.full_name != github.repository",
-		"ubuntu-24.04",
-		"chefgroep-ci-oci",
-	} {
-		if !strings.Contains(runsOn, want) {
-			t.Errorf("hygiene job runs-on expression %q missing %q", runsOn, want)
-		}
+	if runsOn != "ubuntu-24.04" {
+		t.Errorf("hygiene job runs-on = %q, want hosted ubuntu-24.04 for every event (fork and same-repo PRs)", runsOn)
 	}
 }

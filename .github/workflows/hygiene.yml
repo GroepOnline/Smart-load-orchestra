@@ -17,9 +17,7 @@ concurrency:
 jobs:
   hygiene:
     name: Structural hygiene
-    # Forks (including missing head metadata) use disposable hosted VMs.
-    # Organization runner restrictions must independently enforce access.
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04"]' || '["chefgroep-ci-oci"]') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Reject draft pull request
