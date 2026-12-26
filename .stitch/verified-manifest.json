@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "f04f000461b5ad102c24ffa2cb20c24c7fd673a8",
-  "base_tree_sha": "bf686ade7991f7da274cee7bf038955b1a8d10d3",
-  "diff_digest_sha256": "c2c0d360f5179e3c2da1d0507a592f3fb42e78ac5d7357cd92dd3b5350db8a85",
+  "base_sha": "c22b1aa25cde1c5af448a641f6ed8466fe35b3b4",
+  "base_tree_sha": "81c7d8dd09ec6019b8e8e282a08ece5ae8ff840c",
+  "diff_digest_sha256": "f98f483b03d1b667df20134baaf2279998d24b332bec2b25ccb6ab4c4d8dd17e",
   "checks": [
     "verify-gate"
   ],
@@ -30,7 +30,7 @@
     {
       "path": "internal/runtime/lease_supervisor_test.go",
       "status": "M",
-      "sha256": "ff4aa4b186ef4f47428c2856d19ac3774b6d5420809a4ce3e54980230430672b"
+      "sha256": "55ec338fec19df08fe15c71f673a386f1f79913bb67ac19dc0c3d99e19d593ff"
     },
     {
       "path": "internal/runtime/runner.go",
