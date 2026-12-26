@@ -7,8 +7,43 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+var (
+	hookSloToolOnce sync.Once
+	hookSloToolBin  string
+	hookSloToolErr  error
+)
+
+func ensureHookSloToolBin(t *testing.T) string {
+	t.Helper()
+	hookSloToolOnce.Do(func() {
+		repoRoot, err := filepath.Abs("..")
+		if err != nil {
+			hookSloToolErr = err
+			return
+		}
+		tmpDir, err := os.MkdirTemp("", "slo-tool-hook-test-*")
+		if err != nil {
+			hookSloToolErr = err
+			return
+		}
+		bin := filepath.Join(tmpDir, "slo-tool")
+		cmd := exec.Command("go", "build", "-o", bin, "./tools/cmd/slo-tool")
+		cmd.Dir = repoRoot
+		if out, err := cmd.CombinedOutput(); err != nil {
+			hookSloToolErr = fmt.Errorf("build slo-tool: %w\n%s", err, out)
+			return
+		}
+		hookSloToolBin = bin
+	})
+	if hookSloToolErr != nil {
+		t.Fatalf("%v", hookSloToolErr)
+	}
+	return hookSloToolBin
+}
 
 type hookTestRepo struct {
 	t          *testing.T
@@ -35,6 +70,7 @@ func newHookTestRepo(t *testing.T, branch string) *hookTestRepo {
 	copyExecFile(t, filepath.Join(repoRoot, ".githooks", "pre-push"), filepath.Join(dir, ".githooks", "pre-push"))
 	copyExecFile(t, filepath.Join(repoRoot, "scripts", "verify-gate.sh"), filepath.Join(dir, "scripts", "verify-gate.sh"))
 	copyExecFile(t, filepath.Join(repoRoot, "tools", "verify-manifest", "main.go"), filepath.Join(dir, "tools", "verify-manifest", "main.go"))
+	copyExecFile(t, filepath.Join(repoRoot, "tools", "verify-manifest", "git_fs.go"), filepath.Join(dir, "tools", "verify-manifest", "git_fs.go"))
 
 	r.writeFile("go.mod", "module example.com/hooktest\n\ngo 1.24\n")
 	r.writeFile("main.go", "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"ok\")\n}\n")
@@ -81,7 +117,10 @@ func (r *hookTestRepo) runCmd(env []string, stdin string, name string, args ...s
 	r.t.Helper()
 	cmd := exec.Command(name, args...)
 	cmd.Dir = r.dir
-	cmd.Env = append(os.Environ(), "SLO_GATE_RECEIPT_DIR="+r.receiptDir)
+	cmd.Env = append(os.Environ(),
+		"SLO_GATE_RECEIPT_DIR="+r.receiptDir,
+		"SLO_TOOL_BIN="+ensureHookSloToolBin(r.t),
+	)
 	cmd.Env = append(cmd.Env, env...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)

@@ -34,14 +34,15 @@ concurrency:
 jobs:
   sync:
     # Skip fork pull requests so untrusted external PRs never trigger internal sync jobs.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # A merge fires both push and pull_request/closed; only push performs the non-idempotent writes.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.merged != true)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
 
       - name: Set up Go
@@ -92,7 +93,7 @@ jobs:
         # de append is niet idempotent (dubbele changelog-regels bij rerun).
         continue-on-error: true
         timeout-minutes: 2
-        if: github.run_attempt == 1 && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true))
+        if: github.run_attempt == 1 && github.event_name == 'push'
         env:
           # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
           # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
