@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
-  "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
-  "diff_digest_sha256": "b1bfb2c21a956aa9cbcb18cb0aa5446cecac449eb81c00b496e06984ec922240",
+  "base_sha": "a9c5103512f6ce57fa6da70afc9eec9aeb73d988",
+  "base_tree_sha": "cf144a93223dfe59f41ea5a4e2c50563f198d9c5",
+  "diff_digest_sha256": "e18697966e3a24cf73883bd012da3dec5f9c0e8d3c2844292b2e33d6c2992c82",
   "checks": [
     "check-file-budgets",
     "cross-build-cgo0",
@@ -30,7 +30,7 @@
     {
       "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "c821b1a5c83a2e00e6fe132094744eb83c3484d5da54c1bf972b32edfda82e24"
+      "sha256": "1b3a67e769736f97c1a1e2233ddeffe845525d453c8abc39670a4cff39aadf0e"
     },
     {
       "path": "internal/auth/credstore.go",
