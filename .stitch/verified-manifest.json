@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7a1a6c71fcb0f99eeaeff0df7f6af1d0ee1cdfb2",
-  "base_tree_sha": "18fa8ee041694a0b49ea8a71eb2b1f5ab54fa14e",
-  "diff_digest_sha256": "dc261049d4407f771ef2b168f88be718f281d70b54af8bc7c48b79501c3abff5",
+  "base_sha": "bcb90d90330b9aebdf4ebcdfdb93007fa0f5912a",
+  "base_tree_sha": "b260240a98f2fee9429b69e1f3143632da1cfbd1",
+  "diff_digest_sha256": "afae63f7c9c38f75e9eb5ab1d0bc2d921b41c58ed80005b856d1f20c6346ed6a",
   "checks": [
     "verify-gate"
   ],
@@ -35,7 +35,7 @@
     {
       "path": "cmd/chef-cli/auth_status.go",
       "status": "A",
-      "sha256": "70bdca657b1e7b25c368d9a2ea1785381479ebfbaf1cb318fc3755207146ceac"
+      "sha256": "8b63fe3005bb42e027b86c0343c2c370bb866e578e53703f1c881fc642b57a2a"
     },
     {
       "path": "cmd/chef-cli/auth_status_test.go",
@@ -90,7 +90,7 @@
     {
       "path": "cmd/chef-cli/jobs_bulk.go",
       "status": "A",
-      "sha256": "d7cda3c2ff22cdfc518dd9b99c4d264629c07d6e9fedf7adc80c32c26cd67a1a"
+      "sha256": "30c3b9cf93cc30aea18463a39770079973ca0044fe6730dcc1653ffa87a19f21"
     },
     {
       "path": "cmd/chef-cli/jobs_bulk_test.go",
@@ -126,6 +126,11 @@
       "path": "cmd/chef-cli/system_test.go",
       "status": "M",
       "sha256": "d45b4e520eb7b1b216739932900f5d504a2612dfa3240e4d4d52a8847bf1909b"
+    },
+    {
+      "path": "cmd/chef-cli/tokensource_test.go",
+      "status": "M",
+      "sha256": "5b396b7a5ee4b6639210e5317be9b27eeaf00ca5eafffd4be77c3011da9f5d4d"
     },
     {
       "path": "cmd/chef-server/workflow_concurrency_migration.go",
@@ -350,7 +355,7 @@
     {
       "path": "internal/redisstore/attempt_indexes_test.go",
       "status": "A",
-      "sha256": "d7486520ef91605ce3509e545686ffd56b6fdb6b564a4f86cd2f37735a84e3c2"
+      "sha256": "dda9e30fcfcac87ef274dce75ad231bad2a681139225b4e57ed3a488f65b5d38"
     },
     {
       "path": "internal/redisstore/control_fake_test.go",
@@ -400,7 +405,7 @@
     {
       "path": "internal/telemetryapi/job_attempts_test.go",
       "status": "A",
-      "sha256": "14bf8cd6251593aa8c2cb028fa85e7a876c0a9669d49c090598d6eccee9c01c2"
+      "sha256": "66d6bd154d4b0d0059665956227f09057f91a92ba646a8ec1db37d498e6dbad0"
     },
     {
       "path": "internal/telemetryapi/service_test.go",
@@ -420,7 +425,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "50e039493efa06e0ca69d1da6fad57ec2c336ee6d5ab73165d8ec6f0a0914d1c"
+      "sha256": "da4bd9827a0099e158f15332a4ed73cdbd615308e7ceca41e12b6ec632c94daf"
     }
   ],
   "proof_artifacts": [
