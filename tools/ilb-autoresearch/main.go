@@ -42,12 +42,18 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 
 	var cfg cliConfig
 	fs.StringVar(&cfg.policyPath, "policy", "", "path to JSON or YAML PolicyConfig file (defaults to standard policy)")
-	fs.StringVar(&cfg.benchFilter, "bench-filter", "^Schedule128$", "regex selecting in-process benchmarks to execute")
+	fs.StringVar(&cfg.benchFilter, "bench-filter", "^Schedule128", "regex selecting in-process benchmarks to execute")
 	fs.StringVar(&cfg.ledgerPath, "ledger", "", "append JSONL experiment record to file path instead of stdout")
 	fs.StringVar(&cfg.baselinePath, "baseline", "", "path to baseline JSON record or JSONL ledger for regression comparison")
 	fs.Float64Var(&cfg.thresholds.MaxLatencyRegressionPct, "max-latency-regression-pct", 10.0, "maximum allowed ns/op regression percentage vs baseline")
 	fs.Float64Var(&cfg.thresholds.MaxAllocsRegressionPct, "max-allocs-regression-pct", 5.0, "maximum allowed allocs/op regression percentage vs baseline")
 	fs.Float64Var(&cfg.thresholds.MaxBytesRegressionPct, "max-bytes-regression-pct", 5.0, "maximum allowed B/op regression percentage vs baseline")
+	fs.Float64Var(&cfg.thresholds.MaxDegradedRatioRegression, "max-degraded-ratio-regression", 0.02, "maximum allowed absolute increase in mean degraded ratio vs baseline")
+	fs.IntVar(&cfg.thresholds.MaxRecoveryReentriesDrop, "max-recovery-reentries-drop", 0, "maximum allowed drop in min recovery re-entries vs baseline")
+	fs.Float64Var(&cfg.thresholds.MaxSimMeanLatencyRegressionPct, "max-sim-mean-latency-regression-pct", 5.0, "maximum allowed simulated mean latency regression percentage vs baseline")
+	fs.Float64Var(&cfg.thresholds.MaxSimP95LatencyRegressionPct, "max-sim-p95-latency-regression-pct", 5.0, "maximum allowed simulated p95 latency regression percentage vs baseline")
+	fs.Float64Var(&cfg.thresholds.MaxFailureRateRegression, "max-failure-rate-regression", 0.01, "maximum allowed absolute increase in simulated failure rate vs baseline")
+	fs.Float64Var(&cfg.thresholds.MaxCostRegressionPct, "max-cost-regression-pct", 5.0, "maximum allowed simulated total cost regression percentage vs baseline")
 	fs.BoolVar(&cfg.thresholds.AllowDigestDrift, "allow-digest-drift", false, "allow seed digest changes when comparing against a baseline")
 	fs.BoolVar(&cfg.checkGolden, "check-golden", false, "fail if any seed digest differs from goldenDigests (default true when --policy is omitted)")
 
@@ -65,10 +71,20 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	if !cfg.checkGoldenSet && strings.TrimSpace(cfg.policyPath) == "" {
 		cfg.checkGolden = true
 	}
-	if cfg.thresholds.MaxLatencyRegressionPct < 0 || cfg.thresholds.MaxAllocsRegressionPct < 0 || cfg.thresholds.MaxBytesRegressionPct < 0 {
-		return cliConfig{}, fmt.Errorf("regression thresholds must be >= 0")
+	if err := validateThresholds(cfg.thresholds); err != nil {
+		return cliConfig{}, err
 	}
 	return cfg, nil
+}
+
+func validateThresholds(th CompareThresholds) error {
+	if th.MaxLatencyRegressionPct < 0 || th.MaxAllocsRegressionPct < 0 || th.MaxBytesRegressionPct < 0 ||
+		th.MaxDegradedRatioRegression < 0 || th.MaxRecoveryReentriesDrop < 0 ||
+		th.MaxSimMeanLatencyRegressionPct < 0 || th.MaxSimP95LatencyRegressionPct < 0 ||
+		th.MaxFailureRateRegression < 0 || th.MaxCostRegressionPct < 0 {
+		return fmt.Errorf("regression thresholds must be >= 0")
+	}
+	return nil
 }
 
 func run(args []string, stdout, stderr io.Writer) error {
@@ -107,7 +123,11 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	if err != nil {
 		return fmt.Errorf("simulation failed: %w", err)
 	}
-	simReport := buildSimulationReport(suite)
+	scenarios, err := ilbsim.RunScenarios(policy)
+	if err != nil {
+		return fmt.Errorf("scenario simulation failed: %w", err)
+	}
+	simReport := buildSimulationReport(suite, scenarios)
 	rec := newLedgerRecord(deps.gitSHA(), deps.now(), policySource, polDigest, simReport, benchmarks)
 
 	if err := writeLedgerRecord(cfg.ledgerPath, stdout, rec); err != nil {
@@ -132,6 +152,10 @@ func evaluateGates(cfg cliConfig, rec LedgerRecord, baseline *LedgerRecord) []st
 		failures = append(failures, fmt.Sprintf("simulation invariants failed (%d): %s",
 			len(simReport.InvariantViolations), strings.Join(simReport.InvariantViolations, "; ")))
 	}
+	if len(simReport.ScenarioViolations) > 0 {
+		failures = append(failures, fmt.Sprintf("scenario invariants failed (%d): %s",
+			len(simReport.ScenarioViolations), strings.Join(simReport.ScenarioViolations, "; ")))
+	}
 	if cfg.checkGolden && !simReport.AllGoldenMatch {
 		failures = append(failures, "seed digests did not match goldenDigests")
 	}
@@ -142,7 +166,7 @@ func evaluateGates(cfg cliConfig, rec LedgerRecord, baseline *LedgerRecord) []st
 }
 
 func writeSummary(w io.Writer, rec LedgerRecord) {
-	_, _ = fmt.Fprintf(w, "ilb-autoresearch: policy=%s digest=%s seeds=%d golden=%t safety_violations=%d mean_degraded_ratio=%.4f min_recovery_reentries=%d\n",
+	_, _ = fmt.Fprintf(w, "ilb-autoresearch: policy=%s digest=%s seeds=%d golden=%t safety_violations=%d mean_degraded_ratio=%.4f min_recovery_reentries=%d mean_latency_ms=%.2f p95_latency_ms=%.2f failure_rate=%.4f total_cost=%d scenarios=%d scenario_violations=%d\n",
 		rec.PolicySource,
 		rec.PolicyDigest[:12],
 		rec.Simulation.SeedCount,
@@ -150,6 +174,12 @@ func writeSummary(w io.Writer, rec LedgerRecord) {
 		rec.Simulation.TotalSafetyViolations,
 		rec.Simulation.MeanDegradedRatio,
 		rec.Simulation.MinRecoveryReentries,
+		rec.Simulation.MeanLatencyMs,
+		rec.Simulation.P95LatencyMs,
+		rec.Simulation.FailureRate,
+		rec.Simulation.TotalCost,
+		len(rec.Simulation.Scenarios),
+		len(rec.Simulation.ScenarioViolations),
 	)
 	for _, b := range rec.Benchmarks {
 		_, _ = fmt.Fprintf(w, "  bench %s: %d ns/op, %d B/op, %d allocs/op (%d iters)\n",

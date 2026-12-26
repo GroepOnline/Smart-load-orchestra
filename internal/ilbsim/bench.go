@@ -65,3 +65,51 @@ func BuildSchedule128Input() ilb.ScheduleInput {
 		NowMs:   10_000,
 	}
 }
+
+// BuildSchedule128ToolchainPSIInput constructs a deterministic 128-system
+// scheduling input exercising ToolchainCapabilities matching alongside fresh,
+// stale, and high-pressure PSI readings.
+func BuildSchedule128ToolchainPSIInput() ilb.ScheduleInput {
+	in := BuildSchedule128Input()
+	in.NowMs = 100_000
+	in.Job.ID = "job_tc_psi_1"
+	in.Job.RequiredToolchains = []ilb.ToolchainRequirementInput{
+		{Toolchain: "go", VersionSpec: "1.27", Components: []string{"cgo", "vet"}},
+		{Toolchain: "rust", VersionSpec: "1.85", Components: []string{"clippy"}},
+	}
+	for i := range in.Systems {
+		sys := &in.Systems[i]
+		sys.PSI.CPUAvg10 = 20_000_000 + int64(i%5)*3_000_000
+		sys.PSI.MemoryAvg10 = 25_000_000 + int64(i%4)*3_000_000
+		sys.PSI.IOAvg10 = 10_000_000
+		sys.PSI.AsOfMs = 99_000
+		sys.Learn.LastOutcomeMs = 99_000
+		switch i % 6 {
+		case 0:
+			// Stale PSI reading (50s old > 30s production max_age_ms).
+			sys.PSI.AsOfMs = 50_000
+		case 1:
+			// High PSI pressure exceeding limits.
+			sys.PSI.CPUAvg10 = 92_000_000
+		}
+		switch i % 3 {
+		case 0:
+			sys.ToolchainCapabilities = []ilb.ToolchainCapabilityInput{
+				{Toolchain: "go", Version: "1.27.5", Components: []string{"cgo", "race", "vet"}},
+				{Toolchain: "rust", Version: "1.85.0", Components: []string{"clippy", "rustfmt"}},
+			}
+		case 1:
+			sys.ToolchainCapabilities = []ilb.ToolchainCapabilityInput{
+				{Toolchain: "go", Version: "1.26.2", Components: []string{"cgo"}},
+				{Toolchain: "rust", Version: "1.84.1", Components: []string{"clippy"}},
+			}
+		default:
+			sys.ToolchainCapabilities = []ilb.ToolchainCapabilityInput{
+				{Toolchain: "go", Version: "1.27.5", Components: []string{"cgo", "vet"}},
+				{Toolchain: "rust", Version: "1.85.2", Components: []string{"clippy", "rustfmt"}},
+				{Toolchain: "node", Version: "22.14.0", Components: []string{"npm", "pnpm"}},
+			}
+		}
+	}
+	return in
+}
