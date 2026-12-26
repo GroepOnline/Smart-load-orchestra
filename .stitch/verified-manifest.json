@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bcb90d90330b9aebdf4ebcdfdb93007fa0f5912a",
-  "base_tree_sha": "b260240a98f2fee9429b69e1f3143632da1cfbd1",
-  "diff_digest_sha256": "f2d223bcb2217dd342e1f408da75d6164694058ba701ac7c072da207dc7aefdf",
+  "base_sha": "2d14a5d44d154f3f9a928626ae8ba7f9262ef688",
+  "base_tree_sha": "217046fb7c38796e65fea398674f902eda81f335",
+  "diff_digest_sha256": "9a1b068877acfd204f952ccd32dbdb70e7e61349874f0a4a65c22b2a97d13657",
   "checks": [
     "verify-gate"
   ],
@@ -75,12 +75,12 @@
     {
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
-      "sha256": "c79c91c9f40fcf8a7295f2b04de5225e61daa556570b629604b62c70de0dfeec"
+      "sha256": "d3a96e935230b650b9598d779779e58c77523fd739070594cd4d7a34a4625849"
     },
     {
       "path": "internal/control/pull_request_cancellation.go",
       "status": "M",
-      "sha256": "2ad6bc5abc1490ed4725673a143229affc532528880204c2bfd5ca8cd1290750"
+      "sha256": "c5d4f4f651aaf59a53e70d0be57da59ba3d34197895c62ec776c35c892eb0be7"
     },
     {
       "path": "internal/domain/impact.go",
