@@ -687,7 +687,7 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	attestRelIdx := stepIndex(ghSteps, "Attest release artifacts")
 	verifyRelIdx := stepIndex(ghSteps, "Verify signed SLSA attestations for release artifacts")
 	publishRelIdx := stepIndex(ghSteps, "Publish attested GitHub release")
-	if !(createIdx < attestRelIdx && attestRelIdx < verifyRelIdx && verifyRelIdx < publishRelIdx) {
+	if createIdx >= attestRelIdx || attestRelIdx >= verifyRelIdx || verifyRelIdx >= publishRelIdx {
 		t.Errorf("publish-github-release step order invalid: create=%d attest=%d verify=%d publish=%d", createIdx, attestRelIdx, verifyRelIdx, publishRelIdx)
 	}
 
