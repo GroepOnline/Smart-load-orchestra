@@ -16,6 +16,71 @@ type jobAttemptSummary struct {
 	ID string `json:"id"`
 }
 
+func extractJobAction(args []string) (string, []string, bool) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return "", nil, false
+		}
+		if strings.HasPrefix(arg, "-") {
+			if !strings.Contains(arg, "=") && jobFlagTakesValue(arg) && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		if arg == "list" || arg == "cancel" || arg == "retry" || arg == "attempts" {
+			remaining := make([]string, 0, len(args)-1)
+			remaining = append(remaining, args[:i]...)
+			remaining = append(remaining, args[i+1:]...)
+			return arg, remaining, true
+		}
+		return "", nil, false
+	}
+	return "", nil, false
+}
+
+func jobFlagTakesValue(flag string) bool {
+	switch flag {
+	case "--endpoint", "--idempotency-key", "--expected-dispatch-mode",
+		"--state", "--tenant-id", "--repository-id", "--pool-id", "--cursor", "--limit":
+		return true
+	default:
+		return false
+	}
+}
+
+func jobUsage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  chef-cli job <jobId> [--endpoint <url>]
+  chef-cli job list [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
+  chef-cli job attempts <jobId> [--cursor <cursor>] [--endpoint <url>]
+  chef-cli job cancel <jobId> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
+  chef-cli job retry <jobId> [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
+`)
+}
+
+func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		jobUsage(stderr)
+		return fmt.Errorf("job requires a subcommand or job id")
+	}
+	if action, remaining, ok := extractJobAction(args); ok {
+		switch action {
+		case "list":
+			return jobListCmd(ctx, remaining, stdout, stderr)
+		case "attempts":
+			return jobAttemptsCmd(ctx, remaining, stdout, stderr)
+		default:
+			return jobActionCmd(ctx, action, remaining, stdout, stderr)
+		}
+	}
+	if hasCommandHelpArg(args, jobFlagTakesValue) {
+		jobUsage(stdout)
+		return nil
+	}
+	return idGetCmd("job", "/v1/control/jobs/{id}")(ctx, args, stdin, stdout, stderr)
+}
+
 type jobAttemptsPage struct {
 	Items      []jobAttemptSummary `json:"items"`
 	NextCursor string              `json:"next_cursor,omitempty"`
