@@ -16,7 +16,6 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -88,8 +87,15 @@ type SnapshotEmitter struct {
 	retryPolicy      RetryPolicy
 	client           httpDoer
 	now              func() time.Time
-	pushMu           sync.Mutex
+	pushGate         chan struct{}
 	lastSeq          atomic.Int64
+}
+
+type validatedSnapshotConfig struct {
+	endpoint    string
+	provider    string
+	scopeKey    string
+	maxAttempts int
 }
 
 // NewSnapshotEmitter builds a SnapshotEmitter. When cfg.Enabled is false, the
@@ -98,7 +104,7 @@ func NewSnapshotEmitter(cfg SnapshotEmitterConfig) (*SnapshotEmitter, error) {
 	if !cfg.Enabled {
 		return &SnapshotEmitter{enabled: false}, nil
 	}
-	provider, scopeKey, maxAttempts, err := validateSnapshotEmitterConfig(cfg)
+	validated, err := validateSnapshotEmitterConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -114,40 +120,42 @@ func NewSnapshotEmitter(cfg SnapshotEmitterConfig) (*SnapshotEmitter, error) {
 
 	return &SnapshotEmitter{
 		enabled:          true,
-		endpoint:         strings.TrimSpace(cfg.Endpoint),
-		provider:         provider,
-		scopeKey:         scopeKey,
+		endpoint:         validated.endpoint,
+		provider:         validated.provider,
+		scopeKey:         validated.scopeKey,
 		secretFiles:      append([]string(nil), cfg.SecretFiles...),
 		secrets:          append([]string(nil), cfg.Secrets...),
 		secretResolver:   cfg.SecretResolver,
 		freshnessSeconds: cfg.FreshnessSeconds,
-		maxAttempts:      maxAttempts,
+		maxAttempts:      validated.maxAttempts,
 		retryPolicy:      cfg.RetryPolicy,
 		client:           client,
 		now:              nowFn,
+		pushGate:         make(chan struct{}, 1),
 	}, nil
 }
 
-func validateSnapshotEmitterConfig(cfg SnapshotEmitterConfig) (string, string, int, error) {
-	if !validSnapshotEndpoint(cfg.Endpoint, cfg.AllowInsecureLoopback) {
-		return "", "", 0, fmt.Errorf("webhook: invalid snapshot push endpoint")
+func validateSnapshotEmitterConfig(cfg SnapshotEmitterConfig) (validatedSnapshotConfig, error) {
+	endpoint := strings.TrimSpace(cfg.Endpoint)
+	if !validSnapshotEndpoint(endpoint, cfg.AllowInsecureLoopback) {
+		return validatedSnapshotConfig{}, fmt.Errorf("webhook: invalid snapshot push endpoint")
 	}
 	provider := strings.TrimSpace(cfg.Provider)
 	if provider == "" {
-		return "", "", 0, fmt.Errorf("webhook: snapshot provider slug is required")
+		return validatedSnapshotConfig{}, fmt.Errorf("webhook: snapshot provider slug is required")
 	}
 	scopeKey := strings.TrimSpace(cfg.ScopeKey)
 	if scopeKey == "" {
-		return "", "", 0, fmt.Errorf("webhook: snapshot scope_key is required")
+		return validatedSnapshotConfig{}, fmt.Errorf("webhook: snapshot scope_key is required")
 	}
 	if len(cfg.SecretFiles) == 0 && len(cfg.Secrets) == 0 && cfg.SecretResolver == nil {
-		return "", "", 0, fmt.Errorf("webhook: at least one signing secret source is required")
+		return validatedSnapshotConfig{}, fmt.Errorf("webhook: at least one signing secret source is required")
 	}
 	if cfg.Timeout <= 0 {
-		return "", "", 0, fmt.Errorf("webhook: snapshot push timeout must be positive")
+		return validatedSnapshotConfig{}, fmt.Errorf("webhook: snapshot push timeout must be positive")
 	}
 	if cfg.FreshnessSeconds < 0 {
-		return "", "", 0, fmt.Errorf("webhook: freshness_seconds must be non-negative")
+		return validatedSnapshotConfig{}, fmt.Errorf("webhook: freshness_seconds must be non-negative")
 	}
 	maxAttempts := cfg.MaxAttempts
 	if maxAttempts <= 0 {
@@ -155,10 +163,15 @@ func validateSnapshotEmitterConfig(cfg SnapshotEmitterConfig) (string, string, i
 	}
 	if maxAttempts > 1 && cfg.RetryPolicy.enabled() {
 		if err := cfg.RetryPolicy.Validate(); err != nil {
-			return "", "", 0, err
+			return validatedSnapshotConfig{}, err
 		}
 	}
-	return provider, scopeKey, maxAttempts, nil
+	return validatedSnapshotConfig{
+		endpoint:    endpoint,
+		provider:    provider,
+		scopeKey:    scopeKey,
+		maxAttempts: maxAttempts,
+	}, nil
 }
 
 func resolveSnapshotHTTPClient(cfg SnapshotEmitterConfig) (httpDoer, error) {
@@ -229,11 +242,10 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 		return SnapshotPushResult{Err: err}, err
 	}
 
-	e.pushMu.Lock()
-	defer e.pushMu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := e.acquirePushSlot(ctx); err != nil {
 		return SnapshotPushResult{Err: err}, err
 	}
+	defer e.releasePushSlot()
 
 	observedAt := e.now().UTC()
 	seqID := e.nextSequenceID(observedAt)
@@ -270,6 +282,24 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 		}
 	}
 	return lastResult, lastResult.Err
+}
+
+func (e *SnapshotEmitter) acquirePushSlot(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+	}
+	select {
+	case e.pushGate <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (e *SnapshotEmitter) releasePushSlot() {
+	<-e.pushGate
 }
 
 func (e *SnapshotEmitter) deliverAttempt(
