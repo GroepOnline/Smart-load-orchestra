@@ -216,8 +216,12 @@ func TestExchangeTokenHonorsTimeoutOnHangingServer(t *testing.T) {
 		t.Fatalf("NewOAuthTokenSource: %v", err)
 	}
 	start := time.Now()
-	if _, err := src.ExchangeToken(context.Background(), TokenExchangeRequest{SubjectToken: "sub-tok"}); err == nil {
+	_, err = src.ExchangeToken(context.Background(), TokenExchangeRequest{SubjectToken: "sub-tok"})
+	if err == nil {
 		t.Fatal("expected timeout error from hanging token endpoint, got nil")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected errors.Is(err, context.DeadlineExceeded), got %v", err)
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("ExchangeToken did not honor configured timeout: took %v", elapsed)
@@ -371,6 +375,102 @@ func TestExchangeTokenAllowsMissingExpiresInAndRejectsNonPositive(t *testing.T) 
 			if exErr == nil {
 				t.Fatalf("expected error for expires_in=%v, got nil", badVal)
 			}
+		}
+	})
+}
+
+func TestExchangeTokenTrimsFieldsAndRedactsWhitespacePaddedTokens(t *testing.T) {
+	var gotSubType, gotActorType, gotResource, gotSub, gotActor string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "bad form", http.StatusBadRequest)
+			return
+		}
+		gotSub = r.Form.Get("subject_token")
+		gotSubType = r.Form.Get("subject_token_type")
+		gotActor = r.Form.Get("actor_token")
+		gotActorType = r.Form.Get("actor_token_type")
+		gotResource = r.Form.Get("resource")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error":        "rejected sub-secret-val actor-secret-val echoed-access-val",
+			"access_token": "  echoed-access-val  ",
+		})
+	}))
+	defer srv.Close()
+
+	src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+		TokenURL:     srv.URL + "/oauth/token",
+		ClientID:     "svc-orchestra",
+		ClientSecret: "secret-123",
+		Resource:     "https://default-resource.example.com",
+	})
+	if err != nil {
+		t.Fatalf("NewOAuthTokenSource: %v", err)
+	}
+	_, exErr := src.ExchangeToken(context.Background(), TokenExchangeRequest{
+		SubjectToken:     "  sub-secret-val \n",
+		SubjectTokenType: "   ",
+		ActorToken:       "\t actor-secret-val  ",
+		ActorTokenType:   "  \t ",
+		Resource:         "   ",
+	})
+	if exErr == nil {
+		t.Fatal("expected HTTP 400 error, got nil")
+	}
+	if gotSub != "sub-secret-val" || gotActor != "actor-secret-val" {
+		t.Fatalf("expected trimmed tokens in form, got sub=%q actor=%q", gotSub, gotActor)
+	}
+	if gotSubType != AccessTokenType || gotActorType != AccessTokenType {
+		t.Fatalf("expected default token types for whitespace-only inputs, got subType=%q actorType=%q", gotSubType, gotActorType)
+	}
+	if gotResource != "https://default-resource.example.com" {
+		t.Fatalf("expected fallback s.resource for whitespace-only Resource, got %q", gotResource)
+	}
+	for _, secret := range []string{"sub-secret-val", "actor-secret-val", "echoed-access-val"} {
+		if strings.Contains(exErr.Error(), secret) {
+			t.Fatalf("expected %q redacted from error %q", secret, exErr.Error())
+		}
+	}
+}
+
+func TestTokenExchangeAndClientCredentialsPreserveWrappedCauses(t *testing.T) {
+	t.Run("ExchangeToken preserves context.Canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+			TokenURL:     "https://auth.example.com/oauth/token",
+			ClientID:     "svc-orchestra",
+			ClientSecret: "secret-123",
+		})
+		if err != nil {
+			t.Fatalf("NewOAuthTokenSource: %v", err)
+		}
+		_, exErr := src.ExchangeToken(ctx, TokenExchangeRequest{SubjectToken: "sub-tok"})
+		if !errors.Is(exErr, context.Canceled) {
+			t.Fatalf("expected errors.Is(err, context.Canceled), got %v", exErr)
+		}
+	})
+
+	t.Run("client_credentials preserves signing cause", func(t *testing.T) {
+		ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatalf("generate ec key: %v", err)
+		}
+		errEntropy := errors.New("rng down")
+		src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+			TokenURL:   "https://auth.example.com/oauth/token",
+			ClientID:   "svc-orchestra",
+			PrivateKey: ecKey,
+			Rand:       failingRandReader{err: errEntropy},
+		})
+		if err != nil {
+			t.Fatalf("NewOAuthTokenSource: %v", err)
+		}
+		_, tokErr := src.Token(context.Background())
+		if !errors.Is(tokErr, errEntropy) {
+			t.Fatalf("expected errors.Is(err, errEntropy), got %v", tokErr)
 		}
 	})
 }

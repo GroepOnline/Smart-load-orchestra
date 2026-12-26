@@ -487,7 +487,7 @@ func (s *OAuthTokenSource) parseTokenResponseWithType(statusCode int, raw []byte
 	decodeErr := json.Unmarshal(raw, &parsed)
 	if statusCode < 200 || statusCode >= 300 {
 		if decodeErr == nil && parsed.Error != "" {
-			return "", "", 0, fmt.Errorf("auth: oauth token endpoint returned HTTP %d (%s)", statusCode, s.redactExchange(parsed.Error, assertion, parsed.AccessToken))
+			return "", "", 0, fmt.Errorf("auth: oauth token endpoint returned HTTP %d (%s)", statusCode, s.redactExchange(parsed.Error, assertion, strings.TrimSpace(parsed.AccessToken)))
 		}
 		return "", "", 0, fmt.Errorf("auth: oauth token endpoint returned HTTP %d", statusCode)
 	}
@@ -600,7 +600,7 @@ func DoWithAuthRetry(
 			return nil, "", err
 		}
 	}
-	req, err := buildReq(token)
+	req, err := buildAuthRetryRequest(ts, token, buildReq)
 	if err != nil {
 		return nil, token, err
 	}
@@ -615,7 +615,7 @@ func DoWithAuthRetry(
 	if err != nil {
 		return nil, token, err
 	}
-	retryReq, err := buildReq(refreshed)
+	retryReq, err := buildAuthRetryRequest(ts, refreshed, buildReq)
 	if err != nil {
 		return nil, refreshed, err
 	}

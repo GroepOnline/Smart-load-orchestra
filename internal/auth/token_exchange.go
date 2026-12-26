@@ -56,17 +56,33 @@ type tokenExchangeResponse struct {
 // client_credentials) and optional DPoP proof header with single-retry
 // DPoP-Nonce challenge handling.
 func (s *OAuthTokenSource) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (TokenExchangeResult, error) {
-	subjectToken := strings.TrimSpace(req.SubjectToken)
-	if subjectToken == "" {
+	req = normalizeTokenExchangeRequest(req)
+	if req.SubjectToken == "" {
 		return TokenExchangeResult{}, errors.New("auth: token exchange requires subject_token")
 	}
-	exchangeCtx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
+	exchangeCtx := ctx
+	if s.timeout > 0 {
+		var cancel context.CancelFunc
+		exchangeCtx, cancel = context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+	}
 	res, nonce, err := s.doTokenExchange(exchangeCtx, req, "")
 	if err != nil && nonce != "" && s.dpopSigner != nil {
 		res, _, err = s.doTokenExchange(exchangeCtx, req, nonce)
 	}
 	return res, err
+}
+
+func normalizeTokenExchangeRequest(req TokenExchangeRequest) TokenExchangeRequest {
+	return TokenExchangeRequest{
+		SubjectToken:     strings.TrimSpace(req.SubjectToken),
+		SubjectTokenType: strings.TrimSpace(req.SubjectTokenType),
+		ActorToken:       strings.TrimSpace(req.ActorToken),
+		ActorTokenType:   strings.TrimSpace(req.ActorTokenType),
+		Resource:         strings.TrimSpace(req.Resource),
+		Audience:         strings.TrimSpace(req.Audience),
+		Scope:            strings.TrimSpace(req.Scope),
+	}
 }
 
 func (s *OAuthTokenSource) doTokenExchange(ctx context.Context, exReq TokenExchangeRequest, dpopNonce string) (TokenExchangeResult, string, error) {
@@ -76,7 +92,10 @@ func (s *OAuthTokenSource) doTokenExchange(ctx context.Context, exReq TokenExcha
 	}
 	res, err := s.client.Do(req)
 	if err != nil {
-		return TokenExchangeResult{}, "", fmt.Errorf("auth: token exchange request failed: %s", s.redactTokenExchange(err.Error(), assertion, exReq.SubjectToken, exReq.ActorToken, ""))
+		return TokenExchangeResult{}, "", &redactedError{
+			msg:   fmt.Sprintf("auth: token exchange request failed: %s", s.redactTokenExchange(err.Error(), assertion, exReq.SubjectToken, exReq.ActorToken, "")),
+			cause: err,
+		}
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
@@ -84,7 +103,10 @@ func (s *OAuthTokenSource) doTokenExchange(ctx context.Context, exReq TokenExcha
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, s.maxBodyBytes+1))
 	if err != nil {
-		return TokenExchangeResult{}, "", fmt.Errorf("auth: read token exchange response: %s", s.redactTokenExchange(err.Error(), assertion, exReq.SubjectToken, exReq.ActorToken, ""))
+		return TokenExchangeResult{}, "", &redactedError{
+			msg:   fmt.Sprintf("auth: read token exchange response: %s", s.redactTokenExchange(err.Error(), assertion, exReq.SubjectToken, exReq.ActorToken, "")),
+			cause: err,
+		}
 	}
 	if int64(len(raw)) > s.maxBodyBytes {
 		return TokenExchangeResult{}, "", errors.New("auth: oauth token response exceeds configured byte limit")
@@ -95,21 +117,21 @@ func (s *OAuthTokenSource) doTokenExchange(ctx context.Context, exReq TokenExcha
 func (s *OAuthTokenSource) buildTokenExchangeForm(exReq TokenExchangeRequest) url.Values {
 	form := url.Values{
 		"grant_type":         {TokenExchangeGrantType},
-		"subject_token":      {strings.TrimSpace(exReq.SubjectToken)},
+		"subject_token":      {exReq.SubjectToken},
 		"subject_token_type": {firstNonEmpty(exReq.SubjectTokenType, AccessTokenType)},
 	}
-	if actor := strings.TrimSpace(exReq.ActorToken); actor != "" {
-		form.Set("actor_token", actor)
+	if exReq.ActorToken != "" {
+		form.Set("actor_token", exReq.ActorToken)
 		form.Set("actor_token_type", firstNonEmpty(exReq.ActorTokenType, AccessTokenType))
 	}
 	if resource := firstNonEmpty(exReq.Resource, s.resource); resource != "" {
 		form.Set("resource", resource)
 	}
-	if aud := strings.TrimSpace(exReq.Audience); aud != "" {
-		form.Set("audience", aud)
+	if exReq.Audience != "" {
+		form.Set("audience", exReq.Audience)
 	}
-	if scope := strings.TrimSpace(exReq.Scope); scope != "" {
-		form.Set("scope", scope)
+	if exReq.Scope != "" {
+		form.Set("scope", exReq.Scope)
 	}
 	return form
 }
@@ -117,13 +139,14 @@ func (s *OAuthTokenSource) buildTokenExchangeForm(exReq TokenExchangeRequest) ur
 func (s *OAuthTokenSource) parseTokenExchangeResponse(res *http.Response, raw []byte, assertion string, exReq TokenExchangeRequest) (TokenExchangeResult, string, error) {
 	var parsed tokenExchangeResponse
 	decodeErr := json.Unmarshal(raw, &parsed)
+	tok := strings.TrimSpace(parsed.AccessToken)
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		if decodeErr == nil {
 			if nextNonce, ok := extractDPoPNonceChallenge(res, parsed.Error); ok {
 				return TokenExchangeResult{}, nextNonce, errors.New("auth: oauth token endpoint requested DPoP-Nonce")
 			}
 			if parsed.Error != "" {
-				return TokenExchangeResult{}, "", fmt.Errorf("auth: token exchange returned HTTP %d (%s)", res.StatusCode, s.redactTokenExchange(parsed.Error, assertion, exReq.SubjectToken, exReq.ActorToken, parsed.AccessToken))
+				return TokenExchangeResult{}, "", fmt.Errorf("auth: token exchange returned HTTP %d (%s)", res.StatusCode, s.redactTokenExchange(parsed.Error, assertion, exReq.SubjectToken, exReq.ActorToken, tok))
 			}
 		}
 		return TokenExchangeResult{}, "", fmt.Errorf("auth: token exchange returned HTTP %d", res.StatusCode)
@@ -131,7 +154,6 @@ func (s *OAuthTokenSource) parseTokenExchangeResponse(res *http.Response, raw []
 	if decodeErr != nil {
 		return TokenExchangeResult{}, "", errors.New("auth: malformed token exchange response")
 	}
-	tok := strings.TrimSpace(parsed.AccessToken)
 	if tok == "" {
 		return TokenExchangeResult{}, "", errors.New("auth: token exchange response missing access_token")
 	}
@@ -147,8 +169,8 @@ func (s *OAuthTokenSource) parseTokenExchangeResponse(res *http.Response, raw []
 	s.mu.Unlock()
 	return TokenExchangeResult{
 		AccessToken:     tok,
-		TokenType:       firstNonEmpty(parsed.TokenType, "Bearer"),
-		IssuedTokenType: firstNonEmpty(parsed.IssuedTokenType, AccessTokenType),
+		TokenType:       firstNonEmpty(strings.TrimSpace(parsed.TokenType), "Bearer"),
+		IssuedTokenType: firstNonEmpty(strings.TrimSpace(parsed.IssuedTokenType), AccessTokenType),
 		ExpiresIn:       expiresIn,
 		Scope:           strings.TrimSpace(parsed.Scope),
 	}, "", nil
@@ -193,7 +215,10 @@ func (s *OAuthTokenSource) doClientCredentialsExchange(ctx context.Context, dpop
 	}
 	res, err := s.client.Do(req)
 	if err != nil {
-		return "", "", 0, "", fmt.Errorf("auth: oauth token request failed: %s", s.redactExchange(err.Error(), assertion, ""))
+		return "", "", 0, "", &redactedError{
+			msg:   fmt.Sprintf("auth: oauth token request failed: %s", s.redactExchange(err.Error(), assertion, "")),
+			cause: err,
+		}
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
@@ -201,7 +226,10 @@ func (s *OAuthTokenSource) doClientCredentialsExchange(ctx context.Context, dpop
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, s.maxBodyBytes+1))
 	if err != nil {
-		return "", "", 0, "", fmt.Errorf("auth: read oauth token response: %s", s.redactExchange(err.Error(), assertion, ""))
+		return "", "", 0, "", &redactedError{
+			msg:   fmt.Sprintf("auth: read oauth token response: %s", s.redactExchange(err.Error(), assertion, "")),
+			cause: err,
+		}
 	}
 	if int64(len(raw)) > s.maxBodyBytes {
 		return "", "", 0, "", errors.New("auth: oauth token response exceeds configured byte limit")
@@ -235,7 +263,10 @@ func (s *OAuthTokenSource) buildFormTokenRequest(ctx context.Context, form url.V
 		var err error
 		assertion, err = signClientAssertion(s.signer, s.keyID, s.clientID, s.audience, s.clock(), s.assertionTTL, s.rng)
 		if err != nil {
-			return nil, "", fmt.Errorf("auth: sign client assertion: %s", s.redactExchange(err.Error(), "", ""))
+			return nil, "", &redactedError{
+				msg:   fmt.Sprintf("auth: sign client assertion: %s", s.redactExchange(err.Error(), "", "")),
+				cause: err,
+			}
 		}
 		form.Set("client_id", s.clientID)
 		form.Set("client_assertion_type", jwtBearerAssertionType)
@@ -246,7 +277,10 @@ func (s *OAuthTokenSource) buildFormTokenRequest(ctx context.Context, form url.V
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, "", fmt.Errorf("auth: build oauth token request: %s", s.redactExchange(err.Error(), assertion, ""))
+		return nil, "", &redactedError{
+			msg:   fmt.Sprintf("auth: build oauth token request: %s", s.redactExchange(err.Error(), assertion, "")),
+			cause: err,
+		}
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
