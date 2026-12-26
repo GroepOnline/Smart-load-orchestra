@@ -33,6 +33,10 @@
     "internal/runtime/runner.go": 874,
     "internal/storage/presign.go": 630,
     "internal/telemetryapi/service.go": 711,
+    "scripts/verify-gate.sh": 557,
+    "tests/conformance/checks.go": 812,
+    "tests/conformance/mock.go": 987,
+    "tests/integration/harness/harness.go": 668,
     "tools/verify-manifest/main.go": 813
   }
 }
