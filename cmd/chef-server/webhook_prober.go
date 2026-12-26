@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
+)
+
+type dispatcherWebhookProber struct {
+	dispatcher *webhook.SubscriptionDispatcher
+}
+
+func (p *dispatcherWebhookProber) ProbeWebhook(ctx context.Context, sub domain.WebhookDestination, deliveryID string, payload []byte) (controlsvc.WebhookProbeResult, error) {
+	start := time.Now()
+	res := p.dispatcher.Probe(ctx, webhook.Delivery{
+		ID:         deliveryID,
+		Endpoint:   sub.Endpoint,
+		EventType:  webhook.PingEventType,
+		Payload:    payload,
+		SecretRefs: sub.SecretRefs,
+	})
+	out := controlsvc.WebhookProbeResult{
+		DeliveryID:      deliveryID,
+		EventType:       webhook.PingEventType,
+		OK:              res.OK,
+		StatusCode:      res.StatusCode,
+		LatencyMS:       max(time.Since(start).Milliseconds(), 0),
+		Retryable:       res.Retryable,
+		ResponseSnippet: res.ResponseSnippet,
+	}
+	if res.Err != nil {
+		out.Error = strings.TrimSpace(res.Err.Error())
+	}
+	return out, nil
+}
+
+func buildControlWebhookProber(cfg controlPlaneFile, entities *redisstore.EntityStore, pin redisstore.SlotClientProvider, writePin redisstore.Pin) (controlsvc.WebhookProber, io.Closer, error) {
+	authResolver, err := auth.NewResolver(auth.ResolverConfig{
+		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
+		MaxSecretBytes: cfg.SecretMaxBytes,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	resolver, err := webhook.NewEntitySecretResolver(entities, authResolver, cfg.WebhookSecretBinding)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
+	dispatcher, err := webhook.NewSubscriptionDispatcher(version, resolver, pin, writePin, time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
+	return &dispatcherWebhookProber{dispatcher: dispatcher}, authResolver, nil
+}
+
+func closeQuietly(c io.Closer) {
+	if c != nil {
+		_ = c.Close()
+	}
+}
+
+func applyControlPlaneRuntime(handlers *planeHandlers, runtime *controlPlaneRuntime) {
+	handlers.control = runtime.handler
+	handlers.controlService = runtime.service
+	handlers.controlMaintenanceInterval = runtime.maintenanceInterval
+	handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
+	if runtime.closer != nil {
+		handlers.closers = append(handlers.closers, runtime.closer)
+	}
+}
+
+func buildControlPlaneApprovalRequired(actions []string) map[domain.ApprovalAction]bool {
+	required := make(map[domain.ApprovalAction]bool, len(actions))
+	for _, action := range actions {
+		required[domain.ApprovalAction(action)] = true
+	}
+	return required
+}

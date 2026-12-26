@@ -1,0 +1,11 @@
+{
+  "event_type": "group.removed",
+  "event_id": "id_236a039c-2fc2-4999-8d63-48de4abbd4c7",
+  "approval_id": "grp_lifecycle_1",
+  "plane": "internal",
+  "environment": "production",
+  "actor_id": "admin_1",
+  "group_id": "grp_lifecycle_1",
+  "reason": "Deprecated group",
+  "dispatched_at": "2026-06-01T12:06:00.000Z"
+}

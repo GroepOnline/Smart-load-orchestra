@@ -3930,6 +3930,50 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/webhooks/out/{id}/test:
+    post:
+      operationId: TestWebhookDestination
+      summary: Test Webhook Destination
+      description: Send a synchronous signed webhook.ping probe to an outbound webhook destination without writing to the dead-letter queue.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookTestResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/systems/{id}/pause:
     post:
       operationId: PauseSystem
@@ -7785,6 +7829,38 @@ components:
         - endpoint
         - secret_refs
         - event_types
+      additionalProperties: false
+    WebhookTestResult:
+      description: Outcome of a synchronous outbound webhook test ping delivery.
+      type: object
+      properties:
+        delivery_id:
+          type: string
+          minLength: 1
+        event_type:
+          const: webhook.ping
+          type: string
+        ok:
+          type: boolean
+        status_code:
+          type: integer
+          minimum: 0
+        latency_ms:
+          type: integer
+          minimum: 0
+        retryable:
+          type: boolean
+        error:
+          type: string
+        response_snippet:
+          type: string
+      required:
+        - delivery_id
+        - event_type
+        - ok
+        - status_code
+        - latency_ms
+        - retryable
       additionalProperties: false
   responses:
     BadRequest:
