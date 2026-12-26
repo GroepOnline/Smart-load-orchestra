@@ -226,27 +226,8 @@ func findYAMLMappingKey(root *yaml.Node, key string) (*yaml.Node, bool) {
 	return nil, false
 }
 
-func loadPolicy(path string) (ilb.PolicyConfig, string, error) {
-	if strings.TrimSpace(path) == "" {
-		return ilbsim.DefaultPolicy(), "default", nil
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return ilb.PolicyConfig{}, "", fmt.Errorf("read policy %s: %w", path, err)
-	}
-	dto, err := decodePolicyBytes(path, raw)
-	if err != nil {
-		return ilb.PolicyConfig{}, "", err
-	}
-	pol, err := dto.toPolicyConfig()
-	if err != nil {
-		return ilb.PolicyConfig{}, "", err
-	}
-	return pol, filepath.ToSlash(path), nil
-}
-
-func policyDigest(pol ilb.PolicyConfig) (string, error) {
-	canon := canonicalPolicy{
+func toCanonicalPolicy(pol ilb.PolicyConfig) canonicalPolicy {
+	return canonicalPolicy{
 		EWMADecay:     pol.EWMADecay,
 		PeakDecay:     pol.PeakDecay,
 		UCB1Mu:        pol.UCB1Mu,
@@ -276,10 +257,49 @@ func policyDigest(pol ilb.PolicyConfig) (string, error) {
 		SourceClassCaps:         pol.SourceClassCaps,
 		MinEstimatedUnits:       pol.MinEstimatedUnits,
 	}
-	encoded, err := json.Marshal(canon)
+}
+
+func loadPolicy(path string) (ilb.PolicyConfig, string, error) {
+	if strings.TrimSpace(path) == "" {
+		return ilbsim.DefaultPolicy(), "default", nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ilb.PolicyConfig{}, "", fmt.Errorf("read policy %s: %w", path, err)
+	}
+	dto, err := decodePolicyBytes(path, raw)
+	if err != nil {
+		return ilb.PolicyConfig{}, "", err
+	}
+	pol, err := dto.toPolicyConfig()
+	if err != nil {
+		return ilb.PolicyConfig{}, "", err
+	}
+	return pol, filepath.ToSlash(path), nil
+}
+
+func policyDigest(pol ilb.PolicyConfig) (string, error) {
+	encoded, err := json.Marshal(toCanonicalPolicy(pol))
 	if err != nil {
 		return "", fmt.Errorf("marshal canonical policy: %w", err)
 	}
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+func writePolicyJSON(path string, pol ilb.PolicyConfig) error {
+	encoded, err := json.MarshalIndent(toCanonicalPolicy(pol), "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal policy %s: %w", path, err)
+	}
+	encoded = append(encoded, '\n')
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+			return fmt.Errorf("create policy directory %s: %w", dir, mkErr)
+		}
+	}
+	if err := os.WriteFile(path, encoded, 0o644); err != nil {
+		return fmt.Errorf("write policy %s: %w", path, err)
+	}
+	return nil
 }
