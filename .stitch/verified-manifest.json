@@ -5,71 +5,39 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "4395769f1455372af485f59dbdfd6a7243acb213",
-  "base_tree_sha": "ad864ed05e0fdaf8ed669f84f4009d8355a5e0fd",
-  "diff_digest_sha256": "812af28ab5cc7e53cd76e175e32755f484e96e95835b7128ac9d1b2f36f028a8",
+  "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
+  "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
+  "diff_digest_sha256": "426e50531d296144709c01c2c07224b623c307910ea05021a07c8f17aa801543",
   "checks": [
-    "check-file-budgets",
+    "domain-proof",
     "go-build",
     "go-test-race",
     "go-vet",
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/runtime/lease_supervisor.go",
+      "path": ".github/workflows/hygiene.yml",
       "status": "M",
-      "sha256": "a4cf3aa69212a4f1af1c1235ae0b4a9dffe5c05f5fa386ab650adaf6ca4bba99"
+      "sha256": "43bc1167e70a90aa5664a3b12661ee82a91947635fc7b8dc9b397e58c3044388"
     },
     {
-      "path": "internal/runtime/lease_supervisor_test.go",
+      "path": ".github/workflows/sync-linear-notion.yml",
       "status": "M",
-      "sha256": "34d1789ded9a51ab6046d47c141fc545f68e1b604af29aa025561a20e185ff05"
+      "sha256": "76df146753f8ee491e1f2acda6daf8612bae8429557cf9827ed6dc84b2165bdd"
     },
     {
-      "path": "internal/runtime/materialize.go",
+      "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "24b0701e82ed4a5735eb99501cd40dd00d880f58c283ef450643f7270df2b692"
+      "sha256": "a8594666cba54d6aba0b705e06ae3fdd458291f9a3f32a94e0ab142fdb7d2c79"
     },
     {
-      "path": "internal/runtime/materialize_interruption_test.go",
+      "path": "tools/cmd/slo-tool/workflow_contract_test.go",
       "status": "M",
-      "sha256": "b89139a47b7d9553906fe1fb58a142bd91b4ab6f4c23effd654592073c88d2ff"
-    },
-    {
-      "path": "internal/runtime/prepare.go",
-      "status": "M",
-      "sha256": "3966724339253eddef0439a49f58c60697f121d62a942cc92eabcf89f5784f54"
-    },
-    {
-      "path": "internal/runtime/prepare_test.go",
-      "status": "M",
-      "sha256": "932fa375176d6241e902b370c97c095402b08f9fc0a288b1c8569a1e4b57e5e3"
-    },
-    {
-      "path": "internal/runtime/procgroup_other.go",
-      "status": "M",
-      "sha256": "11ae4cf2e5a18ed57c306f168e2d7b7d87c157d92bc48a088d2146a7f1d9cdb0"
-    },
-    {
-      "path": "internal/runtime/procgroup_unix.go",
-      "status": "M",
-      "sha256": "e0adc7646774ac708a34f60e0013b4ec6e751e09ed8232b3dc2bd8d5e4c7d0de"
-    },
-    {
-      "path": "internal/runtime/runner.go",
-      "status": "M",
-      "sha256": "1bc656296166fcfeb2e8d278237cfd47192406f5abd265d5ac4b0772d24f62c0"
-    },
-    {
-      "path": "internal/runtime/runner_test.go",
-      "status": "M",
-      "sha256": "64742e106a61defc8d6dcf160f043b3f159a16b056f664a2a20f2c8d027d88ce"
-    },
-    {
-      "path": "tools/check-file-budgets/baseline.json",
-      "status": "M",
-      "sha256": "85a207f7b9c84eedb3f15a7f17207aeea426aae2d6a460d3c034f73e998b6380"
+      "sha256": "ff6cb489147cb34f5a9da76f19b611bb86651b58c04a84817723ad0cdc455d7b"
     }
   ],
   "proof_artifacts": [
