@@ -628,6 +628,100 @@ func TestRawJSONPayloadPreservedWithoutRemarshal(t *testing.T) {
 	}
 }
 
+func TestEventHubStreamIDNumericOrderAcrossDigitBoundary(t *testing.T) {
+	if got := compareEventIDs("1700000000000-10", "1700000000000-9"); got <= 0 {
+		t.Fatalf("compareEventIDs(-10, -9) = %d, want > 0", got)
+	}
+	if got := compareEventIDs("1700000000000-9", "1700000000000-10"); got >= 0 {
+		t.Fatalf("compareEventIDs(-9, -10) = %d, want < 0", got)
+	}
+	if got := compareEventIDs("1700000000001-0", "1700000000000-99"); got <= 0 {
+		t.Fatalf("compareEventIDs(ms+1-0, ms-99) = %d, want > 0", got)
+	}
+	if got := compareEventIDs("1700000000000-10", "1700000000000-10"); got != 0 {
+		t.Fatalf("compareEventIDs(equal) = %d, want 0", got)
+	}
+	if got := compareEventIDs("evt_0002", "evt_0001"); got <= 0 {
+		t.Fatalf("compareEventIDs(evt_0002, evt_0001) = %d, want > 0", got)
+	}
+
+	entities := newCountingSyncEntities()
+	svc, err := NewService(Config{
+		PageLimit:              10,
+		TicketTTL:              time.Minute,
+		TicketTenant:           "telemetry",
+		StreamPollInterval:     time.Hour,
+		MutationIdempotencyTTL: time.Minute,
+		MaxBodyBytes:           1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 16)
+	defer func() { _ = hub.Close() }()
+
+	sub, _, err := hub.subscribeLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+
+	ids := []string{
+		"1700000000000-8",
+		"1700000000000-9",
+		"1700000000000-10",
+		"1700000000000-11",
+		"1700000000000-9", // duplicate/older: must be ignored
+		"1700000000001-0",
+	}
+	batch := make([]rawEvent, len(ids))
+	for i, id := range ids {
+		batch[i] = rawEvent{ID: id, Type: "stream.test", Raw: []byte(`{"id":"` + id + `","type":"stream.test"}`)}
+	}
+	hub.broadcastBatch(batch)
+
+	want := []string{
+		"1700000000000-8",
+		"1700000000000-9",
+		"1700000000000-10",
+		"1700000000000-11",
+		"1700000000001-0",
+	}
+	for i, wantID := range want {
+		select {
+		case msg := <-sub.ch:
+			if msg.event.ID != wantID {
+				t.Fatalf("event[%d] = %q, want %q", i, msg.event.ID, wantID)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for event[%d] (%q)", i, wantID)
+		}
+	}
+
+	// Verify ring reconnect from -9 returns -10, -11, and next-ms -0.
+	reSub, missed, ok, err := hub.trySubscribeFromRing("1700000000000-9")
+	if err != nil || !ok {
+		t.Fatalf("trySubscribeFromRing(-9) ok=%v err=%v, want ok=true err=nil", ok, err)
+	}
+	defer reSub.Unsubscribe()
+	wantMissed := []string{"1700000000000-10", "1700000000000-11", "1700000000001-0"}
+	if len(missed) != len(wantMissed) {
+		t.Fatalf("ring missed len = %d, want %d", len(missed), len(wantMissed))
+	}
+	for i, wantID := range wantMissed {
+		if missed[i].ID != wantID {
+			t.Fatalf("missed[%d] = %q, want %q", i, missed[i].ID, wantID)
+		}
+	}
+}
+
 func BenchmarkEventHub50Clients(b *testing.B) {
 	const (
 		numSSE       = 25

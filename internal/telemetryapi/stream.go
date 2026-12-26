@@ -1,10 +1,13 @@
 package telemetryapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -13,6 +16,40 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
+
+func parseStreamID(id string) (uint64, uint64, bool) {
+	msStr, seqStr, ok := strings.Cut(id, "-")
+	if !ok || msStr == "" || seqStr == "" {
+		return 0, 0, false
+	}
+	ms, err := strconv.ParseUint(msStr, 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	seq, err := strconv.ParseUint(seqStr, 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	return ms, seq, true
+}
+
+// compareEventIDs orders Valkey stream IDs (<ms>-<seq>) numerically by (ms, seq)
+// so sequence digit boundaries (e.g. -9 -> -10) sort monotonically, and falls
+// back to lexicographic ordering for ULID-prefixed entity IDs (evt_<ULID>).
+func compareEventIDs(a, b string) int {
+	if a == b {
+		return 0
+	}
+	if aMS, aSeq, aOK := parseStreamID(a); aOK {
+		if bMS, bSeq, bOK := parseStreamID(b); bOK {
+			if c := cmp.Compare(aMS, bMS); c != 0 {
+				return c
+			}
+			return cmp.Compare(aSeq, bSeq)
+		}
+	}
+	return cmp.Compare(a, b)
+}
 
 func writeEventSSE(w http.ResponseWriter, sse *telemetry.SSEFormatter, ev rawEvent) error {
 	return sse.WriteFrame(w, telemetry.Frame{ID: ev.ID, Event: ev.Type, Data: ev.Raw})
@@ -43,7 +80,7 @@ func writeSSEWithDeadline(rc *http.ResponseController, timeout time.Duration, wr
 
 func writeSSEBatch(w http.ResponseWriter, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string) (string, error) {
 	for _, ev := range items {
-		if ev.ID != "" && lastSentID != "" && ev.ID <= lastSentID {
+		if ev.ID != "" && lastSentID != "" && compareEventIDs(ev.ID, lastSentID) <= 0 {
 			continue
 		}
 		if err := writeEventSSE(w, sse, ev); err != nil {
@@ -234,7 +271,7 @@ func (t *transport) streamLiveSSE(
 				})
 				return
 			}
-			if msg.event.ID != "" && lastID != "" && msg.event.ID <= lastID {
+			if msg.event.ID != "" && lastID != "" && compareEventIDs(msg.event.ID, lastID) <= 0 {
 				continue
 			}
 			if err := writeSSEWithDeadline(rc, ioTimeout, func() error {
@@ -275,7 +312,7 @@ func writeTelemetryEvent(ctx context.Context, conn *websocket.Conn, ev rawEvent,
 
 func writeTelemetryBatch(ctx context.Context, conn *websocket.Conn, items []rawEvent, lastSentID string, timeout time.Duration) (string, error) {
 	for _, ev := range items {
-		if ev.ID != "" && lastSentID != "" && ev.ID <= lastSentID {
+		if ev.ID != "" && lastSentID != "" && compareEventIDs(ev.ID, lastSentID) <= 0 {
 			continue
 		}
 		if err := writeTelemetryEvent(ctx, conn, ev, timeout); err != nil {
@@ -383,7 +420,7 @@ func (t *transport) streamLiveWS(
 				}
 				return
 			}
-			if msg.event.ID != "" && lastID != "" && msg.event.ID <= lastID {
+			if msg.event.ID != "" && lastID != "" && compareEventIDs(msg.event.ID, lastID) <= 0 {
 				continue
 			}
 			if err := writeTelemetryEvent(ctx, conn, msg.event, ioTimeout); err != nil {

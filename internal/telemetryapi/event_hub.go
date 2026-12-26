@@ -240,13 +240,13 @@ func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, trun
 		if truncated {
 			h.ringOverflowed = true
 		}
-		if lastSentID != "" && lastSentID > h.tailCursor {
+		if lastSentID != "" && compareEventIDs(lastSentID, h.tailCursor) > 0 {
 			h.tailCursor = lastSentID
 		}
 		h.primed = true
 	}
 	var bridge []rawEvent
-	if h.tailCursor != "" && lastSentID < h.tailCursor {
+	if h.tailCursor != "" && compareEventIDs(lastSentID, h.tailCursor) < 0 {
 		missed, ok := h.ringAfterLocked(lastSentID)
 		if !ok {
 			return nil, nil, true, nil
@@ -300,11 +300,11 @@ func (h *eventHub) copyRingRangeLocked(fromSeq uint64) []rawEvent {
 	return out
 }
 
-// appendRingLocked appends ev to the ring buffer. Event IDs are fixed-width
-// ULID-prefixed strings (evt_<26-char ULID>) scanned via Valkey ZRANGE BYLEX,
-// so lexicographic comparison matches the exact store ordering.
+// appendRingLocked appends ev to the ring buffer, ignoring events whose ID is
+// at or before tailCursor using numeric (ms, seq) ordering for Valkey stream
+// IDs and lexicographic ordering for ULID-prefixed IDs.
 func (h *eventHub) appendRingLocked(ev rawEvent) bool {
-	if ev.ID != "" && h.tailCursor != "" && ev.ID <= h.tailCursor {
+	if ev.ID != "" && h.tailCursor != "" && compareEventIDs(ev.ID, h.tailCursor) <= 0 {
 		return false
 	}
 	capN := len(h.ring)
