@@ -5,32 +5,22 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "158c8b0c3ff3d6d3344c3d63f0b80bf198fcde8a",
-  "base_tree_sha": "013f8d6bd58e2235baddd0114b7299f44c57d7d8",
-  "diff_digest_sha256": "3dd5a55095149551a302e466846ee93f836681c2b4b35610561ed96bea4d51e8",
+  "base_sha": "82a41aa0621b60d8aa8bf42e9df3747b7418bf6e",
+  "base_tree_sha": "fe8d9e2f083dabb69eb1d17bae861040afdb64df",
+  "diff_digest_sha256": "bfec70ed4504eb53e5841637da2db45f94b805ed9320e40a8550f5b6d5fd4591",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
-    {
-      "path": ".github/workflows/hygiene.yml",
-      "status": "M",
-      "sha256": "43bc1167e70a90aa5664a3b12661ee82a91947635fc7b8dc9b397e58c3044388"
-    },
     {
       "path": ".github/workflows/sync-linear-notion.yml",
       "status": "M",
       "sha256": "dbceac19e6a8c595818094fc6b03d8f839377799ca6a1766e7765422b7d05e26"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
-      "status": "M",
-      "sha256": "7e3fbedf8374cfe0fc8c7ac717d687cb6655f52ae2e8048d5c6169a78fdad80a"
-    },
-    {
       "path": "tools/cmd/slo-tool/workflow_contract_test.go",
       "status": "M",
-      "sha256": "4a46ac8e02d417a4a84dcaff05751dc1fceb79cd170a10a622ce22ca6aaed481"
+      "sha256": "1921c53005817e354e6f4021c74b82c475907db070da1c213f5a7c7bbd77a44c"
     }
   ],
   "proof_artifacts": [
