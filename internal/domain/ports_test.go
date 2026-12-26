@@ -16,10 +16,7 @@ func (fakeClock) Now() time.Time { return t0 }
 var (
 	_ Clock              = fakeClock{}
 	_ EntityStore        = fakeStore{}
-	_ AttemptLeasePort   = fakeLease{}
 	_ ExclusiveLeasePort = fakeExclusive{}
-	_ BudgetPort         = fakeBudget{}
-	_ DurabilityPin      = fakePin{}
 	_ SchemaValidator    = fakeValidator{}
 	_ EventOutbox        = fakeOutbox{}
 )
@@ -44,19 +41,6 @@ func (fakeStore) Scan(context.Context, EntityKind, string, int) ([]json.RawMessa
 	return nil, "", nil
 }
 
-type fakeLease struct{}
-
-func (fakeLease) Claim(context.Context, string, string, string, int64, int64) (int64, error) {
-	return 0, nil
-}
-func (fakeLease) Renew(context.Context, string, string, int64, int64, int64) error { return nil }
-func (fakeLease) Complete(context.Context, string, string, int64, AttemptState, int64, int64) error {
-	return nil
-}
-func (fakeLease) ReapExpired(context.Context, string, int64, int64) ([]string, error) {
-	return nil, nil
-}
-
 type fakeExclusive struct{}
 
 func (fakeExclusive) Acquire(context.Context, string, string, int64, time.Time) (bool, error) {
@@ -69,23 +53,6 @@ func (fakeExclusive) Renew(context.Context, string, string, int64, time.Time) er
 func (fakeExclusive) Release(context.Context, string, string, int64) error          { return nil }
 func (fakeExclusive) ReapExpired(context.Context, time.Time, int64) (int64, error) {
 	return 0, nil
-}
-
-type fakeBudget struct{}
-
-func (fakeBudget) Reserve(context.Context, BudgetReservation, int64) error { return nil }
-func (fakeBudget) Release(context.Context, string, string, int64) error    { return nil }
-func (fakeBudget) Settle(context.Context, string, string, int64, int64) (bool, error) {
-	return false, nil
-}
-func (fakeBudget) ReapExpired(context.Context, string, int64, int64) ([]string, error) {
-	return nil, nil
-}
-
-type fakePin struct{}
-
-func (fakePin) Do(_ context.Context, _ string, fn func(context.Context) error) error {
-	return fn(context.Background())
 }
 
 type fakeValidator struct{}
@@ -102,14 +69,6 @@ func (fakeOutbox) Ack(context.Context, []string) error { return nil }
 
 func TestPortsContractsUsable(t *testing.T) {
 	ctx := context.Background()
-	var pin DurabilityPin = fakePin{}
-	called := false
-	if err := pin.Do(ctx, "{pool:x}", func(context.Context) error {
-		called = true
-		return nil
-	}); err != nil || !called {
-		t.Fatal("DurabilityPin.Do broken")
-	}
 	var outbox EventOutbox = fakeOutbox{}
 	if err := outbox.Append(ctx, Event{Type: "x"}); err != nil {
 		t.Fatal(err)

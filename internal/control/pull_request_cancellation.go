@@ -83,6 +83,45 @@ func validatePullRequestCancellationIdentity(repositoryID, pullNumber int64) err
 	return nil
 }
 
+func (s *Service) loadPullRequestCancellationPage(ctx context.Context, repositoryID, pullNumber int64, ids []string) ([]domain.Job, []string, int, error) {
+	if len(ids) == 0 {
+		return nil, nil, 0, nil
+	}
+	for _, jobID := range ids {
+		if err := domain.ValidateEntityID(domain.KindJob, jobID); err != nil {
+			return nil, nil, 0, badRequest(err.Error(), err)
+		}
+	}
+	loaded, err := s.deps.Aux.LoadJobsBatch(ctx, ids)
+	if err != nil {
+		return nil, nil, 0, translateError(err)
+	}
+	if len(loaded) != len(ids) {
+		return nil, nil, 0, fmt.Errorf("control: unexpected batch job load count %d for %d ids", len(loaded), len(ids))
+	}
+	var matches []domain.Job
+	var stale []string
+	scanned := 0
+	for i, entry := range loaded {
+		scanned++
+		jobID := ids[i]
+		if !entry.Found {
+			stale = append(stale, jobID)
+			continue
+		}
+		var job domain.Job
+		if err := json.Unmarshal(entry.Payload, &job); err != nil {
+			return nil, nil, scanned, fmt.Errorf("control: decode %s %q: %w", domain.KindJob, jobID, err)
+		}
+		if pullRequestJobMatches(job, repositoryID, pullNumber) && jobCancellableActive(job.State) {
+			matches = append(matches, job)
+		} else {
+			stale = append(stale, jobID)
+		}
+	}
+	return matches, stale, scanned, nil
+}
+
 func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, repositoryID, pullNumber int64, refreshBarrier func() error) ([]domain.Job, int, error) {
 	scanned := 0
 	seenCursors := map[string]bool{}
@@ -97,22 +136,13 @@ func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, reposi
 		if err != nil {
 			return nil, scanned, translateError(err)
 		}
-		for _, jobID := range ids {
-			scanned++
-			job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, jobID)
-			if err != nil {
-				if controlErrorCode(err) == ErrCodeNotFound {
-					stale = append(stale, jobID)
-					continue
-				}
-				return nil, scanned, err
-			}
-			if pullRequestJobMatches(job, repositoryID, pullNumber) && jobCancellableActive(job.State) {
-				matches = append(matches, job)
-			} else {
-				stale = append(stale, jobID)
-			}
+		pageMatches, pageStale, pageScanned, err := s.loadPullRequestCancellationPage(ctx, repositoryID, pullNumber, ids)
+		scanned += pageScanned
+		if err != nil {
+			return nil, scanned, err
 		}
+		matches = append(matches, pageMatches...)
+		stale = append(stale, pageStale...)
 		if nextCursor == "" {
 			break
 		}
@@ -186,12 +216,28 @@ func (s *Service) cancelPullRequestJobsWithHolder(ctx context.Context, repositor
 		return report, nil
 	}
 	ttl := s.pullRequestCancellationBarrierTTL()
-	refreshBarrier := func() error {
+	acquireBarrier := func() error {
 		_, err := s.deps.Aux.AcquirePullRequestAdmissionBarrier(ctx, repositoryID, pullNumber, holderID, ttl)
 		return translateError(err)
 	}
-	if err := refreshBarrier(); err != nil {
+	lastRefresh := s.deps.Clock.Now()
+	if err := acquireBarrier(); err != nil {
 		return report, err
+	}
+	refreshInterval := ttl / 3
+	refreshBarrier := func() error {
+		now := s.deps.Clock.Now()
+		if refreshInterval > 0 {
+			elapsed := now.Sub(lastRefresh)
+			if elapsed >= 0 && elapsed < refreshInterval {
+				return nil
+			}
+		}
+		if err := acquireBarrier(); err != nil {
+			return err
+		}
+		lastRefresh = now
+		return nil
 	}
 
 	matches, scanned, err := s.scanPullRequestCancellationMatches(ctx, repositoryID, pullNumber, refreshBarrier)
