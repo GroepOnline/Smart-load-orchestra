@@ -12,7 +12,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -106,7 +105,6 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	hc.Timeout = cfg.RequestTimeout
 	hc.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -321,17 +319,21 @@ func (c *NodeClient) IssueTicket(ctx context.Context) (Ticket, error) {
 // OpenOfferChannel mints a ticket and opens the node channel with endpoint
 // fallback. The ticket is carried as a WebSocket subprotocol, never in a URL.
 func (c *NodeClient) OpenOfferChannel(ctx context.Context) (*websocket.Conn, error) {
-	ticket, err := c.IssueTicket(ctx)
+	callCtx, cancelCall := context.WithTimeout(ctx, c.timeout)
+	defer cancelCall()
+	ticket, err := c.IssueTicket(callCtx)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: issue node channel ticket: %w", err)
 	}
 	failures := make([]error, 0, len(c.endpoints))
-	for _, endpoint := range c.endpoints {
+	for i, endpoint := range c.endpoints {
 		wsURL, err := websocketEndpoint(endpoint, "/v1/node/"+c.sysID+"/channel")
 		if err != nil {
 			return nil, err
 		}
-		conn, res, err := httpclient.Dial(ctx, wsURL, "runner", c.version, "ticket."+ticket.Ticket)
+		dialCtx, cancelDial := endpointAttemptContext(callCtx, c.timeout, len(c.endpoints)-i)
+		conn, res, err := httpclient.Dial(dialCtx, wsURL, "runner", c.version, "ticket."+ticket.Ticket)
+		cancelDial()
 		if err == nil {
 			return conn, nil
 		}
@@ -339,30 +341,11 @@ func (c *NodeClient) OpenOfferChannel(ctx context.Context) (*websocket.Conn, err
 			return nil, fmt.Errorf("runtime: node channel rejected with HTTP %d", res.StatusCode)
 		}
 		failures = append(failures, fmt.Errorf("%s: %w", endpoint, err))
-		if ctx.Err() != nil {
+		if callCtx.Err() != nil {
 			break
 		}
 	}
 	return nil, fmt.Errorf("runtime: node channel unavailable: %w", errors.Join(failures...))
-}
-
-func websocketEndpoint(endpoint, path string) (string, error) {
-	u, err := url.Parse(endpoint)
-	if err != nil {
-		return "", err
-	}
-	switch u.Scheme {
-	case "http":
-		u.Scheme = "ws"
-	case "https":
-		u.Scheme = "wss"
-	default:
-		return "", fmt.Errorf("runtime: unsupported websocket endpoint scheme %q", u.Scheme)
-	}
-	u.Path = strings.TrimSuffix(u.Path, "/") + path
-	u.RawQuery = ""
-	u.Fragment = ""
-	return u.String(), nil
 }
 
 // WaitOffer reads one offer frame and returns the offered attempt ID. The
@@ -629,34 +612,38 @@ func (c *NodeClient) doRead(ctx context.Context, method, path string, out any, w
 }
 
 func (c *NodeClient) roundTripDecode(ctx context.Context, method, path string, raw []byte, key string, out any, wantStatus int, fenceToken *int64) error {
-	res, err := c.roundTrip(ctx, method, path, raw, key, fenceToken)
+	res, cancelAttempt, err := c.roundTrip(ctx, method, path, raw, key, fenceToken)
 	if err != nil {
 		return err
 	}
+	defer cancelAttempt()
 	return decodeNodeResponse(res, method, path, out, wantStatus, c.maxResponse)
 }
 
 // roundTrip tries the configured control endpoints in order and returns the
 // first HTTP response. The Idempotency-Key is generated once per logical
 // mutation and reused across endpoint attempts, so a replay on a second
-// endpoint is safe. A context that is already done stops the fallback instead
-// of retrying against every endpoint.
-func (c *NodeClient) roundTrip(ctx context.Context, method, path string, raw []byte, key string, fenceToken *int64) (*http.Response, error) {
+// endpoint is safe. Each endpoint attempt receives a child context subdivided
+// from the remaining outer budget; only a done parent context stops fallback.
+func (c *NodeClient) roundTrip(ctx context.Context, method, path string, raw []byte, key string, fenceToken *int64) (*http.Response, context.CancelFunc, error) {
 	failures := make([]error, 0, len(c.endpoints))
-	for _, endpoint := range c.endpoints {
-		res, transportErr, fatalErr := c.doEndpoint(ctx, method, endpoint+path, raw, key, fenceToken)
+	for i, endpoint := range c.endpoints {
+		attemptCtx, attemptCancel := endpointAttemptContext(ctx, c.timeout, len(c.endpoints)-i)
+		res, transportErr, fatalErr := c.doEndpoint(attemptCtx, method, endpoint+path, raw, key, fenceToken)
 		if fatalErr != nil {
-			return nil, fatalErr
+			attemptCancel()
+			return nil, nil, fatalErr
 		}
 		if transportErr == nil {
-			return res, nil
+			return res, attemptCancel, nil
 		}
+		attemptCancel()
 		failures = append(failures, fmt.Errorf("%s: %w", endpoint, transportErr))
 		if ctx.Err() != nil {
 			break
 		}
 	}
-	return nil, fmt.Errorf("runtime: %s %s: no control endpoint answered: %w", method, path, errors.Join(failures...))
+	return nil, nil, fmt.Errorf("runtime: %s %s: no control endpoint answered: %w", method, path, errors.Join(failures...))
 }
 
 func (c *NodeClient) doEndpoint(ctx context.Context, method, target string, raw []byte, key string, fenceToken *int64) (*http.Response, error, error) {
