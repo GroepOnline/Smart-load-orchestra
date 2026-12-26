@@ -7,7 +7,7 @@
 -- KEYS[2] = {tenant:ctl-event}:idx:type:<sha256> or {tenant:ctl-event}:idx:type:none
 -- KEYS[3] = {tenant:ctl-event}:idx:job:<sha256> or {tenant:ctl-event}:idx:job:none
 -- ARGV[1] = id
--- Returns {type_indexed, job_indexed} (each 0 or 1).
+-- Returns [type_indexed, job_indexed] (each 0 or 1).
 
 if #KEYS ~= 3 or #ARGV ~= 1 then
   return redis.error_reply('ERR_BAD_INPUT')
@@ -38,7 +38,7 @@ if not has_prefix(KEYS[2], base .. ':idx:type:') or not has_prefix(KEYS[3], base
 end
 
 if redis.call('EXISTS', KEYS[1]) ~= 1 then
-  return {0, 0}
+  return { 0, 0 }
 end
 
 local type_indexed = 0
@@ -53,4 +53,4 @@ if KEYS[3] ~= base .. ':idx:job:none' then
   job_indexed = 1
 end
 
-return {type_indexed, job_indexed}
+return { type_indexed, job_indexed }
