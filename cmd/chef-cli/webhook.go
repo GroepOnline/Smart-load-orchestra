@@ -141,14 +141,14 @@ func webhookTestCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	hdr := http.Header{"Idempotency-Key": {req.idempotencyKey}}
 	res, err := apiDo(ctx, http.MethodPost, req.endpoint+req.path, nil, hdr, false)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}
 	body, err := readBody(res)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, req.path, res, body), req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(responseError(http.MethodPost, req.path, res, body), req.idempotencyKey, req.generatedKey, false)
 	}
-	return withGeneratedKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey)
+	return withCommittedWriteKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey, false)
 }

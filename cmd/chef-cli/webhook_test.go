@@ -76,7 +76,7 @@ func TestWebhookTestCommand(t *testing.T) {
 		t.Fatalf("Idempotency-Key = %q; want custom-key-42", req.key)
 	}
 
-	// Non-2xx API error exits non-zero with replay hint for generated key
+	// 4xx API error exits non-zero without replay hint
 	mu.Lock()
 	statusCode = http.StatusNotFound
 	respBody = `{"title":"Not Found","status":404,"code":"ERR_NOT_FOUND"}`
@@ -85,8 +85,21 @@ func TestWebhookTestCommand(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error on 404 response")
 	}
-	if !strings.Contains(err.Error(), "404") || !strings.Contains(err.Error(), "--idempotency-key") {
-		t.Fatalf("expected 404 and replay hint in error, got: %v", err)
+	if !strings.Contains(err.Error(), "404") || strings.Contains(err.Error(), "--idempotency-key") {
+		t.Fatalf("expected 404 without replay hint in error, got: %v", err)
+	}
+
+	// 5xx API error exits non-zero with replay hint for generated key
+	mu.Lock()
+	statusCode = http.StatusServiceUnavailable
+	respBody = `{"title":"Service Unavailable","status":503,"code":"ERR_SERVICE_UNAVAILABLE"}`
+	mu.Unlock()
+	_, _, err = runCLI(t, []string{"webhook", "test", "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV", "--endpoint", server.URL}, "")
+	if err == nil {
+		t.Fatal("expected error on 503 response")
+	}
+	if !strings.Contains(err.Error(), "503") || !strings.Contains(err.Error(), "--idempotency-key") {
+		t.Fatalf("expected 503 and replay hint in error, got: %v", err)
 	}
 }
 
