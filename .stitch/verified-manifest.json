@@ -5,22 +5,30 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "35f6c76423314e64b2e2309f0b6a0ab1bee43f0f",
-  "base_tree_sha": "3cedb03df06d5aead98c9c08521b2f2fe6278833",
-  "diff_digest_sha256": "3cdd9139c3e009b2117000e62bb7ce9d36ee8f004c2e542fdec75e272f18b4af",
+  "base_sha": "f04f000461b5ad102c24ffa2cb20c24c7fd673a8",
+  "base_tree_sha": "bf686ade7991f7da274cee7bf038955b1a8d10d3",
+  "diff_digest_sha256": "7a014908b0b19c595e73a89a56de9cbd576e96378e4ee5ea8e168c6fcffc6426",
   "checks": [
-    "verify-gate"
+    "domain-proof",
+    "go-build",
+    "go-test-race",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-lint",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/sync-linear-notion.yml",
+      "path": "internal/evidencepublish/lease.go",
       "status": "M",
-      "sha256": "dbceac19e6a8c595818094fc6b03d8f839377799ca6a1766e7765422b7d05e26"
+      "sha256": "f160d4e29b8fcbeb1a1e359570abef71f657bab7e4a40ef85ad90bd2dd706283"
     },
     {
-      "path": "tools/cmd/slo-tool/workflow_contract_test.go",
+      "path": "internal/evidencepublish/lease_test.go",
       "status": "M",
-      "sha256": "777ee1d9be8791714a2dae426e599d72ce6a2fb684acd4d7280273e1fc4d53bf"
+      "sha256": "931cb096d81f18ebf185a9adfa397bebc94dacbc358bd5f575891315fe81eac7"
     }
   ],
   "proof_artifacts": [
