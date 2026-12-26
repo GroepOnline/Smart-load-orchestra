@@ -97,6 +97,8 @@ type OrphanModel struct {
 
 type OrphanState string
 
+const OrphanConst = "unused"
+
 var OrphanVar = "unused"
 
 func NewOrphanModel(id string) *OrphanModel {
@@ -116,6 +118,7 @@ var _ OrphanPort = fakeOrphan{}
 func TestOrphanOnlyInTests(t *testing.T) {
 	_ = NewOrphanModel("1")
 	_ = OrphanState("x")
+	_ = OrphanConst
 	_ = OrphanVar
 }
 `)
@@ -129,6 +132,7 @@ func TestOrphanOnlyInTests(t *testing.T) {
 		"interface OrphanPort has zero production references outside internal/domain",
 		"struct OrphanModel has zero production references outside internal/domain",
 		"type OrphanState has zero production references outside internal/domain",
+		"const OrphanConst has zero production references outside internal/domain",
 		"var OrphanVar has zero production references outside internal/domain",
 		"func NewOrphanModel has zero production references outside internal/domain",
 	} {

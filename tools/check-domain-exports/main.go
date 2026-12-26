@@ -112,6 +112,8 @@ func classifySymbol(obj types.Object) (string, bool) {
 		}
 	case *types.Func:
 		return "func", true
+	case *types.Const:
+		return "const", true
 	case *types.Var:
 		return "var", true
 	default:
