@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -790,4 +791,66 @@ func TestSubscriptionDispatcherResolvedSecretHeadersSizeCap(t *testing.T) {
 	if res.Err == nil || strings.Contains(res.Err.Error(), "SECRET_OVERFLOW_") {
 		t.Fatalf("expected non-nil redacted error, got %v", res.Err)
 	}
+}
+
+func TestReadRedactedResponseSnippetUTF8RuneBoundary(t *testing.T) {
+	t.Parallel()
+
+	limit := int(deadLetterSnippetBytes)
+	cases := []struct {
+		name      string
+		prefixLen int
+		glyph     string
+		wantKeep  bool
+	}{
+		{name: "2byte_straddles_limit", prefixLen: limit - 1, glyph: "é", wantKeep: false},
+		{name: "3byte_straddles_limit_1", prefixLen: limit - 1, glyph: "€", wantKeep: false},
+		{name: "3byte_straddles_limit_2", prefixLen: limit - 2, glyph: "€", wantKeep: false},
+		{name: "4byte_straddles_limit_1", prefixLen: limit - 1, glyph: "🚀", wantKeep: false},
+		{name: "4byte_straddles_limit_2", prefixLen: limit - 2, glyph: "🚀", wantKeep: false},
+		{name: "4byte_straddles_limit_3", prefixLen: limit - 3, glyph: "🚀", wantKeep: false},
+		{name: "4byte_fits_exact_limit", prefixLen: limit - 4, glyph: "🚀", wantKeep: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			prefix := strings.Repeat("a", tc.prefixLen)
+			body := prefix + tc.glyph + "trailing-bytes"
+			got := readRedactedResponseSnippet(strings.NewReader(body), nil)
+			if !utf8.ValidString(got) {
+				t.Fatalf("truncated snippet is not valid UTF-8 (len=%d)", len(got))
+			}
+			if len(got) > limit {
+				t.Fatalf("snippet len = %d, want <= %d", len(got), limit)
+			}
+			want := prefix
+			if tc.wantKeep {
+				want += tc.glyph
+			}
+			if got != want {
+				t.Fatalf("snippet mismatch: len(got)=%d, len(want)=%d", len(got), len(want))
+			}
+		})
+	}
+
+	t.Run("redaction_shifts_multibyte_rune_onto_limit", func(t *testing.T) {
+		t.Parallel()
+		secret := "secret-token-value"
+		// "[redacted]" is 10 bytes; pad so the 4-byte emoji starts at limit-2 after redaction.
+		padLen := limit - len("[redacted]") - 2
+		body := secret + strings.Repeat("x", padLen) + "🚀tail"
+		prep := &preparedDeliveryAuth{secretValues: []string{secret}}
+		got := readRedactedResponseSnippet(strings.NewReader(body), prep)
+		if !utf8.ValidString(got) {
+			t.Fatalf("redacted truncated snippet is not valid UTF-8")
+		}
+		if strings.Contains(got, secret) {
+			t.Fatalf("snippet leaked secret")
+		}
+		want := "[redacted]" + strings.Repeat("x", padLen)
+		if got != want {
+			t.Fatalf("snippet len = %d, want %d", len(got), len(want))
+		}
+	})
 }

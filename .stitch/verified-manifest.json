@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
   "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
-  "diff_digest_sha256": "fa692f01be4ee24204d321c40b3a03b19e71bd9a77d5aaf343b1db376899e76c",
+  "diff_digest_sha256": "33e2edbc7a99a0db4174d62f75c34fe6f540882b9bdcd3c184a30d2206935488",
   "checks": [
     "verify-gate"
   ],
@@ -70,12 +70,12 @@
     {
       "path": "internal/webhook/auth_delivery.go",
       "status": "A",
-      "sha256": "449559318ea38dc6824d9d4bc85755444b32a36b1704db0720146c03c9b14e66"
+      "sha256": "66275ee45b878bb37279518e9373fff7251e08064bb24dcd51881874c94ee203"
     },
     {
       "path": "internal/webhook/auth_delivery_test.go",
       "status": "A",
-      "sha256": "bc0e1dc336394f902dd630de1e646b38761a2c2ee35dfa7f1a3d403b4c1564da"
+      "sha256": "4755d1de6b280939358c67dbc12ab195971100a8149cfd68276c02f4bfc43a2b"
     },
     {
       "path": "internal/webhook/dispatcher.go",

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -90,7 +91,8 @@ func (p *preparedDeliveryAuth) maxSecretLen() int {
 
 // readRedactedResponseSnippet reads enough of the response body to ensure any
 // secret straddling deadLetterSnippetBytes is fully captured and redacted
-// before truncating the diagnostic snippet to deadLetterSnippetBytes.
+// before truncating the diagnostic snippet to deadLetterSnippetBytes on a
+// valid UTF-8 rune boundary.
 func readRedactedResponseSnippet(body io.Reader, prep *preparedDeliveryAuth) string {
 	if body == nil {
 		return ""
@@ -98,10 +100,21 @@ func readRedactedResponseSnippet(body io.Reader, prep *preparedDeliveryAuth) str
 	readLimit := max(deadLetterSnippetBytes*2, deadLetterSnippetBytes+int64(prep.maxSecretLen())*2)
 	raw, _ := io.ReadAll(io.LimitReader(body, readLimit))
 	redacted := prep.redactString(string(raw))
-	if int64(len(redacted)) > deadLetterSnippetBytes {
-		return redacted[:deadLetterSnippetBytes]
+	return truncateUTF8Bytes(redacted, int(deadLetterSnippetBytes))
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
 	}
-	return redacted
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
 }
 
 type redactedError struct {
