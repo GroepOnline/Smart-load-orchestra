@@ -392,28 +392,16 @@ func (s *Service) ListAudit(ctx context.Context, cursor *string) (page[telemetry
 func (s *Service) loadAttempt(ctx context.Context, attemptID string) (domain.Attempt, error) {
 	raw, _, err := s.deps.Entities.Load(ctx, domain.KindAttempt, attemptID)
 	if err != nil {
-		return domain.Attempt{}, fmt.Errorf("%w: attempt %q", ErrNotFound, attemptID)
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return domain.Attempt{}, fmt.Errorf("%w: attempt %q", ErrNotFound, attemptID)
+		}
+		return domain.Attempt{}, translateError(err)
 	}
 	var att domain.Attempt
 	if err := json.Unmarshal(raw, &att); err != nil {
 		return domain.Attempt{}, fmt.Errorf("telemetryapi: decode attempt: %w", err)
 	}
 	return att, nil
-}
-
-func (s *Service) loadSystemPool(ctx context.Context, systemID string) (string, error) {
-	raw, _, err := s.deps.Entities.Load(ctx, domain.KindSystem, systemID)
-	if err != nil {
-		return "", fmt.Errorf("%w: system %q", ErrNotFound, systemID)
-	}
-	var sys domain.System
-	if err := json.Unmarshal(raw, &sys); err != nil {
-		return "", fmt.Errorf("telemetryapi: decode system: %w", err)
-	}
-	if sys.PoolID == "" {
-		return "", fmt.Errorf("%w: system has no pool", ErrBadRequest)
-	}
-	return sys.PoolID, nil
 }
 
 func runtimeInt(fields map[string]string, name string) (int64, error) {
@@ -518,7 +506,7 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 	if err != nil {
 		return telemetryhttp.RuntimeAttempt{}, err
 	}
-	poolID, err := s.loadSystemPool(ctx, att.SystemID)
+	_, poolID, err := s.loadJobPool(ctx, att.JobID)
 	if err != nil {
 		return telemetryhttp.RuntimeAttempt{}, err
 	}
@@ -594,7 +582,7 @@ func (s *Service) GetAttemptLogs(ctx context.Context, attemptID string, cursor *
 	if err != nil {
 		return page[telemetryhttp.LogRecord]{}, err
 	}
-	poolID, err := s.loadSystemPool(ctx, att.SystemID)
+	_, poolID, err := s.loadJobPool(ctx, att.JobID)
 	if err != nil {
 		return page[telemetryhttp.LogRecord]{}, err
 	}

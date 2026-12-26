@@ -31,6 +31,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 )
@@ -40,7 +41,7 @@ func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.ILB.PSILimits.CPUAvg10MicroPct != 50000000 || cfg.ILB.PSILimits.MaxAgeMs != 30000 {
+	if cfg.ILB.PSILimits.CPUAvg10MicroPct != 80000000 || cfg.ILB.PSILimits.MaxAgeMs != 30000 {
 		t.Fatalf("psi limits decoded as %+v", cfg.ILB.PSILimits)
 	}
 	if cfg.MutationJournalTTLMS <= 0 || cfg.MutationJournalIntervalMS <= 0 || cfg.MutationJournalBatchSize <= 0 {
@@ -72,6 +73,47 @@ func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
 	if policy.ErrorStreakCooldownMs == 0 || policy.LatencySaturationMs == 0 || policy.CostSaturationUnits == 0 ||
 		policy.TopKPerBudget == 0 || policy.MaxBurstStartsPerMinute == 0 || len(policy.SourceClassCaps) == 0 {
 		t.Fatalf("canonical ILB protections are disabled: %+v", policy)
+	}
+}
+
+func TestControlPlaneILBPolicyPassesSimulationAndRejectsInvertedDecay(t *testing.T) {
+	cfgPath := filepath.Join("..", "..", "configs", "control-plane.json")
+	cfg, err := loadControlPlaneFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suite, err := ilbsim.RunAll(controlILBPolicy(cfg))
+	if err != nil {
+		t.Fatalf("ilbsim.RunAll failed for production ILB policy: %v", err)
+	}
+	if violations := ilbsim.CheckSuite(suite); len(violations) != 0 {
+		t.Fatalf("production ILB policy failed simulation invariants: %v", violations)
+	}
+
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	ilbSection, ok := doc["ilb"].(map[string]any)
+	if !ok {
+		t.Fatal("expected ilb object in control-plane.json")
+	}
+	ilbSection["ewma_decay"] = 0.85
+	ilbSection["peak_decay"] = 0.50
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badPath := filepath.Join(t.TempDir(), "control-plane-inverted-decay.json")
+	if err := os.WriteFile(badPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadControlPlaneFile(badPath); err == nil {
+		t.Fatal("loadControlPlaneFile accepted inverted peak_decay < ewma_decay")
 	}
 }
 
