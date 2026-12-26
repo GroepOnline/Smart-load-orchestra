@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -46,11 +47,12 @@ func (s *cancellationOrderStore) ActivateAttemptCancellation(ctx context.Context
 			return "", err
 		}
 		s.sawCancelled = job.State == domain.JobCancelled
+		s.actionKey = poolID + ":" + attemptID
 	}
 	return s.AttemptOfferStore.ActivateAttemptCancellation(ctx, poolID, attemptID, jobID, pin)
 }
 
-func TestPutJobCancellationPreenqueuesPendingAndActivatesAfterCommit(t *testing.T) {
+func TestPutJobCancellationActivatesPostCommitWithoutPreCommitPending(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
 	poolID, err := h.ids.NewEntityID(domain.KindPool)
@@ -84,11 +86,11 @@ func TestPutJobCancellationPreenqueuesPendingAndActivatesAfterCommit(t *testing.
 	if revision != 2 || updated.State != domain.JobCancelled {
 		t.Fatalf("put revision=%d state=%s, want cancelled revision 2", revision, updated.State)
 	}
-	if !probe.sawPendingWhileActive {
-		t.Fatal("pending cancellation obligation was not enqueued while the canonical job was still active")
+	if probe.sawPendingWhileActive {
+		t.Fatal("pre-commit pending cancellation must not be enqueued before canonical commit")
 	}
 	if probe.actionKey == "" {
-		t.Fatal("cancellation propagation was not enqueued")
+		t.Fatal("cancellation propagation was not activated")
 	}
 	if !probe.sawCancelled {
 		t.Fatal("runner-visible cancellation was not activated after the canonical cancellation committed")
@@ -139,8 +141,8 @@ func TestCancelJobActiveTransitionsFencesAndReleasesAdmissionCounters(t *testing
 			if rev != 2 || got.State != domain.JobCancelled || got.Revision != 2 {
 				t.Fatalf("CancelJob(%s) = state=%s rev=%d jobRev=%d, want cancelled rev 2", state, got.State, rev, got.Revision)
 			}
-			if !probe.sawPendingWhileActive {
-				t.Fatalf("pending cancellation was not enqueued while job was %s", state)
+			if probe.sawPendingWhileActive {
+				t.Fatalf("pre-commit pending cancellation must not be enqueued while job was %s", state)
 			}
 			if !probe.sawCancelled || !h.store.poolCancelActive[probe.actionKey] {
 				t.Fatalf("attempt cancellation was not activated after commit for %s", state)
@@ -226,5 +228,82 @@ func TestCancelJobDryRunDoesNotMutateOrPropagate(t *testing.T) {
 	actionKey := poolID + ":" + dispatchAttemptID(job.ID)
 	if h.store.poolCancelPending[actionKey] || h.store.poolCancelActive[actionKey] {
 		t.Fatalf("dry-run unexpectedly enqueued or activated cancellation propagation for %q", actionKey)
+	}
+}
+
+type failOnceActivateStore struct {
+	AttemptOfferStore
+	failErr error
+	calls   int
+}
+
+func (f *failOnceActivateStore) ActivateAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin redisstore.Pin) (string, error) {
+	f.calls++
+	if f.failErr != nil {
+		err := f.failErr
+		f.failErr = nil
+		return "", err
+	}
+	return f.AttemptOfferStore.ActivateAttemptCancellation(ctx, poolID, attemptID, jobID, pin)
+}
+
+func TestPublishMutationJournalsReplaysPostCommitJobCancellation(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := newCancelJobFixtureIDs(t, h)
+	job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "cancel-crash", "t-crash", domain.JobRunning)
+	attemptID := dispatchAttemptID(job.ID)
+	actionKey := poolID + ":" + attemptID
+
+	flaky := &failOnceActivateStore{
+		AttemptOfferStore: h.store,
+		failErr:           errors.New("transient pool timeout"),
+	}
+	h.svc.deps.Attempts = flaky
+
+	cancelled := job
+	cancelled.State = domain.JobCancelled
+	if _, _, err := h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, cancelled); err == nil {
+		t.Fatal("PutJob succeeded despite post-commit activation failure")
+	}
+	stored, rev, err := h.svc.GetJob(ctx, job.ID)
+	if err != nil || rev != 2 || stored.State != domain.JobCancelled {
+		t.Fatalf("stored job after crash = state=%s rev=%d err=%v, want committed cancelled rev 2", stored.State, rev, err)
+	}
+	if h.store.poolCancelActive[actionKey] {
+		t.Fatal("cancellation should not be active before journal replay")
+	}
+	pending, err := h.store.PendingEntityJournals(ctx, domain.KindJob, 10)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending job journals = %d err=%v, want 1", len(pending), err)
+	}
+
+	published, err := h.svc.PublishMutationJournals(ctx, 10)
+	if err != nil || published != 1 {
+		t.Fatalf("PublishMutationJournals = %d err=%v, want 1", published, err)
+	}
+	if !h.store.poolCancelActive[actionKey] {
+		t.Fatalf("PublishMutationJournals did not replay cancellation activation for %q", actionKey)
+	}
+	if flaky.calls != 2 {
+		t.Fatalf("ActivateAttemptCancellation calls = %d, want 2 (initial fail + journal replay)", flaky.calls)
+	}
+	pending, err = h.store.PendingEntityJournals(ctx, domain.KindJob, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending job journals after replay = %d err=%v, want 0", len(pending), err)
+	}
+}
+
+func TestCancelQueuedJobAllowsPoolDeletion(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	job := persistJobFixtureForTenant(t, h, pool.ID, src.ID, prf.ID, "cancel-queued-delete-pool", "t-del", domain.JobQueued)
+
+	if _, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-queued-pool"}, job.ID); err != nil {
+		t.Fatalf("CancelJob(queued): %v", err)
+	}
+	if err := h.svc.DeletePool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err != nil {
+		t.Fatalf("DeletePool after cancelling queued job failed: %v", err)
 	}
 }

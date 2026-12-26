@@ -103,58 +103,23 @@ func (s *Service) deferCancellationAction(ctx context.Context, poolID, attemptID
 	return s.deps.Store.DeferCancellationAction(ctx, poolID, attemptID, deferAt, s.cfg.WritePin)
 }
 
-type cancellationAttemptResolution struct {
-	attempt Attempt
-	jobID   string
-	missing bool
-}
-
-func (s *Service) resolveCancellationAttempt(ctx context.Context, poolID, attemptID string) (cancellationAttemptResolution, error) {
-	att, readErr := s.readAttempt(ctx, poolID, attemptID)
-	if readErr == nil {
-		return cancellationAttemptResolution{attempt: att, jobID: att.JobID}, nil
-	}
-	if !errors.Is(readErr, ErrNotFound) {
-		return cancellationAttemptResolution{}, readErr
-	}
-	// A pre-offer cancellation placeholder carries exact ownership evidence in
-	// the pool hash, but readAttempt intentionally treats stateless hashes as
-	// absent. Activation below revalidates that ownership atomically.
-	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
-	if err != nil {
-		return cancellationAttemptResolution{}, err
-	}
-	c, err := s.cmd(ctx, key)
-	if err != nil {
-		return cancellationAttemptResolution{}, err
-	}
-	jobID, err := c.HGet(ctx, key, "job").Result()
-	if err != nil {
-		return cancellationAttemptResolution{}, fmt.Errorf("nodeapi: read cancellation placeholder job for %q: %w", attemptID, err)
-	}
-	return cancellationAttemptResolution{jobID: jobID, missing: true}, nil
-}
-
 func (s *Service) ackTerminalCancellationState(ctx context.Context, poolID, attemptID, state string) error {
-	if state == string(domain.AttemptCancelled) {
+	if terminalPoolAttemptState(state) {
 		return s.deps.Store.AckCancellationAction(ctx, poolID, attemptID, s.cfg.WritePin)
 	}
-	return fmt.Errorf("nodeapi: cancellation for attempt %q lost to terminal state %q", attemptID, state)
+	return fmt.Errorf("nodeapi: cancellation for attempt %q observed non-terminal state %q", attemptID, state)
 }
 
 func (s *Service) ackTerminalCancellationAttempt(ctx context.Context, poolID string, att Attempt) error {
-	if att.State == domain.AttemptCancelled && att.OutcomeClass != nil && *att.OutcomeClass == domain.OutcomeClassCancelled {
+	if terminalAttemptState(att.State) {
 		return s.deps.Store.AckCancellationAction(ctx, poolID, att.ID, s.cfg.WritePin)
 	}
-	return fmt.Errorf("nodeapi: cancellation for attempt %q lost to terminal state %q", att.ID, att.State)
+	return fmt.Errorf("nodeapi: cancellation for attempt %q observed non-terminal state %q", att.ID, att.State)
 }
 
 func validateOfferedCancellationState(attemptID, state string) (bool, error) {
 	if terminalPoolAttemptState(state) {
-		if state == string(domain.AttemptCancelled) {
-			return true, nil
-		}
-		return true, fmt.Errorf("nodeapi: cancellation for attempt %q lost to terminal state %q", attemptID, state)
+		return true, nil
 	}
 	if state != string(domain.AttemptClaimed) && state != string(domain.AttemptRunning) && state != string(domain.AttemptReconciling) {
 		return true, fmt.Errorf("nodeapi: cancellation for attempt %q observed unsupported state %q", attemptID, state)
@@ -174,41 +139,48 @@ func (s *Service) activateAndDeferCancellation(ctx context.Context, poolID strin
 }
 
 func (s *Service) applyCancellationAction(ctx context.Context, poolID, attemptID string, retryInterval time.Duration) error {
-	resolved, err := s.resolveCancellationAttempt(ctx, poolID, attemptID)
+	att, err := s.readAttempt(ctx, poolID, attemptID)
+	if errors.Is(err, ErrNotFound) {
+		// No stateful attempt exists in the pool slot (either absent or a legacy
+		// stateless placeholder hash). Atomically delete any stateless placeholder
+		// and acknowledge cancel_actions; if a concurrent offer just landed, defer
+		// so the next pass reconciles the real attempt.
+		cleaned, cleanErr := s.deps.Store.CleanupCancellationPlaceholder(ctx, poolID, attemptID, s.cfg.WritePin)
+		if cleanErr != nil {
+			return cleanErr
+		}
+		if !cleaned {
+			return s.deferCancellationAction(ctx, poolID, attemptID, 0, retryInterval)
+		}
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	cancelled, err := s.cancellationJobIsCancelled(ctx, resolved.jobID)
+	cancelled, err := s.cancellationJobIsCancelled(ctx, att.JobID)
 	if err != nil {
 		return err
 	}
 	if !cancelled {
-		// Pending evidence is deliberately harmless when the canonical mutation
-		// never commits. Keep the obligation durable rather than deleting it in a
-		// race with a commit that may be just about to succeed.
-		return s.deferCancellationAction(ctx, poolID, attemptID, 0, retryInterval)
+		return s.deps.Store.AckCancellationAction(ctx, poolID, attemptID, s.cfg.WritePin)
 	}
-	if resolved.missing {
-		if _, err := s.deps.Store.ActivateAttemptCancellation(ctx, poolID, attemptID, resolved.jobID, s.cfg.WritePin); err != nil {
-			return err
-		}
-		return s.deferCancellationAction(ctx, poolID, attemptID, 0, retryInterval)
-	}
-	att := resolved.attempt
 	if terminalAttemptState(att.State) {
 		return s.ackTerminalCancellationAttempt(ctx, poolID, att)
 	}
 	if att.State == domain.AttemptOffered {
-		state, err := s.deps.Store.CancelOfferedAttempt(ctx, poolID, att.SystemID, attemptID, resolved.jobID, s.cfg.WritePin)
+		state, err := s.deps.Store.CancelOfferedAttempt(ctx, poolID, att.SystemID, attemptID, att.JobID, s.cfg.WritePin)
 		if err != nil {
 			return err
 		}
 		done, err := validateOfferedCancellationState(attemptID, state)
-		if done || err != nil {
+		if err != nil {
 			return err
 		}
+		if done {
+			return s.ackTerminalCancellationState(ctx, poolID, attemptID, state)
+		}
 	}
-	return s.activateAndDeferCancellation(ctx, poolID, att, resolved.jobID, retryInterval)
+	return s.activateAndDeferCancellation(ctx, poolID, att, att.JobID, retryInterval)
 }
 
 func (s *Service) applyBudgetAction(ctx context.Context, poolID, attemptID string) error {
