@@ -2,9 +2,12 @@ package redisstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/redis/go-redis/v9"
 )
 
 // SyncPoolSystem atomically projects the dispatch-admission view of a System
@@ -177,4 +180,33 @@ func (s *EntityStore) HasPoolJobMeta(ctx context.Context, poolID, jobID string) 
 		return false, fmt.Errorf("redisstore: exists %q: %w", key, err)
 	}
 	return n > 0, nil
+}
+
+// PoolSystemReservedSlots returns the reserved attempt slot count for sysID
+// stored in {pool:<pid>}:ctr field reserved:<sid>. A missing key or field
+// returns 0.
+func (s *EntityStore) PoolSystemReservedSlots(ctx context.Context, poolID, sysID string) (int64, error) {
+	ctrKey, err := PoolCtrKey(poolID)
+	if err != nil {
+		return 0, err
+	}
+	if err := checkID("system", sysID); err != nil {
+		return 0, err
+	}
+	c, err := s.pin.Cmdable(ctx, ctrKey)
+	if err != nil {
+		return 0, err
+	}
+	raw, err := c.HGet(ctx, ctrKey, "reserved:"+sysID).Result()
+	if errors.Is(err, redis.Nil) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("redisstore: hget %q reserved:%s: %w", ctrKey, sysID, err)
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("redisstore: parse %q reserved:%s=%q: %w", ctrKey, sysID, raw, err)
+	}
+	return n, nil
 }

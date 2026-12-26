@@ -79,7 +79,6 @@ func NewEnrollmentClient(cfg EnrollmentClientConfig) (*EnrollmentClient, error) 
 	if err != nil {
 		return nil, err
 	}
-	hc.Timeout = cfg.RequestTimeout
 	hc.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -160,10 +159,11 @@ func (c *EnrollmentClient) Enroll(ctx context.Context, req EnrollmentRequest, id
 	if err != nil {
 		return Registration{}, err
 	}
-	res, err := c.base.roundTrip(reqCtx, http.MethodPost, path, raw, key, nil)
+	res, cancelAttempt, err := c.base.roundTrip(reqCtx, http.MethodPost, path, raw, key, nil)
 	if err != nil {
 		return Registration{}, err
 	}
+	defer cancelAttempt()
 	var reg Registration
 	if err := decodeEnrollmentResponse(res, http.MethodPost, path, &reg, c.base.maxResponse); err != nil {
 		return Registration{}, err
