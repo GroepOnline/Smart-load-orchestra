@@ -627,7 +627,7 @@ func TestUnprimedCatchupDoesNotSeedTailCursorFromClientCursor(t *testing.T) {
 	hub := newEventHub(svc, 16, 16)
 	defer func() { _ = hub.Close() }()
 
-	sub, bridge, needsMore, err := hub.attachAfterCatchup("zzz", nil, false)
+	sub, bridge, needsMore, err := hub.attachAfterCatchup("zzz", nil, nil, false, false)
 	if err != nil || needsMore || len(bridge) != 0 {
 		t.Fatalf("attachAfterCatchup(zzz) sub=%v needsMore=%v bridge=%d err=%v", sub != nil, needsMore, len(bridge), err)
 	}
@@ -831,6 +831,187 @@ func TestSubscribeLiveDrainTailBoundedToRingCapacity(t *testing.T) {
 	}
 	if _, _, ok, err := hub.trySubscribeFromRing(""); err != nil || ok {
 		t.Fatalf("cursor-less ring hit after truncated drainTail: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestEventHubDeliversNonMonotonicLowerSortingEventAfterPriming(t *testing.T) {
+	const pollInterval = 15 * time.Millisecond
+	srv, entities, h := newHubTestServer(t, 20, pollInterval, 64)
+	putTestEvent(t, entities, "evt_0010", "seed.high")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	// Connect both a live WebSocket client (no cursor) and an SSE client after evt_0010.
+	ticket := issueWSTicketTB(t, h, "ws-nonmono")
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws"
+	wsConn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer func() { _ = wsConn.CloseNow() }()
+
+	sseReq, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/telemetry/events/stream?cursor=evt_0010", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseReq.Header.Set("Authorization", "Bearer ok")
+	sseRes, err := srv.Client().Do(sseReq)
+	if err != nil {
+		t.Fatalf("sse connect: %v", err)
+	}
+	defer func() { _ = sseRes.Body.Close() }()
+	sseReader := bufio.NewReader(sseRes.Body)
+
+	// Wait one poll cycle to guarantee the hub is primed at evt_0010.
+	time.Sleep(2 * pollInterval)
+
+	// Insert a newly persisted event whose ID sorts strictly below evt_0010
+	// (simulating domain.DeterministicEntityID or multi-writer clock skew).
+	putTestEvent(t, entities, "evt_0005", "deterministic.lower")
+
+	// Both WS and SSE subscribers must receive evt_0005.
+	_, raw, err := wsConn.Read(ctx)
+	if err != nil {
+		t.Fatalf("ws read lower-sorting event: %v", err)
+	}
+	var wsMeta struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &wsMeta); err != nil {
+		t.Fatalf("ws decode: %v", err)
+	}
+	if wsMeta.ID != "evt_0005" {
+		t.Fatalf("ws first live event = %q, want evt_0005", wsMeta.ID)
+	}
+
+	sseID, sseType, err := readSSEEventID(sseReader)
+	if err != nil {
+		t.Fatalf("sse read lower-sorting event: %v", err)
+	}
+	if sseID != "evt_0005" || sseType != "deterministic.lower" {
+		t.Fatalf("sse first live event = (%q, %q), want (evt_0005, deterministic.lower)", sseID, sseType)
+	}
+
+	// Wait across additional poll ticks and emit a subsequent event: evt_0005 must NOT duplicate.
+	time.Sleep(2 * pollInterval)
+	putTestEvent(t, entities, "evt_0011", "live.after")
+
+	_, raw2, err := wsConn.Read(ctx)
+	if err != nil {
+		t.Fatalf("ws read second event: %v", err)
+	}
+	if err := json.Unmarshal(raw2, &wsMeta); err != nil {
+		t.Fatalf("ws decode second: %v", err)
+	}
+	if wsMeta.ID != "evt_0011" {
+		t.Fatalf("ws second live event = %q, want evt_0011 (evt_0005 must not duplicate)", wsMeta.ID)
+	}
+	sseID2, _, err := readSSEEventID(sseReader)
+	if err != nil {
+		t.Fatalf("sse read second event: %v", err)
+	}
+	if sseID2 != "evt_0011" {
+		t.Fatalf("sse second live event = %q, want evt_0011 (evt_0005 must not duplicate)", sseID2)
+	}
+}
+
+type hookScanEntities struct {
+	*countingSyncEntities
+	onScan func(cursor string, items []json.RawMessage)
+}
+
+func (h *hookScanEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	items, next, err := h.countingSyncEntities.Scan(ctx, kind, cursor, limit)
+	if err == nil && kind == domain.KindEvent && h.onScan != nil {
+		h.onScan(cursor, items)
+	}
+	return items, next, err
+}
+
+func TestCatchUpConcurrentBurstDoesNotSkipOldestRingEvent(t *testing.T) {
+	base := newCountingSyncEntities()
+	putTestEvent(t, base, "evt_0001", "seed")
+
+	hooked := &hookScanEntities{countingSyncEntities: base}
+	svc, err := NewService(Config{
+		PageLimit:                   20,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    hooked,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &transport{
+		svc: svc,
+		hub: newEventHub(svc, 4, 16),
+	}
+	defer func() { _ = tr.hub.Close() }()
+
+	// Deterministically trigger a concurrent burst right after the first empty
+	// catch-up scan from evt_0001: events evt_0002..evt_0010 are written and
+	// broadcast into the capacity-4 ring (holding [evt_0007..evt_0010]), so
+	// attachAfterCatchup("evt_0001") returns needsMore=true.
+	var burstTriggered atomic.Bool
+	hooked.onScan = func(cursor string, items []json.RawMessage) {
+		if cursor != "evt_0001" || len(items) != 0 || !burstTriggered.CompareAndSwap(false, true) {
+			return
+		}
+		burst := make([]rawEvent, 0, 9)
+		for i := 2; i <= 10; i++ {
+			id := fmt.Sprintf("evt_%04d", i)
+			putTestEvent(t, base, id, "burst.event")
+			burst = append(burst, rawEvent{
+				ID:   id,
+				Type: "burst.event",
+				Raw:  []byte(`{"id":"` + id + `","type":"burst.event"}`),
+			})
+		}
+		tr.hub.broadcastBatch(burst)
+	}
+
+	var delivered []string
+	sub, _, ok := tr.catchUpAndAttach(
+		context.Background(),
+		"evt_0001",
+		func(items []rawEvent, lastID string, checkOrder bool) (string, error) {
+			for _, ev := range items {
+				if checkOrder && ev.ID != "" && lastID != "" && compareEventIDs(ev.ID, lastID) <= 0 {
+					continue
+				}
+				delivered = append(delivered, ev.ID)
+				if ev.ID != "" {
+					lastID = ev.ID
+				}
+			}
+			return lastID, nil
+		},
+		nil,
+	)
+	if !ok || sub == nil {
+		t.Fatal("catchUpAndAttach failed during concurrent burst")
+	}
+	defer sub.Unsubscribe()
+
+	want := []string{"evt_0002", "evt_0003", "evt_0004", "evt_0005", "evt_0006", "evt_0007", "evt_0008", "evt_0009", "evt_0010"}
+	if len(delivered) != len(want) {
+		t.Fatalf("delivered = %v (len %d), want %v (oldest ring event evt_0007 must not be skipped)", delivered, len(delivered), want)
+	}
+	for i, w := range want {
+		if delivered[i] != w {
+			t.Fatalf("delivered[%d] = %q, want %q (full=%v)", i, delivered[i], w, delivered)
+		}
 	}
 }
 

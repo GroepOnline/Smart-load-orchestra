@@ -432,3 +432,62 @@ func BenchmarkEventSecondaryIndexSparseQueries10k(b *testing.B) {
 		}
 	})
 }
+
+func TestEventSecondaryIndexesSaveAndRemoveWithJournal(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	id := "evt_01J00000000000000000000091"
+	jobA := "job_01J0000000000000000000009A"
+	jobB := "job_01J0000000000000000000009B"
+
+	if err := env.entities.Create(ctx, domain.KindEvent, makeTestEventPayload(t, id, "attempt.started", jobA)); err != nil {
+		t.Fatalf("create event: %v", err)
+	}
+	_, curRev, lifecycle, err := env.entities.LoadWithLifecycle(ctx, domain.KindEvent, id)
+	if err != nil || curRev != 1 {
+		t.Fatalf("LoadWithLifecycle=(rev=%d, err=%v), want 1 nil", curRev, err)
+	}
+
+	// SaveWithJournal changing both type and job_id must reconcile both secondary indexes and write the journal.
+	putJournal := json.RawMessage(`{"op":"put","id":"` + id + `"}`)
+	nextRev, err := env.entities.SaveWithJournal(ctx, domain.KindEvent, makeTestEventPayload(t, id, "attempt.completed", jobB), 1, "mut_evt_put", putJournal, time.Minute, lifecycle)
+	if err != nil || nextRev != 2 {
+		t.Fatalf("SaveWithJournal=(%d, %v), want (2, nil)", nextRev, err)
+	}
+	if ids, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.started"}, "", 10); err != nil || len(ids) != 0 {
+		t.Fatalf("old type index after SaveWithJournal=(%v, %v), want empty", ids, err)
+	}
+	if ids, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.completed"}, "", 10); err != nil || !slices.Equal(ids, []string{id}) {
+		t.Fatalf("new type index after SaveWithJournal=(%v, %v), want [%s]", ids, err, id)
+	}
+	if ids, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: jobA}, "", 10); err != nil || len(ids) != 0 {
+		t.Fatalf("old job index after SaveWithJournal=(%v, %v), want empty", ids, err)
+	}
+	if ids, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: jobB}, "", 10); err != nil || !slices.Equal(ids, []string{id}) {
+		t.Fatalf("new job index after SaveWithJournal=(%v, %v), want [%s]", ids, err, id)
+	}
+	if pending, err := env.entities.EntityJournalPending(ctx, domain.KindEvent, "mut_evt_put"); err != nil || !pending {
+		t.Fatalf("EntityJournalPending(mut_evt_put)=(%v, %v), want (true, nil)", pending, err)
+	}
+
+	// Wrong revision must fail closed without touching indexes.
+	delJournal := json.RawMessage(`{"op":"delete","id":"` + id + `"}`)
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindEvent, id, 1, "mut_evt_del_bad", delJournal, time.Minute, lifecycle); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("RemoveWithJournal bad rev err=%v, want ErrRevisionMismatch", err)
+	}
+
+	// RemoveWithJournal with matching revision must clean up both secondary indexes and write the journal.
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindEvent, id, 2, "mut_evt_del", delJournal, time.Minute, lifecycle); err != nil {
+		t.Fatalf("RemoveWithJournal: %v", err)
+	}
+	if ids, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.completed"}, "", 10); err != nil || len(ids) != 0 {
+		t.Fatalf("type index after RemoveWithJournal=(%v, %v), want empty", ids, err)
+	}
+	if ids, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: jobB}, "", 10); err != nil || len(ids) != 0 {
+		t.Fatalf("job index after RemoveWithJournal=(%v, %v), want empty", ids, err)
+	}
+	if pending, err := env.entities.EntityJournalPending(ctx, domain.KindEvent, "mut_evt_del"); err != nil || !pending {
+		t.Fatalf("EntityJournalPending(mut_evt_del)=(%v, %v), want (true, nil)", pending, err)
+	}
+}

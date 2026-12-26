@@ -56,11 +56,15 @@ func TestAPIClientListEventsFilteredAndProcessBatchAbove10kClusterEvents(t *test
 			http.Error(w, "unfiltered scan", http.StatusTooManyRequests)
 			return
 		}
-		limit, err := strconv.Atoi(q.Get("limit"))
-		if err != nil || limit < 1 || limit > DefaultEventPageLimit {
-			t.Errorf("invalid limit=%q", q.Get("limit"))
-			http.Error(w, "bad limit", http.StatusBadRequest)
-			return
+		limit := 100
+		if rawLimit := q.Get("limit"); rawLimit != "" {
+			parsed, err := strconv.Atoi(rawLimit)
+			if err != nil || parsed < 1 || parsed > 100 {
+				t.Errorf("invalid limit=%q", rawLimit)
+				http.Error(w, "bad limit", http.StatusBadRequest)
+				return
+			}
+			limit = parsed
 		}
 		start := 0
 		if cur := q.Get("cursor"); cur != "" {
@@ -109,8 +113,8 @@ func TestAPIClientListEventsFilteredAndProcessBatchAbove10kClusterEvents(t *test
 	if gotReqs := requests.Load(); gotReqs != 3 {
 		t.Fatalf("HTTP requests=%d, want 3 (<10%% of 600 req/min WAF limit)", gotReqs)
 	}
-	if seenQueries[0].Get("type") != CompletionEventType || seenQueries[0].Get("limit") != strconv.Itoa(DefaultEventPageLimit) {
-		t.Fatalf("first query=%v, want type=%s limit=%d", seenQueries[0], CompletionEventType, DefaultEventPageLimit)
+	if seenQueries[0].Get("type") != CompletionEventType || seenQueries[0].Get("limit") != "" {
+		t.Fatalf("first query=%v, want type=%s with omitted limit", seenQueries[0], CompletionEventType)
 	}
 }
 
@@ -177,5 +181,70 @@ func TestListEventsFilteredJobIDAndErrorBranches(t *testing.T) {
 	}
 	if _, err := ListCompleteEventHistory(context.Background(), nil, 10); err == nil {
 		t.Fatal("expected error for nil source in ListCompleteEventHistory")
+	}
+}
+
+func TestListCompleteEventHistoryFilteredAdaptsToLowerServerMaxPageLimit(t *testing.T) {
+	const serverMax = 25
+	const total = 60
+	all := make([]domain.Event, 0, total)
+	for i := range total {
+		id := domain.DeterministicEntityID(domain.KindEvent, "adapt-limit", strconv.Itoa(i))
+		all = append(all, domain.Event{
+			Envelope: domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1},
+			Type:     CompletionEventType,
+		})
+	}
+
+	var requestedLimits []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		requestedLimits = append(requestedLimits, q.Get("limit"))
+		limit := serverMax
+		if raw := q.Get("limit"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > serverMax {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprintf(w, `{"detail":"limit must be between 1 and %d"}`, serverMax)
+				return
+			}
+			limit = n
+		}
+		start := 0
+		if cur := q.Get("cursor"); cur != "" {
+			for idx, ev := range all {
+				if ev.ID == cur {
+					start = idx + 1
+					break
+				}
+			}
+		}
+		end := min(start+limit, len(all))
+		page := EventPage{Items: all[start:end]}
+		if end < len(all) {
+			next := all[end-1].ID
+			page.NextCursor = &next
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	}))
+	defer srv.Close()
+
+	client, err := NewAPIClient(srv.URL, "token", "test-version", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Caller passes pageLimit=100 against a server configured with max_page_limit=25.
+	got, err := ListCompleteEventHistoryFiltered(context.Background(), client, CompletionEventType, 100, 1000)
+	if err != nil {
+		t.Fatalf("ListCompleteEventHistoryFiltered failed against max_page_limit=25: %v", err)
+	}
+	if len(got) != total {
+		t.Fatalf("len(got)=%d, want %d", len(got), total)
+	}
+	// First request tried 100 -> 400 -> adapted to 25 for all remaining pages.
+	if len(requestedLimits) != 4 || requestedLimits[0] != "100" || requestedLimits[1] != "25" {
+		t.Fatalf("requestedLimits=%v, want [100 25 25 25]", requestedLimits)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 var errEventHubClosed = errors.New("telemetryapi: event hub closed")
@@ -16,10 +15,11 @@ type hubDelivery struct {
 }
 
 type eventSubscriber struct {
-	hub       *eventHub
-	ch        chan hubDelivery
-	dropped   atomic.Bool
-	closeOnce sync.Once
+	hub          *eventHub
+	ch           chan hubDelivery
+	attachCursor string
+	dropped      atomic.Bool
+	closeOnce    sync.Once
 }
 
 func (s *eventSubscriber) close() {
@@ -44,11 +44,13 @@ type eventHub struct {
 	mu               sync.Mutex
 	closed           bool
 	primed           bool
+	seenComplete     bool
 	ringCoversPrefix bool
 	ring             []rawEvent
 	ringHead         int
 	ringLen          int
 	ringIndex        map[string]uint64
+	seenIDs          map[string]struct{}
 	nextSeq          uint64
 	tailCursor       string
 	subs             map[*eventSubscriber]struct{}
@@ -69,24 +71,48 @@ func newEventHub(svc *Service, ringCapacity, queueSize int) *eventHub {
 		queueSize: queueSize,
 		ring:      make([]rawEvent, ringCapacity),
 		ringIndex: make(map[string]uint64, min(ringCapacity, 256)),
+		seenIDs:   make(map[string]struct{}, min(ringCapacity, 256)),
 		subs:      make(map[*eventSubscriber]struct{}),
 	}
 }
 
+func (h *eventHub) stopPollerLocked() chan struct{} {
+	if h.pollerCancel == nil {
+		return nil
+	}
+	h.pollerCancel()
+	h.pollerCancel = nil
+	done := h.pollerDone
+	h.pollerDone = nil
+	return done
+}
+
+func (h *eventHub) recordSeenIDsLocked(ids []string) {
+	for _, id := range ids {
+		if id != "" {
+			h.seenIDs[id] = struct{}{}
+		}
+	}
+}
+
+func (h *eventHub) trySubscribeLiveFastLocked() (*eventSubscriber, string, bool) {
+	if h.pollerCancel == nil || !h.primed {
+		return nil, "", false
+	}
+	sub := h.newSubscriber("")
+	h.subs[sub] = struct{}{}
+	return sub, h.tailCursor, true
+}
+
 func (h *eventHub) Close() error {
-	var waitDone chan struct{}
 	h.mu.Lock()
 	h.closed = true
 	for sub := range h.subs {
 		delete(h.subs, sub)
 		sub.close()
 	}
-	if h.pollerCancel != nil {
-		h.pollerCancel()
-		h.pollerCancel = nil
-	}
-	waitDone = h.lastPollerDone
-	h.pollerDone = nil
+	h.stopPollerLocked()
+	waitDone := h.lastPollerDone
 	h.mu.Unlock()
 
 	if waitDone != nil {
@@ -95,10 +121,11 @@ func (h *eventHub) Close() error {
 	return nil
 }
 
-func (h *eventHub) newSubscriber() *eventSubscriber {
+func (h *eventHub) newSubscriber(attachCursor string) *eventSubscriber {
 	return &eventSubscriber{
-		hub: h,
-		ch:  make(chan hubDelivery, h.queueSize),
+		hub:          h,
+		ch:           make(chan hubDelivery, h.queueSize),
+		attachCursor: attachCursor,
 	}
 }
 
@@ -113,10 +140,7 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 		h.mu.Unlock()
 		return nil, "", errEventHubClosed
 	}
-	if h.pollerCancel != nil && h.primed {
-		sub := h.newSubscriber()
-		h.subs[sub] = struct{}{}
-		tail := h.tailCursor
+	if sub, tail, ok := h.trySubscribeLiveFastLocked(); ok {
 		h.mu.Unlock()
 		return sub, tail, nil
 	}
@@ -130,14 +154,10 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 		h.mu.Unlock()
 		return nil, "", errEventHubClosed
 	}
-	if h.pollerCancel != nil && h.primed {
-		sub := h.newSubscriber()
-		h.subs[sub] = struct{}{}
-		tail := h.tailCursor
+	if sub, tail, ok := h.trySubscribeLiveFastLocked(); ok {
 		h.mu.Unlock()
 		return sub, tail, nil
 	}
-	startCursor := h.tailCursor
 	var prevDone chan struct{}
 	if h.pollerCancel == nil {
 		prevDone = h.lastPollerDone
@@ -147,7 +167,7 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 	if err := waitPollerExit(ctx, prevDone); err != nil {
 		return nil, "", err
 	}
-	fetched, coversPrefix, err := h.drainTail(ctx, startCursor)
+	fetched, seenIDs, coversPrefix, err := h.drainTail(ctx, "")
 	if err != nil {
 		return nil, "", err
 	}
@@ -157,15 +177,16 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 	if h.closed {
 		return nil, "", errEventHubClosed
 	}
-	wasPrimed := h.primed
-	if !wasPrimed {
+	if !h.primed {
 		h.ringCoversPrefix = coversPrefix
 	}
 	for _, ev := range fetched {
 		h.appendRingLocked(ev)
 	}
+	h.recordSeenIDsLocked(seenIDs)
+	h.seenComplete = true
 	h.primed = true
-	sub := h.newSubscriber()
+	sub := h.newSubscriber("")
 	h.subs[sub] = struct{}{}
 	tail := h.tailCursor
 	h.ensurePollerLocked()
@@ -185,7 +206,7 @@ func (h *eventHub) trySubscribeFromRing(cursor string) (*eventSubscriber, []rawE
 	if !ok {
 		return nil, nil, false, nil
 	}
-	sub := h.newSubscriber()
+	sub := h.newSubscriber(cursor)
 	h.subs[sub] = struct{}{}
 	h.ensurePollerLocked()
 	return sub, missed, true, nil
@@ -197,16 +218,20 @@ func (h *eventHub) trySubscribeFromRing(cursor string) (*eventSubscriber, []rawE
 // has already advanced past lastSentID, bridge returns the gap events; if
 // lastSentID is older than the ring, needsMore is true and the caller should
 // scan Valkey again from lastSentID.
-func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, coversPrefix bool) (*eventSubscriber, []rawEvent, bool, error) {
+func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, seenIDs []string, coversPrefix, scannedFromStart bool) (*eventSubscriber, []rawEvent, bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
 		return nil, nil, false, errEventHubClosed
 	}
-	if !h.primed && (len(recent) > 0 || coversPrefix) {
+	if !h.primed && (len(recent) > 0 || coversPrefix || scannedFromStart) {
 		h.ringCoversPrefix = coversPrefix
 		for _, ev := range recent {
 			h.appendRingLocked(ev)
+		}
+		h.recordSeenIDsLocked(seenIDs)
+		if scannedFromStart {
+			h.seenComplete = true
 		}
 		h.primed = true
 	}
@@ -218,7 +243,7 @@ func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, cove
 		}
 		bridge = missed
 	}
-	sub := h.newSubscriber()
+	sub := h.newSubscriber(lastSentID)
 	h.subs[sub] = struct{}{}
 	h.ensurePollerLocked()
 	return sub, bridge, false, nil
@@ -226,15 +251,6 @@ func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, cove
 
 func (h *eventHub) ringCapacity() int {
 	return len(h.ring)
-}
-
-func (h *eventHub) oldestRingEventID() string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.ringLen == 0 {
-		return ""
-	}
-	return h.ring[h.ringHead].ID
 }
 
 func (h *eventHub) ringAfterLocked(cursor string) ([]rawEvent, bool) {
@@ -274,12 +290,15 @@ func (h *eventHub) copyRingRangeLocked(fromSeq uint64) []rawEvent {
 	return out
 }
 
-// appendRingLocked appends ev to the ring buffer, ignoring events whose ID is
-// at or before tailCursor using numeric (ms, seq) ordering for Valkey stream
-// IDs and lexicographic ordering for ULID-prefixed IDs.
+// appendRingLocked appends ev to the ring buffer, deduplicating by seenIDs so
+// newly persisted events with non-monotonic IDs (e.g. DeterministicEntityID or
+// multi-writer clock skew) are accepted while already-seen IDs are ignored.
 func (h *eventHub) appendRingLocked(ev rawEvent) bool {
-	if ev.ID != "" && h.tailCursor != "" && compareEventIDs(ev.ID, h.tailCursor) <= 0 {
-		return false
+	if ev.ID != "" {
+		if _, exists := h.seenIDs[ev.ID]; exists {
+			return false
+		}
+		h.seenIDs[ev.ID] = struct{}{}
 	}
 	capN := len(h.ring)
 	if h.ringLen == capN {
@@ -297,7 +316,9 @@ func (h *eventHub) appendRingLocked(ev rawEvent) bool {
 	}
 	if ev.ID != "" {
 		h.ringIndex[ev.ID] = h.nextSeq
-		h.tailCursor = ev.ID
+		if h.tailCursor == "" || compareEventIDs(ev.ID, h.tailCursor) > 0 {
+			h.tailCursor = ev.ID
+		}
 	}
 	h.nextSeq++
 	return true
@@ -323,11 +344,8 @@ func (h *eventHub) unsubscribe(sub *eventSubscriber) {
 		delete(h.subs, sub)
 		sub.close()
 	}
-	if len(h.subs) == 0 && h.pollerCancel != nil {
-		h.pollerCancel()
-		h.pollerCancel = nil
-		waitDone = h.pollerDone
-		h.pollerDone = nil
+	if len(h.subs) == 0 {
+		waitDone = h.stopPollerLocked()
 	}
 	h.mu.Unlock()
 	if waitDone != nil {
@@ -344,134 +362,5 @@ func waitPollerExit(ctx context.Context, done <-chan struct{}) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	}
-}
-
-// drainTail scans pages starting strictly after startCursor and retains only
-// the newest ringCapacity events so memory remains O(ringCapacity) even on
-// large historical logs.
-func (h *eventHub) drainTail(ctx context.Context, startCursor string) ([]rawEvent, bool, error) {
-	cur := startCursor
-	capN := h.ringCapacity()
-	var recent []rawEvent
-	coversPrefix := startCursor == ""
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, false, err
-		}
-		page, err := h.svc.scanRawEvents(ctx, cur)
-		if err != nil {
-			return nil, false, err
-		}
-		if len(page.Items) > 0 {
-			var truncated bool
-			recent, truncated = appendRecentBounded(recent, page.Items, capN)
-			if truncated {
-				coversPrefix = false
-			}
-		}
-		if page.Next == "" {
-			return recent, coversPrefix, nil
-		}
-		cur = page.Next
-	}
-}
-
-func (h *eventHub) runPoller(ctx context.Context, prevDone <-chan struct{}, done chan struct{}) {
-	defer close(done)
-	if err := waitPollerExit(ctx, prevDone); err != nil {
-		return
-	}
-	ticker := time.NewTicker(h.svc.StreamPollInterval())
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if !h.pollOnce(ctx) {
-				return
-			}
-		}
-	}
-}
-
-func (h *eventHub) pollOnce(ctx context.Context) bool {
-	h.mu.Lock()
-	cursor := h.tailCursor
-	h.mu.Unlock()
-
-	for {
-		if ctx.Err() != nil {
-			return false
-		}
-		page, err := h.svc.scanRawEvents(ctx, cursor)
-		if err != nil {
-			if ctx.Err() != nil {
-				return false
-			}
-			h.broadcastError(err)
-			return false
-		}
-		if len(page.Items) > 0 {
-			h.broadcastBatch(page.Items)
-		}
-		if page.Next == "" {
-			return true
-		}
-		cursor = page.Next
-	}
-}
-
-func (h *eventHub) broadcastBatch(items []rawEvent) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.closed {
-		return
-	}
-	for _, ev := range items {
-		if !h.appendRingLocked(ev) {
-			continue
-		}
-		h.deliverLocked(hubDelivery{event: ev})
-	}
-	h.primed = true
-	if len(h.subs) == 0 && h.pollerCancel != nil {
-		h.pollerCancel()
-		h.pollerCancel = nil
-		h.pollerDone = nil
-	}
-}
-
-func (h *eventHub) broadcastError(err error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.closed {
-		return
-	}
-	for sub := range h.subs {
-		select {
-		case sub.ch <- hubDelivery{err: err}:
-		default:
-		}
-		delete(h.subs, sub)
-		sub.close()
-	}
-	if h.pollerCancel != nil {
-		h.pollerCancel()
-		h.pollerCancel = nil
-		h.pollerDone = nil
-	}
-}
-
-func (h *eventHub) deliverLocked(msg hubDelivery) {
-	for sub := range h.subs {
-		select {
-		case sub.ch <- msg:
-		default:
-			sub.dropped.Store(true)
-			delete(h.subs, sub)
-			sub.close()
-		}
 	}
 }

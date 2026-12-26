@@ -598,3 +598,88 @@ func TestTenantQuotaJournalExpiryReapedInMemStore(t *testing.T) {
 		t.Fatalf("ReapEntityJournals after TTL=(%d, %v), want (2, nil)", reaped, err)
 	}
 }
+
+type tenantQuotaFailOutbox struct {
+	domain.EventOutbox
+	mu      sync.Mutex
+	failErr error
+}
+
+func (o *tenantQuotaFailOutbox) Append(ctx context.Context, event domain.Event) error {
+	o.mu.Lock()
+	err := o.failErr
+	o.failErr = nil
+	o.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return o.EventOutbox.Append(ctx, event)
+}
+
+func TestTenantQuotaCrashAfterJournalRecovery(t *testing.T) {
+	var outbox *tenantQuotaFailOutbox
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		outbox = &tenantQuotaFailOutbox{EventOutbox: d.Outbox}
+		d.Outbox = outbox
+	})
+	ctx := context.Background()
+
+	q, rev, err := h.svc.CreateTenantQuota(ctx, MutateOptions{IdempotencyKey: "crash-create"}, domain.TenantQuota{
+		TenantID: "tenant-crash-a", MaxConcurrentJobs: 2, MaxQueuedJobs: 5, MaxBurstSpendUSD24h: 10, MaxAPIRPS: 10, MaxActiveWSStreams: 1,
+	})
+	if err != nil || rev != 1 {
+		t.Fatalf("CreateTenantQuota=(rev=%d, err=%v), want rev=1 nil", rev, err)
+	}
+
+	// 1. Crash after SaveTenantQuotaWithJournal (before outbox publish) leaves a pending PUT journal.
+	moved := q
+	moved.TenantID = "tenant-crash-b"
+	moved.MaxConcurrentJobs = 6
+	putOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	outbox.failErr = errors.New("simulated crash before event publish")
+	if _, _, err := h.svc.PutTenantQuota(ctx, q.ID, putOpts, moved); err == nil {
+		t.Fatal("expected PutTenantQuota to fail on injected outbox crash")
+	}
+
+	// Corrupt secondary index to prove recovery replays the idempotent projection callback.
+	if err := h.store.SyncTenantQuotaTenantIndex(ctx, q.ID, "tenant-crash-b", "tenant-crash-a"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Retry PutTenantQuota with identical precondition: must recover without panicking,
+	// re-sync the tenant index, publish the event, and clear the pending journal.
+	gotPut, gotRev, err := h.svc.PutTenantQuota(ctx, q.ID, putOpts, moved)
+	if err != nil || gotRev != 2 || gotPut.TenantID != "tenant-crash-b" {
+		t.Fatalf("PutTenantQuota retry=(%+v, rev=%d, err=%v), want tenant-crash-b rev=2 nil", gotPut, gotRev, err)
+	}
+	if ids, _, _ := h.store.ListTenantQuotaIDs(ctx, "tenant-crash-a", "", 10); len(ids) != 0 {
+		t.Fatalf("tenant-crash-a after PUT recovery=%v, want empty", ids)
+	}
+	if ids, _, _ := h.store.ListTenantQuotaIDs(ctx, "tenant-crash-b", "", 10); !slices.Equal(ids, []string{q.ID}) {
+		t.Fatalf("tenant-crash-b after PUT recovery=%v, want [%s]", ids, q.ID)
+	}
+
+	// 2. Crash after RemoveTenantQuotaWithJournal leaves a pending DELETE journal.
+	delOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}
+	outbox.failErr = errors.New("simulated crash before delete event publish")
+	if err := h.svc.DeleteTenantQuota(ctx, q.ID, delOpts); err == nil {
+		t.Fatal("expected DeleteTenantQuota to fail on injected outbox crash")
+	}
+
+	// Re-insert stale index entry to prove delete recovery replays the projection callback.
+	if err := h.store.SyncTenantQuotaTenantIndex(ctx, q.ID, "", "tenant-crash-b"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Retry DeleteTenantQuota: must recover without panicking and clear the index + pending journal.
+	if err := h.svc.DeleteTenantQuota(ctx, q.ID, delOpts); err != nil {
+		t.Fatalf("DeleteTenantQuota retry: %v", err)
+	}
+	if ids, _, _ := h.store.ListTenantQuotaIDs(ctx, "tenant-crash-b", "", 10); len(ids) != 0 {
+		t.Fatalf("tenant-crash-b after DELETE recovery=%v, want empty", ids)
+	}
+	pending, err := h.store.PendingEntityJournals(ctx, domain.KindTenantQuota, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending tenant quota journals after recovery=(%d, %v), want 0 nil", len(pending), err)
+	}
+}

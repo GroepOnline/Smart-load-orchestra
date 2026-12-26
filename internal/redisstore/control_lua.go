@@ -17,8 +17,14 @@ var controlEventCreateLifecycleLua string
 //go:embed lua/control_event_save.lua
 var controlEventSaveLua string
 
+//go:embed lua/control_event_save_journal.lua
+var controlEventSaveJournalLua string
+
 //go:embed lua/control_event_remove.lua
 var controlEventRemoveLua string
+
+//go:embed lua/control_event_remove_journal.lua
+var controlEventRemoveJournalLua string
 
 //go:embed lua/control_event_index_backfill_entry.lua
 var controlEventIndexBackfillEntryLua string
@@ -315,8 +321,12 @@ var (
 	ControlEventCreateLifecycle = newScript("control_event_create_lifecycle", controlEventCreateLifecycleLua)
 	// ControlEventSave atomically updates a KindEvent entity and reconciles its type and job_id secondary indexes.
 	ControlEventSave = newScript("control_event_save", controlEventSaveLua)
+	// ControlEventSaveJournal atomically updates a KindEvent entity, writes its mutation journal, and reconciles its secondary indexes.
+	ControlEventSaveJournal = newScript("control_event_save_journal", controlEventSaveJournalLua)
 	// ControlEventRemove atomically removes a KindEvent entity and its type and job_id secondary index entries.
 	ControlEventRemove = newScript("control_event_remove", controlEventRemoveLua)
+	// ControlEventRemoveJournal atomically removes a KindEvent entity, writes its mutation journal, and cleans up its secondary indexes.
+	ControlEventRemoveJournal = newScript("control_event_remove_journal", controlEventRemoveJournalLua)
 	// ControlEventIndexBackfillEntry idempotently backfills one pre-existing KindEvent into its secondary indexes.
 	ControlEventIndexBackfillEntry = newScript("control_event_index_backfill_entry", controlEventIndexBackfillEntryLua)
 	// ControlEventIndexBackfillComplete atomically publishes the event secondary index backfill completion marker.
@@ -385,7 +395,9 @@ var ControlScripts = []*Script{
 	ControlWebhookDLQBackfill,
 	ControlEventCreateLifecycle,
 	ControlEventSave,
+	ControlEventSaveJournal,
 	ControlEventRemove,
+	ControlEventRemoveJournal,
 	ControlEventIndexBackfillEntry,
 	ControlEventIndexBackfillComplete,
 }

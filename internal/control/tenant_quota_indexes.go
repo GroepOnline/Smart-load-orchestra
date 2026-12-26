@@ -93,16 +93,19 @@ func (s *Service) PutTenantQuota(ctx context.Context, id string, opts MutateOpti
 	if err != nil {
 		return zero, 0, err
 	}
+	afterSave := func(ctx context.Context, prev, next domain.TenantQuota) error {
+		return s.syncTenantQuotaProjection(ctx, next.ID, prev.TenantID, next.TenantID)
+	}
 	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, domain.KindTenantQuota, id)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
-			if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, mutationID, opts.DryRun, nil); handled {
+			if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, mutationID, opts.DryRun, afterSave); handled {
 				return recovered, rev, recErr
 			}
 		}
 		return zero, 0, translateError(err)
 	}
-	if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, mutationID, opts.DryRun, nil); handled {
+	if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, mutationID, opts.DryRun, afterSave); handled {
 		return recovered, rev, recErr
 	}
 	if curRev != pre.revision {
@@ -136,6 +139,7 @@ func deleteEntityWithCustomMutation[T any](
 	kind domain.EntityKind,
 	id string,
 	opts MutateOptions,
+	afterDelete func(context.Context, json.RawMessage) error,
 	execute func(ctx context.Context, s *Service, id string, ifMatch, curRev int64, prevRaw json.RawMessage, mutationID, lifecycle string, prev T) error,
 ) error {
 	if err := domain.ValidateEntityID(kind, id); err != nil {
@@ -152,7 +156,7 @@ func deleteEntityWithCustomMutation[T any](
 	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, kind, id)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) && !opts.DryRun {
-			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, nil); ok || recErr != nil {
+			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
 				return recErr
 			}
 			// See deleteEntity: once no journal is retained, keep the documented
@@ -161,7 +165,7 @@ func deleteEntityWithCustomMutation[T any](
 		return translateError(err)
 	}
 	if !opts.DryRun {
-		if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, nil); ok || recErr != nil {
+		if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
 			return recErr
 		}
 	}
@@ -179,7 +183,7 @@ func deleteEntityWithCustomMutation[T any](
 }
 
 func (s *Service) DeleteTenantQuota(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntityWithCustomMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, opts, executeTenantQuotaDeleteMutation)
+	return deleteEntityWithCustomMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, opts, s.syncDeletedTenantQuotaPayload, executeTenantQuotaDeleteMutation)
 }
 
 func executeTenantQuotaPutMutation(
@@ -208,7 +212,10 @@ func executeTenantQuotaPutMutation(
 	newRev, err := store.SaveTenantQuotaWithJournal(ctx, raw, ifMatch, prev.TenantID, next.TenantID, mutationID, journal, s.cfg.MutationJournalTTL, lifecycle)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
-			if recovered, rev, ok, recErr := recoverPutMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, mutationID, nil); ok || recErr != nil {
+			afterSave := func(ctx context.Context, prev, next domain.TenantQuota) error {
+				return s.syncTenantQuotaProjection(ctx, next.ID, prev.TenantID, next.TenantID)
+			}
+			if recovered, rev, ok, recErr := recoverPutMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, mutationID, afterSave); ok || recErr != nil {
 				return recovered, rev, recErr
 			}
 		}
@@ -243,7 +250,7 @@ func executeTenantQuotaDeleteMutation(
 	}
 	if err := store.RemoveTenantQuotaWithJournal(ctx, id, ifMatch, prev.TenantID, mutationID, journal, s.cfg.MutationJournalTTL, lifecycle); err != nil {
 		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
-			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindTenantQuota, id, mutationID, nil); ok || recErr != nil {
+			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindTenantQuota, id, mutationID, s.syncDeletedTenantQuotaPayload); ok || recErr != nil {
 				return recErr
 			}
 		}
@@ -258,6 +265,14 @@ func (s *Service) syncTenantQuotaProjection(ctx context.Context, id, prevTenantI
 
 func (s *Service) syncDeletedTenantQuotaProjection(ctx context.Context, prev domain.TenantQuota) error {
 	return s.syncTenantQuotaProjection(ctx, prev.ID, prev.TenantID, "")
+}
+
+func (s *Service) syncDeletedTenantQuotaPayload(ctx context.Context, prevRaw json.RawMessage) error {
+	var prev domain.TenantQuota
+	if err := json.Unmarshal(prevRaw, &prev); err != nil {
+		return fmt.Errorf("control: decode journaled deleted tenant quota: %w", err)
+	}
+	return s.syncDeletedTenantQuotaProjection(ctx, prev)
 }
 
 func (s *Service) replayTenantQuotaPutJournal(ctx context.Context, journal entityMutationJournal) error {

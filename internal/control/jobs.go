@@ -74,7 +74,7 @@ func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j d
 
 // DeleteJob deletes a Job with If-Match CAS and releases its tenant admission counter atomically.
 func (s *Service) DeleteJob(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntityWithCustomMutation[domain.Job](ctx, s, domain.KindJob, id, opts, executeJobDeleteMutation)
+	return deleteEntityWithCustomMutation[domain.Job](ctx, s, domain.KindJob, id, opts, nil, executeJobDeleteMutation)
 }
 
 func jobCancellableActive(state domain.JobState) bool {

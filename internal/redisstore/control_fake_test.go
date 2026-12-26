@@ -80,7 +80,9 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_pr_admission_barrier_release":       mirrorControlPRAdmissionBarrierRelease,
 	"control_event_create_lifecycle":             mirrorControlEventCreateLifecycle,
 	"control_event_save":                         mirrorControlEventSave,
+	"control_event_save_journal":                 mirrorControlEventSaveJournal,
 	"control_event_remove":                       mirrorControlEventRemove,
+	"control_event_remove_journal":               mirrorControlEventRemoveJournal,
 	"control_event_index_backfill_entry":         mirrorControlEventIndexBackfillEntry,
 	"control_event_index_backfill_complete":      mirrorControlEventIndexBackfillComplete,
 }
@@ -217,6 +219,72 @@ func mirrorControlEventRemove(f *fakeServer, keys, args []string) (any, *replyEr
 	}
 	if keys[3] != base+":idx:job:none" {
 		delete(f.zset(keys[3]), id)
+	}
+	return res, nil
+}
+
+func mirrorControlEventSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 10 || len(args) != 8 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[1]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || id == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	typePrefix := base + ":idx:type:"
+	jobPrefix := base + ":idx:job:"
+	if !strings.HasPrefix(keys[6], typePrefix) || len(keys[6]) <= len(typePrefix) ||
+		!strings.HasPrefix(keys[7], jobPrefix) || len(keys[7]) <= len(jobPrefix) ||
+		!strings.HasPrefix(keys[8], typePrefix) || len(keys[8]) <= len(typePrefix) ||
+		!strings.HasPrefix(keys[9], jobPrefix) || len(keys[9]) <= len(jobPrefix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntitySaveJournal(f, keys[:6], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	typeNoop := base + ":idx:type:none"
+	jobNoop := base + ":idx:job:none"
+	if keys[6] != typeNoop && keys[6] != keys[8] {
+		delete(f.zset(keys[6]), id)
+	}
+	if keys[7] != jobNoop && keys[7] != keys[9] {
+		delete(f.zset(keys[7]), id)
+	}
+	if keys[8] != typeNoop {
+		f.zset(keys[8])[id] = 0
+	}
+	if keys[9] != jobNoop {
+		f.zset(keys[9])[id] = 0
+	}
+	return res, nil
+}
+
+func mirrorControlEventRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 8 || len(args) != 7 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[0]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || id == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	typePrefix := base + ":idx:type:"
+	jobPrefix := base + ":idx:job:"
+	if !strings.HasPrefix(keys[6], typePrefix) || len(keys[6]) <= len(typePrefix) ||
+		!strings.HasPrefix(keys[7], jobPrefix) || len(keys[7]) <= len(jobPrefix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityRemoveJournal(f, keys[:6], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if keys[6] != base+":idx:type:none" {
+		delete(f.zset(keys[6]), id)
+	}
+	if keys[7] != base+":idx:job:none" {
+		delete(f.zset(keys[7]), id)
 	}
 	return res, nil
 }

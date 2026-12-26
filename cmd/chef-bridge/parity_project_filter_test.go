@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strconv"
 	"testing"
 	"time"
 
@@ -50,7 +49,7 @@ func TestCollectParityCandidateGroupsSendsCompletionTypeFilterAndBoundedLimit(t 
 	if gotQuery.Get("type") != evidencepublish.CompletionEventType {
 		t.Fatalf("query type=%q, want %q", gotQuery.Get("type"), evidencepublish.CompletionEventType)
 	}
-	if gotQuery.Get("limit") != strconv.Itoa(evidencepublish.DefaultEventPageLimit) {
-		t.Fatalf("query limit=%q, want %d", gotQuery.Get("limit"), evidencepublish.DefaultEventPageLimit)
+	if gotQuery.Get("limit") != "" {
+		t.Fatalf("query limit=%q, want empty (defer to server max_page_limit)", gotQuery.Get("limit"))
 	}
 }

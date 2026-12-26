@@ -97,12 +97,106 @@ func TestEventsCmdFollowSendsServerSideFiltersAndClampsLimit(t *testing.T) {
 		t.Fatalf("streamed event ID=%q, want evt_01J00000000000000000000002", ev.ID)
 	}
 
-	// Verify boundedEventPageLimit clamps requests > 100 to 100.
-	if got := boundedEventPageLimit(eventsRequest{hasLimit: true, limit: 500}, 0); got != 100 {
-		t.Fatalf("boundedEventPageLimit(500, 0)=%d, want 100", got)
+	// Verify boundedEventPageLimit honors serverMaxLimit and omitLimit.
+	if got := boundedEventPageLimit(eventsRequest{hasLimit: true, limit: 500}, 0, 25, false); got != 25 {
+		t.Fatalf("boundedEventPageLimit(500, 0, 25, false)=%d, want 25", got)
 	}
-	if got := boundedEventPageLimit(eventsRequest{hasLimit: true, limit: 500}, 450); got != 50 {
-		t.Fatalf("boundedEventPageLimit(500, 450)=%d, want 50", got)
+	if got := boundedEventPageLimit(eventsRequest{hasLimit: true, limit: 500}, 490, 25, false); got != 10 {
+		t.Fatalf("boundedEventPageLimit(500, 490, 25, false)=%d, want 10", got)
+	}
+	if got := boundedEventPageLimit(eventsRequest{hasLimit: true, limit: 500}, 0, 0, true); got != 0 {
+		t.Fatalf("boundedEventPageLimit(omitLimit=true)=%d, want 0", got)
+	}
+}
+
+func TestEventsCmdAdaptsToLowerServerMaxPageLimit(t *testing.T) {
+	const serverMax = 2
+	all := []telemetryEvent{
+		{ID: "evt_01", CreatedAt: "2026-12-25T12:00:00Z", Type: "attempt.completed", Shard: 1},
+		{ID: "evt_02", CreatedAt: "2026-12-25T12:00:01Z", Type: "attempt.completed", Shard: 1},
+		{ID: "evt_03", CreatedAt: "2026-12-25T12:00:02Z", Type: "attempt.completed", Shard: 1},
+		{ID: "evt_04", CreatedAt: "2026-12-25T12:00:03Z", Type: "attempt.completed", Shard: 1},
+		{ID: "evt_05", CreatedAt: "2026-12-25T12:00:04Z", Type: "attempt.completed", Shard: 1},
+	}
+
+	var oneShotLimits []string
+	var streamLimits []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if raw := q.Get("limit"); raw != "" {
+			if r.URL.Path == telemetryEventsPath {
+				oneShotLimits = append(oneShotLimits, raw)
+			} else {
+				streamLimits = append(streamLimits, raw)
+			}
+			if raw != "1" && raw != "2" {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"detail":"limit must be between 1 and 2"}`))
+				return
+			}
+		}
+		if r.URL.Path == telemetryEventsStreamPath {
+			w.Header().Set("Content-Type", "text/event-stream")
+			start := 0
+			if cur := q.Get("cursor"); cur != "" {
+				for idx, ev := range all {
+					if ev.ID == cur {
+						start = idx + 1
+						break
+					}
+				}
+			}
+			end := min(start+serverMax, len(all))
+			for _, ev := range all[start:end] {
+				b, _ := json.Marshal(ev)
+				_, _ = w.Write([]byte("id: " + ev.ID + "\nevent: " + ev.Type + "\ndata: " + string(b) + "\n\n"))
+			}
+			return
+		}
+		start := 0
+		if cur := q.Get("cursor"); cur != "" {
+			for idx, ev := range all {
+				if ev.ID == cur {
+					start = idx + 1
+					break
+				}
+			}
+		}
+		end := min(start+serverMax, len(all))
+		page := telemetryEventsPage{Items: all[start:end]}
+		if end < len(all) {
+			page.NextCursor = all[end-1].ID
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	}))
+	defer srv.Close()
+
+	// 1. One-shot --limit 5 against max_page_limit=2 adapts to 2, 2, 1 and returns all 5 events.
+	var stdout, stderr bytes.Buffer
+	if err := eventsCmd(context.Background(), []string{"--endpoint", srv.URL, "--limit", "5", "--json"}, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatalf("eventsCmd one-shot adaptive: %v", err)
+	}
+	var page telemetryEventsPage
+	if err := json.Unmarshal(stdout.Bytes(), &page); err != nil {
+		t.Fatalf("decode page: %v", err)
+	}
+	if len(page.Items) != 5 {
+		t.Fatalf("items=%d, want 5", len(page.Items))
+	}
+	if strings.Join(oneShotLimits, ",") != "5,2,2,1" {
+		t.Fatalf("oneShotLimits=%v, want [5 2 2 1]", oneShotLimits)
+	}
+
+	// 2. --follow --limit 3 against max_page_limit=2 adapts from 3 to 2 and then 1 on reconnect.
+	stdout.Reset()
+	stderr.Reset()
+	if err := eventsCmd(context.Background(), []string{"--endpoint", srv.URL, "--limit", "3", "--follow", "--json"}, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatalf("eventsCmd follow adaptive: %v", err)
+	}
+	if strings.Join(streamLimits, ",") != "3,2,1" {
+		t.Fatalf("streamLimits=%v, want [3 2 1]", streamLimits)
 	}
 }
 

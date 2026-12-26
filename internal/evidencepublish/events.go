@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -13,9 +15,45 @@ import (
 const (
 	// CompletionEventType is the telemetry event type emitted when an attempt reaches a terminal state.
 	CompletionEventType = "attempt.completed"
-	// DefaultEventPageLimit is the bounded page limit used for filtered telemetry history scans.
-	DefaultEventPageLimit = 100
+	// DefaultEventPageLimit defers to the server's configured page_limit instead of
+	// duplicating Class-C max_page_limit policy on clients.
+	DefaultEventPageLimit = 0
 )
+
+func parseServerMaxPageLimit(body string) int {
+	const marker = "limit must be between 1 and "
+	idx := strings.Index(body, marker)
+	if idx < 0 {
+		return 0
+	}
+	rest := body[idx+len(marker):]
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(rest[:end])
+	if err != nil || n < 1 {
+		return 0
+	}
+	return n
+}
+
+func adaptEventPageLimit(err error, requested int) (int, bool) {
+	if requested <= 0 {
+		return 0, false
+	}
+	var statusErr *StatusError
+	if !errors.As(err, &statusErr) || statusErr.Status != http.StatusBadRequest {
+		return 0, false
+	}
+	if serverMax := parseServerMaxPageLimit(statusErr.Body); serverMax >= 1 && serverMax < requested {
+		return serverMax, true
+	}
+	return 0, true
+}
 
 // EventQuery narrows a telemetry event page read on the server.
 type EventQuery struct {
@@ -69,6 +107,7 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 	events := []domain.Event{}
 	seenIDs := map[string]bool{}
 	cursor := ""
+	effectiveLimit := pageLimit
 	for {
 		var (
 			page EventPage
@@ -78,8 +117,14 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 			page, err = filtered.ListEventsFiltered(ctx, EventQuery{
 				Cursor: cursor,
 				Type:   eventType,
-				Limit:  pageLimit,
+				Limit:  effectiveLimit,
 			})
+			if err != nil {
+				if nextLimit, adapted := adaptEventPageLimit(err, effectiveLimit); adapted {
+					effectiveLimit = nextLimit
+					continue
+				}
+			}
 		} else {
 			page, err = source.ListEvents(ctx, cursor)
 		}

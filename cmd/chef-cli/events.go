@@ -23,7 +23,6 @@ const (
 	defaultEventsRetryDelay   = time.Second
 	initialSSEBufferBytes     = 64 << 10
 	maxSSELineBytes           = 1 << 20
-	maxEventRequestPageLimit  = 100
 )
 
 type telemetryEvent struct {
@@ -134,17 +133,6 @@ func eventsQueryPath(basePath, cursor, eventType, jobID string, limit int) strin
 	return basePath + "?" + q.Encode()
 }
 
-func boundedEventPageLimit(req eventsRequest, alreadyCollected int) int {
-	if !req.hasLimit {
-		return 0
-	}
-	remaining := req.limit - alreadyCollected
-	if remaining < 1 {
-		return 1
-	}
-	return min(remaining, maxEventRequestPageLimit)
-}
-
 func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) error {
 	matched := make([]telemetryEvent, 0)
 	cursor := req.cursor
@@ -152,11 +140,23 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 	if cursor != "" {
 		seen[cursor] = true
 	}
-	var nextCursor string
+	var (
+		nextCursor     string
+		serverMaxLimit int
+		omitLimit      bool
+	)
 	for {
-		pageLimit := boundedEventPageLimit(req, len(matched))
+		pageLimit := boundedEventPageLimit(req, len(matched), serverMaxLimit, omitLimit)
 		page, err := fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor, req.eventType, req.jobID, pageLimit)
 		if err != nil {
+			if nextMax, adapted := adaptEventRequestLimit(err, pageLimit); adapted {
+				if nextMax > 0 {
+					serverMaxLimit = nextMax
+				} else {
+					omitLimit = true
+				}
+				continue
+			}
 			return err
 		}
 		var reachedLimit bool
@@ -270,11 +270,13 @@ func writeEventTableRow(w io.Writer, ev telemetryEvent) error {
 }
 
 type eventStreamState struct {
-	cursor      string
-	retryDelay  time.Duration
-	emitted     int
-	headerWrote bool
-	tw          *tabwriter.Writer
+	cursor         string
+	retryDelay     time.Duration
+	emitted        int
+	serverMaxLimit int
+	omitLimit      bool
+	headerWrote    bool
+	tw             *tabwriter.Writer
 }
 
 func followEvents(ctx context.Context, req eventsRequest, stdout io.Writer) error {
@@ -314,22 +316,33 @@ func followEvents(ctx context.Context, req eventsRequest, stdout io.Writer) erro
 }
 
 func streamEventsOnce(ctx context.Context, req eventsRequest, state *eventStreamState, stdout io.Writer) (bool, bool, error) {
-	streamLimit := boundedEventPageLimit(req, state.emitted)
-	path := eventsQueryPath(telemetryEventsStreamPath, state.cursor, req.eventType, req.jobID, streamLimit)
-	hdr := http.Header{"Accept": []string{"text/event-stream"}}
-	res, err := apiDo(ctx, http.MethodGet, req.endpoint+path, nil, hdr, false)
-	if err != nil {
-		return false, false, err
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		body, readErr := readBody(res)
-		if readErr != nil {
-			return false, false, readErr
+	for {
+		streamLimit := boundedEventPageLimit(req, state.emitted, state.serverMaxLimit, state.omitLimit)
+		path := eventsQueryPath(telemetryEventsStreamPath, state.cursor, req.eventType, req.jobID, streamLimit)
+		hdr := http.Header{"Accept": []string{"text/event-stream"}}
+		res, err := apiDo(ctx, http.MethodGet, req.endpoint+path, nil, hdr, false)
+		if err != nil {
+			return false, false, err
 		}
-		return false, false, annotateTelemetry404(responseError(http.MethodGet, path, res, body), req.controlFallback)
+		if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+			body, readErr := readBody(res)
+			if readErr != nil {
+				return false, false, readErr
+			}
+			respErr := responseError(http.MethodGet, path, res, body)
+			if nextMax, adapted := adaptEventRequestLimit(respErr, streamLimit); adapted {
+				if nextMax > 0 {
+					state.serverMaxLimit = nextMax
+				} else {
+					state.omitLimit = true
+				}
+				continue
+			}
+			return false, false, annotateTelemetry404(respErr, req.controlFallback)
+		}
+		defer func() { _ = res.Body.Close() }()
+		return consumeSSEStream(ctx, res.Body, req, state, stdout)
 	}
-	defer func() { _ = res.Body.Close() }()
-	return consumeSSEStream(ctx, res.Body, req, state, stdout)
 }
 
 type sseFrame struct {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -170,6 +171,68 @@ func (s *EntityStore) removeEventDoc(ctx context.Context, entKey, idxKey, id str
 	_, err = s.pin.Run(ctx, ControlEventRemove,
 		[]string{entKey, idxKey, oldKeys.typeKey, oldKeys.jobKey},
 		[]any{id, ifMatch},
+		s.writePin)
+	return translateControl(err)
+}
+
+func (s *EntityStore) saveEventDocWithJournal(
+	ctx context.Context,
+	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string,
+	ifMatch int64,
+	payload json.RawMessage,
+	mutationID string,
+	journal json.RawMessage,
+	journalTTL time.Duration,
+	lifecycle string,
+) (int64, error) {
+	curRaw, curRev, err := s.loadDoc(ctx, entKey)
+	if err != nil {
+		return 0, err
+	}
+	if curRev != ifMatch {
+		return 0, ErrRevisionMismatch
+	}
+	oldKeys, err := eventSecondaryIndexKeysFromPayload(curRaw)
+	if err != nil {
+		return 0, err
+	}
+	newKeys, err := eventSecondaryIndexKeysFromPayload(payload)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, ControlEventSaveJournal,
+		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, oldKeys.typeKey, oldKeys.jobKey, newKeys.typeKey, newKeys.jobKey},
+		[]any{s.nowMs(), id, ifMatch, string(payload), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
+}
+
+func (s *EntityStore) removeEventDocWithJournal(
+	ctx context.Context,
+	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string,
+	ifMatch int64,
+	mutationID string,
+	journal json.RawMessage,
+	journalTTL time.Duration,
+	lifecycle string,
+) error {
+	curRaw, curRev, err := s.loadDoc(ctx, entKey)
+	if err != nil {
+		return err
+	}
+	if curRev != ifMatch {
+		return ErrRevisionMismatch
+	}
+	oldKeys, err := eventSecondaryIndexKeysFromPayload(curRaw)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlEventRemoveJournal,
+		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, oldKeys.typeKey, oldKeys.jobKey},
+		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
 		s.writePin)
 	return translateControl(err)
 }

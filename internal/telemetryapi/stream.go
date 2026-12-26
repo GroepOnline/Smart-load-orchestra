@@ -82,9 +82,9 @@ var errStreamLimitReached = errors.New("telemetryapi: stream limit reached")
 
 const maxCatchUpAttachAttempts = 8
 
-func writeSSEBatch(w http.ResponseWriter, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string, filter *sseStreamFilter) (string, error) {
+func writeSSEBatch(w http.ResponseWriter, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string, filter *sseStreamFilter, checkOrder bool) (string, error) {
 	for _, ev := range items {
-		if ev.ID != "" && lastSentID != "" && compareEventIDs(ev.ID, lastSentID) <= 0 {
+		if checkOrder && ev.ID != "" && lastSentID != "" && compareEventIDs(ev.ID, lastSentID) <= 0 {
 			continue
 		}
 		if ev.ID != "" {
@@ -103,14 +103,14 @@ func writeSSEBatch(w http.ResponseWriter, sse *telemetry.SSEFormatter, items []r
 	return lastSentID, nil
 }
 
-func writeSSEEvents(w http.ResponseWriter, rc *http.ResponseController, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string, filter *sseStreamFilter, timeout time.Duration) (string, error) {
+func writeSSEEvents(w http.ResponseWriter, rc *http.ResponseController, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string, filter *sseStreamFilter, timeout time.Duration, checkOrder bool) (string, error) {
 	if len(items) == 0 {
 		return lastSentID, nil
 	}
 	var updated string
 	err := writeSSEWithDeadline(rc, timeout, func() error {
 		var writeErr error
-		updated, writeErr = writeSSEBatch(w, sse, items, lastSentID, filter)
+		updated, writeErr = writeSSEBatch(w, sse, items, lastSentID, filter, checkOrder)
 		return writeErr
 	})
 	if err != nil {
@@ -142,7 +142,7 @@ func appendRecentBounded(dst []rawEvent, items []rawEvent, limit int) ([]rawEven
 
 func (t *transport) tryAttachFromRing(
 	cursor string,
-	writeBatch func(items []rawEvent, lastID string) (string, error),
+	writeBatch func(items []rawEvent, lastID string, checkOrder bool) (string, error),
 ) (*eventSubscriber, string, bool, bool) {
 	sub, missed, ok, err := t.hub.trySubscribeFromRing(cursor)
 	if err != nil {
@@ -151,7 +151,7 @@ func (t *transport) tryAttachFromRing(
 	if !ok {
 		return nil, cursor, false, false
 	}
-	lastID, err := writeBatch(missed, cursor)
+	lastID, err := writeBatch(missed, cursor, false)
 	if err != nil {
 		sub.Unsubscribe()
 		return nil, cursor, true, false
@@ -173,20 +173,10 @@ func (t *transport) scanCatchUpPage(ctx context.Context, lastID string, onReadEr
 	return page, true
 }
 
-func (t *transport) advanceStalledCatchUpCursor(scanStart, lastID string) string {
-	if lastID != scanStart {
-		return lastID
-	}
-	if oldest := t.hub.oldestRingEventID(); oldest != "" && compareEventIDs(lastID, oldest) < 0 {
-		return oldest
-	}
-	return lastID
-}
-
 func (t *transport) catchUpAndAttach(
 	ctx context.Context,
 	cursor string,
-	writeBatch func(items []rawEvent, lastID string) (string, error),
+	writeBatch func(items []rawEvent, lastID string, checkOrder bool) (string, error),
 	onReadErr func(),
 ) (*eventSubscriber, string, bool) {
 	if sub, lastID, handled, ok := t.tryAttachFromRing(cursor, writeBatch); handled {
@@ -196,22 +186,30 @@ func (t *transport) catchUpAndAttach(
 	lastID := cursor
 	ringCap := t.hub.ringCapacity()
 	var recent []rawEvent
-	coversPrefix := cursor == ""
+	var seenIDs []string
+	scannedFromStart := cursor == ""
+	coversPrefix := scannedFromStart
 	attachAttempts := 0
 	for {
-		scanStart := lastID
 		page, ok := t.scanCatchUpPage(ctx, lastID, onReadErr)
 		if !ok {
 			return nil, lastID, false
 		}
 		if len(page.Items) > 0 {
+			if scannedFromStart {
+				for _, ev := range page.Items {
+					if ev.ID != "" {
+						seenIDs = append(seenIDs, ev.ID)
+					}
+				}
+			}
 			var wasTruncated bool
 			recent, wasTruncated = appendRecentBounded(recent, page.Items, ringCap)
 			if wasTruncated {
 				coversPrefix = false
 			}
 			var err error
-			lastID, err = writeBatch(page.Items, lastID)
+			lastID, err = writeBatch(page.Items, lastID, true)
 			if err != nil {
 				return nil, lastID, false
 			}
@@ -220,7 +218,7 @@ func (t *transport) catchUpAndAttach(
 			lastID = page.Next
 			continue
 		}
-		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(lastID, recent, coversPrefix)
+		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(lastID, recent, seenIDs, coversPrefix, scannedFromStart)
 		if err != nil {
 			return nil, lastID, false
 		}
@@ -229,10 +227,9 @@ func (t *transport) catchUpAndAttach(
 			if attachAttempts >= maxCatchUpAttachAttempts {
 				return nil, lastID, false
 			}
-			lastID = t.advanceStalledCatchUpCursor(scanStart, lastID)
 			continue
 		}
-		lastID, err = writeBatch(bridge, lastID)
+		lastID, err = writeBatch(bridge, lastID, false)
 		if err != nil {
 			sub.Unsubscribe()
 			return nil, lastID, false
@@ -274,11 +271,11 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	if params.Cursor != nil {
 		cursor = *params.Cursor
 	}
-	sub, lastID, ok := t.catchUpAndAttach(
+	sub, _, ok := t.catchUpAndAttach(
 		r.Context(),
 		cursor,
-		func(items []rawEvent, last string) (string, error) {
-			return writeSSEEvents(w, rc, t.sse, items, last, &filter, ioTimeout)
+		func(items []rawEvent, last string, checkOrder bool) (string, error) {
+			return writeSSEEvents(w, rc, t.sse, items, last, &filter, ioTimeout, checkOrder)
 		},
 		func() {
 			_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
@@ -291,7 +288,7 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	}
 	defer sub.Unsubscribe()
 
-	t.streamLiveSSE(r.Context(), w, rc, sub, lastID, &filter, pollInterval, ioTimeout)
+	t.streamLiveSSE(r.Context(), w, rc, sub, &filter, pollInterval, ioTimeout)
 }
 
 func (t *transport) streamLiveSSE(
@@ -299,7 +296,6 @@ func (t *transport) streamLiveSSE(
 	w http.ResponseWriter,
 	rc *http.ResponseController,
 	sub *eventSubscriber,
-	lastID string,
 	filter *sseStreamFilter,
 	pollInterval time.Duration,
 	ioTimeout time.Duration,
@@ -319,12 +315,6 @@ func (t *transport) streamLiveSSE(
 					return t.sse.WriteComment(w, "event read failed")
 				})
 				return
-			}
-			if msg.event.ID != "" && lastID != "" && compareEventIDs(msg.event.ID, lastID) <= 0 {
-				continue
-			}
-			if msg.event.ID != "" {
-				lastID = msg.event.ID
 			}
 			if !filter.matches(msg.event) {
 				continue
@@ -365,9 +355,9 @@ func writeTelemetryEvent(ctx context.Context, conn *websocket.Conn, ev rawEvent,
 	return conn.Write(writeCtx, websocket.MessageText, ev.Raw)
 }
 
-func writeTelemetryBatch(ctx context.Context, conn *websocket.Conn, items []rawEvent, lastSentID string, timeout time.Duration) (string, error) {
+func writeTelemetryBatch(ctx context.Context, conn *websocket.Conn, items []rawEvent, lastSentID string, timeout time.Duration, checkOrder bool) (string, error) {
 	for _, ev := range items {
-		if ev.ID != "" && lastSentID != "" && compareEventIDs(ev.ID, lastSentID) <= 0 {
+		if checkOrder && ev.ID != "" && lastSentID != "" && compareEventIDs(ev.ID, lastSentID) <= 0 {
 			continue
 		}
 		if err := writeTelemetryEvent(ctx, conn, ev, timeout); err != nil {
@@ -390,8 +380,8 @@ func (t *transport) subscribeWSWithCursor(ctx context.Context, conn *websocket.C
 	return t.catchUpAndAttach(
 		ctx,
 		cursor,
-		func(items []rawEvent, last string) (string, error) {
-			updated, err := writeTelemetryBatch(ctx, conn, items, last, ioTimeout)
+		func(items []rawEvent, last string, checkOrder bool) (string, error) {
+			updated, err := writeTelemetryBatch(ctx, conn, items, last, ioTimeout, checkOrder)
 			if err != nil {
 				_ = conn.CloseNow()
 			}
@@ -420,10 +410,9 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	var sub *eventSubscriber
-	var lastID string
 	var subErr error
 	if params.Cursor == nil {
-		sub, lastID, subErr = t.hub.subscribeLive(r.Context())
+		sub, _, subErr = t.hub.subscribeLive(r.Context())
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
 	if err != nil {
@@ -437,7 +426,7 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request,
 
 	if params.Cursor != nil {
 		var subscribed bool
-		sub, lastID, subscribed = t.subscribeWSWithCursor(ctx, conn, *params.Cursor, ioTimeout)
+		sub, _, subscribed = t.subscribeWSWithCursor(ctx, conn, *params.Cursor, ioTimeout)
 		if !subscribed {
 			return
 		}
@@ -449,14 +438,13 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request,
 	}
 	defer sub.Unsubscribe()
 
-	t.streamLiveWS(ctx, conn, sub, lastID, pollInterval, ioTimeout)
+	t.streamLiveWS(ctx, conn, sub, pollInterval, ioTimeout)
 }
 
 func (t *transport) streamLiveWS(
 	ctx context.Context,
 	conn *websocket.Conn,
 	sub *eventSubscriber,
-	lastID string,
 	pollInterval time.Duration,
 	ioTimeout time.Duration,
 ) {
@@ -479,15 +467,9 @@ func (t *transport) streamLiveWS(
 				}
 				return
 			}
-			if msg.event.ID != "" && lastID != "" && compareEventIDs(msg.event.ID, lastID) <= 0 {
-				continue
-			}
 			if err := writeTelemetryEvent(ctx, conn, msg.event, ioTimeout); err != nil {
 				_ = conn.CloseNow()
 				return
-			}
-			if msg.event.ID != "" {
-				lastID = msg.event.ID
 			}
 		case <-ping.C:
 			if err := pingTelemetryConn(ctx, conn, ioTimeout); err != nil {

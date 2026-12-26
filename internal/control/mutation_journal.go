@@ -358,7 +358,11 @@ func recoverPutMutation[T any](ctx context.Context, s *Service, kind domain.Enti
 	if err != nil {
 		return zero, 0, true, err
 	}
-	if err := replayHook(func() error { return afterSave(ctx, prev, next) }, current, kind, journal.Op); err != nil {
+	var hook func() error
+	if afterSave != nil {
+		hook = func() error { return afterSave(ctx, prev, next) }
+	}
+	if err := replayHook(hook, current, kind, journal.Op); err != nil {
 		return zero, 0, true, err
 	}
 	if err := publishJournalEvent(ctx, s, store, kind, journal); err != nil {
@@ -390,7 +394,11 @@ func recoverDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 	if err != nil {
 		return true, err
 	}
-	if err := replayHook(func() error { return afterDelete(ctx, journal.PreviousPayload) }, current, kind, journal.Op); err != nil {
+	var hook func() error
+	if afterDelete != nil {
+		hook = func() error { return afterDelete(ctx, journal.PreviousPayload) }
+	}
+	if err := replayHook(hook, current, kind, journal.Op); err != nil {
 		return true, err
 	}
 	if err := publishJournalEvent(ctx, s, store, kind, journal); err != nil {
