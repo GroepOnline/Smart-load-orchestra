@@ -18,6 +18,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
@@ -329,7 +330,35 @@ func TestLoadFileConfigValidation(t *testing.T) {
 		"secret_binding":    func(c *Config) { c.WebhookSecretBinding = "   " },
 		"write_pin_zero":    func(c *Config) { c.WritePin = redisstore.Pin{} },
 		"write_pin_invalid": func(c *Config) { c.WritePin = redisstore.Pin{Local: 2, Timeout: time.Second} },
-		"shard_bounds":      func(c *Config) { c.Shards = []int{99} },
+		"valkey_cluster_zero": func(c *Config) {
+			c.ValkeyCluster = valkeyboot.ClusterRetryConfig{}
+		},
+		"valkey_cluster_reload_zero": func(c *Config) {
+			c.ValkeyCluster.StateReloadInterval = 0
+		},
+		"valkey_cluster_redirects_zero": func(c *Config) {
+			c.ValkeyCluster.MaxRedirects = 0
+		},
+		"valkey_cluster_redirects_disabled": func(c *Config) {
+			c.ValkeyCluster.MaxRedirects = -1
+		},
+		"valkey_cluster_min_backoff_zero": func(c *Config) {
+			c.ValkeyCluster.MinRetryBackoff = 0
+		},
+		"valkey_cluster_min_backoff_disabled": func(c *Config) {
+			c.ValkeyCluster.MinRetryBackoff = -1
+		},
+		"valkey_cluster_max_backoff_zero": func(c *Config) {
+			c.ValkeyCluster.MaxRetryBackoff = 0
+		},
+		"valkey_cluster_max_backoff_disabled": func(c *Config) {
+			c.ValkeyCluster.MaxRetryBackoff = -1
+		},
+		"valkey_cluster_backoff_order": func(c *Config) {
+			c.ValkeyCluster.MinRetryBackoff = 500 * time.Millisecond
+			c.ValkeyCluster.MaxRetryBackoff = 100 * time.Millisecond
+		},
+		"shard_bounds": func(c *Config) { c.Shards = []int{99} },
 	} {
 		c := cfg
 		mutate(&c)

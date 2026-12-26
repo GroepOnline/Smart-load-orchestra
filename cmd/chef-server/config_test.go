@@ -127,7 +127,7 @@ func TestLoadOfflineContractValidationFailures(t *testing.T) {
 }
 
 func TestLoadOfflineContractRejectsOverflowingLimits(t *testing.T) {
-	base := `{
+	valid := `{
 		"heartbeat_interval_ms": 5000,
 		"accept_ttl_ms": 20000,
 		"running_lease_ttl_ms": 45000,
@@ -136,30 +136,54 @@ func TestLoadOfflineContractRejectsOverflowingLimits(t *testing.T) {
 		"self_fence_margin_ms": 5000,
 		"node_jwt_max_ttl_sec": 600,
 		"limits": [
-			{"name": "valkey_cluster_state_reload_interval", "value": 9223372036854775807, "unit": "milliseconds"},
+			{"name": "valkey_cluster_state_reload_interval", "value": 5000, "unit": "milliseconds"},
 			{"name": "valkey_cluster_max_redirects", "value": 3, "unit": "attempts"},
 			{"name": "valkey_cluster_retry_min_backoff", "value": 10, "unit": "milliseconds"},
 			{"name": "valkey_cluster_retry_max_backoff", "value": 250, "unit": "milliseconds"}
 		]
 	}`
-	dir := t.TempDir()
-	writePolicyFile(t, dir, base)
-	if _, err := loadOfflineContract(dir); err == nil {
-		t.Fatal("overflowing reload interval = nil error")
+	cases := []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{
+			name: "state_reload_interval",
+			old:  `{"name": "valkey_cluster_state_reload_interval", "value": 5000, "unit": "milliseconds"}`,
+			new:  `{"name": "valkey_cluster_state_reload_interval", "value": 9223372036854775807, "unit": "milliseconds"}`,
+		},
+		{
+			name: "max_redirects",
+			old:  `{"name": "valkey_cluster_max_redirects", "value": 3, "unit": "attempts"}`,
+			new:  `{"name": "valkey_cluster_max_redirects", "value": 4096, "unit": "attempts"}`,
+		},
+		{
+			name: "retry_min_backoff",
+			old:  `{"name": "valkey_cluster_retry_min_backoff", "value": 10, "unit": "milliseconds"}`,
+			new:  `{"name": "valkey_cluster_retry_min_backoff", "value": 9223372036854775807, "unit": "milliseconds"}`,
+		},
+		{
+			name: "retry_max_backoff",
+			old:  `{"name": "valkey_cluster_retry_max_backoff", "value": 250, "unit": "milliseconds"}`,
+			new:  `{"name": "valkey_cluster_retry_max_backoff", "value": 9223372036854775807, "unit": "milliseconds"}`,
+		},
 	}
-
-	backoff := strings.Replace(base, "valkey_cluster_state_reload_interval", "valkey_cluster_retry_min_backoff", 1)
-	writePolicyFile(t, dir, backoff)
-	if _, err := loadOfflineContract(dir); err == nil {
-		t.Fatal("overflowing retry backoff = nil error")
-	}
-
-	redirects := strings.Replace(base, "valkey_cluster_state_reload_interval", "valkey_cluster_max_redirects", 1)
-	redirects = strings.Replace(redirects, "milliseconds", "attempts", 1)
-	redirects = strings.Replace(redirects, "9223372036854775807", "4096", 1)
-	writePolicyFile(t, dir, redirects)
-	if _, err := loadOfflineContract(dir); err == nil {
-		t.Fatal("out-of-range redirect count = nil error")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			body := strings.Replace(valid, tc.old, tc.new, 1)
+			if body == valid {
+				t.Fatalf("failed to replace %q in valid policy", tc.old)
+			}
+			writePolicyFile(t, dir, body)
+			_, err := loadOfflineContract(dir)
+			if err == nil {
+				t.Fatalf("overflowing %s = nil error", tc.name)
+			}
+			if !strings.Contains(err.Error(), "exceeds the maximum") {
+				t.Fatalf("overflowing %s error = %q, want substring %q", tc.name, err.Error(), "exceeds the maximum")
+			}
+		})
 	}
 }
 

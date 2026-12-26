@@ -276,8 +276,8 @@ func (c Config) Validate() error {
 	if err := c.WritePin.Validate(); err != nil {
 		return fmt.Errorf("relay: invalid write durability pin: %w", err)
 	}
-	if err := c.ValkeyCluster.Validate(); err != nil {
-		return fmt.Errorf("relay: invalid valkey cluster config: %w", err)
+	if err := c.validateValkeyCluster(); err != nil {
+		return err
 	}
 	if !c.WritePin.Required() {
 		return fmt.Errorf("relay: write durability pin must require WAITAOF")
@@ -286,6 +286,17 @@ func (c Config) Validate() error {
 		if shard < 0 || shard >= c.EventShardCount {
 			return fmt.Errorf("relay: shard %d out of [0, %d)", shard, c.EventShardCount)
 		}
+	}
+	return nil
+}
+
+func (c Config) validateValkeyCluster() error {
+	vc := c.ValkeyCluster
+	if vc.StateReloadInterval <= 0 || vc.MaxRedirects < 1 || vc.MinRetryBackoff <= 0 || vc.MaxRetryBackoff <= 0 {
+		return fmt.Errorf("relay: valkey cluster state_reload_interval, max_redirects, min_retry_backoff, and max_retry_backoff must be positive")
+	}
+	if err := vc.Validate(); err != nil {
+		return fmt.Errorf("relay: invalid valkey cluster config: %w", err)
 	}
 	return nil
 }
