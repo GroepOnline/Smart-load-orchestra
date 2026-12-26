@@ -33,9 +33,7 @@ concurrency:
 
 jobs:
   sync:
-    runs-on:
-      group: chefgroep-ci-ephemeral
-      labels: chefgroep-ci-oci
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;

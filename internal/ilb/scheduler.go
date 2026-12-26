@@ -332,8 +332,10 @@ func TopKPerBudgetRef(ranked []ScoredCandidate, k int) []ScoredCandidate {
 }
 
 func selectChosenAndWinners(evaluated []ScoredCandidate, chosenTier, chosenCount, k int) (ScoredCandidate, []ScoredCandidate) {
-	var chosen ScoredCandidate
-	hasChosen := false
+	if chosenCount <= 0 {
+		return ScoredCandidate{}, []ScoredCandidate{}
+	}
+	remaining := chosenCount
 	if k <= 0 || chosenCount <= k {
 		winners := make([]ScoredCandidate, 0, chosenCount)
 		for i := range evaluated {
@@ -341,13 +343,16 @@ func selectChosenAndWinners(evaluated []ScoredCandidate, chosenTier, chosenCount
 			if candidate.Tier != chosenTier || len(candidate.RejectionReasons) != 0 {
 				continue
 			}
-			if !hasChosen {
-				chosen = *candidate
-				hasChosen = true
-			}
 			winners = append(winners, *candidate)
+			remaining--
+			if remaining == 0 {
+				break
+			}
 		}
-		return chosen, winners
+		if len(winners) == 0 {
+			return ScoredCandidate{}, winners
+		}
+		return winners[0], winners
 	}
 	var counts budgetCounter
 	winners := make([]ScoredCandidate, 0, min(chosenCount, smallBudgetLimit))
@@ -356,16 +361,18 @@ func selectChosenAndWinners(evaluated []ScoredCandidate, chosenTier, chosenCount
 		if candidate.Tier != chosenTier || len(candidate.RejectionReasons) != 0 {
 			continue
 		}
-		if !hasChosen {
-			chosen = *candidate
-			hasChosen = true
+		if counts.allow(candidate.BudgetRef, k) {
+			winners = append(winners, *candidate)
 		}
-		if !counts.allow(candidate.BudgetRef, k) {
-			continue
+		remaining--
+		if remaining == 0 {
+			break
 		}
-		winners = append(winners, *candidate)
 	}
-	return chosen, winners
+	if len(winners) == 0 {
+		return ScoredCandidate{}, winners
+	}
+	return winners[0], winners
 }
 
 func (s Scheduler) resolvePolicy(rule RuleInput) (PolicyConfig, preparedScorePolicy, error) {
@@ -410,13 +417,14 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 	}
 	baseTier := baseTierWithPool(minTier, in.Pool.Tiers)
 
-	evaluated := make([]ScoredCandidate, 0, scopedCount)
+	evaluated := make([]ScoredCandidate, scopedCount)
 	denominators := newFitDenominators(in.Job, policy.FitSaturation)
 	poolLogMicro := lnMicro(totalMicro)
 	chosenTier, foundTier, chosenCount := 0, false, 0
 	hasPrevTier := false
 	prevTier := 0
 	placement := ""
+	evalIdx := 0
 	for i := range in.Systems {
 		sys := &in.Systems[i]
 		if sys.PoolID != in.Pool.ID {
@@ -427,7 +435,10 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 			prevTier = sys.Tier
 			placement = placementOf(in.Pool, sys.Tier)
 		}
-		scored := scorePool(
+		out := &evaluated[evalIdx]
+		evalIdx++
+		scorePoolInto(
+			out,
 			sys,
 			&in.Job,
 			sys.Tier-baseTier,
@@ -438,11 +449,10 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 			poolLogMicro,
 			prepared,
 		)
-		evaluated = append(evaluated, scored)
-		if len(scored.RejectionReasons) == 0 {
-			if !foundTier || scored.Tier < chosenTier {
-				chosenTier, foundTier, chosenCount = scored.Tier, true, 1
-			} else if scored.Tier == chosenTier {
+		if len(out.RejectionReasons) == 0 {
+			if !foundTier || out.Tier < chosenTier {
+				chosenTier, foundTier, chosenCount = out.Tier, true, 1
+			} else if out.Tier == chosenTier {
 				chosenCount++
 			}
 		}

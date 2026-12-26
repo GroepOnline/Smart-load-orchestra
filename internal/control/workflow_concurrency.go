@@ -32,18 +32,46 @@ func workflowConcurrencyNonterminal(state domain.JobState) bool {
 	return state == domain.JobQueued || state == domain.JobDispatching || state == domain.JobRunning || state == domain.JobReconciling
 }
 
-func (s *Service) loadWorkflowConcurrencyJob(ctx context.Context, id, tenantID string) (domain.Job, error) {
-	job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, id)
+func collectWorkflowConcurrencyOccupantID(toLoad []string, seen map[string]struct{}, id string, admitted domain.Job) ([]string, error) {
+	if id == "" || id == admitted.ID {
+		return nil, workflowConcurrencyStateConflict("workflow concurrency occupancy points at the admitted job")
+	}
+	if _, ok := seen[id]; ok {
+		return toLoad, nil
+	}
+	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
+		return nil, badRequest(err.Error(), err)
+	}
+	seen[id] = struct{}{}
+	return append(toLoad, id), nil
+}
+
+func (s *Service) loadWorkflowConcurrencyOccupants(ctx context.Context, ids []string, tenantID string) ([]domain.Job, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	loaded, err := s.deps.Aux.LoadJobsBatch(ctx, ids)
 	if err != nil {
-		if errors.Is(err, redisstore.ErrNotFound) {
-			return domain.Job{}, workflowConcurrencyStateConflict("workflow concurrency occupant is missing")
+		return nil, translateError(err)
+	}
+	if len(loaded) != len(ids) {
+		return nil, fmt.Errorf("control: unexpected batch job load count %d for %d ids", len(loaded), len(ids))
+	}
+	out := make([]domain.Job, 0, len(loaded))
+	for i, entry := range loaded {
+		if !entry.Found {
+			return nil, workflowConcurrencyStateConflict("workflow concurrency occupant is missing")
 		}
-		return domain.Job{}, err
+		var existing domain.Job
+		if err := json.Unmarshal(entry.Payload, &existing); err != nil {
+			return nil, fmt.Errorf("control: decode %s %q: %w", domain.KindJob, ids[i], err)
+		}
+		if existing.TenantID != tenantID || !workflowConcurrencyNonterminal(existing.State) {
+			return nil, workflowConcurrencyStateConflict("workflow concurrency occupant is no longer non-terminal")
+		}
+		out = append(out, existing)
 	}
-	if job.TenantID != tenantID || !workflowConcurrencyNonterminal(job.State) {
-		return domain.Job{}, workflowConcurrencyStateConflict("workflow concurrency occupant is no longer non-terminal")
-	}
-	return job, nil
+	return out, nil
 }
 
 // prepareWorkflowConcurrencySuperseded expands impact-dedupe supersession with
@@ -64,41 +92,30 @@ func (s *Service) prepareWorkflowConcurrencySuperseded(ctx context.Context, job 
 	for _, existing := range out {
 		seen[existing.ID] = struct{}{}
 	}
+	toLoad := make([]string, 0, len(state.Pending)+1)
 	for _, entry := range state.Pending {
-		var err error
-		out, err = s.appendWorkflowConcurrencyOccupant(ctx, out, seen, entry.ID, job)
+		toLoad, err = collectWorkflowConcurrencyOccupantID(toLoad, seen, entry.ID, job)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if state.Holder != "" && evidence.CancelInProgress {
-		var err error
-		out, err = s.appendWorkflowConcurrencyOccupant(ctx, out, seen, state.Holder, job)
+		toLoad, err = collectWorkflowConcurrencyOccupantID(toLoad, seen, state.Holder, job)
 		if err != nil {
 			return nil, err
 		}
 	}
+	occupants, err := s.loadWorkflowConcurrencyOccupants(ctx, toLoad, job.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, occupants...)
 	if state.Holder != "" && !evidence.CancelInProgress {
 		if _, collides := seen[state.Holder]; collides {
 			return nil, workflowConcurrencyStateConflict("queued dedupe supersession would cancel the active workflow concurrency holder")
 		}
 	}
 	return out, nil
-}
-
-func (s *Service) appendWorkflowConcurrencyOccupant(ctx context.Context, out []domain.Job, seen map[string]struct{}, id string, admitted domain.Job) ([]domain.Job, error) {
-	if id == "" || id == admitted.ID {
-		return nil, workflowConcurrencyStateConflict("workflow concurrency occupancy points at the admitted job")
-	}
-	if _, ok := seen[id]; ok {
-		return out, nil
-	}
-	existing, err := s.loadWorkflowConcurrencyJob(ctx, id, admitted.TenantID)
-	if err != nil {
-		return nil, err
-	}
-	seen[id] = struct{}{}
-	return append(out, existing), nil
 }
 
 func retryableWorkflowConcurrencyAdmission(err error) bool {

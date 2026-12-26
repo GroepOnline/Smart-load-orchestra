@@ -132,12 +132,29 @@ func jobFlagTakesValue(flag string) bool {
 	}
 }
 
+func jobUsage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  chef-cli job <jobId> [--endpoint <url>]
+  chef-cli job list [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
+  chef-cli job cancel <jobId> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
+  chef-cli job retry <jobId> [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
+`)
+}
+
 func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		jobUsage(stderr)
+		return fmt.Errorf("job requires a subcommand or job id")
+	}
 	if action, remaining, ok := extractJobAction(args); ok {
 		if action == "list" {
 			return jobListCmd(ctx, remaining, stdout, stderr)
 		}
 		return jobActionCmd(ctx, action, remaining, stdout, stderr)
+	}
+	if hasCommandHelpArg(args, jobFlagTakesValue) {
+		jobUsage(stdout)
+		return nil
 	}
 	return idGetCmd("job", "/v1/control/jobs/{id}")(ctx, args, stdin, stdout, stderr)
 }

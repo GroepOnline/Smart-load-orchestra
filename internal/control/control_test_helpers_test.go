@@ -2055,6 +2055,15 @@ func (m *memStore) SyncPoolSystem(_ context.Context, sys domain.System, entityRe
 	return nil
 }
 
+func (m *memStore) PoolSystemReservedSlots(_ context.Context, poolID, sysID string) (int64, error) {
+	if poolID == "" || sysID == "" {
+		return 0, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.poolReserved[poolID+":"+sysID], nil
+}
+
 func (m *memStore) budgetAccountLocked(budgetID string) *memBudgetAccount {
 	account, ok := m.budAccounts[budgetID]
 	if !ok {
