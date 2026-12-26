@@ -167,4 +167,15 @@ func TestValidateTimersBootstrapPlatformPolicy(t *testing.T) {
 	if !report.Valid || report.Source != "json" {
 		t.Fatalf("report = %+v; want valid=true source=json", report)
 	}
+	rawPolicy, err := os.ReadFile(policyPath)
+	if err != nil {
+		t.Fatalf("read bootstrap policy: %v", err)
+	}
+	decoded, err := decodeTimersPolicy(rawPolicy)
+	if err != nil {
+		t.Fatalf("decodeTimersPolicy: %v", err)
+	}
+	if decoded.ArtifactUploadTimeoutMs <= 0 {
+		t.Fatalf("decoded ArtifactUploadTimeoutMs = %d; want > 0 from bootstrap platform-policy.json", decoded.ArtifactUploadTimeoutMs)
+	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -8,10 +9,25 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
 )
+
+// writeExecutableFile writes an executable test stub while holding
+// syscall.ForkLock.RLock so concurrent t.Parallel() exec.Command forks cannot
+// inherit the writable file descriptor and trigger ETXTBSY ("Text file busy")
+// when the stub is executed (golang/go#22315).
+func writeExecutableFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, data, 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func loadWorkflowMap(t *testing.T, relPath string) map[string]any {
 	t.Helper()
@@ -254,17 +270,11 @@ func TestVerifyDiskBudgetDefersPruneWhenSiblingLeaseActive(t *testing.T) {
 		goLog := filepath.Join(tmp, "go.log")
 		dockerLog := filepath.Join(tmp, "docker.log")
 		stateFile := filepath.Join(tmp, "avail_mib")
-		if err := os.WriteFile(filepath.Join(fakeBin, "df"), []byte(dfScript), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeExecutableFile(t, filepath.Join(fakeBin, "df"), []byte(dfScript))
 		goStub := "#!/usr/bin/env bash\necho \"$*\" >> \"$GO_LOG\"\n"
-		if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(goStub), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeExecutableFile(t, filepath.Join(fakeBin, "go"), []byte(goStub))
 		if dockerScript != "" {
-			if err := os.WriteFile(filepath.Join(fakeBin, "docker"), []byte(dockerScript), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			writeExecutableFile(t, filepath.Join(fakeBin, "docker"), []byte(dockerScript))
 		}
 
 		cmd := exec.Command("bash", "-euo", "pipefail", "-c", script)
@@ -457,9 +467,7 @@ func TestVerifyClusterPostCleanupContract(t *testing.T) {
 		}
 		dockerLog := filepath.Join(tmp, "docker.log")
 		dockerStub := "#!/usr/bin/env bash\necho \"$*\" >> \"$DOCKER_LOG\"\nexit 0\n"
-		if err := os.WriteFile(filepath.Join(fakeBin, "docker"), []byte(dockerStub), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeExecutableFile(t, filepath.Join(fakeBin, "docker"), []byte(dockerStub))
 		cmd := exec.Command("bash", "-euo", "pipefail", "-c", script)
 		cmd.Env = []string{
 			"PATH=" + fakeBin + ":/usr/bin:/bin",
@@ -549,8 +557,8 @@ func TestInstallToolingLintersVerifiesCachedArchives(t *testing.T) {
 	_ = os.MkdirAll(fakeBin, 0o755)
 	curlLog := filepath.Join(tmp, "curl.log")
 	curlScript := "#!/usr/bin/env bash\necho \"$*\" >> '" + curlLog + "'\nwhile [ $# -gt 0 ]; do if [ \"$1\" = '-o' ]; then cp '" + goodPayload + "' \"$2\"; exit 0; fi; shift; done\nexit 1\n"
-	_ = os.WriteFile(filepath.Join(fakeBin, "curl"), []byte(curlScript), 0o755)
-	_ = os.WriteFile(filepath.Join(fakeBin, "uname"), []byte("#!/usr/bin/env bash\necho x86_64\n"), 0o755)
+	writeExecutableFile(t, filepath.Join(fakeBin, "curl"), []byte(curlScript))
+	writeExecutableFile(t, filepath.Join(fakeBin, "uname"), []byte("#!/usr/bin/env bash\necho x86_64\n"))
 
 	cacheName := "tool_1.0_amd64_" + goodSHA + ".tar.gz"
 	cachedPath := filepath.Join(shared, "amd64", "tooling-linters", "archives", cacheName)
@@ -587,10 +595,10 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		t.Fatalf("release.yml top-level permissions must be empty, got %#v", wf["permissions"])
 	}
 	jobs := workflowJobs(t, wf)
-	if len(jobs) != 3 {
-		t.Fatalf("expected 3 release jobs, got %d", len(jobs))
+	if len(jobs) != 4 {
+		t.Fatalf("expected 4 release jobs, got %d", len(jobs))
 	}
-	for _, jobID := range []string{"validate-and-build", "publish-github-release", "publish-oci-image"} {
+	for _, jobID := range []string{"validate-and-build", "publish-github-release", "publish-oci-image", "stage-m4-release"} {
 		job, ok := jobs[jobID]
 		if !ok {
 			t.Fatalf("missing release job %s", jobID)
@@ -606,6 +614,10 @@ func TestReleaseWorkflowContract(t *testing.T) {
 			}
 		}
 	}
+	onMap, _ := wf["on"].(map[string]any)
+	if _, hasReleaseTrigger := onMap["release"]; hasReleaseTrigger {
+		t.Error("release.yml must not rely on a release:published trigger from a GITHUB_TOKEN producer")
+	}
 	ghPub := jobs["publish-github-release"]
 	if ghPub["needs"] != "validate-and-build" {
 		t.Errorf("publish-github-release needs=%v", ghPub["needs"])
@@ -614,14 +626,134 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	if ociPub["needs"] != "validate-and-build" {
 		t.Errorf("publish-oci-image needs=%v", ociPub["needs"])
 	}
-	var foundChecksums bool
-	for _, step := range jobSteps(t, ghPub) {
-		if run, _ := step["run"].(string); strings.Contains(run, "sha256sum -c SHA256SUMS") {
+	ghSteps := jobSteps(t, ghPub)
+	var (
+		foundChecksums bool
+		createIdx      = -1
+		attestIdx      = -1
+		verifyIdx      = -1
+		publishIdx     = -1
+	)
+	for i, step := range ghSteps {
+		name, _ := step["name"].(string)
+		run, _ := step["run"].(string)
+		if strings.Contains(run, "sha256sum -c SHA256SUMS") {
 			foundChecksums = true
+		}
+		switch name {
+		case "Create or complete GitHub release":
+			createIdx = i
+			if !strings.Contains(run, "--draft") {
+				t.Error("Create or complete GitHub release must pass --draft to gh release create")
+			}
+			if !strings.Contains(run, "repos/$GITHUB_REPOSITORY/releases") {
+				t.Error("Create or complete GitHub release must include release-list fallback for draft lookup")
+			}
+		case "Attest release artifacts":
+			attestIdx = i
+		case "Verify release artifact attestations":
+			verifyIdx = i
+			for _, want := range []string{
+				"gh attestation verify",
+				"--signer-workflow",
+				`--source-ref "refs/tags/${TAG}"`,
+				`--source-sha "$TARGET"`,
+				"linux_amd64.tar.gz",
+				"linux_arm64.tar.gz",
+				"SHA256SUMS",
+			} {
+				if !strings.Contains(run, want) {
+					t.Errorf("Verify release artifact attestations missing %q", want)
+				}
+			}
+		case "Publish verified GitHub release":
+			publishIdx = i
+			if !strings.Contains(run, `gh release edit "$TAG" --draft=false`) {
+				t.Error(`Publish verified GitHub release must run gh release edit "$TAG" --draft=false`)
+			}
 		}
 	}
 	if !foundChecksums {
 		t.Error("publish-github-release missing sha256sum -c SHA256SUMS")
+	}
+	if createIdx < 0 || attestIdx < 0 || verifyIdx < 0 || publishIdx < 0 {
+		t.Fatalf("publish-github-release missing required steps: create=%d attest=%d verify=%d publish=%d", createIdx, attestIdx, verifyIdx, publishIdx)
+	}
+	if createIdx >= attestIdx || attestIdx >= verifyIdx || verifyIdx >= publishIdx {
+		t.Errorf("publish-github-release step order must be create < attest < verify < publish, got %d, %d, %d, %d", createIdx, attestIdx, verifyIdx, publishIdx)
+	}
+
+	ociSteps := jobSteps(t, ociPub)
+	for _, s := range ociSteps {
+		if s["id"] == "oci_attest_check" || s["name"] == "Check chef-relay OCI attestation" {
+			t.Errorf("publish-oci-image must not have legacy re-attestation check step %v", s["name"])
+		}
+	}
+	ociPublishStep := findStep(t, ociSteps, "Build and push multi-arch chef-relay OCI image")
+	if run, _ := ociPublishStep["run"].(string); !strings.Contains(run, `slo-tool check-attestations`) || !strings.Contains(run, `--source-sha "$TARGET"`) || !strings.Contains(run, `OCI tag aliases disagree`) {
+		t.Errorf("oci_publish must verify alias agreement and original producer provenance before any mirror/latest write")
+	}
+	ociAttestStep := findStep(t, ociSteps, "Attest chef-relay OCI image")
+	wantOCIIf := "steps.oci_publish.outputs.built == 'true'"
+	if ociAttestStep["if"] != wantOCIIf {
+		t.Errorf("Attest chef-relay OCI image if=%v, want %q", ociAttestStep["if"], wantOCIIf)
+	}
+	ociVerifyStep := findStep(t, ociSteps, "Verify chef-relay OCI attestation")
+	if run, _ := ociVerifyStep["run"].(string); !strings.Contains(run, `gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}"`) || !strings.Contains(run, `--source-sha "$TARGET"`) {
+		t.Errorf("Verify chef-relay OCI attestation missing source-bound verification")
+	}
+
+	stageM4 := jobs["stage-m4-release"]
+	rawNeeds, _ := stageM4["needs"].([]any)
+	gotNeeds := make([]string, 0, len(rawNeeds))
+	for _, n := range rawNeeds {
+		if s, ok := n.(string); ok {
+			gotNeeds = append(gotNeeds, s)
+		}
+	}
+	for _, wantNeed := range []string{"validate-and-build", "publish-github-release", "publish-oci-image"} {
+		if !slices.Contains(gotNeeds, wantNeed) {
+			t.Errorf("stage-m4-release needs=%v, missing %q", gotNeeds, wantNeed)
+		}
+	}
+	if stageM4["if"] != "needs.validate-and-build.outputs.milestone_profile == 'm4'" {
+		t.Errorf("stage-m4-release if=%v", stageM4["if"])
+	}
+	stageStep := findStep(t, jobSteps(t, stageM4), "Verify published M4 release and emit staging handoff")
+	stageEnv, _ := stageStep["env"].(map[string]any)
+	if stageEnv["TAG"] != "${{ needs.validate-and-build.outputs.tag }}" ||
+		stageEnv["RUN_ID"] != "${{ github.run_id }}" ||
+		stageEnv["RUN_ATTEMPT"] != "${{ github.run_attempt }}" {
+		t.Errorf("stage-m4-release must consume validated tag and run/attempt from upstream outputs, got env=%v", stageEnv)
+	}
+	if run, _ := stageStep["run"].(string); !strings.Contains(run, `slo-tool write-m4-staging-handoff`) || !strings.Contains(run, `--source-sha "$TARGET"`) || !strings.Contains(run, `--expected-oci-digest "$OCI_DIGEST"`) || !strings.Contains(run, `handoff_only_not_applied; production_admission=false`) {
+		t.Errorf("stage-m4-release must invoke slo-tool write-m4-staging-handoff with digest agreement and explicit handoff semantics")
+	}
+}
+
+func TestWriteM4StagingHandoffCLIValidation(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	rc := run([]string{"write-m4-staging-handoff", "--help"}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 0 {
+		t.Fatalf("write-m4-staging-handoff --help rc=%d, want 0 (stderr=%s)", rc, stderr.String())
+	}
+	stderr.Reset()
+	rc = run([]string{
+		"write-m4-staging-handoff",
+		"--repo", "GroepOnline/Smart-load-orchestra",
+		"--tag", "v0.20.0-m4",
+		"--version", "0.20.0-m4+build1",
+		"--owner", "groeponline",
+		"--source-sha", "invalid-sha",
+		"--oci-image", "ghcr.io/groeponline/chef-relay",
+		"--expected-oci-digest", "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+		"--handoff-run-id", "123",
+		"--handoff-run-attempt", "1",
+		"--output", filepath.Join(t.TempDir(), "handoff.json"),
+	}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 2 || !strings.Contains(stderr.String(), "invalid expected source SHA") {
+		t.Fatalf("expected rc=2 for invalid source SHA, got rc=%d stderr=%s", rc, stderr.String())
 	}
 }
 
@@ -699,9 +831,7 @@ func TestVerifyClusterProfileRaceFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	goStub := "#!/usr/bin/env bash\nif [ \"${1:-}\" = \"list\" ]; then echo 'example.com/pkg'; exit 0; fi\necho \"$*\" >> \"$GO_CALLS_LOG\"\n"
-	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(goStub), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutableFile(t, filepath.Join(fakeBin, "go"), []byte(goStub))
 	prebuiltDir := filepath.Join(tmp, "prebuilt")
 	if err := os.MkdirAll(prebuiltDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -925,7 +1055,7 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 		".github/workflows/verify.yml":             {"upload-coverage-go", "verify"},
 		".github/workflows/hygiene.yml":            {"hygiene"},
 		".github/workflows/auto-tag.yml":           {"auto-tag"},
-		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release"},
+		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release", "stage-m4-release"},
 		".github/workflows/flaky-nightly.yml":      {"flaky", "deps-tidy"},
 		".github/workflows/sync-linear-notion.yml": {"sync"},
 		".github/workflows/error-to-insight.yml":   {"triage"},

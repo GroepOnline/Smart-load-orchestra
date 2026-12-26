@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "d747eb177d59461e21a5824e90ba08ab1c62f014",
-  "base_tree_sha": "4ba7c0d23e8597ca755d2b9c1d58243011d1dccd",
-  "diff_digest_sha256": "00cef507230dc3928e45fcbf78078be56e709fd16a1b950a8f26d5d9ccdf206a",
+  "base_sha": "0a67aab6973739305496f25963a18278bb59a489",
+  "base_tree_sha": "257d7cda5756e72adf87822445324f3871fefc5e",
+  "diff_digest_sha256": "c7d2ae72f89ca72dd791af2319d004da5b21fe2ec3a904c9b05dd628831644f2",
   "checks": [
     "verify-gate"
   ],
@@ -15,12 +15,12 @@
     {
       "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "79c51fa26952d9310f1aa15456bf1a667a4954ea9860c05b279ec09753f0a2b1"
+      "sha256": "21a4db18037621efc512aaa214d1116a7f2680433b2762c56455ced6b7b4e952"
     },
     {
       "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "7874e7cc8e9b5f43047834d33978c3a282c9ca4420f56824d8d184aa4cd9a6ea"
+      "sha256": "1c4914a009399bd199cb52294214446e62a6167ddcf38a4335c3d56bf0b4b082"
     },
     {
       "path": "internal/telemetryapi/http_test.go",
@@ -45,7 +45,7 @@
     {
       "path": "tests/integration/harness/harness.go",
       "status": "M",
-      "sha256": "912bb2edacb2d41473f25e5a25db6d68e338b6524b62fa2ac48bc6d74fc7fcce"
+      "sha256": "9d8e3554c4e6b93ffc91e6a5e199ff19beb4214d162fff06904a3311769d21e9"
     },
     {
       "path": "tests/integration/harness/shared_valkey.go",
@@ -70,12 +70,12 @@
     {
       "path": "tests/integration/node/runtime_test.go",
       "status": "M",
-      "sha256": "a2b2df87c8a35573f0dc299c0a2c3444128f3a63cdd795da0efeb944d4b747c1"
+      "sha256": "a56687c9db8edd8caf5f7d98cbe1623cac82b051c051ffef869cf1a5f4d6a3b5"
     },
     {
       "path": "tools/cmd/slo-tool/release_checks_test.go",
       "status": "M",
-      "sha256": "b6cbbdfb79734b8102d96a924e9bf9922a82af03adc786cc697b00db74e7bacb"
+      "sha256": "370c4fa346b4a217b883be1a9bf7ef2d622f2f471de35f6af282cb6ca374811c"
     },
     {
       "path": "tools/verify-cluster-profile.sh",

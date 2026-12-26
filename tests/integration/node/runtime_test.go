@@ -314,7 +314,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 		t.Fatalf("runner output does not prove discovered attempt %q: %s", attemptID, out)
 	}
 
-	attemptDeadline := time.Now().Add(5 * time.Second)
+	attemptDeadline := harness.TestDeadline(5 * time.Second)
 	for {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID, operator, "", nil)
 		var attempt struct {
@@ -331,7 +331,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	for {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
 		if status == http.StatusOK && strings.Contains(string(body), "m4-integration-log") {
@@ -356,7 +356,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 		t.Fatalf("overview status=%d body=%s", status, body)
 	}
 
-	ledgerDeadline := time.Now().Add(5 * time.Second)
+	ledgerDeadline := harness.TestDeadline(5 * time.Second)
 	for {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/ledger", operator, "", nil)
 		var ledger struct {
@@ -475,7 +475,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 		t.Fatalf("ticket decode err=%v body=%s", err, body)
 	}
 	wsURL := "ws" + strings.TrimPrefix(base, "http") + "/v1/telemetry/ws"
-	wsCtx, wsCancel := context.WithTimeout(t.Context(), 3*time.Second)
+	wsCtx, wsCancel := harness.ContextWithScaledTimeout(t.Context(), 3*time.Second)
 	conn, _, err := websocket.Dial(wsCtx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket.Ticket}})
 	if err != nil {
 		wsCancel()
@@ -501,7 +501,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 
 func waitForAttemptLog(t *testing.T, base, operator, attemptID, line string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	var combined string
 	for {
 		combined = ""
@@ -936,7 +936,7 @@ func waitRedisAttemptState(t *testing.T, client *redis.Client, key string, state
 	for _, state := range states {
 		want[state] = true
 	}
-	deadline := time.Now().Add(6 * time.Second)
+	deadline := harness.TestDeadline(6 * time.Second)
 	for {
 		fields, err := client.HGetAll(t.Context(), key).Result()
 		if err != nil {
@@ -1112,7 +1112,7 @@ func TestM7OfflineLogLossIsBounded(t *testing.T) {
 	waited := make(chan error, 1)
 	go func() { waited <- cmd.Wait() }()
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	for {
 		select {
 		case err := <-waited:
@@ -1210,7 +1210,7 @@ func TestM7PartitionSelfFencesWithinPolicyDeadline(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte(harness.ScopedToken(t, key, jwks.URL, systemID, "")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := harness.ContextWithScaledTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	startMarker := filepath.Join(t.TempDir(), "workload-started")
 	cmd := exec.CommandContext(ctx, runnerBin,
@@ -1385,7 +1385,7 @@ func cancelRuntimeJob(t *testing.T, base, operator, jobID string) {
 
 func waitForRuntimeAttemptState(t *testing.T, base, operator, attemptID string, want domain.AttemptState) map[string]any {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	var lastStatus int
 	var lastBody []byte
 	for {
@@ -1432,7 +1432,7 @@ func TestM4RunnerCooperativeCancellationEvidence(t *testing.T) {
 		t.Fatalf("job decode err=%v body=%s", err, body)
 	}
 	attemptID := ""
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	for attemptID == "" {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 		if status == http.StatusOK {
@@ -1461,7 +1461,7 @@ func TestM4RunnerCooperativeCancellationEvidence(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runCtx, stopRunner := context.WithTimeout(t.Context(), 8*time.Second)
+	runCtx, stopRunner := harness.ContextWithScaledTimeout(t.Context(), 8*time.Second)
 	defer stopRunner()
 	cmd := exec.CommandContext(runCtx, runnerBin,
 		"--run-next", "--node-endpoints", "http://127.0.0.1:1,"+base, "--system-id", systemID, "--token-file", tokenFile,
@@ -1496,7 +1496,7 @@ func TestM4RunnerCooperativeCancellationEvidence(t *testing.T) {
 	}
 
 	waitForRuntimeAttemptState(t, base, operator, attemptID, domain.AttemptCancelled)
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = harness.TestDeadline(5 * time.Second)
 	completionSeen := false
 	for !completionSeen {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
@@ -1523,7 +1523,7 @@ func TestM4RunnerCooperativeCancellationEvidence(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = harness.TestDeadline(5 * time.Second)
 	for {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
 		if status == http.StatusOK && strings.Contains(string(body), "before-cancel") {
@@ -1571,7 +1571,7 @@ func TestM4NaturalCompletionAfterCancellationRequestFailsClosed(t *testing.T) {
 		t.Fatalf("job decode err=%v body=%s", err, body)
 	}
 	attemptID := ""
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	for attemptID == "" {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 		if status == http.StatusOK {

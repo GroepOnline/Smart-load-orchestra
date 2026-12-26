@@ -7,30 +7,20 @@ package harness
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v4/jwa"
-	"github.com/lestrrat-go/jwx/v4/jwk"
-	"github.com/lestrrat-go/jwx/v4/jws"
-	"github.com/lestrrat-go/jwx/v4/jwt"
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -136,7 +126,7 @@ func (v ValkeyInstance) Restart(t *testing.T) {
 	if err := v.Container.Start(t.Context()); err != nil {
 		t.Fatalf("start valkey: %v", err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := TestDeadline(10 * time.Second)
 	var endpoint string
 	for {
 		var err error
@@ -158,137 +148,6 @@ func (v ValkeyInstance) Restart(t *testing.T) {
 		v.proxy.SetTarget(endpoint)
 		v.proxy.Resume()
 	}
-}
-
-// StartJWKS serves a one-key Ed25519 JWKS document over httptest and records
-// whether the fetching client used the required chefgroep-exec-server
-// User-Agent. Keys are ephemeral test material, never credentials.
-func StartJWKS(t *testing.T) (*httptest.Server, ed25519.PrivateKey, *atomic.Bool) {
-	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwkKey, err := jwk.Import[jwk.Key](pub)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := jwkKey.Set(jwk.KeyIDKey, "a25-ed25519"); err != nil {
-		t.Fatal(err)
-	}
-	if err := jwkKey.Set(jwk.AlgorithmKey, jwa.EdDSA()); err != nil {
-		t.Fatal(err)
-	}
-	set := jwk.NewSet()
-	if err := set.AddKey(jwkKey); err != nil {
-		t.Fatal(err)
-	}
-	document, err := json.Marshal(set)
-	if err != nil {
-		t.Fatal(err)
-	}
-	correctUA := &atomic.Bool{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/jwks.json" {
-			http.NotFound(w, r)
-			return
-		}
-		correctUA.Store(strings.HasPrefix(r.UserAgent(), "chefgroep-exec-server/"))
-		w.Header().Set("Content-Type", "application/json")
-		if _, err := w.Write(document); err != nil {
-			t.Errorf("write JWKS: %v", err)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv, priv, correctUA
-}
-
-// ControlToken mints a short-lived EdDSA operator token for the local JWKS
-// branch, mirroring the claim shape the unit tests in cmd/chef-server use.
-func ControlToken(t *testing.T, key ed25519.PrivateKey, issuer, scope string) string {
-	t.Helper()
-	return ScopedToken(t, key, issuer, "a25-operator", scope)
-}
-
-func ScopedToken(t *testing.T, key ed25519.PrivateKey, issuer, subject, scope string) string {
-	t.Helper()
-	now := time.Now()
-	token, err := jwt.NewBuilder().
-		Subject(subject).
-		Issuer(issuer).
-		Audience([]string{"chefgroep-orchestrator"}).
-		IssuedAt(now).
-		Expiration(now.Add(5*time.Minute)).
-		Claim("scope", scope).
-		Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	headers := jws.NewHeaders()
-	if err := headers.Set("kid", "a25-ed25519"); err != nil {
-		t.Fatal(err)
-	}
-	signed, err := jwt.Sign(token, jwt.WithKey(jwa.EdDSA(), key, jws.WithProtectedHeaders(headers)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(signed)
-}
-
-// request performs one bounded HTTP call against the process under test and
-// returns status, a body bounded to 1MiB and the full response headers.
-func Request(t *testing.T, method, url, bearer, payload string, headers http.Header) (int, []byte, http.Header) {
-	t.Helper()
-	return RequestContext(t.Context(), t, method, url, bearer, payload, headers)
-}
-
-// RequestContext also honors the caller's overall deadline, such as a poll budget.
-func RequestContext(ctx context.Context, t *testing.T, method, url, bearer, payload string, headers http.Header) (int, []byte, http.Header) {
-	t.Helper()
-	client := &http.Client{Timeout: 15 * time.Second}
-	var body io.Reader
-	if payload != "" {
-		body = strings.NewReader(payload)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, url, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if headers != nil {
-		req.Header = headers.Clone()
-	}
-	if payload != "" {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("%s %s: %v", method, url, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		t.Fatalf("read %s body: %v", url, err)
-	}
-	return resp.StatusCode, data, resp.Header
-}
-
-// HTTPGet performs one bounded GET without extra headers and additionally
-// parses the media type and bearer challenge the read-only assertions need.
-func HTTPGet(t *testing.T, url, bearer string) (int, []byte, string, string) {
-	t.Helper()
-	status, body, headers := Request(t, http.MethodGet, url, bearer, "", nil)
-	mediaType := ""
-	if ct := headers.Get("Content-Type"); ct != "" {
-		var err error
-		mediaType, _, err = mime.ParseMediaType(ct)
-		if err != nil {
-			t.Fatalf("parse content type %q: %v", ct, err)
-		}
-	}
-	return status, body, mediaType, headers.Get("WWW-Authenticate")
 }
 
 // StartControl builds the real chef-server binary and runs it as a child
@@ -389,8 +248,8 @@ func StartControlPlanesWithEnv(t *testing.T, valkeyAddr, issuer, jwksURL, intros
 // process reports ready instead of racing the fail-closed boundary.
 func awaitControlReady(t *testing.T, base, logPath string, stopped <-chan struct{}, earlyExit func() error) {
 	t.Helper()
-	client := &http.Client{Timeout: 500 * time.Millisecond}
-	deadline := time.Now().Add(10 * time.Second)
+	client := &http.Client{Timeout: ScaledTimeout(3 * time.Second)}
+	deadline := TestDeadline(15 * time.Second)
 	last := "no readiness response yet"
 	for {
 		select {
@@ -461,7 +320,8 @@ func controlProcessEnv(valkeyAddr, issuer, jwksURL, introspectionURL string, ext
 // bounded to 15 seconds, exiting early when the process dies first.
 func AwaitControl(t *testing.T, logPath string, stopped <-chan struct{}, earlyExit func() error) string {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	timeout := ScaledTimeout(15 * time.Second)
+	deadline := time.Now().Add(timeout)
 	for {
 		select {
 		case <-stopped:
@@ -471,7 +331,7 @@ func AwaitControl(t *testing.T, logPath string, stopped <-chan struct{}, earlyEx
 		}
 		if time.Now().After(deadline) {
 			data, _ := os.ReadFile(logPath)
-			t.Fatalf("chef-server did not report listening within 15s\n%s", data)
+			t.Fatalf("chef-server did not report listening within %s\n%s", timeout, data)
 		}
 		if data, err := os.ReadFile(logPath); err == nil {
 			if addr := ListeningAddr(data); addr != "" {
@@ -518,151 +378,4 @@ func BuildCLI(t *testing.T) string {
 func BuildBridge(t *testing.T) string {
 	t.Helper()
 	return buildGoBinary(t, "chef-bridge", "./cmd/chef-bridge")
-}
-
-// TCPProxy is a deliberately small controllable loopback proxy for failover
-// and offline-recovery evidence. Pause closes live connections and refuses new
-// ones at the proxy boundary; Resume accepts and forwards again on the same
-// loopback port.
-type TCPProxy struct {
-	listener net.Listener
-	mu       sync.Mutex
-	target   string
-	conns    map[net.Conn]struct{}
-	paused   bool
-	closed   bool
-	gen      uint64
-	dial     func(target string) (net.Conn, error)
-}
-
-func newTCPProxy(target string) (*TCPProxy, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
-	proxy := &TCPProxy{
-		listener: ln,
-		target:   target,
-		conns:    map[net.Conn]struct{}{},
-		dial: func(addr string) (net.Conn, error) {
-			return net.DialTimeout("tcp", addr, 2*time.Second)
-		},
-	}
-	go proxy.acceptLoop()
-	return proxy, nil
-}
-
-func StartTCPProxy(t *testing.T, target string) *TCPProxy {
-	t.Helper()
-	proxy, err := newTCPProxy(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(proxy.Close)
-	return proxy
-}
-
-func (p *TCPProxy) Addr() string { return p.listener.Addr().String() }
-
-func (p *TCPProxy) URL() string { return "http://" + p.Addr() }
-
-func (p *TCPProxy) SetTarget(target string) {
-	p.mu.Lock()
-	p.target = target
-	p.gen++
-	p.mu.Unlock()
-}
-
-func (p *TCPProxy) Pause() {
-	p.mu.Lock()
-	p.paused = true
-	p.gen++
-	conns := p.drainConnsLocked()
-	p.mu.Unlock()
-	closeConns(conns)
-}
-
-func (p *TCPProxy) Resume() {
-	p.mu.Lock()
-	p.paused = false
-	p.mu.Unlock()
-}
-
-func (p *TCPProxy) Close() {
-	_ = p.listener.Close()
-	p.mu.Lock()
-	p.closed = true
-	p.gen++
-	conns := p.drainConnsLocked()
-	p.mu.Unlock()
-	closeConns(conns)
-}
-
-func (p *TCPProxy) drainConnsLocked() []net.Conn {
-	conns := make([]net.Conn, 0, len(p.conns))
-	for conn := range p.conns {
-		conns = append(conns, conn)
-		delete(p.conns, conn)
-	}
-	return conns
-}
-
-func closeConns(conns []net.Conn) {
-	for _, conn := range conns {
-		_ = conn.Close()
-	}
-}
-
-func (p *TCPProxy) untrack(conn net.Conn) {
-	p.mu.Lock()
-	delete(p.conns, conn)
-	p.mu.Unlock()
-}
-
-func (p *TCPProxy) acceptLoop() {
-	for {
-		client, err := p.listener.Accept()
-		if err != nil {
-			return
-		}
-		p.mu.Lock()
-		if p.paused || p.closed {
-			p.mu.Unlock()
-			_ = client.Close()
-			continue
-		}
-		target := p.target
-		gen := p.gen
-		p.conns[client] = struct{}{}
-		p.mu.Unlock()
-
-		upstream, err := p.dial(target)
-		if err != nil {
-			p.untrack(client)
-			_ = client.Close()
-			continue
-		}
-
-		p.mu.Lock()
-		if p.paused || p.closed || p.gen != gen {
-			delete(p.conns, client)
-			p.mu.Unlock()
-			_ = upstream.Close()
-			_ = client.Close()
-			continue
-		}
-		p.conns[upstream] = struct{}{}
-		p.mu.Unlock()
-
-		go proxyCopy(client, upstream, p)
-		go proxyCopy(upstream, client, p)
-	}
-}
-
-func proxyCopy(dst, src net.Conn, owner *TCPProxy) {
-	_, _ = io.Copy(dst, src)
-	_ = dst.Close()
-	_ = src.Close()
-	owner.untrack(dst)
-	owner.untrack(src)
 }
