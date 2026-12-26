@@ -1,19 +1,77 @@
 package runtime
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-// Runtime-owned attempt workspace directory prefix and flock(2) ownership marker.
+// Runtime-owned attempt workspace directory prefix, non-sweepable staging
+// prefix, and flock(2) ownership marker.
 // source: https://man7.org/linux/man-pages/man2/flock.2.html
 // checked: 2026-12-26
 const (
-	workspaceDirPrefix    = "chef-runner-attempt-"
-	workspaceLockFileName = ".chef-runner-workspace.lock"
+	workspaceDirPrefix     = "chef-runner-attempt-"
+	workspaceStagingPrefix = ".chef-runner-staging-"
+	workspaceLockFileName  = ".chef-runner-workspace.lock"
 )
+
+func publishStagedWorkspace(workspaceRoot, stagingDir, attemptID string) (string, error) {
+	prefix := workspacePrefix(attemptID)
+	var suffix [8]byte
+	for range 8 {
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return "", err
+		}
+		candidate := filepath.Clean(filepath.Join(workspaceRoot, prefix+hex.EncodeToString(suffix[:])))
+		if _, err := os.Lstat(candidate); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+		if err := os.Rename(stagingDir, candidate); err != nil {
+			if os.IsExist(err) {
+				continue
+			}
+			return "", err
+		}
+		return candidate, nil
+	}
+	return "", errors.New("could not allocate unique attempt workspace path")
+}
+
+func openOrphanWorkspaceRoot(workspace string) (*os.Root, os.FileInfo, bool) {
+	preDirInfo, err := os.Lstat(workspace)
+	if err != nil || preDirInfo.Mode()&os.ModeSymlink != 0 || !preDirInfo.IsDir() {
+		return nil, nil, false
+	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return nil, nil, false
+	}
+	rootDirInfo, err := root.Stat(".")
+	if err != nil || !rootDirInfo.IsDir() || !os.SameFile(preDirInfo, rootDirInfo) {
+		_ = root.Close()
+		return nil, nil, false
+	}
+	return root, rootDirInfo, true
+}
+
+func verifyLockedOrphanWorkspace(workspace string, root *os.Root, rootDirInfo, lockFileInfo os.FileInfo) bool {
+	postDirInfo, err := os.Lstat(workspace)
+	if err != nil || postDirInfo.Mode()&os.ModeSymlink != 0 || !postDirInfo.IsDir() || !os.SameFile(rootDirInfo, postDirInfo) {
+		return false
+	}
+	postLockInfo, err := root.Lstat(workspaceLockFileName)
+	if err != nil || !postLockInfo.Mode().IsRegular() || !os.SameFile(lockFileInfo, postLockInfo) {
+		return false
+	}
+	return true
+}
 
 func workspacePrefix(attemptID string) string {
 	var b strings.Builder

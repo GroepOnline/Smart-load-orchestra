@@ -32,8 +32,8 @@ func acquireWorkspaceLock(workspace string) (*workspaceLock, error) {
 }
 
 func tryLockOrphanWorkspace(workspace string) (*workspaceLock, bool) {
-	root, err := os.OpenRoot(workspace)
-	if err != nil {
+	root, rootDirInfo, ok := openOrphanWorkspaceRoot(workspace)
+	if !ok {
 		return nil, false
 	}
 	defer func() { _ = root.Close() }()
@@ -52,6 +52,10 @@ func tryLockOrphanWorkspace(workspace string) (*workspaceLock, bool) {
 		return nil, false
 	}
 	if errLock := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errLock != nil {
+		_ = f.Close()
+		return nil, false
+	}
+	if !verifyLockedOrphanWorkspace(workspace, root, rootDirInfo, fInfo) {
 		_ = f.Close()
 		return nil, false
 	}

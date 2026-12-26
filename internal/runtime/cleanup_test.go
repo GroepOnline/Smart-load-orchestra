@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -242,5 +243,225 @@ func TestConcurrentMaterializeAndSweepNeverDeletesActiveWorkspace(t *testing.T) 
 
 	for errRun := range errCh {
 		t.Fatalf("concurrent materialize/sweep error: %v", errRun)
+	}
+}
+
+func TestSweepOrphanWorkspacesIgnoresStagingDirectories(t *testing.T) {
+	remoteBase, _, _ := createExactGitRemote(t)
+	m := newTestExactMaterializer(t, remoteBase)
+	if err := os.MkdirAll(m.workspaceRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	stagingDir, err := os.MkdirTemp(m.workspaceRoot, workspaceStagingPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stagingDir, workspaceLockFileName), []byte("pid=999999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if removed := m.SweepOrphanWorkspaces(); removed != 0 {
+		t.Fatalf("SweepOrphanWorkspaces removed=%d, want 0 for staging directory", removed)
+	}
+	if _, err := os.Stat(stagingDir); err != nil {
+		t.Fatalf("staging directory was unexpectedly removed: %v", err)
+	}
+}
+
+func TestTryLockOrphanWorkspaceFailsClosedOnSymlinkAndReplacedInode(t *testing.T) {
+	baseDir := t.TempDir()
+
+	// Symlinked workspace directory must be rejected.
+	realDir := filepath.Join(baseDir, "real-target")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realDir, workspaceLockFileName), []byte("pid=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkDir := filepath.Join(baseDir, workspaceDirPrefix+"symlink")
+	if err := os.Symlink(realDir, symlinkDir); err != nil {
+		t.Fatal(err)
+	}
+	if lock, ok := tryLockOrphanWorkspace(symlinkDir); ok || lock != nil {
+		if lock != nil {
+			_ = lock.Close()
+		}
+		t.Fatalf("tryLockOrphanWorkspace accepted symlinked workspace directory")
+	}
+
+	// Post-lock inode verification must fail closed if lock file is replaced or unlinked.
+	orphanDir := filepath.Join(baseDir, workspaceDirPrefix+"replaced-inode")
+	if err := os.MkdirAll(orphanDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(orphanDir, workspaceLockFileName)
+	if err := os.WriteFile(lockPath, []byte("pid=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(orphanDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	rootDirInfo, err := root.Stat(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origFile, err := root.Open(workspaceLockFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = origFile.Close() }()
+	origLockInfo, err := origFile.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !verifyLockedOrphanWorkspace(orphanDir, root, rootDirInfo, origLockInfo) {
+		t.Fatalf("verifyLockedOrphanWorkspace rejected unchanged directory and lock file")
+	}
+
+	// Replace lock file with a new inode while origFile stays open: verification must fail closed.
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, []byte("pid=2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verifyLockedOrphanWorkspace(orphanDir, root, rootDirInfo, origLockInfo) {
+		t.Fatalf("verifyLockedOrphanWorkspace accepted replaced lock file inode")
+	}
+
+	// Replace directory with a new directory at the same path: verification must fail closed.
+	freshLockInfo, err := root.Lstat(workspaceLockFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movedDir := filepath.Join(baseDir, "moved-orphan")
+	if err := os.Rename(orphanDir, movedDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(orphanDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if verifyLockedOrphanWorkspace(orphanDir, root, rootDirInfo, freshLockInfo) {
+		t.Fatalf("verifyLockedOrphanWorkspace accepted replaced workspace directory")
+	}
+}
+
+func TestHighContentionPrepareAndSweepAcrossIndependentInstances(t *testing.T) {
+	remoteBase, _, _ := createExactGitRemote(t)
+	root := filepath.Join(t.TempDir(), "workspaces")
+
+	const (
+		numInstances = 4
+		workers      = 8
+		iters        = 40
+	)
+	instances := make([]*ExactRepoMaterializer, numInstances)
+	for i := range numInstances {
+		m, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{
+			WorkspaceRoot:      root,
+			RemoteBase:         remoteBase,
+			MaterializeTimeout: 30 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		instances[i] = m
+	}
+
+	// Seed unlocked orphans so sweepers actively delete directories under contention.
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const seededOrphans = 10
+	seededPaths := make([]string, 0, seededOrphans)
+	for i := range seededOrphans {
+		orphanDir := filepath.Join(root, fmt.Sprintf("%sseed-%d", workspacePrefix("att_orphan"), i))
+		if err := os.MkdirAll(orphanDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(orphanDir, workspaceLockFileName), []byte("pid=999999\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		seededPaths = append(seededPaths, orphanDir)
+	}
+
+	stopSweep := make(chan struct{})
+	var sweepWG sync.WaitGroup
+	for i := range numInstances {
+		sweepWG.Add(1)
+		go func(m *ExactRepoMaterializer) {
+			defer sweepWG.Done()
+			for {
+				select {
+				case <-stopSweep:
+					return
+				default:
+					m.SweepOrphanWorkspaces()
+				}
+			}
+		}(instances[i])
+	}
+
+	errCh := make(chan error, workers*iters)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			mat := instances[workerID%numInstances]
+			for iter := range iters {
+				ws, repoDir, lock, errPrep := mat.prepareWorkspace(fmt.Sprintf("att_stress_%d_%d", workerID, iter))
+				if errPrep != nil {
+					errCh <- errPrep
+					return
+				}
+				// Workspace and repo subdir must remain intact while lock is held.
+				if _, errStat := os.Stat(repoDir); errStat != nil {
+					errCh <- fmt.Errorf("active workspace deleted while locked (%s): %w", ws, errStat)
+					lock.releaseBeforeRemove()
+					_ = removeAllWritable(ws)
+					_ = lock.Close()
+					mat.untrackWorkspace(ws)
+					return
+				}
+				lock.releaseBeforeRemove()
+				errRemove := removeAllWritable(ws)
+				_ = lock.Close()
+				mat.untrackWorkspace(ws)
+				if errRemove != nil {
+					errCh <- errRemove
+					return
+				}
+			}
+		}(w)
+	}
+
+	wg.Wait()
+	close(stopSweep)
+	sweepWG.Wait()
+	close(errCh)
+
+	for errRun := range errCh {
+		t.Fatalf("high-contention prepare/sweep error: %v", errRun)
+	}
+
+	// Final sweep ensures all seeded orphans were cleaned up and no leftovers remain.
+	instances[0].SweepOrphanWorkspaces()
+	for _, orphanDir := range seededPaths {
+		if _, err := os.Lstat(orphanDir); !os.IsNotExist(err) {
+			t.Fatalf("seeded orphan %s still exists after sweeps: err=%v", orphanDir, err)
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected clean workspace root after stress test, found %d leftover entries", len(entries))
 	}
 }

@@ -17,32 +17,40 @@ func (m *ExactRepoMaterializer) prepareWorkspace(attemptID string) (string, stri
 	if err := os.MkdirAll(m.workspaceRoot, 0o700); err != nil {
 		return "", "", nil, fmt.Errorf("runtime: create workspace root: %w", err)
 	}
-	m.activeMu.Lock()
-	m.sweepOrphanWorkspacesLocked()
-	workspace, err := os.MkdirTemp(m.workspaceRoot, workspacePrefix(attemptID))
+	// Stage under a non-sweepable prefix and acquire the exclusive flock(2)
+	// before atomically renaming into workspaceDirPrefix so concurrent orphan
+	// sweeps in other processes/instances can never race lock acquisition.
+	stagingDir, err := os.MkdirTemp(m.workspaceRoot, workspaceStagingPrefix)
 	if err != nil {
-		m.activeMu.Unlock()
 		return "", "", nil, fmt.Errorf("runtime: create attempt workspace: %w", err)
 	}
-	cleanWorkspace := filepath.Clean(workspace)
-	lock, err := acquireWorkspaceLock(cleanWorkspace)
+	cleanStaging := filepath.Clean(stagingDir)
+	lock, err := acquireWorkspaceLock(cleanStaging)
 	if err != nil {
-		_ = removeAllWritable(cleanWorkspace)
-		m.activeMu.Unlock()
+		_ = removeAllWritable(cleanStaging)
 		return "", "", nil, fmt.Errorf("runtime: lock attempt workspace: %w", err)
+	}
+	if err := os.Mkdir(filepath.Join(cleanStaging, "repo"), 0o700); err != nil {
+		lock.releaseBeforeRemove()
+		_ = removeAllWritable(cleanStaging)
+		_ = lock.Close()
+		return "", "", nil, fmt.Errorf("runtime: create repository workspace: %w", err)
+	}
+
+	m.activeMu.Lock()
+	m.sweepOrphanWorkspacesLocked()
+	cleanWorkspace, err := publishStagedWorkspace(m.workspaceRoot, cleanStaging, attemptID)
+	if err != nil {
+		m.activeMu.Unlock()
+		lock.releaseBeforeRemove()
+		_ = removeAllWritable(cleanStaging)
+		_ = lock.Close()
+		return "", "", nil, fmt.Errorf("runtime: publish attempt workspace: %w", err)
 	}
 	m.trackWorkspaceLocked(cleanWorkspace)
 	m.activeMu.Unlock()
 
-	repoDir := filepath.Join(cleanWorkspace, "repo")
-	if err := os.Mkdir(repoDir, 0o700); err != nil {
-		lock.releaseBeforeRemove()
-		_ = removeAllWritable(cleanWorkspace)
-		_ = lock.Close()
-		m.untrackWorkspace(cleanWorkspace)
-		return "", "", nil, fmt.Errorf("runtime: create repository workspace: %w", err)
-	}
-	return cleanWorkspace, repoDir, lock, nil
+	return cleanWorkspace, filepath.Join(cleanWorkspace, "repo"), lock, nil
 }
 
 func parseExactLSRemote(output, ref string) (string, error) {
