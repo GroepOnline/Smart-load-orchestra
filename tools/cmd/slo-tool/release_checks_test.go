@@ -740,6 +740,126 @@ func TestVerifyClusterProfileRaceFlag(t *testing.T) {
 	}
 }
 
+func TestMakefileVerifyUnitPBTRaceFlag(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	cases := []struct {
+		name     string
+		env      []string
+		wantRace bool
+	}{
+		{name: "local-default", env: []string{"PATH=" + os.Getenv("PATH")}, wantRace: true},
+		{name: "github-actions", env: []string{"PATH=" + os.Getenv("PATH"), "GITHUB_ACTIONS=true"}, wantRace: false},
+		{name: "explicit-off", env: []string{"PATH=" + os.Getenv("PATH"), "VERIFY_RACE=0"}, wantRace: false},
+	}
+	for _, tc := range cases {
+		cmd := exec.Command("make", "-n", "verify-unit-pbt")
+		cmd.Dir = root
+		cmd.Env = tc.env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: make -n verify-unit-pbt failed: %v\n%s", tc.name, err, out)
+		}
+		text := string(out)
+		if strings.Contains(text, "-coverpkg") || strings.Contains(text, "-coverprofile") {
+			t.Errorf("%s: verify-unit-pbt must not run coverage profiling: %q", tc.name, strings.TrimSpace(text))
+		}
+		gotRace := strings.Contains(text, " -race")
+		if gotRace != tc.wantRace {
+			t.Errorf("%s: gotRace=%v, want %v (out=%q)", tc.name, gotRace, tc.wantRace, strings.TrimSpace(text))
+		}
+	}
+}
+
+func TestVerifyArm64SkipsCoverageAndClusterUploadsFailureLogs(t *testing.T) {
+	t.Parallel()
+	vJobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
+
+	amd64Step := findStep(t, jobSteps(t, vJobs["native-amd64"]), "Run non-cluster verification phases")
+	if run, _ := amd64Step["run"].(string); !strings.Contains(run, "verify-unit-pbt-cov") {
+		t.Errorf("native-amd64 must retain verify-unit-pbt-cov, got %q", run)
+	}
+
+	arm64Step := findStep(t, jobSteps(t, vJobs["native-arm64"]), "Run non-cluster verification phases (without coverage)")
+	arm64Run, _ := arm64Step["run"].(string)
+	if !strings.Contains(arm64Run, "verify-unit-pbt") || strings.Contains(arm64Run, "verify-unit-pbt-cov") {
+		t.Errorf("native-arm64 must run verify-unit-pbt without coverage, got %q", arm64Run)
+	}
+
+	for _, jobID := range []string{"verify-cluster", "verify-cluster-arm64"} {
+		steps := jobSteps(t, vJobs[jobID])
+		clusterStep := findStep(t, steps, "Run cumulative cluster integration (testcontainers)")
+		env, _ := clusterStep["env"].(map[string]any)
+		if env["VERIFY_CLUSTER_LOG_DIR"] == "" || env["VERIFY_CLUSTER_LOG_DIR"] == nil {
+			t.Errorf("%s: cluster step must set VERIFY_CLUSTER_LOG_DIR", jobID)
+		}
+		uploadStep := findStep(t, steps, "Upload cluster failure logs")
+		if uploadStep["if"] != "failure()" {
+			t.Errorf("%s: upload cluster failure logs if=%v, want failure()", jobID, uploadStep["if"])
+		}
+	}
+}
+
+func TestVerifyClusterProfileFailureSummaryAndLogArtifact(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	tmp := t.TempDir()
+	fakeBin := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goStub := `#!/usr/bin/env bash
+if [ "${1:-}" = "list" ]; then
+  echo 'github.com/GroepOnline/Smart-load-orchestra/tests/integration/control'
+  exit 0
+fi
+echo "=== RUN   TestExampleFailure"
+echo "    example_test.go:42: expected 200, got 503"
+echo "--- FAIL: TestExampleFailure (0.12s)"
+echo "FAIL	github.com/GroepOnline/Smart-load-orchestra/tests/integration/control	0.15s"
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(goStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prebuiltDir := filepath.Join(tmp, "prebuilt")
+	if err := os.MkdirAll(prebuiltDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logDir := filepath.Join(tmp, "cluster-logs")
+	cmd := exec.Command("bash", filepath.Join(root, "tools/verify-cluster-profile.sh"), "m0")
+	cmd.Dir = root
+	cmd.Env = []string{
+		"PATH=" + fakeBin + ":/usr/bin:/bin",
+		"SLO_INTEGRATION_BIN_DIR=" + prebuiltDir,
+		"VERIFY_CLUSTER_LOG_DIR=" + logDir,
+		"VERIFY_RACE=0",
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected non-zero exit from failing cluster package, got nil\n%s", out)
+	}
+	output := string(out)
+	for _, want := range []string{
+		"=== verify-cluster failure summary:",
+		"--- FAIL: TestExampleFailure",
+		"example_test.go:42: expected 200, got 503",
+		"Full cluster log saved to:",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("failure output missing %q\n%s", want, output)
+		}
+	}
+	savedLog := filepath.Join(logDir, "tests_integration_control.log")
+	raw, err := os.ReadFile(savedLog)
+	if err != nil {
+		t.Fatalf("expected saved cluster log at %s: %v", savedLog, err)
+	}
+	if !strings.Contains(string(raw), "example_test.go:42: expected 200, got 503") {
+		t.Errorf("saved cluster log missing failure line: %s", raw)
+	}
+}
+
 func runsOnHardPinsEphemeral(runsOn any) bool {
 	hasUnconditionalEphemeral := func(s string) bool {
 		if !strings.Contains(s, "chefgroep-ci-ephemeral") {

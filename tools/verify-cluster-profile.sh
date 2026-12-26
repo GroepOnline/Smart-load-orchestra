@@ -31,11 +31,16 @@ if (( rank >= 4 )) && [[ ! -d tests/integration/node ]]; then
 fi
 
 SLO_PREBUILT_BIN_DIR=""
-cleanup_prebuilt_bins() {
+SLO_TEMP_LOG_DIR=""
+cleanup_temp_dirs() {
   if [[ -n "${SLO_PREBUILT_BIN_DIR:-}" ]]; then
     rm -rf "$SLO_PREBUILT_BIN_DIR"
   fi
+  if [[ -n "${SLO_TEMP_LOG_DIR:-}" ]]; then
+    rm -rf "$SLO_TEMP_LOG_DIR"
+  fi
 }
+trap cleanup_temp_dirs EXIT
 
 prebuild_integration_binaries() {
   if [[ -n "${SLO_INTEGRATION_BIN_DIR:-}" ]]; then
@@ -46,7 +51,6 @@ prebuild_integration_binaries() {
   local bin_dir
   bin_dir="$(mktemp -d "${TMPDIR:-/tmp}/slo-integration-bin.XXXXXXXX")"
   SLO_PREBUILT_BIN_DIR="$bin_dir"
-  trap cleanup_prebuilt_bins EXIT
 
   printf 'verify profile %s: prebuilding integration binaries into %s\n' "$profile" "$bin_dir"
   CGO_ENABLED=0 go build -o "${bin_dir}/" \
@@ -55,6 +59,40 @@ prebuild_integration_binaries() {
     ./cmd/chef-cli \
     ./cmd/chef-bridge
   export SLO_INTEGRATION_BIN_DIR="$bin_dir"
+}
+
+resolve_cluster_log_dir() {
+  if [[ -n "${VERIFY_CLUSTER_LOG_DIR:-}" ]]; then
+    mkdir -p "$VERIFY_CLUSTER_LOG_DIR"
+    printf '%s' "$VERIFY_CLUSTER_LOG_DIR"
+    return 0
+  fi
+  if [[ -z "${SLO_TEMP_LOG_DIR:-}" ]]; then
+    SLO_TEMP_LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/slo-cluster-logs.XXXXXXXX")"
+  fi
+  printf '%s' "$SLO_TEMP_LOG_DIR"
+}
+
+print_cluster_failure_summary() {
+  local pkg="$1"
+  local pkg_log="$2"
+  local exit_code="$3"
+  local fail_lines error_lines
+
+  printf '\n=== verify-cluster failure summary: %s (exit %d) ===\n' "$pkg" "$exit_code" >&2
+  fail_lines="$(grep -E '^(--- FAIL:|FAIL[[:space:]]|panic:|fatal error:|signal:|timed out)' "$pkg_log" | head -n 80 || true)"
+  if [[ -n "$fail_lines" ]]; then
+    printf '%s\n' "$fail_lines" >&2
+  fi
+  error_lines="$(grep -E '(_test\.go:[0-9]+:|test timed out after|panic:|fatal error:)' "$pkg_log" | tail -n 80 || true)"
+  if [[ -n "$error_lines" ]]; then
+    printf -- '--- error lines ---\n%s\n' "$error_lines" >&2
+  elif [[ -z "$fail_lines" ]]; then
+    printf -- '--- log tail ---\n' >&2
+    tail -n 80 "$pkg_log" >&2 || true
+  fi
+  printf 'Full cluster log saved to: %s\n' "$pkg_log" >&2
+  printf '=== end verify-cluster failure summary ===\n' >&2
 }
 
 # Run every integration package through its own `go test` invocation.
@@ -74,7 +112,7 @@ run_integration_packages() {
   [[ "${1:-}" == -- ]] || { echo "run_integration_packages missing -- separator" >&2; exit 2; }
   shift
 
-  local pkg packages package_timeout verify_race
+  local pkg packages package_timeout verify_race log_dir pkg_slug pkg_log status
   package_timeout="${VERIFY_CLUSTER_TEST_TIMEOUT:-20m}"
   if [[ -n "${VERIFY_RACE:-}" ]]; then
     verify_race="$VERIFY_RACE"
@@ -83,16 +121,25 @@ run_integration_packages() {
   else
     verify_race="1"
   fi
+  log_dir="$(resolve_cluster_log_dir)"
   packages=$(go list -tags=integration -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' "${list_args[@]}") || return "$?"
   if [[ -z "$packages" ]]; then
     echo "no integration test packages discovered" >&2
     return 1
   fi
   while IFS= read -r pkg; do
+    pkg_slug="${pkg##*Smart-load-orchestra/}"
+    pkg_slug="${pkg_slug//\//_}"
+    pkg_log="${log_dir}/${pkg_slug}.log"
+    status=0
     if [[ "$verify_race" == "1" ]]; then
-      CGO_ENABLED=1 go test -v -race -count=1 -timeout "$package_timeout" -tags=integration "$@" "$pkg"
+      CGO_ENABLED=1 go test -v -race -count=1 -timeout "$package_timeout" -tags=integration "$@" "$pkg" 2>&1 | tee "$pkg_log" || status=$?
     else
-      go test -v -count=1 -timeout "$package_timeout" -tags=integration "$@" "$pkg"
+      go test -v -count=1 -timeout "$package_timeout" -tags=integration "$@" "$pkg" 2>&1 | tee "$pkg_log" || status=$?
+    fi
+    if (( status != 0 )); then
+      print_cluster_failure_summary "$pkg" "$pkg_log" "$status"
+      return "$status"
     fi
   done <<< "$packages"
 }
