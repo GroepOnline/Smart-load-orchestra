@@ -242,7 +242,7 @@ func seedRuntimeBudget(t *testing.T, valkeyAddr string) string {
 // M7 evidence and are not claimed here.
 func TestM4RuntimeProcessEvidence(t *testing.T) {
 	runnerBin := harness.BuildRunner(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	budgetID := seedRuntimeBudget(t, valkeyAddr)
@@ -551,7 +551,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 	const requestTimeout = 2 * time.Second
 	// Budget for the claim response, both live renewals, and scheduling.
 	const runningLeaseTTL = 3*requestTimeout + time.Second
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
@@ -683,7 +683,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 // the first successful post-recovery flush drains them before completion.
 func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 	runnerBin := harness.BuildRunner(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
@@ -957,7 +957,7 @@ func waitRedisAttemptState(t *testing.T, client *redis.Client, key string, state
 // dispatches choose the same lexicographically first system and store the same
 // ranked candidate order in their durable decision traces.
 func TestM7DeterministicPlacementTieBreak(t *testing.T) {
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	secondSystemID := seedAdditionalSystem(t, valkeyAddr, poolID, systemID)
@@ -1006,7 +1006,7 @@ func TestM7DeterministicPlacementTieBreak(t *testing.T) {
 // requeued or completed.
 func TestM7RunnerCrashReconcilesLease(t *testing.T) {
 	runnerBin := harness.BuildRunner(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
@@ -1071,7 +1071,7 @@ func TestM7RunnerCrashReconcilesLease(t *testing.T) {
 // lines still drain after recovery.
 func TestM7OfflineLogLossIsBounded(t *testing.T) {
 	runnerBin := harness.BuildRunner(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
@@ -1150,7 +1150,7 @@ func TestM7OfflineLogLossIsBounded(t *testing.T) {
 // path: representative CI-shaped workload executions repeatedly pass through
 // control dispatch, runner claim/execution, completion and telemetry logs.
 func TestM7RepresentativeWorkloadRepeatsEndToEnd(t *testing.T) {
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
@@ -1194,7 +1194,7 @@ func TestM7RepresentativeWorkloadRepeatsEndToEnd(t *testing.T) {
 // boundary: when the runner loses the node plane, it stops execution inside
 // the configured lease/self-fence deadline instead of completing as a zombie.
 func TestM7PartitionSelfFencesWithinPolicyDeadline(t *testing.T) {
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
@@ -1268,7 +1268,7 @@ func TestM7PartitionSelfFencesWithinPolicyDeadline(t *testing.T) {
 // returns the same outcome without duplicating offsets, while a retried
 // completion under a new key cannot mutate a terminal attempt again.
 func TestM7DuplicateRetriesConverge(t *testing.T) {
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
@@ -1406,7 +1406,7 @@ func waitForRuntimeAttemptState(t *testing.T, base, operator, attemptID string, 
 
 func TestM4RunnerCooperativeCancellationEvidence(t *testing.T) {
 	runnerBin := harness.BuildRunner(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	budgetID := seedRuntimeBudget(t, valkeyAddr)
@@ -1540,7 +1540,7 @@ func TestM4RunnerCooperativeCancellationEvidence(t *testing.T) {
 }
 
 func TestM4NaturalCompletionAfterCancellationRequestFailsClosed(t *testing.T) {
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	budgetID := seedRuntimeBudget(t, valkeyAddr)

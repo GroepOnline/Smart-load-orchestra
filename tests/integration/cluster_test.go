@@ -43,7 +43,7 @@ exit 1
 		testcontainers.WithCmd(startCluster),
 		testcontainers.WithWaitStrategy(wait.ForLog("M0 cluster ready").WithStartupTimeout(90*time.Second)),
 	)
-	testcontainers.CleanupContainer(t, cluster)
+	testcontainers.CleanupContainer(t, cluster, testcontainers.StopTimeout(0))
 	if err != nil {
 		t.Fatal(err)
 	}

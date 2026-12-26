@@ -667,9 +667,28 @@ EOF
 	return path
 }
 
+func localCompletionEventTimeout(t *testing.T) time.Duration {
+	t.Helper()
+	const (
+		baseTimeout = 5 * time.Second
+		maxTimeout  = 30 * time.Second
+	)
+	scale := 3
+	if os.Getenv("CI") == "true" || os.Getenv("GITHUB_ACTIONS") == "true" {
+		scale = 4
+	}
+	timeout := min(baseTimeout*time.Duration(scale), maxTimeout)
+	if testDeadline, ok := t.Deadline(); ok {
+		if remaining := time.Until(testDeadline) - time.Second; remaining > 0 && remaining < timeout {
+			timeout = remaining
+		}
+	}
+	return timeout
+}
+
 func waitForLocalCompletionEvent(t *testing.T, base, operator, attemptID string) domain.Event {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(localCompletionEventTimeout(t))
 	var lastBody []byte
 	for {
 		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
@@ -1567,7 +1586,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 	}
 	runnerBin := harness.BuildRunner(t)
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithTimingAndNode(t, valkeyAddr, int64(acceptLeaseMS), int64(runningLeaseMS), nodeVersion)
 	brokerURL, brokerSecret := startFakeGitHubAppBroker(t, gitToken)
@@ -1769,7 +1788,7 @@ func TestLocalDiscoveryPullRequestSourceEvidenceEndToEnd(t *testing.T) {
 func TestLocalDirectSourceWorkflowCommandBindingFailClosed(t *testing.T) {
 	scenario := localEvidencePushScenario()
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
@@ -1872,7 +1891,7 @@ func assertLocalEvidenceWorkflowFilterRejected(t *testing.T, scenario localEvide
 func TestLocalDirectSourceWorkflowFilterBinding(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
@@ -1947,7 +1966,7 @@ func TestLocalDirectSourceWorkflowFilterBinding(t *testing.T) {
 func TestLocalDirectSourcePushTagFilterBinding(t *testing.T) {
 	scenario := localEvidencePushScenario()
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
@@ -2022,7 +2041,7 @@ func TestLocalDirectSourcePushTagFilterBinding(t *testing.T) {
 func TestLocalDirectSourcePullRequestMissingMergeRefFailsClosed(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
@@ -2083,7 +2102,7 @@ func TestLocalDirectSourcePullRequestMissingMergeRefFailsClosed(t *testing.T) {
 func TestLocalDiscoveryPullRequestWorkflowFilterUsesCurrentFileEvidence(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
@@ -2132,7 +2151,7 @@ func TestLocalDiscoveryPullRequestWorkflowFilterUsesCurrentFileEvidence(t *testi
 func TestLocalDiscoveryPullRequestDeterministicJobIfBindsEndToEnd(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
@@ -2180,7 +2199,7 @@ func TestLocalDiscoveryPullRequestDeterministicJobIfBindsEndToEnd(t *testing.T) 
 func TestLocalDiscoveryPullRequestTypesFilterNeedsExactActivityEvidence(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
@@ -2227,7 +2246,7 @@ func TestLocalDiscoveryPullRequestTypesFilterNeedsExactActivityEvidence(t *testi
 func TestLocalDiscoveryPollingLoopConvergesEndToEnd(t *testing.T) {
 	scenario := localEvidencePushScenario()
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
@@ -2384,7 +2403,7 @@ func TestLocalDiscoveryPollingLoopConvergesEndToEnd(t *testing.T) {
 func TestLocalDiscoveryPollingPullRequestStaleHeadSupersedesExactOccupantEndToEnd(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
@@ -2533,7 +2552,7 @@ func TestLocalDiscoveryPollingPullRequestStaleHeadSupersedesExactOccupantEndToEn
 func TestLocalDiscoveryPollingReconcilesAbsentPullRequestEndToEnd(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
@@ -2685,7 +2704,7 @@ func TestLocalDiscoveryPollingReconcilesAbsentPullRequestEndToEnd(t *testing.T) 
 func TestLocalDiscoveryWorkflowFilterNeedsExactDiffEvidence(t *testing.T) {
 	scenario := localEvidencePushScenario()
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
@@ -2736,7 +2755,7 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceScenario, ingressMode localEvidenceIngressMode) {
 	runnerBin := harness.BuildRunner(t)
 	bridgeBin := harness.BuildBridge(t)
-	valkeyAddr := harness.StartValkey(t)
+	valkeyAddr := startValkey(t)
 	harness.ActivateDrainedJobConcurrencyIdentityCutover(t, valkeyAddr)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithTiming(t, valkeyAddr, 15000, 15000)

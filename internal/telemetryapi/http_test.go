@@ -9,8 +9,10 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -334,6 +336,94 @@ func TestTelemetryWebSocketClosesUnresponsivePeerOnPingTimeout(t *testing.T) {
 	}
 }
 
+type stallingWriteListener struct {
+	net.Listener
+	blockWrites *atomic.Bool
+}
+
+func (l *stallingWriteListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &stallingWriteConn{
+		Conn:        conn,
+		blockWrites: l.blockWrites,
+		closed:      make(chan struct{}),
+	}, nil
+}
+
+type stallingWriteConn struct {
+	net.Conn
+	blockWrites *atomic.Bool
+	closed      chan struct{}
+	closeOnce   sync.Once
+	mu          sync.Mutex
+	deadline    time.Time
+	deadlineCh  chan struct{}
+}
+
+func (c *stallingWriteConn) SetDeadline(t time.Time) error {
+	_ = c.SetWriteDeadline(t)
+	return c.Conn.SetDeadline(t)
+}
+
+func (c *stallingWriteConn) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	c.deadline = t
+	if c.deadlineCh != nil {
+		close(c.deadlineCh)
+		c.deadlineCh = nil
+	}
+	c.mu.Unlock()
+	return c.Conn.SetWriteDeadline(t)
+}
+
+func (c *stallingWriteConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+func (c *stallingWriteConn) Write(p []byte) (int, error) {
+	if !c.blockWrites.Load() {
+		return c.Conn.Write(p)
+	}
+	for {
+		c.mu.Lock()
+		dl := c.deadline
+		var dlCh chan struct{}
+		if !dl.IsZero() {
+			if !time.Now().Before(dl) {
+				c.mu.Unlock()
+				return 0, os.ErrDeadlineExceeded
+			}
+			dlCh = make(chan struct{})
+			c.deadlineCh = dlCh
+		}
+		c.mu.Unlock()
+
+		var timer *time.Timer
+		var timerCh <-chan time.Time
+		if !dl.IsZero() {
+			timer = time.NewTimer(time.Until(dl))
+			timerCh = timer.C
+		}
+		select {
+		case <-c.closed:
+			if timer != nil {
+				timer.Stop()
+			}
+			return 0, net.ErrClosed
+		case <-timerCh:
+			return 0, os.ErrDeadlineExceeded
+		case <-dlCh:
+			if timer != nil {
+				timer.Stop()
+			}
+		}
+	}
+}
+
 func TestTelemetryWebSocketWriteTimeoutAndIOTimeoutBounds(t *testing.T) {
 	if got := telemetryWSIOTimeout(20 * time.Millisecond); got != 100*time.Millisecond {
 		t.Fatalf("telemetryWSIOTimeout(20ms) = %v, want 100ms", got)
@@ -341,44 +431,49 @@ func TestTelemetryWebSocketWriteTimeoutAndIOTimeoutBounds(t *testing.T) {
 	if got := telemetryWSIOTimeout(math.MaxInt64); got != math.MaxInt64 {
 		t.Fatalf("telemetryWSIOTimeout(MaxInt64) = %v, want MaxInt64", got)
 	}
-	errCh := make(chan error, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var blockWrites atomic.Bool
+	const writeTimeout = 50 * time.Millisecond
+	type writeResult struct {
+		err     error
+		elapsed time.Duration
+	}
+	resCh := make(chan writeResult, 1)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
-			errCh <- err
+			resCh <- writeResult{err: err}
 			return
 		}
 		defer func() { _ = conn.CloseNow() }()
-		raw, marshalErr := json.Marshal(telemetryhttp.Event{
-			Id:   "evt_big",
+		ev := telemetryhttp.Event{
+			Id:   "evt_stalled",
 			Type: "test",
-			Data: map[string]any{"pad": strings.Repeat("x", 64*1024)},
-		})
-		if marshalErr != nil {
-			errCh <- marshalErr
-			return
+			Data: map[string]any{"pad": strings.Repeat("x", 1024)},
 		}
-		ev := rawEvent{ID: "evt_big", Type: "test", Raw: raw}
-		for range 512 {
-			if err := writeTelemetryEvent(r.Context(), conn, ev, 20*time.Millisecond); err != nil {
-				errCh <- err
-				return
-			}
-		}
-		errCh <- nil
+		blockWrites.Store(true)
+		start := time.Now()
+		err = writeTelemetryEvent(r.Context(), conn, ev, writeTimeout)
+		resCh <- writeResult{err: err, elapsed: time.Since(start)}
 	}))
+	srv.Listener = &stallingWriteListener{
+		Listener:    srv.Listener,
+		blockWrites: &blockWrites,
+	}
+	srv.Start()
 	defer srv.Close()
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
-	// Dial without reading so the TCP window fills and forces a write timeout.
 	conn, _, err := websocket.Dial(context.Background(), wsURL, nil)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
 	defer func() { _ = conn.CloseNow() }()
 	select {
-	case err := <-errCh:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("writeTelemetryEvent err = %v, want context.DeadlineExceeded", err)
+	case res := <-resCh:
+		if !errors.Is(res.err, context.DeadlineExceeded) {
+			t.Fatalf("writeTelemetryEvent err = %v, want context.DeadlineExceeded", res.err)
+		}
+		if res.elapsed < writeTimeout/2 || res.elapsed > 2*time.Second {
+			t.Fatalf("writeTelemetryEvent elapsed = %v, want bounded near %v", res.elapsed, writeTimeout)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("writeTelemetryEvent did not time out on stalled peer")
