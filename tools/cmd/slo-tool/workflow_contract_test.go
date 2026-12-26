@@ -571,6 +571,9 @@ func TestSyncLinearNotionPRIsolationContract(t *testing.T) {
 		!strings.Contains(jobIf, "github.event.pull_request.head.repo.full_name == github.repository") {
 		t.Errorf("sync job must enforce fork guard in if:, got %q", jobIf)
 	}
+	if !strings.Contains(jobIf, "github.event.pull_request.merged != true") {
+		t.Errorf("merged pull_request events must not duplicate the push writes, got %q", jobIf)
+	}
 
 	// 2. Runs on GitHub-hosted ubuntu-24.04 runner (never self-hosted OCI runners).
 	runsOn, _ := syncJob["runs-on"].(string)
@@ -588,11 +591,11 @@ func TestSyncLinearNotionPRIsolationContract(t *testing.T) {
 		}
 	}
 
-	// 4. Checkout pins default_branch with persist-credentials: false.
+	// 4. Checkout pins an immutable trusted commit with persist-credentials: false.
 	checkoutStep := workflowStepByName(t, syncJob, "Checkout repository")
 	checkoutWith, _ := checkoutStep["with"].(map[string]any)
-	if ref, _ := checkoutWith["ref"].(string); ref != "${{ github.event.repository.default_branch }}" {
-		t.Errorf("Checkout repository must pin ref to default_branch, got %#v", checkoutWith["ref"])
+	if ref, _ := checkoutWith["ref"].(string); ref != "${{ github.event.pull_request.base.sha || github.sha }}" {
+		t.Errorf("Checkout repository must pin ref to the event's trusted SHA, got %#v", checkoutWith["ref"])
 	}
 	if persist, ok := checkoutWith["persist-credentials"].(bool); !ok || persist {
 		t.Errorf("Checkout repository must set persist-credentials: false, got %#v", checkoutWith["persist-credentials"])
