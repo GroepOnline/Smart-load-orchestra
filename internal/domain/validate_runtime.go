@@ -62,7 +62,7 @@ func (j *Job) validateRefs() error {
 	if j.RetryOfJobID != nil && *j.RetryOfJobID == j.ID {
 		return invalid(kind, "retry_of_job_id", "must not reference the job itself")
 	}
-	return nil
+	return checkOptRef(kind, "latest_attempt_id", j.LatestAttemptID, KindAttempt)
 }
 
 func (a *Attempt) Validate() error {

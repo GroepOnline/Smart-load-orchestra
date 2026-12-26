@@ -1,0 +1,309 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/spf13/pflag"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+)
+
+type cliTokenCacheKey struct {
+	kind                                                                            string
+	tokenURL, clientID, secret, secretFile, keyFile, keyID, method, resource, scope string
+	helper, endpoint, issuer, storeMode, storeFile                                  string
+}
+
+var (
+	cliTokenMu    sync.Mutex
+	cliTokenKey   cliTokenCacheKey
+	cliTokenCache auth.TokenSource
+)
+
+func resetCLITokenCache() {
+	cliTokenMu.Lock()
+	cliTokenKey = cliTokenCacheKey{}
+	cliTokenCache = nil
+	cliTokenMu.Unlock()
+}
+
+// cliTokenSource resolves credentials in strict precedence order:
+//  1. CHEF_AUTH_TOKEN_URL (M2M OAuth private_key_jwt or client_credentials)
+//  2. CHEF_AUTH_CREDENTIAL_HELPER (external exec JSON helper)
+//  3. CHEF_AUTH_TOKEN (static bearer token)
+//  4. Keychain-backed interactive OAuth session (or empty static fallback if none)
+func cliTokenSource(ctx context.Context) (auth.TokenSource, error) {
+	if tokenURL := strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)); tokenURL != "" {
+		return cliOAuthTokenSource(tokenURL)
+	}
+	if helper := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialHelper)); helper != "" {
+		return cliExecTokenSource(helper)
+	}
+	if tok := strings.TrimSpace(os.Getenv(envAuthToken)); tok != "" {
+		return auth.NewStaticTokenSource(tok), nil
+	}
+	return cliSessionTokenSource(ctx)
+}
+
+func cliOAuthTokenSource(tokenURL string) (auth.TokenSource, error) {
+	key := cliTokenCacheKey{
+		kind:       "oauth",
+		tokenURL:   tokenURL,
+		clientID:   os.Getenv(auth.EnvAuthClientID),
+		secret:     os.Getenv(auth.EnvAuthClientSecret),
+		secretFile: os.Getenv(auth.EnvAuthClientSecretFile),
+		keyFile:    os.Getenv(auth.EnvAuthPrivateKeyFile),
+		keyID:      os.Getenv(auth.EnvAuthPrivateKeyID),
+		method:     os.Getenv(auth.EnvAuthMethod),
+		resource:   os.Getenv(auth.EnvAuthResource),
+		scope:      os.Getenv(auth.EnvAuthScope),
+	}
+	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
+		return auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
+			Component: "cli",
+			Version:   cliVersion(),
+		})
+	})
+}
+
+func cliExecTokenSource(helper string) (auth.TokenSource, error) {
+	key := cliTokenCacheKey{
+		kind:     "exec",
+		helper:   helper,
+		resource: strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
+		scope:    strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
+		endpoint: strings.TrimSpace(os.Getenv(envControlEndpoint)),
+	}
+	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
+		return auth.NewExecTokenSource(auth.ExecTokenSourceConfig{
+			Executable: helper,
+			Resource:   key.resource,
+			Scope:      key.scope,
+			Endpoint:   key.endpoint,
+		})
+	})
+}
+
+func cliSessionTokenSource(ctx context.Context) (auth.TokenSource, error) {
+	issuer := resolveAuthIssuer("")
+	storeMode := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialStore))
+	storeFile := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialFile))
+	isAutoMode := storeMode == "" || strings.EqualFold(storeMode, auth.CredentialStoreModeAuto)
+	store, err := credentialStoreOpener(auth.CredentialStoreOptions{
+		Mode:     storeMode,
+		FilePath: storeFile,
+	})
+	if err != nil {
+		if isAutoMode && errors.Is(err, auth.ErrKeychainUnavailable) {
+			return auth.NewStaticTokenSource(""), nil
+		}
+		return nil, err
+	}
+	if _, err := store.Load(ctx, issuer); err != nil {
+		if errors.Is(err, auth.ErrCredentialsNotFound) || (isAutoMode && errors.Is(err, auth.ErrKeychainUnavailable)) {
+			return auth.NewStaticTokenSource(""), nil
+		}
+		return nil, err
+	}
+	key := cliTokenCacheKey{
+		kind:      "session",
+		issuer:    issuer,
+		storeMode: storeMode,
+		storeFile: storeFile,
+	}
+	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
+		return auth.NewSessionTokenSource(auth.SessionTokenSourceConfig{
+			Store:     store,
+			Key:       issuer,
+			Component: "cli",
+			Version:   cliVersion(),
+		})
+	})
+}
+
+func getOrCreateCLITokenSource(key cliTokenCacheKey, build func() (auth.TokenSource, error)) (auth.TokenSource, error) {
+	cliTokenMu.Lock()
+	defer cliTokenMu.Unlock()
+	if cliTokenCache != nil && cliTokenKey == key {
+		return cliTokenCache, nil
+	}
+	ts, err := build()
+	if err != nil {
+		return nil, err
+	}
+	cliTokenKey = key
+	cliTokenCache = ts
+	return ts, nil
+}
+
+func redactCredential(value string) string {
+	cliTokenMu.Lock()
+	cached := cliTokenCache
+	cliTokenMu.Unlock()
+	return redactCredentialWith(cached, value, strings.TrimSpace(os.Getenv(envAuthToken)))
+}
+
+func redactCredentialWith(ts auth.TokenSource, value, token string) string {
+	out := value
+	if token != "" {
+		encoded, _ := json.Marshal(token)
+		escaped := string(encoded[1 : len(encoded)-1])
+		out = strings.NewReplacer(token, "[REDACTED]", escaped, "[REDACTED]").Replace(out)
+	}
+	if ts == nil {
+		return out
+	}
+	redacted := auth.RedactTokenSource(ts, out, "")
+	if redacted == out {
+		return out
+	}
+	return strings.ReplaceAll(redacted, "[redacted]", "[REDACTED]")
+}
+
+type authStatusReport struct {
+	Source          string `json:"source"`
+	Authenticated   bool   `json:"authenticated"`
+	Backend         string `json:"backend,omitempty"`
+	Issuer          string `json:"issuer,omitempty"`
+	ClientID        string `json:"client_id,omitempty"`
+	Resource        string `json:"resource,omitempty"`
+	Scope           string `json:"scope,omitempty"`
+	ExpiresAt       string `json:"expires_at,omitempty"`
+	Expired         bool   `json:"expired,omitempty"`
+	HasRefreshToken bool   `json:"has_refresh_token,omitempty"`
+}
+
+func authCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		_, _ = fmt.Fprint(stderr, "Usage:\n  chef-cli auth status [--issuer URL] [--credential-store MODE] [--allow-file-store] [--credential-file PATH] [--json]\n")
+		if len(args) == 0 {
+			return errors.New("auth requires a subcommand (status)")
+		}
+		return nil
+	}
+	switch args[0] {
+	case "status":
+		return authStatusCmd(ctx, args[1:], stdin, stdout, stderr)
+	default:
+		return fmt.Errorf("unknown auth subcommand %q (expected status)", args[0])
+	}
+}
+
+func authStatusCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
+	fs := pflag.NewFlagSet("auth status", pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	issuerFlag := fs.String("issuer", "", "OAuth 2.1 issuer URL (env "+auth.EnvAuthIssuer+", default "+auth.DefaultAuthIssuer+")")
+	storeMode := fs.String("credential-store", "", "credential store backend: auto, keychain, or file (env "+auth.EnvAuthCredentialStore+")")
+	allowFileStore := fs.Bool("allow-file-store", false, "explicitly allow 0600 file fallback on headless hosts without an OS keychain")
+	credFile := fs.String("credential-file", "", "override file path when using the file credential store (env "+auth.EnvAuthCredentialFile+")")
+	asJSON := fs.Bool("json", false, "emit auth status as JSON (never prints tokens)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("auth status does not accept positional arguments: %v", fs.Args())
+	}
+
+	report := collectAuthStatus(ctx, resolveAuthIssuer(*issuerFlag), *storeMode, *credFile, *allowFileStore)
+	if *asJSON {
+		raw, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return err
+		}
+		return writeBody(stdout, raw)
+	}
+	return writeAuthStatusText(stdout, report)
+}
+
+func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, allowFileStore bool) authStatusReport {
+	if strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)) != "" {
+		_, err := auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{Component: "cli", Version: cliVersion()})
+		return authStatusReport{
+			Source:        "oauth_m2m_env",
+			Authenticated: err == nil,
+			ClientID:      strings.TrimSpace(os.Getenv(auth.EnvAuthClientID)),
+			Resource:      strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
+			Scope:         strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
+		}
+	}
+	if helper := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialHelper)); helper != "" {
+		_, err := auth.NewExecTokenSource(auth.ExecTokenSourceConfig{
+			Executable: helper,
+			Resource:   strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
+			Scope:      strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
+			Endpoint:   strings.TrimSpace(os.Getenv(envControlEndpoint)),
+		})
+		return authStatusReport{
+			Source:        "credential_helper",
+			Authenticated: err == nil,
+			Resource:      strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
+			Scope:         strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
+		}
+	}
+	if strings.TrimSpace(os.Getenv(envAuthToken)) != "" {
+		return authStatusReport{Source: "static_token_env", Authenticated: true}
+	}
+	store, err := credentialStoreOpener(auth.CredentialStoreOptions{
+		Mode:              storeMode,
+		AllowFileFallback: allowFileStore,
+		FilePath:          credFile,
+	})
+	if err != nil {
+		return authStatusReport{Source: "unauthenticated", Issuer: issuer}
+	}
+	creds, err := store.Load(ctx, issuer)
+	if err != nil {
+		return authStatusReport{Source: "unauthenticated", Backend: store.Backend(), Issuer: issuer}
+	}
+	expired := !creds.ExpiresAt.IsZero() && !time.Now().Before(creds.ExpiresAt)
+	return authStatusReport{
+		Source:          "cached_session",
+		Authenticated:   !expired || creds.RefreshToken != "",
+		Backend:         store.Backend(),
+		Issuer:          creds.Issuer,
+		ClientID:        creds.ClientID,
+		Scope:           creds.Scope,
+		ExpiresAt:       creds.ExpiresAt.UTC().Format(time.RFC3339),
+		Expired:         expired,
+		HasRefreshToken: creds.RefreshToken != "",
+	}
+}
+
+func writeAuthStatusText(w io.Writer, r authStatusReport) error {
+	fields := [][2]string{
+		{"source", r.Source},
+		{"authenticated", fmt.Sprintf("%t", r.Authenticated)},
+		{"backend", r.Backend},
+		{"issuer", r.Issuer},
+		{"client_id", r.ClientID},
+		{"resource", r.Resource},
+		{"scope", r.Scope},
+		{"expires_at", r.ExpiresAt},
+	}
+	if r.ExpiresAt != "" {
+		fields = append(fields,
+			[2]string{"expired", fmt.Sprintf("%t", r.Expired)},
+			[2]string{"has_refresh_token", fmt.Sprintf("%t", r.HasRefreshToken)},
+		)
+	}
+	for _, f := range fields {
+		if f[1] == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s: %s\n", f[0], f[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}

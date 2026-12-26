@@ -493,22 +493,37 @@ func (f *fakeServer) zrange(args []string) any {
 	return out
 }
 
-// zrangeByScore serves ZRANGE key min max (BYSCORE|BYLEX) [LIMIT offset count].
+// zrangeByScore serves ZRANGE key start stop (BYSCORE|BYLEX) [REV] [LIMIT offset count].
 func (f *fakeServer) zrangeByScore(args []string) any {
 	if len(args) < 5 {
 		return errReply("ERR fake: ZRANGE requires BYSCORE or BYLEX")
 	}
+	rev := false
+	rest := args[5:]
+	if len(rest) > 0 && strings.EqualFold(rest[0], "REV") {
+		rev = true
+		rest = rest[1:]
+	}
+	rangeArgs := []string{args[0], args[1], args[2], args[3]}
+	if rev {
+		rangeArgs[2], rangeArgs[3] = args[3], args[2]
+	}
 	var out []any
 	switch {
 	case strings.EqualFold(args[4], "BYSCORE"):
-		out = f.zrange(args[:4]).([]any)
+		out = f.zrange(rangeArgs).([]any)
 	case strings.EqualFold(args[4], "BYLEX"):
-		out = f.zrangeLex(args[:4]).([]any)
+		out = f.zrangeLex(rangeArgs).([]any)
 	default:
 		return errReply("ERR fake: only ZRANGE ... BYSCORE/BYLEX is supported")
 	}
-	if len(args) == 8 && strings.EqualFold(args[5], "LIMIT") {
-		off, count := int(atoi(args[6])), int(atoi(args[7]))
+	if rev {
+		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+			out[i], out[j] = out[j], out[i]
+		}
+	}
+	if len(rest) == 3 && strings.EqualFold(rest[0], "LIMIT") {
+		off, count := int(atoi(rest[1])), int(atoi(rest[2]))
 		out = out[min(off, len(out)):]
 		out = out[:min(count, len(out))]
 	}

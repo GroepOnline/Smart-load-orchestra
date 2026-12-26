@@ -402,11 +402,12 @@ chef-runner --enroll \
 ```sh
 chef-cli enrollment list --status pending
 chef-cli enrollment <registration-id>
+chef-cli enrollment approve <registration-id> --system-id <system-id> --preflight --dry-run
 chef-cli enrollment approve <registration-id> --system-id <system-id> --preflight
 chef-cli enrollment reject <registration-id> --if-match rev-<reviewed-registration-revision>
 ```
 
-`--preflight` fetches the Registration, target System, and AdapterType from Plane 1, checks resource, capability, and `node-daemon` adapter compatibility, displays the reviewed revisions, and prompts for confirmation (pass `--yes` for non-interactive confirmation after printing the reviewed revisions). Operators who already reviewed exact revisions can also approve directly with `--if-match rev-<reviewed-registration-revision> --system-revision <reviewed-system-revision>`.
+`--preflight` fetches the Registration, target System, and AdapterType from Plane 1, checks resource, capability, isolation, and `node-daemon` adapter compatibility, prints the verified `cpu_millis`, `memory_bytes`, `disk_bytes`, `capabilities`, `supported_isolation`, and reviewed revisions, and prompts for confirmation. Add `--dry-run` for a read-only check that prints the full preflight evidence and exits `0` without prompting or mutating state, or pass `--yes` for non-interactive approval after printing the reviewed revisions. Operators who already reviewed exact revisions can also approve directly with `--if-match rev-<reviewed-registration-revision> --system-revision <reviewed-system-revision>`.
 
 Once the registration is approved and bound, activate the pending System separately with `chef-cli system approve <system-id> --if-match rev-<reviewed-system-revision>`.
 

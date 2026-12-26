@@ -370,6 +370,9 @@ type MutateOptions struct {
 	// ExpectedDispatchMode is optional client-supplied rollout consistency
 	// evidence checked against the same active-policy snapshot used by admission.
 	ExpectedDispatchMode *domain.DispatchMode
+	// retryOverrideFields carries the sorted override field names that changed
+	// relative to the source job on RetryJob so job.queued audit metadata records them.
+	retryOverrideFields []string
 }
 
 // ListPage is a cursor-paginated response slice.
