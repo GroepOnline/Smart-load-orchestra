@@ -1,20 +1,13 @@
 {
   "default_max_lines": 500,
   "files": {
-    "internal/bootstrap/import.go": 596,
     "internal/control/jobs.go": 966,
-    "internal/evidencepublish/httpapi.go": 548,
-    "internal/httpapi/control/adapter_custom.go": 508,
-    "internal/insight/parse.go": 821,
     "internal/nodeapi/service.go": 948,
-    "internal/observability/tracing.go": 611,
     "internal/runtime/runner.go": 874,
-    "internal/storage/presign.go": 630,
     "internal/telemetryapi/service.go": 711,
     "scripts/verify-gate.sh": 557,
     "tests/conformance/checks.go": 812,
     "tests/conformance/mock.go": 987,
-    "tests/integration/harness/harness.go": 668,
-    "tools/verify-manifest/main.go": 813
+    "tests/integration/harness/harness.go": 668
   }
 }
