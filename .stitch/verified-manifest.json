@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "1213b524e55eb06285318de63b5e014600cca342",
   "base_tree_sha": "98d84d56daed696dab7087c71da0e020cb56a135",
-  "diff_digest_sha256": "97192af66478879fb20d0ff36c9964c2678dec49268f05f7efa65e867964a615",
+  "diff_digest_sha256": "18aa9adad2f811d3908d2c0daf1ecb6be3c15bc19ac585c0d9128bc659e6d3ca",
   "checks": [
     "verify-gate"
   ],
@@ -185,7 +185,7 @@
     {
       "path": "internal/nodeapi/fake_control_redis_test.go",
       "status": "M",
-      "sha256": "084feb543d93ecbaa15e84da6f68d3470ce788123b21fbfaaf0035cd9ad38cce"
+      "sha256": "e237ea0db1457d96f5abdca1b1ab0e5a54da358cb8d1369086cdbf84f009b809"
     },
     {
       "path": "internal/redisstore/approval_fake_test.go",
@@ -200,7 +200,7 @@
     {
       "path": "internal/redisstore/approval_indexes.go",
       "status": "A",
-      "sha256": "8f0971bb77b7530c70b7a1b0d9192c329e9796eaf0a160b582699190236a382f"
+      "sha256": "58b59afe3cc491779c2f990cde241033570c4b0b2db9d459c47ed3211697158f"
     },
     {
       "path": "internal/redisstore/approval_indexes_e2e_test.go",
@@ -210,22 +210,22 @@
     {
       "path": "internal/redisstore/approval_indexes_test.go",
       "status": "A",
-      "sha256": "fbb047d0e6f637522b033386b8f50cb697ad24e5d640619fdce608483635450b"
+      "sha256": "6eb87e0de391b3cdc7d990484cb07aefa57d03a78e079aea863f5bdff4e11320"
     },
     {
       "path": "internal/redisstore/control_fake_test.go",
       "status": "M",
-      "sha256": "0591be32b350ea2905e593fc30203839bb8e0e808c544e3a80c31d4e214c6884"
+      "sha256": "85d2e294a41169ad96092143a388c81755d15817937d94a2129a0749d629ba83"
     },
     {
       "path": "internal/redisstore/control_lua.go",
       "status": "M",
-      "sha256": "d6cf669587b0a9fcf3c19c3ea7e8e680c671d3abe48e7c3f821004cf40f5a0b6"
+      "sha256": "9a6c6f1b259adde5b2f7ff5af43aa06e036f44d667b081ce111b8de2e290dd03"
     },
     {
       "path": "internal/redisstore/control_lua_lint_test.go",
       "status": "M",
-      "sha256": "5a943f5720f0954315a9d4e5e4af7a10d6602553c6b3e5999e8358ea49bed882"
+      "sha256": "8fd60205f60ffe989cae1a7be8e96e26418c450b42f307a5059091ccaee39790"
     },
     {
       "path": "internal/redisstore/entity_journal_store.go",
@@ -240,12 +240,17 @@
     {
       "path": "internal/redisstore/event_indexes.go",
       "status": "A",
-      "sha256": "09bb54cacebb588f69489795d6aff3b4c373bc5dd15f6d10ce7d272fc34375c6"
+      "sha256": "995e00ce12e94cb9058eb1337361c79991c89ee8f52f9dbc0b0b1a351c31680d"
     },
     {
       "path": "internal/redisstore/event_indexes_test.go",
       "status": "A",
-      "sha256": "d9c971eecdc7966d6a6a384724d1d55d60d515defd6f7c4c896ef85be6c408da"
+      "sha256": "bd984183872e63538f6af21d66af3955cdf2defe688e51dd448824d0edd6f724"
+    },
+    {
+      "path": "internal/redisstore/lua/control_approval_active_index_prune.lua",
+      "status": "A",
+      "sha256": "e60706e29b563bf80c43c8b7691905b763988a7684a07a52a4c5e416cc11ba93"
     },
     {
       "path": "internal/redisstore/lua/control_approval_create_lifecycle.lua",
@@ -286,6 +291,11 @@
       "path": "internal/redisstore/lua/control_event_create_lifecycle.lua",
       "status": "A",
       "sha256": "b7c257991889f3395b3922b6fd30753a8e33f2b4f5631614aee8a2979e536b3b"
+    },
+    {
+      "path": "internal/redisstore/lua/control_event_filter_index_prune.lua",
+      "status": "A",
+      "sha256": "5c73faef67dc814503a009bec18832b810d1f63bdca57bbe6a7b6fab05e09628"
     },
     {
       "path": "internal/redisstore/lua/control_event_index_backfill_complete.lua",
@@ -375,22 +385,22 @@
     {
       "path": "internal/telemetryapi/event_hub.go",
       "status": "A",
-      "sha256": "2ed88b63dd1978af07f816accd3fa3593d49d98f3c653776fe9a9a4a2ee85617"
+      "sha256": "57d50cd2dceaac95d73972fba4d59e1626720e2db33d10297d3a30432cda7ec5"
     },
     {
       "path": "internal/telemetryapi/event_hub_poller.go",
       "status": "A",
-      "sha256": "4945fa5b0993eefb7b535d6da6a7f65c40b61a47157c75e78b29cb8943d9c4cc"
+      "sha256": "4ab93d94f55290bfc98da2d52427c64668cbf5f8f21c5e2d37c8dc402c0c37b0"
     },
     {
       "path": "internal/telemetryapi/event_hub_test.go",
       "status": "A",
-      "sha256": "cc5cc87bae84e449c5feb2ed90e1bc625f83a178a056fb9ae5310ea948eebd81"
+      "sha256": "4be1913e49afce35c93f7b758008f7cb017f71c422bf83601940511c9853862d"
     },
     {
       "path": "internal/telemetryapi/events.go",
       "status": "M",
-      "sha256": "33c5434c7fd6e77e113ffc01538d0b957eb2d32ad673863657c7d1d50985a2bf"
+      "sha256": "c7c27af038319841b0360d80474075f1ac08f47aa723fbbf970bce7fe0eba018"
     },
     {
       "path": "internal/telemetryapi/events_test.go",
@@ -400,12 +410,12 @@
     {
       "path": "internal/telemetryapi/http.go",
       "status": "M",
-      "sha256": "162dfd18d7d297faaefe625e7dd39023034ac9d6a369219c5ec2eb95d18ee2cd"
+      "sha256": "0e8fc14674b9387dfed6213be3dded5838c92870cba5b9e75d2c46abf1009516"
     },
     {
       "path": "internal/telemetryapi/http_test.go",
       "status": "M",
-      "sha256": "e354dc86f057f62ed09bc9126d1ecdb1b5314b3a2a1103abe047bdfd5eb13bd7"
+      "sha256": "08849e2754c5a0e8be58a9b70574dbe9978804ccb52fa8286d6d0aa9e16694a6"
     },
     {
       "path": "internal/telemetryapi/service.go",
@@ -415,7 +425,7 @@
     {
       "path": "internal/telemetryapi/stream.go",
       "status": "A",
-      "sha256": "57a93ece4baddb6e4154cce011d3ec4080e9e7f598daebf66f0d63be6b9bbd31"
+      "sha256": "ecf0f4f49c66b4550559094d2f0f1d85816bc65c1b20c762cd58c994e63d7e4c"
     },
     {
       "path": "tests/integration/control/approval_secondary_indexes_test.go",
