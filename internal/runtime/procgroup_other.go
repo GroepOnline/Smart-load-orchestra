@@ -15,3 +15,7 @@ func killProcessGroup(cmd *exec.Cmd) error {
 	}
 	return cmd.Process.Kill()
 }
+
+func cancelKillAccepted(err error) bool {
+	return err == nil
+}
