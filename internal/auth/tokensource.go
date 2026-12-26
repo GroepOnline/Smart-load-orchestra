@@ -168,6 +168,7 @@ type OAuthTokenSource struct {
 	mu                         sync.Mutex
 	cachedToken                string
 	cachedTokenType, dpopNonce string
+	resourceDPoPNonces         map[string]string
 	refreshAt                  time.Time
 	inFlight                   *tokenFlight
 	recentTokens               []string
@@ -578,7 +579,10 @@ func RedactError(ts TokenSource, err error, usedToken string) error {
 	return &redactedError{msg: msg, cause: err}
 }
 
-// DoWithAuthRetry executes an authenticated HTTP request using ts. When the
+// DoWithAuthRetry executes an authenticated HTTP request using ts. When DPoP
+// is active and the resource server responds with HTTP 401 use_dpop_nonce and
+// a DPoP-Nonce header, it captures the resource nonce (separately from the
+// token-endpoint nonce) and retries once with the same token. When the
 // endpoint responds with HTTP 401 Unauthorized and ts.Invalidate(usedToken)
 // returns true, it drains the 401 response, fetches a fresh token, and retries
 // the request once.
@@ -588,33 +592,5 @@ func DoWithAuthRetry(
 	buildReq func(token string) (*http.Request, error),
 	do func(*http.Request) (*http.Response, error),
 ) (*http.Response, string, error) {
-	var token string
-	if ts != nil {
-		var err error
-		token, err = ts.Token(ctx)
-		if err != nil {
-			return nil, "", err
-		}
-	}
-	req, err := buildAuthRetryRequest(ts, token, buildReq)
-	if err != nil {
-		return nil, token, err
-	}
-	res, err := do(req)
-	if err != nil || res.StatusCode != http.StatusUnauthorized || ts == nil || !ts.Invalidate(token) {
-		return res, token, err
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
-	_ = res.Body.Close()
-
-	refreshed, err := ts.Token(ctx)
-	if err != nil {
-		return nil, token, err
-	}
-	retryReq, err := buildAuthRetryRequest(ts, refreshed, buildReq)
-	if err != nil {
-		return nil, refreshed, err
-	}
-	retryRes, err := do(retryReq)
-	return retryRes, refreshed, err
+	return doWithAuthRetry(ctx, ts, buildReq, do)
 }

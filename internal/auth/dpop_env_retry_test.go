@@ -325,3 +325,136 @@ func TestOAuthTokenSourceConcurrentRandAccessRace(t *testing.T) {
 		seen[jti] = struct{}{}
 	}
 }
+
+func TestDoWithAuthRetryHandlesResourceDPoPNonceSeparatelyFromTokenNonce(t *testing.T) {
+	dpopKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate dpop key: %v", err)
+	}
+	var tokenNonces []string
+	var tokenCalls atomic.Int32
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parsed, parseErr := jwt.ParseString(r.Header.Get("DPoP"), jwt.WithKey(jwa.ES256(), &dpopKey.PublicKey), jwt.WithValidate(false))
+		if parseErr != nil {
+			http.Error(w, "invalid token dpop", http.StatusBadRequest)
+			return
+		}
+		nonce, _ := jwt.Get[string](parsed, "nonce")
+		tokenNonces = append(tokenNonces, nonce)
+		n := tokenCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("DPoP-Nonce", "as-nonce-1")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "rs-dpop-tok-" + string(rune('0'+n)),
+			"token_type":   "DPoP",
+			"expires_in":   300,
+		})
+	}))
+	defer tokenSrv.Close()
+
+	var resourceNonces []string
+	var resourceCalls atomic.Int32
+	resourceSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := resourceCalls.Add(1)
+		parsed, parseErr := jwt.ParseString(r.Header.Get("DPoP"), jwt.WithKey(jwa.ES256(), &dpopKey.PublicKey), jwt.WithValidate(false))
+		if parseErr != nil {
+			http.Error(w, "invalid resource dpop", http.StatusBadRequest)
+			return
+		}
+		nonce, _ := jwt.Get[string](parsed, "nonce")
+		resourceNonces = append(resourceNonces, nonce)
+		switch n {
+		case 1:
+			w.Header().Set("WWW-Authenticate", `DPoP realm="api", error="use_dpop_nonce", error_description="nonce required"`)
+			w.Header().Set("DPoP-Nonce", "rs-nonce-1")
+			w.WriteHeader(http.StatusUnauthorized)
+		case 2:
+			if r.Header.Get("Authorization") != "DPoP rs-dpop-tok-1" || nonce != "rs-nonce-1" {
+				http.Error(w, "expected same token with rs-nonce-1", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("DPoP-Nonce", "rs-nonce-2")
+			w.WriteHeader(http.StatusOK)
+		default:
+			if nonce != "rs-nonce-2" {
+				http.Error(w, "expected rotated rs-nonce-2", http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer resourceSrv.Close()
+
+	src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+		TokenURL:     tokenSrv.URL + "/oauth/token",
+		ClientID:     "svc-orchestra",
+		ClientSecret: "secret-123",
+		DPoPKey:      dpopKey,
+	})
+	if err != nil {
+		t.Fatalf("NewOAuthTokenSource: %v", err)
+	}
+	buildReq := func(tok string) (*http.Request, error) {
+		req, reqErr := http.NewRequestWithContext(context.Background(), http.MethodGet, resourceSrv.URL+"/v1/jobs", http.NoBody)
+		if reqErr != nil {
+			return nil, reqErr
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		return req, nil
+	}
+
+	res1, used1, err := DoWithAuthRetry(context.Background(), src, buildReq, http.DefaultClient.Do)
+	if err != nil {
+		t.Fatalf("first DoWithAuthRetry: %v", err)
+	}
+	_ = res1.Body.Close()
+	if res1.StatusCode != http.StatusOK || used1 != "rs-dpop-tok-1" {
+		t.Fatalf("unexpected first result: status=%d used=%q", res1.StatusCode, used1)
+	}
+	if tokenCalls.Load() != 1 || resourceCalls.Load() != 2 {
+		t.Fatalf("expected 1 token call and 2 resource calls, got token=%d resource=%d", tokenCalls.Load(), resourceCalls.Load())
+	}
+
+	// Second call reuses the rotated resource nonce without a 401 challenge.
+	res2, _, err := DoWithAuthRetry(context.Background(), src, buildReq, http.DefaultClient.Do)
+	if err != nil {
+		t.Fatalf("second DoWithAuthRetry: %v", err)
+	}
+	_ = res2.Body.Close()
+	if res2.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on second call, got %d", res2.StatusCode)
+	}
+
+	// Refreshing the token must still present the token-endpoint nonce, not the resource nonce.
+	src.Invalidate("rs-dpop-tok-1")
+	if _, err := src.Token(context.Background()); err != nil {
+		t.Fatalf("refresh Token: %v", err)
+	}
+	if len(tokenNonces) != 2 || tokenNonces[0] != "" || tokenNonces[1] != "as-nonce-1" {
+		t.Fatalf("token endpoint nonces polluted by resource nonce: %#v", tokenNonces)
+	}
+	if len(resourceNonces) != 3 || resourceNonces[0] != "" || resourceNonces[1] != "rs-nonce-1" || resourceNonces[2] != "rs-nonce-2" {
+		t.Fatalf("unexpected resource nonce sequence: %#v", resourceNonces)
+	}
+}
+
+func TestParseDPoPNonceWWWAuthenticate(t *testing.T) {
+	cases := []struct {
+		header string
+		want   bool
+	}{
+		{`DPoP error="use_dpop_nonce"`, true},
+		{`DPoP realm="api", algs="ES256 EdDSA", error="use_dpop_nonce", error_description="retry"`, true},
+		{`Bearer realm="api", DPoP error=use_dpop_nonce`, true},
+		{`dpop error="use_dpop_nonce"`, true},
+		{`Bearer error="use_dpop_nonce"`, false},
+		{`DPoP error="invalid_token"`, false},
+		{`DPoP error="invalid_dpop_proof", error_description="use_dpop_nonce"`, false},
+		{``, false},
+	}
+	for _, tc := range cases {
+		if got := parseDPoPNonceWWWAuthenticate(tc.header); got != tc.want {
+			t.Fatalf("parseDPoPNonceWWWAuthenticate(%q) = %v, want %v", tc.header, got, tc.want)
+		}
+	}
+}

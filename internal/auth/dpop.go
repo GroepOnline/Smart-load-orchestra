@@ -290,36 +290,3 @@ func extractDPoPNonceChallenge(res *http.Response, errCode string) (string, bool
 	}
 	return nextNonce, true
 }
-
-type dpopRequestAuthorizer interface {
-	TokenType() string
-	DPoPProof(method, rawURL, accessToken, nonce string) (string, error)
-}
-
-func applyDPoPRequestAuth(ts TokenSource, req *http.Request, token string) error {
-	if ts == nil || req == nil || req.URL == nil || token == "" {
-		return nil
-	}
-	dpopTS, ok := ts.(dpopRequestAuthorizer)
-	if !ok || !strings.EqualFold(dpopTS.TokenType(), "DPoP") {
-		return nil
-	}
-	proof, err := dpopTS.DPoPProof(req.Method, req.URL.String(), token, "")
-	if err != nil {
-		return RedactError(ts, err, token)
-	}
-	req.Header.Set("Authorization", "DPoP "+token)
-	req.Header.Set("DPoP", proof)
-	return nil
-}
-
-func buildAuthRetryRequest(ts TokenSource, token string, buildReq func(token string) (*http.Request, error)) (*http.Request, error) {
-	req, err := buildReq(token)
-	if err != nil {
-		return nil, err
-	}
-	if err := applyDPoPRequestAuth(ts, req, token); err != nil {
-		return nil, err
-	}
-	return req, nil
-}
