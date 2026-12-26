@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"syscall"
 )
 
 const envMetaGateBin = "CHEF_META_GATE_BIN"
@@ -32,9 +33,17 @@ func metaCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			if code := exit.ExitCode(); code >= 0 {
-				return fmt.Errorf("meta-gate exited with status %d", code)
+				return &exitCodeError{
+					code:   code,
+					msg:    fmt.Sprintf("meta-gate exited with status %d", code),
+					silent: true,
+				}
 			}
-			return fmt.Errorf("meta-gate terminated: %s", exit.ProcessState)
+			return &exitCodeError{
+				code:   signalExitCode(exit),
+				msg:    fmt.Sprintf("meta-gate terminated: %s", exit.ProcessState),
+				silent: false,
+			}
 		}
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("run meta-gate (%s=%q): %w (install GroepOnline/chefgroep-meta-harness or set %s)", envMetaGateBin, binary, err, envMetaGateBin)
@@ -42,4 +51,16 @@ func metaCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return fmt.Errorf("run meta-gate: %w", err)
 	}
 	return nil
+}
+
+func signalExitCode(exit *exec.ExitError) int {
+	if exit == nil || exit.ProcessState == nil {
+		return 1
+	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		if sig := int(status.Signal()); sig > 0 {
+			return 128 + sig
+		}
+	}
+	return 1
 }

@@ -446,14 +446,14 @@ func postEnrollmentMutation(ctx context.Context, endpoint, path string, payload 
 	}
 	res, err := apiDo(ctx, http.MethodPost, endpoint+path, payload, hdr, false)
 	if err != nil {
-		return withGeneratedKeyHint(err, key, generated)
+		return withGeneratedKeyHint(err, key, generated, false)
 	}
 	body, err := readBody(res)
 	if err != nil {
-		return withGeneratedKeyHint(err, key, generated)
+		return withGeneratedKeyHint(err, key, generated, false)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, path, res, body), key, generated)
+		return withGeneratedKeyHint(responseError(http.MethodPost, path, res, body), key, generated, false)
 	}
-	return withGeneratedKeyHint(writeBody(stdout, body), key, generated)
+	return withCommittedWriteKeyHint(writeBody(stdout, body), key, generated, false)
 }
