@@ -5,15 +5,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 type jobAttemptIndexReader interface {
 	ListJobAttempts(ctx context.Context, jobID, cursor string, limit int) ([]json.RawMessage, string, error)
+}
+
+func (t *transport) ListJobAttempts(w http.ResponseWriter, r *http.Request, jobId string, params telemetryhttp.ListJobAttemptsParams) {
+	page, err := t.svc.ListJobAttempts(r.Context(), jobId, params.Cursor)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListJobAttempts200JSONResponse{Items: page.Items, NextCursor: page.Next})
 }
 
 // ListJobAttempts returns ordered attempt summaries for jobID using cursor pagination.

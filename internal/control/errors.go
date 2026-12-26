@@ -28,6 +28,7 @@ const (
 	ErrCodeUnprocessable        ErrorCode = "ERR_UNPROCESSABLE"
 	ErrCodeBudgetExceeded       ErrorCode = "ERR_BUDGET_EXCEEDED"
 	ErrCodeQuotaExceeded        ErrorCode = "ERR_QUOTA_EXCEEDED"
+	ErrCodeServiceUnavailable   ErrorCode = "ERR_SERVICE_UNAVAILABLE"
 	ErrCodeInternal             ErrorCode = "ERR_INTERNAL"
 )
 
@@ -116,6 +117,10 @@ func preconditionRequired(detail string, cause error) error {
 
 func tooManyRequests(code ErrorCode, detail string, cause error) error {
 	return newControlError(429, code, "Limit Exceeded", detail, cause)
+}
+
+func serviceUnavailable(detail string, cause error) error {
+	return newControlError(503, ErrCodeServiceUnavailable, "Service Unavailable", detail, cause)
 }
 
 func translateError(err error) error {

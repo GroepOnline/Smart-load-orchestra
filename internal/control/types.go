@@ -279,6 +279,24 @@ type SystemProber interface {
 	Probe(ctx context.Context, sys domain.System) error
 }
 
+// WebhookProbeResult captures the synchronous outcome of a webhook.ping probe.
+type WebhookProbeResult struct {
+	DeliveryID      string `json:"delivery_id"`
+	EventType       string `json:"event_type"`
+	OK              bool   `json:"ok"`
+	StatusCode      int    `json:"status_code"`
+	LatencyMS       int64  `json:"latency_ms"`
+	Retryable       bool   `json:"retryable"`
+	Error           string `json:"error,omitempty"`
+	ResponseSnippet string `json:"response_snippet,omitempty"`
+}
+
+// WebhookProber executes one synchronous non-DLQ webhook.ping delivery attempt
+// for TestWebhookDestination.
+type WebhookProber interface {
+	ProbeWebhook(ctx context.Context, sub domain.WebhookDestination, deliveryID string, payload []byte) (WebhookProbeResult, error)
+}
+
 // AttemptOfferStore is the runtime pool-slot write boundary used by live
 // dispatch. *redisstore.Store implements it; tests can substitute a fake.
 type AttemptOfferStore interface {
@@ -291,18 +309,19 @@ type AttemptOfferStore interface {
 
 // Dependencies bundles all ports and adapters required by Service.
 type Dependencies struct {
-	Entities    domain.EntityStore
-	Aux         AuxStore
-	Leases      domain.ExclusiveLeasePort
-	Outbox      domain.EventOutbox
-	Idempotency IdempotencyStore
-	Validator   domain.SchemaValidator
-	Clock       domain.Clock
-	IDs         *domain.ULIDGenerator
-	Pricing     PricingSource
-	Prober      SystemProber
-	Attempts    AttemptOfferStore
-	AttemptPin  redisstore.Pin
+	Entities      domain.EntityStore
+	Aux           AuxStore
+	Leases        domain.ExclusiveLeasePort
+	Outbox        domain.EventOutbox
+	Idempotency   IdempotencyStore
+	Validator     domain.SchemaValidator
+	Clock         domain.Clock
+	IDs           *domain.ULIDGenerator
+	Pricing       PricingSource
+	Prober        SystemProber
+	WebhookProber WebhookProber
+	Attempts      AttemptOfferStore
+	AttemptPin    redisstore.Pin
 }
 
 func (d Dependencies) validate() error {

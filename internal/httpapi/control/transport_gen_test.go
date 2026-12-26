@@ -261,6 +261,9 @@ func (f strictFixture) GetWebhookDestination(_ context.Context, _ GetWebhookDest
 func (f strictFixture) PutWebhookDestination(_ context.Context, _ PutWebhookDestinationRequestObject) (PutWebhookDestinationResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) TestWebhookDestination(_ context.Context, _ TestWebhookDestinationRequestObject) (TestWebhookDestinationResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) PauseSystem(_ context.Context, _ PauseSystemRequestObject) (PauseSystemResponseObject, error) {
 	return nil, f.err
 }
@@ -4539,6 +4542,51 @@ func TestStrictTransportResponses(t *testing.T) {
 				return PutWebhookDestinationdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
+		{"POST", "/v1/control/webhooks/out/m0/test", "TestWebhookDestination", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TestWebhookDestination200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/test", "TestWebhookDestination", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TestWebhookDestination400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/test", "TestWebhookDestination", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TestWebhookDestination401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/test", "TestWebhookDestination", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TestWebhookDestination403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/test", "TestWebhookDestination", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TestWebhookDestination404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/test", "TestWebhookDestination", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TestWebhookDestination409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/test", "TestWebhookDestination", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TestWebhookDestination422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/test", "TestWebhookDestination", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TestWebhookDestination503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/test", "TestWebhookDestination", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TestWebhookDestinationdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"GET", "/v1/control/whoami", "GetIdentity", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return GetIdentity200JSONResponse{}, nil
@@ -4769,6 +4817,8 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutWebhookDestination/malformed_json", "PUT", "/v1/control/webhooks/out/m0", "{", "", ""},
 		{"PutWebhookDestination/duplicate_If-Match", "PUT", "/v1/control/webhooks/out/m0", "{}", "If-Match", ""},
 		{"PutWebhookDestination/missing_If-Match", "PUT", "/v1/control/webhooks/out/m0", "{}", "", "If-Match"},
+		{"TestWebhookDestination/duplicate_Idempotency-Key", "POST", "/v1/control/webhooks/out/m0/test", "{}", "Idempotency-Key", ""},
+		{"TestWebhookDestination/missing_Idempotency-Key", "POST", "/v1/control/webhooks/out/m0/test", "{}", "", "Idempotency-Key"},
 		{"PauseSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/pause", "{}", "Idempotency-Key", ""},
 		{"PauseSystem/missing_Idempotency-Key", "POST", "/v1/control/systems/m0/pause", "{}", "", "Idempotency-Key"},
 		{"ApproveSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/approve", "{}", "Idempotency-Key", ""},
@@ -5792,6 +5842,12 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !WebhookDestinationSchemaVersionN10.Valid() {
 		t.Errorf("WebhookDestinationSchemaVersionN10 should be valid")
+	}
+	if WebhookTestResultEventType("m0-invalid").Valid() {
+		t.Errorf("invalid WebhookTestResultEventType should be rejected")
+	}
+	if !WebhookPing.Valid() {
+		t.Errorf("WebhookPing should be valid")
 	}
 	if ListApprovalParamsStatus("m0-invalid").Valid() {
 		t.Errorf("invalid ListApprovalParamsStatus should be rejected")

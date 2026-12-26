@@ -21,7 +21,22 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
-func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg telemetry.Config, scopes controlhttp.ScopePolicy) (http.Handler, error) {
+// HandlerOption customizes optional telemetry HTTP routes mounted by NewHandler.
+type HandlerOption func(*handlerOptions)
+
+type handlerOptions struct {
+	eventIngest http.Handler
+}
+
+// WithEventIngest mounts an authenticated external event-ingestion handler at
+// POST /v1/telemetry/events/ingest behind telemetry authentication and write scopes.
+func WithEventIngest(h http.Handler) HandlerOption {
+	return func(o *handlerOptions) {
+		o.eventIngest = h
+	}
+}
+
+func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg telemetry.Config, scopes controlhttp.ScopePolicy, opts ...HandlerOption) (http.Handler, error) {
 	if service == nil {
 		return nil, fmt.Errorf("telemetryapi: nil service")
 	}
@@ -36,6 +51,12 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 			if scope == "" {
 				return nil, fmt.Errorf("telemetryapi: scopes must not be empty")
 			}
+		}
+	}
+	var hOpts handlerOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&hOpts)
 		}
 	}
 	formatter, err := telemetry.NewSSEFormatter(streamCfg)
@@ -53,6 +74,9 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	// A ticket grants read access to the stream. Issuing it also requires
 	// the write scope used for telemetry mutations.
 	scoped.Handle("POST /v1/telemetry/ws-tickets", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Read}, authorized))
+	if hOpts.eventIngest != nil {
+		scoped.Handle("POST /v1/telemetry/events/ingest", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Write}, hOpts.eventIngest))
+	}
 	scoped.Handle("/", authorized)
 	authed := auth.RequireAuthentication(authenticator, scoped)
 	root := http.NewServeMux()
@@ -101,24 +125,6 @@ func writeProblem(w http.ResponseWriter, err error) {
 		Detail: detail,
 		Code:   code,
 	})
-}
-
-func (t *transport) ListJobAttempts(w http.ResponseWriter, r *http.Request, jobId string, params telemetryhttp.ListJobAttemptsParams) {
-	page, err := t.svc.ListJobAttempts(r.Context(), jobId, params.Cursor)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListJobAttempts200JSONResponse{Items: page.Items, NextCursor: page.Next})
-}
-
-func (t *transport) ListAttempts(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListAttemptsParams) {
-	page, err := t.svc.ListAttempts(r.Context(), params.Cursor)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListAttempts200JSONResponse{Items: page.Items, NextCursor: page.Next})
 }
 
 func (t *transport) GetAttempt(w http.ResponseWriter, r *http.Request, attId string) {

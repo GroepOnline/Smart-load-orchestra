@@ -1,0 +1,11 @@
+{
+  "event_type": "account.resumed",
+  "event_id": "id_9adb499e-b89c-4bac-8e56-3420e8596506",
+  "approval_id": "acct_lifecycle_1",
+  "plane": "internal",
+  "environment": "production",
+  "subject_id": "acct_lifecycle_1",
+  "actor_id": "admin_1",
+  "reason": "Reinstated",
+  "dispatched_at": "2026-06-01T12:01:00.000Z"
+}

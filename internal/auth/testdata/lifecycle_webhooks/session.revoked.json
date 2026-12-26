@@ -1,0 +1,12 @@
+{
+  "event_type": "session.revoked",
+  "event_id": "id_1ad4a1f6-3278-42ab-9bec-c2e3e6509cac",
+  "approval_id": "sess_lifecycle_1",
+  "plane": "internal",
+  "environment": "production",
+  "subject_id": "acct_session_1",
+  "actor_id": "admin_1",
+  "session_id": "sess_lifecycle_1",
+  "reason": "Compromised session",
+  "dispatched_at": "2026-06-01T12:02:00.000Z"
+}
