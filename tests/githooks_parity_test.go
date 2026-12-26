@@ -70,6 +70,7 @@ func newHookTestRepo(t *testing.T, branch string) *hookTestRepo {
 	copyExecFile(t, filepath.Join(repoRoot, ".githooks", "pre-push"), filepath.Join(dir, ".githooks", "pre-push"))
 	copyExecFile(t, filepath.Join(repoRoot, "scripts", "verify-gate.sh"), filepath.Join(dir, "scripts", "verify-gate.sh"))
 	copyExecFile(t, filepath.Join(repoRoot, "tools", "verify-manifest", "main.go"), filepath.Join(dir, "tools", "verify-manifest", "main.go"))
+	copyExecFile(t, filepath.Join(repoRoot, "tools", "verify-manifest", "git_fs.go"), filepath.Join(dir, "tools", "verify-manifest", "git_fs.go"))
 
 	r.writeFile("go.mod", "module example.com/hooktest\n\ngo 1.24\n")
 	r.writeFile("main.go", "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"ok\")\n}\n")
