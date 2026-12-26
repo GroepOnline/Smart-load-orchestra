@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -344,8 +343,22 @@ type attemptOutcome struct {
 	retryAfter time.Duration
 }
 
+// Probe performs a single synchronous, signed, SSRF-checked delivery attempt
+// without retries and without writing anything to the Valkey dead-letter queue.
+func (d *SubscriptionDispatcher) Probe(ctx context.Context, del Delivery) Result {
+	return d.executeOnce(ctx, "", del)
+}
+
 func (d *SubscriptionDispatcher) executeOnce(ctx context.Context, subID string, del Delivery) Result {
 	return d.executeAttempt(ctx, subID, del).result
+}
+
+func boundedResponseSnippet(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) <= probeSnippetMaxBytes {
+		return trimmed
+	}
+	return truncateUTF8Bytes(trimmed, probeSnippetMaxBytes) + "..."
 }
 
 func (d *SubscriptionDispatcher) executeAttempt(ctx context.Context, subID string, del Delivery) attemptOutcome {
@@ -430,12 +443,12 @@ func (d *SubscriptionDispatcher) sendSignedOnce(
 	defer func() { _ = resp.Body.Close() }()
 
 	res.StatusCode = resp.StatusCode
+	resBody := readRedactedResponseSnippet(resp.Body, prep)
+	res.ResponseSnippet = boundedResponseSnippet(resBody)
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, deadLetterSnippetBytes))
 		res.OK = true
 		return attemptOutcome{result: res}, false
 	}
-	resBody := readRedactedResponseSnippet(resp.Body, prep)
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
 		res.Err = prep.redactError(fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody))

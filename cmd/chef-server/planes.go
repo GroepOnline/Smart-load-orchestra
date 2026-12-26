@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
@@ -16,6 +17,9 @@ type planeHandlers struct {
 	control                     http.Handler
 	node                        http.Handler
 	telemetry                   http.Handler
+	protectedResource           *protectedResourceMetadataHandler
+	lifecycleWebhook            http.Handler
+	denylist                    *auth.RevocationDenylist
 	controlService              *controlsvc.Service
 	controlMigration            *legacyWorkflowConcurrencyMigration
 	controlMaintenanceInterval  time.Duration
@@ -59,6 +63,7 @@ func mountPlanes(mux *http.ServeMux, planes []string, handlers planeHandlers) er
 		}
 		mux.Handle("/v1/"+plane+"/", handler)
 	}
+	handlers.protectedResource.mount(mux)
 	return nil
 }
 
@@ -71,4 +76,11 @@ func unavailablePlaneHandler(plane string) http.Handler {
 			Code:   "ERR_SERVICE_UNAVAILABLE",
 		})
 	})
+}
+
+func defaultedControlPlaneConfigPath(controlConfig string) string {
+	if controlConfig == "" {
+		return "configs/control-plane.json"
+	}
+	return controlConfig
 }

@@ -285,7 +285,8 @@ func TestAttemptRunnerDoesNotStartAfterFenceEvenIfPrepareReturnsSuccess(t *testi
 func TestJobImpactPrepareCarriesExactExecutionTimeout(t *testing.T) {
 	remoteBase, sha, tree := createExactGitRemote(t)
 	impact := validPrepareImpact(sha, tree, "true")
-	timeoutSec := int64(1)
+	// Allow the real Git checkout to finish even on a busy runner.
+	timeoutSec := int64(60)
 	impact.ExecutionTimeoutSec = &timeoutSec
 	job := AttemptJob{JobID: "job_test", Impact: impact}
 	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
@@ -295,11 +296,14 @@ func TestJobImpactPrepareCarriesExactExecutionTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = prepared.Cleanup() }()
-	if prepared.Timeout <= 0 || prepared.Timeout > time.Second {
-		t.Fatalf("prepared timeout=%s, want remaining positive duration within one second", prepared.Timeout)
+	budget := time.Duration(timeoutSec) * time.Second
+	wantDeadline := prepared.WallClockUsageStartedAt.Add(budget)
+	if !prepared.TimeoutDeadline.Equal(wantDeadline) {
+		t.Fatalf("deadline=%s, want %s", prepared.TimeoutDeadline, wantDeadline)
 	}
-	if prepared.TimeoutDeadline.IsZero() || time.Until(prepared.TimeoutDeadline) > time.Second {
-		t.Fatalf("prepared timeout deadline=%s, want a live deadline within one second", prepared.TimeoutDeadline)
+	// The remaining budget was measured during prepare, before it returned.
+	if left := time.Until(wantDeadline); left <= 0 || prepared.Timeout < left || prepared.Timeout >= budget {
+		t.Fatalf("prepared timeout=%s, want at least %s and less than %s", prepared.Timeout, left, budget)
 	}
 }
 

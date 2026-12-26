@@ -40,4 +40,9 @@ regexes = [
   # The test now uses a lower-entropy fixture, but the introducing commit remains in
   # pull-request patch ranges.
   '''explicit-500-k1''',
+  # Fake Standard Webhooks v1 signing fixtures formerly used literally in
+  # cmd/chef-server/webhook_prober_test.go. The test now builds them at runtime,
+  # but gitleaks scans the patches of every commit in the PR range.
+  '''whsec_dGVzdC1zZWNyZXQtZm9yLXByb2JlLWFhYWFhYWFhYWE=''',
+  '''whsec_dGVzdC1zZWNyZXQtZm9yLXByb2JlLWJiYmJiYmJiYmI=''',
 ]
