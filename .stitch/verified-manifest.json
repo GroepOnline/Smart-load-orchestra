@@ -7,33 +7,49 @@
   "base_ref": "origin/main",
   "base_sha": "d787eb6c58734ae1bbbc192825147b138520dadc",
   "base_tree_sha": "f6c18d4d57e1bfd033711e3527e26800fbbfe556",
-  "diff_digest_sha256": "3a3a598efd55982cf30d6681b086528f41bee9330f6fce308771ec4a77c4d7e2",
+  "diff_digest_sha256": "33a52f96f014806c7a13f5cd73289eee86ad2226e30c1b8e0f32b4fe41a4089a",
   "checks": [
-    "check-file-budgets",
-    "go-test-auth",
+    "domain-proof",
+    "go-build",
+    "go-test-race",
     "go-vet",
-    "golangci-lint"
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-lint",
+    "verify-openapi",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
       "path": "internal/auth/dpop.go",
       "status": "A",
-      "sha256": "91ca6ce3b1c4025a0f555614eb581c7b210f1c9d78efd27357fd98419640934f"
+      "sha256": "7abccd2ca575ec18777fe9db807a9e72138f034748774fd08e827610101a431a"
+    },
+    {
+      "path": "internal/auth/dpop_env_retry_test.go",
+      "status": "A",
+      "sha256": "cbacc81bfb5e25f42ce982b054460645b5a6e232b1cd4e0742a28e866ee6950d"
     },
     {
       "path": "internal/auth/dpop_exchange_test.go",
       "status": "A",
-      "sha256": "2b56695aa038f6e937934c481cf852a9c410ff20ce944a241e91abb006e13c41"
+      "sha256": "cd0e2256fa15270466f67dd734c74f7e8545d23a5ef81620449b2fda360e3ace"
     },
     {
       "path": "internal/auth/token_exchange.go",
       "status": "A",
-      "sha256": "04003719e6695df3107bf31db6407e80e64cf9231bb302d06deb26c22d38d586"
+      "sha256": "6caa2e594861027775f35f715d4b452a95f3519232fbd9c3d6d33de1cb067050"
     },
     {
       "path": "internal/auth/tokensource.go",
       "status": "M",
-      "sha256": "dd13c8ba7b71e35813c895f9c85031867b17ea1490d59fbb5a53c75b52f556ca"
+      "sha256": "e84acd6cec78744c5a6752194d9e638fe1f2a6e4e721fafe91a750a4c1dfda76"
+    },
+    {
+      "path": "internal/auth/tokensource_env.go",
+      "status": "M",
+      "sha256": "6e8d5a306ceead700c2833136f0fa16b0e4973cd8eaf3ea8d2c7ae28653333d9"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",
