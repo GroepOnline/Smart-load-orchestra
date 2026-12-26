@@ -100,7 +100,6 @@ func (m multiCloser) Close() error {
 	return errors.Join(errs...)
 }
 
-
 func buildTelemetryWebhookDispatcher(
 	entities *redisstore.EntityStore,
 	pin redisstore.SlotClientProvider,
