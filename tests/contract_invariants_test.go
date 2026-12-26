@@ -164,8 +164,8 @@ func TestOpenAPIPostCoverage(t *testing.T) {
 			}
 		}
 	}
-	if posts != 47 {
-		t.Errorf("mutating POST count = %d, want 47 (the contract hardening covers every current POST)", posts)
+	if posts != 49 {
+		t.Errorf("mutating POST count = %d, want 49 (the contract hardening covers every current POST)", posts)
 	}
 }
 

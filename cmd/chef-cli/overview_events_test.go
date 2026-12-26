@@ -363,6 +363,30 @@ func TestEventsFollowSSEReconnectAndComments(t *testing.T) {
 	}
 }
 
+type notifyWriter struct {
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	needle  string
+	matched chan struct{}
+	once    sync.Once
+}
+
+func (w *notifyWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	n, err := w.buf.Write(p)
+	if w.needle != "" && strings.Contains(w.buf.String(), w.needle) {
+		w.once.Do(func() { close(w.matched) })
+	}
+	w.mu.Unlock()
+	return n, err
+}
+
+func (w *notifyWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
 func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 	isolateEnv(t)
 	largePayload := strings.Repeat("a", 80*1024)
@@ -370,7 +394,6 @@ func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 	ev.Data["blob"] = largePayload
 	raw, _ := json.Marshal(ev)
 
-	delivered := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -378,26 +401,27 @@ func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
 		}
-		select {
-		case <-delivered:
-		default:
-			close(delivered)
-		}
 		<-r.Context().Done()
 	}))
 	defer server.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	var stdout, stderr bytes.Buffer
+	defer cancel()
+	stdout := &notifyWriter{
+		needle:  "job_big",
+		matched: make(chan struct{}),
+	}
+	var stderr bytes.Buffer
 	done := make(chan error, 1)
 	go func() {
-		done <- eventsCmd(ctx, []string{"--endpoint", server.URL, "--follow"}, strings.NewReader(""), &stdout, &stderr)
+		done <- eventsCmd(ctx, []string{"--endpoint", server.URL, "--follow"}, strings.NewReader(""), stdout, &stderr)
 	}()
 
 	select {
-	case <-delivered:
-		time.Sleep(25 * time.Millisecond)
+	case <-stdout.matched:
 		cancel()
+	case err := <-done:
+		t.Fatalf("events --follow exited before emitting event: %v", err)
 	case <-time.After(3 * time.Second):
 		cancel()
 		t.Fatal("timed out waiting for SSE event delivery")

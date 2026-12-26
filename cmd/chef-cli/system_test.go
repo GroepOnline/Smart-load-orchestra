@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -399,5 +400,61 @@ func TestSystemActionReplayHintsOnServerAndWriteErrors(t *testing.T) {
 	}
 	if dryWrapped := withGeneratedKeyHint(oversizedErr, "cli-drain-oversized", true, true); strings.Contains(dryWrapped.Error(), "retry safely") {
 		t.Fatalf("dry-run oversized response unexpectedly included hint: %v", dryWrapped)
+	}
+}
+
+func TestSystemActionReplayHintsStatusFiltering(t *testing.T) {
+	isolateEnv(t)
+	var (
+		mu         sync.Mutex
+		statusCode int
+		lastKey    string
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		code := statusCode
+		lastKey = r.Header.Get("Idempotency-Key")
+		mu.Unlock()
+		w.WriteHeader(code)
+		_, _ = io.WriteString(w, `{"title":"Error","detail":"status test"}`)
+	}))
+	defer server.Close()
+
+	// Non-retryable 4xx and permanent 501/505 responses must not include a generated --idempotency-key hint.
+	for _, code := range []int{
+		http.StatusBadRequest,
+		http.StatusForbidden,
+		http.StatusNotFound,
+		http.StatusConflict,
+		http.StatusPreconditionFailed,
+		http.StatusUnprocessableEntity,
+		http.StatusPreconditionRequired,
+		http.StatusNotImplemented,
+		http.StatusHTTPVersionNotSupported,
+	} {
+		mu.Lock()
+		statusCode = code
+		mu.Unlock()
+		_, _, err := runCLI(t, []string{"system", "approve", "sys_01", "--if-match", "rev-1", "--endpoint", server.URL}, "")
+		if err == nil || !strings.Contains(err.Error(), strconv.Itoa(code)) {
+			t.Fatalf("status %d err = %v; want error containing %d", code, err, code)
+		}
+		if strings.Contains(err.Error(), "retry safely") || strings.Contains(err.Error(), "--idempotency-key") {
+			t.Errorf("status %d unexpectedly included retry hint: %v", code, err)
+		}
+	}
+
+	// Retryable 408 and 429 responses preserve the generated --idempotency-key hint.
+	for _, code := range []int{http.StatusRequestTimeout, http.StatusTooManyRequests} {
+		mu.Lock()
+		statusCode = code
+		mu.Unlock()
+		_, _, err := runCLI(t, []string{"system", "pause", "sys_01", "--endpoint", server.URL}, "")
+		mu.Lock()
+		wantHint := "retry safely with --idempotency-key " + lastKey
+		mu.Unlock()
+		if err == nil || !strings.Contains(err.Error(), wantHint) {
+			t.Errorf("status %d err = %v; want hint %q", code, err, wantHint)
+		}
 	}
 }

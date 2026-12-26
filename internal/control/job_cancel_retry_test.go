@@ -153,7 +153,7 @@ func TestRetryJobTerminalStatesAndIdempotentReplay(t *testing.T) {
 			poolID, sourceID, profileID := newJobFixtureDeps(t, h)
 
 			source := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "src-"+string(state), "t-retry", state)
-			retried, rev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-k1"}, source.ID)
+			retried, rev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-k1"}, source.ID, RetryJobOverrides{})
 			if err != nil {
 				t.Fatalf("RetryJob(%s): %v", state, err)
 			}
@@ -171,7 +171,7 @@ func TestRetryJobTerminalStatesAndIdempotentReplay(t *testing.T) {
 			}
 
 			// Replaying with the same Idempotency-Key returns the exact same created job.
-			replayed, replayRev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-k1"}, source.ID)
+			replayed, replayRev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-k1"}, source.ID, RetryJobOverrides{})
 			if err != nil {
 				t.Fatalf("replay RetryJob: %v", err)
 			}
@@ -191,7 +191,7 @@ func TestRetryJobRejectsActiveStatesAndEnforcesQuotasAndCDFreshness(t *testing.T
 	// Active jobs cannot be retried.
 	for _, state := range []domain.JobState{domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling} {
 		active := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "act-"+string(state), "t-active", state)
-		_, _, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-act-" + string(state)}, active.ID)
+		_, _, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-act-" + string(state)}, active.ID, RetryJobOverrides{})
 		if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
 			t.Fatalf("RetryJob(%s) err=%v; want 409 Conflict", state, err)
 		}
@@ -210,10 +210,10 @@ func TestRetryJobRejectsActiveStatesAndEnforcesQuotasAndCDFreshness(t *testing.T
 		t.Fatal(err)
 	}
 	failed := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "q-failed", "t-quota", domain.JobFailed)
-	if _, _, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-q1"}, failed.ID); err != nil {
+	if _, _, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-q1"}, failed.ID, RetryJobOverrides{}); err != nil {
 		t.Fatalf("first retry within quota failed: %v", err)
 	}
-	_, _, err = h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-q2"}, failed.ID)
+	_, _, err = h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-q2"}, failed.ID, RetryJobOverrides{})
 	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 429 || ce.Code != ErrCodeQuotaExceeded {
 		t.Fatalf("second retry over quota err=%v; want 429 %s", err, ErrCodeQuotaExceeded)
 	}
@@ -260,20 +260,20 @@ func TestRetryJobRejectsActiveStatesAndEnforcesQuotasAndCDFreshness(t *testing.T
 		t.Fatal(err)
 	}
 
-	_, _, err = h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-cd-stale"}, staleCD.ID)
+	_, _, err = h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-cd-stale"}, staleCD.ID, RetryJobOverrides{})
 	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 422 {
 		t.Fatalf("RetryJob(stale CD) err=%v; want 422 Unprocessable Entity", err)
 	}
 
 	// Enforce expected_dispatch_mode mismatch (409) and dry_run.
 	wrongMode := domain.DispatchLive
-	_, _, err = h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-mode", ExpectedDispatchMode: &wrongMode}, failed.ID)
+	_, _, err = h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-mode", ExpectedDispatchMode: &wrongMode}, failed.ID, RetryJobOverrides{})
 	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
 		t.Fatalf("RetryJob(wrong dispatch mode) err=%v; want 409 Conflict", err)
 	}
 
 	drySource := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "dry-src", "t-dry-retry", domain.JobCancelled)
-	preview, rev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-dry", DryRun: true}, drySource.ID)
+	preview, rev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-dry", DryRun: true}, drySource.ID, RetryJobOverrides{})
 	if err != nil {
 		t.Fatalf("RetryJob dry_run: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestRetryJobReplaySucceedsAfterSourceDeleted(t *testing.T) {
 	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
 
 	source := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "src-del", "t-retry-del", domain.JobFailed)
-	retried, rev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-del-k1"}, source.ID)
+	retried, rev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-del-k1"}, source.ID, RetryJobOverrides{})
 	if err != nil {
 		t.Fatalf("RetryJob: %v", err)
 	}
@@ -305,7 +305,7 @@ func TestRetryJobReplaySucceedsAfterSourceDeleted(t *testing.T) {
 		t.Fatalf("DeleteJob(source): %v", err)
 	}
 
-	replayed, replayRev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-del-k1"}, source.ID)
+	replayed, replayRev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-del-k1"}, source.ID, RetryJobOverrides{})
 	if err != nil {
 		t.Fatalf("RetryJob replay after source delete: %v", err)
 	}
