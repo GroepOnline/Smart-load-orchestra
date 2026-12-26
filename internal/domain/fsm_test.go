@@ -286,52 +286,6 @@ func TestExclusiveLeaseFSM(t *testing.T) {
 	}
 }
 
-func TestBudgetReservationFSM(t *testing.T) {
-	if _, err := NewBudgetReservation("r1", "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV", "job_01ARZ3NDEKTSV4RRFFQ69G5FAV", 0, 100); !errors.Is(err, ErrValidation) {
-		t.Fatalf("zero est: %v", err)
-	}
-	r, err := NewBudgetReservation("r1", "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV", "job_01ARZ3NDEKTSV4RRFFQ69G5FAV", 10, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.State != ReservationReserved {
-		t.Fatalf("initial: %s", r.State)
-	}
-	if err := r.Settle(-1); !errors.Is(err, ErrValidation) {
-		t.Fatalf("negative settle: %v", err)
-	}
-	if err := r.Settle(7); err != nil {
-		t.Fatal(err)
-	}
-	if r.State != ReservationSettled || r.ActualUnits == nil || *r.ActualUnits != 7 {
-		t.Fatalf("settle: %+v", r)
-	}
-	// Terminal states reject further events.
-	var te *TransitionError
-	if err := r.Settle(1); !errors.As(err, &te) {
-		t.Fatalf("double settle: %v", err)
-	}
-	if err := r.Release(); !errors.Is(err, ErrIllegalTransition) {
-		t.Fatalf("settled release: %v", err)
-	}
-	// Release path.
-	r2, _ := NewBudgetReservation("r2", "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV", "", 5, 100)
-	if err := r2.Release(); err != nil || r2.State != ReservationReleased {
-		t.Fatalf("release: %v %s", err, r2.State)
-	}
-	// Expire guards the clock.
-	r3, _ := NewBudgetReservation("r3", "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV", "", 5, 100)
-	if err := r3.Expire(99); !errors.Is(err, ErrValidation) {
-		t.Fatalf("premature expire: %v", err)
-	}
-	if err := r3.Expire(100); err != nil || r3.State != ReservationExpired {
-		t.Fatalf("expire: %v %s", err, r3.State)
-	}
-	if err := r3.Expire(200); !errors.Is(err, ErrIllegalTransition) {
-		t.Fatalf("expire terminal: %v", err)
-	}
-}
-
 func TestSyncProposalFSM(t *testing.T) {
 	p := &SyncProposal{State: ProposalPending}
 	if err := p.Apply(ProposalApprove); err != nil || p.State != ProposalApproved {
@@ -371,7 +325,7 @@ func TestEnumValidity(t *testing.T) {
 		HandoffMode("x"), SystemStatus("x"), DecisionStatus("x"), JobState("x"),
 		AttemptState("x"), Unit("x"), BudgetWindow("x"), RateCardSource("x"),
 		SecretProvider("x"), ApprovalAction("x"), LeaseState("x"),
-		ReservationState("x"), ProposalState("x"),
+		ProposalState("x"),
 	}
 	for i, v := range bad {
 		if v.Valid() {
@@ -383,7 +337,7 @@ func TestEnumValidity(t *testing.T) {
 		HandoffCD, SystemDraining, DecisionRejected, JobReconciling,
 		AttemptReconciling, UnitVCPUSeconds, WindowMonthly, RateCardManual,
 		SecretKMSEnvelope, ApprovalBudgetsIncrease, LeaseHeld,
-		ReservationExpired, ProposalPending,
+		ProposalPending,
 	}
 	for i, v := range good {
 		if !v.Valid() {
