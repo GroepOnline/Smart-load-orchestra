@@ -4,6 +4,25 @@
 
 ## Configuration
 
+### OAuth `private_key_jwt` (preferred for production)
+
+Machine-to-machine authentication uses the shared OAuth `TokenSource` with automatic token refresh whenever `CHEF_AUTH_TOKEN_URL` is set (see [`docs/ci03/deployment-contract-and-recovery-drill.md`](../ci03/deployment-contract-and-recovery-drill.md)). `private_key_jwt` is preferred for production; `client_credentials` (`CHEF_AUTH_CLIENT_SECRET_FILE` or `CHEF_AUTH_CLIENT_SECRET`) is also supported:
+
+```bash
+export CHEF_CONTROL_ENDPOINT=https://orchestra.chefgroep.online
+export CHEF_AUTH_TOKEN_URL=https://auth.chefgroep.online/oauth/token
+export CHEF_AUTH_CLIENT_ID=<oauth-client-id>
+export CHEF_AUTH_METHOD=private_key_jwt
+export CHEF_AUTH_PRIVATE_KEY_FILE=/path/to/client-private-key.pem
+export CHEF_AUTH_PRIVATE_KEY_ID=<optional-key-id>
+export CHEF_AUTH_RESOURCE=https://orchestra.chefgroep.online # https://orchestra-dev.chefgroep.online in dev
+export CHEF_AUTH_SCOPE="control:read control:write control:approve"
+```
+
+### Static bearer token (fallback only)
+
+Static `CHEF_AUTH_TOKEN` is a fallback for local smoke checks and is only active when `CHEF_AUTH_TOKEN_URL` is unset:
+
 ```bash
 export CHEF_CONTROL_ENDPOINT=http://127.0.0.1:8080
 # In split-plane deployments where Plane 3 runs on a separate address:
@@ -13,14 +32,20 @@ printf '\n'
 export CHEF_AUTH_TOKEN
 ```
 
-Control-plane commands use `CHEF_CONTROL_ENDPOINT`. Telemetry-plane commands (`overview`, `events`, `attempt`, `logs`, `artifacts`, and `dlq`) use `CHEF_TELEMETRY_ENDPOINT` when set and automatically fall back to `CHEF_CONTROL_ENDPOINT` in single-process combined-plane setups. Passing `--endpoint` overrides both environment variables for a single invocation. Never write the token to shell history, bootstrap files, or committed configuration.
+Control-plane commands use `CHEF_CONTROL_ENDPOINT`. Telemetry-plane commands (`overview`, `events`, `attempt`, `logs`, `artifacts`, and `dlq`) use `CHEF_TELEMETRY_ENDPOINT` when set and automatically fall back to `CHEF_CONTROL_ENDPOINT` in single-process combined-plane setups. Passing `--endpoint` overrides both environment variables for a single invocation. Never write tokens, private keys, or client secrets to shell history, bootstrap files, or committed configuration.
 
 ## Server inspection smoke
 
 ```sh
 chef-cli health
 chef-cli ready
+chef-cli overview
+chef-cli overview --json
+chef-cli events --limit 20
+chef-cli events --follow --json
+chef-cli job list --state queued
 chef-cli job <job-id>
+chef-cli system list
 chef-cli system <system-id>
 chef-cli attempt <attempt-id>
 chef-cli logs <attempt-id>
@@ -30,6 +55,12 @@ chef-cli artifacts list <attempt-id>
 chef-cli artifacts list <attempt-id> --all
 chef-cli artifacts download <attempt-id> --output ./artifacts/
 chef-cli artifacts download <attempt-id> --path reports/junit.xml --output ./artifacts/
+chef-cli dlq list <subscription-id>
+chef-cli dlq replay <subscription-id> --event-id <event-id> --dry-run
+chef-cli approval list
+chef-cli approval <approval-id>
+chef-cli approval approve <approval-id> --if-match rev-<revision>
+chef-cli approval reject <approval-id> --if-match rev-<revision>
 chef-cli enrollment list --status pending
 chef-cli enrollment <enrollment-id>
 chef-cli enrollment approve <enrollment-id> --system-id <system-id> --preflight
