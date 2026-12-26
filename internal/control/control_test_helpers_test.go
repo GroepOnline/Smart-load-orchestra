@@ -48,7 +48,7 @@ type schemaValidator struct {
 	byKind map[domain.EntityKind]*jsonschema.Schema
 }
 
-func newTestSchemaValidator(t *testing.T) *schemaValidator {
+func newTestSchemaValidator(t testing.TB) *schemaValidator {
 	t.Helper()
 	paths, err := filepath.Glob("../../schemas/*.schema.json")
 	if err != nil {
@@ -2437,7 +2437,7 @@ type testControlHarness struct {
 	cfg   Config
 }
 
-func newTestControlHarness(t *testing.T, opts ...func(*Config, *Dependencies)) *testControlHarness {
+func newTestControlHarness(t testing.TB, opts ...func(*Config, *Dependencies)) *testControlHarness {
 	t.Helper()
 	clock := newTestClock()
 	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
@@ -2495,7 +2495,7 @@ func persistJobFixtureForTenant(t *testing.T, h *testControlHarness, poolID, sou
 	return job
 }
 
-func seedPolicy(t *testing.T, h *testControlHarness, dispatch domain.DispatchMode, dedupe domain.DedupePolicy) domain.PlatformPolicy {
+func seedPolicy(t testing.TB, h *testControlHarness, dispatch domain.DispatchMode, dedupe domain.DedupePolicy) domain.PlatformPolicy {
 	t.Helper()
 	id, err := h.ids.NewEntityID(domain.KindPlatformPolicy)
 	if err != nil {
