@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "8b5b26ed311827d2a10b88cadfafe3b9816d0a0b",
   "base_tree_sha": "b3c3c424deb8697b7917ecc506044c68aba426a4",
-  "diff_digest_sha256": "f15994b6a05612dcde812897af57eab2acc51e1d7e70c0405b2cb382916317ee",
+  "diff_digest_sha256": "92735458ef28091a20fd85abf24b8f5e1f43449d5e167021d501f2a85d12ce71",
   "checks": [
     "verify-gate"
   ],
@@ -65,7 +65,7 @@
     {
       "path": "docs/runbooks/script-flush-recovery.md",
       "status": "M",
-      "sha256": "81bbf7108ab5423a023553bef1b93e001c7f5ace1ad7c47e244eebfb21402f27"
+      "sha256": "fbc90bb34535f96b1d6a5c94b9ba780015ef42921d7858565fa6d78a89929469"
     },
     {
       "path": "internal/auth/broker.go",
@@ -90,12 +90,12 @@
     {
       "path": "internal/evidencepublish/lease.go",
       "status": "M",
-      "sha256": "f4d500c337de664fc2010a3b8613c764defb85f7f454e0591505b621baf81969"
+      "sha256": "f26655f73ef83f8b771548ed3564a220abbb14e098520a6e673018e98fa04116"
     },
     {
       "path": "internal/evidencepublish/lease_test.go",
       "status": "M",
-      "sha256": "aa8e7bdc3b7cfd471dff6f71b27841131ec85876d112816500592b6965d7cea9"
+      "sha256": "6175749a4ccea1b4972f4f25684f6ef888fe09795aee28237bde0df372ef18ab"
     },
     {
       "path": "internal/ilb/types.go",
@@ -490,12 +490,12 @@
     {
       "path": "tools/cmd/slo-tool/cmd_lua_scripts.go",
       "status": "A",
-      "sha256": "3618141e448bb155266a2102bf330966f0d2306d0d8972ed60f443e14f8c858e"
+      "sha256": "d028f60350cc577e5fe1ecac361534cf81494958fc9b2938dd2e7ee32aef2325"
     },
     {
       "path": "tools/cmd/slo-tool/cmd_lua_scripts_test.go",
       "status": "A",
-      "sha256": "b668ef32ec0a96ae9af5c7d03490517463fcd815fb925611afd2b060f1909df8"
+      "sha256": "6becf78dcf925324883366cb393113e2d50326678bbf07debbc179224cc6859e"
     },
     {
       "path": "tools/cmd/slo-tool/main.go",
