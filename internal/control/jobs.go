@@ -74,44 +74,7 @@ func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j d
 
 // DeleteJob deletes a Job with If-Match CAS and releases its tenant admission counter atomically.
 func (s *Service) DeleteJob(ctx context.Context, id string, opts MutateOptions) error {
-	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
-		return badRequest(err.Error(), err)
-	}
-	pre, err := parsePrecondition(opts.Precondition, false)
-	if err != nil {
-		return err
-	}
-	mutationID, err := mutationEventID(opts, "delete", domain.KindJob, id, pre.revision, struct{}{})
-	if err != nil {
-		return err
-	}
-	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, domain.KindJob, id)
-	if err != nil {
-		if errors.Is(err, redisstore.ErrNotFound) && !opts.DryRun {
-			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
-				return recErr
-			}
-			// See deleteEntity: once no journal is retained, keep the documented
-			// 404 rather than an undocumented 409 for an absent job.
-		}
-		return translateError(err)
-	}
-	if !opts.DryRun {
-		if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
-			return recErr
-		}
-	}
-	if curRev != pre.revision {
-		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
-	}
-	if opts.DryRun {
-		return nil
-	}
-	var prev domain.Job
-	if err := json.Unmarshal(prevRaw, &prev); err != nil {
-		return fmt.Errorf("control: decode existing job %q: %w", id, err)
-	}
-	return executeJobDeleteMutation(ctx, s, id, pre.revision, curRev, prevRaw, mutationID, lifecycle, prev)
+	return deleteEntityWithCustomMutation[domain.Job](ctx, s, domain.KindJob, id, opts, executeJobDeleteMutation)
 }
 
 func jobCancellableActive(state domain.JobState) bool {
@@ -882,25 +845,6 @@ func (s *Service) checkJobAdmissionDryRun(ctx context.Context, job domain.Job, s
 		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_concurrent_jobs (%d) exceeded", job.TenantID, maxActive), nil)
 	}
 	return nil
-}
-
-func (s *Service) findTenantQuota(ctx context.Context, tenantID string) (domain.TenantQuota, bool, error) {
-	cursor := ""
-	for {
-		page, err := listEntities[domain.TenantQuota](ctx, s, domain.KindTenantQuota, cursor, s.cfg.MaxPageLimit)
-		if err != nil {
-			return domain.TenantQuota{}, false, err
-		}
-		for _, q := range page.Items {
-			if q.TenantID == tenantID {
-				return q, true, nil
-			}
-		}
-		if page.NextCursor == "" {
-			return domain.TenantQuota{}, false, nil
-		}
-		cursor = page.NextCursor
-	}
 }
 
 func (s *Service) countTenantJobs(ctx context.Context, tenantID string) (queued, running int64, err error) {

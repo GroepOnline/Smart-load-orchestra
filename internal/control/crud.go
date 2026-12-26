@@ -510,22 +510,6 @@ func (s *Service) DeleteSource(ctx context.Context, id string, opts MutateOption
 	return deleteEntity(ctx, s, domain.KindSource, id, opts, nil)
 }
 
-func (s *Service) ListTenantQuotas(ctx context.Context, cursor string, limit int) (ListPage[domain.TenantQuota], error) {
-	return listEntities[domain.TenantQuota](ctx, s, domain.KindTenantQuota, cursor, limit)
-}
-func (s *Service) CreateTenantQuota(ctx context.Context, opts MutateOptions, q domain.TenantQuota) (domain.TenantQuota, int64, error) {
-	return createEntity(ctx, s, domain.KindTenantQuota, opts, q, func(v *domain.TenantQuota) *domain.Envelope { return &v.Envelope }, nil)
-}
-func (s *Service) GetTenantQuota(ctx context.Context, id string) (domain.TenantQuota, int64, error) {
-	return getEntity[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id)
-}
-func (s *Service) PutTenantQuota(ctx context.Context, id string, opts MutateOptions, q domain.TenantQuota) (domain.TenantQuota, int64, error) {
-	return putEntity(ctx, s, domain.KindTenantQuota, id, opts, q, func(v *domain.TenantQuota) *domain.Envelope { return &v.Envelope }, nil)
-}
-func (s *Service) DeleteTenantQuota(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntity(ctx, s, domain.KindTenantQuota, id, opts, nil)
-}
-
 func (s *Service) ListWebhookDestinations(ctx context.Context, cursor string, limit int) (ListPage[domain.WebhookDestination], error) {
 	return listEntities[domain.WebhookDestination](ctx, s, domain.KindWebhookDestination, cursor, limit)
 }

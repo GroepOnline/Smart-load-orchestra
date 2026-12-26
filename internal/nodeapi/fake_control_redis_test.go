@@ -52,6 +52,11 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_approval_index_backfill_complete":   mirrorControlApprovalIndexBackfillComplete,
 	"control_pool_index_backfill_entry":          mirrorControlPoolIndexBackfillEntry,
 	"control_pool_index_prune":                   mirrorControlPoolIndexPrune,
+	"control_tenant_quota_create":                mirrorControlTenantQuotaCreate,
+	"control_tenant_quota_save_journal":          mirrorControlTenantQuotaSaveJournal,
+	"control_tenant_quota_remove_journal":        mirrorControlTenantQuotaRemoveJournal,
+	"control_tenant_quota_index_backfill_entry":  mirrorControlTenantQuotaIndexBackfillEntry,
+	"control_tenant_quota_index_prune":           mirrorControlTenantQuotaIndexPrune,
 	"control_rule_version_put":                   mirrorControlRuleVersionPut,
 	"control_exl_acquire":                        mirrorControlExlAcquire,
 	"control_exl_acquire_next":                   mirrorControlExlAcquireNext,
@@ -1461,6 +1466,145 @@ func mirrorControlPoolIndexPrune(f *fakeServer, keys, args []string) (any, *repl
 				PoolID string `json:"pool_id"`
 			}
 			if err := json.Unmarshal([]byte(raw), &decoded); err == nil && decoded.ID == id && decoded.PoolID == poolID {
+				stillMember = true
+			}
+		}
+		if !stillMember {
+			if _, present := z[id]; present {
+				delete(z, id)
+				pruned++
+			}
+		}
+	}
+	return pruned, nil
+}
+
+func mirrorControlTenantQuotaIndexBackfillEntry(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 2 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id, expectedTenant := args[0], args[1]
+	if id == "" || expectedTenant == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":ent:"+id)
+	idxPrefix := base + ":idx:tenant:"
+	if !ok || keys[1] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[1]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	raw, exists := fakeGet(f, keys[0], "payload")
+	if !exists || raw == "" {
+		return int64(0), nil
+	}
+	var decoded struct {
+		ID       string `json:"id"`
+		TenantID string `json:"tenant_id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.ID != id || decoded.TenantID == "" {
+		return int64(3), nil
+	}
+	if decoded.TenantID != expectedTenant {
+		return int64(2), nil
+	}
+	f.zset(keys[1])[id] = 0
+	return int64(1), nil
+}
+
+func mirrorControlTenantQuotaCreate(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 4 || len(args) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	idxPrefix := base + ":idx:tenant:"
+	if !ok || keys[3] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[3]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityCreateLifecycle(f, keys[:3], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	f.zset(keys[3])[args[1]] = 0
+	return res, nil
+}
+
+func mirrorControlTenantQuotaSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 8 || len(args) < 8 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	idxPrefix := base + ":idx:tenant:"
+	if !ok || !validSHA256OrNoneKey(idxPrefix, keys[6]) || keys[7] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[7]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntitySaveJournal(f, keys[:6], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	id := args[1]
+	if keys[6] != idxPrefix+"none" && keys[6] != keys[7] {
+		delete(f.zset(keys[6]), id)
+	}
+	f.zset(keys[7])[id] = 0
+	return res, nil
+}
+
+func mirrorControlTenantQuotaRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 7 || len(args) < 7 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	idxPrefix := base + ":idx:tenant:"
+	if !ok || !validSHA256OrNoneKey(idxPrefix, keys[6]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityRemoveJournal(f, keys[:6], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if keys[6] != idxPrefix+"none" {
+		delete(f.zset(keys[6]), args[0])
+	}
+	return res, nil
+}
+
+func mirrorControlTenantQuotaIndexPrune(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(keys) != len(args) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	tenantID := args[0]
+	if tenantID == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	const marker = ":idx:tenant:"
+	idxPos := strings.Index(keys[0], marker)
+	if idxPos < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base := keys[0][:idxPos]
+	idxPrefix := base + marker
+	if !strings.HasPrefix(base, "{") || !strings.HasSuffix(base, "}") || len(base) < 3 ||
+		strings.ContainsAny(base[1:len(base)-1], "{}") ||
+		keys[0] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[0]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	for i := 1; i < len(keys); i++ {
+		id := args[i]
+		if id == "" || keys[i] != base+":ent:"+id {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	var pruned int64
+	z := f.zset(keys[0])
+	for i := 1; i < len(keys); i++ {
+		id := args[i]
+		raw, exists := fakeGet(f, keys[i], "payload")
+		stillMember := false
+		if exists && raw != "" {
+			var decoded struct {
+				ID       string `json:"id"`
+				TenantID string `json:"tenant_id"`
+			}
+			if err := json.Unmarshal([]byte(raw), &decoded); err == nil && decoded.ID == id && decoded.TenantID == tenantID {
 				stillMember = true
 			}
 		}

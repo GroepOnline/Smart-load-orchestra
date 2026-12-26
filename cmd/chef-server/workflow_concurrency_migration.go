@@ -99,5 +99,8 @@ func backfillControlPlaneSecondaryIndexes(ctx context.Context, entities *redisst
 	if _, err := entities.BackfillApprovalSecondaryIndexes(ctx, batchSize); err != nil {
 		return err
 	}
+	if _, err := entities.BackfillTenantQuotaIndexes(ctx, batchSize); err != nil {
+		return err
+	}
 	return nil
 }

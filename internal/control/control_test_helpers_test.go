@@ -48,7 +48,7 @@ type schemaValidator struct {
 	byKind map[domain.EntityKind]*jsonschema.Schema
 }
 
-func newTestSchemaValidator(t *testing.T) *schemaValidator {
+func newTestSchemaValidator(t testing.TB) *schemaValidator {
 	t.Helper()
 	paths, err := filepath.Glob("../../schemas/*.schema.json")
 	if err != nil {
@@ -201,6 +201,7 @@ type memStore struct {
 	approvalBackfilled  bool
 	sysPoolIdx          map[string]map[string]struct{}
 	rulePoolIdx         map[string]map[string]struct{}
+	quotaTenantIdx      map[string]map[string]struct{}
 	prBarriers          map[string]memPullRequestAdmissionBarrier
 	prReports           map[string]memPullRequestCancellationReport
 	// jobConcurrencyActivated mirrors the durable cutover marker; the
@@ -249,6 +250,7 @@ func newMemStore(clock domain.Clock) *memStore {
 		approvalConsumedIdx:     make(map[string]string),
 		sysPoolIdx:              make(map[string]map[string]struct{}),
 		rulePoolIdx:             make(map[string]map[string]struct{}),
+		quotaTenantIdx:          make(map[string]map[string]struct{}),
 		prBarriers:              make(map[string]memPullRequestAdmissionBarrier),
 		prReports:               make(map[string]memPullRequestCancellationReport),
 		jobConcurrencyActivated: true,
@@ -1377,6 +1379,193 @@ func (m *memStore) PruneRulePoolIDs(_ context.Context, poolID string, ruleIDs ..
 		return redisstore.ErrBadInput
 	}
 	m.pruneMemPoolIdx(m.rulePoolIdx, domain.KindRule, poolID, ruleIDs...)
+	return nil
+}
+
+func (m *memStore) CreateTenantQuota(_ context.Context, payload json.RawMessage, tenantID string) error {
+	if _, err := redisstore.TenantQuotaTenantIndexKey(tenantID); err != nil {
+		return redisstore.ErrBadInput
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entities[domain.KindTenantQuota] == nil {
+		m.entities[domain.KindTenantQuota] = make(map[string]memEntry)
+	}
+	if _, exists := m.entities[domain.KindTenantQuota][env.ID]; exists {
+		return redisstore.ErrAlreadyExists
+	}
+	m.entities[domain.KindTenantQuota][env.ID] = memEntry{
+		rev:       1,
+		payload:   append(json.RawMessage(nil), payload...),
+		lifecycle: m.nextLifecycleLocked(domain.KindTenantQuota, env.ID),
+	}
+	m.addSetMemberLocked(m.quotaTenantIdx, tenantID, env.ID)
+	m.writes++
+	return nil
+}
+
+func (m *memStore) SaveTenantQuotaWithJournal(_ context.Context, payload json.RawMessage, ifMatch int64, prevTenantID, nextTenantID, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
+	if ifMatch < 1 {
+		return 0, redisstore.ErrPreconditionRequired
+	}
+	if mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return 0, redisstore.ErrBadInput
+	}
+	if prevTenantID != "" {
+		if _, err := redisstore.TenantQuotaTenantIndexKey(prevTenantID); err != nil {
+			return 0, redisstore.ErrBadInput
+		}
+	}
+	if _, err := redisstore.TenantQuotaTenantIndexKey(nextTenantID); err != nil {
+		return 0, redisstore.ErrBadInput
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" {
+		return 0, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ent, ok := m.entities[domain.KindTenantQuota][env.ID]
+	if !ok {
+		return 0, redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	if lifecycle != "" && ent.lifecycle != lifecycle {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	next := ifMatch + 1
+	m.entities[domain.KindTenantQuota][env.ID] = memEntry{
+		rev:       next,
+		payload:   append(json.RawMessage(nil), payload...),
+		lifecycle: ent.lifecycle,
+	}
+	if prevTenantID != "" && prevTenantID != nextTenantID {
+		m.removeSetMemberLocked(m.quotaTenantIdx, prevTenantID, env.ID)
+	}
+	m.addSetMemberLocked(m.quotaTenantIdx, nextTenantID, env.ID)
+	m.journalBucketLocked(domain.KindTenantQuota)[mutationID] = append(json.RawMessage(nil), journal...)
+	m.journalPend[domain.KindTenantQuota][mutationID] = true
+	m.journalExpiryLocked(domain.KindTenantQuota)[mutationID] = m.clock.Now().Add(journalTTL)
+	m.writes++
+	return next, nil
+}
+
+func (m *memStore) RemoveTenantQuotaWithJournal(_ context.Context, id string, ifMatch int64, prevTenantID, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
+	if ifMatch < 1 {
+		return redisstore.ErrPreconditionRequired
+	}
+	if id == "" || mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return redisstore.ErrBadInput
+	}
+	if prevTenantID != "" {
+		if _, err := redisstore.TenantQuotaTenantIndexKey(prevTenantID); err != nil {
+			return redisstore.ErrBadInput
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ent, ok := m.entities[domain.KindTenantQuota][id]
+	if !ok {
+		return redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	if lifecycle != "" && ent.lifecycle != lifecycle {
+		return redisstore.ErrRevisionMismatch
+	}
+	delete(m.entities[domain.KindTenantQuota], id)
+	if prevTenantID != "" {
+		m.removeSetMemberLocked(m.quotaTenantIdx, prevTenantID, id)
+	}
+	m.journalBucketLocked(domain.KindTenantQuota)[mutationID] = append(json.RawMessage(nil), journal...)
+	m.journalPend[domain.KindTenantQuota][mutationID] = true
+	m.journalExpiryLocked(domain.KindTenantQuota)[mutationID] = m.clock.Now().Add(journalTTL)
+	m.writes++
+	return nil
+}
+
+func (m *memStore) SyncTenantQuotaTenantIndex(_ context.Context, id, prevTenantID, nextTenantID string) error {
+	if id == "" || (prevTenantID == "" && nextTenantID == "") {
+		return redisstore.ErrBadInput
+	}
+	if prevTenantID != "" {
+		if _, err := redisstore.TenantQuotaTenantIndexKey(prevTenantID); err != nil {
+			return redisstore.ErrBadInput
+		}
+	}
+	if nextTenantID != "" {
+		if _, err := redisstore.TenantQuotaTenantIndexKey(nextTenantID); err != nil {
+			return redisstore.ErrBadInput
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if prevTenantID != "" && prevTenantID != nextTenantID {
+		if set := m.quotaTenantIdx[prevTenantID]; set != nil {
+			delete(set, id)
+		}
+	}
+	if nextTenantID != "" {
+		set := m.quotaTenantIdx[nextTenantID]
+		if set == nil {
+			set = make(map[string]struct{})
+			m.quotaTenantIdx[nextTenantID] = set
+		}
+		set[id] = struct{}{}
+	}
+	return nil
+}
+
+func (m *memStore) ListTenantQuotaIDs(_ context.Context, tenantID, cursor string, limit int) ([]string, string, error) {
+	if _, err := redisstore.TenantQuotaTenantIndexKey(tenantID); err != nil {
+		return nil, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return scanMemStringSet(m.quotaTenantIdx[tenantID], cursor, limit)
+}
+
+func (m *memStore) LoadTenantQuotasBatch(_ context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	return m.loadEntitiesBatch(domain.KindTenantQuota, ids)
+}
+
+func (m *memStore) PruneTenantQuotaIDs(_ context.Context, tenantID string, quotaIDs ...string) error {
+	if _, err := redisstore.TenantQuotaTenantIndexKey(tenantID); err != nil {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	set := m.quotaTenantIdx[tenantID]
+	if set == nil {
+		return nil
+	}
+	bucket := m.entities[domain.KindTenantQuota]
+	for _, id := range quotaIDs {
+		stillMember := false
+		if rec, ok := bucket[id]; ok {
+			var decoded struct {
+				ID       string `json:"id"`
+				TenantID string `json:"tenant_id"`
+			}
+			if err := json.Unmarshal(rec.payload, &decoded); err == nil && decoded.ID == id && decoded.TenantID == tenantID {
+				stillMember = true
+			}
+		}
+		if !stillMember {
+			delete(set, id)
+		}
+	}
 	return nil
 }
 
@@ -2594,7 +2783,7 @@ type testControlHarness struct {
 	cfg   Config
 }
 
-func newTestControlHarness(t *testing.T, opts ...func(*Config, *Dependencies)) *testControlHarness {
+func newTestControlHarness(t testing.TB, opts ...func(*Config, *Dependencies)) *testControlHarness {
 	t.Helper()
 	clock := newTestClock()
 	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
@@ -2652,7 +2841,7 @@ func persistJobFixtureForTenant(t *testing.T, h *testControlHarness, poolID, sou
 	return job
 }
 
-func seedPolicy(t *testing.T, h *testControlHarness, dispatch domain.DispatchMode, dedupe domain.DedupePolicy) domain.PlatformPolicy {
+func seedPolicy(t testing.TB, h *testControlHarness, dispatch domain.DispatchMode, dedupe domain.DedupePolicy) domain.PlatformPolicy {
 	t.Helper()
 	id, err := h.ids.NewEntityID(domain.KindPlatformPolicy)
 	if err != nil {
