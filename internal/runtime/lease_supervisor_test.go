@@ -691,3 +691,155 @@ func TestCompleteBeforeStartWithRetryReturnsContextErrOnCancelDuringWait(t *test
 		t.Fatalf("CompleteAttempt calls=%d, want 1", calls)
 	}
 }
+
+type hangingRenewNodePlane struct {
+	leaseTTLNodePlane
+	renewStarted   chan struct{}
+	renewStartOnce sync.Once
+	inFlight       atomic.Int64
+	maxInFlight    atomic.Int64
+	renewCancelled atomic.Bool
+}
+
+func (n *hangingRenewNodePlane) RenewLease(ctx context.Context, _ string, _ int64) (Attempt, error) {
+	cur := n.inFlight.Add(1)
+	for {
+		prev := n.maxInFlight.Load()
+		if cur <= prev || n.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	defer n.inFlight.Add(-1)
+
+	n.renewStartOnce.Do(func() { close(n.renewStarted) })
+	<-ctx.Done()
+	n.renewCancelled.Store(true)
+	return Attempt{}, ctx.Err()
+}
+
+func TestAttemptRunnerWaitForCommandHandlesExitWhileRenewLeaseHangs(t *testing.T) {
+	policy := RuntimePolicy{
+		HeartbeatIntervalMs:   15,
+		AcceptTTLMs:           1000,
+		RunningLeaseTTLMs:     3000,
+		ReaperIntervalMs:      50,
+		FailoverBudgetMs:      100,
+		SelfFenceMarginMs:     50,
+		OutputDrainTimeoutMs:  100,
+		OfflineLogBufferBytes: 4096,
+		NodeMaxResponseBytes:  65536,
+	}
+	node := &hangingRenewNodePlane{
+		leaseTTLNodePlane: leaseTTLNodePlane{
+			fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 21}},
+			leaseTTL:      time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
+		},
+		renewStarted: make(chan struct{}),
+	}
+	// Run a command long enough for the first lease renewal tick to enter and
+	// hang, then exit cleanly well before the lease TTL.
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Command:        []string{"/bin/sh", "-c", "sleep 0.06; printf 'done-while-renew-hung\\n'"},
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Now()
+	code, err := runner.Run(context.Background(), "att-exit-hanging-renew")
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatalf("Run error: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("exit code=%d, want 0", code)
+	}
+	select {
+	case <-node.renewStarted:
+	default:
+		t.Fatal("expected RenewLease to have been entered while command was running")
+	}
+	if !node.renewCancelled.Load() {
+		t.Fatal("expected hanging RenewLease context to be cancelled on command exit")
+	}
+	if got := node.maxInFlight.Load(); got != 1 {
+		t.Fatalf("max concurrent RenewLease calls=%d, want 1", got)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("command exit blocked by hanging RenewLease: took %s", elapsed)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 0 {
+		t.Fatalf("completion=%+v, want exit 0", node.completed)
+	}
+}
+
+func TestAttemptRunnerWaitForCommandHandlesTimeoutWhileRenewLeaseHangs(t *testing.T) {
+	policy := RuntimePolicy{
+		HeartbeatIntervalMs:   15,
+		AcceptTTLMs:           1000,
+		RunningLeaseTTLMs:     3000,
+		ReaperIntervalMs:      50,
+		FailoverBudgetMs:      100,
+		SelfFenceMarginMs:     50,
+		OutputDrainTimeoutMs:  100,
+		OfflineLogBufferBytes: 4096,
+		NodeMaxResponseBytes:  65536,
+	}
+	node := &hangingRenewNodePlane{
+		leaseTTLNodePlane: leaseTTLNodePlane{
+			fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 22}},
+			leaseTTL:      time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
+		},
+		renewStarted: make(chan struct{}),
+	}
+	prepare := func(_ context.Context, _ Attempt) (PreparedCommand, error) {
+		return PreparedCommand{
+			Argv:                    []string{"/bin/sh", "-c", "sleep 5"},
+			Timeout:                 60 * time.Millisecond,
+			WallClockUsageStartedAt: time.Now(),
+		}, nil
+	}
+
+	runner := newPrepareTestRunner(t, node, policy, prepare, nil)
+	started := time.Now()
+	code, err := runner.Run(context.Background(), "att-timeout-hanging-renew")
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatalf("Run error: %v", err)
+	}
+	if code != 124 {
+		t.Fatalf("exit code=%d, want 124 (timed out)", code)
+	}
+	select {
+	case <-node.renewStarted:
+	default:
+		t.Fatal("expected RenewLease to have been entered while command was running")
+	}
+	if !node.renewCancelled.Load() {
+		t.Fatal("expected hanging RenewLease context to be cancelled on execution timeout")
+	}
+	if got := node.maxInFlight.Load(); got != 1 {
+		t.Fatalf("max concurrent RenewLease calls=%d, want 1", got)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("execution timeout blocked by hanging RenewLease: took %s", elapsed)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 124 || node.completed.OutcomeClass == nil || *node.completed.OutcomeClass != string(domain.OutcomeClassTimedOut) {
+		t.Fatalf("completion=%+v, want timed_out exit 124", node.completed)
+	}
+}

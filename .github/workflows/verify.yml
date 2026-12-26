@@ -125,8 +125,41 @@ jobs:
               go clean -modcache
               avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
             fi
+            docker_available=0
+            if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+              docker_available=1
+              if [ -n "$other_leases" ]; then
+                echo "available disk ${avail_mib} MiB on ${cache_fs} remains low with sibling leases active; pruning Docker containers stopped for >60m only"
+                docker container prune -f --filter 'label=org.testcontainers=true' --filter 'until=60m' || true
+                avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+              else
+                echo "available disk ${avail_mib} MiB on ${cache_fs} remains low; pruning stopped Docker containers"
+                docker container prune -f --filter 'label=org.testcontainers=true' || true
+                avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+                if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
+                  echo "available disk ${avail_mib} MiB on ${cache_fs} remains low; pruning unused Docker images and build cache"
+                  docker image prune -af || true
+                  docker builder prune -af || true
+                  avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+                fi
+                if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
+                  echo "available disk ${avail_mib} MiB on ${cache_fs} remains low; pruning anonymous Docker volumes"
+                  docker volume prune -f || true
+                  avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
+                fi
+              fi
+            fi
             if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
-              echo "::error::only ${avail_mib} MiB available on ${cache_fs} after shared cache cleanup; runner disk pressure is outside the workflow cache"
+              if [ -d "$cache_fs" ]; then
+                echo "shared cache disk usage (MiB):"
+                du -sm "$cache_fs" 2>/dev/null || true
+                find "$cache_fs" -mindepth 1 -maxdepth 1 -exec du -sm {} + 2>/dev/null || true
+              fi
+              if [ "$docker_available" -eq 1 ]; then
+                echo "docker disk usage:"
+                docker system df || true
+              fi
+              echo "::error::only ${avail_mib} MiB available on ${cache_fs} after shared cache and Docker cleanup; runner disk pressure is outside the workflow cache"
               exit 1
             fi
             echo "available disk ${avail_mib} MiB on ${cache_fs} before verification"
@@ -246,6 +279,36 @@ jobs:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
+      - &cluster-cleanup
+        name: Prune exited testcontainers and dangling Docker state
+        if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
+        run: |
+          if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+            exit 0
+          fi
+          cache_fs="${SLO_SHARED_CACHE_DIR:-${GOCACHE:-}}"
+          prune_post_cluster() {
+            other_leases=""
+            if [ -n "$cache_fs" ] && [ -d "$cache_fs/.active-jobs" ]; then
+              other_leases="$(find "$cache_fs/.active-jobs" -type f -name '*.lease' ! -path "${SLO_CACHE_LEASE_FILE:-}" 2>/dev/null || true)"
+            fi
+            if [ -n "$other_leases" ]; then
+              docker container prune -f --filter 'label=org.testcontainers=true' --filter 'until=60m' || true
+              docker builder prune -f --filter 'until=60m' || true
+            else
+              docker container prune -f --filter 'label=org.testcontainers=true' || true
+              docker builder prune -f || true
+            fi
+          }
+          if [ -n "$cache_fs" ] && [ -d "$cache_fs" ] && command -v flock >/dev/null 2>&1; then
+            (
+              flock 9
+              prune_post_cluster
+            ) 9>"$cache_fs/.cache-prune.lock"
+          else
+            prune_post_cluster
+          fi
       - *release-cache-lease
 
   verify-cluster-arm64:
@@ -269,6 +332,7 @@ jobs:
       - *disk-budget
       - *docker
       - *cluster
+      - *cluster-cleanup
       - *release-cache-lease
 
   upload-coverage-go:
