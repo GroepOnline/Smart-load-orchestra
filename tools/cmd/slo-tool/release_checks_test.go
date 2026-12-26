@@ -449,3 +449,74 @@ func TestVerifyClusterProfileRaceFlag(t *testing.T) {
 		}
 	}
 }
+
+func runsOnPinsEphemeralOCI(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return strings.Contains(x, "chefgroep-ci-ephemeral") || strings.Contains(x, "chefgroep-ci-oci")
+	case []any:
+		for _, item := range x {
+			if runsOnPinsEphemeralOCI(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, val := range x {
+			if runsOnPinsEphemeralOCI(val) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestWorkflowsDoNotPinEphemeralOCIRunner(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	var files []string
+	for _, pattern := range []string{"*.yml", "*.yaml"} {
+		matches, err := filepath.Glob(filepath.Join(root, ".github", "workflows", pattern))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, matches...)
+	}
+	if len(files) == 0 {
+		t.Fatal("no workflow files found under .github/workflows")
+	}
+
+	expectedHosted := map[string][]string{
+		".github/workflows/verify.yml":             {"upload-coverage-go", "verify"},
+		".github/workflows/hygiene.yml":            {"hygiene"},
+		".github/workflows/auto-tag.yml":           {"auto-tag"},
+		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release"},
+		".github/workflows/flaky-nightly.yml":      {"flaky", "deps-tidy"},
+		".github/workflows/sync-linear-notion.yml": {"sync"},
+		".github/workflows/error-to-insight.yml":   {"triage"},
+	}
+
+	for _, absPath := range files {
+		relPath, err := filepath.Rel(root, absPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		relSlash := filepath.ToSlash(relPath)
+		doc := loadWorkflowMap(t, relSlash)
+		jobs := workflowJobs(t, doc)
+		for jobID, job := range jobs {
+			if runsOnPinsEphemeralOCI(job["runs-on"]) {
+				t.Errorf("%s job %s must not hard-pin chefgroep-ci-ephemeral/chefgroep-ci-oci (runs-on=%#v)", relSlash, jobID, job["runs-on"])
+			}
+		}
+		for _, jobID := range expectedHosted[relSlash] {
+			job, ok := jobs[jobID]
+			if !ok {
+				t.Errorf("%s missing expected stateless job %s", relSlash, jobID)
+				continue
+			}
+			if job["runs-on"] != "ubuntu-24.04" {
+				t.Errorf("%s job %s runs-on=%#v, want \"ubuntu-24.04\"", relSlash, jobID, job["runs-on"])
+			}
+		}
+	}
+}
