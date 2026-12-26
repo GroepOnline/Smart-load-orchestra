@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "eb275840965a69c0c201b32049b48f376f0d14d3",
-  "base_tree_sha": "f1ba397ca949b34b056b2f0fbce15468886151d7",
-  "diff_digest_sha256": "f5757be0b95b02a5dec4caf2f97667134eb0a4705a8f178e04959a9083ce5ec1",
+  "base_sha": "09a0eb9288cf539a95139afb5d44693e1bc738a8",
+  "base_tree_sha": "1136aae6763d510e0b5d10c9bbbb7dc82c440752",
+  "diff_digest_sha256": "d17ced1ebc708a03fa1cc82035422cd826056fb2f44a6770460c1f2f780a05e7",
   "checks": [
     "go-build",
     "go-vet",
@@ -146,12 +146,12 @@
     {
       "path": "internal/control/jobs_admission.go",
       "status": "A",
-      "sha256": "0de159c45fca71fcd3d202ab8fcc0dc68fa1f84ace73b8a005a61260e60b8452"
+      "sha256": "793968c90a82a8624d409d973b97927dcf17c9745c1a512327a93a789cc0ecd5"
     },
     {
       "path": "internal/control/jobs_dedupe.go",
-      "status": "A",
-      "sha256": "157da14f70eea3445f5d2b3814fbe61b31dc5ffaf6c73522551c64e413480ed1"
+      "status": "M",
+      "sha256": "728dd789c19bb3d8928698c35dd3911a624461f67947b915571d80acd7ca71b8"
     },
     {
       "path": "internal/domain/artifacts.go",
