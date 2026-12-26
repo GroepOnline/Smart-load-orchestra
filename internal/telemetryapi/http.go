@@ -37,7 +37,7 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	hub := newEventHub(service, formatter.RingCapacity())
+	hub := newEventHub(service, formatter.RingCapacity(), formatter.SubscriberQueueSize())
 	tr := &transport{svc: service, sse: formatter, hub: hub}
 	core := telemetryhttp.HandlerFromMux(tr, mux)
 	scoped := http.NewServeMux()
@@ -53,7 +53,14 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	root := http.NewServeMux()
 	// Browser WebSocket clients authenticate with the single-use ticket
 	// issued by the scoped endpoint above.
-	root.HandleFunc("GET /v1/telemetry/ws", tr.OpenTelemetryChannel)
+	root.HandleFunc("GET /v1/telemetry/ws", func(w http.ResponseWriter, r *http.Request) {
+		var params telemetryhttp.OpenTelemetryChannelParams
+		if q := r.URL.Query(); q.Has("cursor") {
+			cursor := q.Get("cursor")
+			params.Cursor = &cursor
+		}
+		tr.OpenTelemetryChannel(w, r, params)
+	})
 	root.Handle("/", authed)
 	return handlerWithCloser{Handler: root, closer: hub}, nil
 }

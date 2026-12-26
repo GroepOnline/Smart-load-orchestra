@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-const defaultSubscriberQueueSize = 256
-
 var errEventHubClosed = errors.New("telemetryapi: event hub closed")
 
 type hubDelivery struct {
@@ -43,29 +41,32 @@ type eventHub struct {
 
 	syncMu sync.Mutex
 
-	mu             sync.Mutex
-	closed         bool
-	primed         bool
-	ringOverflowed bool
-	ring           []rawEvent
-	ringHead       int
-	ringLen        int
-	ringIndex      map[string]uint64
-	nextSeq        uint64
-	tailCursor     string
-	subs           map[*eventSubscriber]struct{}
-	pollerCancel   context.CancelFunc
-	pollerDone     chan struct{}
-	lastPollerDone chan struct{}
+	mu               sync.Mutex
+	closed           bool
+	primed           bool
+	ringCoversPrefix bool
+	ring             []rawEvent
+	ringHead         int
+	ringLen          int
+	ringIndex        map[string]uint64
+	nextSeq          uint64
+	tailCursor       string
+	subs             map[*eventSubscriber]struct{}
+	pollerCancel     context.CancelFunc
+	pollerDone       chan struct{}
+	lastPollerDone   chan struct{}
 }
 
-func newEventHub(svc *Service, ringCapacity int) *eventHub {
+func newEventHub(svc *Service, ringCapacity, queueSize int) *eventHub {
 	if ringCapacity < 1 {
 		ringCapacity = 1
 	}
+	if queueSize < 1 {
+		queueSize = 1
+	}
 	return &eventHub{
 		svc:       svc,
-		queueSize: defaultSubscriberQueueSize,
+		queueSize: queueSize,
 		ring:      make([]rawEvent, ringCapacity),
 		ringIndex: make(map[string]uint64, min(ringCapacity, 256)),
 		subs:      make(map[*eventSubscriber]struct{}),
@@ -143,7 +144,7 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 	if err := waitPollerExit(ctx, prevDone); err != nil {
 		return nil, "", err
 	}
-	fetched, err := h.drainAll(ctx, startCursor)
+	fetched, coversPrefix, err := h.drainTail(ctx, startCursor)
 	if err != nil {
 		return nil, "", err
 	}
@@ -152,6 +153,10 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 	defer h.mu.Unlock()
 	if h.closed {
 		return nil, "", errEventHubClosed
+	}
+	wasPrimed := h.primed
+	if !wasPrimed {
+		h.ringCoversPrefix = coversPrefix
 	}
 	for _, ev := range fetched {
 		h.appendRingLocked(ev)
@@ -189,18 +194,16 @@ func (h *eventHub) trySubscribeFromRing(cursor string) (*eventSubscriber, []rawE
 // has already advanced past lastSentID, bridge returns the gap events; if
 // lastSentID is older than the ring, needsMore is true and the caller should
 // scan Valkey again from lastSentID.
-func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, truncated bool) (*eventSubscriber, []rawEvent, bool, error) {
+func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, coversPrefix bool) (*eventSubscriber, []rawEvent, bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
 		return nil, nil, false, errEventHubClosed
 	}
 	if !h.primed {
+		h.ringCoversPrefix = coversPrefix
 		for _, ev := range recent {
 			h.appendRingLocked(ev)
-		}
-		if truncated {
-			h.ringOverflowed = true
 		}
 		h.primed = true
 	}
@@ -233,7 +236,7 @@ func (h *eventHub) oldestRingEventID() string {
 
 func (h *eventHub) ringAfterLocked(cursor string) ([]rawEvent, bool) {
 	if cursor == "" {
-		if !h.primed || h.ringOverflowed || h.pollerCancel == nil {
+		if !h.primed || !h.ringCoversPrefix || h.pollerCancel == nil {
 			return nil, false
 		}
 		return h.copyRingRangeLocked(h.oldestSeqLocked()), true
@@ -283,7 +286,7 @@ func (h *eventHub) appendRingLocked(ev rawEvent) bool {
 		}
 		h.ring[h.ringHead] = ev
 		h.ringHead = (h.ringHead + 1) % capN
-		h.ringOverflowed = true
+		h.ringCoversPrefix = false
 	} else {
 		idx := (h.ringHead + h.ringLen) % capN
 		h.ring[idx] = ev
@@ -341,20 +344,31 @@ func waitPollerExit(ctx context.Context, done <-chan struct{}) error {
 	}
 }
 
-func (h *eventHub) drainAll(ctx context.Context, startCursor string) ([]rawEvent, error) {
+// drainTail scans pages starting strictly after startCursor and retains only
+// the newest ringCapacity events so memory remains O(ringCapacity) even on
+// large historical logs.
+func (h *eventHub) drainTail(ctx context.Context, startCursor string) ([]rawEvent, bool, error) {
 	cur := startCursor
-	var out []rawEvent
+	capN := h.ringCapacity()
+	var recent []rawEvent
+	coversPrefix := startCursor == ""
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		page, err := h.svc.scanRawEvents(ctx, cur)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		out = append(out, page.Items...)
+		if len(page.Items) > 0 {
+			var truncated bool
+			recent, truncated = appendRecentBounded(recent, page.Items, capN)
+			if truncated {
+				coversPrefix = false
+			}
+		}
 		if page.Next == "" {
-			return out, nil
+			return recent, coversPrefix, nil
 		}
 		cur = page.Next
 	}

@@ -7,30 +7,60 @@
   "base_ref": "origin/main",
   "base_sha": "f04f000461b5ad102c24ffa2cb20c24c7fd673a8",
   "base_tree_sha": "bf686ade7991f7da274cee7bf038955b1a8d10d3",
-  "diff_digest_sha256": "e7c3f1395e657529f19e09fd2c8a44759ea033ee6fc4e15872a9d721751beb05",
+  "diff_digest_sha256": "338dd541739abb776de8a2e160432cbe8047f9c623a6a4e412420fc8cc8f9f2d",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
+      "path": "api/openapi/telemetry-v1.yaml",
+      "status": "M",
+      "sha256": "4e450dcaec6523194901e5e673eeb362021429d44f2e0929966116724f1123a5"
+    },
+    {
+      "path": "cmd/chef-server/control_plane.go",
+      "status": "M",
+      "sha256": "977f5de4327b12173df78379ef243d81034ce5bae63aeb99dfbeb880ae9b067d"
+    },
+    {
+      "path": "cmd/chef-server/control_plane_test.go",
+      "status": "M",
+      "sha256": "91f38df97287ce8a27af4b3652147c86b57b832f001ebefefcec7242b5e5a8ee"
+    },
+    {
       "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
-      "sha256": "35a3f188aeb42d17e9e5180baea28aa5b01f433ff77e8ec06b17e724db45c28c"
+      "sha256": "81a6fc6f846f434bbcdc219e75efbebd7ba8b07533cc0e89ab96bb3153296841"
+    },
+    {
+      "path": "configs/control-plane.json",
+      "status": "M",
+      "sha256": "5d9c99902d65af63afbd3d8fd8f1471ea9bf0c27ad32667850ebf839c7778b91"
+    },
+    {
+      "path": "internal/httpapi/telemetry/server.gen.go",
+      "status": "M",
+      "sha256": "2c851f8d797d0a02e25a5c5702d0e9a851b701153e8f4b1f8d1761767cbd60fb"
     },
     {
       "path": "internal/telemetry/sse.go",
       "status": "M",
-      "sha256": "a2eb3e7a72eecbe3f95d0417c88169dbf42826f951f62ffbb44b19c631d0e80e"
+      "sha256": "ecc31d6753419cecef679a162b344f47915f6142d1a70070c276bf14d2e542e9"
+    },
+    {
+      "path": "internal/telemetry/sse_test.go",
+      "status": "M",
+      "sha256": "bca66baa92d60820dab39ee2b41f3ac6e95595c9590083881ae0d231f0e7ffbd"
     },
     {
       "path": "internal/telemetryapi/event_hub.go",
       "status": "A",
-      "sha256": "6a3a390872ecfe862635b4aadcfa7e6e207351911c8b596b5dae56a057cd6066"
+      "sha256": "bf58f47633ab915a34c90128a6a77942dfdb85c8790f264a2bcd6d3bdf2869ef"
     },
     {
       "path": "internal/telemetryapi/event_hub_test.go",
       "status": "A",
-      "sha256": "3fa944f8036daae3aebd0e303537e0ecbe7c686ffdd5b91e2c8d5fe4d9bfbd36"
+      "sha256": "553a9fb03ecaa7887c2fe6c3b289e3ec7258e751baf8463d6637ea01ca7a9e44"
     },
     {
       "path": "internal/telemetryapi/events.go",
@@ -40,7 +70,7 @@
     {
       "path": "internal/telemetryapi/http.go",
       "status": "M",
-      "sha256": "8caf294bb8c909f032705d176584fe4f60b877ab8a9723d1773a6fd5ba4af01d"
+      "sha256": "a8c351822e96565de6c045e51490368a86324adad187d6dcea13220c90fcf187"
     },
     {
       "path": "internal/telemetryapi/http_test.go",
@@ -50,15 +80,24 @@
     {
       "path": "internal/telemetryapi/stream.go",
       "status": "A",
-      "sha256": "0b8953d627519acec48fc78e0da22a3afd7e81daf3f50cf5115e3a37e85daac3"
+      "sha256": "39ba4a281c47c1b0fe313453b3e8c57f4d1b919a3b8a1390310a4d515b4d7526"
     },
     {
       "path": "tests/integration/node/runtime_test.go",
       "status": "M",
       "sha256": "e6ce7edfcf57cc9abe7c158bd8005efb918a29b742106707ebda6cb8883c2e39"
+    },
+    {
+      "path": "tools/check-file-budgets/baseline.json",
+      "status": "M",
+      "sha256": "5246aca8f6f70fa3ecebd07cd4359c594f6ba1eb3df3ceb36d3ec30256d46d03"
     }
   ],
   "proof_artifacts": [
+    {
+      "path": "api/openapi/telemetry-v1.yaml",
+      "sha256": "4e450dcaec6523194901e5e673eeb362021429d44f2e0929966116724f1123a5"
+    },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
       "sha256": "9316913d534aa0ca0928b5f7da3cc428c6d22cee8c08debf22ab26fb73828f8b"
@@ -74,6 +113,10 @@
     {
       "path": "internal/bootstrap/testdata/workflow-routing.json",
       "sha256": "c13c1f2789306ee1f2bfec3ee126b68d749c69e75cf0e00e698299735b51b040"
+    },
+    {
+      "path": "internal/httpapi/telemetry/server.gen.go",
+      "sha256": "2c851f8d797d0a02e25a5c5702d0e9a851b701153e8f4b1f8d1761767cbd60fb"
     }
   ]
 }

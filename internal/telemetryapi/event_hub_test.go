@@ -490,8 +490,7 @@ func TestSlowConsumerDisconnectedWithoutBlockingOthers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := newEventHub(svc, 64)
-	hub.queueSize = 4
+	hub := newEventHub(svc, 64, 4)
 	defer func() { _ = hub.Close() }()
 
 	fastSub, _, err := hub.subscribeLive(context.Background())
@@ -625,7 +624,7 @@ func TestUnprimedCatchupDoesNotSeedTailCursorFromClientCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := newEventHub(svc, 16)
+	hub := newEventHub(svc, 16, 16)
 	defer func() { _ = hub.Close() }()
 
 	sub, bridge, needsMore, err := hub.attachAfterCatchup("zzz", nil, false)
@@ -719,7 +718,7 @@ func TestEventHubStreamIDNumericOrderAcrossDigitBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := newEventHub(svc, 16)
+	hub := newEventHub(svc, 16, 16)
 	defer func() { _ = hub.Close() }()
 
 	sub, _, err := hub.subscribeLive(context.Background())
@@ -774,6 +773,64 @@ func TestEventHubStreamIDNumericOrderAcrossDigitBoundary(t *testing.T) {
 		if missed[i].ID != wantID {
 			t.Fatalf("missed[%d] = %q, want %q", i, missed[i].ID, wantID)
 		}
+	}
+}
+
+func TestSubscribeLiveDrainTailBoundedToRingCapacity(t *testing.T) {
+	entities := newCountingSyncEntities()
+	for i := 1; i <= 25; i++ {
+		putTestEvent(t, entities, fmt.Sprintf("evt_%04d", i), "hist.event")
+	}
+	svc, err := NewService(Config{
+		PageLimit:                   5,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 4, 16)
+	defer func() { _ = hub.Close() }()
+
+	sub, tail, err := hub.subscribeLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+
+	if tail != "evt_0025" {
+		t.Fatalf("tail = %q, want evt_0025", tail)
+	}
+	hub.mu.Lock()
+	ringLen := hub.ringLen
+	coversPrefix := hub.ringCoversPrefix
+	oldest := hub.ring[hub.ringHead].ID
+	hub.mu.Unlock()
+	if ringLen != 4 || oldest != "evt_0022" || coversPrefix {
+		t.Fatalf("ring state = (len=%d oldest=%q coversPrefix=%v), want (4, evt_0022, false)", ringLen, oldest, coversPrefix)
+	}
+
+	sub2, missed, ok, err := hub.trySubscribeFromRing("evt_0023")
+	if err != nil || !ok {
+		t.Fatalf("trySubscribeFromRing(evt_0023) ok=%v err=%v", ok, err)
+	}
+	defer sub2.Unsubscribe()
+	if len(missed) != 2 || missed[0].ID != "evt_0024" || missed[1].ID != "evt_0025" {
+		t.Fatalf("missed = %+v, want [evt_0024 evt_0025]", missed)
+	}
+	if _, _, ok, err := hub.trySubscribeFromRing(""); err != nil || ok {
+		t.Fatalf("cursor-less ring hit after truncated drainTail: ok=%v err=%v", ok, err)
 	}
 }
 
@@ -833,21 +890,30 @@ func BenchmarkEventHub50Clients(b *testing.B) {
 		id := fmt.Sprintf("evt_%06d", i)
 		putTestEvent(b, entities, id, "bench.event")
 		var wg sync.WaitGroup
+		errCh := make(chan error, numSSE+numWS)
 		for _, r := range sseReaders {
 			wg.Add(1)
 			go func(rd *bufio.Reader) {
 				defer wg.Done()
-				_, _, _ = readSSEEventID(rd)
+				if _, _, err := readSSEEventID(rd); err != nil {
+					errCh <- err
+				}
 			}(r)
 		}
 		for _, c := range wsConns {
 			wg.Add(1)
 			go func(conn *websocket.Conn) {
 				defer wg.Done()
-				_, _, _ = conn.Read(ctx)
+				if _, _, err := conn.Read(ctx); err != nil {
+					errCh <- err
+				}
 			}(c)
 		}
 		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			b.Fatal(err)
+		}
 	}
 	b.StopTimer()
 	scansTotal := entities.scans.Load() - scansStart

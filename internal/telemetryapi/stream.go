@@ -172,7 +172,7 @@ func (t *transport) catchUpAndAttach(
 	lastID := cursor
 	ringCap := t.hub.ringCapacity()
 	var recent []rawEvent
-	truncated := cursor != ""
+	coversPrefix := cursor == ""
 	attachAttempts := 0
 	for {
 		if ctx.Err() != nil {
@@ -190,7 +190,7 @@ func (t *transport) catchUpAndAttach(
 			var wasTruncated bool
 			recent, wasTruncated = appendRecentBounded(recent, page.Items, ringCap)
 			if wasTruncated {
-				truncated = true
+				coversPrefix = false
 			}
 			lastID, err = writeBatch(page.Items, lastID)
 			if err != nil {
@@ -201,7 +201,7 @@ func (t *transport) catchUpAndAttach(
 			lastID = page.Next
 			continue
 		}
-		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(lastID, recent, truncated)
+		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(lastID, recent, coversPrefix)
 		if err != nil {
 			return nil, lastID, false
 		}
@@ -398,7 +398,7 @@ func (t *transport) subscribeWS(ctx context.Context, conn *websocket.Conn, hasCu
 	)
 }
 
-func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request) {
+func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request, params telemetryhttp.OpenTelemetryChannelParams) {
 	protocol, token, ok := websocketTicket(r)
 	if !ok {
 		writeProblem(w, ErrUnauthorized)
@@ -423,8 +423,12 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request)
 	pollInterval := t.svc.StreamPollInterval()
 	ioTimeout := telemetryWSIOTimeout(pollInterval)
 
-	query := r.URL.Query()
-	sub, lastID, subscribed := t.subscribeWS(ctx, conn, query.Has("cursor"), query.Get("cursor"), ioTimeout)
+	hasCursor := params.Cursor != nil
+	cursor := ""
+	if hasCursor {
+		cursor = *params.Cursor
+	}
+	sub, lastID, subscribed := t.subscribeWS(ctx, conn, hasCursor, cursor, ioTimeout)
 	if !subscribed {
 		return
 	}
