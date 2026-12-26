@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "857a7f3cdcf8c68226f9ed9e7654dfbabf000181",
-  "base_tree_sha": "68628fd7b0953cadd065da94d3ac07b0c3e36a27",
-  "diff_digest_sha256": "7ae2347316c9be664a7066da437da349ade0ad989127b38f377b4206cd97ad38",
+  "base_sha": "2523ba22b3a058c8613ed244745a0029e21be619",
+  "base_tree_sha": "36daaab173ad7f936cb6cc963e758110febe5c1d",
+  "diff_digest_sha256": "bc440ec4faf1a4e6958913091c922fe55acea2d13ab9222d38deb59bab6601a0",
   "checks": [
     "verify-gate"
   ],
@@ -400,17 +400,12 @@
     {
       "path": "internal/telemetryapi/job_attempts.go",
       "status": "A",
-      "sha256": "8d334812ff7866f7391b72ab7260017a6fbb8b4ce8f38a1c655e05607a9563ee"
+      "sha256": "a49c7c4793ab7cda36f2bb4c78f01a697cb4855aec10e0f0d75ee1e50547473a"
     },
     {
       "path": "internal/telemetryapi/job_attempts_test.go",
       "status": "A",
-      "sha256": "66d6bd154d4b0d0059665956227f09057f91a92ba646a8ec1db37d498e6dbad0"
-    },
-    {
-      "path": "internal/telemetryapi/service_test.go",
-      "status": "M",
-      "sha256": "a475c76f9a524e1a05993fe535d2e3870533acc9d0a6c6095cc26dae32846cdf"
+      "sha256": "cf4598fcb105572762061d04aac5c8f4d970994d5ba8b30e5f5d1587d5d50290"
     },
     {
       "path": "schemas/job.schema.json",
@@ -425,7 +420,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "2c9f5a1e36a3532a1fc9e1007a56ab1fb8da3873f29387fad17237702e65ad85"
+      "sha256": "b9098181e81a8f2912dc40916ff80d0a7b854b2030856facf5c7c84cef466252"
     }
   ],
   "proof_artifacts": [
