@@ -1,0 +1,11 @@
+{
+  "event_type": "grant.revoked",
+  "event_id": "id_b653ccab-2044-44ab-a549-55376f70bccc",
+  "approval_id": "grant_lifecycle_1",
+  "plane": "internal",
+  "environment": "production",
+  "subject_id": "acct_grant_1",
+  "grant_id": "grant_lifecycle_1",
+  "connection_id": "conn_lifecycle_1",
+  "dispatched_at": "2026-06-01T12:03:00.000Z"
+}

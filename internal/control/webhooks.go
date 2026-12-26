@@ -1,0 +1,82 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+const (
+	webhookPingEventType      = "webhook.ping"
+	webhookProbeMaxErrorBytes = 512
+	webhookProbeMaxSnipBytes  = 512
+)
+
+type webhookPingPayload struct {
+	EventType      string `json:"event_type"`
+	DeliveryID     string `json:"delivery_id"`
+	SubscriptionID string `json:"subscription_id"`
+	SentAt         string `json:"sent_at"`
+}
+
+func boundProbeDiagnostic(value string, limit int) string {
+	trimmed := strings.TrimSpace(value)
+	if len(trimmed) <= limit {
+		return trimmed
+	}
+	return trimmed[:limit] + "..."
+}
+
+// TestWebhookDestination sends one synchronous, signed webhook.ping delivery to
+// a registered WebhookDestination without retries and without dead-lettering.
+func (s *Service) TestWebhookDestination(ctx context.Context, opts MutateOptions, id string) (WebhookProbeResult, error) {
+	var zero WebhookProbeResult
+	if err := domain.ValidateEntityID(domain.KindWebhookDestination, id); err != nil {
+		return zero, badRequest(err.Error(), err)
+	}
+	res, err := runIdempotent(ctx, s, opts, "webhook:test", id, map[string]string{"id": id}, id, "",
+		func(ctx context.Context, _ string, _ bool) (idemOutcome[WebhookProbeResult], error) {
+			var out idemOutcome[WebhookProbeResult]
+			sub, _, err := getEntity[domain.WebhookDestination](ctx, s, domain.KindWebhookDestination, id)
+			if err != nil {
+				return out, beforeSideEffects(err)
+			}
+			if s.deps.WebhookProber == nil {
+				return out, beforeSideEffects(serviceUnavailable("webhook prober is not configured", nil))
+			}
+			deliveryID := sagaEventID(opts, "webhook:test", id)
+			payload, err := json.Marshal(webhookPingPayload{
+				EventType:      webhookPingEventType,
+				DeliveryID:     deliveryID,
+				SubscriptionID: sub.ID,
+				SentAt:         s.nowUTC().Format(time.RFC3339Nano),
+			})
+			if err != nil {
+				return out, beforeSideEffects(err)
+			}
+			start := s.nowUTC()
+			probeRes, err := s.deps.WebhookProber.ProbeWebhook(ctx, sub, deliveryID, payload)
+			if err != nil {
+				return out, translateError(err)
+			}
+			probeRes.DeliveryID = deliveryID
+			probeRes.EventType = webhookPingEventType
+			if probeRes.LatencyMS <= 0 {
+				if elapsed := s.nowUTC().Sub(start).Milliseconds(); elapsed > 0 {
+					probeRes.LatencyMS = elapsed
+				} else {
+					probeRes.LatencyMS = 0
+				}
+			}
+			probeRes.Error = boundProbeDiagnostic(probeRes.Error, webhookProbeMaxErrorBytes)
+			probeRes.ResponseSnippet = boundProbeDiagnostic(probeRes.ResponseSnippet, webhookProbeMaxSnipBytes)
+			return idemOutcome[WebhookProbeResult]{Value: probeRes, Status: 200}, nil
+		})
+	if err != nil {
+		return zero, err
+	}
+	return res.Value, nil
+}

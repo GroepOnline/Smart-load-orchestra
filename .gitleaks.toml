@@ -39,4 +39,9 @@ regexes = [
   # and tests/integration/valkey_cluster_relay_test.go (and formerly in
   # internal/control/approval_secondary_indexes_test.go).
   '''evt_01ARZ3NDEKTSV4RRFFQ69G5FA9''',
+  # Fake Standard Webhooks v1 signing fixtures formerly used literally in
+  # cmd/chef-server/webhook_prober_test.go. The test now builds them at runtime,
+  # but gitleaks scans the patches of every commit in the PR range.
+  '''whsec_dGVzdC1zZWNyZXQtZm9yLXByb2JlLWFhYWFhYWFhYWE=''',
+  '''whsec_dGVzdC1zZWNyZXQtZm9yLXByb2JlLWJiYmJiYmJiYmI=''',
 ]

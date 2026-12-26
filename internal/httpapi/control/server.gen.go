@@ -1492,6 +1492,21 @@ func (e WebhookDestinationSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for WebhookTestResultEventType.
+const (
+	WebhookPing WebhookTestResultEventType = "webhook.ping"
+)
+
+// Valid indicates whether the value is a known member of the WebhookTestResultEventType enum.
+func (e WebhookTestResultEventType) Valid() bool {
+	switch e {
+	case WebhookPing:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListApprovalParamsStatus.
 const (
 	ListApprovalStatusApproved ListApprovalParamsStatus = "approved"
@@ -2506,6 +2521,21 @@ type WebhookDestination struct {
 // WebhookDestinationSchemaVersion defines model for WebhookDestination.SchemaVersion.
 type WebhookDestinationSchemaVersion string
 
+// WebhookTestResult Outcome of a synchronous outbound webhook test ping delivery.
+type WebhookTestResult struct {
+	DeliveryId      string                     `json:"delivery_id"`
+	Error           *string                    `json:"error,omitempty"`
+	EventType       WebhookTestResultEventType `json:"event_type"`
+	LatencyMs       int                        `json:"latency_ms"`
+	Ok              bool                       `json:"ok"`
+	ResponseSnippet *string                    `json:"response_snippet,omitempty"`
+	Retryable       bool                       `json:"retryable"`
+	StatusCode      int                        `json:"status_code"`
+}
+
+// WebhookTestResultEventType defines model for WebhookTestResult.EventType.
+type WebhookTestResultEventType string
+
 // BadRequest RFC 9457 Problem Details error payload.
 type BadRequest = Problem
 
@@ -3198,6 +3228,12 @@ type PutWebhookDestinationParams struct {
 	IfMatch string `json:"If-Match"`
 }
 
+// TestWebhookDestinationParams defines parameters for TestWebhookDestination.
+type TestWebhookDestinationParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
 // CreateApprovalJSONRequestBody defines body for CreateApproval for application/json ContentType.
 type CreateApprovalJSONRequestBody = Approval
 
@@ -3617,6 +3653,9 @@ type ServerInterface interface {
 	// PutWebhookDestination Put Webhook Destination
 	// (PUT /v1/control/webhooks/out/{id})
 	PutWebhookDestination(w http.ResponseWriter, r *http.Request, id string, params PutWebhookDestinationParams)
+	// TestWebhookDestination Test Webhook Destination
+	// (POST /v1/control/webhooks/out/{id}/test)
+	TestWebhookDestination(w http.ResponseWriter, r *http.Request, id string, params TestWebhookDestinationParams)
 	// GetIdentity Get Identity
 	// (GET /v1/control/whoami)
 	GetIdentity(w http.ResponseWriter, r *http.Request)
@@ -8723,6 +8762,60 @@ func (siw *ServerInterfaceWrapper) PutWebhookDestination(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// TestWebhookDestination operation middleware
+func (siw *ServerInterfaceWrapper) TestWebhookDestination(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params TestWebhookDestinationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestWebhookDestination(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetIdentity operation middleware
 func (siw *ServerInterfaceWrapper) GetIdentity(w http.ResponseWriter, r *http.Request) {
 
@@ -8938,6 +9031,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/webhooks/out/{id}", wrapper.DeleteWebhookDestination)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/webhooks/out/{id}", wrapper.GetWebhookDestination)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/webhooks/out/{id}", wrapper.PutWebhookDestination)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/webhooks/out/{id}/test", wrapper.TestWebhookDestination)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/pause", wrapper.PauseSystem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/approve", wrapper.ApproveSystem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/reject", wrapper.RejectSystem)
@@ -23779,6 +23873,158 @@ func (response PutWebhookDestinationdefaultApplicationProblemPlusJSONResponse) V
 	return err
 }
 
+type TestWebhookDestinationRequestObject struct {
+	Id     string `json:"id"`
+	Params TestWebhookDestinationParams
+}
+
+type TestWebhookDestinationResponseObject interface {
+	VisitTestWebhookDestinationResponse(w http.ResponseWriter) error
+}
+
+type TestWebhookDestination200JSONResponse WebhookTestResult
+
+func (response TestWebhookDestination200JSONResponse) VisitTestWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestWebhookDestination400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response TestWebhookDestination400ApplicationProblemPlusJSONResponse) VisitTestWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestWebhookDestination401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response TestWebhookDestination401ApplicationProblemPlusJSONResponse) VisitTestWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestWebhookDestination403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response TestWebhookDestination403ApplicationProblemPlusJSONResponse) VisitTestWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestWebhookDestination404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response TestWebhookDestination404ApplicationProblemPlusJSONResponse) VisitTestWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestWebhookDestination409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response TestWebhookDestination409ApplicationProblemPlusJSONResponse) VisitTestWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestWebhookDestination422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response TestWebhookDestination422ApplicationProblemPlusJSONResponse) VisitTestWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestWebhookDestination503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response TestWebhookDestination503ApplicationProblemPlusJSONResponse) VisitTestWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestWebhookDestinationdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response TestWebhookDestinationdefaultApplicationProblemPlusJSONResponse) VisitTestWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetIdentityRequestObject struct {
 }
 
@@ -24189,6 +24435,9 @@ type StrictServerInterface interface {
 	// PutWebhookDestination Put Webhook Destination
 	// (PUT /v1/control/webhooks/out/{id})
 	PutWebhookDestination(ctx context.Context, request PutWebhookDestinationRequestObject) (PutWebhookDestinationResponseObject, error)
+	// TestWebhookDestination Test Webhook Destination
+	// (POST /v1/control/webhooks/out/{id}/test)
+	TestWebhookDestination(ctx context.Context, request TestWebhookDestinationRequestObject) (TestWebhookDestinationResponseObject, error)
 	// GetIdentity Get Identity
 	// (GET /v1/control/whoami)
 	GetIdentity(ctx context.Context, request GetIdentityRequestObject) (GetIdentityResponseObject, error)
@@ -27179,6 +27428,33 @@ func (sh *strictHandler) PutWebhookDestination(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutWebhookDestinationResponseObject); ok {
 		if err := validResponse.VisitPutWebhookDestinationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestWebhookDestination operation middleware
+func (sh *strictHandler) TestWebhookDestination(w http.ResponseWriter, r *http.Request, id string, params TestWebhookDestinationParams) {
+	var request TestWebhookDestinationRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TestWebhookDestination(ctx, request.(TestWebhookDestinationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestWebhookDestination")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestWebhookDestinationResponseObject); ok {
+		if err := validResponse.VisitTestWebhookDestinationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -348,17 +348,25 @@ func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOpt
 		return out, err
 	}
 	const maxConcurrencyAdmissionAttempts = 3
+	var (
+		dedupeReady      bool
+		dedupeSuperseded []domain.Job
+		impactDecision   *impactDedupeDecision
+	)
 	for attempt := 0; attempt < maxConcurrencyAdmissionAttempts; attempt++ {
-		existing, drop, dedupeSuperseded, impactDecision, err := s.applyJobDedupe(ctx, opts, job, now, policy.DedupePolicy)
-		if err != nil {
-			return out, err
-		}
-		if drop {
-			return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
+		if !dedupeReady {
+			existing, drop, nextSuperseded, nextDecision, err := s.applyJobDedupe(ctx, opts, job, now, policy.DedupePolicy)
+			if err != nil {
+				return out, err
+			}
+			if drop {
+				return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
+			}
+			dedupeSuperseded, impactDecision, dedupeReady = nextSuperseded, nextDecision, true
 		}
 		superseded, err := s.prepareWorkflowConcurrencySuperseded(ctx, job, dedupeSuperseded)
 		if err != nil {
-			if retryableWorkflowConcurrencyAdmission(err) && attempt+1 < maxConcurrencyAdmissionAttempts {
+			if retryConcurrencyAdmission(err, attempt, maxConcurrencyAdmissionAttempts) {
 				continue
 			}
 			return out, err
@@ -371,7 +379,8 @@ func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOpt
 			return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
 		}
 		if err := s.persistAdmittedJob(ctx, raw, job, superseded, maxQueued, maxActive); err != nil {
-			if retryableWorkflowConcurrencyAdmission(err) && attempt+1 < maxConcurrencyAdmissionAttempts {
+			if retryConcurrencyAdmission(err, attempt, maxConcurrencyAdmissionAttempts) {
+				dedupeReady = false
 				continue
 			}
 			return out, err
@@ -662,34 +671,47 @@ func (s *Service) pruneStaleJobDedupe(ctx context.Context, lookup jobDedupeLooku
 	_ = s.deps.Aux.PruneJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, stale...)
 }
 
-func (s *Service) inspectJobDedupeCandidate(ctx context.Context, job domain.Job, lookup jobDedupeLookup, impactDecision *impactDedupeDecision, jobID string) (existing domain.Job, matched, isStale bool, err error) {
-	if jobID == job.ID {
-		return domain.Job{}, false, false, nil
-	}
-	existing, _, err = getEntity[domain.Job](ctx, s, domain.KindJob, jobID)
-	if err != nil {
-		if controlErrorCode(err) == ErrCodeNotFound {
-			return domain.Job{}, false, true, nil
+// evaluateJobDedupePage classifies one batch-loaded dedupe page and reports whether dry-run drop can return immediately.
+func evaluateJobDedupePage(state *jobDedupeScanState, job domain.Job, lookup jobDedupeLookup, policy domain.DedupePolicy, impactDecision *impactDedupeDecision, allowPruning bool, candidateIDs []string, loaded []redisstore.LoadedEntity) (bool, error) {
+	for i, entry := range loaded {
+		existing, matched, isStale, err := classifyJobDedupeLoadedEntity(job, lookup, impactDecision, candidateIDs[i], entry)
+		if err != nil {
+			return false, err
 		}
-		return domain.Job{}, false, false, err
+		if isStale {
+			if allowPruning {
+				state.stale = append(state.stale, candidateIDs[i])
+			}
+			continue
+		}
+		if !matched {
+			continue
+		}
+		if policy == domain.DedupeDropIfQueued {
+			if !state.hasDrop {
+				state.dropped = existing
+				state.hasDrop = true
+			}
+			if !allowPruning {
+				return true, nil
+			}
+			continue
+		}
+		if policy == domain.DedupeSupersedeQueue {
+			state.superseded = append(state.superseded, existing)
+		}
 	}
-	if jobDedupeEntryStale(job, existing, lookup.impactSHA, lookup.isImpact) {
-		return domain.Job{}, false, true, nil
-	}
-	if !jobDedupeCandidateMatches(job, existing, impactDecision) {
-		return domain.Job{}, false, false, nil
-	}
-	return existing, true, false, nil
+	return false, nil
 }
 
-func (s *Service) finishJobDedupeScan(ctx context.Context, lookup jobDedupeLookup, allowPruning bool, dropped domain.Job, hasDrop bool, superseded []domain.Job, stale []string) (domain.Job, bool, []domain.Job) {
+func (s *Service) finishJobDedupeScan(ctx context.Context, lookup jobDedupeLookup, allowPruning bool, state jobDedupeScanState) (domain.Job, bool, []domain.Job) {
 	if allowPruning {
-		s.pruneStaleJobDedupe(ctx, lookup, stale)
+		s.pruneStaleJobDedupe(ctx, lookup, state.stale)
 	}
-	if hasDrop {
-		return dropped, true, nil
+	if state.hasDrop {
+		return state.dropped, true, nil
 	}
-	return domain.Job{}, false, superseded
+	return domain.Job{}, false, state.superseded
 }
 
 func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision, allowPruning bool) (domain.Job, bool, []domain.Job, error) {
@@ -697,48 +719,26 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 	if !ok {
 		return domain.Job{}, false, nil, nil
 	}
-	var (
-		dropped    domain.Job
-		hasDrop    bool
-		superseded []domain.Job
-		stale      []string
-	)
+	var state jobDedupeScanState
 	cursor := ""
 	for {
 		ids, nextCursor, err := s.deps.Aux.ListJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, cursor, s.cfg.MaxPageLimit)
 		if err != nil {
 			return domain.Job{}, false, nil, translateError(err)
 		}
-		for _, jobID := range ids {
-			existing, matched, isStale, err := s.inspectJobDedupeCandidate(ctx, job, lookup, impactDecision, jobID)
-			if err != nil {
-				return domain.Job{}, false, nil, err
-			}
-			if isStale {
-				if allowPruning {
-					stale = append(stale, jobID)
-				}
-				continue
-			}
-			if !matched {
-				continue
-			}
-			if policy == domain.DedupeDropIfQueued {
-				if !hasDrop {
-					dropped = existing
-					hasDrop = true
-				}
-				if !allowPruning {
-					return dropped, true, nil, nil
-				}
-				continue
-			}
-			if policy == domain.DedupeSupersedeQueue {
-				superseded = append(superseded, existing)
-			}
+		candidateIDs, loaded, err := s.loadJobDedupePage(ctx, job.ID, ids)
+		if err != nil {
+			return domain.Job{}, false, nil, err
 		}
-		if nextCursor == "" {
-			matchedDrop, ok, supersededJobs := s.finishJobDedupeScan(ctx, lookup, allowPruning, dropped, hasDrop, superseded, stale)
+		immediateDrop, err := evaluateJobDedupePage(&state, job, lookup, policy, impactDecision, allowPruning, candidateIDs, loaded)
+		if err != nil {
+			return domain.Job{}, false, nil, err
+		}
+		if immediateDrop {
+			return state.dropped, true, nil, nil
+		}
+		if state.hasDrop || nextCursor == "" {
+			matchedDrop, ok, supersededJobs := s.finishJobDedupeScan(ctx, lookup, allowPruning, state)
 			return matchedDrop, ok, supersededJobs, nil
 		}
 		cursor = nextCursor

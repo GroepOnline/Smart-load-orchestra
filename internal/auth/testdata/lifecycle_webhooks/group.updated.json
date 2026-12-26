@@ -1,0 +1,12 @@
+{
+  "event_type": "group.updated",
+  "event_id": "id_70e1b6b2-1711-4fbd-8031-296ce0590b0e",
+  "approval_id": "grp_lifecycle_1",
+  "plane": "internal",
+  "environment": "production",
+  "actor_id": "admin_1",
+  "group_id": "grp_lifecycle_1",
+  "group_name": "platform-sre",
+  "reason": "Renamed group",
+  "dispatched_at": "2026-06-01T12:05:00.000Z"
+}

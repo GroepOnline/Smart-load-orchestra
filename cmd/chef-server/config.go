@@ -21,6 +21,13 @@ type offlineContract struct {
 	NodeJWTMaxTTLSec    int64 `json:"node_jwt_max_ttl_sec"`
 }
 
+func envOr(value, env string) string {
+	if value != "" {
+		return value
+	}
+	return os.Getenv(env)
+}
+
 // loadOfflineContract reads and validates every bootstrap JSON document, then
 // applies the environment-overridable Offline Contract subset. The values are
 // Class-C configuration data: missing files or invalid values fail startup

@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
@@ -207,6 +206,7 @@ type controlPlaneBootstrapOptions struct {
 type controlPlaneRuntime struct {
 	handler             http.Handler
 	service             *controlsvc.Service
+	closer              io.Closer
 	maintenanceInterval time.Duration
 	maintenanceBatch    int
 }
@@ -264,7 +264,7 @@ func migrateLegacyWorkflowConcurrency(ctx context.Context, configPath string, pi
 	return migrateLegacyWorkflowConcurrencyWithConfig(ctx, cfg, pin)
 }
 
-func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions) (*controlPlaneRuntime, error) {
+func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -305,14 +305,15 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	authenticator, err := controlAuthenticator(cfg)
+	authenticator, err := controlAuthenticator(cfg, denylist)
 	if err != nil {
 		return nil, err
 	}
-	required := map[domain.ApprovalAction]bool{}
-	for _, action := range cfg.ApprovalRequiredActions {
-		required[domain.ApprovalAction(action)] = true
+	webhookProber, proberCloser, err := buildControlWebhookProber(cfg, entities, pin, writePin)
+	if err != nil {
+		return nil, err
 	}
+	required := buildControlPlaneApprovalRequired(cfg.ApprovalRequiredActions)
 	svc, err := controlsvc.NewService(controlsvc.Config{
 		Planes:                            []string{domain.Control},
 		SchemaCount:                       len(domain.EntityKinds()),
@@ -331,24 +332,24 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
-		Attempts: attemptStore, AttemptPin: writePin,
+		WebhookProber: webhookProber, Attempts: attemptStore, AttemptPin: writePin,
 	})
 	if err != nil {
+		closeQuietly(proberCloser)
 		return nil, err
 	}
 	handler, err := controlhttp.NewHandler(controlhttp.HandlerConfig{
-		Service:          svc,
-		Authenticator:    authenticator,
-		DefaultPageLimit: cfg.DefaultPageLimit,
-		Scopes:           cfg.Scopes,
-		WAF:              planeWAFConfig(cfg),
+		Service: svc, Authenticator: authenticator, DefaultPageLimit: cfg.DefaultPageLimit,
+		Scopes: cfg.Scopes, WAF: planeWAFConfig(cfg),
 	})
 	if err != nil {
+		closeQuietly(proberCloser)
 		return nil, err
 	}
 	return &controlPlaneRuntime{
 		handler:             handler,
 		service:             svc,
+		closer:              proberCloser,
 		maintenanceInterval: time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
 		maintenanceBatch:    cfg.MutationJournalBatchSize,
 	}, nil
@@ -457,15 +458,15 @@ func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {
 	}
 }
 
-func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
+func planeVerifierFromEnv(plane string, cfg controlPlaneFile, maxTokenTTL time.Duration, denylist *auth.RevocationDenylist) (*auth.Verifier, auth.Doer, error) {
 	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
 	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
 	if issuer == "" || jwksURL == "" {
-		return nil, fmt.Errorf("CHEF_BOOTSTRAP_OIDC_ISSUER and CHEF_BOOTSTRAP_OIDC_JWKS_URL are required for the control plane")
+		return nil, nil, fmt.Errorf("CHEF_BOOTSTRAP_OIDC_ISSUER and CHEF_BOOTSTRAP_OIDC_JWKS_URL are required for the %s plane", plane)
 	}
 	client, err := httpclient.New("server", version)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	jwks, err := auth.NewHTTPJWKSSource(auth.HTTPJWKSSource{
 		URL:              jwksURL,
@@ -475,62 +476,58 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 		MaxKeys:          cfg.Auth.JWKSMaxKeys,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
 		Audience:               cfg.Auth.Audience,
 		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
 		Issuer:                 issuer,
-		MaxTokenTTL:            time.Duration(cfg.Auth.JWTMaxTTLSec) * time.Second,
+		MaxTokenTTL:            maxTokenTTL,
 		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
+		Denylist:               denylist,
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return verifier, client, nil
+}
+
+func introspectorFromEnv(cfg controlPlaneFile, client auth.Doer, denylist *auth.RevocationDenylist) (*auth.Introspector, error) {
+	url := os.Getenv("CHEF_AUTH_INTROSPECT_URL")
+	if url == "" {
+		return nil, nil
+	}
+	clientID, clientSecret, authMethod, err := readIntrospectAuthFromEnv()
 	if err != nil {
 		return nil, err
 	}
-	var introspector *auth.Introspector
-	if url := os.Getenv("CHEF_AUTH_INTROSPECT_URL"); url != "" {
-		clientID, clientSecret, authMethod, err := readIntrospectAuthFromEnv()
-		if err != nil {
-			return nil, err
-		}
-		introspector, err = auth.NewIntrospector(auth.IntrospectorConfig{
-			URL:                    url,
-			Client:                 client,
-			Timeout:                time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
-			MaxBodyBytes:           cfg.Auth.IntrospectionMaxBodyBytes,
-			Audience:               cfg.Auth.Audience,
-			CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
-			ClientID:               clientID,
-			ClientSecret:           clientSecret,
-			AuthMethod:             authMethod,
-		})
-		if err != nil {
-			return nil, err
-		}
+	return auth.NewIntrospector(auth.IntrospectorConfig{
+		URL:                    url,
+		Client:                 client,
+		Timeout:                time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
+		MaxBodyBytes:           cfg.Auth.IntrospectionMaxBodyBytes,
+		Audience:               cfg.Auth.Audience,
+		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
+		ClientID:               clientID,
+		ClientSecret:           clientSecret,
+		AuthMethod:             authMethod,
+		Denylist:               denylist,
+	})
+}
+
+func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylist) (auth.Authenticator, error) {
+	verifier, client, err := planeVerifierFromEnv("control", cfg, time.Duration(cfg.Auth.JWTMaxTTLSec)*time.Second, denylist)
+	if err != nil {
+		return nil, err
+	}
+	introspector, err := introspectorFromEnv(cfg, client, denylist)
+	if err != nil {
+		return nil, err
 	}
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
 }
 
-func readIntrospectAuthFromEnv() (clientID, clientSecret, authMethod string, err error) {
-	clientID = strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_ID"))
-	authMethod = strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD"))
-	if secret := strings.TrimRight(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET"), " \t\r\n"); secret != "" {
-		clientSecret = secret
-	} else if file := strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE")); file != "" {
-		raw, readErr := os.ReadFile(file)
-		if readErr != nil {
-			return "", "", "", fmt.Errorf("control plane: read CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE: %w", readErr)
-		}
-		secret := strings.TrimRight(string(raw), " \t\r\n")
-		if secret == "" {
-			return "", "", "", fmt.Errorf("control plane: CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE is empty")
-		}
-		clientSecret = secret
-	}
-	return clientID, clientSecret, authMethod, nil
-}
-
-func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger) (nodePlaneRuntime, error) {
+func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger, denylist *auth.RevocationDenylist) (nodePlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nodePlaneRuntime{}, err
@@ -538,7 +535,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if pin == nil {
 		return nodePlaneRuntime{}, fmt.Errorf("node plane requires a Valkey durability pin")
 	}
-	authenticator, err := nodePlaneAuthenticator(cfg, contract)
+	authenticator, err := nodePlaneAuthenticator(cfg, contract, denylist)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
@@ -626,44 +623,12 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	}, nil
 }
 
-func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (auth.Authenticator, error) {
-	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
-	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
-	if issuer == "" || jwksURL == "" {
-		return nil, fmt.Errorf("node plane requires CHEF_BOOTSTRAP_OIDC_ISSUER and CHEF_BOOTSTRAP_OIDC_JWKS_URL")
-	}
-	httpClient, err := httpclient.New("server", version)
-	if err != nil {
-		return nil, err
-	}
-	jwks, err := auth.NewHTTPJWKSSource(auth.HTTPJWKSSource{
-		URL:              jwksURL,
-		Client:           httpClient,
-		Timeout:          time.Duration(cfg.Auth.JWKSTimeoutMS) * time.Millisecond,
-		MaxDocumentBytes: cfg.Auth.JWKSMaxDocumentBytes,
-		MaxKeys:          cfg.Auth.JWKSMaxKeys,
-	})
-	if err != nil {
-		return nil, err
-	}
-	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
-		Audience:               cfg.Auth.Audience,
-		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
-		Issuer:                 issuer,
-		MaxTokenTTL:            time.Duration(contract.NodeJWTMaxTTLSec) * time.Second,
-		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
-	})
+func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract, denylist *auth.RevocationDenylist) (auth.Authenticator, error) {
+	verifier, _, err := planeVerifierFromEnv("node", cfg, time.Duration(contract.NodeJWTMaxTTLSec)*time.Second, denylist)
 	if err != nil {
 		return nil, err
 	}
 	return auth.NewNodeAuthenticator(verifier, nil)
-}
-
-func defaultedControlPlaneConfigPath(controlConfig string) string {
-	if controlConfig == "" {
-		return "configs/control-plane.json"
-	}
-	return controlConfig
 }
 
 func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, contracts ...offlineContract) (planeHandlers, error) {
@@ -671,27 +636,40 @@ func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin re
 }
 
 func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts ...offlineContract) (planeHandlers, error) {
-	var handlers planeHandlers
+	denylist := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nil)
+	handlers := planeHandlers{denylist: denylist}
+	ok := false
+	defer func() {
+		if !ok {
+			handlers.Close()
+		}
+	}()
 	controlConfig = defaultedControlPlaneConfigPath(controlConfig)
 	if schemaDir == "" {
 		schemaDir = "schemas"
 	}
+	var contract offlineContract
+	if len(contracts) > 0 {
+		contract = contracts[0]
+	}
+	lifecycleHandler, err := buildLifecycleWebhookHandlerFromPath(controlConfig, contract, denylist, logger)
+	if err != nil {
+		return planeHandlers{}, err
+	}
+	handlers.lifecycleWebhook = lifecycleHandler
 	for _, plane := range planes {
 		switch plane {
 		case domain.Control:
-			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite)
+			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite, denylist)
 			if err != nil {
 				return planeHandlers{}, err
 			}
-			handlers.control = runtime.handler
-			handlers.controlService = runtime.service
-			handlers.controlMaintenanceInterval = runtime.maintenanceInterval
-			handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
+			applyControlPlaneRuntime(&handlers, runtime)
 		case domain.Node:
 			if len(contracts) == 0 {
 				return planeHandlers{}, fmt.Errorf("node plane requires the offline contract")
 			}
-			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger)
+			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger, denylist)
 			if err != nil {
 				return planeHandlers{}, err
 			}
@@ -703,9 +681,8 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 				handlers.closers = append(handlers.closers, runtime.closer)
 			}
 		case domain.Telemetry:
-			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin)
+			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin, denylist)
 			if err != nil {
-				handlers.Close()
 				return planeHandlers{}, err
 			}
 			handlers.telemetry = handler
@@ -714,5 +691,6 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			}
 		}
 	}
+	ok = true
 	return handlers, nil
 }
