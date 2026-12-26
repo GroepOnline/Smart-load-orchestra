@@ -104,9 +104,11 @@ func (s *Service) deferCancellationAction(ctx context.Context, poolID, attemptID
 }
 
 type cancellationAttemptResolution struct {
-	attempt Attempt
-	jobID   string
-	missing bool
+	attempt   Attempt
+	jobID     string
+	pendingMs int64
+	missing   bool
+	expired   bool
 }
 
 func (s *Service) resolveCancellationAttempt(ctx context.Context, poolID, attemptID string) (cancellationAttemptResolution, error) {
@@ -128,25 +130,68 @@ func (s *Service) resolveCancellationAttempt(ctx context.Context, poolID, attemp
 	if err != nil {
 		return cancellationAttemptResolution{}, err
 	}
-	jobID, err := c.HGet(ctx, key, "job").Result()
+	fields, err := c.HGetAll(ctx, key).Result()
 	if err != nil {
-		return cancellationAttemptResolution{}, fmt.Errorf("nodeapi: read cancellation placeholder job for %q: %w", attemptID, err)
+		return cancellationAttemptResolution{}, fmt.Errorf("nodeapi: read cancellation placeholder for %q: %w", attemptID, err)
 	}
-	return cancellationAttemptResolution{jobID: jobID, missing: true}, nil
+	if len(fields) == 0 {
+		return cancellationAttemptResolution{missing: true, expired: true}, nil
+	}
+	jobID := fields["job"]
+	if jobID == "" {
+		return cancellationAttemptResolution{}, fmt.Errorf("nodeapi: cancellation placeholder for %q lacks job ownership", attemptID)
+	}
+	return cancellationAttemptResolution{jobID: jobID, pendingMs: parseInt(fields["pending_ms"]), missing: true}, nil
+}
+
+func (s *Service) canonicalAttemptExists(ctx context.Context, attemptID string) (bool, error) {
+	_, _, err := s.deps.Entities.Load(ctx, domain.KindAttempt, attemptID)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("nodeapi: load canonical attempt %q for cancellation cleanup: %w", attemptID, err)
+	}
+	return true, nil
+}
+
+func (s *Service) placeholderPastGrace(resolved cancellationAttemptResolution) bool {
+	if resolved.expired || resolved.pendingMs <= 0 {
+		return true
+	}
+	return s.deps.Clock.Now().UnixMilli()-resolved.pendingMs >= s.cfg.AcceptLeaseTTL.Milliseconds()
+}
+
+func (s *Service) tryCleanupCancellationPlaceholder(ctx context.Context, poolID, attemptID string, resolved cancellationAttemptResolution, retryInterval time.Duration) (bool, error) {
+	if !s.placeholderPastGrace(resolved) {
+		return false, nil
+	}
+	exists, err := s.canonicalAttemptExists(ctx, attemptID)
+	if err != nil || exists {
+		return false, err
+	}
+	cleaned, err := s.deps.Store.CleanupCancellationPlaceholder(ctx, poolID, attemptID, s.cfg.WritePin)
+	if err != nil {
+		return false, err
+	}
+	if !cleaned {
+		return true, s.deferCancellationAction(ctx, poolID, attemptID, 0, retryInterval)
+	}
+	return true, nil
 }
 
 func (s *Service) ackTerminalCancellationState(ctx context.Context, poolID, attemptID, state string) error {
-	if state == string(domain.AttemptCancelled) {
+	if terminalPoolAttemptState(state) {
 		return s.deps.Store.AckCancellationAction(ctx, poolID, attemptID, s.cfg.WritePin)
 	}
-	return fmt.Errorf("nodeapi: cancellation for attempt %q lost to terminal state %q", attemptID, state)
+	return fmt.Errorf("nodeapi: cancellation for attempt %q observed nonterminal state %q", attemptID, state)
 }
 
 func (s *Service) ackTerminalCancellationAttempt(ctx context.Context, poolID string, att Attempt) error {
-	if att.State == domain.AttemptCancelled && att.OutcomeClass != nil && *att.OutcomeClass == domain.OutcomeClassCancelled {
+	if terminalAttemptState(att.State) {
 		return s.deps.Store.AckCancellationAction(ctx, poolID, att.ID, s.cfg.WritePin)
 	}
-	return fmt.Errorf("nodeapi: cancellation for attempt %q lost to terminal state %q", att.ID, att.State)
+	return fmt.Errorf("nodeapi: cancellation for attempt %q observed nonterminal state %q", att.ID, att.State)
 }
 
 func validateOfferedCancellationState(attemptID, state string) (bool, error) {
@@ -173,25 +218,37 @@ func (s *Service) activateAndDeferCancellation(ctx context.Context, poolID strin
 	return s.deferCancellationAction(ctx, poolID, att.ID, att.LeaseExpiresAtMs, retryInterval)
 }
 
+func (s *Service) applyMissingCancellationAction(ctx context.Context, poolID, attemptID string, resolved cancellationAttemptResolution, cancelled bool, retryInterval time.Duration) error {
+	if handled, err := s.tryCleanupCancellationPlaceholder(ctx, poolID, attemptID, resolved, retryInterval); handled || err != nil {
+		return err
+	}
+	if cancelled && !resolved.expired {
+		if _, err := s.deps.Store.ActivateAttemptCancellation(ctx, poolID, attemptID, resolved.jobID, s.cfg.WritePin); err != nil {
+			return err
+		}
+	}
+	return s.deferCancellationAction(ctx, poolID, attemptID, 0, retryInterval)
+}
+
 func (s *Service) applyCancellationAction(ctx context.Context, poolID, attemptID string, retryInterval time.Duration) error {
 	resolved, err := s.resolveCancellationAttempt(ctx, poolID, attemptID)
 	if err != nil {
 		return err
 	}
+	if resolved.expired {
+		return s.applyMissingCancellationAction(ctx, poolID, attemptID, resolved, false, retryInterval)
+	}
 	cancelled, err := s.cancellationJobIsCancelled(ctx, resolved.jobID)
 	if err != nil {
 		return err
 	}
+	if resolved.missing {
+		return s.applyMissingCancellationAction(ctx, poolID, attemptID, resolved, cancelled, retryInterval)
+	}
 	if !cancelled {
 		// Pending evidence is deliberately harmless when the canonical mutation
-		// never commits. Keep the obligation durable rather than deleting it in a
-		// race with a commit that may be just about to succeed.
-		return s.deferCancellationAction(ctx, poolID, attemptID, 0, retryInterval)
-	}
-	if resolved.missing {
-		if _, err := s.deps.Store.ActivateAttemptCancellation(ctx, poolID, attemptID, resolved.jobID, s.cfg.WritePin); err != nil {
-			return err
-		}
+		// never commits. Keep the obligation durable during the grace window in
+		// case a concurrent commit is still completing.
 		return s.deferCancellationAction(ctx, poolID, attemptID, 0, retryInterval)
 	}
 	att := resolved.attempt

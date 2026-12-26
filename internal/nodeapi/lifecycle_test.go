@@ -588,7 +588,7 @@ func TestLifecycleCancellationAcknowledgesRecoveredTerminalEvidence(t *testing.T
 	}
 }
 
-func TestLifecycleCancellationDoesNotAcknowledgeNonCancelledTerminalEvidence(t *testing.T) {
+func TestLifecycleCancellationAcknowledgesConvergentTerminalEvidence(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
 	poolID := createLifecyclePool(t, env)
@@ -603,15 +603,15 @@ func TestLifecycleCancellationDoesNotAcknowledgeNonCancelledTerminalEvidence(t *
 	}
 	cancelCanonicalLifecycleJob(t, env, jobID)
 
-	if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err == nil {
-		t.Fatal("non-cancelled terminal evidence was accepted as fulfilled cancellation propagation")
+	if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil {
+		t.Fatalf("convergent terminal cancellation reconciliation: %v", err)
 	}
 	cancelActionsKey, err := redisstore.PoolCancelActionsKey(poolID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok {
-		t.Fatal("non-cancelled terminal evidence removed the cancellation obligation")
+	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; ok {
+		t.Fatal("convergent terminal evidence left cancellation obligation open")
 	}
 }
 
@@ -688,5 +688,192 @@ func TestClaimLeaseReportsCanonicalCancellationWhenClaimWinsRace(t *testing.T) {
 	}
 	if claimed.CancelRequested == nil || !*claimed.CancelRequested {
 		t.Fatalf("claim cancel_requested=%v, want exact true", claimed.CancelRequested)
+	}
+}
+
+func TestLifecycleCancellationPlaceholderDrainsPastGraceWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cancelJob bool
+		expireKey bool
+	}{
+		{name: "aborted mutation on uncancelled queued job", cancelJob: false},
+		{name: "cancelled queued job never dispatched", cancelJob: true},
+		{name: "ttl-expired placeholder drains orphaned queue entry", expireKey: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newNodeTestEnv(t)
+			ctx := context.Background()
+			poolID := createLifecyclePool(t, env)
+			jobID := env.id(t, domain.KindJob)
+			attemptID := env.id(t, domain.KindAttempt)
+			now := env.clock.Now().UTC()
+			job := domain.Job{
+				Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				TenantID:       "tenant-1",
+				SourceID:       env.id(t, domain.KindSource),
+				ProfileID:      env.id(t, domain.KindExecutionProfile),
+				PoolID:         poolID,
+				Priority:       1,
+				TrustTier:      "trusted",
+				HandoffMode:    domain.HandoffJITEphemeral,
+				EstimatedUnits: 1,
+				IdempotencyKey: "placeholder-" + attemptID,
+				State:          domain.JobQueued,
+			}
+			raw, err := json.Marshal(job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := env.entities.Create(ctx, domain.KindJob, raw); err != nil {
+				t.Fatal(err)
+			}
+			if state, err := env.store.RequestAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != "missing" {
+				t.Fatalf("request cancellation state=%q err=%v", state, err)
+			}
+			if tc.cancelJob {
+				cancelCanonicalLifecycleJob(t, env, jobID)
+			}
+			attKey, err := redisstore.PoolAttemptKey(poolID, attemptID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.expireKey {
+				env.fake.mu.Lock()
+				delete(env.fake.db, attKey)
+				env.fake.mu.Unlock()
+			} else {
+				// Within grace window: placeholder and queue entry stay durable.
+				if processed, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil || processed != 1 {
+					t.Fatalf("within grace window processed=%d err=%v, want 1", processed, err)
+				}
+				if active, err := env.store.HasPoolRuntimeState(ctx, poolID); err != nil || !active {
+					t.Fatalf("pool runtime state within grace=%v err=%v, want true", active, err)
+				}
+				env.clock.Advance(env.svc.cfg.AcceptLeaseTTL + 20*time.Millisecond)
+			}
+
+			if processed, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil || processed != 1 {
+				t.Fatalf("past grace window processed=%d err=%v, want 1", processed, err)
+			}
+			env.fake.mu.Lock()
+			_, hashExists := env.fake.db[attKey]
+			env.fake.mu.Unlock()
+			if hashExists {
+				t.Fatal("stale placeholder hash was not deleted past grace window")
+			}
+			if active, err := env.store.HasPoolRuntimeState(ctx, poolID); err != nil || active {
+				t.Fatalf("pool runtime state after cleanup=%v err=%v, want false (DeletePool unblocked)", active, err)
+			}
+		})
+	}
+}
+
+func TestLifecycleLostCancellationRaceConvergesTelemetryBudgetAndQueues(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		outcome      redisstore.Outcome
+		outcomeClass domain.OutcomeClass
+		wantState    domain.AttemptState
+	}{
+		{name: "attempt succeeded before cancel activated", outcome: redisstore.OutcomeSucceeded, outcomeClass: domain.OutcomeClassPassed, wantState: domain.AttemptSucceeded},
+		{name: "attempt failed before cancel activated", outcome: redisstore.OutcomeFailed, outcomeClass: domain.OutcomeClassFailed, wantState: domain.AttemptFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newNodeTestEnv(t)
+			ctx := context.Background()
+			poolID := createLifecyclePool(t, env)
+			sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+			budgetID := env.id(t, domain.KindBudget)
+			if err := env.entities.SyncBudgetLimit(ctx, budgetID, 10, 1); err != nil {
+				t.Fatal(err)
+			}
+			jobID, attemptID := env.id(t, domain.KindJob), env.id(t, domain.KindAttempt)
+			now := env.clock.Now().UTC()
+			job := domain.Job{
+				Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				TenantID:       "tenant-a",
+				PoolID:         poolID,
+				SourceID:       env.id(t, domain.KindSource),
+				ProfileID:      env.id(t, domain.KindExecutionProfile),
+				Priority:       1,
+				TrustTier:      "trusted",
+				HandoffMode:    domain.HandoffJITEphemeral,
+				EstimatedUnits: 5,
+				IdempotencyKey: "lost-cancel-" + attemptID,
+				State:          domain.JobQueued,
+			}
+			jobRaw, err := json.Marshal(job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := env.entities.Create(ctx, domain.KindJob, jobRaw); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 5, env.clock.Now().Add(time.Minute).UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+			offer, err := env.store.OfferAttempt(ctx, redisstore.OfferAttemptInput{
+				PoolID: poolID, SystemID: sysID, AttemptID: attemptID, JobID: jobID, BudgetID: budgetID,
+				HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 5,
+				Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 100}, AcceptTTL: 30 * time.Second,
+			}, redisstore.Pin{})
+			if err != nil {
+				t.Fatalf("offer attempt: %v", err)
+			}
+			canonicalAttempt := domain.Attempt{
+				Envelope:         domain.Envelope{ID: attemptID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				JobID:            jobID,
+				SystemID:         sysID,
+				FenceToken:       offer.FenceToken,
+				LeaseExpiresAtMs: offer.LeaseExpiresAtMs,
+				HandoffMode:      domain.HandoffJITEphemeral,
+				IsolationClass:   "moby-rootless",
+				EstimatedUnits:   5,
+				State:            domain.AttemptOffered,
+			}
+			attRaw, err := json.Marshal(canonicalAttempt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := env.entities.Create(ctx, domain.KindAttempt, attRaw); err != nil {
+				t.Fatal(err)
+			}
+			claimed := claimLifecycleAttempt(t, env, sysID, attemptID)
+			if state, err := env.store.RequestAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != string(domain.AttemptClaimed) {
+				t.Fatalf("pending cancellation state=%q err=%v, want claimed", state, err)
+			}
+			// Runner finishes while cancel_pending is set, before ActivateAttemptCancellation runs.
+			if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, sysID, attemptID, claimed.FenceToken, tc.outcome, tc.outcomeClass, "late completion", "", 3, nil, nil, budgetID, redisstore.Pin{}); err != nil {
+				t.Fatalf("runner completion during cancel_pending: %v", err)
+			}
+			cancelCanonicalLifecycleJob(t, env, jobID)
+
+			if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil {
+				t.Fatalf("lost-cancellation reconciliation: %v", err)
+			}
+			if job := loadLifecycleEntity[domain.Job](t, env, domain.KindJob, jobID); job.State != domain.JobCancelled {
+				t.Fatalf("canonical job state=%s, want cancelled", job.State)
+			}
+			att := loadLifecycleEntity[domain.Attempt](t, env, domain.KindAttempt, attemptID)
+			if att.State != tc.wantState || att.MeasuredUsage == nil || *att.MeasuredUsage != 3 {
+				t.Fatalf("canonical attempt=%+v, want state=%s measured_usage=3", att, tc.wantState)
+			}
+			eventID := domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", attemptID)
+			ev := loadLifecycleEntity[domain.Event](t, env, domain.KindEvent, eventID)
+			if ev.Type != "attempt.completed" || ev.Data["state"] != string(tc.wantState) {
+				t.Fatalf("completion event=%+v, want attempt.completed with state=%s", ev, tc.wantState)
+			}
+			budgetKey := "{bud:" + budgetID + "}"
+			env.fake.mu.Lock()
+			spent, reserved := env.fake.db[budgetKey]["spent"], env.fake.db[budgetKey]["reserved"]
+			env.fake.mu.Unlock()
+			if spent != "3" || reserved != "0" {
+				t.Fatalf("budget spent=%q reserved=%q, want spent=3 reserved=0", spent, reserved)
+			}
+			if active, err := env.store.HasPoolRuntimeState(ctx, poolID); err != nil || active {
+				t.Fatalf("pool runtime state after lost-cancel convergence=%v err=%v, want false", active, err)
+			}
+		})
 	}
 }

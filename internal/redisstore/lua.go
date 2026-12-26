@@ -128,12 +128,19 @@ var retryCancellationActionLua string
 //go:embed lua/ack_cancellation_action.lua
 var ackCancellationActionLua string
 
+//go:embed lua/cleanup_cancellation_placeholder.lua
+var cleanupCancellationPlaceholderLua string
+
 var enqueueBudgetAction = newScript("enqueue_budget_action", enqueueBudgetActionLua)
 var ackBudgetAction = newScript("ack_budget_action", ackBudgetActionLua)
 var ackLifecycleAction = newScript("ack_lifecycle_action", ackLifecycleActionLua)
 var retryBudgetAction = newScript("retry_budget_action", retryBudgetActionLua)
 var retryCancellationAction = newScript("retry_cancellation_action", retryCancellationActionLua)
 var ackCancellationAction = newScript("ack_cancellation_action", ackCancellationActionLua)
+
+// CleanupCancellationPlaceholder atomically removes a stateless cancellation
+// placeholder hash and its cancel_actions entry when no live attempt exists.
+var CleanupCancellationPlaceholder = newScript("cleanup_cancellation_placeholder", cleanupCancellationPlaceholderLua)
 
 // Scripts lists every embedded script in a stable order.
 var Scripts = []*Script{
@@ -143,6 +150,7 @@ var Scripts = []*Script{
 	retryBudgetAction,
 	retryCancellationAction,
 	ackCancellationAction,
+	CleanupCancellationPlaceholder,
 	OfferAttempt,
 	ClaimAttempt,
 	RenewLease,

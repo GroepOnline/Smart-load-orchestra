@@ -2,8 +2,106 @@ package redisstore
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"sync/atomic"
+	"time"
 )
+
+const defaultCancellationPlaceholderTTL = 15 * time.Minute
+
+type atomicPlaceholderTTL struct {
+	ms atomic.Int64
+}
+
+func (a *atomicPlaceholderTTL) store(ttl time.Duration) {
+	a.ms.Store(ttl.Milliseconds())
+}
+
+func (a *atomicPlaceholderTTL) loadMs() int64 {
+	if ms := a.ms.Load(); ms > 0 {
+		return ms
+	}
+	return defaultCancellationPlaceholderTTL.Milliseconds()
+}
+
+// SetCancellationPlaceholderTTL configures the bounded Valkey TTL applied when
+// pre-commit or pre-offer cancellation writes a stateless placeholder hash.
+// Passing zero resets to the built-in default bound.
+func (s *Store) SetCancellationPlaceholderTTL(ttl time.Duration) error {
+	if ttl < 0 || (ttl > 0 && ttl < time.Millisecond) {
+		return ErrBadInput
+	}
+	s.placeholderTTL.store(ttl)
+	return nil
+}
+
+// RequestAttemptCancellation records durable pending cancellation evidence
+// before the canonical Job mutation and queues reconciliation. Pending evidence
+// is deliberately invisible to runners and completion arbitration until
+// ActivateAttemptCancellation proves the canonical cancellation committed.
+func (s *Store) RequestAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin Pin) (string, error) {
+	return s.attemptCancellationMode(ctx, poolID, attemptID, jobID, "pending", pin)
+}
+
+// ActivateAttemptCancellation promotes committed canonical cancellation into
+// runner-visible same-slot evidence. A missing future offer retains the active
+// marker so offer creation cannot erase the cancellation race evidence.
+func (s *Store) ActivateAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin Pin) (string, error) {
+	return s.attemptCancellationMode(ctx, poolID, attemptID, jobID, "active", pin)
+}
+
+func (s *Store) attemptCancellationMode(ctx context.Context, poolID, attemptID, jobID, mode string, pin Pin) (string, error) {
+	ctr, err := PoolCtrKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	att, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return "", err
+	}
+	cancelActions, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("job", jobID); err != nil {
+		return "", err
+	}
+	reply, err := s.pin.Run(ctx, RequestAttemptCancellation, []string{ctr, att, cancelActions}, []any{s.nowMs(), attemptID, jobID, mode, s.placeholderTTL.loadMs()}, pin)
+	if err != nil {
+		return "", translate(err)
+	}
+	state, ok := reply.(string)
+	if !ok || state == "" {
+		return "", fmt.Errorf("redisstore: malformed cancellation request reply %T %v", reply, reply)
+	}
+	return state, nil
+}
+
+// CleanupCancellationPlaceholder atomically verifies that no live attempt state
+// exists on the attempt key, deletes any stateless placeholder hash, and removes
+// attemptID from the pool cancel_actions queue. Returns true when cleanup ran,
+// or false when a real attempt now exists on that key.
+func (s *Store) CleanupCancellationPlaceholder(ctx context.Context, poolID, attemptID string, pin Pin) (bool, error) {
+	ctr, err := PoolCtrKey(poolID)
+	if err != nil {
+		return false, err
+	}
+	att, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return false, err
+	}
+	cancelActions, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return false, err
+	}
+	reply, err := s.pin.Run(ctx, CleanupCancellationPlaceholder, []string{ctr, att, cancelActions}, []any{attemptID}, pin)
+	if err != nil {
+		return false, translate(err)
+	}
+	cleaned, err := int64Reply(reply)
+	return cleaned == 1, err
+}
 
 // EnqueueBudgetAction publishes a durable reconciliation obligation. The due
 // time is caller-injected so tests and recovery remain deterministic.

@@ -3,6 +3,7 @@ package redisstore
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -172,5 +173,119 @@ func TestCancellationRequestBeforeOfferSurvivesOfferCreation(t *testing.T) {
 	}
 	if _, err := env.store.OfferAttempt(ctx, conflictInput, Pin{}); !errors.Is(err, ErrAttemptConflict) {
 		t.Fatalf("mismatched pre-offer cancellation ownership err=%v, want conflict", err)
+	}
+}
+
+func TestCancellationPlaceholderSetsPendingMsBoundedTTLAndOfferPersists(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
+
+	if err := env.store.SetCancellationPlaceholderTTL(-time.Second); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("negative placeholder TTL err=%v, want ErrBadInput", err)
+	}
+	if err := env.store.SetCancellationPlaceholderTTL(500 * time.Microsecond); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("sub-ms placeholder TTL err=%v, want ErrBadInput", err)
+	}
+	if err := env.store.SetCancellationPlaceholderTTL(5 * time.Minute); err != nil {
+		t.Fatalf("SetCancellationPlaceholderTTL: %v", err)
+	}
+
+	t0 := env.store.NowMs()
+	if state, err := env.store.RequestAttemptCancellation(ctx, "p1", "a1", "j1", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("pre-offer request state=%q err=%v", state, err)
+	}
+	attKey, err := PoolAttemptKey("p1", "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pendingMs, ok := env.attemptField(t, "p1", "a1", "pending_ms"); !ok || pendingMs != strconv.FormatInt(t0, 10) {
+		t.Fatalf("pending_ms=%q ok=%v, want %d", pendingMs, ok, t0)
+	}
+	if gotTTL := env.fake.pttl[attKey]; gotTTL != (5 * time.Minute).Milliseconds() {
+		t.Fatalf("placeholder pttl=%d, want %d", gotTTL, (5 * time.Minute).Milliseconds())
+	}
+
+	env.clock.Advance(2 * time.Second)
+	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a1", "j1", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("pre-offer activate state=%q err=%v", state, err)
+	}
+	if pendingMs, ok := env.attemptField(t, "p1", "a1", "pending_ms"); !ok || pendingMs != strconv.FormatInt(t0, 10) {
+		t.Fatalf("pending_ms after activate=%q ok=%v, want preserved %d", pendingMs, ok, t0)
+	}
+	if gotTTL := env.fake.pttl[attKey]; gotTTL != (5 * time.Minute).Milliseconds() {
+		t.Fatalf("placeholder pttl after activate=%d, want %d", gotTTL, (5 * time.Minute).Milliseconds())
+	}
+
+	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a1", "j1"), Pin{}); err != nil {
+		t.Fatalf("OfferAttempt promoting placeholder: %v", err)
+	}
+	if _, ok := env.attemptField(t, "p1", "a1", "pending_ms"); ok {
+		t.Fatal("pending_ms remained after OfferAttempt promoted placeholder")
+	}
+	if _, hasTTL := env.fake.pttl[attKey]; hasTTL {
+		t.Fatalf("OfferAttempt did not clear placeholder TTL: pttl=%d", env.fake.pttl[attKey])
+	}
+	if err := env.store.SetCancellationPlaceholderTTL(0); err != nil {
+		t.Fatalf("reset placeholder TTL: %v", err)
+	}
+}
+
+func TestCleanupCancellationPlaceholderAtomicity(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
+
+	if state, err := env.store.RequestAttemptCancellation(ctx, "p1", "a-stale", "j-stale", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("request stale state=%q err=%v", state, err)
+	}
+	cleaned, err := env.store.CleanupCancellationPlaceholder(ctx, "p1", "a-stale", Pin{})
+	if err != nil || !cleaned {
+		t.Fatalf("cleanup stale placeholder cleaned=%v err=%v, want true", cleaned, err)
+	}
+	attKey, _ := PoolAttemptKey("p1", "a-stale")
+	if _, exists := env.fake.db[attKey]; exists {
+		t.Fatal("stale placeholder hash survived cleanup")
+	}
+	if active, err := env.store.HasPoolRuntimeState(ctx, "p1"); err != nil || active {
+		t.Fatalf("pool runtime state after stale cleanup=%v err=%v, want false", active, err)
+	}
+
+	// TTL-expired hash (absent hash, orphaned cancel_actions entry) still cleans up.
+	cancelKey, _ := PoolCancelActionsKey("p1")
+	env.fake.mu.Lock()
+	env.fake.zset(cancelKey)["a-expired"] = env.store.NowMs()
+	env.fake.mu.Unlock()
+	cleaned, err = env.store.CleanupCancellationPlaceholder(ctx, "p1", "a-expired", Pin{})
+	if err != nil || !cleaned {
+		t.Fatalf("cleanup expired placeholder cleaned=%v err=%v, want true", cleaned, err)
+	}
+	if active, err := env.store.HasPoolRuntimeState(ctx, "p1"); err != nil || active {
+		t.Fatalf("pool runtime state after expired cleanup=%v err=%v, want false", active, err)
+	}
+
+	// A real offered attempt must never be deleted or dropped from cancel_actions.
+	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a-live", "j-live"), Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.RequestAttemptCancellation(ctx, "p1", "a-live", "j-live", Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	cleaned, err = env.store.CleanupCancellationPlaceholder(ctx, "p1", "a-live", Pin{})
+	if err != nil || cleaned {
+		t.Fatalf("cleanup live attempt cleaned=%v err=%v, want false", cleaned, err)
+	}
+	if state, ok := env.attemptField(t, "p1", "a-live", "state"); !ok || state != "offered" {
+		t.Fatalf("live attempt state=%q ok=%v, want offered", state, ok)
+	}
+	if pending, err := env.store.PendingCancellationActions(ctx, "p1", 10); err != nil || len(pending) != 1 || pending[0] != "a-live" {
+		t.Fatalf("live attempt cancel_actions=%v err=%v, want [a-live]", pending, err)
+	}
+
+	if _, err := env.store.CleanupCancellationPlaceholder(ctx, "bad{", "a1", Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad pool err=%v, want ErrKey", err)
+	}
+	if _, err := env.store.CleanupCancellationPlaceholder(ctx, "p1", "bad{", Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad attempt err=%v, want ErrKey", err)
 	}
 }

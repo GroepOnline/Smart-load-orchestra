@@ -13,9 +13,10 @@
 -- ARGV[2] = attempt_id
 -- ARGV[3] = job_id exact ownership evidence
 -- ARGV[4] = mode: "pending" before canonical commit or "active" after it
+-- ARGV[5] = placeholder_ttl_ms bounded TTL for stateless placeholder hashes
 -- Returns the runtime state, "missing" when the offer does not exist yet, or redis.error_reply.
 
-if #KEYS ~= 3 or #ARGV ~= 4 then
+if #KEYS ~= 3 or #ARGV ~= 5 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local now_ms = tonumber(ARGV[1])
@@ -25,7 +26,11 @@ end
 local aid = ARGV[2]
 local job_id = ARGV[3]
 local mode = ARGV[4]
+local placeholder_ttl_ms = tonumber(ARGV[5])
 if mode ~= 'pending' and mode ~= 'active' then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
+if not placeholder_ttl_ms or placeholder_ttl_ms < 1 or placeholder_ttl_ms > 9007199254740991 or placeholder_ttl_ms % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -41,7 +46,7 @@ if not base or not base:match('^%{[^{}]+%}$') or aid == '' or job_id == ''
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local att = redis.call('HMGET', KEYS[2], 'state', 'job', 'cancel_requested', 'cancel_pending')
+local att = redis.call('HMGET', KEYS[2], 'state', 'job', 'cancel_requested', 'cancel_pending', 'pending_ms')
 local state = att[1]
 if state == false then
   if att[2] ~= false and att[2] ~= job_id then
@@ -59,6 +64,10 @@ if state == false then
     dirty = true
   end
   if dirty then
+    if att[5] == false then
+      redis.call('HSET', KEYS[2], 'pending_ms', string.format('%.0f', now_ms))
+    end
+    redis.call('PEXPIRE', KEYS[2], placeholder_ttl_ms)
     redis.call('ZADD', KEYS[3], now_ms, aid)
   end
   return 'missing'

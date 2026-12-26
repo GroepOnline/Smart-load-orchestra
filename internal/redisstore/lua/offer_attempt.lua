@@ -151,6 +151,8 @@ redis.call('HSET', KEYS[3],
   'lease_exp', string.format('%.0f', lease_exp),
   'accept_lease_exp', string.format('%.0f', lease_exp),
   'capacity_reserved', '1')
+redis.call('HDEL', KEYS[3], 'pending_ms')
+redis.call('PERSIST', KEYS[3])
 redis.call('ZADD', KEYS[4], lease_exp, aid)
 redis.call('ZADD', KEYS[5], lease_exp, aid)
 redis.call('HINCRBY', KEYS[1], 'reserved:' .. sys_id, 1)

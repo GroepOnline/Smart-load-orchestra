@@ -177,6 +177,22 @@ func advanceJobTerminalLifecycle(job *domain.Job, att Attempt) error {
 	return job.Apply(event)
 }
 
+func convergeTerminalCanonicalJob(job domain.Job, att Attempt, expected domain.JobState) (bool, error) {
+	if job.State != domain.JobSucceeded && job.State != domain.JobFailed && job.State != domain.JobCancelled {
+		return false, nil
+	}
+	if job.State == expected {
+		return true, nil
+	}
+	if job.State == domain.JobCancelled && (att.State == domain.AttemptSucceeded || att.State == domain.AttemptFailed) {
+		// Canonical cancellation won before the runner's terminal completion
+		// reconciled. Preserve canonical JobCancelled while letting
+		// reconcileTerminalAttempt emit attempt.completed and settle budget.
+		return true, nil
+	}
+	return true, fmt.Errorf("nodeapi: canonical job %q already has conflicting terminal state %q", job.ID, job.State)
+}
+
 func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error {
 	raw, revision, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
 	if errors.Is(err, redisstore.ErrNotFound) {
@@ -190,11 +206,8 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 		return fmt.Errorf("nodeapi: decode canonical job %q: %w", att.JobID, err)
 	}
 	expected := domain.JobState(att.State)
-	if job.State == domain.JobSucceeded || job.State == domain.JobFailed || job.State == domain.JobCancelled {
-		if job.State != expected {
-			return fmt.Errorf("nodeapi: canonical job %q already has conflicting terminal state %q", job.ID, job.State)
-		}
-		return nil
+	if terminal, err := convergeTerminalCanonicalJob(job, att, expected); terminal {
+		return err
 	}
 	oldAdmissionClass := nodeJobAdmissionClass(job.State)
 	if err := advanceJobTerminalLifecycle(&job, att); err != nil {
