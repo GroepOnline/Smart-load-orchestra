@@ -224,6 +224,9 @@ func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID str
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
 	exitCode := commandExitCode(result.waitErr, result.cancelRequested, result.timedOut)
+	if result.artifactFailed && exitCode == 0 {
+		exitCode = 1
+	}
 	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, fenceToken, result, exitCode, executorDigest, usageStartedAt)
 	if leaseConflict(errFlush) || leaseConflict(errComplete) || fenceFired(result.fenceEpoch) {
 		return 125, nil

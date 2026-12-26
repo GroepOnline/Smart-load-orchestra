@@ -390,7 +390,7 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 	if err := validateDerivationInput(derivation); err != nil {
 		return in, err
 	}
-	if err := validateArtifactInput(artifacts); err != nil {
+	if err := validateArtifactInputForMode(artifacts, derivation.enabled); err != nil {
 		return in, err
 	}
 	return in, nil
@@ -506,7 +506,6 @@ func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.
 	}
 	return runnerConfig, nil
 }
-
 func buildAttemptRunner(in attemptCLIInput, tokens auth.TokenSource) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
 	client, err := buildNodeClient(in, tokens)
 	if err != nil {

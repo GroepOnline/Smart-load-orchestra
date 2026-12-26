@@ -60,7 +60,7 @@ func (c RunnerConfig) validate() error {
 			}
 		}
 	}
-	return c.Artifacts.validate()
+	return c.Artifacts.validateForMode(c.Prepare != nil)
 }
 
 // AttemptRunner executes exactly one leased attempt with heartbeat, lease
@@ -330,11 +330,5 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	done := make(chan commandWaitResult, 1)
 	go func() { done <- r.waitForProcessAndCopies(processDone, process.cmd, process.pipes) }()
 	result := r.waitForSupervisedCommand(ctx, cancel, done, process.pipes, supervisor, timeout, timeoutDeadline)
-	process.stdout.Flush()
-	process.stderr.Flush()
-	if result.cancelledByFence || fenceFired(result.fenceEpoch) || r.uploadAttemptArtifacts(ctx, attemptID, att.FenceToken, prepared.ArtifactDir, result.fenceEpoch) {
-		return 125, nil
-	}
-
-	return r.completeCommandResult(ctx, attemptID, att.FenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
+	return r.finishSupervisedExecution(ctx, attemptID, att.FenceToken, prepared, process, supervisor, result)
 }
