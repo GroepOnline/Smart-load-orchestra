@@ -10,7 +10,7 @@
 -- ARGV[2..N+1]  = id_i
 -- Returns the number of members removed from KEYS[1].
 
-if #KEYS < 2 or #KEYS ~= #ARGV then
+if #KEYS < 1 or #KEYS ~= #ARGV then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -29,6 +29,10 @@ local base = string.sub(KEYS[1], 1, idx_pos - 1)
 local digest = string.sub(KEYS[1], idx_pos + #idx_marker)
 if not base:match('^%{[^{}]+%}$') or #digest ~= 64 or not digest:match('^[0-9a-f]+$') then
   return redis.error_reply('ERR_BAD_INPUT')
+end
+
+if #KEYS == 1 then
+  return 0
 end
 
 for i = 2, #KEYS do
