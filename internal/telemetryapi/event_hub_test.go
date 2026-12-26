@@ -834,6 +834,81 @@ func TestSubscribeLiveDrainTailBoundedToRingCapacity(t *testing.T) {
 	}
 }
 
+func TestSubscribeLiveAfterUnsyncedCursorCatchupSkipsHistory(t *testing.T) {
+	entities := newCountingSyncEntities()
+	putTestEvent(t, entities, "evt_0001", "seed.initial")
+	svc, err := NewService(Config{
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 16, 16)
+	defer func() { _ = hub.Close() }()
+
+	// Simulate an SSE client catching up at cursor=evt_0001 (0 new events)
+	// before the background poller has completed its first scan.
+	sseSub, bridge, needsMore, err := hub.attachAfterCatchup("evt_0001", nil, false)
+	if err != nil || needsMore || len(bridge) != 0 {
+		t.Fatalf("attachAfterCatchup(evt_0001) needsMore=%v bridge=%d err=%v", needsMore, len(bridge), err)
+	}
+	defer sseSub.Unsubscribe()
+
+	// A new event arrives before the poller's first tick; a live WS client
+	// subscribing now must sync the tail (delivering evt_0002 to sseSub) and
+	// attach at evt_0002 without receiving evt_0001 or evt_0002.
+	putTestEvent(t, entities, "evt_0002", "live.before.ws")
+	wsSub, tail, err := hub.subscribeLive(context.Background())
+	if err != nil {
+		t.Fatalf("subscribeLive: %v", err)
+	}
+	defer wsSub.Unsubscribe()
+	if tail != "evt_0002" {
+		t.Fatalf("tail = %q, want evt_0002", tail)
+	}
+
+	// Verify sseSub received evt_0002 (after ignoring or draining evt_0001).
+	gotSSE := make([]string, 0, 2)
+	for len(gotSSE) < 2 {
+		select {
+		case msg := <-sseSub.ch:
+			gotSSE = append(gotSSE, msg.event.ID)
+		case <-time.After(time.Second):
+			t.Fatalf("sseSub timed out waiting for events, got %v", gotSSE)
+		}
+	}
+	if gotSSE[0] != "evt_0001" || gotSSE[1] != "evt_0002" {
+		t.Fatalf("sseSub events = %v, want [evt_0001 evt_0002]", gotSSE)
+	}
+
+	// Subsequent poll with evt_0003 must deliver only evt_0003 to wsSub.
+	putTestEvent(t, entities, "evt_0003", "live.after.ws")
+	if !hub.pollOnce(context.Background()) {
+		t.Fatal("pollOnce returned false")
+	}
+	select {
+	case msg := <-wsSub.ch:
+		if msg.event.ID != "evt_0003" {
+			t.Fatalf("wsSub first event = %q, want evt_0003", msg.event.ID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("wsSub timed out waiting for evt_0003")
+	}
+}
+
 func BenchmarkEventHub50Clients(b *testing.B) {
 	const (
 		numSSE       = 25
