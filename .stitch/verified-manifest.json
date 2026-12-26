@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "1213b524e55eb06285318de63b5e014600cca342",
   "base_tree_sha": "98d84d56daed696dab7087c71da0e020cb56a135",
-  "diff_digest_sha256": "344799deb178ab37208a1e6b346b14184ae761d0f91b41390865600e791f843c",
+  "diff_digest_sha256": "d492b191c00e2c84455a21020fb0d51fdac06458f5be14d1714487e30e3559d1",
   "checks": [
     "check-domain-exports",
     "check-file-budgets",
@@ -45,7 +45,7 @@
     {
       "path": "internal/runtime/prepare.go",
       "status": "M",
-      "sha256": "46ddf0a7126ea2e9e1fe75d4cac0c2c187da6de2d310237db484b1da482f9fb3"
+      "sha256": "d79719f5120d4cf853f57617b655ac6e173a882e9c3a13577aa80557606eef60"
     },
     {
       "path": "internal/runtime/prepare_test.go",
@@ -60,7 +60,7 @@
     {
       "path": "internal/runtime/runner_test.go",
       "status": "M",
-      "sha256": "086c2e63193a9405c6bbc1743e91a69ff8674218e409519f91210d863ea9ba22"
+      "sha256": "2d235232fa3c39032ff57be1d14e5aaa9c39761ee4e706a9d8ab4b0ac1b682c8"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",

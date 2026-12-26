@@ -1031,11 +1031,11 @@ func TestAttemptRunnerPostCompletionCleanupErrorPreservesSuccess(t *testing.T) {
 		FenceToken:       7,
 		LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
 	}}
-	cleanupErr := errors.New("remove go-mod cache: permission denied")
+	errCleanup := errors.New("remove go-mod cache: permission denied")
 	prepare := func(_ context.Context, _ Attempt) (PreparedCommand, error) {
 		return PreparedCommand{
 			Argv:    []string{"sh", "-c", "exit 0"},
-			Cleanup: func() error { return cleanupErr },
+			Cleanup: func() error { return errCleanup },
 		}, nil
 	}
 	policy := runnerTestPolicy()
@@ -1075,8 +1075,8 @@ func TestAttemptRunnerPostCompletionCleanupErrorPreservesSuccess(t *testing.T) {
 	if runner.CleanupFailures() != 1 {
 		t.Fatalf("CleanupFailures=%d, want 1", runner.CleanupFailures())
 	}
-	if len(reported) != 1 || !errors.Is(reported[0], cleanupErr) {
-		t.Fatalf("reported cleanup errors=%v, want wrapped %v", reported, cleanupErr)
+	if len(reported) != 1 || !errors.Is(reported[0], errCleanup) {
+		t.Fatalf("reported cleanup errors=%v, want wrapped %v", reported, errCleanup)
 	}
 }
 
@@ -1089,11 +1089,11 @@ func TestAttemptRunnerPreCompletionCleanupErrorPropagatesWhenFenced(t *testing.T
 			LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli(),
 		},
 	}
-	cleanupErr := errors.New("cleanup failed before completion")
+	errCleanup := errors.New("cleanup failed before completion")
 	prepare := func(_ context.Context, _ Attempt) (PreparedCommand, error) {
 		return PreparedCommand{
 			Argv:    []string{"sh", "-c", "sleep 2"},
-			Cleanup: func() error { return cleanupErr },
+			Cleanup: func() error { return errCleanup },
 		}, nil
 	}
 	policy := runnerTestPolicy()
@@ -1121,8 +1121,8 @@ func TestAttemptRunnerPreCompletionCleanupErrorPropagatesWhenFenced(t *testing.T
 	if code != 125 {
 		t.Fatalf("exit=%d, want 125", code)
 	}
-	if !errors.Is(runErr, cleanupErr) {
-		t.Fatalf("runErr=%v, want wrapped %v when attempt never completed", runErr, cleanupErr)
+	if !errors.Is(runErr, errCleanup) {
+		t.Fatalf("runErr=%v, want wrapped %v when attempt never completed", runErr, errCleanup)
 	}
 	if runner.CleanupFailures() != 1 || len(reported) != 1 {
 		t.Fatalf("CleanupFailures=%d reported=%d, want 1/1", runner.CleanupFailures(), len(reported))

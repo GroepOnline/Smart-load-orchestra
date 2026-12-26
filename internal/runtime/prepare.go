@@ -32,7 +32,7 @@ type PreparedCommand struct {
 	Cleanup                 func() error
 }
 
-func cleanupPreparedCommand(cleanup func() error, completed *bool, onError func(error), runErr *error) {
+func cleanupPreparedCommand(cleanup func() error, completed *bool, onError func(error), errRun *error) {
 	if cleanup == nil {
 		return
 	}
@@ -40,15 +40,15 @@ func cleanupPreparedCommand(cleanup func() error, completed *bool, onError func(
 	if err == nil {
 		return
 	}
-	wrapped := fmt.Errorf("runtime: cleanup execution workspace: %w", err)
+	errCleanup := fmt.Errorf("runtime: cleanup execution workspace: %w", err)
 	if onError != nil {
-		onError(wrapped)
+		onError(errCleanup)
 	}
 	if completed != nil && *completed {
 		return
 	}
-	if runErr != nil && *runErr == nil {
-		*runErr = wrapped
+	if errRun != nil && *errRun == nil {
+		*errRun = errCleanup
 	}
 }
 
