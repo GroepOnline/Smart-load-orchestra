@@ -19,6 +19,9 @@ func TestRemoveAllWritablePreservesHardLinkedHostFileMode(t *testing.T) {
 	if err := os.WriteFile(hostFile, []byte("immutable\n"), 0o444); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(hostFile, 0o444); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = os.Chmod(hostFile, 0o600) })
 
 	workspace := filepath.Join(hostDir, "workspace")
