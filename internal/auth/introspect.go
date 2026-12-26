@@ -21,6 +21,13 @@ const (
 	IntrospectAuthMethodPost = "client_secret_post"
 )
 
+// Doer is the outbound HTTP contract this package consumes; callers must pass
+// a client from internal/httpclient.New so every request carries the
+// mandatory User-Agent header.
+type Doer interface {
+	Do(req *http.Request) (*http.Response, error)
+}
+
 // IntrospectorConfig carries the Class-B introspection settings plus the
 // Class-C limits the caller injects; no threshold is defaulted in code.
 type IntrospectorConfig struct {
@@ -49,6 +56,9 @@ type IntrospectorConfig struct {
 	// Headers are copied onto every introspection request, e.g. for custom
 	// headers. Authorization cannot be combined with ClientID.
 	Headers http.Header
+	// Denylist optionally enforces push-revoked subjects/JTIs/SIDs even when
+	// the introspection endpoint still reports a token as active.
+	Denylist *RevocationDenylist
 	// Now returns the current time; nil uses the system clock. Injected so
 	// tests can pin expiry validation.
 	Now func() time.Time
@@ -179,6 +189,8 @@ type introspectionResponse struct {
 	Scope    string `json:"scope"`
 	ClientID string `json:"client_id"`
 	Username string `json:"username"`
+	JTI      string `json:"jti"`
+	SID      string `json:"sid"`
 	Exp      int64  `json:"exp"`
 	Aud      any    `json:"aud"`
 }
@@ -188,31 +200,47 @@ type introspectionResponse struct {
 // caller can fail closed; an explicit active:false answer surfaces as
 // ErrTokenInactive.
 func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal, error) {
+	return i.introspect(ctx, token, nil)
+}
+
+func (i *Introspector) introspect(ctx context.Context, token string, extraDenylist *RevocationDenylist) (*Principal, error) {
 	ctx, cancel := context.WithTimeout(ctx, i.cfg.Timeout)
 	defer cancel()
-	req, err := i.buildRequest(ctx, token)
+	parsed, err := i.fetchIntrospection(ctx, token)
 	if err != nil {
 		return nil, err
 	}
+	return i.principalFromIntrospection(parsed, extraDenylist)
+}
+
+func (i *Introspector) fetchIntrospection(ctx context.Context, token string) (introspectionResponse, error) {
+	req, err := i.buildRequest(ctx, token)
+	if err != nil {
+		return introspectionResponse{}, err
+	}
 	res, err := i.cfg.Client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
+		return introspectionResponse{}, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return nil, fmt.Errorf("%w: endpoint answered %s", ErrIntrospectionUnavailable, res.Status)
+		return introspectionResponse{}, fmt.Errorf("%w: endpoint answered %s", ErrIntrospectionUnavailable, res.Status)
 	}
 	payload, err := io.ReadAll(io.LimitReader(res.Body, i.cfg.MaxBodyBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
+		return introspectionResponse{}, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, i.redactError(err))
 	}
 	if int64(len(payload)) > i.cfg.MaxBodyBytes {
-		return nil, fmt.Errorf("%w: response exceeds configured byte limit", ErrIntrospectionUnavailable)
+		return introspectionResponse{}, fmt.Errorf("%w: response exceeds configured byte limit", ErrIntrospectionUnavailable)
 	}
 	var parsed introspectionResponse
 	if err := json.Unmarshal(payload, &parsed); err != nil {
-		return nil, fmt.Errorf("%w: malformed response", ErrIntrospectionUnavailable)
+		return introspectionResponse{}, fmt.Errorf("%w: malformed response", ErrIntrospectionUnavailable)
 	}
+	return parsed, nil
+}
+
+func (i *Introspector) principalFromIntrospection(parsed introspectionResponse, extraDenylist *RevocationDenylist) (*Principal, error) {
 	if !parsed.Active {
 		return nil, ErrTokenInactive
 	}
@@ -228,6 +256,9 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 	if len(i.allowedAudiences) > 0 && !hasAllowedAudience(aud, i.allowedAudiences) {
 		return nil, fmt.Errorf("%w: introspection audience mismatch", ErrToken)
 	}
+	if i.isRevoked(extraDenylist, subject, parsed.JTI, parsed.SID) {
+		return nil, fmt.Errorf("%w: token or subject revoked", ErrTokenRevoked)
+	}
 	return &Principal{
 		Subject:   subject,
 		Scopes:    strings.Fields(parsed.Scope),
@@ -235,6 +266,23 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 		Method:    MethodIntrospection,
 		ExpiresAt: expiresAt,
 	}, nil
+}
+
+func (i *Introspector) isRevoked(extraDenylist *RevocationDenylist, subject, jti, sid string) bool {
+	if isIntrospectedTokenRevoked(i.cfg.Denylist, subject, jti, sid) {
+		return true
+	}
+	if extraDenylist == nil || extraDenylist == i.cfg.Denylist {
+		return false
+	}
+	return isIntrospectedTokenRevoked(extraDenylist, subject, jti, sid)
+}
+
+func isIntrospectedTokenRevoked(denylist *RevocationDenylist, subject, jti, sid string) bool {
+	if denylist == nil {
+		return false
+	}
+	return denylist.IsRevoked(subject, jti) || (sid != "" && denylist.IsRevoked("", sid))
 }
 
 // expiry converts the response "exp" claim, rejecting an already expired token.
@@ -299,8 +347,14 @@ func NewIntrospectingAuthenticator(intro *Introspector, local *Verifier) (*Intro
 
 // Authenticate implements Authenticator.
 func (a *IntrospectingAuthenticator) Authenticate(ctx context.Context, r *http.Request, token string) (*Principal, error) {
+	var introDenylist *RevocationDenylist
 	if a.intro != nil {
-		p, err := a.intro.Introspect(ctx, token)
+		introDenylist = a.intro.cfg.Denylist
+		var localDenylist *RevocationDenylist
+		if a.local != nil {
+			localDenylist = a.local.cfg.Denylist
+		}
+		p, err := a.intro.introspect(ctx, token, localDenylist)
 		switch {
 		case err == nil:
 			return p, nil
@@ -318,7 +372,7 @@ func (a *IntrospectingAuthenticator) Authenticate(ctx context.Context, r *http.R
 	if a.local == nil {
 		return nil, fmt.Errorf("%w: no verification mechanism configured", ErrToken)
 	}
-	return a.local.Verify(ctx, token, "")
+	return a.local.verify(ctx, token, "", introDenylist)
 }
 
 // isMutating reports whether the HTTP method may change server state and must

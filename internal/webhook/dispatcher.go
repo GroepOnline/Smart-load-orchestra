@@ -39,12 +39,13 @@ type Delivery struct {
 // Permanent failures return Retryable=false and are never queued. StatusCode
 // is 0 when no HTTP response was received.
 type Result struct {
-	DeliveryID   string
-	StatusCode   int
-	OK           bool
-	Retryable    bool
-	DeadLettered bool
-	Err          error
+	DeliveryID      string
+	StatusCode      int
+	OK              bool
+	Retryable       bool
+	DeadLettered    bool
+	ResponseSnippet string
+	Err             error
 }
 
 // replayCall is one in-flight Replay gate: concurrent callers wait on done
@@ -135,3 +136,19 @@ func isRetryableSetupError(err error) bool {
 // source: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/SPEC.md (bounded diagnostics)
 // checked: 2026-11-24
 const deadLetterSnippetBytes int64 = 4096
+
+// PingEventType is the canonical synthetic event type used for synchronous
+// outbound webhook verification probes.
+//
+// Class A protocol constant.
+// source: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/SPEC.md (outbound webhook test ping)
+// checked: 2026-12-25
+const PingEventType = "webhook.ping"
+
+// probeSnippetMaxBytes caps the upstream response body snippet returned in
+// synchronous probe diagnostics.
+//
+// Class A protocol constant.
+// source: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/SPEC.md (bounded probe diagnostics)
+// checked: 2026-12-25
+const probeSnippetMaxBytes = 512
