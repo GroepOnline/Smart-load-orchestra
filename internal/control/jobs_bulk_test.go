@@ -125,6 +125,20 @@ func TestBulkJobValidationRejectsInvalidSelectors(t *testing.T) {
 			}
 		})
 	}
+
+	// Positive boundary: exact rune limit using 2-byte UTF-8 characters (1024 bytes > 512)
+	// must be accepted, proving rune-based rather than byte-based length enforcement.
+	maxUTF8Reason := strings.Repeat("é", maxBulkJobReasonLen)
+	report, err := h.svc.BulkCancelJobs(ctx, MutateOptions{IdempotencyKey: "k-utf8-exact", DryRun: true}, BulkJobRequest{
+		JobIDs: []string{id1},
+		Reason: maxUTF8Reason,
+	})
+	if err != nil {
+		t.Fatalf("exact rune-limit multibyte reason rejected: %v", err)
+	}
+	if report.Reason != maxUTF8Reason {
+		t.Fatalf("report.Reason len=%d runes; want %d", len([]rune(report.Reason)), maxBulkJobReasonLen)
+	}
 }
 
 func TestBulkCancelJobsByIDsPartialFailuresAndIdempotentReplay(t *testing.T) {

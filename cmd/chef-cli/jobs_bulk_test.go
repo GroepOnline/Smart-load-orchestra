@@ -207,7 +207,7 @@ func TestJobBulkValidationRefusesUnsafeOrInvalidInvocations(t *testing.T) {
 		},
 		{
 			args: []string{"job", "cancel", "--ids", "../bad", "--endpoint", noRequestServer.URL},
-			want: "job id",
+			want: `invalid job id "../bad"`,
 		},
 		{
 			args: []string{"job", "cancel", "--ids", "job_01", "--reason", strings.Repeat("é", 513), "--endpoint", noRequestServer.URL},
