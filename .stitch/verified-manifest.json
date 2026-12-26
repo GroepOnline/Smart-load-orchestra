@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "33c2babe3722ce7c877ad7f4ef19222ad9574bd8",
   "base_tree_sha": "68b0bf99df4912426cee338f98e45aca619b0192",
-  "diff_digest_sha256": "7a72abd866c79d543156e1f2ab29b7fc12cd570eabbf861e361b6712aa7b8b46",
+  "diff_digest_sha256": "fabc66a547ac5196c0f74efc598822f2c4850acdce0229b473465cc99d5992ae",
   "checks": [
     "verify-gate"
   ],
@@ -46,6 +46,11 @@
       "path": "docs/runbooks/operator-cli.md",
       "status": "M",
       "sha256": "c70c63b5c57cc94f93c9ae2b70ea91279cbc22bd9cd411cb92ba62e1ec070d51"
+    },
+    {
+      "path": "internal/runtime/node_test.go",
+      "status": "M",
+      "sha256": "ceaa332fbbb8eadcfcbf05ad26f1bbc08f85345ca633bc7f611672d8f7ed391e"
     }
   ],
   "proof_artifacts": [

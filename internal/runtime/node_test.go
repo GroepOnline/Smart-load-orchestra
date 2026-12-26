@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -809,35 +810,37 @@ func TestValidatePathID(t *testing.T) {
 // times out after its share so every endpoint is tried without multiplying the
 // total wait past the shared RequestTimeout budget.
 func TestNodeClientFallbackSharesTimeoutBudget(t *testing.T) {
-	const bound = 150 * time.Millisecond
-	c, err := NewNodeClient(NodeClientConfig{
-		Endpoints:        []string{"https://a.example", "https://b.example", "https://c.example"},
-		SystemID:         "sys_01",
-		Token:            "tok",
-		Version:          "1.0.0",
-		MaxResponseBytes: testNodeResponseBytes,
-		RequestTimeout:   bound,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := &scriptedDoer{fn: func(_ int, req *http.Request) (*http.Response, error) {
-		<-req.Context().Done()
-		return nil, req.Context().Err()
-	}}
-	c.client = d
+	synctest.Test(t, func(t *testing.T) {
+		const bound = 150 * time.Millisecond
+		c, err := NewNodeClient(NodeClientConfig{
+			Endpoints:        []string{"https://a.example", "https://b.example", "https://c.example"},
+			SystemID:         "sys_01",
+			Token:            "tok",
+			Version:          "1.0.0",
+			MaxResponseBytes: testNodeResponseBytes,
+			RequestTimeout:   bound,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := &scriptedDoer{fn: func(_ int, req *http.Request) (*http.Response, error) {
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}}
+		c.client = d
 
-	start := time.Now()
-	if err := c.Heartbeat(context.Background(), validHeartbeat()); err == nil {
-		t.Fatal("stalled endpoints reported success")
-	}
-	elapsed := time.Since(start)
-	if hosts, _, calls := d.seen(); calls != 3 || len(hosts) != 3 {
-		t.Fatalf("%d endpoint attempts (%v); want all 3 endpoints tried within the shared budget", calls, hosts)
-	}
-	if elapsed > 3*bound {
-		t.Fatalf("call took %v; want the shared %v budget to bound the fallback", elapsed, bound)
-	}
+		start := time.Now()
+		if err := c.Heartbeat(context.Background(), validHeartbeat()); err == nil {
+			t.Fatal("stalled endpoints reported success")
+		}
+		elapsed := time.Since(start)
+		if hosts, _, calls := d.seen(); calls != 3 || len(hosts) != 3 {
+			t.Fatalf("%d endpoint attempts (%v); want all 3 endpoints tried within the shared budget", calls, hosts)
+		}
+		if elapsed > 3*bound {
+			t.Fatalf("call took %v; want the shared %v budget to bound the fallback", elapsed, bound)
+		}
+	})
 }
 
 func TestNodeClientStalledPrimaryFailsOverToSecondary(t *testing.T) {
