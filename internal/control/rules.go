@@ -96,20 +96,29 @@ func (s *Service) validateRuleOrderIDs(ctx context.Context, ids []string) error 
 	if ids == nil {
 		return unprocessable(ErrCodeUnprocessable, "rule_ids must be present", nil)
 	}
-	seen := make(map[string]bool, len(ids))
+	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		if err := domain.ValidateEntityID(domain.KindRule, id); err != nil {
 			return unprocessable(ErrCodeUnprocessable, err.Error(), err)
 		}
-		if seen[id] {
+		if _, dup := seen[id]; dup {
 			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("duplicate rule_id %q", id), nil)
 		}
-		seen[id] = true
-		if _, _, err := s.deps.Entities.Load(ctx, domain.KindRule, id); err != nil {
-			if errors.Is(err, redisstore.ErrNotFound) {
-				return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("unknown rule_id %q", id), err)
-			}
-			return translateError(err)
+		seen[id] = struct{}{}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	loaded, err := s.deps.Aux.LoadRulesBatch(ctx, ids)
+	if err != nil {
+		return translateError(err)
+	}
+	if len(loaded) != len(ids) {
+		return fmt.Errorf("control: unexpected batch rule load count %d for %d ids", len(loaded), len(ids))
+	}
+	for i, entry := range loaded {
+		if !entry.Found {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("unknown rule_id %q", ids[i]), redisstore.ErrNotFound)
 		}
 	}
 	return nil
@@ -356,16 +365,9 @@ func (s *Service) recoverDecisionTrace(ctx context.Context, opts MutateOptions, 
 	return idemOutcome[domain.DecisionTrace]{Value: existing, Revision: rev, Status: 200}, true, nil
 }
 
-func (s *Service) createDecisionTrace(ctx context.Context, raw json.RawMessage) error {
+func (s *Service) persistDecisionTrace(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, raw json.RawMessage, jobID string) error {
 	if err := s.deps.Entities.Create(ctx, domain.KindDecisionTrace, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
-	}
-	return nil
-}
-
-func (s *Service) persistDecisionTrace(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, raw json.RawMessage, jobID string) error {
-	if err := s.createDecisionTrace(ctx, raw); err != nil {
-		return err
 	}
 	return s.emitDecisionTraceEvent(ctx, opts, traceID, trace, jobID)
 }
@@ -568,18 +570,16 @@ func toDomainTrace(traceID, jobID string, tr ilb.DecisionTrace, now time.Time) d
 		v := tr.ToSystemID
 		toPtr = &v
 	}
-	cands := make([]domain.TraceCandidate, 0, len(tr.Candidates))
-	for _, c := range tr.Candidates {
+	cands := make([]domain.TraceCandidate, len(tr.Candidates))
+	for i, c := range tr.Candidates {
 		rejs := c.RejectionReasons
 		if rejs == nil {
 			rejs = []string{}
 		}
-		cands = append(cands, domain.TraceCandidate{
-			SystemID:         c.SystemID,
-			ScoreMicro:       c.ScoreMicro,
-			Subscores:        c.Subscores.Map(),
-			RejectionReasons: rejs,
-		})
+		cands[i] = domain.TraceCandidate{
+			SystemID: c.SystemID, ScoreMicro: c.ScoreMicro,
+			Subscores: c.Subscores.Map(), RejectionReasons: rejs,
+		}
 	}
 	return domain.DecisionTrace{
 		Envelope: domain.Envelope{
