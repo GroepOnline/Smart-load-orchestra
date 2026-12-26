@@ -266,7 +266,7 @@ func TestOCIPublishStepWithStubbedDocker(t *testing.T) {
 set -euo pipefail
 printf '%s\n' "$*" >> "$DOCKER_CALLS_LOG"
 case "${1:-} ${2:-} ${3:-}" in
-  "login ghcr.io "*|"logout ghcr.io "*) exit 0 ;;
+  "login ghcr.io "*|"logout ghcr.io "*) cat >/dev/null; exit 0 ;;
   "buildx inspect "*) exit 1 ;;
   "buildx create "*|"buildx use "*|"buildx rm "*) exit 0 ;;
   "buildx imagetools create") exit 0 ;;
@@ -399,6 +399,32 @@ exit 99
 	})
 	if rc == 0 || !strings.Contains(out, "failed to inspect OCI tag") || len(outputs) != 0 {
 		t.Fatalf("expected fail-closed on 503: rc=%d outputs=%v out=%s", rc, outputs, out)
+	}
+}
+
+func TestOCIPublishScriptAvoidsPipefailSIGPIPE(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	releaseDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/release.yml"))
+	publishStep := workflowStepByID(
+		t,
+		releaseDoc["jobs"].(map[string]any)["publish-oci-image"].(map[string]any),
+		"oci_publish",
+	)
+	script := publishStep["run"].(string)
+	for _, forbidden := range []string{
+		`printf '%s' "$GH_TOKEN" | docker login`,
+		`printf '%s' "$inspect_err" | grep -Eiq`,
+	} {
+		if strings.Contains(script, forbidden) {
+			t.Errorf("oci_publish still uses a printf pipe that can SIGPIPE under pipefail: %s", forbidden)
+		}
+	}
+	if !strings.Contains(script, `docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"`) {
+		t.Error("oci_publish must feed docker login from a here-string")
+	}
+	if !strings.Contains(script, `grep -Eiq 'not found|manifest unknown|(^|[^0-9])404([^0-9]|$)' <<<"$inspect_err"`) {
+		t.Error("oci_publish must match inspect errors from a here-string")
 	}
 }
 
