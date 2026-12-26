@@ -1,0 +1,16 @@
+.github/workflows/sync-linear-notion.yml
+  h_1ef368c051bbc1 14-15,36-38,40,63-72,90,106
+tools/cmd/slo-tool/workflow_contract_test.go
+  h_1ef368c051bbc1 555-576
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "30966efd2d140d6f6426927f341d6235617cab28",
+  "prompts": {},
+  "humans": {
+    "h_1ef368c051bbc1": {
+      "author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
