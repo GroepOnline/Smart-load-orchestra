@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Enforces local/CI tooling hygiene so recurring PR review issues are caught before push:
-#   1. All tracked tools/*.sh and scripts/*.sh have executable mode 100755.
+#   1. All tracked *.sh scripts have executable mode 100755.
 #   2. No GitHub Actions workflow grants top-level write permissions (parsed YAML).
 #   3. Required linters (shellcheck, actionlint) are installed and pass.
 set -euo pipefail
@@ -10,7 +10,7 @@ cd "$repo_root" || exit 1
 
 failures=0
 
-# 1. Validate executable bits (100755) on tracked shell scripts in tools/ and scripts/.
+# 1. Validate executable bits (100755) on all tracked shell scripts.
 while IFS=$'\t' read -r meta path; do
   [ -n "${path:-}" ] || continue
   [ -e "$path" ] || continue
@@ -22,7 +22,7 @@ while IFS=$'\t' read -r meta path; do
     echo "FAIL: $path is not executable on disk (run chmod +x $path)" >&2
     failures=1
   fi
-done < <(git ls-files -s -- 'tools/*.sh' 'scripts/*.sh')
+done < <(git ls-files -s -- '*.sh')
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tool_repo_root="$(cd "$script_dir/.." && pwd)"
@@ -83,7 +83,7 @@ if command -v shellcheck >/dev/null 2>&1; then
   while IFS= read -r -d '' f; do
     [ -e "$f" ] || continue
     sh_files+=("$f")
-  done < <(git ls-files -z -- 'tools/*.sh' 'scripts/*.sh')
+  done < <(git ls-files -z -- '*.sh')
   if (( ${#sh_files[@]} > 0 )); then
     if ! shellcheck "${sh_files[@]}"; then
       failures=1
