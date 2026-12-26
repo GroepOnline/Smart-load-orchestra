@@ -281,7 +281,7 @@ func TestRunnerArtifactUploadAndTelemetryDownloadE2E(t *testing.T) {
 	attRaw, _ := json.Marshal(domain.Attempt{Envelope: domain.Envelope{ID: attID, SchemaVersion: env.SchemaVersion, Revision: 1, CreatedAt: now, UpdatedAt: now}, JobID: jobID, SystemID: sysID, State: domain.AttemptSucceeded})
 
 	telSvc, err := telemetryapi.NewService(telemetryapi.Config{
-		PageLimit: 10, TicketTTL: time.Minute, TicketTenant: tenantID,
+		PageLimit: 10, MaxFilteredEventScanBatches: 10, TicketTTL: time.Minute, TicketTenant: tenantID,
 		StreamPollInterval: time.Second, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 4096,
 	}, telemetryapi.Dependencies{
 		Entities:          &e2eArtifactEntities{items: map[string]string{"system/" + sysID: string(sysRaw), "job/" + jobID: string(jobRaw), "attempt/" + attID: string(attRaw)}},
