@@ -60,9 +60,11 @@ func (s *OAuthTokenSource) ExchangeToken(ctx context.Context, req TokenExchangeR
 	if subjectToken == "" {
 		return TokenExchangeResult{}, errors.New("auth: token exchange requires subject_token")
 	}
-	res, nonce, err := s.doTokenExchange(ctx, req, "")
+	exchangeCtx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	res, nonce, err := s.doTokenExchange(exchangeCtx, req, "")
 	if err != nil && nonce != "" && s.dpopSigner != nil {
-		res, _, err = s.doTokenExchange(ctx, req, nonce)
+		res, _, err = s.doTokenExchange(exchangeCtx, req, nonce)
 	}
 	return res, err
 }

@@ -195,6 +195,35 @@ func TestNormalizeDPoPHTUStripsUserinfo(t *testing.T) {
 	}
 }
 
+func TestExchangeTokenHonorsTimeoutOnHangingServer(t *testing.T) {
+	unblock := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-unblock:
+		}
+	}))
+	defer srv.Close()
+	defer close(unblock)
+
+	src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+		TokenURL:     srv.URL + "/oauth/token",
+		ClientID:     "svc-orchestra",
+		ClientSecret: "secret-123",
+		Timeout:      50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewOAuthTokenSource: %v", err)
+	}
+	start := time.Now()
+	if _, err := src.ExchangeToken(context.Background(), TokenExchangeRequest{SubjectToken: "sub-tok"}); err == nil {
+		t.Fatal("expected timeout error from hanging token endpoint, got nil")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("ExchangeToken did not honor configured timeout: took %v", elapsed)
+	}
+}
+
 func TestExchangeTokenRejectsOverflowExpiresIn(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
