@@ -130,16 +130,18 @@ func (s *SessionStore) Save(rec SessionRecord) error {
 	rec.Resource = normKey.Resource
 	rec.ClientID = normKey.ClientID
 
-	sf, err := s.readFile()
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if sf.Sessions == nil {
-		sf.Sessions = make(map[string]SessionRecord)
-	}
-	sf.Version = sessionFileVersion
-	sf.Sessions[normKey.MapKey()] = rec
-	return s.writeFileAtomic(sf)
+	return s.withLock(func() error {
+		sf, err := s.readFile()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if sf.Sessions == nil {
+			sf.Sessions = make(map[string]SessionRecord)
+		}
+		sf.Version = sessionFileVersion
+		sf.Sessions[normKey.MapKey()] = rec
+		return s.writeFileAtomic(sf)
+	})
 }
 
 // Delete removes the cached session matching key. When the last session entry
@@ -148,21 +150,48 @@ func (s *SessionStore) Delete(key SessionKey) error {
 	if strings.TrimSpace(s.Path) == "" {
 		return errors.New("auth: session store path is required")
 	}
-	sf, err := s.readFile()
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+	return s.withLock(func() error {
+		sf, err := s.readFile()
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		delete(sf.Sessions, key.MapKey())
+		if len(sf.Sessions) == 0 {
+			if rmErr := os.Remove(s.Path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				return fmt.Errorf("auth: remove session file: %w", rmErr)
+			}
 			return nil
 		}
-		return err
+		return s.writeFileAtomic(sf)
+	})
+}
+
+func (s *SessionStore) withLock(fn func() error) error {
+	dir := filepath.Dir(s.Path)
+	if err := os.MkdirAll(dir, sessionDirPerm); err != nil {
+		return fmt.Errorf("auth: create session directory: %w", err)
 	}
-	delete(sf.Sessions, key.MapKey())
-	if len(sf.Sessions) == 0 {
-		if rmErr := os.Remove(s.Path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-			return fmt.Errorf("auth: remove session file: %w", rmErr)
-		}
-		return nil
+	lockPath := s.Path + ".lock"
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, sessionFilePerm)
+	if err != nil {
+		return fmt.Errorf("auth: open session lockfile: %w", err)
 	}
-	return s.writeFileAtomic(sf)
+	if err := lockFile.Chmod(sessionFilePerm); err != nil {
+		_ = lockFile.Close()
+		return fmt.Errorf("auth: chmod session lockfile: %w", err)
+	}
+	if err := lockSessionFile(lockFile); err != nil {
+		_ = lockFile.Close()
+		return fmt.Errorf("auth: lock session file: %w", err)
+	}
+	defer func() {
+		_ = unlockSessionFile(lockFile)
+		_ = lockFile.Close()
+	}()
+	return fn()
 }
 
 func (s *SessionStore) readFile() (sessionFile, error) {

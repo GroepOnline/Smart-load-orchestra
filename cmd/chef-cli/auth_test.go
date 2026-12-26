@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -416,3 +417,56 @@ func TestCLIAuthHelpAndSubcommandErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectAuthStatusValidatesM2MEnv(t *testing.T) {
+	isolateAuthEnv(t)
+	key := resolveInteractiveSessionKey("", "", "")
+
+	// CHEF_AUTH_TOKEN_URL set without credentials must report authenticated=false.
+	t.Setenv(auth.EnvAuthTokenURL, "https://auth.example.invalid/oauth/token")
+	rep := collectAuthStatus(key)
+	if rep.Source != "oauth_m2m_env" || rep.Authenticated {
+		t.Fatalf("incomplete M2M env report = %+v; want source=oauth_m2m_env authenticated=false", rep)
+	}
+
+	// With valid client credentials, collectAuthStatus reports authenticated=true.
+	t.Setenv(auth.EnvAuthClientID, "svc-cli")
+	t.Setenv(auth.EnvAuthClientSecret, "top-secret")
+	rep = collectAuthStatus(key)
+	if rep.Source != "oauth_m2m_env" || !rep.Authenticated {
+		t.Fatalf("valid M2M env report = %+v; want source=oauth_m2m_env authenticated=true", rep)
+	}
+}
+
+func TestExecuteLoginFlowPreservesBrowserOpenErrorChain(t *testing.T) {
+	isolateAuthEnv(t)
+	sentinel := errors.New("xdg-open missing")
+	prevOpener := browserOpener
+	prevHeadless := headlessCheck
+	browserOpener = func(string) error { return sentinel }
+	headlessCheck = func() bool { return false }
+	t.Cleanup(func() {
+		browserOpener = prevOpener
+		headlessCheck = prevHeadless
+	})
+
+	hc, err := newOAuthHTTPClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := auth.AuthorizationServerMetadata{
+		Issuer:                        "https://auth.example.invalid",
+		AuthorizationEndpoint:         "https://auth.example.invalid/authorize",
+		TokenEndpoint:                 "https://auth.example.invalid/oauth/token",
+		CodeChallengeMethodsSupported: []string{"S256"},
+	}
+	_, err = executeLoginFlow(context.Background(), loginOptions{
+		issuer:   meta.Issuer,
+		resource: auth.DefaultAuthResource,
+		clientID: "chef-cli",
+	}, meta, hc, io.Discard)
+	if !errors.Is(err, errBrowserLaunchFailed) || !errors.Is(err, sentinel) {
+		t.Fatalf("executeLoginFlow err = %v; want wrapped errBrowserLaunchFailed and sentinel", err)
+	}
+}
+

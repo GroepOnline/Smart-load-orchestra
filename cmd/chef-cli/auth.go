@@ -123,7 +123,7 @@ func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io
 	if err != nil {
 		return err
 	}
-	meta, err := auth.DiscoverAuthorizationServer(loginCtx, opts.issuer, hc)
+	meta, err := auth.DiscoverAuthorizationServer(loginCtx, auth.DiscoveryConfig{Issuer: opts.issuer, Component: "cli", Version: cliVersion(), Client: hc})
 	if err != nil {
 		return err
 	}
@@ -331,7 +331,7 @@ func revokeSessionBestEffort(ctx context.Context, rec auth.SessionRecord, stderr
 	}
 	endpoint := strings.TrimSpace(rec.RevocationEndpoint)
 	if endpoint == "" && rec.Issuer != "" {
-		if meta, discErr := auth.DiscoverAuthorizationServer(ctx, rec.Issuer, hc); discErr == nil {
+		if meta, discErr := auth.DiscoverAuthorizationServer(ctx, auth.DiscoveryConfig{Issuer: rec.Issuer, Component: "cli", Version: cliVersion(), Client: hc}); discErr == nil {
 			endpoint = strings.TrimSpace(meta.RevocationEndpoint)
 		}
 	}
@@ -347,7 +347,7 @@ func revokeSessionBestEffort(ctx context.Context, rec auth.SessionRecord, stderr
 		if tok == "" {
 			continue
 		}
-		if err := auth.RevokeToken(ctx, endpoint, rec.ClientID, tok, hint, hc); err != nil {
+		if err := auth.RevokeToken(ctx, auth.RevokeConfig{Endpoint: endpoint, ClientID: rec.ClientID, Token: tok, TokenTypeHint: hint, Component: "cli", Version: cliVersion(), Client: hc}); err != nil {
 			_, _ = fmt.Fprintf(stderr, "warning: best-effort %s revocation failed: %v\n", hint, err)
 			continue
 		}
@@ -402,9 +402,10 @@ func authStatusCmd(_ context.Context, args []string, _ io.Reader, stdout, stderr
 
 func collectAuthStatus(key auth.SessionKey) authStatusReport {
 	if strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)) != "" {
+		_, err := auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{Component: "cli", Version: cliVersion()})
 		return authStatusReport{
 			Source:        "oauth_m2m_env",
-			Authenticated: true,
+			Authenticated: err == nil,
 			ClientID:      strings.TrimSpace(os.Getenv(auth.EnvAuthClientID)),
 			Resource:      strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
 			Scope:         strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),

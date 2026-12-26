@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -32,6 +33,27 @@ const (
 	defaultOAuthHTTPTimeout     = 15 * time.Second
 )
 
+var oauthRequestTimeout = defaultOAuthHTTPTimeout
+
+// DiscoveryConfig configures an RFC 8414 authorization server metadata request.
+type DiscoveryConfig struct {
+	Issuer    string
+	Component string
+	Version   string
+	Client    Doer
+}
+
+// RevokeConfig configures an RFC 7009 public-client token revocation request.
+type RevokeConfig struct {
+	Endpoint      string
+	ClientID      string
+	Token         string
+	TokenTypeHint string
+	Component     string
+	Version       string
+	Client        Doer
+}
+
 // AuthorizationServerMetadata holds the RFC 8414 discovery metadata needed for
 // interactive OAuth 2.1 PKCE, RFC 8628 device flow, and RFC 7009 revocation.
 type AuthorizationServerMetadata struct {
@@ -43,23 +65,21 @@ type AuthorizationServerMetadata struct {
 	CodeChallengeMethodsSupported []string `json:"code_challenge_methods_supported,omitempty"`
 }
 
-// DiscoverAuthorizationServer fetches RFC 8414 metadata from
-// <issuer>/.well-known/oauth-authorization-server without following redirects.
-func DiscoverAuthorizationServer(ctx context.Context, issuer string, client Doer) (AuthorizationServerMetadata, error) {
-	normalizedIssuer, err := normalizeOAuthURL(issuer, "issuer")
+// DiscoverAuthorizationServer fetches RFC 8414 metadata using §3.1 well-known
+// path insertion without following redirects.
+func DiscoverAuthorizationServer(ctx context.Context, cfg DiscoveryConfig) (AuthorizationServerMetadata, error) {
+	issuerURL, normalizedIssuer, err := parseOAuthURL(cfg.Issuer, "issuer")
 	if err != nil {
 		return AuthorizationServerMetadata{}, err
 	}
-	doer, err := resolveNoRedirectClient(client, "cli", "dev")
+	doer, err := resolveNoRedirectClient(cfg.Client, cfg.Component, cfg.Version)
 	if err != nil {
 		return AuthorizationServerMetadata{}, err
 	}
-	discoveryURL, err := buildOAuthDiscoveryURL(normalizedIssuer)
-	if err != nil {
-		return AuthorizationServerMetadata{}, err
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, defaultOAuthHTTPTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, oauthHTTPTimeout())
 	defer cancel()
+
+	discoveryURL := buildDiscoveryURL(issuerURL)
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, discoveryURL, nil)
 	if err != nil {
 		return AuthorizationServerMetadata{}, fmt.Errorf("auth: build discovery request: %w", err)
@@ -82,16 +102,41 @@ func DiscoverAuthorizationServer(ctx context.Context, issuer string, client Doer
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return AuthorizationServerMetadata{}, fmt.Errorf("auth: discovery endpoint returned HTTP %d", res.StatusCode)
 	}
-	return parseDiscoveryMetadata(normalizedIssuer, raw)
+	return parseDiscoveryMetadata(issuerURL, normalizedIssuer, raw)
 }
 
-func parseDiscoveryMetadata(expectedIssuer string, raw []byte) (AuthorizationServerMetadata, error) {
+func buildDiscoveryURL(issuerURL *url.URL) string {
+	u := *issuerURL
+	issuerPath := strings.TrimRight(u.Path, "/")
+	if issuerPath == "" {
+		u.Path = oauthDiscoveryWellKnownPath
+		u.RawPath = ""
+	} else {
+		if !strings.HasPrefix(issuerPath, "/") {
+			issuerPath = "/" + issuerPath
+		}
+		u.Path = oauthDiscoveryWellKnownPath + issuerPath
+		if rawPath := strings.TrimRight(u.RawPath, "/"); rawPath != "" {
+			if !strings.HasPrefix(rawPath, "/") {
+				rawPath = "/" + rawPath
+			}
+			u.RawPath = oauthDiscoveryWellKnownPath + rawPath
+		} else {
+			u.RawPath = ""
+		}
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
+func parseDiscoveryMetadata(expectedIssuerURL *url.URL, expectedIssuer string, raw []byte) (AuthorizationServerMetadata, error) {
 	var meta AuthorizationServerMetadata
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		return AuthorizationServerMetadata{}, errors.New("auth: malformed oauth discovery metadata")
 	}
 	if strings.TrimSpace(meta.Issuer) == "" {
-		return AuthorizationServerMetadata{}, errors.New("auth: oauth discovery metadata missing required issuer claim")
+		return AuthorizationServerMetadata{}, errors.New("auth: oauth discovery metadata missing required issuer")
 	}
 	gotIssuer, err := normalizeOAuthURL(meta.Issuer, "discovered issuer")
 	if err != nil {
@@ -101,16 +146,16 @@ func parseDiscoveryMetadata(expectedIssuer string, raw []byte) (AuthorizationSer
 		return AuthorizationServerMetadata{}, fmt.Errorf("auth: discovered issuer %q does not match %q", gotIssuer, expectedIssuer)
 	}
 	meta.Issuer = gotIssuer
-	if err := validateOptionalOAuthURL(meta.TokenEndpoint, "token_endpoint", true); err != nil {
+	if err := validateDiscoveredEndpointURL(meta.TokenEndpoint, "token_endpoint", true, expectedIssuerURL); err != nil {
 		return AuthorizationServerMetadata{}, err
 	}
-	if err := validateOptionalOAuthURL(meta.AuthorizationEndpoint, "authorization_endpoint", false); err != nil {
+	if err := validateDiscoveredEndpointURL(meta.AuthorizationEndpoint, "authorization_endpoint", false, expectedIssuerURL); err != nil {
 		return AuthorizationServerMetadata{}, err
 	}
-	if err := validateOptionalOAuthURL(meta.DeviceAuthorizationEndpoint, "device_authorization_endpoint", false); err != nil {
+	if err := validateDiscoveredEndpointURL(meta.DeviceAuthorizationEndpoint, "device_authorization_endpoint", false, expectedIssuerURL); err != nil {
 		return AuthorizationServerMetadata{}, err
 	}
-	if err := validateOptionalOAuthURL(meta.RevocationEndpoint, "revocation_endpoint", false); err != nil {
+	if err := validateDiscoveredEndpointURL(meta.RevocationEndpoint, "revocation_endpoint", false, expectedIssuerURL); err != nil {
 		return AuthorizationServerMetadata{}, err
 	}
 	return meta, nil
@@ -118,25 +163,25 @@ func parseDiscoveryMetadata(expectedIssuer string, raw []byte) (AuthorizationSer
 
 // RevokeToken sends a best-effort RFC 7009 token revocation request for a
 // public native client without following redirects or leaking the token.
-func RevokeToken(ctx context.Context, revocationEndpoint, clientID, token, tokenTypeHint string, client Doer) error {
-	if strings.TrimSpace(token) == "" {
+func RevokeToken(ctx context.Context, cfg RevokeConfig) error {
+	if strings.TrimSpace(cfg.Token) == "" {
 		return nil
 	}
-	if err := validateOptionalOAuthURL(revocationEndpoint, "revocation_endpoint", true); err != nil {
+	if err := validateOptionalOAuthURL(cfg.Endpoint, "revocation_endpoint", true); err != nil {
 		return err
 	}
-	doer, err := resolveNoRedirectClient(client, "cli", "dev")
+	doer, err := resolveNoRedirectClient(cfg.Client, cfg.Component, cfg.Version)
 	if err != nil {
 		return err
 	}
-	form := url.Values{"token": {token}}
-	if cid := strings.TrimSpace(clientID); cid != "" {
+	form := url.Values{"token": {cfg.Token}}
+	if cid := strings.TrimSpace(cfg.ClientID); cid != "" {
 		form.Set("client_id", cid)
 	}
-	if hint := strings.TrimSpace(tokenTypeHint); hint != "" {
+	if hint := strings.TrimSpace(cfg.TokenTypeHint); hint != "" {
 		form.Set("token_type_hint", hint)
 	}
-	statusCode, _, err := postOAuthForm(ctx, doer, revocationEndpoint, form, defaultOAuthMaxBodyBytes, token)
+	statusCode, _, err := postOAuthForm(ctx, doer, cfg.Endpoint, form, defaultOAuthMaxBodyBytes, cfg.Token)
 	if err != nil {
 		return err
 	}
@@ -144,6 +189,13 @@ func RevokeToken(ctx context.Context, revocationEndpoint, clientID, token, token
 		return fmt.Errorf("auth: revocation endpoint returned HTTP %d", statusCode)
 	}
 	return nil
+}
+
+func oauthHTTPTimeout() time.Duration {
+	if oauthRequestTimeout > 0 {
+		return oauthRequestTimeout
+	}
+	return defaultOAuthHTTPTimeout
 }
 
 func resolveNoRedirectClient(client Doer, component, version string) (Doer, error) {
@@ -162,22 +214,91 @@ func resolveNoRedirectClient(client Doer, component, version string) (Doer, erro
 	if err != nil {
 		return nil, err
 	}
+	hc.Timeout = oauthHTTPTimeout()
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
 	return hc, nil
 }
 
-func normalizeOAuthURL(raw, field string) (string, error) {
+func parseOAuthURL(raw, field string) (*url.URL, string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", fmt.Errorf("auth: %s is required", field)
+		return nil, "", fmt.Errorf("auth: %s is required", field)
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return "", fmt.Errorf("auth: %s must be a valid http(s) URL without userinfo", field)
+		return nil, "", fmt.Errorf("auth: %s must be a valid http(s) URL without userinfo", field)
 	}
-	return strings.TrimRight(trimmed, "/"), nil
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.ContainsAny(trimmed, "?#") {
+		return nil, "", fmt.Errorf("auth: %s must not contain query or fragment", field)
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "" {
+		return nil, "", fmt.Errorf("auth: %s must include a valid host", field)
+	}
+	loopback, err := validateOAuthHost(host, field)
+	if err != nil {
+		return nil, "", err
+	}
+	if parsed.Scheme == "http" && !loopback {
+		return nil, "", fmt.Errorf("auth: %s must use https for non-loopback hosts", field)
+	}
+	return parsed, strings.TrimRight(trimmed, "/"), nil
+}
+
+func validateOAuthHost(host, field string) (bool, error) {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true, nil
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false, nil
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() {
+		return true, nil
+	}
+	if addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() || addr.IsMulticast() {
+		return false, fmt.Errorf("auth: %s must not target private or link-local IP addresses", field)
+	}
+	return false, nil
+}
+
+func normalizeOAuthURL(raw, field string) (string, error) {
+	_, normalized, err := parseOAuthURL(raw, field)
+	return normalized, err
+}
+
+func oauthOrigin(u *url.URL) string {
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		if scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return scheme + "://" + host + ":" + port
+}
+
+func validateDiscoveredEndpointURL(raw, field string, required bool, issuerURL *url.URL) error {
+	if strings.TrimSpace(raw) == "" {
+		if required {
+			return fmt.Errorf("auth: %s is required", field)
+		}
+		return nil
+	}
+	u, _, err := parseOAuthURL(raw, field)
+	if err != nil {
+		return err
+	}
+	if oauthOrigin(u) != oauthOrigin(issuerURL) {
+		return fmt.Errorf("auth: %s origin %q does not match issuer origin %q", field, oauthOrigin(u), oauthOrigin(issuerURL))
+	}
+	return nil
 }
 
 func validateOptionalOAuthURL(raw, field string, required bool) error {
@@ -206,7 +327,10 @@ func readBoundedBody(r io.Reader, maxBytes int64) ([]byte, error) {
 }
 
 func postOAuthForm(ctx context.Context, doer Doer, endpoint string, form url.Values, maxBody int64, secrets ...string) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	reqCtx, cancel := context.WithTimeout(ctx, oauthHTTPTimeout())
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return 0, nil, fmt.Errorf("auth: build oauth request: %s", redactValues(err.Error(), secrets...))
 	}
@@ -270,18 +394,4 @@ func parseInteractiveTokenResponse(statusCode int, raw []byte, secrets ...string
 		return parsed, time.Duration(maxExpiresInSeconds) * time.Second, nil
 	}
 	return parsed, time.Duration(parsed.ExpiresIn) * time.Second, nil
-}
-
-func buildOAuthDiscoveryURL(normalizedIssuer string) (string, error) {
-	u, err := url.Parse(normalizedIssuer)
-	if err != nil {
-		return "", fmt.Errorf("auth: parse issuer URL: %w", err)
-	}
-	issuerPath := strings.TrimRight(u.Path, "/")
-	if issuerPath == "" {
-		u.Path = oauthDiscoveryWellKnownPath
-	} else {
-		u.Path = oauthDiscoveryWellKnownPath + issuerPath
-	}
-	return u.String(), nil
 }

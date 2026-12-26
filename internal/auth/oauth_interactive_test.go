@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -42,15 +43,52 @@ func TestDiscoverAuthorizationServer(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		meta, err := DiscoverAuthorizationServer(context.Background(), srv.URL+"/", nil)
+		meta, err := DiscoverAuthorizationServer(context.Background(), DiscoveryConfig{
+			Issuer:    srv.URL + "/",
+			Component: "cli",
+			Version:   "1.2.3",
+		})
 		if err != nil {
 			t.Fatalf("DiscoverAuthorizationServer failed: %v", err)
 		}
-		if !strings.HasPrefix(gotUA, "chefgroep-exec-") {
-			t.Errorf("User-Agent = %q; want chefgroep-exec-*", gotUA)
+		if gotUA != "chefgroep-exec-cli/1.2.3" {
+			t.Errorf("User-Agent = %q; want chefgroep-exec-cli/1.2.3", gotUA)
 		}
 		if meta.Issuer != srv.URL || meta.TokenEndpoint != srv.URL+"/oauth/token" {
 			t.Errorf("unexpected metadata: %+v", meta)
+		}
+	})
+
+	t.Run("path-bearing issuer follows RFC 8414 section 3.1", func(t *testing.T) {
+		var gotPath string
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			if r.URL.Path != oauthDiscoveryWellKnownPath+"/realms/chefgroep" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			issuer := srv.URL + "/realms/chefgroep"
+			_ = json.NewEncoder(w).Encode(AuthorizationServerMetadata{
+				Issuer:                issuer,
+				AuthorizationEndpoint: issuer + "/protocol/openid-connect/auth",
+				TokenEndpoint:         issuer + "/protocol/openid-connect/token",
+			})
+		}))
+		t.Cleanup(srv.Close)
+
+		meta, err := DiscoverAuthorizationServer(context.Background(), DiscoveryConfig{
+			Issuer: srv.URL + "/realms/chefgroep/",
+		})
+		if err != nil {
+			t.Fatalf("DiscoverAuthorizationServer failed for path-bearing issuer: %v", err)
+		}
+		if gotPath != oauthDiscoveryWellKnownPath+"/realms/chefgroep" {
+			t.Fatalf("discovery path = %q; want %q", gotPath, oauthDiscoveryWellKnownPath+"/realms/chefgroep")
+		}
+		if meta.Issuer != srv.URL+"/realms/chefgroep" {
+			t.Fatalf("meta.Issuer = %q; want %q", meta.Issuer, srv.URL+"/realms/chefgroep")
 		}
 	})
 
@@ -60,8 +98,21 @@ func TestDiscoverAuthorizationServer(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		if _, err := DiscoverAuthorizationServer(context.Background(), srv.URL, nil); err == nil || !strings.Contains(err.Error(), "redirect") {
+		if _, err := DiscoverAuthorizationServer(context.Background(), DiscoveryConfig{Issuer: srv.URL}); err == nil || !strings.Contains(err.Error(), "redirect") {
 			t.Fatalf("expected redirect error, got %v", err)
+		}
+	})
+
+	t.Run("rejects missing issuer claim", func(t *testing.T) {
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"token_endpoint":%q}`, srv.URL+"/oauth/token")
+		}))
+		t.Cleanup(srv.Close)
+
+		if _, err := DiscoverAuthorizationServer(context.Background(), DiscoveryConfig{Issuer: srv.URL}); err == nil || !strings.Contains(err.Error(), "missing required issuer") {
+			t.Fatalf("expected missing required issuer error, got %v", err)
 		}
 	})
 
@@ -72,21 +123,109 @@ func TestDiscoverAuthorizationServer(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		if _, err := DiscoverAuthorizationServer(context.Background(), srv.URL, nil); err == nil || !strings.Contains(err.Error(), "does not match") {
+		if _, err := DiscoverAuthorizationServer(context.Background(), DiscoveryConfig{Issuer: srv.URL}); err == nil || !strings.Contains(err.Error(), "does not match") {
 			t.Fatalf("expected issuer mismatch error, got %v", err)
 		}
 	})
 
-	t.Run("rejects invalid url and malformed json", func(t *testing.T) {
-		if _, err := DiscoverAuthorizationServer(context.Background(), "ftp://bad.example", nil); err == nil {
-			t.Fatal("expected invalid URL error")
+	t.Run("rejects http non-loopback, query, fragment, private IP, and cross-origin endpoints", func(t *testing.T) {
+		for _, badIssuer := range []string{
+			"ftp://bad.example",
+			"http://auth.example.com",
+			"https://auth.example.com?foo=bar",
+			"https://auth.example.com#frag",
+			"https://10.0.0.1",
+			"https://169.254.169.254",
+			"https://192.168.1.10",
+		} {
+			if _, err := DiscoverAuthorizationServer(context.Background(), DiscoveryConfig{Issuer: badIssuer}); err == nil {
+				t.Errorf("expected error for issuer %q, got nil", badIssuer)
+			}
 		}
+
+		// Cross-origin endpoint rejected even on HTTPS issuer.
+		issuerURL, err := url.Parse("https://auth.example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseDiscoveryMetadata(issuerURL, "https://auth.example.com", []byte(`{
+			"issuer":"https://auth.example.com",
+			"token_endpoint":"https://evil.example.com/oauth/token"
+		}`)); err == nil || !strings.Contains(err.Error(), "does not match issuer origin") {
+			t.Fatalf("expected cross-origin rejection, got %v", err)
+		}
+
+		// Cleartext HTTP endpoint rejected for HTTPS issuer.
+		if _, err := parseDiscoveryMetadata(issuerURL, "https://auth.example.com", []byte(`{
+			"issuer":"https://auth.example.com",
+			"token_endpoint":"http://auth.example.com/oauth/token"
+		}`)); err == nil || !strings.Contains(err.Error(), "must use https") {
+			t.Fatalf("expected cleartext http endpoint rejection, got %v", err)
+		}
+
+		// Loopback discovery server returning a cross-origin endpoint is rejected.
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"issuer":%q,"token_endpoint":"https://attacker.example.com/oauth/token"}`, srv.URL)
+		}))
+		t.Cleanup(srv.Close)
+		if _, err := DiscoverAuthorizationServer(context.Background(), DiscoveryConfig{Issuer: srv.URL}); err == nil || !strings.Contains(err.Error(), "does not match issuer origin") {
+			t.Fatalf("expected cross-origin endpoint rejection, got %v", err)
+		}
+	})
+
+	t.Run("rejects malformed json", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`not-json`))
 		}))
 		t.Cleanup(srv.Close)
-		if _, err := DiscoverAuthorizationServer(context.Background(), srv.URL, nil); err == nil {
+		if _, err := DiscoverAuthorizationServer(context.Background(), DiscoveryConfig{Issuer: srv.URL}); err == nil {
 			t.Fatal("expected malformed json error")
+		}
+	})
+
+	t.Run("bounds unresponsive discovery and revocation requests", func(t *testing.T) {
+		prevTimeout := oauthRequestTimeout
+		oauthRequestTimeout = 100 * time.Millisecond
+		t.Cleanup(func() { oauthRequestTimeout = prevTimeout })
+
+		unblock := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-unblock:
+			}
+		}))
+		t.Cleanup(func() {
+			close(unblock)
+			srv.Close()
+		})
+
+		// Use an http.Client without Client.Timeout so per-request context.WithTimeout is exercised.
+		noTimeoutClient := &http.Client{}
+
+		start := time.Now()
+		_, err := DiscoverAuthorizationServer(context.Background(), DiscoveryConfig{Issuer: srv.URL, Client: noTimeoutClient})
+		if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("DiscoverAuthorizationServer err = %v; want DeadlineExceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("DiscoverAuthorizationServer took %v; expected bounded timeout", elapsed)
+		}
+
+		start = time.Now()
+		err = RevokeToken(context.Background(), RevokeConfig{
+			Endpoint: srv.URL + "/oauth/revoke",
+			ClientID: "chef-cli",
+			Token:    "stalled-token",
+			Client:   noTimeoutClient,
+		})
+		if err == nil || !strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
+			t.Fatalf("RevokeToken err = %v; want DeadlineExceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("RevokeToken took %v; expected bounded timeout", elapsed)
 		}
 	})
 }
@@ -590,6 +729,75 @@ func TestSessionStoreAtomicPermissionsAndKeys(t *testing.T) {
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected session file removed after last delete, stat err = %v", err)
 	}
+	if runtime.GOOS != "windows" {
+		lockInfo, err := os.Stat(path + ".lock")
+		if err != nil {
+			t.Fatalf("stat lockfile failed: %v", err)
+		}
+		if got := lockInfo.Mode().Perm(); got != 0o600 {
+			t.Fatalf("lockfile mode = %04o; want 0600", got)
+		}
+	}
+}
+
+func TestSessionStoreConcurrentInstances(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chef-cli", "session.json")
+	storeA := &SessionStore{Path: path}
+	storeB := &SessionStore{Path: path}
+	now := time.Now().UTC().Truncate(time.Second)
+
+	const workers = 16
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*2)
+	for i := range workers {
+		wg.Add(2)
+		go func(idx int) {
+			defer wg.Done()
+			err := storeA.Save(SessionRecord{
+				Issuer:        fmt.Sprintf("https://issuer-a-%d.example.invalid", idx),
+				Resource:      DefaultAuthResource,
+				ClientID:      "chef-cli",
+				TokenEndpoint: "https://auth.example.invalid/oauth/token",
+				AccessToken:   fmt.Sprintf("tok-a-%d", idx),
+				ObtainedAt:    now,
+				ExpiresAt:     now.Add(time.Hour),
+			})
+			if err != nil {
+				errCh <- err
+			}
+		}(i)
+		go func(idx int) {
+			defer wg.Done()
+			err := storeB.Save(SessionRecord{
+				Issuer:        fmt.Sprintf("https://issuer-b-%d.example.invalid", idx),
+				Resource:      DefaultAuthResource,
+				ClientID:      "chef-cli",
+				TokenEndpoint: "https://auth.example.invalid/oauth/token",
+				AccessToken:   fmt.Sprintf("tok-b-%d", idx),
+				ObtainedAt:    now,
+				ExpiresAt:     now.Add(time.Hour),
+			})
+			if err != nil {
+				errCh <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent Save failed: %v", err)
+	}
+
+	for i := range workers {
+		ka := SessionKey{Issuer: fmt.Sprintf("https://issuer-a-%d.example.invalid", i), Resource: DefaultAuthResource, ClientID: "chef-cli"}
+		if rec, err := storeA.Load(ka); err != nil || rec.AccessToken != fmt.Sprintf("tok-a-%d", i) {
+			t.Fatalf("storeA missing key %d: rec=%+v err=%v", i, rec, err)
+		}
+		kb := SessionKey{Issuer: fmt.Sprintf("https://issuer-b-%d.example.invalid", i), Resource: DefaultAuthResource, ClientID: "chef-cli"}
+		if rec, err := storeB.Load(kb); err != nil || rec.AccessToken != fmt.Sprintf("tok-b-%d", i) {
+			t.Fatalf("storeB missing key %d: rec=%+v err=%v", i, rec, err)
+		}
+	}
 }
 
 func TestSessionTokenSourceRefresh401AndRedaction(t *testing.T) {
@@ -728,20 +936,31 @@ func TestSessionTokenSourceWithoutRefreshToken(t *testing.T) {
 }
 
 func TestRevokeToken(t *testing.T) {
-	var gotToken, gotHint, gotClient string
+	var gotToken, gotHint, gotClient, gotUA string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		gotToken = r.Form.Get("token")
 		gotHint = r.Form.Get("token_type_hint")
 		gotClient = r.Form.Get("client_id")
+		gotUA = r.Header.Get("User-Agent")
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(srv.Close)
 
-	if err := RevokeToken(context.Background(), srv.URL+"/oauth/revoke", "chef-cli", "secret-rev-tok", "refresh_token", nil); err != nil {
+	if err := RevokeToken(context.Background(), RevokeConfig{
+		Endpoint:      srv.URL + "/oauth/revoke",
+		ClientID:      "chef-cli",
+		Token:         "secret-rev-tok",
+		TokenTypeHint: "refresh_token",
+		Component:     "cli",
+		Version:       "2.3.4",
+	}); err != nil {
 		t.Fatalf("RevokeToken failed: %v", err)
 	}
 	if gotToken != "secret-rev-tok" || gotHint != "refresh_token" || gotClient != "chef-cli" {
 		t.Fatalf("unexpected revoke form: token=%q hint=%q client=%q", gotToken, gotHint, gotClient)
+	}
+	if gotUA != "chefgroep-exec-cli/2.3.4" {
+		t.Fatalf("User-Agent = %q; want chefgroep-exec-cli/2.3.4", gotUA)
 	}
 }
