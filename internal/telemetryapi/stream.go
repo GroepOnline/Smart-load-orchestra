@@ -122,24 +122,6 @@ func writeSSEEvents(w http.ResponseWriter, rc *http.ResponseController, sse *tel
 	return updated, nil
 }
 
-func appendRecentBounded(dst []rawEvent, items []rawEvent, limit int) ([]rawEvent, bool) {
-	if limit < 1 || len(items) == 0 {
-		return dst, false
-	}
-	if len(items) >= limit {
-		truncated := len(dst) > 0 || len(items) > limit
-		return append(dst[:0], items[len(items)-limit:]...), truncated
-	}
-	total := len(dst) + len(items)
-	if total <= limit {
-		return append(dst, items...), false
-	}
-	drop := total - limit
-	copy(dst, dst[drop:])
-	dst = append(dst[:len(dst)-drop], items...)
-	return dst, true
-}
-
 func (t *transport) tryAttachFromRing(
 	cursor string,
 	writeBatch func(items []rawEvent, lastID string, checkOrder bool) (string, error),
@@ -256,6 +238,14 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	if err := setStreamWriteDeadline(rc, time.Time{}); err != nil {
 		return
 	}
+	cursor := ""
+	if params.Cursor != nil {
+		cursor = *params.Cursor
+	}
+	var primeErr error
+	if cursor != "" {
+		primeErr = t.hub.ensurePrimed(r.Context())
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
@@ -270,12 +260,16 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	if r.Context().Err() != nil {
 		return
 	}
+	if primeErr != nil {
+		if !errors.Is(primeErr, errEventHubClosed) {
+			_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
+				return t.sse.WriteComment(w, "event read failed")
+			})
+		}
+		return
+	}
 
 	filter := newSSEStreamFilter(params)
-	cursor := ""
-	if params.Cursor != nil {
-		cursor = *params.Cursor
-	}
 	sub, _, ok := t.catchUpAndAttach(
 		r.Context(),
 		cursor,
@@ -418,6 +412,8 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request,
 	var subErr error
 	if params.Cursor == nil {
 		sub, _, subErr = t.hub.subscribeLive(r.Context())
+	} else if *params.Cursor != "" {
+		subErr = t.hub.ensurePrimed(r.Context())
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
 	if err != nil {
@@ -429,17 +425,18 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request,
 	pollInterval := t.svc.StreamPollInterval()
 	ioTimeout := telemetryWSIOTimeout(pollInterval)
 
+	if subErr != nil {
+		if ctx.Err() == nil && !errors.Is(subErr, errEventHubClosed) {
+			_ = conn.Close(websocket.StatusInternalError, "event read failed")
+		}
+		return
+	}
 	if params.Cursor != nil {
 		var subscribed bool
 		sub, _, subscribed = t.subscribeWSWithCursor(ctx, conn, *params.Cursor, ioTimeout)
 		if !subscribed {
 			return
 		}
-	} else if subErr != nil {
-		if ctx.Err() == nil && !errors.Is(subErr, errEventHubClosed) {
-			_ = conn.Close(websocket.StatusInternalError, "event read failed")
-		}
-		return
 	}
 	defer sub.Unsubscribe()
 

@@ -29,6 +29,24 @@ func appendSeenBounded(dst []string, floor string, items []rawEvent, limit int) 
 	return dst[:limit], floor
 }
 
+func appendRecentBounded(dst []rawEvent, items []rawEvent, limit int) ([]rawEvent, bool) {
+	if limit < 1 || len(items) == 0 {
+		return dst, false
+	}
+	if len(items) >= limit {
+		truncated := len(dst) > 0 || len(items) > limit
+		return append(dst[:0], items[len(items)-limit:]...), truncated
+	}
+	total := len(dst) + len(items)
+	if total <= limit {
+		return append(dst, items...), false
+	}
+	drop := total - limit
+	copy(dst, dst[drop:])
+	dst = append(dst[:len(dst)-drop], items...)
+	return dst, true
+}
+
 // drainTail scans pages starting strictly after startCursor, collects bounded
 // seen event IDs for dedupe, and retains only the newest ringCapacity events so
 // memory remains O(max(ringCapacity, maxSeenIDs)) even on large historical logs.
