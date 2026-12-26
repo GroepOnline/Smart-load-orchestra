@@ -169,6 +169,16 @@ func BudgetSettledKey(budgetID string) (string, error) {
 	return base + ":settled", nil
 }
 
+// BudgetSettledIndexKey is the {bud:<bid>}:settled_idx sorted set indexing
+// settled reservations lexicographically by zero-padded timestamp and id.
+func BudgetSettledIndexKey(budgetID string) (string, error) {
+	base, err := BudgetBase(budgetID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":settled_idx", nil
+}
+
 // TenantKey returns the {tenant:<tid>} tenant slot base.
 func TenantKey(tenantID string) (string, error) { return tagged("tenant", tenantID) }
 
@@ -186,6 +196,27 @@ func LogKey(logID string) (string, error) { return tagged("log", logID) }
 
 // DeadLetterKey returns the per-subscription hash-tagged DLQ key "{dlq:<subId>}".
 func DeadLetterKey(subID string) (string, error) { return tagged("dlq", subID) }
+
+// DeadLetterIndexKey returns the same-slot ZSET index key "{dlq:<subId>}:idx"
+// ordering dead-letter entries by FirstFailedAt then ID.
+func DeadLetterIndexKey(subID string) (string, error) {
+	base, err := DeadLetterKey(subID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":idx", nil
+}
+
+// DeadLetterIndexReadyKey returns the same-slot readiness marker key
+// "{dlq:<subId>}:idx:ready" indicating that "{dlq:<subId>}:idx" contains
+// every entry stored in "{dlq:<subId>}".
+func DeadLetterIndexReadyKey(subID string) (string, error) {
+	idxKey, err := DeadLetterIndexKey(subID)
+	if err != nil {
+		return "", err
+	}
+	return idxKey + ":ready", nil
+}
 
 // HashTag extracts the {tag} a key is routed on: the substring between the
 // first '{' and the first '}' after it, when non-empty; otherwise the key.

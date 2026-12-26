@@ -2,6 +2,8 @@ package ilb
 
 import (
 	"math"
+	"math/bits"
+	"math/rand/v2"
 	"testing"
 )
 
@@ -255,5 +257,147 @@ func TestISqrtBoundaries(t *testing.T) {
 	}
 	if got := isqrt(math.MaxInt64); got != 3_037_000_499 {
 		t.Fatalf("isqrt(MaxInt64) = %d, want 3037000499", got)
+	}
+}
+
+func isqrtNewtonRef(n int64) int64 {
+	if n < 2 {
+		if n < 0 {
+			return 0
+		}
+		return n
+	}
+	u := uint64(n)
+	x := uint64(1) << ((bits.Len64(u) + 1) >> 1)
+	for {
+		y := (x + u/x) >> 1
+		if y >= x {
+			return int64(x)
+		}
+		x = y
+	}
+}
+
+func assertISqrtExact(t *testing.T, n int64) {
+	t.Helper()
+	got := isqrt(n)
+	want := isqrtNewtonRef(n)
+	if got != want {
+		t.Fatalf("isqrt(%d) = %d, Newton ref = %d", n, got, want)
+	}
+	if n < 0 {
+		if got != 0 {
+			t.Fatalf("isqrt(%d) = %d, want 0", n, got)
+		}
+		return
+	}
+	u := uint64(n)
+	r := uint64(got)
+	if r*r > u || (r+1)*(r+1) <= u {
+		t.Fatalf("isqrt(%d) = %d violates r^2 <= n < (r+1)^2", n, got)
+	}
+}
+
+func TestISqrtPrecisionAndNewtonEquivalence(t *testing.T) {
+	// Explicit boundary cases including 0..4, 2^53 ± 1, (3037000499)^2 ± 1,
+	// MaxInt64, and squares above 2^53 that force both float64 overshoot (r--)
+	// and float64 undershoot (r++) correction loops.
+	const maxRoot uint64 = 3_037_000_499
+	const two53 int64 = 1 << 53
+	boundaries := []int64{
+		math.MinInt64, -1, 0, 1, 2, 3, 4, 5, 8, 9, 10,
+		two53 - 1, two53, two53 + 1,
+		int64(maxRoot*maxRoot - 1),
+		int64(maxRoot * maxRoot),
+		int64(maxRoot*maxRoot + 1),
+		math.MaxInt64 - 1,
+		math.MaxInt64,
+	}
+	for _, n := range boundaries {
+		assertISqrtExact(t, n)
+	}
+
+	// Squares above 2^53 where float64(r^2 ± 1) rounds both up and down.
+	for _, r := range []uint64{(1 << 27) + 1, (1 << 27) + 3, (1 << 28) + 5, (1 << 30) + 7, maxRoot - 1, maxRoot} {
+		sq := r * r
+		for delta := int64(-4); delta <= 4; delta++ {
+			v := int64(sq) + delta
+			if v >= 0 {
+				assertISqrtExact(t, v)
+			}
+		}
+	}
+
+	// Randomized equivalence against reference integer Newton loop across
+	// small, near-2^53, and full 63-bit domains.
+	rng := rand.New(rand.NewPCG(0x16a52550, 0x9e3779b97f4a7c15))
+	for range 20_000 {
+		assertISqrtExact(t, rng.Int64())
+		assertISqrtExact(t, rng.Int64N(1_000_000))
+		assertISqrtExact(t, two53+rng.Int64N(1<<20)-(1<<19))
+	}
+}
+
+func TestQuantizeNonNegParity(t *testing.T) {
+	halfMicro := 0.5 / float64(microScale)
+	cases := []float64{
+		0,
+		math.Copysign(0, -1),
+		math.SmallestNonzeroFloat64,
+		math.Nextafter(halfMicro, 0),
+		halfMicro,
+		math.Nextafter(halfMicro, 1),
+		1.5 / float64(microScale),
+		math.Nextafter(1.5/float64(microScale), 0),
+		math.Nextafter(1.5/float64(microScale), 1),
+		2.5 / float64(microScale),
+		math.Nextafter(2.5/float64(microScale), 0),
+		0.25,
+		0.5,
+		0.9999994,
+		0.9999995,
+		math.Nextafter(1, 0),
+		1,
+		math.Nextafter(1, 2),
+		1.5,
+		quantizeFastLimit,
+		math.Nextafter(quantizeFastLimit, 0),
+		math.Nextafter(quantizeFastLimit, math.Inf(1)),
+		quantizeFastLimit * 10,
+		-math.SmallestNonzeroFloat64,
+		-halfMicro,
+		-0.5,
+		-1,
+		-quantizeFastLimit,
+		-1e13,
+		1e13,
+		math.NaN(),
+		math.Inf(1),
+		math.Inf(-1),
+	}
+	// Probe every 0.5-ULP boundary around integer micro values across powers of two.
+	for _, k := range []int64{0, 1, 2, 3, 7, 15, 31, 63, 127, 255, 1023, 65_535, 500_000, 999_999, 1_000_000, 1<<20 - 1, 1 << 20} {
+		mid := (float64(k) + 0.5) / float64(microScale)
+		cases = append(cases, math.Nextafter(mid, 0), mid, math.Nextafter(mid, math.Inf(1)))
+	}
+	for _, x := range cases {
+		got := quantizeNonNeg(x)
+		want := Quantize(x)
+		if got != want {
+			t.Errorf("quantizeNonNeg(%g [0x%x]) = %d, want %d", x, math.Float64bits(x), got, want)
+		}
+	}
+	rng := rand.New(rand.NewPCG(0x2618c3, 0x9e3779b97f4a7c15))
+	for range 20_000 {
+		for _, x := range []float64{
+			rng.Float64(),
+			rng.Float64() * 100,
+			rng.Float64() * quantizeFastLimit,
+			-rng.Float64() * 100,
+		} {
+			if got, want := quantizeNonNeg(x), Quantize(x); got != want {
+				t.Fatalf("quantizeNonNeg(%g [0x%x]) = %d, want %d", x, math.Float64bits(x), got, want)
+			}
+		}
 	}
 }

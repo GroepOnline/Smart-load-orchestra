@@ -22,6 +22,8 @@ permissions:
 
 env:
   INPUT_VERIFY_PROFILE: ${{ github.event.inputs.verify_profile }}
+  # Normal PR/push/merge_group CI never runs Go -race (isolated in flaky-nightly.yml).
+  VERIFY_RACE: "0"
   # Cold M4 verification peaks near 8 GiB; keep extra headroom on small
   # persistent-runner root disks before writing into the shared Go cache.
   VERIFY_RUNNER_CACHE_BUDGET_MIB: "12288"
@@ -34,12 +36,12 @@ jobs:
     outputs:
       coverage-artifact-id: ${{ steps.coverage_artifact.outputs.artifact-id }}
       verify-profile: ${{ steps.verify_profile.outputs.profile }}
-    # Forks (including missing head metadata) use disposable hosted VMs.
-    # Organization runner restrictions must independently enforce access.
-    runs-on: &amd64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}
+    # Keep PRs and merge groups off the single persistent x64 runner.
+    runs-on: &amd64 ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}
     timeout-minutes: 25
     env:
       EXPECTED_ARCH: amd64
+      VERIFY_RACE: "0"
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -197,6 +199,7 @@ jobs:
     env:
       EXPECTED_ARCH: arm64
       GOMAXPROCS: "4"
+      VERIFY_RACE: "0"
     steps:
       - *checkout
       - *setup-go
@@ -213,11 +216,12 @@ jobs:
     name: verify-cluster
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: *amd64
-    # Cold amd64 cluster lanes compile race-instrumented binaries and run serial
-    # testcontainers integration packages that can exceed 25m under host load.
+    # Cold amd64 cluster lanes run serial testcontainers integration packages
+    # that can exceed 25m under host load.
     timeout-minutes: 35
     env:
       EXPECTED_ARCH: amd64
+      VERIFY_RACE: "0"
     steps:
       - *checkout
       - *setup-go
@@ -243,12 +247,13 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     # Serialize arm64 testcontainers after native-arm64 so both ARM64 jobs do
     # not contend on chef-af-lanes-1 at the same time, and match amd64's
-    # 35-minute budget for serial race-instrumented integration packages.
+    # 35-minute budget for serial integration packages.
     runs-on: *arm64
     timeout-minutes: 35
     env:
       EXPECTED_ARCH: arm64
       GOMAXPROCS: "4"
+      VERIFY_RACE: "0"
     steps:
       - *checkout
       - *setup-go
@@ -268,9 +273,7 @@ jobs:
     # run for the target SHA. The coverage threshold is still enforced,
     # hard, inside verify-unit-pbt-cov (native-amd64/native-arm64).
     continue-on-error: true
-    runs-on:
-      group: chefgroep-ci-ephemeral
-      labels: chefgroep-ci-oci
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -288,9 +291,7 @@ jobs:
 
   verify:
     name: verify
-    runs-on:
-      group: chefgroep-ci-ephemeral
-      labels: chefgroep-ci-oci
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Failed and draft dependencies must still produce a terminal red aggregate:
     # a skipped required check is never exact-head evidence. Do not re-enter the

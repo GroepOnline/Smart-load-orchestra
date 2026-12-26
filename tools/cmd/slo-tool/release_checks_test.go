@@ -135,6 +135,17 @@ func findStepByUsesPrefix(t *testing.T, steps []map[string]any, prefix string) m
 	return nil
 }
 
+func TestAMD64ReviewJobsUseDisposableRunners(t *testing.T) {
+	t.Parallel()
+	jobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
+	const route = `${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}`
+	for _, key := range []string{"native-amd64", "verify-cluster"} {
+		if got := jobs[key]["runs-on"]; got != route {
+			t.Errorf("%s: PR and merge queue must use hosted x64; push and dispatch must keep slo-cluster, got %v", key, got)
+		}
+	}
+}
+
 func TestVerifyAggregateJobTimeoutAndEvidenceStepGating(t *testing.T) {
 	t.Parallel()
 	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
@@ -332,5 +343,193 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	}
 	if !foundChecksums {
 		t.Error("publish-github-release missing sha256sum -c SHA256SUMS")
+	}
+}
+
+func TestVerifyWorkflowDecouplesRaceFromNormalCI(t *testing.T) {
+	t.Parallel()
+	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
+	topEnv, _ := verify["env"].(map[string]any)
+	if topEnv["VERIFY_RACE"] != "0" {
+		t.Errorf("verify.yml top-level env.VERIFY_RACE=%v, want \"0\"", topEnv["VERIFY_RACE"])
+	}
+	vJobs := workflowJobs(t, verify)
+	for _, key := range []string{"native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"} {
+		jobEnv, _ := vJobs[key]["env"].(map[string]any)
+		if jobEnv["VERIFY_RACE"] != "0" {
+			t.Errorf("verify.yml job %s env.VERIFY_RACE=%v, want \"0\"", key, jobEnv["VERIFY_RACE"])
+		}
+	}
+	for jobID, job := range vJobs {
+		for _, step := range jobSteps(t, job) {
+			run, _ := step["run"].(string)
+			if strings.Contains(run, "-race") || strings.Contains(strings.ToLower(run), "arena") {
+				t.Errorf("verify.yml job %s step %v must not invoke -race or arena", jobID, step["name"])
+			}
+		}
+	}
+
+	nightly := loadWorkflowMap(t, ".github/workflows/flaky-nightly.yml")
+	onMap, _ := nightly["on"].(map[string]any)
+	if _, hasSched := onMap["schedule"]; !hasSched {
+		t.Error("flaky-nightly.yml must retain schedule trigger")
+	}
+	if _, hasDispatch := onMap["workflow_dispatch"]; !hasDispatch {
+		t.Error("flaky-nightly.yml must retain workflow_dispatch trigger")
+	}
+	sweep := findStep(t, jobSteps(t, workflowJobs(t, nightly)["flaky"]), "Flaky detection sweep (5 runs, shuffled)")
+	if run, _ := sweep["run"].(string); !strings.Contains(run, "-race") {
+		t.Errorf("flaky-nightly.yml sweep must retain -race, got %q", run)
+	}
+}
+
+func TestMakefileCoverageProfileRaceFlag(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	cases := []struct {
+		name     string
+		env      []string
+		wantRace bool
+	}{
+		{name: "local-default", env: []string{"PATH=" + os.Getenv("PATH")}, wantRace: true},
+		{name: "github-actions", env: []string{"PATH=" + os.Getenv("PATH"), "GITHUB_ACTIONS=true"}, wantRace: false},
+		{name: "explicit-off", env: []string{"PATH=" + os.Getenv("PATH"), "VERIFY_RACE=0"}, wantRace: false},
+		{name: "ci-explicit-on", env: []string{"PATH=" + os.Getenv("PATH"), "GITHUB_ACTIONS=true", "VERIFY_RACE=1"}, wantRace: true},
+	}
+	for _, tc := range cases {
+		cmd := exec.Command("make", "-n", "coverage-profile")
+		cmd.Dir = root
+		cmd.Env = tc.env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: make -n coverage-profile failed: %v\n%s", tc.name, err, out)
+		}
+		gotRace := strings.Contains(string(out), " -race")
+		if gotRace != tc.wantRace {
+			t.Errorf("%s: gotRace=%v, want %v (out=%q)", tc.name, gotRace, tc.wantRace, strings.TrimSpace(string(out)))
+		}
+	}
+}
+
+func TestVerifyClusterProfileRaceFlag(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	tmp := t.TempDir()
+	fakeBin := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goStub := "#!/usr/bin/env bash\nif [ \"${1:-}\" = \"list\" ]; then echo 'example.com/pkg'; exit 0; fi\necho \"$*\" >> \"$GO_CALLS_LOG\"\n"
+	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(goStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prebuiltDir := filepath.Join(tmp, "prebuilt")
+	if err := os.MkdirAll(prebuiltDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name     string
+		extraEnv []string
+		wantRace bool
+	}{
+		{name: "local-default", wantRace: true},
+		{name: "github-actions", extraEnv: []string{"GITHUB_ACTIONS=true"}, wantRace: false},
+		{name: "explicit-off", extraEnv: []string{"VERIFY_RACE=0"}, wantRace: false},
+		{name: "ci-explicit-on", extraEnv: []string{"GITHUB_ACTIONS=true", "VERIFY_RACE=1"}, wantRace: true},
+	}
+	for _, tc := range cases {
+		logFile := filepath.Join(tmp, tc.name+".log")
+		cmd := exec.Command("bash", filepath.Join(root, "tools/verify-cluster-profile.sh"), "m0")
+		cmd.Dir = root
+		cmd.Env = append([]string{
+			"PATH=" + fakeBin + ":/usr/bin:/bin",
+			"SLO_INTEGRATION_BIN_DIR=" + prebuiltDir,
+			"GO_CALLS_LOG=" + logFile,
+		}, tc.extraEnv...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: verify-cluster-profile.sh failed: %v\n%s", tc.name, err, out)
+		}
+		raw, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatalf("%s: read log: %v", tc.name, err)
+		}
+		gotRace := strings.Contains(string(raw), " -race ")
+		if gotRace != tc.wantRace {
+			t.Errorf("%s: gotRace=%v, want %v (calls=%q)", tc.name, gotRace, tc.wantRace, strings.TrimSpace(string(raw)))
+		}
+	}
+}
+
+func runsOnHardPinsEphemeral(runsOn any) bool {
+	hasUnconditionalEphemeral := func(s string) bool {
+		if !strings.Contains(s, "chefgroep-ci-ephemeral") {
+			return false
+		}
+		return !strings.Contains(s, "||") && !strings.Contains(s, "fromJSON(")
+	}
+	switch v := runsOn.(type) {
+	case string:
+		return hasUnconditionalEphemeral(v)
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && hasUnconditionalEphemeral(s) {
+				return true
+			}
+		}
+	case map[string]any:
+		if group, ok := v["group"].(string); ok && hasUnconditionalEphemeral(group) {
+			return true
+		}
+		return runsOnHardPinsEphemeral(v["labels"])
+	}
+	return false
+}
+
+func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	matches, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+	if err != nil {
+		t.Fatalf("glob workflows: %v", err)
+	}
+	if len(matches) == 0 {
+		t.Fatal("expected at least one workflow under .github/workflows/*.yml")
+	}
+	for _, absPath := range matches {
+		relPath, err := filepath.Rel(root, absPath)
+		if err != nil {
+			t.Fatalf("rel path %s: %v", absPath, err)
+		}
+		relSlash := filepath.ToSlash(relPath)
+		doc := loadWorkflowMap(t, relSlash)
+		for jobID, job := range workflowJobs(t, doc) {
+			if runsOnHardPinsEphemeral(job["runs-on"]) {
+				t.Errorf("%s job %q hard-pins chefgroep-ci-ephemeral without an approved fallback: %#v", relSlash, jobID, job["runs-on"])
+			}
+		}
+	}
+
+	statelessJobs := map[string][]string{
+		".github/workflows/verify.yml":             {"upload-coverage-go", "verify"},
+		".github/workflows/hygiene.yml":            {"hygiene"},
+		".github/workflows/auto-tag.yml":           {"auto-tag"},
+		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release"},
+		".github/workflows/flaky-nightly.yml":      {"flaky", "deps-tidy"},
+		".github/workflows/sync-linear-notion.yml": {"sync"},
+		".github/workflows/error-to-insight.yml":   {"triage"},
+	}
+	for relPath, wantJobs := range statelessJobs {
+		jobs := workflowJobs(t, loadWorkflowMap(t, relPath))
+		for _, jobID := range wantJobs {
+			job, ok := jobs[jobID]
+			if !ok {
+				t.Errorf("%s missing expected stateless job %q", relPath, jobID)
+				continue
+			}
+			if got := job["runs-on"]; got != "ubuntu-24.04" {
+				t.Errorf("%s job %q runs-on=%#v, want \"ubuntu-24.04\"", relPath, jobID, got)
+			}
+		}
 	}
 }

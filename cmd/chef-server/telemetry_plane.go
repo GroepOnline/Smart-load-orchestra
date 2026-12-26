@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
@@ -70,12 +71,15 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		return nil, nil, err
 	}
 	svc, err := telemetryapi.NewService(telemetryapi.Config{
-		PageLimit:              cfg.DefaultPageLimit,
-		TicketTTL:              ticketTTL,
-		TicketTenant:           cfg.TelemetryWSTicketTenant,
-		StreamPollInterval:     time.Duration(cfg.TelemetryStreamPollMS) * time.Millisecond,
-		MutationIdempotencyTTL: time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
-		MaxBodyBytes:           cfg.WAF.MaxBodyBytes,
+		PageLimit:                   cfg.DefaultPageLimit,
+		MaxFilteredEventScanBatches: cfg.TelemetryMaxFilteredEventScanBatches,
+		TicketTTL:                   ticketTTL,
+		TicketTenant:                cfg.TelemetryWSTicketTenant,
+		StreamPollInterval:          time.Duration(cfg.TelemetryStreamPollMS) * time.Millisecond,
+		MutationIdempotencyTTL:      time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		MaxBodyBytes:                cfg.WAF.MaxBodyBytes,
+		LedgerMaxEntries:            cfg.BudgetLedgerMaxEntries,
+		LedgerMinRetention:          time.Duration(cfg.BudgetLedgerMinRetentionMS) * time.Millisecond,
 	}, telemetryapi.Dependencies{
 		Entities:          entities,
 		Logs:              logs,
@@ -118,4 +122,82 @@ func planeWAFConfig(cfg controlPlaneFile) controlhttp.WAFConfig {
 		RateLimitWindow:   time.Duration(cfg.WAF.RateLimitWindowMS) * time.Millisecond,
 		MaxEntries:        cfg.WAF.MaxEntries,
 	}
+}
+
+func validateControlPlaneCancellation(cfg controlPlaneFile) error {
+	if cfg.PullRequestCancellationBarrierTTLMS < 0 {
+		return fmt.Errorf("control plane config pull request cancellation barrier ttl must be non-negative")
+	}
+	if cfg.JobCancellationMaxAttempts != nil && *cfg.JobCancellationMaxAttempts < 1 {
+		return fmt.Errorf("control plane config job_cancellation_max_attempts must be positive")
+	}
+	return nil
+}
+
+func validateControlPlaneSecretsAndLedger(cfg controlPlaneFile) error {
+	if err := validateControlPlaneLedger(cfg); err != nil {
+		return err
+	}
+	if cfg.TelemetryMaxFilteredEventScanBatches < 1 {
+		return fmt.Errorf("control plane config telemetry_max_filtered_event_scan_batches must be positive")
+	}
+	return validateControlPlaneSecrets(cfg)
+}
+
+func validateControlPlaneSecrets(cfg controlPlaneFile) error {
+	if cfg.SecretMaxBytes < 1 {
+		return fmt.Errorf("control plane config secret_max_bytes must be positive")
+	}
+	if cfg.WebhookSecretBinding == "" {
+		return fmt.Errorf("control plane config webhook_secret_binding is required")
+	}
+	if strings.TrimSpace(cfg.Auth.Audience) == "" || strings.Contains(cfg.Auth.Audience, "*") {
+		return fmt.Errorf("control plane config auth.audience must be a non-empty non-wildcard audience")
+	}
+	for _, compat := range cfg.Auth.CompatibilityAudiences {
+		trimmed := strings.TrimSpace(compat)
+		if trimmed == "" || strings.Contains(trimmed, "*") {
+			return fmt.Errorf("control plane config auth.compatibility_audiences entries must be non-empty non-wildcard audiences")
+		}
+	}
+	return nil
+}
+
+func validateControlPlaneLedger(cfg controlPlaneFile) error {
+	if cfg.BudgetLedgerMaxEntries < 1 {
+		return fmt.Errorf("control plane config budget_ledger_max_entries must be positive")
+	}
+	if cfg.BudgetLedgerMinRetentionMS < 1 {
+		return fmt.Errorf("control plane config budget_ledger_min_retention_ms must be positive")
+	}
+	return nil
+}
+
+func budgetLedgerRetention(cfg controlPlaneFile) redisstore.LedgerRetentionConfig {
+	return redisstore.LedgerRetentionConfig{
+		MaxEntries:   cfg.BudgetLedgerMaxEntries,
+		MinRetention: time.Duration(cfg.BudgetLedgerMinRetentionMS) * time.Millisecond,
+	}
+}
+
+func newConfiguredEntityStore(pin redisstore.SlotClientProvider, clock systemClock, writePin redisstore.Pin, cfg controlPlaneFile) (*redisstore.EntityStore, error) {
+	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
+	if err != nil {
+		return nil, err
+	}
+	if err := entities.SetLedgerRetention(budgetLedgerRetention(cfg)); err != nil {
+		return nil, err
+	}
+	return entities, nil
+}
+
+func newConfiguredStore(pin redisstore.DurabilityPin, clock systemClock, cfg controlPlaneFile) (*redisstore.Store, error) {
+	store, err := redisstore.NewStore(pin, clock)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.SetLedgerRetention(budgetLedgerRetention(cfg)); err != nil {
+		return nil, err
+	}
+	return store, nil
 }

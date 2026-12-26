@@ -59,12 +59,15 @@ type controlPlaneFile struct {
 	WorkflowConcurrencyMigrationScanBatchSize int                     `json:"workflow_concurrency_migration_scan_batch_size"`
 	WorkflowConcurrencyMigrationRetryMS       int64                   `json:"workflow_concurrency_migration_retry_ms"`
 	DefaultPageLimit                          int                     `json:"default_page_limit"`
+	BudgetLedgerMaxEntries                    int64                   `json:"budget_ledger_max_entries"`
+	BudgetLedgerMinRetentionMS                int64                   `json:"budget_ledger_min_retention_ms"`
 	TelemetryWSTicketTTLMS                    int64                   `json:"telemetry_ws_ticket_ttl_ms"`
 	TelemetryWSTicketTenant                   string                  `json:"telemetry_ws_ticket_tenant"`
 	NodeWSTicketTTLMS                         int64                   `json:"node_ws_ticket_ttl_ms"`
 	NodeWSTicketTenant                        string                  `json:"node_ws_ticket_tenant"`
 	NodeReaperBatchSize                       int                     `json:"node_reaper_batch_size"`
 	TelemetryStreamPollMS                     int64                   `json:"telemetry_stream_poll_ms"`
+	TelemetryMaxFilteredEventScanBatches      int                     `json:"telemetry_max_filtered_event_scan_batches"`
 	WebhookDeliveryTimeoutMS                  int64                   `json:"webhook_delivery_timeout_ms"`
 	SecretMaxBytes                            int64                   `json:"secret_max_bytes"`
 	WebhookSecretBinding                      string                  `json:"webhook_secret_binding"`
@@ -138,16 +141,6 @@ func (cfg controlPlaneFile) jobCancellationMaxAttempts() int {
 	return *cfg.JobCancellationMaxAttempts
 }
 
-func validateControlPlaneCancellation(cfg controlPlaneFile) error {
-	if cfg.PullRequestCancellationBarrierTTLMS < 0 {
-		return fmt.Errorf("control plane config pull request cancellation barrier ttl must be non-negative")
-	}
-	if cfg.JobCancellationMaxAttempts != nil && *cfg.JobCancellationMaxAttempts < 1 {
-		return fmt.Errorf("control plane config job_cancellation_max_attempts must be positive")
-	}
-	return nil
-}
-
 func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.SchemaVersion != 1 {
 		return fmt.Errorf("control plane config schema_version must be 1")
@@ -183,26 +176,7 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
 		return fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
 	}
-	return validateControlPlaneSecrets(cfg)
-}
-
-func validateControlPlaneSecrets(cfg controlPlaneFile) error {
-	if cfg.SecretMaxBytes < 1 {
-		return fmt.Errorf("control plane config secret_max_bytes must be positive")
-	}
-	if cfg.WebhookSecretBinding == "" {
-		return fmt.Errorf("control plane config webhook_secret_binding is required")
-	}
-	if strings.TrimSpace(cfg.Auth.Audience) == "" || strings.Contains(cfg.Auth.Audience, "*") {
-		return fmt.Errorf("control plane config auth.audience must be a non-empty non-wildcard audience")
-	}
-	for _, compat := range cfg.Auth.CompatibilityAudiences {
-		trimmed := strings.TrimSpace(compat)
-		if trimmed == "" || strings.Contains(trimmed, "*") {
-			return fmt.Errorf("control plane config auth.compatibility_audiences entries must be non-empty non-wildcard audiences")
-		}
-	}
-	return nil
+	return validateControlPlaneSecretsAndLedger(cfg)
 }
 
 func loadControlPlaneFile(path string) (controlPlaneFile, error) {
@@ -281,10 +255,7 @@ func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg control
 	if err != nil {
 		return report, err
 	}
-	if _, err := entities.BackfillJobSecondaryIndexes(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
-		return report, err
-	}
-	if _, err := entities.BackfillRegistrationStatusIndexes(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
+	if err := backfillControlPlaneSecondaryIndexes(ctx, entities, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
 		return report, err
 	}
 	return report, nil
@@ -308,7 +279,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	}
 	clock := systemClock{}
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
-	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
+	entities, err := newConfiguredEntityStore(pin, clock, writePin, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +306,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	attemptStore, err := redisstore.NewStore(pin, clock)
+	attemptStore, err := newConfiguredStore(pin, clock, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -578,11 +549,11 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	}
 	clock := systemClock{}
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
-	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
+	entities, err := newConfiguredEntityStore(pin, clock, writePin, cfg)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
-	store, err := redisstore.NewStore(pin, clock)
+	store, err := newConfiguredStore(pin, clock, cfg)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}

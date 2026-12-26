@@ -40,6 +40,9 @@ func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
 	if cfg.MutationJournalTTLMS <= 0 || cfg.MutationJournalIntervalMS <= 0 || cfg.MutationJournalBatchSize <= 0 {
 		t.Fatalf("mutation journal maintenance decoded as %+v", cfg)
 	}
+	if cfg.BudgetLedgerMaxEntries <= 0 || cfg.BudgetLedgerMinRetentionMS <= 0 {
+		t.Fatalf("budget ledger retention decoded as %+v", cfg)
+	}
 	if cfg.JobCancellationMaxAttempts == nil || *cfg.JobCancellationMaxAttempts <= 0 {
 		t.Fatalf("job cancellation max attempts decoded as %v", cfg.JobCancellationMaxAttempts)
 	}
@@ -109,6 +112,15 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 	}
 	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["node_reaper_batch_size"] = 0 })); err == nil {
 		t.Fatal("zero node reaper batch size accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["budget_ledger_max_entries"] = 0 })); err == nil {
+		t.Fatal("zero budget ledger max entries accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["budget_ledger_min_retention_ms"] = 0 })); err == nil {
+		t.Fatal("zero budget ledger min retention accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["telemetry_max_filtered_event_scan_batches"] = 0 })); err == nil {
+		t.Fatal("zero telemetry max filtered event scan batches accepted")
 	}
 	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["approval_required_actions"] = []string{"bad"} })); err == nil {
 		t.Fatal("invalid approval action accepted")
