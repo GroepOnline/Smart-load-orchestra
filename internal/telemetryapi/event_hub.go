@@ -20,6 +20,7 @@ type hubDelivery struct {
 type eventSubscriber struct {
 	hub       *eventHub
 	ch        chan hubDelivery
+	skipIDs   map[string]struct{}
 	dropped   atomic.Bool
 	closeOnce sync.Once
 }
@@ -44,25 +45,27 @@ type eventHub struct {
 
 	syncMu sync.Mutex
 
-	mu               sync.Mutex
-	closed           bool
-	primed           bool
-	ringCoversPrefix bool
-	ring             []rawEvent
-	ringHead         int
-	ringLen          int
-	ringIndex        map[string]uint64
-	seenIDs          map[string]struct{}
-	reconcileFloor   string
-	reconcileCursor  string
-	arrivalSeq       int64
-	arrivalPrimed    bool
-	nextSeq          uint64
-	tailCursor       string
-	subs             map[*eventSubscriber]struct{}
-	pollerCancel     context.CancelFunc
-	pollerDone       chan struct{}
-	lastPollerDone   chan struct{}
+	mu                 sync.Mutex
+	closed             bool
+	primed             bool
+	ringHistoryScanned bool
+	ringCoversPrefix   bool
+	ringEvictedMaxID   string
+	ring               []rawEvent
+	ringHead           int
+	ringLen            int
+	ringIndex          map[string]uint64
+	seenIDs            map[string]struct{}
+	reconcileFloor     string
+	reconcileCursor    string
+	arrivalSeq         int64
+	arrivalPrimed      bool
+	nextSeq            uint64
+	tailCursor         string
+	subs               map[*eventSubscriber]struct{}
+	pollerCancel       context.CancelFunc
+	pollerDone         chan struct{}
+	lastPollerDone     chan struct{}
 }
 
 func newEventHub(svc *Service, ringCapacity, queueSize int) *eventHub {
@@ -237,7 +240,7 @@ func (h *eventHub) ensurePrimed(ctx context.Context) error {
 		}
 		return nil
 	}
-	fetched, seenIDs, floor, coversPrefix, err := h.drainTail(ctx, "")
+	drained, err := h.drainTail(ctx, "")
 	if err != nil {
 		return err
 	}
@@ -248,7 +251,7 @@ func (h *eventHub) ensurePrimed(ctx context.Context) error {
 		return errEventHubClosed
 	}
 	if !h.primed {
-		h.seedPrimedLocked(fetched, seenIDs, floor, coversPrefix, arrivalSeq, hasArrival)
+		h.seedPrimedLocked(drained, arrivalSeq, hasArrival)
 	}
 	return nil
 }
@@ -299,7 +302,7 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 	if err != nil {
 		return nil, "", err
 	}
-	fetched, seenIDs, floor, coversPrefix, err := h.drainTail(ctx, startCursor)
+	drained, err := h.drainTail(ctx, startCursor)
 	if err != nil {
 		return nil, "", err
 	}
@@ -309,7 +312,7 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 	if h.closed {
 		return nil, "", errEventHubClosed
 	}
-	h.mergeDrainTailLocked(fetched, seenIDs, floor, coversPrefix, arrivalSeq, hasArrival)
+	h.mergeDrainTailLocked(drained, arrivalSeq, hasArrival)
 	sub := h.newSubscriber()
 	h.subs[sub] = struct{}{}
 	tail := h.tailCursor
@@ -349,22 +352,14 @@ func (h *eventHub) attachAfterCatchup(lastSentID string, state *catchUpState) (*
 		return nil, nil, false, errEventHubClosed
 	}
 	h.applyCatchUpStateLocked(state)
-	var bridge []rawEvent
-	if state != nil && state.filtered {
-		bridge = filterUnsentEvents(h.copyRingRangeLocked(state.startRingSeq), state.sentIDs)
-	} else if lastSentID != "" {
-		if missed, ok := h.ringAfterLocked(lastSentID); ok {
-			bridge = missed
-		} else if h.tailCursor != "" && compareEventIDs(lastSentID, h.tailCursor) < 0 {
-			return nil, nil, true, nil
-		}
-	} else if h.tailCursor != "" {
-		if !h.ringCoversPrefix {
-			return nil, nil, true, nil
-		}
-		bridge = h.copyRingRangeLocked(h.oldestSeqLocked())
+	bridge, needsMore := h.catchUpBridgeLocked(lastSentID, state)
+	if needsMore {
+		return nil, nil, true, nil
 	}
 	sub := h.newSubscriber()
+	if state != nil && len(state.sentIDs) > 0 {
+		sub.skipIDs = state.sentIDs
+	}
 	h.subs[sub] = struct{}{}
 	h.ensurePollerLocked()
 	return sub, bridge, false, nil
@@ -379,17 +374,29 @@ func (h *eventHub) maxSeenCapacity() int {
 }
 
 func (h *eventHub) ringAfterLocked(cursor string) ([]rawEvent, bool) {
+	if !h.primed || !h.ringHistoryScanned || h.pollerCancel == nil {
+		return nil, false
+	}
 	if cursor == "" {
-		if !h.primed || !h.ringCoversPrefix || h.pollerCancel == nil {
+		if !h.ringCoversPrefix {
 			return nil, false
 		}
 		return h.copyRingRangeLocked(h.oldestSeqLocked()), true
 	}
-	seq, ok := h.ringIndex[cursor]
-	if !ok {
+	if !h.canServeCursorFromRingLocked(cursor) {
 		return nil, false
 	}
-	return h.copyRingRangeLocked(seq + 1), true
+	all := h.copyRingRangeLocked(h.oldestSeqLocked())
+	out := make([]rawEvent, 0, len(all))
+	for _, ev := range all {
+		if ev.ID != "" && compareEventIDs(ev.ID, cursor) > 0 {
+			out = append(out, ev)
+		}
+	}
+	slices.SortFunc(out, func(a, b rawEvent) int {
+		return compareEventIDs(a.ID, b.ID)
+	})
+	return out, true
 }
 
 func (h *eventHub) oldestSeqLocked() uint64 {
@@ -433,6 +440,7 @@ func (h *eventHub) appendRingLocked(ev rawEvent) bool {
 		evicted := h.ring[h.ringHead]
 		if evicted.ID != "" {
 			delete(h.ringIndex, evicted.ID)
+			h.recordRingEvictedLocked(evicted.ID)
 		}
 		h.ring[h.ringHead] = ev
 		h.ringHead = (h.ringHead + 1) % capN
@@ -478,17 +486,5 @@ func (h *eventHub) unsubscribe(sub *eventSubscriber) {
 	h.mu.Unlock()
 	if waitDone != nil {
 		<-waitDone
-	}
-}
-
-func waitPollerExit(ctx context.Context, done <-chan struct{}) error {
-	if done == nil {
-		return nil
-	}
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
 	}
 }

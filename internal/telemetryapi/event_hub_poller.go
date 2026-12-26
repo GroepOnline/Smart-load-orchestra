@@ -60,46 +60,54 @@ func (h *eventHub) recordArrivalSeqLocked(arrivalSeq int64, hasArrival bool) {
 	}
 }
 
-func (h *eventHub) seedPrimedLocked(recent []rawEvent, seenIDs []string, floor string, coversPrefix bool, arrivalSeq int64, hasArrival bool) {
-	h.ringCoversPrefix = coversPrefix
-	h.advanceReconcileFloorLocked(floor)
-	for _, ev := range recent {
+type drainTailResult struct {
+	recent       []rawEvent
+	seenIDs      []string
+	floor        string
+	evictedMax   string
+	coversPrefix bool
+	fromStart    bool
+}
+
+func maxEventID(a, b string) string {
+	if b == "" {
+		return a
+	}
+	if a == "" || compareEventIDs(b, a) > 0 {
+		return b
+	}
+	return a
+}
+
+func (h *eventHub) recordRingEvictedLocked(id string) {
+	h.ringEvictedMaxID = maxEventID(h.ringEvictedMaxID, id)
+}
+
+func (h *eventHub) seedPrimedLocked(d drainTailResult, arrivalSeq int64, hasArrival bool) {
+	h.ringHistoryScanned = d.fromStart
+	h.ringCoversPrefix = d.coversPrefix
+	h.recordRingEvictedLocked(d.evictedMax)
+	h.advanceReconcileFloorLocked(d.floor)
+	for _, ev := range d.recent {
 		h.appendRingLocked(ev)
 	}
-	h.recordSeenIDsLocked(seenIDs)
+	h.recordSeenIDsLocked(d.seenIDs)
 	h.recordArrivalSeqLocked(arrivalSeq, hasArrival)
 	h.primed = true
 }
 
-func (h *eventHub) mergeDrainTailLocked(fetched []rawEvent, seenIDs []string, floor string, coversPrefix bool, arrivalSeq int64, hasArrival bool) {
+func (h *eventHub) mergeDrainTailLocked(d drainTailResult, arrivalSeq int64, hasArrival bool) {
 	if !h.primed {
-		h.seedPrimedLocked(fetched, seenIDs, floor, coversPrefix, arrivalSeq, hasArrival)
+		h.seedPrimedLocked(d, arrivalSeq, hasArrival)
 		return
 	}
-	h.advanceReconcileFloorLocked(floor)
-	for _, ev := range fetched {
+	h.recordRingEvictedLocked(d.evictedMax)
+	h.advanceReconcileFloorLocked(d.floor)
+	for _, ev := range d.recent {
 		h.appendRingLocked(ev)
 	}
-	h.recordSeenIDsLocked(seenIDs)
+	h.recordSeenIDsLocked(d.seenIDs)
 	h.recordArrivalSeqLocked(arrivalSeq, hasArrival)
-}
-
-func (h *eventHub) applyCatchUpStateLocked(state *catchUpState) {
-	if state == nil {
-		return
-	}
-	if state.filtered {
-		h.recordArrivalSeqLocked(state.arrivalSeq, state.hasArrival)
-		if state.hasArrival {
-			h.primed = true
-		}
-		return
-	}
-	if !h.primed && (len(state.recent) > 0 || state.coversPrefix || state.scannedFromStart) {
-		h.seedPrimedLocked(state.recent, state.seenIDs, state.reconcileFloor, state.coversPrefix, state.arrivalSeq, state.hasArrival)
-		return
-	}
-	h.recordArrivalSeqLocked(state.arrivalSeq, state.hasArrival)
 }
 
 // appendSeenBounded appends non-empty event IDs from items into dst, keeping at
@@ -126,55 +134,73 @@ func appendSeenBounded(dst []string, floor string, items []rawEvent, limit int) 
 	return dst[:limit], floor
 }
 
-func appendRecentBounded(dst []rawEvent, items []rawEvent, limit int) ([]rawEvent, bool) {
+func appendRecentBounded(dst []rawEvent, items []rawEvent, limit int) ([]rawEvent, string, bool) {
 	if limit < 1 || len(items) == 0 {
-		return dst, false
+		return dst, "", false
 	}
 	if len(items) >= limit {
+		evictedMax := maxCatchUpEventID("", dst)
+		evictedMax = maxCatchUpEventID(evictedMax, items[:len(items)-limit])
 		truncated := len(dst) > 0 || len(items) > limit
-		return append(dst[:0], items[len(items)-limit:]...), truncated
+		return append(dst[:0], items[len(items)-limit:]...), evictedMax, truncated
 	}
 	total := len(dst) + len(items)
 	if total <= limit {
-		return append(dst, items...), false
+		return append(dst, items...), "", false
 	}
 	drop := total - limit
+	evictedMax := maxCatchUpEventID("", dst[:drop])
 	copy(dst, dst[drop:])
 	dst = append(dst[:len(dst)-drop], items...)
-	return dst, true
+	return dst, evictedMax, true
 }
 
 // drainTail scans pages starting strictly after startCursor, collects bounded
 // seen event IDs for dedupe, and retains only the newest ringCapacity events so
 // memory remains O(max(ringCapacity, maxSeenIDs)) even on large historical logs.
-func (h *eventHub) drainTail(ctx context.Context, startCursor string) ([]rawEvent, []string, string, bool, error) {
+func (h *eventHub) drainTail(ctx context.Context, startCursor string) (drainTailResult, error) {
 	cur := startCursor
 	capN := h.ringCapacity()
 	maxSeen := h.maxSeenCapacity()
-	var recent []rawEvent
-	var seen []string
-	floor := startCursor
-	coversPrefix := startCursor == ""
+	out := drainTailResult{
+		floor:        startCursor,
+		coversPrefix: startCursor == "",
+		fromStart:    startCursor == "",
+	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, "", false, err
+			return drainTailResult{}, err
 		}
 		page, err := h.svc.scanRawEvents(ctx, cur)
 		if err != nil {
-			return nil, nil, "", false, err
+			return drainTailResult{}, err
 		}
 		if len(page.Items) > 0 {
-			seen, floor = appendSeenBounded(seen, floor, page.Items, maxSeen)
+			out.seenIDs, out.floor = appendSeenBounded(out.seenIDs, out.floor, page.Items, maxSeen)
+			var evictedMax string
 			var truncated bool
-			recent, truncated = appendRecentBounded(recent, page.Items, capN)
+			out.recent, evictedMax, truncated = appendRecentBounded(out.recent, page.Items, capN)
 			if truncated {
-				coversPrefix = false
+				out.coversPrefix = false
+				out.evictedMax = maxEventID(out.evictedMax, evictedMax)
 			}
 		}
 		if page.Next == "" {
-			return recent, seen, floor, coversPrefix, nil
+			return out, nil
 		}
 		cur = page.Next
+	}
+}
+
+func waitPollerExit(ctx context.Context, done <-chan struct{}) error {
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -377,8 +403,25 @@ func (h *eventHub) broadcastError(err error) {
 	h.stopPollerLocked()
 }
 
+func (s *eventSubscriber) consumeSkipIDLocked(msg hubDelivery) bool {
+	if msg.err != nil || msg.event.ID == "" || len(s.skipIDs) == 0 {
+		return false
+	}
+	if _, skip := s.skipIDs[msg.event.ID]; !skip {
+		return false
+	}
+	delete(s.skipIDs, msg.event.ID)
+	if len(s.skipIDs) == 0 {
+		s.skipIDs = nil
+	}
+	return true
+}
+
 func (h *eventHub) deliverLocked(msg hubDelivery) {
 	for sub := range h.subs {
+		if sub.consumeSkipIDLocked(msg) {
+			continue
+		}
 		select {
 		case sub.ch <- msg:
 		default:
@@ -387,95 +430,4 @@ func (h *eventHub) deliverLocked(msg hubDelivery) {
 			sub.close()
 		}
 	}
-}
-
-type catchUpState struct {
-	ringCap          int
-	maxSeen          int
-	filtered         bool
-	startRingSeq     uint64
-	recent           []rawEvent
-	seenIDs          []string
-	sentIDs          map[string]struct{}
-	reconcileFloor   string
-	scannedFromStart bool
-	coversPrefix     bool
-	arrivalSeq       int64
-	hasArrival       bool
-}
-
-func newCatchUpState(cursor string, ringCap, maxSeen int, filtered bool, startRingSeq uint64) catchUpState {
-	scannedFromStart := cursor == "" && !filtered
-	var sentIDs map[string]struct{}
-	if filtered {
-		sentIDs = make(map[string]struct{})
-	}
-	return catchUpState{
-		ringCap:          ringCap,
-		maxSeen:          maxSeen,
-		filtered:         filtered,
-		startRingSeq:     startRingSeq,
-		sentIDs:          sentIDs,
-		scannedFromStart: scannedFromStart,
-		coversPrefix:     scannedFromStart,
-	}
-}
-
-func filterUnsentEvents(items []rawEvent, sentIDs map[string]struct{}) []rawEvent {
-	if len(items) == 0 || len(sentIDs) == 0 {
-		return items
-	}
-	out := make([]rawEvent, 0, len(items))
-	for _, ev := range items {
-		if ev.ID != "" {
-			if _, ok := sentIDs[ev.ID]; ok {
-				continue
-			}
-		}
-		out = append(out, ev)
-	}
-	return out
-}
-
-func (s *catchUpState) recordPage(items []rawEvent) {
-	if len(items) == 0 {
-		return
-	}
-	if s.filtered {
-		for _, ev := range items {
-			if ev.ID != "" {
-				s.sentIDs[ev.ID] = struct{}{}
-			}
-		}
-		return
-	}
-	if s.scannedFromStart {
-		s.seenIDs, s.reconcileFloor = appendSeenBounded(s.seenIDs, s.reconcileFloor, items, s.maxSeen)
-	}
-	var wasTruncated bool
-	s.recent, wasTruncated = appendRecentBounded(s.recent, items, s.ringCap)
-	if wasTruncated {
-		s.coversPrefix = false
-	}
-}
-
-func maxCatchUpEventID(lastID string, items []rawEvent) string {
-	candidate := lastID
-	for _, ev := range items {
-		if ev.ID != "" && (candidate == "" || compareEventIDs(ev.ID, candidate) > 0) {
-			candidate = ev.ID
-		}
-	}
-	return candidate
-}
-
-func flushCatchUpItems(
-	items []rawEvent,
-	lastID string,
-	writeBatch func(items []rawEvent, lastID string, checkOrder bool) (string, error),
-) (string, error) {
-	if len(items) == 0 {
-		return lastID, nil
-	}
-	return writeBatch(items, lastID, true)
 }

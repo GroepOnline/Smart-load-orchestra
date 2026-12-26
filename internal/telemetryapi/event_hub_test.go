@@ -1423,3 +1423,163 @@ func TestEventHubEnsurePrimedAndLiveWSUseO1ArrivalSeqWithoutCanonicalScan(t *tes
 		t.Fatalf("unexpected live WS payload: %s", raw)
 	}
 }
+
+func TestRingAfterLockedReplaysOutOfOrderHigherIDAndFallsBackOnEvictedHigherID(t *testing.T) {
+	newSvc := func(entities *countingSyncEntities) *Service {
+		svc, err := NewService(Config{
+			PageLimit:                   10,
+			MaxFilteredEventScanBatches: 16,
+			TicketTTL:                   time.Minute,
+			TicketTenant:                "telemetry",
+			StreamPollInterval:          time.Hour,
+			MutationIdempotencyTTL:      time.Minute,
+			MaxBodyBytes:                1 << 20,
+		}, Dependencies{
+			Entities:    entities,
+			Logs:        memLogs{},
+			Ledger:      memLedger{},
+			Tickets:     &syncMemTickets{},
+			Idempotency: &syncMemIdem{},
+			Clock:       fixedClock{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+
+	// Case 1: Ring covers prefix and contains out-of-order arrivals [evt_0009, evt_0003].
+	// Resuming at evt_0003 must replay evt_0009 instead of omitting it.
+	entities := newCountingSyncEntities()
+	hub := newEventHub(newSvc(entities), 8, 16)
+	defer func() { _ = hub.Close() }()
+
+	liveSub, _, err := hub.subscribeLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer liveSub.Unsubscribe()
+
+	hub.broadcastBatch([]rawEvent{
+		{ID: "evt_0009", Type: "out.of.order", Raw: []byte(`{"id":"evt_0009","type":"out.of.order"}`)},
+		{ID: "evt_0003", Type: "out.of.order", Raw: []byte(`{"id":"evt_0003","type":"out.of.order"}`)},
+	})
+
+	reSub, missed, ok, err := hub.trySubscribeFromRing("evt_0003")
+	if err != nil || !ok {
+		t.Fatalf("trySubscribeFromRing(evt_0003) ok=%v err=%v, want ok=true err=nil", ok, err)
+	}
+	defer reSub.Unsubscribe()
+	if len(missed) != 1 || missed[0].ID != "evt_0009" {
+		t.Fatalf("ring missed after evt_0003 = %+v, want [evt_0009]", missed)
+	}
+
+	// Case 2: Ring capacity=2 evicts evt_0009 when evt_0004 arrives.
+	// Resuming at evt_0003 must fall back to Valkey scan (ok=false) because evt_0009 > evt_0003 was evicted.
+	hubSmall := newEventHub(newSvc(newCountingSyncEntities()), 2, 16)
+	defer func() { _ = hubSmall.Close() }()
+
+	liveSub2, _, err := hubSmall.subscribeLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer liveSub2.Unsubscribe()
+
+	hubSmall.broadcastBatch([]rawEvent{
+		{ID: "evt_0009", Type: "out.of.order", Raw: []byte(`{"id":"evt_0009","type":"out.of.order"}`)},
+		{ID: "evt_0003", Type: "out.of.order", Raw: []byte(`{"id":"evt_0003","type":"out.of.order"}`)},
+		{ID: "evt_0004", Type: "out.of.order", Raw: []byte(`{"id":"evt_0004","type":"out.of.order"}`)},
+	})
+
+	if _, _, ok, err := hubSmall.trySubscribeFromRing("evt_0003"); err != nil || ok {
+		t.Fatalf("trySubscribeFromRing(evt_0003) after evicting evt_0009: ok=%v err=%v, want ok=false err=nil", ok, err)
+	}
+}
+
+func TestArrivalPrimedCatchUpDoesNotDuplicateConcurrentIngestion(t *testing.T) {
+	entities := newCountingSyncEntities()
+	putTestEvent(t, entities, "evt_0001", "seed")
+
+	svc, err := NewService(Config{
+		PageLimit:                   20,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 16, 16)
+	defer func() { _ = hub.Close() }()
+
+	// 1) Attach an existing live subscriber via O(1) arrival priming (arrivalSeq=1).
+	liveSub, _, err := hub.subscribeLiveAtArrival(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer liveSub.Unsubscribe()
+
+	// 2) Concurrent ingestion inserts evt_0002 (arrivalSeq=2) before the poller ticks.
+	putTestEvent(t, entities, "evt_0002", "concurrent.write")
+
+	// 3) A second client catches up from cursor=evt_0001, reads evt_0002 from Valkey,
+	//    and attaches via attachAfterCatchup.
+	state := newCatchUpState("evt_0001", hub.ringCapacity(), hub.maxSeenCapacity(), false, hub.currentNextSeq())
+	page, err := svc.scanRawEvents(context.Background(), "evt_0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.recordPage(page.Items)
+	if len(page.Items) != 1 || page.Items[0].ID != "evt_0002" {
+		t.Fatalf("catch-up page = %+v, want [evt_0002]", page.Items)
+	}
+	catchUpSub, bridge, needsMore, err := hub.attachAfterCatchup("evt_0002", &state)
+	if err != nil || needsMore {
+		t.Fatalf("attachAfterCatchup: needsMore=%v err=%v", needsMore, err)
+	}
+	defer catchUpSub.Unsubscribe()
+	if len(bridge) != 0 {
+		t.Fatalf("unexpected bridge items: %+v", bridge)
+	}
+
+	// 4) Now the poller runs and sees evt_0002 (arrivalSeq=2), followed by a new live evt_0003 (arrivalSeq=3).
+	if !hub.pollOnce(context.Background()) {
+		t.Fatal("first pollOnce returned false")
+	}
+	putTestEvent(t, entities, "evt_0003", "post.attach")
+	if !hub.pollOnce(context.Background()) {
+		t.Fatal("second pollOnce returned false")
+	}
+
+	// Existing live subscriber MUST receive both evt_0002 and evt_0003.
+	for _, wantID := range []string{"evt_0002", "evt_0003"} {
+		select {
+		case msg := <-liveSub.ch:
+			if msg.event.ID != wantID {
+				t.Fatalf("liveSub got %q, want %q", msg.event.ID, wantID)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("liveSub timed out waiting for %q", wantID)
+		}
+	}
+
+	// Catch-up subscriber already wrote evt_0002 during catch-up, so its first live frame MUST be evt_0003 (no duplicate evt_0002).
+	select {
+	case msg := <-catchUpSub.ch:
+		if msg.event.ID != "evt_0003" {
+			t.Fatalf("catchUpSub first live event = %q, want evt_0003 (evt_0002 must not duplicate)", msg.event.ID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("catchUpSub timed out waiting for evt_0003")
+	}
+}

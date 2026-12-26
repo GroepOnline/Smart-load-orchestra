@@ -86,10 +86,7 @@ func matchesValidatedEventFilter(ev rawEvent, f validatedEventFilter) bool {
 	if f.eventType != "" && ev.Type != f.eventType {
 		return false
 	}
-	if f.jobID != "" && ev.JobID != f.jobID {
-		return false
-	}
-	return true
+	return f.jobID == "" || ev.JobID == f.jobID
 }
 
 func (s *Service) scanFilteredRawEventsIndexed(ctx context.Context, reader eventIndexReader, cursor string, f validatedEventFilter) (rawEventPage, error) {
