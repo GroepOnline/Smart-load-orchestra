@@ -11,7 +11,7 @@
     "cmd/chef-bridge/workflow_filter.go": 616,
     "cmd/chef-bridge/workflow_if.go": 546,
     "cmd/chef-runner/main.go": 696,
-    "cmd/chef-server/control_plane.go": 666,
+    "cmd/chef-server/control_plane.go": 647,
     "cmd/chef-server/main.go": 588,
     "internal/auth/broker.go": 690,
     "internal/auth/tokensource.go": 661,
@@ -19,9 +19,7 @@
     "internal/control/config.go": 521,
     "internal/control/crud.go": 543,
     "internal/control/jobs.go": 966,
-    "internal/control/mutation_journal.go": 625,
     "internal/control/rules.go": 598,
-    "internal/control/systems.go": 522,
     "internal/evidencepublish/httpapi.go": 548,
     "internal/httpapi/control/adapter_custom.go": 508,
     "internal/insight/parse.go": 821,
@@ -30,10 +28,10 @@
     "internal/redisstore/job_indexes.go": 512,
     "internal/redisstore/store.go": 598,
     "internal/runtime/materialize.go": 581,
-    "internal/runtime/node.go": 804,
+    "internal/runtime/node.go": 791,
     "internal/runtime/runner.go": 874,
     "internal/storage/presign.go": 630,
-    "internal/telemetryapi/service.go": 765,
+    "internal/telemetryapi/service.go": 711,
     "tools/verify-manifest/main.go": 813
   }
 }
