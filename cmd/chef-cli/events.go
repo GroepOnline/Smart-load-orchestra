@@ -140,14 +140,23 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 	if cursor != "" {
 		seen[cursor] = true
 	}
-	var nextCursor string
+	var (
+		nextCursor     string
+		serverMaxLimit int
+		omitLimit      bool
+	)
 	for {
-		remaining := 0
-		if req.hasLimit {
-			remaining = req.limit - len(matched)
-		}
-		page, err := fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor, req.eventType, req.jobID, remaining)
+		pageLimit := boundedEventPageLimit(req, len(matched), serverMaxLimit, omitLimit)
+		page, err := fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor, req.eventType, req.jobID, pageLimit)
 		if err != nil {
+			if nextMax, adapted := adaptEventRequestLimit(err, pageLimit); adapted {
+				if nextMax > 0 {
+					serverMaxLimit = nextMax
+				} else {
+					omitLimit = true
+				}
+				continue
+			}
 			return err
 		}
 		var reachedLimit bool
@@ -168,19 +177,35 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 }
 
 func appendFilteredEvents(dst []telemetryEvent, page telemetryEventsPage, req eventsRequest) ([]telemetryEvent, string, bool) {
+	lastID := ""
 	for i, ev := range page.Items {
+		if ev.ID != "" {
+			lastID = ev.ID
+		}
 		if !matchesEventFilter(ev, req.eventType, req.jobID) {
 			continue
 		}
 		dst = append(dst, ev)
 		if req.hasLimit && len(dst) >= req.limit {
-			if i+1 < len(page.Items) && ev.ID != "" {
-				return dst, ev.ID, true
+			if i+1 < len(page.Items) && hasMatchingEvent(page.Items[i+1:], req.eventType, req.jobID) {
+				if lastID != "" {
+					return dst, lastID, true
+				}
+				return dst, "", true
 			}
 			return dst, page.NextCursor, true
 		}
 	}
 	return dst, page.NextCursor, false
+}
+
+func hasMatchingEvent(items []telemetryEvent, eventType, jobID string) bool {
+	for _, ev := range items {
+		if matchesEventFilter(ev, eventType, jobID) {
+			return true
+		}
+	}
+	return false
 }
 
 func fetchEventsPage(ctx context.Context, endpoint string, controlFallback bool, cursor, eventType, jobID string, limit int) (telemetryEventsPage, error) {
@@ -245,11 +270,13 @@ func writeEventTableRow(w io.Writer, ev telemetryEvent) error {
 }
 
 type eventStreamState struct {
-	cursor      string
-	retryDelay  time.Duration
-	emitted     int
-	headerWrote bool
-	tw          *tabwriter.Writer
+	cursor         string
+	retryDelay     time.Duration
+	emitted        int
+	serverMaxLimit int
+	omitLimit      bool
+	headerWrote    bool
+	tw             *tabwriter.Writer
 }
 
 func followEvents(ctx context.Context, req eventsRequest, stdout io.Writer) error {
@@ -289,25 +316,33 @@ func followEvents(ctx context.Context, req eventsRequest, stdout io.Writer) erro
 }
 
 func streamEventsOnce(ctx context.Context, req eventsRequest, state *eventStreamState, stdout io.Writer) (bool, bool, error) {
-	remaining := 0
-	if req.hasLimit {
-		remaining = req.limit - state.emitted
-	}
-	path := eventsQueryPath(telemetryEventsStreamPath, state.cursor, req.eventType, req.jobID, remaining)
-	hdr := http.Header{"Accept": []string{"text/event-stream"}}
-	res, err := apiDo(ctx, http.MethodGet, req.endpoint+path, nil, hdr, false)
-	if err != nil {
-		return false, false, err
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		body, readErr := readBody(res)
-		if readErr != nil {
-			return false, false, readErr
+	for {
+		streamLimit := boundedEventPageLimit(req, state.emitted, state.serverMaxLimit, state.omitLimit)
+		path := eventsQueryPath(telemetryEventsStreamPath, state.cursor, req.eventType, req.jobID, streamLimit)
+		hdr := http.Header{"Accept": []string{"text/event-stream"}}
+		res, err := apiDo(ctx, http.MethodGet, req.endpoint+path, nil, hdr, false)
+		if err != nil {
+			return false, false, err
 		}
-		return false, false, annotateTelemetry404(responseError(http.MethodGet, path, res, body), req.controlFallback)
+		if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+			body, readErr := readBody(res)
+			if readErr != nil {
+				return false, false, readErr
+			}
+			respErr := responseError(http.MethodGet, path, res, body)
+			if nextMax, adapted := adaptEventRequestLimit(respErr, streamLimit); adapted {
+				if nextMax > 0 {
+					state.serverMaxLimit = nextMax
+				} else {
+					state.omitLimit = true
+				}
+				continue
+			}
+			return false, false, annotateTelemetry404(respErr, req.controlFallback)
+		}
+		defer func() { _ = res.Body.Close() }()
+		return consumeSSEStream(ctx, res.Body, req, state, stdout)
 	}
-	defer func() { _ = res.Body.Close() }()
-	return consumeSSEStream(ctx, res.Body, req, state, stdout)
 }
 
 type sseFrame struct {

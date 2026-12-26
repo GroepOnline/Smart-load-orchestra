@@ -59,12 +59,13 @@ func (s *Service) ExportConfig(ctx context.Context) (ConfigBundle, error) {
 }
 
 type validatedBundleItem struct {
-	kind    domain.EntityKind
-	id      string
-	raw     json.RawMessage
-	poolSys *domain.System
-	rule    *domain.Rule
-	budget  *domain.Budget
+	kind        domain.EntityKind
+	id          string
+	raw         json.RawMessage
+	poolSys     *domain.System
+	rule        *domain.Rule
+	budget      *domain.Budget
+	tenantQuota *domain.TenantQuota
 }
 
 // ImportConfig validates every resource in bundle BEFORE mutating any store,

@@ -1,16 +1,11 @@
 package telemetryapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
-	"time"
-
-	"github.com/coder/websocket"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
@@ -18,7 +13,6 @@ import (
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
 // HandlerOption customizes optional telemetry HTTP routes mounted by NewHandler.
@@ -64,7 +58,8 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	tr := &transport{svc: service, sse: formatter}
+	hub := newEventHub(service, formatter.RingCapacity(), formatter.SubscriberQueueSize())
+	tr := &transport{svc: service, sse: formatter, hub: hub}
 	core := telemetryhttp.HandlerFromMux(tr, mux)
 	scoped := http.NewServeMux()
 	// Replay can redeliver to external systems. Use the configured operator
@@ -82,14 +77,34 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	root := http.NewServeMux()
 	// Browser WebSocket clients authenticate with the single-use ticket
 	// issued by the scoped endpoint above.
-	root.HandleFunc("GET /v1/telemetry/ws", tr.OpenTelemetryChannel)
+	root.HandleFunc("GET /v1/telemetry/ws", func(w http.ResponseWriter, r *http.Request) {
+		var params telemetryhttp.OpenTelemetryChannelParams
+		if q := r.URL.Query(); q.Has("cursor") {
+			cursor := q.Get("cursor")
+			params.Cursor = &cursor
+		}
+		tr.OpenTelemetryChannel(w, r, params)
+	})
 	root.Handle("/", authed)
-	return root, nil
+	return handlerWithCloser{Handler: root, closer: hub}, nil
+}
+
+type handlerWithCloser struct {
+	http.Handler
+	closer io.Closer
+}
+
+func (h handlerWithCloser) Close() error {
+	if h.closer == nil {
+		return nil
+	}
+	return h.closer.Close()
 }
 
 type transport struct {
 	svc *Service
 	sse *telemetry.SSEFormatter
+	hub *eventHub
 }
 
 func writeProblem(w http.ResponseWriter, err error) {
@@ -116,6 +131,10 @@ func writeProblem(w http.ResponseWriter, err error) {
 		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", "not found"
 	case errors.Is(err, ErrBadRequest), errors.Is(err, redisstore.ErrBadInput):
 		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", "bad request"
+		var badReq badRequestDetailError
+		if errors.As(err, &badReq) && badReq.detail != "" {
+			detail = badReq.detail
+		}
 	case errors.Is(err, ErrNotImplemented):
 		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", "backing service unavailable"
 	}
@@ -213,151 +232,6 @@ func (t *transport) GetOverview(w http.ResponseWriter, r *http.Request) {
 	problem.WriteJSON(w, http.StatusOK, overview)
 }
 
-func writeEventSSE(w http.ResponseWriter, sse *telemetry.SSEFormatter, ev telemetryhttp.Event) error {
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return err
-	}
-	return sse.WriteFrame(w, telemetry.Frame{ID: ev.Id, Event: ev.Type, Data: raw})
-}
-
-func nextStreamCursor(p page[telemetryhttp.Event], watermark, current string) string {
-	if len(p.Items) != 0 {
-		return p.Items[len(p.Items)-1].Id
-	}
-	if p.Next != nil && *p.Next != "" {
-		return *p.Next
-	}
-	if watermark != "" {
-		return watermark
-	}
-	return current
-}
-
-func emitSSEEventBatch(w http.ResponseWriter, sse *telemetry.SSEFormatter, items []telemetryhttp.Event, hasLimit bool, remaining *int) (bool, error) {
-	for _, ev := range items {
-		if err := writeEventSSE(w, sse, ev); err != nil {
-			return false, err
-		}
-		if hasLimit {
-			*remaining--
-			if *remaining == 0 {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
-}
-
-func setStreamWriteDeadline(rc *http.ResponseController, deadline time.Time) error {
-	if err := rc.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		return err
-	}
-	return nil
-}
-
-func writeSSEWithDeadline(rc *http.ResponseController, timeout time.Duration, writeFn func() error) error {
-	if err := setStreamWriteDeadline(rc, time.Now().Add(timeout)); err != nil {
-		return err
-	}
-	if err := writeFn(); err != nil {
-		return err
-	}
-	if err := setStreamWriteDeadline(rc, time.Now().Add(timeout)); err != nil {
-		return err
-	}
-	if err := rc.Flush(); err != nil {
-		return err
-	}
-	return setStreamWriteDeadline(rc, time.Time{})
-}
-
-func writeSSEPollResult(w http.ResponseWriter, rc *http.ResponseController, sse *telemetry.SSEFormatter, items []telemetryhttp.Event, hasLimit bool, remaining *int, sendKeepalive bool, timeout time.Duration) (bool, error) {
-	if len(items) > 0 {
-		var done bool
-		err := writeSSEWithDeadline(rc, timeout, func() error {
-			var batchErr error
-			done, batchErr = emitSSEEventBatch(w, sse, items, hasLimit, remaining)
-			return batchErr
-		})
-		return done, err
-	}
-	if !sendKeepalive {
-		return false, nil
-	}
-	return false, writeSSEWithDeadline(rc, timeout, func() error {
-		return sse.WriteComment(w, "keepalive")
-	})
-}
-
-func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.StreamEventsParams) {
-	baseFilter := EventFilter{
-		Type:  params.Type,
-		JobID: params.JobId,
-		Limit: params.Limit,
-	}
-	if err := t.svc.ValidateEventFilter(baseFilter); err != nil {
-		writeProblem(w, err)
-		return
-	}
-	rc := http.NewResponseController(w)
-	if err := setStreamWriteDeadline(rc, time.Time{}); err != nil {
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-
-	pollInterval := t.svc.StreamPollInterval()
-	ioTimeout := telemetryWSIOTimeout(pollInterval)
-	if err := writeSSEWithDeadline(rc, ioTimeout, func() error {
-		return t.sse.WriteRetry(w)
-	}); err != nil {
-		return
-	}
-
-	cursor := ""
-	if params.Cursor != nil {
-		cursor = *params.Cursor
-	}
-	hasLimit := params.Limit != nil
-	remaining := 0
-	if hasLimit {
-		remaining = *params.Limit
-	}
-	poll := time.NewTicker(pollInterval)
-	defer poll.Stop()
-	sendKeepalive := false
-	for {
-		pollFilter := EventFilter{Type: params.Type, JobID: params.JobId}
-		if hasLimit {
-			lim := remaining
-			pollFilter.Limit = &lim
-		}
-		page, watermark, err := t.svc.listEventsWithWatermark(r.Context(), &cursor, pollFilter)
-		if err != nil {
-			_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
-				return t.sse.WriteComment(w, "event read failed")
-			})
-			return
-		}
-		done, err := writeSSEPollResult(w, rc, t.sse, page.Items, hasLimit, &remaining, sendKeepalive, ioTimeout)
-		if err != nil || done {
-			return
-		}
-		cursor = nextStreamCursor(page, watermark, cursor)
-		if err := setStreamWriteDeadline(rc, time.Time{}); err != nil {
-			return
-		}
-		select {
-		case <-r.Context().Done():
-			return
-		case <-poll.C:
-			sendKeepalive = true
-		}
-	}
-}
-
 func (t *transport) ListDeadLetters(w http.ResponseWriter, r *http.Request, subId string, params telemetryhttp.ListDeadLettersParams) {
 	page, err := t.svc.ListDeadLetters(r.Context(), subId, params.Cursor, params.Limit)
 	if err != nil {
@@ -390,93 +264,10 @@ func (t *transport) ReplayDeadLetter(w http.ResponseWriter, r *http.Request, sub
 	}
 	writeJSONStatus(w, status, out)
 }
-func websocketTicket(r *http.Request) (string, string, bool) {
-	return wsticket.FromSubprotocols(r)
-}
-
 func writeJSONStatus(w http.ResponseWriter, status int, raw []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(raw)
-}
-
-func telemetryWSIOTimeout(pollInterval time.Duration) time.Duration {
-	const multiplier = 5
-	if pollInterval > math.MaxInt64/multiplier {
-		return pollInterval
-	}
-	return pollInterval * multiplier
-}
-
-func writeTelemetryEvent(ctx context.Context, conn *websocket.Conn, ev telemetryhttp.Event, timeout time.Duration) error {
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		_ = conn.Close(websocket.StatusInternalError, "event encode failed")
-		return err
-	}
-	writeCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	return conn.Write(writeCtx, websocket.MessageText, raw)
-}
-
-func pingTelemetryConn(ctx context.Context, conn *websocket.Conn, timeout time.Duration) error {
-	pingCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	return conn.Ping(pingCtx)
-}
-
-func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request) {
-	protocol, token, ok := websocketTicket(r)
-	if !ok {
-		writeProblem(w, ErrUnauthorized)
-		return
-	}
-	// Validate and consume the one-time ticket before completing the WebSocket
-	// upgrade so unauthenticated clients cannot hold upgraded connections.
-	if err := t.svc.ConsumeTicket(r.Context(), token); err != nil {
-		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrBadRequest) {
-			writeProblem(w, ErrUnauthorized)
-			return
-		}
-		writeProblem(w, err)
-		return
-	}
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
-	if err != nil {
-		return
-	}
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "telemetry stream closed") }()
-	ctx := conn.CloseRead(r.Context())
-	pollInterval := t.svc.StreamPollInterval()
-	ioTimeout := telemetryWSIOTimeout(pollInterval)
-	poll := time.NewTicker(pollInterval)
-	defer poll.Stop()
-	cursor := ""
-	for {
-		page, err := t.svc.ListEvents(ctx, &cursor, EventFilter{})
-		if err != nil {
-			if ctx.Err() == nil {
-				_ = conn.Close(websocket.StatusInternalError, "event read failed")
-			}
-			return
-		}
-		for _, ev := range page.Items {
-			if err := writeTelemetryEvent(ctx, conn, ev, ioTimeout); err != nil {
-				_ = conn.CloseNow()
-				return
-			}
-		}
-		cursor = eventCursor(page.Items, &cursor)
-		select {
-		case <-ctx.Done():
-			return
-		case <-poll.C:
-			if err := pingTelemetryConn(ctx, conn, ioTimeout); err != nil {
-				_ = conn.CloseNow()
-				return
-			}
-		}
-	}
 }
 
 func (t *transport) IssueTelemetryTicket(w http.ResponseWriter, r *http.Request, params telemetryhttp.IssueTelemetryTicketParams) {

@@ -41,8 +41,21 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_job_concurrency_activate_migration": mirrorControlJobConcurrencyActivateMigration,
 	"control_job_index_backfill_entry":           mirrorControlJobIndexBackfillEntry,
 	"control_job_index_backfill_complete":        mirrorControlJobIndexBackfillComplete,
+	"control_approval_create_lifecycle":          mirrorControlApprovalCreateLifecycle,
+	"control_approval_save":                      mirrorControlApprovalSave,
+	"control_approval_save_journal":              mirrorControlApprovalSaveJournal,
+	"control_approval_remove":                    mirrorControlApprovalRemove,
+	"control_approval_remove_journal":            mirrorControlApprovalRemoveJournal,
+	"control_approval_index_backfill_entry":      mirrorControlApprovalIndexBackfillEntry,
+	"control_approval_index_backfill_complete":   mirrorControlApprovalIndexBackfillComplete,
+	"control_approval_active_index_prune":        mirrorControlApprovalActiveIndexPrune,
 	"control_pool_index_backfill_entry":          mirrorControlPoolIndexBackfillEntry,
 	"control_pool_index_prune":                   mirrorControlPoolIndexPrune,
+	"control_tenant_quota_create":                mirrorControlTenantQuotaCreate,
+	"control_tenant_quota_save_journal":          mirrorControlTenantQuotaSaveJournal,
+	"control_tenant_quota_remove_journal":        mirrorControlTenantQuotaRemoveJournal,
+	"control_tenant_quota_index_backfill_entry":  mirrorControlTenantQuotaIndexBackfillEntry,
+	"control_tenant_quota_index_prune":           mirrorControlTenantQuotaIndexPrune,
 	"control_rule_version_put":                   mirrorControlRuleVersionPut,
 	"control_exl_acquire":                        mirrorControlExlAcquire,
 	"control_exl_acquire_next":                   mirrorControlExlAcquireNext,
@@ -66,6 +79,14 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_webhook_dlq_backfill":               mirrorControlWebhookDLQBackfill,
 	"control_pr_admission_barrier_acquire":       mirrorControlPRAdmissionBarrierAcquire,
 	"control_pr_admission_barrier_release":       mirrorControlPRAdmissionBarrierRelease,
+	"control_event_create_lifecycle":             mirrorControlEventCreateLifecycle,
+	"control_event_save":                         mirrorControlEventSave,
+	"control_event_save_journal":                 mirrorControlEventSaveJournal,
+	"control_event_remove":                       mirrorControlEventRemove,
+	"control_event_remove_journal":               mirrorControlEventRemoveJournal,
+	"control_event_index_backfill_entry":         mirrorControlEventIndexBackfillEntry,
+	"control_event_index_backfill_complete":      mirrorControlEventIndexBackfillComplete,
+	"control_event_filter_index_prune":           mirrorControlEventFilterIndexPrune,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -117,6 +138,178 @@ func mirrorControlEntityCreateLifecycle(f *fakeServer, keys, args []string) (any
 		f.zset(keys[3])[id] = 0
 	}
 	return res, nil
+}
+
+func mirrorControlEventCreateLifecycle(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 5 || len(args) != 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[1]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || keys[2] != base+":life:"+id {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	typePrefix := base + ":idx:type:"
+	jobPrefix := base + ":idx:job:"
+	if !strings.HasPrefix(keys[3], typePrefix) || len(keys[3]) <= len(typePrefix) ||
+		!strings.HasPrefix(keys[4], jobPrefix) || len(keys[4]) <= len(jobPrefix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityCreateLifecycle(f, keys[:3], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if keys[3] != base+":idx:type:none" {
+		f.zset(keys[3])[id] = 0
+	}
+	if keys[4] != base+":idx:job:none" {
+		f.zset(keys[4])[id] = 0
+	}
+	return res, nil
+}
+
+func mirrorControlEventSaveWith(
+	f *fakeServer,
+	keys, args []string,
+	idxOffset, wantArgs int,
+	saveEntity func(*fakeServer, []string, []string) (any, *replyError),
+) (any, *replyError) {
+	if len(keys) != idxOffset+4 || len(args) != wantArgs {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[1]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || id == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	typePrefix := base + ":idx:type:"
+	jobPrefix := base + ":idx:job:"
+	oldType, oldJob := keys[idxOffset], keys[idxOffset+1]
+	newType, newJob := keys[idxOffset+2], keys[idxOffset+3]
+	if !strings.HasPrefix(oldType, typePrefix) || len(oldType) <= len(typePrefix) ||
+		!strings.HasPrefix(oldJob, jobPrefix) || len(oldJob) <= len(jobPrefix) ||
+		!strings.HasPrefix(newType, typePrefix) || len(newType) <= len(typePrefix) ||
+		!strings.HasPrefix(newJob, jobPrefix) || len(newJob) <= len(jobPrefix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := saveEntity(f, keys[:idxOffset], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	typeNoop := base + ":idx:type:none"
+	jobNoop := base + ":idx:job:none"
+	if oldType != typeNoop && oldType != newType {
+		delete(f.zset(oldType), id)
+	}
+	if oldJob != jobNoop && oldJob != newJob {
+		delete(f.zset(oldJob), id)
+	}
+	if newType != typeNoop {
+		f.zset(newType)[id] = 0
+	}
+	if newJob != jobNoop {
+		f.zset(newJob)[id] = 0
+	}
+	return res, nil
+}
+
+func mirrorControlEventRemoveWith(
+	f *fakeServer,
+	keys, args []string,
+	idxOffset, wantArgs int,
+	removeEntity func(*fakeServer, []string, []string) (any, *replyError),
+) (any, *replyError) {
+	if len(keys) != idxOffset+2 || len(args) != wantArgs {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[0]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || id == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	typePrefix := base + ":idx:type:"
+	jobPrefix := base + ":idx:job:"
+	typeKey, jobKey := keys[idxOffset], keys[idxOffset+1]
+	if !strings.HasPrefix(typeKey, typePrefix) || len(typeKey) <= len(typePrefix) ||
+		!strings.HasPrefix(jobKey, jobPrefix) || len(jobKey) <= len(jobPrefix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := removeEntity(f, keys[:idxOffset], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if typeKey != base+":idx:type:none" {
+		delete(f.zset(typeKey), id)
+	}
+	if jobKey != base+":idx:job:none" {
+		delete(f.zset(jobKey), id)
+	}
+	return res, nil
+}
+
+func mirrorControlEventSave(f *fakeServer, keys, args []string) (any, *replyError) {
+	return mirrorControlEventSaveWith(f, keys, args, 2, 4, mirrorControlEntitySave)
+}
+
+func mirrorControlEventRemove(f *fakeServer, keys, args []string) (any, *replyError) {
+	return mirrorControlEventRemoveWith(f, keys, args, 2, 2, mirrorControlEntityRemove)
+}
+
+func mirrorControlEventSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	return mirrorControlEventSaveWith(f, keys, args, 6, 8, mirrorControlEntitySaveJournal)
+}
+
+func mirrorControlEventRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	return mirrorControlEventRemoveWith(f, keys, args, 6, 7, mirrorControlEntityRemoveJournal)
+}
+
+func mirrorControlEventIndexBackfillEntry(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) != 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[0]
+	if id == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":ent:"+id)
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	typePrefix := base + ":idx:type:"
+	jobPrefix := base + ":idx:job:"
+	if !strings.HasPrefix(keys[1], typePrefix) || len(keys[1]) <= len(typePrefix) ||
+		!strings.HasPrefix(keys[2], jobPrefix) || len(keys[2]) <= len(jobPrefix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, exists := f.db[keys[0]]; !exists {
+		return []any{int64(0), int64(0)}, nil
+	}
+	var typeIndexed, jobIndexed int64
+	if keys[1] != base+":idx:type:none" {
+		f.zset(keys[1])[id] = 0
+		typeIndexed = 1
+	}
+	if keys[2] != base+":idx:job:none" {
+		f.zset(keys[2])[id] = 0
+		jobIndexed = 1
+	}
+	return []any{typeIndexed, jobIndexed}, nil
+}
+
+func mirrorControlEventIndexBackfillComplete(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	const suffix = ":idx-backfill-complete"
+	if !strings.HasSuffix(keys[0], suffix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base := strings.TrimSuffix(keys[0], suffix)
+	if !strings.HasPrefix(base, "{") || !strings.HasSuffix(base, "}") || len(base) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	f.hash(keys[0])["__str__"] = "1"
+	return int64(1), nil
 }
 
 func mirrorControlEntitySave(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -1445,6 +1638,145 @@ func mirrorControlPoolIndexPrune(f *fakeServer, keys, args []string) (any, *repl
 	return pruned, nil
 }
 
+func mirrorControlTenantQuotaIndexBackfillEntry(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 2 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id, expectedTenant := args[0], args[1]
+	if id == "" || expectedTenant == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":ent:"+id)
+	idxPrefix := base + ":idx:tenant:"
+	if !ok || keys[1] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[1]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	raw, exists := fakeGet(f, keys[0], "payload")
+	if !exists || raw == "" {
+		return int64(0), nil
+	}
+	var decoded struct {
+		ID       string `json:"id"`
+		TenantID string `json:"tenant_id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.ID != id || decoded.TenantID == "" {
+		return int64(3), nil
+	}
+	if decoded.TenantID != expectedTenant {
+		return int64(2), nil
+	}
+	f.zset(keys[1])[id] = 0
+	return int64(1), nil
+}
+
+func mirrorControlTenantQuotaCreate(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 4 || len(args) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	idxPrefix := base + ":idx:tenant:"
+	if !ok || keys[3] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[3]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityCreateLifecycle(f, keys[:3], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	f.zset(keys[3])[args[1]] = 0
+	return res, nil
+}
+
+func mirrorControlTenantQuotaSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 8 || len(args) < 8 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	idxPrefix := base + ":idx:tenant:"
+	if !ok || !validSHA256OrNoneKey(idxPrefix, keys[6]) || keys[7] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[7]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntitySaveJournal(f, keys[:6], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	id := args[1]
+	if keys[6] != idxPrefix+"none" && keys[6] != keys[7] {
+		delete(f.zset(keys[6]), id)
+	}
+	f.zset(keys[7])[id] = 0
+	return res, nil
+}
+
+func mirrorControlTenantQuotaRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 7 || len(args) < 7 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	idxPrefix := base + ":idx:tenant:"
+	if !ok || !validSHA256OrNoneKey(idxPrefix, keys[6]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityRemoveJournal(f, keys[:6], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if keys[6] != idxPrefix+"none" {
+		delete(f.zset(keys[6]), args[0])
+	}
+	return res, nil
+}
+
+func mirrorControlTenantQuotaIndexPrune(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(keys) != len(args) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	tenantID := args[0]
+	if tenantID == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	const marker = ":idx:tenant:"
+	idxPos := strings.Index(keys[0], marker)
+	if idxPos < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base := keys[0][:idxPos]
+	idxPrefix := base + marker
+	if !strings.HasPrefix(base, "{") || !strings.HasSuffix(base, "}") || len(base) < 3 ||
+		strings.ContainsAny(base[1:len(base)-1], "{}") ||
+		keys[0] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[0]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	for i := 1; i < len(keys); i++ {
+		id := args[i]
+		if id == "" || keys[i] != base+":ent:"+id {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	var pruned int64
+	z := f.zset(keys[0])
+	for i := 1; i < len(keys); i++ {
+		id := args[i]
+		raw, exists := fakeGet(f, keys[i], "payload")
+		stillMember := false
+		if exists && raw != "" {
+			var decoded struct {
+				ID       string `json:"id"`
+				TenantID string `json:"tenant_id"`
+			}
+			if err := json.Unmarshal([]byte(raw), &decoded); err == nil && decoded.ID == id && decoded.TenantID == tenantID {
+				stillMember = true
+			}
+		}
+		if !stillMember {
+			if _, present := z[id]; present {
+				delete(z, id)
+				pruned++
+			}
+		}
+	}
+	return pruned, nil
+}
+
 func fakeMigrationConcurrencyKeyParts(key string) (string, bool) {
 	prefixEnd := strings.LastIndex(key, ":conc:")
 	if prefixEnd < 0 {
@@ -2369,6 +2701,96 @@ type controlTestEnv struct {
 	leases   *ExclusiveLeaseStore
 	outbox   *OutboxStore
 	idem     *IdempotencyStore
+}
+
+func pruneIndexedZSet(f *fakeServer, keys, args []string, marker string, keep func(id, raw string) bool) (any, *replyError) {
+	if len(keys) < 1 || len(args) != len(keys)+1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	idxPos := strings.Index(keys[0], marker)
+	if idxPos < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base := keys[0][:idxPos]
+	idxPrefix := base + marker
+	if !strings.HasPrefix(base, "{") || !strings.HasSuffix(base, "}") || len(base) < 3 ||
+		strings.ContainsAny(base[1:len(base)-1], "{}") ||
+		keys[0] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[0]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	for i := 1; i < len(keys); i++ {
+		id := args[i+1]
+		if id == "" || keys[i] != base+":ent:"+id {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	var pruned int64
+	z := f.zset(keys[0])
+	for i := 1; i < len(keys); i++ {
+		id := args[i+1]
+		raw, exists := fakeGet(f, keys[i], "payload")
+		if exists && raw != "" && keep(id, raw) {
+			continue
+		}
+		if _, present := z[id]; present {
+			delete(z, id)
+			pruned++
+		}
+	}
+	return pruned, nil
+}
+
+func mirrorControlApprovalActiveIndexPrune(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 2 || args[0] == "" || args[1] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	action, resourceID := args[0], args[1]
+	return pruneIndexedZSet(f, keys, args, ":idx:active:", func(id, raw string) bool {
+		var decoded struct {
+			ID          string          `json:"id"`
+			Action      string          `json:"action"`
+			ResourceID  string          `json:"resource_id"`
+			Status      string          `json:"status"`
+			Consumption json.RawMessage `json:"consumption"`
+		}
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+			return false
+		}
+		unconsumed := len(decoded.Consumption) == 0 || string(decoded.Consumption) == "null"
+		return decoded.ID == id && decoded.Action == action && decoded.ResourceID == resourceID &&
+			(decoded.Status == "pending" || decoded.Status == "approved") && unconsumed
+	})
+}
+
+func mirrorControlEventFilterIndexPrune(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 2 || args[1] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	filterKind, filterValue := args[0], args[1]
+	var marker string
+	switch filterKind {
+	case "type":
+		marker = ":idx:type:"
+	case "job_id":
+		marker = ":idx:job:"
+	default:
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return pruneIndexedZSet(f, keys, args, marker, func(id, raw string) bool {
+		var decoded struct {
+			ID   string         `json:"id"`
+			Type string         `json:"type"`
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.ID != id {
+			return false
+		}
+		if filterKind == "type" {
+			return decoded.Type == filterValue
+		}
+		jobID, _ := decoded.Data["job_id"].(string)
+		return jobID == filterValue
+	})
 }
 
 func newControlTestEnv(t *testing.T, shardCount int) *controlTestEnv {

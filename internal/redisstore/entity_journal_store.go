@@ -13,6 +13,28 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
+func entityJournalKeys(kind domain.EntityKind, id string) (entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey string, err error) {
+	if entKey, err = EntitySlotKey(kind, id); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	if idxKey, err = EntityIndexKey(kind); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	if itemsKey, err = EntityOutboxItemsKey(kind); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	if pendingKey, err = EntityOutboxPendingKey(kind); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	if expiresKey, err = EntityOutboxExpiresKey(kind); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	if metaKey, err = EntityOutboxMetaKey(kind); err != nil {
+		return "", "", "", "", "", "", err
+	}
+	return entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, nil
+}
+
 // SaveWithJournal atomically updates an entity and writes its same-slot mutation journal.
 func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
 	if ifMatch < 1 {
@@ -28,33 +50,19 @@ func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKin
 	if err != nil {
 		return 0, err
 	}
-	entKey, err := EntitySlotKey(kind, id)
-	if err != nil {
-		return 0, err
-	}
-	idxKey, err := EntityIndexKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	itemsKey, err := EntityOutboxItemsKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	pendingKey, err := EntityOutboxPendingKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	expiresKey, err := EntityOutboxExpiresKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	metaKey, err := EntityOutboxMetaKey(kind)
+	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, err := entityJournalKeys(kind, id)
 	if err != nil {
 		return 0, err
 	}
 	stamped, err := stampPayloadRevision(payload, ifMatch+1)
 	if err != nil {
 		return 0, err
+	}
+	if kind == domain.KindApproval {
+		return s.saveApprovalDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
+	}
+	if kind == domain.KindEvent {
+		return s.saveEventDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
 	}
 	reply, err := s.pin.Run(ctx, ControlEntitySaveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
@@ -97,6 +105,12 @@ func (s *EntityStore) RemoveWithJournal(ctx context.Context, kind domain.EntityK
 	metaKey, err := EntityOutboxMetaKey(kind)
 	if err != nil {
 		return err
+	}
+	if kind == domain.KindApproval {
+		return s.removeApprovalDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
+	}
+	if kind == domain.KindEvent {
+		return s.removeEventDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
 	}
 	_, err = s.pin.Run(ctx, ControlEntityRemoveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},

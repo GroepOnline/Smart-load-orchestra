@@ -149,7 +149,7 @@ func inParityMeasurementWindow(createdAt, start, end time.Time) bool {
 }
 
 func collectParityCandidateGroups(ctx context.Context, source evidencepublish.EventSource, control evidencepublish.ControlPlane, cohort parityCohort, opts parityProjectionOptions, report *parityProjectionReport) (map[parityKey][]parityProjectionCandidate, error) {
-	events, err := evidencepublish.ListCompleteEventHistory(ctx, source, opts.maxEvents)
+	events, err := evidencepublish.ListCompleteEventHistoryFiltered(ctx, source, evidencepublish.CompletionEventType, evidencepublish.DefaultEventPageLimit, opts.maxEvents)
 	if err != nil {
 		return nil, err
 	}

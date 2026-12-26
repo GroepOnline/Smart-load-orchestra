@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 // EventFilter narrows telemetry event listing and streaming.
@@ -22,27 +24,57 @@ type validatedEventFilter struct {
 	limit     int
 }
 
+type eventIndexReader interface {
+	EventSecondaryIndexBackfillCompleted(ctx context.Context) (bool, error)
+	ListEventFilterIDs(ctx context.Context, idx redisstore.EventFilterIndex, cursor string, limit int) ([]string, string, error)
+	LoadEventsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	PruneEventFilterIDs(ctx context.Context, idx redisstore.EventFilterIndex, eventIDs ...string) error
+}
+
+type badRequestDetailError struct {
+	detail string
+}
+
+func (e badRequestDetailError) Error() string {
+	return ErrBadRequest.Error() + ": " + e.detail
+}
+
+func (e badRequestDetailError) Unwrap() error {
+	return ErrBadRequest
+}
+
+func badRequestDetail(format string, args ...any) error {
+	return badRequestDetailError{detail: fmt.Sprintf(format, args...)}
+}
+
 func (s *Service) validateEventFilter(filter EventFilter) (validatedEventFilter, error) {
 	out := validatedEventFilter{limit: s.cfg.PageLimit}
-	if filter.Limit != nil {
-		if *filter.Limit < 1 {
-			return validatedEventFilter{}, fmt.Errorf("%w: limit must be positive", ErrBadRequest)
-		}
-		if *filter.Limit < out.limit {
-			out.limit = *filter.Limit
-		}
-	}
 	if filter.Type != nil {
-		if *filter.Type == "" {
-			return validatedEventFilter{}, fmt.Errorf("%w: type must not be empty", ErrBadRequest)
+		trimmed := strings.TrimSpace(*filter.Type)
+		if trimmed == "" {
+			return validatedEventFilter{}, badRequestDetail("type must not be empty")
 		}
-		out.eventType = *filter.Type
+		out.eventType = trimmed
 	}
 	if filter.JobID != nil {
-		if *filter.JobID == "" {
-			return validatedEventFilter{}, fmt.Errorf("%w: job_id must not be empty", ErrBadRequest)
+		trimmed := strings.TrimSpace(*filter.JobID)
+		if trimmed == "" {
+			return validatedEventFilter{}, badRequestDetail("job_id must not be empty")
 		}
-		out.jobID = *filter.JobID
+		out.jobID = trimmed
+	}
+	if filter.Limit != nil {
+		if *filter.Limit < 1 {
+			return validatedEventFilter{}, badRequestDetail("limit must be positive")
+		}
+		if s.cfg.MaxPageLimit > 0 {
+			if *filter.Limit > s.cfg.MaxPageLimit {
+				return validatedEventFilter{}, badRequestDetail("limit must be between 1 and %d", s.cfg.MaxPageLimit)
+			}
+			out.limit = *filter.Limit
+		} else if *filter.Limit < out.limit {
+			out.limit = *filter.Limit
+		}
 	}
 	return out, nil
 }
@@ -53,16 +85,9 @@ func (s *Service) ValidateEventFilter(filter EventFilter) error {
 	return err
 }
 
-func eventCursor(items []telemetryhttp.Event, fallback *string) string {
-	if len(items) != 0 {
-		return items[len(items)-1].Id
-	}
-	if fallback != nil {
-		return *fallback
-	}
-	return ""
+func listConverted[T any](ctx context.Context, s *Service, kind domain.EntityKind, cursor *string) (page[T], error) {
+	return listConvertedWithLimit[T](ctx, s, kind, cursor, s.cfg.PageLimit)
 }
-
 func optionalCursor(cursor string) *string {
 	if cursor == "" {
 		return nil
@@ -71,17 +96,43 @@ func optionalCursor(cursor string) *string {
 	return &c
 }
 
+func eventDataJobID(ev telemetryhttp.Event) string {
+	if ev.Data == nil {
+		return ""
+	}
+	jobID, _ := ev.Data["job_id"].(string)
+	return jobID
+}
+
 func eventMatchesFilter(ev telemetryhttp.Event, eventType, jobID string) bool {
 	if eventType != "" && ev.Type != eventType {
 		return false
 	}
-	if jobID != "" {
-		raw, ok := ev.Data["job_id"].(string)
-		if !ok || raw != jobID {
-			return false
+	return jobID == "" || eventDataJobID(ev) == jobID
+}
+
+func primaryEventIndex(f validatedEventFilter) redisstore.EventFilterIndex {
+	if f.jobID != "" {
+		return redisstore.EventFilterIndex{
+			Kind:  redisstore.EventFilterJob,
+			JobID: f.jobID,
 		}
 	}
-	return true
+	return redisstore.EventFilterIndex{
+		Kind:      redisstore.EventFilterType,
+		EventType: f.eventType,
+	}
+}
+
+func matchesPrimaryEventIndex(ev telemetryhttp.Event, primary redisstore.EventFilterIndex) bool {
+	switch primary.Kind {
+	case redisstore.EventFilterJob:
+		return eventDataJobID(ev) == primary.JobID
+	case redisstore.EventFilterType:
+		return ev.Type == primary.EventType
+	default:
+		return false
+	}
 }
 
 func (s *Service) ListEvents(ctx context.Context, cursor *string, filter EventFilter) (page[telemetryhttp.Event], error) {
@@ -101,13 +152,22 @@ func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, f
 	if f.eventType == "" && f.jobID == "" {
 		return s.listUnfilteredEvents(ctx, start, f.limit)
 	}
+	if reader, ok := s.deps.Entities.(eventIndexReader); ok {
+		ready, readyErr := reader.EventSecondaryIndexBackfillCompleted(ctx)
+		if readyErr != nil {
+			return page[telemetryhttp.Event]{}, "", translateError(readyErr)
+		}
+		if ready {
+			return s.listEventsIndexed(ctx, reader, start, f)
+		}
+	}
 	return s.listFilteredEvents(ctx, start, f)
 }
 
 func (s *Service) listUnfilteredEvents(ctx context.Context, start string, limit int) (page[telemetryhttp.Event], string, error) {
 	raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEvent, start, limit)
 	if err != nil {
-		return page[telemetryhttp.Event]{}, "", err
+		return page[telemetryhttp.Event]{}, "", translateError(err)
 	}
 	items := make([]telemetryhttp.Event, 0, len(raws))
 	watermark := start
@@ -125,6 +185,109 @@ func (s *Service) listUnfilteredEvents(ctx context.Context, start string, limit 
 		watermark = next
 	}
 	return page[telemetryhttp.Event]{Items: items, Next: optionalCursor(next)}, watermark, nil
+}
+
+func collectIndexedEventBatch(
+	ctx context.Context,
+	reader eventIndexReader,
+	primary redisstore.EventFilterIndex,
+	f validatedEventFilter,
+	ids []string,
+	items []telemetryhttp.Event,
+	watermark string,
+) ([]telemetryhttp.Event, []string, string, bool, error) {
+	if len(ids) == 0 {
+		return items, nil, watermark, false, nil
+	}
+	loaded, err := reader.LoadEventsBatch(ctx, ids)
+	if err != nil {
+		return nil, nil, "", false, translateError(err)
+	}
+	var staleIDs []string
+	for _, ent := range loaded {
+		if !ent.Found {
+			staleIDs = append(staleIDs, ent.ID)
+			continue
+		}
+		var ev telemetryhttp.Event
+		if err := convert(ent.Payload, &ev); err != nil {
+			return nil, nil, "", false, err
+		}
+		if !matchesPrimaryEventIndex(ev, primary) {
+			staleIDs = append(staleIDs, ent.ID)
+			continue
+		}
+		if !eventMatchesFilter(ev, f.eventType, f.jobID) {
+			if ev.Id != "" {
+				watermark = ev.Id
+			}
+			continue
+		}
+		if len(items) == f.limit {
+			return items, staleIDs, watermark, true, nil
+		}
+		if ev.Id != "" {
+			watermark = ev.Id
+		}
+		items = append(items, ev)
+	}
+	return items, staleIDs, watermark, false, nil
+}
+
+func (s *Service) listEventsIndexed(ctx context.Context, reader eventIndexReader, start string, f validatedEventFilter) (page[telemetryhttp.Event], string, error) {
+	primary := primaryEventIndex(f)
+	batchSize := max(f.limit+1, 32)
+	maxBatches := max(s.cfg.MaxFilteredEventScanBatches, 1)
+	items := make([]telemetryhttp.Event, 0, f.limit)
+	var staleIDs []string
+	scanCursor := start
+	watermark := start
+	seenCursors := map[string]bool{scanCursor: true}
+	hasMore := false
+	reachedBatchLimit := false
+
+	for batch := range maxBatches {
+		ids, batchNext, err := reader.ListEventFilterIDs(ctx, primary, scanCursor, batchSize)
+		if err != nil {
+			return page[telemetryhttp.Event]{}, "", translateError(err)
+		}
+		var batchStale []string
+		items, batchStale, watermark, hasMore, err = collectIndexedEventBatch(ctx, reader, primary, f, ids, items, watermark)
+		if err != nil {
+			return page[telemetryhttp.Event]{}, "", err
+		}
+		staleIDs = append(staleIDs, batchStale...)
+		if hasMore || batchNext == "" || seenCursors[batchNext] {
+			break
+		}
+		seenCursors[batchNext] = true
+		scanCursor = batchNext
+		watermark = batchNext
+		if batch+1 == maxBatches {
+			reachedBatchLimit = true
+		}
+	}
+
+	if len(staleIDs) > 0 {
+		// Best-effort lazy pruning: stale members are already excluded from the
+		// response, so a transient prune failure must not fail the read.
+		_ = reader.PruneEventFilterIDs(ctx, primary, staleIDs...)
+	}
+	return page[telemetryhttp.Event]{
+		Items: items,
+		Next:  indexedNextCursor(items, hasMore, reachedBatchLimit, scanCursor),
+	}, watermark, nil
+}
+
+func indexedNextCursor(items []telemetryhttp.Event, hasMore, reachedBatchLimit bool, scanCursor string) *string {
+	if hasMore && len(items) > 0 {
+		lastID := items[len(items)-1].Id
+		return &lastID
+	}
+	if reachedBatchLimit {
+		return optionalCursor(scanCursor)
+	}
+	return nil
 }
 
 func appendMatchingEvents(items []telemetryhttp.Event, raws []json.RawMessage, f validatedEventFilter, watermark string) ([]telemetryhttp.Event, string, bool, bool, error) {
@@ -151,10 +314,11 @@ func (s *Service) listFilteredEvents(ctx context.Context, start string, f valida
 	items := make([]telemetryhttp.Event, 0, f.limit)
 	scanCursor := start
 	watermark := start
+	scanBatchSize := max(s.cfg.PageLimit, f.limit)
 	for range s.cfg.MaxFilteredEventScanBatches {
-		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEvent, scanCursor, s.cfg.PageLimit)
+		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEvent, scanCursor, scanBatchSize)
 		if err != nil {
-			return page[telemetryhttp.Event]{}, "", err
+			return page[telemetryhttp.Event]{}, "", translateError(err)
 		}
 		var reachedLimit, moreInBatch bool
 		items, watermark, reachedLimit, moreInBatch, err = appendMatchingEvents(items, raws, f, watermark)
@@ -175,4 +339,85 @@ func (s *Service) listFilteredEvents(ctx context.Context, start string, f valida
 		scanCursor = next
 	}
 	return page[telemetryhttp.Event]{Items: items, Next: optionalCursor(scanCursor)}, watermark, nil
+}
+
+type rawEvent struct {
+	ID    string
+	Type  string
+	JobID string
+	Raw   []byte
+}
+
+type rawEventPage struct {
+	Items []rawEvent
+	Next  string
+}
+
+func (s *Service) scanRawEvents(ctx context.Context, cursor string) (rawEventPage, error) {
+	raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEvent, cursor, s.cfg.PageLimit)
+	if err != nil {
+		return rawEventPage{}, err
+	}
+	items := make([]rawEvent, 0, len(raws))
+	for _, raw := range raws {
+		var meta struct {
+			ID   string `json:"id"`
+			Type string `json:"type"`
+			Data struct {
+				JobID any `json:"job_id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			return rawEventPage{}, fmt.Errorf("telemetryapi: decode event metadata: %w", err)
+		}
+		jobID, _ := meta.Data.JobID.(string)
+		items = append(items, rawEvent{
+			ID:    meta.ID,
+			Type:  meta.Type,
+			JobID: jobID,
+			Raw:   raw,
+		})
+	}
+	return rawEventPage{Items: items, Next: next}, nil
+}
+
+type sseStreamFilter struct {
+	eventType string
+	jobID     string
+	hasLimit  bool
+	remaining int
+}
+
+func newSSEStreamFilter(params telemetryhttp.StreamEventsParams) sseStreamFilter {
+	f := sseStreamFilter{}
+	if params.Type != nil {
+		f.eventType = strings.TrimSpace(*params.Type)
+	}
+	if params.JobId != nil {
+		f.jobID = strings.TrimSpace(*params.JobId)
+	}
+	if params.Limit != nil {
+		f.hasLimit = true
+		f.remaining = *params.Limit
+	}
+	return f
+}
+
+func (f *sseStreamFilter) matches(ev rawEvent) bool {
+	if f.eventType != "" && ev.Type != f.eventType {
+		return false
+	}
+	return f.jobID == "" || ev.JobID == f.jobID
+}
+
+func (f *sseStreamFilter) done() bool {
+	return f.hasLimit && f.remaining <= 0
+}
+
+func (f *sseStreamFilter) consume() bool {
+	if !f.hasLimit {
+		return false
+	}
+	f.remaining--
+	return f.remaining <= 0
 }

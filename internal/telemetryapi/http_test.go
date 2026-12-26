@@ -81,6 +81,16 @@ func TestWriteProblemMappingsAndInternalDetail(t *testing.T) {
 			t.Fatalf("internal error detail leaked: %s", rec.Body.String())
 		}
 	}
+	rec := httptest.NewRecorder()
+	writeProblem(rec, badRequestDetail("limit must be between 1 and %d", 50))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"detail":"limit must be between 1 and 50"`) {
+		t.Fatalf("badRequestDetail status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	recMasked := httptest.NewRecorder()
+	writeProblem(recMasked, fmt.Errorf("%w: redisstore internal detail", ErrBadRequest))
+	if recMasked.Code != http.StatusBadRequest || strings.Contains(recMasked.Body.String(), "redisstore internal detail") {
+		t.Fatalf("wrapped internal ErrBadRequest leaked detail: status=%d body=%s", recMasked.Code, recMasked.Body.String())
+	}
 }
 
 func TestHTTPEndpoints(t *testing.T) {
@@ -188,7 +198,7 @@ func TestTelemetryWebSocketConsumesTicketAndStreamsEvents(t *testing.T) {
 
 	server := httptest.NewServer(h)
 	defer server.Close()
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws"
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws?cursor="
 	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket.Ticket}})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -281,7 +291,7 @@ func TestTelemetryWebSocketStopsPromptlyOnIdleClientClose(t *testing.T) {
 	// Use a long poll interval so exit must come from CloseRead, not poll.C.
 	server, entities, h, done := newTelemetryWSServer(t, 5*time.Second)
 	ticket := issueTestWSTicket(t, h, "ws-idle-close")
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws"
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws?cursor="
 	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -435,11 +445,12 @@ func TestTelemetryWebSocketWriteTimeoutAndIOTimeoutBounds(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.CloseNow() }()
-		ev := telemetryhttp.Event{
-			Id:   "evt_stalled",
-			Type: "test",
-			Data: map[string]any{"pad": strings.Repeat("x", 1024)},
+		raw, marshalErr := json.Marshal(map[string]any{"id": "evt_stalled", "type": "test", "pad": strings.Repeat("x", 1024)})
+		if marshalErr != nil {
+			resCh <- writeResult{err: marshalErr}
+			return
 		}
+		ev := rawEvent{ID: "evt_stalled", Type: "test", Raw: raw}
 		blockWrites.Store(true)
 		start := time.Now()
 		err = writeTelemetryEvent(r.Context(), conn, ev, writeTimeout)

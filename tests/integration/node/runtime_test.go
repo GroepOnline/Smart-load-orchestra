@@ -474,7 +474,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	if err := json.Unmarshal(body, &ticket); err != nil || ticket.Ticket == "" {
 		t.Fatalf("ticket decode err=%v body=%s", err, body)
 	}
-	wsURL := "ws" + strings.TrimPrefix(base, "http") + "/v1/telemetry/ws"
+	wsURL := "ws" + strings.TrimPrefix(base, "http") + "/v1/telemetry/ws?cursor="
 	wsCtx, wsCancel := harness.ContextWithScaledTimeout(t.Context(), 3*time.Second)
 	conn, _, err := websocket.Dial(wsCtx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket.Ticket}})
 	if err != nil {

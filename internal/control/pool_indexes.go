@@ -88,7 +88,7 @@ func bundleExistingPoolID(existing json.RawMessage) string {
 	return rec.PoolID
 }
 
-func (s *Service) syncBundleItemProjections(ctx context.Context, it validatedBundleItem, prevPoolID string, entityRev int64) error {
+func (s *Service) syncBundleItemProjections(ctx context.Context, it validatedBundleItem, prevPoolID, prevTenantID string, entityRev int64) error {
 	if it.poolSys != nil {
 		if err := s.deps.Aux.SyncPoolSystem(ctx, *it.poolSys, entityRev); err != nil {
 			return translateError(err)
@@ -104,6 +104,11 @@ func (s *Service) syncBundleItemProjections(ctx context.Context, it validatedBun
 	}
 	if it.budget != nil {
 		if err := s.deps.Aux.SyncBudgetLimit(ctx, it.budget.ID, it.budget.Limit, entityRev); err != nil {
+			return translateError(err)
+		}
+	}
+	if it.tenantQuota != nil {
+		if err := s.deps.Aux.SyncTenantQuotaTenantIndex(ctx, it.tenantQuota.ID, prevTenantID, it.tenantQuota.TenantID); err != nil {
 			return translateError(err)
 		}
 	}
