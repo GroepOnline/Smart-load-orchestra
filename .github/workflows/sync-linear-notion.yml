@@ -39,8 +39,9 @@ jobs:
       # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
       # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
       NOTION_SPEC_PAGE_ID: ${{ vars.NOTION_SPEC_PAGE_ID || '4217107f-fb23-8182-b472-dd84620da490' }}
-      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-      NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+      # Secrets bewust NIET in job-env: de build-stap compileert PR-code en
+      # mag ze nooit zien. LINEAR_API_KEY/NOTION_TOKEN staan alleen in de
+      # env van hun eigen sync-stap hieronder.
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,8 +74,9 @@ jobs:
         # herhalen (de report-stap rapporteert dan reconciliatie).
         continue-on-error: true
         timeout-minutes: 2
-        if: github.run_attempt == 1 && steps.meta.outputs.issue_ids != '' && env.LINEAR_API_KEY != ''
+        if: github.run_attempt == 1 && steps.meta.outputs.issue_ids != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
           SUMMARY: ${{ steps.meta.outputs.summary }}
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
@@ -88,8 +90,9 @@ jobs:
         # de append is niet idempotent (dubbele changelog-regels bij rerun).
         continue-on-error: true
         timeout-minutes: 2
-        if: github.run_attempt == 1 && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true)) && env.NOTION_TOKEN != ''
+        if: github.run_attempt == 1 && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository))
         env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           SUMMARY: ${{ steps.meta.outputs.summary }}
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
