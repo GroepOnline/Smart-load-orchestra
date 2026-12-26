@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "a9c5103512f6ce57fa6da70afc9eec9aeb73d988",
-  "base_tree_sha": "cf144a93223dfe59f41ea5a4e2c50563f198d9c5",
-  "diff_digest_sha256": "9ea19c6315dd0a8b7238b70a9b066a6fe567166f82ff4f0846a83d16ef784e8b",
+  "base_sha": "c987b96e934ddcfaeb8ab513cd80507939ce5fa9",
+  "base_tree_sha": "1c42d54188b138da3cb1b088798058d36907f82d",
+  "diff_digest_sha256": "a454b03e33374c15670afca2caa9817050de3f046efae06525d572d00ed4edae",
   "checks": [
     "verify-gate"
   ],
@@ -20,12 +20,12 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "269d58c3553721609647106bdee051469a3d1b9c7ec3bbef1de61967a00a847c"
+      "sha256": "f1ee7be14bad1d9a962e04a38d7d9b8619428436d93e675d50a1b69d0cf6a9fa"
     },
     {
       "path": "internal/domain/entities.go",
       "status": "M",
-      "sha256": "590e71a6ffad22b5d14283003a2c3bdfbc3563d1e1ae469724e93316a9157677"
+      "sha256": "55e9668caf8c9c98f15eee239f09cef44b32b08381784c67f4062bac45d4dce7"
     },
     {
       "path": "internal/domain/entities_webhook.go",
@@ -35,7 +35,7 @@
     {
       "path": "internal/domain/validate_runtime.go",
       "status": "M",
-      "sha256": "f4098835a77421fe2a9db0b9bd0e5ee2f855f81e8c934b1fd5502bbe2d66fb4b"
+      "sha256": "592ae1c47acc5cabd900a4ce30f385f2c4efd4824539d190a5bb36d94e13651e"
     },
     {
       "path": "internal/domain/validate_webhook.go",
@@ -50,12 +50,12 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "49e0d868cf00e3af34cfca8210f7c864388e781a131063ca6113a10a1980cf77"
+      "sha256": "aad054b9ee4522dbf27f5d5e1c5282555bd5ef01de991b5ae5d0e8078c9313a9"
     },
     {
       "path": "internal/httpapi/control/transport_gen_test.go",
       "status": "M",
-      "sha256": "2dc90ea0d7bef6757b2f7ad1c5803a5d6ad12856e071dcb801576d94283c95cd"
+      "sha256": "96c3cc6d6b0f04de3bff53b74b03bc4b8633f4a5ee8fa01d62f09272ec1fcc77"
     },
     {
       "path": "internal/relay/destination_cache.go",
@@ -101,7 +101,7 @@
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "269d58c3553721609647106bdee051469a3d1b9c7ec3bbef1de61967a00a847c"
+      "sha256": "f1ee7be14bad1d9a962e04a38d7d9b8619428436d93e675d50a1b69d0cf6a9fa"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
@@ -121,7 +121,7 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "49e0d868cf00e3af34cfca8210f7c864388e781a131063ca6113a10a1980cf77"
+      "sha256": "aad054b9ee4522dbf27f5d5e1c5282555bd5ef01de991b5ae5d0e8078c9313a9"
     },
     {
       "path": "schemas/webhook-destination.schema.json",
