@@ -135,6 +135,17 @@ func findStepByUsesPrefix(t *testing.T, steps []map[string]any, prefix string) m
 	return nil
 }
 
+func TestAMD64ReviewJobsUseDisposableRunners(t *testing.T) {
+	t.Parallel()
+	jobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
+	const route = `${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}`
+	for _, key := range []string{"native-amd64", "verify-cluster"} {
+		if got := jobs[key]["runs-on"]; got != route {
+			t.Errorf("%s: PR and merge queue must use hosted x64; push and dispatch must keep slo-cluster, got %v", key, got)
+		}
+	}
+}
+
 func TestVerifyAggregateJobTimeoutAndEvidenceStepGating(t *testing.T) {
 	t.Parallel()
 	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
