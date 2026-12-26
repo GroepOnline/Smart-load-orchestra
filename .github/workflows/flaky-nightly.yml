@@ -48,3 +48,94 @@ jobs:
           go-version-file: go.mod
       - name: Unused dependencies gate
         run: tools/check-unused-deps.sh
+  ilb-autoresearch:
+    name: ILB autoresearch (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs_on: [self-hosted, Linux, X64, slo-cluster]
+            gomaxprocs: ""
+          - arch: arm64
+            runs_on: [self-hosted, Linux, ARM64, slo-arm64, lanes-arm64]
+            gomaxprocs: "4"
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env:
+      EXPECTED_ARCH: ${{ matrix.arch }}
+      GOMAXPROCS: ${{ matrix.gomaxprocs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        with:
+          cache: false
+          go-version-file: go.mod
+      - name: Confirm native toolchain
+        run: test "$(go env GOHOSTARCH)" = "$EXPECTED_ARCH"
+      - name: Scope ledger artifact to current ref
+        id: ledger_scope
+        run: |
+          ref_slug="$(printf '%s' "${GITHUB_REF_NAME:-detached}" | tr -c 'A-Za-z0-9._-' '-' | sed 's/^-*//; s/-*$//' | cut -c1-48)"
+          if [ -z "$ref_slug" ]; then
+            ref_slug="detached"
+          fi
+          ref_hash="$(printf '%s' "${GITHUB_REF:-detached}" | sha256sum | cut -c1-8)"
+          echo "artifact_name=ilb-autoresearch-ledger-linux-${EXPECTED_ARCH}-${ref_slug}-${ref_hash}" >> "$GITHUB_OUTPUT"
+      - name: Ensure GitHub CLI
+        continue-on-error: true
+        run: bash tools/ensure-gh.sh
+      - name: Resolve latest prior ledger artifact
+        id: prior_ledger
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_NAME: ${{ steps.ledger_scope.outputs.artifact_name }}
+        run: |
+          run_id=""
+          if command -v gh >/dev/null 2>/dev/null; then
+            run_id="$(gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${ARTIFACT_NAME}&per_page=10" \
+              --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_branch == env.GITHUB_REF_NAME and (.workflow_run.id | tostring) != env.GITHUB_RUN_ID)] | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty" \
+              2>/dev/null || true)"
+          fi
+          echo "run_id=${run_id}" >> "$GITHUB_OUTPUT"
+      - name: Restore prior ledger artifact
+        if: steps.prior_ledger.outputs.run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.ledger_scope.outputs.artifact_name }}
+          run-id: ${{ steps.prior_ledger.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/ilb-autoresearch
+      - name: Run ILB autoresearch regression gate
+        id: autoresearch
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          ledger_file="${RUNNER_TEMP}/ilb-autoresearch/ilb-autoresearch-linux-${EXPECTED_ARCH}.jsonl"
+          go run ./tools/ilb-autoresearch \
+            --rolling-ledger "$ledger_file" \
+            --baseline configs/ilb-autoresearch-baseline.jsonl
+      # Best-effort artifact publication: storage quota errors must not mask the
+      # autoresearch regression verdict; only passing runs advance the rolling ledger.
+      - name: Upload updated ledger artifact
+        if: ${{ !cancelled() && steps.autoresearch.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.ledger_scope.outputs.artifact_name }}
+          path: ${{ runner.temp }}/ilb-autoresearch/ilb-autoresearch-linux-${{ matrix.arch }}.jsonl
+          if-no-files-found: warn
+          retention-days: 90

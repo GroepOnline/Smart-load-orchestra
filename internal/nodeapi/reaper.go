@@ -1,0 +1,112 @@
+package nodeapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+// ReapExpiredLeases runs the durable failover boundary for every configured
+// pool and expires stale budget reservations. Expired claimed/running attempts
+// become reconciling with a fresh fence generation; they are never blindly
+// returned to queued. Failures are aggregated with errors.Join so a single
+// malformed or failing entity cannot starve remaining pools or budgets.
+func (s *Service) ReapExpiredLeases(ctx context.Context) (int64, error) {
+	poolTotal, poolErr := s.reapExpiredPoolLeases(ctx)
+	budgetTotal, budgetErr := s.reapExpiredBudgetReservations(ctx)
+	return poolTotal + budgetTotal, errors.Join(poolErr, budgetErr)
+}
+
+func (s *Service) reapExpiredPoolLeases(ctx context.Context) (int64, error) {
+	var (
+		total   int64
+		passErr error
+	)
+	cursor := ""
+	for {
+		items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, cursor, s.cfg.ChannelPageLimit)
+		if err != nil {
+			passErr = errors.Join(passErr, fmt.Errorf("nodeapi: scan pools for reaper: %w", err))
+			break
+		}
+		for _, raw := range items {
+			var pool domain.Pool
+			if err := json.Unmarshal(raw, &pool); err != nil {
+				passErr = errors.Join(passErr, fmt.Errorf("nodeapi: decode pool for reaper: %w", err))
+				continue
+			}
+			reaped, err := s.deps.Store.ReapExpiredLeases(ctx, pool.ID, s.cfg.ReaperBatchSize, s.cfg.WritePin)
+			if err != nil {
+				passErr = errors.Join(passErr, fmt.Errorf("nodeapi: reap pool %q: %w", pool.ID, err))
+				continue
+			}
+			total += int64(len(reaped))
+			if err := s.releaseReapedAttemptBudgets(ctx, pool.ID, reaped); err != nil {
+				passErr = errors.Join(passErr, err)
+			}
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	return total, passErr
+}
+
+// Budget reservations share the lease lifetime chosen at dispatch. When
+// the holder disappears, expiring the lease must also expire the reserved
+// units exactly once; settlement remains the only path that converts them
+// into spend.
+func (s *Service) reapExpiredBudgetReservations(ctx context.Context) (int64, error) {
+	var (
+		total   int64
+		passErr error
+	)
+	cursor := ""
+	for {
+		items, next, err := s.deps.Entities.Scan(ctx, domain.KindBudget, cursor, s.cfg.ChannelPageLimit)
+		if err != nil {
+			passErr = errors.Join(passErr, fmt.Errorf("nodeapi: scan budgets for reaper: %w", err))
+			break
+		}
+		for _, raw := range items {
+			var budget domain.Budget
+			if err := json.Unmarshal(raw, &budget); err != nil {
+				passErr = errors.Join(passErr, fmt.Errorf("nodeapi: decode budget for reaper: %w", err))
+				continue
+			}
+			released, err := s.deps.Store.ReapExpiredReservations(ctx, budget.ID, s.cfg.ReaperBatchSize, s.cfg.WritePin)
+			if err != nil {
+				passErr = errors.Join(passErr, fmt.Errorf("nodeapi: reap budget %q: %w", budget.ID, err))
+				continue
+			}
+			total += released
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	return total, passErr
+}
+
+func (s *Service) releaseReapedAttemptBudgets(ctx context.Context, poolID string, reaped []string) error {
+	var passErr error
+	for _, attemptID := range reaped {
+		att, err := s.readAttempt(ctx, poolID, attemptID)
+		if err != nil {
+			passErr = errors.Join(passErr, fmt.Errorf("nodeapi: read reaped attempt %q: %w", attemptID, err))
+			s.revokeAttemptCredentials(ctx, Attempt{ID: attemptID, PoolID: poolID}, "lease_expired")
+			continue
+		}
+		s.pruneReapedOffer(ctx, poolID, att)
+		s.revokeAttemptCredentials(ctx, att, "lease_expired")
+		if err := s.releaseAttemptBudget(ctx, att); err != nil {
+			passErr = errors.Join(passErr, fmt.Errorf("nodeapi: release reaped attempt %q budget: %w", attemptID, err))
+		}
+	}
+	return passErr
+}

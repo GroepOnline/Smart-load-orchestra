@@ -726,3 +726,83 @@ func TestSupersedeAdmissionRaceFailsClosedWithoutPartialMutation(t *testing.T) {
 		t.Fatalf("raced admission left %d tenant jobs, want only original", count)
 	}
 }
+
+type failingSupersededEventOutbox struct {
+	domain.EventOutbox
+	mu        sync.Mutex
+	failCount int
+}
+
+func (f *failingSupersededEventOutbox) Append(ctx context.Context, event domain.Event) error {
+	if event.Type == "job.superseded" {
+		f.mu.Lock()
+		f.failCount++
+		f.mu.Unlock()
+		return errors.New("simulated outbox failure for job.superseded")
+	}
+	return f.EventOutbox.Append(ctx, event)
+}
+
+// Regression: once CreateJobAdmission commits, MarkPoolJobMeta must run before
+// emitSupersededJobEvents so a failed job.superseded emit does not skip the
+// pool job marker while still propagating the emit error.
+func TestPersistAdmittedJobSupersededEventFailureKeepsPoolMarkerAndReturnsError(t *testing.T) {
+	var outbox *failingSupersededEventOutbox
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		outbox = &failingSupersededEventOutbox{EventOutbox: d.Outbox}
+		d.Outbox = outbox
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeSupersedeQueue)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	jobReq := domain.Job{
+		TenantID: "t-sup-ev", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-sup-ev",
+	}
+	first, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-sup-ev-1", TenantID: "t-sup-ev"}, jobReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-sup-ev-2", TenantID: "t-sup-ev"}, jobReq); err == nil {
+		t.Fatal("expected CreateJob to propagate job.superseded outbox error")
+	}
+
+	page, err := h.svc.ListJobs(ctx, JobListFilter{}, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secondID string
+	for _, job := range page.Items {
+		if job.TenantID == "t-sup-ev" && job.ID != first.ID {
+			secondID = job.ID
+		}
+	}
+	if secondID == "" {
+		t.Fatal("expected committed replacement job in store")
+	}
+
+	hasMeta, err := h.store.HasPoolJobMeta(ctx, pool.ID, secondID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasMeta {
+		t.Fatalf("pool job marker missing for committed job %q after superseded event failure", secondID)
+	}
+
+	afterFirst, _, err := h.svc.GetJob(ctx, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterFirst.State != domain.JobCancelled {
+		t.Fatalf("superseded job state=%s; want cancelled", afterFirst.State)
+	}
+
+	outbox.mu.Lock()
+	failedEvents := outbox.failCount
+	outbox.mu.Unlock()
+	if failedEvents != 1 {
+		t.Fatalf("expected 1 failed job.superseded emit attempt, got %d", failedEvents)
+	}
+}

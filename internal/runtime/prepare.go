@@ -29,6 +29,8 @@ type PreparedCommand struct {
 	// from runner-side job preparation through direct workload process exit.
 	WallClockUsageStartedAt time.Time
 	ArtifactDir             string
+	ArtifactPaths           []string
+	ArtifactFailurePolicy   domain.ArtifactFailurePolicy
 	Cleanup                 func() error
 }
 
@@ -112,6 +114,7 @@ func validEnvNameRune(r rune, index int) bool {
 func forbiddenEnvOverride(name string) bool {
 	upper := strings.ToUpper(name)
 	return upper == "HOME" || upper == "TMPDIR" || upper == "TEMP" || upper == "TMP" ||
+		upper == "CHEF_ARTIFACT_DIR" ||
 		strings.Contains(upper, "CACHE") || upper == "GOPATH" || upper == "GOMODCACHE" ||
 		upper == "CARGO_HOME" || upper == "RUSTUP_HOME"
 }
@@ -155,12 +158,13 @@ func executableEnv(workspace string, allow []string) ([]string, error) {
 	home := filepath.Join(workspace, "home")
 	cache := filepath.Join(workspace, "cache")
 	tmp := filepath.Join(workspace, "tmp")
-	for _, dir := range []string{home, cache, filepath.Join(cache, "go-build"), filepath.Join(cache, "go-mod"), tmp} {
+	artifacts := filepath.Join(workspace, "artifacts")
+	for _, dir := range []string{home, cache, filepath.Join(cache, "go-build"), filepath.Join(cache, "go-mod"), tmp, artifacts} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
 		}
 	}
-	env := make([]string, 0, len(allow)+8)
+	env := make([]string, 0, len(allow)+9)
 	for _, name := range allow {
 		if value, ok := os.LookupEnv(name); ok {
 			env = append(env, name+"="+value)
@@ -172,6 +176,7 @@ func executableEnv(workspace string, allow []string) ([]string, error) {
 		"GOCACHE="+filepath.Join(cache, "go-build"),
 		"GOMODCACHE="+filepath.Join(cache, "go-mod"),
 		"TMPDIR="+tmp,
+		"CHEF_ARTIFACT_DIR="+artifacts,
 		"GIT_TERMINAL_PROMPT=0",
 	)
 	return env, nil
@@ -383,6 +388,9 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		Timeout:                 remaining,
 		TimeoutDeadline:         deadline,
 		WallClockUsageStartedAt: prepareStarted,
+		ArtifactDir:             filepath.Join(checkout.Workspace, "artifacts"),
+		ArtifactPaths:           append([]string(nil), job.Impact.ArtifactPaths...),
+		ArtifactFailurePolicy:   job.Impact.ArtifactFailurePolicy,
 		Cleanup:                 checkout.Cleanup,
 	}, nil
 }

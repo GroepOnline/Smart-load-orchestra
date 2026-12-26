@@ -3,17 +3,22 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func sampleRecord() LedgerRecord {
+	return sampleRecordForPlatform(runtime.GOOS, runtime.GOARCH)
+}
+
+func sampleRecordForPlatform(goos, goarch string) LedgerRecord {
 	return LedgerRecord{
 		SchemaVersion: ledgerSchemaVersion,
 		TimestampUTC:  "2026-12-21T00:00:00Z",
 		GitSHA:        "abc123",
-		GOOS:          "linux",
-		GOARCH:        "amd64",
+		GOOS:          goos,
+		GOARCH:        goarch,
 		GoVersion:     "go1.27.5",
 		PolicySource:  "default",
 		PolicyDigest:  strings.Repeat("a", 64),
@@ -228,5 +233,99 @@ func TestLoadBaselineJSONAndJSONL(t *testing.T) {
 	}
 	if _, err := loadBaseline(badSchema); err == nil {
 		t.Fatal("expected error for missing schema_version")
+	}
+}
+
+func TestCompareRecordsPlatformGuardsAndSkipLatency(t *testing.T) {
+	base := sampleRecordForPlatform("linux", "amd64")
+	th := CompareThresholds{
+		MaxLatencyRegressionPct: 10,
+		MaxAllocsRegressionPct:  5,
+		MaxBytesRegressionPct:   5,
+	}
+
+	t.Run("goarch_mismatch_blocked", func(t *testing.T) {
+		cand := sampleRecordForPlatform("linux", "arm64")
+		cand.Benchmarks[0].NsPerOp = 999999 // must not emit latency error when platform mismatches
+		failures := compareRecords(base, cand, th)
+		if len(failures) != 1 || !strings.Contains(failures[0], "platform mismatch") {
+			t.Fatalf("got %v, want single platform mismatch failure", failures)
+		}
+	})
+
+	t.Run("goos_mismatch_blocked", func(t *testing.T) {
+		cand := sampleRecordForPlatform("darwin", "amd64")
+		failures := compareRecords(base, cand, th)
+		if len(failures) != 1 || !strings.Contains(failures[0], "platform mismatch") {
+			t.Fatalf("got %v, want single platform mismatch failure", failures)
+		}
+	})
+
+	t.Run("empty_platform_blocked", func(t *testing.T) {
+		cand := sampleRecordForPlatform("linux", "")
+		failures := compareRecords(base, cand, th)
+		if len(failures) != 1 || !strings.Contains(failures[0], "platform mismatch") {
+			t.Fatalf("got %v, want single platform mismatch failure", failures)
+		}
+	})
+
+	t.Run("skip_latency_check_still_enforces_allocs_and_bytes", func(t *testing.T) {
+		det := th
+		det.SkipLatencyCheck = true
+
+		candSlow := sampleRecordForPlatform("linux", "amd64")
+		candSlow.Benchmarks[0].NsPerOp = 500000 // +400% latency ignored in deterministic mode
+		if failures := compareRecords(base, candSlow, det); len(failures) != 0 {
+			t.Fatalf("expected deterministic mode to ignore latency, got %v", failures)
+		}
+
+		candAlloc := sampleRecordForPlatform("linux", "amd64")
+		candAlloc.Benchmarks[0].NsPerOp = 500000
+		candAlloc.Benchmarks[0].AllocsPerOp = 450
+		candAlloc.Benchmarks[0].BytesPerOp = 60000
+		failures := compareRecords(base, candAlloc, det)
+		if len(failures) != 2 {
+			t.Fatalf("got %v, want 2 failures (allocs + bytes)", failures)
+		}
+	})
+}
+
+func TestLoadBaselineFiltersByPlatform(t *testing.T) {
+	dir := t.TempDir()
+	ledgerPath := filepath.Join(dir, "multiarch.jsonl")
+
+	amdOld := sampleRecordForPlatform("linux", "amd64")
+	amdOld.GitSHA = "amd-old"
+	armOld := sampleRecordForPlatform("linux", "arm64")
+	armOld.GitSHA = "arm-old"
+	amdNew := sampleRecordForPlatform("linux", "amd64")
+	amdNew.GitSHA = "amd-new"
+	armNew := sampleRecordForPlatform("linux", "arm64")
+	armNew.GitSHA = "arm-new"
+
+	for _, rec := range []LedgerRecord{amdOld, armOld, amdNew, armNew} {
+		if err := writeLedgerRecord(ledgerPath, nil, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	gotAMD, err := loadBaselineForPlatform(ledgerPath, "linux", "amd64")
+	if err != nil || gotAMD.GitSHA != "amd-new" {
+		t.Fatalf("amd64 load got (%q, %v), want (amd-new, nil)", gotAMD.GitSHA, err)
+	}
+	gotARM, err := loadBaselineForPlatform(ledgerPath, "linux", "arm64")
+	if err != nil || gotARM.GitSHA != "arm-new" {
+		t.Fatalf("arm64 load got (%q, %v), want (arm-new, nil)", gotARM.GitSHA, err)
+	}
+	if _, err := loadBaselineForPlatform(ledgerPath, "darwin", "arm64"); err == nil || !strings.Contains(err.Error(), "no record matching darwin/arm64") {
+		t.Fatalf("expected missing platform error, got %v", err)
+	}
+
+	singleArmPath := filepath.Join(dir, "arm-only.json")
+	if err := writeLedgerRecord(singleArmPath, nil, armNew); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadBaselineForPlatform(singleArmPath, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "does not match target linux/amd64") {
+		t.Fatalf("expected single-record platform mismatch error, got %v", err)
 	}
 }

@@ -333,6 +333,8 @@ type JobImpact struct {
 	ScannedAt             time.Time                    `json:"scanned_at"`
 	DependencyClosure     []ImpactDependency           `json:"dependency_closure"`
 	UnknownChanges        bool                         `json:"unknown_changes"`
+	ArtifactPaths         []string                     `json:"artifact_paths,omitempty"`
+	ArtifactFailurePolicy ArtifactFailurePolicy        `json:"artifact_failure_policy,omitempty"`
 	SourceEvent           *ImpactSourceEvent           `json:"source_event,omitempty"`
 }
 

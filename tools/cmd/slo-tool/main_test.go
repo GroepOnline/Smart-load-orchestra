@@ -35,6 +35,9 @@ func TestCLIDispatchAndHelp(t *testing.T) {
 		"write-milestone-evidence",
 		"sort-workflow-runs",
 		"ghcr-check-tags",
+		"check-attestations",
+		"check-release-workflow-eligibility",
+		"write-target-source-receipt",
 		"highest-stable",
 		"extract-image-digest",
 		"check-workflow-perms",
@@ -190,6 +193,22 @@ func TestCLISortHighestDigestGHCRPermsPerf(t *testing.T) {
 	}
 	if rc := run([]string{"ghcr-check-tags"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
 		t.Errorf("ghcr-check-tags missing flags rc=%d, want 2", rc)
+	}
+
+	// check-attestations
+	if rc := run([]string{"check-attestations"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("check-attestations missing flags rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"check-attestations", "--repo", "GroepOnline/Smart-load-orchestra"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("check-attestations missing target flags rc=%d, want 2", rc)
+	}
+
+	// check-release-workflow-eligibility & write-target-source-receipt
+	if rc := run([]string{"check-release-workflow-eligibility"}, strings.NewReader("permissions: {}\n"), &stdout, &stderr); rc != 1 {
+		t.Errorf("check-release-workflow-eligibility invalid workflow rc=%d, want 1", rc)
+	}
+	if rc := run([]string{"write-target-source-receipt"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("write-target-source-receipt missing flags rc=%d, want 2", rc)
 	}
 
 	// check-workflow-perms
