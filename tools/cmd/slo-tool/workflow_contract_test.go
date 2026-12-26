@@ -552,3 +552,25 @@ func TestSyncLinearNotionTimeoutBudget(t *testing.T) {
 		t.Errorf("sync Set up Go must set cache: false on ephemeral OCI runners, got %#v", withMap["cache"])
 	}
 }
+
+func TestSyncLinearNotionSecretGatesAndSingleMergeWriter(t *testing.T) {
+	t.Parallel()
+	doc := loadYAMLMap(t, filepath.Join(repoRoot(t), ".github/workflows/sync-linear-notion.yml"))
+	jobs, _ := doc["jobs"].(map[string]any)
+	syncJob, _ := jobs["sync"].(map[string]any)
+	if syncJob == nil {
+		t.Fatal("sync-linear-notion.yml missing sync job")
+	}
+	if got := syncJob["if"]; got != "github.event_name == 'push' || github.event.pull_request.merged != true" {
+		t.Errorf("merged pull_request events must not duplicate the push writes, got if=%#v", got)
+	}
+	for name, gate := range map[string]string{
+		"Sync status comment to Linear (1GR-xxxx)":                                              "steps.secrets.outputs.linear == 'true'",
+		"Append compact changelog entry to Notion SPEC-BUILD-EXEC-01 (on merge / push to main)": "steps.secrets.outputs.notion == 'true'",
+	} {
+		cond, _ := workflowStepByName(t, syncJob, name)["if"].(string)
+		if !strings.Contains(cond, gate) {
+			t.Errorf("step %q must be gated on %q, got %q", name, gate, cond)
+		}
+	}
+}

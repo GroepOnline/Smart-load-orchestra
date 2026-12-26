@@ -11,8 +11,8 @@ permissions:
   pull-requests: read
 
 # Time-outbudget (Klasse C-stijl, lokaal voor deze workflow):
-# job 15 min = 9 min job-overhead-reserve (checkout/setup-go/build slo-tool) + meta 1 + linear 2 + notion 2
-# + report 1 (6 min aan stapbudgets). De overhead-reserve dekt runner-bootstrap,
+# job 16 min = 9 min job-overhead-reserve (checkout/setup-go/build slo-tool) + secrets 1 + meta 1 + linear 2
+# + notion 2 + report 1 (7 min aan stapbudgets). De overhead-reserve dekt runner-bootstrap,
 # container/setup en stap-overhead die buiten de stap-budgets vallen; zonder
 # die reserve kon de job-timeout de report-stap doden zodra linear en
 # notion samen hun volledige budget hadden opgebruikt, ondanks `if: always()`
@@ -33,8 +33,11 @@ concurrency:
 
 jobs:
   sync:
+    # Een merge vuurt zowel push als pull_request/closed; alleen push voert de
+    # niet-idempotente writes uit.
+    if: github.event_name == 'push' || github.event.pull_request.merged != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 16
     env:
       # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
       # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
@@ -57,6 +60,16 @@ jobs:
       - name: Build slo-tool
         run: CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
 
+      - name: Check secret presence
+        id: secrets
+        # Alleen true/false; de waarden zelf komen niet in deze stap. Zonder secret
+        # (bijv. Dependabot) slaat de sync-stap over in plaats van te falen.
+        timeout-minutes: 1
+        env:
+          LINEAR_PRESENT: ${{ secrets.LINEAR_API_KEY != '' }}
+          NOTION_PRESENT: ${{ secrets.NOTION_TOKEN != '' }}
+        run: printf 'linear=%s\nnotion=%s\n' "$LINEAR_PRESENT" "$NOTION_PRESENT" >>"$GITHUB_OUTPUT"
+
       - name: Extract event metadata & Linear issue IDs
         id: meta
         # Expliciet stapbudget: een lokale stap hoort binnen enkele seconden
@@ -74,7 +87,7 @@ jobs:
         # herhalen (de report-stap rapporteert dan reconciliatie).
         continue-on-error: true
         timeout-minutes: 2
-        if: github.run_attempt == 1 && steps.meta.outputs.issue_ids != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.run_attempt == 1 && steps.secrets.outputs.linear == 'true' && steps.meta.outputs.issue_ids != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
           SUMMARY: ${{ steps.meta.outputs.summary }}
@@ -90,7 +103,7 @@ jobs:
         # de append is niet idempotent (dubbele changelog-regels bij rerun).
         continue-on-error: true
         timeout-minutes: 2
-        if: github.run_attempt == 1 && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository))
+        if: github.run_attempt == 1 && steps.secrets.outputs.notion == 'true' && github.event_name == 'push'
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           SUMMARY: ${{ steps.meta.outputs.summary }}
