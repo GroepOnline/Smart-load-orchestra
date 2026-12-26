@@ -278,7 +278,18 @@ jobs:
         env:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
+          VERIFY_CLUSTER_LOG_DIR: ${{ runner.temp }}/verify-cluster-logs
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
+      - &cluster-logs
+        name: Upload cluster failure logs
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-cluster-logs-${{ env.EXPECTED_ARCH }}
+          path: ${{ runner.temp }}/verify-cluster-logs
+          if-no-files-found: ignore
       - &cluster-cleanup
         name: Prune exited testcontainers and dangling Docker state
         if: always() && runner.environment == 'self-hosted'
@@ -332,6 +343,7 @@ jobs:
       - *disk-budget
       - *docker
       - *cluster
+      - *cluster-logs
       - *cluster-cleanup
       - *release-cache-lease
 
