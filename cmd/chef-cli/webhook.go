@@ -46,12 +46,32 @@ func webhookUsage(w io.Writer) {
 `)
 }
 
+func hasLeadingHelpFlag(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return false
+		}
+		if arg == "-h" || arg == "--help" {
+			return true
+		}
+		if strings.HasPrefix(arg, "-") {
+			if !strings.Contains(arg, "=") && webhookFlagTakesValue(arg) && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		return arg == "help"
+	}
+	return false
+}
+
 func webhookCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		webhookUsage(stderr)
 		return fmt.Errorf("webhook requires a subcommand (test)")
 	}
-	if args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+	if hasLeadingHelpFlag(args) {
 		webhookUsage(stdout)
 		return nil
 	}

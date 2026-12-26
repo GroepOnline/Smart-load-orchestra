@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,11 +19,11 @@ import (
 
 type noopSlotProvider struct {
 	redisstore.SlotClientProvider
-	runs int
+	runs atomic.Int32
 }
 
 func (p *noopSlotProvider) Run(context.Context, *redisstore.Script, []string, []any, redisstore.Pin) (any, error) {
-	p.runs++
+	p.runs.Add(1)
 	return nil, nil
 }
 
@@ -31,16 +33,25 @@ func TestDispatcherWebhookProberEndToEnd(t *testing.T) {
 	secretB := "whsec_" + base64.StdEncoding.EncodeToString([]byte("test-secret-for-probe-bbbbbbbbbb"))
 	now := time.Date(2026, 12, 25, 14, 0, 0, 0, time.UTC)
 
-	var gotHeaders http.Header
-	var gotBody []byte
-	statusCode := http.StatusOK
-	respBody := "accepted"
+	var (
+		mu         sync.Mutex
+		gotHeaders http.Header
+		gotBody    []byte
+		statusCode = http.StatusOK
+		respBody   = "accepted"
+	)
 
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotHeaders = r.Header.Clone()
-		gotBody, _ = io.ReadAll(r.Body)
-		w.WriteHeader(statusCode)
-		_, _ = io.WriteString(w, respBody)
+		hdr := r.Header.Clone()
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		gotHeaders = hdr
+		gotBody = body
+		sc := statusCode
+		rb := respBody
+		mu.Unlock()
+		w.WriteHeader(sc)
+		_, _ = io.WriteString(w, rb)
 	}))
 	defer srv.Close()
 
@@ -73,22 +84,28 @@ func TestDispatcherWebhookProberEndToEnd(t *testing.T) {
 	if !res.OK || res.StatusCode != http.StatusOK || res.EventType != webhook.PingEventType || res.Error != "" || res.ResponseSnippet != "accepted" {
 		t.Fatalf("unexpected success probe result: %+v", res)
 	}
-	if slots.runs != 0 {
-		t.Fatalf("expected 0 DLQ writes, got %d", slots.runs)
+	if slots.runs.Load() != 0 {
+		t.Fatalf("expected 0 DLQ writes, got %d", slots.runs.Load())
 	}
+	mu.Lock()
+	capturedBody := append([]byte(nil), gotBody...)
+	capturedHeaders := gotHeaders.Clone()
+	mu.Unlock()
 	for _, secret := range []string{secretA, secretB} {
 		signer, err := webhook.NewSigner([]string{secret})
 		if err != nil {
 			t.Fatalf("NewSigner: %v", err)
 		}
-		if err := signer.Verify(gotBody, gotHeaders, now); err != nil {
+		if err := signer.Verify(capturedBody, capturedHeaders, now); err != nil {
 			t.Fatalf("dual signature verification failed: %v", err)
 		}
 	}
 
 	// Non-2xx response reports failure diagnostics without secret leakage or DLQ writes.
+	mu.Lock()
 	statusCode = http.StatusInternalServerError
 	respBody = "receiver crashed"
+	mu.Unlock()
 	failRes, err := prober.ProbeWebhook(context.Background(), sub, "evt_01PING2", payload)
 	if err != nil {
 		t.Fatalf("ProbeWebhook failure case: %v", err)
@@ -99,7 +116,7 @@ func TestDispatcherWebhookProberEndToEnd(t *testing.T) {
 	if strings.Contains(failRes.Error, secretA) || strings.Contains(failRes.Error, secretB) {
 		t.Fatalf("probe error leaked signing secret: %q", failRes.Error)
 	}
-	if slots.runs != 0 {
-		t.Fatalf("expected 0 DLQ writes on failure, got %d", slots.runs)
+	if slots.runs.Load() != 0 {
+		t.Fatalf("expected 0 DLQ writes on failure, got %d", slots.runs.Load())
 	}
 }

@@ -93,12 +93,26 @@ func TestWebhookTestCommand(t *testing.T) {
 func TestWebhookCommandValidationAndHelp(t *testing.T) {
 	isolateEnv(t)
 
-	out, _, err := runCLI(t, []string{"webhook", "--help"}, "")
-	if err != nil {
-		t.Fatalf("webhook --help: %v", err)
+	for _, helpArgs := range [][]string{
+		{"webhook", "--help"},
+		{"webhook", "--endpoint", "http://example.invalid", "--help"},
+		{"webhook", "--endpoint", "http://example.invalid", "-h"},
+		{"webhook", "--endpoint", "http://example.invalid", "help"},
+	} {
+		out, _, err := runCLI(t, helpArgs, "")
+		if err != nil {
+			t.Fatalf("%v: %v", helpArgs, err)
+		}
+		if !strings.Contains(out, "chef-cli webhook test <id>") {
+			t.Fatalf("unexpected help output for %v: %q", helpArgs, out)
+		}
+		if !strings.Contains(out, "\n") || strings.Contains(out, `\n`) {
+			t.Fatalf("expected real newlines without literal \\n in help output for %v: %q", helpArgs, out)
+		}
 	}
-	if !strings.Contains(out, "chef-cli webhook test <id>") {
-		t.Fatalf("unexpected help output: %q", out)
+
+	if _, _, err := runCLI(t, []string{"webhook", "test", "--help"}, ""); err != nil {
+		t.Fatalf("webhook test --help: %v", err)
 	}
 
 	for _, args := range [][]string{

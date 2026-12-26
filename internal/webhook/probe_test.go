@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,14 +16,23 @@ import (
 func TestSubscriptionDispatcherProbeSuccessDualSignedNoDLQ(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-	var receivedBody []byte
-	var receivedHeaders http.Header
+	var (
+		mu              sync.Mutex
+		receivedBody    []byte
+		receivedHeaders http.Header
+		readErr         error
+	)
 	var calls atomic.Int32
 
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		receivedHeaders = r.Header.Clone()
-		receivedBody, _ = io.ReadAll(r.Body)
+		hdr := r.Header.Clone()
+		body, err := io.ReadAll(r.Body)
+		mu.Lock()
+		receivedHeaders = hdr
+		receivedBody = body
+		readErr = err
+		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "  pong ok  ")
 	}))
@@ -56,13 +66,22 @@ func TestSubscriptionDispatcherProbeSuccessDualSignedNoDLQ(t *testing.T) {
 		t.Fatalf("expected zero Valkey DLQ operations on probe, got %d", len(slots.runs))
 	}
 
+	mu.Lock()
+	gotBody := append([]byte(nil), receivedBody...)
+	gotHeaders := receivedHeaders.Clone()
+	gotReadErr := readErr
+	mu.Unlock()
+	if gotReadErr != nil {
+		t.Fatalf("read request body: %v", gotReadErr)
+	}
+
 	// Verify Standard Webhooks v1 dual-signing with both active rotation keys.
 	for _, secret := range []string{testSecret, testSecret2} {
 		verifier, err := NewSigner([]string{secret})
 		if err != nil {
 			t.Fatalf("NewSigner: %v", err)
 		}
-		if err := verifier.Verify(receivedBody, receivedHeaders, now); err != nil {
+		if err := verifier.Verify(gotBody, gotHeaders, now); err != nil {
 			t.Fatalf("signature failed verification for rotation secret: %v", err)
 		}
 	}
