@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -125,19 +126,20 @@ func (p *ClusterPin) syncSlotMasterAddr(ctx context.Context, key string) string 
 	if p == nil || p.cluster == nil || key == "" {
 		return ""
 	}
-	var (
-		slots []redis.ClusterSlot
-		err   error
-	)
-	if opts := p.cluster.Options(); opts.ClusterSlots != nil {
-		slots, err = opts.ClusterSlots(ctx)
-	} else {
-		slots, err = p.cluster.ClusterSlots(ctx).Result()
+	opts := p.cluster.Options()
+	slot := int(Slot(key))
+	if opts.ClusterSlots != nil {
+		slots, err := opts.ClusterSlots(ctx)
+		if err != nil {
+			return ""
+		}
+		return masterAddrForSlot(slots, slot)
 	}
+	shards, err := p.cluster.ClusterShards(ctx).Result()
 	if err != nil {
 		return ""
 	}
-	return masterAddrForSlot(slots, int(Slot(key)))
+	return masterAddrForShards(shards, slot, opts.TLSConfig != nil)
 }
 
 func masterAddrForSlot(slots []redis.ClusterSlot, slot int) string {
@@ -147,6 +149,70 @@ func masterAddrForSlot(slots []redis.ClusterSlot, slot int) string {
 		}
 	}
 	return ""
+}
+
+func masterAddrForShards(shards []redis.ClusterShard, slot int, tlsEnabled bool) string {
+	target := int64(slot)
+	for _, shard := range shards {
+		if !shardOwnsSlot(shard.Slots, target) {
+			continue
+		}
+		return shardMasterAddr(shard.Nodes, tlsEnabled)
+	}
+	return ""
+}
+
+func shardOwnsSlot(ranges []redis.SlotRange, slot int64) bool {
+	for _, r := range ranges {
+		if slot >= r.Start && slot <= r.End {
+			return true
+		}
+	}
+	return false
+}
+
+func shardMasterAddr(nodes []redis.Node, tlsEnabled bool) string {
+	var fallback string
+	masters := 0
+	for _, node := range nodes {
+		if !strings.EqualFold(node.Role, "master") {
+			continue
+		}
+		addr := shardNodeAddr(node, tlsEnabled)
+		if addr == "" {
+			continue
+		}
+		masters++
+		fallback = addr
+		if node.Health == "" || strings.EqualFold(node.Health, "online") {
+			return addr
+		}
+	}
+	if masters == 1 {
+		return fallback
+	}
+	return ""
+}
+
+func shardNodeAddr(node redis.Node, tlsEnabled bool) string {
+	host := node.Endpoint
+	if host == "" || host == "?" {
+		host = node.IP
+	}
+	if host == "" || host == "?" {
+		host = node.Hostname
+	}
+	if host == "" || host == "?" {
+		return ""
+	}
+	port := node.Port
+	if tlsEnabled && node.TLSPort > 0 {
+		port = node.TLSPort
+	}
+	if port <= 0 || port > 65535 {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.FormatInt(port, 10))
 }
 
 func (p *ClusterPin) maxRedirects() int {

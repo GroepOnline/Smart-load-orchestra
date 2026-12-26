@@ -257,3 +257,50 @@ func TestClusterPinReadonlySyncRefreshAgainstReachableStalePrimary(t *testing.T)
 		t.Fatalf("old primary received %d SCAN attempts, want 1", hits)
 	}
 }
+
+func TestMasterAddrForShards(t *testing.T) {
+	shards := []redis.ClusterShard{
+		{
+			Slots: []redis.SlotRange{{Start: 0, End: 5460}},
+			Nodes: []redis.Node{
+				{ID: "old", Endpoint: "10.0.0.1", Port: 7001, TLSPort: 17001, Role: "master", Health: "fail"},
+				{ID: "new", Endpoint: "10.0.0.2", Port: 7002, TLSPort: 17002, Role: "master", Health: "online"},
+				{ID: "rep", Endpoint: "10.0.0.3", Port: 7003, Role: "replica", Health: "online"},
+			},
+		},
+		{
+			Slots: []redis.SlotRange{{Start: 5461, End: 10922}},
+			Nodes: []redis.Node{
+				{ID: "ip-fallback", Endpoint: "?", IP: "2001:db8::1", Port: 6379, Role: "master", Health: "loading"},
+			},
+		},
+		{
+			Slots: []redis.SlotRange{{Start: 10923, End: 16383}},
+			Nodes: []redis.Node{
+				{ID: "host-fallback", Hostname: "valkey-3.internal", Port: 6379, Role: "master", Health: ""},
+			},
+		},
+	}
+
+	if got := masterAddrForShards(shards, 100, false); got != "10.0.0.2:7002" {
+		t.Fatalf("slot 100 plain=%q, want 10.0.0.2:7002", got)
+	}
+	if got := masterAddrForShards(shards, 100, true); got != "10.0.0.2:17002" {
+		t.Fatalf("slot 100 tls=%q, want 10.0.0.2:17002", got)
+	}
+	if got := masterAddrForShards(shards, 6000, false); got != "[2001:db8::1]:6379" {
+		t.Fatalf("slot 6000 ipv6 fallback=%q, want [2001:db8::1]:6379", got)
+	}
+	if got := masterAddrForShards(shards, 12000, false); got != "valkey-3.internal:6379" {
+		t.Fatalf("slot 12000 hostname fallback=%q, want valkey-3.internal:6379", got)
+	}
+	if got := masterAddrForShards(shards, 20000, false); got != "" {
+		t.Fatalf("out-of-range slot=%q, want empty", got)
+	}
+	if got := shardNodeAddr(redis.Node{Endpoint: "?", Port: 6379}, false); got != "" {
+		t.Fatalf("unknown endpoint=%q, want empty", got)
+	}
+	if got := shardNodeAddr(redis.Node{Endpoint: "10.0.0.1", Port: 0}, false); got != "" {
+		t.Fatalf("zero port=%q, want empty", got)
+	}
+}
