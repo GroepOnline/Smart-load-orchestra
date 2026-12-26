@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "c987b96e934ddcfaeb8ab513cd80507939ce5fa9",
   "base_tree_sha": "1c42d54188b138da3cb1b088798058d36907f82d",
-  "diff_digest_sha256": "a454b03e33374c15670afca2caa9817050de3f046efae06525d572d00ed4edae",
+  "diff_digest_sha256": "f97b0fce7528330f597e8d7cc3716cd75627b8f1f4783512f0d81c1786d05bd1",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,17 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "f1ee7be14bad1d9a962e04a38d7d9b8619428436d93e675d50a1b69d0cf6a9fa"
+      "sha256": "d5c9354cfbb6934e3c913385b2aa871eef8579093c2f4a56198d4340f2a945c3"
+    },
+    {
+      "path": "cmd/chef-relay/main.go",
+      "status": "M",
+      "sha256": "60e574e4ff1836cc32d7f263a93c29eb64ddaf872e43efa2e634b0afb0a6353e"
+    },
+    {
+      "path": "cmd/chef-server/telemetry_plane.go",
+      "status": "M",
+      "sha256": "bdec75412a8f3b4125e681d8f1773ab96263a44729363f3d74fb36d28dacca76"
     },
     {
       "path": "internal/domain/entities.go",
@@ -40,17 +50,17 @@
     {
       "path": "internal/domain/validate_webhook.go",
       "status": "A",
-      "sha256": "d808ffdfc2bf8002756b5c534575a6996682219694a25fb3decb9ea5c9da7ea4"
+      "sha256": "d6381da355dcd2ec86ef9d18dcb55e22407bbf0c3b9df9107dca28d3a17e1d29"
     },
     {
       "path": "internal/domain/validate_webhook_test.go",
       "status": "A",
-      "sha256": "3246a76639704d52cef31759be0ee59824bde9306dc5a6316b6820ce6add4b88"
+      "sha256": "41dad9d63542122f6bf8012b1d7f6d10882aea21bc0611e2ff9f38b8b1df028e"
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "aad054b9ee4522dbf27f5d5e1c5282555bd5ef01de991b5ae5d0e8078c9313a9"
+      "sha256": "1ca4b6653d9eac0e3a89a393a60c9388a59343fb8d8bc33d7ea523538d7f18eb"
     },
     {
       "path": "internal/httpapi/control/transport_gen_test.go",
@@ -70,12 +80,12 @@
     {
       "path": "internal/webhook/auth_delivery.go",
       "status": "A",
-      "sha256": "66275ee45b878bb37279518e9373fff7251e08064bb24dcd51881874c94ee203"
+      "sha256": "281e2fa5271c8232b5bc02cea01442360518e5a7358fc3570eb38322650fd994"
     },
     {
       "path": "internal/webhook/auth_delivery_test.go",
       "status": "A",
-      "sha256": "4755d1de6b280939358c67dbc12ab195971100a8149cfd68276c02f4bfc43a2b"
+      "sha256": "cd609ce47c5ee2b22352f1f58c4f3e438a380c827022f727745f254bf056e70c"
     },
     {
       "path": "internal/webhook/dispatcher.go",
@@ -90,18 +100,18 @@
     {
       "path": "internal/webhook/subscription_dispatcher.go",
       "status": "M",
-      "sha256": "18dd65b1be7d674e10bde15138dd7a62b7f950ad4172e3abab646a212c4cdef6"
+      "sha256": "48a1da03aecfac632d36d1ba7947582e451310ba672b4bc9578df86f5187bfa9"
     },
     {
       "path": "schemas/webhook-destination.schema.json",
       "status": "M",
-      "sha256": "22ccecdce4ce4a9f25275e53897e4434be069cf0df0b532eb6fe5eafe1f469be"
+      "sha256": "e8722c170a7caccd27e1c8b527477c5c576fada4fa8668250469729a91cfe4f7"
     }
   ],
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "f1ee7be14bad1d9a962e04a38d7d9b8619428436d93e675d50a1b69d0cf6a9fa"
+      "sha256": "d5c9354cfbb6934e3c913385b2aa871eef8579093c2f4a56198d4340f2a945c3"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
@@ -121,11 +131,11 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "aad054b9ee4522dbf27f5d5e1c5282555bd5ef01de991b5ae5d0e8078c9313a9"
+      "sha256": "1ca4b6653d9eac0e3a89a393a60c9388a59343fb8d8bc33d7ea523538d7f18eb"
     },
     {
       "path": "schemas/webhook-destination.schema.json",
-      "sha256": "22ccecdce4ce4a9f25275e53897e4434be069cf0df0b532eb6fe5eafe1f469be"
+      "sha256": "e8722c170a7caccd27e1c8b527477c5c576fada4fa8668250469729a91cfe4f7"
     }
   ]
 }
