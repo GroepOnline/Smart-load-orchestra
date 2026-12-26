@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "8495408b7e8c3c70a3587f23d4a6c8b32fb5c781",
-  "base_tree_sha": "e1e6493904bf7640f8e85e90cfaa3f38b6dc6851",
-  "diff_digest_sha256": "0a1694f86e92fdbf2f8bd2e70d9904e25e4f6f440591c701d7fb9fb96e214567",
+  "base_sha": "31b0a321fb3056000d64093378550b173e2874fd",
+  "base_tree_sha": "de0ee2cb64326195bb5094b25a7439d1539d8413",
+  "diff_digest_sha256": "e5215bf2d609f52bbdaad13efa2e34b1ca300a3d411fc057dcd411a65da51fd3",
   "checks": [
     "verify-gate"
   ],
@@ -30,7 +30,7 @@
     {
       "path": "cmd/chef-server/config_test.go",
       "status": "M",
-      "sha256": "48dca9c26c61da83ab5fe4908a9e40860ece3305c731dd9625da53d5842659fb"
+      "sha256": "79c195760eb027b31bca4cac86f43e6a83b9de7c86d5ab8658dea8e82da22b27"
     },
     {
       "path": "cmd/chef-server/control_plane_test.go",
@@ -105,7 +105,12 @@
     {
       "path": "internal/relay/config.go",
       "status": "M",
-      "sha256": "2325456450bf1f80e7673e5ecec128fb356bda666244fc0f887f2fe93664c213"
+      "sha256": "e87bf455cea1c738779a636862d2a419919c609d3260e96617eed700dbcf866f"
+    },
+    {
+      "path": "internal/relay/worker_test.go",
+      "status": "M",
+      "sha256": "93b5388bcdb9f2ddf86d028bee503d42d37dcce8f1a7e9a5324bd3d213e12193"
     },
     {
       "path": "internal/telemetryapi/service_test.go",
