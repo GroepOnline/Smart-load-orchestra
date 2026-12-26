@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -267,19 +269,27 @@ func TestApprovalSecondaryIndexesReadHelpers(t *testing.T) {
 		t.Fatalf("LoadApprovalsBatch Found flags = [%v %v %v], want [true false true]", loaded[0].Found, loaded[1].Found, loaded[2].Found)
 	}
 
-	if err := env.entities.PruneActiveApprovalIDs(ctx, action, resID, id1); err != nil {
-		t.Fatalf("PruneActiveApprovalIDs: %v", err)
+	// Pruning a live active approval must be a no-op (prevents delete-and-recreate race).
+	idxKey, err := ApprovalActiveIndexKey(action, resID)
+	if err != nil {
+		t.Fatalf("ApprovalActiveIndexKey: %v", err)
 	}
-	remaining, _, err := env.entities.ListActiveApprovalIDs(ctx, action, resID, "", 10)
-	if err != nil || len(remaining) != 1 || remaining[0] != id2 {
-		t.Fatalf("remaining after prune = (%v, %v), want [%s]", remaining, err, id2)
-	}
-
-	// Malformed completion marker fails closed with ErrBadInput.
-	cmdable, err := env.pin.Cmdable(ctx, ApprovalSecondaryIndexBackfillCompleteKey())
+	cmdable, err := env.pin.Cmdable(ctx, idxKey)
 	if err != nil {
 		t.Fatalf("Cmdable: %v", err)
 	}
+	if err := cmdable.ZAdd(ctx, idxKey, redis.Z{Score: 0, Member: missingID}).Err(); err != nil {
+		t.Fatalf("seed stale member: %v", err)
+	}
+	if err := env.entities.PruneActiveApprovalIDs(ctx, action, resID, id1, missingID); err != nil {
+		t.Fatalf("PruneActiveApprovalIDs: %v", err)
+	}
+	remaining, _, err := env.entities.ListActiveApprovalIDs(ctx, action, resID, "", 10)
+	if err != nil || len(remaining) != 2 || remaining[0] != id1 || remaining[1] != id2 {
+		t.Fatalf("remaining after atomic prune = (%v, %v), want [%s %s] (live id1 kept, stale missingID pruned)", remaining, err, id1, id2)
+	}
+
+	// Malformed completion marker fails closed with ErrBadInput.
 	if err := cmdable.Set(ctx, ApprovalSecondaryIndexBackfillCompleteKey(), "corrupt", 0).Err(); err != nil {
 		t.Fatalf("set corrupt marker: %v", err)
 	}

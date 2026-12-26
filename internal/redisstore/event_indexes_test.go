@@ -312,12 +312,41 @@ func TestEventFilterListPruneAndBatchLoad(t *testing.T) {
 		t.Fatalf("unexpected batch load result: %+v", loaded)
 	}
 
-	if err := env.entities.PruneEventFilterIDs(ctx, idx, id2); err != nil {
-		t.Fatalf("PruneEventFilterIDs: %v", err)
+	// Atomic prune must keep live matching id2 while removing stale missing member.
+	typeIdxKey, err := EventTypeIndexKey("attempt.completed")
+	if err != nil {
+		t.Fatalf("EventTypeIndexKey: %v", err)
+	}
+	c, err := env.pin.Cmdable(ctx, typeIdxKey)
+	if err != nil {
+		t.Fatalf("Cmdable: %v", err)
+	}
+	if err := c.ZAdd(ctx, typeIdxKey, redis.Z{Score: 0, Member: missing}).Err(); err != nil {
+		t.Fatalf("seed stale event member: %v", err)
+	}
+	if err := env.entities.PruneEventFilterIDs(ctx, idx, id2, missing); err != nil {
+		t.Fatalf("PruneEventFilterIDs type: %v", err)
 	}
 	after, _, err := env.entities.ListEventFilterIDs(ctx, idx, "", 10)
-	if err != nil || !slices.Equal(after, []string{id1, id3}) {
-		t.Fatalf("after prune=(%v, %v), want [%s %s]", after, err, id1, id3)
+	if err != nil || !slices.Equal(after, []string{id1, id2, id3}) {
+		t.Fatalf("after atomic type prune=(%v, %v), want [%s %s %s]", after, err, id1, id2, id3)
+	}
+
+	// Same atomic guarantee for job_id filter index.
+	jobIdx := EventFilterIndex{Kind: EventFilterJob, JobID: "job_1"}
+	jobIdxKey, err := EventJobIndexKey("job_1")
+	if err != nil {
+		t.Fatalf("EventJobIndexKey: %v", err)
+	}
+	if err := c.ZAdd(ctx, jobIdxKey, redis.Z{Score: 0, Member: missing}).Err(); err != nil {
+		t.Fatalf("seed stale job event member: %v", err)
+	}
+	if err := env.entities.PruneEventFilterIDs(ctx, jobIdx, id1, missing); err != nil {
+		t.Fatalf("PruneEventFilterIDs job: %v", err)
+	}
+	afterJob, _, err := env.entities.ListEventFilterIDs(ctx, jobIdx, "", 10)
+	if err != nil || !slices.Equal(afterJob, []string{id1, id2, id3}) {
+		t.Fatalf("after atomic job prune=(%v, %v), want [%s %s %s]", afterJob, err, id1, id2, id3)
 	}
 }
 

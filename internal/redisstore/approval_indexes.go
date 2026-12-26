@@ -230,8 +230,9 @@ func (s *EntityStore) ListActiveApprovalIDs(ctx context.Context, action domain.A
 	return s.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
-// PruneActiveApprovalIDs lazily removes stale approval IDs from
-// {tenant:ctl-approval}:idx:active:<sha256>.
+// PruneActiveApprovalIDs atomically removes stale approval IDs from
+// {tenant:ctl-approval}:idx:active:<sha256>, skipping any approval whose live
+// record is still an unconsumed pending or approved entry for (action, resourceID).
 func (s *EntityStore) PruneActiveApprovalIDs(ctx context.Context, action domain.ApprovalAction, resourceID string, approvalIDs ...string) error {
 	if len(approvalIDs) == 0 {
 		return nil
@@ -240,7 +241,26 @@ func (s *EntityStore) PruneActiveApprovalIDs(ctx context.Context, action domain.
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.pruneIndexMembers(ctx, idxKey, approvalIDs...)
+	for start := 0; start < len(approvalIDs); start += maxJobBatchLoadChunk {
+		end := min(start+maxJobBatchLoadChunk, len(approvalIDs))
+		chunk := approvalIDs[start:end]
+		keys := make([]string, 0, 1+len(chunk))
+		args := make([]any, 0, 2+len(chunk))
+		keys = append(keys, idxKey)
+		args = append(args, string(action), resourceID)
+		for _, id := range chunk {
+			entKey, keyErr := EntitySlotKey(domain.KindApproval, id)
+			if keyErr != nil {
+				return fmt.Errorf("%w: %w", ErrBadInput, keyErr)
+			}
+			keys = append(keys, entKey)
+			args = append(args, id)
+		}
+		if _, err := s.pin.Run(ctx, ControlApprovalActiveIndexPrune, keys, args, s.writePin); err != nil {
+			return translateControl(err)
+		}
+	}
+	return nil
 }
 
 // LoadApprovalsBatch loads payload and revision for every approval ID in ids

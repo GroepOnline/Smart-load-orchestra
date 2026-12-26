@@ -173,6 +173,19 @@ func (t *transport) scanCatchUpPage(ctx context.Context, lastID string, onReadEr
 	return page, true
 }
 
+func (t *transport) primeForExplicitCursor(ctx context.Context, cursor string, onReadErr func()) bool {
+	if cursor == "" {
+		return true
+	}
+	if err := t.hub.ensurePrimed(ctx); err != nil {
+		if ctx.Err() == nil && !errors.Is(err, errEventHubClosed) && onReadErr != nil {
+			onReadErr()
+		}
+		return false
+	}
+	return true
+}
+
 func (t *transport) catchUpAndAttach(
 	ctx context.Context,
 	cursor string,
@@ -182,9 +195,12 @@ func (t *transport) catchUpAndAttach(
 	if sub, lastID, handled, ok := t.tryAttachFromRing(cursor, writeBatch); handled {
 		return sub, lastID, ok
 	}
+	if !t.primeForExplicitCursor(ctx, cursor, onReadErr) {
+		return nil, cursor, false
+	}
 
 	lastID := cursor
-	state := newCatchUpState(cursor, t.hub.ringCapacity())
+	state := newCatchUpState(cursor, t.hub.ringCapacity(), t.hub.maxSeenCapacity())
 	attachAttempts := 0
 	for {
 		page, ok := t.scanCatchUpPage(ctx, lastID, onReadErr)
@@ -201,7 +217,7 @@ func (t *transport) catchUpAndAttach(
 			continue
 		}
 		candidateLastID := maxCatchUpEventID(lastID, page.Items)
-		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(candidateLastID, state.recent, state.seenIDs, state.coversPrefix, state.scannedFromStart)
+		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(candidateLastID, state.recent, state.seenIDs, state.reconcileFloor, state.coversPrefix, state.scannedFromStart)
 		if err != nil {
 			return nil, lastID, false
 		}

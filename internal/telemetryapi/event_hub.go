@@ -3,9 +3,12 @@ package telemetryapi
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 )
+
+const minMaxSeenIDs = 4096
 
 var errEventHubClosed = errors.New("telemetryapi: event hub closed")
 
@@ -15,11 +18,10 @@ type hubDelivery struct {
 }
 
 type eventSubscriber struct {
-	hub          *eventHub
-	ch           chan hubDelivery
-	attachCursor string
-	dropped      atomic.Bool
-	closeOnce    sync.Once
+	hub       *eventHub
+	ch        chan hubDelivery
+	dropped   atomic.Bool
+	closeOnce sync.Once
 }
 
 func (s *eventSubscriber) close() {
@@ -36,21 +38,23 @@ func (s *eventSubscriber) Unsubscribe() {
 }
 
 type eventHub struct {
-	svc       *Service
-	queueSize int
+	svc        *Service
+	queueSize  int
+	maxSeenIDs int
 
 	syncMu sync.Mutex
 
 	mu               sync.Mutex
 	closed           bool
 	primed           bool
-	seenComplete     bool
 	ringCoversPrefix bool
 	ring             []rawEvent
 	ringHead         int
 	ringLen          int
 	ringIndex        map[string]uint64
 	seenIDs          map[string]struct{}
+	reconcileFloor   string
+	reconcileCursor  string
 	nextSeq          uint64
 	tailCursor       string
 	subs             map[*eventSubscriber]struct{}
@@ -66,13 +70,15 @@ func newEventHub(svc *Service, ringCapacity, queueSize int) *eventHub {
 	if queueSize < 1 {
 		queueSize = 1
 	}
+	maxSeen := max(ringCapacity*4, minMaxSeenIDs)
 	return &eventHub{
-		svc:       svc,
-		queueSize: queueSize,
-		ring:      make([]rawEvent, ringCapacity),
-		ringIndex: make(map[string]uint64, min(ringCapacity, 256)),
-		seenIDs:   make(map[string]struct{}, min(ringCapacity, 256)),
-		subs:      make(map[*eventSubscriber]struct{}),
+		svc:        svc,
+		queueSize:  queueSize,
+		maxSeenIDs: maxSeen,
+		ring:       make([]rawEvent, ringCapacity),
+		ringIndex:  make(map[string]uint64, min(ringCapacity, 256)),
+		seenIDs:    make(map[string]struct{}, min(ringCapacity, 256)),
+		subs:       make(map[*eventSubscriber]struct{}),
 	}
 }
 
@@ -87,11 +93,57 @@ func (h *eventHub) stopPollerLocked() chan struct{} {
 	return done
 }
 
+func (h *eventHub) advanceReconcileFloorLocked(floor string) {
+	if floor == "" {
+		return
+	}
+	if h.reconcileFloor != "" && compareEventIDs(floor, h.reconcileFloor) <= 0 {
+		return
+	}
+	h.reconcileFloor = floor
+	for id := range h.seenIDs {
+		if compareEventIDs(id, h.reconcileFloor) <= 0 {
+			delete(h.seenIDs, id)
+		}
+	}
+	if h.reconcileCursor != "" && compareEventIDs(h.reconcileCursor, h.reconcileFloor) < 0 {
+		h.reconcileCursor = h.reconcileFloor
+	}
+}
+
+func (h *eventHub) trimSeenIDsLocked() {
+	if len(h.seenIDs) <= h.maxSeenIDs {
+		return
+	}
+	ids := make([]string, 0, len(h.seenIDs))
+	for id := range h.seenIDs {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, compareEventIDs)
+	target := max(h.maxSeenIDs*3/4, 1)
+	drop := len(ids) - target
+	if drop <= 0 {
+		return
+	}
+	newFloor := ids[drop-1]
+	for _, id := range ids[:drop] {
+		delete(h.seenIDs, id)
+	}
+	h.advanceReconcileFloorLocked(newFloor)
+}
+
 func (h *eventHub) recordSeenIDsLocked(ids []string) {
 	for _, id := range ids {
-		if id != "" {
-			h.seenIDs[id] = struct{}{}
+		if id == "" {
+			continue
 		}
+		if h.reconcileFloor != "" && compareEventIDs(id, h.reconcileFloor) <= 0 {
+			continue
+		}
+		h.seenIDs[id] = struct{}{}
+	}
+	if len(h.seenIDs) > h.maxSeenIDs {
+		h.trimSeenIDsLocked()
 	}
 }
 
@@ -99,7 +151,7 @@ func (h *eventHub) trySubscribeLiveFastLocked() (*eventSubscriber, string, bool)
 	if h.pollerCancel == nil || !h.primed {
 		return nil, "", false
 	}
-	sub := h.newSubscriber("")
+	sub := h.newSubscriber()
 	h.subs[sub] = struct{}{}
 	return sub, h.tailCursor, true
 }
@@ -121,12 +173,72 @@ func (h *eventHub) Close() error {
 	return nil
 }
 
-func (h *eventHub) newSubscriber(attachCursor string) *eventSubscriber {
+func (h *eventHub) newSubscriber() *eventSubscriber {
 	return &eventSubscriber{
-		hub:          h,
-		ch:           make(chan hubDelivery, h.queueSize),
-		attachCursor: attachCursor,
+		hub: h,
+		ch:  make(chan hubDelivery, h.queueSize),
 	}
+}
+
+// ensurePrimed seeds the hub's preexisting event snapshot before an explicit-cursor
+// subscriber attaches so post-attach live events whose IDs sort below the cursor
+// are never mistaken for preexisting history and dropped.
+func (h *eventHub) ensurePrimed(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return errEventHubClosed
+	}
+	if h.primed {
+		h.mu.Unlock()
+		return nil
+	}
+	h.mu.Unlock()
+
+	h.syncMu.Lock()
+	defer h.syncMu.Unlock()
+
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return errEventHubClosed
+	}
+	if h.primed {
+		h.mu.Unlock()
+		return nil
+	}
+	var prevDone chan struct{}
+	if h.pollerCancel == nil {
+		prevDone = h.lastPollerDone
+	}
+	h.mu.Unlock()
+
+	if err := waitPollerExit(ctx, prevDone); err != nil {
+		return err
+	}
+	fetched, seenIDs, floor, coversPrefix, err := h.drainTail(ctx, "")
+	if err != nil {
+		return err
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return errEventHubClosed
+	}
+	if !h.primed {
+		h.ringCoversPrefix = coversPrefix
+		h.advanceReconcileFloorLocked(floor)
+		for _, ev := range fetched {
+			h.appendRingLocked(ev)
+		}
+		h.recordSeenIDsLocked(seenIDs)
+		h.primed = true
+	}
+	return nil
 }
 
 // subscribeLive attaches a subscriber starting at the latest known event ID
@@ -158,6 +270,10 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 		h.mu.Unlock()
 		return sub, tail, nil
 	}
+	startCursor := ""
+	if h.primed {
+		startCursor = h.reconcileFloor
+	}
 	var prevDone chan struct{}
 	if h.pollerCancel == nil {
 		prevDone = h.lastPollerDone
@@ -167,7 +283,7 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 	if err := waitPollerExit(ctx, prevDone); err != nil {
 		return nil, "", err
 	}
-	fetched, seenIDs, coversPrefix, err := h.drainTail(ctx, "")
+	fetched, seenIDs, floor, coversPrefix, err := h.drainTail(ctx, startCursor)
 	if err != nil {
 		return nil, "", err
 	}
@@ -180,13 +296,13 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 	if !h.primed {
 		h.ringCoversPrefix = coversPrefix
 	}
+	h.advanceReconcileFloorLocked(floor)
 	for _, ev := range fetched {
 		h.appendRingLocked(ev)
 	}
 	h.recordSeenIDsLocked(seenIDs)
-	h.seenComplete = true
 	h.primed = true
-	sub := h.newSubscriber("")
+	sub := h.newSubscriber()
 	h.subs[sub] = struct{}{}
 	tail := h.tailCursor
 	h.ensurePollerLocked()
@@ -206,7 +322,7 @@ func (h *eventHub) trySubscribeFromRing(cursor string) (*eventSubscriber, []rawE
 	if !ok {
 		return nil, nil, false, nil
 	}
-	sub := h.newSubscriber(cursor)
+	sub := h.newSubscriber()
 	h.subs[sub] = struct{}{}
 	h.ensurePollerLocked()
 	return sub, missed, true, nil
@@ -218,7 +334,7 @@ func (h *eventHub) trySubscribeFromRing(cursor string) (*eventSubscriber, []rawE
 // has already advanced past lastSentID, bridge returns the gap events; if
 // lastSentID is older than the ring, needsMore is true and the caller should
 // scan Valkey again from lastSentID.
-func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, seenIDs []string, coversPrefix, scannedFromStart bool) (*eventSubscriber, []rawEvent, bool, error) {
+func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, seenIDs []string, floor string, coversPrefix, scannedFromStart bool) (*eventSubscriber, []rawEvent, bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -226,24 +342,27 @@ func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, seen
 	}
 	if !h.primed && (len(recent) > 0 || coversPrefix || scannedFromStart) {
 		h.ringCoversPrefix = coversPrefix
+		h.advanceReconcileFloorLocked(floor)
 		for _, ev := range recent {
 			h.appendRingLocked(ev)
 		}
 		h.recordSeenIDsLocked(seenIDs)
-		if scannedFromStart {
-			h.seenComplete = true
-		}
 		h.primed = true
 	}
 	var bridge []rawEvent
-	if h.tailCursor != "" && compareEventIDs(lastSentID, h.tailCursor) < 0 {
-		missed, ok := h.ringAfterLocked(lastSentID)
-		if !ok {
+	if lastSentID != "" {
+		if missed, ok := h.ringAfterLocked(lastSentID); ok {
+			bridge = missed
+		} else if h.tailCursor != "" && compareEventIDs(lastSentID, h.tailCursor) < 0 {
 			return nil, nil, true, nil
 		}
-		bridge = missed
+	} else if h.tailCursor != "" {
+		if !h.ringCoversPrefix {
+			return nil, nil, true, nil
+		}
+		bridge = h.copyRingRangeLocked(h.oldestSeqLocked())
 	}
-	sub := h.newSubscriber(lastSentID)
+	sub := h.newSubscriber()
 	h.subs[sub] = struct{}{}
 	h.ensurePollerLocked()
 	return sub, bridge, false, nil
@@ -251,6 +370,10 @@ func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, seen
 
 func (h *eventHub) ringCapacity() int {
 	return len(h.ring)
+}
+
+func (h *eventHub) maxSeenCapacity() int {
+	return h.maxSeenIDs
 }
 
 func (h *eventHub) ringAfterLocked(cursor string) ([]rawEvent, bool) {
@@ -299,6 +422,9 @@ func (h *eventHub) appendRingLocked(ev rawEvent) bool {
 			return false
 		}
 		h.seenIDs[ev.ID] = struct{}{}
+		if len(h.seenIDs) > h.maxSeenIDs {
+			h.trimSeenIDsLocked()
+		}
 	}
 	capN := len(h.ring)
 	if h.ringLen == capN {

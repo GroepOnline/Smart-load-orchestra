@@ -292,8 +292,25 @@ func (s *EntityStore) ListEventFilterIDs(ctx context.Context, idx EventFilterInd
 	return s.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
-// PruneEventFilterIDs lazily removes stale event IDs from one same-slot filter
-// secondary index.
+func resolveEventFilterIndexValue(idx EventFilterIndex) (string, error) {
+	switch idx.Kind {
+	case EventFilterType:
+		if idx.EventType == "" {
+			return "", fmt.Errorf("%w: empty event type for event filter index", ErrBadInput)
+		}
+		return idx.EventType, nil
+	case EventFilterJob:
+		if idx.JobID == "" {
+			return "", fmt.Errorf("%w: empty job id for event filter index", ErrBadInput)
+		}
+		return idx.JobID, nil
+	default:
+		return "", fmt.Errorf("%w: unknown event filter index kind %q", ErrBadInput, idx.Kind)
+	}
+}
+
+// PruneEventFilterIDs atomically removes stale event IDs from one same-slot
+// filter secondary index, skipping any event whose live record still matches idx.
 func (s *EntityStore) PruneEventFilterIDs(ctx context.Context, idx EventFilterIndex, eventIDs ...string) error {
 	if len(eventIDs) == 0 {
 		return nil
@@ -302,7 +319,30 @@ func (s *EntityStore) PruneEventFilterIDs(ctx context.Context, idx EventFilterIn
 	if err != nil {
 		return err
 	}
-	return s.pruneIndexMembers(ctx, idxKey, eventIDs...)
+	filterValue, err := resolveEventFilterIndexValue(idx)
+	if err != nil {
+		return err
+	}
+	for start := 0; start < len(eventIDs); start += maxJobBatchLoadChunk {
+		end := min(start+maxJobBatchLoadChunk, len(eventIDs))
+		chunk := eventIDs[start:end]
+		keys := make([]string, 0, 1+len(chunk))
+		args := make([]any, 0, 2+len(chunk))
+		keys = append(keys, idxKey)
+		args = append(args, string(idx.Kind), filterValue)
+		for _, id := range chunk {
+			entKey, keyErr := EntitySlotKey(domain.KindEvent, id)
+			if keyErr != nil {
+				return fmt.Errorf("%w: %w", ErrBadInput, keyErr)
+			}
+			keys = append(keys, entKey)
+			args = append(args, id)
+		}
+		if _, err := s.pin.Run(ctx, ControlEventFilterIndexPrune, keys, args, s.writePin); err != nil {
+			return translateControl(err)
+		}
+	}
+	return nil
 }
 
 // LoadEventsBatch loads payload and revision for every event ID in ids using

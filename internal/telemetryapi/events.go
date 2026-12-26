@@ -31,29 +31,45 @@ type eventIndexReader interface {
 	PruneEventFilterIDs(ctx context.Context, idx redisstore.EventFilterIndex, eventIDs ...string) error
 }
 
+type badRequestDetailError struct {
+	detail string
+}
+
+func (e badRequestDetailError) Error() string {
+	return ErrBadRequest.Error() + ": " + e.detail
+}
+
+func (e badRequestDetailError) Unwrap() error {
+	return ErrBadRequest
+}
+
+func badRequestDetail(format string, args ...any) error {
+	return badRequestDetailError{detail: fmt.Sprintf(format, args...)}
+}
+
 func (s *Service) validateEventFilter(filter EventFilter) (validatedEventFilter, error) {
 	out := validatedEventFilter{limit: s.cfg.PageLimit}
 	if filter.Type != nil {
 		trimmed := strings.TrimSpace(*filter.Type)
 		if trimmed == "" {
-			return validatedEventFilter{}, fmt.Errorf("%w: type must not be empty", ErrBadRequest)
+			return validatedEventFilter{}, badRequestDetail("type must not be empty")
 		}
 		out.eventType = trimmed
 	}
 	if filter.JobID != nil {
 		trimmed := strings.TrimSpace(*filter.JobID)
 		if trimmed == "" {
-			return validatedEventFilter{}, fmt.Errorf("%w: job_id must not be empty", ErrBadRequest)
+			return validatedEventFilter{}, badRequestDetail("job_id must not be empty")
 		}
 		out.jobID = trimmed
 	}
 	if filter.Limit != nil {
 		if *filter.Limit < 1 {
-			return validatedEventFilter{}, fmt.Errorf("%w: limit must be positive", ErrBadRequest)
+			return validatedEventFilter{}, badRequestDetail("limit must be positive")
 		}
 		if s.cfg.MaxPageLimit > 0 {
 			if *filter.Limit > s.cfg.MaxPageLimit {
-				return validatedEventFilter{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrBadRequest, s.cfg.MaxPageLimit)
+				return validatedEventFilter{}, badRequestDetail("limit must be between 1 and %d", s.cfg.MaxPageLimit)
 			}
 			out.limit = *filter.Limit
 		} else if *filter.Limit < out.limit {

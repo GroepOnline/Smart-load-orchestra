@@ -627,7 +627,7 @@ func TestUnprimedCatchupDoesNotSeedTailCursorFromClientCursor(t *testing.T) {
 	hub := newEventHub(svc, 16, 16)
 	defer func() { _ = hub.Close() }()
 
-	sub, bridge, needsMore, err := hub.attachAfterCatchup("zzz", nil, nil, false, false)
+	sub, bridge, needsMore, err := hub.attachAfterCatchup("zzz", nil, nil, "", false, false)
 	if err != nil || needsMore || len(bridge) != 0 {
 		t.Fatalf("attachAfterCatchup(zzz) sub=%v needsMore=%v bridge=%d err=%v", sub != nil, needsMore, len(bridge), err)
 	}
@@ -1012,6 +1012,166 @@ func TestCatchUpConcurrentBurstDoesNotSkipOldestRingEvent(t *testing.T) {
 		if delivered[i] != w {
 			t.Fatalf("delivered[%d] = %q, want %q (full=%v)", i, delivered[i], w, delivered)
 		}
+	}
+}
+
+func TestUnprimedExplicitCursorAttachDeliversLowerSortingLiveEvent(t *testing.T) {
+	const pollInterval = 15 * time.Millisecond
+	t.Run("SSE", func(t *testing.T) {
+		srv, entities, _ := newHubTestServer(t, 20, pollInterval, 64)
+		putTestEvent(t, entities, "evt_0001", "seed.old")
+		putTestEvent(t, entities, "evt_0010", "seed.cursor")
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+
+		// Attach directly to an unprimed hub with an explicit cursor at the tail (0 newer events).
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/telemetry/events/stream?cursor=evt_0010", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer ok")
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sse connect: %v", err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		reader := bufio.NewReader(res.Body)
+
+		// Immediately insert a deterministic event whose ID sorts strictly below evt_0010
+		// before the first poll tick fires.
+		putTestEvent(t, entities, "evt_0005", "attempt.completed")
+
+		id, evType, err := readSSEEventID(reader)
+		if err != nil {
+			t.Fatalf("read lower-sorting live SSE event: %v", err)
+		}
+		if id != "evt_0005" || evType != "attempt.completed" {
+			t.Fatalf("got (%q, %q), want (evt_0005, attempt.completed)", id, evType)
+		}
+	})
+
+	t.Run("WebSocket", func(t *testing.T) {
+		srv, entities, h := newHubTestServer(t, 20, pollInterval, 64)
+		putTestEvent(t, entities, "evt_0001", "seed.old")
+		putTestEvent(t, entities, "evt_0010", "seed.cursor")
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+
+		ticket := issueWSTicketTB(t, h, "ws-unprimed-cursor")
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws?cursor=evt_0010"
+		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+		if err != nil {
+			t.Fatalf("ws dial: %v", err)
+		}
+		defer func() { _ = conn.CloseNow() }()
+
+		// Insert a lower-sorting live event immediately after attach.
+		putTestEvent(t, entities, "evt_0005", "attempt.completed")
+
+		_, raw, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("read lower-sorting live WS event: %v", err)
+		}
+		var meta struct {
+			ID   string `json:"id"`
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if meta.ID != "evt_0005" || meta.Type != "attempt.completed" {
+			t.Fatalf("got %+v, want {ID:evt_0005 Type:attempt.completed}", meta)
+		}
+	})
+}
+
+func TestEventHubPollOnceIncrementalAndBoundedSeenIDs(t *testing.T) {
+	entities := newCountingSyncEntities()
+	for i := 1; i <= 200; i++ {
+		putTestEvent(t, entities, fmt.Sprintf("evt_%04d", i), "hist.event")
+	}
+	svc, err := NewService(Config{
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 8, 16)
+	hub.maxSeenIDs = 32
+	defer func() { _ = hub.Close() }()
+
+	sub, tail, err := hub.subscribeLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+	if tail != "evt_0200" {
+		t.Fatalf("tail = %q, want evt_0200", tail)
+	}
+
+	hub.mu.Lock()
+	seenCount := len(hub.seenIDs)
+	floor := hub.reconcileFloor
+	hub.mu.Unlock()
+	if seenCount > hub.maxSeenIDs {
+		t.Fatalf("seenIDs len = %d, want <= %d", seenCount, hub.maxSeenIDs)
+	}
+	if floor == "" {
+		t.Fatal("expected reconcileFloor to advance after bounding 200 historical events to 32")
+	}
+
+	// Each idle pollOnce must execute O(1) scans (1 tail + 1 reconcile page = 2),
+	// NOT a full 20-page rescan of all 200 historical events, and must NOT falsely
+	// re-deliver any evicted historical events.
+	scansBefore := entities.scans.Load()
+	for range 5 {
+		if !hub.pollOnce(context.Background()) {
+			t.Fatal("pollOnce returned false")
+		}
+	}
+	scansUsed := entities.scans.Load() - scansBefore
+	if scansUsed > 12 {
+		t.Fatalf("5 idle pollOnce calls executed %d scans, want <= 12 (O(1) per poll)", scansUsed)
+	}
+	select {
+	case msg := <-sub.ch:
+		t.Fatalf("unexpected historical redelivery %q after seenIDs eviction", msg.event.ID)
+	default:
+	}
+
+	// A new event arriving at the tail is delivered immediately and keeps seenIDs bounded.
+	putTestEvent(t, entities, "evt_0201", "live.tail")
+	if !hub.pollOnce(context.Background()) {
+		t.Fatal("pollOnce after live event returned false")
+	}
+	select {
+	case msg := <-sub.ch:
+		if msg.event.ID != "evt_0201" {
+			t.Fatalf("live event = %q, want evt_0201", msg.event.ID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for evt_0201")
+	}
+	hub.mu.Lock()
+	seenAfter := len(hub.seenIDs)
+	hub.mu.Unlock()
+	if seenAfter > hub.maxSeenIDs {
+		t.Fatalf("seenIDs len after live event = %d, want <= %d", seenAfter, hub.maxSeenIDs)
 	}
 }
 

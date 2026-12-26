@@ -50,6 +50,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_approval_remove_journal":            mirrorControlApprovalRemoveJournal,
 	"control_approval_index_backfill_entry":      mirrorControlApprovalIndexBackfillEntry,
 	"control_approval_index_backfill_complete":   mirrorControlApprovalIndexBackfillComplete,
+	"control_approval_active_index_prune":        mirrorControlApprovalActiveIndexPrune,
 	"control_pool_index_backfill_entry":          mirrorControlPoolIndexBackfillEntry,
 	"control_pool_index_prune":                   mirrorControlPoolIndexPrune,
 	"control_tenant_quota_create":                mirrorControlTenantQuotaCreate,
@@ -87,6 +88,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_event_remove_journal":               mirrorControlEventRemoveJournal,
 	"control_event_index_backfill_entry":         mirrorControlEventIndexBackfillEntry,
 	"control_event_index_backfill_complete":      mirrorControlEventIndexBackfillComplete,
+	"control_event_filter_index_prune":           mirrorControlEventFilterIndexPrune,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -2714,6 +2716,96 @@ type controlTestEnv struct {
 	leases   *redisstore.ExclusiveLeaseStore
 	outbox   *redisstore.OutboxStore
 	idem     *redisstore.IdempotencyStore
+}
+
+func pruneIndexedZSet(f *fakeServer, keys, args []string, marker string, keep func(id, raw string) bool) (any, *replyError) {
+	if len(keys) < 1 || len(args) != len(keys)+1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	idxPos := strings.Index(keys[0], marker)
+	if idxPos < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base := keys[0][:idxPos]
+	idxPrefix := base + marker
+	if !strings.HasPrefix(base, "{") || !strings.HasSuffix(base, "}") || len(base) < 3 ||
+		strings.ContainsAny(base[1:len(base)-1], "{}") ||
+		keys[0] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[0]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	for i := 1; i < len(keys); i++ {
+		id := args[i+1]
+		if id == "" || keys[i] != base+":ent:"+id {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	var pruned int64
+	z := f.zset(keys[0])
+	for i := 1; i < len(keys); i++ {
+		id := args[i+1]
+		raw, exists := fakeGet(f, keys[i], "payload")
+		if exists && raw != "" && keep(id, raw) {
+			continue
+		}
+		if _, present := z[id]; present {
+			delete(z, id)
+			pruned++
+		}
+	}
+	return pruned, nil
+}
+
+func mirrorControlApprovalActiveIndexPrune(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 2 || args[0] == "" || args[1] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	action, resourceID := args[0], args[1]
+	return pruneIndexedZSet(f, keys, args, ":idx:active:", func(id, raw string) bool {
+		var decoded struct {
+			ID          string          `json:"id"`
+			Action      string          `json:"action"`
+			ResourceID  string          `json:"resource_id"`
+			Status      string          `json:"status"`
+			Consumption json.RawMessage `json:"consumption"`
+		}
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+			return false
+		}
+		unconsumed := len(decoded.Consumption) == 0 || string(decoded.Consumption) == "null"
+		return decoded.ID == id && decoded.Action == action && decoded.ResourceID == resourceID &&
+			(decoded.Status == "pending" || decoded.Status == "approved") && unconsumed
+	})
+}
+
+func mirrorControlEventFilterIndexPrune(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 2 || args[1] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	filterKind, filterValue := args[0], args[1]
+	var marker string
+	switch filterKind {
+	case "type":
+		marker = ":idx:type:"
+	case "job_id":
+		marker = ":idx:job:"
+	default:
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return pruneIndexedZSet(f, keys, args, marker, func(id, raw string) bool {
+		var decoded struct {
+			ID   string         `json:"id"`
+			Type string         `json:"type"`
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.ID != id {
+			return false
+		}
+		if filterKind == "type" {
+			return decoded.Type == filterValue
+		}
+		jobID, _ := decoded.Data["job_id"].(string)
+		return jobID == filterValue
+	})
 }
 
 func newControlTestEnv(t testing.TB, shardCount int) *controlTestEnv {

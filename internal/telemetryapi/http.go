@@ -131,6 +131,10 @@ func writeProblem(w http.ResponseWriter, err error) {
 		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", "not found"
 	case errors.Is(err, ErrBadRequest):
 		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", "bad request"
+		var badReq badRequestDetailError
+		if errors.As(err, &badReq) && badReq.detail != "" {
+			detail = badReq.detail
+		}
 	case errors.Is(err, ErrNotImplemented):
 		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", "backing service unavailable"
 	}

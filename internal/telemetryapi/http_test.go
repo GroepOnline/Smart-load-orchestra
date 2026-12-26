@@ -79,6 +79,16 @@ func TestWriteProblemMappingsAndInternalDetail(t *testing.T) {
 			t.Fatalf("internal error detail leaked: %s", rec.Body.String())
 		}
 	}
+	rec := httptest.NewRecorder()
+	writeProblem(rec, badRequestDetail("limit must be between 1 and %d", 50))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"detail":"limit must be between 1 and 50"`) {
+		t.Fatalf("badRequestDetail status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	recMasked := httptest.NewRecorder()
+	writeProblem(recMasked, fmt.Errorf("%w: redisstore internal detail", ErrBadRequest))
+	if recMasked.Code != http.StatusBadRequest || strings.Contains(recMasked.Body.String(), "redisstore internal detail") {
+		t.Fatalf("wrapped internal ErrBadRequest leaked detail: status=%d body=%s", recMasked.Code, recMasked.Body.String())
+	}
 }
 
 func TestHTTPEndpoints(t *testing.T) {

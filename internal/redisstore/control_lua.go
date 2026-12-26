@@ -32,6 +32,9 @@ var controlEventIndexBackfillEntryLua string
 //go:embed lua/control_event_index_backfill_complete.lua
 var controlEventIndexBackfillCompleteLua string
 
+//go:embed lua/control_event_filter_index_prune.lua
+var controlEventFilterIndexPruneLua string
+
 //go:embed lua/control_entity_save.lua
 var controlEntitySaveLua string
 
@@ -109,6 +112,9 @@ var controlApprovalIndexBackfillEntryLua string
 
 //go:embed lua/control_approval_index_backfill_complete.lua
 var controlApprovalIndexBackfillCompleteLua string
+
+//go:embed lua/control_approval_active_index_prune.lua
+var controlApprovalActiveIndexPruneLua string
 
 //go:embed lua/control_pool_index_backfill_entry.lua
 var controlPoolIndexBackfillEntryLua string
@@ -257,6 +263,8 @@ var (
 	ControlApprovalIndexBackfillEntry = newScript("control_approval_index_backfill_entry", controlApprovalIndexBackfillEntryLua)
 	// ControlApprovalIndexBackfillComplete atomically publishes durable approval secondary-index backfill completion.
 	ControlApprovalIndexBackfillComplete = newScript("control_approval_index_backfill_complete", controlApprovalIndexBackfillCompleteLua)
+	// ControlApprovalActiveIndexPrune atomically prunes stale members from one approval active secondary index unless live entity is still active.
+	ControlApprovalActiveIndexPrune = newScript("control_approval_active_index_prune", controlApprovalActiveIndexPruneLua)
 	// ControlPoolIndexBackfillEntry atomically rechecks live pool_id before backfilling one pool secondary index entry.
 	ControlPoolIndexBackfillEntry = newScript("control_pool_index_backfill_entry", controlPoolIndexBackfillEntryLua)
 	// ControlPoolIndexPrune atomically prunes stale members from one pool secondary index unless live entity still belongs to the pool.
@@ -331,6 +339,8 @@ var (
 	ControlEventIndexBackfillEntry = newScript("control_event_index_backfill_entry", controlEventIndexBackfillEntryLua)
 	// ControlEventIndexBackfillComplete atomically publishes the event secondary index backfill completion marker.
 	ControlEventIndexBackfillComplete = newScript("control_event_index_backfill_complete", controlEventIndexBackfillCompleteLua)
+	// ControlEventFilterIndexPrune atomically prunes stale members from one event filter secondary index unless live entity still matches.
+	ControlEventFilterIndexPrune = newScript("control_event_filter_index_prune", controlEventFilterIndexPruneLua)
 )
 
 // ControlScripts lists every Control Plane embedded Lua script in a stable order.
@@ -363,6 +373,7 @@ var ControlScripts = []*Script{
 	ControlApprovalRemoveJournal,
 	ControlApprovalIndexBackfillEntry,
 	ControlApprovalIndexBackfillComplete,
+	ControlApprovalActiveIndexPrune,
 	ControlPoolIndexBackfillEntry,
 	ControlPoolIndexPrune,
 	ControlTenantQuotaCreate,
@@ -400,6 +411,7 @@ var ControlScripts = []*Script{
 	ControlEventRemoveJournal,
 	ControlEventIndexBackfillEntry,
 	ControlEventIndexBackfillComplete,
+	ControlEventFilterIndexPrune,
 }
 
 var controlScriptBySHA = func() map[string]*Script {
