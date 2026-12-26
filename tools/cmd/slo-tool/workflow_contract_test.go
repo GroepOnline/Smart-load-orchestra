@@ -1134,3 +1134,63 @@ func TestErrorToInsightIsolationContract(t *testing.T) {
 		}
 	}
 }
+
+func TestUnusedDepsGateContract(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+
+	// 1. tools/check-unused-deps.sh must be executable and pass bash -n.
+	scriptPath := filepath.Join(root, "tools/check-unused-deps.sh")
+	info, err := os.Stat(scriptPath)
+	if err != nil {
+		t.Fatalf("stat tools/check-unused-deps.sh: %v", err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Error("tools/check-unused-deps.sh must be executable")
+	}
+	if out, err := exec.Command("bash", "-n", scriptPath).CombinedOutput(); err != nil {
+		t.Errorf("bash -n tools/check-unused-deps.sh failed: %v\n%s", err, out)
+	}
+
+	// 2. GNUmakefile verify-lint must run tools/check-unused-deps.sh so local
+	//    pre-push (verify-gate), make verify, and verify.yml all enforce go.mod tidy parity.
+	makefileBytes, err := os.ReadFile(filepath.Join(root, "GNUmakefile"))
+	if err != nil {
+		t.Fatalf("read GNUmakefile: %v", err)
+	}
+	inVerifyLint := false
+	foundInVerifyLint := false
+	for _, line := range strings.Split(string(makefileBytes), "\n") {
+		if strings.HasPrefix(line, "verify-lint:") {
+			inVerifyLint = true
+			continue
+		}
+		if inVerifyLint {
+			if strings.HasPrefix(line, "\t") {
+				if strings.Contains(line, "tools/check-unused-deps.sh") {
+					foundInVerifyLint = true
+					break
+				}
+			} else if strings.TrimSpace(line) != "" && !strings.HasPrefix(strings.TrimSpace(line), "#") {
+				break
+			}
+		}
+	}
+	if !foundInVerifyLint {
+		t.Error("GNUmakefile verify-lint target must invoke tools/check-unused-deps.sh")
+	}
+
+	// 3. hygiene.yml must enforce tools/check-unused-deps.sh on PR/push/merge_group
+	//    and keep cache: false on Setup Go.
+	hygieneDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/hygiene.yml"))
+	hygieneJob := hygieneDoc["jobs"].(map[string]any)["hygiene"].(map[string]any)
+	setupGo := workflowStepByName(t, hygieneJob, "Setup Go")
+	setupGoWith, _ := setupGo["with"].(map[string]any)
+	if cacheVal, ok := setupGoWith["cache"].(bool); !ok || cacheVal {
+		t.Errorf("hygiene.yml Setup Go must set cache: false, got %#v", setupGoWith["cache"])
+	}
+	unusedStep := workflowStepByName(t, hygieneJob, "Unused dependencies gate")
+	if runCmd, _ := unusedStep["run"].(string); !strings.Contains(runCmd, "tools/check-unused-deps.sh") {
+		t.Errorf("hygiene.yml Unused dependencies gate must run tools/check-unused-deps.sh, got %q", runCmd)
+	}
+}
