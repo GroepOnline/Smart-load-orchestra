@@ -79,6 +79,7 @@ jobs:
         run: |
           if [ -z "${LINEAR_API_KEY:-}" ]; then
             echo "LINEAR_API_KEY is not configured; skipping Linear sync"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           "${RUNNER_TEMP}/bin/slo-tool" sync-linear
@@ -103,6 +104,7 @@ jobs:
         run: |
           if [ -z "${NOTION_TOKEN:-}" ]; then
             echo "NOTION_TOKEN is not configured; skipping Notion sync"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           "${RUNNER_TEMP}/bin/slo-tool" sync-notion
@@ -122,11 +124,11 @@ jobs:
         env:
           META_OUTCOME: ${{ steps.meta.outcome }}
           META_CONCLUSION: ${{ steps.meta.conclusion }}
-          LINEAR_OUTCOME: ${{ steps.linear.outcome }}
-          LINEAR_CONCLUSION: ${{ steps.linear.conclusion }}
+          LINEAR_OUTCOME: ${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.outcome }}
+          LINEAR_CONCLUSION: ${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.conclusion }}
           LINEAR_POSTED: ${{ steps.linear.outputs.linear_posted }}
           LINEAR_FAILED: ${{ steps.linear.outputs.linear_failed }}
-          NOTION_OUTCOME: ${{ steps.notion.outcome }}
-          NOTION_CONCLUSION: ${{ steps.notion.conclusion }}
+          NOTION_OUTCOME: ${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.outcome }}
+          NOTION_CONCLUSION: ${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.conclusion }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: '"${RUNNER_TEMP}/bin/slo-tool" sync-report'

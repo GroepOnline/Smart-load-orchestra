@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/release"
+	gosync "github.com/GroepOnline/Smart-load-orchestra/tools/internal/sync"
 )
 
 func repoRoot(t *testing.T) string {
@@ -627,6 +629,114 @@ func TestSyncLinearNotionPRIsolationContract(t *testing.T) {
 	reportStep := workflowStepByID(t, syncJob, "report")
 	if reportIf, _ := reportStep["if"].(string); reportIf != "always()" {
 		t.Errorf("report step must preserve if: always(), got %q", reportIf)
+	}
+}
+
+func TestSyncLinearNotionMissingCredentialsReportedAsSkipped(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	doc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/sync-linear-notion.yml"))
+	jobs, _ := doc["jobs"].(map[string]any)
+	syncJob, _ := jobs["sync"].(map[string]any)
+	if syncJob == nil {
+		t.Fatal("sync-linear-notion.yml missing sync job")
+	}
+
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubTool := filepath.Join(binDir, "slo-tool")
+	if err := os.WriteFile(stubTool, []byte("#!/usr/bin/env bash\necho 'slo-tool should not be invoked when credentials are missing' >&2\nexit 99\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		stepID     string
+		secretEnv  string
+		wantLogSub string
+	}{
+		{stepID: "linear", secretEnv: "LINEAR_API_KEY", wantLogSub: "LINEAR_API_KEY is not configured"},
+		{stepID: "notion", secretEnv: "NOTION_TOKEN", wantLogSub: "NOTION_TOKEN is not configured"},
+	} {
+		step := workflowStepByID(t, syncJob, tc.stepID)
+		runScript, _ := step["run"].(string)
+		ghOut := filepath.Join(tmp, tc.stepID+"_output")
+		if err := os.WriteFile(ghOut, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", runScript)
+		cmd.Env = []string{
+			"PATH=" + os.Getenv("PATH"),
+			"RUNNER_TEMP=" + tmp,
+			"GITHUB_OUTPUT=" + ghOut,
+			tc.secretEnv + "=",
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s step with empty %s failed: %v\n%s", tc.stepID, tc.secretEnv, err, out)
+		}
+		if !strings.Contains(string(out), tc.wantLogSub) {
+			t.Errorf("%s step output missing %q: %s", tc.stepID, tc.wantLogSub, out)
+		}
+		rawOut, err := os.ReadFile(ghOut)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(rawOut), "skipped=true") {
+			t.Errorf("%s step must write skipped=true to GITHUB_OUTPUT when %s is unset, got %q", tc.stepID, tc.secretEnv, string(rawOut))
+		}
+	}
+
+	reportStep := workflowStepByID(t, syncJob, "report")
+	reportEnv, _ := reportStep["env"].(map[string]any)
+	for _, tc := range []struct {
+		envKey string
+		want   string
+	}{
+		{"LINEAR_OUTCOME", "${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.outcome }}"},
+		{"LINEAR_CONCLUSION", "${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.conclusion }}"},
+		{"NOTION_OUTCOME", "${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.outcome }}"},
+		{"NOTION_CONCLUSION", "${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.conclusion }}"},
+	} {
+		if got, _ := reportEnv[tc.envKey].(string); got != tc.want {
+			t.Errorf("report step env %s = %q, want %q", tc.envKey, got, tc.want)
+		}
+	}
+
+	summaryPath := filepath.Join(tmp, "summary.md")
+	var stderr bytes.Buffer
+	rc := gosync.RunReport(gosync.ReportConfig{
+		MetaOutcome:      "success",
+		MetaConclusion:   "success",
+		LinearOutcome:    "skipped",
+		LinearConclusion: "skipped",
+		NotionOutcome:    "skipped",
+		NotionConclusion: "skipped",
+		RunAttempt:       "1",
+		StepSummary:      summaryPath,
+	}, &stderr)
+	if rc != 0 {
+		t.Fatalf("RunReport with skipped outcomes rc=%d stderr=%s", rc, stderr.String())
+	}
+	rawSummary, err := os.ReadFile(summaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary := string(rawSummary)
+	for _, want := range []string{
+		"- Linear: overgeslagen (geen 1GR-ids of geen LINEAR_API_KEY)",
+		"- Notion: overgeslagen (geen merge/push of geen NOTION_TOKEN)",
+	} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("summary missing %q:\n%s", want, summary)
+		}
+	}
+	for _, forbidden := range []string{"- Linear: gelukt", "- Notion: gelukt"} {
+		if strings.Contains(summary, forbidden) {
+			t.Errorf("summary must not report %q when credentials are missing:\n%s", forbidden, summary)
+		}
 	}
 }
 
