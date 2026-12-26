@@ -565,3 +565,36 @@ func TestTenantQuotaMutationsAreAtomicAndDoNotDriftOnError(t *testing.T) {
 		t.Fatalf("tenant-atomic-b after delete=(%v, %v), want false", found, err)
 	}
 }
+
+func TestTenantQuotaJournalExpiryReapedInMemStore(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	store := h.store
+
+	q, rev, err := h.svc.CreateTenantQuota(ctx, MutateOptions{IdempotencyKey: "exp-create"}, domain.TenantQuota{
+		TenantID: "tenant-exp", MaxConcurrentJobs: 2, MaxQueuedJobs: 5, MaxBurstSpendUSD24h: 10, MaxAPIRPS: 10, MaxActiveWSStreams: 1,
+	})
+	if err != nil || rev != 1 {
+		t.Fatalf("CreateTenantQuota=(rev=%d, err=%v), want rev=1 nil", rev, err)
+	}
+
+	updated := q
+	updated.MaxConcurrentJobs = 4
+	if _, rev, err = h.svc.PutTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, updated); err != nil || rev != 2 {
+		t.Fatalf("PutTenantQuota=(rev=%d, err=%v), want rev=2 nil", rev, err)
+	}
+	if err := h.svc.DeleteTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}); err != nil {
+		t.Fatalf("DeleteTenantQuota: %v", err)
+	}
+
+	// Before TTL elapses, completed journals should not be reaped.
+	if reaped, err := store.ReapEntityJournals(ctx, domain.KindTenantQuota, 10); err != nil || reaped != 0 {
+		t.Fatalf("ReapEntityJournals before TTL=(%d, %v), want (0, nil)", reaped, err)
+	}
+
+	// Once TTL elapses, both put and delete journals must be reaped.
+	h.clock.Advance(h.svc.cfg.MutationJournalTTL + time.Second)
+	if reaped, err := store.ReapEntityJournals(ctx, domain.KindTenantQuota, 10); err != nil || reaped != 2 {
+		t.Fatalf("ReapEntityJournals after TTL=(%d, %v), want (2, nil)", reaped, err)
+	}
+}

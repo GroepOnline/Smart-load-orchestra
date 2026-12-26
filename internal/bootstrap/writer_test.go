@@ -317,4 +317,7 @@ func TestWriteInitialConfigFailsWhenStoreCannotSyncTenantQuotaIndex(t *testing.T
 	if base.configRevision || base.initCalls != 0 {
 		t.Fatalf("configRevision=%v initCalls=%d, want uninitialized when tenant quota index sync is unsupported", base.configRevision, base.initCalls)
 	}
+	if len(base.creates) != 0 {
+		t.Fatalf("creates=%v, want no entities written when tenant quota index sync is unsupported", base.creates)
+	}
 }

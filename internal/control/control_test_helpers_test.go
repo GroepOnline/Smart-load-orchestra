@@ -1298,6 +1298,7 @@ func (m *memStore) SaveTenantQuotaWithJournal(_ context.Context, payload json.Ra
 	m.addSetMemberLocked(m.quotaTenantIdx, nextTenantID, env.ID)
 	m.journalBucketLocked(domain.KindTenantQuota)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[domain.KindTenantQuota][mutationID] = true
+	m.journalExpiryLocked(domain.KindTenantQuota)[mutationID] = m.clock.Now().Add(journalTTL)
 	m.writes++
 	return next, nil
 }
@@ -1332,6 +1333,7 @@ func (m *memStore) RemoveTenantQuotaWithJournal(_ context.Context, id string, if
 	}
 	m.journalBucketLocked(domain.KindTenantQuota)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[domain.KindTenantQuota][mutationID] = true
+	m.journalExpiryLocked(domain.KindTenantQuota)[mutationID] = m.clock.Now().Add(journalTTL)
 	m.writes++
 	return nil
 }

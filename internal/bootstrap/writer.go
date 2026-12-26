@@ -80,6 +80,9 @@ func WriteInitialConfig(ctx context.Context, store InitialConfigStore, records [
 	if err != nil {
 		return err
 	}
+	if err := validateInitialConfigStoreCapabilities(store, items); err != nil {
+		return err
+	}
 	if err := verifyInitialConfigState(ctx, store, items, scanLimit); err != nil {
 		return err
 	}
@@ -285,6 +288,18 @@ func syncInitialConfigProjection(ctx context.Context, store InitialConfigStore, 
 		}
 		if err := quotaIndexer.SyncTenantQuotaTenantIndex(ctx, item.tenantQuota.ID, "", item.tenantQuota.TenantID); err != nil {
 			return fmt.Errorf("bootstrap: index tenant quota %s: %w", item.id, err)
+		}
+	}
+	return nil
+}
+
+func validateInitialConfigStoreCapabilities(store InitialConfigStore, items []initialConfigItem) error {
+	for _, item := range items {
+		if item.tenantQuota == nil {
+			continue
+		}
+		if _, ok := store.(tenantQuotaIndexSyncStore); !ok {
+			return fmt.Errorf("bootstrap: store cannot sync tenant quota tenant index for %s", item.id)
 		}
 	}
 	return nil
