@@ -108,6 +108,7 @@ func TestBootstrapRunnerLimits(t *testing.T) {
 		"burst_body":                    {value: 100 * 1024 * 1024, unit: "bytes"},
 		"node_response_body":            {unit: "bytes"},
 		"command_output_drain":          {unit: "milliseconds"},
+		"artifact_upload_timeout":       {unit: "milliseconds"},
 		"job_cancellation_max_attempts": {unit: "attempts"},
 	}
 	counts := map[string]int{}

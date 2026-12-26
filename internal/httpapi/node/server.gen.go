@@ -147,6 +147,24 @@ func (e AttemptJobHandoffMode) Valid() bool {
 	}
 }
 
+// Defines values for AttemptJobImpactArtifactFailurePolicy.
+const (
+	Fail AttemptJobImpactArtifactFailurePolicy = "fail"
+	Warn AttemptJobImpactArtifactFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactArtifactFailurePolicy enum.
+func (e AttemptJobImpactArtifactFailurePolicy) Valid() bool {
+	switch e {
+	case Fail:
+		return true
+	case Warn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AttemptJobImpactSourceEventCapabilitiesPermissionResolution.
 const (
 	INVALIDEXPLICITPERMISSIONS AttemptJobImpactSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
@@ -683,6 +701,12 @@ type AttemptJob struct {
 	CancelRequested *bool                 `json:"cancel_requested,omitempty"`
 	HandoffMode     AttemptJobHandoffMode `json:"handoff_mode"`
 	Impact          struct {
+		// ArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
+		ArtifactFailurePolicy *AttemptJobImpactArtifactFailurePolicy `json:"artifact_failure_policy,omitempty"`
+
+		// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
+		ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
+
 		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
 		Command            string  `json:"command"`
@@ -782,6 +806,9 @@ type AttemptJob struct {
 
 // AttemptJobHandoffMode defines model for AttemptJob.HandoffMode.
 type AttemptJobHandoffMode string
+
+// AttemptJobImpactArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
+type AttemptJobImpactArtifactFailurePolicy string
 
 // AttemptJobImpactSourceEventCapabilitiesPermissionResolution defines model for AttemptJob.Impact.SourceEvent.Capabilities.PermissionResolution.
 type AttemptJobImpactSourceEventCapabilitiesPermissionResolution string
