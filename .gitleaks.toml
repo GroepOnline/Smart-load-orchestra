@@ -35,4 +35,8 @@ regexes = [
   # The test now uses a lower-entropy fixture, but the introducing commit remains in
   # pull-request patch ranges.
   '''explicit-500-k1''',
+  # A fake ULID test fixture used in internal/redisstore/approval_indexes_test.go
+  # and tests/integration/valkey_cluster_relay_test.go (and formerly in
+  # internal/control/approval_secondary_indexes_test.go).
+  '''evt_01ARZ3NDEKTSV4RRFFQ69G5FA9''',
 ]
