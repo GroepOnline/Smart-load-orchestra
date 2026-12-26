@@ -31,6 +31,16 @@ type fakeNodePlane struct {
 	renewErr         error
 	disableRenew     bool
 	cancelAfterRenew int
+	cancelAfterLog   string
+}
+
+func (f *fakeNodePlane) hasLogLocked(want string) bool {
+	for _, line := range f.logs {
+		if strings.Contains(line, want) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeNodePlane) Heartbeat(context.Context, Heartbeat) error {
@@ -57,7 +67,7 @@ func (f *fakeNodePlane) RenewLease(_ context.Context, _ string, fence int64) (At
 	}
 	f.attempt.FenceToken = fence
 	f.attempt.LeaseExpiresAtMs = time.Now().Add(time.Hour).UnixMilli()
-	if f.cancelAfterRenew > 0 && f.renews >= f.cancelAfterRenew {
+	if f.cancelAfterRenew > 0 && f.renews >= f.cancelAfterRenew && (f.cancelAfterLog == "" || f.hasLogLocked(f.cancelAfterLog)) {
 		f.attempt.CancelRequested = true
 	}
 	return f.attempt, nil
@@ -204,9 +214,15 @@ func TestRetryableNodeErrTreatsOnlyIdempotencyInflightConflictAsTransient(t *tes
 	if !retryableNodeErr(inflight) {
 		t.Fatal("idempotency inflight conflict must be retryable while the first completion response is pending")
 	}
+	if leaseConflict(inflight) {
+		t.Fatal("idempotency inflight conflict must not be treated as a terminal lease conflict")
+	}
 	stateConflict := &APIError{Status: http.StatusConflict, Problem: Problem{Code: "ERR_STATE_CONFLICT"}}
 	if retryableNodeErr(stateConflict) {
 		t.Fatal("ordinary state conflict must remain authoritative")
+	}
+	if !leaseConflict(stateConflict) {
+		t.Fatal("ordinary state conflict must be treated as a terminal lease conflict")
 	}
 }
 
@@ -715,7 +731,11 @@ func TestAttemptRunnerCompletesCancellationBeforeStart(t *testing.T) {
 }
 
 func TestAttemptRunnerCancelsRunningCommandFromLeaseResponse(t *testing.T) {
-	node := &fakeNodePlane{cancelAfterRenew: 1, attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	node := &fakeNodePlane{
+		cancelAfterRenew: 1,
+		cancelAfterLog:   "before-cancel",
+		attempt:          Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()},
+	}
 	prepare := func(context.Context, Attempt) (PreparedCommand, error) {
 		return PreparedCommand{Argv: []string{"sh", "-c", "printf 'before-cancel\n'; sleep 5; printf 'after-cancel\n'"}, WallClockUsageStartedAt: time.Now()}, nil
 	}
