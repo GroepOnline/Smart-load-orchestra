@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "058f409cfece0ba8028c12ba7e01eed0f6138d72",
-  "base_tree_sha": "5a32eab9043400e16f9f9458579b84ab288807b5",
-  "diff_digest_sha256": "e185afdd0532bb66e17e086f768c6ee0eb9a37f891479bf6044ec4217ab4bff6",
+  "base_sha": "7a1a6c71fcb0f99eeaeff0df7f6af1d0ee1cdfb2",
+  "base_tree_sha": "18fa8ee041694a0b49ea8a71eb2b1f5ab54fa14e",
+  "diff_digest_sha256": "964c5dd1c719ea4e0b03cb824d7e175ee654c214127da01f470ce968bd1f36a1",
   "checks": [
     "domain-proof",
     "go-build",
@@ -35,7 +35,7 @@
     {
       "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "d40149cfeedd6d3fe7bee558abbe7c77ff845eb08d6158b50aa1a1ff64c8a768"
+      "sha256": "5ca7ca52828b4f8ad6efbb0b1188ce2ce30a43f290eafe1d40909d7eb0308cd7"
     },
     {
       "path": "cmd/chef-cli/tokensource_test.go",
@@ -90,7 +90,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "382fa65caa3168ea2b08c81b71e07be65dd2e8ee6fe2001e98bfdbfe424cd740"
+      "sha256": "0f1f5b7a60b8ca886b6205645bdedd7dcdb328b625dc9dcbb60bd1e21c39f718"
     }
   ],
   "proof_artifacts": [
