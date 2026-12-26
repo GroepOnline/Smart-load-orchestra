@@ -298,7 +298,6 @@ func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string, o
 	return res.Value, res.Revision, nil
 }
 
-
 // ReceiveWebhook validates sourceId, enforces Idempotency-Key, and emits an inbound event.
 func (s *Service) ReceiveWebhook(ctx context.Context, opts MutateOptions, sourceID string, payload map[string]any) (AcceptedResult, error) {
 	var zero AcceptedResult
