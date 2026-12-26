@@ -285,6 +285,11 @@ func (d *Daemon) buildAttemptRunner() (*AttemptRunner, error) {
 	}
 	attemptCfg := d.cfg.Runner
 	attemptCfg.AvailableSlots = 0
+	if attemptCfg.OnCleanupError == nil {
+		attemptCfg.OnCleanupError = func(err error) {
+			d.logErr("chef-runner: %v\n", err)
+		}
+	}
 	return NewAttemptRunner(d.node, attemptCfg, fence, logbuf)
 }
 

@@ -5,82 +5,102 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "0a67aab6973739305496f25963a18278bb59a489",
-  "base_tree_sha": "257d7cda5756e72adf87822445324f3871fefc5e",
-  "diff_digest_sha256": "c7d2ae72f89ca72dd791af2319d004da5b21fe2ec3a904c9b05dd628831644f2",
+  "base_sha": "186a74dc09897d6ab3fc68fcae3a9ed91bc6a1e6",
+  "base_tree_sha": "7b9eab8b4788863c6a1a1abaf7aee8a1ef5cf4ce",
+  "diff_digest_sha256": "572627de51b67466db8fa1cdf2a007295c62fcd1dcef3a8e68e1961fcd984b71",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/verify.yml",
+      "path": "docs/ci03/outcome-state-contract.md",
       "status": "M",
-      "sha256": "21a4db18037621efc512aaa214d1116a7f2680433b2762c56455ced6b7b4e952"
+      "sha256": "e79159d87427d0366dbec81f9a1dc4d2e872b62910a80ce59c1d2c04f3159e96"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
+      "path": "docs/runbooks/operator-cli.md",
       "status": "M",
-      "sha256": "1c4914a009399bd199cb52294214446e62a6167ddcf38a4335c3d56bf0b4b082"
+      "sha256": "a1ba221432fd5916f4d5a04b150860f6424242a9cbea2dd398cf35a552cdbbc8"
     },
     {
-      "path": "internal/telemetryapi/http_test.go",
+      "path": "internal/runtime/artifacts.go",
       "status": "M",
-      "sha256": "60629a68e9177496853c35a2f2ea6fab5d27c1f83927b30a78f2870fa4ecf225"
+      "sha256": "62f773fe1b6c5befe623f7cec5ea2294bcb41f42a00a160be3539332a062fa55"
     },
     {
-      "path": "tests/integration/cluster_test.go",
-      "status": "M",
-      "sha256": "0ccbb6f404336b04b6be6d2b0c4fe57014196e494ba844e277a445d2da6ccb4d"
-    },
-    {
-      "path": "tests/integration/control/harness_test.go",
-      "status": "M",
-      "sha256": "2ac52127d59d99f96190adb6ec6e4e865ade59fc1b73e1c55dc21b1c82d0db74"
-    },
-    {
-      "path": "tests/integration/control/migration_shared_test.go",
-      "status": "M",
-      "sha256": "8149776934ed0452f80a2b0182aeb0eb5940898ad65e863d04efee01d616ed91"
-    },
-    {
-      "path": "tests/integration/harness/harness.go",
-      "status": "M",
-      "sha256": "9d8e3554c4e6b93ffc91e6a5e199ff19beb4214d162fff06904a3311769d21e9"
-    },
-    {
-      "path": "tests/integration/harness/shared_valkey.go",
+      "path": "internal/runtime/cleanup.go",
       "status": "A",
-      "sha256": "3153ae5e21cb166424afd956a30305a01df7247887ea9028fd0b6260f8db3c8a"
+      "sha256": "e55508fa5e102a6f56c12cc93b9f1f4c8587ba6f6b4762e1ec341e3d2479c095"
     },
     {
-      "path": "tests/integration/node/controlled_repeat_e2e_test.go",
-      "status": "M",
-      "sha256": "9a47b51e0d28f93141c2a3e80450b9a3e0b22cfae12b759b5a2d230de15a6496"
-    },
-    {
-      "path": "tests/integration/node/harness_test.go",
+      "path": "internal/runtime/cleanup_chmod_linux.go",
       "status": "A",
-      "sha256": "9d38aa460c807bcd866cc83196ce7e52bf87defd46c468dedd9dd91b3a1ed658"
+      "sha256": "05650e552b2a28fa0b890ed882f91a2fd23cdf2145e56167db9f04d9e56851bb"
     },
     {
-      "path": "tests/integration/node/local_evidence_e2e_test.go",
-      "status": "M",
-      "sha256": "b06ca0515f7c0cfd037dc023a36358b7f7e1f0d83e1e02a7da04f5ca26a6c31b"
+      "path": "internal/runtime/cleanup_chmod_other.go",
+      "status": "A",
+      "sha256": "6ceaeb7ff7c6b474bd43d5d6874dc44990561b8135a73919fc37f15462d08367"
     },
     {
-      "path": "tests/integration/node/runtime_test.go",
-      "status": "M",
-      "sha256": "a56687c9db8edd8caf5f7d98cbe1623cac82b051c051ffef869cf1a5f4d6a3b5"
+      "path": "internal/runtime/cleanup_lock_other.go",
+      "status": "A",
+      "sha256": "a4e8c3f4df6aa48059e3ace3b49ab09c5e12902fbe8dffd6d6d9591f4b6487ee"
     },
     {
-      "path": "tools/cmd/slo-tool/release_checks_test.go",
-      "status": "M",
-      "sha256": "370c4fa346b4a217b883be1a9bf7ef2d622f2f471de35f6af282cb6ca374811c"
+      "path": "internal/runtime/cleanup_lock_unix.go",
+      "status": "A",
+      "sha256": "cc6c342a23c8f2ad5f8523ed5e669b6be22687ef1f44ea1c21e6e692399d0059"
     },
     {
-      "path": "tools/verify-cluster-profile.sh",
+      "path": "internal/runtime/cleanup_test.go",
+      "status": "A",
+      "sha256": "5ee588e2c32a4fba3f9a16774c7d6eb1a7ed6083a59992a40d59b0fe071d5942"
+    },
+    {
+      "path": "internal/runtime/daemon.go",
       "status": "M",
-      "sha256": "56eb2f22750bed7261a4af895410fff0c748b1e801ded7785db035d93795ebe2"
+      "sha256": "48674efaa6177fdd300a3330bd876435ccbbd2138941e32023164442e4b1ae64"
+    },
+    {
+      "path": "internal/runtime/materialize.go",
+      "status": "M",
+      "sha256": "66756249c13d601dc64b16b35c3013ee65fedc5b24b9c4667d31bec1ab90e001"
+    },
+    {
+      "path": "internal/runtime/materialize_checkout.go",
+      "status": "M",
+      "sha256": "679b74d137d40dbc851a01b0220ace27b976fe721f75ddbb9fad9b9984a6e933"
+    },
+    {
+      "path": "internal/runtime/materialize_test.go",
+      "status": "M",
+      "sha256": "3370cd65186c8c81701af1650e2232742b1e0838c3d33c6566f3a991a312576c"
+    },
+    {
+      "path": "internal/runtime/prepare.go",
+      "status": "M",
+      "sha256": "280d557f48034198b0e983c16f847c8e8eb6f99252181056a5fd2fabda63b379"
+    },
+    {
+      "path": "internal/runtime/prepare_test.go",
+      "status": "M",
+      "sha256": "117386cfbe504916147dc16e6a46204c08b551a9d3840611b5467b188dfc75ab"
+    },
+    {
+      "path": "internal/runtime/runner.go",
+      "status": "M",
+      "sha256": "0a02fd192cb71c531ad31d47c1a8250c10ec4fd32fda9af1814feb2612e81ac9"
+    },
+    {
+      "path": "internal/runtime/runner_completion.go",
+      "status": "M",
+      "sha256": "c7f1222408ab017265e2ec2bc74ee330cbfef03507426898cf29cb4697184a24"
+    },
+    {
+      "path": "internal/runtime/runner_test.go",
+      "status": "M",
+      "sha256": "2d235232fa3c39032ff57be1d14e5aaa9c39761ee4e706a9d8ab4b0ac1b682c8"
     }
   ],
   "proof_artifacts": [

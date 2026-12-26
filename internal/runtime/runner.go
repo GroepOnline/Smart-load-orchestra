@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -37,6 +38,7 @@ type RunnerConfig struct {
 	Command        []string
 	Prepare        PrepareCommand
 	Artifacts      ArtifactConfig
+	OnCleanupError func(error)
 }
 
 func (c RunnerConfig) validate() error {
@@ -66,10 +68,11 @@ func (c RunnerConfig) validate() error {
 // AttemptRunner executes exactly one leased attempt with heartbeat, lease
 // renewal, monotonic self-fencing and bounded offline log buffering.
 type AttemptRunner struct {
-	node   NodePlane
-	cfg    RunnerConfig
-	fence  *SelfFence
-	logbuf *LogBuffer
+	node            NodePlane
+	cfg             RunnerConfig
+	fence           *SelfFence
+	logbuf          *LogBuffer
+	cleanupFailures atomic.Int64
 }
 
 func NewAttemptRunner(node NodePlane, cfg RunnerConfig, fence *SelfFence, logbuf *LogBuffer) (*AttemptRunner, error) {
@@ -302,7 +305,8 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	if err != nil {
 		return r.handlePreStartFailure(ctx, attemptID, att.FenceToken, supervisor, err, wallClockUsageStartedAtFromError(err))
 	}
-	defer cleanupPreparedCommand(prepared.Cleanup, &runErr)
+	var completed bool
+	defer cleanupPreparedCommand(prepared.Cleanup, &completed, r.reportCleanupError, &runErr)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -330,5 +334,6 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	done := make(chan commandWaitResult, 1)
 	go func() { done <- r.waitForProcessAndCopies(processDone, process.cmd, process.pipes) }()
 	result := r.waitForSupervisedCommand(ctx, cancel, done, process.pipes, supervisor, timeout, timeoutDeadline)
-	return r.finishSupervisedExecution(ctx, attemptID, att.FenceToken, prepared, process, supervisor, result)
+	exitCode, completed, runErr = r.finishSupervisedExecution(ctx, attemptID, att.FenceToken, prepared, process, supervisor, result)
+	return exitCode, runErr
 }
