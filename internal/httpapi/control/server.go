@@ -214,7 +214,7 @@ func isApprovalDecision(method, path string) bool {
 	if !strings.HasSuffix(path, "/approve") && !strings.HasSuffix(path, "/reject") {
 		return false
 	}
-	return strings.HasPrefix(path, "/v1/control/sync-proposals/") || strings.HasPrefix(path, "/v1/control/systems/") || strings.HasPrefix(path, "/v1/control/registrations/")
+	return strings.HasPrefix(path, "/v1/control/approvals/") || strings.HasPrefix(path, "/v1/control/sync-proposals/") || strings.HasPrefix(path, "/v1/control/systems/") || strings.HasPrefix(path, "/v1/control/registrations/")
 }
 
 // RequireScopeAuthorization enforces the authenticated principal's scopes at

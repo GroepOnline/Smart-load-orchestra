@@ -107,6 +107,11 @@ func buildImplVariants(name, plural string) implVariants {
 		listSig:              fmt.Sprintf("List%s(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.%s], error)", plural, name),
 		listCall:             fmt.Sprintf("\tpage, err := a.svc.List%s(ctx, listCursor(request.Params.Cursor), a.defaultLimit)", plural),
 	}
+	if name == "Approval" {
+		v.listSig = "ListApprovals(ctx context.Context, filter controlsvc.ApprovalListFilter, cursor string, limit int) (controlsvc.ListPage[domain.Approval], error)"
+		v.listCall = "\tfilter, limit, err := listApprovalFilterAndLimit(request.Params, a.defaultLimit)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tpage, err := a.svc.ListApprovals(ctx, filter, listCursor(request.Params.Cursor), limit)"
+		v.extraServiceMethods = "\n\tApproveApproval(ctx context.Context, id string, opts controlsvc.MutateOptions) (domain.Approval, int64, error)\n\tRejectApproval(ctx context.Context, id string, opts controlsvc.MutateOptions) (domain.Approval, int64, error)"
+	}
 	if name == "ExclusiveLease" {
 		v.extraServiceMethods = "\n\tAcquireWorkerLease(ctx context.Context, key, holderID string, ttlMS int64) (domain.ExclusiveLease, int64, error)\n\tRenewWorkerLease(ctx context.Context, id string, opts controlsvc.MutateOptions, ttlMS int64) (domain.ExclusiveLease, int64, error)\n\tReleaseWorkerLease(ctx context.Context, id string, opts controlsvc.MutateOptions) error"
 	}
@@ -275,6 +280,27 @@ func buildTestVariants(name, plural string) testVariants {
 	if name == "Job" || name == "TenantQuota" {
 		v.bodyInit = fmt.Sprintf(`%s{TenantId: "tenant-test"}`, name)
 		v.tenantAssert = "\n\tif stub.lastOpts.TenantID != \"tenant-test\" {\n\t\tt.Fatalf(\"create tenant=%q\", stub.lastOpts.TenantID)\n\t}"
+	}
+	if name == "Approval" {
+		v.stubExtraFields = "\n\tlastFilter controlsvc.ApprovalListFilter"
+		v.stubListMethod = `func (s *stubApprovalService) ListApprovals(_ context.Context, filter controlsvc.ApprovalListFilter, cursor string, limit int) (controlsvc.ListPage[domain.Approval], error) {
+	s.lastFilter = filter
+	s.lastCursor = cursor
+	s.lastLimit = limit
+	return s.page, s.err
+}`
+		v.extraStubMethods = `
+func (s *stubApprovalService) ApproveApproval(_ context.Context, id string, opts controlsvc.MutateOptions) (domain.Approval, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.item, s.rev, s.err
+}
+func (s *stubApprovalService) RejectApproval(_ context.Context, id string, opts controlsvc.MutateOptions) (domain.Approval, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.item, s.rev, s.err
+}
+`
 	}
 	if name == "Job" {
 		v.createBodyDecl = "\n\tcreateBody := JobAdmission{TenantId: \"tenant-test\"}"
