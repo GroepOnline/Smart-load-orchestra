@@ -103,7 +103,7 @@ func (r *AttemptRunner) prepareAttemptArtifacts(prepared *PreparedCommand) error
 	}
 	absDir, err := filepath.Abs(artifactDir)
 	if err != nil {
-		_ = os.RemoveAll(artifactDir)
+		_ = removeAllWritable(artifactDir)
 		_ = callCleanup(prepared.Cleanup)
 		return fmt.Errorf("runtime: resolve per-attempt artifact dir: %w", err)
 	}
@@ -111,7 +111,7 @@ func (r *AttemptRunner) prepareAttemptArtifacts(prepared *PreparedCommand) error
 	prepared.Env = setEnvVar(prepared.Env, ArtifactDirEnvVar, absDir)
 	prevCleanup := prepared.Cleanup
 	prepared.Cleanup = func() error {
-		return errors.Join(os.RemoveAll(absDir), callCleanup(prevCleanup))
+		return errors.Join(removeAllWritable(absDir), callCleanup(prevCleanup))
 	}
 	return nil
 }
@@ -189,17 +189,17 @@ func (r *AttemptRunner) artifactUploadTimeout() time.Duration {
 	return leaseTTL * 4
 }
 
-func (r *AttemptRunner) finishSupervisedExecution(ctx context.Context, attemptID string, fenceToken int64, prepared PreparedCommand, process *preparedProcess, supervisor *attemptLeaseSupervisor, result attemptWaitResult) (int, error) {
+func (r *AttemptRunner) finishSupervisedExecution(ctx context.Context, attemptID string, fenceToken int64, prepared PreparedCommand, process *preparedProcess, supervisor *attemptLeaseSupervisor, result attemptWaitResult) (int, bool, error) {
 	process.stdout.Flush()
 	process.stderr.Flush()
 	if result.cancelledByFence || supervisor.LeaseLost() {
 		supervisor.Stop()
-		return 125, nil
+		return 125, false, nil
 	}
 	artifactOutcome := r.runArtifactUploadPhase(ctx, attemptID, fenceToken, prepared, supervisor)
 	result = finalizeSupervisedWait(supervisor, result)
 	if artifactOutcome.fenced || result.cancelledByFence || fenceFired(result.fenceEpoch) {
-		return 125, nil
+		return 125, false, nil
 	}
 	result.artifactFailed = artifactOutcome.failAttempt
 	return r.completeCommandResult(ctx, attemptID, fenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
