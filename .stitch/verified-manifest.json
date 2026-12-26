@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "09a0eb9288cf539a95139afb5d44693e1bc738a8",
-  "base_tree_sha": "1136aae6763d510e0b5d10c9bbbb7dc82c440752",
-  "diff_digest_sha256": "d17ced1ebc708a03fa1cc82035422cd826056fb2f44a6770460c1f2f780a05e7",
+  "base_sha": "7a1a6c71fcb0f99eeaeff0df7f6af1d0ee1cdfb2",
+  "base_tree_sha": "18fa8ee041694a0b49ea8a71eb2b1f5ab54fa14e",
+  "diff_digest_sha256": "b9d30a7bc21640df27262d7582f22d46741aa449717562b98ee66cd2c119f831",
   "checks": [
     "go-build",
     "go-vet",
@@ -51,7 +51,7 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "f4d6f2db4b67fe55616eef697d263d9eed85ab75ecfef4fa0d1c2573ff92cbb5"
+      "sha256": "dcd475ac000994f70e7ea4671267d7ebf015ac949926ecac6b8fe60a804b51e7"
     },
     {
       "path": "api/openapi/node-v1.yaml",
@@ -106,12 +106,12 @@
     {
       "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "cada7f0243d76bd24add7362aadd5e95c5dd0017c0f108d6501cf7fb49ea89ac"
+      "sha256": "04c0f1dc75df3067d975d66c33cc832a6c8b4c8f1affa57c0cc703b7947efe76"
     },
     {
       "path": "cmd/chef-server/main.go",
       "status": "M",
-      "sha256": "f3b018d303f9bddcc5694a8fce68e960843fbf3feec0baa4e588b192a7f250f0"
+      "sha256": "d5d8249e64ab01d3c99dfe4aaf012a41bcde4e4131f09d86b22b2c94c8eab9d3"
     },
     {
       "path": "configs/bootstrap/platform-policy.json",
@@ -181,12 +181,12 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "f752615a01ddef3a795fc171e2854b46574728eb807123b00d2d9f9cb7deba4d"
+      "sha256": "dddb76d6458ecb0b107633f799f253636e7cb71676248f8c4bef49e1d9375b1f"
     },
     {
       "path": "internal/httpapi/control/transport_gen_test.go",
       "status": "M",
-      "sha256": "0ea4cd7b7ef5f0e4776d02513b918831fa0f260264767db0e7fcd912c4416934"
+      "sha256": "725eb0dc760e1a047b98ccf633cc62f1164bbceb60c890bf7b2022ccf6527504"
     },
     {
       "path": "internal/httpapi/node/server.gen.go",
@@ -426,7 +426,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "cb33616d830b43e632934f997577a87677e9349ac12b107ee59ecf703d7118df"
+      "sha256": "c23fbeb90f8a84549f8c5bd3271f828229e103c9b54f9e6c064763d809bc583c"
     },
     {
       "path": "tools/check-file-budgets/main_test.go",
@@ -617,7 +617,7 @@
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "f4d6f2db4b67fe55616eef697d263d9eed85ab75ecfef4fa0d1c2573ff92cbb5"
+      "sha256": "dcd475ac000994f70e7ea4671267d7ebf015ac949926ecac6b8fe60a804b51e7"
     },
     {
       "path": "api/openapi/node-v1.yaml",
@@ -649,7 +649,7 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "f752615a01ddef3a795fc171e2854b46574728eb807123b00d2d9f9cb7deba4d"
+      "sha256": "dddb76d6458ecb0b107633f799f253636e7cb71676248f8c4bef49e1d9375b1f"
     },
     {
       "path": "internal/httpapi/node/server.gen.go",
