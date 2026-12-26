@@ -332,12 +332,13 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	telemetrySvc, err := telemetryapi.NewService(telemetryapi.Config{
-		PageLimit:              20,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "telemetry-ws",
-		StreamPollInterval:     time.Second,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1024 * 1024,
+		PageLimit:                   20,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry-ws",
+		StreamPollInterval:          time.Second,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1024 * 1024,
 	}, telemetryapi.Dependencies{
 		Entities:    telemetryEntities,
 		Logs:        logsReader,

@@ -3314,16 +3314,37 @@ paths:
     get:
       operationId: ListApproval
       summary: List Approval
-      description: List Approval.
+      description: List Approval records, optionally filtered by status.
       tags:
         - control
       parameters:
+        - name: status
+          in: query
+          description: Optional approval status filter.
+          required: false
+          schema:
+            type: string
+            enum:
+              - pending
+              - approved
+              - rejected
+            x-enum-varnames:
+              - ListApprovalStatusPending
+              - ListApprovalStatusApproved
+              - ListApprovalStatusRejected
         - name: cursor
           in: query
           description: Exclusive cursor from the previous page.
           required: false
           schema:
             type: string
+        - name: limit
+          in: query
+          description: Maximum number of approvals to return in one page (bounded by server page limits).
+          required: false
+          schema:
+            type: integer
+            minimum: 1
       responses:
         '200':
           description: Successful response.
@@ -3498,6 +3519,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '412':
           $ref: '#/components/responses/PreconditionFailed'
         '428':
@@ -3539,6 +3562,140 @@ paths:
           $ref: '#/components/responses/NotFound'
         '412':
           $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/approvals/{id}/approve:
+    post:
+      operationId: ApproveApproval
+      summary: Approve Approval
+      description: Approve a pending approval gate with optimistic concurrency, idempotency, and reviewer authorization.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approval'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/approvals/{id}/reject:
+    post:
+      operationId: RejectApproval
+      summary: Reject Approval
+      description: Reject a pending approval gate with optimistic concurrency, idempotency, and reviewer authorization.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approval'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
         '428':
           $ref: '#/components/responses/PreconditionRequired'
         '503':
