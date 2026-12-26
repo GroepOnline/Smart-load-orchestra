@@ -27,5 +27,11 @@
     "local": 1,
     "replicas": 0,
     "timeout_ms": 1000
+  },
+  "valkey_cluster": {
+    "state_reload_interval_ms": 5000,
+    "max_redirects": 3,
+    "retry_min_backoff_ms": 10,
+    "retry_max_backoff_ms": 250
   }
 }

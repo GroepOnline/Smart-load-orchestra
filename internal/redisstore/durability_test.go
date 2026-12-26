@@ -377,7 +377,8 @@ func TestClusterPinRunRecoversFromMOVED(t *testing.T) {
 			reloads.Add(1)
 			resolver.setMaster(newClientTarget)
 		},
-		backoff: func(int) time.Duration { return 0 },
+		maxRedirectCap: 3,
+		backoff:        func(int) time.Duration { return 0 },
 	}
 	store, err := NewStore(pin, clock)
 	if err != nil {
@@ -441,9 +442,10 @@ func TestClusterPinRunRecoversFromASKOnSingleConnection(t *testing.T) {
 	var reloads atomic.Int32
 	resolver := &switchableResolver{master: newClient(t, srcSrv.addr)}
 	pin := &ClusterPin{
-		resolver: resolver,
-		reload:   func(context.Context) { reloads.Add(1) },
-		backoff:  func(int) time.Duration { return 0 },
+		resolver:       resolver,
+		reload:         func(context.Context) { reloads.Add(1) },
+		maxRedirectCap: 3,
+		backoff:        func(int) time.Duration { return 0 },
 	}
 	store, err := NewStore(pin, clock)
 	if err != nil {
@@ -515,7 +517,8 @@ func TestClusterPinRunRecoversFromTransientAndDeadNodeErrors(t *testing.T) {
 					reloads.Add(1)
 					resolver.setMaster(newClientTarget)
 				},
-				backoff: func(int) time.Duration { return 0 },
+				maxRedirectCap: 3,
+				backoff:        func(int) time.Duration { return 0 },
 			}
 			store, err := NewStore(pin, clock)
 			if err != nil {
@@ -561,7 +564,8 @@ func TestClusterPinRunRecoversFromTransientAndDeadNodeErrors(t *testing.T) {
 				reloads.Add(1)
 				resolver.setMaster(newClientTarget)
 			},
-			backoff: func(int) time.Duration { return 0 },
+			maxRedirectCap: 3,
+			backoff:        func(int) time.Duration { return 0 },
 		}
 		store, err := NewStore(pin, clock)
 		if err != nil {
@@ -792,7 +796,8 @@ func TestClusterPinReadsAndSlotScanRecoverAfterTopologyChange(t *testing.T) {
 			reloads.Add(1)
 			resolver.setMaster(newClientTarget)
 		},
-		backoff: func(int) time.Duration { return 0 },
+		maxRedirectCap: 3,
+		backoff:        func(int) time.Duration { return 0 },
 	}
 	scanned, err := scanPin.ScanSlot(ctx, base, base+":conc:*", 10)
 	if err != nil {
@@ -847,9 +852,10 @@ func TestClusterPinHelpersAndEdgeCases(t *testing.T) {
 		srv.mu.Unlock()
 
 		pin := &ClusterPin{
-			resolver: &switchableResolver{master: newClient(t, srv.addr)},
-			reload:   func(context.Context) {},
-			backoff:  func(int) time.Duration { return time.Millisecond },
+			resolver:       &switchableResolver{master: newClient(t, srv.addr)},
+			reload:         func(context.Context) {},
+			maxRedirectCap: 3,
+			backoff:        func(int) time.Duration { return time.Millisecond },
 		}
 		if _, err := pin.ScanSlot(ctx, "", "*", 10); !errors.Is(err, ErrKey) {
 			t.Fatalf("empty slotKey err=%v, want ErrKey", err)
@@ -905,11 +911,8 @@ func TestClusterPinHelpersAndEdgeCases(t *testing.T) {
 
 	t.Run("backoff bounds and sleepContext cancellation", func(t *testing.T) {
 		pin := &ClusterPin{}
-		if d := pin.retryBackoff(0); d != defaultClusterMinBackoff {
-			t.Fatalf("backoff(0)=%s, want %s", d, defaultClusterMinBackoff)
-		}
-		if d := pin.retryBackoff(10); d != defaultClusterMaxBackoff {
-			t.Fatalf("backoff(10)=%s, want %s", d, defaultClusterMaxBackoff)
+		if d := pin.retryBackoff(0); d != 0 {
+			t.Fatalf("nil-cluster backoff(0)=%s, want 0", d)
 		}
 		if err := sleepContext(ctx, time.Millisecond); err != nil {
 			t.Fatalf("sleepContext(1ms)=%v", err)

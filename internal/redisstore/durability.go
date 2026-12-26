@@ -134,11 +134,11 @@ func (p *ClusterPin) Run(ctx context.Context, script *Script, keys []string, arg
 	for attempt := 0; attempt <= maxAttempts; attempt++ {
 		target, cleanup, targetAddr, asking, err := p.resolveRunTarget(ctx, keys[0], askAddr, movedAddr, lastAddr)
 		if err != nil {
-			retry, retryErr := p.handleResolveFailure(ctx, keys[0], err, attempt, maxAttempts)
+			nextMoved, retry, retryErr := p.handleResolveFailure(ctx, keys[0], lastAddr, err, attempt, maxAttempts)
 			if !retry {
 				return nil, retryErr
 			}
-			askAddr, movedAddr = "", ""
+			askAddr, movedAddr = "", nextMoved
 			continue
 		}
 		value, phase, runErr := runOnClient(ctx, target, script, keys, args, pin, asking)
@@ -149,7 +149,7 @@ func (p *ClusterPin) Run(ctx context.Context, script *Script, keys []string, arg
 		if phase == phaseWaitAOF {
 			return nil, p.handleWaitAOFErr(ctx, runErr)
 		}
-		nextAsk, nextMoved, retry, waitErr := p.preparePreExecRetry(ctx, runErr, attempt, maxAttempts)
+		nextAsk, nextMoved, retry, waitErr := p.preparePreExecRetry(ctx, keys[0], targetAddr, runErr, attempt, maxAttempts)
 		if !retry {
 			return nil, waitErr
 		}
@@ -171,15 +171,17 @@ func closeCleanup(cleanup func() error) {
 	}
 }
 
-func (p *ClusterPin) handleResolveFailure(ctx context.Context, key string, err error, attempt, maxAttempts int) (bool, error) {
+func (p *ClusterPin) handleResolveFailure(ctx context.Context, key, lastAddr string, err error, attempt, maxAttempts int) (string, bool, error) {
 	if attempt < maxAttempts && ctx.Err() == nil && p.canReload() {
-		p.reloadState(ctx)
-		if sleepErr := sleepContext(ctx, p.retryBackoff(attempt)); sleepErr != nil {
-			return false, sleepErr
+		if refreshed := p.refreshSlotMaster(ctx, key, lastAddr); refreshed != "" {
+			return refreshed, true, nil
 		}
-		return true, nil
+		if sleepErr := sleepContext(ctx, p.retryBackoff(attempt)); sleepErr != nil {
+			return "", false, sleepErr
+		}
+		return "", true, nil
 	}
-	return false, fmt.Errorf("redisstore: resolve master for %q: %w", key, err)
+	return "", false, fmt.Errorf("redisstore: resolve master for %q: %w", key, err)
 }
 
 func (p *ClusterPin) handleWaitAOFErr(ctx context.Context, err error) error {
@@ -189,8 +191,8 @@ func (p *ClusterPin) handleWaitAOFErr(ctx context.Context, err error) error {
 	return err
 }
 
-func (p *ClusterPin) preparePreExecRetry(ctx context.Context, err error, attempt, maxAttempts int) (askAddr, movedAddr string, retry bool, finalErr error) {
-	nextAsk, nextMoved, shouldRetry, wait := p.classifyPreExecRetry(ctx, err, attempt < maxAttempts)
+func (p *ClusterPin) preparePreExecRetry(ctx context.Context, key, targetAddr string, err error, attempt, maxAttempts int) (askAddr, movedAddr string, retry bool, finalErr error) {
+	nextAsk, nextMoved, shouldRetry, wait := p.classifyPreExecRetry(ctx, key, targetAddr, err, attempt < maxAttempts)
 	if !shouldRetry {
 		return "", "", false, translate(err)
 	}
@@ -228,7 +230,7 @@ func (p *ClusterPin) resolveRunTarget(ctx context.Context, key, askAddr, movedAd
 	return master, nil, masterAddr, false, nil
 }
 
-func (p *ClusterPin) classifyPreExecRetry(ctx context.Context, err error, canRetry bool) (askAddr, movedAddr string, retry, wait bool) {
+func (p *ClusterPin) classifyPreExecRetry(ctx context.Context, key, targetAddr string, err error, canRetry bool) (askAddr, movedAddr string, retry, wait bool) {
 	moved, ask, addr := parseRedirectError(err)
 	if moved {
 		p.reloadState(ctx)
@@ -238,8 +240,14 @@ func (p *ClusterPin) classifyPreExecRetry(ctx context.Context, err error, canRet
 		return addr, "", canRetry && ctx.Err() == nil, false
 	}
 	if isRetryableClusterError(err) {
+		if canRetry && ctx.Err() == nil {
+			if refreshed := p.refreshSlotMaster(ctx, key, targetAddr); refreshed != "" {
+				return "", refreshed, true, false
+			}
+			return "", "", true, true
+		}
 		p.reloadState(ctx)
-		return "", "", canRetry && ctx.Err() == nil, true
+		return "", "", false, false
 	}
 	if isClusterReloadError(err) {
 		p.reloadState(ctx)

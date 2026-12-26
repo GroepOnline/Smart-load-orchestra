@@ -5,25 +5,141 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bcb90d90330b9aebdf4ebcdfdb93007fa0f5912a",
-  "base_tree_sha": "b260240a98f2fee9429b69e1f3143632da1cfbd1",
-  "diff_digest_sha256": "4959ca0fa1085faa461cc56a881e13d949d477075726fb384f43c63875c11234",
+  "base_sha": "857a7f3cdcf8c68226f9ed9e7654dfbabf000181",
+  "base_tree_sha": "68628fd7b0953cadd065da94d3ac07b0c3e36a27",
+  "diff_digest_sha256": "8757af7e6f0800897a6fe4428cb869cbe22d6cfee3b9f33270cf9ff79e3bd59b",
   "checks": [
-    "verify-gate"
+    "verify-cluster",
+    "verify-gate",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/sync-linear-notion.yml",
+      "path": "cmd/chef-relay/main.go",
       "status": "M",
-      "sha256": "dbceac19e6a8c595818094fc6b03d8f839377799ca6a1766e7765422b7d05e26"
+      "sha256": "0e8b23eb905364e258b735e9ba71ce9142ffe770a7dbc48b17f75ba9bddef5ec"
     },
     {
-      "path": "tools/cmd/slo-tool/workflow_contract_test.go",
+      "path": "cmd/chef-server/config.go",
       "status": "M",
-      "sha256": "777ee1d9be8791714a2dae426e599d72ce6a2fb684acd4d7280273e1fc4d53bf"
+      "sha256": "a4041e0e42b076bf366574a8310b22ec477425732c5f35797142b8abff0e69ea"
+    },
+    {
+      "path": "cmd/chef-server/config_test.go",
+      "status": "M",
+      "sha256": "7a1ff05a2d0745f8fdfd3b8858397f3b524a19fcd72a104badd5e8a147435bbd"
+    },
+    {
+      "path": "cmd/chef-server/control_plane_test.go",
+      "status": "M",
+      "sha256": "17ffafe3337bb5eea1206d8b14309a9cd625330ad0277e9159b9733560b8dcd6"
+    },
+    {
+      "path": "cmd/chef-server/main.go",
+      "status": "M",
+      "sha256": "e2079a779c4ba3cf564ec6f9ae08752c9a4e6f9a50a59df944f88b6e7090dcbf"
+    },
+    {
+      "path": "configs/bootstrap/platform-policy.json",
+      "status": "M",
+      "sha256": "9be22af5903735c687094f0e3420da5b187908f2fa0043d50551f55f80bc3efa"
+    },
+    {
+      "path": "configs/relay.json",
+      "status": "M",
+      "sha256": "7dc7b3552f16e187b03867f2da48dbe3d7ac3ffdfb62c3004d607196c353ff81"
+    },
+    {
+      "path": "configs/valkey-acl.json",
+      "status": "M",
+      "sha256": "517d81726a65c92f555d6a3205414c348dbbec0138370df4bc5e73349b67c60f"
+    },
+    {
+      "path": "internal/bootstrap/acl_test.go",
+      "status": "M",
+      "sha256": "9a29b3825308b751fde55dbda48c84069a33895a81d02282c64c5f5fa8065e4b"
+    },
+    {
+      "path": "internal/redisstore/cluster_retry.go",
+      "status": "A",
+      "sha256": "5b351ac49e8689ee75379b3b5bdcd493a7a2ea79fceccef7f3828bb10f88113a"
+    },
+    {
+      "path": "internal/redisstore/cluster_retry_test.go",
+      "status": "A",
+      "sha256": "0cdd435fdd3baf2fc19dc686658385ac6c199ac8f4fcbad069b1b56292928762"
+    },
+    {
+      "path": "internal/redisstore/control_pin.go",
+      "status": "M",
+      "sha256": "98ba4f06ebe0768ec56df8b14930e6276e59fbe4ef0fdcc43389483900bd3575"
+    },
+    {
+      "path": "internal/redisstore/durability.go",
+      "status": "M",
+      "sha256": "c5be52f27f035ca307f051592cf921095b7e1a0d00f3e5bba7b0489ae122836e"
+    },
+    {
+      "path": "internal/redisstore/durability_test.go",
+      "status": "M",
+      "sha256": "78e6c5c02ffad1b9c097fbb4fba8d1b86c7da6d28eadf159407a326792449cdc"
+    },
+    {
+      "path": "internal/redisstore/fake_test.go",
+      "status": "M",
+      "sha256": "04a516029cba9e589e44bc7dfd3a07ba71b6ac05b02b42feb18d14527eab24ad"
+    },
+    {
+      "path": "internal/redisstore/job_concurrency_migration.go",
+      "status": "M",
+      "sha256": "292125ce215093fd30cffc4034af3127343f9179c3a76e7c9712bb205ac22771"
+    },
+    {
+      "path": "internal/redisstore/outbox_store_test.go",
+      "status": "M",
+      "sha256": "a763ffc929d5f5baa197c4c4da89bb64d2fc6d13100b657db0c7c300f270eaf8"
+    },
+    {
+      "path": "internal/relay/config.go",
+      "status": "M",
+      "sha256": "2325456450bf1f80e7673e5ecec128fb356bda666244fc0f887f2fe93664c213"
+    },
+    {
+      "path": "internal/telemetryapi/service_test.go",
+      "status": "M",
+      "sha256": "f71613f08d349fdc575be32995ec121d0cccf0de1a994690916671a2548f103a"
+    },
+    {
+      "path": "internal/valkeyboot/valkeyboot.go",
+      "status": "M",
+      "sha256": "ee22fb167ab8a9c0aaed544371563d6acf74d7b63e845422148dfad50686e8cb"
+    },
+    {
+      "path": "internal/valkeyboot/valkeyboot_test.go",
+      "status": "M",
+      "sha256": "b977fc1710fc58d4887aeba6d1c46323af8fb335ca7ba4c9b54bfc8320800f51"
+    },
+    {
+      "path": "tests/control_contract_test.go",
+      "status": "M",
+      "sha256": "3b148f693f401f21ea5100cc4bf73d3b67bc34da814817ad5d1fdea96610fea2"
+    },
+    {
+      "path": "tests/integration/chaos_failover_test.go",
+      "status": "M",
+      "sha256": "118277d5dfd08fa05f5d0691198a5d3695b532601cb8476cace0a05e73ad0468"
+    },
+    {
+      "path": "tests/integration/harness/valkey_cluster.go",
+      "status": "M",
+      "sha256": "754cd453f340f2bce4e3448e2fb89301a8874621c77b00dfc71f9862b098e653"
     }
   ],
   "proof_artifacts": [
+    {
+      "path": "configs/bootstrap/platform-policy.json",
+      "sha256": "9be22af5903735c687094f0e3420da5b187908f2fa0043d50551f55f80bc3efa"
+    },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
       "sha256": "9316913d534aa0ca0928b5f7da3cc428c6d22cee8c08debf22ab26fb73828f8b"

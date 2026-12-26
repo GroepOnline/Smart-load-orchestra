@@ -105,10 +105,14 @@ func TestBootstrapRunnerLimits(t *testing.T) {
 		value int64
 		unit  string
 	}{
-		"burst_body":                    {value: 100 * 1024 * 1024, unit: "bytes"},
-		"node_response_body":            {unit: "bytes"},
-		"command_output_drain":          {unit: "milliseconds"},
-		"job_cancellation_max_attempts": {unit: "attempts"},
+		"burst_body":                           {value: 100 * 1024 * 1024, unit: "bytes"},
+		"node_response_body":                   {unit: "bytes"},
+		"command_output_drain":                 {unit: "milliseconds"},
+		"job_cancellation_max_attempts":        {unit: "attempts"},
+		"valkey_cluster_state_reload_interval": {unit: "milliseconds"},
+		"valkey_cluster_max_redirects":         {unit: "attempts"},
+		"valkey_cluster_retry_min_backoff":     {unit: "milliseconds"},
+		"valkey_cluster_retry_max_backoff":     {unit: "milliseconds"},
 	}
 	counts := map[string]int{}
 	for _, limit := range policy.Limits {
@@ -126,6 +130,53 @@ func TestBootstrapRunnerLimits(t *testing.T) {
 		if counts[name] != 1 {
 			t.Errorf("found %d %s limits; want 1", counts[name], name)
 		}
+	}
+}
+
+// TestBootstrapValkeyClusterConfigParity verifies that the Class-C Valkey
+// Cluster reload/retry/backoff parameters in configs/bootstrap/platform-policy.json
+// and configs/relay.json are consistent and obey backoff and failover bounds.
+func TestBootstrapValkeyClusterConfigParity(t *testing.T) {
+	var policy struct {
+		FailoverBudgetMS int64 `json:"failover_budget_ms"`
+		Limits           []struct {
+			Name  string `json:"name"`
+			Value int64  `json:"value"`
+			Unit  string `json:"unit"`
+		} `json:"limits"`
+	}
+	if err := json.Unmarshal(readFile(t, "../configs/bootstrap/platform-policy.json"), &policy); err != nil {
+		t.Fatal(err)
+	}
+	var relayCfg struct {
+		ValkeyCluster struct {
+			StateReloadIntervalMS int64 `json:"state_reload_interval_ms"`
+			MaxRedirects          int64 `json:"max_redirects"`
+			RetryMinBackoffMS     int64 `json:"retry_min_backoff_ms"`
+			RetryMaxBackoffMS     int64 `json:"retry_max_backoff_ms"`
+		} `json:"valkey_cluster"`
+	}
+	if err := json.Unmarshal(readFile(t, "../configs/relay.json"), &relayCfg); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]int64{}
+	for _, l := range policy.Limits {
+		byName[l.Name] = l.Value
+	}
+	if byName["valkey_cluster_retry_max_backoff"] < byName["valkey_cluster_retry_min_backoff"] {
+		t.Fatalf("valkey_cluster_retry_max_backoff (%d) < valkey_cluster_retry_min_backoff (%d)",
+			byName["valkey_cluster_retry_max_backoff"], byName["valkey_cluster_retry_min_backoff"])
+	}
+	if byName["valkey_cluster_state_reload_interval"] > policy.FailoverBudgetMS {
+		t.Fatalf("valkey_cluster_state_reload_interval (%d) > failover_budget_ms (%d)",
+			byName["valkey_cluster_state_reload_interval"], policy.FailoverBudgetMS)
+	}
+	vc := relayCfg.ValkeyCluster
+	if vc.StateReloadIntervalMS != byName["valkey_cluster_state_reload_interval"] ||
+		vc.MaxRedirects != byName["valkey_cluster_max_redirects"] ||
+		vc.RetryMinBackoffMS != byName["valkey_cluster_retry_min_backoff"] ||
+		vc.RetryMaxBackoffMS != byName["valkey_cluster_retry_max_backoff"] {
+		t.Fatalf("relay.json valkey_cluster=%+v diverges from platform-policy.json limits=%v", vc, byName)
 	}
 }
 

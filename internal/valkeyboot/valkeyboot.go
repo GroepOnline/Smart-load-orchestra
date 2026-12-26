@@ -23,9 +23,48 @@ import (
 // maxDurationMillis is the largest whole millisecond interval representable by time.Duration.
 const maxDurationMillis int64 = math.MaxInt64 / int64(time.Millisecond)
 
-// defaultClusterStateReloadInterval bounds background slot-table refresh as
-// defense-in-depth alongside reactive ReloadState on redirects and failures.
-const defaultClusterStateReloadInterval = 5 * time.Second
+// ClusterRetryConfig carries Class-C Valkey cluster topology refresh and retry
+// policy values loaded from service configuration rather than hardcoded timers.
+// Zero fields leave the corresponding go-redis ClusterOptions unset; negative
+// values of -1 explicitly disable redirects or backoff in go-redis.
+type ClusterRetryConfig struct {
+	StateReloadInterval time.Duration
+	MaxRedirects        int
+	MinRetryBackoff     time.Duration
+	MaxRetryBackoff     time.Duration
+}
+
+// Validate checks that every configured cluster retry/reload value is in range.
+func (c ClusterRetryConfig) Validate() error {
+	if c.StateReloadInterval < 0 {
+		return fmt.Errorf("valkeyboot: cluster state_reload_interval must be non-negative, got %s", c.StateReloadInterval)
+	}
+	if c.MaxRedirects < -1 {
+		return fmt.Errorf("valkeyboot: cluster max_redirects must be >= -1, got %d", c.MaxRedirects)
+	}
+	if c.MinRetryBackoff < -1 || c.MaxRetryBackoff < -1 {
+		return fmt.Errorf("valkeyboot: cluster retry backoff must be >= -1, got min=%s max=%s", c.MinRetryBackoff, c.MaxRetryBackoff)
+	}
+	if c.MinRetryBackoff > 0 && c.MaxRetryBackoff > 0 && c.MaxRetryBackoff < c.MinRetryBackoff {
+		return fmt.Errorf("valkeyboot: cluster retry max backoff %s must be >= min backoff %s", c.MaxRetryBackoff, c.MinRetryBackoff)
+	}
+	return nil
+}
+
+type openConfig struct {
+	cluster ClusterRetryConfig
+}
+
+// Option customizes Valkey client construction from Class-C configuration.
+type Option func(*openConfig)
+
+// WithClusterConfig threads Class-C cluster reload interval, redirect limit,
+// and retry backoff settings into the go-redis ClusterOptions.
+func WithClusterConfig(cfg ClusterRetryConfig) Option {
+	return func(o *openConfig) {
+		o.cluster = cfg
+	}
+}
 
 // Connection abstracts a standalone or cluster Valkey client opened at process boot.
 type Connection interface {
@@ -125,7 +164,10 @@ func mappedClusterDialer(translations map[string]string, tlsConfig *tls.Config, 
 	}
 }
 
-func openClusterClient(clusterRaw, username, password string, tlsConfig *tls.Config) (Connection, error) {
+func openClusterClient(clusterRaw, username, password string, tlsConfig *tls.Config, clusterCfg ClusterRetryConfig) (Connection, error) {
+	if err := clusterCfg.Validate(); err != nil {
+		return nil, err
+	}
 	addrs := make([]string, 0)
 	for _, part := range strings.Split(clusterRaw, ",") {
 		part = strings.TrimSpace(part)
@@ -146,7 +188,10 @@ func openClusterClient(clusterRaw, username, password string, tlsConfig *tls.Con
 		Password:                   password,
 		DisableIdentity:            true,
 		TLSConfig:                  tlsConfig,
-		ClusterStateReloadInterval: defaultClusterStateReloadInterval,
+		ClusterStateReloadInterval: clusterCfg.StateReloadInterval,
+		MaxRedirects:               clusterCfg.MaxRedirects,
+		MinRetryBackoff:            clusterCfg.MinRetryBackoff,
+		MaxRetryBackoff:            clusterCfg.MaxRetryBackoff,
 		// Valkey is the supported server; it does not use Redis maintenance
 		// notification negotiation. Disable it explicitly so concurrent pinned
 		// connections cannot race while downgrading the shared client options.
@@ -159,10 +204,16 @@ func openClusterClient(clusterRaw, username, password string, tlsConfig *tls.Con
 }
 
 // OpenFromEnv constructs a lazy standalone or cluster Valkey connection from
-// CHEF_REDIS_* environment variables. Configuration validation fails fast at
-// boot while network connectivity is established lazily on first command or
-// readiness PING.
-func OpenFromEnv() (Connection, error) {
+// CHEF_REDIS_* environment variables and optional Class-C configuration.
+// Configuration validation fails fast at boot while network connectivity is
+// established lazily on first command or readiness PING.
+func OpenFromEnv(opts ...Option) (Connection, error) {
+	var cfg openConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	addr := strings.TrimSpace(os.Getenv("CHEF_REDIS_ADDR"))
 	clusterRaw := strings.TrimSpace(os.Getenv("CHEF_REDIS_CLUSTER_ADDRS"))
 	if addr != "" && clusterRaw != "" {
@@ -178,7 +229,7 @@ func OpenFromEnv() (Connection, error) {
 	username := os.Getenv("CHEF_REDIS_ACL_USER")
 	password := os.Getenv("CHEF_REDIS_ACL_PASSWORD")
 	if clusterRaw != "" {
-		return openClusterClient(clusterRaw, username, password, tlsConfig)
+		return openClusterClient(clusterRaw, username, password, tlsConfig, cfg.cluster)
 	}
 	return standaloneConnection{redis.NewClient(&redis.Options{
 		Addr:            addr,
@@ -211,8 +262,8 @@ func ReadinessCheck(conn Connection, timeout time.Duration) observability.Check 
 // OpenReadinessFromEnv opens the Valkey connection from CHEF_REDIS_* variables
 // and wraps it in a "valkey" readiness check configured by
 // CHEF_REDIS_READINESS_TIMEOUT_MS.
-func OpenReadinessFromEnv() (observability.Check, Connection, error) {
-	client, err := OpenFromEnv()
+func OpenReadinessFromEnv(opts ...Option) (observability.Check, Connection, error) {
+	client, err := OpenFromEnv(opts...)
 	if err != nil {
 		return observability.Check{}, nil, err
 	}

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writePolicyFile(t *testing.T, dir string, body string) {
@@ -21,6 +22,10 @@ func TestLoadOfflineContractCanonicalBootstrap(t *testing.T) {
 	}
 	if policy.HeartbeatIntervalMS != 5000 || policy.AcceptTTLMS != 20000 || policy.RunningLeaseTTLMS != 45000 || policy.FailoverBudgetMS != 15000 {
 		t.Fatalf("canonical policy = %+v", policy)
+	}
+	vc := policy.ValkeyCluster
+	if vc.StateReloadInterval != 5*time.Second || vc.MaxRedirects != 3 || vc.MinRetryBackoff != 10*time.Millisecond || vc.MaxRetryBackoff != 250*time.Millisecond {
+		t.Fatalf("canonical ValkeyCluster = %+v, want 5s / 3 / 10ms / 250ms", vc)
 	}
 }
 

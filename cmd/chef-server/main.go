@@ -300,7 +300,7 @@ func servingDependencies(configDirFlag string) (offlineContract, observability.C
 	if err != nil {
 		return offlineContract{}, observability.Check{}, nil, err
 	}
-	check, closer, err := valkeyboot.OpenReadinessFromEnv()
+	check, closer, err := valkeyboot.OpenReadinessFromEnv(valkeyboot.WithClusterConfig(contract.ValkeyCluster))
 	if err != nil {
 		return offlineContract{}, observability.Check{}, nil, err
 	}

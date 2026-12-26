@@ -12,6 +12,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 )
 
 // MaxDurationMillis is the largest whole millisecond interval representable by time.Duration.
@@ -24,35 +25,45 @@ type WaitAOFConfig struct {
 	TimeoutMS int64 `json:"timeout_ms"`
 }
 
+// ValkeyClusterConfig holds Class-C Valkey Cluster topology refresh and retry
+// policy values loaded from configs/relay.json.
+type ValkeyClusterConfig struct {
+	StateReloadIntervalMS int64 `json:"state_reload_interval_ms"`
+	MaxRedirects          int   `json:"max_redirects"`
+	RetryMinBackoffMS     int64 `json:"retry_min_backoff_ms"`
+	RetryMaxBackoffMS     int64 `json:"retry_max_backoff_ms"`
+}
+
 // FileConfig is the Class-C JSON configuration loaded from configs/relay.json.
 // Every operational interval, timeout, batch size, and limit is explicit with
 // zero hardcoded defaults.
 type FileConfig struct {
-	SchemaVersion            int           `json:"schema_version"`
-	EventShardCount          int           `json:"event_shard_count"`
-	StreamGroup              string        `json:"stream_group"`
-	OutboxPollIntervalMS     int64         `json:"outbox_poll_interval_ms"`
-	OutboxBatchSize          int           `json:"outbox_batch_size"`
-	StreamReadBlockMS        int64         `json:"stream_read_block_ms"`
-	StreamReadBatchSize      int           `json:"stream_read_batch_size"`
-	StreamClaimMinIdleMS     int64         `json:"stream_claim_min_idle_ms"`
-	StreamClaimIntervalMS    int64         `json:"stream_claim_interval_ms"`
-	StreamClaimBatchSize     int           `json:"stream_claim_batch_size"`
-	MaxDeliveryAttempts      int           `json:"max_delivery_attempts"`
-	WebhookDeliveryTimeoutMS int64         `json:"webhook_delivery_timeout_ms"`
-	RetryInitialBackoffMS    int64         `json:"retry_initial_backoff_ms"`
-	RetryMaxBackoffMS        int64         `json:"retry_max_backoff_ms"`
-	RetryMaxRetryAfterMS     int64         `json:"retry_max_retry_after_ms"`
-	DestinationScanPageLimit int           `json:"destination_scan_page_limit"`
-	DestinationCacheTTLMS    int64         `json:"destination_cache_ttl_ms"`
-	MaxConcurrentDeliveries  int           `json:"max_concurrent_deliveries"`
-	StreamMaxLen             int64         `json:"stream_max_len"`
-	SecretMaxBytes           int64         `json:"secret_max_bytes"`
-	WebhookSecretBinding     string        `json:"webhook_secret_binding"`
-	HTTPReadHeaderTimeoutMS  int64         `json:"http_read_header_timeout_ms"`
-	HTTPShutdownTimeoutMS    int64         `json:"http_shutdown_timeout_ms"`
-	WorkerShutdownTimeoutMS  int64         `json:"worker_shutdown_timeout_ms"`
-	WaitAOF                  WaitAOFConfig `json:"waitaof"`
+	SchemaVersion            int                 `json:"schema_version"`
+	EventShardCount          int                 `json:"event_shard_count"`
+	StreamGroup              string              `json:"stream_group"`
+	OutboxPollIntervalMS     int64               `json:"outbox_poll_interval_ms"`
+	OutboxBatchSize          int                 `json:"outbox_batch_size"`
+	StreamReadBlockMS        int64               `json:"stream_read_block_ms"`
+	StreamReadBatchSize      int                 `json:"stream_read_batch_size"`
+	StreamClaimMinIdleMS     int64               `json:"stream_claim_min_idle_ms"`
+	StreamClaimIntervalMS    int64               `json:"stream_claim_interval_ms"`
+	StreamClaimBatchSize     int                 `json:"stream_claim_batch_size"`
+	MaxDeliveryAttempts      int                 `json:"max_delivery_attempts"`
+	WebhookDeliveryTimeoutMS int64               `json:"webhook_delivery_timeout_ms"`
+	RetryInitialBackoffMS    int64               `json:"retry_initial_backoff_ms"`
+	RetryMaxBackoffMS        int64               `json:"retry_max_backoff_ms"`
+	RetryMaxRetryAfterMS     int64               `json:"retry_max_retry_after_ms"`
+	DestinationScanPageLimit int                 `json:"destination_scan_page_limit"`
+	DestinationCacheTTLMS    int64               `json:"destination_cache_ttl_ms"`
+	MaxConcurrentDeliveries  int                 `json:"max_concurrent_deliveries"`
+	StreamMaxLen             int64               `json:"stream_max_len"`
+	SecretMaxBytes           int64               `json:"secret_max_bytes"`
+	WebhookSecretBinding     string              `json:"webhook_secret_binding"`
+	HTTPReadHeaderTimeoutMS  int64               `json:"http_read_header_timeout_ms"`
+	HTTPShutdownTimeoutMS    int64               `json:"http_shutdown_timeout_ms"`
+	WorkerShutdownTimeoutMS  int64               `json:"worker_shutdown_timeout_ms"`
+	WaitAOF                  WaitAOFConfig       `json:"waitaof"`
+	ValkeyCluster            ValkeyClusterConfig `json:"valkey_cluster"`
 }
 
 // Config is the validated runtime configuration for a relay Worker.
@@ -83,6 +94,7 @@ type Config struct {
 	HTTPShutdownTimeout      time.Duration
 	WorkerShutdownTimeout    time.Duration
 	WritePin                 redisstore.Pin
+	ValkeyCluster            valkeyboot.ClusterRetryConfig
 }
 
 // LoadFileConfig reads and strictly validates a Class-C relay configuration file.
@@ -126,6 +138,17 @@ func (c FileConfig) Validate() error {
 	if c.WaitAOF.Local != 1 || c.WaitAOF.Replicas < 0 || c.WaitAOF.TimeoutMS <= 0 {
 		return fmt.Errorf("relay: waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
 	}
+	return c.validateValkeyCluster()
+}
+
+func (c FileConfig) validateValkeyCluster() error {
+	vc := c.ValkeyCluster
+	if vc.StateReloadIntervalMS < 1 || vc.MaxRedirects < 1 || vc.RetryMinBackoffMS < 1 || vc.RetryMaxBackoffMS < 1 {
+		return fmt.Errorf("relay: valkey_cluster state_reload_interval_ms, max_redirects, retry_min_backoff_ms, and retry_max_backoff_ms must be positive")
+	}
+	if vc.RetryMaxBackoffMS < vc.RetryMinBackoffMS {
+		return fmt.Errorf("relay: valkey_cluster retry_max_backoff_ms %d must be >= retry_min_backoff_ms %d", vc.RetryMaxBackoffMS, vc.RetryMinBackoffMS)
+	}
 	return nil
 }
 
@@ -134,7 +157,8 @@ func (c FileConfig) validateTimersAndBatches() error {
 		c.StreamClaimIntervalMS, c.WebhookDeliveryTimeoutMS, c.RetryInitialBackoffMS,
 		c.RetryMaxBackoffMS, c.RetryMaxRetryAfterMS, c.DestinationCacheTTLMS,
 		c.HTTPReadHeaderTimeoutMS, c.HTTPShutdownTimeoutMS, c.WorkerShutdownTimeoutMS,
-		c.WaitAOF.TimeoutMS) > MaxDurationMillis {
+		c.WaitAOF.TimeoutMS, c.ValkeyCluster.StateReloadIntervalMS,
+		c.ValkeyCluster.RetryMinBackoffMS, c.ValkeyCluster.RetryMaxBackoffMS) > MaxDurationMillis {
 		return fmt.Errorf("relay: millisecond durations must not exceed %d", MaxDurationMillis)
 	}
 	if c.OutboxPollIntervalMS < 1 || c.OutboxBatchSize < 1 {
@@ -229,6 +253,12 @@ func (c FileConfig) RuntimeConfig(consumerName string) (Config, error) {
 			Replicas: c.WaitAOF.Replicas,
 			Timeout:  time.Duration(c.WaitAOF.TimeoutMS) * time.Millisecond,
 		},
+		ValkeyCluster: valkeyboot.ClusterRetryConfig{
+			StateReloadInterval: time.Duration(c.ValkeyCluster.StateReloadIntervalMS) * time.Millisecond,
+			MaxRedirects:        c.ValkeyCluster.MaxRedirects,
+			MinRetryBackoff:     time.Duration(c.ValkeyCluster.RetryMinBackoffMS) * time.Millisecond,
+			MaxRetryBackoff:     time.Duration(c.ValkeyCluster.RetryMaxBackoffMS) * time.Millisecond,
+		},
 	}, nil
 }
 
@@ -245,6 +275,9 @@ func (c Config) Validate() error {
 	}
 	if err := c.WritePin.Validate(); err != nil {
 		return fmt.Errorf("relay: invalid write durability pin: %w", err)
+	}
+	if err := c.ValkeyCluster.Validate(); err != nil {
+		return fmt.Errorf("relay: invalid valkey cluster config: %w", err)
 	}
 	if !c.WritePin.Required() {
 		return fmt.Errorf("relay: write durability pin must require WAITAOF")

@@ -289,3 +289,20 @@ func aclTokenSet(raw string) map[string]bool {
 	}
 	return set
 }
+
+func TestCanonicalACLRolesGrantAskingForClusterRoles(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := bootstrap.ParseACLRoles(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range roles {
+		cmds := aclTokenSet(role.Commands)
+		if cmds["+cluster|slots"] && !cmds["+asking"] {
+			t.Errorf("role %q grants +cluster|slots but omits +asking", role.Name)
+		}
+	}
+}

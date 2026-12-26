@@ -76,11 +76,11 @@ func (p *ClusterPin) ScanSlot(ctx context.Context, slotKey, pattern string, coun
 	for attempt := 0; attempt <= maxAttempts; attempt++ {
 		target, cleanup, targetAddr, _, err := p.resolveRunTarget(ctx, slotKey, "", movedAddr, lastAddr)
 		if err != nil {
-			retry, retryErr := p.handleResolveFailure(ctx, slotKey, err, attempt, maxAttempts)
+			nextMoved, retry, retryErr := p.handleResolveFailure(ctx, slotKey, lastAddr, err, attempt, maxAttempts)
 			if !retry {
 				return nil, retryErr
 			}
-			movedAddr = ""
+			movedAddr = nextMoved
 			continue
 		}
 		keys, scanErr := scanKeysOnClient(ctx, target, pattern, count)
@@ -88,7 +88,7 @@ func (p *ClusterPin) ScanSlot(ctx context.Context, slotKey, pattern string, coun
 		if scanErr == nil {
 			return keys, nil
 		}
-		nextMoved, retry, finalErr := p.prepareScanRetry(ctx, scanErr, attempt, maxAttempts)
+		nextMoved, retry, finalErr := p.prepareScanRetry(ctx, slotKey, targetAddr, scanErr, attempt, maxAttempts)
 		if !retry {
 			return nil, finalErr
 		}
@@ -97,16 +97,20 @@ func (p *ClusterPin) ScanSlot(ctx context.Context, slotKey, pattern string, coun
 	return nil, fmt.Errorf("redisstore: scan slot %q retries exhausted", slotKey)
 }
 
-func (p *ClusterPin) prepareScanRetry(ctx context.Context, err error, attempt, maxAttempts int) (movedAddr string, retry bool, finalErr error) {
+func (p *ClusterPin) prepareScanRetry(ctx context.Context, slotKey, targetAddr string, err error, attempt, maxAttempts int) (movedAddr string, retry bool, finalErr error) {
 	if !isClusterReloadError(err) {
 		return "", false, err
 	}
-	p.reloadState(ctx)
 	if attempt >= maxAttempts || ctx.Err() != nil {
+		p.reloadState(ctx)
 		return "", false, err
 	}
 	if moved, _, addr := parseRedirectError(err); moved {
+		p.reloadState(ctx)
 		return addr, true, nil
+	}
+	if refreshed := p.refreshSlotMaster(ctx, slotKey, targetAddr); refreshed != "" {
+		return refreshed, true, nil
 	}
 	if sleepErr := sleepContext(ctx, p.retryBackoff(attempt)); sleepErr != nil {
 		return "", false, sleepErr

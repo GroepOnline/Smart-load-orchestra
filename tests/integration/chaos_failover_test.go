@@ -241,3 +241,152 @@ func TestClusterPinChaosFailover(t *testing.T) {
 	t.Logf("ClusterPin chaos failover recovered from %s -> %s in %s (budget %s, reload interval 60s)",
 		oldAddr, newMaster.Options().Addr, elapsed, recoveryBudget)
 }
+
+// TestClusterPinACLAskRedirect proves that a non-admin ACL role (acl_control)
+// succeeds across a real Valkey Cluster ASK redirect during slot migration for
+// both ClusterPin.Run (with WAITAOF) and ClusterClient-backed reads (Cmdable
+// and RangeByScore), verifying configs/valkey-acl.json grants +asking.
+func TestClusterPinACLAskRedirect(t *testing.T) {
+	cluster := harness.StartValkeyCluster(t)
+	ctx := t.Context()
+
+	adminClient := redis.NewClusterClient(&redis.ClusterOptions{
+		Addrs:                    cluster.Addrs(),
+		Dialer:                   cluster.Dial,
+		Username:                 cluster.AdminUser(),
+		Password:                 cluster.AdminPassword(),
+		MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
+	})
+	t.Cleanup(func() { _ = adminClient.Close() })
+
+	controlClient := redis.NewClusterClient(&redis.ClusterOptions{
+		Addrs:                    cluster.Addrs(),
+		Dialer:                   cluster.Dial,
+		Username:                 "acl_control",
+		Password:                 cluster.Password(t, "acl_control"),
+		MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
+	})
+	t.Cleanup(func() { _ = controlClient.Close() })
+
+	const poolID = "pool-ask-acl"
+	const sysID = "sys-ask-acl"
+	const attID = "att-ask-acl"
+
+	sysKey, err := redisstore.PoolSystemKey(poolID, sysID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leasesKey, err := redisstore.PoolLeasesKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slotPrefix, err := redisstore.PoolCtrKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readKey := slotPrefix + ":ask-read"
+	slot := int(redisstore.Slot(sysKey))
+
+	srcMaster, err := adminClient.MasterForKey(ctx, sysKey)
+	if err != nil {
+		t.Fatalf("resolve source master: %v", err)
+	}
+	srcAddr := srcMaster.Options().Addr
+	var dstAddr string
+	for _, addr := range cluster.Addrs() {
+		if addr != srcAddr {
+			dstAddr = addr
+			break
+		}
+	}
+	if dstAddr == "" {
+		t.Fatalf("could not find distinct destination node for %s in %v", srcAddr, cluster.Addrs())
+	}
+
+	openAdminNode := func(addr string) *redis.Client {
+		c := redis.NewClient(&redis.Options{
+			Addr:                     addr,
+			Dialer:                   cluster.Dial,
+			Username:                 cluster.AdminUser(),
+			Password:                 cluster.AdminPassword(),
+			MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
+		})
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	srcAdmin := openAdminNode(srcAddr)
+	dstAdmin := openAdminNode(dstAddr)
+
+	srcID, err := srcAdmin.Do(ctx, "CLUSTER", "MYID").Text()
+	if err != nil {
+		t.Fatalf("src CLUSTER MYID: %v", err)
+	}
+	dstID, err := dstAdmin.Do(ctx, "CLUSTER", "MYID").Text()
+	if err != nil {
+		t.Fatalf("dst CLUSTER MYID: %v", err)
+	}
+
+	if err := dstAdmin.Do(ctx, "CLUSTER", "SETSLOT", slot, "IMPORTING", srcID).Err(); err != nil {
+		t.Fatalf("dst SETSLOT IMPORTING: %v", err)
+	}
+	if err := srcAdmin.Do(ctx, "CLUSTER", "SETSLOT", slot, "MIGRATING", dstID).Err(); err != nil {
+		t.Fatalf("src SETSLOT MIGRATING: %v", err)
+	}
+
+	// Seed keys only on dstNode using ASKING so srcNode responds with ASK for
+	// every read and write in this slot.
+	dstConn := dstAdmin.Conn()
+	defer func() { _ = dstConn.Close() }()
+	runAsking := func(args ...any) {
+		t.Helper()
+		if err := dstConn.Do(ctx, "ASKING").Err(); err != nil {
+			t.Fatalf("admin ASKING: %v", err)
+		}
+		if err := dstConn.Do(ctx, args...).Err(); err != nil {
+			t.Fatalf("admin %v: %v", args[0], err)
+		}
+	}
+	runAsking("SET", readKey, "ok-via-asking")
+	runAsking("ZADD", leasesKey, 100, attID)
+
+	controlPin := redisstore.NewClusterPin(controlClient)
+	cmdable, err := controlPin.Cmdable(ctx, readKey)
+	if err != nil {
+		t.Fatalf("acl_control Cmdable: %v", err)
+	}
+	gotRead, err := cmdable.Get(ctx, readKey).Result()
+	if err != nil || gotRead != "ok-via-asking" {
+		t.Fatalf("acl_control ClusterClient GET across ASK = %q, err=%v", gotRead, err)
+	}
+
+	members, err := controlPin.RangeByScore(ctx, leasesKey, 200, 10)
+	if err != nil || len(members) != 1 || members[0] != attID {
+		t.Fatalf("acl_control RangeByScore across ASK = %v, err=%v", members, err)
+	}
+
+	// SyncPoolSystem runs single-key ControlPoolSyncSys via ClusterPin.Run with
+	// WAITAOF; because sysKey is absent on srcNode in a MIGRATING slot, Valkey
+	// returns ASK <slot> <dstAddr> and requires +asking on acl_control.
+	clock := &integrationClock{now: time.Now().UTC()}
+	entities, err := redisstore.NewEntityStore(controlPin, clock, redisstore.Pin{Local: 1, Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk := int64(1 << 30)
+	if err := entities.SyncPoolSystem(ctx, domain.System{
+		Envelope:           domain.Envelope{ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: clock.Now(), UpdatedAt: clock.Now()},
+		PoolID:             poolID,
+		Tier:               1,
+		Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},
+		SupportedIsolation: []string{"moby-rootless"},
+		HandoffModes:       []domain.HandoffMode{domain.HandoffJITEphemeral},
+		MaxConcurrency:     4,
+		Status:             domain.SystemOnline,
+	}, 1); err != nil {
+		t.Fatalf("acl_control ClusterPin.Run (SyncPoolSystem) across ASK failed: %v", err)
+	}
+	gotStatus, err := cmdable.HGet(ctx, sysKey, "status").Result()
+	if err != nil || gotStatus != "online" {
+		t.Fatalf("acl_control HGet after ASK write = %q, err=%v", gotStatus, err)
+	}
+}

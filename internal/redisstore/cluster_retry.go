@@ -13,12 +13,6 @@ import (
 	"github.com/redis/go-redis/v9/maintnotifications"
 )
 
-const (
-	defaultClusterMaxRedirects = 3
-	defaultClusterMinBackoff   = 10 * time.Millisecond
-	defaultClusterMaxBackoff   = 250 * time.Millisecond
-)
-
 type runPhase uint8
 
 const (
@@ -115,33 +109,76 @@ func (p *ClusterPin) reloadState(ctx context.Context) {
 	}
 }
 
+func (p *ClusterPin) refreshSlotMaster(ctx context.Context, key, staleAddr string) string {
+	p.reloadState(ctx)
+	if p != nil && p.reload != nil {
+		return ""
+	}
+	addr := p.syncSlotMasterAddr(ctx, key)
+	if addr != "" && addr != staleAddr {
+		return addr
+	}
+	return ""
+}
+
+func (p *ClusterPin) syncSlotMasterAddr(ctx context.Context, key string) string {
+	if p == nil || p.cluster == nil || key == "" {
+		return ""
+	}
+	var (
+		slots []redis.ClusterSlot
+		err   error
+	)
+	if opts := p.cluster.Options(); opts.ClusterSlots != nil {
+		slots, err = opts.ClusterSlots(ctx)
+	} else {
+		slots, err = p.cluster.ClusterSlots(ctx).Result()
+	}
+	if err != nil {
+		return ""
+	}
+	return masterAddrForSlot(slots, int(Slot(key)))
+}
+
+func masterAddrForSlot(slots []redis.ClusterSlot, slot int) string {
+	for _, s := range slots {
+		if slot >= s.Start && slot <= s.End && len(s.Nodes) > 0 {
+			return s.Nodes[0].Addr
+		}
+	}
+	return ""
+}
+
 func (p *ClusterPin) maxRedirects() int {
 	if p != nil && p.maxRedirectCap > 0 {
 		return p.maxRedirectCap
 	}
 	if p != nil && p.cluster != nil {
+		// go-redis normalizes MaxRedirects < 0 (disabled) to 0 and 0 (unset) to 3
+		// in ClusterOptions.init(). A normalized 0 therefore means disabled.
 		if n := p.cluster.Options().MaxRedirects; n > 0 {
 			return n
 		}
+		return 0
 	}
-	return defaultClusterMaxRedirects
+	return 0
 }
 
 func (p *ClusterPin) retryBackoff(attempt int) time.Duration {
 	if p != nil && p.backoff != nil {
 		return p.backoff(attempt)
 	}
-	minBackoff := defaultClusterMinBackoff
-	maxBackoff := defaultClusterMaxBackoff
-	if p != nil && p.cluster != nil {
-		opts := p.cluster.Options()
-		if opts.MinRetryBackoff > 0 {
-			minBackoff = opts.MinRetryBackoff
-		}
-		if opts.MaxRetryBackoff > 0 {
-			maxBackoff = opts.MaxRetryBackoff
-		}
+	if p == nil || p.cluster == nil {
+		return 0
 	}
+	opts := p.cluster.Options()
+	// go-redis normalizes MinRetryBackoff == -1 and MaxRetryBackoff == -1 to 0
+	// in ClusterOptions.init(). Treat <= 0 as backoff disabled.
+	if opts.MinRetryBackoff <= 0 || opts.MaxRetryBackoff <= 0 {
+		return 0
+	}
+	minBackoff := opts.MinRetryBackoff
+	maxBackoff := opts.MaxRetryBackoff
 	if maxBackoff < minBackoff {
 		maxBackoff = minBackoff
 	}

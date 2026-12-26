@@ -9,16 +9,27 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 )
 
+type offlineLimit struct {
+	Name  string `json:"name"`
+	Value int64  `json:"value"`
+	Unit  string `json:"unit"`
+}
+
 type offlineContract struct {
-	HeartbeatIntervalMS int64 `json:"heartbeat_interval_ms"`
-	AcceptTTLMS         int64 `json:"accept_ttl_ms"`
-	RunningLeaseTTLMS   int64 `json:"running_lease_ttl_ms"`
-	ReaperIntervalMS    int64 `json:"reaper_interval_ms"`
-	FailoverBudgetMS    int64 `json:"failover_budget_ms"`
-	SelfFenceMarginMS   int64 `json:"self_fence_margin_ms"`
-	NodeJWTMaxTTLSec    int64 `json:"node_jwt_max_ttl_sec"`
+	HeartbeatIntervalMS int64                         `json:"heartbeat_interval_ms"`
+	AcceptTTLMS         int64                         `json:"accept_ttl_ms"`
+	RunningLeaseTTLMS   int64                         `json:"running_lease_ttl_ms"`
+	ReaperIntervalMS    int64                         `json:"reaper_interval_ms"`
+	FailoverBudgetMS    int64                         `json:"failover_budget_ms"`
+	SelfFenceMarginMS   int64                         `json:"self_fence_margin_ms"`
+	NodeJWTMaxTTLSec    int64                         `json:"node_jwt_max_ttl_sec"`
+	Limits              []offlineLimit                `json:"limits"`
+	ValkeyCluster       valkeyboot.ClusterRetryConfig `json:"-"`
 }
 
 func envOr(value, env string) string {
@@ -73,10 +84,58 @@ func loadOfflineContract(dir string) (offlineContract, error) {
 	if err := applyOfflineContractEnv(&policy); err != nil {
 		return zero, err
 	}
+	if err := parseOfflineValkeyCluster(&policy); err != nil {
+		return zero, err
+	}
 	if err := validateOfflineContract(policy); err != nil {
 		return zero, err
 	}
 	return policy, nil
+}
+
+func parseOfflineValkeyCluster(policy *offlineContract) error {
+	var cfg valkeyboot.ClusterRetryConfig
+	seen := map[string]bool{}
+	for _, limit := range policy.Limits {
+		switch limit.Name {
+		case "valkey_cluster_state_reload_interval":
+			if err := validateOfflineLimit(limit, "milliseconds", seen); err != nil {
+				return err
+			}
+			cfg.StateReloadInterval = time.Duration(limit.Value) * time.Millisecond
+		case "valkey_cluster_max_redirects":
+			if err := validateOfflineLimit(limit, "attempts", seen); err != nil {
+				return err
+			}
+			cfg.MaxRedirects = int(limit.Value)
+		case "valkey_cluster_retry_min_backoff":
+			if err := validateOfflineLimit(limit, "milliseconds", seen); err != nil {
+				return err
+			}
+			cfg.MinRetryBackoff = time.Duration(limit.Value) * time.Millisecond
+		case "valkey_cluster_retry_max_backoff":
+			if err := validateOfflineLimit(limit, "milliseconds", seen); err != nil {
+				return err
+			}
+			cfg.MaxRetryBackoff = time.Duration(limit.Value) * time.Millisecond
+		}
+	}
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("offline contract %w", err)
+	}
+	policy.ValkeyCluster = cfg
+	return nil
+}
+
+func validateOfflineLimit(limit offlineLimit, wantUnit string, seen map[string]bool) error {
+	if seen[limit.Name] {
+		return fmt.Errorf("offline contract duplicate limit %q", limit.Name)
+	}
+	seen[limit.Name] = true
+	if limit.Unit != wantUnit || limit.Value < 1 {
+		return fmt.Errorf("offline contract limit %q must be a positive %s value, got %d %q", limit.Name, wantUnit, limit.Value, limit.Unit)
+	}
+	return nil
 }
 
 func applyOfflineContractEnv(policy *offlineContract) error {
