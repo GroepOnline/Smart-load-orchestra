@@ -137,35 +137,59 @@ func (g *SingletonLeaseGuard) renew(ctx context.Context) error {
 	return nil
 }
 
-// renewUntilStop renews the lease every interval until stop closes or runCtx
-// ends. A renewal failure cancels runCtx and is reported, except when the
-// failure is this guard's own shutdown aborting an in-flight renewal: that
-// abort is not evidence of a lost lease.
-func (g *SingletonLeaseGuard) renewUntilStop(runCtx context.Context, stop <-chan struct{}, renewErr chan<- error, cancel context.CancelFunc) {
+func (g *SingletonLeaseGuard) renewDeadline() time.Time {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.lease.ExpiresAt
+}
+
+func (g *SingletonLeaseGuard) renewAttempt(parentCtx context.Context) error {
+	renewCtx, cancel := context.WithTimeout(parentCtx, g.cfg.TTL)
+	defer cancel()
+	if deadline := g.renewDeadline(); !deadline.IsZero() {
+		var cancelDeadline context.CancelFunc
+		renewCtx, cancelDeadline = context.WithDeadline(renewCtx, deadline)
+		defer cancelDeadline()
+	}
+	return g.renew(renewCtx)
+}
+
+// renewUntilStop renews the lease every interval until stop closes or runDone
+// closes. Each renewal attempt runs on a bounded context derived from parentCtx
+// and capped by the current lease's ExpiresAt (as well as g.cfg.TTL) so normal
+// workload shutdown lets an in-flight renewal finish reading its response and
+// updating g.etag before Release runs, while stalled renewals cannot outlive
+// the lease's remaining validity and parent context cancellation aborts
+// promptly. Any renewal failure cancels runCtx and is propagated even if
+// shutdown has already started, because shutdown no longer cancels renewals.
+func (g *SingletonLeaseGuard) renewUntilStop(parentCtx context.Context, runDone, stop <-chan struct{}, renewErr chan<- error, cancel context.CancelFunc) {
 	ticker := time.NewTicker(g.cfg.RenewInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-stop:
 			return
-		case <-runCtx.Done():
+		case <-runDone:
 			return
 		case <-ticker.C:
-			if err := g.renew(runCtx); err != nil {
-				if stopping(stop) {
-					return
-				}
+			if closedChan(stop) || closedChan(runDone) {
+				return
+			}
+			if err := g.renewAttempt(parentCtx); err != nil {
 				renewErr <- err
 				cancel()
+				return
+			}
+			if closedChan(stop) {
 				return
 			}
 		}
 	}
 }
 
-func stopping(stop <-chan struct{}) bool {
+func closedChan(ch <-chan struct{}) bool {
 	select {
-	case <-stop:
+	case <-ch:
 		return true
 	default:
 		return false
@@ -173,10 +197,12 @@ func stopping(stop <-chan struct{}) bool {
 }
 
 // Run executes fn while continuously proving lease ownership. A renewal
-// failure observed while fn runs cancels fn and is returned, because GitHub
-// evidence mutation after losing the lease cannot be proven impossible. A
-// renewal aborted by this guard's own shutdown after fn returned is not a
-// lease loss; Release fails closed instead if the lease was genuinely lost.
+// failure cancels fn and is returned (even if observed after shutdown starts),
+// because shutdown does not cancel in-flight renewals and GitHub evidence
+// mutation after losing the lease cannot be proven impossible. On normal
+// workload completion, any in-flight renewal is allowed to finish updating
+// g.etag (bounded by the lease's remaining validity, g.cfg.TTL, and parentCtx)
+// before Release runs so Release sends the latest ETag.
 func (g *SingletonLeaseGuard) Run(ctx context.Context, fn func(context.Context) error) error {
 	if g == nil || g.client == nil {
 		return errors.New("singleton lease guard is required")
@@ -191,7 +217,7 @@ func (g *SingletonLeaseGuard) Run(ctx context.Context, fn func(context.Context) 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		g.renewUntilStop(runCtx, stop, renewErr, cancel)
+		g.renewUntilStop(ctx, runCtx.Done(), stop, renewErr, cancel)
 	}()
 	runResult := fn(runCtx)
 	close(stop)

@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
-  "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
-  "diff_digest_sha256": "70e74214b88ee6bc9676c0f4ee9b05d33b409cae5e6ac83e1d87f8d3ef5343c7",
+  "base_sha": "f04f000461b5ad102c24ffa2cb20c24c7fd673a8",
+  "base_tree_sha": "bf686ade7991f7da274cee7bf038955b1a8d10d3",
+  "diff_digest_sha256": "7a014908b0b19c595e73a89a56de9cbd576e96378e4ee5ea8e168c6fcffc6426",
   "checks": [
     "domain-proof",
     "go-build",
@@ -21,29 +21,14 @@
   ],
   "changed_files": [
     {
-      "path": "internal/ilb/detmath.go",
+      "path": "internal/evidencepublish/lease.go",
       "status": "M",
-      "sha256": "80642849aa965727f02cd4ec5064e7dc5352e2e45cf427616fc9a60224e67809"
+      "sha256": "f160d4e29b8fcbeb1a1e359570abef71f657bab7e4a40ef85ad90bd2dd706283"
     },
     {
-      "path": "internal/ilb/detmath_test.go",
+      "path": "internal/evidencepublish/lease_test.go",
       "status": "M",
-      "sha256": "2738e47a28929c104260f42b1b4f6bfedbb62bc69665767cb094c2cc864ff474"
-    },
-    {
-      "path": "internal/ilb/scheduler.go",
-      "status": "M",
-      "sha256": "6ff6cdf11cb9765cc4c266ee130b77deac4fc8a09f73c077a3859644803fef6d"
-    },
-    {
-      "path": "internal/ilb/scorer.go",
-      "status": "M",
-      "sha256": "a6798e4497d435b4f06263985df547735b74ed3979367f1450d95260ca4f4651"
-    },
-    {
-      "path": "internal/ilb/scorer_test.go",
-      "status": "M",
-      "sha256": "7e18027ee19d6072fc3ff998cb35ebf1b6f4c2ce1fb269c5d3871ae10178f2a4"
+      "sha256": "931cb096d81f18ebf185a9adfa397bebc94dacbc358bd5f575891315fe81eac7"
     }
   ],
   "proof_artifacts": [
