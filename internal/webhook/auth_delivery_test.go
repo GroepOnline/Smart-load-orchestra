@@ -427,3 +427,367 @@ func TestSubscriptionDispatcherSSRFAndBindingDenialFailClosed(t *testing.T) {
 		t.Fatalf("binding denial result = (%+v, %v), want permanent ErrSecretBindingDenied", resDenied, dlqErr)
 	}
 }
+
+func TestReadRedactedResponseSnippetSecretStraddlingBoundary(t *testing.T) {
+	t.Parallel()
+
+	// 1. Direct snippet test: secret straddles deadLetterSnippetBytes (4096).
+	boundarySecret := "boundary-secret-value-0123456789abcdef"
+	prefix := strings.Repeat("a", int(deadLetterSnippetBytes)-10)
+	body := prefix + boundarySecret + "trailing"
+	prep := &preparedDeliveryAuth{secretValues: []string{boundarySecret}}
+
+	snippet := readRedactedResponseSnippet(strings.NewReader(body), prep)
+	if strings.Contains(snippet, boundarySecret[:10]) || strings.Contains(snippet, boundarySecret) {
+		t.Fatalf("snippet leaked boundary-straddling secret prefix: %q", snippet[len(snippet)-32:])
+	}
+	if int64(len(snippet)) > deadLetterSnippetBytes {
+		t.Fatalf("snippet length = %d, want <= %d", len(snippet), deadLetterSnippetBytes)
+	}
+
+	// 2. End-to-end delivery test: long secret starts before byte 200 and
+	// straddles deadLetterSnippetBytes (4096) in a 503 response body.
+	longSecret := "LONG_SECRET_MARKER_" + strings.Repeat("Z", int(deadLetterSnippetBytes)+128) + "_END"
+	hookSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("echo: " + longSecret))
+	}))
+	defer hookSrv.Close()
+
+	secrets := map[string]string{
+		"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV": testSecret,
+		"sec_01ARZ3NDEKTSV4RRFFQ69G5FAW": longSecret,
+	}
+	resolve := func(_ context.Context, refs []string) ([]string, error) {
+		out := make([]string, len(refs))
+		for i, ref := range refs {
+			out[i] = secrets[ref]
+		}
+		return out, nil
+	}
+	disp, err := NewSubscriptionDispatcherWithClient(hookSrv.Client(), resolve, &fakeSlotProvider{}, testDLQWritePin, time.Now)
+	if err != nil {
+		t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+	}
+
+	subID := "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	res, dlqErr := disp.DeliverWithRetries(context.Background(), subID, Delivery{
+		ID:         "evt_01ARZ3NDEKTSV4RRFFQ69G5FB1",
+		Endpoint:   hookSrv.URL + "/hook",
+		EventType:  "job.failed",
+		Payload:    []byte(`{}`),
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+		Auth: &domain.WebhookAuth{
+			Mode:     domain.WebhookAuthModeStaticBearer,
+			TokenRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+		},
+	}, 1)
+	if dlqErr != nil || !res.DeadLettered {
+		t.Fatalf("DeliverWithRetries = (%+v, %v), want dead-lettered 503", res, dlqErr)
+	}
+	if strings.Contains(res.Err.Error(), "LONG_SECRET_MARKER_") {
+		t.Fatalf("Result.Err leaked boundary-straddling secret: %v", res.Err)
+	}
+	entries, err := disp.ListSubscription(context.Background(), subID)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("ListSubscription = (%d, %v), want 1", len(entries), err)
+	}
+	if strings.Contains(entries[0].LastError, "LONG_SECRET_MARKER_") {
+		t.Fatalf("DeadLetter.LastError leaked boundary-straddling secret: %q", entries[0].LastError)
+	}
+}
+
+type testSecretLeakError struct {
+	detail string
+}
+
+func (e *testSecretLeakError) Error() string { return e.detail }
+
+func TestRedactedErrorUnwrapDoesNotLeakSecrets(t *testing.T) {
+	t.Parallel()
+
+	const rawSecret = "super-sensitive-bearer-secret-xyz"
+	prep := &preparedDeliveryAuth{secretValues: []string{rawSecret}}
+
+	t.Run("arbitrary_error_unwraps_to_nil", func(t *testing.T) {
+		t.Parallel()
+		orig := &testSecretLeakError{detail: "upstream rejected " + rawSecret}
+		redacted := prep.redactError(orig)
+		if strings.Contains(redacted.Error(), rawSecret) {
+			t.Fatalf("redacted Error() leaked secret: %q", redacted.Error())
+		}
+		if unwrapped := errors.Unwrap(redacted); unwrapped != nil {
+			t.Fatalf("errors.Unwrap(redacted) = %v, want nil", unwrapped)
+		}
+		var leaked *testSecretLeakError
+		if errors.As(redacted, &leaked) {
+			t.Fatalf("errors.As recovered original unredacted error: %+v", leaked)
+		}
+	})
+
+	t.Run("sentinel_preserved_without_leaking_cause", func(t *testing.T) {
+		t.Parallel()
+		orig := &testSecretLeakError{detail: "blocked " + rawSecret}
+		wrapped := errors.Join(ErrBlockedAddress, orig)
+		redacted := prep.redactError(wrapped)
+		if strings.Contains(redacted.Error(), rawSecret) {
+			t.Fatalf("redacted Error() leaked secret: %q", redacted.Error())
+		}
+		if !errors.Is(redacted, ErrBlockedAddress) {
+			t.Fatalf("expected redacted error to preserve ErrBlockedAddress sentinel")
+		}
+		if unwrapped := errors.Unwrap(redacted); unwrapped != nil && strings.Contains(unwrapped.Error(), rawSecret) {
+			t.Fatalf("errors.Unwrap(redacted) leaked secret: %v", unwrapped)
+		}
+		var leaked *testSecretLeakError
+		if errors.As(redacted, &leaked) {
+			t.Fatalf("errors.As recovered original unredacted error: %+v", leaked)
+		}
+	})
+}
+
+func TestSubscriptionDispatcherOAuthCredentialRotationInvalidatesCache(t *testing.T) {
+	t.Parallel()
+
+	t.Run("client_credentials_rotation", func(t *testing.T) {
+		t.Parallel()
+		var (
+			mu          sync.Mutex
+			seenSecrets []string
+		)
+		tokenSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, pass, _ := r.BasicAuth()
+			mu.Lock()
+			seenSecrets = append(seenSecrets, pass)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "tok-for-" + pass,
+				"token_type":   "Bearer",
+				"expires_in":   300,
+			})
+		}))
+		defer tokenSrv.Close()
+
+		var gotAuths []string
+		hookSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			gotAuths = append(gotAuths, r.Header.Get("Authorization"))
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer hookSrv.Close()
+
+		var secretMu sync.Mutex
+		secrets := map[string]string{
+			"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV": testSecret,
+			"sec_01ARZ3NDEKTSV4RRFFQ69G5FAW": "client-secret-v1",
+		}
+		resolve := func(_ context.Context, refs []string) ([]string, error) {
+			secretMu.Lock()
+			defer secretMu.Unlock()
+			out := make([]string, len(refs))
+			for i, ref := range refs {
+				out[i] = secrets[ref]
+			}
+			return out, nil
+		}
+		disp, err := NewSubscriptionDispatcherWithClient(
+			hookSrv.Client(),
+			resolve,
+			&fakeSlotProvider{},
+			testDLQWritePin,
+			time.Now,
+			WithTokenClient(tokenSrv.Client()),
+		)
+		if err != nil {
+			t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+		}
+
+		subID := "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+		del := Delivery{
+			ID:         "evt_01ARZ3NDEKTSV4RRFFQ69G5FC1",
+			Revision:   1,
+			Endpoint:   hookSrv.URL + "/events",
+			EventType:  "job.completed",
+			Payload:    []byte(`{"ok":true}`),
+			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+			Auth: &domain.WebhookAuth{
+				Mode:            domain.WebhookAuthModeClientCredentials,
+				TokenURL:        tokenSrv.URL + "/oauth/token",
+				ClientID:        "orch-relay",
+				ClientSecretRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+			},
+		}
+
+		// Delivery 1: mints token with client-secret-v1.
+		if res, dlqErr := disp.DeliverWithRetries(context.Background(), subID, del, 1); dlqErr != nil || !res.OK {
+			t.Fatalf("delivery 1 = (%+v, %v), want OK", res, dlqErr)
+		}
+		// Delivery 2: same secret, reuses cached token source (no extra token call).
+		if res, dlqErr := disp.DeliverWithRetries(context.Background(), subID, del, 1); dlqErr != nil || !res.OK {
+			t.Fatalf("delivery 2 = (%+v, %v), want OK", res, dlqErr)
+		}
+
+		// Rotate client secret without changing subscription revision.
+		secretMu.Lock()
+		secrets["sec_01ARZ3NDEKTSV4RRFFQ69G5FAW"] = "client-secret-v2"
+		secretMu.Unlock()
+
+		// Delivery 3: cache invalidated, exchanges token using client-secret-v2.
+		if res, dlqErr := disp.DeliverWithRetries(context.Background(), subID, del, 1); dlqErr != nil || !res.OK {
+			t.Fatalf("delivery 3 = (%+v, %v), want OK", res, dlqErr)
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		if len(seenSecrets) != 2 || seenSecrets[0] != "client-secret-v1" || seenSecrets[1] != "client-secret-v2" {
+			t.Fatalf("token exchange secrets = %v, want [client-secret-v1 client-secret-v2]", seenSecrets)
+		}
+		if len(gotAuths) != 3 || gotAuths[0] != "Bearer tok-for-client-secret-v1" || gotAuths[1] != "Bearer tok-for-client-secret-v1" || gotAuths[2] != "Bearer tok-for-client-secret-v2" {
+			t.Fatalf("Authorization headers = %v", gotAuths)
+		}
+	})
+
+	t.Run("private_key_jwt_rotation", func(t *testing.T) {
+		t.Parallel()
+		var tokenCalls atomic.Int32
+		tokenSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := r.ParseForm(); err != nil || r.FormValue("client_assertion") == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			n := tokenCalls.Add(1)
+			tok := "pkj-tok-v1"
+			if n > 1 {
+				tok = "pkj-tok-v2"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": tok,
+				"token_type":   "Bearer",
+				"expires_in":   300,
+			})
+		}))
+		defer tokenSrv.Close()
+
+		var (
+			mu       sync.Mutex
+			gotAuths []string
+		)
+		hookSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			gotAuths = append(gotAuths, r.Header.Get("Authorization"))
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer hookSrv.Close()
+
+		var secretMu sync.Mutex
+		secrets := map[string]string{
+			"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV": testSecret,
+			"sec_01ARZ3NDEKTSV4RRFFQ69G5FAW": generateTestEd25519KeyPEM(t),
+		}
+		resolve := func(_ context.Context, refs []string) ([]string, error) {
+			secretMu.Lock()
+			defer secretMu.Unlock()
+			out := make([]string, len(refs))
+			for i, ref := range refs {
+				out[i] = secrets[ref]
+			}
+			return out, nil
+		}
+		disp, err := NewSubscriptionDispatcherWithClient(
+			hookSrv.Client(),
+			resolve,
+			&fakeSlotProvider{},
+			testDLQWritePin,
+			time.Now,
+			WithTokenClient(tokenSrv.Client()),
+		)
+		if err != nil {
+			t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+		}
+
+		subID := "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+		del := Delivery{
+			ID:         "evt_01ARZ3NDEKTSV4RRFFQ69G5FC2",
+			Revision:   1,
+			Endpoint:   hookSrv.URL + "/events",
+			EventType:  "job.completed",
+			Payload:    []byte(`{"ok":true}`),
+			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+			Auth: &domain.WebhookAuth{
+				Mode:          domain.WebhookAuthModePrivateKeyJWT,
+				TokenURL:      tokenSrv.URL + "/oauth/token",
+				ClientID:      "orch-relay",
+				PrivateKeyRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+			},
+		}
+
+		if res, dlqErr := disp.DeliverWithRetries(context.Background(), subID, del, 1); dlqErr != nil || !res.OK {
+			t.Fatalf("delivery 1 = (%+v, %v), want OK", res, dlqErr)
+		}
+		secretMu.Lock()
+		secrets["sec_01ARZ3NDEKTSV4RRFFQ69G5FAW"] = generateTestEd25519KeyPEM(t)
+		secretMu.Unlock()
+		if res, dlqErr := disp.DeliverWithRetries(context.Background(), subID, del, 1); dlqErr != nil || !res.OK {
+			t.Fatalf("delivery 2 = (%+v, %v), want OK", res, dlqErr)
+		}
+		if tokenCalls.Load() != 2 {
+			t.Fatalf("tokenCalls = %d, want 2 after private key rotation", tokenCalls.Load())
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(gotAuths) != 2 || gotAuths[0] != "Bearer pkj-tok-v1" || gotAuths[1] != "Bearer pkj-tok-v2" {
+			t.Fatalf("Authorization headers = %v", gotAuths)
+		}
+	})
+}
+
+func TestSubscriptionDispatcherResolvedSecretHeadersSizeCap(t *testing.T) {
+	t.Parallel()
+
+	var hits atomic.Int32
+	hookSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hookSrv.Close()
+
+	oversizedSecret := "SECRET_OVERFLOW_" + strings.Repeat("x", domain.MaxWebhookHeadersBytes)
+	secrets := map[string]string{
+		"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV": testSecret,
+		"sec_01ARZ3NDEKTSV4RRFFQ69G5FAX": oversizedSecret,
+	}
+	resolve := func(_ context.Context, refs []string) ([]string, error) {
+		out := make([]string, len(refs))
+		for i, ref := range refs {
+			out[i] = secrets[ref]
+		}
+		return out, nil
+	}
+	disp, err := NewSubscriptionDispatcherWithClient(hookSrv.Client(), resolve, &fakeSlotProvider{}, testDLQWritePin, time.Now)
+	if err != nil {
+		t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+	}
+
+	res, dlqErr := disp.DeliverWithRetries(context.Background(), "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV", Delivery{
+		ID:            "evt_01ARZ3NDEKTSV4RRFFQ69G5FD1",
+		Endpoint:      hookSrv.URL + "/events",
+		EventType:     "job.completed",
+		Payload:       []byte(`{"ok":true}`),
+		SecretRefs:    []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+		Headers:       map[string]string{"X-Tenant": "groeponline"},
+		SecretHeaders: map[string]string{"X-API-Key": "sec_01ARZ3NDEKTSV4RRFFQ69G5FAX"},
+	}, 2)
+	if dlqErr != nil || res.OK || res.Retryable || res.DeadLettered {
+		t.Fatalf("DeliverWithRetries = (%+v, %v), want permanent failure without DLQ", res, dlqErr)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 outbound HTTP calls when resolved secret headers exceed cap, got %d", hits.Load())
+	}
+	if res.Err == nil || strings.Contains(res.Err.Error(), "SECRET_OVERFLOW_") {
+		t.Fatalf("expected non-nil redacted error, got %v", res.Err)
+	}
+}

@@ -344,3 +344,29 @@ func TestWebhookDestinationJSONSchemaContract(t *testing.T) {
 		t.Fatalf("expected schema to reject unknown auth.client_secret field")
 	}
 }
+
+func TestValidateResolvedWebhookHeadersSize(t *testing.T) {
+	t.Parallel()
+
+	t.Run("within_budget", func(t *testing.T) {
+		t.Parallel()
+		err := domain.ValidateResolvedWebhookHeadersSize(
+			map[string]string{"X-Env": "prod"},
+			map[string]string{"X-API-Key": strings.Repeat("k", 100)},
+		)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("resolved_secret_exceeds_budget", func(t *testing.T) {
+		t.Parallel()
+		err := domain.ValidateResolvedWebhookHeadersSize(
+			map[string]string{"X-Env": "prod"},
+			map[string]string{"X-API-Key": strings.Repeat("s", domain.MaxWebhookHeadersBytes)},
+		)
+		if err == nil {
+			t.Fatalf("expected error when resolved secret header exceeds %d bytes", domain.MaxWebhookHeadersBytes)
+		}
+	})
+}

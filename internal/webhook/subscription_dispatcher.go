@@ -404,12 +404,13 @@ func (d *SubscriptionDispatcher) sendSignedOnce(
 	defer func() { _ = resp.Body.Close() }()
 
 	res.StatusCode = resp.StatusCode
-	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, deadLetterSnippetBytes))
-	resBody := prep.redactString(string(snippet))
-	switch {
-	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, deadLetterSnippetBytes))
 		res.OK = true
 		return attemptOutcome{result: res}, false
+	}
+	resBody := readRedactedResponseSnippet(resp.Body, prep)
+	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
 		res.Err = prep.redactError(fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody))
 		return attemptOutcome{result: res}, true

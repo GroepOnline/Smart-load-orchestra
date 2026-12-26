@@ -145,6 +145,22 @@ func validateWebhookHeaders(kind EntityKind, headers, secretHeaders map[string]s
 	return nil
 }
 
+// ValidateResolvedWebhookHeadersSize enforces MaxWebhookHeadersBytes against
+// static custom headers and resolved secret header values at delivery time.
+func ValidateResolvedWebhookHeadersSize(headers, resolvedSecretHeaders map[string]string) error {
+	totalBytes := 0
+	for k, v := range headers {
+		totalBytes += len(k) + len(v)
+	}
+	for k, v := range resolvedSecretHeaders {
+		totalBytes += len(k) + len(v)
+	}
+	if totalBytes > MaxWebhookHeadersBytes {
+		return invalid(KindWebhookDestination, "headers", fmt.Sprintf("total resolved custom header size must not exceed %d bytes", MaxWebhookHeadersBytes))
+	}
+	return nil
+}
+
 func validateHeaderName(kind EntityKind, field, name string, seen map[string]struct{}) error {
 	if name == "" || !isHTTPHeaderToken(name) {
 		return invalid(kind, field, fmt.Sprintf("invalid header name %q", name))
