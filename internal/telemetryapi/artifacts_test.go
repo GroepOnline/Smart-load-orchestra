@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,7 @@ func seedArtifactEntities(t *testing.T, entities *memEntities, attState domain.A
 	jobEnv.ID = "job_1"
 	entities.put(t, domain.KindJob, domain.Job{
 		Envelope:  jobEnv,
+		PoolID:    "pool_1",
 		TenantID:  "tenant-a",
 		TrustTier: "trusted",
 		State:     domain.JobRunning,
@@ -368,4 +370,263 @@ func TestHTTPArtifactEndpointsAuthAndStatuses(t *testing.T) {
 	if rec := get(t, hNoStorage, "/v1/telemetry/attempts/att_1/artifacts/download?path=reports/junit.xml"); rec.Code != http.StatusNotImplemented {
 		t.Fatalf("no storage status=%d, want 501", rec.Code)
 	}
+}
+
+func TestArtifactReadsSurviveSystemPoolReassignmentAndDeletion(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Unix(1700000010, 0).UTC()
+	for _, tc := range []struct {
+		name   string
+		mutate func(t *testing.T, entities *memEntities)
+	}{
+		{
+			name: "system moved to new pool",
+			mutate: func(t *testing.T, entities *memEntities) {
+				entities.put(t, domain.KindSystem, domain.System{
+					Envelope: envelope("sys_1"),
+					PoolID:   "pool_2",
+					Status:   domain.SystemOnline,
+				})
+			},
+		},
+		{
+			name: "system deleted",
+			mutate: func(_ *testing.T, entities *memEntities) {
+				delete(entities.items[domain.KindSystem], "sys_1")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entities := newMemEntities()
+			seedArtifactEntities(t, entities, domain.AttemptSucceeded)
+			tc.mutate(t, entities)
+
+			arts := memArtifacts{
+				"pool_1/att_1": {
+					"reports/junit.xml": encodeArtifactEntry(t, "reports/junit.xml", "job_1", "tenant-a", "trusted", t0),
+				},
+			}
+			presigner := &stubDownloadPresigner{}
+			svc, err := NewService(Config{
+				PageLimit:                   10,
+				MaxFilteredEventScanBatches: 16,
+				TicketTTL:                   time.Minute,
+				TicketTenant:                "t",
+				StreamPollInterval:          time.Second,
+				MutationIdempotencyTTL:      time.Minute,
+				MaxBodyBytes:                1024,
+			}, Dependencies{
+				Entities:          entities,
+				Logs:              memLogs{},
+				Artifacts:         arts,
+				Ledger:            memLedger{},
+				Tickets:           &memTickets{},
+				Idempotency:       &memIdem{},
+				ArtifactPresigner: presigner,
+				Clock:             fixedClock{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			listed, err := svc.ListAttemptArtifacts(ctx, "att_1", nil)
+			if err != nil {
+				t.Fatalf("ListAttemptArtifacts err=%v", err)
+			}
+			if len(listed.Items) != 1 || listed.Items[0].ArtifactPath != "reports/junit.xml" {
+				t.Fatalf("unexpected artifacts=%+v", listed.Items)
+			}
+
+			dl, err := svc.DownloadAttemptArtifact(ctx, "att_1", "reports/junit.xml")
+			if err != nil {
+				t.Fatalf("DownloadAttemptArtifact err=%v", err)
+			}
+			if dl.ArtifactPath != "reports/junit.xml" || dl.Url == "" || presigner.lastReq.JobID != "job_1" || presigner.lastReq.TenantID != "tenant-a" || presigner.lastReq.TrustTier != "trusted" {
+				t.Fatalf("unexpected download=%+v req=%+v", dl, presigner.lastReq)
+			}
+		})
+	}
+}
+
+func TestDownloadAttemptArtifactLoadsJobOnceAndVerifiesIdentity(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Unix(1700000010, 0).UTC()
+	base := newMemEntities()
+	seedArtifactEntities(t, base, domain.AttemptSucceeded)
+	entities := &failingLoadEntities{
+		memEntities: base,
+		loads:       map[domain.EntityKind]int{},
+	}
+	arts := memArtifacts{
+		"pool_1/att_1": {
+			"reports/junit.xml":   encodeArtifactEntry(t, "reports/junit.xml", "job_1", "tenant-a", "trusted", t0),
+			"tampered/job.bin":    encodeArtifactEntry(t, "tampered/job.bin", "job_other", "tenant-a", "trusted", t0),
+			"tampered/tenant.bin": encodeArtifactEntry(t, "tampered/tenant.bin", "job_1", "tenant-other", "trusted", t0),
+			"tampered/tier.bin":   encodeArtifactEntry(t, "tampered/tier.bin", "job_1", "tenant-a", "untrusted", t0),
+		},
+	}
+	svc, err := NewService(Config{
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "t",
+		StreamPollInterval:          time.Second,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1024,
+	}, Dependencies{
+		Entities:          entities,
+		Logs:              memLogs{},
+		Artifacts:         arts,
+		Ledger:            memLedger{},
+		Tickets:           &memTickets{},
+		Idempotency:       &memIdem{},
+		ArtifactPresigner: &stubDownloadPresigner{},
+		Clock:             fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.DownloadAttemptArtifact(ctx, "att_1", "reports/junit.xml"); err != nil {
+		t.Fatalf("DownloadAttemptArtifact err=%v", err)
+	}
+	if entities.loads[domain.KindJob] != 1 {
+		t.Fatalf("KindJob loads=%d, want 1", entities.loads[domain.KindJob])
+	}
+	if entities.loads[domain.KindSystem] != 0 {
+		t.Fatalf("KindSystem loads=%d, want 0", entities.loads[domain.KindSystem])
+	}
+
+	for _, badPath := range []string{"tampered/job.bin", "tampered/tenant.bin", "tampered/tier.bin"} {
+		before := entities.loads[domain.KindJob]
+		if _, err := svc.DownloadAttemptArtifact(ctx, "att_1", badPath); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s err=%v, want ErrNotFound", badPath, err)
+		}
+		if got := entities.loads[domain.KindJob] - before; got != 1 {
+			t.Fatalf("%s KindJob loads=%d, want 1", badPath, got)
+		}
+	}
+}
+
+func TestArtifactEndpointsClassifyValkeyLoadErrorsAndRejectEmptyJobPool(t *testing.T) {
+	t0 := time.Unix(1700000010, 0).UTC()
+	connErr := errors.New("dial tcp 127.0.0.1:6379: connection refused")
+	cases := []struct {
+		name       string
+		kind       domain.EntityKind
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{"attempt not found", domain.KindAttempt, redisstore.ErrNotFound, http.StatusNotFound, "ERR_NOT_FOUND"},
+		{"job not found", domain.KindJob, redisstore.ErrNotFound, http.StatusNotFound, "ERR_NOT_FOUND"},
+		{"attempt bad input", domain.KindAttempt, redisstore.ErrBadInput, http.StatusBadRequest, "ERR_BAD_REQUEST"},
+		{"job bad key", domain.KindJob, redisstore.ErrKey, http.StatusBadRequest, "ERR_BAD_REQUEST"},
+		{"attempt timeout", domain.KindAttempt, context.DeadlineExceeded, http.StatusInternalServerError, "ERR_INTERNAL"},
+		{"job timeout", domain.KindJob, context.DeadlineExceeded, http.StatusInternalServerError, "ERR_INTERNAL"},
+		{"attempt conn error", domain.KindAttempt, connErr, http.StatusInternalServerError, "ERR_INTERNAL"},
+		{"job conn error", domain.KindJob, connErr, http.StatusInternalServerError, "ERR_INTERNAL"},
+		{"attempt canceled", domain.KindAttempt, context.Canceled, http.StatusInternalServerError, "ERR_INTERNAL"},
+		{"job canceled", domain.KindJob, context.Canceled, http.StatusInternalServerError, "ERR_INTERNAL"},
+	}
+
+	paths := []string{
+		"/v1/telemetry/attempts/att_1/artifacts",
+		"/v1/telemetry/attempts/att_1/artifacts/download?path=reports/junit.xml",
+	}
+
+	for _, tc := range cases {
+		for _, path := range paths {
+			t.Run(tc.name+" "+path, func(t *testing.T) {
+				base := newMemEntities()
+				seedArtifactEntities(t, base, domain.AttemptSucceeded)
+				entities := &failingLoadEntities{
+					memEntities: base,
+					failKind:    tc.kind,
+					failErr:     tc.err,
+				}
+				arts := memArtifacts{
+					"pool_1/att_1": {
+						"reports/junit.xml": encodeArtifactEntry(t, "reports/junit.xml", "job_1", "tenant-a", "trusted", t0),
+					},
+				}
+				svc, err := NewService(Config{
+					PageLimit:                   10,
+					MaxFilteredEventScanBatches: 16,
+					TicketTTL:                   time.Minute,
+					TicketTenant:                "t",
+					StreamPollInterval:          time.Second,
+					MutationIdempotencyTTL:      time.Minute,
+					MaxBodyBytes:                1024,
+				}, Dependencies{
+					Entities:          entities,
+					Logs:              memLogs{},
+					Artifacts:         arts,
+					Ledger:            memLedger{},
+					Tickets:           &memTickets{},
+					Idempotency:       &memIdem{},
+					ArtifactPresigner: &stubDownloadPresigner{},
+					Clock:             fixedClock{},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := authedHandler(t, svc)
+				rec := get(t, h, path)
+				if rec.Code != tc.wantStatus || !strings.Contains(rec.Body.String(), tc.wantCode) {
+					t.Fatalf("GET %s status=%d body=%s, want %d %s", path, rec.Code, rec.Body.String(), tc.wantStatus, tc.wantCode)
+				}
+				if tc.wantStatus == http.StatusInternalServerError && strings.Contains(rec.Body.String(), "connection refused") {
+					t.Fatalf("internal error detail leaked: %s", rec.Body.String())
+				}
+			})
+		}
+	}
+
+	t.Run("empty job pool rejected without querying Valkey", func(t *testing.T) {
+		entities := newMemEntities()
+		seedArtifactEntities(t, entities, domain.AttemptSucceeded)
+		entities.put(t, domain.KindJob, domain.Job{
+			Envelope:  envelope("job_1"),
+			PoolID:    "",
+			TenantID:  "tenant-a",
+			TrustTier: "trusted",
+			State:     domain.JobRunning,
+		})
+		counts := &fakeRedisCounts{}
+		logs, ledger, err := NewRedisReadModel(fakeSlots{counts: counts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc, err := NewService(Config{
+			PageLimit:                   10,
+			MaxFilteredEventScanBatches: 16,
+			TicketTTL:                   time.Minute,
+			TicketTenant:                "t",
+			StreamPollInterval:          time.Second,
+			MutationIdempotencyTTL:      time.Minute,
+			MaxBodyBytes:                1024,
+		}, Dependencies{
+			Entities:          entities,
+			Logs:              logs,
+			Ledger:            ledger,
+			Tickets:           &memTickets{},
+			Idempotency:       &memIdem{},
+			ArtifactPresigner: &stubDownloadPresigner{},
+			Clock:             fixedClock{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := authedHandler(t, svc)
+		for _, path := range paths {
+			rec := get(t, h, path)
+			if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "ERR_INTERNAL") {
+				t.Fatalf("GET %s status=%d body=%s, want 500 ERR_INTERNAL", path, rec.Code, rec.Body.String())
+			}
+		}
+		if counts.total() != 0 {
+			t.Fatalf("expected zero Valkey queries when job.PoolID is empty, got %+v", counts)
+		}
+	})
 }
