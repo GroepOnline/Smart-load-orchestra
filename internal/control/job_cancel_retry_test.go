@@ -42,8 +42,8 @@ func TestCancelJobActiveFencesLeaseReleasesCountersAndReplays(t *testing.T) {
 			if rev != 2 || cancelled.State != domain.JobCancelled {
 				t.Fatalf("CancelJob rev=%d state=%s; want rev=2 state=cancelled", rev, cancelled.State)
 			}
-			if !probe.sawPendingWhileActive {
-				t.Fatal("pending cancellation obligation was not enqueued before committing cancelled state")
+			if probe.sawPendingWhileActive {
+				t.Fatal("pre-commit pending cancellation must not be enqueued before committing cancelled state")
 			}
 			if !probe.sawCancelled || !h.store.poolCancelActive[probe.actionKey] {
 				t.Fatal("attempt cancellation was not activated after commit")
