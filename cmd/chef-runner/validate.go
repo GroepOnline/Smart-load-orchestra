@@ -1,0 +1,179 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
+)
+
+func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
+	attemptID, endpointsRaw, systemID, tokenFile string, oauth oauthCLIInput,
+	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
+	timersJSON, timersFile string,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64,
+	derivation derivationCLIInput, artifacts artifactCLIInput, command []string) (attemptCLIInput, error) {
+	in := attemptCLIInput{
+		attemptID:      attemptID,
+		endpointsRaw:   endpointsRaw,
+		systemID:       systemID,
+		tokenFile:      tokenFile,
+		oauth:          oauth,
+		cpuMillis:      cpuMillis,
+		memoryBytes:    memoryBytes,
+		diskBytes:      diskBytes,
+		availableSlots: availableSlots,
+		command:        command,
+		derivation:     derivation,
+		artifacts:      artifacts,
+	}
+
+	var violations []string
+	violations = append(violations, validateExecutionInput(derivation.enabled, command)...)
+
+	policy, timerViolations := validateTimersInput(fs, stdin, timersJSON, timersFile,
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes)
+	in.policy = policy
+	violations = append(violations, timerViolations...)
+
+	violations = append(violations, validateControlPlaneInput(endpointsRaw, systemID, tokenFile, oauth)...)
+	violations = append(violations, validateCapacityInput(cpuMillis, memoryBytes, diskBytes, availableSlots)...)
+	violations = append(violations, validateDerivationViolations(derivation)...)
+	if err := validateArtifactInput(artifacts); err != nil {
+		violations = append(violations, err.Error())
+	}
+
+	if len(violations) > 0 {
+		return in, formatStartupViolations(violations)
+	}
+	return in, nil
+}
+
+func formatStartupViolations(violations []string) error {
+	if len(violations) == 1 {
+		return errors.New(violations[0])
+	}
+	var b strings.Builder
+	b.WriteString("invalid startup configuration:")
+	for _, v := range violations {
+		b.WriteString("\n  - ")
+		b.WriteString(v)
+	}
+	return errors.New(b.String())
+}
+
+func validateExecutionInput(deriveJobCommand bool, command []string) []string {
+	switch {
+	case !deriveJobCommand && len(command) == 0:
+		return []string{"execution command is required after flags (or pass --derive-job-command)"}
+	case deriveJobCommand && len(command) != 0:
+		return []string{"positional execution command is mutually exclusive with --derive-job-command"}
+	default:
+		return nil
+	}
+}
+
+func validateTimersInput(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile string,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64) (runtime.RuntimePolicy, []string) {
+	policy, _, err := loadTimersPolicy(fs, stdin, timersJSON, timersFile,
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes)
+	if err != nil {
+		return policy, []string{err.Error()}
+	}
+	if err := policy.Validate(); err != nil {
+		var pe *runtime.PolicyError
+		if errors.As(err, &pe) && len(pe.Violations) > 0 {
+			return policy, pe.Violations
+		}
+		return policy, []string{err.Error()}
+	}
+	return policy, nil
+}
+
+func validateControlPlaneInput(endpointsRaw, systemID, tokenFile string, oauth oauthCLIInput) []string {
+	var violations []string
+	if len(endpointsFromCSV(endpointsRaw)) == 0 {
+		violations = append(violations, "--node-endpoints is required")
+	}
+	if strings.TrimSpace(systemID) == "" {
+		violations = append(violations, "--system-id is required")
+	}
+	hasOAuthURL := strings.TrimSpace(oauth.tokenURL) != "" || strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)) != ""
+	hasEnvToken := strings.TrimSpace(os.Getenv(auth.EnvAuthToken)) != ""
+	if tokenFile == "" && !hasOAuthURL && !hasEnvToken {
+		violations = append(violations, fmt.Sprintf("one of --token-file, %s, or --oauth-token-url/%s is required", auth.EnvAuthToken, auth.EnvAuthTokenURL))
+	}
+	return violations
+}
+
+func validateCapacityInput(cpuMillis, memoryBytes, diskBytes, availableSlots int64) []string {
+	var violations []string
+	if cpuMillis < 1 {
+		violations = append(violations, fmt.Sprintf("--cpu-millis must be >= 1 (got %d)", cpuMillis))
+	}
+	if memoryBytes < 1 {
+		violations = append(violations, fmt.Sprintf("--memory-bytes must be >= 1 (got %d)", memoryBytes))
+	}
+	if diskBytes < 0 {
+		violations = append(violations, fmt.Sprintf("--disk-bytes must be >= 0 (got %d)", diskBytes))
+	}
+	if availableSlots < 0 {
+		violations = append(violations, fmt.Sprintf("--available-slots must be >= 0 (got %d)", availableSlots))
+	}
+	return violations
+}
+
+func validateDerivationViolations(in derivationCLIInput) []string {
+	if err := validateDerivationMode(in); err != nil {
+		return []string{err.Error()}
+	}
+	if !in.enabled {
+		return nil
+	}
+	var violations []string
+	if err := validateDerivationRequiredFlags(in); err != nil {
+		violations = append(violations, err.Error())
+	}
+	if in.repoMaterializeMS < 0 || (in.repoMaterializeMS > 0 && !validDurationMillis(in.repoMaterializeMS)) {
+		violations = append(violations, "--repo-materialize-timeout-ms must be positive")
+	}
+	if in.toolchainProbeMS < 0 || (in.toolchainProbeMS > 0 && !validDurationMillis(in.toolchainProbeMS)) {
+		violations = append(violations, "--toolchain-probe-timeout-ms must be positive")
+	}
+	return violations
+}
+
+func validateDerivationMode(in derivationCLIInput) error {
+	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0 || in.toolchainProbeMS != 0
+	if !in.enabled && configured {
+		return fmt.Errorf("job derivation flags require --derive-job-command")
+	}
+	return nil
+}
+
+func validateDerivationRequiredFlags(in derivationCLIInput) error {
+	if in.workspaceRoot == "" || in.gitBaseURL == "" || in.execEnvAllow == "" || in.repoMaterializeMS == 0 || in.toolchainProbeMS == 0 {
+		return fmt.Errorf("--workspace-root, --git-base-url, --exec-env-allow, --repo-materialize-timeout-ms and --toolchain-probe-timeout-ms are required with --derive-job-command")
+	}
+	return nil
+}
+
+func validateDerivationTimeouts(in derivationCLIInput) error {
+	if in.repoMaterializeMS <= 0 || !validDurationMillis(in.repoMaterializeMS) {
+		return fmt.Errorf("--repo-materialize-timeout-ms must be positive")
+	}
+	if in.toolchainProbeMS <= 0 || !validDurationMillis(in.toolchainProbeMS) {
+		return fmt.Errorf("--toolchain-probe-timeout-ms must be positive")
+	}
+	return nil
+}
+
+func validDurationMillis(ms int64) bool {
+	return time.Duration(ms)*time.Millisecond/time.Millisecond == time.Duration(ms)
+}

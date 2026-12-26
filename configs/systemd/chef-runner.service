@@ -1,0 +1,38 @@
+[Unit]
+Description=ChefGroep Smart Load Orchestra Runner Daemon
+Documentation=file:///usr/share/doc/smart-load-orchestra/operator-cli.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=chef-runner
+Group=chef-runner
+EnvironmentFile=/etc/chef-runner/chef-runner.env
+ExecStart=/usr/local/bin/chef-runner \
+  --daemon \
+  --derive-job-command \
+  --timers-file ${CHEF_RUNNER_TIMERS_FILE} \
+  --node-endpoints ${CHEF_RUNNER_NODE_ENDPOINTS} \
+  --system-id ${CHEF_RUNNER_SYSTEM_ID} \
+  --token-file ${CHEF_RUNNER_TOKEN_FILE} \
+  --cpu-millis ${CHEF_RUNNER_CPU_MILLIS} \
+  --memory-bytes ${CHEF_RUNNER_MEMORY_BYTES} \
+  --disk-bytes ${CHEF_RUNNER_DISK_BYTES} \
+  --available-slots ${CHEF_RUNNER_AVAILABLE_SLOTS} \
+  --workspace-root ${CHEF_RUNNER_WORKSPACE_ROOT} \
+  --git-base-url ${CHEF_RUNNER_GIT_BASE_URL} \
+  --repo-materialize-timeout-ms ${CHEF_RUNNER_REPO_MATERIALIZE_TIMEOUT_MS} \
+  --toolchain-probe-timeout-ms ${CHEF_RUNNER_TOOLCHAIN_PROBE_TIMEOUT_MS} \
+  --exec-env-allow ${CHEF_RUNNER_EXEC_ENV_ALLOW}
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=300
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/chef-runner/workspaces
+
+[Install]
+WantedBy=multi-user.target
