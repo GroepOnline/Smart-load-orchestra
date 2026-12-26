@@ -86,16 +86,18 @@ func newACLUsers(t *testing.T) []aclUser {
 	return users
 }
 
-// ValkeyCluster owns a three-node Valkey Cluster container provisioned with
+// ValkeyCluster owns a disposable Valkey Cluster container provisioned with
 // the canonical A1.4 ACL roles and loopback-only Docker port mappings.
 type ValkeyCluster struct {
-	published     [3]string
+	published     []string
 	users         []aclUser
 	adminUser     string
 	adminPassword string
 	ip            string
-	ports         [3]int
-	busPorts      [3]int
+	ports         []int
+	busPorts      []int
+	replicas      int
+	nodeTimeoutMs int
 	container     testcontainers.Container
 }
 
@@ -112,19 +114,45 @@ func StartValkeyCluster(t *testing.T) *ValkeyCluster {
 	return cluster
 }
 
+// StartValkeyFailoverCluster starts a dedicated disposable six-node (3 primary,
+// 3 replica) Valkey Cluster with a 1s cluster-node-timeout so tests can kill a
+// slot primary and verify sub-5s failover recovery.
+func StartValkeyFailoverCluster(t *testing.T) *ValkeyCluster {
+	t.Helper()
+	cluster := startValkeyClusterWithLayout(t,
+		[]int{7100, 7101, 7102, 7103, 7104, 7105},
+		[]int{17100, 17101, 17102, 17103, 17104, 17105},
+		1, 1000,
+	)
+	t.Cleanup(func() {
+		if err := cluster.Close(); err != nil {
+			t.Errorf("terminate Valkey failover cluster: %v", err)
+		}
+	})
+	return cluster
+}
+
 func startValkeyCluster(t *testing.T) *ValkeyCluster {
 	t.Helper()
-	// All three nodes live in one isolated container network namespace, so the
+	return startValkeyClusterWithLayout(t, []int{7100, 7101, 7102}, []int{17100, 17101, 17102}, 0, 0)
+}
+
+func startValkeyClusterWithLayout(t *testing.T, ports, busPorts []int, replicas, nodeTimeoutMs int) *ValkeyCluster {
+	t.Helper()
+	// All nodes live in one isolated container network namespace, so the
 	// ports do not need host reservations at all. Using fixed container-local
 	// ports removes the close-then-start race that host-network port reservation
 	// necessarily has; parallel test runs cannot collide because each container
 	// owns a separate namespace.
 	cluster := &ValkeyCluster{
+		published:     make([]string, len(ports)),
 		users:         newACLUsers(t),
 		adminUser:     aclAdminUser,
 		adminPassword: newACLPassword(t, aclAdminUser),
-		ports:         [3]int{7100, 7101, 7102},
-		busPorts:      [3]int{17100, 17101, 17102},
+		ports:         ports,
+		busPorts:      busPorts,
+		replicas:      replicas,
+		nodeTimeoutMs: nodeTimeoutMs,
 	}
 	script := buildValkeyClusterScript(cluster)
 	exposed, bindings := clusterPortBindings(cluster.ports)
@@ -169,20 +197,41 @@ func startValkeyCluster(t *testing.T) *ValkeyCluster {
 
 func buildValkeyClusterScript(cluster *ValkeyCluster) string {
 	var lines []string
+	timeoutFlag := ""
+	if cluster.nodeTimeoutMs > 0 {
+		timeoutFlag = fmt.Sprintf(" --cluster-node-timeout %d", cluster.nodeTimeoutMs)
+	}
 	for i, port := range cluster.ports {
 		bus := cluster.busPorts[i]
 		lines = append(lines, fmt.Sprintf(`
 mkdir "/tmp/valkey-%[1]d"
-valkey-server --port "%[1]d" --bind 0.0.0.0 --cluster-enabled yes --cluster-port "%[2]d" --cluster-announce-ip "$announce_ip" --cluster-announce-port "%[1]d" --cluster-announce-bus-port "%[2]d" --save '' --appendonly yes --appendfsync always --dir "/tmp/valkey-%[1]d" --daemonize yes --loglevel warning
+valkey-server --port "%[1]d" --bind 0.0.0.0 --pidfile "/tmp/valkey-%[1]d.pid" --cluster-enabled yes --cluster-port "%[2]d" --cluster-announce-ip "$announce_ip" --cluster-announce-port "%[1]d" --cluster-announce-bus-port "%[2]d"%[3]s --save '' --appendonly yes --appendfsync always --dir "/tmp/valkey-%[1]d" --daemonize yes --loglevel warning
 for attempt in $(seq 1 30); do
   if valkey-cli -e -p "%[1]d" PING 2>/dev/null | grep -q '^PONG$'; then break; fi
   if [ "$attempt" = 30 ]; then exit 1; fi
   sleep 1
-done`, port, bus))
+done`, port, bus, timeoutFlag))
 	}
 	createArgs := make([]string, 0, len(cluster.ports))
+	portList := make([]string, 0, len(cluster.ports))
 	for _, port := range cluster.ports {
 		createArgs = append(createArgs, fmt.Sprintf("127.0.0.1:%d", port))
+		portList = append(portList, strconv.Itoa(port))
+	}
+	replicaFlag := ""
+	replicaWait := ""
+	if cluster.replicas > 0 {
+		replicaFlag = fmt.Sprintf(" --cluster-replicas %d", cluster.replicas)
+		replicaWait = fmt.Sprintf(`
+for port in %s; do
+  if valkey-cli -e -p "$port" INFO replication | tr -d '\r' | grep -qx 'role:slave'; then
+    for attempt in $(seq 1 100); do
+      if valkey-cli -e -p "$port" INFO replication | tr -d '\r' | grep -qx 'master_link_status:up'; then break; fi
+      if [ "$attempt" = 100 ]; then exit 1; fi
+      sleep 0.1
+    done
+  fi
+done`, strings.Join(portList, " "))
 	}
 	aclLines := make([]string, 0)
 	for _, port := range cluster.ports {
@@ -198,25 +247,25 @@ done`, port, bus))
 		)
 	}
 	return "set -eu\nset -- $(hostname -i)\nannounce_ip=\"$1\"\n" + strings.Join(lines, "\n") + fmt.Sprintf(`
-valkey-cli -e --cluster create %s --cluster-yes
-for port in %d %d %d; do
+valkey-cli -e --cluster create %s%s --cluster-yes
+for port in %s; do
   for attempt in $(seq 1 60); do
     info="$(valkey-cli -e -p "$port" CLUSTER INFO)"
     if printf '%%s\n' "$info" | grep -q '^cluster_state:ok' && printf '%%s\n' "$info" | grep -q '^cluster_slots_assigned:16384' && printf '%%s\n' "$info" | grep -q '^cluster_slots_ok:16384' && printf '%%s\n' "$info" | grep -q '^cluster_slots_pfail:0' && printf '%%s\n' "$info" | grep -q '^cluster_slots_fail:0'; then break; fi
     if [ "$attempt" = 60 ]; then exit 1; fi
     sleep 1
   done
-done
+done%s
 %s
 echo "A14 cluster ready"
 exec tail -f /dev/null
-`, strings.Join(createArgs, " "), cluster.ports[0], cluster.ports[1], cluster.ports[2], strings.Join(aclLines, "\n"))
+`, strings.Join(createArgs, " "), replicaFlag, strings.Join(portList, " "), replicaWait, strings.Join(aclLines, "\n"))
 }
 
-// clusterPortBindings builds loopback-only Docker port mappings for the three
+// clusterPortBindings builds loopback-only Docker port mappings for the cluster
 // command ports. Announcement and bus topology stay inside Docker's isolated
 // container network; clients reach announced endpoints via ValkeyCluster.Dial.
-func clusterPortBindings(ports [3]int) ([]string, network.PortMap) {
+func clusterPortBindings(ports []int) ([]string, network.PortMap) {
 	exposed := make([]string, 0, len(ports))
 	bindings := make(network.PortMap, len(ports))
 	for _, port := range ports {
@@ -416,6 +465,27 @@ func (c *ValkeyCluster) AddressMap() string {
 		parts = append(parts, addr+"="+c.published[i])
 	}
 	return strings.Join(parts, ",")
+}
+
+// KillNode terminates the Valkey process at announced address addr with SIGKILL.
+func (c *ValkeyCluster) KillNode(ctx context.Context, addr string) error {
+	if c == nil || c.container == nil {
+		return errors.New("cluster container is not running")
+	}
+	for _, port := range c.ports {
+		if addr == net.JoinHostPort(c.ip, strconv.Itoa(port)) {
+			cmd := fmt.Sprintf(`pid=$(cat "/tmp/valkey-%d.pid"); kill -KILL "$pid"`, port)
+			code, _, err := c.container.Exec(ctx, []string{"sh", "-ec", cmd})
+			if err != nil {
+				return fmt.Errorf("kill node %s: %w", addr, err)
+			}
+			if code != 0 {
+				return fmt.Errorf("kill node %s exited with status %d", addr, code)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown cluster node address %q", addr)
 }
 
 // Dial translates announced Valkey endpoints into the loopback-only Docker port mappings.
