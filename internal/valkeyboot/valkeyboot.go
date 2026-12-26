@@ -23,6 +23,10 @@ import (
 // maxDurationMillis is the largest whole millisecond interval representable by time.Duration.
 const maxDurationMillis int64 = math.MaxInt64 / int64(time.Millisecond)
 
+// defaultClusterStateReloadInterval bounds background slot-table refresh as
+// defense-in-depth alongside reactive ReloadState on redirects and failures.
+const defaultClusterStateReloadInterval = 5 * time.Second
+
 // Connection abstracts a standalone or cluster Valkey client opened at process boot.
 type Connection interface {
 	Ping(ctx context.Context) *redis.StatusCmd
@@ -137,11 +141,12 @@ func openClusterClient(clusterRaw, username, password string, tlsConfig *tls.Con
 		return nil, err
 	}
 	options := &redis.ClusterOptions{
-		Addrs:           addrs,
-		Username:        username,
-		Password:        password,
-		DisableIdentity: true,
-		TLSConfig:       tlsConfig,
+		Addrs:                      addrs,
+		Username:                   username,
+		Password:                   password,
+		DisableIdentity:            true,
+		TLSConfig:                  tlsConfig,
+		ClusterStateReloadInterval: defaultClusterStateReloadInterval,
 		// Valkey is the supported server; it does not use Redis maintenance
 		// notification negotiation. Disable it explicitly so concurrent pinned
 		// connections cannot race while downgrading the shared client options.

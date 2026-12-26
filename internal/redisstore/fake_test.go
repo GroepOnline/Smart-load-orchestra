@@ -36,11 +36,14 @@ type fakeServer struct {
 	scripts map[string]scriptImpl
 	loads   map[string]int
 	// test knobs
-	commandError func(args []string) *replyError
-	failWaitAOF  bool
-	waitAOF      func(numLocal, numReplicas int, timeout int64) []int64
-	dropLoads    bool
-	onCommand    func(args []string)
+	commandError  func(args []string) *replyError
+	failWaitAOF   bool
+	waitAOF       func(numLocal, numReplicas int, timeout int64) []int64
+	dropLoads     bool
+	onCommand     func(args []string)
+	onConnCommand func(connID int, args []string)
+	dropOnCommand func(args []string) bool
+	nextConnID    int
 }
 
 type scriptImpl func(f *fakeServer, keys, args []string) (any, *replyError)
@@ -95,13 +98,20 @@ func (f *fakeServer) serve() {
 
 func (f *fakeServer) handle(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
+	f.mu.Lock()
+	f.nextConnID++
+	connID := f.nextConnID
+	f.mu.Unlock()
 	r := bufio.NewReader(conn)
 	for {
 		args, err := readCommand(r)
 		if err != nil {
 			return
 		}
-		reply := f.exec(args)
+		reply, drop := f.execConn(connID, args)
+		if drop {
+			return
+		}
 		if err := writeReply(conn, reply); err != nil {
 			return
 		}
@@ -213,9 +223,9 @@ func atof(s string) float64 {
 	return n
 }
 
-func (f *fakeServer) exec(args []string) any {
+func (f *fakeServer) execConn(connID int, args []string) (any, bool) {
 	if len(args) == 0 {
-		return errReply("ERR empty command")
+		return errReply("ERR empty command"), false
 	}
 	name := strings.ToUpper(args[0])
 	f.mu.Lock()
@@ -223,17 +233,27 @@ func (f *fakeServer) exec(args []string) any {
 	if f.onCommand != nil {
 		f.onCommand(args)
 	}
+	if f.onConnCommand != nil {
+		f.onConnCommand(connID, args)
+	}
+	if f.dropOnCommand != nil && f.dropOnCommand(args) {
+		return nil, true
+	}
 	if f.commandError != nil {
 		if err := f.commandError(args); err != nil {
-			return err
+			return err, false
 		}
 	}
+	return f.execLocked(name, args), false
+}
+
+func (f *fakeServer) execLocked(name string, args []string) any {
 	switch name {
 	case "HELLO":
 		return errReply("ERR unsupported command 'HELLO'")
 	case "PING":
 		return simpleString("PONG")
-	case "CLIENT", "SELECT", "AUTH", "RESET":
+	case "CLIENT", "SELECT", "AUTH", "RESET", "ASKING":
 		return okReply
 	case "COMMAND":
 		return []any{}

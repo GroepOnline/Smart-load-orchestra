@@ -135,6 +135,9 @@ func TestOpenFromEnvStandaloneAndCluster(t *testing.T) {
 		if opts.MaintNotificationsConfig == nil || opts.MaintNotificationsConfig.Mode != maintnotifications.ModeDisabled {
 			t.Fatalf("MaintNotificationsConfig = %+v, want ModeDisabled", opts.MaintNotificationsConfig)
 		}
+		if opts.ClusterStateReloadInterval != defaultClusterStateReloadInterval {
+			t.Fatalf("ClusterStateReloadInterval = %s, want %s", opts.ClusterStateReloadInterval, defaultClusterStateReloadInterval)
+		}
 		if opts.Dialer == nil {
 			t.Fatal("expected mapped cluster dialer when CHEF_REDIS_CLUSTER_ADDR_MAP is set")
 		}

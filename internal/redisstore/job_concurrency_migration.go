@@ -53,31 +53,12 @@ func workflowConcurrencyMigrationActive(state domain.JobState) bool {
 }
 
 func scanJobConcurrencyOccupancyKeys(ctx context.Context, s *EntityStore, base string, scanLimit int) ([]string, error) {
-	c, err := s.pin.Cmdable(ctx, base)
-	if err != nil {
-		return nil, err
-	}
 	pattern := base + ":conc:*"
-	keys := []string{}
-	seen := map[string]struct{}{}
-	var cursor uint64
-	for {
-		batch, next, err := c.Scan(ctx, cursor, pattern, int64(scanLimit)).Result()
-		if err != nil {
-			return nil, fmt.Errorf("redisstore: scan workflow concurrency occupancy: %w", err)
-		}
-		for _, key := range batch {
-			if _, duplicate := seen[key]; duplicate {
-				continue
-			}
-			seen[key] = struct{}{}
-			keys = append(keys, key)
-		}
-		cursor = next
-		if cursor == 0 {
-			return keys, nil
-		}
+	keys, err := s.pin.ScanSlot(ctx, base, pattern, int64(scanLimit))
+	if err != nil {
+		return nil, fmt.Errorf("redisstore: scan workflow concurrency occupancy: %w", err)
 	}
+	return keys, nil
 }
 
 func jobConcurrencyMigrationOccupantEntityKeys(ctx context.Context, s *EntityStore, base string, occupancyKeys []string) ([]string, error) {

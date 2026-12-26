@@ -450,6 +450,10 @@ func (f fakeSlots) RangeByScore(ctx context.Context, key string, maxScore int64,
 	return nil, nil
 }
 
+func (f fakeSlots) ScanSlot(ctx context.Context, slotKey, pattern string, count int64) ([]string, error) {
+	return nil, nil
+}
+
 func (f fakeSlots) Cmdable(ctx context.Context, key string) (redis.Cmdable, error) {
 	if f.cmdableErr != nil {
 		return nil, f.cmdableErr

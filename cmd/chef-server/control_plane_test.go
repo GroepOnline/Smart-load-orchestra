@@ -243,6 +243,10 @@ func (failingControlSlotPin) Cmdable(context.Context, string) (redis.Cmdable, er
 	return nil, errFailingControlSlotPin
 }
 
+func (failingControlSlotPin) ScanSlot(context.Context, string, string, int64) ([]string, error) {
+	return nil, errFailingControlSlotPin
+}
+
 var errFailingControlSlotPin = errors.New("injected control slot pin failure")
 
 func TestMigrateLegacyWorkflowConcurrencyInputErrors(t *testing.T) {
