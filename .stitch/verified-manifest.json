@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "2523ba22b3a058c8613ed244745a0029e21be619",
-  "base_tree_sha": "36daaab173ad7f936cb6cc963e758110febe5c1d",
-  "diff_digest_sha256": "4c45c8b556da020571c23ceb64758e957f02d519ab7d42a2ca82d48e39de18dc",
+  "base_sha": "d747eb177d59461e21a5824e90ba08ab1c62f014",
+  "base_tree_sha": "4ba7c0d23e8597ca755d2b9c1d58243011d1dccd",
+  "diff_digest_sha256": "7bd7eb12ab60611c4d611bfa41415788dcf78091ef4e0f1814472366762444c0",
   "checks": [
     "verify-gate"
   ],
@@ -75,7 +75,7 @@
     {
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
-      "sha256": "d3a96e935230b650b9598d779779e58c77523fd739070594cd4d7a34a4625849"
+      "sha256": "ebd7d2806a4d13bb4c491bb4ead548cbbb10a16bf9cc097661874cd01c1ac1ba"
     },
     {
       "path": "internal/control/pull_request_cancellation.go",
@@ -90,7 +90,7 @@
     {
       "path": "internal/ilb/types.go",
       "status": "M",
-      "sha256": "ecdd12a13c97f8cfe2254c9a405dd694693642a85c3bcc2d4bcf79eb663540a8"
+      "sha256": "25e7233610065fbd936da05c18ae449cad365670ef79a1bb077368e3fa4416b4"
     },
     {
       "path": "internal/insight/event.go",
@@ -458,6 +458,11 @@
       "sha256": "e646e915fc7d52b0c2fc3bc00a848c486b53c32b421ca9c189120b910485e6df"
     },
     {
+      "path": "internal/webhook/auth_delivery.go",
+      "status": "M",
+      "sha256": "8328b9f875a3ffb4abc83bab80cae4f60fccedc86b3999ca17b8a3d980e04870"
+    },
+    {
       "path": "revive.toml",
       "status": "M",
       "sha256": "2a756e3376fa7cd764777281755c69d692a38e7e9165b55cfaf6a7dc83940129"
@@ -465,7 +470,7 @@
     {
       "path": "tests/integration/valkey_cluster_a14_test.go",
       "status": "M",
-      "sha256": "9ccb845138a51304380e925e0463a66b497b523a126cf8e18ffccaae8f789c07"
+      "sha256": "de41aacb02e5946ce3c00095397e55b0b2d6d027b24caab997b848752582ec10"
     },
     {
       "path": "tools/check-coverage/main.go",
@@ -480,7 +485,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "42195d94c2c2d619339ef748834478b73065ea4e209c57d523628a22cda3738a"
+      "sha256": "7fdbc4584212f60b1b87e315d9f4306938052d373670b0139dfa9d1f3560bdaf"
     },
     {
       "path": "tools/check-file-budgets/main.go",
