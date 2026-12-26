@@ -84,6 +84,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	diskBytes := fs.Int64("disk-bytes", 0, "runner disk capacity in bytes")
 	availableSlots := fs.Int64("available-slots", 0, "currently available execution slots")
 
+	fs.Usage = newRunnerUsage(fs, stderr)
+
 	if err := fs.Parse(args); err != nil {
 		// -h/--help is a successful request for usage, not a flag error.
 		if errors.Is(err, flag.ErrHelp) {
@@ -91,7 +93,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *daemonMode, *deriveJobCommand, *showVersion, *checkPSI, *validateTimers, *enrollFlags.enabled, stderr); done {
+	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *daemonMode, *showVersion, *checkPSI, *validateTimers, *enrollFlags.enabled, stderr); done {
 		return code
 	}
 
@@ -127,9 +129,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, daemonMode, deriveJobCommand, showVersion, checkPSI, validateTimers, enrollMode bool, stderr io.Writer) (int, bool) {
-	if code, done := validateRunnerPositionalCommand(fs, runAttempt, runNext, daemonMode, deriveJobCommand, stderr); done {
-		return code, true
+func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, daemonMode, showVersion, checkPSI, validateTimers, enrollMode bool, stderr io.Writer) (int, bool) {
+	executes := runAttempt != "" || runNext || daemonMode
+	if fs.NArg() > 0 && !executes {
+		report(stderr, "chef-runner: unexpected argument %q\n", fs.Arg(0))
+		fs.Usage()
+		return 2, true
 	}
 	actions := countRunnerActions(showVersion, checkPSI, validateTimers, runAttempt != "", runNext, daemonMode, enrollMode)
 	if actions == 0 {
@@ -147,28 +152,12 @@ func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, daem
 		fs.Usage()
 		return 2, true
 	}
-	if err := validateArtifactOnlyFlags(fs, runAttempt != "" || runNext || daemonMode); err != nil {
+	if err := validateArtifactOnlyFlags(fs, executes); err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		fs.Usage()
 		return 2, true
 	}
 	return 0, false
-}
-
-func validateRunnerPositionalCommand(fs *flag.FlagSet, runAttempt string, runNext, daemonMode, deriveJobCommand bool, stderr io.Writer) (int, bool) {
-	executes := runAttempt != "" || runNext || daemonMode
-	switch {
-	case fs.NArg() > 0 && !executes:
-		report(stderr, "chef-runner: unexpected argument %q\n", fs.Arg(0))
-	case executes && !deriveJobCommand && fs.NArg() == 0:
-		report(stderr, "chef-runner: execution command is required after flags\n")
-	case executes && deriveJobCommand && fs.NArg() != 0:
-		report(stderr, "chef-runner: positional execution command is mutually exclusive with --derive-job-command\n")
-	default:
-		return 0, false
-	}
-	fs.Usage()
-	return 2, true
 }
 
 func countRunnerActions(actions ...bool) int {
@@ -363,72 +352,6 @@ type attemptCLIInput struct {
 	command                                           []string
 	derivation                                        derivationCLIInput
 	artifacts                                         artifactCLIInput
-}
-
-func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
-	attemptID, endpointsRaw, systemID, tokenFile string, oauth oauthCLIInput,
-	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
-	timersJSON, timersFile string,
-	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64,
-	derivation derivationCLIInput, artifacts artifactCLIInput, command []string) (attemptCLIInput, error) {
-	in := attemptCLIInput{attemptID: attemptID, endpointsRaw: endpointsRaw, systemID: systemID, tokenFile: tokenFile, oauth: oauth,
-		cpuMillis: cpuMillis, memoryBytes: memoryBytes, diskBytes: diskBytes, availableSlots: availableSlots, command: command, derivation: derivation, artifacts: artifacts}
-	policy, _, err := loadTimersPolicy(fs, stdin, timersJSON, timersFile,
-		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes)
-	if err != nil {
-		return in, err
-	}
-	in.policy = policy
-	if err := policy.Validate(); err != nil {
-		return in, err
-	}
-	hasOAuthURL := strings.TrimSpace(oauth.tokenURL) != "" || strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)) != ""
-	hasEnvToken := strings.TrimSpace(os.Getenv(auth.EnvAuthToken)) != ""
-	if endpointsRaw == "" || systemID == "" || (tokenFile == "" && !hasOAuthURL && !hasEnvToken) {
-		return in, fmt.Errorf("--node-endpoints, --system-id and one of --token-file, %s, or --oauth-token-url/%s are required", auth.EnvAuthToken, auth.EnvAuthTokenURL)
-	}
-	if err := validateDerivationInput(derivation); err != nil {
-		return in, err
-	}
-	if err := validateArtifactInput(artifacts); err != nil {
-		return in, err
-	}
-	return in, nil
-}
-
-func validateDerivationInput(in derivationCLIInput) error {
-	if err := validateDerivationMode(in); err != nil || !in.enabled {
-		return err
-	}
-	if err := validateDerivationRequiredFlags(in); err != nil {
-		return err
-	}
-	return validateDerivationTimeouts(in)
-}
-
-func validateDerivationMode(in derivationCLIInput) error {
-	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0 || in.toolchainProbeMS != 0
-	if !in.enabled && configured {
-		return fmt.Errorf("job derivation flags require --derive-job-command")
-	}
-	return nil
-}
-
-func validateDerivationRequiredFlags(in derivationCLIInput) error {
-	if in.workspaceRoot == "" || in.gitBaseURL == "" || in.execEnvAllow == "" || in.repoMaterializeMS == 0 || in.toolchainProbeMS == 0 {
-		return fmt.Errorf("--workspace-root, --git-base-url, --exec-env-allow, --repo-materialize-timeout-ms and --toolchain-probe-timeout-ms are required with --derive-job-command")
-	}
-	return nil
-}
-
-func validateDerivationTimeouts(in derivationCLIInput) error {
-	if in.repoMaterializeMS <= 0 || time.Duration(in.repoMaterializeMS)*time.Millisecond/time.Millisecond != time.Duration(in.repoMaterializeMS) {
-		return fmt.Errorf("--repo-materialize-timeout-ms must be positive")
-	}
-	if in.toolchainProbeMS <= 0 || time.Duration(in.toolchainProbeMS)*time.Millisecond/time.Millisecond != time.Duration(in.toolchainProbeMS) {
-		return fmt.Errorf("--toolchain-probe-timeout-ms must be positive")
-	}
-	return nil
 }
 
 func endpointsFromCSV(raw string) []string {
