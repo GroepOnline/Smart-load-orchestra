@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "31b0a321fb3056000d64093378550b173e2874fd",
-  "base_tree_sha": "de0ee2cb64326195bb5094b25a7439d1539d8413",
-  "diff_digest_sha256": "e5215bf2d609f52bbdaad13efa2e34b1ca300a3d411fc057dcd411a65da51fd3",
+  "base_sha": "2b9532c561b499534a59774e7aa530ee56c5fed1",
+  "base_tree_sha": "f0b2c325c0d1de8697c8eae57430331b8e74ef64",
+  "diff_digest_sha256": "3d097763fc3833efe164d192fbc8b92d8664a36f689847064cc37ad430687d44",
   "checks": [
     "verify-gate"
   ],
@@ -25,7 +25,7 @@
     {
       "path": "cmd/chef-server/config.go",
       "status": "M",
-      "sha256": "f8f0aa141cb69456a6a49b85462e8c95a6e3168934c12d2e0eac6f73b0a725f0"
+      "sha256": "4cde0852f2a907ec95008563571098f462920665cd2c4f86093d0527de45f866"
     },
     {
       "path": "cmd/chef-server/config_test.go",
@@ -70,7 +70,7 @@
     {
       "path": "internal/redisstore/cluster_retry_test.go",
       "status": "A",
-      "sha256": "a1066e00fafa6ca28d14c0cba955d8d599befb432594241fd74487c3696b5085"
+      "sha256": "53717f9ef13e9eecff6addf48a705a370292107c16e328f1e55673b67fc0afa3"
     },
     {
       "path": "internal/redisstore/control_pin.go",
@@ -80,22 +80,22 @@
     {
       "path": "internal/redisstore/durability.go",
       "status": "M",
-      "sha256": "db741e8b4571dad72cd3a08cf8ac03676e897642c43f1ab133f4e36ef8cca31c"
+      "sha256": "f0ebf97799dbaa5cee7758202df3ad6354dced8c5ad725c45f7d6dd25bcf94ed"
     },
     {
       "path": "internal/redisstore/durability_test.go",
       "status": "M",
-      "sha256": "78e6c5c02ffad1b9c097fbb4fba8d1b86c7da6d28eadf159407a326792449cdc"
+      "sha256": "17bfe1fb0e5a02b3365e42b446bdf4bf265d00118d59a105f6b6d389f0595a5c"
     },
     {
       "path": "internal/redisstore/fake_test.go",
       "status": "M",
-      "sha256": "b11b046e2aa9acdf864f128bd71313026f36bb9e79ac2b6ee7f286e7bc52a7c7"
+      "sha256": "377847bb9a29bfda8bdec5b8ffb7a66bb120c77ae965a834d5715db8a12ed6ad"
     },
     {
       "path": "internal/redisstore/job_concurrency_migration.go",
       "status": "M",
-      "sha256": "292125ce215093fd30cffc4034af3127343f9179c3a76e7c9712bb205ac22771"
+      "sha256": "b6dd821059dad3553559a95e229c5fe592d94a711771e3d8e78da124c8aa6daa"
     },
     {
       "path": "internal/redisstore/outbox_store_test.go",
@@ -115,7 +115,7 @@
     {
       "path": "internal/telemetryapi/service_test.go",
       "status": "M",
-      "sha256": "60819fb6cb545d80fe0c3a3bfaa488ba185c145c9bc087a8c04d36e079fbd00e"
+      "sha256": "295a8958e963a236137419910d84ad6b0ef5c3833b47ffcfb87eb9c833e45217"
     },
     {
       "path": "internal/valkeyboot/valkeyboot.go",
