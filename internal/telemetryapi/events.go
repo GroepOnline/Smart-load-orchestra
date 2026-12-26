@@ -53,16 +53,6 @@ func (s *Service) ValidateEventFilter(filter EventFilter) error {
 	return err
 }
 
-func eventCursor(items []telemetryhttp.Event, fallback *string) string {
-	if len(items) != 0 {
-		return items[len(items)-1].Id
-	}
-	if fallback != nil {
-		return *fallback
-	}
-	return ""
-}
-
 func optionalCursor(cursor string) *string {
 	if cursor == "" {
 		return nil
@@ -203,10 +193,7 @@ func (f *sseStreamFilter) matches(ev rawEvent) bool {
 	if f.eventType != "" && ev.Type != f.eventType {
 		return false
 	}
-	if f.jobID != "" && ev.JobID != f.jobID {
-		return false
-	}
-	return true
+	return f.jobID == "" || ev.JobID == f.jobID
 }
 
 func (f *sseStreamFilter) done() bool {

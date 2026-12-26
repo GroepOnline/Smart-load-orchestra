@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "f04f000461b5ad102c24ffa2cb20c24c7fd673a8",
   "base_tree_sha": "bf686ade7991f7da274cee7bf038955b1a8d10d3",
-  "diff_digest_sha256": "326c057b5bbffc86b33777f02578287334043b0f1217562858affd7dd654236d",
+  "diff_digest_sha256": "97f7c31ca9949273b21fc2268324cc66b5eb75f4670166599e98ae0b019bf507",
   "checks": [
     "verify-gate"
   ],
@@ -35,7 +35,7 @@
     {
       "path": "internal/telemetryapi/events.go",
       "status": "M",
-      "sha256": "cdcdae4f116e89a5cbf9c3654209a423589ba9cd3f16fdb646da0dfb0f81d196"
+      "sha256": "16750db07c1383ac4b3f9492ffa80c8c685645702c8c21ca2e688d463551d846"
     },
     {
       "path": "internal/telemetryapi/http.go",
