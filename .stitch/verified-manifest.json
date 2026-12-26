@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "857a7f3cdcf8c68226f9ed9e7654dfbabf000181",
-  "base_tree_sha": "68628fd7b0953cadd065da94d3ac07b0c3e36a27",
-  "diff_digest_sha256": "41b4fdebc830c93349b317991c1bce890276da67388aa69e389cf9e1400e7f30",
+  "base_sha": "2523ba22b3a058c8613ed244745a0029e21be619",
+  "base_tree_sha": "36daaab173ad7f936cb6cc963e758110febe5c1d",
+  "diff_digest_sha256": "096469ac318bf0450381d925e8ad09966e134b3e4932cb831ee318ede4156f05",
   "checks": [
     "verify-gate"
   ],
@@ -555,7 +555,7 @@
     {
       "path": "internal/telemetryapi/events_audit.go",
       "status": "A",
-      "sha256": "1a7c1fbfd64976ebbd175363b8fd82bf034752334a560123a22b32407d7072f5"
+      "sha256": "46a541d93f558a780ecc3ab0326609abcc8ad7bc3686e9b2509477111179bd96"
     },
     {
       "path": "internal/telemetryapi/read_model.go",
