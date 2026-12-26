@@ -518,6 +518,102 @@ func BenchmarkCancelPullRequestJobs_10kTerminalJobs(b *testing.B) {
 	b.ReportMetric(float64(totalCmds)/float64(b.N), "rpcs/op")
 }
 
+func seedPullRequestCancellationBenchJobs(tb testing.TB, env *jobIndexE2EEnv, repoID, pullNum int64, activeCount, staleCount, iter int) {
+	tb.Helper()
+	ctx := context.Background()
+	idxKey, err := redisstore.EntityIndexKey(domain.KindJob)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	prKey, err := redisstore.JobPullRequestIndexKey(repoID, pullNum)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	now := env.clock.Now().UTC()
+	pipe := env.client.Pipeline()
+	for i := 0; i < activeCount; i++ {
+		id := fmt.Sprintf("job_01J0000000000000%04dA%05d", iter%10000, i)
+		entKey, err := redisstore.EntitySlotKey(domain.KindJob, id)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		job := e2ePRConcurrencyJob(env, fmt.Sprintf("bench-pr-active-%d-%d", iter, i), repoID, int(pullNum), "")
+		job.Envelope = domain.Envelope{
+			ID:            id,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}
+		job.State = domain.JobQueued
+		job.Impact.SourceEvent.Concurrency = nil
+		raw, err := json.Marshal(job)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		pipe.HSet(ctx, entKey, "rev", "1", "payload", string(raw), "lifecycle", "0")
+		pipe.ZAdd(ctx, idxKey, redis.Z{Score: 0, Member: id})
+		pipe.ZAdd(ctx, prKey, redis.Z{Score: 0, Member: id})
+	}
+	for i := 0; i < staleCount; i++ {
+		id := fmt.Sprintf("job_01J0000000000000%04dS%05d", iter%10000, i)
+		if i%2 == 0 {
+			entKey, err := redisstore.EntitySlotKey(domain.KindJob, id)
+			if err != nil {
+				tb.Fatal(err)
+			}
+			job := e2ePRConcurrencyJob(env, fmt.Sprintf("bench-pr-stale-%d-%d", iter, i), repoID, int(pullNum), "")
+			job.Envelope = domain.Envelope{
+				ID:            id,
+				SchemaVersion: domain.SchemaV1,
+				Revision:      2,
+				CreatedAt:     now,
+				UpdatedAt:     now,
+			}
+			job.State = domain.JobSucceeded
+			job.Impact.SourceEvent.Concurrency = nil
+			raw, err := json.Marshal(job)
+			if err != nil {
+				tb.Fatal(err)
+			}
+			pipe.HSet(ctx, entKey, "rev", "2", "payload", string(raw), "lifecycle", "1")
+			pipe.ZAdd(ctx, idxKey, redis.Z{Score: 0, Member: id})
+		}
+		pipe.ZAdd(ctx, prKey, redis.Z{Score: 0, Member: id})
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		tb.Fatal(err)
+	}
+}
+
+func BenchmarkCancelPullRequestJobs_100Active100Stale(b *testing.B) {
+	env := setupJobIndexE2E(b)
+	ctx := context.Background()
+	const repoID = int64(1001)
+
+	var totalCmds int64
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		b.StopTimer()
+		pullNum := int64(100 + i)
+		seedPullRequestCancellationBenchJobs(b, env, repoID, pullNum, 100, 100, i)
+		startCmds := env.cmds.Load()
+		b.StartTimer()
+
+		report, err := env.svc.CancelPullRequestJobs(ctx, repoID, pullNum)
+		if err != nil {
+			b.Fatal(err)
+		}
+
+		b.StopTimer()
+		totalCmds += env.cmds.Load() - startCmds
+		if report.Scanned != 200 || report.Matched != 100 || report.Cancelled != 100 {
+			b.Fatalf("unexpected report: %+v", report)
+		}
+	}
+	b.ReportMetric(float64(totalCmds)/float64(b.N), "rpcs/op")
+}
+
 func BenchmarkCreateJobDedupe_10kTerminalJobs(b *testing.B) {
 	env := setupJobIndexE2E(b)
 	ctx := context.Background()
