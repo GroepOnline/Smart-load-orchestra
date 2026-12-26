@@ -53,14 +53,6 @@ func (s *Service) syncDeletedRuleProjection(ctx context.Context, prev domain.Rul
 	return s.syncRulePoolProjection(ctx, prev.ID, prev.PoolID, "")
 }
 
-func (s *Service) replaySystemPutJournal(ctx context.Context, journal entityMutationJournal) error {
-	var next domain.System
-	if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
-		return fmt.Errorf("control: decode journaled system %q: %w", journal.EntityID, err)
-	}
-	return s.syncSystemProjection(ctx, bundleExistingPoolID(journal.PreviousPayload), next)
-}
-
 func (s *Service) replayRulePutJournal(ctx context.Context, journal entityMutationJournal, current bool) error {
 	var next domain.Rule
 	if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {

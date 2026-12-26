@@ -444,3 +444,64 @@ func TestValidateBootstrapRequiresDirectoryAndPlatformPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestJobHelpAndEmptyArgs(t *testing.T) {
+	isolateEnv(t)
+
+	for _, args := range [][]string{
+		{"job", "help"},
+		{"job", "-h"},
+		{"job", "--help"},
+		{"job", "--endpoint", "http://127.0.0.1:1", "--help"},
+		{"job", "--endpoint=http://127.0.0.1:1", "-h"},
+		{"job", "--endpoint", "http://127.0.0.1:1", "help"},
+	} {
+		out, errOut, err := runCLI(t, args, "")
+		if err != nil {
+			t.Errorf("%v = %v; want nil", args, err)
+			continue
+		}
+		if errOut != "" {
+			t.Errorf("%v stderr = %q; want empty", args, errOut)
+		}
+		for _, want := range []string{
+			"chef-cli job <jobId>",
+			"chef-cli job list",
+			"chef-cli job cancel",
+			"chef-cli job retry",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v stdout missing %q:\n%s", args, want, out)
+			}
+		}
+	}
+
+	if out, errOut, err := runCLI(t, []string{"job"}, ""); err == nil || out != "" || !strings.Contains(errOut, "chef-cli job list") {
+		t.Fatalf("job (no args) = out:%q stderr:%q err:%v; want usage on stderr and error", out, errOut, err)
+	}
+
+	for _, args := range [][]string{
+		{"job", "list", "--help"},
+		{"job", "cancel", "-h"},
+		{"job", "retry", "-h"},
+	} {
+		if _, _, err := runCLI(t, args, ""); err != nil {
+			t.Errorf("%v = %v; want nil", args, err)
+		}
+	}
+
+	// "--" allows inspecting a job whose ID is "help" without triggering command help.
+	var gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"help"}`)
+	}))
+	defer server.Close()
+	if _, _, err := runCLI(t, []string{"job", "--endpoint", server.URL, "--", "help"}, ""); err != nil {
+		t.Fatalf("job -- help: %v", err)
+	}
+	if gotPath != "/v1/control/jobs/help" {
+		t.Fatalf("job -- help path = %q; want /v1/control/jobs/help", gotPath)
+	}
+}

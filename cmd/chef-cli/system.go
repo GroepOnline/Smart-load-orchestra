@@ -57,12 +57,33 @@ func extractSystemAction(args []string) (string, []string, bool) {
 	return "", nil, false
 }
 
+func systemUsage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  chef-cli system <systemId> [--endpoint <url>]
+  chef-cli system list [--cursor <cursor>] [--endpoint <url>]
+  chef-cli system pause <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system resume <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system drain <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system test <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system approve <systemId> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system reject <systemId> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
+`)
+}
+
 func systemCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		systemUsage(stderr)
+		return fmt.Errorf("system requires a subcommand or system id")
+	}
 	if action, remaining, ok := extractSystemAction(args); ok {
 		if action == "list" {
 			return systemListCmd(ctx, remaining, stdout, stderr)
 		}
 		return systemActionCmd(ctx, action, remaining, stdout, stderr)
+	}
+	if hasCommandHelpArg(args, systemFlagTakesValue) {
+		systemUsage(stdout)
+		return nil
 	}
 	return idGetCmd("system", "/v1/control/systems/{id}")(ctx, args, stdin, stdout, stderr)
 }
@@ -157,8 +178,22 @@ func parseSystemActionIfMatch(action string, ifMatch *string) (string, error) {
 	return normalizeIfMatch(*ifMatch)
 }
 
-func withGeneratedKeyHint(err error, key string, generated bool) error {
-	if err == nil || !generated {
+func withGeneratedKeyHint(err error, key string, generated, dryRun bool) error {
+	if err == nil || !generated || dryRun {
+		return err
+	}
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		if statusErr.statusCode == http.StatusTooManyRequests || statusErr.statusCode >= http.StatusInternalServerError {
+			return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
+		}
+		return err
+	}
+	return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
+}
+
+func withCommittedWriteKeyHint(err error, key string, generated, dryRun bool) error {
+	if err == nil || !generated || dryRun {
 		return err
 	}
 	return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
@@ -178,14 +213,14 @@ func systemActionCmd(ctx context.Context, action string, args []string, stdout, 
 	}
 	res, err := apiDo(ctx, http.MethodPost, req.endpoint+req.path, nil, hdr, false)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}
 	body, err := readBody(res)
 	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, req.path, res, body), req.idempotencyKey, req.generatedKey)
+		return withGeneratedKeyHint(responseError(http.MethodPost, req.path, res, body), req.idempotencyKey, req.generatedKey, false)
 	}
-	return withGeneratedKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey)
+	return withCommittedWriteKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey, false)
 }
