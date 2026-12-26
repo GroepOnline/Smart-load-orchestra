@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"crypto"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -94,6 +93,12 @@ type OAuthTokenSourceConfig struct {
 	// PrivateKeyPEM is optional PEM-encoded PKCS#8 or EC private key material
 	// parsed when PrivateKey is nil.
 	PrivateKeyPEM []byte
+	// DPoPKey is an optional ES256 (P-256) or EdDSA (Ed25519) signing key used
+	// to bind issued tokens via RFC 9449 DPoP proof headers.
+	DPoPKey crypto.Signer
+	// DPoPKeyPEM is optional PEM-encoded PKCS#8 or EC private key material
+	// parsed when DPoPKey is nil.
+	DPoPKeyPEM []byte
 	// KeyID is an optional JWS "kid" header included in private_key_jwt
 	// assertions.
 	KeyID string
@@ -144,6 +149,7 @@ type OAuthTokenSource struct {
 	clientSecretAuthMethod string
 	basicAuthHeader        string
 	signer                 crypto.Signer
+	dpopSigner             crypto.Signer
 	keyID                  string
 	audience               string
 	assertionTTL           time.Duration
@@ -157,11 +163,13 @@ type OAuthTokenSource struct {
 	rng                    io.Reader
 	staticSecrets          []string
 
-	mu           sync.Mutex
-	cachedToken  string
-	refreshAt    time.Time
-	inFlight     *tokenFlight
-	recentTokens []string
+	mu                         sync.Mutex
+	cachedToken                string
+	cachedTokenType, dpopNonce string
+	resourceDPoPNonces         map[string]string
+	refreshAt                  time.Time
+	inFlight                   *tokenFlight
+	recentTokens               []string
 }
 
 // NewOAuthTokenSource validates cfg and constructs an OAuthTokenSource.
@@ -173,6 +181,10 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 		return nil, errors.New("auth: oauth token source requires client_id")
 	}
 	authMethod, signer, secretMethod, err := resolveTokenAuthConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	dpopSigner, err := resolveDPoPSigner(cfg.DPoPKey, cfg.DPoPKeyPEM)
 	if err != nil {
 		return nil, err
 	}
@@ -196,10 +208,7 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 	if clock == nil {
 		clock = time.Now
 	}
-	rng := cfg.Rand
-	if rng == nil {
-		rng = rand.Reader
-	}
+	rng := syncRandReader(cfg.Rand)
 	aud := strings.TrimSpace(cfg.Audience)
 	if aud == "" {
 		aud = cfg.TokenURL
@@ -211,6 +220,7 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 		clientSecret:           cfg.ClientSecret,
 		clientSecretAuthMethod: secretMethod,
 		signer:                 signer,
+		dpopSigner:             dpopSigner,
 		keyID:                  strings.TrimSpace(cfg.KeyID),
 		audience:               aud,
 		assertionTTL:           assertionTTL,
@@ -223,7 +233,7 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 		clock:                  clock,
 		rng:                    rng,
 	}
-	src.initStaticSecrets(cfg.PrivateKeyPEM)
+	src.initStaticSecrets(cfg.PrivateKeyPEM, cfg.DPoPKeyPEM)
 	return src, nil
 }
 
@@ -336,7 +346,7 @@ func resolveTokenHTTPClient(cfg OAuthTokenSourceConfig) (Doer, error) {
 	return hc, nil
 }
 
-func (s *OAuthTokenSource) initStaticSecrets(pemBytes []byte) {
+func (s *OAuthTokenSource) initStaticSecrets(pemBytes ...[]byte) {
 	if s.clientSecret != "" {
 		s.staticSecrets = append(s.staticSecrets, s.clientSecret, url.QueryEscape(s.clientSecret))
 		if s.clientSecretAuthMethod == IntrospectAuthMethodBasic {
@@ -344,7 +354,9 @@ func (s *OAuthTokenSource) initStaticSecrets(pemBytes []byte) {
 			s.staticSecrets = append(s.staticSecrets, s.basicAuthHeader, strings.TrimPrefix(s.basicAuthHeader, "Basic "))
 		}
 	}
-	if trimmed := strings.TrimSpace(string(pemBytes)); trimmed != "" {
-		s.staticSecrets = append(s.staticSecrets, trimmed)
+	for _, raw := range pemBytes {
+		if trimmed := strings.TrimSpace(string(raw)); trimmed != "" {
+			s.staticSecrets = append(s.staticSecrets, trimmed)
+		}
 	}
 }
