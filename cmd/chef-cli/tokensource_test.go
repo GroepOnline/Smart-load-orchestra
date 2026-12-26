@@ -2,9 +2,16 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -82,5 +89,75 @@ func TestRedactCredentialWithPreservesUnrelatedRedactedText(t *testing.T) {
 	}
 	if got := redactCredentialWith(oauthTS, "leak oauth-secret-val here", ""); got != "leak [REDACTED] here" {
 		t.Fatalf("matched oauth secret: got %q; want %q", got, "leak [REDACTED] here")
+	}
+}
+
+func writeTempCLIKeyPEM(t *testing.T, name string) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jkt, err := auth.JWKThumbprint(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path, jkt
+}
+
+func TestCLITokenSourceInvalidatesCacheOnDPoPKeyFileChange(t *testing.T) {
+	key1Path, wantJKT1 := writeTempCLIKeyPEM(t, "dpop-1.pem")
+	key2Path, wantJKT2 := writeTempCLIKeyPEM(t, "dpop-2.pem")
+
+	t.Setenv(envAuthToken, "")
+	t.Setenv(auth.EnvAuthTokenURL, "https://auth.example.invalid/oauth/token")
+	t.Setenv(auth.EnvAuthClientID, "svc-cli")
+	t.Setenv(auth.EnvAuthClientSecret, "cli-secret")
+	t.Setenv(auth.EnvAuthClientSecretFile, "")
+	t.Setenv(auth.EnvAuthPrivateKeyFile, "")
+	t.Setenv(auth.EnvAuthDPoPKeyFile, "")
+
+	ts0, err := cliTokenSource(t.Context())
+	if err != nil {
+		t.Fatalf("cliTokenSource without DPoP: %v", err)
+	}
+	if oauthTS, ok := ts0.(*auth.OAuthTokenSource); !ok {
+		t.Fatalf("expected *auth.OAuthTokenSource, got %T", ts0)
+	} else if _, err := oauthTS.DPoPThumbprint(); err == nil {
+		t.Fatal("expected error when DPoP key is unset")
+	}
+
+	t.Setenv(auth.EnvAuthDPoPKeyFile, key1Path)
+	ts1, err := cliTokenSource(t.Context())
+	if err != nil {
+		t.Fatalf("cliTokenSource with key1: %v", err)
+	}
+	if ts1 == ts0 {
+		t.Fatal("expected cache invalidation when CHEF_AUTH_DPOP_KEY_FILE is set")
+	}
+	jkt1, err := ts1.(*auth.OAuthTokenSource).DPoPThumbprint()
+	if err != nil || jkt1 != wantJKT1 {
+		t.Fatalf("key1 thumbprint = %q (err=%v), want %q", jkt1, err, wantJKT1)
+	}
+
+	t.Setenv(auth.EnvAuthDPoPKeyFile, key2Path)
+	ts2, err := cliTokenSource(t.Context())
+	if err != nil {
+		t.Fatalf("cliTokenSource with key2: %v", err)
+	}
+	if ts2 == ts1 {
+		t.Fatal("expected cache invalidation when CHEF_AUTH_DPOP_KEY_FILE changes")
+	}
+	jkt2, err := ts2.(*auth.OAuthTokenSource).DPoPThumbprint()
+	if err != nil || jkt2 != wantJKT2 {
+		t.Fatalf("key2 thumbprint = %q (err=%v), want %q", jkt2, err, wantJKT2)
 	}
 }

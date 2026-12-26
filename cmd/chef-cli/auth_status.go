@@ -17,9 +17,9 @@ import (
 )
 
 type cliTokenCacheKey struct {
-	kind                                                                            string
-	tokenURL, clientID, secret, secretFile, keyFile, keyID, method, resource, scope string
-	helper, endpoint, issuer, storeMode, storeFile                                  string
+	kind                                                                                         string
+	tokenURL, clientID, secret, secretFile, keyFile, keyID, dpopKeyFile, method, resource, scope string
+	helper, endpoint, issuer, storeMode, storeFile                                               string
 }
 
 var (
@@ -55,16 +55,17 @@ func cliTokenSource(ctx context.Context) (auth.TokenSource, error) {
 
 func cliOAuthTokenSource(tokenURL string) (auth.TokenSource, error) {
 	key := cliTokenCacheKey{
-		kind:       "oauth",
-		tokenURL:   tokenURL,
-		clientID:   os.Getenv(auth.EnvAuthClientID),
-		secret:     os.Getenv(auth.EnvAuthClientSecret),
-		secretFile: os.Getenv(auth.EnvAuthClientSecretFile),
-		keyFile:    os.Getenv(auth.EnvAuthPrivateKeyFile),
-		keyID:      os.Getenv(auth.EnvAuthPrivateKeyID),
-		method:     os.Getenv(auth.EnvAuthMethod),
-		resource:   os.Getenv(auth.EnvAuthResource),
-		scope:      os.Getenv(auth.EnvAuthScope),
+		kind:        "oauth",
+		tokenURL:    tokenURL,
+		clientID:    os.Getenv(auth.EnvAuthClientID),
+		secret:      os.Getenv(auth.EnvAuthClientSecret),
+		secretFile:  os.Getenv(auth.EnvAuthClientSecretFile),
+		keyFile:     os.Getenv(auth.EnvAuthPrivateKeyFile),
+		keyID:       os.Getenv(auth.EnvAuthPrivateKeyID),
+		dpopKeyFile: os.Getenv(auth.EnvAuthDPoPKeyFile),
+		method:      os.Getenv(auth.EnvAuthMethod),
+		resource:    os.Getenv(auth.EnvAuthResource),
+		scope:       os.Getenv(auth.EnvAuthScope),
 	}
 	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
 		return auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
