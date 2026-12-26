@@ -60,6 +60,34 @@ func (s *EntityStore) CreateTenantQuota(ctx context.Context, payload json.RawMes
 	return translateControl(err)
 }
 
+func tenantQuotaJournalKeys(id string) ([]string, error) {
+	entKey, err := EntitySlotKey(domain.KindTenantQuota, id)
+	if err != nil {
+		return nil, err
+	}
+	idxKey, err := EntityIndexKey(domain.KindTenantQuota)
+	if err != nil {
+		return nil, err
+	}
+	itemsKey, err := EntityOutboxItemsKey(domain.KindTenantQuota)
+	if err != nil {
+		return nil, err
+	}
+	pendingKey, err := EntityOutboxPendingKey(domain.KindTenantQuota)
+	if err != nil {
+		return nil, err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(domain.KindTenantQuota)
+	if err != nil {
+		return nil, err
+	}
+	metaKey, err := EntityOutboxMetaKey(domain.KindTenantQuota)
+	if err != nil {
+		return nil, err
+	}
+	return []string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey}, nil
+}
+
 // SaveTenantQuotaWithJournal atomically updates a TenantQuota entity under
 // If-Match CAS, updates its same-slot tenant secondary index, and appends its
 // mutation journal.
@@ -85,27 +113,7 @@ func (s *EntityStore) SaveTenantQuotaWithJournal(
 	if err != nil {
 		return 0, err
 	}
-	entKey, err := EntitySlotKey(domain.KindTenantQuota, id)
-	if err != nil {
-		return 0, err
-	}
-	idxKey, err := EntityIndexKey(domain.KindTenantQuota)
-	if err != nil {
-		return 0, err
-	}
-	itemsKey, err := EntityOutboxItemsKey(domain.KindTenantQuota)
-	if err != nil {
-		return 0, err
-	}
-	pendingKey, err := EntityOutboxPendingKey(domain.KindTenantQuota)
-	if err != nil {
-		return 0, err
-	}
-	expiresKey, err := EntityOutboxExpiresKey(domain.KindTenantQuota)
-	if err != nil {
-		return 0, err
-	}
-	metaKey, err := EntityOutboxMetaKey(domain.KindTenantQuota)
+	baseKeys, err := tenantQuotaJournalKeys(id)
 	if err != nil {
 		return 0, err
 	}
@@ -121,8 +129,9 @@ func (s *EntityStore) SaveTenantQuotaWithJournal(
 	if err != nil {
 		return 0, err
 	}
+	keys := append(baseKeys, prevIdxKey, nextIdxKey)
 	reply, err := s.pin.Run(ctx, ControlTenantQuotaSaveJournal,
-		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, prevIdxKey, nextIdxKey},
+		keys,
 		[]any{s.nowMs(), id, ifMatch, string(stamped), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
 		s.writePin)
 	if err != nil {
@@ -149,27 +158,7 @@ func (s *EntityStore) RemoveTenantQuotaWithJournal(
 	if mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
 		return ErrBadInput
 	}
-	entKey, err := EntitySlotKey(domain.KindTenantQuota, id)
-	if err != nil {
-		return err
-	}
-	idxKey, err := EntityIndexKey(domain.KindTenantQuota)
-	if err != nil {
-		return err
-	}
-	itemsKey, err := EntityOutboxItemsKey(domain.KindTenantQuota)
-	if err != nil {
-		return err
-	}
-	pendingKey, err := EntityOutboxPendingKey(domain.KindTenantQuota)
-	if err != nil {
-		return err
-	}
-	expiresKey, err := EntityOutboxExpiresKey(domain.KindTenantQuota)
-	if err != nil {
-		return err
-	}
-	metaKey, err := EntityOutboxMetaKey(domain.KindTenantQuota)
+	baseKeys, err := tenantQuotaJournalKeys(id)
 	if err != nil {
 		return err
 	}
@@ -177,8 +166,9 @@ func (s *EntityStore) RemoveTenantQuotaWithJournal(
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
+	keys := append(baseKeys, prevIdxKey)
 	_, err = s.pin.Run(ctx, ControlTenantQuotaRemoveJournal,
-		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, prevIdxKey},
+		keys,
 		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
 		s.writePin)
 	return translateControl(err)

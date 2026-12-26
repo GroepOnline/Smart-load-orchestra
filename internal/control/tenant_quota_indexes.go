@@ -130,29 +130,38 @@ func (s *Service) PutTenantQuota(ctx context.Context, id string, opts MutateOpti
 	return executeTenantQuotaPutMutation(ctx, s, id, pre.revision, curRev, prevRaw, raw, mutationID, lifecycle, prev, q)
 }
 
-func (s *Service) DeleteTenantQuota(ctx context.Context, id string, opts MutateOptions) error {
-	if err := domain.ValidateEntityID(domain.KindTenantQuota, id); err != nil {
+func deleteEntityWithCustomMutation[T any](
+	ctx context.Context,
+	s *Service,
+	kind domain.EntityKind,
+	id string,
+	opts MutateOptions,
+	execute func(ctx context.Context, s *Service, id string, ifMatch, curRev int64, prevRaw json.RawMessage, mutationID, lifecycle string, prev T) error,
+) error {
+	if err := domain.ValidateEntityID(kind, id); err != nil {
 		return badRequest(err.Error(), err)
 	}
 	pre, err := parsePrecondition(opts.Precondition, false)
 	if err != nil {
 		return err
 	}
-	mutationID, err := mutationEventID(opts, "delete", domain.KindTenantQuota, id, pre.revision, struct{}{})
+	mutationID, err := mutationEventID(opts, "delete", kind, id, pre.revision, struct{}{})
 	if err != nil {
 		return err
 	}
-	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, domain.KindTenantQuota, id)
+	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, kind, id)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) && !opts.DryRun {
-			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindTenantQuota, id, mutationID, nil); ok || recErr != nil {
+			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, nil); ok || recErr != nil {
 				return recErr
 			}
+			// See deleteEntity: once no journal is retained, keep the documented
+			// 404 rather than an undocumented 409 for an absent entity.
 		}
 		return translateError(err)
 	}
 	if !opts.DryRun {
-		if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindTenantQuota, id, mutationID, nil); ok || recErr != nil {
+		if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, nil); ok || recErr != nil {
 			return recErr
 		}
 	}
@@ -162,11 +171,15 @@ func (s *Service) DeleteTenantQuota(ctx context.Context, id string, opts MutateO
 	if opts.DryRun {
 		return nil
 	}
-	var prev domain.TenantQuota
+	var prev T
 	if err := json.Unmarshal(prevRaw, &prev); err != nil {
-		return fmt.Errorf("control: decode existing tenant-quota %q: %w", id, err)
+		return fmt.Errorf("control: decode existing %s %q: %w", kind, id, err)
 	}
-	return executeTenantQuotaDeleteMutation(ctx, s, id, pre.revision, curRev, prevRaw, mutationID, lifecycle, prev)
+	return execute(ctx, s, id, pre.revision, curRev, prevRaw, mutationID, lifecycle, prev)
+}
+
+func (s *Service) DeleteTenantQuota(ctx context.Context, id string, opts MutateOptions) error {
+	return deleteEntityWithCustomMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, opts, executeTenantQuotaDeleteMutation)
 }
 
 func executeTenantQuotaPutMutation(

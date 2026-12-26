@@ -18,7 +18,7 @@
     "internal/auth/tokensource.go": 661,
     "internal/bootstrap/import.go": 596,
     "internal/control/crud.go": 527,
-    "internal/control/jobs.go": 947,
+    "internal/control/jobs.go": 910,
     "internal/control/rules.go": 598,
     "internal/control/systems.go": 522,
     "internal/evidencepublish/httpapi.go": 548,
