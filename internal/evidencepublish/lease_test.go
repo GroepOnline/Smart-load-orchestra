@@ -217,10 +217,106 @@ func TestSingletonLeaseRunIgnoresRenewalAbortedByShutdown(t *testing.T) {
 		<-client.renewStarted
 		return nil
 	}); err != nil {
-		t.Fatalf("renewal aborted by shutdown reported as failure: %v", err)
+		t.Fatalf("in-flight renewal during shutdown reported as failure: %v", err)
 	}
-	if len(client.releases) != 1 || client.releases[0].etag != `"rev-1"` {
-		t.Fatalf("releases=%#v", client.releases)
+	if len(client.releases) != 1 || client.releases[0].etag != `"rev-2"` {
+		t.Fatalf("releases=%#v, want rev-2 after draining in-flight renewal", client.releases)
+	}
+}
+
+func TestSingletonLeaseRunDrainsInFlightRenewalBeforeRelease(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		rev            int64
+		renewCommitted = make(chan struct{}, 1)
+		allowReply     = make(chan struct{})
+	)
+	now := time.Now().UTC()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/control/exclusive-leases/acquire":
+			mu.Lock()
+			rev = 1
+			mu.Unlock()
+			w.Header().Set("ETag", `"rev-1"`)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(domain.ExclusiveLease{
+				Envelope:   domain.Envelope{ID: "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1},
+				Key:        "worker:smart-ci-evidence:projection",
+				HolderID:   "projector-1",
+				FenceToken: 1,
+				ExpiresAt:  now.Add(2 * time.Second),
+			})
+		case "/v1/control/exclusive-leases/exl_01ARZ3NDEKTSV4RRFFQ69G5FAV/renew":
+			// Simulate Valkey committing rev 1 -> 2 before WAITAOF completes.
+			mu.Lock()
+			rev = 2
+			mu.Unlock()
+			select {
+			case renewCommitted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			case <-allowReply:
+			}
+			w.Header().Set("ETag", `"rev-2"`)
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(domain.ExclusiveLease{
+				Envelope:   domain.Envelope{ID: "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 2},
+				Key:        "worker:smart-ci-evidence:projection",
+				HolderID:   "projector-1",
+				FenceToken: 1,
+				ExpiresAt:  now.Add(4 * time.Second),
+			})
+		case "/v1/control/exclusive-leases/exl_01ARZ3NDEKTSV4RRFFQ69G5FAV/release":
+			mu.Lock()
+			cur := rev
+			mu.Unlock()
+			want := `"rev-1"`
+			if cur == 2 {
+				want = `"rev-2"`
+			}
+			if got := r.Header.Get("If-Match"); got != want {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				_, _ = w.Write([]byte(`{"type":"about:blank","title":"Precondition Failed","status":412,"detail":"revision mismatch: expected 2, got 1","code":"ERR_PRECONDITION_FAILED"}`))
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewAPIClient(server.URL, "test-token", "test", 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := SingletonLeaseConfig{
+		Key:           "worker:smart-ci-evidence:projection",
+		HolderID:      "projector-1",
+		TTL:           2 * time.Second,
+		RenewInterval: time.Millisecond,
+	}
+	guard, err := AcquireSingletonLease(context.Background(), client, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = guard.Run(context.Background(), func(context.Context) error {
+		<-renewCommitted
+		// Let the server reply shortly after workload returns.
+		go func() {
+			time.Sleep(15 * time.Millisecond)
+			close(allowReply)
+		}()
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("guard.Run failed when renewal committed before shutdown: %v", err)
 	}
 }
 

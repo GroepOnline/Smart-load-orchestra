@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "f04f000461b5ad102c24ffa2cb20c24c7fd673a8",
   "base_tree_sha": "bf686ade7991f7da274cee7bf038955b1a8d10d3",
-  "diff_digest_sha256": "2e0eb5b75b653c9b1818a7049e5b00caffdf82a7bab7081a0fb94a1496f566f9",
+  "diff_digest_sha256": "36a820e84333ecf3b083e39b95d96796e59e608dc90ca8774c1b82887f0c63cb",
   "checks": [
     "verify-gate"
   ],
@@ -86,6 +86,16 @@
       "path": "internal/domain/impact.go",
       "status": "M",
       "sha256": "ed6b2f885fdae64bea36b6e883a49f3c0460912a67692e7e8c751ccd6370c409"
+    },
+    {
+      "path": "internal/evidencepublish/lease.go",
+      "status": "M",
+      "sha256": "f4d500c337de664fc2010a3b8613c764defb85f7f454e0591505b621baf81969"
+    },
+    {
+      "path": "internal/evidencepublish/lease_test.go",
+      "status": "M",
+      "sha256": "aa8e7bdc3b7cfd471dff6f71b27841131ec85876d112816500592b6965d7cea9"
     },
     {
       "path": "internal/ilb/types.go",
