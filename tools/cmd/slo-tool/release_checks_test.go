@@ -411,20 +411,8 @@ func TestVerifyClusterPostCleanupContract(t *testing.T) {
 
 	const wantStepName = "Prune exited testcontainers and dangling Docker state"
 	const wantIf = "always() && runner.environment == 'self-hosted'"
-	var cleanupScript string
-	for _, jobID := range []string{"verify-cluster", "verify-cluster-arm64"} {
-		steps := jobSteps(t, vJobs[jobID])
-		cleanupStep := findStep(t, steps, wantStepName)
-		if cleanupStep["if"] != wantIf {
-			t.Errorf("%s cleanup step if=%v, want %q", jobID, cleanupStep["if"], wantIf)
-		}
-		if cont, _ := cleanupStep["continue-on-error"].(bool); !cont {
-			t.Errorf("%s cleanup step must set continue-on-error: true", jobID)
-		}
-		cleanupScript, _ = cleanupStep["run"].(string)
-	}
 
-	runPostClusterCleanup := func(t *testing.T, withSiblingLease bool) []string {
+	runPostClusterCleanup := func(t *testing.T, script string, withSiblingLease bool) []string {
 		t.Helper()
 		tmp := t.TempDir()
 		cacheDir := filepath.Join(tmp, "cache")
@@ -450,7 +438,7 @@ func TestVerifyClusterPostCleanupContract(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(fakeBin, "docker"), []byte(dockerStub), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command("bash", "-euo", "pipefail", "-c", cleanupScript)
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", script)
 		cmd.Env = []string{
 			"PATH=" + fakeBin + ":/usr/bin:/bin",
 			"SLO_SHARED_CACHE_DIR=" + cacheDir,
@@ -467,31 +455,46 @@ func TestVerifyClusterPostCleanupContract(t *testing.T) {
 		return strings.Split(strings.TrimSpace(string(raw)), "\n")
 	}
 
-	t.Run("scopes-container-prune-to-testcontainers-with-sibling-lease", func(t *testing.T) {
-		t.Parallel()
-		got := runPostClusterCleanup(t, true)
-		want := []string{
-			"info",
-			"container prune -f --filter label=org.testcontainers=true --filter until=60m",
-			"builder prune -f --filter until=60m",
+	for _, jobID := range []string{"verify-cluster", "verify-cluster-arm64"} {
+		steps := jobSteps(t, vJobs[jobID])
+		cleanupStep := findStep(t, steps, wantStepName)
+		if cleanupStep["if"] != wantIf {
+			t.Errorf("%s cleanup step if=%v, want %q", jobID, cleanupStep["if"], wantIf)
 		}
-		if !slices.Equal(got, want) {
-			t.Fatalf("post-cluster docker calls with sibling lease=%v, want %v", got, want)
+		if cont, _ := cleanupStep["continue-on-error"].(bool); !cont {
+			t.Errorf("%s cleanup step must set continue-on-error: true", jobID)
 		}
-	})
+		cleanupScript, _ := cleanupStep["run"].(string)
+		if strings.TrimSpace(cleanupScript) == "" {
+			t.Fatalf("%s cleanup step has empty run script", jobID)
+		}
 
-	t.Run("scopes-container-prune-to-testcontainers-without-sibling-lease", func(t *testing.T) {
-		t.Parallel()
-		got := runPostClusterCleanup(t, false)
-		want := []string{
-			"info",
-			"container prune -f --filter label=org.testcontainers=true",
-			"builder prune -f",
-		}
-		if !slices.Equal(got, want) {
-			t.Fatalf("post-cluster docker calls without sibling lease=%v, want %v", got, want)
-		}
-	})
+		t.Run(jobID+"/scopes-container-prune-to-testcontainers-with-sibling-lease", func(t *testing.T) {
+			t.Parallel()
+			got := runPostClusterCleanup(t, cleanupScript, true)
+			want := []string{
+				"info",
+				"container prune -f --filter label=org.testcontainers=true --filter until=60m",
+				"builder prune -f --filter until=60m",
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s post-cluster docker calls with sibling lease=%v, want %v", jobID, got, want)
+			}
+		})
+
+		t.Run(jobID+"/scopes-container-prune-to-testcontainers-without-sibling-lease", func(t *testing.T) {
+			t.Parallel()
+			got := runPostClusterCleanup(t, cleanupScript, false)
+			want := []string{
+				"info",
+				"container prune -f --filter label=org.testcontainers=true",
+				"builder prune -f",
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s post-cluster docker calls without sibling lease=%v, want %v", jobID, got, want)
+			}
+		})
+	}
 }
 
 func TestInstallToolingLintersVerifiesCachedArchives(t *testing.T) {
