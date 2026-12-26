@@ -114,13 +114,16 @@ func TestMutateRespectsBoundsAndPreservesSafetyLimits(t *testing.T) {
 	key[0] = 7
 	rng := rand.New(rand.NewChaCha8(key))
 
-	for range 30 {
+	for range 100 {
 		cand, desc, err := ilbopt.Mutate(base, rng, bounds, 0.5)
 		if err != nil {
 			t.Fatalf("Mutate failed: %v", err)
 		}
 		if desc == "" {
 			t.Fatal("expected non-empty mutation description")
+		}
+		if cand.PeakDecay < cand.EWMADecay {
+			t.Fatalf("mutation violated peak_decay >= ewma_decay: %v < %v", cand.PeakDecay, cand.EWMADecay)
 		}
 		if cand.PSILimits != base.PSILimits {
 			t.Fatalf("mutation altered PSILimits: got %+v want %+v", cand.PSILimits, base.PSILimits)
@@ -130,6 +133,17 @@ func TestMutateRespectsBoundsAndPreservesSafetyLimits(t *testing.T) {
 		}
 		if err := bounds.ValidatePolicy(cand); err != nil {
 			t.Fatalf("mutated policy violated bounds: %v", err)
+		}
+	}
+	equalDecay := base
+	equalDecay.PeakDecay = equalDecay.EWMADecay
+	for range 50 {
+		cand, _, err := ilbopt.Mutate(equalDecay, rng, bounds, 1.0)
+		if err != nil {
+			t.Fatalf("Mutate with equal decays failed: %v", err)
+		}
+		if cand.PeakDecay < cand.EWMADecay {
+			t.Fatalf("mutation violated peak_decay >= ewma_decay from equal base: %v < %v", cand.PeakDecay, cand.EWMADecay)
 		}
 	}
 }
@@ -151,6 +165,13 @@ func TestSearchBoundsValidationAndInitialPolicyCheck(t *testing.T) {
 	badNaN.Weight = ilbopt.FloatRange{Min: math.NaN(), Max: 2.0}
 	if err := badNaN.Validate(); err == nil {
 		t.Fatal("expected error for NaN bound")
+	}
+
+	badOrder := ilbopt.DefaultSearchBounds()
+	badOrder.EWMADecay = ilbopt.FloatRange{Min: 0.8, Max: 0.9}
+	badOrder.PeakDecay = ilbopt.FloatRange{Min: 0.5, Max: 0.7}
+	if err := badOrder.Validate(); err == nil {
+		t.Fatal("expected error when peak_decay max < ewma_decay min")
 	}
 
 	badLat := ilbopt.DefaultSearchBounds()

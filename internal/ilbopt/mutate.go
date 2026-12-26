@@ -84,6 +84,10 @@ func (b SearchBounds) Validate() error {
 			return err
 		}
 	}
+	if b.PeakDecay.Max < b.EWMADecay.Min {
+		return fmt.Errorf("bound peak_decay max (%v) must be >= ewma_decay min (%v)",
+			b.PeakDecay.Max, b.EWMADecay.Min)
+	}
 	if b.LatencySaturationMs.Min < 0 || b.LatencySaturationMs.Min > b.LatencySaturationMs.Max {
 		return fmt.Errorf("bound latency_saturation_ms must satisfy 0 <= min <= max, got [%d, %d]",
 			b.LatencySaturationMs.Min, b.LatencySaturationMs.Max)
@@ -144,14 +148,36 @@ func tunableParams() []paramMutator {
 		{
 			name: "ewma_decay",
 			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.EWMADecay = perturbFloat(p.EWMADecay, b.EWMADecay, rng, scale)
+				r := b.EWMADecay
+				if p.PeakDecay < r.Max {
+					r.Max = p.PeakDecay
+				}
+				next := perturbFloat(p.EWMADecay, r, rng, scale)
+				if next > p.PeakDecay {
+					next = p.PeakDecay
+				}
+				if next < b.EWMADecay.Min {
+					next = b.EWMADecay.Min
+				}
+				p.EWMADecay = next
 				return fmt.Sprintf("ewma_decay=%.4f", p.EWMADecay)
 			},
 		},
 		{
 			name: "peak_decay",
 			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.PeakDecay = perturbFloat(p.PeakDecay, b.PeakDecay, rng, scale)
+				r := b.PeakDecay
+				if p.EWMADecay > r.Min {
+					r.Min = p.EWMADecay
+				}
+				next := perturbFloat(p.PeakDecay, r, rng, scale)
+				if next < p.EWMADecay {
+					next = p.EWMADecay
+				}
+				if next > b.PeakDecay.Max {
+					next = b.PeakDecay.Max
+				}
+				p.PeakDecay = next
 				return fmt.Sprintf("peak_decay=%.4f", p.PeakDecay)
 			},
 		},

@@ -172,7 +172,21 @@ func TestRunOptimizeRejectsBenchmarkRegressionInvalidBaselineAndSupportsControlP
 
 	t.Run("control_plane_invariant_violations_rejected_without_writing_output", func(t *testing.T) {
 		dir := t.TempDir()
-		cpPath := filepath.Join("..", "..", "configs", "control-plane.json")
+		badPol := ilbsim.DefaultPolicy()
+		badPol.PSILimits.CPUAvg10 = 50_000_000
+		badPol.PSILimits.MemoryAvg10 = 50_000_000
+		badPol.PSILimits.IOAvg10 = 50_000_000
+		wrapped, err := json.Marshal(map[string]any{
+			"schema_version": 1,
+			"ilb":            toCanonicalPolicy(badPol),
+		})
+		if err != nil {
+			t.Fatalf("marshal wrapped violating policy failed: %v", err)
+		}
+		cpPath := filepath.Join(dir, "violating-cp.json")
+		if err := os.WriteFile(cpPath, wrapped, 0o600); err != nil {
+			t.Fatalf("write violating control-plane policy failed: %v", err)
+		}
 		outPath := filepath.Join(dir, "should-not-exist-cp.json")
 		var stdout, stderr bytes.Buffer
 		cfg, err := parseOptimizeFlags([]string{
@@ -185,7 +199,7 @@ func TestRunOptimizeRejectsBenchmarkRegressionInvalidBaselineAndSupportsControlP
 		}
 		err = runOptimizeWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500))
 		if err == nil || !strings.Contains(err.Error(), "simulation invariants failed") {
-			t.Fatalf("expected baseline invariant gate failure for control-plane.json, got %v", err)
+			t.Fatalf("expected baseline invariant gate failure for violating control-plane config, got %v", err)
 		}
 		if _, statErr := os.Stat(outPath); !os.IsNotExist(statErr) {
 			t.Fatalf("expected output policy not to be written on baseline invariant failure, stat err=%v", statErr)
@@ -193,22 +207,11 @@ func TestRunOptimizeRejectsBenchmarkRegressionInvalidBaselineAndSupportsControlP
 	})
 
 	t.Run("wrapped_control_plane_and_opt_config", func(t *testing.T) {
-		dir := t.TempDir()
-		wrappedPath := filepath.Join(dir, "wrapped-cp.json")
-		wrapped, err := json.Marshal(map[string]any{
-			"schema_version": 1,
-			"ilb":            toCanonicalPolicy(ilbsim.DefaultPolicy()),
-		})
-		if err != nil {
-			t.Fatalf("marshal wrapped policy failed: %v", err)
-		}
-		if err := os.WriteFile(wrappedPath, wrapped, 0o600); err != nil {
-			t.Fatalf("write wrapped policy failed: %v", err)
-		}
+		cpPath := filepath.Join("..", "..", "configs", "control-plane.json")
 		var stdout, stderr bytes.Buffer
 		optPath := filepath.Join("..", "..", "configs", "ilb-optimizer.json")
 		cfg, err := parseOptimizeFlags([]string{
-			"--policy", wrappedPath,
+			"--policy", cpPath,
 			"--opt-config", optPath,
 			"--iterations", "2",
 			"--seed", "1",
@@ -217,7 +220,7 @@ func TestRunOptimizeRejectsBenchmarkRegressionInvalidBaselineAndSupportsControlP
 			t.Fatalf("parseOptimizeFlags failed: %v", err)
 		}
 		if err := runOptimizeWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500)); err != nil {
-			t.Fatalf("runOptimizeWithDeps on wrapped control-plane config failed: %v", err)
+			t.Fatalf("runOptimizeWithDeps on configs/control-plane.json failed: %v", err)
 		}
 	})
 }
