@@ -15,20 +15,23 @@ import (
 
 type batchLoadSpyStore struct {
 	*memStore
-	spyMu            sync.Mutex
-	loadCalls        map[domain.EntityKind]int
-	jobsBatchCalls   int
-	sysBatchCalls    int
-	rulesBatchCalls  int
-	syncOrder        []string
-	offerOrder       []string
-	recordOrders     bool
-	failOfferBefore  string
-	failOfferErr     error
-	jobsBatchHook    func(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
-	systemsBatchHook func(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
-	rulesBatchHook   func(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
-	concurrencyHook  func(ctx context.Context, repositoryID int64, group string) (redisstore.JobConcurrencyState, error)
+	spyMu               sync.Mutex
+	loadCalls           map[domain.EntityKind]int
+	jobsBatchCalls      int
+	sysBatchCalls       int
+	rulesBatchCalls     int
+	dedupeListCalls     int
+	pruneDedupeCalls    int
+	syncOrder           []string
+	offerOrder          []string
+	recordOrders        bool
+	failOfferBefore     string
+	failOfferErr        error
+	jobsBatchHook       func(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	systemsBatchHook    func(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	rulesBatchHook      func(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	concurrencyHook     func(ctx context.Context, repositoryID int64, group string) (redisstore.JobConcurrencyState, error)
+	createAdmissionHook func(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error
 }
 
 func newBatchLoadSpyStore(clock domain.Clock) *batchLoadSpyStore {
@@ -45,6 +48,8 @@ func (s *batchLoadSpyStore) resetCounts() {
 	s.jobsBatchCalls = 0
 	s.sysBatchCalls = 0
 	s.rulesBatchCalls = 0
+	s.dedupeListCalls = 0
+	s.pruneDedupeCalls = 0
 	s.syncOrder = nil
 	s.offerOrder = nil
 }
@@ -97,6 +102,30 @@ func (s *batchLoadSpyStore) LoadJobConcurrencyState(ctx context.Context, reposit
 		return hook(ctx, repositoryID, group)
 	}
 	return s.memStore.LoadJobConcurrencyState(ctx, repositoryID, group)
+}
+
+func (s *batchLoadSpyStore) ListJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, cursor string, limit int) ([]string, string, error) {
+	s.spyMu.Lock()
+	s.dedupeListCalls++
+	s.spyMu.Unlock()
+	return s.memStore.ListJobDedupeIDs(ctx, tenantID, impactIdentitySHA256, idempotencyKey, isImpact, cursor, limit)
+}
+
+func (s *batchLoadSpyStore) PruneJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, jobIDs ...string) error {
+	s.spyMu.Lock()
+	s.pruneDedupeCalls++
+	s.spyMu.Unlock()
+	return s.memStore.PruneJobDedupeIDs(ctx, tenantID, impactIdentitySHA256, idempotencyKey, isImpact, jobIDs...)
+}
+
+func (s *batchLoadSpyStore) CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error {
+	s.spyMu.Lock()
+	hook := s.createAdmissionHook
+	s.spyMu.Unlock()
+	if hook != nil {
+		return hook(ctx, payload, tenantID, admissionClass, maxQueued, maxActive, superseded)
+	}
+	return s.memStore.CreateJobAdmission(ctx, payload, tenantID, admissionClass, maxQueued, maxActive, superseded)
 }
 
 func (s *batchLoadSpyStore) SyncPoolSystem(ctx context.Context, sys domain.System, rev int64) error {
@@ -348,4 +377,94 @@ func BenchmarkValidateRuleOrderIDs(b *testing.B) {
 	b.StopTimer()
 	b.ReportMetric(float64(spy.loadCalls[domain.KindRule])/float64(b.N), "entity_loads/op")
 	b.ReportMetric(float64(spy.rulesBatchCalls)/float64(b.N), "batch_loads/op")
+}
+
+func BenchmarkScanJobDedupe(b *testing.B) {
+	for _, tc := range []struct {
+		name       string
+		candidates int
+		pageLimit  int
+		policy     domain.DedupePolicy
+	}{
+		{name: "drop_50", candidates: 50, pageLimit: 25, policy: domain.DedupeDropIfQueued},
+		{name: "drop_256", candidates: 256, pageLimit: 64, policy: domain.DedupeDropIfQueued},
+		{name: "supersede_50", candidates: 50, pageLimit: 25, policy: domain.DedupeSupersedeQueue},
+		{name: "supersede_256", candidates: 256, pageLimit: 64, policy: domain.DedupeSupersedeQueue},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			svc, spy, clock, ids := newBatchBenchService(b)
+			svc.cfg.DefaultPageLimit = tc.pageLimit
+			svc.cfg.MaxPageLimit = tc.pageLimit
+			ctx := context.Background()
+			now := clock.Now().UTC()
+			poolID, _ := ids.NewEntityID(domain.KindPool)
+			srcID, _ := ids.NewEntityID(domain.KindSource)
+			prfID, _ := ids.NewEntityID(domain.KindExecutionProfile)
+			const tenantID = "t-bench-dedupe"
+			const logicalKey = "logical-dedupe-bench"
+			dedupeKey, err := redisstore.JobDedupeIdempotencyIndexKey(tenantID, logicalKey)
+			if err != nil {
+				b.Fatal(err)
+			}
+			for range tc.candidates {
+				jid, err := ids.NewEntityID(domain.KindJob)
+				if err != nil {
+					b.Fatal(err)
+				}
+				seedBatchEntity(b, spy, domain.KindJob, domain.Job{
+					Envelope:       domain.Envelope{ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+					TenantID:       tenantID,
+					PoolID:         poolID,
+					SourceID:       srcID,
+					ProfileID:      prfID,
+					Priority:       1,
+					TrustTier:      "trusted",
+					HandoffMode:    domain.HandoffJITEphemeral,
+					EstimatedUnits: 1,
+					IdempotencyKey: logicalKey,
+					State:          domain.JobQueued,
+				})
+				spy.mu.Lock()
+				spy.addSetMemberLocked(spy.jobDedupeIdx, dedupeKey, jid)
+				spy.mu.Unlock()
+			}
+			admittedID, err := ids.NewEntityID(domain.KindJob)
+			if err != nil {
+				b.Fatal(err)
+			}
+			admitted := domain.Job{
+				Envelope:       domain.Envelope{ID: admittedID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				TenantID:       tenantID,
+				PoolID:         poolID,
+				SourceID:       srcID,
+				ProfileID:      prfID,
+				Priority:       1,
+				TrustTier:      "trusted",
+				HandoffMode:    domain.HandoffJITEphemeral,
+				EstimatedUnits: 1,
+				IdempotencyKey: logicalKey,
+				State:          domain.JobQueued,
+			}
+
+			spy.resetCounts()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				_, drop, superseded, err := svc.scanJobDedupe(ctx, admitted, tc.policy, nil, true)
+				if err != nil {
+					b.Fatalf("scanJobDedupe: %v", err)
+				}
+				if tc.policy == domain.DedupeDropIfQueued && !drop {
+					b.Fatal("expected drop match")
+				}
+				if tc.policy == domain.DedupeSupersedeQueue && len(superseded) != tc.candidates {
+					b.Fatalf("superseded=%d, want %d", len(superseded), tc.candidates)
+				}
+			}
+			b.StopTimer()
+			b.ReportMetric(float64(spy.loadCalls[domain.KindJob])/float64(b.N), "entity_loads/op")
+			b.ReportMetric(float64(spy.jobsBatchCalls)/float64(b.N), "batch_loads/op")
+			b.ReportMetric(float64(spy.dedupeListCalls)/float64(b.N), "list_calls/op")
+		})
+	}
 }

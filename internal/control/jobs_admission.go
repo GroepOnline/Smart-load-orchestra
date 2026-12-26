@@ -75,17 +75,25 @@ func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOpt
 		return out, err
 	}
 	const maxConcurrencyAdmissionAttempts = 3
+	var (
+		dedupeReady      bool
+		dedupeSuperseded []domain.Job
+		impactDecision   *impactDedupeDecision
+	)
 	for attempt := 0; attempt < maxConcurrencyAdmissionAttempts; attempt++ {
-		existing, drop, dedupeSuperseded, impactDecision, err := s.applyJobDedupe(ctx, opts, job, now, policy.DedupePolicy)
-		if err != nil {
-			return out, err
-		}
-		if drop {
-			return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
+		if !dedupeReady {
+			existing, drop, nextSuperseded, nextDecision, err := s.applyJobDedupe(ctx, opts, job, now, policy.DedupePolicy)
+			if err != nil {
+				return out, err
+			}
+			if drop {
+				return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
+			}
+			dedupeSuperseded, impactDecision, dedupeReady = nextSuperseded, nextDecision, true
 		}
 		superseded, err := s.prepareWorkflowConcurrencySuperseded(ctx, job, dedupeSuperseded)
 		if err != nil {
-			if retryableWorkflowConcurrencyAdmission(err) && attempt+1 < maxConcurrencyAdmissionAttempts {
+			if retryConcurrencyAdmission(err, attempt, maxConcurrencyAdmissionAttempts) {
 				continue
 			}
 			return out, err
@@ -98,7 +106,8 @@ func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOpt
 			return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
 		}
 		if err := s.persistAdmittedJob(ctx, raw, job, superseded, maxQueued, maxActive); err != nil {
-			if retryableWorkflowConcurrencyAdmission(err) && attempt+1 < maxConcurrencyAdmissionAttempts {
+			if retryConcurrencyAdmission(err, attempt, maxConcurrencyAdmissionAttempts) {
+				dedupeReady = false
 				continue
 			}
 			return out, err
