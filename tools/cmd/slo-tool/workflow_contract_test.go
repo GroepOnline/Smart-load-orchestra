@@ -132,7 +132,9 @@ func TestAutoTaggerAndReleaseWorkflowContracts(t *testing.T) {
 		`gh release view "$tag" --json isDraft,assets`,
 		`gh release list --limit 100 --json tagName,isDraft`,
 		`slo-tool ghcr-check-tags --owner "$owner" --version "$image_version"`,
-		`slo-tool check-attestations --repo "$GITHUB_REPOSITORY" --tag "$tag" --owner "$owner" --version "$image_version"`,
+		`slo-tool check-release-workflow-eligibility`,
+		`--source-sha "$target"`,
+		`slo-tool check-attestations "${attest_args[@]}"`,
 		`slo-tool next-semver --latest-tag "$latest_tag" --prerelease "$expected_profile" --full-messages`,
 		`slo-tool release-evidence --target-sha "$target" --check-runs`,
 		`slo-tool release-evidence --target-sha "$target" --check-runs-pending`,
@@ -143,6 +145,23 @@ func TestAutoTaggerAndReleaseWorkflowContracts(t *testing.T) {
 		if !strings.Contains(compute, want) {
 			t.Errorf("auto-tag.yml compute step missing %q", want)
 		}
+	}
+
+	dispatchStep := workflowStepByName(t, autoJob, "Create immutable annotated tag and dispatch release workflow")
+	dispatchRun := dispatchStep["run"].(string)
+	for _, want := range []string{
+		`dispatch_ref="$NEXT_TAG"`,
+		`slo-tool check-release-workflow-eligibility`,
+		`dispatch_ref="main"`,
+		`legacy_retry=true`,
+		`gh workflow run release.yml --ref "$dispatch_ref" "${dispatch_args[@]}"`,
+	} {
+		if !strings.Contains(dispatchRun, want) {
+			t.Errorf("auto-tag.yml dispatch step missing %q", want)
+		}
+	}
+	if strings.Contains(dispatchRun, `gh workflow run release.yml --ref main -f "tag=$NEXT_TAG"`) {
+		t.Error("auto-tag.yml dispatch step must not unconditionally dispatch --ref main")
 	}
 
 	releaseDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/release.yml"))
@@ -550,5 +569,145 @@ func TestSyncLinearNotionTimeoutBudget(t *testing.T) {
 	cacheVal, ok := withMap["cache"].(bool)
 	if !ok || cacheVal {
 		t.Errorf("sync Set up Go must set cache: false on ephemeral OCI runners, got %#v", withMap["cache"])
+	}
+}
+
+func TestReleaseValidateDeniesWrongRefManualDispatch(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	sloToolBin := buildSloToolBinary(t)
+	releaseWFPath := filepath.Join(root, ".github/workflows/release.yml")
+	releaseWFBytes, err := os.ReadFile(releaseWFPath)
+	if err != nil {
+		t.Fatalf("read release.yml: %v", err)
+	}
+	releaseDoc := loadYAMLMap(t, releaseWFPath)
+	validateStep := workflowStepByID(
+		t,
+		releaseDoc["jobs"].(map[string]any)["validate-and-build"].(map[string]any),
+		"validate",
+	)
+	fullScript := validateStep["run"].(string)
+	// Truncate right before the live GitHub API check-runs call so we exercise the
+	// exact tag-peel + source-binding ref guard in isolation against a real git repo.
+	cutIdx := strings.Index(fullScript, `gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs`)
+	if cutIdx < 0 {
+		t.Fatal("could not locate check-runs call in validate-and-build script")
+	}
+	guardScript := fullScript[:cutIdx] + "\necho \"GUARD_PASSED legacy_mode=$legacy_mode target=$target\"\n"
+
+	runGuard := func(t *testing.T, eligibleTagWF bool, eventName, wfRef, wfSHA, legacyInput string) (int, string, string, string) {
+		t.Helper()
+		tmp := t.TempDir()
+		repoDir := filepath.Join(tmp, "repo")
+		if err := os.MkdirAll(filepath.Join(repoDir, ".github", "workflows"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitEnv := append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		runGit := func(args ...string) string {
+			c := exec.Command("git", args...)
+			c.Dir = repoDir
+			c.Env = gitEnv
+			out, err := c.CombinedOutput()
+			if err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+			return strings.TrimSpace(string(out))
+		}
+		runGit("init", "-q", "-b", "main")
+		if eligibleTagWF {
+			if err := os.WriteFile(filepath.Join(repoDir, ".github", "workflows", "release.yml"), releaseWFBytes, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := os.WriteFile(filepath.Join(repoDir, ".github", "workflows", "release.yml"), []byte("name: Legacy\non: push\npermissions: {}\njobs: {}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		runGit("add", ".")
+		runGit("commit", "-q", "-m", "commit A")
+		commitA := runGit("rev-parse", "HEAD")
+		runGit("tag", "-a", "v0.19.3-m4", "-m", "release A", commitA)
+
+		// Advance main from A to B after tagging A.
+		if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("commit B\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit("add", "README.md")
+		runGit("commit", "-q", "-m", "commit B")
+		commitB := runGit("rev-parse", "HEAD")
+		runGit("update-ref", "refs/remotes/origin/main", commitB)
+
+		binDir := filepath.Join(tmp, "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(sloToolBin, filepath.Join(binDir, "slo-tool")); err != nil {
+			t.Fatal(err)
+		}
+
+		actualSHA := wfSHA
+		if actualSHA == "COMMIT_A" {
+			actualSHA = commitA
+		} else if actualSHA == "COMMIT_B" {
+			actualSHA = commitB
+		}
+
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", guardScript)
+		cmd.Dir = repoDir
+		cmd.Env = append(os.Environ(),
+			"PATH="+binDir+":"+os.Getenv("PATH"),
+			"INPUT_TAG=v0.19.3-m4",
+			"INPUT_LEGACY_RETRY="+legacyInput,
+			"EVENT_NAME="+eventName,
+			"WORKFLOW_REF="+wfRef,
+			"WORKFLOW_SHA="+actualSHA,
+			"GITHUB_REF_NAME=main",
+		)
+		out, err := cmd.CombinedOutput()
+		rc := 0
+		if err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				rc = ee.ExitCode()
+			} else {
+				t.Fatal(err)
+			}
+		}
+		return rc, string(out), commitA, commitB
+	}
+
+	// 1. Wrong-ref manual dispatch on advanced main (commit B) for tag A must be denied before publication.
+	rc, out, _, _ := runGuard(t, true, "workflow_dispatch", "refs/heads/main", "COMMIT_B", "false")
+	if rc == 0 || !strings.Contains(out, "wrong-ref dispatch denied") {
+		t.Fatalf("expected wrong-ref manual dispatch denial, rc=%d out=%s", rc, out)
+	}
+
+	// 2. Legitimate immutable tag-ref dispatch at commit A must pass with legacy_mode=false.
+	rc, out, commitA, _ := runGuard(t, true, "workflow_dispatch", "refs/tags/v0.19.3-m4", "COMMIT_A", "false")
+	if rc != 0 || !strings.Contains(out, "GUARD_PASSED legacy_mode=false target="+commitA) {
+		t.Fatalf("expected tag-ref dispatch to pass, rc=%d out=%s", rc, out)
+	}
+
+	// 3. legacy_retry=true must be refused when the tagged commit's workflow IS eligible.
+	rc, out, _, _ = runGuard(t, true, "workflow_dispatch", "refs/heads/main", "COMMIT_B", "true")
+	if rc == 0 || !strings.Contains(out, "refusing legacy_retry=true") {
+		t.Fatalf("expected legacy_retry=true refusal on eligible tag, rc=%d out=%s", rc, out)
+	}
+
+	// 4. legacy_retry=true on a non-main branch must be refused even for an ineligible legacy tag.
+	rc, out, _, _ = runGuard(t, false, "workflow_dispatch", "refs/heads/feature", "COMMIT_B", "true")
+	if rc == 0 || !strings.Contains(out, "legacy_retry requires trusted default branch refs/heads/main") {
+		t.Fatalf("expected legacy_retry refusal on non-main branch, rc=%d out=%s", rc, out)
+	}
+
+	// 5. legacy_retry=true on trusted refs/heads/main for an ineligible legacy tag passes in legacy_mode=true.
+	rc, out, commitA, _ = runGuard(t, false, "workflow_dispatch", "refs/heads/main", "COMMIT_B", "true")
+	if rc != 0 || !strings.Contains(out, "GUARD_PASSED legacy_mode=true target="+commitA) {
+		t.Fatalf("expected legacy_retry=true on main for ineligible tag to pass, rc=%d out=%s", rc, out)
 	}
 }

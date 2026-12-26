@@ -74,42 +74,55 @@ breaking-change bumps, and fails closed when that suffix or evidence is missing.
 After tagging, it creates an immutable annotated tag through the GitHub API and
 explicitly dispatches `.github/workflows/release.yml` with `workflow_dispatch`,
 because tag refs created with `GITHUB_TOKEN` do not trigger `push` workflows.
+Whenever the tagged commit's `.github/workflows/release.yml` is eligible/trusted
+(`slo-tool check-release-workflow-eligibility`), `auto-tag.yml` dispatches
+`release.yml --ref "$NEXT_TAG"` so GitHub SLSA provenance binds directly to the
+immutable tag ref and peeled source commit SHA (`resolvedDependencies[0].digest.gitCommit`).
+For legacy tag retries whose tagged commit predates the hardened workflow,
+`auto-tag.yml` preserves the immutable tag and artifacts and dispatches the
+trusted default-branch workflow (`--ref main -f tag=$NEXT_TAG -f legacy_retry=true`),
+which emits and attests an explicit signed target-source receipt binding the
+peeled tag SHA and published subjects.
 If a tag exists but its GitHub Release is missing or still a draft, expected
 archive/checksum assets are missing, GHCR `chef-relay` OCI image tags are
 missing, or any release asset or OCI manifest digest lacks a verified SLSA
-provenance attestation (`slo-tool check-attestations`), a rerun preserves the
+provenance attestation bound to the expected signer and peeled source SHA
+(`slo-tool check-attestations --source-sha "$target"`), a rerun preserves the
 tag and retries only the `release.yml` dispatch. API, registry, or
 authentication errors fail closed without skipping recovery. `release.yml` peels
 annotated tag objects before verifying that the tag still targets the validated
-commit.
+commit and denies wrong-ref manual dispatches before build or publication.
 
 `.github/workflows/release.yml` runs on protected `v*` tag pushes or
 `workflow_dispatch` from the autonomous tagger (and explicit reruns for an
 existing tag). The workflow keeps top-level `permissions: {}` and splits
-execution into three least-privilege jobs:
+execution into four least-privilege jobs:
 
-1. **`validate-and-build`** (`chefgroep-ci-ephemeral` / `chefgroep-ci-oci`;
+1. **`validate-and-build`** (`ubuntu-24.04`;
    `actions: read`, `checks: read`, `contents: read`):
-   validates the tag shape, `origin/main` ancestry, exact-head required checks,
-   and `milestone-evidence` artifact; proves byte-for-byte reproducibility via
-   `tools/check-release-reproducibility.sh`; builds the static `linux/amd64` and
-   `linux/arm64` tarballs plus `SHA256SUMS`; renders `release-notes.md`; and
-   uploads `dist-release/` and `release-notes.md` as a workflow artifact. It
-   holds no write permissions.
+   validates the tag shape, `origin/main` ancestry, immutable tag-ref/SHA
+   binding (denying wrong-ref manual dispatches before publication, and allowing
+   `legacy_retry=true` only on `refs/heads/main` when the tagged workflow is
+   ineligible), exact-head required checks, and `milestone-evidence` artifact;
+   proves byte-for-byte reproducibility via `tools/check-release-reproducibility.sh`;
+   builds the static `linux/amd64` and `linux/arm64` tarballs plus `SHA256SUMS`;
+   renders `release-notes.md`; and uploads `dist-release/` and `release-notes.md`
+   as a workflow artifact. It holds no write permissions.
 2. **`publish-github-release`** (`needs: validate-and-build`;
-   `chefgroep-ci-ephemeral` / `chefgroep-ci-oci`; `contents: write`,
-   `id-token: write`, `attestations: write`; no `packages: write`): re-verifies
-   the immutable tag SHA, downloads the workflow artifact, verifies `SHA256SUMS`
-   with `sha256sum -c`, stages the GitHub Release/prerelease as a **draft**
-   (`gh release create --draft`; tags containing a prerelease suffix produce a
-   GitHub prerelease; reruns look up existing drafts via tag and release-list
-   fallback and upload only missing assets without overwriting existing ones or
-   publishing prematurely), attaches GitHub native SLSA build provenance
-   attestations (`actions/attest-build-provenance`) to both `.tar.gz` archives
-   and `SHA256SUMS`, verifies every artifact attestation with
-   `gh attestation verify`, and promotes the release to published
-   (`gh release edit "$TAG" --draft=false`) only after attestation and
-   verification succeed.
+   `ubuntu-24.04`; `contents: write`, `id-token: write`, `attestations: write`;
+   no `packages: write`): re-verifies the immutable tag SHA, downloads the
+   workflow artifact, verifies `SHA256SUMS` with `sha256sum -c`, stages the
+   GitHub Release/prerelease as a **draft** (`gh release create --draft`; tags
+   containing a prerelease suffix produce a GitHub prerelease; reruns look up
+   existing drafts via tag and release-list fallback and upload only missing
+   assets without overwriting existing ones or publishing prematurely), attaches
+   GitHub native SLSA build provenance attestations (`actions/attest-build-provenance`)
+   to both `.tar.gz` archives and `SHA256SUMS` (plus `RELEASE_TARGET_SOURCE_RECEIPT.json`
+   in legacy retry mode), verifies every artifact attestation against the
+   expected signer workflow and peeled source SHA (`gh attestation verify` +
+   `slo-tool check-attestations --source-sha "$TARGET"`), and promotes the
+   release to published (`gh release edit "$TAG" --draft=false`) only after
+   attestation and source-bound verification succeed.
 3. **`publish-oci-image`** (`needs: validate-and-build`; self-hosted
    `slo-cluster` runner `["self-hosted", "Linux", "X64", "slo-cluster"]` where a
    native Docker daemon and `buildx` are available; `contents: read`,
@@ -117,16 +130,28 @@ execution into three least-privilege jobs:
    `contents: write`): checks out the validated target commit, uses per-run
    isolated `DOCKER_CONFIG` and `buildx` builder cleanup, builds and pushes the
    multi-arch `ghcr.io/groeponline/chef-relay` OCI image with BuildKit
-   `--provenance=mode=max` and `--sbom=true` manifests, and attaches a GitHub
-   native SLSA build provenance attestation (`actions/attest-build-provenance`)
-   whenever the workflow built a fresh image (`steps.oci_publish.outputs.built == 'true'`)
-   or when an existing manifest digest lacks a verified SLSA attestation
-   (`slo-tool check-attestations`). On reruns, tag inspection fails closed on
-   unexpected registry/auth errors; if one or both immutable version tags
-   already exist, the job mirrors the existing manifest digest to any missing
-   version tag (and promotes `:latest` only for the highest stable SemVer) via
+   `--provenance=mode=max` and `--sbom=true` manifests, attaches a GitHub native
+   SLSA build provenance attestation (`actions/attest-build-provenance`) whenever
+   the workflow built a fresh image (`steps.oci_publish.outputs.built == 'true'`)
+   or when an existing manifest digest lacks a verified source-bound SLSA
+   attestation (`slo-tool check-attestations --source-sha "$TARGET"`), emits and
+   attests `oci-target-source-receipt.json` in legacy retry mode, and verifies
+   the published OCI manifest attestation against the expected signer workflow
+   and peeled source SHA. On reruns, tag inspection fails closed on unexpected
+   registry/auth errors; if one or both immutable version tags already exist,
+   the job mirrors the existing manifest digest to any missing version tag (and
+   promotes `:latest` only for the highest stable SemVer) via
    `docker buildx imagetools create` without rebuilding (`built=false`), then
    repairs the missing OCI SLSA attestation if absent.
+4. **`stage-m4-release`** (`needs: [validate-and-build, publish-github-release, publish-oci-image]`;
+   `if: needs.validate-and-build.outputs.milestone_profile == 'm4'`;
+   `ubuntu-24.04`; `attestations: read`, `contents: read`, `packages: read`):
+   waits for **both** publish jobs in the same workflow run/attempt (never
+   relying on a `release:published` event from this `GITHUB_TOKEN` producer),
+   consumes the validated tag, peeled source SHA, and OCI digest directly from
+   upstream job outputs, re-verifies both archive and OCI provenance against the
+   expected signer and peeled source SHA, and uploads `m4-staging-handoff.json`
+   with `"production_admission": false`. No production admission is implied.
 
 The workflow is deliberately not a deploy pipeline. See
 `docs/MILESTONE-VERIFICATION.md` for the cumulative profile contract.
@@ -135,20 +160,28 @@ The workflow is deliberately not a deploy pipeline. See
 
 Consumers can verify every published tarball, `SHA256SUMS`, and `chef-relay`
 OCI image digest against the exact `GroepOnline/Smart-load-orchestra` release
-workflow using the GitHub CLI:
+workflow, immutable tag ref, and peeled source commit SHA:
 
 ```sh
 gh attestation verify chef-orchestrator_<version>_linux_amd64.tar.gz \
-  --repo GroepOnline/Smart-load-orchestra
+  --repo GroepOnline/Smart-load-orchestra \
+  --signer-workflow GroepOnline/Smart-load-orchestra/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
 
 gh attestation verify chef-orchestrator_<version>_linux_arm64.tar.gz \
-  --repo GroepOnline/Smart-load-orchestra
+  --repo GroepOnline/Smart-load-orchestra \
+  --signer-workflow GroepOnline/Smart-load-orchestra/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
 
 gh attestation verify SHA256SUMS \
-  --repo GroepOnline/Smart-load-orchestra
+  --repo GroepOnline/Smart-load-orchestra \
+  --signer-workflow GroepOnline/Smart-load-orchestra/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
 
 gh attestation verify oci://ghcr.io/groeponline/chef-relay@sha256:<digest> \
-  --repo GroepOnline/Smart-load-orchestra
+  --repo GroepOnline/Smart-load-orchestra \
+  --signer-workflow GroepOnline/Smart-load-orchestra/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
 ```
 
 ## Releasechecklist

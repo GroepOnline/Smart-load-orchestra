@@ -31,11 +31,14 @@ const (
 )
 
 var (
-	oidFulcioIssuerV1         = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 1}
-	oidFulcioWorkflowRepoV1   = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 5}
-	oidFulcioIssuerV2         = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 8}
-	oidFulcioBuildSignerURIV2 = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 9}
-	oidFulcioSourceRepoURIV2  = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 12}
+	oidFulcioIssuerV1            = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 1}
+	oidFulcioWorkflowRepoV1      = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 5}
+	oidFulcioIssuerV2            = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 8}
+	oidFulcioBuildSignerURIV2    = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 9}
+	oidFulcioBuildSignerDigestV2 = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 10}
+	oidFulcioSourceRepoURIV2     = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 12}
+	oidFulcioSourceRepoDigestV2  = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 13}
+	oidFulcioSourceRepoRefV2     = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 14}
 )
 
 type sigstoreBundle struct {
@@ -72,10 +75,22 @@ type inTotoSubject struct {
 	Digest map[string]string `json:"digest"`
 }
 
+type slsaResourceDescriptor struct {
+	URI    string            `json:"uri"`
+	Digest map[string]string `json:"digest"`
+}
+
+type slsaProvenancePredicate struct {
+	BuildDefinition struct {
+		ResolvedDependencies []slsaResourceDescriptor `json:"resolvedDependencies"`
+	} `json:"buildDefinition"`
+}
+
 type inTotoStatement struct {
-	Type          string          `json:"_type"`
-	PredicateType string          `json:"predicateType"`
-	Subject       []inTotoSubject `json:"subject"`
+	Type          string                  `json:"_type"`
+	PredicateType string                  `json:"predicateType"`
+	Subject       []inTotoSubject         `json:"subject"`
+	Predicate     slsaProvenancePredicate `json:"predicate"`
 }
 
 type trustedRootJSON struct {
@@ -186,6 +201,8 @@ func verifyAttestationBundle(
 	expectedRepo string,
 	expectedSignerWorkflow string,
 	expectedDigest string,
+	expectedSourceSHA string,
+	expectedSourceRef string,
 	roots *x509.CertPool,
 	intermediates *x509.CertPool,
 ) error {
@@ -203,14 +220,14 @@ func verifyAttestationBundle(
 	if err := verifyCertificateChain(leaf, bundleIntermediates, roots, intermediates, signingTime); err != nil {
 		return err
 	}
-	if err := verifyFulcioIdentity(leaf, expectedRepo, expectedSignerWorkflow); err != nil {
+	if err := verifyFulcioIdentity(leaf, expectedRepo, expectedSignerWorkflow, expectedSourceSHA, expectedSourceRef); err != nil {
 		return err
 	}
 	payloadBytes, err := verifyDSSEEnvelopeSignature(bundle.DSSEEnvelope, leaf)
 	if err != nil {
 		return err
 	}
-	return verifySLSAStatement(payloadBytes, expectedDigest)
+	return verifySLSAStatement(payloadBytes, expectedRepo, expectedDigest, expectedSourceSHA)
 }
 
 func extractBundleCertificates(vm verificationMaterial) (*x509.Certificate, []*x509.Certificate, error) {
@@ -300,7 +317,7 @@ func verifyCertificateChain(
 	return nil
 }
 
-func verifyFulcioIdentity(leaf *x509.Certificate, expectedRepo, expectedSignerWorkflow string) error {
+func verifyFulcioIdentity(leaf *x509.Certificate, expectedRepo, expectedSignerWorkflow, expectedSourceSHA, expectedSourceRef string) error {
 	issuer := findFulcioExtension(leaf.Extensions, oidFulcioIssuerV2, oidFulcioIssuerV1)
 	if issuer != githubActionsOIDCIssuer {
 		return fmt.Errorf("unexpected OIDC issuer %q (want %q)", issuer, githubActionsOIDCIssuer)
@@ -308,8 +325,21 @@ func verifyFulcioIdentity(leaf *x509.Certificate, expectedRepo, expectedSignerWo
 	if !matchesExpectedRepo(leaf, expectedRepo) {
 		return fmt.Errorf("certificate repository identity does not match %q", expectedRepo)
 	}
-	if !matchesExpectedSignerWorkflow(leaf, expectedSignerWorkflow) {
+	if !matchesExpectedSignerWorkflow(leaf, expectedSignerWorkflow, expectedSourceRef) {
 		return fmt.Errorf("certificate signer workflow does not match %q", expectedSignerWorkflow)
+	}
+	if expectedSourceSHA != "" {
+		if srcDigest := findFulcioExtension(leaf.Extensions, oidFulcioSourceRepoDigestV2); srcDigest != "" && !strings.EqualFold(srcDigest, expectedSourceSHA) {
+			return fmt.Errorf("certificate source repository digest %q does not match expected %s", srcDigest, expectedSourceSHA)
+		}
+		if signerDigest := findFulcioExtension(leaf.Extensions, oidFulcioBuildSignerDigestV2); signerDigest != "" && !strings.EqualFold(signerDigest, expectedSourceSHA) {
+			return fmt.Errorf("certificate build signer digest %q does not match expected %s", signerDigest, expectedSourceSHA)
+		}
+	}
+	if expectedSourceRef != "" {
+		if srcRef := findFulcioExtension(leaf.Extensions, oidFulcioSourceRepoRefV2); srcRef != "" && !strings.EqualFold(srcRef, expectedSourceRef) {
+			return fmt.Errorf("certificate source repository ref %q does not match expected %q", srcRef, expectedSourceRef)
+		}
 	}
 	return nil
 }
@@ -325,15 +355,24 @@ func matchesExpectedRepo(leaf *x509.Certificate, expectedRepo string) bool {
 	return false
 }
 
-func matchesExpectedSignerWorkflow(leaf *x509.Certificate, expectedSignerWorkflow string) bool {
+func matchesExpectedSignerWorkflow(leaf *x509.Certificate, expectedSignerWorkflow, expectedSourceRef string) bool {
 	wantPrefix := strings.ToLower("https://github.com/" + strings.TrimPrefix(expectedSignerWorkflow, "/") + "@")
-	if signerURI := findFulcioExtension(leaf.Extensions, oidFulcioBuildSignerURIV2); signerURI != "" {
-		if strings.HasPrefix(strings.ToLower(signerURI), wantPrefix) {
-			return true
+	wantExact := ""
+	if expectedSourceRef != "" {
+		wantExact = wantPrefix + strings.ToLower(expectedSourceRef)
+	}
+	matchURI := func(uri string) bool {
+		low := strings.ToLower(uri)
+		if wantExact != "" {
+			return low == wantExact
 		}
+		return strings.HasPrefix(low, wantPrefix)
+	}
+	if signerURI := findFulcioExtension(leaf.Extensions, oidFulcioBuildSignerURIV2); signerURI != "" && matchURI(signerURI) {
+		return true
 	}
 	for _, u := range leaf.URIs {
-		if strings.HasPrefix(strings.ToLower(u.String()), wantPrefix) {
+		if matchURI(u.String()) {
 			return true
 		}
 	}
@@ -421,26 +460,6 @@ func verifyPublicKeySignature(pub crypto.PublicKey, msg, sig []byte) bool {
 	default:
 		return false
 	}
-}
-
-func verifySLSAStatement(payloadBytes []byte, expectedDigest string) error {
-	var stmt inTotoStatement
-	if err := json.Unmarshal(payloadBytes, &stmt); err != nil {
-		return fmt.Errorf("decode in-toto statement: %w", err)
-	}
-	if stmt.Type != inTotoStatementV1Type {
-		return fmt.Errorf("unexpected in-toto statement type %q", stmt.Type)
-	}
-	if stmt.PredicateType != slsaProvenanceV1Type {
-		return fmt.Errorf("unexpected predicateType %q", stmt.PredicateType)
-	}
-	wantHex := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(expectedDigest)), "sha256:")
-	for _, subj := range stmt.Subject {
-		if strings.EqualFold(strings.TrimSpace(subj.Digest["sha256"]), wantHex) {
-			return nil
-		}
-	}
-	return fmt.Errorf("in-toto statement subject does not match digest %s", expectedDigest)
 }
 
 func decodeBase64Flexible(encoded string) ([]byte, error) {

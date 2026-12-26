@@ -26,6 +26,9 @@ type AttestationConfig struct {
 	Tag                      string
 	Owner                    string
 	ImageVersion             string
+	SourceSHA                string
+	AllowLegacyReceipt       bool
+	LegacyReceiptFiles       []string
 	Digests                  []string
 	SignerWorkflow           string
 	TrustedRootFile          string
@@ -74,7 +77,24 @@ func CheckAttestations(ctx context.Context, cfg AttestationConfig, stderr io.Wri
 		client = &http.Client{Timeout: attestationHTTPTimeout}
 	}
 
-	digests, rc := collectSubjectDigests(ctx, client, apiBaseURL, cfg, stderr)
+	expectedSourceSHA := strings.ToLower(strings.TrimSpace(cfg.SourceSHA))
+	if expectedSourceSHA != "" && !isValidGitCommitSHA(expectedSourceSHA) {
+		_, _ = fmt.Fprintf(stderr, "invalid expected source SHA: %q\n", cfg.SourceSHA)
+		return 2
+	}
+	if cfg.Tag != "" && len(cfg.Digests) == 0 {
+		peeledSHA, rc := peelGitTagCommitSHA(ctx, client, apiBaseURL, cfg.Repo, cfg.Tag, cfg.Token, stderr)
+		if rc != 0 {
+			return rc
+		}
+		if expectedSourceSHA != "" && peeledSHA != expectedSourceSHA {
+			_, _ = fmt.Fprintf(stderr, "tag %s peels to %s, which does not match expected source SHA %s\n", cfg.Tag, peeledSHA, expectedSourceSHA)
+			return 1
+		}
+		expectedSourceSHA = peeledSHA
+	}
+
+	digests, releaseReceiptBytes, rc := collectSubjectDigests(ctx, client, apiBaseURL, cfg, stderr)
 	if rc != 0 {
 		return rc
 	}
@@ -87,7 +107,10 @@ func CheckAttestations(ctx context.Context, cfg AttestationConfig, stderr io.Wri
 	if signerWorkflow == "" {
 		signerWorkflow = fmt.Sprintf("%s/%s", cfg.Repo, defaultReleaseWorkflowRel)
 	}
-	return verifyDigestAttestations(ctx, client, apiBaseURL, cfg.Repo, signerWorkflow, cfg.Token, digests, roots, intermediates, stderr)
+	return verifyDigestAttestations(
+		ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA,
+		digests, releaseReceiptBytes, roots, intermediates, stderr,
+	)
 }
 
 func collectSubjectDigests(
@@ -96,17 +119,18 @@ func collectSubjectDigests(
 	apiBaseURL string,
 	cfg AttestationConfig,
 	stderr io.Writer,
-) ([]string, int) {
+) ([]string, []byte, int) {
 	if len(cfg.Digests) > 0 {
-		return normalizeDigests(cfg.Digests, stderr)
+		digests, rc := normalizeDigests(cfg.Digests, stderr)
+		return digests, nil, rc
 	}
 	if cfg.Tag == "" || cfg.Owner == "" || cfg.ImageVersion == "" {
 		_, _ = fmt.Fprintln(stderr, "check-attestations requires either --digest or all of --tag, --owner, and --version")
-		return nil, 2
+		return nil, nil, 2
 	}
-	assetDigests, rc := resolveReleaseAssetDigests(ctx, client, apiBaseURL, cfg.Repo, cfg.Tag, cfg.Token, stderr)
+	assetDigests, receiptBytes, rc := resolveReleaseAssetDigests(ctx, client, apiBaseURL, cfg.Repo, cfg.Tag, cfg.Token, cfg.AllowLegacyReceipt, stderr)
 	if rc != 0 {
-		return nil, rc
+		return nil, nil, rc
 	}
 	ociDigests, rc := ResolveGHCRTagDigests(ctx, GHCRConfig{
 		Owner:        cfg.Owner,
@@ -117,9 +141,9 @@ func collectSubjectDigests(
 		Client:       client,
 	}, stderr)
 	if rc != 0 {
-		return nil, rc
+		return nil, nil, rc
 	}
-	return dedupeStrings(append(assetDigests, ociDigests...)), 0
+	return dedupeStrings(append(assetDigests, ociDigests...)), receiptBytes, 0
 }
 
 func normalizeDigests(raw []string, stderr io.Writer) ([]string, int) {
@@ -139,32 +163,55 @@ func resolveReleaseAssetDigests(
 	ctx context.Context,
 	client *http.Client,
 	apiBaseURL, repo, tag, token string,
+	fetchLegacyReceipt bool,
 	stderr io.Writer,
-) ([]string, int) {
+) ([]string, []byte, int) {
 	relURL := fmt.Sprintf("%s/repos/%s/releases/tags/%s", apiBaseURL, repo, url.PathEscape(tag))
 	status, body, err := githubAPIGet(ctx, client, relURL, token, "application/vnd.github+json")
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "GitHub API transport error fetching release %s: %v\n", tag, err)
-		return nil, 2
+		return nil, nil, 2
 	}
 	if status == http.StatusNotFound {
 		_, _ = fmt.Fprintf(stderr, "GitHub Release %s not found or still a draft (HTTP 404)\n", tag)
-		return nil, 1
+		return nil, nil, 1
 	}
 	if status != http.StatusOK {
 		_, _ = fmt.Fprintf(stderr, "GitHub API HTTP %d error fetching release %s\n", status, tag)
-		return nil, 2
+		return nil, nil, 2
 	}
 	var rel githubReleaseResponse
 	if err := json.Unmarshal(body, &rel); err != nil {
 		_, _ = fmt.Fprintf(stderr, "failed to decode GitHub Release %s response: %v\n", tag, err)
-		return nil, 2
+		return nil, nil, 2
 	}
 	if rel.Draft {
 		_, _ = fmt.Fprintf(stderr, "GitHub Release %s is still a draft\n", tag)
-		return nil, 1
+		return nil, nil, 1
 	}
-	return extractExpectedAssetDigests(ctx, client, rel.Assets, tag, token, stderr)
+	digests, rc := extractExpectedAssetDigests(ctx, client, rel.Assets, tag, token, stderr)
+	if rc != 0 {
+		return nil, nil, rc
+	}
+	var receiptBytes []byte
+	if fetchLegacyReceipt {
+		for _, a := range rel.Assets {
+			if a.Name == TargetSourceReceiptAssetName && a.URL != "" {
+				rStatus, rBody, err := githubAPIGet(ctx, client, a.URL, token, "application/octet-stream")
+				if err != nil {
+					_, _ = fmt.Fprintf(stderr, "transport error downloading legacy receipt %s: %v\n", a.Name, err)
+					return nil, nil, 2
+				}
+				if rStatus != http.StatusOK {
+					_, _ = fmt.Fprintf(stderr, "HTTP %d downloading legacy receipt %s\n", rStatus, a.Name)
+					return nil, nil, 2
+				}
+				receiptBytes = rBody
+				break
+			}
+		}
+	}
+	return digests, receiptBytes, 0
 }
 
 func extractExpectedAssetDigests(
@@ -241,20 +288,59 @@ func resolveSingleAssetDigest(
 func verifyDigestAttestations(
 	ctx context.Context,
 	client *http.Client,
-	apiBaseURL, repo, signerWorkflow, token string,
+	apiBaseURL string,
+	cfg AttestationConfig,
+	signerWorkflow, expectedSourceSHA string,
 	digests []string,
+	releaseReceiptBytes []byte,
 	roots, intermediates *x509.CertPool,
 	stderr io.Writer,
 ) int {
 	var missing []string
 	for _, digest := range digests {
-		rc := checkSingleDigestAttestation(ctx, client, apiBaseURL, repo, signerWorkflow, token, digest, roots, intermediates, stderr)
+		rc := checkSingleDigestAttestation(
+			ctx, client, apiBaseURL, cfg.Repo, signerWorkflow, cfg.Token,
+			digest, expectedSourceSHA, "", roots, intermediates, stderr,
+		)
 		if rc == 2 {
 			return 2
 		}
 		if rc == 1 {
 			missing = append(missing, digest)
 		}
+	}
+	if len(missing) > 0 && expectedSourceSHA != "" && (cfg.AllowLegacyReceipt || len(cfg.LegacyReceiptFiles) > 0) {
+		receipts, rc := loadAndVerifyLegacyReceipts(
+			ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA,
+			releaseReceiptBytes, roots, intermediates, stderr,
+		)
+		if rc == 2 {
+			return 2
+		}
+		var stillMissing []string
+		for _, digest := range missing {
+			admitted := false
+			for _, receipt := range receipts {
+				if _, covered := receipt.subjects[digest]; !covered {
+					continue
+				}
+				subRC := checkSingleDigestAttestation(
+					ctx, client, apiBaseURL, cfg.Repo, signerWorkflow, cfg.Token,
+					digest, receipt.workflowSHA, trustedDefaultBranchRef, roots, intermediates, stderr,
+				)
+				if subRC == 2 {
+					return 2
+				}
+				if subRC == 0 {
+					admitted = true
+					break
+				}
+			}
+			if !admitted {
+				stillMissing = append(stillMissing, digest)
+			}
+		}
+		missing = stillMissing
 	}
 	if len(missing) > 0 {
 		_, _ = fmt.Fprintf(stderr, "missing verified SLSA provenance attestation(s) for: %s\n", strings.Join(missing, ", "))
@@ -266,7 +352,7 @@ func verifyDigestAttestations(
 func checkSingleDigestAttestation(
 	ctx context.Context,
 	client *http.Client,
-	apiBaseURL, repo, signerWorkflow, token, digest string,
+	apiBaseURL, repo, signerWorkflow, token, digest, expectedSourceSHA, expectedSourceRef string,
 	roots, intermediates *x509.CertPool,
 	stderr io.Writer,
 ) int {
@@ -296,7 +382,7 @@ func checkSingleDigestAttestation(
 	}
 	var lastErr error
 	for _, att := range payload.Attestations {
-		if err := verifyAttestationBundle(att.Bundle, repo, signerWorkflow, digest, roots, intermediates); err == nil {
+		if err := verifyAttestationBundle(att.Bundle, repo, signerWorkflow, digest, expectedSourceSHA, expectedSourceRef, roots, intermediates); err == nil {
 			return 0
 		} else {
 			lastErr = err

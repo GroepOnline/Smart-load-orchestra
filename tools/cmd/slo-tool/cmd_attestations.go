@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/release"
 )
@@ -16,6 +19,9 @@ func runCheckAttestations(args []string, stderr io.Writer) int {
 	tag := fs.String("tag", "", "Release tag (e.g. v0.1.0-m4) for full release and OCI attestation check")
 	owner := fs.String("owner", "", "Lowercase GHCR repository owner (required with --tag)")
 	version := fs.String("version", "", "OCI image version tag without v prefix (required with --tag)")
+	sourceSHA := fs.String("source-sha", "", "Expected peeled 40-hex source commit SHA bound in SLSA provenance")
+	allowLegacyReceipt := fs.Bool("allow-legacy-receipt", false, "Allow signed default-branch target-source receipt fallback for ineligible legacy tags")
+	legacyReceipts := fs.StringSlice("legacy-receipt", nil, "Path(s) to signed legacy target-source receipt JSON file(s)")
 	apiURL := fs.String("api-url", "", "Optional GitHub API base URL override")
 	ghcrBaseURL := fs.String("ghcr-base-url", "", "Optional GHCR base URL override")
 	signerWorkflow := fs.String("signer-workflow", "", "Expected signer workflow in owner/repo/.github/workflows/<file> format (default: <repo>/.github/workflows/release.yml)")
@@ -36,17 +42,112 @@ func runCheckAttestations(args []string, stderr io.Writer) int {
 		token = os.Getenv("GITHUB_TOKEN")
 	}
 	cfg := release.AttestationConfig{
-		Repo:            *repo,
-		Tag:             *tag,
-		Owner:           *owner,
-		ImageVersion:    *version,
-		Digests:         *digests,
-		SignerWorkflow:  *signerWorkflow,
-		TrustedRootFile: *trustedRoot,
-		Actor:           os.Getenv("GITHUB_ACTOR"),
-		Token:           token,
-		APIBaseURL:      *apiURL,
-		GHCRBaseURL:     *ghcrBaseURL,
+		Repo:               *repo,
+		Tag:                *tag,
+		Owner:              *owner,
+		ImageVersion:       *version,
+		SourceSHA:          *sourceSHA,
+		AllowLegacyReceipt: *allowLegacyReceipt,
+		LegacyReceiptFiles: *legacyReceipts,
+		Digests:            *digests,
+		SignerWorkflow:     *signerWorkflow,
+		TrustedRootFile:    *trustedRoot,
+		Actor:              os.Getenv("GITHUB_ACTOR"),
+		Token:              token,
+		APIBaseURL:         *apiURL,
+		GHCRBaseURL:        *ghcrBaseURL,
 	}
 	return release.CheckAttestations(context.Background(), cfg, stderr)
+}
+
+func runCheckReleaseWorkflowEligibility(args []string, stdin io.Reader, stderr io.Writer) int {
+	fs := newFlagSet("check-release-workflow-eligibility", stderr)
+	filePath := fs.String("file", "", "Optional workflow YAML file path (reads stdin when omitted)")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	var (
+		raw []byte
+		err error
+	)
+	if *filePath != "" {
+		raw, err = os.ReadFile(*filePath)
+	} else {
+		raw, err = io.ReadAll(stdin)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "check-release-workflow-eligibility: read workflow: %v\n", err)
+		return 2
+	}
+	if err := release.CheckReleaseWorkflowEligibility(raw); err != nil {
+		_, _ = fmt.Fprintf(stderr, "check-release-workflow-eligibility: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runWriteTargetSourceReceipt(args []string, stderr io.Writer) int {
+	fs := newFlagSet("write-target-source-receipt", stderr)
+	output := fs.String("output", "", "Destination JSON file path")
+	repo := fs.String("repo", "", "GitHub repository in owner/repo format")
+	tag := fs.String("tag", "", "Immutable release tag")
+	targetSHA := fs.String("target-sha", "", "Peeled immutable tag commit SHA")
+	workflowRef := fs.String("workflow-ref", "", "Trusted workflow ref (refs/heads/main)")
+	workflowSHA := fs.String("workflow-sha", "", "Trusted workflow commit SHA")
+	runID := fs.String("run-id", "", "GitHub Actions workflow run ID")
+	runAttempt := fs.String("run-attempt", "", "GitHub Actions workflow run attempt")
+	subjectsRaw := fs.StringSlice("subject", nil, "Subject binding in name=sha256:<hex> or name=file:<path> format (repeatable)")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	if *output == "" || *repo == "" || *tag == "" || *targetSHA == "" || *workflowRef == "" || *workflowSHA == "" || *runID == "" || *runAttempt == "" || len(*subjectsRaw) == 0 {
+		_, _ = fmt.Fprintln(stderr, "write-target-source-receipt: --output, --repo, --tag, --target-sha, --workflow-ref, --workflow-sha, --run-id, --run-attempt, and at least one --subject are required")
+		return 2
+	}
+	subjects := make([]release.TargetSourceReceiptSubject, 0, len(*subjectsRaw))
+	for _, spec := range *subjectsRaw {
+		name, val, ok := strings.Cut(spec, "=")
+		if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(val) == "" {
+			_, _ = fmt.Fprintf(stderr, "write-target-source-receipt: invalid --subject %q (expected name=sha256:<hex> or name=file:<path>)\n", spec)
+			return 2
+		}
+		var hexDigest string
+		if strings.HasPrefix(val, "file:") {
+			path := strings.TrimPrefix(val, "file:")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				_, _ = fmt.Fprintf(stderr, "write-target-source-receipt: read subject file %q: %v\n", path, err)
+				return 2
+			}
+			sum := sha256.Sum256(data)
+			hexDigest = hex.EncodeToString(sum[:])
+		} else if strings.HasPrefix(strings.ToLower(val), "sha256:") {
+			hexDigest = strings.ToLower(strings.TrimPrefix(strings.ToLower(val), "sha256:"))
+		} else {
+			_, _ = fmt.Fprintf(stderr, "write-target-source-receipt: invalid --subject digest %q\n", val)
+			return 2
+		}
+		subjects = append(subjects, release.TargetSourceReceiptSubject{
+			Name:   strings.TrimSpace(name),
+			Digest: map[string]string{"sha256": hexDigest},
+		})
+	}
+	receipt := release.TargetSourceReceipt{
+		SchemaVersion:               release.TargetSourceReceiptSchemaVersion,
+		Kind:                        release.TargetSourceReceiptKind,
+		Repository:                  *repo,
+		Tag:                         *tag,
+		TargetSHA:                   strings.ToLower(strings.TrimSpace(*targetSHA)),
+		WorkflowRef:                 *workflowRef,
+		WorkflowSHA:                 strings.ToLower(strings.TrimSpace(*workflowSHA)),
+		RunID:                       *runID,
+		RunAttempt:                  *runAttempt,
+		LegacyTagWorkflowIneligible: true,
+		Subjects:                    subjects,
+	}
+	if err := release.WriteTargetSourceReceipt(*output, receipt); err != nil {
+		_, _ = fmt.Fprintf(stderr, "write-target-source-receipt: %v\n", err)
+		return 1
+	}
+	return 0
 }

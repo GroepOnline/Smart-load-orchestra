@@ -583,10 +583,10 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		t.Fatalf("release.yml top-level permissions must be empty, got %#v", wf["permissions"])
 	}
 	jobs := workflowJobs(t, wf)
-	if len(jobs) != 3 {
-		t.Fatalf("expected 3 release jobs, got %d", len(jobs))
+	if len(jobs) != 4 {
+		t.Fatalf("expected 4 release jobs, got %d", len(jobs))
 	}
-	for _, jobID := range []string{"validate-and-build", "publish-github-release", "publish-oci-image"} {
+	for _, jobID := range []string{"validate-and-build", "publish-github-release", "publish-oci-image", "stage-m4-release"} {
 		job, ok := jobs[jobID]
 		if !ok {
 			t.Fatalf("missing release job %s", jobID)
@@ -601,6 +601,10 @@ func TestReleaseWorkflowContract(t *testing.T) {
 				t.Errorf("release job %s uses unpinned action %q", jobID, uses)
 			}
 		}
+	}
+	onMap, _ := wf["on"].(map[string]any)
+	if _, hasReleaseTrigger := onMap["release"]; hasReleaseTrigger {
+		t.Error("release.yml must not rely on a release:published trigger from a GITHUB_TOKEN producer")
 	}
 	ghPub := jobs["publish-github-release"]
 	if ghPub["needs"] != "validate-and-build" {
@@ -637,12 +641,17 @@ func TestReleaseWorkflowContract(t *testing.T) {
 			attestIdx = i
 		case "Verify release artifact attestations":
 			verifyIdx = i
-			if !strings.Contains(run, "gh attestation verify") {
-				t.Error("Verify release artifact attestations must invoke gh attestation verify")
-			}
-			for _, asset := range []string{"linux_amd64.tar.gz", "linux_arm64.tar.gz", "SHA256SUMS"} {
-				if !strings.Contains(run, asset) {
-					t.Errorf("Verify release artifact attestations missing %q", asset)
+			for _, want := range []string{
+				"gh attestation verify",
+				"--signer-workflow",
+				`--source-ref "refs/tags/${TAG}"`,
+				`--source-sha "$TARGET"`,
+				"linux_amd64.tar.gz",
+				"linux_arm64.tar.gz",
+				"SHA256SUMS",
+			} {
+				if !strings.Contains(run, want) {
+					t.Errorf("Verify release artifact attestations missing %q", want)
 				}
 			}
 		case "Publish verified GitHub release":
@@ -667,13 +676,44 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	if ociCheckStep["if"] != "steps.oci_publish.outputs.built != 'true'" {
 		t.Errorf("Check chef-relay OCI attestation if=%v", ociCheckStep["if"])
 	}
-	if run, _ := ociCheckStep["run"].(string); !strings.Contains(run, `slo-tool check-attestations --repo "$GITHUB_REPOSITORY" --digest "$IMAGE_DIGEST"`) {
-		t.Errorf("Check chef-relay OCI attestation missing slo-tool check-attestations call")
+	if run, _ := ociCheckStep["run"].(string); !strings.Contains(run, `slo-tool check-attestations`) || !strings.Contains(run, `--source-sha "$TARGET"`) {
+		t.Errorf("Check chef-relay OCI attestation missing source-bound slo-tool check-attestations call")
 	}
 	ociAttestStep := findStep(t, ociSteps, "Attest chef-relay OCI image")
 	wantOCIIf := "steps.oci_publish.outputs.built == 'true' || steps.oci_attest_check.outputs.needs_attestation == 'true'"
 	if ociAttestStep["if"] != wantOCIIf {
 		t.Errorf("Attest chef-relay OCI image if=%v, want %q", ociAttestStep["if"], wantOCIIf)
+	}
+	ociVerifyStep := findStep(t, ociSteps, "Verify chef-relay OCI attestation")
+	if run, _ := ociVerifyStep["run"].(string); !strings.Contains(run, `gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}"`) || !strings.Contains(run, `--source-sha "$TARGET"`) {
+		t.Errorf("Verify chef-relay OCI attestation missing source-bound verification")
+	}
+
+	stageM4 := jobs["stage-m4-release"]
+	rawNeeds, _ := stageM4["needs"].([]any)
+	gotNeeds := make([]string, 0, len(rawNeeds))
+	for _, n := range rawNeeds {
+		if s, ok := n.(string); ok {
+			gotNeeds = append(gotNeeds, s)
+		}
+	}
+	for _, wantNeed := range []string{"validate-and-build", "publish-github-release", "publish-oci-image"} {
+		if !slices.Contains(gotNeeds, wantNeed) {
+			t.Errorf("stage-m4-release needs=%v, missing %q", gotNeeds, wantNeed)
+		}
+	}
+	if stageM4["if"] != "needs.validate-and-build.outputs.milestone_profile == 'm4'" {
+		t.Errorf("stage-m4-release if=%v", stageM4["if"])
+	}
+	stageStep := findStep(t, jobSteps(t, stageM4), "Verify published M4 release and emit staging handoff")
+	stageEnv, _ := stageStep["env"].(map[string]any)
+	if stageEnv["TAG"] != "${{ needs.validate-and-build.outputs.tag }}" ||
+		stageEnv["RUN_ID"] != "${{ github.run_id }}" ||
+		stageEnv["RUN_ATTEMPT"] != "${{ github.run_attempt }}" {
+		t.Errorf("stage-m4-release must consume validated tag and run/attempt from upstream outputs, got env=%v", stageEnv)
+	}
+	if run, _ := stageStep["run"].(string); !strings.Contains(run, `"production_admission": false`) || !strings.Contains(run, `--source-sha "$TARGET"`) {
+		t.Errorf("stage-m4-release must verify source-bound provenance and assert production_admission=false")
 	}
 }
 
@@ -843,7 +883,7 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 		".github/workflows/verify.yml":             {"upload-coverage-go", "verify"},
 		".github/workflows/hygiene.yml":            {"hygiene"},
 		".github/workflows/auto-tag.yml":           {"auto-tag"},
-		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release"},
+		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release", "stage-m4-release"},
 		".github/workflows/flaky-nightly.yml":      {"flaky", "deps-tidy"},
 		".github/workflows/sync-linear-notion.yml": {"sync"},
 		".github/workflows/error-to-insight.yml":   {"triage"},

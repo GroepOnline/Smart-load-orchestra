@@ -164,7 +164,18 @@ jobs:
               return 2
             fi
             local attest_rc=0
-            slo-tool check-attestations --repo "$GITHUB_REPOSITORY" --tag "$tag" --owner "$owner" --version "$image_version" || attest_rc=$?
+            local attest_args=(
+              --repo "$GITHUB_REPOSITORY"
+              --tag "$tag"
+              --owner "$owner"
+              --version "$image_version"
+              --source-sha "$target"
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+            )
+            if ! git show "${target}:.github/workflows/release.yml" 2>/dev/null | slo-tool check-release-workflow-eligibility >/dev/null 2>&1; then
+              attest_args+=(--allow-legacy-receipt)
+            fi
+            slo-tool check-attestations "${attest_args[@]}" || attest_rc=$?
             if [ "$attest_rc" -eq 1 ]; then
               echo "SLSA attestations for $tag are incomplete; marking release incomplete for recovery" >&2
               return 1
@@ -354,17 +365,30 @@ jobs:
               -f sha="$tag_sha" >/dev/null
           fi
           verify_tag_target
+          dispatch_ref="$NEXT_TAG"
+          dispatch_args=(-f "tag=$NEXT_TAG")
+          if git show "${TARGET_SHA}:.github/workflows/release.yml" 2>/dev/null | slo-tool check-release-workflow-eligibility >/dev/null 2>&1; then
+            echo "Tagged release workflow at $TARGET_SHA is eligible/trusted; dispatching release.yml at immutable tag ref $NEXT_TAG"
+          else
+            if [ "$TAG_EXISTS" != "true" ]; then
+              echo "refusing to dispatch new tag $NEXT_TAG via default-branch fallback: tagged workflow at $TARGET_SHA is not eligible" >&2
+              exit 1
+            fi
+            echo "Legacy tag $NEXT_TAG workflow at $TARGET_SHA is not eligible; dispatching trusted default-branch release.yml with explicit legacy target-source receipt"
+            dispatch_ref="main"
+            dispatch_args+=(-f "legacy_retry=true")
+          fi
           attempt=1
-          until gh workflow run release.yml --ref main -f "tag=$NEXT_TAG"; do
+          until gh workflow run release.yml --ref "$dispatch_ref" "${dispatch_args[@]}"; do
             if (( attempt >= 3 )); then
-              echo "failed to dispatch release.yml for $NEXT_TAG after $attempt attempts; rerun this workflow to retry dispatch without moving the tag" >&2
+              echo "failed to dispatch release.yml for $NEXT_TAG (ref $dispatch_ref) after $attempt attempts; rerun this workflow to retry dispatch without moving the tag" >&2
               exit 1
             fi
             attempt=$((attempt + 1))
             sleep 3
           done
           if [ "$TAG_EXISTS" = "true" ]; then
-            echo "Retried release.yml dispatch for existing immutable tag $NEXT_TAG"
+            echo "Retried release.yml dispatch for existing immutable tag $NEXT_TAG via ref $dispatch_ref"
           else
-            echo "Created immutable tag $NEXT_TAG and dispatched release.yml"
+            echo "Created immutable tag $NEXT_TAG and dispatched release.yml via ref $dispatch_ref"
           fi
