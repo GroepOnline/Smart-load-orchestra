@@ -417,3 +417,164 @@ func TestExactRepoMaterializerRejectsSecondaryCollisionAndTreeMismatch(t *testin
 		t.Fatalf("secondary collision err=%v", err)
 	}
 }
+
+func TestRemoveAllWritableDeletesReadOnlyAndUnreadableTreesWithoutChmoddingSymlinks(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission enforcement test requires a non-root user")
+	}
+
+	outsideRoot := t.TempDir()
+	outsideFile := filepath.Join(outsideRoot, "host-secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("keep-readonly\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(outsideFile, 0o600) })
+
+	outsideDir := filepath.Join(outsideRoot, "host-dir")
+	if err := os.Mkdir(outsideDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(outsideDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(outsideDir, 0o700) })
+
+	workspace := filepath.Join(t.TempDir(), "attempt-ro")
+	modDir := filepath.Join(workspace, "cache", "go-mod", "example.com", "mod@v1.0.0")
+	if err := os.MkdirAll(modDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	modFile := filepath.Join(modDir, "mod.go")
+	if err := os.WriteFile(modFile, []byte("package mod\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	unreadableOuter := filepath.Join(workspace, "unreadable")
+	unreadableInner := filepath.Join(unreadableOuter, "nested")
+	if err := os.MkdirAll(unreadableInner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unreadableInner, "locked.txt"), []byte("locked\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(workspace, "link-file")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(workspace, "link-dir")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Lock directories bottom-up so plain os.RemoveAll fails with EACCES.
+	if err := os.Chmod(modDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(modDir), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unreadableInner, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unreadableOuter, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = removeAllWritable(workspace) })
+
+	if err := os.RemoveAll(workspace); err == nil {
+		t.Fatal("plain os.RemoveAll unexpectedly succeeded on 0555/0000 tree under non-root user")
+	}
+
+	if err := removeAllWritable(workspace); err != nil {
+		t.Fatalf("removeAllWritable failed: %v", err)
+	}
+	if _, err := os.Lstat(workspace); !os.IsNotExist(err) {
+		t.Fatalf("workspace still exists after removeAllWritable: err=%v", err)
+	}
+
+	fileInfo, err := os.Stat(outsideFile)
+	if err != nil {
+		t.Fatalf("outside file missing: %v", err)
+	}
+	if got := fileInfo.Mode().Perm(); got != 0o444 {
+		t.Fatalf("outside file mode mutated to %o, want 0444", got)
+	}
+	dirInfo, err := os.Stat(outsideDir)
+	if err != nil {
+		t.Fatalf("outside dir missing: %v", err)
+	}
+	if got := dirInfo.Mode().Perm(); got != 0o555 {
+		t.Fatalf("outside dir mode mutated to %o, want 0555", got)
+	}
+}
+
+func TestExactRepoMaterializerCleansReadOnlyCacheAndSweepsOrphansSafely(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission enforcement test requires a non-root user")
+	}
+
+	remoteBase, sha, tree := createExactGitRemote(t)
+	m := newTestExactMaterializer(t, remoteBase)
+
+	checkout, err := m.Materialize(context.Background(), "att_active", testExactImpact("org/repo", sha, tree))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Populate a read-only Go module cache inside the active workspace.
+	roDir := filepath.Join(checkout.Workspace, "cache", "go-mod", "pkg@v1.0.0")
+	if err := os.MkdirAll(roDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(roDir, "go.mod"), []byte("module pkg\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(roDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a runtime-owned orphaned workspace with a read-only tree and a symlink to an external file.
+	orphan := filepath.Join(m.workspaceRoot, workspacePrefix("att_orphan")+"12345")
+	orphanRO := filepath.Join(orphan, "cache", "go-mod", "old@v0.1.0")
+	if err := os.MkdirAll(orphanRO, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphan, workspaceLockFileName), []byte("pid=999999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphanRO, "old.go"), []byte("package old\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(orphanRO, 0o555); err != nil {
+		t.Fatal(err)
+	}
+
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "keep.txt")
+	if err := os.WriteFile(outsideFile, []byte("keep\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(outsideFile, 0o600) })
+	rootLink := filepath.Join(m.workspaceRoot, "external-link")
+	if err := os.Symlink(outsideFile, rootLink); err != nil {
+		t.Fatal(err)
+	}
+
+	removed := m.SweepOrphanWorkspaces()
+	if removed != 1 {
+		t.Fatalf("SweepOrphanWorkspaces removed=%d, want 1", removed)
+	}
+	if _, err := os.Lstat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("orphan directory still exists: err=%v", err)
+	}
+	if _, err := os.Stat(checkout.Workspace); err != nil {
+		t.Fatalf("active workspace was removed during orphan sweep: %v", err)
+	}
+	if _, err := os.Lstat(rootLink); err != nil {
+		t.Fatalf("symlink in workspaceRoot was unexpectedly removed: %v", err)
+	}
+
+	if err := checkout.Cleanup(); err != nil {
+		t.Fatalf("checkout.Cleanup failed on read-only module cache: %v", err)
+	}
+	if _, err := os.Lstat(checkout.Workspace); !os.IsNotExist(err) {
+		t.Fatalf("active workspace still exists after cleanup: err=%v", err)
+	}
+}

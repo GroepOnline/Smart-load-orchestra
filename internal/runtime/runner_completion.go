@@ -220,7 +220,7 @@ func (r *AttemptRunner) finishStartedCommandFailure(ctx context.Context, cancel 
 	return r.completeStartFailure(ctx, attemptID, fenceToken, fenceEpoch, err, time.Time{})
 }
 
-func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string, usageStartedAt time.Time) (int, error) {
+func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string, usageStartedAt time.Time) (int, bool, error) {
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
 	exitCode := commandExitCode(result.waitErr, result.cancelRequested, result.timedOut)
@@ -229,15 +229,15 @@ func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID str
 	}
 	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, fenceToken, result, exitCode, executorDigest, usageStartedAt)
 	if leaseConflict(errFlush) || leaseConflict(errComplete) || fenceFired(result.fenceEpoch) {
-		return 125, nil
+		return 125, false, nil
 	}
 	if err := finishError(errFlush, errComplete); err != nil {
-		return exitCode, err
+		return exitCode, errComplete == nil, err
 	}
 	if errors.Is(result.waitErr, errOutputDrainDeadline) || (result.waitErr != nil && exitCode == 0) {
-		return exitCode, fmt.Errorf("runtime: wait command: %w", result.waitErr)
+		return exitCode, true, fmt.Errorf("runtime: wait command: %w", result.waitErr)
 	}
-	return exitCode, nil
+	return exitCode, true, nil
 }
 
 func exitCodeFor(err error) int {
