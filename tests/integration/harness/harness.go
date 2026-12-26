@@ -88,7 +88,7 @@ func StartValkeyInstance(t *testing.T) ValkeyInstance {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testcontainers.CleanupContainer(t, instance.Container)
+	testcontainers.CleanupContainer(t, instance.Container, testcontainers.StopTimeout(0))
 	return instance
 }
 
