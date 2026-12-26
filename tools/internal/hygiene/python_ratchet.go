@@ -10,7 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -156,7 +156,7 @@ func listTrackedDocFiles(root string) ([]string, error) {
 		}
 		files = append(files, string(part))
 	}
-	sort.Strings(files)
+	slices.Sort(files)
 	return files, nil
 }
 
@@ -193,7 +193,7 @@ func listTrackedPythonFiles(root string) ([]string, error) {
 		}
 		files = append(files, rel)
 	}
-	sort.Strings(files)
+	slices.Sort(files)
 	return files, nil
 }
 
@@ -244,7 +244,7 @@ func diffAddedPythonFiles(root, baseRef string, staged bool) ([]string, error) {
 		}
 		added = append(added, string(part))
 	}
-	sort.Strings(added)
+	slices.Sort(added)
 	return added, nil
 }
 

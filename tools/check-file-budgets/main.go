@@ -10,7 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -97,7 +97,7 @@ func listTrackedFiles(root string) ([]string, error) {
 			files = append(files, rel)
 		}
 	}
-	sort.Strings(files)
+	slices.Sort(files)
 	return files, nil
 }
 
@@ -154,7 +154,7 @@ func validate(out io.Writer, counts map[string]int, baseline map[string]int, max
 	for name := range counts {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 
 	var violations []string
 	for _, rel := range names {
@@ -168,7 +168,7 @@ func validate(out io.Writer, counts map[string]int, baseline map[string]int, max
 	for name := range baseline {
 		baselineNames = append(baselineNames, name)
 	}
-	sort.Strings(baselineNames)
+	slices.Sort(baselineNames)
 	for _, rel := range baselineNames {
 		if _, ok := counts[rel]; !ok {
 			violations = append(violations, fmt.Sprintf("%s: stale ratchet entry (file missing or out of scope); remove entry from baseline", rel))

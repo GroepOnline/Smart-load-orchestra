@@ -35,54 +35,6 @@ if type(job_id) ~= 'string' or job_id == '' or type(conc_group_member) ~= 'strin
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
-local function valid_sha256_or_none(key, prefix)
-  if type(key) ~= 'string' then
-    return false
-  end
-  if key == prefix .. 'none' then
-    return true
-  end
-  if string.sub(key, 1, #prefix) ~= prefix then
-    return false
-  end
-  local digest = string.sub(key, #prefix + 1)
-  return #digest == 64 and digest:match('^[0-9a-f]+$') ~= nil
-end
-
-local function valid_state_or_none(key, prefix)
-  if type(key) ~= 'string' or string.sub(key, 1, #prefix) ~= prefix then
-    return false
-  end
-  local v = string.sub(key, #prefix + 1)
-  return v == 'none' or v == 'queued' or v == 'dispatching' or v == 'running' or
-    v == 'reconciling' or v == 'succeeded' or v == 'failed' or v == 'cancelled'
-end
-
-local function valid_repo_or_none(key, prefix)
-  if type(key) ~= 'string' then
-    return false
-  end
-  if key == prefix .. 'none' then
-    return true
-  end
-  if string.sub(key, 1, #prefix) ~= prefix then
-    return false
-  end
-  local raw = string.sub(key, #prefix + 1)
-  if not raw:match('^[1-9][0-9]*$') then
-    return false
-  end
-  local n = tonumber(raw)
-  return n ~= nil and n >= 1 and n <= 9007199254740991
-end
-
 local base = strip_suffix(KEYS[4], ':idx:conc_queued')
 if not base or not base:match('^%{[^{}]+%}$') or
   KEYS[1] ~= base .. ':ent:' .. job_id or

@@ -13,7 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -169,7 +169,7 @@ func EnqueueExternal(payload map[string]any) (string, error) {
 		return "", err
 	}
 	queued, _ := filepath.Glob(filepath.Join(queue, "*.json"))
-	sort.Strings(queued)
+	slices.Sort(queued)
 	if len(queued) > ExternalQueueCap {
 		for _, overflow := range queued[:len(queued)-ExternalQueueCap] {
 			_ = os.Remove(overflow)
@@ -228,7 +228,7 @@ func FlushExternal(ctx context.Context, limit int) (int, int) {
 		limit = 1
 	}
 	files, _ := filepath.Glob(filepath.Join(queue, "*.json"))
-	sort.Strings(files)
+	slices.Sort(files)
 	if len(files) > limit {
 		files = files[:limit]
 	}

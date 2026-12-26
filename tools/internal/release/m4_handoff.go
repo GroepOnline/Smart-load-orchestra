@@ -1,6 +1,7 @@
 package release
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -263,8 +264,8 @@ func buildM4StagingHandoff(
 	for _, inv := range assetInvMap {
 		assetInvs = append(assetInvs, inv)
 	}
-	sort.Slice(assetInvs, func(i, j int) bool {
-		return assetInvs[i].InvocationID < assetInvs[j].InvocationID
+	slices.SortFunc(assetInvs, func(a, b VerifiedBuildInvocation) int {
+		return cmp.Compare(a.InvocationID, b.InvocationID)
 	})
 	return M4StagingHandoff{
 		SchemaVersion:       M4StagingHandoffSchemaVersion,
