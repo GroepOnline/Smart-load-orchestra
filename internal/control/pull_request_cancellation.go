@@ -228,10 +228,7 @@ func (s *Service) cancelPullRequestJobsWithHolder(ctx context.Context, repositor
 		// window where a single slow step could outlive the remaining barrier
 		// TTL and let admissions reopen mid-pass, so freshness is never
 		// traded for fewer barrier RPCs on this correctness-critical path.
-		if err := acquireBarrier(); err != nil {
-			return err
-		}
-		return nil
+		return acquireBarrier()
 	}
 
 	matches, scanned, err := s.scanPullRequestCancellationMatches(ctx, repositoryID, pullNumber, refreshBarrier)
