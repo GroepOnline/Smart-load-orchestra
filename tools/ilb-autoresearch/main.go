@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -13,19 +15,22 @@ import (
 )
 
 type cliConfig struct {
-	policyPath     string
-	benchFilter    string
-	ledgerPath     string
-	baselinePath   string
-	checkGolden    bool
-	checkGoldenSet bool
-	thresholds     CompareThresholds
+	policyPath        string
+	benchFilter       string
+	ledgerPath        string
+	rollingLedgerPath string
+	baselinePath      string
+	checkGolden       bool
+	checkGoldenSet    bool
+	thresholds        CompareThresholds
 }
 
 type runtimeDeps struct {
 	runBench func(policy ilb.PolicyConfig, filter string) ([]BenchmarkMetric, error)
 	gitSHA   func() string
 	now      func() time.Time
+	goos     string
+	goarch   string
 }
 
 func defaultDeps() runtimeDeps {
@@ -33,6 +38,8 @@ func defaultDeps() runtimeDeps {
 		runBench: runBenchmarks,
 		gitSHA:   resolveGitSHA,
 		now:      func() time.Time { return time.Now().UTC() },
+		goos:     runtime.GOOS,
+		goarch:   runtime.GOARCH,
 	}
 }
 
@@ -44,6 +51,7 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	fs.StringVar(&cfg.policyPath, "policy", "", "path to JSON or YAML PolicyConfig file (defaults to standard policy)")
 	fs.StringVar(&cfg.benchFilter, "bench-filter", "^Schedule128", "regex selecting in-process benchmarks to execute")
 	fs.StringVar(&cfg.ledgerPath, "ledger", "", "append JSONL experiment record to file path instead of stdout")
+	fs.StringVar(&cfg.rollingLedgerPath, "rolling-ledger", "", "compare against latest matching-arch record in this JSONL ledger (falling back to --baseline if absent) and append the new record on pass")
 	fs.StringVar(&cfg.baselinePath, "baseline", "", "path to baseline JSON record or JSONL ledger for regression comparison")
 	fs.Float64Var(&cfg.thresholds.MaxLatencyRegressionPct, "max-latency-regression-pct", 10.0, "maximum allowed ns/op regression percentage vs baseline")
 	fs.Float64Var(&cfg.thresholds.MaxAllocsRegressionPct, "max-allocs-regression-pct", 5.0, "maximum allowed allocs/op regression percentage vs baseline")
@@ -55,6 +63,7 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	fs.Float64Var(&cfg.thresholds.MaxFailureRateRegression, "max-failure-rate-regression", 0.01, "maximum allowed absolute increase in simulated failure rate vs baseline")
 	fs.Float64Var(&cfg.thresholds.MaxCostRegressionPct, "max-cost-regression-pct", 5.0, "maximum allowed simulated total cost regression percentage vs baseline")
 	fs.BoolVar(&cfg.thresholds.AllowDigestDrift, "allow-digest-drift", false, "allow seed digest changes when comparing against a baseline")
+	fs.BoolVar(&cfg.thresholds.SkipLatencyCheck, "deterministic-only", false, "PR mode: skip ns/op latency checks while enforcing invariants, digests, allocs/op, and B/op")
 	fs.BoolVar(&cfg.checkGolden, "check-golden", false, "fail if any seed digest differs from goldenDigests (default true when --policy is omitted)")
 
 	if err := fs.Parse(args); err != nil {
@@ -62,6 +71,9 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	}
 	if fs.NArg() != 0 {
 		return cliConfig{}, fmt.Errorf("unexpected positional arguments: %v", fs.Args())
+	}
+	if strings.TrimSpace(cfg.ledgerPath) != "" && strings.TrimSpace(cfg.rollingLedgerPath) != "" {
+		return cliConfig{}, fmt.Errorf("--ledger and --rolling-ledger cannot be combined")
 	}
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "check-golden" {
@@ -95,6 +107,44 @@ func run(args []string, stdout, stderr io.Writer) error {
 	return runWithDeps(cfg, stdout, stderr, defaultDeps())
 }
 
+func effectivePlatform(deps runtimeDeps) (string, string) {
+	goos := strings.TrimSpace(deps.goos)
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	goarch := strings.TrimSpace(deps.goarch)
+	if goarch == "" {
+		goarch = runtime.GOARCH
+	}
+	return goos, goarch
+}
+
+func resolveBaseline(cfg cliConfig, goos, goarch string) (*LedgerRecord, error) {
+	rolling := strings.TrimSpace(cfg.rollingLedgerPath)
+	fallback := strings.TrimSpace(cfg.baselinePath)
+	if rolling != "" {
+		if _, err := os.Stat(rolling); err == nil {
+			base, loadErr := loadBaselineForPlatform(rolling, goos, goarch)
+			if loadErr == nil {
+				return &base, nil
+			}
+			if fallback == "" || !errors.Is(loadErr, errNoMatchingPlatformBaseline) {
+				return nil, loadErr
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("stat rolling ledger %s: %w", rolling, err)
+		}
+	}
+	if fallback != "" {
+		base, loadErr := loadBaselineForPlatform(fallback, goos, goarch)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		return &base, nil
+	}
+	return nil, nil
+}
+
 func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) error {
 	policy, policySource, err := loadPolicy(cfg.policyPath)
 	if err != nil {
@@ -104,13 +154,10 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	if err != nil {
 		return err
 	}
-	var baseline *LedgerRecord
-	if strings.TrimSpace(cfg.baselinePath) != "" {
-		base, loadErr := loadBaseline(cfg.baselinePath)
-		if loadErr != nil {
-			return loadErr
-		}
-		baseline = &base
+	goos, goarch := effectivePlatform(deps)
+	baseline, err := resolveBaseline(cfg, goos, goarch)
+	if err != nil {
+		return err
 	}
 	benchmarks, err := deps.runBench(policy, cfg.benchFilter)
 	if err != nil {
@@ -129,14 +176,24 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	}
 	simReport := buildSimulationReport(suite, scenarios)
 	rec := newLedgerRecord(deps.gitSHA(), deps.now(), policySource, polDigest, simReport, benchmarks)
+	rec.GOOS = goos
+	rec.GOARCH = goarch
 
-	if err := writeLedgerRecord(cfg.ledgerPath, stdout, rec); err != nil {
-		return err
+	rollingPath := strings.TrimSpace(cfg.rollingLedgerPath)
+	if rollingPath == "" {
+		if err := writeLedgerRecord(cfg.ledgerPath, stdout, rec); err != nil {
+			return err
+		}
 	}
 	writeSummary(stderr, rec)
 
 	if failures := evaluateGates(cfg, rec, baseline); len(failures) > 0 {
 		return fmt.Errorf("autoresearch gate failed:\n- %s", strings.Join(failures, "\n- "))
+	}
+	if rollingPath != "" {
+		if err := writeLedgerRecord(rollingPath, stdout, rec); err != nil {
+			return err
+		}
 	}
 	return nil
 }

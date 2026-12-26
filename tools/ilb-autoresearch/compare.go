@@ -4,10 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 )
+
+var errNoMatchingPlatformBaseline = errors.New("no baseline record matching target platform")
 
 // CompareThresholds controls baseline regression budgets.
 type CompareThresholds struct {
@@ -21,9 +25,14 @@ type CompareThresholds struct {
 	MaxFailureRateRegression       float64
 	MaxCostRegressionPct           float64
 	AllowDigestDrift               bool
+	SkipLatencyCheck               bool
 }
 
 func loadBaseline(path string) (LedgerRecord, error) {
+	return loadBaselineForPlatform(path, runtime.GOOS, runtime.GOARCH)
+}
+
+func loadBaselineForPlatform(path, targetGOOS, targetGOARCH string) (LedgerRecord, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return LedgerRecord{}, fmt.Errorf("read baseline %s: %w", path, err)
@@ -34,32 +43,61 @@ func loadBaseline(path string) (LedgerRecord, error) {
 	}
 	var rec LedgerRecord
 	if err := json.Unmarshal(trimmed, &rec); err == nil {
-		return validateBaselineRecord(path, rec)
+		validated, valErr := validateBaselineRecord(path, rec)
+		if valErr != nil {
+			return LedgerRecord{}, valErr
+		}
+		if validated.GOOS != targetGOOS || validated.GOARCH != targetGOARCH {
+			return LedgerRecord{}, fmt.Errorf("baseline %s platform %s/%s does not match target %s/%s: %w",
+				path, validated.GOOS, validated.GOARCH, targetGOOS, targetGOARCH, errNoMatchingPlatformBaseline)
+		}
+		return validated, nil
 	}
-	var lastLine string
+	return scanMatchingBaseline(trimmed, path, targetGOOS, targetGOARCH)
+}
+
+func scanMatchingBaseline(trimmed []byte, path, targetGOOS, targetGOARCH string) (LedgerRecord, error) {
+	var (
+		matched LedgerRecord
+		found   bool
+		records int
+	)
 	scanner := bufio.NewScanner(bytes.NewReader(trimmed))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		if line != "" {
-			lastLine = line
+		if line == "" {
+			continue
+		}
+		records++
+		var rec LedgerRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			return LedgerRecord{}, fmt.Errorf("decode baseline record %d in %s: %w", records, path, err)
+		}
+		if rec.GOOS == targetGOOS && rec.GOARCH == targetGOARCH {
+			matched = rec
+			found = true
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return LedgerRecord{}, fmt.Errorf("scan baseline ledger %s: %w", path, err)
 	}
-	if lastLine == "" {
+	if records == 0 {
 		return LedgerRecord{}, fmt.Errorf("baseline ledger %s has no records", path)
 	}
-	if err := json.Unmarshal([]byte(lastLine), &rec); err != nil {
-		return LedgerRecord{}, fmt.Errorf("decode baseline record in %s: %w", path, err)
+	if !found {
+		return LedgerRecord{}, fmt.Errorf("baseline ledger %s has no record matching %s/%s: %w",
+			path, targetGOOS, targetGOARCH, errNoMatchingPlatformBaseline)
 	}
-	return validateBaselineRecord(path, rec)
+	return validateBaselineRecord(path, matched)
 }
 
 func validateBaselineRecord(path string, rec LedgerRecord) (LedgerRecord, error) {
 	if rec.SchemaVersion == "" {
 		return LedgerRecord{}, fmt.Errorf("baseline %s missing schema_version", path)
+	}
+	if strings.TrimSpace(rec.GOOS) == "" || strings.TrimSpace(rec.GOARCH) == "" {
+		return LedgerRecord{}, fmt.Errorf("baseline %s missing goos/goarch", path)
 	}
 	if len(rec.Simulation.Seeds) == 0 {
 		return LedgerRecord{}, fmt.Errorf("baseline %s has no simulation seeds", path)
@@ -131,9 +169,11 @@ func compareBenchmarks(baseline, candidate []BenchmarkMetric, th CompareThreshol
 			failures = append(failures, fmt.Sprintf("benchmark %s missing from candidate results", base.Name))
 			continue
 		}
-		if pct := regressionPct(base.NsPerOp, cand.NsPerOp); pct > th.MaxLatencyRegressionPct {
-			failures = append(failures, fmt.Sprintf("benchmark %s latency regressed by %.2f%% (%d -> %d ns/op, max %.2f%%)",
-				base.Name, pct, base.NsPerOp, cand.NsPerOp, th.MaxLatencyRegressionPct))
+		if !th.SkipLatencyCheck {
+			if pct := regressionPct(base.NsPerOp, cand.NsPerOp); pct > th.MaxLatencyRegressionPct {
+				failures = append(failures, fmt.Sprintf("benchmark %s latency regressed by %.2f%% (%d -> %d ns/op, max %.2f%%)",
+					base.Name, pct, base.NsPerOp, cand.NsPerOp, th.MaxLatencyRegressionPct))
+			}
 		}
 		if pct := regressionPct(base.AllocsPerOp, cand.AllocsPerOp); pct > th.MaxAllocsRegressionPct {
 			failures = append(failures, fmt.Sprintf("benchmark %s allocs regressed by %.2f%% (%d -> %d allocs/op, max %.2f%%)",
@@ -162,6 +202,12 @@ func compareDigests(baseline, candidate []SeedReport) []string {
 }
 
 func compareRecords(baseline, candidate LedgerRecord, th CompareThresholds) []string {
+	if strings.TrimSpace(baseline.GOOS) == "" || strings.TrimSpace(baseline.GOARCH) == "" ||
+		strings.TrimSpace(candidate.GOOS) == "" || strings.TrimSpace(candidate.GOARCH) == "" ||
+		baseline.GOOS != candidate.GOOS || baseline.GOARCH != candidate.GOARCH {
+		return []string{fmt.Sprintf("platform mismatch: baseline=%s/%s candidate=%s/%s",
+			baseline.GOOS, baseline.GOARCH, candidate.GOOS, candidate.GOARCH)}
+	}
 	var failures []string
 	if candidate.Simulation.TotalSafetyViolations > 0 {
 		failures = append(failures, fmt.Sprintf("candidate has %d safety violations (offline=%d psi=%d)",

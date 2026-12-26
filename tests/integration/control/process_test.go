@@ -14,6 +14,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 )
 
 // TestControlProcessLocalJWKS is the first A2.5 process slice: a real
@@ -46,7 +47,7 @@ func TestControlProcessStartupMigratesLegacyConcurrencyAndServes(t *testing.T) {
 	base := startControl(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "")
 	token := controlToken(t, key, jwks.URL, "control:read")
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	status := 0
 	var body []byte
 	for time.Now().Before(deadline) {

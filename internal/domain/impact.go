@@ -71,6 +71,8 @@ type impactIdentityCanonical struct {
 	ToolchainRequirements []ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
 	DependencyClosure     []ImpactDependency           `json:"dependency_closure"`
 	UnknownChanges        bool                         `json:"unknown_changes"`
+	ArtifactPaths         []string                     `json:"artifact_paths,omitempty"`
+	ArtifactFailurePolicy ArtifactFailurePolicy        `json:"artifact_failure_policy,omitempty"`
 	SourceEvent           *impactSourceEventIdentity   `json:"source_event,omitempty"`
 }
 
@@ -196,6 +198,15 @@ func (j Job) ImpactIdentitySHA256() string {
 		}
 		return closure[i].Name < closure[k].Name
 	})
+	var artifactPaths []string
+	if len(j.Impact.ArtifactPaths) > 0 {
+		artifactPaths = append([]string(nil), j.Impact.ArtifactPaths...)
+		sort.Strings(artifactPaths)
+	}
+	var artifactFailurePolicy ArtifactFailurePolicy
+	if j.Impact.ArtifactFailurePolicy == ArtifactFailurePolicyFail {
+		artifactFailurePolicy = ArtifactFailurePolicyFail
+	}
 	canonical := impactIdentityCanonical{
 		IdentityVersion:       impactIdentityVersion,
 		WorkloadID:            j.Impact.WorkloadID,
@@ -217,6 +228,8 @@ func (j Job) ImpactIdentitySHA256() string {
 		ToolchainRequirements: requirements,
 		DependencyClosure:     closure,
 		UnknownChanges:        j.Impact.UnknownChanges,
+		ArtifactPaths:         artifactPaths,
+		ArtifactFailurePolicy: artifactFailurePolicy,
 		SourceEvent:           canonicalImpactSourceEvent(j.Impact.SourceEvent),
 	}
 	raw, err := json.Marshal(canonical)

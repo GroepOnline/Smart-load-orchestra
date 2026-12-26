@@ -84,7 +84,9 @@ func runnerFlagGroups() []flagGroup {
 			names: []string{
 				"artifact-dir",
 				"artifact-max-files",
+				"artifact-max-file-bytes",
 				"artifact-max-bytes",
+				"artifact-upload-timeout-ms",
 			},
 		},
 		{

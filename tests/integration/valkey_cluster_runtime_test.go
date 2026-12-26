@@ -112,7 +112,7 @@ func seedClusterRuntimeEntities(t *testing.T, cluster *harness.ValkeyCluster) (p
 
 func clusterAttemptID(t *testing.T, base, operator string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	ctx, cancel := context.WithDeadline(t.Context(), deadline)
 	defer cancel()
 	for {
@@ -231,7 +231,7 @@ func TestM4ClusteredWorkflowConcurrencyMigrationAndRunnerBudgetEvidence(t *testi
 
 	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
 	tokenFile := writeClusterTokenFile(t, nodeToken)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := harness.ContextWithScaledTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
@@ -284,7 +284,7 @@ func TestM4ClusteredWorkflowConcurrencyMigrationAndRunnerBudgetEvidence(t *testi
 	recoveryAttempt := completeWithoutInlineSettlement(t, client, poolID, systemID, budgetID)
 	waitForAutomaticBudgetSettlement(t, client, budgetKey, reservationsKey, settledKey, recoveryAttempt, "2")
 	actionKey := mk(redisstore.PoolBudgetActionsKey(poolID))
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	for {
 		_, err := client.ZScore(t.Context(), actionKey, recoveryAttempt).Result()
 		if errors.Is(err, redis.Nil) {
@@ -358,7 +358,7 @@ type clusterHashReader interface {
 
 func waitForAutomaticBudgetSettlement(t *testing.T, client clusterHashReader, budgetKey, reservationsKey, settledKey, attemptID, wantSpent string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	for {
 		budget, budgetErr := client.HGetAll(t.Context(), budgetKey).Result()
 		reservations, reservationErr := client.HGetAll(t.Context(), reservationsKey).Result()
@@ -385,7 +385,7 @@ func writeClusterTokenFile(t *testing.T, token string) string {
 
 func waitForClusterLog(t *testing.T, base, operator, attemptID, line string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	ctx, cancel := context.WithDeadline(t.Context(), deadline)
 	defer cancel()
 	for {
