@@ -349,3 +349,70 @@ func TestListEventsFilteredTrimsWhitespaceOnTypeAndJobID(t *testing.T) {
 		t.Fatalf("padded items=%+v, want [evt_01]", page.Items)
 	}
 }
+
+func TestListEventsIndexedHonorsMaxFilteredEventScanBatches(t *testing.T) {
+	store := newSpyIndexedEventStore(true)
+	for i := 1; i <= 70; i++ {
+		evType := "attempt.started"
+		if i > 65 {
+			evType = "attempt.completed"
+		}
+		store.putEvent(t, domain.Event{
+			Envelope: envelope(fmt.Sprintf("evt_%04d", i)),
+			Type:     evType,
+			Shard:    1,
+			Data:     map[string]any{"job_id": "job_busy"},
+		})
+	}
+
+	svc, err := NewService(Config{
+		PageLimit:                   20,
+		MaxPageLimit:                100,
+		MaxFilteredEventScanBatches: 2,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          10 * time.Millisecond,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    store,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &memTickets{},
+		Idempotency: &memIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	evType := "attempt.completed"
+	jobID := "job_busy"
+	limit := 10
+	filter := EventFilter{Type: &evType, JobID: &jobID, Limit: &limit}
+
+	page1, err := svc.ListEvents(context.Background(), nil, filter)
+	if err != nil {
+		t.Fatalf("ListEvents page1: %v", err)
+	}
+	if store.indexListCalls != 2 {
+		t.Fatalf("indexListCalls=%d, want 2 (bounded by MaxFilteredEventScanBatches)", store.indexListCalls)
+	}
+	if len(page1.Items) != 0 {
+		t.Fatalf("page1 items=%d, want 0", len(page1.Items))
+	}
+	if page1.Next == nil || *page1.Next != "evt_0064" {
+		t.Fatalf("page1 next=%v, want evt_0064", page1.Next)
+	}
+
+	page2, err := svc.ListEvents(context.Background(), page1.Next, filter)
+	if err != nil {
+		t.Fatalf("ListEvents page2: %v", err)
+	}
+	if len(page2.Items) != 5 {
+		t.Fatalf("page2 items=%d, want 5", len(page2.Items))
+	}
+	if page2.Next != nil {
+		t.Fatalf("page2 next=%v, want nil", *page2.Next)
+	}
+}

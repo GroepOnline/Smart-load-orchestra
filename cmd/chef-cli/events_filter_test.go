@@ -97,9 +97,9 @@ func TestEventsCmdFollowSendsServerSideFiltersAndClampsLimit(t *testing.T) {
 		t.Fatalf("streamed event ID=%q, want evt_01J00000000000000000000002", ev.ID)
 	}
 
-	// Verify boundedEventPageLimit clamps requests > 200 to 200.
-	if got := boundedEventPageLimit(eventsRequest{hasLimit: true, limit: 500}, 0); got != 200 {
-		t.Fatalf("boundedEventPageLimit(500, 0)=%d, want 200", got)
+	// Verify boundedEventPageLimit clamps requests > 100 to 100.
+	if got := boundedEventPageLimit(eventsRequest{hasLimit: true, limit: 500}, 0); got != 100 {
+		t.Fatalf("boundedEventPageLimit(500, 0)=%d, want 100", got)
 	}
 	if got := boundedEventPageLimit(eventsRequest{hasLimit: true, limit: 500}, 450); got != 50 {
 		t.Fatalf("boundedEventPageLimit(500, 450)=%d, want 50", got)

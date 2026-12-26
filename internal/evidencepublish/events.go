@@ -14,7 +14,7 @@ const (
 	// CompletionEventType is the telemetry event type emitted when an attempt reaches a terminal state.
 	CompletionEventType = "attempt.completed"
 	// DefaultEventPageLimit is the bounded page limit used for filtered telemetry history scans.
-	DefaultEventPageLimit = 200
+	DefaultEventPageLimit = 100
 )
 
 // EventQuery narrows a telemetry event page read on the server.

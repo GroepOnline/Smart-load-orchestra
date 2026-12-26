@@ -113,7 +113,7 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 		h.mu.Unlock()
 		return nil, "", errEventHubClosed
 	}
-	if h.pollerCancel != nil {
+	if h.pollerCancel != nil && h.primed {
 		sub := h.newSubscriber()
 		h.subs[sub] = struct{}{}
 		tail := h.tailCursor
@@ -130,7 +130,7 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 		h.mu.Unlock()
 		return nil, "", errEventHubClosed
 	}
-	if h.pollerCancel != nil {
+	if h.pollerCancel != nil && h.primed {
 		sub := h.newSubscriber()
 		h.subs[sub] = struct{}{}
 		tail := h.tailCursor
@@ -138,7 +138,10 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 		return sub, tail, nil
 	}
 	startCursor := h.tailCursor
-	prevDone := h.lastPollerDone
+	var prevDone chan struct{}
+	if h.pollerCancel == nil {
+		prevDone = h.lastPollerDone
+	}
 	h.mu.Unlock()
 
 	if err := waitPollerExit(ctx, prevDone); err != nil {
@@ -200,7 +203,7 @@ func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, cove
 	if h.closed {
 		return nil, nil, false, errEventHubClosed
 	}
-	if !h.primed {
+	if !h.primed && (len(recent) > 0 || coversPrefix) {
 		h.ringCoversPrefix = coversPrefix
 		for _, ev := range recent {
 			h.appendRingLocked(ev)

@@ -23,7 +23,7 @@ const (
 	defaultEventsRetryDelay   = time.Second
 	initialSSEBufferBytes     = 64 << 10
 	maxSSELineBytes           = 1 << 20
-	maxEventRequestPageLimit  = 200
+	maxEventRequestPageLimit  = 100
 )
 
 type telemetryEvent struct {

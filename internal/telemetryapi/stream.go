@@ -386,17 +386,7 @@ func pingTelemetryConn(ctx context.Context, conn *websocket.Conn, timeout time.D
 	return conn.Ping(pingCtx)
 }
 
-func (t *transport) subscribeWS(ctx context.Context, conn *websocket.Conn, hasCursor bool, cursor string, ioTimeout time.Duration) (*eventSubscriber, string, bool) {
-	if !hasCursor {
-		sub, tail, err := t.hub.subscribeLive(ctx)
-		if err != nil {
-			if ctx.Err() == nil && !errors.Is(err, errEventHubClosed) {
-				_ = conn.Close(websocket.StatusInternalError, "event read failed")
-			}
-			return nil, "", false
-		}
-		return sub, tail, true
-	}
+func (t *transport) subscribeWSWithCursor(ctx context.Context, conn *websocket.Conn, cursor string, ioTimeout time.Duration) (*eventSubscriber, string, bool) {
 	return t.catchUpAndAttach(
 		ctx,
 		cursor,
@@ -429,8 +419,15 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request,
 		writeProblem(w, err)
 		return
 	}
+	var sub *eventSubscriber
+	var lastID string
+	var subErr error
+	if params.Cursor == nil {
+		sub, lastID, subErr = t.hub.subscribeLive(r.Context())
+	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
 	if err != nil {
+		sub.Unsubscribe()
 		return
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "telemetry stream closed") }()
@@ -438,13 +435,16 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request,
 	pollInterval := t.svc.StreamPollInterval()
 	ioTimeout := telemetryWSIOTimeout(pollInterval)
 
-	hasCursor := params.Cursor != nil
-	cursor := ""
-	if hasCursor {
-		cursor = *params.Cursor
-	}
-	sub, lastID, subscribed := t.subscribeWS(ctx, conn, hasCursor, cursor, ioTimeout)
-	if !subscribed {
+	if params.Cursor != nil {
+		var subscribed bool
+		sub, lastID, subscribed = t.subscribeWSWithCursor(ctx, conn, *params.Cursor, ioTimeout)
+		if !subscribed {
+			return
+		}
+	} else if subErr != nil {
+		if ctx.Err() == nil && !errors.Is(subErr, errEventHubClosed) {
+			_ = conn.Close(websocket.StatusInternalError, "event read failed")
+		}
 		return
 	}
 	defer sub.Unsubscribe()

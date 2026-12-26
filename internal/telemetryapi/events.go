@@ -11,10 +11,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-// DefaultMaxEventPageLimit is the default upper bound for the telemetry events
-// limit query parameter when chef-server configures MaxPageLimit.
-const DefaultMaxEventPageLimit = 200
-
 // EventFilter narrows telemetry event listing and streaming.
 type EventFilter struct {
 	Type  *string
@@ -225,14 +221,16 @@ func collectIndexedEventBatch(
 func (s *Service) listEventsIndexed(ctx context.Context, reader eventIndexReader, start string, f validatedEventFilter) (page[telemetryhttp.Event], string, error) {
 	primary := primaryEventIndex(f)
 	batchSize := max(f.limit+1, 32)
+	maxBatches := max(s.cfg.MaxFilteredEventScanBatches, 1)
 	items := make([]telemetryhttp.Event, 0, f.limit)
 	var staleIDs []string
 	scanCursor := start
 	watermark := start
 	seenCursors := map[string]bool{scanCursor: true}
 	hasMore := false
+	reachedBatchLimit := false
 
-	for !hasMore {
+	for batch := range maxBatches {
 		ids, batchNext, err := reader.ListEventFilterIDs(ctx, primary, scanCursor, batchSize)
 		if err != nil {
 			return page[telemetryhttp.Event]{}, "", translateError(err)
@@ -248,6 +246,10 @@ func (s *Service) listEventsIndexed(ctx context.Context, reader eventIndexReader
 		}
 		seenCursors[batchNext] = true
 		scanCursor = batchNext
+		watermark = batchNext
+		if batch+1 == maxBatches {
+			reachedBatchLimit = true
+		}
 	}
 
 	if len(staleIDs) > 0 {
@@ -255,12 +257,21 @@ func (s *Service) listEventsIndexed(ctx context.Context, reader eventIndexReader
 		// response, so a transient prune failure must not fail the read.
 		_ = reader.PruneEventFilterIDs(ctx, primary, staleIDs...)
 	}
-	var next *string
+	return page[telemetryhttp.Event]{
+		Items: items,
+		Next:  indexedNextCursor(items, hasMore, reachedBatchLimit, scanCursor),
+	}, watermark, nil
+}
+
+func indexedNextCursor(items []telemetryhttp.Event, hasMore, reachedBatchLimit bool, scanCursor string) *string {
 	if hasMore && len(items) > 0 {
 		lastID := items[len(items)-1].Id
-		next = &lastID
+		return &lastID
 	}
-	return page[telemetryhttp.Event]{Items: items, Next: next}, watermark, nil
+	if reachedBatchLimit {
+		return optionalCursor(scanCursor)
+	}
+	return nil
 }
 
 func appendMatchingEvents(items []telemetryhttp.Event, raws []json.RawMessage, f validatedEventFilter, watermark string) ([]telemetryhttp.Event, string, bool, bool, error) {
@@ -364,10 +375,10 @@ type sseStreamFilter struct {
 func newSSEStreamFilter(params telemetryhttp.StreamEventsParams) sseStreamFilter {
 	f := sseStreamFilter{}
 	if params.Type != nil {
-		f.eventType = *params.Type
+		f.eventType = strings.TrimSpace(*params.Type)
 	}
 	if params.JobId != nil {
-		f.jobID = *params.JobId
+		f.jobID = strings.TrimSpace(*params.JobId)
 	}
 	if params.Limit != nil {
 		f.hasLimit = true

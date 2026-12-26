@@ -17,9 +17,9 @@ import (
 
 func TestAPIClientListEventsFilteredAndProcessBatchAbove10kClusterEvents(t *testing.T) {
 	// Simulate a 12,000-event cluster where 250 events are attempt.completed.
-	// ProcessBatch must request type=attempt.completed with bounded limit=200,
+	// ProcessBatch must request type=attempt.completed with bounded limit=100,
 	// succeed despite total cluster events > 10,000, and use < 10% of the
-	// 600 req/min WAF budget (here only 2 HTTP requests).
+	// 600 req/min WAF budget (here only 3 HTTP requests).
 	const totalClusterEvents = 12000
 	const completionCount = 250
 
@@ -106,8 +106,8 @@ func TestAPIClientListEventsFilteredAndProcessBatchAbove10kClusterEvents(t *test
 	if savedCursor == "" {
 		t.Fatal("expected non-empty saved cursor")
 	}
-	if gotReqs := requests.Load(); gotReqs != 2 {
-		t.Fatalf("HTTP requests=%d, want 2 (<10%% of 600 req/min WAF limit)", gotReqs)
+	if gotReqs := requests.Load(); gotReqs != 3 {
+		t.Fatalf("HTTP requests=%d, want 3 (<10%% of 600 req/min WAF limit)", gotReqs)
 	}
 	if seenQueries[0].Get("type") != CompletionEventType || seenQueries[0].Get("limit") != strconv.Itoa(DefaultEventPageLimit) {
 		t.Fatalf("first query=%v, want type=%s limit=%d", seenQueries[0], CompletionEventType, DefaultEventPageLimit)
