@@ -297,22 +297,6 @@ func (v LeaseState) Valid() bool {
 	return slices.Contains([]LeaseState{LeaseHeld, LeaseReleased, LeaseExpired}, v)
 }
 
-// ReservationState is the BudgetReservation lifecycle position.
-type ReservationState string
-
-const (
-	ReservationReserved ReservationState = "reserved"
-	ReservationSettled  ReservationState = "settled"
-	ReservationReleased ReservationState = "released"
-	ReservationExpired  ReservationState = "expired"
-)
-
-func (v ReservationState) Valid() bool {
-	return slices.Contains([]ReservationState{
-		ReservationReserved, ReservationSettled, ReservationReleased, ReservationExpired,
-	}, v)
-}
-
 // ProposalState is the SyncProposal lifecycle position derived from the
 // control plane's approve/reject endpoints.
 type ProposalState string

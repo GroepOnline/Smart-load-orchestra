@@ -572,31 +572,6 @@ func TestEntityValidation(t *testing.T) {
 				ID: "sp1", Source: "https://x.example", ObservedAt: t0, State: "limbo",
 			}
 		}, false},
-		// BudgetReservation
-		{"reservation valid", func() validator {
-			return &BudgetReservation{
-				ID: "r1", BudgetID: "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				EstimatedUnits: 3, ExpiresAtMs: 10, State: ReservationReserved,
-			}
-		}, true},
-		{"reservation zero est", func() validator {
-			return &BudgetReservation{
-				ID: "r1", BudgetID: "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				ExpiresAtMs: 10, State: ReservationReserved,
-			}
-		}, false},
-		{"reservation bad budget", func() validator {
-			return &BudgetReservation{
-				ID: "r1", BudgetID: "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				EstimatedUnits: 1, ExpiresAtMs: 10, State: ReservationReserved,
-			}
-		}, false},
-		{"reservation bad state", func() validator {
-			return &BudgetReservation{
-				ID: "r1", BudgetID: "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				EstimatedUnits: 1, ExpiresAtMs: 10, State: "open",
-			}
-		}, false},
 		{"registration bad status", func() validator {
 			return &Registration{
 				Envelope: env("reg"), Status: "maybe",

@@ -10,11 +10,13 @@ import (
 )
 
 type approvalService interface {
-	ListApprovals(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.Approval], error)
+	ListApprovals(ctx context.Context, filter controlsvc.ApprovalListFilter, cursor string, limit int) (controlsvc.ListPage[domain.Approval], error)
 	CreateApproval(ctx context.Context, opts controlsvc.MutateOptions, item domain.Approval) (domain.Approval, int64, error)
 	GetApproval(ctx context.Context, id string) (domain.Approval, int64, error)
 	PutApproval(ctx context.Context, id string, opts controlsvc.MutateOptions, item domain.Approval) (domain.Approval, int64, error)
 	DeleteApproval(ctx context.Context, id string, opts controlsvc.MutateOptions) error
+	ApproveApproval(ctx context.Context, id string, opts controlsvc.MutateOptions) (domain.Approval, int64, error)
+	RejectApproval(ctx context.Context, id string, opts controlsvc.MutateOptions) (domain.Approval, int64, error)
 }
 
 var _ approvalService = (*controlsvc.Service)(nil)
@@ -38,7 +40,11 @@ func domainApprovalFromGenerated(item Approval) (domain.Approval, error) {
 }
 
 func (a *ApprovalTransport) ListApproval(ctx context.Context, request ListApprovalRequestObject) (ListApprovalResponseObject, error) {
-	page, err := a.svc.ListApprovals(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
+	filter, limit, err := listApprovalFilterAndLimit(request.Params, a.defaultLimit)
+	if err != nil {
+		return nil, err
+	}
+	page, err := a.svc.ListApprovals(ctx, filter, listCursor(request.Params.Cursor), limit)
 	if err != nil {
 		return nil, err
 	}

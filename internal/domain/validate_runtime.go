@@ -376,31 +376,3 @@ func (p *SyncProposal) Validate() error {
 	}
 	return nil
 }
-
-func (r *BudgetReservation) Validate() error {
-	const kind = KindBudget
-	if err := checkNonEmpty(kind, "id", r.ID); err != nil {
-		return err
-	}
-	if err := checkRef(kind, "budget_id", r.BudgetID, KindBudget); err != nil {
-		return err
-	}
-	if r.JobID != "" {
-		if err := checkRef(kind, "job_id", r.JobID, KindJob); err != nil {
-			return err
-		}
-	}
-	if r.EstimatedUnits < 1 {
-		return invalid(kind, "estimated_units", "must be > 0")
-	}
-	if r.ActualUnits != nil && *r.ActualUnits < 0 {
-		return invalid(kind, "actual_units", "must be >= 0")
-	}
-	if err := checkPos(kind, "expires_at_ms", r.ExpiresAtMs); err != nil {
-		return err
-	}
-	if !r.State.Valid() {
-		return invalid(kind, "state", fmt.Sprintf("invalid value %q", r.State))
-	}
-	return nil
-}

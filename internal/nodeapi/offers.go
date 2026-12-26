@@ -39,7 +39,8 @@ func decodeAttemptFields(poolID, attemptID string, fields map[string]string) (At
 }
 
 // ResolveSystemPool loads the system entity and returns its assigned pool ID.
-// Long-lived WebSocket channels call this once on connect and re-check on error.
+// Long-lived WebSocket channels call this on connect and refresh it when the
+// cached pool projection is decommissioned or an offer query fails.
 func (s *Service) ResolveSystemPool(ctx context.Context, sysID string) (string, error) {
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err != nil {
@@ -136,29 +137,72 @@ func (c *offerPageCursor) advance(entries []redis.Z) {
 // in a single Valkey pipeline, verifies ownership and offered state, and prunes
 // any stale non-offered entries.
 func (s *Service) OfferedAttemptsInPool(ctx context.Context, poolID, sysID string) ([]Attempt, error) {
+	out, _, err := s.offeredAttemptsInPool(ctx, poolID, sysID, false)
+	return out, err
+}
+
+func (s *Service) pollOfferedAttemptsInPool(ctx context.Context, poolID, sysID string) ([]Attempt, bool, error) {
+	return s.offeredAttemptsInPool(ctx, poolID, sysID, true)
+}
+
+func fetchOfferIndexPage(ctx context.Context, c redis.Cmdable, sysKey, offersKey string, cursor *offerPageCursor, fetchCount int64, checkStatus bool) ([]redis.Z, bool, error) {
+	args := redis.ZRangeArgs{
+		Key:     offersKey,
+		Start:   cursor.start(),
+		Stop:    "+inf",
+		ByScore: true,
+		Offset:  cursor.tieOffset,
+		Count:   fetchCount,
+	}
+	if !checkStatus {
+		entries, err := c.ZRangeArgsWithScores(ctx, args).Result()
+		if err != nil {
+			return nil, false, fmt.Errorf("nodeapi: scan runner offers: %w", err)
+		}
+		return entries, false, nil
+	}
+	pipe := c.Pipeline()
+	statusCmd := pipe.HGet(ctx, sysKey, "status")
+	rangeCmd := pipe.ZRangeArgsWithScores(ctx, args)
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return nil, false, fmt.Errorf("nodeapi: scan runner offers: %w", err)
+	}
+	status, err := statusCmd.Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return nil, false, fmt.Errorf("nodeapi: read pool system status: %w", err)
+	}
+	entries, err := rangeCmd.Result()
+	if err != nil {
+		return nil, false, fmt.Errorf("nodeapi: scan runner offers: %w", err)
+	}
+	return entries, status == string(domain.SystemDecommissioned), nil
+}
+
+func (s *Service) offeredAttemptsInPool(ctx context.Context, poolID, sysID string, checkStatus bool) ([]Attempt, bool, error) {
 	offersKey, err := redisstore.PoolSystemOffersKey(poolID, sysID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	sysKey, err := redisstore.PoolSystemKey(poolID, sysID)
+	if err != nil {
+		return nil, false, err
 	}
 	c, err := s.cmd(ctx, offersKey)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	out := make([]Attempt, 0)
 	var staleIDs []any
+	decommissioned := false
 	cursor := newOfferPageCursor(s.deps.Store.NowMs())
-	for len(out) < s.cfg.ChannelPageLimit {
+	for pageNum := 0; len(out) < s.cfg.ChannelPageLimit; pageNum++ {
 		fetchCount := cursor.fetchCount(s.cfg.ChannelPageLimit)
-		entries, err := c.ZRangeArgsWithScores(ctx, redis.ZRangeArgs{
-			Key:     offersKey,
-			Start:   cursor.start(),
-			Stop:    "+inf",
-			ByScore: true,
-			Offset:  cursor.tieOffset,
-			Count:   fetchCount,
-		}).Result()
+		entries, pageDecommissioned, err := fetchOfferIndexPage(ctx, c, sysKey, offersKey, cursor, fetchCount, checkStatus && pageNum == 0)
 		if err != nil {
-			return nil, fmt.Errorf("nodeapi: scan runner offers: %w", err)
+			return nil, false, err
+		}
+		if pageDecommissioned {
+			decommissioned = true
 		}
 		if len(entries) == 0 {
 			break
@@ -166,7 +210,7 @@ func (s *Service) OfferedAttemptsInPool(ctx context.Context, poolID, sysID strin
 		if ids := cursor.filterUnseen(entries); len(ids) > 0 {
 			page, stale, err := s.readOfferedAttemptsPage(ctx, c, poolID, sysID, ids, s.cfg.ChannelPageLimit-len(out))
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			out = append(out, page...)
 			staleIDs = append(staleIDs, stale...)
@@ -179,7 +223,7 @@ func (s *Service) OfferedAttemptsInPool(ctx context.Context, poolID, sysID strin
 	if len(staleIDs) > 0 {
 		_ = c.ZRem(ctx, offersKey, staleIDs...).Err()
 	}
-	return out, nil
+	return out, decommissioned, nil
 }
 
 func (s *Service) readOfferedAttemptsPage(ctx context.Context, c redis.Cmdable, poolID, sysID string, ids []string, limit int) ([]Attempt, []any, error) {
