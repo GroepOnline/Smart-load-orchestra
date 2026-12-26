@@ -1477,6 +1477,45 @@ func (e TenantQuotaSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for WebhookDestinationAuthClientSecretAuthMethod.
+const (
+	ClientSecretBasic WebhookDestinationAuthClientSecretAuthMethod = "client_secret_basic"
+	ClientSecretPost  WebhookDestinationAuthClientSecretAuthMethod = "client_secret_post"
+)
+
+// Valid indicates whether the value is a known member of the WebhookDestinationAuthClientSecretAuthMethod enum.
+func (e WebhookDestinationAuthClientSecretAuthMethod) Valid() bool {
+	switch e {
+	case ClientSecretBasic:
+		return true
+	case ClientSecretPost:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WebhookDestinationAuthMode.
+const (
+	ClientCredentials WebhookDestinationAuthMode = "client_credentials"
+	PrivateKeyJwt     WebhookDestinationAuthMode = "private_key_jwt"
+	StaticBearer      WebhookDestinationAuthMode = "static_bearer"
+)
+
+// Valid indicates whether the value is a known member of the WebhookDestinationAuthMode enum.
+func (e WebhookDestinationAuthMode) Valid() bool {
+	switch e {
+	case ClientCredentials:
+		return true
+	case PrivateKeyJwt:
+		return true
+	case StaticBearer:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WebhookDestinationSchemaVersion.
 const (
 	WebhookDestinationSchemaVersionN10 WebhookDestinationSchemaVersion = "1.0"
@@ -2508,15 +2547,40 @@ type TenantQuotaSchemaVersion string
 
 // WebhookDestination Outbound webhook subscription endpoint and subscribed event types.
 type WebhookDestination struct {
-	CreatedAt     time.Time                       `json:"created_at"`
-	Endpoint      string                          `json:"endpoint"`
-	EventTypes    []string                        `json:"event_types"`
+	Auth *struct {
+		Audience               *string                                       `json:"audience,omitempty"`
+		ClientId               *string                                       `json:"client_id,omitempty"`
+		ClientSecretAuthMethod *WebhookDestinationAuthClientSecretAuthMethod `json:"client_secret_auth_method,omitempty"`
+		ClientSecretRef        *string                                       `json:"client_secret_ref,omitempty"`
+		KeyId                  *string                                       `json:"key_id,omitempty"`
+		Mode                   WebhookDestinationAuthMode                    `json:"mode"`
+		PrivateKeyRef          *string                                       `json:"private_key_ref,omitempty"`
+		Resource               *string                                       `json:"resource,omitempty"`
+		Scope                  *string                                       `json:"scope,omitempty"`
+		TokenRef               *string                                       `json:"token_ref,omitempty"`
+		TokenUrl               *string                                       `json:"token_url,omitempty"`
+	} `json:"auth,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	Endpoint   string    `json:"endpoint"`
+	EventTypes []string  `json:"event_types"`
+
+	// Headers Static custom HTTP headers sent with each delivery. Server-side validation enforces a combined maximum of 16 headers and 8192 total bytes across headers and secret_headers (including resolved secret values at delivery time), with case-insensitive unique names and no reserved headers.
+	Headers       *map[string]string              `json:"headers,omitempty"`
 	Id            string                          `json:"id"`
 	Revision      int                             `json:"revision"`
 	SchemaVersion WebhookDestinationSchemaVersion `json:"schema_version"`
-	SecretRefs    []string                        `json:"secret_refs"`
-	UpdatedAt     time.Time                       `json:"updated_at"`
+
+	// SecretHeaders Custom HTTP headers whose values are resolved at delivery time from SecretRef identifiers. Server-side validation enforces a combined maximum of 16 headers and 8192 total bytes across headers and secret_headers (including resolved secret values at delivery time), with case-insensitive unique names and no reserved headers.
+	SecretHeaders *map[string]string `json:"secret_headers,omitempty"`
+	SecretRefs    []string           `json:"secret_refs"`
+	UpdatedAt     time.Time          `json:"updated_at"`
 }
+
+// WebhookDestinationAuthClientSecretAuthMethod defines model for WebhookDestination.Auth.ClientSecretAuthMethod.
+type WebhookDestinationAuthClientSecretAuthMethod string
+
+// WebhookDestinationAuthMode defines model for WebhookDestination.Auth.Mode.
+type WebhookDestinationAuthMode string
 
 // WebhookDestinationSchemaVersion defines model for WebhookDestination.SchemaVersion.
 type WebhookDestinationSchemaVersion string

@@ -43,6 +43,7 @@ func TestNewSchedulerValidates(t *testing.T) {
 func TestPolicyValidateBranches(t *testing.T) {
 	cases := []func(*PolicyConfig){
 		func(p *PolicyConfig) { p.PeakDecay = 0 },
+		func(p *PolicyConfig) { p.EWMADecay = 0.85; p.PeakDecay = 0.80 },
 		func(p *PolicyConfig) { p.UCB1Mu = -1 },
 		func(p *PolicyConfig) { p.DiscountGamma = 1 },
 		func(p *PolicyConfig) { p.Weights.Latency = -0.1 },
@@ -63,6 +64,11 @@ func TestPolicyValidateBranches(t *testing.T) {
 		if err := policy.Validate(); err == nil {
 			t.Errorf("case %d: accepted invalid policy", i)
 		}
+	}
+	equal := testPolicy()
+	equal.PeakDecay = equal.EWMADecay
+	if err := equal.Validate(); err != nil {
+		t.Fatalf("equal peak_decay and ewma_decay rejected: %v", err)
 	}
 }
 
