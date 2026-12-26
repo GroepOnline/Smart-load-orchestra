@@ -95,6 +95,9 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 	if err != nil {
 		return err
 	}
+	if kind == domain.KindEvent {
+		return s.createEventDoc(ctx, entKey, idxKey, lifeKey, id, payload)
+	}
 	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, id, payload)
 }
 

@@ -11,6 +11,15 @@ var controlEntityCreateLua string
 //go:embed lua/control_entity_create_lifecycle.lua
 var controlEntityCreateLifecycleLua string
 
+//go:embed lua/control_event_create_lifecycle.lua
+var controlEventCreateLifecycleLua string
+
+//go:embed lua/control_event_index_backfill_entry.lua
+var controlEventIndexBackfillEntryLua string
+
+//go:embed lua/control_event_index_backfill_complete.lua
+var controlEventIndexBackfillCompleteLua string
+
 //go:embed lua/control_entity_save.lua
 var controlEntitySaveLua string
 
@@ -236,6 +245,12 @@ var (
 	ControlWebhookDLQDelete = newScript("control_webhook_dlq_delete", controlWebhookDLQDeleteLua)
 	// ControlWebhookDLQBackfill durably backfills missing DLQ ZSET index members and sets the readiness marker.
 	ControlWebhookDLQBackfill = newScript("control_webhook_dlq_backfill", controlWebhookDLQBackfillLua)
+	// ControlEventCreateLifecycle atomically creates a KindEvent entity and updates its type and job_id secondary indexes.
+	ControlEventCreateLifecycle = newScript("control_event_create_lifecycle", controlEventCreateLifecycleLua)
+	// ControlEventIndexBackfillEntry idempotently backfills one pre-existing KindEvent into its secondary indexes.
+	ControlEventIndexBackfillEntry = newScript("control_event_index_backfill_entry", controlEventIndexBackfillEntryLua)
+	// ControlEventIndexBackfillComplete atomically publishes the event secondary index backfill completion marker.
+	ControlEventIndexBackfillComplete = newScript("control_event_index_backfill_complete", controlEventIndexBackfillCompleteLua)
 )
 
 // ControlScripts lists every Control Plane embedded Lua script in a stable order.
@@ -286,6 +301,9 @@ var ControlScripts = []*Script{
 	ControlWebhookDLQUpdate,
 	ControlWebhookDLQDelete,
 	ControlWebhookDLQBackfill,
+	ControlEventCreateLifecycle,
+	ControlEventIndexBackfillEntry,
+	ControlEventIndexBackfillComplete,
 }
 
 var controlScriptBySHA = func() map[string]*Script {

@@ -149,7 +149,12 @@ func (t *transport) ListAudit(w http.ResponseWriter, r *http.Request, params tel
 }
 
 func (t *transport) ListEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListEventsParams) {
-	page, err := t.svc.ListEvents(r.Context(), params.Cursor)
+	page, err := t.svc.ListEventsFiltered(r.Context(), EventListFilter{
+		Cursor: params.Cursor,
+		Type:   params.Type,
+		JobID:  params.JobId,
+		Limit:  params.Limit,
+	})
 	if err != nil {
 		writeProblem(w, err)
 		return
@@ -239,6 +244,16 @@ func writeSSEPollResult(w http.ResponseWriter, rc *http.ResponseController, sse 
 }
 
 func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.StreamEventsParams) {
+	filter := EventListFilter{
+		Cursor: params.Cursor,
+		Type:   params.Type,
+		JobID:  params.JobId,
+		Limit:  params.Limit,
+	}
+	if _, err := t.svc.validateEventListFilter(filter); err != nil {
+		writeProblem(w, err)
+		return
+	}
 	rc := http.NewResponseController(w)
 	if err := setStreamWriteDeadline(rc, time.Time{}); err != nil {
 		return
@@ -263,7 +278,9 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	defer poll.Stop()
 	sendKeepalive := false
 	for {
-		page, err := t.svc.ListEvents(r.Context(), &cursor)
+		cur := cursor
+		filter.Cursor = &cur
+		page, err := t.svc.ListEventsFiltered(r.Context(), filter)
 		if err != nil {
 			_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
 				return t.sse.WriteComment(w, "event read failed")

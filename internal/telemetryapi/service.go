@@ -22,6 +22,7 @@ import (
 // Config carries Class-C telemetry read limits; chef-server injects control-plane values.
 type Config struct {
 	PageLimit              int
+	MaxPageLimit           int
 	TicketTTL              time.Duration
 	TicketTenant           string
 	StreamPollInterval     time.Duration
@@ -34,6 +35,9 @@ type Config struct {
 func (c Config) validate() error {
 	if c.PageLimit < 1 {
 		return errors.New("telemetryapi: page limit must be positive")
+	}
+	if c.MaxPageLimit < 0 || (c.MaxPageLimit > 0 && c.MaxPageLimit < c.PageLimit) {
+		return errors.New("telemetryapi: max page limit must be zero or >= page limit")
 	}
 	if c.TicketTTL < time.Millisecond {
 		return errors.New("telemetryapi: ticket ttl must be at least one millisecond")
@@ -332,12 +336,12 @@ func convert[T any](raw json.RawMessage, out *T) error {
 	return nil
 }
 
-func listConverted[T any](ctx context.Context, s *Service, kind domain.EntityKind, cursor *string) (page[T], error) {
+func listConvertedWithLimit[T any](ctx context.Context, s *Service, kind domain.EntityKind, cursor *string, limit int) (page[T], error) {
 	start := ""
 	if cursor != nil {
 		start = *cursor
 	}
-	raws, next, err := s.deps.Entities.Scan(ctx, kind, start, s.cfg.PageLimit)
+	raws, next, err := s.deps.Entities.Scan(ctx, kind, start, limit)
 	if err != nil {
 		return page[T]{}, err
 	}
@@ -406,10 +410,6 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 		return 0, nil, err
 	}
 	return 202, body, nil
-}
-
-func (s *Service) ListEvents(ctx context.Context, cursor *string) (page[telemetryhttp.Event], error) {
-	return listConverted[telemetryhttp.Event](ctx, s, domain.KindEvent, cursor)
 }
 
 func (s *Service) ListILBInsights(ctx context.Context, cursor *string) (page[telemetryhttp.DecisionTrace], error) {

@@ -96,5 +96,8 @@ func backfillControlPlaneSecondaryIndexes(ctx context.Context, entities *redisst
 	if _, err := entities.BackfillPoolIndexes(ctx, batchSize); err != nil {
 		return err
 	}
+	if _, err := entities.BackfillEventSecondaryIndexes(ctx, batchSize); err != nil {
+		return err
+	}
 	return nil
 }

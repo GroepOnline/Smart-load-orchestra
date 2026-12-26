@@ -23,6 +23,7 @@ const (
 	defaultEventsRetryDelay   = time.Second
 	initialSSEBufferBytes     = 64 << 10
 	maxSSELineBytes           = 1 << 20
+	maxEventRequestPageLimit  = 200
 )
 
 type telemetryEvent struct {
@@ -113,13 +114,35 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 	}, nil
 }
 
-func eventsQueryPath(basePath, cursor string) string {
-	if cursor == "" {
+func eventsQueryPath(basePath, cursor, eventType, jobID string, limit int) string {
+	q := url.Values{}
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	if eventType != "" {
+		q.Set("type", eventType)
+	}
+	if jobID != "" {
+		q.Set("job_id", jobID)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	if len(q) == 0 {
 		return basePath
 	}
-	q := url.Values{}
-	q.Set("cursor", cursor)
 	return basePath + "?" + q.Encode()
+}
+
+func boundedEventPageLimit(req eventsRequest, alreadyCollected int) int {
+	if !req.hasLimit {
+		return 0
+	}
+	remaining := req.limit - alreadyCollected
+	if remaining < 1 {
+		return 1
+	}
+	return min(remaining, maxEventRequestPageLimit)
 }
 
 func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) error {
@@ -131,7 +154,8 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 	}
 	var nextCursor string
 	for {
-		page, err := fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor)
+		pageLimit := boundedEventPageLimit(req, len(matched))
+		page, err := fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor, req.eventType, req.jobID, pageLimit)
 		if err != nil {
 			return err
 		}
@@ -168,8 +192,8 @@ func appendFilteredEvents(dst []telemetryEvent, page telemetryEventsPage, req ev
 	return dst, page.NextCursor, false
 }
 
-func fetchEventsPage(ctx context.Context, endpoint string, controlFallback bool, cursor string) (telemetryEventsPage, error) {
-	path := eventsQueryPath(telemetryEventsPath, cursor)
+func fetchEventsPage(ctx context.Context, endpoint string, controlFallback bool, cursor, eventType, jobID string, limit int) (telemetryEventsPage, error) {
+	path := eventsQueryPath(telemetryEventsPath, cursor, eventType, jobID, limit)
 	body, err := telemetryGetJSONBody(ctx, endpoint, controlFallback, path)
 	if err != nil {
 		return telemetryEventsPage{}, err
@@ -274,7 +298,8 @@ func followEvents(ctx context.Context, req eventsRequest, stdout io.Writer) erro
 }
 
 func streamEventsOnce(ctx context.Context, req eventsRequest, state *eventStreamState, stdout io.Writer) (bool, bool, error) {
-	path := eventsQueryPath(telemetryEventsStreamPath, state.cursor)
+	streamLimit := boundedEventPageLimit(req, state.emitted)
+	path := eventsQueryPath(telemetryEventsStreamPath, state.cursor, req.eventType, req.jobID, streamLimit)
 	hdr := http.Header{"Accept": []string{"text/event-stream"}}
 	res, err := apiDo(ctx, http.MethodGet, req.endpoint+path, nil, hdr, false)
 	if err != nil {
