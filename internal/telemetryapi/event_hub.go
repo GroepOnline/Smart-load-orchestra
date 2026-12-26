@@ -300,6 +300,9 @@ func (h *eventHub) copyRingRangeLocked(fromSeq uint64) []rawEvent {
 	return out
 }
 
+// appendRingLocked appends ev to the ring buffer. Event IDs are fixed-width
+// ULID-prefixed strings (evt_<26-char ULID>) scanned via Valkey ZRANGE BYLEX,
+// so lexicographic comparison matches the exact store ordering.
 func (h *eventHub) appendRingLocked(ev rawEvent) bool {
 	if ev.ID != "" && h.tailCursor != "" && ev.ID <= h.tailCursor {
 		return false

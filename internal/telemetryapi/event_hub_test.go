@@ -505,28 +505,43 @@ func TestSlowConsumerDisconnectedWithoutBlockingOthers(t *testing.T) {
 	defer slowSub.Unsubscribe()
 
 	fastReceived := make([]string, 0, 20)
+	fastAck := make(chan struct{}, 20)
 	fastDone := make(chan struct{})
 	go func() {
 		defer close(fastDone)
 		for msg := range fastSub.ch {
 			fastReceived = append(fastReceived, msg.event.ID)
+			fastAck <- struct{}{}
 			if len(fastReceived) == 20 {
 				return
 			}
 		}
 	}()
 
-	batch := make([]rawEvent, 20)
 	for i := range 20 {
 		id := fmt.Sprintf("evt_%04d", i+1)
-		batch[i] = rawEvent{ID: id, Type: "burst", Raw: []byte(`{"id":"` + id + `","type":"burst"}`)}
+		hub.broadcastBatch([]rawEvent{{
+			ID:   id,
+			Type: "burst",
+			Raw:  []byte(`{"id":"` + id + `","type":"burst"}`),
+		}})
+		select {
+		case <-fastAck:
+		case <-time.After(time.Second):
+			t.Fatalf("fast subscriber blocked on event %d/20", i+1)
+		}
 	}
-	hub.broadcastBatch(batch)
 
 	select {
 	case <-fastDone:
 	case <-time.After(time.Second):
-		t.Fatalf("fast subscriber blocked; received %d/20", len(fastReceived))
+		t.Fatal("fast subscriber goroutine did not exit after receiving 20 events")
+	}
+	if len(fastReceived) != 20 {
+		t.Fatalf("fast subscriber received %d/20", len(fastReceived))
+	}
+	if fastSub.dropped.Load() {
+		t.Fatal("expected fast subscriber not to be dropped")
 	}
 	if !slowSub.dropped.Load() {
 		t.Fatal("expected slow subscriber to be marked dropped")
