@@ -16,10 +16,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-func (s *Service) ListEvents(ctx context.Context, cursor *string) (page[telemetryhttp.Event], error) {
-	return listConverted[telemetryhttp.Event](ctx, s, domain.KindEvent, cursor)
-}
-
 func (s *Service) ListILBInsights(ctx context.Context, cursor *string) (page[telemetryhttp.DecisionTrace], error) {
 	return listConverted[telemetryhttp.DecisionTrace](ctx, s, domain.KindDecisionTrace, cursor)
 }
@@ -34,7 +30,7 @@ func resourceFromData(data map[string]any, fallback string) string {
 }
 
 func (s *Service) ListAudit(ctx context.Context, cursor *string) (page[telemetryhttp.AuditRecord], error) {
-	events, err := s.ListEvents(ctx, cursor)
+	events, err := s.ListEvents(ctx, cursor, EventFilter{})
 	if err != nil {
 		return page[telemetryhttp.AuditRecord]{}, err
 	}

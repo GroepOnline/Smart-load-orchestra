@@ -8,49 +8,8 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
-
-// Config carries Class-C telemetry read limits; chef-server injects control-plane values.
-type Config struct {
-	PageLimit              int
-	TicketTTL              time.Duration
-	TicketTenant           string
-	StreamPollInterval     time.Duration
-	MutationIdempotencyTTL time.Duration
-	MaxBodyBytes           int64
-	LedgerMaxEntries       int64
-	LedgerMinRetention     time.Duration
-}
-
-func (c Config) validate() error {
-	if c.PageLimit < 1 {
-		return errors.New("telemetryapi: page limit must be positive")
-	}
-	if c.TicketTTL < time.Millisecond {
-		return errors.New("telemetryapi: ticket ttl must be at least one millisecond")
-	}
-	if c.TicketTenant == "" {
-		return errors.New("telemetryapi: ticket tenant is required")
-	}
-	if c.StreamPollInterval < time.Millisecond {
-		return errors.New("telemetryapi: stream poll interval must be positive")
-	}
-	if c.MutationIdempotencyTTL < time.Millisecond {
-		return errors.New("telemetryapi: mutation idempotency ttl must be positive")
-	}
-	if c.MaxBodyBytes < 1 {
-		return errors.New("telemetryapi: max body bytes must be positive")
-	}
-	if c.LedgerMaxEntries < 0 {
-		return errors.New("telemetryapi: ledger max entries must be non-negative")
-	}
-	if c.LedgerMinRetention < 0 {
-		return errors.New("telemetryapi: ledger min retention must be non-negative")
-	}
-	return nil
-}
 
 // IdempotencyStore is the two-phase mutation journal telemetry tickets need.
 type IdempotencyStore interface {
@@ -149,13 +108,3 @@ func listConverted[T any](ctx context.Context, s *Service, kind domain.EntityKin
 func (s *Service) StreamPollInterval() time.Duration { return s.cfg.StreamPollInterval }
 
 func (s *Service) MaxBodyBytes() int64 { return s.cfg.MaxBodyBytes }
-
-func eventCursor(items []telemetryhttp.Event, fallback *string) string {
-	if len(items) != 0 {
-		return items[len(items)-1].Id
-	}
-	if fallback != nil {
-		return *fallback
-	}
-	return ""
-}
