@@ -469,4 +469,3 @@ func TestExecuteLoginFlowPreservesBrowserOpenErrorChain(t *testing.T) {
 		t.Fatalf("executeLoginFlow err = %v; want wrapped errBrowserLaunchFailed and errSentinel", err)
 	}
 }
-
