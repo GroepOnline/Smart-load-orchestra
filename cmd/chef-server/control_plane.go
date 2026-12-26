@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
@@ -17,190 +14,10 @@ import (
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
-
-type systemClock struct{}
-
-func (systemClock) Now() time.Time { return time.Now().UTC() }
-
-type controlWeights struct {
-	Fit      float64 `json:"fit"`
-	Load     float64 `json:"load"`
-	Pressure float64 `json:"pressure"`
-	Latency  float64 `json:"latency"`
-	Health   float64 `json:"health"`
-	Cost     float64 `json:"cost"`
-}
-
-type controlPSILimits struct {
-	CPUAvg10MicroPct    int64 `json:"cpu_avg10_micro_pct"`
-	MemoryAvg10MicroPct int64 `json:"memory_avg10_micro_pct"`
-	IOAvg10MicroPct     int64 `json:"io_avg10_micro_pct"`
-	MaxAgeMs            int64 `json:"max_age_ms"`
-}
-
-const defaultJobCancellationMaxAttempts = 3
-
-type controlPlaneFile struct {
-	SchemaVersion                             int                     `json:"schema_version"`
-	IdempotencyInflightTTLMS                  int64                   `json:"idempotency_inflight_ttl_ms"`
-	PullRequestCancellationBarrierTTLMS       int64                   `json:"pull_request_cancellation_barrier_ttl_ms"`
-	JobCancellationMaxAttempts                *int                    `json:"job_cancellation_max_attempts"`
-	IdempotencyDoneTTLMS                      int64                   `json:"idempotency_done_ttl_ms"`
-	MutationJournalTTLMS                      int64                   `json:"mutation_journal_ttl_ms"`
-	MutationJournalIntervalMS                 int64                   `json:"mutation_journal_maintenance_interval_ms"`
-	MutationJournalBatchSize                  int                     `json:"mutation_journal_maintenance_batch_size"`
-	WorkflowConcurrencyMigrationScanBatchSize int                     `json:"workflow_concurrency_migration_scan_batch_size"`
-	WorkflowConcurrencyMigrationRetryMS       int64                   `json:"workflow_concurrency_migration_retry_ms"`
-	DefaultPageLimit                          int                     `json:"default_page_limit"`
-	BudgetLedgerMaxEntries                    int64                   `json:"budget_ledger_max_entries"`
-	BudgetLedgerMinRetentionMS                int64                   `json:"budget_ledger_min_retention_ms"`
-	TelemetryWSTicketTTLMS                    int64                   `json:"telemetry_ws_ticket_ttl_ms"`
-	TelemetryWSTicketTenant                   string                  `json:"telemetry_ws_ticket_tenant"`
-	NodeWSTicketTTLMS                         int64                   `json:"node_ws_ticket_ttl_ms"`
-	NodeWSTicketTenant                        string                  `json:"node_ws_ticket_tenant"`
-	NodeReaperBatchSize                       int                     `json:"node_reaper_batch_size"`
-	TelemetryStreamPollMS                     int64                   `json:"telemetry_stream_poll_ms"`
-	TelemetryMaxFilteredEventScanBatches      int                     `json:"telemetry_max_filtered_event_scan_batches"`
-	WebhookDeliveryTimeoutMS                  int64                   `json:"webhook_delivery_timeout_ms"`
-	SecretMaxBytes                            int64                   `json:"secret_max_bytes"`
-	WebhookSecretBinding                      string                  `json:"webhook_secret_binding"`
-	MaxPageLimit                              int                     `json:"max_page_limit"`
-	EventShardCount                           int                     `json:"event_shard_count"`
-	DefaultDispatchMode                       string                  `json:"default_dispatch_mode"`
-	DefaultDedupePolicy                       string                  `json:"default_dedupe_policy"`
-	ApprovalRequiredActions                   []string                `json:"approval_required_actions"`
-	ApprovalReviewerScopes                    []string                `json:"approval_reviewer_scopes"`
-	ApprovalDeployKeyPrefixes                 []string                `json:"approval_deploy_key_prefixes"`
-	ApprovalConsumeMaxRetries                 int                     `json:"approval_consume_max_retries"`
-	Scopes                                    controlhttp.ScopePolicy `json:"scopes"`
-	WAF                                       struct {
-		MaxBodyBytes      int64 `json:"max_body_bytes"`
-		RateLimitRequests int   `json:"rate_limit_requests"`
-		RateLimitWindowMS int64 `json:"rate_limit_window_ms"`
-		MaxEntries        int   `json:"max_entries"`
-	} `json:"waf"`
-	Node struct {
-		LogBatchMaxMessages     int    `json:"log_batch_max_messages"`
-		LogMessageMaxBytes      int64  `json:"log_message_max_bytes"`
-		LogMaxStoredLines       int64  `json:"log_max_stored_lines"`
-		LogRetentionTTLMS       int64  `json:"log_retention_ttl_ms"`
-		CredentialSecretBinding string `json:"credential_secret_binding"`
-		CredentialMintTimeoutMS int64  `json:"credential_mint_timeout_ms"`
-		StoragePresignTTLSec    int64  `json:"storage_presign_ttl_sec"`
-		StorageSTSTimeoutMS     int64  `json:"storage_sts_timeout_ms"`
-		StorageTrustedPrefix    string `json:"storage_trusted_prefix"`
-		StorageUntrustedPrefix  string `json:"storage_untrusted_prefix"`
-	} `json:"node"`
-	WaitAOF struct {
-		Local     int   `json:"local"`
-		Replicas  int   `json:"replicas"`
-		TimeoutMS int64 `json:"timeout_ms"`
-	} `json:"waitaof"`
-	Auth struct {
-		Audience                  string   `json:"audience"`
-		CompatibilityAudiences    []string `json:"compatibility_audiences"`
-		JWTMaxTTLSec              int64    `json:"jwt_max_ttl_sec"`
-		IntrospectionTimeoutMS    int64    `json:"introspection_timeout_ms"`
-		IntrospectionMaxBodyBytes int64    `json:"introspection_max_body_bytes"`
-		JWKSTimeoutMS             int64    `json:"jwks_timeout_ms"`
-		JWKSMaxDocumentBytes      int64    `json:"jwks_max_document_bytes"`
-		JWKSMaxKeys               int      `json:"jwks_max_keys"`
-		JWKSMinRefreshIntervalMS  int64    `json:"jwks_min_refresh_interval_ms"`
-	} `json:"auth"`
-	ILB struct {
-		EWMADecay               float64          `json:"ewma_decay"`
-		PeakDecay               float64          `json:"peak_decay"`
-		UCB1Mu                  float64          `json:"ucb1_mu"`
-		DiscountGamma           float64          `json:"discount_gamma"`
-		Weights                 controlWeights   `json:"weights"`
-		PSILimits               controlPSILimits `json:"psi_limits"`
-		MaxErrorStreak          int64            `json:"max_error_streak"`
-		ErrorStreakCooldownMS   int64            `json:"error_streak_cooldown_ms"`
-		LatencySaturationMS     int64            `json:"latency_saturation_ms"`
-		CostSaturationUnits     float64          `json:"cost_saturation_units"`
-		FitSaturation           float64          `json:"fit_saturation"`
-		TierHysteresis          float64          `json:"tier_hysteresis"`
-		TopKPerBudget           int              `json:"top_k_per_budget"`
-		MaxBurstStartsPerMinute int64            `json:"max_burst_starts_per_minute"`
-		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
-		MinEstimatedUnits       int64            `json:"min_estimated_units"`
-	} `json:"ilb"`
-}
-
-func (cfg controlPlaneFile) jobCancellationMaxAttempts() int {
-	if cfg.JobCancellationMaxAttempts == nil {
-		return defaultJobCancellationMaxAttempts
-	}
-	return *cfg.JobCancellationMaxAttempts
-}
-
-func validateControlPlaneFile(cfg controlPlaneFile) error {
-	if cfg.SchemaVersion != 1 {
-		return fmt.Errorf("control plane config schema_version must be 1")
-	}
-	if err := validateControlPlaneCancellation(cfg); err != nil {
-		return err
-	}
-	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
-		return fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
-	}
-	if cfg.WorkflowConcurrencyMigrationScanBatchSize < 1 {
-		return fmt.Errorf("control plane config workflow concurrency migration scan batch size must be positive")
-	}
-	if cfg.WorkflowConcurrencyMigrationRetryMS < 1 {
-		return fmt.Errorf("control plane config workflow concurrency migration retry must be positive")
-	}
-	if cfg.NodeReaperBatchSize < 1 {
-		return fmt.Errorf("control plane config node reaper batch size must be positive")
-	}
-	if cfg.WAF.MaxEntries < 1 {
-		return fmt.Errorf("control plane config waf max entries must be positive")
-	}
-	for _, action := range cfg.ApprovalRequiredActions {
-		if !domain.ApprovalAction(action).Valid() {
-			return fmt.Errorf("control plane config has invalid approval action %q", action)
-		}
-	}
-	// The control plane's critical writes (entities, leases, outbox,
-	// idempotency) must keep their WAITAOF DurabilityPin (AGENTS.md §4.1): a
-	// config that silently disables it fails closed here instead of degrading
-	// to best-effort writes. redisstore.Pin caps numlocal at 1, so local must
-	// be exactly 1; standalone runs legitimately have no replicas.
-	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
-		return fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
-	}
-	return validateControlPlaneSecretsAndLedger(cfg)
-}
-
-func loadControlPlaneFile(path string) (controlPlaneFile, error) {
-	var cfg controlPlaneFile
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return cfg, fmt.Errorf("read control plane config %s: %w", path, err)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cfg); err != nil {
-		return cfg, fmt.Errorf("parse control plane config %s: %w", path, err)
-	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return cfg, fmt.Errorf("parse control plane config %s: trailing JSON data", path)
-	}
-	if err := validateControlPlaneFile(cfg); err != nil {
-		return cfg, err
-	}
-	if cfg.JobCancellationMaxAttempts == nil {
-		attempts := defaultJobCancellationMaxAttempts
-		cfg.JobCancellationMaxAttempts = &attempts
-	}
-	return cfg, nil
-}
 
 type controlPlaneBootstrapOptions struct {
 	write    bool
@@ -441,95 +258,6 @@ func startNodeReaperMaintenance(ctx context.Context, logger *slog.Logger, handle
 			}
 		}
 	}()
-}
-
-func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {
-	return ilb.PolicyConfig{
-		EWMADecay: cfg.ILB.EWMADecay, PeakDecay: cfg.ILB.PeakDecay, UCB1Mu: cfg.ILB.UCB1Mu,
-		DiscountGamma: cfg.ILB.DiscountGamma,
-		Weights: ilb.Weights{
-			Fit: cfg.ILB.Weights.Fit, Load: cfg.ILB.Weights.Load, Pressure: cfg.ILB.Weights.Pressure,
-			Latency: cfg.ILB.Weights.Latency, Health: cfg.ILB.Weights.Health, Cost: cfg.ILB.Weights.Cost,
-		},
-		PSILimits: ilb.PSILimits{
-			CPUAvg10: cfg.ILB.PSILimits.CPUAvg10MicroPct, MemoryAvg10: cfg.ILB.PSILimits.MemoryAvg10MicroPct,
-			IOAvg10: cfg.ILB.PSILimits.IOAvg10MicroPct, MaxAgeMs: cfg.ILB.PSILimits.MaxAgeMs,
-		},
-		MaxErrorStreak: cfg.ILB.MaxErrorStreak, ErrorStreakCooldownMs: cfg.ILB.ErrorStreakCooldownMS,
-		LatencySaturationMs: cfg.ILB.LatencySaturationMS, CostSaturationUnits: cfg.ILB.CostSaturationUnits,
-		FitSaturation: cfg.ILB.FitSaturation, TierHysteresis: cfg.ILB.TierHysteresis,
-		TopKPerBudget: cfg.ILB.TopKPerBudget, MaxBurstStartsPerMinute: cfg.ILB.MaxBurstStartsPerMinute,
-		SourceClassCaps: cfg.ILB.SourceClassCaps, MinEstimatedUnits: cfg.ILB.MinEstimatedUnits,
-	}
-}
-
-func planeVerifierFromEnv(plane string, cfg controlPlaneFile, maxTokenTTL time.Duration, denylist *auth.RevocationDenylist) (*auth.Verifier, auth.Doer, error) {
-	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
-	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
-	if issuer == "" || jwksURL == "" {
-		return nil, nil, fmt.Errorf("CHEF_BOOTSTRAP_OIDC_ISSUER and CHEF_BOOTSTRAP_OIDC_JWKS_URL are required for the %s plane", plane)
-	}
-	client, err := httpclient.New("server", version)
-	if err != nil {
-		return nil, nil, err
-	}
-	jwks, err := auth.NewHTTPJWKSSource(auth.HTTPJWKSSource{
-		URL:              jwksURL,
-		Client:           client,
-		Timeout:          time.Duration(cfg.Auth.JWKSTimeoutMS) * time.Millisecond,
-		MaxDocumentBytes: cfg.Auth.JWKSMaxDocumentBytes,
-		MaxKeys:          cfg.Auth.JWKSMaxKeys,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
-		Audience:               cfg.Auth.Audience,
-		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
-		Issuer:                 issuer,
-		MaxTokenTTL:            maxTokenTTL,
-		MinRefreshInterval:     time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
-		Denylist:               denylist,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	return verifier, client, nil
-}
-
-func introspectorFromEnv(cfg controlPlaneFile, client auth.Doer, denylist *auth.RevocationDenylist) (*auth.Introspector, error) {
-	url := os.Getenv("CHEF_AUTH_INTROSPECT_URL")
-	if url == "" {
-		return nil, nil
-	}
-	clientID, clientSecret, authMethod, err := readIntrospectAuthFromEnv()
-	if err != nil {
-		return nil, err
-	}
-	return auth.NewIntrospector(auth.IntrospectorConfig{
-		URL:                    url,
-		Client:                 client,
-		Timeout:                time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
-		MaxBodyBytes:           cfg.Auth.IntrospectionMaxBodyBytes,
-		Audience:               cfg.Auth.Audience,
-		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
-		ClientID:               clientID,
-		ClientSecret:           clientSecret,
-		AuthMethod:             authMethod,
-		Denylist:               denylist,
-	})
-}
-
-func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylist) (auth.Authenticator, error) {
-	verifier, client, err := planeVerifierFromEnv("control", cfg, time.Duration(cfg.Auth.JWTMaxTTLSec)*time.Second, denylist)
-	if err != nil {
-		return nil, err
-	}
-	introspector, err := introspectorFromEnv(cfg, client, denylist)
-	if err != nil {
-		return nil, err
-	}
-	return auth.NewIntrospectingAuthenticator(introspector, verifier)
 }
 
 func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger, denylist *auth.RevocationDenylist) (nodePlaneRuntime, error) {
