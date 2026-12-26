@@ -54,8 +54,13 @@ func DiscoverAuthorizationServer(ctx context.Context, issuer string, client Doer
 	if err != nil {
 		return AuthorizationServerMetadata{}, err
 	}
-	discoveryURL := normalizedIssuer + oauthDiscoveryWellKnownPath
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discoveryURL, nil)
+	discoveryURL, err := buildOAuthDiscoveryURL(normalizedIssuer)
+	if err != nil {
+		return AuthorizationServerMetadata{}, err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, defaultOAuthHTTPTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, discoveryURL, nil)
 	if err != nil {
 		return AuthorizationServerMetadata{}, fmt.Errorf("auth: build discovery request: %w", err)
 	}
@@ -85,18 +90,17 @@ func parseDiscoveryMetadata(expectedIssuer string, raw []byte) (AuthorizationSer
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		return AuthorizationServerMetadata{}, errors.New("auth: malformed oauth discovery metadata")
 	}
-	if meta.Issuer != "" {
-		gotIssuer, err := normalizeOAuthURL(meta.Issuer, "discovered issuer")
-		if err != nil {
-			return AuthorizationServerMetadata{}, err
-		}
-		if gotIssuer != expectedIssuer {
-			return AuthorizationServerMetadata{}, fmt.Errorf("auth: discovered issuer %q does not match %q", gotIssuer, expectedIssuer)
-		}
-		meta.Issuer = gotIssuer
-	} else {
-		meta.Issuer = expectedIssuer
+	if strings.TrimSpace(meta.Issuer) == "" {
+		return AuthorizationServerMetadata{}, errors.New("auth: oauth discovery metadata missing required issuer claim")
 	}
+	gotIssuer, err := normalizeOAuthURL(meta.Issuer, "discovered issuer")
+	if err != nil {
+		return AuthorizationServerMetadata{}, err
+	}
+	if gotIssuer != expectedIssuer {
+		return AuthorizationServerMetadata{}, fmt.Errorf("auth: discovered issuer %q does not match %q", gotIssuer, expectedIssuer)
+	}
+	meta.Issuer = gotIssuer
 	if err := validateOptionalOAuthURL(meta.TokenEndpoint, "token_endpoint", true); err != nil {
 		return AuthorizationServerMetadata{}, err
 	}
@@ -266,4 +270,18 @@ func parseInteractiveTokenResponse(statusCode int, raw []byte, secrets ...string
 		return parsed, time.Duration(maxExpiresInSeconds) * time.Second, nil
 	}
 	return parsed, time.Duration(parsed.ExpiresIn) * time.Second, nil
+}
+
+func buildOAuthDiscoveryURL(normalizedIssuer string) (string, error) {
+	u, err := url.Parse(normalizedIssuer)
+	if err != nil {
+		return "", fmt.Errorf("auth: parse issuer URL: %w", err)
+	}
+	issuerPath := strings.TrimRight(u.Path, "/")
+	if issuerPath == "" {
+		u.Path = oauthDiscoveryWellKnownPath
+	} else {
+		u.Path = oauthDiscoveryWellKnownPath + issuerPath
+	}
+	return u.String(), nil
 }

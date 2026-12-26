@@ -208,7 +208,7 @@ func executeLoginFlow(ctx context.Context, opts loginOptions, meta auth.Authoriz
 				return nil
 			}
 			if openErr := browserOpener(authURL); openErr != nil {
-				return fmt.Errorf("%w: %v", errBrowserLaunchFailed, openErr)
+				return fmt.Errorf("%w: %w", errBrowserLaunchFailed, openErr)
 			}
 			_, _ = fmt.Fprintf(stderr, "Opened browser for sign-in. Waiting for callback...\n")
 			return nil
