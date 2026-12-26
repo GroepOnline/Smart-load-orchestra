@@ -78,6 +78,11 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_webhook_dlq_backfill":               mirrorControlWebhookDLQBackfill,
 	"control_pr_admission_barrier_acquire":       mirrorControlPRAdmissionBarrierAcquire,
 	"control_pr_admission_barrier_release":       mirrorControlPRAdmissionBarrierRelease,
+	"control_event_create_lifecycle":             mirrorControlEventCreateLifecycle,
+	"control_event_save":                         mirrorControlEventSave,
+	"control_event_remove":                       mirrorControlEventRemove,
+	"control_event_index_backfill_entry":         mirrorControlEventIndexBackfillEntry,
+	"control_event_index_backfill_complete":      mirrorControlEventIndexBackfillComplete,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -120,6 +125,149 @@ func mirrorControlEntityCreateLifecycle(f *fakeServer, keys, args []string) (any
 	f.hash(keys[2])["value"] = strconv.FormatInt(generation, 10)
 	f.hash(keys[0])["generation"] = strconv.FormatInt(generation, 10)
 	return res, nil
+}
+
+func mirrorControlEventCreateLifecycle(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 5 || len(args) != 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[1]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || keys[2] != base+":life:"+id {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	typePrefix := base + ":idx:type:"
+	jobPrefix := base + ":idx:job:"
+	if !strings.HasPrefix(keys[3], typePrefix) || len(keys[3]) <= len(typePrefix) ||
+		!strings.HasPrefix(keys[4], jobPrefix) || len(keys[4]) <= len(jobPrefix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityCreateLifecycle(f, keys[:3], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if keys[3] != base+":idx:type:none" {
+		f.zset(keys[3])[id] = 0
+	}
+	if keys[4] != base+":idx:job:none" {
+		f.zset(keys[4])[id] = 0
+	}
+	return res, nil
+}
+
+func mirrorControlEventSave(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 6 || len(args) != 4 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[1]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || id == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	typePrefix := base + ":idx:type:"
+	jobPrefix := base + ":idx:job:"
+	if !strings.HasPrefix(keys[2], typePrefix) || len(keys[2]) <= len(typePrefix) ||
+		!strings.HasPrefix(keys[3], jobPrefix) || len(keys[3]) <= len(jobPrefix) ||
+		!strings.HasPrefix(keys[4], typePrefix) || len(keys[4]) <= len(typePrefix) ||
+		!strings.HasPrefix(keys[5], jobPrefix) || len(keys[5]) <= len(jobPrefix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntitySave(f, keys[:2], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	typeNoop := base + ":idx:type:none"
+	jobNoop := base + ":idx:job:none"
+	if keys[2] != typeNoop && keys[2] != keys[4] {
+		delete(f.zset(keys[2]), id)
+	}
+	if keys[3] != jobNoop && keys[3] != keys[5] {
+		delete(f.zset(keys[3]), id)
+	}
+	if keys[4] != typeNoop {
+		f.zset(keys[4])[id] = 0
+	}
+	if keys[5] != jobNoop {
+		f.zset(keys[5])[id] = 0
+	}
+	return res, nil
+}
+
+func mirrorControlEventRemove(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 4 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[0]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || id == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	typePrefix := base + ":idx:type:"
+	jobPrefix := base + ":idx:job:"
+	if !strings.HasPrefix(keys[2], typePrefix) || len(keys[2]) <= len(typePrefix) ||
+		!strings.HasPrefix(keys[3], jobPrefix) || len(keys[3]) <= len(jobPrefix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityRemove(f, keys[:2], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if keys[2] != base+":idx:type:none" {
+		delete(f.zset(keys[2]), id)
+	}
+	if keys[3] != base+":idx:job:none" {
+		delete(f.zset(keys[3]), id)
+	}
+	return res, nil
+}
+
+func mirrorControlEventIndexBackfillEntry(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) != 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[0]
+	if id == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":ent:"+id)
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	typePrefix := base + ":idx:type:"
+	jobPrefix := base + ":idx:job:"
+	if !strings.HasPrefix(keys[1], typePrefix) || len(keys[1]) <= len(typePrefix) ||
+		!strings.HasPrefix(keys[2], jobPrefix) || len(keys[2]) <= len(jobPrefix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, exists := f.db[keys[0]]; !exists {
+		return []any{int64(0), int64(0)}, nil
+	}
+	var typeIndexed, jobIndexed int64
+	if keys[1] != base+":idx:type:none" {
+		f.zset(keys[1])[id] = 0
+		typeIndexed = 1
+	}
+	if keys[2] != base+":idx:job:none" {
+		f.zset(keys[2])[id] = 0
+		jobIndexed = 1
+	}
+	return []any{typeIndexed, jobIndexed}, nil
+}
+
+func mirrorControlEventIndexBackfillComplete(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	const suffix = ":idx-backfill-complete"
+	if !strings.HasSuffix(keys[0], suffix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base := strings.TrimSuffix(keys[0], suffix)
+	if !strings.HasPrefix(base, "{") || !strings.HasSuffix(base, "}") || len(base) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	f.hash(keys[0])["__str__"] = "1"
+	return int64(1), nil
 }
 
 func mirrorControlEntitySave(f *fakeServer, keys, args []string) (any, *replyError) {

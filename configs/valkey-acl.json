@@ -30,7 +30,7 @@
         },
         {
           "key_patterns": "\"%RW~{tenant:*}:idem:*\" \"%RW~{tenant:ctl-event}:*\"",
-          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+exists\" \"+del\" \"+hget\" \"+hset\" \"+hmget\" \"+hdel\" \"+hincrby\" \"+zadd\" \"+zrange\" \"+pexpire\""
+          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+exists\" \"+del\" \"+get\" \"+hget\" \"+hset\" \"+hmget\" \"+hdel\" \"+hincrby\" \"+zadd\" \"+zrem\" \"+zrange\" \"+pexpire\""
         }
       ]
     },

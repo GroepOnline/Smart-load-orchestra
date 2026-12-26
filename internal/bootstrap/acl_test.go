@@ -280,6 +280,12 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	if !replayKeys["%RW~{tenant:*}:idem:*"] || !replayKeys["%RW~{tenant:ctl-event}:*"] || len(replayKeys) != 2 {
 		t.Fatalf("replay idem/audit selector keys=%q", replaySelector.KeyPatterns)
 	}
+	replayCommands := aclTokenSet(replaySelector.Commands)
+	for _, required := range []string{"+get", "+zrem"} {
+		if !replayCommands[required] {
+			t.Errorf("idem/audit selector missing filtered event command %q", required)
+		}
+	}
 }
 
 func aclTokenSet(raw string) map[string]bool {

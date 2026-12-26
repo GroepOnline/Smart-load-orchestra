@@ -1,0 +1,434 @@
+package redisstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func makeTestEventPayload(t testing.TB, id, eventType, jobID string) json.RawMessage {
+	t.Helper()
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	data := map[string]any{"attempt_id": "att_01J00000000000000000000001"}
+	if jobID != "" {
+		data["job_id"] = jobID
+	}
+	ev := domain.Event{
+		Envelope: domain.Envelope{
+			ID:            id,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		},
+		Type:  eventType,
+		Shard: 1,
+		Data:  data,
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestEventSecondaryIndexKeysSameSlotAndValidation(t *testing.T) {
+	entIdx, err := EntityIndexKey(domain.KindEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entKey, err := EntitySlotKey(domain.KindEvent, "evt_01J00000000000000000000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lifeKey, err := EntityLifecycleKey(domain.KindEvent, "evt_01J00000000000000000000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	typeKey, err := EventTypeIndexKey("attempt.completed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobKey, err := EventJobIndexKey("job_01J00000000000000000000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		entIdx,
+		entKey,
+		lifeKey,
+		typeKey,
+		EventTypeNoopIndexKey(),
+		jobKey,
+		EventJobNoopIndexKey(),
+		EventSecondaryIndexBackfillCompleteKey(),
+	}
+	if err := AssertSameSlot(keys); err != nil {
+		t.Fatalf("event secondary index keys cross slots: %v", err)
+	}
+	if _, err := EventTypeIndexKey(""); !errors.Is(err, ErrKey) {
+		t.Fatalf("empty event type err=%v, want ErrKey", err)
+	}
+	if _, err := EventJobIndexKey(""); !errors.Is(err, ErrKey) {
+		t.Fatalf("empty job id err=%v, want ErrKey", err)
+	}
+}
+
+func TestEventCreateAtomicallyMaintainsSecondaryIndexes(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	id1 := "evt_01J00000000000000000000001"
+	id2 := "evt_01J00000000000000000000002"
+	id3 := "evt_01J00000000000000000000003"
+	jobA := "job_01J0000000000000000000000A"
+	jobB := "job_01J0000000000000000000000B"
+
+	if err := env.entities.Create(ctx, domain.KindEvent, makeTestEventPayload(t, id1, "attempt.completed", jobA)); err != nil {
+		t.Fatalf("create id1: %v", err)
+	}
+	if err := env.entities.Create(ctx, domain.KindEvent, makeTestEventPayload(t, id2, "attempt.started", jobA)); err != nil {
+		t.Fatalf("create id2: %v", err)
+	}
+	if err := env.entities.Create(ctx, domain.KindEvent, makeTestEventPayload(t, id3, "attempt.completed", "")); err != nil {
+		t.Fatalf("create id3 (no job_id): %v", err)
+	}
+	if err := env.entities.Create(ctx, domain.KindEvent, makeTestEventPayload(t, id1, "attempt.completed", jobA)); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("duplicate create err=%v, want ErrAlreadyExists", err)
+	}
+
+	completedIDs, next, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.completed"}, "", 10)
+	if err != nil {
+		t.Fatalf("ListEventFilterIDs type: %v", err)
+	}
+	if !slices.Equal(completedIDs, []string{id1, id3}) || next != "" {
+		t.Fatalf("completedIDs=(%v, %q), want ([%s %s], \"\")", completedIDs, next, id1, id3)
+	}
+
+	jobAIDs, next, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: jobA}, "", 10)
+	if err != nil {
+		t.Fatalf("ListEventFilterIDs jobA: %v", err)
+	}
+	if !slices.Equal(jobAIDs, []string{id1, id2}) || next != "" {
+		t.Fatalf("jobAIDs=(%v, %q), want ([%s %s], \"\")", jobAIDs, next, id1, id2)
+	}
+
+	jobBIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: jobB}, "", 10)
+	if err != nil {
+		t.Fatalf("ListEventFilterIDs jobB: %v", err)
+	}
+	if len(jobBIDs) != 0 {
+		t.Fatalf("jobBIDs=%v, want empty", jobBIDs)
+	}
+}
+
+func TestEventSaveAndRemoveMaintainSecondaryIndexes(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	id1 := "evt_01J00000000000000000000031"
+	jobA := "job_01J00000000000000000003A"
+	jobB := "job_01J00000000000000000003B"
+
+	if err := env.entities.Create(ctx, domain.KindEvent, makeTestEventPayload(t, id1, "attempt.started", jobA)); err != nil {
+		t.Fatalf("create id1: %v", err)
+	}
+
+	// Wrong revision fails closed without mutating secondary indexes.
+	if _, err := env.entities.Save(ctx, domain.KindEvent, makeTestEventPayload(t, id1, "attempt.completed", jobB), 99); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("save bad rev err=%v, want ErrRevisionMismatch", err)
+	}
+
+	// Save changing both type and job_id moves id1 out of old indexes and into new indexes.
+	rev2, err := env.entities.Save(ctx, domain.KindEvent, makeTestEventPayload(t, id1, "attempt.completed", jobB), 1)
+	if err != nil || rev2 != 2 {
+		t.Fatalf("save id1=(%d, %v), want (2, nil)", rev2, err)
+	}
+
+	oldTypeIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.started"}, "", 10)
+	if err != nil || len(oldTypeIDs) != 0 {
+		t.Fatalf("oldTypeIDs=(%v, %v), want empty", oldTypeIDs, err)
+	}
+	newTypeIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.completed"}, "", 10)
+	if err != nil || !slices.Equal(newTypeIDs, []string{id1}) {
+		t.Fatalf("newTypeIDs=(%v, %v), want [%s]", newTypeIDs, err, id1)
+	}
+	oldJobIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: jobA}, "", 10)
+	if err != nil || len(oldJobIDs) != 0 {
+		t.Fatalf("oldJobIDs=(%v, %v), want empty", oldJobIDs, err)
+	}
+	newJobIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: jobB}, "", 10)
+	if err != nil || !slices.Equal(newJobIDs, []string{id1}) {
+		t.Fatalf("newJobIDs=(%v, %v), want [%s]", newJobIDs, err, id1)
+	}
+
+	// Remove with wrong revision fails closed; correct revision removes canonical and secondary entries.
+	if err := env.entities.Remove(ctx, domain.KindEvent, id1, 1); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("remove bad rev err=%v, want ErrRevisionMismatch", err)
+	}
+	if err := env.entities.Remove(ctx, domain.KindEvent, id1, rev2); err != nil {
+		t.Fatalf("remove id1: %v", err)
+	}
+	if err := env.entities.Remove(ctx, domain.KindEvent, id1, rev2); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("remove missing err=%v, want ErrNotFound", err)
+	}
+
+	afterTypeIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.completed"}, "", 10)
+	if err != nil || len(afterTypeIDs) != 0 {
+		t.Fatalf("afterTypeIDs=(%v, %v), want empty", afterTypeIDs, err)
+	}
+	afterJobIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: jobB}, "", 10)
+	if err != nil || len(afterJobIDs) != 0 {
+		t.Fatalf("afterJobIDs=(%v, %v), want empty", afterJobIDs, err)
+	}
+}
+
+func TestBackfillEventSecondaryIndexesIdempotentAndMarkerValidation(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	id1 := "evt_01J00000000000000000000011"
+	id2 := "evt_01J00000000000000000000012"
+	id3 := "evt_01J00000000000000000000013"
+	job1 := "job_01J0000000000000000000001A"
+
+	// Seed legacy events directly via generic lifecycle create (bypassing secondary indexes).
+	idxKey, err := EntityIndexKey(domain.KindEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, typ, job string
+	}{
+		{id1, "attempt.completed", job1},
+		{id2, "attempt.started", job1},
+		{id3, "webhook.deadletter.replayed", ""},
+	} {
+		entKey, err := EntitySlotKey(domain.KindEvent, tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lifeKey, err := EntityLifecycleKey(domain.KindEvent, tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.entities.createEntityDoc(ctx, entKey, idxKey, lifeKey, tc.id, makeTestEventPayload(t, tc.id, tc.typ, tc.job)); err != nil {
+			t.Fatalf("seed legacy event %s: %v", tc.id, err)
+		}
+	}
+
+	completed, err := env.entities.EventSecondaryIndexBackfillCompleted(ctx)
+	if err != nil || completed {
+		t.Fatalf("before backfill completed=(%v, %v), want (false, nil)", completed, err)
+	}
+
+	if _, err := env.entities.BackfillEventSecondaryIndexes(ctx, 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("scanLimit=0 err=%v, want ErrBadInput", err)
+	}
+
+	report, err := env.entities.BackfillEventSecondaryIndexes(ctx, 2)
+	if err != nil {
+		t.Fatalf("BackfillEventSecondaryIndexes: %v", err)
+	}
+	if report.AlreadyCompleted || report.ScannedEvents != 3 || report.IndexedTypeCount != 3 || report.IndexedJobCount != 2 {
+		t.Fatalf("unexpected backfill report: %+v", report)
+	}
+
+	completed, err = env.entities.EventSecondaryIndexBackfillCompleted(ctx)
+	if err != nil || !completed {
+		t.Fatalf("after backfill completed=(%v, %v), want (true, nil)", completed, err)
+	}
+
+	// Verify secondary indexes populated.
+	typeIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.completed"}, "", 10)
+	if err != nil || !slices.Equal(typeIDs, []string{id1}) {
+		t.Fatalf("typeIDs=(%v, %v), want [%s]", typeIDs, err, id1)
+	}
+	jobIDs, _, err := env.entities.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: job1}, "", 10)
+	if err != nil || !slices.Equal(jobIDs, []string{id1, id2}) {
+		t.Fatalf("jobIDs=(%v, %v), want [%s %s]", jobIDs, err, id1, id2)
+	}
+
+	// Second run is idempotent no-op.
+	second, err := env.entities.BackfillEventSecondaryIndexes(ctx, 2)
+	if err != nil {
+		t.Fatalf("second BackfillEventSecondaryIndexes: %v", err)
+	}
+	if !second.AlreadyCompleted || second.ScannedEvents != 0 {
+		t.Fatalf("second report=%+v, want AlreadyCompleted=true ScannedEvents=0", second)
+	}
+
+	// Malformed completion marker fails closed with ErrBadInput.
+	c, err := env.pin.Cmdable(ctx, EventSecondaryIndexBackfillCompleteKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Set(ctx, EventSecondaryIndexBackfillCompleteKey(), "bogus", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.EventSecondaryIndexBackfillCompleted(ctx); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("malformed marker err=%v, want ErrBadInput", err)
+	}
+}
+
+func TestEventFilterListPruneAndBatchLoad(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	id1 := "evt_01J00000000000000000000021"
+	id2 := "evt_01J00000000000000000000022"
+	id3 := "evt_01J00000000000000000000023"
+	missing := "evt_01J00000000000000000000099"
+
+	for _, id := range []string{id1, id2, id3} {
+		if err := env.entities.Create(ctx, domain.KindEvent, makeTestEventPayload(t, id, "attempt.completed", "job_1")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	idx := EventFilterIndex{Kind: EventFilterType, EventType: "attempt.completed"}
+	p1, next1, err := env.entities.ListEventFilterIDs(ctx, idx, "", 2)
+	if err != nil || !slices.Equal(p1, []string{id1, id2}) || next1 != id2 {
+		t.Fatalf("p1=(%v, %q, %v), want ([%s %s], %q, nil)", p1, next1, err, id1, id2, id2)
+	}
+	p2, next2, err := env.entities.ListEventFilterIDs(ctx, idx, next1, 2)
+	if err != nil || !slices.Equal(p2, []string{id3}) || next2 != "" {
+		t.Fatalf("p2=(%v, %q, %v), want ([%s], \"\", nil)", p2, next2, err, id3)
+	}
+
+	loaded, err := env.entities.LoadEventsBatch(ctx, []string{id1, missing, id3})
+	if err != nil {
+		t.Fatalf("LoadEventsBatch: %v", err)
+	}
+	if len(loaded) != 3 || !loaded[0].Found || loaded[1].Found || !loaded[2].Found {
+		t.Fatalf("unexpected batch load result: %+v", loaded)
+	}
+
+	if err := env.entities.PruneEventFilterIDs(ctx, idx, id2); err != nil {
+		t.Fatalf("PruneEventFilterIDs: %v", err)
+	}
+	after, _, err := env.entities.ListEventFilterIDs(ctx, idx, "", 10)
+	if err != nil || !slices.Equal(after, []string{id1, id3}) {
+		t.Fatalf("after prune=(%v, %v), want [%s %s]", after, err, id1, id3)
+	}
+}
+
+func seed10kEvents(tb testing.TB, client *redis.Client, store *EntityStore) (targetJob string, wantCompleted int, wantJobEvents int) {
+	tb.Helper()
+	ctx := context.Background()
+	const totalEvents = 10000
+	targetJob = "job_01J00000000000000000009999"
+	seedRawEntitiesFast(tb, client, domain.KindEvent, "evt", totalEvents, func(id string, idx int) string {
+		evType := "attempt.heartbeat"
+		jobID := fmt.Sprintf("job_01J00000000000000000%06d", idx%500)
+		if idx%500 == 0 {
+			evType = "attempt.completed"
+			wantCompleted++
+		}
+		if idx == 2500 || idx == 7500 {
+			if evType != "attempt.completed" {
+				evType = "attempt.completed"
+				wantCompleted++
+			}
+			jobID = targetJob
+			wantJobEvents++
+		}
+		return string(makeTestEventPayload(tb, id, evType, jobID))
+	})
+	if _, err := store.BackfillEventSecondaryIndexes(ctx, 256); err != nil {
+		tb.Fatalf("BackfillEventSecondaryIndexes: %v", err)
+	}
+	return targetJob, wantCompleted, wantJobEvents
+}
+
+func TestEventSecondaryIndexRTTReduction10k(t *testing.T) {
+	ctx := context.Background()
+	_, client, store, hook := newScanBenchStore(t)
+	targetJob, wantCompleted, wantJobEvents := seed10kEvents(t, client, store)
+
+	// Measure indexed sparse type query RTTs.
+	hook.reset()
+	typeIDs, next, err := store.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterType, EventType: "attempt.completed"}, "", 200)
+	if err != nil {
+		t.Fatalf("ListEventFilterIDs type: %v", err)
+	}
+	loadedType, err := store.LoadEventsBatch(ctx, typeIDs)
+	if err != nil {
+		t.Fatalf("LoadEventsBatch type: %v", err)
+	}
+	typeRTTs := hook.roundTrips
+	if next != "" || len(loadedType) != wantCompleted {
+		t.Fatalf("type query got (%d, next=%q), want (%d, \"\")", len(loadedType), next, wantCompleted)
+	}
+	if typeRTTs > 2 {
+		t.Fatalf("sparse type query RTTs=%d, want <= 2 (O(M))", typeRTTs)
+	}
+
+	// Measure indexed single job_id query RTTs.
+	hook.reset()
+	jobIDs, next, err := store.ListEventFilterIDs(ctx, EventFilterIndex{Kind: EventFilterJob, JobID: targetJob}, "", 50)
+	if err != nil {
+		t.Fatalf("ListEventFilterIDs job: %v", err)
+	}
+	loadedJob, err := store.LoadEventsBatch(ctx, jobIDs)
+	if err != nil {
+		t.Fatalf("LoadEventsBatch job: %v", err)
+	}
+	jobRTTs := hook.roundTrips
+	if next != "" || len(loadedJob) != wantJobEvents {
+		t.Fatalf("job query got (%d, next=%q), want (%d, \"\")", len(loadedJob), next, wantJobEvents)
+	}
+	if jobRTTs > 2 {
+		t.Fatalf("single job_id query RTTs=%d, want <= 2 (O(M))", jobRTTs)
+	}
+}
+
+func BenchmarkEventSecondaryIndexSparseQueries10k(b *testing.B) {
+	ctx := context.Background()
+	_, client, store, _ := newScanBenchStore(b)
+	targetJob, wantCompleted, wantJobEvents := seed10kEvents(b, client, store)
+
+	b.Run("sparse_type_query", func(b *testing.B) {
+		idx := EventFilterIndex{Kind: EventFilterType, EventType: "attempt.completed"}
+		b.ResetTimer()
+		for range b.N {
+			ids, _, err := store.ListEventFilterIDs(ctx, idx, "", 200)
+			if err != nil {
+				b.Fatal(err)
+			}
+			loaded, err := store.LoadEventsBatch(ctx, ids)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if len(loaded) != wantCompleted {
+				b.Fatalf("loaded=%d, want %d", len(loaded), wantCompleted)
+			}
+		}
+	})
+
+	b.Run("single_job_id_query", func(b *testing.B) {
+		idx := EventFilterIndex{Kind: EventFilterJob, JobID: targetJob}
+		b.ResetTimer()
+		for range b.N {
+			ids, _, err := store.ListEventFilterIDs(ctx, idx, "", 50)
+			if err != nil {
+				b.Fatal(err)
+			}
+			loaded, err := store.LoadEventsBatch(ctx, ids)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if len(loaded) != wantJobEvents {
+				b.Fatalf("loaded=%d, want %d", len(loaded), wantJobEvents)
+			}
+		}
+	})
+}

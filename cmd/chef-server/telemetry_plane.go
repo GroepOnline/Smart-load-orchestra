@@ -72,6 +72,7 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 	}
 	svc, err := telemetryapi.NewService(telemetryapi.Config{
 		PageLimit:                   cfg.DefaultPageLimit,
+		MaxPageLimit:                max(cfg.MaxPageLimit, telemetryapi.DefaultMaxEventPageLimit),
 		MaxFilteredEventScanBatches: cfg.TelemetryMaxFilteredEventScanBatches,
 		TicketTTL:                   ticketTTL,
 		TicketTenant:                cfg.TelemetryWSTicketTenant,

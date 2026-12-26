@@ -515,7 +515,7 @@ func ProcessBatch(ctx context.Context, source EventSource, publisher *Publisher,
 		result.TerminalError = true
 		return result, err
 	}
-	events, err := ListCompleteEventHistory(ctx, source, maxEvents)
+	events, err := ListCompleteEventHistoryFiltered(ctx, source, CompletionEventType, DefaultEventPageLimit, maxEvents)
 	if err != nil {
 		result.TerminalError = true
 		return result, fmt.Errorf("list complete telemetry events: %w", err)

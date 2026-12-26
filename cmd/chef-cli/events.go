@@ -23,6 +23,7 @@ const (
 	defaultEventsRetryDelay   = time.Second
 	initialSSEBufferBytes     = 64 << 10
 	maxSSELineBytes           = 1 << 20
+	maxEventRequestPageLimit  = 200
 )
 
 type telemetryEvent struct {
@@ -133,6 +134,17 @@ func eventsQueryPath(basePath, cursor, eventType, jobID string, limit int) strin
 	return basePath + "?" + q.Encode()
 }
 
+func boundedEventPageLimit(req eventsRequest, alreadyCollected int) int {
+	if !req.hasLimit {
+		return 0
+	}
+	remaining := req.limit - alreadyCollected
+	if remaining < 1 {
+		return 1
+	}
+	return min(remaining, maxEventRequestPageLimit)
+}
+
 func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) error {
 	matched := make([]telemetryEvent, 0)
 	cursor := req.cursor
@@ -142,11 +154,8 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 	}
 	var nextCursor string
 	for {
-		remaining := 0
-		if req.hasLimit {
-			remaining = req.limit - len(matched)
-		}
-		page, err := fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor, req.eventType, req.jobID, remaining)
+		pageLimit := boundedEventPageLimit(req, len(matched))
+		page, err := fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor, req.eventType, req.jobID, pageLimit)
 		if err != nil {
 			return err
 		}
@@ -168,19 +177,35 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 }
 
 func appendFilteredEvents(dst []telemetryEvent, page telemetryEventsPage, req eventsRequest) ([]telemetryEvent, string, bool) {
+	lastID := ""
 	for i, ev := range page.Items {
+		if ev.ID != "" {
+			lastID = ev.ID
+		}
 		if !matchesEventFilter(ev, req.eventType, req.jobID) {
 			continue
 		}
 		dst = append(dst, ev)
 		if req.hasLimit && len(dst) >= req.limit {
-			if i+1 < len(page.Items) && ev.ID != "" {
-				return dst, ev.ID, true
+			if i+1 < len(page.Items) && hasMatchingEvent(page.Items[i+1:], req.eventType, req.jobID) {
+				if lastID != "" {
+					return dst, lastID, true
+				}
+				return dst, "", true
 			}
 			return dst, page.NextCursor, true
 		}
 	}
 	return dst, page.NextCursor, false
+}
+
+func hasMatchingEvent(items []telemetryEvent, eventType, jobID string) bool {
+	for _, ev := range items {
+		if matchesEventFilter(ev, eventType, jobID) {
+			return true
+		}
+	}
+	return false
 }
 
 func fetchEventsPage(ctx context.Context, endpoint string, controlFallback bool, cursor, eventType, jobID string, limit int) (telemetryEventsPage, error) {
@@ -289,11 +314,8 @@ func followEvents(ctx context.Context, req eventsRequest, stdout io.Writer) erro
 }
 
 func streamEventsOnce(ctx context.Context, req eventsRequest, state *eventStreamState, stdout io.Writer) (bool, bool, error) {
-	remaining := 0
-	if req.hasLimit {
-		remaining = req.limit - state.emitted
-	}
-	path := eventsQueryPath(telemetryEventsStreamPath, state.cursor, req.eventType, req.jobID, remaining)
+	streamLimit := boundedEventPageLimit(req, state.emitted)
+	path := eventsQueryPath(telemetryEventsStreamPath, state.cursor, req.eventType, req.jobID, streamLimit)
 	hdr := http.Header{"Accept": []string{"text/event-stream"}}
 	res, err := apiDo(ctx, http.MethodGet, req.endpoint+path, nil, hdr, false)
 	if err != nil {

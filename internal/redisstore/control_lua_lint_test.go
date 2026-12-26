@@ -16,6 +16,8 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 		"control_approval_save":             true,
 		"control_approval_save_journal":     true,
 		"control_approval_remove_journal":   true,
+		"control_event_create_lifecycle":    true,
+		"control_event_save":                true,
 		"entity_journal_reap":               true,
 		"control_rule_version_put":          true,
 		"control_exl_acquire":               true,
@@ -56,8 +58,8 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 }
 
 func TestControlScriptRegistry(t *testing.T) {
-	if len(ControlScripts) != 58 {
-		t.Fatalf("len(ControlScripts)=%d, want 58", len(ControlScripts))
+	if len(ControlScripts) != 63 {
+		t.Fatalf("len(ControlScripts)=%d, want 63", len(ControlScripts))
 	}
 	for _, s := range ControlScripts {
 		if ControlScriptBySHA(s.SHA) != s {
