@@ -119,6 +119,9 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["budget_ledger_min_retention_ms"] = 0 })); err == nil {
 		t.Fatal("zero budget ledger min retention accepted")
 	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["telemetry_max_filtered_event_scan_batches"] = 0 })); err == nil {
+		t.Fatal("zero telemetry max filtered event scan batches accepted")
+	}
 	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["approval_required_actions"] = []string{"bad"} })); err == nil {
 		t.Fatal("invalid approval action accepted")
 	}
