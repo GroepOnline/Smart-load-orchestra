@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -126,6 +127,16 @@ func cloneDestinations(src []domain.WebhookDestination) []domain.WebhookDestinat
 	for i, dest := range src {
 		dest.SecretRefs = slices.Clone(dest.SecretRefs)
 		dest.EventTypes = slices.Clone(dest.EventTypes)
+		if dest.Auth != nil {
+			cp := *dest.Auth
+			dest.Auth = &cp
+		}
+		if dest.Headers != nil {
+			dest.Headers = maps.Clone(dest.Headers)
+		}
+		if dest.SecretHeaders != nil {
+			dest.SecretHeaders = maps.Clone(dest.SecretHeaders)
+		}
 		out[i] = dest
 	}
 	return out

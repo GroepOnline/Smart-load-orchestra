@@ -1,0 +1,208 @@
+package domain_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func baseWebhookDestination() domain.WebhookDestination {
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	return domain.WebhookDestination{
+		Envelope: domain.Envelope{
+			ID:            "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			SchemaVersion: "1.0",
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		},
+		Endpoint:   "https://receiver.example.com/webhooks/orchestra",
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+		EventTypes: []string{"job.completed"},
+	}
+}
+
+func TestWebhookDestinationValidateAuthAndHeaders(t *testing.T) {
+	t.Parallel()
+
+	t.Run("hmac_only_remains_valid", func(t *testing.T) {
+		t.Parallel()
+		d := baseWebhookDestination()
+		if err := d.Validate(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("valid_client_credentials_with_headers", func(t *testing.T) {
+		t.Parallel()
+		d := baseWebhookDestination()
+		d.Auth = &domain.WebhookAuth{
+			Mode:                   domain.WebhookAuthModeClientCredentials,
+			TokenURL:               "https://auth.example.com/oauth/token",
+			ClientID:               "orch-relay",
+			ClientSecretRef:        "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+			ClientSecretAuthMethod: "client_secret_basic",
+			Resource:               "https://receiver.example.com",
+			Scope:                  "webhooks:write",
+		}
+		d.Headers = map[string]string{"X-Tenant": "groeponline"}
+		d.SecretHeaders = map[string]string{"X-API-Key": "sec_01ARZ3NDEKTSV4RRFFQ69G5FAX"}
+		if err := d.Validate(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("valid_private_key_jwt", func(t *testing.T) {
+		t.Parallel()
+		d := baseWebhookDestination()
+		d.Auth = &domain.WebhookAuth{
+			Mode:          domain.WebhookAuthModePrivateKeyJWT,
+			TokenURL:      "https://auth.example.com/oauth/token",
+			ClientID:      "orch-relay",
+			PrivateKeyRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+			KeyID:         "key-1",
+			Audience:      "https://auth.example.com/oauth/token",
+		}
+		if err := d.Validate(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("valid_static_bearer", func(t *testing.T) {
+		t.Parallel()
+		d := baseWebhookDestination()
+		d.Auth = &domain.WebhookAuth{
+			Mode:     domain.WebhookAuthModeStaticBearer,
+			TokenRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+		}
+		if err := d.Validate(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	invalidCases := []struct {
+		name   string
+		mutate func(*domain.WebhookDestination)
+	}{
+		{
+			name: "non_https_token_url",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:            domain.WebhookAuthModeClientCredentials,
+					TokenURL:        "http://auth.example.com/oauth/token",
+					ClientID:        "orch",
+					ClientSecretRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+				}
+			},
+		},
+		{
+			name: "reserved_authorization_header",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Headers = map[string]string{"Authorization": "Bearer nope"}
+			},
+		},
+		{
+			name: "reserved_webhook_signature_header",
+			mutate: func(d *domain.WebhookDestination) {
+				d.SecretHeaders = map[string]string{"Webhook-Signature": "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW"}
+			},
+		},
+		{
+			name: "duplicate_case_insensitive_headers",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Headers = map[string]string{"X-Api-Key": "plain"}
+				d.SecretHeaders = map[string]string{"x-api-key": "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW"}
+			},
+		},
+		{
+			name: "crlf_in_header_value",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Headers = map[string]string{"X-Env": "prod\r\nX-Injected: yes"}
+			},
+		},
+		{
+			name: "non_secret_ref_in_secret_headers",
+			mutate: func(d *domain.WebhookDestination) {
+				d.SecretHeaders = map[string]string{"X-API-Key": "raw-api-key-not-a-ref"}
+			},
+		},
+		{
+			name: "static_bearer_with_token_url",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Auth = &domain.WebhookAuth{
+					Mode:     domain.WebhookAuthModeStaticBearer,
+					TokenRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+					TokenURL: "https://auth.example.com/oauth/token",
+				}
+			},
+		},
+		{
+			name: "header_size_exceeds_limit",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Headers = map[string]string{"X-Big": strings.Repeat("a", domain.MaxWebhookHeadersBytes)}
+			},
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := baseWebhookDestination()
+			tc.mutate(&d)
+			if err := d.Validate(); err == nil {
+				t.Fatalf("expected validation error for %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func TestWebhookDestinationJSONSchemaContract(t *testing.T) {
+	t.Parallel()
+	schemaPath := filepath.Join("..", "..", "schemas", "webhook-destination.schema.json")
+	rawSchema, err := os.ReadFile(schemaPath)
+	if err != nil {
+		t.Fatalf("read schema: %v", err)
+	}
+	var doc any
+	if err := json.Unmarshal(rawSchema, &doc); err != nil {
+		t.Fatalf("unmarshal schema: %v", err)
+	}
+	c := jsonschema.NewCompiler()
+	if err := c.AddResource(schemaPath, doc); err != nil {
+		t.Fatalf("AddResource: %v", err)
+	}
+	sch, err := c.Compile(schemaPath)
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+
+	d := baseWebhookDestination()
+	d.Auth = &domain.WebhookAuth{
+		Mode:            domain.WebhookAuthModeClientCredentials,
+		TokenURL:        "https://auth.example.com/oauth/token",
+		ClientID:        "orch",
+		ClientSecretRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+	}
+	d.Headers = map[string]string{"X-Env": "prod"}
+	d.SecretHeaders = map[string]string{"X-API-Key": "sec_01ARZ3NDEKTSV4RRFFQ69G5FAX"}
+	rawValid, _ := json.Marshal(d)
+	var validObj any
+	_ = json.Unmarshal(rawValid, &validObj)
+	if err := sch.Validate(validObj); err != nil {
+		t.Fatalf("expected valid WebhookDestination to pass schema, got: %v", err)
+	}
+
+	// Unknown nested auth field must be rejected by additionalProperties: false.
+	validMap := validObj.(map[string]any)
+	validMap["auth"].(map[string]any)["client_secret"] = "plaintext-secret"
+	if err := sch.Validate(validMap); err == nil {
+		t.Fatalf("expected schema to reject unknown auth.client_secret field")
+	}
+}

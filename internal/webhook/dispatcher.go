@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
@@ -26,11 +27,15 @@ type httpDoer interface {
 
 // Delivery is one outbound webhook delivery attempt specification.
 type Delivery struct {
-	ID         string
-	Endpoint   string
-	EventType  string
-	Payload    []byte
-	SecretRefs []string
+	ID            string
+	Revision      int64
+	Endpoint      string
+	EventType     string
+	Payload       []byte
+	SecretRefs    []string
+	Auth          *domain.WebhookAuth
+	Headers       map[string]string
+	SecretHeaders map[string]string
 }
 
 // Result reports the outcome of a delivery or replay. OK means the endpoint
@@ -91,6 +96,27 @@ func newDeliveryClient(version string, timeout time.Duration) (DeliveryClient, e
 	return client, nil
 }
 
+// newTokenExchangeClient builds an SSRF-safe, redirect-blocking HTTP client
+// for outbound OAuth 2.1 POST /oauth/token exchanges.
+func newTokenExchangeClient(version string, timeout time.Duration) (DeliveryClient, error) {
+	if timeout <= 0 {
+		return nil, fmt.Errorf("webhook: timeout must be positive")
+	}
+	client, err := httpclient.New("webhook", version)
+	if err != nil {
+		return nil, fmt.Errorf("webhook: token http client: %w", err)
+	}
+	client.Timeout = timeout
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	client.Transport = newSSRFTransport(ssrfConfig{
+		Timeout:   timeout,
+		UserAgent: "chefgroep-exec-webhook/" + version,
+	})
+	return client, nil
+}
+
 // validDeliveryEndpoint requires an https URL with a host and no userinfo.
 func validDeliveryEndpoint(endpoint string) bool {
 	u, err := url.Parse(endpoint)
@@ -100,8 +126,16 @@ func validDeliveryEndpoint(endpoint string) bool {
 // errSecretResolve marks a secret resolution failure; binding denials are permanent.
 var errSecretResolve = errors.New("webhook: resolve secrets")
 
-// signedRequest resolves the delivery secrets and builds the signed request.
-func signedRequest(ctx context.Context, resolve SecretResolver, now func() time.Time, del Delivery) (*http.Request, error) {
+// signedRequest resolves the delivery secrets and builds the signed request,
+// attaching any validated custom headers, resolved secret headers, and bearer token.
+func signedRequest(
+	ctx context.Context,
+	resolve SecretResolver,
+	now func() time.Time,
+	del Delivery,
+	secretHeaders map[string]string,
+	bearerToken string,
+) (*http.Request, error) {
 	secrets, err := resolve(ctx, del.SecretRefs)
 	if err != nil {
 		return nil, fmt.Errorf("%w for %q: %w", errSecretResolve, del.ID, err)
@@ -114,6 +148,15 @@ func signedRequest(ctx context.Context, resolve SecretResolver, now func() time.
 	if err != nil {
 		return nil, fmt.Errorf("webhook: build request %q: %w", del.ID, err)
 	}
+	for k, v := range del.Headers {
+		req.Header.Set(k, v)
+	}
+	for k, v := range secretHeaders {
+		req.Header.Set(k, v)
+	}
+	if bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+bearerToken)
+	}
 	req.Header.Set("Content-Type", eventJSONContentType)
 	if err := signer.ApplyHeaders(req.Header, del.ID, now(), del.Payload); err != nil {
 		return nil, fmt.Errorf("webhook: sign %q: %w", del.ID, err)
@@ -122,10 +165,14 @@ func signedRequest(ctx context.Context, resolve SecretResolver, now func() time.
 }
 
 // isRetryableSetupError reports whether request setup failed for a transient
-// reason. SecretRef binding denials are permanent policy rejections and fail
-// closed without queueing to the DLQ.
+// reason. SecretRef binding denials, invalid endpoints, and SSRF blocks are
+// permanent policy rejections and fail closed without queueing to the DLQ.
 func isRetryableSetupError(err error) bool {
-	return errors.Is(err, errSecretResolve) && !errors.Is(err, auth.ErrSecretBindingDenied) && !errors.Is(err, ErrNoSecretRefs)
+	if errors.Is(err, auth.ErrSecretBindingDenied) || errors.Is(err, ErrNoSecretRefs) ||
+		errors.Is(err, ErrInvalidEndpoint) || errors.Is(err, ErrBlockedAddress) {
+		return false
+	}
+	return errors.Is(err, errSecretResolve) || errors.Is(err, errTokenExchange)
 }
 
 // deadLetterSnippetBytes bounds how much of a failed response body is retained

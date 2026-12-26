@@ -80,11 +80,15 @@ func (w *Worker) releaseDeliverySlot() {
 
 func (w *Worker) deliverOne(ctx context.Context, ev domain.Event, payload []byte, dest domain.WebhookDestination) error {
 	del := webhook.Delivery{
-		ID:         ev.ID,
-		Endpoint:   dest.Endpoint,
-		EventType:  ev.Type,
-		Payload:    payload,
-		SecretRefs: dest.SecretRefs,
+		ID:            ev.ID,
+		Revision:      dest.Revision,
+		Endpoint:      dest.Endpoint,
+		EventType:     ev.Type,
+		Payload:       payload,
+		SecretRefs:    dest.SecretRefs,
+		Auth:          dest.Auth,
+		Headers:       dest.Headers,
+		SecretHeaders: dest.SecretHeaders,
 	}
 	res, dlqErr := w.deps.Deliverer.DeliverWithRetries(ctx, dest.ID, del, w.cfg.MaxDeliveryAttempts)
 	if dlqErr != nil {

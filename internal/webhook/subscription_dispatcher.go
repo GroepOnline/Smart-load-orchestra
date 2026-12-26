@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,7 @@ type DeliveryClient interface {
 // isolates its dead-letter state in its own "{dlq:<subId>}" Valkey hash.
 type SubscriptionDispatcher struct {
 	client      httpDoer
+	tokenClient httpDoer
 	resolve     SecretResolver
 	slots       redisstore.SlotClientProvider
 	writePin    redisstore.Pin
@@ -30,6 +32,9 @@ type SubscriptionDispatcher struct {
 	retryPolicy RetryPolicy
 	randInt64N  func(int64) int64
 	sleep       func(context.Context, time.Duration) error
+
+	tokenMu      sync.Mutex
+	tokenSources map[string]cachedTokenSource
 
 	gateMu  sync.Mutex
 	replays map[string]*replayCall
@@ -55,15 +60,21 @@ func NewSubscriptionDispatcher(version string, resolve SecretResolver, slots red
 	if err != nil {
 		return nil, err
 	}
+	tokenClient, err := newTokenExchangeClient(version, timeout)
+	if err != nil {
+		return nil, err
+	}
 	d := &SubscriptionDispatcher{
-		client:     client,
-		resolve:    resolve,
-		slots:      slots,
-		writePin:   writePin,
-		now:        time.Now,
-		randInt64N: defaultRandInt64N,
-		sleep:      waitWithContext,
-		replays:    make(map[string]*replayCall),
+		client:       client,
+		tokenClient:  tokenClient,
+		resolve:      resolve,
+		slots:        slots,
+		writePin:     writePin,
+		now:          time.Now,
+		randInt64N:   defaultRandInt64N,
+		sleep:        waitWithContext,
+		tokenSources: make(map[string]cachedTokenSource),
+		replays:      make(map[string]*replayCall),
 	}
 	for _, opt := range opts {
 		if opt == nil {
@@ -99,14 +110,15 @@ func NewSubscriptionDispatcherWithClient(client DeliveryClient, resolve SecretRe
 		now = time.Now
 	}
 	d := &SubscriptionDispatcher{
-		client:     client,
-		resolve:    resolve,
-		slots:      slots,
-		writePin:   writePin,
-		now:        now,
-		randInt64N: defaultRandInt64N,
-		sleep:      waitWithContext,
-		replays:    make(map[string]*replayCall),
+		client:       client,
+		resolve:      resolve,
+		slots:        slots,
+		writePin:     writePin,
+		now:          now,
+		randInt64N:   defaultRandInt64N,
+		sleep:        waitWithContext,
+		tokenSources: make(map[string]cachedTokenSource),
+		replays:      make(map[string]*replayCall),
 	}
 	for _, opt := range opts {
 		if opt == nil {
@@ -138,7 +150,7 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	remainingBudget := d.retryPolicy.worstCaseRemaining(1, maxAttempts)
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		attempts++
-		outcome := d.executeAttempt(ctx, del)
+		outcome := d.executeAttempt(ctx, subID, del)
 		lastRes = outcome.result
 		if lastRes.OK || !lastRes.Retryable {
 			return lastRes, nil
@@ -158,10 +170,14 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	now := d.now()
 	entry := DeadLetter{
 		ID:            del.ID,
+		Revision:      del.Revision,
 		Endpoint:      del.Endpoint,
 		EventType:     del.EventType,
 		Payload:       del.Payload,
 		SecretRefs:    del.SecretRefs,
+		Auth:          cloneWebhookAuth(del.Auth),
+		Headers:       cloneStringMap(del.Headers),
+		SecretHeaders: cloneStringMap(del.SecretHeaders),
 		StatusCode:    lastRes.StatusCode,
 		LastError:     lastRes.Err.Error(),
 		Attempts:      attempts,
@@ -246,13 +262,17 @@ func (d *SubscriptionDispatcher) ReplaySubscription(ctx context.Context, subID, 
 		return Result{DeliveryID: id, Err: fmt.Errorf("webhook: replay %q: %w", id, err)}
 	}
 	del := Delivery{
-		ID:         dl.ID,
-		Endpoint:   dl.Endpoint,
-		EventType:  dl.EventType,
-		Payload:    dl.Payload,
-		SecretRefs: dl.SecretRefs,
+		ID:            dl.ID,
+		Revision:      dl.Revision,
+		Endpoint:      dl.Endpoint,
+		EventType:     dl.EventType,
+		Payload:       dl.Payload,
+		SecretRefs:    dl.SecretRefs,
+		Auth:          cloneWebhookAuth(dl.Auth),
+		Headers:       cloneStringMap(dl.Headers),
+		SecretHeaders: cloneStringMap(dl.SecretHeaders),
 	}
-	res := d.executeOnce(ctx, del)
+	res := d.executeOnce(ctx, subID, del)
 	if res.OK {
 		if err := dlq.Delete(ctx, id); err != nil {
 			res.Err = errors.Join(res.Err, fmt.Errorf("webhook: delete dead letter %q: %w", id, err))
@@ -303,48 +323,103 @@ type attemptOutcome struct {
 	retryAfter time.Duration
 }
 
-func (d *SubscriptionDispatcher) executeOnce(ctx context.Context, del Delivery) Result {
-	return d.executeAttempt(ctx, del).result
+func (d *SubscriptionDispatcher) executeOnce(ctx context.Context, subID string, del Delivery) Result {
+	return d.executeAttempt(ctx, subID, del).result
 }
 
-func (d *SubscriptionDispatcher) executeAttempt(ctx context.Context, del Delivery) attemptOutcome {
+func (d *SubscriptionDispatcher) executeAttempt(ctx context.Context, subID string, del Delivery) attemptOutcome {
 	res := Result{DeliveryID: del.ID}
 	if !validDeliveryEndpoint(del.Endpoint) {
 		res.Err = fmt.Errorf("%w: %q", ErrInvalidEndpoint, del.Endpoint)
 		return attemptOutcome{result: res}
 	}
-	req, err := signedRequest(ctx, d.resolve, d.now, del)
+	prep, err := d.prepareDeliveryAuth(ctx, subID, del)
 	if err != nil {
-		res.Err = err
+		res.Err = prep.redactError(err)
 		res.Retryable = isRetryableSetupError(err)
 		return attemptOutcome{result: res}
 	}
-	resp, err := d.client.Do(req)
+	bearerToken, err := fetchBearerToken(ctx, prep)
 	if err != nil {
-		if errors.Is(err, ErrBlockedAddress) || errors.Is(err, ErrInvalidEndpoint) {
-			res.Err = fmt.Errorf("webhook: deliver %q: %w", del.ID, err)
+		res.Err = prep.redactError(err)
+		res.Retryable = isRetryableSetupError(err)
+		return attemptOutcome{result: res}
+	}
+	outcome, status401 := d.sendSignedOnce(ctx, del, prep, bearerToken)
+	if status401 && prep.tokenSource != nil && prep.tokenSource.Invalidate(bearerToken) {
+		freshToken, terr := fetchBearerToken(ctx, prep)
+		if terr != nil {
+			res.StatusCode = http.StatusUnauthorized
+			res.Err = prep.redactError(terr)
+			res.Retryable = isRetryableSetupError(terr)
 			return attemptOutcome{result: res}
 		}
-		res.Err = fmt.Errorf("webhook: deliver %q: %w", del.ID, err)
+		outcome, _ = d.sendSignedOnce(ctx, del, prep, freshToken)
+	}
+	return outcome
+}
+
+func fetchBearerToken(ctx context.Context, prep *preparedDeliveryAuth) (string, error) {
+	if prep.tokenSource == nil {
+		return "", nil
+	}
+	tok, err := prep.tokenSource.Token(ctx)
+	if err != nil {
+		if errors.Is(err, ErrBlockedAddress) || strings.Contains(err.Error(), ErrBlockedAddress.Error()) {
+			return "", fmt.Errorf("%w: %v", ErrBlockedAddress, err)
+		}
+		if errors.Is(err, ErrInvalidEndpoint) || strings.Contains(err.Error(), ErrInvalidEndpoint.Error()) {
+			return "", fmt.Errorf("%w: %v", ErrInvalidEndpoint, err)
+		}
+		return "", fmt.Errorf("%w: %w", errTokenExchange, err)
+	}
+	if tok != "" {
+		prep.secretValues = append(prep.secretValues, tok)
+	}
+	return tok, nil
+}
+
+func (d *SubscriptionDispatcher) sendSignedOnce(
+	ctx context.Context,
+	del Delivery,
+	prep *preparedDeliveryAuth,
+	bearerToken string,
+) (attemptOutcome, bool) {
+	res := Result{DeliveryID: del.ID}
+	req, err := signedRequest(ctx, d.resolve, d.now, del, prep.secretHeaders, bearerToken)
+	if err != nil {
+		res.Err = prep.redactError(err)
+		res.Retryable = isRetryableSetupError(err)
+		return attemptOutcome{result: res}, false
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		res.Err = prep.redactError(fmt.Errorf("webhook: deliver %q: %w", del.ID, err))
+		if errors.Is(err, ErrBlockedAddress) || errors.Is(err, ErrInvalidEndpoint) {
+			return attemptOutcome{result: res}, false
+		}
 		res.Retryable = true
-		return attemptOutcome{result: res}
+		return attemptOutcome{result: res}, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	res.StatusCode = resp.StatusCode
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, deadLetterSnippetBytes))
-	resBody := string(snippet)
+	resBody := prep.redactString(string(snippet))
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		res.OK = true
-		return attemptOutcome{result: res}
+		return attemptOutcome{result: res}, false
+	case resp.StatusCode == http.StatusUnauthorized:
+		res.Err = prep.redactError(fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody))
+		return attemptOutcome{result: res}, true
 	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-		res.Err = fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody)
+		res.Err = prep.redactError(fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody))
 		res.Retryable = true
 		retryAfter, _ := parseRetryAfter(resp.Header.Get(retryAfterHeader), d.now())
-		return attemptOutcome{result: res, retryAfter: retryAfter}
+		return attemptOutcome{result: res, retryAfter: retryAfter}, false
 	default:
-		res.Err = fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody)
-		return attemptOutcome{result: res}
+		res.Err = prep.redactError(fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody))
+		return attemptOutcome{result: res}, false
 	}
 }
