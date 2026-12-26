@@ -7,13 +7,12 @@ import (
 
 // Lifecycle event types, one per state machine.
 type (
-	JobEvent         string
-	AttemptEvent     string
-	SystemEvent      string
-	LeaseEvent       string
-	ReservationEvent string
-	ProposalEvent    string
-	DecisionEvent    string
+	JobEvent      string
+	AttemptEvent  string
+	SystemEvent   string
+	LeaseEvent    string
+	ProposalEvent string
+	DecisionEvent string
 )
 
 const (
@@ -51,12 +50,6 @@ const (
 const (
 	LeaseRelease LeaseEvent = "release"
 	LeaseExpire  LeaseEvent = "expire"
-)
-
-const (
-	ReservationSettle  ReservationEvent = "settle"
-	ReservationRelease ReservationEvent = "release"
-	ReservationExpire  ReservationEvent = "expire"
 )
 
 const (
@@ -338,66 +331,6 @@ func (l *ExclusiveLease) Release(fenceToken int64, now time.Time) (LeaseState, e
 		return "", err
 	}
 	return LeaseState(next), nil
-}
-
-// ReservationFSM models the BudgetReservation lifecycle.
-var ReservationFSM = newStateMachine(
-	"budget-reservation", string(ReservationReserved),
-	[]string{string(ReservationSettled), string(ReservationReleased), string(ReservationExpired)},
-	[]fsmEdge{
-		{string(ReservationReserved), string(ReservationSettle), string(ReservationSettled)},
-		{string(ReservationReserved), string(ReservationRelease), string(ReservationReleased)},
-		{string(ReservationReserved), string(ReservationExpire), string(ReservationExpired)},
-	},
-)
-
-// NewBudgetReservation builds a live reservation; est must be positive.
-func NewBudgetReservation(id, budgetID, jobID string, estimatedUnits, expiresAtMs int64) (*BudgetReservation, error) {
-	r := &BudgetReservation{
-		ID:             id,
-		BudgetID:       budgetID,
-		JobID:          jobID,
-		EstimatedUnits: estimatedUnits,
-		ExpiresAtMs:    expiresAtMs,
-		State:          ReservationReserved,
-	}
-	if err := r.Validate(); err != nil {
-		return nil, err
-	}
-	return r, nil
-}
-
-// Apply transitions the reservation; illegal moves return *TransitionError.
-func (r *BudgetReservation) Apply(event ReservationEvent) error {
-	next, err := ReservationFSM.Next(string(r.State), string(event))
-	if err != nil {
-		return err
-	}
-	r.State = ReservationState(next)
-	return nil
-}
-
-// Settle consumes the reservation at actual units (idempotent outcome settle).
-func (r *BudgetReservation) Settle(actualUnits int64) error {
-	if actualUnits < 0 {
-		return invalid(KindBudget, "actual_units", "must be >= 0")
-	}
-	if err := r.Apply(ReservationSettle); err != nil {
-		return err
-	}
-	r.ActualUnits = &actualUnits
-	return nil
-}
-
-// Release returns the reservation's estimated units to the budget.
-func (r *BudgetReservation) Release() error { return r.Apply(ReservationRelease) }
-
-// Expire reaps the reservation once expires_at_ms has passed at nowMs.
-func (r *BudgetReservation) Expire(nowMs int64) error {
-	if r.State == ReservationReserved && nowMs < r.ExpiresAtMs {
-		return fmt.Errorf("%w: reservation expires at %d (now %d)", ErrValidation, r.ExpiresAtMs, nowMs)
-	}
-	return r.Apply(ReservationExpire)
 }
 
 // ProposalFSM models the SyncProposal decision lifecycle.
