@@ -74,10 +74,14 @@ breaking-change bumps, and fails closed when that suffix or evidence is missing.
 After tagging, it creates an immutable annotated tag through the GitHub API and
 explicitly dispatches `.github/workflows/release.yml` with `workflow_dispatch`,
 because tag refs created with `GITHUB_TOKEN` do not trigger `push` workflows.
-If a tag exists but its GitHub Release, expected archive/checksum assets, or
-GHCR `chef-relay` OCI image tags are missing, a rerun preserves the tag and
-retries only the `release.yml` dispatch. `release.yml` peels annotated tag
-objects before verifying that the tag still targets the validated commit.
+If a tag exists but its GitHub Release is missing or still a draft, expected
+archive/checksum assets are missing, GHCR `chef-relay` OCI image tags are
+missing, or any release asset or OCI manifest digest lacks a verified SLSA
+provenance attestation (`slo-tool check-attestations`), a rerun preserves the
+tag and retries only the `release.yml` dispatch. API, registry, or
+authentication errors fail closed without skipping recovery. `release.yml` peels
+annotated tag objects before verifying that the tag still targets the validated
+commit.
 
 `.github/workflows/release.yml` runs on protected `v*` tag pushes or
 `workflow_dispatch` from the autonomous tagger (and explicit reruns for an
@@ -96,11 +100,16 @@ execution into three least-privilege jobs:
    `chefgroep-ci-ephemeral` / `chefgroep-ci-oci`; `contents: write`,
    `id-token: write`, `attestations: write`; no `packages: write`): re-verifies
    the immutable tag SHA, downloads the workflow artifact, verifies `SHA256SUMS`
-   with `sha256sum -c`, creates or completes the GitHub Release/prerelease (tags
-   containing a prerelease suffix produce a GitHub prerelease; reruns upload
-   only missing assets without overwriting existing ones), and attaches GitHub
-   native SLSA build provenance attestations (`actions/attest-build-provenance`)
-   to both `.tar.gz` archives and `SHA256SUMS`.
+   with `sha256sum -c`, stages the GitHub Release/prerelease as a **draft**
+   (`gh release create --draft`; tags containing a prerelease suffix produce a
+   GitHub prerelease; reruns look up existing drafts via tag and release-list
+   fallback and upload only missing assets without overwriting existing ones or
+   publishing prematurely), attaches GitHub native SLSA build provenance
+   attestations (`actions/attest-build-provenance`) to both `.tar.gz` archives
+   and `SHA256SUMS`, verifies every artifact attestation with
+   `gh attestation verify`, and promotes the release to published
+   (`gh release edit "$TAG" --draft=false`) only after attestation and
+   verification succeed.
 3. **`publish-oci-image`** (`needs: validate-and-build`; self-hosted
    `slo-cluster` runner `["self-hosted", "Linux", "X64", "slo-cluster"]` where a
    native Docker daemon and `buildx` are available; `contents: read`,
@@ -110,13 +119,14 @@ execution into three least-privilege jobs:
    multi-arch `ghcr.io/groeponline/chef-relay` OCI image with BuildKit
    `--provenance=mode=max` and `--sbom=true` manifests, and attaches a GitHub
    native SLSA build provenance attestation (`actions/attest-build-provenance`)
-   only when the workflow run actually built and pushed a fresh image
-   (`steps.oci_publish.outputs.built == 'true'`). On reruns, tag inspection
-   fails closed on unexpected registry/auth errors; if one or both immutable
-   version tags already exist, the job mirrors the existing manifest digest to
-   any missing version tag (and promotes `:latest` only for the highest stable
-   SemVer) via `docker buildx imagetools create` without rebuilding or re-attesting
-   (`built=false`).
+   whenever the workflow built a fresh image (`steps.oci_publish.outputs.built == 'true'`)
+   or when an existing manifest digest lacks a verified SLSA attestation
+   (`slo-tool check-attestations`). On reruns, tag inspection fails closed on
+   unexpected registry/auth errors; if one or both immutable version tags
+   already exist, the job mirrors the existing manifest digest to any missing
+   version tag (and promotes `:latest` only for the highest stable SemVer) via
+   `docker buildx imagetools create` without rebuilding (`built=false`), then
+   repairs the missing OCI SLSA attestation if absent.
 
 The workflow is deliberately not a deploy pipeline. See
 `docs/MILESTONE-VERIFICATION.md` for the cumulative profile contract.

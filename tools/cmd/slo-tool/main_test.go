@@ -35,6 +35,7 @@ func TestCLIDispatchAndHelp(t *testing.T) {
 		"write-milestone-evidence",
 		"sort-workflow-runs",
 		"ghcr-check-tags",
+		"check-attestations",
 		"highest-stable",
 		"extract-image-digest",
 		"check-workflow-perms",
@@ -190,6 +191,14 @@ func TestCLISortHighestDigestGHCRPermsPerf(t *testing.T) {
 	}
 	if rc := run([]string{"ghcr-check-tags"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
 		t.Errorf("ghcr-check-tags missing flags rc=%d, want 2", rc)
+	}
+
+	// check-attestations
+	if rc := run([]string{"check-attestations"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("check-attestations missing flags rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"check-attestations", "--repo", "GroepOnline/Smart-load-orchestra"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("check-attestations missing target flags rc=%d, want 2", rc)
 	}
 
 	// check-workflow-perms

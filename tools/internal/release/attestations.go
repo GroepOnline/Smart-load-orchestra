@@ -1,0 +1,386 @@
+package release
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const (
+	defaultGitHubAPIBaseURL = "https://api.github.com"
+	slsaProvenanceV1Type    = "https://slsa.dev/provenance/v1"
+	attestationHTTPTimeout  = 30 * time.Second
+)
+
+// AttestationConfig configures GitHub SLSA build provenance attestation checks.
+type AttestationConfig struct {
+	Repo         string
+	Tag          string
+	Owner        string
+	ImageVersion string
+	Digests      []string
+	Actor        string
+	Token        string
+	APIBaseURL   string
+	GHCRBaseURL  string
+	Client       *http.Client
+}
+
+type githubReleaseAsset struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+	URL    string `json:"url"`
+}
+
+type githubReleaseResponse struct {
+	TagName string               `json:"tag_name"`
+	Draft   bool                 `json:"draft"`
+	Assets  []githubReleaseAsset `json:"assets"`
+}
+
+type githubAttestationsResponse struct {
+	Attestations []struct {
+		Bundle struct {
+			DSSEEnvelope struct {
+				Payload string `json:"payload"`
+			} `json:"dsseEnvelope"`
+		} `json:"bundle"`
+	} `json:"attestations"`
+}
+
+type inTotoStatement struct {
+	PredicateType string `json:"predicateType"`
+}
+
+// CheckAttestations verifies that SLSA v1 provenance attestations exist on GitHub
+// for either explicit subject digests (Digests) or a full release tag (Tag + Owner + ImageVersion).
+// Returns 0 if all required attestations are verified, 1 if the release is draft/missing or any
+// required attestation is missing, or 2 on auth/API/transport/configuration errors (fail closed).
+func CheckAttestations(ctx context.Context, cfg AttestationConfig, stderr io.Writer) int {
+	if !isValidRepoSlug(cfg.Repo) {
+		_, _ = fmt.Fprintf(stderr, "invalid GitHub repository slug: %q\n", cfg.Repo)
+		return 2
+	}
+	apiBaseURL := strings.TrimRight(cfg.APIBaseURL, "/")
+	if apiBaseURL == "" {
+		apiBaseURL = defaultGitHubAPIBaseURL
+	}
+	client := cfg.Client
+	if client == nil {
+		client = &http.Client{Timeout: attestationHTTPTimeout}
+	}
+
+	digests, rc := collectSubjectDigests(ctx, client, apiBaseURL, cfg, stderr)
+	if rc != 0 {
+		return rc
+	}
+	return verifyDigestAttestations(ctx, client, apiBaseURL, cfg.Repo, cfg.Token, digests, stderr)
+}
+
+func collectSubjectDigests(
+	ctx context.Context,
+	client *http.Client,
+	apiBaseURL string,
+	cfg AttestationConfig,
+	stderr io.Writer,
+) ([]string, int) {
+	if len(cfg.Digests) > 0 {
+		return normalizeDigests(cfg.Digests, stderr)
+	}
+	if cfg.Tag == "" || cfg.Owner == "" || cfg.ImageVersion == "" {
+		_, _ = fmt.Fprintln(stderr, "check-attestations requires either --digest or all of --tag, --owner, and --version")
+		return nil, 2
+	}
+	assetDigests, rc := resolveReleaseAssetDigests(ctx, client, apiBaseURL, cfg.Repo, cfg.Tag, cfg.Token, stderr)
+	if rc != 0 {
+		return nil, rc
+	}
+	ociDigests, rc := ResolveGHCRTagDigests(ctx, GHCRConfig{
+		Owner:        cfg.Owner,
+		ImageVersion: cfg.ImageVersion,
+		Actor:        cfg.Actor,
+		Token:        cfg.Token,
+		BaseURL:      cfg.GHCRBaseURL,
+		Client:       client,
+	}, stderr)
+	if rc != 0 {
+		return nil, rc
+	}
+	return dedupeStrings(append(assetDigests, ociDigests...)), 0
+}
+
+func normalizeDigests(raw []string, stderr io.Writer) ([]string, int) {
+	out := make([]string, 0, len(raw))
+	for _, d := range raw {
+		norm := strings.ToLower(strings.TrimSpace(d))
+		if !isValidSHA256Digest(norm) {
+			_, _ = fmt.Fprintf(stderr, "invalid sha256 digest: %q\n", d)
+			return nil, 2
+		}
+		out = append(out, norm)
+	}
+	return dedupeStrings(out), 0
+}
+
+func resolveReleaseAssetDigests(
+	ctx context.Context,
+	client *http.Client,
+	apiBaseURL, repo, tag, token string,
+	stderr io.Writer,
+) ([]string, int) {
+	relURL := fmt.Sprintf("%s/repos/%s/releases/tags/%s", apiBaseURL, repo, url.PathEscape(tag))
+	status, body, err := githubAPIGet(ctx, client, relURL, token, "application/vnd.github+json")
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "GitHub API transport error fetching release %s: %v\n", tag, err)
+		return nil, 2
+	}
+	if status == http.StatusNotFound {
+		_, _ = fmt.Fprintf(stderr, "GitHub Release %s not found or still a draft (HTTP 404)\n", tag)
+		return nil, 1
+	}
+	if status != http.StatusOK {
+		_, _ = fmt.Fprintf(stderr, "GitHub API HTTP %d error fetching release %s\n", status, tag)
+		return nil, 2
+	}
+	var rel githubReleaseResponse
+	if err := json.Unmarshal(body, &rel); err != nil {
+		_, _ = fmt.Fprintf(stderr, "failed to decode GitHub Release %s response: %v\n", tag, err)
+		return nil, 2
+	}
+	if rel.Draft {
+		_, _ = fmt.Fprintf(stderr, "GitHub Release %s is still a draft\n", tag)
+		return nil, 1
+	}
+	return extractExpectedAssetDigests(ctx, client, rel.Assets, tag, token, stderr)
+}
+
+func extractExpectedAssetDigests(
+	ctx context.Context,
+	client *http.Client,
+	assets []githubReleaseAsset,
+	tag, token string,
+	stderr io.Writer,
+) ([]string, int) {
+	byName := make(map[string]githubReleaseAsset, len(assets))
+	for _, a := range assets {
+		byName[a.Name] = a
+	}
+	version := strings.TrimPrefix(tag, "v")
+	expected := []string{
+		fmt.Sprintf("chef-orchestrator_%s_linux_amd64.tar.gz", version),
+		fmt.Sprintf("chef-orchestrator_%s_linux_arm64.tar.gz", version),
+		"SHA256SUMS",
+	}
+	digests := make([]string, 0, len(expected))
+	for _, name := range expected {
+		asset, ok := byName[name]
+		if !ok {
+			_, _ = fmt.Fprintf(stderr, "GitHub Release %s is missing expected asset %s\n", tag, name)
+			return nil, 1
+		}
+		digest, rc := resolveSingleAssetDigest(ctx, client, asset, token, stderr)
+		if rc != 0 {
+			return nil, rc
+		}
+		digests = append(digests, digest)
+	}
+	return digests, 0
+}
+
+func resolveSingleAssetDigest(
+	ctx context.Context,
+	client *http.Client,
+	asset githubReleaseAsset,
+	token string,
+	stderr io.Writer,
+) (string, int) {
+	norm := strings.ToLower(strings.TrimSpace(asset.Digest))
+	if isValidSHA256Digest(norm) {
+		return norm, 0
+	}
+	if asset.URL == "" {
+		_, _ = fmt.Fprintf(stderr, "release asset %s has neither digest nor download URL\n", asset.Name)
+		return "", 2
+	}
+	req, err := newGitHubRequest(ctx, asset.URL, token, "application/octet-stream")
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "failed to build request for asset %s: %v\n", asset.Name, err)
+		return "", 2
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "transport error downloading release asset %s: %v\n", asset.Name, err)
+		return "", 2
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = fmt.Fprintf(stderr, "HTTP %d downloading release asset %s\n", resp.StatusCode, asset.Name)
+		return "", 2
+	}
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, resp.Body); err != nil {
+		_, _ = fmt.Fprintf(stderr, "failed reading release asset %s: %v\n", asset.Name, err)
+		return "", 2
+	}
+	return "sha256:" + hex.EncodeToString(hasher.Sum(nil)), 0
+}
+
+func verifyDigestAttestations(
+	ctx context.Context,
+	client *http.Client,
+	apiBaseURL, repo, token string,
+	digests []string,
+	stderr io.Writer,
+) int {
+	var missing []string
+	for _, digest := range digests {
+		rc := checkSingleDigestAttestation(ctx, client, apiBaseURL, repo, token, digest, stderr)
+		if rc == 2 {
+			return 2
+		}
+		if rc == 1 {
+			missing = append(missing, digest)
+		}
+	}
+	if len(missing) > 0 {
+		_, _ = fmt.Fprintf(stderr, "missing verified SLSA provenance attestation(s) for: %s\n", strings.Join(missing, ", "))
+		return 1
+	}
+	return 0
+}
+
+func checkSingleDigestAttestation(
+	ctx context.Context,
+	client *http.Client,
+	apiBaseURL, repo, token, digest string,
+	stderr io.Writer,
+) int {
+	attURL := fmt.Sprintf(
+		"%s/repos/%s/attestations/%s?per_page=100&predicate_type=%s",
+		apiBaseURL,
+		repo,
+		url.PathEscape(digest),
+		url.QueryEscape(slsaProvenanceV1Type),
+	)
+	status, body, err := githubAPIGet(ctx, client, attURL, token, "application/vnd.github+json")
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "GitHub API transport error checking attestation for %s: %v\n", digest, err)
+		return 2
+	}
+	if status == http.StatusNotFound {
+		return 1
+	}
+	if status != http.StatusOK {
+		_, _ = fmt.Fprintf(stderr, "GitHub API HTTP %d error checking attestation for %s\n", status, digest)
+		return 2
+	}
+	var payload githubAttestationsResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		_, _ = fmt.Fprintf(stderr, "failed to decode attestation response for %s: %v\n", digest, err)
+		return 2
+	}
+	for _, att := range payload.Attestations {
+		if hasSLSAProvenancePredicate(att.Bundle.DSSEEnvelope.Payload) {
+			return 0
+		}
+	}
+	return 1
+}
+
+func hasSLSAProvenancePredicate(encoded string) bool {
+	if encoded == "" {
+		return false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(encoded)
+		if err != nil {
+			return false
+		}
+	}
+	var stmt inTotoStatement
+	if err := json.Unmarshal(decoded, &stmt); err != nil {
+		return false
+	}
+	return stmt.PredicateType == slsaProvenanceV1Type
+}
+
+func githubAPIGet(
+	ctx context.Context,
+	client *http.Client,
+	targetURL, token, accept string,
+) (int, []byte, error) {
+	req, err := newGitHubRequest(ctx, targetURL, token, accept)
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	return resp.StatusCode, body, nil
+}
+
+func newGitHubRequest(ctx context.Context, targetURL, token, accept string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", sloToolUserAgent)
+	req.Header.Set("Accept", accept)
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return req, nil
+}
+
+func isValidRepoSlug(repo string) bool {
+	owner, name, ok := strings.Cut(repo, "/")
+	return ok && owner != "" && name != "" && !strings.Contains(name, "/")
+}
+
+func isValidSHA256Digest(digest string) bool {
+	if !strings.HasPrefix(digest, "sha256:") {
+		return false
+	}
+	hexPart := strings.TrimPrefix(digest, "sha256:")
+	if len(hexPart) != 64 {
+		return false
+	}
+	for i := 0; i < len(hexPart); i++ {
+		c := hexPart[i]
+		isDigit := c >= '0' && c <= '9'
+		isHex := c >= 'a' && c <= 'f'
+		if !isDigit && !isHex {
+			return false
+		}
+	}
+	return true
+}
+
+func dedupeStrings(in []string) []string {
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
