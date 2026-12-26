@@ -473,14 +473,14 @@ func buildRunnerTokenSource(in attemptCLIInput) (auth.TokenSource, error) {
 }
 
 func buildNodeClient(in attemptCLIInput, tokens auth.TokenSource) (*runtime.NodeClient, error) {
-	timeout := time.Duration(in.policy.RunningLeaseTTLMs) * time.Millisecond
+	endpoints := endpointsFromCSV(in.endpointsRaw)
 	client, err := runtime.NewNodeClient(runtime.NodeClientConfig{
-		Endpoints:        endpointsFromCSV(in.endpointsRaw),
+		Endpoints:        endpoints,
 		SystemID:         in.systemID,
 		TokenSource:      tokens,
 		Version:          version,
 		MaxResponseBytes: in.policy.NodeMaxResponseBytes,
-		RequestTimeout:   timeout, // lifecycle operations must finish inside the Class-C running lease window
+		RequestTimeout:   nodeClientRequestTimeout(in.policy, len(endpoints)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("node client: %w", err)
