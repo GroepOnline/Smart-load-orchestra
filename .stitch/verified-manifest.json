@@ -5,14 +5,15 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
-  "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
-  "diff_digest_sha256": "dbf79851a2009b36617df78a095ed0df08098e747198a6c5e1626dab6f0eb550",
+  "base_sha": "158c8b0c3ff3d6d3344c3d63f0b80bf198fcde8a",
+  "base_tree_sha": "013f8d6bd58e2235baddd0114b7299f44c57d7d8",
+  "diff_digest_sha256": "e4885be418433071c68f35f006783b4ff53d2d7fb2544964981a7e6966b0a223",
   "checks": [
-    "check-file-budgets",
+    "domain-proof",
     "go-build",
     "go-test-race",
     "go-vet",
+    "gofmt",
     "revive"
   ],
   "changed_files": [
