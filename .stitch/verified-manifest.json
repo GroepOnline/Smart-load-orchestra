@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "ff0b6200d0b086e5f1879e36116abe050f98b034",
   "base_tree_sha": "4c667cbc1ac0c9bcebe21962fc055c92ba5eb14a",
-  "diff_digest_sha256": "4446533afe57a7030afcfafc5f54173fcdf9a1c8223e8a7932c6dded60afa9b2",
+  "diff_digest_sha256": "a4ec4233437cef981202031a21b01280b26eb50023b12f061b9df13eba56392c",
   "checks": [
     "verify-gate"
   ],
@@ -60,7 +60,7 @@
     {
       "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
-      "sha256": "1159317a00eba0eca4dc7e8ed23190aafc0a4c7c90a650257d0840ada3afb8ba"
+      "sha256": "74c3552ce71d731e5fc2dad54bb482f7da31a2c8321010cc466b5c15d0d40b3a"
     },
     {
       "path": "cmd/chef-server/workflow_concurrency_migration.go",
