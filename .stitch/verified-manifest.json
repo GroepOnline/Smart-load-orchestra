@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "a9c5103512f6ce57fa6da70afc9eec9aeb73d988",
-  "base_tree_sha": "cf144a93223dfe59f41ea5a4e2c50563f198d9c5",
-  "diff_digest_sha256": "d0af8a9533c0f7a029d19904812cf96a60a72528304d5d25df645610bd4ea4db",
+  "base_sha": "33c2babe3722ce7c877ad7f4ef19222ad9574bd8",
+  "base_tree_sha": "68b0bf99df4912426cee338f98e45aca619b0192",
+  "diff_digest_sha256": "fcd13f2855f054c173e1eab859b4ee809c690c6074f5ddabaff7b71597672cdc",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "569d594f09f37d760404e3218cfdc809d7470cb09aea468500d762240b4c3574"
+      "sha256": "f4d6f2db4b67fe55616eef697d263d9eed85ab75ecfef4fa0d1c2573ff92cbb5"
     },
     {
       "path": "api/openapi/node-v1.yaml",
@@ -25,7 +25,7 @@
     {
       "path": "api/openapi/telemetry-v1.yaml",
       "status": "M",
-      "sha256": "f177d6f16367182ccb49cb3fa54f7709e344207e741c140a42a3f732508b1980"
+      "sha256": "3b35f11a74ccffc821918176b176df5e6c23f7a06a6bd6a7a9563bd0668ca710"
     },
     {
       "path": "cmd/chef-runner/artifacts.go",
@@ -35,12 +35,12 @@
     {
       "path": "cmd/chef-runner/artifacts_e2e_test.go",
       "status": "A",
-      "sha256": "43a23f5b6d0e48443d7af75282d58a932114eeed9e24850f59ba597ddff52d97"
+      "sha256": "a05dfc7520fc4eea6945e85068d2b4159703f8f666697a544b39640deece12bf"
     },
     {
       "path": "cmd/chef-runner/main.go",
       "status": "M",
-      "sha256": "340554749b1e77b37e80da2e6df716ba563d917a437d5cfa21d4c48c25d5d1b4"
+      "sha256": "045629f4839bc42643ea9ec0fd1af5a719858edb06ba1d8a41230432d4800d48"
     },
     {
       "path": "internal/domain/artifacts.go",
@@ -70,12 +70,12 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "31d7017191b4bbd224283ed31149a6bba1d86cbcc19a62e3ab9241f5582b16dc"
+      "sha256": "f752615a01ddef3a795fc171e2854b46574728eb807123b00d2d9f9cb7deba4d"
     },
     {
       "path": "internal/httpapi/control/transport_gen_test.go",
       "status": "M",
-      "sha256": "dec7a7cd7ac3a3ffaa77caa1b1752ad9671bfa12f8c14e3d78024edabfffeffb"
+      "sha256": "0ea4cd7b7ef5f0e4776d02513b918831fa0f260264767db0e7fcd912c4416934"
     },
     {
       "path": "internal/httpapi/node/server.gen.go",
@@ -90,7 +90,7 @@
     {
       "path": "internal/httpapi/telemetry/server.gen.go",
       "status": "M",
-      "sha256": "811af44e5eecebc06e2c63d5970800c363f438006fbaaaef7f9ecc5e69e864df"
+      "sha256": "33531ac6dda680c985091a1234ae2217adeda0740870e0d8380c5f8afe0f9eda"
     },
     {
       "path": "internal/httpapi/telemetry/transport_gen_test.go",
@@ -140,13 +140,13 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "be7eec6144705e2dfeda4b404f63bff090a77f16898035c90999a5a5ea9cdc0e"
+      "sha256": "2b111b64f7304e2cd09fb16b835d88fc9257ad25bdfbc05daf81dd0c716c52f2"
     }
   ],
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "569d594f09f37d760404e3218cfdc809d7470cb09aea468500d762240b4c3574"
+      "sha256": "f4d6f2db4b67fe55616eef697d263d9eed85ab75ecfef4fa0d1c2573ff92cbb5"
     },
     {
       "path": "api/openapi/node-v1.yaml",
@@ -154,7 +154,7 @@
     },
     {
       "path": "api/openapi/telemetry-v1.yaml",
-      "sha256": "f177d6f16367182ccb49cb3fa54f7709e344207e741c140a42a3f732508b1980"
+      "sha256": "3b35f11a74ccffc821918176b176df5e6c23f7a06a6bd6a7a9563bd0668ca710"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
@@ -174,7 +174,7 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "31d7017191b4bbd224283ed31149a6bba1d86cbcc19a62e3ab9241f5582b16dc"
+      "sha256": "f752615a01ddef3a795fc171e2854b46574728eb807123b00d2d9f9cb7deba4d"
     },
     {
       "path": "internal/httpapi/node/server.gen.go",
@@ -182,7 +182,7 @@
     },
     {
       "path": "internal/httpapi/telemetry/server.gen.go",
-      "sha256": "811af44e5eecebc06e2c63d5970800c363f438006fbaaaef7f9ecc5e69e864df"
+      "sha256": "33531ac6dda680c985091a1234ae2217adeda0740870e0d8380c5f8afe0f9eda"
     },
     {
       "path": "schemas/decision-trace.schema.json",
