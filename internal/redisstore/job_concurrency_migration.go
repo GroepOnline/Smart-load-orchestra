@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -107,7 +107,7 @@ func jobConcurrencyMigrationOccupantEntityKeys(ctx context.Context, s *EntitySto
 			}
 		}
 	}
-	sort.Strings(entityKeys)
+	slices.Sort(entityKeys)
 	return entityKeys, nil
 }
 
@@ -249,7 +249,7 @@ func legacyWorkflowConcurrencyMigrationIdentities(scan *legacyConcurrencyMigrati
 			identityKeys = append(identityKeys, identityKey)
 		}
 	}
-	sort.Strings(identityKeys)
+	slices.Sort(identityKeys)
 	return identityKeys, nil
 }
 
@@ -258,7 +258,7 @@ func legacyWorkflowConcurrencyMigrationInputs(ctx context.Context, s *EntityStor
 	for key := range group.legacyKeys {
 		legacyKeys = append(legacyKeys, key)
 	}
-	sort.Strings(legacyKeys)
+	slices.Sort(legacyKeys)
 	keys := append([]string{group.exactKey}, legacyKeys...)
 	entityKeys, err := jobConcurrencyMigrationOccupantEntityKeys(ctx, s, base, keys)
 	if err != nil {

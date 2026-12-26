@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"fmt"
+	"strings"
 )
 
 // Script is an embedded Lua program addressed by its SHA1, the same digest the
@@ -19,6 +20,43 @@ func newScript(name, src string) *Script {
 	sum := sha1.Sum([]byte(src))
 	return &Script{Name: name, Src: src, SHA: hex.EncodeToString(sum[:])}
 }
+
+func composeLua(src string, helpers ...string) string {
+	if len(helpers) == 0 {
+		return src
+	}
+	var b strings.Builder
+	for _, h := range helpers {
+		b.WriteString(strings.TrimRight(h, "\n"))
+		b.WriteString("\n\n")
+	}
+	b.WriteString(src)
+	return b.String()
+}
+
+//go:embed lua/lib/strip_suffix.lua
+var luaLibStripSuffix string
+
+//go:embed lua/lib/decode_pending.lua
+var luaLibDecodePending string
+
+//go:embed lua/lib/remove_pending.lua
+var luaLibRemovePending string
+
+//go:embed lua/lib/valid_repo_or_none.lua
+var luaLibValidRepoOrNone string
+
+//go:embed lua/lib/valid_sha256_or_none.lua
+var luaLibValidSHA256OrNone string
+
+//go:embed lua/lib/valid_state_or_none.lua
+var luaLibValidStateOrNone string
+
+//go:embed lua/lib/normalize_utc_ts.lua
+var luaLibNormalizeUTCTS string
+
+//go:embed lua/lib/valid_class.lua
+var luaLibValidClass string
 
 //go:embed lua/offer_attempt.lua
 var offerAttemptLua string
@@ -66,31 +104,31 @@ var budgetSettleLua string
 var reapExpiredReservationsLua string
 
 // OfferAttempt creates an offered attempt on an online system.
-var OfferAttempt = newScript("offer_attempt", offerAttemptLua)
+var OfferAttempt = newScript("offer_attempt", composeLua(offerAttemptLua, luaLibStripSuffix))
 
 // ClaimAttempt leases an offered attempt to an online system.
-var ClaimAttempt = newScript("claim_attempt", claimAttemptLua)
+var ClaimAttempt = newScript("claim_attempt", composeLua(claimAttemptLua, luaLibStripSuffix))
 
 // RenewLease extends a held lease and marks the attempt running.
-var RenewLease = newScript("renew_lease", renewLeaseLua)
+var RenewLease = newScript("renew_lease", composeLua(renewLeaseLua, luaLibStripSuffix))
 
 // CompleteAttempt settles a held lease into a terminal state.
-var CompleteAttempt = newScript("complete_attempt", completeAttemptLua)
+var CompleteAttempt = newScript("complete_attempt", composeLua(completeAttemptLua, luaLibStripSuffix))
 
 // CancelOfferedAttempt settles a never-claimed offer after canonical cancellation.
-var CancelOfferedAttempt = newScript("cancel_offered_attempt", cancelOfferedAttemptLua)
+var CancelOfferedAttempt = newScript("cancel_offered_attempt", composeLua(cancelOfferedAttemptLua, luaLibStripSuffix))
 
 // RequestAttemptCancellation durably records pending or active cancellation evidence in the pool slot.
-var RequestAttemptCancellation = newScript("request_attempt_cancellation", requestAttemptCancellationLua)
+var RequestAttemptCancellation = newScript("request_attempt_cancellation", composeLua(requestAttemptCancellationLua, luaLibStripSuffix))
 
 // AppendAttemptLogs validates a held lease and appends monotonic log fields atomically.
-var AppendAttemptLogs = newScript("append_attempt_logs", appendAttemptLogsLua)
+var AppendAttemptLogs = newScript("append_attempt_logs", composeLua(appendAttemptLogsLua, luaLibStripSuffix))
 
 // HeartbeatSystem projects live node capacity into the pool system hash.
 var HeartbeatSystem = newScript("heartbeat_system", heartbeatSystemLua)
 
 // ReapExpiredLeases fences off expired leases and marks them reconciling.
-var ReapExpiredLeases = newScript("reap_expired_leases", reapExpiredLeasesLua)
+var ReapExpiredLeases = newScript("reap_expired_leases", composeLua(reapExpiredLeasesLua, luaLibStripSuffix))
 
 // BudgetReserve atomically reserves budget units.
 var BudgetReserve = newScript("budget_reserve", budgetReserveLua)
@@ -133,11 +171,11 @@ var cleanupCancellationPlaceholderLua string
 
 var enqueueBudgetAction = newScript("enqueue_budget_action", enqueueBudgetActionLua)
 var ackBudgetAction = newScript("ack_budget_action", ackBudgetActionLua)
-var ackLifecycleAction = newScript("ack_lifecycle_action", ackLifecycleActionLua)
+var ackLifecycleAction = newScript("ack_lifecycle_action", composeLua(ackLifecycleActionLua, luaLibStripSuffix))
 var retryBudgetAction = newScript("retry_budget_action", retryBudgetActionLua)
 var retryCancellationAction = newScript("retry_cancellation_action", retryCancellationActionLua)
 var ackCancellationAction = newScript("ack_cancellation_action", ackCancellationActionLua)
-var cleanupCancellationPlaceholder = newScript("cleanup_cancellation_placeholder", cleanupCancellationPlaceholderLua)
+var cleanupCancellationPlaceholder = newScript("cleanup_cancellation_placeholder", composeLua(cleanupCancellationPlaceholderLua, luaLibStripSuffix))
 
 // Scripts lists every embedded script in a stable order.
 var Scripts = []*Script{

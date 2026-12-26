@@ -2,13 +2,14 @@ package nodeapi
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -423,11 +424,8 @@ func (f *fakeServer) zrangePairs(args []string) []zrangePair {
 		}
 		pairs = append(pairs, zrangePair{m, s})
 	}
-	sort.Slice(pairs, func(i, j int) bool {
-		if pairs[i].s == pairs[j].s {
-			return pairs[i].m < pairs[j].m
-		}
-		return pairs[i].s < pairs[j].s
+	slices.SortFunc(pairs, func(a, b zrangePair) int {
+		return cmp.Or(cmp.Compare(a.s, b.s), cmp.Compare(a.m, b.m))
 	})
 	return pairs
 }
@@ -498,7 +496,7 @@ func (f *fakeServer) zrangeLex(args []string) any {
 			members = append(members, m)
 		}
 	}
-	sort.Strings(members)
+	slices.Sort(members)
 	out := make([]any, 0, len(members))
 	for _, m := range members {
 		out = append(out, m)
@@ -1252,7 +1250,7 @@ func mirrorSettle(f *fakeServer, keys, args []string) (any, *replyError) {
 			for m := range idx {
 				members = append(members, m)
 			}
-			sort.Strings(members)
+			slices.Sort(members)
 			cutoff := nowMs - minRetentionMs
 			for _, m := range members[:batch] {
 				tsRaw, oldRID, ok := strings.Cut(m, ":")
@@ -1470,12 +1468,8 @@ func mirrorReapResv(f *fakeServer, keys, args []string) (any, *replyError) {
 			expired = append(expired, m)
 		}
 	}
-	sort.Slice(expired, func(i, j int) bool {
-		a, b := expired[i], expired[j]
-		if f.zsets[keys[2]][a] == f.zsets[keys[2]][b] {
-			return a < b
-		}
-		return f.zsets[keys[2]][a] < f.zsets[keys[2]][b]
+	slices.SortFunc(expired, func(a, b string) int {
+		return cmp.Or(cmp.Compare(f.zsets[keys[2]][a], f.zsets[keys[2]][b]), cmp.Compare(a, b))
 	})
 	expired = expired[:min(len(expired), int(atoi(args[1])))]
 	reaped := int64(0)

@@ -267,7 +267,7 @@ func TestRealValkey(t *testing.T) {
 	}
 	now := clock.Now().UnixMilli()
 	live, err := store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a3"}, Pin{})
-	if items, ok := live.([]interface{}); err != nil || !ok || len(items) != 0 {
+	if items, ok := live.([]any); err != nil || !ok || len(items) != 0 {
 		t.Fatalf("reap of a live lease=%v err=%v, want none", live, err)
 	}
 	if got := client.HGet(ctx, att3, "state").Val(); got != "claimed" {

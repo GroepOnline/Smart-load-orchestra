@@ -1,11 +1,12 @@
 package control
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -212,7 +213,7 @@ func normalizeBulkIDsRequest(req BulkJobRequest, maxBatch int, reason string) (n
 		seen[id] = struct{}{}
 		ids = append(ids, id)
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	limit := maxBatch
 	if req.Limit > 0 {
 		limit = req.Limit
@@ -233,7 +234,7 @@ func (s *Service) resolveBulkJobTargets(ctx context.Context, norm normalizedBulk
 		if err != nil {
 			return nil, false, "", beforeSideEffects(err)
 		}
-		sort.Slice(page.Items, func(i, j int) bool { return page.Items[i].ID < page.Items[j].ID })
+		slices.SortFunc(page.Items, func(a, b domain.Job) int { return cmp.Compare(a.ID, b.ID) })
 		targets := make([]bulkJobTarget, 0, len(page.Items))
 		for i := range page.Items {
 			job := page.Items[i]
@@ -290,7 +291,7 @@ func (s *Service) runBulkJobAction(ctx context.Context, opts MutateOptions, acti
 		}
 		recordBulkJobResult(&report, item)
 	}
-	sort.Slice(report.Results, func(i, j int) bool { return report.Results[i].JobID < report.Results[j].JobID })
+	slices.SortFunc(report.Results, func(a, b BulkJobResult) int { return cmp.Compare(a.JobID, b.JobID) })
 	return report, err
 }
 

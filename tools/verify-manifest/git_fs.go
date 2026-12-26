@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,7 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -87,7 +88,7 @@ func ensureNoUntrackedExcept(root, ignoreRel string) error {
 		untracked = append(untracked, p)
 	}
 	if len(untracked) > 0 {
-		sort.Strings(untracked)
+		slices.Sort(untracked)
 		return fmt.Errorf("uncovered untracked file(s) not in manifest: %s", strings.Join(untracked, ", "))
 	}
 	return nil
@@ -117,8 +118,8 @@ func listChangedFiles(root, baseSHA, targetRef, excludeRel string, commitRange b
 		}
 		entries = append(entries, FileEntry{Path: p, Status: status})
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Path < entries[j].Path
+	slices.SortFunc(entries, func(a, b FileEntry) int {
+		return cmp.Compare(a.Path, b.Path)
 	})
 	return entries, nil
 }
@@ -296,7 +297,7 @@ func splitSortedUnique(csv string) []string {
 		seen[p] = struct{}{}
 		out = append(out, p)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

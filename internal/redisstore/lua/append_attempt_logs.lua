@@ -35,12 +35,6 @@ if not offset or offset < 0 or offset % 1 ~= 0 or not count or count < 1 or coun
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
 local base = strip_suffix(KEYS[2], ':att:' .. aid)
 if not base or not base:match('^%{[^{}]+%}$') or sys_id == '' or aid == ''
   or KEYS[1] ~= base .. ':sys:' .. sys_id or KEYS[3] ~= KEYS[2] .. ':logs' then

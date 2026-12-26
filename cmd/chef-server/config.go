@@ -6,7 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,7 +58,7 @@ func loadOfflineContract(dir string) (offlineContract, error) {
 	if len(jsonFiles) == 0 {
 		return zero, fmt.Errorf("bootstrap config dir %s contains no JSON files", dir)
 	}
-	sort.Strings(jsonFiles)
+	slices.Sort(jsonFiles)
 
 	var policy offlineContract
 	foundPolicy := false

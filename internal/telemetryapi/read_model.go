@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -114,7 +114,7 @@ func paginateLogFields(fields map[string]string, after int64, limit int) ([]tele
 		offsets = append(offsets, off)
 		byOffset[off] = msg
 	}
-	sort.Ints(offsets)
+	slices.Sort(offsets)
 	items := make([]telemetryhttp.LogRecord, 0, min(limit, len(offsets)))
 	for _, off := range offsets {
 		if len(items) == limit {

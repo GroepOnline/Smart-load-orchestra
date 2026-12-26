@@ -145,67 +145,67 @@ var controlWebhookDLQBackfillLua string
 
 var (
 	// ControlEntityCreate atomically creates a control entity and registers it in the kind index.
-	ControlEntityCreate = newScript("control_entity_create", controlEntityCreateLua)
+	ControlEntityCreate = newScript("control_entity_create", composeLua(controlEntityCreateLua, luaLibStripSuffix))
 	// ControlEntityCreateLifecycle atomically creates a control entity and its persistent incarnation counter.
-	ControlEntityCreateLifecycle = newScript("control_entity_create_lifecycle", controlEntityCreateLifecycleLua)
+	ControlEntityCreateLifecycle = newScript("control_entity_create_lifecycle", composeLua(controlEntityCreateLifecycleLua, luaLibStripSuffix))
 	// ControlEntitySave atomically updates a control entity with If-Match revision CAS.
-	ControlEntitySave = newScript("control_entity_save", controlEntitySaveLua)
+	ControlEntitySave = newScript("control_entity_save", composeLua(controlEntitySaveLua, luaLibStripSuffix))
 	// ControlEntityRemove atomically deletes a control entity with If-Match revision CAS.
-	ControlEntityRemove = newScript("control_entity_remove", controlEntityRemoveLua)
+	ControlEntityRemove = newScript("control_entity_remove", composeLua(controlEntityRemoveLua, luaLibStripSuffix))
 	// ControlEntitySaveJournal atomically updates an entity and writes its same-slot mutation journal.
-	ControlEntitySaveJournal = newScript("control_entity_save_journal", controlEntitySaveJournalLua)
+	ControlEntitySaveJournal = newScript("control_entity_save_journal", composeLua(controlEntitySaveJournalLua, luaLibStripSuffix))
 	// ControlEntityRemoveJournal atomically deletes an entity and writes its same-slot mutation journal.
-	ControlEntityRemoveJournal = newScript("control_entity_remove_journal", controlEntityRemoveJournalLua)
+	ControlEntityRemoveJournal = newScript("control_entity_remove_journal", composeLua(controlEntityRemoveJournalLua, luaLibStripSuffix))
 	// EntityJournalComplete marks one mutation journal published.
-	EntityJournalComplete = newScript("entity_journal_complete", entityJournalCompleteLua)
+	EntityJournalComplete = newScript("entity_journal_complete", composeLua(entityJournalCompleteLua, luaLibStripSuffix))
 	// EntityJournalReap deletes expired mutation journals.
-	EntityJournalReap = newScript("entity_journal_reap", entityJournalReapLua)
+	EntityJournalReap = newScript("entity_journal_reap", composeLua(entityJournalReapLua, luaLibStripSuffix))
 	// EntityJournalQuarantine removes a malformed mutation journal from pending while retaining its payload.
-	EntityJournalQuarantine = newScript("entity_journal_quarantine", entityJournalQuarantineLua)
+	EntityJournalQuarantine = newScript("entity_journal_quarantine", composeLua(entityJournalQuarantineLua, luaLibStripSuffix))
 	// ControlJobAdmissionCreate atomically admits and creates a Job with tenant quota counters.
-	ControlJobAdmissionCreate = newScript("control_job_admission_create", controlJobAdmissionCreateLua)
+	ControlJobAdmissionCreate = newScript("control_job_admission_create", composeLua(controlJobAdmissionCreateLua, luaLibStripSuffix, luaLibDecodePending, luaLibRemovePending, luaLibValidSHA256OrNone, luaLibValidStateOrNone, luaLibValidRepoOrNone))
 	// ControlJobSave atomically saves a Job and moves its tenant admission counters.
-	ControlJobSave = newScript("control_job_save", controlJobSaveLua)
+	ControlJobSave = newScript("control_job_save", composeLua(controlJobSaveLua, luaLibValidClass, luaLibStripSuffix, luaLibDecodePending, luaLibRemovePending, luaLibValidSHA256OrNone, luaLibValidStateOrNone, luaLibValidRepoOrNone))
 	// ControlJobRemove atomically deletes a Job and releases its tenant admission counter.
-	ControlJobRemove = newScript("control_job_remove", controlJobRemoveLua)
+	ControlJobRemove = newScript("control_job_remove", composeLua(controlJobRemoveLua, luaLibStripSuffix, luaLibDecodePending, luaLibRemovePending, luaLibValidSHA256OrNone, luaLibValidStateOrNone, luaLibValidRepoOrNone))
 	// ControlJobSaveJournal atomically saves a Job, moves admission counters, and writes its mutation journal.
-	ControlJobSaveJournal = newScript("control_job_save_journal", controlJobSaveJournalLua)
+	ControlJobSaveJournal = newScript("control_job_save_journal", composeLua(controlJobSaveJournalLua, luaLibValidClass, luaLibStripSuffix, luaLibDecodePending, luaLibRemovePending, luaLibValidSHA256OrNone, luaLibValidStateOrNone, luaLibValidRepoOrNone))
 	// ControlJobRemoveJournal atomically deletes a Job, releases admission, and writes its mutation journal.
-	ControlJobRemoveJournal = newScript("control_job_remove_journal", controlJobRemoveJournalLua)
+	ControlJobRemoveJournal = newScript("control_job_remove_journal", composeLua(controlJobRemoveJournalLua, luaLibStripSuffix, luaLibDecodePending, luaLibRemovePending, luaLibValidSHA256OrNone, luaLibValidStateOrNone, luaLibValidRepoOrNone))
 	// ControlJobConcurrencyPromote atomically promotes the oldest pending workflow-concurrency job.
-	ControlJobConcurrencyPromote = newScript("control_job_concurrency_promote", controlJobConcurrencyPromoteLua)
+	ControlJobConcurrencyPromote = newScript("control_job_concurrency_promote", composeLua(controlJobConcurrencyPromoteLua, luaLibStripSuffix, luaLibDecodePending))
 	// ControlJobConcurrencyPrune atomically removes an idle workflow-concurrency group from idx:conc_queued.
-	ControlJobConcurrencyPrune = newScript("control_job_concurrency_prune", controlJobConcurrencyPruneLua)
+	ControlJobConcurrencyPrune = newScript("control_job_concurrency_prune", composeLua(controlJobConcurrencyPruneLua, luaLibStripSuffix, luaLibDecodePending))
 	// ControlJobConcurrencyReleaseHolder atomically clears a stale workflow-concurrency holder and promotes or prunes.
-	ControlJobConcurrencyReleaseHolder = newScript("control_job_concurrency_release_holder", controlJobConcurrencyReleaseHolderLua)
+	ControlJobConcurrencyReleaseHolder = newScript("control_job_concurrency_release_holder", composeLua(controlJobConcurrencyReleaseHolderLua, luaLibStripSuffix, luaLibDecodePending))
 	// ControlJobConcurrencyMigrateLegacy atomically merges legacy repository-name-keyed occupancy into exact repository-ID occupancy.
-	ControlJobConcurrencyMigrateLegacy = newScript("control_job_concurrency_migrate_legacy", controlJobConcurrencyMigrateLegacyLua)
+	ControlJobConcurrencyMigrateLegacy = newScript("control_job_concurrency_migrate_legacy", composeLua(controlJobConcurrencyMigrateLegacyLua, luaLibDecodePending))
 	// ControlJobConcurrencyActivateMigration atomically publishes durable migration completion and exact-ID activation.
 	ControlJobConcurrencyActivateMigration = newScript("control_job_concurrency_activate_migration", controlJobConcurrencyActivateMigrationLua)
 	// ControlJobIndexBackfillEntry atomically rechecks live job state before backfilling its secondary indexes.
-	ControlJobIndexBackfillEntry = newScript("control_job_index_backfill_entry", controlJobIndexBackfillEntryLua)
+	ControlJobIndexBackfillEntry = newScript("control_job_index_backfill_entry", composeLua(controlJobIndexBackfillEntryLua, luaLibStripSuffix, luaLibValidSHA256OrNone, luaLibValidStateOrNone, luaLibValidRepoOrNone))
 	// ControlJobIndexBackfillComplete atomically publishes durable secondary-index backfill completion.
 	ControlJobIndexBackfillComplete = newScript("control_job_index_backfill_complete", controlJobIndexBackfillCompleteLua)
 	// ControlPoolIndexBackfillEntry atomically rechecks live pool_id before backfilling one pool secondary index entry.
-	ControlPoolIndexBackfillEntry = newScript("control_pool_index_backfill_entry", controlPoolIndexBackfillEntryLua)
+	ControlPoolIndexBackfillEntry = newScript("control_pool_index_backfill_entry", composeLua(controlPoolIndexBackfillEntryLua, luaLibStripSuffix))
 	// ControlPoolIndexPrune atomically prunes stale members from one pool secondary index unless live entity still belongs to the pool.
-	ControlPoolIndexPrune = newScript("control_pool_index_prune", controlPoolIndexPruneLua)
+	ControlPoolIndexPrune = newScript("control_pool_index_prune", composeLua(controlPoolIndexPruneLua, luaLibStripSuffix))
 	// ControlPRAdmissionBarrierAcquire atomically acquires or refreshes a pull-request admission barrier.
-	ControlPRAdmissionBarrierAcquire = newScript("control_pr_admission_barrier_acquire", controlPRAdmissionBarrierAcquireLua)
+	ControlPRAdmissionBarrierAcquire = newScript("control_pr_admission_barrier_acquire", composeLua(controlPRAdmissionBarrierAcquireLua, luaLibStripSuffix))
 	// ControlPRAdmissionBarrierRelease atomically releases a pull-request admission barrier.
-	ControlPRAdmissionBarrierRelease = newScript("control_pr_admission_barrier_release", controlPRAdmissionBarrierReleaseLua)
+	ControlPRAdmissionBarrierRelease = newScript("control_pr_admission_barrier_release", composeLua(controlPRAdmissionBarrierReleaseLua, luaLibStripSuffix))
 	// ControlRuleVersionPut records an immutable rule revision snapshot.
-	ControlRuleVersionPut = newScript("control_rule_version_put", controlRuleVersionPutLua)
+	ControlRuleVersionPut = newScript("control_rule_version_put", composeLua(controlRuleVersionPutLua, luaLibStripSuffix))
 	// ControlExlAcquire acquires or idempotently refreshes an exclusive deploy lease.
-	ControlExlAcquire = newScript("control_exl_acquire", controlExlAcquireLua)
+	ControlExlAcquire = newScript("control_exl_acquire", composeLua(controlExlAcquireLua, luaLibStripSuffix))
 	// ControlExlAcquireNext atomically allocates the next fence and acquires an exclusive worker lease.
-	ControlExlAcquireNext = newScript("control_exl_acquire_next", controlExlAcquireNextLua)
+	ControlExlAcquireNext = newScript("control_exl_acquire_next", composeLua(controlExlAcquireNextLua, luaLibStripSuffix))
 	// ControlExlRenew extends a held exclusive deploy lease under its fence.
-	ControlExlRenew = newScript("control_exl_renew", controlExlRenewLua)
+	ControlExlRenew = newScript("control_exl_renew", composeLua(controlExlRenewLua, luaLibStripSuffix))
 	// ControlExlRelease releases a held exclusive deploy lease under its fence.
-	ControlExlRelease = newScript("control_exl_release", controlExlReleaseLua)
+	ControlExlRelease = newScript("control_exl_release", composeLua(controlExlReleaseLua, luaLibStripSuffix))
 	// ControlExlReap expires held exclusive leases past their expiration timestamp.
-	ControlExlReap = newScript("control_exl_reap", controlExlReapLua)
+	ControlExlReap = newScript("control_exl_reap", composeLua(controlExlReapLua, luaLibStripSuffix))
 	// ControlIdemBegin begins or replays Phase 1 of an idempotency saga.
 	ControlIdemBegin = newScript("control_idem_begin", controlIdemBeginLua)
 	// ControlIdemCommit finalizes Phase 3 of an idempotency saga.
@@ -217,11 +217,11 @@ var (
 	// ControlCredHandleDel durably removes one confirmed revoked credential handle.
 	ControlCredHandleDel = newScript("control_cred_handle_del", controlCredHandleDelLua)
 	// ControlOutboxAppend appends an event to its shard outbox.
-	ControlOutboxAppend = newScript("control_outbox_append", controlOutboxAppendLua)
+	ControlOutboxAppend = newScript("control_outbox_append", composeLua(controlOutboxAppendLua, luaLibStripSuffix))
 	// ControlOutboxAck acknowledges and deletes pending events within a shard outbox.
-	ControlOutboxAck = newScript("control_outbox_ack", controlOutboxAckLua)
+	ControlOutboxAck = newScript("control_outbox_ack", composeLua(controlOutboxAckLua, luaLibStripSuffix))
 	// ControlOutboxBridge atomically moves pending outbox events into the same-slot stream.
-	ControlOutboxBridge = newScript("control_outbox_bridge", controlOutboxBridgeLua)
+	ControlOutboxBridge = newScript("control_outbox_bridge", composeLua(controlOutboxBridgeLua, luaLibStripSuffix))
 	// ControlPoolSyncSys projects a System status into {pool:<pid>}:sys:<sid>.
 	ControlPoolSyncSys = newScript("control_pool_sync_sys", controlPoolSyncSysLua)
 	// ControlPoolJobMeta records the Phase 2 job marker {pool:<pid>}:job:<jid>:meta.
@@ -229,11 +229,11 @@ var (
 	// ControlBudgetSync projects a Budget limit into {bud:<bid>}.
 	ControlBudgetSync = newScript("control_budget_sync", controlBudgetSyncLua)
 	// ControlWebhookDLQPut durably writes one webhook dead-letter entry.
-	ControlWebhookDLQPut = newScript("control_webhook_dlq_put", controlWebhookDLQPutLua)
+	ControlWebhookDLQPut = newScript("control_webhook_dlq_put", composeLua(controlWebhookDLQPutLua, luaLibNormalizeUTCTS))
 	// ControlWebhookDLQUpdate durably updates retry metadata for one webhook dead-letter entry.
 	ControlWebhookDLQUpdate = newScript("control_webhook_dlq_update", controlWebhookDLQUpdateLua)
 	// ControlWebhookDLQDelete durably deletes one webhook dead-letter entry.
-	ControlWebhookDLQDelete = newScript("control_webhook_dlq_delete", controlWebhookDLQDeleteLua)
+	ControlWebhookDLQDelete = newScript("control_webhook_dlq_delete", composeLua(controlWebhookDLQDeleteLua, luaLibNormalizeUTCTS))
 	// ControlWebhookDLQBackfill durably backfills missing DLQ ZSET index members and sets the readiness marker.
 	ControlWebhookDLQBackfill = newScript("control_webhook_dlq_backfill", controlWebhookDLQBackfillLua)
 )

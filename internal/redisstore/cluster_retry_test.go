@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
-	"sort"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -251,7 +251,7 @@ func TestClusterPinReadonlySyncRefreshAgainstReachableStalePrimary(t *testing.T)
 	if err != nil {
 		t.Fatalf("ScanSlot after READONLY failover: %v", err)
 	}
-	sort.Strings(scanned)
+	slices.Sort(scanned)
 	if len(scanned) != 2 || scanned[0] != concKey1 || scanned[1] != concKey2 {
 		t.Fatalf("ScanSlot=%v, want [%s %s]", scanned, concKey1, concKey2)
 	}

@@ -1,8 +1,9 @@
 package nodeapi
 
 import (
+	"cmp"
 	"encoding/json"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1715,8 +1716,8 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 		}
 		mergedPending = append(mergedPending, state.pending...)
 	}
-	sort.SliceStable(mergedPending, func(i, j int) bool {
-		return mergedPending[i].SinceMS < mergedPending[j].SinceMS
+	slices.SortStableFunc(mergedPending, func(a, b redisstore.JobConcurrencyPendingEntry) int {
+		return cmp.Compare(a.SinceMS, b.SinceMS)
 	})
 	seenPending := map[string]struct{}{}
 	for _, entry := range mergedPending {

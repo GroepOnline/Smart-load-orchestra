@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -469,7 +469,7 @@ func (e *DeadSelectorError) Error() string {
 	for reason := range e.Reasons {
 		keys = append(keys, reason)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	parts := make([]string, 0, len(keys))
 	for _, reason := range keys {
 		parts = append(parts, fmt.Sprintf("%s(x%d)", reason, e.Reasons[reason]))

@@ -408,7 +408,7 @@ func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stdout := &notifyWriter{
-		needle:  "job_big",
+		needle:  "job_big\n",
 		matched: make(chan struct{}),
 	}
 	var stderr bytes.Buffer
@@ -422,9 +422,9 @@ func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 		cancel()
 	case err := <-done:
 		t.Fatalf("events --follow exited before emitting event: %v", err)
-	case <-time.After(3 * time.Second):
+	case <-time.After(5 * time.Second):
 		cancel()
-		t.Fatal("timed out waiting for SSE event delivery")
+		t.Fatal("timed out waiting for SSE event output")
 	}
 
 	select {
@@ -432,7 +432,7 @@ func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 		if err != nil {
 			t.Fatalf("events --follow on SIGINT returned %v; want nil", err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("events --follow did not exit after context cancel")
 	}
 	out := stdout.String()

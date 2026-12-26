@@ -1,13 +1,14 @@
 package insight
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -183,14 +184,12 @@ func Build(events []Event) ([]Insight, error) {
 		}
 		insights = append(insights, builder.insight)
 	}
-	sort.SliceStable(insights, func(a, b int) bool {
-		if insights[a].Severity != insights[b].Severity {
-			return insights[a].Severity > insights[b].Severity
-		}
-		if insights[a].Count != insights[b].Count {
-			return insights[a].Count > insights[b].Count
-		}
-		return insights[a].Title() < insights[b].Title()
+	slices.SortStableFunc(insights, func(a, b Insight) int {
+		return cmp.Or(
+			cmp.Compare(b.Severity, a.Severity),
+			cmp.Compare(b.Count, a.Count),
+			cmp.Compare(a.Title(), b.Title()),
+		)
 	})
 	return insights, nil
 }
@@ -272,7 +271,7 @@ func (b *insightBuilder) addFields(fields map[string]string) {
 	for key := range fields {
 		keys = append(keys, key)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	for _, key := range keys {
 		value := strings.TrimSpace(fields[key])
 		if value == "" || b.fields[key] != "" {

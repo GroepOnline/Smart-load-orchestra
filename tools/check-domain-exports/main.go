@@ -11,7 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -124,7 +124,7 @@ func classifySymbol(obj types.Object) (string, bool) {
 func collectExportedSymbols(targetPkg *packages.Package) []exportedSymbol {
 	scope := targetPkg.Types.Scope()
 	names := scope.Names()
-	sort.Strings(names)
+	slices.Sort(names)
 	symbols := make([]exportedSymbol, 0, len(names))
 	for _, name := range names {
 		if !token.IsExported(name) {
@@ -301,7 +301,7 @@ func validate(out io.Writer, targetRel string, symbols []exportedSymbol, reachab
 	for name := range baseline {
 		baselineNames = append(baselineNames, name)
 	}
-	sort.Strings(baselineNames)
+	slices.Sort(baselineNames)
 	for _, name := range baselineNames {
 		if _, isDead := dead[name]; !isDead {
 			violations = append(violations, fmt.Sprintf("%s: %s is a stale baseline entry; remove from baseline", targetRel, name))
