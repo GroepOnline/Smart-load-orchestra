@@ -5,92 +5,67 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7a1a6c71fcb0f99eeaeff0df7f6af1d0ee1cdfb2",
-  "base_tree_sha": "18fa8ee041694a0b49ea8a71eb2b1f5ab54fa14e",
-  "diff_digest_sha256": "964c5dd1c719ea4e0b03cb824d7e175ee654c214127da01f470ce968bd1f36a1",
+  "base_sha": "bcb90d90330b9aebdf4ebcdfdb93007fa0f5912a",
+  "base_tree_sha": "b260240a98f2fee9429b69e1f3143632da1cfbd1",
+  "diff_digest_sha256": "db6c24fcc53dae2f7fd7d62d0fb91e55d30d66096a02924d6d693af0dd5543e1",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-test-race",
+    "check-domain-exports",
+    "check-file-budgets",
+    "go-test-runtime",
     "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-cluster",
-    "verify-lint",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "golangci-lint",
+    "revive"
   ],
   "changed_files": [
     {
-      "path": "cmd/chef-bridge/dispatch.go",
+      "path": "internal/runtime/artifacts.go",
       "status": "M",
-      "sha256": "448367838671c6d0c3dda0fafd61183b296332d0df0e85e1a9a5155fd458d778"
+      "sha256": "a4dd017598562c29d9efc5ada899e5fc0c927ef52ff821c74ea1ee009749dcfc"
     },
     {
-      "path": "cmd/chef-bridge/tokensource_test.go",
-      "status": "M",
-      "sha256": "6f301a04fe416dd9acf4f92810bcd0f3e63e5bad436a11e52918015f77cbf62e"
-    },
-    {
-      "path": "cmd/chef-cli/main.go",
-      "status": "M",
-      "sha256": "5ca7ca52828b4f8ad6efbb0b1188ce2ce30a43f290eafe1d40909d7eb0308cd7"
-    },
-    {
-      "path": "cmd/chef-cli/tokensource_test.go",
-      "status": "M",
-      "sha256": "08a374454ad3af243da121cee5fbf071dee9a84a89b44db82e85d25c8bcdf358"
-    },
-    {
-      "path": "internal/auth/dpop.go",
+      "path": "internal/runtime/cleanup.go",
       "status": "A",
-      "sha256": "2cd26614489167f7928f9576f51400fe1a88428c746a2dba736c6ac277709557"
+      "sha256": "8da6ca4240bca45056080f6eccdf822dd251ad137a9d0926301ccd16449e2d52"
     },
     {
-      "path": "internal/auth/dpop_env_retry_test.go",
-      "status": "A",
-      "sha256": "30f506b0d2f5abdf81663ba514ace44024c0bf5b10e53d8a79837245f8c33b63"
-    },
-    {
-      "path": "internal/auth/dpop_exchange_test.go",
-      "status": "A",
-      "sha256": "cd0e2256fa15270466f67dd734c74f7e8545d23a5ef81620449b2fda360e3ace"
-    },
-    {
-      "path": "internal/auth/dpop_retry.go",
-      "status": "A",
-      "sha256": "8fd117ad1a76f7d2f8ce15c687e693cf3ae95674542f9c01f8ca3b6205d7c2ee"
-    },
-    {
-      "path": "internal/auth/token_exchange.go",
-      "status": "A",
-      "sha256": "6caa2e594861027775f35f715d4b452a95f3519232fbd9c3d6d33de1cb067050"
-    },
-    {
-      "path": "internal/auth/tokensource.go",
+      "path": "internal/runtime/daemon.go",
       "status": "M",
-      "sha256": "7e31b2f182554f8f9edebe0e5aaac1885a99dd2dffb1a7afea1ad2bc142ffad5"
+      "sha256": "48674efaa6177fdd300a3330bd876435ccbbd2138941e32023164442e4b1ae64"
     },
     {
-      "path": "internal/auth/tokensource_env.go",
+      "path": "internal/runtime/materialize.go",
       "status": "M",
-      "sha256": "6e8d5a306ceead700c2833136f0fa16b0e4973cd8eaf3ea8d2c7ae28653333d9"
+      "sha256": "acf31c47e53d42733fddde1c99a28e57d4b9995b76200fe77815370651aa45d6"
     },
     {
-      "path": "internal/runtime/node.go",
+      "path": "internal/runtime/materialize_test.go",
       "status": "M",
-      "sha256": "5ccd267ecb8590ae0a90a583e12c3c121fce7299396f6d9f309432f624984d22"
+      "sha256": "fc56709762639b4811eb83a5380c1cf8ab97ef310e90ca12040ea3b8e8c2fff2"
     },
     {
-      "path": "internal/runtime/node_tokensource_test.go",
+      "path": "internal/runtime/prepare.go",
       "status": "M",
-      "sha256": "fff885969a12c183e78dfe6710df7ee26cc15b282787fadf047a630be1c81170"
+      "sha256": "46ddf0a7126ea2e9e1fe75d4cac0c2c187da6de2d310237db484b1da482f9fb3"
+    },
+    {
+      "path": "internal/runtime/prepare_test.go",
+      "status": "M",
+      "sha256": "117386cfbe504916147dc16e6a46204c08b551a9d3840611b5467b188dfc75ab"
+    },
+    {
+      "path": "internal/runtime/runner.go",
+      "status": "M",
+      "sha256": "60328dae0dc6581fe1789bc3ad7336b1340c0a08b450e4a399913b04316279d3"
+    },
+    {
+      "path": "internal/runtime/runner_test.go",
+      "status": "M",
+      "sha256": "086c2e63193a9405c6bbc1743e91a69ff8674218e409519f91210d863ea9ba22"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "0f1f5b7a60b8ca886b6205645bdedd7dcdb328b625dc9dcbb60bd1e21c39f718"
+      "sha256": "e25ad7e21fda7f1cb5cd095069c460b128d002d2d8b52f30abbb7c2ab4617998"
     }
   ],
   "proof_artifacts": [
