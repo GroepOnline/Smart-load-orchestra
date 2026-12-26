@@ -219,23 +219,18 @@ func (s *Service) cancelPullRequestJobsWithHolder(ctx context.Context, repositor
 		_, err := s.deps.Aux.AcquirePullRequestAdmissionBarrier(ctx, repositoryID, pullNumber, holderID, ttl)
 		return translateError(err)
 	}
-	lastRefresh := s.deps.Clock.Now()
 	if err := acquireBarrier(); err != nil {
 		return report, err
 	}
-	refreshInterval := ttl / 3
 	refreshBarrier := func() error {
-		now := s.deps.Clock.Now()
-		if refreshInterval > 0 {
-			elapsed := now.Sub(lastRefresh)
-			if elapsed >= 0 && elapsed < refreshInterval {
-				return nil
-			}
-		}
+		// Renew before every potentially slow step (page load, batch load,
+		// per-job cancel). Throttling renewals by elapsed wall time left a
+		// window where a single slow step could outlive the remaining barrier
+		// TTL and let admissions reopen mid-pass, so freshness is never
+		// traded for fewer barrier RPCs on this correctness-critical path.
 		if err := acquireBarrier(); err != nil {
 			return err
 		}
-		lastRefresh = now
 		return nil
 	}
 
