@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
 
@@ -30,6 +31,11 @@ type SeedReport struct {
 	SafetyViolations    int      `json:"safety_violations"`
 	DegradedRatio       float64  `json:"degraded_ratio"`
 	RecoveryReentries   int      `json:"recovery_reentries"`
+	MeanLatencyMs       float64  `json:"mean_latency_ms"`
+	P95LatencyMs        float64  `json:"p95_latency_ms"`
+	FailureRate         float64  `json:"failure_rate"`
+	TotalCost           int64    `json:"total_cost"`
+	ObjectiveScore      float64  `json:"objective_score"`
 	InvariantViolations []string `json:"invariant_violations,omitempty"`
 }
 
@@ -42,9 +48,24 @@ type SimulationReport struct {
 	TotalSafetyViolations int          `json:"total_safety_violations"`
 	MeanDegradedRatio     float64      `json:"mean_degraded_ratio"`
 	MinRecoveryReentries  int          `json:"min_recovery_reentries"`
+	MeanLatencyMs         float64      `json:"mean_latency_ms"`
+	P95LatencyMs          float64      `json:"p95_latency_ms"`
+	FailureRate           float64      `json:"failure_rate"`
+	TotalCost             int64        `json:"total_cost"`
+	ObjectiveScore        float64      `json:"objective_score"`
 	AllGoldenMatch        bool         `json:"all_golden_match"`
 	InvariantViolations   []string     `json:"invariant_violations,omitempty"`
+	ExtendedViolations    []string     `json:"extended_violations,omitempty"`
 	Seeds                 []SeedReport `json:"seeds"`
+}
+
+// OptimizationMeta records iteration decision context during optimize sweeps.
+type OptimizationMeta struct {
+	Iteration int     `json:"iteration"`
+	Decision  string  `json:"decision"`
+	Mutation  string  `json:"mutation"`
+	Reason    string  `json:"reason"`
+	BestScore float64 `json:"best_score"`
 }
 
 // LedgerRecord is one versioned JSONL experiment record.
@@ -59,16 +80,26 @@ type LedgerRecord struct {
 	PolicyDigest  string            `json:"policy_digest"`
 	Simulation    SimulationReport  `json:"simulation"`
 	Benchmarks    []BenchmarkMetric `json:"benchmarks"`
+	Optimization  *OptimizationMeta `json:"optimization,omitempty"`
 }
 
-func buildSimulationReport(suite ilbsim.SuiteResult) SimulationReport {
+func buildSimulationReport(suite ilbsim.SuiteResult, extViolations []string) SimulationReport {
+	weights := ilbopt.DefaultObjectiveWeights()
+	tel := suite.Telemetry()
 	report := SimulationReport{
-		SeedCount:      len(suite.Seeds),
-		AllGoldenMatch: len(suite.Seeds) == ilbsim.SeedCount,
-		Seeds:          make([]SeedReport, 0, len(suite.Seeds)),
+		SeedCount:            len(suite.Seeds),
+		MeanDegradedRatio:    tel.MeanDegradedRatio,
+		MinRecoveryReentries: tel.MinRecoveryReentries,
+		MeanLatencyMs:        tel.MeanLatencyMs,
+		P95LatencyMs:         tel.P95LatencyMs,
+		FailureRate:          tel.FailureRate,
+		TotalCost:            tel.TotalCost,
+		ObjectiveScore:       ilbopt.Score(ilbopt.MetricsFromSuite(suite), weights),
+		AllGoldenMatch:       len(suite.Seeds) == ilbsim.SeedCount,
+		ExtendedViolations:   extViolations,
+		Seeds:                make([]SeedReport, 0, len(suite.Seeds)),
 	}
-	var sumDegradedRatio float64
-	for i, res := range suite.Seeds {
+	for _, res := range suite.Seeds {
 		violations := ilbsim.CheckSeed(res)
 		goldenMatch := int(res.Seed) < len(ilbsim.GoldenDigests) && res.Digest == ilbsim.GoldenDigests[res.Seed]
 		if !goldenMatch {
@@ -76,10 +107,6 @@ func buildSimulationReport(suite ilbsim.SuiteResult) SimulationReport {
 		}
 		degradedRatio := res.Stats.DegradedRatio()
 		reentries := res.Stats.RecoveryReentries()
-		if i == 0 || reentries < report.MinRecoveryReentries {
-			report.MinRecoveryReentries = reentries
-		}
-		sumDegradedRatio += degradedRatio
 		report.TotalDecisions += res.Stats.Decisions
 		report.TotalOfflineAssigns += res.Stats.OfflineAssigns
 		report.TotalPSIAssigns += res.Stats.PSIAssigns
@@ -100,11 +127,13 @@ func buildSimulationReport(suite ilbsim.SuiteResult) SimulationReport {
 			SafetyViolations:    res.Stats.SafetyViolations(),
 			DegradedRatio:       degradedRatio,
 			RecoveryReentries:   reentries,
+			MeanLatencyMs:       res.Stats.MeanLatencyMs,
+			P95LatencyMs:        res.Stats.P95LatencyMs,
+			FailureRate:         res.Stats.FailureRate,
+			TotalCost:           res.Stats.TotalCost,
+			ObjectiveScore:      ilbopt.Score(ilbopt.MetricsFromStats(res.Stats), weights),
 			InvariantViolations: violations,
 		})
-	}
-	if len(suite.Seeds) > 0 {
-		report.MeanDegradedRatio = sumDegradedRatio / float64(len(suite.Seeds))
 	}
 	return report
 }

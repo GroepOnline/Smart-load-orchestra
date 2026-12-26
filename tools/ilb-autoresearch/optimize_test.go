@@ -1,0 +1,133 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
+)
+
+func TestParseOptimizeFlagsValidation(t *testing.T) {
+	var stderr bytes.Buffer
+	cfg, err := parseOptimizeFlags([]string{"--iterations", "5", "--seed", "7", "--step-scale", "0.2"}, &stderr)
+	if err != nil {
+		t.Fatalf("parseOptimizeFlags failed: %v", err)
+	}
+	if cfg.iterations != 5 || cfg.seed != 7 || cfg.stepScale != 0.2 || !cfg.thresholds.AllowDigestDrift {
+		t.Fatalf("unexpected optimizeConfig: %+v", cfg)
+	}
+
+	badCases := [][]string{
+		{"extra-arg"},
+		{"--iterations", "-1"},
+		{"--step-scale", "0"},
+		{"--step-scale", "1.5"},
+		{"--max-cost-regression-pct", "-1"},
+	}
+	for _, args := range badCases {
+		if _, err := parseOptimizeFlags(args, &stderr); err == nil {
+			t.Errorf("expected error for args %v", args)
+		}
+	}
+}
+
+func TestRunOptimizeEndToEndLedgerAndBestPolicyArtifact(t *testing.T) {
+	dir := t.TempDir()
+	ledgerPath := filepath.Join(dir, "opt.jsonl")
+	outPath := filepath.Join(dir, "best-policy.json")
+
+	var stdout, stderr bytes.Buffer
+	cfg, err := parseOptimizeFlags([]string{
+		"--iterations", "6",
+		"--seed", "1",
+		"--ledger", ledgerPath,
+		"--output", outPath,
+	}, &stderr)
+	if err != nil {
+		t.Fatalf("parseOptimizeFlags failed: %v", err)
+	}
+	if err := runOptimizeWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500)); err != nil {
+		t.Fatalf("runOptimizeWithDeps failed: %v", err)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("expected empty stdout when --ledger is set, got %q", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "ilb-autoresearch optimize:") {
+		t.Fatalf("expected optimize summary on stderr, got %q", stderr.String())
+	}
+
+	raw, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatalf("read ledger failed: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 7 {
+		t.Fatalf("got %d ledger lines, want 7 (baseline + 6 iterations)", len(lines))
+	}
+	for i, line := range lines {
+		var rec LedgerRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("line %d invalid JSON: %v", i, err)
+		}
+		if rec.Optimization == nil {
+			t.Fatalf("line %d missing optimization metadata", i)
+		}
+		if rec.Optimization.Iteration != i {
+			t.Fatalf("line %d iteration=%d, want %d", i, rec.Optimization.Iteration, i)
+		}
+		if i == 0 && rec.Optimization.Decision != ilbopt.DecisionBaseline {
+			t.Fatalf("line 0 decision=%q, want %q", rec.Optimization.Decision, ilbopt.DecisionBaseline)
+		}
+	}
+
+	bestPol, _, err := loadPolicy(outPath)
+	if err != nil {
+		t.Fatalf("loadPolicy on written best policy failed: %v", err)
+	}
+	if err := bestPol.Validate(); err != nil {
+		t.Fatalf("best policy failed Validate: %v", err)
+	}
+}
+
+func TestRunOptimizeRejectsBenchmarkRegressionAndSupportsControlPlaneConfig(t *testing.T) {
+	t.Run("benchmark_regression_blocks_promotion", func(t *testing.T) {
+		calls := 0
+		deps := stubDeps(100000, 70000, 500)
+		deps.runBench = func(_ ilb.PolicyConfig, _ string) ([]BenchmarkMetric, error) {
+			calls++
+			ns := int64(100000)
+			if calls > 1 {
+				ns = 250000 // +150% regression on candidate
+			}
+			return []BenchmarkMetric{{Name: "Schedule128", Iterations: 500, NsPerOp: ns, BytesPerOp: 70000, AllocsPerOp: 500}}, nil
+		}
+		var stdout, stderr bytes.Buffer
+		cfg, err := parseOptimizeFlags([]string{"--iterations", "10", "--seed", "1"}, &stderr)
+		if err != nil {
+			t.Fatalf("parseOptimizeFlags failed: %v", err)
+		}
+		if err := runOptimizeWithDeps(cfg, &stdout, &stderr, deps); err != nil {
+			t.Fatalf("runOptimizeWithDeps failed: %v", err)
+		}
+		if !strings.Contains(stderr.String(), "kept=0") {
+			t.Fatalf("expected kept=0 when benchmark regresses, got %q", stderr.String())
+		}
+	})
+
+	t.Run("control_plane_config", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		cpPath := filepath.Join("..", "..", "configs", "control-plane.json")
+		cfg, err := parseOptimizeFlags([]string{"--policy", cpPath, "--iterations", "2", "--seed", "1"}, &stderr)
+		if err != nil {
+			t.Fatalf("parseOptimizeFlags failed: %v", err)
+		}
+		if err := runOptimizeWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500)); err != nil {
+			t.Fatalf("runOptimizeWithDeps on control-plane.json failed: %v", err)
+		}
+	})
+}

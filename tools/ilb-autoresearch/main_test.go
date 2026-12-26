@@ -230,7 +230,46 @@ func TestParseFlagsErrorsAndInvalidBenchFilter(t *testing.T) {
 	if _, err := parseFlags([]string{"--max-latency-regression-pct", "-1"}, &stderr); err == nil {
 		t.Fatal("expected error for negative threshold")
 	}
+	if _, err := parseFlags([]string{"--max-degraded-ratio-increase", "-0.1"}, &stderr); err == nil {
+		t.Fatal("expected error for negative quality threshold")
+	}
 	if err := run([]string{"--bench-filter", "^NoMatchingBenchmark$"}, &stdout, &stderr); err == nil {
 		t.Fatal("expected error for non-matching benchmark filter")
+	}
+}
+
+func TestBenchmarkRegistryIncludesExtendedScenarios(t *testing.T) {
+	entries := benchmarkRegistry()
+	names := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		names[e.name] = true
+	}
+	for _, want := range []string{"Schedule128", "Schedule128PSIStale", "Schedule128Toolchain"} {
+		if !names[want] {
+			t.Errorf("missing registered benchmark %q", want)
+		}
+	}
+}
+
+func TestLedgerRecordIncludesOutcomeTelemetryAndObjectiveScore(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	cfg, err := parseFlags(nil, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	if err := runWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500)); err != nil {
+		t.Fatalf("runWithDeps failed: %v", err)
+	}
+	var rec LedgerRecord
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &rec); err != nil {
+		t.Fatalf("unmarshal stdout record failed: %v", err)
+	}
+	if rec.Simulation.MeanLatencyMs <= 0 || rec.Simulation.P95LatencyMs <= 0 || rec.Simulation.FailureRate <= 0 || rec.Simulation.TotalCost <= 0 || rec.Simulation.ObjectiveScore <= 0 {
+		t.Fatalf("expected positive telemetry and objective score, got %+v", rec.Simulation)
+	}
+	for _, sr := range rec.Simulation.Seeds {
+		if sr.MeanLatencyMs <= 0 || sr.P95LatencyMs <= 0 || sr.TotalCost <= 0 || sr.ObjectiveScore <= 0 {
+			t.Fatalf("seed %d missing telemetry/score: %+v", sr.Seed, sr)
+		}
 	}
 }
