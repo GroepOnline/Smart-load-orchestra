@@ -82,13 +82,18 @@ func validatePullRequestCancellationIdentity(repositoryID, pullNumber int64) err
 	return nil
 }
 
-func (s *Service) loadPullRequestCancellationPage(ctx context.Context, repositoryID, pullNumber int64, ids []string) ([]domain.Job, []string, int, error) {
+func (s *Service) loadPullRequestCancellationPage(ctx context.Context, repositoryID, pullNumber int64, ids []string, refreshBarrier func() error) ([]domain.Job, []string, int, error) {
 	if len(ids) == 0 {
 		return nil, nil, 0, nil
 	}
 	for _, jobID := range ids {
 		if err := domain.ValidateEntityID(domain.KindJob, jobID); err != nil {
 			return nil, nil, 0, badRequest(err.Error(), err)
+		}
+	}
+	if refreshBarrier != nil {
+		if err := refreshBarrier(); err != nil {
+			return nil, nil, 0, err
 		}
 	}
 	loaded, err := s.deps.Aux.LoadJobsBatch(ctx, ids)
@@ -135,7 +140,7 @@ func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, reposi
 		if err != nil {
 			return nil, scanned, translateError(err)
 		}
-		pageMatches, pageStale, pageScanned, err := s.loadPullRequestCancellationPage(ctx, repositoryID, pullNumber, ids)
+		pageMatches, pageStale, pageScanned, err := s.loadPullRequestCancellationPage(ctx, repositoryID, pullNumber, ids, refreshBarrier)
 		scanned += pageScanned
 		if err != nil {
 			return nil, scanned, err
@@ -152,6 +157,9 @@ func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, reposi
 		cursor = nextCursor
 	}
 	if len(stale) > 0 {
+		if err := refreshBarrier(); err != nil {
+			return nil, scanned, err
+		}
 		if err := s.deps.Aux.PrunePullRequestJobIDs(ctx, repositoryID, pullNumber, stale...); err != nil {
 			return nil, scanned, translateError(err)
 		}

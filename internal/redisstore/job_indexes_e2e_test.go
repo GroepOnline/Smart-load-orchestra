@@ -531,54 +531,34 @@ func seedPullRequestCancellationBenchJobs(tb testing.TB, env *jobIndexE2EEnv, re
 	}
 	now := env.clock.Now().UTC()
 	pipe := env.client.Pipeline()
-	for i := 0; i < activeCount; i++ {
-		id := fmt.Sprintf("job_01J0000000000000%04dA%05d", iter%10000, i)
-		entKey, err := redisstore.EntitySlotKey(domain.KindJob, id)
-		if err != nil {
-			tb.Fatal(err)
+	seedPRBenchJobs := func(count int, idSuffix, namePrefix string, state domain.JobState, revision int64, lifecycle string) {
+		for i := 0; i < count; i++ {
+			id := fmt.Sprintf("job_01J0000000000000%04d%s%05d", iter%10000, idSuffix, i)
+			entKey, err := redisstore.EntitySlotKey(domain.KindJob, id)
+			if err != nil {
+				tb.Fatal(err)
+			}
+			job := e2ePRConcurrencyJob(env, fmt.Sprintf("%s-%d-%d", namePrefix, iter, i), repoID, int(pullNum), "")
+			job.Envelope = domain.Envelope{
+				ID:            id,
+				SchemaVersion: domain.SchemaV1,
+				Revision:      revision,
+				CreatedAt:     now,
+				UpdatedAt:     now,
+			}
+			job.State = state
+			job.Impact.SourceEvent.Concurrency = nil
+			raw, err := json.Marshal(job)
+			if err != nil {
+				tb.Fatal(err)
+			}
+			pipe.HSet(ctx, entKey, "rev", fmt.Sprintf("%d", revision), "payload", string(raw), "lifecycle", lifecycle)
+			pipe.ZAdd(ctx, idxKey, redis.Z{Score: 0, Member: id})
+			pipe.ZAdd(ctx, prKey, redis.Z{Score: 0, Member: id})
 		}
-		job := e2ePRConcurrencyJob(env, fmt.Sprintf("bench-pr-active-%d-%d", iter, i), repoID, int(pullNum), "")
-		job.Envelope = domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		}
-		job.State = domain.JobQueued
-		job.Impact.SourceEvent.Concurrency = nil
-		raw, err := json.Marshal(job)
-		if err != nil {
-			tb.Fatal(err)
-		}
-		pipe.HSet(ctx, entKey, "rev", "1", "payload", string(raw), "lifecycle", "0")
-		pipe.ZAdd(ctx, idxKey, redis.Z{Score: 0, Member: id})
-		pipe.ZAdd(ctx, prKey, redis.Z{Score: 0, Member: id})
 	}
-	for i := 0; i < staleCount; i++ {
-		id := fmt.Sprintf("job_01J0000000000000%04dS%05d", iter%10000, i)
-		entKey, err := redisstore.EntitySlotKey(domain.KindJob, id)
-		if err != nil {
-			tb.Fatal(err)
-		}
-		job := e2ePRConcurrencyJob(env, fmt.Sprintf("bench-pr-stale-%d-%d", iter, i), repoID, int(pullNum), "")
-		job.Envelope = domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      2,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		}
-		job.State = domain.JobSucceeded
-		job.Impact.SourceEvent.Concurrency = nil
-		raw, err := json.Marshal(job)
-		if err != nil {
-			tb.Fatal(err)
-		}
-		pipe.HSet(ctx, entKey, "rev", "2", "payload", string(raw), "lifecycle", "1")
-		pipe.ZAdd(ctx, idxKey, redis.Z{Score: 0, Member: id})
-		pipe.ZAdd(ctx, prKey, redis.Z{Score: 0, Member: id})
-	}
+	seedPRBenchJobs(activeCount, "A", "bench-pr-active", domain.JobQueued, 1, "0")
+	seedPRBenchJobs(staleCount, "S", "bench-pr-stale", domain.JobSucceeded, 2, "1")
 	if _, err := pipe.Exec(ctx); err != nil {
 		tb.Fatal(err)
 	}

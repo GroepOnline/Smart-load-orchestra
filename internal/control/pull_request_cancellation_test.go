@@ -746,6 +746,7 @@ func TestCancelPullRequestJobsBatchLoadsMixedPagesAndPrunesStale(t *testing.T) {
 	batchBefore := auxSpy.loadBatchCalls
 	listBefore := auxSpy.listPRCalls
 	pruneBefore := auxSpy.prunePRCalls
+	barrierBefore := auxSpy.barrierAcquireCalls
 
 	report, err := h.svc.CancelPullRequestJobs(ctx, 1001, 42)
 	if err != nil {
@@ -775,6 +776,10 @@ func TestCancelPullRequestJobsBatchLoadsMixedPagesAndPrunesStale(t *testing.T) {
 	}
 	if got := auxSpy.prunePRCalls - pruneBefore; got != 1 {
 		t.Fatalf("PrunePullRequestJobIDs calls=%d, want 1", got)
+	}
+	// Renewals: initial acquire + 3 list refreshes + 3 batch-load refreshes + 1 prune refresh + 3 cancel refreshes.
+	if got := auxSpy.barrierAcquireCalls - barrierBefore; got != 11 {
+		t.Fatalf("barrier acquire calls=%d, want 11 (initial + 3 list + 3 batch-load + 1 prune + 3 cancels)", got)
 	}
 	// Confirm stale IDs were pruned and other PR job remained queued.
 	if remaining, _, err := h.store.ListPullRequestJobIDs(ctx, 1001, 42, "", 20); err != nil || len(remaining) != 0 {
@@ -824,9 +829,9 @@ func TestCancelPullRequestJobsRenewsBarrierEachStep(t *testing.T) {
 		if report.Cancelled != 4 {
 			t.Fatalf("cancelled=%d, want 4", report.Cancelled)
 		}
-		// Initial acquire + one renewal per slow step: 2 list pages + 4 cancels.
-		if got := auxSpy.barrierAcquireCalls - barrierBefore; got != 7 {
-			t.Fatalf("barrier acquire calls=%d, want 7 (initial acquire plus one renewal per step)", got)
+		// Initial acquire + one renewal per slow step: 2 list refreshes + 2 batch-load refreshes + 4 cancels (no prune: no stale jobs).
+		if got := auxSpy.barrierAcquireCalls - barrierBefore; got != 9 {
+			t.Fatalf("barrier acquire calls=%d, want 9 (initial acquire plus one renewal per slow step)", got)
 		}
 	})
 
@@ -870,11 +875,11 @@ func TestCancelPullRequestJobsRenewsBarrierEachStep(t *testing.T) {
 		if report.Cancelled != 4 {
 			t.Fatalf("cancelled=%d, want 4", report.Cancelled)
 		}
-		// Initial acquire + one renewal before every slow step (2 page scans + 4 cancels),
+		// Initial acquire + one renewal before every slow step (2 list refreshes + 2 batch-load refreshes + 4 cancels),
 		// regardless of elapsed time, so a slow step cannot outlive the barrier.
 		got := auxSpy.barrierAcquireCalls - barrierBefore
-		if got != 7 {
-			t.Fatalf("barrier acquire calls=%d, want 7 (initial acquire plus one renewal per step)", got)
+		if got != 9 {
+			t.Fatalf("barrier acquire calls=%d, want 9 (initial acquire plus one renewal per slow step)", got)
 		}
 	})
 }
