@@ -11,7 +11,7 @@
     "cmd/chef-bridge/workflow_filter.go": 616,
     "cmd/chef-bridge/workflow_if.go": 546,
     "cmd/chef-runner/main.go": 696,
-    "cmd/chef-server/control_plane.go": 741,
+    "cmd/chef-server/control_plane.go": 723,
     "cmd/chef-server/main.go": 588,
     "internal/auth/broker.go": 689,
     "internal/auth/jwt.go": 510,
@@ -34,7 +34,7 @@
     "internal/runtime/node.go": 804,
     "internal/runtime/runner.go": 874,
     "internal/storage/presign.go": 630,
-    "internal/telemetryapi/service.go": 765,
+    "internal/telemetryapi/service.go": 711,
     "tools/verify-manifest/main.go": 812
   }
 }

@@ -94,14 +94,15 @@ func TestListLedgerPaginationMultiBudgetIndexedAndLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc, err := NewService(Config{
-		PageLimit:              3,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "telemetry",
-		StreamPollInterval:     time.Millisecond,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1 << 20,
-		LedgerMaxEntries:       10000,
-		LedgerMinRetention:     24 * time.Hour,
+		PageLimit:                   3,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Millisecond,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+		LedgerMaxEntries:            10000,
+		LedgerMinRetention:          24 * time.Hour,
 	}, Dependencies{
 		Entities:    entities,
 		Logs:        logs,
@@ -225,12 +226,13 @@ func TestListLedgerMixedIndexedAndLegacyBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		svc, err := NewService(Config{
-			PageLimit:              3,
-			TicketTTL:              time.Minute,
-			TicketTenant:           "telemetry",
-			StreamPollInterval:     time.Millisecond,
-			MutationIdempotencyTTL: time.Minute,
-			MaxBodyBytes:           1 << 20,
+			PageLimit:                   3,
+			MaxFilteredEventScanBatches: 16,
+			TicketTTL:                   time.Minute,
+			TicketTenant:                "telemetry",
+			StreamPollInterval:          time.Millisecond,
+			MutationIdempotencyTTL:      time.Minute,
+			MaxBodyBytes:                1 << 20,
 		}, Dependencies{
 			Entities:    entities,
 			Logs:        logs,
@@ -320,12 +322,13 @@ func TestListLedgerMixedIndexedAndLegacyBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		svc, err := NewService(Config{
-			PageLimit:              2,
-			TicketTTL:              time.Minute,
-			TicketTenant:           "telemetry",
-			StreamPollInterval:     time.Millisecond,
-			MutationIdempotencyTTL: time.Minute,
-			MaxBodyBytes:           1 << 20,
+			PageLimit:                   2,
+			MaxFilteredEventScanBatches: 16,
+			TicketTTL:                   time.Minute,
+			TicketTenant:                "telemetry",
+			StreamPollInterval:          time.Millisecond,
+			MutationIdempotencyTTL:      time.Minute,
+			MaxBodyBytes:                1 << 20,
 		}, Dependencies{
 			Entities:    entities,
 			Logs:        logs,
@@ -416,12 +419,13 @@ func TestListLedgerDeletedBudgetMidCursorAndConcurrentPrune(t *testing.T) {
 	// Wrap memEntities so Load returns redisstore.ErrNotFound for deleted budgets.
 	notFoundEntities := &notFoundMemEntities{memEntities: entities}
 	svc, err := NewService(Config{
-		PageLimit:              2,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "telemetry",
-		StreamPollInterval:     time.Millisecond,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1 << 20,
+		PageLimit:                   2,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Millisecond,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
 	}, Dependencies{
 		Entities:    notFoundEntities,
 		Logs:        logs,
@@ -459,7 +463,7 @@ func (m *notFoundMemEntities) Load(ctx context.Context, kind domain.EntityKind, 
 func TestConfigRejectsNegativeLedgerRetention(t *testing.T) {
 	entities := newMemEntities()
 	deps := Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}}
-	base := Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}
+	base := Config{PageLimit: 2, MaxFilteredEventScanBatches: 16, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}
 	badMax := base
 	badMax.LedgerMaxEntries = -1
 	if _, err := NewService(badMax, deps); err == nil {
@@ -516,12 +520,13 @@ func TestListLedgerRegression20Budgets5000Settled(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc, err := NewService(Config{
-		PageLimit:              pageLimit,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "telemetry",
-		StreamPollInterval:     time.Millisecond,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1 << 20,
+		PageLimit:                   pageLimit,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Millisecond,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
 	}, Dependencies{
 		Entities:    entities,
 		Logs:        logs,
@@ -585,12 +590,13 @@ func BenchmarkListLedger_20Budgets5000Settled(b *testing.B) {
 			b.Fatal(err)
 		}
 		svc, err := NewService(Config{
-			PageLimit:              pageLimit,
-			TicketTTL:              time.Minute,
-			TicketTenant:           "telemetry",
-			StreamPollInterval:     time.Millisecond,
-			MutationIdempotencyTTL: time.Minute,
-			MaxBodyBytes:           1 << 20,
+			PageLimit:                   pageLimit,
+			MaxFilteredEventScanBatches: 16,
+			TicketTTL:                   time.Minute,
+			TicketTenant:                "telemetry",
+			StreamPollInterval:          time.Millisecond,
+			MutationIdempotencyTTL:      time.Minute,
+			MaxBodyBytes:                1 << 20,
 		}, Dependencies{
 			Entities:    entities,
 			Logs:        logs,
