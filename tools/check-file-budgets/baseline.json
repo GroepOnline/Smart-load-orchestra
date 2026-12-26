@@ -1,34 +1,4 @@
 {
   "default_max_lines": 500,
-  "files": {
-    "cmd/chef-bridge/discovery.go": 702,
-    "cmd/chef-bridge/discovery_cohort_audit.go": 568,
-    "cmd/chef-bridge/ingress.go": 534,
-    "cmd/chef-bridge/parity.go": 688,
-    "cmd/chef-bridge/parity_project.go": 727,
-    "cmd/chef-bridge/policy.go": 555,
-    "cmd/chef-bridge/workflow_classification.go": 605,
-    "cmd/chef-bridge/workflow_filter.go": 616,
-    "cmd/chef-bridge/workflow_if.go": 546,
-    "cmd/chef-runner/main.go": 532,
-    "cmd/chef-server/control_plane.go": 681,
-    "cmd/chef-server/main.go": 580,
-    "internal/auth/broker.go": 690,
-    "internal/auth/jwt.go": 504,
-    "internal/auth/tokensource.go": 661,
-    "internal/bootstrap/import.go": 596,
-    "internal/control/config.go": 521,
-    "internal/control/crud.go": 543,
-    "internal/control/rules.go": 598,
-    "internal/evidencepublish/httpapi.go": 548,
-    "internal/httpapi/control/adapter_custom.go": 508,
-    "internal/insight/parse.go": 821,
-    "internal/observability/tracing.go": 611,
-    "internal/redisstore/job_indexes.go": 512,
-    "internal/redisstore/store.go": 598,
-    "internal/runtime/materialize.go": 581,
-    "internal/runtime/node.go": 791,
-    "internal/storage/presign.go": 630,
-    "tools/verify-manifest/main.go": 813
-  }
+  "files": {}
 }
