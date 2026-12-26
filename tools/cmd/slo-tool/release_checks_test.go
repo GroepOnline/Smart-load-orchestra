@@ -139,7 +139,7 @@ func TestAMD64ReviewJobsUseDisposableRunners(t *testing.T) {
 	t.Parallel()
 	jobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
 	const route = `${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}`
-	for _, key := range []string{"native-amd64", "verify-cluster", "verify"} {
+	for _, key := range []string{"native-amd64", "verify-cluster"} {
 		if got := jobs[key]["runs-on"]; got != route {
 			t.Errorf("%s: PR and merge queue must use hosted x64; push and dispatch must keep slo-cluster, got %v", key, got)
 		}
@@ -468,6 +468,79 @@ func TestVerifyClusterProfileRaceFlag(t *testing.T) {
 		gotRace := strings.Contains(string(raw), " -race ")
 		if gotRace != tc.wantRace {
 			t.Errorf("%s: gotRace=%v, want %v (calls=%q)", tc.name, gotRace, tc.wantRace, strings.TrimSpace(string(raw)))
+		}
+	}
+}
+
+func runsOnHardPinsEphemeral(runsOn any) bool {
+	hasUnconditionalEphemeral := func(s string) bool {
+		if !strings.Contains(s, "chefgroep-ci-ephemeral") {
+			return false
+		}
+		return !strings.Contains(s, "||") && !strings.Contains(s, "fromJSON(")
+	}
+	switch v := runsOn.(type) {
+	case string:
+		return hasUnconditionalEphemeral(v)
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && hasUnconditionalEphemeral(s) {
+				return true
+			}
+		}
+	case map[string]any:
+		if group, ok := v["group"].(string); ok && hasUnconditionalEphemeral(group) {
+			return true
+		}
+		return runsOnHardPinsEphemeral(v["labels"])
+	}
+	return false
+}
+
+func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	matches, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+	if err != nil {
+		t.Fatalf("glob workflows: %v", err)
+	}
+	if len(matches) == 0 {
+		t.Fatal("expected at least one workflow under .github/workflows/*.yml")
+	}
+	for _, absPath := range matches {
+		relPath, err := filepath.Rel(root, absPath)
+		if err != nil {
+			t.Fatalf("rel path %s: %v", absPath, err)
+		}
+		relSlash := filepath.ToSlash(relPath)
+		doc := loadWorkflowMap(t, relSlash)
+		for jobID, job := range workflowJobs(t, doc) {
+			if runsOnHardPinsEphemeral(job["runs-on"]) {
+				t.Errorf("%s job %q hard-pins chefgroep-ci-ephemeral without an approved fallback: %#v", relSlash, jobID, job["runs-on"])
+			}
+		}
+	}
+
+	statelessJobs := map[string][]string{
+		".github/workflows/verify.yml":             {"upload-coverage-go", "verify"},
+		".github/workflows/hygiene.yml":            {"hygiene"},
+		".github/workflows/auto-tag.yml":           {"auto-tag"},
+		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release"},
+		".github/workflows/flaky-nightly.yml":      {"flaky", "deps-tidy"},
+		".github/workflows/sync-linear-notion.yml": {"sync"},
+		".github/workflows/error-to-insight.yml":   {"triage"},
+	}
+	for relPath, wantJobs := range statelessJobs {
+		jobs := workflowJobs(t, loadWorkflowMap(t, relPath))
+		for _, jobID := range wantJobs {
+			job, ok := jobs[jobID]
+			if !ok {
+				t.Errorf("%s missing expected stateless job %q", relPath, jobID)
+				continue
+			}
+			if got := job["runs-on"]; got != "ubuntu-24.04" {
+				t.Errorf("%s job %q runs-on=%#v, want \"ubuntu-24.04\"", relPath, jobID, got)
+			}
 		}
 	}
 }

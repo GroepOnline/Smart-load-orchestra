@@ -273,9 +273,7 @@ jobs:
     # run for the target SHA. The coverage threshold is still enforced,
     # hard, inside verify-unit-pbt-cov (native-amd64/native-arm64).
     continue-on-error: true
-    runs-on:
-      group: chefgroep-ci-ephemeral
-      labels: chefgroep-ci-oci
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -293,9 +291,7 @@ jobs:
 
   verify:
     name: verify
-    # Required check: keep PR and merge-queue aggregation off the shared OCI
-    # pool. Push/dispatch keeps the persistent x64 runner like native-amd64.
-    runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Failed and draft dependencies must still produce a terminal red aggregate:
     # a skipped required check is never exact-head evidence. Do not re-enter the

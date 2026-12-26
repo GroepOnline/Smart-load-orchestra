@@ -70,10 +70,36 @@ var commands = map[string]commandFunc{
 	"meta":                metaCmd,
 }
 
+type exitCodeError struct {
+	code   int
+	msg    string
+	silent bool
+}
+
+func (e *exitCodeError) Error() string { return e.msg }
+
+func handleRunError(err error, stderr io.Writer) int {
+	if err == nil {
+		return 0
+	}
+	var exitErr *exitCodeError
+	if errors.As(err, &exitErr) {
+		code := exitErr.code
+		if code <= 0 {
+			code = 1
+		}
+		if !exitErr.silent {
+			_, _ = fmt.Fprintln(stderr, "chef-cli:", err)
+		}
+		return code
+	}
+	_, _ = fmt.Fprintln(stderr, "chef-cli:", err)
+	return 1
+}
+
 func main() {
-	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "chef-cli:", err)
-		os.Exit(1)
+	if code := handleRunError(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr), os.Stderr); code != 0 {
+		os.Exit(code)
 	}
 }
 
@@ -133,13 +159,37 @@ Commands:
 Environment:
   CHEF_CONTROL_ENDPOINT    Default control plane base URL (--endpoint flag wins)
   CHEF_TELEMETRY_ENDPOINT  Default telemetry plane base URL for overview, events, attempt, logs, artifacts, and dlq (--endpoint overrides CHEF_TELEMETRY_ENDPOINT; falls back to CHEF_CONTROL_ENDPOINT)
-  CHEF_AUTH_TOKEN          Optional static bearer token; never printed
+  CHEF_AUTH_TOKEN          Optional static bearer token fallback when CHEF_AUTH_TOKEN_URL is unset; never printed
   CHEF_AUTH_TOKEN_URL    Optional OAuth POST /oauth/token endpoint (private_key_jwt or client_credentials)
   CHEF_AUTH_CLIENT_ID    OAuth client ID when CHEF_AUTH_TOKEN_URL is set
+  CHEF_AUTH_METHOD       OAuth client auth method (private_key_jwt preferred for production, or client_credentials)
   CHEF_AUTH_PRIVATE_KEY_FILE  PEM signing key path for private_key_jwt
+  CHEF_AUTH_PRIVATE_KEY_ID    Optional JWT kid header for private_key_jwt
   CHEF_AUTH_CLIENT_SECRET / CHEF_AUTH_CLIENT_SECRET_FILE  Secret for client_credentials
   CHEF_AUTH_RESOURCE / CHEF_AUTH_SCOPE  Optional dynamic OAuth resource and scope
 `)
+}
+
+// hasCommandHelpArg reports whether args request command-level help (-h,
+// --help, or leading help) before any positional ID or "--" terminator.
+func hasCommandHelpArg(args []string, takesValue func(string) bool) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return false
+		}
+		if arg == "-h" || arg == "--help" {
+			return true
+		}
+		if strings.HasPrefix(arg, "-") {
+			if !strings.Contains(arg, "=") && takesValue != nil && takesValue(arg) && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		return arg == "help"
+	}
+	return false
 }
 
 // cliVersion returns a User-Agent-safe version string: an ldflags-injected
