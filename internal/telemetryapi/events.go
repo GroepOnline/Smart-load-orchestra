@@ -167,6 +167,46 @@ func (s *Service) listFilteredEvents(ctx context.Context, start string, f valida
 	return page[telemetryhttp.Event]{Items: items, Next: optionalCursor(scanCursor)}, watermark, nil
 }
 
+type rawEvent struct {
+	ID    string
+	Type  string
+	JobID string
+	Raw   []byte
+}
+
+type rawEventPage struct {
+	Items []rawEvent
+	Next  string
+}
+
+func (s *Service) scanRawEvents(ctx context.Context, cursor string) (rawEventPage, error) {
+	raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEvent, cursor, s.cfg.PageLimit)
+	if err != nil {
+		return rawEventPage{}, err
+	}
+	items := make([]rawEvent, 0, len(raws))
+	for _, raw := range raws {
+		var meta struct {
+			ID   string `json:"id"`
+			Type string `json:"type"`
+			Data struct {
+				JobID any `json:"job_id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			return rawEventPage{}, fmt.Errorf("telemetryapi: decode event metadata: %w", err)
+		}
+		jobID, _ := meta.Data.JobID.(string)
+		items = append(items, rawEvent{
+			ID:    meta.ID,
+			Type:  meta.Type,
+			JobID: jobID,
+			Raw:   raw,
+		})
+	}
+	return rawEventPage{Items: items, Next: next}, nil
+}
+
 type sseStreamFilter struct {
 	eventType string
 	jobID     string
