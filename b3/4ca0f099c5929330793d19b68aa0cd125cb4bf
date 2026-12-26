@@ -1,0 +1,19 @@
+internal/runtime/cleanup_lock_unix.go
+  s_ccda3b46611778::t_16d24f27f88971 22-25,34-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b34ca0f099c5929330793d19b68aa0cd125cb4bf",
+  "prompts": {},
+  "sessions": {
+    "s_ccda3b46611778": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2b079-10bd-720e-a888-7e634b62a4ee",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
