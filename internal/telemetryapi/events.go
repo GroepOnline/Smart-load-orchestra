@@ -76,17 +76,6 @@ func (s *Service) ValidateEventFilter(filter EventFilter) error {
 func listConverted[T any](ctx context.Context, s *Service, kind domain.EntityKind, cursor *string) (page[T], error) {
 	return listConvertedWithLimit[T](ctx, s, kind, cursor, s.cfg.PageLimit)
 }
-
-func eventCursor(items []telemetryhttp.Event, fallback *string) string {
-	if len(items) != 0 {
-		return items[len(items)-1].Id
-	}
-	if fallback != nil {
-		return *fallback
-	}
-	return ""
-}
-
 func optionalCursor(cursor string) *string {
 	if cursor == "" {
 		return nil
@@ -323,4 +312,85 @@ func (s *Service) listFilteredEvents(ctx context.Context, start string, f valida
 		scanCursor = next
 	}
 	return page[telemetryhttp.Event]{Items: items, Next: optionalCursor(scanCursor)}, watermark, nil
+}
+
+type rawEvent struct {
+	ID    string
+	Type  string
+	JobID string
+	Raw   []byte
+}
+
+type rawEventPage struct {
+	Items []rawEvent
+	Next  string
+}
+
+func (s *Service) scanRawEvents(ctx context.Context, cursor string) (rawEventPage, error) {
+	raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEvent, cursor, s.cfg.PageLimit)
+	if err != nil {
+		return rawEventPage{}, err
+	}
+	items := make([]rawEvent, 0, len(raws))
+	for _, raw := range raws {
+		var meta struct {
+			ID   string `json:"id"`
+			Type string `json:"type"`
+			Data struct {
+				JobID any `json:"job_id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			return rawEventPage{}, fmt.Errorf("telemetryapi: decode event metadata: %w", err)
+		}
+		jobID, _ := meta.Data.JobID.(string)
+		items = append(items, rawEvent{
+			ID:    meta.ID,
+			Type:  meta.Type,
+			JobID: jobID,
+			Raw:   raw,
+		})
+	}
+	return rawEventPage{Items: items, Next: next}, nil
+}
+
+type sseStreamFilter struct {
+	eventType string
+	jobID     string
+	hasLimit  bool
+	remaining int
+}
+
+func newSSEStreamFilter(params telemetryhttp.StreamEventsParams) sseStreamFilter {
+	f := sseStreamFilter{}
+	if params.Type != nil {
+		f.eventType = *params.Type
+	}
+	if params.JobId != nil {
+		f.jobID = *params.JobId
+	}
+	if params.Limit != nil {
+		f.hasLimit = true
+		f.remaining = *params.Limit
+	}
+	return f
+}
+
+func (f *sseStreamFilter) matches(ev rawEvent) bool {
+	if f.eventType != "" && ev.Type != f.eventType {
+		return false
+	}
+	return f.jobID == "" || ev.JobID == f.jobID
+}
+
+func (f *sseStreamFilter) done() bool {
+	return f.hasLimit && f.remaining <= 0
+}
+
+func (f *sseStreamFilter) consume() bool {
+	if !f.hasLimit {
+		return false
+	}
+	f.remaining--
+	return f.remaining <= 0
 }

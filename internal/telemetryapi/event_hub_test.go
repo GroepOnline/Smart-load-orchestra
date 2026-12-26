@@ -1,0 +1,921 @@
+package telemetryapi
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
+)
+
+type countingSyncEntities struct {
+	*syncMemEntities
+	scans atomic.Int64
+}
+
+func newCountingSyncEntities() *countingSyncEntities {
+	return &countingSyncEntities{syncMemEntities: newSyncMemEntities()}
+}
+
+func (c *countingSyncEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	c.scans.Add(1)
+	return c.syncMemEntities.Scan(ctx, kind, cursor, limit)
+}
+
+type syncMemTickets struct {
+	mu    sync.Mutex
+	inner memTickets
+}
+
+func (m *syncMemTickets) Issue(ctx context.Context, subject string, ttl time.Duration) (TicketRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.inner.Issue(ctx, subject, ttl)
+}
+
+func (m *syncMemTickets) Consume(ctx context.Context, token string) (TicketRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.inner.Consume(ctx, token)
+}
+
+type syncMemIdem struct {
+	mu    sync.Mutex
+	inner memIdem
+}
+
+func (m *syncMemIdem) Begin(ctx context.Context, tenantID, scopedKey, reqHash, resourceID, poolID string, ttl time.Duration) (redisstore.IdempotencyRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.inner.Begin(ctx, tenantID, scopedKey, reqHash, resourceID, poolID, ttl)
+}
+
+func (m *syncMemIdem) Commit(ctx context.Context, tenantID, scopedKey, reqHash string, status int, etag string, body []byte, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.inner.Commit(ctx, tenantID, scopedKey, reqHash, status, etag, body, ttl)
+}
+
+func (m *syncMemIdem) Abort(ctx context.Context, tenantID, scopedKey, reqHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.inner.Abort(ctx, tenantID, scopedKey, reqHash)
+}
+
+func newHubTestServer(tb testing.TB, pageLimit int, pollInterval time.Duration, ringCapacity int) (*httptest.Server, *countingSyncEntities, http.Handler) {
+	tb.Helper()
+	entities := newCountingSyncEntities()
+	svc, err := NewService(Config{
+		PageLimit:                   pageLimit,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          pollInterval,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	authenticator := auth.AuthenticatorFunc(func(ctx context.Context, r *http.Request, token string) (*auth.Principal, error) {
+		if token != "ok" {
+			return nil, errors.New("bad token")
+		}
+		return &auth.Principal{Subject: "tester", Scopes: []string{"control:read", "control:write", "control:approve"}, Method: auth.MethodIntrospection}, nil
+	})
+	h, err := NewHandler(
+		svc,
+		authenticator,
+		telemetry.Config{RingCapacity: ringCapacity},
+		controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}},
+	)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if closer, ok := h.(io.Closer); ok {
+		tb.Cleanup(func() { _ = closer.Close() })
+	}
+	srv := httptest.NewServer(h)
+	tb.Cleanup(srv.Close)
+	return srv, entities, h
+}
+
+func putTestEvent(tb testing.TB, entities *countingSyncEntities, id, eventType string) {
+	tb.Helper()
+	raw, err := json.Marshal(domain.Event{
+		Envelope: envelope(id),
+		Type:     eventType,
+		Shard:    1,
+		Data:     map[string]any{"event_id": id},
+	})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if err := entities.Create(context.Background(), domain.KindEvent, raw); err != nil {
+		tb.Fatal(err)
+	}
+}
+
+func issueWSTicketTB(tb testing.TB, h http.Handler, idemKey string) string {
+	tb.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/v1/telemetry/ws-tickets", nil)
+	req.Header.Set("Authorization", "Bearer ok")
+	req.Header.Set("Idempotency-Key", idemKey)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		tb.Fatalf("ticket status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ticket); err != nil {
+		tb.Fatal(err)
+	}
+	return ticket.Ticket
+}
+
+func readSSEEventID(r *bufio.Reader) (string, string, error) {
+	var id, evType string
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return "", "", err
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			if id != "" || evType != "" {
+				return id, evType, nil
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "id: ") {
+			id = strings.TrimPrefix(line, "id: ")
+		} else if strings.HasPrefix(line, "event: ") {
+			evType = strings.TrimPrefix(line, "event: ")
+		}
+	}
+}
+
+func TestEventHubSharedPolling50ConcurrentClients(t *testing.T) {
+	const (
+		numSSE       = 25
+		numWS        = 25
+		pollInterval = 25 * time.Millisecond
+	)
+	srv, entities, h := newHubTestServer(t, 20, pollInterval, 256)
+	putTestEvent(t, entities, "evt_0001", "seed.initial")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sseReaders := make([]*bufio.Reader, numSSE)
+	sseBodies := make([]io.ReadCloser, numSSE)
+	for i := range numSSE {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/telemetry/events/stream?cursor=evt_0001", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer ok")
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sse[%d] connect: %v", i, err)
+		}
+		sseBodies[i] = res.Body
+		sseReaders[i] = bufio.NewReader(res.Body)
+	}
+	defer func() {
+		for _, body := range sseBodies {
+			_ = body.Close()
+		}
+	}()
+
+	wsConns := make([]*websocket.Conn, numWS)
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws"
+	for i := range numWS {
+		ticket := issueWSTicketTB(t, h, fmt.Sprintf("ws-50-%d", i))
+		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+		if err != nil {
+			t.Fatalf("ws[%d] dial: %v", i, err)
+		}
+		wsConns[i] = conn
+	}
+	defer func() {
+		for _, conn := range wsConns {
+			_ = conn.CloseNow()
+		}
+	}()
+
+	// Start readers immediately so WebSocket clients answer server Ping frames.
+	var wg sync.WaitGroup
+	errCh := make(chan error, numSSE+numWS)
+	for i, reader := range sseReaders {
+		wg.Add(1)
+		go func(idx int, r *bufio.Reader) {
+			defer wg.Done()
+			for want := 2; want <= 4; want++ {
+				id, _, err := readSSEEventID(r)
+				if err != nil {
+					errCh <- fmt.Errorf("sse[%d] read: %w", idx, err)
+					return
+				}
+				wantID := fmt.Sprintf("evt_%04d", want)
+				if id != wantID {
+					errCh <- fmt.Errorf("sse[%d] got %q, want %q", idx, id, wantID)
+					return
+				}
+			}
+		}(i, reader)
+	}
+	for i, conn := range wsConns {
+		wg.Add(1)
+		go func(idx int, c *websocket.Conn) {
+			defer wg.Done()
+			readCtx, readCancel := context.WithTimeout(ctx, 2*time.Second)
+			defer readCancel()
+			for want := 2; want <= 4; want++ {
+				_, raw, err := c.Read(readCtx)
+				if err != nil {
+					errCh <- fmt.Errorf("ws[%d] read: %w", idx, err)
+					return
+				}
+				var meta struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(raw, &meta); err != nil {
+					errCh <- fmt.Errorf("ws[%d] decode: %w", idx, err)
+					return
+				}
+				wantID := fmt.Sprintf("evt_%04d", want)
+				if meta.ID != wantID {
+					errCh <- fmt.Errorf("ws[%d] got %q, want %q", idx, meta.ID, wantID)
+					return
+				}
+			}
+		}(i, conn)
+	}
+
+	// Wait one poll interval so all 50 clients are settled in steady-state live delivery.
+	time.Sleep(pollInterval)
+	scansBefore := entities.scans.Load()
+
+	// Emit 3 live events across ~4 poll intervals.
+	for i := 2; i <= 4; i++ {
+		putTestEvent(t, entities, fmt.Sprintf("evt_%04d", i), "live.broadcast")
+		time.Sleep(pollInterval)
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+
+	// Regression guard: with 50 concurrent clients over ~4 poll intervals, per-client
+	// polling would execute ~200+ Scans; shared O(1) polling executes ~4-15 Scans.
+	scansDuring := entities.scans.Load() - scansBefore
+	if scansDuring > 25 {
+		t.Fatalf("expected O(1) shared Entities.Scan calls for 50 clients, got %d", scansDuring)
+	}
+}
+
+func TestWebSocketDefaultLiveTailSkipsHistory(t *testing.T) {
+	srv, entities, h := newHubTestServer(t, 20, 20*time.Millisecond, 64)
+	for i := 1; i <= 5; i++ {
+		putTestEvent(t, entities, fmt.Sprintf("evt_%04d", i), "historical.event")
+	}
+
+	ticket := issueWSTicketTB(t, h, "ws-live-tail")
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws"
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	// Emit a new event after the WebSocket connects without a cursor.
+	putTestEvent(t, entities, "evt_0006", "live.only")
+	_, raw, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read live event: %v", err)
+	}
+	var meta struct {
+		ID   string `json:"id"`
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if meta.ID != "evt_0006" || meta.Type != "live.only" {
+		t.Fatalf("first WS event = %+v, want evt_0006 (historical events must not replay)", meta)
+	}
+}
+
+func TestReconnectWithinRingBufferSkipsValkeyScan(t *testing.T) {
+	// Long poll interval ensures background poller does not fire during reconnect assertions.
+	srv, entities, h := newHubTestServer(t, 20, 5*time.Second, 64)
+	for i := 1; i <= 5; i++ {
+		putTestEvent(t, entities, fmt.Sprintf("evt_%04d", i), "ring.event")
+	}
+
+	// Prime the hub via one initial SSE connection and wait until evt_0005 is
+	// delivered so the ring buffer is guaranteed to be populated before measuring.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	primeReq, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/telemetry/events/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	primeReq.Header.Set("Authorization", "Bearer ok")
+	primeRes, err := srv.Client().Do(primeReq)
+	if err != nil {
+		t.Fatalf("prime sse: %v", err)
+	}
+	defer func() { _ = primeRes.Body.Close() }()
+	primeReader := bufio.NewReader(primeRes.Body)
+	for want := 1; want <= 5; want++ {
+		id, _, err := readSSEEventID(primeReader)
+		if err != nil {
+			t.Fatalf("prime read %d: %v", want, err)
+		}
+		if id != fmt.Sprintf("evt_%04d", want) {
+			t.Fatalf("prime event = %q, want evt_%04d", id, want)
+		}
+	}
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws"
+
+	scansBefore := entities.scans.Load()
+
+	// 1. Reconnect via SSE with cursor=evt_0002 (inside ring buffer).
+	sseReq, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/telemetry/events/stream?cursor=evt_0002", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseReq.Header.Set("Authorization", "Bearer ok")
+	sseRes, err := srv.Client().Do(sseReq)
+	if err != nil {
+		t.Fatalf("sse reconnect: %v", err)
+	}
+	defer func() { _ = sseRes.Body.Close() }()
+	reader := bufio.NewReader(sseRes.Body)
+	for want := 3; want <= 5; want++ {
+		id, _, err := readSSEEventID(reader)
+		if err != nil {
+			t.Fatalf("sse read %d: %v", want, err)
+		}
+		if id != fmt.Sprintf("evt_%04d", want) {
+			t.Fatalf("sse event = %q, want evt_%04d", id, want)
+		}
+	}
+
+	// 2. Reconnect via WebSocket with cursor=evt_0002 (inside ring buffer).
+	wsTicket := issueWSTicketTB(t, h, "ws-ring-reconnect")
+	wsConn, _, err := websocket.Dial(ctx, wsBase+"?cursor=evt_0002", &websocket.DialOptions{Subprotocols: []string{"ticket." + wsTicket}})
+	if err != nil {
+		t.Fatalf("ws reconnect: %v", err)
+	}
+	defer func() { _ = wsConn.CloseNow() }()
+	readCtx, readCancel := context.WithTimeout(ctx, time.Second)
+	defer readCancel()
+	for want := 3; want <= 5; want++ {
+		_, raw, err := wsConn.Read(readCtx)
+		if err != nil {
+			t.Fatalf("ws read %d: %v", want, err)
+		}
+		var meta struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			t.Fatalf("ws decode: %v", err)
+		}
+		if meta.ID != fmt.Sprintf("evt_%04d", want) {
+			t.Fatalf("ws event = %q, want evt_%04d", meta.ID, want)
+		}
+	}
+
+	if got := entities.scans.Load(); got != scansBefore {
+		t.Fatalf("ring-buffer reconnect triggered Valkey scan: before=%d after=%d", scansBefore, got)
+	}
+}
+
+func TestOlderCursorUnthrottledCatchUpNoDuplicatesOrGaps(t *testing.T) {
+	// Small PageLimit=5 and RingCapacity=4 with a long 2s poll interval:
+	// 30 historical events span 6 pages. Sleeping between pages would take >=10s.
+	const pollInterval = 2 * time.Second
+	srv, entities, h := newHubTestServer(t, 5, pollInterval, 4)
+	for i := 1; i <= 30; i++ {
+		putTestEvent(t, entities, fmt.Sprintf("evt_%04d", i), "hist.event")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ticket := issueWSTicketTB(t, h, "ws-old-cursor")
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws?cursor=evt_0001"
+	started := time.Now()
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	seen := make(map[string]bool, 29)
+	for want := 2; want <= 30; want++ {
+		_, raw, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("read %d: %v", want, err)
+		}
+		var meta struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		wantID := fmt.Sprintf("evt_%04d", want)
+		if seen[meta.ID] {
+			t.Fatalf("duplicate event ID %q during catch-up", meta.ID)
+		}
+		seen[meta.ID] = true
+		if meta.ID != wantID {
+			t.Fatalf("event %d = %q, want %q", want, meta.ID, wantID)
+		}
+	}
+	if elapsed := time.Since(started); elapsed >= pollInterval {
+		t.Fatalf("multi-page catch-up took %v (>= pollInterval %v); expected unthrottled page drain", elapsed, pollInterval)
+	}
+}
+
+func TestSlowConsumerDisconnectedWithoutBlockingOthers(t *testing.T) {
+	entities := newCountingSyncEntities()
+	svc, err := NewService(Config{
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 64, 4)
+	defer func() { _ = hub.Close() }()
+
+	fastSub, _, err := hub.subscribeLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fastSub.Unsubscribe()
+
+	slowSub, _, err := hub.subscribeLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slowSub.Unsubscribe()
+
+	fastReceived := make([]string, 0, 20)
+	fastAck := make(chan struct{}, 20)
+	fastDone := make(chan struct{})
+	go func() {
+		defer close(fastDone)
+		for msg := range fastSub.ch {
+			fastReceived = append(fastReceived, msg.event.ID)
+			fastAck <- struct{}{}
+			if len(fastReceived) == 20 {
+				return
+			}
+		}
+	}()
+
+	for i := range 20 {
+		id := fmt.Sprintf("evt_%04d", i+1)
+		hub.broadcastBatch([]rawEvent{{
+			ID:   id,
+			Type: "burst",
+			Raw:  []byte(`{"id":"` + id + `","type":"burst"}`),
+		}})
+		select {
+		case <-fastAck:
+		case <-time.After(time.Second):
+			t.Fatalf("fast subscriber blocked on event %d/20", i+1)
+		}
+	}
+
+	select {
+	case <-fastDone:
+	case <-time.After(time.Second):
+		t.Fatal("fast subscriber goroutine did not exit after receiving 20 events")
+	}
+	if len(fastReceived) != 20 {
+		t.Fatalf("fast subscriber received %d/20", len(fastReceived))
+	}
+	if fastSub.dropped.Load() {
+		t.Fatal("expected fast subscriber not to be dropped")
+	}
+	if !slowSub.dropped.Load() {
+		t.Fatal("expected slow subscriber to be marked dropped")
+	}
+	// Drain any buffered messages in slowSub.ch and confirm channel is closed.
+	for range slowSub.ch {
+	}
+}
+
+func TestEventHubPausesWhenIdleAndClosesCleanly(t *testing.T) {
+	const pollInterval = 15 * time.Millisecond
+	srv, entities, h := newHubTestServer(t, 20, pollInterval, 64)
+	putTestEvent(t, entities, "evt_0001", "seed")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ticket := issueWSTicketTB(t, h, "ws-pause-1")
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws"
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	time.Sleep(2 * pollInterval)
+	cancel()
+	_ = conn.CloseNow()
+
+	// Wait briefly for handler teardown, then confirm poller is paused (0 scans while idle).
+	time.Sleep(2 * pollInterval)
+	scansWhileIdle := entities.scans.Load()
+	time.Sleep(4 * pollInterval)
+	if got := entities.scans.Load(); got != scansWhileIdle {
+		t.Fatalf("poller continued scanning while idle: before=%d after=%d", scansWhileIdle, got)
+	}
+
+	// Reconnect and verify io.Closer stops the hub and disconnects active stream cleanly.
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	ticket2 := issueWSTicketTB(t, h, "ws-close-2")
+	conn2, _, err := websocket.Dial(ctx2, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket2}})
+	if err != nil {
+		t.Fatalf("dial 2: %v", err)
+	}
+	defer func() { _ = conn2.CloseNow() }()
+
+	closer, ok := h.(io.Closer)
+	if !ok {
+		t.Fatal("handler does not implement io.Closer")
+	}
+	if err := closer.Close(); err != nil {
+		t.Fatalf("closer.Close: %v", err)
+	}
+	if _, _, err := conn2.Read(ctx2); err == nil {
+		t.Fatal("expected WebSocket read error after hub Close()")
+	}
+	scansAfterClose := entities.scans.Load()
+	time.Sleep(4 * pollInterval)
+	if got := entities.scans.Load(); got != scansAfterClose {
+		t.Fatalf("poller continued scanning after Close(): before=%d after=%d", scansAfterClose, got)
+	}
+}
+
+func TestUnprimedCatchupDoesNotSeedTailCursorFromClientCursor(t *testing.T) {
+	entities := newCountingSyncEntities()
+	svc, err := NewService(Config{
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 16, 16)
+	defer func() { _ = hub.Close() }()
+
+	sub, bridge, needsMore, err := hub.attachAfterCatchup("zzz", nil, false)
+	if err != nil || needsMore || len(bridge) != 0 {
+		t.Fatalf("attachAfterCatchup(zzz) sub=%v needsMore=%v bridge=%d err=%v", sub != nil, needsMore, len(bridge), err)
+	}
+	defer sub.Unsubscribe()
+
+	hub.broadcastBatch([]rawEvent{{
+		ID:   "evt_0001",
+		Type: "live.event",
+		Raw:  []byte(`{"id":"evt_0001","type":"live.event"}`),
+	}})
+	select {
+	case msg := <-sub.ch:
+		if msg.event.ID != "evt_0001" {
+			t.Fatalf("live event = %q, want evt_0001", msg.event.ID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for live event after cursor=zzz catch-up")
+	}
+
+	hub.mu.Lock()
+	tail := hub.tailCursor
+	hub.mu.Unlock()
+	if tail != "evt_0001" {
+		t.Fatalf("tailCursor = %q, want evt_0001", tail)
+	}
+}
+
+func TestRawJSONPayloadPreservedWithoutRemarshal(t *testing.T) {
+	srv, entities, h := newHubTestServer(t, 20, 20*time.Millisecond, 64)
+	rawPayload := `{"type":"custom.raw","id":"evt_raw_1","data":{"z":1,"a":2}}`
+	if err := entities.Create(context.Background(), domain.KindEvent, json.RawMessage(rawPayload)); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ticket := issueWSTicketTB(t, h, "ws-raw")
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws?cursor="
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	_, got, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(got) != rawPayload {
+		t.Fatalf("raw WS payload modified:\n got: %s\nwant: %s", string(got), rawPayload)
+	}
+}
+
+func TestEventHubStreamIDNumericOrderAcrossDigitBoundary(t *testing.T) {
+	if got := compareEventIDs("1700000000000-10", "1700000000000-9"); got <= 0 {
+		t.Fatalf("compareEventIDs(-10, -9) = %d, want > 0", got)
+	}
+	if got := compareEventIDs("1700000000000-9", "1700000000000-10"); got >= 0 {
+		t.Fatalf("compareEventIDs(-9, -10) = %d, want < 0", got)
+	}
+	if got := compareEventIDs("1700000000001-0", "1700000000000-99"); got <= 0 {
+		t.Fatalf("compareEventIDs(ms+1-0, ms-99) = %d, want > 0", got)
+	}
+	if got := compareEventIDs("1700000000000-10", "1700000000000-10"); got != 0 {
+		t.Fatalf("compareEventIDs(equal) = %d, want 0", got)
+	}
+	if got := compareEventIDs("evt_0002", "evt_0001"); got <= 0 {
+		t.Fatalf("compareEventIDs(evt_0002, evt_0001) = %d, want > 0", got)
+	}
+
+	entities := newCountingSyncEntities()
+	svc, err := NewService(Config{
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 16, 16)
+	defer func() { _ = hub.Close() }()
+
+	sub, _, err := hub.subscribeLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+
+	ids := []string{
+		"1700000000000-8",
+		"1700000000000-9",
+		"1700000000000-10",
+		"1700000000000-11",
+		"1700000000000-9", // duplicate/older: must be ignored
+		"1700000000001-0",
+	}
+	batch := make([]rawEvent, len(ids))
+	for i, id := range ids {
+		batch[i] = rawEvent{ID: id, Type: "stream.test", Raw: []byte(`{"id":"` + id + `","type":"stream.test"}`)}
+	}
+	hub.broadcastBatch(batch)
+
+	want := []string{
+		"1700000000000-8",
+		"1700000000000-9",
+		"1700000000000-10",
+		"1700000000000-11",
+		"1700000000001-0",
+	}
+	for i, wantID := range want {
+		select {
+		case msg := <-sub.ch:
+			if msg.event.ID != wantID {
+				t.Fatalf("event[%d] = %q, want %q", i, msg.event.ID, wantID)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for event[%d] (%q)", i, wantID)
+		}
+	}
+
+	// Verify ring reconnect from -9 returns -10, -11, and next-ms -0.
+	reSub, missed, ok, err := hub.trySubscribeFromRing("1700000000000-9")
+	if err != nil || !ok {
+		t.Fatalf("trySubscribeFromRing(-9) ok=%v err=%v, want ok=true err=nil", ok, err)
+	}
+	defer reSub.Unsubscribe()
+	wantMissed := []string{"1700000000000-10", "1700000000000-11", "1700000000001-0"}
+	if len(missed) != len(wantMissed) {
+		t.Fatalf("ring missed len = %d, want %d", len(missed), len(wantMissed))
+	}
+	for i, wantID := range wantMissed {
+		if missed[i].ID != wantID {
+			t.Fatalf("missed[%d] = %q, want %q", i, missed[i].ID, wantID)
+		}
+	}
+}
+
+func TestSubscribeLiveDrainTailBoundedToRingCapacity(t *testing.T) {
+	entities := newCountingSyncEntities()
+	for i := 1; i <= 25; i++ {
+		putTestEvent(t, entities, fmt.Sprintf("evt_%04d", i), "hist.event")
+	}
+	svc, err := NewService(Config{
+		PageLimit:                   5,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 4, 16)
+	defer func() { _ = hub.Close() }()
+
+	sub, tail, err := hub.subscribeLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+
+	if tail != "evt_0025" {
+		t.Fatalf("tail = %q, want evt_0025", tail)
+	}
+	hub.mu.Lock()
+	ringLen := hub.ringLen
+	coversPrefix := hub.ringCoversPrefix
+	oldest := hub.ring[hub.ringHead].ID
+	hub.mu.Unlock()
+	if ringLen != 4 || oldest != "evt_0022" || coversPrefix {
+		t.Fatalf("ring state = (len=%d oldest=%q coversPrefix=%v), want (4, evt_0022, false)", ringLen, oldest, coversPrefix)
+	}
+
+	sub2, missed, ok, err := hub.trySubscribeFromRing("evt_0023")
+	if err != nil || !ok {
+		t.Fatalf("trySubscribeFromRing(evt_0023) ok=%v err=%v", ok, err)
+	}
+	defer sub2.Unsubscribe()
+	if len(missed) != 2 || missed[0].ID != "evt_0024" || missed[1].ID != "evt_0025" {
+		t.Fatalf("missed = %+v, want [evt_0024 evt_0025]", missed)
+	}
+	if _, _, ok, err := hub.trySubscribeFromRing(""); err != nil || ok {
+		t.Fatalf("cursor-less ring hit after truncated drainTail: ok=%v err=%v", ok, err)
+	}
+}
+
+func BenchmarkEventHub50Clients(b *testing.B) {
+	const (
+		numSSE       = 25
+		numWS        = 25
+		pollInterval = 10 * time.Millisecond
+	)
+	srv, entities, h := newHubTestServer(b, 20, pollInterval, 512)
+	putTestEvent(b, entities, "evt_000000", "seed")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sseBodies := make([]io.ReadCloser, numSSE)
+	sseReaders := make([]*bufio.Reader, numSSE)
+	for i := range numSSE {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/telemetry/events/stream?cursor=evt_000000", nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer ok")
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			b.Fatal(err)
+		}
+		sseBodies[i] = res.Body
+		sseReaders[i] = bufio.NewReader(res.Body)
+	}
+	defer func() {
+		for _, body := range sseBodies {
+			_ = body.Close()
+		}
+	}()
+
+	wsConns := make([]*websocket.Conn, numWS)
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws"
+	for i := range numWS {
+		ticket := issueWSTicketTB(b, h, fmt.Sprintf("bench-ws-%d", i))
+		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+		if err != nil {
+			b.Fatal(err)
+		}
+		wsConns[i] = conn
+	}
+	defer func() {
+		for _, conn := range wsConns {
+			_ = conn.CloseNow()
+		}
+	}()
+
+	time.Sleep(2 * pollInterval)
+	scansStart := entities.scans.Load()
+	b.ResetTimer()
+	for i := 1; i <= b.N; i++ {
+		id := fmt.Sprintf("evt_%06d", i)
+		putTestEvent(b, entities, id, "bench.event")
+		var wg sync.WaitGroup
+		errCh := make(chan error, numSSE+numWS)
+		for _, r := range sseReaders {
+			wg.Add(1)
+			go func(rd *bufio.Reader) {
+				defer wg.Done()
+				if _, _, err := readSSEEventID(rd); err != nil {
+					errCh <- err
+				}
+			}(r)
+		}
+		for _, c := range wsConns {
+			wg.Add(1)
+			go func(conn *websocket.Conn) {
+				defer wg.Done()
+				if _, _, err := conn.Read(ctx); err != nil {
+					errCh <- err
+				}
+			}(c)
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			b.Fatal(err)
+		}
+	}
+	b.StopTimer()
+	scansTotal := entities.scans.Load() - scansStart
+	b.ReportMetric(float64(scansTotal)/float64(max(b.N, 1)), "scans/event")
+}

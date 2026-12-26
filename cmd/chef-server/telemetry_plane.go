@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -95,17 +96,37 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
-	handler, err := telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes)
+	return wrapTelemetryPlaneHandler(svc, authenticator, cfg, authResolver)
+}
+
+func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, authResolver io.Closer) (http.Handler, io.Closer, error) {
+	baseHandler, err := telemetryapi.NewHandler(svc, authenticator, telemetry.Config{
+		RingCapacity:        cfg.TelemetryRingCapacity,
+		SubscriberQueueSize: cfg.TelemetrySubscriberQueueSize,
+	}, cfg.Scopes)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
-	handler, err = controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), handler)
+	hubCloser, _ := baseHandler.(io.Closer)
+	handler, err := controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), baseHandler)
 	if err != nil {
-		_ = authResolver.Close()
+		_ = multiCloser{hubCloser, authResolver}.Close()
 		return nil, nil, err
 	}
-	return handler, authResolver, nil
+	return handler, multiCloser{hubCloser, authResolver}, nil
+}
+
+type multiCloser []io.Closer
+
+func (m multiCloser) Close() error {
+	var errs []error
+	for _, c := range m {
+		if c != nil {
+			errs = append(errs, c.Close())
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func wrapNodePlaneHandler(svc *nodeapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile) (http.Handler, error) {
@@ -125,6 +146,13 @@ func planeWAFConfig(cfg controlPlaneFile) controlhttp.WAFConfig {
 	}
 }
 
+func (cfg controlPlaneFile) jobCancellationMaxAttempts() int {
+	if cfg.JobCancellationMaxAttempts == nil {
+		return defaultJobCancellationMaxAttempts
+	}
+	return *cfg.JobCancellationMaxAttempts
+}
+
 func validateControlPlaneCancellation(cfg controlPlaneFile) error {
 	if cfg.PullRequestCancellationBarrierTTLMS < 0 {
 		return fmt.Errorf("control plane config pull request cancellation barrier ttl must be non-negative")
@@ -141,6 +169,12 @@ func validateControlPlaneSecretsAndLedger(cfg controlPlaneFile) error {
 	}
 	if cfg.TelemetryMaxFilteredEventScanBatches < 1 {
 		return fmt.Errorf("control plane config telemetry_max_filtered_event_scan_batches must be positive")
+	}
+	if cfg.TelemetryRingCapacity < 1 {
+		return fmt.Errorf("control plane config telemetry_ring_capacity must be positive")
+	}
+	if cfg.TelemetrySubscriberQueueSize < 1 {
+		return fmt.Errorf("control plane config telemetry_subscriber_queue_size must be positive")
 	}
 	return validateControlPlaneSecrets(cfg)
 }

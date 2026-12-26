@@ -1,0 +1,499 @@
+package telemetryapi
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+
+	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
+)
+
+func parseStreamID(id string) (uint64, uint64, bool) {
+	msStr, seqStr, ok := strings.Cut(id, "-")
+	if !ok || msStr == "" || seqStr == "" {
+		return 0, 0, false
+	}
+	ms, err := strconv.ParseUint(msStr, 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	seq, err := strconv.ParseUint(seqStr, 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	return ms, seq, true
+}
+
+// compareEventIDs orders Valkey stream IDs (<ms>-<seq>) numerically by (ms, seq)
+// so sequence digit boundaries (e.g. -9 -> -10) sort monotonically, and falls
+// back to lexicographic ordering for ULID-prefixed entity IDs (evt_<ULID>).
+func compareEventIDs(a, b string) int {
+	if a == b {
+		return 0
+	}
+	if aMS, aSeq, aOK := parseStreamID(a); aOK {
+		if bMS, bSeq, bOK := parseStreamID(b); bOK {
+			if c := cmp.Compare(aMS, bMS); c != 0 {
+				return c
+			}
+			return cmp.Compare(aSeq, bSeq)
+		}
+	}
+	return cmp.Compare(a, b)
+}
+
+func writeEventSSE(w http.ResponseWriter, sse *telemetry.SSEFormatter, ev rawEvent) error {
+	return sse.WriteFrame(w, telemetry.Frame{ID: ev.ID, Event: ev.Type, Data: ev.Raw})
+}
+
+func setStreamWriteDeadline(rc *http.ResponseController, deadline time.Time) error {
+	if err := rc.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	return nil
+}
+
+func writeSSEWithDeadline(rc *http.ResponseController, timeout time.Duration, writeFn func() error) error {
+	if err := setStreamWriteDeadline(rc, time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	if err := writeFn(); err != nil {
+		return err
+	}
+	if err := setStreamWriteDeadline(rc, time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	if err := rc.Flush(); err != nil {
+		return err
+	}
+	return setStreamWriteDeadline(rc, time.Time{})
+}
+
+var errStreamLimitReached = errors.New("telemetryapi: stream limit reached")
+
+const maxCatchUpAttachAttempts = 8
+
+func writeSSEBatch(w http.ResponseWriter, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string, filter *sseStreamFilter) (string, error) {
+	for _, ev := range items {
+		if ev.ID != "" && lastSentID != "" && compareEventIDs(ev.ID, lastSentID) <= 0 {
+			continue
+		}
+		if ev.ID != "" {
+			lastSentID = ev.ID
+		}
+		if !filter.matches(ev) {
+			continue
+		}
+		if err := writeEventSSE(w, sse, ev); err != nil {
+			return lastSentID, err
+		}
+		if filter.consume() {
+			return lastSentID, nil
+		}
+	}
+	return lastSentID, nil
+}
+
+func writeSSEEvents(w http.ResponseWriter, rc *http.ResponseController, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string, filter *sseStreamFilter, timeout time.Duration) (string, error) {
+	if len(items) == 0 {
+		return lastSentID, nil
+	}
+	var updated string
+	err := writeSSEWithDeadline(rc, timeout, func() error {
+		var writeErr error
+		updated, writeErr = writeSSEBatch(w, sse, items, lastSentID, filter)
+		return writeErr
+	})
+	if err != nil {
+		return lastSentID, err
+	}
+	if filter.done() {
+		return updated, errStreamLimitReached
+	}
+	return updated, nil
+}
+
+func appendRecentBounded(dst []rawEvent, items []rawEvent, limit int) ([]rawEvent, bool) {
+	if limit < 1 || len(items) == 0 {
+		return dst, false
+	}
+	if len(items) >= limit {
+		truncated := len(dst) > 0 || len(items) > limit
+		return append(dst[:0], items[len(items)-limit:]...), truncated
+	}
+	total := len(dst) + len(items)
+	if total <= limit {
+		return append(dst, items...), false
+	}
+	drop := total - limit
+	copy(dst, dst[drop:])
+	dst = append(dst[:len(dst)-drop], items...)
+	return dst, true
+}
+
+func (t *transport) tryAttachFromRing(
+	cursor string,
+	writeBatch func(items []rawEvent, lastID string) (string, error),
+) (*eventSubscriber, string, bool, bool) {
+	sub, missed, ok, err := t.hub.trySubscribeFromRing(cursor)
+	if err != nil {
+		return nil, cursor, true, false
+	}
+	if !ok {
+		return nil, cursor, false, false
+	}
+	lastID, err := writeBatch(missed, cursor)
+	if err != nil {
+		sub.Unsubscribe()
+		return nil, cursor, true, false
+	}
+	return sub, lastID, true, true
+}
+
+func (t *transport) scanCatchUpPage(ctx context.Context, lastID string, onReadErr func()) (rawEventPage, bool) {
+	if ctx.Err() != nil {
+		return rawEventPage{}, false
+	}
+	page, err := t.svc.scanRawEvents(ctx, lastID)
+	if err != nil {
+		if ctx.Err() == nil && onReadErr != nil {
+			onReadErr()
+		}
+		return rawEventPage{}, false
+	}
+	return page, true
+}
+
+func (t *transport) advanceStalledCatchUpCursor(scanStart, lastID string) string {
+	if lastID != scanStart {
+		return lastID
+	}
+	if oldest := t.hub.oldestRingEventID(); oldest != "" && compareEventIDs(lastID, oldest) < 0 {
+		return oldest
+	}
+	return lastID
+}
+
+func (t *transport) catchUpAndAttach(
+	ctx context.Context,
+	cursor string,
+	writeBatch func(items []rawEvent, lastID string) (string, error),
+	onReadErr func(),
+) (*eventSubscriber, string, bool) {
+	if sub, lastID, handled, ok := t.tryAttachFromRing(cursor, writeBatch); handled {
+		return sub, lastID, ok
+	}
+
+	lastID := cursor
+	ringCap := t.hub.ringCapacity()
+	var recent []rawEvent
+	coversPrefix := cursor == ""
+	attachAttempts := 0
+	for {
+		scanStart := lastID
+		page, ok := t.scanCatchUpPage(ctx, lastID, onReadErr)
+		if !ok {
+			return nil, lastID, false
+		}
+		if len(page.Items) > 0 {
+			var wasTruncated bool
+			recent, wasTruncated = appendRecentBounded(recent, page.Items, ringCap)
+			if wasTruncated {
+				coversPrefix = false
+			}
+			var err error
+			lastID, err = writeBatch(page.Items, lastID)
+			if err != nil {
+				return nil, lastID, false
+			}
+		}
+		if page.Next != "" {
+			lastID = page.Next
+			continue
+		}
+		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(lastID, recent, coversPrefix)
+		if err != nil {
+			return nil, lastID, false
+		}
+		if needsMore {
+			attachAttempts++
+			if attachAttempts >= maxCatchUpAttachAttempts {
+				return nil, lastID, false
+			}
+			lastID = t.advanceStalledCatchUpCursor(scanStart, lastID)
+			continue
+		}
+		lastID, err = writeBatch(bridge, lastID)
+		if err != nil {
+			sub.Unsubscribe()
+			return nil, lastID, false
+		}
+		return sub, lastID, true
+	}
+}
+
+func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.StreamEventsParams) {
+	if err := t.svc.ValidateEventFilter(EventFilter{
+		Type:  params.Type,
+		JobID: params.JobId,
+		Limit: params.Limit,
+	}); err != nil {
+		writeProblem(w, err)
+		return
+	}
+	rc := http.NewResponseController(w)
+	if err := setStreamWriteDeadline(rc, time.Time{}); err != nil {
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+
+	pollInterval := t.svc.StreamPollInterval()
+	ioTimeout := telemetryWSIOTimeout(pollInterval)
+	if err := writeSSEWithDeadline(rc, ioTimeout, func() error {
+		return t.sse.WriteRetry(w)
+	}); err != nil {
+		return
+	}
+	if r.Context().Err() != nil {
+		return
+	}
+
+	filter := newSSEStreamFilter(params)
+	cursor := ""
+	if params.Cursor != nil {
+		cursor = *params.Cursor
+	}
+	sub, lastID, ok := t.catchUpAndAttach(
+		r.Context(),
+		cursor,
+		func(items []rawEvent, last string) (string, error) {
+			return writeSSEEvents(w, rc, t.sse, items, last, &filter, ioTimeout)
+		},
+		func() {
+			_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
+				return t.sse.WriteComment(w, "event read failed")
+			})
+		},
+	)
+	if !ok {
+		return
+	}
+	defer sub.Unsubscribe()
+
+	t.streamLiveSSE(r.Context(), w, rc, sub, lastID, &filter, pollInterval, ioTimeout)
+}
+
+func (t *transport) streamLiveSSE(
+	ctx context.Context,
+	w http.ResponseWriter,
+	rc *http.ResponseController,
+	sub *eventSubscriber,
+	lastID string,
+	filter *sseStreamFilter,
+	pollInterval time.Duration,
+	ioTimeout time.Duration,
+) {
+	keepalive := time.NewTicker(pollInterval)
+	defer keepalive.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg, open := <-sub.ch:
+			if !open {
+				return
+			}
+			if msg.err != nil {
+				_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
+					return t.sse.WriteComment(w, "event read failed")
+				})
+				return
+			}
+			if msg.event.ID != "" && lastID != "" && compareEventIDs(msg.event.ID, lastID) <= 0 {
+				continue
+			}
+			if msg.event.ID != "" {
+				lastID = msg.event.ID
+			}
+			if !filter.matches(msg.event) {
+				continue
+			}
+			if err := writeSSEWithDeadline(rc, ioTimeout, func() error {
+				return writeEventSSE(w, t.sse, msg.event)
+			}); err != nil {
+				return
+			}
+			if filter.consume() {
+				return
+			}
+		case <-keepalive.C:
+			if err := writeSSEWithDeadline(rc, ioTimeout, func() error {
+				return t.sse.WriteComment(w, "keepalive")
+			}); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func websocketTicket(r *http.Request) (string, string, bool) {
+	return wsticket.FromSubprotocols(r)
+}
+
+func telemetryWSIOTimeout(pollInterval time.Duration) time.Duration {
+	const multiplier = 5
+	if pollInterval > math.MaxInt64/multiplier {
+		return pollInterval
+	}
+	return pollInterval * multiplier
+}
+
+func writeTelemetryEvent(ctx context.Context, conn *websocket.Conn, ev rawEvent, timeout time.Duration) error {
+	writeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return conn.Write(writeCtx, websocket.MessageText, ev.Raw)
+}
+
+func writeTelemetryBatch(ctx context.Context, conn *websocket.Conn, items []rawEvent, lastSentID string, timeout time.Duration) (string, error) {
+	for _, ev := range items {
+		if ev.ID != "" && lastSentID != "" && compareEventIDs(ev.ID, lastSentID) <= 0 {
+			continue
+		}
+		if err := writeTelemetryEvent(ctx, conn, ev, timeout); err != nil {
+			return lastSentID, err
+		}
+		if ev.ID != "" {
+			lastSentID = ev.ID
+		}
+	}
+	return lastSentID, nil
+}
+
+func pingTelemetryConn(ctx context.Context, conn *websocket.Conn, timeout time.Duration) error {
+	pingCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return conn.Ping(pingCtx)
+}
+
+func (t *transport) subscribeWS(ctx context.Context, conn *websocket.Conn, hasCursor bool, cursor string, ioTimeout time.Duration) (*eventSubscriber, string, bool) {
+	if !hasCursor {
+		sub, tail, err := t.hub.subscribeLive(ctx)
+		if err != nil {
+			if ctx.Err() == nil && !errors.Is(err, errEventHubClosed) {
+				_ = conn.Close(websocket.StatusInternalError, "event read failed")
+			}
+			return nil, "", false
+		}
+		return sub, tail, true
+	}
+	return t.catchUpAndAttach(
+		ctx,
+		cursor,
+		func(items []rawEvent, last string) (string, error) {
+			updated, err := writeTelemetryBatch(ctx, conn, items, last, ioTimeout)
+			if err != nil {
+				_ = conn.CloseNow()
+			}
+			return updated, err
+		},
+		func() {
+			_ = conn.Close(websocket.StatusInternalError, "event read failed")
+		},
+	)
+}
+
+func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request, params telemetryhttp.OpenTelemetryChannelParams) {
+	protocol, token, ok := websocketTicket(r)
+	if !ok {
+		writeProblem(w, ErrUnauthorized)
+		return
+	}
+	// Validate and consume the one-time ticket before completing the WebSocket
+	// upgrade so unauthenticated clients cannot hold upgraded connections.
+	if err := t.svc.ConsumeTicket(r.Context(), token); err != nil {
+		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrBadRequest) {
+			writeProblem(w, ErrUnauthorized)
+			return
+		}
+		writeProblem(w, err)
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "telemetry stream closed") }()
+	ctx := conn.CloseRead(r.Context())
+	pollInterval := t.svc.StreamPollInterval()
+	ioTimeout := telemetryWSIOTimeout(pollInterval)
+
+	hasCursor := params.Cursor != nil
+	cursor := ""
+	if hasCursor {
+		cursor = *params.Cursor
+	}
+	sub, lastID, subscribed := t.subscribeWS(ctx, conn, hasCursor, cursor, ioTimeout)
+	if !subscribed {
+		return
+	}
+	defer sub.Unsubscribe()
+
+	t.streamLiveWS(ctx, conn, sub, lastID, pollInterval, ioTimeout)
+}
+
+func (t *transport) streamLiveWS(
+	ctx context.Context,
+	conn *websocket.Conn,
+	sub *eventSubscriber,
+	lastID string,
+	pollInterval time.Duration,
+	ioTimeout time.Duration,
+) {
+	ping := time.NewTicker(pollInterval)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg, open := <-sub.ch:
+			if !open {
+				if sub.dropped.Load() {
+					_ = conn.Close(websocket.StatusGoingAway, "slow consumer")
+				}
+				return
+			}
+			if msg.err != nil {
+				if ctx.Err() == nil {
+					_ = conn.Close(websocket.StatusInternalError, "event read failed")
+				}
+				return
+			}
+			if msg.event.ID != "" && lastID != "" && compareEventIDs(msg.event.ID, lastID) <= 0 {
+				continue
+			}
+			if err := writeTelemetryEvent(ctx, conn, msg.event, ioTimeout); err != nil {
+				_ = conn.CloseNow()
+				return
+			}
+			if msg.event.ID != "" {
+				lastID = msg.event.ID
+			}
+		case <-ping.C:
+			if err := pingTelemetryConn(ctx, conn, ioTimeout); err != nil {
+				_ = conn.CloseNow()
+				return
+			}
+		}
+	}
+}

@@ -122,6 +122,12 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["telemetry_max_filtered_event_scan_batches"] = 0 })); err == nil {
 		t.Fatal("zero telemetry max filtered event scan batches accepted")
 	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["telemetry_ring_capacity"] = 0 })); err == nil {
+		t.Fatal("zero telemetry ring capacity accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["telemetry_subscriber_queue_size"] = 0 })); err == nil {
+		t.Fatal("zero telemetry subscriber queue size accepted")
+	}
 	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["approval_required_actions"] = []string{"bad"} })); err == nil {
 		t.Fatal("invalid approval action accepted")
 	}
