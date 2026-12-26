@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -784,8 +786,10 @@ func TestMetaCommandErrorDiagnostics(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv(envMetaGateBin, exitBin)
-		if _, _, err := runCLI(t, []string{"meta", "status"}, ""); err == nil || err.Error() != "meta-gate exited with status 7" {
-			t.Fatalf("got %v; want status 7", err)
+		_, _, err := runCLI(t, []string{"meta", "status"}, "")
+		var exitErr *exitCodeError
+		if !errors.As(err, &exitErr) || exitErr.code != 7 || !exitErr.silent || err.Error() != "meta-gate exited with status 7" {
+			t.Fatalf("got %v (%#v); want silent exitCodeError with code 7", err, exitErr)
 		}
 
 		sigBin := filepath.Join(dir, "meta-sig")
@@ -793,9 +797,85 @@ func TestMetaCommandErrorDiagnostics(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv(envMetaGateBin, sigBin)
-		_, _, err := runCLI(t, []string{"meta", "status"}, "")
-		if err == nil || !strings.Contains(err.Error(), "meta-gate terminated:") || strings.Contains(err.Error(), "status -1") {
-			t.Fatalf("got %v; want signal termination diagnostic instead of status -1", err)
+		_, _, err = runCLI(t, []string{"meta", "status"}, "")
+		exitErr = nil
+		wantSigCode := 128 + int(syscall.SIGKILL)
+		if !errors.As(err, &exitErr) || exitErr.code != wantSigCode || exitErr.silent || !strings.Contains(err.Error(), "meta-gate terminated:") || strings.Contains(err.Error(), "status -1") {
+			t.Fatalf("got %v (%#v); want non-silent exitCodeError with code %d and signal termination diagnostic", err, exitErr, wantSigCode)
 		}
 	})
+}
+
+func TestHandleRunError(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantCode   int
+		wantStderr string
+	}{
+		{
+			name:       "nil error",
+			err:        nil,
+			wantCode:   0,
+			wantStderr: "",
+		},
+		{
+			name:       "silent exitCodeError suppresses stderr",
+			err:        &exitCodeError{code: 7, msg: "meta-gate exited with status 7", silent: true},
+			wantCode:   7,
+			wantStderr: "",
+		},
+		{
+			name:       "non-silent signal exitCodeError writes stderr",
+			err:        &exitCodeError{code: 137, msg: "meta-gate terminated: signal: killed", silent: false},
+			wantCode:   137,
+			wantStderr: "chef-cli: meta-gate terminated: signal: killed\n",
+		},
+		{
+			name:       "wrapped exitCodeError preserves code and silence",
+			err:        fmt.Errorf("wrapped: %w", &exitCodeError{code: 42, msg: "meta-gate exited with status 42", silent: true}),
+			wantCode:   42,
+			wantStderr: "",
+		},
+		{
+			name:       "zero exit code clamped to 1",
+			err:        &exitCodeError{code: 0, msg: "unexpected zero exit", silent: true},
+			wantCode:   1,
+			wantStderr: "",
+		},
+		{
+			name:       "negative exit code clamped to 1",
+			err:        &exitCodeError{code: -1, msg: "invalid negative exit", silent: false},
+			wantCode:   1,
+			wantStderr: "chef-cli: invalid negative exit\n",
+		},
+		{
+			name:       "ordinary CLI error exits 1 with stderr",
+			err:        errors.New("unknown command \"bogus\""),
+			wantCode:   1,
+			wantStderr: "chef-cli: unknown command \"bogus\"\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			gotCode := handleRunError(tc.err, &stderr)
+			if gotCode != tc.wantCode {
+				t.Errorf("handleRunError() code = %d; want %d", gotCode, tc.wantCode)
+			}
+			if stderr.String() != tc.wantStderr {
+				t.Errorf("handleRunError() stderr = %q; want %q", stderr.String(), tc.wantStderr)
+			}
+		})
+	}
+}
+
+func TestSignalExitCodeFallback(t *testing.T) {
+	if got := signalExitCode(nil); got != 1 {
+		t.Fatalf("signalExitCode(nil) = %d; want 1", got)
+	}
+	if got := signalExitCode(&exec.ExitError{}); got != 1 {
+		t.Fatalf("signalExitCode(empty ExitError) = %d; want 1", got)
+	}
 }
