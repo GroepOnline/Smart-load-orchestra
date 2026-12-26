@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/release"
+	gosync "github.com/GroepOnline/Smart-load-orchestra/tools/internal/sync"
 )
 
 func repoRoot(t *testing.T) string {
@@ -550,5 +552,235 @@ func TestSyncLinearNotionTimeoutBudget(t *testing.T) {
 	cacheVal, ok := withMap["cache"].(bool)
 	if !ok || cacheVal {
 		t.Errorf("sync Set up Go must set cache: false on ephemeral OCI runners, got %#v", withMap["cache"])
+	}
+}
+
+func TestSyncLinearNotionPRIsolationContract(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	doc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/sync-linear-notion.yml"))
+	jobs, _ := doc["jobs"].(map[string]any)
+	syncJob, _ := jobs["sync"].(map[string]any)
+	if syncJob == nil {
+		t.Fatal("sync-linear-notion.yml missing sync job")
+	}
+
+	// 1. Job-level fork guard.
+	jobIf, _ := syncJob["if"].(string)
+	if !strings.Contains(jobIf, "github.event_name != 'pull_request'") ||
+		!strings.Contains(jobIf, "github.event.pull_request.head.repo.full_name == github.repository") {
+		t.Errorf("sync job must enforce fork guard in if:, got %q", jobIf)
+	}
+
+	// 2. Runs on GitHub-hosted ubuntu-24.04 runner (never self-hosted OCI runners).
+	runsOn, _ := syncJob["runs-on"].(string)
+	if runsOn != "ubuntu-24.04" {
+		t.Errorf("sync job runs-on must be ubuntu-24.04, got %#v", syncJob["runs-on"])
+	}
+
+	// 3. No secrets at job-level env.
+	if jobEnv, ok := syncJob["env"].(map[string]any); ok {
+		for k, v := range jobEnv {
+			s, _ := v.(string)
+			if strings.Contains(s, "secrets.") || k == "LINEAR_API_KEY" || k == "LINEAR_ACCESS_KEY" || k == "NOTION_TOKEN" {
+				t.Errorf("sync job env must not declare secret %q=%q at job level", k, s)
+			}
+		}
+	}
+
+	// 4. Checkout pins default_branch with persist-credentials: false.
+	checkoutStep := workflowStepByName(t, syncJob, "Checkout repository")
+	checkoutWith, _ := checkoutStep["with"].(map[string]any)
+	if ref, _ := checkoutWith["ref"].(string); ref != "${{ github.event.repository.default_branch }}" {
+		t.Errorf("Checkout repository must pin ref to default_branch, got %#v", checkoutWith["ref"])
+	}
+	if persist, ok := checkoutWith["persist-credentials"].(bool); !ok || persist {
+		t.Errorf("Checkout repository must set persist-credentials: false, got %#v", checkoutWith["persist-credentials"])
+	}
+
+	// 5. Step-scoped secrets: LINEAR_API_KEY only on linear, NOTION_TOKEN + NOTION_SPEC_PAGE_ID only on notion,
+	//    zero secrets on all other steps.
+	steps, _ := syncJob["steps"].([]any)
+	for _, raw := range steps {
+		step, _ := raw.(map[string]any)
+		id, _ := step["id"].(string)
+		stepEnv, _ := step["env"].(map[string]any)
+		for k, v := range stepEnv {
+			s, _ := v.(string)
+			if strings.Contains(s, "secrets.") {
+				switch id {
+				case "linear":
+					if k != "LINEAR_API_KEY" {
+						t.Errorf("linear step may only receive LINEAR_API_KEY secret, got %q", k)
+					}
+				case "notion":
+					if k != "NOTION_TOKEN" {
+						t.Errorf("notion step may only receive NOTION_TOKEN secret, got %q", k)
+					}
+				default:
+					t.Errorf("step %q (%v) must not receive secret %q", id, step["name"], k)
+				}
+			}
+		}
+	}
+
+	linearStep := workflowStepByID(t, syncJob, "linear")
+	linearEnv, _ := linearStep["env"].(map[string]any)
+	if got, _ := linearEnv["LINEAR_API_KEY"].(string); got != "${{ secrets.LINEAR_ACCESS_KEY || secrets.LINEAR_API_KEY }}" {
+		t.Errorf("linear step must scope LINEAR_API_KEY to secrets.LINEAR_ACCESS_KEY (with LINEAR_API_KEY fallback), got %#v", linearEnv["LINEAR_API_KEY"])
+	}
+	if linearIf, _ := linearStep["if"].(string); !strings.Contains(linearIf, "github.run_attempt == 1") {
+		t.Errorf("linear step must preserve rerun guard github.run_attempt == 1, got %q", linearIf)
+	}
+	if linearRun, _ := linearStep["run"].(string); !strings.Contains(linearRun, "LINEAR_API_KEY") {
+		t.Errorf("linear step run script must guard against empty LINEAR_API_KEY, got %q", linearRun)
+	}
+
+	notionStep := workflowStepByID(t, syncJob, "notion")
+	notionEnv, _ := notionStep["env"].(map[string]any)
+	if got, _ := notionEnv["NOTION_TOKEN"].(string); got != "${{ secrets.NOTION_TOKEN }}" {
+		t.Errorf("notion step must scope NOTION_TOKEN, got %#v", notionEnv["NOTION_TOKEN"])
+	}
+	if got, _ := notionEnv["NOTION_SPEC_PAGE_ID"].(string); !strings.Contains(got, "vars.NOTION_SPEC_PAGE_ID") {
+		t.Errorf("notion step must scope NOTION_SPEC_PAGE_ID, got %#v", notionEnv["NOTION_SPEC_PAGE_ID"])
+	}
+	if notionIf, _ := notionStep["if"].(string); !strings.Contains(notionIf, "github.run_attempt == 1") {
+		t.Errorf("notion step must preserve rerun guard github.run_attempt == 1, got %q", notionIf)
+	}
+	if notionRun, _ := notionStep["run"].(string); !strings.Contains(notionRun, "NOTION_TOKEN") {
+		t.Errorf("notion step run script must guard against empty NOTION_TOKEN, got %q", notionRun)
+	}
+
+	// Verify report step still runs always() with zero secrets.
+	reportStep := workflowStepByID(t, syncJob, "report")
+	if reportIf, _ := reportStep["if"].(string); reportIf != "always()" {
+		t.Errorf("report step must preserve if: always(), got %q", reportIf)
+	}
+}
+
+func TestSyncLinearNotionMissingCredentialsReportedAsSkipped(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	doc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/sync-linear-notion.yml"))
+	jobs, _ := doc["jobs"].(map[string]any)
+	syncJob, _ := jobs["sync"].(map[string]any)
+	if syncJob == nil {
+		t.Fatal("sync-linear-notion.yml missing sync job")
+	}
+
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubTool := filepath.Join(binDir, "slo-tool")
+	if err := os.WriteFile(stubTool, []byte("#!/usr/bin/env bash\necho 'slo-tool should not be invoked when credentials are missing' >&2\nexit 99\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		stepID     string
+		secretEnv  string
+		wantLogSub string
+	}{
+		{stepID: "linear", secretEnv: "LINEAR_API_KEY", wantLogSub: "LINEAR_API_KEY is not configured"},
+		{stepID: "notion", secretEnv: "NOTION_TOKEN", wantLogSub: "NOTION_TOKEN is not configured"},
+	} {
+		step := workflowStepByID(t, syncJob, tc.stepID)
+		runScript, _ := step["run"].(string)
+		ghOut := filepath.Join(tmp, tc.stepID+"_output")
+		if err := os.WriteFile(ghOut, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", runScript)
+		cmd.Env = []string{
+			"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"RUNNER_TEMP=" + tmp,
+			"GITHUB_OUTPUT=" + ghOut,
+			tc.secretEnv + "=",
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s step with empty %s failed: %v\n%s", tc.stepID, tc.secretEnv, err, out)
+		}
+		if !strings.Contains(string(out), tc.wantLogSub) {
+			t.Errorf("%s step output missing %q: %s", tc.stepID, tc.wantLogSub, out)
+		}
+		rawOut, err := os.ReadFile(ghOut)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(rawOut), "skipped=true") {
+			t.Errorf("%s step must write skipped=true to GITHUB_OUTPUT when %s is unset, got %q", tc.stepID, tc.secretEnv, string(rawOut))
+		}
+	}
+
+	reportStep := workflowStepByID(t, syncJob, "report")
+	reportEnv, _ := reportStep["env"].(map[string]any)
+	for _, tc := range []struct {
+		envKey string
+		want   string
+	}{
+		{"LINEAR_OUTCOME", "${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.outcome }}"},
+		{"LINEAR_CONCLUSION", "${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.conclusion }}"},
+		{"NOTION_OUTCOME", "${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.outcome }}"},
+		{"NOTION_CONCLUSION", "${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.conclusion }}"},
+	} {
+		if got, _ := reportEnv[tc.envKey].(string); got != tc.want {
+			t.Errorf("report step env %s = %q, want %q", tc.envKey, got, tc.want)
+		}
+	}
+
+	summaryPath := filepath.Join(tmp, "summary.md")
+	var stderr bytes.Buffer
+	rc := gosync.RunReport(gosync.ReportConfig{
+		MetaOutcome:      "success",
+		MetaConclusion:   "success",
+		LinearOutcome:    "skipped",
+		LinearConclusion: "skipped",
+		NotionOutcome:    "skipped",
+		NotionConclusion: "skipped",
+		RunAttempt:       "1",
+		StepSummary:      summaryPath,
+	}, &stderr)
+	if rc != 0 {
+		t.Fatalf("RunReport with skipped outcomes rc=%d stderr=%s", rc, stderr.String())
+	}
+	rawSummary, err := os.ReadFile(summaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary := string(rawSummary)
+	for _, want := range []string{
+		"- Linear: overgeslagen (geen 1GR-ids of geen LINEAR_API_KEY)",
+		"- Notion: overgeslagen (geen merge/push of geen NOTION_TOKEN)",
+	} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("summary missing %q:\n%s", want, summary)
+		}
+	}
+	for _, forbidden := range []string{"- Linear: gelukt", "- Notion: gelukt"} {
+		if strings.Contains(summary, forbidden) {
+			t.Errorf("summary must not report %q when credentials are missing:\n%s", forbidden, summary)
+		}
+	}
+}
+
+func TestHygieneWorkflowUsesHostedRunner(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	doc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/hygiene.yml"))
+	jobs, _ := doc["jobs"].(map[string]any)
+	hygieneJob, _ := jobs["hygiene"].(map[string]any)
+	if hygieneJob == nil {
+		t.Fatal("hygiene.yml missing hygiene job")
+	}
+
+	runsOn, ok := hygieneJob["runs-on"].(string)
+	if !ok {
+		t.Fatalf("hygiene job runs-on must be a string, got %T (%#v)", hygieneJob["runs-on"], hygieneJob["runs-on"])
+	}
+	if runsOn != "ubuntu-24.04" {
+		t.Errorf("hygiene job runs-on = %q, want hosted ubuntu-24.04 for every event (fork and same-repo PRs)", runsOn)
 	}
 }
