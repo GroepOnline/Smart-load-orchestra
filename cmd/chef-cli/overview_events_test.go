@@ -363,6 +363,31 @@ func TestEventsFollowSSEReconnectAndComments(t *testing.T) {
 	}
 }
 
+type signalBuffer struct {
+	mu     sync.Mutex
+	buf    bytes.Buffer
+	needle string
+	ready  chan struct{}
+	once   sync.Once
+}
+
+func (b *signalBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	n, err := b.buf.Write(p)
+	matched := strings.Contains(b.buf.String(), b.needle)
+	b.mu.Unlock()
+	if matched {
+		b.once.Do(func() { close(b.ready) })
+	}
+	return n, err
+}
+
+func (b *signalBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 	isolateEnv(t)
 	largePayload := strings.Repeat("a", 80*1024)
@@ -370,7 +395,6 @@ func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 	ev.Data["blob"] = largePayload
 	raw, _ := json.Marshal(ev)
 
-	delivered := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -378,29 +402,27 @@ func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
 		}
-		select {
-		case <-delivered:
-		default:
-			close(delivered)
-		}
 		<-r.Context().Done()
 	}))
 	defer server.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	var stdout, stderr bytes.Buffer
+	stdout := &signalBuffer{
+		needle: "job_big\n",
+		ready:  make(chan struct{}),
+	}
+	var stderr bytes.Buffer
 	done := make(chan error, 1)
 	go func() {
-		done <- eventsCmd(ctx, []string{"--endpoint", server.URL, "--follow"}, strings.NewReader(""), &stdout, &stderr)
+		done <- eventsCmd(ctx, []string{"--endpoint", server.URL, "--follow"}, strings.NewReader(""), stdout, &stderr)
 	}()
 
 	select {
-	case <-delivered:
-		time.Sleep(25 * time.Millisecond)
+	case <-stdout.ready:
 		cancel()
-	case <-time.After(3 * time.Second):
+	case <-time.After(5 * time.Second):
 		cancel()
-		t.Fatal("timed out waiting for SSE event delivery")
+		t.Fatal("timed out waiting for SSE event output")
 	}
 
 	select {
@@ -408,7 +430,7 @@ func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 		if err != nil {
 			t.Fatalf("events --follow on SIGINT returned %v; want nil", err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("events --follow did not exit after context cancel")
 	}
 	out := stdout.String()

@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "158c8b0c3ff3d6d3344c3d63f0b80bf198fcde8a",
   "base_tree_sha": "013f8d6bd58e2235baddd0114b7299f44c57d7d8",
-  "diff_digest_sha256": "418a16a2dc290f9e5551b6cb4b9d45755e6b2f57e6be10c3960af482f147cd01",
+  "diff_digest_sha256": "d0aab8437dd61d77c0c9d9eeb4577c008517f222d3e0b9030b1ba1a457696e00",
   "checks": [
     "verify-gate"
   ],
@@ -46,6 +46,11 @@
       "path": "cmd/chef-bridge/workflow_binding_toolchains.go",
       "status": "M",
       "sha256": "a8d502b925c9838d2594704fa1dcd2329128ab6f6c6dc33955e60adf0ae2fb63"
+    },
+    {
+      "path": "cmd/chef-cli/overview_events_test.go",
+      "status": "M",
+      "sha256": "3dbe3dc7159db81357d087638a13605b6aa49e7f3ef33a2ed47f9aae5f9bff1e"
     },
     {
       "path": "cmd/chef-server/config.go",
