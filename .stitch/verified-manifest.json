@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7a1a6c71fcb0f99eeaeff0df7f6af1d0ee1cdfb2",
-  "base_tree_sha": "18fa8ee041694a0b49ea8a71eb2b1f5ab54fa14e",
-  "diff_digest_sha256": "b9d30a7bc21640df27262d7582f22d46741aa449717562b98ee66cd2c119f831",
+  "base_sha": "bcb90d90330b9aebdf4ebcdfdb93007fa0f5912a",
+  "base_tree_sha": "b260240a98f2fee9429b69e1f3143632da1cfbd1",
+  "diff_digest_sha256": "36b036e9ea392aee6b480329502fa1aeae653029643e3e6559ca080d8622bb03",
   "checks": [
     "go-build",
     "go-vet",
@@ -426,7 +426,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "c23fbeb90f8a84549f8c5bd3271f828229e103c9b54f9e6c064763d809bc583c"
+      "sha256": "04b487db6d727e604824b7e93d21fb6b09e06d3286cc2cd14ca510a519d483c9"
     },
     {
       "path": "tools/check-file-budgets/main_test.go",
