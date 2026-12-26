@@ -43,10 +43,11 @@ type fakeExclusiveLeaseClient struct {
 	fence      int64
 	revision   int64
 	expiry     time.Time
-	// renewHold makes a renewal block until its context ends and report that
-	// context error, so a shutdown-aborted renewal is observable in tests.
+	// renewHold makes a renewal block until renewUnblock closes or its context
+	// ends, so in-flight renewal timing and errors are observable in tests.
 	renewHold    bool
 	renewStarted chan struct{}
+	renewUnblock <-chan struct{}
 }
 
 func (f *fakeExclusiveLeaseClient) AcquireExclusiveLease(_ context.Context, key, holderID string, ttlMS int64) (domain.ExclusiveLease, string, error) {
@@ -72,11 +73,8 @@ func (f *fakeExclusiveLeaseClient) AcquireExclusiveLease(_ context.Context, key,
 func (f *fakeExclusiveLeaseClient) RenewExclusiveLease(ctx context.Context, id string, ttlMS int64, etag string) (domain.ExclusiveLease, string, error) {
 	f.mu.Lock()
 	f.renews = append(f.renews, fakeLeaseRenewRequest{id: id, ttlMS: ttlMS, etag: etag})
-	renewErr, hold, started := f.renewErr, f.renewHold, f.renewStarted
+	renewErr, hold, started, unblock := f.renewErr, f.renewHold, f.renewStarted, f.renewUnblock
 	f.mu.Unlock()
-	if renewErr != nil {
-		return domain.ExclusiveLease{}, "", renewErr
-	}
 	if hold {
 		if started != nil {
 			select {
@@ -84,10 +82,14 @@ func (f *fakeExclusiveLeaseClient) RenewExclusiveLease(ctx context.Context, id s
 			default:
 			}
 		}
-		if done := ctx.Done(); done != nil {
-			<-done
+		select {
+		case <-unblock:
+		case <-ctx.Done():
 			return domain.ExclusiveLease{}, "", ctx.Err()
 		}
+	}
+	if renewErr != nil {
+		return domain.ExclusiveLease{}, "", renewErr
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -206,7 +208,7 @@ func TestSingletonLeaseRunReleasesAfterSuccessfulWorkload(t *testing.T) {
 	}
 }
 
-func TestSingletonLeaseRunIgnoresRenewalAbortedByShutdown(t *testing.T) {
+func TestSingletonLeaseRunReportsBlockedRenewalTimeoutOnShutdown(t *testing.T) {
 	cfg := testLeaseConfig()
 	cfg.RenewInterval = time.Millisecond
 	client := &fakeExclusiveLeaseClient{renewHold: true, renewStarted: make(chan struct{}, 1)}
@@ -214,14 +216,94 @@ func TestSingletonLeaseRunIgnoresRenewalAbortedByShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := guard.Run(context.Background(), func(context.Context) error {
-		<-client.renewStarted
-		return nil
-	}); err != nil {
-		t.Fatalf("renewal aborted by shutdown reported as failure: %v", err)
+	err = guard.Run(context.Background(), func(context.Context) error {
+		select {
+		case <-client.renewStarted:
+			return nil
+		case <-time.After(5 * time.Second):
+			return context.DeadlineExceeded
+		}
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("blocked renewal timeout during shutdown err=%v, want context.DeadlineExceeded", err)
 	}
 	if len(client.releases) != 1 || client.releases[0].etag != `"rev-1"` {
 		t.Fatalf("releases=%#v", client.releases)
+	}
+}
+
+func TestSingletonLeaseRunPropagatesRenewalErrorAfterShutdownStarts(t *testing.T) {
+	cfg := testLeaseConfig()
+	cfg.TTL = 2 * time.Second
+	cfg.RenewInterval = 5 * time.Millisecond
+	lostErr := errors.New("lease lost")
+	unblock := make(chan struct{})
+	var unblockOnce sync.Once
+	defer unblockOnce.Do(func() { close(unblock) })
+	client := &fakeExclusiveLeaseClient{
+		renewErr:     lostErr,
+		renewHold:    true,
+		renewStarted: make(chan struct{}, 1),
+		renewUnblock: unblock,
+	}
+	guard, err := AcquireSingletonLease(context.Background(), client, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = guard.Run(context.Background(), func(runCtx context.Context) error {
+		select {
+		case <-client.renewStarted:
+		case <-time.After(5 * time.Second):
+			return context.DeadlineExceeded
+		}
+		go func() {
+			select {
+			case <-runCtx.Done():
+			case <-time.After(5 * time.Second):
+			}
+			unblockOnce.Do(func() { close(unblock) })
+		}()
+		return nil
+	})
+	if !errors.Is(err, lostErr) {
+		t.Fatalf("renewal error after shutdown started err=%v, want %v", err, lostErr)
+	}
+	if len(client.releases) != 1 || client.releases[0].etag != `"rev-1"` {
+		t.Fatalf("releases=%#v", client.releases)
+	}
+}
+
+func TestSingletonLeaseRunBoundsRenewalAttemptByRemainingLeaseValidity(t *testing.T) {
+	cfg := testLeaseConfig()
+	cfg.TTL = time.Second
+	cfg.RenewInterval = 5 * time.Millisecond
+	client := &fakeExclusiveLeaseClient{renewHold: true, renewStarted: make(chan struct{}, 1)}
+	guard, err := AcquireSingletonLease(context.Background(), client, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard.mu.Lock()
+	guard.lease.ExpiresAt = time.Now().UTC().Add(25 * time.Millisecond)
+	guard.mu.Unlock()
+
+	parentCtx, parentCancel := context.WithTimeout(context.Background(), time.Second)
+	defer parentCancel()
+
+	start := time.Now()
+	err = guard.Run(parentCtx, func(runCtx context.Context) error {
+		select {
+		case <-runCtx.Done():
+			return runCtx.Err()
+		case <-time.After(5 * time.Second):
+			return errors.New("timed out waiting for runCtx cancellation")
+		}
+	})
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err=%v, want context.DeadlineExceeded", err)
+	}
+	if elapsed >= 400*time.Millisecond {
+		t.Fatalf("stalled renewal waited %v instead of bounding by remaining lease validity", elapsed)
 	}
 }
 
@@ -362,9 +444,10 @@ func TestSingletonLeaseRunWaitsForInFlightRenewalETagOnShutdown(t *testing.T) {
 			expectedETag := fmt.Sprintf(`"rev-%d"`, revision)
 			gotETag := r.Header.Get("If-Match")
 			if gotETag != expectedETag {
+				rev := revision
 				mu.Unlock()
 				w.WriteHeader(http.StatusPreconditionFailed)
-				_, _ = fmt.Fprintf(w, `{"title":"Precondition Failed","status":412,"detail":"revision mismatch: expected %d","code":"ERR_PRECONDITION_FAILED"}`, revision)
+				_, _ = fmt.Fprintf(w, `{"title":"Precondition Failed","status":412,"detail":"revision mismatch: expected %d","code":"ERR_PRECONDITION_FAILED"}`, rev)
 				return
 			}
 			revision++
@@ -424,11 +507,18 @@ func TestSingletonLeaseRunWaitsForInFlightRenewalETagOnShutdown(t *testing.T) {
 	}
 
 	err = guard.Run(context.Background(), func(runCtx context.Context) error {
-		<-renewCommitted
-		// Unblock the HTTP renewal response only after Run has entered
-		// shutdown and cancelled runCtx.
+		select {
+		case <-renewCommitted:
+		case <-time.After(5 * time.Second):
+			return context.DeadlineExceeded
+		}
+		// Unblock the HTTP renewal response on shutdown, with a timeout to avoid
+		// hanging if runCtx is not cancelled.
 		go func() {
-			<-runCtx.Done()
+			select {
+			case <-runCtx.Done():
+			case <-time.After(5 * time.Second):
+			}
 			responseOnce.Do(func() { close(allowRenewResponse) })
 		}()
 		return nil
@@ -461,10 +551,18 @@ func TestSingletonLeaseRunParentCancellationAbortsInFlightRenewalPromptly(t *tes
 
 	start := time.Now()
 	err = guard.Run(parentCtx, func(runCtx context.Context) error {
-		<-client.renewStarted
+		select {
+		case <-client.renewStarted:
+		case <-time.After(5 * time.Second):
+			return context.DeadlineExceeded
+		}
 		parentCancel()
-		<-runCtx.Done()
-		return runCtx.Err()
+		select {
+		case <-runCtx.Done():
+			return runCtx.Err()
+		case <-time.After(5 * time.Second):
+			return context.DeadlineExceeded
+		}
 	})
 	elapsed := time.Since(start)
 	if !errors.Is(err, context.Canceled) {
