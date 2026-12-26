@@ -283,7 +283,7 @@ func TestApprovalSecondaryIndexesE2ELifecycleAndCrashRecoveryReplay(t *testing.T
 	}
 
 	// ListApprovals still returns remaining historical records intact (a2 and a3).
-	page, err := env.svc.ListApprovals(ctx, "", 10)
+	page, err := env.svc.ListApprovals(ctx, control.ApprovalListFilter{}, "", 10)
 	if err != nil || len(page.Items) != 2 {
 		t.Fatalf("ListApprovals len=%d err=%v, want 2", len(page.Items), err)
 	}
