@@ -175,3 +175,61 @@ func parseReceiptSubjectFlag(spec string) (release.TargetSourceReceiptSubject, e
 		Digest: map[string]string{"sha256": hexDigest},
 	}, nil
 }
+
+func runWriteM4StagingHandoff(args []string, stderr io.Writer) int {
+	fs := newFlagSet("write-m4-staging-handoff", stderr)
+	output := fs.String("output", "", "Destination JSON file path for the M4 staging handoff artifact")
+	repo := fs.String("repo", "", "GitHub repository in owner/repo format")
+	tag := fs.String("tag", "", "Immutable release tag (e.g. v0.20.0-m4)")
+	version := fs.String("version", "", "Release SemVer without leading v")
+	owner := fs.String("owner", "", "Lowercase GHCR repository owner")
+	imageVersion := fs.String("image-version", "", "OCI image version tag without v prefix (defaults to version with + replaced by _)")
+	sourceSHA := fs.String("source-sha", "", "Expected peeled 40-hex source commit SHA bound in SLSA provenance")
+	ociImage := fs.String("oci-image", "", "Published OCI image name (e.g. ghcr.io/<owner>/chef-relay)")
+	expectedOCIDigest := fs.String("expected-oci-digest", "", "Upstream publish-oci-image sha256:<hex> digest to compare against GHCR tags")
+	provenanceMode := fs.String("provenance-mode", "immutable-tag-ref", "Provenance mode (immutable-tag-ref or legacy-default-branch-receipt)")
+	handoffRunID := fs.String("handoff-run-id", "", "GitHub Actions run ID emitting this handoff artifact")
+	handoffRunAttempt := fs.String("handoff-run-attempt", "", "GitHub Actions run attempt emitting this handoff artifact")
+	signerWorkflow := fs.String("signer-workflow", "", "Expected signer workflow in owner/repo/.github/workflows/<file> format")
+	allowLegacyReceipt := fs.Bool("allow-legacy-receipt", false, "Allow signed default-branch target-source receipt fallback for ineligible legacy tags")
+	legacyReceipts := fs.StringSlice("legacy-receipt", nil, "Path(s) to signed legacy target-source receipt JSON file(s)")
+	apiURL := fs.String("api-url", "", "Optional GitHub API base URL override")
+	ghcrBaseURL := fs.String("ghcr-base-url", "", "Optional GHCR base URL override")
+	trustedRoot := fs.String("trusted-root", "", "Optional path to Sigstore trusted_root.json or PEM root bundle")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	imgVer := strings.TrimSpace(*imageVersion)
+	if imgVer == "" {
+		imgVer = strings.ReplaceAll(*version, "+", "_")
+	}
+	token := os.Getenv("GH_TOKEN")
+	if token == "" {
+		token = os.Getenv("GITHUB_TOKEN")
+	}
+	cfg := release.M4StagingHandoffConfig{
+		Attestation: release.AttestationConfig{
+			Repo:               *repo,
+			Tag:                *tag,
+			Owner:              *owner,
+			ImageVersion:       imgVer,
+			SourceSHA:          *sourceSHA,
+			AllowLegacyReceipt: *allowLegacyReceipt,
+			LegacyReceiptFiles: *legacyReceipts,
+			SignerWorkflow:     *signerWorkflow,
+			TrustedRootFile:    *trustedRoot,
+			Actor:              os.Getenv("GITHUB_ACTOR"),
+			Token:              token,
+			APIBaseURL:         *apiURL,
+			GHCRBaseURL:        *ghcrBaseURL,
+		},
+		Version:           *version,
+		OCIImage:          *ociImage,
+		ExpectedOCIDigest: *expectedOCIDigest,
+		ProvenanceMode:    *provenanceMode,
+		HandoffRunID:      *handoffRunID,
+		HandoffRunAttempt: *handoffRunAttempt,
+		OutputPath:        *output,
+	}
+	return release.VerifyAndWriteM4StagingHandoff(context.Background(), cfg, stderr)
+}

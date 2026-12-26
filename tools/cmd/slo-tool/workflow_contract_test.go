@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -225,14 +224,50 @@ func TestOCIPublishStepWithStubbedDocker(t *testing.T) {
 	root := repoRoot(t)
 	sloToolBin := buildSloToolBinary(t)
 	releaseDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/release.yml"))
-	publishStep := workflowStepByID(
-		t,
-		releaseDoc["jobs"].(map[string]any)["publish-oci-image"].(map[string]any),
-		"oci_publish",
-	)
+	publishJob := releaseDoc["jobs"].(map[string]any)["publish-oci-image"].(map[string]any)
+	publishStep := workflowStepByID(t, publishJob, "oci_publish")
 	runScript := publishStep["run"].(string)
 
-	runOCI := func(version string, behavior map[string]map[string]any) (int, string, [][]string, map[string]string) {
+	// Verify workflow contract: no oci_attest_check/needs_attestation path; only attest & write legacy receipt when built == 'true'.
+	for _, rawStep := range publishJob["steps"].([]any) {
+		step := rawStep.(map[string]any)
+		if step["id"] == "oci_attest_check" {
+			t.Fatal("publish-oci-image must not have oci_attest_check/needs_attestation step")
+		}
+		if run, ok := step["run"].(string); ok && strings.Contains(run, "needs_attestation=true") {
+			t.Fatalf("publish-oci-image step %v must not set needs_attestation=true", step["name"])
+		}
+	}
+	attestStep := workflowStepByName(t, publishJob, "Attest chef-relay OCI image")
+	if attestStep["if"] != "steps.oci_publish.outputs.built == 'true'" {
+		t.Fatalf("Attest chef-relay OCI image if=%v, want built == 'true' only", attestStep["if"])
+	}
+	for _, stepName := range []string{
+		"Write legacy OCI target-source receipt",
+		"Attest legacy OCI target-source receipt",
+		"Upload legacy OCI target-source receipt",
+	} {
+		step := workflowStepByName(t, publishJob, stepName)
+		ifCond, _ := step["if"].(string)
+		if !strings.Contains(ifCond, "steps.oci_publish.outputs.built == 'true'") {
+			t.Fatalf("%s must require built == 'true', got if=%q", stepName, ifCond)
+		}
+	}
+	stageJob := releaseDoc["jobs"].(map[string]any)["stage-m4-release"].(map[string]any)
+	stageStep := workflowStepByName(t, stageJob, "Verify published M4 release and emit staging handoff")
+	stageRun := stageStep["run"].(string)
+	for _, want := range []string{
+		`slo-tool write-m4-staging-handoff`,
+		`--expected-oci-digest "$OCI_DIGEST"`,
+		`--handoff-run-id "$RUN_ID"`,
+		`--handoff-run-attempt "$RUN_ATTEMPT"`,
+	} {
+		if !strings.Contains(stageRun, want) {
+			t.Errorf("stage-m4-release missing %q", want)
+		}
+	}
+
+	runOCI := func(version string, attestRC string, behavior map[string]map[string]any) (int, string, []string, map[string]string) {
 		t.Helper()
 		tmp := t.TempDir()
 		repoDir := filepath.Join(tmp, "repo")
@@ -268,16 +303,18 @@ func TestOCIPublishStepWithStubbedDocker(t *testing.T) {
 		if err := os.MkdirAll(binDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(sloToolBin, filepath.Join(binDir, "slo-tool")); err != nil {
-			t.Fatal(err)
-		}
+		callsLog := filepath.Join(tmp, "events.log")
+		// Shim slo-tool so check-attestations is deterministic while other subcommands run the real binary.
+		sloShim := `#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "check-attestations" ]; then
+  printf 'slo-tool %s\n' "$*" >> "$DOCKER_CALLS_LOG"
+  exit "${STUB_ATTEST_RC:-0}"
+fi
+exec "$REAL_SLO_TOOL" "$@"
+`
+		writeExecutableFile(t, filepath.Join(binDir, "slo-tool"), []byte(sloShim))
 
-		callsLog := filepath.Join(tmp, "docker-calls.jsonl")
-		behaviorFile := filepath.Join(tmp, "inspect-behavior.json")
-		behaviorBytes, _ := json.Marshal(behavior)
-		if err := os.WriteFile(behaviorFile, behaviorBytes, 0o644); err != nil {
-			t.Fatal(err)
-		}
 		runnerTemp := filepath.Join(tmp, "runner-temp")
 		if err := os.MkdirAll(runnerTemp, 0o755); err != nil {
 			t.Fatal(err)
@@ -287,9 +324,22 @@ func TestOCIPublishStepWithStubbedDocker(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// Encode per-ref behavior as lines: ref|rc|digest|stderr
+		var lines []string
+		for ref, spec := range behavior {
+			rcInt, _ := spec["rc"].(int)
+			digest, _ := spec["digest"].(string)
+			stderrMsg, _ := spec["stderr"].(string)
+			lines = append(lines, ref+"|"+strings.TrimSpace(string(rune('0'+rcInt)))+"|"+digest+"|"+stderrMsg)
+		}
+		behaviorFile := filepath.Join(tmp, "inspect-behavior.txt")
+		if err := os.WriteFile(behaviorFile, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
 		dockerStub := `#!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$*" >> "$DOCKER_CALLS_LOG"
+printf 'docker %s\n' "$*" >> "$DOCKER_CALLS_LOG"
 case "${1:-} ${2:-} ${3:-}" in
   "login ghcr.io "*|"logout ghcr.io "*) cat >/dev/null; exit 0 ;;
   "buildx inspect "*) exit 1 ;;
@@ -297,15 +347,20 @@ case "${1:-} ${2:-} ${3:-}" in
   "buildx imagetools create") exit 0 ;;
   "buildx imagetools inspect")
     ref="$4"
-    entry="$(grep -F "\"$ref\"" "$DOCKER_INSPECT_BEHAVIOR" || true)"
-    case "$ref" in
-      *"$FAIL_REF_1"*) echo "$FAIL_ERR_1" >&2; exit 1 ;;
-      *"$FAIL_REF_2"*) echo "$FAIL_ERR_2" >&2; exit 1 ;;
-    esac
-    if [[ "$*" == *"--format"* ]]; then
-      printf '"%s"\n' "$EXISTING_DIGEST"
-    fi
-    exit 0
+    while IFS='|' read -r b_ref b_rc b_digest b_err; do
+      if [ "$b_ref" = "$ref" ]; then
+        if [ "$b_rc" != "0" ]; then
+          echo "$b_err" >&2
+          exit "$b_rc"
+        fi
+        if [[ "$*" == *"--format"* ]]; then
+          printf '"%s"\n' "$b_digest"
+        fi
+        exit 0
+      fi
+    done < "$DOCKER_INSPECT_BEHAVIOR"
+    echo "manifest unknown" >&2
+    exit 1
     ;;
   "buildx build "*)
     while (( $# )); do
@@ -321,41 +376,19 @@ case "${1:-} ${2:-} ${3:-}" in
 esac
 exit 99
 `
-		stubPath := filepath.Join(binDir, "docker")
-		writeExecutableFile(t, stubPath, []byte(dockerStub))
-
-		failRef1, failErr1 := "NONE_MATCH_1", ""
-		failRef2, failErr2 := "NONE_MATCH_2", ""
-		existingDigest := ""
-		idx := 0
-		for ref, spec := range behavior {
-			if rc, _ := spec["rc"].(int); rc != 0 {
-				if idx == 0 {
-					failRef1 = ref
-					failErr1, _ = spec["stderr"].(string)
-				} else {
-					failRef2 = ref
-					failErr2, _ = spec["stderr"].(string)
-				}
-				idx++
-			} else if d, ok := spec["digest"].(string); ok {
-				existingDigest = d
-			}
-		}
+		writeExecutableFile(t, filepath.Join(binDir, "docker"), []byte(dockerStub))
 
 		cmd := exec.Command("bash", "-euo", "pipefail", "-c", runScript)
 		cmd.Dir = repoDir
 		cmd.Env = append(os.Environ(),
 			"PATH="+binDir+":"+os.Getenv("PATH"),
+			"REAL_SLO_TOOL="+sloToolBin,
+			"STUB_ATTEST_RC="+attestRC,
 			"DOCKER_CALLS_LOG="+callsLog,
 			"DOCKER_INSPECT_BEHAVIOR="+behaviorFile,
-			"FAIL_REF_1="+failRef1,
-			"FAIL_ERR_1="+failErr1,
-			"FAIL_REF_2="+failRef2,
-			"FAIL_ERR_2="+failErr2,
-			"EXISTING_DIGEST="+existingDigest,
 			"RUNNER_TEMP="+runnerTemp,
 			"GITHUB_OUTPUT="+githubOutput,
+			"GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra",
 			"GITHUB_RUN_ID=42",
 			"GITHUB_RUN_ATTEMPT=1",
 			"GH_TOKEN=stub-token",
@@ -374,11 +407,11 @@ exit 99
 				t.Fatal(err)
 			}
 		}
-		var calls [][]string
+		var calls []string
 		if raw, err := os.ReadFile(callsLog); err == nil {
 			for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 				if line != "" {
-					calls = append(calls, strings.Fields(line))
+					calls = append(calls, line)
 				}
 			}
 		}
@@ -393,35 +426,80 @@ exit 99
 		return rc, string(out), calls, outputs
 	}
 
+	hasCallContaining := func(calls []string, needle string) bool {
+		for _, c := range calls {
+			if strings.Contains(c, needle) {
+				return true
+			}
+		}
+		return false
+	}
+
 	image := "ghcr.io/groeponline/chef-relay"
 	existingDigest := "sha256:existing00000000000000000000000000000000000000000000000000000000"
+	conflictingDigest := "sha256:conflict00000000000000000000000000000000000000000000000000000000"
 
-	// Fresh build -> built=true
-	rc, out, _, outputs := runOCI("1.2.3", map[string]map[string]any{
+	// 1. Fresh build -> built=true.
+	rc, out, calls, outputs := runOCI("1.2.3", "0", map[string]map[string]any{
 		image + ":1.2.3":  {"rc": 1, "stderr": "ERROR: manifest unknown"},
 		image + ":v1.2.3": {"rc": 1, "stderr": "ERROR: 404 Not Found"},
 	})
-	if rc != 0 || outputs["built"] != "true" || !strings.HasPrefix(outputs["image_digest"], "sha256:freshbuild") {
+	if rc != 0 || outputs["built"] != "true" || !strings.HasPrefix(outputs["image_digest"], "sha256:freshbuild") || !hasCallContaining(calls, "docker buildx build") {
 		t.Fatalf("fresh build failed: rc=%d outputs=%v out=%s", rc, outputs, out)
 	}
 
-	// Full reuse -> built=false
-	rc, out, _, outputs = runOCI("1.2.3", map[string]map[string]any{
+	// 2. Trusted existing image reused without resign or rebuild.
+	rc, out, calls, outputs = runOCI("1.2.3", "0", map[string]map[string]any{
 		image + ":1.2.3":  {"rc": 0, "digest": existingDigest},
 		image + ":v1.2.3": {"rc": 0, "digest": existingDigest},
 		image + ":latest": {"rc": 0, "digest": existingDigest},
 	})
 	if rc != 0 || outputs["built"] != "false" || outputs["image_digest"] != existingDigest {
-		t.Fatalf("reuse failed: rc=%d outputs=%v out=%s", rc, outputs, out)
+		t.Fatalf("trusted reuse failed: rc=%d outputs=%v out=%s", rc, outputs, out)
+	}
+	if hasCallContaining(calls, "docker buildx build") || hasCallContaining(calls, "docker buildx imagetools create") {
+		t.Fatalf("trusted reuse must not rebuild or rewrite tags: calls=%v", calls)
+	}
+	if !hasCallContaining(calls, "slo-tool check-attestations") {
+		t.Fatalf("trusted reuse must verify original producer proof: calls=%v", calls)
 	}
 
-	// Transient 503 fails closed.
-	rc, out, _, outputs = runOCI("1.2.3", map[string]map[string]any{
+	// 3. Absent/conflicting evidence (checker exit 1) holds with ZERO registry writes and ZERO outputs.
+	rc, out, calls, outputs = runOCI("1.2.3", "1", map[string]map[string]any{
+		image + ":1.2.3":  {"rc": 0, "digest": existingDigest},
+		image + ":v1.2.3": {"rc": 1, "stderr": "ERROR: 404 Not Found"},
+		image + ":latest": {"rc": 1, "stderr": "ERROR: 404 Not Found"},
+	})
+	if rc == 0 || len(outputs) != 0 {
+		t.Fatalf("expected hold on unproven existing image: rc=%d outputs=%v out=%s", rc, outputs, out)
+	}
+	if hasCallContaining(calls, "docker buildx imagetools create") || hasCallContaining(calls, "docker buildx build") {
+		t.Fatalf("unproven existing image must produce zero registry writes: calls=%v", calls)
+	}
+
+	// 4. Disagreeing aliases hold with ZERO registry writes and ZERO outputs.
+	rc, out, calls, outputs = runOCI("1.2.3", "0", map[string]map[string]any{
+		image + ":1.2.3":  {"rc": 0, "digest": existingDigest},
+		image + ":v1.2.3": {"rc": 0, "digest": conflictingDigest},
+		image + ":latest": {"rc": 1, "stderr": "ERROR: 404 Not Found"},
+	})
+	if rc == 0 || !strings.Contains(out, "OCI tag aliases disagree") || len(outputs) != 0 {
+		t.Fatalf("expected hold on disagreeing aliases: rc=%d outputs=%v out=%s", rc, outputs, out)
+	}
+	if hasCallContaining(calls, "docker buildx imagetools create") || hasCallContaining(calls, "docker buildx build") {
+		t.Fatalf("disagreeing aliases must produce zero registry writes: calls=%v", calls)
+	}
+
+	// 5. Transient 503 fails closed with ZERO registry writes and ZERO outputs.
+	rc, out, calls, outputs = runOCI("1.2.3", "0", map[string]map[string]any{
 		image + ":1.2.3":  {"rc": 1, "stderr": "ERROR: 503 Service Unavailable"},
 		image + ":v1.2.3": {"rc": 1, "stderr": "not found"},
 	})
 	if rc == 0 || !strings.Contains(out, "failed to inspect OCI tag") || len(outputs) != 0 {
 		t.Fatalf("expected fail-closed on 503: rc=%d outputs=%v out=%s", rc, outputs, out)
+	}
+	if hasCallContaining(calls, "docker buildx imagetools create") || hasCallContaining(calls, "docker buildx build") {
+		t.Fatalf("503 inspect failure must produce zero registry writes: calls=%v", calls)
 	}
 }
 

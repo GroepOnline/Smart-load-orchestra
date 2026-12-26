@@ -296,34 +296,56 @@ func verifyDigestAttestations(
 	roots, intermediates *x509.CertPool,
 	stderr io.Writer,
 ) int {
+	_, rc := verifyDigestAttestationsWithInvocations(
+		ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA,
+		digests, releaseReceiptBytes, false, roots, intermediates, stderr,
+	)
+	return rc
+}
+
+func verifyDigestAttestationsWithInvocations(
+	ctx context.Context,
+	client *http.Client,
+	apiBaseURL string,
+	cfg AttestationConfig,
+	signerWorkflow, expectedSourceSHA string,
+	digests []string,
+	releaseReceiptBytes []byte,
+	requireInvocationIdentity bool,
+	roots, intermediates *x509.CertPool,
+	stderr io.Writer,
+) (map[string]VerifiedBuildInvocation, int) {
+	invocations := make(map[string]VerifiedBuildInvocation, len(digests))
 	var missing []string
 	for _, digest := range digests {
-		rc := checkSingleDigestAttestation(
+		inv, rc := checkSingleDigestAttestationWithInvocation(
 			ctx, client, apiBaseURL, cfg.Repo, signerWorkflow, cfg.Token,
-			digest, expectedSourceSHA, "", roots, intermediates, stderr,
+			digest, expectedSourceSHA, "", requireInvocationIdentity, roots, intermediates, stderr,
 		)
 		if rc == 2 {
-			return 2
+			return nil, 2
 		}
 		if rc == 1 {
 			missing = append(missing, digest)
+			continue
 		}
+		invocations[digest] = inv
 	}
 	if len(missing) > 0 && expectedSourceSHA != "" && (cfg.AllowLegacyReceipt || len(cfg.LegacyReceiptFiles) > 0) {
 		var rc int
 		missing, rc = filterAdmittedByLegacyReceipts(
 			ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA,
-			missing, releaseReceiptBytes, roots, intermediates, stderr,
+			missing, releaseReceiptBytes, requireInvocationIdentity, invocations, roots, intermediates, stderr,
 		)
 		if rc == 2 {
-			return 2
+			return nil, 2
 		}
 	}
 	if len(missing) > 0 {
 		_, _ = fmt.Fprintf(stderr, "missing verified SLSA provenance attestation(s) for: %s\n", strings.Join(missing, ", "))
-		return 1
+		return nil, 1
 	}
-	return 0
+	return invocations, 0
 }
 
 func checkSingleDigestAttestation(
@@ -333,6 +355,21 @@ func checkSingleDigestAttestation(
 	roots, intermediates *x509.CertPool,
 	stderr io.Writer,
 ) int {
+	_, rc := checkSingleDigestAttestationWithInvocation(
+		ctx, client, apiBaseURL, repo, signerWorkflow, token,
+		digest, expectedSourceSHA, expectedSourceRef, false, roots, intermediates, stderr,
+	)
+	return rc
+}
+
+func checkSingleDigestAttestationWithInvocation(
+	ctx context.Context,
+	client *http.Client,
+	apiBaseURL, repo, signerWorkflow, token, digest, expectedSourceSHA, expectedSourceRef string,
+	requireInvocationIdentity bool,
+	roots, intermediates *x509.CertPool,
+	stderr io.Writer,
+) (VerifiedBuildInvocation, int) {
 	attURL := fmt.Sprintf(
 		"%s/repos/%s/attestations/%s?per_page=100&predicate_type=%s",
 		apiBaseURL,
@@ -343,32 +380,35 @@ func checkSingleDigestAttestation(
 	status, body, err := githubAPIGet(ctx, client, attURL, token, "application/vnd.github+json")
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "GitHub API transport error checking attestation for %s: %v\n", digest, err)
-		return 2
+		return VerifiedBuildInvocation{}, 2
 	}
 	if status == http.StatusNotFound {
-		return 1
+		return VerifiedBuildInvocation{}, 1
 	}
 	if status != http.StatusOK {
 		_, _ = fmt.Fprintf(stderr, "GitHub API HTTP %d error checking attestation for %s\n", status, digest)
-		return 2
+		return VerifiedBuildInvocation{}, 2
 	}
 	var payload githubAttestationsResponse
 	if err := json.Unmarshal(body, &payload); err != nil {
 		_, _ = fmt.Fprintf(stderr, "failed to decode attestation response for %s: %v\n", digest, err)
-		return 2
+		return VerifiedBuildInvocation{}, 2
 	}
 	var lastErr error
 	for _, att := range payload.Attestations {
-		if err := verifyAttestationBundle(att.Bundle, repo, signerWorkflow, digest, expectedSourceSHA, expectedSourceRef, roots, intermediates); err == nil {
-			return 0
-		} else {
-			lastErr = err
+		inv, err := verifyAttestationBundleWithInvocation(
+			att.Bundle, repo, signerWorkflow, digest, expectedSourceSHA, expectedSourceRef,
+			requireInvocationIdentity, roots, intermediates,
+		)
+		if err == nil {
+			return inv, 0
 		}
+		lastErr = err
 	}
 	if lastErr != nil {
 		_, _ = fmt.Fprintf(stderr, "attestation verification rejected for %s: %v\n", digest, lastErr)
 	}
-	return 1
+	return VerifiedBuildInvocation{}, 1
 }
 
 func githubAPIGet(

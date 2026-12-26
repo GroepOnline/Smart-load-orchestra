@@ -71,8 +71,8 @@ func resolveGHCRTagDigests(ctx context.Context, cfg GHCRConfig, requireDigest bo
 	}
 
 	var missing []string
-	var digests []string
-	seen := make(map[string]struct{}, 2)
+	var resolvedTag string
+	var resolvedDigest string
 	for _, tag := range []string{cfg.ImageVersion, "v" + cfg.ImageVersion} {
 		status, digest, err := headManifest(ctx, client, baseURL, repoPath, tag, bearer)
 		if err != nil {
@@ -93,9 +93,12 @@ func resolveGHCRTagDigests(ctx context.Context, cfg GHCRConfig, requireDigest bo
 				_, _ = fmt.Fprintf(stderr, "GHCR missing or invalid Docker-Content-Digest for ghcr.io/%s:%s: %q\n", repoPath, tag, digest)
 				return nil, 2
 			}
-			if _, ok := seen[normalized]; !ok {
-				seen[normalized] = struct{}{}
-				digests = append(digests, normalized)
+			if resolvedDigest == "" {
+				resolvedTag = tag
+				resolvedDigest = normalized
+			} else if normalized != resolvedDigest {
+				_, _ = fmt.Fprintf(stderr, "GHCR OCI tag aliases disagree: ghcr.io/%s:%s (%s) != ghcr.io/%s:%s (%s)\n", repoPath, resolvedTag, resolvedDigest, repoPath, tag, normalized)
+				return nil, 1
 			}
 		}
 	}
@@ -103,7 +106,10 @@ func resolveGHCRTagDigests(ctx context.Context, cfg GHCRConfig, requireDigest bo
 		_, _ = fmt.Fprintf(stderr, "missing required OCI tag(s): %s\n", strings.Join(missing, ", "))
 		return nil, 1
 	}
-	return digests, 0
+	if !requireDigest {
+		return nil, 0
+	}
+	return []string{resolvedDigest}, 0
 }
 
 func fetchGHCRToken(ctx context.Context, client *http.Client, baseURL, repoPath, actor, tokenSecret string) (string, error) {

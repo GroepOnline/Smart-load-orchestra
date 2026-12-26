@@ -67,19 +67,21 @@ func newTestAttestationCA(t *testing.T) *testAttestationCA {
 }
 
 type bundleFixtureOpts struct {
-	predicateType   string
-	subjectDigest   string
-	repo            string
-	signerWorkflow  string
-	sourceRef       string
-	sourceSHA       string
-	issuer          string
-	signingTime     time.Time
-	omitSignature   bool
-	corruptSig      bool
-	tamperPayload   bool
-	omitTlog        bool
-	useV02CertChain bool
+	predicateType     string
+	subjectDigest     string
+	repo              string
+	signerWorkflow    string
+	sourceRef         string
+	sourceSHA         string
+	invocationID      string
+	certInvocationURI string
+	issuer            string
+	signingTime       time.Time
+	omitSignature     bool
+	corruptSig        bool
+	tamperPayload     bool
+	omitTlog          bool
+	useV02CertChain   bool
 }
 
 func (ca *testAttestationCA) makeBundleJSON(t *testing.T, opts bundleFixtureOpts) string {
@@ -122,21 +124,28 @@ func (ca *testAttestationCA) makeBundleJSON(t *testing.T, opts bundleFixtureOpts
 		}
 		return b
 	}
+	extraExts := []pkix.Extension{
+		{Id: oidFulcioIssuerV2, Value: marshalUTF8(opts.issuer)},
+		{Id: oidFulcioSourceRepoURIV2, Value: marshalUTF8("https://github.com/" + opts.repo)},
+		{Id: oidFulcioBuildSignerURIV2, Value: marshalUTF8(signerURI.String())},
+		{Id: oidFulcioBuildSignerDigestV2, Value: marshalUTF8(opts.sourceSHA)},
+		{Id: oidFulcioSourceRepoDigestV2, Value: marshalUTF8(opts.sourceSHA)},
+		{Id: oidFulcioSourceRepoRefV2, Value: marshalUTF8(opts.sourceRef)},
+	}
+	if opts.certInvocationURI != "" {
+		extraExts = append(extraExts, pkix.Extension{
+			Id:    oidFulcioRunInvocationURIV2,
+			Value: marshalUTF8(opts.certInvocationURI),
+		})
+	}
 	leafTmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(2),
-		NotBefore:    now.Add(-5 * time.Minute),
-		NotAfter:     now.Add(5 * time.Minute),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
-		URIs:         []*url.URL{signerURI},
-		ExtraExtensions: []pkix.Extension{
-			{Id: oidFulcioIssuerV2, Value: marshalUTF8(opts.issuer)},
-			{Id: oidFulcioSourceRepoURIV2, Value: marshalUTF8("https://github.com/" + opts.repo)},
-			{Id: oidFulcioBuildSignerURIV2, Value: marshalUTF8(signerURI.String())},
-			{Id: oidFulcioBuildSignerDigestV2, Value: marshalUTF8(opts.sourceSHA)},
-			{Id: oidFulcioSourceRepoDigestV2, Value: marshalUTF8(opts.sourceSHA)},
-			{Id: oidFulcioSourceRepoRefV2, Value: marshalUTF8(opts.sourceRef)},
-		},
+		SerialNumber:    big.NewInt(2),
+		NotBefore:       now.Add(-5 * time.Minute),
+		NotAfter:        now.Add(5 * time.Minute),
+		KeyUsage:        x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:     []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+		URIs:            []*url.URL{signerURI},
+		ExtraExtensions: extraExts,
 	}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, ca.rootCert, &leafKey.PublicKey, ca.rootKey)
 	if err != nil {
@@ -144,6 +153,23 @@ func (ca *testAttestationCA) makeBundleJSON(t *testing.T, opts bundleFixtureOpts
 	}
 
 	subjectHex := strings.TrimPrefix(opts.subjectDigest, "sha256:")
+	predicate := map[string]any{
+		"buildDefinition": map[string]any{
+			"resolvedDependencies": []map[string]any{
+				{
+					"uri":    "git+https://github.com/" + opts.repo + "@" + opts.sourceRef,
+					"digest": map[string]string{"gitCommit": opts.sourceSHA},
+				},
+			},
+		},
+	}
+	if opts.invocationID != "" {
+		predicate["runDetails"] = map[string]any{
+			"metadata": map[string]any{
+				"invocationId": opts.invocationID,
+			},
+		}
+	}
 	stmt := map[string]any{
 		"_type":         inTotoStatementV1Type,
 		"predicateType": opts.predicateType,
@@ -153,16 +179,7 @@ func (ca *testAttestationCA) makeBundleJSON(t *testing.T, opts bundleFixtureOpts
 				"digest": map[string]string{"sha256": subjectHex},
 			},
 		},
-		"predicate": map[string]any{
-			"buildDefinition": map[string]any{
-				"resolvedDependencies": []map[string]any{
-					{
-						"uri":    "git+https://github.com/" + opts.repo + "@" + opts.sourceRef,
-						"digest": map[string]string{"gitCommit": opts.sourceSHA},
-					},
-				},
-			},
-		},
+		"predicate": predicate,
 	}
 	rawStmt, err := json.Marshal(stmt)
 	if err != nil {

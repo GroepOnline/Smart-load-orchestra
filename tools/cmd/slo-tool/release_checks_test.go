@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -672,15 +673,17 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	}
 
 	ociSteps := jobSteps(t, ociPub)
-	ociCheckStep := findStep(t, ociSteps, "Check chef-relay OCI attestation")
-	if ociCheckStep["if"] != "steps.oci_publish.outputs.built != 'true'" {
-		t.Errorf("Check chef-relay OCI attestation if=%v", ociCheckStep["if"])
+	for _, s := range ociSteps {
+		if s["id"] == "oci_attest_check" || s["name"] == "Check chef-relay OCI attestation" {
+			t.Errorf("publish-oci-image must not have legacy re-attestation check step %v", s["name"])
+		}
 	}
-	if run, _ := ociCheckStep["run"].(string); !strings.Contains(run, `slo-tool check-attestations`) || !strings.Contains(run, `--source-sha "$TARGET"`) {
-		t.Errorf("Check chef-relay OCI attestation missing source-bound slo-tool check-attestations call")
+	ociPublishStep := findStep(t, ociSteps, "Build and push multi-arch chef-relay OCI image")
+	if run, _ := ociPublishStep["run"].(string); !strings.Contains(run, `slo-tool check-attestations`) || !strings.Contains(run, `--source-sha "$TARGET"`) || !strings.Contains(run, `OCI tag aliases disagree`) {
+		t.Errorf("oci_publish must verify alias agreement and original producer provenance before any mirror/latest write")
 	}
 	ociAttestStep := findStep(t, ociSteps, "Attest chef-relay OCI image")
-	wantOCIIf := "steps.oci_publish.outputs.built == 'true' || steps.oci_attest_check.outputs.needs_attestation == 'true'"
+	wantOCIIf := "steps.oci_publish.outputs.built == 'true'"
 	if ociAttestStep["if"] != wantOCIIf {
 		t.Errorf("Attest chef-relay OCI image if=%v, want %q", ociAttestStep["if"], wantOCIIf)
 	}
@@ -712,8 +715,34 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		stageEnv["RUN_ATTEMPT"] != "${{ github.run_attempt }}" {
 		t.Errorf("stage-m4-release must consume validated tag and run/attempt from upstream outputs, got env=%v", stageEnv)
 	}
-	if run, _ := stageStep["run"].(string); !strings.Contains(run, `"production_admission": false`) || !strings.Contains(run, `--source-sha "$TARGET"`) {
-		t.Errorf("stage-m4-release must verify source-bound provenance and assert production_admission=false")
+	if run, _ := stageStep["run"].(string); !strings.Contains(run, `slo-tool write-m4-staging-handoff`) || !strings.Contains(run, `--source-sha "$TARGET"`) || !strings.Contains(run, `--expected-oci-digest "$OCI_DIGEST"`) || !strings.Contains(run, `handoff_only_not_applied; production_admission=false`) {
+		t.Errorf("stage-m4-release must invoke slo-tool write-m4-staging-handoff with digest agreement and explicit handoff semantics")
+	}
+}
+
+func TestWriteM4StagingHandoffCLIValidation(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	rc := run([]string{"write-m4-staging-handoff", "--help"}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 0 {
+		t.Fatalf("write-m4-staging-handoff --help rc=%d, want 0 (stderr=%s)", rc, stderr.String())
+	}
+	stderr.Reset()
+	rc = run([]string{
+		"write-m4-staging-handoff",
+		"--repo", "GroepOnline/Smart-load-orchestra",
+		"--tag", "v0.20.0-m4",
+		"--version", "0.20.0-m4+build1",
+		"--owner", "groeponline",
+		"--source-sha", "invalid-sha",
+		"--oci-image", "ghcr.io/groeponline/chef-relay",
+		"--expected-oci-digest", "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+		"--handoff-run-id", "123",
+		"--handoff-run-attempt", "1",
+		"--output", filepath.Join(t.TempDir(), "handoff.json"),
+	}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 2 || !strings.Contains(stderr.String(), "invalid expected source SHA") {
+		t.Fatalf("expected rc=2 for invalid source SHA, got rc=%d stderr=%s", rc, stderr.String())
 	}
 }
 

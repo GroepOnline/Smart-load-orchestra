@@ -522,12 +522,35 @@ jobs:
           tags_list="$(git tag -l 'v*')"
           is_highest_stable="$(printf '%s\n' "$tags_list" | slo-tool highest-stable --version "$VERSION")"
           if [ "${#existing_version_tags[@]}" -gt 0 ]; then
-            src_tag="${existing_version_tags[0]}"
-            src_digest="$(docker buildx imagetools inspect "$src_tag" --format '{{json .Manifest.Digest}}' | tr -d '"')"
-            case "$src_digest" in
-              sha256:*) ;;
-              *) echo "unexpected OCI manifest digest for ${src_tag}: ${src_digest}" >&2; exit 1 ;;
-            esac
+            src_tag=""
+            src_digest=""
+            for existing_tag in "${existing_version_tags[@]}"; do
+              candidate_digest="$(docker buildx imagetools inspect "$existing_tag" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+              case "$candidate_digest" in
+                sha256:*) ;;
+                *) echo "unexpected OCI manifest digest for ${existing_tag}: ${candidate_digest}" >&2; exit 1 ;;
+              esac
+              if [ -z "$src_digest" ]; then
+                src_tag="$existing_tag"
+                src_digest="$candidate_digest"
+              elif [ "$candidate_digest" != "$src_digest" ]; then
+                echo "OCI tag aliases disagree: ${src_tag} (${src_digest}) != ${existing_tag} (${candidate_digest}); holding without registry writes" >&2
+                exit 1
+              fi
+            done
+            # Verify the original producer proof for the immutable digest BEFORE any
+            # mirror or :latest write. Missing or mismatched proof (exit 1) or API/transport
+            # error (exit 2) must hold without registry writes, re-attestation, or outputs.
+            attest_rc=0
+            slo-tool check-attestations \
+              --repo "$GITHUB_REPOSITORY" \
+              --digest "$src_digest" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
+              --source-sha "$TARGET" || attest_rc=$?
+            if [ "$attest_rc" -ne 0 ]; then
+              echo "existing OCI image ${src_tag} (${src_digest}) lacks verified producer provenance bound to ${TARGET} (exit ${attest_rc}); holding without registry writes or re-attestation" >&2
+              exit 1
+            fi
             src_ref="${image}@${src_digest}"
             mirror_tags=()
             if [ "${#missing_version_tags[@]}" -gt 0 ]; then
@@ -551,7 +574,7 @@ jobs:
               echo "image_digest=${src_digest}"
               echo "built=false"
             } >> "$GITHUB_OUTPUT"
-            echo "immutable OCI version tag already published (${src_tag}); skipping buildx push"
+            echo "immutable OCI version tag already published and verified (${src_tag}); skipping buildx push and re-attestation"
             exit 0
           fi
           tags=()
@@ -581,39 +604,15 @@ jobs:
             echo "built=true"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Check chef-relay OCI attestation
-        id: oci_attest_check
-        if: steps.oci_publish.outputs.built != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE_DIGEST: ${{ steps.oci_publish.outputs.image_digest }}
-          TARGET: ${{ needs.validate-and-build.outputs.target }}
-        run: |
-          set -euo pipefail
-          attest_rc=0
-          slo-tool check-attestations \
-            --repo "$GITHUB_REPOSITORY" \
-            --digest "$IMAGE_DIGEST" \
-            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
-            --source-sha "$TARGET" || attest_rc=$?
-          if [ "$attest_rc" -eq 0 ]; then
-            echo "needs_attestation=false" >> "$GITHUB_OUTPUT"
-          elif [ "$attest_rc" -eq 1 ]; then
-            echo "needs_attestation=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "failed to verify OCI attestation for ${IMAGE_DIGEST} (exit ${attest_rc}); failing closed" >&2
-            exit 1
-          fi
-
       - name: Attest chef-relay OCI image
-        if: steps.oci_publish.outputs.built == 'true' || steps.oci_attest_check.outputs.needs_attestation == 'true'
+        if: steps.oci_publish.outputs.built == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.oci_publish.outputs.image_name }}
           subject-digest: ${{ steps.oci_publish.outputs.image_digest }}
 
       - name: Write legacy OCI target-source receipt
-        if: needs.validate-and-build.outputs.legacy_retry == 'true'
+        if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
         env:
           TAG: ${{ needs.validate-and-build.outputs.tag }}
           TARGET: ${{ needs.validate-and-build.outputs.target }}
@@ -637,13 +636,13 @@ jobs:
             --subject "${IMAGE_NAME}=${IMAGE_DIGEST}"
 
       - name: Attest legacy OCI target-source receipt
-        if: needs.validate-and-build.outputs.legacy_retry == 'true'
+        if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/oci-target-source-receipt.json
 
       - name: Upload legacy OCI target-source receipt
-        if: needs.validate-and-build.outputs.legacy_retry == 'true'
+        if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: oci-target-source-receipt
@@ -657,12 +656,13 @@ jobs:
           TAG: ${{ needs.validate-and-build.outputs.tag }}
           TARGET: ${{ needs.validate-and-build.outputs.target }}
           LEGACY_RETRY: ${{ needs.validate-and-build.outputs.legacy_retry }}
+          BUILT: ${{ steps.oci_publish.outputs.built }}
           IMAGE_NAME: ${{ steps.oci_publish.outputs.image_name }}
           IMAGE_DIGEST: ${{ steps.oci_publish.outputs.image_digest }}
         run: |
           set -euo pipefail
           signer_workflow="${GITHUB_REPOSITORY}/.github/workflows/release.yml"
-          if [ "$LEGACY_RETRY" = "true" ]; then
+          if [ "$LEGACY_RETRY" = "true" ] && [ "$BUILT" = "true" ]; then
             gh attestation verify "${RUNNER_TEMP}/oci-target-source-receipt.json" \
               --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$signer_workflow" \
@@ -725,7 +725,7 @@ jobs:
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
 
       - name: Download legacy OCI target-source receipt
-        if: needs.validate-and-build.outputs.legacy_retry == 'true'
+        if: needs.validate-and-build.outputs.legacy_retry == 'true' && needs.publish-oci-image.outputs.built == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: oci-target-source-receipt
@@ -752,45 +752,30 @@ jobs:
           fi
           owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           image_version="${VERSION/+/_}"
+          handoff_args=(
+            --output "dist-staging/m4-staging-handoff.json"
+            --repo "$GITHUB_REPOSITORY"
+            --tag "$TAG"
+            --version "$VERSION"
+            --owner "$owner"
+            --image-version "$image_version"
+            --source-sha "$TARGET"
+            --oci-image "$OCI_IMAGE"
+            --expected-oci-digest "$OCI_DIGEST"
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+            --handoff-run-id "$RUN_ID"
+            --handoff-run-attempt "$RUN_ATTEMPT"
+          )
           if [ "$LEGACY_RETRY" = "true" ]; then
-            slo-tool check-attestations \
-              --repo "$GITHUB_REPOSITORY" \
-              --tag "$TAG" \
-              --owner "$owner" \
-              --version "$image_version" \
-              --source-sha "$TARGET" \
-              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
-              --allow-legacy-receipt \
-              --legacy-receipt "legacy-receipts/oci-target-source-receipt.json"
-            provenance_mode="legacy-default-branch-receipt"
+            handoff_args+=(--provenance-mode "legacy-default-branch-receipt" --allow-legacy-receipt)
+            if [ -f "legacy-receipts/oci-target-source-receipt.json" ]; then
+              handoff_args+=(--legacy-receipt "legacy-receipts/oci-target-source-receipt.json")
+            fi
           else
-            slo-tool check-attestations \
-              --repo "$GITHUB_REPOSITORY" \
-              --tag "$TAG" \
-              --owner "$owner" \
-              --version "$image_version" \
-              --source-sha "$TARGET" \
-              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
-            provenance_mode="immutable-tag-ref"
+            handoff_args+=(--provenance-mode "immutable-tag-ref")
           fi
-          mkdir -p dist-staging
-          cat > dist-staging/m4-staging-handoff.json <<EOF
-          {
-            "schema_version": 1,
-            "stage": "m4-staging",
-            "production_admission": false,
-            "repository": "${GITHUB_REPOSITORY}",
-            "tag": "${TAG}",
-            "version": "${VERSION}",
-            "target_sha": "${TARGET}",
-            "oci_image": "${OCI_IMAGE}",
-            "oci_digest": "${OCI_DIGEST}",
-            "provenance_mode": "${provenance_mode}",
-            "workflow_run_id": "${RUN_ID}",
-            "workflow_run_attempt": "${RUN_ATTEMPT}"
-          }
-          EOF
-          echo "Verified M4 staging handoff for ${TAG} (${TARGET}) from run ${RUN_ID} attempt ${RUN_ATTEMPT} (production_admission=false)"
+          slo-tool write-m4-staging-handoff "${handoff_args[@]}"
+          echo "Emitted M4 staging handoff artifact (handoff_only_not_applied; production_admission=false) for ${TAG} (${TARGET}) from handoff run ${RUN_ID} attempt ${RUN_ATTEMPT}"
 
       - name: Upload M4 staging handoff artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

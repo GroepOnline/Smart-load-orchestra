@@ -32,6 +32,7 @@ var subcommands = map[string]subcommandFunc{
 	"check-attestations":                 func(a []string, _ io.Reader, _, e io.Writer) int { return runCheckAttestations(a, e) },
 	"check-release-workflow-eligibility": func(a []string, i io.Reader, _, e io.Writer) int { return runCheckReleaseWorkflowEligibility(a, i, e) },
 	"write-target-source-receipt":        func(a []string, _ io.Reader, _, e io.Writer) int { return runWriteTargetSourceReceipt(a, e) },
+	"write-m4-staging-handoff":           func(a []string, _ io.Reader, _, e io.Writer) int { return runWriteM4StagingHandoff(a, e) },
 	"highest-stable":                     runHighestStable,
 	"extract-image-digest":               func(a []string, _ io.Reader, o, e io.Writer) int { return runExtractImageDigest(a, o, e) },
 	"check-workflow-perms":               func(a []string, _ io.Reader, _, e io.Writer) int { return runCheckWorkflowPerms(a, e) },
@@ -87,6 +88,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  check-attestations                 Verify SLSA provenance attestations for release assets and OCI digests")
 	_, _ = fmt.Fprintln(w, "  check-release-workflow-eligibility Verify a tagged release.yml enforces immutable tag-ref source binding")
 	_, _ = fmt.Fprintln(w, "  write-target-source-receipt        Write a canonical legacy default-branch target-source receipt JSON")
+	_, _ = fmt.Fprintln(w, "  write-m4-staging-handoff           Verify published M4 release/OCI provenance and write M4 staging handoff JSON")
 	_, _ = fmt.Fprintln(w, "  highest-stable                 Check if version is the highest stable SemVer tag")
 	_, _ = fmt.Fprintln(w, "  extract-image-digest           Extract containerimage.digest from buildx metadata")
 	_, _ = fmt.Fprintln(w, "  check-workflow-perms           Fail if workflows declare top-level write permissions")

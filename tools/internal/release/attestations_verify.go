@@ -39,6 +39,7 @@ var (
 	oidFulcioSourceRepoURIV2     = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 12}
 	oidFulcioSourceRepoDigestV2  = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 13}
 	oidFulcioSourceRepoRefV2     = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 14}
+	oidFulcioRunInvocationURIV2  = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 21}
 )
 
 type sigstoreBundle struct {
@@ -84,6 +85,11 @@ type slsaProvenancePredicate struct {
 	BuildDefinition struct {
 		ResolvedDependencies []slsaResourceDescriptor `json:"resolvedDependencies"`
 	} `json:"buildDefinition"`
+	RunDetails struct {
+		Metadata struct {
+			InvocationID string `json:"invocationId"`
+		} `json:"metadata"`
+	} `json:"runDetails"`
 }
 
 type inTotoStatement struct {
@@ -196,38 +202,43 @@ func parseTrustedRootJSON(raw []byte) (*x509.CertPool, *x509.CertPool, error) {
 	return roots, intermediates, nil
 }
 
-func verifyAttestationBundle(
+func verifyAttestationBundleWithInvocation(
 	bundle sigstoreBundle,
 	expectedRepo string,
 	expectedSignerWorkflow string,
 	expectedDigest string,
 	expectedSourceSHA string,
 	expectedSourceRef string,
+	requireInvocationIdentity bool,
 	roots *x509.CertPool,
 	intermediates *x509.CertPool,
-) error {
+) (VerifiedBuildInvocation, error) {
 	if roots == nil {
-		return errors.New("trusted root pool is required for cryptographic verification")
+		return VerifiedBuildInvocation{}, errors.New("trusted root pool is required for cryptographic verification")
 	}
 	leaf, bundleIntermediates, err := extractBundleCertificates(bundle.VerificationMaterial)
 	if err != nil {
-		return err
+		return VerifiedBuildInvocation{}, err
 	}
 	signingTime, err := extractBundleSigningTime(bundle.VerificationMaterial)
 	if err != nil {
-		return err
+		return VerifiedBuildInvocation{}, err
 	}
 	if err := verifyCertificateChain(leaf, bundleIntermediates, roots, intermediates, signingTime); err != nil {
-		return err
+		return VerifiedBuildInvocation{}, err
 	}
 	if err := verifyFulcioIdentity(leaf, expectedRepo, expectedSignerWorkflow, expectedSourceSHA, expectedSourceRef); err != nil {
-		return err
+		return VerifiedBuildInvocation{}, err
 	}
 	payloadBytes, err := verifyDSSEEnvelopeSignature(bundle.DSSEEnvelope, leaf)
 	if err != nil {
-		return err
+		return VerifiedBuildInvocation{}, err
 	}
-	return verifySLSAStatement(payloadBytes, expectedRepo, expectedDigest, expectedSourceSHA)
+	certInvocationURI := strings.TrimSpace(findFulcioExtension(leaf.Extensions, oidFulcioRunInvocationURIV2))
+	return verifySLSAStatementWithInvocation(
+		payloadBytes, expectedRepo, expectedDigest, expectedSourceSHA,
+		certInvocationURI, requireInvocationIdentity,
+	)
 }
 
 func extractBundleCertificates(vm verificationMaterial) (*x509.Certificate, []*x509.Certificate, error) {
