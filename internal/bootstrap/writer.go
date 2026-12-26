@@ -41,17 +41,22 @@ var initialConfigKinds = []domain.EntityKind{
 }
 
 type initialConfigItem struct {
-	kind   domain.EntityKind
-	id     string
-	raw    json.RawMessage
-	system *domain.System
-	rule   *domain.Rule
-	budget *domain.Budget
+	kind        domain.EntityKind
+	id          string
+	raw         json.RawMessage
+	system      *domain.System
+	rule        *domain.Rule
+	budget      *domain.Budget
+	tenantQuota *domain.TenantQuota
 }
 
 type poolIndexSyncStore interface {
 	SyncSystemPoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error
 	SyncRulePoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error
+}
+
+type tenantQuotaIndexSyncStore interface {
+	SyncTenantQuotaTenantIndex(ctx context.Context, id, prevTenantID, nextTenantID string) error
 }
 
 // WriteInitialConfig persists a validated bootstrap bundle only while the
@@ -169,6 +174,12 @@ func parseInitialConfigRecord(record EntityRecord) (initialConfigItem, error) {
 			return initialConfigItem{}, fmt.Errorf("bootstrap: decode budget %s: %w", env.ID, err)
 		}
 		item.budget = &budget
+	case domain.KindTenantQuota:
+		var quota domain.TenantQuota
+		if err := json.Unmarshal(record.Raw, &quota); err != nil {
+			return initialConfigItem{}, fmt.Errorf("bootstrap: decode tenant quota %s: %w", env.ID, err)
+		}
+		item.tenantQuota = &quota
 	}
 	return item, nil
 }
@@ -266,6 +277,12 @@ func syncInitialConfigProjection(ctx context.Context, store InitialConfigStore, 
 	case item.budget != nil:
 		if err := store.SyncBudgetLimit(ctx, item.budget.ID, item.budget.Limit, item.budget.Revision); err != nil {
 			return fmt.Errorf("bootstrap: project budget %s: %w", item.id, err)
+		}
+	case item.tenantQuota != nil:
+		if quotaIndexer, ok := store.(tenantQuotaIndexSyncStore); ok {
+			if err := quotaIndexer.SyncTenantQuotaTenantIndex(ctx, item.tenantQuota.ID, "", item.tenantQuota.TenantID); err != nil {
+				return fmt.Errorf("bootstrap: index tenant quota %s: %w", item.id, err)
+			}
 		}
 	}
 	return nil

@@ -48,7 +48,7 @@ type schemaValidator struct {
 	byKind map[domain.EntityKind]*jsonschema.Schema
 }
 
-func newTestSchemaValidator(t *testing.T) *schemaValidator {
+func newTestSchemaValidator(t testing.TB) *schemaValidator {
 	t.Helper()
 	paths, err := filepath.Glob("../../schemas/*.schema.json")
 	if err != nil {
@@ -198,6 +198,7 @@ type memStore struct {
 	regStatusBackfilled bool
 	sysPoolIdx          map[string]map[string]struct{}
 	rulePoolIdx         map[string]map[string]struct{}
+	quotaTenantIdx      map[string]map[string]struct{}
 	prBarriers          map[string]memPullRequestAdmissionBarrier
 	prReports           map[string]memPullRequestCancellationReport
 	// jobConcurrencyActivated mirrors the durable cutover marker; the
@@ -244,6 +245,7 @@ func newMemStore(clock domain.Clock) *memStore {
 		regStatusIdx:            make(map[domain.RegistrationStatus]map[string]struct{}),
 		sysPoolIdx:              make(map[string]map[string]struct{}),
 		rulePoolIdx:             make(map[string]map[string]struct{}),
+		quotaTenantIdx:          make(map[string]map[string]struct{}),
 		prBarriers:              make(map[string]memPullRequestAdmissionBarrier),
 		prReports:               make(map[string]memPullRequestCancellationReport),
 		jobConcurrencyActivated: true,
@@ -1220,6 +1222,80 @@ func (m *memStore) PruneRulePoolIDs(_ context.Context, poolID string, ruleIDs ..
 		return redisstore.ErrBadInput
 	}
 	m.pruneMemPoolIdx(m.rulePoolIdx, domain.KindRule, poolID, ruleIDs...)
+	return nil
+}
+
+func (m *memStore) SyncTenantQuotaTenantIndex(_ context.Context, id, prevTenantID, nextTenantID string) error {
+	if id == "" || (prevTenantID == "" && nextTenantID == "") {
+		return redisstore.ErrBadInput
+	}
+	if prevTenantID != "" {
+		if _, err := redisstore.TenantQuotaTenantIndexKey(prevTenantID); err != nil {
+			return redisstore.ErrBadInput
+		}
+	}
+	if nextTenantID != "" {
+		if _, err := redisstore.TenantQuotaTenantIndexKey(nextTenantID); err != nil {
+			return redisstore.ErrBadInput
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if prevTenantID != "" && prevTenantID != nextTenantID {
+		if set := m.quotaTenantIdx[prevTenantID]; set != nil {
+			delete(set, id)
+		}
+	}
+	if nextTenantID != "" {
+		set := m.quotaTenantIdx[nextTenantID]
+		if set == nil {
+			set = make(map[string]struct{})
+			m.quotaTenantIdx[nextTenantID] = set
+		}
+		set[id] = struct{}{}
+	}
+	return nil
+}
+
+func (m *memStore) ListTenantQuotaIDs(_ context.Context, tenantID, cursor string, limit int) ([]string, string, error) {
+	if _, err := redisstore.TenantQuotaTenantIndexKey(tenantID); err != nil {
+		return nil, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return scanMemStringSet(m.quotaTenantIdx[tenantID], cursor, limit)
+}
+
+func (m *memStore) LoadTenantQuotasBatch(_ context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	return m.loadEntitiesBatch(domain.KindTenantQuota, ids)
+}
+
+func (m *memStore) PruneTenantQuotaIDs(_ context.Context, tenantID string, quotaIDs ...string) error {
+	if _, err := redisstore.TenantQuotaTenantIndexKey(tenantID); err != nil {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	set := m.quotaTenantIdx[tenantID]
+	if set == nil {
+		return nil
+	}
+	bucket := m.entities[domain.KindTenantQuota]
+	for _, id := range quotaIDs {
+		stillMember := false
+		if rec, ok := bucket[id]; ok {
+			var decoded struct {
+				ID       string `json:"id"`
+				TenantID string `json:"tenant_id"`
+			}
+			if err := json.Unmarshal(rec.payload, &decoded); err == nil && decoded.ID == id && decoded.TenantID == tenantID {
+				stillMember = true
+			}
+		}
+		if !stillMember {
+			delete(set, id)
+		}
+	}
 	return nil
 }
 
@@ -2428,7 +2504,7 @@ type testControlHarness struct {
 	cfg   Config
 }
 
-func newTestControlHarness(t *testing.T, opts ...func(*Config, *Dependencies)) *testControlHarness {
+func newTestControlHarness(t testing.TB, opts ...func(*Config, *Dependencies)) *testControlHarness {
 	t.Helper()
 	clock := newTestClock()
 	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
@@ -2486,7 +2562,7 @@ func persistJobFixtureForTenant(t *testing.T, h *testControlHarness, poolID, sou
 	return job
 }
 
-func seedPolicy(t *testing.T, h *testControlHarness, dispatch domain.DispatchMode, dedupe domain.DedupePolicy) domain.PlatformPolicy {
+func seedPolicy(t testing.TB, h *testControlHarness, dispatch domain.DispatchMode, dedupe domain.DedupePolicy) domain.PlatformPolicy {
 	t.Helper()
 	id, err := h.ids.NewEntityID(domain.KindPlatformPolicy)
 	if err != nil {

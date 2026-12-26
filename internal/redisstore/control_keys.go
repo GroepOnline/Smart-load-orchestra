@@ -411,6 +411,26 @@ func RulePoolIndexBackfillCompleteKey() string {
 	return "{tenant:ctl-rule}:idx-pool-backfill-complete"
 }
 
+// TenantQuotaTenantIndexKey returns the same-slot per-tenant sorted set
+// "{tenant:ctl-tenant-quota}:idx:tenant:<sha256>" tracking quota IDs for tenantID.
+func TenantQuotaTenantIndexKey(tenantID string) (string, error) {
+	if tenantID == "" {
+		return "", fmt.Errorf("%w: empty tenant id for tenant quota index", ErrKey)
+	}
+	base, err := TenantKey("ctl-" + string(domain.KindTenantQuota))
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte("tenant\x00" + tenantID))
+	return base + ":idx:tenant:" + hex.EncodeToString(sum[:]), nil
+}
+
+// TenantQuotaTenantIndexBackfillCompleteKey returns the same-slot durable
+// completion marker for the one-time tenant quota index startup backfill.
+func TenantQuotaTenantIndexBackfillCompleteKey() string {
+	return "{tenant:ctl-tenant-quota}:idx-tenant-backfill-complete"
+}
+
 // PullRequestAdmissionBarrierKey returns the same-job-slot temporary barrier
 // key for one exact GitHub repository id and pull number.
 func PullRequestAdmissionBarrierKey(repositoryID int64, pullNumber int64) (string, error) {

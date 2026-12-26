@@ -253,6 +253,10 @@ type AuxStore interface {
 	ListRulePoolIDs(ctx context.Context, poolID, cursor string, limit int) ([]string, string, error)
 	LoadRulesBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 	PruneRulePoolIDs(ctx context.Context, poolID string, ruleIDs ...string) error
+	SyncTenantQuotaTenantIndex(ctx context.Context, id, prevTenantID, nextTenantID string) error
+	ListTenantQuotaIDs(ctx context.Context, tenantID, cursor string, limit int) ([]string, string, error)
+	LoadTenantQuotasBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	PruneTenantQuotaIDs(ctx context.Context, tenantID string, quotaIDs ...string) error
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;

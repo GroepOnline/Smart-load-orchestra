@@ -514,16 +514,28 @@ func (s *Service) ListTenantQuotas(ctx context.Context, cursor string, limit int
 	return listEntities[domain.TenantQuota](ctx, s, domain.KindTenantQuota, cursor, limit)
 }
 func (s *Service) CreateTenantQuota(ctx context.Context, opts MutateOptions, q domain.TenantQuota) (domain.TenantQuota, int64, error) {
-	return createEntity(ctx, s, domain.KindTenantQuota, opts, q, func(v *domain.TenantQuota) *domain.Envelope { return &v.Envelope }, nil)
+	return createEntity(ctx, s, domain.KindTenantQuota, opts, q, func(v *domain.TenantQuota) *domain.Envelope { return &v.Envelope },
+		func(ctx context.Context, created domain.TenantQuota) error {
+			return s.syncTenantQuotaProjection(ctx, created.ID, "", created.TenantID)
+		})
 }
 func (s *Service) GetTenantQuota(ctx context.Context, id string) (domain.TenantQuota, int64, error) {
 	return getEntity[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id)
 }
 func (s *Service) PutTenantQuota(ctx context.Context, id string, opts MutateOptions, q domain.TenantQuota) (domain.TenantQuota, int64, error) {
-	return putEntity(ctx, s, domain.KindTenantQuota, id, opts, q, func(v *domain.TenantQuota) *domain.Envelope { return &v.Envelope }, nil)
+	return putEntity(ctx, s, domain.KindTenantQuota, id, opts, q, func(v *domain.TenantQuota) *domain.Envelope { return &v.Envelope },
+		func(ctx context.Context, prev, next domain.TenantQuota) error {
+			return s.syncTenantQuotaProjection(ctx, next.ID, prev.TenantID, next.TenantID)
+		})
 }
 func (s *Service) DeleteTenantQuota(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntity(ctx, s, domain.KindTenantQuota, id, opts, nil)
+	return deleteEntity(ctx, s, domain.KindTenantQuota, id, opts, func(ctx context.Context, prevRaw json.RawMessage) error {
+		var prev domain.TenantQuota
+		if err := json.Unmarshal(prevRaw, &prev); err != nil {
+			return err
+		}
+		return s.syncDeletedTenantQuotaProjection(ctx, prev)
+	})
 }
 
 func (s *Service) ListWebhookDestinations(ctx context.Context, cursor string, limit int) (ListPage[domain.WebhookDestination], error) {

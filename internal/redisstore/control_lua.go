@@ -74,6 +74,12 @@ var controlPoolIndexBackfillEntryLua string
 //go:embed lua/control_pool_index_prune.lua
 var controlPoolIndexPruneLua string
 
+//go:embed lua/control_tenant_quota_index_backfill_entry.lua
+var controlTenantQuotaIndexBackfillEntryLua string
+
+//go:embed lua/control_tenant_quota_index_prune.lua
+var controlTenantQuotaIndexPruneLua string
+
 //go:embed lua/control_pr_admission_barrier_acquire.lua
 var controlPRAdmissionBarrierAcquireLua string
 
@@ -190,6 +196,10 @@ var (
 	ControlPoolIndexBackfillEntry = newScript("control_pool_index_backfill_entry", controlPoolIndexBackfillEntryLua)
 	// ControlPoolIndexPrune atomically prunes stale members from one pool secondary index unless live entity still belongs to the pool.
 	ControlPoolIndexPrune = newScript("control_pool_index_prune", controlPoolIndexPruneLua)
+	// ControlTenantQuotaIndexBackfillEntry atomically rechecks live tenant_id before backfilling one tenant quota secondary index entry.
+	ControlTenantQuotaIndexBackfillEntry = newScript("control_tenant_quota_index_backfill_entry", controlTenantQuotaIndexBackfillEntryLua)
+	// ControlTenantQuotaIndexPrune atomically prunes stale members from one tenant quota secondary index unless live entity still belongs to the tenant.
+	ControlTenantQuotaIndexPrune = newScript("control_tenant_quota_index_prune", controlTenantQuotaIndexPruneLua)
 	// ControlPRAdmissionBarrierAcquire atomically acquires or refreshes a pull-request admission barrier.
 	ControlPRAdmissionBarrierAcquire = newScript("control_pr_admission_barrier_acquire", controlPRAdmissionBarrierAcquireLua)
 	// ControlPRAdmissionBarrierRelease atomically releases a pull-request admission barrier.
@@ -263,6 +273,8 @@ var ControlScripts = []*Script{
 	ControlJobIndexBackfillComplete,
 	ControlPoolIndexBackfillEntry,
 	ControlPoolIndexPrune,
+	ControlTenantQuotaIndexBackfillEntry,
+	ControlTenantQuotaIndexPrune,
 	ControlPRAdmissionBarrierAcquire,
 	ControlPRAdmissionBarrierRelease,
 	ControlRuleVersionPut,

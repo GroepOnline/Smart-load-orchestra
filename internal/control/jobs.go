@@ -884,25 +884,6 @@ func (s *Service) checkJobAdmissionDryRun(ctx context.Context, job domain.Job, s
 	return nil
 }
 
-func (s *Service) findTenantQuota(ctx context.Context, tenantID string) (domain.TenantQuota, bool, error) {
-	cursor := ""
-	for {
-		page, err := listEntities[domain.TenantQuota](ctx, s, domain.KindTenantQuota, cursor, s.cfg.MaxPageLimit)
-		if err != nil {
-			return domain.TenantQuota{}, false, err
-		}
-		for _, q := range page.Items {
-			if q.TenantID == tenantID {
-				return q, true, nil
-			}
-		}
-		if page.NextCursor == "" {
-			return domain.TenantQuota{}, false, nil
-		}
-		cursor = page.NextCursor
-	}
-}
-
 func (s *Service) countTenantJobs(ctx context.Context, tenantID string) (queued, running int64, err error) {
 	queued, running, err = s.deps.Aux.LoadTenantJobCounts(ctx, tenantID)
 	if err != nil {

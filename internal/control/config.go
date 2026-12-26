@@ -61,12 +61,13 @@ func (s *Service) ExportConfig(ctx context.Context) (ConfigBundle, error) {
 }
 
 type validatedBundleItem struct {
-	kind    domain.EntityKind
-	id      string
-	raw     json.RawMessage
-	poolSys *domain.System
-	rule    *domain.Rule
-	budget  *domain.Budget
+	kind        domain.EntityKind
+	id          string
+	raw         json.RawMessage
+	poolSys     *domain.System
+	rule        *domain.Rule
+	budget      *domain.Budget
+	tenantQuota *domain.TenantQuota
 }
 
 // ImportConfig validates every resource in bundle BEFORE mutating any store,
@@ -336,10 +337,13 @@ var bundleValidators = map[domain.EntityKind]func(domain.EntityKind, string, jso
 		v, err := decodeValidated[domain.Rule](raw)
 		return validatedBundleItem{kind: kind, id: id, raw: raw, rule: v}, err
 	},
-	domain.KindJob:                simpleBundleValidator[domain.Job],
-	domain.KindDecisionTrace:      simpleBundleValidator[domain.DecisionTrace],
-	domain.KindRateCard:           simpleBundleValidator[domain.RateCard],
-	domain.KindTenantQuota:        simpleBundleValidator[domain.TenantQuota],
+	domain.KindJob:           simpleBundleValidator[domain.Job],
+	domain.KindDecisionTrace: simpleBundleValidator[domain.DecisionTrace],
+	domain.KindRateCard:      simpleBundleValidator[domain.RateCard],
+	domain.KindTenantQuota: func(kind domain.EntityKind, id string, raw json.RawMessage) (validatedBundleItem, error) {
+		v, err := decodeValidated[domain.TenantQuota](raw)
+		return validatedBundleItem{kind: kind, id: id, raw: raw, tenantQuota: v}, err
+	},
 	domain.KindApproval:           simpleBundleValidator[domain.Approval],
 	domain.KindExclusiveLease:     simpleBundleValidator[domain.ExclusiveLease],
 	domain.KindWebhookDestination: simpleBundleValidator[domain.WebhookDestination],
@@ -476,15 +480,17 @@ func (s *Service) persistBundleItems(ctx context.Context, items []validatedBundl
 func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem, recovering bool) error {
 	existing, curRev, err := s.deps.Entities.Load(ctx, it.kind, it.id)
 	prevPoolID := ""
+	prevTenantID := ""
 	if err == nil {
 		prevPoolID = bundleExistingPoolID(existing)
+		prevTenantID = bundleExistingTenantID(existing)
 		if recovering {
 			applied, appliedErr := bundleItemAlreadyApplied(existing, it.raw)
 			if appliedErr != nil {
 				return appliedErr
 			}
 			if applied {
-				return s.syncBundleItemProjections(ctx, it, prevPoolID, curRev)
+				return s.syncBundleItemProjections(ctx, it, prevPoolID, prevTenantID, curRev)
 			}
 		}
 	}
@@ -517,5 +523,5 @@ func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem,
 	default:
 		return translateError(err)
 	}
-	return s.syncBundleItemProjections(ctx, it, prevPoolID, projectionRev)
+	return s.syncBundleItemProjections(ctx, it, prevPoolID, prevTenantID, projectionRev)
 }
