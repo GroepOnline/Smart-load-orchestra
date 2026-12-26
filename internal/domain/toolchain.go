@@ -2,7 +2,6 @@ package domain
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -52,42 +51,54 @@ func ExactToolchainProbeOutput(raw []byte) string {
 }
 
 func validToolchainVersionPart(part string) bool {
-	if part == "" || len(part) > 4 {
+	if len(part) == 0 || len(part) > 4 || (len(part) > 1 && part[0] == '0') {
 		return false
 	}
-	for _, char := range part {
-		if char < '0' || char > '9' {
+	for i := 0; i < len(part); i++ {
+		if part[i] < '0' || part[i] > '9' {
 			return false
 		}
 	}
-	value, err := strconv.ParseUint(part, 10, 16)
-	return err == nil && strconv.FormatUint(value, 10) == part
+	return true
+}
+
+func parseToolchainVersion(value string, exact bool) ([3]string, int, bool) {
+	var parts [3]string
+	rest := value
+	count := 0
+	for {
+		if count == 3 {
+			return [3]string{}, 0, false
+		}
+		dot := strings.IndexByte(rest, '.')
+		part := rest
+		if dot >= 0 {
+			part = rest[:dot]
+		}
+		if !validToolchainVersionPart(part) {
+			return [3]string{}, 0, false
+		}
+		parts[count] = part
+		count++
+		if dot < 0 {
+			break
+		}
+		rest = rest[dot+1:]
+	}
+	if exact && count != 3 {
+		return [3]string{}, 0, false
+	}
+	return parts, count, true
 }
 
 func validToolchainVersionSpec(spec string) bool {
-	parts := strings.Split(spec, ".")
-	if len(parts) < 1 || len(parts) > 3 {
-		return false
-	}
-	for _, part := range parts {
-		if !validToolchainVersionPart(part) {
-			return false
-		}
-	}
-	return true
+	_, _, ok := parseToolchainVersion(spec, false)
+	return ok
 }
 
 func validExactToolchainVersion(version string) bool {
-	parts := strings.Split(version, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	for _, part := range parts {
-		if !validToolchainVersionPart(part) {
-			return false
-		}
-	}
-	return true
+	_, _, ok := parseToolchainVersion(version, true)
+	return ok
 }
 
 // ToolchainVersionSatisfies reports whether an exact semantic toolchain
@@ -95,13 +106,16 @@ func validExactToolchainVersion(version string) bool {
 // setup-action subset. Ranges, expressions and files are deliberately not
 // supported.
 func ToolchainVersionSatisfies(spec, version string) bool {
-	if !validToolchainVersionSpec(spec) || !validExactToolchainVersion(version) {
+	specParts, specCount, ok := parseToolchainVersion(spec, false)
+	if !ok {
 		return false
 	}
-	specParts := strings.Split(spec, ".")
-	versionParts := strings.Split(version, ".")
-	for index := range specParts {
-		if specParts[index] != versionParts[index] {
+	versionParts, _, ok := parseToolchainVersion(version, true)
+	if !ok {
+		return false
+	}
+	for i := 0; i < specCount; i++ {
+		if specParts[i] != versionParts[i] {
 			return false
 		}
 	}
