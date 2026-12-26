@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "1213b524e55eb06285318de63b5e014600cca342",
-  "base_tree_sha": "98d84d56daed696dab7087c71da0e020cb56a135",
-  "diff_digest_sha256": "c35943aa275eb361e221a985468a659a338d4cd44d1a4fe7be80001ab729a23d",
+  "base_sha": "857a7f3cdcf8c68226f9ed9e7654dfbabf000181",
+  "base_tree_sha": "68628fd7b0953cadd065da94d3ac07b0c3e36a27",
+  "diff_digest_sha256": "7ae2347316c9be664a7066da437da349ade0ad989127b38f377b4206cd97ad38",
   "checks": [
     "verify-gate"
   ],
@@ -240,7 +240,7 @@
     {
       "path": "internal/control/job_cancel_retry_test.go",
       "status": "M",
-      "sha256": "e1cb39b775624546019510a4166ec1169b90e2790774fca1f26bab2cbf1cb327"
+      "sha256": "fcd3a66c5236ffa6f1f8387286fdbcf7f5a321d43b6cb8de457fd510331cbd0b"
     },
     {
       "path": "internal/control/job_retry.go",
@@ -255,7 +255,7 @@
     {
       "path": "internal/control/jobs.go",
       "status": "M",
-      "sha256": "e14b6920aa1a2a9978fa791e14f66bfb4c9e88568bc713fe8d12c6a559168f23"
+      "sha256": "84abe10bc333bd09b6f83977b5a9020078795c45c558f0cf3f423b6cc228e9ed"
     },
     {
       "path": "internal/control/jobs_bulk.go",
@@ -370,7 +370,7 @@
     {
       "path": "internal/redisstore/fake_test.go",
       "status": "M",
-      "sha256": "281cf5b2df864f270f2be14c5fedb412f76879b5c28df52b1f6aae8fc7d65022"
+      "sha256": "146583b4eeb2b778b17625b72dc99b48499cdea0a1498a361b08686791679e21"
     },
     {
       "path": "internal/redisstore/lua/control_entity_create_lifecycle.lua",
@@ -425,7 +425,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "da4bd9827a0099e158f15332a4ed73cdbd615308e7ceca41e12b6ec632c94daf"
+      "sha256": "2c9f5a1e36a3532a1fc9e1007a56ab1fb8da3873f29387fad17237702e65ad85"
     }
   ],
   "proof_artifacts": [
