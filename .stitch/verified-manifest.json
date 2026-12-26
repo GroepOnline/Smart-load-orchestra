@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "31b0a321fb3056000d64093378550b173e2874fd",
-  "base_tree_sha": "de0ee2cb64326195bb5094b25a7439d1539d8413",
-  "diff_digest_sha256": "90694b684f43adaff2df3e3898dd606f61deec282ec25303ba037c9e581501c1",
+  "base_sha": "2b9532c561b499534a59774e7aa530ee56c5fed1",
+  "base_tree_sha": "f0b2c325c0d1de8697c8eae57430331b8e74ef64",
+  "diff_digest_sha256": "0371536e710dd6ee69806b288e8ca919016758f398c34ca52066e570bbd8dd1e",
   "checks": [
     "verify-gate"
   ],
@@ -120,7 +120,7 @@
     {
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
-      "sha256": "7bf3583dd8ba8e9d762232da9fa560c6174f8b2a5cb3e98b7777511f25e9c940"
+      "sha256": "a0cde92ecfeea1453d5dca0d2e3785d9149c5f5453859915d6297e2f6aad5a47"
     },
     {
       "path": "internal/control/crud_entities.go",
@@ -195,7 +195,7 @@
     {
       "path": "internal/nodeapi/fake_control_redis_test.go",
       "status": "M",
-      "sha256": "e237ea0db1457d96f5abdca1b1ab0e5a54da358cb8d1369086cdbf84f009b809"
+      "sha256": "e2d9b1dee0fb13cbd34e1ed5baa8fb3f330a081214db41b67e594f020e1bfe3b"
     },
     {
       "path": "internal/redisstore/approval_fake_test.go",
@@ -225,12 +225,12 @@
     {
       "path": "internal/redisstore/control_fake_test.go",
       "status": "M",
-      "sha256": "c97df632fe024c65ad2f51ef6fa20e445b46485aa221754d70ccbd00281d9626"
+      "sha256": "1bd70b47df58de350d90f8fd0a2e7a329c19b8054974e7a1485e36bbf83c871b"
     },
     {
       "path": "internal/redisstore/control_lua.go",
       "status": "M",
-      "sha256": "9a6c6f1b259adde5b2f7ff5af43aa06e036f44d667b081ce111b8de2e290dd03"
+      "sha256": "0628f7698d904f2122dc6e4bb69d9a961c508bfe6f5b7722504120397e22d20a"
     },
     {
       "path": "internal/redisstore/control_lua_lint_test.go",
@@ -258,6 +258,11 @@
       "sha256": "ea255481cceef5c150b757628e43ca41e40a803dc3ab8ca19ca2ab978531547b"
     },
     {
+      "path": "internal/redisstore/lua.go",
+      "status": "M",
+      "sha256": "d7667ceb6a434259a3dbd7da1ecae1408dd68e668e73fb7f9df32385e64fcbb7"
+    },
+    {
       "path": "internal/redisstore/lua/control_approval_active_index_prune.lua",
       "status": "A",
       "sha256": "e60706e29b563bf80c43c8b7691905b763988a7684a07a52a4c5e416cc11ba93"
@@ -265,7 +270,7 @@
     {
       "path": "internal/redisstore/lua/control_approval_create_lifecycle.lua",
       "status": "A",
-      "sha256": "71416275285e33b21d8634854eee169331e54520e4b4d25ccfec7ac95e186a22"
+      "sha256": "2e8b1ad76392c441c248ba07c400a0ad3f4f5290a87bca2b8bc0b6841092e56b"
     },
     {
       "path": "internal/redisstore/lua/control_approval_index_backfill_complete.lua",
@@ -275,32 +280,32 @@
     {
       "path": "internal/redisstore/lua/control_approval_index_backfill_entry.lua",
       "status": "A",
-      "sha256": "7321eceda58ad29d03de8ce01bf8b09028e36a6fb2696a6600d971d86d9f5e18"
+      "sha256": "216943d036ad7e11ad56e8874fedeb8fe6020291825e772dec27073ff8ff6c66"
     },
     {
       "path": "internal/redisstore/lua/control_approval_remove.lua",
       "status": "A",
-      "sha256": "3b72f931319ff66ade22a66670a3cccb5a83f81c155579fdd7bbf7995a25dec8"
+      "sha256": "b768dc44cb3ad85565490b4aa356e0db995d3d8c63cdb79deb3cefe46e0e0e4d"
     },
     {
       "path": "internal/redisstore/lua/control_approval_remove_journal.lua",
       "status": "A",
-      "sha256": "68c23162174d267984f31b741a40762a82a991fc012141aa7b0dd451e48f16ab"
+      "sha256": "0ee4e4a09eec9b74f44e3175f8680c835c134f69369051b2b8798142e2f19274"
     },
     {
       "path": "internal/redisstore/lua/control_approval_save.lua",
       "status": "A",
-      "sha256": "6bee50848bf7e0432fbb8354934ffb4d82c07e769bfc520c8b058d25839b20d9"
+      "sha256": "07976e42f174310b850e613e1e5602167b4dd5f8ca8b74722ea319c005f102bf"
     },
     {
       "path": "internal/redisstore/lua/control_approval_save_journal.lua",
       "status": "A",
-      "sha256": "531d4145bef7cd828a0886067a117da61ec28c1d705df293ff70a686976ccfc6"
+      "sha256": "fd06adaa94327f5703575cba5411ce09348d6e608846a7da9bff2273915844b7"
     },
     {
       "path": "internal/redisstore/lua/control_event_create_lifecycle.lua",
       "status": "A",
-      "sha256": "b7c257991889f3395b3922b6fd30753a8e33f2b4f5631614aee8a2979e536b3b"
+      "sha256": "ebd4bea53808299812d2d7b2d0ece26df816ab9ad8e9d9f49019739a2eba3fb1"
     },
     {
       "path": "internal/redisstore/lua/control_event_filter_index_prune.lua",
@@ -315,37 +320,37 @@
     {
       "path": "internal/redisstore/lua/control_event_index_backfill_entry.lua",
       "status": "A",
-      "sha256": "949926f84e011c3d2525a25e8a054000ce3e22b27f392b48424de82989a9909d"
+      "sha256": "38d19749f0d88da7e548956a1240028296fb11ec290cdc5e04542954c43c7f5e"
     },
     {
       "path": "internal/redisstore/lua/control_event_remove.lua",
       "status": "A",
-      "sha256": "dc731beebe022ef1848c2b98a5793f2fdc059f0a482f8d3e72e9950125e90c5f"
+      "sha256": "bed9306bbafb1e26462fa30a10986d3144fd36a84b63f0b5a47f625f4988c14e"
     },
     {
       "path": "internal/redisstore/lua/control_event_remove_journal.lua",
       "status": "A",
-      "sha256": "68d497a00344f9495de1bc961cd6a3cce9d47917c8bcb5e97581c44147ece2ce"
+      "sha256": "fbf56bfeb0f16e4ce80ca8bbdff94546d25de9036ad9531bfc8a1b3884fbbf8d"
     },
     {
       "path": "internal/redisstore/lua/control_event_save.lua",
       "status": "A",
-      "sha256": "ac943e015c4d45a22d60f48a0217413d1d65fb622ae72179e1852996c661cbff"
+      "sha256": "d2fcb7cece173a529e4d6c891decf04bd523de8b434c0daee1edbd56e35fbb68"
     },
     {
       "path": "internal/redisstore/lua/control_event_save_journal.lua",
       "status": "A",
-      "sha256": "f5a7abb0601fc50a4758cfb039bad3dbed58e7438d325c54969b81e3fe60fb4a"
+      "sha256": "776b53258eebfca37049b0b568994b3b9370a2046d383e394d1fde3a6b91b428"
     },
     {
       "path": "internal/redisstore/lua/control_tenant_quota_create.lua",
       "status": "A",
-      "sha256": "ef05faaa3731fda53e07bbbefe099b79fd5fdac31b38033d9f4c6f5b0e443591"
+      "sha256": "e6e363a275dfc8813dcb1719d4df34554918f34d49fda5db485469105f8bc6f7"
     },
     {
       "path": "internal/redisstore/lua/control_tenant_quota_index_backfill_entry.lua",
       "status": "A",
-      "sha256": "ec709da9a762a362a85d062654a371568a81844b0868aa3dd3c4ff1b798bbe91"
+      "sha256": "51019d9251d933bb52fcb6e5576b3149e53ceb263566f1d81c445aba6f7dccea"
     },
     {
       "path": "internal/redisstore/lua/control_tenant_quota_index_prune.lua",
@@ -355,12 +360,22 @@
     {
       "path": "internal/redisstore/lua/control_tenant_quota_remove_journal.lua",
       "status": "A",
-      "sha256": "0488ebd5dfa6664c2206dba6635eb87ca365bbaa0e96b23adcdc6cbc8285e896"
+      "sha256": "17bef6d06ca43479bafde881d64d1eef8bdaafb3ec35d2f466f239d52b569543"
     },
     {
       "path": "internal/redisstore/lua/control_tenant_quota_save_journal.lua",
       "status": "A",
-      "sha256": "8a7cf9d21244c7bfae95484887fce03a0ba2c9fcbd1def8d64297f63a95fab41"
+      "sha256": "b2d13657a528a62309269109bfc2d171cdbb00d2c6410cbd65cddcf521e64944"
+    },
+    {
+      "path": "internal/redisstore/lua/lib/extract_consumed_token.lua",
+      "status": "A",
+      "sha256": "80bd8cf91131c6215b8b59666f942a6d49915a0e8a570b5c123e40d09855003d"
+    },
+    {
+      "path": "internal/redisstore/lua/lib/has_prefix.lua",
+      "status": "A",
+      "sha256": "9c73d12eb31bc1f492415019878b3871d4ea224d44fb174402c168d79480615b"
     },
     {
       "path": "internal/redisstore/tenant_quota_indexes.go",
