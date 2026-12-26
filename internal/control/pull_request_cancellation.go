@@ -82,13 +82,18 @@ func validatePullRequestCancellationIdentity(repositoryID, pullNumber int64) err
 	return nil
 }
 
-func (s *Service) loadPullRequestCancellationPage(ctx context.Context, repositoryID, pullNumber int64, ids []string) ([]domain.Job, []string, int, error) {
+func (s *Service) loadPullRequestCancellationPage(ctx context.Context, repositoryID, pullNumber int64, ids []string, refreshBarrier func() error) ([]domain.Job, []string, int, error) {
 	if len(ids) == 0 {
 		return nil, nil, 0, nil
 	}
 	for _, jobID := range ids {
 		if err := domain.ValidateEntityID(domain.KindJob, jobID); err != nil {
 			return nil, nil, 0, badRequest(err.Error(), err)
+		}
+	}
+	if refreshBarrier != nil {
+		if err := refreshBarrier(); err != nil {
+			return nil, nil, 0, err
 		}
 	}
 	loaded, err := s.deps.Aux.LoadJobsBatch(ctx, ids)
@@ -135,7 +140,7 @@ func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, reposi
 		if err != nil {
 			return nil, scanned, translateError(err)
 		}
-		pageMatches, pageStale, pageScanned, err := s.loadPullRequestCancellationPage(ctx, repositoryID, pullNumber, ids)
+		pageMatches, pageStale, pageScanned, err := s.loadPullRequestCancellationPage(ctx, repositoryID, pullNumber, ids, refreshBarrier)
 		scanned += pageScanned
 		if err != nil {
 			return nil, scanned, err
@@ -152,6 +157,9 @@ func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, reposi
 		cursor = nextCursor
 	}
 	if len(stale) > 0 {
+		if err := refreshBarrier(); err != nil {
+			return nil, scanned, err
+		}
 		if err := s.deps.Aux.PrunePullRequestJobIDs(ctx, repositoryID, pullNumber, stale...); err != nil {
 			return nil, scanned, translateError(err)
 		}
@@ -219,24 +227,16 @@ func (s *Service) cancelPullRequestJobsWithHolder(ctx context.Context, repositor
 		_, err := s.deps.Aux.AcquirePullRequestAdmissionBarrier(ctx, repositoryID, pullNumber, holderID, ttl)
 		return translateError(err)
 	}
-	lastRefresh := s.deps.Clock.Now()
 	if err := acquireBarrier(); err != nil {
 		return report, err
 	}
-	refreshInterval := ttl / 3
 	refreshBarrier := func() error {
-		now := s.deps.Clock.Now()
-		if refreshInterval > 0 {
-			elapsed := now.Sub(lastRefresh)
-			if elapsed >= 0 && elapsed < refreshInterval {
-				return nil
-			}
-		}
-		if err := acquireBarrier(); err != nil {
-			return err
-		}
-		lastRefresh = now
-		return nil
+		// Renew before every potentially slow step (page load, batch load,
+		// per-job cancel). Throttling renewals by elapsed wall time left a
+		// window where a single slow step could outlive the remaining barrier
+		// TTL and let admissions reopen mid-pass, so freshness is never
+		// traded for fewer barrier RPCs on this correctness-critical path.
+		return acquireBarrier()
 	}
 
 	matches, scanned, err := s.scanPullRequestCancellationMatches(ctx, repositoryID, pullNumber, refreshBarrier)
