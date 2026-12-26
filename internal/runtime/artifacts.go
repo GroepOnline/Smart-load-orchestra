@@ -240,6 +240,11 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 		outcome.fenced = true
 		return outcome
 	}
+	r.finalizeArtifactUploadOutcome(&outcome, uploadTimeout, prepared.ArtifactFailurePolicy)
+	return outcome
+}
+
+func (r *AttemptRunner) finalizeArtifactUploadOutcome(outcome *artifactUploadOutcome, uploadTimeout time.Duration, failurePolicy domain.ArtifactFailurePolicy) {
 	if outcome.timedOut {
 		r.logArtifactLine("artifacts: upload timed out after %s; uploaded %d file(s) (%d bytes), skipped %d, failed %d",
 			uploadTimeout, outcome.uploaded, outcome.totalBytes, outcome.skipped, outcome.failed)
@@ -247,10 +252,9 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 		r.logArtifactLine("artifacts: uploaded %d file(s) (%d bytes), skipped %d, failed %d",
 			outcome.uploaded, outcome.totalBytes, outcome.skipped, outcome.failed)
 	}
-	if prepared.ArtifactFailurePolicy == domain.ArtifactFailurePolicyFail && (outcome.failed > 0 || outcome.skipped > 0 || outcome.timedOut) {
+	if failurePolicy == domain.ArtifactFailurePolicyFail && (outcome.failed > 0 || outcome.skipped > 0 || outcome.timedOut) {
 		outcome.failAttempt = true
 	}
-	return outcome
 }
 
 func (r *AttemptRunner) checkCandidateLimits(cand artifactCandidate, outcome *artifactUploadOutcome) (string, bool) {
