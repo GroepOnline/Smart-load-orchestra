@@ -189,9 +189,29 @@ GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra \
 
 ## Security boundaries
 
-- The workflow checks out the **default branch**, never a pull-request head.
-  A `workflow_run` from a fork therefore cannot execute modified code with the
-  write-scoped token.
+- **Fork isolation boundary:** `workflow_run` execution in
+  `.github/workflows/error-to-insight.yml` is gated at the job level on
+  `github.event.workflow_run.head_repository.full_name == github.repository`
+  (while `schedule`, `workflow_dispatch`, and `repository_dispatch` remain
+  active), so failing runs from external fork pull requests never start the
+  `triage` job with `issues: write` permissions. As defence-in-depth,
+  `tools/internal/sentinel/collect.go` also filters out runs whose
+  `head_repository.full_name` is missing or does not match `REPOSITORY`
+  case-insensitively in both `workflow_run` and daily `schedule` sweeps before
+  calling the jobs API or writing `workflow.json`.
+- **Step-scoped secrets:** The `triage` job runs on `ubuntu-24.04` with zero
+  secrets in job-level `env` and never references `secrets.*` in `if:`
+  expressions. `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, and `SENTRY_PROJECT` are bound
+  exclusively on the `Collect error events` step, and `GH_TOKEN` is bound only
+  on the four steps that call GitHub APIs (`Classify draft verification
+  sentinel`, `Ensure insight label exists`, `Collect error events`, and `Triage
+  and sync issues`). These invariants are enforced by
+  `TestErrorToInsightIsolationContract` in
+  `tools/cmd/slo-tool/workflow_contract_test.go`.
+- The workflow checks out the **default branch** with
+  `persist-credentials: false`, never a pull-request head. A `workflow_run`
+  from a fork therefore cannot execute modified code with the write-scoped
+  token.
 - The pinned workflow digest is a drift/evolution tripwire, not a defence
   against a malicious default-branch merge: the classifier itself executes from
   that same trust domain. Its security value is that accidental or unreviewed

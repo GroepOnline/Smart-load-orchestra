@@ -1025,3 +1025,112 @@ func TestHygieneWorkflowUsesHostedRunner(t *testing.T) {
 		t.Errorf("hygiene job runs-on = %q, want hosted ubuntu-24.04 for every event (fork and same-repo PRs)", runsOn)
 	}
 }
+
+func TestErrorToInsightIsolationContract(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	doc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/error-to-insight.yml"))
+
+	onBlock, _ := doc["on"].(map[string]any)
+	for _, trigger := range []string{"workflow_run", "schedule", "workflow_dispatch", "repository_dispatch"} {
+		if _, ok := onBlock[trigger]; !ok {
+			t.Errorf("error-to-insight.yml must preserve %q trigger", trigger)
+		}
+	}
+
+	jobs, _ := doc["jobs"].(map[string]any)
+	triageJob, _ := jobs["triage"].(map[string]any)
+	if triageJob == nil {
+		t.Fatal("error-to-insight.yml missing triage job")
+	}
+
+	// 1. Job-level fork guard for workflow_run while keeping other triggers active; never reference secrets.* in if:.
+	jobIf, _ := triageJob["if"].(string)
+	if !strings.Contains(jobIf, "github.event_name != 'workflow_run'") ||
+		!strings.Contains(jobIf, "github.event.workflow_run.head_repository.full_name == github.repository") {
+		t.Errorf("triage job must enforce workflow_run fork guard in if:, got %q", jobIf)
+	}
+	if strings.Contains(jobIf, "secrets.") {
+		t.Errorf("triage job if: must not reference secrets.*, got %q", jobIf)
+	}
+
+	// 2. Runs on GitHub-hosted ubuntu-24.04 runner.
+	runsOn, _ := triageJob["runs-on"].(string)
+	if runsOn != "ubuntu-24.04" {
+		t.Errorf("triage job runs-on must be ubuntu-24.04, got %#v", triageJob["runs-on"])
+	}
+
+	// 3. Zero secrets and zero Sentry/GH_TOKEN vars at job-level env.
+	if jobEnv, ok := triageJob["env"].(map[string]any); ok {
+		for k, v := range jobEnv {
+			s, _ := v.(string)
+			if strings.Contains(s, "secrets.") || k == "GH_TOKEN" || k == "SENTRY_AUTH_TOKEN" || k == "SENTRY_ORG" || k == "SENTRY_PROJECT" {
+				t.Errorf("triage job env must not declare %q=%q at job level", k, s)
+			}
+		}
+	}
+
+	// 4. Default-branch checkout with persist-credentials: false.
+	checkoutStep := workflowStepByName(t, triageJob, "Checkout default branch")
+	checkoutWith, _ := checkoutStep["with"].(map[string]any)
+	if ref, _ := checkoutWith["ref"].(string); ref != "${{ github.event.repository.default_branch }}" {
+		t.Errorf("Checkout default branch must pin default branch ref, got %#v", checkoutWith["ref"])
+	}
+	if persist, ok := checkoutWith["persist-credentials"].(bool); !ok || persist {
+		t.Errorf("Checkout default branch must set persist-credentials: false, got %#v", checkoutWith["persist-credentials"])
+	}
+
+	// 5. Step-scoped secrets: SENTRY_AUTH_TOKEN/SENTRY_ORG/SENTRY_PROJECT only on Collect error events;
+	//    GH_TOKEN only on GitHub API steps; zero secrets on all other steps and never in step if:.
+	allowedGHTokenSteps := map[string]bool{
+		"Classify draft verification sentinel": true,
+		"Ensure insight label exists":          true,
+		"Collect error events":                 true,
+		"Triage and sync issues":               true,
+	}
+	steps, _ := triageJob["steps"].([]any)
+	for _, raw := range steps {
+		step, _ := raw.(map[string]any)
+		name, _ := step["name"].(string)
+		if stepIf, _ := step["if"].(string); strings.Contains(stepIf, "secrets.") {
+			t.Errorf("step %q if: must not reference secrets.*, got %q", name, stepIf)
+		}
+		stepEnv, _ := step["env"].(map[string]any)
+		for k, v := range stepEnv {
+			s, _ := v.(string)
+			if k == "SENTRY_AUTH_TOKEN" || k == "SENTRY_ORG" || k == "SENTRY_PROJECT" {
+				if name != "Collect error events" {
+					t.Errorf("step %q must not declare Sentry env var %q", name, k)
+				}
+			}
+			if !strings.Contains(s, "secrets.") {
+				continue
+			}
+			switch {
+			case name == "Collect error events" && (k == "SENTRY_AUTH_TOKEN" || k == "GH_TOKEN"):
+			case allowedGHTokenSteps[name] && k == "GH_TOKEN":
+			default:
+				t.Errorf("step %q must not receive secret %q=%q", name, k, s)
+			}
+		}
+	}
+
+	collectStep := workflowStepByName(t, triageJob, "Collect error events")
+	collectEnv, _ := collectStep["env"].(map[string]any)
+	if got, _ := collectEnv["SENTRY_AUTH_TOKEN"].(string); got != "${{ secrets.SENTRY_AUTH_TOKEN }}" {
+		t.Errorf("Collect error events must bind SENTRY_AUTH_TOKEN, got %#v", collectEnv["SENTRY_AUTH_TOKEN"])
+	}
+	if got, _ := collectEnv["SENTRY_ORG"].(string); got != "${{ vars.SENTRY_ORG }}" {
+		t.Errorf("Collect error events must bind SENTRY_ORG, got %#v", collectEnv["SENTRY_ORG"])
+	}
+	if got, _ := collectEnv["SENTRY_PROJECT"].(string); got != "${{ vars.SENTRY_PROJECT }}" {
+		t.Errorf("Collect error events must bind SENTRY_PROJECT, got %#v", collectEnv["SENTRY_PROJECT"])
+	}
+	for stepName := range allowedGHTokenSteps {
+		step := workflowStepByName(t, triageJob, stepName)
+		stepEnv, _ := step["env"].(map[string]any)
+		if got, _ := stepEnv["GH_TOKEN"].(string); got != "${{ secrets.GITHUB_TOKEN }}" {
+			t.Errorf("step %q must bind GH_TOKEN to secrets.GITHUB_TOKEN, got %#v", stepName, stepEnv["GH_TOKEN"])
+		}
+	}
+}
