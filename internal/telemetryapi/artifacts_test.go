@@ -102,12 +102,13 @@ func TestListAttemptArtifactsPaginationAndStates(t *testing.T) {
 				},
 			}
 			svc, err := NewService(Config{
-				PageLimit:              2,
-				TicketTTL:              time.Minute,
-				TicketTenant:           "t",
-				StreamPollInterval:     time.Second,
-				MutationIdempotencyTTL: time.Minute,
-				MaxBodyBytes:           1024,
+				PageLimit:                   2,
+				MaxFilteredEventScanBatches: 16,
+				TicketTTL:                   time.Minute,
+				TicketTenant:                "t",
+				StreamPollInterval:          time.Second,
+				MutationIdempotencyTTL:      time.Minute,
+				MaxBodyBytes:                1024,
 			}, Dependencies{
 				Entities:    entities,
 				Logs:        memLogs{},
@@ -155,12 +156,13 @@ func TestDownloadAttemptArtifactServiceBehavior(t *testing.T) {
 	}
 	presigner := &stubDownloadPresigner{}
 	cfg := Config{
-		PageLimit:              10,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "t",
-		StreamPollInterval:     time.Second,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1024,
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "t",
+		StreamPollInterval:          time.Second,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1024,
 	}
 	svc, err := NewService(cfg, Dependencies{
 		Entities:          entities,
@@ -264,12 +266,13 @@ func TestHTTPArtifactEndpointsAuthAndStatuses(t *testing.T) {
 		},
 	}
 	cfg := Config{
-		PageLimit:              10,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "t",
-		StreamPollInterval:     time.Second,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1024,
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "t",
+		StreamPollInterval:          time.Second,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1024,
 	}
 	svc, err := NewService(cfg, Dependencies{
 		Entities:          entities,
