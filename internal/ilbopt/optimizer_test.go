@@ -2,7 +2,9 @@ package ilbopt_test
 
 import (
 	"errors"
+	"math"
 	"math/rand/v2"
+	"path/filepath"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
@@ -10,18 +12,23 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
 
-func TestScoreMonotonicityAndWeightsValidation(t *testing.T) {
-	w := ilbopt.DefaultObjectiveWeights()
-	if err := w.Validate(); err != nil {
-		t.Fatalf("DefaultObjectiveWeights invalid: %v", err)
+func TestScoreMonotonicityAndConfigValidation(t *testing.T) {
+	obj := ilbopt.DefaultObjectiveConfig()
+	if err := obj.Validate(); err != nil {
+		t.Fatalf("DefaultObjectiveConfig invalid: %v", err)
 	}
 	if err := (ilbopt.ObjectiveWeights{}).Validate(); err == nil {
 		t.Fatal("expected zero weights to fail validation")
 	}
-	bad := w
-	bad.Cost = -1
-	if err := bad.Validate(); err == nil {
+	badW := obj.Weights
+	badW.Cost = -1
+	if err := badW.Validate(); err == nil {
 		t.Fatal("expected negative weight to fail validation")
+	}
+	badScale := obj.Scaling
+	badScale.RefMeanLatencyMs = 0
+	if err := badScale.Validate(); err == nil {
+		t.Fatal("expected zero scaling reference to fail validation")
 	}
 
 	base := ilbopt.Metrics{
@@ -32,36 +39,77 @@ func TestScoreMonotonicityAndWeightsValidation(t *testing.T) {
 		TotalCost:     500_000_000,
 		Decisions:     1000,
 	}
-	baseScore := ilbopt.Score(base, w)
+	baseScore := ilbopt.ScoreWithConfig(base, obj)
+	if got := ilbopt.Score(base, obj.Weights); got != baseScore {
+		t.Fatalf("Score=%v != ScoreWithConfig=%v", got, baseScore)
+	}
 
 	worseLat := base
 	worseLat.MeanLatencyMs = 80
-	if ilbopt.Score(worseLat, w) <= baseScore {
+	if ilbopt.ScoreWithConfig(worseLat, obj) <= baseScore {
 		t.Fatal("expected higher mean latency to produce worse (higher) score")
 	}
 
 	worseFail := base
 	worseFail.FailureRate = 0.05
-	if ilbopt.Score(worseFail, w) <= baseScore {
+	if ilbopt.ScoreWithConfig(worseFail, obj) <= baseScore {
 		t.Fatal("expected higher failure rate to produce worse (higher) score")
 	}
 
 	worseDeg := base
 	worseDeg.DegradedRatio = 0.25
-	if ilbopt.Score(worseDeg, w) <= baseScore {
+	if ilbopt.ScoreWithConfig(worseDeg, obj) <= baseScore {
 		t.Fatal("expected higher degraded ratio to produce worse (higher) score")
 	}
 
 	worseCost := base
 	worseCost.TotalCost = 700_000_000
-	if ilbopt.Score(worseCost, w) <= baseScore {
+	if ilbopt.ScoreWithConfig(worseCost, obj) <= baseScore {
 		t.Fatal("expected higher total cost to produce worse (higher) score")
+	}
+
+	// Changing reference scaling constants changes the composite score.
+	scaledObj := obj
+	scaledObj.Scaling.RefMeanLatencyMs = 50
+	if ilbopt.ScoreWithConfig(base, scaledObj) <= baseScore {
+		t.Fatal("expected smaller RefMeanLatencyMs to increase latency term score")
+	}
+}
+
+func TestLoadAndParseConfig(t *testing.T) {
+	cfgPath := filepath.Join("..", "..", "configs", "ilb-optimizer.json")
+	cfg, err := ilbopt.LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadConfig(%s) failed: %v", cfgPath, err)
+	}
+	if cfg.Iterations != ilbopt.DefaultConfig().Iterations || cfg.Objective != ilbopt.DefaultObjectiveConfig() {
+		t.Fatalf("loaded config %+v differs from embedded default %+v", cfg, ilbopt.DefaultConfig())
+	}
+
+	if _, err := ilbopt.LoadConfig(filepath.Join(t.TempDir(), "missing.json")); err == nil {
+		t.Fatal("expected error for missing config file")
+	}
+	if _, err := ilbopt.ParseConfig([]byte(`{"schema_version": 2}`)); err == nil {
+		t.Fatal("expected error for unsupported schema_version")
+	}
+	if _, err := ilbopt.ParseConfig([]byte(`{"schema_version": 1, "unknown_field": true}`)); err == nil {
+		t.Fatal("expected error for unknown field")
+	}
+	if _, err := ilbopt.ParseConfig([]byte(`{"schema_version": 1}{}`)); err == nil {
+		t.Fatal("expected error for trailing data")
 	}
 }
 
 func TestMutateRespectsBoundsAndPreservesSafetyLimits(t *testing.T) {
 	base := ilbsim.DefaultPolicy()
 	bounds := ilbopt.DefaultSearchBounds()
+	if err := bounds.Validate(); err != nil {
+		t.Fatalf("DefaultSearchBounds invalid: %v", err)
+	}
+	if err := bounds.ValidatePolicy(base); err != nil {
+		t.Fatalf("DefaultPolicy outside DefaultSearchBounds: %v", err)
+	}
+
 	var key [32]byte
 	key[0] = 7
 	rng := rand.New(rand.NewChaCha8(key))
@@ -80,16 +128,46 @@ func TestMutateRespectsBoundsAndPreservesSafetyLimits(t *testing.T) {
 		if cand.MaxErrorStreak != base.MaxErrorStreak || cand.MinEstimatedUnits != base.MinEstimatedUnits {
 			t.Fatal("mutation altered safety boundary fields")
 		}
-		if cand.EWMADecay < bounds.EWMADecay.Min || cand.EWMADecay > bounds.EWMADecay.Max {
-			t.Fatalf("EWMADecay out of bounds: %v", cand.EWMADecay)
-		}
-		if cand.LatencySaturationMs < bounds.LatencySaturationMs.Min || cand.LatencySaturationMs > bounds.LatencySaturationMs.Max {
-			t.Fatalf("LatencySaturationMs out of bounds: %d", cand.LatencySaturationMs)
+		if err := bounds.ValidatePolicy(cand); err != nil {
+			t.Fatalf("mutated policy violated bounds: %v", err)
 		}
 	}
 }
 
-func TestOptimizeDeterministicAndGatesPromotions(t *testing.T) {
+func TestSearchBoundsValidationAndInitialPolicyCheck(t *testing.T) {
+	badBounds := ilbopt.DefaultSearchBounds()
+	badBounds.EWMADecay = ilbopt.FloatRange{Min: 0.9, Max: 0.2}
+	if err := badBounds.Validate(); err == nil {
+		t.Fatal("expected error when Min > Max")
+	}
+
+	badDecay := ilbopt.DefaultSearchBounds()
+	badDecay.DiscountGamma = ilbopt.FloatRange{Min: 0.0, Max: 0.95}
+	if err := badDecay.Validate(); err == nil {
+		t.Fatal("expected error when decay Min == 0")
+	}
+
+	badNaN := ilbopt.DefaultSearchBounds()
+	badNaN.Weight = ilbopt.FloatRange{Min: math.NaN(), Max: 2.0}
+	if err := badNaN.Validate(); err == nil {
+		t.Fatal("expected error for NaN bound")
+	}
+
+	badLat := ilbopt.DefaultSearchBounds()
+	badLat.LatencySaturationMs = ilbopt.Int64Range{Min: -1, Max: 500}
+	if err := badLat.Validate(); err == nil {
+		t.Fatal("expected error for negative latency saturation bound")
+	}
+
+	// Out-of-bounds initial policy must be rejected before baseline evaluation.
+	oobPol := ilbsim.DefaultPolicy()
+	oobPol.FitSaturation = 10.0
+	if _, err := ilbopt.Optimize(oobPol, ilbopt.DefaultConfig()); err == nil {
+		t.Fatal("expected Optimize to reject initial policy with FitSaturation outside bounds")
+	}
+}
+
+func TestOptimizeDeterministicPrecomputedBaselineAndGates(t *testing.T) {
 	cfg := ilbopt.DefaultConfig()
 	cfg.Iterations = 6
 	cfg.Seed = 42
@@ -98,9 +176,15 @@ func TestOptimizeDeterministicAndGatesPromotions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Optimize run 1 failed: %v", err)
 	}
-	r2, err := ilbopt.Optimize(ilbsim.DefaultPolicy(), cfg)
+	baseEval, err := ilbopt.Evaluate(ilbsim.DefaultPolicy(), cfg.Objective)
 	if err != nil {
-		t.Fatalf("Optimize run 2 failed: %v", err)
+		t.Fatalf("Evaluate baseline failed: %v", err)
+	}
+	cfgPre := cfg
+	cfgPre.Baseline = &baseEval
+	r2, err := ilbopt.Optimize(ilbsim.DefaultPolicy(), cfgPre)
+	if err != nil {
+		t.Fatalf("Optimize with precomputed baseline failed: %v", err)
 	}
 	if len(r1.History) != cfg.Iterations+1 {
 		t.Fatalf("got %d history entries, want %d", len(r1.History), cfg.Iterations+1)
@@ -130,6 +214,22 @@ func TestOptimizeDeterministicAndGatesPromotions(t *testing.T) {
 	}
 	if rReject.Best.Iteration != 0 {
 		t.Fatalf("expected best to remain baseline (iter 0), got iter %d", rReject.Best.Iteration)
+	}
+}
+
+func TestOptimizeRejectsBaselineWithInvariantOrScenarioViolations(t *testing.T) {
+	cfg := ilbopt.DefaultConfig()
+	cfg.Iterations = 0
+
+	// Precomputed baseline with non-safety invariant/scenario violation must fail.
+	baseEval, err := ilbopt.Evaluate(ilbsim.DefaultPolicy(), cfg.Objective)
+	if err != nil {
+		t.Fatalf("Evaluate failed: %v", err)
+	}
+	baseEval.Violations = []string{"scenario psi_staleness: step 0 fresh window rejected"}
+	cfg.Baseline = &baseEval
+	if _, err := ilbopt.Optimize(ilbsim.DefaultPolicy(), cfg); err == nil {
+		t.Fatal("expected Optimize to reject baseline with invariant/scenario violations")
 	}
 }
 

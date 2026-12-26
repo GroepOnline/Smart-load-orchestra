@@ -9,8 +9,50 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
+
+type objectiveOverrides struct {
+	optConfigPath      string
+	refMeanLatencyMs   float64
+	refP95LatencyMs    float64
+	refCostPerDecision float64
+}
+
+func registerObjectiveFlags(fs *flag.FlagSet, ov *objectiveOverrides) {
+	fs.StringVar(&ov.optConfigPath, "opt-config", "", "path to JSON optimizer config overriding default weights, scaling, and bounds")
+	fs.Float64Var(&ov.refMeanLatencyMs, "ref-mean-latency-ms", 0, "override objective scaling reference mean latency in ms (> 0)")
+	fs.Float64Var(&ov.refP95LatencyMs, "ref-p95-latency-ms", 0, "override objective scaling reference p95 latency in ms (> 0)")
+	fs.Float64Var(&ov.refCostPerDecision, "ref-cost-per-decision", 0, "override objective scaling reference cost per decision (> 0)")
+}
+
+func resolveOptimizerConfig(ov objectiveOverrides) (ilbopt.Config, error) {
+	optCfg := ilbopt.DefaultConfig()
+	if strings.TrimSpace(ov.optConfigPath) != "" {
+		loaded, err := ilbopt.LoadConfig(ov.optConfigPath)
+		if err != nil {
+			return ilbopt.Config{}, err
+		}
+		optCfg = loaded
+	}
+	if ov.refMeanLatencyMs < 0 || ov.refP95LatencyMs < 0 || ov.refCostPerDecision < 0 {
+		return ilbopt.Config{}, fmt.Errorf("objective scaling reference overrides must be > 0 when set")
+	}
+	if ov.refMeanLatencyMs > 0 {
+		optCfg.Objective.Scaling.RefMeanLatencyMs = ov.refMeanLatencyMs
+	}
+	if ov.refP95LatencyMs > 0 {
+		optCfg.Objective.Scaling.RefP95LatencyMs = ov.refP95LatencyMs
+	}
+	if ov.refCostPerDecision > 0 {
+		optCfg.Objective.Scaling.RefCostPerDecision = ov.refCostPerDecision
+	}
+	if err := optCfg.Validate(); err != nil {
+		return ilbopt.Config{}, err
+	}
+	return optCfg, nil
+}
 
 type cliConfig struct {
 	policyPath     string
@@ -20,6 +62,7 @@ type cliConfig struct {
 	checkGolden    bool
 	checkGoldenSet bool
 	thresholds     CompareThresholds
+	objective      objectiveOverrides
 }
 
 type runtimeDeps struct {
@@ -36,7 +79,7 @@ func defaultDeps() runtimeDeps {
 	}
 }
 
-func registerThresholdFlags(fs *flag.FlagSet, th *CompareThresholds) {
+func registerThresholdFlags(fs *flag.FlagSet, th *CompareThresholds, defaultAllowDigestDrift bool) {
 	fs.Float64Var(&th.MaxLatencyRegressionPct, "max-latency-regression-pct", 10.0, "maximum allowed ns/op regression percentage vs baseline")
 	fs.Float64Var(&th.MaxAllocsRegressionPct, "max-allocs-regression-pct", 5.0, "maximum allowed allocs/op regression percentage vs baseline")
 	fs.Float64Var(&th.MaxBytesRegressionPct, "max-bytes-regression-pct", 5.0, "maximum allowed B/op regression percentage vs baseline")
@@ -46,7 +89,7 @@ func registerThresholdFlags(fs *flag.FlagSet, th *CompareThresholds) {
 	fs.Float64Var(&th.MaxSimP95LatencyRegressionPct, "max-sim-p95-latency-regression-pct", 5.0, "maximum allowed simulated p95 latency regression percentage vs baseline")
 	fs.Float64Var(&th.MaxFailureRateRegression, "max-failure-rate-regression", 0.01, "maximum allowed absolute increase in simulated failure rate vs baseline")
 	fs.Float64Var(&th.MaxCostRegressionPct, "max-cost-regression-pct", 5.0, "maximum allowed simulated total cost regression percentage vs baseline")
-	fs.BoolVar(&th.AllowDigestDrift, "allow-digest-drift", false, "allow seed digest changes when comparing against a baseline")
+	fs.BoolVar(&th.AllowDigestDrift, "allow-digest-drift", defaultAllowDigestDrift, "allow seed digest changes when comparing against a baseline")
 }
 
 func validateThresholds(th CompareThresholds) error {
@@ -68,7 +111,8 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	fs.StringVar(&cfg.benchFilter, "bench-filter", "^Schedule128", "regex selecting in-process benchmarks to execute")
 	fs.StringVar(&cfg.ledgerPath, "ledger", "", "append JSONL experiment record to file path instead of stdout")
 	fs.StringVar(&cfg.baselinePath, "baseline", "", "path to baseline JSON record or JSONL ledger for regression comparison")
-	registerThresholdFlags(fs, &cfg.thresholds)
+	registerThresholdFlags(fs, &cfg.thresholds, false)
+	registerObjectiveFlags(fs, &cfg.objective)
 	fs.BoolVar(&cfg.checkGolden, "check-golden", false, "fail if any seed digest differs from goldenDigests (default true when --policy is omitted)")
 
 	if err := fs.Parse(args); err != nil {
@@ -138,7 +182,11 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	if err != nil {
 		return fmt.Errorf("scenario simulation failed: %w", err)
 	}
-	simReport := buildSimulationReport(suite, scenarios)
+	optCfg, err := resolveOptimizerConfig(cfg.objective)
+	if err != nil {
+		return err
+	}
+	simReport := buildSimulationReport(suite, scenarios, optCfg.Objective)
 	rec := newLedgerRecord(deps.gitSHA(), deps.now(), policySource, polDigest, simReport, benchmarks)
 
 	if err := writeLedgerRecord(cfg.ledgerPath, stdout, rec); err != nil {

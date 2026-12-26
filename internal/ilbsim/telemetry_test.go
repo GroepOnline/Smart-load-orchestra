@@ -24,6 +24,9 @@ func TestSuiteTelemetryAggregatesSuiteResults(t *testing.T) {
 	if tel.MeanDegradedRatio <= 0 || tel.MinRecoveryReentries <= 0 {
 		t.Fatalf("unexpected degraded/recovery telemetry: %+v", tel)
 	}
+	if tel.P95LatencyMs != float64(int64(tel.P95LatencyMs)) {
+		t.Fatalf("expected pooled nearest-rank integer P95LatencyMs, got %.4f", tel.P95LatencyMs)
+	}
 }
 
 func TestSuiteTelemetryEdgeCases(t *testing.T) {

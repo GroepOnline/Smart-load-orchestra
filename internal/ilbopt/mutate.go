@@ -12,45 +12,117 @@ import (
 
 // FloatRange defines inclusive [Min, Max] bounds for a tunable float parameter.
 type FloatRange struct {
-	Min float64
-	Max float64
+	Min float64 `json:"min"`
+	Max float64 `json:"max"`
 }
 
 // Int64Range defines inclusive [Min, Max] bounds for a tunable int64 parameter.
 type Int64Range struct {
-	Min int64
-	Max int64
+	Min int64 `json:"min"`
+	Max int64 `json:"max"`
 }
 
 // SearchBounds constrains all tunable policy parameters during mutation.
 // Safety-critical limits (PSILimits, MaxErrorStreak, SourceClassCaps, etc.)
 // are intentionally excluded so optimization never weakens safety envelopes.
 type SearchBounds struct {
-	EWMADecay           FloatRange
-	PeakDecay           FloatRange
-	UCB1Mu              FloatRange
-	DiscountGamma       FloatRange
-	Weight              FloatRange
-	TierHysteresis      FloatRange
-	LatencySaturationMs Int64Range
-	CostSaturationUnits FloatRange
-	FitSaturation       FloatRange
+	EWMADecay           FloatRange `json:"ewma_decay"`
+	PeakDecay           FloatRange `json:"peak_decay"`
+	UCB1Mu              FloatRange `json:"ucb1_mu"`
+	DiscountGamma       FloatRange `json:"discount_gamma"`
+	Weight              FloatRange `json:"weight"`
+	TierHysteresis      FloatRange `json:"tier_hysteresis"`
+	LatencySaturationMs Int64Range `json:"latency_saturation_ms"`
+	CostSaturationUnits FloatRange `json:"cost_saturation_units"`
+	FitSaturation       FloatRange `json:"fit_saturation"`
 }
 
-// DefaultSearchBounds returns safe, validated search bounds for ILB policy
-// optimization.
+// DefaultSearchBounds returns safe, validated search bounds loaded from
+// configs/ilb-optimizer.json.
 func DefaultSearchBounds() SearchBounds {
-	return SearchBounds{
-		EWMADecay:           FloatRange{Min: 0.05, Max: 0.95},
-		PeakDecay:           FloatRange{Min: 0.05, Max: 0.98},
-		UCB1Mu:              FloatRange{Min: 0.05, Max: 2.50},
-		DiscountGamma:       FloatRange{Min: 0.80, Max: 0.995},
-		Weight:              FloatRange{Min: 0.05, Max: 5.00},
-		TierHysteresis:      FloatRange{Min: 0.00, Max: 0.50},
-		LatencySaturationMs: Int64Range{Min: 100, Max: 2000},
-		CostSaturationUnits: FloatRange{Min: 100, Max: 5000},
-		FitSaturation:       FloatRange{Min: 1.00, Max: 5.00},
+	return mustDefaultConfig().Bounds
+}
+
+func validateFloatRange(name string, r FloatRange, openUnitInterval bool) error {
+	if math.IsNaN(r.Min) || math.IsInf(r.Min, 0) || math.IsNaN(r.Max) || math.IsInf(r.Max, 0) {
+		return fmt.Errorf("bound %s must be finite, got [%v, %v]", name, r.Min, r.Max)
 	}
+	if r.Min > r.Max {
+		return fmt.Errorf("bound %s min (%v) must be <= max (%v)", name, r.Min, r.Max)
+	}
+	if openUnitInterval {
+		if !(r.Min > 0 && r.Max < 1) {
+			return fmt.Errorf("bound %s must lie strictly inside (0,1), got [%v, %v]", name, r.Min, r.Max)
+		}
+		return nil
+	}
+	if r.Min < 0 {
+		return fmt.Errorf("bound %s min must be >= 0, got %v", name, r.Min)
+	}
+	return nil
+}
+
+// Validate checks that every bound is finite, ordered (Min <= Max), and inside
+// the valid domain of ilb.PolicyConfig.
+func (b SearchBounds) Validate() error {
+	checks := []struct {
+		name     string
+		r        FloatRange
+		openUnit bool
+	}{
+		{"ewma_decay", b.EWMADecay, true},
+		{"peak_decay", b.PeakDecay, true},
+		{"discount_gamma", b.DiscountGamma, true},
+		{"ucb1_mu", b.UCB1Mu, false},
+		{"weight", b.Weight, false},
+		{"tier_hysteresis", b.TierHysteresis, false},
+		{"cost_saturation_units", b.CostSaturationUnits, false},
+		{"fit_saturation", b.FitSaturation, false},
+	}
+	for _, c := range checks {
+		if err := validateFloatRange(c.name, c.r, c.openUnit); err != nil {
+			return err
+		}
+	}
+	if b.LatencySaturationMs.Min < 0 || b.LatencySaturationMs.Min > b.LatencySaturationMs.Max {
+		return fmt.Errorf("bound latency_saturation_ms must satisfy 0 <= min <= max, got [%d, %d]",
+			b.LatencySaturationMs.Min, b.LatencySaturationMs.Max)
+	}
+	return nil
+}
+
+// ValidatePolicy verifies that every tunable parameter of pol lies within b so
+// unchanged fields cannot leak out-of-bounds values across a sweep.
+func (b SearchBounds) ValidatePolicy(pol ilb.PolicyConfig) error {
+	floats := []struct {
+		name string
+		val  float64
+		r    FloatRange
+	}{
+		{"ewma_decay", pol.EWMADecay, b.EWMADecay},
+		{"peak_decay", pol.PeakDecay, b.PeakDecay},
+		{"ucb1_mu", pol.UCB1Mu, b.UCB1Mu},
+		{"discount_gamma", pol.DiscountGamma, b.DiscountGamma},
+		{"weights.fit", pol.Weights.Fit, b.Weight},
+		{"weights.load", pol.Weights.Load, b.Weight},
+		{"weights.pressure", pol.Weights.Pressure, b.Weight},
+		{"weights.latency", pol.Weights.Latency, b.Weight},
+		{"weights.health", pol.Weights.Health, b.Weight},
+		{"weights.cost", pol.Weights.Cost, b.Weight},
+		{"tier_hysteresis", pol.TierHysteresis, b.TierHysteresis},
+		{"cost_saturation_units", pol.CostSaturationUnits, b.CostSaturationUnits},
+		{"fit_saturation", pol.FitSaturation, b.FitSaturation},
+	}
+	for _, item := range floats {
+		if item.val < item.r.Min || item.val > item.r.Max {
+			return fmt.Errorf("policy %s=%v outside search bounds [%v, %v]", item.name, item.val, item.r.Min, item.r.Max)
+		}
+	}
+	if pol.LatencySaturationMs < b.LatencySaturationMs.Min || pol.LatencySaturationMs > b.LatencySaturationMs.Max {
+		return fmt.Errorf("policy latency_saturation_ms=%d outside search bounds [%d, %d]",
+			pol.LatencySaturationMs, b.LatencySaturationMs.Min, b.LatencySaturationMs.Max)
+	}
+	return nil
 }
 
 // ClonePolicy returns a deep copy of pol so mutations never alias maps.

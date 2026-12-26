@@ -7,14 +7,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
 
-const (
-	refMeanLatencyMs   = 100.0
-	refP95LatencyMs    = 200.0
-	refCostPerDecision = 1_000_000.0
-	failureRateScale   = 100.0
-	degradedRatioScale = 10.0
-)
-
 // ObjectiveWeights controls the relative contribution of each scheduling
 // quality metric to the composite objective score (lower is better).
 type ObjectiveWeights struct {
@@ -25,16 +17,39 @@ type ObjectiveWeights struct {
 	Cost          float64 `json:"cost"`
 }
 
-// DefaultObjectiveWeights returns balanced multi-objective weights favoring
-// low latency, low failure rate, low degraded-node traffic, and low cost.
+// ObjectiveScaling holds the normalization reference constants used to place
+// latency, failure rate, degraded ratio, and cost on a comparable scale.
+type ObjectiveScaling struct {
+	RefMeanLatencyMs   float64 `json:"ref_mean_latency_ms"`
+	RefP95LatencyMs    float64 `json:"ref_p95_latency_ms"`
+	RefCostPerDecision float64 `json:"ref_cost_per_decision"`
+	FailureRateScale   float64 `json:"failure_rate_scale"`
+	DegradedRatioScale float64 `json:"degraded_ratio_scale"`
+}
+
+// ObjectiveConfig pairs the weights and reference scaling constants so an
+// objective score is fully reproducible from configuration or ledger records.
+type ObjectiveConfig struct {
+	Weights ObjectiveWeights `json:"weights"`
+	Scaling ObjectiveScaling `json:"scaling"`
+}
+
+// DefaultObjectiveWeights returns the Class-C default multi-objective weights
+// loaded from configs/ilb-optimizer.json.
 func DefaultObjectiveWeights() ObjectiveWeights {
-	return ObjectiveWeights{
-		MeanLatency:   0.30,
-		P95Latency:    0.20,
-		FailureRate:   0.25,
-		DegradedRatio: 0.15,
-		Cost:          0.10,
-	}
+	return mustDefaultConfig().Objective.Weights
+}
+
+// DefaultObjectiveScaling returns the Class-C default objective normalization
+// constants loaded from configs/ilb-optimizer.json.
+func DefaultObjectiveScaling() ObjectiveScaling {
+	return mustDefaultConfig().Objective.Scaling
+}
+
+// DefaultObjectiveConfig returns the Class-C default objective weights and
+// scaling constants loaded from configs/ilb-optimizer.json.
+func DefaultObjectiveConfig() ObjectiveConfig {
+	return mustDefaultConfig().Objective
 }
 
 // Validate checks that all objective weights are finite, non-negative, and have
@@ -61,6 +76,34 @@ func (w ObjectiveWeights) Validate() error {
 		return fmt.Errorf("objective weights must sum to > 0")
 	}
 	return nil
+}
+
+// Validate checks that all reference scaling constants are finite and > 0.
+func (s ObjectiveScaling) Validate() error {
+	values := []struct {
+		name string
+		val  float64
+	}{
+		{"ref_mean_latency_ms", s.RefMeanLatencyMs},
+		{"ref_p95_latency_ms", s.RefP95LatencyMs},
+		{"ref_cost_per_decision", s.RefCostPerDecision},
+		{"failure_rate_scale", s.FailureRateScale},
+		{"degraded_ratio_scale", s.DegradedRatioScale},
+	}
+	for _, item := range values {
+		if math.IsNaN(item.val) || math.IsInf(item.val, 0) || item.val <= 0 {
+			return fmt.Errorf("objective scaling %s must be finite and > 0, got %v", item.name, item.val)
+		}
+	}
+	return nil
+}
+
+// Validate checks both weights and reference scaling constants.
+func (o ObjectiveConfig) Validate() error {
+	if err := o.Weights.Validate(); err != nil {
+		return err
+	}
+	return o.Scaling.Validate()
 }
 
 // Metrics holds the quality inputs used to compute a composite objective score.
@@ -109,17 +152,28 @@ func MetricsFromSuite(suite ilbsim.SuiteResult) Metrics {
 	}
 }
 
-// Score computes a deterministic, lower-is-better composite objective score
-// from scheduling quality metrics and weights.
-func Score(m Metrics, w ObjectiveWeights) float64 {
+// ScoreWithConfig computes a deterministic, lower-is-better composite objective
+// score from scheduling quality metrics, weights, and reference scaling.
+func ScoreWithConfig(m Metrics, obj ObjectiveConfig) float64 {
 	var costPerDecision float64
 	if m.Decisions > 0 {
 		costPerDecision = float64(m.TotalCost) / float64(m.Decisions)
 	}
-	latTerm := float64(w.MeanLatency * (m.MeanLatencyMs / refMeanLatencyMs))
-	p95Term := float64(w.P95Latency * (m.P95LatencyMs / refP95LatencyMs))
-	failTerm := float64(w.FailureRate * (m.FailureRate * failureRateScale))
-	degTerm := float64(w.DegradedRatio * (m.DegradedRatio * degradedRatioScale))
-	costTerm := float64(w.Cost * (costPerDecision / refCostPerDecision))
+	w := obj.Weights
+	s := obj.Scaling
+	latTerm := float64(w.MeanLatency * (m.MeanLatencyMs / s.RefMeanLatencyMs))
+	p95Term := float64(w.P95Latency * (m.P95LatencyMs / s.RefP95LatencyMs))
+	failTerm := float64(w.FailureRate * (m.FailureRate * s.FailureRateScale))
+	degTerm := float64(w.DegradedRatio * (m.DegradedRatio * s.DegradedRatioScale))
+	costTerm := float64(w.Cost * (costPerDecision / s.RefCostPerDecision))
 	return latTerm + p95Term + failTerm + degTerm + costTerm
+}
+
+// Score computes a deterministic, lower-is-better composite objective score
+// using w and the default Class-C reference scaling from configs/ilb-optimizer.json.
+func Score(m Metrics, w ObjectiveWeights) float64 {
+	return ScoreWithConfig(m, ObjectiveConfig{
+		Weights: w,
+		Scaling: DefaultObjectiveScaling(),
+	})
 }

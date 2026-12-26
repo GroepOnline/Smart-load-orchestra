@@ -12,29 +12,35 @@ import (
 )
 
 type optimizeConfig struct {
-	policyPath  string
-	benchFilter string
-	ledgerPath  string
-	outputPath  string
-	iterations  int
-	seed        uint64
-	stepScale   float64
-	thresholds  CompareThresholds
+	policyPath    string
+	benchFilter   string
+	ledgerPath    string
+	outputPath    string
+	iterations    int
+	iterationsSet bool
+	seed          uint64
+	seedSet       bool
+	stepScale     float64
+	stepScaleSet  bool
+	thresholds    CompareThresholds
+	objective     objectiveOverrides
 }
 
 func parseOptimizeFlags(args []string, stderr io.Writer) (optimizeConfig, error) {
 	fs := flag.NewFlagSet("ilb-autoresearch optimize", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
+	defaults := ilbopt.DefaultConfig()
 	var cfg optimizeConfig
 	fs.StringVar(&cfg.policyPath, "policy", "", "path to JSON/YAML PolicyConfig or control-plane.json (defaults to standard policy)")
 	fs.StringVar(&cfg.benchFilter, "bench-filter", "^Schedule128", "regex selecting in-process benchmarks for candidate verification")
 	fs.StringVar(&cfg.ledgerPath, "ledger", "", "append JSONL iteration records to file path instead of stdout")
 	fs.StringVar(&cfg.outputPath, "output", "", "write best verified candidate policy JSON to file path")
-	fs.IntVar(&cfg.iterations, "iterations", 20, "number of bounded policy mutation iterations")
-	fs.Uint64Var(&cfg.seed, "seed", 1, "deterministic ChaCha8 RNG seed for candidate search")
-	fs.Float64Var(&cfg.stepScale, "step-scale", 0.25, "relative mutation step scale in (0, 1]")
-	registerThresholdFlags(fs, &cfg.thresholds)
+	fs.IntVar(&cfg.iterations, "iterations", defaults.Iterations, "number of bounded policy mutation iterations")
+	fs.Uint64Var(&cfg.seed, "seed", defaults.Seed, "deterministic ChaCha8 RNG seed for candidate search")
+	fs.Float64Var(&cfg.stepScale, "step-scale", defaults.StepScale, "relative mutation step scale in (0, 1]")
+	registerThresholdFlags(fs, &cfg.thresholds, true)
+	registerObjectiveFlags(fs, &cfg.objective)
 
 	if err := fs.Parse(args); err != nil {
 		return optimizeConfig{}, err
@@ -42,6 +48,16 @@ func parseOptimizeFlags(args []string, stderr io.Writer) (optimizeConfig, error)
 	if fs.NArg() != 0 {
 		return optimizeConfig{}, fmt.Errorf("unexpected positional arguments: %v", fs.Args())
 	}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "iterations":
+			cfg.iterationsSet = true
+		case "seed":
+			cfg.seedSet = true
+		case "step-scale":
+			cfg.stepScaleSet = true
+		}
+	})
 	if cfg.iterations < 0 {
 		return optimizeConfig{}, fmt.Errorf("iterations must be >= 0")
 	}
@@ -51,43 +67,66 @@ func parseOptimizeFlags(args []string, stderr io.Writer) (optimizeConfig, error)
 	if err := validateThresholds(cfg.thresholds); err != nil {
 		return optimizeConfig{}, err
 	}
-	cfg.thresholds.AllowDigestDrift = true
 	return cfg, nil
 }
 
-func buildBaselineRecord(initial ilb.PolicyConfig, policySource, gitSHA string, cfg optimizeConfig, deps runtimeDeps) (LedgerRecord, string, []BenchmarkMetric, error) {
-	baseBench, err := deps.runBench(initial, cfg.benchFilter)
-	if err != nil {
-		return LedgerRecord{}, "", nil, err
-	}
-	if len(baseBench) == 0 {
-		return LedgerRecord{}, "", nil, fmt.Errorf("benchmark execution returned empty results")
-	}
+func buildBaselineArtifacts(
+	initial ilb.PolicyConfig,
+	policySource, gitSHA string,
+	cfg optimizeConfig,
+	obj ilbopt.ObjectiveConfig,
+	deps runtimeDeps,
+) (ilbopt.Evaluation, LedgerRecord, string, []BenchmarkMetric, error) {
 	baseDigest, err := policyDigest(initial)
 	if err != nil {
-		return LedgerRecord{}, "", nil, err
+		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, err
 	}
-	baseSuite, err := ilbsim.RunAll(initial)
+	baseEval, err := ilbopt.Evaluate(initial, obj)
 	if err != nil {
-		return LedgerRecord{}, "", nil, fmt.Errorf("baseline simulation failed: %w", err)
+		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, fmt.Errorf("baseline evaluation failed: %w", err)
 	}
-	baseScenarios, err := ilbsim.RunScenarios(initial)
+	baseBench, err := deps.runBench(initial, cfg.benchFilter)
 	if err != nil {
-		return LedgerRecord{}, "", nil, fmt.Errorf("baseline scenario simulation failed: %w", err)
+		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, err
 	}
-	baseReport := buildSimulationReport(baseSuite, baseScenarios)
+	if len(baseBench) == 0 {
+		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, fmt.Errorf("benchmark execution returned empty results")
+	}
+	baseReport := buildSimulationReport(baseEval.Suite, baseEval.Scenarios, obj)
 	rec := newLedgerRecord(gitSHA, deps.now(), policySource, baseDigest, baseReport, baseBench)
-	return rec, baseDigest, baseBench, nil
+	if failures := evaluateGates(cliConfig{}, rec, nil); len(failures) > 0 {
+		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, fmt.Errorf("baseline gate failed:\n- %s", strings.Join(failures, "\n- "))
+	}
+	return baseEval, rec, baseDigest, baseBench, nil
 }
 
-func writeOptimizeHistory(cfg optimizeConfig, stdout io.Writer, gitSHA, policySource string, deps runtimeDeps, history []ilbopt.IterationResult, benchByDigest map[string][]BenchmarkMetric) error {
+func writeOptimizeHistory(
+	cfg optimizeConfig,
+	obj ilbopt.ObjectiveConfig,
+	stdout io.Writer,
+	gitSHA, policySource string,
+	deps runtimeDeps,
+	history []ilbopt.IterationResult,
+	benchByDigest map[string][]BenchmarkMetric,
+) error {
 	for _, item := range history {
 		dig, err := policyDigest(item.Policy)
 		if err != nil {
 			return err
 		}
-		simRep := buildSimulationReport(item.Suite, item.Scenarios)
-		rec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benchByDigest[dig])
+		benches, ok := benchByDigest[dig]
+		if !ok {
+			benches, err = deps.runBench(item.Policy, cfg.benchFilter)
+			if err != nil {
+				return err
+			}
+			if len(benches) == 0 {
+				return fmt.Errorf("benchmark execution returned empty results")
+			}
+			benchByDigest[dig] = benches
+		}
+		simRep := buildSimulationReport(item.Suite, item.Scenarios, obj)
+		rec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benches)
 		rec.Optimization = &OptimizationMeta{
 			Iteration: item.Iteration,
 			Decision:  item.Decision,
@@ -102,36 +141,65 @@ func writeOptimizeHistory(cfg optimizeConfig, stdout io.Writer, gitSHA, policySo
 	return nil
 }
 
+func buildOptimizeConfig(cfg optimizeConfig) (ilbopt.Config, error) {
+	optCfg, err := resolveOptimizerConfig(cfg.objective)
+	if err != nil {
+		return ilbopt.Config{}, err
+	}
+	if cfg.iterationsSet {
+		optCfg.Iterations = cfg.iterations
+	}
+	if cfg.seedSet {
+		optCfg.Seed = cfg.seed
+	}
+	if cfg.stepScaleSet {
+		optCfg.StepScale = cfg.stepScale
+	}
+	if err := optCfg.Validate(); err != nil {
+		return ilbopt.Config{}, err
+	}
+	return optCfg, nil
+}
+
 func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runtimeDeps) error {
 	initial, policySource, err := loadPolicy(cfg.policyPath)
 	if err != nil {
 		return err
 	}
+	optCfg, err := buildOptimizeConfig(cfg)
+	if err != nil {
+		return err
+	}
+	if err := optCfg.Bounds.ValidatePolicy(initial); err != nil {
+		return fmt.Errorf("initial policy outside search bounds: %w", err)
+	}
+
 	gitSHA := deps.gitSHA()
-	baselineRec, baseDigest, baseBench, err := buildBaselineRecord(initial, policySource, gitSHA, cfg, deps)
+	baseEval, baselineRec, baseDigest, baseBench, err := buildBaselineArtifacts(initial, policySource, gitSHA, cfg, optCfg.Objective, deps)
 	if err != nil {
 		return err
 	}
 	candBenchByDigest := map[string][]BenchmarkMetric{baseDigest: baseBench}
 
-	optCfg := ilbopt.DefaultConfig()
-	optCfg.Iterations = cfg.iterations
-	optCfg.Seed = cfg.seed
-	optCfg.StepScale = cfg.stepScale
+	optCfg.Baseline = &baseEval
 	optCfg.VerifyCandidate = func(pol ilb.PolicyConfig, suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult) error {
-		benches, bErr := deps.runBench(pol, cfg.benchFilter)
-		if bErr != nil {
-			return bErr
-		}
-		if len(benches) == 0 {
-			return fmt.Errorf("benchmark execution returned empty results")
-		}
 		dig, dErr := policyDigest(pol)
 		if dErr != nil {
 			return dErr
 		}
-		candBenchByDigest[dig] = benches
-		simRep := buildSimulationReport(suite, scenarios)
+		benches, ok := candBenchByDigest[dig]
+		if !ok {
+			var bErr error
+			benches, bErr = deps.runBench(pol, cfg.benchFilter)
+			if bErr != nil {
+				return bErr
+			}
+			if len(benches) == 0 {
+				return fmt.Errorf("benchmark execution returned empty results")
+			}
+			candBenchByDigest[dig] = benches
+		}
+		simRep := buildSimulationReport(suite, scenarios, optCfg.Objective)
 		candRec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benches)
 		if failures := compareRecords(baselineRec, candRec, cfg.thresholds); len(failures) > 0 {
 			return fmt.Errorf("%s", strings.Join(failures, "; "))
@@ -143,7 +211,7 @@ func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runt
 	if err != nil {
 		return err
 	}
-	if err := writeOptimizeHistory(cfg, stdout, gitSHA, policySource, deps, res.History, candBenchByDigest); err != nil {
+	if err := writeOptimizeHistory(cfg, optCfg.Objective, stdout, gitSHA, policySource, deps, res.History, candBenchByDigest); err != nil {
 		return err
 	}
 	if strings.TrimSpace(cfg.outputPath) != "" {

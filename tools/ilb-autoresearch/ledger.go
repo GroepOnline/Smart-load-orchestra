@@ -53,6 +53,7 @@ type SimulationReport struct {
 	FailureRate           float64                 `json:"failure_rate"`
 	TotalCost             int64                   `json:"total_cost"`
 	ObjectiveScore        float64                 `json:"objective_score"`
+	Objective             *ilbopt.ObjectiveConfig `json:"objective,omitempty"`
 	AllGoldenMatch        bool                    `json:"all_golden_match"`
 	InvariantViolations   []string                `json:"invariant_violations,omitempty"`
 	Scenarios             []ilbsim.ScenarioResult `json:"scenarios,omitempty"`
@@ -84,8 +85,8 @@ type LedgerRecord struct {
 	Optimization  *OptimizationMeta `json:"optimization,omitempty"`
 }
 
-func buildSimulationReport(suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult) SimulationReport {
-	weights := ilbopt.DefaultObjectiveWeights()
+func buildSimulationReport(suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult, obj ilbopt.ObjectiveConfig) SimulationReport {
+	objCopy := obj
 	tel := suite.Telemetry()
 	report := SimulationReport{
 		SeedCount:            len(suite.Seeds),
@@ -95,7 +96,8 @@ func buildSimulationReport(suite ilbsim.SuiteResult, scenarios []ilbsim.Scenario
 		P95LatencyMs:         tel.P95LatencyMs,
 		FailureRate:          tel.FailureRate,
 		TotalCost:            tel.TotalCost,
-		ObjectiveScore:       ilbopt.Score(ilbopt.MetricsFromSuite(suite), weights),
+		ObjectiveScore:       ilbopt.ScoreWithConfig(ilbopt.MetricsFromSuite(suite), obj),
+		Objective:            &objCopy,
 		AllGoldenMatch:       len(suite.Seeds) == ilbsim.SeedCount,
 		Scenarios:            scenarios,
 		Seeds:                make([]SeedReport, 0, len(suite.Seeds)),
@@ -133,7 +135,7 @@ func buildSimulationReport(suite ilbsim.SuiteResult, scenarios []ilbsim.Scenario
 			P95LatencyMs:        out.P95LatencyMs,
 			FailureRate:         out.FailureRate,
 			TotalCost:           out.TotalCost,
-			ObjectiveScore:      ilbopt.Score(ilbopt.MetricsFromStats(res.Stats), weights),
+			ObjectiveScore:      ilbopt.ScoreWithConfig(ilbopt.MetricsFromStats(res.Stats), obj),
 			InvariantViolations: violations,
 		})
 	}

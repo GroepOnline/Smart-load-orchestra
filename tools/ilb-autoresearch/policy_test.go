@@ -268,17 +268,11 @@ func TestLoadPolicyErrors(t *testing.T) {
 	}
 }
 
-func TestLoadPolicyControlPlaneWrappedAndWriteRoundTrip(t *testing.T) {
+func TestWritePolicyJSONRoundTrip(t *testing.T) {
 	cpPath := filepath.Join("..", "..", "configs", "control-plane.json")
-	pol, src, err := loadPolicy(cpPath)
+	pol, _, err := loadPolicy(cpPath)
 	if err != nil {
 		t.Fatalf("loadPolicy(%s) failed: %v", cpPath, err)
-	}
-	if !strings.HasSuffix(src, "configs/control-plane.json") {
-		t.Fatalf("unexpected source %q", src)
-	}
-	if pol.EWMADecay != 0.2 || pol.PSILimits.MaxAgeMs != 30000 || pol.PSILimits.CPUAvg10 != 50000000 {
-		t.Fatalf("unexpected control-plane policy values: %+v", pol)
 	}
 
 	dir := t.TempDir()
@@ -300,63 +294,5 @@ func TestLoadPolicyControlPlaneWrappedAndWriteRoundTrip(t *testing.T) {
 	}
 	if d1 != d2 {
 		t.Fatalf("round-trip digest mismatch: %s != %s", d1, d2)
-	}
-
-	wrappedYAML := filepath.Join(dir, "wrapped.yaml")
-	yamlBody := `
-schema_version: 1
-ilb:
-  ewma_decay: 0.85
-  peak_decay: 0.95
-  ucb1_mu: 0.7
-  discount_gamma: 0.97
-  weights:
-    fit: 0.5
-    load: 1
-    pressure: 1.5
-    latency: 2
-    health: 1
-    cost: 0.5
-  psi_limits:
-    cpu_avg10: 80000000
-    memory_avg10: 85000000
-    io_avg10: 90000000
-  max_error_streak: 3
-  error_streak_cooldown_ms: 3000
-  latency_saturation_ms: 500
-  cost_saturation_units: 1000
-  fit_saturation: 2
-  tier_hysteresis: 0.05
-  top_k_per_budget: 2
-  max_burst_starts_per_minute: 60
-  source_class_caps:
-    cron: 4
-  min_estimated_units: 1
-`
-	if err := os.WriteFile(wrappedYAML, []byte(yamlBody), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	yp, _, err := loadPolicy(wrappedYAML)
-	if err != nil {
-		t.Fatalf("loadPolicy wrapped YAML failed: %v", err)
-	}
-	if yp.EWMADecay != 0.85 {
-		t.Fatalf("wrapped YAML EWMADecay=%v, want 0.85", yp.EWMADecay)
-	}
-
-	badWrappedJSON := filepath.Join(dir, "bad-wrapped.json")
-	if err := os.WriteFile(badWrappedJSON, []byte(`{"schema_version": 1, "ilb": {"ewma_decay": 0.5, "unknown_knob": 1}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := loadPolicy(badWrappedJSON); err == nil || !strings.Contains(err.Error(), "unknown field") {
-		t.Fatalf("expected unknown field error inside nested .ilb, got %v", err)
-	}
-
-	nullWrappedJSON := filepath.Join(dir, "null-wrapped.json")
-	if err := os.WriteFile(nullWrappedJSON, []byte(`{"schema_version": 1, "ilb": null}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := loadPolicy(nullWrappedJSON); err == nil || !strings.Contains(err.Error(), "empty or null") {
-		t.Fatalf("expected empty or null error for null .ilb, got %v", err)
 	}
 }

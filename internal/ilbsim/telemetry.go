@@ -29,17 +29,38 @@ func (o *OutcomeTelemetry) record(latMs, cost int64, failed bool) {
 }
 
 func (o *OutcomeTelemetry) finalize() {
+	_ = o.finalizeWithSamples()
+}
+
+func (o *OutcomeTelemetry) finalizeWithSamples() []int64 {
 	if o.Count == 0 {
 		o.MeanLatencyMs = 0
 		o.P95LatencyMs = 0
 		o.FailureRate = 0
 		o.latencies = nil
-		return
+		return nil
 	}
 	o.MeanLatencyMs = float64(o.TotalLatencyMs) / float64(o.Count)
 	o.FailureRate = float64(o.Failures) / float64(o.Count)
-	o.P95LatencyMs = percentileNearestRank(o.latencies, 95)
+	samples := o.latencies
+	o.P95LatencyMs = percentileNearestRank(samples, 95)
 	o.latencies = nil
+	return samples
+}
+
+func computePooledP95(perSeed [][]int64) (int64, bool) {
+	total := 0
+	for _, s := range perSeed {
+		total += len(s)
+	}
+	if total == 0 {
+		return 0, false
+	}
+	pooled := make([]int64, 0, total)
+	for _, s := range perSeed {
+		pooled = append(pooled, s...)
+	}
+	return percentileNearestRank(pooled, 95), true
 }
 
 // SuiteTelemetry aggregates outcome telemetry and scheduling quality metrics
@@ -90,7 +111,11 @@ func (s SuiteResult) Telemetry() SuiteTelemetry {
 
 	seedCount := float64(len(s.Seeds))
 	out.MeanDegradedRatio = sumDegradedRatio / seedCount
-	out.P95LatencyMs = float64(sumSeedP95Lat) / seedCount
+	if s.hasPooledP95 {
+		out.P95LatencyMs = float64(s.pooledP95LatencyMs)
+	} else {
+		out.P95LatencyMs = float64(sumSeedP95Lat) / seedCount
+	}
 
 	if out.TotalOutcomes > 0 {
 		totalN := float64(out.TotalOutcomes)

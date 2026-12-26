@@ -10,6 +10,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
 
 func TestParseOptimizeFlagsValidation(t *testing.T) {
@@ -20,6 +21,15 @@ func TestParseOptimizeFlagsValidation(t *testing.T) {
 	}
 	if cfg.iterations != 5 || cfg.seed != 7 || cfg.stepScale != 0.2 || !cfg.thresholds.AllowDigestDrift {
 		t.Fatalf("unexpected optimizeConfig: %+v", cfg)
+	}
+
+	// Explicit --allow-digest-drift=false must be respected.
+	noDrift, err := parseOptimizeFlags([]string{"--allow-digest-drift=false"}, &stderr)
+	if err != nil {
+		t.Fatalf("parseOptimizeFlags --allow-digest-drift=false failed: %v", err)
+	}
+	if noDrift.thresholds.AllowDigestDrift {
+		t.Fatal("expected explicit --allow-digest-drift=false to set AllowDigestDrift=false")
 	}
 
 	badCases := [][]string{
@@ -36,7 +46,7 @@ func TestParseOptimizeFlagsValidation(t *testing.T) {
 	}
 }
 
-func TestRunOptimizeEndToEndLedgerAndBestPolicyArtifact(t *testing.T) {
+func TestRunOptimizeEndToEndLedgerReusableAsBaselineAndBestPolicyArtifact(t *testing.T) {
 	dir := t.TempDir()
 	ledgerPath := filepath.Join(dir, "opt.jsonl")
 	outPath := filepath.Join(dir, "best-policy.json")
@@ -45,6 +55,7 @@ func TestRunOptimizeEndToEndLedgerAndBestPolicyArtifact(t *testing.T) {
 	cfg, err := parseOptimizeFlags([]string{
 		"--iterations", "6",
 		"--seed", "1",
+		"--ref-mean-latency-ms", "80",
 		"--ledger", ledgerPath,
 		"--output", outPath,
 	}, &stderr)
@@ -65,6 +76,9 @@ func TestRunOptimizeEndToEndLedgerAndBestPolicyArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ledger failed: %v", err)
 	}
+	if strings.Contains(string(raw), `"benchmarks":null`) {
+		t.Fatalf("ledger must not contain null benchmarks:\n%s", string(raw))
+	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	if len(lines) != 7 {
 		t.Fatalf("got %d ledger lines, want 7 (baseline + 6 iterations)", len(lines))
@@ -83,6 +97,17 @@ func TestRunOptimizeEndToEndLedgerAndBestPolicyArtifact(t *testing.T) {
 		if i == 0 && rec.Optimization.Decision != ilbopt.DecisionBaseline {
 			t.Fatalf("line 0 decision=%q, want %q", rec.Optimization.Decision, ilbopt.DecisionBaseline)
 		}
+		if len(rec.Benchmarks) == 0 {
+			t.Fatalf("line %d (decision=%s) has empty benchmarks", i, rec.Optimization.Decision)
+		}
+		if rec.Simulation.Objective == nil || rec.Simulation.Objective.Scaling.RefMeanLatencyMs != 80 {
+			t.Fatalf("line %d missing or wrong persisted objective config: %+v", i, rec.Simulation.Objective)
+		}
+	}
+
+	// Optimize ledger must be directly reusable as --baseline even when last line is reverted.
+	if _, err := loadBaseline(ledgerPath); err != nil {
+		t.Fatalf("loadBaseline on optimize ledger failed: %v", err)
 	}
 
 	bestPol, _, err := loadPolicy(outPath)
@@ -94,7 +119,7 @@ func TestRunOptimizeEndToEndLedgerAndBestPolicyArtifact(t *testing.T) {
 	}
 }
 
-func TestRunOptimizeRejectsBenchmarkRegressionAndSupportsControlPlaneConfig(t *testing.T) {
+func TestRunOptimizeRejectsBenchmarkRegressionInvalidBaselineAndSupportsControlPlaneConfig(t *testing.T) {
 	t.Run("benchmark_regression_blocks_promotion", func(t *testing.T) {
 		calls := 0
 		deps := stubDeps(100000, 70000, 500)
@@ -119,15 +144,80 @@ func TestRunOptimizeRejectsBenchmarkRegressionAndSupportsControlPlaneConfig(t *t
 		}
 	})
 
-	t.Run("control_plane_config", func(t *testing.T) {
+	t.Run("failing_baseline_rejected_without_writing_output", func(t *testing.T) {
+		dir := t.TempDir()
+		badPol := ilbsim.DefaultPolicy()
+		badPol.PSILimits = ilb.PSILimits{} // causes safety violation in baseline
+		badPath := filepath.Join(dir, "bad-policy.json")
+		if err := writePolicyJSON(badPath, badPol); err != nil {
+			t.Fatalf("writePolicyJSON failed: %v", err)
+		}
+		outPath := filepath.Join(dir, "should-not-exist.json")
 		var stdout, stderr bytes.Buffer
+		cfg, err := parseOptimizeFlags([]string{
+			"--policy", badPath,
+			"--iterations", "0",
+			"--output", outPath,
+		}, &stderr)
+		if err != nil {
+			t.Fatalf("parseOptimizeFlags failed: %v", err)
+		}
+		if err := runOptimizeWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500)); err == nil {
+			t.Fatal("expected runOptimizeWithDeps to fail on violating baseline")
+		}
+		if _, statErr := os.Stat(outPath); !os.IsNotExist(statErr) {
+			t.Fatalf("expected output policy not to be written on baseline failure, stat err=%v", statErr)
+		}
+	})
+
+	t.Run("control_plane_invariant_violations_rejected_without_writing_output", func(t *testing.T) {
+		dir := t.TempDir()
 		cpPath := filepath.Join("..", "..", "configs", "control-plane.json")
-		cfg, err := parseOptimizeFlags([]string{"--policy", cpPath, "--iterations", "2", "--seed", "1"}, &stderr)
+		outPath := filepath.Join(dir, "should-not-exist-cp.json")
+		var stdout, stderr bytes.Buffer
+		cfg, err := parseOptimizeFlags([]string{
+			"--policy", cpPath,
+			"--iterations", "0",
+			"--output", outPath,
+		}, &stderr)
+		if err != nil {
+			t.Fatalf("parseOptimizeFlags failed: %v", err)
+		}
+		err = runOptimizeWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500))
+		if err == nil || !strings.Contains(err.Error(), "simulation invariants failed") {
+			t.Fatalf("expected baseline invariant gate failure for control-plane.json, got %v", err)
+		}
+		if _, statErr := os.Stat(outPath); !os.IsNotExist(statErr) {
+			t.Fatalf("expected output policy not to be written on baseline invariant failure, stat err=%v", statErr)
+		}
+	})
+
+	t.Run("wrapped_control_plane_and_opt_config", func(t *testing.T) {
+		dir := t.TempDir()
+		wrappedPath := filepath.Join(dir, "wrapped-cp.json")
+		wrapped, err := json.Marshal(map[string]any{
+			"schema_version": 1,
+			"ilb":            toCanonicalPolicy(ilbsim.DefaultPolicy()),
+		})
+		if err != nil {
+			t.Fatalf("marshal wrapped policy failed: %v", err)
+		}
+		if err := os.WriteFile(wrappedPath, wrapped, 0o600); err != nil {
+			t.Fatalf("write wrapped policy failed: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		optPath := filepath.Join("..", "..", "configs", "ilb-optimizer.json")
+		cfg, err := parseOptimizeFlags([]string{
+			"--policy", wrappedPath,
+			"--opt-config", optPath,
+			"--iterations", "2",
+			"--seed", "1",
+		}, &stderr)
 		if err != nil {
 			t.Fatalf("parseOptimizeFlags failed: %v", err)
 		}
 		if err := runOptimizeWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500)); err != nil {
-			t.Fatalf("runOptimizeWithDeps on control-plane.json failed: %v", err)
+			t.Fatalf("runOptimizeWithDeps on wrapped control-plane config failed: %v", err)
 		}
 	})
 }

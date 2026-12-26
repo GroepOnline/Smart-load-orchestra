@@ -17,27 +17,31 @@ const (
 	DecisionRevert   = "revert"
 )
 
+// Evaluation holds the simulation, scenario, violation, and objective score
+// results for a single policy evaluation.
+type Evaluation struct {
+	Suite          ilbsim.SuiteResult
+	Scenarios      []ilbsim.ScenarioResult
+	ObjectiveScore float64
+	Violations     []string
+}
+
 // Config controls the native Go policy optimization sweep.
 type Config struct {
 	Iterations      int
 	Seed            uint64
 	StepScale       float64
 	MinImprovement  float64
-	Weights         ObjectiveWeights
+	Objective       ObjectiveConfig
 	Bounds          SearchBounds
+	Baseline        *Evaluation
 	VerifyCandidate func(pol ilb.PolicyConfig, suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult) error
 }
 
-// DefaultConfig returns sensible defaults for a deterministic policy sweep.
+// DefaultConfig returns the Class-C default configuration for a deterministic
+// policy sweep, loaded from configs/ilb-optimizer.json.
 func DefaultConfig() Config {
-	return Config{
-		Iterations:     20,
-		Seed:           1,
-		StepScale:      0.25,
-		MinImprovement: 1e-6,
-		Weights:        DefaultObjectiveWeights(),
-		Bounds:         DefaultSearchBounds(),
-	}
+	return mustDefaultConfig()
 }
 
 // IterationResult captures the full evaluation and keep/revert decision for
@@ -75,7 +79,10 @@ func (c Config) Validate() error {
 	if c.MinImprovement < 0 || math.IsNaN(c.MinImprovement) || math.IsInf(c.MinImprovement, 0) {
 		return fmt.Errorf("min_improvement must be finite and >= 0, got %v", c.MinImprovement)
 	}
-	return c.Weights.Validate()
+	if err := c.Objective.Validate(); err != nil {
+		return err
+	}
+	return c.Bounds.Validate()
 }
 
 func newOptimizerRNG(seed uint64) *rand.Rand {
@@ -103,20 +110,92 @@ func scenarioViolations(scenarios []ilbsim.ScenarioResult) []string {
 	return violations
 }
 
-func evaluateCandidate(pol ilb.PolicyConfig, w ObjectiveWeights) (ilbsim.SuiteResult, []ilbsim.ScenarioResult, float64, []string, error) {
+// Evaluate runs the 10-seed simulator suite and extended scenarios for pol,
+// collecting all invariant/scenario violations and computing the composite
+// objective score under obj.
+func Evaluate(pol ilb.PolicyConfig, obj ObjectiveConfig) (Evaluation, error) {
 	suite, err := ilbsim.RunAll(pol)
 	if err != nil {
-		return ilbsim.SuiteResult{}, nil, 0, nil, fmt.Errorf("run simulation: %w", err)
+		return Evaluation{}, fmt.Errorf("run simulation: %w", err)
 	}
 	scenarios, err := ilbsim.RunScenarios(pol)
 	if err != nil {
-		return ilbsim.SuiteResult{}, nil, 0, nil, fmt.Errorf("run scenarios: %w", err)
+		return Evaluation{}, fmt.Errorf("run scenarios: %w", err)
 	}
 	var violations []string
 	violations = append(violations, ilbsim.CheckSuite(suite)...)
 	violations = append(violations, scenarioViolations(scenarios)...)
-	score := Score(MetricsFromSuite(suite), w)
-	return suite, scenarios, score, violations, nil
+	return Evaluation{
+		Suite:          suite,
+		Scenarios:      scenarios,
+		ObjectiveScore: ScoreWithConfig(MetricsFromSuite(suite), obj),
+		Violations:     violations,
+	}, nil
+}
+
+func resolveBaseline(initial ilb.PolicyConfig, cfg Config) (Evaluation, error) {
+	var eval Evaluation
+	if cfg.Baseline != nil {
+		eval = *cfg.Baseline
+	} else {
+		var err error
+		eval, err = Evaluate(initial, cfg.Objective)
+		if err != nil {
+			return Evaluation{}, fmt.Errorf("evaluate baseline: %w", err)
+		}
+	}
+	if safety := suiteSafetyViolations(eval.Suite); safety > 0 {
+		msg := "safety violation"
+		if len(eval.Violations) > 0 {
+			msg = eval.Violations[0]
+		}
+		return Evaluation{}, fmt.Errorf("baseline policy failed safety gate (%d violation(s)): %s", safety, msg)
+	}
+	if len(eval.Violations) > 0 {
+		return Evaluation{}, fmt.Errorf("baseline policy failed invariant/scenario gate (%d violation(s)): %s",
+			len(eval.Violations), eval.Violations[0])
+	}
+	return eval, nil
+}
+
+func decideCandidate(
+	iter int,
+	mutation string,
+	candPol ilb.PolicyConfig,
+	eval Evaluation,
+	bestScore float64,
+	bestViolations int,
+	cfg Config,
+) (IterationResult, bool) {
+	item := IterationResult{
+		Iteration:      iter,
+		Decision:       DecisionRevert,
+		Mutation:       mutation,
+		Policy:         candPol,
+		Suite:          eval.Suite,
+		Scenarios:      eval.Scenarios,
+		ObjectiveScore: eval.ObjectiveScore,
+		BestScore:      bestScore,
+		Violations:     eval.Violations,
+	}
+	if len(eval.Violations) > 0 {
+		item.Reason = fmt.Sprintf("gate failed (%d violation(s)): %s", len(eval.Violations), eval.Violations[0])
+		return item, false
+	}
+	if len(eval.Violations) > bestViolations || eval.ObjectiveScore >= bestScore-cfg.MinImprovement {
+		item.Reason = fmt.Sprintf("no improvement (%.6f vs best %.6f)", eval.ObjectiveScore, bestScore)
+		return item, false
+	}
+	if cfg.VerifyCandidate != nil {
+		if verifyErr := cfg.VerifyCandidate(candPol, eval.Suite, eval.Scenarios); verifyErr != nil {
+			item.Reason = fmt.Sprintf("verification rejected: %v", verifyErr)
+			return item, false
+		}
+	}
+	item.Decision = DecisionKeep
+	item.Reason = fmt.Sprintf("improved objective %.6f -> %.6f", bestScore, eval.ObjectiveScore)
+	item.BestScore = eval.ObjectiveScore
+	return item, true
 }
 
 // Optimize executes a deterministic bounded search over ILB policy parameters,
@@ -129,30 +208,26 @@ func Optimize(initial ilb.PolicyConfig, cfg Config) (Result, error) {
 	if err := cfg.Validate(); err != nil {
 		return Result{}, fmt.Errorf("invalid optimizer config: %w", err)
 	}
+	if err := cfg.Bounds.ValidatePolicy(initial); err != nil {
+		return Result{}, fmt.Errorf("initial policy outside search bounds: %w", err)
+	}
 
-	baseSuite, baseScenarios, baseScore, baseViolations, err := evaluateCandidate(initial, cfg.Weights)
+	baseEval, err := resolveBaseline(initial, cfg)
 	if err != nil {
-		return Result{}, fmt.Errorf("evaluate baseline: %w", err)
-	}
-	if safety := suiteSafetyViolations(baseSuite); safety > 0 {
-		return Result{}, fmt.Errorf("baseline policy failed safety gate (%d violation(s)): %s", safety, baseViolations[0])
+		return Result{}, err
 	}
 
-	baseReason := "baseline verified"
-	if len(baseViolations) > 0 {
-		baseReason = fmt.Sprintf("baseline has %d invariant warning(s)", len(baseViolations))
-	}
 	baseline := IterationResult{
 		Iteration:      0,
 		Decision:       DecisionBaseline,
 		Mutation:       "initial",
-		Reason:         baseReason,
+		Reason:         "baseline verified",
 		Policy:         ClonePolicy(initial),
-		Suite:          baseSuite,
-		Scenarios:      baseScenarios,
-		ObjectiveScore: baseScore,
-		BestScore:      baseScore,
-		Violations:     baseViolations,
+		Suite:          baseEval.Suite,
+		Scenarios:      baseEval.Scenarios,
+		ObjectiveScore: baseEval.ObjectiveScore,
+		BestScore:      baseEval.ObjectiveScore,
+		Violations:     baseEval.Violations,
 	}
 
 	res := Result{
@@ -162,56 +237,28 @@ func Optimize(initial ilb.PolicyConfig, cfg Config) (Result, error) {
 	}
 	res.History = append(res.History, baseline)
 
+	bestScore := baseline.ObjectiveScore
+	bestViolations := len(baseline.Violations)
 	rng := newOptimizerRNG(cfg.Seed)
+
 	for iter := 1; iter <= cfg.Iterations; iter++ {
 		candPol, mutation, mutErr := Mutate(res.Best.Policy, rng, cfg.Bounds, cfg.StepScale)
 		if mutErr != nil {
 			return Result{}, fmt.Errorf("iteration %d mutation: %w", iter, mutErr)
 		}
-		suite, scenarios, score, violations, evalErr := evaluateCandidate(candPol, cfg.Weights)
+		eval, evalErr := Evaluate(candPol, cfg.Objective)
 		if evalErr != nil {
 			return Result{}, fmt.Errorf("iteration %d evaluation: %w", iter, evalErr)
 		}
-
-		item := IterationResult{
-			Iteration:      iter,
-			Decision:       DecisionRevert,
-			Mutation:       mutation,
-			Policy:         candPol,
-			Suite:          suite,
-			Scenarios:      scenarios,
-			ObjectiveScore: score,
-			BestScore:      res.Best.ObjectiveScore,
-			Violations:     violations,
-		}
-
-		improves := len(res.Best.Violations) > 0 || score < res.Best.ObjectiveScore-cfg.MinImprovement
-		switch {
-		case len(violations) > 0:
-			item.Reason = fmt.Sprintf("gate failed (%d violation(s)): %s", len(violations), violations[0])
-			res.RevertedCount++
-		case !improves:
-			item.Reason = fmt.Sprintf("no improvement (%.6f vs best %.6f)", score, res.Best.ObjectiveScore)
-			res.RevertedCount++
-		case cfg.VerifyCandidate != nil:
-			if verifyErr := cfg.VerifyCandidate(candPol, suite, scenarios); verifyErr != nil {
-				item.Reason = fmt.Sprintf("verification rejected: %v", verifyErr)
-				res.RevertedCount++
-			} else {
-				item.Decision = DecisionKeep
-				item.Reason = fmt.Sprintf("improved objective %.6f -> %.6f", res.Best.ObjectiveScore, score)
-				item.BestScore = score
-				res.Best = item
-				res.KeptCount++
-			}
-		default:
-			item.Decision = DecisionKeep
-			item.Reason = fmt.Sprintf("improved objective %.6f -> %.6f", res.Best.ObjectiveScore, score)
-			item.BestScore = score
+		item, kept := decideCandidate(iter, mutation, candPol, eval, bestScore, bestViolations, cfg)
+		if kept {
+			bestScore = item.ObjectiveScore
+			bestViolations = len(item.Violations)
 			res.Best = item
 			res.KeptCount++
+		} else {
+			res.RevertedCount++
 		}
-
 		res.History = append(res.History, item)
 	}
 
