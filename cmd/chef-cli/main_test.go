@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 )
 
 func runCLI(t *testing.T, args []string, stdin string) (stdout, stderr string, err error) {
@@ -49,6 +51,22 @@ func TestRunDispatch(t *testing.T) {
 		}
 		if !strings.Contains(out, "chef-cli") {
 			t.Errorf("run(%q) output missing usage: %q", help, out)
+		}
+		for _, envName := range []string{
+			auth.EnvAuthToken,
+			auth.EnvAuthTokenURL,
+			auth.EnvAuthClientID,
+			auth.EnvAuthClientSecret,
+			auth.EnvAuthClientSecretFile,
+			auth.EnvAuthPrivateKeyFile,
+			auth.EnvAuthPrivateKeyID,
+			auth.EnvAuthMethod,
+			auth.EnvAuthResource,
+			auth.EnvAuthScope,
+		} {
+			if !strings.Contains(out, envName) {
+				t.Errorf("run(%q) output missing env var %s:\n%s", help, envName, out)
+			}
 		}
 	}
 	if _, stderr, err := runCLI(t, []string{"bogus"}, ""); err == nil || !strings.Contains(stderr, "Usage") {

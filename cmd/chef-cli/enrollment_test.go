@@ -352,3 +352,49 @@ func TestEnrollmentApprovePreflightWorkflow(t *testing.T) {
 		t.Fatalf("expected adapter mismatch error, got %v", err)
 	}
 }
+
+func TestEnrollmentHelpAndEmptyArgs(t *testing.T) {
+	isolateEnv(t)
+
+	for _, args := range [][]string{
+		{"enrollment", "help"},
+		{"enrollment", "-h"},
+		{"enrollment", "--help"},
+		{"enrollment", "--endpoint", "http://127.0.0.1:1", "--help"},
+		{"enrollment", "--endpoint=http://127.0.0.1:1", "-h"},
+		{"enrollment", "--endpoint", "http://127.0.0.1:1", "help"},
+	} {
+		out, errOut, err := runCLI(t, args, "")
+		if err != nil {
+			t.Errorf("%v = %v; want nil", args, err)
+			continue
+		}
+		if errOut != "" {
+			t.Errorf("%v stderr = %q; want empty", args, errOut)
+		}
+		for _, want := range []string{
+			"chef-cli enrollment <registrationId>",
+			"chef-cli enrollment list",
+			"chef-cli enrollment approve",
+			"chef-cli enrollment reject",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v stdout missing %q:\n%s", args, want, out)
+			}
+		}
+	}
+
+	if out, errOut, err := runCLI(t, []string{"enrollment"}, ""); err == nil || out != "" || !strings.Contains(errOut, "chef-cli enrollment list") {
+		t.Fatalf("enrollment (no args) = out:%q stderr:%q err:%v; want usage on stderr and error", out, errOut, err)
+	}
+
+	for _, args := range [][]string{
+		{"enrollment", "list", "--help"},
+		{"enrollment", "approve", "-h"},
+		{"enrollment", "reject", "-h"},
+	} {
+		if _, _, err := runCLI(t, args, ""); err != nil {
+			t.Errorf("%v = %v; want nil", args, err)
+		}
+	}
+}
