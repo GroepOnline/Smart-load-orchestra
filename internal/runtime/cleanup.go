@@ -2,10 +2,17 @@ package runtime
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+)
+
+// Runtime-owned attempt workspace directory prefix and flock(2) ownership marker.
+// source: https://man7.org/linux/man-pages/man2/flock.2.html
+// checked: 2026-12-26
+const (
+	workspaceDirPrefix    = "chef-runner-attempt-"
+	workspaceLockFileName = ".chef-runner-workspace.lock"
 )
 
 func workspacePrefix(attemptID string) string {
@@ -16,118 +23,57 @@ func workspacePrefix(attemptID string) string {
 		}
 	}
 	if b.Len() == 0 {
-		return "attempt-"
+		return workspaceDirPrefix + "attempt-"
 	}
-	return b.String() + "-"
+	return workspaceDirPrefix + b.String() + "-"
 }
 
 // removeAllWritable removes root and any children it contains, restoring owner
-// permissions on read-only directories (such as Go's 0555 module cache) and
-// files when a direct os.RemoveAll fails. Symlinks are never passed to os.Chmod
-// so a workload cannot alter permissions on host paths outside workspaceRoot.
+// directory permissions (such as Go's 0555 module cache or 0000 unreadable
+// directories) when a direct os.RemoveAll fails. Regular files and symlinks
+// are never chmodded so hard-linked host files and symlink targets outside
+// workspaceRoot cannot have their permissions mutated.
 func removeAllWritable(root string) error {
 	err := os.RemoveAll(root)
 	if err == nil {
 		return nil
 	}
-	info, lstatErr := os.Lstat(root)
-	if os.IsNotExist(lstatErr) {
+	info, errLstat := os.Lstat(root)
+	if os.IsNotExist(errLstat) {
 		return nil
 	}
-	if lstatErr != nil || info.Mode()&os.ModeSymlink != 0 {
+	if errLstat != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return err
 	}
-	makeTreeWritable(root, info)
+	makeTreeWritable(root)
 	return os.RemoveAll(root)
 }
 
-func ensureDirWritable(path string, mode fs.FileMode) bool {
-	if mode.Perm()&0o700 == 0o700 {
-		return false
-	}
-	return os.Chmod(path, mode.Perm()|0o700) == nil
-}
-
-func makeTreeWritable(root string, rootInfo fs.FileInfo) {
-	if rootInfo.IsDir() {
-		ensureDirWritable(root, rootInfo.Mode())
-	} else if rootInfo.Mode().Perm()&0o200 == 0 {
-		_ = os.Chmod(root, rootInfo.Mode().Perm()|0o200)
-		return
-	}
-	for {
-		progressed := false
-		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				if recoverUnreadableDir(path) {
-					progressed = true
-				}
-				return nil
-			}
-			if d.Type()&os.ModeSymlink != 0 {
-				return nil
-			}
-			makeEntryWritable(path, d)
-			return nil
-		})
-		if !progressed {
-			return
-		}
-	}
-}
-
-func recoverUnreadableDir(path string) bool {
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return false
-	}
-	return ensureDirWritable(path, info.Mode())
-}
-
-func makeEntryWritable(path string, d fs.DirEntry) {
-	info, err := d.Info()
-	if err != nil {
-		return
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return
-	}
-	if info.IsDir() {
-		ensureDirWritable(path, info.Mode())
-		return
-	}
-	if info.Mode().Perm()&0o200 == 0 {
-		_ = os.Chmod(path, info.Mode().Perm()|0o200)
-	}
-}
-
-func (m *ExactRepoMaterializer) trackWorkspace(workspace string) {
-	m.activeMu.Lock()
-	defer m.activeMu.Unlock()
+func (m *ExactRepoMaterializer) trackWorkspaceLocked(workspace string) {
 	if m.active == nil {
 		m.active = make(map[string]struct{})
 	}
-	m.active[workspace] = struct{}{}
+	m.active[filepath.Clean(workspace)] = struct{}{}
 }
 
 func (m *ExactRepoMaterializer) untrackWorkspace(workspace string) {
 	m.activeMu.Lock()
 	defer m.activeMu.Unlock()
-	delete(m.active, workspace)
+	delete(m.active, filepath.Clean(workspace))
 }
 
-func (m *ExactRepoMaterializer) isWorkspaceActive(workspace string) bool {
+// SweepOrphanWorkspaces performs a best-effort cleanup of inactive, runtime-owned
+// attempt directories left behind under workspaceRoot, using removeAllWritable so
+// read-only Go module caches are deleted cleanly. Unrelated directories, symlinks,
+// in-process active workspaces, and workspaces locked by another running process
+// are skipped.
+func (m *ExactRepoMaterializer) SweepOrphanWorkspaces() int {
 	m.activeMu.Lock()
 	defer m.activeMu.Unlock()
-	_, ok := m.active[workspace]
-	return ok
+	return m.sweepOrphanWorkspacesLocked()
 }
 
-// SweepOrphanWorkspaces performs a best-effort cleanup of inactive attempt
-// directories left behind under workspaceRoot, using removeAllWritable so
-// read-only Go module caches are deleted cleanly. Active attempt workspaces
-// and symlinks are skipped.
-func (m *ExactRepoMaterializer) SweepOrphanWorkspaces() int {
+func (m *ExactRepoMaterializer) sweepOrphanWorkspacesLocked() int {
 	entries, err := os.ReadDir(m.workspaceRoot)
 	if err != nil {
 		return 0
@@ -137,11 +83,21 @@ func (m *ExactRepoMaterializer) SweepOrphanWorkspaces() int {
 		if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
 			continue
 		}
-		candidate := filepath.Join(m.workspaceRoot, entry.Name())
-		if m.isWorkspaceActive(candidate) {
+		if !strings.HasPrefix(entry.Name(), workspaceDirPrefix) {
 			continue
 		}
-		if err := removeAllWritable(candidate); err == nil {
+		candidate := filepath.Clean(filepath.Join(m.workspaceRoot, entry.Name()))
+		if _, active := m.active[candidate]; active {
+			continue
+		}
+		lock, ok := tryLockOrphanWorkspace(candidate)
+		if !ok {
+			continue
+		}
+		lock.releaseBeforeRemove()
+		errRemove := removeAllWritable(candidate)
+		_ = lock.Close()
+		if errRemove == nil {
 			removed++
 		}
 	}

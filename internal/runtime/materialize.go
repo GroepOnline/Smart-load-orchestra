@@ -62,6 +62,10 @@ func NewExactRepoMaterializer(cfg ExactRepoMaterializerConfig) (*ExactRepoMateri
 	if strings.ContainsAny(cfg.WorkspaceRoot, "\x00\r\n") {
 		return nil, errors.New("runtime: workspace root contains a control character")
 	}
+	workspaceRoot, err := filepath.Abs(filepath.Clean(cfg.WorkspaceRoot))
+	if err != nil {
+		return nil, fmt.Errorf("runtime: normalize workspace root: %w", err)
+	}
 	if err := validateRemoteBase(cfg.RemoteBase); err != nil {
 		return nil, err
 	}
@@ -78,7 +82,7 @@ func NewExactRepoMaterializer(cfg ExactRepoMaterializerConfig) (*ExactRepoMateri
 		return nil, errors.New("runtime: repository materialize timeout must be positive")
 	}
 	return &ExactRepoMaterializer{
-		workspaceRoot: cfg.WorkspaceRoot,
+		workspaceRoot: workspaceRoot,
 		remoteBase:    strings.TrimSuffix(cfg.RemoteBase, "/"),
 		gitToken:      cfg.GitToken,
 		gitCAFile:     cfg.GitCAFile,

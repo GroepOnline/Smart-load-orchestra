@@ -530,10 +530,13 @@ func TestExactRepoMaterializerCleansReadOnlyCacheAndSweepsOrphansSafely(t *testi
 		t.Fatal(err)
 	}
 
-	// Create an orphaned workspace with a read-only tree and a symlink to an external file.
-	orphan := filepath.Join(m.workspaceRoot, "att_orphan-12345")
+	// Create a runtime-owned orphaned workspace with a read-only tree and a symlink to an external file.
+	orphan := filepath.Join(m.workspaceRoot, workspacePrefix("att_orphan")+"12345")
 	orphanRO := filepath.Join(orphan, "cache", "go-mod", "old@v0.1.0")
 	if err := os.MkdirAll(orphanRO, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphan, workspaceLockFileName), []byte("pid=999999\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(orphanRO, "old.go"), []byte("package old\n"), 0o444); err != nil {

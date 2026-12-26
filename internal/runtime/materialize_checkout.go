@@ -4,30 +4,45 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func (m *ExactRepoMaterializer) prepareWorkspace(attemptID string) (string, string, error) {
+func (m *ExactRepoMaterializer) prepareWorkspace(attemptID string) (string, string, *workspaceLock, error) {
 	if err := os.MkdirAll(m.workspaceRoot, 0o700); err != nil {
-		return "", "", fmt.Errorf("runtime: create workspace root: %w", err)
+		return "", "", nil, fmt.Errorf("runtime: create workspace root: %w", err)
 	}
-	m.SweepOrphanWorkspaces()
+	m.activeMu.Lock()
+	m.sweepOrphanWorkspacesLocked()
 	workspace, err := os.MkdirTemp(m.workspaceRoot, workspacePrefix(attemptID))
 	if err != nil {
-		return "", "", fmt.Errorf("runtime: create attempt workspace: %w", err)
+		m.activeMu.Unlock()
+		return "", "", nil, fmt.Errorf("runtime: create attempt workspace: %w", err)
 	}
-	m.trackWorkspace(workspace)
-	repoDir := filepath.Join(workspace, "repo")
+	cleanWorkspace := filepath.Clean(workspace)
+	lock, err := acquireWorkspaceLock(cleanWorkspace)
+	if err != nil {
+		_ = removeAllWritable(cleanWorkspace)
+		m.activeMu.Unlock()
+		return "", "", nil, fmt.Errorf("runtime: lock attempt workspace: %w", err)
+	}
+	m.trackWorkspaceLocked(cleanWorkspace)
+	m.activeMu.Unlock()
+
+	repoDir := filepath.Join(cleanWorkspace, "repo")
 	if err := os.Mkdir(repoDir, 0o700); err != nil {
-		m.untrackWorkspace(workspace)
-		_ = removeAllWritable(workspace)
-		return "", "", fmt.Errorf("runtime: create repository workspace: %w", err)
+		lock.releaseBeforeRemove()
+		_ = removeAllWritable(cleanWorkspace)
+		_ = lock.Close()
+		m.untrackWorkspace(cleanWorkspace)
+		return "", "", nil, fmt.Errorf("runtime: create repository workspace: %w", err)
 	}
-	return workspace, repoDir, nil
+	return cleanWorkspace, repoDir, lock, nil
 }
 
 func parseExactLSRemote(output, ref string) (string, error) {
@@ -125,12 +140,17 @@ func (m *ExactRepoMaterializer) MaterializeWithToken(ctx context.Context, attemp
 	if err != nil {
 		return nil, err
 	}
-	workspace, repoDir, err := m.prepareWorkspace(attemptID)
+	workspace, repoDir, lock, err := m.prepareWorkspace(attemptID)
 	if err != nil {
 		return nil, err
 	}
+	var releaseOnce sync.Once
 	checkout := &ExactRepoCheckout{Workspace: workspace, Dir: repoDir, cleanup: func() error {
-		defer m.untrackWorkspace(workspace)
+		lock.releaseBeforeRemove()
+		defer releaseOnce.Do(func() {
+			_ = lock.Close()
+			m.untrackWorkspace(workspace)
+		})
 		return removeAllWritable(workspace)
 	}}
 	fail := func(err error) (*ExactRepoCheckout, error) {
