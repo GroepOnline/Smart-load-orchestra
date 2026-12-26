@@ -234,9 +234,47 @@ func TestSystemValidationAndErrors(t *testing.T) {
 		}
 	}
 
-	// Subcommand help flags exit cleanly without making requests.
+	// Command-level help prints complete subcommand usage to stdout without making requests.
 	for _, args := range [][]string{
+		{"system", "help"},
 		{"system", "-h"},
+		{"system", "--help"},
+		{"system", "--endpoint", noRequestServer.URL, "--help"},
+		{"system", "--endpoint=" + noRequestServer.URL, "-h"},
+		{"system", "--endpoint", noRequestServer.URL, "help"},
+	} {
+		out, errOut, err := runCLI(t, args, "")
+		if err != nil {
+			t.Errorf("%v = %v; want nil", args, err)
+			continue
+		}
+		if errOut != "" {
+			t.Errorf("%v stderr = %q; want empty", args, errOut)
+		}
+		for _, want := range []string{
+			"chef-cli system <systemId>",
+			"chef-cli system list",
+			"chef-cli system pause",
+			"chef-cli system resume",
+			"chef-cli system drain",
+			"chef-cli system test",
+			"chef-cli system approve",
+			"chef-cli system reject",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v stdout missing %q:\n%s", args, want, out)
+			}
+		}
+	}
+
+	// Empty arguments print usage to stderr and return an error.
+	if out, errOut, err := runCLI(t, []string{"system"}, ""); err == nil || out != "" || !strings.Contains(errOut, "chef-cli system list") {
+		t.Fatalf("system (no args) = out:%q stderr:%q err:%v; want usage on stderr and error", out, errOut, err)
+	}
+
+	// Subcommand-level help flags exit cleanly without making requests.
+	for _, args := range [][]string{
+		{"system", "list", "--help"},
 		{"system", "list", "-h"},
 		{"system", "pause", "-h"},
 		{"system", "approve", "-h"},
