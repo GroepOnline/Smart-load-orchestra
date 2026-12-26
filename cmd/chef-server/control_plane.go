@@ -171,6 +171,9 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
 		return fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
 	}
+	if err := controlILBPolicy(cfg).Validate(); err != nil {
+		return fmt.Errorf("control plane config ilb: %w", err)
+	}
 	return validateControlPlaneSecretsAndLedger(cfg)
 }
 

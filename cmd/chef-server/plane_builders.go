@@ -7,7 +7,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
@@ -77,26 +76,6 @@ func startNodeReaperMaintenance(workers *backgroundWorkerGroup, logger *slog.Log
 	workers.Go("node_reaper_maintenance", func(ctx context.Context) {
 		runPeriodicWorker(ctx, interval, runOnce)
 	})
-}
-
-func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {
-	return ilb.PolicyConfig{
-		EWMADecay: cfg.ILB.EWMADecay, PeakDecay: cfg.ILB.PeakDecay, UCB1Mu: cfg.ILB.UCB1Mu,
-		DiscountGamma: cfg.ILB.DiscountGamma,
-		Weights: ilb.Weights{
-			Fit: cfg.ILB.Weights.Fit, Load: cfg.ILB.Weights.Load, Pressure: cfg.ILB.Weights.Pressure,
-			Latency: cfg.ILB.Weights.Latency, Health: cfg.ILB.Weights.Health, Cost: cfg.ILB.Weights.Cost,
-		},
-		PSILimits: ilb.PSILimits{
-			CPUAvg10: cfg.ILB.PSILimits.CPUAvg10MicroPct, MemoryAvg10: cfg.ILB.PSILimits.MemoryAvg10MicroPct,
-			IOAvg10: cfg.ILB.PSILimits.IOAvg10MicroPct, MaxAgeMs: cfg.ILB.PSILimits.MaxAgeMs,
-		},
-		MaxErrorStreak: cfg.ILB.MaxErrorStreak, ErrorStreakCooldownMs: cfg.ILB.ErrorStreakCooldownMS,
-		LatencySaturationMs: cfg.ILB.LatencySaturationMS, CostSaturationUnits: cfg.ILB.CostSaturationUnits,
-		FitSaturation: cfg.ILB.FitSaturation, TierHysteresis: cfg.ILB.TierHysteresis,
-		TopKPerBudget: cfg.ILB.TopKPerBudget, MaxBurstStartsPerMinute: cfg.ILB.MaxBurstStartsPerMinute,
-		SourceClassCaps: cfg.ILB.SourceClassCaps, MinEstimatedUnits: cfg.ILB.MinEstimatedUnits,
-	}
 }
 
 func planeVerifierFromEnv(plane string, cfg controlPlaneFile, maxTokenTTL time.Duration, denylist *auth.RevocationDenylist) (*auth.Verifier, auth.Doer, error) {

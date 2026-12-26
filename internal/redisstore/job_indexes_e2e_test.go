@@ -58,7 +58,7 @@ func newControlServiceForE2E(tb testing.TB, opts controlServiceE2EOptions) (*con
 		JobCancellationMaxAttempts: 3,
 		ApprovalPolicy:             control.ApprovalPolicy{ReviewerScopes: []string{"control:approve"}},
 		ILBPolicy: ilb.PolicyConfig{
-			EWMADecay: 0.2, PeakDecay: 0.1, UCB1Mu: 0.5, DiscountGamma: 0.95,
+			EWMADecay: 0.85, PeakDecay: 0.95, UCB1Mu: 0.5, DiscountGamma: 0.95,
 			Weights:        ilb.Weights{Fit: 1, Load: 1, Pressure: 1, Latency: 1, Health: 1, Cost: 1},
 			MaxErrorStreak: 3, FitSaturation: 2, MinEstimatedUnits: 1,
 		},
