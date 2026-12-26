@@ -120,6 +120,7 @@ func (s *Service) executeBulkJobAction(ctx context.Context, opts MutateOptions, 
 		Limit                int                  `json:"limit,omitempty"`
 		Reason               string               `json:"reason,omitempty"`
 		ExpectedDispatchMode *domain.DispatchMode `json:"expected_dispatch_mode,omitempty"`
+		DryRun               bool                 `json:"dry_run,omitempty"`
 	}{
 		JobIDs:               norm.jobIDs,
 		Filter:               norm.filter,
@@ -127,6 +128,7 @@ func (s *Service) executeBulkJobAction(ctx context.Context, opts MutateOptions, 
 		Limit:                norm.limit,
 		Reason:               norm.reason,
 		ExpectedDispatchMode: opts.ExpectedDispatchMode,
+		DryRun:               opts.DryRun,
 	}
 	op := "bulk:" + string(action) + ":jobs"
 	candidateID := "bulk-" + string(action) + ":" + candidateEntityID

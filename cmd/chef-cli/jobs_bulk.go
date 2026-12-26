@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/spf13/pflag"
@@ -234,7 +235,7 @@ func applyBulkOptionalFields(fs *pflag.FlagSet, flags jobActionFlags, req *cliBu
 	}
 	if fs.Changed("reason") {
 		reason := strings.TrimSpace(*flags.reason)
-		if len(reason) > 512 {
+		if utf8.RuneCountInString(reason) > 512 {
 			return fmt.Errorf("--reason must be at most 512 characters")
 		}
 		req.Reason = reason
