@@ -269,6 +269,24 @@ func (e CacheStoreSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTraceImpactInputsArtifactFailurePolicy.
+const (
+	DecisionTraceImpactInputsArtifactFailurePolicyFail DecisionTraceImpactInputsArtifactFailurePolicy = "fail"
+	DecisionTraceImpactInputsArtifactFailurePolicyWarn DecisionTraceImpactInputsArtifactFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsArtifactFailurePolicy enum.
+func (e DecisionTraceImpactInputsArtifactFailurePolicy) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsArtifactFailurePolicyFail:
+		return true
+	case DecisionTraceImpactInputsArtifactFailurePolicyWarn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution.
 const (
 	DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
@@ -545,6 +563,24 @@ func (e JobHandoffMode) Valid() bool {
 	}
 }
 
+// Defines values for JobImpactArtifactFailurePolicy.
+const (
+	JobImpactArtifactFailurePolicyFail JobImpactArtifactFailurePolicy = "fail"
+	JobImpactArtifactFailurePolicyWarn JobImpactArtifactFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactArtifactFailurePolicy enum.
+func (e JobImpactArtifactFailurePolicy) Valid() bool {
+	switch e {
+	case JobImpactArtifactFailurePolicyFail:
+		return true
+	case JobImpactArtifactFailurePolicyWarn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobImpactSourceEventCapabilitiesPermissionResolution.
 const (
 	JobImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS JobImpactSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
@@ -797,6 +833,24 @@ func (e JobAdmissionHandoffMode) Valid() bool {
 	case JobAdmissionHandoffModeHttpBurst:
 		return true
 	case JobAdmissionHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactArtifactFailurePolicy.
+const (
+	JobAdmissionImpactArtifactFailurePolicyFail JobAdmissionImpactArtifactFailurePolicy = "fail"
+	JobAdmissionImpactArtifactFailurePolicyWarn JobAdmissionImpactArtifactFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactArtifactFailurePolicy enum.
+func (e JobAdmissionImpactArtifactFailurePolicy) Valid() bool {
+	switch e {
+	case JobAdmissionImpactArtifactFailurePolicyFail:
+		return true
+	case JobAdmissionImpactArtifactFailurePolicyWarn:
 		return true
 	default:
 		return false
@@ -1952,6 +2006,12 @@ type DecisionTrace struct {
 	Impact       *struct {
 		IdentitySha256 string `json:"identity_sha256"`
 		Inputs         struct {
+			// ArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
+			ArtifactFailurePolicy *DecisionTraceImpactInputsArtifactFailurePolicy `json:"artifact_failure_policy,omitempty"`
+
+			// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
+			ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
+
 			// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 			CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
 			Command            string  `json:"command"`
@@ -2045,6 +2105,9 @@ type DecisionTrace struct {
 	ToSystemId     *string                    `json:"to_system_id"`
 	UpdatedAt      time.Time                  `json:"updated_at"`
 }
+
+// DecisionTraceImpactInputsArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
+type DecisionTraceImpactInputsArtifactFailurePolicy string
 
 // DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution defines model for DecisionTrace.Impact.Inputs.SourceEvent.Capabilities.PermissionResolution.
 type DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution string
@@ -2141,6 +2204,12 @@ type Job struct {
 	Id             string         `json:"id"`
 	IdempotencyKey string         `json:"idempotency_key"`
 	Impact         *struct {
+		// ArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
+		ArtifactFailurePolicy *JobImpactArtifactFailurePolicy `json:"artifact_failure_policy,omitempty"`
+
+		// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
+		ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
+
 		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
 		Command            string  `json:"command"`
@@ -2247,6 +2316,9 @@ type Job struct {
 // JobHandoffMode defines model for Job.HandoffMode.
 type JobHandoffMode string
 
+// JobImpactArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
+type JobImpactArtifactFailurePolicy string
+
 // JobImpactSourceEventCapabilitiesPermissionResolution defines model for Job.Impact.SourceEvent.Capabilities.PermissionResolution.
 type JobImpactSourceEventCapabilitiesPermissionResolution string
 
@@ -2284,6 +2356,12 @@ type JobAdmission struct {
 	HandoffMode    JobAdmissionHandoffMode `json:"handoff_mode"`
 	IdempotencyKey string                  `json:"idempotency_key"`
 	Impact         *struct {
+		// ArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
+		ArtifactFailurePolicy *JobAdmissionImpactArtifactFailurePolicy `json:"artifact_failure_policy,omitempty"`
+
+		// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
+		ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
+
 		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
 		Command            string  `json:"command"`
@@ -2382,6 +2460,9 @@ type JobAdmission struct {
 
 // JobAdmissionHandoffMode defines model for JobAdmission.HandoffMode.
 type JobAdmissionHandoffMode string
+
+// JobAdmissionImpactArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
+type JobAdmissionImpactArtifactFailurePolicy string
 
 // JobAdmissionImpactSourceEventCapabilitiesPermissionResolution defines model for JobAdmission.Impact.SourceEvent.Capabilities.PermissionResolution.
 type JobAdmissionImpactSourceEventCapabilitiesPermissionResolution string

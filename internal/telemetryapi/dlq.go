@@ -5,12 +5,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
@@ -152,4 +156,42 @@ func (s *Service) ListDeadLetters(ctx context.Context, subID string, cursor *str
 		return buildDeadLetterPage(paged.Items, paged.HasMore, paged.TotalDepth), nil
 	}
 	return listDeadLettersFromLister(ctx, lister, subID, parsedCursor, pageLimit)
+}
+
+func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey string, rawBody []byte) (int, []byte, error) {
+	if s.deps.Replayer == nil {
+		return 0, nil, ErrNotImplemented
+	}
+	if eventID == "" {
+		return 0, nil, ErrBadRequest
+	}
+	if idemKey == "" {
+		return 0, nil, ErrBadRequest
+	}
+	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), "", "", s.cfg.MutationIdempotencyTTL)
+	if err != nil {
+		return 0, nil, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		return rec.StatusCode, rec.Body, nil
+	}
+	result := s.deps.Replayer.ReplaySubscription(ctx, subID, eventID)
+	if result.Err != nil {
+		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)))
+		return 0, nil, fmt.Errorf("%w: replay failed", ErrNotFound)
+	}
+	now := s.deps.Clock.Now().UTC()
+	audit := domain.Event{Envelope: domain.Envelope{ID: eventID + "_replay", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Type: "webhook.deadletter.replayed", Data: map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"}}
+	raw, err := json.Marshal(audit)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
+		return 0, nil, err
+	}
+	body, _ := json.Marshal(telemetryhttp.Accepted{Id: eventID, State: "accepted"})
+	if err := s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), 202, "", body, s.cfg.MutationIdempotencyTTL); err != nil {
+		return 0, nil, err
+	}
+	return 202, body, nil
 }

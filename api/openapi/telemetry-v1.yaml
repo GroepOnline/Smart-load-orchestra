@@ -1201,6 +1201,19 @@ components:
                     additionalProperties: false
                 unknown_changes:
                   type: boolean
+                artifact_paths:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 1024
+                  description: Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
+                artifact_failure_policy:
+                  type: string
+                  enum:
+                    - warn
+                    - fail
+                  description: Policy applied when artifact collection or upload fails (defaults to warn).
                 source_event:
                   type: object
                   properties:

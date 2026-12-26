@@ -90,7 +90,6 @@ func (s *attemptLeaseSupervisor) run(fenceEpoch <-chan struct{}) {
 			}
 			if cancelRequested {
 				s.markCancelRequested(fenceEpoch)
-				return
 			}
 		}
 	}
@@ -132,8 +131,9 @@ func (s *attemptLeaseSupervisor) Stop() leaseSupervisorState {
 	<-s.done
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if fenceFired(s.state.fenceEpoch) {
+	if fenceFired(s.state.fenceEpoch) && !s.state.leaseLost {
 		s.state.leaseLost = true
+		close(s.leaseLostCh)
 	}
 	return s.state
 }
@@ -177,6 +177,47 @@ func (s *attemptLeaseSupervisor) Context(ctx context.Context) (context.Context, 
 		}
 	}()
 	return childCtx, cancel
+}
+
+// LeaseContext derives a child context that is cancelled immediately when the
+// supervisor observes lease loss (self-fence or conflict), without conflating
+// post-exit canonical cancellation with lease loss.
+func (s *attemptLeaseSupervisor) LeaseContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	childCtx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	lost := s.state.leaseLost || fenceFired(s.state.fenceEpoch)
+	fenceEpoch := s.state.fenceEpoch
+	s.mu.Unlock()
+	if lost {
+		cancel()
+		return childCtx, cancel
+	}
+	go func() {
+		select {
+		case <-s.leaseLostCh:
+			cancel()
+		case <-fenceEpoch:
+			cancel()
+		case <-childCtx.Done():
+		}
+	}()
+	return childCtx, cancel
+}
+
+func mergeLeaseSupervisorState(result attemptWaitResult, state leaseSupervisorState) attemptWaitResult {
+	result.logOffset = state.logOffset
+	result.fenceEpoch = state.fenceEpoch
+	if state.leaseLost || fenceFired(state.fenceEpoch) {
+		result.cancelledByFence = true
+	}
+	if state.cancelRequested {
+		result.cancelRequested = true
+	}
+	return result
+}
+
+func finalizeSupervisedWait(supervisor *attemptLeaseSupervisor, out attemptWaitResult) attemptWaitResult {
+	return mergeLeaseSupervisorState(out, supervisor.Stop())
 }
 
 func (r *AttemptRunner) completeBeforeStartWithRetry(ctx context.Context, attemptID string, fenceToken int64, fenceEpoch <-chan struct{}, completion Completion) (bool, error) {

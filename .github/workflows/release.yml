@@ -10,6 +10,11 @@ on:
         description: Immutable release tag to build (for example v0.1.0-m0)
         required: true
         type: string
+      legacy_retry:
+        description: Allow trusted default-branch retry with explicit signed target-source receipt only when the tagged workflow is ineligible
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
@@ -28,6 +33,7 @@ jobs:
       tag: ${{ steps.validate.outputs.tag }}
       version: ${{ steps.validate.outputs.version }}
       target: ${{ steps.validate.outputs.target }}
+      legacy_retry: ${{ steps.validate.outputs.legacy_retry }}
       milestone_profile: ${{ steps.validate.outputs.milestone_profile }}
       milestone_run_url: ${{ steps.validate.outputs.milestone_run_url }}
     runs-on: ubuntu-24.04
@@ -56,6 +62,10 @@ jobs:
         id: validate
         env:
           INPUT_TAG: ${{ github.event.inputs.tag }}
+          INPUT_LEGACY_RETRY: ${{ github.event.inputs.legacy_retry }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_REF: ${{ github.ref }}
+          WORKFLOW_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -75,6 +85,30 @@ jobs:
           git rev-parse --verify --quiet origin/main >/dev/null
           target="$(git rev-parse "$tag^{commit}")"
           git merge-base --is-ancestor "$target" origin/main
+
+          expected_tag_ref="refs/tags/${tag}"
+          legacy_mode="false"
+          if [ "$WORKFLOW_REF" = "$expected_tag_ref" ] && [ "$WORKFLOW_SHA" = "$target" ]; then
+            if [ "$INPUT_LEGACY_RETRY" = "true" ]; then
+              echo "legacy_retry=true is unnecessary when running directly on immutable tag ref $expected_tag_ref" >&2
+              exit 1
+            fi
+            echo "Verified workflow ref ($WORKFLOW_REF) and SHA ($WORKFLOW_SHA) match peeled immutable tag $tag"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_LEGACY_RETRY" = "true" ]; then
+            if [ "$WORKFLOW_REF" != "refs/heads/main" ]; then
+              echo "legacy_retry requires trusted default branch refs/heads/main, got $WORKFLOW_REF" >&2
+              exit 1
+            fi
+            if git show "${target}:.github/workflows/release.yml" 2>/dev/null | slo-tool check-release-workflow-eligibility >/dev/null 2>&1; then
+              echo "refusing legacy_retry=true: tagged workflow at $target is eligible; dispatch release.yml with --ref $tag instead" >&2
+              exit 1
+            fi
+            echo "Legacy tag retry approved on trusted refs/heads/main ($WORKFLOW_SHA) for ineligible tag $tag ($target); explicit signed target-source receipt will be emitted"
+            legacy_mode="true"
+          else
+            echo "wrong-ref dispatch denied: release.yml ran on $WORKFLOW_REF ($WORKFLOW_SHA), but tag $tag peels to $target ($expected_tag_ref); dispatch with --ref $tag" >&2
+            exit 1
+          fi
           gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json' | \
             slo-tool release-evidence --target-sha "$target" --check-runs
 
@@ -135,6 +169,7 @@ jobs:
             echo "tag=$tag"
             echo "version=$version"
             echo "target=$target"
+            echo "legacy_retry=$legacy_mode"
             echo "milestone_profile=$milestone_profile"
             echo "milestone_run_url=$milestone_run_url"
           } >> "$GITHUB_OUTPUT"
@@ -161,6 +196,10 @@ jobs:
   publish-github-release:
     name: Publish GitHub Release and attestations
     needs: validate-and-build
+    outputs:
+      tag: ${{ needs.validate-and-build.outputs.tag }}
+      target: ${{ needs.validate-and-build.outputs.target }}
+      release_published: "true"
     permissions:
       contents: write
       id-token: write
@@ -170,10 +209,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.validate-and-build.outputs.target }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Ensure GitHub CLI
         run: bash tools/ensure-gh.sh
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: go.mod
+
+      - name: Build slo-tool
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin"
+          go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
 
       - name: Verify immutable tag before publishing
         env:
@@ -219,8 +270,29 @@ jobs:
           case "${VERSION%%+*}" in
             *-*) prerelease=1 ;;
           esac
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            args=(release create "$TAG" --title "$TAG" --notes-file release-bundle/release-notes.md --target "$TARGET" --verify-tag)
+          release_found=0
+          existing=""
+          release_err="$(mktemp)"
+          trap 'rm -f "$release_err"' EXIT
+          if existing="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>"$release_err")"; then
+            release_found=1
+          elif grep -Eiq 'release not found|HTTP 404' "$release_err"; then
+            releases_tsv="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | "\(.tag_name)\t\(.draft)\t\((.assets // []) | map(.name) | join(","))"')"
+            while IFS=$'\t' read -r rel_tag _rel_draft rel_assets; do
+              if [ "$rel_tag" = "$TAG" ]; then
+                release_found=1
+                existing="$(printf '%s' "$rel_assets" | tr ',' '\n')"
+                break
+              fi
+            done <<< "$releases_tsv"
+          else
+            echo "failed to query GitHub Release $TAG (transient/auth error); failing closed:" >&2
+            sed 's/^/  /' "$release_err" >&2
+            exit 1
+          fi
+
+          if [ "$release_found" -eq 0 ]; then
+            args=(release create "$TAG" --draft --title "$TAG" --notes-file release-bundle/release-notes.md --target "$TARGET" --verify-tag)
             if [ "$prerelease" = 1 ]; then
               args+=(--prerelease)
             fi
@@ -231,8 +303,7 @@ jobs:
             exit 0
           fi
 
-          echo "release $TAG already exists; uploading only missing assets without overwriting immutable artifacts"
-          existing="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          echo "release $TAG already exists; uploading only missing assets without overwriting immutable artifacts or publishing prematurely"
           for file in \
             "release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_amd64.tar.gz" \
             "release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_arm64.tar.gz" \
@@ -253,9 +324,107 @@ jobs:
             release-bundle/dist-release/chef-orchestrator_${{ needs.validate-and-build.outputs.version }}_linux_arm64.tar.gz
             release-bundle/dist-release/SHA256SUMS
 
+      - name: Write legacy archive target-source receipt
+        if: needs.validate-and-build.outputs.legacy_retry == 'true'
+        env:
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+          TARGET: ${{ needs.validate-and-build.outputs.target }}
+          WORKFLOW_REF: ${{ github.ref }}
+          WORKFLOW_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          slo-tool write-target-source-receipt \
+            --output "release-bundle/RELEASE_TARGET_SOURCE_RECEIPT.json" \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$TAG" \
+            --target-sha "$TARGET" \
+            --workflow-ref "$WORKFLOW_REF" \
+            --workflow-sha "$WORKFLOW_SHA" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --subject "chef-orchestrator_${VERSION}_linux_amd64.tar.gz=file:release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_amd64.tar.gz" \
+            --subject "chef-orchestrator_${VERSION}_linux_arm64.tar.gz=file:release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_arm64.tar.gz" \
+            --subject "SHA256SUMS=file:release-bundle/dist-release/SHA256SUMS"
+
+      - name: Attest legacy archive target-source receipt
+        if: needs.validate-and-build.outputs.legacy_retry == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-bundle/RELEASE_TARGET_SOURCE_RECEIPT.json
+
+      - name: Upload legacy archive target-source receipt
+        if: needs.validate-and-build.outputs.legacy_retry == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" release-bundle/RELEASE_TARGET_SOURCE_RECEIPT.json --clobber
+
+      - name: Verify release artifact attestations
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+          TARGET: ${{ needs.validate-and-build.outputs.target }}
+          LEGACY_RETRY: ${{ needs.validate-and-build.outputs.legacy_retry }}
+        run: |
+          set -euo pipefail
+          signer_workflow="${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+          if [ "$LEGACY_RETRY" = "true" ]; then
+            gh attestation verify "release-bundle/RELEASE_TARGET_SOURCE_RECEIPT.json" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$signer_workflow" \
+              --source-ref "refs/heads/main"
+          fi
+          for file in \
+            "release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_amd64.tar.gz" \
+            "release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_arm64.tar.gz" \
+            "release-bundle/dist-release/SHA256SUMS"; do
+            file_digest="sha256:$(sha256sum "$file" | awk '{print $1}')"
+            if [ "$LEGACY_RETRY" = "true" ]; then
+              gh attestation verify "$file" \
+                --repo "$GITHUB_REPOSITORY" \
+                --signer-workflow "$signer_workflow" \
+                --source-ref "refs/heads/main"
+              slo-tool check-attestations \
+                --repo "$GITHUB_REPOSITORY" \
+                --digest "$file_digest" \
+                --signer-workflow "$signer_workflow" \
+                --source-sha "$TARGET" \
+                --tag "$TAG" \
+                --legacy-receipt "release-bundle/RELEASE_TARGET_SOURCE_RECEIPT.json"
+            else
+              gh attestation verify "$file" \
+                --repo "$GITHUB_REPOSITORY" \
+                --signer-workflow "$signer_workflow" \
+                --source-ref "refs/tags/${TAG}"
+              slo-tool check-attestations \
+                --repo "$GITHUB_REPOSITORY" \
+                --digest "$file_digest" \
+                --signer-workflow "$signer_workflow" \
+                --source-sha "$TARGET"
+            fi
+          done
+
+      - name: Publish verified GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false
+
   publish-oci-image:
     name: Build and push multi-arch chef-relay OCI image
     needs: validate-and-build
+    outputs:
+      image_name: ${{ steps.oci_publish.outputs.image_name }}
+      image_digest: ${{ steps.oci_publish.outputs.image_digest }}
+      built: ${{ steps.oci_publish.outputs.built }}
     runs-on: ["self-hosted", "Linux", "X64", "slo-cluster"]
     timeout-minutes: 20
     permissions:
@@ -268,6 +437,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
 
       - name: Verify native Docker daemon and buildx
         run: |
@@ -350,12 +522,35 @@ jobs:
           tags_list="$(git tag -l 'v*')"
           is_highest_stable="$(printf '%s\n' "$tags_list" | slo-tool highest-stable --version "$VERSION")"
           if [ "${#existing_version_tags[@]}" -gt 0 ]; then
-            src_tag="${existing_version_tags[0]}"
-            src_digest="$(docker buildx imagetools inspect "$src_tag" --format '{{json .Manifest.Digest}}' | tr -d '"')"
-            case "$src_digest" in
-              sha256:*) ;;
-              *) echo "unexpected OCI manifest digest for ${src_tag}: ${src_digest}" >&2; exit 1 ;;
-            esac
+            src_tag=""
+            src_digest=""
+            for existing_tag in "${existing_version_tags[@]}"; do
+              candidate_digest="$(docker buildx imagetools inspect "$existing_tag" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+              case "$candidate_digest" in
+                sha256:*) ;;
+                *) echo "unexpected OCI manifest digest for ${existing_tag}: ${candidate_digest}" >&2; exit 1 ;;
+              esac
+              if [ -z "$src_digest" ]; then
+                src_tag="$existing_tag"
+                src_digest="$candidate_digest"
+              elif [ "$candidate_digest" != "$src_digest" ]; then
+                echo "OCI tag aliases disagree: ${src_tag} (${src_digest}) != ${existing_tag} (${candidate_digest}); holding without registry writes" >&2
+                exit 1
+              fi
+            done
+            # Verify the original producer proof for the immutable digest BEFORE any
+            # mirror or :latest write. Missing or mismatched proof (exit 1) or API/transport
+            # error (exit 2) must hold without registry writes, re-attestation, or outputs.
+            attest_rc=0
+            slo-tool check-attestations \
+              --repo "$GITHUB_REPOSITORY" \
+              --digest "$src_digest" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
+              --source-sha "$TARGET" || attest_rc=$?
+            if [ "$attest_rc" -ne 0 ]; then
+              echo "existing OCI image ${src_tag} (${src_digest}) lacks verified producer provenance bound to ${TARGET} (exit ${attest_rc}); holding without registry writes or re-attestation" >&2
+              exit 1
+            fi
             src_ref="${image}@${src_digest}"
             mirror_tags=()
             if [ "${#missing_version_tags[@]}" -gt 0 ]; then
@@ -379,7 +574,7 @@ jobs:
               echo "image_digest=${src_digest}"
               echo "built=false"
             } >> "$GITHUB_OUTPUT"
-            echo "immutable OCI version tag already published (${src_tag}); skipping buildx push"
+            echo "immutable OCI version tag already published and verified (${src_tag}); skipping buildx push and re-attestation"
             exit 0
           fi
           tags=()
@@ -415,3 +610,177 @@ jobs:
         with:
           subject-name: ${{ steps.oci_publish.outputs.image_name }}
           subject-digest: ${{ steps.oci_publish.outputs.image_digest }}
+
+      - name: Write legacy OCI target-source receipt
+        if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
+        env:
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+          TARGET: ${{ needs.validate-and-build.outputs.target }}
+          IMAGE_NAME: ${{ steps.oci_publish.outputs.image_name }}
+          IMAGE_DIGEST: ${{ steps.oci_publish.outputs.image_digest }}
+          WORKFLOW_REF: ${{ github.ref }}
+          WORKFLOW_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          slo-tool write-target-source-receipt \
+            --output "${RUNNER_TEMP}/oci-target-source-receipt.json" \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$TAG" \
+            --target-sha "$TARGET" \
+            --workflow-ref "$WORKFLOW_REF" \
+            --workflow-sha "$WORKFLOW_SHA" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --subject "${IMAGE_NAME}=${IMAGE_DIGEST}"
+
+      - name: Attest legacy OCI target-source receipt
+        if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/oci-target-source-receipt.json
+
+      - name: Upload legacy OCI target-source receipt
+        if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oci-target-source-receipt
+          path: ${{ runner.temp }}/oci-target-source-receipt.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Verify chef-relay OCI attestation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+          TARGET: ${{ needs.validate-and-build.outputs.target }}
+          LEGACY_RETRY: ${{ needs.validate-and-build.outputs.legacy_retry }}
+          BUILT: ${{ steps.oci_publish.outputs.built }}
+          IMAGE_NAME: ${{ steps.oci_publish.outputs.image_name }}
+          IMAGE_DIGEST: ${{ steps.oci_publish.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          signer_workflow="${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+          if [ "$LEGACY_RETRY" = "true" ] && [ "$BUILT" = "true" ]; then
+            gh attestation verify "${RUNNER_TEMP}/oci-target-source-receipt.json" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$signer_workflow" \
+              --source-ref "refs/heads/main"
+            gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$signer_workflow" \
+              --source-ref "refs/heads/main"
+            slo-tool check-attestations \
+              --repo "$GITHUB_REPOSITORY" \
+              --digest "$IMAGE_DIGEST" \
+              --signer-workflow "$signer_workflow" \
+              --source-sha "$TARGET" \
+              --tag "$TAG" \
+              --legacy-receipt "${RUNNER_TEMP}/oci-target-source-receipt.json"
+          else
+            gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$signer_workflow" \
+              --source-ref "refs/tags/${TAG}"
+            slo-tool check-attestations \
+              --repo "$GITHUB_REPOSITORY" \
+              --digest "$IMAGE_DIGEST" \
+              --signer-workflow "$signer_workflow" \
+              --source-sha "$TARGET"
+          fi
+
+  stage-m4-release:
+    name: Stage verified M4 release handoff
+    needs:
+      - validate-and-build
+      - publish-github-release
+      - publish-oci-image
+    if: needs.validate-and-build.outputs.milestone_profile == 'm4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      attestations: read
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: go.mod
+
+      - name: Build slo-tool
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin"
+          go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      - name: Download legacy OCI target-source receipt
+        if: needs.validate-and-build.outputs.legacy_retry == 'true' && needs.publish-oci-image.outputs.built == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oci-target-source-receipt
+          path: legacy-receipts
+
+      - name: Verify published M4 release and emit staging handoff
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+          TARGET: ${{ needs.validate-and-build.outputs.target }}
+          LEGACY_RETRY: ${{ needs.validate-and-build.outputs.legacy_retry }}
+          OCI_IMAGE: ${{ needs.publish-oci-image.outputs.image_name }}
+          OCI_DIGEST: ${{ needs.publish-oci-image.outputs.image_digest }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$TARGET" ] || [ -z "$OCI_IMAGE" ] || [ -z "$OCI_DIGEST" ]; then
+            echo "missing upstream publish outputs for M4 staging handoff" >&2
+            exit 1
+          fi
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          image_version="${VERSION/+/_}"
+          handoff_args=(
+            --output "dist-staging/m4-staging-handoff.json"
+            --repo "$GITHUB_REPOSITORY"
+            --tag "$TAG"
+            --version "$VERSION"
+            --owner "$owner"
+            --image-version "$image_version"
+            --source-sha "$TARGET"
+            --oci-image "$OCI_IMAGE"
+            --expected-oci-digest "$OCI_DIGEST"
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+            --handoff-run-id "$RUN_ID"
+            --handoff-run-attempt "$RUN_ATTEMPT"
+          )
+          if [ "$LEGACY_RETRY" = "true" ]; then
+            handoff_args+=(--provenance-mode "legacy-default-branch-receipt" --allow-legacy-receipt)
+            if [ -f "legacy-receipts/oci-target-source-receipt.json" ]; then
+              handoff_args+=(--legacy-receipt "legacy-receipts/oci-target-source-receipt.json")
+            fi
+          else
+            handoff_args+=(--provenance-mode "immutable-tag-ref")
+          fi
+          slo-tool write-m4-staging-handoff "${handoff_args[@]}"
+          echo "Emitted M4 staging handoff artifact (handoff_only_not_applied; production_admission=false) for ${TAG} (${TARGET}) from handoff run ${RUN_ID} attempt ${RUN_ATTEMPT}"
+
+      - name: Upload M4 staging handoff artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m4-staging-handoff
+          path: dist-staging/m4-staging-handoff.json
+          if-no-files-found: error
+          retention-days: 14

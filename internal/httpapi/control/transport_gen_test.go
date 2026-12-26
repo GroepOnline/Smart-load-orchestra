@@ -5039,6 +5039,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !CacheStoreSchemaVersionN10.Valid() {
 		t.Errorf("CacheStoreSchemaVersionN10 should be valid")
 	}
+	if DecisionTraceImpactInputsArtifactFailurePolicy("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsArtifactFailurePolicy should be rejected")
+	}
+	if !DecisionTraceImpactInputsArtifactFailurePolicyFail.Valid() {
+		t.Errorf("DecisionTraceImpactInputsArtifactFailurePolicyFail should be valid")
+	}
+	if !DecisionTraceImpactInputsArtifactFailurePolicyWarn.Valid() {
+		t.Errorf("DecisionTraceImpactInputsArtifactFailurePolicyWarn should be valid")
+	}
 	if DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution should be rejected")
 	}
@@ -5198,6 +5207,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !JobHandoffModeJitEphemeral.Valid() {
 		t.Errorf("JobHandoffModeJitEphemeral should be valid")
 	}
+	if JobImpactArtifactFailurePolicy("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactArtifactFailurePolicy should be rejected")
+	}
+	if !JobImpactArtifactFailurePolicyFail.Valid() {
+		t.Errorf("JobImpactArtifactFailurePolicyFail should be valid")
+	}
+	if !JobImpactArtifactFailurePolicyWarn.Valid() {
+		t.Errorf("JobImpactArtifactFailurePolicyWarn should be valid")
+	}
 	if JobImpactSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
 		t.Errorf("invalid JobImpactSourceEventCapabilitiesPermissionResolution should be rejected")
 	}
@@ -5356,6 +5374,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !JobAdmissionHandoffModeJitEphemeral.Valid() {
 		t.Errorf("JobAdmissionHandoffModeJitEphemeral should be valid")
+	}
+	if JobAdmissionImpactArtifactFailurePolicy("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactArtifactFailurePolicy should be rejected")
+	}
+	if !JobAdmissionImpactArtifactFailurePolicyFail.Valid() {
+		t.Errorf("JobAdmissionImpactArtifactFailurePolicyFail should be valid")
+	}
+	if !JobAdmissionImpactArtifactFailurePolicyWarn.Valid() {
+		t.Errorf("JobAdmissionImpactArtifactFailurePolicyWarn should be valid")
 	}
 	if JobAdmissionImpactSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
 		t.Errorf("invalid JobAdmissionImpactSourceEventCapabilitiesPermissionResolution should be rejected")

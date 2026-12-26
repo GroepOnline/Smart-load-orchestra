@@ -3,7 +3,6 @@
 package node
 
 import (
-	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
@@ -82,7 +81,7 @@ func createClusterJob(t *testing.T, base, operator, poolID, sourceID, profileID,
 
 func offeredAttemptForJob(t *testing.T, base, operator, jobID string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	for {
 		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 		if status == http.StatusOK {
@@ -118,7 +117,7 @@ func hashFieldOrZero(fields map[string]string, name string) string {
 
 func waitForClusterJobSnapshot(t *testing.T, base, operator, jobID, wantState string) (map[string]any, string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := harness.TestDeadline(5 * time.Second)
 	var lastBody []byte
 	var lastStatus int
 	for {
@@ -163,7 +162,7 @@ func cancelClusterJob(t *testing.T, base, operator, jobID string) {
 
 func waitForCompletedCancellation(t *testing.T, base, operator, attemptID string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := harness.TestDeadline(10 * time.Second)
 	var lastStatus int
 	var lastBody []byte
 	for {
@@ -330,7 +329,7 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := harness.ContextWithScaledTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", "http://127.0.0.1:1,"+base, "--system-id", systemID, "--token-file", tokenFile,
@@ -428,7 +427,7 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 		t.Fatalf("rejected renewal changed budget accounting: before=%+v after=%+v err=%v", budgetBeforeRenew, budgetAfterRenew, err)
 	}
 	attempt2Key := fmt.Sprintf("{pool:%s}:att:%s", poolID, attempt2ID)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := harness.TestDeadline(10 * time.Second)
 	for {
 		fields2, err := observer.HGetAll(t.Context(), attempt2Key).Result()
 		if err != nil {
@@ -488,7 +487,7 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	cancelAttemptID := offeredAttemptForJob(t, base, operator, cancelJobID)
 	cancelClusterJob(t, base, operator, cancelJobID)
 	cancelAttemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, cancelAttemptID)
-	cancelDeadline := time.Now().Add(10 * time.Second)
+	cancelDeadline := harness.TestDeadline(10 * time.Second)
 	for {
 		cancelFields, err := observer.HGetAll(t.Context(), cancelAttemptKey).Result()
 		if err != nil {
