@@ -35,56 +35,7 @@ func report(w io.Writer, format string, args ...any) {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("chef-runner", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-
-	showVersion := fs.Bool("version", false, "print version and exit")
-	checkPSI := fs.Bool("check-psi", false, "read Linux PSI pressure stats and exit")
-	validateTimers := fs.Bool("validate-timers", false, "validate Class-C timer policy and exit")
-	runAttempt := fs.String("run-attempt", "", "execute one explicitly assigned attempt and exit")
-	runNext := fs.Bool("run-next", false, "discover the next offered attempt through the node channel, execute it and exit")
-	daemonMode := fs.Bool("daemon", false, "run continuously, sending idle heartbeats and executing offered attempts until signaled")
-	enrollFlags := registerEnrollFlags(fs)
-	artifactFlags := registerArtifactFlags(fs)
-	deriveJobCommand := fs.Bool("derive-job-command", false, "derive the exact command and repository checkout from canonical job impact")
-	workspaceRoot := fs.String("workspace-root", "", "absolute root for fresh per-attempt execution workspaces")
-	gitBaseURL := fs.String("git-base-url", "", "git remote base URL or absolute mirror root used to resolve owner/repo")
-	gitCAFile := fs.String("git-ca-file", "", "optional absolute CA bundle file for an https git remote")
-	repoMaterializeMS := fs.Int64("repo-materialize-timeout-ms", 0, "exact repository materialization timeout in milliseconds")
-	toolchainProbeMS := fs.Int64("toolchain-probe-timeout-ms", 0, "exact toolchain version probe timeout in milliseconds")
-	execEnvAllow := fs.String("exec-env-allow", "", "comma-separated environment variable allowlist for artifact/cache-free execution")
-
-	psiRoot := fs.String("psi-root", "", "pressure file root (default /proc/pressure)")
-
-	timersJSON := fs.String("timers-json", "", "Class-C timer policy as a JSON object")
-	timersFile := fs.String("timers-file", "", "Class-C timer policy JSON file ('-' for stdin)")
-
-	hbMS := fs.Int64("heartbeat-interval-ms", 0, "heartbeat_interval_ms")
-	acceptMS := fs.Int64("accept-ttl-ms", 0, "accept_ttl_ms")
-	runningMS := fs.Int64("running-lease-ttl-ms", 0, "running_lease_ttl_ms")
-	reaperMS := fs.Int64("reaper-interval-ms", 0, "reaper_interval_ms")
-	failoverMS := fs.Int64("failover-budget-ms", 0, "failover_budget_ms")
-	marginMS := fs.Int64("self-fence-margin-ms", 0, "self_fence_margin_ms")
-	outputDrainMS := fs.Int64("output-drain-timeout-ms", 0, "output_drain_timeout_ms")
-	bufferBytes := fs.Int64("offline-log-buffer-bytes", 0, "offline_log_buffer_bytes")
-	nodeResponseBytes := fs.Int64("node-max-response-bytes", 0, "node_max_response_bytes")
-	nodeEndpoints := fs.String("node-endpoints", "", "ordered comma-separated control endpoints")
-	systemID := fs.String("system-id", "", "bound System identifier")
-	tokenFile := fs.String("token-file", "", "file containing the static node bearer JWT (fallback when OAuth is unset)")
-	oauthTokenURL := fs.String("oauth-token-url", "", "OAuth 2.0 POST /oauth/token endpoint (env: CHEF_AUTH_TOKEN_URL)")
-	oauthClientID := fs.String("oauth-client-id", "", "OAuth client ID (env: CHEF_AUTH_CLIENT_ID)")
-	oauthClientSecretFile := fs.String("oauth-client-secret-file", "", "OAuth client secret file for client_credentials (env: CHEF_AUTH_CLIENT_SECRET_FILE)")
-	oauthPrivateKeyFile := fs.String("oauth-private-key-file", "", "PEM signing key file for private_key_jwt (env: CHEF_AUTH_PRIVATE_KEY_FILE)")
-	oauthPrivateKeyID := fs.String("oauth-private-key-id", "", "optional JWS kid for private_key_jwt (env: CHEF_AUTH_PRIVATE_KEY_ID)")
-	oauthAuthMethod := fs.String("oauth-auth-method", "", "OAuth token auth method: private_key_jwt or client_credentials (env: CHEF_AUTH_METHOD)")
-	oauthResource := fs.String("oauth-resource", "", "optional OAuth RFC 8707 resource parameter (env: CHEF_AUTH_RESOURCE)")
-	oauthScope := fs.String("oauth-scope", "", "optional OAuth scope parameter (env: CHEF_AUTH_SCOPE)")
-	cpuMillis := fs.Int64("cpu-millis", 0, "runner CPU capacity in millicores")
-	memoryBytes := fs.Int64("memory-bytes", 0, "runner memory capacity in bytes")
-	diskBytes := fs.Int64("disk-bytes", 0, "runner disk capacity in bytes")
-	availableSlots := fs.Int64("available-slots", 0, "currently available execution slots")
-
-	fs.Usage = newRunnerUsage(fs, stderr)
+	fs, flags := newRunnerFlagSet(stderr)
 
 	if err := fs.Parse(args); err != nil {
 		// -h/--help is a successful request for usage, not a flag error.
@@ -93,38 +44,34 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *daemonMode, *showVersion, *checkPSI, *validateTimers, *enrollFlags.enabled, stderr); done {
+	if code, done := validateRunnerInvocation(fs, *flags.runAttempt, *flags.runNext, *flags.daemonMode, *flags.showVersion, *flags.checkPSI, *flags.validateTimers, *flags.enroll.enabled, stderr); done {
 		return code
 	}
 
-	oauthIn := oauthCLIInput{
-		tokenURL: *oauthTokenURL, clientID: *oauthClientID, clientSecretFile: *oauthClientSecretFile,
-		privateKeyFile: *oauthPrivateKeyFile, privateKeyID: *oauthPrivateKeyID,
-		authMethod: *oauthAuthMethod, resource: *oauthResource, scope: *oauthScope,
-	}
+	oauthIn := flags.oauthInput()
 
 	switch {
-	case *showVersion:
+	case *flags.showVersion:
 		report(stdout, "chef-runner %s\n", version)
 		return 0
-	case *checkPSI:
-		return checkPSIAction(*psiRoot, stdout, stderr)
-	case *enrollFlags.enabled:
-		return runEnrollAction(fs, stdout, stderr, *nodeEndpoints, *tokenFile, oauthIn,
-			*cpuMillis, *memoryBytes, *diskBytes, *nodeResponseBytes, enrollFlags)
-	case *daemonMode:
-		return runDaemonAction(fs, stdin, stdout, stderr, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
-			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
-			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, artifactFlags.input(), fs.Args())
-	case *runAttempt != "" || *runNext:
-		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile, oauthIn,
-			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
-			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes, *runNext,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, artifactFlags.input(), fs.Args())
+	case *flags.checkPSI:
+		return checkPSIAction(*flags.psiRoot, stdout, stderr)
+	case *flags.enroll.enabled:
+		return runEnrollAction(fs, stdout, stderr, *flags.nodeEndpoints, *flags.tokenFile, oauthIn,
+			*flags.cpuMillis, *flags.memoryBytes, *flags.diskBytes, *flags.nodeResponseBytes, flags.enroll)
+	case *flags.daemonMode:
+		return runDaemonAction(fs, stdin, stdout, stderr, *flags.nodeEndpoints, *flags.systemID, *flags.tokenFile, oauthIn,
+			*flags.cpuMillis, *flags.memoryBytes, *flags.diskBytes, *flags.availableSlots,
+			*flags.timersJSON, *flags.timersFile, *flags.hbMS, *flags.acceptMS, *flags.runningMS, *flags.reaperMS, *flags.failoverMS, *flags.marginMS, *flags.outputDrainMS, *flags.bufferBytes, *flags.nodeResponseBytes,
+			flags.derivationInput(), flags.artifacts.input(), fs.Args())
+	case *flags.runAttempt != "" || *flags.runNext:
+		return runAttemptAction(fs, stdin, stdout, stderr, *flags.runAttempt, *flags.nodeEndpoints, *flags.systemID, *flags.tokenFile, oauthIn,
+			*flags.cpuMillis, *flags.memoryBytes, *flags.diskBytes, *flags.availableSlots,
+			*flags.timersJSON, *flags.timersFile, *flags.hbMS, *flags.acceptMS, *flags.runningMS, *flags.reaperMS, *flags.failoverMS, *flags.marginMS, *flags.outputDrainMS, *flags.bufferBytes, *flags.nodeResponseBytes, *flags.runNext,
+			flags.derivationInput(), flags.artifacts.input(), fs.Args())
 	default:
-		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
-			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
+		return validateTimersAction(fs, stdin, *flags.timersJSON, *flags.timersFile,
+			*flags.hbMS, *flags.acceptMS, *flags.runningMS, *flags.reaperMS, *flags.failoverMS, *flags.marginMS, *flags.outputDrainMS, *flags.bufferBytes, *flags.nodeResponseBytes,
 			stdout, stderr)
 	}
 }

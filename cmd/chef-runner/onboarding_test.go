@@ -16,51 +16,7 @@ func TestHelpGroupsAllRegisteredFlagsAndExamples(t *testing.T) {
 		t.Fatalf("code=%d; want 0", code)
 	}
 
-	// Build a FlagSet matching run() to verify every registered flag appears in grouped usage.
-	fs := flag.NewFlagSet("chef-runner", flag.ContinueOnError)
-	fs.SetOutput(&bytes.Buffer{})
-	fs.Bool("version", false, "")
-	fs.Bool("check-psi", false, "")
-	fs.Bool("validate-timers", false, "")
-	fs.String("run-attempt", "", "")
-	fs.Bool("run-next", false, "")
-	fs.Bool("daemon", false, "")
-	_ = registerEnrollFlags(fs)
-	_ = registerArtifactFlags(fs)
-	fs.Bool("derive-job-command", false, "")
-	fs.String("workspace-root", "", "")
-	fs.String("git-base-url", "", "")
-	fs.String("git-ca-file", "", "")
-	fs.Int64("repo-materialize-timeout-ms", 0, "")
-	fs.Int64("toolchain-probe-timeout-ms", 0, "")
-	fs.String("exec-env-allow", "", "")
-	fs.String("psi-root", "", "")
-	fs.String("timers-json", "", "")
-	fs.String("timers-file", "", "")
-	fs.Int64("heartbeat-interval-ms", 0, "")
-	fs.Int64("accept-ttl-ms", 0, "")
-	fs.Int64("running-lease-ttl-ms", 0, "")
-	fs.Int64("reaper-interval-ms", 0, "")
-	fs.Int64("failover-budget-ms", 0, "")
-	fs.Int64("self-fence-margin-ms", 0, "")
-	fs.Int64("output-drain-timeout-ms", 0, "")
-	fs.Int64("offline-log-buffer-bytes", 0, "")
-	fs.Int64("node-max-response-bytes", 0, "")
-	fs.String("node-endpoints", "", "")
-	fs.String("system-id", "", "")
-	fs.String("token-file", "", "")
-	fs.String("oauth-token-url", "", "")
-	fs.String("oauth-client-id", "", "")
-	fs.String("oauth-client-secret-file", "", "")
-	fs.String("oauth-private-key-file", "", "")
-	fs.String("oauth-private-key-id", "", "")
-	fs.String("oauth-auth-method", "", "")
-	fs.String("oauth-resource", "", "")
-	fs.String("oauth-scope", "", "")
-	fs.Int64("cpu-millis", 0, "")
-	fs.Int64("memory-bytes", 0, "")
-	fs.Int64("disk-bytes", 0, "")
-	fs.Int64("available-slots", 0, "")
+	fs, _ := newRunnerFlagSet(&bytes.Buffer{})
 
 	for _, section := range []string{
 		"Usage of chef-runner:",
@@ -84,16 +40,34 @@ func TestHelpGroupsAllRegisteredFlagsAndExamples(t *testing.T) {
 		}
 	}
 
-	if strings.Contains(errOut, "Other flags:") {
+	groupedFlags, _, hasExamples := strings.Cut(errOut, "\nExamples:\n")
+	if !hasExamples {
+		t.Fatalf("help output missing Examples section separator:\n%s", errOut)
+	}
+
+	if strings.Contains(groupedFlags, "Other flags:") {
 		t.Errorf("help output contains ungrouped 'Other flags:' section:\n%s", errOut)
 	}
 
 	fs.VisitAll(func(f *flag.Flag) {
-		needle := "--" + f.Name
-		if !strings.Contains(errOut, needle) {
-			t.Errorf("help output missing registered flag %s", needle)
+		if !hasGroupedFlagEntry(groupedFlags, f.Name) {
+			t.Errorf("help output missing grouped flag entry for --%s before Examples:\n%s", f.Name, groupedFlags)
 		}
 	})
+}
+
+func hasGroupedFlagEntry(groupedFlags, name string) bool {
+	prefix := "  --" + name
+	for _, line := range strings.Split(groupedFlags, "\n") {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		rest := line[len(prefix):]
+		if rest == "" || rest[0] == ' ' || rest[0] == '\t' {
+			return true
+		}
+	}
+	return false
 }
 
 func TestDaemonAggregatesAllMissingStartupRequirements(t *testing.T) {
