@@ -80,6 +80,8 @@ func writeSSEWithDeadline(rc *http.ResponseController, timeout time.Duration, wr
 
 var errStreamLimitReached = errors.New("telemetryapi: stream limit reached")
 
+const maxCatchUpAttachAttempts = 8
+
 func writeSSEBatch(w http.ResponseWriter, sse *telemetry.SSEFormatter, items []rawEvent, lastSentID string, filter *sseStreamFilter) (string, error) {
 	for _, ev := range items {
 		if ev.ID != "" && lastSentID != "" && compareEventIDs(ev.ID, lastSentID) <= 0 {
@@ -171,10 +173,12 @@ func (t *transport) catchUpAndAttach(
 	ringCap := t.hub.ringCapacity()
 	var recent []rawEvent
 	truncated := cursor != ""
+	attachAttempts := 0
 	for {
 		if ctx.Err() != nil {
 			return nil, lastID, false
 		}
+		scanStart := lastID
 		page, err := t.svc.scanRawEvents(ctx, lastID)
 		if err != nil {
 			if ctx.Err() == nil && onReadErr != nil {
@@ -202,6 +206,15 @@ func (t *transport) catchUpAndAttach(
 			return nil, lastID, false
 		}
 		if needsMore {
+			attachAttempts++
+			if attachAttempts >= maxCatchUpAttachAttempts {
+				return nil, lastID, false
+			}
+			if lastID == scanStart {
+				if oldest := t.hub.oldestRingEventID(); oldest != "" && compareEventIDs(lastID, oldest) < 0 {
+					lastID = oldest
+				}
+			}
 			continue
 		}
 		lastID, err = writeBatch(bridge, lastID)

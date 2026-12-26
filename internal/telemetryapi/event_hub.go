@@ -246,9 +246,6 @@ func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, trun
 		if truncated {
 			h.ringOverflowed = true
 		}
-		if lastSentID != "" && compareEventIDs(lastSentID, h.tailCursor) > 0 {
-			h.tailCursor = lastSentID
-		}
 		h.primed = true
 	}
 	var bridge []rawEvent
@@ -267,6 +264,15 @@ func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, trun
 
 func (h *eventHub) ringCapacity() int {
 	return len(h.ring)
+}
+
+func (h *eventHub) oldestRingEventID() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ringLen == 0 {
+		return ""
+	}
+	return h.ring[h.ringHead].ID
 }
 
 func (h *eventHub) ringAfterLocked(cursor string) ([]rawEvent, bool) {

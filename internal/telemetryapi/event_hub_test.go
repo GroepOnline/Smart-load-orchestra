@@ -604,6 +604,58 @@ func TestEventHubPausesWhenIdleAndClosesCleanly(t *testing.T) {
 	}
 }
 
+func TestUnprimedCatchupDoesNotSeedTailCursorFromClientCursor(t *testing.T) {
+	entities := newCountingSyncEntities()
+	svc, err := NewService(Config{
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 16)
+	defer func() { _ = hub.Close() }()
+
+	sub, bridge, needsMore, err := hub.attachAfterCatchup("zzz", nil, false)
+	if err != nil || needsMore || len(bridge) != 0 {
+		t.Fatalf("attachAfterCatchup(zzz) sub=%v needsMore=%v bridge=%d err=%v", sub != nil, needsMore, len(bridge), err)
+	}
+	defer sub.Unsubscribe()
+
+	hub.broadcastBatch([]rawEvent{{
+		ID:   "evt_0001",
+		Type: "live.event",
+		Raw:  []byte(`{"id":"evt_0001","type":"live.event"}`),
+	}})
+	select {
+	case msg := <-sub.ch:
+		if msg.event.ID != "evt_0001" {
+			t.Fatalf("live event = %q, want evt_0001", msg.event.ID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for live event after cursor=zzz catch-up")
+	}
+
+	hub.mu.Lock()
+	tail := hub.tailCursor
+	hub.mu.Unlock()
+	if tail != "evt_0001" {
+		t.Fatalf("tailCursor = %q, want evt_0001", tail)
+	}
+}
+
 func TestRawJSONPayloadPreservedWithoutRemarshal(t *testing.T) {
 	srv, entities, h := newHubTestServer(t, 20, 20*time.Millisecond, 64)
 	rawPayload := `{"type":"custom.raw","id":"evt_raw_1","data":{"z":1,"a":2}}`
