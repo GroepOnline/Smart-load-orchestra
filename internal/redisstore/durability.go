@@ -220,7 +220,11 @@ func (p *ClusterPin) resolveRunTarget(ctx context.Context, key, askAddr, movedAd
 		return nil, nil, "", false, err
 	}
 	masterAddr := master.Options().Addr
-	if movedAddr != "" && movedAddr != masterAddr && masterAddr == lastAddr {
+	// A redirect address is always newer than the possibly cached resolver
+	// view: when they disagree, trust the redirect and dial it. The old
+	// masterAddr == lastAddr guard could re-dial a stale primary forever
+	// while the cluster client kept serving the old topology.
+	if movedAddr != "" && movedAddr != masterAddr {
 		client, cleanup, dialErr := p.clientForAddr(master, movedAddr)
 		if dialErr != nil {
 			return nil, nil, "", false, dialErr

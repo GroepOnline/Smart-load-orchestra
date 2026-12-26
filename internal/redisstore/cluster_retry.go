@@ -29,16 +29,28 @@ func parseRedirectError(err error) (moved bool, ask bool, addr string) {
 	if strings.HasPrefix(msg, "MOVED ") {
 		parts := strings.Fields(msg)
 		if len(parts) >= 3 {
-			return true, false, parts[2]
+			return true, false, redirectAddr(parts[2])
 		}
 	}
 	if strings.HasPrefix(msg, "ASK ") {
 		parts := strings.Fields(msg)
 		if len(parts) >= 3 {
-			return false, true, parts[2]
+			return false, true, redirectAddr(parts[2])
 		}
 	}
 	return false, false, ""
+}
+
+// redirectAddr normalizes a MOVED/ASK target. A redirect with no host part
+// (e.g. ":7000" from a node configured with cluster-announce-... unknown)
+// returns "" so callers fall back to a topology refresh instead of dialing a
+// meaningless address.
+func redirectAddr(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return ""
+	}
+	return addr
 }
 
 func redisErrorMessage(err error) string {

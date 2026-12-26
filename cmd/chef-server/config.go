@@ -99,22 +99,22 @@ func parseOfflineValkeyCluster(policy *offlineContract) error {
 	for _, limit := range policy.Limits {
 		switch limit.Name {
 		case "valkey_cluster_state_reload_interval":
-			if err := validateOfflineLimit(limit, "milliseconds", seen); err != nil {
+			if err := validateOfflineLimit(limit, "milliseconds", maxDurationMillis, seen); err != nil {
 				return err
 			}
 			cfg.StateReloadInterval = time.Duration(limit.Value) * time.Millisecond
 		case "valkey_cluster_max_redirects":
-			if err := validateOfflineLimit(limit, "attempts", seen); err != nil {
+			if err := validateOfflineLimit(limit, "attempts", maxRedirectLimit, seen); err != nil {
 				return err
 			}
 			cfg.MaxRedirects = int(limit.Value)
 		case "valkey_cluster_retry_min_backoff":
-			if err := validateOfflineLimit(limit, "milliseconds", seen); err != nil {
+			if err := validateOfflineLimit(limit, "milliseconds", maxDurationMillis, seen); err != nil {
 				return err
 			}
 			cfg.MinRetryBackoff = time.Duration(limit.Value) * time.Millisecond
 		case "valkey_cluster_retry_max_backoff":
-			if err := validateOfflineLimit(limit, "milliseconds", seen); err != nil {
+			if err := validateOfflineLimit(limit, "milliseconds", maxDurationMillis, seen); err != nil {
 				return err
 			}
 			cfg.MaxRetryBackoff = time.Duration(limit.Value) * time.Millisecond
@@ -127,13 +127,23 @@ func parseOfflineValkeyCluster(policy *offlineContract) error {
 	return nil
 }
 
-func validateOfflineLimit(limit offlineLimit, wantUnit string, seen map[string]bool) error {
+// Upper bound for duration-valued limits so the later time.Duration
+// conversion cannot wrap (CWE-190). math.MaxInt64/1e6 ms ~= 292 years.
+const maxDurationMillis = int64(math.MaxInt64 / int64(time.Millisecond))
+
+// Upper bound for attempt-style limits.
+const maxRedirectLimit = 1024
+
+func validateOfflineLimit(limit offlineLimit, wantUnit string, maxValue int64, seen map[string]bool) error {
 	if seen[limit.Name] {
 		return fmt.Errorf("offline contract duplicate limit %q", limit.Name)
 	}
 	seen[limit.Name] = true
 	if limit.Unit != wantUnit || limit.Value < 1 {
 		return fmt.Errorf("offline contract limit %q must be a positive %s value, got %d %q", limit.Name, wantUnit, limit.Value, limit.Unit)
+	}
+	if limit.Value > maxValue {
+		return fmt.Errorf("offline contract limit %q exceeds the maximum of %d %s, got %d", limit.Name, maxValue, wantUnit, limit.Value)
 	}
 	return nil
 }
