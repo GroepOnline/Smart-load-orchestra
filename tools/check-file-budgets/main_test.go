@@ -15,7 +15,7 @@ type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
 
-func TestIsCheckedProductionGoFile(t *testing.T) {
+func TestIsCheckedBudgetFile(t *testing.T) {
 	for _, tc := range []struct {
 		path string
 		want bool
@@ -23,16 +23,24 @@ func TestIsCheckedProductionGoFile(t *testing.T) {
 		{"cmd/chef-bridge/direct.go", true},
 		{"internal/domain/validate.go", true},
 		{"tools/check-file-budgets/main.go", true},
+		{"tests/conformance/suite.go", true},
+		{"tests/integration/harness/harness.go", true},
 		{"./internal/redisstore/entity_store.go", true},
+		{"scripts/verify-gate.sh", true},
+		{".agents/skills/pr-lifecycle/scripts/snapshot.sh", true},
+		{".cursor/skills/verify-chef-orchestrator/scripts/verify-smoke.sh", true},
+		{"tests/integration/testdata/m7_valkey_failover.sh", true},
+		{"top-level.sh", true},
 		{"internal/domain/validate_test.go", false},
 		{"internal/httpapi/control/server.gen.go", false},
 		{"internal/httpapi/control/types_gen.go", false},
 		{"tests/architecture_test.go", false},
+		{"tests/conformance/checks_test.go", false},
 		{"scripts/foo.go", false},
 		{"internal/domain/README.md", false},
 	} {
-		if got := isCheckedProductionGoFile(tc.path); got != tc.want {
-			t.Errorf("isCheckedProductionGoFile(%q) = %v, want %v", tc.path, got, tc.want)
+		if got := isCheckedBudgetFile(tc.path); got != tc.want {
+			t.Errorf("isCheckedBudgetFile(%q) = %v, want %v", tc.path, got, tc.want)
 		}
 	}
 }
@@ -67,9 +75,9 @@ func TestValidate(t *testing.T) {
 	}{
 		{
 			name:     "all within default budget",
-			counts:   map[string]int{"internal/a/a.go": 500, "cmd/b/b.go": 120},
+			counts:   map[string]int{"internal/a/a.go": 500, "cmd/b/b.go": 120, "scripts/ok.sh": 45},
 			baseline: map[string]int{},
-			wantOut:  "OK: 2 production Go files within 500-line budget (0 ratcheted)",
+			wantOut:  "OK: 3 tracked files (2 Go, 1 shell) within 500-line budget (0 ratcheted)",
 		},
 		{
 			name:     "unratcheted file exceeds default cap",
@@ -82,7 +90,7 @@ func TestValidate(t *testing.T) {
 			name:     "ratcheted file matches cap",
 			counts:   map[string]int{"internal/a/legacy.go": 720},
 			baseline: map[string]int{"internal/a/legacy.go": 720},
-			wantOut:  "OK: 1 production Go files within 500-line budget (1 ratcheted)",
+			wantOut:  "OK: 1 tracked files (1 Go, 0 shell) within 500-line budget (1 ratcheted)",
 		},
 		{
 			name:     "ratcheted file grows past cap",
@@ -143,12 +151,16 @@ func TestRunEndToEnd(t *testing.T) {
 	writeLines(t, filepath.Join(dir, "internal/ok/server.gen.go"), 600)
 	writeLines(t, filepath.Join(dir, "internal/ok/types_gen.go"), 600)
 	writeLines(t, filepath.Join(dir, "cmd/legacy/big.go"), 520)
+	writeLines(t, filepath.Join(dir, "tests/conformance/harness.go"), 540)
+	writeLines(t, filepath.Join(dir, "tests/conformance/harness_test.go"), 600)
+	writeLines(t, filepath.Join(dir, "scripts/legacy.sh"), 530)
+	writeLines(t, filepath.Join(dir, ".agents/skills/demo/scripts/check.sh"), 25)
 
 	baselinePath := filepath.Join(dir, "tools/check-file-budgets/baseline.json")
 	if err := os.MkdirAll(filepath.Dir(baselinePath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(baselinePath, []byte(`{"default_max_lines":500,"files":{"cmd/legacy/big.go":520}}`+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(baselinePath, []byte(`{"default_max_lines":500,"files":{"cmd/legacy/big.go":520,"scripts/legacy.sh":530,"tests/conformance/harness.go":540}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -156,7 +168,7 @@ func TestRunEndToEnd(t *testing.T) {
 
 	var out bytes.Buffer
 	checkError(t, run([]string{"--root", dir}, &out), "")
-	if !strings.Contains(out.String(), "OK: 2 production Go files within 500-line budget (1 ratcheted)") {
+	if !strings.Contains(out.String(), "OK: 5 tracked files (3 Go, 2 shell) within 500-line budget (3 ratcheted)") {
 		t.Fatalf("unexpected output: %q", out.String())
 	}
 
@@ -171,6 +183,34 @@ func TestRunEndToEnd(t *testing.T) {
 	if !strings.Contains(out.String(), "lower ratchet cap to 510") {
 		t.Fatalf("expected tighten reminder, got %q", out.String())
 	}
+	writeLines(t, filepath.Join(dir, "cmd/legacy/big.go"), 520)
+
+	// Grow tests/ Go harness past ratchet cap -> fails.
+	writeLines(t, filepath.Join(dir, "tests/conformance/harness.go"), 541)
+	out.Reset()
+	checkError(t, run([]string{"--root", dir}, &out), "1 violation(s)")
+	if !strings.Contains(out.String(), "tests/conformance/harness.go: 541 lines exceeds ratchet cap of 540") {
+		t.Fatalf("expected tests/ Go ratchet failure, got %q", out.String())
+	}
+	writeLines(t, filepath.Join(dir, "tests/conformance/harness.go"), 540)
+
+	// Grow nested shell script past default budget -> fails.
+	writeLines(t, filepath.Join(dir, ".agents/skills/demo/scripts/check.sh"), 501)
+	out.Reset()
+	checkError(t, run([]string{"--root", dir}, &out), "1 violation(s)")
+	if !strings.Contains(out.String(), ".agents/skills/demo/scripts/check.sh: 501 lines exceeds default budget of 500") {
+		t.Fatalf("expected nested shell script budget failure, got %q", out.String())
+	}
+	writeLines(t, filepath.Join(dir, ".agents/skills/demo/scripts/check.sh"), 25)
+
+	// Shrink ratcheted shell script into default budget -> fails with removal reminder.
+	writeLines(t, filepath.Join(dir, "scripts/legacy.sh"), 480)
+	out.Reset()
+	checkError(t, run([]string{"--root", dir}, &out), "1 violation(s)")
+	if !strings.Contains(out.String(), "scripts/legacy.sh: 480 lines is now within default budget 500 (ratchet cap 530); remove entry from baseline") {
+		t.Fatalf("expected shell script ratchet removal reminder, got %q", out.String())
+	}
+	writeLines(t, filepath.Join(dir, "scripts/legacy.sh"), 530)
 
 	// Invalid flags and missing/corrupt baseline.
 	checkError(t, run([]string{"--unknown"}, io.Discard), "flag provided")
