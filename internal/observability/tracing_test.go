@@ -649,3 +649,130 @@ func TestExporterNilSpanAndClientError(t *testing.T) {
 		t.Errorf("client calls = %d; want 1 (nil span skipped)", calls.Load())
 	}
 }
+
+func referenceParseTraceparent(header string) (SpanContext, bool) {
+	var out SpanContext
+	if strings.Contains(header, ",") {
+		return out, false
+	}
+	parts := strings.Split(header, "-")
+	if len(parts) < 4 {
+		return out, false
+	}
+	version, traceID, spanID, flags := parts[0], parts[1], parts[2], parts[3]
+	isHex := func(s string) bool {
+		for _, c := range s {
+			if c < '0' || (c > '9' && c < 'a') || c > 'f' {
+				return false
+			}
+		}
+		return len(s) > 0
+	}
+	if len(version) != 2 || !isHex(version) || version == "ff" ||
+		(version == "00" && len(parts) != 4) ||
+		len(traceID) != 32 || !isHex(traceID) ||
+		len(spanID) != 16 || !isHex(spanID) ||
+		len(flags) != 2 || !isHex(flags) {
+		return out, false
+	}
+	rawTrace, err := hex.DecodeString(traceID)
+	if err != nil || isZero(rawTrace) {
+		return out, false
+	}
+	rawSpan, err := hex.DecodeString(spanID)
+	if err != nil || isZero(rawSpan) {
+		return out, false
+	}
+	rawFlags, err := strconv.ParseUint(flags, 16, 8)
+	if err != nil {
+		return out, false
+	}
+	copy(out.TraceID[:], rawTrace)
+	copy(out.SpanID[:], rawSpan)
+	out.Flags = byte(rawFlags)
+	out.HasParent = true
+	return out, true
+}
+
+func TestParseTraceparentDifferentialEdgeCases(t *testing.T) {
+	cases := []string{
+		"",
+		"short",
+		"00-" + testTraceID + "-" + testSpanID + "-01",
+		"00-" + testTraceID + "-" + testSpanID + "-00",
+		"00-" + testTraceID + "-" + testSpanID + "-ff",
+		"00-" + testTraceID + "-" + testSpanID + "-01-",
+		"00-" + testTraceID + "-" + testSpanID + "-01-extra",
+		"01-" + testTraceID + "-" + testSpanID + "-01",
+		"01-" + testTraceID + "-" + testSpanID + "-01-foo",
+		"01-" + testTraceID + "-" + testSpanID + "-01-",
+		"01-" + testTraceID + "-" + testSpanID + "-01-foo,bar",
+		"01-" + testTraceID + "-" + testSpanID + "-011",
+		"fe-" + testTraceID + "-" + testSpanID + "-02-a-b",
+		"ff-" + testTraceID + "-" + testSpanID + "-01",
+		"ff-" + testTraceID + "-" + testSpanID + "-01-extra",
+		"0A-" + testTraceID + "-" + testSpanID + "-01",
+		"00-4BF92F3577B34DA6A3CE929D0E0E4736-" + testSpanID + "-01",
+		"00-" + testTraceID + "-00F067AA0BA902B7-01",
+		"00-" + testTraceID + "-" + testSpanID + "-0A",
+		"00-00000000000000000000000000000000-" + testSpanID + "-01",
+		"00-" + testTraceID + "-0000000000000000-01",
+		"00," + testTraceID + "-" + testSpanID + "-01",
+		"00-" + testTraceID + "," + testSpanID + "-01",
+		"00-" + testTraceID + "-" + testSpanID + ",01",
+		"00-" + testTraceID[:31] + "-" + testSpanID + "-01",
+		"00-" + testTraceID + "a-" + testSpanID + "-01",
+		"00-" + testTraceID + "-" + testSpanID[:15] + "-01",
+		"00-" + testTraceID + "-" + testSpanID + "a-01",
+		"00-" + testTraceID + "-" + testSpanID + "-0",
+		"00-" + testTraceID + "-" + testSpanID + "-01a",
+		"00-" + testTraceID + "-" + testSpanID + "-\xff1",
+	}
+	for _, header := range cases {
+		got, gotOK := ParseTraceparent(header)
+		want, wantOK := referenceParseTraceparent(header)
+		if gotOK != wantOK || got != want {
+			t.Errorf("ParseTraceparent(%q) = (%+v, %v); want (%+v, %v)", header, got, gotOK, want, wantOK)
+		}
+		if gotOK {
+			wantHeader := "00-" + testTraceID + "-" + testSpanID + "-" + hex.EncodeToString([]byte{got.Flags & flagSampled})
+			if rendered := got.Traceparent(); rendered != wantHeader {
+				t.Errorf("Traceparent() for %q = %q; want %q", header, rendered, wantHeader)
+			}
+		}
+	}
+}
+
+func TestParseTraceparentZeroAllocs(t *testing.T) {
+	validV0 := "00-" + testTraceID + "-" + testSpanID + "-01"
+	validV1 := "01-" + testTraceID + "-" + testSpanID + "-01-extra"
+	invalid := "00-4BF92F3577B34DA6A3CE929D0E0E4736-" + testSpanID + "-01"
+
+	for _, tc := range []struct {
+		name   string
+		header string
+	}{
+		{"valid_v00", validV0},
+		{"valid_v01", validV1},
+		{"invalid", invalid},
+	} {
+		allocs := testing.AllocsPerRun(100, func() {
+			_, _ = ParseTraceparent(tc.header)
+		})
+		if allocs != 0 {
+			t.Errorf("ParseTraceparent(%s) allocs = %v; want 0", tc.name, allocs)
+		}
+	}
+
+	sc, ok := ParseTraceparent(validV0)
+	if !ok {
+		t.Fatal("setup ParseTraceparent failed")
+	}
+	var sink string
+	allocs := testing.AllocsPerRun(100, func() {
+		sink = sc.Traceparent()
+	})
+	if sink == "" || allocs > 1 {
+		t.Errorf("SpanContext.Traceparent() allocs = %v (sink=%q); want <= 1", allocs, sink)
+	}
+}
