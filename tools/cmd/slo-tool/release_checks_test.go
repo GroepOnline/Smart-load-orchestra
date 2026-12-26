@@ -372,7 +372,7 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	if createIdx < 0 || attestIdx < 0 || verifyIdx < 0 || publishIdx < 0 {
 		t.Fatalf("publish-github-release missing required steps: create=%d attest=%d verify=%d publish=%d", createIdx, attestIdx, verifyIdx, publishIdx)
 	}
-	if !(createIdx < attestIdx && attestIdx < verifyIdx && verifyIdx < publishIdx) {
+	if createIdx >= attestIdx || attestIdx >= verifyIdx || verifyIdx >= publishIdx {
 		t.Errorf("publish-github-release step order must be create < attest < verify < publish, got %d, %d, %d, %d", createIdx, attestIdx, verifyIdx, publishIdx)
 	}
 
