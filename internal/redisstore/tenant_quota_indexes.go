@@ -2,6 +2,8 @@ package redisstore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,26 @@ import (
 )
 
 const tenantQuotaIndexBackfillMarkerVersion = "1"
+
+// TenantQuotaTenantIndexKey returns the same-slot per-tenant sorted set
+// "{tenant:ctl-tenant-quota}:idx:tenant:<sha256>" tracking quota IDs for tenantID.
+func TenantQuotaTenantIndexKey(tenantID string) (string, error) {
+	if tenantID == "" {
+		return "", fmt.Errorf("%w: empty tenant id for tenant quota index", ErrKey)
+	}
+	base, err := TenantKey("ctl-" + string(domain.KindTenantQuota))
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte("tenant\x00" + tenantID))
+	return base + ":idx:tenant:" + hex.EncodeToString(sum[:]), nil
+}
+
+// TenantQuotaTenantIndexBackfillCompleteKey returns the same-slot durable
+// completion marker for the one-time tenant quota index startup backfill.
+func TenantQuotaTenantIndexBackfillCompleteKey() string {
+	return "{tenant:ctl-tenant-quota}:idx-tenant-backfill-complete"
+}
 
 // TenantQuotaIndexMigrationReport summarizes one idempotent backfill pass for
 // the same-slot tenant quota secondary index.
