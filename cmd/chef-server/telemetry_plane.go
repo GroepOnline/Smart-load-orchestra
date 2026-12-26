@@ -48,33 +48,8 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 	if err != nil {
 		return nil, nil, err
 	}
-	authResolver, err := auth.NewResolver(auth.ResolverConfig{
-		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
-		MaxSecretBytes: cfg.SecretMaxBytes,
-	})
+	dispatcher, authResolver, err := buildTelemetryWebhookDispatcher(entities, pin, writePin, cfg)
 	if err != nil {
-		return nil, nil, err
-	}
-	resolver, err := webhook.NewEntitySecretResolver(entities, authResolver, cfg.WebhookSecretBinding)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	destLookup, err := webhook.NewEntityDestinationLookup(entities)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	dispatcher, err := webhook.NewSubscriptionDispatcher(
-		version,
-		resolver,
-		pin,
-		writePin,
-		time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond,
-		webhook.WithDestinationLookup(destLookup),
-	)
-	if err != nil {
-		_ = authResolver.Close()
 		return nil, nil, err
 	}
 	artifactPresigner, err := buildTelemetryArtifactPresigner(cfg)
@@ -117,6 +92,44 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		return nil, nil, err
 	}
 	return handler, authResolver, nil
+}
+
+func buildTelemetryWebhookDispatcher(
+	entities *redisstore.EntityStore,
+	pin redisstore.SlotClientProvider,
+	writePin redisstore.Pin,
+	cfg controlPlaneFile,
+) (*webhook.SubscriptionDispatcher, *auth.Resolver, error) {
+	authResolver, err := auth.NewResolver(auth.ResolverConfig{
+		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
+		MaxSecretBytes: cfg.SecretMaxBytes,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	resolver, err := webhook.NewEntitySecretResolver(entities, authResolver, cfg.WebhookSecretBinding)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
+	destLookup, err := webhook.NewEntityDestinationLookup(entities)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
+	dispatcher, err := webhook.NewSubscriptionDispatcher(
+		version,
+		resolver,
+		pin,
+		writePin,
+		time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond,
+		webhook.WithDestinationLookup(destLookup),
+	)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
+	return dispatcher, authResolver, nil
 }
 
 func wrapNodePlaneHandler(svc *nodeapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile) (http.Handler, error) {
