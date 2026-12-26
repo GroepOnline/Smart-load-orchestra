@@ -186,7 +186,7 @@ func TestTelemetryWebSocketConsumesTicketAndStreamsEvents(t *testing.T) {
 
 	server := httptest.NewServer(h)
 	defer server.Close()
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws"
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws?cursor="
 	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket.Ticket}})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -278,7 +278,7 @@ func TestTelemetryWebSocketStopsPromptlyOnIdleClientClose(t *testing.T) {
 	// Use a long poll interval so exit must come from CloseRead, not poll.C.
 	server, entities, h, done := newTelemetryWSServer(t, 5*time.Second)
 	ticket := issueTestWSTicket(t, h, "ws-idle-close")
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws"
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws?cursor="
 	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -338,11 +338,16 @@ func TestTelemetryWebSocketWriteTimeoutAndIOTimeoutBounds(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.CloseNow() }()
-		ev := telemetryhttp.Event{
+		raw, marshalErr := json.Marshal(telemetryhttp.Event{
 			Id:   "evt_big",
 			Type: "test",
 			Data: map[string]any{"pad": strings.Repeat("x", 64*1024)},
+		})
+		if marshalErr != nil {
+			errCh <- marshalErr
+			return
 		}
+		ev := rawEvent{ID: "evt_big", Type: "test", Raw: raw}
 		for range 512 {
 			if err := writeTelemetryEvent(r.Context(), conn, ev, 20*time.Millisecond); err != nil {
 				errCh <- err

@@ -360,16 +360,6 @@ func (s *Service) StreamPollInterval() time.Duration { return s.cfg.StreamPollIn
 
 func (s *Service) MaxBodyBytes() int64 { return s.cfg.MaxBodyBytes }
 
-func eventCursor(items []telemetryhttp.Event, fallback *string) string {
-	if len(items) != 0 {
-		return items[len(items)-1].Id
-	}
-	if fallback != nil {
-		return *fallback
-	}
-	return ""
-}
-
 func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey string, rawBody []byte) (int, []byte, error) {
 	if s.deps.Replayer == nil {
 		return 0, nil, ErrNotImplemented

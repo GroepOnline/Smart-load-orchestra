@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -92,17 +93,34 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
-	handler, err := telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes)
+	return wrapTelemetryPlaneHandler(svc, authenticator, cfg, authResolver)
+}
+
+func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, authResolver io.Closer) (http.Handler, io.Closer, error) {
+	baseHandler, err := telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
-	handler, err = controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), handler)
+	hubCloser, _ := baseHandler.(io.Closer)
+	handler, err := controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), baseHandler)
 	if err != nil {
-		_ = authResolver.Close()
+		_ = multiCloser{hubCloser, authResolver}.Close()
 		return nil, nil, err
 	}
-	return handler, authResolver, nil
+	return handler, multiCloser{hubCloser, authResolver}, nil
+}
+
+type multiCloser []io.Closer
+
+func (m multiCloser) Close() error {
+	var errs []error
+	for _, c := range m {
+		if c != nil {
+			errs = append(errs, c.Close())
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func wrapNodePlaneHandler(svc *nodeapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile) (http.Handler, error) {

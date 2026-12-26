@@ -61,7 +61,8 @@ type Frame struct {
 // SSEFormatter renders frames over the wire; the retry hint is Class-C
 // configured and applied at stream open.
 type SSEFormatter struct {
-	retry int64
+	retry        int64
+	ringCapacity int
 }
 
 func NewSSEFormatter(cfg Config) (*SSEFormatter, error) {
@@ -69,8 +70,13 @@ func NewSSEFormatter(cfg Config) (*SSEFormatter, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	return &SSEFormatter{retry: cfg.RetryDelay.Milliseconds()}, nil
+	return &SSEFormatter{
+		retry:        cfg.RetryDelay.Milliseconds(),
+		ringCapacity: cfg.RingCapacity,
+	}, nil
 }
+
+func (f *SSEFormatter) RingCapacity() int { return f.ringCapacity }
 
 func (f *SSEFormatter) WriteRetry(w io.Writer) error {
 	if f.retry == 0 {
