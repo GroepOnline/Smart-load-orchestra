@@ -91,13 +91,27 @@ func (s *Service) artifactReader() (ArtifactReader, error) {
 func (s *Service) loadJob(ctx context.Context, jobID string) (domain.Job, error) {
 	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, jobID)
 	if err != nil {
-		return domain.Job{}, fmt.Errorf("%w: job %q", ErrNotFound, jobID)
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return domain.Job{}, fmt.Errorf("%w: job %q", ErrNotFound, jobID)
+		}
+		return domain.Job{}, translateError(err)
 	}
 	var job domain.Job
 	if err := json.Unmarshal(raw, &job); err != nil {
 		return domain.Job{}, fmt.Errorf("telemetryapi: decode job: %w", err)
 	}
 	return job, nil
+}
+
+func (s *Service) loadJobPool(ctx context.Context, jobID string) (domain.Job, string, error) {
+	job, err := s.loadJob(ctx, jobID)
+	if err != nil {
+		return domain.Job{}, "", err
+	}
+	if job.PoolID == "" {
+		return domain.Job{}, "", fmt.Errorf("telemetryapi: job %q has no pool", jobID)
+	}
+	return job, job.PoolID, nil
 }
 
 func decodeAttemptArtifact(field, raw string) (telemetryhttp.AttemptArtifact, error) {
@@ -166,7 +180,7 @@ func (s *Service) ListAttemptArtifacts(ctx context.Context, attemptID string, cu
 	if err != nil {
 		return page[telemetryhttp.AttemptArtifact]{}, err
 	}
-	poolID, err := s.loadSystemPool(ctx, att.SystemID)
+	_, poolID, err := s.loadJobPool(ctx, att.JobID)
 	if err != nil {
 		return page[telemetryhttp.AttemptArtifact]{}, err
 	}
@@ -195,7 +209,7 @@ func (s *Service) DownloadAttemptArtifact(ctx context.Context, attemptID, artifa
 	if err != nil {
 		return telemetryhttp.ArtifactDownload{}, err
 	}
-	poolID, err := s.loadSystemPool(ctx, att.SystemID)
+	job, poolID, err := s.loadJobPool(ctx, att.JobID)
 	if err != nil {
 		return telemetryhttp.ArtifactDownload{}, err
 	}
@@ -207,10 +221,6 @@ func (s *Service) DownloadAttemptArtifact(ctx context.Context, attemptID, artifa
 		return telemetryhttp.ArtifactDownload{}, fmt.Errorf("%w: artifact %q", ErrNotFound, artifactPath)
 	}
 	rec, err := decodeAttemptArtifact(artifactPath, raw)
-	if err != nil {
-		return telemetryhttp.ArtifactDownload{}, err
-	}
-	job, err := s.loadJob(ctx, att.JobID)
 	if err != nil {
 		return telemetryhttp.ArtifactDownload{}, err
 	}
