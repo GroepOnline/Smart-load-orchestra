@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "1213b524e55eb06285318de63b5e014600cca342",
-  "base_tree_sha": "98d84d56daed696dab7087c71da0e020cb56a135",
-  "diff_digest_sha256": "5768ec7cef38f974fe61b9736ee81db115699afa3ccd88cc7e54d284da80f462",
+  "base_sha": "857a7f3cdcf8c68226f9ed9e7654dfbabf000181",
+  "base_tree_sha": "68628fd7b0953cadd065da94d3ac07b0c3e36a27",
+  "diff_digest_sha256": "41b4fdebc830c93349b317991c1bce890276da67388aa69e389cf9e1400e7f30",
   "checks": [
     "verify-gate"
   ],
@@ -300,12 +300,12 @@
     {
       "path": "internal/control/jobs.go",
       "status": "M",
-      "sha256": "7c47030686f233ef1c813ab65d57e8fba6de3f503911219714fad0c6467dcc3e"
+      "sha256": "827e3527da6e9493ee119aaa3f15852913133f44ab848bc7711efd9d6670a7f9"
     },
     {
       "path": "internal/control/jobs_admission.go",
       "status": "A",
-      "sha256": "793968c90a82a8624d409d973b97927dcf17c9745c1a512327a93a789cc0ecd5"
+      "sha256": "1690dfb313757e776c134292b87f2c212390896f308f587b666fe329cbc57975"
     },
     {
       "path": "internal/control/jobs_dedupe.go",
