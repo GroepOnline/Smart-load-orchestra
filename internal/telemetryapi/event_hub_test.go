@@ -985,6 +985,7 @@ func TestCatchUpConcurrentBurstDoesNotSkipOldestRingEvent(t *testing.T) {
 	sub, _, ok := tr.catchUpAndAttach(
 		context.Background(),
 		"evt_0001",
+		nil,
 		func(items []rawEvent, lastID string, checkOrder bool) (string, error) {
 			for _, ev := range items {
 				if checkOrder && ev.ID != "" && lastID != "" && compareEventIDs(ev.ID, lastID) <= 0 {

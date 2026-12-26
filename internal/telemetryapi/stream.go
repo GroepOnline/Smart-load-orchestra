@@ -141,11 +141,17 @@ func (t *transport) tryAttachFromRing(
 	return sub, lastID, true, true
 }
 
-func (t *transport) scanCatchUpPage(ctx context.Context, lastID string, onReadErr func()) (rawEventPage, bool) {
+func (t *transport) scanCatchUpPage(ctx context.Context, lastID string, filter *validatedEventFilter, onReadErr func()) (rawEventPage, bool) {
 	if ctx.Err() != nil {
 		return rawEventPage{}, false
 	}
-	page, err := t.svc.scanRawEvents(ctx, lastID)
+	var page rawEventPage
+	var err error
+	if filter != nil {
+		page, err = t.svc.scanFilteredRawEvents(ctx, lastID, *filter)
+	} else {
+		page, err = t.svc.scanRawEvents(ctx, lastID)
+	}
 	if err != nil {
 		if ctx.Err() == nil && onReadErr != nil {
 			onReadErr()
@@ -171,6 +177,7 @@ func (t *transport) primeForExplicitCursor(ctx context.Context, cursor string, o
 func (t *transport) catchUpAndAttach(
 	ctx context.Context,
 	cursor string,
+	filter *validatedEventFilter,
 	writeBatch func(items []rawEvent, lastID string, checkOrder bool) (string, error),
 	onReadErr func(),
 ) (*eventSubscriber, string, bool) {
@@ -185,7 +192,7 @@ func (t *transport) catchUpAndAttach(
 	state := newCatchUpState(cursor, t.hub.ringCapacity(), t.hub.maxSeenCapacity())
 	attachAttempts := 0
 	for {
-		page, ok := t.scanCatchUpPage(ctx, lastID, onReadErr)
+		page, ok := t.scanCatchUpPage(ctx, lastID, filter, onReadErr)
 		if !ok {
 			return nil, lastID, false
 		}
@@ -226,13 +233,15 @@ func (t *transport) catchUpAndAttach(
 }
 
 func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.StreamEventsParams) {
-	if err := t.svc.ValidateEventFilter(EventFilter{
-		Type:  params.Type,
-		JobID: params.JobId,
-		Limit: params.Limit,
-	}); err != nil {
+	eventFilter := EventFilter{Type: params.Type, JobID: params.JobId, Limit: params.Limit}
+	validated, err := t.svc.validateEventFilter(eventFilter)
+	if err != nil {
 		writeProblem(w, err)
 		return
+	}
+	var catchUpFilter *validatedEventFilter
+	if validated.eventType != "" || validated.jobID != "" {
+		catchUpFilter = &validated
 	}
 	rc := http.NewResponseController(w)
 	if err := setStreamWriteDeadline(rc, time.Time{}); err != nil {
@@ -273,6 +282,7 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	sub, _, ok := t.catchUpAndAttach(
 		r.Context(),
 		cursor,
+		catchUpFilter,
 		func(items []rawEvent, last string, checkOrder bool) (string, error) {
 			return writeSSEEvents(w, rc, t.sse, items, last, &filter, ioTimeout, checkOrder)
 		},
@@ -379,6 +389,7 @@ func (t *transport) subscribeWSWithCursor(ctx context.Context, conn *websocket.C
 	return t.catchUpAndAttach(
 		ctx,
 		cursor,
+		nil,
 		func(items []rawEvent, last string, checkOrder bool) (string, error) {
 			updated, err := writeTelemetryBatch(ctx, conn, items, last, ioTimeout, checkOrder)
 			if err != nil {

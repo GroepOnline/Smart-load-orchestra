@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/redis/go-redis/v9"
 
@@ -44,10 +45,24 @@ type TenantQuotaIndexMigrationReport struct {
 	AlreadyCompleted bool
 }
 
-// SyncTenantQuotaTenantIndex updates the same-slot tenant quota secondary
-// indexes for one quota in a single pipeline round-trip, removing id from
-// prevTenantID (when set and different from nextTenantID) and adding id to
-// nextTenantID (when set).
+// tenantQuotaIndexNoneSuffix marks the absent side of a same-slot tenant
+// index transition (e.g. a quota being created or deleted without a move).
+const tenantQuotaIndexNoneSuffix = ":idx:tenant:none"
+
+// tenantQuotaIndexBase returns the shared {tag} prefix of a tenant index key.
+func tenantQuotaIndexBase(key string) (string, error) {
+	idx := strings.Index(key, ":idx:tenant:")
+	if idx <= 0 {
+		return "", fmt.Errorf("%w: malformed tenant quota index key %q", ErrBadInput, key)
+	}
+	return key[:idx], nil
+}
+
+// SyncTenantQuotaTenantIndex atomically moves one quota between the
+// same-slot tenant quota secondary indexes for prevTenantID and
+// nextTenantID via one write-pinned Lua script, so concurrent readers never
+// observe the quota missing from both indexes, and a crash between the two
+// updates cannot occur.
 func (s *EntityStore) SyncTenantQuotaTenantIndex(ctx context.Context, id, prevTenantID, nextTenantID string) error {
 	if err := checkID("tenant-quota", id); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -69,23 +84,25 @@ func (s *EntityStore) SyncTenantQuotaTenantIndex(ctx context.Context, id, prevTe
 			return fmt.Errorf("%w: %w", ErrBadInput, err)
 		}
 	}
-	anchorKey := nextKey
-	if anchorKey == "" {
-		anchorKey = prevKey
+	var base string
+	for _, k := range []string{prevKey, nextKey} {
+		if k == "" {
+			continue
+		}
+		base, err = tenantQuotaIndexBase(k)
+		if err != nil {
+			return err
+		}
+		break
 	}
-	c, err := s.pin.Cmdable(ctx, anchorKey)
-	if err != nil {
-		return err
+	if prevKey == "" {
+		prevKey = base + tenantQuotaIndexNoneSuffix
 	}
-	pipe := c.Pipeline()
-	if prevKey != "" && prevKey != nextKey {
-		pipe.ZRem(ctx, prevKey, id)
+	if nextKey == "" {
+		nextKey = base + tenantQuotaIndexNoneSuffix
 	}
-	if nextKey != "" {
-		pipe.ZAdd(ctx, nextKey, redis.Z{Score: 0, Member: id})
-	}
-	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		return fmt.Errorf("redisstore: sync tenant quota index %q: %w", id, err)
+	if _, err := s.pin.Run(ctx, ControlTenantQuotaIndexSync, []string{prevKey, nextKey}, []any{id}, s.writePin); err != nil {
+		return translateControl(err)
 	}
 	return nil
 }

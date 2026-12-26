@@ -657,3 +657,43 @@ func TestTenantQuotaAtomicMutationsMaintainIndexAndRejectFailures(t *testing.T) 
 		t.Fatalf("tenant-b after remove=%v, want empty", idsB)
 	}
 }
+
+func TestSyncTenantQuotaTenantIndexUsesAtomicWritePinnedScript(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+
+	tenantA := "tenant-sync-a"
+	tenantB := "tenant-sync-b"
+	id := "qta_01J00000000000000000000099"
+
+	if err := env.entities.SyncTenantQuotaTenantIndex(ctx, id, "", tenantA); err != nil {
+		t.Fatal(err)
+	}
+
+	var syncCalls atomic.Int32
+	env.fake.mu.Lock()
+	env.fake.onCommand = func(args []string) {
+		if len(args) >= 2 && strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlTenantQuotaIndexSync.SHA) {
+			syncCalls.Add(1)
+		}
+	}
+	env.fake.mu.Unlock()
+	defer func() {
+		env.fake.mu.Lock()
+		env.fake.onCommand = nil
+		env.fake.mu.Unlock()
+	}()
+
+	if err := env.entities.SyncTenantQuotaTenantIndex(ctx, id, tenantA, tenantB); err != nil {
+		t.Fatalf("sync tenant index: %v", err)
+	}
+	if syncCalls.Load() == 0 {
+		t.Fatal("expected SyncTenantQuotaTenantIndex to invoke ControlTenantQuotaIndexSync as one atomic script")
+	}
+	if ids, _, err := env.entities.ListTenantQuotaIDs(ctx, tenantA, "", 10); err != nil || len(ids) != 0 {
+		t.Fatalf("old index still holds %v (err=%v), want empty", ids, err)
+	}
+	if ids, _, err := env.entities.ListTenantQuotaIDs(ctx, tenantB, "", 10); err != nil || len(ids) != 1 || ids[0] != id {
+		t.Fatalf("new index = %v (err=%v), want [%s]", ids, err, id)
+	}
+}

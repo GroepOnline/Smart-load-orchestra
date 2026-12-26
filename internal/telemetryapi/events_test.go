@@ -416,3 +416,104 @@ func TestListEventsIndexedHonorsMaxFilteredEventScanBatches(t *testing.T) {
 		t.Fatalf("page2 next=%v, want nil", *page2.Next)
 	}
 }
+
+func TestScanFilteredRawEventsUsesSecondaryIndexAfterBackfill(t *testing.T) {
+	store := newSpyIndexedEventStore(true)
+	store.putEvent(t, domain.Event{Envelope: envelope("evt_01"), Type: "attempt.started", Shard: 1, Data: map[string]any{"job_id": "job_1"}})
+	store.putEvent(t, domain.Event{Envelope: envelope("evt_02"), Type: "attempt.completed", Shard: 1, Data: map[string]any{"job_id": "job_1"}})
+	store.putEvent(t, domain.Event{Envelope: envelope("evt_03"), Type: "attempt.completed", Shard: 1, Data: map[string]any{"job_id": "job_2"}})
+	store.putEvent(t, domain.Event{Envelope: envelope("evt_04"), Type: "attempt.completed", Shard: 1, Data: map[string]any{"job_id": "job_1"}})
+
+	svc := newTestEventService(t, store, 2, 200)
+	f, err := svc.validateEventFilter(EventFilter{Type: strPtr("attempt.completed"), JobID: strPtr("job_1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	page1, err := svc.scanFilteredRawEvents(context.Background(), "", f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page1.Items) == 0 {
+		t.Fatal("first catch-up page is empty, want at least one matching event")
+	}
+	if store.canonicalScans != 0 {
+		t.Fatalf("canonicalScans=%d after filtered catch-up, want 0 (secondary index must be used)", store.canonicalScans)
+	}
+
+	// Paginate fully and collect all matching IDs.
+	var all []string
+	cursor := ""
+	for {
+		page, err := svc.scanFilteredRawEvents(context.Background(), cursor, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range page.Items {
+			all = append(all, ev.ID)
+		}
+		if page.Next == "" {
+			break
+		}
+		cursor = page.Next
+	}
+	if want := []string{"evt_02", "evt_04"}; !slicesEqual(all, want) {
+		t.Fatalf("catch-up ids=%v, want %v", all, want)
+	}
+	if store.canonicalScans != 0 {
+		t.Fatalf("canonicalScans=%d after full filtered catch-up, want 0", store.canonicalScans)
+	}
+}
+
+func TestScanFilteredRawEventsFallsBackToBoundedScanWhenBackfillIncomplete(t *testing.T) {
+	store := newSpyIndexedEventStore(false)
+	store.putEvent(t, domain.Event{Envelope: envelope("evt_01"), Type: "attempt.started", Shard: 1, Data: map[string]any{"job_id": "job_1"}})
+	store.putEvent(t, domain.Event{Envelope: envelope("evt_02"), Type: "attempt.completed", Shard: 1, Data: map[string]any{"job_id": "job_1"}})
+
+	svc := newTestEventService(t, store, 1, 200)
+	f, err := svc.validateEventFilter(EventFilter{Type: strPtr("attempt.completed"), JobID: strPtr("job_1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []string
+	cursor := ""
+	for {
+		page, err := svc.scanFilteredRawEvents(context.Background(), cursor, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range page.Items {
+			all = append(all, ev.ID)
+		}
+		if page.Next == "" {
+			break
+		}
+		cursor = page.Next
+	}
+	if want := []string{"evt_02"}; !slicesEqual(all, want) {
+		t.Fatalf("fallback catch-up ids=%v, want %v", all, want)
+	}
+	if store.canonicalScans == 0 {
+		t.Fatal("fallback path must scan the canonical index before the secondary index backfill completes")
+	}
+}
+
+func eventIDs(items []rawEvent) []string {
+	ids := make([]string, 0, len(items))
+	for _, ev := range items {
+		ids = append(ids, ev.ID)
+	}
+	return ids
+}
+
+func slicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

@@ -59,6 +59,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_tenant_quota_remove_journal":        mirrorControlTenantQuotaRemoveJournal,
 	"control_tenant_quota_index_backfill_entry":  mirrorControlTenantQuotaIndexBackfillEntry,
 	"control_tenant_quota_index_prune":           mirrorControlTenantQuotaIndexPrune,
+	"control_tenant_quota_index_sync":            mirrorControlTenantQuotaIndexSync,
 	"control_rule_version_put":                   mirrorControlRuleVersionPut,
 	"control_exl_acquire":                        mirrorControlExlAcquire,
 	"control_exl_acquire_next":                   mirrorControlExlAcquireNext,
@@ -1659,6 +1660,51 @@ func mirrorControlPoolIndexPrune(f *fakeServer, keys, args []string) (any, *repl
 		}
 	}
 	return pruned, nil
+}
+
+func mirrorControlTenantQuotaIndexSync(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 2 || len(args) != 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	const marker = ":idx:tenant:"
+	idx1 := strings.Index(keys[0], marker)
+	idx2 := strings.Index(keys[1], marker)
+	if idx1 <= 0 || idx2 <= 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base1, base2 := keys[0][:idx1], keys[1][:idx2]
+	if base1 != base2 || !strings.HasPrefix(base1, "{") || !strings.HasSuffix(base1, "}") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	suffixOK := func(sfx string) bool {
+		if sfx == "none" {
+			return true
+		}
+		if len(sfx) != 64 {
+			return false
+		}
+		for _, r := range sfx {
+			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+				return false
+			}
+		}
+		return true
+	}
+	if !suffixOK(keys[0][idx1+len(marker):]) || !suffixOK(keys[1][idx2+len(marker):]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[0]
+	if id == "" || strings.Contains(id, marker) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	noneKey := base1 + marker + "none"
+	if keys[0] != noneKey && keys[0] != keys[1] {
+		delete(f.zset(keys[0]), id)
+	}
+	if keys[1] != noneKey {
+		f.zset(keys[1])[id] = 0
+	}
+	return int64(1), nil
 }
 
 func mirrorControlTenantQuotaIndexBackfillEntry(f *fakeServer, keys, args []string) (any, *replyError) {
