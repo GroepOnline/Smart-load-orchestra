@@ -765,8 +765,23 @@ func TestIntrospectingAuthenticatorRejectsRevokedAccount(t *testing.T) {
 		t.Fatalf("after subject revocation (local denylist): err=%v; want ErrTokenRevoked", err)
 	}
 
-	// Case 2: Introspector configured with shared Denylist rejects revoked jti and sid too.
+	// Revoking only JTI or SID in the local verifier's denylist must also reject introspected tokens.
 	denylist.UnrevokeSubject("acct_revoked")
+	denylist.RevokeJTI("jti_1", 10*time.Minute)
+	if _, err := authViaLocal.Authenticate(t.Context(), req, "opaque-tok"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after jti revocation (local denylist): err=%v; want ErrTokenRevoked", err)
+	}
+
+	responseBody = `{"active":true,"sub":"acct_revoked","scope":"control:read","jti":"jti_2","sid":"sid_1"}`
+	if p, err := authViaLocal.Authenticate(t.Context(), req, "opaque-tok"); err != nil || p.Subject != "acct_revoked" {
+		t.Fatalf("with unrevoked jti_2 before sid revocation: p=%+v err=%v", p, err)
+	}
+	denylist.RevokeJTI("sid_1", 10*time.Minute)
+	if _, err := authViaLocal.Authenticate(t.Context(), req, "opaque-tok"); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after sid revocation (local denylist): err=%v; want ErrTokenRevoked", err)
+	}
+
+	// Case 2: Introspector configured with shared Denylist rejects revoked jti and sid too.
 	client, err := httpclient.New("test", "0.0.1")
 	if err != nil {
 		t.Fatal(err)
@@ -782,7 +797,6 @@ func TestIntrospectingAuthenticatorRejectsRevokedAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	denylist.RevokeJTI("sid_1", 10*time.Minute)
 	if _, err := introWithDeny.Introspect(t.Context(), "opaque-tok"); !errors.Is(err, ErrTokenRevoked) {
 		t.Fatalf("after sid revocation (introspector denylist): err=%v; want ErrTokenRevoked", err)
 	}

@@ -735,6 +735,37 @@ func TestLifecycleWebhookDelayedResumeDoesNotUndoNewerSuspension(t *testing.T) {
 	if denylist.IsRevoked("acct_order_1", "") {
 		t.Fatal("expected newer account.resumed to clear suspension")
 	}
+
+	// Late/redelivered older suspension at T+15s arrives after T+25s resume: MUST be ignored (200 OK, not re-suspended).
+	resp = deliver("msg_susp_stale", `{"event_type":"account.suspended","event_id":"evt_susp_1","subject_id":"acct_order_1","dispatched_at":"2026-06-01T12:00:15Z"}`)
+	if resp["revoked"] != false || resp["action"] != "ignored" {
+		t.Fatalf("expected stale suspension revoked=false action=ignored, got %v", resp)
+	}
+	if denylist.IsRevoked("acct_order_1", "") {
+		t.Fatal("late older account.suspended must not re-suspend an account after a newer resume")
+	}
+
+	// Newer suspension at T+30s arrives after T+25s resume: MUST revoke the account again.
+	resp = deliver("msg_susp_newer", `{"event_type":"account.suspended","event_id":"evt_susp_3","subject_id":"acct_order_1","dispatched_at":"2026-06-01T12:00:30Z"}`)
+	if resp["revoked"] != true || resp["action"] != "revoked" {
+		t.Fatalf("expected newer suspension revoked=true action=revoked, got %v", resp)
+	}
+	if !denylist.IsRevoked("acct_order_1", "") {
+		t.Fatal("expected newer account.suspended after resume to revoke account")
+	}
+
+	// Resume arriving before any suspension still records a watermark so an older delayed suspension is ignored.
+	resp = deliver("msg_resume_first", `{"event_type":"account.resumed","event_id":"evt_res_first","subject_id":"acct_order_2","dispatched_at":"2026-06-01T12:00:25Z"}`)
+	if resp["cleared"] != false {
+		t.Fatalf("expected resume-before-suspend cleared=false, got %v", resp)
+	}
+	resp = deliver("msg_susp_after_resume", `{"event_type":"account.suspended","event_id":"evt_susp_old_2","subject_id":"acct_order_2","dispatched_at":"2026-06-01T12:00:10Z"}`)
+	if resp["revoked"] != false || resp["action"] != "ignored" {
+		t.Fatalf("expected delayed suspension after prior resume to be ignored, got %v", resp)
+	}
+	if denylist.IsRevoked("acct_order_2", "") {
+		t.Fatal("expected acct_order_2 to remain unrevoked after older delayed suspension")
+	}
 }
 
 func TestSanitizeWebhookLogFieldStripsControlChars(t *testing.T) {

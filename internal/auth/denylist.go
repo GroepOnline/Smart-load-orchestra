@@ -25,6 +25,7 @@ type RevocationDenylist struct {
 	maxEntries int
 	now        func() time.Time
 	subjects   map[string]subjectRevocationEntry
+	resumedAt  map[string]subjectRevocationEntry
 	jtis       map[string]time.Time
 }
 
@@ -41,6 +42,7 @@ func NewRevocationDenylist(maxEntries int, now func() time.Time) *RevocationDeny
 		maxEntries: maxEntries,
 		now:        now,
 		subjects:   make(map[string]subjectRevocationEntry, min(maxEntries, 64)),
+		resumedAt:  make(map[string]subjectRevocationEntry, min(maxEntries, 64)),
 		jtis:       make(map[string]time.Time, min(maxEntries, 64)),
 	}
 }
@@ -53,11 +55,16 @@ func (d *RevocationDenylist) RevokeSubject(sub string, ttl time.Duration) bool {
 
 // RevokeSubjectAt marks sub as revoked until now + ttl while recording the
 // originating event timestamp eventAt so older resume events cannot clear a
-// newer suspension.
+// newer suspension, and older suspensions cannot undo a newer resume.
 func (d *RevocationDenylist) RevokeSubjectAt(sub string, ttl time.Duration, eventAt time.Time) bool {
+	revoked, _ := d.revokeSubjectAt(sub, ttl, eventAt)
+	return revoked
+}
+
+func (d *RevocationDenylist) revokeSubjectAt(sub string, ttl time.Duration, eventAt time.Time) (revoked, ok bool) {
 	sub = strings.TrimSpace(sub)
 	if d == nil || sub == "" || ttl <= 0 {
-		return false
+		return false, false
 	}
 	now := d.now()
 	exp := now.Add(ttl)
@@ -65,7 +72,10 @@ func (d *RevocationDenylist) RevokeSubjectAt(sub string, ttl time.Duration, even
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.pruneLocked(now)
-	if prev, ok := d.subjects[sub]; ok {
+	if resumed, exists := d.resumedAt[sub]; exists && !eventAt.IsZero() && !resumed.eventAt.IsZero() && eventAt.Before(resumed.eventAt) {
+		return false, true
+	}
+	if prev, exists := d.subjects[sub]; exists {
 		if exp.After(prev.expiresAt) {
 			prev.expiresAt = exp
 		}
@@ -73,13 +83,15 @@ func (d *RevocationDenylist) RevokeSubjectAt(sub string, ttl time.Duration, even
 			prev.eventAt = eventAt
 		}
 		d.subjects[sub] = prev
-		return true
+		delete(d.resumedAt, sub)
+		return true, true
 	}
 	if !d.evictForIncomingSubjectLocked(exp) {
-		return false
+		return false, false
 	}
 	d.subjects[sub] = subjectRevocationEntry{expiresAt: exp, eventAt: eventAt}
-	return true
+	delete(d.resumedAt, sub)
+	return true, true
 }
 
 // RevokeJTI marks jti as revoked until now + ttl and reports whether the
@@ -112,12 +124,14 @@ func (d *RevocationDenylist) RevokeJTI(jti string, ttl time.Duration) bool {
 // UnrevokeSubject clears any active revocation entry for sub and reports
 // whether an active entry was removed.
 func (d *RevocationDenylist) UnrevokeSubject(sub string) bool {
-	return d.UnrevokeSubjectAt(sub, time.Time{})
+	return d.UnrevokeSubjectAt(sub, 0, time.Time{})
 }
 
 // UnrevokeSubjectAt clears an active revocation entry for sub unless eventAt is
-// strictly older than the active revocation's recorded event timestamp.
-func (d *RevocationDenylist) UnrevokeSubjectAt(sub string, eventAt time.Time) bool {
+// strictly older than the active revocation's recorded event timestamp, and
+// preserves a bounded resume watermark for ttl (or the cleared entry's remaining
+// lifetime) so delayed older suspensions cannot re-suspend the account.
+func (d *RevocationDenylist) UnrevokeSubjectAt(sub string, ttl time.Duration, eventAt time.Time) bool {
 	sub = strings.TrimSpace(sub)
 	if d == nil || sub == "" {
 		return false
@@ -128,14 +142,48 @@ func (d *RevocationDenylist) UnrevokeSubjectAt(sub string, eventAt time.Time) bo
 	defer d.mu.Unlock()
 	d.pruneLocked(now)
 	entry, ok := d.subjects[sub]
-	if !ok {
+	if ok && !eventAt.IsZero() && !entry.eventAt.IsZero() && eventAt.Before(entry.eventAt) {
 		return false
 	}
-	if !eventAt.IsZero() && !entry.eventAt.IsZero() && eventAt.Before(entry.eventAt) {
-		return false
+	if ok {
+		delete(d.subjects, sub)
 	}
-	delete(d.subjects, sub)
-	return true
+	if !eventAt.IsZero() {
+		watermarkExp := entry.expiresAt
+		if ttl > 0 {
+			if candidate := now.Add(ttl); candidate.After(watermarkExp) {
+				watermarkExp = candidate
+			}
+		}
+		if watermarkExp.After(now) {
+			d.recordResumeWatermarkLocked(sub, watermarkExp, eventAt)
+		}
+	}
+	return ok
+}
+
+func (d *RevocationDenylist) recordResumeWatermarkLocked(sub string, exp, eventAt time.Time) {
+	if prev, exists := d.resumedAt[sub]; exists {
+		if eventAt.Before(prev.eventAt) {
+			return
+		}
+		if exp.After(prev.expiresAt) {
+			prev.expiresAt = exp
+		}
+		if eventAt.After(prev.eventAt) {
+			prev.eventAt = eventAt
+		}
+		d.resumedAt[sub] = prev
+		return
+	}
+	if len(d.resumedAt) >= d.maxEntries {
+		minKey, minExp, ok := earliestSubjectLocked(d.resumedAt)
+		if !ok || !exp.After(minExp) {
+			return
+		}
+		delete(d.resumedAt, minKey)
+	}
+	d.resumedAt[sub] = subjectRevocationEntry{expiresAt: exp, eventAt: eventAt}
 }
 
 // IsRevoked reports whether either sub or jti is actively revoked at the current time.
@@ -197,6 +245,11 @@ func (d *RevocationDenylist) pruneLocked(now time.Time) {
 	for k, entry := range d.subjects {
 		if !now.Before(entry.expiresAt) {
 			delete(d.subjects, k)
+		}
+	}
+	for k, entry := range d.resumedAt {
+		if !now.Before(entry.expiresAt) {
+			delete(d.resumedAt, k)
 		}
 	}
 	for k, exp := range d.jtis {

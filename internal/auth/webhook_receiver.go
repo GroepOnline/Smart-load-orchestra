@@ -348,7 +348,7 @@ func applyLifecycleRevocation(
 	case "grant.revoked":
 		return revokeIdentifiers(denylist, ttl, payload.SubjectID, payload.GrantID, eventTime)
 	case "account.resumed":
-		cleared := denylist.UnrevokeSubjectAt(payload.SubjectID, eventTime)
+		cleared := denylist.UnrevokeSubjectAt(payload.SubjectID, ttl, eventTime)
 		return lifecycleRevocationResult{action: "resumed", cleared: cleared, ok: true}
 	case "group.created", "group.updated", "group.removed":
 		return lifecycleRevocationResult{action: "acknowledged", ok: true}
@@ -362,10 +362,13 @@ func revokeIdentifiers(denylist *RevocationDenylist, ttl time.Duration, subjectI
 	tokID := strings.TrimSpace(tokenID)
 	revoked := false
 	if sub != "" {
-		if !denylist.RevokeSubjectAt(sub, ttl, eventTime) {
+		subRevoked, ok := denylist.revokeSubjectAt(sub, ttl, eventTime)
+		if !ok {
 			return lifecycleRevocationResult{ok: false}
 		}
-		revoked = true
+		if subRevoked {
+			revoked = true
+		}
 	}
 	if tokID != "" {
 		if !denylist.RevokeJTI(tokID, ttl) {
@@ -373,7 +376,11 @@ func revokeIdentifiers(denylist *RevocationDenylist, ttl time.Duration, subjectI
 		}
 		revoked = true
 	}
-	return lifecycleRevocationResult{action: "revoked", revoked: revoked, ok: true}
+	action := "revoked"
+	if !revoked {
+		action = "ignored"
+	}
+	return lifecycleRevocationResult{action: action, revoked: revoked, ok: true}
 }
 
 func logLifecycleWebhookEvent(r *http.Request, logger *slog.Logger, webhookID string, payload lifecycleWebhookPayload, result lifecycleRevocationResult) {

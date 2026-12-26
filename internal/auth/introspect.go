@@ -193,6 +193,10 @@ type introspectionResponse struct {
 // caller can fail closed; an explicit active:false answer surfaces as
 // ErrTokenInactive.
 func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal, error) {
+	return i.introspect(ctx, token, nil)
+}
+
+func (i *Introspector) introspect(ctx context.Context, token string, extraDenylist *RevocationDenylist) (*Principal, error) {
 	ctx, cancel := context.WithTimeout(ctx, i.cfg.Timeout)
 	defer cancel()
 	req, err := i.buildRequest(ctx, token)
@@ -233,7 +237,8 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 	if len(i.allowedAudiences) > 0 && !hasAllowedAudience(aud, i.allowedAudiences) {
 		return nil, fmt.Errorf("%w: introspection audience mismatch", ErrToken)
 	}
-	if i.isRevoked(subject, parsed.JTI, parsed.SID) {
+	if isIntrospectedTokenRevoked(i.cfg.Denylist, subject, parsed.JTI, parsed.SID) ||
+		(extraDenylist != nil && extraDenylist != i.cfg.Denylist && isIntrospectedTokenRevoked(extraDenylist, subject, parsed.JTI, parsed.SID)) {
 		return nil, fmt.Errorf("%w: token or subject revoked", ErrTokenRevoked)
 	}
 	return &Principal{
@@ -245,11 +250,11 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 	}, nil
 }
 
-func (i *Introspector) isRevoked(subject, jti, sid string) bool {
-	if i.cfg.Denylist == nil {
+func isIntrospectedTokenRevoked(denylist *RevocationDenylist, subject, jti, sid string) bool {
+	if denylist == nil {
 		return false
 	}
-	return i.cfg.Denylist.IsRevoked(subject, jti) || (sid != "" && i.cfg.Denylist.IsRevoked("", sid))
+	return denylist.IsRevoked(subject, jti) || (sid != "" && denylist.IsRevoked("", sid))
 }
 
 // expiry converts the response "exp" claim, rejecting an already expired token.
@@ -315,12 +320,13 @@ func NewIntrospectingAuthenticator(intro *Introspector, local *Verifier) (*Intro
 // Authenticate implements Authenticator.
 func (a *IntrospectingAuthenticator) Authenticate(ctx context.Context, r *http.Request, token string) (*Principal, error) {
 	if a.intro != nil {
-		p, err := a.intro.Introspect(ctx, token)
+		var localDenylist *RevocationDenylist
+		if a.local != nil {
+			localDenylist = a.local.cfg.Denylist
+		}
+		p, err := a.intro.introspect(ctx, token, localDenylist)
 		switch {
 		case err == nil:
-			if a.local != nil && a.local.cfg.Denylist != nil && a.local.cfg.Denylist.IsRevoked(p.Subject, "") {
-				return nil, fmt.Errorf("%w: token or subject revoked", ErrTokenRevoked)
-			}
 			return p, nil
 		case errors.Is(err, ErrIntrospectionUnavailable):
 			if isMutating(r.Method) || a.local == nil {
