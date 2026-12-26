@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "0a67aab6973739305496f25963a18278bb59a489",
   "base_tree_sha": "257d7cda5756e72adf87822445324f3871fefc5e",
-  "diff_digest_sha256": "34a6d69b97ee3ab9088516977d37c4e6f47e81cc7e309bc92d80ed0371320d4b",
+  "diff_digest_sha256": "fc146be5543242ffbac1ccbe71e966494a58011ecf1696f4509909c2ab8e0784",
   "checks": [
     "verify-gate"
   ],
@@ -25,12 +25,12 @@
     {
       "path": "cmd/chef-server/config.go",
       "status": "M",
-      "sha256": "fa57cfd89310cef497c9a43bfea940cc925e1b9d8290331c551659bb9b63c24c"
+      "sha256": "f8f0aa141cb69456a6a49b85462e8c95a6e3168934c12d2e0eac6f73b0a725f0"
     },
     {
       "path": "cmd/chef-server/config_test.go",
       "status": "M",
-      "sha256": "a733dde84979214d284487169c1f5cdc261bbc484735b2436bfdb6b2560d019e"
+      "sha256": "48dca9c26c61da83ab5fe4908a9e40860ece3305c731dd9625da53d5842659fb"
     },
     {
       "path": "cmd/chef-server/control_plane_test.go",
@@ -55,12 +55,12 @@
     {
       "path": "configs/valkey-acl.json",
       "status": "M",
-      "sha256": "517d81726a65c92f555d6a3205414c348dbbec0138370df4bc5e73349b67c60f"
+      "sha256": "a4c0b81752748882bbe797e810033d5859983d364b868a056112dd2d11ad9459"
     },
     {
       "path": "internal/bootstrap/acl_test.go",
       "status": "M",
-      "sha256": "9a29b3825308b751fde55dbda48c84069a33895a81d02282c64c5f5fa8065e4b"
+      "sha256": "8abb75d31c278165657d9170c7d9d96b094b644a61ab71269a605b8d650e6874"
     },
     {
       "path": "internal/redisstore/cluster_retry.go",
