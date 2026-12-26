@@ -11,8 +11,9 @@ import (
 // source: https://man7.org/linux/man-pages/man2/flock.2.html
 // checked: 2026-12-26
 const (
-	workspaceDirPrefix    = "chef-runner-attempt-"
-	workspaceLockFileName = ".chef-runner-workspace.lock"
+	workspaceDirPrefix        = "chef-runner-attempt-"
+	workspaceLockFileName     = ".chef-runner-workspace.lock"
+	workspaceLockInitFileName = ".chef-runner-workspace.lock.init"
 )
 
 func workspacePrefix(attemptID string) string {

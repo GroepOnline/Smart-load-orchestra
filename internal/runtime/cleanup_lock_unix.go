@@ -19,15 +19,21 @@ func acquireWorkspaceLock(workspace string) (*workspaceLock, error) {
 	}
 	defer func() { _ = root.Close() }()
 
-	f, err := root.OpenFile(workspaceLockFileName, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
+	f, err := root.OpenFile(workspaceLockInitFileName, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	if errLock := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errLock != nil {
 		_ = f.Close()
+		_ = root.Remove(workspaceLockInitFileName)
 		return nil, errLock
 	}
 	_, _ = fmt.Fprintf(f, "pid=%d\n", os.Getpid())
+	if errRename := root.Rename(workspaceLockInitFileName, workspaceLockFileName); errRename != nil {
+		_ = f.Close()
+		_ = root.Remove(workspaceLockInitFileName)
+		return nil, errRename
+	}
 	return &workspaceLock{file: f}, nil
 }
 

@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "5d5c34889a6d45e01249e38fbccff92368ca6771",
   "base_tree_sha": "393676fe17273509429ecf359ba4c754dec3c444",
-  "diff_digest_sha256": "a12df5e306137ef5ff3bbb1e6c7aed0a86da99f723df5a46cdc6152036efa1a4",
+  "diff_digest_sha256": "71aacf3d66f1704cf571e818f497e35a192fff780ffc3f4f739e99e5b9802026",
   "checks": [
     "verify-gate"
   ],
@@ -376,6 +376,16 @@
       "path": "internal/redisstore/tenant_quota_mutations.go",
       "status": "A",
       "sha256": "72e03cd978aa7569a25340c536177ebf4dc390a6960d913e4071b4b327f9cf86"
+    },
+    {
+      "path": "internal/runtime/cleanup.go",
+      "status": "M",
+      "sha256": "c307fff9a023364c7ce6c62943a179b56e4bf04aec7ff1b21c6455feea6a707c"
+    },
+    {
+      "path": "internal/runtime/cleanup_lock_unix.go",
+      "status": "M",
+      "sha256": "fed31f71ff2b77e6bf859a7e1105e3bd3ad88540078d28d97130228d3802b155"
     },
     {
       "path": "internal/telemetry/sse.go",
