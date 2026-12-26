@@ -32,17 +32,17 @@ func TestRequestAttemptCancellationMarkerAndCompletionArbitration(t *testing.T) 
 	if marker, ok := env.attemptField(t, "p1", "a1", "cancel_requested"); !ok || marker != "1" {
 		t.Fatalf("active cancel marker=%q ok=%v, want exact 1", marker, ok)
 	}
-	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
+	fence, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "", Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "natural completion", "", 1, Pin{}); !errors.Is(err, ErrCancellationRequired) {
+	if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "natural completion", "", 1, nil, nil, "", Pin{}); !errors.Is(err, ErrCancellationRequired) {
 		t.Fatalf("natural completion after cancellation marker err=%v, want cancellation-required fail closed", err)
 	}
 	if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "claimed" {
 		t.Fatalf("rejected natural completion state=%q, want claimed", state)
 	}
-	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeCancelled, domain.OutcomeClassCancelled, "cancel requested", "", 1, Pin{}); err != nil {
+	if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", "a1", fence, OutcomeCancelled, domain.OutcomeClassCancelled, "cancel requested", "", 1, nil, nil, "", Pin{}); err != nil {
 		t.Fatalf("cancelled completion after marker: %v", err)
 	}
 	if class, _ := env.attemptField(t, "p1", "a1", "outcome_class"); class != "cancelled" {

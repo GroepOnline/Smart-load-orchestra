@@ -22,8 +22,9 @@ const (
 // Store is the typed single-slot API on top of DurabilityPin. All timing is
 // derived from the injected clock — never wall-clock inside scripts.
 type Store struct {
-	pin   DurabilityPin
-	clock domain.Clock
+	pin             DurabilityPin
+	clock           domain.Clock
+	ledgerRetention atomicLedgerRetention
 }
 
 // NewStore wires a DurabilityPin and clock into the typed store API.
@@ -183,30 +184,6 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 	return parseOfferedAttempt(reply)
 }
 
-// ClaimAttempt leases an offered attempt to an online system and
-// returns its fence token and lease expiry (ms).
-func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, pin Pin) (int64, int64, error) {
-	return s.claimAttempt(ctx, poolID, sysID, attemptID, leaseTTL, "", pin)
-}
-
-// ClaimAttemptWithRecovery can replay the same still-live claim after a pool
-// write succeeded but the cross-slot reservation update did not. claimRequest
-// must be stable across retries of that one logical request.
-func (s *Store) ClaimAttemptWithRecovery(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, claimRequest string, pin Pin) (int64, int64, error) {
-	if claimRequest == "" {
-		return 0, 0, ErrBadInput
-	}
-	return s.claimAttempt(ctx, poolID, sysID, attemptID, leaseTTL, claimRequest, pin)
-}
-
-func (s *Store) claimAttempt(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, claimRequest string, pin Pin) (int64, int64, error) {
-	leaseExpiresAt, err := s.LeaseExpiryMs(leaseTTL)
-	if err != nil {
-		return 0, 0, err
-	}
-	return s.ClaimAttemptWithRecoveryAt(ctx, poolID, sysID, attemptID, leaseExpiresAt, claimRequest, pin)
-}
-
 // LeaseExpiryMs converts a policy TTL to the store clock deadline that a
 // coordinated cross-slot budget protection and pool mutation must share.
 func (s *Store) LeaseExpiryMs(leaseTTL time.Duration) (int64, error) {
@@ -221,8 +198,9 @@ func (s *Store) LeaseExpiryMs(leaseTTL time.Duration) (int64, error) {
 	return now + ttl, nil
 }
 
-// ClaimAttemptWithRecoveryAt is ClaimAttemptWithRecovery at a caller-owned
-// exact deadline. The same deadline must first be installed in the budget slot.
+// ClaimAttemptWithRecoveryAt leases an offered attempt at a caller-owned exact
+// deadline and can replay a still-live claim using claimRequest. The same
+// deadline must first be installed in the budget slot.
 func (s *Store) ClaimAttemptWithRecoveryAt(ctx context.Context, poolID, sysID, attemptID string, leaseExpiresAt int64, claimRequest string, pin Pin) (int64, int64, error) {
 	if leaseExpiresAt < 1 {
 		return 0, 0, ErrBadInput
@@ -255,16 +233,6 @@ func (s *Store) ClaimAttemptWithRecoveryAt(ctx context.Context, poolID, sysID, a
 		return 0, 0, err
 	}
 	return fence, exp, nil
-}
-
-// RenewLease extends a held lease (fence-checked, online system) and marks the
-// attempt running; returns the new lease expiry (ms).
-func (s *Store) RenewLease(ctx context.Context, poolID, sysID, attemptID string, fence int64, leaseTTL time.Duration, pin Pin) (int64, error) {
-	leaseExpiresAt, err := s.LeaseExpiryMs(leaseTTL)
-	if err != nil {
-		return 0, err
-	}
-	return s.RenewLeaseAt(ctx, poolID, sysID, attemptID, fence, leaseExpiresAt, pin)
 }
 
 // RenewLeaseAt renews at the exact deadline already protected in the budget slot.
@@ -417,24 +385,6 @@ func (s *Store) attemptCancellationMode(ctx context.Context, poolID, attemptID, 
 	return state, nil
 }
 
-// CompleteAttempt settles a held lease into a terminal outcome (fence-checked)
-// and atomically records measured usage plus the same-slot settlement intent.
-func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, nil, nil, nil, pin)
-}
-
-// CompleteAttemptWithLegacyBudget records the resolved Job budget only if the
-// attempt has no dispatch snapshot. An empty budget ID means no budget.
-func (s *Store) CompleteAttemptWithLegacyBudget(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, budgetID string, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, nil, nil, &budgetID, pin)
-}
-
-// CompleteAttemptWithLegacyBudgetAndDuration additionally records exact
-// wall-clock duration evidence when the caller has impact-derived timing.
-func (s *Store) CompleteAttemptWithLegacyBudgetAndDuration(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, budgetID string, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, nil, &budgetID, pin)
-}
-
 // CompleteAttemptWithLegacyBudgetEvidence additionally records exact terminal
 // log-completeness evidence when the caller can attest it.
 func (s *Store) CompleteAttemptWithLegacyBudgetEvidence(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, budgetID string, pin Pin) error {
@@ -561,37 +511,6 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	return reaped, nil
 }
 
-// BudgetReserve reserves est units for resvID, returning the new reserved
-// total and the remaining spendable units.
-func (s *Store) BudgetReserve(ctx context.Context, budgetID, resvID string, est int64, resvTTL time.Duration, pin Pin) (int64, int64, error) {
-	if est < 1 || est > 1<<53-1 {
-		return 0, 0, ErrBadEstimate
-	}
-	if resvID == "" || resvTTL < time.Millisecond {
-		return 0, 0, ErrBadInput
-	}
-	keys, err := budgetKeys(budgetID)
-	if err != nil {
-		return 0, 0, err
-	}
-	reply, err := s.pin.Run(ctx, BudgetReserve,
-		keys[:],
-		[]any{s.nowMs(), resvTTL.Milliseconds(), resvID, est},
-		pin)
-	if err != nil {
-		return 0, 0, err
-	}
-	reserved, err := int64At(reply, 0)
-	if err != nil {
-		return 0, 0, err
-	}
-	remaining, err := int64At(reply, 1)
-	if err != nil {
-		return 0, 0, err
-	}
-	return reserved, remaining, nil
-}
-
 // ProtectBudgetReservation monotonically extends the authoritative pending or
 // active expiry without changing ownership state. A missing or settled
 // reservation fails closed before the corresponding pool mutation is attempted.
@@ -645,34 +564,6 @@ func (s *Store) BudgetRelease(ctx context.Context, budgetID, resvID string, pin 
 	return released == 1, err
 }
 
-// BudgetSettle settles resvID at actual cost. applied is false when the settle
-// was already recorded (idempotent replay); spent carries the new total.
-func (s *Store) BudgetSettle(ctx context.Context, budgetID, resvID string, actual int64, pin Pin) (bool, int64, error) {
-	if actual < 0 || actual > 1<<53-1 {
-		return false, 0, ErrBadActual
-	}
-	if resvID == "" {
-		return false, 0, ErrBadInput
-	}
-	keys, err := budgetKeys(budgetID)
-	if err != nil {
-		return false, 0, err
-	}
-	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:], []any{resvID, actual}, pin)
-	if err != nil {
-		return false, 0, err
-	}
-	applied, err := int64At(reply, 0)
-	if err != nil {
-		return false, 0, err
-	}
-	spent, err := int64At(reply, 2)
-	if err != nil {
-		return false, 0, err
-	}
-	return applied == 1, spent, nil
-}
-
 // ReapExpiredReservations releases reservations expired at the clock's now and
 // returns how many were released.
 func (s *Store) ReapExpiredReservations(ctx context.Context, budgetID string, batch int, pin Pin) (int64, error) {
@@ -704,23 +595,4 @@ func poolKeys(poolID, sysID, attemptID string) (ctr, sys, att, leases string, er
 		return "", "", "", "", err
 	}
 	return ctr, sys, att, leases, nil
-}
-
-func budgetKeys(budgetID string) ([5]string, error) {
-	var keys [5]string
-	var err error
-	if keys[0], err = BudgetKey(budgetID); err != nil {
-		return keys, err
-	}
-	if keys[1], err = BudgetReservationsKey(budgetID); err != nil {
-		return keys, err
-	}
-	if keys[2], err = BudgetReservationExpiryKey(budgetID); err != nil {
-		return keys, err
-	}
-	if keys[3], err = BudgetSettledKey(budgetID); err != nil {
-		return keys, err
-	}
-	keys[4], err = BudgetActiveExpiryKey(budgetID)
-	return keys, err
 }

@@ -17,6 +17,16 @@ const ln2Micro int64 = 693_147
 // candidate regardless of how negative a hysteresis penalty pushes a score.
 const rejectedScoreMicro = math.MinInt64
 
+// roundHalfAwayOffset is math.Nextafter(0.5, 0) = 0.5 - 2^-54. Under IEEE-754
+// round-to-nearest-even, int64(y + roundHalfAwayOffset) is bit-for-bit
+// identical to int64(math.Round(y)) for every finite y in [0, 2^52), and
+// int64(y - roundHalfAwayOffset) is identical for every finite y in (-2^52, 0].
+const roundHalfAwayOffset = 0.49999999999999994 // 0x1.fffffffffffffp-2
+
+// quantizeFastLimit bounds the fast quantization path so |x * microScale| <=
+// 1e15 < 2^52, staying strictly inside the exact half-away-from-zero domain.
+const quantizeFastLimit = 1e9
+
 // Quantize converts a unitless coefficient into fixed-point micro units at an
 // explicit rounding boundary.
 func Quantize(x float64) int64 {
@@ -31,6 +41,18 @@ func Quantize(x float64) int64 {
 	default:
 		return int64(v)
 	}
+}
+
+// quantizeNonNeg converts a non-negative finite value within
+// [0, quantizeFastLimit] into micro units using a fast path bit-for-bit
+// identical to Quantize while preserving the FMA boundary via an explicit
+// float64(a * b) conversion. Negative, out-of-range, infinite, or NaN inputs
+// fall back to Quantize.
+func quantizeNonNeg(x float64) int64 {
+	if x >= 0 && x <= quantizeFastLimit {
+		return int64(float64(x*float64(microScale)) + roundHalfAwayOffset)
+	}
+	return Quantize(x)
 }
 
 // Dequantize converts fixed-point micro units back to float64. The division
@@ -154,7 +176,9 @@ func lnMicro(x int64) int64 {
 	return out
 }
 
-// isqrt returns floor(sqrt(n)) for n >= 0 via integer Newton iteration.
+// isqrt returns floor(sqrt(n)) for n >= 0 using hardware-assisted IEEE-754
+// sqrt followed by exact uint64 correction so results are bit-for-bit
+// identical across amd64 and arm64 for every int64 in [0, math.MaxInt64].
 func isqrt(n int64) int64 {
 	if n < 2 {
 		if n < 0 {
@@ -163,16 +187,16 @@ func isqrt(n int64) int64 {
 		return n
 	}
 	u := uint64(n)
-	// Seed Newton iteration just above the binary order of sqrt(n), instead of
-	// at n/2+1, so large inputs converge in a small constant number of steps.
-	x := uint64(1) << ((bits.Len64(u) + 1) >> 1)
-	for {
-		y := (x + u/x) >> 1
-		if y >= x {
-			return int64(x)
-		}
-		x = y
+	r := uint64(math.Sqrt(float64(u)))
+	// Since u <= math.MaxInt64, r <= 3037000499 and (r+1)^2 < 2^64,
+	// so r*r and (r+1)*(r+1) never overflow uint64.
+	for r*r > u {
+		r--
 	}
+	for (r+1)*(r+1) <= u {
+		r++
+	}
+	return int64(r)
 }
 
 // sqrtMicro returns sqrt(x/microScale) in micro units, i.e. floor of the

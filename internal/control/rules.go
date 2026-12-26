@@ -16,27 +16,17 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-// recordRuleProjection stores the immutable revision snapshot used by rule
-// history and rollback. It is shared by the inline mutation path and journal
-// maintenance replay so both apply the exact same post-commit projection.
-func (s *Service) recordRuleProjection(ctx context.Context, r domain.Rule) error {
-	raw, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
-	return translateError(s.deps.Aux.RecordRuleVersion(ctx, r.ID, r.Revision, raw))
-}
-
 // ListRules lists Rule records with cursor pagination.
 func (s *Service) ListRules(ctx context.Context, cursor string, limit int) (ListPage[domain.Rule], error) {
 	return listEntities[domain.Rule](ctx, s, domain.KindRule, cursor, limit)
 }
 
-// CreateRule creates a Rule and records its initial revision snapshot.
+// CreateRule creates a Rule, records its initial revision snapshot, and updates
+// its pool secondary index.
 func (s *Service) CreateRule(ctx context.Context, opts MutateOptions, r domain.Rule) (domain.Rule, int64, error) {
 	return createEntity(ctx, s, domain.KindRule, opts, r, func(v *domain.Rule) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.Rule) error {
-			return s.recordRuleProjection(ctx, created)
+			return s.recordRuleProjection(ctx, "", created)
 		})
 }
 
@@ -45,17 +35,24 @@ func (s *Service) GetRule(ctx context.Context, id string) (domain.Rule, int64, e
 	return getEntity[domain.Rule](ctx, s, domain.KindRule, id)
 }
 
-// PutRule updates a Rule with If-Match CAS and records an immutable version snapshot.
+// PutRule updates a Rule with If-Match CAS, records an immutable version
+// snapshot, and updates its pool secondary index.
 func (s *Service) PutRule(ctx context.Context, id string, opts MutateOptions, r domain.Rule) (domain.Rule, int64, error) {
 	return putEntity(ctx, s, domain.KindRule, id, opts, r, func(v *domain.Rule) *domain.Envelope { return &v.Envelope },
-		func(ctx context.Context, _, next domain.Rule) error {
-			return s.recordRuleProjection(ctx, next)
+		func(ctx context.Context, prev, next domain.Rule) error {
+			return s.recordRuleProjection(ctx, prev.PoolID, next)
 		})
 }
 
-// DeleteRule deletes a Rule with If-Match CAS.
+// DeleteRule deletes a Rule with If-Match CAS and removes its pool secondary index entry.
 func (s *Service) DeleteRule(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntity(ctx, s, domain.KindRule, id, opts, nil)
+	return deleteEntity(ctx, s, domain.KindRule, id, opts, func(ctx context.Context, prevRaw json.RawMessage) error {
+		var prev domain.Rule
+		if err := json.Unmarshal(prevRaw, &prev); err != nil {
+			return err
+		}
+		return s.syncDeletedRuleProjection(ctx, prev)
+	})
 }
 
 // PutRuleOrder updates the ordered rule evaluation list with If-Match CAS.
@@ -99,20 +96,29 @@ func (s *Service) validateRuleOrderIDs(ctx context.Context, ids []string) error 
 	if ids == nil {
 		return unprocessable(ErrCodeUnprocessable, "rule_ids must be present", nil)
 	}
-	seen := make(map[string]bool, len(ids))
+	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		if err := domain.ValidateEntityID(domain.KindRule, id); err != nil {
 			return unprocessable(ErrCodeUnprocessable, err.Error(), err)
 		}
-		if seen[id] {
+		if _, dup := seen[id]; dup {
 			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("duplicate rule_id %q", id), nil)
 		}
-		seen[id] = true
-		if _, _, err := s.deps.Entities.Load(ctx, domain.KindRule, id); err != nil {
-			if errors.Is(err, redisstore.ErrNotFound) {
-				return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("unknown rule_id %q", id), err)
-			}
-			return translateError(err)
+		seen[id] = struct{}{}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	loaded, err := s.deps.Aux.LoadRulesBatch(ctx, ids)
+	if err != nil {
+		return translateError(err)
+	}
+	if len(loaded) != len(ids) {
+		return fmt.Errorf("control: unexpected batch rule load count %d for %d ids", len(loaded), len(ids))
+	}
+	for i, entry := range loaded {
+		if !entry.Found {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("unknown rule_id %q", ids[i]), redisstore.ErrNotFound)
 		}
 	}
 	return nil
@@ -207,7 +213,7 @@ func (s *Service) executeRollbackRule(ctx context.Context, opts MutateOptions, r
 		return out, err
 	}
 	if recovering && curRev == preRev+1 {
-		return s.recoverRollbackRule(ctx, opts, ruleID, targetRevision, cur, curRev, target)
+		return s.recoverRollbackRule(ctx, opts, ruleID, targetRevision, preRev, cur, curRev, target)
 	}
 	if curRev != preRev {
 		return out, conflict(ErrCodeStateConflict, fmt.Sprintf("rule %q revision changed during rollback: expected %d, got %d", ruleID, preRev, curRev), nil)
@@ -215,7 +221,7 @@ func (s *Service) executeRollbackRule(ctx context.Context, opts MutateOptions, r
 	if opts.DryRun {
 		return idemOutcome[domain.Rule]{Value: target, Revision: target.Revision, Status: 200}, nil
 	}
-	return s.persistRollbackRule(ctx, opts, ruleID, targetRevision, target, preRev)
+	return s.persistRollbackRule(ctx, opts, ruleID, targetRevision, cur.PoolID, target, preRev)
 }
 
 func (s *Service) buildRollbackTarget(ctx context.Context, ruleID string, targetRevision, preRev int64, updatedAt, createdAt time.Time) (domain.Rule, error) {
@@ -235,18 +241,25 @@ func (s *Service) buildRollbackTarget(ctx context.Context, ruleID string, target
 	return target, nil
 }
 
-func (s *Service) recoverRollbackRule(ctx context.Context, opts MutateOptions, ruleID string, targetRevision int64, cur domain.Rule, curRev int64, target domain.Rule) (idemOutcome[domain.Rule], error) {
+func (s *Service) recoverRollbackRule(ctx context.Context, opts MutateOptions, ruleID string, targetRevision, preRev int64, cur domain.Rule, curRev int64, target domain.Rule) (idemOutcome[domain.Rule], error) {
 	var out idemOutcome[domain.Rule]
 	if !reflect.DeepEqual(cur, target) {
 		return out, conflict(ErrCodeStateConflict, fmt.Sprintf("rule %q revision %d does not match rollback recovery payload", ruleID, curRev), nil)
 	}
-	if err := s.completeRollbackProjection(ctx, opts, ruleID, targetRevision, curRev, target); err != nil {
+	prevPoolID := ""
+	if snapRaw, err := s.deps.Aux.GetRuleVersion(ctx, ruleID, preRev); err == nil {
+		var prevRule domain.Rule
+		if json.Unmarshal(snapRaw, &prevRule) == nil {
+			prevPoolID = prevRule.PoolID
+		}
+	}
+	if err := s.completeRollbackProjection(ctx, opts, ruleID, targetRevision, curRev, prevPoolID, target); err != nil {
 		return out, err
 	}
 	return idemOutcome[domain.Rule]{Value: cur, Revision: curRev, Status: 200}, nil
 }
 
-func (s *Service) persistRollbackRule(ctx context.Context, opts MutateOptions, ruleID string, targetRevision int64, target domain.Rule, preRev int64) (idemOutcome[domain.Rule], error) {
+func (s *Service) persistRollbackRule(ctx context.Context, opts MutateOptions, ruleID string, targetRevision int64, prevPoolID string, target domain.Rule, preRev int64) (idemOutcome[domain.Rule], error) {
 	var out idemOutcome[domain.Rule]
 	raw, err := json.Marshal(target)
 	if err != nil {
@@ -256,19 +269,22 @@ func (s *Service) persistRollbackRule(ctx context.Context, opts MutateOptions, r
 	if err != nil {
 		return out, translateError(err)
 	}
-	if err := s.completeRollbackProjection(ctx, opts, ruleID, targetRevision, newRev, target); err != nil {
+	if err := s.completeRollbackProjection(ctx, opts, ruleID, targetRevision, newRev, prevPoolID, target); err != nil {
 		return out, err
 	}
 	return idemOutcome[domain.Rule]{Value: target, Revision: newRev, Status: 200}, nil
 }
 
-func (s *Service) completeRollbackProjection(ctx context.Context, opts MutateOptions, ruleID string, targetRevision, rev int64, target domain.Rule) error {
+func (s *Service) completeRollbackProjection(ctx context.Context, opts MutateOptions, ruleID string, targetRevision, rev int64, prevPoolID string, target domain.Rule) error {
 	raw, err := json.Marshal(target)
 	if err != nil {
 		return err
 	}
 	if err := s.deps.Aux.RecordRuleVersion(ctx, ruleID, rev, raw); err != nil {
 		return translateError(err)
+	}
+	if err := s.syncRulePoolProjection(ctx, ruleID, prevPoolID, target.PoolID); err != nil {
+		return err
 	}
 	return s.emitEventWithID(ctx, sagaEventID(opts, "rule:rollback", ruleID), "rule.rolled_back", ruleID, nil, nil, map[string]any{"id": ruleID, "revision": rev, "from_revision": targetRevision})
 }
@@ -310,7 +326,7 @@ func (s *Service) executeEvaluateRule(ctx context.Context, opts MutateOptions, j
 	if err != nil {
 		return out, err
 	}
-	in, err := s.buildScheduleInput(ctx, preparedJob, profile)
+	in, err := s.buildScheduleInputWithPrune(ctx, preparedJob, profile, !opts.DryRun)
 	if err != nil {
 		return out, err
 	}
@@ -349,16 +365,9 @@ func (s *Service) recoverDecisionTrace(ctx context.Context, opts MutateOptions, 
 	return idemOutcome[domain.DecisionTrace]{Value: existing, Revision: rev, Status: 200}, true, nil
 }
 
-func (s *Service) createDecisionTrace(ctx context.Context, raw json.RawMessage) error {
+func (s *Service) persistDecisionTrace(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, raw json.RawMessage, jobID string) error {
 	if err := s.deps.Entities.Create(ctx, domain.KindDecisionTrace, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
-	}
-	return nil
-}
-
-func (s *Service) persistDecisionTrace(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, raw json.RawMessage, jobID string) error {
-	if err := s.createDecisionTrace(ctx, raw); err != nil {
-		return err
 	}
 	return s.emitDecisionTraceEvent(ctx, opts, traceID, trace, jobID)
 }
@@ -402,15 +411,19 @@ func (s *Service) prepareEvalJob(ctx context.Context, job domain.Job) (domain.Jo
 }
 
 func (s *Service) buildScheduleInput(ctx context.Context, job domain.Job, profile domain.ExecutionProfile) (ilb.ScheduleInput, error) {
+	return s.buildScheduleInputWithPrune(ctx, job, profile, true)
+}
+
+func (s *Service) buildScheduleInputWithPrune(ctx context.Context, job domain.Job, profile domain.ExecutionProfile, pruneStale bool) (ilb.ScheduleInput, error) {
 	pool, _, err := getEntity[domain.Pool](ctx, s, domain.KindPool, job.PoolID)
 	if err != nil {
 		return ilb.ScheduleInput{}, err
 	}
-	systems, err := s.collectPoolSystems(ctx, pool.ID)
+	systems, err := s.collectPoolSystemsWithPrune(ctx, pool.ID, pruneStale)
 	if err != nil {
 		return ilb.ScheduleInput{}, err
 	}
-	ruleInput, err := s.matchRuleForPool(ctx, pool.ID)
+	ruleInput, err := s.matchRuleForPoolWithPrune(ctx, pool.ID, pruneStale)
 	if err != nil {
 		return ilb.ScheduleInput{}, err
 	}
@@ -421,62 +434,6 @@ func (s *Service) buildScheduleInput(ctx context.Context, job domain.Job, profil
 		Systems: systems,
 		NowMs:   s.nowUTC().UnixMilli(),
 	}, nil
-}
-
-func (s *Service) collectPoolSystems(ctx context.Context, poolID string) ([]ilb.SystemInput, error) {
-	var out []ilb.SystemInput
-	cursor := ""
-	for {
-		page, err := listEntities[domain.System](ctx, s, domain.KindSystem, cursor, s.cfg.MaxPageLimit)
-		if err != nil {
-			return nil, err
-		}
-		for _, sys := range page.Items {
-			if sys.PoolID == poolID {
-				out = append(out, toILBSystem(sys))
-			}
-		}
-		if page.NextCursor == "" {
-			return out, nil
-		}
-		cursor = page.NextCursor
-	}
-}
-
-func (s *Service) matchRuleForPool(ctx context.Context, poolID string) (ilb.RuleInput, error) {
-	var order RuleOrder
-	if raw, _, err := s.deps.Aux.LoadRuleOrder(ctx); err == nil {
-		if err := json.Unmarshal(raw, &order); err != nil {
-			return ilb.RuleInput{}, fmt.Errorf("control: decode rule order: %w", err)
-		}
-	} else if !errors.Is(err, redisstore.ErrNotFound) {
-		return ilb.RuleInput{}, translateError(err)
-	}
-	for _, rid := range order.RuleIDs {
-		r, _, err := getEntity[domain.Rule](ctx, s, domain.KindRule, rid)
-		if err != nil {
-			return ilb.RuleInput{}, err
-		}
-		if r.PoolID == poolID {
-			return toILBRule(r), nil
-		}
-	}
-	cursor := ""
-	for {
-		page, err := listEntities[domain.Rule](ctx, s, domain.KindRule, cursor, s.cfg.MaxPageLimit)
-		if err != nil {
-			return ilb.RuleInput{}, err
-		}
-		for _, r := range page.Items {
-			if r.PoolID == poolID {
-				return toILBRule(r), nil
-			}
-		}
-		if page.NextCursor == "" {
-			return ilb.RuleInput{}, nil
-		}
-		cursor = page.NextCursor
-	}
 }
 
 func toILBPool(p domain.Pool) ilb.PoolInput {
@@ -613,22 +570,16 @@ func toDomainTrace(traceID, jobID string, tr ilb.DecisionTrace, now time.Time) d
 		v := tr.ToSystemID
 		toPtr = &v
 	}
-	cands := make([]domain.TraceCandidate, 0, len(tr.Candidates))
-	for _, c := range tr.Candidates {
-		subs := c.Subscores
-		if subs == nil {
-			subs = map[string]int64{}
-		}
+	cands := make([]domain.TraceCandidate, len(tr.Candidates))
+	for i, c := range tr.Candidates {
 		rejs := c.RejectionReasons
 		if rejs == nil {
 			rejs = []string{}
 		}
-		cands = append(cands, domain.TraceCandidate{
-			SystemID:         c.SystemID,
-			ScoreMicro:       c.ScoreMicro,
-			Subscores:        subs,
-			RejectionReasons: rejs,
-		})
+		cands[i] = domain.TraceCandidate{
+			SystemID: c.SystemID, ScoreMicro: c.ScoreMicro,
+			Subscores: c.Subscores.Map(), RejectionReasons: rejs,
+		}
 	}
 	return domain.DecisionTrace{
 		Envelope: domain.Envelope{

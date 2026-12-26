@@ -168,7 +168,7 @@ func TestExpiredOwnedReservationCanBePromotedBeforeReaper(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := t.Context()
 	env.seedBudget(t, "b1", 10)
-	if _, _, err := env.store.BudgetReserve(ctx, "b1", "a1", 1, time.Second, Pin{}); err != nil {
+	if _, _, err := env.reserveWithTTL(ctx, "b1", "a1", 1, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	env.clock.Advance(2 * time.Second)
@@ -192,7 +192,7 @@ func TestProtectBudgetReservationExtendsWithoutActivating(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
 	env.seedBudget(t, "b1", 10)
-	if _, _, err := env.store.BudgetReserve(ctx, "b1", "r1", 2, time.Second, Pin{}); err != nil {
+	if _, _, err := env.reserveWithTTL(ctx, "b1", "r1", 2, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	protectedUntil := env.clock.Now().Add(time.Minute).UnixMilli()
@@ -245,7 +245,7 @@ func TestProtectBudgetReservationRejectsExpiredPendingOwnership(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
 	env.seedBudget(t, "b1", 10)
-	if _, _, err := env.store.BudgetReserve(ctx, "b1", "r1", 2, time.Second, Pin{}); err != nil {
+	if _, _, err := env.reserveWithTTL(ctx, "b1", "r1", 2, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	env.clock.Advance(2 * time.Second)

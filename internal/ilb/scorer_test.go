@@ -1,7 +1,11 @@
 package ilb
 
 import (
+	"cmp"
+	"fmt"
 	"math"
+	"math/rand/v2"
+	"slices"
 	"testing"
 )
 
@@ -74,8 +78,12 @@ func TestScorePoolEligible(t *testing.T) {
 	if out.ScoreMicro <= 0 {
 		t.Fatalf("score = %d", out.ScoreMicro)
 	}
+	if out.Subscores.Fit <= 0 || out.Subscores.Base <= 0 {
+		t.Fatalf("expected populated positive subscores, got %+v", out.Subscores)
+	}
+	subMap := out.Subscores.Map()
 	for _, factor := range []string{"fit", "load", "pressure", "latency", "health", "cost", "exploration", "tier_penalty", "base"} {
-		if _, ok := out.Subscores[factor]; !ok {
+		if _, ok := subMap[factor]; !ok {
 			t.Errorf("missing subscore %q", factor)
 		}
 	}
@@ -104,7 +112,7 @@ func TestScorePoolLatentSystemScoresLower(t *testing.T) {
 	if slowOut.ScoreMicro >= fastOut.ScoreMicro {
 		t.Fatalf("slow %d >= fast %d", slowOut.ScoreMicro, fastOut.ScoreMicro)
 	}
-	if slowOut.Subscores["latency"] >= fastOut.Subscores["latency"] {
+	if slowOut.Subscores.Latency >= fastOut.Subscores.Latency {
 		t.Fatal("latency subscore did not discriminate")
 	}
 }
@@ -121,8 +129,77 @@ func TestScorePoolRejected(t *testing.T) {
 		t.Fatalf("reasons = %v", out.RejectionReasons)
 	}
 	// Subscores remain populated for the trace even when rejected.
-	if _, ok := out.Subscores["fit"]; !ok {
-		t.Fatal("rejected candidate lost its subscores")
+	if out.Subscores.Fit <= 0 {
+		t.Fatalf("rejected candidate lost its fit subscore: %+v", out.Subscores)
+	}
+	if _, ok := out.Subscores.Map()["fit"]; !ok {
+		t.Fatal("rejected candidate lost its subscores map entry")
+	}
+}
+
+func TestSubscoresMapExactKeysAndValues(t *testing.T) {
+	policy := testPolicy()
+	cases := []struct {
+		name     string
+		mutate   func(*Candidate)
+		rejected bool
+	}{
+		{
+			name: "eligible_escalated",
+			mutate: func(c *Candidate) {
+				c.TierOffset = 1
+				c.System.Learn = LearnState{
+					AssignmentsMicro: 2 * microScale,
+					LatencyMicro:     120 * microScale,
+					LatencyPeakMicro: 150 * microScale,
+					CostMicro:        250 * microScale,
+					ErrStreak:        1,
+					LastOutcomeMs:    9_000,
+				}
+			},
+		},
+		{
+			name: "rejected_offline",
+			mutate: func(c *Candidate) {
+				c.System.Status = "draining"
+				c.TierOffset = 2
+			},
+			rejected: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cand := testCandidate(testSystem("sys_a1"), policy)
+			tc.mutate(&cand)
+			out := ScorePool(cand, policy, 10_000)
+			if tc.rejected && len(out.RejectionReasons) == 0 {
+				t.Fatal("expected rejected candidate")
+			}
+			got := out.Subscores.Map()
+			want := map[string]int64{
+				"fit":          out.Subscores.Fit,
+				"load":         out.Subscores.Load,
+				"pressure":     out.Subscores.Pressure,
+				"latency":      out.Subscores.Latency,
+				"health":       out.Subscores.Health,
+				"cost":         out.Subscores.Cost,
+				"exploration":  out.Subscores.Exploration,
+				"tier_penalty": out.Subscores.TierPenalty,
+				"base":         out.Subscores.Base,
+			}
+			if len(got) != len(want) {
+				t.Fatalf("len(Map()) = %d, want %d", len(got), len(want))
+			}
+			for k, w := range want {
+				v, ok := got[k]
+				if !ok {
+					t.Errorf("missing key %q in Subscores.Map()", k)
+				}
+				if v != w {
+					t.Errorf("Subscores.Map()[%q] = %d, want %d", k, v, w)
+				}
+			}
+		})
 	}
 }
 
@@ -135,11 +212,11 @@ func TestScorePoolZeroWeightsStillExplores(t *testing.T) {
 	if len(out.RejectionReasons) != 0 {
 		t.Fatalf("rejected: %v", out.RejectionReasons)
 	}
-	if out.Subscores["base"] != 0 {
-		t.Fatalf("base = %d", out.Subscores["base"])
+	if out.Subscores.Base != 0 {
+		t.Fatalf("base = %d", out.Subscores.Base)
 	}
-	if out.ScoreMicro != out.Subscores["exploration"] {
-		t.Fatalf("score %d should equal the exploration bonus %d", out.ScoreMicro, out.Subscores["exploration"])
+	if out.ScoreMicro != out.Subscores.Exploration {
+		t.Fatalf("score %d should equal the exploration bonus %d", out.ScoreMicro, out.Subscores.Exploration)
 	}
 }
 
@@ -268,7 +345,7 @@ func TestScorePoolSingleRoundingBoundary(t *testing.T) {
 	}
 	// The regressed integer-addition-after-rounding form returns
 	// rejectedScoreMicro + exploration bonus at this exact boundary.
-	if regressed := rejectedScoreMicro + out.Subscores["exploration"]; out.ScoreMicro == regressed {
+	if regressed := rejectedScoreMicro + out.Subscores.Exploration; out.ScoreMicro == regressed {
 		t.Fatalf("score %d still comes from integer addition after rounding", out.ScoreMicro)
 	}
 }
@@ -289,5 +366,110 @@ func TestScorePoolSaturatedBonus(t *testing.T) {
 	}
 	if out.ScoreMicro != math.MaxInt64 {
 		t.Fatalf("saturated bonus score = %d, want MaxInt64", out.ScoreMicro)
+	}
+}
+
+func refSortEvaluated(evaluated []ScoredCandidate) {
+	slices.SortFunc(evaluated, func(a, b ScoredCandidate) int {
+		if c := cmp.Compare(b.ScoreMicro, a.ScoreMicro); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.SystemID, b.SystemID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Tier, b.Tier)
+	})
+}
+
+func assertSortEvaluatedParity(t *testing.T, name string, input []ScoredCandidate) {
+	t.Helper()
+	got := append([]ScoredCandidate(nil), input...)
+	want := append([]ScoredCandidate(nil), input...)
+	sortEvaluated(got)
+	refSortEvaluated(want)
+	if len(got) != len(want) {
+		t.Fatalf("%s: len = %d, want %d", name, len(got), len(want))
+	}
+	for i := range got {
+		if got[i].ScoreMicro != want[i].ScoreMicro ||
+			got[i].SystemID != want[i].SystemID ||
+			got[i].Tier != want[i].Tier {
+			t.Fatalf("%s[%d] = {%s tier=%d score=%d}, want {%s tier=%d score=%d}",
+				name, i,
+				got[i].SystemID, got[i].Tier, got[i].ScoreMicro,
+				want[i].SystemID, want[i].Tier, want[i].ScoreMicro)
+		}
+	}
+}
+
+func TestSortEvaluatedParityAndEdgeCases(t *testing.T) {
+	assertSortEvaluatedParity(t, "empty", nil)
+	assertSortEvaluatedParity(t, "single", []ScoredCandidate{{SystemID: "sys_0", ScoreMicro: 100}})
+	assertSortEvaluatedParity(t, "tie_break_id_and_tier", []ScoredCandidate{
+		{SystemID: "sys_b", Tier: 2, ScoreMicro: 500},
+		{SystemID: "sys_a", Tier: 3, ScoreMicro: 500},
+		{SystemID: "sys_a", Tier: 1, ScoreMicro: 500},
+		{SystemID: "sys_c", Tier: 1, ScoreMicro: rejectedScoreMicro},
+		{SystemID: "sys_a", Tier: 2, ScoreMicro: rejectedScoreMicro},
+		{SystemID: "sys_z", Tier: 1, ScoreMicro: 900},
+	})
+
+	allEqual := make([]ScoredCandidate, 40)
+	for i := range allEqual {
+		allEqual[i] = ScoredCandidate{SystemID: "sys_same", Tier: 1, ScoreMicro: 42}
+	}
+	assertSortEvaluatedParity(t, "all_equal", allEqual)
+
+	// Exercise insertion sort (n <= 16), stack introsort (n = 128), and heap
+	// backing (> stackRankLimit = 128) across random, sorted, and reverse inputs.
+	rng := rand.New(rand.NewPCG(0x2618, 0x517cc1b727220a95))
+	for _, n := range []int{2, 15, 16, 17, 64, 128, 200} {
+		items := make([]ScoredCandidate, n)
+		for i := range items {
+			score := rng.Int64N(25) * 1000
+			if i%9 == 0 {
+				score = rejectedScoreMicro
+			}
+			items[i] = ScoredCandidate{
+				SystemID:   fmt.Sprintf("sys_%03d", rng.IntN(n/2+1)),
+				BudgetRef:  fmt.Sprintf("bud_%d", i%5),
+				Tier:       1 + rng.IntN(3),
+				ScoreMicro: score,
+			}
+		}
+		assertSortEvaluatedParity(t, fmt.Sprintf("random_%d", n), items)
+
+		sorted := append([]ScoredCandidate(nil), items...)
+		refSortEvaluated(sorted)
+		assertSortEvaluatedParity(t, fmt.Sprintf("sorted_%d", n), sorted)
+
+		reversed := append([]ScoredCandidate(nil), sorted...)
+		slices.Reverse(reversed)
+		assertSortEvaluatedParity(t, fmt.Sprintf("reversed_%d", n), reversed)
+	}
+
+	// Directly exercise the heapsort fallback path (maxDepth == 0).
+	heapItems := make([]ScoredCandidate, 48)
+	for i := range heapItems {
+		heapItems[i] = ScoredCandidate{
+			SystemID:   fmt.Sprintf("sys_%02d", (i*7)%16),
+			Tier:       1 + (i % 3),
+			ScoreMicro: int64((i * 13) % 11),
+		}
+	}
+	wantHeap := append([]ScoredCandidate(nil), heapItems...)
+	refSortEvaluated(wantHeap)
+	keys := make([]rankKey, len(heapItems))
+	for i := range heapItems {
+		keys[i] = rankKey{scoreMicro: heapItems[i].ScoreMicro, index: i}
+	}
+	introSortRankKeys(keys, heapItems, 0)
+	permuteEvaluated(heapItems, keys)
+	for i := range heapItems {
+		if heapItems[i].ScoreMicro != wantHeap[i].ScoreMicro ||
+			heapItems[i].SystemID != wantHeap[i].SystemID ||
+			heapItems[i].Tier != wantHeap[i].Tier {
+			t.Fatalf("heapsort fallback[%d] = %+v, want %+v", i, heapItems[i], wantHeap[i])
+		}
 	}
 }

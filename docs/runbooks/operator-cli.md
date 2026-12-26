@@ -4,26 +4,63 @@
 
 ## Configuration
 
+### OAuth `private_key_jwt` (preferred for production)
+
+Machine-to-machine authentication uses the shared OAuth `TokenSource` with automatic token refresh whenever `CHEF_AUTH_TOKEN_URL` is set (see [`docs/ci03/deployment-contract-and-recovery-drill.md`](../ci03/deployment-contract-and-recovery-drill.md)). `private_key_jwt` is preferred for production; `client_credentials` (`CHEF_AUTH_CLIENT_SECRET_FILE` or `CHEF_AUTH_CLIENT_SECRET`) is also supported:
+
+```bash
+export CHEF_CONTROL_ENDPOINT=https://orchestra.chefgroep.online
+export CHEF_AUTH_TOKEN_URL=https://auth.chefgroep.online/oauth/token
+export CHEF_AUTH_CLIENT_ID=<oauth-client-id>
+export CHEF_AUTH_METHOD=private_key_jwt
+export CHEF_AUTH_PRIVATE_KEY_FILE=/path/to/client-private-key.pem
+export CHEF_AUTH_PRIVATE_KEY_ID=<optional-key-id>
+export CHEF_AUTH_RESOURCE=https://orchestra.chefgroep.online # https://orchestra-dev.chefgroep.online in dev
+export CHEF_AUTH_SCOPE="control:read control:write control:approve"
+```
+
+### Static bearer token (fallback only)
+
+Static `CHEF_AUTH_TOKEN` is a fallback for local smoke checks and is only active when `CHEF_AUTH_TOKEN_URL` is unset:
+
 ```bash
 export CHEF_CONTROL_ENDPOINT=http://127.0.0.1:8080
+# In split-plane deployments where Plane 3 runs on a separate address:
+export CHEF_TELEMETRY_ENDPOINT=http://127.0.0.1:8082
 read -rs -p 'Operator token: ' CHEF_AUTH_TOKEN
 printf '\n'
 export CHEF_AUTH_TOKEN
 ```
 
-`--endpoint` overrides `CHEF_CONTROL_ENDPOINT` for commands that contact a server. Never write the token to shell history, bootstrap files, or committed configuration.
+Control-plane commands use `CHEF_CONTROL_ENDPOINT`. Telemetry-plane commands (`overview`, `events`, `attempt`, `logs`, `artifacts`, and `dlq`) use `CHEF_TELEMETRY_ENDPOINT` when set and automatically fall back to `CHEF_CONTROL_ENDPOINT` in single-process combined-plane setups. Passing `--endpoint` overrides both environment variables for a single invocation. Never write tokens, private keys, or client secrets to shell history, bootstrap files, or committed configuration.
 
 ## Server inspection smoke
 
 ```sh
 chef-cli health
 chef-cli ready
+chef-cli overview
+chef-cli overview --json
+chef-cli events --limit 20
+chef-cli events --follow --json
+chef-cli job list --state queued
 chef-cli job <job-id>
+chef-cli system list
 chef-cli system <system-id>
 chef-cli attempt <attempt-id>
 chef-cli logs <attempt-id>
 chef-cli logs <attempt-id> --all
 chef-cli logs <attempt-id> --follow --json
+chef-cli artifacts list <attempt-id>
+chef-cli artifacts list <attempt-id> --all
+chef-cli artifacts download <attempt-id> --output ./artifacts/
+chef-cli artifacts download <attempt-id> --path reports/junit.xml --output ./artifacts/
+chef-cli dlq list <subscription-id>
+chef-cli dlq replay <subscription-id> --event-id <event-id> --dry-run
+chef-cli approval list
+chef-cli approval <approval-id>
+chef-cli approval approve <approval-id> --if-match rev-<revision>
+chef-cli approval reject <approval-id> --if-match rev-<revision>
 chef-cli enrollment list --status pending
 chef-cli enrollment <enrollment-id>
 chef-cli enrollment approve <enrollment-id> --system-id <system-id> --preflight
@@ -33,6 +70,8 @@ chef-cli system reject <system-id> --if-match rev-<revision>
 ```
 
 One-shot `chef-cli logs <attempt-id>` and `chef-cli logs <attempt-id> --all` emit JSON (with `--all` following `next_cursor` to return one consolidated JSON document). `chef-cli logs <attempt-id> --follow` streams plain-text log lines by default; pass `--json` (`--follow --json`) to stream newline-delimited JSON (JSONL) records containing `offset` and `message`. `--all` and `--follow` cannot be combined.
+
+`chef-cli artifacts list <attempt-id>` returns one page of attempt artifacts as JSON (add `--all` to follow `next_cursor` with retry backoff on transient errors). `chef-cli artifacts download <attempt-id>` downloads either a single artifact (`--path <artifact-path>`) or all attempt artifacts into `--output` (a trailing `/` on `--output` always treats the destination as a directory, even when it does not exist yet). Transient HTTP 429, HTTP 5xx, and transport errors are retried with bounded backoff, and presigned URL query strings are redacted from transport errors. On partial batch failure or `SIGINT`, `chef-cli artifacts download` still writes a JSON checkpoint report to stdout (`attempt_id`, completed `items`, `failed`, `canceled`, and `remaining_paths`) before exiting non-zero.
 
 A non-2xx server response is an error. Authentication and authorization failures are never converted into successful output.
 
