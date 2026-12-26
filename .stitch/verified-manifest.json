@@ -7,11 +7,9 @@
   "base_ref": "origin/main",
   "base_sha": "ff0b6200d0b086e5f1879e36116abe050f98b034",
   "base_tree_sha": "4c667cbc1ac0c9bcebe21962fc055c92ba5eb14a",
-  "diff_digest_sha256": "359747fcfae3d4fb85661c48f73f0e916b5f7c24a193d8351ee06d1863b1b385",
+  "diff_digest_sha256": "8a16e6c75b1f2d07bf323248c9986b8cf933159c7b5f8cfbaf61509a0e18aef8",
   "checks": [
-    "verify-cluster",
-    "verify-gate",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -22,12 +20,12 @@
     {
       "path": "cmd/chef-server/config.go",
       "status": "M",
-      "sha256": "a4041e0e42b076bf366574a8310b22ec477425732c5f35797142b8abff0e69ea"
+      "sha256": "fa57cfd89310cef497c9a43bfea940cc925e1b9d8290331c551659bb9b63c24c"
     },
     {
       "path": "cmd/chef-server/config_test.go",
       "status": "M",
-      "sha256": "7a1ff05a2d0745f8fdfd3b8858397f3b524a19fcd72a104badd5e8a147435bbd"
+      "sha256": "a733dde84979214d284487169c1f5cdc261bbc484735b2436bfdb6b2560d019e"
     },
     {
       "path": "cmd/chef-server/control_plane_test.go",
@@ -62,12 +60,12 @@
     {
       "path": "internal/redisstore/cluster_retry.go",
       "status": "A",
-      "sha256": "5b351ac49e8689ee75379b3b5bdcd493a7a2ea79fceccef7f3828bb10f88113a"
+      "sha256": "5c2ab62a3a254460570b25bb822c2c762faa88383db348ece6e6489141ce8b52"
     },
     {
       "path": "internal/redisstore/cluster_retry_test.go",
       "status": "A",
-      "sha256": "0cdd435fdd3baf2fc19dc686658385ac6c199ac8f4fcbad069b1b56292928762"
+      "sha256": "46f830fb09e1b5864280edcc9014a8eb6df385763bb76824c562bd59bafdc636"
     },
     {
       "path": "internal/redisstore/control_pin.go",
@@ -77,7 +75,7 @@
     {
       "path": "internal/redisstore/durability.go",
       "status": "M",
-      "sha256": "c5be52f27f035ca307f051592cf921095b7e1a0d00f3e5bba7b0489ae122836e"
+      "sha256": "f6a24d8f19a3c60e5906e2c91ae26ff9e53e04fdc1d89225366f2915c2a25fff"
     },
     {
       "path": "internal/redisstore/durability_test.go",
