@@ -16,7 +16,7 @@ type planeHandlers struct {
 	control                     http.Handler
 	node                        http.Handler
 	telemetry                   http.Handler
-	protectedResource           http.Handler
+	protectedResource           *protectedResourceMetadataHandler
 	controlService              *controlsvc.Service
 	controlMigration            *legacyWorkflowConcurrencyMigration
 	controlMaintenanceInterval  time.Duration
@@ -60,10 +60,7 @@ func mountPlanes(mux *http.ServeMux, planes []string, handlers planeHandlers) er
 		}
 		mux.Handle("/v1/"+plane+"/", handler)
 	}
-	if handlers.protectedResource != nil {
-		mux.Handle("GET "+protectedResourceMetadataPath, handlers.protectedResource)
-		mux.Handle("OPTIONS "+protectedResourceMetadataPath, handlers.protectedResource)
-	}
+	handlers.protectedResource.mount(mux)
 	return nil
 }
 

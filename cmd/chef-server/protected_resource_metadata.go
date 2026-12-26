@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -20,12 +21,13 @@ type protectedResourceMetadataDocument struct {
 
 type protectedResourceMetadataHandler struct {
 	payload []byte
+	paths   []string
 }
 
 // newProtectedResourceMetadata constructs an immutable RFC 9728 protected
 // resource metadata handler from the configured resource audience, OIDC issuer,
 // and Control Plane scope policy. Returns nil if any required input is absent.
-func newProtectedResourceMetadata(resource string, issuer string, scopes controlhttp.ScopePolicy) http.Handler {
+func newProtectedResourceMetadata(resource string, issuer string, scopes controlhttp.ScopePolicy) *protectedResourceMetadataHandler {
 	normalizedResource := normalizeMetadataURL(resource)
 	normalizedIssuer := normalizeMetadataURL(issuer)
 	supportedScopes := collectSupportedScopes(scopes)
@@ -42,7 +44,20 @@ func newProtectedResourceMetadata(resource string, issuer string, scopes control
 	if err != nil {
 		return nil
 	}
-	return &protectedResourceMetadataHandler{payload: payload}
+	return &protectedResourceMetadataHandler{
+		payload: payload,
+		paths:   protectedResourceMetadataPaths(normalizedResource),
+	}
+}
+
+func (h *protectedResourceMetadataHandler) mount(mux *http.ServeMux) {
+	if h == nil || mux == nil {
+		return
+	}
+	for _, pattern := range h.paths {
+		mux.Handle("GET "+pattern, h)
+		mux.Handle("OPTIONS "+pattern, h)
+	}
 }
 
 func (h *protectedResourceMetadataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -88,11 +103,31 @@ func writeMetadataJSONError(w http.ResponseWriter, status int, code string) {
 }
 
 func normalizeMetadataURL(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
+	return strings.TrimSpace(raw)
+}
+
+func protectedResourceMetadataPaths(resource string) []string {
+	paths := []string{protectedResourceMetadataPath}
+	parsed, err := url.Parse(resource)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return paths
 	}
-	return strings.TrimRight(trimmed, "/")
+	escapedPath := parsed.EscapedPath()
+	if escapedPath == "" || escapedPath == "/" || strings.ContainsAny(escapedPath, "{}") {
+		return paths
+	}
+	if !strings.HasPrefix(escapedPath, "/") {
+		escapedPath = "/" + escapedPath
+	}
+	trimmed := strings.TrimRight(escapedPath, "/")
+	if trimmed == "" {
+		return paths
+	}
+	paths = append(paths, protectedResourceMetadataPath+trimmed)
+	if strings.HasSuffix(escapedPath, "/") {
+		paths = append(paths, protectedResourceMetadataPath+trimmed+"/{$}")
+	}
+	return paths
 }
 
 func collectSupportedScopes(policy controlhttp.ScopePolicy) []string {
