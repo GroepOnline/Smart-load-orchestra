@@ -156,12 +156,18 @@ func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *sl
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
+	destLookup, err := webhook.NewEntityDestinationLookup(entities)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
 	dispatcher, err := webhook.NewSubscriptionDispatcher(
 		version,
 		secretResolver,
 		pin,
 		cfg.WritePin,
 		cfg.WebhookDeliveryTimeout,
+		webhook.WithDestinationLookup(destLookup),
 		webhook.WithRetryPolicy(webhook.RetryPolicy{
 			InitialBackoff: cfg.RetryInitialBackoff,
 			MaxBackoff:     cfg.RetryMaxBackoff,

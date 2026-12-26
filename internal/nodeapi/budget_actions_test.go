@@ -32,7 +32,8 @@ func TestValidateOfferedCancellationStateBoundaries(t *testing.T) {
 		wantError bool
 	}{
 		{name: "exact offered cancellation is fulfilled", state: string(domain.AttemptCancelled), wantDone: true},
-		{name: "terminal success conflicts", state: string(domain.AttemptSucceeded), wantDone: true, wantError: true},
+		{name: "terminal success race converges", state: string(domain.AttemptSucceeded), wantDone: true},
+		{name: "terminal failure race converges", state: string(domain.AttemptFailed), wantDone: true},
 		{name: "claim race continues activation", state: string(domain.AttemptClaimed)},
 		{name: "running race continues activation", state: string(domain.AttemptRunning)},
 		{name: "reconciling race continues activation", state: string(domain.AttemptReconciling)},
@@ -188,5 +189,145 @@ func TestApplyBudgetActionRejectsMalformedQueueEntries(t *testing.T) {
 	env.fake.hash(key)["budget_action"] = "release"
 	if err := env.svc.applyBudgetAction(ctx, "p1", "a1"); err == nil {
 		t.Fatal("budget action without ownership accepted")
+	}
+}
+
+func TestLostCancellationRaceConvergesTelemetryBudgetAndQueues(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		outcome      redisstore.Outcome
+		outcomeClass domain.OutcomeClass
+		wantAttState domain.AttemptState
+		usage        int64
+	}{
+		{
+			name:         "attempt succeeded before cancellation activated",
+			outcome:      redisstore.OutcomeSucceeded,
+			outcomeClass: domain.OutcomeClassPassed,
+			wantAttState: domain.AttemptSucceeded,
+			usage:        3,
+		},
+		{
+			name:         "attempt failed before cancellation activated",
+			outcome:      redisstore.OutcomeFailed,
+			outcomeClass: domain.OutcomeClassFailed,
+			wantAttState: domain.AttemptFailed,
+			usage:        2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newNodeTestEnv(t)
+			ctx := t.Context()
+			poolID := createLifecyclePool(t, env)
+			sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+			budgetID := env.id(t, domain.KindBudget)
+			if err := env.entities.SyncBudgetLimit(ctx, budgetID, 10, 1); err != nil {
+				t.Fatal(err)
+			}
+			jobID, attemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
+			if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 4, env.clock.Now().Add(time.Minute).UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+			attKey, err := redisstore.PoolAttemptKey(poolID, attemptID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env.fake.mu.Lock()
+			env.fake.hash(attKey)["budget_id"] = budgetID
+			env.fake.mu.Unlock()
+
+			claimed := claimLifecycleAttempt(t, env, sysID, attemptID)
+			// Runner finishes naturally before cancellation activates in the pool slot.
+			if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, poolID, sysID, attemptID, claimed.FenceToken, tc.outcome, tc.outcomeClass, "finished before cancel", "", tc.usage, nil, nil, "", redisstore.Pin{}); err != nil {
+				t.Fatalf("complete attempt: %v", err)
+			}
+			// Canonical job was cancelled concurrently, and cancel_actions has an entry.
+			cancelCanonicalLifecycleJob(t, env, jobID)
+			cancelActionsKey, err := redisstore.PoolCancelActionsKey(poolID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env.fake.mu.Lock()
+			env.fake.zset(cancelActionsKey)[attemptID] = env.clock.Now().UnixMilli()
+			env.fake.mu.Unlock()
+
+			if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil {
+				t.Fatalf("ReconcileBudgetActions lost cancellation race: %v", err)
+			}
+			// Canonical Job must stay JobCancelled.
+			job := loadLifecycleEntity[domain.Job](t, env, domain.KindJob, jobID)
+			if job.State != domain.JobCancelled {
+				t.Fatalf("canonical job state=%s, want cancelled", job.State)
+			}
+			// Canonical Attempt must record actual terminal outcome and measured usage.
+			canonicalAtt := loadLifecycleEntity[domain.Attempt](t, env, domain.KindAttempt, attemptID)
+			if canonicalAtt.State != tc.wantAttState || canonicalAtt.MeasuredUsage == nil || *canonicalAtt.MeasuredUsage != tc.usage {
+				t.Fatalf("canonical attempt=%+v, want state=%s usage=%d", canonicalAtt, tc.wantAttState, tc.usage)
+			}
+			// attempt.completed event must be emitted.
+			eventID := domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", attemptID)
+			ev := loadLifecycleEntity[domain.Event](t, env, domain.KindEvent, eventID)
+			if ev.Type != "attempt.completed" {
+				t.Fatalf("emitted event type=%q, want attempt.completed", ev.Type)
+			}
+			// Budget settlement must have settled actual usage and cleared reservation.
+			budgetKey := "{bud:" + budgetID + "}"
+			if budget := env.fake.db[budgetKey]; budget["reserved"] != "0" || budget["spent"] != string(rune('0'+tc.usage)) {
+				t.Fatalf("budget=%v, want reserved=0 spent=%d", budget, tc.usage)
+			}
+			// Both cancel_actions and budget_actions must drain to zero and pool runtime state must be clean.
+			if pending, err := env.store.PendingCancellationActions(ctx, poolID, 10); err != nil || len(pending) != 0 {
+				t.Fatalf("pending cancel_actions=%v err=%v, want empty", pending, err)
+			}
+			if pending, err := env.store.PendingBudgetActions(ctx, poolID, 10); err != nil || len(pending) != 0 {
+				t.Fatalf("pending budget_actions=%v err=%v, want empty", pending, err)
+			}
+			if active, err := env.store.HasPoolRuntimeState(ctx, poolID); err != nil || active {
+				t.Fatalf("HasPoolRuntimeState=%v err=%v, want false", active, err)
+			}
+		})
+	}
+}
+
+func TestReconcileCanonicalJobStillRejectsNonCancellationTerminalConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		jobState domain.JobState
+		attState domain.AttemptState
+	}{
+		{name: "succeeded job vs failed attempt", jobState: domain.JobSucceeded, attState: domain.AttemptFailed},
+		{name: "failed job vs succeeded attempt", jobState: domain.JobFailed, attState: domain.AttemptSucceeded},
+		{name: "succeeded job vs cancelled attempt", jobState: domain.JobSucceeded, attState: domain.AttemptCancelled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newNodeTestEnv(t)
+			ctx := t.Context()
+			poolID := createLifecyclePool(t, env)
+			sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+			jobID, attemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
+
+			raw, rev, err := env.entities.Load(ctx, domain.KindJob, jobID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var job domain.Job
+			if err := json.Unmarshal(raw, &job); err != nil {
+				t.Fatal(err)
+			}
+			job.State = tc.jobState
+			job.Revision = rev + 1
+			updated, err := json.Marshal(job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := env.entities.Save(ctx, domain.KindJob, updated, rev); err != nil {
+				t.Fatal(err)
+			}
+
+			err = env.svc.reconcileCanonicalJob(ctx, Attempt{ID: attemptID, JobID: jobID, State: tc.attState})
+			if err == nil {
+				t.Fatalf("reconcileCanonicalJob(%s vs %s) unexpectedly succeeded", tc.jobState, tc.attState)
+			}
+		})
 	}
 }

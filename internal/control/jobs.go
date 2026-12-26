@@ -35,13 +35,13 @@ func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j d
 	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, domain.KindJob, id)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
-			if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, opts.DryRun, nil); handled {
+			if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, opts.DryRun, s.afterJobPutSave); handled {
 				return recovered, rev, recErr
 			}
 		}
 		return zero, 0, translateError(err)
 	}
-	if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, opts.DryRun, nil); handled {
+	if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, opts.DryRun, s.afterJobPutSave); handled {
 		return recovered, rev, recErr
 	}
 	if curRev != pre.revision {
@@ -513,55 +513,15 @@ func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID string, job d
 	return nil
 }
 
-func (s *Service) enqueuePendingCancellationPropagation(ctx context.Context, job domain.Job) error {
-	switch job.State {
-	case domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
-	default:
-		return nil
-	}
-	if s.deps.Attempts == nil {
-		return fmt.Errorf("control: cancellation propagation requires an attempt store")
-	}
-	if _, err := s.deps.Attempts.RequestAttemptCancellation(ctx, job.PoolID, dispatchAttemptID(job.ID), job.ID, s.deps.AttemptPin); err != nil {
-		return translateError(err)
-	}
-	return nil
-}
-
-func (s *Service) activateCommittedCancellation(ctx context.Context, job domain.Job) {
-	if job.State != domain.JobCancelled || s.deps.Attempts == nil {
-		return
-	}
-	// Pending pool evidence plus the canonical terminal mutation are already
-	// durable, so lifecycle recovery can perform this promotion after a crash or
-	// transient pool failure. Activation here is a latency optimization, not the
-	// correctness-bearing write, and must not turn a committed cancellation into
-	// a false client-visible failure.
-	_, _ = s.deps.Attempts.ActivateAttemptCancellation(ctx, job.PoolID, dispatchAttemptID(job.ID), job.ID, s.deps.AttemptPin)
-}
-
 func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
 	mutations, err := jobSupersedeMutations(superseded, s.nowUTC())
 	if err != nil {
 		return err
 	}
-	// Pool and control entities cannot share one atomic slot. Enqueue the
-	// pending-cancellation obligation before the canonical mutation: a crash or
-	// admission failure can leave a harmless obligation for an uncancelled job,
-	// but a successful cancellation can never lose its propagation evidence.
-	for _, existing := range superseded {
-		if err := s.enqueuePendingCancellationPropagation(ctx, existing); err != nil {
-			return err
-		}
-	}
 	if err := s.deps.Aux.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), maxQueued, maxActive, mutations); err != nil {
 		return translateError(err)
 	}
-	for _, existing := range superseded {
-		committed := existing
-		committed.State = domain.JobCancelled
-		s.activateCommittedCancellation(ctx, committed)
-	}
+	s.activateSupersededJobCancellations(ctx, superseded)
 	if err := s.emitSupersededJobEvents(ctx, superseded); err != nil {
 		return err
 	}

@@ -43,8 +43,7 @@ func (s *Store) PendingCancellationActions(ctx context.Context, poolID string, b
 }
 
 // AckCancellationAction removes cancellation propagation work after terminal
-// cancelled runtime evidence is already present. New completions normally remove
-// it atomically; this is convergence for recovery and legacy partial state.
+// runtime evidence is already present or when the canonical job is not cancelled.
 func (s *Store) AckCancellationAction(ctx context.Context, poolID, attemptID string, pin Pin) error {
 	key, err := PoolCancelActionsKey(poolID)
 	if err != nil {
@@ -55,6 +54,26 @@ func (s *Store) AckCancellationAction(ctx context.Context, poolID, attemptID str
 	}
 	_, err = s.pin.Run(ctx, ackCancellationAction, []string{key}, []any{attemptID}, pin)
 	return err
+}
+
+// CleanupCancellationPlaceholder atomically removes a stateless legacy
+// cancellation placeholder hash and acknowledges its cancel_actions entry.
+// It returns false without mutating when a stateful attempt exists in the slot.
+func (s *Store) CleanupCancellationPlaceholder(ctx context.Context, poolID, attemptID string, pin Pin) (bool, error) {
+	cancelActions, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return false, err
+	}
+	attempt, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return false, err
+	}
+	reply, err := s.pin.Run(ctx, cleanupCancellationPlaceholder, []string{cancelActions, attempt}, []any{attemptID}, pin)
+	if err != nil {
+		return false, err
+	}
+	cleaned, err := int64Reply(reply)
+	return cleaned == 1, err
 }
 
 // DeferCancellationAction moves an open cancellation obligation out of the due
