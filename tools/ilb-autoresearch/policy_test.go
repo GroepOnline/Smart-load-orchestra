@@ -124,7 +124,7 @@ func TestLoadPolicyWrappedControlPlaneJSONAndYAML(t *testing.T) {
 	if !strings.HasSuffix(src, "configs/control-plane.json") {
 		t.Fatalf("source = %q, want suffix configs/control-plane.json", src)
 	}
-	if pol.EWMADecay != 0.2 || pol.PSILimits.MaxAgeMs != 30000 || pol.PSILimits.CPUAvg10 != 50000000 {
+	if pol.EWMADecay != 0.85 || pol.PeakDecay != 0.95 || pol.PSILimits.MaxAgeMs != 30000 || pol.PSILimits.CPUAvg10 != 80000000 {
 		t.Fatalf("unexpected control-plane ILB policy: %+v", pol)
 	}
 
