@@ -557,3 +557,103 @@ func BenchmarkTenantQuotaLookup500(b *testing.B) {
 		b.ReportMetric(float64(hook.commands)/float64(b.N), "cmds/op")
 	})
 }
+
+func TestControlTenantQuotaIndexPruneEmptyCandidateList(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	idxKey, err := TenantQuotaTenantIndexKey("tenant-empty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := env.entities.pin.Run(ctx, ControlTenantQuotaIndexPrune, []string{idxKey}, []any{"tenant-empty"}, env.entities.writePin)
+	if err != nil {
+		t.Fatalf("empty candidate list prune err=%v, want nil", err)
+	}
+	pruned, ok := reply.(int64)
+	if !ok || pruned != 0 {
+		t.Fatalf("empty candidate list prune reply=%v (%T), want int64(0)", reply, reply)
+	}
+
+	// Zero keys, empty tenant_id, or mismatched KEYS/ARGV counts still fail.
+	if _, err := env.entities.pin.Run(ctx, ControlTenantQuotaIndexPrune, []string{}, []any{}, env.entities.writePin); err == nil {
+		t.Fatal("zero keys err=nil, want error")
+	}
+	if _, err := env.entities.pin.Run(ctx, ControlTenantQuotaIndexPrune, []string{idxKey}, []any{""}, env.entities.writePin); !errors.Is(translateControl(err), ErrBadInput) {
+		t.Fatalf("empty tenant_id err=%v, want ErrBadInput", err)
+	}
+	if _, err := env.entities.pin.Run(ctx, ControlTenantQuotaIndexPrune, []string{idxKey}, []any{"tenant-empty", "qta_01J00000000000000000000001"}, env.entities.writePin); !errors.Is(translateControl(err), ErrBadInput) {
+		t.Fatalf("mismatched keys/args err=%v, want ErrBadInput", err)
+	}
+}
+
+func TestTenantQuotaAtomicMutationsMaintainIndexAndRejectFailures(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	id := "qta_01J00000000000000000000077"
+	rawA := makeTestTenantQuotaPayload(t, id, "tenant-a", 10, 5)
+	if err := env.entities.CreateTenantQuota(ctx, rawA, "tenant-a"); err != nil {
+		t.Fatalf("CreateTenantQuota: %v", err)
+	}
+	idsA, _, err := env.entities.ListTenantQuotaIDs(ctx, "tenant-a", "", 10)
+	if err != nil || !slices.Equal(idsA, []string{id}) {
+		t.Fatalf("tenant-a after create=(%v, %v), want [%s]", idsA, err, id)
+	}
+
+	// Duplicate create fails atomically without polluting tenant-b index.
+	rawB := makeTestTenantQuotaPayload(t, id, "tenant-b", 20, 5)
+	if err := env.entities.CreateTenantQuota(ctx, rawB, "tenant-b"); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("duplicate CreateTenantQuota err=%v, want ErrAlreadyExists", err)
+	}
+	idsB, _, err := env.entities.ListTenantQuotaIDs(ctx, "tenant-b", "", 10)
+	if err != nil || len(idsB) != 0 {
+		t.Fatalf("tenant-b after failed create=(%v, %v), want empty", idsB, err)
+	}
+
+	// Save with wrong ifMatch fails atomically without moving index.
+	_, rev, lifecycle, err := env.entities.LoadWithLifecycle(ctx, domain.KindTenantQuota, id)
+	if err != nil || rev != 1 || lifecycle == "" {
+		t.Fatalf("LoadWithLifecycle=(rev=%d life=%q err=%v)", rev, lifecycle, err)
+	}
+	if _, err := env.entities.SaveTenantQuotaWithJournal(ctx, rawB, 99, "tenant-a", "tenant-b", "mut-bad", json.RawMessage(`{"ok":1}`), time.Minute, lifecycle); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("bad ifMatch save err=%v, want ErrRevisionMismatch", err)
+	}
+	idsA, _, _ = env.entities.ListTenantQuotaIDs(ctx, "tenant-a", "", 10)
+	idsB, _, _ = env.entities.ListTenantQuotaIDs(ctx, "tenant-b", "", 10)
+	if !slices.Equal(idsA, []string{id}) || len(idsB) != 0 {
+		t.Fatalf("indexes drifted after failed save: A=%v B=%v", idsA, idsB)
+	}
+
+	// Valid save atomically moves tenant-a -> tenant-b.
+	nextRev, err := env.entities.SaveTenantQuotaWithJournal(ctx, rawB, 1, "tenant-a", "tenant-b", "mut-save", json.RawMessage(`{"ok":1}`), time.Minute, lifecycle)
+	if err != nil || nextRev != 2 {
+		t.Fatalf("SaveTenantQuotaWithJournal=(%d, %v), want (2, nil)", nextRev, err)
+	}
+	idsA, _, _ = env.entities.ListTenantQuotaIDs(ctx, "tenant-a", "", 10)
+	idsB, _, _ = env.entities.ListTenantQuotaIDs(ctx, "tenant-b", "", 10)
+	if len(idsA) != 0 || !slices.Equal(idsB, []string{id}) {
+		t.Fatalf("indexes after save: A=%v B=%v, want [] [%s]", idsA, idsB, id)
+	}
+
+	// Remove with wrong ifMatch fails atomically without removing index member.
+	if err := env.entities.RemoveTenantQuotaWithJournal(ctx, id, 1, "tenant-b", "mut-del-bad", json.RawMessage(`{"ok":1}`), time.Minute, lifecycle); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("bad ifMatch remove err=%v, want ErrRevisionMismatch", err)
+	}
+	idsB, _, _ = env.entities.ListTenantQuotaIDs(ctx, "tenant-b", "", 10)
+	if !slices.Equal(idsB, []string{id}) {
+		t.Fatalf("tenant-b drifted after failed remove: %v", idsB)
+	}
+
+	// Valid remove atomically deletes entity and index member.
+	if err := env.entities.RemoveTenantQuotaWithJournal(ctx, id, 2, "tenant-b", "mut-del", json.RawMessage(`{"ok":1}`), time.Minute, lifecycle); err != nil {
+		t.Fatalf("RemoveTenantQuotaWithJournal: %v", err)
+	}
+	if _, _, err := env.entities.Load(ctx, domain.KindTenantQuota, id); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Load after remove err=%v, want ErrNotFound", err)
+	}
+	idsB, _, _ = env.entities.ListTenantQuotaIDs(ctx, "tenant-b", "", 10)
+	if len(idsB) != 0 {
+		t.Fatalf("tenant-b after remove=%v, want empty", idsB)
+	}
+}

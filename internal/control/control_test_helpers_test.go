@@ -1225,6 +1225,117 @@ func (m *memStore) PruneRulePoolIDs(_ context.Context, poolID string, ruleIDs ..
 	return nil
 }
 
+func (m *memStore) CreateTenantQuota(_ context.Context, payload json.RawMessage, tenantID string) error {
+	if _, err := redisstore.TenantQuotaTenantIndexKey(tenantID); err != nil {
+		return redisstore.ErrBadInput
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entities[domain.KindTenantQuota] == nil {
+		m.entities[domain.KindTenantQuota] = make(map[string]memEntry)
+	}
+	if _, exists := m.entities[domain.KindTenantQuota][env.ID]; exists {
+		return redisstore.ErrAlreadyExists
+	}
+	m.entities[domain.KindTenantQuota][env.ID] = memEntry{
+		rev:       1,
+		payload:   append(json.RawMessage(nil), payload...),
+		lifecycle: m.nextLifecycleLocked(domain.KindTenantQuota, env.ID),
+	}
+	m.addSetMemberLocked(m.quotaTenantIdx, tenantID, env.ID)
+	m.writes++
+	return nil
+}
+
+func (m *memStore) SaveTenantQuotaWithJournal(_ context.Context, payload json.RawMessage, ifMatch int64, prevTenantID, nextTenantID, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
+	if ifMatch < 1 {
+		return 0, redisstore.ErrPreconditionRequired
+	}
+	if mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return 0, redisstore.ErrBadInput
+	}
+	if prevTenantID != "" {
+		if _, err := redisstore.TenantQuotaTenantIndexKey(prevTenantID); err != nil {
+			return 0, redisstore.ErrBadInput
+		}
+	}
+	if _, err := redisstore.TenantQuotaTenantIndexKey(nextTenantID); err != nil {
+		return 0, redisstore.ErrBadInput
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" {
+		return 0, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ent, ok := m.entities[domain.KindTenantQuota][env.ID]
+	if !ok {
+		return 0, redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	if lifecycle != "" && ent.lifecycle != lifecycle {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	next := ifMatch + 1
+	m.entities[domain.KindTenantQuota][env.ID] = memEntry{
+		rev:       next,
+		payload:   append(json.RawMessage(nil), payload...),
+		lifecycle: ent.lifecycle,
+	}
+	if prevTenantID != "" && prevTenantID != nextTenantID {
+		m.removeSetMemberLocked(m.quotaTenantIdx, prevTenantID, env.ID)
+	}
+	m.addSetMemberLocked(m.quotaTenantIdx, nextTenantID, env.ID)
+	m.journalBucketLocked(domain.KindTenantQuota)[mutationID] = append(json.RawMessage(nil), journal...)
+	m.journalPend[domain.KindTenantQuota][mutationID] = true
+	m.writes++
+	return next, nil
+}
+
+func (m *memStore) RemoveTenantQuotaWithJournal(_ context.Context, id string, ifMatch int64, prevTenantID, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
+	if ifMatch < 1 {
+		return redisstore.ErrPreconditionRequired
+	}
+	if id == "" || mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return redisstore.ErrBadInput
+	}
+	if prevTenantID != "" {
+		if _, err := redisstore.TenantQuotaTenantIndexKey(prevTenantID); err != nil {
+			return redisstore.ErrBadInput
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ent, ok := m.entities[domain.KindTenantQuota][id]
+	if !ok {
+		return redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	if lifecycle != "" && ent.lifecycle != lifecycle {
+		return redisstore.ErrRevisionMismatch
+	}
+	delete(m.entities[domain.KindTenantQuota], id)
+	if prevTenantID != "" {
+		m.removeSetMemberLocked(m.quotaTenantIdx, prevTenantID, id)
+	}
+	m.journalBucketLocked(domain.KindTenantQuota)[mutationID] = append(json.RawMessage(nil), journal...)
+	m.journalPend[domain.KindTenantQuota][mutationID] = true
+	m.writes++
+	return nil
+}
+
 func (m *memStore) SyncTenantQuotaTenantIndex(_ context.Context, id, prevTenantID, nextTenantID string) error {
 	if id == "" || (prevTenantID == "" && nextTenantID == "") {
 		return redisstore.ErrBadInput

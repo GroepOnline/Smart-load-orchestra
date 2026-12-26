@@ -279,10 +279,12 @@ func syncInitialConfigProjection(ctx context.Context, store InitialConfigStore, 
 			return fmt.Errorf("bootstrap: project budget %s: %w", item.id, err)
 		}
 	case item.tenantQuota != nil:
-		if quotaIndexer, ok := store.(tenantQuotaIndexSyncStore); ok {
-			if err := quotaIndexer.SyncTenantQuotaTenantIndex(ctx, item.tenantQuota.ID, "", item.tenantQuota.TenantID); err != nil {
-				return fmt.Errorf("bootstrap: index tenant quota %s: %w", item.id, err)
-			}
+		quotaIndexer, ok := store.(tenantQuotaIndexSyncStore)
+		if !ok {
+			return fmt.Errorf("bootstrap: store cannot sync tenant quota tenant index for %s", item.id)
+		}
+		if err := quotaIndexer.SyncTenantQuotaTenantIndex(ctx, item.tenantQuota.ID, "", item.tenantQuota.TenantID); err != nil {
+			return fmt.Errorf("bootstrap: index tenant quota %s: %w", item.id, err)
 		}
 	}
 	return nil

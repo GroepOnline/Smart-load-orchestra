@@ -43,6 +43,9 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_job_index_backfill_complete":        mirrorControlJobIndexBackfillComplete,
 	"control_pool_index_backfill_entry":          mirrorControlPoolIndexBackfillEntry,
 	"control_pool_index_prune":                   mirrorControlPoolIndexPrune,
+	"control_tenant_quota_create":                mirrorControlTenantQuotaCreate,
+	"control_tenant_quota_save_journal":          mirrorControlTenantQuotaSaveJournal,
+	"control_tenant_quota_remove_journal":        mirrorControlTenantQuotaRemoveJournal,
 	"control_tenant_quota_index_backfill_entry":  mirrorControlTenantQuotaIndexBackfillEntry,
 	"control_tenant_quota_index_prune":           mirrorControlTenantQuotaIndexPrune,
 	"control_rule_version_put":                   mirrorControlRuleVersionPut,
@@ -1460,8 +1463,65 @@ func mirrorControlTenantQuotaIndexBackfillEntry(f *fakeServer, keys, args []stri
 	return int64(1), nil
 }
 
+func mirrorControlTenantQuotaCreate(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 4 || len(args) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	idxPrefix := base + ":idx:tenant:"
+	if !ok || keys[3] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[3]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityCreateLifecycle(f, keys[:3], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	f.zset(keys[3])[args[1]] = 0
+	return res, nil
+}
+
+func mirrorControlTenantQuotaSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 8 || len(args) < 8 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	idxPrefix := base + ":idx:tenant:"
+	if !ok || !validSHA256OrNoneKey(idxPrefix, keys[6]) || keys[7] == idxPrefix+"none" || !validSHA256OrNoneKey(idxPrefix, keys[7]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntitySaveJournal(f, keys[:6], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	id := args[1]
+	if keys[6] != idxPrefix+"none" && keys[6] != keys[7] {
+		delete(f.zset(keys[6]), id)
+	}
+	f.zset(keys[7])[id] = 0
+	return res, nil
+}
+
+func mirrorControlTenantQuotaRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 7 || len(args) < 7 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	idxPrefix := base + ":idx:tenant:"
+	if !ok || !validSHA256OrNoneKey(idxPrefix, keys[6]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityRemoveJournal(f, keys[:6], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if keys[6] != idxPrefix+"none" {
+		delete(f.zset(keys[6]), args[0])
+	}
+	return res, nil
+}
+
 func mirrorControlTenantQuotaIndexPrune(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 2 || len(keys) != len(args) {
+	if len(keys) < 1 || len(keys) != len(args) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	tenantID := args[0]

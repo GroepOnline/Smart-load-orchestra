@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -20,6 +21,10 @@ type tenantQuotaSpyStore struct {
 	listIndexCalls int
 	batchQuotaIDs  []string
 	pruneErr       error
+	syncIndexErr   error
+	createQuotaErr error
+	saveQuotaErr   error
+	removeQuotaErr error
 }
 
 func newTenantQuotaSpyStore(base *memStore) *tenantQuotaSpyStore {
@@ -66,6 +71,46 @@ func (s *tenantQuotaSpyStore) PruneTenantQuotaIDs(ctx context.Context, tenantID 
 		return err
 	}
 	return s.memStore.PruneTenantQuotaIDs(ctx, tenantID, quotaIDs...)
+}
+
+func (s *tenantQuotaSpyStore) SyncTenantQuotaTenantIndex(ctx context.Context, id, prevTenantID, nextTenantID string) error {
+	s.spyMu.Lock()
+	err := s.syncIndexErr
+	s.spyMu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.memStore.SyncTenantQuotaTenantIndex(ctx, id, prevTenantID, nextTenantID)
+}
+
+func (s *tenantQuotaSpyStore) CreateTenantQuota(ctx context.Context, payload json.RawMessage, tenantID string) error {
+	s.spyMu.Lock()
+	err := s.createQuotaErr
+	s.spyMu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.memStore.CreateTenantQuota(ctx, payload, tenantID)
+}
+
+func (s *tenantQuotaSpyStore) SaveTenantQuotaWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, prevTenantID, nextTenantID, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
+	s.spyMu.Lock()
+	err := s.saveQuotaErr
+	s.spyMu.Unlock()
+	if err != nil {
+		return 0, err
+	}
+	return s.memStore.SaveTenantQuotaWithJournal(ctx, payload, ifMatch, prevTenantID, nextTenantID, mutationID, journal, journalTTL, lifecycle)
+}
+
+func (s *tenantQuotaSpyStore) RemoveTenantQuotaWithJournal(ctx context.Context, id string, ifMatch int64, prevTenantID, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
+	s.spyMu.Lock()
+	err := s.removeQuotaErr
+	s.spyMu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.memStore.RemoveTenantQuotaWithJournal(ctx, id, ifMatch, prevTenantID, mutationID, journal, journalTTL, lifecycle)
 }
 
 func TestCreateAndRetryJobUseTenantQuotaIndexWithoutScanning(t *testing.T) {
@@ -434,4 +479,89 @@ func BenchmarkFindTenantQuotaAndCreateJob500(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestTenantQuotaMutationsAreAtomicAndDoNotDriftOnError(t *testing.T) {
+	var spy *tenantQuotaSpyStore
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		spy = newTenantQuotaSpyStore(d.Entities.(*memStore))
+		d.Entities = spy
+		d.Aux = spy
+	})
+	ctx := context.Background()
+
+	// Even if standalone SyncTenantQuotaTenantIndex would fail, atomic CRUD
+	// updates entity and tenant index in one operation without calling it.
+	spy.syncIndexErr = errors.New("standalone index sync must not be called by CRUD")
+
+	// 1. Failed Create leaves neither entity nor tenant index mutated.
+	spy.createQuotaErr = errors.New("injected create failure")
+	_, _, err := h.svc.CreateTenantQuota(ctx, MutateOptions{IdempotencyKey: "atomic-create-fail"}, domain.TenantQuota{
+		TenantID: "tenant-atomic-a", MaxConcurrentJobs: 2, MaxQueuedJobs: 5, MaxBurstSpendUSD24h: 10, MaxAPIRPS: 10, MaxActiveWSStreams: 1,
+	})
+	if err == nil {
+		t.Fatal("CreateTenantQuota succeeded despite injected error")
+	}
+	if page, listErr := h.svc.ListTenantQuotas(ctx, "", 10); listErr != nil || len(page.Items) != 0 {
+		t.Fatalf("ListTenantQuotas after failed create=(%v, %v), want empty", page.Items, listErr)
+	}
+	if _, found, findErr := h.svc.findTenantQuota(ctx, "tenant-atomic-a"); findErr != nil || found {
+		t.Fatalf("findTenantQuota after failed create=(%v, %v), want false", found, findErr)
+	}
+
+	// 2. Successful Create commits both entity and tenant index atomically.
+	spy.createQuotaErr = nil
+	q, rev, err := h.svc.CreateTenantQuota(ctx, MutateOptions{IdempotencyKey: "atomic-create-ok"}, domain.TenantQuota{
+		TenantID: "tenant-atomic-a", MaxConcurrentJobs: 2, MaxQueuedJobs: 5, MaxBurstSpendUSD24h: 10, MaxAPIRPS: 10, MaxActiveWSStreams: 1,
+	})
+	if err != nil || rev != 1 {
+		t.Fatalf("CreateTenantQuota=(rev=%d, err=%v), want rev=1 nil", rev, err)
+	}
+	if got, found, err := h.svc.findTenantQuota(ctx, "tenant-atomic-a"); err != nil || !found || got.ID != q.ID {
+		t.Fatalf("findTenantQuota after create=(%+v, %v, %v), want %s", got, found, err, q.ID)
+	}
+
+	// 3. Failed Put leaves entity at rev 1 and index on tenant-atomic-a.
+	spy.saveQuotaErr = errors.New("injected save failure")
+	moved := q
+	moved.TenantID = "tenant-atomic-b"
+	if _, _, err := h.svc.PutTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, moved); err == nil {
+		t.Fatal("PutTenantQuota succeeded despite injected error")
+	}
+	if got, gotRev, err := h.svc.GetTenantQuota(ctx, q.ID); err != nil || gotRev != 1 || got.TenantID != "tenant-atomic-a" {
+		t.Fatalf("GetTenantQuota after failed put=(%+v, rev=%d, err=%v), want tenant-atomic-a rev=1", got, gotRev, err)
+	}
+	if _, found, err := h.svc.findTenantQuota(ctx, "tenant-atomic-b"); err != nil || found {
+		t.Fatalf("tenant-atomic-b after failed put=(%v, %v), want false", found, err)
+	}
+
+	// 4. Successful Put atomically moves index from tenant-atomic-a to tenant-atomic-b.
+	spy.saveQuotaErr = nil
+	if _, rev, err = h.svc.PutTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, moved); err != nil || rev != 2 {
+		t.Fatalf("PutTenantQuota=(rev=%d, err=%v), want rev=2 nil", rev, err)
+	}
+	if _, found, err := h.svc.findTenantQuota(ctx, "tenant-atomic-a"); err != nil || found {
+		t.Fatalf("tenant-atomic-a after put=(%v, %v), want false", found, err)
+	}
+	if got, found, err := h.svc.findTenantQuota(ctx, "tenant-atomic-b"); err != nil || !found || got.ID != q.ID {
+		t.Fatalf("tenant-atomic-b after put=(%+v, %v, %v), want %s", got, found, err, q.ID)
+	}
+
+	// 5. Failed Delete leaves entity and tenant-atomic-b index intact.
+	spy.removeQuotaErr = errors.New("injected remove failure")
+	if err := h.svc.DeleteTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}); err == nil {
+		t.Fatal("DeleteTenantQuota succeeded despite injected error")
+	}
+	if got, found, err := h.svc.findTenantQuota(ctx, "tenant-atomic-b"); err != nil || !found || got.ID != q.ID {
+		t.Fatalf("tenant-atomic-b after failed delete=(%+v, %v, %v), want %s", got, found, err, q.ID)
+	}
+
+	// 6. Successful Delete atomically removes both entity and index entry.
+	spy.removeQuotaErr = nil
+	if err := h.svc.DeleteTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}); err != nil {
+		t.Fatalf("DeleteTenantQuota: %v", err)
+	}
+	if _, found, err := h.svc.findTenantQuota(ctx, "tenant-atomic-b"); err != nil || found {
+		t.Fatalf("tenant-atomic-b after delete=(%v, %v), want false", found, err)
+	}
 }
