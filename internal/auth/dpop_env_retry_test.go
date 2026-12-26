@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -211,5 +213,115 @@ func TestOAuthTokenSourcePersistsDPoPNonceAcrossSuccessAndRefresh(t *testing.T) 
 	}
 	if len(seenNonces) != 3 || seenNonces[0] != "" || seenNonces[1] != "nonce-from-200" || seenNonces[2] != "nonce-rotated" {
 		t.Fatalf("unexpected DPoP nonce sequence: %#v", seenNonces)
+	}
+}
+
+func TestNormalizeDPoPHTUNormalizesEmptyPathAndDefaultPorts(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"https://api.example.com", "https://api.example.com/"},
+		{"https://API.EXAMPLE.COM:443", "https://api.example.com/"},
+		{"https://API.EXAMPLE.COM:443/v1/Items?x=1#frag", "https://api.example.com/v1/Items"},
+		{"http://EXAMPLE.COM:80", "http://example.com/"},
+		{"http://EXAMPLE.COM:80/v1/items", "http://example.com/v1/items"},
+		{"https://api.example.com:8443/v1/items", "https://api.example.com:8443/v1/items"},
+		{"http://api.example.com:443/v1/items", "http://api.example.com:443/v1/items"},
+		{"https://[::1]:443/v1/items", "https://[::1]/v1/items"},
+		{"https://[::1]:8443", "https://[::1]:8443/"},
+	}
+	for _, tc := range cases {
+		got, err := NormalizeDPoPHTU(tc.in)
+		if err != nil {
+			t.Fatalf("NormalizeDPoPHTU(%q) error: %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Fatalf("NormalizeDPoPHTU(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestOAuthTokenSourceConcurrentRandAccessRace(t *testing.T) {
+	clientKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate client key: %v", err)
+	}
+	dpopKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate dpop key: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "tok-concurrent",
+			"token_type":   "DPoP",
+			"expires_in":   120,
+		})
+	}))
+	defer srv.Close()
+
+	// Use a non-concurrency-safe bytes.Reader filled with deterministic unique blocks.
+	entropy := make([]byte, 16*256)
+	for i := range entropy {
+		entropy[i] = byte(i%251 + 1)
+	}
+	src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+		TokenURL:   srv.URL + "/oauth/token",
+		ClientID:   "svc-orchestra",
+		PrivateKey: clientKey,
+		KeyID:      "kid-race",
+		DPoPKey:    dpopKey,
+		Rand:       bytes.NewReader(entropy),
+	})
+	if err != nil {
+		t.Fatalf("NewOAuthTokenSource: %v", err)
+	}
+
+	const workers = 12
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*2)
+	jtis := make(chan string, workers)
+	for i := range workers {
+		wg.Add(2)
+		go func(idx int) {
+			defer wg.Done()
+			proof, proofErr := src.DPoPProof(http.MethodGet, "https://api.example.com/v1/items", "tok-concurrent", "")
+			if proofErr != nil {
+				errs <- proofErr
+				return
+			}
+			parsed, parseErr := jwt.ParseString(proof, jwt.WithKey(jwa.ES256(), &dpopKey.PublicKey), jwt.WithValidate(false))
+			if parseErr != nil {
+				errs <- parseErr
+				return
+			}
+			jti, _ := parsed.JwtID()
+			if jti == "" {
+				errs <- os.ErrInvalid
+				return
+			}
+			jtis <- jti
+			_ = idx
+		}(i)
+		go func() {
+			defer wg.Done()
+			if _, exErr := src.ExchangeToken(context.Background(), TokenExchangeRequest{SubjectToken: "sub-tok"}); exErr != nil {
+				errs <- exErr
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	close(jtis)
+	for err := range errs {
+		t.Fatalf("concurrent DPoPProof/ExchangeToken failed: %v", err)
+	}
+	seen := make(map[string]struct{}, workers)
+	for jti := range jtis {
+		if _, dup := seen[jti]; dup {
+			t.Fatalf("duplicate jti observed under concurrent reads: %q", jti)
+		}
+		seen[jti] = struct{}{}
 	}
 }

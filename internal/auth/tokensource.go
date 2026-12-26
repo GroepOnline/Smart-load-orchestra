@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"crypto"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -210,10 +209,7 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 	if clock == nil {
 		clock = time.Now
 	}
-	rng := cfg.Rand
-	if rng == nil {
-		rng = rand.Reader
-	}
+	rng := syncRandReader(cfg.Rand)
 	aud := strings.TrimSpace(cfg.Audience)
 	if aud == "" {
 		aud = cfg.TokenURL

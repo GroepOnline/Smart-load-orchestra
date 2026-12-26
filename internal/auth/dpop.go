@@ -12,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lestrrat-go/jwx/v4/jwk"
@@ -24,8 +26,9 @@ import (
 
 const dpopJWTType = "dpop+jwt"
 
-// NormalizeDPoPHTU normalizes rawURL to the RFC 9449 §4.2 htu claim value
-// (scheme, host, and path without query or fragment).
+// NormalizeDPoPHTU normalizes rawURL to the RFC 9449 §4.2/§4.3 htu claim value
+// (lowercased scheme and host with default ports stripped, empty path
+// normalized to "/", and userinfo/query/fragment removed).
 func NormalizeDPoPHTU(rawURL string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
@@ -35,12 +38,49 @@ func NormalizeDPoPHTU(rawURL string) (string, error) {
 	if parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return "", errors.New("auth: dpop htu requires a valid http(s) URL")
 	}
-	parsed.Host = strings.ToLower(parsed.Host)
+	parsed.Host = normalizeDPoPHost(parsed.Scheme, parsed.Host)
+	if parsed.Path == "" {
+		parsed.Path = "/"
+	}
 	parsed.User = nil
 	parsed.RawQuery = ""
 	parsed.Fragment = ""
 	parsed.ForceQuery = false
 	return parsed.String(), nil
+}
+
+func normalizeDPoPHost(scheme, rawHost string) string {
+	u := url.URL{Host: rawHost}
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		return net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
+}
+
+type lockedReader struct {
+	mu sync.Mutex
+	r  io.Reader
+}
+
+func (l *lockedReader) Read(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.r.Read(p)
+}
+
+func syncRandReader(r io.Reader) io.Reader {
+	if r == nil || r == rand.Reader {
+		return rand.Reader
+	}
+	return &lockedReader{r: r}
 }
 
 // AccessTokenHash computes the RFC 9449 §4.2 ath claim: base64url(SHA-256(token)).
