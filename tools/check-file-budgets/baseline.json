@@ -11,7 +11,7 @@
     "cmd/chef-bridge/workflow_filter.go": 616,
     "cmd/chef-bridge/workflow_if.go": 546,
     "cmd/chef-runner/main.go": 566,
-    "cmd/chef-server/control_plane.go": 701,
+    "cmd/chef-server/control_plane.go": 683,
     "cmd/chef-server/main.go": 582,
     "internal/auth/broker.go": 690,
     "internal/auth/jwt.go": 504,
