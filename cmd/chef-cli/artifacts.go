@@ -54,6 +54,7 @@ type artifactsListRequest struct {
 	endpoint        string
 	controlFallback bool
 	attemptID       string
+	jobID           string
 	cursor          string
 	all             bool
 }
@@ -62,20 +63,21 @@ type artifactsDownloadRequest struct {
 	endpoint        string
 	controlFallback bool
 	attemptID       string
+	jobID           string
 	artifactPath    string
 	output          string
 }
 
 func artifactsUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
-  chef-cli artifacts list <attemptId> [--cursor <cursor>] [--all] [--endpoint <url>]
-  chef-cli artifacts download <attemptId> [--path <artifactPath>] [--output <path>] [--endpoint <url>]
+  chef-cli artifacts list (<attemptId> | --job <jobId>) [--cursor <cursor>] [--all] [--endpoint <url>]
+  chef-cli artifacts download (<attemptId> | --job <jobId>) [--path <artifactPath>] [--output <path>] [--endpoint <url>]
 `)
 }
 
 func artifactsFlagTakesValue(flag string) bool {
 	switch flag {
-	case "--endpoint", "--cursor", "--path", "--output":
+	case "--endpoint", "--job", "--cursor", "--path", "--output":
 		return true
 	default:
 		return false
@@ -126,6 +128,7 @@ func parseArtifactsListRequest(args []string, stderr io.Writer) (artifactsListRe
 	fs := pflag.NewFlagSet("artifacts list", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
+	jobIDFlag := fs.String("job", "", "resolve artifacts for the latest attempt of this job ID (cannot be combined with positional attempt ID)")
 	cursor := fs.String("cursor", "", "exclusive pagination cursor from the previous page")
 	all := fs.Bool("all", false, "follow next_cursor to fetch all artifact pages")
 	if err := fs.Parse(args); err != nil {
@@ -134,10 +137,7 @@ func parseArtifactsListRequest(args []string, stderr io.Writer) (artifactsListRe
 		}
 		return zero, err
 	}
-	if fs.NArg() != 1 {
-		return zero, fmt.Errorf("artifacts list requires exactly one attempt id")
-	}
-	attID, err := resourceID(fs.Arg(0), "attempt id")
+	attID, jobID, err := parseAttemptOrJobTarget(fs, *jobIDFlag, "artifacts list", "attempt id")
 	if err != nil {
 		return zero, err
 	}
@@ -149,6 +149,7 @@ func parseArtifactsListRequest(args []string, stderr io.Writer) (artifactsListRe
 		endpoint:        ep.baseURL,
 		controlFallback: ep.controlFallback,
 		attemptID:       attID,
+		jobID:           jobID,
 		cursor:          strings.TrimSpace(*cursor),
 		all:             *all,
 	}, nil
@@ -215,6 +216,10 @@ func artifactsListCmd(ctx context.Context, args []string, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
+	req.attemptID, err = resolveTargetAttemptID(ctx, req.endpoint, req.controlFallback, req.attemptID, req.jobID)
+	if err != nil {
+		return err
+	}
 	if !req.all {
 		return telemetryGetPath(ctx, req.endpoint, req.controlFallback, attemptArtifactsPath(req.attemptID, req.cursor), stdout)
 	}
@@ -230,6 +235,7 @@ func parseArtifactsDownloadRequest(args []string, stderr io.Writer) (artifactsDo
 	fs := pflag.NewFlagSet("artifacts download", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
+	jobIDFlag := fs.String("job", "", "resolve artifacts for the latest attempt of this job ID (cannot be combined with positional attempt ID)")
 	artifactPath := fs.String("path", "", "relative artifact path to download (omit to download all attempt artifacts)")
 	output := fs.String("output", "", "destination file path (with --path) or output directory")
 	if err := fs.Parse(args); err != nil {
@@ -238,10 +244,7 @@ func parseArtifactsDownloadRequest(args []string, stderr io.Writer) (artifactsDo
 		}
 		return zero, err
 	}
-	if fs.NArg() != 1 {
-		return zero, fmt.Errorf("artifacts download requires exactly one attempt id")
-	}
-	attID, err := resourceID(fs.Arg(0), "attempt id")
+	attID, jobID, err := parseAttemptOrJobTarget(fs, *jobIDFlag, "artifacts download", "attempt id")
 	if err != nil {
 		return zero, err
 	}
@@ -261,6 +264,7 @@ func parseArtifactsDownloadRequest(args []string, stderr io.Writer) (artifactsDo
 		endpoint:        ep.baseURL,
 		controlFallback: ep.controlFallback,
 		attemptID:       attID,
+		jobID:           jobID,
 		artifactPath:    *artifactPath,
 		output:          *output,
 	}, nil
@@ -402,6 +406,10 @@ func artifactsDownloadCmd(ctx context.Context, args []string, stdout, stderr io.
 	if errors.Is(err, errHelpShown) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	req.attemptID, err = resolveTargetAttemptID(ctx, req.endpoint, req.controlFallback, req.attemptID, req.jobID)
 	if err != nil {
 		return err
 	}

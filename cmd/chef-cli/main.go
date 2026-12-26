@@ -7,7 +7,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,7 +17,6 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strings"
-	"sync"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
@@ -45,6 +43,9 @@ type commandFunc func(ctx context.Context, args []string, stdin io.Reader, stdou
 
 var commands = map[string]commandFunc{
 	"version":             versionCmd,
+	"login":               loginCmd,
+	"logout":              logoutCmd,
+	"auth":                authCmd,
 	"whoami":              whoamiCmd,
 	"apply":               applyCmd,
 	"validate":            validateCmd,
@@ -132,6 +133,9 @@ Usage:
 
 Commands:
   version    Print binary version and build information
+  login      Authenticate interactively via OAuth 2.1 PKCE (or --device) and store session in OS keychain
+  logout     Revoke interactive OAuth tokens and remove stored keychain session
+  auth       Inspect active authentication status (auth status)
   whoami     Call GET `+whoamiPath+` on the control plane
   apply      PUT a JSON document with ETag preconditions
   validate   Validate a JSON document against a JSON schema
@@ -142,15 +146,15 @@ Commands:
   register-toolchains  Probe node/python/rust/go exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
-  job          List, inspect, cancel, or retry control-plane jobs
+  job          List, inspect, list attempts for, cancel, or retry control-plane jobs
   attempt      Inspect one live runtime attempt
   system       Inspect, list, pause, resume, drain, approve, reject, or test a system
   enrollment   List, inspect, approve (with optional --preflight), or reject node enrollments
   approval     List, inspect, create, approve, or reject control-plane approval gates
-  logs         Inspect or follow attempt logs
+  logs         Inspect or follow attempt logs (by attempt ID or --job)
   overview     Inspect telemetry overview (systems, queued jobs, snapshot cursor)
   events       List or stream (--follow) telemetry events
-  artifacts    List or download attempt build artifacts
+  artifacts    List or download build artifacts (by attempt ID or --job)
   dlq          List dead-lettered webhook deliveries or replay them
   webhook      Test an outbound webhook destination with a signed webhook.ping
   export-config  Export the control config bundle
@@ -161,9 +165,13 @@ Commands:
 Environment:
   CHEF_CONTROL_ENDPOINT    Default control plane base URL (--endpoint flag wins)
   CHEF_TELEMETRY_ENDPOINT  Default telemetry plane base URL for overview, events, attempt, logs, artifacts, and dlq (--endpoint overrides CHEF_TELEMETRY_ENDPOINT; falls back to CHEF_CONTROL_ENDPOINT)
-  CHEF_AUTH_TOKEN          Optional static bearer token fallback when CHEF_AUTH_TOKEN_URL is unset; never printed
   CHEF_AUTH_TOKEN_URL    Optional OAuth POST /oauth/token endpoint (private_key_jwt or client_credentials)
-  CHEF_AUTH_CLIENT_ID    OAuth client ID when CHEF_AUTH_TOKEN_URL is set
+  CHEF_AUTH_CREDENTIAL_HELPER  Optional explicit absolute path to external JSON credential helper binary
+  CHEF_AUTH_TOKEN        Optional static bearer token fallback when CHEF_AUTH_TOKEN_URL and CHEF_AUTH_CREDENTIAL_HELPER are unset; never printed
+  CHEF_AUTH_ISSUER       Optional OAuth 2.1 issuer for interactive login/logout (default `+auth.DefaultAuthIssuer+`)
+  CHEF_AUTH_CREDENTIAL_STORE  Interactive credential store backend: auto, keychain, or file
+  CHEF_AUTH_CREDENTIAL_FILE   Optional credential file path when CHEF_AUTH_CREDENTIAL_STORE=file
+  CHEF_AUTH_CLIENT_ID    OAuth client ID when CHEF_AUTH_TOKEN_URL or interactive login is used
   CHEF_AUTH_METHOD       OAuth client auth method (private_key_jwt preferred for production, or client_credentials)
   CHEF_AUTH_PRIVATE_KEY_FILE  PEM signing key path for private_key_jwt
   CHEF_AUTH_PRIVATE_KEY_ID    Optional JWT kid header for private_key_jwt
@@ -240,7 +248,7 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 	if dryRun {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
-	ts, err := cliTokenSource()
+	ts, err := cliTokenSource(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("init auth token source: %w", err)
 	}
@@ -300,74 +308,6 @@ type httpStatusError struct {
 }
 
 func (e *httpStatusError) Error() string { return e.msg }
-
-type cliOAuthCacheKey struct {
-	tokenURL, clientID, secret, secretFile, keyFile, keyID, dpopKeyFile, method, resource, scope string
-}
-
-var (
-	cliTokenMu    sync.Mutex
-	cliTokenKey   cliOAuthCacheKey
-	cliTokenCache auth.TokenSource
-)
-
-func cliTokenSource() (auth.TokenSource, error) {
-	tokenURL := strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL))
-	if tokenURL == "" {
-		return auth.NewStaticTokenSource(strings.TrimSpace(os.Getenv(envAuthToken))), nil
-	}
-	key := cliOAuthCacheKey{
-		tokenURL:    tokenURL,
-		clientID:    os.Getenv(auth.EnvAuthClientID),
-		secret:      os.Getenv(auth.EnvAuthClientSecret),
-		secretFile:  os.Getenv(auth.EnvAuthClientSecretFile),
-		keyFile:     os.Getenv(auth.EnvAuthPrivateKeyFile),
-		keyID:       os.Getenv(auth.EnvAuthPrivateKeyID),
-		dpopKeyFile: os.Getenv(auth.EnvAuthDPoPKeyFile),
-		method:      os.Getenv(auth.EnvAuthMethod),
-		resource:    os.Getenv(auth.EnvAuthResource),
-		scope:       os.Getenv(auth.EnvAuthScope),
-	}
-	cliTokenMu.Lock()
-	defer cliTokenMu.Unlock()
-	if cliTokenCache != nil && cliTokenKey == key {
-		return cliTokenCache, nil
-	}
-	ts, err := auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
-		Component: "cli",
-		Version:   cliVersion(),
-	})
-	if err != nil {
-		return nil, err
-	}
-	cliTokenKey = key
-	cliTokenCache = ts
-	return ts, nil
-}
-
-func redactCredential(value string) string {
-	cliTokenMu.Lock()
-	cached := cliTokenCache
-	cliTokenMu.Unlock()
-	return redactCredentialWith(cached, value, strings.TrimSpace(os.Getenv(envAuthToken)))
-}
-
-func redactCredentialWith(ts auth.TokenSource, value, token string) string {
-	out := value
-	if token != "" {
-		encoded, _ := json.Marshal(token)
-		escaped := string(encoded[1 : len(encoded)-1])
-		out = strings.NewReplacer(token, "[REDACTED]", escaped, "[REDACTED]").Replace(out)
-	}
-	if ts == nil {
-		return out
-	}
-	redacted := auth.RedactTokenSource(ts, out, "")
-	if redacted == out {
-		return out
-	}
-	return strings.ReplaceAll(redacted, "[redacted]", "[REDACTED]")
-}
 
 // readBody drains a response body, always closing it, with a size cap so a
 // misbehaving endpoint cannot exhaust memory.

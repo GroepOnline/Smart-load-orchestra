@@ -125,7 +125,7 @@ func TestCLITokenSourceInvalidatesCacheOnDPoPKeyFileChange(t *testing.T) {
 	t.Setenv(auth.EnvAuthPrivateKeyFile, "")
 	t.Setenv(auth.EnvAuthDPoPKeyFile, "")
 
-	ts0, err := cliTokenSource()
+	ts0, err := cliTokenSource(t.Context())
 	if err != nil {
 		t.Fatalf("cliTokenSource without DPoP: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestCLITokenSourceInvalidatesCacheOnDPoPKeyFileChange(t *testing.T) {
 	}
 
 	t.Setenv(auth.EnvAuthDPoPKeyFile, key1Path)
-	ts1, err := cliTokenSource()
+	ts1, err := cliTokenSource(t.Context())
 	if err != nil {
 		t.Fatalf("cliTokenSource with key1: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestCLITokenSourceInvalidatesCacheOnDPoPKeyFileChange(t *testing.T) {
 	}
 
 	t.Setenv(auth.EnvAuthDPoPKeyFile, key2Path)
-	ts2, err := cliTokenSource()
+	ts2, err := cliTokenSource(t.Context())
 	if err != nil {
 		t.Fatalf("cliTokenSource with key2: %v", err)
 	}

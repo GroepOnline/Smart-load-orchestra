@@ -244,6 +244,7 @@ type Job struct {
 	BudgetID          *string     `json:"budget_id,omitempty"`
 	State             JobState    `json:"state"`
 	RetryOfJobID      *string     `json:"retry_of_job_id,omitempty"`
+	LatestAttemptID   *string     `json:"latest_attempt_id,omitempty"`
 	Impact            *JobImpact  `json:"impact,omitempty"`
 }
 
