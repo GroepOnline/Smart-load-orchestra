@@ -3,6 +3,7 @@
 -- Single slot: KEYS[1] and KEYS[2] share the same {tenant:ctl-...} hash tag.
 -- KEYS[1] = {tenant:ctl-<kind>}:ent:<id>
 -- KEYS[2] = {tenant:ctl-<kind>}:idx
+-- KEYS[3] = (optional) {tenant:ctl-attempt}:idx:job:<jobID>
 -- ARGV[1] = id
 -- ARGV[2] = if_match (integer >= 1)
 -- Returns 1 or redis.error_reply.
@@ -17,6 +18,12 @@ local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id then
   return redis.error_reply('ERR_BAD_INPUT')
 end
+if #KEYS >= 3 then
+  local prefix = base .. ':idx:job:'
+  if type(KEYS[3]) ~= 'string' or #KEYS[3] <= #prefix or string.sub(KEYS[3], 1, #prefix) ~= prefix then
+    return redis.error_reply('ERR_BAD_INPUT')
+  end
+end
 
 local cur = redis.call('HGET', KEYS[1], 'rev')
 if cur == false then
@@ -28,4 +35,7 @@ end
 
 redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[2], id)
+if #KEYS >= 3 then
+  redis.call('ZREM', KEYS[3], id)
+end
 return 1

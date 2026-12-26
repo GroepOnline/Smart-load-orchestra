@@ -1,0 +1,51 @@
+package control
+
+import (
+	"context"
+	"errors"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+type jobAttemptLatestReader interface {
+	LatestJobAttemptID(ctx context.Context, jobID string) (string, bool, error)
+}
+
+func (s *Service) getJobWithLatestAttempt(ctx context.Context, id string) (domain.Job, int64, error) {
+	job, rev, err := getEntity[domain.Job](ctx, s, domain.KindJob, id)
+	if err != nil {
+		return domain.Job{}, 0, err
+	}
+	if err := s.populateJobLatestAttemptID(ctx, &job); err != nil {
+		return domain.Job{}, 0, err
+	}
+	return job, rev, nil
+}
+
+func (s *Service) populateJobLatestAttemptID(ctx context.Context, job *domain.Job) error {
+	if job == nil || job.ID == "" {
+		return nil
+	}
+	job.LatestAttemptID = nil
+	if reader, ok := s.deps.Entities.(jobAttemptLatestReader); ok {
+		attID, found, err := reader.LatestJobAttemptID(ctx, job.ID)
+		if err != nil {
+			return translateError(err)
+		}
+		if found {
+			job.LatestAttemptID = &attID
+			return nil
+		}
+	}
+	// Fallback O(1) check for the deterministic dispatch attempt ID in case
+	// the backing store is a minimal mock or predates the secondary index.
+	attID := dispatchAttemptID(job.ID)
+	if _, _, err := s.deps.Entities.Load(ctx, domain.KindAttempt, attID); err == nil {
+		job.LatestAttemptID = &attID
+		return nil
+	} else if !errors.Is(err, redisstore.ErrNotFound) {
+		return translateError(err)
+	}
+	return nil
+}

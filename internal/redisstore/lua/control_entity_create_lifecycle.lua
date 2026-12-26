@@ -4,6 +4,7 @@
 -- KEYS[1] = {tenant:ctl-<kind>}:ent:<id>
 -- KEYS[2] = {tenant:ctl-<kind>}:idx
 -- KEYS[3] = {tenant:ctl-<kind>}:life:<id>
+-- KEYS[4] = (optional) {tenant:ctl-attempt}:idx:job:<jobID>
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = payload
@@ -23,6 +24,12 @@ local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or KEYS[3] ~= base .. ':life:' .. id then
   return redis.error_reply('ERR_BAD_INPUT')
 end
+if #KEYS >= 4 then
+  local prefix = base .. ':idx:job:'
+  if type(KEYS[4]) ~= 'string' or #KEYS[4] <= #prefix or string.sub(KEYS[4], 1, #prefix) ~= prefix then
+    return redis.error_reply('ERR_BAD_INPUT')
+  end
+end
 
 if redis.call('EXISTS', KEYS[1]) == 1 then
   return redis.error_reply('ERR_ALREADY_EXISTS')
@@ -37,4 +44,7 @@ redis.call('HSET', KEYS[1],
   'created_ms', now_ms,
   'updated_ms', now_ms)
 redis.call('ZADD', KEYS[2], 0, id)
+if #KEYS >= 4 then
+  redis.call('ZADD', KEYS[4], 0, id)
+end
 return 1

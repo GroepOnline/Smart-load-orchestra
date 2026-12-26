@@ -363,29 +363,28 @@ func TestEventsFollowSSEReconnectAndComments(t *testing.T) {
 	}
 }
 
-type signalBuffer struct {
-	mu     sync.Mutex
-	buf    bytes.Buffer
-	needle string
-	ready  chan struct{}
-	once   sync.Once
+type notifyWriter struct {
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	needle  string
+	matched chan struct{}
+	once    sync.Once
 }
 
-func (b *signalBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	n, err := b.buf.Write(p)
-	matched := strings.Contains(b.buf.String(), b.needle)
-	b.mu.Unlock()
-	if matched {
-		b.once.Do(func() { close(b.ready) })
+func (w *notifyWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	n, err := w.buf.Write(p)
+	if w.needle != "" && strings.Contains(w.buf.String(), w.needle) {
+		w.once.Do(func() { close(w.matched) })
 	}
+	w.mu.Unlock()
 	return n, err
 }
 
-func (b *signalBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
+func (w *notifyWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
 }
 
 func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
@@ -407,9 +406,10 @@ func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 	defer server.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	stdout := &signalBuffer{
-		needle: "job_big\n",
-		ready:  make(chan struct{}),
+	defer cancel()
+	stdout := &notifyWriter{
+		needle:  "job_big\n",
+		matched: make(chan struct{}),
 	}
 	var stderr bytes.Buffer
 	done := make(chan error, 1)
@@ -418,8 +418,10 @@ func TestEventsFollowSIGINTAndLargeLine(t *testing.T) {
 	}()
 
 	select {
-	case <-stdout.ready:
+	case <-stdout.matched:
 		cancel()
+	case err := <-done:
+		t.Fatalf("events --follow exited before emitting event: %v", err)
 	case <-time.After(5 * time.Second):
 		cancel()
 		t.Fatal("timed out waiting for SSE event output")

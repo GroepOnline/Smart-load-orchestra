@@ -178,13 +178,21 @@ func parseSystemActionIfMatch(action string, ifMatch *string) (string, error) {
 	return normalizeIfMatch(*ifMatch)
 }
 
+func isRetryableHTTPStatus(statusCode int) bool {
+	return (statusCode >= http.StatusInternalServerError && statusCode < 600 &&
+		statusCode != http.StatusNotImplemented &&
+		statusCode != http.StatusHTTPVersionNotSupported) ||
+		statusCode == http.StatusRequestTimeout ||
+		statusCode == http.StatusTooManyRequests
+}
+
 func withGeneratedKeyHint(err error, key string, generated, dryRun bool) error {
 	if err == nil || !generated || dryRun {
 		return err
 	}
 	var statusErr *httpStatusError
 	if errors.As(err, &statusErr) {
-		if statusErr.statusCode == http.StatusTooManyRequests || statusErr.statusCode >= http.StatusInternalServerError {
+		if isRetryableHTTPStatus(statusErr.statusCode) {
 			return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
 		}
 		return err
