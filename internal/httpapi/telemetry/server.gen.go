@@ -840,10 +840,10 @@ type ListEventsParams struct {
 	// Type Filter events by exact event type.
 	Type *string `form:"type,omitempty" json:"type,omitempty"`
 
-	// JobId Filter events by exact data.job_id.
+	// JobId Filter events by exact data.job_id value.
 	JobId *string `form:"job_id,omitempty" json:"job_id,omitempty"`
 
-	// Limit Maximum number of events to return in one page (bounded by server max event page limit).
+	// Limit Maximum number of matching events to return in one page (bounded by server page limits).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -852,13 +852,13 @@ type StreamEventsParams struct {
 	// Cursor Exclusive cursor from the previous page.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// Type Filter streamed events by exact event type.
+	// Type Filter events by exact event type.
 	Type *string `form:"type,omitempty" json:"type,omitempty"`
 
-	// JobId Filter streamed events by exact data.job_id.
+	// JobId Filter events by exact data.job_id value.
 	JobId *string `form:"job_id,omitempty" json:"job_id,omitempty"`
 
-	// Limit Maximum number of events to fetch per poll batch (bounded by server max event page limit).
+	// Limit Maximum number of matching events to stream before closing the connection.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 

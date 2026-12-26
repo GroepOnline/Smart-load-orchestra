@@ -120,13 +120,14 @@ func (s *spyIndexedEventStore) PruneEventFilterIDs(_ context.Context, _ redissto
 func newTestEventService(t *testing.T, entities domain.EntityStore, pageLimit, maxPageLimit int) *Service {
 	t.Helper()
 	svc, err := NewService(Config{
-		PageLimit:              pageLimit,
-		MaxPageLimit:           maxPageLimit,
-		TicketTTL:              time.Minute,
-		TicketTenant:           "telemetry",
-		StreamPollInterval:     10 * time.Millisecond,
-		MutationIdempotencyTTL: time.Minute,
-		MaxBodyBytes:           1 << 20,
+		PageLimit:                   pageLimit,
+		MaxPageLimit:                maxPageLimit,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          10 * time.Millisecond,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
 	}, Dependencies{
 		Entities:    entities,
 		Logs:        memLogs{},
@@ -178,9 +179,9 @@ func TestListEventsFilteredRegressionNoFullCanonicalScanAfterBackfill(t *testing
 	limit := 50
 
 	// 1) Filter by type only -> uses EventFilterType, zero canonical KindEvent scans.
-	pType, err := svc.ListEventsFiltered(ctx, EventListFilter{Type: &evType, Limit: &limit})
+	pType, err := svc.ListEvents(ctx, nil, EventFilter{Type: &evType, Limit: &limit})
 	if err != nil {
-		t.Fatalf("ListEventsFiltered type: %v", err)
+		t.Fatalf("ListEvents type: %v", err)
 	}
 	if len(pType.Items) != 2 || pType.Items[0].Id != "evt_06" || pType.Items[1].Id != "evt_08" {
 		t.Fatalf("type items=%+v, want evt_06 and evt_08", pType.Items)
@@ -193,9 +194,9 @@ func TestListEventsFilteredRegressionNoFullCanonicalScanAfterBackfill(t *testing
 	}
 
 	// 2) Filter by both type and job_id -> prefers EventFilterJob, applies second predicate, zero canonical scans.
-	pBoth, err := svc.ListEventsFiltered(ctx, EventListFilter{Type: &evType, JobID: &jobID, Limit: &limit})
+	pBoth, err := svc.ListEvents(ctx, nil, EventFilter{Type: &evType, JobID: &jobID, Limit: &limit})
 	if err != nil {
-		t.Fatalf("ListEventsFiltered type+job_id: %v", err)
+		t.Fatalf("ListEvents type+job_id: %v", err)
 	}
 	if len(pBoth.Items) != 1 || pBoth.Items[0].Id != "evt_06" {
 		t.Fatalf("type+job items=%+v, want [evt_06]", pBoth.Items)
@@ -218,7 +219,7 @@ func TestListEventsFilteredFallsBackToCanonicalScanBeforeBackfillCompletes(t *te
 	evType := "attempt.completed"
 	limit := 1
 
-	p1, err := svc.ListEventsFiltered(context.Background(), EventListFilter{Type: &evType, Limit: &limit})
+	p1, err := svc.ListEvents(context.Background(), nil, EventFilter{Type: &evType, Limit: &limit})
 	if err != nil {
 		t.Fatalf("fallback page 1: %v", err)
 	}
@@ -229,7 +230,7 @@ func TestListEventsFilteredFallsBackToCanonicalScanBeforeBackfillCompletes(t *te
 		t.Fatalf("expected canonical fallback scan (canonicalScans=%d, indexListCalls=%d)", store.canonicalScans, store.indexListCalls)
 	}
 
-	p2, err := svc.ListEventsFiltered(context.Background(), EventListFilter{Cursor: p1.Next, Type: &evType, Limit: &limit})
+	p2, err := svc.ListEvents(context.Background(), p1.Next, EventFilter{Type: &evType, Limit: &limit})
 	if err != nil {
 		t.Fatalf("fallback page 2: %v", err)
 	}
@@ -332,17 +333,17 @@ func TestListEventsFilteredTrimsWhitespaceOnTypeAndJobID(t *testing.T) {
 	paddedType := "  attempt.completed \t"
 	paddedJobID := "\n job_trim  "
 
-	norm, err := svc.validateEventListFilter(EventListFilter{Type: &paddedType, JobID: &paddedJobID})
+	norm, err := svc.validateEventFilter(EventFilter{Type: &paddedType, JobID: &paddedJobID})
 	if err != nil {
-		t.Fatalf("validateEventListFilter: %v", err)
+		t.Fatalf("validateEventFilter: %v", err)
 	}
 	if norm.eventType != "attempt.completed" || norm.jobID != "job_trim" {
 		t.Fatalf("normalized=(%q, %q), want (%q, %q)", norm.eventType, norm.jobID, "attempt.completed", "job_trim")
 	}
 
-	page, err := svc.ListEventsFiltered(context.Background(), EventListFilter{Type: &paddedType, JobID: &paddedJobID})
+	page, err := svc.ListEvents(context.Background(), nil, EventFilter{Type: &paddedType, JobID: &paddedJobID})
 	if err != nil {
-		t.Fatalf("ListEventsFiltered padded: %v", err)
+		t.Fatalf("ListEvents padded: %v", err)
 	}
 	if len(page.Items) != 1 || page.Items[0].Id != "evt_01" {
 		t.Fatalf("padded items=%+v, want [evt_01]", page.Items)

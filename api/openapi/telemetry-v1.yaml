@@ -63,19 +63,18 @@ paths:
             minLength: 1
         - name: job_id
           in: query
-          description: Filter events by exact data.job_id.
+          description: Filter events by exact data.job_id value.
           required: false
           schema:
             type: string
             minLength: 1
         - name: limit
           in: query
-          description: Maximum number of events to return in one page (bounded by server max event page limit).
+          description: Maximum number of matching events to return in one page (bounded by server page limits).
           required: false
           schema:
             type: integer
             minimum: 1
-            maximum: 200
       responses:
         '200':
           description: Successful response.
@@ -119,26 +118,25 @@ paths:
             type: string
         - name: type
           in: query
-          description: Filter streamed events by exact event type.
+          description: Filter events by exact event type.
           required: false
           schema:
             type: string
             minLength: 1
         - name: job_id
           in: query
-          description: Filter streamed events by exact data.job_id.
+          description: Filter events by exact data.job_id value.
           required: false
           schema:
             type: string
             minLength: 1
         - name: limit
           in: query
-          description: Maximum number of events to fetch per poll batch (bounded by server max event page limit).
+          description: Maximum number of matching events to stream before closing the connection.
           required: false
           schema:
             type: integer
             minimum: 1
-            maximum: 200
       responses:
         '200':
           description: Successful response.
