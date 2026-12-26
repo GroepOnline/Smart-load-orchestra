@@ -323,7 +323,7 @@ jobs:
           }
           trap cleanup EXIT
 
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
           if ! docker buildx inspect "$builder" >/dev/null 2>&1; then
             docker buildx create --name "$builder" --driver docker-container --use
           else
@@ -340,7 +340,7 @@ jobs:
             if [ "$inspect_rc" -eq 0 ]; then
               echo "OCI tag already exists; preserving immutable tag: $candidate"
               existing_version_tags+=("$candidate")
-            elif printf '%s' "$inspect_err" | grep -Eiq 'not found|manifest unknown|(^|[^0-9])404([^0-9]|$)'; then
+            elif grep -Eiq 'not found|manifest unknown|(^|[^0-9])404([^0-9]|$)' <<<"$inspect_err"; then
               missing_version_tags+=("$candidate")
             else
               echo "failed to inspect OCI tag ${candidate} (exit ${inspect_rc}): ${inspect_err}" >&2
