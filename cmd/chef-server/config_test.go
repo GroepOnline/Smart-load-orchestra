@@ -38,7 +38,13 @@ func TestLoadOfflineContractAppliesPositiveEnvOverrides(t *testing.T) {
 		"reaper_interval_ms": 5000,
 		"failover_budget_ms": 15000,
 		"self_fence_margin_ms": 5000,
-		"node_jwt_max_ttl_sec": 600
+		"node_jwt_max_ttl_sec": 600,
+		"limits": [
+			{"name": "valkey_cluster_state_reload_interval", "value": 5000, "unit": "milliseconds"},
+			{"name": "valkey_cluster_max_redirects", "value": 3, "unit": "attempts"},
+			{"name": "valkey_cluster_retry_min_backoff", "value": 10, "unit": "milliseconds"},
+			{"name": "valkey_cluster_retry_max_backoff", "value": 250, "unit": "milliseconds"}
+		]
 	}`)
 	for _, tc := range []struct {
 		env   string
@@ -71,7 +77,13 @@ func TestLoadOfflineContractValidationFailures(t *testing.T) {
 		"reaper_interval_ms": 5000,
 		"failover_budget_ms": 15000,
 		"self_fence_margin_ms": 5000,
-		"node_jwt_max_ttl_sec": 600
+		"node_jwt_max_ttl_sec": 600,
+		"limits": [
+			{"name": "valkey_cluster_state_reload_interval", "value": 5000, "unit": "milliseconds"},
+			{"name": "valkey_cluster_max_redirects", "value": 3, "unit": "attempts"},
+			{"name": "valkey_cluster_retry_min_backoff", "value": 10, "unit": "milliseconds"},
+			{"name": "valkey_cluster_retry_max_backoff", "value": 250, "unit": "milliseconds"}
+		]
 	}`
 	t.Run("missing dir", func(t *testing.T) {
 		if _, err := loadOfflineContract(filepath.Join(t.TempDir(), "missing")); err == nil {
@@ -124,7 +136,10 @@ func TestLoadOfflineContractRejectsOverflowingLimits(t *testing.T) {
 		"self_fence_margin_ms": 5000,
 		"node_jwt_max_ttl_sec": 600,
 		"limits": [
-			{"name": "valkey_cluster_state_reload_interval", "value": 9223372036854775807, "unit": "milliseconds"}
+			{"name": "valkey_cluster_state_reload_interval", "value": 9223372036854775807, "unit": "milliseconds"},
+			{"name": "valkey_cluster_max_redirects", "value": 3, "unit": "attempts"},
+			{"name": "valkey_cluster_retry_min_backoff", "value": 10, "unit": "milliseconds"},
+			{"name": "valkey_cluster_retry_max_backoff", "value": 250, "unit": "milliseconds"}
 		]
 	}`
 	dir := t.TempDir()
@@ -145,5 +160,45 @@ func TestLoadOfflineContractRejectsOverflowingLimits(t *testing.T) {
 	writePolicyFile(t, dir, redirects)
 	if _, err := loadOfflineContract(dir); err == nil {
 		t.Fatal("out-of-range redirect count = nil error")
+	}
+}
+
+func TestLoadOfflineContractRequiresValkeyClusterLimits(t *testing.T) {
+	base := `{
+		"heartbeat_interval_ms": 5000,
+		"accept_ttl_ms": 20000,
+		"running_lease_ttl_ms": 45000,
+		"reaper_interval_ms": 5000,
+		"failover_budget_ms": 15000,
+		"self_fence_margin_ms": 5000,
+		"node_jwt_max_ttl_sec": 600
+	}`
+	dir := t.TempDir()
+	writePolicyFile(t, dir, base)
+	_, err := loadOfflineContract(dir)
+	if err == nil {
+		t.Fatal("policy without valkey_cluster limits = nil error")
+	}
+	if !strings.Contains(err.Error(), "valkey_cluster") {
+		t.Fatalf("error = %v, want missing valkey_cluster limit", err)
+	}
+
+	partial := `{
+		"heartbeat_interval_ms": 5000,
+		"accept_ttl_ms": 20000,
+		"running_lease_ttl_ms": 45000,
+		"reaper_interval_ms": 5000,
+		"failover_budget_ms": 15000,
+		"self_fence_margin_ms": 5000,
+		"node_jwt_max_ttl_sec": 600,
+		"limits": [
+			{"name": "valkey_cluster_state_reload_interval", "value": 5000, "unit": "milliseconds"}
+		]
+	}`
+	writePolicyFile(t, dir, partial)
+	if _, err := loadOfflineContract(dir); err == nil {
+		t.Fatal("partial valkey_cluster limits = nil error")
+	} else if !strings.Contains(err.Error(), "valkey_cluster") {
+		t.Fatalf("error = %v, want missing valkey_cluster limit", err)
 	}
 }

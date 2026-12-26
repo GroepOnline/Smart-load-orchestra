@@ -304,5 +304,8 @@ func TestCanonicalACLRolesGrantAskingForClusterRoles(t *testing.T) {
 		if cmds["+cluster|slots"] && !cmds["+asking"] {
 			t.Errorf("role %q grants +cluster|slots but omits +asking", role.Name)
 		}
+		if cmds["+cluster|slots"] && !cmds["+cluster|shards"] {
+			t.Errorf("role %q grants +cluster|slots but omits +cluster|shards", role.Name)
+		}
 	}
 }

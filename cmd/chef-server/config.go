@@ -120,6 +120,16 @@ func parseOfflineValkeyCluster(policy *offlineContract) error {
 			cfg.MaxRetryBackoff = time.Duration(limit.Value) * time.Millisecond
 		}
 	}
+	for _, name := range []string{
+		"valkey_cluster_state_reload_interval",
+		"valkey_cluster_max_redirects",
+		"valkey_cluster_retry_min_backoff",
+		"valkey_cluster_retry_max_backoff",
+	} {
+		if !seen[name] {
+			return fmt.Errorf("offline contract missing required limit %q: all valkey_cluster_* limits must be set explicitly", name)
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("offline contract %w", err)
 	}
