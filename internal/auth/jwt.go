@@ -30,13 +30,6 @@ func (f KeySetSourceFunc) Fetch(ctx context.Context) (jwk.Set, error) {
 	return f(ctx)
 }
 
-// Doer is the outbound HTTP contract this package consumes; callers must pass
-// a client from internal/httpclient.New so every request carries the
-// mandatory User-Agent header.
-type Doer interface {
-	Do(req *http.Request) (*http.Response, error)
-}
-
 // HTTPJWKSSource fetches a JWKS document over HTTP(S).
 type HTTPJWKSSource struct {
 	// URL is the JWKS document endpoint (Class-B bootstrap config).
@@ -412,6 +405,10 @@ func peekProtectedHeader(raw string) (jwa.SignatureAlgorithm, string, error) {
 // subject equals it (plane-2 jwt.sub == path.sysId). All failures are typed
 // auth errors; invalid, expired, symmetric or unsigned tokens are rejected.
 func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Principal, error) {
+	return v.verify(ctx, raw, expectedSubject, nil)
+}
+
+func (v *Verifier) verify(ctx context.Context, raw, expectedSubject string, extraDenylist *RevocationDenylist) (*Principal, error) {
 	alg, kid, err := peekProtectedHeader(raw)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrToken, err)
@@ -455,7 +452,7 @@ func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Pr
 	if err != nil {
 		return nil, err
 	}
-	if v.cfg.Denylist != nil && v.cfg.Denylist.isTokenRevoked(sub, tok) {
+	if isTokenRevokedInAny(sub, tok, v.cfg.Denylist, extraDenylist) {
 		return nil, fmt.Errorf("%w", ErrTokenRevoked)
 	}
 	return &Principal{

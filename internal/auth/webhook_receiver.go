@@ -348,7 +348,10 @@ func applyLifecycleRevocation(
 	case "grant.revoked":
 		return revokeIdentifiers(denylist, ttl, payload.SubjectID, payload.GrantID, eventTime)
 	case "account.resumed":
-		cleared := denylist.UnrevokeSubjectAt(payload.SubjectID, ttl, eventTime)
+		cleared, ok := denylist.unrevokeSubjectAt(payload.SubjectID, ttl, eventTime)
+		if !ok {
+			return lifecycleRevocationResult{ok: false}
+		}
 		return lifecycleRevocationResult{action: "resumed", cleared: cleared, ok: true}
 	case "group.created", "group.updated", "group.removed":
 		return lifecycleRevocationResult{action: "acknowledged", ok: true}

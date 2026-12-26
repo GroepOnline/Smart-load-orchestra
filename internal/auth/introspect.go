@@ -21,6 +21,13 @@ const (
 	IntrospectAuthMethodPost = "client_secret_post"
 )
 
+// Doer is the outbound HTTP contract this package consumes; callers must pass
+// a client from internal/httpclient.New so every request carries the
+// mandatory User-Agent header.
+type Doer interface {
+	Do(req *http.Request) (*http.Response, error)
+}
+
 // IntrospectorConfig carries the Class-B introspection settings plus the
 // Class-C limits the caller injects; no threshold is defaulted in code.
 type IntrospectorConfig struct {
@@ -340,7 +347,9 @@ func NewIntrospectingAuthenticator(intro *Introspector, local *Verifier) (*Intro
 
 // Authenticate implements Authenticator.
 func (a *IntrospectingAuthenticator) Authenticate(ctx context.Context, r *http.Request, token string) (*Principal, error) {
+	var introDenylist *RevocationDenylist
 	if a.intro != nil {
+		introDenylist = a.intro.cfg.Denylist
 		var localDenylist *RevocationDenylist
 		if a.local != nil {
 			localDenylist = a.local.cfg.Denylist
@@ -363,7 +372,7 @@ func (a *IntrospectingAuthenticator) Authenticate(ctx context.Context, r *http.R
 	if a.local == nil {
 		return nil, fmt.Errorf("%w: no verification mechanism configured", ErrToken)
 	}
-	return a.local.Verify(ctx, token, "")
+	return a.local.verify(ctx, token, "", introDenylist)
 }
 
 // isMutating reports whether the HTTP method may change server state and must

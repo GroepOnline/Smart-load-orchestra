@@ -16,6 +16,8 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jws"
+	"github.com/lestrrat-go/jwx/v4/jwt"
 )
 
 // introspectServer is a configurable RFC 7662 test endpoint.
@@ -799,5 +801,105 @@ func TestIntrospectingAuthenticatorRejectsRevokedAccount(t *testing.T) {
 	}
 	if _, err := introWithDeny.Introspect(t.Context(), "opaque-tok"); !errors.Is(err, ErrTokenRevoked) {
 		t.Fatalf("after sid revocation (introspector denylist): err=%v; want ErrTokenRevoked", err)
+	}
+}
+
+func TestIntrospectingAuthenticatorOutageFallbackEnforcesIntrospectorDenylist(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	introDenylist := NewRevocationDenylist(16, nowFn)
+
+	jwks := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
+	// Local verifier intentionally has NO denylist; only Introspector has one.
+	local, err := NewVerifier(newSource(t, jwks.URL), VerifierConfig{
+		Issuer:             testIssuer,
+		Audience:           testAudience,
+		MaxTokenTTL:        10 * time.Minute,
+		KeyRefresh:         5 * time.Minute,
+		MinRefreshInterval: time.Second,
+		Now:                nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Introspection endpoint is down (503), triggering read-only local fallback.
+	outageSrv := newIntrospection(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	client, err := httpclient.New("test", "0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intro, err := NewIntrospector(IntrospectorConfig{
+		URL:          outageSrv.URL,
+		Client:       client,
+		Timeout:      time.Second,
+		MaxBodyBytes: 4096,
+		Denylist:     introDenylist,
+		Now:          nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := NewIntrospectingAuthenticator(intro, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mintJWT := func(sub, jti, sid string) string {
+		t.Helper()
+		b := jwt.NewBuilder().
+			Issuer(testIssuer).
+			Audience([]string{testAudience}).
+			Subject(sub).
+			JwtID(jti).
+			IssuedAt(now).
+			Expiration(now.Add(5 * time.Minute))
+		if sid != "" {
+			b = b.Claim("sid", sid)
+		}
+		tok, err := b.Build()
+		if err != nil {
+			t.Fatalf("build token: %v", err)
+		}
+		hdrs := jws.NewHeaders()
+		_ = hdrs.Set(jws.KeyIDKey, testKID)
+		signed, err := jwt.Sign(tok, jwt.WithKey(jwa.EdDSA(), testSigner, jws.WithProtectedHeaders(hdrs)))
+		if err != nil {
+			t.Fatalf("sign token: %v", err)
+		}
+		return string(signed)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/control/jobs", nil)
+	tok := mintJWT("acct_outage", "jti_outage_1", "sid_outage_1")
+
+	// Before revocation, read-only local fallback succeeds during introspection outage.
+	if p, err := auth.Authenticate(t.Context(), req, tok); err != nil || p.Subject != "acct_outage" {
+		t.Fatalf("before revocation: p=%+v err=%v", p, err)
+	}
+
+	// Subject revoked only in Introspector's denylist must be rejected on read-only outage fallback.
+	introDenylist.RevokeSubject("acct_outage", 10*time.Minute)
+	if _, err := auth.Authenticate(t.Context(), req, tok); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after subject revocation during outage: err=%v; want ErrTokenRevoked", err)
+	}
+
+	// JTI revoked only in Introspector's denylist must be rejected on read-only outage fallback.
+	introDenylist.UnrevokeSubject("acct_outage")
+	introDenylist.RevokeJTI("jti_outage_1", 10*time.Minute)
+	if _, err := auth.Authenticate(t.Context(), req, tok); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after jti revocation during outage: err=%v; want ErrTokenRevoked", err)
+	}
+
+	// SID revoked only in Introspector's denylist must be rejected on read-only outage fallback.
+	tok2 := mintJWT("acct_outage", "jti_outage_2", "sid_outage_1")
+	if p, err := auth.Authenticate(t.Context(), req, tok2); err != nil || p.Subject != "acct_outage" {
+		t.Fatalf("before sid revocation: p=%+v err=%v", p, err)
+	}
+	introDenylist.RevokeJTI("sid_outage_1", 10*time.Minute)
+	if _, err := auth.Authenticate(t.Context(), req, tok2); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("after sid revocation during outage: err=%v; want ErrTokenRevoked", err)
 	}
 }

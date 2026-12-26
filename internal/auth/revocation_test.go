@@ -774,3 +774,58 @@ func TestSanitizeWebhookLogFieldStripsControlChars(t *testing.T) {
 		t.Fatalf("sanitizeWebhookLogField = %q; want %q", got, "acct_1fake=true")
 	}
 }
+
+func TestLifecycleWebhookResumeFailsClosedWhenWatermarkAtCapacity(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	denylist := NewRevocationDenylist(1, nowFn)
+
+	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("watermark-capacity-secret-32byte"))
+	h, err := NewLifecycleWebhookHandler(LifecycleWebhookConfig{
+		Secrets:       []string{secret},
+		Denylist:      denylist,
+		RevocationTTL: 5 * time.Minute,
+		Now:           nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewLifecycleWebhookHandler: %v", err)
+	}
+
+	// Fill the 1-entry resume watermark store with a longer-lived watermark.
+	if cleared := denylist.UnrevokeSubjectAt("acct_existing", 10*time.Minute, now); cleared {
+		t.Fatal("expected cleared=false for non-revoked acct_existing")
+	}
+	// Suspend acct_target (subjects map has its own 1-entry capacity).
+	if !denylist.RevokeSubjectAt("acct_target", 5*time.Minute, now.Add(-time.Minute)) {
+		t.Fatal("expected RevokeSubjectAt for acct_target to succeed")
+	}
+
+	body := []byte(`{"event_type":"account.resumed","event_id":"evt_cap_1","subject_id":"acct_target","dispatched_at":"2026-06-01T12:00:00Z"}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1/control/webhooks/auth-lifecycle", bytes.NewReader(body))
+	req.Header = signSLOStandardWebhook(t, "msg_cap_resume_1", now.Unix(), body, secret)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when watermark store is full with longer-lived entry, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !denylist.IsRevoked("acct_target", "") {
+		t.Fatal("expected acct_target to remain revoked when resume fails closed at watermark capacity")
+	}
+
+	// Advance clock past the existing watermark's expiry (10m) and re-suspend acct_target so retry succeeds.
+	now = now.Add(11 * time.Minute)
+	if !denylist.RevokeSubjectAt("acct_target", 5*time.Minute, now.Add(-time.Minute)) {
+		t.Fatal("expected RevokeSubjectAt for acct_target after clock advance")
+	}
+	bodyRetry := []byte(`{"event_type":"account.resumed","event_id":"evt_cap_1","subject_id":"acct_target","dispatched_at":"2026-06-01T12:11:00Z"}`)
+	reqRetry := httptest.NewRequest(http.MethodPost, "/v1/control/webhooks/auth-lifecycle", bytes.NewReader(bodyRetry))
+	reqRetry.Header = signSLOStandardWebhook(t, "msg_cap_resume_1", now.Unix(), bodyRetry, secret)
+	recRetry := httptest.NewRecorder()
+	h.ServeHTTP(recRetry, reqRetry)
+	if recRetry.Code != http.StatusOK {
+		t.Fatalf("expected 200 on retry after watermark capacity freed, got %d: %s", recRetry.Code, recRetry.Body.String())
+	}
+	if denylist.IsRevoked("acct_target", "") {
+		t.Fatal("expected acct_target to be cleared on retry")
+	}
+}

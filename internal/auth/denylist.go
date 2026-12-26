@@ -132,21 +132,23 @@ func (d *RevocationDenylist) UnrevokeSubject(sub string) bool {
 // preserves a bounded resume watermark for ttl (or the cleared entry's remaining
 // lifetime) so delayed older suspensions cannot re-suspend the account.
 func (d *RevocationDenylist) UnrevokeSubjectAt(sub string, ttl time.Duration, eventAt time.Time) bool {
+	cleared, _ := d.unrevokeSubjectAt(sub, ttl, eventAt)
+	return cleared
+}
+
+func (d *RevocationDenylist) unrevokeSubjectAt(sub string, ttl time.Duration, eventAt time.Time) (cleared, ok bool) {
 	sub = strings.TrimSpace(sub)
 	if d == nil || sub == "" {
-		return false
+		return false, false
 	}
 	now := d.now()
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.pruneLocked(now)
-	entry, ok := d.subjects[sub]
-	if ok && !eventAt.IsZero() && !entry.eventAt.IsZero() && eventAt.Before(entry.eventAt) {
-		return false
-	}
-	if ok {
-		delete(d.subjects, sub)
+	entry, exists := d.subjects[sub]
+	if exists && !eventAt.IsZero() && !entry.eventAt.IsZero() && eventAt.Before(entry.eventAt) {
+		return false, true
 	}
 	if !eventAt.IsZero() {
 		watermarkExp := entry.expiresAt
@@ -155,17 +157,20 @@ func (d *RevocationDenylist) UnrevokeSubjectAt(sub string, ttl time.Duration, ev
 				watermarkExp = candidate
 			}
 		}
-		if watermarkExp.After(now) {
-			d.recordResumeWatermarkLocked(sub, watermarkExp, eventAt)
+		if watermarkExp.After(now) && !d.recordResumeWatermarkLocked(sub, watermarkExp, eventAt) {
+			return false, false
 		}
 	}
-	return ok
+	if exists {
+		delete(d.subjects, sub)
+	}
+	return exists, true
 }
 
-func (d *RevocationDenylist) recordResumeWatermarkLocked(sub string, exp, eventAt time.Time) {
+func (d *RevocationDenylist) recordResumeWatermarkLocked(sub string, exp, eventAt time.Time) bool {
 	if prev, exists := d.resumedAt[sub]; exists {
 		if eventAt.Before(prev.eventAt) {
-			return
+			return true
 		}
 		if exp.After(prev.expiresAt) {
 			prev.expiresAt = exp
@@ -174,16 +179,17 @@ func (d *RevocationDenylist) recordResumeWatermarkLocked(sub string, exp, eventA
 			prev.eventAt = eventAt
 		}
 		d.resumedAt[sub] = prev
-		return
+		return true
 	}
 	if len(d.resumedAt) >= d.maxEntries {
 		minKey, minExp, ok := earliestSubjectLocked(d.resumedAt)
 		if !ok || !exp.After(minExp) {
-			return
+			return false
 		}
 		delete(d.resumedAt, minKey)
 	}
 	d.resumedAt[sub] = subjectRevocationEntry{expiresAt: exp, eventAt: eventAt}
+	return true
 }
 
 // IsRevoked reports whether either sub or jti is actively revoked at the current time.
@@ -226,6 +232,16 @@ func (d *RevocationDenylist) isTokenRevoked(sub string, tok jwt.Token) bool {
 	if rawSID, ok := tok.Field("sid"); ok {
 		if sid, ok := rawSID.(string); ok && sid != "" {
 			return d.IsRevoked("", sid)
+		}
+	}
+	return false
+}
+
+// isTokenRevokedInAny reports whether tok is revoked in any non-nil denylist.
+func isTokenRevokedInAny(sub string, tok jwt.Token, denylists ...*RevocationDenylist) bool {
+	for _, d := range denylists {
+		if d != nil && d.isTokenRevoked(sub, tok) {
+			return true
 		}
 	}
 	return false
