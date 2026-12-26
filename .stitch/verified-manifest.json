@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "2523ba22b3a058c8613ed244745a0029e21be619",
-  "base_tree_sha": "36daaab173ad7f936cb6cc963e758110febe5c1d",
-  "diff_digest_sha256": "bc440ec4faf1a4e6958913091c922fe55acea2d13ab9222d38deb59bab6601a0",
+  "base_sha": "ff0b6200d0b086e5f1879e36116abe050f98b034",
+  "base_tree_sha": "4c667cbc1ac0c9bcebe21962fc055c92ba5eb14a",
+  "diff_digest_sha256": "07275e95087b1d59f687d49259d803f66b5e11326a20aac2de3dfd1107299c15",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "615d9b679ff4a33c3907389848216920ca2755f2e55ad2e713d61b083debd992"
+      "sha256": "ddf39d3b6ef5e6fb540bd395a36fedefe8f4849277419c552f9bfb194b9f8985"
     },
     {
       "path": "api/openapi/telemetry-v1.yaml",
@@ -275,12 +275,12 @@
     {
       "path": "internal/domain/entities.go",
       "status": "M",
-      "sha256": "ab85bc388822adadb1001ddf400a3a4036824e78774f68c44b6db7eca8add205"
+      "sha256": "743f0e09e1f8364e8b1ade2ed880f40192da5021579b7c5aca59e7d9762d90c6"
     },
     {
       "path": "internal/domain/validate_runtime.go",
       "status": "M",
-      "sha256": "74cd595ba404b2252ad8ddfd82b7e1a3f555e102f71449970859f592c1ae7aa6"
+      "sha256": "13e100ceba81b229e51ad0a8269c71c7cd8b78e2b33875bbfcf0797554d3142d"
     },
     {
       "path": "internal/httpapi/control/adapter_custom.go",
@@ -320,7 +320,7 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "151e5175713899708a6292006ae105b643ce45fdaf84d55748475d8cbfdc5ec0"
+      "sha256": "34438906230e78b718ceaba1c058bcb2464025c7eac7420fee5d6956e9cb6143"
     },
     {
       "path": "internal/httpapi/control/server.go",
@@ -335,7 +335,7 @@
     {
       "path": "internal/httpapi/control/transport_gen_test.go",
       "status": "M",
-      "sha256": "688c049f8a7e203aa82e51ee3852fad69b42afddfc0f63f4fbceff202bea3942"
+      "sha256": "3daf78c1bac509012a31c0b8ea077e19e8e807180c02068f2620c4ac141a591e"
     },
     {
       "path": "internal/httpapi/telemetry/server.gen.go",
@@ -420,13 +420,13 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "b9098181e81a8f2912dc40916ff80d0a7b854b2030856facf5c7c84cef466252"
+      "sha256": "c36cf4603056576ce51cec0cd4ad0cd664376cf9cb3f4003e3b82bd47e454509"
     }
   ],
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "615d9b679ff4a33c3907389848216920ca2755f2e55ad2e713d61b083debd992"
+      "sha256": "ddf39d3b6ef5e6fb540bd395a36fedefe8f4849277419c552f9bfb194b9f8985"
     },
     {
       "path": "api/openapi/telemetry-v1.yaml",
@@ -450,7 +450,7 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "151e5175713899708a6292006ae105b643ce45fdaf84d55748475d8cbfdc5ec0"
+      "sha256": "34438906230e78b718ceaba1c058bcb2464025c7eac7420fee5d6956e9cb6143"
     },
     {
       "path": "internal/httpapi/telemetry/server.gen.go",
