@@ -37,17 +37,16 @@ jobs:
       issues: write
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out' || github.event.workflow_run.conclusion == 'startup_failure' || github.event.workflow_run.conclusion == 'action_required' }}
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+       (github.event.workflow_run.conclusion == 'failure' ||
+        github.event.workflow_run.conclusion == 'timed_out' ||
+        github.event.workflow_run.conclusion == 'startup_failure' ||
+        github.event.workflow_run.conclusion == 'action_required'))
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPOSITORY: ${{ github.repository }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-      # Optional Sentry integration. Set SENTRY_ORG / SENTRY_PROJECT as
-      # repository variables and SENTRY_AUTH_TOKEN as a secret; the collection
-      # step skips cleanly when any of the three is empty.
-      SENTRY_ORG: ${{ vars.SENTRY_ORG }}
-      SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
-      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
     steps:
       - name: Checkout default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +65,7 @@ jobs:
       - name: Classify draft verification sentinel
         id: draft_sentinel
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_PATH: ${{ github.event_path }}
           RUN_ID: ${{ github.event.workflow_run.id }}
@@ -81,6 +81,8 @@ jobs:
 
       - name: Ensure insight label exists
         if: steps.draft_sentinel.outputs.sentinel_only != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh label create insight:auto \
             --color 5319E7 \
@@ -90,13 +92,22 @@ jobs:
       - name: Collect error events
         if: steps.draft_sentinel.outputs.sentinel_only != 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_PATH: ${{ github.event_path }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          # Optional Sentry integration. Set SENTRY_ORG / SENTRY_PROJECT as
+          # repository variables and SENTRY_AUTH_TOKEN as a secret; the collection
+          # step skips cleanly when any of the three is empty.
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: '"${RUNNER_TEMP}/bin/slo-tool" sentinel-collect'
 
       - name: Triage and sync issues
         if: steps.draft_sentinel.outputs.sentinel_only != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           args=(--repo "${REPOSITORY}" --branch "${DEFAULT_BRANCH}" --apply --label insight:auto)

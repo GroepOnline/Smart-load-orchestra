@@ -174,6 +174,22 @@ func enrichRun(ctx context.Context, cfg CollectConfig, run map[string]any, stdou
 	return jobsComplete, sentinelOnly
 }
 
+func sameRepositoryRun(run map[string]any, repo string) bool {
+	want := strings.TrimSpace(repo)
+	if run == nil || want == "" {
+		return false
+	}
+	headRepo, ok := run["head_repository"].(map[string]any)
+	if !ok || headRepo == nil {
+		return false
+	}
+	fullName, ok := headRepo["full_name"].(string)
+	if !ok {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(fullName), want)
+}
+
 func collectWorkflowEvent(ctx context.Context, cfg CollectConfig, stdout io.Writer) error {
 	apiBase := strings.TrimRight(cfg.GitHubAPIBase, "/")
 	if apiBase == "" {
@@ -187,6 +203,10 @@ func collectWorkflowEvent(ctx context.Context, cfg CollectConfig, stdout io.Writ
 	run, err := decodeJSONValue(raw)
 	if err != nil {
 		return err
+	}
+	if !sameRepositoryRun(run, cfg.Repository) {
+		_, _ = fmt.Fprintln(stdout, "external or unverified head_repository; skipping workflow insight payload")
+		return nil
 	}
 	jobsComplete, sentinelOnly := enrichRun(ctx, cfg, run, stdout)
 	if !jobsComplete || !sentinelOnly {
@@ -241,7 +261,7 @@ func collectScheduledEvents(ctx context.Context, cfg CollectConfig, stdout io.Wr
 	rawRuns, _ := parsed["workflow_runs"].([]any)
 	candidates := make([]map[string]any, 0, len(rawRuns))
 	for _, r := range rawRuns {
-		if run, ok := r.(map[string]any); ok && Failing(run["conclusion"]) {
+		if run, ok := r.(map[string]any); ok && Failing(run["conclusion"]) && sameRepositoryRun(run, cfg.Repository) {
 			candidates = append(candidates, run)
 		}
 	}
