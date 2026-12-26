@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "158c8b0c3ff3d6d3344c3d63f0b80bf198fcde8a",
-  "base_tree_sha": "013f8d6bd58e2235baddd0114b7299f44c57d7d8",
-  "diff_digest_sha256": "d0aab8437dd61d77c0c9d9eeb4577c008517f222d3e0b9030b1ba1a457696e00",
+  "base_sha": "f04f000461b5ad102c24ffa2cb20c24c7fd673a8",
+  "base_tree_sha": "bf686ade7991f7da274cee7bf038955b1a8d10d3",
+  "diff_digest_sha256": "2e0eb5b75b653c9b1818a7049e5b00caffdf82a7bab7081a0fb94a1496f566f9",
   "checks": [
     "verify-gate"
   ],
@@ -50,7 +50,7 @@
     {
       "path": "cmd/chef-cli/overview_events_test.go",
       "status": "M",
-      "sha256": "3dbe3dc7159db81357d087638a13605b6aa49e7f3ef33a2ed47f9aae5f9bff1e"
+      "sha256": "956bcb0d995a36941b9aa3fb935f88a0d66f8a7d063c77de6f8538ef51a0ad73"
     },
     {
       "path": "cmd/chef-server/config.go",
@@ -60,7 +60,7 @@
     {
       "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "31dc13aed6d1d8eded70b9e4fd44595eab3aea25a36ff449e0b1e7c6f128ada2"
+      "sha256": "7ad16e91f7a5ddb5d0dccc558b9fc9145b4aa5b57fa83c24e6998987a9e81fcb"
     },
     {
       "path": "docs/runbooks/script-flush-recovery.md",
@@ -440,17 +440,17 @@
     {
       "path": "internal/telemetryapi/ledger_test.go",
       "status": "M",
-      "sha256": "e586cd2b3231805204a4b4e2e73bbdf06622570e794b4ad2a7ead7ba4fcd73d1"
+      "sha256": "a6798f62c1476b2f714e321881f535b55060d9b68c7b9e16c69da2348364ec74"
     },
     {
       "path": "internal/telemetryapi/service.go",
       "status": "M",
-      "sha256": "c142c263e65eff611e30142a7038f70044f41c055098d55c4e441b131e69559e"
+      "sha256": "d155b862f37280f55acc39f556baf8a88b997d3f50c322d9a0172132a4315bf6"
     },
     {
       "path": "internal/telemetryapi/service_test.go",
       "status": "M",
-      "sha256": "c03fcbc248380d8780e50ab1936858fc037b878698f3f43ae5f8b1211db0c906"
+      "sha256": "9550b0eb840d5953f8d495ff685a7a1a1bb8a241c58e229d61c00bd951561362"
     },
     {
       "path": "revive.toml",
@@ -470,7 +470,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "7aee9431669669c136aea4115f91f96180b8f82b834008da06e8d0a1b594573c"
+      "sha256": "9b8a08f1ff791da92ee3ab416e07d6fdbd167f903f8840dbe1f51452cb913228"
     },
     {
       "path": "tools/check-file-budgets/main.go",
