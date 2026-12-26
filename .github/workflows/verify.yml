@@ -288,10 +288,10 @@ jobs:
               other_leases="$(find "$cache_fs/.active-jobs" -type f -name '*.lease' ! -path "${SLO_CACHE_LEASE_FILE:-}" 2>/dev/null || true)"
             fi
             if [ -n "$other_leases" ]; then
-              docker container prune -f --filter 'until=60m' || true
+              docker container prune -f --filter 'label=org.testcontainers=true' --filter 'until=60m' || true
               docker builder prune -f --filter 'until=60m' || true
             else
-              docker container prune -f || true
+              docker container prune -f --filter 'label=org.testcontainers=true' || true
               docker builder prune -f || true
             fi
           }

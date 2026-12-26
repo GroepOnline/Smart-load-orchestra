@@ -299,11 +299,11 @@ func TestVerifyDiskBudgetDefersPruneWhenSiblingLeaseActive(t *testing.T) {
 		}
 
 		// When free space is below MIN_FREE_MIB and a sibling lease is active,
-		// only stale (>60m) stopped containers may be pruned — never images/builder/volumes.
+		// only stale (>60m) stopped testcontainers may be pruned — never images/builder/volumes.
 		const siblingDocker = "#!/usr/bin/env bash\n" +
 			"echo \"$*\" >> \"$DOCKER_LOG\"\n" +
 			"if [ \"$1\" = \"info\" ]; then exit 0; fi\n" +
-			"if [ \"$*\" = \"container prune -f --filter until=60m\" ]; then echo 9100 > \"$AVAIL_STATE_FILE\"; exit 0; fi\n" +
+			"if [ \"$*\" = \"container prune -f --filter label=org.testcontainers=true --filter until=60m\" ]; then echo 9100 > \"$AVAIL_STATE_FILE\"; exit 0; fi\n" +
 			"exit 0\n"
 		resLowWithLease := runDiskBudget(t, true, statefulDF, siblingDocker)
 		if resLowWithLease.exitCode != 0 {
@@ -312,8 +312,8 @@ func TestVerifyDiskBudgetDefersPruneWhenSiblingLeaseActive(t *testing.T) {
 		if len(resLowWithLease.goCalls) != 0 {
 			t.Fatalf("go clean must not run under sibling lease, got %v", resLowWithLease.goCalls)
 		}
-		if !slices.Contains(resLowWithLease.dockerCalls, "container prune -f --filter until=60m") {
-			t.Fatalf("expected stale container prune under sibling lease, got %v", resLowWithLease.dockerCalls)
+		if !slices.Contains(resLowWithLease.dockerCalls, "container prune -f --filter label=org.testcontainers=true --filter until=60m") {
+			t.Fatalf("expected stale testcontainers prune under sibling lease, got %v", resLowWithLease.dockerCalls)
 		}
 		for _, call := range resLowWithLease.dockerCalls {
 			if strings.HasPrefix(call, "image prune") || strings.HasPrefix(call, "builder prune") || strings.HasPrefix(call, "volume prune") {
@@ -328,7 +328,7 @@ func TestVerifyDiskBudgetDefersPruneWhenSiblingLeaseActive(t *testing.T) {
 			"echo \"$*\" >> \"$DOCKER_LOG\"\n" +
 			"case \"$*\" in\n" +
 			"  info) exit 0 ;;\n" +
-			"  'container prune -f') echo 7600 > \"$AVAIL_STATE_FILE\" ;;\n" +
+			"  'container prune -f --filter label=org.testcontainers=true') echo 7600 > \"$AVAIL_STATE_FILE\" ;;\n" +
 			"  'builder prune -af') echo 9500 > \"$AVAIL_STATE_FILE\" ;;\n" +
 			"esac\n" +
 			"exit 0\n"
@@ -336,7 +336,7 @@ func TestVerifyDiskBudgetDefersPruneWhenSiblingLeaseActive(t *testing.T) {
 		if res.exitCode != 0 {
 			t.Fatalf("expected exit 0 after stage 2 Docker reclamation, got %d:\n%s", res.exitCode, res.output)
 		}
-		wantCalls := []string{"info", "container prune -f", "image prune -af", "builder prune -af"}
+		wantCalls := []string{"info", "container prune -f --filter label=org.testcontainers=true", "image prune -af", "builder prune -af"}
 		if !slices.Equal(res.dockerCalls, wantCalls) {
 			t.Fatalf("docker calls=%v, want %v (volume prune should be skipped once recovered)", res.dockerCalls, wantCalls)
 		}
@@ -356,7 +356,7 @@ func TestVerifyDiskBudgetDefersPruneWhenSiblingLeaseActive(t *testing.T) {
 		if res.exitCode == 0 {
 			t.Fatalf("expected non-zero exit on unrecoverable disk pressure, got 0:\n%s", res.output)
 		}
-		wantCalls := []string{"info", "container prune -f", "image prune -af", "builder prune -af", "volume prune -f", "system df"}
+		wantCalls := []string{"info", "container prune -f --filter label=org.testcontainers=true", "image prune -af", "builder prune -af", "volume prune -f", "system df"}
 		if !slices.Equal(res.dockerCalls, wantCalls) {
 			t.Fatalf("docker calls=%v, want %v", res.dockerCalls, wantCalls)
 		}
@@ -411,6 +411,7 @@ func TestVerifyClusterPostCleanupContract(t *testing.T) {
 
 	const wantStepName = "Prune exited testcontainers and dangling Docker state"
 	const wantIf = "always() && runner.environment == 'self-hosted'"
+	var cleanupScript string
 	for _, jobID := range []string{"verify-cluster", "verify-cluster-arm64"} {
 		steps := jobSteps(t, vJobs[jobID])
 		cleanupStep := findStep(t, steps, wantStepName)
@@ -420,7 +421,77 @@ func TestVerifyClusterPostCleanupContract(t *testing.T) {
 		if cont, _ := cleanupStep["continue-on-error"].(bool); !cont {
 			t.Errorf("%s cleanup step must set continue-on-error: true", jobID)
 		}
+		cleanupScript, _ = cleanupStep["run"].(string)
 	}
+
+	runPostClusterCleanup := func(t *testing.T, withSiblingLease bool) []string {
+		t.Helper()
+		tmp := t.TempDir()
+		cacheDir := filepath.Join(tmp, "cache")
+		if err := os.MkdirAll(filepath.Join(cacheDir, ".active-jobs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ownLease := filepath.Join(cacheDir, ".active-jobs", "1-1-verify-cluster.lease")
+		if err := os.WriteFile(ownLease, []byte("1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if withSiblingLease {
+			siblingLease := filepath.Join(cacheDir, ".active-jobs", "1-1-native-amd64.lease")
+			if err := os.WriteFile(siblingLease, []byte("1"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fakeBin := filepath.Join(tmp, "bin")
+		if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dockerLog := filepath.Join(tmp, "docker.log")
+		dockerStub := "#!/usr/bin/env bash\necho \"$*\" >> \"$DOCKER_LOG\"\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(fakeBin, "docker"), []byte(dockerStub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", cleanupScript)
+		cmd.Env = []string{
+			"PATH=" + fakeBin + ":/usr/bin:/bin",
+			"SLO_SHARED_CACHE_DIR=" + cacheDir,
+			"SLO_CACHE_LEASE_FILE=" + ownLease,
+			"DOCKER_LOG=" + dockerLog,
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("post-cluster cleanup script failed: %v\n%s", err, out)
+		}
+		raw, err := os.ReadFile(dockerLog)
+		if err != nil {
+			t.Fatalf("read docker log: %v", err)
+		}
+		return strings.Split(strings.TrimSpace(string(raw)), "\n")
+	}
+
+	t.Run("scopes-container-prune-to-testcontainers-with-sibling-lease", func(t *testing.T) {
+		t.Parallel()
+		got := runPostClusterCleanup(t, true)
+		want := []string{
+			"info",
+			"container prune -f --filter label=org.testcontainers=true --filter until=60m",
+			"builder prune -f --filter until=60m",
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("post-cluster docker calls with sibling lease=%v, want %v", got, want)
+		}
+	})
+
+	t.Run("scopes-container-prune-to-testcontainers-without-sibling-lease", func(t *testing.T) {
+		t.Parallel()
+		got := runPostClusterCleanup(t, false)
+		want := []string{
+			"info",
+			"container prune -f --filter label=org.testcontainers=true",
+			"builder prune -f",
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("post-cluster docker calls without sibling lease=%v, want %v", got, want)
+		}
+	})
 }
 
 func TestInstallToolingLintersVerifiesCachedArchives(t *testing.T) {
