@@ -362,3 +362,89 @@ func TestSnapshotEmitterSerializesConcurrentPushesAndRetries(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotEmitterTrimsEndpointWhitespace(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	emitter, err := NewSnapshotEmitter(SnapshotEmitterConfig{
+		Enabled:               true,
+		Endpoint:              "  " + srv.URL + "/v1/projects/proj-1/provider-snapshots\n",
+		Provider:              "orchestra",
+		ScopeKey:              "default",
+		Secrets:               []string{testSigningSecret("trim-endpoint-secret-32bytes!!!!")},
+		Timeout:               2 * time.Second,
+		AllowInsecureLoopback: true,
+	})
+	if err != nil {
+		t.Fatalf("new emitter with padded endpoint: %v", err)
+	}
+
+	res, err := emitter.Push(context.Background(), map[string]any{"runners": []any{}})
+	if err != nil || !res.OK || res.StatusCode != http.StatusAccepted || hits.Load() != 1 {
+		t.Fatalf("expected trimmed endpoint push to succeed with 202, got res=%+v err=%v hits=%d", res, err, hits.Load())
+	}
+}
+
+func TestSnapshotEmitterPushRespectsContextWhileWaitingForLock(t *testing.T) {
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	var requests atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) == 1 {
+			close(inFlight)
+			<-release
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	emitter, err := NewSnapshotEmitter(SnapshotEmitterConfig{
+		Enabled:               true,
+		Endpoint:              srv.URL + "/v1/projects/proj-1/provider-snapshots",
+		Provider:              "orchestra",
+		ScopeKey:              "default",
+		Secrets:               []string{testSigningSecret("ctx-wait-lock-secret-32bytes!!!!")},
+		Timeout:               2 * time.Second,
+		AllowInsecureLoopback: true,
+	})
+	if err != nil {
+		t.Fatalf("new emitter: %v", err)
+	}
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, pushErr := emitter.Push(context.Background(), map[string]any{"idx": 1})
+		firstDone <- pushErr
+	}()
+
+	<-inFlight
+
+	shortCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	res, err := emitter.Push(shortCtx, map[string]any{"idx": 2})
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(res.Err, context.DeadlineExceeded) {
+		close(release)
+		t.Fatalf("expected context.DeadlineExceeded while waiting for push gate, got res=%+v err=%v", res, err)
+	}
+	if elapsed > 500*time.Millisecond {
+		close(release)
+		t.Fatalf("expected second push to abort promptly on context deadline, took %v", elapsed)
+	}
+
+	close(release)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first push failed: %v", err)
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("canceled waiting push must not send HTTP request, got %d requests", requests.Load())
+	}
+}
