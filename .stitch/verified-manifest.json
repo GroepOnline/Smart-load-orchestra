@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "8876361ff59b4b1f0f6d592783139daafa28ad55",
   "base_tree_sha": "a1162dbc22e2635d527dea16874b25fda35e180c",
-  "diff_digest_sha256": "b7130ff1502b6ab0b943f78dfd2bc0a1c5c5991b733643b20365ccacc5e20dd8",
+  "diff_digest_sha256": "2c5d204ad1e115a199a0381f501100ee22871492ccf51764805fd77c40ae9d30",
   "checks": [
     "verify-gate"
   ],
@@ -165,7 +165,7 @@
     {
       "path": "internal/evidencepublish/events.go",
       "status": "A",
-      "sha256": "01740d3bce74fe7a0b205042164664637b39f1d643c5815e41eb64acb6d659db"
+      "sha256": "344d2111bfc220ffc97a78da62c3fda587cb9b256b9b76fded16ac7cc344eb57"
     },
     {
       "path": "internal/evidencepublish/events_test.go",
@@ -190,7 +190,7 @@
     {
       "path": "internal/nodeapi/fake_control_redis_test.go",
       "status": "M",
-      "sha256": "5d0a95ba8b563f7e43aa743528dd877b40015a7993ad606b8589b6fbe240235a"
+      "sha256": "084feb543d93ecbaa15e84da6f68d3470ce788123b21fbfaaf0035cd9ad38cce"
     },
     {
       "path": "internal/redisstore/approval_fake_test.go",
@@ -220,7 +220,7 @@
     {
       "path": "internal/redisstore/control_fake_test.go",
       "status": "M",
-      "sha256": "f5b39ab495d96f07fb56522fba473333a5ac9cadee38a65498642aadb518f05a"
+      "sha256": "0591be32b350ea2905e593fc30203839bb8e0e808c544e3a80c31d4e214c6884"
     },
     {
       "path": "internal/redisstore/control_lua.go",
@@ -385,7 +385,7 @@
     {
       "path": "internal/telemetryapi/event_hub_poller.go",
       "status": "A",
-      "sha256": "70fae5b70b0dda8035e85597ee0d215188ea05c80abcb6239c7fc580249b7df7"
+      "sha256": "4945fa5b0993eefb7b535d6da6a7f65c40b61a47157c75e78b29cb8943d9c4cc"
     },
     {
       "path": "internal/telemetryapi/event_hub_test.go",
@@ -420,7 +420,7 @@
     {
       "path": "internal/telemetryapi/stream.go",
       "status": "A",
-      "sha256": "3531832d937a4607ea7b5e46b24bfe801ee4b70e3b7fe44a1fd4410ca262bd70"
+      "sha256": "57a93ece4baddb6e4154cce011d3ec4080e9e7f598daebf66f0d63be6b9bbd31"
     },
     {
       "path": "tests/integration/control/approval_secondary_indexes_test.go",
