@@ -272,18 +272,26 @@ func (s *Service) runBulkJobAction(ctx context.Context, opts MutateOptions, acti
 		Results:    make([]BulkJobResult, 0, len(targets)),
 	}
 	for _, target := range targets {
-		item, runErr := s.applyBulkJobTarget(ctx, opts, action, target)
-		if runErr != nil {
-			sort.Slice(report.Results, func(i, j int) bool { return report.Results[i].JobID < report.Results[j].JobID })
-			return report, runErr
-		}
 		if target.found {
 			report.Matched++
+		}
+		item, runErr := s.applyBulkJobTarget(ctx, opts, action, target)
+		if runErr != nil {
+			// A storage error can leave the mutation outcome unknown. Do not
+			// claim a final job state or expose the underlying error in the report.
+			recordBulkJobResult(&report, BulkJobResult{
+				JobID:       target.id,
+				Status:      BulkJobResultFailed,
+				ErrorCode:   ErrCodeInternal,
+				ErrorDetail: "bulk job mutation outcome could not be confirmed",
+			})
+			err = runErr
+			break
 		}
 		recordBulkJobResult(&report, item)
 	}
 	sort.Slice(report.Results, func(i, j int) bool { return report.Results[i].JobID < report.Results[j].JobID })
-	return report, nil
+	return report, err
 }
 
 func (s *Service) applyBulkJobTarget(ctx context.Context, opts MutateOptions, action BulkJobAction, target bulkJobTarget) (BulkJobResult, error) {

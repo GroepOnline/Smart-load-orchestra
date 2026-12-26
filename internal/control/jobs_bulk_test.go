@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -466,12 +467,12 @@ func (f *failOnNthBeginIdempotency) Begin(ctx context.Context, tenant, key, reqH
 }
 
 func TestBulkCancelJobsPreservesPartialReportOnNonControlError(t *testing.T) {
-	injectedErr := errors.New("transient valkey connection lost")
+	errInjected := errors.New("transient valkey connection lost")
 	var fault *failOnNthBeginIdempotency
 	h := newTestControlHarness(t, func(_ *Config, deps *Dependencies) {
 		fault = &failOnNthBeginIdempotency{
 			IdempotencyStore: deps.Idempotency,
-			err:              injectedErr,
+			err:              errInjected,
 		}
 		deps.Idempotency = fault
 	})
@@ -480,27 +481,31 @@ func TestBulkCancelJobsPreservesPartialReportOnNonControlError(t *testing.T) {
 	j1 := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "part-1", "t-partial", domain.JobRunning)
 	j2 := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "part-2", "t-partial", domain.JobRunning)
 
+	j3 := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "part-3", "t-partial", domain.JobRunning)
+
 	// Arm fault after fixture setup: 1 = outer bulk op, 2 = first job cancel succeeds, 3 = second job fails.
 	fault.calls = 0
 	fault.failAt = 3
 
-	firstID := j1.ID
-	secondID := j2.ID
-	if secondID < firstID {
-		firstID, secondID = secondID, firstID
-	}
+	ids := []string{j1.ID, j2.ID, j3.ID}
+	slices.Sort(ids)
+	firstID, secondID := ids[0], ids[1]
 
 	report, err := h.svc.BulkCancelJobs(ctx, MutateOptions{IdempotencyKey: "bulk-partial-err"}, BulkJobRequest{
-		JobIDs: []string{j1.ID, j2.ID},
+		JobIDs: ids,
 	})
-	if !errors.Is(err, injectedErr) {
-		t.Fatalf("err = %v; want %v", err, injectedErr)
+	if !errors.Is(err, errInjected) {
+		t.Fatalf("err = %v; want %v", err, errInjected)
 	}
-	if report.Action != BulkJobActionCancel || report.Requested != 2 || report.Matched != 1 || report.Succeeded != 1 || len(report.Results) != 1 {
-		t.Fatalf("partial report = %+v; want 1 succeeded result preserved", report)
+	if report.Action != BulkJobActionCancel || report.Requested != 3 || report.Matched != 2 || report.Succeeded != 1 || report.Failed != 1 || len(report.Results) != 2 {
+		t.Fatalf("partial report = %+v; want one success and one failed attempt", report)
 	}
 	if report.Results[0].JobID != firstID || report.Results[0].Status != BulkJobResultSucceeded {
 		t.Fatalf("partial report result[0] = %+v; want %s succeeded", report.Results[0], firstID)
+	}
+	failed := report.Results[1]
+	if failed.JobID != secondID || failed.Status != BulkJobResultFailed || failed.ErrorCode != ErrCodeInternal || failed.State != "" || failed.ErrorDetail == "" || strings.Contains(failed.ErrorDetail, errInjected.Error()) {
+		t.Fatalf("failed attempt = %+v; want second ID and sanitized internal error", failed)
 	}
 	storedFirst, _, err := h.svc.GetJob(ctx, firstID)
 	if err != nil || storedFirst.State != domain.JobCancelled {
@@ -509,5 +514,9 @@ func TestBulkCancelJobsPreservesPartialReportOnNonControlError(t *testing.T) {
 	storedSecond, _, err := h.svc.GetJob(ctx, secondID)
 	if err != nil || storedSecond.State != domain.JobRunning {
 		t.Fatalf("second job = %+v err=%v; want running", storedSecond, err)
+	}
+	untouched, _, err := h.svc.GetJob(ctx, ids[2])
+	if err != nil || untouched.State != domain.JobRunning {
+		t.Fatalf("unattempted job = %+v err=%v; want running", untouched, err)
 	}
 }
