@@ -266,8 +266,8 @@ func TestReconcileWorkflowConcurrencyRepairsMissingAndTerminalHolders(t *testing
 
 func TestScanJobDedupeDropIfQueuedTrailingStaleAndNonFatalPruneError(t *testing.T) {
 	h := newTestControlHarness(t, func(cfg *Config, _ *Dependencies) {
-		cfg.DefaultPageLimit = 1
-		cfg.MaxPageLimit = 1
+		cfg.DefaultPageLimit = 2
+		cfg.MaxPageLimit = 2
 	})
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
@@ -292,33 +292,37 @@ func TestScanJobDedupeDropIfQueuedTrailingStaleAndNonFatalPruneError(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Inject a stale job ID lexicographically AFTER existing.ID.
-	trailingStaleID := "job_7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+	// Inject one stale job ID on the same page AFTER existing.ID and another on
+	// the following page to verify page-local pruning and early exit.
+	pageLocalStaleID := "job_7ZZZZZZZZZZZZZZZZZZZZZZZZX"
+	nextPageStaleID := "job_7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
 	h.store.mu.Lock()
-	h.store.addSetMemberLocked(h.store.jobDedupeIdx, dedupeKey, trailingStaleID)
+	h.store.addSetMemberLocked(h.store.jobDedupeIdx, dedupeKey, pageLocalStaleID)
+	h.store.addSetMemberLocked(h.store.jobDedupeIdx, dedupeKey, nextPageStaleID)
 	h.store.mu.Unlock()
 
-	// 1. Dry-run returns the existing duplicate without pruning the trailing stale entry.
+	// 1. Dry-run returns the existing duplicate without pruning any stale entries.
 	preview, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-drop-preview", TenantID: "t-dedupe", DryRun: true}, candidate)
 	if err != nil || preview.ID != existing.ID {
 		t.Fatalf("dry-run drop=(%s, %v), want %s", preview.ID, err, existing.ID)
 	}
-	if ids, _, err := h.store.ListJobDedupeIDs(ctx, "t-dedupe", "", "logical-drop-trailing", false, "", 10); err != nil || len(ids) != 2 {
-		t.Fatalf("dry-run mutated dedupe index: ids=%v err=%v, want 2", ids, err)
+	if ids, _, err := h.store.ListJobDedupeIDs(ctx, "t-dedupe", "", "logical-drop-trailing", false, "", 10); err != nil || len(ids) != 3 {
+		t.Fatalf("dry-run mutated dedupe index: ids=%v err=%v, want 3", ids, err)
 	}
 
-	// 2. Real drop-if-queued call prunes trailing stale entries after the match.
+	// 2. Real drop-if-queued call prunes page-local stale entries on the matching
+	// page and exits early without fetching or pruning subsequent pages.
 	dropped, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-drop-2", TenantID: "t-dedupe"}, candidate)
 	if err != nil || dropped.ID != existing.ID {
 		t.Fatalf("drop=(%s, %v), want %s", dropped.ID, err, existing.ID)
 	}
-	if ids, _, err := h.store.ListJobDedupeIDs(ctx, "t-dedupe", "", "logical-drop-trailing", false, "", 10); err != nil || len(ids) != 1 || ids[0] != existing.ID {
-		t.Fatalf("trailing stale dedupe entry not pruned: ids=%v err=%v, want [%s]", ids, err, existing.ID)
+	if ids, _, err := h.store.ListJobDedupeIDs(ctx, "t-dedupe", "", "logical-drop-trailing", false, "", 10); err != nil || len(ids) != 2 || ids[0] != existing.ID || ids[1] != nextPageStaleID {
+		t.Fatalf("expected page-local prune and early exit: ids=%v err=%v, want [%s %s]", ids, err, existing.ID, nextPageStaleID)
 	}
 
 	// 3. Prune failure on drop-if-queued is non-fatal: duplicate is still dropped.
 	h.store.mu.Lock()
-	h.store.addSetMemberLocked(h.store.jobDedupeIdx, dedupeKey, trailingStaleID)
+	h.store.addSetMemberLocked(h.store.jobDedupeIdx, dedupeKey, pageLocalStaleID)
 	h.store.pruneDedupeErr = errors.New("transient prune error")
 	h.store.mu.Unlock()
 	t.Cleanup(func() {
