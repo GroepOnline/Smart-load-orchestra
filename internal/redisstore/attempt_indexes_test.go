@@ -232,12 +232,12 @@ func TestLatestJobAttemptIDPropagatesPruneError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AttemptJobIndexKey: %v", err)
 	}
-	pruneErr := errors.New("injected prune failure")
+	errPrune := errors.New("injected prune failure")
 	wrapped, err := NewEntityStore(
 		&failingSecondIdxCmdablePin{
 			SlotClientProvider: env.entities.pin,
 			idxKey:             idxKey,
-			err:                pruneErr,
+			err:                errPrune,
 		},
 		env.entities.clock,
 		env.entities.writePin,
@@ -245,8 +245,8 @@ func TestLatestJobAttemptIDPropagatesPruneError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEntityStore: %v", err)
 	}
-	if _, _, err := wrapped.LatestJobAttemptID(ctx, "job_01"); !errors.Is(err, pruneErr) {
-		t.Fatalf("LatestJobAttemptID prune err=%v, want %v", err, pruneErr)
+	if _, _, err := wrapped.LatestJobAttemptID(ctx, "job_01"); !errors.Is(err, errPrune) {
+		t.Fatalf("LatestJobAttemptID prune err=%v, want %v", err, errPrune)
 	}
 }
 

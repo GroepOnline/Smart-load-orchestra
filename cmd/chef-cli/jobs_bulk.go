@@ -98,13 +98,7 @@ func hasBulkJobFlags(action string, fs *pflag.FlagSet) bool {
 			return true
 		}
 	}
-	if fs.Changed("pool-id") {
-		if action == "retry" && fs.NArg() == 1 {
-			return false
-		}
-		return true
-	}
-	return false
+	return fs.Changed("pool-id") && (action != "retry" || fs.NArg() != 1)
 }
 
 func runSingleJobAction(ctx context.Context, action string, fs *pflag.FlagSet, flags jobActionFlags, stdout io.Writer) error {

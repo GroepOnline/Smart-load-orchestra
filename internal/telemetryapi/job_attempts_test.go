@@ -266,16 +266,16 @@ func (f *failingJobLoadEntities) Load(ctx context.Context, kind domain.EntityKin
 
 func TestListJobAttemptsJobLoadStorageErrorReturnsInternalError(t *testing.T) {
 	entities := newMemEntities()
-	storeErr := errors.New("valkey connection refused")
+	errStore := errors.New("valkey connection refused")
 	svc, err := NewService(
 		Config{PageLimit: 2, MaxFilteredEventScanBatches: 16, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20},
-		Dependencies{Entities: &failingJobLoadEntities{memEntities: entities, loadErr: storeErr}, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}},
+		Dependencies{Entities: &failingJobLoadEntities{memEntities: entities, loadErr: errStore}, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = svc.ListJobAttempts(context.Background(), "job_1", nil)
-	if !errors.Is(err, storeErr) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrBadRequest) {
+	if !errors.Is(err, errStore) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrBadRequest) {
 		t.Fatalf("storage error should propagate as internal error, got %v", err)
 	}
 	h := authedHandler(t, svc)
