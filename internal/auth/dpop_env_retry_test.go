@@ -136,3 +136,80 @@ func TestNewTokenSourceFromEnvRejectsMissingDPoPKeyFile(t *testing.T) {
 		t.Fatalf("expected dpop key file error, got %v", err)
 	}
 }
+
+func TestOAuthTokenSourcePersistsDPoPNonceAcrossSuccessAndRefresh(t *testing.T) {
+	dpopKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate dpop key: %v", err)
+	}
+	var seenNonces []string
+	var call atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parsed, parseErr := jwt.ParseString(r.Header.Get("DPoP"), jwt.WithKey(jwa.ES256(), &dpopKey.PublicKey), jwt.WithValidate(false))
+		if parseErr != nil {
+			http.Error(w, "invalid dpop", http.StatusBadRequest)
+			return
+		}
+		nonce, _ := jwt.Get[string](parsed, "nonce")
+		seenNonces = append(seenNonces, nonce)
+		n := call.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch n {
+		case 1:
+			w.Header().Set("DPoP-Nonce", "nonce-from-200")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "tok-initial",
+				"token_type":   "DPoP",
+				"expires_in":   300,
+			})
+		case 2:
+			if nonce != "nonce-from-200" {
+				http.Error(w, "expected persisted 200 nonce", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("DPoP-Nonce", "nonce-rotated")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "tok-exchanged",
+				"token_type":   "DPoP",
+				"expires_in":   180,
+			})
+		default:
+			if nonce != "nonce-rotated" {
+				http.Error(w, "expected rotated nonce", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "tok-refreshed",
+				"token_type":   "DPoP",
+				"expires_in":   300,
+			})
+		}
+	}))
+	defer srv.Close()
+
+	src, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+		TokenURL:     srv.URL + "/oauth/token",
+		ClientID:     "svc-orchestra",
+		ClientSecret: "secret-123",
+		DPoPKey:      dpopKey,
+	})
+	if err != nil {
+		t.Fatalf("NewOAuthTokenSource: %v", err)
+	}
+	tok1, err := src.Token(context.Background())
+	if err != nil || tok1 != "tok-initial" {
+		t.Fatalf("initial Token: tok=%q err=%v", tok1, err)
+	}
+	exRes, err := src.ExchangeToken(context.Background(), TokenExchangeRequest{SubjectToken: "sub-tok"})
+	if err != nil || exRes.AccessToken != "tok-exchanged" {
+		t.Fatalf("ExchangeToken: res=%+v err=%v", exRes, err)
+	}
+	src.Invalidate(tok1)
+	tok2, err := src.Token(context.Background())
+	if err != nil || tok2 != "tok-refreshed" {
+		t.Fatalf("refreshed Token: tok=%q err=%v", tok2, err)
+	}
+	if len(seenNonces) != 3 || seenNonces[0] != "" || seenNonces[1] != "nonce-from-200" || seenNonces[2] != "nonce-rotated" {
+		t.Fatalf("unexpected DPoP nonce sequence: %#v", seenNonces)
+	}
+}

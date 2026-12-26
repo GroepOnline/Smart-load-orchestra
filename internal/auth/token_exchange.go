@@ -66,9 +66,10 @@ func (s *OAuthTokenSource) ExchangeToken(ctx context.Context, req TokenExchangeR
 		exchangeCtx, cancel = context.WithTimeout(ctx, s.timeout)
 		defer cancel()
 	}
-	res, nonce, err := s.doTokenExchange(exchangeCtx, req, "")
-	if err != nil && nonce != "" && s.dpopSigner != nil {
-		res, _, err = s.doTokenExchange(exchangeCtx, req, nonce)
+	nonce := s.currentDPoPNonce()
+	res, nextNonce, err := s.doTokenExchange(exchangeCtx, req, nonce)
+	if err != nil && nextNonce != "" && nextNonce != nonce && s.dpopSigner != nil {
+		res, _, err = s.doTokenExchange(exchangeCtx, req, nextNonce)
 	}
 	return res, err
 }
@@ -101,6 +102,7 @@ func (s *OAuthTokenSource) doTokenExchange(ctx context.Context, exReq TokenExcha
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
 		return TokenExchangeResult{}, "", fmt.Errorf("auth: oauth token endpoint attempted redirect (HTTP %d)", res.StatusCode)
 	}
+	s.recordDPoPNonce(res)
 	raw, err := io.ReadAll(io.LimitReader(res.Body, s.maxBodyBytes+1))
 	if err != nil {
 		return TokenExchangeResult{}, "", &redactedError{
@@ -201,9 +203,10 @@ func (s *OAuthTokenSource) redactTokenExchange(text, assertion, subjectToken, ac
 }
 
 func (s *OAuthTokenSource) exchangeToken(ctx context.Context) (string, string, time.Duration, error) {
-	tok, tokenType, expiresIn, nonce, err := s.doClientCredentialsExchange(ctx, "")
-	if err != nil && nonce != "" && s.dpopSigner != nil {
-		tok, tokenType, expiresIn, _, err = s.doClientCredentialsExchange(ctx, nonce)
+	nonce := s.currentDPoPNonce()
+	tok, tokenType, expiresIn, nextNonce, err := s.doClientCredentialsExchange(ctx, nonce)
+	if err != nil && nextNonce != "" && nextNonce != nonce && s.dpopSigner != nil {
+		tok, tokenType, expiresIn, _, err = s.doClientCredentialsExchange(ctx, nextNonce)
 	}
 	return tok, tokenType, expiresIn, err
 }
@@ -224,6 +227,7 @@ func (s *OAuthTokenSource) doClientCredentialsExchange(ctx context.Context, dpop
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
 		return "", "", 0, "", fmt.Errorf("auth: oauth token endpoint attempted redirect (HTTP %d)", res.StatusCode)
 	}
+	s.recordDPoPNonce(res)
 	raw, err := io.ReadAll(io.LimitReader(res.Body, s.maxBodyBytes+1))
 	if err != nil {
 		return "", "", 0, "", &redactedError{

@@ -166,12 +166,12 @@ type OAuthTokenSource struct {
 	rng                    io.Reader
 	staticSecrets          []string
 
-	mu              sync.Mutex
-	cachedToken     string
-	cachedTokenType string
-	refreshAt       time.Time
-	inFlight        *tokenFlight
-	recentTokens    []string
+	mu                         sync.Mutex
+	cachedToken                string
+	cachedTokenType, dpopNonce string
+	refreshAt                  time.Time
+	inFlight                   *tokenFlight
+	recentTokens               []string
 }
 
 // NewOAuthTokenSource validates cfg and constructs an OAuthTokenSource.

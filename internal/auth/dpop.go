@@ -219,6 +219,27 @@ func (s *OAuthTokenSource) attachTokenDPoPHeader(req *http.Request, dpopNonce, a
 	return nil
 }
 
+func (s *OAuthTokenSource) currentDPoPNonce() string {
+	s.mu.Lock()
+	nonce := s.dpopNonce
+	s.mu.Unlock()
+	return nonce
+}
+
+func (s *OAuthTokenSource) recordDPoPNonce(res *http.Response) string {
+	if s.dpopSigner == nil || res == nil {
+		return ""
+	}
+	nonce := strings.TrimSpace(res.Header.Get("DPoP-Nonce"))
+	if nonce == "" {
+		return ""
+	}
+	s.mu.Lock()
+	s.dpopNonce = nonce
+	s.mu.Unlock()
+	return nonce
+}
+
 func extractDPoPNonceChallenge(res *http.Response, errCode string) (string, bool) {
 	if errCode != "use_dpop_nonce" {
 		return "", false
