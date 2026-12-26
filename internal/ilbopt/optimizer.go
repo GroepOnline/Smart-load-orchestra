@@ -3,8 +3,10 @@ package ilbopt
 import (
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
+	"reflect"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
@@ -20,6 +22,8 @@ const (
 // Evaluation holds the simulation, scenario, violation, and objective score
 // results for a single policy evaluation.
 type Evaluation struct {
+	Policy         ilb.PolicyConfig
+	Objective      ObjectiveConfig
 	Suite          ilbsim.SuiteResult
 	Scenarios      []ilbsim.ScenarioResult
 	ObjectiveScore float64
@@ -73,8 +77,8 @@ func (c Config) Validate() error {
 	if c.Iterations < 0 {
 		return fmt.Errorf("iterations must be >= 0, got %d", c.Iterations)
 	}
-	if c.StepScale <= 0 || math.IsNaN(c.StepScale) || math.IsInf(c.StepScale, 0) {
-		return fmt.Errorf("step_scale must be finite and > 0, got %v", c.StepScale)
+	if c.StepScale <= 0 || c.StepScale > 1 || math.IsNaN(c.StepScale) || math.IsInf(c.StepScale, 0) {
+		return fmt.Errorf("step_scale must be finite and in (0, 1], got %v", c.StepScale)
 	}
 	if c.MinImprovement < 0 || math.IsNaN(c.MinImprovement) || math.IsInf(c.MinImprovement, 0) {
 		return fmt.Errorf("min_improvement must be finite and >= 0, got %v", c.MinImprovement)
@@ -126,6 +130,8 @@ func Evaluate(pol ilb.PolicyConfig, obj ObjectiveConfig) (Evaluation, error) {
 	violations = append(violations, ilbsim.CheckSuite(suite)...)
 	violations = append(violations, scenarioViolations(scenarios)...)
 	return Evaluation{
+		Policy:         ClonePolicy(pol),
+		Objective:      obj,
 		Suite:          suite,
 		Scenarios:      scenarios,
 		ObjectiveScore: ScoreWithConfig(MetricsFromSuite(suite), obj),
@@ -133,10 +139,46 @@ func Evaluate(pol ilb.PolicyConfig, obj ObjectiveConfig) (Evaluation, error) {
 	}, nil
 }
 
+func policiesEqual(a, b ilb.PolicyConfig) bool {
+	if !maps.Equal(a.SourceClassCaps, b.SourceClassCaps) {
+		return false
+	}
+	a.SourceClassCaps = nil
+	b.SourceClassCaps = nil
+	return reflect.DeepEqual(a, b)
+}
+
+func validatePrecomputedBaseline(initial ilb.PolicyConfig, cfg Config, eval Evaluation) (Evaluation, error) {
+	if len(eval.Suite.Seeds) != ilbsim.SeedCount {
+		return Evaluation{}, fmt.Errorf("precomputed baseline has %d seed(s), want %d", len(eval.Suite.Seeds), ilbsim.SeedCount)
+	}
+	if len(eval.Scenarios) == 0 {
+		return Evaluation{}, fmt.Errorf("precomputed baseline has no scenario results")
+	}
+	if !policiesEqual(eval.Policy, initial) {
+		return Evaluation{}, fmt.Errorf("precomputed baseline policy does not match initial policy")
+	}
+	if eval.Objective != cfg.Objective {
+		return Evaluation{}, fmt.Errorf("precomputed baseline objective does not match optimizer objective")
+	}
+	eval.ObjectiveScore = ScoreWithConfig(MetricsFromSuite(eval.Suite), cfg.Objective)
+	if len(eval.Violations) == 0 {
+		var violations []string
+		violations = append(violations, ilbsim.CheckSuite(eval.Suite)...)
+		violations = append(violations, scenarioViolations(eval.Scenarios)...)
+		eval.Violations = violations
+	}
+	return eval, nil
+}
+
 func resolveBaseline(initial ilb.PolicyConfig, cfg Config) (Evaluation, error) {
 	var eval Evaluation
 	if cfg.Baseline != nil {
-		eval = *cfg.Baseline
+		var err error
+		eval, err = validatePrecomputedBaseline(initial, cfg, *cfg.Baseline)
+		if err != nil {
+			return Evaluation{}, err
+		}
 	} else {
 		var err error
 		eval, err = Evaluate(initial, cfg.Objective)

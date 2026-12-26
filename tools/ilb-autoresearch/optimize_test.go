@@ -83,6 +83,7 @@ func TestRunOptimizeEndToEndLedgerReusableAsBaselineAndBestPolicyArtifact(t *tes
 	if len(lines) != 7 {
 		t.Fatalf("got %d ledger lines, want 7 (baseline + 6 iterations)", len(lines))
 	}
+	var lastRec LedgerRecord
 	for i, line := range lines {
 		var rec LedgerRecord
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
@@ -103,11 +104,19 @@ func TestRunOptimizeEndToEndLedgerReusableAsBaselineAndBestPolicyArtifact(t *tes
 		if rec.Simulation.Objective == nil || rec.Simulation.Objective.Scaling.RefMeanLatencyMs != 80 {
 			t.Fatalf("line %d missing or wrong persisted objective config: %+v", i, rec.Simulation.Objective)
 		}
+		lastRec = rec
+	}
+	if lastRec.Optimization.Decision != ilbopt.DecisionRevert {
+		t.Fatalf("expected final iteration to be reverted to exercise trailing-revert baseline selection, got %+v", lastRec.Optimization)
 	}
 
 	// Optimize ledger must be directly reusable as --baseline even when last line is reverted.
-	if _, err := loadBaseline(ledgerPath); err != nil {
+	baseRec, err := loadBaseline(ledgerPath)
+	if err != nil {
 		t.Fatalf("loadBaseline on optimize ledger failed: %v", err)
+	}
+	if baseRec.Optimization != nil && baseRec.Optimization.Decision == ilbopt.DecisionRevert {
+		t.Fatalf("loadBaseline selected a reverted candidate: %+v", baseRec.Optimization)
 	}
 
 	bestPol, _, err := loadPolicy(outPath)
@@ -116,6 +125,28 @@ func TestRunOptimizeEndToEndLedgerReusableAsBaselineAndBestPolicyArtifact(t *tes
 	}
 	if err := bestPol.Validate(); err != nil {
 		t.Fatalf("best policy failed Validate: %v", err)
+	}
+	bestDigest, err := policyDigest(bestPol)
+	if err != nil {
+		t.Fatalf("policyDigest failed: %v", err)
+	}
+	if baseRec.PolicyDigest != bestDigest {
+		t.Fatalf("loadBaseline digest=%s does not match best policy digest=%s", baseRec.PolicyDigest, bestDigest)
+	}
+
+	// End-to-end verification: --policy best --baseline optimize.jsonl must pass
+	// without --allow-digest-drift even when trailing iterations were reverted.
+	var evalStdout, evalStderr bytes.Buffer
+	evalCfg, err := parseFlags([]string{
+		"--policy", outPath,
+		"--baseline", ledgerPath,
+		"--ref-mean-latency-ms", "80",
+	}, &evalStderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	if err := runWithDeps(evalCfg, &evalStdout, &evalStderr, stubDeps(100000, 70000, 500)); err != nil {
+		t.Fatalf("end-to-end --policy best --baseline optimize.jsonl failed: %v", err)
 	}
 }
 

@@ -271,8 +271,11 @@ func tunableParams() []paramMutator {
 // Mutate perturbs 1 to 3 tunable policy parameters deterministically within
 // bounds using rng and returns the mutated policy and a summary of changes.
 func Mutate(base ilb.PolicyConfig, rng *rand.Rand, bounds SearchBounds, stepScale float64) (ilb.PolicyConfig, string, error) {
-	if stepScale <= 0 || math.IsNaN(stepScale) || math.IsInf(stepScale, 0) {
-		stepScale = 0.25
+	if stepScale <= 0 || stepScale > 1 || math.IsNaN(stepScale) || math.IsInf(stepScale, 0) {
+		return ilb.PolicyConfig{}, "", fmt.Errorf("step_scale must be finite and in (0, 1], got %v", stepScale)
+	}
+	if err := bounds.Validate(); err != nil {
+		return ilb.PolicyConfig{}, "", fmt.Errorf("invalid search bounds: %w", err)
 	}
 	cand := ClonePolicy(base)
 	params := tunableParams()
@@ -284,6 +287,9 @@ func Mutate(base ilb.PolicyConfig, rng *rand.Rand, bounds SearchBounds, stepScal
 	}
 	if err := cand.Validate(); err != nil {
 		return ilb.PolicyConfig{}, "", fmt.Errorf("mutated policy invalid: %w", err)
+	}
+	if err := bounds.ValidatePolicy(cand); err != nil {
+		return ilb.PolicyConfig{}, "", fmt.Errorf("mutated policy outside search bounds: %w", err)
 	}
 	return cand, strings.Join(changes, ","), nil
 }
@@ -301,7 +307,14 @@ func perturbFloat(current float64, r FloatRange, rng *rand.Rand, scale float64) 
 	if next > r.Max {
 		next = r.Max
 	}
-	return math.Round(next*10_000) / 10_000
+	next = math.Round(next*10_000) / 10_000
+	if next < r.Min {
+		next = r.Min
+	}
+	if next > r.Max {
+		next = r.Max
+	}
+	return next
 }
 
 func perturbInt64(current int64, r Int64Range, rng *rand.Rand, scale float64) int64 {

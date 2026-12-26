@@ -1,9 +1,11 @@
 package ilbopt_test
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"math/rand/v2"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -98,6 +100,26 @@ func TestLoadAndParseConfig(t *testing.T) {
 	if _, err := ilbopt.ParseConfig([]byte(`{"schema_version": 1}{}`)); err == nil {
 		t.Fatal("expected error for trailing data")
 	}
+
+	// Config.Validate must enforce step_scale in (0, 1] matching CLI flags.
+	rawDefault, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read default config failed: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(rawDefault, &doc); err != nil {
+		t.Fatalf("unmarshal default config failed: %v", err)
+	}
+	for _, badScale := range []float64{0, -0.25, 1.5} {
+		doc["step_scale"] = badScale
+		encoded, mErr := json.Marshal(doc)
+		if mErr != nil {
+			t.Fatalf("marshal config failed: %v", mErr)
+		}
+		if _, pErr := ilbopt.ParseConfig(encoded); pErr == nil {
+			t.Fatalf("expected ParseConfig to reject step_scale=%v", badScale)
+		}
+	}
 }
 
 func TestMutateRespectsBoundsAndPreservesSafetyLimits(t *testing.T) {
@@ -145,6 +167,54 @@ func TestMutateRespectsBoundsAndPreservesSafetyLimits(t *testing.T) {
 		if cand.PeakDecay < cand.EWMADecay {
 			t.Fatalf("mutation violated peak_decay >= ewma_decay from equal base: %v < %v", cand.PeakDecay, cand.EWMADecay)
 		}
+	}
+
+	// Mutate must reject invalid stepScale values rather than silently falling back.
+	for _, badScale := range []float64{0, -0.1, 1.5, math.NaN(), math.Inf(1)} {
+		if _, _, err := ilbopt.Mutate(base, rng, bounds, badScale); err == nil {
+			t.Fatalf("expected Mutate to reject invalid stepScale=%v", badScale)
+		}
+	}
+}
+
+func TestMutateAndOptimizeNon1e4BoundsStayWithinBounds(t *testing.T) {
+	bounds := ilbopt.DefaultSearchBounds()
+	bounds.EWMADecay = ilbopt.FloatRange{Min: 0.12341, Max: 0.12346}
+	bounds.PeakDecay = ilbopt.FloatRange{Min: 0.12346, Max: 0.98764}
+	bounds.UCB1Mu = ilbopt.FloatRange{Min: 0.12341, Max: 0.12346}
+	bounds.TierHysteresis = ilbopt.FloatRange{Min: 0.00001, Max: 0.00004}
+
+	base := ilbsim.DefaultPolicy()
+	base.EWMADecay = 0.12344
+	base.PeakDecay = 0.98762
+	base.UCB1Mu = 0.12344
+	base.TierHysteresis = 0.00002
+
+	var key [32]byte
+	key[0] = 99
+	rng := rand.New(rand.NewChaCha8(key))
+
+	for i := range 200 {
+		cand, _, err := ilbopt.Mutate(base, rng, bounds, 1.0)
+		if err != nil {
+			t.Fatalf("iteration %d Mutate failed: %v", i, err)
+		}
+		if err := bounds.ValidatePolicy(cand); err != nil {
+			t.Fatalf("iteration %d candidate escaped non-1e-4 bounds: %v", i, err)
+		}
+	}
+
+	cfg := ilbopt.DefaultConfig()
+	cfg.Iterations = 3
+	cfg.Seed = 7
+	cfg.StepScale = 1.0
+	cfg.Bounds = bounds
+	res, err := ilbopt.Optimize(base, cfg)
+	if err != nil {
+		t.Fatalf("Optimize with non-1e-4 bounds failed: %v", err)
+	}
+	if err := bounds.ValidatePolicy(res.Best.Policy); err != nil {
+		t.Fatalf("best policy escaped non-1e-4 bounds: %v", err)
 	}
 }
 
@@ -278,4 +348,84 @@ func TestOptimizeValidationErrors(t *testing.T) {
 	if _, err := ilbopt.Optimize(ilbsim.DefaultPolicy(), badScale); err == nil {
 		t.Fatal("expected error for zero step scale")
 	}
+
+	tooLargeScale := ilbopt.DefaultConfig()
+	tooLargeScale.StepScale = 1.5
+	if _, err := ilbopt.Optimize(ilbsim.DefaultPolicy(), tooLargeScale); err == nil {
+		t.Fatal("expected error for step scale > 1")
+	}
+}
+
+func TestOptimizeRejectsInvalidOrMismatchedPrecomputedBaseline(t *testing.T) {
+	initial := ilbsim.DefaultPolicy()
+	cfg := ilbopt.DefaultConfig()
+	cfg.Iterations = 0
+
+	t.Run("empty_baseline_rejected", func(t *testing.T) {
+		c := cfg
+		empty := ilbopt.Evaluation{}
+		c.Baseline = &empty
+		if _, err := ilbopt.Optimize(initial, c); err == nil {
+			t.Fatal("expected Optimize to reject empty precomputed baseline")
+		}
+	})
+
+	t.Run("different_policy_baseline_rejected", func(t *testing.T) {
+		other := initial
+		other.UCB1Mu += 0.1
+		otherEval, err := ilbopt.Evaluate(other, cfg.Objective)
+		if err != nil {
+			t.Fatalf("Evaluate failed: %v", err)
+		}
+		c := cfg
+		c.Baseline = &otherEval
+		if _, err := ilbopt.Optimize(initial, c); err == nil {
+			t.Fatal("expected Optimize to reject precomputed baseline from different policy")
+		}
+	})
+
+	t.Run("different_objective_baseline_rejected", func(t *testing.T) {
+		otherObj := cfg.Objective
+		otherObj.Scaling.RefMeanLatencyMs = 50
+		otherEval, err := ilbopt.Evaluate(initial, otherObj)
+		if err != nil {
+			t.Fatalf("Evaluate failed: %v", err)
+		}
+		c := cfg
+		c.Baseline = &otherEval
+		if _, err := ilbopt.Optimize(initial, c); err == nil {
+			t.Fatal("expected Optimize to reject precomputed baseline from different objective")
+		}
+	})
+
+	t.Run("missing_scenarios_baseline_rejected", func(t *testing.T) {
+		baseEval, err := ilbopt.Evaluate(initial, cfg.Objective)
+		if err != nil {
+			t.Fatalf("Evaluate failed: %v", err)
+		}
+		baseEval.Scenarios = nil
+		c := cfg
+		c.Baseline = &baseEval
+		if _, err := ilbopt.Optimize(initial, c); err == nil {
+			t.Fatal("expected Optimize to reject precomputed baseline without scenarios")
+		}
+	})
+
+	t.Run("tampered_score_recomputed", func(t *testing.T) {
+		baseEval, err := ilbopt.Evaluate(initial, cfg.Objective)
+		if err != nil {
+			t.Fatalf("Evaluate failed: %v", err)
+		}
+		expected := baseEval.ObjectiveScore
+		baseEval.ObjectiveScore = 0
+		c := cfg
+		c.Baseline = &baseEval
+		res, err := ilbopt.Optimize(initial, c)
+		if err != nil {
+			t.Fatalf("Optimize with recomputable baseline failed: %v", err)
+		}
+		if res.Baseline.ObjectiveScore != expected {
+			t.Fatalf("got baseline score %v, want recomputed %v", res.Baseline.ObjectiveScore, expected)
+		}
+	})
 }
