@@ -159,6 +159,30 @@ func (t *transport) tryAttachFromRing(
 	return sub, lastID, true, true
 }
 
+func (t *transport) scanCatchUpPage(ctx context.Context, lastID string, onReadErr func()) (rawEventPage, bool) {
+	if ctx.Err() != nil {
+		return rawEventPage{}, false
+	}
+	page, err := t.svc.scanRawEvents(ctx, lastID)
+	if err != nil {
+		if ctx.Err() == nil && onReadErr != nil {
+			onReadErr()
+		}
+		return rawEventPage{}, false
+	}
+	return page, true
+}
+
+func (t *transport) advanceStalledCatchUpCursor(scanStart, lastID string) string {
+	if lastID != scanStart {
+		return lastID
+	}
+	if oldest := t.hub.oldestRingEventID(); oldest != "" && compareEventIDs(lastID, oldest) < 0 {
+		return oldest
+	}
+	return lastID
+}
+
 func (t *transport) catchUpAndAttach(
 	ctx context.Context,
 	cursor string,
@@ -175,15 +199,9 @@ func (t *transport) catchUpAndAttach(
 	coversPrefix := cursor == ""
 	attachAttempts := 0
 	for {
-		if ctx.Err() != nil {
-			return nil, lastID, false
-		}
 		scanStart := lastID
-		page, err := t.svc.scanRawEvents(ctx, lastID)
-		if err != nil {
-			if ctx.Err() == nil && onReadErr != nil {
-				onReadErr()
-			}
+		page, ok := t.scanCatchUpPage(ctx, lastID, onReadErr)
+		if !ok {
 			return nil, lastID, false
 		}
 		if len(page.Items) > 0 {
@@ -192,6 +210,7 @@ func (t *transport) catchUpAndAttach(
 			if wasTruncated {
 				coversPrefix = false
 			}
+			var err error
 			lastID, err = writeBatch(page.Items, lastID)
 			if err != nil {
 				return nil, lastID, false
@@ -210,11 +229,7 @@ func (t *transport) catchUpAndAttach(
 			if attachAttempts >= maxCatchUpAttachAttempts {
 				return nil, lastID, false
 			}
-			if lastID == scanStart {
-				if oldest := t.hub.oldestRingEventID(); oldest != "" && compareEventIDs(lastID, oldest) < 0 {
-					lastID = oldest
-				}
-			}
+			lastID = t.advanceStalledCatchUpCursor(scanStart, lastID)
 			continue
 		}
 		lastID, err = writeBatch(bridge, lastID)

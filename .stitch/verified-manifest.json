@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "f04f000461b5ad102c24ffa2cb20c24c7fd673a8",
   "base_tree_sha": "bf686ade7991f7da274cee7bf038955b1a8d10d3",
-  "diff_digest_sha256": "338dd541739abb776de8a2e160432cbe8047f9c623a6a4e412420fc8cc8f9f2d",
+  "diff_digest_sha256": "0a64edad127e89393505ab15630df8c82f442f3af18cb3815b7e5fa8caa7bf0f",
   "checks": [
     "verify-gate"
   ],
@@ -80,7 +80,7 @@
     {
       "path": "internal/telemetryapi/stream.go",
       "status": "A",
-      "sha256": "39ba4a281c47c1b0fe313453b3e8c57f4d1b919a3b8a1390310a4d515b4d7526"
+      "sha256": "949417798cb291ac7b32cbf5bc9d1ffc48287d60d97ce63603480e26cd6827bc"
     },
     {
       "path": "tests/integration/node/runtime_test.go",
