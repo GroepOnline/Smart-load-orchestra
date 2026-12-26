@@ -34,12 +34,23 @@ type PreparedCommand struct {
 	Cleanup                 func() error
 }
 
-func cleanupPreparedCommand(cleanup func() error, runErr *error) {
+func cleanupPreparedCommand(cleanup func() error, completed *bool, onError func(error), errRun *error) {
 	if cleanup == nil {
 		return
 	}
-	if err := cleanup(); err != nil && *runErr == nil {
-		*runErr = fmt.Errorf("runtime: cleanup execution workspace: %w", err)
+	err := cleanup()
+	if err == nil {
+		return
+	}
+	errCleanup := fmt.Errorf("runtime: cleanup execution workspace: %w", err)
+	if onError != nil {
+		onError(errCleanup)
+	}
+	if completed != nil && *completed {
+		return
+	}
+	if errRun != nil && *errRun == nil {
+		*errRun = errCleanup
 	}
 }
 
@@ -154,6 +165,19 @@ func validateImpactForLocalExecution(impact domain.JobImpact) error {
 	return nil
 }
 
+func appendModCacheRWFlag(existing string) string {
+	tokens := strings.Fields(existing)
+	for _, tok := range tokens {
+		if tok == "-modcacherw" || tok == "--modcacherw" || tok == "-modcacherw=true" || tok == "--modcacherw=true" {
+			return strings.TrimSpace(existing)
+		}
+	}
+	if len(tokens) == 0 {
+		return "-modcacherw"
+	}
+	return strings.TrimSpace(existing) + " -modcacherw"
+}
+
 func executableEnv(workspace string, allow []string) ([]string, error) {
 	home := filepath.Join(workspace, "home")
 	cache := filepath.Join(workspace, "cache")
@@ -165,16 +189,24 @@ func executableEnv(workspace string, allow []string) ([]string, error) {
 		}
 	}
 	env := make([]string, 0, len(allow)+9)
+	var goflags string
 	for _, name := range allow {
-		if value, ok := os.LookupEnv(name); ok {
-			env = append(env, name+"="+value)
+		value, ok := os.LookupEnv(name)
+		if !ok {
+			continue
 		}
+		if name == "GOFLAGS" {
+			goflags = value
+			continue
+		}
+		env = append(env, name+"="+value)
 	}
 	env = append(env,
 		"HOME="+home,
 		"XDG_CACHE_HOME="+cache,
 		"GOCACHE="+filepath.Join(cache, "go-build"),
 		"GOMODCACHE="+filepath.Join(cache, "go-mod"),
+		"GOFLAGS="+appendModCacheRWFlag(goflags),
 		"TMPDIR="+tmp,
 		"CHEF_ARTIFACT_DIR="+artifacts,
 		"GIT_TERMINAL_PROMPT=0",
