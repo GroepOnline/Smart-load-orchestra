@@ -116,6 +116,7 @@
     },
     "headers": {
       "type": "object",
+      "description": "Static custom HTTP headers sent with each delivery. Server-side validation enforces a combined maximum of 16 headers and 8192 total bytes across headers and secret_headers (including resolved secret values at delivery time), with case-insensitive unique names and no reserved headers.",
       "maxProperties": 16,
       "additionalProperties": {
         "type": "string"
@@ -123,6 +124,7 @@
     },
     "secret_headers": {
       "type": "object",
+      "description": "Custom HTTP headers whose values are resolved at delivery time from SecretRef identifiers. Server-side validation enforces a combined maximum of 16 headers and 8192 total bytes across headers and secret_headers (including resolved secret values at delivery time), with case-insensitive unique names and no reserved headers.",
       "maxProperties": 16,
       "additionalProperties": {
         "type": "string",

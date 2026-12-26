@@ -287,6 +287,18 @@ func TestWebhookDestinationValidateAuthAndHeaders(t *testing.T) {
 				d.Headers = map[string]string{"X Bad Header": "v"}
 			},
 		},
+		{
+			name: "reserved_transfer_encoding_header",
+			mutate: func(d *domain.WebhookDestination) {
+				d.Headers = map[string]string{"Transfer-Encoding": "chunked"}
+			},
+		},
+		{
+			name: "reserved_trailer_header",
+			mutate: func(d *domain.WebhookDestination) {
+				d.SecretHeaders = map[string]string{"Trailer": "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW"}
+			},
+		},
 	}
 
 	for _, tc := range invalidCases {

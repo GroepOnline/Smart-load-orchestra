@@ -2545,16 +2545,20 @@ type WebhookDestination struct {
 		TokenRef               *string                                       `json:"token_ref,omitempty"`
 		TokenUrl               *string                                       `json:"token_url,omitempty"`
 	} `json:"auth,omitempty"`
-	CreatedAt     time.Time                       `json:"created_at"`
-	Endpoint      string                          `json:"endpoint"`
-	EventTypes    []string                        `json:"event_types"`
+	CreatedAt  time.Time `json:"created_at"`
+	Endpoint   string    `json:"endpoint"`
+	EventTypes []string  `json:"event_types"`
+
+	// Headers Static custom HTTP headers sent with each delivery. Server-side validation enforces a combined maximum of 16 headers and 8192 total bytes across headers and secret_headers (including resolved secret values at delivery time), with case-insensitive unique names and no reserved headers.
 	Headers       *map[string]string              `json:"headers,omitempty"`
 	Id            string                          `json:"id"`
 	Revision      int                             `json:"revision"`
 	SchemaVersion WebhookDestinationSchemaVersion `json:"schema_version"`
-	SecretHeaders *map[string]string              `json:"secret_headers,omitempty"`
-	SecretRefs    []string                        `json:"secret_refs"`
-	UpdatedAt     time.Time                       `json:"updated_at"`
+
+	// SecretHeaders Custom HTTP headers whose values are resolved at delivery time from SecretRef identifiers. Server-side validation enforces a combined maximum of 16 headers and 8192 total bytes across headers and secret_headers (including resolved secret values at delivery time), with case-insensitive unique names and no reserved headers.
+	SecretHeaders *map[string]string `json:"secret_headers,omitempty"`
+	SecretRefs    []string           `json:"secret_refs"`
+	UpdatedAt     time.Time          `json:"updated_at"`
 }
 
 // WebhookDestinationAuthClientSecretAuthMethod defines model for WebhookDestination.Auth.ClientSecretAuthMethod.

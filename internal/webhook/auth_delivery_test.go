@@ -854,3 +854,389 @@ func TestReadRedactedResponseSnippetUTF8RuneBoundary(t *testing.T) {
 		}
 	})
 }
+
+func TestStaticBearerRejectsCRLFAndNUL(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		token string
+	}{
+		{name: "cr", token: "tok\rinjected"},
+		{name: "lf", token: "tok\ninjected"},
+		{name: "crlf", token: "tok\r\nX-Injected: 1"},
+		{name: "nul", token: "tok\x00injected"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var hits atomic.Int32
+			hookSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer hookSrv.Close()
+
+			secrets := map[string]string{
+				"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV": testSecret,
+				"sec_01ARZ3NDEKTSV4RRFFQ69G5FAW": tc.token,
+			}
+			resolve := func(_ context.Context, refs []string) ([]string, error) {
+				out := make([]string, len(refs))
+				for i, ref := range refs {
+					out[i] = secrets[ref]
+				}
+				return out, nil
+			}
+			disp, err := NewSubscriptionDispatcherWithClient(hookSrv.Client(), resolve, &fakeSlotProvider{}, testDLQWritePin, time.Now)
+			if err != nil {
+				t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+			}
+			res, dlqErr := disp.DeliverWithRetries(context.Background(), "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV", Delivery{
+				ID:         "evt_01ARZ3NDEKTSV4RRFFQ69G5FE1",
+				Revision:   1,
+				Endpoint:   hookSrv.URL + "/events",
+				EventType:  "job.completed",
+				Payload:    []byte(`{"ok":true}`),
+				SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+				Auth: &domain.WebhookAuth{
+					Mode:     domain.WebhookAuthModeStaticBearer,
+					TokenRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+				},
+			}, 2)
+			if dlqErr != nil || res.OK || res.Retryable || res.DeadLettered {
+				t.Fatalf("DeliverWithRetries = (%+v, %v), want permanent failure without DLQ", res, dlqErr)
+			}
+			if hits.Load() != 0 {
+				t.Fatalf("expected 0 outbound HTTP calls, got %d", hits.Load())
+			}
+			if res.Err == nil || strings.Contains(res.Err.Error(), "injected") {
+				t.Fatalf("expected redacted non-nil error, got %v", res.Err)
+			}
+		})
+	}
+}
+
+func TestOAuthTokenSourceCacheSingleFlightAndEviction(t *testing.T) {
+	t.Parallel()
+
+	var tokenCalls atomic.Int32
+	tokenSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		tokenCalls.Add(1)
+		time.Sleep(25 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "single-flight-tok",
+			"token_type":   "Bearer",
+			"expires_in":   300,
+		})
+	}))
+	defer tokenSrv.Close()
+
+	hookSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hookSrv.Close()
+
+	secrets := map[string]string{
+		"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV": testSecret,
+		"sec_01ARZ3NDEKTSV4RRFFQ69G5FAW": "client-secret-value",
+	}
+	resolve := func(_ context.Context, refs []string) ([]string, error) {
+		out := make([]string, len(refs))
+		for i, ref := range refs {
+			out[i] = secrets[ref]
+		}
+		return out, nil
+	}
+
+	disp, err := NewSubscriptionDispatcherWithClient(
+		hookSrv.Client(),
+		resolve,
+		&fakeSlotProvider{},
+		testDLQWritePin,
+		time.Now,
+		WithTokenClient(tokenSrv.Client()),
+		WithTokenSourceCacheSize(2),
+	)
+	if err != nil {
+		t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+	}
+
+	del := Delivery{
+		ID:         "evt_01ARZ3NDEKTSV4RRFFQ69G5FF1",
+		Revision:   1,
+		Endpoint:   hookSrv.URL + "/events",
+		EventType:  "job.completed",
+		Payload:    []byte(`{"ok":true}`),
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+		Auth: &domain.WebhookAuth{
+			Mode:            domain.WebhookAuthModeClientCredentials,
+			TokenURL:        tokenSrv.URL + "/oauth/token",
+			ClientID:        "orch-relay",
+			ClientSecretRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+		},
+	}
+
+	// Concurrent first deliveries for the same subscription share one TokenSource
+	// and perform only a single POST /oauth/token exchange.
+	const workers = 6
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			res, dlqErr := disp.DeliverWithRetries(context.Background(), "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1", del, 1)
+			if dlqErr != nil || !res.OK {
+				errs <- errors.New("delivery failed")
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent delivery error: %v", err)
+	}
+	if got := tokenCalls.Load(); got != 1 {
+		t.Fatalf("tokenCalls = %d, want 1 across concurrent first deliveries", got)
+	}
+
+	// Inserting a 3rd distinct subscription evicts the least-recently-used entry.
+	for _, subID := range []string{"sub_01ARZ3NDEKTSV4RRFFQ69G5FA2", "sub_01ARZ3NDEKTSV4RRFFQ69G5FA3"} {
+		res, dlqErr := disp.DeliverWithRetries(context.Background(), subID, del, 1)
+		if dlqErr != nil || !res.OK {
+			t.Fatalf("DeliverWithRetries(%s) = (%+v, %v), want OK", subID, res, dlqErr)
+		}
+	}
+	disp.tokenMu.Lock()
+	cacheLen := len(disp.tokenSources)
+	_, hasOldest := disp.tokenSources["sub_01ARZ3NDEKTSV4RRFFQ69G5FA1"]
+	disp.tokenMu.Unlock()
+	if cacheLen != 2 {
+		t.Fatalf("tokenSources len = %d, want 2 (bounded cache)", cacheLen)
+	}
+	if hasOldest {
+		t.Fatalf("expected LRU subscription sub_01ARZ3NDEKTSV4RRFFQ69G5FA1 to be evicted")
+	}
+}
+
+func TestOAuthAttemptBoundedBySingleTimeout(t *testing.T) {
+	t.Parallel()
+
+	tokenSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(60 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "tok-slow",
+			"token_type":   "Bearer",
+			"expires_in":   300,
+		})
+	}))
+	defer tokenSrv.Close()
+
+	hookSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(60 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer hookSrv.Close()
+
+	secrets := map[string]string{
+		"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV": testSecret,
+		"sec_01ARZ3NDEKTSV4RRFFQ69G5FAW": "client-secret-value",
+	}
+	resolve := func(_ context.Context, refs []string) ([]string, error) {
+		out := make([]string, len(refs))
+		for i, ref := range refs {
+			out[i] = secrets[ref]
+		}
+		return out, nil
+	}
+
+	const budget = 100 * time.Millisecond
+	disp, err := NewSubscriptionDispatcherWithClient(
+		hookSrv.Client(),
+		resolve,
+		&fakeSlotProvider{},
+		testDLQWritePin,
+		time.Now,
+		WithTokenClient(tokenSrv.Client()),
+		WithAttemptTimeout(budget),
+	)
+	if err != nil {
+		t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+	}
+
+	start := time.Now()
+	res, dlqErr := disp.DeliverWithRetries(context.Background(), "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV", Delivery{
+		ID:         "evt_01ARZ3NDEKTSV4RRFFQ69G5FG1",
+		Revision:   1,
+		Endpoint:   hookSrv.URL + "/events",
+		EventType:  "job.completed",
+		Payload:    []byte(`{"ok":true}`),
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+		Auth: &domain.WebhookAuth{
+			Mode:            domain.WebhookAuthModeClientCredentials,
+			TokenURL:        tokenSrv.URL + "/oauth/token",
+			ClientID:        "orch-relay",
+			ClientSecretRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+		},
+	}, 1)
+	elapsed := time.Since(start)
+	if dlqErr != nil || res.OK {
+		t.Fatalf("DeliverWithRetries = (%+v, %v), want timeout failure", res, dlqErr)
+	}
+	if !res.Retryable {
+		t.Fatalf("expected retryable timeout failure, got %+v", res)
+	}
+	// Without a shared attempt deadline, 2 token exchanges + 2 deliveries would take ~240ms.
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("attempt took %v, expected single-attempt deadline ~%v", elapsed, budget)
+	}
+}
+
+func TestReplaySubscriptionUsesLiveDestinationAndFallsBackToSnapshot(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu      sync.Mutex
+		fail    = true
+		gotAuth string
+		gotKey  string
+	)
+	hookSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		shouldFail := fail
+		gotAuth = r.Header.Get("Authorization")
+		gotKey = r.Header.Get("X-API-Key")
+		mu.Unlock()
+		if shouldFail {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hookSrv.Close()
+
+	secrets := map[string]string{
+		"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV": testSecret,
+		"sec_01ARZ3NDEKTSV4RRFFQ69G5FAW": "old-token",
+		"sec_01ARZ3NDEKTSV4RRFFQ69G5FAX": "old-api-key",
+	}
+	resolve := func(_ context.Context, refs []string) ([]string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		out := make([]string, len(refs))
+		for i, ref := range refs {
+			v, ok := secrets[ref]
+			if !ok {
+				return nil, errors.New("secret deleted: " + ref)
+			}
+			out[i] = v
+		}
+		return out, nil
+	}
+
+	var liveDest *domain.WebhookDestination
+	lookup := func(_ context.Context, _ string) (*domain.WebhookDestination, bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if liveDest == nil {
+			return nil, false, nil
+		}
+		cp := *liveDest
+		return &cp, true, nil
+	}
+
+	slots := &fakeSlotProvider{}
+	disp, err := NewSubscriptionDispatcherWithClient(
+		hookSrv.Client(),
+		resolve,
+		slots,
+		testDLQWritePin,
+		time.Now,
+		WithDestinationLookup(lookup),
+	)
+	if err != nil {
+		t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+	}
+
+	subID := "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	del1 := Delivery{
+		ID:         "evt_01ARZ3NDEKTSV4RRFFQ69G5FH1",
+		Revision:   1,
+		Endpoint:   hookSrv.URL + "/events",
+		EventType:  "job.completed",
+		Payload:    []byte(`{"n":1}`),
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+		Auth: &domain.WebhookAuth{
+			Mode:     domain.WebhookAuthModeStaticBearer,
+			TokenRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+		},
+		SecretHeaders: map[string]string{"X-API-Key": "sec_01ARZ3NDEKTSV4RRFFQ69G5FAX"},
+	}
+	res, dlqErr := disp.DeliverWithRetries(context.Background(), subID, del1, 1)
+	if dlqErr != nil || !res.DeadLettered {
+		t.Fatalf("DeliverWithRetries = (%+v, %v), want DeadLettered", res, dlqErr)
+	}
+
+	// Rotate to a new SecretRef (sec_...FAZ) and delete the old ref (sec_...FAW).
+	mu.Lock()
+	fail = false
+	delete(secrets, "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW")
+	secrets["sec_01ARZ3NDEKTSV4RRFFQ69G5FAZ"] = "new-ref-token"
+	liveDest = &domain.WebhookDestination{
+		Envelope:   domain.Envelope{ID: subID, Revision: 2},
+		Endpoint:   hookSrv.URL + "/events",
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+		Auth: &domain.WebhookAuth{
+			Mode:     domain.WebhookAuthModeStaticBearer,
+			TokenRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+		},
+		SecretHeaders: map[string]string{"X-API-Key": "sec_01ARZ3NDEKTSV4RRFFQ69G5FAX"},
+	}
+	mu.Unlock()
+
+	replayRes := disp.ReplaySubscription(context.Background(), subID, del1.ID)
+	if !replayRes.OK {
+		t.Fatalf("ReplaySubscription after ref rotation = %+v, want OK", replayRes)
+	}
+	mu.Lock()
+	if gotAuth != "Bearer new-ref-token" || gotKey != "old-api-key" {
+		mu.Unlock()
+		t.Fatalf("replay headers = (auth=%q, key=%q), want (Bearer new-ref-token, old-api-key)", gotAuth, gotKey)
+	}
+	// Now dead-letter a second event, delete the live destination, and verify snapshot fallback.
+	fail = true
+	mu.Unlock()
+
+	del2 := del1
+	del2.ID = "evt_01ARZ3NDEKTSV4RRFFQ69G5FH2"
+	del2.Auth = &domain.WebhookAuth{
+		Mode:     domain.WebhookAuthModeStaticBearer,
+		TokenRef: "sec_01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+	}
+	res2, dlqErr2 := disp.DeliverWithRetries(context.Background(), subID, del2, 1)
+	if dlqErr2 != nil || !res2.DeadLettered {
+		t.Fatalf("DeliverWithRetries(del2) = (%+v, %v), want DeadLettered", res2, dlqErr2)
+	}
+	mu.Lock()
+	fail = false
+	liveDest = nil
+	mu.Unlock()
+
+	fallbackRes := disp.ReplaySubscription(context.Background(), subID, del2.ID)
+	if !fallbackRes.OK {
+		t.Fatalf("ReplaySubscription snapshot fallback = %+v, want OK", fallbackRes)
+	}
+}

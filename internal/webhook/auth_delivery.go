@@ -10,12 +10,22 @@ import (
 	"maps"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
+
+// defaultTokenSourceCacheCapacity bounds the in-memory OAuth token-source cache
+// so deleted subscriptions cannot retain credentials or tokens unboundedly.
+//
+// Class A protocol constant.
+// source: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/SPEC.md (bounded memory)
+// checked: 2026-12-26
+const defaultTokenSourceCacheCapacity = 1024
 
 // errTokenExchange marks a retryable OAuth token fetch failure.
 var errTokenExchange = errors.New("webhook: oauth token exchange")
@@ -25,6 +35,73 @@ type cachedTokenSource struct {
 	fingerprint string
 	credHash    [sha256.Size]byte
 	source      auth.TokenSource
+	lastUsed    uint64
+}
+
+// DestinationLookup loads the current WebhookDestination for a subscription ID.
+// Returning (nil, false, nil) indicates the destination no longer exists and
+// replay should fall back to the dead-letter snapshot.
+type DestinationLookup func(ctx context.Context, subID string) (*domain.WebhookDestination, bool, error)
+
+// NewEntityDestinationLookup adapts domain.EntityStore into a DestinationLookup
+// for live destination resolution during DLQ replay.
+func NewEntityDestinationLookup(entities domain.EntityStore) (DestinationLookup, error) {
+	if entities == nil {
+		return nil, fmt.Errorf("webhook: entity store is required for destination lookup")
+	}
+	return func(ctx context.Context, subID string) (*domain.WebhookDestination, bool, error) {
+		raw, _, err := entities.Load(ctx, domain.KindWebhookDestination, subID)
+		if err != nil {
+			if errors.Is(err, redisstore.ErrNotFound) || errors.Is(err, ErrNotFound) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		var dest domain.WebhookDestination
+		if err := json.Unmarshal(raw, &dest); err != nil {
+			return nil, false, fmt.Errorf("webhook: decode destination %q: %w", subID, err)
+		}
+		return &dest, true, nil
+	}, nil
+}
+
+// WithDestinationLookup configures a live destination loader used by
+// ReplaySubscription to pick up destination updates (such as rotated
+// SecretRefs, token_url, or headers) with automatic fallback to the DLQ
+// snapshot if the destination has been deleted.
+func WithDestinationLookup(lookup DestinationLookup) SubscriptionDispatcherOption {
+	return func(d *SubscriptionDispatcher) error {
+		if lookup == nil {
+			return fmt.Errorf("webhook: destination lookup must not be nil")
+		}
+		d.lookupDestination = lookup
+		return nil
+	}
+}
+
+// WithAttemptTimeout bounds the total duration of a single delivery attempt
+// (including OAuth token exchange, delivery, 401 refresh, and retry) with one
+// shared context deadline.
+func WithAttemptTimeout(timeout time.Duration) SubscriptionDispatcherOption {
+	return func(d *SubscriptionDispatcher) error {
+		if timeout <= 0 {
+			return fmt.Errorf("webhook: attempt timeout must be positive")
+		}
+		d.attemptTimeout = timeout
+		return nil
+	}
+}
+
+// WithTokenSourceCacheSize overrides the maximum number of cached per-subscription
+// OAuth token sources before least-recently-used eviction occurs.
+func WithTokenSourceCacheSize(maxEntries int) SubscriptionDispatcherOption {
+	return func(d *SubscriptionDispatcher) error {
+		if maxEntries < 1 {
+			return fmt.Errorf("webhook: token source cache size must be positive")
+		}
+		d.tokenCacheMax = maxEntries
+		return nil
+	}
 }
 
 // WithTokenClient overrides the HTTP client used for outbound OAuth 2.1 token
@@ -192,8 +269,8 @@ func (d *SubscriptionDispatcher) resolveSecretHeaders(ctx context.Context, del D
 	prep.secretHeaders = make(map[string]string, len(names))
 	prep.secretValues = make([]string, 0, len(vals))
 	for i, k := range names {
-		if strings.ContainsAny(vals[i], "\r\n") {
-			return fmt.Errorf("webhook: secret header %q resolved to value with CR/LF", k)
+		if strings.ContainsAny(vals[i], "\r\n\x00") {
+			return fmt.Errorf("webhook: secret header %q resolved to value with CR/LF or NUL", k)
 		}
 		prep.secretHeaders[k] = vals[i]
 		prep.secretValues = append(prep.secretValues, vals[i])
@@ -210,6 +287,9 @@ func (d *SubscriptionDispatcher) resolveTokenSource(ctx context.Context, subID s
 		if len(vals) != 1 || strings.TrimSpace(vals[0]) == "" {
 			return nil, "", fmt.Errorf("%w for auth.token_ref: empty token", errSecretResolve)
 		}
+		if strings.ContainsAny(vals[0], "\r\n\x00") {
+			return nil, vals[0], fmt.Errorf("webhook: auth.token_ref resolved to value with CR/LF or NUL")
+		}
 		return auth.NewStaticTokenSource(vals[0]), vals[0], nil
 	}
 	if !validDeliveryEndpoint(cfg.TokenURL) {
@@ -222,31 +302,79 @@ func (d *SubscriptionDispatcher) resolveTokenSource(ctx context.Context, subID s
 	credHash := sha256.Sum256([]byte(cred))
 	fp := authFingerprint(cfg)
 	if subID != "" {
-		d.tokenMu.Lock()
-		if cached, ok := d.tokenSources[subID]; ok && cached.revision == revision && cached.fingerprint == fp && cached.credHash == credHash {
-			d.tokenMu.Unlock()
-			return cached.source, cred, nil
+		if cached := d.lookupCachedTokenSource(subID, revision, fp, credHash); cached != nil {
+			return cached, cred, nil
 		}
-		d.tokenMu.Unlock()
 	}
 	ts, err := d.buildOAuthTokenSource(cfg, cred)
 	if err != nil {
 		return nil, cred, err
 	}
 	if subID != "" {
-		d.tokenMu.Lock()
-		if d.tokenSources == nil {
-			d.tokenSources = make(map[string]cachedTokenSource)
-		}
-		d.tokenSources[subID] = cachedTokenSource{
-			revision:    revision,
-			fingerprint: fp,
-			credHash:    credHash,
-			source:      ts,
-		}
-		d.tokenMu.Unlock()
+		ts = d.insertOrReuseTokenSource(subID, revision, fp, credHash, ts)
 	}
 	return ts, cred, nil
+}
+
+func (d *SubscriptionDispatcher) lookupCachedTokenSource(subID string, revision int64, fp string, credHash [sha256.Size]byte) auth.TokenSource {
+	d.tokenMu.Lock()
+	defer d.tokenMu.Unlock()
+	cached, ok := d.tokenSources[subID]
+	if !ok || cached.revision != revision || cached.fingerprint != fp || cached.credHash != credHash {
+		return nil
+	}
+	d.tokenAccessSeq++
+	cached.lastUsed = d.tokenAccessSeq
+	d.tokenSources[subID] = cached
+	return cached.source
+}
+
+func (d *SubscriptionDispatcher) insertOrReuseTokenSource(subID string, revision int64, fp string, credHash [sha256.Size]byte, candidate auth.TokenSource) auth.TokenSource {
+	d.tokenMu.Lock()
+	defer d.tokenMu.Unlock()
+	if d.tokenSources == nil {
+		d.tokenSources = make(map[string]cachedTokenSource)
+	}
+	if cached, ok := d.tokenSources[subID]; ok && cached.revision == revision && cached.fingerprint == fp && cached.credHash == credHash {
+		d.tokenAccessSeq++
+		cached.lastUsed = d.tokenAccessSeq
+		d.tokenSources[subID] = cached
+		return cached.source
+	}
+	maxEntries := d.tokenCacheMax
+	if maxEntries <= 0 {
+		maxEntries = defaultTokenSourceCacheCapacity
+	}
+	if _, exists := d.tokenSources[subID]; !exists && len(d.tokenSources) >= maxEntries {
+		d.evictLRUTokenSourceLocked()
+	}
+	d.tokenAccessSeq++
+	d.tokenSources[subID] = cachedTokenSource{
+		revision:    revision,
+		fingerprint: fp,
+		credHash:    credHash,
+		source:      candidate,
+		lastUsed:    d.tokenAccessSeq,
+	}
+	return candidate
+}
+
+func (d *SubscriptionDispatcher) evictLRUTokenSourceLocked() {
+	var (
+		victimKey string
+		minSeq    uint64
+		hasVictim bool
+	)
+	for k, v := range d.tokenSources {
+		if !hasVictim || v.lastUsed < minSeq {
+			victimKey = k
+			minSeq = v.lastUsed
+			hasVictim = true
+		}
+	}
+	if hasVictim {
+		delete(d.tokenSources, victimKey)
+	}
 }
 
 func (d *SubscriptionDispatcher) resolveOAuthCredential(ctx context.Context, cfg *domain.WebhookAuth) (string, error) {

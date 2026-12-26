@@ -23,18 +23,22 @@ type DeliveryClient interface {
 // breaker, and Standard Webhooks v1 dual-signing invariants. Each subscription
 // isolates its dead-letter state in its own "{dlq:<subId>}" Valkey hash.
 type SubscriptionDispatcher struct {
-	client      httpDoer
-	tokenClient httpDoer
-	resolve     SecretResolver
-	slots       redisstore.SlotClientProvider
-	writePin    redisstore.Pin
-	now         func() time.Time
-	retryPolicy RetryPolicy
-	randInt64N  func(int64) int64
-	sleep       func(context.Context, time.Duration) error
+	client            httpDoer
+	tokenClient       httpDoer
+	resolve           SecretResolver
+	lookupDestination DestinationLookup
+	slots             redisstore.SlotClientProvider
+	writePin          redisstore.Pin
+	attemptTimeout    time.Duration
+	now               func() time.Time
+	retryPolicy       RetryPolicy
+	randInt64N        func(int64) int64
+	sleep             func(context.Context, time.Duration) error
 
-	tokenMu      sync.Mutex
-	tokenSources map[string]cachedTokenSource
+	tokenMu        sync.Mutex
+	tokenSources   map[string]cachedTokenSource
+	tokenCacheMax  int
+	tokenAccessSeq uint64
 
 	gateMu  sync.Mutex
 	replays map[string]*replayCall
@@ -65,16 +69,18 @@ func NewSubscriptionDispatcher(version string, resolve SecretResolver, slots red
 		return nil, err
 	}
 	d := &SubscriptionDispatcher{
-		client:       client,
-		tokenClient:  tokenClient,
-		resolve:      resolve,
-		slots:        slots,
-		writePin:     writePin,
-		now:          time.Now,
-		randInt64N:   defaultRandInt64N,
-		sleep:        waitWithContext,
-		tokenSources: make(map[string]cachedTokenSource),
-		replays:      make(map[string]*replayCall),
+		client:         client,
+		tokenClient:    tokenClient,
+		resolve:        resolve,
+		slots:          slots,
+		writePin:       writePin,
+		attemptTimeout: timeout,
+		now:            time.Now,
+		randInt64N:     defaultRandInt64N,
+		sleep:          waitWithContext,
+		tokenSources:   make(map[string]cachedTokenSource),
+		tokenCacheMax:  defaultTokenSourceCacheCapacity,
+		replays:        make(map[string]*replayCall),
 	}
 	for _, opt := range opts {
 		if opt == nil {
@@ -110,15 +116,16 @@ func NewSubscriptionDispatcherWithClient(client DeliveryClient, resolve SecretRe
 		now = time.Now
 	}
 	d := &SubscriptionDispatcher{
-		client:       client,
-		resolve:      resolve,
-		slots:        slots,
-		writePin:     writePin,
-		now:          now,
-		randInt64N:   defaultRandInt64N,
-		sleep:        waitWithContext,
-		tokenSources: make(map[string]cachedTokenSource),
-		replays:      make(map[string]*replayCall),
+		client:        client,
+		resolve:       resolve,
+		slots:         slots,
+		writePin:      writePin,
+		now:           now,
+		randInt64N:    defaultRandInt64N,
+		sleep:         waitWithContext,
+		tokenSources:  make(map[string]cachedTokenSource),
+		tokenCacheMax: defaultTokenSourceCacheCapacity,
+		replays:       make(map[string]*replayCall),
 	}
 	for _, opt := range opts {
 		if opt == nil {
@@ -272,6 +279,20 @@ func (d *SubscriptionDispatcher) ReplaySubscription(ctx context.Context, subID, 
 		Headers:       cloneStringMap(dl.Headers),
 		SecretHeaders: cloneStringMap(dl.SecretHeaders),
 	}
+	if d.lookupDestination != nil {
+		dest, found, err := d.lookupDestination(ctx, subID)
+		if err != nil {
+			return Result{DeliveryID: id, Retryable: true, Err: fmt.Errorf("webhook: replay %q: load destination %q: %w", id, subID, err)}
+		}
+		if found && dest != nil {
+			del.Revision = dest.Revision
+			del.Endpoint = dest.Endpoint
+			del.SecretRefs = append([]string(nil), dest.SecretRefs...)
+			del.Auth = cloneWebhookAuth(dest.Auth)
+			del.Headers = cloneStringMap(dest.Headers)
+			del.SecretHeaders = cloneStringMap(dest.SecretHeaders)
+		}
+	}
 	res := d.executeOnce(ctx, subID, del)
 	if res.OK {
 		if err := dlq.Delete(ctx, id); err != nil {
@@ -332,6 +353,11 @@ func (d *SubscriptionDispatcher) executeAttempt(ctx context.Context, subID strin
 	if !validDeliveryEndpoint(del.Endpoint) {
 		res.Err = fmt.Errorf("%w: %q", ErrInvalidEndpoint, del.Endpoint)
 		return attemptOutcome{result: res}
+	}
+	if d.attemptTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d.attemptTimeout)
+		defer cancel()
 	}
 	prep, err := d.prepareDeliveryAuth(ctx, subID, del)
 	if err != nil {

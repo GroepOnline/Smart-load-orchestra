@@ -19,6 +19,8 @@ var reservedWebhookHeaders = map[string]struct{}{
 	"host":              {},
 	"content-length":    {},
 	"content-type":      {},
+	"transfer-encoding": {},
+	"trailer":           {},
 	"authorization":     {},
 	"user-agent":        {},
 	"webhook-id":        {},
