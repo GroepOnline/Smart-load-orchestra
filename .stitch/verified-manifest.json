@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "a9c5103512f6ce57fa6da70afc9eec9aeb73d988",
-  "base_tree_sha": "cf144a93223dfe59f41ea5a4e2c50563f198d9c5",
-  "diff_digest_sha256": "563e84be148f3fcd02d5d5319fac909d2c128641e4f5c2f74e544815eba48b24",
+  "base_sha": "eaf5adc246c06bc209697830900bddefd67f8a72",
+  "base_tree_sha": "dc25fd8e053565a24de9c175c432fee4f0db5211",
+  "diff_digest_sha256": "9f69fd784c5152d9e32c60080348510389cd1857bc3daea65107d737c1cf6242",
   "checks": [
     "verify-gate"
   ],
@@ -60,7 +60,7 @@
     {
       "path": "tools/cmd/slo-tool/workflow_contract_test.go",
       "status": "M",
-      "sha256": "24e715556390d06ae4bed6a2b5f606a89a63340cd863a14b0aeaa4252ecd7896"
+      "sha256": "d4f1de013c24d9a596e28ac4f3bda19cf2ff3b710232e96b2a721df86192c243"
     },
     {
       "path": "tools/internal/cloudchrome/archive.go",
