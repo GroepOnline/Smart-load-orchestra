@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "63c7d5c72bfb8cf3ac5842bcc467c352d4d3f0e5",
-  "base_tree_sha": "13297ce4b7f0e9aefc318139b4ef7bd20e9d2afa",
-  "diff_digest_sha256": "dc495a60adc30fc3814a11f1c72172008a9f75faf54f4761e493be176a5f0893",
+  "base_sha": "158c8b0c3ff3d6d3344c3d63f0b80bf198fcde8a",
+  "base_tree_sha": "013f8d6bd58e2235baddd0114b7299f44c57d7d8",
+  "diff_digest_sha256": "a98e454bfd664129cd8988521aa74d7970a3d20e821402b1996173ad1b279c82",
   "checks": [
     "verify-gate"
   ],
@@ -55,7 +55,7 @@
     {
       "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "197d9acf85246065210b3eeac448028a7e1da5ba8f618cc0d0632955c2433f50"
+      "sha256": "31dc13aed6d1d8eded70b9e4fd44595eab3aea25a36ff449e0b1e7c6f128ada2"
     },
     {
       "path": "docs/runbooks/script-flush-recovery.md",
