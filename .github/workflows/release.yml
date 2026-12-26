@@ -220,7 +220,7 @@ jobs:
             *-*) prerelease=1 ;;
           esac
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            args=(release create "$TAG" --title "$TAG" --notes-file release-bundle/release-notes.md --target "$TARGET" --verify-tag)
+            args=(release create "$TAG" --title "$TAG" --notes-file release-bundle/release-notes.md --target "$TARGET" --verify-tag --draft)
             if [ "$prerelease" = 1 ]; then
               args+=(--prerelease)
             fi
@@ -246,12 +246,54 @@ jobs:
           done
 
       - name: Attest release artifacts
+        id: attest_release
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release-bundle/dist-release/chef-orchestrator_${{ needs.validate-and-build.outputs.version }}_linux_amd64.tar.gz
             release-bundle/dist-release/chef-orchestrator_${{ needs.validate-and-build.outputs.version }}_linux_arm64.tar.gz
             release-bundle/dist-release/SHA256SUMS
+
+      - name: Verify signed SLSA attestations for release artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+          ATTESTATION_URL: ${{ steps.attest_release.outputs.attestation-url }}
+          BUNDLE_PATH: ${{ steps.attest_release.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ATTESTATION_URL" ] || [ -z "$BUNDLE_PATH" ] || [ ! -s "$BUNDLE_PATH" ]; then
+            echo "::error::Missing signed SLSA attestation output for release artifacts"
+            exit 1
+          fi
+          jq -e '(.dsseEnvelope.payload | type == "string" and length > 0) and (.dsseEnvelope.signatures | type == "array" and length > 0) and (.verificationMaterial | type == "object" and length > 0)' "$BUNDLE_PATH" >/dev/null
+          for file in \
+            "release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_amd64.tar.gz" \
+            "release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_arm64.tar.gz" \
+            release-bundle/dist-release/SHA256SUMS; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --format json | \
+              jq -e 'type == "array" and length > 0' >/dev/null
+          done
+
+      - name: Publish attested GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          is_draft="$(gh release view "$TAG" --json isDraft --jq '.isDraft')"
+          case "$is_draft" in
+            true)
+              gh release edit "$TAG" --draft=false
+              ;;
+            false)
+              echo "release $TAG is already published; skipping draft promotion"
+              ;;
+            *)
+              echo "::error::Unexpected isDraft value for release ${TAG}: ${is_draft}"
+              exit 1
+              ;;
+          esac
 
   publish-oci-image:
     name: Build and push multi-arch chef-relay OCI image
@@ -268,6 +310,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
 
       - name: Verify native Docker daemon and buildx
         run: |
@@ -410,8 +454,36 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Attest chef-relay OCI image
+        id: attest_oci
         if: steps.oci_publish.outputs.built == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.oci_publish.outputs.image_name }}
           subject-digest: ${{ steps.oci_publish.outputs.image_digest }}
+
+      - name: Verify signed SLSA attestation for chef-relay OCI image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_CONFIG_DIR: ${{ runner.temp }}/slo-gh-${{ github.run_id }}-${{ github.run_attempt }}
+          BUILT: ${{ steps.oci_publish.outputs.built }}
+          IMAGE_NAME: ${{ steps.oci_publish.outputs.image_name }}
+          IMAGE_DIGEST: ${{ steps.oci_publish.outputs.image_digest }}
+          ATTESTATION_URL: ${{ steps.attest_oci.outputs.attestation-url }}
+          BUNDLE_PATH: ${{ steps.attest_oci.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GH_CONFIG_DIR"
+          trap 'rm -rf "$GH_CONFIG_DIR"' EXIT
+          if [ -z "$IMAGE_NAME" ] || [ -z "$IMAGE_DIGEST" ]; then
+            echo "::error::Missing OCI image coordinates (IMAGE_NAME or IMAGE_DIGEST)"
+            exit 1
+          fi
+          if [ "$BUILT" = "true" ]; then
+            if [ -z "$ATTESTATION_URL" ] || [ -z "$BUNDLE_PATH" ] || [ ! -s "$BUNDLE_PATH" ]; then
+              echo "::error::Missing signed SLSA attestation output for ${IMAGE_NAME}@${IMAGE_DIGEST}"
+              exit 1
+            fi
+            jq -e '(.dsseEnvelope.payload | type == "string" and length > 0) and (.dsseEnvelope.signatures | type == "array" and length > 0) and (.verificationMaterial | type == "object" and length > 0)' "$BUNDLE_PATH" >/dev/null
+          fi
+          gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}" --repo "$GITHUB_REPOSITORY" --format json | \
+            jq -e 'type == "array" and length > 0' >/dev/null

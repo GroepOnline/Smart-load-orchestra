@@ -603,8 +603,9 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	if ociPub["needs"] != "validate-and-build" {
 		t.Errorf("publish-oci-image needs=%v", ociPub["needs"])
 	}
+	ghSteps := jobSteps(t, ghPub)
 	var foundChecksums bool
-	for _, step := range jobSteps(t, ghPub) {
+	for _, step := range ghSteps {
 		if run, _ := step["run"].(string); strings.Contains(run, "sha256sum -c SHA256SUMS") {
 			foundChecksums = true
 		}
@@ -612,6 +613,302 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	if !foundChecksums {
 		t.Error("publish-github-release missing sha256sum -c SHA256SUMS")
 	}
+
+	stepIndex := func(steps []map[string]any, name string) int {
+		for i, s := range steps {
+			if s["name"] == name {
+				return i
+			}
+		}
+		return -1
+	}
+
+	createStep := findStep(t, ghSteps, "Create or complete GitHub release")
+	createRun, _ := createStep["run"].(string)
+	if !strings.Contains(createRun, "--draft") {
+		t.Error("publish-github-release Create or complete GitHub release must pass --draft to gh release create")
+	}
+	if !strings.Contains(createRun, `gh release upload "$TAG" "$file"`) {
+		t.Error("publish-github-release must retain idempotent gh release upload loop")
+	}
+
+	attestRelStep := findStep(t, ghSteps, "Attest release artifacts")
+	if attestRelStep["id"] != "attest_release" {
+		t.Errorf("Attest release artifacts id=%v, want attest_release", attestRelStep["id"])
+	}
+	if uses, _ := attestRelStep["uses"].(string); !strings.HasPrefix(uses, "actions/attest-build-provenance@") {
+		t.Errorf("Attest release artifacts uses=%q", uses)
+	}
+
+	verifyRelStep := findStep(t, ghSteps, "Verify signed SLSA attestations for release artifacts")
+	verifyRelEnv, _ := verifyRelStep["env"].(map[string]any)
+	for k, want := range map[string]string{
+		"GH_TOKEN":        "${{ secrets.GITHUB_TOKEN }}",
+		"VERSION":         "${{ needs.validate-and-build.outputs.version }}",
+		"ATTESTATION_URL": "${{ steps.attest_release.outputs.attestation-url }}",
+		"BUNDLE_PATH":     "${{ steps.attest_release.outputs.bundle-path }}",
+	} {
+		if verifyRelEnv[k] != want {
+			t.Errorf("Verify signed SLSA attestations for release artifacts env.%s=%v, want %q", k, verifyRelEnv[k], want)
+		}
+	}
+	verifyRelRun, _ := verifyRelStep["run"].(string)
+	for _, want := range []string{
+		".dsseEnvelope.payload",
+		".dsseEnvelope.signatures",
+		".verificationMaterial",
+		`gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --format json`,
+		`jq -e 'type == "array" and length > 0'`,
+		`chef-orchestrator_${VERSION}_linux_amd64.tar.gz`,
+		`chef-orchestrator_${VERSION}_linux_arm64.tar.gz`,
+		`SHA256SUMS`,
+	} {
+		if !strings.Contains(verifyRelRun, want) {
+			t.Errorf("Verify signed SLSA attestations for release artifacts missing %q", want)
+		}
+	}
+
+	publishRelStep := findStep(t, ghSteps, "Publish attested GitHub release")
+	publishRelEnv, _ := publishRelStep["env"].(map[string]any)
+	if publishRelEnv["GH_TOKEN"] != "${{ secrets.GITHUB_TOKEN }}" || publishRelEnv["TAG"] != "${{ needs.validate-and-build.outputs.tag }}" {
+		t.Errorf("Publish attested GitHub release env=%v", publishRelEnv)
+	}
+	publishRelRun, _ := publishRelStep["run"].(string)
+	for _, want := range []string{
+		`gh release view "$TAG" --json isDraft --jq '.isDraft'`,
+		`gh release edit "$TAG" --draft=false`,
+	} {
+		if !strings.Contains(publishRelRun, want) {
+			t.Errorf("Publish attested GitHub release missing %q", want)
+		}
+	}
+
+	createIdx := stepIndex(ghSteps, "Create or complete GitHub release")
+	attestRelIdx := stepIndex(ghSteps, "Attest release artifacts")
+	verifyRelIdx := stepIndex(ghSteps, "Verify signed SLSA attestations for release artifacts")
+	publishRelIdx := stepIndex(ghSteps, "Publish attested GitHub release")
+	if !(createIdx < attestRelIdx && attestRelIdx < verifyRelIdx && verifyRelIdx < publishRelIdx) {
+		t.Errorf("publish-github-release step order invalid: create=%d attest=%d verify=%d publish=%d", createIdx, attestRelIdx, verifyRelIdx, publishRelIdx)
+	}
+
+	ociSteps := jobSteps(t, ociPub)
+	ensureGHStep := findStep(t, ociSteps, "Ensure GitHub CLI")
+	if run, _ := ensureGHStep["run"].(string); !strings.Contains(run, "bash tools/ensure-gh.sh") {
+		t.Errorf("publish-oci-image Ensure GitHub CLI run=%q, want bash tools/ensure-gh.sh", run)
+	}
+	checkoutIdx := -1
+	for i, s := range ociSteps {
+		if uses, _ := s["uses"].(string); strings.HasPrefix(uses, "actions/checkout@") {
+			checkoutIdx = i
+			break
+		}
+	}
+	ensureGHIdx := stepIndex(ociSteps, "Ensure GitHub CLI")
+	if checkoutIdx < 0 || ensureGHIdx <= checkoutIdx {
+		t.Errorf("publish-oci-image Ensure GitHub CLI (idx=%d) must run after checkout (idx=%d)", ensureGHIdx, checkoutIdx)
+	}
+
+	attestOCIStep := findStep(t, ociSteps, "Attest chef-relay OCI image")
+	if attestOCIStep["id"] != "attest_oci" {
+		t.Errorf("Attest chef-relay OCI image id=%v, want attest_oci", attestOCIStep["id"])
+	}
+	if uses, _ := attestOCIStep["uses"].(string); !strings.HasPrefix(uses, "actions/attest-build-provenance@") {
+		t.Errorf("Attest chef-relay OCI image uses=%q", uses)
+	}
+
+	verifyOCIStep := findStep(t, ociSteps, "Verify signed SLSA attestation for chef-relay OCI image")
+	if _, hasIf := verifyOCIStep["if"]; hasIf {
+		t.Errorf("Verify signed SLSA attestation for chef-relay OCI image must not have an if guard so reruns with built=false still verify OCI provenance")
+	}
+	verifyOCIEnv, _ := verifyOCIStep["env"].(map[string]any)
+	for k, want := range map[string]string{
+		"GH_TOKEN":        "${{ secrets.GITHUB_TOKEN }}",
+		"BUILT":           "${{ steps.oci_publish.outputs.built }}",
+		"IMAGE_NAME":      "${{ steps.oci_publish.outputs.image_name }}",
+		"IMAGE_DIGEST":    "${{ steps.oci_publish.outputs.image_digest }}",
+		"ATTESTATION_URL": "${{ steps.attest_oci.outputs.attestation-url }}",
+		"BUNDLE_PATH":     "${{ steps.attest_oci.outputs.bundle-path }}",
+	} {
+		if verifyOCIEnv[k] != want {
+			t.Errorf("Verify signed SLSA attestation for chef-relay OCI image env.%s=%v, want %q", k, verifyOCIEnv[k], want)
+		}
+	}
+	if ghCfg, _ := verifyOCIEnv["GH_CONFIG_DIR"].(string); !strings.HasPrefix(ghCfg, "${{ runner.temp }}/") {
+		t.Errorf("Verify signed SLSA attestation for chef-relay OCI image GH_CONFIG_DIR=%q, want under ${{ runner.temp }}/", ghCfg)
+	}
+	verifyOCIRun, _ := verifyOCIStep["run"].(string)
+	for _, want := range []string{
+		`if [ "$BUILT" = "true" ]`,
+		".dsseEnvelope.payload",
+		".dsseEnvelope.signatures",
+		".verificationMaterial",
+		`gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}" --repo "$GITHUB_REPOSITORY" --format json`,
+		`jq -e 'type == "array" and length > 0'`,
+	} {
+		if !strings.Contains(verifyOCIRun, want) {
+			t.Errorf("Verify signed SLSA attestation for chef-relay OCI image missing %q", want)
+		}
+	}
+}
+
+func TestReleaseSLSAVerificationAndDraftPromotionScripts(t *testing.T) {
+	t.Parallel()
+	wf := loadWorkflowMap(t, ".github/workflows/release.yml")
+	jobs := workflowJobs(t, wf)
+	ghSteps := jobSteps(t, jobs["publish-github-release"])
+	ociSteps := jobSteps(t, jobs["publish-oci-image"])
+
+	verifyRelScript := findStep(t, ghSteps, "Verify signed SLSA attestations for release artifacts")["run"].(string)
+	publishRelScript := findStep(t, ghSteps, "Publish attested GitHub release")["run"].(string)
+	verifyOCIScript := findStep(t, ociSteps, "Verify signed SLSA attestation for chef-relay OCI image")["run"].(string)
+
+	const validBundle = `{"dsseEnvelope":{"payload":"e30=","signatures":[{"sig":"abc"}]},"verificationMaterial":{"tlogEntries":[]}}`
+
+	runScript := func(t *testing.T, script, ghStub string, extraEnv []string) (int, string, []string) {
+		t.Helper()
+		tmp := t.TempDir()
+		binDir := filepath.Join(tmp, "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ghLog := filepath.Join(tmp, "gh.log")
+		if err := os.WriteFile(filepath.Join(binDir, "gh"), []byte(ghStub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", script)
+		cmd.Env = append([]string{
+			"PATH=" + binDir + ":" + os.Getenv("PATH"),
+			"GH_LOG=" + ghLog,
+			"GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra",
+			"GH_TOKEN=stub-token",
+		}, extraEnv...)
+		out, err := cmd.CombinedOutput()
+		rc := 0
+		if err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				rc = ee.ExitCode()
+			} else {
+				t.Fatalf("exec script: %v", err)
+			}
+		}
+		var calls []string
+		if raw, err := os.ReadFile(ghLog); err == nil {
+			trimmed := strings.TrimSpace(string(raw))
+			if trimmed != "" {
+				calls = strings.Split(trimmed, "\n")
+			}
+		}
+		return rc, string(out), calls
+	}
+
+	t.Run("release-archive-verify-passes-and-fails-closed", func(t *testing.T) {
+		t.Parallel()
+		tmp := t.TempDir()
+		bundlePath := filepath.Join(tmp, "bundle.json")
+		if err := os.WriteFile(bundlePath, []byte(validBundle), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ghOK := "#!/usr/bin/env bash\necho \"$*\" >> \"$GH_LOG\"\necho '[{\"verificationResult\":{}}]'\n"
+		rc, out, calls := runScript(t, verifyRelScript, ghOK, []string{
+			"VERSION=1.2.3",
+			"ATTESTATION_URL=https://github.com/GroepOnline/Smart-load-orchestra/attestations/1",
+			"BUNDLE_PATH=" + bundlePath,
+		})
+		if rc != 0 || len(calls) != 3 {
+			t.Fatalf("expected rc=0 and 3 gh attestation verify calls, got rc=%d calls=%v out=%s", rc, calls, out)
+		}
+
+		// Empty JSON array fails closed.
+		ghEmpty := "#!/usr/bin/env bash\necho \"$*\" >> \"$GH_LOG\"\necho '[]'\n"
+		rc, _, _ = runScript(t, verifyRelScript, ghEmpty, []string{
+			"VERSION=1.2.3",
+			"ATTESTATION_URL=https://github.com/GroepOnline/Smart-load-orchestra/attestations/1",
+			"BUNDLE_PATH=" + bundlePath,
+		})
+		if rc == 0 {
+			t.Fatal("expected non-zero exit when gh attestation verify returns empty array")
+		}
+
+		// Malformed DSSE bundle fails closed before invoking gh.
+		badBundle := filepath.Join(tmp, "bad.json")
+		if err := os.WriteFile(badBundle, []byte(`{"dsseEnvelope":{"payload":"","signatures":[]}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rc, _, calls = runScript(t, verifyRelScript, ghOK, []string{
+			"VERSION=1.2.3",
+			"ATTESTATION_URL=https://github.com/GroepOnline/Smart-load-orchestra/attestations/1",
+			"BUNDLE_PATH=" + badBundle,
+		})
+		if rc == 0 || len(calls) != 0 {
+			t.Fatalf("expected malformed bundle to fail closed before gh, got rc=%d calls=%v", rc, calls)
+		}
+	})
+
+	t.Run("draft-promotion-only-edits-drafts", func(t *testing.T) {
+		t.Parallel()
+		ghDraft := "#!/usr/bin/env bash\necho \"$*\" >> \"$GH_LOG\"\nif [ \"$2\" = \"view\" ]; then echo true; fi\n"
+		rc, out, calls := runScript(t, publishRelScript, ghDraft, []string{"TAG=v1.2.3"})
+		if rc != 0 || len(calls) != 2 || calls[1] != "release edit v1.2.3 --draft=false" {
+			t.Fatalf("draft release should be promoted, got rc=%d calls=%v out=%s", rc, calls, out)
+		}
+
+		ghPublished := "#!/usr/bin/env bash\necho \"$*\" >> \"$GH_LOG\"\nif [ \"$2\" = \"view\" ]; then echo false; fi\n"
+		rc, out, calls = runScript(t, publishRelScript, ghPublished, []string{"TAG=v1.2.3"})
+		if rc != 0 || len(calls) != 1 {
+			t.Fatalf("already-published release should skip edit, got rc=%d calls=%v out=%s", rc, calls, out)
+		}
+	})
+
+	t.Run("oci-verify-checks-bundle-when-built-and-verifies-on-rerun", func(t *testing.T) {
+		t.Parallel()
+		tmp := t.TempDir()
+		bundlePath := filepath.Join(tmp, "oci-bundle.json")
+		if err := os.WriteFile(bundlePath, []byte(validBundle), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ghOK := "#!/usr/bin/env bash\necho \"$*\" >> \"$GH_LOG\"\necho '[{\"verificationResult\":{}}]'\n"
+		const img = "ghcr.io/groeponline/chef-relay"
+		const digest = "sha256:abcdef0123456789"
+
+		rc, out, calls := runScript(t, verifyOCIScript, ghOK, []string{
+			"GH_CONFIG_DIR=" + filepath.Join(tmp, "gh-built"),
+			"BUILT=true",
+			"IMAGE_NAME=" + img,
+			"IMAGE_DIGEST=" + digest,
+			"ATTESTATION_URL=https://github.com/GroepOnline/Smart-load-orchestra/attestations/2",
+			"BUNDLE_PATH=" + bundlePath,
+		})
+		if rc != 0 || len(calls) != 1 || !strings.Contains(calls[0], "oci://"+img+"@"+digest) {
+			t.Fatalf("built=true OCI verify failed: rc=%d calls=%v out=%s", rc, calls, out)
+		}
+
+		// Rerun with built=false skips local bundle check but still runs gh attestation verify.
+		rc, out, calls = runScript(t, verifyOCIScript, ghOK, []string{
+			"GH_CONFIG_DIR=" + filepath.Join(tmp, "gh-rerun"),
+			"BUILT=false",
+			"IMAGE_NAME=" + img,
+			"IMAGE_DIGEST=" + digest,
+			"ATTESTATION_URL=",
+			"BUNDLE_PATH=",
+		})
+		if rc != 0 || len(calls) != 1 || !strings.Contains(calls[0], "oci://"+img+"@"+digest) {
+			t.Fatalf("built=false OCI verify failed: rc=%d calls=%v out=%s", rc, calls, out)
+		}
+
+		// Rerun with built=false fails closed if gh attestation verify fails (e.g. unattested image).
+		ghFail := "#!/usr/bin/env bash\necho \"$*\" >> \"$GH_LOG\"\nexit 1\n"
+		rc, _, calls = runScript(t, verifyOCIScript, ghFail, []string{
+			"GH_CONFIG_DIR=" + filepath.Join(tmp, "gh-rerun-fail"),
+			"BUILT=false",
+			"IMAGE_NAME=" + img,
+			"IMAGE_DIGEST=" + digest,
+			"ATTESTATION_URL=",
+			"BUNDLE_PATH=",
+		})
+		if rc == 0 || len(calls) != 1 {
+			t.Fatalf("expected built=false with unattested OCI image to fail closed, got rc=%d calls=%v", rc, calls)
+		}
+	})
 }
 
 func TestVerifyWorkflowDecouplesRaceFromNormalCI(t *testing.T) {
