@@ -440,10 +440,10 @@ func TestCollectAuthStatusValidatesM2MEnv(t *testing.T) {
 
 func TestExecuteLoginFlowPreservesBrowserOpenErrorChain(t *testing.T) {
 	isolateAuthEnv(t)
-	sentinel := errors.New("xdg-open missing")
+	errSentinel := errors.New("xdg-open missing")
 	prevOpener := browserOpener
 	prevHeadless := headlessCheck
-	browserOpener = func(string) error { return sentinel }
+	browserOpener = func(string) error { return errSentinel }
 	headlessCheck = func() bool { return false }
 	t.Cleanup(func() {
 		browserOpener = prevOpener
@@ -465,8 +465,8 @@ func TestExecuteLoginFlowPreservesBrowserOpenErrorChain(t *testing.T) {
 		resource: auth.DefaultAuthResource,
 		clientID: "chef-cli",
 	}, meta, hc, io.Discard)
-	if !errors.Is(err, errBrowserLaunchFailed) || !errors.Is(err, sentinel) {
-		t.Fatalf("executeLoginFlow err = %v; want wrapped errBrowserLaunchFailed and sentinel", err)
+	if !errors.Is(err, errBrowserLaunchFailed) || !errors.Is(err, errSentinel) {
+		t.Fatalf("executeLoginFlow err = %v; want wrapped errBrowserLaunchFailed and errSentinel", err)
 	}
 }
 
