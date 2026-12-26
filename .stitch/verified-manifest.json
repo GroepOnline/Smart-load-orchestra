@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "1213b524e55eb06285318de63b5e014600cca342",
-  "base_tree_sha": "98d84d56daed696dab7087c71da0e020cb56a135",
-  "diff_digest_sha256": "2ef5ad607822860ce2129951f75f35b934e5523135b3bf08b234e21d5f28d379",
+  "base_sha": "857a7f3cdcf8c68226f9ed9e7654dfbabf000181",
+  "base_tree_sha": "68628fd7b0953cadd065da94d3ac07b0c3e36a27",
+  "diff_digest_sha256": "69c40923557df1ed2c04167ef5cf39fe0416a75202d7a7e7fc821af2fbf5485c",
   "checks": [
     "verify-gate"
   ],
@@ -125,17 +125,17 @@
     {
       "path": "internal/control/jobs.go",
       "status": "M",
-      "sha256": "43cc4bfb543c27c8068219ac347ad8c401afdc8d06e88c0e5c75b7d86c8ef4a7"
+      "sha256": "ed0f98ed3cd780e272bf299bd2ab91463e68bcab9aa88423e77965070d01b725"
     },
     {
       "path": "internal/control/mutation_journal.go",
       "status": "M",
-      "sha256": "75001b7ede54e78e80145bfa0ab416f6c0f7d6b51ca251d01c8aaa3f9eaac0b4"
+      "sha256": "11ea54279cc87c671aed64403b37a1bbb05a0b250a4e400fce8d2b0ff7418462"
     },
     {
       "path": "internal/control/mutation_journal_replay.go",
       "status": "M",
-      "sha256": "d61f5eab140e5149bcf573c89c1b64f2ee775c88daacbabf904451fb8dd627bf"
+      "sha256": "003f0f9ed6d50b653e5448b13d72d3adc19668c5cfe1c2ec93d8a569949cf008"
     },
     {
       "path": "internal/control/pool_indexes.go",
@@ -445,7 +445,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "88a5167ab5324eda5d55f515f0d87f07c51d0f50cfbd1d14d593e07b8f8bdcc2"
+      "sha256": "297ec3d0349cf6129b93cf8e85902842a328ea0d2a6977293e5d2759006f7533"
     }
   ],
   "proof_artifacts": [
