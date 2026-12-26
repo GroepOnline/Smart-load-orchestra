@@ -5,18 +5,18 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "857a7f3cdcf8c68226f9ed9e7654dfbabf000181",
-  "base_tree_sha": "68628fd7b0953cadd065da94d3ac07b0c3e36a27",
-  "diff_digest_sha256": "f70140c77aa37ae634fce7bb6411ae6eeb79fa9f8a3cbf229805a866d8ed2631",
+  "base_sha": "e50c9e907598744a3adefc9cc56bd0f22dba08fa",
+  "base_tree_sha": "83a5b50c8e69f1fd37eff829db40a3f069c5c3c0",
+  "diff_digest_sha256": "65ef66374382ab1c33d3fc8ea5412956bfeb32decb08d7968dd015c7b6e9bc20",
   "checks": [
-    "check-domain-exports",
+    "check-agents-md",
     "check-file-budgets",
+    "check-large-files",
+    "check-todo-debt",
     "go-build",
-    "go-test-race",
+    "go-test",
     "go-vet",
-    "gofmt",
-    "verify-lint",
-    "verify-unit-pbt-cov"
+    "gofmt"
   ],
   "changed_files": [
     {
@@ -37,7 +37,7 @@
     {
       "path": "internal/ilbopt/mutate.go",
       "status": "A",
-      "sha256": "395689f5fdc2efcda9daa9b0e067eb8ba19bb2a42c2278063cea83864fff1682"
+      "sha256": "9a03db58b0ae00922b7fb78629d5203e204c27c17acde710b60f363c58dff3ce"
     },
     {
       "path": "internal/ilbopt/optimizer.go",
@@ -47,7 +47,7 @@
     {
       "path": "internal/ilbopt/optimizer_test.go",
       "status": "A",
-      "sha256": "5acd8abc2f3c3f0d9cb22f653c4bbe90f633b7a20eb6f28b6038473026ca84dd"
+      "sha256": "daa8af327647df5972493805b61c519e4d874f6e60363bbff969bbb8b46796fc"
     },
     {
       "path": "internal/ilbopt/score.go",
@@ -92,7 +92,7 @@
     {
       "path": "tools/ilb-autoresearch/optimize_test.go",
       "status": "A",
-      "sha256": "50a7c1e3eb87c7b12b28482772b9e96c6ab36ce235d7ffa8b4226c6ee46a3737"
+      "sha256": "b70f1ca255d0a2e8311af294ae46a3527a5be4edf34558074d4d38343626c7ff"
     },
     {
       "path": "tools/ilb-autoresearch/policy.go",
@@ -102,7 +102,7 @@
     {
       "path": "tools/ilb-autoresearch/policy_test.go",
       "status": "M",
-      "sha256": "88b214d6c14669aa81b3b2d23411568de6765db340f2e87a803df2501e303241"
+      "sha256": "383ff270318286b332cbaf6bd11d773ab33460a7f64b7fe329414ffdfc5b9fcb"
     }
   ],
   "proof_artifacts": [
