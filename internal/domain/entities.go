@@ -472,15 +472,3 @@ type SyncProposal struct {
 	ObservedAt    time.Time     `json:"observed_at"`
 	State         ProposalState `json:"-"` // Internal FSM state; not part of the control API proposal.
 }
-
-// BudgetReservation holds estimated units against a Budget until it settles,
-// is released, or expires via the resv_exp index.
-type BudgetReservation struct {
-	ID             string           `json:"id"`
-	BudgetID       string           `json:"budget_id"`
-	JobID          string           `json:"job_id,omitempty"`
-	EstimatedUnits int64            `json:"estimated_units"`
-	ActualUnits    *int64           `json:"actual_units,omitempty"`
-	ExpiresAtMs    int64            `json:"expires_at_ms"`
-	State          ReservationState `json:"state"`
-}
