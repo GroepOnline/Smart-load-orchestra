@@ -8,9 +8,77 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-// ListApprovals lists Approval records with cursor pagination.
-func (s *Service) ListApprovals(ctx context.Context, cursor string, limit int) (ListPage[domain.Approval], error) {
-	return listEntities[domain.Approval](ctx, s, domain.KindApproval, cursor, limit)
+// IsEmpty reports whether no approval filter predicates are set.
+func (f ApprovalListFilter) IsEmpty() bool {
+	return f.Status == nil
+}
+
+// Validate checks populated approval filter predicates before querying storage.
+func (f ApprovalListFilter) Validate() error {
+	if f.Status != nil && !f.Status.Valid() {
+		return badRequest(fmt.Sprintf("invalid approval status %q", *f.Status), nil)
+	}
+	return nil
+}
+
+// ListApprovals lists Approval records with cursor pagination and optional status filtering.
+func (s *Service) ListApprovals(ctx context.Context, filter ApprovalListFilter, cursor string, limit int) (ListPage[domain.Approval], error) {
+	if err := filter.Validate(); err != nil {
+		return ListPage[domain.Approval]{}, err
+	}
+	if filter.IsEmpty() {
+		return listEntities[domain.Approval](ctx, s, domain.KindApproval, cursor, limit)
+	}
+	return listApprovalsFiltered(ctx, s, *filter.Status, cursor, limit)
+}
+
+func listApprovalsFiltered(ctx context.Context, s *Service, status domain.ApprovalStatus, cursor string, limit int) (ListPage[domain.Approval], error) {
+	var zero ListPage[domain.Approval]
+	n, err := s.normalizeLimit(limit)
+	if err != nil {
+		return zero, err
+	}
+	batchSize := max(n+1, 32)
+	items := make([]domain.Approval, 0, n)
+	scanCursor := cursor
+	seenCursors := map[string]bool{cursor: true}
+	hasMore := false
+
+	for !hasMore {
+		raws, batchNext, err := s.deps.Entities.Scan(ctx, domain.KindApproval, scanCursor, batchSize)
+		if err != nil {
+			return zero, translateError(err)
+		}
+		for _, raw := range raws {
+			var item domain.Approval
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return zero, fmt.Errorf("control: decode %s list item: %w", domain.KindApproval, err)
+			}
+			if item.Status != status {
+				continue
+			}
+			if len(items) < n {
+				items = append(items, item)
+				continue
+			}
+			hasMore = true
+			break
+		}
+		if hasMore || batchNext == "" {
+			break
+		}
+		if seenCursors[batchNext] {
+			return zero, conflict(ErrCodeStateConflict, "approval scan cursor did not make progress", nil)
+		}
+		seenCursors[batchNext] = true
+		scanCursor = batchNext
+	}
+
+	var nextCursor string
+	if hasMore && len(items) > 0 {
+		nextCursor = items[len(items)-1].ID
+	}
+	return ListPage[domain.Approval]{Items: items, NextCursor: nextCursor}, nil
 }
 
 // CreateApproval creates a new approval request. Terminal decision states and
@@ -28,7 +96,8 @@ func (s *Service) GetApproval(ctx context.Context, id string) (domain.Approval, 
 	return getEntity[domain.Approval](ctx, s, domain.KindApproval, id)
 }
 
-// PutApproval updates an Approval record while enforcing DecisionFSM transitions.
+// PutApproval updates an Approval record while enforcing DecisionFSM transitions
+// and rejecting unchanged status or consumed-gate writes with 409 Conflict.
 func (s *Service) PutApproval(ctx context.Context, id string, opts MutateOptions, a domain.Approval) (domain.Approval, int64, error) {
 	if err := domain.ValidateEntityID(domain.KindApproval, id); err != nil {
 		return domain.Approval{}, 0, badRequest(err.Error(), err)
@@ -40,30 +109,29 @@ func (s *Service) PutApproval(ctx context.Context, id string, opts MutateOptions
 	if a.Action != prev.Action || a.ResourceID != prev.ResourceID {
 		return domain.Approval{}, 0, unprocessable(ErrCodeUnprocessable, "approval action and resource_id are immutable", nil)
 	}
-	if a.Status != prev.Status {
-		check := prev
-		var ev domain.DecisionEvent
-		switch a.Status {
-		case domain.ApprovalApproved:
-			ev = domain.DecisionApprove
-		case domain.ApprovalRejected:
-			ev = domain.DecisionReject
-		default:
-			return domain.Approval{}, 0, conflict(ErrCodeStateConflict, fmt.Sprintf("cannot transition approval from %q to %q", prev.Status, a.Status), domain.ErrIllegalTransition)
-		}
-		if err := check.Apply(ev); err != nil {
-			return domain.Approval{}, 0, translateError(err)
-		}
-		if opts.Reviewer == "" {
-			return domain.Approval{}, 0, forbidden("approval decisions require an authenticated reviewer")
-		}
-		if !s.cfg.ApprovalPolicy.AllowsReviewer(opts.Scopes) {
-			return domain.Approval{}, 0, forbidden("principal lacks an approval-reviewer scope")
-		}
-		a.Reviewer = &opts.Reviewer
-	} else {
-		a.Reviewer = prev.Reviewer
+	if prev.Consumption != nil {
+		return domain.Approval{}, 0, conflict(ErrCodeStateConflict, "approval has already been consumed", nil)
 	}
+	if a.Status == prev.Status {
+		return domain.Approval{}, 0, conflict(ErrCodeStateConflict, fmt.Sprintf("approval is already %q; unchanged status writes are not permitted", prev.Status), domain.ErrIllegalTransition)
+	}
+	check := prev
+	var ev domain.DecisionEvent
+	switch a.Status {
+	case domain.ApprovalApproved:
+		ev = domain.DecisionApprove
+	case domain.ApprovalRejected:
+		ev = domain.DecisionReject
+	default:
+		return domain.Approval{}, 0, conflict(ErrCodeStateConflict, fmt.Sprintf("cannot transition approval from %q to %q", prev.Status, a.Status), domain.ErrIllegalTransition)
+	}
+	if err := check.Apply(ev); err != nil {
+		return domain.Approval{}, 0, translateError(err)
+	}
+	if err := s.requireApprovalReviewer(opts); err != nil {
+		return domain.Approval{}, 0, err
+	}
+	a.Reviewer = &opts.Reviewer
 	// Consumption is service-owned. A caller can no more unspend an approval
 	// than it can mint a reviewer identity.
 	a.Consumption = prev.Consumption

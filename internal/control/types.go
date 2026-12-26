@@ -187,6 +187,11 @@ type RegistrationListFilter struct {
 	Status *domain.RegistrationStatus
 }
 
+// ApprovalListFilter constrains GET /v1/control/approvals by status.
+type ApprovalListFilter struct {
+	Status *domain.ApprovalStatus
+}
+
 // AuxStore captures Control Plane persistence operations outside the 5-method
 // domain.EntityStore interface; *redisstore.EntityStore implements it directly.
 type AuxStore interface {
@@ -212,6 +217,7 @@ type AuxStore interface {
 	BumpConfigRevision(ctx context.Context, ifMatch int64, importToken string) (int64, error)
 
 	SyncPoolSystem(ctx context.Context, sys domain.System, entityRev int64) error
+	PoolSystemReservedSlots(ctx context.Context, poolID, sysID string) (int64, error)
 	SyncBudgetLimit(ctx context.Context, budgetID string, limit, entityRev int64) error
 	ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits, expiresAtMs int64) (reserved, remaining int64, err error)
 	ReleaseBudget(ctx context.Context, budgetID, reservationID string) (released bool, err error)

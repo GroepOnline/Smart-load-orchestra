@@ -17,6 +17,16 @@ const ln2Micro int64 = 693_147
 // candidate regardless of how negative a hysteresis penalty pushes a score.
 const rejectedScoreMicro = math.MinInt64
 
+// roundHalfAwayOffset is math.Nextafter(0.5, 0) = 0.5 - 2^-54. Under IEEE-754
+// round-to-nearest-even, int64(y + roundHalfAwayOffset) is bit-for-bit
+// identical to int64(math.Round(y)) for every finite y in [0, 2^52), and
+// int64(y - roundHalfAwayOffset) is identical for every finite y in (-2^52, 0].
+const roundHalfAwayOffset = 0.49999999999999994 // 0x1.fffffffffffffp-2
+
+// quantizeFastLimit bounds the fast quantization path so |x * microScale| <=
+// 1e15 < 2^52, staying strictly inside the exact half-away-from-zero domain.
+const quantizeFastLimit = 1e9
+
 // Quantize converts a unitless coefficient into fixed-point micro units at an
 // explicit rounding boundary.
 func Quantize(x float64) int64 {
@@ -31,6 +41,18 @@ func Quantize(x float64) int64 {
 	default:
 		return int64(v)
 	}
+}
+
+// quantizeNonNeg converts a non-negative finite value within
+// [0, quantizeFastLimit] into micro units using a fast path bit-for-bit
+// identical to Quantize while preserving the FMA boundary via an explicit
+// float64(a * b) conversion. Negative, out-of-range, infinite, or NaN inputs
+// fall back to Quantize.
+func quantizeNonNeg(x float64) int64 {
+	if x >= 0 && x <= quantizeFastLimit {
+		return int64(float64(x*float64(microScale)) + roundHalfAwayOffset)
+	}
+	return Quantize(x)
 }
 
 // Dequantize converts fixed-point micro units back to float64. The division

@@ -60,7 +60,20 @@ func extractEnrollmentAction(args []string) (string, []string, bool) {
 	return "", nil, false
 }
 
+func enrollmentUsage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  chef-cli enrollment <registrationId> [--endpoint <url>]
+  chef-cli enrollment list [--status <pending|approved|rejected>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
+  chef-cli enrollment approve <registrationId> --system-id <systemId> [--if-match <rev> --system-revision <n> | --preflight [--yes]] [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli enrollment reject <registrationId> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
+`)
+}
+
 func enrollmentCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		enrollmentUsage(stderr)
+		return fmt.Errorf("enrollment requires a subcommand or registration id")
+	}
 	if action, remaining, ok := extractEnrollmentAction(args); ok {
 		switch action {
 		case "list":
@@ -70,6 +83,10 @@ func enrollmentCmd(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		case "reject":
 			return enrollmentRejectCmd(ctx, remaining, stdout, stderr)
 		}
+	}
+	if hasCommandHelpArg(args, enrollmentFlagTakesValue) {
+		enrollmentUsage(stdout)
+		return nil
 	}
 	return idGetCmd("enrollment", "/v1/control/registrations/{id}")(ctx, args, stdin, stdout, stderr)
 }
@@ -429,14 +446,14 @@ func postEnrollmentMutation(ctx context.Context, endpoint, path string, payload 
 	}
 	res, err := apiDo(ctx, http.MethodPost, endpoint+path, payload, hdr, false)
 	if err != nil {
-		return withGeneratedKeyHint(err, key, generated)
+		return withGeneratedKeyHint(err, key, generated, false)
 	}
 	body, err := readBody(res)
 	if err != nil {
-		return withGeneratedKeyHint(err, key, generated)
+		return withGeneratedKeyHint(err, key, generated, false)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, path, res, body), key, generated)
+		return withGeneratedKeyHint(responseError(http.MethodPost, path, res, body), key, generated, false)
 	}
-	return withGeneratedKeyHint(writeBody(stdout, body), key, generated)
+	return withCommittedWriteKeyHint(writeBody(stdout, body), key, generated, false)
 }
