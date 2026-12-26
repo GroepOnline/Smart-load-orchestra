@@ -236,12 +236,12 @@ func TestSingletonLeaseRunPropagatesRenewalErrorAfterShutdownStarts(t *testing.T
 	cfg := testLeaseConfig()
 	cfg.TTL = 2 * time.Second
 	cfg.RenewInterval = 5 * time.Millisecond
-	lostErr := errors.New("lease lost")
+	errLeaseLost := errors.New("lease lost")
 	unblock := make(chan struct{})
 	var unblockOnce sync.Once
 	defer unblockOnce.Do(func() { close(unblock) })
 	client := &fakeExclusiveLeaseClient{
-		renewErr:     lostErr,
+		renewErr:     errLeaseLost,
 		renewHold:    true,
 		renewStarted: make(chan struct{}, 1),
 		renewUnblock: unblock,
@@ -265,8 +265,8 @@ func TestSingletonLeaseRunPropagatesRenewalErrorAfterShutdownStarts(t *testing.T
 		}()
 		return nil
 	})
-	if !errors.Is(err, lostErr) {
-		t.Fatalf("renewal error after shutdown started err=%v, want %v", err, lostErr)
+	if !errors.Is(err, errLeaseLost) {
+		t.Fatalf("renewal error after shutdown started err=%v, want %v", err, errLeaseLost)
 	}
 	if len(client.releases) != 1 || client.releases[0].etag != `"rev-1"` {
 		t.Fatalf("releases=%#v", client.releases)
