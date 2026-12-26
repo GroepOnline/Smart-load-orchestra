@@ -1,0 +1,181 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+// backgroundWorkerGroup coordinates a set of named background goroutines under
+// a shared derived context so shutdown can cancel and await all workers within
+// a bounded drain deadline.
+type backgroundWorkerGroup struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	mu     sync.Mutex
+	closed bool
+	nextID uint64
+	active map[uint64]string
+}
+
+func newBackgroundWorkerGroup(parent context.Context) *backgroundWorkerGroup {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	return &backgroundWorkerGroup{
+		ctx:    ctx,
+		cancel: cancel,
+		active: make(map[uint64]string),
+	}
+}
+
+// Go starts fn in a tracked goroutine using the group's derived context.
+func (g *backgroundWorkerGroup) Go(name string, fn func(context.Context)) {
+	if g == nil || fn == nil {
+		return
+	}
+	workerName := strings.TrimSpace(name)
+	if workerName == "" {
+		workerName = "worker"
+	}
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return
+	}
+	g.nextID++
+	id := g.nextID
+	g.active[id] = workerName
+	g.wg.Add(1)
+	g.mu.Unlock()
+	go func() {
+		defer func() {
+			g.mu.Lock()
+			delete(g.active, id)
+			g.mu.Unlock()
+			g.wg.Done()
+		}()
+		fn(g.ctx)
+	}()
+}
+
+// Shutdown cancels the worker context and waits for all tracked goroutines to
+// exit or for drain to expire.
+func (g *backgroundWorkerGroup) Shutdown(drain context.Context) error {
+	if g == nil {
+		return nil
+	}
+	if drain == nil {
+		drain = context.Background()
+	}
+	g.mu.Lock()
+	g.closed = true
+	g.mu.Unlock()
+	g.cancel()
+
+	done := make(chan struct{})
+	go func() {
+		g.wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+
+	select {
+	case <-done:
+		return nil
+	case <-drain.Done():
+		active := g.activeWorkerNames()
+		if len(active) == 0 {
+			return fmt.Errorf("background worker shutdown timed out: %w", drain.Err())
+		}
+		return fmt.Errorf("background worker shutdown timed out with active workers [%s]: %w", strings.Join(active, ", "), drain.Err())
+	}
+}
+
+func (g *backgroundWorkerGroup) activeWorkerNames() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.active) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(g.active))
+	for _, name := range g.active {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (g *backgroundWorkerGroup) shutdownWithDrain(parent context.Context, timeout time.Duration, logger *slog.Logger, errOut *error) {
+	drain, cancel := drainContext(parent, timeout)
+	defer cancel()
+	var prevErr error
+	if errOut != nil {
+		prevErr = *errOut
+	}
+	err := shutdownWorkerGroup(drain, g, logger, prevErr)
+	if errOut != nil {
+		*errOut = err
+	}
+}
+
+func shutdownWorkerGroup(drain context.Context, g *backgroundWorkerGroup, logger *slog.Logger, prevErr error) error {
+	if err := g.Shutdown(drain); err != nil {
+		if logger != nil {
+			logger.Error("background worker shutdown failed", "error", err, "active_workers", g.activeWorkerNames())
+		}
+		return errors.Join(prevErr, err)
+	}
+	return prevErr
+}
+
+func startLegacyMigrationWorker(ctx context.Context, cfg controlPlaneFile, pin redisstore.SlotClientProvider, logger *slog.Logger) (*legacyWorkflowConcurrencyMigration, *backgroundWorkerGroup) {
+	migration := &legacyWorkflowConcurrencyMigration{}
+	workers := newBackgroundWorkerGroup(ctx)
+	workers.Go("legacy_workflow_concurrency_migration", func(workerCtx context.Context) {
+		migration.run(workerCtx, cfg, pin, logger)
+	})
+	return migration, workers
+}
+
+func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, handlers planeHandlers) *backgroundWorkerGroup {
+	workers := newBackgroundWorkerGroup(ctx)
+	startMutationJournalMaintenance(workers, logger, handlers)
+	startNodeReaperMaintenance(workers, logger, handlers)
+	return workers
+}
+
+func runPeriodicWorker(ctx context.Context, interval time.Duration, pass func(context.Context)) {
+	if ctx.Err() != nil {
+		return
+	}
+	pass(ctx)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if ctx.Err() != nil {
+				return
+			}
+			pass(ctx)
+		}
+	}
+}

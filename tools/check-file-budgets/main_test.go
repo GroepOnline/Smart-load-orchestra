@@ -34,6 +34,7 @@ func TestIsCheckedBudgetFile(t *testing.T) {
 		{"internal/domain/validate_test.go", false},
 		{"internal/httpapi/control/server.gen.go", false},
 		{"internal/httpapi/control/types_gen.go", false},
+		{"tests/conformance/mock.go", true},
 		{"tests/architecture_test.go", false},
 		{"tests/conformance/checks_test.go", false},
 		{"scripts/foo.go", false},

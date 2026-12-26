@@ -33,6 +33,9 @@ func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 	if err := validateSecondaryCheckouts(kind, field+".secondary_checkouts", impact.SecondaryCheckouts); err != nil {
 		return err
 	}
+	if err := validateJobImpactArtifacts(kind, field, impact); err != nil {
+		return err
+	}
 	return validateImpactDependencyClosure(kind, field+".dependency_closure", impact.DependencyClosure)
 }
 

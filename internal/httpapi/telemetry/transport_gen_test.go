@@ -612,6 +612,15 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
+	if DecisionTraceImpactInputsArtifactFailurePolicy("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsArtifactFailurePolicy should be rejected")
+	}
+	if !Fail.Valid() {
+		t.Errorf("Fail should be valid")
+	}
+	if !Warn.Valid() {
+		t.Errorf("Warn should be valid")
+	}
 	if DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution should be rejected")
 	}

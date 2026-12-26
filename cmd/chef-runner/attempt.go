@@ -1,0 +1,302 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
+	"github.com/coder/websocket"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type runnerClock struct{}
+
+func (runnerClock) Now() time.Time { return time.Now().UTC() }
+
+type derivationCLIInput struct {
+	enabled                              bool
+	workspaceRoot, gitBaseURL, gitCAFile string
+	execEnvAllow                         string
+	repoMaterializeMS                    int64
+	toolchainProbeMS                     int64
+}
+
+type attemptCLIInput struct {
+	policy                                            runtime.RuntimePolicy
+	attemptID, endpointsRaw, systemID, tokenFile      string
+	oauth                                             oauthCLIInput
+	cpuMillis, memoryBytes, diskBytes, availableSlots int64
+	command                                           []string
+	derivation                                        derivationCLIInput
+	artifacts                                         artifactCLIInput
+}
+
+func endpointsFromCSV(raw string) []string {
+	endpoints := make([]string, 0)
+	for _, endpoint := range strings.Split(raw, ",") {
+		endpoint = strings.TrimSpace(endpoint)
+		if endpoint != "" {
+			endpoints = append(endpoints, endpoint)
+		}
+	}
+	return endpoints
+}
+
+func runnerTokenRequestTimeout(policy runtime.RuntimePolicy) time.Duration {
+	hb := time.Duration(policy.HeartbeatIntervalMs) * time.Millisecond
+	lease := time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond
+	if hb > 0 && (lease <= 0 || hb < lease) {
+		return hb
+	}
+	if lease > 1 {
+		return lease / 2
+	}
+	return 0
+}
+
+func buildRunnerTokenSource(in attemptCLIInput) (auth.TokenSource, error) {
+	return auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
+		TokenURL:         in.oauth.tokenURL,
+		ClientID:         in.oauth.clientID,
+		ClientSecretFile: in.oauth.clientSecretFile,
+		PrivateKeyFile:   in.oauth.privateKeyFile,
+		PrivateKeyID:     in.oauth.privateKeyID,
+		AuthMethod:       in.oauth.authMethod,
+		Resource:         in.oauth.resource,
+		Scope:            in.oauth.scope,
+		StaticTokenFile:  in.tokenFile,
+		RequireToken:     true,
+		Component:        "runner",
+		Version:          version,
+		Timeout:          runnerTokenRequestTimeout(in.policy),
+	})
+}
+
+func buildNodeClient(in attemptCLIInput, tokens auth.TokenSource) (*runtime.NodeClient, error) {
+	endpoints := endpointsFromCSV(in.endpointsRaw)
+	client, err := runtime.NewNodeClient(runtime.NodeClientConfig{
+		Endpoints:        endpoints,
+		SystemID:         in.systemID,
+		TokenSource:      tokens,
+		Version:          version,
+		MaxResponseBytes: in.policy.NodeMaxResponseBytes,
+		RequestTimeout:   nodeClientRequestTimeout(in.policy, len(endpoints)),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("node client: %w", err)
+	}
+	return client, nil
+}
+
+func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.RunnerConfig, error) {
+	runnerConfig := runtime.RunnerConfig{
+		Policy:         in.policy,
+		Capacity:       runtime.Capacity{CPUMillis: in.cpuMillis, MemoryBytes: in.memoryBytes, DiskBytes: in.diskBytes},
+		AvailableSlots: in.availableSlots,
+		Command:        in.command,
+		Artifacts:      in.artifacts.config(),
+	}
+	if in.derivation.enabled {
+		prepare, err := jobImpactPrepareFromCLI(client, in.derivation)
+		if err != nil {
+			return runtime.RunnerConfig{}, err
+		}
+		runnerConfig.Command = nil
+		runnerConfig.Prepare = prepare
+	}
+	return runnerConfig, nil
+}
+func buildAttemptRunner(in attemptCLIInput, tokens auth.TokenSource) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
+	client, err := buildNodeClient(in, tokens)
+	if err != nil {
+		return nil, nil, err
+	}
+	fence, err := runtime.NewSelfFence(in.policy, runnerClock{}, func(runtime.FenceEvent) {})
+	if err != nil {
+		return nil, nil, fmt.Errorf("self fence: %w", err)
+	}
+	logbuf, err := runtime.NewLogBuffer(in.policy.OfflineLogBufferBytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("log buffer: %w", err)
+	}
+	runnerConfig, err := buildRunnerConfig(client, in)
+	if err != nil {
+		return nil, nil, err
+	}
+	runner, err := runtime.NewAttemptRunner(client, runnerConfig, fence, logbuf)
+	if err != nil {
+		return nil, nil, fmt.Errorf("runner config: %w", err)
+	}
+	return runner, client, nil
+}
+
+func buildDaemon(in attemptCLIInput, tokens auth.TokenSource, stdout, stderr io.Writer) (*runtime.Daemon, error) {
+	client, err := buildNodeClient(in, tokens)
+	if err != nil {
+		return nil, err
+	}
+	runnerConfig, err := buildRunnerConfig(client, in)
+	if err != nil {
+		return nil, err
+	}
+	daemon, err := runtime.NewDaemon(client, runtime.DaemonConfig{
+		Runner: runnerConfig,
+		Clock:  runnerClock{},
+		Stdout: stdout,
+		Stderr: stderr,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("daemon config: %w", err)
+	}
+	return daemon, nil
+}
+
+func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) (runtime.PrepareCommand, error) {
+	materializer, err := runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
+		WorkspaceRoot:      in.workspaceRoot,
+		RemoteBase:         in.gitBaseURL,
+		GitCAFile:          in.gitCAFile,
+		MaterializeTimeout: time.Duration(in.repoMaterializeMS) * time.Millisecond,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("repository materializer: %w", err)
+	}
+	prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, csvValues(in.execEnvAllow), time.Duration(in.toolchainProbeMS)*time.Millisecond)
+	if err != nil {
+		return nil, fmt.Errorf("job impact execution: %w", err)
+	}
+	return prepare, nil
+}
+
+func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
+	attemptID, endpointsRaw, systemID, tokenFile string, oauth oauthCLIInput,
+	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
+	timersJSON, timersFile string,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64, discover bool,
+	derivation derivationCLIInput, artifacts artifactCLIInput, command []string) int {
+	in, err := loadAttemptCLIInput(fs, stdin, attemptID, endpointsRaw, systemID, tokenFile, oauth,
+		cpuMillis, memoryBytes, diskBytes, availableSlots, timersJSON, timersFile,
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes, derivation, artifacts, command)
+	if err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+		return 2
+	}
+	tokens, err := buildRunnerTokenSource(in)
+	if err != nil {
+		report(stderr, "chef-runner: token source: %v\n", err)
+		return 2
+	}
+	runner, client, err := buildAttemptRunner(in, tokens)
+	if err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+		return 2
+	}
+	ctx, stop := oneShotSignalContext(context.Background())
+	defer stop()
+	if discover {
+		conn, err := client.OpenOfferChannel(ctx)
+		if err != nil {
+			report(stderr, "chef-runner: discover attempt: %v\n", err)
+			return 1
+		}
+		attemptID, err = runtime.WaitOffer(ctx, conn)
+		_ = conn.Close(websocket.StatusNormalClosure, "attempt discovered")
+		if err != nil {
+			report(stderr, "chef-runner: discover attempt: %v\n", err)
+			return 1
+		}
+	}
+	code, err := runner.Run(ctx, attemptID)
+	if err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+	}
+	result := struct {
+		AttemptID string `json:"attempt_id"`
+		ExitCode  int    `json:"exit_code"`
+		OK        bool   `json:"ok"`
+	}{AttemptID: attemptID, ExitCode: code, OK: err == nil && code == 0}
+	if encErr := json.NewEncoder(stdout).Encode(result); encErr != nil {
+		report(stderr, "chef-runner: encode result: %v\n", encErr)
+		return 1
+	}
+	if err != nil {
+		return 1
+	}
+	return code
+}
+
+func daemonSignalContexts(parent context.Context) (intakeCtx, attemptCtx context.Context, stop func()) {
+	intakeCtx, cancelIntake := context.WithCancel(parent)
+	attemptCtx, cancelAttempt := context.WithCancel(parent)
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer signal.Stop(sigCh)
+		select {
+		case <-parent.Done():
+			cancelIntake()
+			cancelAttempt()
+			return
+		case <-attemptCtx.Done():
+			cancelIntake()
+			return
+		case <-sigCh:
+			cancelIntake()
+		}
+		select {
+		case <-parent.Done():
+			cancelAttempt()
+		case <-attemptCtx.Done():
+		case <-sigCh:
+			cancelAttempt()
+		}
+	}()
+	return intakeCtx, attemptCtx, func() {
+		signal.Stop(sigCh)
+		cancelIntake()
+		cancelAttempt()
+		<-done
+	}
+}
+
+func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
+	endpointsRaw, systemID, tokenFile string, oauth oauthCLIInput,
+	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
+	timersJSON, timersFile string,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64,
+	derivation derivationCLIInput, artifacts artifactCLIInput, command []string) int {
+
+	in, err := loadAttemptCLIInput(fs, stdin, "", endpointsRaw, systemID, tokenFile, oauth,
+		cpuMillis, memoryBytes, diskBytes, availableSlots, timersJSON, timersFile,
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes, derivation, artifacts, command)
+	if err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+		return 2
+	}
+	tokens, err := buildRunnerTokenSource(in)
+	if err != nil {
+		report(stderr, "chef-runner: token source: %v\n", err)
+		return 2
+	}
+	daemon, err := buildDaemon(in, tokens, stdout, stderr)
+	if err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+		return 2
+	}
+	intakeCtx, attemptCtx, stop := daemonSignalContexts(context.Background())
+	defer stop()
+	if err := daemon.Run(intakeCtx, attemptCtx); err != nil {
+		report(stderr, "chef-runner: daemon exited: %v\n", err)
+		return 1
+	}
+	return 0
+}
