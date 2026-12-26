@@ -584,19 +584,17 @@ func seedControlPRCancelBenchJobs(b *testing.B, h *testControlHarness, poolID, s
 	}
 	for i := 0; i < staleCount; i++ {
 		id := fmt.Sprintf("job_01J0000000000000%04dS%05d", iter%10000, i)
-		if i%2 == 0 {
-			impact := controlPullRequestImpact(now, repoID, int(pullNum))
-			impact.SourceEvent.Concurrency = nil
-			job := controlImpactJob(poolID, srcID, prfID, fmt.Sprintf("bench-stale-%d-%d", iter, i), impact)
-			job.Envelope = domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 2, CreatedAt: now, UpdatedAt: now}
-			job.State = domain.JobSucceeded
-			raw, err := json.Marshal(job)
-			if err != nil {
-				b.Fatal(err)
-			}
-			if err := h.store.Create(ctx, domain.KindJob, raw); err != nil {
-				b.Fatal(err)
-			}
+		impact := controlPullRequestImpact(now, repoID, int(pullNum))
+		impact.SourceEvent.Concurrency = nil
+		job := controlImpactJob(poolID, srcID, prfID, fmt.Sprintf("bench-stale-%d-%d", iter, i), impact)
+		job.Envelope = domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 2, CreatedAt: now, UpdatedAt: now}
+		job.State = domain.JobSucceeded
+		raw, err := json.Marshal(job)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := h.store.Create(ctx, domain.KindJob, raw); err != nil {
+			b.Fatal(err)
 		}
 		h.store.mu.Lock()
 		h.store.addSetMemberLocked(h.store.jobPRIdx, prKey, id)
@@ -605,10 +603,9 @@ func seedControlPRCancelBenchJobs(b *testing.B, h *testControlHarness, poolID, s
 }
 
 func BenchmarkCancelPullRequestJobs_100Active100Stale(b *testing.B) {
-	t := &testing.T{}
 	var auxSpy *spyPullRequestCancelAuxStore
 	var entSpy *spyPullRequestCancelEntityStore
-	h := newTestControlHarness(t, func(cfg *Config, d *Dependencies) {
+	h := newTestControlHarness(b, func(cfg *Config, d *Dependencies) {
 		cfg.MaxPageLimit = 100
 		journal, ok := d.Aux.(jobMutationJournalStore)
 		if !ok {
@@ -623,13 +620,13 @@ func BenchmarkCancelPullRequestJobs_100Active100Stale(b *testing.B) {
 		d.Aux = auxSpy
 		d.Entities = entSpy
 	})
-	if t.Failed() {
+	if b.Failed() {
 		b.Fatal("failed to initialize control harness")
 	}
 	ctx := context.Background()
-	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
-	pool, _, prf, src, _ := seedBasicInfra(t, h)
-	if t.Failed() {
+	seedPolicy(b, h, domain.DispatchShadow, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(b, h)
+	if b.Failed() {
 		b.Fatal("failed to seed infra")
 	}
 
@@ -749,6 +746,7 @@ func TestCancelPullRequestJobsBatchLoadsMixedPagesAndPrunesStale(t *testing.T) {
 	batchBefore := auxSpy.loadBatchCalls
 	listBefore := auxSpy.listPRCalls
 	pruneBefore := auxSpy.prunePRCalls
+	barrierBefore := auxSpy.barrierAcquireCalls
 
 	report, err := h.svc.CancelPullRequestJobs(ctx, 1001, 42)
 	if err != nil {
@@ -779,6 +777,10 @@ func TestCancelPullRequestJobsBatchLoadsMixedPagesAndPrunesStale(t *testing.T) {
 	if got := auxSpy.prunePRCalls - pruneBefore; got != 1 {
 		t.Fatalf("PrunePullRequestJobIDs calls=%d, want 1", got)
 	}
+	// Renewals: initial acquire + 3 list refreshes + 3 batch-load refreshes + 1 prune refresh + 3 cancel refreshes.
+	if got := auxSpy.barrierAcquireCalls - barrierBefore; got != 11 {
+		t.Fatalf("barrier acquire calls=%d, want 11 (initial + 3 list + 3 batch-load + 1 prune + 3 cancels)", got)
+	}
 	// Confirm stale IDs were pruned and other PR job remained queued.
 	if remaining, _, err := h.store.ListPullRequestJobIDs(ctx, 1001, 42, "", 20); err != nil || len(remaining) != 0 {
 		t.Fatalf("remaining PR index entries=%v err=%v, want empty", remaining, err)
@@ -792,8 +794,8 @@ func TestCancelPullRequestJobsBatchLoadsMixedPagesAndPrunesStale(t *testing.T) {
 	}
 }
 
-func TestCancelPullRequestJobsThrottlesAndRenewsBarrier(t *testing.T) {
-	t.Run("fresh_ttl_skips_redundant_barrier_refreshes", func(t *testing.T) {
+func TestCancelPullRequestJobsRenewsBarrierEachStep(t *testing.T) {
+	t.Run("renews_barrier_before_every_slow_step", func(t *testing.T) {
 		var auxSpy *spyPullRequestCancelAuxStore
 		h := newTestControlHarness(t, func(cfg *Config, d *Dependencies) {
 			cfg.DefaultPageLimit = 2
@@ -827,17 +829,18 @@ func TestCancelPullRequestJobsThrottlesAndRenewsBarrier(t *testing.T) {
 		if report.Cancelled != 4 {
 			t.Fatalf("cancelled=%d, want 4", report.Cancelled)
 		}
-		if got := auxSpy.barrierAcquireCalls - barrierBefore; got != 1 {
-			t.Fatalf("barrier acquire calls=%d, want 1 (initial acquire only when TTL is fresh)", got)
+		// Initial acquire + one renewal per slow step: 2 list refreshes + 2 batch-load refreshes + 4 cancels (no prune: no stale jobs).
+		if got := auxSpy.barrierAcquireCalls - barrierBefore; got != 9 {
+			t.Fatalf("barrier acquire calls=%d, want 9 (initial acquire plus one renewal per slow step)", got)
 		}
 	})
 
-	t.Run("elapsed_past_threshold_renews_barrier", func(t *testing.T) {
+	t.Run("every_step_renews_barrier_even_with_slow_steps", func(t *testing.T) {
 		var auxSpy *spyPullRequestCancelAuxStore
 		h := newTestControlHarness(t, func(cfg *Config, d *Dependencies) {
 			cfg.DefaultPageLimit = 2
 			cfg.MaxPageLimit = 2
-			cfg.PullRequestCancellationBarrierTTL = 9 * time.Second // refresh threshold = 3s
+			cfg.PullRequestCancellationBarrierTTL = 9 * time.Second
 			journal, ok := d.Aux.(jobMutationJournalStore)
 			if !ok {
 				t.Fatal("test aux store does not implement jobMutationJournalStore")
@@ -872,10 +875,11 @@ func TestCancelPullRequestJobsThrottlesAndRenewsBarrier(t *testing.T) {
 		if report.Cancelled != 4 {
 			t.Fatalf("cancelled=%d, want 4", report.Cancelled)
 		}
-		// Expect initial acquire + renewals when elapsed >= 3s, fewer than unthrottled (1 + 2 + 4 = 7).
+		// Initial acquire + one renewal before every slow step (2 list refreshes + 2 batch-load refreshes + 4 cancels),
+		// regardless of elapsed time, so a slow step cannot outlive the barrier.
 		got := auxSpy.barrierAcquireCalls - barrierBefore
-		if got < 3 || got >= 7 {
-			t.Fatalf("barrier acquire calls=%d, want >=3 renewals and <7 unthrottled calls", got)
+		if got != 9 {
+			t.Fatalf("barrier acquire calls=%d, want 9 (initial acquire plus one renewal per slow step)", got)
 		}
 	})
 }

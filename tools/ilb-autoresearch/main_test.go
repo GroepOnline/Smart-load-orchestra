@@ -52,6 +52,14 @@ func TestRunBenchmarksRealAndInvalidFilters(t *testing.T) {
 		t.Fatalf("invalid benchmark metric: %+v", m)
 	}
 
+	allMetrics, err := runBenchmarks(ilbsim.DefaultPolicy(), "^Schedule128")
+	if err != nil {
+		t.Fatalf("runBenchmarks(^Schedule128) failed: %v", err)
+	}
+	if len(allMetrics) != 2 || allMetrics[1].Name != "Schedule128ToolchainPSI" || allMetrics[1].Iterations <= 0 {
+		t.Fatalf("unexpected combined benchmark metrics: %+v", allMetrics)
+	}
+
 	for _, badFilter := range []string{"", "   ", "[invalid-regex", "^DoesNotExist$"} {
 		if _, err := runBenchmarks(ilbsim.DefaultPolicy(), badFilter); err == nil {
 			t.Errorf("expected error for filter %q", badFilter)
@@ -74,8 +82,12 @@ func TestCLIEndToEndDefaultLedgerAndBaseline(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatalf("expected empty stdout when --ledger is set, got %q", stdout.String())
 	}
-	if !strings.Contains(stderr.String(), "golden=true") {
-		t.Fatalf("expected summary on stderr, got %q", stderr.String())
+	if !strings.Contains(stderr.String(), "golden=true") ||
+		!strings.Contains(stderr.String(), "mean_latency_ms=") ||
+		!strings.Contains(stderr.String(), "p95_latency_ms=") ||
+		!strings.Contains(stderr.String(), "failure_rate=") ||
+		!strings.Contains(stderr.String(), "total_cost=") {
+		t.Fatalf("expected telemetry summary on stderr, got %q", stderr.String())
 	}
 
 	rec, err := loadBaseline(ledgerPath)
@@ -235,6 +247,15 @@ func TestParseFlagsErrorsAndInvalidBenchFilter(t *testing.T) {
 	}
 	if _, err := parseFlags([]string{"--ledger", "a.jsonl", "--rolling-ledger", "b.jsonl"}, &stderr); err == nil {
 		t.Fatal("expected error when combining --ledger and --rolling-ledger")
+	}
+	if _, err := parseFlags([]string{"--max-degraded-ratio-regression", "-0.01"}, &stderr); err == nil {
+		t.Fatal("expected error for negative degraded ratio threshold")
+	}
+	if _, err := parseFlags([]string{"--max-recovery-reentries-drop", "-1"}, &stderr); err == nil {
+		t.Fatal("expected error for negative recovery reentries drop threshold")
+	}
+	if _, err := parseFlags([]string{"--max-cost-regression-pct", "-1"}, &stderr); err == nil {
+		t.Fatal("expected error for negative cost threshold")
 	}
 }
 
@@ -410,5 +431,35 @@ func TestCLIRollingLedgerFallsBackToBaselineWhenPlatformMissing(t *testing.T) {
 	}
 	if gotARM.Benchmarks[0].NsPerOp != 290000 {
 		t.Fatalf("got NsPerOp=%d, want 290000", gotARM.Benchmarks[0].NsPerOp)
+	}
+}
+
+func TestCLIControlPlaneConfigWritesTelemetryAndScenarios(t *testing.T) {
+	dir := t.TempDir()
+	ledgerPath := filepath.Join(dir, "control-plane.jsonl")
+	cpPath := filepath.Join("..", "..", "configs", "control-plane.json")
+
+	var stdout, stderr bytes.Buffer
+	cfg, err := parseFlags([]string{"--policy", cpPath, "--ledger", ledgerPath}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	_ = runWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500))
+
+	rec, err := loadBaseline(ledgerPath)
+	if err != nil {
+		t.Fatalf("loadBaseline on control-plane ledger failed: %v", err)
+	}
+	if !strings.HasSuffix(rec.PolicySource, "configs/control-plane.json") {
+		t.Fatalf("unexpected policy_source: %q", rec.PolicySource)
+	}
+	if rec.Simulation.TotalSafetyViolations != 0 {
+		t.Fatalf("expected 0 safety violations, got %d", rec.Simulation.TotalSafetyViolations)
+	}
+	if rec.Simulation.MeanLatencyMs <= 0 || rec.Simulation.P95LatencyMs <= 0 || rec.Simulation.FailureRate <= 0 || rec.Simulation.TotalCost <= 0 {
+		t.Fatalf("expected populated telemetry fields, got %+v", rec.Simulation)
+	}
+	if len(rec.Simulation.Scenarios) != 2 || len(rec.Simulation.ScenarioViolations) != 0 {
+		t.Fatalf("expected 2 clean scenarios, got %+v (violations=%v)", rec.Simulation.Scenarios, rec.Simulation.ScenarioViolations)
 	}
 }
