@@ -310,11 +310,14 @@ func cachedM2MTokenSource(tokenURL string) (auth.TokenSource, error) {
 func cachedSessionTokenSource() (auth.TokenSource, bool, error) {
 	store, err := auth.DefaultSessionStore()
 	if err != nil {
-		return nil, false, nil
+		return nil, false, err
 	}
 	sessKey := resolveInteractiveSessionKey("", "", "")
 	if _, err := store.Load(sessKey); err != nil {
-		return nil, false, nil
+		if errors.Is(err, auth.ErrSessionNotFound) {
+			return nil, false, nil
+		}
+		return nil, false, err
 	}
 	cacheKey := cliOAuthCacheKey{
 		mode:        "session",

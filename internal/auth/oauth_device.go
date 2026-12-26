@@ -176,6 +176,12 @@ func pollDeviceTokenOnce(
 	}
 	statusCode, raw, err := postOAuthForm(ctx, doer, cfg.Metadata.TokenEndpoint, form, defaultOAuthMaxBodyBytes, deviceCode)
 	if err != nil {
+		if ctx.Err() != nil {
+			return SessionRecord{}, interval, false, ctx.Err()
+		}
+		if errors.Is(err, errOAuthTransport) {
+			return SessionRecord{}, interval, false, nil
+		}
 		return SessionRecord{}, interval, false, err
 	}
 	parsed, expiresIn, parseErr := parseInteractiveTokenResponse(statusCode, raw, deviceCode)

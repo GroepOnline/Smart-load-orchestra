@@ -1,20 +1,7 @@
-//go:build !unix
+//go:build !(darwin || dragonfly || freebsd || linux || netbsd || openbsd)
 
 package auth
 
-import (
-	"os"
-	"sync"
-)
-
-var fallbackSessionLockMu sync.Mutex
-
-func lockSessionFile(_ *os.File) error {
-	fallbackSessionLockMu.Lock()
-	return nil
-}
-
-func unlockSessionFile(_ *os.File) error {
-	fallbackSessionLockMu.Unlock()
-	return nil
+func acquireSessionLock(lockPath string) (func(), error) {
+	return acquireExclusiveLockFile(lockPath, defaultLockWaitTimeout, defaultStaleLockAge)
 }

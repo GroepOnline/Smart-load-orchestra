@@ -305,12 +305,18 @@ func logoutCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr i
 			SessionFile: store.Path,
 		})
 	}
-	if loadErr != nil {
+	corrupt := errors.Is(loadErr, auth.ErrCorruptSessionFile)
+	if loadErr != nil && !corrupt {
 		return loadErr
 	}
 
-	revoked := revokeSessionBestEffort(ctx, rec, stderr)
-	if err := store.Delete(key); err != nil {
+	revoked := !corrupt && revokeSessionBestEffort(ctx, rec, stderr)
+	if corrupt {
+		err = store.Delete(key)
+	} else {
+		err = store.DeleteIfMatch(key, rec)
+	}
+	if err != nil {
 		return err
 	}
 	resetCLITokenCache()

@@ -11,16 +11,23 @@ import (
 )
 
 const (
-	sessionFileVersion = 1
-	sessionDirName     = "chef-cli"
-	sessionFileName    = "session.json"
-	sessionDirPerm     = 0o700
-	sessionFilePerm    = 0o600
+	sessionFileVersion     = 1
+	sessionDirName         = "chef-cli"
+	sessionFileName        = "session.json"
+	sessionDirPerm         = 0o700
+	sessionFilePerm        = 0o600
+	defaultLockWaitTimeout = 10 * time.Second
+	defaultLockRetryDelay  = 10 * time.Millisecond
+	defaultStaleLockAge    = 30 * time.Second
 )
 
 // ErrSessionNotFound reports that no cached interactive session exists for the
 // requested issuer, resource, and client ID.
 var ErrSessionNotFound = errors.New("auth: cached session not found")
+
+// ErrCorruptSessionFile reports that an existing session cache file on disk
+// cannot be parsed as valid JSON.
+var ErrCorruptSessionFile = errors.New("auth: parse session file")
 
 // SessionKey uniquely identifies a cached interactive OAuth session.
 type SessionKey struct {
@@ -132,7 +139,7 @@ func (s *SessionStore) Save(rec SessionRecord) error {
 
 	return s.withLock(func() error {
 		sf, err := s.readFile()
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrCorruptSessionFile) {
 			return err
 		}
 		if sf.Sessions == nil {
@@ -145,8 +152,20 @@ func (s *SessionStore) Save(rec SessionRecord) error {
 }
 
 // Delete removes the cached session matching key. When the last session entry
-// is removed, Delete removes the session file from disk.
+// is removed, or when the session file is corrupt JSON, Delete removes the
+// session file from disk.
 func (s *SessionStore) Delete(key SessionKey) error {
+	return s.deleteLocked(key, nil)
+}
+
+// DeleteIfMatch removes the cached session matching key only if the currently
+// stored record matches expected. This prevents a concurrent login from being
+// clobbered by an in-flight logout.
+func (s *SessionStore) DeleteIfMatch(key SessionKey, expected SessionRecord) error {
+	return s.deleteLocked(key, &expected)
+}
+
+func (s *SessionStore) deleteLocked(key SessionKey, expected *SessionRecord) error {
 	if strings.TrimSpace(s.Path) == "" {
 		return errors.New("auth: session store path is required")
 	}
@@ -156,9 +175,22 @@ func (s *SessionStore) Delete(key SessionKey) error {
 			if errors.Is(err, os.ErrNotExist) {
 				return nil
 			}
+			if errors.Is(err, ErrCorruptSessionFile) {
+				if rmErr := os.Remove(s.Path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+					return fmt.Errorf("auth: remove corrupt session file: %w", rmErr)
+				}
+				return nil
+			}
 			return err
 		}
-		delete(sf.Sessions, key.MapKey())
+		mapKey := key.MapKey()
+		if expected != nil {
+			current, ok := sf.Sessions[mapKey]
+			if !ok || !sessionRecordsMatch(current, *expected) {
+				return nil
+			}
+		}
+		delete(sf.Sessions, mapKey)
 		if len(sf.Sessions) == 0 {
 			if rmErr := os.Remove(s.Path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 				return fmt.Errorf("auth: remove session file: %w", rmErr)
@@ -169,29 +201,50 @@ func (s *SessionStore) Delete(key SessionKey) error {
 	})
 }
 
+func sessionRecordsMatch(a, b SessionRecord) bool {
+	return a.AccessToken == b.AccessToken &&
+		a.RefreshToken == b.RefreshToken &&
+		a.ObtainedAt.Equal(b.ObtainedAt)
+}
+
 func (s *SessionStore) withLock(fn func() error) error {
 	dir := filepath.Dir(s.Path)
 	if err := os.MkdirAll(dir, sessionDirPerm); err != nil {
 		return fmt.Errorf("auth: create session directory: %w", err)
 	}
-	lockPath := s.Path + ".lock"
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, sessionFilePerm)
+	unlock, err := acquireSessionLock(s.Path + ".lock")
 	if err != nil {
-		return fmt.Errorf("auth: open session lockfile: %w", err)
+		return err
 	}
-	if err := lockFile.Chmod(sessionFilePerm); err != nil {
-		_ = lockFile.Close()
-		return fmt.Errorf("auth: chmod session lockfile: %w", err)
-	}
-	if err := lockSessionFile(lockFile); err != nil {
-		_ = lockFile.Close()
-		return fmt.Errorf("auth: lock session file: %w", err)
-	}
-	defer func() {
-		_ = unlockSessionFile(lockFile)
-		_ = lockFile.Close()
-	}()
+	defer unlock()
 	return fn()
+}
+
+func acquireExclusiveLockFile(lockPath string, waitTimeout, staleAge time.Duration) (func(), error) {
+	deadline := time.Now().Add(waitTimeout)
+	for {
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, sessionFilePerm)
+		if err == nil {
+			_ = f.Chmod(sessionFilePerm)
+			_ = f.Close()
+			return func() {
+				_ = os.Remove(lockPath)
+			}, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("auth: create session lockfile: %w", err)
+		}
+		if staleAge > 0 {
+			if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > staleAge {
+				_ = os.Remove(lockPath)
+				continue
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return nil, fmt.Errorf("auth: timed out waiting for session lockfile %s", lockPath)
+		}
+		time.Sleep(defaultLockRetryDelay)
+	}
 }
 
 func (s *SessionStore) readFile() (sessionFile, error) {
@@ -204,7 +257,7 @@ func (s *SessionStore) readFile() (sessionFile, error) {
 	}
 	var sf sessionFile
 	if err := json.Unmarshal(raw, &sf); err != nil {
-		return sessionFile{}, fmt.Errorf("auth: parse session file: %w", err)
+		return sessionFile{}, fmt.Errorf("%w: %w", ErrCorruptSessionFile, err)
 	}
 	if sf.Sessions == nil {
 		sf.Sessions = make(map[string]SessionRecord)

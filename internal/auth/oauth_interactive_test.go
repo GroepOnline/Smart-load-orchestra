@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -962,5 +963,215 @@ func TestRevokeToken(t *testing.T) {
 	}
 	if gotUA != "chefgroep-exec-cli/2.3.4" {
 		t.Fatalf("User-Agent = %q; want chefgroep-exec-cli/2.3.4", gotUA)
+	}
+}
+
+func TestSessionStoreCorruptFileSaveAndDelete(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.json")
+	if err := os.WriteFile(path, []byte("{corrupt-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := &SessionStore{Path: path}
+	key := SessionKey{Issuer: "https://auth.example.invalid", Resource: DefaultAuthResource, ClientID: "chef-cli"}
+
+	if _, err := store.Load(key); !errors.Is(err, ErrCorruptSessionFile) {
+		t.Fatalf("Load on corrupt file = %v; want ErrCorruptSessionFile", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	rec := SessionRecord{
+		Issuer:        key.Issuer,
+		Resource:      key.Resource,
+		ClientID:      key.ClientID,
+		TokenEndpoint: "https://auth.example.invalid/oauth/token",
+		AccessToken:   "fresh-token",
+		ObtainedAt:    now,
+		ExpiresAt:     now.Add(5 * time.Minute),
+	}
+	if err := store.Save(rec); err != nil {
+		t.Fatalf("Save over corrupt file failed: %v", err)
+	}
+	loaded, err := store.Load(key)
+	if err != nil || loaded.AccessToken != "fresh-token" {
+		t.Fatalf("Load after Save over corrupt file = %+v, %v; want fresh-token", loaded, err)
+	}
+
+	if err := os.WriteFile(path, []byte("{corrupt-again"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(key); err != nil {
+		t.Fatalf("Delete on corrupt file failed: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected corrupt session file removed, stat err = %v", err)
+	}
+}
+
+func TestSessionStoreDeleteIfMatch(t *testing.T) {
+	store := &SessionStore{Path: filepath.Join(t.TempDir(), "session.json")}
+	key := SessionKey{Issuer: "https://auth.example.invalid", Resource: DefaultAuthResource, ClientID: "chef-cli"}
+	now := time.Now().UTC().Truncate(time.Second)
+
+	oldRec := SessionRecord{
+		Issuer:        key.Issuer,
+		Resource:      key.Resource,
+		ClientID:      key.ClientID,
+		TokenEndpoint: "https://auth.example.invalid/oauth/token",
+		AccessToken:   "old-access",
+		RefreshToken:  "old-refresh",
+		ObtainedAt:    now,
+		ExpiresAt:     now.Add(5 * time.Minute),
+	}
+	newRec := SessionRecord{
+		Issuer:        key.Issuer,
+		Resource:      key.Resource,
+		ClientID:      key.ClientID,
+		TokenEndpoint: "https://auth.example.invalid/oauth/token",
+		AccessToken:   "new-access",
+		RefreshToken:  "new-refresh",
+		ObtainedAt:    now.Add(10 * time.Second),
+		ExpiresAt:     now.Add(10 * time.Minute),
+	}
+
+	if err := store.Save(oldRec); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(newRec); err != nil {
+		t.Fatal(err)
+	}
+
+	// Deleting with the stale record must preserve the newer session.
+	if err := store.DeleteIfMatch(key, oldRec); err != nil {
+		t.Fatalf("DeleteIfMatch(oldRec) failed: %v", err)
+	}
+	got, err := store.Load(key)
+	if err != nil || got.AccessToken != "new-access" {
+		t.Fatalf("Load after stale DeleteIfMatch = %+v, %v; want new-access", got, err)
+	}
+
+	// Deleting with the current record removes it and the file.
+	if err := store.DeleteIfMatch(key, newRec); err != nil {
+		t.Fatalf("DeleteIfMatch(newRec) failed: %v", err)
+	}
+	if _, err := store.Load(key); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("Load after matching DeleteIfMatch = %v; want ErrSessionNotFound", err)
+	}
+}
+
+func TestAcquireExclusiveLockFileContentionAndStaleRecovery(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "session.json.lock")
+
+	unlock1, err := acquireExclusiveLockFile(lockPath, time.Second, time.Minute)
+	if err != nil {
+		t.Fatalf("first acquire failed: %v", err)
+	}
+
+	acquired := make(chan struct{})
+	errCh := make(chan error, 1)
+	go func() {
+		unlock2, acqErr := acquireExclusiveLockFile(lockPath, time.Second, time.Minute)
+		if acqErr != nil {
+			errCh <- acqErr
+			return
+		}
+		close(acquired)
+		unlock2()
+		errCh <- nil
+	}()
+
+	select {
+	case <-acquired:
+		t.Fatal("second acquirer obtained lock while first still held it")
+	case <-time.After(35 * time.Millisecond):
+	}
+
+	unlock1()
+	if err := <-errCh; err != nil {
+		t.Fatalf("second acquire failed: %v", err)
+	}
+
+	// Stale lock recovery: create an old lockfile and verify acquisition clears it.
+	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(lockPath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	unlockStale, err := acquireExclusiveLockFile(lockPath, time.Second, 30*time.Second)
+	if err != nil {
+		t.Fatalf("stale lock recovery failed: %v", err)
+	}
+	unlockStale()
+}
+
+func TestLoginDeviceRetriesTransientTransportError(t *testing.T) {
+	var tokenAttempts atomic.Int32
+	client := doerFunc(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/device_authorization") {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"device_code":"dev-code-1","user_code":"ABCD-1234","verification_uri":"https://auth.example.invalid/device","expires_in":120,"interval":1}`)),
+				Header:     make(http.Header),
+			}, nil
+		}
+		attempt := tokenAttempts.Add(1)
+		if attempt == 1 {
+			return nil, errors.New("dial tcp: connection reset by peer")
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"access_token":"recovered-device-tok","token_type":"Bearer","expires_in":300}`)),
+			Header:     make(http.Header),
+		}, nil
+	})
+
+	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	rec, err := LoginDevice(context.Background(), DeviceLoginConfig{
+		Metadata: AuthorizationServerMetadata{
+			Issuer:                      "https://auth.example.invalid",
+			DeviceAuthorizationEndpoint: "https://auth.example.invalid/oauth/device_authorization",
+			TokenEndpoint:               "https://auth.example.invalid/oauth/token",
+		},
+		ClientID: "chef-cli",
+		Client:   client,
+		Clock:    func() time.Time { return now },
+		Sleep: func(_ context.Context, d time.Duration) error {
+			now = now.Add(d)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("LoginDevice failed after transient transport error: %v", err)
+	}
+	if rec.AccessToken != "recovered-device-tok" || tokenAttempts.Load() != 2 {
+		t.Fatalf("rec.AccessToken=%q attempts=%d; want recovered-device-tok, 2", rec.AccessToken, tokenAttempts.Load())
+	}
+
+	// Cancelled caller context must still abort immediately on transport error.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelClient := doerFunc(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/device_authorization") {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"device_code":"dev-code-2","user_code":"EFGH-5678","verification_uri":"https://auth.example.invalid/device","expires_in":120,"interval":1}`)),
+				Header:     make(http.Header),
+			}, nil
+		}
+		cancel()
+		return nil, context.Canceled
+	})
+	if _, err := LoginDevice(ctx, DeviceLoginConfig{
+		Metadata: AuthorizationServerMetadata{
+			Issuer:                      "https://auth.example.invalid",
+			DeviceAuthorizationEndpoint: "https://auth.example.invalid/oauth/device_authorization",
+			TokenEndpoint:               "https://auth.example.invalid/oauth/token",
+		},
+		ClientID: "chef-cli",
+		Client:   cancelClient,
+		Clock:    func() time.Time { return now },
+		Sleep:    func(_ context.Context, _ time.Duration) error { return nil },
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled LoginDevice err = %v; want context.Canceled", err)
 	}
 }

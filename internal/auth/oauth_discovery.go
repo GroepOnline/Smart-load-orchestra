@@ -326,6 +326,8 @@ func readBoundedBody(r io.Reader, maxBytes int64) ([]byte, error) {
 	return raw, nil
 }
 
+var errOAuthTransport = errors.New("auth: oauth request failed")
+
 func postOAuthForm(ctx context.Context, doer Doer, endpoint string, form url.Values, maxBody int64, secrets ...string) (int, []byte, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, oauthHTTPTimeout())
 	defer cancel()
@@ -339,7 +341,7 @@ func postOAuthForm(ctx context.Context, doer Doer, endpoint string, form url.Val
 
 	res, err := doer.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("auth: oauth request failed: %s", redactValues(err.Error(), secrets...))
+		return 0, nil, fmt.Errorf("%w: %s", errOAuthTransport, redactValues(err.Error(), secrets...))
 	}
 	defer func() { _ = res.Body.Close() }()
 

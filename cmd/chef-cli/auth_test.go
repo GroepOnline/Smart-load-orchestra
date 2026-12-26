@@ -214,8 +214,15 @@ func TestCLILoginPKCEWhoamiStatusLogout(t *testing.T) {
 	mu.Lock()
 	gotRevoked := append([]string(nil), revokedTokens...)
 	mu.Unlock()
-	if len(gotRevoked) != 2 {
-		t.Fatalf("expected both refresh and access tokens revoked, got %v", gotRevoked)
+	wantRevoked := map[string]bool{
+		"refresh_token:" + refreshTok: true,
+		"access_token:" + accessTok:   true,
+	}
+	for _, revoked := range gotRevoked {
+		delete(wantRevoked, revoked)
+	}
+	if len(gotRevoked) != 2 || len(wantRevoked) != 0 {
+		t.Fatalf("expected both refresh and access tokens revoked, got %v (missing %v)", gotRevoked, wantRevoked)
 	}
 
 	// 5. Second logout reports not_logged_in cleanly.
@@ -467,5 +474,103 @@ func TestExecuteLoginFlowPreservesBrowserOpenErrorChain(t *testing.T) {
 	}, meta, hc, io.Discard)
 	if !errors.Is(err, errBrowserLaunchFailed) || !errors.Is(err, errSentinel) {
 		t.Fatalf("executeLoginFlow err = %v; want wrapped errBrowserLaunchFailed and errSentinel", err)
+	}
+}
+
+func TestCachedSessionTokenSourceSurfacesErrors(t *testing.T) {
+	isolateAuthEnv(t)
+
+	// 1. Corrupt session.json must surface an error rather than sending anonymous requests.
+	store, err := auth.DefaultSessionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(store.Path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store.Path, []byte("{corrupt-session"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cachedSessionTokenSource(); !errors.Is(err, auth.ErrCorruptSessionFile) {
+		t.Fatalf("cachedSessionTokenSource on corrupt file = %v; want ErrCorruptSessionFile", err)
+	}
+
+	// 2. Unopenable config directory must surface DefaultSessionStore error.
+	if runtime.GOOS != "windows" {
+		t.Setenv("XDG_CONFIG_HOME", "")
+		t.Setenv("HOME", "")
+		if _, _, err := cachedSessionTokenSource(); err == nil {
+			t.Fatal("cachedSessionTokenSource with unset HOME/XDG_CONFIG_HOME succeeded; want error")
+		}
+	}
+}
+
+func TestCLILogoutPreservesConcurrentLoginAndClearsCorruptSession(t *testing.T) {
+	isolateAuthEnv(t)
+
+	store, err := auth.DefaultSessionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+
+	var oauthSrv *httptest.Server
+	var concurrentKey auth.SessionKey
+	oauthSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oauth/revoke" {
+			// Simulate a concurrent `chef-cli login` saving a newer session while logout is revoking.
+			_ = store.Save(auth.SessionRecord{
+				Issuer:             concurrentKey.Issuer,
+				Resource:           concurrentKey.Resource,
+				ClientID:           concurrentKey.ClientID,
+				TokenEndpoint:      oauthSrv.URL + "/oauth/token",
+				RevocationEndpoint: oauthSrv.URL + "/oauth/revoke",
+				AccessToken:        "newer-login-access",
+				RefreshToken:       "newer-login-refresh",
+				ObtainedAt:         now.Add(5 * time.Second),
+				ExpiresAt:          now.Add(10 * time.Minute),
+				Flow:               "pkce",
+			})
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(oauthSrv.Close)
+
+	t.Setenv(auth.EnvAuthIssuer, oauthSrv.URL)
+	concurrentKey = resolveInteractiveSessionKey("", "", "")
+	if err := store.Save(auth.SessionRecord{
+		Issuer:             concurrentKey.Issuer,
+		Resource:           concurrentKey.Resource,
+		ClientID:           concurrentKey.ClientID,
+		TokenEndpoint:      oauthSrv.URL + "/oauth/token",
+		RevocationEndpoint: oauthSrv.URL + "/oauth/revoke",
+		AccessToken:        "older-access",
+		RefreshToken:       "older-refresh",
+		ObtainedAt:         now,
+		ExpiresAt:          now.Add(5 * time.Minute),
+		Flow:               "pkce",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, stderr, err := runCLI(t, []string{"logout", "--json"}, ""); err != nil {
+		t.Fatalf("logout failed: %v (stderr=%s)", err, stderr)
+	}
+	got, err := store.Load(concurrentKey)
+	if err != nil || got.AccessToken != "newer-login-access" {
+		t.Fatalf("concurrent login session lost after logout: %+v, %v", got, err)
+	}
+
+	// Corrupt session.json can be cleared by `chef-cli logout`.
+	if err := os.WriteFile(store.Path, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, err := runCLI(t, []string{"logout", "--json"}, ""); err != nil {
+		t.Fatalf("logout on corrupt session failed: %v (stderr=%s)", err, stderr)
+	}
+	if _, statErr := os.Stat(store.Path); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected corrupt session file deleted by logout, stat err = %v", statErr)
 	}
 }
