@@ -1,9 +1,8 @@
 package ilb
 
 import (
-	"cmp"
 	"math"
-	"slices"
+	"math/bits"
 )
 
 // clamp01 bounds a float factor into [0,1] with two comparisons; never NaN for
@@ -171,7 +170,9 @@ func prepareScorePolicy(policy PolicyConfig) preparedScorePolicy {
 // in the exploration bonus are integer fixed-point. The same inputs therefore
 // always produce the same score_micro on amd64 and arm64.
 func ScorePool(c Candidate, policy PolicyConfig, nowMs int64) ScoredCandidate {
-	return scorePool(
+	var out ScoredCandidate
+	scorePoolInto(
+		&out,
 		&c.System,
 		&c.Job,
 		c.TierOffset,
@@ -182,9 +183,11 @@ func ScorePool(c Candidate, policy PolicyConfig, nowMs int64) ScoredCandidate {
 		lnMicro(c.PoolTotalMicro),
 		prepareScorePolicy(policy),
 	)
+	return out
 }
 
-func scorePool(
+func scorePoolInto(
+	out *ScoredCandidate,
 	sys *SystemInput,
 	job *JobInput,
 	tierOffset int,
@@ -194,7 +197,7 @@ func scorePool(
 	denominators fitDenominators,
 	poolLogMicro int64,
 	prepared preparedScorePolicy,
-) ScoredCandidate {
+) {
 	fit := fitScoreWithDenominators(sys, job, policy.FitSaturation, denominators)
 	load := loadScorePtr(sys, placement)
 	pressure := pressureScore(sys.PSI, policy.PSILimits)
@@ -214,34 +217,32 @@ func scorePool(
 	}
 	bonus := ucb1BonusMicroForLog(sys.Learn.AssignmentsMicro, poolLogMicro, prepared.muMicro)
 	penalty := mul(policy.TierHysteresis, float64(max(0, tierOffset)))
-	out := ScoredCandidate{
-		SystemID:  sys.ID,
-		BudgetRef: sys.BudgetRef,
-		Tier:      sys.Tier,
-		Subscores: Subscores{
-			Fit:         ScoreMicro(fit),
-			Load:        ScoreMicro(load),
-			Pressure:    ScoreMicro(pressure),
-			Latency:     ScoreMicro(latency),
-			Health:      ScoreMicro(health),
-			Cost:        ScoreMicro(cost),
-			Exploration: bonus,
-			TierPenalty: ScoreMicro(penalty),
-			Base:        ScoreMicro(base),
-		},
+	out.SystemID = sys.ID
+	out.BudgetRef = sys.BudgetRef
+	out.Tier = sys.Tier
+	out.Subscores = Subscores{
+		Fit:         quantizeNonNeg(fit),
+		Load:        quantizeNonNeg(load),
+		Pressure:    quantizeNonNeg(pressure),
+		Latency:     quantizeNonNeg(latency),
+		Health:      quantizeNonNeg(health),
+		Cost:        quantizeNonNeg(cost),
+		Exploration: bonus,
+		TierPenalty: quantizeNonNeg(penalty),
+		Base:        quantizeNonNeg(base),
 	}
 	if reasons := filterReasons(sys, job, policy, nowMs); len(reasons) > 0 {
 		out.RejectionReasons = reasons
 		out.ScoreMicro = rejectedScoreMicro
-		return out
+		return
 	}
+	out.RejectionReasons = nil
 	// Single rounding boundary (AGENTS.md §4.1): the final float score
 	// base+bonus-penalty is quantized exactly once. Bonus stays in the float
 	// pipeline as Dequantize(bonus) so no integer addition happens after
 	// rounding; Quantize clamps the saturated ±int64 edges.
-	score := ScoreMicro(base + Dequantize(bonus) - penalty)
+	score := quantizeNonNeg(base + Dequantize(bonus) - penalty)
 	out.ScoreMicro = max(rejectedScoreMicro+1, score)
-	return out
 }
 
 // lessRanked is the total order used for every ranked list: higher score
@@ -267,17 +268,124 @@ func lessRanked(a, b ScoredCandidate) bool {
 	return compareRanked(a, b) < 0
 }
 
-const stackRankLimit = 128
+const (
+	stackRankLimit      = 128
+	insertionSortCutoff = 16
+)
 
 type rankKey struct {
 	scoreMicro int64
 	index      int
 }
 
+func rankKeyLess(a, b rankKey, evaluated []ScoredCandidate) bool {
+	if a.scoreMicro != b.scoreMicro {
+		return a.scoreMicro > b.scoreMicro
+	}
+	ea := &evaluated[a.index]
+	eb := &evaluated[b.index]
+	if ea.SystemID != eb.SystemID {
+		return ea.SystemID < eb.SystemID
+	}
+	return ea.Tier < eb.Tier
+}
+
+func insertionSortRankKeys(keys []rankKey, evaluated []ScoredCandidate) {
+	for i := 1; i < len(keys); i++ {
+		cur := keys[i]
+		j := i - 1
+		for j >= 0 && rankKeyLess(cur, keys[j], evaluated) {
+			keys[j+1] = keys[j]
+			j--
+		}
+		keys[j+1] = cur
+	}
+}
+
+func siftDownRankKeys(keys []rankKey, root, limit int, evaluated []ScoredCandidate) {
+	for {
+		child := 2*root + 1
+		if child >= limit {
+			return
+		}
+		if child+1 < limit && rankKeyLess(keys[child], keys[child+1], evaluated) {
+			child++
+		}
+		if !rankKeyLess(keys[root], keys[child], evaluated) {
+			return
+		}
+		keys[root], keys[child] = keys[child], keys[root]
+		root = child
+	}
+}
+
+func heapSortRankKeys(keys []rankKey, evaluated []ScoredCandidate) {
+	n := len(keys)
+	for i := n/2 - 1; i >= 0; i-- {
+		siftDownRankKeys(keys, i, n, evaluated)
+	}
+	for i := n - 1; i > 0; i-- {
+		keys[0], keys[i] = keys[i], keys[0]
+		siftDownRankKeys(keys, 0, i, evaluated)
+	}
+}
+
+func introSortRankKeys(keys []rankKey, evaluated []ScoredCandidate, maxDepth int) {
+	for len(keys) > insertionSortCutoff {
+		if maxDepth == 0 {
+			heapSortRankKeys(keys, evaluated)
+			return
+		}
+		maxDepth--
+		n := len(keys)
+		mid := n >> 1
+		if rankKeyLess(keys[mid], keys[0], evaluated) {
+			keys[0], keys[mid] = keys[mid], keys[0]
+		}
+		if rankKeyLess(keys[n-1], keys[mid], evaluated) {
+			keys[mid], keys[n-1] = keys[n-1], keys[mid]
+			if rankKeyLess(keys[mid], keys[0], evaluated) {
+				keys[0], keys[mid] = keys[mid], keys[0]
+			}
+		}
+		pivot := keys[mid]
+		i, j := 0, n-1
+		for {
+			for {
+				i++
+				if !rankKeyLess(keys[i], pivot, evaluated) {
+					break
+				}
+			}
+			for {
+				j--
+				if !rankKeyLess(pivot, keys[j], evaluated) {
+					break
+				}
+			}
+			if i >= j {
+				break
+			}
+			keys[i], keys[j] = keys[j], keys[i]
+		}
+		left := keys[:j+1]
+		right := keys[j+1:]
+		if len(left) < len(right) {
+			introSortRankKeys(left, evaluated, maxDepth)
+			keys = right
+		} else {
+			introSortRankKeys(right, evaluated, maxDepth)
+			keys = left
+		}
+	}
+	insertionSortRankKeys(keys, evaluated)
+}
+
 // sortEvaluated sorts evaluated candidates in-place by descending ScoreMicro,
-// ascending SystemID, and ascending Tier. Sorting compact 16-byte keys and
-// permuting once avoids copying 144-byte ScoredCandidate values on every
-// comparison and swap while staying stack-backed for pools up to 128 systems.
+// ascending SystemID, and ascending Tier. Sorting compact 16-byte keys with a
+// direct inlined introsort and permuting once avoids both closure overhead and
+// copying 144-byte ScoredCandidate values on every comparison and swap while
+// staying stack-backed for pools up to 128 systems.
 func sortEvaluated(evaluated []ScoredCandidate) {
 	if len(evaluated) < 2 {
 		return
@@ -292,15 +400,7 @@ func sortEvaluated(evaluated []ScoredCandidate) {
 	for i := range evaluated {
 		keys[i] = rankKey{scoreMicro: evaluated[i].ScoreMicro, index: i}
 	}
-	slices.SortFunc(keys, func(a, b rankKey) int {
-		if c := cmp.Compare(b.scoreMicro, a.scoreMicro); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(evaluated[a.index].SystemID, evaluated[b.index].SystemID); c != 0 {
-			return c
-		}
-		return cmp.Compare(evaluated[a.index].Tier, evaluated[b.index].Tier)
-	})
+	introSortRankKeys(keys, evaluated, 2*bits.Len(uint(len(keys))))
 	permuteEvaluated(evaluated, keys)
 }
 
