@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -92,11 +93,13 @@ func TestArtifactConfigValidation(t *testing.T) {
 	}{
 		{name: "disabled", cfg: ArtifactConfig{}},
 		{name: "enabled no limits", cfg: ArtifactConfig{Dir: validDir}},
-		{name: "enabled with limits", cfg: ArtifactConfig{Dir: validDir, MaxFiles: 10, MaxBytes: 1024}},
+		{name: "enabled with limits", cfg: ArtifactConfig{Dir: validDir, MaxFiles: 10, MaxBytes: 1024, UploadTimeout: time.Second}},
 		{name: "negative max files", cfg: ArtifactConfig{Dir: validDir, MaxFiles: -1}, wantErr: "max files"},
 		{name: "negative max bytes", cfg: ArtifactConfig{Dir: validDir, MaxBytes: -1}, wantErr: "max bytes"},
+		{name: "negative upload timeout", cfg: ArtifactConfig{Dir: validDir, UploadTimeout: -time.Second}, wantErr: "upload timeout"},
 		{name: "max files without dir", cfg: ArtifactConfig{MaxFiles: 5}, wantErr: "require artifact dir"},
 		{name: "max bytes without dir", cfg: ArtifactConfig{MaxBytes: 5}, wantErr: "require artifact dir"},
+		{name: "upload timeout without dir", cfg: ArtifactConfig{UploadTimeout: time.Second}, wantErr: "require artifact dir"},
 		{name: "relative dir", cfg: ArtifactConfig{Dir: "relative/artifacts"}, wantErr: "absolute path"},
 		{name: "control char in dir", cfg: ArtifactConfig{Dir: validDir + "\nfoo"}, wantErr: "control character"},
 	}
@@ -487,5 +490,355 @@ func TestAttemptRunnerArtifactsNodeWithoutUploaderCompletes(t *testing.T) {
 	joinedLogs := strings.Join(node.logs, "\n")
 	if !strings.Contains(joinedLogs, "does not support artifact uploads") {
 		t.Fatalf("expected unsupported uploader log, got:\n%s", joinedLogs)
+	}
+}
+
+type supervisedArtifactNodePlane struct {
+	leaseTTLNodePlane
+	uploadMu    sync.Mutex
+	uploads     map[string][]byte
+	uploadOrder []string
+	uploadHook  func(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body []byte) error
+	logOffsets  []int64
+}
+
+func newSupervisedArtifactNodePlane(attempt Attempt, leaseTTL time.Duration) *supervisedArtifactNodePlane {
+	return &supervisedArtifactNodePlane{
+		leaseTTLNodePlane: leaseTTLNodePlane{
+			fakeNodePlane: fakeNodePlane{attempt: attempt},
+			leaseTTL:      leaseTTL,
+		},
+		uploads: make(map[string][]byte),
+	}
+}
+
+func (n *supervisedArtifactNodePlane) AppendLogs(ctx context.Context, attemptID string, fence int64, offset int64, messages []string) error {
+	n.mu.Lock()
+	n.logOffsets = append(n.logOffsets, offset)
+	n.mu.Unlock()
+	return n.leaseTTLNodePlane.AppendLogs(ctx, attemptID, fence, offset, messages)
+}
+
+func (n *supervisedArtifactNodePlane) UploadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body io.Reader) error {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	n.uploadMu.Lock()
+	hook := n.uploadHook
+	n.uploadOrder = append(n.uploadOrder, artifactPath)
+	n.uploadMu.Unlock()
+
+	if hook != nil {
+		if err := hook(ctx, attemptID, fenceToken, artifactPath, data); err != nil {
+			return err
+		}
+	}
+	n.uploadMu.Lock()
+	n.uploads[artifactPath] = data
+	n.uploadMu.Unlock()
+	return nil
+}
+
+func artifactLeasePolicy(heartbeatMs, runningTTLMs, marginMs int64) RuntimePolicy {
+	return RuntimePolicy{
+		HeartbeatIntervalMs:   heartbeatMs,
+		AcceptTTLMs:           heartbeatMs * 4,
+		RunningLeaseTTLMs:     runningTTLMs,
+		ReaperIntervalMs:      heartbeatMs,
+		FailoverBudgetMs:      heartbeatMs,
+		SelfFenceMarginMs:     marginMs,
+		OutputDrainTimeoutMs:  100,
+		OfflineLogBufferBytes: 8192,
+		NodeMaxResponseBytes:  65536,
+	}
+}
+
+func TestAttemptRunnerSlowArtifactUploadExceedingLeaseTTLRenewsAndCompletes(t *testing.T) {
+	policy := artifactLeasePolicy(25, 220, 25)
+	node := newSupervisedArtifactNodePlane(Attempt{ID: "att_slow_art", FenceToken: 11}, time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond)
+
+	var fenced atomic.Bool
+	var renewsAtStart atomic.Int64
+	var renewsAtEnd atomic.Int64
+	node.uploadHook = func(ctx context.Context, _ string, _ int64, path string, _ []byte) error {
+		if path != "a.txt" {
+			return nil
+		}
+		node.mu.Lock()
+		renewsAtStart.Store(int64(node.renews))
+		node.mu.Unlock()
+		// Exceed RunningLeaseTTLMs (220ms) so at least one renewal must occur during upload.
+		timer := time.NewTimer(300 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+		node.mu.Lock()
+		renewsAtEnd.Store(int64(node.renews))
+		node.mu.Unlock()
+		return nil
+	}
+
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) { fenced.Store(true) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Command: []string{"sh", "-c", `
+printf 'alpha' > "$CHEF_ARTIFACT_DIR/a.txt"
+printf 'beta' > "$CHEF_ARTIFACT_DIR/b.txt"
+printf 'workload-done\n'
+`},
+		Artifacts: ArtifactConfig{Dir: t.TempDir()},
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, err := runner.Run(context.Background(), "att_slow_art")
+	if err != nil || code != 0 {
+		t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
+	}
+	if fenced.Load() {
+		t.Fatal("self-fence fired during healthy slow artifact upload")
+	}
+	if delta := renewsAtEnd.Load() - renewsAtStart.Load(); delta < 1 {
+		t.Fatalf("expected >= 1 lease renewal during upload, got %d (start=%d end=%d)", delta, renewsAtStart.Load(), renewsAtEnd.Load())
+	}
+	if node.renewAfterComplete.Load() {
+		t.Fatal("RenewLease was called after CompleteAttempt started")
+	}
+	if string(node.uploads["a.txt"]) != "alpha" || string(node.uploads["b.txt"]) != "beta" {
+		t.Fatalf("unexpected uploads: %v", node.uploads)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 0 {
+		t.Fatalf("completed = %+v, want exit code 0", node.completed)
+	}
+	for i := 1; i < len(node.logOffsets); i++ {
+		if node.logOffsets[i] <= node.logOffsets[i-1] {
+			t.Fatalf("expected strictly advancing log offsets across flushes, got %v", node.logOffsets)
+		}
+	}
+	joinedLogs := strings.Join(node.logs, "\n")
+	if !strings.Contains(joinedLogs, "artifacts: uploaded 2 file(s)") {
+		t.Fatalf("missing upload summary in logs:\n%s", joinedLogs)
+	}
+}
+
+func TestAttemptRunnerLeaseLossDuringArtifactUploadCancelsAndFences(t *testing.T) {
+	t.Run("renewal HTTP 409 conflict cancels in-flight upload", func(t *testing.T) {
+		policy := artifactLeasePolicy(20, 400, 20)
+		node := newSupervisedArtifactNodePlane(Attempt{ID: "att_art_409", FenceToken: 12}, time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond)
+		var uploadCtxErr atomic.Value
+		node.uploadHook = func(ctx context.Context, _ string, _ int64, _ string, _ []byte) error {
+			node.mu.Lock()
+			node.renewErr = &APIError{Status: http.StatusConflict, Problem: Problem{Code: "ERR_FENCE_MISMATCH"}}
+			node.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				uploadCtxErr.Store(ctx.Err())
+				return ctx.Err()
+			case <-time.After(2 * time.Second):
+				return errors.New("upload context was not cancelled on 409 conflict")
+			}
+		}
+		runner := newArtifactTestRunner(t, node, RunnerConfig{
+			Policy: policy,
+			Command: []string{"sh", "-c", `
+printf '1' > "$CHEF_ARTIFACT_DIR/a.txt"
+printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"
+`},
+			Artifacts: ArtifactConfig{Dir: t.TempDir()},
+		})
+
+		code, err := runner.Run(context.Background(), "att_art_409")
+		if err != nil || code != 125 {
+			t.Fatalf("Run = (%d, %v), want (125, nil)", code, err)
+		}
+		if uploadCtxErr.Load() == nil {
+			t.Fatal("expected in-flight upload context to be cancelled on lease conflict")
+		}
+		if len(node.uploadOrder) != 1 {
+			t.Fatalf("expected upload loop to stop after conflict, got %v", node.uploadOrder)
+		}
+		node.mu.Lock()
+		defer node.mu.Unlock()
+		if node.completed != nil {
+			t.Fatalf("CompleteAttempt must not be called after lease loss, got %+v", node.completed)
+		}
+	})
+
+	t.Run("lease expiry self-fence cancels in-flight upload", func(t *testing.T) {
+		policy := artifactLeasePolicy(20, 110, 20)
+		node := newSupervisedArtifactNodePlane(Attempt{ID: "att_art_expire", FenceToken: 13}, time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond)
+		node.disableRenew = true
+		var uploadCtxErr atomic.Value
+		node.uploadHook = func(ctx context.Context, _ string, _ int64, _ string, _ []byte) error {
+			select {
+			case <-ctx.Done():
+				uploadCtxErr.Store(ctx.Err())
+				return ctx.Err()
+			case <-time.After(2 * time.Second):
+				return errors.New("upload context was not cancelled on lease expiry")
+			}
+		}
+		runner := newArtifactTestRunner(t, node, RunnerConfig{
+			Policy: policy,
+			Command: []string{"sh", "-c", `
+printf '1' > "$CHEF_ARTIFACT_DIR/a.txt"
+printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"
+`},
+			Artifacts: ArtifactConfig{Dir: t.TempDir()},
+		})
+
+		code, err := runner.Run(context.Background(), "att_art_expire")
+		if err != nil || code != 125 {
+			t.Fatalf("Run = (%d, %v), want (125, nil)", code, err)
+		}
+		if uploadCtxErr.Load() == nil {
+			t.Fatal("expected in-flight upload context to be cancelled on self-fence")
+		}
+		node.mu.Lock()
+		defer node.mu.Unlock()
+		if node.completed != nil {
+			t.Fatalf("CompleteAttempt must not be called after self-fence, got %+v", node.completed)
+		}
+	})
+}
+
+func TestAttemptRunnerArtifactUploadTimeoutLogsAndCompletes(t *testing.T) {
+	policy := artifactLeasePolicy(25, 400, 25)
+	node := newSupervisedArtifactNodePlane(Attempt{ID: "att_art_timeout", FenceToken: 14}, time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond)
+	node.uploadHook = func(ctx context.Context, _ string, _ int64, path string, _ []byte) error {
+		if path == "a.txt" {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+			return errors.New("upload timeout did not fire")
+		}
+	}
+	runner := newArtifactTestRunner(t, node, RunnerConfig{
+		Policy: policy,
+		Command: []string{"sh", "-c", `
+printf 'ok' > "$CHEF_ARTIFACT_DIR/a.txt"
+printf 'slow' > "$CHEF_ARTIFACT_DIR/b.txt"
+printf 'later' > "$CHEF_ARTIFACT_DIR/c.txt"
+exit 7
+`},
+		Artifacts: ArtifactConfig{Dir: t.TempDir(), UploadTimeout: 70 * time.Millisecond},
+	})
+
+	code, err := runner.Run(context.Background(), "att_art_timeout")
+	if err != nil || code != 7 {
+		t.Fatalf("Run = (%d, %v), want (7, nil)", code, err)
+	}
+	if string(node.uploads["a.txt"]) != "ok" {
+		t.Fatalf("expected a.txt to upload before timeout, got %v", node.uploads)
+	}
+	if len(node.uploadOrder) != 2 || node.uploadOrder[1] != "b.txt" {
+		t.Fatalf("expected upload loop to stop after b.txt timed out, got %v", node.uploadOrder)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 7 {
+		t.Fatalf("completed = %+v, want exit code 7", node.completed)
+	}
+	joinedLogs := strings.Join(node.logs, "\n")
+	if !strings.Contains(joinedLogs, "upload timeout") || !strings.Contains(joinedLogs, "uploaded 1 file(s)") {
+		t.Fatalf("expected timeout summary in logs, got:\n%s", joinedLogs)
+	}
+}
+
+func TestAttemptRunnerCancelRequestedDuringArtifactUploadStopsCleanly(t *testing.T) {
+	policy := artifactLeasePolicy(20, 180, 20)
+	node := newSupervisedArtifactNodePlane(Attempt{ID: "att_art_cancel", FenceToken: 15}, time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond)
+	var firstCtxErr atomic.Value
+	node.uploadHook = func(ctx context.Context, _ string, _ int64, path string, _ []byte) error {
+		if path != "a.txt" {
+			return nil
+		}
+		node.mu.Lock()
+		node.cancelAfterRenew = 1
+		node.mu.Unlock()
+		// Wait longer than RunningLeaseTTLMs (180ms) after CancelRequested arrives to
+		// prove lease renewal stays active and LeaseContext does not conflate
+		// post-exit cancellation with lease loss.
+		timer := time.NewTimer(240 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			firstCtxErr.Store(ctx.Err())
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
+	}
+	runner := newArtifactTestRunner(t, node, RunnerConfig{
+		Policy: policy,
+		Command: []string{"sh", "-c", `
+printf 'first' > "$CHEF_ARTIFACT_DIR/a.txt"
+printf 'second' > "$CHEF_ARTIFACT_DIR/b.txt"
+`},
+		Artifacts: ArtifactConfig{Dir: t.TempDir()},
+	})
+
+	code, err := runner.Run(context.Background(), "att_art_cancel")
+	if err != nil || code != 0 {
+		t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
+	}
+	if firstCtxErr.Load() != nil {
+		t.Fatalf("in-flight upload context cancelled unexpectedly: %v", firstCtxErr.Load())
+	}
+	if string(node.uploads["a.txt"]) != "first" {
+		t.Fatalf("expected a.txt to finish uploading, uploads=%v", node.uploads)
+	}
+	if len(node.uploadOrder) != 1 {
+		t.Fatalf("expected b.txt not to start after CancelRequested, got %v", node.uploadOrder)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 0 {
+		t.Fatalf("completed = %+v, want exit code 0", node.completed)
+	}
+	joinedLogs := strings.Join(node.logs, "\n")
+	if !strings.Contains(joinedLogs, "cancellation requested during upload") {
+		t.Fatalf("expected cancellation summary in logs, got:\n%s", joinedLogs)
+	}
+}
+
+func TestLeaseSupervisorLeaseContextIgnoresCancelRequestedAndCancelsOnLeaseLoss(t *testing.T) {
+	fenceEpoch := make(chan struct{})
+	s := &attemptLeaseSupervisor{
+		leaseLostCh:       make(chan struct{}),
+		cancelRequestedCh: make(chan struct{}),
+		state:             leaseSupervisorState{fenceEpoch: fenceEpoch},
+	}
+	leaseCtx, cancel := s.LeaseContext(context.Background())
+	defer cancel()
+
+	s.markCancelRequested(fenceEpoch)
+	if leaseCtx.Err() != nil {
+		t.Fatalf("LeaseContext cancelled on CancelRequested: %v", leaseCtx.Err())
+	}
+	s.markLeaseLost(fenceEpoch)
+	select {
+	case <-leaseCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("LeaseContext did not cancel on LeaseLost")
 	}
 }

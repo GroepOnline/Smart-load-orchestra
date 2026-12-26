@@ -349,7 +349,7 @@ func (r *AttemptRunner) tickLease(ctx context.Context, attemptID string, fenceTo
 func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.CancelFunc, attemptID string, fenceToken int64, hb Heartbeat, done <-chan commandWaitResult, pipes *commandOutputPipes, fenceEpoch <-chan struct{}, timeout <-chan time.Time, timeoutDeadline time.Time) attemptWaitResult {
 	supervisor := r.startLeaseSupervisor(ctx, attemptID, fenceToken, hb, fenceEpoch)
 	defer supervisor.Stop()
-	return r.waitForSupervisedCommand(ctx, cancel, done, pipes, supervisor, timeout, timeoutDeadline)
+	return finalizeSupervisedWait(supervisor, r.waitForSupervisedCommand(ctx, cancel, done, pipes, supervisor, timeout, timeoutDeadline))
 }
 
 func (r *AttemptRunner) waitForSupervisedCommand(ctx context.Context, cancel context.CancelFunc, done <-chan commandWaitResult, pipes *commandOutputPipes, supervisor *attemptLeaseSupervisor, timeout <-chan time.Time, timeoutDeadline time.Time) attemptWaitResult {
@@ -384,12 +384,6 @@ func (r *AttemptRunner) waitForSupervisedCommand(ctx context.Context, cancel con
 		result := <-done
 		out.waitErr = result.err
 		out.processFinishedAt = result.processFinishedAt
-	}
-	state := supervisor.Stop()
-	out.logOffset = state.logOffset
-	out.fenceEpoch = state.fenceEpoch
-	if state.leaseLost || fenceFired(state.fenceEpoch) {
-		out.cancelledByFence = true
 	}
 	return out
 }
@@ -836,13 +830,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	done := make(chan commandWaitResult, 1)
 	go func() { done <- r.waitForProcessAndCopies(processDone, process.cmd, process.pipes) }()
 	result := r.waitForSupervisedCommand(ctx, cancel, done, process.pipes, supervisor, timeout, timeoutDeadline)
-	process.stdout.Flush()
-	process.stderr.Flush()
-	if result.cancelledByFence || fenceFired(result.fenceEpoch) || r.uploadAttemptArtifacts(ctx, attemptID, att.FenceToken, prepared.ArtifactDir, result.fenceEpoch) {
-		return 125, nil
-	}
-
-	return r.completeCommandResult(ctx, attemptID, att.FenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
+	return r.finishSupervisedExecution(ctx, attemptID, att.FenceToken, prepared, process, supervisor, result)
 }
 
 func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string, usageStartedAt time.Time) (int, error) {
