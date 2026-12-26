@@ -6,11 +6,12 @@
 -- KEYS[2] = {tenant:ctl-event}:idx
 -- KEYS[3] = old {tenant:ctl-event}:idx:type:<sha256> or :idx:type:none
 -- KEYS[4] = old {tenant:ctl-event}:idx:job:<sha256> or :idx:job:none
+-- KEYS[5] = {tenant:ctl-event}:idx:arrival
 -- ARGV[1] = id
 -- ARGV[2] = if_match (integer >= 1)
 -- Returns 1 or redis.error_reply.
 
-if #KEYS ~= 4 or #ARGV ~= 2 then
+if #KEYS ~= 5 or #ARGV ~= 2 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -27,7 +28,8 @@ end
 
 local type_prefix = base .. ':idx:type:'
 local job_prefix = base .. ':idx:job:'
-if not has_prefix(KEYS[3], type_prefix) or not has_prefix(KEYS[4], job_prefix) then
+if not has_prefix(KEYS[3], type_prefix) or not has_prefix(KEYS[4], job_prefix) or
+  KEYS[5] ~= base .. ':idx:arrival' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -47,4 +49,5 @@ end
 if KEYS[4] ~= base .. ':idx:job:none' then
   redis.call('ZREM', KEYS[4], id)
 end
+redis.call('ZREM', KEYS[5], id)
 return 1

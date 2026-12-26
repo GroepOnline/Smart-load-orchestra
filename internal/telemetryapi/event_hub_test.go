@@ -627,7 +627,7 @@ func TestUnprimedCatchupDoesNotSeedTailCursorFromClientCursor(t *testing.T) {
 	hub := newEventHub(svc, 16, 16)
 	defer func() { _ = hub.Close() }()
 
-	sub, bridge, needsMore, err := hub.attachAfterCatchup("zzz", nil, nil, "", false, false)
+	sub, bridge, needsMore, err := hub.attachAfterCatchup("zzz", nil)
 	if err != nil || needsMore || len(bridge) != 0 {
 		t.Fatalf("attachAfterCatchup(zzz) sub=%v needsMore=%v bridge=%d err=%v", sub != nil, needsMore, len(bridge), err)
 	}
@@ -1176,6 +1176,82 @@ func TestEventHubPollOnceIncrementalAndBoundedSeenIDs(t *testing.T) {
 	}
 }
 
+func TestEventHubTrimmedSeenIDsDeliversLowerSortingLiveEvent(t *testing.T) {
+	entities := newCountingSyncEntities()
+	for i := 1; i <= 200; i++ {
+		putTestEvent(t, entities, fmt.Sprintf("evt_%04d", i), "hist.event")
+	}
+	svc, err := NewService(Config{
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 8, 16)
+	hub.maxSeenIDs = 32
+	defer func() { _ = hub.Close() }()
+
+	sub, tail, err := hub.subscribeLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+	if tail != "evt_0200" {
+		t.Fatalf("tail = %q, want evt_0200", tail)
+	}
+
+	hub.mu.Lock()
+	floor := hub.reconcileFloor
+	seenLen := len(hub.seenIDs)
+	hub.mu.Unlock()
+	if floor == "" || seenLen > hub.maxSeenIDs {
+		t.Fatalf("expected trimmed seenIDs (len=%d <= %d) with non-empty floor=%q", seenLen, hub.maxSeenIDs, floor)
+	}
+
+	// Insert a newly persisted event whose ID sorts strictly below reconcileFloor
+	// (simulating DeterministicEntityID or backward clock skew after seenIDs trimming).
+	lowerID := "evt_0000_det"
+	if compareEventIDs(lowerID, floor) > 0 {
+		t.Fatalf("test setup: %q must sort <= floor %q", lowerID, floor)
+	}
+	putTestEvent(t, entities, lowerID, "attempt.completed")
+
+	if !hub.pollOnce(context.Background()) {
+		t.Fatal("pollOnce returned false")
+	}
+	select {
+	case msg := <-sub.ch:
+		if msg.event.ID != lowerID || msg.event.Type != "attempt.completed" {
+			t.Fatalf("got (%q, %q), want (%q, attempt.completed)", msg.event.ID, msg.event.Type, lowerID)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("timed out waiting for lower-sorting event %q below floor %q", lowerID, floor)
+	}
+
+	// Subsequent idle poll must neither redeliver lowerID nor evicted historical events.
+	if !hub.pollOnce(context.Background()) {
+		t.Fatal("second pollOnce returned false")
+	}
+	select {
+	case msg := <-sub.ch:
+		t.Fatalf("unexpected duplicate/historical delivery %q", msg.event.ID)
+	default:
+	}
+}
+
 func BenchmarkEventHub50Clients(b *testing.B) {
 	const (
 		numSSE       = 25
@@ -1260,4 +1336,90 @@ func BenchmarkEventHub50Clients(b *testing.B) {
 	b.StopTimer()
 	scansTotal := entities.scans.Load() - scansStart
 	b.ReportMetric(float64(scansTotal)/float64(max(b.N, 1)), "scans/event")
+}
+
+func TestEventHubFilteredFirstDoesNotPoisonUnfilteredReplay(t *testing.T) {
+	srv, entities, _ := newHubTestServer(t, 50, 15*time.Millisecond, 64)
+	putTestEvent(t, entities, "evt_01", "job.queued")
+	putTestEvent(t, entities, "evt_02", "attempt.completed")
+	putTestEvent(t, entities, "evt_03", "job.queued")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	openSSE := func(rawURL string) (*http.Response, *bufio.Reader) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer ok")
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d, want 200", rawURL, res.StatusCode)
+		}
+		return res, bufio.NewReader(res.Body)
+	}
+
+	// 1) First client opens a filtered cursor-less SSE stream (?type=attempt.completed).
+	filteredResp, filteredReader := openSSE(srv.URL + "/v1/telemetry/events/stream?type=attempt.completed")
+	defer func() { _ = filteredResp.Body.Close() }()
+	if id, _, err := readSSEEventID(filteredReader); err != nil || id != "evt_02" {
+		t.Fatalf("filtered first event = (%q, %v), want evt_02", id, err)
+	}
+
+	// 2) Second client opens an unfiltered cursor-less SSE stream on the same hub.
+	// It MUST replay all three historical events rather than only the filtered subset.
+	unfilteredResp, unfilteredReader := openSSE(srv.URL + "/v1/telemetry/events/stream")
+	defer func() { _ = unfilteredResp.Body.Close() }()
+	var got []string
+	for range 3 {
+		id, _, err := readSSEEventID(unfilteredReader)
+		if err != nil {
+			t.Fatalf("unfiltered replay read failed after %v: %v", got, err)
+		}
+		got = append(got, id)
+	}
+	want := []string{"evt_01", "evt_02", "evt_03"}
+	if !slicesEqual(got, want) {
+		t.Fatalf("unfiltered replay after filtered-first = %v, want %v", got, want)
+	}
+}
+
+func TestEventHubEnsurePrimedAndLiveWSUseO1ArrivalSeqWithoutCanonicalScan(t *testing.T) {
+	srv, entities, h := newHubTestServer(t, 20, 15*time.Millisecond, 64)
+	for i := 1; i <= 50; i++ {
+		putTestEvent(t, entities, fmt.Sprintf("evt_%04d", i), "job.queued")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	entities.scans.Store(0)
+
+	// Opening a live-only WebSocket (no cursor) must prime in O(1) via
+	// LatestEventArrivalSeq without scanning canonical history before Accept.
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws"
+	ticket := issueWSTicketTB(t, h, "o1-prime-ws")
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+	if err != nil {
+		t.Fatalf("dial live WS: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	if scans := entities.scans.Load(); scans != 0 {
+		t.Fatalf("live WS handshake triggered %d canonical scans, want 0", scans)
+	}
+
+	// Live events inserted after handshake must still be delivered, including lower-sorting IDs.
+	putTestEvent(t, entities, "evt_0000_live", "job.queued")
+	_, raw, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("live WS read after O(1) prime: %v", err)
+	}
+	if !strings.Contains(string(raw), "evt_0000_live") {
+		t.Fatalf("unexpected live WS payload: %s", raw)
+	}
 }

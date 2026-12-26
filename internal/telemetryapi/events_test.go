@@ -498,14 +498,6 @@ func TestScanFilteredRawEventsFallsBackToBoundedScanWhenBackfillIncomplete(t *te
 	}
 }
 
-func eventIDs(items []rawEvent) []string {
-	ids := make([]string, 0, len(items))
-	for _, ev := range items {
-		ids = append(ids, ev.ID)
-	}
-	return ids
-}
-
 func slicesEqual(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

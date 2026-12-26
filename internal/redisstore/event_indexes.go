@@ -124,7 +124,7 @@ func (s *EntityStore) createEventDoc(ctx context.Context, entKey, idxKey, lifeKe
 		return err
 	}
 	_, err = s.pin.Run(ctx, ControlEventCreateLifecycle,
-		[]string{entKey, idxKey, lifeKey, secKeys.typeKey, secKeys.jobKey},
+		[]string{entKey, idxKey, lifeKey, secKeys.typeKey, secKeys.jobKey, EventArrivalIndexKey(), EventArrivalMetaKey()},
 		[]any{s.nowMs(), id, string(payload)},
 		s.writePin)
 	return translateControl(err)
@@ -169,7 +169,7 @@ func (s *EntityStore) removeEventDoc(ctx context.Context, entKey, idxKey, id str
 		return err
 	}
 	_, err = s.pin.Run(ctx, ControlEventRemove,
-		[]string{entKey, idxKey, oldKeys.typeKey, oldKeys.jobKey},
+		[]string{entKey, idxKey, oldKeys.typeKey, oldKeys.jobKey, EventArrivalIndexKey()},
 		[]any{id, ifMatch},
 		s.writePin)
 	return translateControl(err)
@@ -231,7 +231,7 @@ func (s *EntityStore) removeEventDocWithJournal(
 		return err
 	}
 	_, err = s.pin.Run(ctx, ControlEventRemoveJournal,
-		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, oldKeys.typeKey, oldKeys.jobKey},
+		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, oldKeys.typeKey, oldKeys.jobKey, EventArrivalIndexKey()},
 		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
 		s.writePin)
 	return translateControl(err)

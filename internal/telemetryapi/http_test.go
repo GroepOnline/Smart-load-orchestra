@@ -842,12 +842,25 @@ func TestStreamEventsHTTPFiltersLimitAndPreHeaderValidation(t *testing.T) {
 }
 
 type syncMemEntities struct {
-	mu    sync.Mutex
-	inner *memEntities
+	mu       sync.Mutex
+	inner    *memEntities
+	arrivals []string
 }
 
 func newSyncMemEntities() *syncMemEntities {
 	return &syncMemEntities{inner: newMemEntities()}
+}
+
+func (s *syncMemEntities) recordEventArrivalLocked(kind domain.EntityKind, payload json.RawMessage) {
+	if kind != domain.KindEvent {
+		return
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err == nil && env.ID != "" {
+		s.arrivals = append(s.arrivals, env.ID)
+	}
 }
 
 func (s *syncMemEntities) put(t *testing.T, kind domain.EntityKind, v any) {
@@ -855,6 +868,9 @@ func (s *syncMemEntities) put(t *testing.T, kind domain.EntityKind, v any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.inner.put(t, kind, v)
+	if raw, err := json.Marshal(v); err == nil {
+		s.recordEventArrivalLocked(kind, raw)
+	}
 }
 
 func (s *syncMemEntities) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
@@ -878,7 +894,11 @@ func (s *syncMemEntities) LoadLifecycle(ctx context.Context, kind domain.EntityK
 func (s *syncMemEntities) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.inner.Create(ctx, kind, payload)
+	if err := s.inner.Create(ctx, kind, payload); err != nil {
+		return err
+	}
+	s.recordEventArrivalLocked(kind, payload)
+	return nil
 }
 
 func (s *syncMemEntities) Save(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
@@ -890,13 +910,63 @@ func (s *syncMemEntities) Save(ctx context.Context, kind domain.EntityKind, payl
 func (s *syncMemEntities) Remove(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.inner.Remove(ctx, kind, id, ifMatch)
+	if err := s.inner.Remove(ctx, kind, id, ifMatch); err != nil {
+		return err
+	}
+	if kind == domain.KindEvent {
+		for i, aid := range s.arrivals {
+			if aid == id {
+				s.arrivals[i] = ""
+			}
+		}
+	}
+	return nil
 }
 
 func (s *syncMemEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.inner.Scan(ctx, kind, cursor, limit)
+}
+
+func (s *syncMemEntities) LatestEventArrivalSeq(_ context.Context) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return int64(len(s.arrivals)), nil
+}
+
+func (s *syncMemEntities) ScanEventArrivals(_ context.Context, afterSeq int64, limit int) ([]string, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if afterSeq < 0 || limit < 1 {
+		return nil, afterSeq, redisstore.ErrBadInput
+	}
+	var ids []string
+	lastSeq := afterSeq
+	for idx := int(afterSeq); idx < len(s.arrivals) && len(ids) < limit; idx++ {
+		id := s.arrivals[idx]
+		if id == "" {
+			continue
+		}
+		ids = append(ids, id)
+		lastSeq = int64(idx + 1)
+	}
+	return ids, lastSeq, nil
+}
+
+func (s *syncMemEntities) LoadEventsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]redisstore.LoadedEntity, len(ids))
+	for i, id := range ids {
+		raw, rev, err := s.inner.Load(ctx, domain.KindEvent, id)
+		if err != nil {
+			out[i] = redisstore.LoadedEntity{ID: id, Found: false}
+			continue
+		}
+		out[i] = redisstore.LoadedEntity{ID: id, Payload: raw, Revision: rev, Found: true}
+	}
+	return out, nil
 }
 
 func readSSEUntil(t *testing.T, r *bufio.Reader, match string, timeout time.Duration) string {

@@ -520,3 +520,59 @@ func TestEventSecondaryIndexesSaveAndRemoveWithJournal(t *testing.T) {
 		t.Fatalf("EntityJournalPending(mut_evt_del)=(%v, %v), want (true, nil)", pending, err)
 	}
 }
+
+func TestEventArrivalIndexTracksOutOfOrderCreatesAndRemoves(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	seq0, err := env.entities.LatestEventArrivalSeq(ctx)
+	if err != nil || seq0 != 0 {
+		t.Fatalf("initial LatestEventArrivalSeq=(%d, %v), want (0, nil)", seq0, err)
+	}
+
+	// Create events with non-monotonic IDs (high ID first, then lower-sorting ID).
+	idHigh := "evt_01J00000000000000000000999"
+	idLow := "evt_01J00000000000000000000001"
+	idMid := "evt_01J00000000000000000000500"
+	for _, id := range []string{idHigh, idLow, idMid} {
+		if err := env.entities.Create(ctx, domain.KindEvent, makeTestEventPayload(t, id, "attempt.completed", "job_arr")); err != nil {
+			t.Fatalf("Create(%s): %v", id, err)
+		}
+	}
+
+	seqAfter, err := env.entities.LatestEventArrivalSeq(ctx)
+	if err != nil || seqAfter != 3 {
+		t.Fatalf("LatestEventArrivalSeq=(%d, %v), want (3, nil)", seqAfter, err)
+	}
+
+	// Paginate arrivals strictly in insertion order (idHigh -> idLow -> idMid).
+	page1, cursor1, err := env.entities.ScanEventArrivals(ctx, 0, 2)
+	if err != nil || !slices.Equal(page1, []string{idHigh, idLow}) || cursor1 != 2 {
+		t.Fatalf("ScanEventArrivals(0,2)=(%v, %d, %v), want ([%s %s], 2, nil)", page1, cursor1, err, idHigh, idLow)
+	}
+	page2, cursor2, err := env.entities.ScanEventArrivals(ctx, cursor1, 2)
+	if err != nil || !slices.Equal(page2, []string{idMid}) || cursor2 != 3 {
+		t.Fatalf("ScanEventArrivals(2,2)=(%v, %d, %v), want ([%s], 3, nil)", page2, cursor2, err, idMid)
+	}
+	empty, cursor3, err := env.entities.ScanEventArrivals(ctx, cursor2, 2)
+	if err != nil || len(empty) != 0 || cursor3 != 3 {
+		t.Fatalf("ScanEventArrivals(3,2)=(%v, %d, %v), want ([], 3, nil)", empty, cursor3, err)
+	}
+
+	// Remove cleans up the arrival index member.
+	if err := env.entities.Remove(ctx, domain.KindEvent, idLow, 1); err != nil {
+		t.Fatalf("Remove(%s): %v", idLow, err)
+	}
+	remaining, _, err := env.entities.ScanEventArrivals(ctx, 0, 10)
+	if err != nil || !slices.Equal(remaining, []string{idHigh, idMid}) {
+		t.Fatalf("ScanEventArrivals after remove=(%v, %v), want [%s %s]", remaining, err, idHigh, idMid)
+	}
+
+	// Invalid bounds return ErrBadInput.
+	if _, _, err := env.entities.ScanEventArrivals(ctx, -1, 10); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("negative afterSeq err=%v, want ErrBadInput", err)
+	}
+	if _, _, err := env.entities.ScanEventArrivals(ctx, 0, 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("zero limit err=%v, want ErrBadInput", err)
+	}
+}

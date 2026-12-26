@@ -152,10 +152,34 @@ func TestListEventsFilteredJobIDAndErrorBranches(t *testing.T) {
 		t.Fatal("expected error for maxEvents=0")
 	}
 
-	next := "evt_next"
-	emptyWithCursor := &fakeSource{pages: []EventPage{{Items: nil, NextCursor: &next}}}
-	if _, err := ListCompleteEventHistoryFiltered(context.Background(), emptyWithCursor, CompletionEventType, 10, 10); err == nil {
-		t.Fatal("expected error for empty page with next_cursor")
+	next1 := "evt_next_1"
+	next2 := "evt_next_2"
+	sparseEvt := domain.Event{Envelope: domain.Envelope{ID: "evt_after_sparse"}, Type: CompletionEventType}
+	sparseWithCursor := &fakeSource{pages: []EventPage{
+		{Items: nil, NextCursor: &next1},
+		{Items: nil, NextCursor: &next2},
+		{Items: []domain.Event{sparseEvt}},
+	}}
+	gotSparse, err := ListCompleteEventHistoryFiltered(context.Background(), sparseWithCursor, CompletionEventType, 10, 10)
+	if err != nil || len(gotSparse) != 1 || gotSparse[0].ID != sparseEvt.ID {
+		t.Fatalf("expected sparse empty continuation pages to paginate cleanly, got (%v, %v)", gotSparse, err)
+	}
+	if len(sparseWithCursor.seen) != 3 || sparseWithCursor.seen[1] != next1 || sparseWithCursor.seen[2] != next2 {
+		t.Fatalf("unexpected sparse pagination cursors: %v", sparseWithCursor.seen)
+	}
+	stalledEmpty := &fakeSource{pages: []EventPage{
+		{Items: nil, NextCursor: &next1},
+		{Items: nil, NextCursor: &next1},
+	}}
+	if _, err := ListCompleteEventHistoryFiltered(context.Background(), stalledEmpty, CompletionEventType, 10, 10); err == nil {
+		t.Fatal("expected error for stalled empty page cursor")
+	}
+	excessEmpty := &fakeSource{pages: []EventPage{
+		{Items: nil, NextCursor: &next1},
+		{Items: nil, NextCursor: &next2},
+	}}
+	if _, err := ListCompleteEventHistoryFiltered(context.Background(), excessEmpty, CompletionEventType, 10, 1); err == nil {
+		t.Fatal("expected error when empty continuation pages exceed maxEvents")
 	}
 
 	dupID := domain.DeterministicEntityID(domain.KindEvent, "dup-test", "1")

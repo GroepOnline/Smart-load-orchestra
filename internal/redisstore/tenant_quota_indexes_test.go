@@ -697,3 +697,62 @@ func TestSyncTenantQuotaTenantIndexUsesAtomicWritePinnedScript(t *testing.T) {
 		t.Fatalf("new index = %v (err=%v), want [%s]", ids, err, id)
 	}
 }
+
+func TestBackfillTenantQuotaIndexesCompleteMarkerUsesWritePinnedLua(t *testing.T) {
+	f := newFakeServer(t)
+	pin := NewStandalonePin(newClient(t, f.addr))
+	entities, err := NewEntityStore(pin, newTestClock(), Pin{Local: 1, Replicas: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	var completeCalls, waitaofCalls, plainSetCalls atomic.Int32
+	f.mu.Lock()
+	f.onCommand = func(args []string) {
+		if len(args) == 0 {
+			return
+		}
+		if strings.EqualFold(args[0], "EVALSHA") && len(args) >= 2 && strings.EqualFold(args[1], ControlTenantQuotaIndexBackfillComplete.SHA) {
+			completeCalls.Add(1)
+		}
+		if strings.EqualFold(args[0], "WAITAOF") {
+			waitaofCalls.Add(1)
+		}
+		if strings.EqualFold(args[0], "SET") && len(args) >= 2 && args[1] == TenantQuotaTenantIndexBackfillCompleteKey() {
+			plainSetCalls.Add(1)
+		}
+	}
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.onCommand = nil
+		f.mu.Unlock()
+	}()
+
+	if _, err := entities.BackfillTenantQuotaIndexes(ctx, 16); err != nil {
+		t.Fatalf("BackfillTenantQuotaIndexes: %v", err)
+	}
+	if completeCalls.Load() == 0 {
+		t.Fatal("expected BackfillTenantQuotaIndexes to invoke ControlTenantQuotaIndexBackfillComplete")
+	}
+	if waitaofCalls.Load() == 0 {
+		t.Fatal("expected writePin WAITAOF during tenant-quota backfill completion")
+	}
+	if plainSetCalls.Load() != 0 {
+		t.Fatalf("unexpected plain SET calls on backfill marker: %d", plainSetCalls.Load())
+	}
+
+	// Verify durability failure on completion marker propagates ErrDurabilityNotMet.
+	f2 := newFakeServer(t)
+	f2.mu.Lock()
+	f2.waitAOF = func(int, int, int64) []int64 { return []int64{0, 0} }
+	f2.mu.Unlock()
+	entities2, err := NewEntityStore(NewStandalonePin(newClient(t, f2.addr)), newTestClock(), Pin{Local: 1, Replicas: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entities2.BackfillTenantQuotaIndexes(ctx, 16); !errors.Is(err, ErrDurabilityNotMet) {
+		t.Fatalf("BackfillTenantQuotaIndexes under WAITAOF=0,0 err=%v, want ErrDurabilityNotMet", err)
+	}
+}

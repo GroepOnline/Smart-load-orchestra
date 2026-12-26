@@ -181,12 +181,8 @@ func tenantQuotaIndexBackfillCompleted(ctx context.Context, s *EntityStore, key 
 }
 
 func markTenantQuotaIndexBackfillComplete(ctx context.Context, s *EntityStore, key string) error {
-	c, err := s.pin.Cmdable(ctx, key)
-	if err != nil {
-		return err
-	}
-	if err := c.Set(ctx, key, tenantQuotaIndexBackfillMarkerVersion, 0).Err(); err != nil {
-		return fmt.Errorf("redisstore: mark tenant quota index backfill complete %q: %w", key, err)
+	if _, err := s.pin.Run(ctx, ControlTenantQuotaIndexBackfillComplete, []string{key}, nil, s.writePin); err != nil {
+		return translateControl(err)
 	}
 	return nil
 }

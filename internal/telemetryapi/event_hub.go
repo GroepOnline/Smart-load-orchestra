@@ -55,6 +55,8 @@ type eventHub struct {
 	seenIDs          map[string]struct{}
 	reconcileFloor   string
 	reconcileCursor  string
+	arrivalSeq       int64
+	arrivalPrimed    bool
 	nextSeq          uint64
 	tailCursor       string
 	subs             map[*eventSubscriber]struct{}
@@ -219,6 +221,22 @@ func (h *eventHub) ensurePrimed(ctx context.Context) error {
 	if err := waitPollerExit(ctx, prevDone); err != nil {
 		return err
 	}
+	arrivalSeq, hasArrival, err := h.snapshotArrivalSeq(ctx)
+	if err != nil {
+		return err
+	}
+	if hasArrival {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.closed {
+			return errEventHubClosed
+		}
+		if !h.primed {
+			h.recordArrivalSeqLocked(arrivalSeq, true)
+			h.primed = true
+		}
+		return nil
+	}
 	fetched, seenIDs, floor, coversPrefix, err := h.drainTail(ctx, "")
 	if err != nil {
 		return err
@@ -230,13 +248,7 @@ func (h *eventHub) ensurePrimed(ctx context.Context) error {
 		return errEventHubClosed
 	}
 	if !h.primed {
-		h.ringCoversPrefix = coversPrefix
-		h.advanceReconcileFloorLocked(floor)
-		for _, ev := range fetched {
-			h.appendRingLocked(ev)
-		}
-		h.recordSeenIDsLocked(seenIDs)
-		h.primed = true
+		h.seedPrimedLocked(fetched, seenIDs, floor, coversPrefix, arrivalSeq, hasArrival)
 	}
 	return nil
 }
@@ -283,6 +295,10 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 	if err := waitPollerExit(ctx, prevDone); err != nil {
 		return nil, "", err
 	}
+	arrivalSeq, hasArrival, err := h.snapshotArrivalSeq(ctx)
+	if err != nil {
+		return nil, "", err
+	}
 	fetched, seenIDs, floor, coversPrefix, err := h.drainTail(ctx, startCursor)
 	if err != nil {
 		return nil, "", err
@@ -293,15 +309,7 @@ func (h *eventHub) subscribeLive(ctx context.Context) (*eventSubscriber, string,
 	if h.closed {
 		return nil, "", errEventHubClosed
 	}
-	if !h.primed {
-		h.ringCoversPrefix = coversPrefix
-	}
-	h.advanceReconcileFloorLocked(floor)
-	for _, ev := range fetched {
-		h.appendRingLocked(ev)
-	}
-	h.recordSeenIDsLocked(seenIDs)
-	h.primed = true
+	h.mergeDrainTailLocked(fetched, seenIDs, floor, coversPrefix, arrivalSeq, hasArrival)
 	sub := h.newSubscriber()
 	h.subs[sub] = struct{}{}
 	tail := h.tailCursor
@@ -330,27 +338,21 @@ func (h *eventHub) trySubscribeFromRing(cursor string) (*eventSubscriber, []rawE
 
 // attachAfterCatchup registers a live subscriber after Valkey historical
 // catch-up completes at lastSentID. If the hub was unprimed, recent provides
-// the tail of caught-up events to seed the ring and tail cursor. If the ring
-// has already advanced past lastSentID, bridge returns the gap events; if
-// lastSentID is older than the ring, needsMore is true and the caller should
-// scan Valkey again from lastSentID.
-func (h *eventHub) attachAfterCatchup(lastSentID string, recent []rawEvent, seenIDs []string, floor string, coversPrefix, scannedFromStart bool) (*eventSubscriber, []rawEvent, bool, error) {
+// the tail of caught-up events to seed the ring and tail cursor (only for
+// unfiltered scans). If the ring has already advanced past lastSentID, bridge
+// returns the gap events; if lastSentID is older than the ring, needsMore is
+// true and the caller should scan Valkey again from lastSentID.
+func (h *eventHub) attachAfterCatchup(lastSentID string, state *catchUpState) (*eventSubscriber, []rawEvent, bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
 		return nil, nil, false, errEventHubClosed
 	}
-	if !h.primed && (len(recent) > 0 || coversPrefix || scannedFromStart) {
-		h.ringCoversPrefix = coversPrefix
-		h.advanceReconcileFloorLocked(floor)
-		for _, ev := range recent {
-			h.appendRingLocked(ev)
-		}
-		h.recordSeenIDsLocked(seenIDs)
-		h.primed = true
-	}
+	h.applyCatchUpStateLocked(state)
 	var bridge []rawEvent
-	if lastSentID != "" {
+	if state != nil && state.filtered {
+		bridge = filterUnsentEvents(h.copyRingRangeLocked(state.startRingSeq), state.sentIDs)
+	} else if lastSentID != "" {
 		if missed, ok := h.ringAfterLocked(lastSentID); ok {
 			bridge = missed
 		} else if h.tailCursor != "" && compareEventIDs(lastSentID, h.tailCursor) < 0 {

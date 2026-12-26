@@ -3,7 +3,104 @@ package telemetryapi
 import (
 	"context"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
+
+type eventArrivalReader interface {
+	LatestEventArrivalSeq(ctx context.Context) (int64, error)
+	ScanEventArrivals(ctx context.Context, afterSeq int64, limit int) ([]string, int64, error)
+	LoadEventsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+}
+
+func (h *eventHub) currentNextSeq() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.nextSeq
+}
+
+// subscribeLiveAtArrival attaches a live-only subscriber in O(1) using the
+// Valkey insertion-ordered arrival sequence when supported, avoiding an
+// O(history) canonical scan before completing a WebSocket handshake.
+func (h *eventHub) subscribeLiveAtArrival(ctx context.Context) (*eventSubscriber, string, error) {
+	if _, ok := h.svc.deps.Entities.(eventArrivalReader); !ok {
+		return h.subscribeLive(ctx)
+	}
+	if err := h.ensurePrimed(ctx); err != nil {
+		return nil, "", err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return nil, "", errEventHubClosed
+	}
+	sub := h.newSubscriber()
+	h.subs[sub] = struct{}{}
+	tail := h.tailCursor
+	h.ensurePollerLocked()
+	return sub, tail, nil
+}
+
+func (h *eventHub) snapshotArrivalSeq(ctx context.Context) (int64, bool, error) {
+	ar, ok := h.svc.deps.Entities.(eventArrivalReader)
+	if !ok {
+		return 0, false, nil
+	}
+	seq, err := ar.LatestEventArrivalSeq(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	return seq, true, nil
+}
+
+func (h *eventHub) recordArrivalSeqLocked(arrivalSeq int64, hasArrival bool) {
+	if hasArrival && !h.arrivalPrimed {
+		h.arrivalSeq = arrivalSeq
+		h.arrivalPrimed = true
+	}
+}
+
+func (h *eventHub) seedPrimedLocked(recent []rawEvent, seenIDs []string, floor string, coversPrefix bool, arrivalSeq int64, hasArrival bool) {
+	h.ringCoversPrefix = coversPrefix
+	h.advanceReconcileFloorLocked(floor)
+	for _, ev := range recent {
+		h.appendRingLocked(ev)
+	}
+	h.recordSeenIDsLocked(seenIDs)
+	h.recordArrivalSeqLocked(arrivalSeq, hasArrival)
+	h.primed = true
+}
+
+func (h *eventHub) mergeDrainTailLocked(fetched []rawEvent, seenIDs []string, floor string, coversPrefix bool, arrivalSeq int64, hasArrival bool) {
+	if !h.primed {
+		h.seedPrimedLocked(fetched, seenIDs, floor, coversPrefix, arrivalSeq, hasArrival)
+		return
+	}
+	h.advanceReconcileFloorLocked(floor)
+	for _, ev := range fetched {
+		h.appendRingLocked(ev)
+	}
+	h.recordSeenIDsLocked(seenIDs)
+	h.recordArrivalSeqLocked(arrivalSeq, hasArrival)
+}
+
+func (h *eventHub) applyCatchUpStateLocked(state *catchUpState) {
+	if state == nil {
+		return
+	}
+	if state.filtered {
+		h.recordArrivalSeqLocked(state.arrivalSeq, state.hasArrival)
+		if state.hasArrival {
+			h.primed = true
+		}
+		return
+	}
+	if !h.primed && (len(state.recent) > 0 || state.coversPrefix || state.scannedFromStart) {
+		h.seedPrimedLocked(state.recent, state.seenIDs, state.reconcileFloor, state.coversPrefix, state.arrivalSeq, state.hasArrival)
+		return
+	}
+	h.recordArrivalSeqLocked(state.arrivalSeq, state.hasArrival)
+}
 
 // appendSeenBounded appends non-empty event IDs from items into dst, keeping at
 // most limit newest IDs (in ascending scan order) and advancing floor to the
@@ -170,13 +267,71 @@ func (h *eventHub) pollReconcilePage(ctx context.Context, tailCursor, reconcileC
 	return true
 }
 
+func (h *eventHub) pollArrivals(ctx context.Context, ar eventArrivalReader, startSeq int64) bool {
+	seq := startSeq
+	limit := max(h.svc.cfg.PageLimit, 1)
+	for {
+		if ctx.Err() != nil {
+			return false
+		}
+		ids, nextSeq, err := ar.ScanEventArrivals(ctx, seq, limit)
+		if err != nil {
+			if ctx.Err() != nil {
+				return false
+			}
+			h.broadcastError(err)
+			return false
+		}
+		if len(ids) == 0 {
+			return true
+		}
+		loaded, err := ar.LoadEventsBatch(ctx, ids)
+		if err != nil {
+			if ctx.Err() != nil {
+				return false
+			}
+			h.broadcastError(err)
+			return false
+		}
+		items := make([]rawEvent, 0, len(loaded))
+		for _, ent := range loaded {
+			if !ent.Found {
+				continue
+			}
+			ev, err := parseRawEventMeta(ent.Payload)
+			if err != nil {
+				h.broadcastError(err)
+				return false
+			}
+			items = append(items, ev)
+		}
+		if len(items) > 0 {
+			h.publishItems(items)
+		}
+		h.mu.Lock()
+		if nextSeq > h.arrivalSeq {
+			h.arrivalSeq = nextSeq
+		}
+		h.mu.Unlock()
+		if nextSeq <= seq || len(ids) < limit {
+			return true
+		}
+		seq = nextSeq
+	}
+}
+
 func (h *eventHub) pollOnce(ctx context.Context) bool {
 	h.mu.Lock()
 	tailCursor := h.tailCursor
 	reconcileCursor := h.reconcileCursor
 	floor := h.reconcileFloor
+	arrivalSeq := h.arrivalSeq
+	arrivalPrimed := h.arrivalPrimed
 	h.mu.Unlock()
 
+	if ar, ok := h.svc.deps.Entities.(eventArrivalReader); ok && arrivalPrimed {
+		return h.pollArrivals(ctx, ar, arrivalSeq)
+	}
 	if !h.pollTail(ctx, tailCursor) {
 		return false
 	}
@@ -237,25 +392,61 @@ func (h *eventHub) deliverLocked(msg hubDelivery) {
 type catchUpState struct {
 	ringCap          int
 	maxSeen          int
+	filtered         bool
+	startRingSeq     uint64
 	recent           []rawEvent
 	seenIDs          []string
+	sentIDs          map[string]struct{}
 	reconcileFloor   string
 	scannedFromStart bool
 	coversPrefix     bool
+	arrivalSeq       int64
+	hasArrival       bool
 }
 
-func newCatchUpState(cursor string, ringCap, maxSeen int) catchUpState {
-	scannedFromStart := cursor == ""
+func newCatchUpState(cursor string, ringCap, maxSeen int, filtered bool, startRingSeq uint64) catchUpState {
+	scannedFromStart := cursor == "" && !filtered
+	var sentIDs map[string]struct{}
+	if filtered {
+		sentIDs = make(map[string]struct{})
+	}
 	return catchUpState{
 		ringCap:          ringCap,
 		maxSeen:          maxSeen,
+		filtered:         filtered,
+		startRingSeq:     startRingSeq,
+		sentIDs:          sentIDs,
 		scannedFromStart: scannedFromStart,
 		coversPrefix:     scannedFromStart,
 	}
 }
 
+func filterUnsentEvents(items []rawEvent, sentIDs map[string]struct{}) []rawEvent {
+	if len(items) == 0 || len(sentIDs) == 0 {
+		return items
+	}
+	out := make([]rawEvent, 0, len(items))
+	for _, ev := range items {
+		if ev.ID != "" {
+			if _, ok := sentIDs[ev.ID]; ok {
+				continue
+			}
+		}
+		out = append(out, ev)
+	}
+	return out
+}
+
 func (s *catchUpState) recordPage(items []rawEvent) {
 	if len(items) == 0 {
+		return
+	}
+	if s.filtered {
+		for _, ev := range items {
+			if ev.ID != "" {
+				s.sentIDs[ev.ID] = struct{}{}
+			}
+		}
 		return
 	}
 	if s.scannedFromStart {

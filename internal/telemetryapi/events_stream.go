@@ -71,11 +71,29 @@ func (s *Service) scanFilteredRawEvents(ctx context.Context, cursor string, f va
 	return s.scanFilteredRawEventsScan(ctx, cursor, f)
 }
 
-func (s *Service) scanFilteredRawEventsIndexed(ctx context.Context, reader eventIndexReader, cursor string, f validatedEventFilter) (rawEventPage, error) {
-	limit := s.cfg.PageLimit
-	if limit < 1 {
-		limit = 1
+func matchesPrimaryRawEventIndex(ev rawEvent, primary redisstore.EventFilterIndex) bool {
+	switch primary.Kind {
+	case redisstore.EventFilterJob:
+		return ev.JobID == primary.JobID
+	case redisstore.EventFilterType:
+		return ev.Type == primary.EventType
+	default:
+		return true
 	}
+}
+
+func matchesValidatedEventFilter(ev rawEvent, f validatedEventFilter) bool {
+	if f.eventType != "" && ev.Type != f.eventType {
+		return false
+	}
+	if f.jobID != "" && ev.JobID != f.jobID {
+		return false
+	}
+	return true
+}
+
+func (s *Service) scanFilteredRawEventsIndexed(ctx context.Context, reader eventIndexReader, cursor string, f validatedEventFilter) (rawEventPage, error) {
+	limit := max(s.cfg.PageLimit, 1)
 	primary := primaryEventIndex(f)
 	ids, next, err := reader.ListEventFilterIDs(ctx, primary, cursor, limit)
 	if err != nil {
@@ -99,25 +117,13 @@ func (s *Service) scanFilteredRawEventsIndexed(ctx context.Context, reader event
 		if err != nil {
 			return rawEventPage{}, err
 		}
-		switch primary.Kind {
-		case redisstore.EventFilterJob:
-			if ev.JobID != primary.JobID {
-				stale = append(stale, ent.ID)
-				continue
-			}
-		case redisstore.EventFilterType:
-			if ev.Type != primary.EventType {
-				stale = append(stale, ent.ID)
-				continue
-			}
-		}
-		if f.eventType != "" && ev.Type != f.eventType {
+		if !matchesPrimaryRawEventIndex(ev, primary) {
+			stale = append(stale, ent.ID)
 			continue
 		}
-		if f.jobID != "" && ev.JobID != f.jobID {
-			continue
+		if matchesValidatedEventFilter(ev, f) {
+			items = append(items, ev)
 		}
-		items = append(items, ev)
 	}
 	if len(stale) > 0 {
 		_ = reader.PruneEventFilterIDs(ctx, primary, stale...)

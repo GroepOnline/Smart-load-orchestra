@@ -125,6 +125,18 @@ func fetchEventHistoryPage(
 	}
 }
 
+func advanceCheckedEventCursor(page EventPage, cursor string, seenCursors map[string]bool) (string, bool, error) {
+	nextCursor, ok, err := advanceEventCursor(page, cursor)
+	if err != nil || !ok {
+		return "", ok, err
+	}
+	if seenCursors[nextCursor] {
+		return "", false, errors.New("telemetry event cursor did not advance")
+	}
+	seenCursors[nextCursor] = true
+	return nextCursor, true, nil
+}
+
 // ListCompleteEventHistoryFiltered scans a bounded complete telemetry history
 // narrowed by eventType and pageLimit when source implements FilteredEventSource,
 // falling back to source.ListEvents otherwise.
@@ -135,8 +147,10 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 	filtered, canFilter := source.(FilteredEventSource)
 	events := []domain.Event{}
 	seenIDs := map[string]bool{}
+	seenCursors := map[string]bool{}
 	cursor := ""
 	effectiveLimit := pageLimit
+	emptyPages := 0
 	for {
 		var (
 			page EventPage
@@ -147,10 +161,19 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 			return nil, err
 		}
 		if len(page.Items) == 0 {
-			if page.NextCursor != nil && *page.NextCursor != "" {
-				return nil, errors.New("telemetry event page is empty but still has a next cursor")
+			nextCursor, ok, err := advanceCheckedEventCursor(page, cursor, seenCursors)
+			if err != nil {
+				return nil, err
 			}
-			return events, nil
+			if !ok {
+				return events, nil
+			}
+			emptyPages++
+			if emptyPages > maxEvents {
+				return nil, fmt.Errorf("telemetry history exceeds bounded scan of %d empty pages", maxEvents)
+			}
+			cursor = nextCursor
+			continue
 		}
 		if len(events)+len(page.Items) > maxEvents {
 			return nil, fmt.Errorf("telemetry history exceeds bounded scan of %d events", maxEvents)
@@ -162,7 +185,7 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 			seenIDs[event.ID] = true
 		}
 		events = append(events, page.Items...)
-		nextCursor, ok, err := advanceEventCursor(page, cursor)
+		nextCursor, ok, err := advanceCheckedEventCursor(page, cursor, seenCursors)
 		if err != nil {
 			return nil, err
 		}

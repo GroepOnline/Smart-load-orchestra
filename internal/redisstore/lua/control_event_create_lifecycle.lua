@@ -8,12 +8,14 @@
 -- KEYS[3] = {tenant:ctl-event}:life:<id>
 -- KEYS[4] = {tenant:ctl-event}:idx:type:<sha256> or {tenant:ctl-event}:idx:type:none
 -- KEYS[5] = {tenant:ctl-event}:idx:job:<sha256> or {tenant:ctl-event}:idx:job:none
+-- KEYS[6] = {tenant:ctl-event}:idx:arrival
+-- KEYS[7] = {tenant:ctl-event}:arrival:meta
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = payload
 -- Returns 1 (initial revision) or redis.error_reply.
 
-if #KEYS ~= 5 or #ARGV ~= 3 then
+if #KEYS ~= 7 or #ARGV ~= 3 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -34,7 +36,8 @@ end
 
 local type_prefix = base .. ':idx:type:'
 local job_prefix = base .. ':idx:job:'
-if not has_prefix(KEYS[4], type_prefix) or not has_prefix(KEYS[5], job_prefix) then
+if not has_prefix(KEYS[4], type_prefix) or not has_prefix(KEYS[5], job_prefix) or
+  KEYS[6] ~= base .. ':idx:arrival' or KEYS[7] ~= base .. ':arrival:meta' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -57,4 +60,6 @@ end
 if KEYS[5] ~= base .. ':idx:job:none' then
   redis.call('ZADD', KEYS[5], 0, id)
 end
+local arrival_seq = redis.call('HINCRBY', KEYS[7], 'seq', 1)
+redis.call('ZADD', KEYS[6], arrival_seq, id)
 return 1

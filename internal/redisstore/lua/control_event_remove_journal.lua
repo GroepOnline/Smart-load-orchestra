@@ -10,6 +10,7 @@
 -- KEYS[6] = {tenant:ctl-event}:outbox:meta
 -- KEYS[7] = old {tenant:ctl-event}:idx:type:<sha256> or :idx:type:none
 -- KEYS[8] = old {tenant:ctl-event}:idx:job:<sha256> or :idx:job:none
+-- KEYS[9] = {tenant:ctl-event}:idx:arrival
 -- ARGV[1] = id
 -- ARGV[2] = if_match (integer >= 1)
 -- ARGV[3] = now_ms
@@ -19,7 +20,7 @@
 -- ARGV[7] = expected incarnation generation (empty = legacy unchecked)
 -- Returns 1 or redis.error_reply.
 
-if #KEYS ~= 8 or #ARGV ~= 7 then
+if #KEYS ~= 9 or #ARGV ~= 7 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -45,7 +46,8 @@ if not base or not base:match('^%{[^{}]+%}$') or
   KEYS[4] ~= base .. ':outbox:pending' or
   KEYS[5] ~= base .. ':outbox:expires' or
   KEYS[6] ~= base .. ':outbox:meta' or
-  not has_prefix(KEYS[7], type_prefix) or not has_prefix(KEYS[8], job_prefix) then
+  not has_prefix(KEYS[7], type_prefix) or not has_prefix(KEYS[8], job_prefix) or
+  KEYS[9] ~= base .. ':idx:arrival' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -72,6 +74,7 @@ end
 if KEYS[8] ~= base .. ':idx:job:none' then
   redis.call('ZREM', KEYS[8], id)
 end
+redis.call('ZREM', KEYS[9], id)
 
 local seq = redis.call('HINCRBY', KEYS[6], 'seq', 1)
 redis.call('HSET', KEYS[3], mutation_id, journal)

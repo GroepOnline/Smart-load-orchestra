@@ -174,6 +174,20 @@ func (t *transport) primeForExplicitCursor(ctx context.Context, cursor string, o
 	return true
 }
 
+func (t *transport) initCatchUpState(ctx context.Context, cursor string, filtered bool, onReadErr func()) (catchUpState, bool) {
+	state := newCatchUpState(cursor, t.hub.ringCapacity(), t.hub.maxSeenCapacity(), filtered, t.hub.currentNextSeq())
+	arrivalSeq, hasArrival, err := t.hub.snapshotArrivalSeq(ctx)
+	if err != nil {
+		if ctx.Err() == nil && onReadErr != nil {
+			onReadErr()
+		}
+		return catchUpState{}, false
+	}
+	state.arrivalSeq = arrivalSeq
+	state.hasArrival = hasArrival
+	return state, true
+}
+
 func (t *transport) catchUpAndAttach(
 	ctx context.Context,
 	cursor string,
@@ -189,7 +203,10 @@ func (t *transport) catchUpAndAttach(
 	}
 
 	lastID := cursor
-	state := newCatchUpState(cursor, t.hub.ringCapacity(), t.hub.maxSeenCapacity())
+	state, ok := t.initCatchUpState(ctx, cursor, filter != nil, onReadErr)
+	if !ok {
+		return nil, cursor, false
+	}
 	attachAttempts := 0
 	for {
 		page, ok := t.scanCatchUpPage(ctx, lastID, filter, onReadErr)
@@ -206,7 +223,7 @@ func (t *transport) catchUpAndAttach(
 			continue
 		}
 		candidateLastID := maxCatchUpEventID(lastID, page.Items)
-		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(candidateLastID, state.recent, state.seenIDs, state.reconcileFloor, state.coversPrefix, state.scannedFromStart)
+		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(candidateLastID, &state)
 		if err != nil {
 			return nil, lastID, false
 		}
@@ -251,10 +268,6 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	if params.Cursor != nil {
 		cursor = *params.Cursor
 	}
-	var primeErr error
-	if cursor != "" {
-		primeErr = t.hub.ensurePrimed(r.Context())
-	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
@@ -267,14 +280,6 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 		return
 	}
 	if r.Context().Err() != nil {
-		return
-	}
-	if primeErr != nil {
-		if !errors.Is(primeErr, errEventHubClosed) {
-			_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
-				return t.sse.WriteComment(w, "event read failed")
-			})
-		}
 		return
 	}
 
@@ -422,7 +427,7 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request,
 	var sub *eventSubscriber
 	var subErr error
 	if params.Cursor == nil {
-		sub, _, subErr = t.hub.subscribeLive(r.Context())
+		sub, _, subErr = t.hub.subscribeLiveAtArrival(r.Context())
 	} else if *params.Cursor != "" {
 		subErr = t.hub.ensurePrimed(r.Context())
 	}

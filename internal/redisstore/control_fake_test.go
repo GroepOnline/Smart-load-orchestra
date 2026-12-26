@@ -21,74 +21,75 @@ func init() {
 }
 
 var controlScriptImpls = map[string]scriptImpl{
-	"control_entity_create":                      mirrorControlEntityCreate,
-	"control_entity_create_lifecycle":            mirrorControlEntityCreateLifecycle,
-	"control_entity_save":                        mirrorControlEntitySave,
-	"control_entity_remove":                      mirrorControlEntityRemove,
-	"control_entity_save_journal":                mirrorControlEntitySaveJournal,
-	"control_entity_remove_journal":              mirrorControlEntityRemoveJournal,
-	"entity_journal_complete":                    mirrorEntityJournalComplete,
-	"entity_journal_reap":                        mirrorEntityJournalReap,
-	"entity_journal_quarantine":                  mirrorEntityJournalQuarantine,
-	"control_job_admission_create":               mirrorControlJobAdmissionCreate,
-	"control_job_save":                           mirrorControlJobSave,
-	"control_job_remove":                         mirrorControlJobRemove,
-	"control_job_save_journal":                   mirrorControlJobSaveJournal,
-	"control_job_remove_journal":                 mirrorControlJobRemoveJournal,
-	"control_job_concurrency_promote":            mirrorControlJobConcurrencyPromote,
-	"control_job_concurrency_prune":              mirrorControlJobConcurrencyPrune,
-	"control_job_concurrency_release_holder":     mirrorControlJobConcurrencyReleaseHolder,
-	"control_job_concurrency_migrate_legacy":     mirrorControlJobConcurrencyMigrateLegacy,
-	"control_job_concurrency_activate_migration": mirrorControlJobConcurrencyActivateMigration,
-	"control_job_index_backfill_entry":           mirrorControlJobIndexBackfillEntry,
-	"control_job_index_backfill_complete":        mirrorControlJobIndexBackfillComplete,
-	"control_approval_create_lifecycle":          mirrorControlApprovalCreateLifecycle,
-	"control_approval_save":                      mirrorControlApprovalSave,
-	"control_approval_save_journal":              mirrorControlApprovalSaveJournal,
-	"control_approval_remove":                    mirrorControlApprovalRemove,
-	"control_approval_remove_journal":            mirrorControlApprovalRemoveJournal,
-	"control_approval_index_backfill_entry":      mirrorControlApprovalIndexBackfillEntry,
-	"control_approval_index_backfill_complete":   mirrorControlApprovalIndexBackfillComplete,
-	"control_approval_active_index_prune":        mirrorControlApprovalActiveIndexPrune,
-	"control_pool_index_backfill_entry":          mirrorControlPoolIndexBackfillEntry,
-	"control_pool_index_prune":                   mirrorControlPoolIndexPrune,
-	"control_tenant_quota_create":                mirrorControlTenantQuotaCreate,
-	"control_tenant_quota_save_journal":          mirrorControlTenantQuotaSaveJournal,
-	"control_tenant_quota_remove_journal":        mirrorControlTenantQuotaRemoveJournal,
-	"control_tenant_quota_index_backfill_entry":  mirrorControlTenantQuotaIndexBackfillEntry,
-	"control_tenant_quota_index_prune":           mirrorControlTenantQuotaIndexPrune,
-	"control_tenant_quota_index_sync":            mirrorControlTenantQuotaIndexSync,
-	"control_rule_version_put":                   mirrorControlRuleVersionPut,
-	"control_exl_acquire":                        mirrorControlExlAcquire,
-	"control_exl_acquire_next":                   mirrorControlExlAcquireNext,
-	"control_exl_renew":                          mirrorControlExlRenew,
-	"control_exl_release":                        mirrorControlExlRelease,
-	"control_exl_reap":                           mirrorControlExlReap,
-	"control_idem_begin":                         mirrorControlIdemBegin,
-	"control_idem_commit":                        mirrorControlIdemCommit,
-	"control_idem_abort":                         mirrorControlIdemAbort,
-	"control_cred_handle_put":                    mirrorControlCredHandlePut,
-	"control_cred_handle_del":                    mirrorControlCredHandleDel,
-	"control_outbox_append":                      mirrorControlOutboxAppend,
-	"control_outbox_ack":                         mirrorControlOutboxAck,
-	"control_outbox_bridge":                      mirrorControlOutboxBridge,
-	"control_pool_sync_sys":                      mirrorControlPoolSyncSys,
-	"control_pool_job_meta":                      mirrorControlPoolJobMeta,
-	"control_budget_sync":                        mirrorControlBudgetSync,
-	"control_webhook_dlq_put":                    mirrorControlWebhookDLQPut,
-	"control_webhook_dlq_update":                 mirrorControlWebhookDLQUpdate,
-	"control_webhook_dlq_delete":                 mirrorControlWebhookDLQDelete,
-	"control_webhook_dlq_backfill":               mirrorControlWebhookDLQBackfill,
-	"control_pr_admission_barrier_acquire":       mirrorControlPRAdmissionBarrierAcquire,
-	"control_pr_admission_barrier_release":       mirrorControlPRAdmissionBarrierRelease,
-	"control_event_create_lifecycle":             mirrorControlEventCreateLifecycle,
-	"control_event_save":                         mirrorControlEventSave,
-	"control_event_save_journal":                 mirrorControlEventSaveJournal,
-	"control_event_remove":                       mirrorControlEventRemove,
-	"control_event_remove_journal":               mirrorControlEventRemoveJournal,
-	"control_event_index_backfill_entry":         mirrorControlEventIndexBackfillEntry,
-	"control_event_index_backfill_complete":      mirrorControlEventIndexBackfillComplete,
-	"control_event_filter_index_prune":           mirrorControlEventFilterIndexPrune,
+	"control_entity_create":                        mirrorControlEntityCreate,
+	"control_entity_create_lifecycle":              mirrorControlEntityCreateLifecycle,
+	"control_entity_save":                          mirrorControlEntitySave,
+	"control_entity_remove":                        mirrorControlEntityRemove,
+	"control_entity_save_journal":                  mirrorControlEntitySaveJournal,
+	"control_entity_remove_journal":                mirrorControlEntityRemoveJournal,
+	"entity_journal_complete":                      mirrorEntityJournalComplete,
+	"entity_journal_reap":                          mirrorEntityJournalReap,
+	"entity_journal_quarantine":                    mirrorEntityJournalQuarantine,
+	"control_job_admission_create":                 mirrorControlJobAdmissionCreate,
+	"control_job_save":                             mirrorControlJobSave,
+	"control_job_remove":                           mirrorControlJobRemove,
+	"control_job_save_journal":                     mirrorControlJobSaveJournal,
+	"control_job_remove_journal":                   mirrorControlJobRemoveJournal,
+	"control_job_concurrency_promote":              mirrorControlJobConcurrencyPromote,
+	"control_job_concurrency_prune":                mirrorControlJobConcurrencyPrune,
+	"control_job_concurrency_release_holder":       mirrorControlJobConcurrencyReleaseHolder,
+	"control_job_concurrency_migrate_legacy":       mirrorControlJobConcurrencyMigrateLegacy,
+	"control_job_concurrency_activate_migration":   mirrorControlJobConcurrencyActivateMigration,
+	"control_job_index_backfill_entry":             mirrorControlJobIndexBackfillEntry,
+	"control_job_index_backfill_complete":          mirrorControlJobIndexBackfillComplete,
+	"control_approval_create_lifecycle":            mirrorControlApprovalCreateLifecycle,
+	"control_approval_save":                        mirrorControlApprovalSave,
+	"control_approval_save_journal":                mirrorControlApprovalSaveJournal,
+	"control_approval_remove":                      mirrorControlApprovalRemove,
+	"control_approval_remove_journal":              mirrorControlApprovalRemoveJournal,
+	"control_approval_index_backfill_entry":        mirrorControlApprovalIndexBackfillEntry,
+	"control_approval_index_backfill_complete":     mirrorControlApprovalIndexBackfillComplete,
+	"control_approval_active_index_prune":          mirrorControlApprovalActiveIndexPrune,
+	"control_pool_index_backfill_entry":            mirrorControlPoolIndexBackfillEntry,
+	"control_pool_index_prune":                     mirrorControlPoolIndexPrune,
+	"control_tenant_quota_create":                  mirrorControlTenantQuotaCreate,
+	"control_tenant_quota_save_journal":            mirrorControlTenantQuotaSaveJournal,
+	"control_tenant_quota_remove_journal":          mirrorControlTenantQuotaRemoveJournal,
+	"control_tenant_quota_index_backfill_entry":    mirrorControlTenantQuotaIndexBackfillEntry,
+	"control_tenant_quota_index_prune":             mirrorControlTenantQuotaIndexPrune,
+	"control_tenant_quota_index_sync":              mirrorControlTenantQuotaIndexSync,
+	"control_tenant_quota_index_backfill_complete": mirrorControlTenantQuotaIndexBackfillComplete,
+	"control_rule_version_put":                     mirrorControlRuleVersionPut,
+	"control_exl_acquire":                          mirrorControlExlAcquire,
+	"control_exl_acquire_next":                     mirrorControlExlAcquireNext,
+	"control_exl_renew":                            mirrorControlExlRenew,
+	"control_exl_release":                          mirrorControlExlRelease,
+	"control_exl_reap":                             mirrorControlExlReap,
+	"control_idem_begin":                           mirrorControlIdemBegin,
+	"control_idem_commit":                          mirrorControlIdemCommit,
+	"control_idem_abort":                           mirrorControlIdemAbort,
+	"control_cred_handle_put":                      mirrorControlCredHandlePut,
+	"control_cred_handle_del":                      mirrorControlCredHandleDel,
+	"control_outbox_append":                        mirrorControlOutboxAppend,
+	"control_outbox_ack":                           mirrorControlOutboxAck,
+	"control_outbox_bridge":                        mirrorControlOutboxBridge,
+	"control_pool_sync_sys":                        mirrorControlPoolSyncSys,
+	"control_pool_job_meta":                        mirrorControlPoolJobMeta,
+	"control_budget_sync":                          mirrorControlBudgetSync,
+	"control_webhook_dlq_put":                      mirrorControlWebhookDLQPut,
+	"control_webhook_dlq_update":                   mirrorControlWebhookDLQUpdate,
+	"control_webhook_dlq_delete":                   mirrorControlWebhookDLQDelete,
+	"control_webhook_dlq_backfill":                 mirrorControlWebhookDLQBackfill,
+	"control_pr_admission_barrier_acquire":         mirrorControlPRAdmissionBarrierAcquire,
+	"control_pr_admission_barrier_release":         mirrorControlPRAdmissionBarrierRelease,
+	"control_event_create_lifecycle":               mirrorControlEventCreateLifecycle,
+	"control_event_save":                           mirrorControlEventSave,
+	"control_event_save_journal":                   mirrorControlEventSaveJournal,
+	"control_event_remove":                         mirrorControlEventRemove,
+	"control_event_remove_journal":                 mirrorControlEventRemoveJournal,
+	"control_event_index_backfill_entry":           mirrorControlEventIndexBackfillEntry,
+	"control_event_index_backfill_complete":        mirrorControlEventIndexBackfillComplete,
+	"control_event_filter_index_prune":             mirrorControlEventFilterIndexPrune,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -143,7 +144,7 @@ func mirrorControlEntityCreateLifecycle(f *fakeServer, keys, args []string) (any
 }
 
 func mirrorControlEventCreateLifecycle(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 5 || len(args) != 3 {
+	if len(keys) != 7 || len(args) != 3 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	id := args[1]
@@ -154,7 +155,8 @@ func mirrorControlEventCreateLifecycle(f *fakeServer, keys, args []string) (any,
 	typePrefix := base + ":idx:type:"
 	jobPrefix := base + ":idx:job:"
 	if !strings.HasPrefix(keys[3], typePrefix) || len(keys[3]) <= len(typePrefix) ||
-		!strings.HasPrefix(keys[4], jobPrefix) || len(keys[4]) <= len(jobPrefix) {
+		!strings.HasPrefix(keys[4], jobPrefix) || len(keys[4]) <= len(jobPrefix) ||
+		keys[5] != base+":idx:arrival" || keys[6] != base+":arrival:meta" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	res, rerr := mirrorControlEntityCreateLifecycle(f, keys[:3], args)
@@ -167,6 +169,9 @@ func mirrorControlEventCreateLifecycle(f *fakeServer, keys, args []string) (any,
 	if keys[4] != base+":idx:job:none" {
 		f.zset(keys[4])[id] = 0
 	}
+	seq := atoi(f.hash(keys[6])["seq"]) + 1
+	f.hash(keys[6])["seq"] = strconv.FormatInt(seq, 10)
+	f.zset(keys[5])[id] = seq
 	return res, nil
 }
 
@@ -221,7 +226,7 @@ func mirrorControlEventRemoveWith(
 	idxOffset, wantArgs int,
 	removeEntity func(*fakeServer, []string, []string) (any, *replyError),
 ) (any, *replyError) {
-	if len(keys) != idxOffset+2 || len(args) != wantArgs {
+	if len(keys) != idxOffset+3 || len(args) != wantArgs {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	id := args[0]
@@ -231,9 +236,10 @@ func mirrorControlEventRemoveWith(
 	}
 	typePrefix := base + ":idx:type:"
 	jobPrefix := base + ":idx:job:"
-	typeKey, jobKey := keys[idxOffset], keys[idxOffset+1]
+	typeKey, jobKey, arrivalKey := keys[idxOffset], keys[idxOffset+1], keys[idxOffset+2]
 	if !strings.HasPrefix(typeKey, typePrefix) || len(typeKey) <= len(typePrefix) ||
-		!strings.HasPrefix(jobKey, jobPrefix) || len(jobKey) <= len(jobPrefix) {
+		!strings.HasPrefix(jobKey, jobPrefix) || len(jobKey) <= len(jobPrefix) ||
+		arrivalKey != base+":idx:arrival" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	res, rerr := removeEntity(f, keys[:idxOffset], args)
@@ -246,6 +252,7 @@ func mirrorControlEventRemoveWith(
 	if jobKey != base+":idx:job:none" {
 		delete(f.zset(jobKey), id)
 	}
+	delete(f.zset(arrivalKey), id)
 	return res, nil
 }
 
@@ -303,6 +310,22 @@ func mirrorControlEventIndexBackfillComplete(f *fakeServer, keys, args []string)
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	const suffix = ":idx-backfill-complete"
+	if !strings.HasSuffix(keys[0], suffix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base := strings.TrimSuffix(keys[0], suffix)
+	if !strings.HasPrefix(base, "{") || !strings.HasSuffix(base, "}") || len(base) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	f.hash(keys[0])["__str__"] = "1"
+	return int64(1), nil
+}
+
+func mirrorControlTenantQuotaIndexBackfillComplete(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	const suffix = ":idx-tenant-backfill-complete"
 	if !strings.HasSuffix(keys[0], suffix) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
@@ -1662,7 +1685,7 @@ func mirrorControlTenantQuotaIndexSync(f *fakeServer, keys, args []string) (any,
 			return false
 		}
 		for _, r := range sfx {
-			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
 				return false
 			}
 		}
