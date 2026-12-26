@@ -180,11 +180,15 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. PutSystem reassigning PoolID moves system from poolA -> poolB immediately.
+	// 1. PutSystem reassigning PoolID moves system from poolA -> poolB immediately
+	// once the system is paused (online systems cannot change pool_id).
+	if _, err := h.svc.PauseSystem(ctx, MutateOptions{IdempotencyKey: "pause-sys-a"}, sysA.ID); err != nil {
+		t.Fatalf("PauseSystem: %v", err)
+	}
 	movedSys := sysA
 	movedSys.PoolID = poolB.ID
-	sysRev2, rev, err := h.svc.PutSystem(ctx, sysA.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, movedSys)
-	if err != nil || rev != 2 {
+	sysRev3, rev, err := h.svc.PutSystem(ctx, sysA.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, movedSys)
+	if err != nil || rev != 3 {
 		t.Fatalf("PutSystem move pool: rev=%d err=%v", rev, err)
 	}
 	poolASys, err := h.svc.collectPoolSystems(ctx, poolA.ID)
@@ -227,8 +231,8 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 		t.Fatalf("poolA rules after RollbackRule=%v, want [%s]", ids, r1.ID)
 	}
 
-	// 3. ImportConfig moving sysRev2 back to poolA and r1 to poolB updates indexes.
-	sysImport := sysRev2
+	// 3. ImportConfig moving sysRev3 back to poolA and r1 to poolB updates indexes.
+	sysImport := sysRev3
 	sysImport.PoolID = poolA.ID
 	ruleImport := r1
 	ruleImport.PoolID = poolB.ID
@@ -343,7 +347,7 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 	}
 
 	// 6. DeleteSystem removes sysA from poolA's index.
-	if err := h.svc.DeleteSystem(ctx, sysA.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-3"`)}}); err != nil {
+	if err := h.svc.DeleteSystem(ctx, sysA.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-4"`)}}); err != nil {
 		t.Fatalf("DeleteSystem: %v", err)
 	}
 	if ids, _, _ := h.store.ListSystemPoolIDs(ctx, poolA.ID, "", 10); len(ids) != 0 {

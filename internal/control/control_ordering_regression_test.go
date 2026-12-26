@@ -636,12 +636,20 @@ func TestPutApprovalPreservesServiceOwnedConsumption(t *testing.T) {
 	}
 	attempt := consumed
 	attempt.Consumption = nil
-	updated, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr("\"rev-" + strconv.FormatInt(rev, 10) + "\"")}}, attempt)
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr("\"rev-" + strconv.FormatInt(rev, 10) + "\"")}}, attempt); err == nil {
+		t.Fatal("expected 409 Conflict when putting a consumed approval")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("err=%v, want 409 Conflict", err)
+	}
+	after, afterRev, err := h.svc.GetApproval(ctx, apr.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.Consumption == nil || updated.Consumption.Token != consumed.Consumption.Token {
-		t.Fatalf("caller altered service-owned consumption: %+v", updated.Consumption)
+	if afterRev != rev {
+		t.Fatalf("consumed approval revision bumped from %d to %d", rev, afterRev)
+	}
+	if after.Consumption == nil || after.Consumption.Token != consumed.Consumption.Token {
+		t.Fatalf("caller altered service-owned consumption: %+v", after.Consumption)
 	}
 }
 
