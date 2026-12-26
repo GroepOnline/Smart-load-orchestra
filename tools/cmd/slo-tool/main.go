@@ -29,6 +29,7 @@ var subcommands = map[string]subcommandFunc{
 	"write-milestone-evidence":       func(a []string, _ io.Reader, _, e io.Writer) int { return runWriteMilestoneEvidence(a, e) },
 	"sort-workflow-runs":             runSortWorkflowRuns,
 	"ghcr-check-tags":                func(a []string, _ io.Reader, _, e io.Writer) int { return runGHCRCheckTags(a, e) },
+	"check-attestations":             func(a []string, _ io.Reader, _, e io.Writer) int { return runCheckAttestations(a, e) },
 	"highest-stable":                 runHighestStable,
 	"extract-image-digest":           func(a []string, _ io.Reader, o, e io.Writer) int { return runExtractImageDigest(a, o, e) },
 	"check-workflow-perms":           func(a []string, _ io.Reader, _, e io.Writer) int { return runCheckWorkflowPerms(a, e) },
@@ -79,6 +80,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  write-milestone-evidence       Write canonical milestone-evidence.json")
 	_, _ = fmt.Fprintln(w, "  sort-workflow-runs             Sort GitHub workflow runs JSONL newest-first")
 	_, _ = fmt.Fprintln(w, "  ghcr-check-tags                Verify required GHCR OCI image tags exist")
+	_, _ = fmt.Fprintln(w, "  check-attestations             Verify SLSA provenance attestations for release assets and OCI digests")
 	_, _ = fmt.Fprintln(w, "  highest-stable                 Check if version is the highest stable SemVer tag")
 	_, _ = fmt.Fprintln(w, "  extract-image-digest           Extract containerimage.digest from buildx metadata")
 	_, _ = fmt.Fprintln(w, "  check-workflow-perms           Fail if workflows declare top-level write permissions")

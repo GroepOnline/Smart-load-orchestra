@@ -359,9 +359,9 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	}, nil
 }
 
-func startMutationJournalMaintenance(ctx context.Context, logger *slog.Logger, handlers planeHandlers) {
+func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
 	svc := handlers.controlService
-	if svc == nil {
+	if svc == nil || workers == nil {
 		return
 	}
 	interval := handlers.controlMaintenanceInterval
@@ -370,7 +370,7 @@ func startMutationJournalMaintenance(ctx context.Context, logger *slog.Logger, h
 		logger.Error("mutation journal maintenance disabled by invalid runtime config", "interval", interval, "batch_size", batch)
 		return
 	}
-	runOnce := func() {
+	runOnce := func(ctx context.Context) {
 		if handlers.controlMigration != nil {
 			if err := handlers.controlMigration.incompleteErr(); err != nil {
 				logger.Warn("control maintenance deferred until legacy workflow concurrency migration completes", "error", err)
@@ -387,24 +387,14 @@ func startMutationJournalMaintenance(ctx context.Context, logger *slog.Logger, h
 			logger.Warn("workflow concurrency reconciliation pass failed", "error", err)
 		}
 	}
-	go func() {
-		runOnce()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				runOnce()
-			}
-		}
-	}()
+	workers.Go("mutation_journal_maintenance", func(ctx context.Context) {
+		runPeriodicWorker(ctx, interval, runOnce)
+	})
 }
 
-func startNodeReaperMaintenance(ctx context.Context, logger *slog.Logger, handlers planeHandlers) {
+func startNodeReaperMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
 	svc := handlers.nodeService
-	if svc == nil {
+	if svc == nil || workers == nil {
 		return
 	}
 	interval := handlers.nodeReaperInterval
@@ -413,7 +403,7 @@ func startNodeReaperMaintenance(ctx context.Context, logger *slog.Logger, handle
 		logger.Error("node reaper disabled by invalid runtime config", "interval", interval, "batch_size", batch)
 		return
 	}
-	runOnce := func() {
+	runOnce := func(ctx context.Context) {
 		if handlers.controlMigration != nil {
 			if err := handlers.controlMigration.incompleteErr(); err != nil {
 				logger.Warn("node maintenance deferred until legacy workflow concurrency migration completes", "error", err)
@@ -427,19 +417,9 @@ func startNodeReaperMaintenance(ctx context.Context, logger *slog.Logger, handle
 			logger.Warn("node budget action pass failed", "error", err)
 		}
 	}
-	go func() {
-		runOnce()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				runOnce()
-			}
-		}
-	}()
+	workers.Go("node_reaper_maintenance", func(ctx context.Context) {
+		runPeriodicWorker(ctx, interval, runOnce)
+	})
 }
 
 func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {

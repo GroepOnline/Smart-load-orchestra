@@ -105,6 +105,11 @@ func TestAutoTaggerAndReleaseWorkflowContracts(t *testing.T) {
 	autoJobs := autoDoc["jobs"].(map[string]any)
 	autoJob := autoJobs["auto-tag"].(map[string]any)
 
+	autoPerms, _ := autoJob["permissions"].(map[string]any)
+	if autoPerms["attestations"] != "read" {
+		t.Errorf("auto-tag.yml job permissions.attestations=%v, want \"read\"", autoPerms["attestations"])
+	}
+
 	// Verify all shell steps in auto-tag.yml pass bash -n.
 	for _, raw := range autoJob["steps"].([]any) {
 		step := raw.(map[string]any)
@@ -124,7 +129,10 @@ func TestAutoTaggerAndReleaseWorkflowContracts(t *testing.T) {
 		`git merge-base --is-ancestor "$target" origin/main`,
 		`VERIFY_PROFILE`,
 		`GNUmakefile`,
+		`gh release view "$tag" --json isDraft,assets`,
+		`gh release list --limit 100 --json tagName,isDraft`,
 		`slo-tool ghcr-check-tags --owner "$owner" --version "$image_version"`,
+		`slo-tool check-attestations --repo "$GITHUB_REPOSITORY" --tag "$tag" --owner "$owner" --version "$image_version"`,
 		`slo-tool next-semver --latest-tag "$latest_tag" --prerelease "$expected_profile" --full-messages`,
 		`slo-tool release-evidence --target-sha "$target" --check-runs`,
 		`slo-tool release-evidence --target-sha "$target" --check-runs-pending`,

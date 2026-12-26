@@ -29,6 +29,8 @@ jobs:
     permissions:
       # Dispatch release.yml and download milestone-evidence artifacts from verify.yml.
       actions: write
+      # Read SLSA build provenance attestations during incomplete-release repair.
+      attestations: read
       # Read exact-head check runs to verify all required gates passed.
       checks: read
       # Create immutable annotated Git tags and inspect GitHub Releases.
@@ -102,10 +104,28 @@ jobs:
           release_is_complete() {
             local tag="$1"
             local version="${tag#v}"
-            local assets
+            local release_meta
             local release_err="$evidence_root/release-view.err"
-            if ! assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>"$release_err")"; then
+            local release_list_err="$evidence_root/release-list.err"
+            if ! release_meta="$(gh release view "$tag" --json isDraft,assets --jq '"\(.isDraft)\t\((.assets // []) | map(.name) | join(","))"' 2>"$release_err")"; then
               if grep -Eiq 'release not found|HTTP 404' "$release_err"; then
+                local releases_tsv
+                if ! releases_tsv="$(gh release list --limit 100 --json tagName,isDraft --jq '.[] | "\(.tagName)\t\(.isDraft)"' 2>"$release_list_err")"; then
+                  echo "failed to list GitHub Releases while checking $tag (transient/auth error); failing closed:" >&2
+                  sed 's/^/  /' "$release_list_err" >&2
+                  return 2
+                fi
+                local rel_tag rel_draft
+                while IFS=$'\t' read -r rel_tag rel_draft; do
+                  if [ "$rel_tag" = "$tag" ]; then
+                    if [ "$rel_draft" = "true" ]; then
+                      echo "GitHub Release $tag is still a draft; marking release incomplete for recovery" >&2
+                    else
+                      echo "GitHub Release $tag found in release list but unavailable by tag; marking release incomplete for recovery" >&2
+                    fi
+                    return 1
+                  fi
+                done <<< "$releases_tsv"
                 echo "GitHub Release $tag not found; marking release incomplete for recovery" >&2
                 return 1
               fi
@@ -113,6 +133,14 @@ jobs:
               sed 's/^/  /' "$release_err" >&2
               return 2
             fi
+            local is_draft assets_csv
+            IFS=$'\t' read -r is_draft assets_csv <<< "$release_meta"
+            if [ "$is_draft" = "true" ]; then
+              echo "GitHub Release $tag is still a draft; marking release incomplete for recovery" >&2
+              return 1
+            fi
+            local assets
+            assets="$(printf '%s' "$assets_csv" | tr ',' '\n')"
             local expected_asset
             for expected_asset in \
               "chef-orchestrator_${version}_linux_amd64.tar.gz" \
@@ -133,6 +161,15 @@ jobs:
               return 1
             elif [ "$ghcr_rc" -ne 0 ]; then
               echo "GHCR OCI image verification for $tag failed (transport/auth error); failing closed" >&2
+              return 2
+            fi
+            local attest_rc=0
+            slo-tool check-attestations --repo "$GITHUB_REPOSITORY" --tag "$tag" --owner "$owner" --version "$image_version" || attest_rc=$?
+            if [ "$attest_rc" -eq 1 ]; then
+              echo "SLSA attestations for $tag are incomplete; marking release incomplete for recovery" >&2
+              return 1
+            elif [ "$attest_rc" -ne 0 ]; then
+              echo "SLSA attestation verification for $tag failed (API/auth error); failing closed" >&2
               return 2
             fi
             return 0

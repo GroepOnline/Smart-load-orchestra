@@ -219,8 +219,29 @@ jobs:
           case "${VERSION%%+*}" in
             *-*) prerelease=1 ;;
           esac
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            args=(release create "$TAG" --title "$TAG" --notes-file release-bundle/release-notes.md --target "$TARGET" --verify-tag)
+          release_found=0
+          existing=""
+          release_err="$(mktemp)"
+          trap 'rm -f "$release_err"' EXIT
+          if existing="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>"$release_err")"; then
+            release_found=1
+          elif grep -Eiq 'release not found|HTTP 404' "$release_err"; then
+            releases_tsv="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | "\(.tag_name)\t\(.draft)\t\((.assets // []) | map(.name) | join(","))"')"
+            while IFS=$'\t' read -r rel_tag _rel_draft rel_assets; do
+              if [ "$rel_tag" = "$TAG" ]; then
+                release_found=1
+                existing="$(printf '%s' "$rel_assets" | tr ',' '\n')"
+                break
+              fi
+            done <<< "$releases_tsv"
+          else
+            echo "failed to query GitHub Release $TAG (transient/auth error); failing closed:" >&2
+            sed 's/^/  /' "$release_err" >&2
+            exit 1
+          fi
+
+          if [ "$release_found" -eq 0 ]; then
+            args=(release create "$TAG" --draft --title "$TAG" --notes-file release-bundle/release-notes.md --target "$TARGET" --verify-tag)
             if [ "$prerelease" = 1 ]; then
               args+=(--prerelease)
             fi
@@ -231,8 +252,7 @@ jobs:
             exit 0
           fi
 
-          echo "release $TAG already exists; uploading only missing assets without overwriting immutable artifacts"
-          existing="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          echo "release $TAG already exists; uploading only missing assets without overwriting immutable artifacts or publishing prematurely"
           for file in \
             "release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_amd64.tar.gz" \
             "release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_arm64.tar.gz" \
@@ -252,6 +272,27 @@ jobs:
             release-bundle/dist-release/chef-orchestrator_${{ needs.validate-and-build.outputs.version }}_linux_amd64.tar.gz
             release-bundle/dist-release/chef-orchestrator_${{ needs.validate-and-build.outputs.version }}_linux_arm64.tar.gz
             release-bundle/dist-release/SHA256SUMS
+
+      - name: Verify release artifact attestations
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+        run: |
+          set -euo pipefail
+          for file in \
+            "release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_amd64.tar.gz" \
+            "release-bundle/dist-release/chef-orchestrator_${VERSION}_linux_arm64.tar.gz" \
+            "release-bundle/dist-release/SHA256SUMS"; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"
+          done
+
+      - name: Publish verified GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false
 
   publish-oci-image:
     name: Build and push multi-arch chef-relay OCI image
@@ -409,8 +450,27 @@ jobs:
             echo "built=true"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Check chef-relay OCI attestation
+        id: oci_attest_check
+        if: steps.oci_publish.outputs.built != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_DIGEST: ${{ steps.oci_publish.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          attest_rc=0
+          slo-tool check-attestations --repo "$GITHUB_REPOSITORY" --digest "$IMAGE_DIGEST" || attest_rc=$?
+          if [ "$attest_rc" -eq 0 ]; then
+            echo "needs_attestation=false" >> "$GITHUB_OUTPUT"
+          elif [ "$attest_rc" -eq 1 ]; then
+            echo "needs_attestation=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "failed to verify OCI attestation for ${IMAGE_DIGEST} (exit ${attest_rc}); failing closed" >&2
+            exit 1
+          fi
+
       - name: Attest chef-relay OCI image
-        if: steps.oci_publish.outputs.built == 'true'
+        if: steps.oci_publish.outputs.built == 'true' || steps.oci_attest_check.outputs.needs_attestation == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.oci_publish.outputs.image_name }}

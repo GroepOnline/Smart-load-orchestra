@@ -33,7 +33,7 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, args []string) error {
+func run(ctx context.Context, args []string) (runErr error) {
 	flags := flag.NewFlagSet("chef-server", flag.ContinueOnError)
 	planes := flags.String("planes", "control,node,telemetry", "comma-separated planes")
 	listen := flags.String("listen", "", "listen address for /healthz, /readyz and plane APIs (env CHEF_LISTEN_ADDR); empty only validates planes and exits")
@@ -74,10 +74,8 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	controlMigration := &legacyWorkflowConcurrencyMigration{}
-	migrationCtx, stopMigration := context.WithCancel(ctx)
-	defer stopMigration()
-	go controlMigration.run(migrationCtx, controlCfg, valkeyClient.DurabilityPin(), logger)
+	controlMigration, migrationWorkers := startLegacyMigrationWorker(ctx, controlCfg, valkeyClient.DurabilityPin(), logger)
+	defer migrationWorkers.shutdownWithDrain(ctx, settings.shutdown, logger, &runErr)
 
 	listeners, err := openServingListeners(ctx, addr)
 	if err != nil {
@@ -365,8 +363,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	if err := mountPlanes(mux, cfg.planes, cfg.handlers); err != nil {
 		return err
 	}
-	startMutationJournalMaintenance(ctx, logger, cfg.handlers)
-	startNodeReaperMaintenance(ctx, logger, cfg.handlers)
+	workers := startServeMaintenanceWorkers(ctx, logger, cfg.handlers)
 
 	handler := metrics.Instrument(mux)
 	handler = observability.LogRequests(logger)(handler)
@@ -395,11 +392,12 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 
 	drain, cancel := drainContext(ctx, cfg.shutdown)
 	defer cancel()
-	if err := stopManagedServers(drain, exited, waitErr, []managedServer{
+	stopErr := stopManagedServers(drain, exited, waitErr, []managedServer{
 		{name: "api", srv: srv, errs: serveErr},
 		{name: "pprof", srv: pprofSrv, errs: pprofErr},
 		{name: "metrics", srv: metricsSrv, errs: metricsErr},
-	}); err != nil {
+	})
+	if err := shutdownWorkerGroup(drain, workers, logger, stopErr); err != nil {
 		return err
 	}
 	logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "chef-server stopped")

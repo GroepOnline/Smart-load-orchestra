@@ -335,14 +335,70 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	if ociPub["needs"] != "validate-and-build" {
 		t.Errorf("publish-oci-image needs=%v", ociPub["needs"])
 	}
-	var foundChecksums bool
-	for _, step := range jobSteps(t, ghPub) {
-		if run, _ := step["run"].(string); strings.Contains(run, "sha256sum -c SHA256SUMS") {
+	ghSteps := jobSteps(t, ghPub)
+	var (
+		foundChecksums bool
+		createIdx      = -1
+		attestIdx      = -1
+		verifyIdx      = -1
+		publishIdx     = -1
+	)
+	for i, step := range ghSteps {
+		name, _ := step["name"].(string)
+		run, _ := step["run"].(string)
+		if strings.Contains(run, "sha256sum -c SHA256SUMS") {
 			foundChecksums = true
+		}
+		switch name {
+		case "Create or complete GitHub release":
+			createIdx = i
+			if !strings.Contains(run, "--draft") {
+				t.Error("Create or complete GitHub release must pass --draft to gh release create")
+			}
+			if !strings.Contains(run, "repos/$GITHUB_REPOSITORY/releases") {
+				t.Error("Create or complete GitHub release must include release-list fallback for draft lookup")
+			}
+		case "Attest release artifacts":
+			attestIdx = i
+		case "Verify release artifact attestations":
+			verifyIdx = i
+			if !strings.Contains(run, "gh attestation verify") {
+				t.Error("Verify release artifact attestations must invoke gh attestation verify")
+			}
+			for _, asset := range []string{"linux_amd64.tar.gz", "linux_arm64.tar.gz", "SHA256SUMS"} {
+				if !strings.Contains(run, asset) {
+					t.Errorf("Verify release artifact attestations missing %q", asset)
+				}
+			}
+		case "Publish verified GitHub release":
+			publishIdx = i
+			if !strings.Contains(run, `gh release edit "$TAG" --draft=false`) {
+				t.Error(`Publish verified GitHub release must run gh release edit "$TAG" --draft=false`)
+			}
 		}
 	}
 	if !foundChecksums {
 		t.Error("publish-github-release missing sha256sum -c SHA256SUMS")
+	}
+	if createIdx < 0 || attestIdx < 0 || verifyIdx < 0 || publishIdx < 0 {
+		t.Fatalf("publish-github-release missing required steps: create=%d attest=%d verify=%d publish=%d", createIdx, attestIdx, verifyIdx, publishIdx)
+	}
+	if createIdx >= attestIdx || attestIdx >= verifyIdx || verifyIdx >= publishIdx {
+		t.Errorf("publish-github-release step order must be create < attest < verify < publish, got %d, %d, %d, %d", createIdx, attestIdx, verifyIdx, publishIdx)
+	}
+
+	ociSteps := jobSteps(t, ociPub)
+	ociCheckStep := findStep(t, ociSteps, "Check chef-relay OCI attestation")
+	if ociCheckStep["if"] != "steps.oci_publish.outputs.built != 'true'" {
+		t.Errorf("Check chef-relay OCI attestation if=%v", ociCheckStep["if"])
+	}
+	if run, _ := ociCheckStep["run"].(string); !strings.Contains(run, `slo-tool check-attestations --repo "$GITHUB_REPOSITORY" --digest "$IMAGE_DIGEST"`) {
+		t.Errorf("Check chef-relay OCI attestation missing slo-tool check-attestations call")
+	}
+	ociAttestStep := findStep(t, ociSteps, "Attest chef-relay OCI image")
+	wantOCIIf := "steps.oci_publish.outputs.built == 'true' || steps.oci_attest_check.outputs.needs_attestation == 'true'"
+	if ociAttestStep["if"] != wantOCIIf {
+		t.Errorf("Attest chef-relay OCI image if=%v, want %q", ociAttestStep["if"], wantOCIIf)
 	}
 }
 
