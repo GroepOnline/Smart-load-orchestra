@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "8b5b26ed311827d2a10b88cadfafe3b9816d0a0b",
-  "base_tree_sha": "b3c3c424deb8697b7917ecc506044c68aba426a4",
-  "diff_digest_sha256": "92735458ef28091a20fd85abf24b8f5e1f43449d5e167021d501f2a85d12ce71",
+  "base_sha": "35f6c76423314e64b2e2309f0b6a0ab1bee43f0f",
+  "base_tree_sha": "3cedb03df06d5aead98c9c08521b2f2fe6278833",
+  "diff_digest_sha256": "6853b980a1a8e6d0327469b85090a9be6a01b8e69545907043789eda02dc97ee",
   "checks": [
     "verify-gate"
   ],
@@ -480,12 +480,12 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "26ab5a617a936f7927e0bd3475d19890bc93f3e0b5e789ce4659b4fbe19c497b"
+      "sha256": "edde48361c8681000ec60b8aa591b44dff263380bf57459cec9a04b1f643f45d"
     },
     {
       "path": "tools/check-file-budgets/main.go",
       "status": "M",
-      "sha256": "d830a982af1ef599aed7f47e108de6fde287188255aa224ed959686943f2c10c"
+      "sha256": "d5d8557d180e2f4ef62d4c8d698f30de257452e4c62164357f7bc11f5d62983e"
     },
     {
       "path": "tools/cmd/slo-tool/cmd_lua_scripts.go",
