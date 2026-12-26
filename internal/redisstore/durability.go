@@ -46,8 +46,8 @@ type DurabilityPin interface {
 // scriptConn is the connection surface a pinned run needs; *redis.Conn
 // satisfies it and keeps EvalSha, ScriptLoad and WaitAOF on one socket.
 type scriptConn interface {
-	EvalSha(ctx context.Context, sha string, keys []string, args ...interface{}) *redis.Cmd
-	Eval(ctx context.Context, script string, keys []string, args ...interface{}) *redis.Cmd
+	EvalSha(ctx context.Context, sha string, keys []string, args ...any) *redis.Cmd
+	Eval(ctx context.Context, script string, keys []string, args ...any) *redis.Cmd
 	ScriptLoad(ctx context.Context, script string) *redis.StringCmd
 	WaitAOF(ctx context.Context, numLocal, numReplicas int, timeout time.Duration) *redis.IntSliceCmd
 }

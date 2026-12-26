@@ -1,10 +1,11 @@
 package domain
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -79,9 +80,9 @@ func canonicalImpactWorkflowCapabilities(capabilities *ImpactWorkflowCapabilitie
 		return nil
 	}
 	writes := append([]string(nil), capabilities.WritePermissions...)
-	sort.Strings(writes)
+	slices.Sort(writes)
 	secrets := append([]string(nil), capabilities.SecretReferences...)
-	sort.Strings(secrets)
+	slices.Sort(secrets)
 	return &impactWorkflowCapabilitiesIdentity{
 		WritePermissions:            writes,
 		PermissionResolution:        capabilities.PermissionResolution,
@@ -104,20 +105,25 @@ func canonicalImpactSelectors(selectors []ImpactWorkflowSelector) []ImpactWorkfl
 	out := make([]ImpactWorkflowSelector, len(selectors))
 	for i, selector := range selectors {
 		out[i].Labels = append([]string(nil), selector.Labels...)
-		sort.Strings(out[i].Labels)
+		slices.Sort(out[i].Labels)
 		if selector.Group != nil {
 			group := *selector.Group
 			out[i].Group = &group
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if (out[i].Group == nil) != (out[j].Group == nil) {
-			return out[i].Group == nil
+	slices.SortFunc(out, func(a, b ImpactWorkflowSelector) int {
+		if (a.Group == nil) != (b.Group == nil) {
+			if a.Group == nil {
+				return -1
+			}
+			return 1
 		}
-		if out[i].Group != nil && out[j].Group != nil && *out[i].Group != *out[j].Group {
-			return *out[i].Group < *out[j].Group
+		if a.Group != nil && b.Group != nil {
+			if c := cmp.Compare(*a.Group, *b.Group); c != 0 {
+				return c
+			}
 		}
-		return strings.Join(out[i].Labels, "\x00") < strings.Join(out[j].Labels, "\x00")
+		return cmp.Compare(strings.Join(a.Labels, "\x00"), strings.Join(b.Labels, "\x00"))
 	})
 	return out
 }
@@ -137,9 +143,9 @@ func canonicalImpactSourceEvent(source *ImpactSourceEvent) *impactSourceEventIde
 		return nil
 	}
 	triggers := append([]string(nil), source.TriggerEvents...)
-	sort.Strings(triggers)
+	slices.Sort(triggers)
 	findings := append([]string(nil), source.FindingCodes...)
-	sort.Strings(findings)
+	slices.Sort(findings)
 	return &impactSourceEventIdentity{
 		EventType:                   source.EventType,
 		Ref:                         source.Ref,
@@ -172,13 +178,10 @@ func (j Job) ImpactIdentitySHA256() string {
 	requirements := append([]ImpactToolchainRequirement(nil), j.Impact.ToolchainRequirements...)
 	for index := range requirements {
 		requirements[index].Components = append([]string(nil), requirements[index].Components...)
-		sort.Strings(requirements[index].Components)
+		slices.Sort(requirements[index].Components)
 	}
-	sort.Slice(requirements, func(i, k int) bool {
-		if requirements[i].Toolchain == requirements[k].Toolchain {
-			return requirements[i].VersionSpec < requirements[k].VersionSpec
-		}
-		return requirements[i].Toolchain < requirements[k].Toolchain
+	slices.SortFunc(requirements, func(a, b ImpactToolchainRequirement) int {
+		return cmp.Or(cmp.Compare(a.Toolchain, b.Toolchain), cmp.Compare(a.VersionSpec, b.VersionSpec))
 	})
 	// Secondary checkout order is execution semantics: materialization happens in
 	// workflow order inside one shared workspace, so it must remain part of the
@@ -190,11 +193,8 @@ func (j Job) ImpactIdentitySHA256() string {
 		checkoutFetchDepth = &depth
 	}
 	closure := append([]ImpactDependency(nil), j.Impact.DependencyClosure...)
-	sort.Slice(closure, func(i, k int) bool {
-		if closure[i].Name == closure[k].Name {
-			return closure[i].Digest < closure[k].Digest
-		}
-		return closure[i].Name < closure[k].Name
+	slices.SortFunc(closure, func(a, b ImpactDependency) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Digest, b.Digest))
 	})
 	canonical := impactIdentityCanonical{
 		IdentityVersion:       impactIdentityVersion,

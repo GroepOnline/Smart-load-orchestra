@@ -45,7 +45,7 @@ func (s *Store) nowMs() int64 { return s.clock.Now().UnixMilli() }
 func (s *Store) NowMs() int64 { return s.nowMs() }
 
 func int64At(reply any, i int) (int64, error) {
-	items, ok := reply.([]interface{})
+	items, ok := reply.([]any)
 	if !ok || i >= len(items) {
 		return 0, fmt.Errorf("redisstore: malformed reply %T %v", reply, reply)
 	}
@@ -102,7 +102,7 @@ type OfferedAttempt struct {
 }
 
 func stringAt(reply any, i int) (string, error) {
-	items, ok := reply.([]interface{})
+	items, ok := reply.([]any)
 	if !ok || i >= len(items) {
 		return "", fmt.Errorf("redisstore: malformed reply %T %v", reply, reply)
 	}
@@ -496,7 +496,7 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	if err != nil {
 		return nil, err
 	}
-	items, ok := reply.([]interface{})
+	items, ok := reply.([]any)
 	if !ok {
 		return nil, fmt.Errorf("redisstore: malformed reap reply %T", reply)
 	}

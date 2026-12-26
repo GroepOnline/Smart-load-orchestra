@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -676,7 +675,7 @@ func (b *GitHubAppBroker) RevokeAttemptTokenWithOutcome(ctx context.Context, att
 		for handleID := range sealedHandles {
 			ids = append(ids, handleID)
 		}
-		sort.Strings(ids)
+		slices.Sort(ids)
 		for _, handleID := range ids {
 			if err := b.revokeOneHandle(ctx, aeadKeys, attemptID, handleID, sealedHandles[handleID]); err != nil {
 				errs = append(errs, err)

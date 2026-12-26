@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -952,7 +951,7 @@ func sharedACLState(t *testing.T, cluster *harness.ValkeyCluster) map[string][]s
 		if err := node.Close(); err != nil {
 			t.Fatal(err)
 		}
-		sort.Strings(lines)
+		slices.Sort(lines)
 		state[addr] = lines
 	}
 	return state

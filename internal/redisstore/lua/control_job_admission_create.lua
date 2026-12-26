@@ -68,13 +68,6 @@ if #KEYS ~= 15 + superseded_count * 5 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
 local function decode_payload(raw)
   if type(raw) ~= 'string' or raw == '' then
     return nil
@@ -155,48 +148,9 @@ local function admission_class_for_state(state)
   return 'none'
 end
 
-local function decode_pending(raw)
-  if raw == false or raw == '' then
-    return {}
-  end
-  if string.sub(raw, 1, 1) ~= '[' or string.sub(raw, -1) ~= ']' then
-    return nil
-  end
-  local ok, decoded = pcall(cjson.decode, raw)
-  if not ok or type(decoded) ~= 'table' then
-    return nil
-  end
-  local out = {}
-  local seen = {}
-  for i = 1, #decoded do
-    local entry = decoded[i]
-    if type(entry) ~= 'table' or type(entry.id) ~= 'string' or entry.id == '' or
-      type(entry.since_ms) ~= 'number' or entry.since_ms < 0 or entry.since_ms % 1 ~= 0 or
-      entry.since_ms > 9007199254740991 then
-      return nil
-    end
-    if seen[entry.id] then
-      return nil
-    end
-    seen[entry.id] = true
-    out[i] = { id = entry.id, since_ms = entry.since_ms }
-  end
-  return out
-end
-
 local function pending_has(state, job_id)
   for i = 1, #state.pending do
     if state.pending[i].id == job_id then
-      return true
-    end
-  end
-  return false
-end
-
-local function remove_pending(state, job_id)
-  for i = 1, #state.pending do
-    if state.pending[i].id == job_id then
-      table.remove(state.pending, i)
       return true
     end
   end
@@ -211,7 +165,7 @@ local function insert_pending(state, job_id, since_ms)
 end
 
 local function release_concurrency_membership(state, job_id)
-  remove_pending(state, job_id)
+  remove_pending(state.pending, job_id)
   if state.holder == job_id then
     if #state.pending > 0 then
       state.holder = state.pending[1].id
@@ -221,47 +175,6 @@ local function release_concurrency_membership(state, job_id)
     end
   end
   state.touched = true
-end
-
-local function valid_sha256_or_none(key, prefix)
-  if type(key) ~= 'string' then
-    return false
-  end
-  if key == prefix .. 'none' then
-    return true
-  end
-  if string.sub(key, 1, #prefix) ~= prefix then
-    return false
-  end
-  local digest = string.sub(key, #prefix + 1)
-  return #digest == 64 and digest:match('^[0-9a-f]+$') ~= nil
-end
-
-local function valid_state_or_none(key, prefix)
-  if type(key) ~= 'string' or string.sub(key, 1, #prefix) ~= prefix then
-    return false
-  end
-  local v = string.sub(key, #prefix + 1)
-  return v == 'none' or v == 'queued' or v == 'dispatching' or v == 'running' or
-    v == 'reconciling' or v == 'succeeded' or v == 'failed' or v == 'cancelled'
-end
-
-local function valid_repo_or_none(key, prefix)
-  if type(key) ~= 'string' then
-    return false
-  end
-  if key == prefix .. 'none' then
-    return true
-  end
-  if string.sub(key, 1, #prefix) ~= prefix then
-    return false
-  end
-  local raw = string.sub(key, #prefix + 1)
-  if not raw:match('^[1-9][0-9]*$') then
-    return false
-  end
-  local n = tonumber(raw)
-  return n ~= nil and n >= 1 and n <= 9007199254740991
 end
 
 local base = strip_suffix(KEYS[2], ':idx')

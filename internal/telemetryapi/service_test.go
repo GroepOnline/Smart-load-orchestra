@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -77,7 +77,7 @@ func (m *memEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor s
 	for id := range m.items[kind] {
 		ids = append(ids, id)
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	start := 0
 	if cursor != "" {
 		for i, id := range ids {
@@ -557,9 +557,14 @@ func (f fakeCmdable) ZRangeArgs(ctx context.Context, z redis.ZRangeArgs) *redis.
 	if z.ByLex {
 		if start, ok := z.Start.(string); ok && start != "-" {
 			if after, exclusive := strings.CutPrefix(start, "("); exclusive {
-				startIdx = sort.Search(len(members), func(i int) bool { return members[i] > after })
+				startIdx, _ = slices.BinarySearchFunc(members, after, func(elem, target string) int {
+					if elem > target {
+						return 1
+					}
+					return -1
+				})
 			} else if from, inclusive := strings.CutPrefix(start, "["); inclusive {
-				startIdx = sort.Search(len(members), func(i int) bool { return members[i] >= from })
+				startIdx, _ = slices.BinarySearch(members, from)
 			}
 		}
 	}

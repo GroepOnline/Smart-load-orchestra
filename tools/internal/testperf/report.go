@@ -3,11 +3,12 @@ package testperf
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -155,7 +156,7 @@ func writeSummary(stdout io.Writer, packages map[string]*pkgStats, tests map[tes
 	for name := range packages {
 		pkgNames = append(pkgNames, name)
 	}
-	sort.Strings(pkgNames)
+	slices.Sort(pkgNames)
 
 	testCounts := map[string]int{}
 	for key := range tests {
@@ -182,14 +183,12 @@ func writeSummary(stdout io.Writer, packages map[string]*pkgStats, tests map[tes
 	for k, st := range tests {
 		ranked = append(ranked, rankedTest{key: k, stats: st})
 	}
-	sort.Slice(ranked, func(i, j int) bool {
-		if ranked[i].stats.total != ranked[j].stats.total {
-			return ranked[i].stats.total > ranked[j].stats.total
-		}
-		if ranked[i].key.pkg != ranked[j].key.pkg {
-			return ranked[i].key.pkg < ranked[j].key.pkg
-		}
-		return ranked[i].key.name < ranked[j].key.name
+	slices.SortFunc(ranked, func(a, b rankedTest) int {
+		return cmp.Or(
+			cmp.Compare(b.stats.total, a.stats.total),
+			cmp.Compare(a.key.pkg, b.key.pkg),
+			cmp.Compare(a.key.name, b.key.name),
+		)
 	})
 	if len(ranked) > 10 {
 		ranked = ranked[:10]

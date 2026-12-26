@@ -50,6 +50,7 @@ var subcommands = map[string]subcommandFunc{
 	"sync-notion":                    func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncNotion(a, o, e) },
 	"sync-report":                    func(a []string, _ io.Reader, _, e io.Writer) int { return runSyncReport(a, e) },
 	"learn":                          func(a []string, _ io.Reader, o, e io.Writer) int { return runLearn(a, o, e) },
+	"load-lua-scripts":               func(a []string, _ io.Reader, o, e io.Writer) int { return runLoadLuaScripts(a, o, e) },
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -100,6 +101,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  sync-notion                    Append changelog entry to Notion spec page")
 	_, _ = fmt.Fprintln(w, "  sync-report                    Report Linear/Notion sync outcome and rerun guard")
 	_, _ = fmt.Fprintln(w, "  learn                          Manage two-layer CHANGELOG / LEARNED / operations.log")
+	_, _ = fmt.Fprintln(w, "  load-lua-scripts               Pre-warm Valkey with composed embedded Lua scripts or write them to disk")
 }
 
 func newFlagSet(name string, stderr io.Writer) *pflag.FlagSet {

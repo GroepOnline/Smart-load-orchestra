@@ -24,13 +24,6 @@ if not now_ms or now_ms < 0
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(s, suffix)
-  if type(s) ~= 'string' or #s <= #suffix or string.sub(s, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(s, 1, #s - #suffix)
-end
-
 local base = strip_suffix(KEYS[4], ':stream_meta')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':items' or KEYS[2] ~= base .. ':pending' or KEYS[3] ~= base .. ':stream' then
   return redis.error_reply('ERR_BAD_INPUT')

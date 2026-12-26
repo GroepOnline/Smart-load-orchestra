@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -266,7 +266,7 @@ func portableWorkflowRustComponents(value *yaml.Node) ([]string, bool) {
 		seen[component] = true
 		components = append(components, component)
 	}
-	sort.Strings(components)
+	slices.Sort(components)
 	return components, true
 }
 

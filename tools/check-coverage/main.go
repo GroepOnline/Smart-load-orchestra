@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/cover"
@@ -34,7 +34,7 @@ func validate(out io.Writer, profiles []*cover.Profile, coreMin, pkgMin int, ski
 	for name := range packages {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	var failed []string
 	for _, name := range names {
 		total := packages[name]

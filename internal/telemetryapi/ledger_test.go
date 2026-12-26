@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -70,7 +70,7 @@ func TestListLedgerPaginationMultiBudgetIndexedAndLegacy(t *testing.T) {
 			values[sk][id] = strconv.Itoa(i + 1)
 			zsets[ik] = append(zsets[ik], makeSettledMember(ts, id))
 		}
-		sort.Strings(zsets[ik])
+		slices.Sort(zsets[ik])
 	}
 
 	// bud_01: 5 indexed items; bud_02: empty; bud_03: 4 legacy (unindexed) items; bud_04: 3 indexed items.
@@ -645,7 +645,7 @@ func BenchmarkListLedger_20Budgets5000Settled(b *testing.B) {
 				for id := range settled {
 					ids = append(ids, id)
 				}
-				sort.Strings(ids)
+				slices.Sort(ids)
 				for _, id := range ids {
 					units, err := strconv.Atoi(settled[id])
 					if err != nil {

@@ -1,13 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -143,7 +144,9 @@ func collectDiscoveryInvalidationMatches(jobs []domain.Job, coverage map[int64]d
 		}
 		matches = append(matches, discoveryInvalidationMatch{job: job, reason: reason})
 	}
-	sort.Slice(matches, func(i, j int) bool { return matches[i].job.ID < matches[j].job.ID })
+	slices.SortFunc(matches, func(a, b discoveryInvalidationMatch) int {
+		return cmp.Compare(a.job.ID, b.job.ID)
+	})
 	return matches
 }
 
@@ -157,11 +160,11 @@ func groupDiscoveryInvalidationMatches(matches []discoveryInvalidationMatch) ([]
 	for identity := range groups {
 		identities = append(identities, identity)
 	}
-	sort.Slice(identities, func(i, j int) bool {
-		if identities[i].repositoryID != identities[j].repositoryID {
-			return identities[i].repositoryID < identities[j].repositoryID
-		}
-		return identities[i].pullNumber < identities[j].pullNumber
+	slices.SortFunc(identities, func(a, b discoveryPullIdentity) int {
+		return cmp.Or(
+			cmp.Compare(a.repositoryID, b.repositoryID),
+			cmp.Compare(a.pullNumber, b.pullNumber),
+		)
 	})
 	return identities, groups
 }
@@ -201,7 +204,7 @@ func reconcileDiscoveryPullIdentity(ctx context.Context, command, postTarget, id
 			extraIDs = append(extraIDs, id)
 		}
 	}
-	sort.Strings(extraIDs)
+	slices.Sort(extraIDs)
 	for _, id := range extraIDs {
 		items = append(items, discoveryReconciliationItem{
 			JobID:        id,
@@ -230,7 +233,7 @@ func reconcileDiscoveryPullRequestJobsInner(ctx context.Context, command string,
 	}
 	out.Scanned = scanned
 	matches := collectDiscoveryInvalidationMatches(jobs, coverage, &out)
-	sort.Strings(out.AmbiguousJobIDs)
+	slices.Sort(out.AmbiguousJobIDs)
 	identities, groups := groupDiscoveryInvalidationMatches(matches)
 	idempotencyKey, err := discoveryCancellationIdempotencyKey(command, report)
 	if err != nil {
@@ -260,7 +263,7 @@ func reconcileDiscoveryPullRequestJobsInner(ctx context.Context, command string,
 	for id := range cancelledIDs {
 		out.JobIDs = append(out.JobIDs, id)
 	}
-	sort.Strings(out.JobIDs)
+	slices.Sort(out.JobIDs)
 	return out, nil
 }
 

@@ -28,10 +28,14 @@ first call per script until the client reloads.
    `NOSCRIPT`-then-`EVAL` fallback if implemented — verify which path the
    deployed binary takes (M7+). The fallback must be automatic; if it is not,
    that is a bug — file it, do not paper over it.
-3. Pre-warm: after any planned `SCRIPT FLUSH`/failover, run the load step
-   **before** reopening traffic:
-   `for f in internal/redisstore/lua/*.lua; do valkey-cli -x SCRIPT LOAD < "$f"; done`
-   (adjust path to the deployed artifact layout).
+3. Pre-warm: after any planned `SCRIPT FLUSH`/failover, run the Go script
+   loader **before** reopening traffic so Valkey loads the exact composed
+   `Script.Src` payloads matching the compiled binary's `Script.SHA` digests:
+   ```sh
+   go run ./tools/cmd/slo-tool load-lua-scripts --redis-url "$VALKEY_URL"
+   ```
+   (or emit the composed `.lua` files first with `--write-dir /tmp/slo-lua`
+   and feed them to `valkey-cli -x SCRIPT LOAD` when loading from a jump host).
 4. Watch error rate return to baseline; confirm one claim + one renew + one
    complete succeed on a canary system.
 

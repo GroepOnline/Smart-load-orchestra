@@ -4,13 +4,14 @@ package release
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -71,7 +72,7 @@ func requiredCheckNames() []string {
 	names := make([]string, 0, len(VerifyChecks)+1)
 	names = append(names, VerifyChecks...)
 	names = append(names, "Structural hygiene")
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
 }
 
@@ -295,11 +296,8 @@ func SortWorkflowRuns(r io.Reader, w io.Writer) error {
 	if err := scanner.Err(); err != nil {
 		return err
 	}
-	sort.Slice(runs, func(i, j int) bool {
-		if runs[i].CreatedAt != runs[j].CreatedAt {
-			return runs[i].CreatedAt > runs[j].CreatedAt
-		}
-		return runs[i].ID > runs[j].ID
+	slices.SortFunc(runs, func(a, b workflowRun) int {
+		return cmp.Or(cmp.Compare(b.CreatedAt, a.CreatedAt), cmp.Compare(b.ID, a.ID))
 	})
 	for _, run := range runs {
 		if _, err := fmt.Fprintln(w, run.ID); err != nil {
