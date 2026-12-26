@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -224,6 +224,6 @@ func SortedFingerprints(plans []Plan) []string {
 	for _, plan := range plans {
 		fingerprints = append(fingerprints, plan.Fingerprint)
 	}
-	sort.Strings(fingerprints)
+	slices.Sort(fingerprints)
 	return fingerprints
 }

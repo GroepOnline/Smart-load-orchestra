@@ -28,6 +28,8 @@ linters:
               desc: Use github.com/coder/websocket.
             - pkg: github.com/modelcontextprotocol/go-sdk
               desc: MCP is out of scope.
+            - pkg: sort
+              desc: Use slices and cmp.
     dupl:
       threshold: 150
     forbidigo:
@@ -52,6 +54,7 @@ linters:
         - name: time-naming
         - name: unexported-return
         - name: unreachable-code
+        - name: use-any
         - name: var-declaration
   exclusions:
     generated: strict

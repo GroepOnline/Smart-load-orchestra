@@ -96,40 +96,6 @@ for key_index = 2 + #legacy_repos, #KEYS do
   entity_payloads[entity_id] = decoded
 end
 
-local function decode_pending(raw)
-  if raw == false or raw == '' then
-    return {}
-  end
-  if string.sub(raw, 1, 1) ~= '[' or string.sub(raw, -1) ~= ']' then
-    return nil
-  end
-  local ok, decoded = pcall(cjson.decode, raw)
-  if not ok or type(decoded) ~= 'table' then
-    return nil
-  end
-  local out = {}
-  local seen = {}
-  for i = 1, #decoded do
-    local entry = decoded[i]
-    if type(entry) ~= 'table' or type(entry.id) ~= 'string' or entry.id == '' or
-      type(entry.since_ms) ~= 'number' or entry.since_ms < 0 or entry.since_ms % 1 ~= 0 or
-      entry.since_ms > 9007199254740991 then
-      return nil
-    end
-    for field, _ in pairs(entry) do
-      if field ~= 'id' and field ~= 'since_ms' then
-        return nil
-      end
-    end
-    if seen[entry.id] then
-      return nil
-    end
-    seen[entry.id] = true
-    out[i] = { id = entry.id, since_ms = entry.since_ms }
-  end
-  return out
-end
-
 local function read_state(key_index)
   if redis.call('EXISTS', KEYS[key_index]) == 0 then
     return { exists = false, holder = false, pending = {}, empty = true }
@@ -144,7 +110,7 @@ local function read_state(key_index)
   if holder == '' then
     return nil
   end
-  local pending = decode_pending(redis.call('HGET', KEYS[key_index], 'pending'))
+  local pending = decode_pending(redis.call('HGET', KEYS[key_index], 'pending'), true)
   if pending == nil then
     return nil
   end

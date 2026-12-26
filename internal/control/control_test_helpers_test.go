@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -501,7 +501,7 @@ func (m *memStore) PendingEntityJournals(_ context.Context, kind domain.EntityKi
 			ids = append(ids, id)
 		}
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	out := make([]redisstore.EntityJournalEntry, 0, min(limit, len(ids)))
 	for i, id := range ids {
 		if i == limit {
@@ -878,7 +878,7 @@ func scanMemStringSet(set map[string]struct{}, cursor string, limit int) ([]stri
 			members = append(members, item)
 		}
 	}
-	sort.Strings(members)
+	slices.Sort(members)
 	out := make([]string, 0, min(limit, len(members)))
 	var next string
 	for i, item := range members {
@@ -1206,7 +1206,7 @@ func (m *memStore) ListActiveApprovalIDs(_ context.Context, action domain.Approv
 			ids = append(ids, id)
 		}
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	if len(ids) > limit {
 		page := ids[:limit]
 		return page, page[len(page)-1], nil
@@ -1966,7 +1966,7 @@ func (m *memStore) Scan(_ context.Context, kind domain.EntityKind, cursor string
 			ids = append(ids, id)
 		}
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	out := make([]json.RawMessage, 0, min(limit, len(ids)))
 	var next string
 	for i, id := range ids {
@@ -2053,7 +2053,7 @@ func (m *memStore) ListRuleVersions(_ context.Context, ruleID, cursor string, li
 			revs = append(revs, r)
 		}
 	}
-	sort.Slice(revs, func(i, j int) bool { return revs[i] < revs[j] })
+	slices.Sort(revs)
 	out := make([]json.RawMessage, 0, min(limit, len(revs)))
 	var next string
 	for i, r := range revs {

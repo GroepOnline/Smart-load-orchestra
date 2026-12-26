@@ -23,13 +23,6 @@ if type(id) ~= 'string' or id == '' or type(expected_tenant) ~= 'string' or expe
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
 local base = strip_suffix(KEYS[1], ':ent:' .. id)
 local idx_prefix = base and (base .. ':idx:tenant:') or ''
 local digest = (base and string.sub(KEYS[2], 1, #idx_prefix) == idx_prefix) and string.sub(KEYS[2], #idx_prefix + 1) or ''

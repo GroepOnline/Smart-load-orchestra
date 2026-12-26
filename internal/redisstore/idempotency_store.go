@@ -75,7 +75,7 @@ func (s *IdempotencyStore) Begin(ctx context.Context, tenantID, scopedKey, reqHa
 }
 
 func decodeIdemBegin(reply any) (IdempotencyRecord, error) {
-	items, ok := reply.([]interface{})
+	items, ok := reply.([]any)
 	if !ok || len(items) < 1 {
 		return IdempotencyRecord{}, fmt.Errorf("redisstore: malformed idem begin reply %T", reply)
 	}

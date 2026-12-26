@@ -16,12 +16,6 @@ if observed ~= 'offered' and observed ~= 'claimed' and observed ~= 'running' and
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
 local base = strip_suffix(KEYS[1], ':budget_actions')
 if not base or not base:match('^%{[^{}]+%}$') or aid == '' or KEYS[2] ~= base .. ':att:' .. aid then
   return redis.error_reply('ERR_BAD_INPUT')

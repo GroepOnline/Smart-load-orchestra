@@ -36,41 +36,6 @@ if not id or id == '' or not mutation_id or mutation_id == '' or not journal or 
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
-local function valid_sha256_or_none(key, prefix)
-  if type(key) ~= 'string' then
-    return false
-  end
-  if key == prefix .. 'none' then
-    return true
-  end
-  if string.sub(key, 1, #prefix) ~= prefix then
-    return false
-  end
-  local digest = string.sub(key, #prefix + 1)
-  return #digest == 64 and digest:match('^[0-9a-f]+$') ~= nil
-end
-
-local function extract_consumed_token(raw)
-  if raw == false or raw == '' then
-    return ''
-  end
-  local ok, decoded = pcall(cjson.decode, raw)
-  if not ok or type(decoded) ~= 'table' or type(decoded.consumption) ~= 'table' then
-    return ''
-  end
-  if type(decoded.consumption.token) == 'string' then
-    return decoded.consumption.token
-  end
-  return ''
-end
-
 local base = strip_suffix(KEYS[2], ':idx')
 local active_prefix = (base or '') .. ':idx:active:'
 if not base or not base:match('^%{[^{}]+%}$') or

@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"sort"
+	"slices"
 	"testing"
 	"time"
 
@@ -211,7 +211,7 @@ func TestDiscoveryReconciliationOrdersCancellationAgainstLateAdmission(t *testin
 			for id := range jobs {
 				ids = append(ids, id)
 			}
-			sort.Strings(ids)
+			slices.Sort(ids)
 			cancelled := make([]string, 0, len(ids))
 			for _, id := range ids {
 				job := jobs[id]

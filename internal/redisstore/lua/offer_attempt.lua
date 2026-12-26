@@ -51,12 +51,6 @@ if not estimated or estimated < 1 or estimated % 1 ~= 0 or estimated > 900719925
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
 local base = strip_suffix(KEYS[1], ':ctr')
 if #KEYS ~= 5 or not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
   or job_id == '' or kind == '' or isolation == ''

@@ -1,6 +1,8 @@
 package redisstore
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -146,4 +148,52 @@ func TestScriptRegistry(t *testing.T) {
 		}
 	}()
 	MustScript("no_such_script")
+}
+
+var topLevelLocalFuncPattern = regexp.MustCompile(`(?m)^local function\s+([A-Za-z0-9_]+)\s*\(`)
+
+func TestLuaNoDuplicateHelpers(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join("lua", "*.lua"))
+	if err != nil {
+		t.Fatalf("glob lua/*.lua: %v", err)
+	}
+	if len(paths) != len(Scripts)+len(ControlScripts) {
+		t.Fatalf("lua/*.lua count = %d, want %d", len(paths), len(Scripts)+len(ControlScripts))
+	}
+
+	definedIn := map[string][]string{}
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		for _, match := range topLevelLocalFuncPattern.FindAllStringSubmatch(string(raw), -1) {
+			name := match[1]
+			definedIn[name] = append(definedIn[name], filepath.Base(p))
+		}
+	}
+	for name, files := range definedIn {
+		if len(files) > 1 {
+			t.Errorf("top-level local function %q is duplicated across %v; extract it into lua/lib/", name, files)
+		}
+	}
+
+	allScripts := make([]*Script, 0, len(Scripts)+len(ControlScripts))
+	allScripts = append(allScripts, Scripts...)
+	allScripts = append(allScripts, ControlScripts...)
+	for _, s := range allScripts {
+		seen := map[string]int{}
+		for _, match := range topLevelLocalFuncPattern.FindAllStringSubmatch(s.Src, -1) {
+			seen[match[1]]++
+		}
+		for name, count := range seen {
+			if count > 1 {
+				t.Errorf("composed script %s redeclares top-level local function %q (%d times)", s.Name, name, count)
+			}
+		}
+	}
+
+	if got := composeLua("return 1"); got != "return 1" {
+		t.Fatalf("composeLua with no helpers = %q, want %q", got, "return 1")
+	}
 }

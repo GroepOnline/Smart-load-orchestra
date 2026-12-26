@@ -12,13 +12,6 @@ if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(s, suffix)
-  if type(s) ~= 'string' or #s <= #suffix or string.sub(s, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(s, 1, #s - #suffix)
-end
-
 local n = #KEYS - 1
 if n < 0 or #ARGV ~= n + 1 then
   return redis.error_reply('ERR_BAD_INPUT')

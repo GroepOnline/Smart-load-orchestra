@@ -547,7 +547,7 @@ func TestReapDropsUnaddressableLeaseMembers(t *testing.T) {
 	t.Run("unexpired member is re-checked and kept", func(t *testing.T) {
 		now := env.clock.Now().UnixMilli()
 		reply, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions"}, []any{now, "late}"}, Pin{})
-		if items, ok := reply.([]interface{}); err != nil || !ok || len(items) != 0 {
+		if items, ok := reply.([]any); err != nil || !ok || len(items) != 0 {
 			t.Fatalf("reply=%v err=%v, want none", reply, err)
 		}
 		env.fake.mu.Lock()

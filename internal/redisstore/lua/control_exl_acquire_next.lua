@@ -23,13 +23,6 @@ if not key or key == '' or not holder_id or holder_id == '' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(s, suffix)
-  if type(s) ~= 'string' or #s <= #suffix or string.sub(s, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(s, 1, #s - #suffix)
-end
-
 local base = strip_suffix(KEYS[2], ':exp')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':lease:' .. key then
   return redis.error_reply('ERR_BAD_INPUT')

@@ -2,6 +2,7 @@ package sentinel
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,7 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -111,16 +112,16 @@ func PossibleSentinelCandidate(run map[string]any) bool {
 func PrioritizeProbeCandidates(candidates []map[string]any) []map[string]any {
 	out := make([]map[string]any, len(candidates))
 	copy(out, candidates)
-	sort.SliceStable(out, func(i, j int) bool {
-		pi := 0
-		if PossibleSentinelCandidate(out[i]) {
-			pi = 1
+	slices.SortStableFunc(out, func(a, b map[string]any) int {
+		pa := 0
+		if PossibleSentinelCandidate(a) {
+			pa = 1
 		}
-		pj := 0
-		if PossibleSentinelCandidate(out[j]) {
-			pj = 1
+		pb := 0
+		if PossibleSentinelCandidate(b) {
+			pb = 1
 		}
-		return pi < pj
+		return cmp.Compare(pa, pb)
 	})
 	return out
 }

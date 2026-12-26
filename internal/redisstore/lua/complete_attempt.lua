@@ -63,12 +63,6 @@ if log_complete ~= '' and log_complete ~= 'true' and log_complete ~= 'false' the
   return redis.error_reply('ERR_BAD_LOG_COMPLETE')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
 local base = strip_suffix(KEYS[1], ':ctr')
 if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
   or KEYS[2] ~= base .. ':att:' .. aid or KEYS[3] ~= base .. ':leases'

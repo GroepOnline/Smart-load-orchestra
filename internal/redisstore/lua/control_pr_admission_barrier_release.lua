@@ -26,13 +26,6 @@ if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 or
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
 local base = strip_suffix(KEYS[2], ':adm')
 local prefix = base and (base .. ':pr-cancel:') or ''
 local digest = string.sub(KEYS[1], #prefix + 1)

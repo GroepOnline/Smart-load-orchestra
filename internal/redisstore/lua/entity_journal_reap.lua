@@ -9,12 +9,6 @@ local limit = tonumber(ARGV[2])
 if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 or not limit or limit < 1 or limit % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
 local base = strip_suffix(KEYS[1], ':outbox:items')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[2] ~= base .. ':outbox:pending' or KEYS[3] ~= base .. ':outbox:expires' then
   return redis.error_reply('ERR_BAD_INPUT')

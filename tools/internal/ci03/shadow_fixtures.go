@@ -10,7 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 )
 
 type fixtureEvent struct {
@@ -356,7 +356,7 @@ func equalFixtureKeys(inc, orch []map[string]any) bool {
 				r["event_id"], r["repo"], r["ref"], r["head_sha"], r["workflow"],
 				r["job"], r["gate"], r["event_type"], r["injection"]))
 		}
-		sort.Strings(out)
+		slices.Sort(out)
 		return out
 	}
 	a, b := keys(inc), keys(orch)

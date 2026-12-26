@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -50,7 +50,7 @@ func writePortableWorkflowEnvPrefix(out *strings.Builder, script portableWorkflo
 		for key := range script.env {
 			keys = append(keys, key)
 		}
-		sort.Strings(keys)
+		slices.Sort(keys)
 		for _, key := range keys {
 			out.WriteByte(' ')
 			out.WriteString(portableShellQuote(key + "=" + script.env[key]))

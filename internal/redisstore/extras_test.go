@@ -50,7 +50,7 @@ type stubConn struct {
 	calls      []string
 }
 
-func (s *stubConn) EvalSha(ctx context.Context, sha string, keys []string, args ...interface{}) *redis.Cmd {
+func (s *stubConn) EvalSha(ctx context.Context, sha string, keys []string, args ...any) *redis.Cmd {
 	s.calls = append(s.calls, "evalsha")
 	if len(s.evalSha) == 0 {
 		cmd := redis.NewCmd(ctx)
@@ -62,7 +62,7 @@ func (s *stubConn) EvalSha(ctx context.Context, sha string, keys []string, args 
 	return cmd
 }
 
-func (s *stubConn) Eval(ctx context.Context, script string, keys []string, args ...interface{}) *redis.Cmd {
+func (s *stubConn) Eval(ctx context.Context, script string, keys []string, args ...any) *redis.Cmd {
 	cmd := redis.NewCmd(ctx)
 	cmd.SetErr(errors.New("eval not expected"))
 	return cmd
@@ -151,16 +151,16 @@ func TestDecodeHelpers(t *testing.T) {
 	if _, err := int64At("not-a-slice", 0); err == nil {
 		t.Fatal("non-slice accepted")
 	}
-	if _, err := int64At([]interface{}{}, 0); err == nil {
+	if _, err := int64At([]any{}, 0); err == nil {
 		t.Fatal("empty slice accepted")
 	}
-	if _, err := int64At([]interface{}{1.5}, 0); err == nil {
+	if _, err := int64At([]any{1.5}, 0); err == nil {
 		t.Fatal("float accepted")
 	}
-	if n, err := int64At([]interface{}{"42"}, 0); err != nil || n != 42 {
+	if n, err := int64At([]any{"42"}, 0); err != nil || n != 42 {
 		t.Fatalf("string decode n=%d err=%v", n, err)
 	}
-	if _, err := int64At([]interface{}{"x"}, 0); err == nil {
+	if _, err := int64At([]any{"x"}, 0); err == nil {
 		t.Fatal("bad string accepted")
 	}
 	if _, err := int64Reply(nil); err == nil {

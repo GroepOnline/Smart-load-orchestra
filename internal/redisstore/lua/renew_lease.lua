@@ -24,12 +24,6 @@ end
 local sys_id = ARGV[4]
 local aid = ARGV[5]
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
 local base = strip_suffix(KEYS[3], ':leases')
 if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
   or KEYS[1] ~= base .. ':sys:' .. sys_id or KEYS[2] ~= base .. ':att:' .. aid

@@ -29,13 +29,6 @@ if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
 -- Mirrors the Go key builders' id check (checkID in keys.go).
 local function bad_id(id)
   return id == '' or string.find(id, '[{}]') ~= nil

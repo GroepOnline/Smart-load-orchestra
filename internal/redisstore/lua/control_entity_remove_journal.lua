@@ -27,13 +27,6 @@ if not id or id == '' or not mutation_id or mutation_id == '' or not journal or 
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
 local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or KEYS[3] ~= base .. ':outbox:items' or KEYS[4] ~= base .. ':outbox:pending' or KEYS[5] ~= base .. ':outbox:expires' or KEYS[6] ~= base .. ':outbox:meta' then
   return redis.error_reply('ERR_BAD_INPUT')

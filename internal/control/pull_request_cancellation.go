@@ -1,11 +1,12 @@
 package control
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -164,7 +165,7 @@ func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, reposi
 			return nil, scanned, translateError(err)
 		}
 	}
-	sort.Slice(matches, func(i, j int) bool { return matches[i].ID < matches[j].ID })
+	slices.SortFunc(matches, func(a, b domain.Job) int { return cmp.Compare(a.ID, b.ID) })
 	return matches, scanned, nil
 }
 
@@ -203,7 +204,7 @@ func validatePullRequestCancellationReport(report PullRequestCancellationReport)
 		}
 		seen[id] = true
 	}
-	if !sort.StringsAreSorted(report.JobIDs) {
+	if !slices.IsSorted(report.JobIDs) {
 		return conflict(ErrCodeStateConflict, "pull-request cancellation recovery report job evidence is not deterministic", nil)
 	}
 	return nil

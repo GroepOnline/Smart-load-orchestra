@@ -38,27 +38,6 @@ if not if_match or if_match < 1 or if_match % 1 ~= 0 or if_match > 9007199254740
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
-local function valid_sha256_or_none(key, prefix, allow_none)
-  if type(key) ~= 'string' then
-    return false
-  end
-  if allow_none and key == prefix .. 'none' then
-    return true
-  end
-  if string.sub(key, 1, #prefix) ~= prefix then
-    return false
-  end
-  local digest = string.sub(key, #prefix + 1)
-  return #digest == 64 and digest:match('^[0-9a-f]+$') ~= nil
-end
-
 local base = strip_suffix(KEYS[2], ':idx')
 local tenant_idx_prefix = base and (base .. ':idx:tenant:') or ''
 if not base or not base:match('^%{[^{}]+%}$') or
@@ -67,8 +46,9 @@ if not base or not base:match('^%{[^{}]+%}$') or
   KEYS[4] ~= base .. ':outbox:pending' or
   KEYS[5] ~= base .. ':outbox:expires' or
   KEYS[6] ~= base .. ':outbox:meta' or
-  not valid_sha256_or_none(KEYS[7], tenant_idx_prefix, true) or
-  not valid_sha256_or_none(KEYS[8], tenant_idx_prefix, false) then
+  not valid_sha256_or_none(KEYS[7], tenant_idx_prefix) or
+  KEYS[8] == tenant_idx_prefix .. 'none' or
+  not valid_sha256_or_none(KEYS[8], tenant_idx_prefix) then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 

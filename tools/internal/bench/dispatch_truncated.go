@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"sort"
+	"slices"
 	"time"
 )
 
@@ -45,7 +45,7 @@ func RunDispatchTruncated(cfg DispatchTruncatedConfig, stdout, stderr io.Writer)
 		durations = append(durations, elapsed.Seconds())
 	}
 
-	sort.Float64s(durations)
+	slices.Sort(durations)
 	median := durations[len(durations)/2]
 	_, _ = fmt.Fprintf(stdout, "%.3f\n", median)
 	return 0

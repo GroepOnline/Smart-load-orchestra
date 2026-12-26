@@ -36,17 +36,6 @@ if not id or id == '' or not mutation_id or mutation_id == '' or not journal or 
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
-local function has_prefix(key, prefix)
-  return type(key) == 'string' and #key > #prefix and string.sub(key, 1, #prefix) == prefix
-end
-
 local base = strip_suffix(KEYS[2], ':idx')
 local type_prefix = (base or '') .. ':idx:type:'
 local job_prefix = (base or '') .. ':idx:job:'

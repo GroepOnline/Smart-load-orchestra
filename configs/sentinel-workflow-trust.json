@@ -10,6 +10,6 @@
   "contract_scripts": {
     "tools/internal/sentinel/trust.go": "a4e16b50d37079b27fe9486d4d3359660ffe51b03468e6e679815c1274250bdf",
     "tools/internal/sentinel/classify.go": "ab4687b19ddfe99b5eb5b2f8e28b63b881f6bc078637455142b626e5976476bc",
-    "tools/internal/sentinel/collect.go": "3e5113f2d6eaf7d1123f50c3c01b0bd3e2bfc4587971ee0899db80e944b35bfa"
+    "tools/internal/sentinel/collect.go": "01d8b91cb1654136b62ce8ec1b5ddbfdfda2408e3aa6f35e4d85803135470ace"
   }
 }

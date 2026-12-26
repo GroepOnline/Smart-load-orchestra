@@ -203,7 +203,7 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	if err != nil {
 		return nil, err
 	}
-	items, ok := reply.([]interface{})
+	items, ok := reply.([]any)
 	if !ok {
 		return nil, fmt.Errorf("redisstore: malformed reap reply %T", reply)
 	}

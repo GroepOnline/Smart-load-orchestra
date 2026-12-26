@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -254,7 +254,7 @@ func (d *SubscriptionDispatcher) resolveSecretHeaders(ctx context.Context, del D
 	for k := range del.SecretHeaders {
 		names = append(names, k)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	refs := make([]string, len(names))
 	for i, k := range names {
 		refs[i] = del.SecretHeaders[k]

@@ -5,7 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -129,7 +129,7 @@ func newCancellationControlServer(t *testing.T, jobs ...domain.Job) (*httptest.S
 			for id := range state.jobs {
 				ids = append(ids, id)
 			}
-			sort.Strings(ids)
+			slices.Sort(ids)
 			matched := make([]domain.Job, 0)
 			for _, id := range ids {
 				job := state.jobs[id]
@@ -164,7 +164,7 @@ func newCancellationControlServer(t *testing.T, jobs ...domain.Job) (*httptest.S
 			for id := range state.jobs {
 				ids = append(ids, id)
 			}
-			sort.Strings(ids)
+			slices.Sort(ids)
 			items := make([]domain.Job, 0, len(ids))
 			for _, id := range ids {
 				items = append(items, state.jobs[id])

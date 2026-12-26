@@ -22,13 +22,6 @@ if not id or id == '' or not payload or payload == '' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
 local function valid_tenant_idx(key, prefix)
   if type(key) ~= 'string' or string.sub(key, 1, #prefix) ~= prefix then
     return false

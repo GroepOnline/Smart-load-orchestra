@@ -18,13 +18,6 @@ if not rev or rev < 1 or rev % 1 ~= 0 or rev > 9007199254740991 or not payload o
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
 local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':v:' .. tostring(rev) then
   return redis.error_reply('ERR_BAD_INPUT')

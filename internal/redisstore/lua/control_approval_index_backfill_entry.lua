@@ -29,27 +29,6 @@ if type(approval_id) ~= 'string' or approval_id == '' or
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(key, suffix)
-  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(key, 1, #key - #suffix)
-end
-
-local function valid_sha256_or_none(key, prefix)
-  if type(key) ~= 'string' then
-    return false
-  end
-  if key == prefix .. 'none' then
-    return true
-  end
-  if string.sub(key, 1, #prefix) ~= prefix then
-    return false
-  end
-  local digest = string.sub(key, #prefix + 1)
-  return #digest == 64 and digest:match('^[0-9a-f]+$') ~= nil
-end
-
 local base = strip_suffix(KEYS[3], ':idx:consumed')
 local active_prefix = (base or '') .. ':idx:active:'
 if not base or not base:match('^%{[^{}]+%}$') or

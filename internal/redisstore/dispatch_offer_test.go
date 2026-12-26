@@ -159,13 +159,13 @@ func TestOfferAttemptInputValidationAndReplyParsing(t *testing.T) {
 	if _, err := parseOfferedAttempt(nil); err == nil {
 		t.Fatal("malformed offer reply unexpectedly parsed")
 	}
-	if _, err := parseOfferedAttempt([]interface{}{"", "1", "2"}); err == nil {
+	if _, err := parseOfferedAttempt([]any{"", "1", "2"}); err == nil {
 		t.Fatal("empty system reply unexpectedly parsed")
 	}
-	if _, err := parseOfferedAttempt([]interface{}{"s1", "bad", "2"}); err == nil {
+	if _, err := parseOfferedAttempt([]any{"s1", "bad", "2"}); err == nil {
 		t.Fatal("non-numeric fence unexpectedly parsed")
 	}
-	offer, err := parseOfferedAttempt([]interface{}{"s1", "2", "3"})
+	offer, err := parseOfferedAttempt([]any{"s1", "2", "3"})
 	if err != nil || offer != (OfferedAttempt{SystemID: "s1", FenceToken: 2, LeaseExpiresAtMs: 3}) {
 		t.Fatalf("offer=%#v err=%v", offer, err)
 	}

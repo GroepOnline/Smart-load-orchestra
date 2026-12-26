@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -271,7 +271,7 @@ func normalizeBulkJobIDs(rawIDs []string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, fmt.Errorf("--ids must contain at least one job id")
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	return ids, nil
 }
 

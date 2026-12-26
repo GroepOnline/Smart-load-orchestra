@@ -2,7 +2,7 @@ package insight
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -192,7 +192,7 @@ func writeFields(builder *strings.Builder, fields map[string]string) {
 	for key := range fields {
 		keys = append(keys, key)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	builder.WriteString("\n### Payload fields\n\n| Field | Value |\n| --- | --- |\n")
 	limit := len(keys)
 	if limit > 15 {

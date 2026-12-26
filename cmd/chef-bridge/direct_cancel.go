@@ -8,7 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -140,7 +140,7 @@ func validateDirectCancellationReport(report directCancellationReport) error {
 		}
 		seen[id] = true
 	}
-	if !sort.StringsAreSorted(report.JobIDs) {
+	if !slices.IsSorted(report.JobIDs) {
 		return errors.New("pull-request cancellation report job evidence is not deterministic")
 	}
 	return nil

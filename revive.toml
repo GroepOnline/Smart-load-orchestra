@@ -15,4 +15,5 @@ ignoreGeneratedHeader = false
 [rule.time-naming]
 [rule.unexported-return]
 [rule.unreachable-code]
+[rule.use-any]
 [rule.var-declaration]

@@ -10,13 +10,6 @@ if #ARGV < 1 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function strip_suffix(s, suffix)
-  if type(s) ~= 'string' or #s <= #suffix or string.sub(s, -#suffix) ~= suffix then
-    return nil
-  end
-  return string.sub(s, 1, #s - #suffix)
-end
-
 local base = strip_suffix(KEYS[2], ':pending')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':items' then
   return redis.error_reply('ERR_BAD_INPUT')

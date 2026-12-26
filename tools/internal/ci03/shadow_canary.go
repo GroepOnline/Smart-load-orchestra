@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -43,7 +42,7 @@ func CheckShadowCanary(cohortPath, policyPath string, stdout, stderr io.Writer) 
 	percent, _ := jsonInt(policy["canary_percent"])
 	selector := firstSelector(policy)
 	jobs := stringSlice(selector["jobs"])
-	sort.Strings(jobs)
+	slices.Sort(jobs)
 
 	_, _ = fmt.Fprintf(
 		stdout,
@@ -122,8 +121,8 @@ func validateCanarySelector(cohort, selector map[string]any, schemaVersion strin
 
 	cohortLabels := stringSlice(cohort["runner_labels"])
 	selLabels := stringSlice(selector["labels"])
-	sort.Strings(cohortLabels)
-	sort.Strings(selLabels)
+	slices.Sort(cohortLabels)
+	slices.Sort(selLabels)
 	if !slices.Equal(selLabels, cohortLabels) {
 		problems = append(problems, fmt.Sprintf("canary selector labels must exactly match cohort runner_labels %v", cohort["runner_labels"]))
 	}
@@ -138,7 +137,7 @@ func validateCanarySelector(cohort, selector map[string]any, schemaVersion strin
 
 	expectedJobs := cohortRequiredGateNames(cohort)
 	selJobs := stringSlice(selector["jobs"])
-	sort.Strings(selJobs)
+	slices.Sort(selJobs)
 	if !slices.Equal(selJobs, expectedJobs) {
 		problems = append(problems, fmt.Sprintf("canary selector jobs must exactly match cohort required gate names %v", expectedJobs))
 	}
@@ -166,7 +165,7 @@ func cohortRequiredGateNames(cohort map[string]any) []string {
 			out = append(out, g)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -177,7 +176,7 @@ func unknownKeys(obj map[string]any, allowed map[string]bool) []string {
 			extra = append(extra, k)
 		}
 	}
-	sort.Strings(extra)
+	slices.Sort(extra)
 	return extra
 }
 

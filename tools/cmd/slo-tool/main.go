@@ -56,6 +56,7 @@ var subcommands = map[string]subcommandFunc{
 	"learn":                              func(a []string, _ io.Reader, o, e io.Writer) int { return runLearn(a, o, e) },
 	"cloud-chrome":                       func(a []string, _ io.Reader, o, e io.Writer) int { return runCloudChrome(a, o, e) },
 	"verify-gate":                        func(a []string, _ io.Reader, o, e io.Writer) int { return runVerifyGate(a, o, e) },
+	"load-lua-scripts":                   func(a []string, _ io.Reader, o, e io.Writer) int { return runLoadLuaScripts(a, o, e) },
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -110,6 +111,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  sync-notion                    Append changelog entry to Notion spec page")
 	_, _ = fmt.Fprintln(w, "  sync-report                    Report Linear/Notion sync outcome and rerun guard")
 	_, _ = fmt.Fprintln(w, "  learn                          Manage two-layer CHANGELOG / LEARNED / operations.log")
+	_, _ = fmt.Fprintln(w, "  load-lua-scripts               Pre-warm Valkey with composed embedded Lua scripts or write them to disk")
 	_, _ = fmt.Fprintln(w, "  cloud-chrome                   Manage persistent Chrome profiles for cloud agents")
 	_, _ = fmt.Fprintln(w, "  verify-gate                    Run fail-closed local CI parity gate and receipts")
 }

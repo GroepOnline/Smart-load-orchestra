@@ -12,22 +12,6 @@ if #KEYS ~= 3 or #ARGV ~= 1 or not KEYS[1]:match('^%{dlq:[^{}]+%}$') or KEYS[2] 
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local function normalize_utc_ts(ts)
-  if type(ts) ~= 'string' then
-    return nil
-  end
-  local base, frac = ts:match('^(%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d)%.?(%d*)Z$')
-  if not base then
-    return nil
-  end
-  if #frac > 9 then
-    frac = frac:sub(1, 9)
-  elseif #frac < 9 then
-    frac = frac .. string.rep('0', 9 - #frac)
-  end
-  return base .. '.' .. frac .. 'Z'
-end
-
 local prev = redis.call('HGET', KEYS[1], ARGV[1])
 if prev then
   local ok, entry = pcall(cjson.decode, prev)

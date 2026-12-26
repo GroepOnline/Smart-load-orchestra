@@ -1,12 +1,13 @@
 package ci03
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -349,8 +350,8 @@ func sortedIdentityKeys(m map[identityKey]map[gatePair]bool) []identityKey {
 	for k := range m {
 		keys = append(keys, k)
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		return keys[i].EventID < keys[j].EventID
+	slices.SortFunc(keys, func(a, b identityKey) int {
+		return cmp.Compare(a.EventID, b.EventID)
 	})
 	return keys
 }
@@ -362,11 +363,8 @@ func diffGatePairs(a, b map[gatePair]bool) []gatePair {
 			out = append(out, p)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Job != out[j].Job {
-			return out[i].Job < out[j].Job
-		}
-		return out[i].Gate < out[j].Gate
+	slices.SortFunc(out, func(a, b gatePair) int {
+		return cmp.Or(cmp.Compare(a.Job, b.Job), cmp.Compare(a.Gate, b.Gate))
 	})
 	return out
 }
