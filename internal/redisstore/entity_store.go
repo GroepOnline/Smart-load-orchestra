@@ -95,7 +95,16 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 	if err != nil {
 		return err
 	}
-	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, id, payload)
+	var jobIdxKey string
+	if kind == domain.KindAttempt {
+		if jobID, ok := extractAttemptJobID(payload); ok {
+			jobIdxKey, err = AttemptJobIndexKey(jobID)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrBadInput, err)
+			}
+		}
+	}
+	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, jobIdxKey, id, payload)
 }
 
 // Save updates an existing entity if its current revision equals ifMatch.
@@ -138,7 +147,20 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 	if err != nil {
 		return err
 	}
-	return s.removeDoc(ctx, entKey, idxKey, id, ifMatch)
+	var jobIdxKey string
+	if kind == domain.KindAttempt {
+		raw, _, loadErr := s.loadDoc(ctx, entKey)
+		if loadErr != nil {
+			return loadErr
+		}
+		if attemptJobID, ok := extractAttemptJobID(raw); ok {
+			jobIdxKey, err = AttemptJobIndexKey(attemptJobID)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrBadInput, err)
+			}
+		}
+	}
+	return s.removeDocWithAuxIndex(ctx, entKey, idxKey, jobIdxKey, id, ifMatch)
 }
 
 // Scan returns up to limit entities of kind ordered lexicographically after cursor.
@@ -316,9 +338,13 @@ func (s *EntityStore) createDoc(ctx context.Context, entKey, idxKey, id string, 
 	return translateControl(err)
 }
 
-func (s *EntityStore) createEntityDoc(ctx context.Context, entKey, idxKey, lifeKey, id string, payload json.RawMessage) error {
+func (s *EntityStore) createEntityDoc(ctx context.Context, entKey, idxKey, lifeKey, jobIdxKey, id string, payload json.RawMessage) error {
+	keys := []string{entKey, idxKey, lifeKey}
+	if jobIdxKey != "" {
+		keys = append(keys, jobIdxKey)
+	}
 	_, err := s.pin.Run(ctx, ControlEntityCreateLifecycle,
-		[]string{entKey, idxKey, lifeKey},
+		keys,
 		[]any{s.nowMs(), id, string(payload)},
 		s.writePin)
 	return translateControl(err)
@@ -336,8 +362,16 @@ func (s *EntityStore) saveDoc(ctx context.Context, entKey, idxKey, id string, if
 }
 
 func (s *EntityStore) removeDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {
+	return s.removeDocWithAuxIndex(ctx, entKey, idxKey, "", id, ifMatch)
+}
+
+func (s *EntityStore) removeDocWithAuxIndex(ctx context.Context, entKey, idxKey, jobIdxKey, id string, ifMatch int64) error {
+	keys := []string{entKey, idxKey}
+	if jobIdxKey != "" {
+		keys = append(keys, jobIdxKey)
+	}
 	_, err := s.pin.Run(ctx, ControlEntityRemove,
-		[]string{entKey, idxKey},
+		keys,
 		[]any{id, ifMatch},
 		s.writePin)
 	return translateControl(err)

@@ -1,7 +1,6 @@
 package release
 
 import (
-	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -13,11 +12,8 @@ import (
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -97,109 +93,6 @@ type inTotoStatement struct {
 	PredicateType string                  `json:"predicateType"`
 	Subject       []inTotoSubject         `json:"subject"`
 	Predicate     slsaProvenancePredicate `json:"predicate"`
-}
-
-type trustedRootJSON struct {
-	CertificateAuthorities []struct {
-		CertChain struct {
-			Certificates []x509CertBytes `json:"certificates"`
-		} `json:"certChain"`
-	} `json:"certificateAuthorities"`
-}
-
-func resolveTrustedRootPools(ctx context.Context, cfg AttestationConfig) (*x509.CertPool, *x509.CertPool, error) {
-	if cfg.TrustedRootPool != nil {
-		return cfg.TrustedRootPool, cfg.TrustedRootIntermediates, nil
-	}
-	if cfg.TrustedRootFile != "" {
-		raw, err := os.ReadFile(cfg.TrustedRootFile)
-		if err != nil {
-			return nil, nil, fmt.Errorf("read trusted root file %q: %w", cfg.TrustedRootFile, err)
-		}
-		return parseTrustedRootMaterial(raw)
-	}
-	return loadTrustedRootFromGH(ctx)
-}
-
-func loadTrustedRootFromGH(ctx context.Context) (*x509.CertPool, *x509.CertPool, error) {
-	cmd := exec.CommandContext(ctx, "gh", "attestation", "trusted-root")
-	out, err := cmd.Output()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
-			return nil, nil, fmt.Errorf("gh attestation trusted-root failed: %s", strings.TrimSpace(string(exitErr.Stderr)))
-		}
-		return nil, nil, fmt.Errorf("gh attestation trusted-root failed: %w", err)
-	}
-	return parseTrustedRootMaterial(out)
-}
-
-func parseTrustedRootMaterial(raw []byte) (*x509.CertPool, *x509.CertPool, error) {
-	if roots, intermediates, err := parseTrustedRootJSON(raw); err == nil {
-		return roots, intermediates, nil
-	}
-	roots := x509.NewCertPool()
-	rest := raw
-	count := 0
-	for {
-		var block *pem.Block
-		block, rest = pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		if block.Type != "CERTIFICATE" {
-			continue
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, nil, fmt.Errorf("parse PEM certificate: %w", err)
-		}
-		roots.AddCert(cert)
-		count++
-	}
-	if count == 0 {
-		return nil, nil, errors.New("trusted root material contains no valid Sigstore JSON or PEM certificates")
-	}
-	return roots, nil, nil
-}
-
-func parseTrustedRootJSON(raw []byte) (*x509.CertPool, *x509.CertPool, error) {
-	var doc trustedRootJSON
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, nil, err
-	}
-	if len(doc.CertificateAuthorities) == 0 {
-		return nil, nil, errors.New("trusted root JSON has no certificateAuthorities")
-	}
-	roots := x509.NewCertPool()
-	intermediates := x509.NewCertPool()
-	rootCount := 0
-	for _, ca := range doc.CertificateAuthorities {
-		certs := ca.CertChain.Certificates
-		if len(certs) == 0 {
-			continue
-		}
-		for i, c := range certs {
-			der, err := decodeBase64Flexible(c.RawBytes)
-			if err != nil {
-				continue
-			}
-			parsed, err := x509.ParseCertificate(der)
-			if err != nil {
-				continue
-			}
-			if i == len(certs)-1 {
-				roots.AddCert(parsed)
-				rootCount++
-			} else {
-				intermediates.AddCert(parsed)
-			}
-		}
-	}
-	if rootCount == 0 {
-		return nil, nil, errors.New("trusted root JSON contained no parseable root certificates")
-	}
-	return roots, intermediates, nil
 }
 
 func verifyAttestationBundleWithInvocation(

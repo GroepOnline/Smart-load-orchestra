@@ -115,6 +115,7 @@ func TestJobAdmissionMatchesClientOwnedJobContract(t *testing.T) {
 	serverOwned := map[string]bool{
 		"id": true, "schema_version": true, "revision": true,
 		"created_at": true, "updated_at": true, "retry_of_job_id": true,
+		"latest_attempt_id": true,
 	}
 	for name := range admission.Properties {
 		if serverOwned[name] {

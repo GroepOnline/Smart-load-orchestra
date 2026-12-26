@@ -144,6 +144,12 @@ func (f strictFixture) GetJob(_ context.Context, _ GetJobRequestObject) (GetJobR
 func (f strictFixture) PutJob(_ context.Context, _ PutJobRequestObject) (PutJobResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) BulkCancelJobs(_ context.Context, _ BulkCancelJobsRequestObject) (BulkCancelJobsResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) BulkRetryJobs(_ context.Context, _ BulkRetryJobsRequestObject) (BulkRetryJobsResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) CancelJob(_ context.Context, _ CancelJobRequestObject) (CancelJobResponseObject, error) {
 	return nil, f.err
 }
@@ -1554,6 +1560,86 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"POST", "/v1/control/jobs", "CreateJob", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return CreateJobdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/cancel", "BulkCancelJobs", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkCancelJobs200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/cancel", "BulkCancelJobs", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkCancelJobs400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/cancel", "BulkCancelJobs", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkCancelJobs401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/cancel", "BulkCancelJobs", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkCancelJobs403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/cancel", "BulkCancelJobs", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkCancelJobs409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/cancel", "BulkCancelJobs", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkCancelJobs422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/cancel", "BulkCancelJobs", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkCancelJobs503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/cancel", "BulkCancelJobs", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkCancelJobsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/retry", "BulkRetryJobs", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkRetryJobs200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/retry", "BulkRetryJobs", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkRetryJobs400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/retry", "BulkRetryJobs", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkRetryJobs401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/retry", "BulkRetryJobs", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkRetryJobs403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/retry", "BulkRetryJobs", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkRetryJobs409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/retry", "BulkRetryJobs", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkRetryJobs422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/retry", "BulkRetryJobs", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkRetryJobs503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/bulk/retry", "BulkRetryJobs", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BulkRetryJobsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"DELETE", "/v1/control/jobs/m0", "DeleteJob", 204, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -4658,8 +4744,15 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutJob/malformed_json", "PUT", "/v1/control/jobs/m0", "{", "", ""},
 		{"PutJob/duplicate_If-Match", "PUT", "/v1/control/jobs/m0", "{}", "If-Match", ""},
 		{"PutJob/missing_If-Match", "PUT", "/v1/control/jobs/m0", "{}", "", "If-Match"},
+		{"BulkCancelJobs/malformed_json", "POST", "/v1/control/jobs/bulk/cancel", "{", "", ""},
+		{"BulkCancelJobs/duplicate_Idempotency-Key", "POST", "/v1/control/jobs/bulk/cancel", "{}", "Idempotency-Key", ""},
+		{"BulkCancelJobs/missing_Idempotency-Key", "POST", "/v1/control/jobs/bulk/cancel", "{}", "", "Idempotency-Key"},
+		{"BulkRetryJobs/malformed_json", "POST", "/v1/control/jobs/bulk/retry", "{", "", ""},
+		{"BulkRetryJobs/duplicate_Idempotency-Key", "POST", "/v1/control/jobs/bulk/retry", "{}", "Idempotency-Key", ""},
+		{"BulkRetryJobs/missing_Idempotency-Key", "POST", "/v1/control/jobs/bulk/retry", "{}", "", "Idempotency-Key"},
 		{"CancelJob/duplicate_Idempotency-Key", "POST", "/v1/control/jobs/m0/cancel", "{}", "Idempotency-Key", ""},
 		{"CancelJob/missing_Idempotency-Key", "POST", "/v1/control/jobs/m0/cancel", "{}", "", "Idempotency-Key"},
+		{"RetryJob/malformed_json", "POST", "/v1/control/jobs/m0/retry", "{", "", ""},
 		{"RetryJob/duplicate_Idempotency-Key", "POST", "/v1/control/jobs/m0/retry", "{}", "Idempotency-Key", ""},
 		{"RetryJob/missing_Idempotency-Key", "POST", "/v1/control/jobs/m0/retry", "{}", "", "Idempotency-Key"},
 		{"CreateSource/malformed_json", "POST", "/v1/control/sources", "{", "", ""},
@@ -4891,6 +4984,54 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !Total.Valid() {
 		t.Errorf("Total should be valid")
+	}
+	if BulkJobActionReportAction("m0-invalid").Valid() {
+		t.Errorf("invalid BulkJobActionReportAction should be rejected")
+	}
+	if !BulkJobActionCancel.Valid() {
+		t.Errorf("BulkJobActionCancel should be valid")
+	}
+	if !BulkJobActionRetry.Valid() {
+		t.Errorf("BulkJobActionRetry should be valid")
+	}
+	if BulkJobFilterState("m0-invalid").Valid() {
+		t.Errorf("invalid BulkJobFilterState should be rejected")
+	}
+	if !BulkJobFilterStateCancelled.Valid() {
+		t.Errorf("BulkJobFilterStateCancelled should be valid")
+	}
+	if !BulkJobFilterStateDispatching.Valid() {
+		t.Errorf("BulkJobFilterStateDispatching should be valid")
+	}
+	if !BulkJobFilterStateFailed.Valid() {
+		t.Errorf("BulkJobFilterStateFailed should be valid")
+	}
+	if !BulkJobFilterStateQueued.Valid() {
+		t.Errorf("BulkJobFilterStateQueued should be valid")
+	}
+	if !BulkJobFilterStateReconciling.Valid() {
+		t.Errorf("BulkJobFilterStateReconciling should be valid")
+	}
+	if !BulkJobFilterStateRunning.Valid() {
+		t.Errorf("BulkJobFilterStateRunning should be valid")
+	}
+	if !BulkJobFilterStateSucceeded.Valid() {
+		t.Errorf("BulkJobFilterStateSucceeded should be valid")
+	}
+	if BulkJobResultItemStatus("m0-invalid").Valid() {
+		t.Errorf("invalid BulkJobResultItemStatus should be rejected")
+	}
+	if !BulkJobResultStatusAlreadyInactive.Valid() {
+		t.Errorf("BulkJobResultStatusAlreadyInactive should be valid")
+	}
+	if !BulkJobResultStatusFailed.Valid() {
+		t.Errorf("BulkJobResultStatusFailed should be valid")
+	}
+	if !BulkJobResultStatusSkipped.Valid() {
+		t.Errorf("BulkJobResultStatusSkipped should be valid")
+	}
+	if !BulkJobResultStatusSucceeded.Valid() {
+		t.Errorf("BulkJobResultStatusSucceeded should be valid")
 	}
 	if CacheStoreSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid CacheStoreSchemaVersion should be rejected")
@@ -5803,6 +5944,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !ExpectedDispatchModeShadow.Valid() {
 		t.Errorf("ExpectedDispatchModeShadow should be valid")
+	}
+	if BulkRetryJobsParamsExpectedDispatchMode("m0-invalid").Valid() {
+		t.Errorf("invalid BulkRetryJobsParamsExpectedDispatchMode should be rejected")
+	}
+	if !BulkRetryJobsExpectedDispatchModeCanary.Valid() {
+		t.Errorf("BulkRetryJobsExpectedDispatchModeCanary should be valid")
+	}
+	if !BulkRetryJobsExpectedDispatchModeLive.Valid() {
+		t.Errorf("BulkRetryJobsExpectedDispatchModeLive should be valid")
+	}
+	if !BulkRetryJobsExpectedDispatchModeShadow.Valid() {
+		t.Errorf("BulkRetryJobsExpectedDispatchModeShadow should be valid")
 	}
 	if RetryJobParamsExpectedDispatchMode("m0-invalid").Valid() {
 		t.Errorf("invalid RetryJobParamsExpectedDispatchMode should be rejected")

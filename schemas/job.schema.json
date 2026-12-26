@@ -125,6 +125,12 @@
       "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "description": "Optional source job identifier when this job was created by retrying an earlier terminal job."
     },
+    "latest_attempt_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "description": "Optional identifier of the latest execution attempt recorded for this job. Omitted when the job has not been dispatched yet."
+    },
     "impact": {
       "type": "object",
       "properties": {
