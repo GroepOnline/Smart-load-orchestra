@@ -194,7 +194,10 @@ ones. A skipped `classify` or `triage` job is not a runner allocation or a lost
 incident. Sentinel classification for same-repo `workflow_run` failures runs in
 the lightweight `classify` pre-job without acquiring the `error-to-insight`
 concurrency group; `sentinel_only` draft failures are dropped before entering
-the incident writer queue. Only accepted non-sentinel `triage` jobs share the
+the incident writer queue. Suppression applies only when `classify` succeeds
+with `sentinel_only == 'true'`; if `classify` fails or is skipped on a
+qualifying same-repo failure, `triage` fails open so real incidents are never
+dropped. Only accepted non-sentinel `triage` jobs share the
 single issue-writer concurrency group, which permits
 [up to 100 pending jobs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency);
 unrelated healthy completions and sentinel-only draft runs cannot occupy or

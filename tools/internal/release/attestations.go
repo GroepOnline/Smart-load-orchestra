@@ -27,6 +27,7 @@ type AttestationConfig struct {
 	Owner                    string
 	ImageVersion             string
 	SourceSHA                string
+	RequireInvocation        bool
 	AllowLegacyReceipt       bool
 	LegacyReceiptFiles       []string
 	Digests                  []string
@@ -298,7 +299,7 @@ func verifyDigestAttestations(
 ) int {
 	_, rc := verifyDigestAttestationsWithInvocations(
 		ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA,
-		digests, releaseReceiptBytes, false, roots, intermediates, stderr,
+		digests, releaseReceiptBytes, cfg.RequireInvocation, roots, intermediates, stderr,
 	)
 	return rc
 }

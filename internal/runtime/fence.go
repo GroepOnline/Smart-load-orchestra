@@ -104,6 +104,37 @@ func (w *SelfFence) Arm(leaseExpiresAtUnixMs int64) <-chan struct{} {
 	return epoch
 }
 
+// Rearm extends the active fence epoch only when expectedEpoch is still armed
+// and unfenced. If the fence has already fired, was disarmed, or belongs to a
+// different epoch, Rearm does not start a new epoch and returns
+// (expectedEpoch, false).
+func (w *SelfFence) Rearm(expectedEpoch <-chan struct{}, leaseExpiresAtUnixMs int64) (<-chan struct{}, bool) {
+	now := w.clock.Now()
+	ttl := msDuration(saturatingSub(leaseExpiresAtUnixMs, now.UnixMilli()))
+	margin := msDuration(w.policy.SelfFenceMarginMs)
+	var fenceIn time.Duration
+	if ttl > margin {
+		fenceIn = ttl - margin
+	}
+
+	w.mu.Lock()
+	if !w.armed || w.fenceClosed || w.fenced != expectedEpoch {
+		w.mu.Unlock()
+		return expectedEpoch, false
+	}
+	w.leaseExp = now.Add(ttl)
+	w.fenceAt = now.Add(fenceIn)
+	w.gen++
+	gen := w.gen
+	if w.timer != nil {
+		w.timer.Stop()
+	}
+	w.timer = time.AfterFunc(fenceIn, func() { w.fire(gen) })
+	epoch := w.fenced
+	w.mu.Unlock()
+	return epoch, true
+}
+
 // Disarm cancels any pending fence, e.g. when the attempt completed, failed
 // or was cancelled by the runner.
 func (w *SelfFence) Disarm() {

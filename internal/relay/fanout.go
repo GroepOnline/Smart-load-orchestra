@@ -20,6 +20,98 @@ func matchingDestinations(destinations []domain.WebhookDestination, eventType st
 	return matching
 }
 
+// deliveryScheduler atomically bounds both global and per-destination
+// concurrent in-flight webhook deliveries without holding a global slot while
+// waiting on a destination cap or spawning goroutines for un-admitted sends.
+type deliveryScheduler struct {
+	mu           sync.Mutex
+	globalLimit  int
+	perDestLimit int
+	activeGlobal int
+	destActive   map[string]int
+	changed      chan struct{}
+}
+
+func newDeliveryScheduler(globalLimit, perDestLimit int) *deliveryScheduler {
+	return &deliveryScheduler{
+		globalLimit:  globalLimit,
+		perDestLimit: perDestLimit,
+		destActive:   make(map[string]int),
+		changed:      make(chan struct{}),
+	}
+}
+
+func (s *deliveryScheduler) acquire(ctx context.Context, destID string) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		if s.activeGlobal < s.globalLimit && s.destActive[destID] < s.perDestLimit {
+			s.activeGlobal++
+			s.destActive[destID]++
+			s.mu.Unlock()
+			return nil
+		}
+		waitCh := s.changed
+		s.mu.Unlock()
+
+		select {
+		case <-waitCh:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// tryReserveReady atomically reserves both global and per-destination capacity
+// for every ready destination in pending, leaving blocked destinations in the
+// returned remaining slice and returning the broadcast channel to wait on.
+func (s *deliveryScheduler) tryReserveReady(
+	admittedBuf []domain.WebhookDestination,
+	pending []domain.WebhookDestination,
+) ([]domain.WebhookDestination, []domain.WebhookDestination, <-chan struct{}) {
+	admitted := admittedBuf[:0]
+	s.mu.Lock()
+	waitCh := s.changed
+	if s.activeGlobal >= s.globalLimit {
+		s.mu.Unlock()
+		return admitted, pending, waitCh
+	}
+	keep := 0
+	for i, dest := range pending {
+		if s.destActive[dest.ID] < s.perDestLimit {
+			s.activeGlobal++
+			s.destActive[dest.ID]++
+			admitted = append(admitted, dest)
+			if s.activeGlobal >= s.globalLimit {
+				copy(pending[keep:], pending[i+1:])
+				keep += len(pending) - (i + 1)
+				break
+			}
+			continue
+		}
+		pending[keep] = dest
+		keep++
+	}
+	s.mu.Unlock()
+	clear(pending[keep:])
+	return admitted, pending[:keep], waitCh
+}
+
+func (s *deliveryScheduler) release(destID string) {
+	s.mu.Lock()
+	s.activeGlobal--
+	if cur := s.destActive[destID] - 1; cur <= 0 {
+		delete(s.destActive, destID)
+	} else {
+		s.destActive[destID] = cur
+	}
+	close(s.changed)
+	s.changed = make(chan struct{})
+	s.mu.Unlock()
+}
+
 func (w *Worker) deliverFanOut(ctx context.Context, ev domain.Event, rawPayload string, destinations []domain.WebhookDestination) error {
 	matching := matchingDestinations(destinations, ev.Type)
 	if len(matching) == 0 {
@@ -27,11 +119,7 @@ func (w *Worker) deliverFanOut(ctx context.Context, ev domain.Event, rawPayload 
 	}
 	payload := []byte(rawPayload)
 	if len(matching) == 1 {
-		if err := w.acquireDeliverySlot(ctx); err != nil {
-			return err
-		}
-		defer w.releaseDeliverySlot()
-		return w.deliverOne(ctx, ev, payload, matching[0])
+		return w.deliverWithSlot(ctx, ev, payload, matching[0])
 	}
 
 	var (
@@ -47,35 +135,48 @@ func (w *Worker) deliverFanOut(ctx context.Context, ev domain.Event, rawPayload 
 		errMu.Unlock()
 	}
 
-	for _, dest := range matching {
-		if err := w.acquireDeliverySlot(ctx); err != nil {
+	pending := matching
+	admitted := make([]domain.WebhookDestination, 0, min(len(matching), w.cfg.MaxConcurrentDeliveries))
+dispatchLoop:
+	for len(pending) > 0 {
+		if err := ctx.Err(); err != nil {
 			recordErr(err)
-			break
+			break dispatchLoop
 		}
-		wg.Add(1)
-		go func(d domain.WebhookDestination) {
-			defer wg.Done()
-			defer w.releaseDeliverySlot()
-			if err := w.deliverOne(ctx, ev, payload, d); err != nil {
-				recordErr(err)
+		var waitCh <-chan struct{}
+		admitted, pending, waitCh = w.scheduler.tryReserveReady(admitted, pending)
+		for _, dest := range admitted {
+			wg.Add(1)
+			go func(d domain.WebhookDestination) {
+				defer wg.Done()
+				defer w.scheduler.release(d.ID)
+				if err := w.deliverOne(ctx, ev, payload, d); err != nil {
+					recordErr(err)
+				}
+			}(dest)
+		}
+		if len(pending) == 0 {
+			break dispatchLoop
+		}
+		if len(admitted) == 0 {
+			select {
+			case <-waitCh:
+			case <-ctx.Done():
+				recordErr(ctx.Err())
+				break dispatchLoop
 			}
-		}(dest)
+		}
 	}
 	wg.Wait()
 	return firstErr
 }
 
-func (w *Worker) acquireDeliverySlot(ctx context.Context) error {
-	select {
-	case w.deliverySem <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+func (w *Worker) deliverWithSlot(ctx context.Context, ev domain.Event, payload []byte, dest domain.WebhookDestination) error {
+	if err := w.scheduler.acquire(ctx, dest.ID); err != nil {
+		return err
 	}
-}
-
-func (w *Worker) releaseDeliverySlot() {
-	<-w.deliverySem
+	defer w.scheduler.release(dest.ID)
+	return w.deliverOne(ctx, ev, payload, dest)
 }
 
 func (w *Worker) deliverOne(ctx context.Context, ev domain.Event, payload []byte, dest domain.WebhookDestination) error {

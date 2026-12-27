@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -632,10 +633,10 @@ func TestReclaimShardAdvancesCursorOnProcessingError(t *testing.T) {
 			},
 		},
 	}
-	failFirst := true
+	var failFirst atomic.Bool
+	failFirst.Store(true)
 	deliverer := stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
-		if failFirst {
-			failFirst = false
+		if failFirst.CompareAndSwap(true, false) {
 			return webhook.Result{DeliveryID: del.ID, StatusCode: 503, Retryable: true, Err: errors.New("503")}, errors.New("dlq write failed")
 		}
 		return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
@@ -822,6 +823,7 @@ func TestWorkerRunDrainsInFlightDeliveryAndAcksOnCancel(t *testing.T) {
 	}}
 
 	cfg := testRelayConfig(t)
+	cfg.MaxConcurrentShardMessages = 1
 	cfg.WebhookDeliveryTimeout = 200 * time.Millisecond
 	cfg.RetryInitialBackoff = 50 * time.Millisecond
 	cfg.RetryMaxBackoff = 100 * time.Millisecond

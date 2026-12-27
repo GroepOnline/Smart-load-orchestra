@@ -298,6 +298,12 @@ func jobNeedsTarget(job map[string]any, target string) bool {
 	return false
 }
 
+const canonicalTriageIf = "!cancelled() && ((github.event_name != 'workflow_run' && needs.classify.result == 'skipped') || (github.event_name == 'workflow_run' && !(needs.classify.result == 'success' && needs.classify.outputs.sentinel_only == 'true') && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out' || github.event.workflow_run.conclusion == 'startup_failure' || github.event.workflow_run.conclusion == 'action_required')))"
+
+func normalizeWorkflowExpr(expr string) string {
+	return strings.Join(strings.Fields(expr), " ")
+}
+
 func workflowSentinelWiringErrors(raw []byte) []string {
 	var doc map[string]any
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
@@ -380,11 +386,8 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 		errors = append(errors, "triage job must depend on classify")
 	}
 	triageIf, _ := triage["if"].(string)
-	if !strings.Contains(triageIf, "needs.classify.outputs.sentinel_only != 'true'") {
-		errors = append(errors, "triage job if: must guard on needs.classify.outputs.sentinel_only != 'true'")
-	}
-	if !strings.Contains(triageIf, "needs.classify.result == 'success'") {
-		errors = append(errors, "triage job if: must require classify success for workflow_run events")
+	if normalizeWorkflowExpr(triageIf) != canonicalTriageIf {
+		errors = append(errors, "triage job if: must match canonical fail-open admission expression")
 	}
 
 	triageCheckoutIdx, triageCheckoutErrs := validateTrustedCheckout(triageSteps, "triage")
@@ -606,7 +609,29 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 		{
 			name: "missing sentinel_only guard on triage job",
 			mutate: func(value string) string {
-				return strings.ReplaceAll(value, "needs.classify.outputs.sentinel_only != 'true' &&", "")
+				return strings.ReplaceAll(value, "!(needs.classify.result == 'success' && needs.classify.outputs.sentinel_only == 'true') &&", "")
+			},
+		},
+		{
+			name: "fail-closed classify success requirement on triage job",
+			mutate: func(value string) string {
+				return strings.Replace(
+					value,
+					"!(needs.classify.result == 'success' && needs.classify.outputs.sentinel_only == 'true')",
+					"needs.classify.result == 'success' && needs.classify.outputs.sentinel_only != 'true'",
+					1,
+				)
+			},
+		},
+		{
+			name: "bypassing OR branch appended to triage job if",
+			mutate: func(value string) string {
+				return strings.Replace(
+					value,
+					"github.event.workflow_run.conclusion == 'action_required')))",
+					"github.event.workflow_run.conclusion == 'action_required')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'))",
+					1,
+				)
 			},
 		},
 		{
@@ -674,6 +699,352 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if problems := workflowSentinelWiringErrors([]byte(test.mutate(workflow))); len(problems) == 0 {
 				t.Fatal("mutated error-to-insight workflow unexpectedly preserved the sentinel wiring contract")
+			}
+		})
+	}
+}
+
+type actionsExprEval struct {
+	tokens    []string
+	pos       int
+	cancelled bool
+	vars      map[string]string
+}
+
+func tokenizeActionsExpr(expr string) []string {
+	var tokens []string
+	for i := 0; i < len(expr); {
+		ch := expr[i]
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+			i++
+			continue
+		}
+		if i+1 < len(expr) {
+			two := expr[i : i+2]
+			if two == "&&" || two == "||" || two == "==" || two == "!=" {
+				tokens = append(tokens, two)
+				i += 2
+				continue
+			}
+		}
+		if ch == '(' || ch == ')' || ch == '!' {
+			tokens = append(tokens, string(ch))
+			i++
+			continue
+		}
+		if ch == '\'' {
+			end := i + 1
+			for end < len(expr) && expr[end] != '\'' {
+				end++
+			}
+			if end < len(expr) {
+				end++
+			}
+			tokens = append(tokens, expr[i:end])
+			i = end
+			continue
+		}
+		start := i
+		for i < len(expr) && (expr[i] == '.' || expr[i] == '_' || expr[i] == '-' ||
+			(expr[i] >= 'a' && expr[i] <= 'z') || (expr[i] >= 'A' && expr[i] <= 'Z') ||
+			(expr[i] >= '0' && expr[i] <= '9')) {
+			i++
+		}
+		if i == start {
+			tokens = append(tokens, string(expr[i]))
+			i++
+			continue
+		}
+		tokens = append(tokens, expr[start:i])
+	}
+	return tokens
+}
+
+func (e *actionsExprEval) peek() string {
+	if e.pos >= len(e.tokens) {
+		return ""
+	}
+	return e.tokens[e.pos]
+}
+
+func (e *actionsExprEval) parseOr() (bool, error) {
+	left, err := e.parseAnd()
+	if err != nil {
+		return false, err
+	}
+	for e.peek() == "||" {
+		e.pos++
+		right, err := e.parseAnd()
+		if err != nil {
+			return false, err
+		}
+		left = left || right
+	}
+	return left, nil
+}
+
+func (e *actionsExprEval) parseAnd() (bool, error) {
+	left, err := e.parseUnary()
+	if err != nil {
+		return false, err
+	}
+	for e.peek() == "&&" {
+		e.pos++
+		right, err := e.parseUnary()
+		if err != nil {
+			return false, err
+		}
+		left = left && right
+	}
+	return left, nil
+}
+
+func (e *actionsExprEval) parseUnary() (bool, error) {
+	if e.peek() == "!" {
+		e.pos++
+		val, err := e.parseUnary()
+		return !val, err
+	}
+	if e.peek() == "(" {
+		e.pos++
+		val, err := e.parseOr()
+		if err != nil {
+			return false, err
+		}
+		if e.peek() != ")" {
+			return false, fmt.Errorf("expected ')', got %q", e.peek())
+		}
+		e.pos++
+		return val, nil
+	}
+	if e.peek() == "cancelled" {
+		e.pos++
+		if e.peek() != "(" {
+			return false, fmt.Errorf("expected '(' after cancelled")
+		}
+		e.pos++
+		if e.peek() != ")" {
+			return false, fmt.Errorf("expected ')' after cancelled(")
+		}
+		e.pos++
+		return e.cancelled, nil
+	}
+	lhs, err := e.parseValue()
+	if err != nil {
+		return false, err
+	}
+	op := e.peek()
+	if op != "==" && op != "!=" {
+		return false, fmt.Errorf("expected comparison operator, got %q", op)
+	}
+	e.pos++
+	rhs, err := e.parseValue()
+	if err != nil {
+		return false, err
+	}
+	if op == "==" {
+		return lhs == rhs, nil
+	}
+	return lhs != rhs, nil
+}
+
+func (e *actionsExprEval) parseValue() (string, error) {
+	tok := e.peek()
+	if tok == "" {
+		return "", fmt.Errorf("unexpected end of expression")
+	}
+	e.pos++
+	if len(tok) >= 2 && tok[0] == '\'' && tok[len(tok)-1] == '\'' {
+		return tok[1 : len(tok)-1], nil
+	}
+	return e.vars[tok], nil
+}
+
+func evalActionsIf(expr string, cancelled bool, vars map[string]string) (bool, error) {
+	eval := &actionsExprEval{
+		tokens:    tokenizeActionsExpr(expr),
+		cancelled: cancelled,
+		vars:      vars,
+	}
+	res, err := eval.parseOr()
+	if err != nil {
+		return false, err
+	}
+	if eval.pos != len(eval.tokens) {
+		return false, fmt.Errorf("unexpected trailing token %q", eval.peek())
+	}
+	return res, nil
+}
+
+func TestErrorToInsightTriageAdmissionMatrix(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../.github/workflows/error-to-insight.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	jobs := doc["jobs"].(map[string]any)
+	triage := jobs["triage"].(map[string]any)
+	triageIf, _ := triage["if"].(string)
+
+	const repo = "GroepOnline/Smart-load-orchestra"
+	for _, tc := range []struct {
+		name           string
+		cancelled      bool
+		eventName      string
+		classifyResult string
+		sentinelOnly   string
+		headRepo       string
+		conclusion     string
+		want           bool
+	}{
+		{
+			name:           "same-repo failure fails open when classify fails",
+			eventName:      "workflow_run",
+			classifyResult: "failure",
+			sentinelOnly:   "",
+			headRepo:       repo,
+			conclusion:     "failure",
+			want:           true,
+		},
+		{
+			name:           "same-repo failure fails open when classify is unexpectedly skipped",
+			eventName:      "workflow_run",
+			classifyResult: "skipped",
+			sentinelOnly:   "",
+			headRepo:       repo,
+			conclusion:     "failure",
+			want:           true,
+		},
+		{
+			name:           "classify failure never suppresses even with sentinel_only true",
+			eventName:      "workflow_run",
+			classifyResult: "failure",
+			sentinelOnly:   "true",
+			headRepo:       repo,
+			conclusion:     "failure",
+			want:           true,
+		},
+		{
+			name:           "same-repo timed_out fails open when classify fails",
+			eventName:      "workflow_run",
+			classifyResult: "failure",
+			headRepo:       repo,
+			conclusion:     "timed_out",
+			want:           true,
+		},
+		{
+			name:           "same-repo startup_failure fails open when classify fails",
+			eventName:      "workflow_run",
+			classifyResult: "failure",
+			headRepo:       repo,
+			conclusion:     "startup_failure",
+			want:           true,
+		},
+		{
+			name:           "same-repo action_required fails open when classify fails",
+			eventName:      "workflow_run",
+			classifyResult: "failure",
+			headRepo:       repo,
+			conclusion:     "action_required",
+			want:           true,
+		},
+		{
+			name:           "positive sentinel_only draft run suppressed before queue",
+			eventName:      "workflow_run",
+			classifyResult: "success",
+			sentinelOnly:   "true",
+			headRepo:       repo,
+			conclusion:     "failure",
+			want:           false,
+		},
+		{
+			name:           "mixed or non-sentinel failure admitted when classify succeeds false",
+			eventName:      "workflow_run",
+			classifyResult: "success",
+			sentinelOnly:   "false",
+			headRepo:       repo,
+			conclusion:     "failure",
+			want:           true,
+		},
+		{
+			name:           "unknown empty output admitted when classify succeeds",
+			eventName:      "workflow_run",
+			classifyResult: "success",
+			sentinelOnly:   "",
+			headRepo:       repo,
+			conclusion:     "failure",
+			want:           true,
+		},
+		{
+			name:           "healthy workflow completion excluded from incident queue",
+			eventName:      "workflow_run",
+			classifyResult: "skipped",
+			headRepo:       repo,
+			conclusion:     "success",
+			want:           false,
+		},
+		{
+			name:           "fork workflow failure blocked when classify skipped",
+			eventName:      "workflow_run",
+			classifyResult: "skipped",
+			headRepo:       "external/Smart-load-orchestra",
+			conclusion:     "failure",
+			want:           false,
+		},
+		{
+			name:           "fork workflow failure blocked even if classify failed",
+			eventName:      "workflow_run",
+			classifyResult: "failure",
+			headRepo:       "external/Smart-load-orchestra",
+			conclusion:     "failure",
+			want:           false,
+		},
+		{
+			name:           "cancelled workflow run blocked",
+			cancelled:      true,
+			eventName:      "workflow_run",
+			classifyResult: "failure",
+			headRepo:       repo,
+			conclusion:     "failure",
+			want:           false,
+		},
+		{
+			name:           "schedule bypasses classify into triage",
+			eventName:      "schedule",
+			classifyResult: "skipped",
+			want:           true,
+		},
+		{
+			name:           "workflow_dispatch bypasses classify into triage",
+			eventName:      "workflow_dispatch",
+			classifyResult: "skipped",
+			want:           true,
+		},
+		{
+			name:           "repository_dispatch bypasses classify into triage",
+			eventName:      "repository_dispatch",
+			classifyResult: "skipped",
+			want:           true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := evalActionsIf(triageIf, tc.cancelled, map[string]string{
+				"github.event_name": tc.eventName,
+				"github.repository": repo,
+				"github.event.workflow_run.head_repository.full_name": tc.headRepo,
+				"github.event.workflow_run.conclusion":                tc.conclusion,
+				"needs.classify.result":                               tc.classifyResult,
+				"needs.classify.outputs.sentinel_only":                tc.sentinelOnly,
+			})
+			if err != nil {
+				t.Fatalf("evaluate triage if: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("triage if evaluated to %v, want %v", got, tc.want)
 			}
 		})
 	}

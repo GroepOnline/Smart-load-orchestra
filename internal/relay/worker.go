@@ -71,7 +71,7 @@ type Worker struct {
 	logger        *slog.Logger
 	metrics       *Metrics
 	destCache     *destinationCache
-	deliverySem   chan struct{}
+	scheduler     *deliveryScheduler
 	reclaimMu     sync.Mutex
 	reclaimStarts map[int]string
 }
@@ -105,7 +105,7 @@ func NewWorker(cfg Config, deps Dependencies) (*Worker, error) {
 		shards:        shards,
 		logger:        logger,
 		metrics:       metrics,
-		deliverySem:   make(chan struct{}, cfg.MaxConcurrentDeliveries),
+		scheduler:     newDeliveryScheduler(cfg.MaxConcurrentDeliveries, cfg.MaxConcurrentDeliveriesPerDestination),
 		reclaimStarts: make(map[int]string, len(shards)),
 	}
 	w.destCache = newDestinationCache(cfg.DestinationCacheTTL, cfg.WorkerShutdownTimeout, w.scanDestinations, nil)
@@ -155,19 +155,12 @@ func (w *Worker) consumeShard(pollCtx, drainCtx context.Context, shard int) (int
 		}
 		return 0, err
 	}
-	processed := 0
+	var msgs []redis.XMessage
 	for _, stream := range streams {
-		for _, msg := range stream.Messages {
-			if pollCtx.Err() != nil {
-				return processed, nil
-			}
-			if err := w.processMessage(drainCtx, c, streamKey, msg); err != nil {
-				return processed, drainError{err: err}
-			}
-			processed++
-		}
+		msgs = append(msgs, stream.Messages...)
 	}
-	return processed, nil
+	processed, _, err := w.processBatch(pollCtx, drainCtx, c, streamKey, msgs)
+	return processed, err
 }
 
 func (w *Worker) readShardGroup(ctx context.Context, c redis.Cmdable, shard int, streamKey string) ([]redis.XStream, error) {
@@ -241,18 +234,14 @@ func (w *Worker) reclaimShard(pollCtx, drainCtx context.Context, shard int) (int
 		}
 		return 0, fmt.Errorf("relay: xautoclaim %q: %w", streamKey, err)
 	}
-	processed := 0
-	for _, msg := range msgs {
-		if pollCtx.Err() != nil {
-			return processed, nil
-		}
-		if err := w.processMessage(drainCtx, c, streamKey, msg); err != nil {
-			w.setReclaimCursor(shard, next)
-			return processed, drainError{err: err}
-		}
-		processed++
+	processed, canceled, err := w.processBatch(pollCtx, drainCtx, c, streamKey, msgs)
+	if err != nil {
+		w.setReclaimCursor(shard, next)
+		return processed, err
 	}
-	w.setReclaimCursor(shard, next)
+	if !canceled {
+		w.setReclaimCursor(shard, next)
+	}
 	return processed, nil
 }
 
@@ -347,7 +336,11 @@ func (w *Worker) Run(ctx context.Context) error {
 
 	var wg sync.WaitGroup
 	for _, shard := range w.shards {
-		wg.Add(1)
+		wg.Add(2)
+		go func(s int) {
+			defer wg.Done()
+			w.runBridgeLoop(ctx, s)
+		}(shard)
 		go func(s int) {
 			defer wg.Done()
 			w.runShardLoop(ctx, drainCtx, s)
@@ -393,14 +386,6 @@ func (w *Worker) runShardLoop(pollCtx, drainCtx context.Context, shard int) {
 				return
 			}
 		case <-pollTimer.C:
-			bridged, err := w.BridgeShard(pollCtx, shard)
-			if err != nil && pollCtx.Err() == nil {
-				w.logger.LogAttrs(pollCtx, slog.LevelWarn, "relay shard bridge error",
-					slog.Int("shard", shard), slog.String("error", err.Error()))
-			}
-			if pollCtx.Err() != nil {
-				return
-			}
 			consumed, err := w.consumeShard(pollCtx, drainCtx, shard)
 			if err != nil {
 				w.logShardError(pollCtx, drainCtx, shard, "relay shard consume error", err)
@@ -408,7 +393,7 @@ func (w *Worker) runShardLoop(pollCtx, drainCtx context.Context, shard int) {
 			if pollCtx.Err() != nil {
 				return
 			}
-			if bridged > 0 || consumed > 0 {
+			if consumed > 0 {
 				pollTimer.Reset(time.Millisecond)
 			} else {
 				pollTimer.Reset(w.cfg.OutboxPollInterval)

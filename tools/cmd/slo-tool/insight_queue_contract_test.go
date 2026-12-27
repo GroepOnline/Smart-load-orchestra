@@ -50,6 +50,12 @@ func jobHasStepName(job map[string]any, stepName string) bool {
 	return false
 }
 
+const canonicalInsightTriageIf = "!cancelled() && ((github.event_name != 'workflow_run' && needs.classify.result == 'skipped') || (github.event_name == 'workflow_run' && !(needs.classify.result == 'success' && needs.classify.outputs.sentinel_only == 'true') && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out' || github.event.workflow_run.conclusion == 'startup_failure' || github.event.workflow_run.conclusion == 'action_required')))"
+
+func normalizeActionsIf(expr string) string {
+	return strings.Join(strings.Fields(expr), " ")
+}
+
 func validateInsightQueue(doc map[string]any) error {
 	if _, ok := doc["concurrency"]; ok {
 		return fmt.Errorf("workflow-level concurrency queues skipped events")
@@ -81,8 +87,8 @@ func validateInsightQueue(doc map[string]any) error {
 		return fmt.Errorf("sentinel classification must not run inside serialized triage job")
 	}
 	triageIf, _ := triage["if"].(string)
-	if !strings.Contains(triageIf, "needs.classify.outputs.sentinel_only != 'true'") {
-		return fmt.Errorf("triage must skip sentinel-only runs before acquiring concurrency")
+	if normalizeActionsIf(triageIf) != canonicalInsightTriageIf {
+		return fmt.Errorf("triage must enforce canonical fail-open admission expression before acquiring concurrency")
 	}
 	c, _ := triage["concurrency"].(map[string]any)
 	if len(c) != 3 || c["group"] != "error-to-insight" || c["queue"] != "max" || c["cancel-in-progress"] != false {
@@ -129,6 +135,19 @@ func TestInsightQueueOnlySerializesEligibleJobs(t *testing.T) {
 		}},
 		{"triage missing sentinel guard", func(_, jobs, _ map[string]any) {
 			jobs["triage"].(map[string]any)["if"] = "github.event_name != 'workflow_run'"
+		}},
+		{"triage fail-closed on classify failure", func(_, jobs, _ map[string]any) {
+			triage := jobs["triage"].(map[string]any)
+			triage["if"] = strings.Replace(
+				triage["if"].(string),
+				"!(needs.classify.result == 'success' && needs.classify.outputs.sentinel_only == 'true')",
+				"needs.classify.result == 'success' && needs.classify.outputs.sentinel_only != 'true'",
+				1,
+			)
+		}},
+		{"triage bypassing OR branch", func(_, jobs, _ map[string]any) {
+			triage := jobs["triage"].(map[string]any)
+			triage["if"] = triage["if"].(string) + " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure')"
 		}},
 		{"classifier inside serialized triage", func(_, jobs, _ map[string]any) {
 			triage := jobs["triage"].(map[string]any)

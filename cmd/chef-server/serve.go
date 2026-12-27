@@ -25,21 +25,22 @@ type httpTimeouts struct {
 }
 
 type serverConfig struct {
-	planes      []string
-	level       slog.Level
-	buckets     []float64
-	timeouts    httpTimeouts
-	shutdown    time.Duration
-	otlp        string
-	otlpTimeout time.Duration
-	sentry      observability.ErrorTrackingConfig
-	sentryFlush time.Duration
-	contract    offlineContract
-	valkeyCheck observability.Check
-	handlers    planeHandlers
-	profiler    *observability.Profiler
-	pprofLn     net.Listener
-	metricsLn   net.Listener
+	planes       []string
+	level        slog.Level
+	buckets      []float64
+	timeouts     httpTimeouts
+	shutdown     time.Duration
+	otlp         string
+	otlpTimeout  time.Duration
+	sentry       observability.ErrorTrackingConfig
+	sentryFlush  time.Duration
+	contract     offlineContract
+	snapshotPush snapshotPushConfig
+	valkeyCheck  observability.Check
+	handlers     planeHandlers
+	profiler     *observability.Profiler
+	pprofLn      net.Listener
+	metricsLn    net.Listener
 }
 
 // serve runs the M0 observability surface until ctx is canceled, then shuts
@@ -74,6 +75,9 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	mux.HandleFunc("GET /readyz", health.Ready)
 	mountLifecycleWebhook(mux, cfg.handlers)
 	if err := mountPlanes(mux, cfg.planes, cfg.handlers); err != nil {
+		return err
+	}
+	if err := wireSnapshotPush(&cfg.handlers, cfg.snapshotPush); err != nil {
 		return err
 	}
 	workers := startServeMaintenanceWorkers(ctx, logger, cfg.handlers)
@@ -178,6 +182,7 @@ func listeningAttrs(ln net.Listener, cfg serverConfig, otlp bool, sentry bool) [
 		slog.String("version", version),
 		slog.Bool("otlp", otlp),
 		slog.Bool("sentry", sentry),
+		slog.Bool("snapshot_push", cfg.handlers.snapshotEmitter != nil && cfg.handlers.snapshotEmitter.Enabled()),
 	}
 	if cfg.pprofLn != nil {
 		attrs = append(attrs, slog.String("pprof_addr", cfg.pprofLn.Addr().String()))

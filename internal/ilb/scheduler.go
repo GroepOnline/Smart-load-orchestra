@@ -70,113 +70,9 @@ func (s Scheduler) admission(in ScheduleInput) []string {
 // the machine-readable reasons a candidate is ineligible. An empty result
 // means the candidate may be scored.
 func FilterReasons(sys SystemInput, job JobInput, policy PolicyConfig, nowMs int64) []string {
-	return filterReasons(&sys, &job, &policy, nowMs)
-}
-
-func filterReasons(sys *SystemInput, job *JobInput, policy *PolicyConfig, nowMs int64) []string {
-	reasons := appendFitReasons(nil, sys, job)
-	reasons = appendPSIReasons(reasons, sys, policy.PSILimits, nowMs)
-	if policy.MaxErrorStreak >= 0 && sys.Learn.ErrStreak > policy.MaxErrorStreak &&
-		(policy.ErrorStreakCooldownMs <= 0 || !sys.Learn.hasOutcome() || !elapsedBeyond(nowMs, sys.Learn.LastOutcomeMs, policy.ErrorStreakCooldownMs)) {
-		reasons = append(reasons, "error_streak")
-	}
-	if job.HandoffMode == HandoffBurst {
-		cap := minPositive(sys.MaxBurstStartsPerMinute, policy.MaxBurstStartsPerMinute)
-		if cap > 0 && sys.BurstStartsRecent >= cap {
-			reasons = append(reasons, "burst_limited")
-		}
-	}
-	return reasons
-}
-
-// appendFitReasons appends the static fit and capacity mismatches for one system.
-func appendFitReasons(reasons []string, sys *SystemInput, job *JobInput) []string {
-	if sys.Status != StatusOnline {
-		reasons = append(reasons, "system_not_online")
-	}
-	if job.RequiredIsolation != "" && !contains(sys.SupportedIsolation, job.RequiredIsolation) {
-		reasons = append(reasons, "isolation_unsupported")
-	}
-	if job.HandoffMode != "" && !contains(sys.HandoffModes, job.HandoffMode) {
-		reasons = append(reasons, "handoff_unsupported")
-	}
-	for _, capability := range job.RequiredCapabilities {
-		if !contains(sys.Capabilities, capability) {
-			reasons = append(reasons, "capability_missing:"+capability)
-		}
-	}
-	for i := range job.RequiredToolchains {
-		requirement := &job.RequiredToolchains[i]
-		if !systemSatisfiesToolchain(sys, requirement) {
-			reasons = append(reasons, "toolchain_missing:"+requirement.Toolchain+":"+requirement.VersionSpec)
-		}
-	}
-	if sys.Resources.CPUMillis < job.Resources.CPUMillis ||
-		sys.Resources.MemoryBytes < job.Resources.MemoryBytes ||
-		sys.Resources.DiskBytes < job.Resources.DiskBytes {
-		reasons = append(reasons, "insufficient_resources")
-	}
-	if sys.MaxConcurrency > 0 && sys.InFlight >= sys.MaxConcurrency {
-		reasons = append(reasons, "at_capacity")
-	}
-	return reasons
-}
-
-func systemSatisfiesToolchain(sys *SystemInput, requirement *ToolchainRequirementInput) bool {
-	for i := range sys.ToolchainCapabilities {
-		capability := &sys.ToolchainCapabilities[i]
-		if capability.Toolchain != requirement.Toolchain || !ToolchainVersionSatisfies(requirement.VersionSpec, capability.Version) {
-			continue
-		}
-		if len(requirement.Components) == 0 {
-			return true
-		}
-		if len(capability.Components) <= 16 || len(requirement.Components) <= 4 {
-			missing := false
-			for _, component := range requirement.Components {
-				if !contains(capability.Components, component) {
-					missing = true
-					break
-				}
-			}
-			if !missing {
-				return true
-			}
-			continue
-		}
-		present := make(map[string]struct{}, len(capability.Components))
-		for _, component := range capability.Components {
-			present[component] = struct{}{}
-		}
-		missing := false
-		for _, component := range requirement.Components {
-			if _, ok := present[component]; !ok {
-				missing = true
-				break
-			}
-		}
-		if !missing {
-			return true
-		}
-	}
-	return false
-}
-
-// appendPSIReasons appends every pressure limit the system currently violates.
-func appendPSIReasons(reasons []string, sys *SystemInput, limits PSILimits, nowMs int64) []string {
-	if limits.MaxAgeMs > 0 && (sys.PSI.AsOfMs <= 0 || nowMs-sys.PSI.AsOfMs > limits.MaxAgeMs) {
-		reasons = append(reasons, "psi_stale")
-	}
-	if limits.CPUAvg10 > 0 && sys.PSI.CPUAvg10 > limits.CPUAvg10 {
-		reasons = append(reasons, "psi_cpu")
-	}
-	if limits.MemoryAvg10 > 0 && sys.PSI.MemoryAvg10 > limits.MemoryAvg10 {
-		reasons = append(reasons, "psi_memory")
-	}
-	if limits.IOAvg10 > 0 && sys.PSI.IOAvg10 > limits.IOAvg10 {
-		reasons = append(reasons, "psi_io")
-	}
-	return reasons
+	var prep preparedJobFilter
+	prep.init(&job)
+	return filterReasonsWithPrep(&sys, &job, &policy, nowMs, &prep, nil)
 }
 
 // effectivePolicy applies the rule's overrides to the scheduler policy.
@@ -420,6 +316,9 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 	evaluated := make([]ScoredCandidate, scopedCount)
 	denominators := newFitDenominators(in.Job, policy.FitSaturation)
 	poolLogMicro := lnMicro(totalMicro)
+	var filterPrep preparedJobFilter
+	filterPrep.init(&in.Job)
+	slab := newReasonSlab(scopedCount)
 	chosenTier, foundTier, chosenCount := 0, false, 0
 	hasPrevTier := false
 	prevTier := 0
@@ -448,6 +347,8 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 			denominators,
 			poolLogMicro,
 			prepared,
+			&filterPrep,
+			&slab,
 		)
 		if len(out.RejectionReasons) == 0 {
 			if !foundTier || out.Tier < chosenTier {

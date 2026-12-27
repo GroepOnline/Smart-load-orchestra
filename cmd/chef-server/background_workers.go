@@ -157,6 +157,7 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, hand
 	workers := newBackgroundWorkerGroup(ctx)
 	startMutationJournalMaintenance(workers, logger, handlers)
 	startNodeReaperMaintenance(workers, logger, handlers)
+	startSnapshotPushMaintenance(workers, logger, handlers)
 	return workers
 }
 

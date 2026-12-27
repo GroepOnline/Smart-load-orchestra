@@ -171,32 +171,21 @@ func prepareScorePolicy(policy PolicyConfig) preparedScorePolicy {
 // always produce the same score_micro on amd64 and arm64.
 func ScorePool(c Candidate, policy PolicyConfig, nowMs int64) ScoredCandidate {
 	var out ScoredCandidate
+	var filterPrep preparedJobFilter
+	filterPrep.init(&c.Job)
 	scorePoolInto(
-		&out,
-		&c.System,
-		&c.Job,
-		c.TierOffset,
-		c.Placement,
-		&policy,
-		nowMs,
-		newFitDenominators(c.Job, policy.FitSaturation),
-		lnMicro(c.PoolTotalMicro),
-		prepareScorePolicy(policy),
+		&out, &c.System, &c.Job, c.TierOffset, c.Placement, &policy, nowMs,
+		newFitDenominators(c.Job, policy.FitSaturation), lnMicro(c.PoolTotalMicro),
+		prepareScorePolicy(policy), &filterPrep, nil,
 	)
 	return out
 }
 
 func scorePoolInto(
-	out *ScoredCandidate,
-	sys *SystemInput,
-	job *JobInput,
-	tierOffset int,
-	placement string,
-	policy *PolicyConfig,
-	nowMs int64,
-	denominators fitDenominators,
-	poolLogMicro int64,
-	prepared preparedScorePolicy,
+	out *ScoredCandidate, sys *SystemInput, job *JobInput,
+	tierOffset int, placement string, policy *PolicyConfig, nowMs int64,
+	denominators fitDenominators, poolLogMicro int64, prepared preparedScorePolicy,
+	filterPrep *preparedJobFilter, slab *reasonSlab,
 ) {
 	fit := fitScoreWithDenominators(sys, job, policy.FitSaturation, denominators)
 	load := loadScorePtr(sys, placement)
@@ -231,7 +220,7 @@ func scorePoolInto(
 		TierPenalty: quantizeNonNeg(penalty),
 		Base:        quantizeNonNeg(base),
 	}
-	if reasons := filterReasons(sys, job, policy, nowMs); len(reasons) > 0 {
+	if reasons := filterReasonsWithPrep(sys, job, policy, nowMs, filterPrep, slab); len(reasons) > 0 {
 		out.RejectionReasons = reasons
 		out.ScoreMicro = rejectedScoreMicro
 		return

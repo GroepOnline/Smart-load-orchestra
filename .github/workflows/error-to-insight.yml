@@ -89,8 +89,7 @@ jobs:
       !cancelled() &&
       ((github.event_name != 'workflow_run' && needs.classify.result == 'skipped') ||
        (github.event_name == 'workflow_run' &&
-        needs.classify.result == 'success' &&
-        needs.classify.outputs.sentinel_only != 'true' &&
+        !(needs.classify.result == 'success' && needs.classify.outputs.sentinel_only == 'true') &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         (github.event.workflow_run.conclusion == 'failure' ||
          github.event.workflow_run.conclusion == 'timed_out' ||

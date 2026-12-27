@@ -310,6 +310,7 @@ func TestOCIPublishStepWithStubbedDocker(t *testing.T) {
 		sloShim := `#!/usr/bin/env bash
 set -euo pipefail
 if [ "${1:-}" = "check-attestations" ]; then
+  [[ " $* " == *" --require-original-invocation "* ]] || exit 2
   printf 'slo-tool %s\n' "$*" >> "$DOCKER_CALLS_LOG"
   exit "${STUB_ATTEST_RC:-0}"
 fi
