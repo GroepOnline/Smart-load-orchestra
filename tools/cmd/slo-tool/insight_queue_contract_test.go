@@ -1,25 +1,74 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 )
 
+func insightQueueKeys(value any) int {
+	count := 0
+	switch v := value.(type) {
+	case map[string]any:
+		for key, child := range v {
+			if key == "queue" {
+				count++
+			}
+			count += insightQueueKeys(child)
+		}
+	case []any:
+		for _, child := range v {
+			count += insightQueueKeys(child)
+		}
+	}
+	return count
+}
+
+func validateInsightQueue(doc map[string]any) error {
+	if _, ok := doc["concurrency"]; ok {
+		return fmt.Errorf("workflow-level concurrency queues skipped events")
+	}
+	jobs, _ := doc["jobs"].(map[string]any)
+	job, _ := jobs["triage"].(map[string]any)
+	c, _ := job["concurrency"].(map[string]any)
+	if len(c) != 3 || c["group"] != "error-to-insight" || c["queue"] != "max" || c["cancel-in-progress"] != false {
+		return fmt.Errorf("triage requires exactly a non-cancelling bounded FIFO group")
+	}
+	if insightQueueKeys(doc) != 1 {
+		return fmt.Errorf("unexpected second queue key in workflow")
+	}
+	return nil
+}
+
 func TestInsightQueueOnlySerializesEligibleJobs(t *testing.T) {
 	t.Parallel()
-	doc := loadYAMLMap(t, filepath.Join(repoRoot(t), ".github/workflows/error-to-insight.yml"))
-	jobs, _ := doc["jobs"].(map[string]any)
-	triageJob, _ := jobs["triage"].(map[string]any)
-	// Run-level concurrency is applied even to completions that later skip triage.
-	// Keep the single issue writer, but never let a healthy workflow evict an incident.
-	if _, ok := doc["concurrency"]; ok {
-		t.Error("workflow-level concurrency lets unrelated completions replace pending incident work")
+	path := filepath.Join(repoRoot(t), ".github/workflows/error-to-insight.yml")
+	if err := validateInsightQueue(loadYAMLMap(t, path)); err != nil {
+		t.Fatal(err)
 	}
-	concurrency, _ := triageJob["concurrency"].(map[string]any)
-	if concurrency["group"] != "error-to-insight" || concurrency["queue"] != "max" {
-		t.Errorf("eligible triage jobs must serialize with bounded FIFO queuing, got %#v", concurrency)
-	}
-	if cancel, ok := concurrency["cancel-in-progress"].(bool); !ok || cancel {
-		t.Error("eligible incident jobs must not interrupt an active writer")
+	for _, tc := range []struct {
+		name   string
+		mutate func(map[string]any, map[string]any, map[string]any)
+	}{
+		{"unsupported value", func(_, _, c map[string]any) { c["queue"] = "other" }},
+		{"wrong type", func(_, _, c map[string]any) { c["queue"] = 100 }},
+		{"single pending", func(_, _, c map[string]any) { c["queue"] = "single" }},
+		{"interrupt active", func(_, _, c map[string]any) { c["cancel-in-progress"] = true }},
+		{"missing key", func(_, _, c map[string]any) { delete(c, "queue") }},
+		{"unknown key", func(_, _, c map[string]any) { c["ordering"] = "whatever" }},
+		{"unexpected path", func(_, jobs, _ map[string]any) {
+			jobs["other"] = map[string]any{"concurrency": map[string]any{"queue": "max"}}
+		}},
+		{"early global queue", func(doc, _, _ map[string]any) { doc["concurrency"] = "error-to-insight" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := loadYAMLMap(t, path)
+			jobs := doc["jobs"].(map[string]any)
+			c := jobs["triage"].(map[string]any)["concurrency"].(map[string]any)
+			tc.mutate(doc, jobs, c)
+			if validateInsightQueue(doc) == nil {
+				t.Fatal("invalid queue contract passed")
+			}
+		})
 	}
 }
