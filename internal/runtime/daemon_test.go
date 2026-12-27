@@ -791,33 +791,47 @@ func TestDaemonAwaitOfferCancelAgainstNonReadingPeer(t *testing.T) {
 }
 
 func TestCloseWebSocketBoundedInterruptsHandshakeOnCancel(t *testing.T) {
-	srv, _ := newNonReadingWSTestServer(t)
+	for _, tc := range []struct {
+		name        string
+		cancelDelay time.Duration
+	}{
+		{name: "pre-cancelled context", cancelDelay: 0},
+		{name: "cancelled mid-handshake", cancelDelay: 50 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := newNonReadingWSTestServer(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 
-	dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer dialCancel()
-	conn, _, err := websocket.Dial(dialCtx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/channel", &websocket.DialOptions{
-		Subprotocols: []string{"ticket.non-reading-ticket"},
-	})
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
+			dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer dialCancel()
+			conn, _, err := websocket.Dial(dialCtx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/channel", &websocket.DialOptions{
+				Subprotocols: []string{"ticket.non-reading-ticket"},
+			})
+			if err != nil {
+				t.Fatalf("dial: %v", err)
+			}
 
-	// The peer never reads; an unbounded Close would block for the library's
-	// fixed close-handshake timeout. Cancel mid-handshake and require the
-	// helper to return promptly.
-	cancel()
-	done := make(chan struct{})
-	go func() {
-		CloseWebSocketBounded(ctx, conn, "attempt claimed")
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("CloseWebSocketBounded did not return promptly after cancel against a non-reading peer")
+			// The peer never reads; an unbounded Close would block for
+			// coder/websocket's fixed 5s close-handshake timeout.
+			if tc.cancelDelay == 0 {
+				cancel()
+			} else {
+				timer := time.AfterFunc(tc.cancelDelay, cancel)
+				defer timer.Stop()
+			}
+			done := make(chan struct{})
+			go func() {
+				CloseWebSocketBounded(ctx, conn, "attempt claimed")
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(1500 * time.Millisecond):
+				t.Fatal("CloseWebSocketBounded did not return promptly after cancel against a non-reading peer")
+			}
+		})
 	}
 }
 

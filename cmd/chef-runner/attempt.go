@@ -215,6 +215,10 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 			return 1
 		}
 		runtime.CloseWebSocketBounded(ctx, conn, "attempt discovered")
+		if ctx.Err() != nil {
+			report(stderr, "chef-runner: discover attempt: %v\n", ctx.Err())
+			return 1
+		}
 	}
 	code, err := runner.Run(ctx, attemptID)
 	if err != nil {
