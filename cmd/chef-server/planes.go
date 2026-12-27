@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
 type planeHandlers struct {
@@ -27,6 +30,10 @@ type planeHandlers struct {
 	nodeService                 *nodeapi.Service
 	nodeReaperInterval          time.Duration
 	nodeReaperBatchSize         int
+	telemetryService            *telemetryapi.Service
+	snapshotEmitter             *webhook.SnapshotEmitter
+	snapshotCollector           func(context.Context) (any, error)
+	snapshotPushInterval        time.Duration
 	closers                     []io.Closer
 }
 

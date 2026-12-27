@@ -5,35 +5,71 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "4cbcd2a8c8d9d1849bddec25eb1f3f30b0e3a680",
-  "base_tree_sha": "572de4e1690f0da26db174a96b9193e87073976f",
-  "diff_digest_sha256": "65dd1c44ea4636139516f9fac78d5f88f51eaa66fef08c146499a9a7c99f9547",
+  "base_sha": "6f52e68ac1b44ed9b7077b5b3ed318255f3f9ff3",
+  "base_tree_sha": "d157bb526c5928180464c0fce0c663d45d18416a",
+  "diff_digest_sha256": "b814c2c481c75bdd93c12a7e3efd16771d80dab6219d39a32324ad6e9d3e6fb1",
   "checks": [
+    "domain-proof",
+    "go-build",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-cluster",
     "verify-lint",
     "verify-openapi",
-    "verify-security",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/runtime/artifacts_test.go",
+      "path": ".env.example",
       "status": "M",
-      "sha256": "756c2c15df4e2e4561b34bf975cff25880849edba297d416c03fbcb63f2c42c1"
+      "sha256": "79f1c9e12198041a1c324be0cf2c7ac23fc9436de57302b3718af702d5a8fa59"
     },
     {
-      "path": "internal/runtime/fence.go",
+      "path": "cmd/chef-server/background_workers.go",
       "status": "M",
-      "sha256": "910780a06121c088122f2fbb45791013e22edea92e3f834f4c552a8cae908f6f"
+      "sha256": "e8c1f634c305a41c9c91bf7182a07d80d80053492ffecaacb33ffd60e05f5eb8"
     },
     {
-      "path": "internal/runtime/fence_test.go",
+      "path": "cmd/chef-server/config.go",
       "status": "M",
-      "sha256": "4098ac92e2d57299bd92f4f51938fd8b2f72b448283d543821b6dad19af3f5f8"
+      "sha256": "2166be7edd2dfb0d3645fbe099f2224a29a16e5642dc599717e2cdc86700ea26"
     },
     {
-      "path": "internal/runtime/runner_pipes.go",
+      "path": "cmd/chef-server/main.go",
       "status": "M",
-      "sha256": "8c2107661d5ca092b9df4601a6da8802f3f9b4be21ecd6136b35e338fc578834"
+      "sha256": "ef0f4e59edc9618fe6410ff16f06054a4405e86965fe13b237066522717fbbe7"
+    },
+    {
+      "path": "cmd/chef-server/plane_builders.go",
+      "status": "M",
+      "sha256": "2d5cce6fa128d6c81153dd75124fc7c908bc50945831b5683b7ce1e1478b7264"
+    },
+    {
+      "path": "cmd/chef-server/planes.go",
+      "status": "M",
+      "sha256": "2873f593a2ae28d5f2e0f6a58edaa5756c8eba5c23680f33064f6c8f0717b628"
+    },
+    {
+      "path": "cmd/chef-server/serve.go",
+      "status": "M",
+      "sha256": "3e57a61e7dbf0e228d23182512232c9f6d6d4f95d9526fc6d63550f95d665cac"
+    },
+    {
+      "path": "cmd/chef-server/snapshot_emitter.go",
+      "status": "A",
+      "sha256": "df5dcbfa3bdba95d351f6a8f5f4f3c3dda88af0cd90649f84dfd113142438f37"
+    },
+    {
+      "path": "cmd/chef-server/snapshot_emitter_test.go",
+      "status": "A",
+      "sha256": "9a7e631df30cf144a34f176fa9c69c581e68bc2b857a2d2df9897ba91ccc5004"
+    },
+    {
+      "path": "cmd/chef-server/telemetry_plane.go",
+      "status": "M",
+      "sha256": "6b3de7345f1accf92b9bb156289e1c3b3416a187eec780ff2eee7e6340ec0544"
     }
   ],
   "proof_artifacts": [

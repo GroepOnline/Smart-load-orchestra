@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -214,6 +215,183 @@ func validateOfflineContract(policy offlineContract) error {
 	requiredAccept := policy.FailoverBudgetMS + policy.HeartbeatIntervalMS
 	if policy.AcceptTTLMS < requiredAccept {
 		return fmt.Errorf("offline contract accept_ttl_ms (%d) must be >= failover_budget_ms + heartbeat_interval_ms (%d)", policy.AcceptTTLMS, requiredAccept)
+	}
+	return nil
+}
+
+// snapshotPushConfig holds the opt-in, disabled-by-default configuration for
+// pushing signed Orchestra fleet snapshots to ChefStatus.
+type snapshotPushConfig struct {
+	Enabled               bool
+	Endpoint              string
+	Project               string
+	ScopeKey              string
+	SecretFiles           []string
+	Secrets               []string
+	Interval              time.Duration
+	Timeout               time.Duration
+	FreshnessSeconds      int
+	MaxAttempts           int
+	AllowInsecureLoopback bool
+}
+
+// loadSnapshotPushConfigFromEnv reads the opt-in snapshot push configuration
+// from Class-B/C environment variables. When CHEF_STATUS_PUSH_ENABLED is unset
+// or false, pushing stays disabled so existing deployments without push
+// credentials continue to boot cleanly.
+func loadSnapshotPushConfigFromEnv() (snapshotPushConfig, error) {
+	var cfg snapshotPushConfig
+	enabled, err := parseOptionalEnvBool("CHEF_STATUS_PUSH_ENABLED")
+	if err != nil {
+		return cfg, err
+	}
+	if !enabled {
+		return cfg, nil
+	}
+	cfg.Enabled = true
+	cfg.Project = strings.TrimSpace(os.Getenv("CHEF_STATUS_PUSH_PROJECT"))
+	cfg.ScopeKey = strings.TrimSpace(os.Getenv("CHEF_STATUS_PUSH_SCOPE_KEY"))
+	cfg.AllowInsecureLoopback, err = parseOptionalEnvBool("CHEF_STATUS_PUSH_ALLOW_INSECURE_LOOPBACK")
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Endpoint, err = resolveSnapshotPushEndpoint(os.Getenv("CHEF_STATUS_PUSH_URL"), cfg.Project)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.SecretFiles, cfg.Secrets, err = loadSnapshotPushSecretsFromEnv()
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Interval, err = valkeyboot.ParseEnvMillis("CHEF_STATUS_PUSH_INTERVAL_MS")
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Timeout, err = valkeyboot.ParseEnvMillis("CHEF_STATUS_PUSH_TIMEOUT_MS")
+	if err != nil {
+		return cfg, err
+	}
+	cfg.FreshnessSeconds, err = envInt("CHEF_STATUS_PUSH_FRESHNESS_SEC")
+	if err != nil {
+		return cfg, err
+	}
+	cfg.MaxAttempts, err = envInt("CHEF_STATUS_PUSH_MAX_ATTEMPTS")
+	if err != nil {
+		return cfg, err
+	}
+	if err := validateSnapshotPushConfig(cfg); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+func parseOptionalEnvBool(name string) (bool, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return false, nil
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("invalid %s %q: expected boolean", name, raw)
+	}
+	return value, nil
+}
+
+func resolveSnapshotPushEndpoint(rawURL, project string) (string, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", fmt.Errorf("CHEF_STATUS_PUSH_URL is required when CHEF_STATUS_PUSH_ENABLED is true")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" || u.User != nil {
+		return "", fmt.Errorf("invalid CHEF_STATUS_PUSH_URL %q", rawURL)
+	}
+	if project != "" {
+		if strings.ContainsAny(project, "/\\\r\n") || project == "." || project == ".." {
+			return "", fmt.Errorf("invalid CHEF_STATUS_PUSH_PROJECT %q", project)
+		}
+		if !strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/provider-snapshots") {
+			basePath := strings.TrimRight(u.Path, "/")
+			u.Path = basePath + "/v1/projects/" + url.PathEscape(project) + "/provider-snapshots"
+		}
+	}
+	return u.String(), nil
+}
+
+func loadSnapshotPushSecretsFromEnv() ([]string, []string, error) {
+	var (
+		files   []string
+		secrets []string
+	)
+	if raw := os.Getenv("CHEF_STATUS_PUSH_SECRET_FILE"); raw != "" {
+		path, err := validateSnapshotPushSecretFile("CHEF_STATUS_PUSH_SECRET_FILE", raw)
+		if err != nil {
+			return nil, nil, err
+		}
+		files = append(files, path)
+	}
+	if raw := os.Getenv("CHEF_STATUS_PUSH_SECRET_FILES"); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			path, err := validateSnapshotPushSecretFile("CHEF_STATUS_PUSH_SECRET_FILES", part)
+			if err != nil {
+				return nil, nil, err
+			}
+			files = append(files, path)
+		}
+	}
+	if raw := os.Getenv("CHEF_STATUS_PUSH_SECRET"); raw != "" {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || strings.ContainsAny(trimmed, "\r\n") {
+			return nil, nil, fmt.Errorf("CHEF_STATUS_PUSH_SECRET must be a non-empty single-line secret")
+		}
+		secrets = append(secrets, trimmed)
+	}
+	if raw := os.Getenv("CHEF_STATUS_PUSH_SECRETS"); raw != "" {
+		parsed, err := parseCommaSeparatedSecrets("CHEF_STATUS_PUSH_SECRETS", raw)
+		if err != nil {
+			return nil, nil, err
+		}
+		secrets = append(secrets, parsed...)
+	}
+	return files, secrets, nil
+}
+
+func validateSnapshotPushSecretFile(envName, rawPath string) (string, error) {
+	raw, err := readSecretFileChecked(envName, rawPath)
+	if err != nil {
+		return "", err
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n") {
+		return "", fmt.Errorf("%s must contain a non-empty single-line secret", envName)
+	}
+	return filepath.Clean(strings.TrimSpace(rawPath)), nil
+}
+
+func validateSnapshotPushConfig(cfg snapshotPushConfig) error {
+	if !cfg.Enabled {
+		return nil
+	}
+	if cfg.ScopeKey == "" || strings.ContainsAny(cfg.ScopeKey, "\r\n") {
+		return fmt.Errorf("CHEF_STATUS_PUSH_SCOPE_KEY must be a non-empty single-line string when CHEF_STATUS_PUSH_ENABLED is true")
+	}
+	if len(cfg.SecretFiles) == 0 && len(cfg.Secrets) == 0 {
+		return fmt.Errorf("snapshot push requires CHEF_STATUS_PUSH_SECRET_FILE, CHEF_STATUS_PUSH_SECRET_FILES, CHEF_STATUS_PUSH_SECRET, or CHEF_STATUS_PUSH_SECRETS")
+	}
+	if cfg.Interval <= 0 {
+		return fmt.Errorf("CHEF_STATUS_PUSH_INTERVAL_MS must be positive when CHEF_STATUS_PUSH_ENABLED is true")
+	}
+	if cfg.Timeout <= 0 {
+		return fmt.Errorf("CHEF_STATUS_PUSH_TIMEOUT_MS must be positive when CHEF_STATUS_PUSH_ENABLED is true")
+	}
+	if cfg.FreshnessSeconds < 0 {
+		return fmt.Errorf("CHEF_STATUS_PUSH_FRESHNESS_SEC must be non-negative")
+	}
+	if cfg.MaxAttempts < 0 {
+		return fmt.Errorf("CHEF_STATUS_PUSH_MAX_ATTEMPTS must be non-negative")
+	}
+	if _, err := newSnapshotEmitterFromConfig(cfg); err != nil {
+		return err
 	}
 	return nil
 }

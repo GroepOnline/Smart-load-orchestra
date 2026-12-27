@@ -20,45 +20,59 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
+type telemetryPlaneRuntime struct {
+	handler http.Handler
+	service *telemetryapi.Service
+	closer  io.Closer
+}
+
 func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayCaches ...*auth.DPoPReplayCache) (http.Handler, io.Closer, error) {
-	cfg, err := loadControlPlaneFile(configPath)
+	rt, err := buildTelemetryPlaneRuntimeWithService(configPath, pin, denylist, replayCaches...)
 	if err != nil {
 		return nil, nil, err
 	}
+	return rt.handler, rt.closer, nil
+}
+
+func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayCaches ...*auth.DPoPReplayCache) (telemetryPlaneRuntime, error) {
+	cfg, err := loadControlPlaneFile(configPath)
+	if err != nil {
+		return telemetryPlaneRuntime{}, err
+	}
 	if pin == nil {
-		return nil, nil, fmt.Errorf("telemetry plane requires a Valkey durability pin")
+		return telemetryPlaneRuntime{}, fmt.Errorf("telemetry plane requires a Valkey durability pin")
 	}
 	authenticator, err := controlAuthenticator(cfg, denylist, replayCaches...)
 	if err != nil {
-		return nil, nil, err
+		return telemetryPlaneRuntime{}, err
 	}
 	clock := systemClock{}
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
 	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
 	if err != nil {
-		return nil, nil, err
+		return telemetryPlaneRuntime{}, err
 	}
 	logs, ledger, err := telemetryapi.NewRedisReadModel(pin)
 	if err != nil {
-		return nil, nil, err
+		return telemetryPlaneRuntime{}, err
 	}
 	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
 	if err != nil {
-		return nil, nil, err
+		return telemetryPlaneRuntime{}, err
 	}
 	ticketTTL := time.Duration(cfg.TelemetryWSTicketTTLMS) * time.Millisecond
 	tickets, err := telemetryapi.NewRedisTicketStore(pin, cfg.TelemetryWSTicketTenant, clock)
 	if err != nil {
-		return nil, nil, err
+		return telemetryPlaneRuntime{}, err
 	}
 	dispatcher, authResolver, err := buildTelemetryWebhookDispatcher(entities, pin, writePin, cfg)
 	if err != nil {
-		return nil, nil, err
+		return telemetryPlaneRuntime{}, err
 	}
 	artifactPresigner, err := buildTelemetryArtifactPresigner(cfg)
 	if err != nil {
 		_ = authResolver.Close()
-		return nil, nil, err
+		return telemetryPlaneRuntime{}, err
 	}
 	svc, err := telemetryapi.NewService(telemetryapi.Config{
 		PageLimit:                   cfg.DefaultPageLimit,
@@ -83,9 +97,17 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 	})
 	if err != nil {
 		_ = authResolver.Close()
-		return nil, nil, err
+		return telemetryPlaneRuntime{}, err
 	}
-	return wrapTelemetryPlaneHandler(svc, authenticator, cfg, entities, dispatcher, authResolver)
+	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, entities, dispatcher, authResolver)
+	if err != nil {
+		return telemetryPlaneRuntime{}, err
+	}
+	return telemetryPlaneRuntime{
+		handler: handler,
+		service: svc,
+		closer:  closer,
+	}, nil
 }
 
 type multiCloser []io.Closer
