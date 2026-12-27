@@ -5,45 +5,102 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "a37d803faae322047c86e01b106f8e57bd7a5e2f",
-  "base_tree_sha": "42d87a3493fe8bfb89e68d4af25ebc6ee6b28903",
-  "diff_digest_sha256": "2da3e80ede499d81c4100e08d42bfc666472918f1f41f8593447f27dca9f8d5a",
+  "base_sha": "357434656b31581e70f7612ed7925e47283bc3fb",
+  "base_tree_sha": "eae364ecdc63b63524acf99e00d2f3838a54ffa4",
+  "diff_digest_sha256": "076f37e05e3185d807328f4b918274e5899824a2cd235fb4f9f389b7c1036749",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-lint",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "cmd/chef-runner/attempt.go",
+      "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "9a6927c2d44fb9dcc00998b27257221f64ae8414db74c6980a3fc830e2f1b8aa"
+      "sha256": "29c722c51e1f7d58128581799ddbb588e43afc0854e1d9b318d740ba3f78694a"
     },
     {
-      "path": "cmd/chef-runner/attempt_close_test.go",
+      "path": "cmd/chef-server/control_plane_test.go",
+      "status": "M",
+      "sha256": "453881089507fa3ae8f01c3b75f61e0d0b9cd43490faeb1bba595cb5fbd4b0f3"
+    },
+    {
+      "path": "cmd/chef-server/node_auth_test.go",
+      "status": "M",
+      "sha256": "e2041270b281edf136e5b93e73853b3183305e98cdcf4aae9c9399ba70e66fa1"
+    },
+    {
+      "path": "cmd/chef-server/plane_builders.go",
+      "status": "M",
+      "sha256": "67fbec9387d240c7a8773e7a80b60cb0d72b1884d393b6640571db1c4b18bd54"
+    },
+    {
+      "path": "cmd/chef-server/protected_resource_metadata.go",
+      "status": "M",
+      "sha256": "bde3ed752cc1804c661cd3fdb3caa2e9cb357563ec040ff7baf1753681883fcc"
+    },
+    {
+      "path": "cmd/chef-server/protected_resource_metadata_test.go",
+      "status": "M",
+      "sha256": "cf6ae796723a3442ddc6eb50dc7e12b04287c1c879f1d0a991f7e2017d0b852f"
+    },
+    {
+      "path": "cmd/chef-server/telemetry_plane.go",
+      "status": "M",
+      "sha256": "92632ce587060100dffe1d2b54f4c07ee155d118e9e8be5535dc94b7b4a7ffb7"
+    },
+    {
+      "path": "configs/control-plane.json",
+      "status": "M",
+      "sha256": "0756c10455b596efbdcb86ea8405a8bc4164e9afce8804821958225baafc5560"
+    },
+    {
+      "path": "internal/auth/dpop_middleware_e2e_test.go",
       "status": "A",
-      "sha256": "8a68a113cc687703d142e33f1f4f5eb49e17b1200ce3b50de8b150004c482e38"
+      "sha256": "eed25454f406dadbf2174e882d69a086a62e975c92839854c5b4ce315bbd4361"
     },
     {
-      "path": "cmd/chef-runner/signals_test.go",
-      "status": "M",
-      "sha256": "10ef9b6b4491e4393c118ad9da77ac0e466670c4d4d72c63c1985b6eaf59a177"
+      "path": "internal/auth/dpop_replay.go",
+      "status": "A",
+      "sha256": "831d078e582ffb2dd446752540369d0a7447b3adc837981d16bf0a614a4370d7"
     },
     {
-      "path": "internal/runtime/daemon.go",
-      "status": "M",
-      "sha256": "2ff35de05133f040782a2925ae14516ba14d1998ebbd09b1daccec41087c0159"
+      "path": "internal/auth/dpop_verify.go",
+      "status": "A",
+      "sha256": "864136859859996555423f88423bdf9ba495775c90046bd71e923fb7e56fba5b"
     },
     {
-      "path": "internal/runtime/daemon_test.go",
+      "path": "internal/auth/dpop_verify_test.go",
+      "status": "A",
+      "sha256": "5c8379bd064a46d2c5419adfdd075f44d7a9bf1f13f0097753ffbc125ddfd15f"
+    },
+    {
+      "path": "internal/auth/errors.go",
       "status": "M",
-      "sha256": "aafc4cb5883a0e763ab77ccd0dc7d3daf67885ab60a1c4030e34e9df2dbc06e8"
+      "sha256": "c65750e0014ac5ca8a615fd5824d312262d2206f60a91ac7e28346ced9b9cd14"
+    },
+    {
+      "path": "internal/auth/introspect.go",
+      "status": "M",
+      "sha256": "399defd1182bca8dbdddedcfd9da656760bb03fb401bfe7cc79438b764910580"
+    },
+    {
+      "path": "internal/auth/jwt_claims.go",
+      "status": "M",
+      "sha256": "32e092492e1b3f72b9eacffb6b000cd64c465b11f7cad50c5a4383a0528de545"
+    },
+    {
+      "path": "internal/auth/jwt_verify.go",
+      "status": "M",
+      "sha256": "1780b95964f53cf1ee5579662ad53d5a6d477319544c9c79edefc90c03bfd842"
+    },
+    {
+      "path": "internal/auth/middleware.go",
+      "status": "M",
+      "sha256": "a2e38814d10b808dff71b31823740867bc91293a370df92f7a294780b2083c4c"
+    },
+    {
+      "path": "internal/auth/principal.go",
+      "status": "M",
+      "sha256": "498b9698be732f6ecfc74bbd4968a46be18463ff8095cdc912e02f9af291d658"
     }
   ],
   "proof_artifacts": [

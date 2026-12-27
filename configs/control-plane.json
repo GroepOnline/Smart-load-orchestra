@@ -70,7 +70,10 @@
     "jwks_timeout_ms": 2000,
     "jwks_max_document_bytes": 1048576,
     "jwks_max_keys": 32,
-    "jwks_min_refresh_interval_ms": 1000
+    "jwks_min_refresh_interval_ms": 1000,
+    "dpop_clock_skew_ms": 60000,
+    "dpop_replay_ttl_ms": 300000,
+    "dpop_replay_max_entries": 16384
   },
   "ilb": {
     "ewma_decay": 0.85,

@@ -86,12 +86,17 @@ func (v *Verifier) verify(ctx context.Context, raw, expectedSubject string, extr
 	if isTokenRevokedInAny(sub, tok, v.cfg.Denylist, extraDenylist) {
 		return nil, fmt.Errorf("%w", ErrTokenRevoked)
 	}
+	jkt, err := tokenConfirmationJKT(tok)
+	if err != nil {
+		return nil, err
+	}
 	return &Principal{
-		Subject:   sub,
-		Audience:  aud,
-		Scopes:    tokenScopes(tok),
-		Method:    MethodLocalJWT,
-		ExpiresAt: exp,
+		Subject:         sub,
+		Audience:        aud,
+		Scopes:          tokenScopes(tok),
+		ConfirmationJKT: jkt,
+		Method:          MethodLocalJWT,
+		ExpiresAt:       exp,
 	}, nil
 }
 
