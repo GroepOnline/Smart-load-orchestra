@@ -39,13 +39,8 @@ func TestVerifyLockedOrphanRejectsReplacedIdentity(t *testing.T) {
 		if !ok {
 			t.Fatal("valid workspace rejected")
 		}
-		defer root.Close()
-		f, err := root.Open(workspaceLockFileName)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer f.Close()
-		lockInfo, err := f.Stat()
+		defer func() { _ = root.Close() }()
+		lockInfo, err := root.Lstat(workspaceLockFileName)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +70,7 @@ func TestVerifyLockedOrphanRejectsReplacedIdentity(t *testing.T) {
 		if !ok {
 			t.Fatal("valid workspace rejected")
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		lockInfo, err := root.Lstat(workspaceLockFileName)
 		if err != nil {
 			t.Fatal(err)

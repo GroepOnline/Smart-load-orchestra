@@ -26,8 +26,5 @@ func verifyLockedOrphanWorkspace(workspace string, root *os.Root, rootDirInfo, l
 		return false
 	}
 	postLockInfo, err := root.Lstat(workspaceLockFileName)
-	if err != nil || !postLockInfo.Mode().IsRegular() || !os.SameFile(lockFileInfo, postLockInfo) {
-		return false
-	}
-	return true
+	return err == nil && postLockInfo.Mode().IsRegular() && os.SameFile(lockFileInfo, postLockInfo)
 }
