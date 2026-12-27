@@ -58,6 +58,12 @@ var luaLibNormalizeUTCTS string
 //go:embed lua/lib/valid_class.lua
 var luaLibValidClass string
 
+//go:embed lua/lib/extract_consumed_token.lua
+var luaLibExtractConsumedToken string
+
+//go:embed lua/lib/has_prefix.lua
+var luaLibHasPrefix string
+
 //go:embed lua/offer_attempt.lua
 var offerAttemptLua string
 

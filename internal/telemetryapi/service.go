@@ -81,12 +81,12 @@ func convert[T any](raw json.RawMessage, out *T) error {
 	return nil
 }
 
-func listConverted[T any](ctx context.Context, s *Service, kind domain.EntityKind, cursor *string) (page[T], error) {
+func listConvertedWithLimit[T any](ctx context.Context, s *Service, kind domain.EntityKind, cursor *string, limit int) (page[T], error) {
 	start := ""
 	if cursor != nil {
 		start = *cursor
 	}
-	raws, next, err := s.deps.Entities.Scan(ctx, kind, start, s.cfg.PageLimit)
+	raws, next, err := s.deps.Entities.Scan(ctx, kind, start, limit)
 	if err != nil {
 		return page[T]{}, err
 	}

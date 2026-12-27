@@ -12,11 +12,12 @@ import (
 // Config carries the Class-C telemetry knobs; zero fields fall back to
 // validated defaults and every constructor rejects out-of-range values.
 type Config struct {
-	ShardCount   int
-	PageSize     int
-	ReadBatch    int
-	RingCapacity int
-	RetryDelay   time.Duration
+	ShardCount          int
+	PageSize            int
+	ReadBatch           int
+	RingCapacity        int
+	SubscriberQueueSize int
+	RetryDelay          time.Duration
 }
 
 func (c Config) normalized() Config {
@@ -32,6 +33,9 @@ func (c Config) normalized() Config {
 	if c.RingCapacity == 0 {
 		c.RingCapacity = 4096
 	}
+	if c.SubscriberQueueSize == 0 {
+		c.SubscriberQueueSize = 256
+	}
 	return c
 }
 
@@ -45,6 +49,8 @@ func (c Config) validate() error {
 		return fmt.Errorf("telemetry: read batch %d out of range", c.ReadBatch)
 	case c.RingCapacity < 1:
 		return fmt.Errorf("telemetry: ring capacity %d out of range", c.RingCapacity)
+	case c.SubscriberQueueSize < 1:
+		return fmt.Errorf("telemetry: subscriber queue size %d out of range", c.SubscriberQueueSize)
 	case c.RetryDelay != 0 && c.RetryDelay < time.Millisecond:
 		return fmt.Errorf("telemetry: retry delay must be zero or at least one millisecond, got %s", c.RetryDelay)
 	}
@@ -61,7 +67,9 @@ type Frame struct {
 // SSEFormatter renders frames over the wire; the retry hint is Class-C
 // configured and applied at stream open.
 type SSEFormatter struct {
-	retry int64
+	retry               int64
+	ringCapacity        int
+	subscriberQueueSize int
 }
 
 func NewSSEFormatter(cfg Config) (*SSEFormatter, error) {
@@ -69,8 +77,15 @@ func NewSSEFormatter(cfg Config) (*SSEFormatter, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	return &SSEFormatter{retry: cfg.RetryDelay.Milliseconds()}, nil
+	return &SSEFormatter{
+		retry:               cfg.RetryDelay.Milliseconds(),
+		ringCapacity:        cfg.RingCapacity,
+		subscriberQueueSize: cfg.SubscriberQueueSize,
+	}, nil
 }
+
+func (f *SSEFormatter) RingCapacity() int        { return f.ringCapacity }
+func (f *SSEFormatter) SubscriberQueueSize() int { return f.subscriberQueueSize }
 
 func (f *SSEFormatter) WriteRetry(w io.Writer) error {
 	if f.retry == 0 {

@@ -8,6 +8,7 @@ import (
 // Config carries Class-C telemetry read limits; chef-server injects control-plane values.
 type Config struct {
 	PageLimit                   int
+	MaxPageLimit                int
 	MaxFilteredEventScanBatches int
 	TicketTTL                   time.Duration
 	TicketTenant                string
@@ -21,6 +22,9 @@ type Config struct {
 func (c Config) validate() error {
 	if c.PageLimit < 1 {
 		return errors.New("telemetryapi: page limit must be positive")
+	}
+	if c.MaxPageLimit < 0 || (c.MaxPageLimit > 0 && c.MaxPageLimit < c.PageLimit) {
+		return errors.New("telemetryapi: max page limit must be zero or >= page limit")
 	}
 	if c.MaxFilteredEventScanBatches < 1 {
 		return errors.New("telemetryapi: max filtered event scan batches must be positive")

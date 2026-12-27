@@ -948,6 +948,12 @@ type ListLedgerParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// OpenTelemetryChannelParams defines parameters for OpenTelemetryChannel.
+type OpenTelemetryChannelParams struct {
+	// Cursor Optional exclusive event cursor to resume replay from before switching to live delivery; omit to tail only new live events.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // IssueTelemetryTicketParams defines parameters for IssueTelemetryTicket.
 type IssueTelemetryTicketParams struct {
 	// IdempotencyKey Replay-safe mutation key.
@@ -1003,7 +1009,7 @@ type ServerInterface interface {
 	GetOverview(w http.ResponseWriter, r *http.Request)
 	// OpenTelemetryChannel Open Telemetry Channel
 	// (GET /v1/telemetry/ws)
-	OpenTelemetryChannel(w http.ResponseWriter, r *http.Request)
+	OpenTelemetryChannel(w http.ResponseWriter, r *http.Request, params OpenTelemetryChannelParams)
 	// IssueTelemetryTicket Issue Telemetry Ticket
 	// (POST /v1/telemetry/ws-tickets)
 	IssueTelemetryTicket(w http.ResponseWriter, r *http.Request, params IssueTelemetryTicketParams)
@@ -1614,8 +1620,27 @@ func (siw *ServerInterfaceWrapper) GetOverview(w http.ResponseWriter, r *http.Re
 // OpenTelemetryChannel operation middleware
 func (siw *ServerInterfaceWrapper) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params OpenTelemetryChannelParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.OpenTelemetryChannel(w, r)
+		siw.Handler.OpenTelemetryChannel(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3398,6 +3423,7 @@ func (response GetOverviewdefaultApplicationProblemPlusJSONResponse) VisitGetOve
 }
 
 type OpenTelemetryChannelRequestObject struct {
+	Params OpenTelemetryChannelParams
 }
 
 type OpenTelemetryChannelResponseObject interface {
@@ -4114,8 +4140,10 @@ func (sh *strictHandler) GetOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 // OpenTelemetryChannel operation middleware
-func (sh *strictHandler) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request, params OpenTelemetryChannelParams) {
 	var request OpenTelemetryChannelRequestObject
+
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.OpenTelemetryChannel(ctx, request.(OpenTelemetryChannelRequestObject))

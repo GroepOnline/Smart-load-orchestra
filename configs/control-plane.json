@@ -18,6 +18,8 @@
   "node_ws_ticket_tenant": "node-ws",
   "telemetry_stream_poll_ms": 1000,
   "telemetry_max_filtered_event_scan_batches": 16,
+  "telemetry_ring_capacity": 4096,
+  "telemetry_subscriber_queue_size": 256,
   "webhook_delivery_timeout_ms": 2000,
   "secret_max_bytes": 65536,
   "webhook_secret_binding": "webhook",

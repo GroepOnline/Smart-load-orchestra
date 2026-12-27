@@ -11,6 +11,30 @@ var controlEntityCreateLua string
 //go:embed lua/control_entity_create_lifecycle.lua
 var controlEntityCreateLifecycleLua string
 
+//go:embed lua/control_event_create_lifecycle.lua
+var controlEventCreateLifecycleLua string
+
+//go:embed lua/control_event_save.lua
+var controlEventSaveLua string
+
+//go:embed lua/control_event_save_journal.lua
+var controlEventSaveJournalLua string
+
+//go:embed lua/control_event_remove.lua
+var controlEventRemoveLua string
+
+//go:embed lua/control_event_remove_journal.lua
+var controlEventRemoveJournalLua string
+
+//go:embed lua/control_event_index_backfill_entry.lua
+var controlEventIndexBackfillEntryLua string
+
+//go:embed lua/control_event_index_backfill_complete.lua
+var controlEventIndexBackfillCompleteLua string
+
+//go:embed lua/control_event_filter_index_prune.lua
+var controlEventFilterIndexPruneLua string
+
 //go:embed lua/control_entity_save.lua
 var controlEntitySaveLua string
 
@@ -68,11 +92,56 @@ var controlJobIndexBackfillEntryLua string
 //go:embed lua/control_job_index_backfill_complete.lua
 var controlJobIndexBackfillCompleteLua string
 
+//go:embed lua/control_approval_create_lifecycle.lua
+var controlApprovalCreateLifecycleLua string
+
+//go:embed lua/control_approval_save.lua
+var controlApprovalSaveLua string
+
+//go:embed lua/control_approval_save_journal.lua
+var controlApprovalSaveJournalLua string
+
+//go:embed lua/control_approval_remove.lua
+var controlApprovalRemoveLua string
+
+//go:embed lua/control_approval_remove_journal.lua
+var controlApprovalRemoveJournalLua string
+
+//go:embed lua/control_approval_index_backfill_entry.lua
+var controlApprovalIndexBackfillEntryLua string
+
+//go:embed lua/control_approval_index_backfill_complete.lua
+var controlApprovalIndexBackfillCompleteLua string
+
+//go:embed lua/control_approval_active_index_prune.lua
+var controlApprovalActiveIndexPruneLua string
+
 //go:embed lua/control_pool_index_backfill_entry.lua
 var controlPoolIndexBackfillEntryLua string
 
 //go:embed lua/control_pool_index_prune.lua
 var controlPoolIndexPruneLua string
+
+//go:embed lua/control_tenant_quota_create.lua
+var controlTenantQuotaCreateLua string
+
+//go:embed lua/control_tenant_quota_save_journal.lua
+var controlTenantQuotaSaveJournalLua string
+
+//go:embed lua/control_tenant_quota_remove_journal.lua
+var controlTenantQuotaRemoveJournalLua string
+
+//go:embed lua/control_tenant_quota_index_backfill_entry.lua
+var controlTenantQuotaIndexBackfillEntryLua string
+
+//go:embed lua/control_tenant_quota_index_prune.lua
+var controlTenantQuotaIndexPruneLua string
+
+//go:embed lua/control_tenant_quota_index_sync.lua
+var controlTenantQuotaIndexSyncLua string
+
+//go:embed lua/control_tenant_quota_index_backfill_complete.lua
+var controlTenantQuotaIndexBackfillCompleteLua string
 
 //go:embed lua/control_pr_admission_barrier_acquire.lua
 var controlPRAdmissionBarrierAcquireLua string
@@ -186,10 +255,40 @@ var (
 	ControlJobIndexBackfillEntry = newScript("control_job_index_backfill_entry", composeLua(controlJobIndexBackfillEntryLua, luaLibStripSuffix, luaLibValidSHA256OrNone, luaLibValidStateOrNone, luaLibValidRepoOrNone))
 	// ControlJobIndexBackfillComplete atomically publishes durable secondary-index backfill completion.
 	ControlJobIndexBackfillComplete = newScript("control_job_index_backfill_complete", controlJobIndexBackfillCompleteLua)
+	// ControlApprovalCreateLifecycle atomically creates an Approval, advances its incarnation, and updates secondary indexes.
+	ControlApprovalCreateLifecycle = newScript("control_approval_create_lifecycle", composeLua(controlApprovalCreateLifecycleLua, luaLibStripSuffix, luaLibValidSHA256OrNone))
+	// ControlApprovalSave atomically updates an Approval with CAS and maintains its secondary indexes.
+	ControlApprovalSave = newScript("control_approval_save", composeLua(controlApprovalSaveLua, luaLibStripSuffix, luaLibValidSHA256OrNone, luaLibExtractConsumedToken))
+	// ControlApprovalSaveJournal atomically updates an Approval, writes its mutation journal, and maintains secondary indexes.
+	ControlApprovalSaveJournal = newScript("control_approval_save_journal", composeLua(controlApprovalSaveJournalLua, luaLibStripSuffix, luaLibValidSHA256OrNone, luaLibExtractConsumedToken))
+	// ControlApprovalRemove atomically deletes an Approval with CAS and cleans up its secondary indexes.
+	ControlApprovalRemove = newScript("control_approval_remove", composeLua(controlApprovalRemoveLua, luaLibStripSuffix, luaLibValidSHA256OrNone, luaLibExtractConsumedToken))
+	// ControlApprovalRemoveJournal atomically deletes an Approval, writes its mutation journal, and cleans up secondary indexes.
+	ControlApprovalRemoveJournal = newScript("control_approval_remove_journal", composeLua(controlApprovalRemoveJournalLua, luaLibStripSuffix, luaLibValidSHA256OrNone, luaLibExtractConsumedToken))
+	// ControlApprovalIndexBackfillEntry atomically rechecks live approval state before backfilling its secondary indexes.
+	ControlApprovalIndexBackfillEntry = newScript("control_approval_index_backfill_entry", composeLua(controlApprovalIndexBackfillEntryLua, luaLibStripSuffix, luaLibValidSHA256OrNone))
+	// ControlApprovalIndexBackfillComplete atomically publishes durable approval secondary-index backfill completion.
+	ControlApprovalIndexBackfillComplete = newScript("control_approval_index_backfill_complete", controlApprovalIndexBackfillCompleteLua)
+	// ControlApprovalActiveIndexPrune atomically prunes stale members from one approval active secondary index unless live entity is still active.
+	ControlApprovalActiveIndexPrune = newScript("control_approval_active_index_prune", controlApprovalActiveIndexPruneLua)
 	// ControlPoolIndexBackfillEntry atomically rechecks live pool_id before backfilling one pool secondary index entry.
 	ControlPoolIndexBackfillEntry = newScript("control_pool_index_backfill_entry", composeLua(controlPoolIndexBackfillEntryLua, luaLibStripSuffix))
 	// ControlPoolIndexPrune atomically prunes stale members from one pool secondary index unless live entity still belongs to the pool.
 	ControlPoolIndexPrune = newScript("control_pool_index_prune", composeLua(controlPoolIndexPruneLua, luaLibStripSuffix))
+	// ControlTenantQuotaCreate atomically creates a TenantQuota entity and indexes it in its same-slot tenant index.
+	ControlTenantQuotaCreate = newScript("control_tenant_quota_create", composeLua(controlTenantQuotaCreateLua, luaLibStripSuffix))
+	// ControlTenantQuotaSaveJournal atomically updates a TenantQuota, syncs its tenant index, and writes its mutation journal.
+	ControlTenantQuotaSaveJournal = newScript("control_tenant_quota_save_journal", composeLua(controlTenantQuotaSaveJournalLua, luaLibStripSuffix, luaLibValidSHA256OrNone))
+	// ControlTenantQuotaRemoveJournal atomically deletes a TenantQuota, removes it from its tenant index, and writes its mutation journal.
+	ControlTenantQuotaRemoveJournal = newScript("control_tenant_quota_remove_journal", composeLua(controlTenantQuotaRemoveJournalLua, luaLibStripSuffix, luaLibValidSHA256OrNone))
+	// ControlTenantQuotaIndexBackfillEntry atomically rechecks live tenant_id before backfilling one tenant quota secondary index entry.
+	ControlTenantQuotaIndexBackfillEntry = newScript("control_tenant_quota_index_backfill_entry", composeLua(controlTenantQuotaIndexBackfillEntryLua, luaLibStripSuffix))
+	// ControlTenantQuotaIndexPrune atomically prunes stale members from one tenant quota secondary index unless live entity still belongs to the tenant.
+	ControlTenantQuotaIndexPrune = newScript("control_tenant_quota_index_prune", controlTenantQuotaIndexPruneLua)
+	// ControlTenantQuotaIndexSync atomically moves one quota between tenant secondary indexes (or adds/removes a side).
+	ControlTenantQuotaIndexSync = newScript("control_tenant_quota_index_sync", controlTenantQuotaIndexSyncLua)
+	// ControlTenantQuotaIndexBackfillComplete atomically publishes the tenant quota secondary index backfill completion marker.
+	ControlTenantQuotaIndexBackfillComplete = newScript("control_tenant_quota_index_backfill_complete", controlTenantQuotaIndexBackfillCompleteLua)
 	// ControlPRAdmissionBarrierAcquire atomically acquires or refreshes a pull-request admission barrier.
 	ControlPRAdmissionBarrierAcquire = newScript("control_pr_admission_barrier_acquire", composeLua(controlPRAdmissionBarrierAcquireLua, luaLibStripSuffix))
 	// ControlPRAdmissionBarrierRelease atomically releases a pull-request admission barrier.
@@ -236,6 +335,22 @@ var (
 	ControlWebhookDLQDelete = newScript("control_webhook_dlq_delete", composeLua(controlWebhookDLQDeleteLua, luaLibNormalizeUTCTS))
 	// ControlWebhookDLQBackfill durably backfills missing DLQ ZSET index members and sets the readiness marker.
 	ControlWebhookDLQBackfill = newScript("control_webhook_dlq_backfill", controlWebhookDLQBackfillLua)
+	// ControlEventCreateLifecycle atomically creates a KindEvent entity and updates its type and job_id secondary indexes.
+	ControlEventCreateLifecycle = newScript("control_event_create_lifecycle", composeLua(controlEventCreateLifecycleLua, luaLibStripSuffix, luaLibHasPrefix))
+	// ControlEventSave atomically updates a KindEvent entity and reconciles its type and job_id secondary indexes.
+	ControlEventSave = newScript("control_event_save", composeLua(controlEventSaveLua, luaLibStripSuffix, luaLibHasPrefix))
+	// ControlEventSaveJournal atomically updates a KindEvent entity, writes its mutation journal, and reconciles its secondary indexes.
+	ControlEventSaveJournal = newScript("control_event_save_journal", composeLua(controlEventSaveJournalLua, luaLibStripSuffix, luaLibHasPrefix))
+	// ControlEventRemove atomically removes a KindEvent entity and its type and job_id secondary index entries.
+	ControlEventRemove = newScript("control_event_remove", composeLua(controlEventRemoveLua, luaLibStripSuffix, luaLibHasPrefix))
+	// ControlEventRemoveJournal atomically removes a KindEvent entity, writes its mutation journal, and cleans up its secondary indexes.
+	ControlEventRemoveJournal = newScript("control_event_remove_journal", composeLua(controlEventRemoveJournalLua, luaLibStripSuffix, luaLibHasPrefix))
+	// ControlEventIndexBackfillEntry idempotently backfills one pre-existing KindEvent into its secondary indexes.
+	ControlEventIndexBackfillEntry = newScript("control_event_index_backfill_entry", composeLua(controlEventIndexBackfillEntryLua, luaLibStripSuffix, luaLibHasPrefix))
+	// ControlEventIndexBackfillComplete atomically publishes the event secondary index backfill completion marker.
+	ControlEventIndexBackfillComplete = newScript("control_event_index_backfill_complete", controlEventIndexBackfillCompleteLua)
+	// ControlEventFilterIndexPrune atomically prunes stale members from one event filter secondary index unless live entity still matches.
+	ControlEventFilterIndexPrune = newScript("control_event_filter_index_prune", controlEventFilterIndexPruneLua)
 )
 
 // ControlScripts lists every Control Plane embedded Lua script in a stable order.
@@ -261,8 +376,23 @@ var ControlScripts = []*Script{
 	ControlJobConcurrencyActivateMigration,
 	ControlJobIndexBackfillEntry,
 	ControlJobIndexBackfillComplete,
+	ControlApprovalCreateLifecycle,
+	ControlApprovalSave,
+	ControlApprovalSaveJournal,
+	ControlApprovalRemove,
+	ControlApprovalRemoveJournal,
+	ControlApprovalIndexBackfillEntry,
+	ControlApprovalIndexBackfillComplete,
+	ControlApprovalActiveIndexPrune,
 	ControlPoolIndexBackfillEntry,
 	ControlPoolIndexPrune,
+	ControlTenantQuotaCreate,
+	ControlTenantQuotaSaveJournal,
+	ControlTenantQuotaRemoveJournal,
+	ControlTenantQuotaIndexBackfillEntry,
+	ControlTenantQuotaIndexPrune,
+	ControlTenantQuotaIndexSync,
+	ControlTenantQuotaIndexBackfillComplete,
 	ControlPRAdmissionBarrierAcquire,
 	ControlPRAdmissionBarrierRelease,
 	ControlRuleVersionPut,
@@ -286,6 +416,14 @@ var ControlScripts = []*Script{
 	ControlWebhookDLQUpdate,
 	ControlWebhookDLQDelete,
 	ControlWebhookDLQBackfill,
+	ControlEventCreateLifecycle,
+	ControlEventSave,
+	ControlEventSaveJournal,
+	ControlEventRemove,
+	ControlEventRemoveJournal,
+	ControlEventIndexBackfillEntry,
+	ControlEventIndexBackfillComplete,
+	ControlEventFilterIndexPrune,
 }
 
 var controlScriptBySHA = func() map[string]*Script {
