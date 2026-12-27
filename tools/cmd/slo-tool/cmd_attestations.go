@@ -20,6 +20,7 @@ func runCheckAttestations(args []string, stderr io.Writer) int {
 	owner := fs.String("owner", "", "Lowercase GHCR repository owner (required with --tag)")
 	version := fs.String("version", "", "OCI image version tag without v prefix (required with --tag)")
 	sourceSHA := fs.String("source-sha", "", "Expected peeled 40-hex source commit SHA bound in SLSA provenance")
+	requireOriginal := fs.Bool("require-original-invocation", false, "Require an original build run/attempt before reusing a digest")
 	allowLegacyReceipt := fs.Bool("allow-legacy-receipt", false, "Allow signed default-branch target-source receipt fallback for ineligible legacy tags")
 	legacyReceipts := fs.StringSlice("legacy-receipt", nil, "Path(s) to signed legacy target-source receipt JSON file(s)")
 	apiURL := fs.String("api-url", "", "Optional GitHub API base URL override")
@@ -42,6 +43,7 @@ func runCheckAttestations(args []string, stderr io.Writer) int {
 		token = os.Getenv("GITHUB_TOKEN")
 	}
 	cfg := release.AttestationConfig{
+		RequireInvocation:  *requireOriginal,
 		Repo:               *repo,
 		Tag:                *tag,
 		Owner:              *owner,

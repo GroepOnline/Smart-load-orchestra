@@ -162,6 +162,29 @@ func TestVerifyAndWriteM4StagingHandoffRetryAndDigestAgreement(t *testing.T) {
 		}
 	})
 
+	t.Run("OCI reuse requires the same original run/attempt evidence as handoff", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name           string
+			withInvocation bool
+			want           int
+		}{{"original producer", true, 0}, {"missing original producer", false, 1}} {
+			opts := validOCIOpts
+			if !tc.withInvocation {
+				opts.invocationID = ""
+				opts.certInvocationURI = ""
+			}
+			ghAPI, _ := newFixtureServers(t, ociDigest, ociDigest, validAssetOpts, opts)
+			var stderr bytes.Buffer
+			cfg := AttestationConfig{Repo: repo, SourceSHA: targetSHA, Digests: []string{ociDigest},
+				TrustedRootPool: ca.pool, APIBaseURL: ghAPI.URL, RequireInvocation: true}
+			rc := CheckAttestations(context.Background(), cfg, &stderr)
+			if rc != tc.want {
+				t.Fatalf("%s: rc=%d want %d: %s", tc.name, rc, tc.want, stderr.String())
+			}
+		}
+	})
+
 	rejectCases := []struct {
 		name           string
 		plainOCIDigest string
