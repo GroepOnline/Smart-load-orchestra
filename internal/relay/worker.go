@@ -71,8 +71,7 @@ type Worker struct {
 	logger        *slog.Logger
 	metrics       *Metrics
 	destCache     *destinationCache
-	deliverySem   chan struct{}
-	destLimiter   *destLimiter
+	scheduler     *deliveryScheduler
 	reclaimMu     sync.Mutex
 	reclaimStarts map[int]string
 }
@@ -106,8 +105,7 @@ func NewWorker(cfg Config, deps Dependencies) (*Worker, error) {
 		shards:        shards,
 		logger:        logger,
 		metrics:       metrics,
-		deliverySem:   make(chan struct{}, cfg.MaxConcurrentDeliveries),
-		destLimiter:   newDestLimiter(cfg.MaxConcurrentDeliveriesPerDestination),
+		scheduler:     newDeliveryScheduler(cfg.MaxConcurrentDeliveries, cfg.MaxConcurrentDeliveriesPerDestination),
 		reclaimStarts: make(map[int]string, len(shards)),
 	}
 	w.destCache = newDestinationCache(cfg.DestinationCacheTTL, cfg.WorkerShutdownTimeout, w.scanDestinations, nil)

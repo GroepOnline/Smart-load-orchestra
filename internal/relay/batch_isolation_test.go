@@ -316,12 +316,13 @@ func TestPerDestinationCapPreventsStarvationOfGlobalSlots(t *testing.T) {
 	if peak := stalledPeak.Load(); peak > 2 {
 		t.Fatalf("stalled destination peak concurrency=%d, want <= 2", peak)
 	}
-	// Verify ref-counted limiter cleaned up all map entries after deliveries finished.
-	w.destLimiter.mu.Lock()
-	remaining := len(w.destLimiter.sems)
-	w.destLimiter.mu.Unlock()
-	if remaining != 0 {
-		t.Fatalf("destLimiter leaked %d semaphore entries", remaining)
+	// Verify scheduler cleaned up all active global and per-destination entries after deliveries finished.
+	w.scheduler.mu.Lock()
+	remaining := len(w.scheduler.destActive)
+	activeGlobal := w.scheduler.activeGlobal
+	w.scheduler.mu.Unlock()
+	if remaining != 0 || activeGlobal != 0 {
+		t.Fatalf("scheduler leaked state: destActive=%d activeGlobal=%d", remaining, activeGlobal)
 	}
 }
 
