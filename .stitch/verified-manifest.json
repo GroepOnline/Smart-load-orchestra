@@ -7,24 +7,15 @@
   "base_ref": "origin/main",
   "base_sha": "4d2b156dbae338ff8ec2b7e04f1b9d5ff2554790",
   "base_tree_sha": "7127bb2beb6dcf0078933417bf93d8f8c9152d9e",
-  "diff_digest_sha256": "ee77bd70d778fb6978d73793bee20edf73051eab25d4b283def012759dc1b5e7",
+  "diff_digest_sha256": "b9a17482a6a179d63f0d5ad5587604b664ab2b53fb9fdbebf463ed7932bdeb81",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-cluster",
-    "verify-lint",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
       "path": "cmd/chef-runner/attempt.go",
       "status": "M",
-      "sha256": "65b657f4e86476bc8afb16532f18cd6532c3be16a1a257662936764a789433b0"
+      "sha256": "5c4893598f40e2ecb5020a3206734719f7234d0fa4cd1edc982cb001b91a7be5"
     },
     {
       "path": "cmd/chef-runner/signals_test.go",
@@ -34,12 +25,12 @@
     {
       "path": "internal/runtime/daemon.go",
       "status": "M",
-      "sha256": "f1ac29790d36ea3daa53e4f5a8ab5ccec44f7a5ca2a385435d095687e13d8e21"
+      "sha256": "e6980c11b265ab10adc092c384df5a7f504e07e0099d6576880af44cf556de69"
     },
     {
       "path": "internal/runtime/daemon_test.go",
       "status": "M",
-      "sha256": "07062aea8625663f7736ffa87a5a748675748530874a0e46df14edd16f4d3b2a"
+      "sha256": "948546b72620643b6b7fe170223f1d5adf8095ef231d5e7ffab6b50a575d6c17"
     }
   ],
   "proof_artifacts": [
