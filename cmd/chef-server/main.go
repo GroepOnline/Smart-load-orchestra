@@ -109,21 +109,22 @@ func run(ctx context.Context, args []string) (runErr error) {
 		return pingValkey(ctx)
 	}
 	return serve(ctx, listeners.api, serverConfig{
-		planes:      planeList,
-		handlers:    handlers,
-		level:       settings.level,
-		buckets:     settings.buckets,
-		timeouts:    settings.timeouts,
-		shutdown:    settings.shutdown,
-		otlp:        settings.otlp,
-		otlpTimeout: settings.otlpTimeout,
-		sentry:      settings.sentry,
-		sentryFlush: settings.sentryFlush,
-		contract:    contract,
-		valkeyCheck: valkeyCheck,
-		profiler:    listeners.profiler,
-		pprofLn:     listeners.pprof,
-		metricsLn:   listeners.metrics,
+		planes:       planeList,
+		handlers:     handlers,
+		level:        settings.level,
+		buckets:      settings.buckets,
+		timeouts:     settings.timeouts,
+		shutdown:     settings.shutdown,
+		otlp:         settings.otlp,
+		otlpTimeout:  settings.otlpTimeout,
+		sentry:       settings.sentry,
+		sentryFlush:  settings.sentryFlush,
+		contract:     contract,
+		snapshotPush: settings.snapshotPush,
+		valkeyCheck:  valkeyCheck,
+		profiler:     listeners.profiler,
+		pprofLn:      listeners.pprof,
+		metricsLn:    listeners.metrics,
 	})
 }
 
@@ -143,14 +144,15 @@ func bootstrapWriteEnabled(flagValue bool) (bool, error) {
 }
 
 type observabilitySettings struct {
-	level       slog.Level
-	buckets     []float64
-	timeouts    httpTimeouts
-	shutdown    time.Duration
-	otlp        string
-	otlpTimeout time.Duration
-	sentry      observability.ErrorTrackingConfig
-	sentryFlush time.Duration
+	level        slog.Level
+	buckets      []float64
+	timeouts     httpTimeouts
+	shutdown     time.Duration
+	otlp         string
+	otlpTimeout  time.Duration
+	sentry       observability.ErrorTrackingConfig
+	sentryFlush  time.Duration
+	snapshotPush snapshotPushConfig
 }
 
 func runtimeObservabilitySettings(levelValue string) (observabilitySettings, error) {
@@ -181,6 +183,10 @@ func runtimeObservabilitySettings(levelValue string) (observabilitySettings, err
 		return settings, fmt.Errorf("OTEL_EXPORTER_OTLP_ENDPOINT requires positive CHEF_OTLP_EXPORT_TIMEOUT_MS")
 	}
 	settings.sentry, settings.sentryFlush, err = errorTrackingConfig()
+	if err != nil {
+		return settings, err
+	}
+	settings.snapshotPush, err = loadSnapshotPushConfigFromEnv()
 	return settings, err
 }
 

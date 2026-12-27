@@ -78,6 +78,7 @@ func applyControlPlaneRuntime(handlers *planeHandlers, runtime *controlPlaneRunt
 	handlers.controlService = runtime.service
 	handlers.controlMaintenanceInterval = runtime.maintenanceInterval
 	handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
+	handlers.controlMaxPageLimit = runtime.maxPageLimit
 	if runtime.closer != nil {
 		handlers.closers = append(handlers.closers, runtime.closer)
 	}

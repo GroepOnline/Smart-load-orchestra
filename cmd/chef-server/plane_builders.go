@@ -368,13 +368,14 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			}
 			applyNodePlaneRuntime(&handlers, runtime)
 		case domain.Telemetry:
-			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin, denylist, dpopReplay)
+			runtime, err := buildTelemetryPlaneRuntimeWithService(controlConfig, pin, denylist, dpopReplay)
 			if err != nil {
 				return planeHandlers{}, err
 			}
-			handlers.telemetry = handler
-			if closer != nil {
-				handlers.closers = append(handlers.closers, closer)
+			handlers.telemetry = runtime.handler
+			handlers.telemetryService = runtime.service
+			if runtime.closer != nil {
+				handlers.closers = append(handlers.closers, runtime.closer)
 			}
 		}
 	}
