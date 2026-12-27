@@ -17,14 +17,14 @@ func TestReleasePromotionRetryPreservesPublishedState(t *testing.T) {
 	const tag = "v0.20.0-m4"
 	for _, tc := range []struct {
 		name, view, pages string
-		ok                bool
+		wantError         string
 		writes            int
 	}{
-		{"published", "false", "", true, 0}, {"draft", "true", "", true, 1},
-		{"published via fallback", "fail", `[[{"tag_name":"v9","draft":true}],[{"tag_name":"v0.20.0-m4","draft":false}]]`, true, 0},
-		{"draft via fallback", "fail", `[[{"tag_name":"v0.20.0-m4","draft":true}]]`, true, 1},
-		{"unknown state", "unknown", "", false, 0}, {"ambiguous matching tags", "fail", `[[{"tag_name":"v0.20.0-m4","draft":true},{"tag_name":"v0.20.0-m4","draft":false}]]`, false, 0},
-		{"no exact tag", "fail", `[[{"tag_name":"v0.20.1-m4","draft":true}]]`, false, 0}, {"metadata unavailable", "fail", "fail", false, 0},
+		{"published", "false", "", "", 0}, {"draft", "true", "", "", 1},
+		{"published via fallback", "fail", `[[{"tag_name":"v9","draft":true}],[{"tag_name":"v0.20.0-m4","draft":false}]]`, "", 0},
+		{"draft via fallback", "fail", `[[{"tag_name":"v0.20.0-m4","draft":true}]]`, "", 1},
+		{"unknown state", "unknown", "", "unexpected draft state", 0}, {"ambiguous matching tags", "fail", `[[{"tag_name":"v0.20.0-m4","draft":true},{"tag_name":"v0.20.0-m4","draft":false}]]`, "release draft state is unavailable or ambiguous", 0},
+		{"no exact tag", "fail", `[[{"tag_name":"v0.20.1-m4","draft":true}]]`, "release draft state is unavailable or ambiguous", 0}, {"metadata unavailable", "fail", "fail", "fixture: release listing unavailable", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -42,7 +42,8 @@ case "$1" in
      *) exit 98 ;;
    esac ;;
  api)
-   [[ "$*" == "api --paginate --slurp repos/$GITHUB_REPOSITORY/releases?per_page=100" && "$PAGES" != fail ]]
+   [[ "$*" == "api --paginate --slurp repos/$GITHUB_REPOSITORY/releases?per_page=100" ]]
+   [[ "$PAGES" != fail ]] || { echo "fixture: release listing unavailable" >&2; exit 1; }
    printf '%s\n' "$PAGES" ;;
  *) exit 99 ;;
 esac
@@ -50,7 +51,7 @@ esac
 			cmd := exec.Command("bash", "-eu", "-o", "pipefail", "-c", script)
 			cmd.Env = append(os.Environ(), "PATH="+tmp+":"+os.Getenv("PATH"), "TAG="+tag, "GITHUB_REPOSITORY=Fixture/Repo", "VIEW="+tc.view, "PAGES="+tc.pages, "WRITES="+calls)
 			out, err := cmd.CombinedOutput()
-			if (err == nil) != tc.ok {
+			if (err == nil) != (tc.wantError == "") || (tc.wantError != "" && !strings.Contains(string(out), tc.wantError)) {
 				t.Fatalf("outcome %v: %s", err, out)
 			}
 			data, err := os.ReadFile(calls)

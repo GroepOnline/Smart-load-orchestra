@@ -182,6 +182,9 @@ func TestVerifyAndWriteM4StagingHandoffRetryAndDigestAgreement(t *testing.T) {
 			if rc != tc.want {
 				t.Fatalf("%s: rc=%d want %d: %s", tc.name, rc, tc.want, stderr.String())
 			}
+			if !tc.withInvocation && !strings.Contains(stderr.String(), "missing original build invocation identity") {
+				t.Fatalf("wrong producer rejection: %s", stderr.String())
+			}
 		}
 	})
 
