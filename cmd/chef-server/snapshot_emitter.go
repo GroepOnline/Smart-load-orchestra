@@ -18,6 +18,7 @@ const (
 	snapshotPushProvider       = "orchestra"
 	snapshotCollectorMaxItems  = 200
 	snapshotCollectorPageLimit = 100
+	snapshotCollectorMaxPages  = 64
 )
 
 var (
@@ -174,8 +175,10 @@ func collectControlPages[T any](
 ) ([]T, int, bool, error) {
 	items := make([]T, 0)
 	cursor := ""
+	seen := map[string]struct{}{"": {}}
+	maxPages := max(maxItems, snapshotCollectorMaxPages)
 	total := 0
-	for {
+	for pages := 0; pages < maxPages; pages++ {
 		if err := ctx.Err(); err != nil {
 			return nil, 0, false, err
 		}
@@ -198,11 +201,13 @@ func collectControlPages[T any](
 		if len(items) >= maxItems {
 			return items, total, true, nil
 		}
-		if page.NextCursor == cursor {
+		if _, dup := seen[page.NextCursor]; dup {
 			return nil, 0, false, fmt.Errorf("pagination cursor did not advance")
 		}
+		seen[page.NextCursor] = struct{}{}
 		cursor = page.NextCursor
 	}
+	return nil, 0, false, fmt.Errorf("pagination exceeded page limit")
 }
 
 func collectTelemetryPages[T any](
@@ -212,8 +217,10 @@ func collectTelemetryPages[T any](
 ) ([]T, int, bool, error) {
 	items := make([]T, 0)
 	var cursor *string
+	seen := make(map[string]struct{})
+	maxPages := max(maxItems, snapshotCollectorMaxPages)
 	total := 0
-	for {
+	for pages := 0; pages < maxPages; pages++ {
 		if err := ctx.Err(); err != nil {
 			return nil, 0, false, err
 		}
@@ -236,12 +243,14 @@ func collectTelemetryPages[T any](
 		if len(items) >= maxItems {
 			return items, total, true, nil
 		}
-		if cursor != nil && *next == *cursor {
+		if _, dup := seen[*next]; dup {
 			return nil, 0, false, fmt.Errorf("pagination cursor did not advance")
 		}
+		seen[*next] = struct{}{}
 		nextCopy := *next
 		cursor = &nextCopy
 	}
+	return nil, 0, false, fmt.Errorf("pagination exceeded page limit")
 }
 
 func newSnapshotEmitterFromConfig(cfg snapshotPushConfig) (*webhook.SnapshotEmitter, error) {
@@ -282,8 +291,10 @@ func wireSnapshotPush(handlers *planeHandlers, cfg snapshotPushConfig) error {
 		if handlers.controlService != nil {
 			control = handlers.controlService
 		}
-		collector := newFleetSnapshotCollector(control, telemetry, handlers.controlMigration, snapshotCollectorMaxItems)
-		handlers.snapshotCollector = collector.Collect
+		if control != nil && telemetry != nil {
+			collector := newFleetSnapshotCollector(control, telemetry, handlers.controlMigration, snapshotCollectorMaxItems)
+			handlers.snapshotCollector = collector.Collect
+		}
 	}
 	return nil
 }

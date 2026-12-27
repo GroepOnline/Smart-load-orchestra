@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "6f52e68ac1b44ed9b7077b5b3ed318255f3f9ff3",
   "base_tree_sha": "d157bb526c5928180464c0fce0c663d45d18416a",
-  "diff_digest_sha256": "b814c2c481c75bdd93c12a7e3efd16771d80dab6219d39a32324ad6e9d3e6fb1",
+  "diff_digest_sha256": "4b33ecb0ad0a8bcd412d609b555cf5a5b29c21e8d48efba0438a80169b4394ed",
   "checks": [
     "domain-proof",
     "go-build",
@@ -34,7 +34,7 @@
     {
       "path": "cmd/chef-server/config.go",
       "status": "M",
-      "sha256": "2166be7edd2dfb0d3645fbe099f2224a29a16e5642dc599717e2cdc86700ea26"
+      "sha256": "72f33ff4602f14e63accc80e3caf00d3970634da1fab86a75cfec81695f2fa2f"
     },
     {
       "path": "cmd/chef-server/main.go",
@@ -59,7 +59,12 @@
     {
       "path": "cmd/chef-server/snapshot_emitter.go",
       "status": "A",
-      "sha256": "df5dcbfa3bdba95d351f6a8f5f4f3c3dda88af0cd90649f84dfd113142438f37"
+      "sha256": "8effc4a6e69ac8010ae05e2e15270bee588026b5b4d5a7528fdc5d431a4b4238"
+    },
+    {
+      "path": "cmd/chef-server/snapshot_emitter_edge_test.go",
+      "status": "A",
+      "sha256": "a6b536918b9db9e8fdf17d85fa2f80c12b39633a034807e88631551666ae6195"
     },
     {
       "path": "cmd/chef-server/snapshot_emitter_test.go",

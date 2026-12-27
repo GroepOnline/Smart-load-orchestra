@@ -310,9 +310,18 @@ func resolveSnapshotPushEndpoint(rawURL, project string) (string, error) {
 		if strings.ContainsAny(project, "/\\\r\n") || project == "." || project == ".." {
 			return "", fmt.Errorf("invalid CHEF_STATUS_PUSH_PROJECT %q", project)
 		}
-		if !strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/provider-snapshots") {
-			basePath := strings.TrimRight(u.Path, "/")
-			u.Path = basePath + "/v1/projects/" + url.PathEscape(project) + "/provider-snapshots"
+		const suffix = "/provider-snapshots"
+		trimmedPath := strings.TrimRight(u.Path, "/")
+		if strings.HasSuffix(trimmedPath, suffix) {
+			expectedPath := "/v1/projects/" + project + suffix
+			escapedExpected := "/v1/projects/" + url.PathEscape(project) + suffix
+			escapedPath := strings.TrimRight(u.EscapedPath(), "/")
+			if !strings.HasSuffix(trimmedPath, expectedPath) && !strings.HasSuffix(escapedPath, escapedExpected) {
+				return "", fmt.Errorf("CHEF_STATUS_PUSH_URL project does not match CHEF_STATUS_PUSH_PROJECT %q", project)
+			}
+		} else {
+			u.Path = trimmedPath + "/v1/projects/" + project + suffix
+			u.RawPath = ""
 		}
 	}
 	return u.String(), nil
