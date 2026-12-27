@@ -139,10 +139,11 @@ func (r *AttemptRunner) tickLease(ctx context.Context, attemptID string, fenceTo
 	renewed, renewErr := r.node.RenewLease(fenceCtx, attemptID, fenceToken)
 	switch {
 	case renewErr == nil:
-		if fenceFired(fenceEpoch) {
+		var ok bool
+		fenceEpoch, ok = r.fence.Rearm(fenceEpoch, renewed.LeaseExpiresAtMs)
+		if !ok {
 			return fenceEpoch, logOffset, true, false
 		}
-		fenceEpoch = r.fence.Arm(renewed.LeaseExpiresAtMs)
 		cancelRequested = renewed.CancelRequested
 	case leaseConflict(renewErr) || fenceFired(fenceEpoch):
 		return fenceEpoch, logOffset, true, false

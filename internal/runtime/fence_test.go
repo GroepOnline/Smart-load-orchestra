@@ -450,3 +450,55 @@ func TestSelfFenceArmReturnsEpochChannel(t *testing.T) {
 	default:
 	}
 }
+
+func TestSelfFenceRearmActiveAndRefusesFencedOrDisarmed(t *testing.T) {
+	ch, cb := fenceChan()
+	clk := &jumpClock{t: time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)}
+	w, err := NewSelfFence(tinyPolicy(), clk, cb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Disarm()
+
+	// Active epoch can be extended in place.
+	active := w.Arm(clk.Now().Add(time.Hour).UnixMilli())
+	wantExp := clk.Now().Add(2 * time.Hour)
+	rearmed, ok := w.Rearm(active, wantExp.UnixMilli())
+	if !ok {
+		t.Fatal("Rearm returned false for active unfenced epoch")
+	}
+	if rearmed != active {
+		t.Fatal("Rearm changed channel for active epoch")
+	}
+	gotExp, _, armed := w.Deadlines()
+	if !armed || !gotExp.Equal(wantExp) {
+		t.Fatalf("Deadlines after Rearm = (%v, armed=%v), want (%v, armed=true)", gotExp, armed, wantExp)
+	}
+
+	// Mismatched epoch must be rejected without disarming the active epoch.
+	other := make(chan struct{})
+	if got, ok := w.Rearm(other, clk.Now().Add(3*time.Hour).UnixMilli()); ok || got != other {
+		t.Fatalf("Rearm(wrongEpoch) = (%v, %v), want (wrongEpoch, false)", got, ok)
+	}
+
+	// Disarmed fence must reject Rearm.
+	w.Disarm()
+	if _, ok := w.Rearm(active, clk.Now().Add(3*time.Hour).UnixMilli()); ok {
+		t.Fatal("Rearm succeeded after Disarm")
+	}
+
+	// Already-fenced epoch must never be resurrected by Rearm.
+	fencedEpoch := w.Arm(clk.Now().Add(-time.Second).UnixMilli())
+	waitClosed(t, fencedEpoch, "expired epoch fence signal")
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected fence callback")
+	}
+	if got, ok := w.Rearm(fencedEpoch, clk.Now().Add(time.Hour).UnixMilli()); ok || got != fencedEpoch {
+		t.Fatalf("Rearm(fencedEpoch) = (%v, %v), want (fencedEpoch, false)", got, ok)
+	}
+	if _, _, armed := w.Deadlines(); armed {
+		t.Fatal("Rearm resurrected an already-fenced epoch")
+	}
+}

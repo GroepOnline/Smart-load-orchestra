@@ -5,32 +5,35 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ce81e3eba5f53e1e9605956ca159188149098f43",
-  "base_tree_sha": "a613fbe1e8329c77adf81c9fc651ea9807caeb8a",
-  "diff_digest_sha256": "f5387d778c8de1a8df0da8d9773029652df8093b549f95e1ad9879fe24c3f059",
+  "base_sha": "4cbcd2a8c8d9d1849bddec25eb1f3f30b0e3a680",
+  "base_tree_sha": "572de4e1690f0da26db174a96b9193e87073976f",
+  "diff_digest_sha256": "65dd1c44ea4636139516f9fac78d5f88f51eaa66fef08c146499a9a7c99f9547",
   "checks": [
-    "verify-gate"
+    "verify-lint",
+    "verify-openapi",
+    "verify-security",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/ilb/filter_prep.go",
-      "status": "A",
-      "sha256": "db988dfe230366fd573c501f17448307ba9854c63579464be95f7fbcf1fe23cb"
-    },
-    {
-      "path": "internal/ilb/filter_prep_test.go",
-      "status": "A",
-      "sha256": "38f34b6e81d801de6ef6d0b0f87d23fea448e4ce6d65459f166fb36cb9532dbe"
-    },
-    {
-      "path": "internal/ilb/scheduler.go",
+      "path": "internal/runtime/artifacts_test.go",
       "status": "M",
-      "sha256": "8770a1a9a3b665d9b39aecdb174356630b41de3101693865deaa7e6cc0aa9e49"
+      "sha256": "756c2c15df4e2e4561b34bf975cff25880849edba297d416c03fbcb63f2c42c1"
     },
     {
-      "path": "internal/ilb/scorer.go",
+      "path": "internal/runtime/fence.go",
       "status": "M",
-      "sha256": "42e6a3d79c7bf75fca3c3d03e1e6738da773b4cd90e1aabe3c2bf169cec23f48"
+      "sha256": "910780a06121c088122f2fbb45791013e22edea92e3f834f4c552a8cae908f6f"
+    },
+    {
+      "path": "internal/runtime/fence_test.go",
+      "status": "M",
+      "sha256": "4098ac92e2d57299bd92f4f51938fd8b2f72b448283d543821b6dad19af3f5f8"
+    },
+    {
+      "path": "internal/runtime/runner_pipes.go",
+      "status": "M",
+      "sha256": "8c2107661d5ca092b9df4601a6da8802f3f9b4be21ecd6136b35e338fc578834"
     }
   ],
   "proof_artifacts": [
