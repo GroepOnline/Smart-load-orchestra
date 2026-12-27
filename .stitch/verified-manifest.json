@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ebf83b05b75b89f8d369abae0f47215aac350302",
-  "base_tree_sha": "bbcdf005569d856918a6838ab91a2c187c61a877",
-  "diff_digest_sha256": "2176ce5b39743e26570b71c01b4122410b91cf0b5eb7c0bd0b12c9acdab68360",
+  "base_sha": "9c1468fd4589aef912a830d5266d6c4d92e30ce5",
+  "base_tree_sha": "9cf2ad7d16a1310194db0e5ada523e99adfc6197",
+  "diff_digest_sha256": "23e4a880ab39b24e105261738e6cd729e184b17a9b410edc70435270bffa51ee",
   "checks": [
     "domain-proof",
     "go-build",
@@ -15,30 +15,51 @@
     "gofmt",
     "govulncheck",
     "secret-hygiene",
+    "verify-cluster",
     "verify-lint",
     "verify-openapi",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/relay/batch_isolation_test.go",
+      "path": ".github/actionlint.yaml",
       "status": "M",
-      "sha256": "7e59aabd7c9d1cc76f7bbcbc332237feaaa72356fbe696608948383fb12d4adf"
+      "sha256": "700054460fd8033aefa9ab4832f6f854caf56b0069e086889f031a04252f7518"
     },
     {
-      "path": "internal/relay/fanout.go",
+      "path": ".github/workflows/error-to-insight.yml",
       "status": "M",
-      "sha256": "5a2dfe2ecfd46ef88e8e9df7df5a7257e7617fd9905fa7f67e9cfc41f663f355"
+      "sha256": "94d28c8e5c7b252d12685dbcdb053653ea539c8adb64b4c3e1b70fa92f9d9389"
     },
     {
-      "path": "internal/relay/fanout_scheduler_test.go",
+      "path": "configs/sentinel-workflow-trust.json",
+      "status": "M",
+      "sha256": "1161a4ddb3e089cdcafee9e7502dfea064fc30b326d2a15ffeb30693ad7e29e2"
+    },
+    {
+      "path": "docs/runbooks/error-to-insight.md",
+      "status": "M",
+      "sha256": "51ccc04622bbd0ec93222eb46dc23d0dd57bf58d8822ff72264dde11f6cd322f"
+    },
+    {
+      "path": "internal/insight/workflow_contract_test.go",
+      "status": "M",
+      "sha256": "67e0b488676a2f15a07f6d4de9a6e14c678afec012435bc492e324ac3303d2b8"
+    },
+    {
+      "path": "tools/cmd/slo-tool/insight_queue_contract_test.go",
       "status": "A",
-      "sha256": "21fad23967f4c79a7f8ebc3a0d19d1ee162c22b82687d3ceb7255ac4b1287301"
+      "sha256": "1a0502c2815127ed1fa0e34a04e5ec133e088a7020b465d9d69929e31b58cc3a"
     },
     {
-      "path": "internal/relay/worker.go",
+      "path": "tools/cmd/slo-tool/release_checks_test.go",
       "status": "M",
-      "sha256": "dbcee8e0f3dddb2aa08eee1608ecca5a82082996671341cdd4d9b1077747c691"
+      "sha256": "bcbdce1d391c21d32d10eb2c153d066994b374c2490509cbb1698fb39097f37b"
+    },
+    {
+      "path": "tools/cmd/slo-tool/workflow_contract_test.go",
+      "status": "M",
+      "sha256": "1fc6e9cb4de71404730795d9e90e652ea4cbdbc8c6a953fa91f2689c72f88541"
     }
   ],
   "proof_artifacts": [

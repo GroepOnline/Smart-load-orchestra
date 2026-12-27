@@ -1058,7 +1058,7 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release", "stage-m4-release"},
 		".github/workflows/flaky-nightly.yml":      {"flaky", "deps-tidy"},
 		".github/workflows/sync-linear-notion.yml": {"sync"},
-		".github/workflows/error-to-insight.yml":   {"triage"},
+		".github/workflows/error-to-insight.yml":   {"classify", "triage"},
 	}
 	for relPath, wantJobs := range statelessJobs {
 		jobs := workflowJobs(t, loadWorkflowMap(t, relPath))

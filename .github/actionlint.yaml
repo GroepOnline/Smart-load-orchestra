@@ -5,3 +5,10 @@ self-hosted-runner:
     - slo-cluster
     - slo-arm64
     - lanes-arm64
+# actionlint 1.7.12 does not parse GitHub's documented concurrency.queue key.
+# Only this workflow may use it, and its sole exact path, type and value are
+# checked by TestInsightQueueOnlySerializesEligibleJobs (including negative cases).
+paths:
+  .github/workflows/error-to-insight.yml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$'
