@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "ebf83b05b75b89f8d369abae0f47215aac350302",
   "base_tree_sha": "bbcdf005569d856918a6838ab91a2c187c61a877",
-  "diff_digest_sha256": "641f52ab2a4d88d8f42f982824b0aa9aa6c7cedf6ed7298ad0f967250707e4a0",
+  "diff_digest_sha256": "2176ce5b39743e26570b71c01b4122410b91cf0b5eb7c0bd0b12c9acdab68360",
   "checks": [
     "domain-proof",
     "go-build",
@@ -33,7 +33,7 @@
     {
       "path": "internal/relay/fanout_scheduler_test.go",
       "status": "A",
-      "sha256": "a19989216f4f6584bd0ec01a699fc1b93ca37da5ba38eba39ab87a6924c1fd46"
+      "sha256": "21fad23967f4c79a7f8ebc3a0d19d1ee162c22b82687d3ceb7255ac4b1287301"
     },
     {
       "path": "internal/relay/worker.go",

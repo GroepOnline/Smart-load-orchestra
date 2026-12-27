@@ -321,11 +321,11 @@ func TestDeliverFanOutXAckOnlyOnCompleteFanOutOrDurableDLQ(t *testing.T) {
 
 	var failDLQWrite atomic.Bool
 	failDLQWrite.Store(true)
-	dlqErr := errors.New("valkey dlq write failed")
+	errDLQ := errors.New("valkey dlq write failed")
 	deliverer := stubDeliverer{fn: func(_ context.Context, subID string, del webhook.Delivery, _ int) (webhook.Result, error) {
 		if subID == "sub_dlq" {
 			if failDLQWrite.Load() {
-				return webhook.Result{DeliveryID: del.ID, StatusCode: 503, Retryable: true}, dlqErr
+				return webhook.Result{DeliveryID: del.ID, StatusCode: 503, Retryable: true}, errDLQ
 			}
 			return webhook.Result{DeliveryID: del.ID, StatusCode: 503, Retryable: true}, nil
 		}
@@ -348,8 +348,8 @@ func TestDeliverFanOutXAckOnlyOnCompleteFanOutOrDurableDLQ(t *testing.T) {
 	slots.streams["{ev:0}:stream"] = []redis.XMessage{
 		{ID: "1-0", Values: map[string]any{"payload": marshalTestEvent(t, "evt_dlq_fail", "job.dlq", 0, now)}},
 	}
-	if _, err := w.ConsumeShard(context.Background(), 0); !errors.Is(err, dlqErr) {
-		t.Fatalf("ConsumeShard err=%v, want %v", err, dlqErr)
+	if _, err := w.ConsumeShard(context.Background(), 0); !errors.Is(err, errDLQ) {
+		t.Fatalf("ConsumeShard err=%v, want %v", err, errDLQ)
 	}
 	slots.mu.Lock()
 	ackedAfterFail := append([]string(nil), slots.acked["{ev:0}:stream"]...)
@@ -358,7 +358,7 @@ func TestDeliverFanOutXAckOnlyOnCompleteFanOutOrDurableDLQ(t *testing.T) {
 		t.Fatalf("stream entry acked despite DLQ write failure: %v", ackedAfterFail)
 	}
 
-	// Case 2: DLQ persistence succeeds (dlqErr == nil) -> must XAck.
+	// Case 2: DLQ persistence succeeds (errDLQ == nil) -> must XAck.
 	failDLQWrite.Store(false)
 	slots.streams["{ev:0}:stream"] = []redis.XMessage{
 		{ID: "2-0", Values: map[string]any{"payload": marshalTestEvent(t, "evt_dlq_ok", "job.dlq", 0, now)}},
