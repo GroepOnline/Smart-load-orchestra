@@ -682,3 +682,125 @@ func TestDaemonContinuesAfterNonFatalAttemptFailure(t *testing.T) {
 		t.Fatalf("second = %+v", second)
 	}
 }
+
+type cancelAfterOpenNodePlane struct {
+	DaemonNodePlane
+	onOpen func()
+}
+
+func (p *cancelAfterOpenNodePlane) OpenOfferChannel(ctx context.Context) (*websocket.Conn, error) {
+	conn, err := p.DaemonNodePlane.OpenOfferChannel(ctx)
+	if err == nil && p.onOpen != nil {
+		p.onOpen()
+	}
+	return conn, err
+}
+
+func newNonReadingWSTestServer(t *testing.T) (*httptest.Server, <-chan struct{}) {
+	t.Helper()
+	connectedCh := make(chan struct{}, 2)
+	stopServer := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/ws-ticket"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ticket":     "non-reading-ticket",
+				"expires_at": "2099-01-01T00:00:00Z",
+			})
+		case strings.HasSuffix(r.URL.Path, "/channel"):
+			proto := r.Header.Get("Sec-WebSocket-Protocol")
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{proto}})
+			if err != nil {
+				return
+			}
+			// Intentionally do not read or acknowledge client close frames.
+			defer func() { _ = conn.CloseNow() }()
+			select {
+			case connectedCh <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+			case <-stopServer:
+			}
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(func() {
+		close(stopServer)
+		srv.Close()
+	})
+	return srv, connectedCh
+}
+
+func TestDaemonAwaitOfferCancelAgainstNonReadingPeer(t *testing.T) {
+	runnerCfg := RunnerConfig{
+		Policy:         daemonTestPolicy(1024),
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1048576},
+		AvailableSlots: 1,
+		Command:        []string{"/bin/true"},
+	}
+
+	t.Run("intake cancel immediately after accept before WaitOffer read", func(t *testing.T) {
+		srv, _ := newNonReadingWSTestServer(t)
+		intakeCtx, cancelIntake := context.WithCancel(context.Background())
+		defer cancelIntake()
+
+		plane := &cancelAfterOpenNodePlane{
+			DaemonNodePlane: newDaemonTestClient(t, []string{srv.URL}),
+			onOpen:          cancelIntake,
+		}
+		d, err := NewDaemon(plane, DaemonConfig{Runner: runnerCfg, Clock: daemonTestClock{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		errCh := make(chan error, 1)
+		go func() { errCh <- d.Run(intakeCtx, context.Background()) }()
+
+		select {
+		case err := <-errCh:
+			if err != nil {
+				t.Fatalf("d.Run returned %v; want nil on graceful intake cancel", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("d.Run hung on WebSocket close handshake after intake cancel")
+		}
+	})
+
+	t.Run("attempt cancel while waiting on non-reading peer", func(t *testing.T) {
+		srv, connectedCh := newNonReadingWSTestServer(t)
+		d, err := NewDaemon(newDaemonTestClient(t, []string{srv.URL}), DaemonConfig{
+			Runner: runnerCfg,
+			Clock:  daemonTestClock{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		attemptCtx, cancelAttempt := context.WithCancel(context.Background())
+		defer cancelAttempt()
+		errCh := make(chan error, 1)
+		go func() { errCh <- d.Run(context.Background(), attemptCtx) }()
+
+		select {
+		case <-connectedCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for offer channel connection")
+		}
+		cancelAttempt()
+
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("d.Run returned %v; want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("d.Run hung on WebSocket close handshake after attempt cancel")
+		}
+	})
+}

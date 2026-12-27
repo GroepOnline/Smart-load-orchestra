@@ -213,7 +213,11 @@ func (d *Daemon) awaitOffer(intakeCtx, attemptCtx context.Context, backoff time.
 
 		attemptID, err := WaitOffer(waitCtx, conn)
 		shuttingDown := intakeCtx.Err() != nil || attemptCtx.Err() != nil
-		_ = conn.Close(websocket.StatusNormalClosure, offerCloseReason(shuttingDown, err))
+		if shuttingDown || err != nil {
+			_ = conn.CloseNow()
+		} else {
+			_ = conn.Close(websocket.StatusNormalClosure, offerCloseReason(shuttingDown, err))
+		}
 		if shuttingDown {
 			return "", backoff, false
 		}

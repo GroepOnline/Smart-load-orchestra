@@ -207,11 +207,15 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 			return 1
 		}
 		attemptID, err = runtime.WaitOffer(ctx, conn)
-		_ = conn.Close(websocket.StatusNormalClosure, "attempt discovered")
-		if err != nil {
+		if err != nil || ctx.Err() != nil {
+			_ = conn.CloseNow()
+			if err == nil {
+				err = ctx.Err()
+			}
 			report(stderr, "chef-runner: discover attempt: %v\n", err)
 			return 1
 		}
+		_ = conn.Close(websocket.StatusNormalClosure, "attempt discovered")
 	}
 	code, err := runner.Run(ctx, attemptID)
 	if err != nil {

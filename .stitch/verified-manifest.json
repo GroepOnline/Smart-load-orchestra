@@ -5,22 +5,41 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "1a2cd84dc4dc03cdb3b73f9efd978ab5f99390a5",
-  "base_tree_sha": "66e7e4412d884cd7ce3d31a5eaf9adc8799ae866",
-  "diff_digest_sha256": "d028e664b2645998fa0c7ac5b2b5827293361d5289dce69193716f213e5cb490",
+  "base_sha": "28bdd1cd0c95a22c87830df6c71cf3302b9d515f",
+  "base_tree_sha": "cf5d3074485947a8b8c109b5adecd8d1dc0919f4",
+  "diff_digest_sha256": "391ae118a21a90be51e1da26f825bcbc29ef7cbb0de80a7b00334a2f68e33964",
   "checks": [
-    "verify-gate"
+    "domain-proof",
+    "go-build",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-cluster",
+    "verify-lint",
+    "verify-openapi",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/runtime/cleanup_test.go",
+      "path": "cmd/chef-runner/attempt.go",
       "status": "M",
-      "sha256": "31fc400b107da7b61386764f350b69e90537d0c519652b6f148a26885a060ac7"
+      "sha256": "65b657f4e86476bc8afb16532f18cd6532c3be16a1a257662936764a789433b0"
     },
     {
-      "path": "internal/runtime/materialize_test.go",
+      "path": "cmd/chef-runner/signals_test.go",
       "status": "M",
-      "sha256": "755d963bb1c41b1258762412c583322fe4b74ac07869eeeaba774cffede015ab"
+      "sha256": "10ef9b6b4491e4393c118ad9da77ac0e466670c4d4d72c63c1985b6eaf59a177"
+    },
+    {
+      "path": "internal/runtime/daemon.go",
+      "status": "M",
+      "sha256": "f1ac29790d36ea3daa53e4f5a8ab5ccec44f7a5ca2a385435d095687e13d8e21"
+    },
+    {
+      "path": "internal/runtime/daemon_test.go",
+      "status": "M",
+      "sha256": "07062aea8625663f7736ffa87a5a748675748530874a0e46df14edd16f4d3b2a"
     }
   ],
   "proof_artifacts": [
