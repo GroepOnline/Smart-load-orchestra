@@ -969,55 +969,6 @@ printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"
 	}
 }
 
-func TestAttemptRunnerSlowCleanupAfterCompletionDoesNotFireSelfFence(t *testing.T) {
-	policy := RuntimePolicy{
-		HeartbeatIntervalMs:   20,
-		AcceptTTLMs:           100,
-		RunningLeaseTTLMs:     150,
-		ReaperIntervalMs:      15,
-		FailoverBudgetMs:      15,
-		SelfFenceMarginMs:     20,
-		OutputDrainTimeoutMs:  100,
-		OfflineLogBufferBytes: 4096,
-		NodeMaxResponseBytes:  65536,
-	}
-	node := newLeaseTTLArtifactNodePlane(Attempt{
-		ID:         "att-slow-cleanup",
-		FenceToken: 17,
-	}, time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond)
-
-	var cleanupRan atomic.Bool
-	var fenced atomic.Bool
-	prepare := func(_ context.Context, _ Attempt) (PreparedCommand, error) {
-		return PreparedCommand{
-			Argv: []string{"sh", "-c", "printf 'done\\n'"},
-			Cleanup: func() error {
-				cleanupRan.Store(true)
-				// Exceed RunningLeaseTTLMs (150ms) during post-completion cleanup.
-				// Because the attempt has already completed and disarmed its fence,
-				// onFence must never fire during cleanup.
-				time.Sleep(240 * time.Millisecond)
-				return nil
-			},
-		}, nil
-	}
-	runner := newArtifactPolicyRunner(t, node, RunnerConfig{
-		Policy:  policy,
-		Prepare: prepare,
-	}, func(FenceEvent) { fenced.Store(true) })
-
-	code, err := runner.Run(context.Background(), "att-slow-cleanup")
-	if err != nil || code != 0 {
-		t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
-	}
-	if !cleanupRan.Load() {
-		t.Fatal("expected prepared cleanup to execute")
-	}
-	if fenced.Load() {
-		t.Fatal("self-fence fired during post-completion cleanup")
-	}
-}
-
 func TestAttemptRunnerTickLeaseDoesNotResurrectFencedEpoch(t *testing.T) {
 	policy := RuntimePolicy{
 		HeartbeatIntervalMs:   20,

@@ -228,7 +228,7 @@ func (r *AttemptRunner) completeBeforeStartWithRetry(ctx context.Context, attemp
 		if fenceFired(fenceEpoch) {
 			return true, nil
 		}
-		errComplete := r.completeAttemptAndDisarm(fenceCtx, attemptID, fenceToken, completion)
+		_, errComplete := r.node.CompleteAttempt(fenceCtx, attemptID, fenceToken, completion)
 		if errComplete == nil {
 			return false, nil
 		}

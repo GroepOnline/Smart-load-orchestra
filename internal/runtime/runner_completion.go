@@ -88,17 +88,6 @@ func stopFlushCompleteRetry(flushErr, completeErr error) bool {
 	return leaseConflict(firstErr) || (!retryableNodeErr(flushErr) && !retryableNodeErr(completeErr))
 }
 
-// completeAttemptAndDisarm retires the watchdog only after the control plane
-// acknowledges the terminal mutation. Rejected or uncertain completion must
-// remain fenced, and Disarm never clears an epoch that has already fired.
-func (r *AttemptRunner) completeAttemptAndDisarm(ctx context.Context, attemptID string, fenceToken int64, completion Completion) error {
-	_, err := r.node.CompleteAttempt(ctx, attemptID, fenceToken, completion)
-	if err == nil {
-		r.fence.Disarm()
-	}
-	return err
-}
-
 // flushAndComplete drains the buffered logs and completes the attempt once,
 // retrying transient failures once per heartbeat interval until the fence
 // epoch or the context ends. Completion is only attempted when the flush
@@ -138,7 +127,7 @@ func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, 
 		if shouldAttemptCompletionAfterFlush(ferr) {
 			attemptCompletion := completion
 			attemptCompletion.LogComplete = ptrBool(runnerLogComplete(result.waitErr, errFlush, r.logbuf.Stats()))
-			cerr = r.completeAttemptAndDisarm(ctx, attemptID, fenceToken, attemptCompletion)
+			_, cerr = r.node.CompleteAttempt(ctx, attemptID, fenceToken, attemptCompletion)
 			errComplete = cerr
 		}
 		if cerr == nil && !retryableNodeErr(ferr) {
@@ -188,11 +177,9 @@ func (r *AttemptRunner) completeCancellationBeforeStart(ctx context.Context, att
 	logStats := r.logbuf.Stats()
 	logComplete := logStats.DroppedBytes == 0 && logStats.DroppedChunks == 0
 	completion := Completion{ExitCode: 125, CompletionID: attemptID + ":cancel", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: ptrBool(logComplete), OutcomeClass: ptrOutcomeClass(domain.OutcomeClassCancelled)}
-	fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion)
-	if fenced || fenceFired(fenceEpoch) {
+	if fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion); fenced {
 		return 125, nil
-	}
-	if errComplete != nil {
+	} else if errComplete != nil {
 		return 125, fmt.Errorf("runtime: complete cancellation: %w", errComplete)
 	}
 	return 125, nil
@@ -218,11 +205,9 @@ func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID stri
 	logStats := r.logbuf.Stats()
 	logComplete := logStats.DroppedBytes == 0 && logStats.DroppedChunks == 0 && !errors.Is(err, errCommandOutputCopy)
 	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: ptrBool(logComplete), OutcomeClass: ptrOutcomeClass(outcome)}
-	fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion)
-	if fenced || fenceFired(fenceEpoch) {
+	if fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion); fenced {
 		return 125, nil
-	}
-	if errComplete != nil {
+	} else if errComplete != nil {
 		err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
 	}
 	return exitCode, err

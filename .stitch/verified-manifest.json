@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "4cbcd2a8c8d9d1849bddec25eb1f3f30b0e3a680",
   "base_tree_sha": "572de4e1690f0da26db174a96b9193e87073976f",
-  "diff_digest_sha256": "718cd1ff8d69eee9077e47fc760284fbfa98038595b4616998d99e78c39835a9",
+  "diff_digest_sha256": "f7381e392e79c4ef8672893c57afc1a763cae084d77b3759076f83183cce32a7",
   "checks": [
     "verify-lint",
     "verify-openapi",
@@ -18,7 +18,7 @@
     {
       "path": "internal/runtime/artifacts_test.go",
       "status": "M",
-      "sha256": "dbb836f7cf4ee42f48b4ff955654ce3d0342cee7ee565d1b9b37e376c61453e4"
+      "sha256": "cff615dacd5c917db2ecbbecdd58398342953b3b7648b4ec5ea616d758570984"
     },
     {
       "path": "internal/runtime/fence.go",
@@ -29,21 +29,6 @@
       "path": "internal/runtime/fence_test.go",
       "status": "M",
       "sha256": "4098ac92e2d57299bd92f4f51938fd8b2f72b448283d543821b6dad19af3f5f8"
-    },
-    {
-      "path": "internal/runtime/lease_supervisor.go",
-      "status": "M",
-      "sha256": "49b9306c0c1fe9a94c1ba4120101162767d46941c3857a7533c9bee0332622ee"
-    },
-    {
-      "path": "internal/runtime/runner_completion.go",
-      "status": "M",
-      "sha256": "9dc863991fa920e2ebfae4cf0c9dd6f19c6bd6943a95c449f3bebb2d5cd3acc8"
-    },
-    {
-      "path": "internal/runtime/runner_completion_fence_test.go",
-      "status": "A",
-      "sha256": "58c3a9f642683f6a86a7e01bf2d3affd755ac3c5d627d1e9183501ddc9a5414e"
     },
     {
       "path": "internal/runtime/runner_pipes.go",
