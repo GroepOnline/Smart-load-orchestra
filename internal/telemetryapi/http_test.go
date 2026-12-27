@@ -935,6 +935,21 @@ func (s *syncMemEntities) LatestEventArrivalSeq(_ context.Context) (int64, error
 	return int64(len(s.arrivals)), nil
 }
 
+func (s *syncMemEntities) LatestEventID(_ context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inner == nil {
+		return "", nil
+	}
+	latest := ""
+	for id := range s.inner.items[domain.KindEvent] {
+		if latest == "" || id > latest {
+			latest = id
+		}
+	}
+	return latest, nil
+}
+
 func (s *syncMemEntities) ScanEventArrivals(_ context.Context, afterSeq int64, limit int) ([]string, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

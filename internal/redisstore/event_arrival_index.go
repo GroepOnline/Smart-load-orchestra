@@ -7,6 +7,8 @@ import (
 	"strconv"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // EventArrivalIndexKey returns the same-slot insertion-ordered sorted set
@@ -82,4 +84,33 @@ func (s *EntityStore) ScanEventArrivals(ctx context.Context, afterSeq int64, lim
 		}
 	}
 	return ids, lastSeq, nil
+}
+
+// LatestEventID returns the lexicographically highest event ID in the canonical
+// event index "{tenant:ctl-event}:idx", or "" when no events are indexed.
+func (s *EntityStore) LatestEventID(ctx context.Context) (string, error) {
+	idxKey, err := EntityIndexKey(domain.KindEvent)
+	if err != nil {
+		return "", err
+	}
+	c, err := s.pin.Cmdable(ctx, idxKey)
+	if err != nil {
+		return "", err
+	}
+	ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
+		Key:    idxKey,
+		Start:  "+",
+		Stop:   "-",
+		ByLex:  true,
+		Rev:    true,
+		Offset: 0,
+		Count:  1,
+	}).Result()
+	if err != nil {
+		return "", fmt.Errorf("redisstore: read latest event id: %w", err)
+	}
+	if len(ids) == 0 {
+		return "", nil
+	}
+	return ids[0], nil
 }

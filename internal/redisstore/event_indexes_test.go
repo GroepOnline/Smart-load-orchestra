@@ -529,6 +529,10 @@ func TestEventArrivalIndexTracksOutOfOrderCreatesAndRemoves(t *testing.T) {
 	if err != nil || seq0 != 0 {
 		t.Fatalf("initial LatestEventArrivalSeq=(%d, %v), want (0, nil)", seq0, err)
 	}
+	latest0, err := env.entities.LatestEventID(ctx)
+	if err != nil || latest0 != "" {
+		t.Fatalf("initial LatestEventID=(%q, %v), want (\"\", nil)", latest0, err)
+	}
 
 	// Create events with non-monotonic IDs (high ID first, then lower-sorting ID).
 	idHigh := "evt_01J00000000000000000000999"
@@ -543,6 +547,10 @@ func TestEventArrivalIndexTracksOutOfOrderCreatesAndRemoves(t *testing.T) {
 	seqAfter, err := env.entities.LatestEventArrivalSeq(ctx)
 	if err != nil || seqAfter != 3 {
 		t.Fatalf("LatestEventArrivalSeq=(%d, %v), want (3, nil)", seqAfter, err)
+	}
+	latestAfter, err := env.entities.LatestEventID(ctx)
+	if err != nil || latestAfter != idHigh {
+		t.Fatalf("LatestEventID=(%q, %v), want (%q, nil)", latestAfter, err, idHigh)
 	}
 
 	// Paginate arrivals strictly in insertion order (idHigh -> idLow -> idMid).

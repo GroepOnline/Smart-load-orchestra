@@ -138,7 +138,7 @@ func (t *transport) primeForExplicitCursor(ctx context.Context, cursor string, o
 }
 
 func (t *transport) initCatchUpState(ctx context.Context, cursor string, filtered bool, onReadErr func()) (catchUpState, bool) {
-	state := newCatchUpState(cursor, t.hub.ringCapacity(), t.hub.maxSeenCapacity(), filtered, t.hub.currentNextSeq())
+	state := newCatchUpState(cursor, t.hub.ringCapacity(), t.hub.maxSeenCapacity(), t.hub.maxSkipCapacity(), filtered, t.hub.currentNextSeq())
 	arrivalSeq, hasArrival, err := t.hub.snapshotArrivalSeq(ctx)
 	if err != nil {
 		if ctx.Err() == nil && onReadErr != nil {
@@ -149,6 +149,22 @@ func (t *transport) initCatchUpState(ctx context.Context, cursor string, filtere
 	state.arrivalSeq = arrivalSeq
 	state.hasArrival = hasArrival
 	return state, true
+}
+
+func (t *transport) snapshotCatchUpEndArrival(ctx context.Context, state *catchUpState, onReadErr func()) bool {
+	if len(state.sentIDs) == 0 {
+		return true
+	}
+	endSeq, hasEnd, err := t.hub.snapshotArrivalSeq(ctx)
+	if err != nil {
+		if ctx.Err() == nil && onReadErr != nil {
+			onReadErr()
+		}
+		return false
+	}
+	state.endArrivalSeq = endSeq
+	state.hasEndArrival = hasEnd
+	return true
 }
 
 func (t *transport) catchUpAndAttach(
@@ -186,6 +202,9 @@ func (t *transport) catchUpAndAttach(
 			continue
 		}
 		candidateLastID := maxCatchUpEventID(lastID, page.Items)
+		if !t.snapshotCatchUpEndArrival(ctx, &state, onReadErr) {
+			return nil, lastID, false
+		}
 		sub, bridge, needsMore, err := t.hub.attachAfterCatchup(candidateLastID, &state)
 		if err != nil {
 			return nil, lastID, false
@@ -198,6 +217,7 @@ func (t *transport) catchUpAndAttach(
 			if attachAttempts >= maxCatchUpAttachAttempts {
 				return nil, lastID, false
 			}
+			state.startRingSeq = t.hub.currentNextSeq()
 			continue
 		}
 		if lastID, err = flushCatchUpItems(page.Items, lastID, writeBatch); err != nil {

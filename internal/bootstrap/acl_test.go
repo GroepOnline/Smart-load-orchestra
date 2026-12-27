@@ -242,8 +242,8 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	if keys["%RW~{tenant:*"] {
 		t.Error("acl_telemetry must not grant broad tenant keyspace %RW~{tenant:*")
 	}
-	if len(telemetry.Selectors) != 4 {
-		t.Fatalf("acl_telemetry selectors len=%d, want 4", len(telemetry.Selectors))
+	if len(telemetry.Selectors) != 5 {
+		t.Fatalf("acl_telemetry selectors len=%d, want 5", len(telemetry.Selectors))
 	}
 	selector := telemetry.Selectors[0]
 	selectorKeys := aclTokenSet(selector.KeyPatterns)
@@ -275,15 +275,26 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	if !readKeys["%R~{tenant:ctl-secret-ref}:*"] || !readKeys["%R~{tenant:ctl-webhook-destination}:*"] || len(readKeys) != 2 {
 		t.Fatalf("webhook/secret-ref read selector keys=%q", readSelector.KeyPatterns)
 	}
-	replaySelector := telemetry.Selectors[3]
-	replayKeys := aclTokenSet(replaySelector.KeyPatterns)
-	if !replayKeys["%RW~{tenant:*}:idem:*"] || !replayKeys["%RW~{tenant:ctl-event}:*"] || len(replayKeys) != 2 {
-		t.Fatalf("replay idem/audit selector keys=%q", replaySelector.KeyPatterns)
+	idemSelector := telemetry.Selectors[3]
+	idemKeys := aclTokenSet(idemSelector.KeyPatterns)
+	if !idemKeys["%RW~{tenant:*}:idem:*"] || len(idemKeys) != 1 {
+		t.Fatalf("idem selector keys=%q", idemSelector.KeyPatterns)
 	}
-	replayCommands := aclTokenSet(replaySelector.Commands)
-	for _, required := range []string{"+get", "+zrem"} {
-		if !replayCommands[required] {
-			t.Errorf("idem/audit selector missing filtered event command %q", required)
+	idemCommands := aclTokenSet(idemSelector.Commands)
+	for _, forbidden := range []string{"+get", "+zadd", "+zrem", "+zrange"} {
+		if idemCommands[forbidden] {
+			t.Errorf("idem selector must not grant event-only command %q", forbidden)
+		}
+	}
+	eventSelector := telemetry.Selectors[4]
+	eventKeys := aclTokenSet(eventSelector.KeyPatterns)
+	if !eventKeys["%RW~{tenant:ctl-event}:*"] || len(eventKeys) != 1 {
+		t.Fatalf("ctl-event selector keys=%q", eventSelector.KeyPatterns)
+	}
+	eventCommands := aclTokenSet(eventSelector.Commands)
+	for _, required := range []string{"+get", "+zadd", "+zrem", "+zrange"} {
+		if !eventCommands[required] {
+			t.Errorf("ctl-event selector missing filtered event command %q", required)
 		}
 	}
 }

@@ -8,7 +8,10 @@ import (
 	"sync/atomic"
 )
 
-const minMaxSeenIDs = 4096
+const (
+	minMaxSeenIDs = 4096
+	minMaxSkipIDs = 16
+)
 
 var errEventHubClosed = errors.New("telemetryapi: event hub closed")
 
@@ -18,11 +21,13 @@ type hubDelivery struct {
 }
 
 type eventSubscriber struct {
-	hub       *eventHub
-	ch        chan hubDelivery
-	skipIDs   map[string]struct{}
-	dropped   atomic.Bool
-	closeOnce sync.Once
+	hub                 *eventHub
+	ch                  chan hubDelivery
+	skipIDs             map[string]struct{}
+	skipUntilArrivalSeq int64
+	hasSkipUntilArrival bool
+	dropped             atomic.Bool
+	closeOnce           sync.Once
 }
 
 func (s *eventSubscriber) close() {
@@ -42,6 +47,7 @@ type eventHub struct {
 	svc        *Service
 	queueSize  int
 	maxSeenIDs int
+	maxSkipIDs int
 
 	syncMu sync.Mutex
 
@@ -76,10 +82,12 @@ func newEventHub(svc *Service, ringCapacity, queueSize int) *eventHub {
 		queueSize = 1
 	}
 	maxSeen := max(ringCapacity*4, minMaxSeenIDs)
+	maxSkip := max(ringCapacity*4, minMaxSkipIDs)
 	return &eventHub{
 		svc:        svc,
 		queueSize:  queueSize,
 		maxSeenIDs: maxSeen,
+		maxSkipIDs: maxSkip,
 		ring:       make([]rawEvent, ringCapacity),
 		ringIndex:  make(map[string]uint64, min(ringCapacity, 256)),
 		seenIDs:    make(map[string]struct{}, min(ringCapacity, 256)),
@@ -229,16 +237,7 @@ func (h *eventHub) ensurePrimed(ctx context.Context) error {
 		return err
 	}
 	if hasArrival {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		if h.closed {
-			return errEventHubClosed
-		}
-		if !h.primed {
-			h.recordArrivalSeqLocked(arrivalSeq, true)
-			h.primed = true
-		}
-		return nil
+		return h.primeFromArrival(ctx, arrivalSeq)
 	}
 	drained, err := h.drainTail(ctx, "")
 	if err != nil {
@@ -351,27 +350,21 @@ func (h *eventHub) attachAfterCatchup(lastSentID string, state *catchUpState) (*
 	if h.closed {
 		return nil, nil, false, errEventHubClosed
 	}
-	h.applyCatchUpStateLocked(state)
-	bridge, needsMore := h.catchUpBridgeLocked(lastSentID, state)
+	seeded := h.applyCatchUpStateLocked(state)
+	bridge, needsMore := h.catchUpBridgeLocked(lastSentID, state, seeded)
 	if needsMore {
 		return nil, nil, true, nil
 	}
 	sub := h.newSubscriber()
-	if state != nil && len(state.sentIDs) > 0 {
-		sub.skipIDs = state.sentIDs
-	}
+	h.initSubscriberSkipLocked(sub, state)
 	h.subs[sub] = struct{}{}
 	h.ensurePollerLocked()
 	return sub, bridge, false, nil
 }
 
-func (h *eventHub) ringCapacity() int {
-	return len(h.ring)
-}
-
-func (h *eventHub) maxSeenCapacity() int {
-	return h.maxSeenIDs
-}
+func (h *eventHub) ringCapacity() int    { return len(h.ring) }
+func (h *eventHub) maxSeenCapacity() int { return h.maxSeenIDs }
+func (h *eventHub) maxSkipCapacity() int { return h.maxSkipIDs }
 
 func (h *eventHub) ringAfterLocked(cursor string) ([]rawEvent, bool) {
 	if !h.primed || !h.ringHistoryScanned || h.pollerCancel == nil {

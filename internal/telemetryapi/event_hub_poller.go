@@ -3,61 +3,12 @@ package telemetryapi
 import (
 	"context"
 	"time"
-
-	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
-
-type eventArrivalReader interface {
-	LatestEventArrivalSeq(ctx context.Context) (int64, error)
-	ScanEventArrivals(ctx context.Context, afterSeq int64, limit int) ([]string, int64, error)
-	LoadEventsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
-}
 
 func (h *eventHub) currentNextSeq() uint64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.nextSeq
-}
-
-// subscribeLiveAtArrival attaches a live-only subscriber in O(1) using the
-// Valkey insertion-ordered arrival sequence when supported, avoiding an
-// O(history) canonical scan before completing a WebSocket handshake.
-func (h *eventHub) subscribeLiveAtArrival(ctx context.Context) (*eventSubscriber, string, error) {
-	if _, ok := h.svc.deps.Entities.(eventArrivalReader); !ok {
-		return h.subscribeLive(ctx)
-	}
-	if err := h.ensurePrimed(ctx); err != nil {
-		return nil, "", err
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.closed {
-		return nil, "", errEventHubClosed
-	}
-	sub := h.newSubscriber()
-	h.subs[sub] = struct{}{}
-	tail := h.tailCursor
-	h.ensurePollerLocked()
-	return sub, tail, nil
-}
-
-func (h *eventHub) snapshotArrivalSeq(ctx context.Context) (int64, bool, error) {
-	ar, ok := h.svc.deps.Entities.(eventArrivalReader)
-	if !ok {
-		return 0, false, nil
-	}
-	seq, err := ar.LatestEventArrivalSeq(ctx)
-	if err != nil {
-		return 0, false, err
-	}
-	return seq, true, nil
-}
-
-func (h *eventHub) recordArrivalSeqLocked(arrivalSeq int64, hasArrival bool) {
-	if hasArrival && !h.arrivalPrimed {
-		h.arrivalSeq = arrivalSeq
-		h.arrivalPrimed = true
-	}
 }
 
 type drainTailResult struct {
@@ -309,6 +260,9 @@ func (h *eventHub) pollArrivals(ctx context.Context, ar eventArrivalReader, star
 			return false
 		}
 		if len(ids) == 0 {
+			h.mu.Lock()
+			h.pruneSubscriberSkipIDsLocked(max(h.arrivalSeq, seq))
+			h.mu.Unlock()
 			return true
 		}
 		loaded, err := ar.LoadEventsBatch(ctx, ids)
@@ -338,6 +292,7 @@ func (h *eventHub) pollArrivals(ctx context.Context, ar eventArrivalReader, star
 		if nextSeq > h.arrivalSeq {
 			h.arrivalSeq = nextSeq
 		}
+		h.pruneSubscriberSkipIDsLocked(h.arrivalSeq)
 		h.mu.Unlock()
 		if nextSeq <= seq || len(ids) < limit {
 			return true
@@ -401,6 +356,15 @@ func (h *eventHub) broadcastError(err error) {
 		sub.close()
 	}
 	h.stopPollerLocked()
+}
+
+func (h *eventHub) pruneSubscriberSkipIDsLocked(caughtUpSeq int64) {
+	for sub := range h.subs {
+		if sub.hasSkipUntilArrival && caughtUpSeq >= sub.skipUntilArrivalSeq {
+			sub.skipIDs = nil
+			sub.hasSkipUntilArrival = false
+		}
+	}
 }
 
 func (s *eventSubscriber) consumeSkipIDLocked(msg hubDelivery) bool {

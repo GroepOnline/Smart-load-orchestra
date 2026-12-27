@@ -1534,7 +1534,7 @@ func TestArrivalPrimedCatchUpDoesNotDuplicateConcurrentIngestion(t *testing.T) {
 
 	// 3) A second client catches up from cursor=evt_0001, reads evt_0002 from Valkey,
 	//    and attaches via attachAfterCatchup.
-	state := newCatchUpState("evt_0001", hub.ringCapacity(), hub.maxSeenCapacity(), false, hub.currentNextSeq())
+	state := newCatchUpState("evt_0001", hub.ringCapacity(), hub.maxSeenCapacity(), hub.maxSkipCapacity(), false, hub.currentNextSeq())
 	page, err := svc.scanRawEvents(context.Background(), "evt_0001")
 	if err != nil {
 		t.Fatal(err)
@@ -1581,5 +1581,251 @@ func TestArrivalPrimedCatchUpDoesNotDuplicateConcurrentIngestion(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("catchUpSub timed out waiting for evt_0003")
+	}
+}
+
+func TestUnfilteredCatchUpWithActivePollerBridgesLowerIDOutOfOrderEvent(t *testing.T) {
+	entities := newCountingSyncEntities()
+	putTestEvent(t, entities, "evt_0010", "seed")
+
+	svc, err := NewService(Config{
+		PageLimit:                   20,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 16, 16)
+	defer func() { _ = hub.Close() }()
+
+	liveSub, _, err := hub.subscribeLiveAtArrival(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer liveSub.Unsubscribe()
+
+	// Start unfiltered catch-up from cursor=evt_0010 while the poller is active.
+	state := newCatchUpState("evt_0010", hub.ringCapacity(), hub.maxSeenCapacity(), hub.maxSkipCapacity(), false, hub.currentNextSeq())
+
+	// During the catch-up scan, a lower-sorting event arrives and is polled into the ring.
+	putTestEvent(t, entities, "evt_0002", "out.of.order")
+	if !hub.pollOnce(context.Background()) {
+		t.Fatal("pollOnce returned false")
+	}
+
+	// Unfiltered scan from cursor=evt_0010 returns no items, then attaches.
+	page, err := svc.scanRawEvents(context.Background(), "evt_0010")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.recordPage(page.Items)
+	catchUpSub, bridge, needsMore, err := hub.attachAfterCatchup("evt_0010", &state)
+	if err != nil || needsMore {
+		t.Fatalf("attachAfterCatchup: needsMore=%v err=%v", needsMore, err)
+	}
+	defer catchUpSub.Unsubscribe()
+
+	if len(bridge) != 1 || bridge[0].ID != "evt_0002" {
+		t.Fatalf("bridge = %+v, want [evt_0002]", bridge)
+	}
+}
+
+func TestCatchUpSkipIDsBoundedAndClearedAfterArrivalCatchUp(t *testing.T) {
+	entities := newCountingSyncEntities()
+	for i := 1; i <= 40; i++ {
+		putTestEvent(t, entities, fmt.Sprintf("evt_%04d", i), "hist")
+	}
+
+	svc, err := NewService(Config{
+		PageLimit:                   50,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 4, 16) // maxSkipCapacity == 16
+	defer func() { _ = hub.Close() }()
+
+	liveSub, _, err := hub.subscribeLiveAtArrival(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer liveSub.Unsubscribe()
+
+	// Add one more event not yet polled by the active poller.
+	putTestEvent(t, entities, "evt_0041", "pending")
+
+	state := newCatchUpState("", hub.ringCapacity(), hub.maxSeenCapacity(), hub.maxSkipCapacity(), false, hub.currentNextSeq())
+	page, err := svc.scanRawEvents(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.recordPage(page.Items)
+	if len(state.sentIDs) > hub.maxSkipCapacity() {
+		t.Fatalf("len(state.sentIDs)=%d exceeds maxSkipCapacity=%d", len(state.sentIDs), hub.maxSkipCapacity())
+	}
+	endSeq, hasEnd, err := hub.snapshotArrivalSeq(context.Background())
+	if err != nil || !hasEnd {
+		t.Fatalf("snapshotArrivalSeq=(%d, %v, %v)", endSeq, hasEnd, err)
+	}
+	state.endArrivalSeq = endSeq
+	state.hasEndArrival = hasEnd
+
+	sub, _, needsMore, err := hub.attachAfterCatchup("evt_0041", &state)
+	if err != nil || needsMore {
+		t.Fatalf("attachAfterCatchup: needsMore=%v err=%v", needsMore, err)
+	}
+	defer sub.Unsubscribe()
+
+	hub.mu.Lock()
+	initialSkipLen := len(sub.skipIDs)
+	hub.mu.Unlock()
+	if initialSkipLen == 0 || initialSkipLen > hub.maxSkipCapacity() {
+		t.Fatalf("initial sub.skipIDs len=%d, want 1..%d", initialSkipLen, hub.maxSkipCapacity())
+	}
+
+	// Once the poller advances past endArrivalSeq, sub.skipIDs must be cleared completely.
+	if !hub.pollOnce(context.Background()) {
+		t.Fatal("pollOnce returned false")
+	}
+	hub.mu.Lock()
+	remainingSkip := len(sub.skipIDs)
+	hub.mu.Unlock()
+	if remainingSkip != 0 {
+		t.Fatalf("sub.skipIDs len after arrival catch-up = %d, want 0", remainingSkip)
+	}
+}
+
+func TestLiveWSDisconnectIngestReconnectDoesNotReplayIdleBacklog(t *testing.T) {
+	srv, entities, h := newHubTestServer(t, 20, 15*time.Millisecond, 64)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws"
+
+	// 1) Connect first live WS (no cursor) and disconnect so the hub poller stops.
+	ticket1 := issueWSTicketTB(t, h, "idle-ws-1")
+	conn1, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket1}})
+	if err != nil {
+		t.Fatalf("dial ws1: %v", err)
+	}
+	putTestEvent(t, entities, "evt_0001_before_disconnect", "job.queued")
+	if _, raw, err := conn1.Read(ctx); err != nil || !strings.Contains(string(raw), "evt_0001_before_disconnect") {
+		t.Fatalf("ws1 read = (%s, %v)", raw, err)
+	}
+	_ = conn1.Close(websocket.StatusNormalClosure, "bye")
+
+	// Wait briefly for server-side unsubscribe to stop the poller.
+	time.Sleep(50 * time.Millisecond)
+
+	// 2) Ingest idle-backlog events while zero subscribers are connected.
+	putTestEvent(t, entities, "evt_0002_idle_backlog", "job.queued")
+	putTestEvent(t, entities, "evt_0003_idle_backlog", "job.queued")
+
+	// 3) Reconnect a live-only WS (no cursor) and emit a new live event.
+	ticket2 := issueWSTicketTB(t, h, "idle-ws-2")
+	conn2, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket2}})
+	if err != nil {
+		t.Fatalf("dial ws2: %v", err)
+	}
+	defer func() { _ = conn2.CloseNow() }()
+
+	putTestEvent(t, entities, "evt_0004_live_after_reconnect", "job.queued")
+	_, raw, err := conn2.Read(ctx)
+	if err != nil {
+		t.Fatalf("ws2 read: %v", err)
+	}
+	if !strings.Contains(string(raw), "evt_0004_live_after_reconnect") {
+		t.Fatalf("ws2 first event replayed idle backlog: %s", raw)
+	}
+}
+
+func TestArrivalPrimedHubServesCursorReconnectFromRingWithoutScan(t *testing.T) {
+	entities := newCountingSyncEntities()
+	for i := 1; i <= 5; i++ {
+		putTestEvent(t, entities, fmt.Sprintf("evt_%04d", i), "preexisting")
+	}
+
+	svc, err := NewService(Config{
+		PageLimit:                   20,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Hour,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        memLogs{},
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &syncMemIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newEventHub(svc, 16, 16)
+	defer func() { _ = hub.Close() }()
+
+	// Prime via arrival/WS path on a server with preexisting history.
+	liveSub, _, err := hub.subscribeLiveAtArrival(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer liveSub.Unsubscribe()
+
+	// Ingest live events and poll them into the ring.
+	putTestEvent(t, entities, "evt_0006", "live")
+	putTestEvent(t, entities, "evt_0007", "live")
+	if !hub.pollOnce(context.Background()) {
+		t.Fatal("pollOnce returned false")
+	}
+
+	entities.scans.Store(0)
+	reSub, missed, ok, err := hub.trySubscribeFromRing("evt_0006")
+	if err != nil || !ok {
+		t.Fatalf("trySubscribeFromRing(evt_0006) = (ok=%v, err=%v), want (true, nil)", ok, err)
+	}
+	defer reSub.Unsubscribe()
+	if len(missed) != 1 || missed[0].ID != "evt_0007" {
+		t.Fatalf("missed after evt_0006 = %+v, want [evt_0007]", missed)
+	}
+	if scans := entities.scans.Load(); scans != 0 {
+		t.Fatalf("ring fastpath triggered %d scans, want 0", scans)
+	}
+
+	// Safety check: a lower-sorting live event (< preexisting evt_0005) must NOT
+	// be served from the ring because preexisting evt_0001..evt_0005 are not in the ring.
+	putTestEvent(t, entities, "evt_0000_low", "live")
+	if !hub.pollOnce(context.Background()) {
+		t.Fatal("pollOnce low returned false")
+	}
+	if _, _, ok, err := hub.trySubscribeFromRing("evt_0000_low"); err != nil || ok {
+		t.Fatalf("trySubscribeFromRing(evt_0000_low) = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
 }
