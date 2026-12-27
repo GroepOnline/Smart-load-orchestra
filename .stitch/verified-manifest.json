@@ -5,85 +5,57 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "6f52e68ac1b44ed9b7077b5b3ed318255f3f9ff3",
-  "base_tree_sha": "d157bb526c5928180464c0fce0c663d45d18416a",
-  "diff_digest_sha256": "c20c7e1536191a76c23b1e5d44a08f3baa8b2e2d888eeb5b3cf2a0708134c2dd",
+  "base_sha": "e2dfe4f92bac4c7d43dfe9e5dbc65fe24b6c8d66",
+  "base_tree_sha": "408d6336b7b8bfd7b8c0bc2a580d4925cb7c5945",
+  "diff_digest_sha256": "e67e7b3968e14ab554b66bc1e4d53be6b2593e33d5f25d34d4ce21b6c5af106b",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-lint",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".env.example",
+      "path": "configs/relay.json",
       "status": "M",
-      "sha256": "3a239835958f5515257c35854486b7d8fd644eea4ddc9acb1b2f985e41e3a468"
+      "sha256": "60bb2ce748598c3e8b5aaa4f4daffec1e5c0e038a02b96c6f3e15d1b9a4018a3"
     },
     {
-      "path": "cmd/chef-server/background_workers.go",
-      "status": "M",
-      "sha256": "e8c1f634c305a41c9c91bf7182a07d80d80053492ffecaacb33ffd60e05f5eb8"
-    },
-    {
-      "path": "cmd/chef-server/config.go",
-      "status": "M",
-      "sha256": "a8afde8e380f51506fbfe79d6f15f7746fa0f6c6c46860b6279a0da4d6bd14a0"
-    },
-    {
-      "path": "cmd/chef-server/control_plane.go",
-      "status": "M",
-      "sha256": "725f797ac61dbcfb85bfae503f8e60daf2ffe21eb3797b9989d211c030740f66"
-    },
-    {
-      "path": "cmd/chef-server/main.go",
-      "status": "M",
-      "sha256": "ef0f4e59edc9618fe6410ff16f06054a4405e86965fe13b237066522717fbbe7"
-    },
-    {
-      "path": "cmd/chef-server/plane_builders.go",
-      "status": "M",
-      "sha256": "2d5cce6fa128d6c81153dd75124fc7c908bc50945831b5683b7ce1e1478b7264"
-    },
-    {
-      "path": "cmd/chef-server/planes.go",
-      "status": "M",
-      "sha256": "503fcb20023644c3a49a09c9f420f7c3ac185ed566976b3b70bd80b23be68f72"
-    },
-    {
-      "path": "cmd/chef-server/serve.go",
-      "status": "M",
-      "sha256": "3e57a61e7dbf0e228d23182512232c9f6d6d4f95d9526fc6d63550f95d665cac"
-    },
-    {
-      "path": "cmd/chef-server/snapshot_emitter.go",
+      "path": "internal/relay/batch.go",
       "status": "A",
-      "sha256": "49134d1cb3497c69e698bf08b341e719f4838d90cf7b7eed687e493b52db1a40"
+      "sha256": "100e176959813caaf8266f667acd1cc7a240a88e84bd51111fc545d8ad6196b0"
     },
     {
-      "path": "cmd/chef-server/snapshot_emitter_edge_test.go",
+      "path": "internal/relay/batch_bench_test.go",
       "status": "A",
-      "sha256": "cfa0fa5ca68cbc91462372bdae4606c3137d433917f83ef13681a32368b3e9b1"
+      "sha256": "6bd22435d2fec0c9422f449996ddebeea56d8de4c8f29bf824125c6b3e2a1d60"
     },
     {
-      "path": "cmd/chef-server/snapshot_emitter_test.go",
+      "path": "internal/relay/batch_isolation_test.go",
       "status": "A",
-      "sha256": "1091ba49bc905636936e5041755ff44c9ecb5ce9ed44f49f0b85a728292180f0"
+      "sha256": "f57388b2950d7fb88151b7073582d661833ddddb90882c3ca4fb86fa9133c49b"
     },
     {
-      "path": "cmd/chef-server/telemetry_plane.go",
-      "status": "M",
-      "sha256": "6b3de7345f1accf92b9bb156289e1c3b3416a187eec780ff2eee7e6340ec0544"
+      "path": "internal/relay/bridge_shutdown_test.go",
+      "status": "A",
+      "sha256": "8f8c2c39af376d88f60c879345e8762ee3850369394c269cb73b4ef84c633237"
     },
     {
-      "path": "cmd/chef-server/webhook_prober.go",
+      "path": "internal/relay/config.go",
       "status": "M",
-      "sha256": "2b183e10c020e334c070eee70c75073bb1344a446a3a21db531c2399aaf572e0"
+      "sha256": "dda1598f5cb8ea2eb0c832c9792827a1f7b5fe4856ecc6f221a864f5f7f7ee25"
+    },
+    {
+      "path": "internal/relay/fanout.go",
+      "status": "M",
+      "sha256": "c394fb9a0dabd8e52aad6bba0e53d40e9d83013e59bf975d3fb08c27d94aae9c"
+    },
+    {
+      "path": "internal/relay/worker.go",
+      "status": "M",
+      "sha256": "28904ce689e03384d37bc7538d207582cbfb8756d5d3a232abd3fb2eaebfff7f"
+    },
+    {
+      "path": "internal/relay/worker_test.go",
+      "status": "M",
+      "sha256": "8831ecc0e3245e9c308a3493f400aa3433ee4003f8265132d437094d92adb9d8"
     }
   ],
   "proof_artifacts": [

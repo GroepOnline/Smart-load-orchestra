@@ -17,6 +17,8 @@
   "destination_scan_page_limit": 100,
   "destination_cache_ttl_ms": 5000,
   "max_concurrent_deliveries": 16,
+  "max_concurrent_deliveries_per_destination": 2,
+  "max_concurrent_shard_messages": 8,
   "stream_max_len": 10000,
   "secret_max_bytes": 65536,
   "webhook_secret_binding": "webhook",
