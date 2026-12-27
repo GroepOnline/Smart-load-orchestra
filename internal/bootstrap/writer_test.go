@@ -20,6 +20,7 @@ type fakeInitialConfigStore struct {
 	configRevision bool
 	creates        []string
 	syncedSystems  []string
+	syncedQuotas   []string
 	initCalls      int
 }
 
@@ -114,6 +115,11 @@ func (f *fakeInitialConfigStore) SyncBudgetLimit(_ context.Context, budgetID str
 		return fmt.Errorf("entityRev=%d, want 1", entityRev)
 	}
 	return fmt.Errorf("unexpected budget projection %s", budgetID)
+}
+
+func (f *fakeInitialConfigStore) SyncTenantQuotaTenantIndex(_ context.Context, id, prevTenantID, nextTenantID string) error {
+	f.syncedQuotas = append(f.syncedQuotas, id+":"+prevTenantID+"->"+nextTenantID)
+	return nil
 }
 
 func canonicalInitialRecords(t *testing.T) []bootstrap.EntityRecord {
@@ -253,5 +259,65 @@ func TestWriteInitialConfigNoopsAfterRevisionExists(t *testing.T) {
 	}
 	if len(store.creates) != 0 || store.initCalls != 0 {
 		t.Fatalf("creates=%v initCalls=%d, want no bootstrap mutation", store.creates, store.initCalls)
+	}
+}
+
+func TestWriteInitialConfigSyncsTenantQuotaIndex(t *testing.T) {
+	store := newFakeInitialConfigStore()
+	records := canonicalInitialRecords(t)
+	quotaRaw := json.RawMessage(`{"id":"qta_01KE5Q86002G7PT7N53C4F5A0Q","schema_version":"1.0","revision":1,"created_at":"2026-01-05T00:00:00Z","updated_at":"2026-01-05T00:00:00Z","tenant_id":"tenant-boot","max_concurrent_jobs":5,"max_queued_jobs":20,"max_burst_spend_usd_24h":50,"max_api_rps":25,"max_active_ws_streams":4}`)
+	records = append(records, bootstrap.EntityRecord{Stem: string(domain.KindTenantQuota), Raw: quotaRaw})
+
+	if err := bootstrap.WriteInitialConfig(t.Context(), store, records, 100); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"qta_01KE5Q86002G7PT7N53C4F5A0Q:->tenant-boot"}
+	if !slices.Equal(store.syncedQuotas, want) {
+		t.Fatalf("syncedQuotas=%v, want %v", store.syncedQuotas, want)
+	}
+}
+
+type initialConfigStoreWithoutQuotaIndex struct {
+	base *fakeInitialConfigStore
+}
+
+func (s *initialConfigStoreWithoutQuotaIndex) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	return s.base.Load(ctx, kind, id)
+}
+func (s *initialConfigStoreWithoutQuotaIndex) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	return s.base.Create(ctx, kind, payload)
+}
+func (s *initialConfigStoreWithoutQuotaIndex) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	return s.base.Scan(ctx, kind, cursor, limit)
+}
+func (s *initialConfigStoreWithoutQuotaIndex) LoadConfigRevision(ctx context.Context) (int64, string, error) {
+	return s.base.LoadConfigRevision(ctx)
+}
+func (s *initialConfigStoreWithoutQuotaIndex) InitConfigRevision(ctx context.Context) error {
+	return s.base.InitConfigRevision(ctx)
+}
+func (s *initialConfigStoreWithoutQuotaIndex) SyncPoolSystem(ctx context.Context, sys domain.System, entityRev int64) error {
+	return s.base.SyncPoolSystem(ctx, sys, entityRev)
+}
+func (s *initialConfigStoreWithoutQuotaIndex) SyncBudgetLimit(ctx context.Context, budgetID string, limit, entityRev int64) error {
+	return s.base.SyncBudgetLimit(ctx, budgetID, limit, entityRev)
+}
+
+func TestWriteInitialConfigFailsWhenStoreCannotSyncTenantQuotaIndex(t *testing.T) {
+	base := newFakeInitialConfigStore()
+	store := &initialConfigStoreWithoutQuotaIndex{base: base}
+	records := canonicalInitialRecords(t)
+	quotaRaw := json.RawMessage(`{"id":"qta_01KE5Q86002G7PT7N53C4F5A0Q","schema_version":"1.0","revision":1,"created_at":"2026-01-05T00:00:00Z","updated_at":"2026-01-05T00:00:00Z","tenant_id":"tenant-boot","max_concurrent_jobs":5,"max_queued_jobs":20,"max_burst_spend_usd_24h":50,"max_api_rps":25,"max_active_ws_streams":4}`)
+	records = append(records, bootstrap.EntityRecord{Stem: string(domain.KindTenantQuota), Raw: quotaRaw})
+
+	err := bootstrap.WriteInitialConfig(t.Context(), store, records, 100)
+	if err == nil || !strings.Contains(err.Error(), "tenant quota tenant index") {
+		t.Fatalf("WriteInitialConfig err=%v, want missing tenant quota index sync error", err)
+	}
+	if base.configRevision || base.initCalls != 0 {
+		t.Fatalf("configRevision=%v initCalls=%d, want uninitialized when tenant quota index sync is unsupported", base.configRevision, base.initCalls)
+	}
+	if len(base.creates) != 0 {
+		t.Fatalf("creates=%v, want no entities written when tenant quota index sync is unsupported", base.creates)
 	}
 }

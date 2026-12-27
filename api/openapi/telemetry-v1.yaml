@@ -199,6 +199,13 @@ paths:
       description: Open Telemetry Channel.
       tags:
         - telemetry
+      parameters:
+        - name: cursor
+          in: query
+          description: Optional exclusive event cursor to resume replay from before switching to live delivery; omit to tail only new live events.
+          required: false
+          schema:
+            type: string
       responses:
         '101':
           description: WebSocket protocol upgrade.

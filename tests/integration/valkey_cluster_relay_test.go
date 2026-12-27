@@ -311,6 +311,39 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// Filtered event reads and lazy index pruning run under acl_telemetry.
+	filteredEventID := "evt_01ARZ3NDEKTSV4RRFFQ69G5FC1"
+	filteredJobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FJ1"
+	filteredEventRaw, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: filteredEventID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     relayEventTyp,
+		Shard:    testShard,
+		Data:     map[string]any{"job_id": filteredJobID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controlEntities.Create(ctx, domain.KindEvent, filteredEventRaw); err != nil {
+		t.Fatalf("create filtered event: %v", err)
+	}
+	if completed, err := telemetryEntities.EventSecondaryIndexBackfillCompleted(ctx); err != nil || completed {
+		t.Fatalf("EventSecondaryIndexBackfillCompleted under acl_telemetry completed=%v err=%v", completed, err)
+	}
+	filterIdx := redisstore.EventFilterIndex{Kind: redisstore.EventFilterType, EventType: relayEventTyp}
+	filteredIDs, _, err := telemetryEntities.ListEventFilterIDs(ctx, filterIdx, "", 10)
+	requireNoCrossSlot(t, err)
+	if err != nil || len(filteredIDs) != 1 || filteredIDs[0] != filteredEventID {
+		t.Fatalf("ListEventFilterIDs under acl_telemetry ids=%v err=%v", filteredIDs, err)
+	}
+	loadedEvents, err := telemetryEntities.LoadEventsBatch(ctx, filteredIDs)
+	if err != nil || len(loadedEvents) != 1 || !loadedEvents[0].Found {
+		t.Fatalf("LoadEventsBatch under acl_telemetry events=%+v err=%v", loadedEvents, err)
+	}
+	if err := telemetryEntities.PruneEventFilterIDs(ctx, filterIdx, filteredEventID); err != nil {
+		t.Fatalf("PruneEventFilterIDs under acl_telemetry: %v", err)
+	}
+
 	logsReader, ledgerReader, err := telemetryapi.NewRedisReadModel(telemetryPin)
 	if err != nil {
 		t.Fatal(err)

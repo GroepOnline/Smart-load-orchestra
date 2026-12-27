@@ -81,6 +81,16 @@ func TestWriteProblemMappingsAndInternalDetail(t *testing.T) {
 			t.Fatalf("internal error detail leaked: %s", rec.Body.String())
 		}
 	}
+	rec := httptest.NewRecorder()
+	writeProblem(rec, badRequestDetail("limit must be between 1 and %d", 50))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"detail":"limit must be between 1 and 50"`) {
+		t.Fatalf("badRequestDetail status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	recMasked := httptest.NewRecorder()
+	writeProblem(recMasked, fmt.Errorf("%w: redisstore internal detail", ErrBadRequest))
+	if recMasked.Code != http.StatusBadRequest || strings.Contains(recMasked.Body.String(), "redisstore internal detail") {
+		t.Fatalf("wrapped internal ErrBadRequest leaked detail: status=%d body=%s", recMasked.Code, recMasked.Body.String())
+	}
 }
 
 func TestHTTPEndpoints(t *testing.T) {
@@ -188,7 +198,7 @@ func TestTelemetryWebSocketConsumesTicketAndStreamsEvents(t *testing.T) {
 
 	server := httptest.NewServer(h)
 	defer server.Close()
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws"
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws?cursor="
 	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket.Ticket}})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -281,7 +291,7 @@ func TestTelemetryWebSocketStopsPromptlyOnIdleClientClose(t *testing.T) {
 	// Use a long poll interval so exit must come from CloseRead, not poll.C.
 	server, entities, h, done := newTelemetryWSServer(t, 5*time.Second)
 	ticket := issueTestWSTicket(t, h, "ws-idle-close")
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws"
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws?cursor="
 	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -435,11 +445,12 @@ func TestTelemetryWebSocketWriteTimeoutAndIOTimeoutBounds(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.CloseNow() }()
-		ev := telemetryhttp.Event{
-			Id:   "evt_stalled",
-			Type: "test",
-			Data: map[string]any{"pad": strings.Repeat("x", 1024)},
+		raw, marshalErr := json.Marshal(map[string]any{"id": "evt_stalled", "type": "test", "pad": strings.Repeat("x", 1024)})
+		if marshalErr != nil {
+			resCh <- writeResult{err: marshalErr}
+			return
 		}
+		ev := rawEvent{ID: "evt_stalled", Type: "test", Raw: raw}
 		blockWrites.Store(true)
 		start := time.Now()
 		err = writeTelemetryEvent(r.Context(), conn, ev, writeTimeout)
@@ -831,12 +842,25 @@ func TestStreamEventsHTTPFiltersLimitAndPreHeaderValidation(t *testing.T) {
 }
 
 type syncMemEntities struct {
-	mu    sync.Mutex
-	inner *memEntities
+	mu       sync.Mutex
+	inner    *memEntities
+	arrivals []string
 }
 
 func newSyncMemEntities() *syncMemEntities {
 	return &syncMemEntities{inner: newMemEntities()}
+}
+
+func (s *syncMemEntities) recordEventArrivalLocked(kind domain.EntityKind, payload json.RawMessage) {
+	if kind != domain.KindEvent {
+		return
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err == nil && env.ID != "" {
+		s.arrivals = append(s.arrivals, env.ID)
+	}
 }
 
 func (s *syncMemEntities) put(t *testing.T, kind domain.EntityKind, v any) {
@@ -844,6 +868,9 @@ func (s *syncMemEntities) put(t *testing.T, kind domain.EntityKind, v any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.inner.put(t, kind, v)
+	if raw, err := json.Marshal(v); err == nil {
+		s.recordEventArrivalLocked(kind, raw)
+	}
 }
 
 func (s *syncMemEntities) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
@@ -867,7 +894,11 @@ func (s *syncMemEntities) LoadLifecycle(ctx context.Context, kind domain.EntityK
 func (s *syncMemEntities) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.inner.Create(ctx, kind, payload)
+	if err := s.inner.Create(ctx, kind, payload); err != nil {
+		return err
+	}
+	s.recordEventArrivalLocked(kind, payload)
+	return nil
 }
 
 func (s *syncMemEntities) Save(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
@@ -879,13 +910,78 @@ func (s *syncMemEntities) Save(ctx context.Context, kind domain.EntityKind, payl
 func (s *syncMemEntities) Remove(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.inner.Remove(ctx, kind, id, ifMatch)
+	if err := s.inner.Remove(ctx, kind, id, ifMatch); err != nil {
+		return err
+	}
+	if kind == domain.KindEvent {
+		for i, aid := range s.arrivals {
+			if aid == id {
+				s.arrivals[i] = ""
+			}
+		}
+	}
+	return nil
 }
 
 func (s *syncMemEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.inner.Scan(ctx, kind, cursor, limit)
+}
+
+func (s *syncMemEntities) LatestEventArrivalSeq(_ context.Context) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return int64(len(s.arrivals)), nil
+}
+
+func (s *syncMemEntities) LatestEventID(_ context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inner == nil {
+		return "", nil
+	}
+	latest := ""
+	for id := range s.inner.items[domain.KindEvent] {
+		if latest == "" || id > latest {
+			latest = id
+		}
+	}
+	return latest, nil
+}
+
+func (s *syncMemEntities) ScanEventArrivals(_ context.Context, afterSeq int64, limit int) ([]string, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if afterSeq < 0 || limit < 1 {
+		return nil, afterSeq, redisstore.ErrBadInput
+	}
+	var ids []string
+	lastSeq := afterSeq
+	for idx := int(afterSeq); idx < len(s.arrivals) && len(ids) < limit; idx++ {
+		id := s.arrivals[idx]
+		if id == "" {
+			continue
+		}
+		ids = append(ids, id)
+		lastSeq = int64(idx + 1)
+	}
+	return ids, lastSeq, nil
+}
+
+func (s *syncMemEntities) LoadEventsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]redisstore.LoadedEntity, len(ids))
+	for i, id := range ids {
+		raw, rev, err := s.inner.Load(ctx, domain.KindEvent, id)
+		if err != nil {
+			out[i] = redisstore.LoadedEntity{ID: id, Found: false}
+			continue
+		}
+		out[i] = redisstore.LoadedEntity{ID: id, Payload: raw, Revision: rev, Found: true}
+	}
+	return out, nil
 }
 
 func readSSEUntil(t *testing.T, r *bufio.Reader, match string, timeout time.Duration) string {

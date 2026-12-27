@@ -63,6 +63,8 @@ type controlPlaneFile struct {
 	NodeReaperBatchSize                       int                     `json:"node_reaper_batch_size"`
 	TelemetryStreamPollMS                     int64                   `json:"telemetry_stream_poll_ms"`
 	TelemetryMaxFilteredEventScanBatches      int                     `json:"telemetry_max_filtered_event_scan_batches"`
+	TelemetryRingCapacity                     int                     `json:"telemetry_ring_capacity"`
+	TelemetrySubscriberQueueSize              int                     `json:"telemetry_subscriber_queue_size"`
 	WebhookDeliveryTimeoutMS                  int64                   `json:"webhook_delivery_timeout_ms"`
 	SecretMaxBytes                            int64                   `json:"secret_max_bytes"`
 	WebhookSecretBinding                      string                  `json:"webhook_secret_binding"`
@@ -127,13 +129,6 @@ type controlPlaneFile struct {
 		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
 		MinEstimatedUnits       int64            `json:"min_estimated_units"`
 	} `json:"ilb"`
-}
-
-func (cfg controlPlaneFile) jobCancellationMaxAttempts() int {
-	if cfg.JobCancellationMaxAttempts == nil {
-		return defaultJobCancellationMaxAttempts
-	}
-	return *cfg.JobCancellationMaxAttempts
 }
 
 func validateControlPlaneFile(cfg controlPlaneFile) error {

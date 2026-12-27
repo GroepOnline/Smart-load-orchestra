@@ -5,48 +5,504 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "28bdd1cd0c95a22c87830df6c71cf3302b9d515f",
-  "base_tree_sha": "cf5d3074485947a8b8c109b5adecd8d1dc0919f4",
-  "diff_digest_sha256": "066ee67c6e9bdb9b62e5bd485c3d0c7b84e7672b7223c637d01fa2d284125cb1",
+  "base_sha": "4d2b156dbae338ff8ec2b7e04f1b9d5ff2554790",
+  "base_tree_sha": "7127bb2beb6dcf0078933417bf93d8f8c9152d9e",
+  "diff_digest_sha256": "cb731970a96300a09302e182d486127633fb37b8ce6ff0bc09e7c56b67524652",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-lint",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/hygiene.yml",
+      "path": ".gitleaks.toml",
       "status": "M",
-      "sha256": "9780fc88c4f5558175c7ba5c6b193a91fedaf713b8a565bfc4ea19c2357eaa6e"
+      "sha256": "52ee4d19f0c0f2e948642d2c3b0b829df3b9ce4a986016925f28fb86fb09aa19"
     },
     {
-      "path": "GNUmakefile",
+      "path": "api/openapi/telemetry-v1.yaml",
       "status": "M",
-      "sha256": "ed8f77bdb4cf7f23c7a3b93c37813f0676c7ca293f69a01762e5a4a9515411f5"
+      "sha256": "1ecdbba0c510337f46ae1ae59e41133a1e464267018282e3d8dea651c9b2aa4c"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
-      "status": "M",
-      "sha256": "69e60ebf053d11618bdb9a677abd7fffd141c929feba8f3bcc1e7de33b6d279c"
+      "path": "cmd/chef-bridge/parity_project_filter_test.go",
+      "status": "A",
+      "sha256": "45cff64a996a372ff6f8254bd9feb8bb7aa91b598bf8fcbb809e705f3afd4fef"
     },
     {
-      "path": "go.mod",
+      "path": "cmd/chef-bridge/parity_project_run.go",
       "status": "M",
-      "sha256": "e0d84cd495ea2f1b79b97f675fb086bf918429bb56548a5a873459ebeb6071e9"
+      "sha256": "fa958cc2938dc8395c091ce5ca1e1d16697c3494dd3efaa40655b60bdc32b3d6"
     },
     {
-      "path": "tools/cmd/slo-tool/workflow_contract_test.go",
+      "path": "cmd/chef-cli/events.go",
       "status": "M",
-      "sha256": "a4bc31adfdfb7d156fca5d8b38af028e4fb2b64b6171ce9e88680d4c86b4d1d7"
+      "sha256": "33e765e0676f87fafa3f95cf66d6742c7a97b81c0b0593b156ad1604d3c0490e"
+    },
+    {
+      "path": "cmd/chef-cli/events_filter_test.go",
+      "status": "A",
+      "sha256": "3223f7164a916ad3b2a27b8ac91709bb4bf2e517895e0e434090ca2b6a9c154c"
+    },
+    {
+      "path": "cmd/chef-cli/events_limit.go",
+      "status": "A",
+      "sha256": "98066ee377f367a5a8ca1972eac77e5db51bbfefabcaba6dcd6fce7be7b7bf18"
+    },
+    {
+      "path": "cmd/chef-server/control_plane.go",
+      "status": "M",
+      "sha256": "83dfaa262773ab926e2a41bcb20327827c443a952372d53b9399c95a9e7d5700"
+    },
+    {
+      "path": "cmd/chef-server/control_plane_test.go",
+      "status": "M",
+      "sha256": "835dff59889870c1c161b4a7674f51e7b08f69844d3f5fe5dd5f31aec0a2c320"
+    },
+    {
+      "path": "cmd/chef-server/telemetry_plane.go",
+      "status": "M",
+      "sha256": "74c3552ce71d731e5fc2dad54bb482f7da31a2c8321010cc466b5c15d0d40b3a"
+    },
+    {
+      "path": "cmd/chef-server/workflow_concurrency_migration.go",
+      "status": "M",
+      "sha256": "9e63ca9e09520bbf7e71c29cc92278a2368642df1d4201f9f39ebae5acfb47e8"
+    },
+    {
+      "path": "configs/control-plane.json",
+      "status": "M",
+      "sha256": "b90d2e47c95dcc4425a50671a7e800299a3204974b9b114c5f3c145fbd1fced4"
+    },
+    {
+      "path": "configs/valkey-acl.json",
+      "status": "M",
+      "sha256": "26bd0bee4ef3031dfb78c8e5766d440a7f71ac9cb971604ade01ffb02f69c672"
+    },
+    {
+      "path": "internal/bootstrap/acl_test.go",
+      "status": "M",
+      "sha256": "a71bc604502db7377038febc6d7513adecc3f6d3fab7592a3cf35d044a56777a"
+    },
+    {
+      "path": "internal/bootstrap/writer.go",
+      "status": "M",
+      "sha256": "0ff2cec703ce2fe51194f636cbf71a091e472d4da62726f2ab298b9db53a2cf5"
+    },
+    {
+      "path": "internal/bootstrap/writer_test.go",
+      "status": "M",
+      "sha256": "c05bacf07ccc5bd6fcdf5cf9fee4dca2c29f77af7a47ae18150f81e0d9124e7f"
+    },
+    {
+      "path": "internal/control/approval_secondary_indexes_test.go",
+      "status": "A",
+      "sha256": "8f11965ca62e68e09d3f1463d95d9f899fb5c5a0fd69623d7d5604842c927327"
+    },
+    {
+      "path": "internal/control/approvals.go",
+      "status": "M",
+      "sha256": "3a3624c2526e090801625ccd99045b0da2353a9b3965c19a9b976062b024df0c"
+    },
+    {
+      "path": "internal/control/config.go",
+      "status": "M",
+      "sha256": "8d0f050b730e825ba302b6445682e495cd0ee86aabe9f7c15685849c061ebfef"
+    },
+    {
+      "path": "internal/control/config_bundle.go",
+      "status": "M",
+      "sha256": "79446f459d648e95543ec7d5e75783cfee528f0f4e3c081925b49eee4f287990"
+    },
+    {
+      "path": "internal/control/config_validators.go",
+      "status": "A",
+      "sha256": "eaa42d984e1f57045c76131d5f3482ac741e770803a96f28b818ffc91a5c3654"
+    },
+    {
+      "path": "internal/control/control_test_helpers_test.go",
+      "status": "M",
+      "sha256": "a0cde92ecfeea1453d5dca0d2e3785d9149c5f5453859915d6297e2f6aad5a47"
+    },
+    {
+      "path": "internal/control/crud_entities.go",
+      "status": "M",
+      "sha256": "18ae0312006c19e892e61f22cb87434fb43c27bfaae0fcfadb13a4228b77ae3b"
+    },
+    {
+      "path": "internal/control/jobs.go",
+      "status": "M",
+      "sha256": "52ee003c0d34c729dfc21505f49f56410323db3499285247d695e235f605763a"
+    },
+    {
+      "path": "internal/control/jobs_admission.go",
+      "status": "M",
+      "sha256": "cbfe63174186782077dd8b06a30a96e1bd9b8a8f2c1fa1da3aba4408cbc70e13"
+    },
+    {
+      "path": "internal/control/mutation_journal.go",
+      "status": "M",
+      "sha256": "11ea54279cc87c671aed64403b37a1bbb05a0b250a4e400fce8d2b0ff7418462"
+    },
+    {
+      "path": "internal/control/mutation_journal_replay.go",
+      "status": "M",
+      "sha256": "003f0f9ed6d50b653e5448b13d72d3adc19668c5cfe1c2ec93d8a569949cf008"
+    },
+    {
+      "path": "internal/control/pool_indexes.go",
+      "status": "M",
+      "sha256": "f4a08d7b275f6773e7220a3577dc35e8bb3b10439291398815f65712ed092c41"
+    },
+    {
+      "path": "internal/control/tenant_quota_indexes.go",
+      "status": "A",
+      "sha256": "ebd8da173817c1babd0803f8be191f0f5cb7e2eb4741ef16ab2f913e044dc7f2"
+    },
+    {
+      "path": "internal/control/tenant_quota_indexes_test.go",
+      "status": "A",
+      "sha256": "ad05c9de3d0f327cc9963799839cfe21d0152250d1ddea2f9683d7548ea9af34"
+    },
+    {
+      "path": "internal/control/types.go",
+      "status": "M",
+      "sha256": "c6bc6583d82f732c00cac994385cf7ba1a0224a21328df16ce2dc79f35271df9"
+    },
+    {
+      "path": "internal/evidencepublish/batch.go",
+      "status": "M",
+      "sha256": "a0e81e7960f579ae3115ff3e1c6c3e32f0782fc19d30059da43c684b1b5b4014"
+    },
+    {
+      "path": "internal/evidencepublish/events.go",
+      "status": "A",
+      "sha256": "3211fdc19d1b2e1b232442a835e21c40481910e30594f9d5a8f091218909a736"
+    },
+    {
+      "path": "internal/evidencepublish/events_test.go",
+      "status": "A",
+      "sha256": "b47df1795b253ac015cca2abc2118c6143208c3df6e19c34a52031b8bf6c71b0"
+    },
+    {
+      "path": "internal/httpapi/telemetry/server.gen.go",
+      "status": "M",
+      "sha256": "57c561cb9c7a7cfbe8bc32c4f79abfed6a1fe572dda14d6710088c16a9f6b8ed"
+    },
+    {
+      "path": "internal/nodeapi/fake_approval_redis_test.go",
+      "status": "A",
+      "sha256": "76b6992acd7b1b0f9ff332b4c2ec511e5bcdd67a9c540779cfa71b3944a04377"
+    },
+    {
+      "path": "internal/nodeapi/fake_control_redis_test.go",
+      "status": "M",
+      "sha256": "5a5317519b30ceb42872374ec851dc778d8d518f66bd7b95dcacbbc8b62fa4eb"
+    },
+    {
+      "path": "internal/redisstore/approval_fake_test.go",
+      "status": "A",
+      "sha256": "05d536aeab789af7385e6a9c04750d93e764579632c9ce067437187c843541b6"
+    },
+    {
+      "path": "internal/redisstore/approval_index_migration.go",
+      "status": "A",
+      "sha256": "18a6b7c82eabd140862118aafc81e0de46ce204b92cb6da3276fdb8c4c13dbe1"
+    },
+    {
+      "path": "internal/redisstore/approval_indexes.go",
+      "status": "A",
+      "sha256": "58b59afe3cc491779c2f990cde241033570c4b0b2db9d459c47ed3211697158f"
+    },
+    {
+      "path": "internal/redisstore/approval_indexes_e2e_test.go",
+      "status": "A",
+      "sha256": "230d638dc604babe28837f1307e8721e6f6bc058e44cd8aa570fe38f8433dbf5"
+    },
+    {
+      "path": "internal/redisstore/approval_indexes_test.go",
+      "status": "A",
+      "sha256": "dd6b4c5c975cae4bf17043836582efa0d3721fb7c0ad3440c28fc212ef1ce984"
+    },
+    {
+      "path": "internal/redisstore/control_fake_test.go",
+      "status": "M",
+      "sha256": "e23d0d1afe17f4b0fa3d1bf51c823823749e1a611c879d9fc7bf52d1454b1b6d"
+    },
+    {
+      "path": "internal/redisstore/control_lua.go",
+      "status": "M",
+      "sha256": "1912f285a7f5e142031bf5396ac8e15e3499bf88af64f319752cc84d30e94c82"
+    },
+    {
+      "path": "internal/redisstore/control_lua_lint_test.go",
+      "status": "M",
+      "sha256": "e88186524f4d1f1de7dac0a8a91846b95ed0a6ccb9983c29b5b1273cd27a8013"
+    },
+    {
+      "path": "internal/redisstore/entity_journal_store.go",
+      "status": "M",
+      "sha256": "8784aef29519cf28522087d8728e48ff75d82abfc09fdd779c30da0daae1963f"
+    },
+    {
+      "path": "internal/redisstore/entity_store.go",
+      "status": "M",
+      "sha256": "869f528198b99f2262950ced1a5b321ab33cf3e759f67cda1aa0a4d0d12349a0"
+    },
+    {
+      "path": "internal/redisstore/event_arrival_index.go",
+      "status": "A",
+      "sha256": "bebe2560671f3fc005dec7f9f2c2d07d07177a6c9c5980083af09587e1c273a5"
+    },
+    {
+      "path": "internal/redisstore/event_indexes.go",
+      "status": "A",
+      "sha256": "1b3c3c410c064d50b0cd900645b504b1cdec0a0c579fe1553c91c96190774f8d"
+    },
+    {
+      "path": "internal/redisstore/event_indexes_test.go",
+      "status": "A",
+      "sha256": "84bdccbd5fa349c1c28cd23a6f797541abfd0ec8a661ecb3c797c467420ba9e8"
+    },
+    {
+      "path": "internal/redisstore/fake_test.go",
+      "status": "M",
+      "sha256": "c72967f3a302f62c53c291215eb4c0a4ec93a21dc28731b9bd7274e8c8fc9149"
+    },
+    {
+      "path": "internal/redisstore/lua.go",
+      "status": "M",
+      "sha256": "d7667ceb6a434259a3dbd7da1ecae1408dd68e668e73fb7f9df32385e64fcbb7"
+    },
+    {
+      "path": "internal/redisstore/lua/control_approval_active_index_prune.lua",
+      "status": "A",
+      "sha256": "e60706e29b563bf80c43c8b7691905b763988a7684a07a52a4c5e416cc11ba93"
+    },
+    {
+      "path": "internal/redisstore/lua/control_approval_create_lifecycle.lua",
+      "status": "A",
+      "sha256": "2e8b1ad76392c441c248ba07c400a0ad3f4f5290a87bca2b8bc0b6841092e56b"
+    },
+    {
+      "path": "internal/redisstore/lua/control_approval_index_backfill_complete.lua",
+      "status": "A",
+      "sha256": "a309d13a6f2c83e8edf797e1577b6cf62c97955ce1362865e76e5a5595b3d2c4"
+    },
+    {
+      "path": "internal/redisstore/lua/control_approval_index_backfill_entry.lua",
+      "status": "A",
+      "sha256": "216943d036ad7e11ad56e8874fedeb8fe6020291825e772dec27073ff8ff6c66"
+    },
+    {
+      "path": "internal/redisstore/lua/control_approval_remove.lua",
+      "status": "A",
+      "sha256": "b768dc44cb3ad85565490b4aa356e0db995d3d8c63cdb79deb3cefe46e0e0e4d"
+    },
+    {
+      "path": "internal/redisstore/lua/control_approval_remove_journal.lua",
+      "status": "A",
+      "sha256": "0ee4e4a09eec9b74f44e3175f8680c835c134f69369051b2b8798142e2f19274"
+    },
+    {
+      "path": "internal/redisstore/lua/control_approval_save.lua",
+      "status": "A",
+      "sha256": "07976e42f174310b850e613e1e5602167b4dd5f8ca8b74722ea319c005f102bf"
+    },
+    {
+      "path": "internal/redisstore/lua/control_approval_save_journal.lua",
+      "status": "A",
+      "sha256": "fd06adaa94327f5703575cba5411ce09348d6e608846a7da9bff2273915844b7"
+    },
+    {
+      "path": "internal/redisstore/lua/control_event_create_lifecycle.lua",
+      "status": "A",
+      "sha256": "dc5953df720afe74f6b638067a321f3a9a4ff0a77741297c441319f903828df6"
+    },
+    {
+      "path": "internal/redisstore/lua/control_event_filter_index_prune.lua",
+      "status": "A",
+      "sha256": "5c73faef67dc814503a009bec18832b810d1f63bdca57bbe6a7b6fab05e09628"
+    },
+    {
+      "path": "internal/redisstore/lua/control_event_index_backfill_complete.lua",
+      "status": "A",
+      "sha256": "4f73aec1561dc8e2ab9b23793b5dc00b820271e05844ebf91e1e763d186918c6"
+    },
+    {
+      "path": "internal/redisstore/lua/control_event_index_backfill_entry.lua",
+      "status": "A",
+      "sha256": "38d19749f0d88da7e548956a1240028296fb11ec290cdc5e04542954c43c7f5e"
+    },
+    {
+      "path": "internal/redisstore/lua/control_event_remove.lua",
+      "status": "A",
+      "sha256": "f4e7f23ab690b9b15e856ab54ad3c42c5b0482afd5aaed225b30b1c4cf2f10b0"
+    },
+    {
+      "path": "internal/redisstore/lua/control_event_remove_journal.lua",
+      "status": "A",
+      "sha256": "472cfa31bab6ff29f29d2150efbf329c3e4c3830ef6c382150166363022ac9d3"
+    },
+    {
+      "path": "internal/redisstore/lua/control_event_save.lua",
+      "status": "A",
+      "sha256": "d2fcb7cece173a529e4d6c891decf04bd523de8b434c0daee1edbd56e35fbb68"
+    },
+    {
+      "path": "internal/redisstore/lua/control_event_save_journal.lua",
+      "status": "A",
+      "sha256": "776b53258eebfca37049b0b568994b3b9370a2046d383e394d1fde3a6b91b428"
+    },
+    {
+      "path": "internal/redisstore/lua/control_tenant_quota_create.lua",
+      "status": "A",
+      "sha256": "e6e363a275dfc8813dcb1719d4df34554918f34d49fda5db485469105f8bc6f7"
+    },
+    {
+      "path": "internal/redisstore/lua/control_tenant_quota_index_backfill_complete.lua",
+      "status": "A",
+      "sha256": "9aecaecb9cb7c0e537c61c4935af36915bcb8324f0dd88609e5540c34b17543a"
+    },
+    {
+      "path": "internal/redisstore/lua/control_tenant_quota_index_backfill_entry.lua",
+      "status": "A",
+      "sha256": "51019d9251d933bb52fcb6e5576b3149e53ceb263566f1d81c445aba6f7dccea"
+    },
+    {
+      "path": "internal/redisstore/lua/control_tenant_quota_index_prune.lua",
+      "status": "A",
+      "sha256": "dcd8ab7ee52e09d59f6f25e7791cfdec1bfc5ad69f98387f89ae1727d994fc98"
+    },
+    {
+      "path": "internal/redisstore/lua/control_tenant_quota_index_sync.lua",
+      "status": "A",
+      "sha256": "6f55094bab51bcbca77a2e1c0499990d1d54762ae861ab83fc3b29e53912a4e7"
+    },
+    {
+      "path": "internal/redisstore/lua/control_tenant_quota_remove_journal.lua",
+      "status": "A",
+      "sha256": "17bef6d06ca43479bafde881d64d1eef8bdaafb3ec35d2f466f239d52b569543"
+    },
+    {
+      "path": "internal/redisstore/lua/control_tenant_quota_save_journal.lua",
+      "status": "A",
+      "sha256": "b2d13657a528a62309269109bfc2d171cdbb00d2c6410cbd65cddcf521e64944"
+    },
+    {
+      "path": "internal/redisstore/lua/lib/extract_consumed_token.lua",
+      "status": "A",
+      "sha256": "80bd8cf91131c6215b8b59666f942a6d49915a0e8a570b5c123e40d09855003d"
+    },
+    {
+      "path": "internal/redisstore/lua/lib/has_prefix.lua",
+      "status": "A",
+      "sha256": "9c73d12eb31bc1f492415019878b3871d4ea224d44fb174402c168d79480615b"
+    },
+    {
+      "path": "internal/redisstore/tenant_quota_indexes.go",
+      "status": "A",
+      "sha256": "c15d7f2c395506616cb15121a73631b6f7e2e9f5dc047ba9a6eab5828c6222b5"
+    },
+    {
+      "path": "internal/redisstore/tenant_quota_indexes_test.go",
+      "status": "A",
+      "sha256": "f9dc4e84e1e8b3a6cd0d2af8ee5eedb350ff854b02adfa5d2f55e3efe9a0e47e"
+    },
+    {
+      "path": "internal/redisstore/tenant_quota_mutations.go",
+      "status": "A",
+      "sha256": "72e03cd978aa7569a25340c536177ebf4dc390a6960d913e4071b4b327f9cf86"
+    },
+    {
+      "path": "internal/telemetry/sse.go",
+      "status": "M",
+      "sha256": "ecc31d6753419cecef679a162b344f47915f6142d1a70070c276bf14d2e542e9"
+    },
+    {
+      "path": "internal/telemetry/sse_test.go",
+      "status": "M",
+      "sha256": "bca66baa92d60820dab39ee2b41f3ac6e95595c9590083881ae0d231f0e7ffbd"
+    },
+    {
+      "path": "internal/telemetryapi/config.go",
+      "status": "M",
+      "sha256": "2948676e67134f1215ca9e647deb906e4d080b36515363a64630db23479146db"
+    },
+    {
+      "path": "internal/telemetryapi/event_hub.go",
+      "status": "A",
+      "sha256": "4a7a17244beebe979fcae53abb3674e15a44f2a26aeabd6a8a51b07b161c4e06"
+    },
+    {
+      "path": "internal/telemetryapi/event_hub_catchup.go",
+      "status": "A",
+      "sha256": "17a71e5555da6367a87a31039f296c62af7745ebbe4ba00c977512cf07023bf3"
+    },
+    {
+      "path": "internal/telemetryapi/event_hub_poller.go",
+      "status": "A",
+      "sha256": "e61d4d2bd57bbc4d9f7c892bf56b69b3b0164c68f9b6f252e06fb726808f7dca"
+    },
+    {
+      "path": "internal/telemetryapi/event_hub_test.go",
+      "status": "A",
+      "sha256": "40aae3152cda1995e7dc4c4c4c01005ae59e78b172a91444080fefd62ed9925e"
+    },
+    {
+      "path": "internal/telemetryapi/events.go",
+      "status": "M",
+      "sha256": "02fcda690425b0a9a7199d28e2248a51dda372d966d67eaf319ec6e59b21d59a"
+    },
+    {
+      "path": "internal/telemetryapi/events_stream.go",
+      "status": "A",
+      "sha256": "e0554910464f2473c4cd75624989c46c34ace2fa7a612a111962dcebec2c3510"
+    },
+    {
+      "path": "internal/telemetryapi/events_test.go",
+      "status": "A",
+      "sha256": "d71255b2bfd3d14fc04b6bf2cf30e97ec5f6110c2ee52a13e1c99e145bda5478"
+    },
+    {
+      "path": "internal/telemetryapi/http.go",
+      "status": "M",
+      "sha256": "49f881c953cba148776c7d44ff7935f4383493134e5cea963d879d8536ad1e4f"
+    },
+    {
+      "path": "internal/telemetryapi/http_test.go",
+      "status": "M",
+      "sha256": "c06e420227f060cf2d54d96d2e710b20ced8d5ba7f37b55997cb90175bf1ce1a"
+    },
+    {
+      "path": "internal/telemetryapi/service.go",
+      "status": "M",
+      "sha256": "7f114ff92809e9c8c6910a90e8e969713ebc2ead9cdeaa3c903f961c31878cb8"
+    },
+    {
+      "path": "internal/telemetryapi/stream.go",
+      "status": "A",
+      "sha256": "31b31fd528aa3e5822f914e2afd6a2b46c18dae1c77bcec45350d28365787e59"
+    },
+    {
+      "path": "tests/integration/control/approval_secondary_indexes_test.go",
+      "status": "A",
+      "sha256": "8d58a9fe99e0e8e895028661371d29a6530821c474c68ed82d8952bb03b2da90"
+    },
+    {
+      "path": "tests/integration/node/runtime_test.go",
+      "status": "M",
+      "sha256": "7bd15b7fb5e8765345205a1ad13b9a1a967d389f6a2bb929182d9b1fc51c7525"
+    },
+    {
+      "path": "tests/integration/valkey_cluster_relay_test.go",
+      "status": "M",
+      "sha256": "dcefc7b8e2a218b74ecd6fd7090b77924a320a1e2db428fa251eaf843370f9f3"
     }
   ],
   "proof_artifacts": [
+    {
+      "path": "api/openapi/telemetry-v1.yaml",
+      "sha256": "1ecdbba0c510337f46ae1ae59e41133a1e464267018282e3d8dea651c9b2aa4c"
+    },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
       "sha256": "9316913d534aa0ca0928b5f7da3cc428c6d22cee8c08debf22ab26fb73828f8b"
@@ -62,6 +518,10 @@
     {
       "path": "internal/bootstrap/testdata/workflow-routing.json",
       "sha256": "c13c1f2789306ee1f2bfec3ee126b68d749c69e75cf0e00e698299735b51b040"
+    },
+    {
+      "path": "internal/httpapi/telemetry/server.gen.go",
+      "sha256": "57c561cb9c7a7cfbe8bc32c4f79abfed6a1fe572dda14d6710088c16a9f6b8ed"
     }
   ]
 }

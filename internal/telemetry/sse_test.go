@@ -134,11 +134,16 @@ func TestConfigValidation(t *testing.T) {
 		{Config{PageSize: -5}, true},
 		{Config{ReadBatch: -1}, true},
 		{Config{RingCapacity: -2}, true},
+		{Config{SubscriberQueueSize: -1}, true},
 		{Config{RetryDelay: -time.Second}, true},
 	} {
 		if err := tt.cfg.normalized().validate(); (err != nil) != tt.fail {
 			t.Errorf("validate(%+v) err = %v, want fail %v", tt.cfg, err, tt.fail)
 		}
+	}
+	f := newFormatter(t, Config{RingCapacity: 128, SubscriberQueueSize: 32})
+	if f.RingCapacity() != 128 || f.SubscriberQueueSize() != 32 {
+		t.Fatalf("formatter limits = (%d, %d), want (128, 32)", f.RingCapacity(), f.SubscriberQueueSize())
 	}
 }
 

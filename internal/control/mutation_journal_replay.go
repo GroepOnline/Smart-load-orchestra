@@ -16,9 +16,11 @@ var (
 	// Rule put records an immutable revision snapshot (RecordRuleVersion); the
 	// snapshot is idempotent for an identical payload and refuses a different
 	// one, so replaying it is safe and cannot overwrite history.
-	rulePutProjection    = projectionKey{op: "put", kind: domain.KindRule}
-	ruleDeleteProjection = projectionKey{op: "delete", kind: domain.KindRule}
-	jobPutProjection     = projectionKey{op: "put", kind: domain.KindJob}
+	rulePutProjection           = projectionKey{op: "put", kind: domain.KindRule}
+	ruleDeleteProjection        = projectionKey{op: "delete", kind: domain.KindRule}
+	tenantQuotaPutProjection    = projectionKey{op: "put", kind: domain.KindTenantQuota}
+	tenantQuotaDeleteProjection = projectionKey{op: "delete", kind: domain.KindTenantQuota}
+	jobPutProjection            = projectionKey{op: "put", kind: domain.KindJob}
 )
 
 // projectionKey identifies the post-commit effect one journal entry records.
@@ -61,6 +63,12 @@ func projectionPayloadDecodable(journal entityMutationJournal) bool {
 	case ruleDeleteProjection:
 		var prev domain.Rule
 		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
+	case tenantQuotaPutProjection:
+		var next domain.TenantQuota
+		return json.Unmarshal(journal.ResponsePayload, &next) == nil
+	case tenantQuotaDeleteProjection:
+		var prev domain.TenantQuota
+		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
 	case jobPutProjection:
 		var next domain.Job
 		return json.Unmarshal(journal.ResponsePayload, &next) == nil
@@ -75,13 +83,15 @@ func projectionPayloadDecodable(journal entityMutationJournal) bool {
 // effect is owed, so recording one with no way to replay it would claim a
 // recovery guarantee that does not exist.
 var mutationJournalProjections = map[projectionKey]bool{
-	systemPutProjection:    true,
-	systemDeleteProjection: true,
-	budgetPutProjection:    true,
-	leaseDeleteProjection:  true,
-	rulePutProjection:      true,
-	ruleDeleteProjection:   true,
-	jobPutProjection:       true,
+	systemPutProjection:         true,
+	systemDeleteProjection:      true,
+	budgetPutProjection:         true,
+	leaseDeleteProjection:       true,
+	rulePutProjection:           true,
+	ruleDeleteProjection:        true,
+	tenantQuotaPutProjection:    true,
+	tenantQuotaDeleteProjection: true,
+	jobPutProjection:            true,
 }
 
 // requireJournalableMutation fails closed for a kind+op that has no written
@@ -156,6 +166,10 @@ func replayMutationProjection(ctx context.Context, s *Service, journal entityMut
 		return s.replayRulePutJournal(ctx, journal, current)
 	case ruleDeleteProjection:
 		return s.replayRuleDeleteJournal(ctx, journal)
+	case tenantQuotaPutProjection:
+		return s.replayTenantQuotaPutJournal(ctx, journal)
+	case tenantQuotaDeleteProjection:
+		return s.replayTenantQuotaDeleteJournal(ctx, journal)
 	case jobPutProjection:
 		var next domain.Job
 		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {

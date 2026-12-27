@@ -511,16 +511,21 @@ func (f *fakeServer) zrange(args []string) any {
 	return out
 }
 
-// zrangeByScore serves ZRANGE key start stop (BYSCORE|BYLEX) [REV] [LIMIT offset count].
+// zrangeByScore serves ZRANGE key start stop (BYSCORE|BYLEX) [REV] [LIMIT offset count] [WITHSCORES].
 func (f *fakeServer) zrangeByScore(args []string) any {
 	if len(args) < 5 {
 		return errReply("ERR fake: ZRANGE requires BYSCORE or BYLEX")
 	}
 	rev := false
+	withScores := false
 	rest := args[5:]
 	if len(rest) > 0 && strings.EqualFold(rest[0], "REV") {
 		rev = true
 		rest = rest[1:]
+	}
+	if len(rest) > 0 && strings.EqualFold(rest[len(rest)-1], "WITHSCORES") {
+		withScores = true
+		rest = rest[:len(rest)-1]
 	}
 	rangeArgs := []string{args[0], args[1], args[2], args[3]}
 	if rev {
@@ -544,6 +549,15 @@ func (f *fakeServer) zrangeByScore(args []string) any {
 		off, count := int(atoi(rest[1])), int(atoi(rest[2]))
 		out = out[min(off, len(out)):]
 		out = out[:min(count, len(out))]
+	}
+	if withScores {
+		scored := make([]any, 0, len(out)*2)
+		zs := f.zsets[args[1]]
+		for _, item := range out {
+			member, _ := item.(string)
+			scored = append(scored, member, strconv.FormatInt(zs[member], 10))
+		}
+		return scored
 	}
 	return out
 }
