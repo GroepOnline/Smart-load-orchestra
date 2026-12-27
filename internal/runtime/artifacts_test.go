@@ -500,11 +500,14 @@ func TestAttemptRunnerArtifactsNodeWithoutUploaderCompletes(t *testing.T) {
 
 type leaseTTLArtifactNodePlane struct {
 	leaseTTLNodePlane
-	uploadMu    sync.Mutex
-	uploads     map[string][]byte
-	uploadOrder []string
-	logOffsets  []int64
-	uploadHook  func(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body []byte) error
+	initialLeaseTTL time.Duration
+	initialLeaseExp atomic.Int64
+	onRenew         func(renews int)
+	uploadMu        sync.Mutex
+	uploads         map[string][]byte
+	uploadOrder     []string
+	logOffsets      []int64
+	uploadHook      func(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body []byte) error
 }
 
 func newLeaseTTLArtifactNodePlane(attempt Attempt, leaseTTL time.Duration) *leaseTTLArtifactNodePlane {
@@ -515,6 +518,29 @@ func newLeaseTTLArtifactNodePlane(attempt Attempt, leaseTTL time.Duration) *leas
 		},
 		uploads: make(map[string][]byte),
 	}
+}
+
+func (n *leaseTTLArtifactNodePlane) ClaimLease(ctx context.Context, attemptID string) (Attempt, error) {
+	att, err := n.leaseTTLNodePlane.ClaimLease(ctx, attemptID)
+	if err != nil {
+		return Attempt{}, err
+	}
+	if n.initialLeaseTTL > 0 {
+		att.LeaseExpiresAtMs = time.Now().Add(n.initialLeaseTTL).UnixMilli()
+	}
+	n.initialLeaseExp.Store(att.LeaseExpiresAtMs)
+	return att, nil
+}
+
+func (n *leaseTTLArtifactNodePlane) RenewLease(ctx context.Context, attemptID string, fence int64) (Attempt, error) {
+	att, err := n.leaseTTLNodePlane.RenewLease(ctx, attemptID, fence)
+	if err == nil && n.onRenew != nil {
+		n.mu.Lock()
+		count := n.renews
+		n.mu.Unlock()
+		n.onRenew(count)
+	}
+	return att, err
 }
 
 func (n *leaseTTLArtifactNodePlane) AppendLogs(ctx context.Context, attemptID string, fence int64, offset int64, messages []string) error {
@@ -575,10 +601,10 @@ func TestAttemptRunnerSlowArtifactUploadRenewsLeaseAndCompletes(t *testing.T) {
 	policy := RuntimePolicy{
 		HeartbeatIntervalMs:   25,
 		AcceptTTLMs:           300,
-		RunningLeaseTTLMs:     400,
+		RunningLeaseTTLMs:     1500,
 		ReaperIntervalMs:      15,
 		FailoverBudgetMs:      15,
-		SelfFenceMarginMs:     40,
+		SelfFenceMarginMs:     50,
 		OutputDrainTimeoutMs:  100,
 		OfflineLogBufferBytes: 8192,
 		NodeMaxResponseBytes:  65536,
@@ -587,23 +613,59 @@ func TestAttemptRunnerSlowArtifactUploadRenewsLeaseAndCompletes(t *testing.T) {
 		ID:         "att-slow-upload",
 		FenceToken: 11,
 	}, time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond)
+	// Initial claim lease is short (300ms) so upload must span beyond it and rely
+	// on active renewals, while each renewal grants 1500ms (60x heartbeat) so
+	// CPU contention under -coverpkg=./... cannot starve renewals.
+	node.initialLeaseTTL = 300 * time.Millisecond
+
+	renewCh := make(chan int, 128)
+	node.onRenew = func(count int) {
+		select {
+		case renewCh <- count:
+		default:
+		}
+	}
 
 	var renewsAtUploadStart atomic.Int64
 	var renewsAtUploadEnd atomic.Int64
 	var uploadStarted atomic.Bool
-	node.uploadHook = func(ctx context.Context, _ string, _ int64, _ string, _ []byte) error {
+	node.uploadHook = func(ctx context.Context, _ string, _ int64, artifactPath string, _ []byte) error {
+		node.mu.Lock()
+		beforeThisFile := int64(node.renews)
+		node.mu.Unlock()
 		if uploadStarted.CompareAndSwap(false, true) {
-			node.mu.Lock()
-			renewsAtUploadStart.Store(int64(node.renews))
-			node.mu.Unlock()
+			renewsAtUploadStart.Store(beforeThisFile)
 		}
-		// Each file takes 250ms (500ms total > 400ms RunningLeaseTTLMs).
-		timer := time.NewTimer(250 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
+		// Wait deterministically for at least one renewal while this file is in flight.
+		deadline := time.NewTimer(5 * time.Second)
+		defer deadline.Stop()
+		for {
+			node.mu.Lock()
+			current := int64(node.renews)
+			node.mu.Unlock()
+			if current > beforeThisFile {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-deadline.C:
+				return errors.New("timed out waiting for lease renewal during artifact upload")
+			case <-renewCh:
+			}
+		}
+		// On the second file, also ensure upload finishes past the initial claim
+		// lease expiry so the test proves renewals prevented self-fencing.
+		if artifactPath == "b.txt" {
+			if wait := time.Until(time.UnixMilli(node.initialLeaseExp.Load())) + 25*time.Millisecond; wait > 0 {
+				timer := time.NewTimer(wait)
+				defer timer.Stop()
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-timer.C:
+				}
+			}
 		}
 		node.mu.Lock()
 		renewsAtUploadEnd.Store(int64(node.renews))
@@ -905,4 +967,141 @@ printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"
 	if completed == nil || completed.ExitCode != 125 || completed.OutcomeClass == nil || *completed.OutcomeClass != "cancelled" {
 		t.Fatalf("completed = %+v, want exit code 125 with outcome_class=cancelled", completed)
 	}
+}
+
+func TestAttemptRunnerSlowCleanupAfterCompletionDoesNotFireSelfFence(t *testing.T) {
+	policy := RuntimePolicy{
+		HeartbeatIntervalMs:   20,
+		AcceptTTLMs:           100,
+		RunningLeaseTTLMs:     150,
+		ReaperIntervalMs:      15,
+		FailoverBudgetMs:      15,
+		SelfFenceMarginMs:     20,
+		OutputDrainTimeoutMs:  100,
+		OfflineLogBufferBytes: 4096,
+		NodeMaxResponseBytes:  65536,
+	}
+	node := newLeaseTTLArtifactNodePlane(Attempt{
+		ID:         "att-slow-cleanup",
+		FenceToken: 17,
+	}, time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond)
+
+	var cleanupRan atomic.Bool
+	var fenced atomic.Bool
+	prepare := func(_ context.Context, _ Attempt) (PreparedCommand, error) {
+		return PreparedCommand{
+			Argv: []string{"sh", "-c", "printf 'done\\n'"},
+			Cleanup: func() error {
+				cleanupRan.Store(true)
+				// Exceed RunningLeaseTTLMs (150ms) during post-completion cleanup.
+				// Because the attempt has already completed and disarmed its fence,
+				// onFence must never fire during cleanup.
+				time.Sleep(240 * time.Millisecond)
+				return nil
+			},
+		}, nil
+	}
+	runner := newArtifactPolicyRunner(t, node, RunnerConfig{
+		Policy:  policy,
+		Prepare: prepare,
+	}, func(FenceEvent) { fenced.Store(true) })
+
+	code, err := runner.Run(context.Background(), "att-slow-cleanup")
+	if err != nil || code != 0 {
+		t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
+	}
+	if !cleanupRan.Load() {
+		t.Fatal("expected prepared cleanup to execute")
+	}
+	if fenced.Load() {
+		t.Fatal("self-fence fired during post-completion cleanup")
+	}
+}
+
+func TestAttemptRunnerTickLeaseDoesNotResurrectFencedEpoch(t *testing.T) {
+	policy := RuntimePolicy{
+		HeartbeatIntervalMs:   20,
+		AcceptTTLMs:           100,
+		RunningLeaseTTLMs:     150,
+		ReaperIntervalMs:      15,
+		FailoverBudgetMs:      15,
+		SelfFenceMarginMs:     20,
+		OutputDrainTimeoutMs:  100,
+		OfflineLogBufferBytes: 4096,
+		NodeMaxResponseBytes:  65536,
+	}
+	fenceCh, onFence := fenceChan()
+	fence, err := NewSelfFence(policy, realClock{}, onFence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fence.Disarm()
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate RenewLease succeeding right after the fence fires while in flight:
+	// tickLease must observe the fired epoch via SelfFence.Rearm and refuse to
+	// resurrect a fresh epoch.
+	var epoch <-chan struct{}
+	node := &blockingRenewNodePlane{
+		fakeNodePlane: fakeNodePlane{
+			attempt: Attempt{
+				ID:         "att-fence-race",
+				FenceToken: 19,
+			},
+		},
+		onRenew: func() (Attempt, error) {
+			// Force the armed epoch to expire and fire before returning a fresh lease.
+			select {
+			case <-epoch:
+			case <-time.After(2 * time.Second):
+				t.Error("timed out waiting for fence epoch to fire during renew")
+			}
+			return Attempt{
+				ID:               "att-fence-race",
+				FenceToken:       19,
+				LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
+			}, nil
+		},
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Command:        []string{"sh", "-c", "true"},
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	epoch = fence.Arm(time.Now().Add(40 * time.Millisecond).UnixMilli())
+	nextEpoch, _, fenced, _ := runner.tickLease(context.Background(), "att-fence-race", 19, Heartbeat{
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+	}, epoch, 0)
+	if !fenced {
+		t.Fatal("tickLease did not report fenced when epoch fired during RenewLease")
+	}
+	if nextEpoch != epoch {
+		t.Fatal("tickLease resurrected a new fence epoch after fence fired")
+	}
+	if _, _, armed := fence.Deadlines(); armed {
+		t.Fatal("SelfFence remained armed after fenced renewal race")
+	}
+	select {
+	case <-fenceCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected fence callback")
+	}
+}
+
+type blockingRenewNodePlane struct {
+	fakeNodePlane
+	onRenew func() (Attempt, error)
+}
+
+func (n *blockingRenewNodePlane) RenewLease(_ context.Context, _ string, _ int64) (Attempt, error) {
+	return n.onRenew()
 }

@@ -177,9 +177,14 @@ func (r *AttemptRunner) completeCancellationBeforeStart(ctx context.Context, att
 	logStats := r.logbuf.Stats()
 	logComplete := logStats.DroppedBytes == 0 && logStats.DroppedChunks == 0
 	completion := Completion{ExitCode: 125, CompletionID: attemptID + ":cancel", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: ptrBool(logComplete), OutcomeClass: ptrOutcomeClass(domain.OutcomeClassCancelled)}
-	if fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion); fenced {
+	fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion)
+	if r.fence != nil {
+		r.fence.Disarm()
+	}
+	if fenced || fenceFired(fenceEpoch) {
 		return 125, nil
-	} else if errComplete != nil {
+	}
+	if errComplete != nil {
 		return 125, fmt.Errorf("runtime: complete cancellation: %w", errComplete)
 	}
 	return 125, nil
@@ -205,9 +210,14 @@ func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID stri
 	logStats := r.logbuf.Stats()
 	logComplete := logStats.DroppedBytes == 0 && logStats.DroppedChunks == 0 && !errors.Is(err, errCommandOutputCopy)
 	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: ptrBool(logComplete), OutcomeClass: ptrOutcomeClass(outcome)}
-	if fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion); fenced {
+	fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion)
+	if r.fence != nil {
+		r.fence.Disarm()
+	}
+	if fenced || fenceFired(fenceEpoch) {
 		return 125, nil
-	} else if errComplete != nil {
+	}
+	if errComplete != nil {
 		err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
 	}
 	return exitCode, err
@@ -228,6 +238,9 @@ func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID str
 		exitCode = 1
 	}
 	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, fenceToken, result, exitCode, executorDigest, usageStartedAt)
+	if r.fence != nil {
+		r.fence.Disarm()
+	}
 	if leaseConflict(errFlush) || leaseConflict(errComplete) || fenceFired(result.fenceEpoch) {
 		return 125, false, nil
 	}
