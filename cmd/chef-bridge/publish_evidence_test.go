@@ -165,7 +165,13 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"items": []domain.Event{event}})
+		if gotOrder := r.URL.Query().Get("order"); gotOrder != "seq" {
+			t.Errorf("telemetry order=%q, want seq", gotOrder)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"items":           []domain.Event{event},
+			"sequence_cursor": "seq:1",
+		})
 	}))
 	defer telemetry.Close()
 
@@ -212,10 +218,10 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 		t.Fatalf("report=%#v", report)
 	}
 	var cursorState struct {
-		Version  int      `json:"version"`
-		EventIDs []string `json:"processed_event_ids"`
+		Version        int    `json:"version"`
+		SequenceCursor string `json:"sequence_cursor"`
 	}
-	if err := json.Unmarshal([]byte(report.LastCursor), &cursorState); err != nil || cursorState.Version != 1 || len(cursorState.EventIDs) != 1 || cursorState.EventIDs[0] != event.ID {
+	if err := json.Unmarshal([]byte(report.LastCursor), &cursorState); err != nil || cursorState.Version != 2 || cursorState.SequenceCursor != "seq:1" {
 		t.Fatalf("report cursor=%q state=%+v err=%v", report.LastCursor, cursorState, err)
 	}
 	if createBody["name"] != "local/smart-ci" || createBody["external_id"] != "smart-local-ci:v1:job_01ARZ3NDEKTSV4RRFFQ69G5FAV:att_01ARZ3NDEKTSV4RRFFQ69G5FAV" || createBody["conclusion"] != "success" {

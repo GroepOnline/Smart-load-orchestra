@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -257,10 +256,16 @@ func (f *fakeSource) ListEvents(_ context.Context, cursor string) (EventPage, er
 	return page, nil
 }
 
+func (f *fakeSource) ListEventsFiltered(ctx context.Context, query EventQuery) (EventPage, error) {
+	return f.ListEvents(ctx, query.Cursor)
+}
+
+func strPtr(s string) *string { return &s }
+
 func TestProcessBatchSkipsUnpublishableAndAdvancesCursor(t *testing.T) {
 	event := testCompletionEvent()
 	delete(event.Data, "executor_digest")
-	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}}}}
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}, SequenceCursor: strPtr("seq:1")}}}
 	checks := &fakeChecks{}
 	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
 	saved := []string{}
@@ -275,7 +280,7 @@ func TestProcessBatchSkipsUnpublishableAndAdvancesCursor(t *testing.T) {
 		t.Fatalf("result = %#v", result)
 	}
 	state, err := decodeEvidenceCursor(result.LastCursor)
-	if err != nil || len(state.EventIDs) != 1 || state.EventIDs[0] != event.ID {
+	if err != nil || state.Version != 2 || state.SequenceCursor != "seq:1" {
 		t.Fatalf("cursor state=%+v err=%v result=%#v", state, err, result)
 	}
 	if len(saved) != 1 || saved[0] != result.LastCursor {
@@ -291,10 +296,10 @@ func TestProcessBatchUsesServerNextCursor(t *testing.T) {
 	nonCompletion := testCompletionEvent()
 	nonCompletion.ID = "evt_01ARZ3NDEKTSV4RRFFQ69G5FAW"
 	nonCompletion.Type = "job.admitted"
-	next := "evt_cursor_2"
+	next := "seq:1"
 	source := &fakeSource{pages: []EventPage{
-		{Items: []domain.Event{completion}, NextCursor: &next},
-		{Items: []domain.Event{nonCompletion}},
+		{Items: []domain.Event{completion}, NextCursor: &next, SequenceCursor: strPtr("seq:1")},
+		{Items: []domain.Event{nonCompletion}, SequenceCursor: strPtr("seq:2")},
 	}}
 	publisher := newTestPublisher(fakeControl{job: testJob()}, &fakeChecks{})
 	saved := []string{}
@@ -315,14 +320,14 @@ func TestProcessBatchUsesServerNextCursor(t *testing.T) {
 		t.Fatalf("saved cursors = %#v result=%#v", saved, result)
 	}
 	state, err := decodeEvidenceCursor(result.LastCursor)
-	if err != nil || len(state.EventIDs) != 2 || state.EventIDs[0] != completion.ID || state.EventIDs[1] != nonCompletion.ID {
+	if err != nil || state.Version != 2 || state.SequenceCursor != "seq:2" {
 		t.Fatalf("cursor state=%+v err=%v", state, err)
 	}
 }
 
 func TestProcessBatchStopsBeforeCursorOnRemoteFailure(t *testing.T) {
 	event := testCompletionEvent()
-	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}}}}
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}, SequenceCursor: strPtr("seq:1")}}}
 	checks := &fakeChecks{createErr: errors.New("github unavailable")}
 	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
 	saved := []string{}
@@ -343,7 +348,7 @@ func TestProcessBatchStopsBeforeCursorOnRemoteFailure(t *testing.T) {
 
 func TestProcessBatchDoesNotReportUnpersistedCursor(t *testing.T) {
 	event := testCompletionEvent()
-	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}}}}
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}, SequenceCursor: strPtr("seq:1")}}}
 	publisher := newTestPublisher(fakeControl{job: testJob()}, &fakeChecks{})
 	result, err := ProcessBatch(context.Background(), source, publisher, "", 10, func(string) error { return errors.New("disk unavailable") })
 	if err == nil || !result.TerminalError {
@@ -484,8 +489,11 @@ func TestProcessBatchRejectsInvalidInputsAndNonAdvancingCursor(t *testing.T) {
 		t.Fatal("zero max events accepted")
 	}
 	event := testCompletionEvent()
-	next := "evt_0"
-	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}, NextCursor: &next}, {Items: []domain.Event{event}, NextCursor: &next}}}
+	next := "seq:1"
+	source := &fakeSource{pages: []EventPage{
+		{Items: []domain.Event{event}, NextCursor: &next, SequenceCursor: &next},
+		{Items: []domain.Event{event}, NextCursor: &next, SequenceCursor: &next},
+	}}
 	result, err := ProcessBatch(context.Background(), source, publisher, "", 10, save)
 	if err == nil || !result.TerminalError {
 		t.Fatalf("result=%#v err=%v; want non-advancing cursor terminal error", result, err)
@@ -506,7 +514,7 @@ func completionEventWith(id, attemptID string, createdAt time.Time) domain.Event
 	return event
 }
 
-func TestProcessBatchProcessedCursorDoesNotMissLexicographicallyLowerCompletion(t *testing.T) {
+func TestProcessBatchSequenceCursorDoesNotMissLexicographicallyLowerCompletion(t *testing.T) {
 	firstTime := time.Date(2026, 12, 11, 1, 2, 3, 0, time.UTC)
 	secondTime := firstTime.Add(time.Second)
 	highID := "evt_7" + strings.Repeat("Z", 25)
@@ -516,24 +524,25 @@ func TestProcessBatchProcessedCursorDoesNotMissLexicographicallyLowerCompletion(
 	checks := &fakeChecks{}
 	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
 
-	firstSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{first}}}}
+	firstSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{first}, SequenceCursor: strPtr("seq:1")}}}
 	firstResult, err := ProcessBatch(context.Background(), firstSource, publisher, "", 10, func(string) error { return nil })
 	if err != nil || firstResult.Published != 1 {
 		t.Fatalf("first result=%#v err=%v", firstResult, err)
 	}
-	secondSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{second, first}}}}
+	// Second batch resumes incrementally from seq:1 and receives the lower-sorting ID at seq:2.
+	secondSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{second}, SequenceCursor: strPtr("seq:2")}}}
 	secondResult, err := ProcessBatch(context.Background(), secondSource, publisher, firstResult.LastCursor, 10, func(string) error { return nil })
 	if err != nil {
 		t.Fatalf("second ProcessBatch: %v", err)
 	}
-	if len(secondSource.seen) == 0 || secondSource.seen[0] != "" {
-		t.Fatalf("processed-event batch did not rescan from the beginning: cursors=%v", secondSource.seen)
+	if len(secondSource.seen) == 0 || secondSource.seen[0] != "seq:1" {
+		t.Fatalf("sequence batch did not resume from seq:1: cursors=%v", secondSource.seen)
 	}
 	if secondResult.Published != 1 || secondResult.Skipped != 0 {
 		t.Fatalf("second result=%#v", secondResult)
 	}
 	state, err := decodeEvidenceCursor(secondResult.LastCursor)
-	if err != nil || len(state.EventIDs) != 2 || !slices.Contains(state.EventIDs, lowID) || !slices.Contains(state.EventIDs, highID) {
+	if err != nil || state.Version != 2 || state.SequenceCursor != "seq:2" {
 		t.Fatalf("second cursor state=%+v err=%v", state, err)
 	}
 	if len(checks.calls) != 2 {
@@ -548,38 +557,38 @@ func TestProcessBatchSameTimestampBoundaryIsExactAndConverges(t *testing.T) {
 	checks := &fakeChecks{}
 	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
 
-	firstSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{first}}}}
+	firstSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{first}, SequenceCursor: strPtr("seq:1")}}}
 	firstResult, err := ProcessBatch(context.Background(), firstSource, publisher, "", 10, func(string) error { return nil })
 	if err != nil || firstResult.Published != 1 {
 		t.Fatalf("first result=%#v err=%v", firstResult, err)
 	}
-	secondSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{first, second}}}}
+	secondSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{second}, SequenceCursor: strPtr("seq:2")}}}
 	secondResult, err := ProcessBatch(context.Background(), secondSource, publisher, firstResult.LastCursor, 10, func(string) error { return nil })
 	if err != nil || secondResult.Published != 1 {
 		t.Fatalf("same-batch late event was missed: result=%#v err=%v", secondResult, err)
 	}
 	state, err := decodeEvidenceCursor(secondResult.LastCursor)
-	if err != nil || len(state.EventIDs) != 2 {
-		t.Fatalf("processed cursor state=%+v err=%v", state, err)
+	if err != nil || state.Version != 2 || state.SequenceCursor != "seq:2" {
+		t.Fatalf("sequence cursor state=%+v err=%v", state, err)
 	}
-	thirdSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{first, second}}}}
+	thirdSource := &fakeSource{pages: []EventPage{{Items: nil, SequenceCursor: strPtr("seq:2")}}}
 	saved := 0
 	thirdResult, err := ProcessBatch(context.Background(), thirdSource, publisher, secondResult.LastCursor, 10, func(string) error { saved++; return nil })
 	if err != nil || thirdResult.Published != 0 || thirdResult.Skipped != 0 || saved != 0 || len(checks.calls) != 2 {
-		t.Fatalf("clean processed cursor did not converge: result=%#v err=%v saved=%d calls=%d", thirdResult, err, saved, len(checks.calls))
+		t.Fatalf("clean sequence cursor did not converge: result=%#v err=%v saved=%d calls=%d", thirdResult, err, saved, len(checks.calls))
 	}
 }
 
-func TestProcessBatchOverlargeHistoryFailsClosedBeforeMutation(t *testing.T) {
+func TestProcessBatchOversizedServerPageFailsClosedBeforeMutation(t *testing.T) {
 	when := time.Date(2026, 12, 11, 1, 2, 3, 0, time.UTC)
 	first := completionEventWith("evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", "att_01ARZ3NDEKTSV4RRFFQ69G5FAV", when)
 	second := completionEventWith("evt_01ARZ3NDEKTSV4RRFFQ69G5FAW", "att_01ARZ3NDEKTSV4RRFFQ69G5FAW", when.Add(time.Second))
 	checks := &fakeChecks{}
 	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
-	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{first, second}}}}
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{first, second}, SequenceCursor: strPtr("seq:2")}}}
 	result, err := ProcessBatch(context.Background(), source, publisher, "", 1, func(string) error { return nil })
 	if err == nil || !result.TerminalError || len(checks.calls) != 0 {
-		t.Fatalf("overlarge history result=%#v err=%v calls=%d", result, err, len(checks.calls))
+		t.Fatalf("oversized server page result=%#v err=%v calls=%d", result, err, len(checks.calls))
 	}
 }
 
@@ -587,13 +596,14 @@ func TestProcessBatchLegacyEventIDCursorReprocessesConservatively(t *testing.T) 
 	event := testCompletionEvent()
 	checks := &fakeChecks{}
 	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
-	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}}}}
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}, SequenceCursor: strPtr("seq:1")}}}
 	result, err := ProcessBatch(context.Background(), source, publisher, event.ID, 10, func(string) error { return nil })
 	if err != nil || result.Published != 1 || len(source.seen) == 0 || source.seen[0] != "" || len(checks.calls) != 1 {
 		t.Fatalf("legacy cursor migration result=%#v err=%v seen=%v calls=%d", result, err, source.seen, len(checks.calls))
 	}
-	if _, err := decodeEvidenceCursor(result.LastCursor); err != nil {
-		t.Fatalf("legacy migration did not write versioned cursor: %q err=%v", result.LastCursor, err)
+	state, err := decodeEvidenceCursor(result.LastCursor)
+	if err != nil || state.Version != 2 || state.SequenceCursor != "seq:1" {
+		t.Fatalf("legacy migration did not write version 2 cursor: %q state=%+v err=%v", result.LastCursor, state, err)
 	}
 }
 

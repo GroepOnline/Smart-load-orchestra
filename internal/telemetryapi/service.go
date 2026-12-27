@@ -70,8 +70,9 @@ var (
 )
 
 type page[T any] struct {
-	Items []T
-	Next  *string
+	Items          []T
+	Next           *string
+	SequenceCursor *string
 }
 
 func convert[T any](raw json.RawMessage, out *T) error {

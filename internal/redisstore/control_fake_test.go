@@ -90,6 +90,8 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_event_index_backfill_entry":           mirrorControlEventIndexBackfillEntry,
 	"control_event_index_backfill_complete":        mirrorControlEventIndexBackfillComplete,
 	"control_event_filter_index_prune":             mirrorControlEventFilterIndexPrune,
+	"control_event_arrival_backfill_entry":         mirrorControlEventArrivalBackfillEntry,
+	"control_event_arrival_backfill_complete":      mirrorControlEventArrivalBackfillComplete,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -310,6 +312,46 @@ func mirrorControlEventIndexBackfillComplete(f *fakeServer, keys, args []string)
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	const suffix = ":idx-backfill-complete"
+	if !strings.HasSuffix(keys[0], suffix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base := strings.TrimSuffix(keys[0], suffix)
+	if !strings.HasPrefix(base, "{") || !strings.HasSuffix(base, "}") || len(base) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	f.hash(keys[0])["__str__"] = "1"
+	return int64(1), nil
+}
+
+func mirrorControlEventArrivalBackfillEntry(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) != 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[0]
+	if id == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":ent:"+id)
+	if !ok || keys[1] != base+":idx:arrival" || keys[2] != base+":arrival:meta" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, exists := f.db[keys[0]]; !exists {
+		return int64(0), nil
+	}
+	if _, exists := f.zset(keys[1])[id]; exists {
+		return int64(0), nil
+	}
+	seq := atoi(f.hash(keys[2])["seq"]) + 1
+	f.hash(keys[2])["seq"] = strconv.FormatInt(seq, 10)
+	f.zset(keys[1])[id] = seq
+	return int64(1), nil
+}
+
+func mirrorControlEventArrivalBackfillComplete(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	const suffix = ":idx-arrival-backfill-complete"
 	if !strings.HasSuffix(keys[0], suffix) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}

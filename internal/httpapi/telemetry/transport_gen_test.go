@@ -1035,4 +1035,13 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !RuntimeAttemptStateSucceeded.Valid() {
 		t.Errorf("RuntimeAttemptStateSucceeded should be valid")
 	}
+	if ListEventsParamsOrder("m0-invalid").Valid() {
+		t.Errorf("invalid ListEventsParamsOrder should be rejected")
+	}
+	if !Lex.Valid() {
+		t.Errorf("Lex should be valid")
+	}
+	if !Seq.Valid() {
+		t.Errorf("Seq should be valid")
+	}
 }

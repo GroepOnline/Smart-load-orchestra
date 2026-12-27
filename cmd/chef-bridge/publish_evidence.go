@@ -42,7 +42,7 @@ func parsePublishEvidenceOptions(args []string, stderr io.Writer) (publishEviden
 	leaseHolderID := fs.String("lease-holder-id", "", "unique lease holder identity for this projector replica")
 	leaseTTL := fs.Duration("lease-ttl", 0, "worker lease TTL")
 	leaseRenewInterval := fs.Duration("lease-renew-interval", 0, "worker lease renewal interval")
-	maxEvents := fs.Int("max-events", 500, "bounded number of telemetry events to scan")
+	maxEvents := fs.Int("max-events", 500, "maximum number of telemetry events to process per batch")
 	httpTimeout := fs.Duration("http-timeout", 10*time.Second, "bounded outbound HTTP timeout")
 	if code := parseFlags(fs, args); code >= 0 {
 		return publishEvidenceOptions{}, code
@@ -77,7 +77,7 @@ func parsePublishEvidenceOptions(args []string, stderr io.Writer) (publishEviden
 		}
 	}
 	if opts.maxEvents < 1 || opts.maxEvents > 10000 {
-		warn(stderr, "chef-bridge publish-local-evidence: --max-events must be in [1,10000]\n")
+		warn(stderr, "chef-bridge publish-local-evidence: --max-events must be in [1,10000] (per-batch limit)\n")
 		return publishEvidenceOptions{}, 1
 	}
 	if opts.leaseTTL <= 0 || opts.leaseRenewInterval <= 0 || opts.leaseRenewInterval*2 > opts.leaseTTL {

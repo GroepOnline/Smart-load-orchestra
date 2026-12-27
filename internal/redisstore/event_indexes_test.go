@@ -70,6 +70,9 @@ func TestEventSecondaryIndexKeysSameSlotAndValidation(t *testing.T) {
 		jobKey,
 		EventJobNoopIndexKey(),
 		EventSecondaryIndexBackfillCompleteKey(),
+		EventArrivalIndexKey(),
+		EventArrivalMetaKey(),
+		EventArrivalIndexBackfillCompleteKey(),
 	}
 	if err := AssertSameSlot(keys); err != nil {
 		t.Fatalf("event secondary index keys cross slots: %v", err)
@@ -582,5 +585,87 @@ func TestEventArrivalIndexTracksOutOfOrderCreatesAndRemoves(t *testing.T) {
 	}
 	if _, _, err := env.entities.ScanEventArrivals(ctx, 0, 0); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("zero limit err=%v, want ErrBadInput", err)
+	}
+}
+
+func TestBackfillEventArrivalIndexIdempotentAndPreservesExistingSeq(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	idLegacy1 := "evt_01J00000000000000000000021"
+	idLegacy2 := "evt_01J00000000000000000000022"
+	idNew := "evt_01J00000000000000000000020"
+
+	idxKey, err := EntityIndexKey(domain.KindEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{idLegacy1, idLegacy2} {
+		entKey, err := EntitySlotKey(domain.KindEvent, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lifeKey, err := EntityLifecycleKey(domain.KindEvent, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.entities.createEntityDoc(ctx, entKey, idxKey, lifeKey, "", id, makeTestEventPayload(t, id, "attempt.completed", "job_legacy")); err != nil {
+			t.Fatalf("seed legacy event %s: %v", id, err)
+		}
+	}
+	// Create one new event via Create so it already has seq=1 before backfill.
+	if err := env.entities.Create(ctx, domain.KindEvent, makeTestEventPayload(t, idNew, "attempt.completed", "job_new")); err != nil {
+		t.Fatalf("Create(%s): %v", idNew, err)
+	}
+
+	completed, err := env.entities.EventArrivalIndexBackfillCompleted(ctx)
+	if err != nil || completed {
+		t.Fatalf("before backfill completed=(%v, %v), want (false, nil)", completed, err)
+	}
+	if _, err := env.entities.BackfillEventArrivalIndex(ctx, 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("scanLimit=0 err=%v, want ErrBadInput", err)
+	}
+
+	report, err := env.entities.BackfillEventArrivalIndex(ctx, 2)
+	if err != nil {
+		t.Fatalf("BackfillEventArrivalIndex: %v", err)
+	}
+	if report.AlreadyCompleted || report.ScannedEvents != 3 || report.IndexedEvents != 2 {
+		t.Fatalf("unexpected arrival backfill report: %+v", report)
+	}
+	completed, err = env.entities.EventArrivalIndexBackfillCompleted(ctx)
+	if err != nil || !completed {
+		t.Fatalf("after backfill completed=(%v, %v), want (true, nil)", completed, err)
+	}
+
+	entries, err := env.entities.ScanEventArrivalEntries(ctx, 0, 10)
+	if err != nil {
+		t.Fatalf("ScanEventArrivalEntries: %v", err)
+	}
+	want := []EventArrivalEntry{
+		{ID: idNew, Seq: 1},
+		{ID: idLegacy1, Seq: 2},
+		{ID: idLegacy2, Seq: 3},
+	}
+	if !slices.Equal(entries, want) {
+		t.Fatalf("entries=%+v, want %+v", entries, want)
+	}
+
+	// Second call is an idempotent no-op.
+	second, err := env.entities.BackfillEventArrivalIndex(ctx, 2)
+	if err != nil || !second.AlreadyCompleted || second.ScannedEvents != 0 || second.IndexedEvents != 0 {
+		t.Fatalf("second BackfillEventArrivalIndex=(%+v, %v), want AlreadyCompleted", second, err)
+	}
+
+	// Corrupt completion marker fails closed.
+	c, err := env.pin.Cmdable(ctx, EventArrivalIndexBackfillCompleteKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Set(ctx, EventArrivalIndexBackfillCompleteKey(), "bogus", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.EventArrivalIndexBackfillCompleted(ctx); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("corrupt marker err=%v, want ErrBadInput", err)
 	}
 }

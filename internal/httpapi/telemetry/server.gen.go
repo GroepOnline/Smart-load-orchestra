@@ -527,6 +527,24 @@ func (e RuntimeAttemptState) Valid() bool {
 	}
 }
 
+// Defines values for ListEventsParamsOrder.
+const (
+	Lex ListEventsParamsOrder = "lex"
+	Seq ListEventsParamsOrder = "seq"
+)
+
+// Valid indicates whether the value is a known member of the ListEventsParamsOrder enum.
+func (e ListEventsParamsOrder) Valid() bool {
+	switch e {
+	case Lex:
+		return true
+	case Seq:
+		return true
+	default:
+		return false
+	}
+}
+
 // Accepted Asynchronous operation acceptance acknowledgment.
 type Accepted struct {
 	Id    string `json:"id"`
@@ -913,7 +931,13 @@ type ListEventsParams struct {
 
 	// Limit Maximum number of matching events to return in one page (bounded by server page limits).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Order Pagination ordering mode ("lex" for canonical event ID order, "seq" for monotonic server ingestion sequence order).
+	Order *ListEventsParamsOrder `form:"order,omitempty" json:"order,omitempty"`
 }
+
+// ListEventsParamsOrder defines parameters for ListEvents.
+type ListEventsParamsOrder string
 
 // StreamEventsParams defines parameters for StreamEvents.
 type StreamEventsParams struct {
@@ -1408,6 +1432,19 @@ func (siw *ServerInterfaceWrapper) ListEvents(w http.ResponseWriter, r *http.Req
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "order" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "order", r.URL.Query(), &params.Order, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "order"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "order", Err: err})
 		}
 		return
 	}
@@ -2772,8 +2809,9 @@ type ListEventsResponseObject interface {
 }
 
 type ListEvents200JSONResponse struct {
-	Items      []Event `json:"items"`
-	NextCursor *string `json:"next_cursor,omitempty"`
+	Items          []Event `json:"items"`
+	NextCursor     *string `json:"next_cursor,omitempty"`
+	SequenceCursor *string `json:"sequence_cursor,omitempty"`
 }
 
 func (response ListEvents200JSONResponse) VisitListEventsResponse(w http.ResponseWriter) error {
