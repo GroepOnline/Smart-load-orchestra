@@ -56,6 +56,10 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 		if !reflect.DeepEqual(doc.BearerMethodsSupported, wantBearer) {
 			t.Errorf("bearer_methods_supported = %v, want %v", doc.BearerMethodsSupported, wantBearer)
 		}
+		wantDPoPAlgs := []string{"ES256", "EdDSA"}
+		if !reflect.DeepEqual(doc.DPoPSigningAlgValuesSupported, wantDPoPAlgs) {
+			t.Errorf("dpop_signing_alg_values_supported = %v, want %v", doc.DPoPSigningAlgValuesSupported, wantDPoPAlgs)
+		}
 		wantScopes := []string{
 			"control:read",
 			"control:write",
@@ -187,6 +191,9 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 		}
 		if got := rec.Header().Get("Allow"); got != "GET, HEAD, OPTIONS" {
 			t.Fatalf("Allow = %q, want GET, HEAD, OPTIONS", got)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Headers"); got != "Accept, Authorization, DPoP" {
+			t.Fatalf("Access-Control-Allow-Headers = %q, want Accept, Authorization, DPoP", got)
 		}
 	})
 

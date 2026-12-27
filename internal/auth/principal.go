@@ -25,6 +25,8 @@ type Principal struct {
 	Audience []string
 	// Scopes is the token's granted scopes (empty for plane-2 node JWTs).
 	Scopes []string
+	// ConfirmationJKT is the RFC 7800/9449 cnf.jkt JWK thumbprint binding, when present.
+	ConfirmationJKT string
 	// Method records which mechanism established this principal.
 	Method Method
 	// ExpiresAt is the token's expiry instant, when known.

@@ -53,6 +53,8 @@ type NodeAuthenticator struct {
 	// Subject extracts the path-bound subject, e.g. PathValueSubject("sysId").
 	// Nil means no subject binding.
 	Subject SubjectExtractor
+	// DPoP optionally verifies RFC 9449 DPoP proofs when tokens carry cnf.jkt.
+	DPoP *DPoPVerifier
 }
 
 // NewNodeAuthenticator validates the authenticator configuration.
@@ -87,20 +89,101 @@ func (a *NodeAuthenticator) Authenticate(ctx context.Context, r *http.Request, t
 		return nil, err
 	}
 	p.Method = MethodNodeJWT
+	if err := verifyRequestDPoP(r, token, p, a.DPoP); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
-// bearerToken extracts the RFC 6750 bearer credential from Authorization.
-func bearerToken(r *http.Request) (string, error) {
-	header := r.Header.Get("Authorization")
-	if header == "" {
-		return "", ErrMissingToken
+const (
+	authSchemeBearer = "Bearer"
+	authSchemeDPoP   = "DPoP"
+)
+
+type authCredential struct {
+	scheme    string
+	token     string
+	dpopProof string
+}
+
+// extractAuthCredential parses RFC 6750 Bearer or RFC 9449 DPoP credentials
+// from Authorization and validates the optional/required single DPoP header.
+func extractAuthCredential(r *http.Request) (authCredential, error) {
+	authValues := r.Header.Values("Authorization")
+	if len(authValues) == 0 || (len(authValues) == 1 && authValues[0] == "") {
+		return authCredential{}, ErrMissingToken
 	}
-	scheme, token, found := strings.Cut(header, " ")
-	if !found || !strings.EqualFold(scheme, "Bearer") || token == "" || strings.ContainsAny(token, " \t") {
-		return "", ErrMalformedToken
+	if len(authValues) > 1 {
+		return authCredential{}, ErrMalformedToken
 	}
-	return token, nil
+	scheme, token, found := strings.Cut(authValues[0], " ")
+	if !found || token == "" || strings.ContainsAny(token, " \t") {
+		return authCredential{}, ErrMalformedToken
+	}
+	dpopValues := r.Header.Values("DPoP")
+	if len(dpopValues) > 1 {
+		return authCredential{}, ErrDuplicateDPoPProof
+	}
+	switch {
+	case strings.EqualFold(scheme, authSchemeBearer):
+		return authCredential{scheme: authSchemeBearer, token: token}, nil
+	case strings.EqualFold(scheme, authSchemeDPoP):
+		if len(dpopValues) == 0 {
+			return authCredential{}, ErrMissingDPoPProof
+		}
+		proof := strings.TrimSpace(dpopValues[0])
+		if proof == "" {
+			return authCredential{}, ErrMissingDPoPProof
+		}
+		if strings.ContainsAny(proof, " \t\r\n,") {
+			return authCredential{}, ErrInvalidDPoPProof
+		}
+		return authCredential{scheme: authSchemeDPoP, token: token, dpopProof: proof}, nil
+	default:
+		return authCredential{}, ErrMalformedToken
+	}
+}
+
+// verifyRequestDPoP enforces strict scheme parity between Authorization and
+// Principal.ConfirmationJKT and validates the DPoP proof when present.
+func verifyRequestDPoP(r *http.Request, token string, principal *Principal, verifier *DPoPVerifier) error {
+	if r == nil {
+		if principal != nil && principal.ConfirmationJKT != "" {
+			return ErrDPoPRequired
+		}
+		return nil
+	}
+	if len(r.Header.Values("Authorization")) == 0 {
+		if principal != nil && principal.ConfirmationJKT != "" {
+			return ErrDPoPRequired
+		}
+		return nil
+	}
+	cred, err := extractAuthCredential(r)
+	if err != nil {
+		return err
+	}
+	if err := enforceSchemeParity(cred.scheme, principal); err != nil {
+		return err
+	}
+	if cred.scheme != authSchemeDPoP {
+		return nil
+	}
+	if verifier == nil {
+		return fmt.Errorf("%w: DPoP verifier is not configured", ErrInvalidDPoPProof)
+	}
+	return verifier.VerifyProof(r, cred.dpopProof, token, principal.ConfirmationJKT)
+}
+
+func enforceSchemeParity(scheme string, principal *Principal) error {
+	bound := principal != nil && principal.ConfirmationJKT != ""
+	if scheme == authSchemeBearer && bound {
+		return ErrDPoPRequired
+	}
+	if scheme == authSchemeDPoP && !bound {
+		return ErrDPoPUnboundToken
+	}
+	return nil
 }
 
 // writeProblem renders a problem+json rejection without leaking wrapped
@@ -112,6 +195,9 @@ func writeProblem(w http.ResponseWriter, err error) {
 	for _, sentinel := range []error{
 		ErrMissingToken, ErrMalformedToken, ErrTokenExpired,
 		ErrTokenTTLExceeded, ErrSubjectMismatch, ErrTokenInactive,
+		ErrTokenRevoked, ErrMissingDPoPProof, ErrDuplicateDPoPProof,
+		ErrInvalidDPoPProof, ErrDPoPProofReplayed, ErrDPoPBindingMismatch,
+		ErrDPoPRequired, ErrDPoPUnboundToken,
 		ErrJWKSUnavailable, ErrIntrospectionUnavailable, ErrToken,
 	} {
 		if errors.Is(err, sentinel) {
@@ -120,7 +206,9 @@ func writeProblem(w http.ResponseWriter, err error) {
 		}
 	}
 	if status == http.StatusUnauthorized {
-		w.Header().Set("WWW-Authenticate", "Bearer"+BearerChallenge(err))
+		for _, challenge := range WWWAuthenticateChallenges(err) {
+			w.Header().Add("WWW-Authenticate", challenge)
+		}
 	}
 	problem.Write(w, problem.Problem{
 		Title:  http.StatusText(status),
@@ -130,20 +218,24 @@ func writeProblem(w http.ResponseWriter, err error) {
 	})
 }
 
-// RequireAuthentication wraps next with plane-aware bearer authentication:
-// it extracts the token, delegates verification to the mounted plane's
-// Authenticator, attaches the resulting Principal to the request context,
-// and answers unauthenticated or mismatched requests with problem+json
-// (401 / 403 / 503).
+// RequireAuthentication wraps next with plane-aware Bearer and DPoP
+// authentication: it extracts the credential, delegates verification to the
+// mounted plane's Authenticator, enforces scheme parity, attaches the resulting
+// Principal to the request context, and answers unauthenticated or mismatched
+// requests with problem+json (401 / 403 / 503).
 func RequireAuthentication(a Authenticator, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, err := bearerToken(r)
+		cred, err := extractAuthCredential(r)
 		if err != nil {
 			writeProblem(w, err)
 			return
 		}
-		principal, err := a.Authenticate(r.Context(), r, token)
+		principal, err := a.Authenticate(r.Context(), r, cred.token)
 		if err != nil {
+			writeProblem(w, err)
+			return
+		}
+		if err := enforceSchemeParity(cred.scheme, principal); err != nil {
 			writeProblem(w, err)
 			return
 		}

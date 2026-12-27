@@ -181,18 +181,23 @@ func (i *Introspector) buildRequest(ctx context.Context, token string) (*http.Re
 	return req, nil
 }
 
+type introspectionConfirmation struct {
+	JKT *string `json:"jkt"`
+}
+
 // introspectionResponse mirrors the RFC 7662 response members this plane
 // consumes. Unknown members are ignored.
 type introspectionResponse struct {
-	Active   bool   `json:"active"`
-	Sub      string `json:"sub"`
-	Scope    string `json:"scope"`
-	ClientID string `json:"client_id"`
-	Username string `json:"username"`
-	JTI      string `json:"jti"`
-	SID      string `json:"sid"`
-	Exp      int64  `json:"exp"`
-	Aud      any    `json:"aud"`
+	Active   bool                       `json:"active"`
+	Sub      string                     `json:"sub"`
+	Scope    string                     `json:"scope"`
+	ClientID string                     `json:"client_id"`
+	Username string                     `json:"username"`
+	JTI      string                     `json:"jti"`
+	SID      string                     `json:"sid"`
+	Exp      int64                      `json:"exp"`
+	Aud      any                        `json:"aud"`
+	Cnf      *introspectionConfirmation `json:"cnf"`
 }
 
 // Introspect asks the endpoint whether token is active. Transport errors,
@@ -259,13 +264,29 @@ func (i *Introspector) principalFromIntrospection(parsed introspectionResponse, 
 	if i.isRevoked(extraDenylist, subject, parsed.JTI, parsed.SID) {
 		return nil, fmt.Errorf("%w: token or subject revoked", ErrTokenRevoked)
 	}
+	jkt, err := introspectionConfirmationJKT(parsed.Cnf)
+	if err != nil {
+		return nil, err
+	}
 	return &Principal{
-		Subject:   subject,
-		Scopes:    strings.Fields(parsed.Scope),
-		Audience:  aud,
-		Method:    MethodIntrospection,
-		ExpiresAt: expiresAt,
+		Subject:         subject,
+		Scopes:          strings.Fields(parsed.Scope),
+		Audience:        aud,
+		ConfirmationJKT: jkt,
+		Method:          MethodIntrospection,
+		ExpiresAt:       expiresAt,
 	}, nil
+}
+
+func introspectionConfirmationJKT(cnf *introspectionConfirmation) (string, error) {
+	if cnf == nil || cnf.JKT == nil {
+		return "", nil
+	}
+	trimmed := strings.TrimSpace(*cnf.JKT)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", fmt.Errorf("%w: invalid introspection cnf.jkt claim", ErrToken)
+	}
+	return trimmed, nil
 }
 
 func (i *Introspector) isRevoked(extraDenylist *RevocationDenylist, subject, jti, sid string) bool {
@@ -327,6 +348,17 @@ func responseAud(v any) []string {
 	}
 }
 
+// IntrospectingOption configures optional behavior on IntrospectingAuthenticator.
+type IntrospectingOption func(*IntrospectingAuthenticator)
+
+// WithDPoPVerifier attaches an RFC 9449 DPoP proof verifier to an
+// IntrospectingAuthenticator.
+func WithDPoPVerifier(v *DPoPVerifier) IntrospectingOption {
+	return func(a *IntrospectingAuthenticator) {
+		a.dpop = v
+	}
+}
+
 // IntrospectingAuthenticator authenticates planes 1 and 3: the configured
 // introspection endpoint is authoritative when reachable, mutating requests
 // fail closed (503) when it is not, and read-only requests may still be
@@ -334,19 +366,37 @@ func responseAud(v any) []string {
 type IntrospectingAuthenticator struct {
 	intro *Introspector
 	local *Verifier
+	dpop  *DPoPVerifier
 }
 
 // NewIntrospectingAuthenticator requires at least one working mechanism:
 // a configured introspection endpoint, a local JWT verifier, or both.
-func NewIntrospectingAuthenticator(intro *Introspector, local *Verifier) (*IntrospectingAuthenticator, error) {
+func NewIntrospectingAuthenticator(intro *Introspector, local *Verifier, opts ...IntrospectingOption) (*IntrospectingAuthenticator, error) {
 	if intro == nil && local == nil {
 		return nil, fmt.Errorf("auth: introspection or local JWT verification is required")
 	}
-	return &IntrospectingAuthenticator{intro: intro, local: local}, nil
+	a := &IntrospectingAuthenticator{intro: intro, local: local}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(a)
+		}
+	}
+	return a, nil
 }
 
 // Authenticate implements Authenticator.
 func (a *IntrospectingAuthenticator) Authenticate(ctx context.Context, r *http.Request, token string) (*Principal, error) {
+	p, err := a.authenticateToken(ctx, r, token)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyRequestDPoP(r, token, p, a.dpop); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (a *IntrospectingAuthenticator) authenticateToken(ctx context.Context, r *http.Request, token string) (*Principal, error) {
 	var introDenylist *RevocationDenylist
 	if a.intro != nil {
 		introDenylist = a.intro.cfg.Denylist

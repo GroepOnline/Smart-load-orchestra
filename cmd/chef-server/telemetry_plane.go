@@ -20,7 +20,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
-func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist) (http.Handler, io.Closer, error) {
+func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayCaches ...*auth.DPoPReplayCache) (http.Handler, io.Closer, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, nil, err
@@ -28,7 +28,7 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 	if pin == nil {
 		return nil, nil, fmt.Errorf("telemetry plane requires a Valkey durability pin")
 	}
-	authenticator, err := controlAuthenticator(cfg, denylist)
+	authenticator, err := controlAuthenticator(cfg, denylist, replayCaches...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -296,6 +296,24 @@ func validateControlPlaneSecrets(cfg controlPlaneFile) error {
 		trimmed := strings.TrimSpace(compat)
 		if trimmed == "" || strings.Contains(trimmed, "*") {
 			return fmt.Errorf("control plane config auth.compatibility_audiences entries must be non-empty non-wildcard audiences")
+		}
+	}
+	return validateControlPlaneDPoP(cfg)
+}
+
+func validateControlPlaneDPoP(cfg controlPlaneFile) error {
+	if cfg.Auth.DPoPClockSkewMS < 1 {
+		return fmt.Errorf("control plane config auth.dpop_clock_skew_ms must be positive")
+	}
+	if cfg.Auth.DPoPReplayTTLMS < 1 {
+		return fmt.Errorf("control plane config auth.dpop_replay_ttl_ms must be positive")
+	}
+	if cfg.Auth.DPoPReplayMaxEntries < 1 {
+		return fmt.Errorf("control plane config auth.dpop_replay_max_entries must be positive")
+	}
+	if baseURL := strings.TrimSpace(cfg.Auth.DPoPPublicBaseURL); baseURL != "" {
+		if _, err := auth.NormalizeDPoPHTU(baseURL); err != nil {
+			return fmt.Errorf("control plane config auth.dpop_public_base_url: %w", err)
 		}
 	}
 	return nil

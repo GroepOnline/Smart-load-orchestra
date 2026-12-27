@@ -207,6 +207,26 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 	})); err == nil {
 		t.Fatal("zero workflow concurrency migration retry accepted")
 	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["auth"].(map[string]any)["dpop_clock_skew_ms"] = 0
+	})); err == nil {
+		t.Fatal("zero auth.dpop_clock_skew_ms accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["auth"].(map[string]any)["dpop_replay_ttl_ms"] = 0
+	})); err == nil {
+		t.Fatal("zero auth.dpop_replay_ttl_ms accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["auth"].(map[string]any)["dpop_replay_max_entries"] = 0
+	})); err == nil {
+		t.Fatal("zero auth.dpop_replay_max_entries accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["auth"].(map[string]any)["dpop_public_base_url"] = "ftp://invalid.example"
+	})); err == nil {
+		t.Fatal("invalid auth.dpop_public_base_url accepted")
+	}
 }
 
 func TestControlPlaneConfigJobCancellationMaxAttemptsCompat(t *testing.T) {
