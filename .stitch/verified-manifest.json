@@ -5,22 +5,45 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "1a2cd84dc4dc03cdb3b73f9efd978ab5f99390a5",
-  "base_tree_sha": "66e7e4412d884cd7ce3d31a5eaf9adc8799ae866",
-  "diff_digest_sha256": "d028e664b2645998fa0c7ac5b2b5827293361d5289dce69193716f213e5cb490",
+  "base_sha": "28bdd1cd0c95a22c87830df6c71cf3302b9d515f",
+  "base_tree_sha": "cf5d3074485947a8b8c109b5adecd8d1dc0919f4",
+  "diff_digest_sha256": "066ee67c6e9bdb9b62e5bd485c3d0c7b84e7672b7223c637d01fa2d284125cb1",
   "checks": [
-    "verify-gate"
+    "domain-proof",
+    "go-build",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-lint",
+    "verify-openapi",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/runtime/cleanup_test.go",
+      "path": ".github/workflows/hygiene.yml",
       "status": "M",
-      "sha256": "31fc400b107da7b61386764f350b69e90537d0c519652b6f148a26885a060ac7"
+      "sha256": "9780fc88c4f5558175c7ba5c6b193a91fedaf713b8a565bfc4ea19c2357eaa6e"
     },
     {
-      "path": "internal/runtime/materialize_test.go",
+      "path": "GNUmakefile",
       "status": "M",
-      "sha256": "755d963bb1c41b1258762412c583322fe4b74ac07869eeeaba774cffede015ab"
+      "sha256": "ed8f77bdb4cf7f23c7a3b93c37813f0676c7ca293f69a01762e5a4a9515411f5"
+    },
+    {
+      "path": "configs/sentinel-workflow-trust.json",
+      "status": "M",
+      "sha256": "69e60ebf053d11618bdb9a677abd7fffd141c929feba8f3bcc1e7de33b6d279c"
+    },
+    {
+      "path": "go.mod",
+      "status": "M",
+      "sha256": "e0d84cd495ea2f1b79b97f675fb086bf918429bb56548a5a873459ebeb6071e9"
+    },
+    {
+      "path": "tools/cmd/slo-tool/workflow_contract_test.go",
+      "status": "M",
+      "sha256": "a4bc31adfdfb7d156fca5d8b38af028e4fb2b64b6171ce9e88680d4c86b4d1d7"
     }
   ],
   "proof_artifacts": [
