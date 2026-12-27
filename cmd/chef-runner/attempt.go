@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
-	"github.com/coder/websocket"
 	"io"
 	"os"
 	"os/signal"
@@ -215,7 +214,7 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 			report(stderr, "chef-runner: discover attempt: %v\n", err)
 			return 1
 		}
-		_ = conn.Close(websocket.StatusNormalClosure, "attempt discovered")
+		runtime.CloseWebSocketBounded(ctx, conn, "attempt discovered")
 	}
 	code, err := runner.Run(ctx, attemptID)
 	if err != nil {
