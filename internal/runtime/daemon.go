@@ -164,14 +164,26 @@ func waitBackoff(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-func offerCloseReason(shuttingDown bool, err error) string {
-	if shuttingDown {
-		return "shutting down"
+// CloseWebSocketBounded closes conn with a normal close frame, but returns as
+// soon as ctx is done so a peer that never reads or replies cannot stall
+// shutdown for coder/websocket's fixed 5-second close handshake timeout.
+func CloseWebSocketBounded(ctx context.Context, conn *websocket.Conn, reason string) {
+	if conn == nil {
+		return
 	}
-	if err != nil {
-		return "offer channel closed"
+	if ctx.Err() != nil {
+		_ = conn.CloseNow()
+		return
 	}
-	return "attempt claimed"
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = conn.Close(websocket.StatusNormalClosure, reason)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // awaitOffer runs the idle heartbeat loop while maintaining the offer channel
@@ -213,7 +225,12 @@ func (d *Daemon) awaitOffer(intakeCtx, attemptCtx context.Context, backoff time.
 
 		attemptID, err := WaitOffer(waitCtx, conn)
 		shuttingDown := intakeCtx.Err() != nil || attemptCtx.Err() != nil
-		_ = conn.Close(websocket.StatusNormalClosure, offerCloseReason(shuttingDown, err))
+		if shuttingDown || err != nil {
+			_ = conn.CloseNow()
+		} else {
+			CloseWebSocketBounded(waitCtx, conn, "attempt claimed")
+			shuttingDown = intakeCtx.Err() != nil || attemptCtx.Err() != nil
+		}
 		if shuttingDown {
 			return "", backoff, false
 		}
