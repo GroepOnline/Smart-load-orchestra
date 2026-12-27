@@ -253,43 +253,59 @@ type ToolchainRequirementInput struct {
 }
 
 func validToolchainVersionPart(part string) bool {
-	if part == "" || len(part) > 4 || (len(part) > 1 && part[0] == '0') {
+	if len(part) == 0 || len(part) > 4 || (len(part) > 1 && part[0] == '0') {
 		return false
 	}
-	for _, char := range part {
-		if char < '0' || char > '9' {
+	for i := 0; i < len(part); i++ {
+		if part[i] < '0' || part[i] > '9' {
 			return false
 		}
 	}
 	return true
 }
 
-func validToolchainVersionShape(value string, exact bool) bool {
-	parts := strings.Split(value, ".")
-	if exact && len(parts) != 3 {
-		return false
-	}
-	if len(parts) < 1 || len(parts) > 3 {
-		return false
-	}
-	for _, part := range parts {
-		if !validToolchainVersionPart(part) {
-			return false
+func parseToolchainVersion(value string, exact bool) ([3]string, int, bool) {
+	var parts [3]string
+	rest := value
+	count := 0
+	for {
+		if count == 3 {
+			return [3]string{}, 0, false
 		}
+		dot := strings.IndexByte(rest, '.')
+		part := rest
+		if dot >= 0 {
+			part = rest[:dot]
+		}
+		if !validToolchainVersionPart(part) {
+			return [3]string{}, 0, false
+		}
+		parts[count] = part
+		count++
+		if dot < 0 {
+			break
+		}
+		rest = rest[dot+1:]
 	}
-	return true
+	if exact && count != 3 {
+		return [3]string{}, 0, false
+	}
+	return parts, count, true
 }
 
 // ToolchainVersionSatisfies matches an exact system version against the exact
 // numeric prefix forms accepted by the portable setup-action subset.
 func ToolchainVersionSatisfies(spec, version string) bool {
-	if !validToolchainVersionShape(spec, false) || !validToolchainVersionShape(version, true) {
+	specParts, specCount, ok := parseToolchainVersion(spec, false)
+	if !ok {
 		return false
 	}
-	specParts := strings.Split(spec, ".")
-	versionParts := strings.Split(version, ".")
-	for index := range specParts {
-		if specParts[index] != versionParts[index] {
+	versionParts, _, ok := parseToolchainVersion(version, true)
+	if !ok {
+		return false
+	}
+	for i := 0; i < specCount; i++ {
+		if specParts[i] != versionParts[i] {
 			return false
 		}
 	}
