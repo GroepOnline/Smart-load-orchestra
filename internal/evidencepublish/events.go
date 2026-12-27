@@ -247,12 +247,10 @@ func fetchSequenceEventPage(
 			return page, nil
 		}
 		nextLimit, adapted := adaptEventPageLimit(err, limit)
-		if !adapted {
+		if !adapted || nextLimit <= 0 {
 			return page, err
 		}
-		if nextLimit > 0 {
-			*knownMaxLimit = nextLimit
-		}
+		*knownMaxLimit = nextLimit
 		limit = nextLimit
 	}
 }
@@ -306,7 +304,6 @@ func listSequenceEventBatch(ctx context.Context, source EventSource, startCursor
 	}
 	currentSeq := int64(0)
 	cursor := ""
-	lastSeqCursor := "seq:0"
 	if startCursor != "" {
 		parsed, err := parseSequenceCursor(startCursor)
 		if err != nil {
@@ -314,7 +311,6 @@ func listSequenceEventBatch(ctx context.Context, source EventSource, startCursor
 		}
 		currentSeq = parsed
 		cursor = startCursor
-		lastSeqCursor = startCursor
 	}
 	events := []domain.Event{}
 	seenIDs := map[string]bool{}
@@ -331,15 +327,14 @@ func listSequenceEventBatch(ctx context.Context, source EventSource, startCursor
 			return nil, "", err
 		}
 		currentSeq = pageSeq
-		lastSeqCursor = seqCursor
 		events = append(events, page.Items...)
 		if len(events) == maxEvents || !hasNext {
-			return events, lastSeqCursor, nil
+			return events, seqCursor, nil
 		}
 		if len(page.Items) == 0 {
 			emptyPages++
 			if emptyPages >= maxEvents {
-				return events, lastSeqCursor, nil
+				return events, seqCursor, nil
 			}
 		}
 		cursor = *page.NextCursor

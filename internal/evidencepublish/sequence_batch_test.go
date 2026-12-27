@@ -3,7 +3,9 @@ package evidencepublish
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -291,5 +293,47 @@ func TestProcessBatchFailsClosedOnInvalidOrRegressingSequenceCursors(t *testing.
 				t.Fatalf("case %s: res=%+v err=%v, want fail-closed TerminalError", tc.name, res, err)
 			}
 		})
+	}
+}
+
+type badRequestWithoutMaxSource struct {
+	queries []EventQuery
+	events  []domain.Event
+}
+
+func (b *badRequestWithoutMaxSource) ListEvents(context.Context, string) (EventPage, error) {
+	return EventPage{}, fmt.Errorf("unexpected lex ListEvents call")
+}
+
+func (b *badRequestWithoutMaxSource) ListEventsFiltered(_ context.Context, query EventQuery) (EventPage, error) {
+	b.queries = append(b.queries, query)
+	if query.Limit > 0 {
+		return EventPage{}, &StatusError{
+			Status: http.StatusBadRequest,
+			Body:   `{"detail":"bad request without usable page limit"}`,
+		}
+	}
+	// Simulate server default page size larger than caller's remaining bound when limit is omitted.
+	seqCur := fmt.Sprintf("seq:%d", len(b.events))
+	return EventPage{Items: b.events, SequenceCursor: &seqCur}, nil
+}
+
+func TestListSequenceEventBatchDoesNotRetryUnboundedOn400WithoutServerMax(t *testing.T) {
+	baseTime := time.Date(2026, 12, 25, 2, 0, 0, 0, time.UTC)
+	ev1 := completionEventWith("evt_01ARZ3NDEKTSV4RRFFQ69G5FA1", "att_01ARZ3NDEKTSV4RRFFQ69G5FA1", baseTime)
+	ev2 := completionEventWith("evt_01ARZ3NDEKTSV4RRFFQ69G5FA2", "att_01ARZ3NDEKTSV4RRFFQ69G5FA2", baseTime.Add(time.Second))
+	ev3 := completionEventWith("evt_01ARZ3NDEKTSV4RRFFQ69G5FA3", "att_01ARZ3NDEKTSV4RRFFQ69G5FA3", baseTime.Add(2*time.Second))
+
+	src := &badRequestWithoutMaxSource{events: []domain.Event{ev1, ev2, ev3}}
+	_, _, err := listSequenceEventBatch(context.Background(), src, "", CompletionEventType, 2)
+	if err == nil {
+		t.Fatal("expected 400 StatusError, got nil")
+	}
+	var statusErr *StatusError
+	if !errors.As(err, &statusErr) || statusErr.Status != http.StatusBadRequest {
+		t.Fatalf("err=%v, want *StatusError(400) rather than batch-bound failure from unbounded retry", err)
+	}
+	if len(src.queries) != 1 || src.queries[0].Limit != 2 {
+		t.Fatalf("queries=%+v, want single bounded query with Limit=2 (no unbounded retry with Limit=0)", src.queries)
 	}
 }
