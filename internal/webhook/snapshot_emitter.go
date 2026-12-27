@@ -64,6 +64,8 @@ type SnapshotEmitterConfig struct {
 
 // SnapshotPushResult summarizes one signed snapshot push operation.
 type SnapshotPushResult struct {
+	// MessageID identifies the signed logical delivery across transport attempts.
+	MessageID  string
 	OK         bool
 	Skipped    bool
 	StatusCode int
@@ -321,13 +323,14 @@ func (e *SnapshotEmitter) deliverAttempt(
 
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return SnapshotPushResult{SequenceID: seqID, Err: err}, ctx.Err() == nil, 0
+		retryable := ctx.Err() == nil && !errors.Is(err, ErrInvalidEndpoint) && !errors.Is(err, ErrBlockedAddress)
+		return SnapshotPushResult{MessageID: msgID, SequenceID: seqID, Err: err}, retryable, 0
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, deadLetterSnippetBytes))
 	_ = resp.Body.Close()
 
 	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
-		return SnapshotPushResult{OK: true, StatusCode: resp.StatusCode, SequenceID: seqID}, false, 0
+		return SnapshotPushResult{MessageID: msgID, OK: true, StatusCode: resp.StatusCode, SequenceID: seqID}, false, 0
 	}
 	retryable := isRetryableSnapshotStatus(resp.StatusCode)
 	var retryAfter time.Duration
@@ -336,6 +339,7 @@ func (e *SnapshotEmitter) deliverAttempt(
 	}
 	err = fmt.Errorf("%w: HTTP %d", ErrSnapshotPushRejected, resp.StatusCode)
 	return SnapshotPushResult{
+		MessageID:  msgID,
 		StatusCode: resp.StatusCode,
 		SequenceID: seqID,
 		Err:        err,
