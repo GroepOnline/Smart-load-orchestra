@@ -27,14 +27,17 @@ func acquireWorkspaceLock(workspace string) (*workspaceLock, error) {
 }
 
 func tryLockOrphanWorkspace(workspace string) (*workspaceLock, bool) {
-	root, err := os.OpenRoot(workspace)
-	if err != nil {
+	root, rootDirInfo, ok := openOrphanWorkspaceRoot(workspace)
+	if !ok {
 		return nil, false
 	}
 	defer func() { _ = root.Close() }()
 
 	info, err := root.Lstat(workspaceLockFileName)
 	if err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	if !verifyLockedOrphanWorkspace(workspace, root, rootDirInfo, info) {
 		return nil, false
 	}
 	return &workspaceLock{}, true
