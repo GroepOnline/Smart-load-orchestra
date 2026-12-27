@@ -26,6 +26,7 @@ import (
 
 func TestRunNextSIGTERMStopsOfferWait(t *testing.T) {
 	connectedCh := make(chan struct{}, 1)
+	stopServer := make(chan struct{})
 	var claimed atomic.Bool
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,12 +40,18 @@ func TestRunNextSIGTERMStopsOfferWait(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer func() { _ = conn.Close(websocket.StatusNormalClosure, "done") }()
+			// Intentionally do not read or acknowledge client close frames so
+			// this test verifies --run-next tears down immediately with CloseNow
+			// instead of stalling for coder/websocket's 5s close handshake timeout.
+			defer func() { _ = conn.CloseNow() }()
 			select {
 			case connectedCh <- struct{}{}:
 			default:
 			}
-			<-r.Context().Done()
+			select {
+			case <-r.Context().Done():
+			case <-stopServer:
+			}
 		case strings.HasSuffix(r.URL.Path, "/leases/claim"):
 			claimed.Store(true)
 			w.WriteHeader(500)
@@ -53,6 +60,7 @@ func TestRunNextSIGTERMStopsOfferWait(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	defer close(stopServer)
 
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(tokenFile, []byte("test-token"), 0o600); err != nil {
@@ -82,7 +90,7 @@ func TestRunNextSIGTERMStopsOfferWait(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("code=%d out=%q err=%q; want 1 on SIGTERM during offer wait", code, out.String(), errOut.String())
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(2 * time.Second):
 		t.Fatalf("timed out waiting for --run-next to cancel on SIGTERM; stderr=%q", errOut.String())
 	}
 

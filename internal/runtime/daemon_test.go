@@ -597,21 +597,6 @@ func TestDaemonGracefulDrainAndFastAbort(t *testing.T) {
 	})
 }
 
-func TestOfferCloseReason(t *testing.T) {
-	if got := offerCloseReason(true, nil); got != "shutting down" {
-		t.Fatalf("shuttingDown+nil err = %q, want %q", got, "shutting down")
-	}
-	if got := offerCloseReason(true, context.Canceled); got != "shutting down" {
-		t.Fatalf("shuttingDown+err = %q, want %q", got, "shutting down")
-	}
-	if got := offerCloseReason(false, errors.New("eof")); got != "offer channel closed" {
-		t.Fatalf("err = %q, want %q", got, "offer channel closed")
-	}
-	if got := offerCloseReason(false, nil); got != "attempt claimed" {
-		t.Fatalf("ok = %q, want %q", got, "attempt claimed")
-	}
-}
-
 func TestDaemonContinuesAfterNonFatalAttemptFailure(t *testing.T) {
 	ds, srv := newDaemonTestServer(t, 2)
 	completedCh := make(chan string, 2)
@@ -680,5 +665,206 @@ func TestDaemonContinuesAfterNonFatalAttemptFailure(t *testing.T) {
 	}
 	if second.AttemptID != "att_pass" || second.ExitCode != 0 || !second.OK {
 		t.Fatalf("second = %+v", second)
+	}
+}
+
+type cancelAfterOpenNodePlane struct {
+	DaemonNodePlane
+	onOpen func()
+}
+
+func (p *cancelAfterOpenNodePlane) OpenOfferChannel(ctx context.Context) (*websocket.Conn, error) {
+	conn, err := p.DaemonNodePlane.OpenOfferChannel(ctx)
+	if err == nil && p.onOpen != nil {
+		p.onOpen()
+	}
+	return conn, err
+}
+
+func newNonReadingWSTestServer(t *testing.T) (*httptest.Server, <-chan struct{}) {
+	t.Helper()
+	connectedCh := make(chan struct{}, 2)
+	stopServer := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/ws-ticket"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ticket":     "non-reading-ticket",
+				"expires_at": "2099-01-01T00:00:00Z",
+			})
+		case strings.HasSuffix(r.URL.Path, "/channel"):
+			proto := r.Header.Get("Sec-WebSocket-Protocol")
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{proto}})
+			if err != nil {
+				return
+			}
+			// Intentionally do not read or acknowledge client close frames.
+			defer func() { _ = conn.CloseNow() }()
+			select {
+			case connectedCh <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+			case <-stopServer:
+			}
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(func() {
+		close(stopServer)
+		srv.Close()
+	})
+	return srv, connectedCh
+}
+
+func TestDaemonAwaitOfferCancelAgainstNonReadingPeer(t *testing.T) {
+	runnerCfg := RunnerConfig{
+		Policy:         daemonTestPolicy(1024),
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1048576},
+		AvailableSlots: 1,
+		Command:        []string{"/bin/true"},
+	}
+
+	t.Run("intake cancel immediately after accept before WaitOffer read", func(t *testing.T) {
+		srv, _ := newNonReadingWSTestServer(t)
+		intakeCtx, cancelIntake := context.WithCancel(context.Background())
+		defer cancelIntake()
+
+		plane := &cancelAfterOpenNodePlane{
+			DaemonNodePlane: newDaemonTestClient(t, []string{srv.URL}),
+			onOpen:          cancelIntake,
+		}
+		d, err := NewDaemon(plane, DaemonConfig{Runner: runnerCfg, Clock: daemonTestClock{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		errCh := make(chan error, 1)
+		go func() { errCh <- d.Run(intakeCtx, context.Background()) }()
+
+		select {
+		case err := <-errCh:
+			if err != nil {
+				t.Fatalf("d.Run returned %v; want nil on graceful intake cancel", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("d.Run hung on WebSocket close handshake after intake cancel")
+		}
+	})
+
+	t.Run("attempt cancel while waiting on non-reading peer", func(t *testing.T) {
+		srv, connectedCh := newNonReadingWSTestServer(t)
+		d, err := NewDaemon(newDaemonTestClient(t, []string{srv.URL}), DaemonConfig{
+			Runner: runnerCfg,
+			Clock:  daemonTestClock{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		attemptCtx, cancelAttempt := context.WithCancel(context.Background())
+		defer cancelAttempt()
+		errCh := make(chan error, 1)
+		go func() { errCh <- d.Run(context.Background(), attemptCtx) }()
+
+		select {
+		case <-connectedCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for offer channel connection")
+		}
+		cancelAttempt()
+
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("d.Run returned %v; want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("d.Run hung on WebSocket close handshake after attempt cancel")
+		}
+	})
+}
+
+func TestCloseWebSocketBoundedInterruptsHandshakeOnCancel(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		cancelDelay time.Duration
+	}{
+		{name: "pre-cancelled context", cancelDelay: 0},
+		{name: "cancelled mid-handshake", cancelDelay: 50 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := newNonReadingWSTestServer(t)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer dialCancel()
+			conn, _, err := websocket.Dial(dialCtx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/channel", &websocket.DialOptions{
+				Subprotocols: []string{"ticket.non-reading-ticket"},
+			})
+			if err != nil {
+				t.Fatalf("dial: %v", err)
+			}
+
+			// The peer never reads; an unbounded Close would block for
+			// coder/websocket's fixed 5s close-handshake timeout.
+			if tc.cancelDelay == 0 {
+				cancel()
+			} else {
+				timer := time.AfterFunc(tc.cancelDelay, cancel)
+				defer timer.Stop()
+			}
+			done := make(chan struct{})
+			go func() {
+				CloseWebSocketBounded(ctx, conn, "attempt claimed")
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(1500 * time.Millisecond):
+				t.Fatal("CloseWebSocketBounded did not return promptly after cancel against a non-reading peer")
+			}
+		})
+	}
+}
+
+func TestCloseWebSocketBoundedCompletesGracefulClose(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proto := r.Header.Get("Sec-WebSocket-Protocol")
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{proto}})
+		if err != nil {
+			return
+		}
+		<-conn.CloseRead(r.Context()).Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer dialCancel()
+	conn, _, err := websocket.Dial(dialCtx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/channel", &websocket.DialOptions{
+		Subprotocols: []string{"ticket.test"},
+	})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		CloseWebSocketBounded(ctx, conn, "attempt claimed")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("CloseWebSocketBounded did not finish a graceful close handshake")
 	}
 }
