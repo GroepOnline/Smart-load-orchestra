@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "28bdd1cd0c95a22c87830df6c71cf3302b9d515f",
   "base_tree_sha": "cf5d3074485947a8b8c109b5adecd8d1dc0919f4",
-  "diff_digest_sha256": "cdfa2f9e629ede3bd3d29604b92fb5d4864ce39d29e151aa034848fad82408c2",
+  "diff_digest_sha256": "5866206dd394f80117851479ecf32b52506d27e4be6e3bbd54e1d720c1e6c3dc",
   "checks": [
     "verify-gate"
   ],
@@ -455,7 +455,7 @@
     {
       "path": "internal/telemetryapi/events_stream.go",
       "status": "A",
-      "sha256": "82cbcbe2b8e6861b66c689f49b1b2dc5c86d2c23202c946b3619ab52264b1b42"
+      "sha256": "e0554910464f2473c4cd75624989c46c34ace2fa7a612a111962dcebec2c3510"
     },
     {
       "path": "internal/telemetryapi/events_test.go",
@@ -480,7 +480,7 @@
     {
       "path": "internal/telemetryapi/stream.go",
       "status": "A",
-      "sha256": "419b3a45bf4d4f54fbe75eb645eca722f512f0cdda136db6903e39bd65b4a44b"
+      "sha256": "9790cf648cf6cd95108d28756c27de267198e6390bef0682ca22a59f94d6e964"
     },
     {
       "path": "tests/integration/control/approval_secondary_indexes_test.go",

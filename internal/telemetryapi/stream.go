@@ -1,13 +1,10 @@
 package telemetryapi
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"math"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -16,40 +13,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
-
-func parseStreamID(id string) (uint64, uint64, bool) {
-	msStr, seqStr, ok := strings.Cut(id, "-")
-	if !ok || msStr == "" || seqStr == "" {
-		return 0, 0, false
-	}
-	ms, err := strconv.ParseUint(msStr, 10, 64)
-	if err != nil {
-		return 0, 0, false
-	}
-	seq, err := strconv.ParseUint(seqStr, 10, 64)
-	if err != nil {
-		return 0, 0, false
-	}
-	return ms, seq, true
-}
-
-// compareEventIDs orders Valkey stream IDs (<ms>-<seq>) numerically by (ms, seq)
-// so sequence digit boundaries (e.g. -9 -> -10) sort monotonically, and falls
-// back to lexicographic ordering for ULID-prefixed entity IDs (evt_<ULID>).
-func compareEventIDs(a, b string) int {
-	if a == b {
-		return 0
-	}
-	if aMS, aSeq, aOK := parseStreamID(a); aOK {
-		if bMS, bSeq, bOK := parseStreamID(b); bOK {
-			if c := cmp.Compare(aMS, bMS); c != 0 {
-				return c
-			}
-			return cmp.Compare(aSeq, bSeq)
-		}
-	}
-	return cmp.Compare(a, b)
-}
 
 func writeEventSSE(w http.ResponseWriter, sse *telemetry.SSEFormatter, ev rawEvent) error {
 	return sse.WriteFrame(w, telemetry.Frame{ID: ev.ID, Event: ev.Type, Data: ev.Raw})
@@ -268,6 +231,13 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	if params.Cursor != nil {
 		cursor = *params.Cursor
 	}
+	// Prime the shared hub before sending HTTP 200 so events persisted
+	// immediately after the client observes the open SSE stream are never
+	// absorbed into the preexisting snapshot as historical records.
+	var primeErr error
+	if cursor != "" {
+		primeErr = t.hub.ensurePrimed(r.Context())
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
@@ -282,6 +252,17 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 	if r.Context().Err() != nil {
 		return
 	}
+	onReadErr := func() {
+		_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
+			return t.sse.WriteComment(w, "event read failed")
+		})
+	}
+	if primeErr != nil {
+		if !errors.Is(primeErr, errEventHubClosed) {
+			onReadErr()
+		}
+		return
+	}
 
 	filter := newSSEStreamFilter(params)
 	sub, _, ok := t.catchUpAndAttach(
@@ -291,11 +272,7 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 		func(items []rawEvent, last string, checkOrder bool) (string, error) {
 			return writeSSEEvents(w, rc, t.sse, items, last, &filter, ioTimeout, checkOrder)
 		},
-		func() {
-			_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
-				return t.sse.WriteComment(w, "event read failed")
-			})
-		},
+		onReadErr,
 	)
 	if !ok {
 		return
