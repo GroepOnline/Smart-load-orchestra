@@ -241,6 +241,63 @@ const canonicalDraftSentinelStep = `      - name: Reject draft pull request
           echo "::error::draft PR is not admitted; ready_for_review reruns exact validation"
           exit 1`
 
+func parseJobSteps(job map[string]any, jobName string) ([]map[string]any, []string) {
+	rawSteps, ok := job["steps"].([]any)
+	if !ok {
+		return nil, []string{fmt.Sprintf("workflow %s steps are not a list", jobName)}
+	}
+	steps := make([]map[string]any, 0, len(rawSteps))
+	for index, rawStep := range rawSteps {
+		step, ok := rawStep.(map[string]any)
+		if !ok {
+			return nil, []string{fmt.Sprintf("workflow %s step %d is not an object", jobName, index)}
+		}
+		steps = append(steps, step)
+	}
+	return steps, nil
+}
+
+func validateTrustedCheckout(steps []map[string]any, jobName string) (int, []string) {
+	checkoutCount := 0
+	checkoutIndex := -1
+	for index, step := range steps {
+		if step["name"] == "Checkout default branch" {
+			checkoutCount++
+			checkoutIndex = index
+		}
+	}
+	if checkoutCount != 1 {
+		return -1, []string{fmt.Sprintf("%s contains default-branch checkout step %d times, want exactly 1", jobName, checkoutCount)}
+	}
+	var errs []string
+	checkout := steps[checkoutIndex]
+	if checkout["uses"] != "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" {
+		errs = append(errs, jobName+": trusted checkout must use the pinned actions/checkout commit")
+	}
+	checkoutWith, _ := checkout["with"].(map[string]any)
+	if checkoutWith["ref"] != "${{ github.event.repository.default_branch }}" {
+		errs = append(errs, jobName+": trusted checkout must use the repository default branch ref")
+	}
+	if checkoutWith["persist-credentials"] != false {
+		errs = append(errs, jobName+": trusted checkout must not persist credentials")
+	}
+	return checkoutIndex, errs
+}
+
+func jobNeedsTarget(job map[string]any, target string) bool {
+	switch needs := job["needs"].(type) {
+	case string:
+		return needs == target
+	case []any:
+		for _, item := range needs {
+			if s, _ := item.(string); s == target {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func workflowSentinelWiringErrors(raw []byte) []string {
 	var doc map[string]any
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
@@ -250,99 +307,97 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	if !ok {
 		return []string{"workflow jobs are not an object"}
 	}
+	classify, ok := jobs["classify"].(map[string]any)
+	if !ok {
+		return []string{"workflow is missing jobs.classify"}
+	}
 	triage, ok := jobs["triage"].(map[string]any)
 	if !ok {
 		return []string{"workflow is missing jobs.triage"}
 	}
-	rawSteps, ok := triage["steps"].([]any)
-	if !ok {
-		return []string{"workflow triage steps are not a list"}
+	classifySteps, errs := parseJobSteps(classify, "classify")
+	if len(errs) > 0 {
+		return errs
 	}
-
-	steps := make([]map[string]any, 0, len(rawSteps))
-	for index, rawStep := range rawSteps {
-		step, ok := rawStep.(map[string]any)
-		if !ok {
-			return []string{fmt.Sprintf("workflow triage step %d is not an object", index)}
-		}
-		steps = append(steps, step)
+	triageSteps, errs := parseJobSteps(triage, "triage")
+	if len(errs) > 0 {
+		return errs
 	}
 
 	var errors []string
+	if _, hasConcurrency := classify["concurrency"]; hasConcurrency {
+		errors = append(errors, "classify pre-job must not declare concurrency")
+	}
+	if perms, ok := classify["permissions"].(map[string]any); ok {
+		if _, hasIssues := perms["issues"]; hasIssues {
+			errors = append(errors, "classify pre-job must not request issues permission")
+		}
+	}
+	classifyOutputs, _ := classify["outputs"].(map[string]any)
+	if classifyOutputs["sentinel_only"] != "${{ steps.draft_sentinel.outputs.sentinel_only }}" {
+		errors = append(errors, "classify pre-job must export sentinel_only output from draft_sentinel")
+	}
+
+	classifyCheckoutIdx, checkoutErrs := validateTrustedCheckout(classifySteps, "classify")
+	errors = append(errors, checkoutErrs...)
 	classifyIndex := -1
-	checkoutIndex := -1
-	collectIndex := -1
-	triageIndex := -1
 	classifyCount := 0
-	checkoutCount := 0
-	collectCount := 0
-	triageCount := 0
-	for index, step := range steps {
-		switch step["name"] {
-		case "Checkout default branch":
-			checkoutCount++
-			checkoutIndex = index
-		case "Classify draft verification sentinel":
+	allowedPreSentinelSteps := map[string]bool{
+		"Checkout default branch": true,
+		"Set up Go":               true,
+		"Build slo-tool":          true,
+	}
+	for index, step := range classifySteps {
+		name, _ := step["name"].(string)
+		if name == "Classify draft verification sentinel" {
 			classifyCount++
 			classifyIndex = index
-		case "Collect error events":
-			collectCount++
-			collectIndex = index
-		case "Triage and sync issues":
-			triageCount++
-			triageIndex = index
+			continue
+		}
+		if !allowedPreSentinelSteps[name] {
+			errors = append(errors, fmt.Sprintf("classify pre-job contains unexpected step %q", name))
 		}
 	}
 	if classifyCount != 1 {
-		errors = append(errors, fmt.Sprintf("workflow contains draft sentinel classifier step %d times, want exactly 1", classifyCount))
+		errors = append(errors, fmt.Sprintf("classify job contains draft sentinel classifier step %d times, want exactly 1", classifyCount))
 		return errors
 	}
-	if checkoutCount != 1 {
-		errors = append(errors, fmt.Sprintf("workflow contains default-branch checkout step %d times, want exactly 1", checkoutCount))
-		return errors
-	}
-	if checkoutIndex < 0 || checkoutIndex > classifyIndex {
+	if classifyCheckoutIdx < 0 || classifyCheckoutIdx > classifyIndex {
 		errors = append(errors, "default-branch checkout must precede the draft sentinel classifier")
-		return errors
 	}
-	checkout := steps[checkoutIndex]
-	if checkout["uses"] != "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" {
-		errors = append(errors, "trusted checkout must use the pinned actions/checkout commit")
+	if classifyIndex != len(classifySteps)-1 {
+		errors = append(errors, "draft sentinel classifier must be the final step of classify pre-job")
 	}
-	checkoutWith, _ := checkout["with"].(map[string]any)
-	if checkoutWith["ref"] != "${{ github.event.repository.default_branch }}" {
-		errors = append(errors, "trusted checkout must use the repository default branch ref")
-	}
-	if checkoutWith["persist-credentials"] != false {
-		errors = append(errors, "trusted checkout must not persist credentials")
-	}
-	classifier := steps[classifyIndex]
+	classifier := classifySteps[classifyIndex]
 	if classifier["id"] != "draft_sentinel" {
 		errors = append(errors, "draft sentinel classifier step must use id draft_sentinel")
 	}
 	if classifier["run"] != `"${RUNNER_TEMP}/bin/slo-tool" sentinel-classify` {
 		errors = append(errors, "draft sentinel classifier step must execute slo-tool sentinel-classify")
 	}
-	if collectCount != 1 {
-		errors = append(errors, fmt.Sprintf("workflow contains collect error events step %d times, want exactly 1", collectCount))
-		return errors
+
+	if !jobNeedsTarget(triage, "classify") {
+		errors = append(errors, "triage job must depend on classify")
 	}
-	if triageCount != 1 {
-		errors = append(errors, fmt.Sprintf("workflow contains triage step %d times, want exactly 1", triageCount))
-		return errors
+	triageIf, _ := triage["if"].(string)
+	if !strings.Contains(triageIf, "needs.classify.outputs.sentinel_only != 'true'") {
+		errors = append(errors, "triage job if: must guard on needs.classify.outputs.sentinel_only != 'true'")
 	}
-	if collectIndex <= classifyIndex {
-		errors = append(errors, "collect error events step must run after sentinel classification")
+	if !strings.Contains(triageIf, "needs.classify.result == 'success'") {
+		errors = append(errors, "triage job if: must require classify success for workflow_run events")
 	}
 
-	const guard = "steps.draft_sentinel.outputs.sentinel_only != 'true'"
-	const summaryGuard = "always() && " + guard
-	allowedPreSentinelSteps := map[string]bool{
-		"Checkout default branch": true,
-		"Set up Go":               true,
-		"Build slo-tool":          true,
-	}
-	requiredGuardedSteps := []string{
+	triageCheckoutIdx, triageCheckoutErrs := validateTrustedCheckout(triageSteps, "triage")
+	errors = append(errors, triageCheckoutErrs...)
+	collectIndex := -1
+	triageIndex := -1
+	collectCount := 0
+	triageCount := 0
+	publishSummaryCount := 0
+	requiredTriageSteps := []string{
+		"Checkout default branch",
+		"Set up Go",
+		"Build slo-tool",
 		"Ensure GitHub CLI",
 		"Build chef-cli",
 		"Ensure insight label exists",
@@ -350,48 +405,44 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 		"Triage and sync issues",
 		"Publish job summary",
 	}
-	guardedStepCounts := make(map[string]int, len(requiredGuardedSteps))
-	publishSummaryCount := 0
-	for index, step := range steps {
-		if index == classifyIndex {
-			continue
-		}
+	stepCounts := make(map[string]int, len(requiredTriageSteps))
+	for index, step := range triageSteps {
 		name, _ := step["name"].(string)
-		if index < classifyIndex {
-			if !allowedPreSentinelSteps[name] {
-				errors = append(errors, fmt.Sprintf("pre-sentinel step %q must run after sentinel classification and be guarded by %q", name, guard))
-			}
-			continue
-		}
-		want := guard
-		if name == "Publish job summary" {
+		stepCounts[name]++
+		switch name {
+		case "Classify draft verification sentinel":
+			errors = append(errors, "draft sentinel classifier must not run inside serialized triage job")
+		case "Collect error events":
+			collectCount++
+			collectIndex = index
+		case "Triage and sync issues":
+			triageCount++
+			triageIndex = index
+		case "Publish job summary":
 			publishSummaryCount++
-			want = summaryGuard
-		}
-		if step["if"] != want {
-			errors = append(errors, fmt.Sprintf("post-sentinel step %q must be guarded by %q", name, want))
-		}
-		guardedStepCounts[name]++
-	}
-	for _, stepName := range requiredGuardedSteps {
-		if guardedStepCounts[stepName] != 1 {
-			errors = append(errors, fmt.Sprintf("workflow contains guarded post-sentinel step %q %d times, want exactly 1", stepName, guardedStepCounts[stepName]))
+			if step["if"] != "always()" {
+				errors = append(errors, "Publish job summary step must be guarded by always()")
+			}
 		}
 	}
-	if publishSummaryCount != 1 {
-		errors = append(errors, fmt.Sprintf("workflow contains %d publish summary steps, want exactly 1", publishSummaryCount))
+	for _, stepName := range requiredTriageSteps {
+		if stepCounts[stepName] != 1 {
+			errors = append(errors, fmt.Sprintf("triage job contains step %q %d times, want exactly 1", stepName, stepCounts[stepName]))
+		}
 	}
-
-	if steps[collectIndex]["run"] != `"${RUNNER_TEMP}/bin/slo-tool" sentinel-collect` {
+	if collectCount != 1 || triageCount != 1 || publishSummaryCount != 1 {
+		return errors
+	}
+	if triageCheckoutIdx < 0 || collectIndex <= triageCheckoutIdx || triageIndex <= collectIndex {
+		errors = append(errors, "triage checkout, collect, and sync steps must run in order")
+	}
+	if triageSteps[collectIndex]["run"] != `"${RUNNER_TEMP}/bin/slo-tool" sentinel-collect` {
 		errors = append(errors, "collect error events step must execute slo-tool sentinel-collect")
 	}
-	triageRun, _ := steps[triageIndex]["run"].(string)
+	triageRun, _ := triageSteps[triageIndex]["run"].(string)
 	activeTriageRun := stripShellComments(triageRun)
 	if !strings.Contains(activeTriageRun, "--token-env GH_TOKEN") {
 		errors = append(errors, "triage step must actively pass the token through --token-env GH_TOKEN")
-	}
-	if triageIndex <= classifyIndex {
-		errors = append(errors, "triage step must run after sentinel classification")
 	}
 	return errors
 }
@@ -548,29 +599,36 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 		t.Fatal(err)
 	}
 	workflow := string(raw)
-	const guard = "steps.draft_sentinel.outputs.sentinel_only != 'true'"
-	const summaryGuard = "always() && " + guard
 	for _, test := range []struct {
 		name   string
 		mutate func(string) string
 	}{
 		{
-			name: "missing post sentinel guards",
+			name: "missing sentinel_only guard on triage job",
 			mutate: func(value string) string {
-				return strings.ReplaceAll(value, "        if: "+guard+"\n", "")
+				return strings.ReplaceAll(value, "needs.classify.outputs.sentinel_only != 'true' &&", "")
 			},
 		},
 		{
-			name: "guarded setup step moved before classifier without guard",
+			name: "missing needs classify on triage job",
 			mutate: func(value string) string {
-				ensureGH := "      - name: Ensure GitHub CLI\n        if: " + guard + "\n        run: bash tools/ensure-gh.sh\n\n"
-				ensureGHUnguarded := "      - name: Ensure GitHub CLI\n        run: bash tools/ensure-gh.sh\n\n"
-				withoutStep := strings.Replace(value, ensureGH, "", 1)
-				return strings.Replace(withoutStep, "      - name: Classify draft verification sentinel\n", ensureGHUnguarded+"      - name: Classify draft verification sentinel\n", 1)
+				return strings.Replace(value, "    needs: classify\n", "", 1)
 			},
 		},
 		{
-			name: "unexpected step inserted before classifier",
+			name: "classify pre-job acquires concurrency group",
+			mutate: func(value string) string {
+				return strings.Replace(value, "    name: Classify draft verification sentinel\n", "    name: Classify draft verification sentinel\n    concurrency:\n      group: error-to-insight\n      cancel-in-progress: false\n", 1)
+			},
+		},
+		{
+			name: "classify pre-job requests issues permission",
+			mutate: func(value string) string {
+				return strings.Replace(value, "      actions: read\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10", "      actions: read\n      issues: write\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10", 1)
+			},
+		},
+		{
+			name: "unexpected step inserted in classify pre-job",
 			mutate: func(value string) string {
 				extra := "      - name: Extra unguarded setup\n        run: echo hi\n\n"
 				return strings.Replace(value, "      - name: Classify draft verification sentinel\n", extra+"      - name: Classify draft verification sentinel\n", 1)
@@ -579,7 +637,7 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 		{
 			name: "summary loses failure tolerant guard",
 			mutate: func(value string) string {
-				return strings.Replace(value, "      - name: Publish job summary\n        if: "+summaryGuard, "      - name: Publish job summary\n        if: "+guard, 1)
+				return strings.Replace(value, "      - name: Publish job summary\n        if: always()", "      - name: Publish job summary\n        if: success()", 1)
 			},
 		},
 		{

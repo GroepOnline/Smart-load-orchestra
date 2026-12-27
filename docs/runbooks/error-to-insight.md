@@ -190,33 +190,41 @@ GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra \
 ## Incident queue
 
 GitHub creates a workflow record for every watched completion, including green
-ones. A skipped triage job is not a runner allocation or a lost incident.
-Only eligible triage jobs share the single issue-writer concurrency group.
-The group permits [up to 100 pending jobs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency);
-unrelated healthy completions cannot replace an incident waiting to run.
+ones. A skipped `classify` or `triage` job is not a runner allocation or a lost
+incident. Sentinel classification for same-repo `workflow_run` failures runs in
+the lightweight `classify` pre-job without acquiring the `error-to-insight`
+concurrency group; `sentinel_only` draft failures are dropped before entering
+the incident writer queue. Only accepted non-sentinel `triage` jobs share the
+single issue-writer concurrency group, which permits
+[up to 100 pending jobs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency);
+unrelated healthy completions and sentinel-only draft runs cannot occupy or
+evict an incident waiting to run.
 This is not durable delivery beyond GitHub's queue limit. Check cancellations
 at the job level; the scheduled sweep is bounded and not a complete replay log.
 
 ## Security boundaries
 
 - **Fork isolation boundary:** `workflow_run` execution in
-  `.github/workflows/error-to-insight.yml` is gated at the job level on
+  `.github/workflows/error-to-insight.yml` is gated at the job level on both
+  `classify` and `triage` with
   `github.event.workflow_run.head_repository.full_name == github.repository`
-  (while `schedule`, `workflow_dispatch`, and `repository_dispatch` remain
-  active), so failing runs from external fork pull requests never start the
-  `triage` job with `issues: write` permissions. As defence-in-depth,
+  (while `schedule`, `workflow_dispatch`, and `repository_dispatch` bypass
+  `classify` and enter `triage` directly), so failing runs from external fork
+  pull requests never start `classify` or the `triage` job with `issues: write`
+  permissions. As defence-in-depth,
   `tools/internal/sentinel/collect.go` also filters out runs whose
   `head_repository.full_name` is missing or does not match `REPOSITORY`
   case-insensitively in both `workflow_run` and daily `schedule` sweeps before
   calling the jobs API or writing `workflow.json`.
-- **Step-scoped secrets:** The `triage` job runs on `ubuntu-24.04` with zero
-  secrets in job-level `env` and never references `secrets.*` in `if:`
-  expressions. `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, and `SENTRY_PROJECT` are bound
-  exclusively on the `Collect error events` step, and `GH_TOKEN` is bound only
-  on the four steps that call GitHub APIs (`Classify draft verification
-  sentinel`, `Ensure insight label exists`, `Collect error events`, and `Triage
-  and sync issues`). These invariants are enforced by
-  `TestErrorToInsightIsolationContract` in
+- **Step-scoped secrets:** Both `classify` (read-only `contents: read`,
+  `actions: read`) and `triage` run on `ubuntu-24.04` with zero secrets in
+  job-level `env` and never reference `secrets.*` in `if:` expressions.
+  `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, and `SENTRY_PROJECT` are bound
+  exclusively on the `Collect error events` step in `triage`, and `GH_TOKEN` is
+  bound only on the four steps that call GitHub APIs (`Classify draft
+  verification sentinel` in `classify`, and `Ensure insight label exists`,
+  `Collect error events`, and `Triage and sync issues` in `triage`). These
+  invariants are enforced by `TestErrorToInsightIsolationContract` in
   `tools/cmd/slo-tool/workflow_contract_test.go`.
 - The workflow checks out the **default branch** with
   `persist-credentials: false`, never a pull-request head. A `workflow_run`
