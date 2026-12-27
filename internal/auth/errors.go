@@ -109,12 +109,17 @@ const DPoPAlgsParameter = `algs="ES256 EdDSA"`
 
 // BearerChallenge builds the WWW-Authenticate parameter token for a 401 per
 // RFC 6750: no error attribute for absent credentials, invalid_request for
-// malformed syntax, invalid_token for failed verification.
+// malformed syntax or DPoP proof failures (RFC 6750 has no invalid_dpop_proof
+// code), and invalid_token for failed token or binding verification.
 func BearerChallenge(err error) string {
 	switch {
 	case errors.Is(err, ErrMissingToken):
 		return ""
-	case errors.Is(err, ErrMalformedToken), errors.Is(err, ErrMissingDPoPProof), errors.Is(err, ErrDuplicateDPoPProof):
+	case errors.Is(err, ErrMalformedToken),
+		errors.Is(err, ErrMissingDPoPProof),
+		errors.Is(err, ErrDuplicateDPoPProof),
+		errors.Is(err, ErrInvalidDPoPProof),
+		errors.Is(err, ErrDPoPProofReplayed):
 		return ` error="invalid_request"`
 	default:
 		return ` error="invalid_token"`

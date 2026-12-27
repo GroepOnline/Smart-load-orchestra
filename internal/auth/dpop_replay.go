@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"container/heap"
 	"fmt"
 	"strings"
 	"sync"
@@ -12,6 +13,41 @@ type dpopReplayKey struct {
 	thumbprint string
 }
 
+type dpopReplayItem struct {
+	key dpopReplayKey
+	exp time.Time
+	idx int
+}
+
+type dpopReplayHeap []*dpopReplayItem
+
+func (h dpopReplayHeap) Len() int           { return len(h) }
+func (h dpopReplayHeap) Less(i, j int) bool { return h[i].exp.Before(h[j].exp) }
+func (h dpopReplayHeap) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].idx = i
+	h[j].idx = j
+}
+
+func (h *dpopReplayHeap) Push(x any) {
+	item, ok := x.(*dpopReplayItem)
+	if !ok {
+		return
+	}
+	item.idx = len(*h)
+	*h = append(*h, item)
+}
+
+func (h *dpopReplayHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	old[n-1] = nil
+	item.idx = -1
+	*h = old[:n-1]
+	return item
+}
+
 // DPoPReplayCache tracks seen DPoP proof (jti, thumbprint) tuples in bounded
 // in-process memory to reject proof replays within the configured TTL window.
 type DPoPReplayCache struct {
@@ -19,7 +55,8 @@ type DPoPReplayCache struct {
 	maxEntries int
 	ttl        time.Duration
 	now        func() time.Time
-	entries    map[dpopReplayKey]time.Time
+	entries    map[dpopReplayKey]*dpopReplayItem
+	order      dpopReplayHeap
 }
 
 // NewDPoPReplayCache constructs a bounded in-memory DPoP JTI replay cache.
@@ -34,17 +71,20 @@ func NewDPoPReplayCache(maxEntries int, ttl time.Duration, now func() time.Time)
 	if now == nil {
 		now = time.Now
 	}
+	initCap := min(maxEntries, 64)
 	return &DPoPReplayCache{
 		maxEntries: maxEntries,
 		ttl:        ttl,
 		now:        now,
-		entries:    make(map[dpopReplayKey]time.Time, min(maxEntries, 64)),
+		entries:    make(map[dpopReplayKey]*dpopReplayItem, initCap),
+		order:      make(dpopReplayHeap, 0, initCap),
 	}, nil
 }
 
 // CheckAndRecord atomically checks whether (jti, thumbprint) has already been
 // seen within the active TTL window. It returns true and records the tuple when
-// fresh, or false when the proof is a replay (or inputs are empty).
+// fresh, or false when the proof is a replay, inputs are empty, or the cache is
+// full with unexpired entries (fail closed so active proofs are never forgotten).
 func (c *DPoPReplayCache) CheckAndRecord(jti, thumbprint string) bool {
 	if c == nil {
 		return true
@@ -60,16 +100,23 @@ func (c *DPoPReplayCache) CheckAndRecord(jti, thumbprint string) bool {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if prevExp, exists := c.entries[key]; exists && now.Before(prevExp) {
-		return false
+	if item, exists := c.entries[key]; exists {
+		if now.Before(item.exp) {
+			return false
+		}
+		item.exp = exp
+		heap.Fix(&c.order, item.idx)
+		return true
 	}
 	if len(c.entries) >= c.maxEntries {
 		c.pruneLocked(now)
 	}
 	if len(c.entries) >= c.maxEntries {
-		c.evictEarliestLocked()
+		return false
 	}
-	c.entries[key] = exp
+	item := &dpopReplayItem{key: key, exp: exp}
+	heap.Push(&c.order, item)
+	c.entries[key] = item
 	return true
 }
 
@@ -84,25 +131,9 @@ func (c *DPoPReplayCache) Len() int {
 }
 
 func (c *DPoPReplayCache) pruneLocked(now time.Time) {
-	for k, exp := range c.entries {
-		if !now.Before(exp) {
-			delete(c.entries, k)
+	for len(c.order) > 0 && !now.Before(c.order[0].exp) {
+		if item, ok := heap.Pop(&c.order).(*dpopReplayItem); ok {
+			delete(c.entries, item.key)
 		}
-	}
-}
-
-func (c *DPoPReplayCache) evictEarliestLocked() {
-	var (
-		found  bool
-		minKey dpopReplayKey
-		minExp time.Time
-	)
-	for k, exp := range c.entries {
-		if !found || exp.Before(minExp) {
-			found, minKey, minExp = true, k, exp
-		}
-	}
-	if found {
-		delete(c.entries, minKey)
 	}
 }

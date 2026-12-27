@@ -247,3 +247,88 @@ func TestServerPlaneAuthenticatorsEnforceDPoP(t *testing.T) {
 		t.Fatalf("bound token as Bearer status = %d; want 401", bearerRec.Code)
 	}
 }
+
+func TestDPoPVerifierTrustProxyHeadersEnvOverride(t *testing.T) {
+	cfg, err := loadControlPlaneFile(filepath.Join("..", "..", "configs", "control-plane.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dpopKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jkt, err := auth.JWKThumbprint(dpopKey.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	const accessTok = "proxy-override-token"
+	makeProxiedReq := func(t *testing.T) (*http.Request, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "http://10.0.0.5:8080/v1/control/pools", nil)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("X-Forwarded-Host", "orchestra.chefgroep.online")
+		proof, signErr := auth.SignDPoPProof(dpopKey, http.MethodGet, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now, rand.Reader)
+		if signErr != nil {
+			t.Fatal(signErr)
+		}
+		return req, proof
+	}
+
+	// Explicit "false" env var overrides cfg.Auth.DPoPTrustProxyHeaders = true.
+	t.Run("env false overrides config true", func(t *testing.T) {
+		c := cfg
+		c.Auth.DPoPTrustProxyHeaders = true
+		t.Setenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL", "")
+		t.Setenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS", "false")
+		v, err := dpopVerifierFromConfig(c)
+		if err != nil {
+			t.Fatalf("dpopVerifierFromConfig: %v", err)
+		}
+		req, proof := makeProxiedReq(t)
+		if err := v.VerifyProof(req, proof, accessTok, jkt); err == nil {
+			t.Fatal("VerifyProof accepted forwarded headers when CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS=false")
+		}
+	})
+
+	// Explicit "true" env var overrides cfg.Auth.DPoPTrustProxyHeaders = false.
+	t.Run("env true overrides config false", func(t *testing.T) {
+		c := cfg
+		c.Auth.DPoPTrustProxyHeaders = false
+		t.Setenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL", "")
+		t.Setenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS", "true")
+		v, err := dpopVerifierFromConfig(c)
+		if err != nil {
+			t.Fatalf("dpopVerifierFromConfig: %v", err)
+		}
+		req, proof := makeProxiedReq(t)
+		if err := v.VerifyProof(req, proof, accessTok, jkt); err != nil {
+			t.Fatalf("VerifyProof rejected forwarded headers when CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS=true: %v", err)
+		}
+	})
+
+	// Empty env var preserves cfg.Auth.DPoPTrustProxyHeaders = true.
+	t.Run("empty env falls back to config true", func(t *testing.T) {
+		c := cfg
+		c.Auth.DPoPTrustProxyHeaders = true
+		t.Setenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL", "")
+		t.Setenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS", "")
+		v, err := dpopVerifierFromConfig(c)
+		if err != nil {
+			t.Fatalf("dpopVerifierFromConfig: %v", err)
+		}
+		req, proof := makeProxiedReq(t)
+		if err := v.VerifyProof(req, proof, accessTok, jkt); err != nil {
+			t.Fatalf("VerifyProof rejected forwarded headers with config true and empty env: %v", err)
+		}
+	})
+
+	// Invalid boolean fails closed.
+	t.Run("invalid env fails closed", func(t *testing.T) {
+		t.Setenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL", "")
+		t.Setenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS", "not-a-bool")
+		if _, err := dpopVerifierFromConfig(cfg); err == nil {
+			t.Fatal("dpopVerifierFromConfig accepted invalid CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS")
+		}
+	})
+}

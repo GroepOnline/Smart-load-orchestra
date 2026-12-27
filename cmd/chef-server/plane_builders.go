@@ -12,6 +12,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -156,8 +157,14 @@ func dpopVerifierFromConfig(cfg controlPlaneFile, replayCaches ...*auth.DPoPRepl
 	if publicBaseURL == "" {
 		publicBaseURL = strings.TrimSpace(cfg.Auth.DPoPPublicBaseURL)
 	}
-	trustProxy := cfg.Auth.DPoPTrustProxyHeaders ||
-		strings.EqualFold(strings.TrimSpace(os.Getenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS")), "true")
+	trustProxy := cfg.Auth.DPoPTrustProxyHeaders
+	if rawTrustProxy := strings.TrimSpace(os.Getenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS")); rawTrustProxy != "" {
+		parsed, err := strconv.ParseBool(rawTrustProxy)
+		if err != nil {
+			return nil, fmt.Errorf("invalid CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS %q: %w", rawTrustProxy, err)
+		}
+		trustProxy = parsed
+	}
 	return auth.NewDPoPVerifier(auth.DPoPVerifierConfig{
 		ClockSkew:         time.Duration(cfg.Auth.DPoPClockSkewMS) * time.Millisecond,
 		ReplayCache:       replayCache,

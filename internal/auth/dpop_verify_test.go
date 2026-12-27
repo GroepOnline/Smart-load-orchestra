@@ -67,19 +67,44 @@ func TestDPoPReplayCache(t *testing.T) {
 		t.Fatalf("Len() = %d; want 2", cache.Len())
 	}
 
-	// Capacity eviction keeps cache bounded at maxEntries.
+	// At capacity with no expired entries, fail closed so active proofs are
+	// never evicted or forgotten within their TTL window.
 	now = now.Add(5 * time.Second)
-	if !cache.CheckAndRecord("jti-2", "jkt-1") {
-		t.Fatal("third entry rejected")
+	if cache.CheckAndRecord("jti-2", "jkt-1") {
+		t.Fatal("entry accepted when replay cache is full with unexpired entries")
 	}
 	if cache.Len() != 2 {
-		t.Fatalf("Len() after eviction = %d; want 2", cache.Len())
+		t.Fatalf("Len() at capacity = %d; want 2", cache.Len())
+	}
+	if cache.CheckAndRecord("jti-1", "jkt-1") || cache.CheckAndRecord("jti-1", "jkt-2") {
+		t.Fatal("active proof forgotten while cache was at capacity")
 	}
 
-	// Expiry allows reuse after TTL elapses.
-	now = now.Add(31 * time.Second)
+	// Expiry allows pruning only expired entries and reusing keys after TTL.
+	now = now.Add(26 * time.Second) // t+31s: initial entries expired
 	if !cache.CheckAndRecord("jti-2", "jkt-1") {
-		t.Fatal("expired tuple was not accepted again")
+		t.Fatal("fresh entry rejected after earlier entries expired")
+	}
+	now = now.Add(10 * time.Second) // t+41s: jti-2 expires at t+61s
+	if !cache.CheckAndRecord("jti-3", "jkt-1") {
+		t.Fatal("second fresh entry rejected with spare capacity")
+	}
+	// Advance past jti-2 expiry (t+61s) but before jti-3 expiry (t+71s):
+	// heap pruning removes only jti-2 and preserves jti-3.
+	now = now.Add(21 * time.Second) // t+62s
+	if !cache.CheckAndRecord("jti-4", "jkt-1") {
+		t.Fatal("entry rejected after staggered expiry freed a slot")
+	}
+	if cache.CheckAndRecord("jti-3", "jkt-1") {
+		t.Fatal("still-active jti-3 was evicted during staggered expiry pruning")
+	}
+	// Re-inserting an expired key updates its expiry in-place even when full.
+	now = now.Add(10 * time.Second) // t+72s: jti-3 expired, jti-4 active (expires t+92s)
+	if !cache.CheckAndRecord("jti-3", "jkt-1") {
+		t.Fatal("expired key was not accepted again in-place")
+	}
+	if cache.CheckAndRecord("jti-4", "jkt-1") {
+		t.Fatal("active jti-4 was evicted during in-place update")
 	}
 
 	// Concurrent replay race: only one goroutine wins.
@@ -328,5 +353,75 @@ func TestDPoPVerifierReverseProxyHTUNormalization(t *testing.T) {
 	}
 	if err := vUntrusted.VerifyProof(reqProxied, proofProxied, accessTok, jkt); !errors.Is(err, ErrInvalidDPoPProof) {
 		t.Fatalf("untrusted proxy headers err = %v; want ErrInvalidDPoPProof", err)
+	}
+}
+
+func TestTokenConfirmationJKTRejectsExplicitNull(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	parsePayload := func(t *testing.T, payload string) jwt.Token {
+		t.Helper()
+		tok, err := jwt.Parse([]byte(payload), jwt.WithVerify(false), jwt.WithValidate(false))
+		if err != nil {
+			t.Fatalf("jwt.Parse(%s): %v", payload, err)
+		}
+		return tok
+	}
+
+	// Missing cnf and cnf without jkt are treated as unbound.
+	for _, payload := range []string{
+		`{"sub":"sys_1","iat":` + jsonNumber(now.Unix()) + `}`,
+		`{"sub":"sys_1","cnf":{}}`,
+	} {
+		jkt, err := tokenConfirmationJKT(parsePayload(t, payload))
+		if err != nil || jkt != "" {
+			t.Fatalf("payload %s => (%q, %v); want (\"\", nil)", payload, jkt, err)
+		}
+	}
+
+	// Explicit JSON null for cnf or cnf.jkt and malformed types must fail closed.
+	for _, payload := range []string{
+		`{"sub":"sys_1","cnf":null}`,
+		`{"sub":"sys_1","cnf":{"jkt":null}}`,
+		`{"sub":"sys_1","cnf":"not-an-object"}`,
+		`{"sub":"sys_1","cnf":{"jkt":123}}`,
+		`{"sub":"sys_1","cnf":{"jkt":"   "}}`,
+	} {
+		jkt, err := tokenConfirmationJKT(parsePayload(t, payload))
+		if !errors.Is(err, ErrToken) || jkt != "" {
+			t.Fatalf("payload %s => (%q, %v); want (\"\", ErrToken)", payload, jkt, err)
+		}
+	}
+}
+
+func jsonNumber(v int64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func TestBearerAndDPoPChallengeConsistency(t *testing.T) {
+	proofErrors := []struct {
+		err      error
+		wantDPoP string
+	}{
+		{ErrMissingDPoPProof, `DPoP algs="ES256 EdDSA", error="invalid_request"`},
+		{ErrDuplicateDPoPProof, `DPoP algs="ES256 EdDSA", error="invalid_request"`},
+		{ErrInvalidDPoPProof, `DPoP algs="ES256 EdDSA", error="invalid_dpop_proof"`},
+		{ErrDPoPProofReplayed, `DPoP algs="ES256 EdDSA", error="invalid_dpop_proof"`},
+	}
+	for _, tc := range proofErrors {
+		if got := BearerChallenge(tc.err); got != ` error="invalid_request"` {
+			t.Errorf("BearerChallenge(%v) = %q; want invalid_request", tc.err, got)
+		}
+		if got := DPoPChallenge(tc.err); got != tc.wantDPoP {
+			t.Errorf("DPoPChallenge(%v) = %q; want %q", tc.err, got, tc.wantDPoP)
+		}
+	}
+	for _, err := range []error{ErrToken, ErrDPoPBindingMismatch, ErrDPoPRequired, ErrDPoPUnboundToken} {
+		if got := BearerChallenge(err); got != ` error="invalid_token"` {
+			t.Errorf("BearerChallenge(%v) = %q; want invalid_token", err, got)
+		}
+		if got := DPoPChallenge(err); got != `DPoP algs="ES256 EdDSA", error="invalid_token"` {
+			t.Errorf("DPoPChallenge(%v) = %q; want invalid_token", err, got)
+		}
 	}
 }
