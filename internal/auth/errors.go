@@ -22,6 +22,20 @@ var (
 	ErrTokenInactive = errors.New("auth: token inactive")
 	// ErrTokenRevoked indicates the token subject or jti was revoked via push lifecycle webhook.
 	ErrTokenRevoked = errors.New("auth: token revoked")
+	// ErrMissingDPoPProof indicates an Authorization: DPoP request omitted the DPoP proof header.
+	ErrMissingDPoPProof = errors.New("auth: missing DPoP proof")
+	// ErrDuplicateDPoPProof indicates the request carried multiple DPoP headers.
+	ErrDuplicateDPoPProof = errors.New("auth: duplicate DPoP header")
+	// ErrInvalidDPoPProof indicates the DPoP proof failed syntax, signature, or claim verification.
+	ErrInvalidDPoPProof = errors.New("auth: invalid DPoP proof")
+	// ErrDPoPProofReplayed indicates the DPoP proof jti was already used within the replay window.
+	ErrDPoPProofReplayed = errors.New("auth: DPoP proof replayed")
+	// ErrDPoPBindingMismatch indicates the DPoP proof key thumbprint does not match the token cnf.jkt binding.
+	ErrDPoPBindingMismatch = errors.New("auth: DPoP key binding mismatch")
+	// ErrDPoPRequired indicates a cnf.jkt-bound token was presented without the DPoP scheme.
+	ErrDPoPRequired = errors.New("auth: DPoP proof required for sender-constrained token")
+	// ErrDPoPUnboundToken indicates an unbound token was presented under the DPoP scheme.
+	ErrDPoPUnboundToken = errors.New("auth: token is not DPoP-bound")
 	// ErrJWKSUnavailable indicates the JWKS document could not be retrieved at all.
 	ErrJWKSUnavailable = errors.New("auth: JWKS source unavailable")
 	// ErrIntrospectionUnavailable indicates the configured introspection endpoint
@@ -52,40 +66,46 @@ func StatusCode(err error) int {
 	}
 }
 
+var problemCodeMappings = []struct {
+	err  error
+	code string
+}{
+	{ErrMissingToken, "missing_token"},
+	{ErrMalformedToken, "malformed_token"},
+	{ErrTokenExpired, "token_expired"},
+	{ErrTokenTTLExceeded, "token_ttl_exceeded"},
+	{ErrSubjectMismatch, "subject_mismatch"},
+	{ErrTokenInactive, "token_inactive"},
+	{ErrTokenRevoked, "token_revoked"},
+	{ErrMissingDPoPProof, "missing_dpop_proof"},
+	{ErrDuplicateDPoPProof, "duplicate_dpop_proof"},
+	{ErrInvalidDPoPProof, "invalid_dpop_proof"},
+	{ErrDPoPProofReplayed, "dpop_proof_replayed"},
+	{ErrDPoPBindingMismatch, "dpop_binding_mismatch"},
+	{ErrDPoPRequired, "dpop_required"},
+	{ErrDPoPUnboundToken, "dpop_unbound_token"},
+	{ErrJWKSUnavailable, "jwks_unavailable"},
+	{ErrIntrospectionUnavailable, "introspection_unavailable"},
+	{ErrUnknownSecretProvider, "unknown_secret_provider"},
+	{ErrInvalidSecretRef, "invalid_secret_ref"},
+	{ErrSecretBindingDenied, "secret_binding_denied"},
+	{ErrSecretNotFound, "secret_not_found"},
+}
+
 // ProblemCode maps an error to the machine-readable code carried in the
 // problem+json response body.
 func ProblemCode(err error) string {
-	switch {
-	case errors.Is(err, ErrMissingToken):
-		return "missing_token"
-	case errors.Is(err, ErrMalformedToken):
-		return "malformed_token"
-	case errors.Is(err, ErrTokenExpired):
-		return "token_expired"
-	case errors.Is(err, ErrTokenTTLExceeded):
-		return "token_ttl_exceeded"
-	case errors.Is(err, ErrSubjectMismatch):
-		return "subject_mismatch"
-	case errors.Is(err, ErrTokenInactive):
-		return "token_inactive"
-	case errors.Is(err, ErrTokenRevoked):
-		return "token_revoked"
-	case errors.Is(err, ErrJWKSUnavailable):
-		return "jwks_unavailable"
-	case errors.Is(err, ErrIntrospectionUnavailable):
-		return "introspection_unavailable"
-	case errors.Is(err, ErrUnknownSecretProvider):
-		return "unknown_secret_provider"
-	case errors.Is(err, ErrInvalidSecretRef):
-		return "invalid_secret_ref"
-	case errors.Is(err, ErrSecretBindingDenied):
-		return "secret_binding_denied"
-	case errors.Is(err, ErrSecretNotFound):
-		return "secret_not_found"
-	default:
-		return "unauthenticated"
+	for _, entry := range problemCodeMappings {
+		if errors.Is(err, entry.err) {
+			return entry.code
+		}
 	}
+	return "unauthenticated"
 }
+
+// DPoPAlgsParameter is the RFC 9449 §7.1 WWW-Authenticate algs parameter
+// advertising supported DPoP proof signing algorithms.
+const DPoPAlgsParameter = `algs="ES256 EdDSA"`
 
 // BearerChallenge builds the WWW-Authenticate parameter token for a 401 per
 // RFC 6750: no error attribute for absent credentials, invalid_request for
@@ -94,9 +114,46 @@ func BearerChallenge(err error) string {
 	switch {
 	case errors.Is(err, ErrMissingToken):
 		return ""
-	case errors.Is(err, ErrMalformedToken):
+	case errors.Is(err, ErrMalformedToken), errors.Is(err, ErrMissingDPoPProof), errors.Is(err, ErrDuplicateDPoPProof):
 		return ` error="invalid_request"`
 	default:
 		return ` error="invalid_token"`
 	}
+}
+
+// DPoPChallenge builds the RFC 9449 §7.1 DPoP WWW-Authenticate challenge value.
+func DPoPChallenge(err error) string {
+	switch {
+	case errors.Is(err, ErrMissingToken):
+		return "DPoP " + DPoPAlgsParameter
+	case errors.Is(err, ErrMalformedToken), errors.Is(err, ErrMissingDPoPProof), errors.Is(err, ErrDuplicateDPoPProof):
+		return `DPoP ` + DPoPAlgsParameter + `, error="invalid_request"`
+	case errors.Is(err, ErrInvalidDPoPProof), errors.Is(err, ErrDPoPProofReplayed):
+		return `DPoP ` + DPoPAlgsParameter + `, error="invalid_dpop_proof"`
+	default:
+		return `DPoP ` + DPoPAlgsParameter + `, error="invalid_token"`
+	}
+}
+
+// WWWAuthenticateChallenges returns the RFC 6750 / RFC 9449 WWW-Authenticate
+// header values for an HTTP 401 response. DPoP-specific failures list the DPoP
+// challenge first; missing or Bearer-level failures list Bearer first while
+// always advertising DPoP algs="ES256 EdDSA".
+func WWWAuthenticateChallenges(err error) []string {
+	bearer := "Bearer" + BearerChallenge(err)
+	dpop := DPoPChallenge(err)
+	if isDPoPError(err) {
+		return []string{dpop, bearer}
+	}
+	return []string{bearer, dpop}
+}
+
+func isDPoPError(err error) bool {
+	return errors.Is(err, ErrMissingDPoPProof) ||
+		errors.Is(err, ErrDuplicateDPoPProof) ||
+		errors.Is(err, ErrInvalidDPoPProof) ||
+		errors.Is(err, ErrDPoPProofReplayed) ||
+		errors.Is(err, ErrDPoPBindingMismatch) ||
+		errors.Is(err, ErrDPoPRequired) ||
+		errors.Is(err, ErrDPoPUnboundToken)
 }

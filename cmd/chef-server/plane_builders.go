@@ -12,6 +12,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -135,7 +136,37 @@ func introspectorFromEnv(cfg controlPlaneFile, client auth.Doer, denylist *auth.
 	})
 }
 
-func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylist) (auth.Authenticator, error) {
+func dpopReplayCacheFromConfig(cfg controlPlaneFile, replayCaches ...*auth.DPoPReplayCache) (*auth.DPoPReplayCache, error) {
+	if len(replayCaches) > 0 && replayCaches[0] != nil {
+		return replayCaches[0], nil
+	}
+	return auth.NewDPoPReplayCache(
+		cfg.Auth.DPoPReplayMaxEntries,
+		time.Duration(cfg.Auth.DPoPReplayTTLMS)*time.Millisecond,
+		nil,
+	)
+}
+
+func dpopVerifierFromConfig(cfg controlPlaneFile, replayCaches ...*auth.DPoPReplayCache) (*auth.DPoPVerifier, error) {
+	replayCache, err := dpopReplayCacheFromConfig(cfg, replayCaches...)
+	if err != nil {
+		return nil, err
+	}
+	publicBaseURL := strings.TrimSpace(os.Getenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL"))
+	if publicBaseURL == "" {
+		publicBaseURL = strings.TrimSpace(cfg.Auth.DPoPPublicBaseURL)
+	}
+	trustProxy := cfg.Auth.DPoPTrustProxyHeaders ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS")), "true")
+	return auth.NewDPoPVerifier(auth.DPoPVerifierConfig{
+		ClockSkew:         time.Duration(cfg.Auth.DPoPClockSkewMS) * time.Millisecond,
+		ReplayCache:       replayCache,
+		PublicBaseURL:     publicBaseURL,
+		TrustProxyHeaders: trustProxy,
+	})
+}
+
+func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylist, replayCaches ...*auth.DPoPReplayCache) (auth.Authenticator, error) {
 	verifier, client, err := planeVerifierFromEnv("control", cfg, time.Duration(cfg.Auth.JWTMaxTTLSec)*time.Second, denylist)
 	if err != nil {
 		return nil, err
@@ -144,10 +175,14 @@ func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylis
 	if err != nil {
 		return nil, err
 	}
-	return auth.NewIntrospectingAuthenticator(introspector, verifier)
+	dpopVerifier, err := dpopVerifierFromConfig(cfg, replayCaches...)
+	if err != nil {
+		return nil, err
+	}
+	return auth.NewIntrospectingAuthenticator(introspector, verifier, auth.WithDPoPVerifier(dpopVerifier))
 }
 
-func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger, denylist *auth.RevocationDenylist) (nodePlaneRuntime, error) {
+func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger, denylist *auth.RevocationDenylist, replayCaches ...*auth.DPoPReplayCache) (nodePlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nodePlaneRuntime{}, err
@@ -155,7 +190,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if pin == nil {
 		return nodePlaneRuntime{}, fmt.Errorf("node plane requires a Valkey durability pin")
 	}
-	authenticator, err := nodePlaneAuthenticator(cfg, contract, denylist)
+	authenticator, err := nodePlaneAuthenticator(cfg, contract, denylist, replayCaches...)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
@@ -243,16 +278,43 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	}, nil
 }
 
-func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract, denylist *auth.RevocationDenylist) (auth.Authenticator, error) {
+func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract, denylist *auth.RevocationDenylist, replayCaches ...*auth.DPoPReplayCache) (auth.Authenticator, error) {
 	verifier, _, err := planeVerifierFromEnv("node", cfg, time.Duration(contract.NodeJWTMaxTTLSec)*time.Second, denylist)
 	if err != nil {
 		return nil, err
 	}
-	return auth.NewNodeAuthenticator(verifier, nil)
+	dpopVerifier, err := dpopVerifierFromConfig(cfg, replayCaches...)
+	if err != nil {
+		return nil, err
+	}
+	nodeAuth, err := auth.NewNodeAuthenticator(verifier, nil)
+	if err != nil {
+		return nil, err
+	}
+	nodeAuth.DPoP = dpopVerifier
+	return nodeAuth, nil
 }
 
 func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, contracts ...offlineContract) (planeHandlers, error) {
 	return buildPlaneHandlersWithBootstrap(context.Background(), planes, controlConfig, schemaDir, pin, logger, controlPlaneBootstrapOptions{}, contracts...)
+}
+
+func applyNodePlaneRuntime(handlers *planeHandlers, runtime nodePlaneRuntime) {
+	handlers.node = runtime.handler
+	handlers.nodeService = runtime.service
+	handlers.nodeReaperInterval = runtime.reaperInterval
+	handlers.nodeReaperBatchSize = runtime.reaperBatchSize
+	if runtime.closer != nil {
+		handlers.closers = append(handlers.closers, runtime.closer)
+	}
+}
+
+func sharedDPoPReplayCache(controlConfig string) (*auth.DPoPReplayCache, error) {
+	cfg, err := loadControlPlaneFile(controlConfig)
+	if err != nil {
+		return nil, nil
+	}
+	return dpopReplayCacheFromConfig(cfg)
 }
 
 func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts ...offlineContract) (planeHandlers, error) {
@@ -277,10 +339,14 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 		return planeHandlers{}, err
 	}
 	handlers.lifecycleWebhook = lifecycleHandler
+	dpopReplay, err := sharedDPoPReplayCache(controlConfig)
+	if err != nil {
+		return planeHandlers{}, err
+	}
 	for _, plane := range planes {
 		switch plane {
 		case domain.Control:
-			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite, denylist)
+			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite, denylist, dpopReplay)
 			if err != nil {
 				return planeHandlers{}, err
 			}
@@ -289,19 +355,13 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			if len(contracts) == 0 {
 				return planeHandlers{}, fmt.Errorf("node plane requires the offline contract")
 			}
-			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger, denylist)
+			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger, denylist, dpopReplay)
 			if err != nil {
 				return planeHandlers{}, err
 			}
-			handlers.node = runtime.handler
-			handlers.nodeService = runtime.service
-			handlers.nodeReaperInterval = runtime.reaperInterval
-			handlers.nodeReaperBatchSize = runtime.reaperBatchSize
-			if runtime.closer != nil {
-				handlers.closers = append(handlers.closers, runtime.closer)
-			}
+			applyNodePlaneRuntime(&handlers, runtime)
 		case domain.Telemetry:
-			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin, denylist)
+			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin, denylist, dpopReplay)
 			if err != nil {
 				return planeHandlers{}, err
 			}

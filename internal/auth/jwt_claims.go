@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -29,4 +30,31 @@ func tokenScopes(tok jwt.Token) []string {
 	default:
 		return nil
 	}
+}
+
+// tokenConfirmationJKT extracts the RFC 7800/9449 cnf.jkt JWK thumbprint claim
+// when present. Malformed cnf structures or non-string/empty jkt values fail
+// closed with ErrToken.
+func tokenConfirmationJKT(tok jwt.Token) (string, error) {
+	raw, ok := tok.Field("cnf")
+	if !ok || raw == nil {
+		return "", nil
+	}
+	cnf, ok := raw.(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("%w: malformed cnf claim", ErrToken)
+	}
+	rawJKT, hasJKT := cnf["jkt"]
+	if !hasJKT || rawJKT == nil {
+		return "", nil
+	}
+	jkt, ok := rawJKT.(string)
+	if !ok {
+		return "", fmt.Errorf("%w: malformed cnf.jkt claim", ErrToken)
+	}
+	trimmed := strings.TrimSpace(jkt)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", fmt.Errorf("%w: invalid cnf.jkt claim", ErrToken)
+	}
+	return trimmed, nil
 }

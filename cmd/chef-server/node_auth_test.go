@@ -1,7 +1,10 @@
 package main
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -148,5 +151,99 @@ func TestNodePlaneAuthenticatorRemainsLocalJWKSOnly(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("excessive TTL status = %d; want 401 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestServerPlaneAuthenticatorsEnforceDPoP(t *testing.T) {
+	jwksSrv, priv := controlTestJWKS(t)
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_ISSUER", "https://issuer.example.test")
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL", jwksSrv.URL)
+	t.Setenv("CHEF_AUTH_INTROSPECT_URL", "")
+	t.Setenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL", "")
+	t.Setenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS", "")
+
+	cfg, err := loadControlPlaneFile(filepath.Join("..", "..", "configs", "control-plane.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayCache, err := dpopReplayCacheFromConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrlAuth, err := controlAuthenticator(cfg, nil, replayCache)
+	if err != nil {
+		t.Fatalf("controlAuthenticator: %v", err)
+	}
+	nodeAuth, err := nodePlaneAuthenticator(cfg, validTestContract(), nil, replayCache)
+	if err != nil {
+		t.Fatalf("nodePlaneAuthenticator: %v", err)
+	}
+
+	dpopKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jkt, err := auth.JWKThumbprint(dpopKey.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	boundJWT := signedControlJWT(t, priv, func(b *jwt.Builder) *jwt.Builder {
+		return b.Subject("sys_01JTEST").
+			Issuer("https://issuer.example.test").
+			Audience([]string{"https://orchestra.chefgroep.online"}).
+			IssuedAt(now).
+			Expiration(now.Add(5*time.Minute)).
+			Claim("cnf", map[string]any{"jkt": jkt})
+	})
+
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	ctrlHandler := auth.RequireAuthentication(ctrlAuth, ok)
+	nodeHandler := auth.RequireAuthentication(nodeAuth, ok)
+
+	// Valid DPoP succeeds on control plane, then replay fails.
+	const ctrlURL = "https://orchestra.chefgroep.online/v1/control/pools"
+	ctrlProof, err := auth.SignDPoPProof(dpopKey, http.MethodGet, ctrlURL, boundJWT, "", now, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, ctrlURL, nil)
+	req.Header.Set("Authorization", "DPoP "+boundJWT)
+	req.Header.Set("DPoP", ctrlProof)
+	rec := httptest.NewRecorder()
+	ctrlHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("control DPoP status = %d; want 200 (%s)", rec.Code, rec.Body.String())
+	}
+
+	recReplay := httptest.NewRecorder()
+	ctrlHandler.ServeHTTP(recReplay, req)
+	if recReplay.Code != http.StatusUnauthorized {
+		t.Fatalf("control DPoP replay status = %d; want 401", recReplay.Code)
+	}
+
+	// Valid DPoP succeeds on node plane, Bearer fails with 401.
+	const nodeURL = "https://orchestra.chefgroep.online/v1/node/sys_01JTEST/heartbeat"
+	nodeProof, err := auth.SignDPoPProof(dpopKey, http.MethodPost, nodeURL, boundJWT, "", now, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeReq := httptest.NewRequest(http.MethodPost, nodeURL, nil)
+	nodeReq.Header.Set("Authorization", "DPoP "+boundJWT)
+	nodeReq.Header.Set("DPoP", nodeProof)
+	nodeRec := httptest.NewRecorder()
+	nodeHandler.ServeHTTP(nodeRec, nodeReq)
+	if nodeRec.Code != http.StatusOK {
+		t.Fatalf("node DPoP status = %d; want 200 (%s)", nodeRec.Code, nodeRec.Body.String())
+	}
+
+	bearerNodeReq := httptest.NewRequest(http.MethodPost, nodeURL, nil)
+	bearerNodeReq.Header.Set("Authorization", "Bearer "+boundJWT)
+	bearerRec := httptest.NewRecorder()
+	nodeHandler.ServeHTTP(bearerRec, bearerNodeReq)
+	if bearerRec.Code != http.StatusUnauthorized {
+		t.Fatalf("bound token as Bearer status = %d; want 401", bearerRec.Code)
 	}
 }

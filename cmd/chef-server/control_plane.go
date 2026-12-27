@@ -110,6 +110,11 @@ type controlPlaneFile struct {
 		JWKSMaxDocumentBytes      int64    `json:"jwks_max_document_bytes"`
 		JWKSMaxKeys               int      `json:"jwks_max_keys"`
 		JWKSMinRefreshIntervalMS  int64    `json:"jwks_min_refresh_interval_ms"`
+		DPoPClockSkewMS           int64    `json:"dpop_clock_skew_ms"`
+		DPoPReplayTTLMS           int64    `json:"dpop_replay_ttl_ms"`
+		DPoPReplayMaxEntries      int      `json:"dpop_replay_max_entries"`
+		DPoPPublicBaseURL         string   `json:"dpop_public_base_url,omitempty"`
+		DPoPTrustProxyHeaders     bool     `json:"dpop_trust_proxy_headers,omitempty"`
 	} `json:"auth"`
 	ILB struct {
 		EWMADecay               float64          `json:"ewma_decay"`
@@ -263,7 +268,7 @@ func migrateLegacyWorkflowConcurrency(ctx context.Context, configPath string, pi
 	return migrateLegacyWorkflowConcurrencyWithConfig(ctx, cfg, pin)
 }
 
-func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist) (*controlPlaneRuntime, error) {
+func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist, replayCaches ...*auth.DPoPReplayCache) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -304,7 +309,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	authenticator, err := controlAuthenticator(cfg, denylist)
+	authenticator, err := controlAuthenticator(cfg, denylist, replayCaches...)
 	if err != nil {
 		return nil, err
 	}

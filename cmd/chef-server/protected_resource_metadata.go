@@ -13,10 +13,11 @@ import (
 const protectedResourceMetadataPath = "/.well-known/oauth-protected-resource"
 
 type protectedResourceMetadataDocument struct {
-	Resource               string   `json:"resource"`
-	AuthorizationServers   []string `json:"authorization_servers"`
-	BearerMethodsSupported []string `json:"bearer_methods_supported"`
-	ScopesSupported        []string `json:"scopes_supported"`
+	Resource                      string   `json:"resource"`
+	AuthorizationServers          []string `json:"authorization_servers"`
+	BearerMethodsSupported        []string `json:"bearer_methods_supported"`
+	DPoPSigningAlgValuesSupported []string `json:"dpop_signing_alg_values_supported"`
+	ScopesSupported               []string `json:"scopes_supported"`
 }
 
 type protectedResourceMetadataHandler struct {
@@ -35,10 +36,11 @@ func newProtectedResourceMetadata(resource string, issuer string, scopes control
 		return nil
 	}
 	doc := protectedResourceMetadataDocument{
-		Resource:               normalizedResource,
-		AuthorizationServers:   []string{normalizedIssuer},
-		BearerMethodsSupported: []string{"header"},
-		ScopesSupported:        supportedScopes,
+		Resource:                      normalizedResource,
+		AuthorizationServers:          []string{normalizedIssuer},
+		BearerMethodsSupported:        []string{"header"},
+		DPoPSigningAlgValuesSupported: []string{"ES256", "EdDSA"},
+		ScopesSupported:               supportedScopes,
 	}
 	payload, err := json.Marshal(doc)
 	if err != nil {
@@ -67,7 +69,7 @@ func (h *protectedResourceMetadataHandler) ServeHTTP(w http.ResponseWriter, r *h
 	headers.Set("Referrer-Policy", "no-referrer")
 	headers.Set("Access-Control-Allow-Origin", "*")
 	headers.Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-	headers.Set("Access-Control-Allow-Headers", "Accept, Authorization")
+	headers.Set("Access-Control-Allow-Headers", "Accept, Authorization, DPoP")
 
 	if r.Method == http.MethodOptions {
 		headers.Set("Allow", "GET, HEAD, OPTIONS")
