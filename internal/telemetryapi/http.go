@@ -192,17 +192,27 @@ func (t *transport) ListAudit(w http.ResponseWriter, r *http.Request, params tel
 }
 
 func (t *transport) ListEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListEventsParams) {
+	var order *string
+	if params.Order != nil {
+		raw := string(*params.Order)
+		order = &raw
+	}
 	filter := EventFilter{
 		Type:  params.Type,
 		JobID: params.JobId,
 		Limit: params.Limit,
+		Order: order,
 	}
 	page, err := t.svc.ListEvents(r.Context(), params.Cursor, filter)
 	if err != nil {
 		writeProblem(w, err)
 		return
 	}
-	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListEvents200JSONResponse{Items: page.Items, NextCursor: page.Next})
+	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListEvents200JSONResponse{
+		Items:          page.Items,
+		NextCursor:     page.Next,
+		SequenceCursor: page.SequenceCursor,
+	})
 }
 
 func (t *transport) ListILBInsights(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListILBInsightsParams) {

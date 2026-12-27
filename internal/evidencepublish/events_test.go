@@ -51,8 +51,8 @@ func TestAPIClientListEventsFilteredAndProcessBatchAbove10kClusterEvents(t *test
 		requests.Add(1)
 		q := r.URL.Query()
 		seenQueries = append(seenQueries, q)
-		if q.Get("type") != CompletionEventType {
-			t.Errorf("expected type=%q, got %q (total cluster events=%d)", CompletionEventType, q.Get("type"), totalClusterEvents)
+		if q.Get("type") != CompletionEventType || q.Get("order") != EventOrderSeq {
+			t.Errorf("expected type=%q order=%q, got type=%q order=%q (total cluster events=%d)", CompletionEventType, EventOrderSeq, q.Get("type"), q.Get("order"), totalClusterEvents)
 			http.Error(w, "unfiltered scan", http.StatusTooManyRequests)
 			return
 		}
@@ -60,25 +60,27 @@ func TestAPIClientListEventsFilteredAndProcessBatchAbove10kClusterEvents(t *test
 		if rawLimit := q.Get("limit"); rawLimit != "" {
 			parsed, err := strconv.Atoi(rawLimit)
 			if err != nil || parsed < 1 || parsed > 100 {
-				t.Errorf("invalid limit=%q", rawLimit)
-				http.Error(w, "bad limit", http.StatusBadRequest)
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprintf(w, `{"detail":"limit must be between 1 and 100"}`)
 				return
 			}
 			limit = parsed
 		}
 		start := 0
 		if cur := q.Get("cursor"); cur != "" {
-			for idx, ev := range completions {
-				if ev.ID == cur {
-					start = idx + 1
-					break
-				}
+			seq, err := parseSequenceCursor(cur)
+			if err != nil {
+				http.Error(w, "bad sequence cursor", http.StatusBadRequest)
+				return
 			}
+			start = int(seq)
 		}
 		end := min(start+limit, len(completions))
-		page := EventPage{Items: completions[start:end]}
+		seqCur := fmt.Sprintf("seq:%d", end)
+		page := EventPage{Items: completions[start:end], SequenceCursor: &seqCur}
 		if end < len(completions) {
-			next := completions[end-1].ID
+			next := seqCur
 			page.NextCursor = &next
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -107,14 +109,15 @@ func TestAPIClientListEventsFilteredAndProcessBatchAbove10kClusterEvents(t *test
 	if result.Scanned != completionCount {
 		t.Fatalf("Scanned=%d, want %d", result.Scanned, completionCount)
 	}
-	if savedCursor == "" {
-		t.Fatal("expected non-empty saved cursor")
+	state, err := decodeEvidenceCursor(savedCursor)
+	if err != nil || state.Version != 2 || state.SequenceCursor != fmt.Sprintf("seq:%d", completionCount) {
+		t.Fatalf("savedCursor=%q state=%+v err=%v", savedCursor, state, err)
 	}
-	if gotReqs := requests.Load(); gotReqs != 3 {
-		t.Fatalf("HTTP requests=%d, want 3 (<10%% of 600 req/min WAF limit)", gotReqs)
+	if gotReqs := requests.Load(); gotReqs != 4 {
+		t.Fatalf("HTTP requests=%d, want 4 (1 limit adaptation + 3 pages)", gotReqs)
 	}
-	if seenQueries[0].Get("type") != CompletionEventType || seenQueries[0].Get("limit") != "" {
-		t.Fatalf("first query=%v, want type=%s with omitted limit", seenQueries[0], CompletionEventType)
+	if seenQueries[0].Get("type") != CompletionEventType || seenQueries[0].Get("order") != EventOrderSeq {
+		t.Fatalf("first query=%v, want type=%s order=%s", seenQueries[0], CompletionEventType, EventOrderSeq)
 	}
 }
 

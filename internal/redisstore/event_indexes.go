@@ -415,7 +415,11 @@ func (s *EntityStore) BackfillEventSecondaryIndexes(ctx context.Context, scanLim
 		return report, err
 	}
 	if completed {
-		report.AlreadyCompleted = true
+		arrivalReport, err := s.BackfillEventArrivalIndex(ctx, scanLimit)
+		if err != nil {
+			return report, err
+		}
+		report.AlreadyCompleted = arrivalReport.AlreadyCompleted
 		return report, nil
 	}
 	cursor := ""
@@ -438,6 +442,9 @@ func (s *EntityStore) BackfillEventSecondaryIndexes(ctx context.Context, scanLim
 	completeKey := EventSecondaryIndexBackfillCompleteKey()
 	if _, err := s.pin.Run(ctx, ControlEventIndexBackfillComplete, []string{completeKey}, nil, s.writePin); err != nil {
 		return report, translateControl(err)
+	}
+	if _, err := s.BackfillEventArrivalIndex(ctx, scanLimit); err != nil {
+		return report, err
 	}
 	return report, nil
 }

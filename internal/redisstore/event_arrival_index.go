@@ -48,17 +48,60 @@ func (s *EntityStore) LatestEventArrivalSeq(ctx context.Context) (int64, error) 
 	return seq, nil
 }
 
-// ScanEventArrivals returns up to limit event IDs whose arrival sequence is
-// strictly greater than afterSeq in ascending arrival order, along with the
-// sequence of the last returned event (or afterSeq when empty).
-func (s *EntityStore) ScanEventArrivals(ctx context.Context, afterSeq int64, limit int) ([]string, int64, error) {
+const eventArrivalIndexBackfillMarkerVersion = "1"
+
+// EventArrivalEntry pairs one event ID with its monotonic server-assigned
+// ingestion sequence in "{tenant:ctl-event}:idx:arrival".
+type EventArrivalEntry struct {
+	ID  string
+	Seq int64
+}
+
+// EventArrivalIndexMigrationReport summarizes one startup backfill pass for
+// the same-slot monotonic event arrival sequence index.
+type EventArrivalIndexMigrationReport struct {
+	ScannedEvents    int
+	IndexedEvents    int
+	AlreadyCompleted bool
+}
+
+// EventArrivalIndexBackfillCompleteKey returns the same-slot durable
+// completion marker for the one-time event arrival-sequence startup backfill.
+func EventArrivalIndexBackfillCompleteKey() string {
+	return "{tenant:ctl-event}:idx-arrival-backfill-complete"
+}
+
+// EventArrivalIndexBackfillCompleted reports whether the durable event
+// arrival-sequence startup backfill completion marker is present and valid.
+func (s *EntityStore) EventArrivalIndexBackfillCompleted(ctx context.Context) (bool, error) {
+	key := EventArrivalIndexBackfillCompleteKey()
+	c, err := s.pin.Cmdable(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	raw, err := c.Get(ctx, key).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("redisstore: read event arrival index backfill completion: %w", err)
+	}
+	if raw == eventArrivalIndexBackfillMarkerVersion {
+		return true, nil
+	}
+	return false, fmt.Errorf("%w: malformed event arrival index backfill completion marker", ErrBadInput)
+}
+
+// ScanEventArrivalEntries returns up to limit event arrival entries whose
+// sequence is strictly greater than afterSeq in ascending sequence order.
+func (s *EntityStore) ScanEventArrivalEntries(ctx context.Context, afterSeq int64, limit int) ([]EventArrivalEntry, error) {
 	if afterSeq < 0 || limit < 1 {
-		return nil, afterSeq, ErrBadInput
+		return nil, ErrBadInput
 	}
 	key := EventArrivalIndexKey()
 	c, err := s.pin.Cmdable(ctx, key)
 	if err != nil {
-		return nil, afterSeq, err
+		return nil, err
 	}
 	entries, err := c.ZRangeArgsWithScores(ctx, redis.ZRangeArgs{
 		Key:     key,
@@ -69,21 +112,100 @@ func (s *EntityStore) ScanEventArrivals(ctx context.Context, afterSeq int64, lim
 		Count:   int64(limit),
 	}).Result()
 	if err != nil {
-		return nil, afterSeq, fmt.Errorf("redisstore: scan event arrivals: %w", err)
+		return nil, fmt.Errorf("redisstore: scan event arrivals: %w", err)
 	}
-	ids := make([]string, 0, len(entries))
-	lastSeq := afterSeq
+	out := make([]EventArrivalEntry, 0, len(entries))
 	for _, entry := range entries {
 		id, ok := entry.Member.(string)
 		if !ok || id == "" {
 			continue
 		}
-		ids = append(ids, id)
-		if seq := int64(entry.Score); seq > lastSeq {
-			lastSeq = seq
+		seq := int64(entry.Score)
+		if seq <= afterSeq {
+			return nil, fmt.Errorf("%w: non-advancing event arrival seq %d after %d", ErrBadInput, seq, afterSeq)
+		}
+		out = append(out, EventArrivalEntry{ID: id, Seq: seq})
+	}
+	return out, nil
+}
+
+// ScanEventArrivals returns up to limit event IDs whose arrival sequence is
+// strictly greater than afterSeq in ascending arrival order, along with the
+// sequence of the last returned event (or afterSeq when empty).
+func (s *EntityStore) ScanEventArrivals(ctx context.Context, afterSeq int64, limit int) ([]string, int64, error) {
+	entries, err := s.ScanEventArrivalEntries(ctx, afterSeq, limit)
+	if err != nil {
+		return nil, afterSeq, err
+	}
+	ids := make([]string, 0, len(entries))
+	lastSeq := afterSeq
+	for _, entry := range entries {
+		ids = append(ids, entry.ID)
+		if entry.Seq > lastSeq {
+			lastSeq = entry.Seq
 		}
 	}
 	return ids, lastSeq, nil
+}
+
+// BackfillEventArrivalIndex performs a one-time idempotent startup backfill
+// assigning monotonic arrival sequence numbers in "{tenant:ctl-event}:idx:arrival"
+// for pre-existing events not yet indexed, then writes the durable completion
+// marker in the same slot.
+func (s *EntityStore) BackfillEventArrivalIndex(ctx context.Context, scanLimit int) (EventArrivalIndexMigrationReport, error) {
+	var report EventArrivalIndexMigrationReport
+	if scanLimit < 1 {
+		return report, ErrBadInput
+	}
+	completed, err := s.EventArrivalIndexBackfillCompleted(ctx)
+	if err != nil {
+		return report, err
+	}
+	if completed {
+		report.AlreadyCompleted = true
+		return report, nil
+	}
+	cursor := ""
+	for {
+		raws, next, err := s.Scan(ctx, domain.KindEvent, cursor, scanLimit)
+		if err != nil {
+			return report, err
+		}
+		for _, raw := range raws {
+			report.ScannedEvents++
+			id, err := extractPayloadID(raw)
+			if err != nil {
+				return report, err
+			}
+			entKey, err := EntitySlotKey(domain.KindEvent, id)
+			if err != nil {
+				return report, err
+			}
+			reply, err := s.pin.Run(ctx, ControlEventArrivalBackfillEntry,
+				[]string{entKey, EventArrivalIndexKey(), EventArrivalMetaKey()},
+				[]any{id},
+				s.writePin)
+			if err != nil {
+				return report, translateControl(err)
+			}
+			indexed, err := int64Reply(reply)
+			if err != nil {
+				return report, err
+			}
+			if indexed == 1 {
+				report.IndexedEvents++
+			}
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	completeKey := EventArrivalIndexBackfillCompleteKey()
+	if _, err := s.pin.Run(ctx, ControlEventArrivalBackfillComplete, []string{completeKey}, nil, s.writePin); err != nil {
+		return report, translateControl(err)
+	}
+	return report, nil
 }
 
 // LatestEventID returns the lexicographically highest event ID in the canonical

@@ -16,12 +16,14 @@ type EventFilter struct {
 	Type  *string
 	JobID *string
 	Limit *int
+	Order *string
 }
 
 type validatedEventFilter struct {
 	eventType string
 	jobID     string
 	limit     int
+	order     string
 }
 
 type eventIndexReader interface {
@@ -48,7 +50,7 @@ func badRequestDetail(format string, args ...any) error {
 }
 
 func (s *Service) validateEventFilter(filter EventFilter) (validatedEventFilter, error) {
-	out := validatedEventFilter{limit: s.cfg.PageLimit}
+	out := validatedEventFilter{limit: s.cfg.PageLimit, order: eventOrderLex}
 	if filter.Type != nil {
 		trimmed := strings.TrimSpace(*filter.Type)
 		if trimmed == "" {
@@ -62,6 +64,15 @@ func (s *Service) validateEventFilter(filter EventFilter) (validatedEventFilter,
 			return validatedEventFilter{}, badRequestDetail("job_id must not be empty")
 		}
 		out.jobID = trimmed
+	}
+	if filter.Order != nil {
+		trimmed := strings.TrimSpace(*filter.Order)
+		switch trimmed {
+		case eventOrderLex, eventOrderSeq:
+			out.order = trimmed
+		default:
+			return validatedEventFilter{}, badRequestDetail("order must be lex or seq")
+		}
 	}
 	if filter.Limit != nil {
 		if *filter.Limit < 1 {
@@ -148,6 +159,9 @@ func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, f
 	start := ""
 	if cursor != nil {
 		start = *cursor
+	}
+	if f.order == eventOrderSeq {
+		return s.listEventsBySequence(ctx, start, f)
 	}
 	if f.eventType == "" && f.jobID == "" {
 		return s.listUnfilteredEvents(ctx, start, f.limit)

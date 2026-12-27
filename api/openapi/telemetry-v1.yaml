@@ -75,6 +75,15 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - name: order
+          in: query
+          description: Pagination ordering mode ("lex" for canonical event ID order, "seq" for monotonic server ingestion sequence order).
+          required: false
+          schema:
+            type: string
+            enum:
+              - lex
+              - seq
       responses:
         '200':
           description: Successful response.
@@ -88,6 +97,8 @@ paths:
                     items:
                       $ref: '#/components/schemas/Event'
                   next_cursor:
+                    type: string
+                  sequence_cursor:
                     type: string
                 required:
                   - items

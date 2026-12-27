@@ -35,6 +35,12 @@ var controlEventIndexBackfillCompleteLua string
 //go:embed lua/control_event_filter_index_prune.lua
 var controlEventFilterIndexPruneLua string
 
+//go:embed lua/control_event_arrival_backfill_entry.lua
+var controlEventArrivalBackfillEntryLua string
+
+//go:embed lua/control_event_arrival_backfill_complete.lua
+var controlEventArrivalBackfillCompleteLua string
+
 //go:embed lua/control_entity_save.lua
 var controlEntitySaveLua string
 
@@ -351,6 +357,10 @@ var (
 	ControlEventIndexBackfillComplete = newScript("control_event_index_backfill_complete", controlEventIndexBackfillCompleteLua)
 	// ControlEventFilterIndexPrune atomically prunes stale members from one event filter secondary index unless live entity still matches.
 	ControlEventFilterIndexPrune = newScript("control_event_filter_index_prune", controlEventFilterIndexPruneLua)
+	// ControlEventArrivalBackfillEntry idempotently backfills one pre-existing KindEvent into the monotonic arrival sequence index.
+	ControlEventArrivalBackfillEntry = newScript("control_event_arrival_backfill_entry", composeLua(controlEventArrivalBackfillEntryLua, luaLibStripSuffix))
+	// ControlEventArrivalBackfillComplete atomically publishes the event arrival-sequence backfill completion marker.
+	ControlEventArrivalBackfillComplete = newScript("control_event_arrival_backfill_complete", controlEventArrivalBackfillCompleteLua)
 )
 
 // ControlScripts lists every Control Plane embedded Lua script in a stable order.
@@ -424,6 +434,8 @@ var ControlScripts = []*Script{
 	ControlEventIndexBackfillEntry,
 	ControlEventIndexBackfillComplete,
 	ControlEventFilterIndexPrune,
+	ControlEventArrivalBackfillEntry,
+	ControlEventArrivalBackfillComplete,
 }
 
 var controlScriptBySHA = func() map[string]*Script {

@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"io"
-	"slices"
 	"strings"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // EventSource is the telemetry read surface consumed by ProcessBatch.
@@ -28,8 +28,9 @@ type BatchResult struct {
 }
 
 type evidenceCursorState struct {
-	Version  int      `json:"version"`
-	EventIDs []string `json:"processed_event_ids"`
+	Version        int      `json:"version"`
+	SequenceCursor string   `json:"sequence_cursor,omitempty"`
+	EventIDs       []string `json:"processed_event_ids,omitempty"`
 }
 
 func decodeEvidenceCursor(raw string) (evidenceCursorState, error) {
@@ -40,36 +41,43 @@ func decodeEvidenceCursor(raw string) (evidenceCursorState, error) {
 	decoder.DisallowUnknownFields()
 	var state evidenceCursorState
 	if err := decoder.Decode(&state); err != nil {
-		return evidenceCursorState{}, errors.New("evidence cursor must be the versioned processed-event JSON written by this projector or a canonical legacy event id")
+		return evidenceCursorState{}, errors.New("evidence cursor must be the versioned sequence cursor JSON written by this projector, a version 1 cursor, or a canonical legacy event id")
 	}
 	var trailing json.RawMessage
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		return evidenceCursorState{}, errors.New("evidence cursor has trailing data")
 	}
-	if state.Version != 1 {
-		return evidenceCursorState{}, errors.New("evidence cursor must be version 1")
-	}
-	seen := map[string]bool{}
-	for _, id := range state.EventIDs {
-		if domain.ValidateEntityID(domain.KindEvent, id) != nil || seen[id] {
-			return evidenceCursorState{}, errors.New("evidence cursor processed event ids must be unique canonical event ids")
+	switch state.Version {
+	case 2:
+		if len(state.EventIDs) > 0 {
+			return evidenceCursorState{}, errors.New("version 2 evidence cursor must not carry processed_event_ids")
 		}
-		seen[id] = true
+		if _, err := parseSequenceCursor(state.SequenceCursor); err != nil {
+			return evidenceCursorState{}, fmt.Errorf("version 2 evidence cursor has invalid sequence_cursor: %w", err)
+		}
+		return state, nil
+	case 1:
+		if state.SequenceCursor != "" {
+			return evidenceCursorState{}, errors.New("version 1 evidence cursor must not carry sequence_cursor")
+		}
+		seen := map[string]bool{}
+		for _, id := range state.EventIDs {
+			if domain.ValidateEntityID(domain.KindEvent, id) != nil || seen[id] {
+				return evidenceCursorState{}, errors.New("evidence cursor processed event ids must be unique canonical event ids")
+			}
+			seen[id] = true
+		}
+		return state, nil
+	default:
+		return evidenceCursorState{}, errors.New("evidence cursor must be version 1 or 2")
 	}
-	return state, nil
 }
 
-func encodeEvidenceCursor(eventIDs []string) (string, error) {
-	ids := slices.Clone(eventIDs)
-	slices.Sort(ids)
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if domain.ValidateEntityID(domain.KindEvent, id) != nil || seen[id] {
-			return "", errors.New("evidence cursor processed event ids must be unique canonical event ids")
-		}
-		seen[id] = true
+func encodeEvidenceCursor(sequenceCursor string) (string, error) {
+	if _, err := parseSequenceCursor(sequenceCursor); err != nil {
+		return "", fmt.Errorf("encode evidence sequence cursor: %w", err)
 	}
-	state := evidenceCursorState{Version: 1, EventIDs: ids}
+	state := evidenceCursorState{Version: 2, SequenceCursor: sequenceCursor}
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return "", err
@@ -152,13 +160,6 @@ func ListCompleteEventHistory(ctx context.Context, source EventSource, maxEvents
 	}
 }
 
-func compareEventsForEvidence(a, b domain.Event) int {
-	if cmp := a.CreatedAt.Compare(b.CreatedAt); cmp != 0 {
-		return cmp
-	}
-	return strings.Compare(a.ID, b.ID)
-}
-
 func validateEvidenceHistory(events []domain.Event) error {
 	for _, event := range events {
 		if event.CreatedAt.IsZero() || event.CreatedAt.Location() != time.UTC {
@@ -177,8 +178,8 @@ func evidenceCursorStateForBatch(raw string) (evidenceCursorState, error) {
 		return state, nil
 	}
 	// A legacy event-id cursor cannot prove which deterministic-hash events
-	// were already visible behind it. Treat it as an empty processed-event cursor and
-	// reprocess the bounded history once; exact remote external-id dedupe is
+	// were already visible behind it. Treat it as an empty sequence cursor and
+	// reprocess incrementally from sequence 0; exact remote external-id dedupe is
 	// the safe convergence mechanism. Malformed non-event cursors fail closed.
 	if domain.ValidateEntityID(domain.KindEvent, raw) == nil {
 		return evidenceCursorState{}, nil
@@ -202,39 +203,19 @@ func processNewEvidenceEvents(ctx context.Context, publisher *Publisher, events 
 	return nil
 }
 
-func mergeProcessedEventIDs(state evidenceCursorState, events []domain.Event) []string {
-	seen := map[string]bool{}
-	merged := []string{}
-	for _, id := range state.EventIDs {
-		if !seen[id] {
-			seen[id] = true
-			merged = append(merged, id)
-		}
-	}
-	for _, event := range events {
-		if !seen[event.ID] {
-			seen[event.ID] = true
-			merged = append(merged, event.ID)
-		}
-	}
-	return merged
-}
-
-// ProcessBatch scans the bounded complete canonical telemetry history from the
-// beginning, publishes previously unseen attempt.completed evidence, and persists one
-// versioned cursor only after every newly visible event has a final
-// disposition. The cursor carries every processed canonical event id because
-// distributed writer clock skew makes a timestamp-only watermark inexact;
-// a crash before cursor persistence intentionally replays history and relies
-// on exact remote external-id dedupe. This is
-// correctness-first and bounded: overlarge or truncated history fails closed
-// instead of silently dropping events hidden behind deterministic hash IDs.
+// ProcessBatch reads up to maxEvents newly appended attempt.completed events
+// incrementally from the persisted server-assigned monotonic sequence cursor,
+// publishes unseen completion evidence, and persists a constant-size version 2
+// sequence cursor only after every event in the current batch reaches a final
+// published or permanently unpublishable disposition. Version 1 processed-event
+// cursors and legacy event-ID cursors migrate automatically to version 2 on the
+// first pass while relying on v1 ID skip + remote external-ID dedupe.
 func ProcessBatch(ctx context.Context, source EventSource, publisher *Publisher, cursor string, maxEvents int, saveCursor func(string) error) (BatchResult, error) {
 	if source == nil || publisher == nil || saveCursor == nil {
 		return BatchResult{}, errors.New("evidence batch requires source, publisher and cursor persistence")
 	}
 	if maxEvents < 1 || maxEvents > 10000 {
-		return BatchResult{}, errors.New("evidence batch max events must be in [1,10000]")
+		return BatchResult{}, errors.New("evidence batch max events per batch must be in [1,10000]")
 	}
 	result := BatchResult{LastCursor: cursor, SkipReasons: map[string]int{}}
 	state, err := evidenceCursorStateForBatch(cursor)
@@ -242,13 +223,12 @@ func ProcessBatch(ctx context.Context, source EventSource, publisher *Publisher,
 		result.TerminalError = true
 		return result, err
 	}
-	events, err := ListCompleteEventHistoryFiltered(ctx, source, CompletionEventType, DefaultEventPageLimit, maxEvents)
+	events, nextSeqCursor, err := listSequenceEventBatch(ctx, source, state.SequenceCursor, CompletionEventType, maxEvents)
 	if err != nil {
 		result.TerminalError = true
-		return result, fmt.Errorf("list complete telemetry events: %w", err)
+		return result, fmt.Errorf("list telemetry events by sequence: %w", err)
 	}
 	result.Scanned = len(events)
-	slices.SortFunc(events, compareEventsForEvidence)
 	if err := validateEvidenceHistory(events); err != nil {
 		result.TerminalError = true
 		return result, err
@@ -257,8 +237,7 @@ func ProcessBatch(ctx context.Context, source EventSource, publisher *Publisher,
 		result.TerminalError = true
 		return result, err
 	}
-	processedIDs := mergeProcessedEventIDs(state, events)
-	nextCursor, err := encodeEvidenceCursor(processedIDs)
+	nextCursor, err := encodeEvidenceCursor(nextSeqCursor)
 	if err != nil {
 		result.TerminalError = true
 		return result, err

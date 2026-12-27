@@ -182,11 +182,13 @@ func (c *APIClient) GetJob(ctx context.Context, jobID string) (domain.Job, error
 	return job, nil
 }
 
-// EventPage is one telemetry event page. Cursor semantics are the canonical
-// exclusive event id cursor exposed by telemetry.
+// EventPage is one telemetry event page. Cursor semantics are either the
+// canonical exclusive event id cursor (lex order) or the opaque monotonic
+// sequence cursor (seq order) exposed by telemetry.
 type EventPage struct {
-	Items      []domain.Event `json:"items"`
-	NextCursor *string        `json:"next_cursor"`
+	Items          []domain.Event `json:"items"`
+	NextCursor     *string        `json:"next_cursor"`
+	SequenceCursor *string        `json:"sequence_cursor,omitempty"`
 }
 
 // ListEvents implements a telemetry event source against GET
