@@ -5,7 +5,7 @@
     ".github/workflows/hygiene.yml": "9780fc88c4f5558175c7ba5c6b193a91fedaf713b8a565bfc4ea19c2357eaa6e"
   },
   "contract_workflows": {
-    ".github/workflows/error-to-insight.yml": "6c28e49dc8a3d3d15de7bb7082bfd1968c217747639acb194a60c7f3f36f5f54"
+    ".github/workflows/error-to-insight.yml": "0c8b58472a1ebac9224574ddcb46b4715b3cd379775feed689b6b73c9ff8fca7"
   },
   "contract_scripts": {
     "tools/internal/sentinel/trust.go": "a4e16b50d37079b27fe9486d4d3359660ffe51b03468e6e679815c1274250bdf",

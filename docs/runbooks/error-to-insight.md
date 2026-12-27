@@ -187,6 +187,16 @@ GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra \
   digest differs from the pinned canonical implementation, or if jobs evidence
   is incomplete/malformed, the suppression does not apply.
 
+## Incident queue
+
+GitHub creates a workflow record for every watched completion, including green
+ones. A skipped triage job is not a runner allocation or a lost incident.
+Only eligible triage jobs share the single issue-writer concurrency group.
+The group permits [up to 100 pending jobs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency);
+unrelated healthy completions cannot replace an incident waiting to run.
+This is not durable delivery beyond GitHub's queue limit. Check cancellations
+at the job level; the scheduled sweep is bounded and not a complete replay log.
+
 ## Security boundaries
 
 - **Fork isolation boundary:** `workflow_run` execution in
