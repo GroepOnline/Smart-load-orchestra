@@ -257,3 +257,54 @@ func TestRustToolchainValidationFailClosed(t *testing.T) {
 		t.Fatal("component evidence accepted for non-rust toolchain")
 	}
 }
+
+func TestToolchainVersionSatisfiesEdgeCases(t *testing.T) {
+	cases := []struct {
+		name    string
+		spec    string
+		version string
+		want    bool
+	}{
+		{name: "major match", spec: "22", version: "22.14.0", want: true},
+		{name: "major minor match", spec: "1.27", version: "1.27.5", want: true},
+		{name: "exact match", spec: "1.85.0", version: "1.85.0", want: true},
+		{name: "zero exact", spec: "0.0.0", version: "0.0.0", want: true},
+		{name: "four digit parts", spec: "9999.9999.9999", version: "9999.9999.9999", want: true},
+		{name: "prefix digit boundary", spec: "2", version: "22.0.0", want: false},
+		{name: "minor mismatch", spec: "1.27", version: "1.26.2", want: false},
+		{name: "patch mismatch", spec: "1.85.0", version: "1.85.1", want: false},
+		{name: "empty spec", spec: "", version: "1.2.3", want: false},
+		{name: "leading dot spec", spec: ".1", version: "1.2.3", want: false},
+		{name: "trailing dot spec", spec: "1.2.", version: "1.2.3", want: false},
+		{name: "trailing dot 3-part spec", spec: "1.2.3.", version: "1.2.3", want: false},
+		{name: "empty middle part spec", spec: "1..3", version: "1.2.3", want: false},
+		{name: "four part spec", spec: "1.2.3.4", version: "1.2.3", want: false},
+		{name: "leading zero spec", spec: "01.2", version: "1.2.3", want: false},
+		{name: "double zero spec", spec: "00", version: "0.0.0", want: false},
+		{name: "five digit spec", spec: "10000", version: "10000.0.0", want: false},
+		{name: "v prefix spec", spec: "v1.2.3", version: "1.2.3", want: false},
+		{name: "non-exact 2-part version", spec: "1.2", version: "1.2", want: false},
+		{name: "four part version", spec: "1.2.3", version: "1.2.3.4", want: false},
+		{name: "leading zero version", spec: "1.2.3", version: "1.02.3", want: false},
+		{name: "five digit version", spec: "1", version: "1.2.10000", want: false},
+		{name: "non-ascii digit", spec: "1.٢", version: "1.2.3", want: false},
+	}
+
+	for _, tc := range cases {
+		if got := ToolchainVersionSatisfies(tc.spec, tc.version); got != tc.want {
+			t.Errorf("%s: ToolchainVersionSatisfies(%q, %q) = %v, want %v", tc.name, tc.spec, tc.version, got, tc.want)
+		}
+	}
+
+	allocs := testing.AllocsPerRun(100, func() {
+		if !ToolchainVersionSatisfies("1.27", "1.27.5") {
+			t.Fatal("expected match")
+		}
+		if ToolchainVersionSatisfies("1.27", "1.26.2") {
+			t.Fatal("expected mismatch")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("ToolchainVersionSatisfies allocated %.2f allocs/run, want 0", allocs)
+	}
+}

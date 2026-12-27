@@ -51,6 +51,9 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - name: Unused dependencies gate
+        run: tools/check-unused-deps.sh
+
       - name: Go file line budgets
         run: go run ./tools/check-file-budgets
 
