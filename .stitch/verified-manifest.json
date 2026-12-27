@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "4cbcd2a8c8d9d1849bddec25eb1f3f30b0e3a680",
   "base_tree_sha": "572de4e1690f0da26db174a96b9193e87073976f",
-  "diff_digest_sha256": "f7381e392e79c4ef8672893c57afc1a763cae084d77b3759076f83183cce32a7",
+  "diff_digest_sha256": "65dd1c44ea4636139516f9fac78d5f88f51eaa66fef08c146499a9a7c99f9547",
   "checks": [
     "verify-lint",
     "verify-openapi",
@@ -18,7 +18,7 @@
     {
       "path": "internal/runtime/artifacts_test.go",
       "status": "M",
-      "sha256": "cff615dacd5c917db2ecbbecdd58398342953b3b7648b4ec5ea616d758570984"
+      "sha256": "756c2c15df4e2e4561b34bf975cff25880849edba297d416c03fbcb63f2c42c1"
     },
     {
       "path": "internal/runtime/fence.go",

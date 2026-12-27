@@ -1056,3 +1056,110 @@ type blockingRenewNodePlane struct {
 func (n *blockingRenewNodePlane) RenewLease(_ context.Context, _ string, _ int64) (Attempt, error) {
 	return n.onRenew()
 }
+
+type hookedClock struct {
+	mu    sync.Mutex
+	t     time.Time
+	onNow func()
+}
+
+func (c *hookedClock) Now() time.Time {
+	c.mu.Lock()
+	t := c.t
+	hook := c.onNow
+	c.onNow = nil
+	c.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return t
+}
+
+func TestAttemptRunnerTickLeaseInterleavedFireDuringRearm(t *testing.T) {
+	policy := RuntimePolicy{
+		HeartbeatIntervalMs:   20,
+		AcceptTTLMs:           100,
+		RunningLeaseTTLMs:     150,
+		ReaperIntervalMs:      15,
+		FailoverBudgetMs:      15,
+		SelfFenceMarginMs:     20,
+		OutputDrainTimeoutMs:  100,
+		OfflineLogBufferBytes: 4096,
+		NodeMaxResponseBytes:  65536,
+	}
+	now := time.Date(2026, 12, 27, 7, 30, 0, 0, time.UTC)
+	clk := &hookedClock{t: now}
+	fenceCh, onFence := fenceChan()
+	fence, err := NewSelfFence(policy, clk, onFence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fence.Disarm()
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	node := &blockingRenewNodePlane{
+		fakeNodePlane: fakeNodePlane{
+			attempt: Attempt{
+				ID:         "att-fence-interleave",
+				FenceToken: 23,
+			},
+		},
+		onRenew: func() (Attempt, error) {
+			return Attempt{
+				ID:               "att-fence-interleave",
+				FenceToken:       23,
+				LeaseExpiresAtMs: now.Add(2 * time.Hour).UnixMilli(),
+			}, nil
+		},
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Command:        []string{"sh", "-c", "true"},
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	epoch := fence.Arm(now.Add(time.Hour).UnixMilli())
+	fence.mu.Lock()
+	gen := fence.gen
+	fence.mu.Unlock()
+
+	// Fire the active watchdog generation inside Clock.Now(), right after
+	// tickLease's RenewLease returns (and after any pre-Arm fenceFired check)
+	// and before Rearm acquires SelfFence.mu.
+	clk.mu.Lock()
+	clk.onNow = func() {
+		fence.fire(gen)
+	}
+	clk.mu.Unlock()
+
+	nextEpoch, _, fenced, _ := runner.tickLease(context.Background(), "att-fence-interleave", 23, Heartbeat{
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+	}, epoch, 0)
+	if !fenced {
+		t.Fatal("tickLease did not report fenced when fire(gen) interleaved before Rearm mutex")
+	}
+	if nextEpoch != epoch {
+		t.Fatal("tickLease resurrected a new fence epoch instead of preserving the closed epoch")
+	}
+	select {
+	case <-nextEpoch:
+	default:
+		t.Fatal("returned fence epoch is not closed")
+	}
+	if _, _, armed := fence.Deadlines(); armed {
+		t.Fatal("SelfFence remained armed after interleaved fire(gen) during Rearm")
+	}
+	select {
+	case <-fenceCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected fence callback")
+	}
+}
