@@ -86,7 +86,11 @@ func TestLoadSnapshotPushConfigEnabledVariants(t *testing.T) {
 		setValidSnapshotPushEnv(t, file1)
 		t.Setenv("CHEF_STATUS_PUSH_SECRET_FILES", file2)
 		t.Setenv("CHEF_STATUS_PUSH_FRESHNESS_SEC", "60")
+		t.Setenv("CHEF_STATUS_PUSH_MAX_ITEMS", "150")
 		t.Setenv("CHEF_STATUS_PUSH_MAX_ATTEMPTS", "2")
+		t.Setenv("CHEF_STATUS_PUSH_RETRY_INITIAL_BACKOFF_MS", "25")
+		t.Setenv("CHEF_STATUS_PUSH_RETRY_MAX_BACKOFF_MS", "200")
+		t.Setenv("CHEF_STATUS_PUSH_RETRY_MAX_RETRY_AFTER_MS", "500")
 
 		cfg, err := loadSnapshotPushConfigFromEnv()
 		if err != nil {
@@ -102,8 +106,11 @@ func TestLoadSnapshotPushConfigEnabledVariants(t *testing.T) {
 		if cfg.ScopeKey != "orchestra-eu" || cfg.Interval != 5*time.Second || cfg.Timeout != 2*time.Second {
 			t.Fatalf("unexpected config: %+v", cfg)
 		}
-		if len(cfg.SecretFiles) != 2 || cfg.FreshnessSeconds != 60 || cfg.MaxAttempts != 2 {
+		if len(cfg.SecretFiles) != 2 || cfg.FreshnessSeconds != 60 || cfg.MaxItems != 150 || cfg.MaxAttempts != 2 {
 			t.Fatalf("unexpected secret files / options: %+v", cfg)
+		}
+		if cfg.RetryPolicy.InitialBackoff != 25*time.Millisecond || cfg.RetryPolicy.MaxBackoff != 200*time.Millisecond || cfg.RetryPolicy.MaxRetryAfter != 500*time.Millisecond {
+			t.Fatalf("unexpected retry policy: %+v", cfg.RetryPolicy)
 		}
 	})
 
@@ -379,7 +386,7 @@ func TestFleetSnapshotCollectorPayloadShapeAndPagination(t *testing.T) {
 		}{},
 	}
 
-	collector := newFleetSnapshotCollector(ctrl, tel, nil, 10)
+	collector := newFleetSnapshotCollector(ctrl, tel, nil, 10, 10)
 	got, err := collector.Collect(context.Background())
 	if err != nil {
 		t.Fatalf("Collect() = %v; want nil", err)
@@ -423,7 +430,7 @@ func TestFleetSnapshotCollectorPayloadShapeAndPagination(t *testing.T) {
 	}
 
 	// Verify maxItems bounding marks snapshot as truncated.
-	bounded := newFleetSnapshotCollector(ctrl, tel, nil, 1)
+	bounded := newFleetSnapshotCollector(ctrl, tel, nil, 1, 10)
 	gotBounded, err := bounded.Collect(context.Background())
 	if err != nil {
 		t.Fatalf("bounded Collect() = %v", err)
@@ -446,16 +453,16 @@ func TestFleetSnapshotCollectorErrorsOnMissingObservations(t *testing.T) {
 		name      string
 		collector *fleetSnapshotCollector
 	}{
-		{"nil control", newFleetSnapshotCollector(nil, baseTel, nil, 10)},
-		{"nil telemetry", newFleetSnapshotCollector(baseCtrl, nil, nil, 10)},
-		{"incomplete migration", newFleetSnapshotCollector(baseCtrl, baseTel, pendingMigration, 10)},
-		{"empty snapshot_cursor", newFleetSnapshotCollector(baseCtrl, &stubFleetTelemetryReader{}, nil, 10)},
-		{"overview error", newFleetSnapshotCollector(baseCtrl, &stubFleetTelemetryReader{overviewErr: errBoom}, nil, 10)},
-		{"systems error", newFleetSnapshotCollector(&stubFleetControlReader{systemsErr: errBoom}, baseTel, nil, 10)},
-		{"pools error", newFleetSnapshotCollector(&stubFleetControlReader{poolsErr: errBoom}, baseTel, nil, 10)},
-		{"jobs error", newFleetSnapshotCollector(&stubFleetControlReader{jobsErr: errBoom}, baseTel, nil, 10)},
-		{"insights error", newFleetSnapshotCollector(baseCtrl, &stubFleetTelemetryReader{overview: baseTel.overview, insightsErr: errBoom}, nil, 10)},
-		{"attempts error", newFleetSnapshotCollector(baseCtrl, &stubFleetTelemetryReader{overview: baseTel.overview, attemptsErr: errBoom}, nil, 10)},
+		{"nil control", newFleetSnapshotCollector(nil, baseTel, nil, 10, 10)},
+		{"nil telemetry", newFleetSnapshotCollector(baseCtrl, nil, nil, 10, 10)},
+		{"incomplete migration", newFleetSnapshotCollector(baseCtrl, baseTel, pendingMigration, 10, 10)},
+		{"empty snapshot_cursor", newFleetSnapshotCollector(baseCtrl, &stubFleetTelemetryReader{}, nil, 10, 10)},
+		{"overview error", newFleetSnapshotCollector(baseCtrl, &stubFleetTelemetryReader{overviewErr: errBoom}, nil, 10, 10)},
+		{"systems error", newFleetSnapshotCollector(&stubFleetControlReader{systemsErr: errBoom}, baseTel, nil, 10, 10)},
+		{"pools error", newFleetSnapshotCollector(&stubFleetControlReader{poolsErr: errBoom}, baseTel, nil, 10, 10)},
+		{"jobs error", newFleetSnapshotCollector(&stubFleetControlReader{jobsErr: errBoom}, baseTel, nil, 10, 10)},
+		{"insights error", newFleetSnapshotCollector(baseCtrl, &stubFleetTelemetryReader{overview: baseTel.overview, insightsErr: errBoom}, nil, 10, 10)},
+		{"attempts error", newFleetSnapshotCollector(baseCtrl, &stubFleetTelemetryReader{overview: baseTel.overview, attemptsErr: errBoom}, nil, 10, 10)},
 	}
 
 	var requests atomic.Int32
@@ -557,7 +564,7 @@ func TestServePeriodicSnapshotPushAndGracefulShutdown(t *testing.T) {
 	tel := &stubFleetTelemetryReader{
 		overview: telemetryhttp.Overview{SnapshotCursor: "1798362000000", Systems: 1, QueuedJobs: 1},
 	}
-	collector := newFleetSnapshotCollector(ctrl, tel, nil, snapshotCollectorMaxItems)
+	collector := newFleetSnapshotCollector(ctrl, tel, nil, 100, 100)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

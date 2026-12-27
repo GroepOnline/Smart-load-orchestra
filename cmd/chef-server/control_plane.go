@@ -213,6 +213,7 @@ type controlPlaneRuntime struct {
 	closer              io.Closer
 	maintenanceInterval time.Duration
 	maintenanceBatch    int
+	maxPageLimit        int
 }
 
 type nodePlaneRuntime struct {
@@ -356,5 +357,6 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		closer:              proberCloser,
 		maintenanceInterval: time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
 		maintenanceBatch:    cfg.MutationJournalBatchSize,
+		maxPageLimit:        cfg.MaxPageLimit,
 	}, nil
 }

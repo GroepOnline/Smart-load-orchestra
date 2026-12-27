@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
 type offlineLimit struct {
@@ -231,7 +232,9 @@ type snapshotPushConfig struct {
 	Interval              time.Duration
 	Timeout               time.Duration
 	FreshnessSeconds      int
+	MaxItems              int
 	MaxAttempts           int
+	RetryPolicy           webhook.RetryPolicy
 	AllowInsecureLoopback bool
 }
 
@@ -275,7 +278,15 @@ func loadSnapshotPushConfigFromEnv() (snapshotPushConfig, error) {
 	if err != nil {
 		return cfg, err
 	}
+	cfg.MaxItems, err = envInt("CHEF_STATUS_PUSH_MAX_ITEMS")
+	if err != nil {
+		return cfg, err
+	}
 	cfg.MaxAttempts, err = envInt("CHEF_STATUS_PUSH_MAX_ATTEMPTS")
+	if err != nil {
+		return cfg, err
+	}
+	cfg.RetryPolicy, err = loadSnapshotPushRetryPolicyFromEnv()
 	if err != nil {
 		return cfg, err
 	}
@@ -283,6 +294,24 @@ func loadSnapshotPushConfigFromEnv() (snapshotPushConfig, error) {
 		return cfg, err
 	}
 	return cfg, nil
+}
+
+func loadSnapshotPushRetryPolicyFromEnv() (webhook.RetryPolicy, error) {
+	var policy webhook.RetryPolicy
+	var err error
+	policy.InitialBackoff, err = valkeyboot.ParseEnvMillis("CHEF_STATUS_PUSH_RETRY_INITIAL_BACKOFF_MS")
+	if err != nil {
+		return policy, err
+	}
+	policy.MaxBackoff, err = valkeyboot.ParseEnvMillis("CHEF_STATUS_PUSH_RETRY_MAX_BACKOFF_MS")
+	if err != nil {
+		return policy, err
+	}
+	policy.MaxRetryAfter, err = valkeyboot.ParseEnvMillis("CHEF_STATUS_PUSH_RETRY_MAX_RETRY_AFTER_MS")
+	if err != nil {
+		return policy, err
+	}
+	return policy, nil
 }
 
 func parseOptionalEnvBool(name string) (bool, error) {
@@ -396,11 +425,29 @@ func validateSnapshotPushConfig(cfg snapshotPushConfig) error {
 	if cfg.FreshnessSeconds < 0 {
 		return fmt.Errorf("CHEF_STATUS_PUSH_FRESHNESS_SEC must be non-negative")
 	}
+	if cfg.MaxItems < 0 {
+		return fmt.Errorf("CHEF_STATUS_PUSH_MAX_ITEMS must be non-negative")
+	}
 	if cfg.MaxAttempts < 0 {
 		return fmt.Errorf("CHEF_STATUS_PUSH_MAX_ATTEMPTS must be non-negative")
 	}
+	if err := validateSnapshotPushRetryPolicy(cfg); err != nil {
+		return err
+	}
 	if _, err := newSnapshotEmitterFromConfig(cfg); err != nil {
 		return err
+	}
+	return nil
+}
+
+func validateSnapshotPushRetryPolicy(cfg snapshotPushConfig) error {
+	retryConfigured := cfg.RetryPolicy.InitialBackoff != 0 ||
+		cfg.RetryPolicy.MaxBackoff != 0 ||
+		cfg.RetryPolicy.MaxRetryAfter != 0
+	if cfg.MaxAttempts > 1 || retryConfigured {
+		if err := cfg.RetryPolicy.Validate(); err != nil {
+			return fmt.Errorf("CHEF_STATUS_PUSH_MAX_ATTEMPTS > 1 requires valid CHEF_STATUS_PUSH_RETRY_* policy: %w", err)
+		}
 	}
 	return nil
 }

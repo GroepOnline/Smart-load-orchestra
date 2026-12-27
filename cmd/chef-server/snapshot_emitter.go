@@ -14,12 +14,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
-const (
-	snapshotPushProvider       = "orchestra"
-	snapshotCollectorMaxItems  = 200
-	snapshotCollectorPageLimit = 100
-	snapshotCollectorMaxPages  = 64
-)
+const snapshotPushProvider = "orchestra"
 
 var (
 	errSnapshotCollectorUnavailable = errors.New("snapshot collector requires control and telemetry services")
@@ -88,16 +83,20 @@ func newFleetSnapshotCollector(
 	telemetry fleetTelemetryReader,
 	migration *legacyWorkflowConcurrencyMigration,
 	maxItems int,
+	pageLimit int,
 ) *fleetSnapshotCollector {
+	if pageLimit < 1 {
+		pageLimit = 1
+	}
 	if maxItems < 1 {
-		maxItems = snapshotCollectorMaxItems
+		maxItems = pageLimit
 	}
 	return &fleetSnapshotCollector{
 		control:   control,
 		telemetry: telemetry,
 		migration: migration,
 		maxItems:  maxItems,
-		pageLimit: min(maxItems, snapshotCollectorPageLimit),
+		pageLimit: min(maxItems, pageLimit),
 	}
 }
 
@@ -176,7 +175,7 @@ func collectControlPages[T any](
 	items := make([]T, 0)
 	cursor := ""
 	seen := map[string]struct{}{"": {}}
-	maxPages := max(maxItems, snapshotCollectorMaxPages)
+	maxPages := max(maxItems, 1)
 	total := 0
 	for pages := 0; pages < maxPages; pages++ {
 		if err := ctx.Err(); err != nil {
@@ -218,7 +217,7 @@ func collectTelemetryPages[T any](
 	items := make([]T, 0)
 	var cursor *string
 	seen := make(map[string]struct{})
-	maxPages := max(maxItems, snapshotCollectorMaxPages)
+	maxPages := max(maxItems, 1)
 	total := 0
 	for pages := 0; pages < maxPages; pages++ {
 		if err := ctx.Err(); err != nil {
@@ -267,6 +266,7 @@ func newSnapshotEmitterFromConfig(cfg snapshotPushConfig) (*webhook.SnapshotEmit
 		FreshnessSeconds:      cfg.FreshnessSeconds,
 		Timeout:               cfg.Timeout,
 		MaxAttempts:           cfg.MaxAttempts,
+		RetryPolicy:           cfg.RetryPolicy,
 		Version:               version,
 		AllowInsecureLoopback: cfg.AllowInsecureLoopback,
 	})
@@ -276,6 +276,14 @@ func wireSnapshotPush(handlers *planeHandlers, cfg snapshotPushConfig) error {
 	if handlers == nil || handlers.snapshotEmitter != nil || !cfg.Enabled {
 		return nil
 	}
+	if handlers.snapshotCollector == nil {
+		if handlers.controlService == nil || handlers.telemetryService == nil {
+			return errSnapshotCollectorUnavailable
+		}
+		if handlers.controlMaxPageLimit < 1 {
+			return fmt.Errorf("snapshot collector requires positive control max_page_limit")
+		}
+	}
 	emitter, err := newSnapshotEmitterFromConfig(cfg)
 	if err != nil {
 		return err
@@ -283,18 +291,18 @@ func wireSnapshotPush(handlers *planeHandlers, cfg snapshotPushConfig) error {
 	handlers.snapshotEmitter = emitter
 	handlers.snapshotPushInterval = cfg.Interval
 	if handlers.snapshotCollector == nil {
-		var telemetry fleetTelemetryReader
-		if handlers.telemetryService != nil {
-			telemetry = telemetrySnapshotReader{svc: handlers.telemetryService}
+		maxItems := cfg.MaxItems
+		if maxItems < 1 {
+			maxItems = handlers.controlMaxPageLimit
 		}
-		var control fleetControlReader
-		if handlers.controlService != nil {
-			control = handlers.controlService
-		}
-		if control != nil && telemetry != nil {
-			collector := newFleetSnapshotCollector(control, telemetry, handlers.controlMigration, snapshotCollectorMaxItems)
-			handlers.snapshotCollector = collector.Collect
-		}
+		collector := newFleetSnapshotCollector(
+			handlers.controlService,
+			telemetrySnapshotReader{svc: handlers.telemetryService},
+			handlers.controlMigration,
+			maxItems,
+			handlers.controlMaxPageLimit,
+		)
+		handlers.snapshotCollector = collector.Collect
 	}
 	return nil
 }

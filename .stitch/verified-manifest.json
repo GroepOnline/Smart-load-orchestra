@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "6f52e68ac1b44ed9b7077b5b3ed318255f3f9ff3",
   "base_tree_sha": "d157bb526c5928180464c0fce0c663d45d18416a",
-  "diff_digest_sha256": "4b33ecb0ad0a8bcd412d609b555cf5a5b29c21e8d48efba0438a80169b4394ed",
+  "diff_digest_sha256": "c20c7e1536191a76c23b1e5d44a08f3baa8b2e2d888eeb5b3cf2a0708134c2dd",
   "checks": [
     "domain-proof",
     "go-build",
@@ -15,7 +15,6 @@
     "gofmt",
     "govulncheck",
     "secret-hygiene",
-    "verify-cluster",
     "verify-lint",
     "verify-openapi",
     "verify-unit-pbt-cov"
@@ -24,7 +23,7 @@
     {
       "path": ".env.example",
       "status": "M",
-      "sha256": "79f1c9e12198041a1c324be0cf2c7ac23fc9436de57302b3718af702d5a8fa59"
+      "sha256": "3a239835958f5515257c35854486b7d8fd644eea4ddc9acb1b2f985e41e3a468"
     },
     {
       "path": "cmd/chef-server/background_workers.go",
@@ -34,7 +33,12 @@
     {
       "path": "cmd/chef-server/config.go",
       "status": "M",
-      "sha256": "72f33ff4602f14e63accc80e3caf00d3970634da1fab86a75cfec81695f2fa2f"
+      "sha256": "a8afde8e380f51506fbfe79d6f15f7746fa0f6c6c46860b6279a0da4d6bd14a0"
+    },
+    {
+      "path": "cmd/chef-server/control_plane.go",
+      "status": "M",
+      "sha256": "725f797ac61dbcfb85bfae503f8e60daf2ffe21eb3797b9989d211c030740f66"
     },
     {
       "path": "cmd/chef-server/main.go",
@@ -49,7 +53,7 @@
     {
       "path": "cmd/chef-server/planes.go",
       "status": "M",
-      "sha256": "2873f593a2ae28d5f2e0f6a58edaa5756c8eba5c23680f33064f6c8f0717b628"
+      "sha256": "503fcb20023644c3a49a09c9f420f7c3ac185ed566976b3b70bd80b23be68f72"
     },
     {
       "path": "cmd/chef-server/serve.go",
@@ -59,22 +63,27 @@
     {
       "path": "cmd/chef-server/snapshot_emitter.go",
       "status": "A",
-      "sha256": "8effc4a6e69ac8010ae05e2e15270bee588026b5b4d5a7528fdc5d431a4b4238"
+      "sha256": "49134d1cb3497c69e698bf08b341e719f4838d90cf7b7eed687e493b52db1a40"
     },
     {
       "path": "cmd/chef-server/snapshot_emitter_edge_test.go",
       "status": "A",
-      "sha256": "a6b536918b9db9e8fdf17d85fa2f80c12b39633a034807e88631551666ae6195"
+      "sha256": "cfa0fa5ca68cbc91462372bdae4606c3137d433917f83ef13681a32368b3e9b1"
     },
     {
       "path": "cmd/chef-server/snapshot_emitter_test.go",
       "status": "A",
-      "sha256": "9a7e631df30cf144a34f176fa9c69c581e68bc2b857a2d2df9897ba91ccc5004"
+      "sha256": "1091ba49bc905636936e5041755ff44c9ecb5ce9ed44f49f0b85a728292180f0"
     },
     {
       "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
       "sha256": "6b3de7345f1accf92b9bb156289e1c3b3416a187eec780ff2eee7e6340ec0544"
+    },
+    {
+      "path": "cmd/chef-server/webhook_prober.go",
+      "status": "M",
+      "sha256": "2b183e10c020e334c070eee70c75073bb1344a446a3a21db531c2399aaf572e0"
     }
   ],
   "proof_artifacts": [
