@@ -158,6 +158,28 @@ func TestEnrollmentIdempotencyScopedPerSubjectSequentialAndConcurrent(t *testing
 		t.Fatalf("sequential diff-payload statuses=(%d, %d), want (201, 201)", recA2.Code, recB2.Code)
 	}
 
+	// Delimiter ambiguity: pairs that would collide under naive subject+":"+idemKey
+	// concatenation ("tenant:a" + ":" + "b:rollout" == "tenant:a:b" + ":" + "rollout")
+	// must remain isolated under SHA-256 subject scoping.
+	recAmbA := doJSON(t, hA, http.MethodPost, "/v1/node/enroll", payloadSame, map[string]string{"Idempotency-Key": "b:rollout"})
+	recAmbB := doJSON(t, hB, http.MethodPost, "/v1/node/enroll", payloadSame, map[string]string{"Idempotency-Key": "rollout"})
+	if recAmbA.Code != http.StatusCreated || recAmbB.Code != http.StatusCreated {
+		t.Fatalf("colon-ambiguity statuses=(%d, %d), want (201, 201)", recAmbA.Code, recAmbB.Code)
+	}
+	var regAmbA, regAmbB domain.Registration
+	if err := json.Unmarshal(recAmbA.Body.Bytes(), &regAmbA); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(recAmbB.Body.Bytes(), &regAmbB); err != nil {
+		t.Fatal(err)
+	}
+	if regAmbA.ID == regAmbB.ID {
+		t.Fatalf("colon-ambiguity pair collided on registration ID %q", regAmbA.ID)
+	}
+	if regAmbA.EnrollingSubject != "tenant:a" || regAmbB.EnrollingSubject != "tenant:a:b" {
+		t.Fatalf("colon-ambiguity subjects mismatch: (%q, %q)", regAmbA.EnrollingSubject, regAmbB.EnrollingSubject)
+	}
+
 	// Same subject retrying with the same Idempotency-Key and payload replays its own record.
 	recAReplay := doJSON(t, hA, http.MethodPost, "/v1/node/enroll", payloadSame, map[string]string{"Idempotency-Key": "rollout-1"})
 	if recAReplay.Code != http.StatusCreated {
