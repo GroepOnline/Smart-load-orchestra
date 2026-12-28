@@ -75,6 +75,41 @@ One-shot `chef-cli logs <attempt-id>` and `chef-cli logs <attempt-id> --all` emi
 
 A non-2xx server response is an error. Authentication and authorization failures are never converted into successful output.
 
+## Job actions, bulk operations, and retry overrides
+
+Single-job `cancel` and `retry` target one job ID, and single-job `retry` accepts optional scheduling and resource override flags:
+
+```sh
+chef-cli job cancel <job-id> [--dry-run] [--idempotency-key <key>]
+chef-cli job retry <job-id> \
+  [--pool-id <pool-id>] \
+  [--profile-id <profile-id>] \
+  [--priority <n>] \
+  [--cpu-millis <n>] \
+  [--memory-bytes <n>] \
+  [--disk-bytes <n>] \
+  [--budget-id <budget-id>] \
+  [--expected-dispatch-mode <shadow|canary|live>] \
+  [--dry-run] [--idempotency-key <key>]
+```
+
+Bulk `cancel` and `retry` target either an explicit `--ids` list or filter flags (`--state`, `--tenant-id`, `--repository-id`, `--pool-id`) with optional `--cursor`, `--limit`, and `--reason`. Filter-based mutations require `--yes` (or `--dry-run` for a read-only preview); single-job retry override flags (`--profile-id`, `--priority`, `--cpu-millis`, `--memory-bytes`, `--disk-bytes`, `--budget-id`) apply only to single-job retry:
+
+```sh
+# Preview a filter-based bulk cancel without persisting
+chef-cli job cancel --pool-id <pool-id> --state running --limit 50 --dry-run
+
+# Execute a filter-based bulk cancel or retry (requires --yes)
+chef-cli job cancel --pool-id <pool-id> --state running --limit 50 --reason "pool incident" --yes
+chef-cli job retry --state failed --tenant-id <tenant-id> --limit 25 --reason "fix deployed" --expected-dispatch-mode live --yes
+
+# Explicit job IDs bulk retry (comma-separated or repeatable --ids)
+chef-cli job retry --ids job_01,job_02 --reason "rerun after fix"
+```
+
+- **Exit codes and stdout/stderr**: Bulk endpoints return HTTP 200 JSON containing a `BulkJobActionReport`. `chef-cli` always writes the raw JSON report to stdout for machine parsers (`jq`, scripts). It exits `0` when `failed == 0` (including when items are `skipped` or `already_inactive`), and exits non-zero with a stderr summary when `failed > 0` or when the HTTP 200 payload is malformed JSON. When `truncated: true` with a non-empty `next_cursor`, `chef-cli` prints a concise stderr resume hint with `--cursor <next_cursor>`.
+- **Replay safety (`--idempotency-key`)**: Cancel commands derive deterministic `cli-cancel-*` / `cli-bulk-cancel-*` keys when `--idempotency-key` is omitted, while retry commands generate random `cli-retry-*` / `cli-bulk-retry-*` keys. On non-dry-run transport errors, body-read errors, retryable HTTP statuses (`408`, `429`, `5xx`), malformed 200 bulk JSON, or stdout write failures, `chef-cli` prints the generated `--idempotency-key` replay hint on stderr so operators can retry safely without creating duplicate jobs. `--dry-run` requests and non-retryable `4xx` responses omit the replay hint.
+
 
 ## Bridge admission smoke
 
