@@ -173,6 +173,7 @@ type memStore struct {
 	configRevToken      string
 	poolSys             map[string]string
 	poolSysRev          map[string]int64
+	scheduleDueIdx      map[string]int64
 	poolSysEntity       map[string]domain.System
 	poolReserved        map[string]int64
 	poolSeq             map[string]int64
@@ -1540,6 +1541,63 @@ func (m *memStore) LoadTenantQuotasBatch(_ context.Context, ids []string) ([]red
 	return m.loadEntitiesBatch(domain.KindTenantQuota, ids)
 }
 
+func (m *memStore) SyncScheduleDueIndex(_ context.Context, id string, dueAt *time.Time, paused bool) error {
+	if id == "" {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.scheduleDueIdx == nil {
+		m.scheduleDueIdx = make(map[string]int64)
+	}
+	if paused || dueAt == nil {
+		delete(m.scheduleDueIdx, id)
+		return nil
+	}
+	m.scheduleDueIdx[id] = dueAt.UTC().UnixMilli()
+	return nil
+}
+
+func (m *memStore) ListDueScheduleIDs(_ context.Context, now time.Time, limit int) ([]string, error) {
+	if limit < 1 {
+		return nil, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	nowMs := now.UTC().UnixMilli()
+	type item struct {
+		id    string
+		score int64
+	}
+	var due []item
+	for id, score := range m.scheduleDueIdx {
+		if score <= nowMs {
+			due = append(due, item{id: id, score: score})
+		}
+	}
+	slices.SortFunc(due, func(a, b item) int {
+		if a.score != b.score {
+			if a.score < b.score {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	if len(due) > limit {
+		due = due[:limit]
+	}
+	out := make([]string, 0, len(due))
+	for _, it := range due {
+		out = append(out, it.id)
+	}
+	return out, nil
+}
+
+func (m *memStore) LoadSchedulesBatch(_ context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	return m.loadEntitiesBatch(domain.KindSchedule, ids)
+}
+
 func (m *memStore) PruneTenantQuotaIDs(_ context.Context, tenantID string, quotaIDs ...string) error {
 	if _, err := redisstore.TenantQuotaTenantIndexKey(tenantID); err != nil {
 		return redisstore.ErrBadInput
@@ -2751,7 +2809,7 @@ func (p stubProber) Probe(_ context.Context, _ domain.System) error { return p.e
 func defaultTestConfig() Config {
 	return Config{
 		Planes:                     []string{domain.Control},
-		SchemaCount:                20,
+		SchemaCount:                21,
 		IdemInflightTTL:            30 * time.Second,
 		IdemDoneTTL:                24 * time.Hour,
 		MutationJournalTTL:         48 * time.Hour,

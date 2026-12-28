@@ -435,7 +435,7 @@ func TestControlPlaneHandlerServesCapabilitiesThroughIntrospection(t *testing.T)
 	if res.Code != http.StatusOK {
 		t.Fatalf("capabilities status = %d body=%s; want 200", res.Code, res.Body.String())
 	}
-	for _, fragment := range []string{`"schema_count":20`, `"planes":["control"]`} {
+	for _, fragment := range []string{`"schema_count":21`, `"planes":["control"]`} {
 		if !strings.Contains(res.Body.String(), fragment) {
 			t.Fatalf("capabilities body %s missing %s", res.Body.String(), fragment)
 		}

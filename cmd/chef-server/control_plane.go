@@ -40,7 +40,13 @@ type controlPSILimits struct {
 	MaxAgeMs            int64 `json:"max_age_ms"`
 }
 
-const defaultJobCancellationMaxAttempts = 3
+const (
+	defaultJobCancellationMaxAttempts = 3
+	defaultScheduleTickMS             = 5000
+	defaultScheduleTickBatch          = 50
+	defaultScheduleLeaseWindowMS      = 15000
+	defaultScheduleBackfillLimit      = 100
+)
 
 type controlPlaneFile struct {
 	SchemaVersion                             int                     `json:"schema_version"`
@@ -51,6 +57,10 @@ type controlPlaneFile struct {
 	MutationJournalTTLMS                      int64                   `json:"mutation_journal_ttl_ms"`
 	MutationJournalIntervalMS                 int64                   `json:"mutation_journal_maintenance_interval_ms"`
 	MutationJournalBatchSize                  int                     `json:"mutation_journal_maintenance_batch_size"`
+	ScheduleTickIntervalMS                    *int64                  `json:"schedule_tick_interval_ms"`
+	ScheduleTickBatchSize                     *int                    `json:"schedule_tick_batch_size"`
+	ScheduleLeaseTTLMS                        *int64                  `json:"schedule_lease_ttl_ms"`
+	ScheduleBackfillMaxFires                  *int                    `json:"schedule_backfill_max_fires"`
 	WorkflowConcurrencyMigrationScanBatchSize int                     `json:"workflow_concurrency_migration_scan_batch_size"`
 	WorkflowConcurrencyMigrationRetryMS       int64                   `json:"workflow_concurrency_migration_retry_ms"`
 	DefaultPageLimit                          int                     `json:"default_page_limit"`
@@ -147,6 +157,12 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
 		return fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
 	}
+	if (cfg.ScheduleTickIntervalMS != nil && *cfg.ScheduleTickIntervalMS < 1) ||
+		(cfg.ScheduleTickBatchSize != nil && *cfg.ScheduleTickBatchSize < 1) ||
+		(cfg.ScheduleLeaseTTLMS != nil && *cfg.ScheduleLeaseTTLMS < 1) ||
+		(cfg.ScheduleBackfillMaxFires != nil && *cfg.ScheduleBackfillMaxFires < 1) {
+		return fmt.Errorf("control plane config schedule tick, batch, lease, and backfill limits must be positive")
+	}
 	if cfg.WorkflowConcurrencyMigrationScanBatchSize < 1 {
 		return fmt.Errorf("control plane config workflow concurrency migration scan batch size must be positive")
 	}
@@ -199,6 +215,22 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 		attempts := defaultJobCancellationMaxAttempts
 		cfg.JobCancellationMaxAttempts = &attempts
 	}
+	if cfg.ScheduleTickIntervalMS == nil {
+		v := int64(defaultScheduleTickMS)
+		cfg.ScheduleTickIntervalMS = &v
+	}
+	if cfg.ScheduleTickBatchSize == nil {
+		v := defaultScheduleTickBatch
+		cfg.ScheduleTickBatchSize = &v
+	}
+	if cfg.ScheduleLeaseTTLMS == nil {
+		v := int64(defaultScheduleLeaseWindowMS)
+		cfg.ScheduleLeaseTTLMS = &v
+	}
+	if cfg.ScheduleBackfillMaxFires == nil {
+		v := defaultScheduleBackfillLimit
+		cfg.ScheduleBackfillMaxFires = &v
+	}
 	return cfg, nil
 }
 
@@ -209,12 +241,15 @@ type controlPlaneBootstrapOptions struct {
 }
 
 type controlPlaneRuntime struct {
-	handler             http.Handler
-	service             *controlsvc.Service
-	closer              io.Closer
-	maintenanceInterval time.Duration
-	maintenanceBatch    int
-	maxPageLimit        int
+	handler              http.Handler
+	service              *controlsvc.Service
+	closer               io.Closer
+	maintenanceInterval  time.Duration
+	maintenanceBatch     int
+	scheduleTickInterval time.Duration
+	scheduleTickBatch    int
+	scheduleLeaseWindow  time.Duration
+	maxPageLimit         int
 }
 
 type nodePlaneRuntime struct {
@@ -335,6 +370,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		ILBPolicy:                         controlILBPolicy(cfg),
 		PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
 		JobCancellationMaxAttempts:        cfg.jobCancellationMaxAttempts(),
+		ScheduleBackfillMaxFires:          *cfg.ScheduleBackfillMaxFires,
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
@@ -353,11 +389,14 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		return nil, err
 	}
 	return &controlPlaneRuntime{
-		handler:             handler,
-		service:             svc,
-		closer:              proberCloser,
-		maintenanceInterval: time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
-		maintenanceBatch:    cfg.MutationJournalBatchSize,
-		maxPageLimit:        cfg.MaxPageLimit,
+		handler:              handler,
+		service:              svc,
+		closer:               proberCloser,
+		maintenanceInterval:  time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
+		maintenanceBatch:     cfg.MutationJournalBatchSize,
+		scheduleTickInterval: time.Duration(*cfg.ScheduleTickIntervalMS) * time.Millisecond,
+		scheduleTickBatch:    *cfg.ScheduleTickBatchSize,
+		scheduleLeaseWindow:  time.Duration(*cfg.ScheduleLeaseTTLMS) * time.Millisecond,
+		maxPageLimit:         cfg.MaxPageLimit,
 	}, nil
 }

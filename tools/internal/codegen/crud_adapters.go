@@ -21,6 +21,7 @@ var crudEntities = []crudEntity{
 	{"Job", "Jobs"},
 	{"Pool", "Pools"},
 	{"Rule", "Rules"},
+	{"Schedule", "Schedules"},
 	{"SecretRef", "SecretRefs"},
 	{"Source", "Sources"},
 	{"System", "Systems"},
@@ -114,6 +115,9 @@ func buildImplVariants(name, plural string) implVariants {
 	}
 	if name == "ExclusiveLease" {
 		v.extraServiceMethods = "\n\tAcquireWorkerLease(ctx context.Context, key, holderID string, ttlMS int64) (domain.ExclusiveLease, int64, error)\n\tRenewWorkerLease(ctx context.Context, id string, opts controlsvc.MutateOptions, ttlMS int64) (domain.ExclusiveLease, int64, error)\n\tReleaseWorkerLease(ctx context.Context, id string, opts controlsvc.MutateOptions) error"
+	}
+	if name == "Schedule" {
+		v.extraServiceMethods = "\n\tPauseSchedule(ctx context.Context, id string, opts controlsvc.MutateOptions) (domain.Schedule, int64, error)\n\tResumeSchedule(ctx context.Context, id string, opts controlsvc.MutateOptions) (domain.Schedule, int64, error)\n\tTriggerSchedule(ctx context.Context, id string, opts controlsvc.MutateOptions) (controlsvc.ScheduleTriggerResult, error)\n\tBackfillSchedule(ctx context.Context, id string, opts controlsvc.MutateOptions, req controlsvc.ScheduleBackfillRequest) (controlsvc.ScheduleBackfillResult, error)"
 	}
 	if name == "Job" || name == "TenantQuota" {
 		v.createOpts = "mutationOptionsForTenant(ctx, request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID)"
@@ -327,6 +331,26 @@ func (s *stubExclusiveLeaseService) ReleaseWorkerLease(_ context.Context, id str
 	s.lastID = id
 	s.lastOpts = opts
 	return s.err
+}
+`
+	}
+	if name == "Schedule" {
+		v.extraStubMethods = `
+func (s *stubScheduleService) PauseSchedule(_ context.Context, id string, opts controlsvc.MutateOptions) (domain.Schedule, int64, error) {
+	s.lastID, s.lastOpts = id, opts
+	return s.item, s.rev, s.err
+}
+func (s *stubScheduleService) ResumeSchedule(_ context.Context, id string, opts controlsvc.MutateOptions) (domain.Schedule, int64, error) {
+	s.lastID, s.lastOpts = id, opts
+	return s.item, s.rev, s.err
+}
+func (s *stubScheduleService) TriggerSchedule(_ context.Context, id string, opts controlsvc.MutateOptions) (controlsvc.ScheduleTriggerResult, error) {
+	s.lastID, s.lastOpts = id, opts
+	return controlsvc.ScheduleTriggerResult{}, s.err
+}
+func (s *stubScheduleService) BackfillSchedule(_ context.Context, id string, opts controlsvc.MutateOptions, _ controlsvc.ScheduleBackfillRequest) (controlsvc.ScheduleBackfillResult, error) {
+	s.lastID, s.lastOpts = id, opts
+	return controlsvc.ScheduleBackfillResult{}, s.err
 }
 `
 	}

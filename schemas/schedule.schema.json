@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.chefgroep.online/build-exec/v1/schedule.schema.json",
+  "title": "Schedule",
+  "description": "Native recurring job schedule with 5-field cron expression, IANA timezone, and overlap policy.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^sch_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "cron_expression": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "timezone": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "job_template": {
+      "type": "object",
+      "properties": {
+        "tenant_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pool_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "source_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^src_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "profile_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "trust_tier": {
+          "type": "string",
+          "minLength": 1
+        },
+        "handoff_mode": {
+          "type": "string",
+          "enum": [
+            "jit_ephemeral",
+            "external-ci",
+            "http-burst",
+            "cd"
+          ]
+        },
+        "estimated_units": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "resources_override": {
+          "type": "object",
+          "properties": {
+            "cpu_millis": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "memory_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "disk_bytes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "cpu_millis",
+            "memory_bytes"
+          ],
+          "additionalProperties": false
+        },
+        "budget_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "pool_id",
+        "source_id",
+        "profile_id",
+        "priority",
+        "trust_tier",
+        "handoff_mode",
+        "estimated_units"
+      ],
+      "additionalProperties": false
+    },
+    "paused": {
+      "type": "boolean"
+    },
+    "overlap_policy": {
+      "type": "string",
+      "enum": [
+        "SKIP",
+        "ALLOW",
+        "CANCEL_OTHER",
+        "BUFFER_ONE"
+      ]
+    },
+    "catchup_window_sec": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "next_run_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "last_run_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "last_job_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "buffered_scheduled_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "schema_version",
+    "revision",
+    "created_at",
+    "updated_at",
+    "cron_expression",
+    "timezone",
+    "job_template",
+    "paused",
+    "overlap_policy",
+    "catchup_window_sec"
+  ],
+  "additionalProperties": false
+}

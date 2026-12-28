@@ -171,6 +171,33 @@ func (f strictFixture) GetSource(_ context.Context, _ GetSourceRequestObject) (G
 func (f strictFixture) PutSource(_ context.Context, _ PutSourceRequestObject) (PutSourceResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) ListSchedule(_ context.Context, _ ListScheduleRequestObject) (ListScheduleResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) CreateSchedule(_ context.Context, _ CreateScheduleRequestObject) (CreateScheduleResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) DeleteSchedule(_ context.Context, _ DeleteScheduleRequestObject) (DeleteScheduleResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) GetSchedule(_ context.Context, _ GetScheduleRequestObject) (GetScheduleResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) PutSchedule(_ context.Context, _ PutScheduleRequestObject) (PutScheduleResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) PauseSchedule(_ context.Context, _ PauseScheduleRequestObject) (PauseScheduleResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) ResumeSchedule(_ context.Context, _ ResumeScheduleRequestObject) (ResumeScheduleResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) TriggerSchedule(_ context.Context, _ TriggerScheduleRequestObject) (TriggerScheduleResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) BackfillSchedule(_ context.Context, _ BackfillScheduleRequestObject) (BackfillScheduleResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ListBudget(_ context.Context, _ ListBudgetRequestObject) (ListBudgetResponseObject, error) {
 	return nil, f.err
 }
@@ -3152,6 +3179,416 @@ func TestStrictTransportResponses(t *testing.T) {
 				return ListRuleVersionsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
+		{"GET", "/v1/control/schedules", "ListSchedule", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListSchedule200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/schedules", "ListSchedule", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListSchedule400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/schedules", "ListSchedule", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListSchedule401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/schedules", "ListSchedule", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListSchedule403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/schedules", "ListSchedule", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListSchedule404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/schedules", "ListSchedule", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListScheduledefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules", "CreateSchedule", 201, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateSchedule201JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules", "CreateSchedule", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateSchedule400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules", "CreateSchedule", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateSchedule401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules", "CreateSchedule", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateSchedule403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules", "CreateSchedule", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateSchedule404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules", "CreateSchedule", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateSchedule409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules", "CreateSchedule", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateSchedule422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules", "CreateSchedule", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateSchedule503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules", "CreateSchedule", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateScheduledefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/schedules/m0", "DeleteSchedule", 204, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteSchedule204Response{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/schedules/m0", "DeleteSchedule", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteSchedule400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/schedules/m0", "DeleteSchedule", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteSchedule401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/schedules/m0", "DeleteSchedule", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteSchedule403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/schedules/m0", "DeleteSchedule", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteSchedule404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/schedules/m0", "DeleteSchedule", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteSchedule412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/schedules/m0", "DeleteSchedule", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteSchedule428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/schedules/m0", "DeleteSchedule", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteSchedule503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/schedules/m0", "DeleteSchedule", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteScheduledefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/control/schedules/m0", "GetSchedule", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetSchedule200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/schedules/m0", "GetSchedule", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetSchedule400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/schedules/m0", "GetSchedule", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetSchedule401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/schedules/m0", "GetSchedule", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetSchedule403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/schedules/m0", "GetSchedule", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetSchedule404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/schedules/m0", "GetSchedule", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetScheduledefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"PUT", "/v1/control/schedules/m0", "PutSchedule", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutSchedule200JSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/schedules/m0", "PutSchedule", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutSchedule400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/schedules/m0", "PutSchedule", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutSchedule401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/schedules/m0", "PutSchedule", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutSchedule403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/schedules/m0", "PutSchedule", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutSchedule404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/schedules/m0", "PutSchedule", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutSchedule412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/schedules/m0", "PutSchedule", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutSchedule422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/schedules/m0", "PutSchedule", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutSchedule428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/schedules/m0", "PutSchedule", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutSchedule503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/schedules/m0", "PutSchedule", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutScheduledefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/backfill", "BackfillSchedule", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BackfillSchedule200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/backfill", "BackfillSchedule", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BackfillSchedule400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/backfill", "BackfillSchedule", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BackfillSchedule401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/backfill", "BackfillSchedule", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BackfillSchedule403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/backfill", "BackfillSchedule", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BackfillSchedule404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/backfill", "BackfillSchedule", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BackfillSchedule409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/backfill", "BackfillSchedule", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BackfillSchedule412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/backfill", "BackfillSchedule", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BackfillSchedule422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/backfill", "BackfillSchedule", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BackfillSchedule428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/backfill", "BackfillSchedule", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BackfillSchedule503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/backfill", "BackfillSchedule", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return BackfillScheduledefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/pause", "PauseSchedule", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PauseSchedule200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/pause", "PauseSchedule", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PauseSchedule400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/pause", "PauseSchedule", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PauseSchedule401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/pause", "PauseSchedule", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PauseSchedule403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/pause", "PauseSchedule", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PauseSchedule404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/pause", "PauseSchedule", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PauseSchedule409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/pause", "PauseSchedule", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PauseSchedule412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/pause", "PauseSchedule", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PauseSchedule428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/pause", "PauseSchedule", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PauseSchedule503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/pause", "PauseSchedule", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PauseScheduledefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/resume", "ResumeSchedule", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResumeSchedule200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/resume", "ResumeSchedule", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResumeSchedule400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/resume", "ResumeSchedule", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResumeSchedule401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/resume", "ResumeSchedule", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResumeSchedule403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/resume", "ResumeSchedule", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResumeSchedule404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/resume", "ResumeSchedule", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResumeSchedule409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/resume", "ResumeSchedule", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResumeSchedule412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/resume", "ResumeSchedule", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResumeSchedule428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/resume", "ResumeSchedule", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResumeSchedule503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/resume", "ResumeSchedule", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResumeScheduledefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/trigger", "TriggerSchedule", 201, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TriggerSchedule201JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/trigger", "TriggerSchedule", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TriggerSchedule400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/trigger", "TriggerSchedule", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TriggerSchedule401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/trigger", "TriggerSchedule", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TriggerSchedule403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/trigger", "TriggerSchedule", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TriggerSchedule404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/trigger", "TriggerSchedule", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TriggerSchedule409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/trigger", "TriggerSchedule", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TriggerSchedule412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/trigger", "TriggerSchedule", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TriggerSchedule422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/trigger", "TriggerSchedule", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TriggerSchedule428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/trigger", "TriggerSchedule", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TriggerSchedule503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/schedules/m0/trigger", "TriggerSchedule", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return TriggerScheduledefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"DELETE", "/v1/control/schemas/m0", "DeleteSchema", 204, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return DeleteSchema204Response{}, nil
@@ -4763,6 +5200,31 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutSource/malformed_json", "PUT", "/v1/control/sources/m0", "{", "", ""},
 		{"PutSource/duplicate_If-Match", "PUT", "/v1/control/sources/m0", "{}", "If-Match", ""},
 		{"PutSource/missing_If-Match", "PUT", "/v1/control/sources/m0", "{}", "", "If-Match"},
+		{"CreateSchedule/malformed_json", "POST", "/v1/control/schedules", "{", "", ""},
+		{"CreateSchedule/duplicate_Idempotency-Key", "POST", "/v1/control/schedules", "{}", "Idempotency-Key", ""},
+		{"CreateSchedule/missing_Idempotency-Key", "POST", "/v1/control/schedules", "{}", "", "Idempotency-Key"},
+		{"DeleteSchedule/duplicate_If-Match", "DELETE", "/v1/control/schedules/m0", "{}", "If-Match", ""},
+		{"DeleteSchedule/missing_If-Match", "DELETE", "/v1/control/schedules/m0", "{}", "", "If-Match"},
+		{"PutSchedule/malformed_json", "PUT", "/v1/control/schedules/m0", "{", "", ""},
+		{"PutSchedule/duplicate_If-Match", "PUT", "/v1/control/schedules/m0", "{}", "If-Match", ""},
+		{"PutSchedule/missing_If-Match", "PUT", "/v1/control/schedules/m0", "{}", "", "If-Match"},
+		{"PauseSchedule/duplicate_If-Match", "POST", "/v1/control/schedules/m0/pause", "{}", "If-Match", ""},
+		{"PauseSchedule/missing_If-Match", "POST", "/v1/control/schedules/m0/pause", "{}", "", "If-Match"},
+		{"PauseSchedule/duplicate_Idempotency-Key", "POST", "/v1/control/schedules/m0/pause", "{}", "Idempotency-Key", ""},
+		{"PauseSchedule/missing_Idempotency-Key", "POST", "/v1/control/schedules/m0/pause", "{}", "", "Idempotency-Key"},
+		{"ResumeSchedule/duplicate_If-Match", "POST", "/v1/control/schedules/m0/resume", "{}", "If-Match", ""},
+		{"ResumeSchedule/missing_If-Match", "POST", "/v1/control/schedules/m0/resume", "{}", "", "If-Match"},
+		{"ResumeSchedule/duplicate_Idempotency-Key", "POST", "/v1/control/schedules/m0/resume", "{}", "Idempotency-Key", ""},
+		{"ResumeSchedule/missing_Idempotency-Key", "POST", "/v1/control/schedules/m0/resume", "{}", "", "Idempotency-Key"},
+		{"TriggerSchedule/duplicate_If-Match", "POST", "/v1/control/schedules/m0/trigger", "{}", "If-Match", ""},
+		{"TriggerSchedule/missing_If-Match", "POST", "/v1/control/schedules/m0/trigger", "{}", "", "If-Match"},
+		{"TriggerSchedule/duplicate_Idempotency-Key", "POST", "/v1/control/schedules/m0/trigger", "{}", "Idempotency-Key", ""},
+		{"TriggerSchedule/missing_Idempotency-Key", "POST", "/v1/control/schedules/m0/trigger", "{}", "", "Idempotency-Key"},
+		{"BackfillSchedule/malformed_json", "POST", "/v1/control/schedules/m0/backfill", "{", "", ""},
+		{"BackfillSchedule/duplicate_If-Match", "POST", "/v1/control/schedules/m0/backfill", "{}", "If-Match", ""},
+		{"BackfillSchedule/missing_If-Match", "POST", "/v1/control/schedules/m0/backfill", "{}", "", "If-Match"},
+		{"BackfillSchedule/duplicate_Idempotency-Key", "POST", "/v1/control/schedules/m0/backfill", "{}", "Idempotency-Key", ""},
+		{"BackfillSchedule/missing_Idempotency-Key", "POST", "/v1/control/schedules/m0/backfill", "{}", "", "Idempotency-Key"},
 		{"CreateBudget/malformed_json", "POST", "/v1/control/budgets", "{", "", ""},
 		{"CreateBudget/duplicate_Idempotency-Key", "POST", "/v1/control/budgets", "{}", "Idempotency-Key", ""},
 		{"CreateBudget/missing_Idempotency-Key", "POST", "/v1/control/budgets", "{}", "", "Idempotency-Key"},
@@ -5758,6 +6220,69 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !RuleSchemaVersionN10.Valid() {
 		t.Errorf("RuleSchemaVersionN10 should be valid")
+	}
+	if ScheduleJobTemplateHandoffMode("m0-invalid").Valid() {
+		t.Errorf("invalid ScheduleJobTemplateHandoffMode should be rejected")
+	}
+	if !ScheduleJobTemplateHandoffModeCd.Valid() {
+		t.Errorf("ScheduleJobTemplateHandoffModeCd should be valid")
+	}
+	if !ScheduleJobTemplateHandoffModeExternalCi.Valid() {
+		t.Errorf("ScheduleJobTemplateHandoffModeExternalCi should be valid")
+	}
+	if !ScheduleJobTemplateHandoffModeHttpBurst.Valid() {
+		t.Errorf("ScheduleJobTemplateHandoffModeHttpBurst should be valid")
+	}
+	if !ScheduleJobTemplateHandoffModeJitEphemeral.Valid() {
+		t.Errorf("ScheduleJobTemplateHandoffModeJitEphemeral should be valid")
+	}
+	if ScheduleOverlapPolicy("m0-invalid").Valid() {
+		t.Errorf("invalid ScheduleOverlapPolicy should be rejected")
+	}
+	if !ScheduleOverlapPolicyALLOW.Valid() {
+		t.Errorf("ScheduleOverlapPolicyALLOW should be valid")
+	}
+	if !ScheduleOverlapPolicyBUFFERONE.Valid() {
+		t.Errorf("ScheduleOverlapPolicyBUFFERONE should be valid")
+	}
+	if !ScheduleOverlapPolicyCANCELOTHER.Valid() {
+		t.Errorf("ScheduleOverlapPolicyCANCELOTHER should be valid")
+	}
+	if !ScheduleOverlapPolicySKIP.Valid() {
+		t.Errorf("ScheduleOverlapPolicySKIP should be valid")
+	}
+	if ScheduleSchemaVersion("m0-invalid").Valid() {
+		t.Errorf("invalid ScheduleSchemaVersion should be rejected")
+	}
+	if !ScheduleSchemaVersionN10.Valid() {
+		t.Errorf("ScheduleSchemaVersionN10 should be valid")
+	}
+	if ScheduleBackfillRequestOverlapPolicy("m0-invalid").Valid() {
+		t.Errorf("invalid ScheduleBackfillRequestOverlapPolicy should be rejected")
+	}
+	if !ScheduleBackfillRequestOverlapPolicyALLOW.Valid() {
+		t.Errorf("ScheduleBackfillRequestOverlapPolicyALLOW should be valid")
+	}
+	if !ScheduleBackfillRequestOverlapPolicyBUFFERONE.Valid() {
+		t.Errorf("ScheduleBackfillRequestOverlapPolicyBUFFERONE should be valid")
+	}
+	if !ScheduleBackfillRequestOverlapPolicyCANCELOTHER.Valid() {
+		t.Errorf("ScheduleBackfillRequestOverlapPolicyCANCELOTHER should be valid")
+	}
+	if !ScheduleBackfillRequestOverlapPolicySKIP.Valid() {
+		t.Errorf("ScheduleBackfillRequestOverlapPolicySKIP should be valid")
+	}
+	if ScheduleTriggerResponseOutcome("m0-invalid").Valid() {
+		t.Errorf("invalid ScheduleTriggerResponseOutcome should be rejected")
+	}
+	if !Admitted.Valid() {
+		t.Errorf("Admitted should be valid")
+	}
+	if !Buffered.Valid() {
+		t.Errorf("Buffered should be valid")
+	}
+	if !Skipped.Valid() {
+		t.Errorf("Skipped should be valid")
 	}
 	if SecretRefProvider("m0-invalid").Valid() {
 		t.Errorf("invalid SecretRefProvider should be rejected")

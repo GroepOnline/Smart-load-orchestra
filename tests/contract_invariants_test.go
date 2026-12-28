@@ -164,8 +164,8 @@ func TestOpenAPIPostCoverage(t *testing.T) {
 			}
 		}
 	}
-	if posts != 49 {
-		t.Errorf("mutating POST count = %d, want 49 (the contract hardening covers every current POST)", posts)
+	if posts != 54 {
+		t.Errorf("mutating POST count = %d, want 54 (the contract hardening covers every current POST)", posts)
 	}
 }
 
@@ -178,8 +178,8 @@ func TestOpenAPIPutETagCoverage(t *testing.T) {
 			}
 		}
 	}
-	if puts != 17 {
-		t.Errorf("PUT count = %d, want 17 (every write returns a revision ETag)", puts)
+	if puts != 18 {
+		t.Errorf("PUT count = %d, want 18 (every write returns a revision ETag)", puts)
 	}
 }
 

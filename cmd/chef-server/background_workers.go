@@ -156,6 +156,7 @@ func startLegacyMigrationWorker(ctx context.Context, cfg controlPlaneFile, pin r
 func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, handlers planeHandlers) *backgroundWorkerGroup {
 	workers := newBackgroundWorkerGroup(ctx)
 	startMutationJournalMaintenance(workers, logger, handlers)
+	startScheduleTickerMaintenance(workers, logger, handlers)
 	startNodeReaperMaintenance(workers, logger, handlers)
 	startSnapshotPushMaintenance(workers, logger, handlers)
 	return workers

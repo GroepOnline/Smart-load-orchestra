@@ -21,6 +21,8 @@ var (
 	tenantQuotaPutProjection    = projectionKey{op: "put", kind: domain.KindTenantQuota}
 	tenantQuotaDeleteProjection = projectionKey{op: "delete", kind: domain.KindTenantQuota}
 	jobPutProjection            = projectionKey{op: "put", kind: domain.KindJob}
+	schedulePutProjection       = projectionKey{op: "put", kind: domain.KindSchedule}
+	scheduleDeleteProjection    = projectionKey{op: "delete", kind: domain.KindSchedule}
 )
 
 // projectionKey identifies the post-commit effect one journal entry records.
@@ -72,6 +74,12 @@ func projectionPayloadDecodable(journal entityMutationJournal) bool {
 	case jobPutProjection:
 		var next domain.Job
 		return json.Unmarshal(journal.ResponsePayload, &next) == nil
+	case schedulePutProjection:
+		var next domain.Schedule
+		return json.Unmarshal(journal.ResponsePayload, &next) == nil
+	case scheduleDeleteProjection:
+		var prev domain.Schedule
+		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
 	default:
 		return false
 	}
@@ -92,6 +100,8 @@ var mutationJournalProjections = map[projectionKey]bool{
 	tenantQuotaPutProjection:    true,
 	tenantQuotaDeleteProjection: true,
 	jobPutProjection:            true,
+	schedulePutProjection:       true,
+	scheduleDeleteProjection:    true,
 }
 
 // requireJournalableMutation fails closed for a kind+op that has no written
@@ -176,6 +186,14 @@ func replayMutationProjection(ctx context.Context, s *Service, journal entityMut
 			return fmt.Errorf("control: decode journaled job %q: %w", journal.EntityID, err)
 		}
 		return s.syncCancelledJobProjection(ctx, next)
+	case schedulePutProjection:
+		var next domain.Schedule
+		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
+			return fmt.Errorf("control: decode journaled schedule %q: %w", journal.EntityID, err)
+		}
+		return s.syncScheduleDueProjection(ctx, next)
+	case scheduleDeleteProjection:
+		return translateError(s.deps.Aux.SyncScheduleDueIndex(ctx, journal.EntityID, nil, true))
 	default:
 		return fmt.Errorf("control: %s %s journal has no replay path", journal.Op, journal.Kind)
 	}

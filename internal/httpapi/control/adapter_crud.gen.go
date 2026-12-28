@@ -871,6 +871,115 @@ func (a *RuleTransport) DeleteRule(ctx context.Context, request DeleteRuleReques
 	return DeleteRule204Response{}, nil
 }
 
+type scheduleService interface {
+	ListSchedules(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.Schedule], error)
+	CreateSchedule(ctx context.Context, opts controlsvc.MutateOptions, item domain.Schedule) (domain.Schedule, int64, error)
+	GetSchedule(ctx context.Context, id string) (domain.Schedule, int64, error)
+	PutSchedule(ctx context.Context, id string, opts controlsvc.MutateOptions, item domain.Schedule) (domain.Schedule, int64, error)
+	DeleteSchedule(ctx context.Context, id string, opts controlsvc.MutateOptions) error
+	PauseSchedule(ctx context.Context, id string, opts controlsvc.MutateOptions) (domain.Schedule, int64, error)
+	ResumeSchedule(ctx context.Context, id string, opts controlsvc.MutateOptions) (domain.Schedule, int64, error)
+	TriggerSchedule(ctx context.Context, id string, opts controlsvc.MutateOptions) (controlsvc.ScheduleTriggerResult, error)
+	BackfillSchedule(ctx context.Context, id string, opts controlsvc.MutateOptions, req controlsvc.ScheduleBackfillRequest) (controlsvc.ScheduleBackfillResult, error)
+}
+
+var _ scheduleService = (*controlsvc.Service)(nil)
+
+// ScheduleTransport is the generated transport/domain boundary for the Schedule family.
+type ScheduleTransport struct {
+	svc          scheduleService
+	defaultLimit int
+}
+
+func NewScheduleTransport(svc scheduleService, defaultLimit int) *ScheduleTransport {
+	return &ScheduleTransport{svc: svc, defaultLimit: defaultLimit}
+}
+
+func generatedScheduleFromDomain(item domain.Schedule) (Schedule, error) {
+	return convertJSON[domain.Schedule, Schedule](item)
+}
+
+func domainScheduleFromGenerated(item Schedule) (domain.Schedule, error) {
+	return convertJSON[Schedule, domain.Schedule](item)
+}
+
+func (a *ScheduleTransport) ListSchedule(ctx context.Context, request ListScheduleRequestObject) (ListScheduleResponseObject, error) {
+	page, err := a.svc.ListSchedules(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]Schedule, 0, len(page.Items))
+	for _, item := range page.Items {
+		converted, err := generatedScheduleFromDomain(item)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, converted)
+	}
+	response := ListSchedule200JSONResponse{Items: items}
+	if page.NextCursor != "" {
+		response.NextCursor = &page.NextCursor
+	}
+	return response, nil
+}
+
+func (a *ScheduleTransport) CreateSchedule(ctx context.Context, request CreateScheduleRequestObject) (CreateScheduleResponseObject, error) {
+	if request.Body == nil {
+		return nil, transportBadRequest("create schedule body is required")
+	}
+	domainBody, err := domainScheduleFromGenerated(*request.Body)
+	if err != nil {
+		return nil, err
+	}
+	created, rev, err := a.svc.CreateSchedule(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
+	if err != nil {
+		return nil, err
+	}
+	body, err := generatedScheduleFromDomain(created)
+	if err != nil {
+		return nil, err
+	}
+	return CreateSchedule201JSONResponse{Body: body, Headers: CreateSchedule201ResponseHeaders{ETag: revisionETag(rev)}}, nil
+}
+
+func (a *ScheduleTransport) GetSchedule(ctx context.Context, request GetScheduleRequestObject) (GetScheduleResponseObject, error) {
+	item, rev, err := a.svc.GetSchedule(ctx, request.Id)
+	if err != nil {
+		return nil, err
+	}
+	body, err := generatedScheduleFromDomain(item)
+	if err != nil {
+		return nil, err
+	}
+	return GetSchedule200JSONResponse{Body: body, Headers: GetSchedule200ResponseHeaders{ETag: revisionETag(rev)}}, nil
+}
+
+func (a *ScheduleTransport) PutSchedule(ctx context.Context, request PutScheduleRequestObject) (PutScheduleResponseObject, error) {
+	if request.Body == nil {
+		return nil, transportBadRequest("put schedule body is required")
+	}
+	domainBody, err := domainScheduleFromGenerated(*request.Body)
+	if err != nil {
+		return nil, err
+	}
+	updated, rev, err := a.svc.PutSchedule(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	if err != nil {
+		return nil, err
+	}
+	body, err := generatedScheduleFromDomain(updated)
+	if err != nil {
+		return nil, err
+	}
+	return PutSchedule200JSONResponse{Body: body, Headers: PutSchedule200ResponseHeaders{ETag: revisionETag(rev)}}, nil
+}
+
+func (a *ScheduleTransport) DeleteSchedule(ctx context.Context, request DeleteScheduleRequestObject) (DeleteScheduleResponseObject, error) {
+	if err := a.svc.DeleteSchedule(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+		return nil, err
+	}
+	return DeleteSchedule204Response{}, nil
+}
+
 type secretRefService interface {
 	ListSecretRefs(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.SecretRef], error)
 	CreateSecretRef(ctx context.Context, opts controlsvc.MutateOptions, item domain.SecretRef) (domain.SecretRef, int64, error)
