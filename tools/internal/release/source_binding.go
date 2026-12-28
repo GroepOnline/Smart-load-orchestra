@@ -359,6 +359,57 @@ func collectRawLegacyReceipts(files []string, releaseReceiptBytes [][]byte, stde
 	return rawReceipts, 0
 }
 
+func verifySingleLegacyReceipt(
+	ctx context.Context,
+	client *http.Client,
+	apiBaseURL string,
+	cfg AttestationConfig,
+	signerWorkflow, expectedSourceSHA string,
+	raw []byte,
+	trustedMaterial root.TrustedMaterial,
+	stderr io.Writer,
+) (verifiedLegacyReceipt, bool, int) {
+	receipt, err := ParseTargetSourceReceipt(raw)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "legacy target-source receipt rejected: %v\n", err)
+		return verifiedLegacyReceipt{}, false, 0
+	}
+	if !strings.EqualFold(receipt.Repository, cfg.Repo) {
+		_, _ = fmt.Fprintf(stderr, "legacy target-source receipt repository %q does not match %q\n", receipt.Repository, cfg.Repo)
+		return verifiedLegacyReceipt{}, false, 0
+	}
+	if cfg.Tag != "" && receipt.Tag != cfg.Tag {
+		_, _ = fmt.Fprintf(stderr, "legacy target-source receipt tag %q does not match %q\n", receipt.Tag, cfg.Tag)
+		return verifiedLegacyReceipt{}, false, 0
+	}
+	if !strings.EqualFold(receipt.TargetSHA, expectedSourceSHA) {
+		_, _ = fmt.Fprintf(stderr, "legacy target-source receipt target_sha %s does not match expected source SHA %s\n", receipt.TargetSHA, expectedSourceSHA)
+		return verifiedLegacyReceipt{}, false, 0
+	}
+	sum := sha256.Sum256(raw)
+	receiptDigest := "sha256:" + hex.EncodeToString(sum[:])
+	rc := checkSingleDigestAttestation(
+		ctx, client, apiBaseURL, cfg.Repo, signerWorkflow, cfg.Token,
+		receiptDigest, receipt.WorkflowSHA, trustedDefaultBranchRef,
+		trustedMaterial, stderr,
+	)
+	if rc == 2 {
+		return verifiedLegacyReceipt{}, false, 2
+	}
+	if rc != 0 {
+		_, _ = fmt.Fprintf(stderr, "legacy target-source receipt %s lacks valid trusted default-branch attestation\n", receiptDigest)
+		return verifiedLegacyReceipt{}, false, 0
+	}
+	subjects := make(map[string]struct{}, len(receipt.Subjects))
+	for _, s := range receipt.Subjects {
+		subjects["sha256:"+strings.ToLower(strings.TrimSpace(s.Digest["sha256"]))] = struct{}{}
+	}
+	return verifiedLegacyReceipt{
+		workflowSHA: strings.ToLower(strings.TrimSpace(receipt.WorkflowSHA)),
+		subjects:    subjects,
+	}, true, 0
+}
+
 func loadAndVerifyLegacyReceipts(
 	ctx context.Context,
 	client *http.Client,
@@ -371,54 +422,20 @@ func loadAndVerifyLegacyReceipts(
 	stderr io.Writer,
 ) ([]verifiedLegacyReceipt, int) {
 	rawReceipts, rc := collectRawLegacyReceipts(cfg.LegacyReceiptFiles, releaseReceiptBytes, stderr)
-	if rc != 0 {
+	if rc != 0 || len(rawReceipts) == 0 {
 		return nil, rc
 	}
-	if len(rawReceipts) == 0 {
-		return nil, 0
-	}
-
 	verified := make([]verifiedLegacyReceipt, 0, len(rawReceipts))
 	for _, raw := range rawReceipts {
-		receipt, err := ParseTargetSourceReceipt(raw)
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "legacy target-source receipt rejected: %v\n", err)
-			continue
-		}
-		if !strings.EqualFold(receipt.Repository, cfg.Repo) {
-			_, _ = fmt.Fprintf(stderr, "legacy target-source receipt repository %q does not match %q\n", receipt.Repository, cfg.Repo)
-			continue
-		}
-		if cfg.Tag != "" && receipt.Tag != cfg.Tag {
-			_, _ = fmt.Fprintf(stderr, "legacy target-source receipt tag %q does not match %q\n", receipt.Tag, cfg.Tag)
-			continue
-		}
-		if !strings.EqualFold(receipt.TargetSHA, expectedSourceSHA) {
-			_, _ = fmt.Fprintf(stderr, "legacy target-source receipt target_sha %s does not match expected source SHA %s\n", receipt.TargetSHA, expectedSourceSHA)
-			continue
-		}
-		sum := sha256.Sum256(raw)
-		receiptDigest := "sha256:" + hex.EncodeToString(sum[:])
-		rc := checkSingleDigestAttestation(
-			ctx, client, apiBaseURL, cfg.Repo, signerWorkflow, cfg.Token,
-			receiptDigest, receipt.WorkflowSHA, trustedDefaultBranchRef,
-			trustedMaterial, stderr,
+		entry, ok, verifyRC := verifySingleLegacyReceipt(
+			ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA, raw, trustedMaterial, stderr,
 		)
-		if rc == 2 {
-			return nil, 2
+		if verifyRC != 0 {
+			return nil, verifyRC
 		}
-		if rc != 0 {
-			_, _ = fmt.Fprintf(stderr, "legacy target-source receipt %s lacks valid trusted default-branch attestation\n", receiptDigest)
-			continue
+		if ok {
+			verified = append(verified, entry)
 		}
-		subjects := make(map[string]struct{}, len(receipt.Subjects))
-		for _, s := range receipt.Subjects {
-			subjects["sha256:"+strings.ToLower(strings.TrimSpace(s.Digest["sha256"]))] = struct{}{}
-		}
-		verified = append(verified, verifiedLegacyReceipt{
-			workflowSHA: strings.ToLower(strings.TrimSpace(receipt.WorkflowSHA)),
-			subjects:    subjects,
-		})
 	}
 	return verified, 0
 }
