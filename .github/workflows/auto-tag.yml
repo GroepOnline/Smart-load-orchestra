@@ -280,13 +280,13 @@ jobs:
           validated=0
           milestone_profile=""
           milestone_run_id=""
+          missing_artifact_run_ids="$evidence_root/verify-missing-artifact-run-ids"
+          : > "$missing_artifact_run_ids"
           while IFS= read -r run_id; do
             evidence_dir="$evidence_root/evidence-$run_id"
             mkdir -p "$evidence_dir"
-            if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1; then
-              continue
-            fi
-            if [[ ! -f "$evidence_dir/milestone-evidence.json" ]]; then
+            if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1 || [[ ! -f "$evidence_dir/milestone-evidence.json" ]]; then
+              printf '%s\n' "$run_id" >> "$missing_artifact_run_ids"
               continue
             fi
             if profile="$(slo-tool release-evidence \
@@ -307,7 +307,7 @@ jobs:
             echo "milestone evidence candidate run $run_id rejected; trying older exact-head candidate" >&2
             sed 's/^/  /' "$evidence_dir/validate.err" >&2
           done < "$run_ids"
-          if [ "$validated" != 1 ]; then
+          if [ "$validated" != 1 ] && [ -s "$missing_artifact_run_ids" ]; then
             echo "no downloadable milestone-evidence artifact found for $target; falling back to GitHub API push-run metadata" >&2
             target_makefile="$evidence_root/target-GNUmakefile"
             if ! git show "${target}:GNUmakefile" > "$target_makefile" 2>/dev/null; then
@@ -347,7 +347,7 @@ jobs:
               fi
               echo "milestone API fallback candidate run $run_id rejected; trying older exact-head candidate" >&2
               sed 's/^/  /' "$fallback_dir/validate.err" >&2
-            done < "$run_ids"
+            done < "$missing_artifact_run_ids"
           fi
           if [ "$validated" != 1 ]; then
             echo "no valid $expected_profile milestone-evidence artifact or API fallback push run found for $target" >&2

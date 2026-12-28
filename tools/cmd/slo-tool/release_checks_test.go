@@ -1115,6 +1115,7 @@ func TestMilestoneEvidenceAPIFallbackContractsAndEndToEnd(t *testing.T) {
 			`--workflow-runs "$runs_file"`,
 			`--run-jobs "$jobs_file"`,
 			`--commit-profile "$target_profile"`,
+			`done < "$missing_artifact_run_ids"`,
 		} {
 			if !strings.Contains(tc.script, want) {
 				t.Errorf("%s missing %q", tc.name, want)
@@ -1178,6 +1179,19 @@ func TestMilestoneEvidenceAPIFallbackContractsAndEndToEnd(t *testing.T) {
 	ghStub := `#!/usr/bin/env bash
 set -euo pipefail
 if [ "${1:-}" = "run" ] && [ "${2:-}" = "download" ]; then
+  if [ "${TEST_DOWNLOAD_INVALID_ARTIFACT:-0}" = "1" ]; then
+    out_dir=""
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = "--dir" ]; then
+        out_dir="$2"
+        shift 2
+        continue
+      fi
+      shift
+    done
+    printf '{"schema_version":1,"profile":"m3","sha":"%s","run_id":8001,"run_attempt":1,"workflow_url":"https://github.com/GroepOnline/Smart-load-orchestra/actions/runs/8001","required_checks":["verify (amd64)","verify (arm64)","verify-cluster","verify-cluster (arm64)","verify"]}\n' "$TEST_TARGET_SHA" > "$out_dir/milestone-evidence.json"
+    exit 0
+  fi
   echo "no artifact milestone-evidence found" >&2
   exit 1
 fi
@@ -1203,8 +1217,8 @@ if [ "${1:-}" = "api" ]; then
       # Include a newer workflow_dispatch run (id 8002) and an older push run (id 8001).
       # API fallback must skip 8002 and accept 8001.
       printf '%s\n' \
-        '{"id":8002,"created_at":"2026-12-28T02:00:00Z","head_sha":"'"$TEST_TARGET_SHA"'","event":"workflow_dispatch","status":"completed","conclusion":"success"}' \
-        '{"id":8001,"created_at":"2026-12-28T01:00:00Z","head_sha":"'"$TEST_TARGET_SHA"'","event":"push","status":"completed","conclusion":"success"}'
+        '{"id":8002,"path":".github/workflows/verify.yml","created_at":"2026-12-28T02:00:00Z","head_sha":"'"$TEST_TARGET_SHA"'","event":"workflow_dispatch","status":"completed","conclusion":"success"}' \
+        '{"id":8001,"path":".github/workflows/verify.yml","created_at":"2026-12-28T01:00:00Z","head_sha":"'"$TEST_TARGET_SHA"'","event":"push","status":"completed","conclusion":"success"}'
       exit 0
       ;;
     */actions/runs/8002/jobs*)
@@ -1340,5 +1354,37 @@ exit 1
 	}
 	if !strings.Contains(string(notesBytes), wantRunURL) || !strings.Contains(string(notesBytes), "`m4`") {
 		t.Errorf("release-notes.md missing expected profile/run URL:\n%s", string(notesBytes))
+	}
+
+	// 4. A run whose downloaded milestone-evidence artifact is rejected MUST NOT
+	// be overridden by --api-fallback.
+	rejectOutput := filepath.Join(tmp, "release-reject.output")
+	rejectEnv := filepath.Join(tmp, "release-reject.env")
+	if err := os.WriteFile(rejectOutput, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rejectEnv, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rejectCmd := exec.Command("bash", "-euo", "pipefail", "-c", releaseScript)
+	rejectCmd.Dir = repoDir
+	rejectCmd.Env = []string{
+		"PATH=" + fakeBin + ":/usr/bin:/bin",
+		"GH_TOKEN=test-token",
+		"GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra",
+		"GITHUB_SERVER_URL=https://github.com",
+		"GITHUB_REF_NAME=v0.20.1-m4",
+		"GITHUB_OUTPUT=" + rejectOutput,
+		"GITHUB_ENV=" + rejectEnv,
+		"INPUT_TAG=v0.20.1-m4",
+		"INPUT_LEGACY_RETRY=false",
+		"EVENT_NAME=workflow_dispatch",
+		"WORKFLOW_REF=refs/tags/v0.20.1-m4",
+		"WORKFLOW_SHA=" + targetSHA,
+		"TEST_TARGET_SHA=" + targetSHA,
+		"TEST_DOWNLOAD_INVALID_ARTIFACT=1",
+	}
+	if out, err := rejectCmd.CombinedOutput(); err == nil {
+		t.Fatalf("release validate unexpectedly succeeded when milestone-evidence artifact was rejected:\n%s", out)
 	}
 }

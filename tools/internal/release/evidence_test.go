@@ -237,6 +237,7 @@ func TestValidateAPIFallback(t *testing.T) {
 	passingRuns := writeFile("runs-ok.jsonl", encodeJSONL(t, []map[string]any{
 		{
 			"id":         42,
+			"path":       verifyWorkflowPath,
 			"head_sha":   sha,
 			"event":      "push",
 			"status":     "completed",
@@ -262,10 +263,29 @@ func TestValidateAPIFallback(t *testing.T) {
 		}
 	}
 
+	// Reject green push runs from another workflow or missing workflow path.
+	for _, badPath := range []string{".github/workflows/hygiene.yml", ""} {
+		otherWfRuns := writeFile("runs-other-wf.jsonl", encodeJSONL(t, []map[string]any{
+			{
+				"id":         42,
+				"path":       badPath,
+				"head_sha":   sha,
+				"event":      "push",
+				"status":     "completed",
+				"conclusion": "success",
+			},
+		}))
+		stderr.Reset()
+		if rc := ValidateAPIFallback(otherWfRuns, passingJobs, sha, 42, "m4", "m4", &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "is not "+verifyWorkflowPath) {
+			t.Errorf("bad workflow path %q rc=%d, stderr=%s", badPath, rc, stderr.String())
+		}
+	}
+
 	// Reject workflow_dispatch runs without an artifact.
 	dispatchRuns := writeFile("runs-dispatch.jsonl", encodeJSONL(t, []map[string]any{
 		{
 			"id":         42,
+			"path":       verifyWorkflowPath,
 			"head_sha":   sha,
 			"event":      "workflow_dispatch",
 			"status":     "completed",
@@ -285,6 +305,7 @@ func TestValidateAPIFallback(t *testing.T) {
 	wrongSHARuns := writeFile("runs-wrong-sha.jsonl", encodeJSONL(t, []map[string]any{
 		{
 			"id":         42,
+			"path":       verifyWorkflowPath,
 			"head_sha":   "ffffffffffffffffffffffffffffffffffffffff",
 			"event":      "push",
 			"status":     "completed",
@@ -299,6 +320,7 @@ func TestValidateAPIFallback(t *testing.T) {
 	failedRuns := writeFile("runs-failed.jsonl", encodeJSONL(t, []map[string]any{
 		{
 			"id":         42,
+			"path":       verifyWorkflowPath,
 			"head_sha":   sha,
 			"event":      "push",
 			"status":     "completed",

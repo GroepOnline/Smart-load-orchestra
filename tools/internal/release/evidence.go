@@ -232,8 +232,11 @@ func validateProfile(raw any, expectedProfile string) (string, []string) {
 	return profile, nil
 }
 
+const verifyWorkflowPath = ".github/workflows/verify.yml"
+
 type workflowRunMetadata struct {
 	ID         int64   `json:"id"`
+	Path       string  `json:"path"`
 	HeadSHA    string  `json:"head_sha"`
 	Event      string  `json:"event"`
 	Status     string  `json:"status"`
@@ -314,6 +317,9 @@ func validateFallbackRun(run workflowRunMetadata, found bool, targetSHA string, 
 		return []string{fmt.Sprintf("workflow run %d not found in workflow runs metadata", runID)}
 	}
 	var problems []string
+	if run.Path != verifyWorkflowPath {
+		problems = append(problems, fmt.Sprintf("workflow run %d path=%q is not %s", runID, run.Path, verifyWorkflowPath))
+	}
 	if run.HeadSHA != targetSHA {
 		problems = append(problems, fmt.Sprintf("workflow run %d head_sha=%q does not match release target", runID, run.HeadSHA))
 	}

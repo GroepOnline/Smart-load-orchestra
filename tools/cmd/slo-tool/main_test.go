@@ -140,7 +140,7 @@ func TestCLIReleaseEvidenceAndMilestoneWrite(t *testing.T) {
 	// API fallback mode flag validation and exit codes.
 	runsFile := filepath.Join(dir, "verify-runs.jsonl")
 	jobsFile := filepath.Join(dir, "verify-jobs.jsonl")
-	if err := os.WriteFile(runsFile, []byte(`{"id":7,"head_sha":"candidate","event":"push","status":"completed","conclusion":"success"}`+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(runsFile, []byte(`{"id":7,"path":".github/workflows/verify.yml","head_sha":"candidate","event":"push","status":"completed","conclusion":"success"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	jobsJSONL := strings.Join([]string{
