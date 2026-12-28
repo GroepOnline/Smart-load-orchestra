@@ -223,6 +223,11 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 		t.Fatal("zero auth.dpop_replay_max_entries accepted")
 	}
 	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["auth"].(map[string]any)["dpop_replay_timeout_ms"] = 0
+	})); err == nil {
+		t.Fatal("zero auth.dpop_replay_timeout_ms accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
 		doc["auth"].(map[string]any)["dpop_public_base_url"] = "ftp://invalid.example"
 	})); err == nil {
 		t.Fatal("invalid auth.dpop_public_base_url accepted")

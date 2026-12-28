@@ -113,6 +113,7 @@ type controlPlaneFile struct {
 		DPoPClockSkewMS           int64    `json:"dpop_clock_skew_ms"`
 		DPoPReplayTTLMS           int64    `json:"dpop_replay_ttl_ms"`
 		DPoPReplayMaxEntries      int      `json:"dpop_replay_max_entries"`
+		DPoPReplayTimeoutMS       int64    `json:"dpop_replay_timeout_ms"`
 		DPoPPublicBaseURL         string   `json:"dpop_public_base_url,omitempty"`
 		DPoPTrustProxyHeaders     bool     `json:"dpop_trust_proxy_headers,omitempty"`
 	} `json:"auth"`
@@ -269,7 +270,7 @@ func migrateLegacyWorkflowConcurrency(ctx context.Context, configPath string, pi
 	return migrateLegacyWorkflowConcurrencyWithConfig(ctx, cfg, pin)
 }
 
-func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist, replayCaches ...*auth.DPoPReplayCache) (*controlPlaneRuntime, error) {
+func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -310,7 +311,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	authenticator, err := controlAuthenticator(cfg, denylist, replayCaches...)
+	authenticator, err := controlAuthenticator(cfg, denylist, mergeDPoPReplayOptions(domain.Control, pin, replayOpts...))
 	if err != nil {
 		return nil, err
 	}

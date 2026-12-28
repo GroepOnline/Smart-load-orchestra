@@ -141,6 +141,9 @@ func newServeMetrics(cfg serverConfig, health *observability.Health) *observabil
 	if cfg.handlers.nodeService != nil {
 		metricsConfig.BudgetSettlementCounts = cfg.handlers.nodeService.BudgetSettlementCounts
 	}
+	if cfg.handlers.dpopMetrics != nil {
+		metricsConfig.ExtraExposition = cfg.handlers.dpopMetrics.WritePrometheus
+	}
 	return observability.NewMetrics(metricsConfig)
 }
 

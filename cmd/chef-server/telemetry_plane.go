@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
@@ -26,15 +27,15 @@ type telemetryPlaneRuntime struct {
 	closer  io.Closer
 }
 
-func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayCaches ...*auth.DPoPReplayCache) (http.Handler, io.Closer, error) {
-	rt, err := buildTelemetryPlaneRuntimeWithService(configPath, pin, denylist, replayCaches...)
+func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (http.Handler, io.Closer, error) {
+	rt, err := buildTelemetryPlaneRuntimeWithService(configPath, pin, denylist, replayOpts...)
 	if err != nil {
 		return nil, nil, err
 	}
 	return rt.handler, rt.closer, nil
 }
 
-func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayCaches ...*auth.DPoPReplayCache) (telemetryPlaneRuntime, error) {
+func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (telemetryPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
@@ -42,7 +43,7 @@ func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.Slo
 	if pin == nil {
 		return telemetryPlaneRuntime{}, fmt.Errorf("telemetry plane requires a Valkey durability pin")
 	}
-	authenticator, err := controlAuthenticator(cfg, denylist, replayCaches...)
+	authenticator, err := controlAuthenticator(cfg, denylist, mergeDPoPReplayOptions(domain.Telemetry, pin, replayOpts...))
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
 	}
@@ -332,6 +333,9 @@ func validateControlPlaneDPoP(cfg controlPlaneFile) error {
 	}
 	if cfg.Auth.DPoPReplayMaxEntries < 1 {
 		return fmt.Errorf("control plane config auth.dpop_replay_max_entries must be positive")
+	}
+	if cfg.Auth.DPoPReplayTimeoutMS < 1 {
+		return fmt.Errorf("control plane config auth.dpop_replay_timeout_ms must be positive")
 	}
 	if baseURL := strings.TrimSpace(cfg.Auth.DPoPPublicBaseURL); baseURL != "" {
 		if _, err := auth.NormalizeDPoPHTU(baseURL); err != nil {

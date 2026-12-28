@@ -2,11 +2,34 @@ package auth
 
 import (
 	"container/heap"
+	"context"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 )
+
+// DPoPReplayOutcome classifies the result of an atomic DPoP replay check.
+type DPoPReplayOutcome uint8
+
+const (
+	// DPoPReplayFresh indicates the (jti, thumbprint) tuple was unseen and recorded.
+	DPoPReplayFresh DPoPReplayOutcome = iota
+	// DPoPReplayDuplicate indicates the (jti, thumbprint) tuple was already seen within the active window.
+	DPoPReplayDuplicate
+	// DPoPReplayCapacityExceeded indicates a bounded local replay cache is full with unexpired entries.
+	DPoPReplayCapacityExceeded
+	// DPoPReplayUnavailable indicates the backing replay store could not be reached or timed out.
+	DPoPReplayUnavailable
+)
+
+// DPoPReplayStore atomically checks and records DPoP proof (jti, thumbprint)
+// tuples to block RFC 9449 proof replays within the configured TTL window.
+type DPoPReplayStore interface {
+	CheckAndRecord(ctx context.Context, jti, thumbprint string) (DPoPReplayOutcome, error)
+}
+
+var _ DPoPReplayStore = (*DPoPReplayCache)(nil)
 
 type dpopReplayKey struct {
 	jti        string
@@ -82,17 +105,18 @@ func NewDPoPReplayCache(maxEntries int, ttl time.Duration, now func() time.Time)
 }
 
 // CheckAndRecord atomically checks whether (jti, thumbprint) has already been
-// seen within the active TTL window. It returns true and records the tuple when
-// fresh, or false when the proof is a replay, inputs are empty, or the cache is
-// full with unexpired entries (fail closed so active proofs are never forgotten).
-func (c *DPoPReplayCache) CheckAndRecord(jti, thumbprint string) bool {
+// seen within the active TTL window. It returns DPoPReplayFresh when fresh,
+// DPoPReplayDuplicate when already seen, DPoPReplayCapacityExceeded when the
+// bounded cache is full with unexpired entries (fail closed so active proofs
+// are never forgotten), or an error when inputs are empty.
+func (c *DPoPReplayCache) CheckAndRecord(_ context.Context, jti, thumbprint string) (DPoPReplayOutcome, error) {
 	if c == nil {
-		return true
+		return DPoPReplayFresh, nil
 	}
 	jti = strings.TrimSpace(jti)
 	thumbprint = strings.TrimSpace(thumbprint)
 	if jti == "" || thumbprint == "" {
-		return false
+		return DPoPReplayUnavailable, fmt.Errorf("%w: empty jti or thumbprint", ErrInvalidDPoPProof)
 	}
 	key := dpopReplayKey{jti: jti, thumbprint: thumbprint}
 	now := c.now()
@@ -102,22 +126,22 @@ func (c *DPoPReplayCache) CheckAndRecord(jti, thumbprint string) bool {
 	defer c.mu.Unlock()
 	if item, exists := c.entries[key]; exists {
 		if now.Before(item.exp) {
-			return false
+			return DPoPReplayDuplicate, nil
 		}
 		item.exp = exp
 		heap.Fix(&c.order, item.idx)
-		return true
+		return DPoPReplayFresh, nil
 	}
 	if len(c.entries) >= c.maxEntries {
 		c.pruneLocked(now)
 	}
 	if len(c.entries) >= c.maxEntries {
-		return false
+		return DPoPReplayCapacityExceeded, nil
 	}
 	item := &dpopReplayItem{key: key, exp: exp}
 	heap.Push(&c.order, item)
 	c.entries[key] = item
-	return true
+	return DPoPReplayFresh, nil
 }
 
 // Len returns the current number of entries tracked in the replay cache.

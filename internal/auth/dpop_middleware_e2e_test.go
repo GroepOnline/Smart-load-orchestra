@@ -55,7 +55,7 @@ func TestMiddlewareDPoPChallengesAndErrors(t *testing.T) {
 	}
 	dpopV, err := NewDPoPVerifier(DPoPVerifierConfig{
 		ClockSkew:   time.Minute,
-		ReplayCache: cache,
+		ReplayStore: cache,
 		Now:         func() time.Time { return testNow },
 	})
 	if err != nil {
@@ -241,7 +241,7 @@ func TestDoWithAuthRetryEndToEndAcrossPlanes(t *testing.T) {
 			}
 			dpopVerifier, err := NewDPoPVerifier(DPoPVerifierConfig{
 				ClockSkew:   time.Minute,
-				ReplayCache: replayCache,
+				ReplayStore: replayCache,
 				Now:         func() time.Time { return now },
 			})
 			if err != nil {
@@ -328,7 +328,7 @@ func TestDoWithAuthRetryEndToEndAcrossPlanes(t *testing.T) {
 
 			proxyDPoP, err := NewDPoPVerifier(DPoPVerifierConfig{
 				ClockSkew:         time.Minute,
-				ReplayCache:       replayCache,
+				ReplayStore:       replayCache,
 				TrustProxyHeaders: true,
 				Now:               func() time.Time { return now },
 			})

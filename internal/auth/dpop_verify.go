@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -25,9 +26,14 @@ type DPoPVerifierConfig struct {
 	// ClockSkew bounds how far a proof's iat claim may deviate from Now
 	// (Class-C policy, required > 0).
 	ClockSkew time.Duration
-	// ReplayCache optionally tracks seen (jti, thumbprint) tuples to block
+	// ReplayStore optionally tracks seen (jti, thumbprint) tuples to block
 	// proof replays within the configured replay TTL.
-	ReplayCache *DPoPReplayCache
+	ReplayStore DPoPReplayStore
+	// ReplayMetrics optionally records replay rejections, capacity rejections,
+	// and store errors for Prometheus exposition.
+	ReplayMetrics *DPoPReplayMetrics
+	// Plane identifies the server plane label used when recording ReplayMetrics.
+	Plane string
 	// PublicBaseURL, when non-empty, supplies the canonical scheme, host, and
 	// optional base path prefix used to normalize expected htu values behind a
 	// reverse proxy.
@@ -98,10 +104,40 @@ func (v *DPoPVerifier) VerifyProof(r *http.Request, proof, accessToken, expected
 	if expectedJKT != "" && subtle.ConstantTimeCompare([]byte(thumbprint), []byte(expectedJKT)) != 1 {
 		return fmt.Errorf("%w: proof thumbprint does not match cnf.jkt", ErrDPoPBindingMismatch)
 	}
-	if v.cfg.ReplayCache != nil && !v.cfg.ReplayCache.CheckAndRecord(jti, thumbprint) {
-		return fmt.Errorf("%w: duplicate jti", ErrDPoPProofReplayed)
+	return v.checkReplay(r, jti, thumbprint)
+}
+
+func (v *DPoPVerifier) checkReplay(r *http.Request, jti, thumbprint string) error {
+	if v.cfg.ReplayStore == nil {
+		return nil
 	}
-	return nil
+	outcome, err := v.cfg.ReplayStore.CheckAndRecord(r.Context(), jti, thumbprint)
+	if errors.Is(err, ErrInvalidDPoPProof) {
+		return err
+	}
+	switch outcome {
+	case DPoPReplayFresh:
+		if err != nil {
+			v.cfg.ReplayMetrics.RecordStoreError(v.cfg.Plane)
+			return fmt.Errorf("%w: %w", ErrDPoPReplayUnavailable, err)
+		}
+		return nil
+	case DPoPReplayDuplicate:
+		v.cfg.ReplayMetrics.RecordReplayRejection(v.cfg.Plane)
+		return fmt.Errorf("%w: duplicate jti", ErrDPoPProofReplayed)
+	case DPoPReplayCapacityExceeded:
+		v.cfg.ReplayMetrics.RecordCapacityRejection(v.cfg.Plane)
+		return fmt.Errorf("%w: replay store at capacity", ErrDPoPReplayCapacityExceeded)
+	case DPoPReplayUnavailable:
+		v.cfg.ReplayMetrics.RecordStoreError(v.cfg.Plane)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrDPoPReplayUnavailable, err)
+		}
+		return ErrDPoPReplayUnavailable
+	default:
+		v.cfg.ReplayMetrics.RecordStoreError(v.cfg.Plane)
+		return fmt.Errorf("%w: unknown replay store outcome", ErrDPoPReplayUnavailable)
+	}
 }
 
 var forbiddenDPoPPrivateJWKFields = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}

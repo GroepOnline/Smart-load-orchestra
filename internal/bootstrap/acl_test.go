@@ -242,8 +242,8 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	if keys["%RW~{tenant:*"] {
 		t.Error("acl_telemetry must not grant broad tenant keyspace %RW~{tenant:*")
 	}
-	if len(telemetry.Selectors) != 5 {
-		t.Fatalf("acl_telemetry selectors len=%d, want 5", len(telemetry.Selectors))
+	if len(telemetry.Selectors) != 6 {
+		t.Fatalf("acl_telemetry selectors len=%d, want 6", len(telemetry.Selectors))
 	}
 	selector := telemetry.Selectors[0]
 	selectorKeys := aclTokenSet(selector.KeyPatterns)
@@ -323,6 +323,71 @@ func TestCanonicalACLRolesGrantAskingForClusterRoles(t *testing.T) {
 		}
 		if cmds["+cluster|slots"] && !cmds["+cluster|shards"] {
 			t.Errorf("role %q grants +cluster|slots but omits +cluster|shards", role.Name)
+		}
+	}
+}
+
+func TestCanonicalACLRolesCoverDPoPReplay(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := bootstrap.ParseACLRoles(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]redisstore.ACLRole, len(roles))
+	for _, role := range roles {
+		byName[role.Name] = role
+	}
+
+	expected := map[string]string{
+		"acl_control":   "%RW~{dpop:control:*}:*",
+		"acl_exec":      "%RW~{dpop:node:*}:*",
+		"acl_telemetry": "%RW~{dpop:telemetry:*}:*",
+	}
+	for roleName, wantKeyPattern := range expected {
+		role, ok := byName[roleName]
+		if !ok {
+			t.Fatalf("role %q missing from configs/valkey-acl.json", roleName)
+		}
+		if strings.Contains(role.KeyPatterns, "{dpop:") {
+			t.Errorf("role %q root key_patterns must not mix DPoP replay keys with unrelated commands", roleName)
+		}
+		if roleName == "acl_exec" {
+			rootCmds := aclTokenSet(role.Commands)
+			if rootCmds["+set"] {
+				t.Errorf("acl_exec root commands must not grant broad +set outside DPoP selector")
+			}
+		}
+		found := false
+		for _, sel := range role.Selectors {
+			selKeys := aclTokenSet(sel.KeyPatterns)
+			if !selKeys[wantKeyPattern] {
+				continue
+			}
+			found = true
+			if len(selKeys) != 1 {
+				t.Errorf("role %q DPoP selector keys = %q; want only %q", roleName, sel.KeyPatterns, wantKeyPattern)
+			}
+			selCmds := aclTokenSet(sel.Commands)
+			if !selCmds["+set"] || len(selCmds) != 1 {
+				t.Errorf("role %q DPoP selector commands = %q; want only +set", roleName, sel.Commands)
+			}
+		}
+		if !found {
+			t.Errorf("role %q missing least-privilege DPoP replay selector %q", roleName, wantKeyPattern)
+		}
+	}
+	for _, other := range []string{"acl_relay", "acl_auth_sync"} {
+		role := byName[other]
+		if strings.Contains(role.KeyPatterns, "{dpop:") {
+			t.Errorf("role %q unexpectedly grants DPoP replay key access", other)
+		}
+		for _, sel := range role.Selectors {
+			if strings.Contains(sel.KeyPatterns, "{dpop:") {
+				t.Errorf("role %q unexpectedly grants DPoP replay selector access", other)
+			}
 		}
 	}
 }

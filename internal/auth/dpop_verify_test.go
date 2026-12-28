@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -51,60 +52,67 @@ func TestDPoPReplayCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewDPoPReplayCache: %v", err)
 	}
-	if cache.CheckAndRecord("", "jkt-1") || cache.CheckAndRecord("jti-1", "") {
-		t.Fatal("empty jti or thumbprint accepted")
+	ctx := context.Background()
+	if _, err := cache.CheckAndRecord(ctx, "", "jkt-1"); !errors.Is(err, ErrInvalidDPoPProof) {
+		t.Fatalf("empty jti err = %v; want ErrInvalidDPoPProof", err)
 	}
-	if !cache.CheckAndRecord("jti-1", "jkt-1") {
-		t.Fatal("fresh tuple rejected")
+	if _, err := cache.CheckAndRecord(ctx, "jti-1", ""); !errors.Is(err, ErrInvalidDPoPProof) {
+		t.Fatalf("empty thumbprint err = %v; want ErrInvalidDPoPProof", err)
 	}
-	if cache.CheckAndRecord("jti-1", "jkt-1") {
-		t.Fatal("replayed tuple accepted")
+	if outcome, err := cache.CheckAndRecord(ctx, "jti-1", "jkt-1"); err != nil || outcome != DPoPReplayFresh {
+		t.Fatalf("fresh tuple = (%v, %v); want (DPoPReplayFresh, nil)", outcome, err)
 	}
-	if !cache.CheckAndRecord("jti-1", "jkt-2") {
-		t.Fatal("different thumbprint with same jti rejected")
+	if outcome, err := cache.CheckAndRecord(ctx, "jti-1", "jkt-1"); err != nil || outcome != DPoPReplayDuplicate {
+		t.Fatalf("replayed tuple = (%v, %v); want (DPoPReplayDuplicate, nil)", outcome, err)
+	}
+	if outcome, err := cache.CheckAndRecord(ctx, "jti-1", "jkt-2"); err != nil || outcome != DPoPReplayFresh {
+		t.Fatalf("different thumbprint = (%v, %v); want (DPoPReplayFresh, nil)", outcome, err)
 	}
 	if cache.Len() != 2 {
 		t.Fatalf("Len() = %d; want 2", cache.Len())
 	}
 
-	// At capacity with no expired entries, fail closed so active proofs are
-	// never evicted or forgotten within their TTL window.
+	// At capacity with no expired entries, fail closed with DPoPReplayCapacityExceeded
+	// so active proofs are never evicted or forgotten within their TTL window.
 	now = now.Add(5 * time.Second)
-	if cache.CheckAndRecord("jti-2", "jkt-1") {
-		t.Fatal("entry accepted when replay cache is full with unexpired entries")
+	if outcome, err := cache.CheckAndRecord(ctx, "jti-2", "jkt-1"); err != nil || outcome != DPoPReplayCapacityExceeded {
+		t.Fatalf("at capacity = (%v, %v); want (DPoPReplayCapacityExceeded, nil)", outcome, err)
 	}
 	if cache.Len() != 2 {
 		t.Fatalf("Len() at capacity = %d; want 2", cache.Len())
 	}
-	if cache.CheckAndRecord("jti-1", "jkt-1") || cache.CheckAndRecord("jti-1", "jkt-2") {
-		t.Fatal("active proof forgotten while cache was at capacity")
+	if o1, _ := cache.CheckAndRecord(ctx, "jti-1", "jkt-1"); o1 != DPoPReplayDuplicate {
+		t.Fatalf("active proof jti-1/jkt-1 outcome = %v; want DPoPReplayDuplicate", o1)
+	}
+	if o2, _ := cache.CheckAndRecord(ctx, "jti-1", "jkt-2"); o2 != DPoPReplayDuplicate {
+		t.Fatalf("active proof jti-1/jkt-2 outcome = %v; want DPoPReplayDuplicate", o2)
 	}
 
 	// Expiry allows pruning only expired entries and reusing keys after TTL.
 	now = now.Add(26 * time.Second) // t+31s: initial entries expired
-	if !cache.CheckAndRecord("jti-2", "jkt-1") {
-		t.Fatal("fresh entry rejected after earlier entries expired")
+	if outcome, err := cache.CheckAndRecord(ctx, "jti-2", "jkt-1"); err != nil || outcome != DPoPReplayFresh {
+		t.Fatalf("after expiry = (%v, %v); want (DPoPReplayFresh, nil)", outcome, err)
 	}
 	now = now.Add(10 * time.Second) // t+41s: jti-2 expires at t+61s
-	if !cache.CheckAndRecord("jti-3", "jkt-1") {
-		t.Fatal("second fresh entry rejected with spare capacity")
+	if outcome, err := cache.CheckAndRecord(ctx, "jti-3", "jkt-1"); err != nil || outcome != DPoPReplayFresh {
+		t.Fatalf("second fresh entry = (%v, %v); want (DPoPReplayFresh, nil)", outcome, err)
 	}
 	// Advance past jti-2 expiry (t+61s) but before jti-3 expiry (t+71s):
 	// heap pruning removes only jti-2 and preserves jti-3.
 	now = now.Add(21 * time.Second) // t+62s
-	if !cache.CheckAndRecord("jti-4", "jkt-1") {
-		t.Fatal("entry rejected after staggered expiry freed a slot")
+	if outcome, err := cache.CheckAndRecord(ctx, "jti-4", "jkt-1"); err != nil || outcome != DPoPReplayFresh {
+		t.Fatalf("after staggered expiry = (%v, %v); want (DPoPReplayFresh, nil)", outcome, err)
 	}
-	if cache.CheckAndRecord("jti-3", "jkt-1") {
-		t.Fatal("still-active jti-3 was evicted during staggered expiry pruning")
+	if outcome, _ := cache.CheckAndRecord(ctx, "jti-3", "jkt-1"); outcome != DPoPReplayDuplicate {
+		t.Fatalf("still-active jti-3 outcome = %v; want DPoPReplayDuplicate", outcome)
 	}
 	// Re-inserting an expired key updates its expiry in-place even when full.
 	now = now.Add(10 * time.Second) // t+72s: jti-3 expired, jti-4 active (expires t+92s)
-	if !cache.CheckAndRecord("jti-3", "jkt-1") {
-		t.Fatal("expired key was not accepted again in-place")
+	if outcome, err := cache.CheckAndRecord(ctx, "jti-3", "jkt-1"); err != nil || outcome != DPoPReplayFresh {
+		t.Fatalf("in-place reuse = (%v, %v); want (DPoPReplayFresh, nil)", outcome, err)
 	}
-	if cache.CheckAndRecord("jti-4", "jkt-1") {
-		t.Fatal("active jti-4 was evicted during in-place update")
+	if outcome, _ := cache.CheckAndRecord(ctx, "jti-4", "jkt-1"); outcome != DPoPReplayDuplicate {
+		t.Fatalf("active jti-4 outcome = %v; want DPoPReplayDuplicate", outcome)
 	}
 
 	// Concurrent replay race: only one goroutine wins.
@@ -118,7 +126,7 @@ func TestDPoPReplayCache(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if raceCache.CheckAndRecord("same-jti", "same-jkt") {
+			if outcome, err := raceCache.CheckAndRecord(ctx, "same-jti", "same-jkt"); err == nil && outcome == DPoPReplayFresh {
 				wins.Add(1)
 			}
 		}()
@@ -138,7 +146,7 @@ func TestDPoPVerifierAcceptsES256AndEdDSA(t *testing.T) {
 	}
 	verifier, err := NewDPoPVerifier(DPoPVerifierConfig{
 		ClockSkew:   time.Minute,
-		ReplayCache: cache,
+		ReplayStore: cache,
 		Now:         func() time.Time { return now },
 	})
 	if err != nil {
@@ -256,7 +264,7 @@ func TestDPoPVerifierClaimAndThumbprintChecks(t *testing.T) {
 	}
 	verifier, err := NewDPoPVerifier(DPoPVerifierConfig{
 		ClockSkew:   60 * time.Second,
-		ReplayCache: cache,
+		ReplayStore: cache,
 		Now:         func() time.Time { return now },
 	})
 	if err != nil {
