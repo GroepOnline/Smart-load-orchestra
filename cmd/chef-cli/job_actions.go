@@ -12,6 +12,8 @@ import (
 )
 
 type jobActionRequest struct {
+	action         string
+	bulk           bool
 	endpoint       string
 	path           string
 	rawurl         string

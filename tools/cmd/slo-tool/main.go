@@ -166,12 +166,26 @@ func runNextSemVer(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	return 0
 }
 
+func countTrue(flags ...bool) int {
+	n := 0
+	for _, f := range flags {
+		if f {
+			n++
+		}
+	}
+	return n
+}
+
 func runReleaseEvidence(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlagSet("release-evidence", stderr)
 	targetSHA := fs.String("target-sha", "", "Target commit SHA")
 	checkRuns := fs.Bool("check-runs", false, "Validate required check runs from stdin JSONL")
 	checkPending := fs.Bool("check-runs-pending", false, "Exit 1 on terminal check-run failure, 0 if pending/green")
 	evidencePath := fs.String("evidence", "", "Path to milestone-evidence.json")
+	apiFallback := fs.Bool("api-fallback", false, "Validate a candidate push verify.yml run from GitHub API JSONL without an artifact")
+	workflowRunsPath := fs.String("workflow-runs", "", "Path to verify.yml workflow runs JSONL (required with --api-fallback)")
+	runJobsPath := fs.String("run-jobs", "", "Path to workflow run jobs JSONL (required with --api-fallback)")
+	commitProfile := fs.String("commit-profile", "", "Cumulative milestone profile derived from GNUmakefile at --target-sha (required with --api-fallback)")
 	runID := fs.Int64("run-id", -1, "Verification workflow run ID")
 	expectedProfile := fs.String("expected-profile", "", "Expected cumulative milestone profile (m0..m4)")
 	if rc, ok := parseFlags(fs, args); !ok {
@@ -181,18 +195,8 @@ func runReleaseEvidence(args []string, stdin io.Reader, stdout, stderr io.Writer
 		_, _ = fmt.Fprintln(stderr, "release-evidence: --target-sha is required")
 		return 2
 	}
-	modes := 0
-	if *checkRuns {
-		modes++
-	}
-	if *checkPending {
-		modes++
-	}
-	if *evidencePath != "" {
-		modes++
-	}
-	if modes != 1 {
-		_, _ = fmt.Fprintln(stderr, "release-evidence: specify exactly one of --check-runs, --check-runs-pending, or --evidence")
+	if countTrue(*checkRuns, *checkPending, *evidencePath != "", *apiFallback) != 1 {
+		_, _ = fmt.Fprintln(stderr, "release-evidence: specify exactly one of --check-runs, --check-runs-pending, --evidence, or --api-fallback")
 		return 2
 	}
 	if *checkRuns {
@@ -200,6 +204,13 @@ func runReleaseEvidence(args []string, stdin io.Reader, stdout, stderr io.Writer
 	}
 	if *checkPending {
 		return release.CheckRunsPending(*targetSHA, stdin, stderr)
+	}
+	if *apiFallback {
+		if !fs.Changed("run-id") || *runID <= 0 || *workflowRunsPath == "" || *runJobsPath == "" || *commitProfile == "" {
+			_, _ = fmt.Fprintln(stderr, "release-evidence: --run-id, --workflow-runs, --run-jobs, and --commit-profile are required with --api-fallback")
+			return 2
+		}
+		return release.ValidateAPIFallback(*workflowRunsPath, *runJobsPath, *targetSHA, *runID, *commitProfile, *expectedProfile, stdout, stderr)
 	}
 	if !fs.Changed("run-id") {
 		_, _ = fmt.Fprintln(stderr, "release-evidence: --run-id is required with --evidence")

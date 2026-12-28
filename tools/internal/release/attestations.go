@@ -78,21 +78,9 @@ func CheckAttestations(ctx context.Context, cfg AttestationConfig, stderr io.Wri
 		client = &http.Client{Timeout: attestationHTTPTimeout}
 	}
 
-	expectedSourceSHA := strings.ToLower(strings.TrimSpace(cfg.SourceSHA))
-	if expectedSourceSHA != "" && !isValidGitCommitSHA(expectedSourceSHA) {
-		_, _ = fmt.Fprintf(stderr, "invalid expected source SHA: %q\n", cfg.SourceSHA)
-		return 2
-	}
-	if cfg.Tag != "" && len(cfg.Digests) == 0 {
-		peeledSHA, rc := peelGitTagCommitSHA(ctx, client, apiBaseURL, cfg.Repo, cfg.Tag, cfg.Token, stderr)
-		if rc != 0 {
-			return rc
-		}
-		if expectedSourceSHA != "" && peeledSHA != expectedSourceSHA {
-			_, _ = fmt.Fprintf(stderr, "tag %s peels to %s, which does not match expected source SHA %s\n", cfg.Tag, peeledSHA, expectedSourceSHA)
-			return 1
-		}
-		expectedSourceSHA = peeledSHA
+	expectedSourceSHA, rc := resolveExpectedSourceSHA(ctx, client, apiBaseURL, cfg, stderr)
+	if rc != 0 {
+		return rc
 	}
 
 	digests, releaseReceiptBytes, rc := collectSubjectDigests(ctx, client, apiBaseURL, cfg, stderr)
@@ -114,16 +102,53 @@ func CheckAttestations(ctx context.Context, cfg AttestationConfig, stderr io.Wri
 	)
 }
 
+func resolveExpectedSourceSHA(
+	ctx context.Context,
+	client *http.Client,
+	apiBaseURL string,
+	cfg AttestationConfig,
+	stderr io.Writer,
+) (string, int) {
+	expectedSourceSHA := strings.ToLower(strings.TrimSpace(cfg.SourceSHA))
+	if expectedSourceSHA != "" && !isValidGitCommitSHA(expectedSourceSHA) {
+		_, _ = fmt.Fprintf(stderr, "invalid expected source SHA: %q\n", cfg.SourceSHA)
+		return "", 2
+	}
+	legacyEnabled := cfg.AllowLegacyReceipt || len(cfg.LegacyReceiptFiles) > 0
+	if cfg.Tag != "" && (len(cfg.Digests) == 0 || (expectedSourceSHA == "" && legacyEnabled)) {
+		peeledSHA, rc := peelGitTagCommitSHA(ctx, client, apiBaseURL, cfg.Repo, cfg.Tag, cfg.Token, stderr)
+		if rc != 0 {
+			return "", rc
+		}
+		if expectedSourceSHA != "" && peeledSHA != expectedSourceSHA {
+			_, _ = fmt.Fprintf(stderr, "tag %s peels to %s, which does not match expected source SHA %s\n", cfg.Tag, peeledSHA, expectedSourceSHA)
+			return "", 1
+		}
+		expectedSourceSHA = peeledSHA
+	}
+	return expectedSourceSHA, 0
+}
+
 func collectSubjectDigests(
 	ctx context.Context,
 	client *http.Client,
 	apiBaseURL string,
 	cfg AttestationConfig,
 	stderr io.Writer,
-) ([]string, []byte, int) {
+) ([]string, [][]byte, int) {
 	if len(cfg.Digests) > 0 {
 		digests, rc := normalizeDigests(cfg.Digests, stderr)
-		return digests, nil, rc
+		if rc != 0 {
+			return nil, nil, rc
+		}
+		var receiptBytes [][]byte
+		if cfg.AllowLegacyReceipt && cfg.Tag != "" {
+			receiptBytes, rc = fetchReleaseLegacyReceipts(ctx, client, apiBaseURL, cfg.Repo, cfg.Tag, cfg.Token, stderr)
+			if rc != 0 {
+				return nil, nil, rc
+			}
+		}
+		return digests, receiptBytes, 0
 	}
 	if cfg.Tag == "" || cfg.Owner == "" || cfg.ImageVersion == "" {
 		_, _ = fmt.Fprintln(stderr, "check-attestations requires either --digest or all of --tag, --owner, and --version")
@@ -166,50 +191,23 @@ func resolveReleaseAssetDigests(
 	apiBaseURL, repo, tag, token string,
 	fetchLegacyReceipt bool,
 	stderr io.Writer,
-) ([]string, []byte, int) {
-	relURL := fmt.Sprintf("%s/repos/%s/releases/tags/%s", apiBaseURL, repo, url.PathEscape(tag))
-	status, body, err := githubAPIGet(ctx, client, relURL, token, "application/vnd.github+json")
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "GitHub API transport error fetching release %s: %v\n", tag, err)
-		return nil, nil, 2
+) ([]string, [][]byte, int) {
+	rel, found, rc := fetchPublishedRelease(ctx, client, apiBaseURL, repo, tag, token, stderr)
+	if rc != 0 {
+		return nil, nil, rc
 	}
-	if status == http.StatusNotFound {
-		_, _ = fmt.Fprintf(stderr, "GitHub Release %s not found or still a draft (HTTP 404)\n", tag)
-		return nil, nil, 1
-	}
-	if status != http.StatusOK {
-		_, _ = fmt.Fprintf(stderr, "GitHub API HTTP %d error fetching release %s\n", status, tag)
-		return nil, nil, 2
-	}
-	var rel githubReleaseResponse
-	if err := json.Unmarshal(body, &rel); err != nil {
-		_, _ = fmt.Fprintf(stderr, "failed to decode GitHub Release %s response: %v\n", tag, err)
-		return nil, nil, 2
-	}
-	if rel.Draft {
-		_, _ = fmt.Fprintf(stderr, "GitHub Release %s is still a draft\n", tag)
+	if !found {
 		return nil, nil, 1
 	}
 	digests, rc := extractExpectedAssetDigests(ctx, client, rel.Assets, tag, token, stderr)
 	if rc != 0 {
 		return nil, nil, rc
 	}
-	var receiptBytes []byte
+	var receiptBytes [][]byte
 	if fetchLegacyReceipt {
-		for _, a := range rel.Assets {
-			if a.Name == TargetSourceReceiptAssetName && a.URL != "" {
-				rStatus, rBody, err := githubAPIGet(ctx, client, a.URL, token, "application/octet-stream")
-				if err != nil {
-					_, _ = fmt.Fprintf(stderr, "transport error downloading legacy receipt %s: %v\n", a.Name, err)
-					return nil, nil, 2
-				}
-				if rStatus != http.StatusOK {
-					_, _ = fmt.Fprintf(stderr, "HTTP %d downloading legacy receipt %s\n", rStatus, a.Name)
-					return nil, nil, 2
-				}
-				receiptBytes = rBody
-				break
-			}
+		receiptBytes, rc = downloadReleaseLegacyReceipts(ctx, client, rel.Assets, token, stderr)
+		if rc != 0 {
+			return nil, nil, rc
 		}
 	}
 	return digests, receiptBytes, 0
@@ -293,7 +291,7 @@ func verifyDigestAttestations(
 	cfg AttestationConfig,
 	signerWorkflow, expectedSourceSHA string,
 	digests []string,
-	releaseReceiptBytes []byte,
+	releaseReceiptBytes [][]byte,
 	trustedMaterial root.TrustedMaterial,
 	stderr io.Writer,
 ) int {
@@ -311,7 +309,7 @@ func verifyDigestAttestationsWithInvocations(
 	cfg AttestationConfig,
 	signerWorkflow, expectedSourceSHA string,
 	digests []string,
-	releaseReceiptBytes []byte,
+	releaseReceiptBytes [][]byte,
 	requireInvocationIdentity bool,
 	trustedMaterial root.TrustedMaterial,
 	stderr io.Writer,

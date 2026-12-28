@@ -250,7 +250,7 @@ func isTransientFollowError(err error) bool {
 	}
 	var statusErr *httpStatusError
 	if errors.As(err, &statusErr) {
-		return statusErr.statusCode == http.StatusTooManyRequests || statusErr.statusCode >= http.StatusInternalServerError
+		return isRetryableHTTPStatus(statusErr.statusCode)
 	}
 	var transErr *transportError
 	return errors.As(err, &transErr)

@@ -663,4 +663,262 @@ func TestSourceBindingAdvanceMainRegression(t *testing.T) {
 			t.Fatalf("receipt signed on non-main branch should be rejected: rc=%d, want 1 (stderr=%s)", rc, stderr.String())
 		}
 	})
+
+	t.Run("split archive and OCI release receipts admit both --tag and --digest modes", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		archiveReceiptPath := filepath.Join(tmpDir, TargetSourceReceiptAssetName)
+		archiveReceipt := TargetSourceReceipt{
+			SchemaVersion:               TargetSourceReceiptSchemaVersion,
+			Kind:                        TargetSourceReceiptKind,
+			Repository:                  "GroepOnline/Smart-load-orchestra",
+			Tag:                         "v0.19.3-m4",
+			TargetSHA:                   commitA,
+			WorkflowRef:                 trustedDefaultBranchRef,
+			WorkflowSHA:                 commitB,
+			RunID:                       "51951720608",
+			RunAttempt:                  "2",
+			LegacyTagWorkflowIneligible: true,
+			Subjects: []TargetSourceReceiptSubject{
+				{Name: "chef-orchestrator_0.19.3-m4_linux_amd64.tar.gz", Digest: map[string]string{"sha256": strings.TrimPrefix(amd64Digest, "sha256:")}},
+				{Name: "chef-orchestrator_0.19.3-m4_linux_arm64.tar.gz", Digest: map[string]string{"sha256": strings.TrimPrefix(arm64Digest, "sha256:")}},
+				{Name: "SHA256SUMS", Digest: map[string]string{"sha256": strings.TrimPrefix(sumsDigest, "sha256:")}},
+			},
+		}
+		if err := WriteTargetSourceReceipt(archiveReceiptPath, archiveReceipt); err != nil {
+			t.Fatalf("write archive receipt: %v", err)
+		}
+		archiveReceiptBytes, err := os.ReadFile(archiveReceiptPath)
+		if err != nil {
+			t.Fatalf("read archive receipt: %v", err)
+		}
+		archiveSum := sha256.Sum256(archiveReceiptBytes)
+		archiveReceiptDigest := "sha256:" + hex.EncodeToString(archiveSum[:])
+
+		ociReceiptPath := filepath.Join(tmpDir, OCITargetSourceReceiptAssetName)
+		ociReceipt := TargetSourceReceipt{
+			SchemaVersion:               TargetSourceReceiptSchemaVersion,
+			Kind:                        TargetSourceReceiptKind,
+			Repository:                  "GroepOnline/Smart-load-orchestra",
+			Tag:                         "v0.19.3-m4",
+			TargetSHA:                   commitA,
+			WorkflowRef:                 trustedDefaultBranchRef,
+			WorkflowSHA:                 commitB,
+			RunID:                       "51951720609",
+			RunAttempt:                  "1",
+			LegacyTagWorkflowIneligible: true,
+			Subjects: []TargetSourceReceiptSubject{
+				{Name: "ghcr.io/groeponline/chef-relay", Digest: map[string]string{"sha256": strings.TrimPrefix(ociDigest, "sha256:")}},
+			},
+		}
+		if err := WriteTargetSourceReceipt(ociReceiptPath, ociReceipt); err != nil {
+			t.Fatalf("write oci receipt: %v", err)
+		}
+		ociReceiptBytes, err := os.ReadFile(ociReceiptPath)
+		if err != nil {
+			t.Fatalf("read oci receipt: %v", err)
+		}
+		ociSum := sha256.Sum256(ociReceiptBytes)
+		ociReceiptDigest := "sha256:" + hex.EncodeToString(ociSum[:])
+
+		newSplitServer := func(includeOCIReceipt bool) (*httptest.Server, *httptest.Server) {
+			var apiSrv *httptest.Server
+			apiSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/GroepOnline/Smart-load-orchestra/git/ref/tags/v0.19.3-m4":
+					_, _ = w.Write([]byte(`{"object":{"type":"tag","sha":"` + tagObjSHA + `"}}`))
+				case "/repos/GroepOnline/Smart-load-orchestra/git/tags/" + tagObjSHA:
+					_, _ = w.Write([]byte(`{"object":{"type":"commit","sha":"` + commitA + `"}}`))
+				case "/repos/GroepOnline/Smart-load-orchestra/releases/tags/v0.19.3-m4":
+					assets := []githubReleaseAsset{
+						{Name: "chef-orchestrator_0.19.3-m4_linux_amd64.tar.gz", Digest: amd64Digest},
+						{Name: "chef-orchestrator_0.19.3-m4_linux_arm64.tar.gz", Digest: arm64Digest},
+						{Name: "SHA256SUMS", Digest: sumsDigest},
+						{Name: TargetSourceReceiptAssetName, URL: apiSrv.URL + "/download/" + TargetSourceReceiptAssetName},
+					}
+					if includeOCIReceipt {
+						assets = append(assets, githubReleaseAsset{
+							Name: OCITargetSourceReceiptAssetName,
+							URL:  apiSrv.URL + "/download/" + OCITargetSourceReceiptAssetName,
+						})
+					}
+					_ = json.NewEncoder(w).Encode(githubReleaseResponse{
+						TagName: "v0.19.3-m4",
+						Draft:   false,
+						Assets:  assets,
+					})
+				case "/download/" + TargetSourceReceiptAssetName:
+					_, _ = w.Write(archiveReceiptBytes)
+				case "/download/" + OCITargetSourceReceiptAssetName:
+					_, _ = w.Write(ociReceiptBytes)
+				case "/repos/GroepOnline/Smart-load-orchestra/attestations/" + amd64Digest:
+					_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{subjectDigest: amd64Digest, sourceSHA: commitB, sourceRef: trustedDefaultBranchRef})))
+				case "/repos/GroepOnline/Smart-load-orchestra/attestations/" + arm64Digest:
+					_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{subjectDigest: arm64Digest, sourceSHA: commitB, sourceRef: trustedDefaultBranchRef})))
+				case "/repos/GroepOnline/Smart-load-orchestra/attestations/" + sumsDigest:
+					_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{subjectDigest: sumsDigest, sourceSHA: commitB, sourceRef: trustedDefaultBranchRef})))
+				case "/repos/GroepOnline/Smart-load-orchestra/attestations/" + ociDigest:
+					_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{
+						subjectDigest:     ociDigest,
+						sourceSHA:         commitB,
+						sourceRef:         trustedDefaultBranchRef,
+						invocationID:      "https://github.com/GroepOnline/Smart-load-orchestra/actions/runs/51951720609/attempts/1",
+						certInvocationURI: "https://github.com/GroepOnline/Smart-load-orchestra/actions/runs/51951720609/attempts/1",
+					})))
+				case "/repos/GroepOnline/Smart-load-orchestra/attestations/" + archiveReceiptDigest:
+					_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{subjectDigest: archiveReceiptDigest, sourceSHA: commitB, sourceRef: trustedDefaultBranchRef})))
+				case "/repos/GroepOnline/Smart-load-orchestra/attestations/" + ociReceiptDigest:
+					_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{subjectDigest: ociReceiptDigest, sourceSHA: commitB, sourceRef: trustedDefaultBranchRef})))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			ghcrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/token" {
+					_, _ = w.Write([]byte(`{"token":"ghcr-tok"}`))
+					return
+				}
+				w.Header().Set("Docker-Content-Digest", ociDigest)
+				w.WriteHeader(http.StatusOK)
+			}))
+			return apiSrv, ghcrSrv
+		}
+
+		apiSrv, ghcrSrv := newSplitServer(true)
+		defer apiSrv.Close()
+		defer ghcrSrv.Close()
+
+		// Full --tag check admits archives via RELEASE_TARGET_SOURCE_RECEIPT.json and OCI via OCI_TARGET_SOURCE_RECEIPT.json.
+		var stderr bytes.Buffer
+		if rc := CheckAttestations(context.Background(), AttestationConfig{
+			Repo:               "GroepOnline/Smart-load-orchestra",
+			Tag:                "v0.19.3-m4",
+			Owner:              "groeponline",
+			ImageVersion:       "0.19.3-m4",
+			SourceSHA:          commitA,
+			AllowLegacyReceipt: true,
+			APIBaseURL:         apiSrv.URL,
+			GHCRBaseURL:        ghcrSrv.URL,
+			TrustedMaterial:    ca.trusted,
+			Client:             apiSrv.Client(),
+		}, &stderr); rc != 0 {
+			t.Fatalf("--tag mode with split receipts failed: rc=%d, want 0 (stderr=%s)", rc, stderr.String())
+		}
+
+		// --digest mode with --tag and --allow-legacy-receipt fetches OCI_TARGET_SOURCE_RECEIPT.json from GitHub Release.
+		stderr.Reset()
+		if rc := CheckAttestations(context.Background(), AttestationConfig{
+			Repo:               "GroepOnline/Smart-load-orchestra",
+			Tag:                "v0.19.3-m4",
+			Digests:            []string{ociDigest},
+			SourceSHA:          commitA,
+			RequireInvocation:  true,
+			AllowLegacyReceipt: true,
+			APIBaseURL:         apiSrv.URL,
+			TrustedMaterial:    ca.trusted,
+			Client:             apiSrv.Client(),
+		}, &stderr); rc != 0 {
+			t.Fatalf("--digest mode with persisted OCI receipt failed: rc=%d, want 0 (stderr=%s)", rc, stderr.String())
+		}
+
+		// --digest mode with --tag and --allow-legacy-receipt without --source-sha peels the tag to derive expectedSourceSHA.
+		stderr.Reset()
+		if rc := CheckAttestations(context.Background(), AttestationConfig{
+			Repo:               "GroepOnline/Smart-load-orchestra",
+			Tag:                "v0.19.3-m4",
+			Digests:            []string{ociDigest},
+			RequireInvocation:  true,
+			AllowLegacyReceipt: true,
+			APIBaseURL:         apiSrv.URL,
+			TrustedMaterial:    ca.trusted,
+			Client:             apiSrv.Client(),
+		}, &stderr); rc != 0 {
+			t.Fatalf("--digest mode with --tag and persisted OCI receipt (no --source-sha) failed: rc=%d, want 0 (stderr=%s)", rc, stderr.String())
+		}
+
+		// Missing OCI_TARGET_SOURCE_RECEIPT.json fails closed with exit code 1 in both --tag and --digest modes.
+		missingOCISrv, missingOCIGHCR := newSplitServer(false)
+		defer missingOCISrv.Close()
+		defer missingOCIGHCR.Close()
+
+		stderr.Reset()
+		if rc := CheckAttestations(context.Background(), AttestationConfig{
+			Repo:               "GroepOnline/Smart-load-orchestra",
+			Tag:                "v0.19.3-m4",
+			Owner:              "groeponline",
+			ImageVersion:       "0.19.3-m4",
+			SourceSHA:          commitA,
+			AllowLegacyReceipt: true,
+			APIBaseURL:         missingOCISrv.URL,
+			GHCRBaseURL:        missingOCIGHCR.URL,
+			TrustedMaterial:    ca.trusted,
+			Client:             missingOCISrv.Client(),
+		}, &stderr); rc != 1 {
+			t.Fatalf("--tag mode without OCI receipt should fail closed: rc=%d, want 1 (stderr=%s)", rc, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "missing verified SLSA provenance attestation(s) for: "+ociDigest) {
+			t.Fatalf("--tag mode without OCI receipt should report missing OCI digest %s, got: %s", ociDigest, stderr.String())
+		}
+
+		stderr.Reset()
+		if rc := CheckAttestations(context.Background(), AttestationConfig{
+			Repo:               "GroepOnline/Smart-load-orchestra",
+			Tag:                "v0.19.3-m4",
+			Digests:            []string{ociDigest},
+			SourceSHA:          commitA,
+			RequireInvocation:  true,
+			AllowLegacyReceipt: true,
+			APIBaseURL:         missingOCISrv.URL,
+			TrustedMaterial:    ca.trusted,
+			Client:             missingOCISrv.Client(),
+		}, &stderr); rc != 1 {
+			t.Fatalf("--digest mode without OCI receipt should fail closed: rc=%d, want 1 (stderr=%s)", rc, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "missing verified SLSA provenance attestation(s) for: "+ociDigest) {
+			t.Fatalf("--digest mode without OCI receipt should report missing OCI digest %s, got: %s", ociDigest, stderr.String())
+		}
+
+		// Draft or missing release in --digest --tag --allow-legacy-receipt mode logs reason to stderr.
+		for _, tc := range []struct {
+			name    string
+			draft   bool
+			notFnd  bool
+			wantLog string
+		}{
+			{name: "404 release", notFnd: true, wantLog: "GitHub Release v0.19.3-m4 not found or still a draft (HTTP 404)"},
+			{name: "draft release", draft: true, wantLog: "GitHub Release v0.19.3-m4 is still a draft"},
+		} {
+			relSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/GroepOnline/Smart-load-orchestra/releases/tags/v0.19.3-m4":
+					if tc.notFnd {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(githubReleaseResponse{TagName: "v0.19.3-m4", Draft: tc.draft})
+				case "/repos/GroepOnline/Smart-load-orchestra/attestations/" + ociDigest:
+					_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{subjectDigest: ociDigest, sourceSHA: commitB, sourceRef: trustedDefaultBranchRef})))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			stderr.Reset()
+			rc := CheckAttestations(context.Background(), AttestationConfig{
+				Repo:               "GroepOnline/Smart-load-orchestra",
+				Tag:                "v0.19.3-m4",
+				Digests:            []string{ociDigest},
+				SourceSHA:          commitA,
+				AllowLegacyReceipt: true,
+				APIBaseURL:         relSrv.URL,
+				TrustedMaterial:    ca.trusted,
+				Client:             relSrv.Client(),
+			}, &stderr)
+			relSrv.Close()
+			if rc != 1 {
+				t.Fatalf("%s: expected rc=1, got %d (stderr=%s)", tc.name, rc, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.wantLog) {
+				t.Fatalf("%s: expected stderr to contain %q, got: %s", tc.name, tc.wantLog, stderr.String())
+			}
+		}
+	})
 }

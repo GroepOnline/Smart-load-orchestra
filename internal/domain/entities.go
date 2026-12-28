@@ -161,10 +161,11 @@ type System struct {
 // Registration is a pending system enrolment (reg_).
 type Registration struct {
 	Envelope
-	Status       RegistrationStatus `json:"status"`
-	Resources    Resources          `json:"resources"`
-	Capabilities []string           `json:"capabilities"`
-	SystemID     *string            `json:"system_id,omitempty"`
+	Status           RegistrationStatus `json:"status"`
+	Resources        Resources          `json:"resources"`
+	Capabilities     []string           `json:"capabilities"`
+	SystemID         *string            `json:"system_id,omitempty"`
+	EnrollingSubject string             `json:"enrolling_subject,omitempty"`
 }
 
 // ExecutionProfile declares how a job wants to run (prf_).

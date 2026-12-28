@@ -2622,10 +2622,11 @@ type RateCardUnit string
 
 // Registration Runner node enrollment registration record awaiting or holding control-plane approval. Node-plane enrollment never promotes itself or binds itself to a System; approval and exact System binding are separate control-plane decisions.
 type Registration struct {
-	Capabilities []string  `json:"capabilities"`
-	CreatedAt    time.Time `json:"created_at"`
-	Id           string    `json:"id"`
-	Resources    struct {
+	Capabilities     []string  `json:"capabilities"`
+	CreatedAt        time.Time `json:"created_at"`
+	EnrollingSubject *string   `json:"enrolling_subject,omitempty"`
+	Id               string    `json:"id"`
+	Resources        struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
 		MemoryBytes int  `json:"memory_bytes"`

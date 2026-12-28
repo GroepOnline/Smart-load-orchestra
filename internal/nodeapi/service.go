@@ -241,14 +241,15 @@ var (
 )
 
 type Enrollment struct {
-	ID           string                    `json:"id"`
-	Capabilities []string                  `json:"capabilities"`
-	Resources    domain.Resources          `json:"resources"`
-	Status       domain.RegistrationStatus `json:"status"`
-	SystemID     *string                   `json:"system_id,omitempty"`
-	CreatedAt    time.Time                 `json:"created_at"`
-	UpdatedAt    time.Time                 `json:"updated_at"`
-	Revision     int64                     `json:"revision"`
+	ID               string                    `json:"id"`
+	Capabilities     []string                  `json:"capabilities"`
+	Resources        domain.Resources          `json:"resources"`
+	Status           domain.RegistrationStatus `json:"status"`
+	SystemID         *string                   `json:"system_id,omitempty"`
+	EnrollingSubject string                    `json:"enrolling_subject,omitempty"`
+	CreatedAt        time.Time                 `json:"created_at"`
+	UpdatedAt        time.Time                 `json:"updated_at"`
+	Revision         int64                     `json:"revision"`
 }
 
 // AttemptJob is the exact execution identity exposed to the current lease

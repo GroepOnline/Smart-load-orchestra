@@ -342,6 +342,19 @@ func validateControlPlaneDPoP(cfg controlPlaneFile) error {
 			return fmt.Errorf("control plane config auth.dpop_public_base_url: %w", err)
 		}
 	}
+	return validateControlPlaneRevocation(cfg)
+}
+
+func validateControlPlaneRevocation(cfg controlPlaneFile) error {
+	if cfg.Auth.RevocationSyncIntervalMS < 1 || cfg.Auth.RevocationSyncIntervalMS > 5000 {
+		return fmt.Errorf("control plane config auth.revocation_sync_interval_ms must be between 1 and 5000")
+	}
+	if cfg.Auth.RevocationStaleThresholdMS < cfg.Auth.RevocationSyncIntervalMS {
+		return fmt.Errorf("control plane config auth.revocation_stale_threshold_ms must be >= auth.revocation_sync_interval_ms")
+	}
+	if cfg.Auth.RevocationStoreTimeoutMS < 1 {
+		return fmt.Errorf("control plane config auth.revocation_store_timeout_ms must be positive")
+	}
 	return nil
 }
 

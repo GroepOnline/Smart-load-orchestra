@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "014df7846af9f8f2133deac8b9d217382fc781af",
-  "base_tree_sha": "9ca7af007e0e3df14d2dd70410291f309fc3cf7e",
-  "diff_digest_sha256": "d6e7b6acae316dca9661a214de23407f2a0b76d61c9c1dedac8d7cc95e3a5d90",
+  "base_sha": "008d82807162b938324cb4a160f559367c939d6f",
+  "base_tree_sha": "2b1e1cfdcf59b08a0b709faaba785e9954fc5bd3",
+  "diff_digest_sha256": "8f1abe409c782ce74393fcf45c293cdda25467106c9595ef5c933504ba072e59",
   "checks": [
     "verify-gate"
   ],
@@ -15,12 +15,12 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "415d84bb8d80a301755b423f7f38fa1c83e3cf9cc052e319507c55c4958d4e55"
+      "sha256": "e76fcc36717da1b5d7ce3d0260449ae70e2a12a7b2cebfe4799ad48c2489bb33"
     },
     {
       "path": "cmd/chef-cli/job_attempts.go",
       "status": "M",
-      "sha256": "9da90c3771bf149aba62c50dce778b5b9f98dfcefee99ad76b434e7d7a6bb186"
+      "sha256": "5ccd23b165e08799cd4671f8ed16547ae4e6f1cda0eb13ca3d7087730058baad"
     },
     {
       "path": "cmd/chef-cli/job_deps.go",
@@ -35,7 +35,7 @@
     {
       "path": "cmd/chef-server/plane_builders.go",
       "status": "M",
-      "sha256": "a0a1e75e9d800317eb1a9cec6669b1fbd5a745fc817db58d68a5dd956ecac91b"
+      "sha256": "58a32438ceec05a7998c3100e39fcc5ed374440b0fb0ef3ab880b671f7d49ebc"
     },
     {
       "path": "internal/control/control_test_helpers_test.go",
@@ -90,7 +90,7 @@
     {
       "path": "internal/domain/entities.go",
       "status": "M",
-      "sha256": "b8d61b3d41ffbdc32de034325be53336d1dd982618c19bd23d358be203149f0e"
+      "sha256": "d0914ac01c6571b3bdc7625749d5af191680a28abeab37e293d4d1b435e9a2f5"
     },
     {
       "path": "internal/domain/job_depends_on_test.go",
@@ -105,7 +105,7 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "dcbd258c29b8876332d98c179d8739378dc51c43b129006d6f19a910e474a13e"
+      "sha256": "81a6214467bea99d5ec3299a55cbb0efc3e20f6aa120d90af8154518bd1c4eba"
     },
     {
       "path": "internal/nodeapi/fake_control_redis_test.go",
@@ -181,7 +181,7 @@
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "415d84bb8d80a301755b423f7f38fa1c83e3cf9cc052e319507c55c4958d4e55"
+      "sha256": "e76fcc36717da1b5d7ce3d0260449ae70e2a12a7b2cebfe4799ad48c2489bb33"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
@@ -201,7 +201,7 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "dcbd258c29b8876332d98c179d8739378dc51c43b129006d6f19a910e474a13e"
+      "sha256": "81a6214467bea99d5ec3299a55cbb0efc3e20f6aa120d90af8154518bd1c4eba"
     },
     {
       "path": "schemas/job.schema.json",

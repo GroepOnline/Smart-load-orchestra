@@ -122,21 +122,37 @@ jobs:
             milestone_run_url=""
             echo "milestone_profile=$milestone_profile" >> "$GITHUB_ENV"
           else
+            evidence_root="$(mktemp -d)"
+            trap 'rm -rf "$evidence_root"' EXIT
+            runs_file="$evidence_root/verify-runs.jsonl"
+            run_ids="$evidence_root/verify-run-ids"
             runs_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$target&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | @json')"
-            printf '%s\n' "$runs_jsonl" | slo-tool sort-workflow-runs > /tmp/verify-run-ids
-            if [ ! -s /tmp/verify-run-ids ]; then
+            printf '%s\n' "$runs_jsonl" > "$runs_file"
+            slo-tool sort-workflow-runs < "$runs_file" > "$run_ids"
+            if [ ! -s "$run_ids" ]; then
               echo "no successful milestone verification run found for $target" >&2
               exit 1
             fi
-            evidence_root="$(mktemp -d)"
             validated=0
             milestone_profile=""
             milestone_run_url=""
+            fallback_ids="$evidence_root/fallback-run-ids"
+            : > "$fallback_ids"
             while IFS= read -r run_id; do
               evidence_dir="$evidence_root/$run_id"
               mkdir -p "$evidence_dir"
               if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1; then
-                echo "milestone-evidence artifact missing from verification run $run_id; trying older exact-head candidate" >&2
+                # Fallback is allowed only for a proven absent or expired artifact.
+                # A present, inaccessible or malformed artifact is not API-fallback evidence.
+                if active_artifacts="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?name=milestone-evidence&per_page=100" --jq '.artifacts[] | select(.name == "milestone-evidence" and .expired != true) | .id' 2>"$evidence_dir/artifacts.err")"; then
+                  if [[ -z "$active_artifacts" ]]; then
+                    printf '%s\n' "$run_id" >> "$fallback_ids"
+                  fi
+                fi
+                continue
+              fi
+              if [ ! -f "$evidence_dir/milestone-evidence.json" ]; then
+                echo "milestone-evidence artifact for run $run_id missing milestone-evidence.json; rejecting candidate" >&2
                 continue
               fi
               if profile="$(slo-tool release-evidence --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" --expected-profile "$expected_profile" 2>"$evidence_dir/validate.err")"; then
@@ -153,7 +169,55 @@ jobs:
               fi
               echo "milestone evidence candidate run $run_id rejected; trying older exact-head candidate" >&2
               sed 's/^/  /' "$evidence_dir/validate.err" >&2
-            done < /tmp/verify-run-ids
+            done < "$run_ids"
+            if [ "$validated" != 1 ] && [ -s "$fallback_ids" ]; then
+              echo "no valid downloadable milestone evidence found for $target; checking only absent/expired artifact candidates via GitHub API" >&2
+              target_tree="$evidence_root/target-tree"
+              mkdir -p "$target_tree"
+              if ! git archive "$target" | tar -x -C "$target_tree"; then
+                echo "unable to extract target tree at $target for milestone API fallback" >&2
+                exit 1
+              fi
+              if [ ! -f "$target_tree/GNUmakefile" ]; then
+                echo "unable to read GNUmakefile at $target for milestone API fallback" >&2
+                exit 1
+              fi
+              # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
+              # shellcheck disable=SC2016
+              target_profile="$(env -u VERIFY_PROFILE make -C "$target_tree" -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)"
+              while IFS= read -r run_id; do
+                fallback_dir="$evidence_root/fallback-$run_id"
+                mkdir -p "$fallback_dir"
+                jobs_file="$fallback_dir/jobs.jsonl"
+                if ! gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" --jq '.jobs[] | @json' > "$jobs_file" 2>"$fallback_dir/jobs.err"; then
+                  echo "failed to fetch jobs for verification run $run_id; trying older exact-head candidate" >&2
+                  sed 's/^/  /' "$fallback_dir/jobs.err" >&2
+                  continue
+                fi
+                if profile="$(slo-tool release-evidence \
+                  --api-fallback \
+                  --workflow-runs "$runs_file" \
+                  --run-jobs "$jobs_file" \
+                  --target-sha "$target" \
+                  --run-id "$run_id" \
+                  --commit-profile "$target_profile" \
+                  --expected-profile "$expected_profile" \
+                  2>"$fallback_dir/validate.err")"; then
+                  milestone_profile="$profile"
+                  milestone_run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+                  {
+                    echo "milestone_profile=$milestone_profile"
+                    echo "milestone_run_id=$run_id"
+                    echo "milestone_run_url=$milestone_run_url"
+                  } >> "$GITHUB_ENV"
+                  echo "milestone evidence validated via GitHub API fallback for profile $profile in push run $run_id"
+                  validated=1
+                  break
+                fi
+                echo "milestone API fallback candidate run $run_id rejected; trying older exact-head candidate" >&2
+                sed 's/^/  /' "$fallback_dir/validate.err" >&2
+              done < "$fallback_ids"
+            fi
             if [ "$validated" != 1 ]; then
               echo "no valid milestone evidence found for $target" >&2
               exit 1
@@ -433,7 +497,9 @@ jobs:
 
   publish-oci-image:
     name: Build and push multi-arch chef-relay OCI image
-    needs: validate-and-build
+    needs:
+      - validate-and-build
+      - publish-github-release
     outputs:
       image_name: ${{ steps.oci_publish.outputs.image_name }}
       image_digest: ${{ steps.oci_publish.outputs.image_digest }}
@@ -441,7 +507,7 @@ jobs:
     runs-on: ["self-hosted", "Linux", "X64", "slo-cluster"]
     timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write
       packages: write
       id-token: write
       attestations: write
@@ -481,6 +547,7 @@ jobs:
           TAG: ${{ needs.validate-and-build.outputs.tag }}
           VERSION: ${{ needs.validate-and-build.outputs.version }}
           TARGET: ${{ needs.validate-and-build.outputs.target }}
+          LEGACY_RETRY: ${{ needs.validate-and-build.outputs.legacy_retry }}
         run: |
           set -euo pipefail
           if [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$TARGET" ]; then
@@ -555,12 +622,18 @@ jobs:
             # mirror or :latest write. Missing or mismatched proof (exit 1) or API/transport
             # error (exit 2) must hold without registry writes, re-attestation, or outputs.
             attest_rc=0
-            slo-tool check-attestations \
-              --require-original-invocation \
-              --repo "$GITHUB_REPOSITORY" \
-              --digest "$src_digest" \
-              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
-              --source-sha "$TARGET" || attest_rc=$?
+            attest_args=(
+              --require-original-invocation
+              --repo "$GITHUB_REPOSITORY"
+              --digest "$src_digest"
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+              --source-sha "$TARGET"
+              --tag "$TAG"
+            )
+            if [ "${LEGACY_RETRY:-false}" = "true" ]; then
+              attest_args+=(--allow-legacy-receipt)
+            fi
+            slo-tool check-attestations "${attest_args[@]}" || attest_rc=$?
             if [ "$attest_rc" -ne 0 ]; then
               echo "existing OCI image ${src_tag} (${src_digest}) lacks verified producer provenance bound to ${TARGET} (exit ${attest_rc}); holding without registry writes or re-attestation" >&2
               exit 1
@@ -639,7 +712,7 @@ jobs:
         run: |
           set -euo pipefail
           slo-tool write-target-source-receipt \
-            --output "${RUNNER_TEMP}/oci-target-source-receipt.json" \
+            --output "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json" \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$TAG" \
             --target-sha "$TARGET" \
@@ -653,16 +726,16 @@ jobs:
         if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/oci-target-source-receipt.json
+          subject-path: ${{ runner.temp }}/OCI_TARGET_SOURCE_RECEIPT.json
 
       - name: Upload legacy OCI target-source receipt
         if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: oci-target-source-receipt
-          path: ${{ runner.temp }}/oci-target-source-receipt.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json" --clobber
 
       - name: Verify chef-relay OCI attestation
         env:
@@ -676,22 +749,34 @@ jobs:
         run: |
           set -euo pipefail
           signer_workflow="${GITHUB_REPOSITORY}/.github/workflows/release.yml"
-          if [ "$LEGACY_RETRY" = "true" ] && [ "$BUILT" = "true" ]; then
-            gh attestation verify "${RUNNER_TEMP}/oci-target-source-receipt.json" \
-              --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "$signer_workflow" \
-              --source-ref "refs/heads/main"
+          if [ "$LEGACY_RETRY" = "true" ]; then
+            if [ "$BUILT" = "true" ]; then
+              gh attestation verify "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json" \
+                --repo "$GITHUB_REPOSITORY" \
+                --signer-workflow "$signer_workflow" \
+                --source-ref "refs/heads/main"
+            fi
             gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}" \
               --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$signer_workflow" \
               --source-ref "refs/heads/main"
-            slo-tool check-attestations \
-              --repo "$GITHUB_REPOSITORY" \
-              --digest "$IMAGE_DIGEST" \
-              --signer-workflow "$signer_workflow" \
-              --source-sha "$TARGET" \
-              --tag "$TAG" \
-              --legacy-receipt "${RUNNER_TEMP}/oci-target-source-receipt.json"
+            if [ "$BUILT" = "true" ]; then
+              slo-tool check-attestations \
+                --repo "$GITHUB_REPOSITORY" \
+                --digest "$IMAGE_DIGEST" \
+                --signer-workflow "$signer_workflow" \
+                --source-sha "$TARGET" \
+                --tag "$TAG" \
+                --legacy-receipt "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json"
+            else
+              slo-tool check-attestations \
+                --repo "$GITHUB_REPOSITORY" \
+                --digest "$IMAGE_DIGEST" \
+                --signer-workflow "$signer_workflow" \
+                --source-sha "$TARGET" \
+                --tag "$TAG" \
+                --allow-legacy-receipt
+            fi
           else
             gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}" \
               --repo "$GITHUB_REPOSITORY" \
@@ -738,13 +823,6 @@ jobs:
           go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
 
-      - name: Download legacy OCI target-source receipt
-        if: needs.validate-and-build.outputs.legacy_retry == 'true' && needs.publish-oci-image.outputs.built == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: oci-target-source-receipt
-          path: legacy-receipts
-
       - name: Verify published M4 release and emit staging handoff
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -782,9 +860,6 @@ jobs:
           )
           if [ "$LEGACY_RETRY" = "true" ]; then
             handoff_args+=(--provenance-mode "legacy-default-branch-receipt" --allow-legacy-receipt)
-            if [ -f "legacy-receipts/oci-target-source-receipt.json" ]; then
-              handoff_args+=(--legacy-receipt "legacy-receipts/oci-target-source-receipt.json")
-            fi
           else
             handoff_args+=(--provenance-mode "immutable-tag-ref")
           fi
