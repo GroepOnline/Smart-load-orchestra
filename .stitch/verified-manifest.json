@@ -4,10 +4,10 @@
   "failures": 0,
   "skipped": 0,
   "clean_tree": true,
-  "base_ref": "origin/main",
+  "base_ref": "014df7846af9f8f2133deac8b9d217382fc781af",
   "base_sha": "014df7846af9f8f2133deac8b9d217382fc781af",
   "base_tree_sha": "9ca7af007e0e3df14d2dd70410291f309fc3cf7e",
-  "diff_digest_sha256": "6e10b6b0e11e6d51009fccdf21432fb4da5bd683280071752d31425663aa5cd3",
+  "diff_digest_sha256": "1c2cd247d30857519787501a9f110cd38bfa00a5616c39e4d378b44147f73a93",
   "checks": [
     "verify-gate"
   ],
@@ -25,12 +25,12 @@
     {
       "path": "cmd/chef-cli/job_deps.go",
       "status": "A",
-      "sha256": "dc6f32577720a761402c7305cee2a303d3e7135f5165eba1a6556768094b65ee"
+      "sha256": "429121dcd447c0be7a8addcff3396c539078ce2ca7f228cbedfe61970c38f137"
     },
     {
       "path": "cmd/chef-cli/job_deps_test.go",
       "status": "A",
-      "sha256": "3c52d834578368469d49e421fe3e5327e8ec4bbbc65602d5c6284e534c2707c9"
+      "sha256": "b41172a4c534ba256aedae449f33801ef00531d647ced136bb7f0cd715d8009c"
     },
     {
       "path": "cmd/chef-server/plane_builders.go",

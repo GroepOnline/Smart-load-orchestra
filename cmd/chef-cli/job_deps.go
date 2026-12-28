@@ -68,10 +68,17 @@ func mergeDependsOnFlags(existing []domain.JobDependency, rawFlags []string) ([]
 	if len(existing) > domain.MaxJobDependencies || len(rawFlags) > domain.MaxJobDependencies-len(existing) {
 		return nil, fmt.Errorf("too many --depends-on entries (max %d)", domain.MaxJobDependencies)
 	}
-	out := append([]domain.JobDependency(nil), existing...)
+	var out []domain.JobDependency
 	seen := make(map[string]struct{})
-	for _, dep := range out {
+	for _, dep := range existing {
+		if err := domain.ValidateEntityID(domain.KindJob, dep.JobID); err != nil {
+			return nil, fmt.Errorf("invalid depends_on job %q: %w", dep.JobID, err)
+		}
+		if _, dup := seen[dep.JobID]; dup {
+			return nil, fmt.Errorf("duplicate depends_on job %q", dep.JobID)
+		}
 		seen[dep.JobID] = struct{}{}
+		out = append(out, dep)
 	}
 	for _, raw := range rawFlags {
 		dep, err := parseDependsOnFlag(raw)
@@ -235,7 +242,7 @@ func buildJobCreatePayload(fs *pflag.FlagSet, stdin io.Reader, filePath string, 
 			return nil, "", fmt.Errorf("decode existing depends_on: %w", err)
 		}
 	}
-	if len(f.dependsOn) > 0 {
+	if len(existingDeps) > 0 || len(f.dependsOn) > 0 {
 		merged, err := mergeDependsOnFlags(existingDeps, f.dependsOn)
 		if err != nil {
 			return nil, "", err

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -150,11 +151,24 @@ func TestMergeDependsOnFlagsBounds(t *testing.T) {
 	if _, err := mergeDependsOnFlags([]domain.JobDependency{{JobID: up1}}, []string{up1}); err == nil {
 		t.Fatal("expected duplicate error when raw flag repeats existing dependency")
 	}
+	if _, err := mergeDependsOnFlags([]domain.JobDependency{{JobID: up1}, {JobID: up1}}, nil); err == nil {
+		t.Fatal("expected duplicate error when existing dependencies contain duplicates")
+	}
+	if _, err := mergeDependsOnFlags([]domain.JobDependency{{JobID: "not-a-job"}}, nil); err == nil {
+		t.Fatal("expected validation error when existing dependency has invalid job id")
+	}
 	tooManyExisting := make([]domain.JobDependency, domain.MaxJobDependencies+1)
 	if _, err := mergeDependsOnFlags(tooManyExisting, nil); err == nil {
 		t.Fatal("expected error when existing dependencies exceed MaxJobDependencies")
 	}
 	maxExisting := make([]domain.JobDependency, domain.MaxJobDependencies)
+	for i := range maxExisting {
+		maxExisting[i] = domain.JobDependency{JobID: fmt.Sprintf("job_01J00000000000000000000%03d", i+1)}
+	}
+	merged, err := mergeDependsOnFlags(maxExisting, nil)
+	if err != nil || len(merged) != domain.MaxJobDependencies {
+		t.Fatalf("expected exact MaxJobDependencies=%d to succeed, got len=%d err=%v", domain.MaxJobDependencies, len(merged), err)
+	}
 	if _, err := mergeDependsOnFlags(maxExisting, []string{up1}); err == nil {
 		t.Fatal("expected error when existing plus raw flags exceed MaxJobDependencies")
 	}
@@ -198,5 +212,15 @@ func TestJobCreateFileIdempotencyKeyAndNullJSON(t *testing.T) {
 	err := run([]string{"job", "create", "--endpoint", srv.URL, "-f", "-"}, strings.NewReader("null"), &stdout, &stderr)
 	if err == nil || !strings.Contains(err.Error(), "expected a JSON object") {
 		t.Fatalf("job create -f - with null err=%v, want expected a JSON object error", err)
+	}
+
+	// File-supplied depends_on entries are validated for format and duplicates even without --depends-on flags.
+	dupDepsPayload := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001","depends_on":[{"job_id":"job_01J00000000000000000000001"},{"job_id":"job_01J00000000000000000000001"}]}`
+	if err := run([]string{"job", "create", "--endpoint", srv.URL, "-f", "-"}, strings.NewReader(dupDepsPayload), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "duplicate depends_on") {
+		t.Fatalf("job create -f - with duplicate depends_on err=%v, want duplicate error", err)
+	}
+	badDepsPayload := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001","depends_on":[{"job_id":"bad-id"}]}`
+	if err := run([]string{"job", "create", "--endpoint", srv.URL, "-f", "-"}, strings.NewReader(badDepsPayload), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "invalid depends_on") {
+		t.Fatalf("job create -f - with invalid depends_on err=%v, want invalid error", err)
 	}
 }
