@@ -245,13 +245,21 @@ func (s *RevocationSyncer) isStaleLocked(now time.Time) bool {
 	return now.Sub(s.lastSuccessAt) > s.staleThreshold
 }
 
-// ReadinessErr returns a non-nil error if the mirror has not yet completed initial hydration.
+// ReadinessErr returns a non-nil error if the mirror has not yet completed
+// initial hydration or has gone stale past StaleThreshold.
 func (s *RevocationSyncer) ReadinessErr() error {
 	if s == nil {
 		return nil
 	}
-	if !s.Hydrated() {
+	s.mu.Lock()
+	hydrated := s.hydrated
+	stale := s.isStaleLocked(s.now())
+	s.mu.Unlock()
+	if !hydrated {
 		return fmt.Errorf("auth: revocation mirror not yet hydrated from Valkey")
+	}
+	if stale {
+		return fmt.Errorf("auth: revocation mirror sync stale beyond threshold (%s)", s.staleThreshold)
 	}
 	return nil
 }

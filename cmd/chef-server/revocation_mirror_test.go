@@ -33,6 +33,7 @@ type fakeServerRevocationPin struct {
 	jtis     map[string]string
 	webhooks map[string]time.Time
 	failRun  error
+	failRead error
 	ln       net.Listener
 	client   *redis.Client
 }
@@ -86,7 +87,12 @@ func (f *fakeServerRevocationPin) dispatch(conn net.Conn, cmd []string) {
 	case "GET":
 		f.mu.Lock()
 		epoch := f.epoch
+		failRead := f.failRead
 		f.mu.Unlock()
+		if failRead != nil {
+			_, _ = fmt.Fprintf(conn, "-ERR %s\r\n", failRead.Error())
+			return
+		}
 		if cmd[1] == auth.RevocationEpochKey && epoch > 0 {
 			s := strconv.FormatInt(epoch, 10)
 			_, _ = fmt.Fprintf(conn, "$%d\r\n%s\r\n", len(s), s)
@@ -95,6 +101,12 @@ func (f *fakeServerRevocationPin) dispatch(conn net.Conn, cmd []string) {
 		_, _ = conn.Write([]byte("$-1\r\n"))
 	case "HGETALL":
 		f.mu.Lock()
+		failRead := f.failRead
+		if failRead != nil {
+			f.mu.Unlock()
+			_, _ = fmt.Fprintf(conn, "-ERR %s\r\n", failRead.Error())
+			return
+		}
 		var src map[string]string
 		switch cmd[1] {
 		case auth.RevocationSubjectsKey:
@@ -367,6 +379,95 @@ func TestServerSplitPlaneRevocationSyncMetricsAndOutage503(t *testing.T) {
 	} {
 		if !strings.Contains(metricsBody, wantMetric) {
 			t.Errorf("/metrics missing %q", wantMetric)
+		}
+	}
+}
+
+func TestServerDeferredRevocationHydrationReadinessAndRecovery(t *testing.T) {
+	jwksSrv, _ := controlTestJWKS(t)
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_ISSUER", "https://auth.chefgroep.online")
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL", jwksSrv.URL)
+	t.Setenv("CHEF_AUTH_INTROSPECT_URL", "")
+	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS", "")
+	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRET", "")
+	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", "")
+
+	cfgPath := writeFastSyncControlPlaneConfig(t, 20)
+	schemaDir := filepath.Join("..", "..", "schemas")
+	contract := validTestContract()
+	pin := newFakeServerRevocationPin(t)
+	pin.mu.Lock()
+	pin.failRead = errors.New("valkey startup unavailable")
+	pin.mu.Unlock()
+
+	handlers, err := buildPlaneHandlers([]string{"node"}, cfgPath, schemaDir, pin, nil, contract)
+	if err != nil {
+		t.Fatalf("buildPlaneHandlers with unreachable Valkey: %v", err)
+	}
+	t.Cleanup(handlers.Close)
+
+	health, err := newServeHealth(serverConfig{
+		planes:   []string{"node"},
+		contract: contract,
+		handlers: handlers,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := newServeMetrics(serverConfig{
+		planes:   []string{"node"},
+		handlers: handlers,
+	}, health)
+
+	readyRec := httptest.NewRecorder()
+	health.Ready(readyRec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if readyRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unhydrated /readyz status = %d; want 503: %s", readyRec.Code, readyRec.Body.String())
+	}
+	if !strings.Contains(readyRec.Body.String(), "revocation_sync") {
+		t.Fatalf("unhydrated /readyz body missing revocation_sync check: %s", readyRec.Body.String())
+	}
+
+	metricsRec := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(metricsRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metricsBody := metricsRec.Body.String()
+	for _, want := range []string{
+		`chef_orchestrator_readiness{check="revocation_sync"} 0`,
+		"chef_orchestrator_revocation_sync_stale 1",
+	} {
+		if !strings.Contains(metricsBody, want) {
+			t.Fatalf("unhydrated /metrics missing %q:\n%s", want, metricsBody)
+		}
+	}
+
+	// Recover Valkey and confirm background sync hydrates mirror, clears stale
+	// gauge, and transitions /readyz to 200 OK.
+	pin.mu.Lock()
+	pin.failRead = nil
+	pin.mu.Unlock()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		rec := httptest.NewRecorder()
+		health.Ready(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		if rec.Code == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("/readyz did not recover after Valkey became reachable: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	recoveredMetricsRec := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(recoveredMetricsRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	recoveredBody := recoveredMetricsRec.Body.String()
+	for _, want := range []string{
+		`chef_orchestrator_readiness{check="revocation_sync"} 1`,
+		"chef_orchestrator_revocation_sync_stale 0",
+	} {
+		if !strings.Contains(recoveredBody, want) {
+			t.Fatalf("recovered /metrics missing %q:\n%s", want, recoveredBody)
 		}
 	}
 }

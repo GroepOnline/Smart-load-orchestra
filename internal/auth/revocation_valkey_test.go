@@ -385,6 +385,9 @@ func TestRevocationSyncerStalenessMetricsAndCleanShutdown(t *testing.T) {
 	if !syncer.IsStale() {
 		t.Fatal("expected syncer.IsStale() == true past StaleThreshold")
 	}
+	if err := syncer.ReadinessErr(); err == nil {
+		t.Fatal("expected ReadinessErr when syncer is stale past StaleThreshold")
+	}
 	var out strings.Builder
 	metrics.WritePrometheus(context.Background(), &out)
 	if !strings.Contains(out.String(), "chef_orchestrator_revocation_sync_stale 1") {
