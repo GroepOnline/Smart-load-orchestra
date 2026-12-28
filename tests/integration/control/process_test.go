@@ -81,7 +81,7 @@ func TestControlProcessStartupMigratesLegacyConcurrencyAndServes(t *testing.T) {
 	if err != nil || state.Holder != jobID || len(state.Pending) != 0 {
 		t.Fatalf("migrated exact occupancy=%+v err=%v, want holder %s", state, err, jobID)
 	}
-	if !strings.Contains(string(body), `"schema_count":20`) {
+	if !strings.Contains(string(body), `"schema_count":21`) {
 		t.Fatalf("capabilities body=%s, want control schema evidence", body)
 	}
 }
@@ -105,8 +105,8 @@ func TestControlProcessLocalJWKS(t *testing.T) {
 	if err := json.Unmarshal(body, &caps); err != nil {
 		t.Fatalf("decode capabilities: %v", err)
 	}
-	if caps.SchemaCount != 20 {
-		t.Fatalf("schema_count = %d, want 20", caps.SchemaCount)
+	if caps.SchemaCount != 21 {
+		t.Fatalf("schema_count = %d, want 21", caps.SchemaCount)
 	}
 	if len(caps.Planes) != 1 || caps.Planes[0] != "control" {
 		t.Fatalf("planes = %v, want exactly [control]", caps.Planes)

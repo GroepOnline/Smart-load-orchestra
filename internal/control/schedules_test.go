@@ -324,3 +324,135 @@ func TestScheduleCatchupWindowSkipsStaleTick(t *testing.T) {
 		t.Fatalf("stale tick report = %+v err=%v", rep, err)
 	}
 }
+
+func TestScheduleBufferOneRepeatedTicksPreserveNextRunAndCapBuffer(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := seedSchedulePrereqs(t, h, 100)
+
+	sched, _, err := h.svc.CreateSchedule(ctx, MutateOptions{IdempotencyKey: "create-buf-inv"}, makeTestSchedule(poolID, sourceID, profileID, 10, domain.OverlapBufferOne))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// First fire at T1.
+	t1 := *sched.NextRunAt
+	h.clock.Advance(t1.Sub(h.clock.Now()))
+	if rep, err := h.svc.RunScheduleTick(ctx, 10); err != nil || rep.Admitted != 1 {
+		t.Fatalf("t1 tick = %+v err=%v", rep, err)
+	}
+	after1, _, err := h.svc.GetSchedule(ctx, sched.ID)
+	if err != nil || after1.NextRunAt == nil || after1.LastJobID == nil {
+		t.Fatalf("after t1 = %+v err=%v", after1, err)
+	}
+	t2 := *after1.NextRunAt
+	firstJobID := *after1.LastJobID
+
+	// Second fire at T2 while first job is still active: buffers T2 and advances NextRunAt to T3.
+	h.clock.Advance(t2.Sub(h.clock.Now()))
+	if rep, err := h.svc.RunScheduleTick(ctx, 10); err != nil || rep.Buffered != 1 || rep.Admitted != 0 {
+		t.Fatalf("t2 tick = %+v err=%v", rep, err)
+	}
+	after2, rev2, err := h.svc.GetSchedule(ctx, sched.ID)
+	if err != nil || after2.BufferedScheduledAt == nil || !after2.BufferedScheduledAt.Equal(t2) || after2.NextRunAt == nil {
+		t.Fatalf("after t2 = %+v err=%v", after2, err)
+	}
+	t3 := *after2.NextRunAt
+
+	// Repeated ticks between T2 and T3 while job1 is still active must NOT drift NextRunAt or bump revision.
+	for i := 0; i < 3; i++ {
+		h.clock.Advance(5 * time.Second)
+		if rep, err := h.svc.RunScheduleTick(ctx, 10); err != nil || rep.Buffered != 1 || rep.Admitted != 0 {
+			t.Fatalf("poll tick %d = %+v err=%v", i, rep, err)
+		}
+		cur, curRev, err := h.svc.GetSchedule(ctx, sched.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if curRev != rev2 {
+			t.Fatalf("poll tick %d bumped revision %d -> %d", i, rev2, curRev)
+		}
+		if cur.NextRunAt == nil || !cur.NextRunAt.Equal(t3) {
+			t.Fatalf("poll tick %d drifted NextRunAt = %v, want %v", i, cur.NextRunAt, t3)
+		}
+		if cur.BufferedScheduledAt == nil || !cur.BufferedScheduledAt.Equal(t2) {
+			t.Fatalf("poll tick %d mutated BufferedScheduledAt = %v, want %v", i, cur.BufferedScheduledAt, t2)
+		}
+	}
+
+	// Crossing T3 while job1 is still active advances NextRunAt to T4 but keeps exactly one buffered slot (T2).
+	h.clock.Advance(t3.Sub(h.clock.Now()))
+	if rep, err := h.svc.RunScheduleTick(ctx, 10); err != nil || rep.Buffered != 1 || rep.Admitted != 0 {
+		t.Fatalf("t3 tick = %+v err=%v", rep, err)
+	}
+	after3, _, err := h.svc.GetSchedule(ctx, sched.ID)
+	if err != nil || after3.NextRunAt == nil || !after3.NextRunAt.After(t3) {
+		t.Fatalf("after t3 NextRunAt = %v, want > %v", after3.NextRunAt, t3)
+	}
+	if after3.BufferedScheduledAt == nil || !after3.BufferedScheduledAt.Equal(t2) {
+		t.Fatalf("after t3 BufferedScheduledAt = %v, want %v", after3.BufferedScheduledAt, t2)
+	}
+	t4 := *after3.NextRunAt
+
+	// Completing job1 releases the single buffered run on the next tick while preserving NextRunAt == T4.
+	job1, _, err := h.svc.GetJob(ctx, firstJobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job1.State = domain.JobSucceeded
+	etag := domain.ETag(job1.Revision)
+	if _, _, err := h.svc.PutJob(ctx, job1.ID, MutateOptions{Precondition: Precondition{IfMatch: &etag}}, job1); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(time.Second)
+	if rep, err := h.svc.RunScheduleTick(ctx, 10); err != nil || rep.Admitted != 1 {
+		t.Fatalf("release tick = %+v err=%v", rep, err)
+	}
+	afterRelease, _, err := h.svc.GetSchedule(ctx, sched.ID)
+	if err != nil || afterRelease.BufferedScheduledAt != nil || afterRelease.NextRunAt == nil || !afterRelease.NextRunAt.Equal(t4) {
+		t.Fatalf("after release = %+v, want nil buffer and NextRunAt=%v", afterRelease, t4)
+	}
+}
+
+func TestScheduleSkipClearsStaleBufferedRun(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := seedSchedulePrereqs(t, h, 100)
+
+	sched, _, err := h.svc.CreateSchedule(ctx, MutateOptions{IdempotencyKey: "create-skip-clear"}, makeTestSchedule(poolID, sourceID, profileID, 10, domain.OverlapBufferOne))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(sched.NextRunAt.Sub(h.clock.Now()))
+	if _, err := h.svc.RunScheduleTick(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	after1, _, err := h.svc.GetSchedule(ctx, sched.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(after1.NextRunAt.Sub(h.clock.Now()))
+	if _, err := h.svc.RunScheduleTick(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	buffered, revBuf, err := h.svc.GetSchedule(ctx, sched.ID)
+	if err != nil || buffered.BufferedScheduledAt == nil || buffered.NextRunAt == nil {
+		t.Fatalf("expected buffered schedule, got %+v err=%v", buffered, err)
+	}
+	wantNext := *buffered.NextRunAt
+
+	// Switch policy to SKIP while buffered_scheduled_at is populated.
+	buffered.OverlapPolicy = domain.OverlapSkip
+	etag := domain.ETag(revBuf)
+	if _, _, err := h.svc.PutSchedule(ctx, buffered.ID, MutateOptions{Precondition: Precondition{IfMatch: &etag}}, buffered); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(time.Second)
+	if rep, err := h.svc.RunScheduleTick(ctx, 10); err != nil || rep.Skipped != 1 {
+		t.Fatalf("skip clear tick = %+v err=%v", rep, err)
+	}
+	cleared, _, err := h.svc.GetSchedule(ctx, sched.ID)
+	if err != nil || cleared.BufferedScheduledAt != nil || cleared.NextRunAt == nil || !cleared.NextRunAt.Equal(wantNext) {
+		t.Fatalf("after skip clear = %+v, want nil buffer and NextRunAt=%v", cleared, wantNext)
+	}
+}

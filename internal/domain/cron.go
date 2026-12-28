@@ -86,53 +86,64 @@ func parseCronField(field string, minVal, maxVal int, foldSevenToZero bool) (uin
 
 func parseCronPart(part string, minVal, maxVal int, foldSevenToZero bool) (uint64, error) {
 	base, stepStr, hasStep := strings.Cut(part, "/")
-	step := 1
-	if hasStep {
-		if stepStr == "" {
-			return 0, fmt.Errorf("empty step")
-		}
-		s, err := strconv.Atoi(stepStr)
-		if err != nil || s <= 0 {
-			return 0, fmt.Errorf("invalid step %q", stepStr)
-		}
-		step = s
+	step, err := parseCronStep(stepStr, hasStep)
+	if err != nil {
+		return 0, err
+	}
+	upper := maxVal
+	if foldSevenToZero {
+		upper = 6
 	}
 	if base == "*" {
-		upper := maxVal
-		if foldSevenToZero {
-			upper = 6
-		}
 		return cronRangeMask(minVal, upper, step, foldSevenToZero), nil
 	}
-	if startStr, endStr, hasDash := strings.Cut(base, "-"); hasDash {
-		start, err := parseCronNumber(startStr, minVal, maxVal)
-		if err != nil {
-			return 0, err
-		}
-		end, err := parseCronNumber(endStr, minVal, maxVal)
-		if err != nil {
-			return 0, err
-		}
-		if start > end {
-			return 0, fmt.Errorf("range start %d exceeds end %d", start, end)
-		}
-		return cronRangeMask(start, end, step, foldSevenToZero), nil
+	if mask, ok, err := parseCronRange(base, minVal, maxVal, step, foldSevenToZero); ok || err != nil {
+		return mask, err
 	}
 	val, err := parseCronNumber(base, minVal, maxVal)
 	if err != nil {
 		return 0, err
 	}
 	if hasStep {
-		upper := maxVal
-		if foldSevenToZero {
-			upper = 6
-		}
 		return cronRangeMask(val, upper, step, foldSevenToZero), nil
 	}
 	if foldSevenToZero && val == 7 {
 		val = 0
 	}
 	return uint64(1) << uint(val), nil
+}
+
+func parseCronStep(stepStr string, hasStep bool) (int, error) {
+	if !hasStep {
+		return 1, nil
+	}
+	if stepStr == "" {
+		return 0, fmt.Errorf("empty step")
+	}
+	s, err := strconv.Atoi(stepStr)
+	if err != nil || s <= 0 {
+		return 0, fmt.Errorf("invalid step %q", stepStr)
+	}
+	return s, nil
+}
+
+func parseCronRange(base string, minVal, maxVal, step int, foldSevenToZero bool) (uint64, bool, error) {
+	startStr, endStr, hasDash := strings.Cut(base, "-")
+	if !hasDash {
+		return 0, false, nil
+	}
+	start, err := parseCronNumber(startStr, minVal, maxVal)
+	if err != nil {
+		return 0, true, err
+	}
+	end, err := parseCronNumber(endStr, minVal, maxVal)
+	if err != nil {
+		return 0, true, err
+	}
+	if start > end {
+		return 0, true, fmt.Errorf("range start %d exceeds end %d", start, end)
+	}
+	return cronRangeMask(start, end, step, foldSevenToZero), true, nil
 }
 
 func parseCronNumber(raw string, minVal, maxVal int) (int, error) {

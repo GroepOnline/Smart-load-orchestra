@@ -176,3 +176,75 @@ func TestNewWorkerValidation(t *testing.T) {
 	// Compile-time check that *controlsvc.Service implements scheduler.Runner.
 	var _ scheduler.Runner = (*controlsvc.Service)(nil)
 }
+
+func TestWorkerRenewalFailureFenceLossSkipsTick(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)}
+	runner := &stubRunner{clock: clk}
+
+	wA, err := scheduler.NewWorker(runner, scheduler.Config{HolderID: "replica-a", LeaseWindow: 10 * time.Second, BatchSize: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wB, err := scheduler.NewWorker(runner, scheduler.Config{HolderID: "replica-b", LeaseWindow: 10 * time.Second, BatchSize: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Release before acquiring leadership must be a safe no-op.
+	if err := wA.Release(ctx); err != nil {
+		t.Fatalf("noop Release: %v", err)
+	}
+
+	// Replica A acquires leadership and runs one tick.
+	if _, isLeader, err := wA.Tick(ctx); err != nil || !isLeader {
+		t.Fatalf("replica-a acquire: leader=%v err=%v", isLeader, err)
+	}
+
+	// Advance past lease expiry so Replica B takes over leadership.
+	clk.Advance(15 * time.Second)
+	if _, isLeader, err := wB.Tick(ctx); err != nil || !isLeader {
+		t.Fatalf("replica-b takeover: leader=%v err=%v", isLeader, err)
+	}
+
+	// Replica A still thinks it holds the old lease; RenewWorkerLease fails with 412,
+	// re-acquire fails with 409 contention, and A must NOT execute RunScheduleTick.
+	ticksBefore := len(runner.ticks)
+	rep, isLeader, err := wA.Tick(ctx)
+	if err != nil || isLeader || rep.Admitted != 0 || len(runner.ticks) != ticksBefore {
+		t.Fatalf("demoted replica-a tick: rep=%+v leader=%v err=%v ticks=%d->%d", rep, isLeader, err, ticksBefore, len(runner.ticks))
+	}
+}
+
+func TestWorkerTickPropagatesRunErrorWhileKeepingLease(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)}
+	boom := &controlsvc.ControlError{Code: controlsvc.ErrCodeInternal, StatusHint: 500}
+	failOnce := true
+	runner := &stubRunner{
+		clock: clk,
+		tickHandler: func(_ context.Context, _ int) (controlsvc.ScheduleTickReport, error) {
+			if failOnce {
+				failOnce = false
+				return controlsvc.ScheduleTickReport{Scanned: 1, Errors: 1}, boom
+			}
+			return controlsvc.ScheduleTickReport{Scanned: 1, Admitted: 1}, nil
+		},
+	}
+
+	w, err := scheduler.NewWorker(runner, scheduler.Config{HolderID: "replica-a", LeaseWindow: 10 * time.Second, BatchSize: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	rep1, isLeader1, err := w.Tick(ctx)
+	if err == nil || !isLeader1 || rep1.Errors != 1 {
+		t.Fatalf("error tick = %+v leader=%v err=%v", rep1, isLeader1, err)
+	}
+	// Next tick renews the existing lease and succeeds.
+	clk.Advance(2 * time.Second)
+	rep2, isLeader2, err := w.Tick(ctx)
+	if err != nil || !isLeader2 || rep2.Admitted != 1 {
+		t.Fatalf("recovery tick = %+v leader=%v err=%v", rep2, isLeader2, err)
+	}
+}

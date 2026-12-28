@@ -154,26 +154,11 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if err := validateControlPlaneCancellation(cfg); err != nil {
 		return err
 	}
-	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
-		return fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
+	if err := validateControlPlaneMaintenance(cfg); err != nil {
+		return err
 	}
-	if (cfg.ScheduleTickIntervalMS != nil && *cfg.ScheduleTickIntervalMS < 1) ||
-		(cfg.ScheduleTickBatchSize != nil && *cfg.ScheduleTickBatchSize < 1) ||
-		(cfg.ScheduleLeaseTTLMS != nil && *cfg.ScheduleLeaseTTLMS < 1) ||
-		(cfg.ScheduleBackfillMaxFires != nil && *cfg.ScheduleBackfillMaxFires < 1) {
-		return fmt.Errorf("control plane config schedule tick, batch, lease, and backfill limits must be positive")
-	}
-	if cfg.WorkflowConcurrencyMigrationScanBatchSize < 1 {
-		return fmt.Errorf("control plane config workflow concurrency migration scan batch size must be positive")
-	}
-	if cfg.WorkflowConcurrencyMigrationRetryMS < 1 {
-		return fmt.Errorf("control plane config workflow concurrency migration retry must be positive")
-	}
-	if cfg.NodeReaperBatchSize < 1 {
-		return fmt.Errorf("control plane config node reaper batch size must be positive")
-	}
-	if cfg.WAF.MaxEntries < 1 {
-		return fmt.Errorf("control plane config waf max entries must be positive")
+	if err := validateControlPlaneSchedule(cfg); err != nil {
+		return err
 	}
 	for _, action := range cfg.ApprovalRequiredActions {
 		if !domain.ApprovalAction(action).Valid() {
@@ -192,6 +177,35 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 		return fmt.Errorf("control plane config ilb: %w", err)
 	}
 	return validateControlPlaneSecretsAndLedger(cfg)
+}
+
+func validateControlPlaneMaintenance(cfg controlPlaneFile) error {
+	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
+		return fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
+	}
+	if cfg.WorkflowConcurrencyMigrationScanBatchSize < 1 {
+		return fmt.Errorf("control plane config workflow concurrency migration scan batch size must be positive")
+	}
+	if cfg.WorkflowConcurrencyMigrationRetryMS < 1 {
+		return fmt.Errorf("control plane config workflow concurrency migration retry must be positive")
+	}
+	if cfg.NodeReaperBatchSize < 1 {
+		return fmt.Errorf("control plane config node reaper batch size must be positive")
+	}
+	if cfg.WAF.MaxEntries < 1 {
+		return fmt.Errorf("control plane config waf max entries must be positive")
+	}
+	return nil
+}
+
+func validateControlPlaneSchedule(cfg controlPlaneFile) error {
+	if (cfg.ScheduleTickIntervalMS != nil && *cfg.ScheduleTickIntervalMS < 1) ||
+		(cfg.ScheduleTickBatchSize != nil && *cfg.ScheduleTickBatchSize < 1) ||
+		(cfg.ScheduleLeaseTTLMS != nil && *cfg.ScheduleLeaseTTLMS < 1) ||
+		(cfg.ScheduleBackfillMaxFires != nil && *cfg.ScheduleBackfillMaxFires < 1) {
+		return fmt.Errorf("control plane config schedule tick, batch, lease, and backfill limits must be positive")
+	}
+	return nil
 }
 
 func loadControlPlaneFile(path string) (controlPlaneFile, error) {

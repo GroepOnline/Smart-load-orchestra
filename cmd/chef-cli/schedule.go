@@ -333,29 +333,7 @@ func scheduleBackfillCmd(ctx context.Context, args []string, stdout, stderr io.W
 	if err != nil {
 		return err
 	}
-	startAt, err := time.Parse(time.RFC3339, strings.TrimSpace(*startRaw))
-	if err != nil {
-		return fmt.Errorf("invalid --start %q: want RFC3339 timestamp", *startRaw)
-	}
-	endAt, err := time.Parse(time.RFC3339, strings.TrimSpace(*endRaw))
-	if err != nil {
-		return fmt.Errorf("invalid --end %q: want RFC3339 timestamp", *endRaw)
-	}
-	if endAt.Before(startAt) {
-		return fmt.Errorf("--end must be >= --start")
-	}
-	payloadMap := map[string]any{
-		"start_at": startAt.UTC().Format(time.RFC3339),
-		"end_at":   endAt.UTC().Format(time.RFC3339),
-	}
-	if fs.Changed("overlap-policy") {
-		p := domain.ScheduleOverlapPolicy(strings.TrimSpace(*overlapRaw))
-		if !p.Valid() {
-			return fmt.Errorf("invalid --overlap-policy %q: want SKIP, ALLOW, CANCEL_OTHER, or BUFFER_ONE", *overlapRaw)
-		}
-		payloadMap["overlap_policy"] = string(p)
-	}
-	payload, err := json.Marshal(payloadMap)
+	payload, err := buildScheduleBackfillPayload(*startRaw, *endRaw, *overlapRaw, fs.Changed("overlap-policy"))
 	if err != nil {
 		return err
 	}
@@ -393,6 +371,32 @@ func scheduleBackfillCmd(ctx context.Context, args []string, stdout, stderr io.W
 		return responseError(http.MethodPost, apiPath, res, body)
 	}
 	return writeBody(stdout, body)
+}
+
+func buildScheduleBackfillPayload(startRaw, endRaw, overlapRaw string, overlapSet bool) ([]byte, error) {
+	startAt, err := time.Parse(time.RFC3339, strings.TrimSpace(startRaw))
+	if err != nil {
+		return nil, fmt.Errorf("invalid --start %q: want RFC3339 timestamp", startRaw)
+	}
+	endAt, err := time.Parse(time.RFC3339, strings.TrimSpace(endRaw))
+	if err != nil {
+		return nil, fmt.Errorf("invalid --end %q: want RFC3339 timestamp", endRaw)
+	}
+	if endAt.Before(startAt) {
+		return nil, fmt.Errorf("--end must be >= --start")
+	}
+	payloadMap := map[string]any{
+		"start_at": startAt.UTC().Format(time.RFC3339),
+		"end_at":   endAt.UTC().Format(time.RFC3339),
+	}
+	if overlapSet {
+		p := domain.ScheduleOverlapPolicy(strings.TrimSpace(overlapRaw))
+		if !p.Valid() {
+			return nil, fmt.Errorf("invalid --overlap-policy %q: want SKIP, ALLOW, CANCEL_OTHER, or BUFFER_ONE", overlapRaw)
+		}
+		payloadMap["overlap_policy"] = string(p)
+	}
+	return json.Marshal(payloadMap)
 }
 
 func scheduleDeleteCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {

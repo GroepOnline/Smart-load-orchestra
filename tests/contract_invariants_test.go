@@ -1,11 +1,15 @@
 package tests
 
 import (
+	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	controlapi "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -342,6 +346,91 @@ func TestAuthProblemCodesAreContractEnums(t *testing.T) {
 	} {
 		if code := auth.ProblemCode(err); !known[code] {
 			t.Errorf("auth emits Problem.code %q (%v) that is not in the contract enum", code, err)
+		}
+	}
+}
+
+func TestScheduleOpenAPIHandlerParity(t *testing.T) {
+	control := loadOpenAPISpec(t, "control")
+	ops := specOperations(t, control)
+
+	wantOps := map[string][]string{
+		"/v1/control/schedules":               {"get", "post"},
+		"/v1/control/schedules/{id}":          {"get", "put", "delete"},
+		"/v1/control/schedules/{id}/pause":    {"post"},
+		"/v1/control/schedules/{id}/resume":   {"post"},
+		"/v1/control/schedules/{id}/trigger":  {"post"},
+		"/v1/control/schedules/{id}/backfill": {"post"},
+	}
+	for path, methods := range wantOps {
+		pathOps, ok := ops[path]
+		if !ok {
+			t.Fatalf("control-v1.yaml missing schedule path %s", path)
+		}
+		for _, method := range methods {
+			op, ok := pathOps[method]
+			if !ok {
+				t.Errorf("control-v1.yaml missing %s %s", strings.ToUpper(method), path)
+				continue
+			}
+			if method == "post" && strings.HasPrefix(path, "/v1/control/schedules/{id}/") {
+				assertIdempotencyKey(t, "control", path, op)
+				if !postUsesETagInsteadOfIdempotency(op) {
+					t.Errorf("control %s: mutating schedule action must require If-Match header", path)
+				}
+			}
+		}
+	}
+
+	// Verify overlap_policy enum parity across OpenAPI, JSON Schema, and domain constants.
+	wantPolicies := []string{
+		string(domain.OverlapSkip),
+		string(domain.OverlapAllow),
+		string(domain.OverlapCancelOther),
+		string(domain.OverlapBufferOne),
+	}
+	slices.Sort(wantPolicies)
+
+	openAPIPolicySchema := specMap(t, control, "components", "schemas", "Schedule", "properties", "overlap_policy")
+	var openAPIPolicies []string
+	for _, raw := range specList(t, openAPIPolicySchema, "enum") {
+		openAPIPolicies = append(openAPIPolicies, raw.(string))
+	}
+	slices.Sort(openAPIPolicies)
+	if !reflect.DeepEqual(openAPIPolicies, wantPolicies) {
+		t.Errorf("OpenAPI ScheduleOverlapPolicy enum = %v, want %v", openAPIPolicies, wantPolicies)
+	}
+
+	var jsonSchema map[string]any
+	if err := json.Unmarshal(readFile(t, "../schemas/schedule.schema.json"), &jsonSchema); err != nil {
+		t.Fatalf("schemas/schedule.schema.json: %v", err)
+	}
+	schemaProps := specMap(t, jsonSchema, "properties", "overlap_policy")
+	var schemaPolicies []string
+	for _, raw := range specList(t, schemaProps, "enum") {
+		schemaPolicies = append(schemaPolicies, raw.(string))
+	}
+	slices.Sort(schemaPolicies)
+	if !reflect.DeepEqual(schemaPolicies, wantPolicies) {
+		t.Errorf("JSON Schema overlap_policy enum = %v, want %v", schemaPolicies, wantPolicies)
+	}
+
+	// Verify control HTTP Transport implements StrictServerInterface and every schedule handler method.
+	var _ controlapi.StrictServerInterface = (*controlapi.Transport)(nil)
+	transportType := reflect.TypeOf((*controlapi.Transport)(nil))
+	for _, method := range []string{
+		"ListSchedule",
+		"CreateSchedule",
+		"GetSchedule",
+		"PutSchedule",
+		"DeleteSchedule",
+		"PauseSchedule",
+		"ResumeSchedule",
+		"TriggerSchedule",
+		"BackfillSchedule",
+	} {
+		if _, ok := transportType.MethodByName(method); !ok {
+			t.Errorf("controlapi.Transport missing schedule handler method %s", method)
 		}
 	}
 }

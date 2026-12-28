@@ -280,51 +280,60 @@ func (s *Service) BackfillSchedule(ctx context.Context, id string, opts MutateOp
 			if curRev != pre.revision {
 				return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil))
 			}
-			if err := s.enforceSourceCronPriorityCap(ctx, cur.JobTemplate.SourceID, cur.JobTemplate.Priority); err != nil {
-				return out, beforeSideEffects(err)
-			}
-			spec, err := domain.ParseCron(cur.CronExpression)
+			result, finalRev, err := s.executeScheduleBackfill(ctx, cur, req, opts.DryRun)
 			if err != nil {
-				return out, beforeSideEffects(translateError(err))
+				return out, err
 			}
-			loc, err := time.LoadLocation(cur.Timezone)
-			if err != nil {
-				return out, beforeSideEffects(unprocessable(ErrCodeUnprocessable, err.Error(), err))
-			}
-			ticks, err := spec.Between(req.StartAt.UTC(), req.EndAt.UTC(), loc, s.scheduleBackfillMaxFires())
-			if err != nil {
-				return out, beforeSideEffects(translateError(err))
-			}
-			policy := cur.OverlapPolicy
-			if req.OverlapPolicy != nil {
-				policy = *req.OverlapPolicy
-			}
-			result := ScheduleBackfillResult{
-				ScheduleID: cur.ID,
-				StartAt:    req.StartAt.UTC(),
-				EndAt:      req.EndAt.UTC(),
-				JobIDs:     make([]string, 0, len(ticks)),
-			}
-			working := cur
-			for _, tick := range ticks {
-				fireRes, err := s.fireScheduleInstance(ctx, working, tick, policy, scheduleIdempotencyKey(cur.ID, tick), opts.DryRun, false)
-				if err != nil {
-					return out, err
-				}
-				if fireRes.updated != nil {
-					working = *fireRes.updated
-				}
-				if fireRes.jobID != nil {
-					result.FiredCount++
-					result.JobIDs = append(result.JobIDs, *fireRes.jobID)
-				} else {
-					result.SkippedCount++
-				}
-			}
-			return idemOutcome[ScheduleBackfillResult]{Value: result, Revision: working.Revision, Status: 200}, nil
+			return idemOutcome[ScheduleBackfillResult]{Value: result, Revision: finalRev, Status: 200}, nil
 		})
 	if err != nil {
 		return zero, err
 	}
 	return res.Value, nil
+}
+
+func (s *Service) executeScheduleBackfill(ctx context.Context, cur domain.Schedule, req ScheduleBackfillRequest, dryRun bool) (ScheduleBackfillResult, int64, error) {
+	var zero ScheduleBackfillResult
+	if err := s.enforceSourceCronPriorityCap(ctx, cur.JobTemplate.SourceID, cur.JobTemplate.Priority); err != nil {
+		return zero, 0, beforeSideEffects(err)
+	}
+	spec, err := domain.ParseCron(cur.CronExpression)
+	if err != nil {
+		return zero, 0, beforeSideEffects(translateError(err))
+	}
+	loc, err := time.LoadLocation(cur.Timezone)
+	if err != nil {
+		return zero, 0, beforeSideEffects(unprocessable(ErrCodeUnprocessable, err.Error(), err))
+	}
+	ticks, err := spec.Between(req.StartAt.UTC(), req.EndAt.UTC(), loc, s.scheduleBackfillMaxFires())
+	if err != nil {
+		return zero, 0, beforeSideEffects(translateError(err))
+	}
+	policy := cur.OverlapPolicy
+	if req.OverlapPolicy != nil {
+		policy = *req.OverlapPolicy
+	}
+	result := ScheduleBackfillResult{
+		ScheduleID: cur.ID,
+		StartAt:    req.StartAt.UTC(),
+		EndAt:      req.EndAt.UTC(),
+		JobIDs:     make([]string, 0, len(ticks)),
+	}
+	working := cur
+	for _, tick := range ticks {
+		fireRes, err := s.fireScheduleInstance(ctx, working, tick, policy, scheduleIdempotencyKey(cur.ID, tick), dryRun, false)
+		if err != nil {
+			return zero, 0, err
+		}
+		if fireRes.updated != nil {
+			working = *fireRes.updated
+		}
+		if fireRes.jobID != nil {
+			result.FiredCount++
+			result.JobIDs = append(result.JobIDs, *fireRes.jobID)
+		} else {
+			result.SkippedCount++
+		}
+	}
+	return result, working.Revision, nil
 }

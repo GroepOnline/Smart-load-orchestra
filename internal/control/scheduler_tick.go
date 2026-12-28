@@ -68,45 +68,51 @@ func (s *Service) RunScheduleTick(ctx context.Context, batchSize int) (ScheduleT
 }
 
 func (s *Service) processDueSchedule(ctx context.Context, sched domain.Schedule, now time.Time, report *ScheduleTickReport) {
-	if sched.Paused {
+	scheduledAt, isBuffered, ok := resolveDueScheduleTick(sched, now)
+	if !ok {
 		_ = s.syncScheduleDueProjection(ctx, sched)
 		return
 	}
-	dueAt := sched.DueAt()
-	if dueAt == nil || dueAt.After(now) {
-		_ = s.syncScheduleDueProjection(ctx, sched)
-		return
-	}
-
-	// Determine whether we are firing a buffered run or the scheduled next_run_at.
-	isBuffered := sched.BufferedScheduledAt != nil && !sched.BufferedScheduledAt.After(now)
-	scheduledAt := *dueAt
-	if isBuffered {
-		scheduledAt = sched.BufferedScheduledAt.UTC()
-	}
-
-	// Catchup window check applies to non-buffered ticks.
-	if !isBuffered && sched.CatchupWindowSec > 0 && now.Sub(scheduledAt) > time.Duration(sched.CatchupWindowSec)*time.Second {
-		if err := s.advanceScheduleCursor(ctx, sched, now, nil, nil, false); err != nil {
+	if isDueScheduleStale(sched, scheduledAt, now, isBuffered) {
+		if _, err := s.advanceScheduleCursor(ctx, sched, now, nil, nil, false, true); err != nil {
 			report.Errors++
 			return
 		}
 		report.Skipped++
 		return
 	}
-
-	// Enforce Source.cron_priority_cap before admission.
 	if err := s.enforceSourceCronPriorityCap(ctx, sched.JobTemplate.SourceID, sched.JobTemplate.Priority); err != nil {
-		_ = s.advanceScheduleCursor(ctx, sched, now, nil, nil, isBuffered)
+		_, _ = s.advanceScheduleCursor(ctx, sched, now, nil, nil, isBuffered, true)
 		report.Errors++
 		return
 	}
-
 	fireRes, err := s.fireScheduleInstance(ctx, sched, scheduledAt, sched.OverlapPolicy, scheduleIdempotencyKey(sched.ID, scheduledAt), false, true)
 	if err != nil {
 		report.Errors++
 		return
 	}
+	recordScheduleFireReport(report, fireRes)
+}
+
+func resolveDueScheduleTick(sched domain.Schedule, now time.Time) (time.Time, bool, bool) {
+	if sched.Paused {
+		return time.Time{}, false, false
+	}
+	dueAt := sched.DueAt()
+	if dueAt == nil || dueAt.After(now) {
+		return time.Time{}, false, false
+	}
+	if sched.BufferedScheduledAt != nil && !sched.BufferedScheduledAt.After(now) {
+		return sched.BufferedScheduledAt.UTC(), true, true
+	}
+	return *dueAt, false, true
+}
+
+func isDueScheduleStale(sched domain.Schedule, scheduledAt, now time.Time, isBuffered bool) bool {
+	return !isBuffered && sched.CatchupWindowSec > 0 && now.Sub(scheduledAt) > time.Duration(sched.CatchupWindowSec)*time.Second
+}
+
+func recordScheduleFireReport(report *ScheduleTickReport, fireRes scheduleFireOutcome) {
 	if fireRes.cancelled {
 		report.Cancelled++
 	}
@@ -133,44 +139,13 @@ func (s *Service) fireScheduleInstance(
 	if err != nil {
 		return scheduleFireOutcome{}, err
 	}
-
-	var cancelled bool
+	cancelled := false
 	if isActive {
-		switch policy {
-		case domain.OverlapSkip:
-			if advanceNext && !dryRun {
-				if err := s.advanceScheduleCursor(ctx, sched, scheduledAt, nil, nil, false); err != nil {
-					return scheduleFireOutcome{}, err
-				}
-			}
-			return scheduleFireOutcome{outcome: "skipped"}, nil
-
-		case domain.OverlapBufferOne:
-			if !dryRun {
-				bufTime := scheduledAt.UTC()
-				if sched.BufferedScheduledAt != nil {
-					bufTime = sched.BufferedScheduledAt.UTC()
-				}
-				if err := s.advanceScheduleCursor(ctx, sched, scheduledAt, nil, &bufTime, false); err != nil {
-					return scheduleFireOutcome{}, err
-				}
-			}
-			return scheduleFireOutcome{outcome: "buffered"}, nil
-
-		case domain.OverlapCancelOther:
-			if !dryRun {
-				if _, _, err := s.CancelJob(ctx, MutateOptions{
-					IdempotencyKey: idemKey + ":cancel",
-					TenantID:       activeJob.TenantID,
-				}, activeJob.ID); err != nil {
-					return scheduleFireOutcome{}, err
-				}
-				cancelled = true
-			}
-
-		case domain.OverlapAllow:
-			// Proceed with admission alongside the active job.
+		res, handled, err := s.handleActiveScheduleOverlap(ctx, sched, activeJob, scheduledAt, policy, idemKey, dryRun, advanceNext)
+		if err != nil || handled {
+			return res, err
 		}
+		cancelled = res.cancelled
 	}
 
 	job := buildScheduledJob(sched, idemKey)
@@ -186,31 +161,7 @@ func (s *Service) fireScheduleInstance(
 	if dryRun {
 		return scheduleFireOutcome{outcome: "admitted", jobID: &jobID, cancelled: cancelled}, nil
 	}
-
-	now := s.nowUTC()
-	nextSched := sched
-	nextSched.LastRunAt = &now
-	nextSched.LastJobID = &jobID
-	if sched.BufferedScheduledAt != nil && sched.BufferedScheduledAt.UTC().Equal(scheduledAt.UTC()) {
-		nextSched.BufferedScheduledAt = nil
-	}
-	if advanceNext && !nextSched.Paused {
-		base := scheduledAt
-		if nextSched.NextRunAt != nil && nextSched.NextRunAt.After(base) {
-			base = *nextSched.NextRunAt
-		}
-		if nextSched.NextRunAt == nil || !nextSched.NextRunAt.After(now) {
-			nextFire, err := nextSched.NextFireAfter(base)
-			if err != nil {
-				return scheduleFireOutcome{}, translateError(err)
-			}
-			nextSched.NextRunAt = &nextFire
-		}
-	}
-	ifMatch := domain.ETag(sched.Revision)
-	updated, _, err := s.PutSchedule(ctx, sched.ID, MutateOptions{
-		Precondition: Precondition{IfMatch: &ifMatch},
-	}, nextSched)
+	updated, err := s.updateScheduleAfterFire(ctx, sched, scheduledAt, jobID, advanceNext)
 	if err != nil {
 		return scheduleFireOutcome{}, err
 	}
@@ -222,7 +173,95 @@ func (s *Service) fireScheduleInstance(
 	}, nil
 }
 
-func (s *Service) advanceScheduleCursor(ctx context.Context, sched domain.Schedule, after time.Time, lastJobID *string, buffered *time.Time, clearBuffered bool) error {
+func (s *Service) handleActiveScheduleOverlap(
+	ctx context.Context,
+	sched domain.Schedule,
+	activeJob domain.Job,
+	scheduledAt time.Time,
+	policy domain.ScheduleOverlapPolicy,
+	idemKey string,
+	dryRun bool,
+	advanceNext bool,
+) (scheduleFireOutcome, bool, error) {
+	now := s.nowUTC()
+	switch policy {
+	case domain.OverlapSkip:
+		if advanceNext && !dryRun {
+			updated, err := s.advanceScheduleCursor(ctx, sched, now, nil, nil, sched.BufferedScheduledAt != nil, true)
+			if err != nil {
+				return scheduleFireOutcome{}, true, err
+			}
+			return scheduleFireOutcome{outcome: "skipped", updated: &updated}, true, nil
+		}
+		return scheduleFireOutcome{outcome: "skipped"}, true, nil
+
+	case domain.OverlapBufferOne:
+		return s.handleBufferOneOverlap(ctx, sched, scheduledAt, now, dryRun, advanceNext)
+
+	case domain.OverlapCancelOther:
+		if !dryRun {
+			if _, _, err := s.CancelJob(ctx, MutateOptions{
+				IdempotencyKey: idemKey + ":cancel",
+				TenantID:       activeJob.TenantID,
+			}, activeJob.ID); err != nil {
+				return scheduleFireOutcome{}, true, err
+			}
+			return scheduleFireOutcome{cancelled: true}, false, nil
+		}
+		return scheduleFireOutcome{}, false, nil
+
+	default:
+		return scheduleFireOutcome{}, false, nil
+	}
+}
+
+func (s *Service) handleBufferOneOverlap(ctx context.Context, sched domain.Schedule, scheduledAt, now time.Time, dryRun, advanceNext bool) (scheduleFireOutcome, bool, error) {
+	if dryRun {
+		return scheduleFireOutcome{outcome: "buffered"}, true, nil
+	}
+	bufTime := scheduledAt.UTC()
+	if sched.BufferedScheduledAt != nil {
+		bufTime = sched.BufferedScheduledAt.UTC()
+	}
+	needSetBuffered := sched.BufferedScheduledAt == nil
+	needAdvanceNext := advanceNext && !sched.Paused && (sched.NextRunAt == nil || !sched.NextRunAt.After(now))
+	if !needSetBuffered && !needAdvanceNext {
+		return scheduleFireOutcome{outcome: "buffered"}, true, nil
+	}
+	updated, err := s.advanceScheduleCursor(ctx, sched, now, nil, &bufTime, false, needAdvanceNext)
+	if err != nil {
+		return scheduleFireOutcome{}, true, err
+	}
+	return scheduleFireOutcome{outcome: "buffered", updated: &updated}, true, nil
+}
+
+func (s *Service) updateScheduleAfterFire(ctx context.Context, sched domain.Schedule, scheduledAt time.Time, jobID string, advanceNext bool) (domain.Schedule, error) {
+	now := s.nowUTC()
+	nextSched := sched
+	nextSched.LastRunAt = &now
+	nextSched.LastJobID = &jobID
+	if sched.BufferedScheduledAt != nil && sched.BufferedScheduledAt.UTC().Equal(scheduledAt.UTC()) {
+		nextSched.BufferedScheduledAt = nil
+	}
+	if advanceNext && !nextSched.Paused && (nextSched.NextRunAt == nil || !nextSched.NextRunAt.After(now)) {
+		base := scheduledAt
+		if nextSched.NextRunAt != nil && nextSched.NextRunAt.After(base) {
+			base = *nextSched.NextRunAt
+		}
+		nextFire, err := nextSched.NextFireAfter(base)
+		if err != nil {
+			return domain.Schedule{}, translateError(err)
+		}
+		nextSched.NextRunAt = &nextFire
+	}
+	ifMatch := domain.ETag(sched.Revision)
+	updated, _, err := s.PutSchedule(ctx, sched.ID, MutateOptions{
+		Precondition: Precondition{IfMatch: &ifMatch},
+	}, nextSched)
+	return updated, err
+}
+
+func (s *Service) advanceScheduleCursor(ctx context.Context, sched domain.Schedule, after time.Time, lastJobID *string, buffered *time.Time, clearBuffered, advanceNext bool) (domain.Schedule, error) {
 	nextSched := sched
 	if lastJobID != nil {
 		nextSched.LastJobID = lastJobID
@@ -233,22 +272,22 @@ func (s *Service) advanceScheduleCursor(ctx context.Context, sched domain.Schedu
 		b := buffered.UTC()
 		nextSched.BufferedScheduledAt = &b
 	}
-	if !nextSched.Paused {
+	if advanceNext && !nextSched.Paused && (nextSched.NextRunAt == nil || !nextSched.NextRunAt.After(after)) {
 		base := after
 		if nextSched.NextRunAt != nil && nextSched.NextRunAt.After(base) {
 			base = *nextSched.NextRunAt
 		}
 		nextFire, err := nextSched.NextFireAfter(base)
 		if err != nil {
-			return translateError(err)
+			return domain.Schedule{}, translateError(err)
 		}
 		nextSched.NextRunAt = &nextFire
 	}
 	ifMatch := domain.ETag(sched.Revision)
-	_, _, err := s.PutSchedule(ctx, sched.ID, MutateOptions{
+	updated, _, err := s.PutSchedule(ctx, sched.ID, MutateOptions{
 		Precondition: Precondition{IfMatch: &ifMatch},
 	}, nextSched)
-	return err
+	return updated, err
 }
 
 func (s *Service) loadActiveScheduleJob(ctx context.Context, lastJobID *string) (domain.Job, bool, error) {
