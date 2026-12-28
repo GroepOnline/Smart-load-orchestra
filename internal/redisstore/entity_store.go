@@ -100,17 +100,10 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 		return s.createApprovalDoc(ctx, entKey, idxKey, lifeKey, id, payload)
 	case domain.KindEvent:
 		return s.createEventDoc(ctx, entKey, idxKey, lifeKey, id, payload)
+	case domain.KindAttempt:
+		return s.createAttemptDoc(ctx, entKey, idxKey, lifeKey, id, payload)
 	}
-	var jobIdxKey string
-	if kind == domain.KindAttempt {
-		if jobID, ok := extractAttemptJobID(payload); ok {
-			jobIdxKey, err = AttemptJobIndexKey(jobID)
-			if err != nil {
-				return fmt.Errorf("%w: %w", ErrBadInput, err)
-			}
-		}
-	}
-	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, jobIdxKey, id, payload)
+	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, "", id, payload)
 }
 
 // Save updates an existing entity if its current revision equals ifMatch.
@@ -142,6 +135,8 @@ func (s *EntityStore) Save(ctx context.Context, kind domain.EntityKind, payload 
 		return s.saveApprovalDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 	case domain.KindEvent:
 		return s.saveEventDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
+	case domain.KindAttempt:
+		return s.saveAttemptDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 	}
 	return s.saveDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 }
@@ -164,21 +159,10 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 		return s.removeApprovalDoc(ctx, entKey, idxKey, id, ifMatch)
 	case domain.KindEvent:
 		return s.removeEventDoc(ctx, entKey, idxKey, id, ifMatch)
+	case domain.KindAttempt:
+		return s.removeAttemptDoc(ctx, entKey, idxKey, id, ifMatch)
 	}
-	var jobIdxKey string
-	if kind == domain.KindAttempt {
-		raw, _, loadErr := s.loadDoc(ctx, entKey)
-		if loadErr != nil {
-			return loadErr
-		}
-		if attemptJobID, ok := extractAttemptJobID(raw); ok {
-			jobIdxKey, err = AttemptJobIndexKey(attemptJobID)
-			if err != nil {
-				return fmt.Errorf("%w: %w", ErrBadInput, err)
-			}
-		}
-	}
-	return s.removeDocWithAuxIndex(ctx, entKey, idxKey, jobIdxKey, id, ifMatch)
+	return s.removeDocWithAuxIndex(ctx, entKey, idxKey, "", id, ifMatch)
 }
 
 // Scan returns up to limit entities of kind ordered lexicographically after cursor.

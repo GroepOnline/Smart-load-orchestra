@@ -436,6 +436,12 @@ var ControlScripts = []*Script{
 	ControlEventFilterIndexPrune,
 	ControlEventArrivalBackfillEntry,
 	ControlEventArrivalBackfillComplete,
+	ControlAttemptCreateLifecycle,
+	ControlAttemptSave,
+	ControlAttemptSaveJournal,
+	ControlAttemptRemove,
+	ControlAttemptRemoveJournal,
+	ControlAttemptActiveIndexPrune,
 }
 
 var controlScriptBySHA = func() map[string]*Script {

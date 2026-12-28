@@ -64,6 +64,9 @@ func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKin
 	if kind == domain.KindEvent {
 		return s.saveEventDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
 	}
+	if kind == domain.KindAttempt {
+		return s.saveAttemptDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
+	}
 	reply, err := s.pin.Run(ctx, ControlEntitySaveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
 		[]any{s.nowMs(), id, ifMatch, string(stamped), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
@@ -111,6 +114,9 @@ func (s *EntityStore) RemoveWithJournal(ctx context.Context, kind domain.EntityK
 	}
 	if kind == domain.KindEvent {
 		return s.removeEventDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
+	}
+	if kind == domain.KindAttempt {
+		return s.removeAttemptDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
 	}
 	_, err = s.pin.Run(ctx, ControlEntityRemoveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
