@@ -213,6 +213,17 @@ func (v AttemptState) Valid() bool {
 	}, v)
 }
 
+// IsActive reports whether v represents a non-terminal attempt state
+// tracked by the active attempts index and runner occupancy telemetry.
+func (v AttemptState) IsActive() bool {
+	switch v {
+	case AttemptOffered, AttemptClaimed, AttemptRunning, AttemptReconciling:
+		return true
+	default:
+		return false
+	}
+}
+
 // Unit is the shared Budget/RateCard accounting unit.
 type Unit string
 

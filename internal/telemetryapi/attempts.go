@@ -11,13 +11,8 @@ import (
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 )
 
-func isActiveAttemptState(state domain.AttemptState) bool {
-	switch state {
-	case domain.AttemptOffered, domain.AttemptClaimed, domain.AttemptRunning, domain.AttemptReconciling:
-		return true
-	default:
-		return false
-	}
+type activeAttemptIndexReader interface {
+	ListActiveAttempts(ctx context.Context, cursor string, limit int) ([]json.RawMessage, string, error)
 }
 
 func decodeActiveAttempt(raw json.RawMessage) (telemetryhttp.ActiveAttempt, bool, error) {
@@ -25,7 +20,7 @@ func decodeActiveAttempt(raw json.RawMessage) (telemetryhttp.ActiveAttempt, bool
 	if err := json.Unmarshal(raw, &att); err != nil {
 		return telemetryhttp.ActiveAttempt{}, false, fmt.Errorf("telemetryapi: decode attempt: %w", err)
 	}
-	if !isActiveAttemptState(att.State) {
+	if !att.State.IsActive() {
 		return telemetryhttp.ActiveAttempt{}, false, nil
 	}
 	return telemetryhttp.ActiveAttempt{
@@ -43,6 +38,36 @@ func (s *Service) ListAttempts(ctx context.Context, cursor *string) (page[teleme
 	if cursor != nil {
 		scanCursor = *cursor
 	}
+	if reader, ok := s.deps.Entities.(activeAttemptIndexReader); ok {
+		return s.listActiveAttemptsIndexed(ctx, reader, scanCursor)
+	}
+	return s.listActiveAttemptsFallback(ctx, scanCursor)
+}
+
+func (s *Service) listActiveAttemptsIndexed(ctx context.Context, reader activeAttemptIndexReader, cursor string) (page[telemetryhttp.ActiveAttempt], error) {
+	raws, next, err := reader.ListActiveAttempts(ctx, cursor, s.cfg.PageLimit)
+	if err != nil {
+		return page[telemetryhttp.ActiveAttempt]{}, err
+	}
+	items := make([]telemetryhttp.ActiveAttempt, 0, len(raws))
+	for _, raw := range raws {
+		active, ok, err := decodeActiveAttempt(raw)
+		if err != nil {
+			return page[telemetryhttp.ActiveAttempt]{}, err
+		}
+		if !ok {
+			continue
+		}
+		items = append(items, active)
+	}
+	var nextp *string
+	if next != "" {
+		nextp = &next
+	}
+	return page[telemetryhttp.ActiveAttempt]{Items: items, Next: nextp}, nil
+}
+
+func (s *Service) listActiveAttemptsFallback(ctx context.Context, scanCursor string) (page[telemetryhttp.ActiveAttempt], error) {
 	batchLimit := max(s.cfg.PageLimit, 256)
 	items := make([]telemetryhttp.ActiveAttempt, 0)
 	for {

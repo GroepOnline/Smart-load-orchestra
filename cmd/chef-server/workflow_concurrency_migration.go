@@ -108,5 +108,8 @@ func backfillControlPlaneSecondaryIndexes(ctx context.Context, entities *redisst
 	if _, err := entities.BackfillAttemptJobIndexes(ctx, batchSize); err != nil {
 		return err
 	}
+	if _, err := entities.BackfillAttemptActiveIndex(ctx, batchSize); err != nil {
+		return err
+	}
 	return nil
 }

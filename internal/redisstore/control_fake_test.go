@@ -92,6 +92,11 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_event_filter_index_prune":             mirrorControlEventFilterIndexPrune,
 	"control_event_arrival_backfill_entry":         mirrorControlEventArrivalBackfillEntry,
 	"control_event_arrival_backfill_complete":      mirrorControlEventArrivalBackfillComplete,
+	"control_attempt_create_lifecycle":             mirrorControlAttemptCreateLifecycle,
+	"control_attempt_save":                         mirrorControlAttemptSave,
+	"control_attempt_save_journal":                 mirrorControlAttemptSaveJournal,
+	"control_attempt_remove":                       mirrorControlAttemptRemove,
+	"control_attempt_remove_journal":               mirrorControlAttemptRemoveJournal,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
