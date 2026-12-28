@@ -433,7 +433,9 @@ jobs:
 
   publish-oci-image:
     name: Build and push multi-arch chef-relay OCI image
-    needs: validate-and-build
+    needs:
+      - validate-and-build
+      - publish-github-release
     outputs:
       image_name: ${{ steps.oci_publish.outputs.image_name }}
       image_digest: ${{ steps.oci_publish.outputs.image_digest }}
@@ -441,7 +443,7 @@ jobs:
     runs-on: ["self-hosted", "Linux", "X64", "slo-cluster"]
     timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write
       packages: write
       id-token: write
       attestations: write
@@ -481,6 +483,7 @@ jobs:
           TAG: ${{ needs.validate-and-build.outputs.tag }}
           VERSION: ${{ needs.validate-and-build.outputs.version }}
           TARGET: ${{ needs.validate-and-build.outputs.target }}
+          LEGACY_RETRY: ${{ needs.validate-and-build.outputs.legacy_retry }}
         run: |
           set -euo pipefail
           if [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$TARGET" ]; then
@@ -555,12 +558,18 @@ jobs:
             # mirror or :latest write. Missing or mismatched proof (exit 1) or API/transport
             # error (exit 2) must hold without registry writes, re-attestation, or outputs.
             attest_rc=0
-            slo-tool check-attestations \
-              --require-original-invocation \
-              --repo "$GITHUB_REPOSITORY" \
-              --digest "$src_digest" \
-              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
-              --source-sha "$TARGET" || attest_rc=$?
+            attest_args=(
+              --require-original-invocation
+              --repo "$GITHUB_REPOSITORY"
+              --digest "$src_digest"
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+              --source-sha "$TARGET"
+              --tag "$TAG"
+            )
+            if [ "${LEGACY_RETRY:-false}" = "true" ]; then
+              attest_args+=(--allow-legacy-receipt)
+            fi
+            slo-tool check-attestations "${attest_args[@]}" || attest_rc=$?
             if [ "$attest_rc" -ne 0 ]; then
               echo "existing OCI image ${src_tag} (${src_digest}) lacks verified producer provenance bound to ${TARGET} (exit ${attest_rc}); holding without registry writes or re-attestation" >&2
               exit 1
@@ -639,7 +648,7 @@ jobs:
         run: |
           set -euo pipefail
           slo-tool write-target-source-receipt \
-            --output "${RUNNER_TEMP}/oci-target-source-receipt.json" \
+            --output "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json" \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$TAG" \
             --target-sha "$TARGET" \
@@ -653,16 +662,16 @@ jobs:
         if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/oci-target-source-receipt.json
+          subject-path: ${{ runner.temp }}/OCI_TARGET_SOURCE_RECEIPT.json
 
       - name: Upload legacy OCI target-source receipt
         if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: oci-target-source-receipt
-          path: ${{ runner.temp }}/oci-target-source-receipt.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json" --clobber
 
       - name: Verify chef-relay OCI attestation
         env:
@@ -676,22 +685,34 @@ jobs:
         run: |
           set -euo pipefail
           signer_workflow="${GITHUB_REPOSITORY}/.github/workflows/release.yml"
-          if [ "$LEGACY_RETRY" = "true" ] && [ "$BUILT" = "true" ]; then
-            gh attestation verify "${RUNNER_TEMP}/oci-target-source-receipt.json" \
-              --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "$signer_workflow" \
-              --source-ref "refs/heads/main"
+          if [ "$LEGACY_RETRY" = "true" ]; then
+            if [ "$BUILT" = "true" ]; then
+              gh attestation verify "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json" \
+                --repo "$GITHUB_REPOSITORY" \
+                --signer-workflow "$signer_workflow" \
+                --source-ref "refs/heads/main"
+            fi
             gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}" \
               --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$signer_workflow" \
               --source-ref "refs/heads/main"
-            slo-tool check-attestations \
-              --repo "$GITHUB_REPOSITORY" \
-              --digest "$IMAGE_DIGEST" \
-              --signer-workflow "$signer_workflow" \
-              --source-sha "$TARGET" \
-              --tag "$TAG" \
-              --legacy-receipt "${RUNNER_TEMP}/oci-target-source-receipt.json"
+            if [ "$BUILT" = "true" ]; then
+              slo-tool check-attestations \
+                --repo "$GITHUB_REPOSITORY" \
+                --digest "$IMAGE_DIGEST" \
+                --signer-workflow "$signer_workflow" \
+                --source-sha "$TARGET" \
+                --tag "$TAG" \
+                --legacy-receipt "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json"
+            else
+              slo-tool check-attestations \
+                --repo "$GITHUB_REPOSITORY" \
+                --digest "$IMAGE_DIGEST" \
+                --signer-workflow "$signer_workflow" \
+                --source-sha "$TARGET" \
+                --tag "$TAG" \
+                --allow-legacy-receipt
+            fi
           else
             gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}" \
               --repo "$GITHUB_REPOSITORY" \
@@ -738,13 +759,6 @@ jobs:
           go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
 
-      - name: Download legacy OCI target-source receipt
-        if: needs.validate-and-build.outputs.legacy_retry == 'true' && needs.publish-oci-image.outputs.built == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: oci-target-source-receipt
-          path: legacy-receipts
-
       - name: Verify published M4 release and emit staging handoff
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -782,9 +796,6 @@ jobs:
           )
           if [ "$LEGACY_RETRY" = "true" ]; then
             handoff_args+=(--provenance-mode "legacy-default-branch-receipt" --allow-legacy-receipt)
-            if [ -f "legacy-receipts/oci-target-source-receipt.json" ]; then
-              handoff_args+=(--legacy-receipt "legacy-receipts/oci-target-source-receipt.json")
-            fi
           else
             handoff_args+=(--provenance-mode "immutable-tag-ref")
           fi

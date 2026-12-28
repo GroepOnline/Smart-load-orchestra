@@ -623,8 +623,21 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		t.Errorf("publish-github-release needs=%v", ghPub["needs"])
 	}
 	ociPub := jobs["publish-oci-image"]
-	if ociPub["needs"] != "validate-and-build" {
-		t.Errorf("publish-oci-image needs=%v", ociPub["needs"])
+	rawOCINeeds, _ := ociPub["needs"].([]any)
+	gotOCINeeds := make([]string, 0, len(rawOCINeeds))
+	for _, n := range rawOCINeeds {
+		if s, ok := n.(string); ok {
+			gotOCINeeds = append(gotOCINeeds, s)
+		}
+	}
+	for _, wantNeed := range []string{"validate-and-build", "publish-github-release"} {
+		if !slices.Contains(gotOCINeeds, wantNeed) {
+			t.Errorf("publish-oci-image needs=%v, missing %q", ociPub["needs"], wantNeed)
+		}
+	}
+	ociPerms, _ := ociPub["permissions"].(map[string]any)
+	if ociPerms["contents"] != "write" {
+		t.Errorf("publish-oci-image permissions.contents=%v, want \"write\"", ociPerms["contents"])
 	}
 	ghSteps := jobSteps(t, ghPub)
 	var (
@@ -690,17 +703,39 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		}
 	}
 	ociPublishStep := findStep(t, ociSteps, "Build and push multi-arch chef-relay OCI image")
-	if run, _ := ociPublishStep["run"].(string); !strings.Contains(run, `slo-tool check-attestations`) || !strings.Contains(run, `--source-sha "$TARGET"`) || !strings.Contains(run, `OCI tag aliases disagree`) {
-		t.Errorf("oci_publish must verify alias agreement and original producer provenance before any mirror/latest write")
+	ociRun, _ := ociPublishStep["run"].(string)
+	ociActive := stripShellComments(ociRun)
+	aliasIdx := strings.Index(ociActive, `OCI tag aliases disagree`)
+	argsIdx := strings.Index(ociActive, `attest_args=(`)
+	sourceSHAIdx := strings.Index(ociActive, `--source-sha "$TARGET"`)
+	tagIdx := strings.Index(ociActive, `--tag "$TAG"`)
+	legacyIdx := strings.Index(ociActive, `attest_args+=(--allow-legacy-receipt)`)
+	checkIdx := strings.Index(ociActive, `slo-tool check-attestations "${attest_args[@]}"`)
+	mirrorIdx := strings.Index(ociActive, `docker buildx imagetools create`)
+	if aliasIdx < 0 || argsIdx < 0 || sourceSHAIdx < argsIdx || tagIdx < argsIdx ||
+		legacyIdx < argsIdx || checkIdx < legacyIdx || mirrorIdx < checkIdx {
+		t.Errorf("oci_publish must verify alias agreement and invoke slo-tool check-attestations with --source-sha, --tag, and --allow-legacy-receipt (when legacy retry) before any mirror/latest write (alias=%d args=%d src=%d tag=%d legacy=%d check=%d mirror=%d)",
+			aliasIdx, argsIdx, sourceSHAIdx, tagIdx, legacyIdx, checkIdx, mirrorIdx)
 	}
 	ociAttestStep := findStep(t, ociSteps, "Attest chef-relay OCI image")
 	wantOCIIf := "steps.oci_publish.outputs.built == 'true'"
 	if ociAttestStep["if"] != wantOCIIf {
 		t.Errorf("Attest chef-relay OCI image if=%v, want %q", ociAttestStep["if"], wantOCIIf)
 	}
+	ociWriteReceiptStep := findStep(t, ociSteps, "Write legacy OCI target-source receipt")
+	if run, _ := ociWriteReceiptStep["run"].(string); !strings.Contains(run, `OCI_TARGET_SOURCE_RECEIPT.json`) {
+		t.Errorf("Write legacy OCI target-source receipt must write OCI_TARGET_SOURCE_RECEIPT.json")
+	}
+	ociUploadReceiptStep := findStep(t, ociSteps, "Upload legacy OCI target-source receipt")
+	if _, hasUses := ociUploadReceiptStep["uses"]; hasUses {
+		t.Errorf("Upload legacy OCI target-source receipt must upload to GitHub Release, not an Actions artifact (uses=%v)", ociUploadReceiptStep["uses"])
+	}
+	if run, _ := ociUploadReceiptStep["run"].(string); !strings.Contains(run, `gh release upload "$TAG" "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json" --clobber`) {
+		t.Errorf("Upload legacy OCI target-source receipt must run gh release upload --clobber for OCI_TARGET_SOURCE_RECEIPT.json")
+	}
 	ociVerifyStep := findStep(t, ociSteps, "Verify chef-relay OCI attestation")
-	if run, _ := ociVerifyStep["run"].(string); !strings.Contains(run, `gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}"`) || !strings.Contains(run, `--source-sha "$TARGET"`) {
-		t.Errorf("Verify chef-relay OCI attestation missing source-bound verification")
+	if run, _ := ociVerifyStep["run"].(string); !strings.Contains(run, `gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}"`) || !strings.Contains(run, `--source-sha "$TARGET"`) || !strings.Contains(run, `if [ "$LEGACY_RETRY" = "true" ]; then`) || !strings.Contains(run, `--allow-legacy-receipt`) {
+		t.Errorf("Verify chef-relay OCI attestation missing source-bound or built=false legacy retry verification")
 	}
 
 	stageM4 := jobs["stage-m4-release"]
@@ -719,15 +754,24 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	if stageM4["if"] != "needs.validate-and-build.outputs.milestone_profile == 'm4'" {
 		t.Errorf("stage-m4-release if=%v", stageM4["if"])
 	}
-	stageStep := findStep(t, jobSteps(t, stageM4), "Verify published M4 release and emit staging handoff")
+	stageSteps := jobSteps(t, stageM4)
+	for _, s := range stageSteps {
+		uses, _ := s["uses"].(string)
+		with, _ := s["with"].(map[string]any)
+		if s["name"] == "Download legacy OCI target-source receipt" ||
+			(strings.Contains(uses, "actions/download-artifact") && with["name"] == "oci-target-source-receipt") {
+			t.Errorf("stage-m4-release must not download ephemeral oci-target-source-receipt Actions artifact")
+		}
+	}
+	stageStep := findStep(t, stageSteps, "Verify published M4 release and emit staging handoff")
 	stageEnv, _ := stageStep["env"].(map[string]any)
 	if stageEnv["TAG"] != "${{ needs.validate-and-build.outputs.tag }}" ||
 		stageEnv["RUN_ID"] != "${{ github.run_id }}" ||
 		stageEnv["RUN_ATTEMPT"] != "${{ github.run_attempt }}" {
 		t.Errorf("stage-m4-release must consume validated tag and run/attempt from upstream outputs, got env=%v", stageEnv)
 	}
-	if run, _ := stageStep["run"].(string); !strings.Contains(run, `slo-tool write-m4-staging-handoff`) || !strings.Contains(run, `--source-sha "$TARGET"`) || !strings.Contains(run, `--expected-oci-digest "$OCI_DIGEST"`) || !strings.Contains(run, `handoff_only_not_applied; production_admission=false`) {
-		t.Errorf("stage-m4-release must invoke slo-tool write-m4-staging-handoff with digest agreement and explicit handoff semantics")
+	if run, _ := stageStep["run"].(string); !strings.Contains(run, `slo-tool write-m4-staging-handoff`) || !strings.Contains(run, `--source-sha "$TARGET"`) || !strings.Contains(run, `--expected-oci-digest "$OCI_DIGEST"`) || !strings.Contains(run, `handoff_only_not_applied; production_admission=false`) || strings.Contains(run, `legacy-receipts/oci-target-source-receipt.json`) {
+		t.Errorf("stage-m4-release must invoke slo-tool write-m4-staging-handoff with digest agreement, explicit handoff semantics, and persisted release receipts")
 	}
 }
 
@@ -1073,4 +1117,16 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 			}
 		}
 	}
+}
+
+func stripShellComments(script string) string {
+	lines := strings.Split(script, "\n")
+	active := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		active = append(active, line)
+	}
+	return strings.Join(active, "\n")
 }
