@@ -122,7 +122,7 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	if err != nil {
 		return err
 	}
-	payload, err := buildJobCreatePayload(fs, stdin, *file, jobCreateFlags{
+	payload, effectiveKey, err := buildJobCreatePayload(fs, stdin, *file, jobCreateFlags{
 		tenantID:       *tenantID,
 		poolID:         *poolID,
 		sourceID:       *sourceID,
@@ -148,7 +148,7 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	}
 	hdr := make(http.Header)
 	hdr.Set("Content-Type", "application/json")
-	hdr.Set("Idempotency-Key", key)
+	hdr.Set("Idempotency-Key", effectiveKey)
 	res, err := apiDo(ctx, http.MethodPost, rawurl, payload, hdr, *dryRun)
 	if err != nil {
 		return err
@@ -177,15 +177,36 @@ type jobCreateFlags struct {
 	dependsOn      []string
 }
 
-func buildJobCreatePayload(fs *pflag.FlagSet, stdin io.Reader, filePath string, f jobCreateFlags) ([]byte, error) {
+func resolveJobCreateIdempotencyKey(fs *pflag.FlagSet, doc map[string]any, filePath, fallbackKey string) (string, error) {
+	if fs.Changed("idempotency-key") {
+		doc["idempotency_key"] = fallbackKey
+		return fallbackKey, nil
+	}
+	if rawKey, ok := doc["idempotency_key"].(string); ok {
+		if trimmed := strings.TrimSpace(rawKey); trimmed != "" {
+			if len(trimmed) > 256 || strings.ContainsAny(trimmed, "\r\n") {
+				return "", fmt.Errorf("invalid idempotency_key in %s", filePath)
+			}
+			doc["idempotency_key"] = trimmed
+			return trimmed, nil
+		}
+	}
+	doc["idempotency_key"] = fallbackKey
+	return fallbackKey, nil
+}
+
+func buildJobCreatePayload(fs *pflag.FlagSet, stdin io.Reader, filePath string, f jobCreateFlags) ([]byte, string, error) {
 	doc := make(map[string]any)
 	if filePath != "" {
 		raw, err := readInput(filePath, stdin)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", filePath, err)
+			return nil, "", fmt.Errorf("read %s: %w", filePath, err)
 		}
 		if err := json.Unmarshal(raw, &doc); err != nil {
-			return nil, fmt.Errorf("parse %s: %w", filePath, err)
+			return nil, "", fmt.Errorf("parse %s: %w", filePath, err)
+		}
+		if doc == nil {
+			return nil, "", fmt.Errorf("parse %s: expected a JSON object", filePath)
 		}
 	} else {
 		doc["tenant_id"] = f.tenantID
@@ -200,27 +221,32 @@ func buildJobCreatePayload(fs *pflag.FlagSet, stdin io.Reader, filePath string, 
 			doc["budget_id"] = f.budgetID
 		}
 	}
-	if _, hasKey := doc["idempotency_key"]; !hasKey || fs.Changed("idempotency-key") {
-		doc["idempotency_key"] = f.idempotencyKey
+	effectiveKey, err := resolveJobCreateIdempotencyKey(fs, doc, filePath, f.idempotencyKey)
+	if err != nil {
+		return nil, "", err
 	}
 	var existingDeps []domain.JobDependency
 	if rawDeps, ok := doc["depends_on"]; ok && rawDeps != nil {
 		encoded, err := json.Marshal(rawDeps)
 		if err != nil {
-			return nil, fmt.Errorf("encode existing depends_on: %w", err)
+			return nil, "", fmt.Errorf("encode existing depends_on: %w", err)
 		}
 		if err := json.Unmarshal(encoded, &existingDeps); err != nil {
-			return nil, fmt.Errorf("decode existing depends_on: %w", err)
+			return nil, "", fmt.Errorf("decode existing depends_on: %w", err)
 		}
 	}
 	if len(f.dependsOn) > 0 {
 		merged, err := mergeDependsOnFlags(existingDeps, f.dependsOn)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		doc["depends_on"] = merged
 	}
-	return json.Marshal(doc)
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return nil, "", err
+	}
+	return encoded, effectiveKey, nil
 }
 
 func classifyUpstreamEdgeStatus(state string, allowFailure bool) string {

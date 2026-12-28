@@ -159,3 +159,44 @@ func TestMergeDependsOnFlagsBounds(t *testing.T) {
 		t.Fatal("expected error when existing plus raw flags exceed MaxJobDependencies")
 	}
 }
+
+func TestJobCreateFileIdempotencyKeyAndNullJSON(t *testing.T) {
+	var gotHeaderKey string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHeaderKey = r.Header.Get("Idempotency-Key")
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &gotBody)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"job_01J00000000000000000000009","state":"queued"}`))
+	}))
+	defer srv.Close()
+
+	// File-supplied idempotency_key is sent in both header and body when --idempotency-key is omitted.
+	var stdout, stderr bytes.Buffer
+	filePayload := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001","idempotency_key":"file-idem-key-1"}`
+	if err := run([]string{"job", "create", "--endpoint", srv.URL, "-f", "-"}, strings.NewReader(filePayload), &stdout, &stderr); err != nil {
+		t.Fatalf("job create -f - err=%v stderr=%s", err, stderr.String())
+	}
+	if gotHeaderKey != "file-idem-key-1" || gotBody["idempotency_key"] != "file-idem-key-1" {
+		t.Fatalf("idempotency mismatch: header=%q body=%v", gotHeaderKey, gotBody["idempotency_key"])
+	}
+
+	// Explicit --idempotency-key overrides the file-supplied key in both header and body.
+	stdout.Reset()
+	stderr.Reset()
+	if err := run([]string{"job", "create", "--endpoint", srv.URL, "-f", "-", "--idempotency-key", "flag-override-key"}, strings.NewReader(filePayload), &stdout, &stderr); err != nil {
+		t.Fatalf("job create -f - --idempotency-key err=%v stderr=%s", err, stderr.String())
+	}
+	if gotHeaderKey != "flag-override-key" || gotBody["idempotency_key"] != "flag-override-key" {
+		t.Fatalf("override mismatch: header=%q body=%v", gotHeaderKey, gotBody["idempotency_key"])
+	}
+
+	// Top-level JSON null returns a clean error instead of panicking on a nil map.
+	stdout.Reset()
+	stderr.Reset()
+	err := run([]string{"job", "create", "--endpoint", srv.URL, "-f", "-"}, strings.NewReader("null"), &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "expected a JSON object") {
+		t.Fatalf("job create -f - with null err=%v, want expected a JSON object error", err)
+	}
+}

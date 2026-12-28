@@ -228,6 +228,16 @@ func (s *Service) dispatchWaitingDependentJob(ctx context.Context, job domain.Jo
 	return ok, true, nil
 }
 
+func (s *Service) emitDependencyFailedEvent(ctx context.Context, job domain.Job, eval depEvaluation) error {
+	evID := deterministicEntityID(domain.KindEvent, "dep-failed", job.ID, eval.failedUpstreamID)
+	return s.emitEventWithID(ctx, evID, "job.dependency_failed", job.ID, nil, nil, map[string]any{
+		"job_id":          job.ID,
+		"upstream_job_id": eval.failedUpstreamID,
+		"upstream_state":  eval.failedUpstreamState,
+		"reason":          "upstream_dependency_failed",
+	})
+}
+
 func (s *Service) cancelFailedDependentJob(ctx context.Context, job domain.Job, eval depEvaluation) (domain.Job, error) {
 	cancelled, _, err := s.CancelJob(ctx, MutateOptions{
 		IdempotencyKey: "dep-cancel:" + job.ID,
@@ -236,13 +246,7 @@ func (s *Service) cancelFailedDependentJob(ctx context.Context, job domain.Job, 
 	if err != nil {
 		return domain.Job{}, err
 	}
-	evID := deterministicEntityID(domain.KindEvent, "dep-failed", job.ID, eval.failedUpstreamID)
-	if err := s.emitEventWithID(ctx, evID, "job.dependency_failed", job.ID, nil, nil, map[string]any{
-		"job_id":          job.ID,
-		"upstream_job_id": eval.failedUpstreamID,
-		"upstream_state":  eval.failedUpstreamState,
-		"reason":          "upstream_dependency_failed",
-	}); err != nil {
+	if err := s.emitDependencyFailedEvent(ctx, job, eval); err != nil {
 		return domain.Job{}, err
 	}
 	if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, true); err != nil {
@@ -320,7 +324,7 @@ func (s *Service) loadWaitingDependentPage(ctx context.Context, ids []string, re
 			continue
 		}
 		jobs[i] = &job
-		if job.State == domain.JobQueued && len(job.DependsOn) > 0 {
+		if (job.State == domain.JobQueued || job.State == domain.JobCancelled) && len(job.DependsOn) > 0 {
 			upstreamIDs = append(upstreamIDs, jobDependencyUpstreamIDs(job.DependsOn)...)
 		}
 	}
@@ -342,7 +346,7 @@ func (s *Service) reconcileWaitingDependentPage(ctx context.Context, ids []strin
 			break
 		}
 		job := jobs[i]
-		if job == nil || job.State != domain.JobQueued || len(job.DependsOn) == 0 {
+		if job == nil || len(job.DependsOn) == 0 || (job.State != domain.JobQueued && job.State != domain.JobCancelled) {
 			if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, id, false); err != nil {
 				*reconcileErrors = append(*reconcileErrors, fmt.Errorf("control: prune stale waiting job %q: %w", id, translateError(err)))
 			}
@@ -365,6 +369,9 @@ func (s *Service) reconcileWaitingDependentPage(ctx context.Context, ids []strin
 }
 
 func (s *Service) reconcileOneWaitingDependentJob(ctx context.Context, job domain.Job, cache map[string]*domain.Job) (bool, error) {
+	if job.State == domain.JobCancelled {
+		return s.reconcileCancelledWaitingDependentJob(ctx, job, cache)
+	}
 	eval, err := s.evaluateJobDependencies(ctx, job, cache)
 	if err != nil {
 		return false, err
@@ -398,4 +405,24 @@ func (s *Service) reconcileOneWaitingDependentJob(ctx context.Context, job domai
 	default:
 		return false, nil
 	}
+}
+
+func (s *Service) reconcileCancelledWaitingDependentJob(ctx context.Context, job domain.Job, cache map[string]*domain.Job) (bool, error) {
+	eval, err := s.evaluateJobDependencies(ctx, job, cache)
+	if err != nil {
+		return false, err
+	}
+	if eval.state == depEvalFailed {
+		if err := s.emitDependencyFailedEvent(ctx, job, eval); err != nil {
+			return false, err
+		}
+		if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, true); err != nil {
+			return false, translateError(err)
+		}
+		return true, nil
+	}
+	if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, false); err != nil {
+		return false, translateError(err)
+	}
+	return false, nil
 }

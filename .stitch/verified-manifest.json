@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "014df7846af9f8f2133deac8b9d217382fc781af",
   "base_tree_sha": "9ca7af007e0e3df14d2dd70410291f309fc3cf7e",
-  "diff_digest_sha256": "1d916e67e61b8d7e6b9e58e3cf8e124a6ca24d1ef45fbfe3e37d9654197363a8",
+  "diff_digest_sha256": "6e10b6b0e11e6d51009fccdf21432fb4da5bd683280071752d31425663aa5cd3",
   "checks": [
     "verify-gate"
   ],
@@ -25,12 +25,12 @@
     {
       "path": "cmd/chef-cli/job_deps.go",
       "status": "A",
-      "sha256": "def8e6ddb6f5bac87d699c131cef321a7a293d5c2c9d560fa8938cffaa8c513e"
+      "sha256": "dc6f32577720a761402c7305cee2a303d3e7135f5165eba1a6556768094b65ee"
     },
     {
       "path": "cmd/chef-cli/job_deps_test.go",
       "status": "A",
-      "sha256": "ba35fd784a54a45d398878458c8bba28ce14ec8a40040e26b390344fb36f8e3f"
+      "sha256": "3c52d834578368469d49e421fe3e5327e8ec4bbbc65602d5c6284e534c2707c9"
     },
     {
       "path": "cmd/chef-server/plane_builders.go",
@@ -45,12 +45,17 @@
     {
       "path": "internal/control/job_dependencies.go",
       "status": "A",
-      "sha256": "171e1f946287a4c1f1b9e0132dcf9d8cab3df5fd4afea00782c0b85755b5bfbb"
+      "sha256": "1821677dc779f7d370121c2838566796199eef3abd9e86284dd22c742541f7ec"
     },
     {
       "path": "internal/control/job_dependencies_memstore_test.go",
       "status": "A",
       "sha256": "b1393a72e8f89b4cefe1204b9feccfe23e56de21be7c020b2d03a761bf8c714b"
+    },
+    {
+      "path": "internal/control/job_dependencies_recovery_test.go",
+      "status": "A",
+      "sha256": "6034c49c77b23e80b9c11fc71ddc226fbc4bec9c61a538a260f249dc060f756f"
     },
     {
       "path": "internal/control/job_dependencies_test.go",
