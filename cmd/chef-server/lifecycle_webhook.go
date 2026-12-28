@@ -142,6 +142,8 @@ func buildLifecycleWebhookHandlerFromPath(
 	controlConfig string,
 	contract offlineContract,
 	denylist *auth.RevocationDenylist,
+	store *auth.ValkeyRevocationStore,
+	metrics *auth.RevocationMetrics,
 	logger *slog.Logger,
 ) (http.Handler, error) {
 	secrets, configured, err := loadLifecycleWebhookSecretsFromEnv()
@@ -159,6 +161,8 @@ func buildLifecycleWebhookHandlerFromPath(
 	return auth.NewLifecycleWebhookHandler(auth.LifecycleWebhookConfig{
 		Secrets:       secrets,
 		Denylist:      denylist,
+		Store:         store,
+		Metrics:       metrics,
 		RevocationTTL: ttl,
 		Logger:        logger,
 	})
