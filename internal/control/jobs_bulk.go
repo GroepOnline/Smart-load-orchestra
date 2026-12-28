@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -242,18 +243,25 @@ func (s *Service) resolveBulkJobTargets(ctx context.Context, norm normalizedBulk
 		}
 		return targets, page.NextCursor != "", page.NextCursor, nil
 	}
+	loaded, err := s.deps.Aux.LoadJobsBatch(ctx, norm.jobIDs)
+	if err != nil {
+		return nil, false, "", beforeSideEffects(translateError(err))
+	}
+	if len(loaded) != len(norm.jobIDs) {
+		return nil, false, "", beforeSideEffects(fmt.Errorf("control: unexpected batch job load count %d for %d ids", len(loaded), len(norm.jobIDs)))
+	}
 	targets := make([]bulkJobTarget, 0, len(norm.jobIDs))
-	for _, id := range norm.jobIDs {
-		job, _, err := s.GetJob(ctx, id)
-		if err != nil {
-			if controlErrorCode(err) == ErrCodeNotFound {
-				targets = append(targets, bulkJobTarget{id: id, found: false})
-				continue
-			}
-			return nil, false, "", beforeSideEffects(err)
+	for i, entry := range loaded {
+		id := norm.jobIDs[i]
+		if !entry.Found {
+			targets = append(targets, bulkJobTarget{id: id, found: false})
+			continue
 		}
-		j := job
-		targets = append(targets, bulkJobTarget{id: id, job: &j, found: true})
+		var job domain.Job
+		if err := json.Unmarshal(entry.Payload, &job); err != nil {
+			return nil, false, "", beforeSideEffects(fmt.Errorf("control: decode %s %q: %w", domain.KindJob, id, err))
+		}
+		targets = append(targets, bulkJobTarget{id: id, job: &job, found: true})
 	}
 	return targets, false, "", nil
 }
@@ -272,11 +280,12 @@ func (s *Service) runBulkJobAction(ctx context.Context, opts MutateOptions, acti
 		NextCursor: nextCursor,
 		Results:    make([]BulkJobResult, 0, len(targets)),
 	}
+	var cancelMaxAttempts int
 	for _, target := range targets {
 		if target.found {
 			report.Matched++
 		}
-		item, runErr := s.applyBulkJobTarget(ctx, opts, action, target)
+		item, runErr := s.applyBulkJobTarget(ctx, opts, action, target, &cancelMaxAttempts)
 		if runErr != nil {
 			// A storage error can leave the mutation outcome unknown. Do not
 			// claim a final job state or expose the underlying error in the report.
@@ -295,7 +304,7 @@ func (s *Service) runBulkJobAction(ctx context.Context, opts MutateOptions, acti
 	return report, err
 }
 
-func (s *Service) applyBulkJobTarget(ctx context.Context, opts MutateOptions, action BulkJobAction, target bulkJobTarget) (BulkJobResult, error) {
+func (s *Service) applyBulkJobTarget(ctx context.Context, opts MutateOptions, action BulkJobAction, target bulkJobTarget, cancelMaxAttempts *int) (BulkJobResult, error) {
 	if !target.found || target.job == nil {
 		return BulkJobResult{
 			JobID:       target.id,
@@ -313,12 +322,12 @@ func (s *Service) applyBulkJobTarget(ctx context.Context, opts MutateOptions, ac
 		ExpectedDispatchMode: opts.ExpectedDispatchMode,
 	}
 	if action == BulkJobActionCancel {
-		return s.applyBulkCancelTarget(ctx, childOpts, *target.job)
+		return s.applyBulkCancelTarget(ctx, childOpts, *target.job, cancelMaxAttempts)
 	}
 	return s.applyBulkRetryTarget(ctx, childOpts, *target.job)
 }
 
-func (s *Service) applyBulkCancelTarget(ctx context.Context, childOpts MutateOptions, job domain.Job) (BulkJobResult, error) {
+func (s *Service) applyBulkCancelTarget(ctx context.Context, childOpts MutateOptions, job domain.Job, cancelMaxAttempts *int) (BulkJobResult, error) {
 	if job.State == domain.JobCancelled {
 		return BulkJobResult{
 			JobID:  job.ID,
@@ -335,7 +344,23 @@ func (s *Service) applyBulkCancelTarget(ctx context.Context, childOpts MutateOpt
 			ErrorDetail: fmt.Sprintf("job %q is in terminal state %q and cannot be cancelled", job.ID, job.State),
 		}, nil
 	}
-	updated, _, err := s.CancelJob(ctx, childOpts, job.ID)
+	if *cancelMaxAttempts <= 0 {
+		attempts, err := s.jobCancellationMaxAttempts(ctx)
+		if err != nil {
+			if ce, ok := AsControlError(err); ok {
+				return BulkJobResult{
+					JobID:       job.ID,
+					Status:      BulkJobResultFailed,
+					State:       job.State,
+					ErrorCode:   ce.Code,
+					ErrorDetail: ce.Detail,
+				}, nil
+			}
+			return BulkJobResult{}, err
+		}
+		*cancelMaxAttempts = attempts
+	}
+	updated, _, err := s.cancelJobWithInitial(ctx, childOpts, job.ID, &job, *cancelMaxAttempts)
 	if err != nil {
 		if ce, ok := AsControlError(err); ok {
 			return BulkJobResult{
@@ -365,7 +390,7 @@ func (s *Service) applyBulkRetryTarget(ctx context.Context, childOpts MutateOpti
 			ErrorDetail: fmt.Sprintf("job %q is in active state %q and cannot be retried", job.ID, job.State),
 		}, nil
 	}
-	created, _, err := s.RetryJob(ctx, childOpts, job.ID, RetryJobOverrides{})
+	created, _, err := s.retryJobWithInitial(ctx, childOpts, job.ID, &job, RetryJobOverrides{})
 	if err != nil {
 		if ce, ok := AsControlError(err); ok {
 			return BulkJobResult{

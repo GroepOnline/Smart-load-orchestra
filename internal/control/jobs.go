@@ -129,10 +129,17 @@ func (s *Service) jobCancellationMaxAttempts(ctx context.Context) (int, error) {
 }
 
 func (s *Service) cancelJobWithCAS(ctx context.Context, initial domain.Job, dryRun bool) (domain.Job, int64, bool, error) {
+	return s.cancelJobWithCASAttempts(ctx, initial, dryRun, 0)
+}
+
+func (s *Service) cancelJobWithCASAttempts(ctx context.Context, initial domain.Job, dryRun bool, maxAttempts int) (domain.Job, int64, bool, error) {
 	var zero domain.Job
-	maxAttempts, err := s.jobCancellationMaxAttempts(ctx)
-	if err != nil {
-		return zero, 0, false, beforeSideEffects(err)
+	if maxAttempts <= 0 {
+		var err error
+		maxAttempts, err = s.jobCancellationMaxAttempts(ctx)
+		if err != nil {
+			return zero, 0, false, beforeSideEffects(err)
+		}
 	}
 	current := initial
 	var lastErr error
@@ -173,16 +180,28 @@ func (s *Service) cancelJobWithCAS(ctx context.Context, initial domain.Job, dryR
 // revision-bound PutJob CAS, fencing active attempt leases and releasing
 // tenant admission counters while preserving the job record and audit trail.
 func (s *Service) CancelJob(ctx context.Context, opts MutateOptions, id string) (domain.Job, int64, error) {
+	return s.cancelJobWithInitial(ctx, opts, id, nil, 0)
+}
+
+func (s *Service) cancelJobWithInitial(ctx context.Context, opts MutateOptions, id string, prefetched *domain.Job, maxAttempts int) (domain.Job, int64, error) {
 	var zero domain.Job
 	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
 		return zero, 0, badRequest(err.Error(), err)
 	}
 	res, err := runIdempotent(ctx, s, opts, "cancel:job", id, struct{}{}, id, "",
-		func(ctx context.Context, _ string, _ bool) (idemOutcome[domain.Job], error) {
+		func(ctx context.Context, _ string, recovering bool) (idemOutcome[domain.Job], error) {
 			var out idemOutcome[domain.Job]
-			current, curRev, err := s.GetJob(ctx, id)
-			if err != nil {
-				return out, beforeSideEffects(err)
+			var current domain.Job
+			var curRev int64
+			if prefetched != nil && !recovering {
+				current = *prefetched
+				curRev = current.Revision
+			} else {
+				var err error
+				current, curRev, err = s.GetJob(ctx, id)
+				if err != nil {
+					return out, beforeSideEffects(err)
+				}
 			}
 			if current.State == domain.JobCancelled {
 				return idemOutcome[domain.Job]{Value: current, Revision: curRev, Status: 200}, nil
@@ -190,7 +209,7 @@ func (s *Service) CancelJob(ctx context.Context, opts MutateOptions, id string) 
 			if !jobCancellableActive(current.State) {
 				return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in terminal state %q and cannot be cancelled", id, current.State), nil))
 			}
-			updated, newRev, transitioned, err := s.cancelJobWithCAS(ctx, current, opts.DryRun)
+			updated, newRev, transitioned, err := s.cancelJobWithCASAttempts(ctx, current, opts.DryRun, maxAttempts)
 			if err != nil {
 				return out, err
 			}
@@ -213,6 +232,10 @@ func (s *Service) CancelJob(ctx context.Context, opts MutateOptions, id string) 
 // routes it through CreateJob admission so budgets, tenant quotas, dedupe
 // policy, and CD freshness apply.
 func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string, overrides ...RetryJobOverrides) (domain.Job, int64, error) {
+	return s.retryJobWithInitial(ctx, opts, id, nil, overrides...)
+}
+
+func (s *Service) retryJobWithInitial(ctx context.Context, opts MutateOptions, id string, prefetched *domain.Job, overrides ...RetryJobOverrides) (domain.Job, int64, error) {
 	var zero domain.Job
 	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
 		return zero, 0, badRequest(err.Error(), err)
@@ -234,9 +257,15 @@ func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string, o
 					return idemOutcome[domain.Job]{Value: existing, Revision: rev, Status: 201}, nil
 				}
 			}
-			source, _, err := s.GetJob(ctx, id)
-			if err != nil {
-				return out, beforeSideEffects(err)
+			var source domain.Job
+			if prefetched != nil && !recovering {
+				source = *prefetched
+			} else {
+				var err error
+				source, _, err = s.GetJob(ctx, id)
+				if err != nil {
+					return out, beforeSideEffects(err)
+				}
 			}
 			if !jobRetryableTerminal(source.State) {
 				return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in active state %q and cannot be retried", id, source.State), nil))
