@@ -267,61 +267,79 @@ func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error
 		localReplay = newWebhookReplayStore(cfg.ReplayCacheMaxEntries, replayTTL)
 	}
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusMethodNotAllowed)
+	return &lifecycleWebhookHandler{
+		cfg:         cfg,
+		secrets:     secrets,
+		maxSkew:     maxSkew,
+		replayTTL:   replayTTL,
+		nowFn:       nowFn,
+		localReplay: localReplay,
+	}, nil
+}
+
+type lifecycleWebhookHandler struct {
+	cfg         LifecycleWebhookConfig
+	secrets     []string
+	maxSkew     time.Duration
+	replayTTL   time.Duration
+	nowFn       func() time.Time
+	localReplay *webhookReplayStore
+}
+
+func (h *lifecycleWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, defaultWebhookMaxBody+1))
+	if err != nil || int64(len(body)) > defaultWebhookMaxBody {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	now := h.nowFn()
+	webhookID, webhookTime, err := verifyStandardWebhookRequest(r.Header, body, h.secrets, h.maxSkew, now, nil)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if status := checkWebhookReplay(r.Context(), h.cfg.Store, h.localReplay, h.cfg.Metrics, webhookID, h.replayTTL, now); status != 0 {
+		http.Error(w, http.StatusText(status), status)
+		return
+	}
+	var payload lifecycleWebhookPayload
+	if err := json.Unmarshal(body, &payload); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	payload.EventType = strings.TrimSpace(payload.EventType)
+	if badMsg := validateLifecyclePayload(payload); badMsg != "" {
+		http.Error(w, badMsg, http.StatusBadRequest)
+		return
+	}
+	eventTime := resolveLifecycleEventTime(payload.DispatchedAt, webhookTime)
+	result := applyLifecycleRevocation(r.Context(), h.cfg.Store, h.cfg.Denylist, h.cfg.RevocationTTL, payload, eventTime)
+	if !result.ok {
+		forgetWebhookReplay(r.Context(), h.cfg.Store, h.localReplay, webhookID)
+		if result.storeErr != nil {
+			h.cfg.Metrics.RecordWebhookStoreError()
+			http.Error(w, "revocation store unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, defaultWebhookMaxBody+1))
-		if err != nil || int64(len(body)) > defaultWebhookMaxBody {
-			http.Error(w, "invalid body", http.StatusBadRequest)
-			return
-		}
-		now := nowFn()
-		webhookID, webhookTime, err := verifyStandardWebhookRequest(r.Header, body, secrets, maxSkew, now, nil)
-		if err != nil {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if status := checkWebhookReplay(r.Context(), cfg.Store, localReplay, cfg.Metrics, webhookID, replayTTL, now); status != 0 {
-			http.Error(w, http.StatusText(status), status)
-			return
-		}
-		var payload lifecycleWebhookPayload
-		if err := json.Unmarshal(body, &payload); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
-			return
-		}
-		payload.EventType = strings.TrimSpace(payload.EventType)
-		if badMsg := validateLifecyclePayload(payload); badMsg != "" {
-			http.Error(w, badMsg, http.StatusBadRequest)
-			return
-		}
-		eventTime := resolveLifecycleEventTime(payload.DispatchedAt, webhookTime)
-		result := applyLifecycleRevocation(r.Context(), cfg.Store, cfg.Denylist, cfg.RevocationTTL, payload, eventTime)
-		if !result.ok {
-			forgetWebhookReplay(r.Context(), cfg.Store, localReplay, webhookID)
-			if result.storeErr != nil {
-				cfg.Metrics.RecordWebhookStoreError()
-				http.Error(w, "revocation store unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			http.Error(w, "revocation denylist at capacity", http.StatusServiceUnavailable)
-			return
-		}
-		cfg.Metrics.SetMirrorEntries(cfg.Denylist.Len())
-		logLifecycleWebhookEvent(r, cfg.Logger, webhookID, payload, result)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":         true,
-			"event_type": payload.EventType,
-			"action":     result.action,
-			"revoked":    result.revoked,
-			"cleared":    result.cleared,
-		})
-	}), nil
+		http.Error(w, "revocation denylist at capacity", http.StatusServiceUnavailable)
+		return
+	}
+	h.cfg.Metrics.SetMirrorEntries(h.cfg.Denylist.Len())
+	logLifecycleWebhookEvent(r, h.cfg.Logger, webhookID, payload, result)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":         true,
+		"event_type": payload.EventType,
+		"action":     result.action,
+		"revoked":    result.revoked,
+		"cleared":    result.cleared,
+	})
 }
 
 func validateLifecyclePayload(payload lifecycleWebhookPayload) string {

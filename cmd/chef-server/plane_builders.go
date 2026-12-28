@@ -439,46 +439,42 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	}
 	handlers.lifecycleWebhook = lifecycleHandler
 	for _, plane := range planes {
-		switch plane {
-		case domain.Control:
-			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite, denylist, dpopReplayOptions{
-				plane:   domain.Control,
-				pin:     pin,
-				metrics: dpopMetrics,
-			})
-			if err != nil {
-				return planeHandlers{}, err
-			}
-			applyControlPlaneRuntime(&handlers, runtime)
-		case domain.Node:
-			if len(contracts) == 0 {
-				return planeHandlers{}, fmt.Errorf("node plane requires the offline contract")
-			}
-			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger, denylist, dpopReplayOptions{
-				plane:   domain.Node,
-				pin:     pin,
-				metrics: dpopMetrics,
-			})
-			if err != nil {
-				return planeHandlers{}, err
-			}
-			applyNodePlaneRuntime(&handlers, runtime)
-		case domain.Telemetry:
-			runtime, err := buildTelemetryPlaneRuntimeWithService(controlConfig, pin, denylist, dpopReplayOptions{
-				plane:   domain.Telemetry,
-				pin:     pin,
-				metrics: dpopMetrics,
-			})
-			if err != nil {
-				return planeHandlers{}, err
-			}
-			handlers.telemetry = runtime.handler
-			handlers.telemetryService = runtime.service
-			if runtime.closer != nil {
-				handlers.closers = append(handlers.closers, runtime.closer)
-			}
+		if err := attachPlaneHandler(ctx, &handlers, plane, controlConfig, schemaDir, pin, logger, bootstrapWrite, contracts); err != nil {
+			return planeHandlers{}, err
 		}
 	}
 	ok = true
 	return handlers, nil
+}
+
+func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts []offlineContract) error {
+	dpopOpts := dpopReplayOptions{plane: plane, pin: pin, metrics: handlers.dpopMetrics}
+	switch plane {
+	case domain.Control:
+		runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite, handlers.denylist, dpopOpts)
+		if err != nil {
+			return err
+		}
+		applyControlPlaneRuntime(handlers, runtime)
+	case domain.Node:
+		if len(contracts) == 0 {
+			return fmt.Errorf("node plane requires the offline contract")
+		}
+		runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger, handlers.denylist, dpopOpts)
+		if err != nil {
+			return err
+		}
+		applyNodePlaneRuntime(handlers, runtime)
+	case domain.Telemetry:
+		runtime, err := buildTelemetryPlaneRuntimeWithService(controlConfig, pin, handlers.denylist, dpopOpts)
+		if err != nil {
+			return err
+		}
+		handlers.telemetry = runtime.handler
+		handlers.telemetryService = runtime.service
+		if runtime.closer != nil {
+			handlers.closers = append(handlers.closers, runtime.closer)
+		}
+	}
+	return nil
 }

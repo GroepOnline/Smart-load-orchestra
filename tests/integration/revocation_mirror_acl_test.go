@@ -107,13 +107,10 @@ func TestValkeyClusterRevocationMirrorAndACLs(t *testing.T) {
 
 	// 2. Both read-only plane mirrors must observe the revocations within the sync window.
 	deadline := time.Now().Add(3 * time.Second)
-	for {
-		if nodeDenylist.IsRevoked("acct_cluster_1", "") &&
-			nodeDenylist.IsRevoked("", "sid_cluster_1") &&
-			telemetryDenylist.IsRevoked("acct_cluster_1", "") &&
-			telemetryDenylist.IsRevoked("", "sid_cluster_1") {
-			break
-		}
+	for !nodeDenylist.IsRevoked("acct_cluster_1", "") ||
+		!nodeDenylist.IsRevoked("", "sid_cluster_1") ||
+		!telemetryDenylist.IsRevoked("acct_cluster_1", "") ||
+		!telemetryDenylist.IsRevoked("", "sid_cluster_1") {
 		if time.Now().After(deadline) {
 			t.Fatalf("read-only mirrors did not converge: node=(%v,%v) telemetry=(%v,%v)",
 				nodeDenylist.IsRevoked("acct_cluster_1", ""),
