@@ -685,3 +685,92 @@ func TestLogsCommandAllFollowRejectionAndHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestIsTransientFollowErrorUnifiedHTTPStatus(t *testing.T) {
+	isolateEnv(t)
+
+	for _, status := range []int{
+		http.StatusRequestTimeout,
+		http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+	} {
+		if !isTransientFollowError(&httpStatusError{statusCode: status, msg: http.StatusText(status)}) {
+			t.Errorf("isTransientFollowError(%d) = false; want true", status)
+		}
+	}
+	for _, status := range []int{
+		http.StatusBadRequest,
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+		http.StatusNotFound,
+		http.StatusNotImplemented,
+		http.StatusHTTPVersionNotSupported,
+	} {
+		if isTransientFollowError(&httpStatusError{statusCode: status, msg: http.StatusText(status)}) {
+			t.Errorf("isTransientFollowError(%d) = true; want false", status)
+		}
+	}
+
+	// Verify logs --follow retries 408 and fails fast on 501 and 505.
+	var timeoutCalls atomic.Int32
+	timeoutServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/telemetry/attempts/att_01/logs" {
+			switch timeoutCalls.Add(1) {
+			case 1:
+				w.WriteHeader(http.StatusRequestTimeout)
+				_, _ = io.WriteString(w, `{"title":"Request Timeout"}`)
+				return
+			case 2:
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"items":[{"offset":1,"message":"after-408"}]}`)
+				return
+			default:
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"items":[]}`)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"att_01","state":"succeeded"}`)
+	}))
+	defer timeoutServer.Close()
+
+	var stdout bytes.Buffer
+	if err := followAttemptLogs(context.Background(), logsRequest{
+		endpoint:     timeoutServer.URL,
+		attemptID:    "att_01",
+		follow:       true,
+		pollInterval: 10 * time.Millisecond,
+	}, &stdout); err != nil {
+		t.Fatalf("logs --follow 408 retry failed: %v", err)
+	}
+	if stdout.String() != "after-408\n" || timeoutCalls.Load() < 2 {
+		t.Fatalf("stdout=%q calls=%d; want after-408 after >=2 calls", stdout.String(), timeoutCalls.Load())
+	}
+
+	for _, status := range []int{http.StatusNotImplemented, http.StatusHTTPVersionNotSupported} {
+		var calls atomic.Int32
+		failServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, http.StatusText(status))
+		}))
+		stdout.Reset()
+		err := followAttemptLogs(context.Background(), logsRequest{
+			endpoint:     failServer.URL,
+			attemptID:    "att_01",
+			follow:       true,
+			pollInterval: 10 * time.Millisecond,
+		}, &stdout)
+		failServer.Close()
+		if err == nil {
+			t.Fatalf("logs --follow status %d succeeded; want error", status)
+		}
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("logs --follow status %d made %d calls; want 1", status, got)
+		}
+	}
+}
