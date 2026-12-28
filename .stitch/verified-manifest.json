@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "014df7846af9f8f2133deac8b9d217382fc781af",
-  "base_tree_sha": "9ca7af007e0e3df14d2dd70410291f309fc3cf7e",
-  "diff_digest_sha256": "fcd9fa9f9115ad9788e7039c17090e4c983d293d19dfc49bf62526041a9c4071",
+  "base_sha": "76612d1d613fe41341f95d9150597c0f70341898",
+  "base_tree_sha": "dea5e01c0990031c3c358f87ca3f0f9e27efa478",
+  "diff_digest_sha256": "eb579d03f50aa03efd2b0b3df79bad0d0146b5b12de3c5f33ab2f01f9cece238",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "565f565af3c8012c2d70f46a09677b8e7afe4fb102605861a8c950bcfc24cabe"
+      "sha256": "409533aace15a6f53ace4d811739704ae16a76b8b58eeea0e64e01c0db1d069b"
     },
     {
       "path": "cmd/chef-cli/commands.go",
@@ -50,27 +50,27 @@
     {
       "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "5d4fbc2cbcb8a11434ba334a8a5e4eb7c251c10ff6573834dba433d599fe977f"
+      "sha256": "529ff0d376e51f750045ade1a8118b0601601033e6d910bd3af4dead76fa0742"
     },
     {
       "path": "cmd/chef-server/control_plane_test.go",
       "status": "M",
-      "sha256": "0fa0ea8c74724d80cd8219dc80a1291ab1bd5da488a7a722bb98d21545eccd63"
-    },
-    {
-      "path": "cmd/chef-server/plane_builders.go",
-      "status": "M",
-      "sha256": "03f36d6d586d42f0ba39ec3aed777cb6785474bc6a3836c4930092dc1bce28e7"
+      "sha256": "5b57833c93a7c7959b8306aebc251d90d8af337cbf433b5ff1c9f02b2bf88811"
     },
     {
       "path": "cmd/chef-server/planes.go",
       "status": "M",
-      "sha256": "2c5b132dc6bdc3816c9b3a2f7f100e2e2f44209ee86f9be3882333604eda5d23"
+      "sha256": "ced8e70dac970fde08cc9f802fc078866f173603a927aee72fea956ff6a5a45f"
     },
     {
       "path": "cmd/chef-server/schedule_worker_test.go",
       "status": "A",
       "sha256": "e58b5c78c73788f623175de9999243392ad84d1fc3aa65976d6c8bc4c254228c"
+    },
+    {
+      "path": "cmd/chef-server/scheduler_worker.go",
+      "status": "A",
+      "sha256": "2b3bec1b46b8aedf98107dc4529eb330333002809bfee5bf431a552f413e5083"
     },
     {
       "path": "cmd/chef-server/webhook_prober.go",
@@ -80,7 +80,7 @@
     {
       "path": "configs/control-plane.json",
       "status": "M",
-      "sha256": "31d52e6f6b94e3358115f6ca2709056bd9e0fcefc659f718e8321a826c0fb6e4"
+      "sha256": "89854581410ab0ec1d2528a0587a98c77dcf0d3d64058d64c5789f101711b0d2"
     },
     {
       "path": "internal/bootstrap/schema_test.go",
@@ -200,7 +200,7 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "3701ac661c43c5f1d74bf4940c75181a3eaa671b8932edbae07afcf4bd238b22"
+      "sha256": "bd525e1626384385d18f1b8ef48a90563d4d5517b89ab9915db8f95e2b477a44"
     },
     {
       "path": "internal/httpapi/control/transport.go",
@@ -251,7 +251,7 @@
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "565f565af3c8012c2d70f46a09677b8e7afe4fb102605861a8c950bcfc24cabe"
+      "sha256": "409533aace15a6f53ace4d811739704ae16a76b8b58eeea0e64e01c0db1d069b"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
@@ -275,7 +275,7 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "3701ac661c43c5f1d74bf4940c75181a3eaa671b8932edbae07afcf4bd238b22"
+      "sha256": "bd525e1626384385d18f1b8ef48a90563d4d5517b89ab9915db8f95e2b477a44"
     },
     {
       "path": "schemas/schedule.schema.json",
