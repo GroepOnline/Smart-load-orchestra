@@ -88,12 +88,18 @@ func (w *Worker) ensureLeadership(ctx context.Context) bool {
 			w.mu.Unlock()
 			return true
 		}
+		if !isLeaseLost(err) {
+			if w.cfg.Logger != nil {
+				w.cfg.Logger.Warn("scheduler worker lease renewal failed transiently; preserving lease handle", "holder_id", w.cfg.HolderID, "error", err)
+			}
+			return false
+		}
 		w.mu.Lock()
 		w.leaseID = ""
 		w.rev = 0
 		w.mu.Unlock()
 		if w.cfg.Logger != nil {
-			w.cfg.Logger.Warn("scheduler worker lease renewal failed; retrying acquisition", "holder_id", w.cfg.HolderID, "error", err)
+			w.cfg.Logger.Warn("scheduler worker lease lost; retrying acquisition", "holder_id", w.cfg.HolderID, "error", err)
 		}
 	}
 
@@ -135,4 +141,22 @@ func isLeaseContention(err error) bool {
 		return false
 	}
 	return ce.Code == controlsvc.ErrCodeStateConflict || ce.Code == controlsvc.ErrCodeFenceMismatch
+}
+
+func isLeaseLost(err error) bool {
+	ce, ok := controlsvc.AsControlError(err)
+	if !ok {
+		return false
+	}
+	switch ce.Code {
+	case controlsvc.ErrCodeNotFound,
+		controlsvc.ErrCodePreconditionFailed,
+		controlsvc.ErrCodeFenceMismatch,
+		controlsvc.ErrCodeLeaseExpired,
+		controlsvc.ErrCodeStateConflict,
+		controlsvc.ErrCodeForbidden:
+		return true
+	default:
+		return false
+	}
 }

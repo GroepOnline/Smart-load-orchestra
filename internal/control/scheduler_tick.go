@@ -139,13 +139,11 @@ func (s *Service) fireScheduleInstance(
 	if err != nil {
 		return scheduleFireOutcome{}, err
 	}
-	cancelled := false
 	if isActive {
-		res, handled, err := s.handleActiveScheduleOverlap(ctx, sched, activeJob, scheduledAt, policy, idemKey, dryRun, advanceNext)
+		res, handled, err := s.handleActiveScheduleOverlap(ctx, sched, scheduledAt, policy, dryRun, advanceNext)
 		if err != nil || handled {
 			return res, err
 		}
-		cancelled = res.cancelled
 	}
 
 	job := buildScheduledJob(sched, idemKey)
@@ -156,6 +154,16 @@ func (s *Service) fireScheduleInstance(
 	}, job)
 	if err != nil {
 		return scheduleFireOutcome{}, err
+	}
+	cancelled := false
+	if isActive && policy == domain.OverlapCancelOther && !dryRun {
+		if _, _, err := s.CancelJob(ctx, MutateOptions{
+			IdempotencyKey: idemKey + ":cancel",
+			TenantID:       activeJob.TenantID,
+		}, activeJob.ID); err != nil {
+			return scheduleFireOutcome{}, err
+		}
+		cancelled = true
 	}
 	jobID := created.ID
 	if dryRun {
@@ -176,10 +184,8 @@ func (s *Service) fireScheduleInstance(
 func (s *Service) handleActiveScheduleOverlap(
 	ctx context.Context,
 	sched domain.Schedule,
-	activeJob domain.Job,
 	scheduledAt time.Time,
 	policy domain.ScheduleOverlapPolicy,
-	idemKey string,
 	dryRun bool,
 	advanceNext bool,
 ) (scheduleFireOutcome, bool, error) {
@@ -197,18 +203,6 @@ func (s *Service) handleActiveScheduleOverlap(
 
 	case domain.OverlapBufferOne:
 		return s.handleBufferOneOverlap(ctx, sched, scheduledAt, now, dryRun, advanceNext)
-
-	case domain.OverlapCancelOther:
-		if !dryRun {
-			if _, _, err := s.CancelJob(ctx, MutateOptions{
-				IdempotencyKey: idemKey + ":cancel",
-				TenantID:       activeJob.TenantID,
-			}, activeJob.ID); err != nil {
-				return scheduleFireOutcome{}, true, err
-			}
-			return scheduleFireOutcome{cancelled: true}, false, nil
-		}
-		return scheduleFireOutcome{}, false, nil
 
 	default:
 		return scheduleFireOutcome{}, false, nil

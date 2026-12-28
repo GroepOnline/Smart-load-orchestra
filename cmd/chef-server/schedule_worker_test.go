@@ -64,6 +64,27 @@ func TestControlPlaneScheduleConfigValidationAndDefaults(t *testing.T) {
 	if defCfg.ScheduleTickIntervalMS == nil || *defCfg.ScheduleTickIntervalMS != defaultScheduleTickMS {
 		t.Fatalf("default schedule_tick_interval_ms = %v", defCfg.ScheduleTickIntervalMS)
 	}
+
+	// Verify schedule_lease_ttl_ms < schedule_tick_interval_ms is rejected.
+	shortLease := strings.Replace(string(raw), `"schedule_lease_ttl_ms": 15000`, `"schedule_lease_ttl_ms": 1000`, 1)
+	shortLeasePath := filepath.Join(t.TempDir(), "short-lease.json")
+	if err := os.WriteFile(shortLeasePath, []byte(shortLease), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadControlPlaneFile(shortLeasePath); err == nil {
+		t.Fatal("expected error when schedule_lease_ttl_ms < schedule_tick_interval_ms")
+	}
+
+	// Also reject when schedule_tick_interval_ms exceeds the default lease TTL while lease TTL is omitted.
+	longTick := strings.Replace(string(raw), `"schedule_tick_interval_ms": 5000`, `"schedule_tick_interval_ms": 20000`, 1)
+	longTick = strings.ReplaceAll(longTick, "  \"schedule_lease_ttl_ms\": 15000,\n", "")
+	longTickPath := filepath.Join(t.TempDir(), "long-tick.json")
+	if err := os.WriteFile(longTickPath, []byte(longTick), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadControlPlaneFile(longTickPath); err == nil {
+		t.Fatal("expected error when schedule_tick_interval_ms exceeds default schedule_lease_ttl_ms")
+	}
 }
 
 func TestStartScheduleTickerMaintenanceGuards(t *testing.T) {

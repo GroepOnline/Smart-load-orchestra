@@ -18,16 +18,20 @@ func (c *fakeClock) Now() time.Time          { return c.now }
 func (c *fakeClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
 
 type stubRunner struct {
-	leaseHolder string
-	leaseID     string
-	leaseRev    int64
-	leaseExp    time.Time
-	clock       *fakeClock
-	ticks       []string
-	tickHandler func(ctx context.Context, batch int) (controlsvc.ScheduleTickReport, error)
+	leaseHolder   string
+	leaseID       string
+	leaseRev      int64
+	leaseExp      time.Time
+	clock         *fakeClock
+	ticks         []string
+	tickHandler   func(ctx context.Context, batch int) (controlsvc.ScheduleTickReport, error)
+	renewErr      error
+	releaseCalls  int
+	acquireCalls  int
 }
 
 func (r *stubRunner) AcquireWorkerLease(_ context.Context, key, holderID string, ttlMS int64) (domain.ExclusiveLease, int64, error) {
+	r.acquireCalls++
 	if key != scheduler.LeaseKey {
 		return domain.ExclusiveLease{}, 0, &controlsvc.ControlError{Code: controlsvc.ErrCodeUnprocessable, StatusHint: 422}
 	}
@@ -48,6 +52,9 @@ func (r *stubRunner) AcquireWorkerLease(_ context.Context, key, holderID string,
 }
 
 func (r *stubRunner) RenewWorkerLease(_ context.Context, id string, opts controlsvc.MutateOptions, ttlMS int64) (domain.ExclusiveLease, int64, error) {
+	if r.renewErr != nil {
+		return domain.ExclusiveLease{}, 0, r.renewErr
+	}
 	now := r.clock.Now()
 	if id != r.leaseID || now.After(r.leaseExp) {
 		return domain.ExclusiveLease{}, 0, &controlsvc.ControlError{Code: controlsvc.ErrCodeLeaseExpired, StatusHint: 409}
@@ -66,6 +73,7 @@ func (r *stubRunner) RenewWorkerLease(_ context.Context, id string, opts control
 }
 
 func (r *stubRunner) ReleaseWorkerLease(_ context.Context, id string, _ controlsvc.MutateOptions) error {
+	r.releaseCalls++
 	if id == r.leaseID {
 		r.leaseHolder = ""
 		r.leaseID = ""
@@ -246,5 +254,42 @@ func TestWorkerTickPropagatesRunErrorWhileKeepingLease(t *testing.T) {
 	rep2, isLeader2, err := w.Tick(ctx)
 	if err != nil || !isLeader2 || rep2.Admitted != 1 {
 		t.Fatalf("recovery tick = %+v leader=%v err=%v", rep2, isLeader2, err)
+	}
+}
+
+func TestWorkerTransientRenewalFailurePreservesLeaseForRelease(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)}
+	runner := &stubRunner{clock: clk}
+
+	w, err := scheduler.NewWorker(runner, scheduler.Config{HolderID: "replica-a", LeaseWindow: 10 * time.Second, BatchSize: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Acquire lease on first tick.
+	if _, isLeader, err := w.Tick(ctx); err != nil || !isLeader {
+		t.Fatalf("acquire tick: leader=%v err=%v", isLeader, err)
+	}
+	acquiresAfterFirst := runner.acquireCalls
+
+	// Simulate transient/shutdown cancellation during renewal.
+	runner.renewErr = context.Canceled
+	clk.Advance(2 * time.Second)
+	rep, isLeader, err := w.Tick(ctx)
+	if err != nil || isLeader || rep.Admitted != 0 {
+		t.Fatalf("transient renewal failure tick = %+v leader=%v err=%v", rep, isLeader, err)
+	}
+	if runner.acquireCalls != acquiresAfterFirst {
+		t.Fatalf("expected no re-acquire on transient renewal error; acquireCalls %d -> %d", acquiresAfterFirst, runner.acquireCalls)
+	}
+
+	// Graceful shutdown Release must still release the preserved lease handle.
+	runner.renewErr = nil
+	if err := w.Release(context.Background()); err != nil {
+		t.Fatalf("Release after transient renewal error: %v", err)
+	}
+	if runner.releaseCalls != 1 || runner.leaseID != "" {
+		t.Fatalf("expected ReleaseWorkerLease to be called once and clear lease; calls=%d leaseID=%q", runner.releaseCalls, runner.leaseID)
 	}
 }

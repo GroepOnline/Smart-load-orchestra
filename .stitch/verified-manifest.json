@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "014df7846af9f8f2133deac8b9d217382fc781af",
   "base_tree_sha": "9ca7af007e0e3df14d2dd70410291f309fc3cf7e",
-  "diff_digest_sha256": "ccf7da2e99a2f52f7eb59882fa6821118184f884a98a576ecf9104e9c0e0b1e7",
+  "diff_digest_sha256": "13df244d0c866aa5c6ab7982324f84db2d77096df93cb83da77a738d43361c0b",
   "checks": [
     "verify-gate"
   ],
@@ -50,7 +50,7 @@
     {
       "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "88a37a9f1c833397f4c6d6095c3ab3b7fa88dc2d2b344de122fa426d135adba8"
+      "sha256": "5d4fbc2cbcb8a11434ba334a8a5e4eb7c251c10ff6573834dba433d599fe977f"
     },
     {
       "path": "cmd/chef-server/control_plane_test.go",
@@ -70,7 +70,7 @@
     {
       "path": "cmd/chef-server/schedule_worker_test.go",
       "status": "A",
-      "sha256": "1d9abeb0ffbf8258629a1c2176ec8b340d1bc8e089a8593b96c84c3e30b97f00"
+      "sha256": "e58b5c78c73788f623175de9999243392ad84d1fc3aa65976d6c8bc4c254228c"
     },
     {
       "path": "cmd/chef-server/webhook_prober.go",
@@ -115,22 +115,27 @@
     {
       "path": "internal/control/scheduler/worker.go",
       "status": "A",
-      "sha256": "e3633ad47ec2160da8e487e56691c209e02a6f210139a53503f5bc32cf860923"
+      "sha256": "23ced66f64d6c1a9ac1feb54eaefc8a2e7132f9ad1d8d660f4153250b4b6840b"
     },
     {
       "path": "internal/control/scheduler/worker_test.go",
       "status": "A",
-      "sha256": "44e681c99f9f68cb049882add0a6b8ce8d31f1e537107fc648a6e437b2f3ad05"
+      "sha256": "79930dc0adc91d81145b9951600d1b69902ad585647ad7493f233bf7def26859"
     },
     {
       "path": "internal/control/scheduler_tick.go",
       "status": "A",
-      "sha256": "2a191deb611dc4222d1579db3bfa51473cbcbce0ea007695ad8c2cbb42ef177c"
+      "sha256": "0190478944f1d4b9f35a02d55a74baf3ecf9378544ac12bb3f6d155620616329"
     },
     {
       "path": "internal/control/schedules.go",
       "status": "A",
-      "sha256": "54af7f1e14eb133d1321f873818620dc6c24de601a6eab5bce4e64ac9e3670ad"
+      "sha256": "93065383f0e883a2ade9ef5f20e43558d333b886a0c092afdf5abd91eef02fe9"
+    },
+    {
+      "path": "internal/control/schedules_review_test.go",
+      "status": "A",
+      "sha256": "db5b44fe99703bf57ea7c4a282f19c8559bc11d42e4f40be2a6a5940944d3c5f"
     },
     {
       "path": "internal/control/schedules_test.go",
@@ -145,12 +150,12 @@
     {
       "path": "internal/domain/cron.go",
       "status": "A",
-      "sha256": "65c0c3981e2c418fb4a998616494a2b1ddd0936033b909c4420efe50548f8013"
+      "sha256": "5f2db331143ff8349bcebd5119829194beab3657fdc921c063a19f2298dbb59e"
     },
     {
       "path": "internal/domain/cron_test.go",
       "status": "A",
-      "sha256": "2696b1c1ae72080aba02adb5658f047c526896c6f7183e126ba30a5af856b3ad"
+      "sha256": "c0e115973726b86a23555c060df0091d2ab28e585191d0187dfd2b8ff521a8e8"
     },
     {
       "path": "internal/domain/kinds.go",

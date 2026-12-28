@@ -156,3 +156,38 @@ func TestCronBetweenBounded(t *testing.T) {
 		t.Fatalf("non-positive maxFires: got %v, want ErrValidation", err)
 	}
 }
+
+func TestCronStepDayWildcardIntersection(t *testing.T) {
+	// Vixie cron: "*/2" in DOM starts with "*" so it is treated as a wildcard and
+	// intersects with DOW=1 (odd-numbered Mondays only, not odd days OR Mondays).
+	spec, err := ParseCron("0 0 */2 * 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2026-06-01 is Monday (odd). Next odd-numbered Monday is 2026-06-15
+	// (skipping Wed June 3 which is odd, and Mon June 8 which is even).
+	got, err := spec.Next(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
+	if !got.Equal(want) {
+		t.Fatalf("Next(0 0 */2 * 1) = %v, want %v", got, want)
+	}
+
+	// Symmetric check: DOM=15 with DOW="*/2" (Sun/Tue/Thu/Sat) must only fire on
+	// the 15th when the 15th falls on an even weekday (2026-08-15 is Saturday;
+	// 2026-06-15 is Monday and 2026-07-15 is Wednesday, both skipped).
+	spec2, err := ParseCron("0 0 15 * */2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got2, err := spec2.Next(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want2 := time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)
+	if !got2.Equal(want2) {
+		t.Fatalf("Next(0 0 15 * */2) = %v, want %v", got2, want2)
+	}
+}

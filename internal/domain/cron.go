@@ -81,7 +81,7 @@ func parseCronField(field string, minVal, maxVal int, foldSevenToZero bool) (uin
 	if mask == 0 {
 		return 0, false, fmt.Errorf("field matches no values")
 	}
-	return mask, false, nil
+	return mask, strings.HasPrefix(field, "*"), nil
 }
 
 func parseCronPart(part string, minVal, maxVal int, foldSevenToZero bool) (uint64, error) {

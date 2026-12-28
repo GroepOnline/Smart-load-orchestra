@@ -88,7 +88,13 @@ func (s *Service) CreateSchedule(ctx context.Context, opts MutateOptions, sched 
 	return createEntity(ctx, s, domain.KindSchedule, opts, sched,
 		func(v *domain.Schedule) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.Schedule) error {
-			return s.syncScheduleDueProjection(ctx, created)
+			if err := s.syncScheduleDueProjection(ctx, created); err != nil {
+				// Best-effort rollback so a failed due-index write never leaves an
+				// unscheduled orphan schedule in the entity store.
+				_ = s.deps.Entities.Remove(ctx, domain.KindSchedule, created.ID, created.Revision)
+				return err
+			}
+			return nil
 		},
 		guard,
 	)
@@ -97,6 +103,13 @@ func (s *Service) CreateSchedule(ctx context.Context, opts MutateOptions, sched 
 // PutSchedule updates a Schedule with If-Match CAS, enforces Source.cron_priority_cap,
 // recomputes next_run_at when unpaused, and synchronizes the Valkey due index.
 func (s *Service) PutSchedule(ctx context.Context, id string, opts MutateOptions, sched domain.Schedule) (domain.Schedule, int64, error) {
+	if !sched.Paused && sched.NextRunAt != nil {
+		if cur, _, err := s.GetSchedule(ctx, id); err == nil {
+			if cur.CronExpression != sched.CronExpression || cur.Timezone != sched.Timezone || cur.Paused {
+				sched.NextRunAt = nil
+			}
+		}
+	}
 	if err := s.prepareScheduleNextRun(&sched, false); err != nil {
 		return domain.Schedule{}, 0, err
 	}
@@ -231,7 +244,7 @@ func (s *Service) TriggerSchedule(ctx context.Context, id string, opts MutateOpt
 				return out, beforeSideEffects(err)
 			}
 			now := s.nowUTC()
-			fireRes, err := s.fireScheduleInstance(ctx, cur, now, cur.OverlapPolicy, scheduleIdempotencyKey(cur.ID, now), opts.DryRun, false)
+			fireRes, err := s.fireScheduleInstance(ctx, cur, now, cur.OverlapPolicy, s.triggerScheduleIdempotencyKey(cur.ID, opts, now), opts.DryRun, false)
 			if err != nil {
 				return out, err
 			}
@@ -247,6 +260,18 @@ func (s *Service) TriggerSchedule(ctx context.Context, id string, opts MutateOpt
 		return zero, err
 	}
 	return res.Value, nil
+}
+
+func (s *Service) triggerScheduleIdempotencyKey(scheduleID string, opts MutateOptions, now time.Time) string {
+	if opts.IdempotencyKey != "" {
+		return fmt.Sprintf("sched:trigger:%s:%s", scheduleID, opts.IdempotencyKey)
+	}
+	if s.deps.IDs != nil {
+		if token, err := s.deps.IDs.New(); err == nil {
+			return fmt.Sprintf("sched:trigger:%s:%s", scheduleID, token)
+		}
+	}
+	return fmt.Sprintf("sched:trigger:%s:%d", scheduleID, now.UnixNano())
 }
 
 // BackfillSchedule replays a bounded historical window [start_at, end_at] for a

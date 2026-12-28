@@ -205,6 +205,17 @@ func validateControlPlaneSchedule(cfg controlPlaneFile) error {
 		(cfg.ScheduleBackfillMaxFires != nil && *cfg.ScheduleBackfillMaxFires < 1) {
 		return fmt.Errorf("control plane config schedule tick, batch, lease, and backfill limits must be positive")
 	}
+	tickMS := int64(defaultScheduleTickMS)
+	if cfg.ScheduleTickIntervalMS != nil {
+		tickMS = *cfg.ScheduleTickIntervalMS
+	}
+	leaseTTLMS := int64(defaultScheduleLeaseWindowMS)
+	if cfg.ScheduleLeaseTTLMS != nil {
+		leaseTTLMS = *cfg.ScheduleLeaseTTLMS
+	}
+	if leaseTTLMS < tickMS {
+		return fmt.Errorf("control plane config schedule_lease_ttl_ms (%d) must be >= schedule_tick_interval_ms (%d)", leaseTTLMS, tickMS)
+	}
 	return nil
 }
 
