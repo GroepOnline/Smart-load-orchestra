@@ -78,7 +78,10 @@
     "dpop_clock_skew_ms": 60000,
     "dpop_replay_ttl_ms": 130000,
     "dpop_replay_max_entries": 16384,
-    "dpop_replay_timeout_ms": 500
+    "dpop_replay_timeout_ms": 500,
+    "revocation_sync_interval_ms": 1000,
+    "revocation_stale_threshold_ms": 10000,
+    "revocation_store_timeout_ms": 1000
   },
   "ilb": {
     "ewma_decay": 0.85,

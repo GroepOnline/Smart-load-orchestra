@@ -123,26 +123,26 @@ execution into four least-privilege jobs:
    `slo-tool check-attestations --source-sha "$TARGET"`), and promotes the
    release to published (`gh release edit "$TAG" --draft=false`) only after
    attestation and source-bound verification succeed.
-3. **`publish-oci-image`** (`needs: validate-and-build`; self-hosted
+3. **`publish-oci-image`** (`needs: [validate-and-build, publish-github-release]`; self-hosted
    `slo-cluster` runner `["self-hosted", "Linux", "X64", "slo-cluster"]` where a
-   native Docker daemon and `buildx` are available; `contents: read`,
-   `packages: write`, `id-token: write`, `attestations: write`; no
-   `contents: write`): checks out the validated target commit, uses per-run
+   native Docker daemon and `buildx` are available; `contents: write`,
+   `packages: write`, `id-token: write`, `attestations: write`): checks out the
+   validated target commit, uses per-run
    isolated `DOCKER_CONFIG` and `buildx` builder cleanup, builds and pushes the
    multi-arch `ghcr.io/groeponline/chef-relay` OCI image with BuildKit
    `--provenance=mode=max` and `--sbom=true` manifests, attaches a GitHub native
    SLSA build provenance attestation (`actions/attest-build-provenance`) whenever
-   the workflow built a fresh image (`steps.oci_publish.outputs.built == 'true'`)
-   or when an existing manifest digest lacks a verified source-bound SLSA
-   attestation (`slo-tool check-attestations --source-sha "$TARGET"`), emits and
-   attests `oci-target-source-receipt.json` in legacy retry mode, and verifies
+   the workflow built a fresh image (`steps.oci_publish.outputs.built == 'true'`),
+   emits, attests, and persists `OCI_TARGET_SOURCE_RECEIPT.json` on the GitHub
+   Release (`gh release upload --clobber`) in legacy retry mode, and verifies
    the published OCI manifest attestation against the expected signer workflow
    and peeled source SHA. On reruns, tag inspection fails closed on unexpected
    registry/auth errors; if one or both immutable version tags already exist,
-   the job mirrors the existing manifest digest to any missing version tag (and
-   promotes `:latest` only for the highest stable SemVer) via
-   `docker buildx imagetools create` without rebuilding (`built=false`), then
-   repairs the missing OCI SLSA attestation if absent.
+   the job verifies original producer provenance (passing `--tag "$TAG"` and
+   `--allow-legacy-receipt` on legacy retries) before mirroring the existing
+   manifest digest to any missing version tag (and promoting `:latest` only for
+   the highest stable SemVer) via `docker buildx imagetools create` without
+   rebuilding (`built=false`).
 4. **`stage-m4-release`** (`needs: [validate-and-build, publish-github-release, publish-oci-image]`;
    `if: needs.validate-and-build.outputs.milestone_profile == 'm4'`;
    `ubuntu-24.04`; `attestations: read`, `contents: read`, `packages: read`):

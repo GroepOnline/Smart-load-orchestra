@@ -52,3 +52,14 @@ groups:
         annotations:
           summary: "chef-server {{ $labels.instance }} p99 latency above 1s"
           description: "p99 request latency exceeds 1s for >15m on {{ $labels.instance }}. Tune bucket boundaries via CHEF_METRICS_DURATION_BUCKETS if needed."
+
+      - alert: ChefServerRevocationSyncStale
+        expr: chef_orchestrator_revocation_sync_stale == 1
+        for: 1m
+        labels:
+          severity: warning
+          component: chef-server
+        annotations:
+          summary: "chef-server revocation mirror sync is stale on {{ $labels.instance }}"
+          description: "The Valkey auth revocation mirror on {{ $labels.instance }} is unhydrated or has failed to sync past auth.revocation_stale_threshold_ms. Check Valkey connectivity and {auth}:revocation:* ACLs."
+          runbook: docs/runbooks/observability.md

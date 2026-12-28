@@ -111,21 +111,24 @@ type controlPlaneFile struct {
 		TimeoutMS int64 `json:"timeout_ms"`
 	} `json:"waitaof"`
 	Auth struct {
-		Audience                  string   `json:"audience"`
-		CompatibilityAudiences    []string `json:"compatibility_audiences"`
-		JWTMaxTTLSec              int64    `json:"jwt_max_ttl_sec"`
-		IntrospectionTimeoutMS    int64    `json:"introspection_timeout_ms"`
-		IntrospectionMaxBodyBytes int64    `json:"introspection_max_body_bytes"`
-		JWKSTimeoutMS             int64    `json:"jwks_timeout_ms"`
-		JWKSMaxDocumentBytes      int64    `json:"jwks_max_document_bytes"`
-		JWKSMaxKeys               int      `json:"jwks_max_keys"`
-		JWKSMinRefreshIntervalMS  int64    `json:"jwks_min_refresh_interval_ms"`
-		DPoPClockSkewMS           int64    `json:"dpop_clock_skew_ms"`
-		DPoPReplayTTLMS           int64    `json:"dpop_replay_ttl_ms"`
-		DPoPReplayMaxEntries      int      `json:"dpop_replay_max_entries"`
-		DPoPReplayTimeoutMS       int64    `json:"dpop_replay_timeout_ms"`
-		DPoPPublicBaseURL         string   `json:"dpop_public_base_url,omitempty"`
-		DPoPTrustProxyHeaders     bool     `json:"dpop_trust_proxy_headers,omitempty"`
+		Audience                   string   `json:"audience"`
+		CompatibilityAudiences     []string `json:"compatibility_audiences"`
+		JWTMaxTTLSec               int64    `json:"jwt_max_ttl_sec"`
+		IntrospectionTimeoutMS     int64    `json:"introspection_timeout_ms"`
+		IntrospectionMaxBodyBytes  int64    `json:"introspection_max_body_bytes"`
+		JWKSTimeoutMS              int64    `json:"jwks_timeout_ms"`
+		JWKSMaxDocumentBytes       int64    `json:"jwks_max_document_bytes"`
+		JWKSMaxKeys                int      `json:"jwks_max_keys"`
+		JWKSMinRefreshIntervalMS   int64    `json:"jwks_min_refresh_interval_ms"`
+		DPoPClockSkewMS            int64    `json:"dpop_clock_skew_ms"`
+		DPoPReplayTTLMS            int64    `json:"dpop_replay_ttl_ms"`
+		DPoPReplayMaxEntries       int      `json:"dpop_replay_max_entries"`
+		DPoPReplayTimeoutMS        int64    `json:"dpop_replay_timeout_ms"`
+		DPoPPublicBaseURL          string   `json:"dpop_public_base_url,omitempty"`
+		DPoPTrustProxyHeaders      bool     `json:"dpop_trust_proxy_headers,omitempty"`
+		RevocationSyncIntervalMS   int64    `json:"revocation_sync_interval_ms"`
+		RevocationStaleThresholdMS int64    `json:"revocation_stale_threshold_ms"`
+		RevocationStoreTimeoutMS   int64    `json:"revocation_store_timeout_ms"`
 	} `json:"auth"`
 	ILB struct {
 		EWMADecay               float64          `json:"ewma_decay"`

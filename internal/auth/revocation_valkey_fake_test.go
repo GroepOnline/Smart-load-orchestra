@@ -1,0 +1,364 @@
+package auth
+
+import (
+	"bufio"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jws"
+	"github.com/lestrrat-go/jwx/v4/jwt"
+	"github.com/redis/go-redis/v9"
+)
+
+type fakeRevocationValkey struct {
+	mu       sync.Mutex
+	epoch    int64
+	subjects map[string]string
+	resumed  map[string]string
+	jtis     map[string]string
+	webhooks map[string]time.Time
+	now      func() time.Time
+	failRun  error
+	failRead error
+	failSet  error
+	lastPin  redisstore.Pin
+	ln       net.Listener
+	client   *redis.Client
+}
+
+func newFakeRevocationValkey(t *testing.T, now func() time.Time) *fakeRevocationValkey {
+	t.Helper()
+	if now == nil {
+		now = time.Now
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeRevocationValkey{
+		subjects: map[string]string{},
+		resumed:  map[string]string{},
+		jtis:     map[string]string{},
+		webhooks: map[string]time.Time{},
+		now:      now,
+		ln:       ln,
+	}
+	go f.serve()
+	f.client = redis.NewClient(&redis.Options{Addr: ln.Addr().String(), MaxRetries: 0})
+	t.Cleanup(func() {
+		_ = f.client.Close()
+		_ = ln.Close()
+	})
+	return f
+}
+
+func (f *fakeRevocationValkey) serve() {
+	for {
+		conn, err := f.ln.Accept()
+		if err != nil {
+			return
+		}
+		go f.handleConn(conn)
+	}
+}
+
+func (f *fakeRevocationValkey) handleConn(conn net.Conn) {
+	defer func() { _ = conn.Close() }()
+	r := bufio.NewReader(conn)
+	for {
+		cmd, err := readTestRESP(r)
+		if err != nil || len(cmd) == 0 {
+			return
+		}
+		f.dispatchRESP(conn, cmd)
+	}
+}
+
+func (f *fakeRevocationValkey) dispatchRESP(conn net.Conn, cmd []string) {
+	switch strings.ToUpper(cmd[0]) {
+	case "HELLO", "CLIENT":
+		_, _ = conn.Write([]byte("-ERR unknown command\r\n"))
+	case "GET":
+		f.mu.Lock()
+		failErr := f.failRead
+		epoch := f.epoch
+		f.mu.Unlock()
+		if failErr != nil {
+			_, _ = conn.Write([]byte("-ERR " + failErr.Error() + "\r\n"))
+			return
+		}
+		if cmd[1] == RevocationEpochKey && epoch > 0 {
+			s := strconv.FormatInt(epoch, 10)
+			_, _ = fmt.Fprintf(conn, "$%d\r\n%s\r\n", len(s), s)
+			return
+		}
+		_, _ = conn.Write([]byte("$-1\r\n"))
+	case "HGETALL":
+		f.mu.Lock()
+		failErr := f.failRead
+		var src map[string]string
+		switch cmd[1] {
+		case RevocationSubjectsKey:
+			src = f.subjects
+		case RevocationResumedKey:
+			src = f.resumed
+		case RevocationJTIsKey:
+			src = f.jtis
+		}
+		pairs := make([]string, 0, len(src)*2)
+		for k, v := range src {
+			pairs = append(pairs, k, v)
+		}
+		f.mu.Unlock()
+		if failErr != nil {
+			_, _ = conn.Write([]byte("-ERR " + failErr.Error() + "\r\n"))
+			return
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "*%d\r\n", len(pairs))
+		for _, item := range pairs {
+			fmt.Fprintf(&b, "$%d\r\n%s\r\n", len(item), item)
+		}
+		_, _ = conn.Write([]byte(b.String()))
+	case "SET":
+		f.mu.Lock()
+		failErr := f.failSet
+		now := f.now()
+		f.mu.Unlock()
+		if failErr != nil {
+			_, _ = conn.Write([]byte("-ERR " + failErr.Error() + "\r\n"))
+			return
+		}
+		nx := false
+		ttl := 10 * time.Minute
+		for i := 3; i < len(cmd); i++ {
+			if strings.EqualFold(cmd[i], "NX") {
+				nx = true
+			}
+			if strings.EqualFold(cmd[i], "PX") && i+1 < len(cmd) {
+				if ms, err := strconv.ParseInt(cmd[i+1], 10, 64); err == nil && ms > 0 {
+					ttl = time.Duration(ms) * time.Millisecond
+				}
+			}
+		}
+		f.mu.Lock()
+		if exp, exists := f.webhooks[cmd[1]]; nx && exists && now.Before(exp) {
+			f.mu.Unlock()
+			_, _ = conn.Write([]byte("$-1\r\n"))
+			return
+		}
+		f.webhooks[cmd[1]] = now.Add(ttl)
+		f.mu.Unlock()
+		_, _ = conn.Write([]byte("+OK\r\n"))
+	case "DEL":
+		f.mu.Lock()
+		deleted := 0
+		for _, k := range cmd[1:] {
+			if _, ok := f.webhooks[k]; ok {
+				delete(f.webhooks, k)
+				deleted++
+			}
+		}
+		f.mu.Unlock()
+		_, _ = fmt.Fprintf(conn, ":%d\r\n", deleted)
+	default:
+		_, _ = conn.Write([]byte("+OK\r\n"))
+	}
+}
+
+func (f *fakeRevocationValkey) Cmdable(_ context.Context, _ string) (redis.Cmdable, error) {
+	f.mu.Lock()
+	err := f.failRead
+	f.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return f.client, nil
+}
+
+func (f *fakeRevocationValkey) RangeByScore(_ context.Context, _ string, _ int64, _ int) ([]string, error) {
+	return nil, nil
+}
+
+func (f *fakeRevocationValkey) ScanSlot(_ context.Context, _, _ string, _ int64) ([]string, error) {
+	return nil, nil
+}
+
+func (f *fakeRevocationValkey) Run(_ context.Context, script *redisstore.Script, keys []string, args []any, pin redisstore.Pin) (any, error) {
+	if err := redisstore.AssertSameSlot(keys); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failRun != nil {
+		return nil, f.failRun
+	}
+	f.lastPin = pin
+	switch script.Name {
+	case "auth_revocation_revoke_subject":
+		return f.runRevokeSubjectLocked(args)
+	case "auth_revocation_unrevoke_subject":
+		return f.runUnrevokeSubjectLocked(args)
+	case "auth_revocation_revoke_jti":
+		return f.runRevokeJTILocked(args)
+	default:
+		return nil, fmt.Errorf("unexpected script %s", script.Name)
+	}
+}
+
+func (f *fakeRevocationValkey) runRevokeSubjectLocked(args []any) (any, error) {
+	now := time.UnixMilli(args[0].(int64)).UTC()
+	exp := time.UnixMilli(args[1].(int64)).UTC()
+	evSec, evNsec := args[2].(int64), args[3].(int64)
+	var ev time.Time
+	if evSec != 0 || evNsec != 0 {
+		ev = time.Unix(evSec, evNsec).UTC()
+	}
+	tmp := f.snapshotDenylistLocked(args[4].(int), now)
+	revoked, ok := tmp.revokeSubjectAt(args[5].(string), exp.Sub(now), ev)
+	if !ok {
+		return []any{int64(0), int64(0), f.epoch}, nil
+	}
+	if !revoked {
+		return []any{int64(0), int64(1), f.epoch}, nil
+	}
+	f.syncFromDenylistLocked(tmp)
+	f.epoch++
+	return []any{int64(1), int64(1), f.epoch}, nil
+}
+
+func (f *fakeRevocationValkey) runUnrevokeSubjectLocked(args []any) (any, error) {
+	now := time.UnixMilli(args[0].(int64)).UTC()
+	ttl := time.Duration(args[1].(int64)) * time.Millisecond
+	evSec, evNsec := args[2].(int64), args[3].(int64)
+	var ev time.Time
+	if evSec != 0 || evNsec != 0 {
+		ev = time.Unix(evSec, evNsec).UTC()
+	}
+	tmp := f.snapshotDenylistLocked(args[4].(int), now)
+	cleared, ok := tmp.unrevokeSubjectAt(args[5].(string), ttl, ev)
+	if !ok {
+		return []any{int64(0), int64(0), f.epoch}, nil
+	}
+	f.syncFromDenylistLocked(tmp)
+	f.epoch++
+	clearedInt := int64(0)
+	if cleared {
+		clearedInt = 1
+	}
+	return []any{clearedInt, int64(1), f.epoch}, nil
+}
+
+func (f *fakeRevocationValkey) runRevokeJTILocked(args []any) (any, error) {
+	now := time.UnixMilli(args[0].(int64)).UTC()
+	exp := time.UnixMilli(args[1].(int64)).UTC()
+	tmp := f.snapshotDenylistLocked(args[2].(int), now)
+	if !tmp.RevokeJTI(args[3].(string), exp.Sub(now)) {
+		return []any{int64(0), f.epoch}, nil
+	}
+	f.syncFromDenylistLocked(tmp)
+	f.epoch++
+	return []any{int64(1), f.epoch}, nil
+}
+
+func (f *fakeRevocationValkey) snapshotDenylistLocked(maxEntries int, now time.Time) *RevocationDenylist {
+	tmp := NewRevocationDenylist(maxEntries, func() time.Time { return now })
+	tmp.ReplaceSnapshot(RevocationSnapshot{
+		Subjects:  decodeSubjectMap(f.subjects, now),
+		ResumedAt: decodeSubjectMap(f.resumed, now),
+		JTIs:      decodeJTIMap(f.jtis, now),
+	})
+	return tmp
+}
+
+func (f *fakeRevocationValkey) syncFromDenylistLocked(d *RevocationDenylist) {
+	f.subjects = make(map[string]string, len(d.subjects))
+	for sub, entry := range d.subjects {
+		sec, nsec := encodeEventTimestamp(entry.eventAt)
+		f.subjects[sub] = fmt.Sprintf("%d:%d:%d", entry.expiresAt.UnixMilli(), sec, nsec)
+	}
+	f.resumed = make(map[string]string, len(d.resumedAt))
+	for sub, entry := range d.resumedAt {
+		sec, nsec := encodeEventTimestamp(entry.eventAt)
+		f.resumed[sub] = fmt.Sprintf("%d:%d:%d", entry.expiresAt.UnixMilli(), sec, nsec)
+	}
+	f.jtis = make(map[string]string, len(d.jtis))
+	for jti, exp := range d.jtis {
+		f.jtis[jti] = strconv.FormatInt(exp.UnixMilli(), 10)
+	}
+}
+
+func newTestJWTKeyAndVerifier(t *testing.T, denylist *RevocationDenylist, now func() time.Time) (jwk.Key, *Verifier) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privKey, err := jwk.Import[jwk.Key](priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = privKey.Set(jwk.KeyIDKey, "k1")
+	_ = privKey.Set(jwk.AlgorithmKey, jwa.ES256())
+	pubKey, err := privKey.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := jwk.NewSet()
+	if err := set.AddKey(pubKey); err != nil {
+		t.Fatal(err)
+	}
+	v, err := NewVerifier(
+		KeySetSourceFunc(func(context.Context) (jwk.Set, error) { return set, nil }),
+		VerifierConfig{
+			Issuer:             "https://auth.chefgroep.online",
+			Audience:           "https://orchestra.chefgroep.online",
+			MaxTokenTTL:        10 * time.Minute,
+			KeyRefresh:         5 * time.Minute,
+			MinRefreshInterval: time.Second,
+			Denylist:           denylist,
+			Now:                now,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return privKey, v
+}
+
+func signTestJWT(t *testing.T, privKey jwk.Key, sub, jti, sid string, now time.Time) string {
+	t.Helper()
+	b := jwt.NewBuilder().
+		Issuer("https://auth.chefgroep.online").
+		Audience([]string{"https://orchestra.chefgroep.online"}).
+		Subject(sub).
+		JwtID(jti).
+		IssuedAt(now).
+		Expiration(now.Add(5 * time.Minute))
+	if sid != "" {
+		b = b.Claim("sid", sid)
+	}
+	tok, err := b.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdrs := jws.NewHeaders()
+	_ = hdrs.Set(jws.KeyIDKey, "k1")
+	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.ES256(), privKey, jws.WithProtectedHeaders(hdrs)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(signed)
+}

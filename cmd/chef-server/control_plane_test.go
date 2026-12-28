@@ -232,6 +232,26 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 	})); err == nil {
 		t.Fatal("invalid auth.dpop_public_base_url accepted")
 	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["auth"].(map[string]any)["revocation_sync_interval_ms"] = 0
+	})); err == nil {
+		t.Fatal("zero auth.revocation_sync_interval_ms accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["auth"].(map[string]any)["revocation_sync_interval_ms"] = 6000
+	})); err == nil {
+		t.Fatal("unbounded auth.revocation_sync_interval_ms accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["auth"].(map[string]any)["revocation_stale_threshold_ms"] = 500
+	})); err == nil {
+		t.Fatal("auth.revocation_stale_threshold_ms < sync interval accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["auth"].(map[string]any)["revocation_store_timeout_ms"] = 0
+	})); err == nil {
+		t.Fatal("zero auth.revocation_store_timeout_ms accepted")
+	}
 }
 
 func TestControlPlaneConfigJobCancellationMaxAttemptsCompat(t *testing.T) {
@@ -997,7 +1017,7 @@ func TestControlAndNodePlanesEnforceSharedDenylistAcrossAllLifecycleEvents(t *te
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	handlers, err := buildPlaneHandlers([]string{"control", "node"}, controlCfgPath, schemaDir, failingControlSlotPin{}, logger, contract)
+	handlers, err := buildPlaneHandlers([]string{"control", "node"}, controlCfgPath, schemaDir, newFakeServerRevocationPin(t), logger, contract)
 	if err != nil {
 		t.Fatalf("buildPlaneHandlers: %v", err)
 	}
@@ -1170,7 +1190,7 @@ func TestLifecycleWebhookStartupConfigAndFailClosed(t *testing.T) {
 	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS", "")
 	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRET", "")
 	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", "")
-	h, err := buildLifecycleWebhookHandlerFromPath(controlCfgPath, contract, denylist, nil)
+	h, err := buildLifecycleWebhookHandlerFromPath(controlCfgPath, contract, denylist, nil, nil, nil)
 	if err != nil || h != nil {
 		t.Fatalf("unset webhook env: handler=%v err=%v; want (nil, nil)", h, err)
 	}
@@ -1192,7 +1212,7 @@ func TestLifecycleWebhookStartupConfigAndFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", secretFile)
-	h, err = buildLifecycleWebhookHandlerFromPath(controlCfgPath, contract, denylist, nil)
+	h, err = buildLifecycleWebhookHandlerFromPath(controlCfgPath, contract, denylist, nil, nil, nil)
 	if err != nil || h == nil {
 		t.Fatalf("valid secrets file: handler=%v err=%v; want non-nil handler", h, err)
 	}
@@ -1224,7 +1244,7 @@ func TestLifecycleWebhookStartupConfigAndFailClosed(t *testing.T) {
 			t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRET", "")
 			t.Setenv("CHEF_AUTH_LIFECYCLE_WEBHOOK_SECRETS_FILE", "")
 			t.Setenv(tc.env, tc.value)
-			if _, err := buildLifecycleWebhookHandlerFromPath(controlCfgPath, contract, denylist, nil); err == nil {
+			if _, err := buildLifecycleWebhookHandlerFromPath(controlCfgPath, contract, denylist, nil, nil, nil); err == nil {
 				t.Fatalf("%s: expected startup error, got nil", tc.name)
 			}
 		})

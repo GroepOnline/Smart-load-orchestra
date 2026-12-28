@@ -9,6 +9,10 @@
         {
           "key_patterns": "\"%RW~{dpop:control:*}:*\"",
           "commands": "\"+set\""
+        },
+        {
+          "key_patterns": "\"%RW~{auth}:revocation:*\"",
+          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+get\" \"+set\" \"+del\" \"+incr\" \"+hget\" \"+hset\" \"+hdel\" \"+hgetall\" \"+hlen\""
         }
       ]
     },
@@ -20,6 +24,10 @@
         {
           "key_patterns": "\"%RW~{dpop:node:*}:*\"",
           "commands": "\"+set\""
+        },
+        {
+          "key_patterns": "\"%R~{auth}:revocation:*\"",
+          "commands": "\"+get\" \"+hgetall\""
         }
       ]
     },
@@ -51,6 +59,10 @@
         {
           "key_patterns": "\"%RW~{dpop:telemetry:*}:*\"",
           "commands": "\"+set\""
+        },
+        {
+          "key_patterns": "\"%R~{auth}:revocation:*\"",
+          "commands": "\"+get\" \"+hgetall\""
         }
       ]
     },

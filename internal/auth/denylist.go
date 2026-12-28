@@ -17,6 +17,15 @@ type subjectRevocationEntry struct {
 	eventAt   time.Time
 }
 
+// RevocationSnapshot captures a point-in-time view of Valkey revocation state
+// used to atomically hydrate or refresh a process-local RevocationDenylist.
+type RevocationSnapshot struct {
+	Epoch     int64
+	Subjects  map[string]subjectRevocationEntry
+	ResumedAt map[string]subjectRevocationEntry
+	JTIs      map[string]time.Time
+}
+
 // RevocationDenylist tracks revoked JWT subjects (sub) and token IDs (jti) in
 // bounded memory so offline JWT verification rejects suspended accounts before
 // MaxTokenTTL expires.
@@ -255,6 +264,38 @@ func (d *RevocationDenylist) Len() int {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return len(d.subjects) + len(d.jtis)
+}
+
+// ReplaceSnapshot atomically replaces the in-memory revocation mirror with the
+// unexpired entries from snap.
+func (d *RevocationDenylist) ReplaceSnapshot(snap RevocationSnapshot) {
+	if d == nil {
+		return
+	}
+	now := d.now()
+	subjects := make(map[string]subjectRevocationEntry, len(snap.Subjects))
+	for sub, entry := range snap.Subjects {
+		if now.Before(entry.expiresAt) {
+			subjects[sub] = entry
+		}
+	}
+	resumedAt := make(map[string]subjectRevocationEntry, len(snap.ResumedAt))
+	for sub, entry := range snap.ResumedAt {
+		if now.Before(entry.expiresAt) {
+			resumedAt[sub] = entry
+		}
+	}
+	jtis := make(map[string]time.Time, len(snap.JTIs))
+	for jti, exp := range snap.JTIs {
+		if now.Before(exp) {
+			jtis[jti] = exp
+		}
+	}
+	d.mu.Lock()
+	d.subjects = subjects
+	d.resumedAt = resumedAt
+	d.jtis = jtis
+	d.mu.Unlock()
 }
 
 func (d *RevocationDenylist) pruneLocked(now time.Time) {

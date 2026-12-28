@@ -201,3 +201,47 @@ func TestJobAttemptsTelemetryEndpointRouting(t *testing.T) {
 		t.Fatalf("expected telemetry 404 hint on logs --job fallback, got %v", err)
 	}
 }
+
+func TestJobHelpListsBulkAndRetryOverrideFlags(t *testing.T) {
+	isolateEnv(t)
+	for _, args := range [][]string{
+		{"job", "--help"},
+		{"job", "-h"},
+		{"job", "help"},
+	} {
+		out, errOut, err := runCLI(t, args, "")
+		if err != nil {
+			t.Fatalf("%v err = %v; want nil", args, err)
+		}
+		if errOut != "" {
+			t.Fatalf("%v stderr = %q; want empty", args, errOut)
+		}
+		for _, want := range []string{
+			"chef-cli job <jobId>",
+			"chef-cli job list",
+			"chef-cli job attempts <jobId>",
+			"chef-cli job cancel <jobId>",
+			"chef-cli job retry <jobId>",
+			"--ids",
+			"--state",
+			"--tenant-id",
+			"--repository-id",
+			"--pool-id",
+			"--cursor",
+			"--limit",
+			"--reason",
+			"--yes",
+			"--dry-run",
+			"--profile-id",
+			"--priority",
+			"--cpu-millis",
+			"--memory-bytes",
+			"--disk-bytes",
+			"--budget-id",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v stdout missing %q:\n%s", args, want, out)
+			}
+		}
+	}
+}

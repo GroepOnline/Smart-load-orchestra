@@ -43,7 +43,8 @@ scrape_configs:
 ```
 
 Alert rules live in `configs/observability/alerts.yaml` (`ChefServerDown`,
-`ChefServerNotReady`, `ChefServerHighErrorRate`, `ChefServerSlowRequests`) and
+`ChefServerNotReady`, `ChefServerHighErrorRate`, `ChefServerSlowRequests`,
+`ChefServerRevocationSyncStale`) and
 `configs/observability/alerts-relay.yaml` (`ChefRelayDown`,
 `ChefRelayScrapeError`, `ChefRelayStreamLagHigh`, `ChefRelayDLQDepthNonZero`,
 `ChefRelayDeliveryFailureRateHigh`, which select `job="chef-relay"`).
@@ -130,16 +131,21 @@ exported with OTLP status `ERROR`.
 1. **`ChefServerDown`** — is the process alive? `curl -sf http://<host>/healthz`.
    Check stderr logs for `chef-server listening` / `chef-server stopped`.
 2. **`ChefServerNotReady`** — `curl -s http://<host>/readyz | jq .checks` shows
-   the failing check by name; verify that dependency (e.g. Valkey) first.
-3. **`ChefServerHighErrorRate`** — correlate `5xx` requests in logs by
+   the failing check by name; verify that dependency (e.g. Valkey or
+   `revocation_sync`) first.
+3. **`ChefServerRevocationSyncStale`** — the local auth revocation mirror is
+   either unhydrated after startup or has failed background epoch polling past
+   `auth.revocation_stale_threshold_ms`. Check Valkey connectivity,
+   `{auth}:revocation:*` ACL permissions, and `chef_orchestrator_revocation_sync_errors_total`.
+4. **`ChefServerHighErrorRate`** — correlate `5xx` requests in logs by
    `trace_id`; if OTLP is configured, look up the same trace id in the
    collector. Recurring firing alerts are also aggregated into GitHub issues by
    the [error-to-insight pipeline](error-to-insight.md) when an Alertmanager
    receiver forwards them.
-4. **Log flooded with secrets?** — the scrubber redacts on *key name*; if a
+5. **Log flooded with secrets?** — the scrubber redacts on *key name*; if a
    new field shape leaks, extend `sensitiveFragments` in
    `internal/observability/logging.go` and add a regression test.
-5. **`ChefRelayDown` / `ChefRelayScrapeError`** — verify the `chef-relay`
+6. **`ChefRelayDown` / `ChefRelayScrapeError`** — verify the `chef-relay`
    scrape target (`job_name: chef-relay` on `:8081/metrics`) is reachable via
    `curl -sf http://<host>:8081/healthz` and `curl -sf http://<host>:8081/readyz`.
    For `ChefRelayScrapeError`, check Valkey connectivity and `acl_relay`

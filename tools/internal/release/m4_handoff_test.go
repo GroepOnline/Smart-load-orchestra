@@ -3,6 +3,8 @@ package release
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -271,6 +273,223 @@ func TestVerifyAndWriteM4StagingHandoffRetryAndDigestAgreement(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVerifyAndWriteM4StagingHandoffSplitLegacyReceipts(t *testing.T) {
+	t.Parallel()
+	ca := newTestAttestationCA(t)
+
+	const (
+		repo          = "GroepOnline/Smart-load-orchestra"
+		tag           = "v0.19.3-m4"
+		version       = "0.19.3-m4"
+		owner         = "groeponline"
+		targetSHA     = "eaf5adc246c06bc209697830900bddefd67f8a72"
+		workflowSHA   = "8b5b26ed311827d2a10b88cadfafe3b9816d0a0b"
+		amd64Digest   = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		arm64Digest   = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+		sumsDigest    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+		ociDigest     = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+		assetBuildURI = "https://github.com/GroepOnline/Smart-load-orchestra/actions/runs/51964918908/attempts/1"
+		ociBuildURI   = "https://github.com/GroepOnline/Smart-load-orchestra/actions/runs/51964918999/attempts/2"
+	)
+
+	tmpDir := t.TempDir()
+	archiveReceiptPath := filepath.Join(tmpDir, TargetSourceReceiptAssetName)
+	if err := WriteTargetSourceReceipt(archiveReceiptPath, TargetSourceReceipt{
+		Repository:                  repo,
+		Tag:                         tag,
+		TargetSHA:                   targetSHA,
+		WorkflowRef:                 trustedDefaultBranchRef,
+		WorkflowSHA:                 workflowSHA,
+		RunID:                       "51964918908",
+		RunAttempt:                  "1",
+		LegacyTagWorkflowIneligible: true,
+		Subjects: []TargetSourceReceiptSubject{
+			{Name: "chef-orchestrator_" + version + "_linux_amd64.tar.gz", Digest: map[string]string{"sha256": strings.TrimPrefix(amd64Digest, "sha256:")}},
+			{Name: "chef-orchestrator_" + version + "_linux_arm64.tar.gz", Digest: map[string]string{"sha256": strings.TrimPrefix(arm64Digest, "sha256:")}},
+			{Name: "SHA256SUMS", Digest: map[string]string{"sha256": strings.TrimPrefix(sumsDigest, "sha256:")}},
+		},
+	}); err != nil {
+		t.Fatalf("write archive receipt: %v", err)
+	}
+	archiveReceiptBytes, err := os.ReadFile(archiveReceiptPath)
+	if err != nil {
+		t.Fatalf("read archive receipt: %v", err)
+	}
+	archiveSum := sha256.Sum256(archiveReceiptBytes)
+	archiveReceiptDigest := "sha256:" + hex.EncodeToString(archiveSum[:])
+
+	ociReceiptPath := filepath.Join(tmpDir, OCITargetSourceReceiptAssetName)
+	if err := WriteTargetSourceReceipt(ociReceiptPath, TargetSourceReceipt{
+		Repository:                  repo,
+		Tag:                         tag,
+		TargetSHA:                   targetSHA,
+		WorkflowRef:                 trustedDefaultBranchRef,
+		WorkflowSHA:                 workflowSHA,
+		RunID:                       "51964918999",
+		RunAttempt:                  "2",
+		LegacyTagWorkflowIneligible: true,
+		Subjects: []TargetSourceReceiptSubject{
+			{Name: "ghcr.io/" + owner + "/chef-relay", Digest: map[string]string{"sha256": strings.TrimPrefix(ociDigest, "sha256:")}},
+		},
+	}); err != nil {
+		t.Fatalf("write oci receipt: %v", err)
+	}
+	ociReceiptBytes, err := os.ReadFile(ociReceiptPath)
+	if err != nil {
+		t.Fatalf("read oci receipt: %v", err)
+	}
+	ociSum := sha256.Sum256(ociReceiptBytes)
+	ociReceiptDigest := "sha256:" + hex.EncodeToString(ociSum[:])
+
+	newServers := func(includeOCIReceipt bool) (*httptest.Server, *httptest.Server) {
+		var ghAPI *httptest.Server
+		ghAPI = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/" + repo + "/git/ref/tags/" + tag:
+				_, _ = w.Write([]byte(`{"object":{"type":"commit","sha":"` + targetSHA + `"}}`))
+			case "/repos/" + repo + "/releases/tags/" + tag:
+				assets := []githubReleaseAsset{
+					{Name: "chef-orchestrator_" + version + "_linux_amd64.tar.gz", Digest: amd64Digest},
+					{Name: "chef-orchestrator_" + version + "_linux_arm64.tar.gz", Digest: arm64Digest},
+					{Name: "SHA256SUMS", Digest: sumsDigest},
+					{Name: TargetSourceReceiptAssetName, URL: ghAPI.URL + "/download/" + TargetSourceReceiptAssetName},
+				}
+				if includeOCIReceipt {
+					assets = append(assets, githubReleaseAsset{
+						Name: OCITargetSourceReceiptAssetName,
+						URL:  ghAPI.URL + "/download/" + OCITargetSourceReceiptAssetName,
+					})
+				}
+				_ = json.NewEncoder(w).Encode(githubReleaseResponse{TagName: tag, Draft: false, Assets: assets})
+			case "/download/" + TargetSourceReceiptAssetName:
+				_, _ = w.Write(archiveReceiptBytes)
+			case "/download/" + OCITargetSourceReceiptAssetName:
+				_, _ = w.Write(ociReceiptBytes)
+			case "/repos/" + repo + "/attestations/" + amd64Digest:
+				_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{
+					repo: repo, subjectDigest: amd64Digest, sourceRef: trustedDefaultBranchRef, sourceSHA: workflowSHA,
+					invocationID: assetBuildURI, certInvocationURI: assetBuildURI,
+				})))
+			case "/repos/" + repo + "/attestations/" + arm64Digest:
+				_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{
+					repo: repo, subjectDigest: arm64Digest, sourceRef: trustedDefaultBranchRef, sourceSHA: workflowSHA,
+					invocationID: assetBuildURI, certInvocationURI: assetBuildURI,
+				})))
+			case "/repos/" + repo + "/attestations/" + sumsDigest:
+				_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{
+					repo: repo, subjectDigest: sumsDigest, sourceRef: trustedDefaultBranchRef, sourceSHA: workflowSHA,
+					invocationID: assetBuildURI, certInvocationURI: assetBuildURI,
+				})))
+			case "/repos/" + repo + "/attestations/" + ociDigest:
+				_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{
+					repo: repo, subjectDigest: ociDigest, sourceRef: trustedDefaultBranchRef, sourceSHA: workflowSHA,
+					invocationID: ociBuildURI, certInvocationURI: ociBuildURI,
+				})))
+			case "/repos/" + repo + "/attestations/" + archiveReceiptDigest:
+				_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{
+					repo: repo, subjectDigest: archiveReceiptDigest, sourceRef: trustedDefaultBranchRef, sourceSHA: workflowSHA,
+				})))
+			case "/repos/" + repo + "/attestations/" + ociReceiptDigest:
+				_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{
+					repo: repo, subjectDigest: ociReceiptDigest, sourceRef: trustedDefaultBranchRef, sourceSHA: workflowSHA,
+				})))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(ghAPI.Close)
+
+		ghcr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/token" {
+				_, _ = w.Write([]byte(`{"token":"ghcr-pull-token"}`))
+				return
+			}
+			w.Header().Set("Docker-Content-Digest", ociDigest)
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(ghcr.Close)
+		return ghAPI, ghcr
+	}
+
+	t.Run("persisted archive and OCI receipts admit legacy built=false handoff without local receipt files", func(t *testing.T) {
+		ghAPI, ghcr := newServers(true)
+		outPath := filepath.Join(t.TempDir(), "m4-staging-handoff.json")
+		var stderr bytes.Buffer
+		rc := VerifyAndWriteM4StagingHandoff(context.Background(), M4StagingHandoffConfig{
+			Attestation: AttestationConfig{
+				Repo:               repo,
+				Tag:                tag,
+				Owner:              owner,
+				ImageVersion:       version,
+				SourceSHA:          targetSHA,
+				AllowLegacyReceipt: true,
+				TrustedMaterial:    ca.trusted,
+				APIBaseURL:         ghAPI.URL,
+				GHCRBaseURL:        ghcr.URL,
+			},
+			Version:           version,
+			OCIImage:          "ghcr.io/" + owner + "/chef-relay",
+			ExpectedOCIDigest: ociDigest,
+			ProvenanceMode:    "legacy-default-branch-receipt",
+			HandoffRunID:      "60000000002",
+			HandoffRunAttempt: "1",
+			OutputPath:        outPath,
+		}, &stderr)
+		if rc != 0 {
+			t.Fatalf("expected rc=0 with split persisted receipts, got %d (stderr=%s)", rc, stderr.String())
+		}
+		raw, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatalf("read handoff file: %v", err)
+		}
+		var got M4StagingHandoff
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("unmarshal handoff: %v", err)
+		}
+		if got.VerifiedBuildInvocations.OCIImage.InvocationID != ociBuildURI {
+			t.Fatalf("unexpected OCI build invocation: %+v", got.VerifiedBuildInvocations.OCIImage)
+		}
+		if len(got.VerifiedBuildInvocations.ReleaseAssets) != 1 || got.VerifiedBuildInvocations.ReleaseAssets[0].InvocationID != assetBuildURI {
+			t.Fatalf("unexpected archive build invocations: %+v", got.VerifiedBuildInvocations.ReleaseAssets)
+		}
+	})
+
+	t.Run("missing persisted OCI receipt fails closed with exit code 1", func(t *testing.T) {
+		ghAPI, ghcr := newServers(false)
+		outPath := filepath.Join(t.TempDir(), "m4-staging-handoff.json")
+		var stderr bytes.Buffer
+		rc := VerifyAndWriteM4StagingHandoff(context.Background(), M4StagingHandoffConfig{
+			Attestation: AttestationConfig{
+				Repo:               repo,
+				Tag:                tag,
+				Owner:              owner,
+				ImageVersion:       version,
+				SourceSHA:          targetSHA,
+				AllowLegacyReceipt: true,
+				TrustedMaterial:    ca.trusted,
+				APIBaseURL:         ghAPI.URL,
+				GHCRBaseURL:        ghcr.URL,
+			},
+			Version:           version,
+			OCIImage:          "ghcr.io/" + owner + "/chef-relay",
+			ExpectedOCIDigest: ociDigest,
+			ProvenanceMode:    "legacy-default-branch-receipt",
+			HandoffRunID:      "60000000002",
+			HandoffRunAttempt: "1",
+			OutputPath:        outPath,
+		}, &stderr)
+		if rc != 1 {
+			t.Fatalf("expected rc=1 when OCI receipt is absent, got %d (stderr=%s)", rc, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "missing verified SLSA provenance attestation(s) for: "+ociDigest) {
+			t.Fatalf("expected stderr to report missing OCI digest %s, got: %s", ociDigest, stderr.String())
+		}
+		if _, err := os.Stat(outPath); !os.IsNotExist(err) {
+			t.Fatalf("handoff JSON must not be written when OCI receipt is missing")
+		}
+	})
 }
 
 func TestParseGitHubRunInvocationURIAndValidateM4HandoffConfig(t *testing.T) {
