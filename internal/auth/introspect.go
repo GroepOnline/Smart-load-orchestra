@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -181,23 +182,19 @@ func (i *Introspector) buildRequest(ctx context.Context, token string) (*http.Re
 	return req, nil
 }
 
-type introspectionConfirmation struct {
-	JKT *string `json:"jkt"`
-}
-
 // introspectionResponse mirrors the RFC 7662 response members this plane
 // consumes. Unknown members are ignored.
 type introspectionResponse struct {
-	Active   bool                       `json:"active"`
-	Sub      string                     `json:"sub"`
-	Scope    string                     `json:"scope"`
-	ClientID string                     `json:"client_id"`
-	Username string                     `json:"username"`
-	JTI      string                     `json:"jti"`
-	SID      string                     `json:"sid"`
-	Exp      int64                      `json:"exp"`
-	Aud      any                        `json:"aud"`
-	Cnf      *introspectionConfirmation `json:"cnf"`
+	Active   bool            `json:"active"`
+	Sub      string          `json:"sub"`
+	Scope    string          `json:"scope"`
+	ClientID string          `json:"client_id"`
+	Username string          `json:"username"`
+	JTI      string          `json:"jti"`
+	SID      string          `json:"sid"`
+	Exp      int64           `json:"exp"`
+	Aud      any             `json:"aud"`
+	Cnf      json.RawMessage `json:"cnf"`
 }
 
 // Introspect asks the endpoint whether token is active. Transport errors,
@@ -278,15 +275,15 @@ func (i *Introspector) principalFromIntrospection(parsed introspectionResponse, 
 	}, nil
 }
 
-func introspectionConfirmationJKT(cnf *introspectionConfirmation) (string, error) {
-	if cnf == nil || cnf.JKT == nil {
+func introspectionConfirmationJKT(raw json.RawMessage) (string, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return "", nil
 	}
-	trimmed := strings.TrimSpace(*cnf.JKT)
-	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
-		return "", fmt.Errorf("%w: invalid introspection cnf.jkt claim", ErrToken)
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return "", fmt.Errorf("%w: malformed introspection cnf claim", ErrToken)
 	}
-	return trimmed, nil
+	return parseConfirmationClaim(decoded)
 }
 
 func (i *Introspector) isRevoked(extraDenylist *RevocationDenylist, subject, jti, sid string) bool {

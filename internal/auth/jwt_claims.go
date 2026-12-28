@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/lestrrat-go/jwx/v4/jwt"
 )
@@ -33,28 +34,39 @@ func tokenScopes(tok jwt.Token) []string {
 }
 
 // tokenConfirmationJKT extracts the RFC 7800/9449 cnf.jkt JWK thumbprint claim
-// when present. Malformed or explicitly null cnf structures and non-string,
-// null, or empty jkt values fail closed with ErrToken.
+// when present. Omitted cnf stays unbound; any present cnf that is not a
+// single valid jkt member fails closed with ErrToken.
 func tokenConfirmationJKT(tok jwt.Token) (string, error) {
 	raw, ok := tok.Field("cnf")
 	if !ok {
 		return "", nil
 	}
+	return parseConfirmationClaim(raw)
+}
+
+// parseConfirmationClaim enforces fail-closed RFC 7800/8705/9449 confirmation
+// claim parsing for a present cnf value. Only a JSON object containing a
+// single non-empty, whitespace-free string "jkt" member is accepted; null,
+// non-objects, empty objects, invalid jkt values, and unsupported confirmation
+// methods (such as x5t#S256, jwk, jwe, kid, jku) fail closed with ErrToken.
+func parseConfirmationClaim(raw any) (string, error) {
 	cnf, ok := raw.(map[string]any)
-	if !ok {
+	if !ok || cnf == nil {
 		return "", fmt.Errorf("%w: malformed cnf claim", ErrToken)
 	}
+	if len(cnf) == 0 {
+		return "", fmt.Errorf("%w: empty cnf claim", ErrToken)
+	}
 	rawJKT, hasJKT := cnf["jkt"]
-	if !hasJKT {
-		return "", nil
+	if !hasJKT || len(cnf) != 1 {
+		return "", fmt.Errorf("%w: unsupported cnf confirmation method", ErrToken)
 	}
 	jkt, ok := rawJKT.(string)
 	if !ok {
 		return "", fmt.Errorf("%w: malformed cnf.jkt claim", ErrToken)
 	}
-	trimmed := strings.TrimSpace(jkt)
-	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+	if jkt == "" || strings.IndexFunc(jkt, unicode.IsSpace) >= 0 {
 		return "", fmt.Errorf("%w: invalid cnf.jkt claim", ErrToken)
 	}
-	return trimmed, nil
+	return jkt, nil
 }

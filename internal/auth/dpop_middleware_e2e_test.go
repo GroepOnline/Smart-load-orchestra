@@ -426,3 +426,67 @@ func TestDoWithAuthRetryEndToEndAcrossPlanes(t *testing.T) {
 		})
 	}
 }
+
+func TestMiddlewareRejectsMalformedAndUnsupportedCNFClaimsAcrossPlanes(t *testing.T) {
+	jwks := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
+	verifier := newTestVerifier(t, newSource(t, jwks.URL))
+	dpopV, _ := NewDPoPVerifier(DPoPVerifierConfig{ClockSkew: time.Minute, Now: func() time.Time { return testNow }})
+
+	var introCNF string
+	var introDown atomic.Bool
+	introSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if introDown.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"active":true,"sub":"sys_01JTEST","scope":"control:read","aud":["` + testAudience + `"],"cnf":` + introCNF + `}`))
+	}))
+	t.Cleanup(introSrv.Close)
+	introspector, _ := NewIntrospector(IntrospectorConfig{
+		URL: introSrv.URL, Client: agentClient(t), Timeout: 2 * time.Second, MaxBodyBytes: 1 << 20,
+		Audience: testAudience, Now: func() time.Time { return testNow },
+	})
+	controlAuth, _ := NewIntrospectingAuthenticator(introspector, verifier, WithDPoPVerifier(dpopV))
+	telemetryAuth, _ := NewIntrospectingAuthenticator(introspector, verifier, WithDPoPVerifier(dpopV))
+	nodeAuth, _ := NewNodeAuthenticator(verifier, PathValueSubject("sysId"))
+	nodeAuth.DPoP = dpopV
+
+	mux := http.NewServeMux()
+	forbid := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("handler must not execute for malformed or unsupported cnf")
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.Handle("POST /v1/control/pools", RequireAuthentication(controlAuth, forbid))
+	mux.Handle("GET /v1/control/pools", RequireAuthentication(controlAuth, forbid))
+	mux.Handle("POST /v1/node/{sysId}/heartbeat", RequireAuthentication(nodeAuth, forbid))
+	mux.Handle("GET /v1/telemetry/events", RequireAuthentication(telemetryAuth, forbid))
+
+	for _, cnfRaw := range []string{`null`, `{}`, `{"x5t#S256":"abc"}`, `{"jkt":"abc","x5t#S256":"def"}`} {
+		introCNF = cnfRaw
+		payload := []byte(`{"sub":"sys_01JTEST","iss":"` + testIssuer + `","aud":["` + testAudience + `"],"iat":` +
+			jsonNumber(testNow.Add(-time.Second).Unix()) + `,"exp":` + jsonNumber(testNow.Add(5*time.Minute).Unix()) + `,"cnf":` + cnfRaw + `}`)
+		signed, err := jws.Sign(payload, jws.WithKey(jwa.EdDSA(), testSigner, jws.WithProtectedHeaders(protectedKID(t, testKID))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name, method, path string
+			down               bool
+		}{
+			{"control-introspect", http.MethodPost, "/v1/control/pools", false},
+			{"control-local-fallback", http.MethodGet, "/v1/control/pools", true},
+			{"node-local-jwt", http.MethodPost, "/v1/node/sys_01JTEST/heartbeat", false},
+			{"telemetry-introspect", http.MethodGet, "/v1/telemetry/events", false},
+		} {
+			introDown.Store(tc.down)
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer "+string(signed))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized || !slices.Contains(rec.Header().Values("WWW-Authenticate"), `Bearer error="invalid_token"`) {
+				t.Fatalf("%s cnf=%s: status=%d hdr=%v; want 401 Bearer invalid_token", tc.name, cnfRaw, rec.Code, rec.Header().Values("WWW-Authenticate"))
+			}
+		}
+	}
+}
