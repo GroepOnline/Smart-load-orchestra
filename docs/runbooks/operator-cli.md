@@ -41,6 +41,8 @@ chef-cli health
 chef-cli ready
 chef-cli overview
 chef-cli overview --json
+chef-cli events
+chef-cli events --all
 chef-cli events --limit 20
 chef-cli events --follow --json
 chef-cli job list --state queued
@@ -68,6 +70,8 @@ chef-cli enrollment reject <enrollment-id> --if-match rev-<revision>
 chef-cli system approve <system-id> --if-match rev-<revision>
 chef-cli system reject <system-id> --if-match rev-<revision>
 ```
+
+One-shot `chef-cli events` returns a single server page by default (pass `--all` to follow `next_cursor` across all matching pages, or `--limit <n>` to cap results; `--all` cannot be combined with `--follow` or `--limit`). In default table mode, whenever `next_cursor` is non-empty, a single-line continuation hint is written to `stderr` so `stdout` stays clean for pipes (`--json` emits `telemetryEventsPage` with `next_cursor`). `chef-cli events --follow` streams live SSE events with fixed-width columns (`CREATED_AT`, `ID`, `TYPE`, `SHARD`, `JOB_ID`) or NDJSON (`--json`) on `stdout` and writes redacted reconnect notices (retry count, max retries, backoff delay, cursor, and reason) to `stderr` before each backoff sleep. Transient HTTP `408`, `429`, and retryable `5xx` errors (excluding `501` and `505`) plus transport drops are retried with bounded backoff across `events`, `logs`, and `artifacts`.
 
 One-shot `chef-cli logs <attempt-id>` and `chef-cli logs <attempt-id> --all` emit JSON (with `--all` following `next_cursor` to return one consolidated JSON document). `chef-cli logs <attempt-id> --follow` streams plain-text log lines by default; pass `--json` (`--follow --json`) to stream newline-delimited JSON (JSONL) records containing `offset` and `message`. `--all` and `--follow` cannot be combined.
 

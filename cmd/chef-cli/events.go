@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -51,8 +50,10 @@ type eventsRequest struct {
 	jobID           string
 	limit           int
 	hasLimit        bool
+	all             bool
 	follow          bool
 	asJSON          bool
+	retryDelay      time.Duration
 }
 
 func eventsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
@@ -64,9 +65,9 @@ func eventsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr i
 		return err
 	}
 	if req.follow {
-		return followEvents(ctx, req, stdout)
+		return followEvents(ctx, req, stdout, stderr)
 	}
-	return listEventsOnce(ctx, req, stdout)
+	return listEventsOnce(ctx, req, stdout, stderr)
 }
 
 func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) {
@@ -74,7 +75,8 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 	fs := pflag.NewFlagSet("events", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
-	limit := fs.Int("limit", 0, "maximum number of matching events to return (must be > 0)")
+	limit := fs.Int("limit", 0, "maximum number of matching events to return (must be > 0; cannot be combined with --all)")
+	all := fs.Bool("all", false, "follow next_cursor to fetch all matching event pages (cannot be combined with --follow or --limit)")
 	cursor := fs.String("cursor", "", "exclusive event cursor to start after")
 	eventType := fs.String("type", "", "filter events by exact event type")
 	jobID := fs.String("job-id", "", "filter events by exact data.job_id")
@@ -88,6 +90,12 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 	}
 	if fs.NArg() != 0 {
 		return zero, fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+	if *all && *follow {
+		return zero, fmt.Errorf("--all and --follow cannot be combined")
+	}
+	if *all && fs.Changed("limit") {
+		return zero, fmt.Errorf("--all and --limit cannot be combined")
 	}
 	var hasLimit bool
 	if fs.Changed("limit") {
@@ -108,8 +116,10 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 		jobID:           strings.TrimSpace(*jobID),
 		limit:           *limit,
 		hasLimit:        hasLimit,
+		all:             *all,
 		follow:          *follow,
 		asJSON:          *asJSON,
+		retryDelay:      defaultEventsRetryDelay,
 	}, nil
 }
 
@@ -133,12 +143,16 @@ func eventsQueryPath(basePath, cursor, eventType, jobID string, limit int) strin
 	return basePath + "?" + q.Encode()
 }
 
-func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) error {
+func listEventsOnce(ctx context.Context, req eventsRequest, stdout, stderr io.Writer) error {
 	matched := make([]telemetryEvent, 0)
 	cursor := req.cursor
 	seen := map[string]bool{}
 	if cursor != "" {
 		seen[cursor] = true
+	}
+	retryDelay := req.retryDelay
+	if retryDelay <= 0 {
+		retryDelay = defaultEventsRetryDelay
 	}
 	var (
 		nextCursor     string
@@ -147,7 +161,9 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 	)
 	for {
 		pageLimit := boundedEventPageLimit(req, len(matched), serverMaxLimit, omitLimit)
-		page, err := fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor, req.eventType, req.jobID, pageLimit)
+		page, err := callWithFollowRetry(ctx, retryDelay, func() (telemetryEventsPage, error) {
+			return fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor, req.eventType, req.jobID, pageLimit)
+		})
 		if err != nil {
 			if nextMax, adapted := adaptEventRequestLimit(err, pageLimit); adapted {
 				if nextMax > 0 {
@@ -161,7 +177,7 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 		}
 		var reachedLimit bool
 		matched, nextCursor, reachedLimit = appendFilteredEvents(matched, page, req)
-		if reachedLimit || page.NextCursor == "" || seen[page.NextCursor] {
+		if (!req.hasLimit && !req.all) || reachedLimit || page.NextCursor == "" || seen[page.NextCursor] {
 			break
 		}
 		seen[page.NextCursor] = true
@@ -173,7 +189,11 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout io.Writer) er
 			NextCursor: nextCursor,
 		})
 	}
-	return writeEventsTable(stdout, matched)
+	if err := writeEventsTable(stdout, matched); err != nil {
+		return err
+	}
+	writeEventsCursorHint(stderr, nextCursor)
+	return nil
 }
 
 func appendFilteredEvents(dst []telemetryEvent, page telemetryEventsPage, req eventsRequest) ([]telemetryEvent, string, bool) {
@@ -242,33 +262,6 @@ func eventJobID(ev telemetryEvent) string {
 	return fmt.Sprint(raw)
 }
 
-func writeEventsTable(w io.Writer, items []telemetryEvent) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if err := writeEventTableHeader(tw); err != nil {
-		return err
-	}
-	for _, ev := range items {
-		if err := writeEventTableRow(tw, ev); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
-}
-
-func writeEventTableHeader(w io.Writer) error {
-	_, err := fmt.Fprintln(w, "CREATED_AT\tID\tTYPE\tSHARD\tJOB_ID")
-	return err
-}
-
-func writeEventTableRow(w io.Writer, ev telemetryEvent) error {
-	jobID := eventJobID(ev)
-	if jobID == "" {
-		jobID = "-"
-	}
-	_, err := fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", ev.CreatedAt, ev.ID, ev.Type, ev.Shard, jobID)
-	return err
-}
-
 type eventStreamState struct {
 	cursor         string
 	retryDelay     time.Duration
@@ -276,16 +269,16 @@ type eventStreamState struct {
 	serverMaxLimit int
 	omitLimit      bool
 	headerWrote    bool
-	tw             *tabwriter.Writer
 }
 
-func followEvents(ctx context.Context, req eventsRequest, stdout io.Writer) error {
+func followEvents(ctx context.Context, req eventsRequest, stdout, stderr io.Writer) error {
+	retryDelay := req.retryDelay
+	if retryDelay <= 0 {
+		retryDelay = defaultEventsRetryDelay
+	}
 	state := &eventStreamState{
 		cursor:     req.cursor,
-		retryDelay: defaultEventsRetryDelay,
-	}
-	if !req.asJSON {
-		state.tw = tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+		retryDelay: retryDelay,
 	}
 	consecutive := 0
 	for {
@@ -309,7 +302,9 @@ func followEvents(ctx context.Context, req eventsRequest, stdout io.Writer) erro
 			}
 			return fmt.Errorf("event stream closed unexpectedly after %d retries", maxFollowRetries)
 		}
-		if !sleepWithContext(ctx, followBackoff(state.retryDelay, consecutive)) {
+		delay := followBackoff(state.retryDelay, consecutive)
+		writeFollowReconnectNotice(stderr, consecutive, maxFollowRetries, delay, state.cursor, err)
+		if !sleepWithContext(ctx, delay) {
 			return nil
 		}
 	}
@@ -464,13 +459,10 @@ func emitStreamEvent(ev telemetryEvent, req eventsRequest, state *eventStreamSta
 		return writeJSONLine(stdout, ev)
 	}
 	if !state.headerWrote {
-		if err := writeEventTableHeader(state.tw); err != nil {
+		if err := writeStreamEventHeader(stdout); err != nil {
 			return err
 		}
 		state.headerWrote = true
 	}
-	if err := writeEventTableRow(state.tw, ev); err != nil {
-		return err
-	}
-	return state.tw.Flush()
+	return writeStreamEventRow(stdout, ev)
 }
