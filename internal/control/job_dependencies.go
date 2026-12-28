@@ -249,7 +249,7 @@ func (s *Service) cancelFailedDependentJob(ctx context.Context, job domain.Job, 
 	if err := s.emitDependencyFailedEvent(ctx, job, eval); err != nil {
 		return domain.Job{}, err
 	}
-	if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, true); err != nil {
+	if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
 		return domain.Job{}, translateError(err)
 	}
 	return cancelled, nil
@@ -347,7 +347,11 @@ func (s *Service) reconcileWaitingDependentPage(ctx context.Context, ids []strin
 		}
 		job := jobs[i]
 		if job == nil || len(job.DependsOn) == 0 || (job.State != domain.JobQueued && job.State != domain.JobCancelled) {
-			if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, id, false); err != nil {
+			var upstreamIDs []string
+			if job != nil {
+				upstreamIDs = jobDependencyUpstreamIDs(job.DependsOn)
+			}
+			if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, id, upstreamIDs, false); err != nil {
 				*reconcileErrors = append(*reconcileErrors, fmt.Errorf("control: prune stale waiting job %q: %w", id, translateError(err)))
 			}
 			continue
@@ -397,7 +401,7 @@ func (s *Service) reconcileOneWaitingDependentJob(ctx context.Context, job domai
 			return false, err
 		}
 		if shouldPrune {
-			if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, true); err != nil {
+			if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
 				return dispatched, translateError(err)
 			}
 		}
@@ -416,12 +420,12 @@ func (s *Service) reconcileCancelledWaitingDependentJob(ctx context.Context, job
 		if err := s.emitDependencyFailedEvent(ctx, job, eval); err != nil {
 			return false, err
 		}
-		if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, true); err != nil {
+		if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
 			return false, translateError(err)
 		}
 		return true, nil
 	}
-	if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, false); err != nil {
+	if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), false); err != nil {
 		return false, translateError(err)
 	}
 	return false, nil

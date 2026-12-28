@@ -29,27 +29,22 @@ func (m *memStore) RegisterJobDependencies(_ context.Context, jobID string, upst
 	if m.jobDepsDownstream == nil {
 		m.jobDepsDownstream = make(map[string]map[string]struct{})
 	}
+	if job.State != domain.JobQueued {
+		return nil
+	}
 	for _, upID := range upstreamJobIDs {
 		if m.jobDepsDownstream[upID] == nil {
 			m.jobDepsDownstream[upID] = make(map[string]struct{})
 		}
 		m.jobDepsDownstream[upID][jobID] = struct{}{}
 	}
-	if job.State == domain.JobQueued {
-		m.jobDepsWaiting[jobID] = struct{}{}
-	}
+	m.jobDepsWaiting[jobID] = struct{}{}
 	return nil
 }
 
-func (m *memStore) PruneWaitingDependentJob(_ context.Context, jobID string, force bool) (bool, error) {
+func (m *memStore) PruneWaitingDependentJob(_ context.Context, jobID string, upstreamJobIDs []string, force bool) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.jobDepsWaiting == nil {
-		return false, nil
-	}
-	if _, exists := m.jobDepsWaiting[jobID]; !exists {
-		return false, nil
-	}
 	if !force {
 		if ent, ok := m.entities[domain.KindJob][jobID]; ok {
 			var job domain.Job
@@ -57,6 +52,20 @@ func (m *memStore) PruneWaitingDependentJob(_ context.Context, jobID string, for
 				return false, nil
 			}
 		}
+	}
+	for _, upID := range upstreamJobIDs {
+		if set := m.jobDepsDownstream[upID]; set != nil {
+			delete(set, jobID)
+			if len(set) == 0 {
+				delete(m.jobDepsDownstream, upID)
+			}
+		}
+	}
+	if m.jobDepsWaiting == nil {
+		return false, nil
+	}
+	if _, exists := m.jobDepsWaiting[jobID]; !exists {
+		return false, nil
 	}
 	delete(m.jobDepsWaiting, jobID)
 	return true, nil

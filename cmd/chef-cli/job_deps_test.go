@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -104,9 +105,29 @@ func TestJobDepsInspectionCommand(t *testing.T) {
 		},
 	}
 
+	listCalls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/control/jobs" {
-			page := cliJobListPage{Items: []cliJobRecord{jobs[up1], jobs[up2], jobs[mid], jobs[down]}}
+			listCalls++
+			if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
+				n, err := strconv.Atoi(rawLimit)
+				if err != nil || n < 1 || n > 100 {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"code":"ERR_BAD_REQUEST","message":"limit must be between 1 and 100"}}`))
+					return
+				}
+			}
+			var page cliJobListPage
+			if r.URL.Query().Get("cursor") == "" {
+				page = cliJobListPage{
+					Items:      []cliJobRecord{jobs[up1], jobs[up2]},
+					NextCursor: up2,
+				}
+			} else {
+				page = cliJobListPage{
+					Items: []cliJobRecord{jobs[mid], jobs[down]},
+				}
+			}
 			_ = json.NewEncoder(w).Encode(page)
 			return
 		}
@@ -124,6 +145,9 @@ func TestJobDepsInspectionCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if err := run([]string{"job", "deps", mid, "--endpoint", srv.URL}, strings.NewReader(""), &stdout, &stderr); err != nil {
 		t.Fatalf("job deps text err=%v stderr=%s", err, stderr.String())
+	}
+	if listCalls != 2 {
+		t.Fatalf("expected 2 paginated list calls, got %d", listCalls)
 	}
 	out := stdout.String()
 	for _, want := range []string{mid, up1, "status=satisfied", up2, "status=satisfied (allow_failure)", down} {

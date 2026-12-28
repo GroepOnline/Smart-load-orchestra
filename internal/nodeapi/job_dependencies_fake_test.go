@@ -34,18 +34,18 @@ func mirrorControlJobDepsRegister(f *fakeServer, keys, args []string) (any, *rep
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	if decoded.State != "queued" {
+		return int64(0), nil
+	}
 	for i := 3; i < len(keys); i++ {
 		f.zset(keys[i])[jobID] = 0
 	}
-	if decoded.State == "queued" {
-		f.zset(keys[2])[jobID] = 0
-		return int64(1), nil
-	}
-	return int64(0), nil
+	f.zset(keys[2])[jobID] = 0
+	return int64(1), nil
 }
 
 func mirrorControlJobDepsPrune(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 3 || len(args) != 2 {
+	if len(keys) < 3 || len(keys) > 35 || len(args) != 2 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	jobID, force := args[0], args[1]
@@ -56,7 +56,18 @@ func mirrorControlJobDepsPrune(f *fakeServer, keys, args []string) (any, *replyE
 	if !ok || keys[1] != base+":ent:"+jobID || keys[2] != base+":idx:deps_waiting" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	downPrefix := base + ":dep:down:"
+	for i := 3; i < len(keys); i++ {
+		if !strings.HasPrefix(keys[i], downPrefix) || len(keys[i]) <= len(downPrefix) {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
 	remove := func() int64 {
+		for i := 3; i < len(keys); i++ {
+			if z := f.zsets[keys[i]]; z != nil {
+				delete(z, jobID)
+			}
+		}
 		z := f.zsets[keys[2]]
 		if z == nil {
 			return 0

@@ -82,9 +82,13 @@ func TestJobDependencyRegisterScanListPrune(t *testing.T) {
 	if err := env.entities.RegisterJobDependencies(ctx, child2, []string{up1}); err != nil {
 		t.Fatalf("RegisterJobDependencies(child2): %v", err)
 	}
-	// Terminal job records downstream edge but does not enqueue in idx:deps_waiting.
+	// Terminal job does not enqueue in idx:deps_waiting or write reverse edges.
 	if err := env.entities.RegisterJobDependencies(ctx, doneJob, []string{up2}); err != nil {
 		t.Fatalf("RegisterJobDependencies(doneJob): %v", err)
+	}
+	up2Down, _, err := env.entities.ListDependentJobIDs(ctx, up2, "", 10)
+	if err != nil || len(up2Down) != 1 || up2Down[0] != child1 {
+		t.Fatalf("up2 downstream = (%v, %v), want [%s] (no terminal doneJob)", up2Down, err, child1)
 	}
 
 	// ScanWaitingDependentJobIDs with cursor pagination.
@@ -107,29 +111,33 @@ func TestJobDependencyRegisterScanListPrune(t *testing.T) {
 		t.Fatalf("down2 = (%v, %q, %v)", down2, nextD2, err)
 	}
 
-	// Non-forced prune retains still-queued job.
-	pruned, err := env.entities.PruneWaitingDependentJob(ctx, child1, false)
+	// Non-forced prune retains still-queued job and its reverse edges.
+	pruned, err := env.entities.PruneWaitingDependentJob(ctx, child1, []string{up1, up2}, false)
 	if err != nil || pruned {
 		t.Fatalf("non-forced prune of queued child1 = (%v, %v), want (false, nil)", pruned, err)
 	}
 
-	// Forced prune removes queued job (used immediately after dispatch).
-	pruned, err = env.entities.PruneWaitingDependentJob(ctx, child1, true)
+	// Forced prune removes queued job and its reverse edges (used immediately after dispatch).
+	pruned, err = env.entities.PruneWaitingDependentJob(ctx, child1, []string{up1, up2}, true)
 	if err != nil || !pruned {
 		t.Fatalf("forced prune of child1 = (%v, %v), want (true, nil)", pruned, err)
 	}
 	// Repeated forced prune returns false.
-	pruned, err = env.entities.PruneWaitingDependentJob(ctx, child1, true)
+	pruned, err = env.entities.PruneWaitingDependentJob(ctx, child1, []string{up1, up2}, true)
 	if err != nil || pruned {
 		t.Fatalf("second forced prune of child1 = (%v, %v), want (false, nil)", pruned, err)
 	}
+	up2Down, _, err = env.entities.ListDependentJobIDs(ctx, up2, "", 10)
+	if err != nil || len(up2Down) != 0 {
+		t.Fatalf("up2 downstream after child1 prune = (%v, %v), want empty", up2Down, err)
+	}
 
-	// Transition child2 to cancelled, then non-forced prune removes it.
+	// Transition child2 to cancelled, then non-forced prune removes it and its reverse edge.
 	rawCancelled, _ := json.Marshal(map[string]any{"id": child2, "tenant_id": "t1", "state": "cancelled"})
 	if _, err := env.entities.Save(ctx, domain.KindJob, rawCancelled, 1); err != nil {
 		t.Fatalf("save child2 cancelled: %v", err)
 	}
-	pruned, err = env.entities.PruneWaitingDependentJob(ctx, child2, false)
+	pruned, err = env.entities.PruneWaitingDependentJob(ctx, child2, []string{up1}, false)
 	if err != nil || !pruned {
 		t.Fatalf("non-forced prune of cancelled child2 = (%v, %v), want (true, nil)", pruned, err)
 	}
@@ -137,6 +145,10 @@ func TestJobDependencyRegisterScanListPrune(t *testing.T) {
 	remaining, _, err := env.entities.ScanWaitingDependentJobIDs(ctx, "", 10)
 	if err != nil || len(remaining) != 0 {
 		t.Fatalf("remaining waiting = (%v, %v), want empty", remaining, err)
+	}
+	up1Down, _, err := env.entities.ListDependentJobIDs(ctx, up1, "", 10)
+	if err != nil || len(up1Down) != 0 {
+		t.Fatalf("up1 downstream after all prunes = (%v, %v), want empty", up1Down, err)
 	}
 
 	// Input validation checks.

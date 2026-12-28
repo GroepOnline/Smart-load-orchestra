@@ -220,7 +220,7 @@ func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID string, job d
 			return err
 		}
 		if len(job.DependsOn) > 0 && s.dispatchAllowedByPolicy(job, policy) {
-			if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, true); err != nil {
+			if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
 				return translateError(err)
 			}
 		}

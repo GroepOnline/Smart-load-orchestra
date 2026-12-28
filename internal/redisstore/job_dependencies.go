@@ -62,9 +62,13 @@ func (s *EntityStore) RegisterJobDependencies(ctx context.Context, jobID string,
 }
 
 // PruneWaitingDependentJob atomically removes jobID from
-// {tenant:ctl-job}:idx:deps_waiting when force is true or when the live job is
-// missing or no longer queued.
-func (s *EntityStore) PruneWaitingDependentJob(ctx context.Context, jobID string, force bool) (bool, error) {
+// {tenant:ctl-job}:idx:deps_waiting and any supplied upstream reverse-index
+// keys ({tenant:ctl-job}:dep:down:<upstream_id>) when force is true or when the
+// live job is missing or no longer queued.
+func (s *EntityStore) PruneWaitingDependentJob(ctx context.Context, jobID string, upstreamJobIDs []string, force bool) (bool, error) {
+	if len(upstreamJobIDs) > domain.MaxJobDependencies {
+		return false, fmt.Errorf("%w: too many upstream dependencies (%d)", ErrBadInput, len(upstreamJobIDs))
+	}
 	idxKey, err := EntityIndexKey(domain.KindJob)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -73,11 +77,27 @@ func (s *EntityStore) PruneWaitingDependentJob(ctx context.Context, jobID string
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
+	keys := []string{idxKey, entKey, JobDepsWaitingIndexKey()}
+	seen := make(map[string]struct{}, len(upstreamJobIDs))
+	for _, upstreamID := range upstreamJobIDs {
+		if upstreamID == "" || upstreamID == jobID {
+			return false, fmt.Errorf("%w: invalid upstream dependency %q", ErrBadInput, upstreamID)
+		}
+		if _, dup := seen[upstreamID]; dup {
+			continue
+		}
+		seen[upstreamID] = struct{}{}
+		downKey, err := JobDepsDownstreamKey(upstreamID)
+		if err != nil {
+			return false, fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		keys = append(keys, downKey)
+	}
 	forceArg := "0"
 	if force {
 		forceArg = "1"
 	}
-	reply, err := s.pin.Run(ctx, ControlJobDepsPrune, []string{idxKey, entKey, JobDepsWaitingIndexKey()}, []any{jobID, forceArg}, s.writePin)
+	reply, err := s.pin.Run(ctx, ControlJobDepsPrune, keys, []any{jobID, forceArg}, s.writePin)
 	if err != nil {
 		return false, translateControl(err)
 	}

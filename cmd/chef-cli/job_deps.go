@@ -301,11 +301,13 @@ func fetchDownstreamDependents(ctx context.Context, ep, tenantID, targetJobID st
 		if tenantID != "" {
 			q.Set("tenant_id", tenantID)
 		}
-		q.Set("limit", "200")
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		}
-		path := "/v1/control/jobs?" + q.Encode()
+		path := "/v1/control/jobs"
+		if encoded := q.Encode(); encoded != "" {
+			path += "?" + encoded
+		}
 		res, err := apiDo(ctx, http.MethodGet, ep+path, nil, nil, false)
 		if err != nil {
 			return nil, err

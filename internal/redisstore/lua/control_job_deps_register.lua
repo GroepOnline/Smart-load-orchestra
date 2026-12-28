@@ -39,11 +39,11 @@ if not ok or type(decoded) ~= 'table' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
+if decoded.state ~= 'queued' then
+  return 0
+end
 for i = 4, #KEYS do
   redis.call('ZADD', KEYS[i], 0, job_id)
 end
-if decoded.state == 'queued' then
-  redis.call('ZADD', KEYS[3], 0, job_id)
-  return 1
-end
-return 0
+redis.call('ZADD', KEYS[3], 0, job_id)
+return 1
