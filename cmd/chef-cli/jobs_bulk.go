@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -87,9 +88,9 @@ func runJobAction(ctx context.Context, action string, args []string, stdout, std
 		return err
 	}
 	if hasBulkJobFlags(action, fs) {
-		return runBulkJobAction(ctx, action, fs, flags, stdout)
+		return runBulkJobAction(ctx, action, fs, flags, stdout, stderr)
 	}
-	return runSingleJobAction(ctx, action, fs, flags, stdout)
+	return runSingleJobAction(ctx, action, fs, flags, stdout, stderr)
 }
 
 func hasBulkJobFlags(action string, fs *pflag.FlagSet) bool {
@@ -101,7 +102,7 @@ func hasBulkJobFlags(action string, fs *pflag.FlagSet) bool {
 	return fs.Changed("pool-id") && (action != "retry" || fs.NArg() != 1)
 }
 
-func runSingleJobAction(ctx context.Context, action string, fs *pflag.FlagSet, flags jobActionFlags, stdout io.Writer) error {
+func runSingleJobAction(ctx context.Context, action string, fs *pflag.FlagSet, flags jobActionFlags, stdout, stderr io.Writer) error {
 	if fs.NArg() != 1 {
 		return fmt.Errorf("job %s requires exactly one job id", action)
 	}
@@ -131,16 +132,17 @@ func runSingleJobAction(ctx context.Context, action string, fs *pflag.FlagSet, f
 		return err
 	}
 	return executeJobActionHTTP(ctx, jobActionRequest{
+		action:         action,
 		endpoint:       ep,
 		path:           path,
 		rawurl:         rawurl,
 		idempotencyKey: key,
 		generatedKey:   !explicitKey,
 		dryRun:         *flags.dryRun,
-	}, reqBody, stdout)
+	}, reqBody, stdout, stderr)
 }
 
-func runBulkJobAction(ctx context.Context, action string, fs *pflag.FlagSet, flags jobActionFlags, stdout io.Writer) error {
+func runBulkJobAction(ctx context.Context, action string, fs *pflag.FlagSet, flags jobActionFlags, stdout, stderr io.Writer) error {
 	if fs.NArg() != 0 {
 		return fmt.Errorf("job %s cannot combine positional job id with bulk flags", action)
 	}
@@ -170,13 +172,15 @@ func runBulkJobAction(ctx context.Context, action string, fs *pflag.FlagSet, fla
 		return err
 	}
 	return executeJobActionHTTP(ctx, jobActionRequest{
+		action:         action,
+		bulk:           true,
 		endpoint:       ep,
 		path:           path,
 		rawurl:         rawurl,
 		idempotencyKey: key,
 		generatedKey:   !explicitKey,
 		dryRun:         *flags.dryRun,
-	}, bodyBytes, stdout)
+	}, bodyBytes, stdout, stderr)
 }
 
 func buildBulkJobPayload(action string, fs *pflag.FlagSet, flags jobActionFlags) (cliBulkJobRequest, error) {
@@ -329,27 +333,139 @@ func resolveBulkIdempotencyKey(action string, payload []byte, dryRun bool, raw s
 	return fmt.Sprintf("cli-bulk-%s-%s", action, hex.EncodeToString(buf[:])), nil
 }
 
-func executeJobActionHTTP(ctx context.Context, req jobActionRequest, payload []byte, stdout io.Writer) error {
+type cliBulkJobActionReport struct {
+	Action          *string            `json:"action"`
+	DryRun          *bool              `json:"dry_run"`
+	Requested       *int               `json:"requested"`
+	Matched         *int               `json:"matched"`
+	Succeeded       *int               `json:"succeeded"`
+	AlreadyInactive *int               `json:"already_inactive"`
+	Skipped         *int               `json:"skipped"`
+	Failed          *int               `json:"failed"`
+	Truncated       *bool              `json:"truncated"`
+	NextCursor      string             `json:"next_cursor,omitempty"`
+	Results         *[]json.RawMessage `json:"results"`
+}
+
+func executeJobActionHTTP(ctx context.Context, req jobActionRequest, payload []byte, stdout, stderr io.Writer) error {
 	hdr := http.Header{"Idempotency-Key": {req.idempotencyKey}}
 	if len(payload) > 0 {
 		hdr.Set("Content-Type", "application/json")
 	}
 	res, err := apiDo(ctx, http.MethodPost, req.rawurl, payload, hdr, req.dryRun)
 	if err != nil {
-		if req.generatedKey {
-			return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, req.idempotencyKey)
-		}
-		return err
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
 	}
 	body, err := readBody(res)
 	if err != nil {
-		if req.generatedKey {
-			return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, req.idempotencyKey)
-		}
-		return err
+		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodPost, req.path, res, body)
+		return withGeneratedKeyHint(responseError(http.MethodPost, req.path, res, body), req.idempotencyKey, req.generatedKey, req.dryRun)
 	}
-	return writeBody(stdout, body)
+	if err := writeBody(stdout, body); err != nil {
+		return withCommittedWriteKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
+	}
+	if !req.bulk {
+		return nil
+	}
+	return checkBulkJobActionReport(req, body, stderr)
+}
+
+func checkBulkJobActionReport(req jobActionRequest, body []byte, stderr io.Writer) error {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return withCommittedWriteKeyHint(
+			fmt.Errorf("decode bulk %s report: expected JSON object", req.action),
+			req.idempotencyKey, req.generatedKey, req.dryRun,
+		)
+	}
+	var report cliBulkJobActionReport
+	if err := json.Unmarshal(trimmed, &report); err != nil {
+		return withCommittedWriteKeyHint(
+			fmt.Errorf("decode bulk %s report: %w", req.action, err),
+			req.idempotencyKey, req.generatedKey, req.dryRun,
+		)
+	}
+	if err := validateBulkJobActionReport(req.action, report); err != nil {
+		return withCommittedWriteKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
+	}
+	nextCursor := strings.TrimSpace(report.NextCursor)
+	if *report.Failed > 0 {
+		return formatBulkJobFailureError(req.action, report, nextCursor)
+	}
+	if *report.Truncated {
+		if nextCursor == "" {
+			return withCommittedWriteKeyHint(
+				fmt.Errorf("bulk %s report truncated without a resume cursor", req.action),
+				req.idempotencyKey, req.generatedKey, req.dryRun,
+			)
+		}
+		if stderr != nil {
+			_, _ = fmt.Fprintf(stderr, "chef-cli: bulk %s report truncated; resume with --cursor %s\n", req.action, nextCursor)
+		}
+	}
+	return nil
+}
+
+func validateBulkJobActionReport(action string, report cliBulkJobActionReport) error {
+	for _, f := range []struct {
+		name    string
+		present bool
+	}{
+		{"action", report.Action != nil},
+		{"dry_run", report.DryRun != nil},
+		{"requested", report.Requested != nil},
+		{"matched", report.Matched != nil},
+		{"succeeded", report.Succeeded != nil},
+		{"already_inactive", report.AlreadyInactive != nil},
+		{"skipped", report.Skipped != nil},
+		{"failed", report.Failed != nil},
+		{"truncated", report.Truncated != nil},
+		{"results", report.Results != nil && *report.Results != nil},
+	} {
+		if !f.present {
+			return fmt.Errorf("decode bulk %s report: missing required field %q", action, f.name)
+		}
+	}
+	if *report.Action != action {
+		return fmt.Errorf("decode bulk %s report: unexpected action %q", action, *report.Action)
+	}
+	for _, c := range []struct {
+		name  string
+		value int
+	}{
+		{"requested", *report.Requested},
+		{"matched", *report.Matched},
+		{"succeeded", *report.Succeeded},
+		{"already_inactive", *report.AlreadyInactive},
+		{"skipped", *report.Skipped},
+		{"failed", *report.Failed},
+	} {
+		if c.value < 0 {
+			return fmt.Errorf("decode bulk %s report: invalid negative %s count %d", action, c.name, c.value)
+		}
+	}
+	return nil
+}
+
+func formatBulkJobFailureError(action string, report cliBulkJobActionReport, nextCursor string) error {
+	total := *report.Requested
+	if total == 0 {
+		total = *report.Matched
+	}
+	var msg string
+	if total > 0 {
+		msg = fmt.Sprintf("bulk job %s: %d of %d jobs failed", action, *report.Failed, total)
+	} else {
+		msg = fmt.Sprintf("bulk job %s: %d jobs failed", action, *report.Failed)
+	}
+	if *report.Truncated {
+		if nextCursor != "" {
+			msg += fmt.Sprintf(" (truncated; resume with --cursor %s)", nextCursor)
+		} else {
+			msg += " (truncated without a resume cursor)"
+		}
+	}
+	return errors.New(msg)
 }

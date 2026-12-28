@@ -57,7 +57,9 @@ func jobUsage(w io.Writer) {
   chef-cli job list [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
   chef-cli job attempts <jobId> [--cursor <cursor>] [--endpoint <url>]
   chef-cli job cancel <jobId> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
-  chef-cli job retry <jobId> [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
+  chef-cli job cancel (--ids <id[,id...]> | [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--yes]) [--limit <n>] [--reason <text>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
+  chef-cli job retry <jobId> [--pool-id <id>] [--profile-id <id>] [--priority <n>] [--cpu-millis <n>] [--memory-bytes <n>] [--disk-bytes <n>] [--budget-id <id>] [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
+  chef-cli job retry (--ids <id[,id...]> | [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--yes]) [--limit <n>] [--reason <text>] [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
 `)
 }
 
