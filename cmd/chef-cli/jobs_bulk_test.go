@@ -46,9 +46,13 @@ func TestJobBulkCancelAndRetryCommands(t *testing.T) {
 			body:        decoded,
 		}
 		mu.Unlock()
+		action := "cancel"
+		if strings.HasSuffix(r.URL.Path, "/retry") {
+			action = "retry"
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, `{"action":"cancel","dry_run":true,"requested":2,"matched":2,"succeeded":2,"already_inactive":0,"skipped":0,"failed":0,"truncated":false,"results":[]}`)
+		_, _ = io.WriteString(w, `{"action":"`+action+`","dry_run":true,"requested":2,"matched":2,"succeeded":2,"already_inactive":0,"skipped":0,"failed":0,"truncated":false,"results":[]}`)
 	}))
 	defer server.Close()
 
@@ -296,6 +300,29 @@ func TestJobBulkReportPartialFailureAndSuccessExitCodes(t *testing.T) {
 	if !strings.Contains(errOut, "truncated") || !strings.Contains(errOut, "--cursor job_99") {
 		t.Fatalf("truncated bulk cancel stderr = %q; want resume cursor note", errOut)
 	}
+
+	// Truncated report with failed == 0 and no next_cursor fails non-zero with generated key hint.
+	truncNoCursorPayload := `{"action":"retry","dry_run":false,"requested":2,"matched":2,"succeeded":2,"already_inactive":0,"skipped":0,"failed":0,"truncated":true,"results":[]}`
+	setResp(truncNoCursorPayload)
+	out, _, err = runCLI(t, []string{"job", "retry", "--pool-id", "pool-1", "--yes", "--endpoint", server.URL}, "")
+	if err == nil || !strings.Contains(err.Error(), "truncated without a resume cursor") || !strings.Contains(err.Error(), "retry safely with --idempotency-key cli-bulk-retry-") {
+		t.Fatalf("truncated without cursor err = %v; want error with replay hint", err)
+	}
+	if strings.TrimSpace(out) != truncNoCursorPayload {
+		t.Fatalf("truncated without cursor stdout = %q; want %q", strings.TrimSpace(out), truncNoCursorPayload)
+	}
+
+	// Explicit --ids with nonexistent + failing job IDs uses Requested (4), not Matched (2), as denominator,
+	// and preserves the truncated-without-cursor warning on the failure path.
+	nonexistentPayload := `{"action":"retry","dry_run":false,"requested":4,"matched":2,"succeeded":0,"already_inactive":0,"skipped":0,"failed":4,"truncated":true,"results":[{"job_id":"job_01","status":"failed","error_detail":"conflict"},{"job_id":"job_02","status":"failed","error_detail":"conflict"},{"job_id":"job_missing_1","status":"failed","error_detail":"not found"},{"job_id":"job_missing_2","status":"failed","error_detail":"not found"}]}`
+	setResp(nonexistentPayload)
+	out, _, err = runCLI(t, []string{"job", "retry", "--ids", "job_01,job_02,job_missing_1,job_missing_2", "--endpoint", server.URL}, "")
+	if err == nil || !strings.Contains(err.Error(), "bulk job retry: 4 of 4 jobs failed") || !strings.Contains(err.Error(), "truncated without a resume cursor") {
+		t.Fatalf("explicit --ids nonexistent+failing err = %v; want '4 of 4 jobs failed' and truncated warning", err)
+	}
+	if strings.TrimSpace(out) != nonexistentPayload {
+		t.Fatalf("explicit --ids nonexistent+failing stdout = %q; want %q", strings.TrimSpace(out), nonexistentPayload)
+	}
 }
 
 func TestJobBulkMalformedHTTP200PreservesIdempotencyKeyHint(t *testing.T) {
@@ -321,7 +348,17 @@ func TestJobBulkMalformedHTTP200PreservesIdempotencyKeyHint(t *testing.T) {
 	}))
 	defer server.Close()
 
-	for _, malformed := range []string{`{"failed":`, `null`, `[]`, `{"failed":-1}`} {
+	for _, malformed := range []string{
+		`{"failed":`,
+		`null`,
+		`[]`,
+		`{}`,
+		`{"error":"gateway"}`,
+		`{"action":"retry","dry_run":false,"requested":1,"matched":1,"succeeded":1,"already_inactive":0,"skipped":0,"failed":null,"truncated":false,"results":[]}`,
+		`{"action":"retry","dry_run":false,"requested":1,"matched":1,"succeeded":1,"already_inactive":0,"skipped":0,"failed":0,"truncated":false,"results":null}`,
+		`{"action":"cancel","dry_run":false,"requested":1,"matched":1,"succeeded":1,"already_inactive":0,"skipped":0,"failed":0,"truncated":false,"results":[]}`,
+		`{"action":"retry","dry_run":false,"requested":1,"matched":1,"succeeded":1,"already_inactive":0,"skipped":0,"failed":-1,"truncated":false,"results":[]}`,
+	} {
 		mu.Lock()
 		respBody = malformed
 		mu.Unlock()

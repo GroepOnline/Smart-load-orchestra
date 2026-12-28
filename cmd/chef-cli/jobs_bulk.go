@@ -334,11 +334,17 @@ func resolveBulkIdempotencyKey(action string, payload []byte, dryRun bool, raw s
 }
 
 type cliBulkJobActionReport struct {
-	Requested  int    `json:"requested"`
-	Matched    int    `json:"matched"`
-	Failed     int    `json:"failed"`
-	Truncated  bool   `json:"truncated"`
-	NextCursor string `json:"next_cursor,omitempty"`
+	Action          *string            `json:"action"`
+	DryRun          *bool              `json:"dry_run"`
+	Requested       *int               `json:"requested"`
+	Matched         *int               `json:"matched"`
+	Succeeded       *int               `json:"succeeded"`
+	AlreadyInactive *int               `json:"already_inactive"`
+	Skipped         *int               `json:"skipped"`
+	Failed          *int               `json:"failed"`
+	Truncated       *bool              `json:"truncated"`
+	NextCursor      string             `json:"next_cursor,omitempty"`
+	Results         *[]json.RawMessage `json:"results"`
 }
 
 func executeJobActionHTTP(ctx context.Context, req jobActionRequest, payload []byte, stdout, stderr io.Writer) error {
@@ -381,35 +387,85 @@ func checkBulkJobActionReport(req jobActionRequest, body []byte, stderr io.Write
 			req.idempotencyKey, req.generatedKey, req.dryRun,
 		)
 	}
-	if report.Failed < 0 {
-		return withCommittedWriteKeyHint(
-			fmt.Errorf("decode bulk %s report: invalid negative failed count %d", req.action, report.Failed),
-			req.idempotencyKey, req.generatedKey, req.dryRun,
-		)
+	if err := validateBulkJobActionReport(req.action, report); err != nil {
+		return withCommittedWriteKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
 	}
 	nextCursor := strings.TrimSpace(report.NextCursor)
-	if report.Failed > 0 {
+	if *report.Failed > 0 {
 		return formatBulkJobFailureError(req.action, report, nextCursor)
 	}
-	if report.Truncated && nextCursor != "" && stderr != nil {
-		_, _ = fmt.Fprintf(stderr, "chef-cli: bulk %s report truncated; resume with --cursor %s\n", req.action, nextCursor)
+	if *report.Truncated {
+		if nextCursor == "" {
+			return withCommittedWriteKeyHint(
+				fmt.Errorf("bulk %s report truncated without a resume cursor", req.action),
+				req.idempotencyKey, req.generatedKey, req.dryRun,
+			)
+		}
+		if stderr != nil {
+			_, _ = fmt.Fprintf(stderr, "chef-cli: bulk %s report truncated; resume with --cursor %s\n", req.action, nextCursor)
+		}
+	}
+	return nil
+}
+
+func validateBulkJobActionReport(action string, report cliBulkJobActionReport) error {
+	for _, f := range []struct {
+		name    string
+		present bool
+	}{
+		{"action", report.Action != nil},
+		{"dry_run", report.DryRun != nil},
+		{"requested", report.Requested != nil},
+		{"matched", report.Matched != nil},
+		{"succeeded", report.Succeeded != nil},
+		{"already_inactive", report.AlreadyInactive != nil},
+		{"skipped", report.Skipped != nil},
+		{"failed", report.Failed != nil},
+		{"truncated", report.Truncated != nil},
+		{"results", report.Results != nil && *report.Results != nil},
+	} {
+		if !f.present {
+			return fmt.Errorf("decode bulk %s report: missing required field %q", action, f.name)
+		}
+	}
+	if *report.Action != action {
+		return fmt.Errorf("decode bulk %s report: unexpected action %q", action, *report.Action)
+	}
+	for _, c := range []struct {
+		name  string
+		value int
+	}{
+		{"requested", *report.Requested},
+		{"matched", *report.Matched},
+		{"succeeded", *report.Succeeded},
+		{"already_inactive", *report.AlreadyInactive},
+		{"skipped", *report.Skipped},
+		{"failed", *report.Failed},
+	} {
+		if c.value < 0 {
+			return fmt.Errorf("decode bulk %s report: invalid negative %s count %d", action, c.name, c.value)
+		}
 	}
 	return nil
 }
 
 func formatBulkJobFailureError(action string, report cliBulkJobActionReport, nextCursor string) error {
-	total := report.Matched
+	total := *report.Requested
 	if total == 0 {
-		total = report.Requested
+		total = *report.Matched
 	}
 	var msg string
 	if total > 0 {
-		msg = fmt.Sprintf("bulk job %s: %d of %d jobs failed", action, report.Failed, total)
+		msg = fmt.Sprintf("bulk job %s: %d of %d jobs failed", action, *report.Failed, total)
 	} else {
-		msg = fmt.Sprintf("bulk job %s: %d jobs failed", action, report.Failed)
+		msg = fmt.Sprintf("bulk job %s: %d jobs failed", action, *report.Failed)
 	}
-	if report.Truncated && nextCursor != "" {
-		msg += fmt.Sprintf(" (truncated; resume with --cursor %s)", nextCursor)
+	if *report.Truncated {
+		if nextCursor != "" {
+			msg += fmt.Sprintf(" (truncated; resume with --cursor %s)", nextCursor)
+		} else {
+			msg += " (truncated without a resume cursor)"
+		}
 	}
 	return errors.New(msg)
 }
