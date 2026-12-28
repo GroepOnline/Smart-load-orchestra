@@ -1110,7 +1110,8 @@ func TestMilestoneEvidenceAPIFallbackContractsAndEndToEnd(t *testing.T) {
 			t.Errorf("%s must attempt artifact download before --api-fallback (download=%d, fallback=%d)", tc.name, downloadIdx, fallbackIdx)
 		}
 		for _, want := range []string{
-			`git show "${target}:GNUmakefile"`,
+			`git archive "$target" | tar -x -C "$target_tree"`,
+			`make -C "$target_tree"`,
 			`actions/runs/$run_id/jobs?per_page=100`,
 			`--workflow-runs "$runs_file"`,
 			`--run-jobs "$jobs_file"`,
@@ -1392,5 +1393,106 @@ exit 1
 		} else if err == nil || !strings.Contains(string(out), "no valid milestone evidence found") {
 			t.Errorf("release did not fail closed for artifact state %s: %v\n%s", state, err, out)
 		}
+	}
+
+	// 5. Verify relative GNUmakefile includes resolve against the target commit tree,
+	// not the workflow checkout working directory (both fail-closed m3-target/m4-checkout
+	// and passing m4-target/m3-checkout).
+	runGit("checkout", "main")
+	mkDir := filepath.Join(repoDir, "mk")
+	if err := os.MkdirAll(mkDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "GNUmakefile"), []byte("include mk/profile.mk\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mkDir, "profile.mk"), []byte("VERIFY_PROFILE ?= m3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "GNUmakefile", "mk/profile.mk")
+	runGit("commit", "-m", "fix: commit with m3 profile via relative include")
+	m3TargetSHA := runGit("rev-parse", "HEAD")
+	runGit("tag", "-a", "v0.20.2-m4", "-m", "m4 tag on m3 commit", m3TargetSHA)
+
+	if err := os.WriteFile(filepath.Join(mkDir, "profile.mk"), []byte("VERIFY_PROFILE ?= m4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "mk/profile.mk")
+	runGit("commit", "-m", "fix: bump main checkout profile to m4")
+	m4TargetSHA := runGit("rev-parse", "HEAD")
+	runGit("tag", "-a", "v0.20.3-m4", "-m", "m4 tag on m4 commit", m4TargetSHA)
+
+	if err := os.WriteFile(filepath.Join(mkDir, "profile.mk"), []byte("VERIFY_PROFILE ?= m3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "mk/profile.mk")
+	runGit("commit", "-m", "chore: checkout has m3 while older tag has m4")
+	m3HeadSHA := runGit("rev-parse", "HEAD")
+	runGit("update-ref", "refs/remotes/origin/main", m3HeadSHA)
+
+	// 5a. release.yml against v0.20.3-m4 (m4 in tag tree) while checkout is at m3HeadSHA (m3):
+	// must resolve mk/profile.mk from v0.20.3-m4's tree and succeed.
+	relIncludePassCmd := exec.Command("bash", "-euo", "pipefail", "-c", releaseScript)
+	relIncludePassCmd.Dir = repoDir
+	relIncludePassCmd.Env = []string{
+		"PATH=" + fakeBin + ":/usr/bin:/bin",
+		"GH_TOKEN=test-token",
+		"GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra",
+		"GITHUB_SERVER_URL=https://github.com",
+		"GITHUB_REF_NAME=v0.20.3-m4",
+		"GITHUB_OUTPUT=" + relOutput,
+		"GITHUB_ENV=" + relEnv,
+		"INPUT_TAG=v0.20.3-m4",
+		"INPUT_LEGACY_RETRY=false",
+		"EVENT_NAME=workflow_dispatch",
+		"WORKFLOW_REF=refs/tags/v0.20.3-m4",
+		"WORKFLOW_SHA=" + m4TargetSHA,
+		"TEST_TARGET_SHA=" + m4TargetSHA,
+	}
+	if out, err := relIncludePassCmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "validated via GitHub API fallback") {
+		t.Fatalf("release failed to resolve relative GNUmakefile include from target tag tree: %v\n%s", err, out)
+	}
+
+	// 5b. Switch checkout to m4TargetSHA (mk/profile.mk = m4) and validate v0.20.2-m4 / m3TargetSHA (mk/profile.mk = m3):
+	// both release.yml and auto-tag.yml must resolve m3 from the target tree and fail closed.
+	runGit("checkout", m4TargetSHA)
+	relIncludeFailCmd := exec.Command("bash", "-euo", "pipefail", "-c", releaseScript)
+	relIncludeFailCmd.Dir = repoDir
+	relIncludeFailCmd.Env = []string{
+		"PATH=" + fakeBin + ":/usr/bin:/bin",
+		"GH_TOKEN=test-token",
+		"GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra",
+		"GITHUB_SERVER_URL=https://github.com",
+		"GITHUB_REF_NAME=v0.20.2-m4",
+		"GITHUB_OUTPUT=" + relOutput,
+		"GITHUB_ENV=" + relEnv,
+		"INPUT_TAG=v0.20.2-m4",
+		"INPUT_LEGACY_RETRY=false",
+		"EVENT_NAME=workflow_dispatch",
+		"WORKFLOW_REF=refs/tags/v0.20.2-m4",
+		"WORKFLOW_SHA=" + m3TargetSHA,
+		"TEST_TARGET_SHA=" + m3TargetSHA,
+	}
+	if out, err := relIncludeFailCmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "tag requires at least m4, evidence has m3") {
+		t.Fatalf("release did not reject m3 target tree when checkout had m4: err=%v\n%s", err, out)
+	}
+
+	runGit("tag", "-d", "v0.20.2-m4")
+	autoIncludeFailCmd := exec.Command("bash", "-euo", "pipefail", "-c", autoScript)
+	autoIncludeFailCmd.Dir = repoDir
+	autoIncludeFailCmd.Env = []string{
+		"PATH=" + fakeBin + ":/usr/bin:/bin",
+		"GH_TOKEN=test-token",
+		"GITHUB_ACTOR=tester",
+		"GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra",
+		"GITHUB_REPOSITORY_OWNER=GroepOnline",
+		"GITHUB_SERVER_URL=https://github.com",
+		"GITHUB_OUTPUT=" + autoOutput,
+		"INPUT_TARGET_SHA=" + m3TargetSHA,
+		"WORKFLOW_RUN_SHA=",
+		"TEST_TARGET_SHA=" + m3TargetSHA,
+	}
+	if out, err := autoIncludeFailCmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "tag requires at least m4, evidence has m3") {
+		t.Fatalf("auto-tag did not reject m3 target tree when checkout had m4: err=%v\n%s", err, out)
 	}
 }

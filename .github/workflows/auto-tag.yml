@@ -319,14 +319,19 @@ jobs:
           done < "$run_ids"
           if [ "$validated" != 1 ] && [ -s "$fallback_ids" ]; then
             echo "no valid downloadable milestone evidence found for $target; checking only absent/expired artifact candidates via GitHub API" >&2
-            target_makefile="$evidence_root/target-GNUmakefile"
-            if ! git show "${target}:GNUmakefile" > "$target_makefile" 2>/dev/null; then
+            target_tree="$evidence_root/target-tree"
+            mkdir -p "$target_tree"
+            if ! git archive "$target" | tar -x -C "$target_tree"; then
+              echo "unable to extract target tree at $target for milestone API fallback" >&2
+              exit 1
+            fi
+            if [ ! -f "$target_tree/GNUmakefile" ]; then
               echo "unable to read GNUmakefile at $target for milestone API fallback" >&2
               exit 1
             fi
             # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
             # shellcheck disable=SC2016
-            target_profile="$(env -u VERIFY_PROFILE make -s --no-print-directory -f "$target_makefile" --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)"
+            target_profile="$(env -u VERIFY_PROFILE make -C "$target_tree" -s --no-print-directory -f GNUmakefile --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)"
             while IFS= read -r run_id; do
               fallback_dir="$evidence_root/fallback-$run_id"
               mkdir -p "$fallback_dir"
