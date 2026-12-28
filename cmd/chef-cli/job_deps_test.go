@@ -144,3 +144,18 @@ func TestJobDepsInspectionCommand(t *testing.T) {
 		t.Fatalf("unexpected report: %+v", report)
 	}
 }
+
+func TestMergeDependsOnFlagsBounds(t *testing.T) {
+	up1 := "job_01J00000000000000000000001"
+	if _, err := mergeDependsOnFlags([]domain.JobDependency{{JobID: up1}}, []string{up1}); err == nil {
+		t.Fatal("expected duplicate error when raw flag repeats existing dependency")
+	}
+	tooManyExisting := make([]domain.JobDependency, domain.MaxJobDependencies+1)
+	if _, err := mergeDependsOnFlags(tooManyExisting, nil); err == nil {
+		t.Fatal("expected error when existing dependencies exceed MaxJobDependencies")
+	}
+	maxExisting := make([]domain.JobDependency, domain.MaxJobDependencies)
+	if _, err := mergeDependsOnFlags(maxExisting, []string{up1}); err == nil {
+		t.Fatal("expected error when existing plus raw flags exceed MaxJobDependencies")
+	}
+}

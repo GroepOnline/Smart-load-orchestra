@@ -53,7 +53,7 @@ func (s *Service) validateJobDependencies(ctx context.Context, job domain.Job) e
 		return nil
 	}
 	frontier := jobDependencyUpstreamIDs(job.DependsOn)
-	visited := make(map[string]struct{}, len(frontier)+1)
+	visited := make(map[string]struct{})
 	visited[job.ID] = struct{}{}
 	directLevel := true
 	for len(frontier) > 0 {

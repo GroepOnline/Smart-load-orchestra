@@ -65,8 +65,11 @@ func parseDependsOnFlag(raw string) (domain.JobDependency, error) {
 }
 
 func mergeDependsOnFlags(existing []domain.JobDependency, rawFlags []string) ([]domain.JobDependency, error) {
+	if len(existing) > domain.MaxJobDependencies || len(rawFlags) > domain.MaxJobDependencies-len(existing) {
+		return nil, fmt.Errorf("too many --depends-on entries (max %d)", domain.MaxJobDependencies)
+	}
 	out := append([]domain.JobDependency(nil), existing...)
-	seen := make(map[string]struct{}, len(out)+len(rawFlags))
+	seen := make(map[string]struct{})
 	for _, dep := range out {
 		seen[dep.JobID] = struct{}{}
 	}
@@ -80,9 +83,6 @@ func mergeDependsOnFlags(existing []domain.JobDependency, rawFlags []string) ([]
 		}
 		seen[dep.JobID] = struct{}{}
 		out = append(out, dep)
-	}
-	if len(out) > domain.MaxJobDependencies {
-		return nil, fmt.Errorf("too many --depends-on entries (%d, max %d)", len(out), domain.MaxJobDependencies)
 	}
 	return out, nil
 }
