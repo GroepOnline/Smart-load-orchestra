@@ -360,7 +360,7 @@ func TestLoadAndVerifyLegacyReceiptsBranches(t *testing.T) {
 	_, rc = loadAndVerifyLegacyReceipts(context.Background(), srv.Client(), "http://127.0.0.1:1", AttestationConfig{
 		Repo: "GroepOnline/Smart-load-orchestra",
 		Tag:  "v0.19.3-m4",
-	}, "GroepOnline/Smart-load-orchestra/.github/workflows/release.yml", targetSHA, marshalReceipt(unattested), nil, &stderr)
+	}, "GroepOnline/Smart-load-orchestra/.github/workflows/release.yml", targetSHA, [][]byte{marshalReceipt(unattested)}, nil, &stderr)
 	if rc != 2 {
 		t.Fatalf("transport error on receipt attestation: got rc=%d want 2", rc)
 	}

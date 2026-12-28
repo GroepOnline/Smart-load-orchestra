@@ -25,7 +25,9 @@ const (
 	TargetSourceReceiptKind = "slo.release.target-source-receipt"
 	// TargetSourceReceiptAssetName is the GitHub Release asset name for a legacy archive target-source receipt.
 	TargetSourceReceiptAssetName = "RELEASE_TARGET_SOURCE_RECEIPT.json"
-	trustedDefaultBranchRef      = "refs/heads/main"
+	// OCITargetSourceReceiptAssetName is the GitHub Release asset name for a legacy OCI target-source receipt.
+	OCITargetSourceReceiptAssetName = "OCI_TARGET_SOURCE_RECEIPT.json"
+	trustedDefaultBranchRef         = "refs/heads/main"
 )
 
 // TargetSourceReceiptSubject binds a published artifact or OCI manifest digest inside a signed receipt.
@@ -342,7 +344,7 @@ func loadAndVerifyLegacyReceipts(
 	cfg AttestationConfig,
 	signerWorkflow string,
 	expectedSourceSHA string,
-	releaseReceiptBytes []byte,
+	releaseReceiptBytes [][]byte,
 	trustedMaterial root.TrustedMaterial,
 	stderr io.Writer,
 ) ([]verifiedLegacyReceipt, int) {
@@ -359,8 +361,10 @@ func loadAndVerifyLegacyReceipts(
 		}
 		rawReceipts = append(rawReceipts, raw)
 	}
-	if len(releaseReceiptBytes) > 0 {
-		rawReceipts = append(rawReceipts, releaseReceiptBytes)
+	for _, raw := range releaseReceiptBytes {
+		if len(raw) > 0 {
+			rawReceipts = append(rawReceipts, raw)
+		}
 	}
 	if len(rawReceipts) == 0 {
 		return nil, 0
