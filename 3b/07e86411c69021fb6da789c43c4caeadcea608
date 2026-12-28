@@ -1,0 +1,28 @@
+deploy/orchestra-dev/valkey.conf
+  s_76057c25eb1d3d::t_b7b611db80e69f 1-11
+deploy/orchestra-dev/check.sh
+  s_76057c25eb1d3d::t_97e01274a4d45c 1-7,15-16,18-19,21-23,26-34,36,40,42-44,51-53,58
+  s_76057c25eb1d3d::t_965a2f82e3a367 8-14,17,20,24-25,35,37-39,41,45-50,54-57,59
+deploy/orchestra-dev/deploy.sh
+  s_76057c25eb1d3d::t_673ed12cf8e3d1 1-21,24-75,78-80
+  s_76057c25eb1d3d::t_0bf8e1899fde8d 76-77
+  s_76057c25eb1d3d::t_f2b682878cf18e 22-23
+deploy/orchestra-dev/compose.yaml
+  s_76057c25eb1d3d::t_1f580b6a320ea6 1-105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3b07e86411c69021fb6da789c43c4caeadcea608",
+  "prompts": {},
+  "sessions": {
+    "s_76057c25eb1d3d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "12414bae-bf2d-45bb-9c1a-5c36639be7e4",
+        "model": "claude-ocx-neon--claude-opus-5-6"
+      },
+      "human_author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
