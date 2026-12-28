@@ -5,61 +5,37 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "9c1468fd4589aef912a830d5266d6c4d92e30ce5",
-  "base_tree_sha": "9cf2ad7d16a1310194db0e5ada523e99adfc6197",
-  "diff_digest_sha256": "23e4a880ab39b24e105261738e6cd729e184b17a9b410edc70435270bffa51ee",
+  "base_sha": "a68c0cf0d634bfaa4020bac288e21f9849606c52",
+  "base_tree_sha": "a2be024c827e34853fe707954862f5b33ab7f507",
+  "diff_digest_sha256": "50593652238afbfe4570fc13c0b32c76d64fd43afca32cdcfe86ffbb17a82239",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-cluster",
-    "verify-lint",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".github/actionlint.yaml",
+      "path": "internal/auth/dpop_middleware_e2e_test.go",
       "status": "M",
-      "sha256": "700054460fd8033aefa9ab4832f6f854caf56b0069e086889f031a04252f7518"
+      "sha256": "982d35fd63d0853493b05a3a1093afd351a7faac14687dae3b36753381be33c5"
     },
     {
-      "path": ".github/workflows/error-to-insight.yml",
+      "path": "internal/auth/dpop_verify_test.go",
       "status": "M",
-      "sha256": "94d28c8e5c7b252d12685dbcdb053653ea539c8adb64b4c3e1b70fa92f9d9389"
+      "sha256": "90188a27debaf84a530a4b804cae9e5f7ba361971185f0d5a7eca0613318af8c"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
+      "path": "internal/auth/introspect.go",
       "status": "M",
-      "sha256": "1161a4ddb3e089cdcafee9e7502dfea064fc30b326d2a15ffeb30693ad7e29e2"
+      "sha256": "4d4b70415af0a5393a0fb0f246fb00e53aa418fa6c258657b774d6d11981ee93"
     },
     {
-      "path": "docs/runbooks/error-to-insight.md",
+      "path": "internal/auth/introspect_test.go",
       "status": "M",
-      "sha256": "51ccc04622bbd0ec93222eb46dc23d0dd57bf58d8822ff72264dde11f6cd322f"
+      "sha256": "09f51d1a2f55069fd08b62f1724124467da4e7e69bb62e4209dc768446290168"
     },
     {
-      "path": "internal/insight/workflow_contract_test.go",
+      "path": "internal/auth/jwt_claims.go",
       "status": "M",
-      "sha256": "67e0b488676a2f15a07f6d4de9a6e14c678afec012435bc492e324ac3303d2b8"
-    },
-    {
-      "path": "tools/cmd/slo-tool/insight_queue_contract_test.go",
-      "status": "A",
-      "sha256": "1a0502c2815127ed1fa0e34a04e5ec133e088a7020b465d9d69929e31b58cc3a"
-    },
-    {
-      "path": "tools/cmd/slo-tool/release_checks_test.go",
-      "status": "M",
-      "sha256": "bcbdce1d391c21d32d10eb2c153d066994b374c2490509cbb1698fb39097f37b"
-    },
-    {
-      "path": "tools/cmd/slo-tool/workflow_contract_test.go",
-      "status": "M",
-      "sha256": "1fc6e9cb4de71404730795d9e90e652ea4cbdbc8c6a953fa91f2689c72f88541"
+      "sha256": "500e0cc1344ac9761803ba9714784c25d3b12db442c3a11fbc6468545f9aeb99"
     }
   ],
   "proof_artifacts": [

@@ -367,24 +367,37 @@ func TestTokenConfirmationJKTRejectsExplicitNull(t *testing.T) {
 		return tok
 	}
 
-	// Missing cnf and cnf without jkt are treated as unbound.
-	for _, payload := range []string{
-		`{"sub":"sys_1","iat":` + jsonNumber(now.Unix()) + `}`,
-		`{"sub":"sys_1","cnf":{}}`,
-	} {
-		jkt, err := tokenConfirmationJKT(parsePayload(t, payload))
-		if err != nil || jkt != "" {
-			t.Fatalf("payload %s => (%q, %v); want (\"\", nil)", payload, jkt, err)
-		}
+	// Only omitted cnf is treated as unbound.
+	jkt, err := tokenConfirmationJKT(parsePayload(t, `{"sub":"sys_1","iat":`+jsonNumber(now.Unix())+`}`))
+	if err != nil || jkt != "" {
+		t.Fatalf("omitted cnf => (%q, %v); want (\"\", nil)", jkt, err)
 	}
 
-	// Explicit JSON null for cnf or cnf.jkt and malformed types must fail closed.
+	// Valid cnf.jkt is preserved.
+	jkt, err = tokenConfirmationJKT(parsePayload(t, `{"sub":"sys_1","cnf":{"jkt":"valid-thumbprint"}}`))
+	if err != nil || jkt != "valid-thumbprint" {
+		t.Fatalf("valid cnf.jkt => (%q, %v); want (\"valid-thumbprint\", nil)", jkt, err)
+	}
+
+	// Explicit null, empty {}, malformed types, invalid jkt, and unsupported
+	// RFC 7800/8705 confirmation members must fail closed with ErrToken.
 	for _, payload := range []string{
 		`{"sub":"sys_1","cnf":null}`,
+		`{"sub":"sys_1","cnf":{}}`,
 		`{"sub":"sys_1","cnf":{"jkt":null}}`,
 		`{"sub":"sys_1","cnf":"not-an-object"}`,
+		`{"sub":"sys_1","cnf":[]}`,
 		`{"sub":"sys_1","cnf":{"jkt":123}}`,
+		`{"sub":"sys_1","cnf":{"jkt":""}}`,
 		`{"sub":"sys_1","cnf":{"jkt":"   "}}`,
+		`{"sub":"sys_1","cnf":{"jkt":"abc def"}}`,
+		`{"sub":"sys_1","cnf":{"jkt":" abc"}}`,
+		`{"sub":"sys_1","cnf":{"x5t#S256":"abc"}}`,
+		`{"sub":"sys_1","cnf":{"jkt":"abc","x5t#S256":"def"}}`,
+		`{"sub":"sys_1","cnf":{"jwk":{"kty":"OKP"}}}`,
+		`{"sub":"sys_1","cnf":{"jwe":"enc"}}`,
+		`{"sub":"sys_1","cnf":{"kid":"k1"}}`,
+		`{"sub":"sys_1","cnf":{"jku":"https://auth.example/jwks"}}`,
 	} {
 		jkt, err := tokenConfirmationJKT(parsePayload(t, payload))
 		if !errors.Is(err, ErrToken) || jkt != "" {

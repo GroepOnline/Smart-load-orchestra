@@ -903,3 +903,65 @@ func TestIntrospectingAuthenticatorOutageFallbackEnforcesIntrospectorDenylist(t 
 		t.Fatalf("after sid revocation during outage: err=%v; want ErrTokenRevoked", err)
 	}
 }
+
+func TestIntrospectConfirmationClaimFailClosed(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	intro := newIntrospector(t, srv.URL, 2*time.Second)
+
+	// Omitted cnf stays unbound; valid cnf.jkt is preserved.
+	for _, tc := range []struct {
+		name    string
+		payload string
+		wantJKT string
+	}{
+		{name: "omitted cnf", payload: `{"active":true,"sub":"worker-7"}`, wantJKT: ""},
+		{name: "valid cnf.jkt", payload: `{"active":true,"sub":"worker-7","cnf":{"jkt":"thumbprint-123"}}`, wantJKT: "thumbprint-123"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body = tc.payload
+			p, err := intro.Introspect(t.Context(), "opaque-tok")
+			if err != nil {
+				t.Fatalf("Introspect(%s): %v", tc.payload, err)
+			}
+			if p.ConfirmationJKT != tc.wantJKT {
+				t.Fatalf("ConfirmationJKT = %q; want %q", p.ConfirmationJKT, tc.wantJKT)
+			}
+		})
+	}
+
+	// Null, empty, non-object, invalid jkt, and unsupported RFC 7800/8705 cnf
+	// members must fail closed with ErrToken.
+	for _, tc := range []struct {
+		name    string
+		payload string
+	}{
+		{name: "null cnf", payload: `{"active":true,"sub":"worker-7","cnf":null}`},
+		{name: "empty object", payload: `{"active":true,"sub":"worker-7","cnf":{}}`},
+		{name: "string cnf", payload: `{"active":true,"sub":"worker-7","cnf":"bad"}`},
+		{name: "array cnf", payload: `{"active":true,"sub":"worker-7","cnf":[]}`},
+		{name: "null jkt", payload: `{"active":true,"sub":"worker-7","cnf":{"jkt":null}}`},
+		{name: "empty jkt", payload: `{"active":true,"sub":"worker-7","cnf":{"jkt":""}}`},
+		{name: "whitespace jkt", payload: `{"active":true,"sub":"worker-7","cnf":{"jkt":"   "}}`},
+		{name: "internal space jkt", payload: `{"active":true,"sub":"worker-7","cnf":{"jkt":"a b"}}`},
+		{name: "numeric jkt", payload: `{"active":true,"sub":"worker-7","cnf":{"jkt":123}}`},
+		{name: "x5t#S256 only", payload: `{"active":true,"sub":"worker-7","cnf":{"x5t#S256":"abc"}}`},
+		{name: "jkt with x5t#S256", payload: `{"active":true,"sub":"worker-7","cnf":{"jkt":"abc","x5t#S256":"def"}}`},
+		{name: "jwk", payload: `{"active":true,"sub":"worker-7","cnf":{"jwk":{"kty":"OKP"}}}`},
+		{name: "jwe", payload: `{"active":true,"sub":"worker-7","cnf":{"jwe":"enc"}}`},
+		{name: "kid", payload: `{"active":true,"sub":"worker-7","cnf":{"kid":"k1"}}`},
+		{name: "jku", payload: `{"active":true,"sub":"worker-7","cnf":{"jku":"https://auth.example/jwks"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body = tc.payload
+			p, err := intro.Introspect(t.Context(), "opaque-tok")
+			if !errors.Is(err, ErrToken) || p != nil {
+				t.Fatalf("Introspect(%s) = (%+v, %v); want (nil, ErrToken)", tc.payload, p, err)
+			}
+		})
+	}
+}
