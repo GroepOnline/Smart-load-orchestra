@@ -315,6 +315,10 @@ func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, 
 		return rep
 	}
 	expired := !creds.ExpiresAt.IsZero() && !time.Now().Before(creds.ExpiresAt)
+	var expiresAt string
+	if !creds.ExpiresAt.IsZero() {
+		expiresAt = creds.ExpiresAt.UTC().Format(time.RFC3339)
+	}
 	rep := authStatusReport{
 		Source:          "cached_session",
 		Authenticated:   !expired || creds.RefreshToken != "",
@@ -322,7 +326,7 @@ func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, 
 		Issuer:          creds.Issuer,
 		ClientID:        creds.ClientID,
 		Scope:           creds.Scope,
-		ExpiresAt:       creds.ExpiresAt.UTC().Format(time.RFC3339),
+		ExpiresAt:       expiresAt,
 		Expired:         expired,
 		HasRefreshToken: creds.RefreshToken != "",
 	}

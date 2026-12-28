@@ -105,6 +105,54 @@ func TestAuthStatusModesAndRedaction(t *testing.T) {
 			t.Fatalf("unexpected status text:\n%s", text)
 		}
 	})
+
+	t.Run("cached session with zero expires_at omits bogus timestamp", func(t *testing.T) {
+		isolateAuthEnv(t)
+		credPath := filepath.Join(t.TempDir(), "creds-no-expiry.json")
+		store, err := auth.OpenCredentialStore(auth.CredentialStoreOptions{
+			Mode:              auth.CredentialStoreModeFile,
+			AllowFileFallback: true,
+			FilePath:          credPath,
+		})
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		issuer := "https://auth.example.test"
+		if err := store.Save(t.Context(), issuer, &auth.SessionCredentials{
+			Issuer:      issuer,
+			ClientID:    "chef-cli",
+			AccessToken: "secret-no-expiry-token",
+		}); err != nil {
+			t.Fatalf("save creds: %v", err)
+		}
+		baseArgs := []string{
+			"auth", "status",
+			"--issuer", issuer,
+			"--credential-store", auth.CredentialStoreModeFile,
+			"--allow-file-store",
+			"--credential-file", credPath,
+		}
+		var jsonOut, textOut, errBuf bytes.Buffer
+		if err := run(append(baseArgs, "--json"), strings.NewReader(""), &jsonOut, &errBuf); err != nil {
+			t.Fatalf("auth status --json: %v", err)
+		}
+		if err := run(baseArgs, strings.NewReader(""), &textOut, &errBuf); err != nil {
+			t.Fatalf("auth status text: %v", err)
+		}
+		if strings.Contains(jsonOut.String(), "expires_at") || strings.Contains(jsonOut.String(), "0001-01-01") {
+			t.Fatalf("json output must omit zero expires_at, got:\n%s", jsonOut.String())
+		}
+		var rep authStatusReport
+		if err := json.Unmarshal(jsonOut.Bytes(), &rep); err != nil {
+			t.Fatalf("decode json: %v", err)
+		}
+		if rep.Source != "cached_session" || !rep.Authenticated || rep.ExpiresAt != "" {
+			t.Fatalf("unexpected report: %+v", rep)
+		}
+		if strings.Contains(textOut.String(), "expires_at:") || strings.Contains(textOut.String(), "0001-01-01") {
+			t.Fatalf("text output must omit zero expires_at, got:\n%s", textOut.String())
+		}
+	})
 }
 
 func TestAuthStatusErrorsAndHints(t *testing.T) {

@@ -587,3 +587,73 @@ func TestCLIHeadlessAutoDetectExistingFileSession(t *testing.T) {
 		t.Fatalf("cliTokenSource must not recreate credFile, stat err = %v", statErr)
 	}
 }
+
+func TestOpenExistingFileCredentialStoreRejectsSymlinkedParentDir(t *testing.T) {
+	isolateAuthEnv(t)
+	baseDir := t.TempDir()
+	realDir := filepath.Join(baseDir, "real-dir")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realCredFile := filepath.Join(realDir, "creds.json")
+	store, err := auth.NewFileCredentialStore(realCredFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer := "https://auth.example.test"
+	if err := store.Save(context.Background(), issuer, &auth.SessionCredentials{
+		Issuer:      issuer,
+		ClientID:    "chef-cli",
+		AccessToken: "parent-symlink-access",
+		ExpiresAt:   time.Now().UTC().Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	linkDir := filepath.Join(baseDir, "link-dir")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Skip("symlinks not supported:", err)
+	}
+	symlinkedCredFile := filepath.Join(linkDir, "creds.json")
+
+	// Direct guard must reject the symlinked parent directory.
+	if gotStore, found, err := openExistingFileCredentialStore(symlinkedCredFile); err == nil || !found || gotStore != nil || !strings.Contains(err.Error(), "non-symlink") {
+		t.Fatalf("openExistingFileCredentialStore(symlinked parent) = (%v, %t, %v); want (nil, true, non-symlink err)", gotStore, found, err)
+	}
+
+	// Headless logout in auto mode must reject the symlinked parent and must NOT delete realCredFile.
+	origOpener := credentialStoreOpener
+	t.Cleanup(func() { credentialStoreOpener = origOpener })
+	credentialStoreOpener = func(auth.CredentialStoreOptions) (auth.CredentialStore, error) {
+		return nil, auth.ErrKeychainUnavailable
+	}
+	t.Setenv(auth.EnvAuthIssuer, issuer)
+	t.Setenv(auth.EnvAuthCredentialFile, symlinkedCredFile)
+
+	if _, _, err := runCLI(t, []string{"logout", "--local-only"}, ""); err == nil || !strings.Contains(err.Error(), "non-symlink") {
+		t.Fatalf("logout with symlinked parent err = %v; want non-symlink error", err)
+	}
+	if _, statErr := os.Stat(realCredFile); statErr != nil {
+		t.Fatalf("real credential file was removed through symlinked parent: %v", statErr)
+	}
+}
+
+func TestLogoutLoadTimeKeychainUnavailableIncludesHeadlessHint(t *testing.T) {
+	isolateAuthEnv(t)
+	missingFile := filepath.Join(t.TempDir(), "missing-creds.json")
+	t.Setenv(auth.EnvAuthCredentialFile, missingFile)
+
+	origOpener := credentialStoreOpener
+	t.Cleanup(func() { credentialStoreOpener = origOpener })
+	credentialStoreOpener = func(auth.CredentialStoreOptions) (auth.CredentialStore, error) {
+		return unavailableLoadCredStore{}, nil
+	}
+
+	_, _, err := runCLI(t, []string{"logout"}, "")
+	if !errors.Is(err, auth.ErrKeychainUnavailable) {
+		t.Fatalf("logout err = %v; want ErrKeychainUnavailable", err)
+	}
+	if !strings.Contains(err.Error(), "--allow-file-store") || !strings.Contains(err.Error(), auth.EnvAuthCredentialStore+"="+auth.CredentialStoreModeFile) {
+		t.Fatalf("logout load-time unavailable err = %q; want headless --allow-file-store hint", err.Error())
+	}
+}
