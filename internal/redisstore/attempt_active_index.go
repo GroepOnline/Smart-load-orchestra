@@ -190,6 +190,35 @@ func filterActiveAttemptBatch(
 	return out, stale, lastActiveID, false, nil
 }
 
+// PruneActiveAttemptIDs atomically removes stale attempt IDs from
+// {tenant:ctl-attempt}:idx:active, skipping any attempt whose live record is
+// currently in an active state.
+func (s *EntityStore) PruneActiveAttemptIDs(ctx context.Context, attemptIDs ...string) error {
+	if len(attemptIDs) == 0 {
+		return nil
+	}
+	idxKey := AttemptActiveIndexKey()
+	for start := 0; start < len(attemptIDs); start += maxJobBatchLoadChunk {
+		end := min(start+maxJobBatchLoadChunk, len(attemptIDs))
+		chunk := attemptIDs[start:end]
+		keys := make([]string, 0, 1+len(chunk))
+		args := make([]any, 0, len(chunk))
+		keys = append(keys, idxKey)
+		for _, id := range chunk {
+			entKey, keyErr := EntitySlotKey(domain.KindAttempt, id)
+			if keyErr != nil {
+				return fmt.Errorf("%w: %w", ErrBadInput, keyErr)
+			}
+			keys = append(keys, entKey)
+			args = append(args, id)
+		}
+		if _, err := s.pin.Run(ctx, ControlAttemptActiveIndexPrune, keys, args, s.writePin); err != nil {
+			return translateControl(err)
+		}
+	}
+	return nil
+}
+
 // ListActiveAttempts returns up to limit active Attempt payloads ordered
 // lexicographically after cursor from {tenant:ctl-attempt}:idx:active, verifying
 // each loaded attempt is still active and lazily pruning any stale non-active IDs.
@@ -223,7 +252,7 @@ func (s *EntityStore) ListActiveAttempts(ctx context.Context, cursor string, lim
 			lastActiveID = batchLastID
 		}
 		if len(stale) > 0 {
-			if pruneErr := s.pruneIndexMembers(ctx, idxKey, stale...); pruneErr != nil {
+			if pruneErr := s.PruneActiveAttemptIDs(ctx, stale...); pruneErr != nil {
 				if err != nil {
 					return nil, "", errors.Join(err, pruneErr)
 				}

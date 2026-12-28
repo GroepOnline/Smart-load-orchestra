@@ -1,6 +1,11 @@
 package redisstore
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
 
 func validAttemptJobKey(key, base string) bool {
 	prefix := base + ":idx:job:"
@@ -118,4 +123,46 @@ func mirrorControlAttemptRemoveJournal(f *fakeServer, keys, args []string) (any,
 	}
 	delete(f.zsets[keys[7]], id)
 	return res, nil
+}
+
+func mirrorControlAttemptActiveIndexPrune(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(args) != len(keys)-1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":idx:active")
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if len(keys) == 1 {
+		return int64(0), nil
+	}
+	for i := 1; i < len(keys); i++ {
+		id := args[i-1]
+		if id == "" || keys[i] != base+":ent:"+id {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	var pruned int64
+	z := f.zset(keys[0])
+	for i := 1; i < len(keys); i++ {
+		id := args[i-1]
+		raw, exists := fakeGet(f, keys[i], "payload")
+		stillActive := false
+		if exists && raw != "" {
+			var decoded struct {
+				ID    string              `json:"id"`
+				State domain.AttemptState `json:"state"`
+			}
+			if err := json.Unmarshal([]byte(raw), &decoded); err == nil && decoded.ID == id && decoded.State.IsActive() {
+				stillActive = true
+			}
+		}
+		if !stillActive {
+			if _, present := z[id]; present {
+				delete(z, id)
+				pruned++
+			}
+		}
+	}
+	return pruned, nil
 }

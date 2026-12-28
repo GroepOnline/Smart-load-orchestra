@@ -17,6 +17,9 @@ var controlAttemptRemoveLua string
 //go:embed lua/control_attempt_remove_journal.lua
 var controlAttemptRemoveJournalLua string
 
+//go:embed lua/control_attempt_active_index_prune.lua
+var controlAttemptActiveIndexPruneLua string
+
 var (
 	// ControlAttemptCreateLifecycle atomically creates an Attempt, advances its incarnation, and updates job and active indexes.
 	ControlAttemptCreateLifecycle = newScript("control_attempt_create_lifecycle", composeLua(controlAttemptCreateLifecycleLua, luaLibStripSuffix))
@@ -28,4 +31,6 @@ var (
 	ControlAttemptRemove = newScript("control_attempt_remove", composeLua(controlAttemptRemoveLua, luaLibStripSuffix))
 	// ControlAttemptRemoveJournal atomically deletes an Attempt, writes its mutation journal, and cleans up its job and active indexes.
 	ControlAttemptRemoveJournal = newScript("control_attempt_remove_journal", composeLua(controlAttemptRemoveJournalLua, luaLibStripSuffix))
+	// ControlAttemptActiveIndexPrune atomically prunes stale members from the attempt active index unless the live entity is active.
+	ControlAttemptActiveIndexPrune = newScript("control_attempt_active_index_prune", composeLua(controlAttemptActiveIndexPruneLua, luaLibStripSuffix))
 )

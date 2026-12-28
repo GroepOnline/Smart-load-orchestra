@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -330,6 +331,173 @@ func TestBackfillAttemptActiveIndex(t *testing.T) {
 	}
 }
 
+type failingScriptPin struct {
+	SlotClientProvider
+	scriptName string
+	err        error
+}
+
+func (p *failingScriptPin) Run(ctx context.Context, script *Script, keys []string, args []any, pin Pin) (any, error) {
+	if script != nil && script.Name == p.scriptName {
+		return nil, p.err
+	}
+	return p.SlotClientProvider.Run(ctx, script, keys, args, pin)
+}
+
+type oneShotActivePruneHook struct {
+	activeKey string
+	pruneSHA  string
+	pruneSrc  string
+	fired     atomic.Bool
+	onPrune   func(ctx context.Context) error
+	hookErr   error
+}
+
+func (h *oneShotActivePruneHook) DialHook(next redis.DialHook) redis.DialHook {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return next(ctx, network, addr)
+	}
+}
+
+func (h *oneShotActivePruneHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if h.matchesActivePrune(cmd) && h.fired.CompareAndSwap(false, true) {
+			if err := h.onPrune(ctx); err != nil {
+				h.hookErr = err
+			}
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (h *oneShotActivePruneHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		return next(ctx, cmds)
+	}
+}
+
+func (h *oneShotActivePruneHook) matchesActivePrune(cmd redis.Cmder) bool {
+	args := cmd.Args()
+	if len(args) < 2 {
+		return false
+	}
+	name := strings.ToLower(fmt.Sprint(args[0]))
+	switch name {
+	case "zrem":
+		return fmt.Sprint(args[1]) == h.activeKey
+	case "evalsha":
+		return fmt.Sprint(args[1]) == h.pruneSHA
+	case "eval":
+		return fmt.Sprint(args[1]) == h.pruneSrc
+	default:
+		return false
+	}
+}
+
+func TestActiveIndexPruneMustNotDeleteRecreatedActiveAttempt(t *testing.T) {
+	f := newFakeServer(t)
+	clock := newTestClock()
+	ctx := context.Background()
+
+	// Writer client (unhooked) seeds the fixture and performs the concurrent
+	// Remove(rev=1) + Create(same id, running) interleaving.
+	writerClient := newClient(t, f.addr)
+	writerStore, err := NewEntityStore(NewStandalonePin(writerClient), clock, Pin{})
+	if err != nil {
+		t.Fatalf("NewEntityStore writer: %v", err)
+	}
+
+	const id = "att_recreated_01"
+	activeKey := AttemptActiveIndexKey()
+
+	// Seed a terminal attempt (generation=1, rev=1) and inject a stale member in idx:active.
+	if err := writerStore.Create(ctx, domain.KindAttempt, attemptJSON(id, "job_1", "sys_1", domain.AttemptSucceeded)); err != nil {
+		t.Fatalf("Create terminal attempt: %v", err)
+	}
+	if err := writerClient.ZAdd(ctx, activeKey, redis.Z{Score: 0, Member: id}).Err(); err != nil {
+		t.Fatalf("inject stale active member: %v", err)
+	}
+	// Mark startup migration completed so backfill will not repair a lost membership.
+	if _, err := writerStore.BackfillAttemptActiveIndex(ctx, 10); err != nil {
+		t.Fatalf("BackfillAttemptActiveIndex initial: %v", err)
+	}
+
+	// Reader client with a one-shot ProcessHook intercepting the active-index prune.
+	readerClient := newClient(t, f.addr)
+	hook := &oneShotActivePruneHook{
+		activeKey: activeKey,
+		pruneSHA:  ControlAttemptActiveIndexPrune.SHA,
+		pruneSrc:  ControlAttemptActiveIndexPrune.Src,
+		onPrune: func(hookCtx context.Context) error {
+			if err := writerStore.Remove(hookCtx, domain.KindAttempt, id, 1); err != nil {
+				return fmt.Errorf("concurrent Remove(rev=1): %w", err)
+			}
+			if err := writerStore.Create(hookCtx, domain.KindAttempt, attemptJSON(id, "job_2", "sys_2", domain.AttemptRunning)); err != nil {
+				return fmt.Errorf("concurrent Create(running): %w", err)
+			}
+			raw, rev, gen, err := writerStore.LoadWithLifecycle(hookCtx, domain.KindAttempt, id)
+			if err != nil {
+				return fmt.Errorf("LoadWithLifecycle recreated: %w", err)
+			}
+			var att struct {
+				State domain.AttemptState `json:"state"`
+			}
+			if err := json.Unmarshal(raw, &att); err != nil {
+				return fmt.Errorf("unmarshal recreated: %w", err)
+			}
+			if att.State != domain.AttemptRunning || gen != "2" || rev != 1 {
+				return fmt.Errorf("recreated attempt state=%s generation=%s rev=%d, want running/2/1", att.State, gen, rev)
+			}
+			if err := writerClient.ZScore(hookCtx, activeKey, id).Err(); err != nil {
+				return fmt.Errorf("recreated attempt missing from active index before prune: %w", err)
+			}
+			return nil
+		},
+	}
+	readerClient.AddHook(hook)
+	readerStore, err := NewEntityStore(NewStandalonePin(readerClient), clock, Pin{})
+	if err != nil {
+		t.Fatalf("NewEntityStore reader: %v", err)
+	}
+
+	// Trigger the stale read -> interleaved Remove+Create -> prune sequence.
+	if _, _, err := readerStore.ListActiveAttempts(ctx, "", 10); err != nil {
+		t.Fatalf("ListActiveAttempts during interleaving: %v", err)
+	}
+	if !hook.fired.Load() {
+		t.Fatal("expected one-shot active prune hook to fire")
+	}
+	if hook.hookErr != nil {
+		t.Fatalf("interleaving hook failed: %v", hook.hookErr)
+	}
+
+	// The recreated running attempt must still be indexed and returned by the next read.
+	assertZSetMember(t, writerClient, activeKey, id, true)
+	items, next, err := writerStore.ListActiveAttempts(ctx, "", 10)
+	if err != nil {
+		t.Fatalf("ListActiveAttempts after interleaving: %v", err)
+	}
+	if len(items) != 1 || next != "" {
+		t.Fatalf("after interleaving ListActiveAttempts=(len=%d, next=%q), want len=1 next=\"\"", len(items), next)
+	}
+	var got struct {
+		ID    string              `json:"id"`
+		State domain.AttemptState `json:"state"`
+	}
+	if err := json.Unmarshal(items[0], &got); err != nil {
+		t.Fatalf("unmarshal listed attempt: %v", err)
+	}
+	if got.ID != id || got.State != domain.AttemptRunning {
+		t.Fatalf("listed attempt=%+v, want id=%s state=running", got, id)
+	}
+
+	// Confirm migration marker remains completed.
+	rep, err := writerStore.BackfillAttemptActiveIndex(ctx, 10)
+	if err != nil || !rep.AlreadyCompleted {
+		t.Fatalf("BackfillAttemptActiveIndex=(%+v, %v), want AlreadyCompleted=true", rep, err)
+	}
+}
+
 func TestAttemptActiveIndexEdgeCasesAndErrors(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
@@ -382,6 +550,14 @@ func TestAttemptActiveIndexEdgeCasesAndErrors(t *testing.T) {
 	}
 	assertZSetMember(t, c, activeKey, "att_a_term", false)
 
+	// PruneActiveAttemptIDs empty/bad-id handling.
+	if err := env.entities.PruneActiveAttemptIDs(ctx); err != nil {
+		t.Fatalf("PruneActiveAttemptIDs empty: %v", err)
+	}
+	if err := env.entities.PruneActiveAttemptIDs(ctx, "bad{id"); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("PruneActiveAttemptIDs bad id err=%v, want ErrBadInput", err)
+	}
+
 	// ListActiveAttempts propagates prune error.
 	if err := c.ZRem(ctx, activeKey, "att_b_corrupt").Err(); err != nil {
 		t.Fatalf("ZRem corrupt: %v", err)
@@ -391,9 +567,9 @@ func TestAttemptActiveIndexEdgeCasesAndErrors(t *testing.T) {
 	}
 	errPrune := errors.New("injected active prune failure")
 	wrapped, err := NewEntityStore(
-		&failingSecondIdxCmdablePin{
+		&failingScriptPin{
 			SlotClientProvider: env.entities.pin,
-			idxKey:             activeKey,
+			scriptName:         ControlAttemptActiveIndexPrune.Name,
 			err:                errPrune,
 		},
 		env.entities.clock,
