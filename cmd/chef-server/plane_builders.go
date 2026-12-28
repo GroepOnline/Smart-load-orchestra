@@ -44,6 +44,9 @@ func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slo
 		if _, err := svc.ReconcileWorkflowConcurrency(ctx, batch); err != nil {
 			logger.Warn("workflow concurrency reconciliation pass failed", "error", err)
 		}
+		if _, err := svc.ReconcileJobDependencies(ctx, batch); err != nil {
+			logger.Warn("job dependency reconciliation pass failed", "error", err)
+		}
 	}
 	workers.Go("mutation_journal_maintenance", func(ctx context.Context) {
 		runPeriodicWorker(ctx, interval, runOnce)

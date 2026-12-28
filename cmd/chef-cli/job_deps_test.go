@@ -1,0 +1,146 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func TestParseDependsOnFlag(t *testing.T) {
+	up1 := "job_01J00000000000000000000001"
+	dep, err := parseDependsOnFlag(up1)
+	if err != nil || dep.JobID != up1 || dep.AllowFailure {
+		t.Fatalf("parse(%q) = (%+v, %v)", up1, dep, err)
+	}
+	dep, err = parseDependsOnFlag(up1 + ":allow_failure")
+	if err != nil || dep.JobID != up1 || !dep.AllowFailure {
+		t.Fatalf("parse(allow_failure) = (%+v, %v)", dep, err)
+	}
+	dep, err = parseDependsOnFlag(up1 + ":false")
+	if err != nil || dep.JobID != up1 || dep.AllowFailure {
+		t.Fatalf("parse(false) = (%+v, %v)", dep, err)
+	}
+	for _, bad := range []string{"", "not-a-job", up1 + ":maybe"} {
+		if _, err := parseDependsOnFlag(bad); err == nil {
+			t.Fatalf("parse(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestJobCreateWithDependsOnFlags(t *testing.T) {
+	up1 := "job_01J00000000000000000000001"
+	up2 := "job_01J00000000000000000000002"
+	var gotMethod, gotPath, gotIdem string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotIdem = r.Header.Get("Idempotency-Key")
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &gotBody)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"job_01J00000000000000000000003","state":"queued"}`))
+	}))
+	defer srv.Close()
+
+	var stdout, stderr bytes.Buffer
+	err := run([]string{
+		"job", "create",
+		"--endpoint", srv.URL,
+		"--tenant-id", "t1",
+		"--pool-id", "polp_01J00000000000000000000001",
+		"--source-id", "src_01J00000000000000000000001",
+		"--profile-id", "prf_01J00000000000000000000001",
+		"--idempotency-key", "cli-dep-create-1",
+		"--depends-on", up1,
+		"--depends-on", up2 + ":allow_failure",
+	}, strings.NewReader(""), &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("job create err=%v stderr=%s", err, stderr.String())
+	}
+	if gotMethod != http.MethodPost || gotPath != "/v1/control/jobs" || gotIdem != "cli-dep-create-1" {
+		t.Fatalf("request = (%s %s idem=%q)", gotMethod, gotPath, gotIdem)
+	}
+	rawDeps, _ := json.Marshal(gotBody["depends_on"])
+	var deps []domain.JobDependency
+	if err := json.Unmarshal(rawDeps, &deps); err != nil {
+		t.Fatalf("decode sent depends_on: %v", err)
+	}
+	if len(deps) != 2 || deps[0].JobID != up1 || deps[0].AllowFailure || deps[1].JobID != up2 || !deps[1].AllowFailure {
+		t.Fatalf("sent depends_on = %+v", deps)
+	}
+}
+
+func TestJobDepsInspectionCommand(t *testing.T) {
+	up1 := "job_01J00000000000000000000001"
+	up2 := "job_01J00000000000000000000002"
+	mid := "job_01J00000000000000000000003"
+	down := "job_01J00000000000000000000004"
+
+	jobs := map[string]cliJobRecord{
+		up1: {ID: up1, TenantID: "t1", State: "succeeded"},
+		up2: {ID: up2, TenantID: "t1", State: "failed"},
+		mid: {
+			ID:       mid,
+			TenantID: "t1",
+			State:    "queued",
+			DependsOn: []domain.JobDependency{
+				{JobID: up1, AllowFailure: false},
+				{JobID: up2, AllowFailure: true},
+			},
+		},
+		down: {
+			ID:        down,
+			TenantID:  "t1",
+			State:     "queued",
+			DependsOn: []domain.JobDependency{{JobID: mid, AllowFailure: false}},
+		},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/control/jobs" {
+			page := cliJobListPage{Items: []cliJobRecord{jobs[up1], jobs[up2], jobs[mid], jobs[down]}}
+			_ = json.NewEncoder(w).Encode(page)
+			return
+		}
+		id := strings.TrimPrefix(r.URL.Path, "/v1/control/jobs/")
+		rec, ok := jobs[id]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(rec)
+	}))
+	defer srv.Close()
+
+	// Text output.
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"job", "deps", mid, "--endpoint", srv.URL}, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatalf("job deps text err=%v stderr=%s", err, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{mid, up1, "status=satisfied", up2, "status=satisfied (allow_failure)", down} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("job deps output missing %q:\n%s", want, out)
+		}
+	}
+
+	// JSON output.
+	stdout.Reset()
+	if err := run([]string{"job", "deps", mid, "--json", "--endpoint", srv.URL}, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatalf("job deps json err=%v", err)
+	}
+	var report jobDepsReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode json report: %v", err)
+	}
+	if report.JobID != mid || len(report.Upstream) != 2 || len(report.Downstream) != 1 || report.Downstream[0].JobID != down {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+}

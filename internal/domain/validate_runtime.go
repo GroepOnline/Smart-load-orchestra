@@ -62,7 +62,32 @@ func (j *Job) validateRefs() error {
 	if j.RetryOfJobID != nil && *j.RetryOfJobID == j.ID {
 		return invalid(kind, "retry_of_job_id", "must not reference the job itself")
 	}
-	return checkOptRef(kind, "latest_attempt_id", j.LatestAttemptID, KindAttempt)
+	if err := checkOptRef(kind, "latest_attempt_id", j.LatestAttemptID, KindAttempt); err != nil {
+		return err
+	}
+	return j.validateDependsOn()
+}
+
+func (j *Job) validateDependsOn() error {
+	const kind = KindJob
+	if len(j.DependsOn) > MaxJobDependencies {
+		return invalid(kind, "depends_on", fmt.Sprintf("must have at most %d dependencies", MaxJobDependencies))
+	}
+	seen := make(map[string]struct{}, len(j.DependsOn))
+	for i, dep := range j.DependsOn {
+		field := fmt.Sprintf("depends_on[%d].job_id", i)
+		if err := checkRef(kind, field, dep.JobID, KindJob); err != nil {
+			return err
+		}
+		if dep.JobID == j.ID {
+			return invalid(kind, field, "must not reference the job itself")
+		}
+		if _, dup := seen[dep.JobID]; dup {
+			return invalid(kind, field, fmt.Sprintf("duplicate dependency %q", dep.JobID))
+		}
+		seen[dep.JobID] = struct{}{}
+	}
+	return nil
 }
 
 func (a *Attempt) Validate() error {

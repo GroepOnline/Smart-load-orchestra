@@ -442,6 +442,8 @@ var ControlScripts = []*Script{
 	ControlAttemptRemove,
 	ControlAttemptRemoveJournal,
 	ControlAttemptActiveIndexPrune,
+	ControlJobDepsRegister,
+	ControlJobDepsPrune,
 }
 
 var controlScriptBySHA = func() map[string]*Script {

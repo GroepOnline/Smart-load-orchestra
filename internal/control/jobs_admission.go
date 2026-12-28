@@ -48,6 +48,11 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if err := s.validateJobAdmission(ctx, raw, job); err != nil {
 		return out, err
 	}
+	if !recovering {
+		if err := s.validateJobDependencies(ctx, job); err != nil {
+			return out, beforeSideEffects(err)
+		}
+	}
 	policy, err := s.admissionPolicy(ctx)
 	if err != nil {
 		return out, err
@@ -203,11 +208,23 @@ func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID string, job d
 		return err
 	}
 	if workflowConcurrencyNonterminal(job.State) {
+		depsSatisfied, err := s.jobDependenciesSatisfied(ctx, job)
+		if err != nil || !depsSatisfied {
+			return err
+		}
 		allowed, err := s.workflowConcurrencyDispatchAllowed(ctx, job)
 		if err != nil || !allowed {
 			return err
 		}
-		return s.dispatchAcceptedJob(ctx, job, policy, impactDecision)
+		if err := s.dispatchAcceptedJob(ctx, job, policy, impactDecision); err != nil {
+			return err
+		}
+		if len(job.DependsOn) > 0 && s.dispatchAllowedByPolicy(job, policy) {
+			if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, true); err != nil {
+				return translateError(err)
+			}
+		}
+		return nil
 	}
 	return nil
 }
@@ -219,6 +236,9 @@ func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, j
 	}
 	if err := s.deps.Aux.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), maxQueued, maxActive, mutations); err != nil {
 		return translateError(err)
+	}
+	if err := s.registerJobDependencies(ctx, job); err != nil {
+		return err
 	}
 	s.activateSupersededJobCancellations(ctx, superseded)
 	if err := s.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, job.ID); err != nil {
@@ -234,6 +254,9 @@ func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID,
 func (s *Service) recoverCreatedJobOutcomeWithOverrides(ctx context.Context, eventID, poolID, jobID string, recovering bool, policy domain.PlatformPolicy, retryOverrideFields []string) (idemOutcome[domain.Job], bool, error) {
 	recovered, ok, err := s.recoverCreatedJob(ctx, poolID, jobID, recovering)
 	if err != nil || !ok {
+		return idemOutcome[domain.Job]{}, false, err
+	}
+	if err := s.registerJobDependencies(ctx, recovered); err != nil {
 		return idemOutcome[domain.Job]{}, false, err
 	}
 	impactDecision := newImpactDedupeDecision(recovered, s.nowUTC(), policy.DedupePolicy)

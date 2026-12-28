@@ -246,6 +246,10 @@ type AuxStore interface {
 	JobFilterIndexCardinalities(ctx context.Context, indexes []redisstore.JobFilterIndex) ([]int64, error)
 	LoadJobsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 	PruneJobFilterIDs(ctx context.Context, idx redisstore.JobFilterIndex, jobIDs ...string) error
+	RegisterJobDependencies(ctx context.Context, jobID string, upstreamJobIDs []string) error
+	PruneWaitingDependentJob(ctx context.Context, jobID string, force bool) (bool, error)
+	ScanWaitingDependentJobIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
+	ListDependentJobIDs(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error)
 	LoadTenantJobCounts(ctx context.Context, tenantID string) (queued, active int64, err error)
 	SyncRegistrationStatusIndex(ctx context.Context, id string, status domain.RegistrationStatus) error
 	ListRegistrationStatusIDs(ctx context.Context, status domain.RegistrationStatus, cursor string, limit int) ([]string, string, error)
