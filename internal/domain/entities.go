@@ -229,24 +229,34 @@ type Rule struct {
 	BurstBudgetRef   *string            `json:"burst_budget_ref"` // required, nullable
 }
 
+// MaxJobDependencies bounds the number of upstream job dependencies per job.
+const MaxJobDependencies = 32
+
+// JobDependency declares one upstream job dependency edge.
+type JobDependency struct {
+	JobID        string `json:"job_id"`
+	AllowFailure bool   `json:"allow_failure,omitempty"`
+}
+
 // Job is a unit of ephemeral work (job_).
 type Job struct {
 	Envelope
-	TenantID          string      `json:"tenant_id"`
-	PoolID            string      `json:"pool_id"`
-	SourceID          string      `json:"source_id"`
-	ProfileID         string      `json:"profile_id"`
-	Priority          int64       `json:"priority"`
-	TrustTier         string      `json:"trust_tier"`
-	HandoffMode       HandoffMode `json:"handoff_mode"`
-	EstimatedUnits    int64       `json:"estimated_units"`
-	ResourcesOverride *Resources  `json:"resources_override,omitempty"`
-	IdempotencyKey    string      `json:"idempotency_key"`
-	BudgetID          *string     `json:"budget_id,omitempty"`
-	State             JobState    `json:"state"`
-	RetryOfJobID      *string     `json:"retry_of_job_id,omitempty"`
-	LatestAttemptID   *string     `json:"latest_attempt_id,omitempty"`
-	Impact            *JobImpact  `json:"impact,omitempty"`
+	TenantID          string          `json:"tenant_id"`
+	PoolID            string          `json:"pool_id"`
+	SourceID          string          `json:"source_id"`
+	ProfileID         string          `json:"profile_id"`
+	Priority          int64           `json:"priority"`
+	TrustTier         string          `json:"trust_tier"`
+	HandoffMode       HandoffMode     `json:"handoff_mode"`
+	EstimatedUnits    int64           `json:"estimated_units"`
+	ResourcesOverride *Resources      `json:"resources_override,omitempty"`
+	IdempotencyKey    string          `json:"idempotency_key"`
+	BudgetID          *string         `json:"budget_id,omitempty"`
+	State             JobState        `json:"state"`
+	RetryOfJobID      *string         `json:"retry_of_job_id,omitempty"`
+	LatestAttemptID   *string         `json:"latest_attempt_id,omitempty"`
+	DependsOn         []JobDependency `json:"depends_on,omitempty"`
+	Impact            *JobImpact      `json:"impact,omitempty"`
 }
 
 // ImpactDependency is one pinned input in a workload dependency closure.

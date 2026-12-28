@@ -28,7 +28,7 @@ func extractJobAction(args []string) (string, []string, bool) {
 			}
 			continue
 		}
-		if arg == "list" || arg == "cancel" || arg == "retry" || arg == "attempts" {
+		if arg == "list" || arg == "cancel" || arg == "retry" || arg == "attempts" || arg == "create" || arg == "deps" {
 			remaining := make([]string, 0, len(args)-1)
 			remaining = append(remaining, args[:i]...)
 			remaining = append(remaining, args[i+1:]...)
@@ -44,7 +44,8 @@ func jobFlagTakesValue(flag string) bool {
 	case "--endpoint", "--idempotency-key", "--expected-dispatch-mode",
 		"--state", "--tenant-id", "--repository-id", "--pool-id", "--cursor", "--limit",
 		"--profile-id", "--priority", "--cpu-millis", "--memory-bytes", "--disk-bytes", "--budget-id",
-		"--ids", "--reason":
+		"--ids", "--reason", "--depends-on", "--file", "-f", "--source-id", "--trust-tier",
+		"--handoff-mode", "--estimated-units":
 		return true
 	default:
 		return false
@@ -54,6 +55,8 @@ func jobFlagTakesValue(flag string) bool {
 func jobUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli job <jobId> [--endpoint <url>]
+  chef-cli job create [--file <path|->] [--depends-on <job_id>[:allow_failure]] [--tenant-id <id>] [--pool-id <id>] [--source-id <id>] [--profile-id <id>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
+  chef-cli job deps <jobId> [--json] [--endpoint <url>]
   chef-cli job list [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
   chef-cli job attempts <jobId> [--cursor <cursor>] [--endpoint <url>]
   chef-cli job cancel <jobId> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
@@ -70,6 +73,10 @@ func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	}
 	if action, remaining, ok := extractJobAction(args); ok {
 		switch action {
+		case "create":
+			return jobCreateCmd(ctx, remaining, stdin, stdout, stderr)
+		case "deps":
+			return jobDepsCmd(ctx, remaining, stdout, stderr)
 		case "list":
 			return jobListCmd(ctx, remaining, stdout, stderr)
 		case "attempts":

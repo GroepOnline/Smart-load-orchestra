@@ -1,0 +1,135 @@
+package redisstore
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+// JobDepsWaitingIndexKey returns the same-slot sorted set tracking queued jobs
+// that have upstream depends_on entries waiting for reconciliation.
+func JobDepsWaitingIndexKey() string { return "{tenant:ctl-job}:idx:deps_waiting" }
+
+// JobDepsDownstreamKey returns the same-slot sorted set tracking downstream job
+// IDs that declare a depends_on edge on upstreamJobID.
+func JobDepsDownstreamKey(upstreamJobID string) (string, error) {
+	if err := checkID("job", upstreamJobID); err != nil {
+		return "", err
+	}
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	return base + ":dep:down:" + upstreamJobID, nil
+}
+
+// RegisterJobDependencies atomically records reverse dependency edges for
+// jobID and adds jobID to {tenant:ctl-job}:idx:deps_waiting while queued.
+func (s *EntityStore) RegisterJobDependencies(ctx context.Context, jobID string, upstreamJobIDs []string) error {
+	if len(upstreamJobIDs) == 0 {
+		return nil
+	}
+	if len(upstreamJobIDs) > domain.MaxJobDependencies {
+		return fmt.Errorf("%w: too many upstream dependencies (%d)", ErrBadInput, len(upstreamJobIDs))
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	entKey, err := EntitySlotKey(domain.KindJob, jobID)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	keys := []string{idxKey, entKey, JobDepsWaitingIndexKey()}
+	seen := make(map[string]struct{}, len(upstreamJobIDs))
+	for _, upstreamID := range upstreamJobIDs {
+		if upstreamID == "" || upstreamID == jobID {
+			return fmt.Errorf("%w: invalid upstream dependency %q", ErrBadInput, upstreamID)
+		}
+		if _, dup := seen[upstreamID]; dup {
+			return fmt.Errorf("%w: duplicate upstream dependency %q", ErrBadInput, upstreamID)
+		}
+		seen[upstreamID] = struct{}{}
+		downKey, err := JobDepsDownstreamKey(upstreamID)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		keys = append(keys, downKey)
+	}
+	_, err = s.pin.Run(ctx, ControlJobDepsRegister, keys, []any{jobID}, s.writePin)
+	return translateControl(err)
+}
+
+// PruneWaitingDependentJob atomically removes jobID from
+// {tenant:ctl-job}:idx:deps_waiting and any supplied upstream reverse-index
+// keys ({tenant:ctl-job}:dep:down:<upstream_id>) when force is true or when the
+// live job is missing or no longer queued.
+func (s *EntityStore) PruneWaitingDependentJob(ctx context.Context, jobID string, upstreamJobIDs []string, force bool) (bool, error) {
+	if len(upstreamJobIDs) > domain.MaxJobDependencies {
+		return false, fmt.Errorf("%w: too many upstream dependencies (%d)", ErrBadInput, len(upstreamJobIDs))
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	entKey, err := EntitySlotKey(domain.KindJob, jobID)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	keys := []string{idxKey, entKey, JobDepsWaitingIndexKey()}
+	seen := make(map[string]struct{}, len(upstreamJobIDs))
+	for _, upstreamID := range upstreamJobIDs {
+		if upstreamID == "" || upstreamID == jobID {
+			return false, fmt.Errorf("%w: invalid upstream dependency %q", ErrBadInput, upstreamID)
+		}
+		if _, dup := seen[upstreamID]; dup {
+			continue
+		}
+		seen[upstreamID] = struct{}{}
+		downKey, err := JobDepsDownstreamKey(upstreamID)
+		if err != nil {
+			return false, fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		keys = append(keys, downKey)
+	}
+	forceArg := "0"
+	if force {
+		forceArg = "1"
+	}
+	reply, err := s.pin.Run(ctx, ControlJobDepsPrune, keys, []any{jobID, forceArg}, s.writePin)
+	if err != nil {
+		return false, translateControl(err)
+	}
+	removed, ok := reply.(int64)
+	if !ok {
+		return false, fmt.Errorf("redisstore: malformed job deps prune reply %T %v", reply, reply)
+	}
+	return removed > 0, nil
+}
+
+// ScanWaitingDependentJobIDs returns up to limit queued dependent job IDs from
+// {tenant:ctl-job}:idx:deps_waiting in lexicographical cursor order.
+func (s *EntityStore) ScanWaitingDependentJobIDs(ctx context.Context, cursor string, limit int) ([]string, string, error) {
+	if cursor != "" {
+		if err := checkID("cursor", cursor); err != nil {
+			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+	}
+	return s.scanLexMembers(ctx, JobDepsWaitingIndexKey(), cursor, limit)
+}
+
+// ListDependentJobIDs returns up to limit downstream job IDs that depend on
+// upstreamJobID from {tenant:ctl-job}:dep:down:<upstreamJobID>.
+func (s *EntityStore) ListDependentJobIDs(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error) {
+	if cursor != "" {
+		if err := checkID("cursor", cursor); err != nil {
+			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+	}
+	downKey, err := JobDepsDownstreamKey(upstreamJobID)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	return s.scanLexMembers(ctx, downKey, cursor, limit)
+}

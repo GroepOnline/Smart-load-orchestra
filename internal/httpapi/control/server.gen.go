@@ -2305,8 +2305,14 @@ type Identity struct {
 
 // Job Queued or dispatched workload request targeting a pool and execution profile.
 type Job struct {
-	BudgetId       *string        `json:"budget_id"`
-	CreatedAt      time.Time      `json:"created_at"`
+	BudgetId  *string   `json:"budget_id"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// DependsOn Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
+	DependsOn *[]struct {
+		AllowFailure *bool  `json:"allow_failure,omitempty"`
+		JobId        string `json:"job_id"`
+	} `json:"depends_on,omitempty"`
 	EstimatedUnits int            `json:"estimated_units"`
 	HandoffMode    JobHandoffMode `json:"handoff_mode"`
 	Id             string         `json:"id"`
@@ -2459,7 +2465,13 @@ type JobState string
 
 // JobAdmission Client-owned admission input for a queued workload request. The control plane owns the canonical envelope and lifecycle transitions; a client-supplied state is accepted only when it is the redundant initial queued state.
 type JobAdmission struct {
-	BudgetId       *string                 `json:"budget_id"`
+	BudgetId *string `json:"budget_id"`
+
+	// DependsOn Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
+	DependsOn *[]struct {
+		AllowFailure *bool  `json:"allow_failure,omitempty"`
+		JobId        string `json:"job_id"`
+	} `json:"depends_on,omitempty"`
 	EstimatedUnits int                     `json:"estimated_units"`
 	HandoffMode    JobAdmissionHandoffMode `json:"handoff_mode"`
 	IdempotencyKey string                  `json:"idempotency_key"`

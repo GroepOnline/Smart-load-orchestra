@@ -53,6 +53,9 @@ func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j d
 	if err := validateJobConcurrencyImmutable(prev, j); err != nil {
 		return zero, 0, err
 	}
+	if err := validateJobDependsOnImmutable(prev, j); err != nil {
+		return zero, 0, err
+	}
 	j.ID = id
 	j.SchemaVersion = domain.SchemaV1
 	j.Revision = curRev + 1

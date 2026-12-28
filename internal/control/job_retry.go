@@ -112,6 +112,9 @@ func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {
 		RetryOfJobID:   &sourceID,
 		Impact:         source.Impact,
 	}
+	if len(source.DependsOn) > 0 {
+		cloned.DependsOn = append([]domain.JobDependency(nil), source.DependsOn...)
+	}
 	if source.ResourcesOverride != nil {
 		override := *source.ResourcesOverride
 		if source.ResourcesOverride.DiskBytes != nil {

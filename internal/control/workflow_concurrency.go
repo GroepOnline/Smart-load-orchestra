@@ -330,6 +330,10 @@ func (s *Service) reconcileWorkflowConcurrencyHolder(ctx context.Context, reposi
 		}
 		return "", false, true, nil
 	}
+	depsSatisfied, err := s.jobDependenciesSatisfied(ctx, job)
+	if err != nil || !depsSatisfied {
+		return "", false, true, err
+	}
 	ok, err := s.dispatchWorkflowConcurrencyHolder(ctx, job)
 	return "", ok, true, err
 }

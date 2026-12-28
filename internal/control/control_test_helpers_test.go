@@ -182,6 +182,8 @@ type memStore struct {
 	poolCancelPending   map[string]bool
 	poolCancelActive    map[string]bool
 	poolJobMeta         map[string]bool
+	jobDepsWaiting      map[string]struct{}
+	jobDepsDownstream   map[string]map[string]struct{}
 	budLimits           map[string]int64
 	budLimitRev         map[string]int64
 	budAccounts         map[string]*memBudgetAccount

@@ -6935,6 +6935,23 @@ components:
           type: string
           minLength: 1
           pattern: ^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        depends_on:
+          description: Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
+          type: array
+          maxItems: 32
+          items:
+            type: object
+            properties:
+              job_id:
+                type: string
+                minLength: 1
+                pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+              allow_failure:
+                type: boolean
+                default: false
+            required:
+              - job_id
+            additionalProperties: false
         impact:
           type: object
           properties:
@@ -7388,6 +7405,23 @@ components:
           type: string
           enum:
             - queued
+        depends_on:
+          description: Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
+          type: array
+          maxItems: 32
+          items:
+            type: object
+            properties:
+              job_id:
+                type: string
+                minLength: 1
+                pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+              allow_failure:
+                type: boolean
+                default: false
+            required:
+              - job_id
+            additionalProperties: false
         impact:
           type: object
           properties:
