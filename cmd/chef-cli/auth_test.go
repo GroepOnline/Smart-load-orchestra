@@ -116,6 +116,9 @@ func TestCLILoginPKCEWhoamiAndLogout(t *testing.T) {
 	if summary["backend"] != "file" {
 		t.Fatalf("summary backend = %v; want file", summary["backend"])
 	}
+	if summary["credential_file"] != credFile {
+		t.Fatalf("summary credential_file = %v; want %q", summary["credential_file"], credFile)
+	}
 
 	// 2. Subsequent whoami transparently uses the stored session.
 	t.Setenv(auth.EnvAuthIssuer, authSrv.URL)
@@ -188,8 +191,13 @@ func TestCLILoginDeviceFlow(t *testing.T) {
 	if !strings.Contains(stderr, "WXYZ-1234") {
 		t.Fatalf("stderr missing device user_code: %s", stderr)
 	}
-	if !strings.Contains(stdout, "Logged in to "+authSrv.URL) {
-		t.Fatalf("stdout = %s", stdout)
+	if !strings.Contains(stdout, "Logged in to "+authSrv.URL) || !strings.Contains(stdout, credFile) {
+		t.Fatalf("stdout = %s (expected issuer and credential file path %q)", stdout, credFile)
+	}
+	for _, secret := range []string{"dev-tok", "dev-ref"} {
+		if strings.Contains(stdout, secret) || strings.Contains(stderr, secret) {
+			t.Fatalf("login --device leaked %q into output", secret)
+		}
 	}
 }
 
@@ -390,7 +398,9 @@ func TestCLISessionTokenSourceAutoModeFallbackOnUnavailableKeychain(t *testing.T
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateAuthEnv(t)
+			missingFile := filepath.Join(t.TempDir(), "missing-creds.json")
 			t.Setenv(auth.EnvAuthCredentialStore, tc.storeMode)
+			t.Setenv(auth.EnvAuthCredentialFile, missingFile)
 
 			origOpener := credentialStoreOpener
 			t.Cleanup(func() { credentialStoreOpener = origOpener })
@@ -415,6 +425,165 @@ func TestCLISessionTokenSourceAutoModeFallbackOnUnavailableKeychain(t *testing.T
 			if err != nil || tok != "" {
 				t.Fatalf("Token() = %q, %v; want empty static token", tok, err)
 			}
+			if _, statErr := os.Stat(missingFile); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("expected no credential file to be created, stat err = %v", statErr)
+			}
 		})
+	}
+}
+
+func TestCLIHeadlessAutoDetectExistingFileSession(t *testing.T) {
+	isolateAuthEnv(t)
+
+	var revoked []string
+	var revMu sync.Mutex
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch r.URL.Path {
+		case "/oauth/token":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"headless-access","refresh_token":"headless-refresh","token_type":"Bearer","expires_in":600,"scope":"control:read"}`))
+		case "/oauth/revoke":
+			revMu.Lock()
+			revoked = append(revoked, r.PostForm.Get("token"))
+			revMu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(authSrv.Close)
+
+	ctrlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer headless-access" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"subject":"headless-operator"}`))
+	}))
+	t.Cleanup(ctrlSrv.Close)
+
+	origOpen := openBrowserFunc
+	t.Cleanup(func() { openBrowserFunc = origOpen })
+	openBrowserFunc = func(authURL string) error {
+		u, err := url.Parse(authURL)
+		if err != nil {
+			return err
+		}
+		cbURL := fmt.Sprintf("%s?code=headless-code&state=%s", u.Query().Get("redirect_uri"), url.QueryEscape(u.Query().Get("state")))
+		go func() {
+			resp, getErr := http.Get(cbURL)
+			if getErr == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+		return nil
+	}
+
+	origOpener := credentialStoreOpener
+	t.Cleanup(func() { credentialStoreOpener = origOpener })
+	credentialStoreOpener = func(opts auth.CredentialStoreOptions) (auth.CredentialStore, error) {
+		mode := resolveCredentialStoreMode(opts.Mode)
+		if mode == auth.CredentialStoreModeFile || (mode == auth.CredentialStoreModeAuto && opts.AllowFileFallback) {
+			return auth.NewFileCredentialStore(resolveCredentialFilePath(opts.FilePath))
+		}
+		if mode == auth.CredentialStoreModeAuto || mode == auth.CredentialStoreModeKeychain {
+			return nil, auth.ErrKeychainUnavailable
+		}
+		return auth.OpenCredentialStore(opts)
+	}
+
+	credFile := filepath.Join(t.TempDir(), "creds.json")
+
+	// 1. Login without --allow-file-store still fails on headless hosts.
+	if _, _, err := runCLI(t, []string{"login", "--issuer", authSrv.URL, "--credential-file", credFile}, ""); !errors.Is(err, auth.ErrKeychainUnavailable) {
+		t.Fatalf("login without --allow-file-store err = %v; want ErrKeychainUnavailable", err)
+	}
+	if _, statErr := os.Stat(credFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("failed login must not create credential file, stat err = %v", statErr)
+	}
+
+	// 2. Opt-in login with --allow-file-store saves to credFile and prints backend + path.
+	stdout, stderr, err := runCLI(t, []string{
+		"login",
+		"--allow-file-store",
+		"--issuer", authSrv.URL,
+		"--credential-file", credFile,
+	}, "")
+	if err != nil {
+		t.Fatalf("login --allow-file-store failed: %v (stderr=%s)", err, stderr)
+	}
+	if !strings.Contains(stdout, "stored in file at "+credFile) {
+		t.Fatalf("login stdout = %q; want backend and credential file path", stdout)
+	}
+	for _, secret := range []string{"headless-access", "headless-refresh"} {
+		if strings.Contains(stdout, secret) || strings.Contains(stderr, secret) {
+			t.Fatalf("login leaked %q", secret)
+		}
+	}
+
+	// 3. Subsequent commands in default auto mode (CHEF_AUTH_CREDENTIAL_STORE unset) auto-detect credFile.
+	t.Setenv(auth.EnvAuthIssuer, authSrv.URL)
+	t.Setenv(auth.EnvAuthCredentialFile, credFile)
+
+	out, errOut, err := runCLI(t, []string{"whoami", "--endpoint", ctrlSrv.URL}, "")
+	if err != nil {
+		t.Fatalf("whoami in auto mode failed: %v (stderr=%s)", err, errOut)
+	}
+	if !strings.Contains(out, `"headless-operator"`) {
+		t.Fatalf("whoami stdout = %s", out)
+	}
+
+	out, errOut, err = runCLI(t, []string{"auth", "status", "--json"}, "")
+	if err != nil {
+		t.Fatalf("auth status in auto mode failed: %v (stderr=%s)", err, errOut)
+	}
+	var rep authStatusReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("decode auth status json: %v (%s)", err, out)
+	}
+	if rep.Source != "cached_session" || !rep.Authenticated || rep.Backend != "file" || rep.Error != "" {
+		t.Fatalf("unexpected auto-detected auth status report: %+v", rep)
+	}
+
+	// 4. Explicit keychain mode must NOT read credFile on disk.
+	t.Setenv(auth.EnvAuthCredentialStore, auth.CredentialStoreModeKeychain)
+	resetCLITokenCache()
+	if _, err := cliTokenSource(context.Background()); !errors.Is(err, auth.ErrKeychainUnavailable) {
+		t.Fatalf("explicit keychain mode err = %v; want ErrKeychainUnavailable", err)
+	}
+
+	// 5. Logout in default auto mode revokes and removes the existing file session.
+	t.Setenv(auth.EnvAuthCredentialStore, "")
+	resetCLITokenCache()
+	out, errOut, err = runCLI(t, []string{"logout"}, "")
+	if err != nil {
+		t.Fatalf("logout in auto mode failed: %v (stderr=%s)", err, errOut)
+	}
+	if !strings.Contains(out, "Logged out") || !strings.Contains(out, "cleared file") {
+		t.Fatalf("logout stdout = %q", out)
+	}
+	revMu.Lock()
+	revCount := len(revoked)
+	revMu.Unlock()
+	if revCount != 2 {
+		t.Fatalf("expected 2 revoked tokens, got %d (%v)", revCount, revoked)
+	}
+	if _, statErr := os.Stat(credFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected credFile to be deleted after logout, stat err = %v", statErr)
+	}
+
+	// 6. After logout, auto mode returns empty static token without recreating credFile.
+	ts, err := cliTokenSource(context.Background())
+	if err != nil {
+		t.Fatalf("cliTokenSource after logout err = %v", err)
+	}
+	tok, err := ts.Token(context.Background())
+	if err != nil || tok != "" {
+		t.Fatalf("Token() after logout = %q, %v; want empty", tok, err)
+	}
+	if _, statErr := os.Stat(credFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("cliTokenSource must not recreate credFile, stat err = %v", statErr)
 	}
 }
