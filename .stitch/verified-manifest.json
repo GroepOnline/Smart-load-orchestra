@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "014df7846af9f8f2133deac8b9d217382fc781af",
   "base_tree_sha": "9ca7af007e0e3df14d2dd70410291f309fc3cf7e",
-  "diff_digest_sha256": "d2682bfd1a490248bd58960729c724976c273063a1affa0f1308f023ee031e77",
+  "diff_digest_sha256": "1d916e67e61b8d7e6b9e58e3cf8e124a6ca24d1ef45fbfe3e37d9654197363a8",
   "checks": [
     "verify-gate"
   ],
@@ -45,7 +45,7 @@
     {
       "path": "internal/control/job_dependencies.go",
       "status": "A",
-      "sha256": "60a64fc607ed0755ee71218a65ebedd198542872719e5ac3f417d13d22375810"
+      "sha256": "171e1f946287a4c1f1b9e0132dcf9d8cab3df5fd4afea00782c0b85755b5bfbb"
     },
     {
       "path": "internal/control/job_dependencies_memstore_test.go",
@@ -55,7 +55,7 @@
     {
       "path": "internal/control/job_dependencies_test.go",
       "status": "A",
-      "sha256": "db479a64313d696a45b354dac7242dd3d0a2a702610473d66afc388c8b089e9c"
+      "sha256": "85b415f46b37bb60e4b8acfbfca0153ff68a94470f8bbb392767c4a542f72597"
     },
     {
       "path": "internal/control/job_retry.go",
@@ -135,7 +135,7 @@
     {
       "path": "internal/redisstore/job_dependencies.go",
       "status": "A",
-      "sha256": "1d6ad2d2d28eb45cfad1297383ffc4295eeeb6c80ad5c201b5838fe524e18070"
+      "sha256": "fbd4d40b44d26af7fd12e7455f0ee14a79126fc19f8c1f50293df4639fb10b36"
     },
     {
       "path": "internal/redisstore/job_dependencies_fake_test.go",

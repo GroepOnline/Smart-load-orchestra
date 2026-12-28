@@ -41,8 +41,7 @@ func (s *EntityStore) RegisterJobDependencies(ctx context.Context, jobID string,
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	keys := make([]string, 0, 3+len(upstreamJobIDs))
-	keys = append(keys, idxKey, entKey, JobDepsWaitingIndexKey())
+	keys := []string{idxKey, entKey, JobDepsWaitingIndexKey()}
 	seen := make(map[string]struct{}, len(upstreamJobIDs))
 	for _, upstreamID := range upstreamJobIDs {
 		if upstreamID == "" || upstreamID == jobID {

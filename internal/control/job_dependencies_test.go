@@ -123,6 +123,11 @@ func TestJobDependenciesValidationAndImmutability(t *testing.T) {
 	etag := domain.ETag(rev)
 	_, _, err = h.svc.PutJob(ctx, child.ID, MutateOptions{Precondition: Precondition{IfMatch: &etag}}, mutated)
 	requireControlError422(t, err, "PutJob mutate depends_on")
+
+	// Direct validateJobDependencies enforces MaxJobDependencies upfront -> 422.
+	overLimit := makeDepJob(poolID, sourceID, profileID, "t1", "over-limit", make([]domain.JobDependency, domain.MaxJobDependencies+1))
+	overLimit.ID = "job_01J00000000000000000000075"
+	requireControlError422(t, h.svc.validateJobDependencies(ctx, overLimit), "validateJobDependencies exceeds MaxJobDependencies")
 }
 
 func TestJobDependenciesLinearAndDiamondFanIn(t *testing.T) {

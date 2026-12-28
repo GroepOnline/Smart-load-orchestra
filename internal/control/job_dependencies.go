@@ -52,6 +52,9 @@ func (s *Service) validateJobDependencies(ctx context.Context, job domain.Job) e
 	if len(job.DependsOn) == 0 {
 		return nil
 	}
+	if len(job.DependsOn) > domain.MaxJobDependencies {
+		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("job depends_on exceeds maximum of %d entries", domain.MaxJobDependencies), nil)
+	}
 	frontier := jobDependencyUpstreamIDs(job.DependsOn)
 	visited := make(map[string]struct{})
 	visited[job.ID] = struct{}{}
