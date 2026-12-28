@@ -78,21 +78,9 @@ func CheckAttestations(ctx context.Context, cfg AttestationConfig, stderr io.Wri
 		client = &http.Client{Timeout: attestationHTTPTimeout}
 	}
 
-	expectedSourceSHA := strings.ToLower(strings.TrimSpace(cfg.SourceSHA))
-	if expectedSourceSHA != "" && !isValidGitCommitSHA(expectedSourceSHA) {
-		_, _ = fmt.Fprintf(stderr, "invalid expected source SHA: %q\n", cfg.SourceSHA)
-		return 2
-	}
-	if cfg.Tag != "" && len(cfg.Digests) == 0 {
-		peeledSHA, rc := peelGitTagCommitSHA(ctx, client, apiBaseURL, cfg.Repo, cfg.Tag, cfg.Token, stderr)
-		if rc != 0 {
-			return rc
-		}
-		if expectedSourceSHA != "" && peeledSHA != expectedSourceSHA {
-			_, _ = fmt.Fprintf(stderr, "tag %s peels to %s, which does not match expected source SHA %s\n", cfg.Tag, peeledSHA, expectedSourceSHA)
-			return 1
-		}
-		expectedSourceSHA = peeledSHA
+	expectedSourceSHA, rc := resolveExpectedSourceSHA(ctx, client, apiBaseURL, cfg, stderr)
+	if rc != 0 {
+		return rc
 	}
 
 	digests, releaseReceiptBytes, rc := collectSubjectDigests(ctx, client, apiBaseURL, cfg, stderr)
@@ -112,6 +100,33 @@ func CheckAttestations(ctx context.Context, cfg AttestationConfig, stderr io.Wri
 		ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA,
 		digests, releaseReceiptBytes, trustedMaterial, stderr,
 	)
+}
+
+func resolveExpectedSourceSHA(
+	ctx context.Context,
+	client *http.Client,
+	apiBaseURL string,
+	cfg AttestationConfig,
+	stderr io.Writer,
+) (string, int) {
+	expectedSourceSHA := strings.ToLower(strings.TrimSpace(cfg.SourceSHA))
+	if expectedSourceSHA != "" && !isValidGitCommitSHA(expectedSourceSHA) {
+		_, _ = fmt.Fprintf(stderr, "invalid expected source SHA: %q\n", cfg.SourceSHA)
+		return "", 2
+	}
+	legacyEnabled := cfg.AllowLegacyReceipt || len(cfg.LegacyReceiptFiles) > 0
+	if cfg.Tag != "" && (len(cfg.Digests) == 0 || (expectedSourceSHA == "" && legacyEnabled)) {
+		peeledSHA, rc := peelGitTagCommitSHA(ctx, client, apiBaseURL, cfg.Repo, cfg.Tag, cfg.Token, stderr)
+		if rc != 0 {
+			return "", rc
+		}
+		if expectedSourceSHA != "" && peeledSHA != expectedSourceSHA {
+			_, _ = fmt.Fprintf(stderr, "tag %s peels to %s, which does not match expected source SHA %s\n", cfg.Tag, peeledSHA, expectedSourceSHA)
+			return "", 1
+		}
+		expectedSourceSHA = peeledSHA
+	}
+	return expectedSourceSHA, 0
 }
 
 func collectSubjectDigests(
@@ -177,7 +192,7 @@ func resolveReleaseAssetDigests(
 	fetchLegacyReceipt bool,
 	stderr io.Writer,
 ) ([]string, [][]byte, int) {
-	rel, found, rc := fetchPublishedRelease(ctx, client, apiBaseURL, repo, tag, token, true, stderr)
+	rel, found, rc := fetchPublishedRelease(ctx, client, apiBaseURL, repo, tag, token, stderr)
 	if rc != 0 {
 		return nil, nil, rc
 	}

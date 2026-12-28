@@ -703,8 +703,19 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		}
 	}
 	ociPublishStep := findStep(t, ociSteps, "Build and push multi-arch chef-relay OCI image")
-	if run, _ := ociPublishStep["run"].(string); !strings.Contains(run, `slo-tool check-attestations`) || !strings.Contains(run, `--source-sha "$TARGET"`) || !strings.Contains(run, `--tag "$TAG"`) || !strings.Contains(run, `--allow-legacy-receipt`) || !strings.Contains(run, `OCI tag aliases disagree`) {
-		t.Errorf("oci_publish must verify alias agreement and original producer provenance (with --tag and --allow-legacy-receipt for legacy retries) before any mirror/latest write")
+	ociRun, _ := ociPublishStep["run"].(string)
+	ociActive := stripShellComments(ociRun)
+	aliasIdx := strings.Index(ociActive, `OCI tag aliases disagree`)
+	argsIdx := strings.Index(ociActive, `attest_args=(`)
+	sourceSHAIdx := strings.Index(ociActive, `--source-sha "$TARGET"`)
+	tagIdx := strings.Index(ociActive, `--tag "$TAG"`)
+	legacyIdx := strings.Index(ociActive, `attest_args+=(--allow-legacy-receipt)`)
+	checkIdx := strings.Index(ociActive, `slo-tool check-attestations "${attest_args[@]}"`)
+	mirrorIdx := strings.Index(ociActive, `docker buildx imagetools create`)
+	if aliasIdx < 0 || argsIdx < 0 || sourceSHAIdx < argsIdx || tagIdx < argsIdx ||
+		legacyIdx < argsIdx || checkIdx < legacyIdx || mirrorIdx < checkIdx {
+		t.Errorf("oci_publish must verify alias agreement and invoke slo-tool check-attestations with --source-sha, --tag, and --allow-legacy-receipt (when legacy retry) before any mirror/latest write (alias=%d args=%d src=%d tag=%d legacy=%d check=%d mirror=%d)",
+			aliasIdx, argsIdx, sourceSHAIdx, tagIdx, legacyIdx, checkIdx, mirrorIdx)
 	}
 	ociAttestStep := findStep(t, ociSteps, "Attest chef-relay OCI image")
 	wantOCIIf := "steps.oci_publish.outputs.built == 'true'"
@@ -745,7 +756,10 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	}
 	stageSteps := jobSteps(t, stageM4)
 	for _, s := range stageSteps {
-		if s["name"] == "Download legacy OCI target-source receipt" {
+		uses, _ := s["uses"].(string)
+		with, _ := s["with"].(map[string]any)
+		if s["name"] == "Download legacy OCI target-source receipt" ||
+			(strings.Contains(uses, "actions/download-artifact") && with["name"] == "oci-target-source-receipt") {
 			t.Errorf("stage-m4-release must not download ephemeral oci-target-source-receipt Actions artifact")
 		}
 	}
@@ -1103,4 +1117,16 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 			}
 		}
 	}
+}
+
+func stripShellComments(script string) string {
+	lines := strings.Split(script, "\n")
+	active := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		active = append(active, line)
+	}
+	return strings.Join(active, "\n")
 }

@@ -83,7 +83,6 @@ func fetchPublishedRelease(
 	ctx context.Context,
 	client *http.Client,
 	apiBaseURL, repo, tag, token string,
-	logMissing bool,
 	stderr io.Writer,
 ) (githubReleaseResponse, bool, int) {
 	relURL := fmt.Sprintf("%s/repos/%s/releases/tags/%s", apiBaseURL, repo, url.PathEscape(tag))
@@ -93,9 +92,7 @@ func fetchPublishedRelease(
 		return githubReleaseResponse{}, false, 2
 	}
 	if status == http.StatusNotFound {
-		if logMissing {
-			_, _ = fmt.Fprintf(stderr, "GitHub Release %s not found or still a draft (HTTP 404)\n", tag)
-		}
+		_, _ = fmt.Fprintf(stderr, "GitHub Release %s not found or still a draft (HTTP 404)\n", tag)
 		return githubReleaseResponse{}, false, 0
 	}
 	if status != http.StatusOK {
@@ -108,9 +105,7 @@ func fetchPublishedRelease(
 		return githubReleaseResponse{}, false, 2
 	}
 	if rel.Draft {
-		if logMissing {
-			_, _ = fmt.Fprintf(stderr, "GitHub Release %s is still a draft\n", tag)
-		}
+		_, _ = fmt.Fprintf(stderr, "GitHub Release %s is still a draft\n", tag)
 		return githubReleaseResponse{}, false, 0
 	}
 	return rel, true, 0
@@ -122,7 +117,7 @@ func fetchReleaseLegacyReceipts(
 	apiBaseURL, repo, tag, token string,
 	stderr io.Writer,
 ) ([][]byte, int) {
-	rel, found, rc := fetchPublishedRelease(ctx, client, apiBaseURL, repo, tag, token, false, stderr)
+	rel, found, rc := fetchPublishedRelease(ctx, client, apiBaseURL, repo, tag, token, stderr)
 	if rc != 0 || !found {
 		return nil, rc
 	}

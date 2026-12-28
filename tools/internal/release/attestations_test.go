@@ -820,6 +820,21 @@ func TestSourceBindingAdvanceMainRegression(t *testing.T) {
 			t.Fatalf("--digest mode with persisted OCI receipt failed: rc=%d, want 0 (stderr=%s)", rc, stderr.String())
 		}
 
+		// --digest mode with --tag and --allow-legacy-receipt without --source-sha peels the tag to derive expectedSourceSHA.
+		stderr.Reset()
+		if rc := CheckAttestations(context.Background(), AttestationConfig{
+			Repo:               "GroepOnline/Smart-load-orchestra",
+			Tag:                "v0.19.3-m4",
+			Digests:            []string{ociDigest},
+			RequireInvocation:  true,
+			AllowLegacyReceipt: true,
+			APIBaseURL:         apiSrv.URL,
+			TrustedMaterial:    ca.trusted,
+			Client:             apiSrv.Client(),
+		}, &stderr); rc != 0 {
+			t.Fatalf("--digest mode with --tag and persisted OCI receipt (no --source-sha) failed: rc=%d, want 0 (stderr=%s)", rc, stderr.String())
+		}
+
 		// Missing OCI_TARGET_SOURCE_RECEIPT.json fails closed with exit code 1 in both --tag and --digest modes.
 		missingOCISrv, missingOCIGHCR := newSplitServer(false)
 		defer missingOCISrv.Close()
@@ -840,6 +855,9 @@ func TestSourceBindingAdvanceMainRegression(t *testing.T) {
 		}, &stderr); rc != 1 {
 			t.Fatalf("--tag mode without OCI receipt should fail closed: rc=%d, want 1 (stderr=%s)", rc, stderr.String())
 		}
+		if !strings.Contains(stderr.String(), "missing verified SLSA provenance attestation(s) for: "+ociDigest) {
+			t.Fatalf("--tag mode without OCI receipt should report missing OCI digest %s, got: %s", ociDigest, stderr.String())
+		}
 
 		stderr.Reset()
 		if rc := CheckAttestations(context.Background(), AttestationConfig{
@@ -854,6 +872,53 @@ func TestSourceBindingAdvanceMainRegression(t *testing.T) {
 			Client:             missingOCISrv.Client(),
 		}, &stderr); rc != 1 {
 			t.Fatalf("--digest mode without OCI receipt should fail closed: rc=%d, want 1 (stderr=%s)", rc, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "missing verified SLSA provenance attestation(s) for: "+ociDigest) {
+			t.Fatalf("--digest mode without OCI receipt should report missing OCI digest %s, got: %s", ociDigest, stderr.String())
+		}
+
+		// Draft or missing release in --digest --tag --allow-legacy-receipt mode logs reason to stderr.
+		for _, tc := range []struct {
+			name    string
+			draft   bool
+			notFnd  bool
+			wantLog string
+		}{
+			{name: "404 release", notFnd: true, wantLog: "GitHub Release v0.19.3-m4 not found or still a draft (HTTP 404)"},
+			{name: "draft release", draft: true, wantLog: "GitHub Release v0.19.3-m4 is still a draft"},
+		} {
+			relSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/GroepOnline/Smart-load-orchestra/releases/tags/v0.19.3-m4":
+					if tc.notFnd {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(githubReleaseResponse{TagName: "v0.19.3-m4", Draft: tc.draft})
+				case "/repos/GroepOnline/Smart-load-orchestra/attestations/" + ociDigest:
+					_, _ = w.Write([]byte(ca.makeBundleJSON(t, bundleFixtureOpts{subjectDigest: ociDigest, sourceSHA: commitB, sourceRef: trustedDefaultBranchRef})))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			stderr.Reset()
+			rc := CheckAttestations(context.Background(), AttestationConfig{
+				Repo:               "GroepOnline/Smart-load-orchestra",
+				Tag:                "v0.19.3-m4",
+				Digests:            []string{ociDigest},
+				SourceSHA:          commitA,
+				AllowLegacyReceipt: true,
+				APIBaseURL:         relSrv.URL,
+				TrustedMaterial:    ca.trusted,
+				Client:             relSrv.Client(),
+			}, &stderr)
+			relSrv.Close()
+			if rc != 1 {
+				t.Fatalf("%s: expected rc=1, got %d (stderr=%s)", tc.name, rc, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.wantLog) {
+				t.Fatalf("%s: expected stderr to contain %q, got: %s", tc.name, tc.wantLog, stderr.String())
+			}
 		}
 	})
 }

@@ -483,6 +483,9 @@ func TestVerifyAndWriteM4StagingHandoffSplitLegacyReceipts(t *testing.T) {
 		if rc != 1 {
 			t.Fatalf("expected rc=1 when OCI receipt is absent, got %d (stderr=%s)", rc, stderr.String())
 		}
+		if !strings.Contains(stderr.String(), "missing verified SLSA provenance attestation(s) for: "+ociDigest) {
+			t.Fatalf("expected stderr to report missing OCI digest %s, got: %s", ociDigest, stderr.String())
+		}
 		if _, err := os.Stat(outPath); !os.IsNotExist(err) {
 			t.Fatalf("handoff JSON must not be written when OCI receipt is missing")
 		}
