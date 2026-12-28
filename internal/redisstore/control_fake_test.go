@@ -1167,7 +1167,7 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 }
 
 func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 18 || len(args) < 9 {
+	if len(keys) != 20 || len(args) < 9 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	nowMs, id, ifMatch, payload := atoi(args[0]), args[1], atoi(args[2]), args[3]
@@ -1197,7 +1197,9 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 		!validJobRepoOrNoneKey(repoIdxPrefix, keys[14]) ||
 		!validJobRepoOrNoneKey(repoIdxPrefix, keys[15]) ||
 		!validSHA256OrNoneKey(poolIdxPrefix, keys[16]) ||
-		!validSHA256OrNoneKey(poolIdxPrefix, keys[17]) {
+		!validSHA256OrNoneKey(poolIdxPrefix, keys[17]) ||
+		keys[18] != base+":dep:down:"+id ||
+		keys[19] != base+":idx:deps_dirty" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	tenantKey, ok := controlTenantField(tenant)
@@ -1310,11 +1312,17 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 	if keys[17] != base+":idx:pool:none" {
 		f.zset(keys[17])[id] = 0
 	}
+	if (keys[11] == base+":idx:state:succeeded" ||
+		keys[11] == base+":idx:state:failed" ||
+		keys[11] == base+":idx:state:cancelled") &&
+		len(f.zsets[keys[18]]) > 0 {
+		f.zset(keys[19])[id] = 0
+	}
 	return nextRev, nil
 }
 
 func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 12 || len(args) < 6 {
+	if len(keys) != 14 || len(args) < 6 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	id, ifMatch, tenant, oldClass := args[0], atoi(args[1]), args[2], args[3]
@@ -1337,7 +1345,9 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 		!validJobStateOrNoneKey(stateIdxPrefix, keys[8]) ||
 		!validSHA256OrNoneKey(tenantIdxPrefix, keys[9]) ||
 		!validJobRepoOrNoneKey(repoIdxPrefix, keys[10]) ||
-		!validSHA256OrNoneKey(poolIdxPrefix, keys[11]) {
+		!validSHA256OrNoneKey(poolIdxPrefix, keys[11]) ||
+		keys[12] != base+":dep:down:"+id ||
+		keys[13] != base+":idx:deps_dirty" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	cur, ok := fakeGet(f, keys[0], "rev")
@@ -1386,6 +1396,9 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 	if keys[11] != base+":idx:pool:none" {
 		delete(f.zsets[keys[11]], id)
 	}
+	if len(f.zsets[keys[12]]) > 0 {
+		f.zset(keys[13])[id] = 0
+	}
 	if oldClass != "none" {
 		tenantKey, ok := controlTenantField(tenant)
 		if !ok {
@@ -1422,22 +1435,22 @@ func mirrorControlJobJournalMutation(f *fakeServer, keys, args []string, mutatio
 }
 
 func mirrorControlJobSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 22 || len(args) < 13 {
+	if len(keys) != 24 || len(args) < 13 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	return mirrorControlJobJournalMutation(f, keys, args, 7, 8, 9, 10, 0, func() (any, *replyError) {
-		innerKeys := append(append([]string{}, keys[:4]...), keys[8:22]...)
+		innerKeys := append(append([]string{}, keys[:4]...), keys[8:24]...)
 		innerArgs := append(append([]string{}, args[:7]...), args[11], args[12])
 		return mirrorControlJobSave(f, innerKeys, innerArgs)
 	})
 }
 
 func mirrorControlJobRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 16 || len(args) < 11 {
+	if len(keys) != 18 || len(args) < 11 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	return mirrorControlJobJournalMutation(f, keys, args, 5, 6, 7, 8, 4, func() (any, *replyError) {
-		innerKeys := append(append([]string{}, keys[:4]...), keys[8:16]...)
+		innerKeys := append(append([]string{}, keys[:4]...), keys[8:18]...)
 		innerArgs := append(append([]string{}, args[:4]...), args[9], args[10])
 		return mirrorControlJobRemove(f, innerKeys, innerArgs)
 	})

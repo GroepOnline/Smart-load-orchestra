@@ -90,6 +90,34 @@ func (m *memStore) ListDependentJobIDs(_ context.Context, upstreamJobID, cursor 
 	return memSortedSetPage(set, cursor, limit), memSortedSetNextCursor(set, cursor, limit), nil
 }
 
+func (m *memStore) markDirtyJobUpstreamLocked(upstreamJobID string) {
+	if len(m.jobDepsDownstream[upstreamJobID]) == 0 {
+		return
+	}
+	if m.jobDepsDirty == nil {
+		m.jobDepsDirty = make(map[string]struct{})
+	}
+	m.jobDepsDirty[upstreamJobID] = struct{}{}
+}
+
+func (m *memStore) ScanDirtyDependencyUpstreamIDs(_ context.Context, cursor string, limit int) ([]string, string, error) {
+	if limit < 1 {
+		return nil, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return memSortedSetPage(m.jobDepsDirty, cursor, limit), memSortedSetNextCursor(m.jobDepsDirty, cursor, limit), nil
+}
+
+func (m *memStore) ClearDirtyDependencyUpstreamIDs(_ context.Context, upstreamJobIDs ...string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, id := range upstreamJobIDs {
+		delete(m.jobDepsDirty, id)
+	}
+	return nil
+}
+
 func memSortedSetMembers(set map[string]struct{}, cursor string) []string {
 	if len(set) == 0 {
 		return nil

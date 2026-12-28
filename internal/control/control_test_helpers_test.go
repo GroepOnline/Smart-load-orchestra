@@ -186,6 +186,7 @@ type memStore struct {
 	poolJobMeta            map[string]bool
 	jobDepsWaiting         map[string]struct{}
 	jobDepsDownstream      map[string]map[string]struct{}
+	jobDepsDirty           map[string]struct{}
 	budLimits              map[string]int64
 	budLimitRev            map[string]int64
 	budAccounts            map[string]*memBudgetAccount
@@ -1994,6 +1995,9 @@ func (m *memStore) SaveJobAdmission(_ context.Context, payload json.RawMessage, 
 	if newClass == "none" {
 		m.removeJobSecondaryIndexesLocked(job)
 		m.releaseJobConcurrencyJobLocked(job)
+		if jobRetryableTerminal(job.State) {
+			m.markDirtyJobUpstreamLocked(job.ID)
+		}
 	} else if newClass != "queued" {
 		if dedupeKey, ok := memJobDedupeIndexKey(job); ok {
 			m.removeSetMemberLocked(m.jobDedupeIdx, dedupeKey, job.ID)
@@ -2038,6 +2042,7 @@ func (m *memStore) RemoveJobAdmission(_ context.Context, id string, ifMatch int6
 	m.removeJobSecondaryIndexesLocked(job)
 	m.removeJobFilterIndexesLocked(job)
 	m.releaseJobConcurrencyJobLocked(job)
+	m.markDirtyJobUpstreamLocked(id)
 	m.writes++
 	return nil
 }
@@ -2075,6 +2080,9 @@ func (m *memStore) SaveJobAdmissionWithJournal(_ context.Context, payload json.R
 	if newClass == "none" {
 		m.removeJobSecondaryIndexesLocked(job)
 		m.releaseJobConcurrencyJobLocked(job)
+		if jobRetryableTerminal(job.State) {
+			m.markDirtyJobUpstreamLocked(job.ID)
+		}
 	} else if newClass != "queued" {
 		if dedupeKey, ok := memJobDedupeIndexKey(job); ok {
 			m.removeSetMemberLocked(m.jobDedupeIdx, dedupeKey, job.ID)
@@ -2127,6 +2135,7 @@ func (m *memStore) RemoveJobAdmissionWithJournal(_ context.Context, id string, i
 	m.removeJobSecondaryIndexesLocked(job)
 	m.removeJobFilterIndexesLocked(job)
 	m.releaseJobConcurrencyJobLocked(job)
+	m.markDirtyJobUpstreamLocked(id)
 	m.journalBucketLocked(domain.KindJob)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[domain.KindJob][mutationID] = true
 	m.writes++

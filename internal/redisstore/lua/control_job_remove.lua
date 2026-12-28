@@ -13,6 +13,8 @@
 -- KEYS[10] = {tenant:ctl-job}:idx:tenant:<sha256> (or :idx:tenant:none)
 -- KEYS[11] = {tenant:ctl-job}:idx:repo:<repository_id> (or :idx:repo:none)
 -- KEYS[12] = {tenant:ctl-job}:idx:pool:<sha256> (or :idx:pool:none)
+-- KEYS[13] = {tenant:ctl-job}:dep:down:<id>
+-- KEYS[14] = {tenant:ctl-job}:idx:deps_dirty
 -- ARGV[1] = id
 -- ARGV[2] = if_match
 -- ARGV[3] = tenant_id
@@ -27,7 +29,7 @@ local tenant = ARGV[3]
 local old_class = ARGV[4]
 local concurrency_enabled = ARGV[5]
 local conc_group_member = ARGV[6]
-if #KEYS ~= 12 or not id or id == '' or not if_match or if_match < 1 or if_match % 1 ~= 0 or
+if #KEYS ~= 14 or not id or id == '' or not if_match or if_match < 1 or if_match % 1 ~= 0 or
   if_match > 9007199254740991 or not tenant or tenant == '' or
   (old_class ~= 'queued' and old_class ~= 'active' and old_class ~= 'none') or
   (concurrency_enabled ~= '' and concurrency_enabled ~= '1') or
@@ -53,7 +55,9 @@ if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. i
   not valid_state_or_none(KEYS[9], state_idx_prefix) or
   not valid_sha256_or_none(KEYS[10], tenant_idx_prefix) or
   not valid_repo_or_none(KEYS[11], repo_idx_prefix) or
-  not valid_sha256_or_none(KEYS[12], pool_idx_prefix) then
+  not valid_sha256_or_none(KEYS[12], pool_idx_prefix) or
+  KEYS[13] ~= base .. ':dep:down:' .. id or
+  KEYS[14] ~= base .. ':idx:deps_dirty' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local cur = redis.call('HGET', KEYS[1], 'rev')
@@ -136,6 +140,9 @@ if KEYS[11] ~= base .. ':idx:repo:none' then
 end
 if KEYS[12] ~= base .. ':idx:pool:none' then
   redis.call('ZREM', KEYS[12], id)
+end
+if redis.call('ZCARD', KEYS[13]) > 0 then
+  redis.call('ZADD', KEYS[14], 0, id)
 end
 if old_class ~= 'none' then
   local member_key = tenant_key .. ':' .. id
