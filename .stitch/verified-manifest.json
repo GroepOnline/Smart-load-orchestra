@@ -5,37 +5,94 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "a68c0cf0d634bfaa4020bac288e21f9849606c52",
-  "base_tree_sha": "a2be024c827e34853fe707954862f5b33ab7f507",
-  "diff_digest_sha256": "50593652238afbfe4570fc13c0b32c76d64fd43afca32cdcfe86ffbb17a82239",
+  "base_sha": "360250e8594c826b027819e296a9fdafe55023ed",
+  "base_tree_sha": "d36ab45fd124869e418229a5a2fc0ca1a52e9e69",
+  "diff_digest_sha256": "3eaf25d82a88e09b21fd6d044b525171e0496ce783dca1c4e1d3cf55a20d8c39",
   "checks": [
-    "verify-gate"
+    "check-file-budgets",
+    "go-build",
+    "go-vet",
+    "gofmt",
+    "golangci-lint",
+    "govulncheck",
+    "revive",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/auth/dpop_middleware_e2e_test.go",
+      "path": "go.mod",
       "status": "M",
-      "sha256": "982d35fd63d0853493b05a3a1093afd351a7faac14687dae3b36753381be33c5"
+      "sha256": "906361a81f3198f117720fdbe9207e0e039c2c962e4101885e36f7a7a3c3a4dc"
     },
     {
-      "path": "internal/auth/dpop_verify_test.go",
+      "path": "go.sum",
       "status": "M",
-      "sha256": "90188a27debaf84a530a4b804cae9e5f7ba361971185f0d5a7eca0613318af8c"
+      "sha256": "bf7073835a3e8a7925e8406a6b3a4479f5f792755131242b4dcd3b90e6de542d"
     },
     {
-      "path": "internal/auth/introspect.go",
+      "path": "tools/internal/release/attestations.go",
       "status": "M",
-      "sha256": "4d4b70415af0a5393a0fb0f246fb00e53aa418fa6c258657b774d6d11981ee93"
+      "sha256": "8d34a4752107c8082b647d576f3774b6871507169316c50832e8dada81fdf926"
     },
     {
-      "path": "internal/auth/introspect_test.go",
+      "path": "tools/internal/release/attestations_test.go",
       "status": "M",
-      "sha256": "09f51d1a2f55069fd08b62f1724124467da4e7e69bb62e4209dc768446290168"
+      "sha256": "b2460a2d52399df9161a6c14086fc1b1ce4285b396b3b77a2f10ba43e9afe5b5"
     },
     {
-      "path": "internal/auth/jwt_claims.go",
+      "path": "tools/internal/release/attestations_verify.go",
       "status": "M",
-      "sha256": "500e0cc1344ac9761803ba9714784c25d3b12db442c3a11fbc6468545f9aeb99"
+      "sha256": "041932c40e2769d2ec63afdfb60fd59cab1123cd6784fa3c8f20f80737161ec6"
+    },
+    {
+      "path": "tools/internal/release/attestations_verify_test.go",
+      "status": "M",
+      "sha256": "a33976bbe4b04076fb4c5cd8572eeaa492442179d69aff88d7a33938b677a38b"
+    },
+    {
+      "path": "tools/internal/release/legacy_receipts.go",
+      "status": "M",
+      "sha256": "af8808865b438e757a01995ff307f3e4dd35195dd2b767a13718cd26cd63f643"
+    },
+    {
+      "path": "tools/internal/release/m4_handoff.go",
+      "status": "M",
+      "sha256": "f55c925ea6a25398ddee87619db12ad2adbebdfbdb018f227bbba46540d3bd4b"
+    },
+    {
+      "path": "tools/internal/release/m4_handoff_test.go",
+      "status": "M",
+      "sha256": "946532b5ccc152ca688840def4c4d958375ae09ce47ed75db0b33e85ea156c25"
+    },
+    {
+      "path": "tools/internal/release/sigstore_bundle_fixture_test.go",
+      "status": "A",
+      "sha256": "579de9e78a89a8f085446d509492182de4eb2664df7becbc528b9feefc246569"
+    },
+    {
+      "path": "tools/internal/release/sigstore_ca_fixture_test.go",
+      "status": "A",
+      "sha256": "dc09b2702ad5001141ba9adada3afcef2b7a20f45288c8eb6e828586e2f7b983"
+    },
+    {
+      "path": "tools/internal/release/source_binding.go",
+      "status": "M",
+      "sha256": "8d3121c503ffdbf9f205fed3646d7c7daf80273417e39c5f73ac5842ee4379a9"
+    },
+    {
+      "path": "tools/internal/release/source_binding_test.go",
+      "status": "M",
+      "sha256": "d17c77d31b81ea83c2e55a8ebf02066380d86dad513fcfe32df7aa8ae2580444"
+    },
+    {
+      "path": "tools/internal/release/trusted_root.go",
+      "status": "M",
+      "sha256": "2bef2fde4be03ce94435b9c08e0f32c7ce2278c45ecf4d5828827146d75f7416"
+    },
+    {
+      "path": "tools/internal/release/trusted_root_test.go",
+      "status": "M",
+      "sha256": "cecd82cd165e71fa805a90398d88662046480e890e3b15afad99d1eea0142eaf"
     }
   ],
   "proof_artifacts": [

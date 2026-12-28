@@ -3,7 +3,6 @@ package release
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -12,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/sigstore/sigstore-go/pkg/root"
 )
 
 const (
@@ -22,24 +23,23 @@ const (
 
 // AttestationConfig configures GitHub SLSA build provenance attestation checks.
 type AttestationConfig struct {
-	Repo                     string
-	Tag                      string
-	Owner                    string
-	ImageVersion             string
-	SourceSHA                string
-	RequireInvocation        bool
-	AllowLegacyReceipt       bool
-	LegacyReceiptFiles       []string
-	Digests                  []string
-	SignerWorkflow           string
-	TrustedRootFile          string
-	TrustedRootPool          *x509.CertPool
-	TrustedRootIntermediates *x509.CertPool
-	Actor                    string
-	Token                    string
-	APIBaseURL               string
-	GHCRBaseURL              string
-	Client                   *http.Client
+	Repo               string
+	Tag                string
+	Owner              string
+	ImageVersion       string
+	SourceSHA          string
+	RequireInvocation  bool
+	AllowLegacyReceipt bool
+	LegacyReceiptFiles []string
+	Digests            []string
+	SignerWorkflow     string
+	TrustedRootFile    string
+	TrustedMaterial    root.TrustedMaterial
+	Actor              string
+	Token              string
+	APIBaseURL         string
+	GHCRBaseURL        string
+	Client             *http.Client
 }
 
 type githubReleaseAsset struct {
@@ -56,7 +56,7 @@ type githubReleaseResponse struct {
 
 type githubAttestationsResponse struct {
 	Attestations []struct {
-		Bundle sigstoreBundle `json:"bundle"`
+		Bundle json.RawMessage `json:"bundle"`
 	} `json:"attestations"`
 }
 
@@ -99,7 +99,7 @@ func CheckAttestations(ctx context.Context, cfg AttestationConfig, stderr io.Wri
 	if rc != 0 {
 		return rc
 	}
-	roots, intermediates, err := resolveTrustedRootPools(ctx, cfg)
+	trustedMaterial, err := resolveTrustedMaterial(ctx, cfg)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "failed to load Sigstore trusted root: %v\n", err)
 		return 2
@@ -110,7 +110,7 @@ func CheckAttestations(ctx context.Context, cfg AttestationConfig, stderr io.Wri
 	}
 	return verifyDigestAttestations(
 		ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA,
-		digests, releaseReceiptBytes, roots, intermediates, stderr,
+		digests, releaseReceiptBytes, trustedMaterial, stderr,
 	)
 }
 
@@ -294,12 +294,12 @@ func verifyDigestAttestations(
 	signerWorkflow, expectedSourceSHA string,
 	digests []string,
 	releaseReceiptBytes []byte,
-	roots, intermediates *x509.CertPool,
+	trustedMaterial root.TrustedMaterial,
 	stderr io.Writer,
 ) int {
 	_, rc := verifyDigestAttestationsWithInvocations(
 		ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA,
-		digests, releaseReceiptBytes, cfg.RequireInvocation, roots, intermediates, stderr,
+		digests, releaseReceiptBytes, cfg.RequireInvocation, trustedMaterial, stderr,
 	)
 	return rc
 }
@@ -313,7 +313,7 @@ func verifyDigestAttestationsWithInvocations(
 	digests []string,
 	releaseReceiptBytes []byte,
 	requireInvocationIdentity bool,
-	roots, intermediates *x509.CertPool,
+	trustedMaterial root.TrustedMaterial,
 	stderr io.Writer,
 ) (map[string]VerifiedBuildInvocation, int) {
 	invocations := make(map[string]VerifiedBuildInvocation, len(digests))
@@ -321,7 +321,7 @@ func verifyDigestAttestationsWithInvocations(
 	for _, digest := range digests {
 		inv, rc := checkSingleDigestAttestationWithInvocation(
 			ctx, client, apiBaseURL, cfg.Repo, signerWorkflow, cfg.Token,
-			digest, expectedSourceSHA, "", requireInvocationIdentity, roots, intermediates, stderr,
+			digest, expectedSourceSHA, "", requireInvocationIdentity, trustedMaterial, stderr,
 		)
 		if rc == 2 {
 			return nil, 2
@@ -336,7 +336,7 @@ func verifyDigestAttestationsWithInvocations(
 		var rc int
 		missing, rc = filterAdmittedByLegacyReceipts(
 			ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA,
-			missing, releaseReceiptBytes, requireInvocationIdentity, invocations, roots, intermediates, stderr,
+			missing, releaseReceiptBytes, requireInvocationIdentity, invocations, trustedMaterial, stderr,
 		)
 		if rc == 2 {
 			return nil, 2
@@ -353,12 +353,12 @@ func checkSingleDigestAttestation(
 	ctx context.Context,
 	client *http.Client,
 	apiBaseURL, repo, signerWorkflow, token, digest, expectedSourceSHA, expectedSourceRef string,
-	roots, intermediates *x509.CertPool,
+	trustedMaterial root.TrustedMaterial,
 	stderr io.Writer,
 ) int {
 	_, rc := checkSingleDigestAttestationWithInvocation(
 		ctx, client, apiBaseURL, repo, signerWorkflow, token,
-		digest, expectedSourceSHA, expectedSourceRef, false, roots, intermediates, stderr,
+		digest, expectedSourceSHA, expectedSourceRef, false, trustedMaterial, stderr,
 	)
 	return rc
 }
@@ -368,7 +368,7 @@ func checkSingleDigestAttestationWithInvocation(
 	client *http.Client,
 	apiBaseURL, repo, signerWorkflow, token, digest, expectedSourceSHA, expectedSourceRef string,
 	requireInvocationIdentity bool,
-	roots, intermediates *x509.CertPool,
+	trustedMaterial root.TrustedMaterial,
 	stderr io.Writer,
 ) (VerifiedBuildInvocation, int) {
 	attURL := fmt.Sprintf(
@@ -399,7 +399,7 @@ func checkSingleDigestAttestationWithInvocation(
 	for _, att := range payload.Attestations {
 		inv, err := verifyAttestationBundleWithInvocation(
 			att.Bundle, repo, signerWorkflow, digest, expectedSourceSHA, expectedSourceRef,
-			requireInvocationIdentity, roots, intermediates,
+			requireInvocationIdentity, trustedMaterial,
 		)
 		if err == nil {
 			return inv, 0

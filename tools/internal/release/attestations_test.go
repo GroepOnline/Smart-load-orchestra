@@ -3,247 +3,18 @@ package release
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/asn1"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
-type testAttestationCA struct {
-	rootCert *x509.Certificate
-	rootKey  *ecdsa.PrivateKey
-	rootDER  []byte
-	pool     *x509.CertPool
-}
-
-func newTestAttestationCA(t *testing.T) *testAttestationCA {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate CA key: %v", err)
-	}
-	now := time.Now().UTC()
-	tmpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "Test Fulcio Root CA"},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatalf("create CA cert: %v", err)
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatalf("parse CA cert: %v", err)
-	}
-	pool := x509.NewCertPool()
-	pool.AddCert(cert)
-	return &testAttestationCA{
-		rootCert: cert,
-		rootKey:  key,
-		rootDER:  der,
-		pool:     pool,
-	}
-}
-
-type bundleFixtureOpts struct {
-	predicateType     string
-	subjectDigest     string
-	repo              string
-	signerWorkflow    string
-	sourceRef         string
-	sourceSHA         string
-	invocationID      string
-	certInvocationURI string
-	issuer            string
-	signingTime       time.Time
-	omitSignature     bool
-	corruptSig        bool
-	tamperPayload     bool
-	omitTlog          bool
-	useV02CertChain   bool
-}
-
-func (ca *testAttestationCA) makeBundleJSON(t *testing.T, opts bundleFixtureOpts) string {
-	t.Helper()
-	if opts.predicateType == "" {
-		opts.predicateType = slsaProvenanceV1Type
-	}
-	if opts.repo == "" {
-		opts.repo = "GroepOnline/Smart-load-orchestra"
-	}
-	if opts.signerWorkflow == "" {
-		opts.signerWorkflow = opts.repo + "/.github/workflows/release.yml"
-	}
-	if opts.sourceRef == "" {
-		opts.sourceRef = "refs/tags/v0.2.0-m4"
-	}
-	if opts.sourceSHA == "" {
-		opts.sourceSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	}
-	if opts.issuer == "" {
-		opts.issuer = githubActionsOIDCIssuer
-	}
-	now := time.Now().UTC()
-	if opts.signingTime.IsZero() {
-		opts.signingTime = now
-	}
-
-	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate leaf key: %v", err)
-	}
-	signerURI, err := url.Parse("https://github.com/" + opts.signerWorkflow + "@" + opts.sourceRef)
-	if err != nil {
-		t.Fatalf("parse signer URI: %v", err)
-	}
-	marshalUTF8 := func(s string) []byte {
-		b, err := asn1.MarshalWithParams(s, "utf8")
-		if err != nil {
-			t.Fatalf("asn1 marshal %q: %v", s, err)
-		}
-		return b
-	}
-	extraExts := []pkix.Extension{
-		{Id: oidFulcioIssuerV2, Value: marshalUTF8(opts.issuer)},
-		{Id: oidFulcioSourceRepoURIV2, Value: marshalUTF8("https://github.com/" + opts.repo)},
-		{Id: oidFulcioBuildSignerURIV2, Value: marshalUTF8(signerURI.String())},
-		{Id: oidFulcioBuildSignerDigestV2, Value: marshalUTF8(opts.sourceSHA)},
-		{Id: oidFulcioSourceRepoDigestV2, Value: marshalUTF8(opts.sourceSHA)},
-		{Id: oidFulcioSourceRepoRefV2, Value: marshalUTF8(opts.sourceRef)},
-	}
-	if opts.certInvocationURI != "" {
-		extraExts = append(extraExts, pkix.Extension{
-			Id:    oidFulcioRunInvocationURIV2,
-			Value: marshalUTF8(opts.certInvocationURI),
-		})
-	}
-	leafTmpl := &x509.Certificate{
-		SerialNumber:    big.NewInt(2),
-		NotBefore:       now.Add(-5 * time.Minute),
-		NotAfter:        now.Add(5 * time.Minute),
-		KeyUsage:        x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:     []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
-		URIs:            []*url.URL{signerURI},
-		ExtraExtensions: extraExts,
-	}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, ca.rootCert, &leafKey.PublicKey, ca.rootKey)
-	if err != nil {
-		t.Fatalf("create leaf cert: %v", err)
-	}
-
-	subjectHex := strings.TrimPrefix(opts.subjectDigest, "sha256:")
-	predicate := map[string]any{
-		"buildDefinition": map[string]any{
-			"resolvedDependencies": []map[string]any{
-				{
-					"uri":    "git+https://github.com/" + opts.repo + "@" + opts.sourceRef,
-					"digest": map[string]string{"gitCommit": opts.sourceSHA},
-				},
-			},
-		},
-	}
-	if opts.invocationID != "" {
-		predicate["runDetails"] = map[string]any{
-			"metadata": map[string]any{
-				"invocationId": opts.invocationID,
-			},
-		}
-	}
-	stmt := map[string]any{
-		"_type":         inTotoStatementV1Type,
-		"predicateType": opts.predicateType,
-		"subject": []map[string]any{
-			{
-				"name":   "artifact",
-				"digest": map[string]string{"sha256": subjectHex},
-			},
-		},
-		"predicate": predicate,
-	}
-	rawStmt, err := json.Marshal(stmt)
-	if err != nil {
-		t.Fatalf("marshal statement: %v", err)
-	}
-	pae := dssePAE(inTotoPayloadType, rawStmt)
-	digest := sha256.Sum256(pae)
-	sigBytes, err := ecdsa.SignASN1(rand.Reader, leafKey, digest[:])
-	if err != nil {
-		t.Fatalf("sign PAE: %v", err)
-	}
-	if opts.corruptSig && len(sigBytes) > 0 {
-		sigBytes[len(sigBytes)-1] ^= 0xff
-	}
-	payloadToEncode := rawStmt
-	if opts.tamperPayload {
-		stmt["subject"] = []map[string]any{{"name": "tampered", "digest": map[string]string{"sha256": subjectHex}}}
-		payloadToEncode, _ = json.Marshal(stmt)
-	}
-
-	var sigs []map[string]any
-	if !opts.omitSignature {
-		sigs = []map[string]any{{"sig": base64.StdEncoding.EncodeToString(sigBytes)}}
-	}
-
-	vm := map[string]any{}
-	if opts.useV02CertChain {
-		vm["x509CertificateChain"] = map[string]any{
-			"certificates": []map[string]any{
-				{"rawBytes": base64.StdEncoding.EncodeToString(leafDER)},
-			},
-		}
-	} else {
-		vm["certificate"] = map[string]any{
-			"rawBytes": base64.StdEncoding.EncodeToString(leafDER),
-		}
-	}
-	if !opts.omitTlog {
-		vm["tlogEntries"] = []map[string]any{
-			{"integratedTime": opts.signingTime.Unix()},
-		}
-	}
-
-	resp := map[string]any{
-		"attestations": []map[string]any{
-			{
-				"bundle": map[string]any{
-					"mediaType":            "application/vnd.dev.sigstore.bundle.v0.3+json",
-					"verificationMaterial": vm,
-					"dsseEnvelope": map[string]any{
-						"payloadType": inTotoPayloadType,
-						"payload":     base64.StdEncoding.EncodeToString(payloadToEncode),
-						"signatures":  sigs,
-					},
-				},
-			},
-		},
-	}
-	out, err := json.Marshal(resp)
-	if err != nil {
-		t.Fatalf("marshal response: %v", err)
-	}
-	return string(out)
-}
 
 func TestCheckAttestationsByDigest(t *testing.T) {
 	t.Parallel()
@@ -278,7 +49,7 @@ func TestCheckAttestationsByDigest(t *testing.T) {
 				Digests:         []string{validDigest},
 				Token:           "tok-secret",
 				APIBaseURL:      srv.URL,
-				TrustedRootPool: ca.pool,
+				TrustedMaterial: ca.trusted,
 				Client:          srv.Client(),
 			}, &stderr)
 			srv.Close()
@@ -349,7 +120,7 @@ func TestCheckAttestationsByDigest(t *testing.T) {
 				Repo:            "GroepOnline/Smart-load-orchestra",
 				Digests:         []string{validDigest},
 				APIBaseURL:      srv.URL,
-				TrustedRootPool: ca.pool,
+				TrustedMaterial: ca.trusted,
 				Client:          srv.Client(),
 			}, &stderr)
 			srv.Close()
@@ -369,7 +140,7 @@ func TestCheckAttestationsByDigest(t *testing.T) {
 				Repo:            "GroepOnline/Smart-load-orchestra",
 				Digests:         []string{validDigest},
 				APIBaseURL:      srv.URL,
-				TrustedRootPool: ca.pool,
+				TrustedMaterial: ca.trusted,
 				Client:          srv.Client(),
 			}, &stderr)
 			srv.Close()
@@ -379,10 +150,10 @@ func TestCheckAttestationsByDigest(t *testing.T) {
 		}
 
 		var stderr bytes.Buffer
-		if rc := CheckAttestations(context.Background(), AttestationConfig{Repo: "bad-repo", Digests: []string{validDigest}, TrustedRootPool: ca.pool}, &stderr); rc != 2 {
+		if rc := CheckAttestations(context.Background(), AttestationConfig{Repo: "bad-repo", Digests: []string{validDigest}, TrustedMaterial: ca.trusted}, &stderr); rc != 2 {
 			t.Errorf("bad repo rc=%d, want 2", rc)
 		}
-		if rc := CheckAttestations(context.Background(), AttestationConfig{Repo: "o/r", Digests: []string{"sha256:short"}, TrustedRootPool: ca.pool}, &stderr); rc != 2 {
+		if rc := CheckAttestations(context.Background(), AttestationConfig{Repo: "o/r", Digests: []string{"sha256:short"}, TrustedMaterial: ca.trusted}, &stderr); rc != 2 {
 			t.Errorf("bad digest rc=%d, want 2", rc)
 		}
 		if rc := CheckAttestations(context.Background(), AttestationConfig{
@@ -401,17 +172,7 @@ func TestTrustedRootFileParsing(t *testing.T) {
 	const validDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 	t.Run("Sigstore trusted_root.json format", func(t *testing.T) {
-		trJSON, _ := json.Marshal(map[string]any{
-			"certificateAuthorities": []map[string]any{
-				{
-					"certChain": map[string]any{
-						"certificates": []map[string]any{
-							{"rawBytes": base64.StdEncoding.EncodeToString(ca.rootDER)},
-						},
-					},
-				},
-			},
-		})
+		trJSON := ca.trustedRootJSON(t, "https://fulcio.sigstore.dev", true, true)
 		path := filepath.Join(t.TempDir(), "trusted_root.json")
 		if err := os.WriteFile(path, trJSON, 0o600); err != nil {
 			t.Fatal(err)
@@ -434,15 +195,14 @@ func TestTrustedRootFileParsing(t *testing.T) {
 		}
 	})
 
-	t.Run("PEM root certificate format", func(t *testing.T) {
+	t.Run("bare PEM root certificate format is rejected", func(t *testing.T) {
 		pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.rootDER})
 		path := filepath.Join(t.TempDir(), "root.pem")
 		if err := os.WriteFile(path, pemBytes, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		roots, _, err := resolveTrustedRootPools(context.Background(), AttestationConfig{TrustedRootFile: path})
-		if err != nil || roots == nil {
-			t.Fatalf("resolveTrustedRootPools PEM err=%v, roots=%v", err, roots)
+		if _, err := resolveTrustedMaterial(context.Background(), AttestationConfig{TrustedRootFile: path}); err == nil {
+			t.Fatal("expected bare PEM trusted root file to be rejected")
 		}
 	})
 }
@@ -532,7 +292,7 @@ func TestCheckAttestationsForReleaseTag(t *testing.T) {
 			Token:           "gh-tok",
 			APIBaseURL:      apiSrv.URL,
 			GHCRBaseURL:     ghcrSrv.URL,
-			TrustedRootPool: ca.pool,
+			TrustedMaterial: ca.trusted,
 			Client:          apiSrv.Client(),
 		}, &stderr)
 		if rc != 0 {
@@ -556,7 +316,7 @@ func TestCheckAttestationsForReleaseTag(t *testing.T) {
 			Owner:           "groeponline",
 			ImageVersion:    "0.2.0-m4",
 			APIBaseURL:      apiSrv.URL,
-			TrustedRootPool: ca.pool,
+			TrustedMaterial: ca.trusted,
 			Client:          apiSrv.Client(),
 		}, &stderr)
 		if rc != 1 || !strings.Contains(stderr.String(), "still a draft") {
@@ -610,7 +370,7 @@ func TestCheckAttestationsForReleaseTag(t *testing.T) {
 			ImageVersion:    "0.2.0-m4",
 			APIBaseURL:      apiSrv.URL,
 			GHCRBaseURL:     ghcrSrv.URL,
-			TrustedRootPool: ca.pool,
+			TrustedMaterial: ca.trusted,
 			Client:          apiSrv.Client(),
 		}, &stderr)
 		if rc != 1 || !strings.Contains(stderr.String(), ociDigest) {
@@ -652,7 +412,7 @@ func TestCheckAttestationsForReleaseTag(t *testing.T) {
 			ImageVersion:    "0.2.0-m4",
 			APIBaseURL:      apiSrv.URL,
 			GHCRBaseURL:     ghcrSrv.URL,
-			TrustedRootPool: ca.pool,
+			TrustedMaterial: ca.trusted,
 			Client:          apiSrv.Client(),
 		}, &stderr)
 		if rc != 2 {
@@ -756,7 +516,7 @@ func TestSourceBindingAdvanceMainRegression(t *testing.T) {
 			SourceSHA:       commitA,
 			APIBaseURL:      apiSrv.URL,
 			GHCRBaseURL:     ghcrSrv.URL,
-			TrustedRootPool: ca.pool,
+			TrustedMaterial: ca.trusted,
 			Client:          apiSrv.Client(),
 		}, &stderr)
 		if rc != 0 {
@@ -775,7 +535,7 @@ func TestSourceBindingAdvanceMainRegression(t *testing.T) {
 			Digests:         []string{amd64Digest, arm64Digest, sumsDigest},
 			SourceSHA:       commitA,
 			APIBaseURL:      apiSrv.URL,
-			TrustedRootPool: ca.pool,
+			TrustedMaterial: ca.trusted,
 			Client:          apiSrv.Client(),
 		}, &stderr)
 		if rc != 1 {
@@ -794,7 +554,7 @@ func TestSourceBindingAdvanceMainRegression(t *testing.T) {
 			Digests:         []string{ociDigest},
 			SourceSHA:       commitA,
 			APIBaseURL:      apiSrv.URL,
-			TrustedRootPool: ca.pool,
+			TrustedMaterial: ca.trusted,
 			Client:          apiSrv.Client(),
 		}, &stderr)
 		if rc != 1 {
@@ -810,7 +570,7 @@ func TestSourceBindingAdvanceMainRegression(t *testing.T) {
 			ImageVersion:    "0.19.3-m4",
 			APIBaseURL:      apiSrv.URL,
 			GHCRBaseURL:     ghcrSrv.URL,
-			TrustedRootPool: ca.pool,
+			TrustedMaterial: ca.trusted,
 			Client:          apiSrv.Client(),
 		}, &stderr)
 		if rcTag != 1 {
@@ -860,7 +620,7 @@ func TestSourceBindingAdvanceMainRegression(t *testing.T) {
 			SourceSHA:       commitA,
 			APIBaseURL:      apiSrv.URL,
 			GHCRBaseURL:     ghcrSrv.URL,
-			TrustedRootPool: ca.pool,
+			TrustedMaterial: ca.trusted,
 			Client:          apiSrv.Client(),
 		}, &stderr); rc != 1 {
 			t.Fatalf("without legacy receipt enabled, rc=%d, want 1 (stderr=%s)", rc, stderr.String())
@@ -877,7 +637,7 @@ func TestSourceBindingAdvanceMainRegression(t *testing.T) {
 			AllowLegacyReceipt: true,
 			APIBaseURL:         apiSrv.URL,
 			GHCRBaseURL:        ghcrSrv.URL,
-			TrustedRootPool:    ca.pool,
+			TrustedMaterial:    ca.trusted,
 			Client:             apiSrv.Client(),
 		}, &stderr); rc != 0 {
 			t.Fatalf("with signed legacy receipt enabled, rc=%d, want 0 (stderr=%s)", rc, stderr.String())
@@ -897,7 +657,7 @@ func TestSourceBindingAdvanceMainRegression(t *testing.T) {
 			AllowLegacyReceipt: true,
 			APIBaseURL:         badRefAPI.URL,
 			GHCRBaseURL:        badRefGHCR.URL,
-			TrustedRootPool:    ca.pool,
+			TrustedMaterial:    ca.trusted,
 			Client:             badRefAPI.Client(),
 		}, &stderr); rc != 1 {
 			t.Fatalf("receipt signed on non-main branch should be rejected: rc=%d, want 1 (stderr=%s)", rc, stderr.String())

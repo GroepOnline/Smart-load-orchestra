@@ -196,7 +196,7 @@ func VerifyAndWriteM4StagingHandoff(ctx context.Context, cfg M4StagingHandoffCon
 		return 1
 	}
 
-	roots, intermediates, err := resolveTrustedRootPools(ctx, cfg.Attestation)
+	trustedMaterial, err := resolveTrustedMaterial(ctx, cfg.Attestation)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "failed to load Sigstore trusted root: %v\n", err)
 		return 2
@@ -208,7 +208,7 @@ func VerifyAndWriteM4StagingHandoff(ctx context.Context, cfg M4StagingHandoffCon
 	allDigests := dedupeStrings(append(append([]string(nil), assetDigests...), resolvedOCIDigest))
 	invocations, rc := verifyDigestAttestationsWithInvocations(
 		ctx, client, apiBaseURL, cfg.Attestation, signerWorkflow, expectedSourceSHA,
-		allDigests, receiptBytes, true, roots, intermediates, stderr,
+		allDigests, receiptBytes, true, trustedMaterial, stderr,
 	)
 	if rc != 0 {
 		return rc
