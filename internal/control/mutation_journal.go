@@ -143,7 +143,7 @@ func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, 
 		}
 		return zero, 0, translateError(err)
 	}
-	if err := s.syncCancelledJobProjection(ctx, next); err != nil {
+	if err := s.syncJobTerminalProjections(ctx, next); err != nil {
 		return zero, 0, err
 	}
 	if err := publishJournalEvent(ctx, s, store, domain.KindJob, entityMutationJournal{MutationID: mutationID, Event: ev}); err != nil {
@@ -165,13 +165,19 @@ func executeJobDeleteMutation(ctx context.Context, s *Service, id string, ifMatc
 	if err != nil {
 		return err
 	}
+	afterDelete := func(ctx context.Context, _ json.RawMessage) error {
+		return s.wakeSchedulesForDeletedJob(ctx, id)
+	}
 	if err := store.RemoveJobAdmissionWithJournal(ctx, id, ifMatch, prev.TenantID, jobAdmissionClass(prev.State), mutationID, journal, s.cfg.MutationJournalTTL, lifecycle); err != nil {
 		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
-			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
+			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, afterDelete); ok || recErr != nil {
 				return recErr
 			}
 		}
 		return translateError(err)
+	}
+	if err := s.wakeSchedulesForDeletedJob(ctx, id); err != nil {
+		return err
 	}
 	return publishJournalEvent(ctx, s, store, domain.KindJob, entityMutationJournal{MutationID: mutationID, Event: ev})
 }

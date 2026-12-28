@@ -10,7 +10,10 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-const defaultScheduleBackfillMaxFires = 100
+const (
+	defaultScheduleBackfillMaxFires          = 100
+	defaultScheduleBufferedWaitSweepInterval = 5 * time.Minute
+)
 
 // ScheduleTriggerResult captures the synchronous outcome of TriggerSchedule.
 type ScheduleTriggerResult struct {
@@ -44,11 +47,74 @@ func (s *Service) scheduleBackfillMaxFires() int {
 	return defaultScheduleBackfillMaxFires
 }
 
+func (s *Service) scheduleBufferedWaitSweepInterval() time.Duration {
+	if s.cfg.ScheduleBufferedWaitSweepInterval > 0 {
+		return s.cfg.ScheduleBufferedWaitSweepInterval
+	}
+	return defaultScheduleBufferedWaitSweepInterval
+}
+
 func (s *Service) syncScheduleDueProjection(ctx context.Context, sched domain.Schedule) error {
-	return translateError(s.deps.Aux.SyncScheduleDueIndex(ctx, sched.ID, sched.DueAt(), sched.Paused))
+	return s.syncScheduleProjectionWithPrefetch(ctx, nil, sched, nil)
+}
+
+func (s *Service) clearDeletedScheduleProjection(ctx context.Context, id string) error {
+	if err := s.deps.Aux.SyncScheduleDueIndex(ctx, id, nil, true); err != nil {
+		return translateError(err)
+	}
+	return translateError(s.deps.Aux.ClearScheduleBufferedWait(ctx, id))
+}
+
+func scheduleHasBufferedWaitTarget(sched domain.Schedule) bool {
+	return !sched.Paused &&
+		sched.OverlapPolicy == domain.OverlapBufferOne &&
+		sched.BufferedScheduledAt != nil &&
+		sched.LastJobID != nil &&
+		*sched.LastJobID != ""
+}
+
+func (s *Service) syncScheduleProjectionWithPrefetch(ctx context.Context, prev *domain.Schedule, next domain.Schedule, prefetch *scheduleTickPrefetch) error {
+	if next.Paused || next.DueAt() == nil {
+		return s.clearDeletedScheduleProjection(ctx, next.ID)
+	}
+	if scheduleHasBufferedWaitTarget(next) {
+		return s.syncBufferedWaitScheduleProjection(ctx, next, prefetch)
+	}
+	if prev == nil || prev.OverlapPolicy == domain.OverlapBufferOne || prev.BufferedScheduledAt != nil {
+		if err := s.deps.Aux.ClearScheduleBufferedWait(ctx, next.ID); err != nil {
+			return translateError(err)
+		}
+	}
+	return translateError(s.deps.Aux.SyncScheduleDueIndex(ctx, next.ID, next.DueAt(), false))
+}
+
+func (s *Service) syncBufferedWaitScheduleProjection(ctx context.Context, next domain.Schedule, prefetch *scheduleTickPrefetch) error {
+	_, isActive, err := s.loadActiveScheduleJobWithPrefetch(ctx, next.LastJobID, prefetch)
+	if err != nil {
+		return err
+	}
+	if isActive {
+		return translateError(s.deps.Aux.ParkScheduleBufferedWait(ctx, next.ID, *next.LastJobID))
+	}
+	if err := s.deps.Aux.ClearScheduleBufferedWait(ctx, next.ID); err != nil {
+		return translateError(err)
+	}
+	return translateError(s.deps.Aux.SyncScheduleDueIndex(ctx, next.ID, next.DueAt(), false))
 }
 
 func (s *Service) enforceSourceCronPriorityCap(ctx context.Context, sourceID string, priority int64) error {
+	return s.enforceSourceCronPriorityCapWithPrefetch(ctx, sourceID, priority, nil)
+}
+
+func (s *Service) enforceSourceCronPriorityCapWithPrefetch(ctx context.Context, sourceID string, priority int64, prefetch *scheduleTickPrefetch) error {
+	if prefetch != nil {
+		if ps, ok := prefetch.sources[sourceID]; ok {
+			if !ps.found {
+				return nil
+			}
+			return checkSourceCronPriorityCap(sourceID, ps.src, priority)
+		}
+	}
 	src, _, err := getEntity[domain.Source](ctx, s, domain.KindSource, sourceID)
 	if err != nil {
 		if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
@@ -56,6 +122,10 @@ func (s *Service) enforceSourceCronPriorityCap(ctx context.Context, sourceID str
 		}
 		return err
 	}
+	return checkSourceCronPriorityCap(sourceID, src, priority)
+}
+
+func checkSourceCronPriorityCap(sourceID string, src domain.Source, priority int64) error {
 	if src.CronPriorityCap > 0 && priority > src.CronPriorityCap {
 		return unprocessable(
 			ErrCodeUnprocessable,
@@ -103,7 +173,18 @@ func (s *Service) CreateSchedule(ctx context.Context, opts MutateOptions, sched 
 // PutSchedule updates a Schedule with If-Match CAS, enforces Source.cron_priority_cap,
 // recomputes next_run_at when unpaused, and synchronizes the Valkey due index.
 func (s *Service) PutSchedule(ctx context.Context, id string, opts MutateOptions, sched domain.Schedule) (domain.Schedule, int64, error) {
-	if !sched.Paused && sched.NextRunAt != nil {
+	return s.putScheduleInternal(ctx, id, opts, sched, nil, true)
+}
+
+func (s *Service) putScheduleInternal(
+	ctx context.Context,
+	id string,
+	opts MutateOptions,
+	sched domain.Schedule,
+	prefetch *scheduleTickPrefetch,
+	checkCronChange bool,
+) (domain.Schedule, int64, error) {
+	if checkCronChange && !sched.Paused && sched.NextRunAt != nil {
 		if cur, _, err := s.GetSchedule(ctx, id); err == nil {
 			if cur.CronExpression != sched.CronExpression || cur.Timezone != sched.Timezone || cur.Paused {
 				sched.NextRunAt = nil
@@ -114,21 +195,22 @@ func (s *Service) PutSchedule(ctx context.Context, id string, opts MutateOptions
 		return domain.Schedule{}, 0, err
 	}
 	guard := func(ctx context.Context) error {
-		return s.enforceSourceCronPriorityCap(ctx, sched.JobTemplate.SourceID, sched.JobTemplate.Priority)
+		return s.enforceSourceCronPriorityCapWithPrefetch(ctx, sched.JobTemplate.SourceID, sched.JobTemplate.Priority, prefetch)
 	}
 	return putEntity(ctx, s, domain.KindSchedule, id, opts, sched,
 		func(v *domain.Schedule) *domain.Envelope { return &v.Envelope },
-		func(ctx context.Context, _, next domain.Schedule) error {
-			return s.syncScheduleDueProjection(ctx, next)
+		func(ctx context.Context, prev, next domain.Schedule) error {
+			return s.syncScheduleProjectionWithPrefetch(ctx, &prev, next, prefetch)
 		},
 		guard,
 	)
 }
 
-// DeleteSchedule deletes a Schedule with If-Match CAS and removes it from the due index.
+// DeleteSchedule deletes a Schedule with If-Match CAS and removes it from the
+// due and buffered-wait indexes.
 func (s *Service) DeleteSchedule(ctx context.Context, id string, opts MutateOptions) error {
 	return deleteEntity(ctx, s, domain.KindSchedule, id, opts, func(ctx context.Context, _ json.RawMessage) error {
-		return translateError(s.deps.Aux.SyncScheduleDueIndex(ctx, id, nil, true))
+		return s.clearDeletedScheduleProjection(ctx, id)
 	})
 }
 
@@ -244,7 +326,7 @@ func (s *Service) TriggerSchedule(ctx context.Context, id string, opts MutateOpt
 				return out, beforeSideEffects(err)
 			}
 			now := s.nowUTC()
-			fireRes, err := s.fireScheduleInstance(ctx, cur, now, cur.OverlapPolicy, s.triggerScheduleIdempotencyKey(cur.ID, opts, now), opts.DryRun, false)
+			fireRes, err := s.fireScheduleInstance(ctx, cur, now, cur.OverlapPolicy, s.triggerScheduleIdempotencyKey(cur.ID, opts, now), opts.DryRun, false, nil)
 			if err != nil {
 				return out, err
 			}
@@ -319,7 +401,11 @@ func (s *Service) BackfillSchedule(ctx context.Context, id string, opts MutateOp
 
 func (s *Service) executeScheduleBackfill(ctx context.Context, cur domain.Schedule, req ScheduleBackfillRequest, dryRun bool) (ScheduleBackfillResult, int64, error) {
 	var zero ScheduleBackfillResult
-	if err := s.enforceSourceCronPriorityCap(ctx, cur.JobTemplate.SourceID, cur.JobTemplate.Priority); err != nil {
+	prefetch, err := s.prefetchSingleScheduleSource(ctx, cur.JobTemplate.SourceID)
+	if err != nil {
+		return zero, 0, beforeSideEffects(err)
+	}
+	if err := s.enforceSourceCronPriorityCapWithPrefetch(ctx, cur.JobTemplate.SourceID, cur.JobTemplate.Priority, prefetch); err != nil {
 		return zero, 0, beforeSideEffects(err)
 	}
 	spec, err := domain.ParseCron(cur.CronExpression)
@@ -346,7 +432,7 @@ func (s *Service) executeScheduleBackfill(ctx context.Context, cur domain.Schedu
 	}
 	working := cur
 	for _, tick := range ticks {
-		fireRes, err := s.fireScheduleInstance(ctx, working, tick, policy, scheduleIdempotencyKey(cur.ID, tick), dryRun, false)
+		fireRes, err := s.fireScheduleInstance(ctx, working, tick, policy, scheduleIdempotencyKey(cur.ID, tick), dryRun, false, prefetch)
 		if err != nil {
 			return zero, 0, err
 		}

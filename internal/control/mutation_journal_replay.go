@@ -21,6 +21,7 @@ var (
 	tenantQuotaPutProjection    = projectionKey{op: "put", kind: domain.KindTenantQuota}
 	tenantQuotaDeleteProjection = projectionKey{op: "delete", kind: domain.KindTenantQuota}
 	jobPutProjection            = projectionKey{op: "put", kind: domain.KindJob}
+	jobDeleteProjection         = projectionKey{op: "delete", kind: domain.KindJob}
 	schedulePutProjection       = projectionKey{op: "put", kind: domain.KindSchedule}
 	scheduleDeleteProjection    = projectionKey{op: "delete", kind: domain.KindSchedule}
 )
@@ -74,6 +75,9 @@ func projectionPayloadDecodable(journal entityMutationJournal) bool {
 	case jobPutProjection:
 		var next domain.Job
 		return json.Unmarshal(journal.ResponsePayload, &next) == nil
+	case jobDeleteProjection:
+		var prev domain.Job
+		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
 	case schedulePutProjection:
 		var next domain.Schedule
 		return json.Unmarshal(journal.ResponsePayload, &next) == nil
@@ -100,6 +104,7 @@ var mutationJournalProjections = map[projectionKey]bool{
 	tenantQuotaPutProjection:    true,
 	tenantQuotaDeleteProjection: true,
 	jobPutProjection:            true,
+	jobDeleteProjection:         true,
 	schedulePutProjection:       true,
 	scheduleDeleteProjection:    true,
 }
@@ -131,7 +136,7 @@ func journalNeedsReplay(kind domain.EntityKind, op string) bool {
 // revision-fenced decommission of the previous pool projection.
 func journalReplaySurvivesSupersede(kind domain.EntityKind, op string) bool {
 	key := projectionKey{op: op, kind: kind}
-	return key == rulePutProjection || key == systemPutProjection || key == jobPutProjection
+	return key == rulePutProjection || key == systemPutProjection || key == jobPutProjection || key == jobDeleteProjection
 }
 
 // replayHook runs a post-commit hook when the kind+op actually has a replayable
@@ -176,14 +181,16 @@ func replayMutationProjection(ctx context.Context, s *Service, journal entityMut
 		return s.replayTenantQuotaDeleteJournal(ctx, journal)
 	case jobPutProjection:
 		return replayJSONProjection(journal.ResponsePayload, "job", journal.EntityID, func(next domain.Job) error {
-			return s.syncCancelledJobProjection(ctx, next)
+			return s.syncJobTerminalProjections(ctx, next)
 		})
+	case jobDeleteProjection:
+		return s.wakeSchedulesForDeletedJob(ctx, journal.EntityID)
 	case schedulePutProjection:
 		return replayJSONProjection(journal.ResponsePayload, "schedule", journal.EntityID, func(next domain.Schedule) error {
 			return s.syncScheduleDueProjection(ctx, next)
 		})
 	case scheduleDeleteProjection:
-		return translateError(s.deps.Aux.SyncScheduleDueIndex(ctx, journal.EntityID, nil, true))
+		return s.clearDeletedScheduleProjection(ctx, journal.EntityID)
 	default:
 		return fmt.Errorf("control: %s %s journal has no replay path", journal.Op, journal.Kind)
 	}

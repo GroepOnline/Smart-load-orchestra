@@ -8,7 +8,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func seedSchedulePrereqs(t *testing.T, h *testControlHarness, cronPriorityCap int64) (poolID, sourceID, profileID string) {
+func seedSchedulePrereqs(t testing.TB, h *testControlHarness, cronPriorityCap int64) (poolID, sourceID, profileID string) {
 	t.Helper()
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
@@ -359,10 +359,11 @@ func TestScheduleBufferOneRepeatedTicksPreserveNextRunAndCapBuffer(t *testing.T)
 	}
 	t3 := *after2.NextRunAt
 
-	// Repeated ticks between T2 and T3 while job1 is still active must NOT drift NextRunAt or bump revision.
+	// Repeated ticks between T2 and T3 while job1 is still active skip the parked
+	// schedule completely (zero scans) and must NOT drift NextRunAt or bump revision.
 	for i := 0; i < 3; i++ {
 		h.clock.Advance(5 * time.Second)
-		if rep, err := h.svc.RunScheduleTick(ctx, 10); err != nil || rep.Buffered != 1 || rep.Admitted != 0 {
+		if rep, err := h.svc.RunScheduleTick(ctx, 10); err != nil || rep.Scanned != 0 || rep.Buffered != 0 || rep.Admitted != 0 {
 			t.Fatalf("poll tick %d = %+v err=%v", i, rep, err)
 		}
 		cur, curRev, err := h.svc.GetSchedule(ctx, sched.ID)
@@ -380,21 +381,26 @@ func TestScheduleBufferOneRepeatedTicksPreserveNextRunAndCapBuffer(t *testing.T)
 		}
 	}
 
-	// Crossing T3 while job1 is still active advances NextRunAt to T4 but keeps exactly one buffered slot (T2).
+	// Crossing T3 while job1 is still active keeps the schedule parked with
+	// exactly one buffered slot (T2).
 	h.clock.Advance(t3.Sub(h.clock.Now()))
-	if rep, err := h.svc.RunScheduleTick(ctx, 10); err != nil || rep.Buffered != 1 || rep.Admitted != 0 {
+	if rep, err := h.svc.RunScheduleTick(ctx, 10); err != nil || rep.Scanned != 0 || rep.Buffered != 0 || rep.Admitted != 0 {
 		t.Fatalf("t3 tick = %+v err=%v", rep, err)
 	}
 	after3, _, err := h.svc.GetSchedule(ctx, sched.ID)
-	if err != nil || after3.NextRunAt == nil || !after3.NextRunAt.After(t3) {
-		t.Fatalf("after t3 NextRunAt = %v, want > %v", after3.NextRunAt, t3)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if after3.BufferedScheduledAt == nil || !after3.BufferedScheduledAt.Equal(t2) {
 		t.Fatalf("after t3 BufferedScheduledAt = %v, want %v", after3.BufferedScheduledAt, t2)
 	}
-	t4 := *after3.NextRunAt
+	t4, err := after3.NextFireAfter(t3)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	// Completing job1 releases the single buffered run on the next tick while preserving NextRunAt == T4.
+	// Completing job1 wakes the parked schedule and releases the single buffered
+	// run on the next tick while advancing NextRunAt past T3 to T4.
 	job1, _, err := h.svc.GetJob(ctx, firstJobID)
 	if err != nil {
 		t.Fatal(err)

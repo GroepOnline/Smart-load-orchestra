@@ -308,7 +308,7 @@ func (s *Service) reconcileCanonicalJobLifecycle(ctx context.Context, att Attemp
 		// A terminal canonical outcome is newer than a stale active-lifecycle
 		// obligation. Cancellation propagation to the pool projection remains a
 		// separate explicit boundary; never rewind terminal state here.
-		return nil
+		return s.wakeBufferedSchedulesForJob(ctx, job.ID)
 	}
 	fromRank, ok := activeJobLifecycleRank(job.State)
 	if !ok {

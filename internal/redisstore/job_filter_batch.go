@@ -91,6 +91,13 @@ func (s *EntityStore) LoadJobsBatch(ctx context.Context, ids []string) ([]Loaded
 	return s.loadEntitiesBatch(ctx, domain.KindJob, ids)
 }
 
+// LoadSourcesBatch loads payload and revision for every source ID in ids using
+// same-slot pipelined HMGet commands, preserving positional order. Missing
+// hashes are returned with Found=false instead of aborting the batch.
+func (s *EntityStore) LoadSourcesBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
+	return s.loadEntitiesBatch(ctx, domain.KindSource, ids)
+}
+
 func (s *EntityStore) loadEntitiesBatch(ctx context.Context, kind domain.EntityKind, ids []string) ([]LoadedEntity, error) {
 	if len(ids) == 0 {
 		return nil, nil
