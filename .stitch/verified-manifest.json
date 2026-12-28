@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "008d82807162b938324cb4a160f559367c939d6f",
   "base_tree_sha": "2b1e1cfdcf59b08a0b709faaba785e9954fc5bd3",
-  "diff_digest_sha256": "8f1abe409c782ce74393fcf45c293cdda25467106c9595ef5c933504ba072e59",
+  "diff_digest_sha256": "159ebccfb944cedc47219302c4bbc111d4dc0f97233ecbae2a22439a8b6b97d7",
   "checks": [
     "verify-gate"
   ],
@@ -25,12 +25,12 @@
     {
       "path": "cmd/chef-cli/job_deps.go",
       "status": "A",
-      "sha256": "b42e1c734e46266e498bef855443e4bb541068e56316cd26efe48cbcdaa9df50"
+      "sha256": "09beba51c520f47d2f9871ca759132e48b4283095e07c28a3826201c62e92790"
     },
     {
       "path": "cmd/chef-cli/job_deps_test.go",
       "status": "A",
-      "sha256": "f4c38fa6b545b54fcc8bf679d1012d740bd366e94a22026e9adbea4169cb8cdb"
+      "sha256": "d2f1a2fb0d2de847811e95053c3a0ca9e354805227ecedf55ea825b85d8c781b"
     },
     {
       "path": "cmd/chef-server/plane_builders.go",

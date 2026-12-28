@@ -182,8 +182,11 @@ func TestMergeDependsOnFlagsBounds(t *testing.T) {
 		t.Fatal("expected validation error when existing dependency has invalid job id")
 	}
 	tooManyExisting := make([]domain.JobDependency, domain.MaxJobDependencies+1)
-	if _, err := mergeDependsOnFlags(tooManyExisting, nil); err == nil {
-		t.Fatal("expected error when existing dependencies exceed MaxJobDependencies")
+	for i := range tooManyExisting {
+		tooManyExisting[i] = domain.JobDependency{JobID: fmt.Sprintf("job_01J00000000000000000000%03d", i+1)}
+	}
+	if _, err := mergeDependsOnFlags(tooManyExisting, nil); err == nil || !strings.Contains(err.Error(), "too many --depends-on entries") {
+		t.Fatalf("expected too many error when existing dependencies exceed MaxJobDependencies, got %v", err)
 	}
 	maxExisting := make([]domain.JobDependency, domain.MaxJobDependencies)
 	for i := range maxExisting {
@@ -193,8 +196,40 @@ func TestMergeDependsOnFlagsBounds(t *testing.T) {
 	if err != nil || len(merged) != domain.MaxJobDependencies {
 		t.Fatalf("expected exact MaxJobDependencies=%d to succeed, got len=%d err=%v", domain.MaxJobDependencies, len(merged), err)
 	}
-	if _, err := mergeDependsOnFlags(maxExisting, []string{up1}); err == nil {
-		t.Fatal("expected error when existing plus raw flags exceed MaxJobDependencies")
+	if _, err := mergeDependsOnFlags(maxExisting, []string{fmt.Sprintf("job_01J00000000000000000000%03d", domain.MaxJobDependencies+1)}); err == nil || !strings.Contains(err.Error(), "too many --depends-on entries") {
+		t.Fatalf("expected too many error when existing plus raw flags exceed MaxJobDependencies, got %v", err)
+	}
+}
+
+func TestMergeDependsOnFlagsMaximumAndErrorPrecedence(t *testing.T) {
+	makeID := func(i int) string { return fmt.Sprintf("job_01J%023d", i) }
+	existing := make([]domain.JobDependency, 0, domain.MaxJobDependencies-1)
+	for i := 1; i < domain.MaxJobDependencies; i++ {
+		existing = append(existing, domain.JobDependency{JobID: makeID(i)})
+	}
+	last := makeID(domain.MaxJobDependencies)
+	for _, tc := range []struct {
+		name      string
+		flags     []string
+		wantError string
+	}{
+		{"at limit", []string{last + ":allow_failure"}, ""},
+		{"over limit", []string{last, makeID(domain.MaxJobDependencies + 1)}, "too many --depends-on entries"},
+		{"duplicate before limit", []string{last, last}, "duplicate --depends-on job"},
+		{"invalid before limit", []string{last, "invalid"}, "invalid --depends-on"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := mergeDependsOnFlags(existing, tc.flags)
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) || out != nil {
+					t.Fatalf("got (%+v, %v), want nil and %q", out, err, tc.wantError)
+				}
+				return
+			}
+			if err != nil || len(out) != domain.MaxJobDependencies || out[len(out)-1].JobID != last || !out[len(out)-1].AllowFailure {
+				t.Fatalf("got (%+v, %v), want valid max dependencies", out, err)
+			}
+		})
 	}
 }
 
