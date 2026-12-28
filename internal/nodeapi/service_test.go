@@ -321,13 +321,14 @@ func TestOfferedAttemptsOmitsExpiredOffer(t *testing.T) {
 func TestEnrollmentLifecycleAndReplay(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
+	const subject = "node-subject-1"
 	resources := domain.Resources{CPUMillis: 2000, MemoryBytes: 2048}
 	raw := []byte(`{"capabilities":["linux"],"resources":{"cpu_millis":2000,"memory_bytes":2048}}`)
-	enr, status, body, err := env.svc.EnrollNode(ctx, "enroll-1", raw, []string{"linux"}, resources)
+	enr, status, body, err := env.svc.EnrollNode(ctx, subject, "enroll-1", raw, []string{"linux"}, resources)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status != 201 || enr.Status != domain.RegistrationPending || len(body) == 0 {
+	if status != 201 || enr.Status != domain.RegistrationPending || enr.EnrollingSubject != subject || len(body) == 0 {
 		t.Fatalf("bad enrollment: %d %#v", status, enr)
 	}
 	indexed, _, err := env.entities.ListRegistrationStatusIDs(ctx, domain.RegistrationPending, "", 10)
@@ -337,21 +338,21 @@ func TestEnrollmentLifecycleAndReplay(t *testing.T) {
 	if len(indexed) != 1 || indexed[0] != enr.ID {
 		t.Fatalf("pending registration index=%v, want [%s]", indexed, enr.ID)
 	}
-	_, replayStatus, replayBody, err := env.svc.EnrollNode(ctx, "enroll-1", raw, []string{"linux"}, resources)
+	replayed, replayStatus, replayBody, err := env.svc.EnrollNode(ctx, subject, "enroll-1", raw, []string{"linux"}, resources)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replayStatus != 201 || string(replayBody) != string(body) {
-		t.Fatalf("replay mismatch")
+	if replayStatus != 201 || replayed.EnrollingSubject != subject || string(replayBody) != string(body) {
+		t.Fatalf("replay mismatch: status=%d enr=%#v", replayStatus, replayed)
 	}
-	got, err := env.svc.GetEnrollment(ctx, enr.ID)
-	if err != nil || got.ID != enr.ID {
+	got, err := env.svc.GetEnrollment(ctx, subject, enr.ID)
+	if err != nil || got.ID != enr.ID || got.EnrollingSubject != subject {
 		t.Fatalf("get enrollment: %#v %v", got, err)
 	}
-	if _, err := env.svc.GetEnrollment(ctx, "reg_missing"); !errors.Is(err, ErrNotFound) {
+	if _, err := env.svc.GetEnrollment(ctx, subject, "reg_missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing err=%v", err)
 	}
-	if _, _, _, err := env.svc.EnrollNode(ctx, "bad", []byte(`{}`), nil, resources); err == nil {
+	if _, _, _, err := env.svc.EnrollNode(ctx, subject, "bad", []byte(`{}`), nil, resources); err == nil {
 		t.Fatal("invalid enrollment accepted")
 	}
 }
@@ -379,6 +380,7 @@ func (f *faultyRegistrationIndexerStore) Remove(ctx context.Context, kind domain
 func TestEnrollmentStatusIndexSyncFailureRollsBackAndAllowsRetry(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
+	const subject = "node-subject-sync"
 	errSync := errors.New("status index unavailable")
 	faulty := &faultyRegistrationIndexerStore{EntityStore: env.entities, syncErr: errSync}
 	env.svc.deps.Entities = faulty
@@ -386,7 +388,7 @@ func TestEnrollmentStatusIndexSyncFailureRollsBackAndAllowsRetry(t *testing.T) {
 	resources := domain.Resources{CPUMillis: 2000, MemoryBytes: 2048}
 	raw := []byte(`{"capabilities":["linux"],"resources":{"cpu_millis":2000,"memory_bytes":2048}}`)
 
-	if _, _, _, err := env.svc.EnrollNode(ctx, "enroll-sync-fail", raw, []string{"linux"}, resources); !errors.Is(err, errSync) {
+	if _, _, _, err := env.svc.EnrollNode(ctx, subject, "enroll-sync-fail", raw, []string{"linux"}, resources); !errors.Is(err, errSync) {
 		t.Fatalf("first EnrollNode err=%v, want %v", err, errSync)
 	}
 	items, _, err := env.entities.Scan(ctx, domain.KindRegistration, "", 10)
@@ -398,11 +400,11 @@ func TestEnrollmentStatusIndexSyncFailureRollsBackAndAllowsRetry(t *testing.T) {
 	}
 
 	faulty.syncErr = nil
-	enr, status, body, err := env.svc.EnrollNode(ctx, "enroll-sync-fail", raw, []string{"linux"}, resources)
+	enr, status, body, err := env.svc.EnrollNode(ctx, subject, "enroll-sync-fail", raw, []string{"linux"}, resources)
 	if err != nil {
 		t.Fatalf("immediate retry EnrollNode err=%v", err)
 	}
-	if status != 201 || enr.Status != domain.RegistrationPending || len(body) == 0 {
+	if status != 201 || enr.Status != domain.RegistrationPending || enr.EnrollingSubject != subject || len(body) == 0 {
 		t.Fatalf("unexpected retry enrollment: status=%d enr=%#v", status, enr)
 	}
 	indexed, _, err := env.entities.ListRegistrationStatusIDs(ctx, domain.RegistrationPending, "", 10)
@@ -417,6 +419,7 @@ func TestEnrollmentStatusIndexSyncFailureRollsBackAndAllowsRetry(t *testing.T) {
 func TestEnrollmentStatusIndexSyncFailureRecoversWhenRollbackFails(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
+	const subject = "node-subject-recover"
 	errSync := errors.New("status index unavailable")
 	errRemove := errors.New("rollback unavailable")
 	faulty := &faultyRegistrationIndexerStore{EntityStore: env.entities, syncErr: errSync, removeErr: errRemove}
@@ -425,7 +428,7 @@ func TestEnrollmentStatusIndexSyncFailureRecoversWhenRollbackFails(t *testing.T)
 	resources := domain.Resources{CPUMillis: 2000, MemoryBytes: 2048}
 	raw := []byte(`{"capabilities":["linux"],"resources":{"cpu_millis":2000,"memory_bytes":2048}}`)
 
-	if _, _, _, err := env.svc.EnrollNode(ctx, "enroll-recover", raw, []string{"linux"}, resources); !errors.Is(err, errSync) {
+	if _, _, _, err := env.svc.EnrollNode(ctx, subject, "enroll-recover", raw, []string{"linux"}, resources); !errors.Is(err, errSync) {
 		t.Fatalf("first EnrollNode err=%v, want %v", err, errSync)
 	}
 	items, _, err := env.entities.Scan(ctx, domain.KindRegistration, "", 10)
@@ -439,16 +442,16 @@ func TestEnrollmentStatusIndexSyncFailureRecoversWhenRollbackFails(t *testing.T)
 
 	faulty.syncErr = nil
 	faulty.removeErr = nil
-	if _, _, _, err := env.svc.EnrollNode(ctx, "enroll-recover", raw, []string{"linux"}, resources); !errors.Is(err, redisstore.ErrIdempotencyInflight) {
+	if _, _, _, err := env.svc.EnrollNode(ctx, subject, "enroll-recover", raw, []string{"linux"}, resources); !errors.Is(err, redisstore.ErrIdempotencyInflight) {
 		t.Fatalf("inflight retry err=%v, want ErrIdempotencyInflight", err)
 	}
 
 	env.clock.Advance(2 * time.Minute)
-	enr, status, body, err := env.svc.EnrollNode(ctx, "enroll-recover", raw, []string{"linux"}, resources)
+	enr, status, body, err := env.svc.EnrollNode(ctx, subject, "enroll-recover", raw, []string{"linux"}, resources)
 	if err != nil {
 		t.Fatalf("recovery EnrollNode err=%v", err)
 	}
-	if status != 201 || enr.ID != persisted.ID || len(body) == 0 {
+	if status != 201 || enr.ID != persisted.ID || enr.EnrollingSubject != subject || len(body) == 0 {
 		t.Fatalf("recovery enrollment mismatch: status=%d id=%q want=%q", status, enr.ID, persisted.ID)
 	}
 	items, _, err = env.entities.Scan(ctx, domain.KindRegistration, "", 10)
@@ -462,8 +465,8 @@ func TestEnrollmentStatusIndexSyncFailureRecoversWhenRollbackFails(t *testing.T)
 	if len(indexed) != 1 || indexed[0] != persisted.ID {
 		t.Fatalf("pending registration index=%v, want [%s]", indexed, persisted.ID)
 	}
-	replayed, replayStatus, replayBody, err := env.svc.EnrollNode(ctx, "enroll-recover", raw, []string{"linux"}, resources)
-	if err != nil || replayStatus != 201 || replayed.ID != persisted.ID || string(replayBody) != string(body) {
+	replayed, replayStatus, replayBody, err := env.svc.EnrollNode(ctx, subject, "enroll-recover", raw, []string{"linux"}, resources)
+	if err != nil || replayStatus != 201 || replayed.ID != persisted.ID || replayed.EnrollingSubject != subject || string(replayBody) != string(body) {
 		t.Fatalf("post-recovery replay mismatch: status=%d id=%q err=%v", replayStatus, replayed.ID, err)
 	}
 }

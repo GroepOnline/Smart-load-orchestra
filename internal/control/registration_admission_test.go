@@ -256,3 +256,88 @@ func TestApproveRegistrationRecoversExactPostMutationState(t *testing.T) {
 		t.Fatalf("recovery replay emitted %d events", got)
 	}
 }
+
+func TestRegistrationTransitionsSupportEnrollingSubjectAndLegacy(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool, onlineSys, _, _, _ := seedBasicInfra(t, h)
+	sysA := createRegistrationSystem(t, h, "sys-with-sub", onlineSys.AdapterTypeID, pool.ID, domain.SystemPending)
+	sysB := createRegistrationSystem(t, h, "sys-legacy", onlineSys.AdapterTypeID, pool.ID, domain.SystemPending)
+
+	seedWithSubject := func(subject string) domain.Registration {
+		t.Helper()
+		id, err := h.ids.NewEntityID(domain.KindRegistration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := h.clock.Now().UTC()
+		reg := domain.Registration{
+			Envelope:         domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			Status:           domain.RegistrationPending,
+			Resources:        domain.Resources{CPUMillis: 8000, MemoryBytes: 8192},
+			Capabilities:     []string{"linux", "moby-rootless"},
+			EnrollingSubject: subject,
+		}
+		raw, err := json.Marshal(reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.store.Create(ctx, domain.KindRegistration, raw); err != nil {
+			t.Fatal(err)
+		}
+		return reg
+	}
+
+	regWithSubApprove := seedWithSubject("node:cluster-1:runner-a")
+	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{
+		IdempotencyKey: "approve-with-sub",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}, regWithSubApprove.ID, RegistrationBinding{SystemID: sysA.ID, SystemRevision: 1}); err != nil {
+		t.Fatalf("ApproveRegistration with enrolling_subject: %v", err)
+	}
+	got, _, err := h.svc.GetRegistration(ctx, regWithSubApprove.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != domain.RegistrationApproved || got.EnrollingSubject != "node:cluster-1:runner-a" {
+		t.Fatalf("approved registration=%+v, want status=approved enrolling_subject preserved", got)
+	}
+
+	regLegacyApprove := seedWithSubject("")
+	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{
+		IdempotencyKey: "approve-legacy",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}, regLegacyApprove.ID, RegistrationBinding{SystemID: sysB.ID, SystemRevision: 1}); err != nil {
+		t.Fatalf("ApproveRegistration legacy: %v", err)
+	}
+	gotLegacy, _, err := h.svc.GetRegistration(ctx, regLegacyApprove.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotLegacy.Status != domain.RegistrationApproved || gotLegacy.EnrollingSubject != "" {
+		t.Fatalf("legacy approved registration=%+v", gotLegacy)
+	}
+
+	regWithSubReject := seedWithSubject("node:cluster-1:runner-b")
+	if _, err := h.svc.RejectRegistration(ctx, MutateOptions{
+		IdempotencyKey: "reject-with-sub",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}, regWithSubReject.ID); err != nil {
+		t.Fatalf("RejectRegistration with enrolling_subject: %v", err)
+	}
+	gotRej, _, err := h.svc.GetRegistration(ctx, regWithSubReject.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotRej.Status != domain.RegistrationRejected || gotRej.EnrollingSubject != "node:cluster-1:runner-b" {
+		t.Fatalf("rejected registration=%+v", gotRej)
+	}
+
+	regLegacyReject := seedWithSubject("")
+	if _, err := h.svc.RejectRegistration(ctx, MutateOptions{
+		IdempotencyKey: "reject-legacy",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}, regLegacyReject.ID); err != nil {
+		t.Fatalf("RejectRegistration legacy: %v", err)
+	}
+}

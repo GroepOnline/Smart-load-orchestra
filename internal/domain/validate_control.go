@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"math"
+	"strings"
 )
 
 // Validate mirrors platform-policy.schema.json including the policy invariant
@@ -251,6 +252,9 @@ func (r *Registration) Validate() error {
 	}
 	if err := checkStrings(kind, "capabilities", r.Capabilities); err != nil {
 		return err
+	}
+	if r.EnrollingSubject != "" && strings.TrimSpace(r.EnrollingSubject) == "" {
+		return invalid(kind, "enrolling_subject", "must not be blank")
 	}
 	return checkOptRef(kind, "system_id", r.SystemID, KindSystem)
 }

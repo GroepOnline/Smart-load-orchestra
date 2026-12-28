@@ -5463,6 +5463,9 @@ components:
           type: string
           minLength: 1
           pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        enrolling_subject:
+          type: string
+          minLength: 1
       required:
         - id
         - schema_version
