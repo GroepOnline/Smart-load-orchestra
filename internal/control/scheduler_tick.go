@@ -382,9 +382,6 @@ func (s *Service) updateScheduleAfterFire(ctx context.Context, sched domain.Sche
 		if nextSched.NextRunAt != nil && nextSched.NextRunAt.After(base) {
 			base = *nextSched.NextRunAt
 		}
-		if now.After(base) {
-			base = now
-		}
 		nextFire, err := nextSched.NextFireAfter(base)
 		if err != nil {
 			return domain.Schedule{}, translateError(err)

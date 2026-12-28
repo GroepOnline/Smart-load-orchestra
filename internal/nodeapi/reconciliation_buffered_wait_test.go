@@ -1,12 +1,18 @@
 package nodeapi
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestReconcileCanonicalJobWakesParkedBufferOneSchedule(t *testing.T) {
@@ -133,5 +139,55 @@ func TestReconcileCanonicalJobLifecycleWakesParkedScheduleWhenAlreadyTerminal(t 
 	due, err := env.entities.ListDueScheduleIDs(ctx, now, 10)
 	if err != nil || !slices.Equal(due, []string{schedID}) {
 		t.Fatalf("due after lifecycle reconciliation = %v err=%v, want [%s]", due, err, schedID)
+	}
+}
+
+type failingWakeEntityStore struct {
+	*redisstore.EntityStore
+	wakeErr error
+}
+
+func (f *failingWakeEntityStore) WakeSchedulesForJob(_ context.Context, _ string) (int, error) {
+	return 0, f.wakeErr
+}
+
+func TestReconcileCanonicalJobBestEffortWakeOnError(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := t.Context()
+	poolID := createLifecyclePool(t, env)
+	sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+	jobID, attemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
+
+	var logBuf bytes.Buffer
+	env.svc.cfg.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
+	env.svc.deps.Entities = &failingWakeEntityStore{
+		EntityStore: env.entities,
+		wakeErr:     errors.New("transient wake failure"),
+	}
+
+	now := env.clock.Now().UTC()
+	att := Attempt{
+		ID:          attemptID,
+		JobID:       jobID,
+		State:       domain.AttemptSucceeded,
+		claimedAtMs: now.Add(-time.Minute).UnixMilli(),
+	}
+	if err := env.svc.reconcileCanonicalJob(ctx, att); err != nil {
+		t.Fatalf("reconcileCanonicalJob returned error on post-save wake failure: %v", err)
+	}
+
+	raw, _, err := env.entities.Load(ctx, domain.KindJob, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.State != domain.JobSucceeded {
+		t.Fatalf("canonical job state = %q, want %q", job.State, domain.JobSucceeded)
+	}
+	if !strings.Contains(logBuf.String(), "wake buffered schedules deferred") {
+		t.Fatalf("expected deferred wake warning log, got %q", logBuf.String())
 	}
 }

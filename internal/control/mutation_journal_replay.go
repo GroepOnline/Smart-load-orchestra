@@ -136,7 +136,7 @@ func journalNeedsReplay(kind domain.EntityKind, op string) bool {
 // revision-fenced decommission of the previous pool projection.
 func journalReplaySurvivesSupersede(kind domain.EntityKind, op string) bool {
 	key := projectionKey{op: op, kind: kind}
-	return key == rulePutProjection || key == systemPutProjection || key == jobPutProjection || key == jobDeleteProjection
+	return key == rulePutProjection || key == systemPutProjection || key == jobPutProjection
 }
 
 // replayHook runs a post-commit hook when the kind+op actually has a replayable

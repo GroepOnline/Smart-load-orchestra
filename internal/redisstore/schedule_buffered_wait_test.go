@@ -203,6 +203,47 @@ func TestScheduleBufferedWaitEdgeCasesAndPagination(t *testing.T) {
 	}
 }
 
+func TestWakeOneBufferedScheduleNilDueAtRemainsInWaitIndex(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	schedID := "sch_01ARZ3NDEKTSV4RRFFQ69G5FE1"
+	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FE1"
+
+	sched := domain.Schedule{
+		Envelope:      domain.Envelope{ID: schedID, Revision: 1, SchemaVersion: domain.SchemaV1},
+		OverlapPolicy: domain.OverlapBufferOne,
+		LastJobID:     &jobID,
+		Paused:        false,
+	}
+	raw, err := json.Marshal(sched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindSchedule, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.ParkScheduleBufferedWait(ctx, schedID, jobID); err != nil {
+		t.Fatal(err)
+	}
+
+	woken, err := env.entities.WakeSchedulesForJob(ctx, jobID)
+	if err != nil || woken != 0 {
+		t.Fatalf("WakeSchedulesForJob(nil DueAt) = %d err=%v, want 0 nil", woken, err)
+	}
+	waiting, _, err := env.entities.ScanBufferedWaitScheduleIDs(ctx, "", 10)
+	if err != nil || !slices.Equal(waiting, []string{schedID}) {
+		t.Fatalf("waiting after nil-DueAt wake = %v err=%v, want [%s]", waiting, err, schedID)
+	}
+	c, err := env.entities.pin.Cmdable(ctx, ScheduleBufferedWaitMetaKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	metaVal, err := c.HGet(ctx, ScheduleBufferedWaitMetaKey(), schedID).Result()
+	if err != nil || metaVal != jobID {
+		t.Fatalf("buffered wait meta[%s] = %q err=%v, want %q", schedID, metaVal, err, jobID)
+	}
+}
+
 func TestLoadSourcesBatch(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()

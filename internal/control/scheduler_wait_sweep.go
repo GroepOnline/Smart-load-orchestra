@@ -46,10 +46,8 @@ func (s *Service) ReconcileBufferedSchedules(ctx context.Context, limit int) (in
 	if err != nil {
 		return 0, translateError(err)
 	}
-	s.bufferedWaitSweepMu.Lock()
-	s.bufferedWaitSweepCursor = nextCursor
-	s.bufferedWaitSweepMu.Unlock()
 	if len(ids) == 0 {
+		s.saveBufferedWaitSweepCursor(nextCursor)
 		return 0, nil
 	}
 
@@ -59,6 +57,7 @@ func (s *Service) ReconcileBufferedSchedules(ctx context.Context, limit int) (in
 	}
 	waiting, jobIDs := s.collectWaitingBufferedSchedules(ctx, ids, loaded)
 	if len(waiting) == 0 {
+		s.saveBufferedWaitSweepCursor(nextCursor)
 		return 0, nil
 	}
 
@@ -66,7 +65,18 @@ func (s *Service) ReconcileBufferedSchedules(ctx context.Context, limit int) (in
 	if err := s.populatePrefetchedJobs(ctx, jobIDs, jobs); err != nil {
 		return 0, translateError(err)
 	}
-	return s.wakeTerminalWaitingSchedules(ctx, waiting, jobs)
+	woken, err := s.wakeTerminalWaitingSchedules(ctx, waiting, jobs)
+	if err != nil {
+		return woken, err
+	}
+	s.saveBufferedWaitSweepCursor(nextCursor)
+	return woken, nil
+}
+
+func (s *Service) saveBufferedWaitSweepCursor(nextCursor string) {
+	s.bufferedWaitSweepMu.Lock()
+	s.bufferedWaitSweepCursor = nextCursor
+	s.bufferedWaitSweepMu.Unlock()
 }
 
 func (s *Service) collectWaitingBufferedSchedules(ctx context.Context, ids []string, loaded []redisstore.LoadedEntity) ([]domain.Schedule, []string) {
@@ -85,10 +95,12 @@ func (s *Service) collectWaitingBufferedSchedules(ctx context.Context, ids []str
 			continue
 		}
 		if !scheduleHasBufferedWaitTarget(sched) {
-			_ = s.deps.Aux.ClearScheduleBufferedWait(ctx, schedID)
 			if !sched.Paused && sched.DueAt() != nil {
-				_ = s.deps.Aux.SyncScheduleDueIndex(ctx, sched.ID, sched.DueAt(), false)
+				if err := s.deps.Aux.SyncScheduleDueIndex(ctx, sched.ID, sched.DueAt(), false); err != nil {
+					continue
+				}
 			}
+			_ = s.deps.Aux.ClearScheduleBufferedWait(ctx, schedID)
 			continue
 		}
 		waiting = append(waiting, sched)
@@ -108,13 +120,16 @@ func (s *Service) wakeTerminalWaitingSchedules(ctx context.Context, waiting []do
 		if pj.found && jobCancellableActive(pj.job.State) {
 			continue
 		}
-		if err := s.deps.Aux.ClearScheduleBufferedWait(ctx, sched.ID); err != nil {
-			return woken, translateError(err)
-		}
-		if dueAt := sched.DueAt(); dueAt != nil {
+		dueAt := sched.DueAt()
+		if dueAt != nil {
 			if err := s.deps.Aux.SyncScheduleDueIndex(ctx, sched.ID, dueAt, false); err != nil {
 				return woken, translateError(err)
 			}
+		}
+		if err := s.deps.Aux.ClearScheduleBufferedWait(ctx, sched.ID); err != nil {
+			return woken, translateError(err)
+		}
+		if dueAt != nil {
 			woken++
 		}
 	}

@@ -168,15 +168,17 @@ func wakeOneBufferedSchedule(
 	if scheduleWaitingOnDifferentJob(sched, jobID) {
 		return false
 	}
-	pipe.ZRem(ctx, waitKey, schedID)
-	pipe.HDel(ctx, metaKey, schedID)
 	if sched.Paused {
+		pipe.ZRem(ctx, waitKey, schedID)
+		pipe.HDel(ctx, metaKey, schedID)
 		return false
 	}
 	dueAt := sched.DueAt()
 	if dueAt == nil {
 		return false
 	}
+	pipe.ZRem(ctx, waitKey, schedID)
+	pipe.HDel(ctx, metaKey, schedID)
 	pipe.ZAdd(ctx, dueKey, redis.Z{Score: float64(dueAt.UTC().UnixMilli()), Member: schedID})
 	return true
 }
