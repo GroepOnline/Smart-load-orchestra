@@ -337,19 +337,9 @@ type verifiedLegacyReceipt struct {
 	subjects    map[string]struct{}
 }
 
-func loadAndVerifyLegacyReceipts(
-	ctx context.Context,
-	client *http.Client,
-	apiBaseURL string,
-	cfg AttestationConfig,
-	signerWorkflow string,
-	expectedSourceSHA string,
-	releaseReceiptBytes [][]byte,
-	trustedMaterial root.TrustedMaterial,
-	stderr io.Writer,
-) ([]verifiedLegacyReceipt, int) {
+func collectRawLegacyReceipts(files []string, releaseReceiptBytes [][]byte, stderr io.Writer) ([][]byte, int) {
 	var rawReceipts [][]byte
-	for _, path := range cfg.LegacyReceiptFiles {
+	for _, path := range files {
 		trimmed := strings.TrimSpace(path)
 		if trimmed == "" {
 			continue
@@ -365,6 +355,24 @@ func loadAndVerifyLegacyReceipts(
 		if len(raw) > 0 {
 			rawReceipts = append(rawReceipts, raw)
 		}
+	}
+	return rawReceipts, 0
+}
+
+func loadAndVerifyLegacyReceipts(
+	ctx context.Context,
+	client *http.Client,
+	apiBaseURL string,
+	cfg AttestationConfig,
+	signerWorkflow string,
+	expectedSourceSHA string,
+	releaseReceiptBytes [][]byte,
+	trustedMaterial root.TrustedMaterial,
+	stderr io.Writer,
+) ([]verifiedLegacyReceipt, int) {
+	rawReceipts, rc := collectRawLegacyReceipts(cfg.LegacyReceiptFiles, releaseReceiptBytes, stderr)
+	if rc != 0 {
+		return nil, rc
 	}
 	if len(rawReceipts) == 0 {
 		return nil, 0
