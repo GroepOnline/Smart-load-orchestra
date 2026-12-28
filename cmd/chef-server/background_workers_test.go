@@ -21,14 +21,15 @@ import (
 )
 
 type blockingSlotPin struct {
-	mu           sync.Mutex
-	targetCalls  int64
-	entered      chan struct{}
-	enteredDone  bool
-	inFlight     atomic.Int64
-	totalCalls   atomic.Int64
-	racedClosed  atomic.Bool
-	valkeyClosed *atomic.Bool
+	mu            sync.Mutex
+	targetCalls   int64
+	entered       chan struct{}
+	enteredDone   bool
+	inFlight      atomic.Int64
+	totalCalls    atomic.Int64
+	racedClosed   atomic.Bool
+	valkeyClosed  *atomic.Bool
+	revocationPin redisstore.SlotClientProvider
 }
 
 func newBlockingSlotPin(valkeyClosed *atomic.Bool, targetCalls int64) *blockingSlotPin {
@@ -71,7 +72,10 @@ func (p *blockingSlotPin) RangeByScore(ctx context.Context, _ string, _ int64, _
 	return nil, p.waitCall(ctx)
 }
 
-func (p *blockingSlotPin) Cmdable(ctx context.Context, _ string) (redis.Cmdable, error) {
+func (p *blockingSlotPin) Cmdable(ctx context.Context, key string) (redis.Cmdable, error) {
+	if p.revocationPin != nil && strings.HasPrefix(key, "{auth}:revocation:") {
+		return p.revocationPin.Cmdable(ctx, key)
+	}
 	return nil, p.waitCall(ctx)
 }
 
@@ -272,6 +276,9 @@ func TestRunPeriodicWorkerRespectsImmediateCancellationAndTicks(t *testing.T) {
 
 func buildTestMaintenanceHandlers(t *testing.T, pin redisstore.SlotClientProvider) planeHandlers {
 	t.Helper()
+	if bp, ok := pin.(*blockingSlotPin); ok && bp.revocationPin == nil {
+		bp.revocationPin = newFakeServerRevocationPin(t)
+	}
 	setServingEnv(t)
 	handlers, err := buildPlaneHandlers(
 		[]string{"control", "node"},

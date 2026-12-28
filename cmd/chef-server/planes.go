@@ -23,6 +23,8 @@ type planeHandlers struct {
 	protectedResource           *protectedResourceMetadataHandler
 	lifecycleWebhook            http.Handler
 	denylist                    *auth.RevocationDenylist
+	revocationSyncer            *auth.RevocationSyncer
+	revocationMetrics           *auth.RevocationMetrics
 	dpopMetrics                 *auth.DPoPReplayMetrics
 	controlService              *controlsvc.Service
 	controlMigration            *legacyWorkflowConcurrencyMigration

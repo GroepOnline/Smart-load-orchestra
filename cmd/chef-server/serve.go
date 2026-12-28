@@ -141,8 +141,15 @@ func newServeMetrics(cfg serverConfig, health *observability.Health) *observabil
 	if cfg.handlers.nodeService != nil {
 		metricsConfig.BudgetSettlementCounts = cfg.handlers.nodeService.BudgetSettlementCounts
 	}
-	if cfg.handlers.dpopMetrics != nil {
-		metricsConfig.ExtraExposition = cfg.handlers.dpopMetrics.WritePrometheus
+	if cfg.handlers.dpopMetrics != nil || cfg.handlers.revocationMetrics != nil {
+		metricsConfig.ExtraExposition = func(ctx context.Context, out *strings.Builder) {
+			if cfg.handlers.dpopMetrics != nil {
+				cfg.handlers.dpopMetrics.WritePrometheus(ctx, out)
+			}
+			if cfg.handlers.revocationMetrics != nil {
+				cfg.handlers.revocationMetrics.WritePrometheus(ctx, out)
+			}
+		}
 	}
 	return observability.NewMetrics(metricsConfig)
 }
@@ -157,6 +164,12 @@ func newServeHealth(cfg serverConfig) (*observability.Health, error) {
 	}}
 	if cfg.valkeyCheck.Name != "" {
 		checks = append(checks, cfg.valkeyCheck)
+	}
+	if cfg.handlers.revocationSyncer != nil {
+		checks = append(checks, observability.Check{
+			Name: "revocation_sync",
+			Func: func(context.Context) error { return cfg.handlers.revocationSyncer.ReadinessErr() },
+		})
 	}
 	return observability.NewHealth(cfg.planes, checks)
 }

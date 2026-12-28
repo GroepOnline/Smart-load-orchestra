@@ -355,10 +355,62 @@ func applyNodePlaneRuntime(handlers *planeHandlers, runtime nodePlaneRuntime) {
 	}
 }
 
+func initValkeyRevocationMirror(
+	ctx context.Context,
+	controlConfig string,
+	pin redisstore.SlotClientProvider,
+	denylist *auth.RevocationDenylist,
+	metrics *auth.RevocationMetrics,
+	logger *slog.Logger,
+) (*auth.ValkeyRevocationStore, *auth.RevocationSyncer, error) {
+	if pin == nil {
+		return nil, nil, nil
+	}
+	cfg, err := loadControlPlaneFile(controlConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	writePin := redisstore.Pin{
+		Local:    cfg.WaitAOF.Local,
+		Replicas: cfg.WaitAOF.Replicas,
+		Timeout:  time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond,
+	}
+	store, err := auth.NewValkeyRevocationStore(auth.ValkeyRevocationConfig{
+		Slots:      pin,
+		WritePin:   writePin,
+		MaxEntries: auth.DefaultDenylistMaxEntries,
+		Timeout:    time.Duration(cfg.Auth.RevocationStoreTimeoutMS) * time.Millisecond,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	syncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
+		Store:          store,
+		Denylist:       denylist,
+		SyncInterval:   time.Duration(cfg.Auth.RevocationSyncIntervalMS) * time.Millisecond,
+		StaleThreshold: time.Duration(cfg.Auth.RevocationStaleThresholdMS) * time.Millisecond,
+		Metrics:        metrics,
+		Logger:         logger,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := syncer.Hydrate(ctx); err != nil && logger != nil {
+		logger.Warn("initial auth revocation hydration deferred until Valkey is reachable", "error", err)
+	}
+	syncer.Start(ctx)
+	return store, syncer, nil
+}
+
 func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts ...offlineContract) (planeHandlers, error) {
 	denylist := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nil)
+	revocationMetrics := auth.NewRevocationMetrics()
 	dpopMetrics := auth.NewDPoPReplayMetrics(planes...)
-	handlers := planeHandlers{denylist: denylist, dpopMetrics: dpopMetrics}
+	handlers := planeHandlers{
+		denylist:          denylist,
+		revocationMetrics: revocationMetrics,
+		dpopMetrics:       dpopMetrics,
+	}
 	ok := false
 	defer func() {
 		if !ok {
@@ -373,7 +425,15 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	if len(contracts) > 0 {
 		contract = contracts[0]
 	}
-	lifecycleHandler, err := buildLifecycleWebhookHandlerFromPath(controlConfig, contract, denylist, logger)
+	revocationStore, revocationSyncer, err := initValkeyRevocationMirror(ctx, controlConfig, pin, denylist, revocationMetrics, logger)
+	if err != nil {
+		return planeHandlers{}, err
+	}
+	if revocationSyncer != nil {
+		handlers.revocationSyncer = revocationSyncer
+		handlers.closers = append(handlers.closers, revocationSyncer)
+	}
+	lifecycleHandler, err := buildLifecycleWebhookHandlerFromPath(controlConfig, contract, denylist, revocationStore, revocationMetrics, logger)
 	if err != nil {
 		return planeHandlers{}, err
 	}

@@ -242,8 +242,8 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	if keys["%RW~{tenant:*"] {
 		t.Error("acl_telemetry must not grant broad tenant keyspace %RW~{tenant:*")
 	}
-	if len(telemetry.Selectors) != 6 {
-		t.Fatalf("acl_telemetry selectors len=%d, want 6", len(telemetry.Selectors))
+	if len(telemetry.Selectors) != 7 {
+		t.Fatalf("acl_telemetry selectors len=%d, want 7", len(telemetry.Selectors))
 	}
 	selector := telemetry.Selectors[0]
 	selectorKeys := aclTokenSet(selector.KeyPatterns)
@@ -387,6 +387,85 @@ func TestCanonicalACLRolesCoverDPoPReplay(t *testing.T) {
 		for _, sel := range role.Selectors {
 			if strings.Contains(sel.KeyPatterns, "{dpop:") {
 				t.Errorf("role %q unexpectedly grants DPoP replay selector access", other)
+			}
+		}
+	}
+}
+
+func TestCanonicalACLRolesCoverAuthRevocation(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := bootstrap.ParseACLRoles(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]redisstore.ACLRole, len(roles))
+	for _, role := range roles {
+		byName[role.Name] = role
+	}
+
+	type wantSelector struct {
+		keyPattern string
+		commands   []string
+	}
+	expected := map[string]wantSelector{
+		"acl_control": {
+			keyPattern: "%RW~{auth}:revocation:*",
+			commands:   []string{"+evalsha", "+script|load", "+waitaof", "+get", "+set", "+del", "+incr", "+hget", "+hset", "+hdel", "+hgetall", "+hlen"},
+		},
+		"acl_exec": {
+			keyPattern: "%R~{auth}:revocation:*",
+			commands:   []string{"+get", "+hgetall"},
+		},
+		"acl_telemetry": {
+			keyPattern: "%R~{auth}:revocation:*",
+			commands:   []string{"+get", "+hgetall"},
+		},
+	}
+
+	for roleName, want := range expected {
+		role, ok := byName[roleName]
+		if !ok {
+			t.Fatalf("role %q missing from configs/valkey-acl.json", roleName)
+		}
+		if strings.Contains(role.KeyPatterns, "{auth}:revocation:") {
+			t.Errorf("role %q root key_patterns must not mix auth revocation keys with unrelated commands", roleName)
+		}
+		found := false
+		for _, sel := range role.Selectors {
+			selKeys := aclTokenSet(sel.KeyPatterns)
+			if !selKeys[want.keyPattern] {
+				continue
+			}
+			found = true
+			if len(selKeys) != 1 {
+				t.Errorf("role %q revocation selector keys = %q; want only %q", roleName, sel.KeyPatterns, want.keyPattern)
+			}
+			selCmds := aclTokenSet(sel.Commands)
+			if len(selCmds) != len(want.commands) {
+				t.Errorf("role %q revocation selector commands = %q; want %v", roleName, sel.Commands, want.commands)
+			}
+			for _, cmd := range want.commands {
+				if !selCmds[cmd] {
+					t.Errorf("role %q revocation selector missing command %q", roleName, cmd)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("role %q missing least-privilege revocation selector %q", roleName, want.keyPattern)
+		}
+	}
+
+	for _, other := range []string{"acl_relay", "acl_auth_sync"} {
+		role := byName[other]
+		if strings.Contains(role.KeyPatterns, "{auth}:revocation:") {
+			t.Errorf("role %q unexpectedly grants auth revocation key access", other)
+		}
+		for _, sel := range role.Selectors {
+			if strings.Contains(sel.KeyPatterns, "{auth}:revocation:") {
+				t.Errorf("role %q unexpectedly grants auth revocation selector access", other)
 			}
 		}
 	}
