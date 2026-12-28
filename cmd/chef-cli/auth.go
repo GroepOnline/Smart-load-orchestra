@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -59,6 +60,204 @@ func resolveAuthScope(flagValue string) string {
 		return v
 	}
 	return strings.TrimSpace(os.Getenv(auth.EnvAuthScope))
+}
+
+func resolveCredentialStoreMode(modeFlag string) string {
+	if v := strings.TrimSpace(modeFlag); v != "" {
+		return strings.ToLower(v)
+	}
+	if v := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialStore)); v != "" {
+		return strings.ToLower(v)
+	}
+	return auth.CredentialStoreModeAuto
+}
+
+func resolveCredentialFilePath(fileFlag string) string {
+	if v := strings.TrimSpace(fileFlag); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialFile))
+}
+
+func credentialStorePath(store auth.CredentialStore) string {
+	if fs, ok := store.(interface{ Path() string }); ok {
+		return fs.Path()
+	}
+	return ""
+}
+
+var errCredentialFileSymlinkOrNonRegular = errors.New("auth: credential file must be a regular non-symlink file")
+
+func isOSRootSymlink(path string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	return path == "/var" || path == "/tmp" || path == "/etc"
+}
+
+func lstatNoSymlinkPath(absPath string) (os.FileInfo, bool, error) {
+	vol := filepath.VolumeName(absPath)
+	rest := strings.TrimPrefix(absPath, vol)
+	parts := strings.Split(rest, string(filepath.Separator))
+	cur := vol + string(filepath.Separator)
+	var lastInfo os.FileInfo
+	for i, part := range parts {
+		if part == "" {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, false, nil
+			}
+			return nil, false, fmt.Errorf("auth: stat credential file: %w", err)
+		}
+		isLast := i == len(parts)-1
+		if info.Mode()&os.ModeSymlink != 0 {
+			if !isLast && isOSRootSymlink(cur) {
+				continue
+			}
+			return nil, true, errCredentialFileSymlinkOrNonRegular
+		}
+		if !isLast {
+			if !info.IsDir() {
+				return nil, false, nil
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			return nil, true, errCredentialFileSymlinkOrNonRegular
+		}
+		lastInfo = info
+	}
+	if lastInfo == nil {
+		return nil, true, errCredentialFileSymlinkOrNonRegular
+	}
+	return lastInfo, true, nil
+}
+
+func expectedCanonicalPath(absPath string) string {
+	if runtime.GOOS != "darwin" {
+		return absPath
+	}
+	for _, pfx := range []string{"/var", "/tmp", "/etc"} {
+		if strings.HasPrefix(absPath, pfx+"/") {
+			return "/private" + absPath
+		}
+	}
+	return absPath
+}
+
+func verifyOpenedCredentialFile(absPath string, lastInfo os.FileInfo) (bool, error) {
+	root, err := os.OpenRoot(filepath.Dir(absPath))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("auth: open credential directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	f, err := root.Open(filepath.Base(absPath))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return true, errCredentialFileSymlinkOrNonRegular
+	}
+	defer func() { _ = f.Close() }()
+
+	fdInfo, err := f.Stat()
+	if err != nil {
+		return false, fmt.Errorf("auth: stat credential file descriptor: %w", err)
+	}
+	if !fdInfo.Mode().IsRegular() || !os.SameFile(lastInfo, fdInfo) {
+		return true, errCredentialFileSymlinkOrNonRegular
+	}
+
+	resolved, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return false, fmt.Errorf("auth: resolve credential file symlinks: %w", err)
+	}
+	if resolved != expectedCanonicalPath(absPath) {
+		return true, errCredentialFileSymlinkOrNonRegular
+	}
+	resolvedInfo, err := os.Stat(resolved)
+	if err != nil || !os.SameFile(resolvedInfo, fdInfo) {
+		return true, errCredentialFileSymlinkOrNonRegular
+	}
+	return true, nil
+}
+
+func openExistingFileCredentialStore(filePath string) (*auth.FileCredentialStore, bool, error) {
+	resolvedPath := resolveCredentialFilePath(filePath)
+	store, err := auth.NewFileCredentialStore(resolvedPath)
+	if err != nil {
+		if resolvedPath == "" {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	absPath, err := filepath.Abs(store.Path())
+	if err != nil {
+		return nil, false, fmt.Errorf("auth: resolve credential file path: %w", err)
+	}
+	absPath = filepath.Clean(absPath)
+
+	lastInfo, found, err := lstatNoSymlinkPath(absPath)
+	if err != nil || !found {
+		return nil, found, err
+	}
+	found, err = verifyOpenedCredentialFile(absPath, lastInfo)
+	if err != nil || !found {
+		return nil, found, err
+	}
+	return store, true, nil
+}
+
+// loadSessionWithAutoFileFallback opens the configured credential store and loads
+// the session for issuer. In "auto" mode without explicit file fallback, if the
+// OS keychain is unavailable, it auto-detects an existing regular non-symlink
+// credential file on disk without ever creating one.
+func loadSessionWithAutoFileFallback(
+	ctx context.Context,
+	issuer, mode, filePath string,
+	allowFileFallback bool,
+) (auth.CredentialStore, *auth.SessionCredentials, error) {
+	isAuto := resolveCredentialStoreMode(mode) == auth.CredentialStoreModeAuto
+	store, err := credentialStoreOpener(auth.CredentialStoreOptions{
+		Mode:              mode,
+		AllowFileFallback: allowFileFallback,
+		FilePath:          filePath,
+	})
+	if err != nil {
+		if isAuto && !allowFileFallback && errors.Is(err, auth.ErrKeychainUnavailable) {
+			fileStore, found, fileErr := openExistingFileCredentialStore(filePath)
+			if fileErr != nil {
+				return nil, nil, fileErr
+			}
+			if found {
+				store = fileStore
+				err = nil
+			}
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	creds, loadErr := store.Load(ctx, issuer)
+	if loadErr != nil && isAuto && errors.Is(loadErr, auth.ErrKeychainUnavailable) {
+		fileStore, found, fileErr := openExistingFileCredentialStore(filePath)
+		if fileErr != nil {
+			return nil, nil, fileErr
+		}
+		if found {
+			store = fileStore
+			creds, loadErr = store.Load(ctx, issuer)
+		}
+	}
+	return store, creds, loadErr
 }
 
 func openCredentialStoreForCLI(mode, filePath string, allowFileFallback bool) (auth.CredentialStore, error) {
@@ -146,29 +345,36 @@ func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io
 		return fmt.Errorf("save credentials to %s store: %w", store.Backend(), err)
 	}
 	resetCLITokenCache()
-	return writeLoginOutput(stdout, *jsonOut, store.Backend(), creds)
+	return writeLoginOutput(stdout, *jsonOut, store.Backend(), credentialStorePath(store), creds)
 }
 
-func writeLoginOutput(stdout io.Writer, asJSON bool, backend string, creds *auth.SessionCredentials) error {
+func writeLoginOutput(stdout io.Writer, asJSON bool, backend, credPath string, creds *auth.SessionCredentials) error {
 	if asJSON {
 		summary := struct {
-			Issuer    string    `json:"issuer"`
-			ClientID  string    `json:"client_id"`
-			Backend   string    `json:"backend"`
-			ExpiresAt time.Time `json:"expires_at"`
-			Scope     string    `json:"scope,omitempty"`
+			Issuer         string    `json:"issuer"`
+			ClientID       string    `json:"client_id"`
+			Backend        string    `json:"backend"`
+			CredentialFile string    `json:"credential_file,omitempty"`
+			ExpiresAt      time.Time `json:"expires_at"`
+			Scope          string    `json:"scope,omitempty"`
 		}{
-			Issuer:    creds.Issuer,
-			ClientID:  creds.ClientID,
-			Backend:   backend,
-			ExpiresAt: creds.ExpiresAt.UTC(),
-			Scope:     creds.Scope,
+			Issuer:         creds.Issuer,
+			ClientID:       creds.ClientID,
+			Backend:        backend,
+			CredentialFile: credPath,
+			ExpiresAt:      creds.ExpiresAt.UTC(),
+			Scope:          creds.Scope,
 		}
 		raw, err := json.MarshalIndent(summary, "", "  ")
 		if err != nil {
 			return err
 		}
 		return writeBody(stdout, raw)
+	}
+	if credPath != "" {
+		_, err := fmt.Fprintf(stdout, "Logged in to %s (stored in %s at %s, expires %s)\n",
+			creds.Issuer, backend, credPath, creds.ExpiresAt.UTC().Format(time.RFC3339))
+		return err
 	}
 	_, err := fmt.Fprintf(stdout, "Logged in to %s (stored in %s, expires %s)\n",
 		creds.Issuer, backend, creds.ExpiresAt.UTC().Format(time.RFC3339))
@@ -193,12 +399,14 @@ func logoutCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr i
 		return fmt.Errorf("logout does not accept positional arguments: %v", fs.Args())
 	}
 
-	store, err := openCredentialStoreForCLI(*storeMode, *credFile, *allowFileStore)
-	if err != nil {
-		return err
-	}
 	issuer := resolveAuthIssuer(*issuerFlag)
-	creds, loadErr := store.Load(ctx, issuer)
+	store, creds, loadErr := loadSessionWithAutoFileFallback(ctx, issuer, *storeMode, *credFile, *allowFileStore)
+	if loadErr != nil && (store == nil || errors.Is(loadErr, auth.ErrKeychainUnavailable)) {
+		if errors.Is(loadErr, auth.ErrKeychainUnavailable) {
+			return fmt.Errorf("%w (on headless hosts, pass --allow-file-store or set %s=%s)", loadErr, auth.EnvAuthCredentialStore, auth.CredentialStoreModeFile)
+		}
+		return loadErr
+	}
 	if errors.Is(loadErr, auth.ErrCredentialsNotFound) {
 		_, err := fmt.Fprintf(stdout, "No active session found for %s in %s.\n", issuer, store.Backend())
 		return err
@@ -225,7 +433,7 @@ func logoutCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr i
 	if revokeErr != nil {
 		return fmt.Errorf("local credentials removed from %s, but token revocation failed: %w", store.Backend(), revokeErr)
 	}
-	_, err = fmt.Fprintf(stdout, "Logged out of %s (cleared %s).\n", issuer, store.Backend())
+	_, err := fmt.Fprintf(stdout, "Logged out of %s (cleared %s).\n", issuer, store.Backend())
 	return err
 }
 

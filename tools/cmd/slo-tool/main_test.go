@@ -136,6 +136,71 @@ func TestCLIReleaseEvidenceAndMilestoneWrite(t *testing.T) {
 	if rc := run([]string{"write-milestone-evidence"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
 		t.Errorf("missing write-milestone-evidence flags rc=%d, want 2", rc)
 	}
+
+	// API fallback mode flag validation and exit codes.
+	runsFile := filepath.Join(dir, "verify-runs.jsonl")
+	jobsFile := filepath.Join(dir, "verify-jobs.jsonl")
+	if err := os.WriteFile(runsFile, []byte(`{"id":7,"path":".github/workflows/verify.yml","head_sha":"candidate","event":"push","status":"completed","conclusion":"success"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	jobsJSONL := strings.Join([]string{
+		`{"id":1,"run_id":7,"name":"verify (amd64)","status":"completed","conclusion":"success"}`,
+		`{"id":2,"run_id":7,"name":"verify (arm64)","status":"completed","conclusion":"success"}`,
+		`{"id":3,"run_id":7,"name":"verify-cluster","status":"completed","conclusion":"success"}`,
+		`{"id":4,"run_id":7,"name":"verify-cluster (arm64)","status":"completed","conclusion":"success"}`,
+		`{"id":5,"run_id":7,"name":"verify","status":"completed","conclusion":"success"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(jobsFile, []byte(jobsJSONL), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	rc = run([]string{
+		"release-evidence",
+		"--api-fallback",
+		"--target-sha", "candidate",
+		"--run-id", "7",
+		"--workflow-runs", runsFile,
+		"--run-jobs", jobsFile,
+		"--commit-profile", "m4",
+		"--expected-profile", "m4",
+	}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 0 || strings.TrimSpace(stdout.String()) != "m4" {
+		t.Fatalf("release-evidence --api-fallback rc=%d out=%q err=%q", rc, stdout.String(), stderr.String())
+	}
+
+	// Profile mismatch returns exit 1.
+	stdout.Reset()
+	stderr.Reset()
+	if rc := run([]string{
+		"release-evidence",
+		"--api-fallback",
+		"--target-sha", "candidate",
+		"--run-id", "7",
+		"--workflow-runs", runsFile,
+		"--run-jobs", jobsFile,
+		"--commit-profile", "m3",
+		"--expected-profile", "m4",
+	}, strings.NewReader(""), &stdout, &stderr); rc != 1 {
+		t.Errorf("release-evidence --api-fallback low profile rc=%d, want 1", rc)
+	}
+
+	// Missing required fallback flags or conflicting modes return exit 2.
+	for _, badArgs := range [][]string{
+		{"release-evidence", "--api-fallback", "--target-sha", "candidate"},
+		{"release-evidence", "--api-fallback", "--target-sha", "candidate", "--run-id", "0", "--workflow-runs", runsFile, "--run-jobs", jobsFile, "--commit-profile", "m4"},
+		{"release-evidence", "--api-fallback", "--target-sha", "candidate", "--run-id", "7", "--run-jobs", jobsFile, "--commit-profile", "m4"},
+		{"release-evidence", "--api-fallback", "--target-sha", "candidate", "--run-id", "7", "--workflow-runs", runsFile, "--commit-profile", "m4"},
+		{"release-evidence", "--api-fallback", "--target-sha", "candidate", "--run-id", "7", "--workflow-runs", runsFile, "--run-jobs", jobsFile},
+		{"release-evidence", "--api-fallback", "--evidence", evidenceFile, "--target-sha", "candidate", "--run-id", "7", "--workflow-runs", runsFile, "--run-jobs", jobsFile, "--commit-profile", "m4"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if rc := run(badArgs, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+			t.Errorf("args %v rc=%d, want 2 (stderr=%s)", badArgs, rc, stderr.String())
+		}
+	}
 }
 
 func TestCLISortHighestDigestGHCRPermsPerf(t *testing.T) {

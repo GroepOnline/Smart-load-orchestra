@@ -19,7 +19,7 @@ import (
 type cliTokenCacheKey struct {
 	kind                                                                                         string
 	tokenURL, clientID, secret, secretFile, keyFile, keyID, dpopKeyFile, method, resource, scope string
-	helper, endpoint, issuer, storeMode, storeFile                                               string
+	helper, endpoint, issuer, storeMode, storeFile, storeBackend                                 string
 }
 
 var (
@@ -97,28 +97,20 @@ func cliSessionTokenSource(ctx context.Context) (auth.TokenSource, error) {
 	issuer := resolveAuthIssuer("")
 	storeMode := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialStore))
 	storeFile := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialFile))
-	isAutoMode := storeMode == "" || strings.EqualFold(storeMode, auth.CredentialStoreModeAuto)
-	store, err := credentialStoreOpener(auth.CredentialStoreOptions{
-		Mode:     storeMode,
-		FilePath: storeFile,
-	})
+	isAutoMode := resolveCredentialStoreMode(storeMode) == auth.CredentialStoreModeAuto
+	store, _, err := loadSessionWithAutoFileFallback(ctx, issuer, storeMode, storeFile, false)
 	if err != nil {
-		if isAutoMode && errors.Is(err, auth.ErrKeychainUnavailable) {
-			return auth.NewStaticTokenSource(""), nil
-		}
-		return nil, err
-	}
-	if _, err := store.Load(ctx, issuer); err != nil {
 		if errors.Is(err, auth.ErrCredentialsNotFound) || (isAutoMode && errors.Is(err, auth.ErrKeychainUnavailable)) {
 			return auth.NewStaticTokenSource(""), nil
 		}
 		return nil, err
 	}
 	key := cliTokenCacheKey{
-		kind:      "session",
-		issuer:    issuer,
-		storeMode: storeMode,
-		storeFile: storeFile,
+		kind:         "session",
+		issuer:       issuer,
+		storeMode:    storeMode,
+		storeFile:    storeFile,
+		storeBackend: store.Backend(),
 	}
 	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
 		return auth.NewSessionTokenSource(auth.SessionTokenSourceConfig{
@@ -169,6 +161,8 @@ func redactCredentialWith(ts auth.TokenSource, value, token string) string {
 	return strings.ReplaceAll(redacted, "[redacted]", "[REDACTED]")
 }
 
+const authUsageText = "Usage:\n  chef-cli auth status [--issuer URL] [--credential-store MODE] [--allow-file-store] [--credential-file PATH] [--json]\n"
+
 type authStatusReport struct {
 	Source          string `json:"source"`
 	Authenticated   bool   `json:"authenticated"`
@@ -180,14 +174,17 @@ type authStatusReport struct {
 	ExpiresAt       string `json:"expires_at,omitempty"`
 	Expired         bool   `json:"expired,omitempty"`
 	HasRefreshToken bool   `json:"has_refresh_token,omitempty"`
+	Error           string `json:"error,omitempty"`
+	Hint            string `json:"hint,omitempty"`
 }
 
 func authCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		_, _ = fmt.Fprint(stderr, "Usage:\n  chef-cli auth status [--issuer URL] [--credential-store MODE] [--allow-file-store] [--credential-file PATH] [--json]\n")
-		if len(args) == 0 {
-			return errors.New("auth requires a subcommand (status)")
-		}
+	if len(args) == 0 {
+		_, _ = fmt.Fprint(stderr, authUsageText)
+		return errors.New("auth requires a subcommand (status)")
+	}
+	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		_, _ = fmt.Fprint(stdout, authUsageText)
 		return nil
 	}
 	switch args[0] {
@@ -227,16 +224,54 @@ func authStatusCmd(ctx context.Context, args []string, _ io.Reader, stdout, stde
 	return writeAuthStatusText(stdout, report)
 }
 
+func redactAuthStatusError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(redactCredential(err.Error()))
+	if secret := strings.TrimSpace(os.Getenv(auth.EnvAuthClientSecret)); secret != "" {
+		encoded, _ := json.Marshal(secret)
+		escaped := string(encoded[1 : len(encoded)-1])
+		msg = strings.NewReplacer(secret, "[REDACTED]", escaped, "[REDACTED]").Replace(msg)
+	}
+	return msg
+}
+
+func authStoreErrorHint(err error, effectiveMode string) string {
+	if errors.Is(err, auth.ErrKeychainUnavailable) {
+		if effectiveMode == auth.CredentialStoreModeKeychain {
+			return fmt.Sprintf("OS keychain is unavailable; configure an OS keychain backend or switch %s=%s.", auth.EnvAuthCredentialStore, auth.CredentialStoreModeFile)
+		}
+		return fmt.Sprintf("On headless hosts without an OS keychain, run 'chef-cli login --allow-file-store' or set %s=%s.", auth.EnvAuthCredentialStore, auth.CredentialStoreModeFile)
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "unsupported credential store mode"):
+		return fmt.Sprintf("Set --credential-store or %s to auto, keychain, or file.", auth.EnvAuthCredentialStore)
+	case strings.Contains(msg, "non-symlink") || strings.Contains(msg, "regular"):
+		return "Replace the credential file symlink with a regular 0600 file or remove it and run 'chef-cli login --allow-file-store'."
+	case strings.Contains(msg, "malformed"):
+		return "Remove or repair the corrupted credential file and re-authenticate with 'chef-cli login --allow-file-store'."
+	default:
+		return "Check credential store permissions and configuration, or re-authenticate with 'chef-cli login'."
+	}
+}
+
 func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, allowFileStore bool) authStatusReport {
 	if strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)) != "" {
 		_, err := auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{Component: "cli", Version: cliVersion()})
-		return authStatusReport{
+		rep := authStatusReport{
 			Source:        "oauth_m2m_env",
 			Authenticated: err == nil,
 			ClientID:      strings.TrimSpace(os.Getenv(auth.EnvAuthClientID)),
 			Resource:      strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
 			Scope:         strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
 		}
+		if err != nil {
+			rep.Error = redactAuthStatusError(err)
+			rep.Hint = "Check CHEF_AUTH_TOKEN_URL, CHEF_AUTH_CLIENT_ID, CHEF_AUTH_METHOD, and client secret or private key file settings."
+		}
+		return rep
 	}
 	if helper := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialHelper)); helper != "" {
 		_, err := auth.NewExecTokenSource(auth.ExecTokenSourceConfig{
@@ -245,40 +280,60 @@ func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, 
 			Scope:      strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
 			Endpoint:   strings.TrimSpace(os.Getenv(envControlEndpoint)),
 		})
-		return authStatusReport{
+		rep := authStatusReport{
 			Source:        "credential_helper",
 			Authenticated: err == nil,
 			Resource:      strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
 			Scope:         strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
 		}
+		if err != nil {
+			rep.Error = redactAuthStatusError(err)
+			rep.Hint = "Set CHEF_AUTH_CREDENTIAL_HELPER to an existing executable absolute path without shell arguments."
+		}
+		return rep
 	}
 	if strings.TrimSpace(os.Getenv(envAuthToken)) != "" {
 		return authStatusReport{Source: "static_token_env", Authenticated: true}
 	}
-	store, err := credentialStoreOpener(auth.CredentialStoreOptions{
-		Mode:              storeMode,
-		AllowFileFallback: allowFileStore,
-		FilePath:          credFile,
-	})
+	store, creds, err := loadSessionWithAutoFileFallback(ctx, issuer, storeMode, credFile, allowFileStore)
 	if err != nil {
-		return authStatusReport{Source: "unauthenticated", Issuer: issuer}
-	}
-	creds, err := store.Load(ctx, issuer)
-	if err != nil {
-		return authStatusReport{Source: "unauthenticated", Backend: store.Backend(), Issuer: issuer}
+		rep := authStatusReport{
+			Source: "unauthenticated",
+			Issuer: issuer,
+		}
+		if store != nil {
+			rep.Backend = store.Backend()
+		} else if strings.Contains(err.Error(), "credential file") {
+			rep.Backend = auth.CredentialStoreModeFile
+		}
+		if errors.Is(err, auth.ErrCredentialsNotFound) {
+			rep.Hint = "Run 'chef-cli login' to authenticate."
+			return rep
+		}
+		rep.Error = redactAuthStatusError(err)
+		rep.Hint = authStoreErrorHint(err, resolveCredentialStoreMode(storeMode))
+		return rep
 	}
 	expired := !creds.ExpiresAt.IsZero() && !time.Now().Before(creds.ExpiresAt)
-	return authStatusReport{
+	var expiresAt string
+	if !creds.ExpiresAt.IsZero() {
+		expiresAt = creds.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	rep := authStatusReport{
 		Source:          "cached_session",
 		Authenticated:   !expired || creds.RefreshToken != "",
 		Backend:         store.Backend(),
 		Issuer:          creds.Issuer,
 		ClientID:        creds.ClientID,
 		Scope:           creds.Scope,
-		ExpiresAt:       creds.ExpiresAt.UTC().Format(time.RFC3339),
+		ExpiresAt:       expiresAt,
 		Expired:         expired,
 		HasRefreshToken: creds.RefreshToken != "",
 	}
+	if !rep.Authenticated {
+		rep.Hint = "Session has expired; run 'chef-cli login' to re-authenticate."
+	}
+	return rep
 }
 
 func writeAuthStatusText(w io.Writer, r authStatusReport) error {
@@ -298,6 +353,10 @@ func writeAuthStatusText(w io.Writer, r authStatusReport) error {
 			[2]string{"has_refresh_token", fmt.Sprintf("%t", r.HasRefreshToken)},
 		)
 	}
+	fields = append(fields,
+		[2]string{"error", r.Error},
+		[2]string{"hint", r.Hint},
+	)
 	for _, f := range fields {
 		if f[1] == "" {
 			continue
