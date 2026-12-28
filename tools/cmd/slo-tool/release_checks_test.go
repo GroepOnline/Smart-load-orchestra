@@ -1074,3 +1074,271 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 		}
 	}
 }
+
+func TestMilestoneEvidenceAPIFallbackContractsAndEndToEnd(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+
+	// 1. verify.yml lowers milestone-evidence retention-days to 14.
+	verify := loadWorkflowMap(t, ".github/workflows/verify.yml")
+	verifyJob := workflowJobs(t, verify)["verify"]
+	uploadStep := findStepByUsesPrefix(t, jobSteps(t, verifyJob), "actions/upload-artifact@")
+	uploadWith, _ := uploadStep["with"].(map[string]any)
+	if uploadWith["name"] != "milestone-evidence" || uploadWith["retention-days"] != 14 {
+		t.Errorf("verify.yml milestone-evidence upload with=%#v, want name=milestone-evidence and retention-days=14", uploadWith)
+	}
+
+	// 2. auto-tag.yml and release.yml invoke --api-fallback only after artifact download exhaustion.
+	autoDoc := loadWorkflowMap(t, ".github/workflows/auto-tag.yml")
+	autoComputeStep := findStep(t, jobSteps(t, workflowJobs(t, autoDoc)["auto-tag"]), "Validate verified main commit and compute next SemVer")
+	autoScript, _ := autoComputeStep["run"].(string)
+
+	releaseDoc := loadWorkflowMap(t, ".github/workflows/release.yml")
+	releaseValidateStep := findStep(t, jobSteps(t, workflowJobs(t, releaseDoc)["validate-and-build"]), "Validate immutable tag target")
+	releaseScript, _ := releaseValidateStep["run"].(string)
+
+	for _, tc := range []struct {
+		name   string
+		script string
+	}{
+		{"auto-tag.yml", autoScript},
+		{"release.yml", releaseScript},
+	} {
+		downloadIdx := strings.Index(tc.script, `gh run download "$run_id" --name milestone-evidence`)
+		fallbackIdx := strings.Index(tc.script, `--api-fallback`)
+		if downloadIdx < 0 || fallbackIdx < 0 || fallbackIdx <= downloadIdx {
+			t.Errorf("%s must attempt artifact download before --api-fallback (download=%d, fallback=%d)", tc.name, downloadIdx, fallbackIdx)
+		}
+		for _, want := range []string{
+			`git show "${target}:GNUmakefile"`,
+			`actions/runs/$run_id/jobs?per_page=100`,
+			`--workflow-runs "$runs_file"`,
+			`--run-jobs "$jobs_file"`,
+			`--commit-profile "$target_profile"`,
+		} {
+			if !strings.Contains(tc.script, want) {
+				t.Errorf("%s missing %q", tc.name, want)
+			}
+		}
+	}
+
+	// 3. End-to-end dry-run of auto-tag.yml compute step and release.yml validate step + release-notes.sh
+	// against a green main commit whose push verify.yml run lacks a downloadable milestone-evidence artifact.
+	sloToolBin := buildSloToolBinary(t)
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repoDir
+		cmd.Env = []string{
+			"PATH=" + os.Getenv("PATH"),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repoDir, "GNUmakefile"), []byte("VERIFY_PROFILE ?= m4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "GNUmakefile")
+	runGit("commit", "-m", "chore: initial baseline")
+	runGit("tag", "-a", "v0.20.0-m4", "-m", "baseline")
+
+	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "README.md")
+	runGit("commit", "-m", "fix: allow milestone evidence API fallback")
+	targetSHA := runGit("rev-parse", "HEAD")
+	runGit("update-ref", "refs/remotes/origin/main", targetSHA)
+	runGit("tag", "-a", "v0.20.1-m4", "-m", "release tag", targetSHA)
+	// Remove the tag temporarily for auto-tag compute dry-run so it computes v0.20.1-m4 as next_tag.
+	runGit("tag", "-d", "v0.20.1-m4")
+
+	fakeBin := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sloToolBin, filepath.Join(fakeBin, "slo-tool")); err != nil {
+		t.Fatal(err)
+	}
+
+	ghStub := `#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "run" ] && [ "${2:-}" = "download" ]; then
+  echo "no artifact milestone-evidence found" >&2
+  exit 1
+fi
+if [ "${1:-}" = "api" ]; then
+  endpoint=""
+  for arg in "$@"; do
+    case "$arg" in
+      repos/*) endpoint="$arg" ;;
+    esac
+  done
+  case "$endpoint" in
+    */commits/*/check-runs*)
+      printf '%s\n' \
+        '{"id":1,"name":"verify (amd64)","head_sha":"'"$TEST_TARGET_SHA"'","status":"completed","conclusion":"success","app":{"slug":"github-actions"}}' \
+        '{"id":2,"name":"verify (arm64)","head_sha":"'"$TEST_TARGET_SHA"'","status":"completed","conclusion":"success","app":{"slug":"github-actions"}}' \
+        '{"id":3,"name":"verify-cluster","head_sha":"'"$TEST_TARGET_SHA"'","status":"completed","conclusion":"success","app":{"slug":"github-actions"}}' \
+        '{"id":4,"name":"verify-cluster (arm64)","head_sha":"'"$TEST_TARGET_SHA"'","status":"completed","conclusion":"success","app":{"slug":"github-actions"}}' \
+        '{"id":5,"name":"verify","head_sha":"'"$TEST_TARGET_SHA"'","status":"completed","conclusion":"success","app":{"slug":"github-actions"}}' \
+        '{"id":6,"name":"Structural hygiene","head_sha":"'"$TEST_TARGET_SHA"'","status":"completed","conclusion":"success","app":{"slug":"github-actions"}}'
+      exit 0
+      ;;
+    */actions/workflows/verify.yml/runs*)
+      # Include a newer workflow_dispatch run (id 8002) and an older push run (id 8001).
+      # API fallback must skip 8002 and accept 8001.
+      printf '%s\n' \
+        '{"id":8002,"created_at":"2026-12-28T02:00:00Z","head_sha":"'"$TEST_TARGET_SHA"'","event":"workflow_dispatch","status":"completed","conclusion":"success"}' \
+        '{"id":8001,"created_at":"2026-12-28T01:00:00Z","head_sha":"'"$TEST_TARGET_SHA"'","event":"push","status":"completed","conclusion":"success"}'
+      exit 0
+      ;;
+    */actions/runs/8002/jobs*)
+      printf '%s\n' \
+        '{"id":21,"run_id":8002,"name":"verify (amd64)","status":"completed","conclusion":"success"}' \
+        '{"id":22,"run_id":8002,"name":"verify (arm64)","status":"completed","conclusion":"success"}' \
+        '{"id":23,"run_id":8002,"name":"verify-cluster","status":"completed","conclusion":"success"}' \
+        '{"id":24,"run_id":8002,"name":"verify-cluster (arm64)","status":"completed","conclusion":"success"}' \
+        '{"id":25,"run_id":8002,"name":"verify","status":"completed","conclusion":"success"}'
+      exit 0
+      ;;
+    */actions/runs/8001/jobs*)
+      printf '%s\n' \
+        '{"id":11,"run_id":8001,"name":"verify (amd64)","status":"completed","conclusion":"success"}' \
+        '{"id":12,"run_id":8001,"name":"verify (arm64)","status":"completed","conclusion":"success"}' \
+        '{"id":13,"run_id":8001,"name":"verify-cluster","status":"completed","conclusion":"success"}' \
+        '{"id":14,"run_id":8001,"name":"verify-cluster (arm64)","status":"completed","conclusion":"success"}' \
+        '{"id":15,"run_id":8001,"name":"verify","status":"completed","conclusion":"success"}'
+      exit 0
+      ;;
+  esac
+fi
+echo "unexpected gh invocation: $*" >&2
+exit 1
+`
+	writeExecutableFile(t, filepath.Join(fakeBin, "gh"), []byte(ghStub))
+
+	// Run auto-tag.yml compute step (dry run).
+	autoOutput := filepath.Join(tmp, "auto-tag.output")
+	if err := os.WriteFile(autoOutput, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	autoCmd := exec.Command("bash", "-euo", "pipefail", "-c", autoScript)
+	autoCmd.Dir = repoDir
+	autoCmd.Env = []string{
+		"PATH=" + fakeBin + ":/usr/bin:/bin",
+		"GH_TOKEN=test-token",
+		"GITHUB_ACTOR=tester",
+		"GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra",
+		"GITHUB_REPOSITORY_OWNER=GroepOnline",
+		"GITHUB_SERVER_URL=https://github.com",
+		"GITHUB_OUTPUT=" + autoOutput,
+		"INPUT_TARGET_SHA=" + targetSHA,
+		"WORKFLOW_RUN_SHA=",
+		"TEST_TARGET_SHA=" + targetSHA,
+	}
+	if out, err := autoCmd.CombinedOutput(); err != nil {
+		t.Fatalf("auto-tag compute fallback dry-run failed: %v\n%s", err, out)
+	}
+	autoOutBytes, err := os.ReadFile(autoOutput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	autoOutText := string(autoOutBytes)
+	for _, want := range []string{
+		"next_tag=v0.20.1-m4",
+		"milestone_profile=m4",
+		"milestone_run_id=8001",
+	} {
+		if !strings.Contains(autoOutText, want) {
+			t.Errorf("auto-tag output missing %q:\n%s", want, autoOutText)
+		}
+	}
+
+	// Re-create the immutable tag and run release.yml validate step + tools/release-notes.sh.
+	runGit("tag", "-a", "v0.20.1-m4", "-m", "release tag", targetSHA)
+	relOutput := filepath.Join(tmp, "release.output")
+	relEnv := filepath.Join(tmp, "release.env")
+	if err := os.WriteFile(relOutput, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(relEnv, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	relCmd := exec.Command("bash", "-euo", "pipefail", "-c", releaseScript)
+	relCmd.Dir = repoDir
+	relCmd.Env = []string{
+		"PATH=" + fakeBin + ":/usr/bin:/bin",
+		"GH_TOKEN=test-token",
+		"GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra",
+		"GITHUB_SERVER_URL=https://github.com",
+		"GITHUB_REF_NAME=v0.20.1-m4",
+		"GITHUB_OUTPUT=" + relOutput,
+		"GITHUB_ENV=" + relEnv,
+		"INPUT_TAG=v0.20.1-m4",
+		"INPUT_LEGACY_RETRY=false",
+		"EVENT_NAME=workflow_dispatch",
+		"WORKFLOW_REF=refs/tags/v0.20.1-m4",
+		"WORKFLOW_SHA=" + targetSHA,
+		"TEST_TARGET_SHA=" + targetSHA,
+	}
+	if out, err := relCmd.CombinedOutput(); err != nil {
+		t.Fatalf("release validate fallback failed: %v\n%s", err, out)
+	}
+	relEnvBytes, err := os.ReadFile(relEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relEnvText := string(relEnvBytes)
+	wantRunURL := "https://github.com/GroepOnline/Smart-load-orchestra/actions/runs/8001"
+	for _, want := range []string{
+		"milestone_profile=m4",
+		"milestone_run_id=8001",
+		"milestone_run_url=" + wantRunURL,
+	} {
+		if !strings.Contains(relEnvText, want) {
+			t.Errorf("release GITHUB_ENV missing %q:\n%s", want, relEnvText)
+		}
+	}
+
+	// Render release notes using the exported environment variables.
+	distDir := filepath.Join(tmp, "dist")
+	if err := os.MkdirAll(distDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "SHA256SUMS"), []byte("abc123  chef-orchestrator_0.20.1-m4_linux_amd64.tar.gz\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notesPath := filepath.Join(tmp, "release-notes.md")
+	notesCmd := exec.Command("bash", filepath.Join(root, "tools/release-notes.sh"), "0.20.1-m4", distDir, notesPath)
+	notesCmd.Dir = repoDir
+	notesCmd.Env = []string{
+		"PATH=/usr/bin:/bin",
+		"milestone_profile=m4",
+		"milestone_run_url=" + wantRunURL,
+	}
+	if out, err := notesCmd.CombinedOutput(); err != nil {
+		t.Fatalf("release-notes.sh failed: %v\n%s", err, out)
+	}
+	notesBytes, err := os.ReadFile(notesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(notesBytes), wantRunURL) || !strings.Contains(string(notesBytes), "`m4`") {
+		t.Errorf("release-notes.md missing expected profile/run URL:\n%s", string(notesBytes))
+	}
+}

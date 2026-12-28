@@ -207,3 +207,155 @@ func TestSortWorkflowRunsAndExtractImageDigest(t *testing.T) {
 		t.Error("expected error for non-sha256 digest")
 	}
 }
+
+func makePassingRunJobs(runID int64) []map[string]any {
+	jobs := make([]map[string]any, 0, len(VerifyChecks))
+	for i, name := range VerifyChecks {
+		jobs = append(jobs, map[string]any{
+			"id":         runID*100 + int64(i+1),
+			"run_id":     runID,
+			"name":       name,
+			"status":     "completed",
+			"conclusion": "success",
+		})
+	}
+	return jobs
+}
+
+func TestValidateAPIFallback(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	passingRuns := writeFile("runs-ok.jsonl", encodeJSONL(t, []map[string]any{
+		{
+			"id":         42,
+			"head_sha":   sha,
+			"event":      "push",
+			"status":     "completed",
+			"conclusion": "success",
+		},
+	}))
+	passingJobs := writeFile("jobs-ok.jsonl", encodeJSONL(t, makePassingRunJobs(42)))
+
+	var stdout, stderr bytes.Buffer
+	if rc := ValidateAPIFallback(passingRuns, passingJobs, sha, 42, "m4", "m4", &stdout, &stderr); rc != 0 {
+		t.Fatalf("passing push fallback rc=%d, stderr=%s", rc, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != "m4" {
+		t.Errorf("stdout=%q, want m4", got)
+	}
+
+	// Higher commit profile satisfies lower expected profile; empty expected profile accepted.
+	for _, expected := range []string{"m3", ""} {
+		stdout.Reset()
+		stderr.Reset()
+		if rc := ValidateAPIFallback(passingRuns, passingJobs, sha, 42, "m4", expected, &stdout, &stderr); rc != 0 {
+			t.Errorf("commit m4 vs expected %q rc=%d, stderr=%s", expected, rc, stderr.String())
+		}
+	}
+
+	// Reject workflow_dispatch runs without an artifact.
+	dispatchRuns := writeFile("runs-dispatch.jsonl", encodeJSONL(t, []map[string]any{
+		{
+			"id":         42,
+			"head_sha":   sha,
+			"event":      "workflow_dispatch",
+			"status":     "completed",
+			"conclusion": "success",
+		},
+	}))
+	stdout.Reset()
+	stderr.Reset()
+	if rc := ValidateAPIFallback(dispatchRuns, passingJobs, sha, 42, "m4", "m4", &stdout, &stderr); rc != 1 {
+		t.Errorf("workflow_dispatch fallback rc=%d, want 1", rc)
+	}
+	if !strings.Contains(stderr.String(), `event="workflow_dispatch" is not push`) {
+		t.Errorf("workflow_dispatch stderr=%q", stderr.String())
+	}
+
+	// Reject mismatched head_sha, non-success conclusion, and missing run_id.
+	wrongSHARuns := writeFile("runs-wrong-sha.jsonl", encodeJSONL(t, []map[string]any{
+		{
+			"id":         42,
+			"head_sha":   "ffffffffffffffffffffffffffffffffffffffff",
+			"event":      "push",
+			"status":     "completed",
+			"conclusion": "success",
+		},
+	}))
+	stderr.Reset()
+	if rc := ValidateAPIFallback(wrongSHARuns, passingJobs, sha, 42, "m4", "m4", &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "head_sha") {
+		t.Errorf("wrong head_sha rc=%d, stderr=%s", rc, stderr.String())
+	}
+
+	failedRuns := writeFile("runs-failed.jsonl", encodeJSONL(t, []map[string]any{
+		{
+			"id":         42,
+			"head_sha":   sha,
+			"event":      "push",
+			"status":     "completed",
+			"conclusion": "failure",
+		},
+	}))
+	stderr.Reset()
+	if rc := ValidateAPIFallback(failedRuns, passingJobs, sha, 42, "m4", "m4", &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "conclusion") {
+		t.Errorf("failed run rc=%d, stderr=%s", rc, stderr.String())
+	}
+
+	stderr.Reset()
+	if rc := ValidateAPIFallback(passingRuns, passingJobs, sha, 999, "m4", "m4", &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "not found") {
+		t.Errorf("missing run_id rc=%d, stderr=%s", rc, stderr.String())
+	}
+
+	// Reject missing or failed job in run-jobs JSONL, or jobs from another run_id.
+	missingJob := writeFile("jobs-missing.jsonl", encodeJSONL(t, makePassingRunJobs(42)[1:]))
+	stderr.Reset()
+	if rc := ValidateAPIFallback(passingRuns, missingJob, sha, 42, "m4", "m4", &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), VerifyChecks[0]) {
+		t.Errorf("missing job rc=%d, stderr=%s", rc, stderr.String())
+	}
+
+	failedJobsList := makePassingRunJobs(42)
+	failedJobsList = append(failedJobsList, map[string]any{
+		"id":         99999,
+		"run_id":     42,
+		"name":       "verify-cluster",
+		"status":     "completed",
+		"conclusion": "failure",
+	})
+	failedJobs := writeFile("jobs-failed.jsonl", encodeJSONL(t, failedJobsList))
+	stderr.Reset()
+	if rc := ValidateAPIFallback(passingRuns, failedJobs, sha, 42, "m4", "m4", &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "verify-cluster") {
+		t.Errorf("failed job rc=%d, stderr=%s", rc, stderr.String())
+	}
+
+	wrongRunIDJobs := writeFile("jobs-wrong-run.jsonl", encodeJSONL(t, makePassingRunJobs(99)))
+	stderr.Reset()
+	if rc := ValidateAPIFallback(passingRuns, wrongRunIDJobs, sha, 42, "m4", "m4", &stdout, &stderr); rc != 1 {
+		t.Errorf("wrong run_id jobs rc=%d, want 1", rc)
+	}
+
+	// Reject insufficient or invalid commit profile rank.
+	for _, commitProf := range []string{"m3", "m0", "m5"} {
+		stderr.Reset()
+		if rc := ValidateAPIFallback(passingRuns, passingJobs, sha, 42, commitProf, "m4", &stdout, &stderr); rc != 1 {
+			t.Errorf("commit profile %s vs expected m4 rc=%d, want 1", commitProf, rc)
+		}
+	}
+
+	// Reject unreadable or invalid JSONL files.
+	if rc := ValidateAPIFallback(filepath.Join(dir, "missing.jsonl"), passingJobs, sha, 42, "m4", "m4", &stdout, &stderr); rc != 1 {
+		t.Errorf("missing runs file rc=%d, want 1", rc)
+	}
+	badJSONL := writeFile("bad.jsonl", "{not-json\n")
+	if rc := ValidateAPIFallback(passingRuns, badJSONL, sha, 42, "m4", "m4", &stdout, &stderr); rc != 1 {
+		t.Errorf("invalid jobs jsonl rc=%d, want 1", rc)
+	}
+}

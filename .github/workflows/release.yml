@@ -122,13 +122,17 @@ jobs:
             milestone_run_url=""
             echo "milestone_profile=$milestone_profile" >> "$GITHUB_ENV"
           else
+            evidence_root="$(mktemp -d)"
+            trap 'rm -rf "$evidence_root"' EXIT
+            runs_file="$evidence_root/verify-runs.jsonl"
+            run_ids="$evidence_root/verify-run-ids"
             runs_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$target&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | @json')"
-            printf '%s\n' "$runs_jsonl" | slo-tool sort-workflow-runs > /tmp/verify-run-ids
-            if [ ! -s /tmp/verify-run-ids ]; then
+            printf '%s\n' "$runs_jsonl" > "$runs_file"
+            slo-tool sort-workflow-runs < "$runs_file" > "$run_ids"
+            if [ ! -s "$run_ids" ]; then
               echo "no successful milestone verification run found for $target" >&2
               exit 1
             fi
-            evidence_root="$(mktemp -d)"
             validated=0
             milestone_profile=""
             milestone_run_url=""
@@ -153,7 +157,50 @@ jobs:
               fi
               echo "milestone evidence candidate run $run_id rejected; trying older exact-head candidate" >&2
               sed 's/^/  /' "$evidence_dir/validate.err" >&2
-            done < /tmp/verify-run-ids
+            done < "$run_ids"
+            if [ "$validated" != 1 ]; then
+              echo "no downloadable milestone-evidence artifact found for $target; falling back to GitHub API push-run metadata" >&2
+              target_makefile="$evidence_root/target-GNUmakefile"
+              if ! git show "${target}:GNUmakefile" > "$target_makefile" 2>/dev/null; then
+                echo "unable to read GNUmakefile at $target for milestone API fallback" >&2
+                exit 1
+              fi
+              # Make expands $(VERIFY_PROFILE), not Bash; keep the --eval argument single-quoted.
+              # shellcheck disable=SC2016
+              target_profile="$(env -u VERIFY_PROFILE make -s --no-print-directory -f "$target_makefile" --eval='print-verify-profile: ; @echo $(VERIFY_PROFILE)' print-verify-profile)"
+              while IFS= read -r run_id; do
+                fallback_dir="$evidence_root/fallback-$run_id"
+                mkdir -p "$fallback_dir"
+                jobs_file="$fallback_dir/jobs.jsonl"
+                if ! gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" --jq '.jobs[] | @json' > "$jobs_file" 2>"$fallback_dir/jobs.err"; then
+                  echo "failed to fetch jobs for verification run $run_id; trying older exact-head candidate" >&2
+                  sed 's/^/  /' "$fallback_dir/jobs.err" >&2
+                  continue
+                fi
+                if profile="$(slo-tool release-evidence \
+                  --api-fallback \
+                  --workflow-runs "$runs_file" \
+                  --run-jobs "$jobs_file" \
+                  --target-sha "$target" \
+                  --run-id "$run_id" \
+                  --commit-profile "$target_profile" \
+                  --expected-profile "$expected_profile" \
+                  2>"$fallback_dir/validate.err")"; then
+                  milestone_profile="$profile"
+                  milestone_run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+                  {
+                    echo "milestone_profile=$milestone_profile"
+                    echo "milestone_run_id=$run_id"
+                    echo "milestone_run_url=$milestone_run_url"
+                  } >> "$GITHUB_ENV"
+                  echo "milestone evidence validated via GitHub API fallback for profile $profile in push run $run_id"
+                  validated=1
+                  break
+                fi
+                echo "milestone API fallback candidate run $run_id rejected; trying older exact-head candidate" >&2
+                sed 's/^/  /' "$fallback_dir/validate.err" >&2
+              done < "$run_ids"
+            fi
             if [ "$validated" != 1 ]; then
               echo "no valid milestone evidence found for $target" >&2
               exit 1
