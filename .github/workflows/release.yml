@@ -136,14 +136,23 @@ jobs:
             validated=0
             milestone_profile=""
             milestone_run_url=""
-            missing_artifact_run_ids="$evidence_root/verify-missing-artifact-run-ids"
-            : > "$missing_artifact_run_ids"
+            fallback_ids="$evidence_root/fallback-run-ids"
+            : > "$fallback_ids"
             while IFS= read -r run_id; do
               evidence_dir="$evidence_root/$run_id"
               mkdir -p "$evidence_dir"
-              if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1 || [ ! -f "$evidence_dir/milestone-evidence.json" ]; then
-                echo "milestone-evidence artifact missing from verification run $run_id; trying older exact-head candidate" >&2
-                printf '%s\n' "$run_id" >> "$missing_artifact_run_ids"
+              if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1; then
+                # Fallback is allowed only for a proven absent or expired artifact.
+                # A present, inaccessible or malformed artifact is not API-fallback evidence.
+                if active_artifacts="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?name=milestone-evidence&per_page=100" --jq '.artifacts[] | select(.name == "milestone-evidence" and .expired != true) | .id' 2>"$evidence_dir/artifacts.err")"; then
+                  if [[ -z "$active_artifacts" ]]; then
+                    printf '%s\n' "$run_id" >> "$fallback_ids"
+                  fi
+                fi
+                continue
+              fi
+              if [ ! -f "$evidence_dir/milestone-evidence.json" ]; then
+                echo "milestone-evidence artifact for run $run_id missing milestone-evidence.json; rejecting candidate" >&2
                 continue
               fi
               if profile="$(slo-tool release-evidence --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" --expected-profile "$expected_profile" 2>"$evidence_dir/validate.err")"; then
@@ -161,8 +170,8 @@ jobs:
               echo "milestone evidence candidate run $run_id rejected; trying older exact-head candidate" >&2
               sed 's/^/  /' "$evidence_dir/validate.err" >&2
             done < "$run_ids"
-            if [ "$validated" != 1 ] && [ -s "$missing_artifact_run_ids" ]; then
-              echo "no downloadable milestone-evidence artifact found for $target; falling back to GitHub API push-run metadata" >&2
+            if [ "$validated" != 1 ] && [ -s "$fallback_ids" ]; then
+              echo "no valid downloadable milestone evidence found for $target; checking only absent/expired artifact candidates via GitHub API" >&2
               target_makefile="$evidence_root/target-GNUmakefile"
               if ! git show "${target}:GNUmakefile" > "$target_makefile" 2>/dev/null; then
                 echo "unable to read GNUmakefile at $target for milestone API fallback" >&2
@@ -202,7 +211,7 @@ jobs:
                 fi
                 echo "milestone API fallback candidate run $run_id rejected; trying older exact-head candidate" >&2
                 sed 's/^/  /' "$fallback_dir/validate.err" >&2
-              done < "$missing_artifact_run_ids"
+              done < "$fallback_ids"
             fi
             if [ "$validated" != 1 ]; then
               echo "no valid milestone evidence found for $target" >&2

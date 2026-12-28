@@ -298,8 +298,8 @@ func readLatestRunJobsByName(path string, runID int64) (map[string]workflowRunJo
 		if err := json.Unmarshal([]byte(line), &job); err != nil {
 			return nil, err
 		}
-		if job.RunID != 0 && job.RunID != runID {
-			continue
+		if job.RunID != runID || job.ID <= 0 {
+			return nil, fmt.Errorf("invalid job identity for workflow run %d", runID)
 		}
 		prev, ok := latest[job.Name]
 		if !ok || job.ID >= prev.ID {
@@ -330,7 +330,7 @@ func validateFallbackRun(run workflowRunMetadata, found bool, targetSHA string, 
 	if conclusion != "success" {
 		problems = append(problems, fmt.Sprintf("workflow run %d conclusion=%q is not success", runID, conclusion))
 	}
-	if run.Status != "" && run.Status != "completed" {
+	if run.Status != "completed" {
 		problems = append(problems, fmt.Sprintf("workflow run %d status=%q is not completed", runID, run.Status))
 	}
 	if run.Event != "push" {
@@ -373,14 +373,15 @@ func ValidateAPIFallback(
 		_, _ = fmt.Fprintf(stderr, "failed to read workflow runs %s: %v\n", workflowRunsPath, err)
 		return 1
 	}
-	jobs, err := readLatestRunJobsByName(runJobsPath, runID)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "failed to read run jobs %s: %v\n", runJobsPath, err)
-		return 1
-	}
-
 	problems := validateFallbackRun(run, found, targetSHA, runID)
-	problems = append(problems, validateFallbackJobs(jobs, runID)...)
+	if found {
+		jobs, err := readLatestRunJobsByName(runJobsPath, runID)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "failed to read run jobs %s: %v\n", runJobsPath, err)
+			return 1
+		}
+		problems = append(problems, validateFallbackJobs(jobs, runID)...)
+	}
 	profile, profileProblems := validateProfile(commitProfile, expectedProfile)
 	problems = append(problems, profileProblems...)
 

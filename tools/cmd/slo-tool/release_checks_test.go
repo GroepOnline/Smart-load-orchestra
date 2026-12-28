@@ -1115,7 +1115,8 @@ func TestMilestoneEvidenceAPIFallbackContractsAndEndToEnd(t *testing.T) {
 			`--workflow-runs "$runs_file"`,
 			`--run-jobs "$jobs_file"`,
 			`--commit-profile "$target_profile"`,
-			`done < "$missing_artifact_run_ids"`,
+			`actions/runs/$run_id/artifacts?name=milestone-evidence&per_page=100`,
+			`done < "$fallback_ids"`,
 		} {
 			if !strings.Contains(tc.script, want) {
 				t.Errorf("%s missing %q", tc.name, want)
@@ -1179,19 +1180,20 @@ func TestMilestoneEvidenceAPIFallbackContractsAndEndToEnd(t *testing.T) {
 	ghStub := `#!/usr/bin/env bash
 set -euo pipefail
 if [ "${1:-}" = "run" ] && [ "${2:-}" = "download" ]; then
-  if [ "${TEST_DOWNLOAD_INVALID_ARTIFACT:-0}" = "1" ]; then
-    out_dir=""
-    while [ "$#" -gt 0 ]; do
-      if [ "$1" = "--dir" ]; then
-        out_dir="$2"
-        shift 2
-        continue
-      fi
-      shift
-    done
-    printf '{"schema_version":1,"profile":"m3","sha":"%s","run_id":8001,"run_attempt":1,"workflow_url":"https://github.com/GroepOnline/Smart-load-orchestra/actions/runs/8001","required_checks":["verify (amd64)","verify (arm64)","verify-cluster","verify-cluster (arm64)","verify"]}\n' "$TEST_TARGET_SHA" > "$out_dir/milestone-evidence.json"
-    exit 0
-  fi
+  out_dir="${@: -1}"
+  case "${TEST_ARTIFACT_STATE:-missing}" in
+    invalid)
+      printf '{"schema_version":999}\n' > "$out_dir/milestone-evidence.json"
+      exit 0
+      ;;
+    invalid-profile)
+      printf '{"schema_version":1,"profile":"m3","sha":"%s","run_id":8001,"run_attempt":1,"workflow_url":"https://github.com/GroepOnline/Smart-load-orchestra/actions/runs/8001","required_checks":["verify (amd64)","verify (arm64)","verify-cluster","verify-cluster (arm64)","verify"]}\n' "$TEST_TARGET_SHA" > "$out_dir/milestone-evidence.json"
+      exit 0
+      ;;
+    missing-member)
+      exit 0
+      ;;
+  esac
   echo "no artifact milestone-evidence found" >&2
   exit 1
 fi
@@ -1219,6 +1221,13 @@ if [ "${1:-}" = "api" ]; then
       printf '%s\n' \
         '{"id":8002,"path":".github/workflows/verify.yml","created_at":"2026-12-28T02:00:00Z","head_sha":"'"$TEST_TARGET_SHA"'","event":"workflow_dispatch","status":"completed","conclusion":"success"}' \
         '{"id":8001,"path":".github/workflows/verify.yml","created_at":"2026-12-28T01:00:00Z","head_sha":"'"$TEST_TARGET_SHA"'","event":"push","status":"completed","conclusion":"success"}'
+      exit 0
+      ;;
+    */actions/runs/*/artifacts*)
+      case "${TEST_ARTIFACT_STATE:-missing}" in
+        listed-unavailable) printf '%s\n' 9001 ;;
+        list-error) exit 1 ;;
+      esac
       exit 0
       ;;
     */actions/runs/8002/jobs*)
@@ -1280,6 +1289,20 @@ exit 1
 	} {
 		if !strings.Contains(autoOutText, want) {
 			t.Errorf("auto-tag output missing %q:\n%s", want, autoOutText)
+		}
+	}
+
+	for _, state := range []string{"expired", "invalid", "invalid-profile", "missing-member", "listed-unavailable", "list-error"} {
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", autoScript)
+		cmd.Dir = repoDir
+		cmd.Env = append(append([]string(nil), autoCmd.Env...), "TEST_ARTIFACT_STATE="+state)
+		out, err := cmd.CombinedOutput()
+		if state == "expired" {
+			if err != nil || !strings.Contains(string(out), "validated via GitHub API fallback") {
+				t.Errorf("auto-tag rejected expired artifact: %v\n%s", err, out)
+			}
+		} else if err == nil || !strings.Contains(string(out), "no valid m4 milestone-evidence artifact or API fallback push run found") {
+			t.Errorf("auto-tag did not fail closed for artifact state %s: %v\n%s", state, err, out)
 		}
 	}
 
@@ -1356,35 +1379,18 @@ exit 1
 		t.Errorf("release-notes.md missing expected profile/run URL:\n%s", string(notesBytes))
 	}
 
-	// 4. A run whose downloaded milestone-evidence artifact is rejected MUST NOT
-	// be overridden by --api-fallback.
-	rejectOutput := filepath.Join(tmp, "release-reject.output")
-	rejectEnv := filepath.Join(tmp, "release-reject.env")
-	if err := os.WriteFile(rejectOutput, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(rejectEnv, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rejectCmd := exec.Command("bash", "-euo", "pipefail", "-c", releaseScript)
-	rejectCmd.Dir = repoDir
-	rejectCmd.Env = []string{
-		"PATH=" + fakeBin + ":/usr/bin:/bin",
-		"GH_TOKEN=test-token",
-		"GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra",
-		"GITHUB_SERVER_URL=https://github.com",
-		"GITHUB_REF_NAME=v0.20.1-m4",
-		"GITHUB_OUTPUT=" + rejectOutput,
-		"GITHUB_ENV=" + rejectEnv,
-		"INPUT_TAG=v0.20.1-m4",
-		"INPUT_LEGACY_RETRY=false",
-		"EVENT_NAME=workflow_dispatch",
-		"WORKFLOW_REF=refs/tags/v0.20.1-m4",
-		"WORKFLOW_SHA=" + targetSHA,
-		"TEST_TARGET_SHA=" + targetSHA,
-		"TEST_DOWNLOAD_INVALID_ARTIFACT=1",
-	}
-	if out, err := rejectCmd.CombinedOutput(); err == nil {
-		t.Fatalf("release validate unexpectedly succeeded when milestone-evidence artifact was rejected:\n%s", out)
+	// 4. Verify expired artifact falls back while invalid/missing-member/listed-unavailable/list-error fail closed.
+	for _, state := range []string{"expired", "invalid", "invalid-profile", "missing-member", "listed-unavailable", "list-error"} {
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", releaseScript)
+		cmd.Dir = repoDir
+		cmd.Env = append(append([]string(nil), relCmd.Env...), "TEST_ARTIFACT_STATE="+state)
+		out, err := cmd.CombinedOutput()
+		if state == "expired" {
+			if err != nil || !strings.Contains(string(out), "validated via GitHub API fallback") {
+				t.Errorf("release rejected expired artifact: %v\n%s", err, out)
+			}
+		} else if err == nil || !strings.Contains(string(out), "no valid milestone evidence found") {
+			t.Errorf("release did not fail closed for artifact state %s: %v\n%s", state, err, out)
+		}
 	}
 }

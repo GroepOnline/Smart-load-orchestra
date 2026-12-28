@@ -364,6 +364,24 @@ func TestValidateAPIFallback(t *testing.T) {
 		t.Errorf("wrong run_id jobs rc=%d, want 1", rc)
 	}
 
+	// Missing run status and missing/zero job identity are not trusted metadata.
+	missingStatus := writeFile("runs-missing-status.jsonl", encodeJSONL(t, []map[string]any{
+		{"id": 42, "head_sha": sha, "path": verifyWorkflowPath, "event": "push", "conclusion": "success"},
+	}))
+	stderr.Reset()
+	if rc := ValidateAPIFallback(missingStatus, passingJobs, sha, 42, "m4", "m4", &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "status") {
+		t.Errorf("missing status rc=%d, stderr=%s", rc, stderr.String())
+	}
+	for _, key := range []string{"run_id", "id"} {
+		jobs := makePassingRunJobs(42)
+		delete(jobs[0], key)
+		path := writeFile("jobs-missing-"+key+".jsonl", encodeJSONL(t, jobs))
+		stderr.Reset()
+		if rc := ValidateAPIFallback(passingRuns, path, sha, 42, "m4", "m4", &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "invalid job identity") {
+			t.Errorf("missing %s rc=%d, stderr=%s", key, rc, stderr.String())
+		}
+	}
+
 	// Reject insufficient or invalid commit profile rank.
 	for _, commitProf := range []string{"m3", "m0", "m5"} {
 		stderr.Reset()
