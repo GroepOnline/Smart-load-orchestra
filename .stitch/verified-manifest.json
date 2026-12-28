@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "008d82807162b938324cb4a160f559367c939d6f",
-  "base_tree_sha": "2b1e1cfdcf59b08a0b709faaba785e9954fc5bd3",
-  "diff_digest_sha256": "159ebccfb944cedc47219302c4bbc111d4dc0f97233ecbae2a22439a8b6b97d7",
+  "base_sha": "60e76201454da3964839db94c785cdefde86233d",
+  "base_tree_sha": "ef5ba517d56e39c4f066b15f362c96a50a108d62",
+  "diff_digest_sha256": "66706da012be7cb8fcab7039c61e2f4e771fe90a4d6c9cff9aa396b6a50588e8",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "e76fcc36717da1b5d7ce3d0260449ae70e2a12a7b2cebfe4799ad48c2489bb33"
+      "sha256": "94b666a2c4906058b57acb65513a14a62f924ffd1c6ad7cff666f65305703e40"
     },
     {
       "path": "cmd/chef-cli/job_attempts.go",
@@ -40,7 +40,7 @@
     {
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
-      "sha256": "b2237fde837b6497c0894ce31bee7913f48292a054bea345645c72f22247db5a"
+      "sha256": "a1e1e8327c9858d2b38188f3c47e70957748021dc60665f9271757a179bdc514"
     },
     {
       "path": "internal/control/job_dependencies.go",
@@ -80,7 +80,7 @@
     {
       "path": "internal/control/types.go",
       "status": "M",
-      "sha256": "a56737b6dbd4b60d7f7e94428c5f69032ae8d4f11f3ea62978912571c7f4eeb2"
+      "sha256": "bb20b4c72351686663870208fee671448109e1cb24e23c2e7c0e4137eb534ca9"
     },
     {
       "path": "internal/control/workflow_concurrency.go",
@@ -105,7 +105,7 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "81a6214467bea99d5ec3299a55cbb0efc3e20f6aa120d90af8154518bd1c4eba"
+      "sha256": "d8cf2473db82135b030c105e5a14656744ec71a437119a58319b2f00ad62c550"
     },
     {
       "path": "internal/nodeapi/fake_control_redis_test.go",
@@ -181,7 +181,7 @@
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "e76fcc36717da1b5d7ce3d0260449ae70e2a12a7b2cebfe4799ad48c2489bb33"
+      "sha256": "94b666a2c4906058b57acb65513a14a62f924ffd1c6ad7cff666f65305703e40"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
@@ -201,7 +201,7 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "81a6214467bea99d5ec3299a55cbb0efc3e20f6aa120d90af8154518bd1c4eba"
+      "sha256": "d8cf2473db82135b030c105e5a14656744ec71a437119a58319b2f00ad62c550"
     },
     {
       "path": "schemas/job.schema.json",

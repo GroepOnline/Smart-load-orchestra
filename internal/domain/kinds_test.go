@@ -7,8 +7,8 @@ import (
 
 func TestEntityKinds(t *testing.T) {
 	kinds := EntityKinds()
-	if len(kinds) != 20 {
-		t.Fatalf("want 20 kinds, got %d", len(kinds))
+	if len(kinds) != 21 {
+		t.Fatalf("want 21 kinds, got %d", len(kinds))
 	}
 	seen := map[string]bool{}
 	for _, k := range kinds {

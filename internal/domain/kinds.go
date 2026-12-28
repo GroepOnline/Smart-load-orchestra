@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// EntityKind names one of the 20 schema-bound domain kinds. The value equals
+// EntityKind names one of the 21 schema-bound domain kinds. The value equals
 // the schema file stem in schemas/<kind>.schema.json.
 type EntityKind string
 
@@ -27,6 +27,7 @@ const (
 	KindRateCard           EntityKind = "rate-card"
 	KindRegistration       EntityKind = "registration"
 	KindRule               EntityKind = "rule"
+	KindSchedule           EntityKind = "schedule"
 	KindSecretRef          EntityKind = "secret-ref"
 	KindSource             EntityKind = "source"
 	KindSystem             EntityKind = "system"
@@ -52,6 +53,7 @@ var kindPrefix = map[EntityKind]string{
 	KindRateCard:           "prc",
 	KindRegistration:       "reg",
 	KindRule:               "rul",
+	KindSchedule:           "sch",
 	KindSecretRef:          "sec",
 	KindSource:             "src",
 	KindSystem:             "sys",
@@ -67,18 +69,18 @@ var prefixToKind = func() map[string]EntityKind {
 	return m
 }()
 
-// EntityKinds returns all 20 kinds in schema-filename order.
+// EntityKinds returns all 21 kinds in schema-filename order.
 func EntityKinds() []EntityKind {
 	return []EntityKind{
 		KindAdapterType, KindApproval, KindAttempt, KindBudget, KindCacheStore,
 		KindDecisionTrace, KindEvent, KindExclusiveLease, KindExecutionProfile,
 		KindJob, KindPlatformPolicy, KindPool, KindRateCard, KindRegistration,
-		KindRule, KindSecretRef, KindSource, KindSystem, KindTenantQuota,
-		KindWebhookDestination,
+		KindRule, KindSchedule, KindSecretRef, KindSource, KindSystem,
+		KindTenantQuota, KindWebhookDestination,
 	}
 }
 
-// Valid reports whether kind is one of the 20 schema-bound kinds.
+// Valid reports whether kind is one of the 21 schema-bound kinds.
 func (k EntityKind) Valid() bool {
 	_, ok := kindPrefix[k]
 	return ok

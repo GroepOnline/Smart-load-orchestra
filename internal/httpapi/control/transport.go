@@ -14,6 +14,7 @@ type Transport struct {
 	*JobTransport
 	*PoolTransport
 	*RuleTransport
+	*ScheduleTransport
 	*SecretRefTransport
 	*SourceTransport
 	*SystemTransport
@@ -34,6 +35,7 @@ func NewTransport(svc *controlsvc.Service, defaultLimit int) *Transport {
 		JobTransport:                NewJobTransport(svc, defaultLimit),
 		PoolTransport:               NewPoolTransport(svc, defaultLimit),
 		RuleTransport:               NewRuleTransport(svc, defaultLimit),
+		ScheduleTransport:           NewScheduleTransport(svc, defaultLimit),
 		SecretRefTransport:          NewSecretRefTransport(svc, defaultLimit),
 		SourceTransport:             NewSourceTransport(svc, defaultLimit),
 		SystemTransport:             NewSystemTransport(svc, defaultLimit),

@@ -125,6 +125,9 @@ type Config struct {
 	// JobCancellationMaxAttempts bounds revision-CAS retry attempts for job
 	// cancellation when not overridden by the active PlatformPolicy limits.
 	JobCancellationMaxAttempts int
+	// ScheduleBackfillMaxFires bounds the maximum number of scheduled fires a
+	// single BackfillSchedule request may enqueue. Zero uses defaultScheduleBackfillMaxFires.
+	ScheduleBackfillMaxFires int
 }
 
 func (c Config) validateDurableTunables() error {
@@ -139,6 +142,9 @@ func (c Config) validateDurableTunables() error {
 	}
 	if c.JobCancellationMaxAttempts < 1 {
 		return errors.New("control: JobCancellationMaxAttempts must be >= 1")
+	}
+	if c.ScheduleBackfillMaxFires < 0 {
+		return errors.New("control: ScheduleBackfillMaxFires must be >= 0")
 	}
 	return nil
 }
@@ -273,6 +279,9 @@ type AuxStore interface {
 	ListTenantQuotaIDs(ctx context.Context, tenantID, cursor string, limit int) ([]string, string, error)
 	LoadTenantQuotasBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 	PruneTenantQuotaIDs(ctx context.Context, tenantID string, quotaIDs ...string) error
+	SyncScheduleDueIndex(ctx context.Context, id string, dueAt *time.Time, paused bool) error
+	ListDueScheduleIDs(ctx context.Context, now time.Time, limit int) ([]string, error)
+	LoadSchedulesBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;
