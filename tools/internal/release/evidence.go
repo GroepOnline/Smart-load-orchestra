@@ -232,6 +232,170 @@ func validateProfile(raw any, expectedProfile string) (string, []string) {
 	return profile, nil
 }
 
+const verifyWorkflowPath = ".github/workflows/verify.yml"
+
+type workflowRunMetadata struct {
+	ID         int64   `json:"id"`
+	Path       string  `json:"path"`
+	HeadSHA    string  `json:"head_sha"`
+	Event      string  `json:"event"`
+	Status     string  `json:"status"`
+	Conclusion *string `json:"conclusion"`
+}
+
+type workflowRunJob struct {
+	ID         int64   `json:"id"`
+	RunID      int64   `json:"run_id"`
+	Name       string  `json:"name"`
+	Status     string  `json:"status"`
+	Conclusion *string `json:"conclusion"`
+}
+
+func readWorkflowRunByID(path string, runID int64) (workflowRunMetadata, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return workflowRunMetadata{}, false, err
+	}
+	defer func() { _ = f.Close() }()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var run workflowRunMetadata
+		if err := json.Unmarshal([]byte(line), &run); err != nil {
+			return workflowRunMetadata{}, false, err
+		}
+		if run.ID == runID {
+			return run, true, nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return workflowRunMetadata{}, false, err
+	}
+	return workflowRunMetadata{}, false, nil
+}
+
+func readLatestRunJobsByName(path string, runID int64) (map[string]workflowRunJob, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+
+	latest := make(map[string]workflowRunJob)
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var job workflowRunJob
+		if err := json.Unmarshal([]byte(line), &job); err != nil {
+			return nil, err
+		}
+		if job.RunID != runID || job.ID <= 0 {
+			return nil, fmt.Errorf("invalid job identity for workflow run %d", runID)
+		}
+		prev, ok := latest[job.Name]
+		if !ok || job.ID >= prev.ID {
+			latest[job.Name] = job
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return latest, nil
+}
+
+func validateFallbackRun(run workflowRunMetadata, found bool, targetSHA string, runID int64) []string {
+	if !found {
+		return []string{fmt.Sprintf("workflow run %d not found in workflow runs metadata", runID)}
+	}
+	var problems []string
+	if run.Path != verifyWorkflowPath {
+		problems = append(problems, fmt.Sprintf("workflow run %d path=%q is not %s", runID, run.Path, verifyWorkflowPath))
+	}
+	if run.HeadSHA != targetSHA {
+		problems = append(problems, fmt.Sprintf("workflow run %d head_sha=%q does not match release target", runID, run.HeadSHA))
+	}
+	conclusion := "None"
+	if run.Conclusion != nil {
+		conclusion = *run.Conclusion
+	}
+	if conclusion != "success" {
+		problems = append(problems, fmt.Sprintf("workflow run %d conclusion=%q is not success", runID, conclusion))
+	}
+	if run.Status != "completed" {
+		problems = append(problems, fmt.Sprintf("workflow run %d status=%q is not completed", runID, run.Status))
+	}
+	if run.Event != "push" {
+		problems = append(problems, fmt.Sprintf("workflow run %d event=%q is not push", runID, run.Event))
+	}
+	return problems
+}
+
+func validateFallbackJobs(jobs map[string]workflowRunJob, runID int64) []string {
+	var problems []string
+	for _, name := range VerifyChecks {
+		job, ok := jobs[name]
+		if !ok {
+			problems = append(problems, fmt.Sprintf("required verification job %q missing from run %d", name, runID))
+			continue
+		}
+		conclusion := "None"
+		if job.Conclusion != nil {
+			conclusion = *job.Conclusion
+		}
+		if job.Status != "completed" || conclusion != "success" {
+			problems = append(problems, fmt.Sprintf("required verification job %q in run %d is %s/%s", name, runID, job.Status, conclusion))
+		}
+	}
+	return problems
+}
+
+// ValidateAPIFallback validates a candidate verify.yml workflow run from GitHub
+// API metadata JSONL files when the milestone-evidence artifact is unavailable.
+// Only green push runs matching targetSHA with every VerifyChecks job completed
+// successfully and a sufficient commitProfile are accepted.
+func ValidateAPIFallback(
+	workflowRunsPath, runJobsPath, targetSHA string,
+	runID int64,
+	commitProfile, expectedProfile string,
+	stdout, stderr io.Writer,
+) int {
+	run, found, err := readWorkflowRunByID(workflowRunsPath, runID)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "failed to read workflow runs %s: %v\n", workflowRunsPath, err)
+		return 1
+	}
+	problems := validateFallbackRun(run, found, targetSHA, runID)
+	if found {
+		jobs, err := readLatestRunJobsByName(runJobsPath, runID)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "failed to read run jobs %s: %v\n", runJobsPath, err)
+			return 1
+		}
+		problems = append(problems, validateFallbackJobs(jobs, runID)...)
+	}
+	profile, profileProblems := validateProfile(commitProfile, expectedProfile)
+	problems = append(problems, profileProblems...)
+
+	if len(problems) > 0 {
+		_, _ = fmt.Fprintln(stderr, "invalid milestone API fallback evidence:")
+		for _, p := range problems {
+			_, _ = fmt.Fprintf(stderr, "- %s\n", p)
+		}
+		return 1
+	}
+	_, _ = fmt.Fprintln(stdout, profile)
+	return 0
+}
+
 // MilestoneEvidenceDoc matches the canonical JSON schema written by verify.yml.
 // Fields are ordered alphabetically to match Python's json.dump(..., sort_keys=True).
 type MilestoneEvidenceDoc struct {
