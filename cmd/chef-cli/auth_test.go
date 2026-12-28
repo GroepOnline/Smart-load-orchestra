@@ -481,17 +481,13 @@ func TestCLIHeadlessAutoDetectExistingFileSession(t *testing.T) {
 		return nil
 	}
 
-	origOpener := credentialStoreOpener
-	t.Cleanup(func() { credentialStoreOpener = origOpener })
-	credentialStoreOpener = func(opts auth.CredentialStoreOptions) (auth.CredentialStore, error) {
-		mode := resolveCredentialStoreMode(opts.Mode)
-		if mode == auth.CredentialStoreModeFile || (mode == auth.CredentialStoreModeAuto && opts.AllowFileFallback) {
-			return auth.NewFileCredentialStore(resolveCredentialFilePath(opts.FilePath))
-		}
-		if mode == auth.CredentialStoreModeAuto || mode == auth.CredentialStoreModeKeychain {
-			return nil, auth.ErrKeychainUnavailable
-		}
-		return auth.OpenCredentialStore(opts)
+	// Simulate a headless Linux host without D-Bus Secret Service so the real
+	// production auth.OpenCredentialStore path is exercised end-to-end.
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+	if _, probeErr := auth.OpenCredentialStore(auth.CredentialStoreOptions{
+		Mode: auth.CredentialStoreModeKeychain,
+	}); !errors.Is(probeErr, auth.ErrKeychainUnavailable) {
+		t.Skipf("OS keychain is available on %s (%v); headless auto-detect test requires unavailable OS keychain", runtime.GOOS, probeErr)
 	}
 
 	credFile := filepath.Join(t.TempDir(), "creds.json")
@@ -655,5 +651,70 @@ func TestLogoutLoadTimeKeychainUnavailableIncludesHeadlessHint(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "--allow-file-store") || !strings.Contains(err.Error(), auth.EnvAuthCredentialStore+"="+auth.CredentialStoreModeFile) {
 		t.Fatalf("logout load-time unavailable err = %q; want headless --allow-file-store hint", err.Error())
+	}
+}
+
+func TestLoadTimeKeychainUnavailableFallsBackWithAllowFileStore(t *testing.T) {
+	isolateAuthEnv(t)
+	credFile := filepath.Join(t.TempDir(), "creds.json")
+	issuer := "https://auth.example.test"
+	fileStore, err := auth.NewFileCredentialStore(credFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fileStore.Save(context.Background(), issuer, &auth.SessionCredentials{
+		Issuer:      issuer,
+		ClientID:    "chef-cli",
+		AccessToken: "fallback-access",
+		ExpiresAt:   time.Now().UTC().Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	origOpener := credentialStoreOpener
+	t.Cleanup(func() { credentialStoreOpener = origOpener })
+	credentialStoreOpener = func(auth.CredentialStoreOptions) (auth.CredentialStore, error) {
+		return unavailableLoadCredStore{}, nil
+	}
+	t.Setenv(auth.EnvAuthIssuer, issuer)
+	t.Setenv(auth.EnvAuthCredentialFile, credFile)
+
+	out, errOut, err := runCLI(t, []string{"auth", "status", "--allow-file-store", "--json"}, "")
+	if err != nil {
+		t.Fatalf("auth status --allow-file-store failed: %v (stderr=%s)", err, errOut)
+	}
+	var rep authStatusReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("decode auth status json: %v (%s)", err, out)
+	}
+	if rep.Source != "cached_session" || !rep.Authenticated || rep.Backend != "file" || rep.Error != "" {
+		t.Fatalf("unexpected auth status report: %+v", rep)
+	}
+
+	out, errOut, err = runCLI(t, []string{"logout", "--allow-file-store", "--local-only"}, "")
+	if err != nil {
+		t.Fatalf("logout --allow-file-store failed: %v (stderr=%s)", err, errOut)
+	}
+	if !strings.Contains(out, "Logged out") || !strings.Contains(out, "cleared file") {
+		t.Fatalf("logout stdout = %q", out)
+	}
+	if _, statErr := os.Stat(credFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected credFile to be deleted after logout --allow-file-store, stat err = %v", statErr)
+	}
+}
+
+func TestOpenExistingFileCredentialStoreIgnoresMissingDefaultConfigDir(t *testing.T) {
+	isolateAuthEnv(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("default config dir env unset check is linux-specific")
+	}
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	store, found, err := openExistingFileCredentialStore("")
+	if err != nil || found || store != nil {
+		t.Fatalf("openExistingFileCredentialStore(\"\") with unset HOME/XDG_CONFIG_HOME = (%v, %t, %v); want (nil, false, nil)", store, found, err)
+	}
+	if _, _, err := openExistingFileCredentialStore("bad\x00path"); err == nil {
+		t.Fatal("openExistingFileCredentialStore with explicit invalid path should still error")
 	}
 }

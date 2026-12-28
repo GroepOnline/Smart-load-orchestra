@@ -191,8 +191,12 @@ func verifyOpenedCredentialFile(absPath string, lastInfo os.FileInfo) (bool, err
 }
 
 func openExistingFileCredentialStore(filePath string) (*auth.FileCredentialStore, bool, error) {
-	store, err := auth.NewFileCredentialStore(resolveCredentialFilePath(filePath))
+	resolvedPath := resolveCredentialFilePath(filePath)
+	store, err := auth.NewFileCredentialStore(resolvedPath)
 	if err != nil {
+		if resolvedPath == "" {
+			return nil, false, nil
+		}
 		return nil, false, err
 	}
 	absPath, err := filepath.Abs(store.Path())
@@ -243,7 +247,7 @@ func loadSessionWithAutoFileFallback(
 		}
 	}
 	creds, loadErr := store.Load(ctx, issuer)
-	if loadErr != nil && isAuto && !allowFileFallback && errors.Is(loadErr, auth.ErrKeychainUnavailable) {
+	if loadErr != nil && isAuto && errors.Is(loadErr, auth.ErrKeychainUnavailable) {
 		fileStore, found, fileErr := openExistingFileCredentialStore(filePath)
 		if fileErr != nil {
 			return nil, nil, fileErr

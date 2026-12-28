@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "014df7846af9f8f2133deac8b9d217382fc781af",
   "base_tree_sha": "9ca7af007e0e3df14d2dd70410291f309fc3cf7e",
-  "diff_digest_sha256": "11a46705c771a3d7efd9f16a9299fbd6e9cda431eb4f63d5a9fc4743f9eac0a4",
+  "diff_digest_sha256": "a29b4bc5bbb2be319f98c21f35269fb6ad7a67075b730af8a6489c86cbaefb15",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "cmd/chef-cli/auth.go",
       "status": "M",
-      "sha256": "2119713fb4a61c66c932ff21794d9bf630598a83e894977a43b06b8a4d6b379e"
+      "sha256": "dfcefaa7c6eff7272313fdfb9828af60c3dd0cbf1c9fef17d78db0e20466ea83"
     },
     {
       "path": "cmd/chef-cli/auth_status.go",
@@ -30,7 +30,7 @@
     {
       "path": "cmd/chef-cli/auth_test.go",
       "status": "M",
-      "sha256": "77b4d2c36c09c24dd6f1857653b8923d7a5f38a28d86fd610bb52d0a09045de4"
+      "sha256": "41ddb3355480f98557f5524664948cf44e62b79be778a47bb46e7d22113b7b25"
     }
   ],
   "proof_artifacts": [
