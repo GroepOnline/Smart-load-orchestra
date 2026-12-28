@@ -3,7 +3,6 @@ package release
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/sigstore/sigstore-go/pkg/root"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -343,7 +343,7 @@ func loadAndVerifyLegacyReceipts(
 	signerWorkflow string,
 	expectedSourceSHA string,
 	releaseReceiptBytes []byte,
-	roots, intermediates *x509.CertPool,
+	trustedMaterial root.TrustedMaterial,
 	stderr io.Writer,
 ) ([]verifiedLegacyReceipt, int) {
 	var rawReceipts [][]byte
@@ -390,7 +390,7 @@ func loadAndVerifyLegacyReceipts(
 		rc := checkSingleDigestAttestation(
 			ctx, client, apiBaseURL, cfg.Repo, signerWorkflow, cfg.Token,
 			receiptDigest, receipt.WorkflowSHA, trustedDefaultBranchRef,
-			roots, intermediates, stderr,
+			trustedMaterial, stderr,
 		)
 		if rc == 2 {
 			return nil, 2

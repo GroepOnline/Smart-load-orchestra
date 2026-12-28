@@ -287,7 +287,7 @@ func TestLoadAndVerifyLegacyReceiptsBranches(t *testing.T) {
 		Repo:               "GroepOnline/Smart-load-orchestra",
 		Tag:                "v0.19.3-m4",
 		LegacyReceiptFiles: []string{"   "},
-	}, "wf", targetSHA, nil, nil, nil, &stderr)
+	}, "wf", targetSHA, nil, nil, &stderr)
 	if rc != 0 || len(got) != 0 {
 		t.Fatalf("empty receipts: got len=%d rc=%d", len(got), rc)
 	}
@@ -298,7 +298,7 @@ func TestLoadAndVerifyLegacyReceiptsBranches(t *testing.T) {
 		Repo:               "GroepOnline/Smart-load-orchestra",
 		Tag:                "v0.19.3-m4",
 		LegacyReceiptFiles: []string{filepath.Join(t.TempDir(), "does-not-exist.json")},
-	}, "wf", targetSHA, nil, nil, nil, &stderr)
+	}, "wf", targetSHA, nil, nil, &stderr)
 	if rc != 2 {
 		t.Fatalf("missing file: got rc=%d want 2", rc)
 	}
@@ -350,7 +350,7 @@ func TestLoadAndVerifyLegacyReceiptsBranches(t *testing.T) {
 		Repo:               "GroepOnline/Smart-load-orchestra",
 		Tag:                "v0.19.3-m4",
 		LegacyReceiptFiles: files,
-	}, "GroepOnline/Smart-load-orchestra/.github/workflows/release.yml", targetSHA, nil, nil, nil, &stderr)
+	}, "GroepOnline/Smart-load-orchestra/.github/workflows/release.yml", targetSHA, nil, nil, &stderr)
 	if rc != 0 || len(got) != 0 {
 		t.Fatalf("rejected receipts: got len=%d rc=%d stderr=%s", len(got), rc, stderr.String())
 	}
@@ -360,7 +360,7 @@ func TestLoadAndVerifyLegacyReceiptsBranches(t *testing.T) {
 	_, rc = loadAndVerifyLegacyReceipts(context.Background(), srv.Client(), "http://127.0.0.1:1", AttestationConfig{
 		Repo: "GroepOnline/Smart-load-orchestra",
 		Tag:  "v0.19.3-m4",
-	}, "GroepOnline/Smart-load-orchestra/.github/workflows/release.yml", targetSHA, marshalReceipt(unattested), nil, nil, &stderr)
+	}, "GroepOnline/Smart-load-orchestra/.github/workflows/release.yml", targetSHA, marshalReceipt(unattested), nil, &stderr)
 	if rc != 2 {
 		t.Fatalf("transport error on receipt attestation: got rc=%d want 2", rc)
 	}

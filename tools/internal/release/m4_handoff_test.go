@@ -118,7 +118,7 @@ func TestVerifyAndWriteM4StagingHandoffRetryAndDigestAgreement(t *testing.T) {
 				Owner:           owner,
 				ImageVersion:    version,
 				SourceSHA:       targetSHA,
-				TrustedRootPool: ca.pool,
+				TrustedMaterial: ca.trusted,
 				APIBaseURL:      ghAPI.URL,
 				GHCRBaseURL:     ghcr.URL,
 			},
@@ -177,7 +177,7 @@ func TestVerifyAndWriteM4StagingHandoffRetryAndDigestAgreement(t *testing.T) {
 			ghAPI, _ := newFixtureServers(t, ociDigest, ociDigest, validAssetOpts, opts)
 			var stderr bytes.Buffer
 			cfg := AttestationConfig{Repo: repo, SourceSHA: targetSHA, Digests: []string{ociDigest},
-				TrustedRootPool: ca.pool, APIBaseURL: ghAPI.URL, RequireInvocation: true}
+				TrustedMaterial: ca.trusted, APIBaseURL: ghAPI.URL, RequireInvocation: true}
 			rc := CheckAttestations(context.Background(), cfg, &stderr)
 			if rc != tc.want {
 				t.Fatalf("%s: rc=%d want %d: %s", tc.name, rc, tc.want, stderr.String())
@@ -251,7 +251,7 @@ func TestVerifyAndWriteM4StagingHandoffRetryAndDigestAgreement(t *testing.T) {
 					Owner:           owner,
 					ImageVersion:    version,
 					SourceSHA:       targetSHA,
-					TrustedRootPool: ca.pool,
+					TrustedMaterial: ca.trusted,
 					APIBaseURL:      ghAPI.URL,
 					GHCRBaseURL:     ghcr.URL,
 				},

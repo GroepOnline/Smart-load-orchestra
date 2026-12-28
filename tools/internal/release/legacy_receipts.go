@@ -2,9 +2,10 @@ package release
 
 import (
 	"context"
-	"crypto/x509"
 	"io"
 	"net/http"
+
+	"github.com/sigstore/sigstore-go/pkg/root"
 )
 
 func filterAdmittedByLegacyReceipts(
@@ -17,12 +18,12 @@ func filterAdmittedByLegacyReceipts(
 	releaseReceiptBytes []byte,
 	requireInvocationIdentity bool,
 	invocations map[string]VerifiedBuildInvocation,
-	roots, intermediates *x509.CertPool,
+	trustedMaterial root.TrustedMaterial,
 	stderr io.Writer,
 ) ([]string, int) {
 	receipts, rc := loadAndVerifyLegacyReceipts(
 		ctx, client, apiBaseURL, cfg, signerWorkflow, expectedSourceSHA,
-		releaseReceiptBytes, roots, intermediates, stderr,
+		releaseReceiptBytes, trustedMaterial, stderr,
 	)
 	if rc == 2 {
 		return nil, 2
@@ -31,7 +32,7 @@ func filterAdmittedByLegacyReceipts(
 	for _, digest := range missing {
 		inv, admitted, subRC := isDigestAdmittedByReceipts(
 			ctx, client, apiBaseURL, cfg.Repo, signerWorkflow, cfg.Token,
-			digest, receipts, requireInvocationIdentity, roots, intermediates, stderr,
+			digest, receipts, requireInvocationIdentity, trustedMaterial, stderr,
 		)
 		if subRC == 2 {
 			return nil, 2
@@ -53,7 +54,7 @@ func isDigestAdmittedByReceipts(
 	apiBaseURL, repo, signerWorkflow, token, digest string,
 	receipts []verifiedLegacyReceipt,
 	requireInvocationIdentity bool,
-	roots, intermediates *x509.CertPool,
+	trustedMaterial root.TrustedMaterial,
 	stderr io.Writer,
 ) (VerifiedBuildInvocation, bool, int) {
 	for _, receipt := range receipts {
@@ -63,7 +64,7 @@ func isDigestAdmittedByReceipts(
 		inv, subRC := checkSingleDigestAttestationWithInvocation(
 			ctx, client, apiBaseURL, repo, signerWorkflow, token,
 			digest, receipt.workflowSHA, trustedDefaultBranchRef,
-			requireInvocationIdentity, roots, intermediates, stderr,
+			requireInvocationIdentity, trustedMaterial, stderr,
 		)
 		if subRC == 2 {
 			return VerifiedBuildInvocation{}, false, 2
