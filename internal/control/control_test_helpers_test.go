@@ -169,44 +169,46 @@ type memStore struct {
 		prop domain.SyncProposal
 		rev  int64
 	}
-	configRev           int64
-	configRevToken      string
-	poolSys             map[string]string
-	poolSysRev          map[string]int64
-	scheduleDueIdx      map[string]int64
-	poolSysEntity       map[string]domain.System
-	poolReserved        map[string]int64
-	poolSeq             map[string]int64
-	poolOffers          map[string]memPoolOffer
-	poolActions         map[string]int64
-	poolCancelPending   map[string]bool
-	poolCancelActive    map[string]bool
-	poolJobMeta         map[string]bool
-	jobDepsWaiting      map[string]struct{}
-	jobDepsDownstream   map[string]map[string]struct{}
-	budLimits           map[string]int64
-	budLimitRev         map[string]int64
-	budAccounts         map[string]*memBudgetAccount
-	leases              map[string]memLeaseEntry
-	outbox              []domain.Event
-	idem                map[string]memIdemEntry
-	jobAdm              map[string]map[string]int64
-	pruneDedupeErr      error
-	jobConcurrency      map[string]redisstore.JobConcurrencyState
-	jobConcQueued       map[string]struct{}
-	jobPRIdx            map[string]map[string]struct{}
-	jobDedupeIdx        map[string]map[string]struct{}
-	jobFilterIdx        map[string]map[string]struct{}
-	regStatusIdx        map[domain.RegistrationStatus]map[string]struct{}
-	regStatusBackfilled bool
-	approvalActiveIdx   map[string]map[string]struct{}
-	approvalConsumedIdx map[string]string
-	approvalBackfilled  bool
-	sysPoolIdx          map[string]map[string]struct{}
-	rulePoolIdx         map[string]map[string]struct{}
-	quotaTenantIdx      map[string]map[string]struct{}
-	prBarriers          map[string]memPullRequestAdmissionBarrier
-	prReports           map[string]memPullRequestCancellationReport
+	configRev              int64
+	configRevToken         string
+	poolSys                map[string]string
+	poolSysRev             map[string]int64
+	scheduleDueIdx         map[string]int64
+	scheduleWaitJobBySched map[string]string
+	scheduleWaitByJob      map[string]map[string]struct{}
+	poolSysEntity          map[string]domain.System
+	poolReserved           map[string]int64
+	poolSeq                map[string]int64
+	poolOffers             map[string]memPoolOffer
+	poolActions            map[string]int64
+	poolCancelPending      map[string]bool
+	poolCancelActive       map[string]bool
+	poolJobMeta            map[string]bool
+	jobDepsWaiting         map[string]struct{}
+	jobDepsDownstream      map[string]map[string]struct{}
+	budLimits              map[string]int64
+	budLimitRev            map[string]int64
+	budAccounts            map[string]*memBudgetAccount
+	leases                 map[string]memLeaseEntry
+	outbox                 []domain.Event
+	idem                   map[string]memIdemEntry
+	jobAdm                 map[string]map[string]int64
+	pruneDedupeErr         error
+	jobConcurrency         map[string]redisstore.JobConcurrencyState
+	jobConcQueued          map[string]struct{}
+	jobPRIdx               map[string]map[string]struct{}
+	jobDedupeIdx           map[string]map[string]struct{}
+	jobFilterIdx           map[string]map[string]struct{}
+	regStatusIdx           map[domain.RegistrationStatus]map[string]struct{}
+	regStatusBackfilled    bool
+	approvalActiveIdx      map[string]map[string]struct{}
+	approvalConsumedIdx    map[string]string
+	approvalBackfilled     bool
+	sysPoolIdx             map[string]map[string]struct{}
+	rulePoolIdx            map[string]map[string]struct{}
+	quotaTenantIdx         map[string]map[string]struct{}
+	prBarriers             map[string]memPullRequestAdmissionBarrier
+	prReports              map[string]memPullRequestCancellationReport
 	// jobConcurrencyActivated mirrors the durable cutover marker; the
 	// constructor enables it so existing dispatch tests keep exercising the
 	// activated path, and the cutover tests turn it off explicitly.
@@ -1598,6 +1600,127 @@ func (m *memStore) ListDueScheduleIDs(_ context.Context, now time.Time, limit in
 
 func (m *memStore) LoadSchedulesBatch(_ context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
 	return m.loadEntitiesBatch(domain.KindSchedule, ids)
+}
+
+func (m *memStore) LoadSourcesBatch(_ context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	return m.loadEntitiesBatch(domain.KindSource, ids)
+}
+
+func (m *memStore) ParkScheduleBufferedWait(_ context.Context, scheduleID, jobID string) error {
+	if scheduleID == "" || jobID == "" {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.scheduleWaitJobBySched == nil {
+		m.scheduleWaitJobBySched = make(map[string]string)
+	}
+	if m.scheduleWaitByJob == nil {
+		m.scheduleWaitByJob = make(map[string]map[string]struct{})
+	}
+	delete(m.scheduleDueIdx, scheduleID)
+	if prevJobID, ok := m.scheduleWaitJobBySched[scheduleID]; ok && prevJobID != jobID {
+		if set := m.scheduleWaitByJob[prevJobID]; set != nil {
+			delete(set, scheduleID)
+			if len(set) == 0 {
+				delete(m.scheduleWaitByJob, prevJobID)
+			}
+		}
+	}
+	m.scheduleWaitJobBySched[scheduleID] = jobID
+	if m.scheduleWaitByJob[jobID] == nil {
+		m.scheduleWaitByJob[jobID] = make(map[string]struct{})
+	}
+	m.scheduleWaitByJob[jobID][scheduleID] = struct{}{}
+	return nil
+}
+
+func (m *memStore) ClearScheduleBufferedWait(_ context.Context, scheduleID string) error {
+	if scheduleID == "" {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if prevJobID, ok := m.scheduleWaitJobBySched[scheduleID]; ok {
+		delete(m.scheduleWaitJobBySched, scheduleID)
+		if set := m.scheduleWaitByJob[prevJobID]; set != nil {
+			delete(set, scheduleID)
+			if len(set) == 0 {
+				delete(m.scheduleWaitByJob, prevJobID)
+			}
+		}
+	}
+	return nil
+}
+
+func (m *memStore) WakeSchedulesForJob(_ context.Context, jobID string) (int, error) {
+	if jobID == "" {
+		return 0, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	set := m.scheduleWaitByJob[jobID]
+	if len(set) == 0 {
+		return 0, nil
+	}
+	schedIDs := make([]string, 0, len(set))
+	for sid := range set {
+		schedIDs = append(schedIDs, sid)
+	}
+	slices.Sort(schedIDs)
+	delete(m.scheduleWaitByJob, jobID)
+	if m.scheduleDueIdx == nil {
+		m.scheduleDueIdx = make(map[string]int64)
+	}
+	woken := 0
+	bucket := m.entities[domain.KindSchedule]
+	for _, sid := range schedIDs {
+		rec, ok := bucket[sid]
+		if !ok {
+			if m.scheduleWaitJobBySched[sid] == jobID {
+				delete(m.scheduleWaitJobBySched, sid)
+			}
+			continue
+		}
+		var sched domain.Schedule
+		if err := json.Unmarshal(rec.payload, &sched); err != nil {
+			if m.scheduleWaitJobBySched[sid] == jobID {
+				delete(m.scheduleWaitJobBySched, sid)
+			}
+			continue
+		}
+		if !sched.Paused && sched.OverlapPolicy == domain.OverlapBufferOne && sched.BufferedScheduledAt != nil && sched.LastJobID != nil && *sched.LastJobID != "" && *sched.LastJobID != jobID {
+			continue
+		}
+		delete(m.scheduleWaitJobBySched, sid)
+		if !sched.Paused {
+			if dueAt := sched.DueAt(); dueAt != nil {
+				m.scheduleDueIdx[sid] = dueAt.UTC().UnixMilli()
+				woken++
+			}
+		}
+	}
+	return woken, nil
+}
+
+func (m *memStore) ScanBufferedWaitScheduleIDs(_ context.Context, cursor string, limit int) ([]string, string, error) {
+	if limit < 1 {
+		return nil, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := make([]string, 0, len(m.scheduleWaitJobBySched))
+	for sid := range m.scheduleWaitJobBySched {
+		if cursor == "" || sid > cursor {
+			ids = append(ids, sid)
+		}
+	}
+	slices.Sort(ids)
+	if len(ids) > limit {
+		page := ids[:limit]
+		return page, page[len(page)-1], nil
+	}
+	return ids, "", nil
 }
 
 func (m *memStore) PruneTenantQuotaIDs(_ context.Context, tenantID string, quotaIDs ...string) error {

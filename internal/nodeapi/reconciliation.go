@@ -209,6 +209,9 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 		return fmt.Errorf("nodeapi: decode canonical job %q: %w", att.JobID, err)
 	}
 	if done, err := reconcileTerminalCanonicalJob(job, att); done || err != nil {
+		if err == nil {
+			s.wakeBufferedSchedulesForJob(ctx, job.ID)
+		}
 		return err
 	}
 	expected := domain.JobState(att.State)
@@ -235,11 +238,26 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 	if _, err := saver.SaveJobAdmission(ctx, updated, revision, job.TenantID, oldAdmissionClass, nodeJobAdmissionClass(expected)); err != nil {
 		return fmt.Errorf("nodeapi: save canonical job %q: %w", job.ID, err)
 	}
+	s.wakeBufferedSchedulesForJob(ctx, job.ID)
 	return nil
 }
 
 type jobAdmissionSaver interface {
 	SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error)
+}
+
+type scheduleBufferedWaitWaker interface {
+	WakeSchedulesForJob(ctx context.Context, jobID string) (int, error)
+}
+
+func (s *Service) wakeBufferedSchedulesForJob(ctx context.Context, jobID string) {
+	waker, ok := s.deps.Entities.(scheduleBufferedWaitWaker)
+	if !ok {
+		return
+	}
+	if _, err := waker.WakeSchedulesForJob(ctx, jobID); err != nil && s.cfg.Logger != nil {
+		s.cfg.Logger.WarnContext(ctx, "nodeapi: wake buffered schedules deferred", "job_id", jobID, "error", err)
+	}
 }
 
 func nodeJobAdmissionClass(state domain.JobState) string {

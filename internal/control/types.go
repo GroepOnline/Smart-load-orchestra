@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -128,6 +129,10 @@ type Config struct {
 	// ScheduleBackfillMaxFires bounds the maximum number of scheduled fires a
 	// single BackfillSchedule request may enqueue. Zero uses defaultScheduleBackfillMaxFires.
 	ScheduleBackfillMaxFires int
+	// ScheduleBufferedWaitSweepInterval bounds how frequently RunScheduleTick
+	// runs a bounded reconciliation sweep over parked BUFFER_ONE schedules.
+	// Zero uses defaultScheduleBufferedWaitSweepInterval.
+	ScheduleBufferedWaitSweepInterval time.Duration
 }
 
 func (c Config) validateDurableTunables() error {
@@ -145,6 +150,9 @@ func (c Config) validateDurableTunables() error {
 	}
 	if c.ScheduleBackfillMaxFires < 0 {
 		return errors.New("control: ScheduleBackfillMaxFires must be >= 0")
+	}
+	if c.ScheduleBufferedWaitSweepInterval < 0 {
+		return errors.New("control: ScheduleBufferedWaitSweepInterval must be >= 0")
 	}
 	return nil
 }
@@ -251,6 +259,7 @@ type AuxStore interface {
 	ListJobFilterIDs(ctx context.Context, idx redisstore.JobFilterIndex, cursor string, limit int) ([]string, string, error)
 	JobFilterIndexCardinalities(ctx context.Context, indexes []redisstore.JobFilterIndex) ([]int64, error)
 	LoadJobsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	LoadSourcesBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 	PruneJobFilterIDs(ctx context.Context, idx redisstore.JobFilterIndex, jobIDs ...string) error
 	RegisterJobDependencies(ctx context.Context, jobID string, upstreamJobIDs []string) error
 	PruneWaitingDependentJob(ctx context.Context, jobID string, upstreamJobIDs []string, force bool) (bool, error)
@@ -282,6 +291,10 @@ type AuxStore interface {
 	SyncScheduleDueIndex(ctx context.Context, id string, dueAt *time.Time, paused bool) error
 	ListDueScheduleIDs(ctx context.Context, now time.Time, limit int) ([]string, error)
 	LoadSchedulesBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	ParkScheduleBufferedWait(ctx context.Context, scheduleID, jobID string) error
+	ClearScheduleBufferedWait(ctx context.Context, scheduleID string) error
+	WakeSchedulesForJob(ctx context.Context, jobID string) (int, error)
+	ScanBufferedWaitScheduleIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;
@@ -376,6 +389,9 @@ type Service struct {
 	deps                    Dependencies
 	scheduler               ilb.Scheduler
 	approvalIndexBackfilled atomic.Bool
+	bufferedWaitSweepMu     sync.Mutex
+	bufferedWaitSweepCursor string
+	bufferedWaitLastSweep   time.Time
 }
 
 // NewService validates cfg and deps and constructs a ready Control Plane Service.
