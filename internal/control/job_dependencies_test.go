@@ -372,3 +372,95 @@ func TestJobDependenciesImmediateDispatchAndIdempotentRecovery(t *testing.T) {
 		t.Fatalf("expected not found, got %v", err)
 	}
 }
+
+func TestJobDependenciesMultiHopCycleAndCancelPropagationRegression(t *testing.T) {
+	ctx := context.Background()
+	h, poolID, sourceID, profileID := setupJobDepsHarness(t)
+
+	// Multi-hop 3-node cycle: seed A -> B and B -> C, then submit C -> A (must return 422).
+	idA := "job_01J00000000000000000000061"
+	idB := "job_01J00000000000000000000062"
+	idC := "job_01J00000000000000000000063"
+	seedRawJob := func(id, depID, key string) {
+		t.Helper()
+		j := makeDepJob(poolID, sourceID, profileID, "t1", key, []domain.JobDependency{{JobID: depID}})
+		j.ID = id
+		j.SchemaVersion = domain.SchemaV1
+		j.Revision = 1
+		j.CreatedAt = h.clock.Now().UTC()
+		j.UpdatedAt = h.clock.Now().UTC()
+		raw, err := json.Marshal(j)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", id, err)
+		}
+		if err := h.store.Create(ctx, domain.KindJob, raw); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+	seedRawJob(idA, idB, "cyc3-a")
+	seedRawJob(idB, idC, "cyc3-b")
+	jobC := makeDepJob(poolID, sourceID, profileID, "t1", "cyc3-c", []domain.JobDependency{{JobID: idA}})
+	jobC.ID = idC
+	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-cyc3", TenantID: "t1"}, jobC)
+	requireControlError422(t, err, "3-node dependency cycle")
+
+	// Upstream cancellation propagation + diamond partial failure + allow_failure on cancelled upstream.
+	root, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-croot", TenantID: "t1"},
+		makeDepJob(poolID, sourceID, profileID, "t1", "croot", nil))
+	if err != nil {
+		t.Fatalf("create root: %v", err)
+	}
+	left, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-cleft", TenantID: "t1"},
+		makeDepJob(poolID, sourceID, profileID, "t1", "cleft", []domain.JobDependency{{JobID: root.ID}}))
+	if err != nil {
+		t.Fatalf("create left: %v", err)
+	}
+	right, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-cright", TenantID: "t1"},
+		makeDepJob(poolID, sourceID, profileID, "t1", "cright", nil))
+	if err != nil {
+		t.Fatalf("create right: %v", err)
+	}
+	join, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-cjoin", TenantID: "t1"},
+		makeDepJob(poolID, sourceID, profileID, "t1", "cjoin", []domain.JobDependency{
+			{JobID: left.ID},
+			{JobID: right.ID},
+		}))
+	if err != nil {
+		t.Fatalf("create join: %v", err)
+	}
+	optChild, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-copt", TenantID: "t1"},
+		makeDepJob(poolID, sourceID, profileID, "t1", "copt", []domain.JobDependency{
+			{JobID: root.ID, AllowFailure: true},
+		}))
+	if err != nil {
+		t.Fatalf("create optChild: %v", err)
+	}
+
+	// Cancel root -> left & join cancel via multi-hop propagation (even while right is still queued);
+	// optChild dispatches because allow_failure=true permits cancelled upstream.
+	transitionJobState(t, h, root.ID, domain.JobCancelled)
+	n, err := h.svc.ReconcileJobDependencies(ctx, 10)
+	if err != nil || n != 3 {
+		t.Fatalf("reconcile cancel propagation = (%d, %v), want (3, nil)", n, err)
+	}
+	for _, id := range []string{left.ID, join.ID} {
+		got, _, err := h.svc.GetJob(ctx, id)
+		if err != nil || got.State != domain.JobCancelled {
+			t.Fatalf("job %s state=%q err=%v, want cancelled", id, got.State, err)
+		}
+		requireDispatchTraceMissing(t, h, id)
+	}
+	requireDispatchTraceExists(t, h, optChild.ID)
+
+	foundCancelPayload := false
+	for _, ev := range h.store.outbox {
+		if ev.Type == "job.dependency_failed" && ev.Data["job_id"] == left.ID {
+			if ev.Data["upstream_job_id"] == root.ID && ev.Data["upstream_state"] == string(domain.JobCancelled) {
+				foundCancelPayload = true
+			}
+		}
+	}
+	if !foundCancelPayload {
+		t.Fatalf("missing job.dependency_failed payload for cancelled upstream %s -> %s", root.ID, left.ID)
+	}
+}

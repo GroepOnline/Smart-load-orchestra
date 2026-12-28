@@ -11,16 +11,31 @@ import (
 )
 
 func TestJobDependencyKeysShareJobSlot(t *testing.T) {
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
 	entKey, err := EntitySlotKey(domain.KindJob, "job_01J00000000000000000000001")
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitKey := JobDepsWaitingIndexKey()
-	downKey, err := JobDepsDownstreamKey("job_01J00000000000000000000001")
+	downKey1, err := JobDepsDownstreamKey("job_01J00000000000000000000001")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{entKey, waitKey, downKey} {
+	downKey2, err := JobDepsDownstreamKey("job_01J00000000000000000000002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allKeys := []string{idxKey, entKey, waitKey, downKey1, downKey2}
+	if err := AssertSameSlot(allKeys); err != nil {
+		t.Fatalf("job dependency keys must share one Valkey hash slot: %v", err)
+	}
+	for _, k := range allKeys {
+		if HashTag(k) != "tenant:ctl-job" {
+			t.Fatalf("key %q hash tag = %q, want tenant:ctl-job", k, HashTag(k))
+		}
 		if !strings.HasPrefix(k, "{tenant:ctl-job}:") {
 			t.Fatalf("key %q does not share {tenant:ctl-job} hash tag", k)
 		}
