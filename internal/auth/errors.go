@@ -30,6 +30,10 @@ var (
 	ErrInvalidDPoPProof = errors.New("auth: invalid DPoP proof")
 	// ErrDPoPProofReplayed indicates the DPoP proof jti was already used within the replay window.
 	ErrDPoPProofReplayed = errors.New("auth: DPoP proof replayed")
+	// ErrDPoPReplayUnavailable indicates the distributed DPoP replay store is unreachable or timed out.
+	ErrDPoPReplayUnavailable = errors.New("auth: DPoP replay store unavailable")
+	// ErrDPoPReplayCapacityExceeded indicates a bounded local DPoP replay store is full with unexpired entries.
+	ErrDPoPReplayCapacityExceeded = errors.New("auth: DPoP replay store capacity exceeded")
 	// ErrDPoPBindingMismatch indicates the DPoP proof key thumbprint does not match the token cnf.jkt binding.
 	ErrDPoPBindingMismatch = errors.New("auth: DPoP key binding mismatch")
 	// ErrDPoPRequired indicates a cnf.jkt-bound token was presented without the DPoP scheme.
@@ -59,7 +63,9 @@ func StatusCode(err error) int {
 	switch {
 	case errors.Is(err, ErrSubjectMismatch), errors.Is(err, ErrSecretBindingDenied):
 		return http.StatusForbidden
-	case errors.Is(err, ErrJWKSUnavailable), errors.Is(err, ErrIntrospectionUnavailable):
+	case errors.Is(err, ErrDPoPReplayCapacityExceeded):
+		return http.StatusTooManyRequests
+	case errors.Is(err, ErrJWKSUnavailable), errors.Is(err, ErrIntrospectionUnavailable), errors.Is(err, ErrDPoPReplayUnavailable):
 		return http.StatusServiceUnavailable
 	default:
 		return http.StatusUnauthorized
@@ -81,6 +87,8 @@ var problemCodeMappings = []struct {
 	{ErrDuplicateDPoPProof, "duplicate_dpop_proof"},
 	{ErrInvalidDPoPProof, "invalid_dpop_proof"},
 	{ErrDPoPProofReplayed, "dpop_proof_replayed"},
+	{ErrDPoPReplayUnavailable, "dpop_replay_unavailable"},
+	{ErrDPoPReplayCapacityExceeded, "dpop_replay_capacity_exceeded"},
 	{ErrDPoPBindingMismatch, "dpop_binding_mismatch"},
 	{ErrDPoPRequired, "dpop_required"},
 	{ErrDPoPUnboundToken, "dpop_unbound_token"},

@@ -4,12 +4,24 @@
     {
       "name": "acl_control",
       "key_patterns": "\"%RW~{cfg}:*\" \"%RW~{tenant:*\" \"%RW~{pool:*\" \"%RW~{bud:*\" \"%RW~{ev:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+get\" \"+getdel\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hgetall\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+hkeys\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+scan\""
+      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+get\" \"+getdel\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hgetall\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+hkeys\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+scan\"",
+      "selectors": [
+        {
+          "key_patterns": "\"%RW~{dpop:control:*}:*\"",
+          "commands": "\"+set\""
+        }
+      ]
     },
     {
       "name": "acl_exec",
       "key_patterns": "\"%R~{cfg}:*\" \"%RW~{pool:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\""
+      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\"",
+      "selectors": [
+        {
+          "key_patterns": "\"%RW~{dpop:node:*}:*\"",
+          "commands": "\"+set\""
+        }
+      ]
     },
     {
       "name": "acl_telemetry",
@@ -35,6 +47,10 @@
         {
           "key_patterns": "\"%RW~{tenant:ctl-event}:*\"",
           "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+exists\" \"+del\" \"+get\" \"+hget\" \"+hset\" \"+hmget\" \"+hdel\" \"+hincrby\" \"+zadd\" \"+zrem\" \"+zrange\" \"+pexpire\""
+        },
+        {
+          "key_patterns": "\"%RW~{dpop:telemetry:*}:*\"",
+          "commands": "\"+set\""
         }
       ]
     },

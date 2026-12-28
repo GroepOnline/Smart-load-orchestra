@@ -166,15 +166,15 @@ func TestServerPlaneAuthenticatorsEnforceDPoP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replayCache, err := dpopReplayCacheFromConfig(cfg)
+	replayStore, err := dpopReplayStoreFromConfig(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctrlAuth, err := controlAuthenticator(cfg, nil, replayCache)
+	ctrlAuth, err := controlAuthenticator(cfg, nil, dpopReplayOptions{plane: "control", store: replayStore})
 	if err != nil {
 		t.Fatalf("controlAuthenticator: %v", err)
 	}
-	nodeAuth, err := nodePlaneAuthenticator(cfg, validTestContract(), nil, replayCache)
+	nodeAuth, err := nodePlaneAuthenticator(cfg, validTestContract(), nil, dpopReplayOptions{plane: "node", store: replayStore})
 	if err != nil {
 		t.Fatalf("nodePlaneAuthenticator: %v", err)
 	}

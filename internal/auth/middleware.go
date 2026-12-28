@@ -196,7 +196,8 @@ func writeProblem(w http.ResponseWriter, err error) {
 		ErrMissingToken, ErrMalformedToken, ErrTokenExpired,
 		ErrTokenTTLExceeded, ErrSubjectMismatch, ErrTokenInactive,
 		ErrTokenRevoked, ErrMissingDPoPProof, ErrDuplicateDPoPProof,
-		ErrInvalidDPoPProof, ErrDPoPProofReplayed, ErrDPoPBindingMismatch,
+		ErrInvalidDPoPProof, ErrDPoPProofReplayed, ErrDPoPReplayUnavailable,
+		ErrDPoPReplayCapacityExceeded, ErrDPoPBindingMismatch,
 		ErrDPoPRequired, ErrDPoPUnboundToken,
 		ErrJWKSUnavailable, ErrIntrospectionUnavailable, ErrToken,
 	} {
@@ -204,6 +205,9 @@ func writeProblem(w http.ResponseWriter, err error) {
 			detail = sentinel.Error()
 			break
 		}
+	}
+	if errors.Is(err, ErrDPoPReplayUnavailable) || errors.Is(err, ErrDPoPReplayCapacityExceeded) {
+		w.Header().Set("Retry-After", "1")
 	}
 	if status == http.StatusUnauthorized {
 		for _, challenge := range WWWAuthenticateChallenges(err) {
