@@ -18,16 +18,16 @@ func (c *fakeClock) Now() time.Time          { return c.now }
 func (c *fakeClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
 
 type stubRunner struct {
-	leaseHolder   string
-	leaseID       string
-	leaseRev      int64
-	leaseExp      time.Time
-	clock         *fakeClock
-	ticks         []string
-	tickHandler   func(ctx context.Context, batch int) (controlsvc.ScheduleTickReport, error)
-	renewErr      error
-	releaseCalls  int
-	acquireCalls  int
+	leaseHolder  string
+	leaseID      string
+	leaseRev     int64
+	leaseExp     time.Time
+	clock        *fakeClock
+	ticks        []string
+	tickHandler  func(ctx context.Context, batch int) (controlsvc.ScheduleTickReport, error)
+	renewErr     error
+	releaseCalls int
+	acquireCalls int
 }
 
 func (r *stubRunner) AcquireWorkerLease(_ context.Context, key, holderID string, ttlMS int64) (domain.ExclusiveLease, int64, error) {

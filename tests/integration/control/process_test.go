@@ -4,6 +4,7 @@ package control
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -81,8 +82,9 @@ func TestControlProcessStartupMigratesLegacyConcurrencyAndServes(t *testing.T) {
 	if err != nil || state.Holder != jobID || len(state.Pending) != 0 {
 		t.Fatalf("migrated exact occupancy=%+v err=%v, want holder %s", state, err, jobID)
 	}
-	if !strings.Contains(string(body), `"schema_count":21`) {
-		t.Fatalf("capabilities body=%s, want control schema evidence", body)
+	wantSchemaCount := len(domain.EntityKinds())
+	if !strings.Contains(string(body), fmt.Sprintf(`"schema_count":%d`, wantSchemaCount)) {
+		t.Fatalf("capabilities body=%s, want control schema evidence (schema_count=%d)", body, wantSchemaCount)
 	}
 }
 
@@ -105,8 +107,9 @@ func TestControlProcessLocalJWKS(t *testing.T) {
 	if err := json.Unmarshal(body, &caps); err != nil {
 		t.Fatalf("decode capabilities: %v", err)
 	}
-	if caps.SchemaCount != 21 {
-		t.Fatalf("schema_count = %d, want 21", caps.SchemaCount)
+	wantSchemaCount := len(domain.EntityKinds())
+	if caps.SchemaCount != wantSchemaCount {
+		t.Fatalf("schema_count = %d, want %d", caps.SchemaCount, wantSchemaCount)
 	}
 	if len(caps.Planes) != 1 || caps.Planes[0] != "control" {
 		t.Fatalf("planes = %v, want exactly [control]", caps.Planes)

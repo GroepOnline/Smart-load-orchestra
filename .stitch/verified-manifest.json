@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "014df7846af9f8f2133deac8b9d217382fc781af",
   "base_tree_sha": "9ca7af007e0e3df14d2dd70410291f309fc3cf7e",
-  "diff_digest_sha256": "13df244d0c866aa5c6ab7982324f84db2d77096df93cb83da77a738d43361c0b",
+  "diff_digest_sha256": "fcd9fa9f9115ad9788e7039c17090e4c983d293d19dfc49bf62526041a9c4071",
   "checks": [
     "verify-gate"
   ],
@@ -120,7 +120,7 @@
     {
       "path": "internal/control/scheduler/worker_test.go",
       "status": "A",
-      "sha256": "79930dc0adc91d81145b9951600d1b69902ad585647ad7493f233bf7def26859"
+      "sha256": "9f74c7a7956cfb71c7a35d9c5286fa798614e17c15d2581c7ef88b32191a0621"
     },
     {
       "path": "internal/control/scheduler_tick.go",
@@ -240,7 +240,7 @@
     {
       "path": "tests/integration/control/process_test.go",
       "status": "M",
-      "sha256": "d32c080df0add0c53feb4030046e2e3b1634e235008cc177bb5aff5b930b759a"
+      "sha256": "6f75f780479f3d77bb1eb9cfe000595c69c216f5f2689696c01deeab2848f31d"
     },
     {
       "path": "tools/internal/codegen/crud_adapters.go",
