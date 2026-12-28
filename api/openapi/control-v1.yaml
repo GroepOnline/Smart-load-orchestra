@@ -2571,6 +2571,502 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/schedules:
+    get:
+      operationId: ListSchedule
+      summary: List Schedule
+      description: List Schedule.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Schedule'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateSchedule
+      summary: Create Schedule
+      description: Create Schedule.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        description: Request payload for CreateSchedule.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Schedule'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/schedules/{id}:
+    get:
+      operationId: GetSchedule
+      summary: Get Schedule
+      description: Get Schedule.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutSchedule
+      summary: Put Schedule
+      description: Put Schedule.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        description: Request payload for PutSchedule.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Schedule'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteSchedule
+      summary: Delete Schedule
+      description: Delete Schedule.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/schedules/{id}/pause:
+    post:
+      operationId: PauseSchedule
+      summary: Pause Schedule
+      description: Pause a Schedule under If-Match and Idempotency-Key and remove it from the due index.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/schedules/{id}/resume:
+    post:
+      operationId: ResumeSchedule
+      summary: Resume Schedule
+      description: Resume a paused Schedule under If-Match and Idempotency-Key and re-index its next fire instant.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/schedules/{id}/trigger:
+    post:
+      operationId: TriggerSchedule
+      summary: Trigger Schedule
+      description: Immediately trigger one execution of a Schedule under If-Match and Idempotency-Key.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '201':
+          description: Trigger evaluated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleTriggerResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/schedules/{id}/backfill:
+    post:
+      operationId: BackfillSchedule
+      summary: Backfill Schedule
+      description: Replay a bounded historical time window for a Schedule under If-Match and Idempotency-Key.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        description: Bounded historical replay window.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleBackfillRequest'
+      responses:
+        '200':
+          description: Backfill completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleBackfillResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/budgets:
     get:
       operationId: ListBudget
@@ -8270,6 +8766,236 @@ components:
         - status_code
         - latency_ms
         - retryable
+      additionalProperties: false
+    Schedule:
+      description: Native recurring job schedule with 5-field cron expression, IANA timezone, and overlap policy.
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^sch_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          type: string
+          const: '1.0'
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        cron_expression:
+          type: string
+          minLength: 1
+          maxLength: 128
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 128
+        job_template:
+          type: object
+          properties:
+            tenant_id:
+              type: string
+              minLength: 1
+            pool_id:
+              type: string
+              minLength: 1
+              pattern: ^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            source_id:
+              type: string
+              minLength: 1
+              pattern: ^src_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            profile_id:
+              type: string
+              minLength: 1
+              pattern: ^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            priority:
+              type: integer
+              minimum: 0
+            trust_tier:
+              type: string
+              minLength: 1
+            handoff_mode:
+              type: string
+              enum:
+                - jit_ephemeral
+                - external-ci
+                - http-burst
+                - cd
+            estimated_units:
+              type: integer
+              minimum: 1
+            resources_override:
+              type: object
+              properties:
+                cpu_millis:
+                  type: integer
+                  minimum: 1
+                memory_bytes:
+                  type: integer
+                  minimum: 1
+                disk_bytes:
+                  type: integer
+                  minimum: 1
+              required:
+                - cpu_millis
+                - memory_bytes
+              additionalProperties: false
+            budget_id:
+              type: string
+              minLength: 1
+              pattern: ^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+          required:
+            - tenant_id
+            - pool_id
+            - source_id
+            - profile_id
+            - priority
+            - trust_tier
+            - handoff_mode
+            - estimated_units
+          additionalProperties: false
+        paused:
+          type: boolean
+        overlap_policy:
+          type: string
+          enum:
+            - SKIP
+            - ALLOW
+            - CANCEL_OTHER
+            - BUFFER_ONE
+        catchup_window_sec:
+          type: integer
+          minimum: 0
+        next_run_at:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: Z$
+            - type: 'null'
+        last_run_at:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: Z$
+            - type: 'null'
+        last_job_id:
+          anyOf:
+            - type: string
+              pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        buffered_scheduled_at:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: Z$
+            - type: 'null'
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - cron_expression
+        - timezone
+        - job_template
+        - paused
+        - overlap_policy
+        - catchup_window_sec
+      additionalProperties: false
+    ScheduleTriggerResponse:
+      description: Synchronous outcome of TriggerSchedule.
+      type: object
+      properties:
+        schedule_id:
+          type: string
+          minLength: 1
+        outcome:
+          type: string
+          enum:
+            - admitted
+            - skipped
+            - buffered
+        scheduled_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        job_id:
+          type: string
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+      required:
+        - schedule_id
+        - outcome
+        - scheduled_at
+      additionalProperties: false
+    ScheduleBackfillRequest:
+      description: Bounded historical time range for BackfillSchedule.
+      type: object
+      properties:
+        start_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        end_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        overlap_policy:
+          type: string
+          enum:
+            - SKIP
+            - ALLOW
+            - CANCEL_OTHER
+            - BUFFER_ONE
+      required:
+        - start_at
+        - end_at
+      additionalProperties: false
+    ScheduleBackfillResponse:
+      description: Summary of a bounded BackfillSchedule execution.
+      type: object
+      properties:
+        schedule_id:
+          type: string
+          minLength: 1
+        start_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        end_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        fired_count:
+          type: integer
+          minimum: 0
+        skipped_count:
+          type: integer
+          minimum: 0
+        job_ids:
+          type: array
+          items:
+            type: string
+            pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+      required:
+        - schedule_id
+        - start_at
+        - end_at
+        - fired_count
+        - skipped_count
+        - job_ids
       additionalProperties: false
   responses:
     BadRequest:

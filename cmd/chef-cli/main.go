@@ -57,6 +57,7 @@ var commands = map[string]commandFunc{
 	"health":              fixedGetCmd("/healthz"),
 	"ready":               fixedGetCmd("/readyz"),
 	"job":                 jobCmd,
+	"schedule":            scheduleCmd,
 	"attempt":             telemetryIDGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
 	"system":              systemCmd,
 	"enrollment":          enrollmentCmd,
@@ -147,6 +148,7 @@ Commands:
   health       Read GET /healthz
   ready        Read GET /readyz
   job          List, inspect, list attempts for, cancel, or retry control-plane jobs
+  schedule     List, inspect, create, pause, resume, trigger, backfill, or delete schedules
   attempt      Inspect one live runtime attempt
   system       Inspect, list, pause, resume, drain, approve, reject, or test a system
   enrollment   List, inspect, approve (with optional --preflight), or reject node enrollments

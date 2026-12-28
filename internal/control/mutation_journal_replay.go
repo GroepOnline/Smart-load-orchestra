@@ -21,6 +21,8 @@ var (
 	tenantQuotaPutProjection    = projectionKey{op: "put", kind: domain.KindTenantQuota}
 	tenantQuotaDeleteProjection = projectionKey{op: "delete", kind: domain.KindTenantQuota}
 	jobPutProjection            = projectionKey{op: "put", kind: domain.KindJob}
+	schedulePutProjection       = projectionKey{op: "put", kind: domain.KindSchedule}
+	scheduleDeleteProjection    = projectionKey{op: "delete", kind: domain.KindSchedule}
 )
 
 // projectionKey identifies the post-commit effect one journal entry records.
@@ -72,6 +74,12 @@ func projectionPayloadDecodable(journal entityMutationJournal) bool {
 	case jobPutProjection:
 		var next domain.Job
 		return json.Unmarshal(journal.ResponsePayload, &next) == nil
+	case schedulePutProjection:
+		var next domain.Schedule
+		return json.Unmarshal(journal.ResponsePayload, &next) == nil
+	case scheduleDeleteProjection:
+		var prev domain.Schedule
+		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
 	default:
 		return false
 	}
@@ -92,6 +100,8 @@ var mutationJournalProjections = map[projectionKey]bool{
 	tenantQuotaPutProjection:    true,
 	tenantQuotaDeleteProjection: true,
 	jobPutProjection:            true,
+	schedulePutProjection:       true,
+	scheduleDeleteProjection:    true,
 }
 
 // requireJournalableMutation fails closed for a kind+op that has no written
@@ -145,23 +155,17 @@ func replayMutationProjection(ctx context.Context, s *Service, journal entityMut
 	case systemPutProjection:
 		return replaySystemPutProjection(ctx, s, journal, current)
 	case systemDeleteProjection:
-		var prev domain.System
-		if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
-			return fmt.Errorf("control: decode journaled deleted system %q: %w", journal.EntityID, err)
-		}
-		return s.syncDeletedSystemProjection(ctx, prev)
+		return replayJSONProjection(journal.PreviousPayload, "deleted system", journal.EntityID, func(prev domain.System) error {
+			return s.syncDeletedSystemProjection(ctx, prev)
+		})
 	case budgetPutProjection:
-		var next domain.Budget
-		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
-			return fmt.Errorf("control: decode journaled budget %q: %w", journal.EntityID, err)
-		}
-		return s.syncBudgetProjection(ctx, next)
+		return replayJSONProjection(journal.ResponsePayload, "budget", journal.EntityID, func(next domain.Budget) error {
+			return s.syncBudgetProjection(ctx, next)
+		})
 	case leaseDeleteProjection:
-		var prev domain.ExclusiveLease
-		if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
-			return fmt.Errorf("control: decode journaled lease %q: %w", journal.EntityID, err)
-		}
-		return s.releaseLeaseProjection(ctx, prev)
+		return replayJSONProjection(journal.PreviousPayload, "lease", journal.EntityID, func(prev domain.ExclusiveLease) error {
+			return s.releaseLeaseProjection(ctx, prev)
+		})
 	case rulePutProjection:
 		return s.replayRulePutJournal(ctx, journal, current)
 	case ruleDeleteProjection:
@@ -171,14 +175,26 @@ func replayMutationProjection(ctx context.Context, s *Service, journal entityMut
 	case tenantQuotaDeleteProjection:
 		return s.replayTenantQuotaDeleteJournal(ctx, journal)
 	case jobPutProjection:
-		var next domain.Job
-		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
-			return fmt.Errorf("control: decode journaled job %q: %w", journal.EntityID, err)
-		}
-		return s.syncCancelledJobProjection(ctx, next)
+		return replayJSONProjection(journal.ResponsePayload, "job", journal.EntityID, func(next domain.Job) error {
+			return s.syncCancelledJobProjection(ctx, next)
+		})
+	case schedulePutProjection:
+		return replayJSONProjection(journal.ResponsePayload, "schedule", journal.EntityID, func(next domain.Schedule) error {
+			return s.syncScheduleDueProjection(ctx, next)
+		})
+	case scheduleDeleteProjection:
+		return translateError(s.deps.Aux.SyncScheduleDueIndex(ctx, journal.EntityID, nil, true))
 	default:
 		return fmt.Errorf("control: %s %s journal has no replay path", journal.Op, journal.Kind)
 	}
+}
+
+func replayJSONProjection[T any](payload json.RawMessage, label, entityID string, apply func(T) error) error {
+	var v T
+	if err := json.Unmarshal(payload, &v); err != nil {
+		return fmt.Errorf("control: decode journaled %s %q: %w", label, entityID, err)
+	}
+	return apply(v)
 }
 
 func replaySystemPutProjection(ctx context.Context, s *Service, journal entityMutationJournal, current bool) error {

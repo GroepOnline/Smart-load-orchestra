@@ -29,6 +29,7 @@ var bundleValidators = map[domain.EntityKind]func(domain.EntityKind, string, jso
 	domain.KindApproval:           simpleBundleValidator[domain.Approval],
 	domain.KindExclusiveLease:     simpleBundleValidator[domain.ExclusiveLease],
 	domain.KindWebhookDestination: simpleBundleValidator[domain.WebhookDestination],
+	domain.KindSchedule:           simpleBundleValidator[domain.Schedule],
 	domain.KindSystem: func(kind domain.EntityKind, id string, raw json.RawMessage) (validatedBundleItem, error) {
 		v, err := decodeValidated[domain.System](raw)
 		return validatedBundleItem{kind: kind, id: id, raw: raw, poolSys: v}, err

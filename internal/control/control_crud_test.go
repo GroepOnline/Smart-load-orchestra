@@ -54,7 +54,7 @@ func TestIdentityCapabilitiesAndPolicy(t *testing.T) {
 	}
 
 	caps := h.svc.GetCapabilities(ctx)
-	if caps.SchemaCount != 20 || len(caps.Planes) != 1 || caps.Planes[0] != domain.Control {
+	if caps.SchemaCount != 21 || len(caps.Planes) != 1 || caps.Planes[0] != domain.Control {
 		t.Fatalf("GetCapabilities=%+v", caps)
 	}
 

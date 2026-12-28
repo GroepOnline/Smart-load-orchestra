@@ -1011,6 +1011,144 @@ func TestRuleTransportCRUDMapping(t *testing.T) {
 	}
 }
 
+type stubScheduleService struct {
+	page       controlsvc.ListPage[domain.Schedule]
+	item       domain.Schedule
+	rev        int64
+	err        error
+	lastOpts   controlsvc.MutateOptions
+	lastID     string
+	lastCursor string
+	lastLimit  int
+}
+
+func (s *stubScheduleService) ListSchedules(_ context.Context, cursor string, limit int) (controlsvc.ListPage[domain.Schedule], error) {
+	s.lastCursor = cursor
+	s.lastLimit = limit
+	return s.page, s.err
+}
+func (s *stubScheduleService) CreateSchedule(_ context.Context, opts controlsvc.MutateOptions, item domain.Schedule) (domain.Schedule, int64, error) {
+	s.lastOpts = opts
+	return s.item, s.rev, s.err
+}
+func (s *stubScheduleService) GetSchedule(_ context.Context, id string) (domain.Schedule, int64, error) {
+	s.lastID = id
+	return s.item, s.rev, s.err
+}
+func (s *stubScheduleService) PutSchedule(_ context.Context, id string, opts controlsvc.MutateOptions, item domain.Schedule) (domain.Schedule, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.item, s.rev, s.err
+}
+func (s *stubScheduleService) DeleteSchedule(_ context.Context, id string, opts controlsvc.MutateOptions) error {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.err
+}
+
+func (s *stubScheduleService) PauseSchedule(_ context.Context, id string, opts controlsvc.MutateOptions) (domain.Schedule, int64, error) {
+	s.lastID, s.lastOpts = id, opts
+	return s.item, s.rev, s.err
+}
+func (s *stubScheduleService) ResumeSchedule(_ context.Context, id string, opts controlsvc.MutateOptions) (domain.Schedule, int64, error) {
+	s.lastID, s.lastOpts = id, opts
+	return s.item, s.rev, s.err
+}
+func (s *stubScheduleService) TriggerSchedule(_ context.Context, id string, opts controlsvc.MutateOptions) (controlsvc.ScheduleTriggerResult, error) {
+	s.lastID, s.lastOpts = id, opts
+	return controlsvc.ScheduleTriggerResult{}, s.err
+}
+func (s *stubScheduleService) BackfillSchedule(_ context.Context, id string, opts controlsvc.MutateOptions, _ controlsvc.ScheduleBackfillRequest) (controlsvc.ScheduleBackfillResult, error) {
+	s.lastID, s.lastOpts = id, opts
+	return controlsvc.ScheduleBackfillResult{}, s.err
+}
+
+func TestScheduleTransportCRUDMapping(t *testing.T) {
+	stub := &stubScheduleService{
+		page: controlsvc.ListPage[domain.Schedule]{Items: []domain.Schedule{{}}, NextCursor: "next"},
+		rev:  1,
+	}
+	adapter := NewScheduleTransport(stub, 20)
+	ctx := context.Background()
+	cursor := "cursor"
+	dry := true
+
+	listRes, err := adapter.ListSchedule(ctx, ListScheduleRequestObject{Params: ListScheduleParams{Cursor: &cursor}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, ok := listRes.(ListSchedule200JSONResponse)
+	if !ok {
+		t.Fatalf("list response type=%T", listRes)
+	}
+	if len(list.Items) != 1 || list.NextCursor == nil || *list.NextCursor != "next" {
+		t.Fatalf("list response=%+v", list)
+	}
+	if stub.lastCursor != "cursor" || stub.lastLimit != 20 {
+		t.Fatalf("list cursor/limit=%q/%d", stub.lastCursor, stub.lastLimit)
+	}
+
+	body := Schedule{}
+	createRes, err := adapter.CreateSchedule(ctx, CreateScheduleRequestObject{
+		Params: CreateScheduleParams{IdempotencyKey: "idem-schedule", DryRun: &dry},
+		Body:   &body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, ok := createRes.(CreateSchedule201JSONResponse)
+	if !ok {
+		t.Fatalf("create response type=%T", createRes)
+	}
+	if stub.lastOpts.IdempotencyKey != "idem-schedule" || !stub.lastOpts.DryRun {
+		t.Fatalf("create opts=%+v", stub.lastOpts)
+	}
+
+	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
+		t.Fatalf("create etag=%v", created.Headers.ETag)
+	}
+
+	getRes, err := adapter.GetSchedule(ctx, GetScheduleRequestObject{Id: "id-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := getRes.(GetSchedule200JSONResponse); !ok {
+		t.Fatalf("get response type=%T", getRes)
+	}
+	if stub.lastID != "id-1" {
+		t.Fatalf("get id=%q", stub.lastID)
+	}
+
+	putRes, err := adapter.PutSchedule(ctx, PutScheduleRequestObject{
+		Id:     "id-2",
+		Params: PutScheduleParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Body:   &body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := putRes.(PutSchedule200JSONResponse); !ok {
+		t.Fatalf("put response type=%T", putRes)
+	}
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+		t.Fatalf("put opts=%+v", stub.lastOpts)
+	}
+
+	deleteRes, err := adapter.DeleteSchedule(ctx, DeleteScheduleRequestObject{
+		Id:     "id-3",
+		Params: DeleteScheduleParams{IfMatch: `"rev-1"`},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := deleteRes.(DeleteSchedule204Response); !ok {
+		t.Fatalf("delete response type=%T", deleteRes)
+	}
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
+	}
+}
+
 type stubSecretRefService struct {
 	page       controlsvc.ListPage[domain.SecretRef]
 	item       domain.SecretRef

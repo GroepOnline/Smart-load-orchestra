@@ -30,6 +30,9 @@ type planeHandlers struct {
 	controlMigration            *legacyWorkflowConcurrencyMigration
 	controlMaintenanceInterval  time.Duration
 	controlMaintenanceBatchSize int
+	scheduleTickInterval        time.Duration
+	scheduleTickBatchSize       int
+	scheduleLeaseWindow         time.Duration
 	controlMaxPageLimit         int
 	nodeService                 *nodeapi.Service
 	nodeReaperInterval          time.Duration

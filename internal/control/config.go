@@ -20,6 +20,7 @@ var exportOrder = []domain.EntityKind{
 	domain.KindSecretRef,
 	domain.KindSource,
 	domain.KindRule,
+	domain.KindSchedule,
 	domain.KindBudget,
 	domain.KindRateCard,
 	domain.KindTenantQuota,

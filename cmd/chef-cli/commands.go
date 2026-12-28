@@ -147,7 +147,7 @@ func cleanResourcePath(path string) (string, error) {
 
 // dryRunPUTPaths mirrors the PUT operations declaring dry_run in control-v1.yaml.
 var dryRunPUTPaths = regexp.MustCompile(`^/v1/control/(policy|config/import|` +
-	`(pools|systems|profiles|cache-stores|secret-refs|rules|jobs|sources|budgets|quotas|exclusive-leases|approvals|webhooks/out)/[A-Za-z0-9_-]+)$`)
+	`(pools|systems|profiles|cache-stores|secret-refs|rules|jobs|schedules|sources|budgets|quotas|exclusive-leases|approvals|webhooks/out)/[A-Za-z0-9_-]+)$`)
 
 func supportsDryRunPUT(path string) bool {
 	// Literal routes shadow the lease/rule templates; none supports a dry-run PUT.

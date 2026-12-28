@@ -20,7 +20,7 @@ const schemaRoot = "https://schemas.chefgroep.online/build-exec/v1/"
 var schemaNames = []string{
 	"adapter-type", "approval", "attempt", "budget", "cache-store", "decision-trace", "event",
 	"exclusive-lease", "execution-profile", "job", "platform-policy", "pool", "rate-card",
-	"registration", "rule", "secret-ref", "source", "system", "tenant-quota", "webhook-destination",
+	"registration", "rule", "schedule", "secret-ref", "source", "system", "tenant-quota", "webhook-destination",
 }
 
 func readFile(t *testing.T, path string) []byte {
