@@ -27,14 +27,6 @@ type telemetryPlaneRuntime struct {
 	closer  io.Closer
 }
 
-func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (http.Handler, io.Closer, error) {
-	rt, err := buildTelemetryPlaneRuntimeWithService(configPath, pin, denylist, replayOpts...)
-	if err != nil {
-		return nil, nil, err
-	}
-	return rt.handler, rt.closer, nil
-}
-
 func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (telemetryPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {

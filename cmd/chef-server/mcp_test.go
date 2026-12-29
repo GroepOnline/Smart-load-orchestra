@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 )
 
 func TestProtectedResourceMetadataMCPPath(t *testing.T) {
@@ -18,7 +19,7 @@ func TestProtectedResourceMetadataMCPPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadControlPlaneFile: %v", err)
 	}
-	prm := newProtectedResourceMetadata(cfg.Auth.Audience, "https://auth.chefgroep.online", cfg.Scopes)
+	prm := mcpadapter.NewProtectedResourceMetadata(cfg.Auth.Audience, "https://auth.chefgroep.online", cfg.Scopes)
 	if prm == nil {
 		t.Fatal("expected non-nil PRM handler")
 	}
@@ -28,13 +29,13 @@ func TestProtectedResourceMetadataMCPPath(t *testing.T) {
 		t.Fatalf("mountPlanes: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, protectedResourceMetadataMCPPath, nil)
+	req := httptest.NewRequest(http.MethodGet, mcpadapter.ProtectedResourceMetadataMCPPath, nil)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET %s status = %d, want 200", protectedResourceMetadataMCPPath, rec.Code)
+		t.Fatalf("GET %s status = %d, want 200", mcpadapter.ProtectedResourceMetadataMCPPath, rec.Code)
 	}
-	var doc protectedResourceMetadataDocument
+	var doc mcpadapter.ProtectedResourceMetadataDocument
 	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 		t.Fatalf("unmarshal MCP PRM: %v", err)
 	}
@@ -52,11 +53,11 @@ func TestProtectedResourceMetadataMCPPath(t *testing.T) {
 		t.Errorf("scopes_supported = %v, want %v", doc.ScopesSupported, wantScopes)
 	}
 
-	optReq := httptest.NewRequest(http.MethodOptions, protectedResourceMetadataMCPPath, nil)
+	optReq := httptest.NewRequest(http.MethodOptions, mcpadapter.ProtectedResourceMetadataMCPPath, nil)
 	optRec := httptest.NewRecorder()
 	mux.ServeHTTP(optRec, optReq)
 	if optRec.Code != http.StatusNoContent {
-		t.Fatalf("OPTIONS %s status = %d, want 204", protectedResourceMetadataMCPPath, optRec.Code)
+		t.Fatalf("OPTIONS %s status = %d, want 204", mcpadapter.ProtectedResourceMetadataMCPPath, optRec.Code)
 	}
 }
 

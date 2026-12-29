@@ -96,7 +96,7 @@ func TestEvalShaReloadBranches(t *testing.T) {
 		ok := redis.NewCmd(ctx)
 		ok.SetVal(int64(7))
 		conn := &stubConn{evalSha: []*redis.Cmd{noscriptCmd(ctx), ok}}
-		v, err := evalShaReload(ctx, conn, ClaimAttempt, []string{"k"}, nil)
+		v, err := evalShaReloadAttempt(ctx, conn, ClaimAttempt, []string{"k"}, nil, false)
 		if err != nil || v != int64(7) {
 			t.Fatalf("v=%v err=%v", v, err)
 		}
@@ -106,7 +106,7 @@ func TestEvalShaReloadBranches(t *testing.T) {
 		bad := redis.NewStringCmd(ctx)
 		bad.SetErr(errors.New("oom"))
 		conn := &stubConn{evalSha: []*redis.Cmd{noscriptCmd(ctx)}, scriptLoad: bad}
-		if _, err := evalShaReload(ctx, conn, ClaimAttempt, []string{"k"}, nil); err == nil ||
+		if _, err := evalShaReloadAttempt(ctx, conn, ClaimAttempt, []string{"k"}, nil, false); err == nil ||
 			!strings.Contains(err.Error(), "reload") {
 			t.Fatalf("err=%v", err)
 		}
@@ -114,7 +114,7 @@ func TestEvalShaReloadBranches(t *testing.T) {
 
 	t.Run("still noscript", func(t *testing.T) {
 		conn := &stubConn{evalSha: []*redis.Cmd{noscriptCmd(ctx), noscriptCmd(ctx)}}
-		_, err := evalShaReload(ctx, conn, ClaimAttempt, []string{"k"}, nil)
+		_, err := evalShaReloadAttempt(ctx, conn, ClaimAttempt, []string{"k"}, nil, false)
 		if err == nil || !strings.Contains(err.Error(), "NOSCRIPT") {
 			t.Fatalf("err=%v", err)
 		}
@@ -124,7 +124,7 @@ func TestEvalShaReloadBranches(t *testing.T) {
 		bad := redis.NewCmd(ctx)
 		bad.SetErr(fakeRedisErr("ERR_BUDGET_EXCEEDED"))
 		conn := &stubConn{evalSha: []*redis.Cmd{bad}}
-		_, err := evalShaReload(ctx, conn, BudgetReserve, []string{"k"}, nil)
+		_, err := evalShaReloadAttempt(ctx, conn, BudgetReserve, []string{"k"}, nil, false)
 		if !redis.HasErrorPrefix(err, "ERR_BUDGET_EXCEEDED") {
 			t.Fatalf("err=%v", err)
 		}

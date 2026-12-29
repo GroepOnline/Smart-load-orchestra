@@ -169,7 +169,7 @@ func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylis
 
 func controlMCPAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylist, opts ...dpopReplayOptions) (auth.Authenticator, error) {
 	mcpCfg := cfg
-	if mcpAud := mcpResourceURL(cfg.Auth.Audience); mcpAud != "" {
+	if mcpAud := mcpadapter.MCPResourceURL(cfg.Auth.Audience); mcpAud != "" {
 		compat := make([]string, 0, 1+len(cfg.Auth.CompatibilityAudiences))
 		if baseAud := strings.TrimSpace(cfg.Auth.Audience); baseAud != "" && baseAud != mcpAud {
 			compat = append(compat, baseAud)
@@ -294,10 +294,6 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract, deny
 	return nodeAuth, nil
 }
 
-func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, contracts ...offlineContract) (planeHandlers, error) {
-	return buildPlaneHandlersWithBootstrap(context.Background(), planes, controlConfig, schemaDir, pin, logger, controlPlaneBootstrapOptions{}, contracts...)
-}
-
 func applyNodePlaneRuntime(handlers *planeHandlers, runtime nodePlaneRuntime) {
 	handlers.node = runtime.handler
 	handlers.nodeService = runtime.service
@@ -420,7 +416,7 @@ func attachControlMCPHandler(handlers *planeHandlers) error {
 		ControlHandler:      handlers.controlScoped,
 		TelemetryHandler:    handlers.telemetryScoped,
 		Scopes:              handlers.controlScopes,
-		ResourceMetadataURL: mcpResourceMetadataURL(handlers.controlAudience),
+		ResourceMetadataURL: mcpadapter.MCPResourceMetadataURL(handlers.controlAudience),
 	})
 	if err != nil {
 		return err

@@ -55,7 +55,7 @@ func TestArtifactInputValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateArtifactInput(tc.in)
+			err := validateArtifactInputForMode(tc.in, false)
 			if tc.wantErr == "" && err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}

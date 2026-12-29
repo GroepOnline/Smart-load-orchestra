@@ -12,6 +12,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/snapshot"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
@@ -29,7 +30,7 @@ type planeHandlers struct {
 	node                        http.Handler
 	telemetry                   http.Handler
 	telemetryScoped             http.Handler
-	protectedResource           *protectedResourceMetadataHandler
+	protectedResource           *mcpadapter.ProtectedResourceMetadataHandler
 	lifecycleWebhook            http.Handler
 	denylist                    *auth.RevocationDenylist
 	revocationSyncer            *auth.RevocationSyncer
@@ -93,7 +94,7 @@ func mountPlanes(mux *http.ServeMux, planes []string, handlers planeHandlers) er
 		}
 		mux.Handle("/v1/"+plane+"/", handler)
 	}
-	handlers.protectedResource.mount(mux)
+	handlers.protectedResource.Mount(mux)
 	return nil
 }
 

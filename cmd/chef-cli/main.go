@@ -18,8 +18,11 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/spf13/pflag"
+
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 )
 
 // version is the binary version reported to the control plane. Release
@@ -187,6 +190,15 @@ Environment:
 // hasCommandHelpArg reports whether args request command-level help (-h,
 // --help, or leading help) before any positional ID or "--" terminator.
 func hasCommandHelpArg(args []string, takesValue func(string) bool) bool {
+	return scanCommandHelpArg(args, takesValue, false)
+}
+
+// scanCommandHelpArg reports whether args request command-level help (-h,
+// --help, or first-positional help) before "--". When scanAfterPositional is
+// false, scanning stops at the first positional token so subcommand help flags
+// reach pflag; when true, -h/--help after positional tokens are still matched.
+func scanCommandHelpArg(args []string, takesValue func(string) bool, scanAfterPositional bool) bool {
+	seenPositional := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -201,9 +213,41 @@ func hasCommandHelpArg(args []string, takesValue func(string) bool) bool {
 			}
 			continue
 		}
-		return arg == "help"
+		if !seenPositional && arg == "help" {
+			return true
+		}
+		if !scanAfterPositional {
+			return false
+		}
+		seenPositional = true
 	}
 	return false
+}
+
+// extractCommandAction scans args for the first positional token before "--",
+// skipping value flags without "=". When isAction is non-nil, the token must
+// satisfy isAction; when isAction is nil, any first positional token matches.
+func extractCommandAction(args []string, takesValue func(string) bool, isAction func(string) bool) (string, []string, bool) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return "", nil, false
+		}
+		if strings.HasPrefix(arg, "-") {
+			if !strings.Contains(arg, "=") && takesValue != nil && takesValue(arg) && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		if isAction != nil && !isAction(arg) {
+			return "", nil, false
+		}
+		remaining := make([]string, 0, len(args)-1)
+		remaining = append(remaining, args[:i]...)
+		remaining = append(remaining, args[i+1:]...)
+		return arg, remaining, true
+	}
+	return "", nil, false
 }
 
 // cliVersion returns a User-Agent-safe version string: an ldflags-injected
@@ -364,4 +408,57 @@ func writeBody(w io.Writer, body []byte) error {
 		return err
 	}
 	return nil
+}
+
+func mcpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	fs := pflag.NewFlagSet("mcp", pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	telemetryEndpoint := fs.String("telemetry-endpoint", "", "telemetry plane base URL (env "+envTelemetryEndpoint+"; falls back to control endpoint)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("mcp does not accept positional arguments: %v", fs.Args())
+	}
+	controlEP, err := resolveEndpoint(*endpoint)
+	if err != nil {
+		return err
+	}
+	rawTelemetry := *telemetryEndpoint
+	if rawTelemetry == "" {
+		rawTelemetry = os.Getenv(envTelemetryEndpoint)
+	}
+	telemetryEP := controlEP
+	if rawTelemetry != "" {
+		telemetryEP, err = validateEndpointURL("telemetry", rawTelemetry)
+		if err != nil {
+			return err
+		}
+	}
+	client, err := httpclient.New("cli", cliVersion())
+	if err != nil {
+		return fmt.Errorf("init http client: %w", err)
+	}
+	ts, err := cliTokenSource(ctx)
+	if err != nil {
+		return fmt.Errorf("init auth token source: %w", err)
+	}
+	reqFn := mcpadapter.NewRemoteRequestFunc(mcpadapter.RemoteRequestConfig{
+		Client:            client,
+		TokenSource:       ts,
+		ControlEndpoint:   controlEP,
+		TelemetryEndpoint: telemetryEP,
+		ReadBody:          readBody,
+		WrapTransportErr: func(method, usedToken string, err error) error {
+			return &transportError{
+				msg:   fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken)),
+				cause: sanitizedTransportCause(err),
+			}
+		},
+	})
+	return mcpadapter.NewServer(mcpadapter.ServerConfig{Version: cliVersion(), DefaultRequestFn: reqFn}).ServeStdio(ctx, stdin, stdout)
 }

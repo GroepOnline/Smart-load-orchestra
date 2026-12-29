@@ -611,11 +611,11 @@ func TestEnrollmentHelpOutput(t *testing.T) {
 	if gotPath != "/v1/control/registrations/help" {
 		t.Fatalf("enrollment -- help path = %q; want /v1/control/registrations/help", gotPath)
 	}
-	if isEnrollmentHelpRequest([]string{"reg-1", "--", "--help"}) {
-		t.Fatalf("isEnrollmentHelpRequest should return false when --help appears after --")
+	if scanCommandHelpArg([]string{"reg-1", "--", "--help"}, enrollmentFlagTakesValue, true) {
+		t.Fatalf("scanCommandHelpArg should return false when --help appears after --")
 	}
-	if isEnrollmentHelpRequest([]string{"reg-1", "help"}) {
-		t.Fatalf("isEnrollmentHelpRequest should return false when help is a second positional arg")
+	if scanCommandHelpArg([]string{"reg-1", "help"}, enrollmentFlagTakesValue, true) {
+		t.Fatalf("scanCommandHelpArg should return false when help is a second positional arg")
 	}
 }
 

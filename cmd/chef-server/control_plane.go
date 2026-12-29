@@ -329,14 +329,6 @@ func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg control
 	return report, nil
 }
 
-func migrateLegacyWorkflowConcurrency(ctx context.Context, configPath string, pin redisstore.SlotClientProvider) (redisstore.JobConcurrencyMigrationReport, error) {
-	cfg, err := loadControlPlaneFile(configPath)
-	if err != nil {
-		return redisstore.JobConcurrencyMigrationReport{}, err
-	}
-	return migrateLegacyWorkflowConcurrencyWithConfig(ctx, cfg, pin)
-}
-
 type controlPlaneStores struct {
 	entities *redisstore.EntityStore
 	leases   *redisstore.ExclusiveLeaseStore

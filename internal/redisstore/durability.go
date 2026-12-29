@@ -325,12 +325,8 @@ func runPinnedAttempt(ctx context.Context, conn scriptConn, script *Script, keys
 	return value, phasePreExec, nil
 }
 
-// evalShaReload runs EVALSHA; on NOSCRIPT it reloads the script (SCRIPT LOAD
-// survives SCRIPT FLUSH) and retries exactly once.
-func evalShaReload(ctx context.Context, conn scriptConn, script *Script, keys []string, args []any) (any, error) {
-	return evalShaReloadAttempt(ctx, conn, script, keys, args, false)
-}
-
+// evalShaReloadAttempt runs EVALSHA; on NOSCRIPT it reloads the script
+// (SCRIPT LOAD survives SCRIPT FLUSH) and retries exactly once.
 func evalShaReloadAttempt(ctx context.Context, conn scriptConn, script *Script, keys []string, args []any, asking bool) (any, error) {
 	if asking {
 		if err := sendAsking(ctx, conn); err != nil {
