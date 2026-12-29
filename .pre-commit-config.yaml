@@ -31,8 +31,13 @@ repos:
         language: system
         pass_filenames: false
       - id: check-file-budgets
-        name: Production Go files within 500-line budget (ratcheted)
+        name: Go files within line budgets (500 prod / 800 test, ratcheted)
         entry: go run ./tools/check-file-budgets
+        language: system
+        pass_filenames: false
+      - id: check-test-complexity
+        name: Go test functions within complexity cap 30 (ratcheted)
+        entry: go run ./tools/check-test-complexity
         language: system
         pass_filenames: false
       - id: check-todo-debt

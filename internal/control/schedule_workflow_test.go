@@ -44,6 +44,43 @@ func makeDiamondWorkflowSchedule(poolID, sourceID, profileID string, priority in
 	}
 }
 
+func assertDiamondWorkflowJobs(t *testing.T, ctx context.Context, h *testControlHarness, schedID string, firstDue time.Time, jobIDs []string) (buildJob, testA, testB, deployJob domain.Job) {
+	t.Helper()
+	byKey := make(map[string]domain.Job, 4)
+	for _, jid := range jobIDs {
+		j, _, err := h.svc.GetJob(ctx, jid)
+		if err != nil {
+			t.Fatalf("GetJob(%s): %v", jid, err)
+		}
+		byKey[j.IdempotencyKey] = j
+	}
+	keyFor := func(step string) string {
+		return fmt.Sprintf("sched:%s:%d:step:%s", schedID, firstDue.Unix(), step)
+	}
+	var ok bool
+	buildJob, ok = byKey[keyFor("build")]
+	if !ok || buildJob.State != domain.JobQueued || len(buildJob.DependsOn) != 0 {
+		t.Fatalf("unexpected build job: %+v", buildJob)
+	}
+	testA, ok = byKey[keyFor("test-a")]
+	if !ok || testA.State != domain.JobQueued || len(testA.DependsOn) != 1 || testA.DependsOn[0].JobID != buildJob.ID {
+		t.Fatalf("unexpected test-a job: %+v", testA)
+	}
+	testB, ok = byKey[keyFor("test-b")]
+	if !ok || testB.State != domain.JobQueued || len(testB.DependsOn) != 1 || testB.DependsOn[0].JobID != buildJob.ID {
+		t.Fatalf("unexpected test-b job: %+v", testB)
+	}
+	deployJob, ok = byKey[keyFor("deploy")]
+	if !ok || deployJob.State != domain.JobQueued || len(deployJob.DependsOn) != 2 {
+		t.Fatalf("unexpected deploy job: %+v", deployJob)
+	}
+	requireDispatchTraceExists(t, h, buildJob.ID)
+	requireDispatchTraceMissing(t, h, testA.ID)
+	requireDispatchTraceMissing(t, h, testB.ID)
+	requireDispatchTraceMissing(t, h, deployJob.ID)
+	return buildJob, testA, testB, deployJob
+}
+
 func TestScheduleWorkflowTemplateExpansionIdempotencyAndDAGExecution(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
@@ -89,37 +126,7 @@ func TestScheduleWorkflowTemplateExpansionIdempotencyAndDAGExecution(t *testing.
 	}
 
 	// Verify idempotency keys, initial states, and resolved upstream job IDs.
-	byKey := make(map[string]domain.Job, 4)
-	for _, jid := range after.LastRunJobIDs {
-		j, _, err := h.svc.GetJob(ctx, jid)
-		if err != nil {
-			t.Fatalf("GetJob(%s): %v", jid, err)
-		}
-		byKey[j.IdempotencyKey] = j
-	}
-	keyFor := func(step string) string {
-		return fmt.Sprintf("sched:%s:%d:step:%s", created.ID, firstDue.Unix(), step)
-	}
-	buildJob, ok := byKey[keyFor("build")]
-	if !ok || buildJob.State != domain.JobQueued || len(buildJob.DependsOn) != 0 {
-		t.Fatalf("unexpected build job: %+v", buildJob)
-	}
-	testA, ok := byKey[keyFor("test-a")]
-	if !ok || testA.State != domain.JobQueued || len(testA.DependsOn) != 1 || testA.DependsOn[0].JobID != buildJob.ID {
-		t.Fatalf("unexpected test-a job: %+v", testA)
-	}
-	testB, ok := byKey[keyFor("test-b")]
-	if !ok || testB.State != domain.JobQueued || len(testB.DependsOn) != 1 || testB.DependsOn[0].JobID != buildJob.ID {
-		t.Fatalf("unexpected test-b job: %+v", testB)
-	}
-	deployJob, ok := byKey[keyFor("deploy")]
-	if !ok || deployJob.State != domain.JobQueued || len(deployJob.DependsOn) != 2 {
-		t.Fatalf("unexpected deploy job: %+v", deployJob)
-	}
-	requireDispatchTraceExists(t, h, buildJob.ID)
-	requireDispatchTraceMissing(t, h, testA.ID)
-	requireDispatchTraceMissing(t, h, testB.ID)
-	requireDispatchTraceMissing(t, h, deployJob.ID)
+	buildJob, testA, testB, deployJob := assertDiamondWorkflowJobs(t, ctx, h, created.ID, firstDue, after.LastRunJobIDs)
 
 	// Replaying fireScheduleInstance for the exact same scheduledAt is idempotent (zero duplicate jobs).
 	_, replayIDs, err := h.svc.admitWorkflowOrJob(ctx, after.JobTemplate, after.WorkflowTemplate, scheduleIdempotencyKey(created.ID, firstDue), false)

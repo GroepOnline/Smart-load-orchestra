@@ -294,7 +294,8 @@ func TestAttemptRunnerUnreachableControlPlaneDuringPrepareSelfFences(t *testing.
 		leaseTTL:     time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
 	}
 	marker := filepath.Join(t.TempDir(), "should-not-start")
-	var fenced atomic.Bool
+	fencedCh := make(chan struct{})
+	var fenceOnce sync.Once
 	prepare := func(ctx context.Context, _ Attempt) (PreparedCommand, error) {
 		select {
 		case <-ctx.Done():
@@ -304,20 +305,19 @@ func TestAttemptRunnerUnreachableControlPlaneDuringPrepareSelfFences(t *testing.
 		}
 	}
 
-	runner := newPrepareTestRunner(t, node, policy, prepare, func(FenceEvent) { fenced.Store(true) })
+	runner := newPrepareTestRunner(t, node, policy, prepare, func(FenceEvent) { fenceOnce.Do(func() { close(fencedCh) }) })
 	started := time.Now()
 	code, err := runner.Run(context.Background(), "att-fence-prepare")
 	elapsed := time.Since(started)
-	if err != nil {
-		t.Fatalf("Run error=%v, want nil on self-fence", err)
-	}
-	if code != 125 {
-		t.Fatalf("exit code=%d, want 125", code)
+	if code != 125 || err != nil {
+		t.Fatalf("Run code=%d err=%v, want 125 nil on self-fence", code, err)
 	}
 	if elapsed > 500*time.Millisecond {
 		t.Fatalf("self-fence during prepare took %s, want abort near ttl-margin (70ms)", elapsed)
 	}
-	if !fenced.Load() {
+	select {
+	case <-fencedCh:
+	case <-time.After(time.Second):
 		t.Fatal("expected SelfFence callback to fire")
 	}
 	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
