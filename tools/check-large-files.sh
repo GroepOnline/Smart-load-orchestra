@@ -7,11 +7,12 @@
 #   --max-bytes N   threshold in bytes (default: 524288 = 512 KiB)
 #   [file ...]      explicit paths to check (default: `git ls-files`)
 #
-# Allowlist: strictly limited to oapi-codegen generated server stubs
-# (`internal/httpapi/*/server.gen.go`, generated from `api/openapi/*-v1.yaml`
-# and marked `linguist-generated=true` in `.gitattributes`). All hand-written
-# files remain strictly subject to the 524,288-byte limit; any future entry in
-# `is_allowlisted()` requires a justification comment.
+# Allowlist: strictly limited to oapi-codegen generated server stubs and SDK
+# clients (`internal/httpapi/*/server.gen.go` and `pkg/sdk/*/client.gen.go`,
+# generated from `api/openapi/*-v1.yaml` and marked `linguist-generated=true`
+# in `.gitattributes`). All hand-written files remain strictly subject to the
+# 524,288-byte limit; any future entry in `is_allowlisted()` requires a
+# justification comment.
 set -euo pipefail
 
 max_bytes=524288
@@ -56,10 +57,10 @@ if (( ${#files[@]} == 0 )); then
 fi
 
 is_allowlisted() {
-  # oapi-codegen generated server stubs from api/openapi/*-v1.yaml
+  # oapi-codegen generated server stubs and SDK clients from api/openapi/*-v1.yaml
   # (marked linguist-generated=true in .gitattributes; regenerated via go generate).
   # Single package-segment match mirrors .pre-commit-config.yaml exclude regex.
-  if [[ "$1" =~ ^internal/httpapi/[^/]+/server\.gen\.go$ ]]; then
+  if [[ "$1" =~ ^(internal/httpapi/[^/]+/server|pkg/sdk/[^/]+/client)\.gen\.go$ ]]; then
     return 0
   fi
   case "$1" in

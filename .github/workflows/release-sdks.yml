@@ -81,10 +81,10 @@ jobs:
             while (obj.type === "tag") {
               depth += 1;
               if (depth > 5) throw new Error("annotated tag depth exceeded");
-              const raw = execFileSync("gh", ["api", `repos/${repo}/git/tags/${obj.sha}`], { encoding: "utf8" });
+              const raw = execFileSync("gh", ["api", "repos/" + repo + "/git/tags/" + obj.sha], { encoding: "utf8" });
               obj = JSON.parse(raw).object;
             }
-            if (obj.type !== "commit") throw new Error(`unexpected tag object type: ${obj.type}`);
+            if (obj.type !== "commit") throw new Error("unexpected tag object type: " + obj.type);
             process.stdout.write(obj.sha);
           ' "$tag_ref" "$GITHUB_REPOSITORY")"
           if [[ "$tag_sha" != "$SOURCE_SHA" ]]; then
