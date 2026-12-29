@@ -217,9 +217,7 @@ func (d *LinuxSandboxDriver) newSandboxSpec(cfgPath, dir string, leaf *CgroupLea
 		KillProcess: func(cmd *exec.Cmd) error {
 			pgErr := killProcessGroup(cmd)
 			if leaf != nil {
-				if cgErr := leaf.Kill(); cgErr != nil && pgErr == nil {
-					return cgErr
-				}
+				pgErr = errors.Join(pgErr, leaf.Kill())
 			}
 			return pgErr
 		},
@@ -234,6 +232,9 @@ func (d *LinuxSandboxDriver) newSandboxSpec(cfgPath, dir string, leaf *CgroupLea
 // Prepare builds a SandboxSpec that runs req.Argv inside fresh Linux user,
 // mount, PID, IPC, and optional network namespaces with cgroup v2 quotas.
 func (d *LinuxSandboxDriver) Prepare(_ context.Context, req SandboxRequest) (*SandboxSpec, error) {
+	if !d.Supports(req.IsolationClass) {
+		return nil, fmt.Errorf("%w: %q", ErrUnsupportedIsolationClass, req.IsolationClass)
+	}
 	if len(req.Argv) == 0 {
 		return nil, errors.New("runtime: sandbox command argv is required")
 	}

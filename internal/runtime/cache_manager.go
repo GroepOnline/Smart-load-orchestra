@@ -169,6 +169,10 @@ func ephemeralCacheLease(workspace string, foreign []string) (*CacheLease, error
 // ForeignTierRoots returns existing cache tier directories under m.root other
 // than trustTier so the sandbox mount namespace can hide them completely.
 func (m *LocalCacheManager) ForeignTierRoots(trustTier string) []string {
+	return m.foreignCacheRoots(trustTier, "")
+}
+
+func (m *LocalCacheManager) foreignCacheRoots(trustTier, sourceID string) []string {
 	if m == nil {
 		return nil
 	}
@@ -178,10 +182,27 @@ func (m *LocalCacheManager) ForeignTierRoots(trustTier string) []string {
 	}
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == trustTier {
+		if !entry.IsDir() {
 			continue
 		}
-		out = append(out, filepath.Join(m.root, entry.Name()))
+		if entry.Name() != trustTier {
+			out = append(out, filepath.Join(m.root, entry.Name()))
+			continue
+		}
+		if sourceID == "" {
+			continue
+		}
+		tierDir := filepath.Join(m.root, entry.Name())
+		siblings, sibErr := os.ReadDir(tierDir)
+		if sibErr != nil {
+			continue
+		}
+		for _, sib := range siblings {
+			if !sib.IsDir() || sib.Name() == sourceID {
+				continue
+			}
+			out = append(out, filepath.Join(tierDir, sib.Name()))
+		}
 	}
 	return out
 }
@@ -211,7 +232,7 @@ func (m *LocalCacheManager) Acquire(trustTier, sourceID, cachePolicy, workspace 
 
 	m.mu.Lock()
 	if m.leased[partKey] {
-		foreign := m.ForeignTierRoots(tier)
+		foreign := m.ForeignTierRoots("")
 		m.mu.Unlock()
 		return ephemeralCacheLease(workspace, foreign)
 	}
@@ -237,7 +258,7 @@ func (m *LocalCacheManager) Acquire(trustTier, sourceID, cachePolicy, workspace 
 		GoModDir:         goMod,
 		XDGDir:           xdg,
 		Persistent:       true,
-		ForeignTierRoots: m.ForeignTierRoots(tier),
+		ForeignTierRoots: m.foreignCacheRoots(tier, source),
 		release: func() error {
 			once.Do(func() {
 				_ = m.touchMeta(partDir)
@@ -330,11 +351,13 @@ func (m *LocalCacheManager) evictTierPartitions(parts []cachePartitionEntry, tot
 		}
 		m.mu.Lock()
 		busy := m.inUse[part.key] > 0 || m.leased[part.key]
-		m.mu.Unlock()
 		if busy {
+			m.mu.Unlock()
 			continue
 		}
-		if err := removeAllWritable(part.path); err != nil {
+		err := removeAllWritable(part.path)
+		m.mu.Unlock()
+		if err != nil {
 			errs = append(errs, fmt.Errorf("runtime: evict cache partition %q: %w", part.key, err))
 			continue
 		}

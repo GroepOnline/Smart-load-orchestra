@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // JobImpactPrepareOptions configures impact-derived execution with optional
@@ -123,7 +125,7 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 		}
 		return nil
 	}
-	if attempt.IsolationClass != "" && attempt.IsolationClass != "process" {
+	if attempt.IsolationClass == string(domain.AdapterLinuxSandbox) {
 		return fmt.Errorf("%w: %q (runner has no sandbox drivers configured)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
 	}
 	return nil

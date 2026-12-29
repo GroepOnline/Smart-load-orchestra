@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "ba8cd14341b801f51d07382a84ca5daa679cbe01",
   "base_tree_sha": "0195d28f0c1f2438bb438d817e62706a7e66cd29",
-  "diff_digest_sha256": "1cf0ab0cada08faaa887732d818889d3604a321c49c5886189b286a48ac5bcd0",
+  "diff_digest_sha256": "60d1b54474a7a00fd150eb43d4a2fa1134728599fd6d8818a02489285b8c0676",
   "checks": [
     "verify-gate"
   ],
@@ -70,7 +70,7 @@
     {
       "path": "internal/runtime/cache_manager.go",
       "status": "A",
-      "sha256": "0d2c6de5fca61fa100ce710f785c77b2c96f9aa4d8271cd897ace209622b169b"
+      "sha256": "517817a0ce8f5cb9f0c3f69786d320f8f6c3dc4fb34f52c7a83ccf1aa239d197"
     },
     {
       "path": "internal/runtime/cgroup_linux.go",
@@ -115,7 +115,7 @@
     {
       "path": "internal/runtime/prepare_sandbox.go",
       "status": "A",
-      "sha256": "cfd516b589d2008f2609bce434d2c4e4530cb893fed835d60e0ee18974965d05"
+      "sha256": "1fa90fe207f99a5d5dc2f195f728b8cfcf11716d48102057a927cd04f85eed40"
     },
     {
       "path": "internal/runtime/runner.go",
@@ -135,7 +135,7 @@
     {
       "path": "internal/runtime/sandbox_linux.go",
       "status": "A",
-      "sha256": "0840d7191fc1d33aba0e2c9dba649c6de4d35cef886c02912bbc12a91cd50a02"
+      "sha256": "515a05b1a3002974f35a3bc46e2d002a9b3b017da8c9f0ef393129923fb6e3a2"
     },
     {
       "path": "internal/runtime/sandbox_linux_test.go",
@@ -146,6 +146,11 @@
       "path": "internal/runtime/sandbox_other.go",
       "status": "A",
       "sha256": "822f0022615ef24011bdf3b54b8a67b3953aa9f5853ea176cba2580f89e7b776"
+    },
+    {
+      "path": "internal/runtime/sandbox_unit_test.go",
+      "status": "A",
+      "sha256": "46e9a20411b09e4c708d48fcae6fb8b1cb37c55022cda1b6a60c2247592b42e6"
     }
   ],
   "proof_artifacts": [
