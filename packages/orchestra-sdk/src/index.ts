@@ -209,13 +209,14 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
     throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
   }
 
-  async function fetchOnce<T>(
-    method: string,
-    path: string,
-    token: string,
-    effectiveTimeout: number,
-    reqOptions?: OrchestraRequestOptions & { body?: unknown },
-  ): Promise<T> {
+  async function fetchOnce<T>(params: {
+    method: string;
+    path: string;
+    token: string;
+    effectiveTimeout: number;
+    reqOptions?: OrchestraRequestOptions & { body?: unknown };
+  }): Promise<T> {
+    const { method, path, token, effectiveTimeout, reqOptions } = params;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), effectiveTimeout);
     try {
@@ -291,13 +292,13 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
     }
     let token = await resolveToken(getAccessToken!);
     try {
-      const data = await fetchOnce<T>(method, path, token, effectiveTimeout, reqOptions);
+      const data = await fetchOnce<T>({ method, path, token, effectiveTimeout, reqOptions });
       return { data, token };
     } catch (error) {
       if (error instanceof OrchestraClientError && error.code === "orchestra_auth_failed") {
         await getAccessToken!.invalidate?.({}, token);
         token = await resolveToken(getAccessToken!);
-        const data = await fetchOnce<T>(method, path, token, effectiveTimeout, reqOptions);
+        const data = await fetchOnce<T>({ method, path, token, effectiveTimeout, reqOptions });
         return { data, token };
       }
       throw error;
