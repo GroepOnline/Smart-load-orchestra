@@ -12,6 +12,8 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/snapshot"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
@@ -28,6 +30,8 @@ type planeHandlers struct {
 	revocationSyncer            *auth.RevocationSyncer
 	revocationMetrics           *auth.RevocationMetrics
 	dpopMetrics                 *auth.DPoPReplayMetrics
+	retentionMetrics            *observability.RetentionMetrics
+	retentionSweeper            *retention.Sweeper
 	workerLeaseStore            workerlease.LeaseStore
 	workerLeaseWindow           time.Duration
 	controlService              *controlsvc.Service
