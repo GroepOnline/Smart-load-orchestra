@@ -356,6 +356,14 @@ func (s *Service) commitIdem(ctx context.Context, scope, key, reqHash string, st
 	return s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, scope+"/"+key, reqHash, status, "", body, s.cfg.TicketTTL)
 }
 
+const idemAbortTimeout = 5 * time.Second
+
 func (s *Service) abortIdem(ctx context.Context, scope, key, reqHash string) {
-	_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, scope+"/"+key, reqHash)
+	s.abortIdemKey(ctx, scope+"/"+key, reqHash)
+}
+
+func (s *Service) abortIdemKey(ctx context.Context, scopedKey, reqHash string) {
+	abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), idemAbortTimeout)
+	defer cancel()
+	_ = s.deps.Idempotency.Abort(abortCtx, s.cfg.TicketTenant, scopedKey, reqHash)
 }
