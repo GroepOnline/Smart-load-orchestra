@@ -78,14 +78,14 @@ type jobImpactPreparer struct {
 	plane              AttemptJobPlane
 	artifactDownloader ArtifactDownloader
 	materializer       *ExactRepoMaterializer
-	envAllow        []string
-	probeTimeout    time.Duration
-	sandbox         *SandboxRegistry
-	requireSandbox  bool
-	cache           *LocalCacheManager
-	hiddenHostPaths []string
-	toolchainRoots  []string
-	networkIsolated bool
+	envAllow           []string
+	probeTimeout       time.Duration
+	sandbox            *SandboxRegistry
+	requireSandbox     bool
+	cache              *LocalCacheManager
+	hiddenHostPaths    []string
+	toolchainRoots     []string
+	networkIsolated    bool
 }
 
 func validateEnvAllowlist(allow []string) error {
@@ -375,6 +375,26 @@ func (p *jobImpactPreparer) resolveAttemptGitToken(ctx context.Context, attempt 
 	return creds.Token, nil
 }
 
+func (p *jobImpactPreparer) materializeAttemptCheckout(ctx context.Context, attempt Attempt, impact domain.JobImpact) (*ExactRepoCheckout, error) {
+	gitToken, err := p.resolveAttemptGitToken(ctx, attempt)
+	if err != nil {
+		return nil, err
+	}
+	var checkout *ExactRepoCheckout
+	if gitToken != "" {
+		checkout, err = p.materializer.MaterializeWithToken(ctx, attempt.ID, impact, gitToken)
+	} else {
+		checkout, err = p.materializer.Materialize(ctx, attempt.ID, impact)
+	}
+	if err != nil {
+		if errors.Is(context.Cause(ctx), errImpactExecutionTimeout) {
+			return nil, fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)
+		}
+		return nil, err
+	}
+	return checkout, nil
+}
+
 func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepared PreparedCommand, err error) {
 	prepareStarted := time.Now()
 	defer func() {
@@ -391,20 +411,8 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	}
 	executionCtx, cancel, deadline := executionTimeoutContext(ctx, prepareStarted, timeout)
 	defer cancel()
-	gitToken, err := p.resolveAttemptGitToken(executionCtx, attempt)
+	checkout, err := p.materializeAttemptCheckout(executionCtx, attempt, job.Impact)
 	if err != nil {
-		return PreparedCommand{}, err
-	}
-	var checkout *ExactRepoCheckout
-	if gitToken != "" {
-		checkout, err = p.materializer.MaterializeWithToken(executionCtx, attempt.ID, job.Impact, gitToken)
-	} else {
-		checkout, err = p.materializer.Materialize(executionCtx, attempt.ID, job.Impact)
-	}
-	if err != nil {
-		if errors.Is(context.Cause(executionCtx), errImpactExecutionTimeout) {
-			return PreparedCommand{}, fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)
-		}
 		return PreparedCommand{}, err
 	}
 	lease, err := p.acquireAttemptCache(job, checkout.Workspace)

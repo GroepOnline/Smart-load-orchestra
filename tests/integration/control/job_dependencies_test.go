@@ -233,8 +233,10 @@ func TestStandaloneValkeyJobDependenciesLuaAndReconcile(t *testing.T) {
 	if err != nil || len(waitingAfter) != 0 {
 		t.Fatalf("waiting index after reconcile = (%v, %v), want empty", waitingAfter, err)
 	}
+	// Cancelled downstream edges remain indexed in dep:down:<upstream_id> so
+	// POST /v1/control/jobs/{id}/retry-subgraph can walk the cancelled closure.
 	downAfter, _, err := entities.ListDependentJobIDs(ctx, upstream.ID, "", 10)
-	if err != nil || len(downAfter) != 0 {
-		t.Fatalf("reverse index after reconcile = (%v, %v), want empty", downAfter, err)
+	if err != nil || len(downAfter) != 1 || downAfter[0] != dependent.ID {
+		t.Fatalf("reverse index after reconcile = (%v, %v), want [%s]", downAfter, err, dependent.ID)
 	}
 }

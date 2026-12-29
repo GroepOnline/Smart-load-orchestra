@@ -20,7 +20,7 @@
 -- ARGV[2] = tenant_id
 -- ARGV[3] = max_queued (0 = unlimited)
 -- ARGV[4] = max_active (0 = unlimited)
--- ARGV[5] = JSON array of {id, payload, dep_keys:[1..M]}
+-- ARGV[5] = JSON array of item objects (id, payload, dep_keys:[1..M])
 -- Returns N (count of admitted jobs) or redis.error_reply.
 
 local now_ms = tonumber(ARGV[1])

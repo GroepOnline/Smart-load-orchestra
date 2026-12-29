@@ -10,6 +10,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
+	"io"
 	"log/slog"
 	"os"
 	"strconv"
@@ -165,6 +166,57 @@ func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylis
 	return auth.NewIntrospectingAuthenticator(introspector, verifier, auth.WithDPoPVerifier(dpopVerifier))
 }
 
+func buildNodePlaneDependencies(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin, clock systemClock) (nodeapi.Dependencies, io.Closer, error) {
+	entities, err := newConfiguredEntityStore(pin, clock, writePin, cfg)
+	if err != nil {
+		return nodeapi.Dependencies{}, nil, err
+	}
+	store, err := newConfiguredStore(pin, clock, cfg)
+	if err != nil {
+		return nodeapi.Dependencies{}, nil, err
+	}
+	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
+	if err != nil {
+		return nodeapi.Dependencies{}, nil, err
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		return nodeapi.Dependencies{}, nil, err
+	}
+	tickets, err := wsticket.NewRedisStore(pin, cfg.NodeWSTicketTenant, clock)
+	if err != nil {
+		return nodeapi.Dependencies{}, nil, err
+	}
+	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
+	if err != nil {
+		return nodeapi.Dependencies{}, nil, err
+	}
+	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin)
+	if err != nil {
+		return nodeapi.Dependencies{}, nil, err
+	}
+	downloadPresigner, err := buildTelemetryArtifactPresigner(cfg)
+	if err != nil {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nodeapi.Dependencies{}, nil, err
+	}
+	return nodeapi.Dependencies{
+		Entities:          entities,
+		Outbox:            outbox,
+		Store:             store,
+		Slots:             pin,
+		Idempotency:       idem,
+		Tickets:           tickets,
+		Presigner:         artifactPresigner,
+		DownloadPresigner: downloadPresigner,
+		Credentials:       credBroker,
+		Clock:             clock,
+		IDs:               ids,
+	}, closer, nil
+}
+
 func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger, denylist *auth.RevocationDenylist, opts ...dpopReplayOptions) (nodePlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
@@ -179,39 +231,8 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	}
 	clock := systemClock{}
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
-	entities, err := newConfiguredEntityStore(pin, clock, writePin, cfg)
+	deps, closer, err := buildNodePlaneDependencies(cfg, contract, pin, writePin, clock)
 	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	store, err := newConfiguredStore(pin, clock, cfg)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	tickets, err := wsticket.NewRedisStore(pin, cfg.NodeWSTicketTenant, clock)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	downloadPresigner, err := buildTelemetryArtifactPresigner(cfg)
-	if err != nil {
-		if closer != nil {
-			_ = closer.Close()
-		}
 		return nodePlaneRuntime{}, err
 	}
 	svc, err := nodeapi.NewService(nodeapi.Config{
@@ -234,19 +255,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		EventShardCount:         cfg.EventShardCount,
 		WritePin:                writePin,
 		Logger:                  logger,
-	}, nodeapi.Dependencies{
-		Entities:          entities,
-		Outbox:            outbox,
-		Store:             store,
-		Slots:             pin,
-		Idempotency:       idem,
-		Tickets:           tickets,
-		Presigner:         artifactPresigner,
-		DownloadPresigner: downloadPresigner,
-		Credentials:       credBroker,
-		Clock:             clock,
-		IDs:               ids,
-	})
+	}, deps)
 	if err != nil {
 		if closer != nil {
 			_ = closer.Close()

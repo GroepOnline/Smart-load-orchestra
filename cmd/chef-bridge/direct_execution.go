@@ -263,6 +263,39 @@ type directAdmissionExecution struct {
 	stderr         io.Writer
 }
 
+func resolveDirectWorkflowBinding(
+	execution directAdmissionExecution,
+	trigger *directTrigger,
+) (*workflowClassificationJob, *workflowClassificationWorkflow, *portableWorkflowExecutionBinding, string, bool) {
+	event := execution.event
+	classifiedJob, classifiedWorkflow, classificationReason := directJobClassificationDecision(execution.classification, trigger, event.Event)
+	artifactCandidate := classificationReason == "workflow_capability_blocked" &&
+		classifiedJob != nil && classifiedWorkflow != nil &&
+		classifiedJob.Capabilities != nil && classifiedJob.Capabilities.ActionsArtifactDependency
+	if classificationReason != "" && !artifactCandidate {
+		warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", execution.component, trigger.JobID, classificationReason)
+		return nil, nil, nil, classificationReason, false
+	}
+	executionBinding, err := validateDirectWorkflowCommandBinding(execution.ctx, execution.resolver, event, trigger, classifiedWorkflow)
+	if err != nil {
+		if artifactCandidate {
+			warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s (%v)\n", execution.component, trigger.JobID, classificationReason, err)
+			return nil, nil, nil, classificationReason, false
+		}
+		reason, unverified := directWorkflowBindingFailure(err)
+		warn(execution.stderr, "chef-bridge %s: direct workflow binding blocked %q: %v\n", execution.component, trigger.JobID, err)
+		return nil, nil, nil, reason, unverified
+	}
+	if artifactCandidate {
+		classifiedJob, classifiedWorkflow, classificationReason = directJobClassificationDecisionWithMappedArtifacts(execution.classification, trigger, event.Event, executionBinding.MappedArtifactStepCount)
+		if classificationReason != "" {
+			warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", execution.component, trigger.JobID, classificationReason)
+			return nil, nil, nil, classificationReason, false
+		}
+	}
+	return classifiedJob, classifiedWorkflow, executionBinding, "", false
+}
+
 func executeDirectAdmissionSelector(execution directAdmissionExecution, route *directRouteEntry, selector *canarySelector) (directAdmissionReport, bool) {
 	trigger := selector.DirectTrigger
 	policy := execution.policy
@@ -289,34 +322,10 @@ func executeDirectAdmissionSelector(execution directAdmissionExecution, route *d
 		warn(execution.stderr, "chef-bridge %s: route %q trust class %q does not match admission trust tier %q\n", execution.component, route.ID, route.TrustClass, selector.Admission.TrustTier)
 		return report, false
 	}
-	classifiedJob, classifiedWorkflow, classificationReason := directJobClassificationDecision(execution.classification, trigger, event.Event)
-	artifactCandidate := classificationReason == "workflow_capability_blocked" &&
-		classifiedJob != nil && classifiedWorkflow != nil &&
-		classifiedJob.Capabilities != nil && classifiedJob.Capabilities.ActionsArtifactDependency
-	if classificationReason != "" && !artifactCandidate {
-		report.AdmissionReason = classificationReason
-		warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", execution.component, trigger.JobID, classificationReason)
-		return report, false
-	}
-	executionBinding, err := validateDirectWorkflowCommandBinding(execution.ctx, execution.resolver, event, trigger, classifiedWorkflow)
-	if err != nil {
-		if artifactCandidate {
-			report.AdmissionReason = classificationReason
-			warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s (%v)\n", execution.component, trigger.JobID, classificationReason, err)
-			return report, false
-		}
-		reason, unverified := directWorkflowBindingFailure(err)
-		report.AdmissionReason = reason
-		warn(execution.stderr, "chef-bridge %s: direct workflow binding blocked %q: %v\n", execution.component, trigger.JobID, err)
+	classifiedJob, classifiedWorkflow, executionBinding, blockReason, unverified := resolveDirectWorkflowBinding(execution, trigger)
+	if blockReason != "" {
+		report.AdmissionReason = blockReason
 		return report, unverified
-	}
-	if artifactCandidate {
-		classifiedJob, classifiedWorkflow, classificationReason = directJobClassificationDecisionWithMappedArtifacts(execution.classification, trigger, event.Event, executionBinding.MappedArtifactStepCount)
-		if classificationReason != "" {
-			report.AdmissionReason = classificationReason
-			warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", execution.component, trigger.JobID, classificationReason)
-			return report, false
-		}
 	}
 	if policy.DispatchMode == modeShadow && selector.Admission.HandoffMode != "jit_ephemeral" {
 		report.AdmissionReason = "shadow_handoff_blocked"

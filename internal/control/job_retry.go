@@ -144,9 +144,8 @@ func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {
 	return cloned
 }
 
-func applyRetryJobOverrides(source domain.Job, idempotencyKey string, overrides RetryJobOverrides) (domain.Job, []string, error) {
-	cloned := cloneJobForRetry(source, idempotencyKey)
-	changed := make([]string, 0, 5)
+func applyScalarRetryOverrides(source domain.Job, cloned *domain.Job, overrides RetryJobOverrides) []string {
+	changed := make([]string, 0, 6)
 	if overrides.BudgetID != nil {
 		budgetID := *overrides.BudgetID
 		cloned.BudgetID = &budgetID
@@ -172,6 +171,12 @@ func applyRetryJobOverrides(source domain.Job, idempotencyKey string, overrides 
 			changed = append(changed, "profile_id")
 		}
 	}
+	return changed
+}
+
+func applyRetryJobOverrides(source domain.Job, idempotencyKey string, overrides RetryJobOverrides) (domain.Job, []string, error) {
+	cloned := cloneJobForRetry(source, idempotencyKey)
+	changed := applyScalarRetryOverrides(source, &cloned, overrides)
 	if overrides.ResourcesOverride != nil {
 		merged, err := mergeRetryResourcesOverride(source.ResourcesOverride, overrides.ResourcesOverride)
 		if err != nil {

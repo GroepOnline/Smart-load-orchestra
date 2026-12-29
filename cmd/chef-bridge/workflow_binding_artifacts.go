@@ -33,6 +33,17 @@ func portableWorkflowUploadArtifactStep(index int, step *yaml.Node, sha string) 
 	if !ok || withNode == nil {
 		return nil, true, fmt.Errorf("workflow upload-artifact step %d has unsupported modifiers or missing with inputs", index)
 	}
+	paths, err := parsePortableUploadArtifactWith(index, withNode)
+	if err != nil {
+		return nil, true, err
+	}
+	if len(paths) == 0 {
+		return nil, true, fmt.Errorf("workflow upload-artifact step %d requires path", index)
+	}
+	return &portableWorkflowArtifactStep{uploadPaths: paths}, true, nil
+}
+
+func parsePortableUploadArtifactWith(index int, withNode *yaml.Node) ([]string, error) {
 	var paths []string
 	for i := 0; i+1 < len(withNode.Content); i += 2 {
 		key := withNode.Content[i].Value
@@ -40,30 +51,27 @@ func portableWorkflowUploadArtifactStep(index int, step *yaml.Node, sha string) 
 		switch key {
 		case "name":
 			if !exactPortableArtifactScalar(val) {
-				return nil, true, fmt.Errorf("workflow upload-artifact step %d name must be an exact scalar", index)
+				return nil, fmt.Errorf("workflow upload-artifact step %d name must be an exact scalar", index)
 			}
 		case "path":
 			parsed, err := parsePortableUploadArtifactPaths(val)
 			if err != nil {
-				return nil, true, fmt.Errorf("workflow upload-artifact step %d path: %w", index, err)
+				return nil, fmt.Errorf("workflow upload-artifact step %d path: %w", index, err)
 			}
 			paths = parsed
 		case "if-no-files-found":
 			if !exactPortableArtifactScalar(val) || (val.Value != "warn" && val.Value != "ignore" && val.Value != "error") {
-				return nil, true, fmt.Errorf("workflow upload-artifact step %d if-no-files-found is unsupported", index)
+				return nil, fmt.Errorf("workflow upload-artifact step %d if-no-files-found is unsupported", index)
 			}
 		case "retention-days", "overwrite":
 			if val.Kind != yaml.ScalarNode || strings.Contains(val.Value, "${{") {
-				return nil, true, fmt.Errorf("workflow upload-artifact step %d %s must be an exact scalar", index, key)
+				return nil, fmt.Errorf("workflow upload-artifact step %d %s must be an exact scalar", index, key)
 			}
 		default:
-			return nil, true, fmt.Errorf("workflow upload-artifact step %d has unsupported input %q", index, key)
+			return nil, fmt.Errorf("workflow upload-artifact step %d has unsupported input %q", index, key)
 		}
 	}
-	if len(paths) == 0 {
-		return nil, true, fmt.Errorf("workflow upload-artifact step %d requires path", index)
-	}
-	return &portableWorkflowArtifactStep{uploadPaths: paths}, true, nil
+	return paths, nil
 }
 
 func portableWorkflowDownloadArtifactStep(index int, step *yaml.Node, sha string) (*portableWorkflowArtifactStep, bool, error) {
