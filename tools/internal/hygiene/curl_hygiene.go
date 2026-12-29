@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -16,8 +18,9 @@ type CurlHygieneOptions struct {
 }
 
 // CheckCurlHygiene verifies that curl downloads in GNUmakefile, .github/actions/*,
-// .github/workflows/*, and tools/*.sh specify both --retry and --max-time flags.
-// Returns 0 if all files pass, or 1 if any bare curl download is found or cannot be read.
+// .github/workflows/*, and tools/*.sh specify effective positive --retry and finite
+// positive --max-time flags.
+// Returns 0 if all files pass, or 1 if any unhardened curl download is found or cannot be read.
 func CheckCurlHygiene(opts CurlHygieneOptions, stderr io.Writer) int {
 	root := opts.RepoRoot
 	if root == "" {
@@ -122,7 +125,8 @@ type logicalLine struct {
 }
 
 // ScanCurlHygiene scans a single file's contents and returns hygiene violations
-// for any curl download invocation missing --retry or --max-time.
+// for any curl download invocation missing an effective positive --retry or finite
+// positive --max-time value.
 func ScanCurlHygiene(relPath, content string) []string {
 	var problems []string
 	for _, ll := range joinContinuationLines(content) {
@@ -318,27 +322,84 @@ func stripCommandPrefixes(seg string) []string {
 }
 
 func inspectCurlFlags(args []string) (bool, []string) {
-	hasRetry := false
-	hasMaxTime := false
-	for _, arg := range args {
+	retryValid := false
+	maxTimeValid := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
 		if arg == "--help" || arg == "-h" || arg == "--version" || arg == "-V" {
 			return true, nil
 		}
-		if arg == "--retry" || strings.HasPrefix(arg, "--retry=") {
-			hasRetry = true
+		if val, consumed, ok := matchCurlOptionValue(args, i, "--retry", ""); ok {
+			retryValid = isPositiveInt(val)
+			i += consumed
+			continue
 		}
-		if arg == "--max-time" || strings.HasPrefix(arg, "--max-time=") {
-			hasMaxTime = true
+		if val, consumed, ok := matchCurlOptionValue(args, i, "--max-time", "-m"); ok {
+			maxTimeValid = isPositiveFiniteFloat(val)
+			i += consumed
 		}
 	}
 	var missing []string
-	if !hasRetry {
+	if !retryValid {
 		missing = append(missing, "--retry")
 	}
-	if !hasMaxTime {
+	if !maxTimeValid {
 		missing = append(missing, "--max-time")
 	}
 	return false, missing
+}
+
+func matchCurlOptionValue(args []string, idx int, longFlag, shortFlag string) (string, int, bool) {
+	arg := args[idx]
+	if arg == longFlag {
+		if idx+1 < len(args) {
+			return stripShellQuotes(args[idx+1]), 1, true
+		}
+		return "", 0, true
+	}
+	if val, ok := strings.CutPrefix(arg, longFlag+"="); ok {
+		return stripShellQuotes(val), 0, true
+	}
+	if shortFlag != "" {
+		if arg == shortFlag {
+			if idx+1 < len(args) {
+				return stripShellQuotes(args[idx+1]), 1, true
+			}
+			return "", 0, true
+		}
+		if val, ok := strings.CutPrefix(arg, shortFlag); ok {
+			return stripShellQuotes(val), 0, true
+		}
+	}
+	return "", 0, false
+}
+
+func stripShellQuotes(s string) string {
+	if len(s) >= 2 {
+		if (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
+			return s[1 : len(s)-1]
+		}
+	}
+	return s
+}
+
+func isPositiveInt(s string) bool {
+	if s == "" {
+		return false
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	return err == nil && n > 0
+}
+
+func isPositiveFiniteFloat(s string) bool {
+	if s == "" || strings.ContainsRune(s, '_') {
+		return false
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	return err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
 }
 
 func checkCurlSegment(relPath string, lineNum int, seg string) string {
@@ -355,7 +416,7 @@ func checkCurlSegment(relPath string, lineNum int, seg string) string {
 		return ""
 	}
 	return fmt.Sprintf(
-		"%s:%d invokes curl without required %s flag(s); harden remote downloads with --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120",
+		"%s:%d invokes curl without required %s flag(s) (positive --retry and finite positive --max-time); harden remote downloads with --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120",
 		relPath,
 		lineNum,
 		strings.Join(missing, " and "),

@@ -125,3 +125,111 @@ func TestScanCurlHygieneHandlesExemptionsAndContinuations(t *testing.T) {
 		t.Fatalf("expected zero violations for hardened/exempt curl usages, got: %v", got)
 	}
 }
+
+func TestScanCurlHygieneValidatesEffectiveRetryAndMaxTimeBounds(t *testing.T) {
+	t.Parallel()
+
+	negativeCases := []struct {
+		name    string
+		cmd     string
+		wantErr string
+	}{
+		{
+			name:    "zero_max_time",
+			cmd:     `curl -fsSL --retry 5 --max-time 0 -o archive.tar.gz "$URL"`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --max-time flag(s)",
+		},
+		{
+			name:    "overridden_max_time_to_zero",
+			cmd:     `curl --retry 5 --max-time 120 --max-time 0 -o archive.tar.gz "$URL"`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --max-time flag(s)",
+		},
+		{
+			name:    "overridden_max_time_equals_zero",
+			cmd:     `curl --retry 5 --max-time=120 --max-time=0.0 -o archive.tar.gz "$URL"`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --max-time flag(s)",
+		},
+		{
+			name:    "overridden_short_m_to_zero",
+			cmd:     `curl --retry 5 --max-time 120 -m 0 -o archive.tar.gz "$URL"`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --max-time flag(s)",
+		},
+		{
+			name:    "zero_retry",
+			cmd:     `curl -fsSL --retry 0 --max-time 120 -o archive.tar.gz "$URL"`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --retry flag(s)",
+		},
+		{
+			name:    "overridden_retry_to_zero",
+			cmd:     `curl -fsSL --retry 5 --max-time 120 --retry 0 -o archive.tar.gz "$URL"`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --retry flag(s)",
+		},
+		{
+			name:    "both_zero",
+			cmd:     `curl -fsSL --retry=0 --max-time=0 -o archive.tar.gz "$URL"`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --retry and --max-time flag(s)",
+		},
+		{
+			name:    "non_finite_max_time_inf",
+			cmd:     `curl -fsSL --retry 5 --max-time Inf -o archive.tar.gz "$URL"`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --max-time flag(s)",
+		},
+		{
+			name:    "non_finite_max_time_nan",
+			cmd:     `curl -fsSL --retry 5 --max-time NaN -o archive.tar.gz "$URL"`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --max-time flag(s)",
+		},
+		{
+			name:    "negative_bounds",
+			cmd:     `curl -fsSL --retry -1 --max-time -5 -o archive.tar.gz "$URL"`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --retry and --max-time flag(s)",
+		},
+		{
+			name:    "missing_max_time_value",
+			cmd:     `curl -fsSL --retry 5 --max-time`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --max-time flag(s)",
+		},
+		{
+			name:    "flags_after_double_dash_ignored",
+			cmd:     `curl -fsSL -- --retry 5 --max-time 120 "$URL"`,
+			wantErr: "tools/fetch.sh:1 invokes curl without required --retry and --max-time flag(s)",
+		},
+	}
+
+	for _, tc := range negativeCases {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := ScanCurlHygiene("tools/fetch.sh", tc.cmd)
+			if len(got) != 1 || !strings.Contains(got[0], tc.wantErr) {
+				t.Fatalf("expected single violation containing %q, got: %v", tc.wantErr, got)
+			}
+		})
+	}
+
+	positiveCases := []struct {
+		name string
+		cmd  string
+	}{
+		{
+			name: "positive_bounded_command",
+			cmd:  `curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 -o archive.tar.gz "$URL"`,
+		},
+		{
+			name: "overridden_zero_restored_to_positive",
+			cmd:  `curl -fsSL --retry 0 --retry 3 --max-time 0 --max-time 30.5 -o archive.tar.gz "$URL"`,
+		},
+		{
+			name: "quoted_retry_and_short_max_time",
+			cmd:  `curl -fsSL --retry="5" -m 45 -o archive.tar.gz "$URL"`,
+		},
+	}
+
+	for _, tc := range positiveCases {
+		t.Run("accept_"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := ScanCurlHygiene("tools/fetch.sh", tc.cmd); len(got) != 0 {
+				t.Fatalf("expected zero violations for %q, got: %v", tc.cmd, got)
+			}
+		})
+	}
+}
