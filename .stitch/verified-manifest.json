@@ -5,54 +5,35 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "f7bca9818b113c83e07a1899f52273bcfb8cb09f",
-  "base_tree_sha": "fd8e81c2477e9d6ebe42d8866041ee8349e29137",
-  "diff_digest_sha256": "0361115eaa45f835eaf53b7d9721351130115216ee27fd8294c74694559e87eb",
+  "base_sha": "3d2ab579978517219917078c7ab6bc2cb3e82dbc",
+  "base_tree_sha": "fe1c42ff9c563a711ab7249685dd74b7ea2f6dd3",
+  "diff_digest_sha256": "348f067ccc5796b9dcdc36dc7301ca4976c67f834f1254a613a674c4a12785fb",
   "checks": [
-    "chef-server",
-    "file-budgets",
+    "domain-proof",
     "go-build",
     "go-vet",
-    "revive",
-    "telemetryapi-race",
-    "tests",
-    "webhook"
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-lint",
+    "verify-openapi",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/telemetryapi/dlq.go",
+      "path": "internal/telemetryapi/event_hub_catchup.go",
       "status": "M",
-      "sha256": "5add928a133caf1dbab84ebc62d14d70ec2ba73ebd9dc1991858b0aad8903ae9"
+      "sha256": "10df6bf65be9ea60b71d83d4e23517a93541e76787e73e12cada03f3c294d9ff"
     },
     {
-      "path": "internal/telemetryapi/events_audit.go",
+      "path": "internal/telemetryapi/event_hub_test.go",
       "status": "M",
-      "sha256": "7908aa2737d2f22e044addc3e4bdc30f17e17b1bb8560879c8163501fc84aa5d"
+      "sha256": "7f68adb51cd8e28adb3276f5429d9f5d2adf9be8bb9db2b4381cf7d37bea4bba"
     },
     {
-      "path": "internal/telemetryapi/http.go",
+      "path": "internal/telemetryapi/stream.go",
       "status": "M",
-      "sha256": "a3f9830c420d1025a2a4ba25df604d643948106159f254632f9317c18aec0244"
-    },
-    {
-      "path": "internal/telemetryapi/http_test.go",
-      "status": "M",
-      "sha256": "746edecbe2a3ab949f6c116a87673c9eef686ec25000d4225732da80469fdf40"
-    },
-    {
-      "path": "internal/telemetryapi/service.go",
-      "status": "M",
-      "sha256": "5d496a74d4e9626fe59839ed3bbbe08955c152a574b075dd8bfda70e9b6159bf"
-    },
-    {
-      "path": "internal/telemetryapi/service_test.go",
-      "status": "M",
-      "sha256": "aa10ddf548e82997bd9287e4fe400280a5041984f20d15df158a99d5c20fb06d"
-    },
-    {
-      "path": "internal/telemetryapi/tickets.go",
-      "status": "M",
-      "sha256": "39ef8dc4268b657fc4083ccd12757aa91608eb99a23d99f41ac61d975e4e05f1"
+      "sha256": "3c6fe2c088aaf4ce0a07f85366779f4178d1fc0a39d1474a12f083ecce53a665"
     }
   ],
   "proof_artifacts": [
