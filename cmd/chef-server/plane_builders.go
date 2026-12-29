@@ -2,14 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"io"
 	"log/slog"
 	"os"
@@ -175,20 +173,8 @@ func buildNodePlaneDependencies(cfg controlPlaneFile, contract offlineContract, 
 	if err != nil {
 		return nodeapi.Dependencies{}, nil, err
 	}
-	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
-	if err != nil {
-		return nodeapi.Dependencies{}, nil, err
-	}
-	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
-	if err != nil {
-		return nodeapi.Dependencies{}, nil, err
-	}
-	tickets, err := wsticket.NewRedisStore(pin, cfg.NodeWSTicketTenant, clock)
-	if err != nil {
-		return nodeapi.Dependencies{}, nil, err
-	}
-	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
-	if err != nil {
+	deps := nodeapi.Dependencies{Entities: entities, Store: store, Slots: pin, Clock: clock}
+	if err := deps.PopulateCoreStores(writePin, cfg.NodeWSTicketTenant, cfg.EventShardCount); err != nil {
 		return nodeapi.Dependencies{}, nil, err
 	}
 	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin)
@@ -202,19 +188,10 @@ func buildNodePlaneDependencies(cfg controlPlaneFile, contract offlineContract, 
 		}
 		return nodeapi.Dependencies{}, nil, err
 	}
-	return nodeapi.Dependencies{
-		Entities:          entities,
-		Outbox:            outbox,
-		Store:             store,
-		Slots:             pin,
-		Idempotency:       idem,
-		Tickets:           tickets,
-		Presigner:         artifactPresigner,
-		DownloadPresigner: downloadPresigner,
-		Credentials:       credBroker,
-		Clock:             clock,
-		IDs:               ids,
-	}, closer, nil
+	deps.Presigner = artifactPresigner
+	deps.DownloadPresigner = downloadPresigner
+	deps.Credentials = credBroker
+	return deps, closer, nil
 }
 
 func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger, denylist *auth.RevocationDenylist, opts ...dpopReplayOptions) (nodePlaneRuntime, error) {

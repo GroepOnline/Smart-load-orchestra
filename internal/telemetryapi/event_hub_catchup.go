@@ -352,7 +352,7 @@ func (h *eventHub) catchUpBridgeLocked(lastSentID string, state *catchUpState, s
 	if seeded {
 		return nil, false
 	}
-	if state != nil && (state.filtered || h.oldestSeqLocked() <= state.startRingSeq) {
+	if state != nil && h.oldestSeqLocked() <= state.startRingSeq {
 		return filterUnsentEvents(h.copyRingRangeLocked(state.startRingSeq), state.sentIDs), false
 	}
 	if lastSentID != "" {

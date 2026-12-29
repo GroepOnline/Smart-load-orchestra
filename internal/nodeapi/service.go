@@ -2,6 +2,7 @@ package nodeapi
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -183,6 +184,33 @@ type Dependencies struct {
 	Credentials       DynamicCredentialBroker
 	Clock             domain.Clock
 	IDs               *domain.ULIDGenerator
+}
+
+// PopulateCoreStores initializes the standard Valkey-backed Idempotency, IDs,
+// Tickets, and Outbox ports on d using Slots, Clock, writePin, ticketTenant,
+// and eventShardCount.
+func (d *Dependencies) PopulateCoreStores(writePin redisstore.Pin, ticketTenant string, eventShardCount int) error {
+	idem, err := redisstore.NewIdempotencyStore(d.Slots, d.Clock, writePin)
+	if err != nil {
+		return err
+	}
+	ids, err := domain.NewULIDGenerator(d.Clock, rand.Reader)
+	if err != nil {
+		return err
+	}
+	tickets, err := wsticket.NewRedisStore(d.Slots, ticketTenant, d.Clock)
+	if err != nil {
+		return err
+	}
+	outbox, err := redisstore.NewOutboxStore(d.Slots, d.Clock, eventShardCount, writePin)
+	if err != nil {
+		return err
+	}
+	d.Idempotency = idem
+	d.IDs = ids
+	d.Tickets = tickets
+	d.Outbox = outbox
+	return nil
 }
 
 func (d Dependencies) validate() error {
