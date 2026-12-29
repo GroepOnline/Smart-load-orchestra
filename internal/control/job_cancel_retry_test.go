@@ -515,3 +515,275 @@ func TestCancelJobPropagatesPolicyLoadError(t *testing.T) {
 		t.Fatalf("CancelJob retry rev=%d state=%s; want rev=2 cancelled", rev, cancelled.State)
 	}
 }
+
+type failOnceMarkPoolJobMetaStore struct {
+	*memStore
+	failed bool
+	err    error
+}
+
+func (s *failOnceMarkPoolJobMetaStore) MarkPoolJobMeta(ctx context.Context, poolID, jobID string) error {
+	if !s.failed {
+		s.failed = true
+		return s.err
+	}
+	return s.memStore.MarkPoolJobMeta(ctx, poolID, jobID)
+}
+
+type failOnceOfferAttemptStore struct {
+	AttemptOfferStore
+	failed bool
+	err    error
+}
+
+func (s *failOnceOfferAttemptStore) OfferAttempt(ctx context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error) {
+	if !s.failed {
+		s.failed = true
+		return redisstore.OfferedAttempt{}, s.err
+	}
+	return s.AttemptOfferStore.OfferAttempt(ctx, in, pin)
+}
+
+func findRetriedJobID(t *testing.T, h *testControlHarness, sourceID string) string {
+	t.Helper()
+	page, err := h.svc.ListJobs(context.Background(), JobListFilter{}, "", 50)
+	if err != nil {
+		t.Fatalf("ListJobs: %v", err)
+	}
+	for _, job := range page.Items {
+		if job.RetryOfJobID != nil && *job.RetryOfJobID == sourceID {
+			return job.ID
+		}
+	}
+	t.Fatalf("expected persisted retried job for source %q", sourceID)
+	return ""
+}
+
+func countJobEvents(h *testControlHarness, eventType, jobID string) []domain.Event {
+	var matched []domain.Event
+	for _, ev := range h.store.outboxEvents(eventType) {
+		if ev.Data["job_id"] == jobID {
+			matched = append(matched, ev)
+		}
+	}
+	return matched
+}
+
+func TestRetryJobRecoversPoolMetaAndDispatchAfterMarkPoolJobMetaFailure(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	source := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "src-rec-meta", "t-rec-meta", domain.JobFailed)
+	errMeta := errors.New("injected MarkPoolJobMeta failure")
+	h.svc.deps.Aux = &failOnceMarkPoolJobMetaStore{memStore: h.store, err: errMeta}
+
+	newPrio := int64(42)
+	opts := MutateOptions{IdempotencyKey: "retry-rec-meta"}
+	override := RetryJobOverrides{Priority: &newPrio}
+	if _, _, err := h.svc.RetryJob(ctx, opts, source.ID, override); !errors.Is(err, errMeta) {
+		t.Fatalf("first RetryJob err=%v; want %v", err, errMeta)
+	}
+
+	clonedID := findRetriedJobID(t, h, source.ID)
+	if has, err := h.store.HasPoolJobMeta(ctx, poolID, clonedID); err != nil || has {
+		t.Fatalf("HasPoolJobMeta before recovery=(%v, %v); want (false, nil)", has, err)
+	}
+	if got := countJobEvents(h, "job.queued", clonedID); len(got) != 0 {
+		t.Fatalf("job.queued events before recovery=%d; want 0", len(got))
+	}
+	if _, _, err := h.store.Load(ctx, domain.KindAttempt, dispatchAttemptID(clonedID)); !errors.Is(err, redisstore.ErrNotFound) {
+		t.Fatalf("attempt before recovery err=%v; want ErrNotFound", err)
+	}
+
+	h.clock.Advance(h.svc.cfg.IdemInflightTTL + time.Second)
+
+	retried, rev, err := h.svc.RetryJob(ctx, opts, source.ID, override)
+	if err != nil {
+		t.Fatalf("recovery RetryJob: %v", err)
+	}
+	if rev != 1 || retried.ID != clonedID || retried.Priority != newPrio {
+		t.Fatalf("recovered job=%+v rev=%d; want id=%q rev=1 priority=%d", retried, rev, clonedID, newPrio)
+	}
+	if has, err := h.store.HasPoolJobMeta(ctx, poolID, clonedID); err != nil || !has {
+		t.Fatalf("HasPoolJobMeta after recovery=(%v, %v); want (true, nil)", has, err)
+	}
+	queuedEvents := countJobEvents(h, "job.queued", clonedID)
+	if len(queuedEvents) != 1 {
+		t.Fatalf("job.queued events after recovery=%d; want 1", len(queuedEvents))
+	}
+	if queuedEvents[0].Data["retry_of_job_id"] != source.ID {
+		t.Fatalf("job.queued retry_of_job_id=%v; want %q", queuedEvents[0].Data["retry_of_job_id"], source.ID)
+	}
+	if fields, ok := queuedEvents[0].Data["override_fields"].([]string); !ok || len(fields) != 1 || fields[0] != "priority" {
+		t.Fatalf("job.queued override_fields=%#v; want [priority]", queuedEvents[0].Data["override_fields"])
+	}
+	attemptRaw, _, err := h.store.Load(ctx, domain.KindAttempt, dispatchAttemptID(clonedID))
+	if err != nil {
+		t.Fatalf("dispatched attempt missing after recovery: %v", err)
+	}
+	var attempt domain.Attempt
+	if err := json.Unmarshal(attemptRaw, &attempt); err != nil {
+		t.Fatalf("unmarshal attempt: %v", err)
+	}
+	if attempt.JobID != clonedID || attempt.State != domain.AttemptOffered {
+		t.Fatalf("recovered attempt=%+v; want job=%q offered", attempt, clonedID)
+	}
+	if got := countJobEvents(h, "attempt.offered", clonedID); len(got) != 1 {
+		t.Fatalf("attempt.offered events after recovery=%d; want 1", len(got))
+	}
+
+	replayed, replayRev, err := h.svc.RetryJob(ctx, opts, source.ID, override)
+	if err != nil {
+		t.Fatalf("replay RetryJob after recovery: %v", err)
+	}
+	if replayRev != 1 || replayed.ID != clonedID {
+		t.Fatalf("replay=%+v rev=%d; want id=%q rev=1", replayed, replayRev, clonedID)
+	}
+	if got := countJobEvents(h, "job.queued", clonedID); len(got) != 1 {
+		t.Fatalf("job.queued events after replay=%d; want 1", len(got))
+	}
+	if got := countJobEvents(h, "attempt.offered", clonedID); len(got) != 1 {
+		t.Fatalf("attempt.offered events after replay=%d; want 1", len(got))
+	}
+}
+
+func TestRetryJobRecoversDispatchAfterOfferAttemptFailure(t *testing.T) {
+	h := newTestControlHarness(t, func(cfg *Config, _ *Dependencies) {
+		cfg.IdemInflightTTL = 5 * time.Second
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	source := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "src-rec-disp", "t-rec-disp", domain.JobFailed)
+	errDispatch := errors.New("injected OfferAttempt failure")
+	h.svc.deps.Attempts = &failOnceOfferAttemptStore{AttemptOfferStore: h.store, err: errDispatch}
+
+	opts := MutateOptions{IdempotencyKey: "retry-rec-dispatch"}
+	if _, _, err := h.svc.RetryJob(ctx, opts, source.ID); !errors.Is(err, errDispatch) {
+		t.Fatalf("first RetryJob err=%v; want %v", err, errDispatch)
+	}
+
+	clonedID := findRetriedJobID(t, h, source.ID)
+	if has, err := h.store.HasPoolJobMeta(ctx, poolID, clonedID); err != nil || !has {
+		t.Fatalf("HasPoolJobMeta before recovery=(%v, %v); want (true, nil)", has, err)
+	}
+	if got := countJobEvents(h, "job.queued", clonedID); len(got) != 1 {
+		t.Fatalf("job.queued events before recovery=%d; want 1", len(got))
+	}
+	if _, _, err := h.store.Load(ctx, domain.KindAttempt, dispatchAttemptID(clonedID)); !errors.Is(err, redisstore.ErrNotFound) {
+		t.Fatalf("attempt before recovery err=%v; want ErrNotFound", err)
+	}
+
+	h.clock.Advance(h.svc.cfg.IdemInflightTTL + time.Second)
+
+	retried, rev, err := h.svc.RetryJob(ctx, opts, source.ID)
+	if err != nil {
+		t.Fatalf("recovery RetryJob: %v", err)
+	}
+	if rev != 1 || retried.ID != clonedID {
+		t.Fatalf("recovered job=%+v rev=%d; want id=%q rev=1", retried, rev, clonedID)
+	}
+	attemptRaw, _, err := h.store.Load(ctx, domain.KindAttempt, dispatchAttemptID(clonedID))
+	if err != nil {
+		t.Fatalf("dispatched attempt missing after recovery: %v", err)
+	}
+	var attempt domain.Attempt
+	if err := json.Unmarshal(attemptRaw, &attempt); err != nil {
+		t.Fatalf("unmarshal attempt: %v", err)
+	}
+	if attempt.JobID != clonedID || attempt.State != domain.AttemptOffered {
+		t.Fatalf("recovered attempt=%+v; want job=%q offered", attempt, clonedID)
+	}
+	if got := countJobEvents(h, "job.queued", clonedID); len(got) != 1 {
+		t.Fatalf("job.queued events after recovery=%d; want 1", len(got))
+	}
+	if got := countJobEvents(h, "attempt.offered", clonedID); len(got) != 1 {
+		t.Fatalf("attempt.offered events after recovery=%d; want 1", len(got))
+	}
+
+	replayed, replayRev, err := h.svc.RetryJob(ctx, opts, source.ID)
+	if err != nil {
+		t.Fatalf("replay RetryJob after recovery: %v", err)
+	}
+	if replayRev != 1 || replayed.ID != clonedID {
+		t.Fatalf("replay=%+v rev=%d; want id=%q rev=1", replayed, replayRev, clonedID)
+	}
+}
+
+func TestRetryJobRecoversFinalizationAfterSourceDeleted(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	source := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "src-rec-del", "t-rec-del", domain.JobFailed)
+	errMeta := errors.New("injected MarkPoolJobMeta failure before source delete")
+	h.svc.deps.Aux = &failOnceMarkPoolJobMetaStore{memStore: h.store, err: errMeta}
+
+	opts := MutateOptions{IdempotencyKey: "retry-rec-src-del"}
+	if _, _, err := h.svc.RetryJob(ctx, opts, source.ID); !errors.Is(err, errMeta) {
+		t.Fatalf("first RetryJob err=%v; want %v", err, errMeta)
+	}
+
+	clonedID := findRetriedJobID(t, h, source.ID)
+	if has, err := h.store.HasPoolJobMeta(ctx, poolID, clonedID); err != nil || has {
+		t.Fatalf("HasPoolJobMeta before recovery=(%v, %v); want (false, nil)", has, err)
+	}
+	if _, _, err := h.store.Load(ctx, domain.KindAttempt, dispatchAttemptID(clonedID)); !errors.Is(err, redisstore.ErrNotFound) {
+		t.Fatalf("attempt before recovery err=%v; want ErrNotFound", err)
+	}
+
+	ifMatch := domain.ETag(1)
+	if err := h.svc.DeleteJob(ctx, source.ID, MutateOptions{Precondition: Precondition{IfMatch: &ifMatch}}); err != nil {
+		t.Fatalf("DeleteJob(source): %v", err)
+	}
+
+	h.clock.Advance(h.svc.cfg.IdemInflightTTL + time.Second)
+
+	retried, rev, err := h.svc.RetryJob(ctx, opts, source.ID)
+	if err != nil {
+		t.Fatalf("recovery RetryJob after source delete: %v", err)
+	}
+	if rev != 1 || retried.ID != clonedID {
+		t.Fatalf("recovered job=%+v rev=%d; want id=%q rev=1", retried, rev, clonedID)
+	}
+	if retried.RetryOfJobID == nil || *retried.RetryOfJobID != source.ID {
+		t.Fatalf("recovered RetryOfJobID=%v; want %q", retried.RetryOfJobID, source.ID)
+	}
+	if has, err := h.store.HasPoolJobMeta(ctx, poolID, clonedID); err != nil || !has {
+		t.Fatalf("HasPoolJobMeta after recovery=(%v, %v); want (true, nil)", has, err)
+	}
+	queuedEvents := countJobEvents(h, "job.queued", clonedID)
+	if len(queuedEvents) != 1 {
+		t.Fatalf("job.queued events after recovery=%d; want 1", len(queuedEvents))
+	}
+	wantEventID := sagaEventID(MutateOptions{IdempotencyKey: opts.IdempotencyKey, TenantID: source.TenantID}, "create:job", "")
+	if queuedEvents[0].ID != wantEventID {
+		t.Fatalf("job.queued event ID=%q; want create:job saga event ID %q", queuedEvents[0].ID, wantEventID)
+	}
+	attemptRaw, _, err := h.store.Load(ctx, domain.KindAttempt, dispatchAttemptID(clonedID))
+	if err != nil {
+		t.Fatalf("dispatched attempt missing after recovery: %v", err)
+	}
+	var attempt domain.Attempt
+	if err := json.Unmarshal(attemptRaw, &attempt); err != nil {
+		t.Fatalf("unmarshal attempt: %v", err)
+	}
+	if attempt.JobID != clonedID || attempt.State != domain.AttemptOffered {
+		t.Fatalf("recovered attempt=%+v; want job=%q offered", attempt, clonedID)
+	}
+	if got := countJobEvents(h, "attempt.offered", clonedID); len(got) != 1 {
+		t.Fatalf("attempt.offered events after recovery=%d; want 1", len(got))
+	}
+
+	replayed, replayRev, err := h.svc.RetryJob(ctx, opts, source.ID)
+	if err != nil {
+		t.Fatalf("replay RetryJob after source-deleted recovery: %v", err)
+	}
+	if replayRev != 1 || replayed.ID != clonedID {
+		t.Fatalf("replay=%+v rev=%d; want id=%q rev=1", replayed, replayRev, clonedID)
+	}
+}

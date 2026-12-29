@@ -5,22 +5,32 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "85ca0c137ceae3fb6fb28d4c1f1f6fab69054eaf",
-  "base_tree_sha": "c7d2d98a5c4304b14f87c1a98faf992680b936ce",
-  "diff_digest_sha256": "2682ebc63578567e642554fd81fa3e47fb8ecd98c4758f09ae5caf2c6536a69a",
+  "base_sha": "f7bca9818b113c83e07a1899f52273bcfb8cb09f",
+  "base_tree_sha": "fd8e81c2477e9d6ebe42d8866041ee8349e29137",
+  "diff_digest_sha256": "11e65d480b8b09dadebb80081f835ee4acd1aa8c711cb91f1bbd9dc444a228dc",
   "checks": [
+    "control-race-tests",
     "go-build",
     "go-vet",
     "golangci-lint",
     "revive",
-    "telemetryapi-race-20x",
     "tests"
   ],
   "changed_files": [
     {
-      "path": "internal/telemetryapi/event_hub_test.go",
+      "path": "internal/control/job_cancel_retry_test.go",
       "status": "M",
-      "sha256": "fc461112a5d2a3b816f1fd1ae5ac6d10e35499e79b9c7ef848cdf3c47988451d"
+      "sha256": "fd2b257c449630c83bdcc7ac2c74ebf826826b0558623c186bd13cb6a49b334c"
+    },
+    {
+      "path": "internal/control/jobs.go",
+      "status": "M",
+      "sha256": "89acf0a24627055119854a1d7de795b021035846363f06e1b3201b59e2f0d083"
+    },
+    {
+      "path": "internal/control/jobs_bulk_batch_test.go",
+      "status": "M",
+      "sha256": "a3d6a792d5bba1c1e9d7b774edfb0e87ca25b9aac4588f889d60fee20b81de1e"
     }
   ],
   "proof_artifacts": [

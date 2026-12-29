@@ -254,43 +254,70 @@ func (s *Service) retryJobWithInitial(ctx context.Context, opts MutateOptions, i
 	reqPayload := retryJobRequestPayload(opts.ExpectedDispatchMode, override)
 	res, err := runIdempotent(ctx, s, opts, "retry:job", id, reqPayload, candidateID, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
-			var out idemOutcome[domain.Job]
-			if recovering {
-				if existing, rev, getErr := s.GetJob(ctx, assignedID); getErr == nil {
-					return idemOutcome[domain.Job]{Value: existing, Revision: rev, Status: 201}, nil
-				}
-			}
-			var source domain.Job
-			if prefetched != nil && !recovering {
-				source = *prefetched
-			} else {
-				var err error
-				source, _, err = s.GetJob(ctx, id)
-				if err != nil {
-					return out, beforeSideEffects(err)
-				}
-			}
-			if !jobRetryableTerminal(source.State) {
-				return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in active state %q and cannot be retried", id, source.State), nil))
-			}
-			cloned, changedFields, err := applyRetryJobOverrides(source, opts.IdempotencyKey, override)
-			if err != nil {
-				return out, beforeSideEffects(err)
-			}
-			cloned.ID = assignedID
-			createOpts := opts
-			createOpts.TenantID = source.TenantID
-			createOpts.retryOverrideFields = changedFields
-			created, rev, err := s.CreateJob(ctx, createOpts, cloned)
-			if err != nil {
-				return out, err
-			}
-			return idemOutcome[domain.Job]{Value: created, Revision: rev, Status: 201}, nil
+			return s.executeRetryJob(ctx, opts, id, prefetched, override, assignedID, recovering)
 		})
 	if err != nil {
 		return zero, 0, err
 	}
 	return res.Value, res.Revision, nil
+}
+
+func (s *Service) executeRetryJob(ctx context.Context, opts MutateOptions, id string, prefetched *domain.Job, override RetryJobOverrides, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
+	var out idemOutcome[domain.Job]
+	var source domain.Job
+	if prefetched != nil && !recovering {
+		source = *prefetched
+	} else {
+		var err error
+		source, _, err = s.GetJob(ctx, id)
+		if err != nil {
+			if recovering && (errors.Is(err, redisstore.ErrNotFound) || controlErrorCode(err) == ErrCodeNotFound) {
+				if recovered, ok, recErr := s.recoverRetryJobWithoutSource(ctx, opts, assignedID); recErr != nil {
+					return out, recErr
+				} else if ok {
+					return recovered, nil
+				}
+			}
+			return out, beforeSideEffects(err)
+		}
+	}
+	if !jobRetryableTerminal(source.State) {
+		return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in active state %q and cannot be retried", id, source.State), nil))
+	}
+	cloned, changedFields, err := applyRetryJobOverrides(source, opts.IdempotencyKey, override)
+	if err != nil {
+		return out, beforeSideEffects(err)
+	}
+	cloned.ID = assignedID
+	createOpts := opts
+	createOpts.TenantID = source.TenantID
+	createOpts.retryOverrideFields = changedFields
+	created, rev, err := s.CreateJob(ctx, createOpts, cloned)
+	if err != nil {
+		return out, err
+	}
+	return idemOutcome[domain.Job]{Value: created, Revision: rev, Status: 201}, nil
+}
+
+func (s *Service) recoverRetryJobWithoutSource(ctx context.Context, opts MutateOptions, assignedID string) (idemOutcome[domain.Job], bool, error) {
+	existing, _, err := s.GetJob(ctx, assignedID)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) || controlErrorCode(err) == ErrCodeNotFound {
+			return idemOutcome[domain.Job]{}, false, nil
+		}
+		return idemOutcome[domain.Job]{}, false, err
+	}
+	policy, err := s.admissionPolicy(ctx)
+	if err != nil {
+		return idemOutcome[domain.Job]{}, false, err
+	}
+	if opts.ExpectedDispatchMode != nil && *opts.ExpectedDispatchMode != policy.DispatchMode {
+		return idemOutcome[domain.Job]{}, false, conflict(ErrCodeStateConflict, fmt.Sprintf("active dispatch mode %q does not match expected mode %q", policy.DispatchMode, *opts.ExpectedDispatchMode), nil)
+	}
+	createOpts := opts
+	createOpts.TenantID = existing.TenantID
+	eventID := sagaEventID(createOpts, "create:job", "")
+	return s.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, existing.PoolID, assignedID, true, policy, nil)
 }
 
 // ReceiveWebhook validates sourceId, enforces Idempotency-Key, and emits an inbound event.
