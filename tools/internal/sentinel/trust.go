@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -288,9 +289,7 @@ func verifyDigestGroup(digests map[string]string, root, description string) erro
 func mergeDigestMaps(groups ...map[string]string) map[string]string {
 	merged := make(map[string]string)
 	for _, g := range groups {
-		for k, v := range g {
-			merged[k] = v
-		}
+		maps.Copy(merged, g)
 	}
 	return merged
 }

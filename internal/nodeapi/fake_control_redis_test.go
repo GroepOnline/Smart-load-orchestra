@@ -1089,14 +1089,8 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	}
 	queued, _ := fakeGet(f, keys[2], tenantKey+":queued")
 	active, _ := fakeGet(f, keys[2], tenantKey+":active")
-	effectiveQueued := atoi(queued) - supersededQueued
-	if effectiveQueued < 0 {
-		effectiveQueued = 0
-	}
-	effectiveActive := atoi(active) - supersededActive
-	if effectiveActive < 0 {
-		effectiveActive = 0
-	}
+	effectiveQueued := max(atoi(queued)-supersededQueued, 0)
+	effectiveActive := max(atoi(active)-supersededActive, 0)
 	if maxActive > 0 && effectiveActive >= maxActive {
 		return nil, errReply("ERR_QUOTA_EXCEEDED")
 	}
@@ -1935,11 +1929,10 @@ func mirrorControlTenantQuotaIndexPrune(f *fakeServer, keys, args []string) (any
 }
 
 func fakeMigrationConcurrencyKeyParts(key string) (string, bool) {
-	prefixEnd := strings.LastIndex(key, ":conc:")
-	if prefixEnd < 0 {
+	base, digest, ok := strings.CutLast(key, ":conc:")
+	if !ok {
 		return "", false
 	}
-	base, digest := key[:prefixEnd], key[prefixEnd+len(":conc:"):]
 	if len(digest) != 64 {
 		return "", false
 	}

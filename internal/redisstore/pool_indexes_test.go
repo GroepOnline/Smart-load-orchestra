@@ -73,7 +73,7 @@ func makeTestSystemPayload(t *testing.T, id, poolID string) json.RawMessage {
 	t.Helper()
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	sys := domain.System{
-		Envelope:      domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		AdapterTypeID: "adt_01J00000000000000000000001",
 		PoolID:        poolID,
 		Tier:          1,
@@ -91,7 +91,7 @@ func makeTestRulePayload(t *testing.T, id, poolID string) json.RawMessage {
 	t.Helper()
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	r := domain.Rule{
-		Envelope:     domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		When:         map[string]any{},
 		Then:         map[string]any{},
 		PoolID:       poolID,

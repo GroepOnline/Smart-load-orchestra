@@ -61,8 +61,7 @@ func addUnexportedIface(t types.Type, out map[*types.Package][]*types.Interface)
 		return
 	}
 	seenPkg := map[*types.Package]bool{}
-	for i := range iface.NumMethods() {
-		m := iface.Method(i)
+	for m := range iface.Methods() {
 		if !m.Exported() && m.Pkg() != nil && !seenPkg[m.Pkg()] {
 			seenPkg[m.Pkg()] = true
 			out[m.Pkg()] = append(out[m.Pkg()], iface)
@@ -112,8 +111,7 @@ func markTypeInterfaceRoots(pkg *types.Package, named types.Type, ifaces []*type
 		if !types.Implements(named, iface) && !types.Implements(ptr, iface) {
 			continue
 		}
-		for i := range iface.NumMethods() {
-			m := iface.Method(i)
+		for m := range iface.Methods() {
 			if m.Exported() || m.Pkg() != pkg {
 				continue
 			}

@@ -424,7 +424,7 @@ func runSeedWithScheduler(seed byte, sched ilb.Scheduler) (SeedResult, []int64, 
 	recBuf := make([]byte, 0, 128)
 	systems := state.inputs[:]
 
-	for step := int64(0); step < Steps; step++ {
+	for step := range int64(Steps) {
 		now := StartEpochMs + step*StepMs
 		applyEnvironment(&state, rng, step, now)
 		reapAndDecay(&state, step, disc)

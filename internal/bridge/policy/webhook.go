@@ -333,7 +333,7 @@ func ResolveJob(fs *flag.FlagSet, payloadPath string, repoFlag, labelsFlag, deli
 
 func SplitLabels(raw string) []string {
 	var out []string
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		if label := strings.TrimSpace(part); label != "" {
 			out = append(out, label)
 		}

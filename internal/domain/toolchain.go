@@ -114,7 +114,7 @@ func ToolchainVersionSatisfies(spec, version string) bool {
 	if !ok {
 		return false
 	}
-	for i := 0; i < specCount; i++ {
+	for i := range specCount {
 		if specParts[i] != versionParts[i] {
 			return false
 		}

@@ -520,8 +520,7 @@ func TestRedactedErrorUnwrapDoesNotLeakSecrets(t *testing.T) {
 		if unwrapped := errors.Unwrap(redacted); unwrapped != nil {
 			t.Fatalf("errors.Unwrap(redacted) = %v, want nil", unwrapped)
 		}
-		var leaked *testSecretLeakError
-		if errors.As(redacted, &leaked) {
+		if leaked, ok := errors.AsType[*testSecretLeakError](redacted); ok {
 			t.Fatalf("errors.As recovered original unredacted error: %+v", leaked)
 		}
 	})
@@ -540,8 +539,7 @@ func TestRedactedErrorUnwrapDoesNotLeakSecrets(t *testing.T) {
 		if unwrapped := errors.Unwrap(redacted); unwrapped != nil && strings.Contains(unwrapped.Error(), rawSecret) {
 			t.Fatalf("errors.Unwrap(redacted) leaked secret: %v", unwrapped)
 		}
-		var leaked *testSecretLeakError
-		if errors.As(redacted, &leaked) {
+		if leaked, ok := errors.AsType[*testSecretLeakError](redacted); ok {
 			t.Fatalf("errors.As recovered original unredacted error: %+v", leaked)
 		}
 	})
@@ -984,15 +982,13 @@ func TestOAuthTokenSourceCacheSingleFlightAndEviction(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			res, dlqErr := disp.DeliverWithRetries(context.Background(), "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1", del, 1)
 			if dlqErr != nil || !res.OK {
 				errs <- errors.New("delivery failed")
 			}
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
@@ -1196,7 +1192,7 @@ func TestReplaySubscriptionUsesLiveDestinationAndFallsBackToSnapshot(t *testing.
 	delete(secrets, "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW")
 	secrets["sec_01ARZ3NDEKTSV4RRFFQ69G5FAZ"] = "new-ref-token"
 	liveDest = &domain.WebhookDestination{
-		Envelope:   domain.Envelope{ID: subID, Revision: 2},
+		ID: subID, Revision: 2,
 		Endpoint:   hookSrv.URL + "/events",
 		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
 		Auth: &domain.WebhookAuth{

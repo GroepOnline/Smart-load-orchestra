@@ -165,7 +165,7 @@ func setupJobIndexE2E(tb testing.TB) *jobIndexE2EEnv {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	adtRaw, err := json.Marshal(domain.AdapterType{Envelope: domain.Envelope{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{}})
+	adtRaw, err := json.Marshal(domain.AdapterType{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{}})
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func setupJobIndexE2E(tb testing.TB) *jobIndexE2EEnv {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	prcRaw, err := json.Marshal(domain.RateCard{Envelope: domain.Envelope{ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Unit: domain.UnitCredits, UnitMultiplier: 1, Source: domain.RateCardManual, EffectiveAt: now})
+	prcRaw, err := json.Marshal(domain.RateCard{ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, Unit: domain.UnitCredits, UnitMultiplier: 1, Source: domain.RateCardManual, EffectiveAt: now})
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func setupJobIndexE2E(tb testing.TB) *jobIndexE2EEnv {
 		tb.Fatal(err)
 	}
 	policyRaw, err := json.Marshal(domain.PlatformPolicy{
-		Envelope:              domain.Envelope{ID: policyID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: policyID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		HeartbeatIntervalMs:   5000,
 		AcceptTTLMs:           20000,
 		RunningLeaseTTLMs:     45000,
@@ -254,10 +254,7 @@ func seedTerminalJobsFast(tb testing.TB, env *jobIndexE2EEnv, count int) {
 	now := env.clock.Now()
 	const chunkSize = 250
 	for start := 0; start < count; start += chunkSize {
-		end := start + chunkSize
-		if end > count {
-			end = count
-		}
+		end := min(start+chunkSize, count)
 		pipe := env.client.Pipeline()
 		for i := start; i < end; i++ {
 			id := fmt.Sprintf("job_01J000000000000000%08d", i)
@@ -266,13 +263,11 @@ func seedTerminalJobsFast(tb testing.TB, env *jobIndexE2EEnv, count int) {
 				tb.Fatal(err)
 			}
 			job := domain.Job{
-				Envelope: domain.Envelope{
-					ID:            id,
-					SchemaVersion: domain.SchemaV1,
-					Revision:      2,
-					CreatedAt:     now,
-					UpdatedAt:     now,
-				},
+				ID:             id,
+				SchemaVersion:  domain.SchemaV1,
+				Revision:       2,
+				CreatedAt:      now,
+				UpdatedAt:      now,
 				TenantID:       "t-scale",
 				SourceID:       env.source.ID,
 				PoolID:         env.pool.ID,
@@ -532,7 +527,7 @@ func seedPullRequestCancellationBenchJobs(tb testing.TB, env *jobIndexE2EEnv, re
 	now := env.clock.Now().UTC()
 	pipe := env.client.Pipeline()
 	seedPRBenchJobs := func(count int, idSuffix, namePrefix string, state domain.JobState, revision int64, lifecycle string) {
-		for i := 0; i < count; i++ {
+		for i := range count {
 			id := fmt.Sprintf("job_01J0000000000000%04d%s%05d", iter%10000, idSuffix, i)
 			entKey, err := redisstore.EntitySlotKey(domain.KindJob, id)
 			if err != nil {

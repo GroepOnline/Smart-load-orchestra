@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -89,10 +90,7 @@ func (m *memEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor s
 			}
 		}
 	}
-	end := start + limit
-	if end > len(ids) {
-		end = len(ids)
-	}
+	end := min(start+limit, len(ids))
 	out := make([]json.RawMessage, 0, end-start)
 	for _, id := range ids[start:end] {
 		out = append(out, m.items[kind][id])
@@ -383,9 +381,7 @@ func TestGetAttemptUpdatedAtIncludesLifecycle(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			fields := runtimeAttemptFields()
-			for name, value := range tc.fields {
-				fields[name] = value
-			}
+			maps.Copy(fields, tc.fields)
 			svc := attemptRuntimeService(t, fields)
 			att, err := svc.GetAttempt(context.Background(), "att_1")
 			if err != nil {
@@ -1074,6 +1070,10 @@ func TestReplayDeadLetterValidationAndCrossSubIsolation(t *testing.T) {
 		}
 	}
 
+	// Reusing an Idempotency-Key with a different eventID (even with identical rawBody) returns mismatch.
+	if _, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_other", "shared-key", rawBody); !errors.Is(err, redisstore.ErrIdempotencyMismatch) {
+		t.Fatalf("different eventID same body err=%v, want ErrIdempotencyMismatch", err)
+	}
 	// Reusing an Idempotency-Key with a different body on the same subscription returns mismatch.
 	if _, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_other", "shared-key", []byte(`{"event_id":"evt_other"}`)); !errors.Is(err, redisstore.ErrIdempotencyMismatch) {
 		t.Fatalf("mismatch err=%v, want ErrIdempotencyMismatch", err)
@@ -1082,7 +1082,7 @@ func TestReplayDeadLetterValidationAndCrossSubIsolation(t *testing.T) {
 
 func TestReplayDeadLetterErrorClassificationAndAbort(t *testing.T) {
 	ctx := context.Background()
-	storeErr := errors.New("valkey connection refused")
+	errStore := errors.New("valkey connection refused")
 	cases := []struct {
 		name      string
 		result    webhook.Result
@@ -1121,8 +1121,8 @@ func TestReplayDeadLetterErrorClassificationAndAbort(t *testing.T) {
 		},
 		{
 			name:      "storage_error_preserved",
-			result:    webhook.Result{DeliveryID: "evt_1", Err: storeErr},
-			wantErr:   storeErr,
+			result:    webhook.Result{DeliveryID: "evt_1", Err: errStore},
+			wantErr:   errStore,
 			checkNone: true,
 		},
 	}
@@ -1155,40 +1155,137 @@ func TestReplayDeadLetterErrorClassificationAndAbort(t *testing.T) {
 	}
 }
 
-func TestReplayDeadLetterAbortsIdempotencyOnAuditFailure(t *testing.T) {
+func TestReplayDeadLetterKeepsIdempotencyKeyOnPostReplayAuditFailure(t *testing.T) {
 	ctx := context.Background()
-	for _, tc := range []struct {
-		name string
-		err  error
-	}{
-		{name: "already_exists_not_suppressed", err: redisstore.ErrAlreadyExists},
-		{name: "transient_store_error", err: errors.New("valkey write timeout")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			svc, entities := env(t)
-			svc.deps.Entities = &failOnceCreateEntities{memEntities: entities, err: tc.err}
-			svc.deps.Replayer = &okReplayer{}
-			raw := []byte(`{"event_id":"evt_9"}`)
-			if _, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "audit-retry", raw); !errors.Is(err, tc.err) {
-				t.Fatalf("first attempt err=%v, want %v", err, tc.err)
-			}
-			// Retry must not fail with ErrIdempotencyInflight.
-			status, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "audit-retry", raw)
-			if err != nil || status != 202 {
-				t.Fatalf("retry status=%d err=%v, want 202 nil", status, err)
-			}
-		})
+	errWriteTimeout := errors.New("valkey write timeout")
+	svc, entities := env(t)
+	svc.deps.Entities = &failOnceCreateEntities{memEntities: entities, err: errWriteTimeout}
+	replayer := &okReplayer{}
+	svc.deps.Replayer = replayer
+	raw := []byte(`{"event_id":"evt_9"}`)
+	if _, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "audit-retry", raw); !errors.Is(err, errWriteTimeout) {
+		t.Fatalf("first attempt err=%v, want %v", err, errWriteTimeout)
 	}
+	if replayer.called != 1 {
+		t.Fatalf("first attempt replay calls=%d, want 1", replayer.called)
+	}
+	// ReplaySubscription already executed; the idempotency key must stay reserved so a retry
+	// does not trigger a duplicate webhook replay.
+	if _, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "audit-retry", raw); !errors.Is(err, redisstore.ErrIdempotencyInflight) {
+		t.Fatalf("retry err=%v, want ErrIdempotencyInflight", err)
+	}
+	if replayer.called != 1 {
+		t.Fatalf("retry re-executed ReplaySubscription: calls=%d, want 1", replayer.called)
+	}
+}
+
+func TestReplayDeadLetterToleratesExistingAuditEventOnRetry(t *testing.T) {
+	ctx := context.Background()
+	svc, entities := env(t)
+	svc.deps.Replayer = &okReplayer{}
+	raw := []byte(`{"event_id":"evt_9"}`)
+	// Simulate a previous partial attempt where the audit event was created before Commit failed.
+	existingAudit := domain.Event{
+		ID: dlqReplayAuditEventID("sub_1", "evt_9", "partial-retry"), SchemaVersion: domain.SchemaV1, Revision: 1,
+		Type: "webhook.deadletter.replayed",
+		Data: map[string]any{"event_id": "evt_9", "subscription_id": "sub_1", "actor": "telemetry"},
+	}
+	auditBytes, err := json.Marshal(existingAudit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.Create(ctx, domain.KindEvent, auditBytes); err != nil {
+		t.Fatal(err)
+	}
+	status, body, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "partial-retry", raw)
+	if err != nil || status != 202 || len(body) == 0 {
+		t.Fatalf("retry with existing audit status=%d body=%s err=%v, want 202 nil", status, body, err)
+	}
+}
+
+type ctxCheckingIdem struct {
+	*memIdem
+}
+
+func (c *ctxCheckingIdem) Abort(ctx context.Context, tenantID, scopedKey, reqHash string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("abort context missing bounded deadline")
+	}
+	return c.memIdem.Abort(ctx, tenantID, scopedKey, reqHash)
+}
+
+func TestAbortIdempotencySucceedsWhenCallerContextCancelled(t *testing.T) {
+	t.Run("dlq_replay", func(t *testing.T) {
+		svc, _ := env(t)
+		svc.deps.Idempotency = &ctxCheckingIdem{memIdem: &memIdem{}}
+		reqCtx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		svc.deps.Replayer = funcReplayer{fn: func(_ context.Context, _, id string) webhook.Result {
+			calls++
+			if calls == 1 {
+				cancel()
+				return webhook.Result{DeliveryID: id, Retryable: true, Err: context.Canceled}
+			}
+			return webhook.Result{DeliveryID: id, OK: true, StatusCode: 204}
+		}}
+		raw := []byte(`{"event_id":"evt_cancel"}`)
+		if _, _, err := svc.ReplayDeadLetter(reqCtx, "sub_1", "evt_cancel", "cancel-key", raw); !errors.Is(err, ErrBadGateway) {
+			t.Fatalf("cancelled replay err=%v, want ErrBadGateway", err)
+		}
+		// Abort detached from cancelled reqCtx, so retry succeeds instead of ErrIdempotencyInflight.
+		status, _, err := svc.ReplayDeadLetter(context.Background(), "sub_1", "evt_cancel", "cancel-key", raw)
+		if err != nil || status != 202 {
+			t.Fatalf("retry after cancelled replay status=%d err=%v, want 202 nil", status, err)
+		}
+	})
+
+	t.Run("issue_ticket", func(t *testing.T) {
+		svc, _ := env(t)
+		svc.deps.Idempotency = &ctxCheckingIdem{memIdem: &memIdem{}}
+		reqCtx, cancel := context.WithCancel(context.Background())
+		base := &memTickets{}
+		calls := 0
+		svc.deps.Tickets = funcTickets{fn: func(ctx context.Context, subject string, ttl time.Duration) (TicketRecord, error) {
+			calls++
+			if calls == 1 {
+				cancel()
+				return TicketRecord{}, context.Canceled
+			}
+			return base.Issue(ctx, subject, ttl)
+		}}
+		if _, _, _, err := svc.IssueTicket(reqCtx, "tester", "cancel-ticket"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled IssueTicket err=%v, want context.Canceled", err)
+		}
+		ticket, status, body, err := svc.IssueTicket(context.Background(), "tester", "cancel-ticket")
+		if err != nil || status != 200 || ticket.Ticket == "" || len(body) == 0 {
+			t.Fatalf("retry after cancelled IssueTicket ticket=%+v status=%d body=%s err=%v", ticket, status, body, err)
+		}
+	})
+}
+
+type funcTickets struct {
+	fn func(ctx context.Context, subject string, ttl time.Duration) (TicketRecord, error)
+}
+
+func (f funcTickets) Issue(ctx context.Context, subject string, ttl time.Duration) (TicketRecord, error) {
+	return f.fn(ctx, subject, ttl)
+}
+
+func (f funcTickets) Consume(_ context.Context, _ string) (TicketRecord, error) {
+	return TicketRecord{}, nil
 }
 
 func TestIssueTicketAbortsIdempotencyOnIssueFailure(t *testing.T) {
 	svc, _ := env(t)
-	issueErr := errors.New("valkey ticket store unavailable")
-	svc.deps.Tickets = &failOnceTickets{memTickets: &memTickets{}, err: issueErr}
+	errIssue := errors.New("valkey ticket store unavailable")
+	svc.deps.Tickets = &failOnceTickets{memTickets: &memTickets{}, err: errIssue}
 	ctx := context.Background()
 
-	if _, _, _, err := svc.IssueTicket(ctx, "tester", "ticket-retry"); !errors.Is(err, issueErr) {
-		t.Fatalf("first IssueTicket err=%v, want %v", err, issueErr)
+	if _, _, _, err := svc.IssueTicket(ctx, "tester", "ticket-retry"); !errors.Is(err, errIssue) {
+		t.Fatalf("first IssueTicket err=%v, want %v", err, errIssue)
 	}
 	// Because inflight idempotency was aborted, retrying with the same key succeeds instead of 409 conflict.
 	ticket, status, body, err := svc.IssueTicket(ctx, "tester", "ticket-retry")
@@ -1986,9 +2083,6 @@ func BenchmarkOverview_1000HistoricalJobs(b *testing.B) {
 	})
 }
 
-func strPtr(v string) *string { return &v }
-func intPtr(v int) *int       { return &v }
-
 func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	svc, entities := env(t) // PageLimit = 2
 	ctx := context.Background()
@@ -2001,7 +2095,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_06"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
 
 	// Filter by type only; limit > PageLimit is clamped to PageLimit (2).
-	p1, err := svc.ListEvents(ctx, nil, EventFilter{Type: strPtr("job.queued"), Limit: intPtr(10)})
+	p1, err := svc.ListEvents(ctx, nil, EventFilter{Type: new("job.queued"), Limit: new(10)})
 	if err != nil {
 		t.Fatalf("filter by type: %v", err)
 	}
@@ -2013,7 +2107,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	}
 
 	// Next page with type filter continues from evt_04.
-	p2, err := svc.ListEvents(ctx, p1.Next, EventFilter{Type: strPtr("job.queued")})
+	p2, err := svc.ListEvents(ctx, p1.Next, EventFilter{Type: new("job.queued")})
 	if err != nil {
 		t.Fatalf("filter by type page 2: %v", err)
 	}
@@ -2022,7 +2116,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	}
 
 	// Filter by job_id only with limit=1 (mid-batch cutoff sets Next to evt_02).
-	j1, err := svc.ListEvents(ctx, nil, EventFilter{JobID: strPtr("job_A"), Limit: intPtr(1)})
+	j1, err := svc.ListEvents(ctx, nil, EventFilter{JobID: new("job_A"), Limit: new(1)})
 	if err != nil {
 		t.Fatalf("filter by job_id: %v", err)
 	}
@@ -2031,7 +2125,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	}
 
 	// Combined type + job_id filter across non-matching batches.
-	c1, err := svc.ListEvents(ctx, nil, EventFilter{Type: strPtr("job.queued"), JobID: strPtr("job_A")})
+	c1, err := svc.ListEvents(ctx, nil, EventFilter{Type: new("job.queued"), JobID: new("job_A")})
 	if err != nil {
 		t.Fatalf("combined filter: %v", err)
 	}
@@ -2041,7 +2135,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	if c1.Next == nil || *c1.Next != "evt_05" {
 		t.Fatalf("c1.Next = %v; want evt_05", c1.Next)
 	}
-	c2, err := svc.ListEvents(ctx, c1.Next, EventFilter{Type: strPtr("job.queued"), JobID: strPtr("job_A")})
+	c2, err := svc.ListEvents(ctx, c1.Next, EventFilter{Type: new("job.queued"), JobID: new("job_A")})
 	if err != nil {
 		t.Fatalf("combined filter page 2: %v", err)
 	}
@@ -2050,7 +2144,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	}
 
 	// Unfiltered limit=1 respects limit and sets Next.
-	u1, err := svc.ListEvents(ctx, nil, EventFilter{Limit: intPtr(1)})
+	u1, err := svc.ListEvents(ctx, nil, EventFilter{Limit: new(1)})
 	if err != nil {
 		t.Fatalf("unfiltered limit=1: %v", err)
 	}
@@ -2060,10 +2154,10 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 
 	// Invalid filters return ErrBadRequest.
 	for _, bad := range []EventFilter{
-		{Limit: intPtr(0)},
-		{Limit: intPtr(-5)},
-		{Type: strPtr("")},
-		{JobID: strPtr("")},
+		{Limit: new(0)},
+		{Limit: new(-5)},
+		{Type: new("")},
+		{JobID: new("")},
 	} {
 		if _, err := svc.ListEvents(ctx, nil, bad); !errors.Is(err, ErrBadRequest) {
 			t.Fatalf("ListEvents(%+v) err = %v; want ErrBadRequest", bad, err)
@@ -2096,7 +2190,7 @@ func TestListEventsSparseFilterAdvancesWatermarkAcrossScanBudget(t *testing.T) {
 	})
 
 	// First call hits scan batch budget and returns empty items with a non-empty watermark cursor.
-	p1, err := svc.ListEvents(ctx, nil, EventFilter{Type: strPtr("job.completed"), JobID: strPtr("job_target")})
+	p1, err := svc.ListEvents(ctx, nil, EventFilter{Type: new("job.completed"), JobID: new("job_target")})
 	if err != nil {
 		t.Fatalf("sparse filter page 1: %v", err)
 	}
@@ -2108,7 +2202,7 @@ func TestListEventsSparseFilterAdvancesWatermarkAcrossScanBudget(t *testing.T) {
 	}
 
 	// Second call resumes from watermark and finds evt_140.
-	p2, err := svc.ListEvents(ctx, p1.Next, EventFilter{Type: strPtr("job.completed"), JobID: strPtr("job_target")})
+	p2, err := svc.ListEvents(ctx, p1.Next, EventFilter{Type: new("job.completed"), JobID: new("job_target")})
 	if err != nil {
 		t.Fatalf("sparse filter page 2: %v", err)
 	}
@@ -2136,7 +2230,7 @@ func TestListEventsSparseFilterAdvancesWatermarkAcrossScanBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	smallPage, err := smallSvc.ListEvents(ctx, nil, EventFilter{Type: strPtr("job.completed"), JobID: strPtr("job_target")})
+	smallPage, err := smallSvc.ListEvents(ctx, nil, EventFilter{Type: new("job.completed"), JobID: new("job_target")})
 	if err != nil {
 		t.Fatalf("small scan budget page 1: %v", err)
 	}

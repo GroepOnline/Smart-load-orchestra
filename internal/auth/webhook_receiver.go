@@ -105,8 +105,8 @@ func decodeWebhookSecret(secret string) ([]byte, error) {
 	if trimmed == "" {
 		return nil, errors.New("empty webhook secret")
 	}
-	if strings.HasPrefix(trimmed, whsecPrefix) {
-		raw := strings.TrimPrefix(trimmed, whsecPrefix)
+	if after, ok := strings.CutPrefix(trimmed, whsecPrefix); ok {
+		raw := after
 		if raw == "" {
 			return nil, errors.New("empty base64 webhook secret")
 		}
@@ -127,7 +127,7 @@ func decodeWebhookSecret(secret string) ([]byte, error) {
 
 func extractStandardV1Signatures(header string) [][]byte {
 	var out [][]byte
-	for _, token := range strings.Fields(header) {
+	for token := range strings.FieldsSeq(header) {
 		if !strings.HasPrefix(token, "v1,") {
 			continue
 		}

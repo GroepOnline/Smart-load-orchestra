@@ -412,7 +412,7 @@ exit 99
 		}
 		var calls []string
 		if raw, err := os.ReadFile(callsLog); err == nil {
-			for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 				if line != "" {
 					calls = append(calls, line)
 				}
@@ -420,7 +420,7 @@ exit 99
 		}
 		outputs := map[string]string{}
 		if raw, err := os.ReadFile(githubOutput); err == nil {
-			for _, line := range strings.Split(string(raw), "\n") {
+			for line := range strings.SplitSeq(string(raw), "\n") {
 				if k, v, ok := strings.Cut(line, "="); ok {
 					outputs[k] = v
 				}
@@ -671,11 +671,11 @@ func TestReleaseValidateDeniesWrongRefManualDispatch(t *testing.T) {
 	fullScript := validateStep["run"].(string)
 	// Truncate right before the live GitHub API check-runs call so we exercise the
 	// exact tag-peel + source-binding ref guard in isolation against a real git repo.
-	cutIdx := strings.Index(fullScript, `gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs`)
-	if cutIdx < 0 {
+	before, _, ok := strings.Cut(fullScript, `gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs`)
+	if !ok {
 		t.Fatal("could not locate check-runs call in validate-and-build script")
 	}
-	guardScript := fullScript[:cutIdx] + "\necho \"GUARD_PASSED legacy_mode=$legacy_mode target=$target\"\n"
+	guardScript := before + "\necho \"GUARD_PASSED legacy_mode=$legacy_mode target=$target\"\n"
 
 	runGuard := func(t *testing.T, eligibleTagWF bool, eventName, wfRef, wfSHA, legacyInput string) (int, string, string, string) {
 		t.Helper()
@@ -1189,7 +1189,7 @@ func TestUnusedDepsGateContract(t *testing.T) {
 	}
 	inVerifyLint := false
 	foundInVerifyLint := false
-	for _, line := range strings.Split(string(makefileBytes), "\n") {
+	for line := range strings.SplitSeq(string(makefileBytes), "\n") {
 		if strings.HasPrefix(line, "verify-lint:") {
 			inVerifyLint = true
 			continue

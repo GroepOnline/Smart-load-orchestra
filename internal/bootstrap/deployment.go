@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/controlendpoint"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -115,10 +116,8 @@ func validateRuleSystemFit(rule domain.Rule, system domain.System, profile domai
 		return fmt.Errorf("rule %s has no system in pool %s supporting execution profile %s isolation", rule.ID, rule.PoolID, rule.ApplyProfile)
 	}
 	for _, isolation := range profile.PreferredIsolationOrder {
-		for _, supported := range system.SupportedIsolation {
-			if isolation == supported {
-				return nil
-			}
+		if slices.Contains(system.SupportedIsolation, isolation) {
+			return nil
 		}
 	}
 	return fmt.Errorf("rule %s has no system in pool %s supporting execution profile %s isolation", rule.ID, rule.PoolID, rule.ApplyProfile)

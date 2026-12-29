@@ -21,13 +21,11 @@ import (
 func seedBudgetEntity(tb testing.TB, entities *memEntities, id string, updatedAt time.Time) {
 	tb.Helper()
 	b := domain.Budget{
-		Envelope: domain.Envelope{
-			ID:        id,
-			Revision:  1,
-			CreatedAt: updatedAt,
-			UpdatedAt: updatedAt,
-		},
-		Limit: 1000000,
+		ID:        id,
+		Revision:  1,
+		CreatedAt: updatedAt,
+		UpdatedAt: updatedAt,
+		Limit:     1000000,
 	}
 	raw, err := json.Marshal(b)
 	if err != nil {
@@ -249,7 +247,7 @@ func TestListLedgerMixedIndexedAndLegacyBudget(t *testing.T) {
 		var got []telemetryhttp.LedgerRecord
 		seen := map[string]bool{}
 		var cur *string
-		for pages := 0; pages < 20; pages++ {
+		for pages := range 20 {
 			p, err := svc.ListLedger(ctx, cur)
 			if err != nil {
 				t.Fatalf("page %d: %v", pages, err)

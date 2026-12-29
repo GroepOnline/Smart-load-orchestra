@@ -334,14 +334,12 @@ func TestIntrospectHeadersClonedNoDuplicationAndValidation(t *testing.T) {
 
 	// Mutate caller's map concurrently with Introspect to prove defensive Clone under -race.
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range 50 {
 			hdr.Set("Authorization", "Basic mutated")
 			hdr.Set("X-Mutated", "yes")
 		}
-	}()
+	})
 	if _, err := intro.Introspect(t.Context(), "t"); err != nil {
 		t.Fatal(err)
 	}

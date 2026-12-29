@@ -166,9 +166,8 @@ func stripURLQueriesInString(rawURL, text string) string {
 }
 
 func sanitizePresignedTransportError(artifactPath, rawURL string, err error) error {
-	var urlErr *url.Error
 	var msg string
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		safeURL := redactPresignedURL(urlErr.URL)
 		causeText := ""
 		if urlErr.Err != nil {

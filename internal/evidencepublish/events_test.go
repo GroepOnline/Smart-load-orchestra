@@ -28,16 +28,14 @@ func TestAPIClientListEventsFilteredAndProcessBatchAbove10kClusterEvents(t *test
 	for i := range completionCount {
 		id := domain.DeterministicEntityID(domain.KindEvent, "test-12k-completion", strconv.Itoa(i))
 		completions = append(completions, domain.Event{
-			Envelope: domain.Envelope{
-				ID:            id,
-				SchemaVersion: domain.SchemaV1,
-				Revision:      1,
-				CreatedAt:     baseTime.Add(time.Duration(i) * time.Second),
-				UpdatedAt:     baseTime.Add(time.Duration(i) * time.Second),
-			},
-			Type:  CompletionEventType,
-			Shard: 1,
-			Data:  map[string]any{"job_id": fmt.Sprintf("job_%04d", i)},
+			ID:            id,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     baseTime.Add(time.Duration(i) * time.Second),
+			UpdatedAt:     baseTime.Add(time.Duration(i) * time.Second),
+			Type:          CompletionEventType,
+			Shard:         1,
+			Data:          map[string]any{"job_id": fmt.Sprintf("job_%04d", i)},
 		})
 	}
 
@@ -157,7 +155,7 @@ func TestListEventsFilteredJobIDAndErrorBranches(t *testing.T) {
 
 	next1 := "evt_next_1"
 	next2 := "evt_next_2"
-	sparseEvt := domain.Event{Envelope: domain.Envelope{ID: "evt_after_sparse"}, Type: CompletionEventType}
+	sparseEvt := domain.Event{ID: "evt_after_sparse", Type: CompletionEventType}
 	sparseWithCursor := &fakeSource{pages: []EventPage{
 		{Items: nil, NextCursor: &next1},
 		{Items: nil, NextCursor: &next2},
@@ -186,13 +184,13 @@ func TestListEventsFilteredJobIDAndErrorBranches(t *testing.T) {
 	}
 
 	dupID := domain.DeterministicEntityID(domain.KindEvent, "dup-test", "1")
-	dupEvt := domain.Event{Envelope: domain.Envelope{ID: dupID}, Type: CompletionEventType}
+	dupEvt := domain.Event{ID: dupID, Type: CompletionEventType}
 	dupSrc := &fakeSource{pages: []EventPage{{Items: []domain.Event{dupEvt, dupEvt}}}}
 	if _, err := ListCompleteEventHistoryFiltered(context.Background(), dupSrc, CompletionEventType, 10, 10); err == nil {
 		t.Fatal("expected error for duplicate event ID")
 	}
 
-	overSrc := &fakeSource{pages: []EventPage{{Items: []domain.Event{dupEvt, {Envelope: domain.Envelope{ID: "evt_2"}}}}}}
+	overSrc := &fakeSource{pages: []EventPage{{Items: []domain.Event{dupEvt, {ID: "evt_2"}}}}}
 	if _, err := ListCompleteEventHistoryFiltered(context.Background(), overSrc, CompletionEventType, 10, 1); err == nil {
 		t.Fatal("expected error when exceeding maxEvents")
 	}
@@ -218,8 +216,8 @@ func TestListCompleteEventHistoryFilteredAdaptsToLowerServerMaxPageLimit(t *test
 	for i := range total {
 		id := domain.DeterministicEntityID(domain.KindEvent, "adapt-limit", strconv.Itoa(i))
 		all = append(all, domain.Event{
-			Envelope: domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1},
-			Type:     CompletionEventType,
+			ID: id, SchemaVersion: domain.SchemaV1, Revision: 1,
+			Type: CompletionEventType,
 		})
 	}
 

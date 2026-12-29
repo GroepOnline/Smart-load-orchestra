@@ -352,7 +352,7 @@ func AwaitControl(t *testing.T, logPath string, stopped <-chan struct{}, earlyEx
 // ListeningAddr extracts the bound address from the one structured startup
 // record, ignoring everything else the process logs.
 func ListeningAddr(log []byte) string {
-	for _, line := range strings.Split(string(log), "\n") {
+	for line := range strings.SplitSeq(string(log), "\n") {
 		var record struct {
 			Msg  string `json:"msg"`
 			Addr string `json:"addr"`

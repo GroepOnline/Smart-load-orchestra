@@ -184,7 +184,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 		return 0, nil, ErrBadRequest
 	}
 	scopedKey := fmt.Sprintf("dlq-replay:%d:%s:%s", len(subID), subID, idemKey)
-	reqHash := requestHash("dlq-replay", subID, string(rawBody))
+	reqHash := requestHash("dlq-replay", subID, eventID, string(rawBody))
 	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, scopedKey, reqHash, "", "", s.cfg.MutationIdempotencyTTL)
 	if err != nil {
 		return 0, nil, translateError(err)
@@ -192,38 +192,30 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	if rec.Outcome == redisstore.IdemReplay {
 		return rec.StatusCode, rec.Body, nil
 	}
-	abort := func() {
-		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, scopedKey, reqHash)
-	}
 	result := s.deps.Replayer.ReplaySubscription(ctx, subID, eventID)
 	if result.Err != nil {
-		abort()
+		s.abortIdemKey(ctx, scopedKey, reqHash)
 		return 0, nil, classifyReplayError(result)
 	}
 	now := s.deps.Clock.Now().UTC()
 	audit := domain.Event{
-		Envelope: domain.Envelope{
-			ID:            dlqReplayAuditEventID(subID, eventID, idemKey),
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Type: "webhook.deadletter.replayed",
-		Data: map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"},
+		ID:            dlqReplayAuditEventID(subID, eventID, idemKey),
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Type:          "webhook.deadletter.replayed",
+		Data:          map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"},
 	}
 	raw, err := json.Marshal(audit)
 	if err != nil {
-		abort()
 		return 0, nil, err
 	}
-	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil {
-		abort()
+	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return 0, nil, translateError(err)
 	}
 	body, err := json.Marshal(telemetryhttp.Accepted{Id: eventID, State: "accepted"})
 	if err != nil {
-		abort()
 		return 0, nil, err
 	}
 	if err := s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, scopedKey, reqHash, 202, "", body, s.cfg.MutationIdempotencyTTL); err != nil {

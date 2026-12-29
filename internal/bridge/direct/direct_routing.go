@@ -5,11 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
-	bridgeworkflow "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow"
+	"slices"
 	"strings"
 	"time"
 
+	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	bridgeworkflow "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -17,12 +18,7 @@ func directEventEnabled(d *bridgepolicy.DirectTrigger, eventType string) bool {
 	if d == nil {
 		return false
 	}
-	for _, event := range d.Events {
-		if event == eventType {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(d.Events, eventType)
 }
 
 func matchDirectSelectors(p *bridgepolicy.CanaryPolicy, event bridgepolicy.DirectTriggerEvent) []*bridgepolicy.CanarySelector {

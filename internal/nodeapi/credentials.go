@@ -152,10 +152,7 @@ func (s *Service) persistCredentialIdemReceipt(ctx context.Context, m attemptMut
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
 		return err
 	}
-	idemTTL := min(leaseTTL, s.cfg.IdempotencyTTL)
-	if idemTTL < time.Millisecond {
-		idemTTL = time.Millisecond
-	}
+	idemTTL := max(min(leaseTTL, s.cfg.IdempotencyTTL), time.Millisecond)
 	if err := s.commitIdemWithTTL(ctx, m.scope, m.key, m.raw, http.StatusOK, receiptBody, idemTTL); err != nil {
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
 		return err
@@ -239,10 +236,7 @@ func (s *Service) IssueAttemptCredentials(ctx context.Context, sysID, attemptID 
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
 		return IssuedCredential{}, 0, nil, err
 	}
-	leaseTTL := time.Duration(m.before.LeaseExpiresAtMs-s.deps.Store.NowMs()) * time.Millisecond
-	if leaseTTL > s.cfg.RunningLeaseTTL {
-		leaseTTL = s.cfg.RunningLeaseTTL
-	}
+	leaseTTL := min(time.Duration(m.before.LeaseExpiresAtMs-s.deps.Store.NowMs())*time.Millisecond, s.cfg.RunningLeaseTTL)
 	issued, err := s.deps.Credentials.IssueAttemptToken(ctx, CredentialRequest{
 		AttemptID:  attemptID,
 		JobID:      job.ID,
@@ -462,17 +456,15 @@ func (s *Service) emitCredentialAuditEvent(ctx context.Context, att Attempt, eve
 		fromSys = &sys
 	}
 	ev := domain.Event{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Type:         eventType,
-		Shard:        s.shardFor(att.ID),
-		FromSystemID: fromSys,
-		Data:         data,
+		ID:            id,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Type:          eventType,
+		Shard:         s.shardFor(att.ID),
+		FromSystemID:  fromSys,
+		Data:          data,
 	}
 	if err := s.deps.Outbox.Append(ctx, ev); err != nil {
 		s.cfg.Logger.WarnContext(ctx, "credential audit event append failed", "attempt_id", att.ID, "event_type", eventType, "error", err)

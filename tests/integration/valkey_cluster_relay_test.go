@@ -72,9 +72,7 @@ func seedWebhookSecretAndDest(
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	sr := domain.SecretRef{
-		Envelope: domain.Envelope{
-			ID: secID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
-		},
+		ID: secID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Provider:        domain.SecretEnv,
 		ExternalURI:     envVar,
 		RotationVersion: 1,
@@ -88,9 +86,7 @@ func seedWebhookSecretAndDest(
 		t.Fatalf("create SecretRef %s: %v", secID, err)
 	}
 	dest := domain.WebhookDestination{
-		Envelope: domain.Envelope{
-			ID: subID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
-		},
+		ID: subID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Endpoint:   endpoint,
 		SecretRefs: []string{secID},
 		EventTypes: eventTypes,
@@ -225,7 +221,7 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 	// Second destination shares the same SecretRef and event type, pointing at failingSrv.
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	failingDestRaw, err := json.Marshal(domain.WebhookDestination{
-		Envelope:   domain.Envelope{ID: subFailingID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: subFailingID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Endpoint:   failingSrv.URL + "/hook",
 		SecretRefs: []string{secEnvID},
 		EventTypes: []string{relayEventTyp},
@@ -250,10 +246,10 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 	const testShard = 2
 	eventID := "evt_01ARZ3NDEKTSV4RRFFQ69G5FR1"
 	if err := controlOutbox.Append(ctx, domain.Event{
-		Envelope: domain.Envelope{ID: eventID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     relayEventTyp,
-		Shard:    testShard,
-		Data:     map[string]any{"case": "cluster-relay"},
+		ID: eventID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  relayEventTyp,
+		Shard: testShard,
+		Data:  map[string]any{"case": "cluster-relay"},
 	}); err != nil {
 		t.Fatalf("append outbox event: %v", err)
 	}
@@ -316,10 +312,10 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 	filteredEventID := "evt_01ARZ3NDEKTSV4RRFFQ69G5FC1"
 	filteredJobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FJ1"
 	filteredEventRaw, err := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{ID: filteredEventID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     relayEventTyp,
-		Shard:    testShard,
-		Data:     map[string]any{"job_id": filteredJobID},
+		ID: filteredEventID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  relayEventTyp,
+		Shard: testShard,
+		Data:  map[string]any{"job_id": filteredJobID},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -455,10 +451,10 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 	}
 	for _, ev := range splitIDs {
 		if err := controlOutbox.Append(ctx, domain.Event{
-			Envelope: domain.Envelope{ID: ev.id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-			Type:     relayEventTyp,
-			Shard:    ev.shard,
-			Data:     map[string]any{"split": true},
+			ID: ev.id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Type:  relayEventTyp,
+			Shard: ev.shard,
+			Data:  map[string]any{"split": true},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -496,10 +492,10 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 	// Simulated replica crash: crashed consumer reads via XREADGROUP without XACK.
 	crashEventID := "evt_01ARZ3NDEKTSV4RRFFQ69G5FC1"
 	if err := controlOutbox.Append(ctx, domain.Event{
-		Envelope: domain.Envelope{ID: crashEventID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     relayEventTyp,
-		Shard:    splitShardA,
-		Data:     map[string]any{"crash_recovery": true},
+		ID: crashEventID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  relayEventTyp,
+		Shard: splitShardA,
+		Data:  map[string]any{"crash_recovery": true},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -534,10 +530,10 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 	// --- AC 4: Outbox write latency (chef-server API path) stays unaffected when receiver stalls ---
 	start := time.Now()
 	if err := controlOutbox.Append(ctx, domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA9", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     relayEventTyp,
-		Shard:    splitShardB,
-		Data:     map[string]any{"isolated": true},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA9", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  relayEventTyp,
+		Shard: splitShardB,
+		Data:  map[string]any{"isolated": true},
 	}); err != nil {
 		t.Fatalf("isolated outbox append: %v", err)
 	}

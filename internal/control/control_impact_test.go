@@ -436,7 +436,7 @@ func TestCDAdmissionCannotBypassFreshnessThroughPut(t *testing.T) {
 	_, _, err = h.svc.PutJob(ctx, created.ID, MutateOptions{
 		IdempotencyKey: "http-cd-put-update",
 		TenantID:       "t-impact",
-		Precondition:   Precondition{IfMatch: ptrStr(`"rev-` + strconv.FormatInt(revision, 10) + `"`)},
+		Precondition:   Precondition{IfMatch: new(`"rev-` + strconv.FormatInt(revision, 10) + `"`)},
 	}, created)
 	if err == nil || !strings.Contains(err.Error(), "stale commit") {
 		t.Fatalf("stale cd put err=%v, want stale commit rejection", err)

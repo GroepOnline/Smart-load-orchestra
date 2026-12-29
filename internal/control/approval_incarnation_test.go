@@ -16,7 +16,7 @@ func TestDeleteSystemRecreatedIncarnationRequiresFreshApproval(t *testing.T) {
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
 	_, sys, _, _, _ := seedBasicInfra(t, h)
-	deleteOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	deleteOpts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 
 	err := h.svc.DeleteSystem(ctx, sys.ID, deleteOpts)
 	var required *ApprovalRequiredError
@@ -39,7 +39,7 @@ func TestDeleteSystemRecreatedIncarnationRequiresFreshApproval(t *testing.T) {
 
 	if _, _, err := h.svc.CreateSystem(ctx, MutateOptions{
 		IdempotencyKey: "recreate-system-incarnation",
-		Precondition:   Precondition{IfNoneMatch: ptrStr("*")},
+		Precondition:   Precondition{IfNoneMatch: new("*")},
 	}, sys); err != nil {
 		t.Fatalf("recreate system incarnation: %v", err)
 	}

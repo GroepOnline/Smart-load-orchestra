@@ -39,7 +39,7 @@ func TestPutBudgetRejectedPreconditionKeepsApproval(t *testing.T) {
 	h, ctx, bud, apr := budgetApprovalHarness(t)
 	raised := bud
 	raised.Limit = 200
-	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-99"`)}, IdempotencyKey: "k-budget-raise"}
+	opts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-99"`)}, IdempotencyKey: "k-budget-raise"}
 
 	if _, _, err := h.svc.PutBudget(ctx, bud.ID, opts, raised); err == nil {
 		t.Fatal("expected a precondition failure for a stale If-Match")
@@ -56,7 +56,7 @@ func TestPutBudgetRejectedPreconditionKeepsApproval(t *testing.T) {
 	}
 
 	// The same approval still authorizes the corrected retry.
-	opts.Precondition = Precondition{IfMatch: ptrStr(`"rev-1"`)}
+	opts.Precondition = Precondition{IfMatch: new(`"rev-1"`)}
 	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, opts, raised); err != nil || rev != 2 {
 		t.Fatalf("retry with the same approval: rev=%d err=%v", rev, err)
 	}
@@ -79,7 +79,7 @@ func TestRequireApprovalReplayOfConsumedMutationShortCircuits(t *testing.T) {
 	h, ctx, bud, apr := budgetApprovalHarness(t)
 	raised := bud
 	raised.Limit = 200
-	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, IdempotencyKey: "k-budget-replay"}
+	opts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}, IdempotencyKey: "k-budget-replay"}
 
 	if _, _, err := h.svc.PutBudget(ctx, bud.ID, opts, raised); err != nil {
 		t.Fatalf("guarded mutation: %v", err)

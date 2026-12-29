@@ -21,11 +21,11 @@ import (
 
 func TestMatchingDestinationsWildcardAndRawTypeParity(t *testing.T) {
 	destinations := []domain.WebhookDestination{
-		{Envelope: domain.Envelope{ID: "sub_canonical"}, EventTypes: []string{"spoor.device.new"}},
-		{Envelope: domain.Envelope{ID: "sub_raw"}, EventTypes: []string{"device.new"}},
-		{Envelope: domain.Envelope{ID: "sub_source_wildcard"}, EventTypes: []string{"spoor.*"}},
-		{Envelope: domain.Envelope{ID: "sub_global_wildcard"}, EventTypes: []string{"*"}},
-		{Envelope: domain.Envelope{ID: "sub_other"}, EventTypes: []string{"job.completed", "job.*"}},
+		{ID: "sub_canonical", EventTypes: []string{"spoor.device.new"}},
+		{ID: "sub_raw", EventTypes: []string{"device.new"}},
+		{ID: "sub_source_wildcard", EventTypes: []string{"spoor.*"}},
+		{ID: "sub_global_wildcard", EventTypes: []string{"*"}},
+		{ID: "sub_other", EventTypes: []string{"job.completed", "job.*"}},
 	}
 
 	spoorEv := domain.Event{
@@ -65,9 +65,9 @@ func TestMatchingDestinationsWildcardAndRawTypeParity(t *testing.T) {
 
 func TestMatchingDestinationsDerivesSourceFromCanonicalType(t *testing.T) {
 	destinations := []domain.WebhookDestination{
-		{Envelope: domain.Envelope{ID: "sub_spoor"}, EventTypes: []string{"spoor.*"}},
-		{Envelope: domain.Envelope{ID: "sub_billing"}, EventTypes: []string{"billing.*"}},
-		{Envelope: domain.Envelope{ID: "sub_raw"}, EventTypes: []string{"device.new"}},
+		{ID: "sub_spoor", EventTypes: []string{"spoor.*"}},
+		{ID: "sub_billing", EventTypes: []string{"billing.*"}},
+		{ID: "sub_raw", EventTypes: []string{"device.new"}},
 	}
 
 	spoofed := domain.Event{
@@ -185,16 +185,14 @@ func TestIngestBridgeOutboxPreservesUnbridgedAndAssignsUniqueIDs(t *testing.T) {
 	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	mkEvent := func(id string, data map[string]any) domain.Event {
 		return domain.Event{
-			Envelope: domain.Envelope{
-				ID:            id,
-				SchemaVersion: domain.SchemaV1,
-				Revision:      1,
-				CreatedAt:     now,
-				UpdatedAt:     now,
-			},
-			Type:  "spoor.device.new",
-			Shard: 1,
-			Data:  data,
+			ID:            id,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			Type:          "spoor.device.new",
+			Shard:         1,
+			Data:          data,
 		}
 	}
 	ev1 := mkEvent("evt_01ARZ3NDEKTSV4RRFFQ69G5FA1", map[string]any{"seq": 1})
@@ -341,11 +339,11 @@ func TestWorkerDeliversIngestedSpoorEventToWildcardAndExactDestinations(t *testi
 		Slots:  streams,
 		Outbox: outbox,
 		Destinations: staticDestStore{dests: []domain.WebhookDestination{
-			{Envelope: domain.Envelope{ID: "sub_exact"}, Endpoint: "https://a.example/hook", EventTypes: []string{"spoor.device.new"}},
-			{Envelope: domain.Envelope{ID: "sub_raw"}, Endpoint: "https://b.example/hook", EventTypes: []string{"device.new"}},
-			{Envelope: domain.Envelope{ID: "sub_source"}, Endpoint: "https://c.example/hook", EventTypes: []string{"spoor.*"}},
-			{Envelope: domain.Envelope{ID: "sub_all"}, Endpoint: "https://d.example/hook", EventTypes: []string{"*"}},
-			{Envelope: domain.Envelope{ID: "sub_ignored"}, Endpoint: "https://e.example/hook", EventTypes: []string{"job.completed"}},
+			{ID: "sub_exact", Endpoint: "https://a.example/hook", EventTypes: []string{"spoor.device.new"}},
+			{ID: "sub_raw", Endpoint: "https://b.example/hook", EventTypes: []string{"device.new"}},
+			{ID: "sub_source", Endpoint: "https://c.example/hook", EventTypes: []string{"spoor.*"}},
+			{ID: "sub_all", Endpoint: "https://d.example/hook", EventTypes: []string{"*"}},
+			{ID: "sub_ignored", Endpoint: "https://e.example/hook", EventTypes: []string{"job.completed"}},
 		}},
 		Deliverer: deliverer,
 	})

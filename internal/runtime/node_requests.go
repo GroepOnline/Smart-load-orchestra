@@ -374,8 +374,7 @@ func (c *NodeClient) doEndpoint(ctx context.Context, method, target string, raw 
 		},
 	)
 	if err != nil {
-		var transportErr *endpointTransportError
-		if errors.As(err, &transportErr) {
+		if transportErr, ok := errors.AsType[*endpointTransportError](err); ok {
 			return nil, auth.RedactError(c.tokens, transportErr.err, usedToken), nil
 		}
 		return nil, nil, auth.RedactError(c.tokens, err, usedToken)

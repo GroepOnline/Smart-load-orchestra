@@ -3,10 +3,12 @@ package workflow
 import (
 	"errors"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
 )
 
 func ValidateWorkflowClassificationReport(report *WorkflowClassificationReport, event policy.DirectTriggerEvent) error {
@@ -254,12 +256,7 @@ func validateExactStringSet(field string, values []string) error {
 }
 
 func workflowTriggerEventPresent(workflow *WorkflowClassificationWorkflow, sourceEvent string) bool {
-	for _, event := range workflow.TriggerEvents {
-		if event == sourceEvent {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(workflow.TriggerEvents, sourceEvent)
 }
 
 func DirectJobClassificationDecision(report *WorkflowClassificationReport, trigger *policy.DirectTrigger, sourceEvent string) (*WorkflowClassificationJob, *WorkflowClassificationWorkflow, string) {

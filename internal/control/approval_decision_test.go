@@ -205,7 +205,7 @@ func TestListApprovalsStatusFilterAndPagination(t *testing.T) {
 
 	// Create 9 approvals interleaved: 3 pending, 4 approved, 2 rejected.
 	var wantPending, wantApproved, wantRejected []string
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		apr, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: fmt.Sprintf("k-list-%d", i)}, domain.Approval{
 			Action: domain.ApprovalDeployProd, ResourceID: fmt.Sprintf("deploy:prod:svc-%d", i), Status: domain.ApprovalPending,
 		})

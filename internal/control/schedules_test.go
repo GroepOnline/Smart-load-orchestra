@@ -361,7 +361,7 @@ func TestScheduleBufferOneRepeatedTicksPreserveNextRunAndCapBuffer(t *testing.T)
 
 	// Repeated ticks between T2 and T3 while job1 is still active skip the parked
 	// schedule completely (zero scans) and must NOT drift NextRunAt or bump revision.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		h.clock.Advance(5 * time.Second)
 		if rep, err := h.svc.RunScheduleTick(ctx, 10); err != nil || rep.Scanned != 0 || rep.Buffered != 0 || rep.Admitted != 0 {
 			t.Fatalf("poll tick %d = %+v err=%v", i, rep, err)

@@ -18,9 +18,9 @@ import (
 func BenchmarkDestinationResolution(b *testing.B) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	var destList []domain.WebhookDestination
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		destList = append(destList, domain.WebhookDestination{
-			Envelope:   domain.Envelope{ID: fmt.Sprintf("sub_%02d", i), SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: fmt.Sprintf("sub_%02d", i), SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Endpoint:   fmt.Sprintf("https://dest-%d.example/hook", i),
 			SecretRefs: []string{"sec_01"},
 			EventTypes: []string{"job.completed"},
@@ -76,20 +76,20 @@ func BenchmarkDestinationResolution(b *testing.B) {
 func BenchmarkFanOutWithSlowSubscriber(b *testing.B) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	ev := domain.Event{
-		Envelope: domain.Envelope{ID: "evt_bench_1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.completed",
-		Shard:    0,
-		Data:     map[string]any{},
+		ID: "evt_bench_1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.completed",
+		Shard: 0,
+		Data:  map[string]any{},
 	}
 	rawEv, err := json.Marshal(ev)
 	if err != nil {
 		b.Fatal(err)
 	}
 	dests := []domain.WebhookDestination{
-		{Envelope: domain.Envelope{ID: "sub_slow"}, Endpoint: "https://slow.example/hook", EventTypes: []string{"job.completed"}},
-		{Envelope: domain.Envelope{ID: "sub_fast_1"}, Endpoint: "https://fast1.example/hook", EventTypes: []string{"job.completed"}},
-		{Envelope: domain.Envelope{ID: "sub_fast_2"}, Endpoint: "https://fast2.example/hook", EventTypes: []string{"job.completed"}},
-		{Envelope: domain.Envelope{ID: "sub_fast_3"}, Endpoint: "https://fast3.example/hook", EventTypes: []string{"job.completed"}},
+		{ID: "sub_slow", Endpoint: "https://slow.example/hook", EventTypes: []string{"job.completed"}},
+		{ID: "sub_fast_1", Endpoint: "https://fast1.example/hook", EventTypes: []string{"job.completed"}},
+		{ID: "sub_fast_2", Endpoint: "https://fast2.example/hook", EventTypes: []string{"job.completed"}},
+		{ID: "sub_fast_3", Endpoint: "https://fast3.example/hook", EventTypes: []string{"job.completed"}},
 	}
 	const slowDelay = 5 * time.Millisecond
 	deliver := func(subID string) {

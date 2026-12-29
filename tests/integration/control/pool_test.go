@@ -135,8 +135,8 @@ func TestControlProcessPoolIdempotency(t *testing.T) {
 		}
 		mediaType := ""
 		if ct := responseHeaders.Get("Content-Type"); ct != "" {
-			if idx := strings.Index(ct, ";"); idx >= 0 {
-				mediaType = strings.TrimSpace(ct[:idx])
+			if before, _, ok := strings.Cut(ct, ";"); ok {
+				mediaType = strings.TrimSpace(before)
 			} else {
 				mediaType = ct
 			}

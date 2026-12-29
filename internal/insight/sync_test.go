@@ -250,7 +250,6 @@ func TestSyncFailures(t *testing.T) {
 		}, "comment on issue"},
 	}
 	for _, test := range tests {
-		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			_, err := Sync(context.Background(), test.tracker, []Insight{insight}, SyncOptions{})

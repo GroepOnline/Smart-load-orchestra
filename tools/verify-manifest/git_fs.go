@@ -286,7 +286,7 @@ func splitSortedUnique(csv string) []string {
 	}
 	seen := make(map[string]struct{})
 	var out []string
-	for _, part := range strings.Split(csv, ",") {
+	for part := range strings.SplitSeq(csv, ",") {
 		p := strings.TrimSpace(part)
 		if p == "" {
 			continue

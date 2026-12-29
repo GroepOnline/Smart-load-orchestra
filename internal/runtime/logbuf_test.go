@@ -121,11 +121,11 @@ func TestLogBufferDroppedSurvivesDrain(t *testing.T) {
 func TestLogBufferConcurrent(t *testing.T) {
 	b, _ := NewLogBuffer(4096)
 	var wg sync.WaitGroup
-	for g := 0; g < 8; g++ {
+	for g := range 8 {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < 200; i++ {
+			for i := range 200 {
 				b.Append([]byte(fmt.Sprintf("g%d-i%d", g, i)))
 			}
 		}(g)

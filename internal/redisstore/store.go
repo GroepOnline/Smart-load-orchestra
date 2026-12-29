@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -124,10 +125,8 @@ func validateOfferAttemptInput(in OfferAttemptInput) (int64, error) {
 		}
 		disk = *in.Resources.DiskBytes
 	}
-	for _, capability := range in.RequiredCapabilities {
-		if capability == "" {
-			return 0, ErrBadInput
-		}
+	if slices.Contains(in.RequiredCapabilities, "") {
+		return 0, ErrBadInput
 	}
 	return disk, nil
 }

@@ -95,7 +95,7 @@ func TestExactRepoMaterializerReusesBareGitMirrorAndVerifiesIntegrity(t *testing
 	// Concurrent multi-slot checkouts sharing the same mirror must stay race-free.
 	var wg sync.WaitGroup
 	errCh := make(chan error, 4)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()

@@ -66,9 +66,7 @@ func controlledRepeatTestJob() domain.Job {
 	now := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
 	disk := int64(1 << 30)
 	return domain.Job{
-		Envelope: domain.Envelope{
-			ID: controlledRepeatSourceJobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
-		},
+		ID: controlledRepeatSourceJobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:          "m4-integration",
 		PoolID:            "polp_01H8X6R5H6NGQP4WY3D0KZ4S05",
 		SourceID:          "src_01H8X6R5H6NGQP4WY3D0KZ4S05",
@@ -87,7 +85,7 @@ func controlledRepeatTestJob() domain.Job {
 func controlledRepeatTestPolicy(mode domain.DispatchMode, dedupe domain.DedupePolicy) domain.PlatformPolicy {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	return domain.PlatformPolicy{
-		Envelope:              domain.Envelope{ID: "pol_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: "pol_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		HeartbeatIntervalMs:   5000,
 		AcceptTTLMs:           20000,
 		RunningLeaseTTLMs:     45000,

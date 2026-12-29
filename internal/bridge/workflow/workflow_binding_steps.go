@@ -91,7 +91,7 @@ func portableWorkflowWorkingDirectoryValue(value string) bool {
 	if value == "" || strings.ContainsAny(value, "\x00\r\n") || strings.Contains(value, "${{") {
 		return false
 	}
-	for _, segment := range strings.Split(value, "/") {
+	for segment := range strings.SplitSeq(value, "/") {
 		if !portableWorkflowWorkingDirectorySegment(segment) {
 			return false
 		}

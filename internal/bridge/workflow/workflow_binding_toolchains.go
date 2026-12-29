@@ -252,7 +252,7 @@ func portableWorkflowRustComponents(value *yaml.Node) ([]string, bool) {
 	}
 	seen := map[string]bool{}
 	components := []string{}
-	for _, raw := range strings.Split(value.Value, ",") {
+	for raw := range strings.SplitSeq(value.Value, ",") {
 		component := strings.TrimSpace(raw)
 		if component == "" {
 			return nil, false

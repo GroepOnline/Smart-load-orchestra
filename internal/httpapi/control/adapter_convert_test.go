@@ -10,9 +10,9 @@ import (
 func TestPoolConversionRoundTrip(t *testing.T) {
 	now := time.Date(2026, 11, 28, 1, 0, 0, 0, time.UTC)
 	in := domain.Pool{
-		Envelope: domain.Envelope{ID: "polp_1", SchemaVersion: domain.SchemaV1, Revision: 3, CreatedAt: now, UpdatedAt: now},
-		Name:     "pool",
-		Tiers:    []domain.PoolTier{{Tier: 2, Placement: domain.PlacementSpread}},
+		ID: "polp_1", SchemaVersion: domain.SchemaV1, Revision: 3, CreatedAt: now, UpdatedAt: now,
+		Name:  "pool",
+		Tiers: []domain.PoolTier{{Tier: 2, Placement: domain.PlacementSpread}},
 	}
 	generated, err := generatedPoolFromDomain(in)
 	if err != nil {

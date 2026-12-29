@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -298,10 +299,5 @@ func validImpactWorkflowPath(path string) bool {
 }
 
 func impactSourceEventTriggerPresent(events []string, sourceEvent string) bool {
-	for _, event := range events {
-		if event == sourceEvent {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(events, sourceEvent)
 }

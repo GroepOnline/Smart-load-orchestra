@@ -157,7 +157,7 @@ func ValidSecondaryCheckoutPath(path string) bool {
 	if path == "" || len(path) > 256 || strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") {
 		return false
 	}
-	for _, segment := range strings.Split(path, "/") {
+	for segment := range strings.SplitSeq(path, "/") {
 		if !validSecondaryCheckoutSegment(segment) {
 			return false
 		}

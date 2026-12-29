@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/release"
@@ -132,12 +133,7 @@ func runWriteTargetSourceReceipt(args []string, stderr io.Writer) int {
 }
 
 func anyEmpty(vals ...string) bool {
-	for _, v := range vals {
-		if v == "" {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(vals, "")
 }
 
 func parseReceiptSubjectFlags(raw []string) ([]release.TargetSourceReceiptSubject, error) {
