@@ -1,0 +1,214 @@
+name: Publish Orchestra SDKs
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact 40-character published main release commit SHA
+        required: true
+        type: string
+      release_tag:
+        description: Exact immutable SemVer release tag (e.g. v1.0.0)
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact 40-character published main release commit SHA
+        required: true
+        type: string
+      release_tag:
+        description: Exact immutable SemVer release tag (e.g. v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smart-load-orchestra-published-sdks
+  cancel-in-progress: false
+
+jobs:
+  release-gate:
+    name: Verify published Orchestra release tag
+    if: >-
+      github.repository == 'GroepOnline/Smart-load-orchestra' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      publish: ${{ steps.proof.outputs.publish }}
+      release_tag: ${{ steps.proof.outputs.release_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Verify immutable release tag and commit SHA
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")"
+          node -e '
+            const release = JSON.parse(process.argv[1]);
+            const tag = process.argv[2];
+            if (release.draft !== false) throw new Error("release is still a draft");
+            if (release.prerelease !== false) throw new Error("release is a prerelease");
+            if (release.tag_name !== tag) throw new Error("release tag mismatch");
+            if (!release.published_at) throw new Error("release missing published_at");
+          ' "$release_json" "$RELEASE_TAG"
+          tag_ref="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}")"
+          tag_sha="$(node -e '
+            const { execFileSync } = require("node:child_process");
+            let obj = JSON.parse(process.argv[1]).object;
+            const repo = process.argv[2];
+            let depth = 0;
+            while (obj.type === "tag") {
+              depth += 1;
+              if (depth > 5) throw new Error("annotated tag depth exceeded");
+              const raw = execFileSync("gh", ["api", "repos/" + repo + "/git/tags/" + obj.sha], { encoding: "utf8" });
+              obj = JSON.parse(raw).object;
+            }
+            if (obj.type !== "commit") throw new Error("unexpected tag object type: " + obj.type);
+            process.stdout.write(obj.sha);
+          ' "$tag_ref" "$GITHUB_REPOSITORY")"
+          if [[ "$tag_sha" != "$SOURCE_SHA" ]]; then
+            echo "::error::Release tag ${RELEASE_TAG} resolves to ${tag_sha}, expected ${SOURCE_SHA}"
+            exit 1
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+
+  verify-sdks:
+    name: Verify Orchestra Go and TypeScript SDKs
+    needs: [release-gate]
+    if: >-
+      needs.release-gate.outputs.publish == 'true' &&
+      github.repository == 'GroepOnline/Smart-load-orchestra' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Verify OpenAPI codegen and contract-lock.json integrity
+        run: |
+          set -euo pipefail
+          make verify-openapi
+          go run ./tools/cmd/gen-orchestra-ts-sdk --check
+      - name: Verify public Go SDK and pkg/httpclient
+        run: |
+          set -euo pipefail
+          go test -count=1 ./pkg/httpclient/... ./pkg/sdk/...
+      - name: Build and test @groeponline/orchestra-sdk
+        working-directory: packages/orchestra-sdk
+        run: |
+          set -euo pipefail
+          npm install --ignore-scripts --no-audit --no-fund
+          npm test
+
+  publish-npm-sdk:
+    name: Publish @groeponline/orchestra-sdk to GitHub Packages
+    needs: [release-gate, verify-sdks]
+    if: >-
+      needs.release-gate.outputs.publish == 'true' &&
+      github.repository == 'GroepOnline/Smart-load-orchestra' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
+        with:
+          node-version: "22"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@groeponline"
+          package-manager-cache: false
+      - name: Stage and pack @groeponline/orchestra-sdk
+        id: stage_npm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pack_dir="${RUNNER_TEMP}/npm-sdks"
+          rm -rf "$pack_dir"
+          mkdir -p "$pack_dir"
+          name="$(node -p "require('./packages/orchestra-sdk/package.json').name")"
+          version="$(node -p "require('./packages/orchestra-sdk/package.json').version")"
+          registry="$(node -p "require('./packages/orchestra-sdk/package.json').publishConfig?.registry ?? ''")"
+          if [[ "$registry" != "https://npm.pkg.github.com" ]]; then
+            echo "::error::Refusing to publish ${name}: publishConfig.registry must be https://npm.pkg.github.com"
+            exit 1
+          fi
+          already_published=false
+          if npm view "${name}@${version}" version --registry=https://npm.pkg.github.com >/dev/null 2>&1; then
+            already_published=true
+          fi
+          tarball="$(
+            cd packages/orchestra-sdk
+            npm install --ignore-scripts --no-audit --no-fund >&2
+            npm run build >&2
+            npm pack --pack-destination "$pack_dir" | tail -n 1
+          )"
+          tarball_path="${pack_dir}/${tarball}"
+          if [[ "$tarball" != *.tgz || ! -s "$tarball_path" ]]; then
+            echo "::error::Expected non-empty packed tarball for ${name}, got: ${tarball}"
+            exit 1
+          fi
+          if [[ "$already_published" == "true" ]]; then
+            echo "::notice::${name}@${version} is already published in GitHub Packages; skipping publish"
+            echo "orchestra_sdk_pending=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "orchestra_sdk_pending=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "orchestra_sdk_tarball=${tarball_path}" >> "$GITHUB_OUTPUT"
+      - name: Attest @groeponline/orchestra-sdk tarball
+        id: attest_orchestra_sdk
+        if: "success() && !cancelled() && steps.stage_npm.outputs.orchestra_sdk_tarball != ''"
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.stage_npm.outputs.orchestra_sdk_tarball }}
+      - name: Publish @groeponline/orchestra-sdk tarball
+        if: "steps.stage_npm.outputs.orchestra_sdk_pending == 'true'"
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+          TARBALL_PATH: ${{ steps.stage_npm.outputs.orchestra_sdk_tarball }}
+        run: |
+          set -euo pipefail
+          npm publish "$TARBALL_PATH" --registry=https://npm.pkg.github.com
