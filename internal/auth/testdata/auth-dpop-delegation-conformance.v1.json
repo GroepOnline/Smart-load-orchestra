@@ -1,0 +1,351 @@
+{
+  "schemaVersion": 1,
+  "contract": "chefgroep-auth-dpop-rfc8693-conformance",
+  "maxDelegationDepth": 4,
+  "supportedDpopAlgs": [
+    "ES256",
+    "EdDSA"
+  ],
+  "nowSeconds": 1767000000,
+  "clockSkewSeconds": 60,
+  "dpopProofCases": [
+    {
+      "id": "valid-es256-dpop",
+      "description": "Valid ES256 DPoP proof bound to cnf.jkt",
+      "scheme": "DPoP",
+      "method": "GET",
+      "url": "https://api.chefgroep.online/v1/resources",
+      "accessToken": "cgat_conformance_token_v1_example",
+      "proofSegments": [
+        "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoibTZiN3JjWkM4OFZCQTl1RkwyS0hhSWxhNVM1S296ODRzaFk3aU53NnFOZyIsInkiOiJXR2EyUG1KUmpyX2FMRC1DQnF6aWMxV19Pdk1RLUdNeG40Tm15WjZhVmJRIn19",
+        "eyJqdGkiOiJjb25mb3JtYW5jZS1lczI1Ni1qdGktMSIsImh0bSI6IkdFVCIsImh0dSI6Imh0dHBzOi8vYXBpLmNoZWZncm9lcC5vbmxpbmUvdjEvcmVzb3VyY2VzIiwiaWF0IjoxNzY3MDAwMDAwLCJhdGgiOiJhX2NmSkJ6emNETGkzbEFzQXJ3eTJfMGVvTEM4SHBELWlpNjdHQ3VoTXZ3In0",
+        "hRCWwKVJStsojblQIK4La2J4i1eIy6bUPB9WRByPlhQ58ITatmsbDpBs4FnMwOqlri1i9W9ip_SMj7mRgx_SkQ"
+      ],
+      "expectedJkt": "6ceKaW4vGZ32LcfOHovHkuYmXw9oKZdeS-2RKtVKI-w",
+      "expectValid": true,
+      "expectStatus": 200
+    },
+    {
+      "id": "valid-eddsa-dpop",
+      "description": "Valid EdDSA DPoP proof bound to cnf.jkt",
+      "scheme": "DPoP",
+      "method": "GET",
+      "url": "https://api.chefgroep.online/v1/resources",
+      "accessToken": "cgat_conformance_token_v1_example",
+      "proofSegments": [
+        "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVkRFNBIiwiandrIjp7Imt0eSI6Ik9LUCIsImNydiI6IkVkMjU1MTkiLCJ4IjoiR2tvckFlOXhrbmtIaUJRYXhQVWpfcExSbjN1UmhKcVJCTVZ0ZzZCQ050byJ9fQ",
+        "eyJqdGkiOiJjb25mb3JtYW5jZS1lZGRzYS1qdGktMSIsImh0bSI6IkdFVCIsImh0dSI6Imh0dHBzOi8vYXBpLmNoZWZncm9lcC5vbmxpbmUvdjEvcmVzb3VyY2VzIiwiaWF0IjoxNzY3MDAwMDAwLCJhdGgiOiJhX2NmSkJ6emNETGkzbEFzQXJ3eTJfMGVvTEM4SHBELWlpNjdHQ3VoTXZ3In0",
+        "0d-ZNqBDKpQaivf6K7puvbFHq6Gt2RG5rjM6BVXZA4oq6mzCSQXyOBY9E0717MwuE6QhQAoosaXN62IepPTFDw"
+      ],
+      "expectedJkt": "4Dc4bSNEOrBkdmnozrieLpibYsy7-n5SzR71iab8kQ0",
+      "expectValid": true,
+      "expectStatus": 200
+    },
+    {
+      "id": "replayed-es256-jti",
+      "description": "Replayed ES256 DPoP proof with duplicate (jkt, jti) must be rejected",
+      "scheme": "DPoP",
+      "method": "GET",
+      "url": "https://api.chefgroep.online/v1/resources",
+      "accessToken": "cgat_conformance_token_v1_example",
+      "proofSegments": [
+        "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoibTZiN3JjWkM4OFZCQTl1RkwyS0hhSWxhNVM1S296ODRzaFk3aU53NnFOZyIsInkiOiJXR2EyUG1KUmpyX2FMRC1DQnF6aWMxV19Pdk1RLUdNeG40Tm15WjZhVmJRIn19",
+        "eyJqdGkiOiJjb25mb3JtYW5jZS1lczI1Ni1qdGktMSIsImh0bSI6IkdFVCIsImh0dSI6Imh0dHBzOi8vYXBpLmNoZWZncm9lcC5vbmxpbmUvdjEvcmVzb3VyY2VzIiwiaWF0IjoxNzY3MDAwMDAwLCJhdGgiOiJhX2NmSkJ6emNETGkzbEFzQXJ3eTJfMGVvTEM4SHBELWlpNjdHQ3VoTXZ3In0",
+        "hRCWwKVJStsojblQIK4La2J4i1eIy6bUPB9WRByPlhQ58ITatmsbDpBs4FnMwOqlri1i9W9ip_SMj7mRgx_SkQ"
+      ],
+      "expectedJkt": "6ceKaW4vGZ32LcfOHovHkuYmXw9oKZdeS-2RKtVKI-w",
+      "replay": true,
+      "expectValid": false,
+      "expectStatus": 401
+    },
+    {
+      "id": "stolen-cnf-jkt-over-bearer",
+      "description": "DPoP-bound token presented with Authorization: Bearer must fail closed with 401",
+      "scheme": "Bearer",
+      "method": "GET",
+      "url": "https://api.chefgroep.online/v1/resources",
+      "accessToken": "cgat_conformance_token_v1_example",
+      "proofSegments": [],
+      "expectedJkt": "6ceKaW4vGZ32LcfOHovHkuYmXw9oKZdeS-2RKtVKI-w",
+      "expectValid": false,
+      "expectStatus": 401
+    },
+    {
+      "id": "unbound-token-over-bearer",
+      "description": "Unbound Bearer token without cnf claim remains allowed during phased rollout",
+      "scheme": "Bearer",
+      "method": "GET",
+      "url": "https://api.chefgroep.online/v1/resources",
+      "accessToken": "cgat_conformance_token_v1_example",
+      "proofSegments": [],
+      "expectedJkt": "",
+      "expectValid": true,
+      "expectStatus": 200
+    },
+    {
+      "id": "unbound-token-over-dpop",
+      "description": "Unbound token presented with Authorization: DPoP must fail closed with 401",
+      "scheme": "DPoP",
+      "method": "GET",
+      "url": "https://api.chefgroep.online/v1/resources",
+      "accessToken": "cgat_conformance_token_v1_example",
+      "proofSegments": [
+        "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoibTZiN3JjWkM4OFZCQTl1RkwyS0hhSWxhNVM1S296ODRzaFk3aU53NnFOZyIsInkiOiJXR2EyUG1KUmpyX2FMRC1DQnF6aWMxV19Pdk1RLUdNeG40Tm15WjZhVmJRIn19",
+        "eyJqdGkiOiJjb25mb3JtYW5jZS1lczI1Ni1qdGktMSIsImh0bSI6IkdFVCIsImh0dSI6Imh0dHBzOi8vYXBpLmNoZWZncm9lcC5vbmxpbmUvdjEvcmVzb3VyY2VzIiwiaWF0IjoxNzY3MDAwMDAwLCJhdGgiOiJhX2NmSkJ6emNETGkzbEFzQXJ3eTJfMGVvTEM4SHBELWlpNjdHQ3VoTXZ3In0",
+        "hRCWwKVJStsojblQIK4La2J4i1eIy6bUPB9WRByPlhQ58ITatmsbDpBs4FnMwOqlri1i9W9ip_SMj7mRgx_SkQ"
+      ],
+      "expectedJkt": "",
+      "expectValid": false,
+      "expectStatus": 401
+    },
+    {
+      "id": "wrong-jkt-binding",
+      "description": "Valid EdDSA proof presented against ES256 cnf.jkt must fail closed",
+      "scheme": "DPoP",
+      "method": "GET",
+      "url": "https://api.chefgroep.online/v1/resources",
+      "accessToken": "cgat_conformance_token_v1_example",
+      "proofSegments": [
+        "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVkRFNBIiwiandrIjp7Imt0eSI6Ik9LUCIsImNydiI6IkVkMjU1MTkiLCJ4IjoiR2tvckFlOXhrbmtIaUJRYXhQVWpfcExSbjN1UmhKcVJCTVZ0ZzZCQ050byJ9fQ",
+        "eyJqdGkiOiJjb25mb3JtYW5jZS1lZGRzYS1qdGktMSIsImh0bSI6IkdFVCIsImh0dSI6Imh0dHBzOi8vYXBpLmNoZWZncm9lcC5vbmxpbmUvdjEvcmVzb3VyY2VzIiwiaWF0IjoxNzY3MDAwMDAwLCJhdGgiOiJhX2NmSkJ6emNETGkzbEFzQXJ3eTJfMGVvTEM4SHBELWlpNjdHQ3VoTXZ3In0",
+        "0d-ZNqBDKpQaivf6K7puvbFHq6Gt2RG5rjM6BVXZA4oq6mzCSQXyOBY9E0717MwuE6QhQAoosaXN62IepPTFDw"
+      ],
+      "expectedJkt": "6ceKaW4vGZ32LcfOHovHkuYmXw9oKZdeS-2RKtVKI-w",
+      "expectValid": false,
+      "expectStatus": 401
+    },
+    {
+      "id": "wrong-ath-claim",
+      "description": "DPoP proof with mismatched ath hash must fail closed",
+      "scheme": "DPoP",
+      "method": "GET",
+      "url": "https://api.chefgroep.online/v1/resources",
+      "accessToken": "cgat_conformance_token_v1_example",
+      "proofSegments": [
+        "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoibTZiN3JjWkM4OFZCQTl1RkwyS0hhSWxhNVM1S296ODRzaFk3aU53NnFOZyIsInkiOiJXR2EyUG1KUmpyX2FMRC1DQnF6aWMxV19Pdk1RLUdNeG40Tm15WjZhVmJRIn19",
+        "eyJqdGkiOiJjb25mb3JtYW5jZS1lczI1Ni13cm9uZy1hdGgiLCJodG0iOiJHRVQiLCJodHUiOiJodHRwczovL2FwaS5jaGVmZ3JvZXAub25saW5lL3YxL3Jlc291cmNlcyIsImlhdCI6MTc2NzAwMDAwMCwiYXRoIjoib3dUNTlKcXRSaWJ0cDFCLVJaU1l3SU5qMzV4UUl6dUUwQ2FZclA0Y2FldyJ9",
+        "23qvToeVi9ICcYNwZjLz6Pnq7oFV__kQHWH5tEgF5E2UlloylLLU1QXvXj-xPiGD5iVRZRgGzcFBWJI1Ik10ng"
+      ],
+      "expectedJkt": "6ceKaW4vGZ32LcfOHovHkuYmXw9oKZdeS-2RKtVKI-w",
+      "expectValid": false,
+      "expectStatus": 401
+    },
+    {
+      "id": "expired-iat-claim",
+      "description": "DPoP proof outside allowed clock skew must fail closed",
+      "scheme": "DPoP",
+      "method": "GET",
+      "url": "https://api.chefgroep.online/v1/resources",
+      "accessToken": "cgat_conformance_token_v1_example",
+      "proofSegments": [
+        "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoibTZiN3JjWkM4OFZCQTl1RkwyS0hhSWxhNVM1S296ODRzaFk3aU53NnFOZyIsInkiOiJXR2EyUG1KUmpyX2FMRC1DQnF6aWMxV19Pdk1RLUdNeG40Tm15WjZhVmJRIn19",
+        "eyJqdGkiOiJjb25mb3JtYW5jZS1lczI1Ni1leHBpcmVkIiwiaHRtIjoiR0VUIiwiaHR1IjoiaHR0cHM6Ly9hcGkuY2hlZmdyb2VwLm9ubGluZS92MS9yZXNvdXJjZXMiLCJpYXQiOjE3NjY5OTk3MDAsImF0aCI6ImFfY2ZKQnp6Y0RMaTNsQXNBcnd5Ml8wZW9MQzhIcEQtaWk2N0dDdWhNdncifQ",
+        "qh7xyJL9YwBnMdTLOCy7sjzwBwGzPHJ5XcEvoFQQANFJH10dx9BIbxewxx0Jk0AoHO4Iw7OllEcIBN9iM0fh4w"
+      ],
+      "expectedJkt": "6ceKaW4vGZ32LcfOHovHkuYmXw9oKZdeS-2RKtVKI-w",
+      "expectValid": false,
+      "expectStatus": 401
+    }
+  ],
+  "cnfCases": [
+    {
+      "id": "cnf-omitted",
+      "present": false,
+      "cnf": null,
+      "expectValid": true,
+      "expectedJkt": ""
+    },
+    {
+      "id": "cnf-valid-jkt",
+      "present": true,
+      "cnf": {
+        "jkt": "6ceKaW4vGZ32LcfOHovHkuYmXw9oKZdeS-2RKtVKI-w"
+      },
+      "expectValid": true,
+      "expectedJkt": "6ceKaW4vGZ32LcfOHovHkuYmXw9oKZdeS-2RKtVKI-w"
+    },
+    {
+      "id": "cnf-explicit-null",
+      "present": true,
+      "cnf": null,
+      "expectValid": false
+    },
+    {
+      "id": "cnf-empty-object",
+      "present": true,
+      "cnf": {},
+      "expectValid": false
+    },
+    {
+      "id": "cnf-non-object-string",
+      "present": true,
+      "cnf": "not-an-object",
+      "expectValid": false
+    },
+    {
+      "id": "cnf-array",
+      "present": true,
+      "cnf": [
+        "jkt"
+      ],
+      "expectValid": false
+    },
+    {
+      "id": "cnf-unsupported-x5t",
+      "present": true,
+      "cnf": {
+        "x5t#S256": "abc123"
+      },
+      "expectValid": false
+    },
+    {
+      "id": "cnf-extra-member",
+      "present": true,
+      "cnf": {
+        "jkt": "6ceKaW4vGZ32LcfOHovHkuYmXw9oKZdeS-2RKtVKI-w",
+        "kid": "k1"
+      },
+      "expectValid": false
+    },
+    {
+      "id": "cnf-empty-jkt",
+      "present": true,
+      "cnf": {
+        "jkt": ""
+      },
+      "expectValid": false
+    },
+    {
+      "id": "cnf-whitespace-jkt",
+      "present": true,
+      "cnf": {
+        "jkt": "abc def"
+      },
+      "expectValid": false
+    },
+    {
+      "id": "cnf-non-string-jkt",
+      "present": true,
+      "cnf": {
+        "jkt": 12345
+      },
+      "expectValid": false
+    }
+  ],
+  "actCases": [
+    {
+      "id": "act-omitted",
+      "present": false,
+      "act": null,
+      "expectValid": true,
+      "expectedDepth": 0
+    },
+    {
+      "id": "act-depth-1",
+      "present": true,
+      "act": {
+        "sub": "service:spoor",
+        "client_id": "spoor"
+      },
+      "expectValid": true,
+      "expectedDepth": 0
+    },
+    {
+      "id": "act-depth-4-max",
+      "present": true,
+      "act": {
+        "sub": "service:svc-1",
+        "client_id": "svc-1",
+        "act": {
+          "sub": "service:svc-2",
+          "act": {
+            "sub": "service:svc-3",
+            "client_id": "svc-3",
+            "act": {
+              "sub": "service:svc-4",
+              "act": {
+                "sub": "service:svc-5"
+              }
+            }
+          }
+        }
+      },
+      "expectValid": true,
+      "expectedDepth": 4
+    },
+    {
+      "id": "act-depth-5-exceeds-max",
+      "present": true,
+      "act": {
+        "sub": "service:svc-1",
+        "act": {
+          "sub": "service:svc-2",
+          "act": {
+            "sub": "service:svc-3",
+            "act": {
+              "sub": "service:svc-4",
+              "act": {
+                "sub": "service:svc-5",
+                "act": {
+                  "sub": "service:svc-6"
+                }
+              }
+            }
+          }
+        }
+      },
+      "expectValid": false
+    },
+    {
+      "id": "act-explicit-null",
+      "present": true,
+      "act": null,
+      "expectValid": false
+    },
+    {
+      "id": "act-missing-sub",
+      "present": true,
+      "act": {
+        "client_id": "spoor"
+      },
+      "expectValid": false
+    },
+    {
+      "id": "act-empty-sub",
+      "present": true,
+      "act": {
+        "sub": ""
+      },
+      "expectValid": false
+    },
+    {
+      "id": "act-non-string-client-id",
+      "present": true,
+      "act": {
+        "sub": "service:spoor",
+        "client_id": 42
+      },
+      "expectValid": false
+    },
+    {
+      "id": "act-empty-client-id",
+      "present": true,
+      "act": {
+        "sub": "service:spoor",
+        "client_id": ""
+      },
+      "expectValid": false
+    },
+    {
+      "id": "act-nested-invalid",
+      "present": true,
+      "act": {
+        "sub": "service:spoor",
+        "act": {
+          "sub": ""
+        }
+      },
+      "expectValid": false
+    }
+  ]
+}

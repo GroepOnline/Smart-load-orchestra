@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
 )
 
 const (
@@ -195,6 +197,7 @@ type introspectionResponse struct {
 	Exp      int64           `json:"exp"`
 	Aud      any             `json:"aud"`
 	Cnf      json.RawMessage `json:"cnf"`
+	Act      json.RawMessage `json:"act"`
 }
 
 // Introspect asks the endpoint whether token is active. Transport errors,
@@ -265,11 +268,16 @@ func (i *Introspector) principalFromIntrospection(parsed introspectionResponse, 
 	if err != nil {
 		return nil, err
 	}
+	act, err := introspectionActClaim(parsed.Act)
+	if err != nil {
+		return nil, err
+	}
 	return &Principal{
 		Subject:         subject,
 		Scopes:          strings.Fields(parsed.Scope),
 		Audience:        aud,
 		ConfirmationJKT: jkt,
+		Actor:           act,
 		Method:          MethodIntrospection,
 		ExpiresAt:       expiresAt,
 	}, nil
@@ -279,11 +287,22 @@ func introspectionConfirmationJKT(raw json.RawMessage) (string, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return "", nil
 	}
-	var decoded any
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return "", fmt.Errorf("%w: malformed introspection cnf claim", ErrToken)
+	jkt, err := authgo.ParseConfirmationClaimJSON(raw)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrToken, err)
 	}
-	return parseConfirmationClaim(decoded)
+	return jkt, nil
+}
+
+func introspectionActClaim(raw json.RawMessage) (*ActorClaim, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, nil
+	}
+	act, err := authgo.ParseActClaimJSON(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrToken, err)
+	}
+	return act, nil
 }
 
 func (i *Introspector) isRevoked(extraDenylist *RevocationDenylist, subject, jti, sid string) bool {

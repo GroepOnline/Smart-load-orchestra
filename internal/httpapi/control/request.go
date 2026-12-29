@@ -21,6 +21,7 @@ func mutationOptionsForTenant(ctx context.Context, idempotencyKey string, dryRun
 	}
 	if principal, ok := auth.PrincipalFromContext(ctx); ok && principal != nil {
 		opts.Reviewer = principal.Subject
+		opts.Actor = principal.Actor.Clone()
 		opts.Scopes = slices.Clone(principal.Scopes)
 	}
 	return opts
