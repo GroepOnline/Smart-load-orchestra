@@ -1468,14 +1468,14 @@ func TestDispatchURL(t *testing.T) {
 		{"http://h:1/jobs?a=1", "http://h:1/jobs?a=1&dry_run=true"},
 		{"https://h:1/jobs?dry_run=false", "https://h:1/jobs?dry_run=true"},
 	} {
-		got, err := dispatchURL(tt.in)
+		got, err := controlEndpointURL(tt.in, true)
 		if err != nil || got != tt.want {
-			t.Fatalf("dispatchURL(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
+			t.Fatalf("controlEndpointURL(%q, true) = %q, %v; want %q", tt.in, got, err, tt.want)
 		}
 	}
 	for _, bad := range []string{"", "ftp://x", "http://", "://nope", "not a url"} {
-		if _, err := dispatchURL(bad); err == nil {
-			t.Fatalf("dispatchURL(%q) unexpectedly succeeded", bad)
+		if _, err := controlEndpointURL(bad, true); err == nil {
+			t.Fatalf("controlEndpointURL(%q, true) unexpectedly succeeded", bad)
 		}
 	}
 }

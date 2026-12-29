@@ -43,7 +43,7 @@ jobs:
 }
 
 func TestAuditPortableWorkflowJobPositive(t *testing.T) {
-	audit, err := auditPortableWorkflowJob(cohortAuditPortableWorkflow(), "validate")
+	audit, err := auditPortableWorkflowJobWithSecondaryResolver(cohortAuditPortableWorkflow(), "validate", nil, nil)
 	if err != nil {
 		t.Fatalf("portable workflow audit rejected: %v", err)
 	}
@@ -76,7 +76,7 @@ jobs:
           components: rustfmt, clippy
       - run: cargo test --locked
 `, cohortAuditCheckoutSHA))
-	audit, err := auditPortableWorkflowJob(content, "validate")
+	audit, err := auditPortableWorkflowJobWithSecondaryResolver(content, "validate", nil, nil)
 	if err != nil {
 		t.Fatalf("rust portable workflow audit rejected: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestCheckoutFetchDepthEvidenceIsAbsentBeforePortableBinding(t *testing.T) {
 
 func TestAuditPortableWorkflowJobReportsCheckoutFetchDepth(t *testing.T) {
 	content := bytes.Replace(cohortAuditPortableWorkflow(), []byte("persist-credentials: false\n"), []byte("persist-credentials: false\n          fetch-depth: 0\n"), 1)
-	audit, err := auditPortableWorkflowJob(content, "validate")
+	audit, err := auditPortableWorkflowJobWithSecondaryResolver(content, "validate", nil, nil)
 	if err != nil {
 		t.Fatalf("full-history portable workflow audit rejected: %v", err)
 	}
@@ -135,7 +135,7 @@ jobs:
     steps:
       - run: python3 --version
 `)
-	if _, err := auditPortableWorkflowJob(content, "validate"); err == nil || !strings.Contains(err.Error(), "checkout materialization") {
+	if _, err := auditPortableWorkflowJobWithSecondaryResolver(content, "validate", nil, nil); err == nil || !strings.Contains(err.Error(), "checkout materialization") {
 		t.Fatalf("missing checkout was not rejected exactly: %v", err)
 	}
 }
@@ -154,7 +154,7 @@ jobs:
           python3 --version
           python3 -m unittest discover -v
 `, cohortAuditCheckoutSHA))
-	if _, err := auditPortableWorkflowJob(content, "validate"); !errors.Is(err, errPortableSelectorCommandMissing) {
+	if _, err := auditPortableWorkflowJobWithSecondaryResolver(content, "validate", nil, nil); !errors.Is(err, errPortableSelectorCommandMissing) {
 		t.Fatalf("multiline-only workflow did not fail closed as missing selector: %v", err)
 	}
 }
@@ -525,7 +525,7 @@ func TestAuditCatalogWorkloadRejectsUnverifiedExactEvidence(t *testing.T) {
 
 func TestAuditPortableWorkflowJobRejectsOversizedBlob(t *testing.T) {
 	content := append(cohortAuditPortableWorkflow(), bytes.Repeat([]byte("# comment\n"), maxWorkflowBindingBlobBytes)...)
-	if _, err := auditPortableWorkflowJob(content, "validate"); err == nil || !strings.Contains(err.Error(), "bounded workflow size") {
+	if _, err := auditPortableWorkflowJobWithSecondaryResolver(content, "validate", nil, nil); err == nil || !strings.Contains(err.Error(), "bounded workflow size") {
 		t.Fatalf("oversized workflow was not rejected like direct admission: %v", err)
 	}
 }

@@ -325,14 +325,6 @@ func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg control
 	return report, nil
 }
 
-func migrateLegacyWorkflowConcurrency(ctx context.Context, configPath string, pin redisstore.SlotClientProvider) (redisstore.JobConcurrencyMigrationReport, error) {
-	cfg, err := loadControlPlaneFile(configPath)
-	if err != nil {
-		return redisstore.JobConcurrencyMigrationReport{}, err
-	}
-	return migrateLegacyWorkflowConcurrencyWithConfig(ctx, cfg, pin)
-}
-
 func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -111,7 +112,7 @@ func TestRunOptimizeEndToEndLedgerReusableAsBaselineAndBestPolicyArtifact(t *tes
 	}
 
 	// Optimize ledger must be directly reusable as --baseline even when last line is reverted.
-	baseRec, err := loadBaseline(ledgerPath)
+	baseRec, err := loadBaselineForPlatform(ledgerPath, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatalf("loadBaseline on optimize ledger failed: %v", err)
 	}
