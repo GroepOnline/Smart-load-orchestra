@@ -1,4 +1,4 @@
-package auth_test
+package authgo_test
 
 import (
 	"context"

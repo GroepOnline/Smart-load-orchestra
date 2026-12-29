@@ -5,17 +5,11 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "3d2ab579978517219917078c7ab6bc2cb3e82dbc",
-  "base_tree_sha": "fe1c42ff9c563a711ab7249685dd74b7ea2f6dd3",
-  "diff_digest_sha256": "362721c3c2f713abd0838ed35849659fc573eac7653b954f7c51480c0e32504e",
+  "base_sha": "0dbd335f2bdd7fed18efa6002f6301dbd11e5ef0",
+  "base_tree_sha": "d9f158d9b8c7e4f6bacea014dd5bfa7ec748533c",
+  "diff_digest_sha256": "30133ade165480f700c38c4aa3901ae3d53a35ac69a3e6739d9c5dd7e753fbaa",
   "checks": [
-    "check-file-budgets",
-    "check-hygiene",
-    "go-build",
-    "go-vet",
-    "golangci-lint",
-    "revive",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -24,14 +18,14 @@
       "sha256": "545dd18193517605e276c027e187aadf4d3d3e328223145b4c18a155974a9126"
     },
     {
+      "path": "GNUmakefile",
+      "status": "M",
+      "sha256": "abc4b819aff1db23a86dcc5b0d3038d9034cf04dd31d86b8a92cd881f81b989a"
+    },
+    {
       "path": "go.mod",
       "status": "M",
       "sha256": "eabb189466de3a4f5d98ae5c41b59f5720c3abda05cd2d9600655ea97271f606"
-    },
-    {
-      "path": "internal/auth/authgo_contract_test.go",
-      "status": "A",
-      "sha256": "d311f0916544bc06f3a78613d46262963e2eb5dafd63a7cf1ca0d87bbf830585"
     },
     {
       "path": "internal/auth/conformance_test.go",
@@ -99,9 +93,19 @@
       "sha256": "258e808d224aa808ca5115b655b20f3a828bc48c6d17cd479657db152099459d"
     },
     {
+      "path": "third_party/auth-go/authgo_contract_test.go",
+      "status": "A",
+      "sha256": "8fe7baf140259669066b214d0cfaba95acaaa1a2115fad2ba7cebc19c0e573fb"
+    },
+    {
       "path": "third_party/auth-go/claims.go",
       "status": "A",
       "sha256": "329a89c39acf932756ed50c37d117f3c215cfdce8cace1638d7ba9f7bd88fc03"
+    },
+    {
+      "path": "third_party/auth-go/conformance_test.go",
+      "status": "A",
+      "sha256": "34be0087620f7a85f0c5db57906d8b006bc94520324f35ada093f49e4444fc0c"
     },
     {
       "path": "third_party/auth-go/dpop.go",
@@ -121,12 +125,22 @@
     {
       "path": "third_party/auth-go/go.mod",
       "status": "A",
-      "sha256": "a0babdfe1abedf4427deedc836657cf2d662f282b96258685c4c14e5ceb97759"
+      "sha256": "0c8c42aa8d768fa7d5b1b53799c51455465dd050fc2ba6715085b094fdc0f6be"
     },
     {
       "path": "third_party/auth-go/replay.go",
       "status": "A",
       "sha256": "0a364f4b37e293a9b95fe391b5445b1f514d0470791b6240520ec9f7e4881087"
+    },
+    {
+      "path": "tools/check-coverage/main.go",
+      "status": "M",
+      "sha256": "fbe36e37b3e147eab7e7ec5d5286239b52cde8b4aaa24a96bd2a87d840f936cc"
+    },
+    {
+      "path": "tools/check-coverage/main_test.go",
+      "status": "M",
+      "sha256": "59908e6860f863513cc503525ae01c7bb891d56d81aaf6971d146d48bbc16092"
     }
   ],
   "proof_artifacts": [

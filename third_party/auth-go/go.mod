@@ -1,3 +1,3 @@
 module github.com/GroepOnline/chefgroep-auth/packages/auth-go
 
-go 1.24.3
+go 1.27.5
