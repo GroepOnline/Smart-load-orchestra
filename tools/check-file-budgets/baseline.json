@@ -1,4 +1,66 @@
 {
   "default_max_lines": 500,
-  "files": {}
+  "max_func_lines": 100,
+  "max_struct_fields": 25,
+  "max_struct_sync": 2,
+  "max_type_methods": 30,
+  "files": {},
+  "functions": {},
+  "structs": {
+    "cmd/chef-runner:runnerFlags": {
+      "fields": 50,
+      "sync_primitives": 0,
+      "methods": 0
+    },
+    "cmd/chef-server:controlPlaneFile": {
+      "fields": 43,
+      "sync_primitives": 0,
+      "methods": 0
+    },
+    "internal/auth:OAuthTokenSource": {
+      "fields": 28,
+      "sync_primitives": 1,
+      "methods": 26
+    },
+    "internal/httpapi/control:CustomTransport": {
+      "fields": 2,
+      "sync_primitives": 0,
+      "methods": 33
+    },
+    "internal/nodeapi:Attempt": {
+      "fields": 26,
+      "sync_primitives": 0,
+      "methods": 0
+    },
+    "internal/relay:Config": {
+      "fields": 29,
+      "sync_primitives": 0,
+      "methods": 0
+    },
+    "internal/relay:FileConfig": {
+      "fields": 28,
+      "sync_primitives": 0,
+      "methods": 0
+    },
+    "internal/runtime:AttemptRunner": {
+      "fields": 5,
+      "sync_primitives": 1,
+      "methods": 32
+    },
+    "internal/runtime:Daemon": {
+      "fields": 14,
+      "sync_primitives": 7,
+      "methods": 24
+    },
+    "internal/telemetryapi:Service": {
+      "fields": 2,
+      "sync_primitives": 0,
+      "methods": 52
+    },
+    "internal/telemetryapi:eventHub": {
+      "fields": 26,
+      "sync_primitives": 4,
+      "methods": 46
+    }
+  }
 }

@@ -45,7 +45,7 @@ func AttemptJobIndexKey(jobID string) (string, error) {
 }
 
 // SyncAttemptJobIndex records attemptID in the same-slot per-job attempt index.
-func (s *EntityStore) SyncAttemptJobIndex(ctx context.Context, jobID, attemptID string) error {
+func (s *attemptIndexStore) SyncAttemptJobIndex(ctx context.Context, jobID, attemptID string) error {
 	if err := checkID("attempt", attemptID); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -53,7 +53,7 @@ func (s *EntityStore) SyncAttemptJobIndex(ctx context.Context, jobID, attemptID 
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	c, err := s.pin.Cmdable(ctx, idxKey)
+	c, err := s.store.pin.Cmdable(ctx, idxKey)
 	if err != nil {
 		return err
 	}
@@ -64,7 +64,7 @@ func (s *EntityStore) SyncAttemptJobIndex(ctx context.Context, jobID, attemptID 
 }
 
 // RemoveAttemptJobIndex removes attemptID from the same-slot per-job attempt index.
-func (s *EntityStore) RemoveAttemptJobIndex(ctx context.Context, jobID, attemptID string) error {
+func (s *attemptIndexStore) RemoveAttemptJobIndex(ctx context.Context, jobID, attemptID string) error {
 	if err := checkID("attempt", attemptID); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -72,12 +72,12 @@ func (s *EntityStore) RemoveAttemptJobIndex(ctx context.Context, jobID, attemptI
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.pruneIndexMembers(ctx, idxKey, attemptID)
+	return s.store.pruneIndexMembers(ctx, idxKey, attemptID)
 }
 
 // ListJobAttempts returns up to limit Attempt payloads for jobID ordered
 // lexicographically after cursor without scanning unrelated entities.
-func (s *EntityStore) ListJobAttempts(ctx context.Context, jobID, cursor string, limit int) ([]json.RawMessage, string, error) {
+func (s *attemptIndexStore) ListJobAttempts(ctx context.Context, jobID, cursor string, limit int) ([]json.RawMessage, string, error) {
 	if limit < 1 {
 		return nil, "", ErrBadInput
 	}
@@ -90,19 +90,19 @@ func (s *EntityStore) ListJobAttempts(ctx context.Context, jobID, cursor string,
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.scanIndex(ctx, idxKey, cursor, limit, func(id string) (string, error) {
+	return s.store.scanIndex(ctx, idxKey, cursor, limit, func(id string) (string, error) {
 		return EntitySlotKey(domain.KindAttempt, id)
 	})
 }
 
 // LatestJobAttemptID returns the lexicographically greatest existing Attempt ID
 // indexed for jobID without scanning unrelated entities.
-func (s *EntityStore) LatestJobAttemptID(ctx context.Context, jobID string) (string, bool, error) {
+func (s *attemptIndexStore) LatestJobAttemptID(ctx context.Context, jobID string) (string, bool, error) {
 	idxKey, err := AttemptJobIndexKey(jobID)
 	if err != nil {
 		return "", false, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	c, err := s.pin.Cmdable(ctx, idxKey)
+	c, err := s.store.pin.Cmdable(ctx, idxKey)
 	if err != nil {
 		return "", false, err
 	}
@@ -122,9 +122,9 @@ func (s *EntityStore) LatestJobAttemptID(ctx context.Context, jobID string) (str
 		if len(ids) == 0 {
 			return "", false, nil
 		}
-		found, stale, err := s.firstExistingAttemptID(ctx, ids)
+		found, stale, err := s.store.firstExistingAttemptID(ctx, ids)
 		if len(stale) > 0 {
-			if pruneErr := s.pruneIndexMembers(ctx, idxKey, stale...); pruneErr != nil {
+			if pruneErr := s.store.pruneIndexMembers(ctx, idxKey, stale...); pruneErr != nil {
 				if err != nil {
 					return "", false, errors.Join(err, pruneErr)
 				}
@@ -144,7 +144,7 @@ func (s *EntityStore) LatestJobAttemptID(ctx context.Context, jobID string) (str
 	}
 }
 
-func (s *EntityStore) firstExistingAttemptID(ctx context.Context, ids []string) (string, []string, error) {
+func (s *attemptIndexStore) firstExistingAttemptID(ctx context.Context, ids []string) (string, []string, error) {
 	var stale []string
 	for _, id := range ids {
 		entKey, err := EntitySlotKey(domain.KindAttempt, id)
@@ -152,7 +152,7 @@ func (s *EntityStore) firstExistingAttemptID(ctx context.Context, ids []string) 
 			stale = append(stale, id)
 			continue
 		}
-		_, _, err = s.loadDoc(ctx, entKey)
+		_, _, err = s.store.loadDoc(ctx, entKey)
 		if err == nil {
 			return id, stale, nil
 		}
@@ -196,13 +196,13 @@ func attemptJobIndexBackfillCompleted(ctx context.Context, s *EntityStore, key s
 // BackfillAttemptJobIndexes performs a one-time idempotent startup backfill
 // populating {tenant:ctl-attempt}:idx:job:<jobID> from pre-existing attempts
 // and records a durable completion marker in the same slot.
-func (s *EntityStore) BackfillAttemptJobIndexes(ctx context.Context, scanLimit int) (AttemptJobIndexMigrationReport, error) {
+func (s *attemptIndexStore) BackfillAttemptJobIndexes(ctx context.Context, scanLimit int) (AttemptJobIndexMigrationReport, error) {
 	var report AttemptJobIndexMigrationReport
 	if scanLimit < 1 {
 		return report, ErrBadInput
 	}
 	completeKey := AttemptJobIndexBackfillCompleteKey()
-	completed, err := attemptJobIndexBackfillCompleted(ctx, s, completeKey)
+	completed, err := attemptJobIndexBackfillCompleted(ctx, s.store, completeKey)
 	if err != nil {
 		return report, err
 	}
@@ -212,7 +212,7 @@ func (s *EntityStore) BackfillAttemptJobIndexes(ctx context.Context, scanLimit i
 	}
 	cursor := ""
 	for {
-		raws, next, err := s.Scan(ctx, domain.KindAttempt, cursor, scanLimit)
+		raws, next, err := s.store.Scan(ctx, domain.KindAttempt, cursor, scanLimit)
 		if err != nil {
 			return report, err
 		}
@@ -227,7 +227,7 @@ func (s *EntityStore) BackfillAttemptJobIndexes(ctx context.Context, scanLimit i
 				report.SkippedAttempts++
 				continue
 			}
-			if err := s.SyncAttemptJobIndex(ctx, jobID, attID); err != nil {
+			if err := s.store.SyncAttemptJobIndex(ctx, jobID, attID); err != nil {
 				return report, err
 			}
 			report.IndexedAttempts++
@@ -237,7 +237,7 @@ func (s *EntityStore) BackfillAttemptJobIndexes(ctx context.Context, scanLimit i
 		}
 		cursor = next
 	}
-	c, err := s.pin.Cmdable(ctx, completeKey)
+	c, err := s.store.pin.Cmdable(ctx, completeKey)
 	if err != nil {
 		return report, err
 	}

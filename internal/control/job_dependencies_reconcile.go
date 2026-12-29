@@ -12,15 +12,15 @@ import (
 
 const defaultJobDepsSafetySweepInterval = 60 * time.Second
 
-func (s *Service) jobDepsSafetySweepInterval() time.Duration {
-	if s.cfg.JobDepsSafetySweepInterval > 0 {
-		return s.cfg.JobDepsSafetySweepInterval
+func (s *jobDependencyService) jobDepsSafetySweepInterval() time.Duration {
+	if s.svc.cfg.JobDepsSafetySweepInterval > 0 {
+		return s.svc.cfg.JobDepsSafetySweepInterval
 	}
 	return defaultJobDepsSafetySweepInterval
 }
 
-func (s *Service) shouldRunDepsSafetySweep(now time.Time) bool {
-	interval := s.jobDepsSafetySweepInterval()
+func (s *jobDependencyService) shouldRunDepsSafetySweep(now time.Time) bool {
+	interval := s.svc.jobDepsSafetySweepInterval()
 	s.depsSweepMu.Lock()
 	defer s.depsSweepMu.Unlock()
 	if s.depsLastSweep.IsZero() {
@@ -34,13 +34,13 @@ func (s *Service) shouldRunDepsSafetySweep(now time.Time) bool {
 	return true
 }
 
-func (s *Service) loadDepsSweepCursor() string {
+func (s *jobDependencyService) loadDepsSweepCursor() string {
 	s.depsSweepMu.Lock()
 	defer s.depsSweepMu.Unlock()
 	return s.depsSweepCursor
 }
 
-func (s *Service) saveDepsSweepCursor(nextCursor string) {
+func (s *jobDependencyService) saveDepsSweepCursor(nextCursor string) {
 	s.depsSweepMu.Lock()
 	s.depsSweepCursor = nextCursor
 	s.depsSweepMu.Unlock()
@@ -103,16 +103,16 @@ func (t *depReconcileTick) enqueueFrontier(jobID string) {
 // (ListDependentJobIDs), shares one tick-wide upstream job cache and one
 // PlatformPolicy snapshot, propagates multi-hop cancellations in-tick, and
 // runs a bounded low-frequency safety sweep over {tenant:ctl-job}:idx:deps_waiting.
-func (s *Service) ReconcileJobDependencies(ctx context.Context, limit int) (int, error) {
+func (s *jobDependencyService) ReconcileJobDependencies(ctx context.Context, limit int) (int, error) {
 	if limit < 1 {
 		return 0, badRequest("job dependency reconciliation limit must be positive", nil)
 	}
-	tick := newDepReconcileTick(s, limit)
+	tick := newDepReconcileTick(s.svc, limit)
 	if err := tick.drainDirtyUpstreams(ctx); err != nil {
 		tick.errors = append(tick.errors, err)
 		return tick.processed, errors.Join(tick.errors...)
 	}
-	if tick.processed < tick.limit && ctx.Err() == nil && s.shouldRunDepsSafetySweep(s.nowUTC()) {
+	if tick.processed < tick.limit && ctx.Err() == nil && s.svc.shouldRunDepsSafetySweep(s.svc.nowUTC()) {
 		if err := tick.runSafetySweepPage(ctx); err != nil {
 			tick.errors = append(tick.errors, err)
 		}

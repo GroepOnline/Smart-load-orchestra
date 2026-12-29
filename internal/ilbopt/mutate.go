@@ -143,107 +143,63 @@ type paramMutator struct {
 	apply func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string
 }
 
+func floatParam(name string, field func(*ilb.PolicyConfig) *float64, bounds func(SearchBounds) FloatRange) paramMutator {
+	return paramMutator{
+		name: name,
+		apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
+			ptr := field(p)
+			*ptr = perturbFloat(*ptr, bounds(b), rng, scale)
+			return fmt.Sprintf("%s=%.4f", name, *ptr)
+		},
+	}
+}
+
+func mutateEWMADecay(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
+	r := b.EWMADecay
+	if p.PeakDecay < r.Max {
+		r.Max = p.PeakDecay
+	}
+	next := perturbFloat(p.EWMADecay, r, rng, scale)
+	if next > p.PeakDecay {
+		next = p.PeakDecay
+	}
+	if next < b.EWMADecay.Min {
+		next = b.EWMADecay.Min
+	}
+	p.EWMADecay = next
+	return fmt.Sprintf("ewma_decay=%.4f", p.EWMADecay)
+}
+
+func mutatePeakDecay(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
+	r := b.PeakDecay
+	if p.EWMADecay > r.Min {
+		r.Min = p.EWMADecay
+	}
+	next := perturbFloat(p.PeakDecay, r, rng, scale)
+	if next < p.EWMADecay {
+		next = p.EWMADecay
+	}
+	if next > b.PeakDecay.Max {
+		next = b.PeakDecay.Max
+	}
+	p.PeakDecay = next
+	return fmt.Sprintf("peak_decay=%.4f", p.PeakDecay)
+}
+
 func tunableParams() []paramMutator {
+	weightBounds := func(b SearchBounds) FloatRange { return b.Weight }
 	return []paramMutator{
-		{
-			name: "ewma_decay",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				r := b.EWMADecay
-				if p.PeakDecay < r.Max {
-					r.Max = p.PeakDecay
-				}
-				next := perturbFloat(p.EWMADecay, r, rng, scale)
-				if next > p.PeakDecay {
-					next = p.PeakDecay
-				}
-				if next < b.EWMADecay.Min {
-					next = b.EWMADecay.Min
-				}
-				p.EWMADecay = next
-				return fmt.Sprintf("ewma_decay=%.4f", p.EWMADecay)
-			},
-		},
-		{
-			name: "peak_decay",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				r := b.PeakDecay
-				if p.EWMADecay > r.Min {
-					r.Min = p.EWMADecay
-				}
-				next := perturbFloat(p.PeakDecay, r, rng, scale)
-				if next < p.EWMADecay {
-					next = p.EWMADecay
-				}
-				if next > b.PeakDecay.Max {
-					next = b.PeakDecay.Max
-				}
-				p.PeakDecay = next
-				return fmt.Sprintf("peak_decay=%.4f", p.PeakDecay)
-			},
-		},
-		{
-			name: "ucb1_mu",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.UCB1Mu = perturbFloat(p.UCB1Mu, b.UCB1Mu, rng, scale)
-				return fmt.Sprintf("ucb1_mu=%.4f", p.UCB1Mu)
-			},
-		},
-		{
-			name: "discount_gamma",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.DiscountGamma = perturbFloat(p.DiscountGamma, b.DiscountGamma, rng, scale)
-				return fmt.Sprintf("discount_gamma=%.4f", p.DiscountGamma)
-			},
-		},
-		{
-			name: "weights.fit",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.Weights.Fit = perturbFloat(p.Weights.Fit, b.Weight, rng, scale)
-				return fmt.Sprintf("weights.fit=%.4f", p.Weights.Fit)
-			},
-		},
-		{
-			name: "weights.load",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.Weights.Load = perturbFloat(p.Weights.Load, b.Weight, rng, scale)
-				return fmt.Sprintf("weights.load=%.4f", p.Weights.Load)
-			},
-		},
-		{
-			name: "weights.pressure",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.Weights.Pressure = perturbFloat(p.Weights.Pressure, b.Weight, rng, scale)
-				return fmt.Sprintf("weights.pressure=%.4f", p.Weights.Pressure)
-			},
-		},
-		{
-			name: "weights.latency",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.Weights.Latency = perturbFloat(p.Weights.Latency, b.Weight, rng, scale)
-				return fmt.Sprintf("weights.latency=%.4f", p.Weights.Latency)
-			},
-		},
-		{
-			name: "weights.health",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.Weights.Health = perturbFloat(p.Weights.Health, b.Weight, rng, scale)
-				return fmt.Sprintf("weights.health=%.4f", p.Weights.Health)
-			},
-		},
-		{
-			name: "weights.cost",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.Weights.Cost = perturbFloat(p.Weights.Cost, b.Weight, rng, scale)
-				return fmt.Sprintf("weights.cost=%.4f", p.Weights.Cost)
-			},
-		},
-		{
-			name: "tier_hysteresis",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.TierHysteresis = perturbFloat(p.TierHysteresis, b.TierHysteresis, rng, scale)
-				return fmt.Sprintf("tier_hysteresis=%.4f", p.TierHysteresis)
-			},
-		},
+		{name: "ewma_decay", apply: mutateEWMADecay},
+		{name: "peak_decay", apply: mutatePeakDecay},
+		floatParam("ucb1_mu", func(p *ilb.PolicyConfig) *float64 { return &p.UCB1Mu }, func(b SearchBounds) FloatRange { return b.UCB1Mu }),
+		floatParam("discount_gamma", func(p *ilb.PolicyConfig) *float64 { return &p.DiscountGamma }, func(b SearchBounds) FloatRange { return b.DiscountGamma }),
+		floatParam("weights.fit", func(p *ilb.PolicyConfig) *float64 { return &p.Weights.Fit }, weightBounds),
+		floatParam("weights.load", func(p *ilb.PolicyConfig) *float64 { return &p.Weights.Load }, weightBounds),
+		floatParam("weights.pressure", func(p *ilb.PolicyConfig) *float64 { return &p.Weights.Pressure }, weightBounds),
+		floatParam("weights.latency", func(p *ilb.PolicyConfig) *float64 { return &p.Weights.Latency }, weightBounds),
+		floatParam("weights.health", func(p *ilb.PolicyConfig) *float64 { return &p.Weights.Health }, weightBounds),
+		floatParam("weights.cost", func(p *ilb.PolicyConfig) *float64 { return &p.Weights.Cost }, weightBounds),
+		floatParam("tier_hysteresis", func(p *ilb.PolicyConfig) *float64 { return &p.TierHysteresis }, func(b SearchBounds) FloatRange { return b.TierHysteresis }),
 		{
 			name: "latency_saturation_ms",
 			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
@@ -251,20 +207,8 @@ func tunableParams() []paramMutator {
 				return fmt.Sprintf("latency_saturation_ms=%d", p.LatencySaturationMs)
 			},
 		},
-		{
-			name: "cost_saturation_units",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.CostSaturationUnits = perturbFloat(p.CostSaturationUnits, b.CostSaturationUnits, rng, scale)
-				return fmt.Sprintf("cost_saturation_units=%.4f", p.CostSaturationUnits)
-			},
-		},
-		{
-			name: "fit_saturation",
-			apply: func(p *ilb.PolicyConfig, rng *rand.Rand, b SearchBounds, scale float64) string {
-				p.FitSaturation = perturbFloat(p.FitSaturation, b.FitSaturation, rng, scale)
-				return fmt.Sprintf("fit_saturation=%.4f", p.FitSaturation)
-			},
-		},
+		floatParam("cost_saturation_units", func(p *ilb.PolicyConfig) *float64 { return &p.CostSaturationUnits }, func(b SearchBounds) FloatRange { return b.CostSaturationUnits }),
+		floatParam("fit_saturation", func(p *ilb.PolicyConfig) *float64 { return &p.FitSaturation }, func(b SearchBounds) FloatRange { return b.FitSaturation }),
 	}
 }
 

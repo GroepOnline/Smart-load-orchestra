@@ -25,6 +25,8 @@ type Store struct {
 	pin             DurabilityPin
 	clock           domain.Clock
 	ledgerRetention atomicLedgerRetention
+
+	budgetActionStore
 }
 
 // NewStore wires a DurabilityPin and clock into the typed store API.
@@ -35,7 +37,9 @@ func NewStore(pin DurabilityPin, clock domain.Clock) (*Store, error) {
 	if clock == nil {
 		return nil, errors.New("redisstore: nil Clock")
 	}
-	return &Store{pin: pin, clock: clock}, nil
+	s := &Store{pin: pin, clock: clock}
+	s.store = s
+	return s, nil
 }
 
 func (s *Store) nowMs() int64 { return s.clock.Now().UnixMilli() }

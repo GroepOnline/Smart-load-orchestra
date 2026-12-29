@@ -131,7 +131,7 @@ func TestValidate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			err := validate(&buf, tc.counts, tc.baseline, 500)
+			err := validateAll(&buf, tc.counts, astScanResult{}, baselineFile{Files: tc.baseline}, 500)
 			checkError(t, err, tc.wantErr)
 			if tc.wantOut != "" && !strings.Contains(buf.String(), tc.wantOut) {
 				t.Fatalf("output = %q; want substring %q", buf.String(), tc.wantOut)
@@ -139,8 +139,8 @@ func TestValidate(t *testing.T) {
 		})
 	}
 
-	checkError(t, validate(failingWriter{}, map[string]int{"internal/a/a.go": 10}, map[string]int{}, 500), "write failed")
-	checkError(t, validate(failingWriter{}, map[string]int{"internal/a/a.go": 501}, map[string]int{}, 500), "write failed")
+	checkError(t, validateAll(failingWriter{}, map[string]int{"internal/a/a.go": 10}, astScanResult{}, baselineFile{}, 500), "write failed")
+	checkError(t, validateAll(failingWriter{}, map[string]int{"internal/a/a.go": 501}, astScanResult{}, baselineFile{}, 500), "write failed")
 }
 
 func TestRunEndToEnd(t *testing.T) {
@@ -256,5 +256,208 @@ func checkError(t *testing.T, err error, expected string) {
 		}
 	} else if err == nil || !strings.Contains(err.Error(), expected) {
 		t.Fatalf("error = %v; want %q", err, expected)
+	}
+}
+
+func TestValidateASTFuncBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		funcs    []funcMetric
+		baseline map[string]int
+		wantSub  string
+	}{
+		{
+			name:     "within default budget",
+			funcs:    []funcMetric{{Key: "internal/a/a.go:ok", File: "internal/a/a.go", StartLine: 1, EndLine: 100, Lines: 100}},
+			baseline: map[string]int{},
+		},
+		{
+			name:     "unratcheted function exceeds max_func_lines",
+			funcs:    []funcMetric{{Key: "internal/a/a.go:big", File: "internal/a/a.go", StartLine: 10, EndLine: 110, Lines: 101}},
+			baseline: map[string]int{},
+			wantSub:  "exceeds budget of 100 lines",
+		},
+		{
+			name:     "ratcheted function matches cap",
+			funcs:    []funcMetric{{Key: "internal/a/a.go:legacy", File: "internal/a/a.go", StartLine: 1, EndLine: 120, Lines: 120}},
+			baseline: map[string]int{"internal/a/a.go:legacy": 120},
+		},
+		{
+			name:     "ratcheted function grows past cap",
+			funcs:    []funcMetric{{Key: "internal/a/a.go:legacy", File: "internal/a/a.go", StartLine: 1, EndLine: 121, Lines: 121}},
+			baseline: map[string]int{"internal/a/a.go:legacy": 120},
+			wantSub:  "exceeds ratchet cap of 120 lines",
+		},
+		{
+			name:     "loose function ratchet requires lowering",
+			funcs:    []funcMetric{{Key: "internal/a/a.go:legacy", File: "internal/a/a.go", StartLine: 1, EndLine: 110, Lines: 110}},
+			baseline: map[string]int{"internal/a/a.go:legacy": 120},
+			wantSub:  "lower ratchet cap to 110",
+		},
+		{
+			name:     "loose function ratchet within default requires removal",
+			funcs:    []funcMetric{{Key: "internal/a/a.go:legacy", File: "internal/a/a.go", StartLine: 1, EndLine: 95, Lines: 95}},
+			baseline: map[string]int{"internal/a/a.go:legacy": 120},
+			wantSub:  "now within default budget 100",
+		},
+		{
+			name:     "function ratchet cap at default budget rejected",
+			funcs:    []funcMetric{{Key: "internal/a/a.go:legacy", File: "internal/a/a.go", StartLine: 1, EndLine: 100, Lines: 100}},
+			baseline: map[string]int{"internal/a/a.go:legacy": 100},
+			wantSub:  "at or below default budget 100",
+		},
+		{
+			name:     "stale function ratchet rejected",
+			funcs:    nil,
+			baseline: map[string]int{"internal/a/a.go:deleted": 120},
+			wantSub:  "stale ratchet entry",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := baselineFile{MaxFuncLines: 100, Functions: tc.baseline}
+			got := validateASTBudgets(astScanResult{Funcs: tc.funcs}, cfg)
+			if tc.wantSub == "" {
+				if len(got) != 0 {
+					t.Fatalf("unexpected violations: %v", got)
+				}
+				return
+			}
+			if len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), tc.wantSub) {
+				t.Fatalf("violations = %v; want substring %q", got, tc.wantSub)
+			}
+		})
+	}
+}
+
+func TestValidateASTStructBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		structs  []structMetric
+		baseline map[string]structBudget
+		wantSub  string
+	}{
+		{
+			name:     "within default budgets",
+			structs:  []structMetric{{Key: "internal/a:OK", File: "internal/a/a.go", Line: 5, Fields: 25, SyncPrimitives: 2, Methods: 30, IsStruct: true}},
+			baseline: map[string]structBudget{},
+		},
+		{
+			name:     "exceeds max_struct_fields",
+			structs:  []structMetric{{Key: "internal/a:Wide", File: "internal/a/a.go", Line: 5, Fields: 26, IsStruct: true}},
+			baseline: map[string]structBudget{},
+			wantSub:  "26 fields exceeds budget of 25",
+		},
+		{
+			name:     "exceeds max_struct_sync",
+			structs:  []structMetric{{Key: "internal/a:Locky", File: "internal/a/a.go", Line: 5, Fields: 4, SyncPrimitives: 3, IsStruct: true}},
+			baseline: map[string]structBudget{},
+			wantSub:  "3 sync primitives exceeds budget of 2",
+		},
+		{
+			name:     "exceeds max_type_methods",
+			structs:  []structMetric{{Key: "internal/a:God", File: "internal/a/a.go", Line: 5, Fields: 2, Methods: 31, IsStruct: true}},
+			baseline: map[string]structBudget{},
+			wantSub:  "31 receiver methods exceeds budget of 30",
+		},
+		{
+			name:     "ratcheted struct matches exact counts",
+			structs:  []structMetric{{Key: "internal/a:Legacy", File: "internal/a/a.go", Line: 5, Fields: 28, SyncPrimitives: 1, Methods: 10, IsStruct: true}},
+			baseline: map[string]structBudget{"internal/a:Legacy": {Fields: 28, SyncPrimitives: 1, Methods: 10}},
+		},
+		{
+			name:     "ratcheted struct grows past ceiling",
+			structs:  []structMetric{{Key: "internal/a:Legacy", File: "internal/a/a.go", Line: 5, Fields: 29, SyncPrimitives: 1, Methods: 10, IsStruct: true}},
+			baseline: map[string]structBudget{"internal/a:Legacy": {Fields: 28, SyncPrimitives: 1, Methods: 10}},
+			wantSub:  "29 fields exceeds budget of 28",
+		},
+		{
+			name:     "loose struct ratchet requires lowering",
+			structs:  []structMetric{{Key: "internal/a:Legacy", File: "internal/a/a.go", Line: 5, Fields: 27, SyncPrimitives: 1, Methods: 10, IsStruct: true}},
+			baseline: map[string]structBudget{"internal/a:Legacy": {Fields: 28, SyncPrimitives: 1, Methods: 10}},
+			wantSub:  "lower ratchet cap in baseline",
+		},
+		{
+			name:     "loose struct ratchet within defaults requires removal",
+			structs:  []structMetric{{Key: "internal/a:Legacy", File: "internal/a/a.go", Line: 5, Fields: 20, SyncPrimitives: 1, Methods: 10, IsStruct: true}},
+			baseline: map[string]structBudget{"internal/a:Legacy": {Fields: 28, SyncPrimitives: 1, Methods: 10}},
+			wantSub:  "within default budgets (25/2/30); remove entry from baseline",
+		},
+		{
+			name:     "stale struct ratchet rejected",
+			structs:  nil,
+			baseline: map[string]structBudget{"internal/a:Deleted": {Fields: 28, SyncPrimitives: 0, Methods: 0}},
+			wantSub:  "stale ratchet entry",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := baselineFile{
+				MaxFuncLines:    100,
+				MaxStructFields: 25,
+				MaxStructSync:   2,
+				MaxTypeMethods:  30,
+				Structs:         tc.baseline,
+			}
+			got := validateASTBudgets(astScanResult{Structs: tc.structs}, cfg)
+			if tc.wantSub == "" {
+				if len(got) != 0 {
+					t.Fatalf("unexpected violations: %v", got)
+				}
+				return
+			}
+			if len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), tc.wantSub) {
+				t.Fatalf("violations = %v; want substring %q", got, tc.wantSub)
+			}
+		})
+	}
+}
+
+func TestRunASTBudgetsEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+
+	var src strings.Builder
+	src.WriteString("package demo\n\nimport (\n\t\"sync\"\n\t\"sync/atomic\"\n\t\"golang.org/x/sync/singleflight\"\n)\n\n")
+	src.WriteString("type Overloaded struct {\n")
+	src.WriteString("\tmu sync.Mutex\n")
+	src.WriteString("\tflag atomic.Bool\n")
+	src.WriteString("\tdone chan struct{}\n")
+	src.WriteString("\tsf singleflight.Group\n")
+	src.WriteString("}\n\n")
+	src.WriteString("func (o *Overloaded) LongMethod() {\n")
+	for i := 0; i < 101; i++ {
+		src.WriteString("\t_ = 1\n")
+	}
+	src.WriteString("}\n")
+	if err := os.MkdirAll(filepath.Join(dir, "internal/demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "internal/demo/demo.go"), []byte(src.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Generated file with header should be skipped by AST scanner.
+	genSrc := "// Code generated by tool. DO NOT EDIT.\npackage demo\ntype Gen struct {\n\ta, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z int\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "internal/demo/generated.go"), []byte(genSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	baselinePath := filepath.Join(dir, "tools/check-file-budgets/baseline.json")
+	if err := os.MkdirAll(filepath.Dir(baselinePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(baselinePath, []byte(`{"default_max_lines":500,"max_func_lines":100,"max_struct_fields":25,"max_struct_sync":2,"max_type_methods":30,"files":{},"functions":{},"structs":{}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", ".")
+
+	var out bytes.Buffer
+	checkError(t, run([]string{"--root", dir}, &out), "2 violation(s)")
+	if !strings.Contains(out.String(), "internal/demo/demo.go:(*Overloaded).LongMethod") {
+		t.Fatalf("expected long function violation, got %q", out.String())
+	}
+	if !strings.Contains(out.String(), "4 sync primitives exceeds budget of 2") {
+		t.Fatalf("expected sync primitive violation, got %q", out.String())
+	}
+	if strings.Contains(out.String(), "internal/demo:Gen") {
+		t.Fatalf("generated file should be skipped, got %q", out.String())
 	}
 }

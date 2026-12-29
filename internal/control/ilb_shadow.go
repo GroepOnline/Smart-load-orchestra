@@ -30,13 +30,25 @@ type ilbSchedulerState struct {
 	shadowMinWin   time.Duration
 }
 
-type shadowCounters struct {
-	observations   atomic.Int64
-	divergences    atomic.Int64
-	errors         atomic.Int64
-	panics         atomic.Int64
+type shadowObservationCounters struct {
+	observations atomic.Int64
+	divergences  atomic.Int64
+}
+
+type shadowErrorCounters struct {
+	errors atomic.Int64
+	panics atomic.Int64
+}
+
+type shadowSafetyCounters struct {
 	offlineAssigns atomic.Int64
 	psiAssigns     atomic.Int64
+}
+
+type shadowCounters struct {
+	shadowObservationCounters
+	shadowErrorCounters
+	shadowSafetyCounters
 }
 
 func (c *shadowCounters) reset() {
@@ -101,7 +113,7 @@ func ilbPolicyDigest(pol ilb.PolicyConfig) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *Service) activeScheduler() ilb.Scheduler {
+func (s *ilbPricingService) activeScheduler() ilb.Scheduler {
 	return s.ilbState.Load().active
 }
 
@@ -131,7 +143,7 @@ func shadowExceedsPSILimits(psi ilb.PSI, limits ilb.PSILimits) bool {
 // evaluateShadow executes the staged shadow scheduler side by side with live
 // placement. It is strictly fail-closed: panics, errors, or telemetry failures
 // are captured in counters and never block or mutate live job placement.
-func (s *Service) evaluateShadow(ctx context.Context, state *ilbSchedulerState, in ilb.ScheduleInput, liveDec ilb.Decision, liveErr error) {
+func (s *ilbPricingService) evaluateShadow(ctx context.Context, state *ilbSchedulerState, in ilb.ScheduleInput, liveDec ilb.Decision, liveErr error) {
 	if state == nil || state.shadow == nil {
 		return
 	}
@@ -176,7 +188,7 @@ func (s *Service) evaluateShadow(ctx context.Context, state *ilbSchedulerState, 
 	}
 
 	// Best-effort shadow comparison telemetry; errors must never impact live dispatch.
-	_ = s.emitEvent(ctx, "ilb.shadow_evaluated", in.Job.ID, nil, nil, map[string]any{
+	_ = s.svc.emitEvent(ctx, "ilb.shadow_evaluated", in.Job.ID, nil, nil, map[string]any{
 		"job_id":           in.Job.ID,
 		"pool_id":          in.Pool.ID,
 		"live_system_id":   liveDec.Chosen.SystemID,
@@ -208,7 +220,7 @@ func checkShadowSafety(limits ilb.PSILimits, systems []ilb.SystemInput, dec ilb.
 	return false, false
 }
 
-func (s *Service) snapshotILBStatus(policyRev int64, st *ilbSchedulerState) ILBPolicyStatus {
+func (s *ilbPricingService) snapshotILBStatus(policyRev int64, st *ilbSchedulerState) ILBPolicyStatus {
 	out := ILBPolicyStatus{
 		PolicyRevision: policyRev,
 		ActiveRevision: st.activeRevision,
@@ -229,7 +241,7 @@ func (s *Service) snapshotILBStatus(policyRev int64, st *ilbSchedulerState) ILBP
 		off := s.ilbShadow.offlineAssigns.Load()
 		psi := s.ilbShadow.psiAssigns.Load()
 		safety := off + psi
-		elapsed := s.nowUTC().Sub(st.shadowStagedAt)
+		elapsed := s.svc.nowUTC().Sub(st.shadowStagedAt)
 		ready := safety == 0 && errs == 0 && panics == 0 && obs >= st.shadowMinObs && elapsed >= st.shadowMinWin
 		out.ShadowStats = &ILBShadowStats{
 			Observations:          obs,
@@ -250,21 +262,21 @@ func (s *Service) snapshotILBStatus(policyRev int64, st *ilbSchedulerState) ILBP
 
 // GetILBPolicyStatus returns the active, previous, and shadow ILB policy state
 // along with the current PlatformPolicy revision for If-Match preconditions.
-func (s *Service) GetILBPolicyStatus(ctx context.Context) (ILBPolicyStatus, int64, error) {
-	_, rev, err := s.loadActivePolicy(ctx)
+func (s *ilbPricingService) GetILBPolicyStatus(ctx context.Context) (ILBPolicyStatus, int64, error) {
+	_, rev, err := s.svc.loadActivePolicy(ctx)
 	if err != nil {
 		return ILBPolicyStatus{}, 0, err
 	}
-	return s.snapshotILBStatus(rev, s.ilbState.Load()), rev, nil
+	return s.svc.snapshotILBStatus(rev, s.ilbState.Load()), rev, nil
 }
 
-func (s *Service) bumpPlatformPolicyRevision(ctx context.Context, opts MutateOptions) (domain.PlatformPolicy, int64, error) {
+func (s *ilbPricingService) bumpPlatformPolicyRevision(ctx context.Context, opts MutateOptions) (domain.PlatformPolicy, int64, error) {
 	var zero domain.PlatformPolicy
 	pre, err := parsePrecondition(opts.Precondition, false)
 	if err != nil {
 		return zero, 0, err
 	}
-	cur, curRev, err := s.loadActivePolicy(ctx)
+	cur, curRev, err := s.svc.loadActivePolicy(ctx)
 	if err != nil {
 		return zero, 0, err
 	}
@@ -272,18 +284,18 @@ func (s *Service) bumpPlatformPolicyRevision(ctx context.Context, opts MutateOpt
 		return zero, 0, preconditionFailed(fmt.Sprintf("policy revision %d != %d", curRev, pre.revision), nil)
 	}
 	cur.Revision = curRev + 1
-	cur.UpdatedAt = s.nowUTC()
+	cur.UpdatedAt = s.svc.nowUTC()
 	raw, err := json.Marshal(cur)
 	if err != nil {
 		return zero, 0, err
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindPlatformPolicy, raw, cur.Validate); err != nil {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindPlatformPolicy, raw, cur.Validate); err != nil {
 		return zero, 0, err
 	}
 	if opts.DryRun {
 		return cur, curRev + 1, nil
 	}
-	newRev, err := s.deps.Entities.Save(ctx, domain.KindPlatformPolicy, raw, pre.revision)
+	newRev, err := s.svc.deps.Entities.Save(ctx, domain.KindPlatformPolicy, raw, pre.revision)
 	if err != nil {
 		return zero, 0, translateError(err)
 	}
@@ -293,7 +305,7 @@ func (s *Service) bumpPlatformPolicyRevision(ctx context.Context, opts MutateOpt
 // StageShadowILBPolicy validates and stages a candidate ILB scheduler for
 // live side-by-side shadow evaluation, guarded by PlatformPolicy If-Match CAS
 // and supporting ?dry_run=true.
-func (s *Service) StageShadowILBPolicy(ctx context.Context, opts MutateOptions, req StageShadowILBPolicyRequest) (ILBPolicyStatus, int64, error) {
+func (s *ilbPricingService) StageShadowILBPolicy(ctx context.Context, opts MutateOptions, req StageShadowILBPolicyRequest) (ILBPolicyStatus, int64, error) {
 	if req.MinObservations < 0 || req.MinObservationWindowS < 0 {
 		return ILBPolicyStatus{}, 0, badRequest("shadow minimum observations and window must be >= 0", nil)
 	}
@@ -305,7 +317,7 @@ func (s *Service) StageShadowILBPolicy(ctx context.Context, opts MutateOptions, 
 	s.ilbMu.Lock()
 	defer s.ilbMu.Unlock()
 
-	pol, newRev, err := s.bumpPlatformPolicyRevision(ctx, opts)
+	pol, newRev, err := s.svc.bumpPlatformPolicyRevision(ctx, opts)
 	if err != nil {
 		return ILBPolicyStatus{}, 0, err
 	}
@@ -314,16 +326,16 @@ func (s *Service) StageShadowILBPolicy(ctx context.Context, opts MutateOptions, 
 	next.shadow = &sched
 	next.shadowRevision = newRev
 	next.shadowDigest = ilbPolicyDigest(sched.Policy())
-	next.shadowStagedAt = s.nowUTC()
+	next.shadowStagedAt = s.svc.nowUTC()
 	next.shadowMinObs = req.MinObservations
 	next.shadowMinWin = time.Duration(req.MinObservationWindowS) * time.Second
 
 	if opts.DryRun {
-		return s.snapshotILBStatus(newRev, &next), newRev, nil
+		return s.svc.snapshotILBStatus(newRev, &next), newRev, nil
 	}
 	s.ilbShadow.reset()
 	s.ilbState.Store(&next)
-	if err := s.emitEvent(ctx, "ilb.shadow_staged", pol.ID, nil, nil, map[string]any{
+	if err := s.svc.emitEvent(ctx, "ilb.shadow_staged", pol.ID, nil, nil, map[string]any{
 		"policy_id":        pol.ID,
 		"revision":         newRev,
 		"shadow_digest":    next.shadowDigest,
@@ -331,13 +343,13 @@ func (s *Service) StageShadowILBPolicy(ctx context.Context, opts MutateOptions, 
 	}); err != nil {
 		return ILBPolicyStatus{}, 0, err
 	}
-	return s.snapshotILBStatus(newRev, &next), newRev, nil
+	return s.svc.snapshotILBStatus(newRev, &next), newRev, nil
 }
 
 // PromoteShadowILBPolicy atomically promotes the staged shadow scheduler to
 // active after verifying zero safety violations, zero errors/panics, and both
 // minimum observation count and window gates.
-func (s *Service) PromoteShadowILBPolicy(ctx context.Context, opts MutateOptions, req PromoteShadowILBPolicyRequest) (ILBPolicyStatus, int64, error) {
+func (s *ilbPricingService) PromoteShadowILBPolicy(ctx context.Context, opts MutateOptions, req PromoteShadowILBPolicyRequest) (ILBPolicyStatus, int64, error) {
 	if req.MinObservations < 0 || req.MinObservationWindowS < 0 {
 		return ILBPolicyStatus{}, 0, badRequest("promotion thresholds must be >= 0", nil)
 	}
@@ -349,11 +361,11 @@ func (s *Service) PromoteShadowILBPolicy(ctx context.Context, opts MutateOptions
 	if cur.shadow == nil {
 		return ILBPolicyStatus{}, 0, conflict(ErrCodeStateConflict, "no shadow ILB policy is currently staged", nil)
 	}
-	if err := s.verifyShadowPromotionGates(cur, req); err != nil {
+	if err := s.svc.verifyShadowPromotionGates(cur, req); err != nil {
 		return ILBPolicyStatus{}, 0, err
 	}
 
-	pol, newRev, err := s.bumpPlatformPolicyRevision(ctx, opts)
+	pol, newRev, err := s.svc.bumpPlatformPolicyRevision(ctx, opts)
 	if err != nil {
 		return ILBPolicyStatus{}, 0, err
 	}
@@ -367,11 +379,11 @@ func (s *Service) PromoteShadowILBPolicy(ctx context.Context, opts MutateOptions
 		previousDigest: cur.activeDigest,
 	}
 	if opts.DryRun {
-		return s.snapshotILBStatus(newRev, &next), newRev, nil
+		return s.svc.snapshotILBStatus(newRev, &next), newRev, nil
 	}
 	s.ilbShadow.reset()
 	s.ilbState.Store(&next)
-	if err := s.emitEvent(ctx, "ilb.policy_promoted", pol.ID, nil, nil, map[string]any{
+	if err := s.svc.emitEvent(ctx, "ilb.policy_promoted", pol.ID, nil, nil, map[string]any{
 		"policy_id":       pol.ID,
 		"revision":        newRev,
 		"active_digest":   next.activeDigest,
@@ -379,10 +391,10 @@ func (s *Service) PromoteShadowILBPolicy(ctx context.Context, opts MutateOptions
 	}); err != nil {
 		return ILBPolicyStatus{}, 0, err
 	}
-	return s.snapshotILBStatus(newRev, &next), newRev, nil
+	return s.svc.snapshotILBStatus(newRev, &next), newRev, nil
 }
 
-func (s *Service) verifyShadowPromotionGates(st *ilbSchedulerState, req PromoteShadowILBPolicyRequest) error {
+func (s *ilbPricingService) verifyShadowPromotionGates(st *ilbSchedulerState, req PromoteShadowILBPolicyRequest) error {
 	if off, psi := s.ilbShadow.offlineAssigns.Load(), s.ilbShadow.psiAssigns.Load(); off > 0 || psi > 0 {
 		return conflict(ErrCodeStateConflict, fmt.Sprintf("shadow policy has safety violations (offline=%d psi=%d)", off, psi), nil)
 	}
@@ -394,7 +406,7 @@ func (s *Service) verifyShadowPromotionGates(st *ilbSchedulerState, req PromoteS
 		return conflict(ErrCodeStateConflict, fmt.Sprintf("shadow policy observations %d below required minimum %d", obs, minObs), nil)
 	}
 	minWin := max(st.shadowMinWin, time.Duration(req.MinObservationWindowS)*time.Second)
-	if elapsed := s.nowUTC().Sub(st.shadowStagedAt); elapsed < minWin {
+	if elapsed := s.svc.nowUTC().Sub(st.shadowStagedAt); elapsed < minWin {
 		return conflict(ErrCodeStateConflict, fmt.Sprintf("shadow observation window %s below required %s", elapsed, minWin), nil)
 	}
 	return nil
@@ -403,7 +415,7 @@ func (s *Service) verifyShadowPromotionGates(st *ilbSchedulerState, req PromoteS
 // RollbackILBPolicy atomically restores the previous active ILB scheduler (or
 // clears a staged shadow when no previous active policy exists), guarded by
 // PlatformPolicy If-Match CAS and supporting ?dry_run=true.
-func (s *Service) RollbackILBPolicy(ctx context.Context, opts MutateOptions) (ILBPolicyStatus, int64, error) {
+func (s *ilbPricingService) RollbackILBPolicy(ctx context.Context, opts MutateOptions) (ILBPolicyStatus, int64, error) {
 	s.ilbMu.Lock()
 	defer s.ilbMu.Unlock()
 
@@ -411,7 +423,7 @@ func (s *Service) RollbackILBPolicy(ctx context.Context, opts MutateOptions) (IL
 	if cur.previous == nil && cur.shadow == nil {
 		return ILBPolicyStatus{}, 0, conflict(ErrCodeStateConflict, "no previous or shadow ILB policy available for rollback", nil)
 	}
-	pol, newRev, err := s.bumpPlatformPolicyRevision(ctx, opts)
+	pol, newRev, err := s.svc.bumpPlatformPolicyRevision(ctx, opts)
 	if err != nil {
 		return ILBPolicyStatus{}, 0, err
 	}
@@ -431,16 +443,16 @@ func (s *Service) RollbackILBPolicy(ctx context.Context, opts MutateOptions) (IL
 	next.shadowStagedAt = time.Time{}
 
 	if opts.DryRun {
-		return s.snapshotILBStatus(newRev, &next), newRev, nil
+		return s.svc.snapshotILBStatus(newRev, &next), newRev, nil
 	}
 	s.ilbShadow.reset()
 	s.ilbState.Store(&next)
-	if err := s.emitEvent(ctx, "ilb.policy_rolled_back", pol.ID, nil, nil, map[string]any{
+	if err := s.svc.emitEvent(ctx, "ilb.policy_rolled_back", pol.ID, nil, nil, map[string]any{
 		"policy_id":     pol.ID,
 		"revision":      newRev,
 		"active_digest": next.activeDigest,
 	}); err != nil {
 		return ILBPolicyStatus{}, 0, err
 	}
-	return s.snapshotILBStatus(newRev, &next), newRev, nil
+	return s.svc.snapshotILBStatus(newRev, &next), newRev, nil
 }

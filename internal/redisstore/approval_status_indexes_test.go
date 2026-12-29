@@ -314,7 +314,10 @@ func TestBackfillDecisionStatusIndexesAtomicAndBatched(t *testing.T) {
 			}
 			mutated = true
 			// Use the unwrapped store for concurrent mutations so they don't affect command counts.
-			concurrentStore := &EntityStore{pin: basePin, clock: env.entities.clock, writePin: env.entities.writePin}
+			concurrentStore, err := NewEntityStore(basePin, env.entities.clock, env.entities.writePin)
+			if err != nil {
+				return err
+			}
 			// Simulate concurrent status transitions and deletion after the scan snapshot
 			// was taken and right before the atomic backfill Lua batch executes.
 			approvedRaw := makeTestApprovalStatusPayload(t, idConcurrentApprove, domain.ApprovalApproved)
@@ -334,7 +337,10 @@ func TestBackfillDecisionStatusIndexesAtomicAndBatched(t *testing.T) {
 			return concurrentStore.Remove(ctx, domain.KindApproval, idConcurrentDelete, 1)
 		},
 	}
-	backfillStore := &EntityStore{pin: intercept, clock: env.entities.clock, writePin: env.entities.writePin}
+	backfillStore, err := NewEntityStore(intercept, env.entities.clock, env.entities.writePin)
+	if err != nil {
+		t.Fatalf("NewEntityStore: %v", err)
+	}
 
 	report, err := backfillStore.BackfillApprovalStatusIndexes(ctx, 10)
 	if err != nil {

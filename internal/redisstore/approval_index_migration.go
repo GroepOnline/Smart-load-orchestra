@@ -66,7 +66,7 @@ func parseApprovalBackfillOutcome(reply any) (approvalBackfillOutcome, error) {
 	}, nil
 }
 
-func (s *EntityStore) backfillOneApprovalSecondaryIndexes(ctx context.Context, raw json.RawMessage, report *ApprovalSecondaryIndexMigrationReport) error {
+func (s *approvalIndexStore) backfillOneApprovalSecondaryIndexes(ctx context.Context, raw json.RawMessage, report *ApprovalSecondaryIndexMigrationReport) error {
 	curRaw := raw
 	const maxAttempts = 3
 	var lastApprovalID string
@@ -88,12 +88,12 @@ func (s *EntityStore) backfillOneApprovalSecondaryIndexes(ctx context.Context, r
 		if a.Consumption != nil {
 			expectedToken = a.Consumption.Token
 		}
-		reply, err := s.pin.Run(
+		reply, err := s.store.pin.Run(
 			ctx,
 			ControlApprovalIndexBackfillEntry,
 			[]string{entKey, spec.activeKey, ApprovalConsumedIndexKey()},
 			[]any{a.ID, string(a.Action), a.ResourceID, string(a.Status), expectedToken},
-			s.writePin,
+			s.store.writePin,
 		)
 		if err != nil {
 			return translateControl(err)
@@ -106,7 +106,7 @@ func (s *EntityStore) backfillOneApprovalSecondaryIndexes(ctx context.Context, r
 			if attempt+1 == maxAttempts {
 				break
 			}
-			reloaded, _, loadErr := s.Load(ctx, domain.KindApproval, a.ID)
+			reloaded, _, loadErr := s.store.Load(ctx, domain.KindApproval, a.ID)
 			if errors.Is(loadErr, ErrNotFound) {
 				return nil
 			}
@@ -131,13 +131,13 @@ func (s *EntityStore) backfillOneApprovalSecondaryIndexes(ctx context.Context, r
 // backfill populating {tenant:ctl-approval}:idx:active:<sha256> and
 // {tenant:ctl-approval}:idx:consumed from pre-existing KindApproval records,
 // and records a durable completion marker in {tenant:ctl-approval}.
-func (s *EntityStore) BackfillApprovalSecondaryIndexes(ctx context.Context, scanLimit int) (ApprovalSecondaryIndexMigrationReport, error) {
+func (s *approvalIndexStore) BackfillApprovalSecondaryIndexes(ctx context.Context, scanLimit int) (ApprovalSecondaryIndexMigrationReport, error) {
 	var report ApprovalSecondaryIndexMigrationReport
 	if scanLimit < 1 {
 		return report, ErrBadInput
 	}
 	completeKey := ApprovalSecondaryIndexBackfillCompleteKey()
-	completed, err := approvalSecondaryIndexBackfillCompleted(ctx, s, completeKey)
+	completed, err := approvalSecondaryIndexBackfillCompleted(ctx, s.store, completeKey)
 	if err != nil {
 		return report, err
 	}
@@ -147,13 +147,13 @@ func (s *EntityStore) BackfillApprovalSecondaryIndexes(ctx context.Context, scan
 	}
 	cursor := ""
 	for {
-		raws, next, err := s.Scan(ctx, domain.KindApproval, cursor, scanLimit)
+		raws, next, err := s.store.Scan(ctx, domain.KindApproval, cursor, scanLimit)
 		if err != nil {
 			return report, err
 		}
 		for _, raw := range raws {
 			report.ScannedApprovals++
-			if err := s.backfillOneApprovalSecondaryIndexes(ctx, raw, &report); err != nil {
+			if err := s.store.backfillOneApprovalSecondaryIndexes(ctx, raw, &report); err != nil {
 				return report, err
 			}
 		}
@@ -162,7 +162,7 @@ func (s *EntityStore) BackfillApprovalSecondaryIndexes(ctx context.Context, scan
 		}
 		cursor = next
 	}
-	if _, err := s.pin.Run(ctx, ControlApprovalIndexBackfillComplete, []string{completeKey}, nil, s.writePin); err != nil {
+	if _, err := s.store.pin.Run(ctx, ControlApprovalIndexBackfillComplete, []string{completeKey}, nil, s.store.writePin); err != nil {
 		return report, translateControl(err)
 	}
 	return report, nil

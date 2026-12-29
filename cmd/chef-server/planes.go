@@ -18,6 +18,14 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
 
+type snapshotPlaneConfig struct {
+	snapshotEntityStore  snapshot.EntityReader
+	snapshotSeqAllocator webhook.SequenceAllocator
+	snapshotEmitter      *webhook.SnapshotEmitter
+	snapshotCollector    func(context.Context) (any, error)
+	snapshotPushInterval time.Duration
+}
+
 type planeHandlers struct {
 	control                     http.Handler
 	node                        http.Handler
@@ -42,12 +50,8 @@ type planeHandlers struct {
 	nodeReaperInterval          time.Duration
 	nodeReaperBatchSize         int
 	telemetryService            *telemetryapi.Service
-	snapshotEntityStore         snapshot.EntityReader
-	snapshotSeqAllocator        webhook.SequenceAllocator
-	snapshotEmitter             *webhook.SnapshotEmitter
-	snapshotCollector           func(context.Context) (any, error)
-	snapshotPushInterval        time.Duration
-	closers                     []io.Closer
+	snapshotPlaneConfig
+	closers []io.Closer
 }
 
 func (h planeHandlers) Close() {

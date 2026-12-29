@@ -46,11 +46,11 @@ func pullRequestIdentityFromJob(job domain.Job) (repositoryID, pullNumber int64,
 	return job.Impact.RepositoryID, pull, true
 }
 
-func (s *Service) pullRequestCancellationBarrierTTL() time.Duration {
-	if s.cfg.PullRequestCancellationBarrierTTL != 0 {
-		return s.cfg.PullRequestCancellationBarrierTTL
+func (s *jobDependencyService) pullRequestCancellationBarrierTTL() time.Duration {
+	if s.svc.cfg.PullRequestCancellationBarrierTTL != 0 {
+		return s.svc.cfg.PullRequestCancellationBarrierTTL
 	}
-	return s.cfg.IdemInflightTTL
+	return s.svc.cfg.IdemInflightTTL
 }
 
 func controlErrorCode(err error) ErrorCode {
@@ -61,8 +61,8 @@ func controlErrorCode(err error) ErrorCode {
 	return ce.Code
 }
 
-func (s *Service) cancelPullRequestJob(ctx context.Context, initial domain.Job) (bool, error) {
-	_, _, transitioned, err := s.cancelJobWithCAS(ctx, initial, false)
+func (s *jobDependencyService) cancelPullRequestJob(ctx context.Context, initial domain.Job) (bool, error) {
+	_, _, transitioned, err := s.svc.cancelJobWithCAS(ctx, initial, false)
 	if err != nil {
 		if controlErrorCode(err) == ErrCodeNotFound {
 			return false, nil
@@ -79,7 +79,7 @@ func validatePullRequestCancellationIdentity(repositoryID, pullNumber int64) err
 	return nil
 }
 
-func (s *Service) loadPullRequestCancellationPage(ctx context.Context, repositoryID, pullNumber int64, ids []string, refreshBarrier func() error) ([]domain.Job, []string, int, error) {
+func (s *jobDependencyService) loadPullRequestCancellationPage(ctx context.Context, repositoryID, pullNumber int64, ids []string, refreshBarrier func() error) ([]domain.Job, []string, int, error) {
 	if len(ids) == 0 {
 		return nil, nil, 0, nil
 	}
@@ -93,7 +93,7 @@ func (s *Service) loadPullRequestCancellationPage(ctx context.Context, repositor
 			return nil, nil, 0, err
 		}
 	}
-	loaded, err := s.deps.Aux.LoadJobsBatch(ctx, ids)
+	loaded, err := s.svc.deps.Aux.LoadJobsBatch(ctx, ids)
 	if err != nil {
 		return nil, nil, 0, translateError(err)
 	}
@@ -123,7 +123,7 @@ func (s *Service) loadPullRequestCancellationPage(ctx context.Context, repositor
 	return matches, stale, scanned, nil
 }
 
-func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, repositoryID, pullNumber int64, refreshBarrier func() error) ([]domain.Job, int, error) {
+func (s *jobDependencyService) scanPullRequestCancellationMatches(ctx context.Context, repositoryID, pullNumber int64, refreshBarrier func() error) ([]domain.Job, int, error) {
 	scanned := 0
 	seenCursors := map[string]bool{}
 	cursor := ""
@@ -133,11 +133,11 @@ func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, reposi
 		if err := refreshBarrier(); err != nil {
 			return nil, scanned, err
 		}
-		ids, nextCursor, err := s.deps.Aux.ListPullRequestJobIDs(ctx, repositoryID, pullNumber, cursor, s.cfg.MaxPageLimit)
+		ids, nextCursor, err := s.svc.deps.Aux.ListPullRequestJobIDs(ctx, repositoryID, pullNumber, cursor, s.svc.cfg.MaxPageLimit)
 		if err != nil {
 			return nil, scanned, translateError(err)
 		}
-		pageMatches, pageStale, pageScanned, err := s.loadPullRequestCancellationPage(ctx, repositoryID, pullNumber, ids, refreshBarrier)
+		pageMatches, pageStale, pageScanned, err := s.svc.loadPullRequestCancellationPage(ctx, repositoryID, pullNumber, ids, refreshBarrier)
 		scanned += pageScanned
 		if err != nil {
 			return nil, scanned, err
@@ -157,7 +157,7 @@ func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, reposi
 		if err := refreshBarrier(); err != nil {
 			return nil, scanned, err
 		}
-		if err := s.deps.Aux.PrunePullRequestJobIDs(ctx, repositoryID, pullNumber, stale...); err != nil {
+		if err := s.svc.deps.Aux.PrunePullRequestJobIDs(ctx, repositoryID, pullNumber, stale...); err != nil {
 			return nil, scanned, translateError(err)
 		}
 	}
@@ -165,7 +165,7 @@ func (s *Service) scanPullRequestCancellationMatches(ctx context.Context, reposi
 	return matches, scanned, nil
 }
 
-func (s *Service) cancelPullRequestMatches(ctx context.Context, matches []domain.Job, refreshBarrier func() error) (int, int, []string, error) {
+func (s *jobDependencyService) cancelPullRequestMatches(ctx context.Context, matches []domain.Job, refreshBarrier func() error) (int, int, []string, error) {
 	cancelled := 0
 	alreadyInactive := 0
 	jobIDs := make([]string, 0, len(matches))
@@ -173,7 +173,7 @@ func (s *Service) cancelPullRequestMatches(ctx context.Context, matches []domain
 		if err := refreshBarrier(); err != nil {
 			return cancelled, alreadyInactive, jobIDs, err
 		}
-		wasCancelled, err := s.cancelPullRequestJob(ctx, candidate)
+		wasCancelled, err := s.svc.cancelPullRequestJob(ctx, candidate)
 		if err != nil {
 			return cancelled, alreadyInactive, jobIDs, err
 		}
@@ -206,9 +206,9 @@ func validatePullRequestCancellationReport(report PullRequestCancellationReport)
 	return nil
 }
 
-func (s *Service) cancelPullRequestJobsWithHolder(ctx context.Context, repositoryID, pullNumber int64, holderID string) (PullRequestCancellationReport, error) {
+func (s *jobDependencyService) cancelPullRequestJobsWithHolder(ctx context.Context, repositoryID, pullNumber int64, holderID string) (PullRequestCancellationReport, error) {
 	var report PullRequestCancellationReport
-	if raw, ok, err := s.deps.Aux.LoadPullRequestCancellationReport(ctx, repositoryID, pullNumber, holderID); err != nil {
+	if raw, ok, err := s.svc.deps.Aux.LoadPullRequestCancellationReport(ctx, repositoryID, pullNumber, holderID); err != nil {
 		return report, translateError(err)
 	} else if ok {
 		if err := json.Unmarshal(raw, &report); err != nil {
@@ -219,9 +219,9 @@ func (s *Service) cancelPullRequestJobsWithHolder(ctx context.Context, repositor
 		}
 		return report, nil
 	}
-	ttl := s.pullRequestCancellationBarrierTTL()
+	ttl := s.svc.pullRequestCancellationBarrierTTL()
 	acquireBarrier := func() error {
-		_, err := s.deps.Aux.AcquirePullRequestAdmissionBarrier(ctx, repositoryID, pullNumber, holderID, ttl)
+		_, err := s.svc.deps.Aux.AcquirePullRequestAdmissionBarrier(ctx, repositoryID, pullNumber, holderID, ttl)
 		return translateError(err)
 	}
 	if err := acquireBarrier(); err != nil {
@@ -236,13 +236,13 @@ func (s *Service) cancelPullRequestJobsWithHolder(ctx context.Context, repositor
 		return acquireBarrier()
 	}
 
-	matches, scanned, err := s.scanPullRequestCancellationMatches(ctx, repositoryID, pullNumber, refreshBarrier)
+	matches, scanned, err := s.svc.scanPullRequestCancellationMatches(ctx, repositoryID, pullNumber, refreshBarrier)
 	report.Scanned = scanned
 	if err != nil {
 		return report, err
 	}
 	report.Matched = len(matches)
-	report.Cancelled, report.AlreadyInactive, report.JobIDs, err = s.cancelPullRequestMatches(ctx, matches, refreshBarrier)
+	report.Cancelled, report.AlreadyInactive, report.JobIDs, err = s.svc.cancelPullRequestMatches(ctx, matches, refreshBarrier)
 	if err != nil {
 		return report, err
 	}
@@ -250,7 +250,7 @@ func (s *Service) cancelPullRequestJobsWithHolder(ctx context.Context, repositor
 	if err != nil {
 		return report, err
 	}
-	released, err := s.deps.Aux.ReleasePullRequestAdmissionBarrierWithReport(ctx, repositoryID, pullNumber, holderID, reportRaw, s.cfg.IdemInflightTTL)
+	released, err := s.svc.deps.Aux.ReleasePullRequestAdmissionBarrierWithReport(ctx, repositoryID, pullNumber, holderID, reportRaw, s.svc.cfg.IdemInflightTTL)
 	if err != nil {
 		return report, translateError(err)
 	}
@@ -266,36 +266,36 @@ func (s *Service) cancelPullRequestJobsWithHolder(ctx context.Context, repositor
 // admission Lua transition checks the same same-slot barrier key atomically.
 // An interrupted pass intentionally leaves the barrier until its configured
 // expiry rather than reopening admissions with unverified cancellation.
-func (s *Service) CancelPullRequestJobs(ctx context.Context, repositoryID, pullNumber int64) (PullRequestCancellationReport, error) {
+func (s *jobDependencyService) CancelPullRequestJobs(ctx context.Context, repositoryID, pullNumber int64) (PullRequestCancellationReport, error) {
 	var report PullRequestCancellationReport
 	if err := validatePullRequestCancellationIdentity(repositoryID, pullNumber); err != nil {
 		return report, err
 	}
-	holderEntityID, err := s.deps.IDs.NewEntityID(domain.KindJob)
+	holderEntityID, err := s.svc.deps.IDs.NewEntityID(domain.KindJob)
 	if err != nil {
 		return report, err
 	}
-	return s.cancelPullRequestJobsWithHolder(ctx, repositoryID, pullNumber, "pull-request-cancel:"+holderEntityID)
+	return s.svc.cancelPullRequestJobsWithHolder(ctx, repositoryID, pullNumber, "pull-request-cancel:"+holderEntityID)
 }
 
 // CancelPullRequestJobsMutation is the replay-safe HTTP mutation form of
 // CancelPullRequestJobs. The idempotency resource id doubles as the barrier
 // holder, so recovery of an interrupted pass resumes with the same holder
 // instead of minting a competing cancellation pass.
-func (s *Service) CancelPullRequestJobsMutation(ctx context.Context, opts MutateOptions, repositoryID, pullNumber int64) (PullRequestCancellationReport, error) {
+func (s *jobDependencyService) CancelPullRequestJobsMutation(ctx context.Context, opts MutateOptions, repositoryID, pullNumber int64) (PullRequestCancellationReport, error) {
 	var zero PullRequestCancellationReport
 	if err := validatePullRequestCancellationIdentity(repositoryID, pullNumber); err != nil {
 		return zero, err
 	}
-	holderEntityID, err := s.deps.IDs.NewEntityID(domain.KindJob)
+	holderEntityID, err := s.svc.deps.IDs.NewEntityID(domain.KindJob)
 	if err != nil {
 		return zero, err
 	}
 	target := fmt.Sprintf("repository/%d/pull/%d", repositoryID, pullNumber)
 	request := map[string]int64{"repository_id": repositoryID, "pull_number": pullNumber}
-	res, err := runIdempotent(ctx, s, opts, "pull_request_cancel", target, request, "pull-request-cancel:"+holderEntityID, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "pull_request_cancel", target, request, "pull-request-cancel:"+holderEntityID, "",
 		func(ctx context.Context, assignedID string, _ bool) (idemOutcome[PullRequestCancellationReport], error) {
-			report, err := s.cancelPullRequestJobsWithHolder(ctx, repositoryID, pullNumber, assignedID)
+			report, err := s.svc.cancelPullRequestJobsWithHolder(ctx, repositoryID, pullNumber, assignedID)
 			if err != nil {
 				return idemOutcome[PullRequestCancellationReport]{}, err
 			}

@@ -21,23 +21,23 @@ type attemptMutation struct {
 	before     Attempt
 }
 
-func (s *Service) beginAttemptMutation(ctx context.Context, m *attemptMutation, sysID, attemptID string, requireOnline bool) (redisstore.IdempotencyRecord, error) {
-	rec, err := s.beginIdem(ctx, m.scope, m.key, m.raw)
+func (s *attemptCoordinator) beginAttemptMutation(ctx context.Context, m *attemptMutation, sysID, attemptID string, requireOnline bool) (redisstore.IdempotencyRecord, error) {
+	rec, err := s.svc.beginIdem(ctx, m.scope, m.key, m.raw)
 	if err != nil {
 		return redisstore.IdempotencyRecord{}, err
 	}
 	replay := rec.Outcome == redisstore.IdemReplay
-	sys, err := s.systemAndPool(ctx, sysID)
+	sys, err := s.svc.systemAndPool(ctx, sysID)
 	if err == nil && requireOnline && sys.Status != domain.SystemOnline {
 		err = fmt.Errorf("%w: system is not online", ErrConflict)
 	}
 	if err == nil {
 		m.poolID = sys.PoolID
-		m.before, err = s.readAttempt(ctx, m.poolID, attemptID)
+		m.before, err = s.svc.readAttempt(ctx, m.poolID, attemptID)
 	}
 	if err != nil {
 		if !replay {
-			s.abortIdem(ctx, m.scope, m.key, m.raw)
+			s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		}
 		return redisstore.IdempotencyRecord{}, err
 	}
@@ -81,37 +81,37 @@ func validateAttemptReplay(rec redisstore.IdempotencyRecord, before Attempt, sys
 	return nil
 }
 
-func (s *Service) commitAttemptMutation(ctx context.Context, m attemptMutation, att Attempt) (Attempt, int, []byte, error) {
+func (s *attemptCoordinator) commitAttemptMutation(ctx context.Context, m attemptMutation, att Attempt) (Attempt, int, []byte, error) {
 	body, err := json.Marshal(att)
 	if err != nil {
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.commitIdem(ctx, m.scope, m.key, m.raw, 200, body); err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+	if err := s.svc.commitIdem(ctx, m.scope, m.key, m.raw, 200, body); err != nil {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}
 	return att, 200, body, nil
 }
 
-func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody []byte, attemptID string) (Attempt, int, []byte, error) {
+func (s *attemptCoordinator) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody []byte, attemptID string) (Attempt, int, []byte, error) {
 	if attemptID == "" {
 		return Attempt{}, 0, nil, fmt.Errorf("%w: attempt_id is required", ErrUnprocessable)
 	}
 	m := attemptMutation{scope: "claim/" + sysID, key: idemKey, raw: rawBody}
-	rec, err := s.beginAttemptMutation(ctx, &m, sysID, attemptID, true)
+	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, true)
 	if err != nil {
 		return Attempt{}, rec.StatusCode, rec.Body, err
 	}
 	if rec.Outcome == redisstore.IdemReplay {
-		if err := validateAttemptReplay(rec, m.before, sysID, nil, true, s.deps.Store.NowMs()); err != nil {
+		if err := validateAttemptReplay(rec, m.before, sysID, nil, true, s.svc.deps.Store.NowMs()); err != nil {
 			return Attempt{}, 0, nil, err
 		}
 		return Attempt{}, rec.StatusCode, rec.Body, nil
 	}
 	before := m.before
-	leaseExpiresAt, err := s.deps.Store.LeaseExpiryMs(s.cfg.RunningLeaseTTL)
+	leaseExpiresAt, err := s.svc.deps.Store.LeaseExpiryMs(s.svc.cfg.RunningLeaseTTL)
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}
 	if before.State == domain.AttemptOffered {
@@ -119,34 +119,34 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 		switch {
 		case before.SystemID != "" && before.SystemID != sysID:
 			preflightErr = redisstore.ErrNotHolder
-		case before.LeaseExpiresAtMs <= s.deps.Store.NowMs():
+		case before.LeaseExpiresAtMs <= s.svc.deps.Store.NowMs():
 			preflightErr = redisstore.ErrNoLease
 		}
 		if preflightErr != nil {
-			return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, m.scope, m.key, m.raw, preflightErr)
+			return Attempt{}, 0, nil, s.svc.translateLeaseFailure(ctx, m.scope, m.key, m.raw, preflightErr)
 		}
-		if err := s.protectAttemptBudget(ctx, before, leaseExpiresAt); err != nil {
-			s.abortIdem(ctx, m.scope, m.key, m.raw)
+		if err := s.svc.protectAttemptBudget(ctx, before, leaseExpiresAt); err != nil {
+			s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 			return Attempt{}, 0, nil, translateLeaseErr(err)
 		}
 	}
 	// Bind recovery to this exact request, not merely to the assigned system.
 	claimRequest := hashRequest([]byte(hashRequest([]byte(idemKey)) + hashRequest(rawBody)))
-	_, _, err = s.deps.Store.ClaimAttemptWithRecoveryAt(ctx, m.poolID, sysID, attemptID, leaseExpiresAt, claimRequest, s.cfg.WritePin)
+	_, _, err = s.svc.deps.Store.ClaimAttemptWithRecoveryAt(ctx, m.poolID, sysID, attemptID, leaseExpiresAt, claimRequest, s.svc.cfg.WritePin)
 	if err != nil {
-		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, m.scope, m.key, m.raw, err)
+		return Attempt{}, 0, nil, s.svc.translateLeaseFailure(ctx, m.scope, m.key, m.raw, err)
 	}
-	return s.finishLeaseMutation(ctx, attemptID, m)
+	return s.svc.finishLeaseMutation(ctx, attemptID, m)
 }
 
-func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+func (s *attemptCoordinator) RenewLease(ctx context.Context, sysID, attemptID string, fence int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	m := attemptMutation{scope: "renew/" + attemptID, key: idemKey, raw: rawBody}
-	rec, err := s.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
+	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
 	if err != nil {
 		return Attempt{}, rec.StatusCode, rec.Body, err
 	}
 	if rec.Outcome == redisstore.IdemReplay {
-		if err := validateAttemptReplay(rec, m.before, sysID, &fence, true, s.deps.Store.NowMs()); err != nil {
+		if err := validateAttemptReplay(rec, m.before, sysID, &fence, true, s.svc.deps.Store.NowMs()); err != nil {
 			return Attempt{}, 0, nil, err
 		}
 		return Attempt{}, rec.StatusCode, rec.Body, nil
@@ -160,41 +160,41 @@ func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence
 		preflightErr = redisstore.ErrNotHolder
 	case before.State != domain.AttemptClaimed && before.State != domain.AttemptRunning:
 		preflightErr = redisstore.ErrAttemptState
-	case before.LeaseExpiresAtMs <= s.deps.Store.NowMs():
+	case before.LeaseExpiresAtMs <= s.svc.deps.Store.NowMs():
 		preflightErr = redisstore.ErrNoLease
 	}
 	if preflightErr != nil {
-		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, m.scope, m.key, m.raw, preflightErr)
+		return Attempt{}, 0, nil, s.svc.translateLeaseFailure(ctx, m.scope, m.key, m.raw, preflightErr)
 	}
-	leaseExpiresAt, err := s.deps.Store.LeaseExpiryMs(s.cfg.RunningLeaseTTL)
+	leaseExpiresAt, err := s.svc.deps.Store.LeaseExpiryMs(s.svc.cfg.RunningLeaseTTL)
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.protectAttemptBudget(ctx, before, leaseExpiresAt); err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+	if err := s.svc.protectAttemptBudget(ctx, before, leaseExpiresAt); err != nil {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
-	_, err = s.deps.Store.RenewLeaseAt(ctx, m.poolID, sysID, attemptID, fence, leaseExpiresAt, s.cfg.WritePin)
+	_, err = s.svc.deps.Store.RenewLeaseAt(ctx, m.poolID, sysID, attemptID, fence, leaseExpiresAt, s.svc.cfg.WritePin)
 	if err != nil {
-		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, m.scope, m.key, m.raw, err)
+		return Attempt{}, 0, nil, s.svc.translateLeaseFailure(ctx, m.scope, m.key, m.raw, err)
 	}
-	return s.finishLeaseMutation(ctx, attemptID, m)
+	return s.svc.finishLeaseMutation(ctx, attemptID, m)
 }
 
-func (s *Service) finishLeaseMutation(ctx context.Context, attemptID string, m attemptMutation) (Attempt, int, []byte, error) {
-	att, err := s.readAttempt(ctx, m.poolID, attemptID)
+func (s *attemptCoordinator) finishLeaseMutation(ctx context.Context, attemptID string, m attemptMutation) (Attempt, int, []byte, error) {
+	att, err := s.svc.readAttempt(ctx, m.poolID, attemptID)
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}
 	att.CancelRequested = &att.cancelRequested
 	// Only a validated lease mutation can extend the budget reservation.
-	if err := s.extendAttemptBudget(ctx, att, att.LeaseExpiresAtMs); err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+	if err := s.svc.extendAttemptBudget(ctx, att, att.LeaseExpiresAtMs); err != nil {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
-	return s.commitAttemptMutation(ctx, m, att)
+	return s.svc.commitAttemptMutation(ctx, m, att)
 }
 
 func normalizeOutcomeClass(exitCode int64, raw string) (domain.OutcomeClass, error) {
@@ -234,14 +234,14 @@ func completionMeasuredDurationMS(measuredDurationMS *int64) (*int64, error) {
 	return measuredDurationMS, nil
 }
 
-func (s *Service) legacyCompletionBudget(ctx context.Context, before Attempt, sysID string, fence int64) (string, error) {
+func (s *attemptCoordinator) legacyCompletionBudget(ctx context.Context, before Attempt, sysID string, fence int64) (string, error) {
 	if before.budgetID != nil || before.FenceToken != fence || before.SystemID != sysID {
 		return "", nil
 	}
-	return s.attemptBudgetID(ctx, before)
+	return s.svc.attemptBudgetID(ctx, before)
 }
 
-func (s *Service) logDeferredSettlement(ctx context.Context, att Attempt, err error) {
+func (s *attemptCoordinator) logDeferredSettlement(ctx context.Context, att Attempt, err error) {
 	if err == nil {
 		return
 	}
@@ -249,21 +249,21 @@ func (s *Service) logDeferredSettlement(ctx context.Context, att Attempt, err er
 	if att.budgetID != nil {
 		budgetID = *att.budgetID
 	}
-	s.cfg.Logger.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", att.ID, "budget_id", budgetID, "error", err)
+	s.svc.cfg.Logger.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", att.ID, "budget_id", budgetID, "error", err)
 }
 
-func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
-	return s.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, nil, nil, idemKey, rawBody)
+func (s *attemptCoordinator) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	return s.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, nil, nil, idemKey, rawBody)
 }
 
-func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+func (s *attemptCoordinator) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	m := attemptMutation{scope: "complete/" + attemptID, key: idemKey, raw: rawBody}
-	rec, err := s.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
+	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
 	if err != nil {
 		return Attempt{}, rec.StatusCode, rec.Body, err
 	}
 	if rec.Outcome == redisstore.IdemReplay {
-		if err := validateAttemptReplay(rec, m.before, sysID, &fence, false, s.deps.Store.NowMs()); err != nil {
+		if err := validateAttemptReplay(rec, m.before, sysID, &fence, false, s.svc.deps.Store.NowMs()); err != nil {
 			return Attempt{}, 0, nil, err
 		}
 		return Attempt{}, rec.StatusCode, rec.Body, nil
@@ -271,54 +271,54 @@ func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, at
 	before := m.before
 	outcomeClass, err := normalizeOutcomeClass(exitCode, outcomeClassRaw)
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}
 	if executorDigest != "" && !domain.ValidSHA256Digest(executorDigest) {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, fmt.Errorf("%w: executor_digest must use sha256:<64 lowercase hex>", ErrUnprocessable)
 	}
 	measured, err := completionMeasuredUsage(before, measuredUsage)
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}
 	measuredDuration, err := completionMeasuredDurationMS(measuredDurationMS)
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}
 	// Legacy ownership lives in a different slot. Resolve it before the
 	// fenced completion records both the snapshot and the settlement intent.
-	legacyBudgetID, err := s.legacyCompletionBudget(ctx, before, sysID, fence)
+	legacyBudgetID, err := s.svc.legacyCompletionBudget(ctx, before, sysID, fence)
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.deps.Store.CompleteAttemptWithLegacyBudgetEvidence(ctx, m.poolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, legacyBudgetID, s.cfg.WritePin); err != nil {
-		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, m.scope, m.key, m.raw, err)
+	if err := s.svc.deps.Store.CompleteAttemptWithLegacyBudgetEvidence(ctx, m.poolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, legacyBudgetID, s.svc.cfg.WritePin); err != nil {
+		return Attempt{}, 0, nil, s.svc.translateLeaseFailure(ctx, m.scope, m.key, m.raw, err)
 	}
-	att, err := s.readAttempt(ctx, m.poolID, attemptID)
+	att, err := s.svc.readAttempt(ctx, m.poolID, attemptID)
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}
 	// Terminal replays must settle the amount stored by the first completion.
-	s.logDeferredSettlement(ctx, att, s.settleAttemptBudget(ctx, att))
-	s.revokeAttemptCredentials(ctx, att, "attempt_completed")
-	committed, status, body, err := s.commitAttemptMutation(ctx, m, att)
+	s.svc.logDeferredSettlement(ctx, att, s.svc.settleAttemptBudget(ctx, att))
+	s.svc.revokeAttemptCredentials(ctx, att, "attempt_completed")
+	committed, status, body, err := s.svc.commitAttemptMutation(ctx, m, att)
 	if err != nil {
 		return Attempt{}, 0, nil, err
 	}
-	s.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, committed)
+	s.svc.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, committed)
 	return committed, status, body, nil
 }
 
-func (s *Service) recordAttemptOutcomeLearning(ctx context.Context, poolID, sysID string, att Attempt) {
+func (s *attemptCoordinator) recordAttemptOutcomeLearning(ctx context.Context, poolID, sysID string, att Attempt) {
 	if att.State != domain.AttemptSucceeded && att.State != domain.AttemptFailed {
 		return
 	}
-	nowMs := s.deps.Store.NowMs()
+	nowMs := s.svc.deps.Store.NowMs()
 	var latencyMs int64
 	switch {
 	case att.MeasuredDurationMS != nil && *att.MeasuredDurationMS >= 0:
@@ -333,13 +333,13 @@ func (s *Service) recordAttemptOutcomeLearning(ctx context.Context, poolID, sysI
 	const microScale int64 = 1_000_000
 	costMicro := min(usage, math.MaxInt64/microScale) * microScale
 	var gammaMicro, peakGammaMicro int64
-	if s.cfg.LearnEWMADecay > 0 && s.cfg.LearnEWMADecay < 1 {
-		gammaMicro = ilb.Quantize(s.cfg.LearnEWMADecay)
+	if s.svc.cfg.LearnEWMADecay > 0 && s.svc.cfg.LearnEWMADecay < 1 {
+		gammaMicro = ilb.Quantize(s.svc.cfg.LearnEWMADecay)
 	}
-	if s.cfg.LearnPeakDecay > 0 && s.cfg.LearnPeakDecay < 1 {
-		peakGammaMicro = ilb.Quantize(s.cfg.LearnPeakDecay)
+	if s.svc.cfg.LearnPeakDecay > 0 && s.svc.cfg.LearnPeakDecay < 1 {
+		peakGammaMicro = ilb.Quantize(s.svc.cfg.LearnPeakDecay)
 	}
-	if err := redisstore.RecordPoolSystemOutcome(ctx, s.deps.Slots, poolID, sysID, att.ID, latencyMs, costMicro, att.State == domain.AttemptFailed, gammaMicro, peakGammaMicro, nowMs); err != nil {
-		s.cfg.Logger.WarnContext(ctx, "record system outcome learning failed", "pool_id", poolID, "system_id", sysID, "attempt_id", att.ID, "error", err)
+	if err := redisstore.RecordPoolSystemOutcome(ctx, s.svc.deps.Slots, poolID, sysID, att.ID, latencyMs, costMicro, att.State == domain.AttemptFailed, gammaMicro, peakGammaMicro, nowMs); err != nil {
+		s.svc.cfg.Logger.WarnContext(ctx, "record system outcome learning failed", "pool_id", poolID, "system_id", sysID, "attempt_id", att.ID, "error", err)
 	}
 }

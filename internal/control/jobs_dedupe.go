@@ -14,9 +14,9 @@ func retryConcurrencyAdmission(err error, attempt, maxAttempts int) bool {
 	return retryableWorkflowConcurrencyAdmission(err) && attempt+1 < maxAttempts
 }
 
-func (s *Service) applyJobDedupe(ctx context.Context, opts MutateOptions, job domain.Job, now time.Time, policy domain.DedupePolicy) (domain.Job, bool, []domain.Job, *impactDedupeDecision, error) {
+func (s *jobLifecycleService) applyJobDedupe(ctx context.Context, opts MutateOptions, job domain.Job, now time.Time, policy domain.DedupePolicy) (domain.Job, bool, []domain.Job, *impactDedupeDecision, error) {
 	impactDecision := newImpactDedupeDecision(job, now, policy)
-	existing, drop, superseded, err := s.scanJobDedupe(ctx, job, policy, impactDecision, !opts.DryRun)
+	existing, drop, superseded, err := s.svc.scanJobDedupe(ctx, job, policy, impactDecision, !opts.DryRun)
 	if err != nil {
 		return existing, drop, superseded, impactDecision, err
 	}
@@ -31,7 +31,7 @@ func (s *Service) applyJobDedupe(ctx context.Context, opts MutateOptions, job do
 	}
 	impactDecision.markDrop(existing.ID)
 	if !opts.DryRun {
-		if err := s.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
+		if err := s.svc.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
 			return domain.Job{}, false, nil, impactDecision, err
 		}
 	}
@@ -88,13 +88,13 @@ func jobDedupeLookupFor(job domain.Job, policy domain.DedupePolicy, impactDecisi
 	}, true
 }
 
-func (s *Service) pruneStaleJobDedupe(ctx context.Context, lookup jobDedupeLookup, stale []string) {
+func (s *jobLifecycleService) pruneStaleJobDedupe(ctx context.Context, lookup jobDedupeLookup, stale []string) {
 	if len(stale) == 0 {
 		return
 	}
 	// Best-effort cleanup: stale entries are skipped on subsequent reads, so a
 	// transient prune failure must not reject a drop decision or valid admission.
-	_ = s.deps.Aux.PruneJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, stale...)
+	_ = s.svc.deps.Aux.PruneJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, stale...)
 }
 
 func prepareJobDedupeBatchIDs(selfID string, ids []string) ([]string, error) {
@@ -111,23 +111,23 @@ func prepareJobDedupeBatchIDs(selfID string, ids []string) ([]string, error) {
 	return candidates, nil
 }
 
-func (s *Service) loadJobDedupePage(ctx context.Context, selfID string, ids []string) ([]string, []redisstore.LoadedEntity, error) {
+func (s *jobLifecycleService) loadJobDedupePage(ctx context.Context, selfID string, ids []string) ([]string, []redisstore.LoadedEntity, error) {
 	candidateIDs, err := prepareJobDedupeBatchIDs(selfID, ids)
 	if err != nil {
 		return nil, nil, err
 	}
-	loaded, err := s.loadJobDedupeBatch(ctx, candidateIDs)
+	loaded, err := s.svc.loadJobDedupeBatch(ctx, candidateIDs)
 	if err != nil {
 		return nil, nil, err
 	}
 	return candidateIDs, loaded, nil
 }
 
-func (s *Service) loadJobDedupeBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+func (s *jobLifecycleService) loadJobDedupeBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	loaded, err := s.deps.Aux.LoadJobsBatch(ctx, ids)
+	loaded, err := s.svc.deps.Aux.LoadJobsBatch(ctx, ids)
 	if err != nil {
 		return nil, translateError(err)
 	}
@@ -193,9 +193,9 @@ func evaluateJobDedupePage(state *jobDedupeScanState, job domain.Job, lookup job
 	return false, nil
 }
 
-func (s *Service) finishJobDedupeScan(ctx context.Context, lookup jobDedupeLookup, allowPruning bool, state jobDedupeScanState) (domain.Job, bool, []domain.Job) {
+func (s *jobLifecycleService) finishJobDedupeScan(ctx context.Context, lookup jobDedupeLookup, allowPruning bool, state jobDedupeScanState) (domain.Job, bool, []domain.Job) {
 	if allowPruning {
-		s.pruneStaleJobDedupe(ctx, lookup, state.stale)
+		s.svc.pruneStaleJobDedupe(ctx, lookup, state.stale)
 	}
 	if state.hasDrop {
 		return state.dropped, true, nil
@@ -203,7 +203,7 @@ func (s *Service) finishJobDedupeScan(ctx context.Context, lookup jobDedupeLooku
 	return domain.Job{}, false, state.superseded
 }
 
-func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision, allowPruning bool) (domain.Job, bool, []domain.Job, error) {
+func (s *jobLifecycleService) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision, allowPruning bool) (domain.Job, bool, []domain.Job, error) {
 	lookup, ok := jobDedupeLookupFor(job, policy, impactDecision)
 	if !ok {
 		return domain.Job{}, false, nil, nil
@@ -211,11 +211,11 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 	var state jobDedupeScanState
 	cursor := ""
 	for {
-		ids, nextCursor, err := s.deps.Aux.ListJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, cursor, s.cfg.MaxPageLimit)
+		ids, nextCursor, err := s.svc.deps.Aux.ListJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, cursor, s.svc.cfg.MaxPageLimit)
 		if err != nil {
 			return domain.Job{}, false, nil, translateError(err)
 		}
-		candidateIDs, loaded, err := s.loadJobDedupePage(ctx, job.ID, ids)
+		candidateIDs, loaded, err := s.svc.loadJobDedupePage(ctx, job.ID, ids)
 		if err != nil {
 			return domain.Job{}, false, nil, err
 		}
@@ -227,7 +227,7 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 			return state.dropped, true, nil, nil
 		}
 		if state.hasDrop || nextCursor == "" {
-			matchedDrop, ok, supersededJobs := s.finishJobDedupeScan(ctx, lookup, allowPruning, state)
+			matchedDrop, ok, supersededJobs := s.svc.finishJobDedupeScan(ctx, lookup, allowPruning, state)
 			return matchedDrop, ok, supersededJobs, nil
 		}
 		cursor = nextCursor
@@ -265,9 +265,9 @@ func jobSupersedeMutation(existing domain.Job, now time.Time) (redisstore.JobSup
 	}, nil
 }
 
-func (s *Service) emitSupersededJobEvents(ctx context.Context, jobs []domain.Job) error {
+func (s *jobLifecycleService) emitSupersededJobEvents(ctx context.Context, jobs []domain.Job) error {
 	for _, existing := range jobs {
-		if err := s.emitEvent(ctx, "job.superseded", existing.ID, nil, nil, map[string]any{"job_id": existing.ID}); err != nil {
+		if err := s.svc.emitEvent(ctx, "job.superseded", existing.ID, nil, nil, map[string]any{"job_id": existing.ID}); err != nil {
 			return err
 		}
 	}

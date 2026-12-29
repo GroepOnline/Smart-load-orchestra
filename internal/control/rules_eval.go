@@ -13,15 +13,15 @@ import (
 
 // EvaluateRule evaluates placement for job using ilb.Scheduler and produces a
 // DecisionTrace. Supports ?dry_run=true with zero Valkey mutations.
-func (s *Service) EvaluateRule(ctx context.Context, opts MutateOptions, job domain.Job) (domain.DecisionTrace, error) {
+func (s *ruleService) EvaluateRule(ctx context.Context, opts MutateOptions, job domain.Job) (domain.DecisionTrace, error) {
 	var zero domain.DecisionTrace
-	candidateTraceID, err := s.deps.IDs.NewEntityID(domain.KindDecisionTrace)
+	candidateTraceID, err := s.svc.deps.IDs.NewEntityID(domain.KindDecisionTrace)
 	if err != nil {
 		return zero, err
 	}
-	res, err := runIdempotent(ctx, s, opts, "rule:evaluate", "", job, candidateTraceID, job.PoolID,
+	res, err := runIdempotent(ctx, s.svc, opts, "rule:evaluate", "", job, candidateTraceID, job.PoolID,
 		func(ctx context.Context, traceID string, recovering bool) (idemOutcome[domain.DecisionTrace], error) {
-			return s.executeEvaluateRule(ctx, opts, job, traceID, recovering)
+			return s.svc.executeEvaluateRule(ctx, opts, job, traceID, recovering)
 		})
 	if err != nil {
 		return zero, err
@@ -29,10 +29,10 @@ func (s *Service) EvaluateRule(ctx context.Context, opts MutateOptions, job doma
 	return res.Value, nil
 }
 
-func (s *Service) executeEvaluateRule(ctx context.Context, opts MutateOptions, job domain.Job, traceID string, recovering bool) (idemOutcome[domain.DecisionTrace], error) {
+func (s *ruleService) executeEvaluateRule(ctx context.Context, opts MutateOptions, job domain.Job, traceID string, recovering bool) (idemOutcome[domain.DecisionTrace], error) {
 	var out idemOutcome[domain.DecisionTrace]
 	if recovering {
-		recovered, ok, err := s.recoverDecisionTrace(ctx, opts, traceID)
+		recovered, ok, err := s.svc.recoverDecisionTrace(ctx, opts, traceID)
 		if err != nil {
 			return out, err
 		}
@@ -40,68 +40,68 @@ func (s *Service) executeEvaluateRule(ctx context.Context, opts MutateOptions, j
 			return recovered, nil
 		}
 	}
-	preparedJob, err := s.prepareEvalJob(ctx, job)
+	preparedJob, err := s.svc.prepareEvalJob(ctx, job)
 	if err != nil {
 		return out, err
 	}
-	profile, _, err := getEntity[domain.ExecutionProfile](ctx, s, domain.KindExecutionProfile, preparedJob.ProfileID)
+	profile, _, err := getEntity[domain.ExecutionProfile](ctx, s.svc, domain.KindExecutionProfile, preparedJob.ProfileID)
 	if err != nil {
 		return out, err
 	}
-	in, err := s.buildScheduleInputWithPrune(ctx, preparedJob, profile, !opts.DryRun)
+	in, err := s.svc.buildScheduleInputWithPrune(ctx, preparedJob, profile, !opts.DryRun)
 	if err != nil {
 		return out, err
 	}
-	dec, schedErr := s.activeScheduler().Schedule(in)
+	dec, schedErr := s.svc.activeScheduler().Schedule(in)
 	if schedErr != nil && !errors.Is(schedErr, ilb.ErrAdmission) && !errors.Is(schedErr, ilb.ErrDeadSelector) {
 		return out, translateError(schedErr)
 	}
-	trace := toDomainTrace(traceID, preparedJob.ID, dec.Trace, s.nowUTC())
+	trace := toDomainTrace(traceID, preparedJob.ID, dec.Trace, s.svc.nowUTC())
 	raw, err := json.Marshal(trace)
 	if err != nil {
 		return out, err
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindDecisionTrace, raw, trace.Validate); err != nil {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindDecisionTrace, raw, trace.Validate); err != nil {
 		return out, err
 	}
 	if opts.DryRun {
 		return idemOutcome[domain.DecisionTrace]{Value: trace, Revision: 1, Status: 200}, nil
 	}
-	if err := s.persistDecisionTrace(ctx, opts, traceID, trace, raw, preparedJob.ID); err != nil {
+	if err := s.svc.persistDecisionTrace(ctx, opts, traceID, trace, raw, preparedJob.ID); err != nil {
 		return out, err
 	}
 	return idemOutcome[domain.DecisionTrace]{Value: trace, Revision: 1, Status: 200}, nil
 }
 
-func (s *Service) recoverDecisionTrace(ctx context.Context, opts MutateOptions, traceID string) (idemOutcome[domain.DecisionTrace], bool, error) {
-	existing, rev, err := getEntity[domain.DecisionTrace](ctx, s, domain.KindDecisionTrace, traceID)
+func (s *ruleService) recoverDecisionTrace(ctx context.Context, opts MutateOptions, traceID string) (idemOutcome[domain.DecisionTrace], bool, error) {
+	existing, rev, err := getEntity[domain.DecisionTrace](ctx, s.svc, domain.KindDecisionTrace, traceID)
 	if err != nil {
 		if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
 			return idemOutcome[domain.DecisionTrace]{}, false, nil
 		}
 		return idemOutcome[domain.DecisionTrace]{}, false, err
 	}
-	if err := s.emitDecisionTraceEvent(ctx, opts, traceID, existing, existing.JobID); err != nil {
+	if err := s.svc.emitDecisionTraceEvent(ctx, opts, traceID, existing, existing.JobID); err != nil {
 		return idemOutcome[domain.DecisionTrace]{}, false, err
 	}
 	return idemOutcome[domain.DecisionTrace]{Value: existing, Revision: rev, Status: 200}, true, nil
 }
 
-func (s *Service) persistDecisionTrace(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, raw json.RawMessage, jobID string) error {
-	if err := s.deps.Entities.Create(ctx, domain.KindDecisionTrace, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
+func (s *ruleService) persistDecisionTrace(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, raw json.RawMessage, jobID string) error {
+	if err := s.svc.deps.Entities.Create(ctx, domain.KindDecisionTrace, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
 	}
-	return s.emitDecisionTraceEvent(ctx, opts, traceID, trace, jobID)
+	return s.svc.emitDecisionTraceEvent(ctx, opts, traceID, trace, jobID)
 }
 
-func (s *Service) emitDecisionTraceEvent(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, jobID string) error {
-	return s.emitEventWithID(ctx, deterministicEventID("control-rule-evaluated-v1", traceID), "rule.evaluated", traceID, trace.FromSystemID, trace.ToSystemID, map[string]any{"trace_id": traceID, "job_id": jobID})
+func (s *ruleService) emitDecisionTraceEvent(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, jobID string) error {
+	return s.svc.emitEventWithID(ctx, deterministicEventID("control-rule-evaluated-v1", traceID), "rule.evaluated", traceID, trace.FromSystemID, trace.ToSystemID, map[string]any{"trace_id": traceID, "job_id": jobID})
 }
 
-func (s *Service) prepareEvalJob(ctx context.Context, job domain.Job) (domain.Job, error) {
-	now := s.nowUTC()
+func (s *ruleService) prepareEvalJob(ctx context.Context, job domain.Job) (domain.Job, error) {
+	now := s.svc.nowUTC()
 	if job.ID == "" {
-		id, err := s.deps.IDs.NewEntityID(domain.KindJob)
+		id, err := s.svc.deps.IDs.NewEntityID(domain.KindJob)
 		if err != nil {
 			return domain.Job{}, err
 		}
@@ -126,26 +126,26 @@ func (s *Service) prepareEvalJob(ctx context.Context, job domain.Job) (domain.Jo
 	if err != nil {
 		return domain.Job{}, err
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
 		return domain.Job{}, err
 	}
 	return job, nil
 }
 
-func (s *Service) buildScheduleInput(ctx context.Context, job domain.Job, profile domain.ExecutionProfile) (ilb.ScheduleInput, error) {
-	return s.buildScheduleInputWithPrune(ctx, job, profile, true)
+func (s *ruleService) buildScheduleInput(ctx context.Context, job domain.Job, profile domain.ExecutionProfile) (ilb.ScheduleInput, error) {
+	return s.svc.buildScheduleInputWithPrune(ctx, job, profile, true)
 }
 
-func (s *Service) buildScheduleInputWithPrune(ctx context.Context, job domain.Job, profile domain.ExecutionProfile, pruneStale bool) (ilb.ScheduleInput, error) {
-	pool, _, err := getEntity[domain.Pool](ctx, s, domain.KindPool, job.PoolID)
+func (s *ruleService) buildScheduleInputWithPrune(ctx context.Context, job domain.Job, profile domain.ExecutionProfile, pruneStale bool) (ilb.ScheduleInput, error) {
+	pool, _, err := getEntity[domain.Pool](ctx, s.svc, domain.KindPool, job.PoolID)
 	if err != nil {
 		return ilb.ScheduleInput{}, err
 	}
-	systems, err := s.collectPoolSystemsWithPrune(ctx, pool.ID, pruneStale)
+	systems, err := s.svc.collectPoolSystemsWithPrune(ctx, pool.ID, pruneStale)
 	if err != nil {
 		return ilb.ScheduleInput{}, err
 	}
-	ruleInput, err := s.matchRuleForPoolWithPrune(ctx, pool.ID, pruneStale)
+	ruleInput, err := s.svc.matchRuleForPoolWithPrune(ctx, pool.ID, pruneStale)
 	if err != nil {
 		return ilb.ScheduleInput{}, err
 	}
@@ -154,7 +154,7 @@ func (s *Service) buildScheduleInputWithPrune(ctx context.Context, job domain.Jo
 		Rule:    ruleInput,
 		Pool:    toILBPool(pool),
 		Systems: systems,
-		NowMs:   s.nowUTC().UnixMilli(),
+		NowMs:   s.svc.nowUTC().UnixMilli(),
 	}, nil
 }
 

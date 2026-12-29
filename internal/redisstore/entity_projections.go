@@ -13,7 +13,7 @@ import (
 // SyncPoolSystem atomically projects the dispatch-admission view of a System
 // into its pool slot. The control plane uses this complete projection so offer_attempt can compare and act
 // against the same admission facts the scheduler used.
-func (s *EntityStore) SyncPoolSystem(ctx context.Context, sys domain.System, entityRev int64) error {
+func (s *controlAuxStore) SyncPoolSystem(ctx context.Context, sys domain.System, entityRev int64) error {
 	key, err := PoolSystemKey(sys.PoolID, sys.ID)
 	if err != nil {
 		return err
@@ -57,7 +57,7 @@ func (s *EntityStore) SyncPoolSystem(ctx context.Context, sys domain.System, ent
 		}
 		args = append(args, capability)
 	}
-	_, err = s.pin.Run(ctx, ControlPoolSyncSys, []string{key}, args, s.writePin)
+	_, err = s.store.pin.Run(ctx, ControlPoolSyncSys, []string{key}, args, s.store.writePin)
 	return translateControl(err)
 }
 
@@ -65,7 +65,7 @@ func (s *EntityStore) SyncPoolSystem(ctx context.Context, sys domain.System, ent
 // The caller's validated absolute expiresAtMs is authoritative: translate it
 // to the script's relative TTL on the store clock so the stored expiry is
 // exactly that value instead of an independently derived one.
-func (s *EntityStore) ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits, expiresAtMs int64) (int64, int64, error) {
+func (s *controlAuxStore) ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits, expiresAtMs int64) (int64, int64, error) {
 	if estimatedUnits < 1 || estimatedUnits > 1<<53-1 {
 		return 0, 0, ErrBadEstimate
 	}
@@ -76,12 +76,12 @@ func (s *EntityStore) ReserveBudget(ctx context.Context, budgetID, reservationID
 	if err != nil {
 		return 0, 0, err
 	}
-	nowMs := s.nowMs()
+	nowMs := s.store.nowMs()
 	ttlMs := expiresAtMs - nowMs
 	if ttlMs < 1 {
 		return 0, 0, ErrBadInput
 	}
-	reply, err := s.pin.Run(ctx, BudgetReserve, keys[:], []any{nowMs, ttlMs, reservationID, estimatedUnits}, s.writePin)
+	reply, err := s.store.pin.Run(ctx, BudgetReserve, keys[:], []any{nowMs, ttlMs, reservationID, estimatedUnits}, s.store.writePin)
 	if err != nil {
 		return 0, 0, translateControl(err)
 	}
@@ -98,7 +98,7 @@ func (s *EntityStore) ReserveBudget(ctx context.Context, budgetID, reservationID
 
 // ReleaseBudget idempotently releases a live reservation and reports whether
 // one existed. A false result is not an error: crash recovery can safely retry.
-func (s *EntityStore) ReleaseBudget(ctx context.Context, budgetID, reservationID string) (bool, error) {
+func (s *controlAuxStore) ReleaseBudget(ctx context.Context, budgetID, reservationID string) (bool, error) {
 	if reservationID == "" {
 		return false, ErrBadInput
 	}
@@ -106,7 +106,7 @@ func (s *EntityStore) ReleaseBudget(ctx context.Context, budgetID, reservationID
 	if err != nil {
 		return false, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetRelease, keys[:], []any{reservationID}, s.writePin)
+	reply, err := s.store.pin.Run(ctx, BudgetRelease, keys[:], []any{reservationID}, s.store.writePin)
 	if err != nil {
 		return false, translateControl(err)
 	}
@@ -116,7 +116,7 @@ func (s *EntityStore) ReleaseBudget(ctx context.Context, budgetID, reservationID
 
 // SettleBudget converts a reservation into actual spend. The returned applied
 // flag is false for an idempotent replay already present in the settled hash.
-func (s *EntityStore) SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (bool, int64, error) {
+func (s *controlAuxStore) SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (bool, int64, error) {
 	if actualUnits < 0 || actualUnits > 1<<53-1 {
 		return false, 0, ErrBadActual
 	}
@@ -127,7 +127,7 @@ func (s *EntityStore) SettleBudget(ctx context.Context, budgetID, reservationID 
 	if err != nil {
 		return false, 0, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:], budgetSettleArgs(reservationID, actualUnits, s.nowMs(), s.ledgerRetention.load()), s.writePin)
+	reply, err := s.store.pin.Run(ctx, BudgetSettle, keys[:], budgetSettleArgs(reservationID, actualUnits, s.store.nowMs(), s.store.ledgerRetention.load()), s.store.writePin)
 	if err != nil {
 		return false, 0, translateControl(err)
 	}
@@ -143,7 +143,7 @@ func (s *EntityStore) SettleBudget(ctx context.Context, budgetID, reservationID 
 }
 
 // SyncBudgetLimit projects a Budget's limit into {bud:<bid>}.
-func (s *EntityStore) SyncBudgetLimit(ctx context.Context, budgetID string, limit, entityRev int64) error {
+func (s *controlAuxStore) SyncBudgetLimit(ctx context.Context, budgetID string, limit, entityRev int64) error {
 	key, err := BudgetKey(budgetID)
 	if err != nil {
 		return err
@@ -151,27 +151,27 @@ func (s *EntityStore) SyncBudgetLimit(ctx context.Context, budgetID string, limi
 	if limit < 1 || entityRev < 1 {
 		return ErrBadInput
 	}
-	_, err = s.pin.Run(ctx, ControlBudgetSync, []string{key}, []any{limit, entityRev}, s.writePin)
+	_, err = s.store.pin.Run(ctx, ControlBudgetSync, []string{key}, []any{limit, entityRev}, s.store.writePin)
 	return translateControl(err)
 }
 
 // MarkPoolJobMeta records the Phase 2 job marker {pool:<pid>}:job:<jid>:meta.
-func (s *EntityStore) MarkPoolJobMeta(ctx context.Context, poolID, jobID string) error {
+func (s *controlAuxStore) MarkPoolJobMeta(ctx context.Context, poolID, jobID string) error {
 	key, err := PoolJobMetaKey(poolID, jobID)
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlPoolJobMeta, []string{key}, []any{s.nowMs(), jobID}, s.writePin)
+	_, err = s.store.pin.Run(ctx, ControlPoolJobMeta, []string{key}, []any{s.store.nowMs(), jobID}, s.store.writePin)
 	return translateControl(err)
 }
 
 // HasPoolJobMeta reports whether {pool:<pid>}:job:<jid>:meta exists.
-func (s *EntityStore) HasPoolJobMeta(ctx context.Context, poolID, jobID string) (bool, error) {
+func (s *controlAuxStore) HasPoolJobMeta(ctx context.Context, poolID, jobID string) (bool, error) {
 	key, err := PoolJobMetaKey(poolID, jobID)
 	if err != nil {
 		return false, err
 	}
-	c, err := s.pin.Cmdable(ctx, key)
+	c, err := s.store.pin.Cmdable(ctx, key)
 	if err != nil {
 		return false, err
 	}
@@ -185,7 +185,7 @@ func (s *EntityStore) HasPoolJobMeta(ctx context.Context, poolID, jobID string) 
 // PoolSystemReservedSlots returns the reserved attempt slot count for sysID
 // stored in {pool:<pid>}:ctr field reserved:<sid>. A missing key or field
 // returns 0.
-func (s *EntityStore) PoolSystemReservedSlots(ctx context.Context, poolID, sysID string) (int64, error) {
+func (s *controlAuxStore) PoolSystemReservedSlots(ctx context.Context, poolID, sysID string) (int64, error) {
 	ctrKey, err := PoolCtrKey(poolID)
 	if err != nil {
 		return 0, err
@@ -193,7 +193,7 @@ func (s *EntityStore) PoolSystemReservedSlots(ctx context.Context, poolID, sysID
 	if err := checkID("system", sysID); err != nil {
 		return 0, err
 	}
-	c, err := s.pin.Cmdable(ctx, ctrKey)
+	c, err := s.store.pin.Cmdable(ctx, ctrKey)
 	if err != nil {
 		return 0, err
 	}

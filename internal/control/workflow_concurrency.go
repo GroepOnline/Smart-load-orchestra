@@ -16,8 +16,8 @@ func workflowConcurrencyStateConflict(detail string) error {
 	return conflict(ErrCodeStateConflict, detail, redisstore.ErrConcurrencyConflict)
 }
 
-func (s *Service) workflowConcurrencyIdentityActivated(ctx context.Context) (bool, error) {
-	activated, err := s.deps.Aux.JobConcurrencyIdentityActivated(ctx)
+func (s *workflowConcurrencyService) workflowConcurrencyIdentityActivated(ctx context.Context) (bool, error) {
+	activated, err := s.svc.deps.Aux.JobConcurrencyIdentityActivated(ctx)
 	if err != nil {
 		return false, translateError(err)
 	}
@@ -46,11 +46,11 @@ func collectWorkflowConcurrencyOccupantID(toLoad []string, seen map[string]struc
 	return append(toLoad, id), nil
 }
 
-func (s *Service) loadWorkflowConcurrencyOccupants(ctx context.Context, ids []string, tenantID string) ([]domain.Job, error) {
+func (s *workflowConcurrencyService) loadWorkflowConcurrencyOccupants(ctx context.Context, ids []string, tenantID string) ([]domain.Job, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	loaded, err := s.deps.Aux.LoadJobsBatch(ctx, ids)
+	loaded, err := s.svc.deps.Aux.LoadJobsBatch(ctx, ids)
 	if err != nil {
 		return nil, translateError(err)
 	}
@@ -78,12 +78,12 @@ func (s *Service) loadWorkflowConcurrencyOccupants(ctx context.Context, ids []st
 // the occupancy mutations required by GitHub workflow-concurrency semantics.
 // The read is only input preparation: the Lua admission script revalidates all
 // revisions and occupancy in the same atomic write.
-func (s *Service) prepareWorkflowConcurrencySuperseded(ctx context.Context, job domain.Job, dedupeSuperseded []domain.Job) ([]domain.Job, error) {
+func (s *workflowConcurrencyService) prepareWorkflowConcurrencySuperseded(ctx context.Context, job domain.Job, dedupeSuperseded []domain.Job) ([]domain.Job, error) {
 	evidence := jobConcurrencyEvidence(job.Impact)
 	if evidence == nil {
 		return dedupeSuperseded, nil
 	}
-	state, err := s.deps.Aux.LoadJobConcurrencyState(ctx, job.Impact.RepositoryID, evidence.Group)
+	state, err := s.svc.deps.Aux.LoadJobConcurrencyState(ctx, job.Impact.RepositoryID, evidence.Group)
 	if err != nil {
 		return nil, translateError(err)
 	}
@@ -105,7 +105,7 @@ func (s *Service) prepareWorkflowConcurrencySuperseded(ctx context.Context, job 
 			return nil, err
 		}
 	}
-	occupants, err := s.loadWorkflowConcurrencyOccupants(ctx, toLoad, job.TenantID)
+	occupants, err := s.svc.loadWorkflowConcurrencyOccupants(ctx, toLoad, job.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -141,16 +141,16 @@ func markWorkflowConcurrencySuperseded(decision *impactDedupeDecision, jobs []do
 // Until the exact-identity cutover is activated nothing id-keyed is dispatched:
 // a pre-identity name-keyed holder is invisible here, so dispatching during the
 // cutover would run two jobs of the same repository/group at once.
-func (s *Service) workflowConcurrencyDispatchAllowed(ctx context.Context, job domain.Job) (bool, error) {
+func (s *workflowConcurrencyService) workflowConcurrencyDispatchAllowed(ctx context.Context, job domain.Job) (bool, error) {
 	evidence := jobConcurrencyEvidence(job.Impact)
 	if evidence == nil {
 		return true, nil
 	}
-	activated, err := s.workflowConcurrencyIdentityActivated(ctx)
+	activated, err := s.svc.workflowConcurrencyIdentityActivated(ctx)
 	if err != nil || !activated {
 		return false, err
 	}
-	state, err := s.deps.Aux.LoadJobConcurrencyState(ctx, job.Impact.RepositoryID, evidence.Group)
+	state, err := s.svc.deps.Aux.LoadJobConcurrencyState(ctx, job.Impact.RepositoryID, evidence.Group)
 	if err != nil {
 		return false, translateError(err)
 	}
@@ -165,36 +165,36 @@ func (s *Service) workflowConcurrencyDispatchAllowed(ctx context.Context, job do
 	return false, workflowConcurrencyStateConflict("workflow concurrency occupancy does not contain the admitted job")
 }
 
-func (s *Service) activateCancellationAfterDispatch(ctx context.Context, jobID string) error {
-	job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, jobID)
+func (s *workflowConcurrencyService) activateCancellationAfterDispatch(ctx context.Context, jobID string) error {
+	job, _, err := getEntity[domain.Job](ctx, s.svc, domain.KindJob, jobID)
 	if err != nil {
 		return err
 	}
 	if job.State != domain.JobCancelled {
 		return nil
 	}
-	if s.deps.Attempts == nil {
+	if s.svc.deps.Attempts == nil {
 		return fmt.Errorf("control: cancellation activation after dispatch requires an attempt store")
 	}
-	_, err = s.deps.Attempts.ActivateAttemptCancellation(ctx, job.PoolID, dispatchAttemptID(job.ID), job.ID, s.deps.AttemptPin)
+	_, err = s.svc.deps.Attempts.ActivateAttemptCancellation(ctx, job.PoolID, dispatchAttemptID(job.ID), job.ID, s.svc.deps.AttemptPin)
 	return translateError(err)
 }
 
-func (s *Service) recoverWorkflowAdmissionDecision(ctx context.Context, job domain.Job) (*impactDedupeDecision, error) {
+func (s *workflowConcurrencyService) recoverWorkflowAdmissionDecision(ctx context.Context, job domain.Job) (*impactDedupeDecision, error) {
 	if job.Impact == nil {
 		return nil, nil
 	}
 	traceID := impactAdmissionTraceID(job.ID)
-	raw, _, err := s.deps.Entities.Load(ctx, domain.KindDecisionTrace, traceID)
+	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindDecisionTrace, traceID)
 	if err != nil {
 		if !errors.Is(err, redisstore.ErrNotFound) {
 			return nil, translateError(err)
 		}
-		decision := newImpactDedupeDecision(job, s.nowUTC(), domain.DedupeNone)
+		decision := newImpactDedupeDecision(job, s.svc.nowUTC(), domain.DedupeNone)
 		if decision != nil {
 			decision.reason = "recovered_without_admission_trace"
 		}
-		if err := s.persistImpactAdmissionTrace(ctx, job, decision); err != nil {
+		if err := s.svc.persistImpactAdmissionTrace(ctx, job, decision); err != nil {
 			return nil, err
 		}
 		return decision, nil
@@ -218,15 +218,15 @@ func (s *Service) recoverWorkflowAdmissionDecision(ctx context.Context, job doma
 	return decision, nil
 }
 
-func (s *Service) workflowConcurrencyHolderForReconcile(ctx context.Context, repositoryID int64, group string) (string, error) {
-	state, err := s.deps.Aux.LoadJobConcurrencyState(ctx, repositoryID, group)
+func (s *workflowConcurrencyService) workflowConcurrencyHolderForReconcile(ctx context.Context, repositoryID int64, group string) (string, error) {
+	state, err := s.svc.deps.Aux.LoadJobConcurrencyState(ctx, repositoryID, group)
 	if err != nil {
 		return "", translateError(err)
 	}
 	if state.Holder != "" {
 		return state.Holder, nil
 	}
-	holderID, err := s.deps.Aux.PromoteJobConcurrency(ctx, repositoryID, group)
+	holderID, err := s.svc.deps.Aux.PromoteJobConcurrency(ctx, repositoryID, group)
 	if err != nil {
 		return "", translateError(err)
 	}
@@ -265,15 +265,15 @@ func workflowConcurrencyIdleActiveHolder(job domain.Job, current redisstore.JobC
 	return "", false
 }
 
-func (s *Service) pruneIdleWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group, activeHolderID string) error {
-	if err := s.deps.Aux.PruneIdleJobConcurrencyGroup(ctx, repositoryID, group, activeHolderID); err != nil {
+func (s *workflowConcurrencyService) pruneIdleWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group, activeHolderID string) error {
+	if err := s.svc.deps.Aux.PruneIdleJobConcurrencyGroup(ctx, repositoryID, group, activeHolderID); err != nil {
 		return translateError(err)
 	}
 	return nil
 }
 
-func (s *Service) loadWorkflowConcurrencyHolderJob(ctx context.Context, holderID string) (domain.Job, bool, error) {
-	job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, holderID)
+func (s *workflowConcurrencyService) loadWorkflowConcurrencyHolderJob(ctx context.Context, holderID string) (domain.Job, bool, error) {
+	job, _, err := getEntity[domain.Job](ctx, s.svc, domain.KindJob, holderID)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) || controlErrorCode(err) == ErrCodeNotFound {
 			return domain.Job{}, false, nil
@@ -283,36 +283,36 @@ func (s *Service) loadWorkflowConcurrencyHolderJob(ctx context.Context, holderID
 	return job, true, nil
 }
 
-func (s *Service) releaseStaleWorkflowConcurrencyHolder(ctx context.Context, repositoryID int64, group, holderID string) (string, error) {
-	nextHolder, err := s.deps.Aux.ReleaseStaleJobConcurrencyHolder(ctx, repositoryID, group, holderID)
+func (s *workflowConcurrencyService) releaseStaleWorkflowConcurrencyHolder(ctx context.Context, repositoryID int64, group, holderID string) (string, error) {
+	nextHolder, err := s.svc.deps.Aux.ReleaseStaleJobConcurrencyHolder(ctx, repositoryID, group, holderID)
 	if err != nil {
 		return "", translateError(err)
 	}
 	return nextHolder, nil
 }
 
-func (s *Service) dispatchWorkflowConcurrencyHolder(ctx context.Context, job domain.Job) (bool, error) {
-	decision, err := s.recoverWorkflowAdmissionDecision(ctx, job)
+func (s *workflowConcurrencyService) dispatchWorkflowConcurrencyHolder(ctx context.Context, job domain.Job) (bool, error) {
+	decision, err := s.svc.recoverWorkflowAdmissionDecision(ctx, job)
 	if err != nil {
 		return false, err
 	}
-	policy, err := s.admissionPolicy(ctx)
+	policy, err := s.svc.admissionPolicy(ctx)
 	if err != nil {
 		return false, err
 	}
-	return s.dispatchAcceptedJobNewly(ctx, job, policy, decision)
+	return s.svc.dispatchAcceptedJobNewly(ctx, job, policy, decision)
 }
 
-func (s *Service) reconcileWorkflowConcurrencyHolder(ctx context.Context, repositoryID int64, group, holderID string) (nextHolder string, dispatched, done bool, err error) {
-	job, exists, err := s.loadWorkflowConcurrencyHolderJob(ctx, holderID)
+func (s *workflowConcurrencyService) reconcileWorkflowConcurrencyHolder(ctx context.Context, repositoryID int64, group, holderID string) (nextHolder string, dispatched, done bool, err error) {
+	job, exists, err := s.svc.loadWorkflowConcurrencyHolderJob(ctx, holderID)
 	if err != nil {
 		return "", false, true, err
 	}
 	if !exists {
-		promoted, err := s.releaseStaleWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
+		promoted, err := s.svc.releaseStaleWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
 		return promoted, false, promoted == "", err
 	}
-	current, err := s.deps.Aux.LoadJobConcurrencyState(ctx, repositoryID, group)
+	current, err := s.svc.deps.Aux.LoadJobConcurrencyState(ctx, repositoryID, group)
 	if err != nil {
 		return "", false, true, translateError(err)
 	}
@@ -321,37 +321,37 @@ func (s *Service) reconcileWorkflowConcurrencyHolder(ctx context.Context, reposi
 		return "", false, true, err
 	}
 	if stale {
-		promoted, err := s.releaseStaleWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
+		promoted, err := s.svc.releaseStaleWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
 		return promoted, false, promoted == "", err
 	}
 	if !ready {
 		if activeHolderID, idle := workflowConcurrencyIdleActiveHolder(job, current); idle {
-			return "", false, true, s.pruneIdleWorkflowConcurrencyGroup(ctx, repositoryID, group, activeHolderID)
+			return "", false, true, s.svc.pruneIdleWorkflowConcurrencyGroup(ctx, repositoryID, group, activeHolderID)
 		}
 		return "", false, true, nil
 	}
-	depsSatisfied, err := s.jobDependenciesSatisfied(ctx, job)
+	depsSatisfied, err := s.svc.jobDependenciesSatisfied(ctx, job)
 	if err != nil || !depsSatisfied {
 		return "", false, true, err
 	}
-	ok, err := s.dispatchWorkflowConcurrencyHolder(ctx, job)
+	ok, err := s.svc.dispatchWorkflowConcurrencyHolder(ctx, job)
 	return "", ok, true, err
 }
 
-func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group string) (bool, error) {
-	activated, err := s.workflowConcurrencyIdentityActivated(ctx)
+func (s *workflowConcurrencyService) reconcileWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group string) (bool, error) {
+	activated, err := s.svc.workflowConcurrencyIdentityActivated(ctx)
 	if err != nil || !activated {
 		return false, err
 	}
-	holderID, err := s.workflowConcurrencyHolderForReconcile(ctx, repositoryID, group)
+	holderID, err := s.svc.workflowConcurrencyHolderForReconcile(ctx, repositoryID, group)
 	if err != nil {
 		return false, err
 	}
 	if holderID == "" {
-		return false, s.pruneIdleWorkflowConcurrencyGroup(ctx, repositoryID, group, "")
+		return false, s.svc.pruneIdleWorkflowConcurrencyGroup(ctx, repositoryID, group, "")
 	}
 	for holderID != "" {
-		nextHolder, dispatched, done, err := s.reconcileWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
+		nextHolder, dispatched, done, err := s.svc.reconcileWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
 		if err != nil || done {
 			return dispatched, err
 		}
@@ -370,7 +370,7 @@ func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, reposit
 // recovery as new work, would permanently starve groups after the first page.
 // Deterministic dispatch evidence makes repeated passes convergent after
 // crashes or competing terminal mutations.
-func (s *Service) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (int, error) {
+func (s *workflowConcurrencyService) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (int, error) {
 	if limit < 1 {
 		return 0, badRequest("workflow concurrency reconciliation limit must be positive", nil)
 	}
@@ -379,7 +379,7 @@ func (s *Service) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (
 	var groupErrors []error
 	cursor := ""
 	for dispatched < limit {
-		refs, nextCursor, err := s.deps.Aux.ScanQueuedJobConcurrencyGroups(ctx, cursor, s.cfg.MaxPageLimit)
+		refs, nextCursor, err := s.svc.deps.Aux.ScanQueuedJobConcurrencyGroups(ctx, cursor, s.svc.cfg.MaxPageLimit)
 		if err != nil {
 			return dispatched, errors.Join(append(groupErrors, translateError(err))...)
 		}
@@ -392,7 +392,7 @@ func (s *Service) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (
 				continue
 			}
 			seenGroups[key] = struct{}{}
-			ok, err := s.reconcileWorkflowConcurrencyGroup(ctx, ref.RepositoryID, ref.Group)
+			ok, err := s.svc.reconcileWorkflowConcurrencyGroup(ctx, ref.RepositoryID, ref.Group)
 			if err != nil {
 				groupErrors = append(groupErrors, fmt.Errorf("control: reconcile workflow concurrency group %d/%q: %w", ref.RepositoryID, ref.Group, err))
 				if ctx.Err() != nil {

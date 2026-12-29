@@ -14,6 +14,16 @@ type leaseSupervisorState struct {
 	cancelRequested bool
 }
 
+type leaseSupervisorLifecycle struct {
+	done     chan struct{}
+	stopOnce sync.Once
+}
+
+type leaseSupervisorSignals struct {
+	leaseLostCh       chan struct{}
+	cancelRequestedCh chan struct{}
+}
+
 // attemptLeaseSupervisor maintains a single attempt-scoped renewal, heartbeat,
 // self-fence observation, and log-flush loop across preparation, process
 // startup, and workload execution.
@@ -25,12 +35,8 @@ type attemptLeaseSupervisor struct {
 
 	loopCtx    context.Context
 	loopCancel context.CancelFunc
-	done       chan struct{}
-
-	leaseLostCh       chan struct{}
-	cancelRequestedCh chan struct{}
-
-	stopOnce sync.Once
+	leaseSupervisorLifecycle
+	leaseSupervisorSignals
 
 	mu    sync.Mutex
 	state leaseSupervisorState
@@ -39,15 +45,19 @@ type attemptLeaseSupervisor struct {
 func (r *AttemptRunner) startLeaseSupervisor(ctx context.Context, attemptID string, fenceToken int64, hb Heartbeat, fenceEpoch <-chan struct{}) *attemptLeaseSupervisor {
 	loopCtx, loopCancel := context.WithCancel(ctx)
 	s := &attemptLeaseSupervisor{
-		runner:            r,
-		attemptID:         attemptID,
-		fenceToken:        fenceToken,
-		hb:                hb,
-		loopCtx:           loopCtx,
-		loopCancel:        loopCancel,
-		done:              make(chan struct{}),
-		leaseLostCh:       make(chan struct{}),
-		cancelRequestedCh: make(chan struct{}),
+		runner:     r,
+		attemptID:  attemptID,
+		fenceToken: fenceToken,
+		hb:         hb,
+		loopCtx:    loopCtx,
+		loopCancel: loopCancel,
+		leaseSupervisorLifecycle: leaseSupervisorLifecycle{
+			done: make(chan struct{}),
+		},
+		leaseSupervisorSignals: leaseSupervisorSignals{
+			leaseLostCh:       make(chan struct{}),
+			cancelRequestedCh: make(chan struct{}),
+		},
 		state: leaseSupervisorState{
 			fenceEpoch: fenceEpoch,
 		},

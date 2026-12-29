@@ -63,7 +63,7 @@ func tenantQuotaIndexBase(key string) (string, error) {
 // nextTenantID via one write-pinned Lua script, so concurrent readers never
 // observe the quota missing from both indexes, and a crash between the two
 // updates cannot occur.
-func (s *EntityStore) SyncTenantQuotaTenantIndex(ctx context.Context, id, prevTenantID, nextTenantID string) error {
+func (s *poolQuotaIndexStore) SyncTenantQuotaTenantIndex(ctx context.Context, id, prevTenantID, nextTenantID string) error {
 	if err := checkID("tenant-quota", id); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -101,7 +101,7 @@ func (s *EntityStore) SyncTenantQuotaTenantIndex(ctx context.Context, id, prevTe
 	if nextKey == "" {
 		nextKey = base + tenantQuotaIndexNoneSuffix
 	}
-	if _, err := s.pin.Run(ctx, ControlTenantQuotaIndexSync, []string{prevKey, nextKey}, []any{id}, s.writePin); err != nil {
+	if _, err := s.store.pin.Run(ctx, ControlTenantQuotaIndexSync, []string{prevKey, nextKey}, []any{id}, s.store.writePin); err != nil {
 		return translateControl(err)
 	}
 	return nil
@@ -109,7 +109,7 @@ func (s *EntityStore) SyncTenantQuotaTenantIndex(ctx context.Context, id, prevTe
 
 // ListTenantQuotaIDs returns up to limit tenant quota IDs from the same-slot
 // tenant secondary index ordered lexicographically after cursor.
-func (s *EntityStore) ListTenantQuotaIDs(ctx context.Context, tenantID, cursor string, limit int) ([]string, string, error) {
+func (s *poolQuotaIndexStore) ListTenantQuotaIDs(ctx context.Context, tenantID, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -119,20 +119,20 @@ func (s *EntityStore) ListTenantQuotaIDs(ctx context.Context, tenantID, cursor s
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.scanLexMembers(ctx, idxKey, cursor, limit)
+	return s.store.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
 // LoadTenantQuotasBatch loads payload and revision for every tenant quota ID in
 // ids using same-slot pipelined HMGet commands bounded by maxJobBatchLoadChunk,
 // preserving positional order. Missing hashes return Found=false.
-func (s *EntityStore) LoadTenantQuotasBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
-	return s.loadEntitiesBatch(ctx, domain.KindTenantQuota, ids)
+func (s *poolQuotaIndexStore) LoadTenantQuotasBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
+	return s.store.loadEntitiesBatch(ctx, domain.KindTenantQuota, ids)
 }
 
 // PruneTenantQuotaIDs atomically removes stale tenant quota IDs from one
 // same-slot tenant secondary index, skipping any quota whose live record
 // currently belongs to tenantID.
-func (s *EntityStore) PruneTenantQuotaIDs(ctx context.Context, tenantID string, quotaIDs ...string) error {
+func (s *poolQuotaIndexStore) PruneTenantQuotaIDs(ctx context.Context, tenantID string, quotaIDs ...string) error {
 	if len(quotaIDs) == 0 {
 		return nil
 	}
@@ -155,7 +155,7 @@ func (s *EntityStore) PruneTenantQuotaIDs(ctx context.Context, tenantID string, 
 			keys = append(keys, entKey)
 			args = append(args, id)
 		}
-		if _, err := s.pin.Run(ctx, ControlTenantQuotaIndexPrune, keys, args, s.writePin); err != nil {
+		if _, err := s.store.pin.Run(ctx, ControlTenantQuotaIndexPrune, keys, args, s.store.writePin); err != nil {
 			return translateControl(err)
 		}
 	}
@@ -228,16 +228,16 @@ func resolveTenantQuotaBackfillTarget(raw json.RawMessage) (tenantQuotaBackfillT
 	}, true
 }
 
-func (s *EntityStore) runTenantQuotaBackfillAttempt(
+func (s *poolQuotaIndexStore) runTenantQuotaBackfillAttempt(
 	ctx context.Context,
 	target tenantQuotaBackfillTarget,
 ) (int64, error) {
-	reply, err := s.pin.Run(
+	reply, err := s.store.pin.Run(
 		ctx,
 		ControlTenantQuotaIndexBackfillEntry,
 		[]string{target.entKey, target.idxKey},
 		[]any{target.id, target.tenantID},
-		s.writePin,
+		s.store.writePin,
 	)
 	if err != nil {
 		return 0, translateControl(err)
@@ -249,7 +249,7 @@ func (s *EntityStore) runTenantQuotaBackfillAttempt(
 	return code, nil
 }
 
-func (s *EntityStore) backfillOneTenantQuotaIndexEntry(
+func (s *poolQuotaIndexStore) backfillOneTenantQuotaIndexEntry(
 	ctx context.Context,
 	raw json.RawMessage,
 ) (indexed, skipped bool, err error) {
@@ -262,7 +262,7 @@ func (s *EntityStore) backfillOneTenantQuotaIndexEntry(
 			return false, true, nil
 		}
 		lastID = target.id
-		code, runErr := s.runTenantQuotaBackfillAttempt(ctx, target)
+		code, runErr := s.store.runTenantQuotaBackfillAttempt(ctx, target)
 		if runErr != nil {
 			return false, false, runErr
 		}
@@ -277,7 +277,7 @@ func (s *EntityStore) backfillOneTenantQuotaIndexEntry(
 			if attempt+1 == maxAttempts {
 				return false, false, fmt.Errorf("%w: tenant-quota %s changed tenant concurrently during tenant quota index backfill after %d attempts", ErrRevisionMismatch, lastID, maxAttempts)
 			}
-			reloaded, _, loadErr := s.Load(ctx, domain.KindTenantQuota, target.id)
+			reloaded, _, loadErr := s.store.Load(ctx, domain.KindTenantQuota, target.id)
 			if errors.Is(loadErr, ErrNotFound) {
 				return false, false, nil
 			}
@@ -296,13 +296,13 @@ func (s *EntityStore) backfillOneTenantQuotaIndexEntry(
 // populating {tenant:ctl-tenant-quota}:idx:tenant:<sha256> from pre-existing
 // TenantQuota entities and records a durable completion marker in the
 // {tenant:ctl-tenant-quota} hash slot.
-func (s *EntityStore) BackfillTenantQuotaIndexes(ctx context.Context, scanLimit int) (TenantQuotaIndexMigrationReport, error) {
+func (s *poolQuotaIndexStore) BackfillTenantQuotaIndexes(ctx context.Context, scanLimit int) (TenantQuotaIndexMigrationReport, error) {
 	var report TenantQuotaIndexMigrationReport
 	if scanLimit < 1 {
 		return report, ErrBadInput
 	}
 	completeKey := TenantQuotaTenantIndexBackfillCompleteKey()
-	completed, err := tenantQuotaIndexBackfillCompleted(ctx, s, completeKey)
+	completed, err := tenantQuotaIndexBackfillCompleted(ctx, s.store, completeKey)
 	if err != nil {
 		return report, err
 	}
@@ -312,13 +312,13 @@ func (s *EntityStore) BackfillTenantQuotaIndexes(ctx context.Context, scanLimit 
 	}
 	cursor := ""
 	for {
-		raws, next, scanErr := s.Scan(ctx, domain.KindTenantQuota, cursor, scanLimit)
+		raws, next, scanErr := s.store.Scan(ctx, domain.KindTenantQuota, cursor, scanLimit)
 		if scanErr != nil {
 			return report, scanErr
 		}
 		for _, raw := range raws {
 			report.Scanned++
-			didIndex, didSkip, entryErr := s.backfillOneTenantQuotaIndexEntry(ctx, raw)
+			didIndex, didSkip, entryErr := s.store.backfillOneTenantQuotaIndexEntry(ctx, raw)
 			if entryErr != nil {
 				return report, entryErr
 			}
@@ -334,7 +334,7 @@ func (s *EntityStore) BackfillTenantQuotaIndexes(ctx context.Context, scanLimit 
 		}
 		cursor = next
 	}
-	if err := markTenantQuotaIndexBackfillComplete(ctx, s, completeKey); err != nil {
+	if err := markTenantQuotaIndexBackfillComplete(ctx, s.store, completeKey); err != nil {
 		return report, err
 	}
 	return report, nil

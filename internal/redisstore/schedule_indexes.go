@@ -22,12 +22,12 @@ func ScheduleDueIndexKey() string {
 // SyncScheduleDueIndex updates "{tenant:ctl-schedule}:idx:due" for one
 // schedule. Paused schedules or schedules without a due timestamp are removed;
 // active schedules are indexed by dueAt.UTC().UnixMilli().
-func (s *EntityStore) SyncScheduleDueIndex(ctx context.Context, id string, dueAt *time.Time, paused bool) error {
+func (s *jobIndexStore) SyncScheduleDueIndex(ctx context.Context, id string, dueAt *time.Time, paused bool) error {
 	if err := checkID("schedule", id); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
 	idxKey := ScheduleDueIndexKey()
-	c, err := s.pin.Cmdable(ctx, idxKey)
+	c, err := s.store.pin.Cmdable(ctx, idxKey)
 	if err != nil {
 		return err
 	}
@@ -46,12 +46,12 @@ func (s *EntityStore) SyncScheduleDueIndex(ctx context.Context, id string, dueAt
 
 // ListDueScheduleIDs returns up to limit schedule IDs whose indexed due
 // timestamp is <= now.UTC().UnixMilli(), ordered earliest-first.
-func (s *EntityStore) ListDueScheduleIDs(ctx context.Context, now time.Time, limit int) ([]string, error) {
+func (s *jobIndexStore) ListDueScheduleIDs(ctx context.Context, now time.Time, limit int) ([]string, error) {
 	if limit < 1 {
 		return nil, fmt.Errorf("%w: due schedule limit must be >= 1", ErrBadInput)
 	}
 	idxKey := ScheduleDueIndexKey()
-	c, err := s.pin.Cmdable(ctx, idxKey)
+	c, err := s.store.pin.Cmdable(ctx, idxKey)
 	if err != nil {
 		return nil, err
 	}
@@ -72,6 +72,6 @@ func (s *EntityStore) ListDueScheduleIDs(ctx context.Context, now time.Time, lim
 
 // LoadSchedulesBatch loads payload and revision for every schedule ID in ids
 // using same-slot pipelined HMGet commands, preserving positional order.
-func (s *EntityStore) LoadSchedulesBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
-	return s.loadEntitiesBatch(ctx, domain.KindSchedule, ids)
+func (s *jobIndexStore) LoadSchedulesBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
+	return s.store.loadEntitiesBatch(ctx, domain.KindSchedule, ids)
 }
