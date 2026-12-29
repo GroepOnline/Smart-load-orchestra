@@ -21,31 +21,31 @@ func hashRequest(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *Service) beginIdem(ctx context.Context, scope, key string, raw []byte) (redisstore.IdempotencyRecord, error) {
+func (s *attemptQueryService) beginIdem(ctx context.Context, scope, key string, raw []byte) (redisstore.IdempotencyRecord, error) {
 	if key == "" {
 		return redisstore.IdempotencyRecord{}, fmt.Errorf("%w: Idempotency-Key is required", ErrBadRequest)
 	}
-	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.IdempotencyTenant, scope+":"+key, hashRequest(raw), "", "", s.cfg.IdempotencyTTL)
+	rec, err := s.svc.deps.Idempotency.Begin(ctx, s.svc.cfg.IdempotencyTenant, scope+":"+key, hashRequest(raw), "", "", s.svc.cfg.IdempotencyTTL)
 	if err != nil {
 		return rec, err
 	}
 	return rec, nil
 }
 
-func (s *Service) commitIdem(ctx context.Context, scope, key string, raw []byte, status int, body []byte) error {
-	return s.commitIdemWithTTL(ctx, scope, key, raw, status, body, s.cfg.IdempotencyTTL)
+func (s *attemptQueryService) commitIdem(ctx context.Context, scope, key string, raw []byte, status int, body []byte) error {
+	return s.svc.commitIdemWithTTL(ctx, scope, key, raw, status, body, s.svc.cfg.IdempotencyTTL)
 }
 
-func (s *Service) commitIdemWithTTL(ctx context.Context, scope, key string, raw []byte, status int, body []byte, ttl time.Duration) error {
-	return s.deps.Idempotency.Commit(ctx, s.cfg.IdempotencyTenant, scope+":"+key, hashRequest(raw), status, "", body, ttl)
+func (s *attemptQueryService) commitIdemWithTTL(ctx context.Context, scope, key string, raw []byte, status int, body []byte, ttl time.Duration) error {
+	return s.svc.deps.Idempotency.Commit(ctx, s.svc.cfg.IdempotencyTenant, scope+":"+key, hashRequest(raw), status, "", body, ttl)
 }
 
-func (s *Service) abortIdem(ctx context.Context, scope, key string, raw []byte) {
-	_ = s.deps.Idempotency.Abort(ctx, s.cfg.IdempotencyTenant, scope+":"+key, hashRequest(raw))
+func (s *attemptQueryService) abortIdem(ctx context.Context, scope, key string, raw []byte) {
+	_ = s.svc.deps.Idempotency.Abort(ctx, s.svc.cfg.IdempotencyTenant, scope+":"+key, hashRequest(raw))
 }
 
-func (s *Service) loadSystem(ctx context.Context, sysID string) (domain.System, error) {
-	raw, _, err := s.deps.Entities.Load(ctx, domain.KindSystem, sysID)
+func (s *attemptQueryService) loadSystem(ctx context.Context, sysID string) (domain.System, error) {
+	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindSystem, sysID)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
 			return domain.System{}, fmt.Errorf("%w: system %q", ErrNotFound, sysID)
@@ -59,8 +59,8 @@ func (s *Service) loadSystem(ctx context.Context, sysID string) (domain.System, 
 	return sys, nil
 }
 
-func (s *Service) cmd(ctx context.Context, key string) (redis.Cmdable, error) {
-	return s.deps.Slots.Cmdable(ctx, key)
+func (s *attemptQueryService) cmd(ctx context.Context, key string) (redis.Cmdable, error) {
+	return s.svc.deps.Slots.Cmdable(ctx, key)
 }
 
 func parseInt(v string) int64 {
@@ -75,12 +75,12 @@ func msTime(ms int64) time.Time {
 	return time.UnixMilli(ms).UTC()
 }
 
-func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (Attempt, error) {
+func (s *attemptQueryService) readAttempt(ctx context.Context, poolID, attemptID string) (Attempt, error) {
 	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
 	if err != nil {
 		return Attempt{}, err
 	}
-	c, err := s.cmd(ctx, key)
+	c, err := s.svc.cmd(ctx, key)
 	if err != nil {
 		return Attempt{}, err
 	}
@@ -156,12 +156,12 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 // running attempt held by systemID. Terminal or expired attempts do not expose
 // execution input because a stale holder must not start or restart work from
 // it.
-func (s *Service) GetAttemptJob(ctx context.Context, sysID, attemptID string) (AttemptJob, error) {
-	sys, err := s.systemAndPool(ctx, sysID)
+func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptID string) (AttemptJob, error) {
+	sys, err := s.svc.systemAndPool(ctx, sysID)
 	if err != nil {
 		return AttemptJob{}, err
 	}
-	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	att, err := s.svc.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
 		return AttemptJob{}, err
 	}
@@ -171,10 +171,10 @@ func (s *Service) GetAttemptJob(ctx context.Context, sysID, attemptID string) (A
 	if att.State != domain.AttemptClaimed && att.State != domain.AttemptRunning {
 		return AttemptJob{}, fmt.Errorf("%w: attempt %q is not claimed or running", ErrConflict, attemptID)
 	}
-	if att.LeaseExpiresAtMs <= s.deps.Store.NowMs() {
+	if att.LeaseExpiresAtMs <= s.svc.deps.Store.NowMs() {
 		return AttemptJob{}, fmt.Errorf("%w: attempt %q lease is expired", ErrConflict, attemptID)
 	}
-	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
 	if errors.Is(err, redisstore.ErrNotFound) {
 		return AttemptJob{}, fmt.Errorf("%w: job %q", ErrNotFound, att.JobID)
 	}
@@ -195,7 +195,7 @@ func (s *Service) GetAttemptJob(ctx context.Context, sysID, attemptID string) (A
 	if err != nil {
 		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %v", ErrUnprocessable, err)
 	}
-	resources, cachePolicy, err := s.resolveAttemptJobPolicy(ctx, job)
+	resources, cachePolicy, err := s.svc.resolveAttemptJobPolicy(ctx, job)
 	if err != nil {
 		return AttemptJob{}, err
 	}
@@ -223,10 +223,10 @@ func cloneResources(res domain.Resources) *domain.Resources {
 	return &copied
 }
 
-func (s *Service) resolveAttemptJobPolicy(ctx context.Context, job domain.Job) (*domain.Resources, string, error) {
+func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, job domain.Job) (*domain.Resources, string, error) {
 	var resources *domain.Resources
 	var cachePolicy string
-	raw, _, err := s.deps.Entities.Load(ctx, domain.KindExecutionProfile, job.ProfileID)
+	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindExecutionProfile, job.ProfileID)
 	if err != nil {
 		if !errors.Is(err, redisstore.ErrNotFound) {
 			return nil, "", fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
@@ -248,29 +248,29 @@ func (s *Service) resolveAttemptJobPolicy(ctx context.Context, job domain.Job) (
 // IssueTicket mints a one-time channel ticket for an online system under the
 // Idempotency-Key saga. The ticket subject is the system ID, so a ticket can
 // never be replayed against another system's channel.
-func (s *Service) IssueTicket(ctx context.Context, sysID, idemKey string) (wsticket.Record, int, []byte, error) {
+func (s *attemptQueryService) IssueTicket(ctx context.Context, sysID, idemKey string) (wsticket.Record, int, []byte, error) {
 	rawBody := []byte("ws-ticket:" + sysID)
-	rec, err := s.beginIdem(ctx, "ws-ticket", idemKey, rawBody)
+	rec, err := s.svc.beginIdem(ctx, "ws-ticket", idemKey, rawBody)
 	if err != nil {
 		return wsticket.Record{}, 0, nil, err
 	}
 	replay := rec.Outcome == redisstore.IdemReplay
-	sys, err := s.loadSystem(ctx, sysID)
+	sys, err := s.svc.loadSystem(ctx, sysID)
 	if err == nil && sys.Status != domain.SystemOnline {
 		err = fmt.Errorf("%w: system is not online", ErrConflict)
 	}
 	if err != nil {
 		if !replay {
-			s.abortIdem(ctx, "ws-ticket", idemKey, rawBody)
+			s.svc.abortIdem(ctx, "ws-ticket", idemKey, rawBody)
 		}
 		return wsticket.Record{}, 0, nil, err
 	}
 	if replay {
 		return wsticket.Record{}, rec.StatusCode, rec.Body, nil
 	}
-	ticket, err := s.deps.Tickets.Issue(ctx, sysID, s.cfg.TicketTTL)
+	ticket, err := s.svc.deps.Tickets.Issue(ctx, sysID, s.svc.cfg.TicketTTL)
 	if err != nil {
-		s.abortIdem(ctx, "ws-ticket", idemKey, rawBody)
+		s.svc.abortIdem(ctx, "ws-ticket", idemKey, rawBody)
 		return wsticket.Record{}, 0, nil, err
 	}
 	body, err := json.Marshal(struct {
@@ -280,18 +280,18 @@ func (s *Service) IssueTicket(ctx context.Context, sysID, idemKey string) (wstic
 	if err != nil {
 		return wsticket.Record{}, 0, nil, err
 	}
-	if err := s.commitIdem(ctx, "ws-ticket", idemKey, rawBody, 200, body); err != nil {
+	if err := s.svc.commitIdem(ctx, "ws-ticket", idemKey, rawBody, 200, body); err != nil {
 		return wsticket.Record{}, 0, nil, err
 	}
 	return ticket, 200, body, nil
 }
 
 // ConsumeTicket atomically consumes a ticket and binds it to sysID.
-func (s *Service) ConsumeTicket(ctx context.Context, sysID, token string) error {
+func (s *attemptQueryService) ConsumeTicket(ctx context.Context, sysID, token string) error {
 	if sysID == "" || token == "" {
 		return ErrBadRequest
 	}
-	rec, err := s.deps.Tickets.Consume(ctx, token)
+	rec, err := s.svc.deps.Tickets.Consume(ctx, token)
 	if err != nil {
 		if errors.Is(err, wsticket.ErrNotFound) {
 			return ErrForbidden
@@ -301,7 +301,7 @@ func (s *Service) ConsumeTicket(ctx context.Context, sysID, token string) error 
 	if rec.Subject != sysID {
 		return ErrForbidden
 	}
-	if !rec.ExpiresAt.After(s.deps.Clock.Now()) {
+	if !rec.ExpiresAt.After(s.svc.deps.Clock.Now()) {
 		return ErrForbidden
 	}
 	return nil
@@ -318,9 +318,9 @@ func leaseValidationFailure(err error) bool {
 		errors.Is(err, redisstore.ErrNoLease)
 }
 
-func (s *Service) translateLeaseFailure(ctx context.Context, scope, key string, rawBody []byte, err error) error {
+func (s *attemptQueryService) translateLeaseFailure(ctx context.Context, scope, key string, rawBody []byte, err error) error {
 	if leaseValidationFailure(err) {
-		s.abortIdem(ctx, scope, key, rawBody)
+		s.svc.abortIdem(ctx, scope, key, rawBody)
 	}
 	return translateLeaseErr(err)
 }
@@ -347,14 +347,14 @@ func translateLeaseErr(err error) error {
 
 // attemptBudgetID reads the immutable dispatch snapshot. Legacy attempts fall
 // back to the job document because they were created without that snapshot.
-func (s *Service) attemptBudgetID(ctx context.Context, att Attempt) (string, error) {
+func (s *attemptQueryService) attemptBudgetID(ctx context.Context, att Attempt) (string, error) {
 	if att.budgetID != nil {
 		return *att.budgetID, nil
 	}
 	if att.JobID == "" {
 		return "", nil
 	}
-	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
 	if errors.Is(err, redisstore.ErrNotFound) {
 		return "", nil // Legacy and test fixtures can have no job projection.
 	}
@@ -371,36 +371,36 @@ func (s *Service) attemptBudgetID(ctx context.Context, att Attempt) (string, err
 	return *job.BudgetID, nil
 }
 
-func (s *Service) releaseAttemptBudget(ctx context.Context, att Attempt) error {
-	budgetID, err := s.attemptBudgetID(ctx, att)
+func (s *attemptQueryService) releaseAttemptBudget(ctx context.Context, att Attempt) error {
+	budgetID, err := s.svc.attemptBudgetID(ctx, att)
 	if err != nil || budgetID == "" {
 		return err
 	}
-	_, err = s.deps.Store.BudgetRelease(ctx, budgetID, att.ID, s.cfg.WritePin)
+	_, err = s.svc.deps.Store.BudgetRelease(ctx, budgetID, att.ID, s.svc.cfg.WritePin)
 	if err != nil {
 		return fmt.Errorf("nodeapi: release attempt budget: %w", err)
 	}
 	return nil
 }
 
-func (s *Service) extendAttemptBudget(ctx context.Context, att Attempt, expiresAtMs int64) error {
-	budgetID, err := s.attemptBudgetID(ctx, att)
+func (s *attemptQueryService) extendAttemptBudget(ctx context.Context, att Attempt, expiresAtMs int64) error {
+	budgetID, err := s.svc.attemptBudgetID(ctx, att)
 	if err != nil || budgetID == "" {
 		return err
 	}
-	_, err = s.deps.Store.ExtendBudgetReservation(ctx, budgetID, att.ID, expiresAtMs, s.cfg.WritePin)
+	_, err = s.svc.deps.Store.ExtendBudgetReservation(ctx, budgetID, att.ID, expiresAtMs, s.svc.cfg.WritePin)
 	if err != nil {
 		return fmt.Errorf("nodeapi: extend attempt budget: %w", err)
 	}
 	return nil
 }
 
-func (s *Service) protectAttemptBudget(ctx context.Context, att Attempt, expiresAtMs int64) error {
-	budgetID, err := s.attemptBudgetID(ctx, att)
+func (s *attemptQueryService) protectAttemptBudget(ctx context.Context, att Attempt, expiresAtMs int64) error {
+	budgetID, err := s.svc.attemptBudgetID(ctx, att)
 	if err != nil || budgetID == "" {
 		return err
 	}
-	_, err = s.deps.Store.ProtectBudgetReservation(ctx, budgetID, att.ID, expiresAtMs, s.cfg.WritePin)
+	_, err = s.svc.deps.Store.ProtectBudgetReservation(ctx, budgetID, att.ID, expiresAtMs, s.svc.cfg.WritePin)
 	if err != nil {
 		return fmt.Errorf("nodeapi: protect attempt budget: %w", err)
 	}
@@ -412,26 +412,26 @@ type attemptBudgetSettler interface {
 }
 
 // BudgetSettlementCounts reports settlement calls by result, including retries.
-func (s *Service) BudgetSettlementCounts() (settled, failed uint64) {
-	return s.settlementOK.Load(), s.settlementErrors.Load()
+func (s *attemptQueryService) BudgetSettlementCounts() (settled, failed uint64) {
+	return s.settlement.ok.Load(), s.settlement.errors.Load()
 }
 
 // CredentialRevocationCounts reports best-effort credential revocation calls
 // by result across attempt completions and lease reapings.
-func (s *Service) CredentialRevocationCounts() (revoked, failed uint64) {
-	return s.credRevokeOK.Load(), s.credRevokeErrors.Load()
+func (s *attemptQueryService) CredentialRevocationCounts() (revoked, failed uint64) {
+	return s.svc.revoke.ok.Load(), s.svc.revoke.errors.Load()
 }
 
-func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) (err error) {
+func (s *attemptQueryService) settleAttemptBudget(ctx context.Context, att Attempt) (err error) {
 	if att.budgetID != nil && *att.budgetID == "" {
 		return nil
 	}
 	defer func() {
 		if err != nil {
-			s.settlementErrors.Add(1)
+			s.settlement.errors.Add(1)
 			return
 		}
-		s.settlementOK.Add(1)
+		s.settlement.ok.Add(1)
 	}()
 	if att.budgetID == nil {
 		// The current Job is not proof of which account owns an old reservation.
@@ -440,7 +440,7 @@ func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) (err err
 	if att.MeasuredUsage == nil {
 		return fmt.Errorf("nodeapi: attempt %q is missing terminal usage", att.ID)
 	}
-	settler, ok := s.deps.Entities.(attemptBudgetSettler)
+	settler, ok := s.svc.deps.Entities.(attemptBudgetSettler)
 	if !ok {
 		return ErrNotImplemented
 	}

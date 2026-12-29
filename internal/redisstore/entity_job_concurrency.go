@@ -133,13 +133,13 @@ func decodeJobConcurrencyPending(raw string) ([]JobConcurrencyPendingEntry, erro
 // The marker is written atomically with durable migration completion by the
 // startup migration boundary, after legacy occupancy has been moved or proven
 // absent and pre-boundary exact occupancy has been validated.
-func (s *EntityStore) JobConcurrencyIdentityActivated(ctx context.Context) (bool, error) {
+func (s *jobAdmissionStore) JobConcurrencyIdentityActivated(ctx context.Context) (bool, error) {
 	base, err := TenantKey("ctl-job")
 	if err != nil {
 		return false, err
 	}
 	key := base + ":conc-id-activated"
-	c, err := s.pin.Cmdable(ctx, key)
+	c, err := s.store.pin.Cmdable(ctx, key)
 	if err != nil {
 		return false, err
 	}
@@ -156,12 +156,12 @@ func (s *EntityStore) JobConcurrencyIdentityActivated(ctx context.Context) (bool
 // LoadJobConcurrencyState reads the durable occupancy state for one workflow
 // concurrency group. It is a point-in-time read used to prepare inputs; every
 // mutating admission or promotion remains validated atomically inside Lua.
-func (s *EntityStore) LoadJobConcurrencyState(ctx context.Context, repositoryID int64, group string) (JobConcurrencyState, error) {
+func (s *jobAdmissionStore) LoadJobConcurrencyState(ctx context.Context, repositoryID int64, group string) (JobConcurrencyState, error) {
 	key, err := jobConcurrencyKeyForIdentity(repositoryID, group)
 	if err != nil {
 		return JobConcurrencyState{}, err
 	}
-	c, err := s.pin.Cmdable(ctx, key)
+	c, err := s.store.pin.Cmdable(ctx, key)
 	if err != nil {
 		return JobConcurrencyState{}, err
 	}
@@ -186,7 +186,7 @@ func (s *EntityStore) LoadJobConcurrencyState(ctx context.Context, repositoryID 
 
 // PromoteJobConcurrency atomically moves the oldest pending occupant into the
 // active holder position when the group has no active holder.
-func (s *EntityStore) PromoteJobConcurrency(ctx context.Context, repositoryID int64, group string) (string, error) {
+func (s *jobAdmissionStore) PromoteJobConcurrency(ctx context.Context, repositoryID int64, group string) (string, error) {
 	concurrencyKey, err := jobConcurrencyKeyForIdentity(repositoryID, group)
 	if err != nil {
 		return "", err
@@ -199,7 +199,7 @@ func (s *EntityStore) PromoteJobConcurrency(ctx context.Context, repositoryID in
 	if err != nil {
 		return "", err
 	}
-	reply, err := s.pin.Run(ctx, ControlJobConcurrencyPromote, []string{idxKey, concurrencyKey, JobConcurrencyQueuedIndexKey()}, []any{concMember}, s.writePin)
+	reply, err := s.store.pin.Run(ctx, ControlJobConcurrencyPromote, []string{idxKey, concurrencyKey, JobConcurrencyQueuedIndexKey()}, []any{concMember}, s.store.writePin)
 	if err != nil {
 		return "", translateControl(err)
 	}
@@ -214,7 +214,7 @@ func (s *EntityStore) PromoteJobConcurrency(ctx context.Context, repositoryID in
 // is still the recorded holder (or when the holder field is already absent) for
 // (repositoryID, group), promoting the oldest pending occupant if any or
 // pruning the idle group from idx:conc_queued.
-func (s *EntityStore) ReleaseStaleJobConcurrencyHolder(ctx context.Context, repositoryID int64, group, expectedHolderID string) (string, error) {
+func (s *jobAdmissionStore) ReleaseStaleJobConcurrencyHolder(ctx context.Context, repositoryID int64, group, expectedHolderID string) (string, error) {
 	if expectedHolderID == "" {
 		return "", ErrBadInput
 	}
@@ -230,7 +230,7 @@ func (s *EntityStore) ReleaseStaleJobConcurrencyHolder(ctx context.Context, repo
 	if err != nil {
 		return "", err
 	}
-	reply, err := s.pin.Run(ctx, ControlJobConcurrencyReleaseHolder, []string{idxKey, concurrencyKey, JobConcurrencyQueuedIndexKey()}, []any{concMember, expectedHolderID}, s.writePin)
+	reply, err := s.store.pin.Run(ctx, ControlJobConcurrencyReleaseHolder, []string{idxKey, concurrencyKey, JobConcurrencyQueuedIndexKey()}, []any{concMember, expectedHolderID}, s.store.writePin)
 	if err != nil {
 		return "", translateControl(err)
 	}
@@ -253,8 +253,8 @@ func jobConcurrencyStateContains(state JobConcurrencyState, id string) bool {
 	return false
 }
 
-func (s *EntityStore) jobConcurrencyKeyContains(ctx context.Context, key, id string) (bool, error) {
-	c, err := s.pin.Cmdable(ctx, key)
+func (s *jobAdmissionStore) jobConcurrencyKeyContains(ctx context.Context, key, id string) (bool, error) {
+	c, err := s.store.pin.Cmdable(ctx, key)
 	if err != nil {
 		return false, err
 	}
@@ -272,7 +272,7 @@ func (s *EntityStore) jobConcurrencyKeyContains(ctx context.Context, key, id str
 	return jobConcurrencyStateContains(JobConcurrencyState{Holder: fields["holder"], Pending: pending}, id), nil
 }
 
-func (s *EntityStore) jobConcurrencyKeyFromPayload(ctx context.Context, payload json.RawMessage) (string, bool, error) {
+func (s *jobAdmissionStore) jobConcurrencyKeyFromPayload(ctx context.Context, payload json.RawMessage) (string, bool, error) {
 	canonicalKey, enabled, err := jobConcurrencyScriptKey(payload)
 	if err != nil || !enabled {
 		return canonicalKey, enabled, err
@@ -296,11 +296,11 @@ func (s *EntityStore) jobConcurrencyKeyFromPayload(ctx context.Context, payload 
 	// occupants release from their legacy key, canonicalKey otherwise, and
 	// ErrConcurrencyConflict if present in both), while the release mutation
 	// itself remains atomic in Lua.
-	exactMember, err := s.jobConcurrencyKeyContains(ctx, canonicalKey, job.ID)
+	exactMember, err := s.store.jobConcurrencyKeyContains(ctx, canonicalKey, job.ID)
 	if err != nil {
 		return "", false, err
 	}
-	legacyMember, err := s.jobConcurrencyKeyContains(ctx, legacyKey, job.ID)
+	legacyMember, err := s.store.jobConcurrencyKeyContains(ctx, legacyKey, job.ID)
 	if err != nil {
 		return "", false, err
 	}

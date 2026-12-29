@@ -23,36 +23,36 @@ func (f ApprovalListFilter) Validate() error {
 }
 
 // ListApprovals lists Approval records with cursor pagination and optional status filtering.
-func (s *Service) ListApprovals(ctx context.Context, filter ApprovalListFilter, cursor string, limit int) (ListPage[domain.Approval], error) {
+func (s *approvalService) ListApprovals(ctx context.Context, filter ApprovalListFilter, cursor string, limit int) (ListPage[domain.Approval], error) {
 	if err := filter.Validate(); err != nil {
 		return ListPage[domain.Approval]{}, err
 	}
 	if filter.IsEmpty() {
-		return listEntities[domain.Approval](ctx, s, domain.KindApproval, cursor, limit)
+		return listEntities[domain.Approval](ctx, s.svc, domain.KindApproval, cursor, limit)
 	}
-	return listApprovalsFiltered(ctx, s, *filter.Status, cursor, limit)
+	return listApprovalsFiltered(ctx, s.svc, *filter.Status, cursor, limit)
 }
 
-func (s *Service) ensureApprovalStatusIndexesReady(ctx context.Context, scanLimit int) error {
+func (s *approvalService) ensureApprovalStatusIndexesReady(ctx context.Context, scanLimit int) error {
 	if s.approvalStatusBackfilled.Load() {
 		return nil
 	}
-	if _, err := s.deps.Aux.BackfillApprovalStatusIndexes(ctx, max(scanLimit, 64)); err != nil {
+	if _, err := s.svc.deps.Aux.BackfillApprovalStatusIndexes(ctx, max(scanLimit, 64)); err != nil {
 		return translateError(err)
 	}
 	s.approvalStatusBackfilled.Store(true)
 	return nil
 }
 
-func (s *Service) syncApprovalStatusIndex(ctx context.Context, id string, status domain.ApprovalStatus) error {
-	if err := s.deps.Aux.SyncApprovalStatusIndex(ctx, id, status); err != nil {
+func (s *approvalService) syncApprovalStatusIndex(ctx context.Context, id string, status domain.ApprovalStatus) error {
+	if err := s.svc.deps.Aux.SyncApprovalStatusIndex(ctx, id, status); err != nil {
 		return translateError(err)
 	}
 	return nil
 }
 
-func (s *Service) removeApprovalStatusIndex(ctx context.Context, id string) error {
-	if err := s.deps.Aux.RemoveApprovalStatusIndex(ctx, id); err != nil {
+func (s *approvalService) removeApprovalStatusIndex(ctx context.Context, id string) error {
+	if err := s.svc.deps.Aux.RemoveApprovalStatusIndex(ctx, id); err != nil {
 		return translateError(err)
 	}
 	return nil

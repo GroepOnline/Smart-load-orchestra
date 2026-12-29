@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawMessage) ([]validatedBundleItem, error) {
+func (s *configPolicyService) validateBundleItems(ctx context.Context, resources []json.RawMessage) ([]validatedBundleItem, error) {
 	items := make([]validatedBundleItem, 0, len(resources))
 	var activePolicyID string
 	for i, raw := range resources {
@@ -30,7 +30,7 @@ func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawM
 			// so a second policy with a different (e.g. earlier-ULID) id would
 			// silently hijack the active dispatch/dedupe/limits configuration.
 			if activePolicyID == "" {
-				active, _, loadErr := s.loadActivePolicy(ctx)
+				active, _, loadErr := s.svc.loadActivePolicy(ctx)
 				if loadErr != nil {
 					return nil, translateError(loadErr)
 				}
@@ -41,7 +41,7 @@ func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawM
 					fmt.Sprintf("resources[%d]: platform policy id %q does not match active policy %q", i, env.ID, activePolicyID), nil)
 			}
 		}
-		if err := s.deps.Validator.Validate(ctx, kind, raw); err != nil {
+		if err := s.svc.deps.Validator.Validate(ctx, kind, raw); err != nil {
 			return nil, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("resources[%d] (%s): %v", i, kind, err), err)
 		}
 		item, err := validateTypedBundleItem(kind, env.ID, raw)
@@ -53,8 +53,8 @@ func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawM
 	return items, nil
 }
 
-func (s *Service) validateBudgetImportApproval(ctx context.Context, next *domain.Budget, opts MutateOptions, consume bool) error {
-	existing, _, err := s.deps.Entities.Load(ctx, domain.KindBudget, next.ID)
+func (s *configPolicyService) validateBudgetImportApproval(ctx context.Context, next *domain.Budget, opts MutateOptions, consume bool) error {
+	existing, _, err := s.svc.deps.Entities.Load(ctx, domain.KindBudget, next.ID)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
 			return nil
@@ -66,7 +66,7 @@ func (s *Service) validateBudgetImportApproval(ctx context.Context, next *domain
 		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("existing budget %q is invalid", next.ID), err)
 	}
 	if next.Limit > cur.Limit {
-		return s.requireApprovalMode(ctx, domain.ApprovalBudgetsIncrease, next.ID, opts, "config:import", consume)
+		return s.svc.requireApprovalMode(ctx, domain.ApprovalBudgetsIncrease, next.ID, opts, "config:import", consume)
 	}
 	return nil
 }
@@ -106,8 +106,8 @@ func normalizeBundleEnvelope(raw, existing json.RawMessage, revision int64, now 
 	return normalized, nil
 }
 
-func (s *Service) validateNormalizedBundleItem(ctx context.Context, kind domain.EntityKind, id string, raw json.RawMessage) error {
-	if err := s.deps.Validator.Validate(ctx, kind, raw); err != nil {
+func (s *configPolicyService) validateNormalizedBundleItem(ctx context.Context, kind domain.EntityKind, id string, raw json.RawMessage) error {
+	if err := s.svc.deps.Validator.Validate(ctx, kind, raw); err != nil {
 		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("normalized %s %s: %v", kind, id, err), err)
 	}
 	_, err := validateTypedBundleItem(kind, id, raw)
@@ -136,17 +136,17 @@ func bundleItemAlreadyApplied(existing, desired json.RawMessage) (bool, error) {
 	return reflect.DeepEqual(existingObj, desiredObj), nil
 }
 
-func (s *Service) persistBundleItems(ctx context.Context, items []validatedBundleItem, recovering bool) error {
+func (s *configPolicyService) persistBundleItems(ctx context.Context, items []validatedBundleItem, recovering bool) error {
 	for _, it := range items {
-		if err := s.persistBundleItem(ctx, it, recovering); err != nil {
+		if err := s.svc.persistBundleItem(ctx, it, recovering); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem, recovering bool) error {
-	existing, curRev, err := s.deps.Entities.Load(ctx, it.kind, it.id)
+func (s *configPolicyService) persistBundleItem(ctx context.Context, it validatedBundleItem, recovering bool) error {
+	existing, curRev, err := s.svc.deps.Entities.Load(ctx, it.kind, it.id)
 	prevPoolID := ""
 	prevTenantID := ""
 	if err == nil {
@@ -158,7 +158,7 @@ func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem,
 				return appliedErr
 			}
 			if applied {
-				return s.syncBundleItemProjections(ctx, it, prevPoolID, prevTenantID, curRev)
+				return s.svc.syncBundleItemProjections(ctx, it, prevPoolID, prevTenantID, curRev)
 			}
 		}
 	}
@@ -166,30 +166,30 @@ func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem,
 	switch {
 	case err == nil:
 		projectionRev = curRev + 1
-		normalized, err := normalizeBundleEnvelope(it.raw, existing, projectionRev, s.nowUTC())
+		normalized, err := normalizeBundleEnvelope(it.raw, existing, projectionRev, s.svc.nowUTC())
 		if err != nil {
 			return err
 		}
-		if err := s.validateNormalizedBundleItem(ctx, it.kind, it.id, normalized); err != nil {
+		if err := s.svc.validateNormalizedBundleItem(ctx, it.kind, it.id, normalized); err != nil {
 			return err
 		}
-		if _, err := s.deps.Entities.Save(ctx, it.kind, normalized, curRev); err != nil {
+		if _, err := s.svc.deps.Entities.Save(ctx, it.kind, normalized, curRev); err != nil {
 			return translateError(err)
 		}
 	case errors.Is(err, redisstore.ErrNotFound):
 		projectionRev = 1
-		normalized, err := normalizeBundleEnvelope(it.raw, nil, projectionRev, s.nowUTC())
+		normalized, err := normalizeBundleEnvelope(it.raw, nil, projectionRev, s.svc.nowUTC())
 		if err != nil {
 			return err
 		}
-		if err := s.validateNormalizedBundleItem(ctx, it.kind, it.id, normalized); err != nil {
+		if err := s.svc.validateNormalizedBundleItem(ctx, it.kind, it.id, normalized); err != nil {
 			return err
 		}
-		if err := s.deps.Entities.Create(ctx, it.kind, normalized); err != nil {
+		if err := s.svc.deps.Entities.Create(ctx, it.kind, normalized); err != nil {
 			return translateError(err)
 		}
 	default:
 		return translateError(err)
 	}
-	return s.syncBundleItemProjections(ctx, it, prevPoolID, prevTenantID, projectionRev)
+	return s.svc.syncBundleItemProjections(ctx, it, prevPoolID, prevTenantID, projectionRev)
 }

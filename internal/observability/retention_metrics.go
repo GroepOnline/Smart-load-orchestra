@@ -17,17 +17,33 @@ const (
 	metricRetentionSweeperLastDur  = "chef_orchestrator_retention_sweeper_last_duration_seconds"
 )
 
+type retentionPruneCounters struct {
+	events atomic.Uint64
+	traces atomic.Uint64
+}
+
+type retentionDLQEvictionCounters struct {
+	put     atomic.Uint64
+	sweeper atomic.Uint64
+}
+
+type retentionPassCounters struct {
+	ok  atomic.Uint64
+	err atomic.Uint64
+}
+
+type retentionDurationStats struct {
+	totalNanos atomic.Uint64
+	lastNanos  atomic.Uint64
+}
+
 // RetentionMetrics tracks Prometheus counters and durations for Valkey
 // retention sweeping and write-time webhook DLQ eviction.
 type RetentionMetrics struct {
-	eventsPruned       atomic.Uint64
-	tracesPruned       atomic.Uint64
-	dlqEvictedPut      atomic.Uint64
-	dlqEvictedSweeper  atomic.Uint64
-	passesOK           atomic.Uint64
-	passesErr          atomic.Uint64
-	durationNanosTotal atomic.Uint64
-	lastDurationNanos  atomic.Uint64
+	pruned   retentionPruneCounters
+	dlq      retentionDLQEvictionCounters
+	passes   retentionPassCounters
+	duration retentionDurationStats
 }
 
 // NewRetentionMetrics creates a zeroed RetentionMetrics collector.
@@ -40,7 +56,7 @@ func (m *RetentionMetrics) RecordEventsPruned(n int64) {
 	if m == nil || n <= 0 {
 		return
 	}
-	m.eventsPruned.Add(uint64(n))
+	m.pruned.events.Add(uint64(n))
 }
 
 // RecordDecisionTracesPruned adds n pruned KindDecisionTrace records to the counter.
@@ -48,7 +64,7 @@ func (m *RetentionMetrics) RecordDecisionTracesPruned(n int64) {
 	if m == nil || n <= 0 {
 		return
 	}
-	m.tracesPruned.Add(uint64(n))
+	m.pruned.traces.Add(uint64(n))
 }
 
 // RecordDLQEvicted adds n evicted webhook dead-letter records for the given
@@ -59,9 +75,9 @@ func (m *RetentionMetrics) RecordDLQEvicted(source string, n int64) {
 	}
 	switch source {
 	case "put":
-		m.dlqEvictedPut.Add(uint64(n))
+		m.dlq.put.Add(uint64(n))
 	default:
-		m.dlqEvictedSweeper.Add(uint64(n))
+		m.dlq.sweeper.Add(uint64(n))
 	}
 }
 
@@ -71,16 +87,16 @@ func (m *RetentionMetrics) RecordSweeperPass(d time.Duration, hadErr bool) {
 		return
 	}
 	if hadErr {
-		m.passesErr.Add(1)
+		m.passes.err.Add(1)
 	} else {
-		m.passesOK.Add(1)
+		m.passes.ok.Add(1)
 	}
 	if d > 0 {
 		nanos := uint64(d.Nanoseconds())
-		m.durationNanosTotal.Add(nanos)
-		m.lastDurationNanos.Store(nanos)
+		m.duration.totalNanos.Add(nanos)
+		m.duration.lastNanos.Store(nanos)
 	} else {
-		m.lastDurationNanos.Store(0)
+		m.duration.lastNanos.Store(0)
 	}
 }
 
@@ -95,43 +111,43 @@ func (m *RetentionMetrics) WritePrometheus(_ context.Context, out *strings.Build
 	writeMetricHead(out, metricRetentionEventsPruned, "Total KindEvent records pruned by Valkey retention.", "counter")
 	out.WriteString(metricRetentionEventsPruned)
 	out.WriteByte(' ')
-	out.Write(strconv.AppendUint(numBuf[:0], m.eventsPruned.Load(), 10))
+	out.Write(strconv.AppendUint(numBuf[:0], m.pruned.events.Load(), 10))
 	out.WriteByte('\n')
 
 	writeMetricHead(out, metricRetentionTracesPruned, "Total KindDecisionTrace records pruned by Valkey retention.", "counter")
 	out.WriteString(metricRetentionTracesPruned)
 	out.WriteByte(' ')
-	out.Write(strconv.AppendUint(numBuf[:0], m.tracesPruned.Load(), 10))
+	out.Write(strconv.AppendUint(numBuf[:0], m.pruned.traces.Load(), 10))
 	out.WriteByte('\n')
 
 	writeMetricHead(out, metricRetentionDLQEvicted, "Total webhook dead-letter entries evicted by retention bounds.", "counter")
 	out.WriteString(metricRetentionDLQEvicted)
 	out.WriteString(`{source="put"} `)
-	out.Write(strconv.AppendUint(numBuf[:0], m.dlqEvictedPut.Load(), 10))
+	out.Write(strconv.AppendUint(numBuf[:0], m.dlq.put.Load(), 10))
 	out.WriteByte('\n')
 	out.WriteString(metricRetentionDLQEvicted)
 	out.WriteString(`{source="sweeper"} `)
-	out.Write(strconv.AppendUint(numBuf[:0], m.dlqEvictedSweeper.Load(), 10))
+	out.Write(strconv.AppendUint(numBuf[:0], m.dlq.sweeper.Load(), 10))
 	out.WriteByte('\n')
 
 	writeMetricHead(out, metricRetentionSweeperPasses, "Total retention sweeper passes by result.", "counter")
 	out.WriteString(metricRetentionSweeperPasses)
 	out.WriteString(`{result="ok"} `)
-	out.Write(strconv.AppendUint(numBuf[:0], m.passesOK.Load(), 10))
+	out.Write(strconv.AppendUint(numBuf[:0], m.passes.ok.Load(), 10))
 	out.WriteByte('\n')
 	out.WriteString(metricRetentionSweeperPasses)
 	out.WriteString(`{result="error"} `)
-	out.Write(strconv.AppendUint(numBuf[:0], m.passesErr.Load(), 10))
+	out.Write(strconv.AppendUint(numBuf[:0], m.passes.err.Load(), 10))
 	out.WriteByte('\n')
 
-	totalSec := float64(m.durationNanosTotal.Load()) / float64(time.Second)
+	totalSec := float64(m.duration.totalNanos.Load()) / float64(time.Second)
 	writeMetricHead(out, metricRetentionSweeperDuration, "Cumulative retention sweeper pass duration in seconds.", "counter")
 	out.WriteString(metricRetentionSweeperDuration)
 	out.WriteByte(' ')
 	out.Write(strconv.AppendFloat(numBuf[:0], totalSec, 'g', -1, 64))
 	out.WriteByte('\n')
 
-	lastSec := float64(m.lastDurationNanos.Load()) / float64(time.Second)
+	lastSec := float64(m.duration.lastNanos.Load()) / float64(time.Second)
 	writeMetricHead(out, metricRetentionSweeperLastDur, "Duration of the most recent retention sweeper pass in seconds.", "gauge")
 	out.WriteString(metricRetentionSweeperLastDur)
 	out.WriteByte(' ')
