@@ -5,15 +5,14 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "14a5a5050337c4289670b0b3807f73a6d35badd5",
-  "base_tree_sha": "ee962a547acdaaed97c8ec6e385ee99526368d55",
-  "diff_digest_sha256": "70680078d1279e668d1053042ec1f0f63200b463300000bda943740b6a86909f",
+  "base_sha": "35b55b405a6b0275501e60a81cbaf293ce868c13",
+  "base_tree_sha": "167f9a744ef4146e8b13389497b91f16dd452362",
+  "diff_digest_sha256": "522f1362499c922b6837baa8f593a8b124a8407fb829032c75c73798caf94c78",
   "checks": [
     "domain-exports",
     "file-budgets",
     "go-build",
     "go-vet",
-    "golangci-lint",
     "hygiene",
     "integration-compile",
     "revive",
@@ -140,7 +139,7 @@
     {
       "path": "internal/telemetryapi/service_dlq_tickets_test.go",
       "status": "A",
-      "sha256": "45b99c0f0358f8b51017754c188c2ae718b0f3ac23910cc7d7b08bb96ccd8338"
+      "sha256": "ea4f936f511b1bc38c0d41b085349c2f5687217b296a2ffd5b5a19822a1a7f93"
     },
     {
       "path": "internal/telemetryapi/service_logs_test.go",
