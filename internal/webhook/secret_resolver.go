@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 // ErrNoSecretRefs is returned when a webhook delivery or replay specifies no
@@ -66,4 +68,52 @@ func NewEntitySecretResolver(entities domain.EntityStore, resolver *auth.Resolve
 		}
 		return secrets, nil
 	}, nil
+}
+
+// EntityDispatcherConfig holds the inputs needed to wire an entity-backed
+// SubscriptionDispatcher and its auth.Resolver.
+type EntityDispatcherConfig struct {
+	Entities        *redisstore.EntityStore
+	Pin             redisstore.SlotClientProvider
+	WritePin        redisstore.Pin
+	Version         string
+	SecretFileRoot  string
+	MaxSecretBytes  int64
+	SecretBinding   string
+	DeliveryTimeout time.Duration
+}
+
+// NewEntitySubscriptionDispatcher wires an auth.Resolver, entity-backed secret
+// and destination resolvers, and a SubscriptionDispatcher with fail-closed cleanup.
+func NewEntitySubscriptionDispatcher(cfg EntityDispatcherConfig) (*SubscriptionDispatcher, *auth.Resolver, error) {
+	authResolver, err := auth.NewResolver(auth.ResolverConfig{
+		FileRoot:       cfg.SecretFileRoot,
+		MaxSecretBytes: cfg.MaxSecretBytes,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	resolver, err := NewEntitySecretResolver(cfg.Entities, authResolver, cfg.SecretBinding)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
+	destLookup, err := NewEntityDestinationLookup(cfg.Entities)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
+	dispatcher, err := NewSubscriptionDispatcher(
+		cfg.Version,
+		resolver,
+		cfg.Pin,
+		cfg.WritePin,
+		cfg.DeliveryTimeout,
+		WithDestinationLookup(destLookup),
+	)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
+	return dispatcher, authResolver, nil
 }

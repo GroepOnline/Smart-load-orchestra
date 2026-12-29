@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 )
 
 func TestReadIngestSecretsFromEnv(t *testing.T) {
@@ -58,13 +60,13 @@ func TestReadIngestSecretsFromEnv(t *testing.T) {
 }
 
 func TestExtractWebhookDetailLabels(t *testing.T) {
-	if got := extractWebhookDetailLabels(nil); got != nil {
+	if got := controlsvc.ExtractWebhookDetailLabels(nil); got != nil {
 		t.Fatalf("nil detail = %v, want nil", got)
 	}
-	if got := extractWebhookDetailLabels(map[string]any{"count": 3}); got != nil {
+	if got := controlsvc.ExtractWebhookDetailLabels(map[string]any{"count": 3}); got != nil {
 		t.Fatalf("non-string detail = %v, want nil", got)
 	}
-	got := extractWebhookDetailLabels(map[string]any{
+	got := controlsvc.ExtractWebhookDetailLabels(map[string]any{
 		"env":   "prod",
 		"count": 42,
 		"labels": map[string]any{
@@ -73,6 +75,6 @@ func TestExtractWebhookDetailLabels(t *testing.T) {
 		},
 	})
 	if len(got) != 2 || got["env"] != "prod" || got["tier"] != "critical" {
-		t.Fatalf("extractWebhookDetailLabels = %v, want env=prod tier=critical", got)
+		t.Fatalf("ExtractWebhookDetailLabels = %v, want env=prod tier=critical", got)
 	}
 }

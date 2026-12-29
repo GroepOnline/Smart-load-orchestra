@@ -10,6 +10,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
 // TriggerEventInput describes a verified inbound webhook or internal outbox
@@ -375,6 +376,66 @@ func extractStringLabels(data map[string]any) map[string]string {
 		if str, ok := v.(string); ok {
 			out[k] = str
 		}
+	}
+	return out
+}
+
+type webhookEventTriggerAdapter struct {
+	svc *Service
+}
+
+// NewWebhookEventTriggerEvaluator adapts a Control Plane Service to the
+// webhook.EventTriggerEvaluator port. Returns nil if svc is nil.
+func NewWebhookEventTriggerEvaluator(svc *Service) webhook.EventTriggerEvaluator {
+	if svc == nil {
+		return nil
+	}
+	return webhookEventTriggerAdapter{svc: svc}
+}
+
+func (a webhookEventTriggerAdapter) EvaluateWebhookEvent(ctx context.Context, eventID, canonicalType string, ev webhook.IngestEvent, tenantID string) (int, error) {
+	var extra []string
+	if ev.Type != "" && ev.Type != canonicalType {
+		extra = []string{ev.Type}
+	}
+	res, err := a.svc.EvaluateEventTriggers(ctx, TriggerEventInput{
+		EventID:         eventID,
+		Source:          domain.EventTriggerSourceWebhook,
+		TenantID:        tenantID,
+		EventType:       canonicalType,
+		AdditionalTypes: extra,
+		RawSource:       ev.Source,
+		Subject:         ev.Subject,
+		Label:           ev.Label,
+		Labels:          ExtractWebhookDetailLabels(ev.Detail),
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(res.AdmittedJobIDs), nil
+}
+
+// ExtractWebhookDetailLabels flattens top-level string fields and nested
+// detail["labels"] string fields from a verified inbound webhook event.
+func ExtractWebhookDetailLabels(detail map[string]any) map[string]string {
+	if len(detail) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(detail))
+	for k, v := range detail {
+		if s, ok := v.(string); ok {
+			out[k] = s
+		}
+	}
+	if nested, ok := detail["labels"].(map[string]any); ok {
+		for k, v := range nested {
+			if s, ok := v.(string); ok {
+				out[k] = s
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

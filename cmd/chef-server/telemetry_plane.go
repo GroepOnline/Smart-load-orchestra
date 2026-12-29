@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -30,15 +29,11 @@ type telemetryPlaneRuntime struct {
 }
 
 func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (http.Handler, io.Closer, error) {
-	rt, err := buildTelemetryPlaneRuntimeWithService(configPath, pin, denylist, replayOpts...)
+	rt, err := buildTelemetryPlaneRuntimeWithControl(configPath, pin, denylist, nil, replayOpts...)
 	if err != nil {
 		return nil, nil, err
 	}
 	return rt.handler, rt.closer, nil
-}
-
-func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (telemetryPlaneRuntime, error) {
-	return buildTelemetryPlaneRuntimeWithControl(configPath, pin, denylist, nil, replayOpts...)
 }
 
 func buildTelemetryPlaneRuntimeWithControl(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, controlSvc *controlsvc.Service, replayOpts ...dpopReplayOptions) (telemetryPlaneRuntime, error) {
@@ -106,11 +101,7 @@ func buildTelemetryPlaneRuntimeWithControl(configPath string, pin redisstore.Slo
 		_ = authResolver.Close()
 		return telemetryPlaneRuntime{}, err
 	}
-	var triggerEval webhook.EventTriggerEvaluator
-	if controlSvc != nil {
-		triggerEval = controlEventTriggerAdapter{svc: controlSvc}
-	}
-	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, entities, dispatcher, authResolver, triggerEval)
+	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, entities, dispatcher, authResolver, controlsvc.NewWebhookEventTriggerEvaluator(controlSvc))
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
 	}
@@ -139,85 +130,16 @@ func buildTelemetryWebhookDispatcher(
 	writePin redisstore.Pin,
 	cfg controlPlaneFile,
 ) (*webhook.SubscriptionDispatcher, *auth.Resolver, error) {
-	authResolver, err := auth.NewResolver(auth.ResolverConfig{
-		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
-		MaxSecretBytes: cfg.SecretMaxBytes,
+	return webhook.NewEntitySubscriptionDispatcher(webhook.EntityDispatcherConfig{
+		Entities:        entities,
+		Pin:             pin,
+		WritePin:        writePin,
+		Version:         version,
+		SecretFileRoot:  os.Getenv("CHEF_SECRET_FILE_ROOT"),
+		MaxSecretBytes:  cfg.SecretMaxBytes,
+		SecretBinding:   cfg.WebhookSecretBinding,
+		DeliveryTimeout: time.Duration(cfg.WebhookDeliveryTimeoutMS) * time.Millisecond,
 	})
-	if err != nil {
-		return nil, nil, err
-	}
-	resolver, err := webhook.NewEntitySecretResolver(entities, authResolver, cfg.WebhookSecretBinding)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	destLookup, err := webhook.NewEntityDestinationLookup(entities)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	dispatcher, err := webhook.NewSubscriptionDispatcher(
-		version,
-		resolver,
-		pin,
-		writePin,
-		time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond,
-		webhook.WithDestinationLookup(destLookup),
-	)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	return dispatcher, authResolver, nil
-}
-
-type controlEventTriggerAdapter struct {
-	svc *controlsvc.Service
-}
-
-func (a controlEventTriggerAdapter) EvaluateWebhookEvent(ctx context.Context, eventID, canonicalType string, ev webhook.IngestEvent, tenantID string) (int, error) {
-	var extra []string
-	if ev.Type != "" && ev.Type != canonicalType {
-		extra = []string{ev.Type}
-	}
-	res, err := a.svc.EvaluateEventTriggers(ctx, controlsvc.TriggerEventInput{
-		EventID:         eventID,
-		Source:          domain.EventTriggerSourceWebhook,
-		TenantID:        tenantID,
-		EventType:       canonicalType,
-		AdditionalTypes: extra,
-		RawSource:       ev.Source,
-		Subject:         ev.Subject,
-		Label:           ev.Label,
-		Labels:          extractWebhookDetailLabels(ev.Detail),
-	})
-	if err != nil {
-		return 0, err
-	}
-	return len(res.AdmittedJobIDs), nil
-}
-
-func extractWebhookDetailLabels(detail map[string]any) map[string]string {
-	if len(detail) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(detail))
-	for k, v := range detail {
-		if s, ok := v.(string); ok {
-			out[k] = s
-		}
-	}
-	if nested, ok := detail["labels"].(map[string]any); ok {
-		for k, v := range nested {
-			if s, ok := v.(string); ok {
-				out[k] = s
-			}
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher, authResolver io.Closer, triggerEval webhook.EventTriggerEvaluator) (http.Handler, io.Closer, error) {
