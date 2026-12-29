@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,15 +34,15 @@ type sloConformanceSuite struct {
 		ExpectedDepth int             `json:"expectedDepth"`
 	} `json:"actCases"`
 	DPoPProofCases []struct {
-		ID          string `json:"id"`
-		Scheme      string `json:"scheme"`
-		Method      string `json:"method"`
-		URL         string `json:"url"`
-		AccessToken string `json:"accessToken"`
-		ExpectedJKT string `json:"expectedJkt"`
-		Proof       string `json:"proof"`
-		Replay      bool   `json:"replay"`
-		ExpectValid bool   `json:"expectValid"`
+		ID            string   `json:"id"`
+		Scheme        string   `json:"scheme"`
+		Method        string   `json:"method"`
+		URL           string   `json:"url"`
+		AccessToken   string   `json:"accessToken"`
+		ExpectedJKT   string   `json:"expectedJkt"`
+		ProofSegments []string `json:"proofSegments"`
+		Replay        bool     `json:"replay"`
+		ExpectValid   bool     `json:"expectValid"`
 	} `json:"dpopProofCases"`
 }
 
@@ -127,9 +128,10 @@ func TestSharedDPoPAndDelegationConformanceVectors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewDPoPVerifier: %v", err)
 			}
+			proof := strings.Join(tc.ProofSegments, ".")
 			req := httptest.NewRequest(tc.Method, tc.URL, nil)
-			if tc.Proof != "" {
-				req.Header.Set("DPoP", tc.Proof)
+			if proof != "" {
+				req.Header.Set("DPoP", proof)
 			}
 			check := func() error {
 				if err := authgo.EnforceSchemeParity(tc.Scheme, tc.ExpectedJKT); err != nil {
@@ -138,7 +140,7 @@ func TestSharedDPoPAndDelegationConformanceVectors(t *testing.T) {
 				if tc.Scheme != authgo.AuthSchemeDPoP {
 					return nil
 				}
-				return verifier.VerifyProof(req, tc.Proof, tc.AccessToken, tc.ExpectedJKT)
+				return verifier.VerifyProof(req, proof, tc.AccessToken, tc.ExpectedJKT)
 			}
 			firstErr := check()
 			if tc.Replay {

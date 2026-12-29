@@ -109,57 +109,11 @@ func doTokenExchangeAttempt(
 	exReq TokenExchangeRequest,
 	dpopNonce string,
 ) (TokenExchangeResult, string, error) {
-	form := url.Values{
-		"grant_type":         {TokenExchangeGrantType},
-		"subject_token":      {exReq.SubjectToken},
-		"subject_token_type": {firstNonEmpty(strings.TrimSpace(exReq.SubjectTokenType), AccessTokenType)},
-	}
-	if exReq.ActorToken != "" {
-		form.Set("actor_token", exReq.ActorToken)
-		form.Set("actor_token_type", firstNonEmpty(strings.TrimSpace(exReq.ActorTokenType), AccessTokenType))
-	}
-	if resource := strings.TrimSpace(exReq.Resource); resource != "" {
-		form.Set("resource", resource)
-	}
-	if audience := strings.TrimSpace(exReq.Audience); audience != "" {
-		form.Set("audience", audience)
-	}
-	if scope := strings.TrimSpace(exReq.Scope); scope != "" {
-		form.Set("scope", scope)
-	}
-
+	form := buildTokenExchangeForm(exReq)
 	secrets := []string{exReq.SubjectToken, exReq.ActorToken, exReq.ClientSecret, exReq.ClientAssertion}
-	var authHeader string
-	method := strings.ToLower(strings.TrimSpace(exReq.AuthMethod))
-	if method == "" {
-		if exReq.ClientAssertion != "" {
-			method = "private_key_jwt"
-		} else {
-			method = "client_secret_basic"
-		}
-	}
-	switch method {
-	case "private_key_jwt":
-		if exReq.ClientAssertion == "" {
-			return TokenExchangeResult{}, "", errors.New("authgo: private_key_jwt requires client_assertion")
-		}
-		if exReq.ClientID != "" {
-			form.Set("client_id", exReq.ClientID)
-		}
-		form.Set("client_assertion_type", JWTBearerClientAssertionType)
-		form.Set("client_assertion", exReq.ClientAssertion)
-	case "client_secret_post":
-		form.Set("client_id", exReq.ClientID)
-		form.Set("client_secret", exReq.ClientSecret)
-	case "client_secret_basic":
-		if exReq.ClientID != "" || exReq.ClientSecret != "" {
-			rawCred := url.QueryEscape(exReq.ClientID) + ":" + url.QueryEscape(exReq.ClientSecret)
-			encoded := base64.StdEncoding.EncodeToString([]byte(rawCred))
-			authHeader = "Basic " + encoded
-			secrets = append(secrets, encoded, authHeader)
-		}
-	default:
-		return TokenExchangeResult{}, "", fmt.Errorf("authgo: unsupported client auth method %q", exReq.AuthMethod)
+	authHeader, secrets, err := applyClientAuth(exReq, form, secrets)
+	if err != nil {
+		return TokenExchangeResult{}, "", err
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, exReq.TokenURL, strings.NewReader(form.Encode()))
@@ -186,14 +140,77 @@ func doTokenExchangeAttempt(
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	return parseTokenExchangeResponse(resp, exReq.MaxBodyBytes, secrets)
+}
+
+func buildTokenExchangeForm(exReq TokenExchangeRequest) url.Values {
+	form := url.Values{
+		"grant_type":         {TokenExchangeGrantType},
+		"subject_token":      {exReq.SubjectToken},
+		"subject_token_type": {firstNonEmpty(strings.TrimSpace(exReq.SubjectTokenType), AccessTokenType)},
+	}
+	if exReq.ActorToken != "" {
+		form.Set("actor_token", exReq.ActorToken)
+		form.Set("actor_token_type", firstNonEmpty(strings.TrimSpace(exReq.ActorTokenType), AccessTokenType))
+	}
+	if resource := strings.TrimSpace(exReq.Resource); resource != "" {
+		form.Set("resource", resource)
+	}
+	if audience := strings.TrimSpace(exReq.Audience); audience != "" {
+		form.Set("audience", audience)
+	}
+	if scope := strings.TrimSpace(exReq.Scope); scope != "" {
+		form.Set("scope", scope)
+	}
+	return form
+}
+
+func applyClientAuth(exReq TokenExchangeRequest, form url.Values, secrets []string) (string, []string, error) {
+	method := strings.ToLower(strings.TrimSpace(exReq.AuthMethod))
+	if method == "" {
+		if exReq.ClientAssertion != "" {
+			method = "private_key_jwt"
+		} else {
+			method = "client_secret_basic"
+		}
+	}
+	switch method {
+	case "private_key_jwt":
+		if exReq.ClientAssertion == "" {
+			return "", secrets, errors.New("authgo: private_key_jwt requires client_assertion")
+		}
+		if exReq.ClientID != "" {
+			form.Set("client_id", exReq.ClientID)
+		}
+		form.Set("client_assertion_type", JWTBearerClientAssertionType)
+		form.Set("client_assertion", exReq.ClientAssertion)
+		return "", secrets, nil
+	case "client_secret_post":
+		form.Set("client_id", exReq.ClientID)
+		form.Set("client_secret", exReq.ClientSecret)
+		return "", secrets, nil
+	case "client_secret_basic":
+		if exReq.ClientID == "" && exReq.ClientSecret == "" {
+			return "", secrets, nil
+		}
+		rawCred := url.QueryEscape(exReq.ClientID) + ":" + url.QueryEscape(exReq.ClientSecret)
+		encoded := base64.StdEncoding.EncodeToString([]byte(rawCred))
+		authHeader := "Basic " + encoded
+		return authHeader, append(secrets, encoded, authHeader), nil
+	default:
+		return "", secrets, fmt.Errorf("authgo: unsupported client auth method %q", exReq.AuthMethod)
+	}
+}
+
+func parseTokenExchangeResponse(resp *http.Response, maxBodyBytes int64, secrets []string) (TokenExchangeResult, string, error) {
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return TokenExchangeResult{}, "", fmt.Errorf("authgo: token endpoint attempted redirect (HTTP %d)", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, exReq.MaxBodyBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if err != nil {
 		return TokenExchangeResult{}, "", fmt.Errorf("authgo: read token exchange response: %s", redactSecrets(err.Error(), secrets...))
 	}
-	if int64(len(raw)) > exReq.MaxBodyBytes {
+	if int64(len(raw)) > maxBodyBytes {
 		return TokenExchangeResult{}, "", errors.New("authgo: token exchange response exceeds byte limit")
 	}
 
@@ -203,17 +220,7 @@ func doTokenExchangeAttempt(
 	secrets = append(secrets, tok)
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if decodeErr == nil {
-			if resp.StatusCode == http.StatusBadRequest && parsed.Error == "use_dpop_nonce" {
-				if nextNonce := strings.TrimSpace(resp.Header.Get("DPoP-Nonce")); nextNonce != "" {
-					return TokenExchangeResult{}, nextNonce, errors.New("authgo: token endpoint requested DPoP-Nonce")
-				}
-			}
-			if parsed.Error != "" {
-				return TokenExchangeResult{}, "", fmt.Errorf("authgo: token exchange returned HTTP %d (%s)", resp.StatusCode, redactSecrets(parsed.Error, secrets...))
-			}
-		}
-		return TokenExchangeResult{}, "", fmt.Errorf("authgo: token exchange returned HTTP %d", resp.StatusCode)
+		return handleTokenExchangeError(resp, parsed, decodeErr, secrets)
 	}
 	if decodeErr != nil {
 		return TokenExchangeResult{}, "", errors.New("authgo: malformed token exchange response")
@@ -232,6 +239,20 @@ func doTokenExchangeAttempt(
 		ExpiresIn:       expiresIn,
 		Scope:           strings.TrimSpace(parsed.Scope),
 	}, "", nil
+}
+
+func handleTokenExchangeError(resp *http.Response, parsed tokenExchangeRespBody, decodeErr error, secrets []string) (TokenExchangeResult, string, error) {
+	if decodeErr == nil {
+		if resp.StatusCode == http.StatusBadRequest && parsed.Error == "use_dpop_nonce" {
+			if nextNonce := strings.TrimSpace(resp.Header.Get("DPoP-Nonce")); nextNonce != "" {
+				return TokenExchangeResult{}, nextNonce, errors.New("authgo: token endpoint requested DPoP-Nonce")
+			}
+		}
+		if parsed.Error != "" {
+			return TokenExchangeResult{}, "", fmt.Errorf("authgo: token exchange returned HTTP %d (%s)", resp.StatusCode, redactSecrets(parsed.Error, secrets...))
+		}
+	}
+	return TokenExchangeResult{}, "", fmt.Errorf("authgo: token exchange returned HTTP %d", resp.StatusCode)
 }
 
 func parseOptionalExpiresIn(raw json.RawMessage) (time.Duration, error) {
