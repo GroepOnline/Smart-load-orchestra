@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "621f2429b4abc602cad863b26c973b4d86fab504",
-  "base_tree_sha": "1b2997f474bc6d746b80691493da0d5a1c9aafb7",
-  "diff_digest_sha256": "29f88c7f9565a4e9dcf424b427aa5a50926e5139ac37ae71bc42529e3cb3d751",
+  "base_sha": "cc3803eb59be4dc3f13345d3fe696062775a803d",
+  "base_tree_sha": "7f12ea2969f261a865cdfb51e917eae2ea6f6bd8",
+  "diff_digest_sha256": "d08e961675549e88b22884bd16c8bcf21740aefbeaf040ea8f56c9230ea412f6",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,7 @@
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "0d2dd9df3e3ee584539ffe8f6ee7fbb2e620f47277b9f9afa664872cf4c44590"
+      "sha256": "b668e25aedfd4568dc455f6d40c0905323caae84ee20134c83e905d13c8b2439"
     },
     {
       "path": "go.mod",
