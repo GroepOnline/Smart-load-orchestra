@@ -1803,13 +1803,7 @@ func (m *memStore) WakeSchedulesForJob(_ context.Context, jobID string) (int, er
 		}
 		if !sched.Paused && sched.OverlapPolicy == domain.OverlapBufferOne && sched.BufferedScheduledAt != nil {
 			if len(sched.LastRunJobIDs) > 0 {
-				matched := false
-				for _, id := range sched.LastRunJobIDs {
-					if id == jobID {
-						matched = true
-						break
-					}
-				}
+				matched := slices.Contains(sched.LastRunJobIDs, jobID)
 				if !matched {
 					continue
 				}

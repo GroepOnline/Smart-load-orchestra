@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -170,8 +171,8 @@ func (s *Service) admitWorkflowOrJob(
 func (s *Service) rollbackAdmittedWorkflowJobs(ctx context.Context, baseIdemKey, tenantID string, admittedIDs []string) error {
 	rollbackCtx := context.WithoutCancel(ctx)
 	var errs []error
-	for i := len(admittedIDs) - 1; i >= 0; i-- {
-		jobID := admittedIDs[i]
+	for _, jobID := range slices.Backward(admittedIDs) {
+
 		if _, _, err := s.CancelJob(rollbackCtx, MutateOptions{
 			IdempotencyKey: fmt.Sprintf("%s:rollback:%s", baseIdemKey, jobID),
 			TenantID:       tenantID,

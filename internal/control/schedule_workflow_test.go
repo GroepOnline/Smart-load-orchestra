@@ -417,7 +417,7 @@ func TestCancelActiveScheduleJobsReportsPartialCancellation(t *testing.T) {
 	}
 	activeJobs := []domain.Job{
 		first,
-		{Envelope: domain.Envelope{ID: "job_01J00000000000000000000999"}, TenantID: sched.JobTemplate.TenantID},
+		{ID: "job_01J00000000000000000000999", TenantID: sched.JobTemplate.TenantID},
 		third,
 	}
 	cancelled, err := h.svc.cancelActiveScheduleJobs(ctx, sched, activeJobs, "sched:partial:cancel")

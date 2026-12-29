@@ -103,7 +103,7 @@ func TestWorkflowTemplateDiamondAndTopologicalOrder(t *testing.T) {
 func TestWorkflowTemplateValidationRejections(t *testing.T) {
 	tooManyDeps := make([]WorkflowStepDependency, 0, MaxJobDependencies+1)
 	steps := make([]WorkflowStepTemplate, 0, MaxJobDependencies+2)
-	for i := 0; i < MaxJobDependencies+1; i++ {
+	for i := range MaxJobDependencies + 1 {
 		id := fmt.Sprintf("u%02d", i)
 		steps = append(steps, validTestStep(id, "tenant-a"))
 		tooManyDeps = append(tooManyDeps, WorkflowStepDependency{StepID: id})
@@ -147,13 +147,11 @@ func TestWorkflowTemplateValidationRejections(t *testing.T) {
 func TestScheduleWorkflowXORAndImpactValidation(t *testing.T) {
 	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	base := Schedule{
-		Envelope: Envelope{
-			ID:            "sch_01J00000000000000000000001",
-			SchemaVersion: "1.0",
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:             "sch_01J00000000000000000000001",
+		SchemaVersion:  "1.0",
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 		Name:           "wf-sched",
 		CronExpression: "0 * * * *",
 		Timezone:       "UTC",
@@ -194,19 +192,17 @@ func TestScheduleWorkflowXORAndImpactValidation(t *testing.T) {
 func TestEventTriggerValidation(t *testing.T) {
 	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	valid := EventTrigger{
-		Envelope: Envelope{
-			ID:            "trg_01J00000000000000000000001",
-			SchemaVersion: "1.0",
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Name:        "on-alert",
-		TenantID:    "tenant-a",
-		Enabled:     true,
-		EventSource: EventTriggerSourceWebhook,
-		EventTypes:  []string{"spoor.alert.fired"},
-		JobTemplate: validTestStep("a", "tenant-a").JobTemplate(),
+		ID:            "trg_01J00000000000000000000001",
+		SchemaVersion: "1.0",
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Name:          "on-alert",
+		TenantID:      "tenant-a",
+		Enabled:       true,
+		EventSource:   EventTriggerSourceWebhook,
+		EventTypes:    []string{"spoor.alert.fired"},
+		JobTemplate:   validTestStep("a", "tenant-a").JobTemplate(),
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid event trigger failed: %v", err)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/redis/go-redis/v9"
 
@@ -188,12 +189,7 @@ func scheduleWaitingOnDifferentJob(sched domain.Schedule, wokeJobID string) bool
 		return false
 	}
 	if len(sched.LastRunJobIDs) > 0 {
-		for _, id := range sched.LastRunJobIDs {
-			if id == wokeJobID {
-				return false
-			}
-		}
-		return true
+		return !slices.Contains(sched.LastRunJobIDs, wokeJobID)
 	}
 	return sched.LastJobID != nil && *sched.LastJobID != "" && *sched.LastJobID != wokeJobID
 }

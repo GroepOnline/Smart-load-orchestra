@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -340,10 +341,8 @@ func eventTriggerMatchesType(patterns []string, input TriggerEventInput) bool {
 				}
 			}
 		}
-		for _, c := range candidates {
-			if p == c {
-				return true
-			}
+		if slices.Contains(candidates, p) {
+			return true
 		}
 	}
 	return false
