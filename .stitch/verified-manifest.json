@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "866b232bfc8cc374d210b5c91baa9b346ff37b44",
-  "base_tree_sha": "ec7e09d460e16c8597f55c7238a6944609a3d71d",
-  "diff_digest_sha256": "6976b041b7543b45f46c955161f22f296df0a692c3267aa638ac5a81f9bf2632",
+  "base_sha": "7befa3167758bda359d9e17dd074092bbfbbb0cf",
+  "base_tree_sha": "597419c5b68807e9bc37a8d6cdeecbd23dc10e25",
+  "diff_digest_sha256": "bedbaffd592b393a208bb7c3ff16b6561eef80eb7a67e3d103899346c89dc9e7",
   "checks": [
     "verify-gate"
   ],
@@ -30,7 +30,7 @@
     {
       "path": "cmd/chef-server/background_workers.go",
       "status": "M",
-      "sha256": "e51c24e046d8cb52efda0d0d2ebf326025b00cef5d4755e2e6d3425bd5172ce9"
+      "sha256": "1858fb5a22508b07ecf05b391cbb46520d974d5331f1bb136b515c1996e7e953"
     },
     {
       "path": "cmd/chef-server/control_plane_test.go",
@@ -40,12 +40,12 @@
     {
       "path": "cmd/chef-server/plane_builders.go",
       "status": "M",
-      "sha256": "0baace1967b9e4ad154ab9f2f2c695f3917f1af3328fd4661ac88150f4daf911"
+      "sha256": "0a330388bf1edaec9f29fb0878ea5ac558e69a7020a9814986b641c148fc51b8"
     },
     {
       "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
-      "sha256": "4259aad58592f3eb25192167029c41abeb9aedd7bc4eac9ebdcd271a77ebdd77"
+      "sha256": "6ab5560d17f826e3ebfba282e1aa7ed1fec6000d372e895329f39bf069cccb51"
     },
     {
       "path": "cmd/chef-server/telemetry_plane_test.go",
@@ -100,7 +100,7 @@
     {
       "path": "internal/control/job_batch.go",
       "status": "A",
-      "sha256": "c5cb05a35e8b5b41adff9b48762ea43ad977a7e1399e719fdfcceb36362d1e62"
+      "sha256": "b2c81cbbfa674762089bea3ea02523e7ea7dfd962be58146d894ba3f151926e2"
     },
     {
       "path": "internal/control/job_dependencies_memstore_test.go",
@@ -200,7 +200,7 @@
     {
       "path": "internal/nodeapi/fake_control_redis_test.go",
       "status": "M",
-      "sha256": "84743dd696e16b1bd25920f9948ee896e9ee1384f135aa9cfa4bd69382c081a3"
+      "sha256": "19daae0d480ad6909c15a8b56df0ce54d4efbf9386155d31099e3e78cf0e3c9b"
     },
     {
       "path": "internal/nodeapi/job_batch_fake_test.go",
@@ -210,12 +210,12 @@
     {
       "path": "internal/redisstore/control_fake_test.go",
       "status": "M",
-      "sha256": "5d6e6aaf7c3bd516edac815bbfb2292c0da03d15218fa15149373139d2a7d7c3"
+      "sha256": "02ac3e8301efe34f032e6afda19d9d8c76738267365ebb58be0872780836e165"
     },
     {
       "path": "internal/redisstore/control_lua.go",
       "status": "M",
-      "sha256": "98e3bf4ef5d44f86638f465a97d53c49b5851e47bc4f3b96750220c5a9fd4807"
+      "sha256": "1ccb57c91af7bbf28f36b1a9e954cf6ac1c4b461cf2ef07869c66d295634d758"
     },
     {
       "path": "internal/redisstore/control_lua_batch.go",
@@ -225,7 +225,7 @@
     {
       "path": "internal/redisstore/control_lua_lint_test.go",
       "status": "M",
-      "sha256": "de44c5d48c410be2c3ff2ee29b6d1f8fa43f4bbd12e72c26cd01195218b14dbf"
+      "sha256": "0a2c9acf1cb10b1afa71356fd0423b9efb22727e70b38add6afa33a5b379f844"
     },
     {
       "path": "internal/redisstore/entity_job_batch.go",
