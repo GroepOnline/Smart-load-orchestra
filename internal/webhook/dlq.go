@@ -268,6 +268,35 @@ func (q *redisDeadLetterQueue) ListPage(ctx context.Context, cursor *DeadLetterC
 	return q.listIndexedPage(ctx, c, cursor, limit, int(totalDepth))
 }
 
+func (q *redisDeadLetterQueue) ensureIndexReady(ctx context.Context) error {
+	c, err := q.client(ctx)
+	if err != nil {
+		return err
+	}
+	totalDepth, err := c.HLen(ctx, q.key).Result()
+	if err != nil {
+		return err
+	}
+	if totalDepth == 0 {
+		return nil
+	}
+	ready, err := c.Exists(ctx, q.readyKey).Result()
+	if err != nil {
+		return err
+	}
+	if ready != 0 {
+		return nil
+	}
+	entries, err := q.List(ctx)
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	return q.backfillIndex(ctx, entries)
+}
+
 func (q *redisDeadLetterQueue) backfillIndex(ctx context.Context, entries []DeadLetter) error {
 	keys := []string{q.key, q.idxKey, q.readyKey}
 	chunkSize := 256

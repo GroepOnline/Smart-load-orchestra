@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func (p *fakeSlotProvider) evictDLQBounds(hashKey, idxKey, readyKey string, maxEntries int64, cutoffTS string, limit int64) int64 {
+func (p *fakeSlotProvider) evictDLQBounds(hashKey, idxKey, readyKey string, maxEntries int64, cutoffTS string, limit int64, excludeMember string) int64 {
 	var evicted int64
 	z := p.ensureZSet(idxKey)
 	h := p.hashes[hashKey]
@@ -47,13 +47,20 @@ func (p *fakeSlotProvider) evictDLQBounds(hashKey, idxKey, readyKey string, maxE
 				members = append(members, m)
 			}
 			slices.Sort(members)
-			for i := int64(0); i < excess && int(i) < len(members); i++ {
-				m := members[i]
+			toEvict := excess
+			for _, m := range members {
+				if toEvict <= 0 {
+					break
+				}
+				if excludeMember != "" && m == excludeMember {
+					continue
+				}
 				delete(z, m)
 				if _, id, ok := strings.Cut(m, "|"); ok && id != "" {
 					delete(h, id)
 				}
 				evicted++
+				toEvict--
 			}
 		}
 	}
@@ -205,5 +212,77 @@ func TestDLQRetentionConfigValidate(t *testing.T) {
 	}
 	if err := (DLQRetentionConfig{MaxAge: time.Minute, MaxEntries: 10}).Validate(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRedisDeadLetterQueuePutPreservesJustStoredOldestEntry(t *testing.T) {
+	ctx := context.Background()
+	slots := &fakeSlotProvider{}
+	base := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	dlq, err := NewRedisDeadLetterQueue(
+		slots,
+		"sub_preserve_new",
+		testDLQWritePin,
+		WithDLQQueueRetention(DLQRetentionConfig{MaxEntries: 2}),
+		WithDLQQueueClock(func() time.Time { return base.Add(10 * time.Second) }),
+	)
+	if err != nil {
+		t.Fatalf("NewRedisDeadLetterQueue: %v", err)
+	}
+
+	for _, entry := range []DeadLetter{
+		{ID: "del_b", FirstFailedAt: base.Add(2 * time.Second), LastFailedAt: base.Add(2 * time.Second)},
+		{ID: "del_c", FirstFailedAt: base.Add(3 * time.Second), LastFailedAt: base.Add(3 * time.Second)},
+		// Older timestamp than existing entries: must NOT evict itself under MaxEntries=2.
+		{ID: "del_a", FirstFailedAt: base.Add(1 * time.Second), LastFailedAt: base.Add(1 * time.Second)},
+	} {
+		if err := dlq.Put(ctx, entry); err != nil {
+			t.Fatalf("Put(%s): %v", entry.ID, err)
+		}
+	}
+
+	items, err := dlq.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(items) != 2 || items[0].ID != "del_a" || items[1].ID != "del_c" {
+		t.Fatalf("remaining items = %+v, want [del_a, del_c]", items)
+	}
+}
+
+func TestReapDeadLetterQueueBackfillsLegacyUnindexedHash(t *testing.T) {
+	ctx := context.Background()
+	slots := &fakeSlotProvider{}
+	base := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	// Populate legacy hash directly without :idx or :idx:ready.
+	key := "{dlq:sub_legacy}"
+	slots.hashes = map[string]map[string]string{key: {}}
+	oldRaw := `{"ID":"del_old","FirstFailedAt":"2026-12-29T12:00:00Z","LastFailedAt":"2026-12-29T12:00:00Z"}`
+	newRaw := `{"ID":"del_new","FirstFailedAt":"2026-12-29T12:11:00Z","LastFailedAt":"2026-12-29T12:11:00Z"}`
+	slots.hashes[key]["del_old"] = oldRaw
+	slots.hashes[key]["del_new"] = newRaw
+
+	evicted, err := ReapDeadLetterQueue(
+		ctx,
+		slots,
+		"sub_legacy",
+		testDLQWritePin,
+		DLQRetentionConfig{MaxAge: 10 * time.Minute, MaxEntries: 10},
+		base.Add(12*time.Minute),
+		10,
+	)
+	if err != nil {
+		t.Fatalf("ReapDeadLetterQueue(legacy): %v", err)
+	}
+	if evicted != 1 {
+		t.Fatalf("evicted = %d, want 1", evicted)
+	}
+	if _, exists := slots.hashes[key]["del_old"]; exists {
+		t.Fatal("expected expired legacy entry del_old to be evicted")
+	}
+	if _, exists := slots.hashes[key]["del_new"]; !exists {
+		t.Fatal("expected fresh legacy entry del_new to be retained")
 	}
 }

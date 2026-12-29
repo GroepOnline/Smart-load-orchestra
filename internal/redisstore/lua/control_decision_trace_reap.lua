@@ -50,6 +50,7 @@ end
 
 local total = redis.call('ZCARD', KEYS[1])
 local reaped = 0
+local excess_candidates = {}
 
 for i = 1, n do
   local id = ARGV[4 + i]
@@ -73,8 +74,7 @@ for i = 1, n do
     local protected = min_retention_ms > 0 and (created_ms == nil or age_ms < min_retention_ms)
     if not protected then
       local expired = max_age_ms > 0 and created_ms ~= nil and age_ms > max_age_ms
-      local excess = max_entries > 0 and total > max_entries
-      if expired or excess then
+      if expired then
         redis.call('DEL', KEYS[k + 1])
         redis.call('DEL', KEYS[k + 2])
         local rem_idx = redis.call('ZREM', KEYS[1], id)
@@ -82,7 +82,35 @@ for i = 1, n do
         if rem_idx > 0 and total > 0 then
           total = total - 1
         end
+      elseif max_entries > 0 then
+        excess_candidates[#excess_candidates + 1] = {
+          k = k,
+          id = id,
+          created_ms = created_ms or 0,
+        }
       end
+    end
+  end
+end
+
+if max_entries > 0 and total > max_entries and #excess_candidates > 0 then
+  table.sort(excess_candidates, function(a, b)
+    if a.created_ms ~= b.created_ms then
+      return a.created_ms < b.created_ms
+    end
+    return a.id < b.id
+  end)
+  for i = 1, #excess_candidates do
+    if total <= max_entries then
+      break
+    end
+    local c = excess_candidates[i]
+    redis.call('DEL', KEYS[c.k + 1])
+    redis.call('DEL', KEYS[c.k + 2])
+    local rem_idx = redis.call('ZREM', KEYS[1], c.id)
+    reaped = reaped + 1
+    if rem_idx > 0 and total > 0 then
+      total = total - 1
     end
   end
 end

@@ -66,7 +66,8 @@ end
 
 local reaped = 0
 local max_pruned_seq = 0
-local max_pruned_id = ''
+local max_pruned_seq_id = ''
+local max_legacy_id = ''
 
 for i = 1, n do
   local id = ARGV[3 + i]
@@ -98,11 +99,13 @@ for i = 1, n do
       if total > 0 then
         total = total - 1
       end
-      if arrival_score ~= nil and arrival_score > max_pruned_seq then
-        max_pruned_seq = arrival_score
-      end
-      if max_pruned_id == '' or id > max_pruned_id then
-        max_pruned_id = id
+      if arrival_score ~= nil then
+        if arrival_score > max_pruned_seq then
+          max_pruned_seq = arrival_score
+          max_pruned_seq_id = id
+        end
+      elseif max_legacy_id == '' or id > max_legacy_id then
+        max_legacy_id = id
       end
     end
   end
@@ -116,11 +119,24 @@ if floor_id == false then
 end
 
 if reaped > 0 then
+  local first_retained = redis.call('ZRANGE', KEYS[1], 0, 0)
+  local min_retained_id = ''
+  if #first_retained > 0 then
+    min_retained_id = first_retained[1]
+  end
+
+  local candidate_id = ''
   if max_pruned_seq > floor_seq then
     floor_seq = max_pruned_seq
+    candidate_id = max_pruned_seq_id
+  elseif max_pruned_seq == 0 and max_legacy_id ~= '' then
+    candidate_id = max_legacy_id
   end
-  if max_pruned_id ~= '' and (floor_id == '' or max_pruned_id > floor_id) then
-    floor_id = max_pruned_id
+
+  if candidate_id ~= '' and (floor_id == '' or candidate_id > floor_id) then
+    if min_retained_id == '' or candidate_id < min_retained_id then
+      floor_id = candidate_id
+    end
   end
   redis.call('HSET', KEYS[3],
     'retention_floor_seq', string.format('%.0f', floor_seq),

@@ -151,16 +151,11 @@ func ReapDeadLetterQueue(
 	if !cfg.enabled() {
 		return 0, nil
 	}
-	key, err := redisstore.DeadLetterKey(subID)
+	q, err := newRedisDeadLetterQueue(slots, subID, writePin)
 	if err != nil {
 		return 0, err
 	}
-	idxKey, err := redisstore.DeadLetterIndexKey(subID)
-	if err != nil {
-		return 0, err
-	}
-	readyKey, err := redisstore.DeadLetterIndexReadyKey(subID)
-	if err != nil {
+	if err := q.ensureIndexReady(ctx); err != nil {
 		return 0, err
 	}
 	if now.IsZero() {
@@ -169,7 +164,7 @@ func ReapDeadLetterQueue(
 	reply, err := slots.Run(
 		ctx,
 		redisstore.ControlWebhookDLQReap,
-		[]string{key, idxKey, readyKey},
+		[]string{q.key, q.idxKey, q.readyKey},
 		[]any{cfg.MaxEntries, cfg.cutoffTimestamp(now), limit},
 		writePin,
 	)

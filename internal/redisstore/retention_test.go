@@ -336,3 +336,80 @@ func TestEventRetentionFloorAndLatestEventIDEdgeCases(t *testing.T) {
 		t.Fatalf("negative updated_ms err = %v, want ErrBadInput", err)
 	}
 }
+
+func TestReapDecisionTracesCountCapPrunesOldestFirst(t *testing.T) {
+	ctx := context.Background()
+	env := newControlTestEnv(t, 1)
+
+	// Older trace has a lexicographically larger ID than newer trace.
+	rawOld, _ := json.Marshal(map[string]any{"id": "trc_0000000000000000000000000z"})
+	if err := env.entities.Create(ctx, domain.KindDecisionTrace, rawOld); err != nil {
+		t.Fatalf("Create(old): %v", err)
+	}
+
+	env.clock.Advance(100 * time.Second)
+	rawNew, _ := json.Marshal(map[string]any{"id": "trc_0000000000000000000000000a"})
+	if err := env.entities.Create(ctx, domain.KindDecisionTrace, rawNew); err != nil {
+		t.Fatalf("Create(new): %v", err)
+	}
+
+	// Both traces are past MinRetention (60s) and within MaxAge (1h); MaxEntries=1 must prune trc_...z (oldest).
+	env.clock.Advance(100 * time.Second)
+	reaped, _, err := env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{
+		MaxAge:       time.Hour,
+		MaxEntries:   1,
+		MinRetention: time.Minute,
+	}, "", 10)
+	if err != nil {
+		t.Fatalf("ReapDecisionTraces: %v", err)
+	}
+	if reaped != 1 {
+		t.Fatalf("reaped = %d, want 1", reaped)
+	}
+	if _, _, err := env.entities.Load(ctx, domain.KindDecisionTrace, "trc_0000000000000000000000000z"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected oldest trace trc_...z to be pruned, got err=%v", err)
+	}
+	if _, _, err := env.entities.Load(ctx, domain.KindDecisionTrace, "trc_0000000000000000000000000a"); err != nil {
+		t.Fatalf("expected newer trace trc_...a to be retained, got err=%v", err)
+	}
+}
+
+func TestReapEventsNonMonotonicIDsGuardFloorIDAndPairWithSeq(t *testing.T) {
+	ctx := context.Background()
+	env := newControlTestEnv(t, 1)
+
+	// Arrival order: evt_...9 (seq 1), evt_...2 (seq 2), evt_...5 (seq 3).
+	ids := []string{
+		"evt_00000000000000000000000009",
+		"evt_00000000000000000000000002",
+		"evt_00000000000000000000000005",
+	}
+	for i, id := range ids {
+		if i > 0 {
+			env.clock.Advance(time.Second)
+		}
+		raw, _ := json.Marshal(map[string]any{"id": id, "type": "job.started"})
+		if err := env.entities.Create(ctx, domain.KindEvent, raw); err != nil {
+			t.Fatalf("Create(%s): %v", id, err)
+		}
+	}
+
+	// Reaping evt_...9 (seq 1) while evt_...2 is still retained must NOT advance floor_id past evt_...2.
+	env.clock.Advance(10 * time.Second)
+	res1, err := env.entities.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Hour, MaxEntries: 2}, 10)
+	if err != nil {
+		t.Fatalf("ReapEvents(1): %v", err)
+	}
+	if res1.Reaped != 1 || res1.FloorSeq != 1 || res1.FloorID != "" {
+		t.Fatalf("res1 = %+v, want Reaped=1 FloorSeq=1 FloorID=\"\"", res1)
+	}
+
+	// Reaping evt_...2 (seq 2) leaves only evt_...5; floor_id pairs with seq 2 (evt_...2 < evt_...5).
+	res2, err := env.entities.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Hour, MaxEntries: 1}, 10)
+	if err != nil {
+		t.Fatalf("ReapEvents(2): %v", err)
+	}
+	if res2.Reaped != 1 || res2.FloorSeq != 2 || res2.FloorID != "evt_00000000000000000000000002" {
+		t.Fatalf("res2 = %+v, want Reaped=1 FloorSeq=2 FloorID=evt_00000000000000000000000002", res2)
+	}
+}

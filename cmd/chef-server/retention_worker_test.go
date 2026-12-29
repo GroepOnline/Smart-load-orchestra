@@ -15,6 +15,8 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
+	"github.com/redis/go-redis/v9"
 )
 
 func TestControlPlaneRetentionConfigValidation(t *testing.T) {
@@ -168,4 +170,106 @@ func TestStartRetentionMaintenanceRunsAndDrainsCleanly(t *testing.T) {
 	if !strings.Contains(logBuf.String(), "retention sweeper pass completed") {
 		t.Fatalf("expected structured retention log, got %q", logBuf.String())
 	}
+}
+
+type dlqWorkerTestReaper struct {
+	fakeRetentionReaper
+	raws []json.RawMessage
+	next string
+}
+
+func (r *dlqWorkerTestReaper) Scan(_ context.Context, _ domain.EntityKind, _ string, _ int) ([]json.RawMessage, string, error) {
+	return r.raws, r.next, nil
+}
+
+type dlqWorkerTestSlots struct {
+	redisstore.SlotClientProvider
+	runFn func(ctx context.Context, script *redisstore.Script, keys []string, args []any, pin redisstore.Pin) (any, error)
+}
+
+func (s *dlqWorkerTestSlots) Cmdable(_ context.Context, _ string) (redis.Cmdable, error) {
+	return &dlqWorkerTestCmdable{}, nil
+}
+
+func (s *dlqWorkerTestSlots) Run(ctx context.Context, script *redisstore.Script, keys []string, args []any, pin redisstore.Pin) (any, error) {
+	return s.runFn(ctx, script, keys, args, pin)
+}
+
+type dlqWorkerTestCmdable struct {
+	redis.Cmdable
+}
+
+func (c *dlqWorkerTestCmdable) HLen(_ context.Context, _ string) *redis.IntCmd {
+	return redis.NewIntResult(0, nil)
+}
+
+func TestRetentionWorkerDLQRetryOnErrorAndShutdownCancellation(t *testing.T) {
+	t.Run("failed destination keeps dlqCursor for retry", func(t *testing.T) {
+		reaper := &dlqWorkerTestReaper{
+			raws: []json.RawMessage{json.RawMessage(`{"id":"sub_fail"}`)},
+			next: "sub_next",
+		}
+		slots := &dlqWorkerTestSlots{
+			runFn: func(_ context.Context, _ *redisstore.Script, _ []string, _ []any, _ redisstore.Pin) (any, error) {
+				return nil, context.DeadlineExceeded
+			},
+		}
+		state := &retentionSweeperState{
+			reaper:   reaper,
+			slots:    slots,
+			writePin: redisstore.Pin{Local: 1, Timeout: time.Second},
+			cfg: retentionWorkerConfig{
+				batchSize:  10,
+				webhookDLQ: webhook.DLQRetentionConfig{MaxAge: time.Hour, MaxEntries: 10},
+			},
+			metrics:   observability.NewRetentionMetrics(),
+			dlqCursor: "sub_start",
+		}
+		if _, hadErr := state.runWebhookDLQPass(context.Background()); !hadErr {
+			t.Fatal("expected hadErr=true when destination reap fails")
+		}
+		if state.dlqCursor != "sub_start" {
+			t.Fatalf("dlqCursor = %q, want %q preserved for retry", state.dlqCursor, "sub_start")
+		}
+	})
+
+	t.Run("shutdown cancellation preserves partial eviction count and does not mark pass failed", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		reaper := &dlqWorkerTestReaper{
+			raws: []json.RawMessage{
+				json.RawMessage(`{"id":"sub_1"}`),
+				json.RawMessage(`{"id":"sub_2"}`),
+			},
+			next: "sub_next",
+		}
+		slots := &dlqWorkerTestSlots{
+			runFn: func(_ context.Context, _ *redisstore.Script, _ []string, _ []any, _ redisstore.Pin) (any, error) {
+				cancel()
+				return int64(4), nil
+			},
+		}
+		metrics := observability.NewRetentionMetrics()
+		state := &retentionSweeperState{
+			reaper:   reaper,
+			slots:    slots,
+			writePin: redisstore.Pin{Local: 1, Timeout: time.Second},
+			cfg: retentionWorkerConfig{
+				batchSize:  10,
+				webhookDLQ: webhook.DLQRetentionConfig{MaxAge: time.Hour, MaxEntries: 10},
+			},
+			metrics: metrics,
+		}
+		evicted, hadErr := state.runWebhookDLQPass(ctx)
+		if hadErr {
+			t.Fatal("expected hadErr=false on graceful context cancellation")
+		}
+		if evicted != 4 {
+			t.Fatalf("evicted = %d, want 4", evicted)
+		}
+		var prom strings.Builder
+		metrics.WritePrometheus(context.Background(), &prom)
+		if !strings.Contains(prom.String(), `chef_orchestrator_retention_webhook_dlq_evicted_total{source="sweeper"} 4`) {
+			t.Fatalf("expected partial eviction count recorded in metrics, got:\n%s", prom.String())
+		}
+	})
 }

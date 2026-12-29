@@ -144,7 +144,10 @@ func (s *retentionSweeperState) runPass(ctx context.Context) {
 func (s *retentionSweeperState) runEventsPass(ctx context.Context) (redisstore.EventReapResult, bool) {
 	eventRes, err := s.reaper.ReapEvents(ctx, s.cfg.events, s.cfg.batchSize)
 	if err != nil {
-		if ctx.Err() == nil && s.logger != nil {
+		if ctx.Err() != nil {
+			return redisstore.EventReapResult{}, false
+		}
+		if s.logger != nil {
 			s.logger.Warn("retention event reap pass failed", "error", err)
 		}
 		return redisstore.EventReapResult{}, true
@@ -159,7 +162,10 @@ func (s *retentionSweeperState) runDecisionTracesPass(ctx context.Context) (int6
 	}
 	pruned, nextTrace, err := s.reaper.ReapDecisionTraces(ctx, s.cfg.decisionTrace, s.traceCursor, s.cfg.batchSize)
 	if err != nil {
-		if ctx.Err() == nil && s.logger != nil {
+		if ctx.Err() != nil {
+			return 0, false
+		}
+		if s.logger != nil {
 			s.logger.Warn("retention decision trace reap pass failed", "error", err)
 		}
 		return 0, true
@@ -174,13 +180,18 @@ func (s *retentionSweeperState) runWebhookDLQPass(ctx context.Context) (int64, b
 		return 0, false
 	}
 	evicted, err := s.reapIdleWebhookDLQs(ctx)
+	if evicted > 0 {
+		s.metrics.RecordDLQEvicted("sweeper", evicted)
+	}
 	if err != nil {
-		if ctx.Err() == nil && s.logger != nil {
+		if ctx.Err() != nil {
+			return evicted, false
+		}
+		if s.logger != nil {
 			s.logger.Warn("retention webhook dlq reap pass failed", "error", err)
 		}
-		return 0, true
+		return evicted, true
 	}
-	s.metrics.RecordDLQEvicted("sweeper", evicted)
 	return evicted, false
 }
 
@@ -214,7 +225,9 @@ func (s *retentionSweeperState) reapIdleWebhookDLQs(ctx context.Context) (int64,
 		}
 		totalEvicted += evicted
 	}
-	s.dlqCursor = next
+	if firstErr == nil {
+		s.dlqCursor = next
+	}
 	return totalEvicted, firstErr
 }
 

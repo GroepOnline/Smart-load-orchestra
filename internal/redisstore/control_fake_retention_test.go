@@ -62,7 +62,8 @@ func mirrorControlEventReap(f *fakeServer, keys, args []string) (any, *replyErro
 	total := int64(max(len(idxZ), len(arrZ)))
 	var reaped int64
 	var maxPrunedSeq int64
-	var maxPrunedID string
+	var maxPrunedSeqID string
+	var maxLegacyID string
 
 	for i := range n {
 		id := args[3+i]
@@ -99,11 +100,13 @@ func mirrorControlEventReap(f *fakeServer, keys, args []string) (any, *replyErro
 			if total > 0 {
 				total--
 			}
-			if hasArr && int64(arrScore) > maxPrunedSeq {
-				maxPrunedSeq = int64(arrScore)
-			}
-			if maxPrunedID == "" || id > maxPrunedID {
-				maxPrunedID = id
+			if hasArr {
+				if int64(arrScore) > maxPrunedSeq {
+					maxPrunedSeq = int64(arrScore)
+					maxPrunedSeqID = id
+				}
+			} else if maxLegacyID == "" || id > maxLegacyID {
+				maxLegacyID = id
 			}
 		}
 	}
@@ -112,11 +115,23 @@ func mirrorControlEventReap(f *fakeServer, keys, args []string) (any, *replyErro
 	floorSeq, _ := strconv.ParseInt(meta["retention_floor_seq"], 10, 64)
 	floorID := meta["retention_floor_id"]
 	if reaped > 0 {
+		minRetainedID := ""
+		for retainedID := range idxZ {
+			if minRetainedID == "" || retainedID < minRetainedID {
+				minRetainedID = retainedID
+			}
+		}
+		candidateID := ""
 		if maxPrunedSeq > floorSeq {
 			floorSeq = maxPrunedSeq
+			candidateID = maxPrunedSeqID
+		} else if maxPrunedSeq == 0 && maxLegacyID != "" {
+			candidateID = maxLegacyID
 		}
-		if maxPrunedID != "" && (floorID == "" || maxPrunedID > floorID) {
-			floorID = maxPrunedID
+		if candidateID != "" && (floorID == "" || candidateID > floorID) {
+			if minRetainedID == "" || candidateID < minRetainedID {
+				floorID = candidateID
+			}
 		}
 		meta["retention_floor_seq"] = strconv.FormatInt(floorSeq, 10)
 		meta["retention_floor_id"] = floorID
@@ -154,6 +169,12 @@ func mirrorControlDecisionTraceReap(f *fakeServer, keys, args []string) (any, *r
 	idxZ := f.zset(keys[0])
 	total := int64(len(idxZ))
 	var reaped int64
+	type traceCandidate struct {
+		k         int
+		id        string
+		createdMs int64
+	}
+	var excessCandidates []traceCandidate
 	for i := range n {
 		id := args[4+i]
 		k := 1 + i*2
@@ -180,12 +201,41 @@ func mirrorControlDecisionTraceReap(f *fakeServer, keys, args []string) (any, *r
 			continue
 		}
 		expired := maxAgeMs > 0 && err == nil && ageMs > maxAgeMs
-		excess := maxEntries > 0 && total > maxEntries
-		if expired || excess {
+		if expired {
 			delete(f.db, keys[k])
 			delete(f.db, keys[k+1])
 			_, hadIdx := idxZ[id]
 			delete(idxZ, id)
+			reaped++
+			if hadIdx && total > 0 {
+				total--
+			}
+		} else if maxEntries > 0 {
+			var cm int64
+			if err == nil {
+				cm = createdMs
+			}
+			excessCandidates = append(excessCandidates, traceCandidate{k: k, id: id, createdMs: cm})
+		}
+	}
+	if maxEntries > 0 && total > maxEntries && len(excessCandidates) > 0 {
+		slices.SortFunc(excessCandidates, func(a, b traceCandidate) int {
+			if a.createdMs != b.createdMs {
+				if a.createdMs < b.createdMs {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.id, b.id)
+		})
+		for _, c := range excessCandidates {
+			if total <= maxEntries {
+				break
+			}
+			delete(f.db, keys[c.k])
+			delete(f.db, keys[c.k+1])
+			_, hadIdx := idxZ[c.id]
+			delete(idxZ, c.id)
 			reaped++
 			if hadIdx && total > 0 {
 				total--
@@ -195,7 +245,7 @@ func mirrorControlDecisionTraceReap(f *fakeServer, keys, args []string) (any, *r
 	return reaped, nil
 }
 
-func evictFakeDLQBounds(f *fakeServer, hashKey, idxKey, readyKey string, maxEntries int64, cutoffTS string, limit int64) int64 {
+func evictFakeDLQBounds(f *fakeServer, hashKey, idxKey, readyKey string, maxEntries int64, cutoffTS string, limit int64, excludeMember string) int64 {
 	h := f.hash(hashKey)
 	z := f.zset(idxKey)
 	var evicted int64
@@ -232,13 +282,20 @@ func evictFakeDLQBounds(f *fakeServer, hashKey, idxKey, readyKey string, maxEntr
 				members = append(members, m)
 			}
 			slices.Sort(members)
-			for i := int64(0); i < excess && int(i) < len(members); i++ {
-				m := members[i]
+			toEvict := excess
+			for _, m := range members {
+				if toEvict <= 0 {
+					break
+				}
+				if excludeMember != "" && m == excludeMember {
+					continue
+				}
 				delete(z, m)
 				if _, id, ok := strings.Cut(m, "|"); ok && id != "" {
 					delete(h, id)
 				}
 				evicted++
+				toEvict--
 			}
 		}
 	}
@@ -258,6 +315,6 @@ func mirrorControlWebhookDLQReap(f *fakeServer, keys, args []string) (any, *repl
 	if !ok1 || !ok2 || maxEntries < 0 || limit < 1 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	evicted := evictFakeDLQBounds(f, keys[0], keys[1], keys[2], maxEntries, args[1], limit)
+	evicted := evictFakeDLQBounds(f, keys[0], keys[1], keys[2], maxEntries, args[1], limit, "")
 	return evicted, nil
 }

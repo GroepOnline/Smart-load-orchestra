@@ -50,15 +50,15 @@ func (s *Service) readEventRetentionFloor(ctx context.Context) (redisstore.Event
 }
 
 func (s *Service) resolveLexEventCursor(ctx context.Context, start string) (string, error) {
+	if start == "" {
+		return "", nil
+	}
 	floor, err := s.readEventRetentionFloor(ctx)
 	if err != nil {
 		return "", err
 	}
 	if floor.FloorID == "" {
 		return start, nil
-	}
-	if start == "" {
-		return floor.FloorID, nil
 	}
 	if compareEventIDs(start, floor.FloorID) < 0 {
 		return "", ErrCursorExpired

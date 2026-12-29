@@ -98,17 +98,19 @@ func TestListEventsRespectsRetentionFloorLexAndSeq(t *testing.T) {
 		t.Fatalf("at-floor lex items = %+v, want 2 retained events", page.Items)
 	}
 
-	// Empty lex cursor starts directly at FloorID without scanning from "".
+	// Empty lex cursor scans from "" and returns all retained events, including
+	// any retained event whose ID sorts below FloorID.
+	store.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_00000000000000000000000000"), Type: "job.created"})
 	store.scanCursors = nil
 	page, err = svc.ListEvents(ctx, nil, EventFilter{})
 	if err != nil {
 		t.Fatalf("empty lex cursor err = %v", err)
 	}
-	if len(store.scanCursors) != 1 || store.scanCursors[0] != store.floor.FloorID {
-		t.Fatalf("empty lex scan cursors = %v, want [%q]", store.scanCursors, store.floor.FloorID)
+	if len(store.scanCursors) != 1 || store.scanCursors[0] != "" {
+		t.Fatalf("empty lex scan cursors = %v, want [\"\"]", store.scanCursors)
 	}
-	if len(page.Items) != 2 {
-		t.Fatalf("empty lex items = %d, want 2", len(page.Items))
+	if len(page.Items) != 3 || page.Items[0].Id != "evt_00000000000000000000000000" {
+		t.Fatalf("empty lex items = %+v, want 3 retained events starting with evt_...00", page.Items)
 	}
 
 	// Stale sequence cursor strictly below FloorSeq -> ErrCursorExpired.
@@ -166,8 +168,8 @@ func TestEventHubDrainTailRespectsRetentionFloor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("drainTail: %v", err)
 	}
-	if len(store.scanCursors) != 1 || store.scanCursors[0] != store.floor.FloorID {
-		t.Fatalf("drainTail scan cursors = %v, want [%q]", store.scanCursors, store.floor.FloorID)
+	if len(store.scanCursors) != 1 || store.scanCursors[0] != "" {
+		t.Fatalf("drainTail(\"\") scan cursors = %v, want [\"\"]", store.scanCursors)
 	}
 	if res.coversPrefix {
 		t.Fatal("drainTail coversPrefix should be false when retention floor is set")
@@ -180,5 +182,18 @@ func TestEventHubDrainTailRespectsRetentionFloor(t *testing.T) {
 	}
 	if len(res.recent) != 2 || res.recent[0].ID != "evt_00000000000000000000000006" {
 		t.Fatalf("drainTail recent = %+v, want 2 events after floor", res.recent)
+	}
+
+	// Explicit stale cursor strictly below FloorID fast-forwards to FloorID.
+	store.scanCursors = nil
+	res2, err := hub.drainTail(ctx, "evt_00000000000000000000000001")
+	if err != nil {
+		t.Fatalf("drainTail(stale): %v", err)
+	}
+	if len(store.scanCursors) != 1 || store.scanCursors[0] != store.floor.FloorID {
+		t.Fatalf("drainTail(stale) scan cursors = %v, want [%q]", store.scanCursors, store.floor.FloorID)
+	}
+	if len(res2.recent) != 2 || res2.recent[0].ID != "evt_00000000000000000000000006" {
+		t.Fatalf("drainTail(stale) recent = %+v, want 2 events after floor", res2.recent)
 	}
 }

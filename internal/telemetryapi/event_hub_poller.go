@@ -123,7 +123,9 @@ func (h *eventHub) drainTail(ctx context.Context, startCursor string) (drainTail
 		return drainTailResult{}, err
 	}
 	if floor.FloorID != "" && (cur == "" || compareEventIDs(cur, floor.FloorID) < 0) {
-		cur = floor.FloorID
+		if cur != "" {
+			cur = floor.FloorID
+		}
 		out.floor = maxEventID(out.floor, floor.FloorID)
 		out.coversPrefix = false
 		out.evictedMax = maxEventID(out.evictedMax, floor.FloorID)

@@ -2645,7 +2645,7 @@ func mirrorControlWebhookDLQPut(f *fakeServer, keys, args []string) (any, *reply
 	if !hasBounds {
 		return int64(1), nil
 	}
-	evicted := evictFakeDLQBounds(f, keys[0], keys[1], keys[2], maxEntries, cutoffTS, 1024)
+	evicted := evictFakeDLQBounds(f, keys[0], keys[1], keys[2], maxEntries, cutoffTS, 1024, args[2])
 	return []any{int64(1), evicted}, nil
 }
 

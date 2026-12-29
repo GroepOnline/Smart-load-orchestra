@@ -110,7 +110,7 @@ func (p *fakeSlotProvider) Run(_ context.Context, script *redisstore.Script, key
 		}
 		maxEntries, _ := args[3].(int64)
 		cutoffTS, _ := args[4].(string)
-		evicted := p.evictDLQBounds(key, keys[1], keys[2], maxEntries, cutoffTS, 1024)
+		evicted := p.evictDLQBounds(key, keys[1], keys[2], maxEntries, cutoffTS, 1024, member)
 		return []any{int64(1), evicted}, nil
 	case redisstore.ControlWebhookDLQReap.Name:
 		if len(keys) != 3 || len(args) != 3 || keys[1] != key+":idx" || keys[2] != key+":idx:ready" {
@@ -119,7 +119,7 @@ func (p *fakeSlotProvider) Run(_ context.Context, script *redisstore.Script, key
 		maxEntries, _ := args[0].(int64)
 		cutoffTS, _ := args[1].(string)
 		limit, _ := args[2].(int)
-		return p.evictDLQBounds(key, keys[1], keys[2], maxEntries, cutoffTS, int64(limit)), nil
+		return p.evictDLQBounds(key, keys[1], keys[2], maxEntries, cutoffTS, int64(limit), ""), nil
 	case redisstore.ControlWebhookDLQUpdate.Name:
 		if len(keys) != 1 || len(args) != 4 {
 			return nil, errors.New("bad dlq update script invocation")

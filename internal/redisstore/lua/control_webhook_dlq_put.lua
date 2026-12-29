@@ -79,18 +79,25 @@ if max_entries > 0 then
     if excess > 1024 then
       excess = 1024
     end
-    local oldest = redis.call('ZRANGE', KEYS[2], 0, excess - 1)
+    local oldest = redis.call('ZRANGE', KEYS[2], 0, excess)
+    local to_evict = excess
     for i = 1, #oldest do
-      local m = oldest[i]
-      local sep = string.find(m, '|', 1, true)
-      redis.call('ZREM', KEYS[2], m)
-      if sep ~= nil then
-        local old_id = string.sub(m, sep + 1)
-        if old_id ~= '' then
-          redis.call('HDEL', KEYS[1], old_id)
-        end
+      if to_evict <= 0 then
+        break
       end
-      evicted = evicted + 1
+      local m = oldest[i]
+      if m ~= ARGV[3] then
+        local sep = string.find(m, '|', 1, true)
+        redis.call('ZREM', KEYS[2], m)
+        if sep ~= nil then
+          local old_id = string.sub(m, sep + 1)
+          if old_id ~= '' then
+            redis.call('HDEL', KEYS[1], old_id)
+          end
+        end
+        evicted = evicted + 1
+        to_evict = to_evict - 1
+      end
     end
   end
 end
