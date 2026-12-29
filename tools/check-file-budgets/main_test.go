@@ -479,3 +479,83 @@ type Handle struct {
 		}
 	}
 }
+
+func TestScanGoASTDuplicateBuildTaggedStructDivergentMaxima(t *testing.T) {
+	dir := t.TempDir()
+
+	// First build-tagged definition has 26 fields and 0 sync primitives.
+	fieldsSrc := `//go:build linux
+
+package platform
+
+type Divergent struct {
+	f01, f02, f03, f04, f05 int
+	f06, f07, f08, f09, f10 int
+	f11, f12, f13, f14, f15 int
+	f16, f17, f18, f19, f20 int
+	f21, f22, f23, f24, f25 int
+	f26 int
+}
+`
+	// Second build-tagged definition has 3 fields and 3 sync primitives.
+	syncSrc := `//go:build !linux
+
+package platform
+
+import (
+	"sync"
+	"sync/atomic"
+)
+
+type Divergent struct {
+	mu1 sync.Mutex
+	mu2 sync.RWMutex
+	cnt atomic.Uint64
+}
+`
+	fieldsRel := "internal/platform/divergent_fields.go"
+	syncRel := "internal/platform/divergent_sync.go"
+	for rel, content := range map[string]string{fieldsRel: fieldsSrc, syncRel: syncSrc} {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, order := range [][]string{{fieldsRel, syncRel}, {syncRel, fieldsRel}} {
+		scanned, err := scanGoAST(dir, order)
+		if err != nil {
+			t.Fatalf("scanGoAST(%v): %v", order, err)
+		}
+		if len(scanned.Structs) != 1 {
+			t.Fatalf("len(Structs) = %d, want 1", len(scanned.Structs))
+		}
+		got := scanned.Structs[0]
+		if got.Fields != 26 || got.File != fieldsRel || got.Line != 5 {
+			t.Fatalf("order %v: got fields metric %+v; want Fields=26 File=%q Line=5", order, got, fieldsRel)
+		}
+		if got.SyncPrimitives != 3 || got.SyncFile != syncRel || got.SyncLine != 10 {
+			t.Fatalf("order %v: got sync metric %+v; want SyncPrimitives=3 SyncFile=%q SyncLine=10", order, got, syncRel)
+		}
+
+		v := validateASTBudgets(scanned, baselineFile{
+			DefaultMaxLines: 500,
+			MaxFuncLines:    100,
+			MaxStructFields: 25,
+			MaxStructSync:   2,
+			MaxTypeMethods:  30,
+		})
+		joined := strings.Join(v, "\n")
+		for _, want := range []string{
+			"struct-fields internal/platform:Divergent (internal/platform/divergent_fields.go:5): 26 fields",
+			"struct-sync internal/platform:Divergent (internal/platform/divergent_sync.go:10): 3 sync primitives",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("order %v: missing %q in violations:\n%s", order, want, joined)
+			}
+		}
+	}
+}

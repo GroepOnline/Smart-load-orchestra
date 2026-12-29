@@ -37,6 +37,8 @@ type structMetric struct {
 	Key            string
 	File           string
 	Line           int
+	SyncFile       string
+	SyncLine       int
 	Fields         int
 	SyncPrimitives int
 	Methods        int
@@ -181,14 +183,19 @@ func scanTypeSpecs(fset *token.FileSet, specs []ast.Spec, rel string, ensure fun
 			continue
 		}
 		m := ensure(ts.Name.Name)
+		line := fset.Position(ts.Pos()).Line
 		fields, syncPrimitives := countStructFieldsAndSync(st)
-		if !m.IsStruct || fields > m.Fields || (fields == m.Fields && syncPrimitives > m.SyncPrimitives) {
+		if !m.IsStruct || fields > m.Fields {
 			m.File = rel
-			m.Line = fset.Position(ts.Pos()).Line
+			m.Line = line
+			m.Fields = fields
+		}
+		if !m.IsStruct || syncPrimitives > m.SyncPrimitives {
+			m.SyncFile = rel
+			m.SyncLine = line
+			m.SyncPrimitives = syncPrimitives
 		}
 		m.IsStruct = true
-		m.Fields = max(m.Fields, fields)
-		m.SyncPrimitives = max(m.SyncPrimitives, syncPrimitives)
 	}
 }
 
@@ -385,8 +392,12 @@ func validateSingleStructBudget(st structMetric, baseline map[string]structBudge
 			st.Key, st.File, st.Line, st.Fields, fieldCeiling))
 	}
 	if st.SyncPrimitives > syncCeiling {
+		syncFile, syncLine := st.SyncFile, st.SyncLine
+		if syncFile == "" {
+			syncFile, syncLine = st.File, st.Line
+		}
 		out = append(out, fmt.Sprintf("struct-sync %s (%s:%d): %d sync primitives exceeds budget %d (move subsystem locks into cohesive sub-structs)",
-			st.Key, st.File, st.Line, st.SyncPrimitives, syncCeiling))
+			st.Key, syncFile, syncLine, st.SyncPrimitives, syncCeiling))
 	}
 	if st.Methods > methodCeiling {
 		out = append(out, fmt.Sprintf("type-methods %s (%s): %d receiver methods exceeds budget %d (decompose into focused collaborators)",
