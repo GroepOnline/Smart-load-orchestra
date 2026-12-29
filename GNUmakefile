@@ -55,6 +55,7 @@ verify-lint: $(GOLANGCI_BIN)
 	tools/check-tooling-hygiene.sh
 	tools/check-unused-deps.sh
 	go run ./tools/check-file-budgets
+	go run ./tools/check-test-complexity
 	go run ./tools/check-domain-exports
 	go run ./tools/check-test-only-prod-funcs
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run ./...
@@ -93,6 +94,7 @@ verify-hygiene:
 	tools/check-agents-md.sh
 	tools/check-large-files.sh
 	go run ./tools/check-file-budgets
+	go run ./tools/check-test-complexity
 	go run ./tools/check-domain-exports
 	go run ./tools/check-test-only-prod-funcs
 	tools/check-todo-debt.sh

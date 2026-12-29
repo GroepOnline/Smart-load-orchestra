@@ -175,4 +175,10 @@ if [ -f "${repo_root}/go.mod" ]; then
       exit 1
     fi
   fi
+  if [ -d "${repo_root}/tools/check-test-complexity" ]; then
+    if ! (cd "$repo_root" || exit 1; go run ./tools/check-test-complexity); then
+      echo "BLOCKED: Go test complexity check failed." >&2
+      exit 1
+    fi
+  fi
 fi

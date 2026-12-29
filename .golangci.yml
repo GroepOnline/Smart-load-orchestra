@@ -63,8 +63,10 @@ linters:
       - path-except: '(^|/)internal/(domain|ilb|redisstore)/'
         linters:
           - forbidigo
-      # Complexity budget applies to shipped code paths; test files are
-      # governed by the coverage and AST-scanner gates instead.
+      # Production complexity is enforced by cyclop (max 15); hand-written
+      # _test.go files are governed by tools/check-file-budgets (800-line
+      # ratcheted budget) and tools/check-test-complexity (max complexity 30
+      # with downward-only ratchet).
       - path: '_test\.go$'
         linters:
           - cyclop
