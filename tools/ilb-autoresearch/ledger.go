@@ -58,6 +58,8 @@ type SimulationReport struct {
 	InvariantViolations   []string                `json:"invariant_violations,omitempty"`
 	Scenarios             []ilbsim.ScenarioResult `json:"scenarios,omitempty"`
 	ScenarioViolations    []string                `json:"scenario_violations,omitempty"`
+	Replay                *ilbsim.ReplayResult    `json:"replay,omitempty"`
+	ReplayViolations      []string                `json:"replay_violations,omitempty"`
 	Seeds                 []SeedReport            `json:"seeds"`
 }
 
@@ -145,6 +147,20 @@ func buildSimulationReport(suite ilbsim.SuiteResult, scenarios []ilbsim.Scenario
 		}
 	}
 	return report
+}
+
+func attachReplayReport(report *SimulationReport, replay *ilbsim.ReplayResult) {
+	if report == nil || replay == nil {
+		return
+	}
+	rCopy := *replay
+	report.Replay = &rCopy
+	report.TotalOfflineAssigns += replay.Stats.OfflineAssigns
+	report.TotalPSIAssigns += replay.Stats.PSIAssigns
+	report.TotalSafetyViolations += replay.Stats.SafetyViolations()
+	for _, v := range replay.Violations {
+		report.ReplayViolations = append(report.ReplayViolations, fmt.Sprintf("replay: %s", v))
+	}
 }
 
 func resolveGitSHA() string {

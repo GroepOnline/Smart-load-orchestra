@@ -72,6 +72,7 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	if hOpts.eventIngest != nil {
 		scoped.Handle("POST /v1/telemetry/events/ingest", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Write}, hOpts.eventIngest))
 	}
+	scoped.Handle("GET /v1/telemetry/replay-bundle", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Read: scopes.Read}, http.HandlerFunc(tr.ExportReplayBundle)))
 	scoped.Handle("/", authorized)
 	authed := auth.RequireAuthentication(authenticator, scoped)
 	root := http.NewServeMux()

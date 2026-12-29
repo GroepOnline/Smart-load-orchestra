@@ -53,9 +53,10 @@ type PlatformPolicy struct {
 	ControlEndpoints        []string     `json:"control_endpoints"`
 	DispatchMode            DispatchMode `json:"dispatch_mode"`
 	DedupePolicy            DedupePolicy `json:"dedupe_policy"`
-	MaxBurstStartsPerMinute int64        `json:"max_burst_starts_per_minute"`
-	BurstHoldSec            int64        `json:"burst_hold_sec"`
-	BurstCooldownSec        int64        `json:"burst_cooldown_sec"`
+	MaxBurstStartsPerMinute int64           `json:"max_burst_starts_per_minute"`
+	BurstHoldSec            int64           `json:"burst_hold_sec"`
+	BurstCooldownSec        int64           `json:"burst_cooldown_sec"`
+	ILB                     *ILBPolicyState `json:"ilb,omitempty"`
 }
 
 // AdapterType describes a runner adapter and its config schema (adt_).

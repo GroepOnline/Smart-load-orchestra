@@ -64,7 +64,7 @@ func (p *PlatformPolicy) Validate() error {
 	if !p.DedupePolicy.Valid() {
 		return invalid(kind, "dedupe_policy", fmt.Sprintf("invalid value %q", p.DedupePolicy))
 	}
-	return nil
+	return validateILBPolicyState(p.ILB)
 }
 
 func (p *PlatformPolicy) validateLeaseTiming() error {

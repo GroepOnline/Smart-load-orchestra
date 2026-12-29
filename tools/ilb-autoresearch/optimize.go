@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -12,18 +13,23 @@ import (
 )
 
 type optimizeConfig struct {
-	policyPath    string
-	benchFilter   string
-	ledgerPath    string
-	outputPath    string
-	iterations    int
-	iterationsSet bool
-	seed          uint64
-	seedSet       bool
-	stepScale     float64
-	stepScaleSet  bool
-	thresholds    CompareThresholds
-	objective     objectiveOverrides
+	policyPath        string
+	benchFilter       string
+	ledgerPath        string
+	outputPath        string
+	replayBundlePath  string
+	replayWeight      float64
+	submitShadowURL   string
+	submitBearerToken string
+	submitDryRun      bool
+	iterations        int
+	iterationsSet     bool
+	seed              uint64
+	seedSet           bool
+	stepScale         float64
+	stepScaleSet      bool
+	thresholds        CompareThresholds
+	objective         objectiveOverrides
 }
 
 func parseOptimizeFlags(args []string, stderr io.Writer) (optimizeConfig, error) {
@@ -36,6 +42,11 @@ func parseOptimizeFlags(args []string, stderr io.Writer) (optimizeConfig, error)
 	fs.StringVar(&cfg.benchFilter, "bench-filter", "^Schedule128", "regex selecting in-process benchmarks for candidate verification")
 	fs.StringVar(&cfg.ledgerPath, "ledger", "", "append JSONL iteration records to file path instead of stdout")
 	fs.StringVar(&cfg.outputPath, "output", "", "write best verified candidate policy JSON to file path")
+	fs.StringVar(&cfg.replayBundlePath, "replay-bundle", "", "optional path to JSONL production telemetry replay bundle")
+	fs.Float64Var(&cfg.replayWeight, "replay-weight", 0.35, "blend weight in [0, 1] for replay bundle score when --replay-bundle is set")
+	fs.StringVar(&cfg.submitShadowURL, "submit-shadow-url", "", "optional Control Plane base URL to stage winning policy via PUT /v1/control/policy/ilb/shadow")
+	fs.StringVar(&cfg.submitBearerToken, "submit-bearer-token", "", "optional bearer token for --submit-shadow-url (falls back to CHEF_CONTROL_TOKEN)")
+	fs.BoolVar(&cfg.submitDryRun, "submit-dry-run", false, "pass ?dry_run=true when submitting to --submit-shadow-url")
 	fs.IntVar(&cfg.iterations, "iterations", defaults.Iterations, "number of bounded policy mutation iterations")
 	fs.Uint64Var(&cfg.seed, "seed", defaults.Seed, "deterministic ChaCha8 RNG seed for candidate search")
 	fs.Float64Var(&cfg.stepScale, "step-scale", defaults.StepScale, "relative mutation step scale in (0, 1]")
@@ -67,6 +78,9 @@ func parseOptimizeFlags(args []string, stderr io.Writer) (optimizeConfig, error)
 	if err := validateThresholds(cfg.thresholds); err != nil {
 		return optimizeConfig{}, err
 	}
+	if cfg.replayWeight < 0 || cfg.replayWeight > 1 {
+		return optimizeConfig{}, fmt.Errorf("replay-weight must be in [0, 1]")
+	}
 	return cfg, nil
 }
 
@@ -74,14 +88,14 @@ func buildBaselineArtifacts(
 	initial ilb.PolicyConfig,
 	policySource, gitSHA string,
 	cfg optimizeConfig,
-	obj ilbopt.ObjectiveConfig,
+	optCfg ilbopt.Config,
 	deps runtimeDeps,
 ) (ilbopt.Evaluation, LedgerRecord, string, []BenchmarkMetric, error) {
 	baseDigest, err := policyDigest(initial)
 	if err != nil {
 		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, err
 	}
-	baseEval, err := ilbopt.Evaluate(initial, obj)
+	baseEval, err := ilbopt.EvaluateWithReplay(initial, optCfg.Objective, optCfg.ReplayBundle, optCfg.ReplayWeight)
 	if err != nil {
 		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, fmt.Errorf("baseline evaluation failed: %w", err)
 	}
@@ -92,7 +106,8 @@ func buildBaselineArtifacts(
 	if len(baseBench) == 0 {
 		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, fmt.Errorf("benchmark execution returned empty results")
 	}
-	baseReport := buildSimulationReport(baseEval.Suite, baseEval.Scenarios, obj)
+	baseReport := buildSimulationReport(baseEval.Suite, baseEval.Scenarios, optCfg.Objective)
+	attachReplayReport(&baseReport, baseEval.Replay)
 	rec := newLedgerRecord(gitSHA, deps.now(), policySource, baseDigest, baseReport, baseBench)
 	if failures := evaluateGates(cliConfig{}, rec, nil); len(failures) > 0 {
 		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, fmt.Errorf("baseline gate failed:\n- %s", strings.Join(failures, "\n- "))
@@ -126,6 +141,7 @@ func writeOptimizeHistory(
 			benchByDigest[dig] = benches
 		}
 		simRep := buildSimulationReport(item.Suite, item.Scenarios, obj)
+		attachReplayReport(&simRep, item.Replay)
 		rec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benches)
 		rec.Optimization = &OptimizationMeta{
 			Iteration: item.Iteration,
@@ -155,6 +171,14 @@ func buildOptimizeConfig(cfg optimizeConfig) (ilbopt.Config, error) {
 	if cfg.stepScaleSet {
 		optCfg.StepScale = cfg.stepScale
 	}
+	if bundlePath := strings.TrimSpace(cfg.replayBundlePath); bundlePath != "" {
+		bundle, rErr := ilbsim.LoadReplayBundleFile(bundlePath)
+		if rErr != nil {
+			return ilbopt.Config{}, fmt.Errorf("load replay bundle %s: %w", bundlePath, rErr)
+		}
+		optCfg.ReplayBundle = &bundle
+		optCfg.ReplayWeight = cfg.replayWeight
+	}
 	if err := optCfg.Validate(); err != nil {
 		return ilbopt.Config{}, err
 	}
@@ -175,7 +199,7 @@ func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runt
 	}
 
 	gitSHA := deps.gitSHA()
-	baseEval, baselineRec, baseDigest, baseBench, err := buildBaselineArtifacts(initial, policySource, gitSHA, cfg, optCfg.Objective, deps)
+	baseEval, baselineRec, baseDigest, baseBench, err := buildBaselineArtifacts(initial, policySource, gitSHA, cfg, optCfg, deps)
 	if err != nil {
 		return err
 	}
@@ -219,11 +243,23 @@ func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runt
 			return err
 		}
 	}
-	writeOptimizeSummary(stderr, policySource, res, cfg.outputPath)
+	var submitRes *ShadowSubmitResult
+	if strings.TrimSpace(cfg.submitShadowURL) != "" {
+		sr, sErr := submitShadowPolicy(context.Background(), ShadowSubmitConfig{
+			BaseURL:     cfg.submitShadowURL,
+			BearerToken: cfg.submitBearerToken,
+			DryRun:      cfg.submitDryRun,
+		}, res.Best.Policy)
+		if sErr != nil {
+			return fmt.Errorf("submit shadow policy: %w", sErr)
+		}
+		submitRes = &sr
+	}
+	writeOptimizeSummary(stderr, policySource, res, cfg.outputPath, submitRes)
 	return nil
 }
 
-func writeOptimizeSummary(w io.Writer, source string, res ilbopt.Result, outputPath string) {
+func writeOptimizeSummary(w io.Writer, source string, res ilbopt.Result, outputPath string, submitRes *ShadowSubmitResult) {
 	_, _ = fmt.Fprintf(w, "ilb-autoresearch optimize: policy=%s iterations=%d kept=%d reverted=%d baseline_score=%.6f best_score=%.6f best_iter=%d\n",
 		source,
 		len(res.History)-1,
@@ -235,5 +271,9 @@ func writeOptimizeSummary(w io.Writer, source string, res ilbopt.Result, outputP
 	)
 	if strings.TrimSpace(outputPath) != "" {
 		_, _ = fmt.Fprintf(w, "  wrote best policy to %s\n", outputPath)
+	}
+	if submitRes != nil {
+		_, _ = fmt.Fprintf(w, "  submitted shadow policy to %s (dry_run=%t etag=%s)\n",
+			submitRes.Endpoint, submitRes.DryRun, submitRes.ETag)
 	}
 }

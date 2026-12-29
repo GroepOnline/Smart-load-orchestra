@@ -86,6 +86,11 @@ func (s *Service) PutPlatformPolicy(ctx context.Context, opts MutateOptions, pol
 	if err != nil {
 		return zero, 0, translateError(err)
 	}
+	if policy.ILB != nil {
+		if err := s.scheduler.applyState(s.cfg.ILBPolicy, policy.ILB, false); err != nil {
+			return zero, 0, err
+		}
+	}
 	if err := s.emitEvent(ctx, "platform_policy.updated", policy.ID, nil, nil, map[string]any{
 		"id":            policy.ID,
 		"revision":      newRev,

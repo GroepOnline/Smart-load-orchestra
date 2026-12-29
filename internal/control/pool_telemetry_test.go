@@ -22,11 +22,11 @@ func TestBuildScheduleInputHydratesLiveTelemetryAndGates(t *testing.T) {
 		MaxAgeMs:    30_000,
 	}
 	h.svc.cfg.ILBPolicy.MaxBurstStartsPerMinute = 2
-	sched, err := ilb.NewScheduler(h.svc.cfg.ILBPolicy)
+	holder, err := newILBSchedulerHolder(h.svc.cfg.ILBPolicy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.svc.scheduler = sched
+	h.svc.scheduler = holder
 
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, sysFresh, prf, src, prc := seedBasicInfra(t, h)

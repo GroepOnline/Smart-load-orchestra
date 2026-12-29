@@ -6191,6 +6191,23 @@ components:
         burst_cooldown_sec:
           type: integer
           minimum: 0
+        ilb:
+          type: object
+          properties:
+            active:
+              type: object
+            shadow:
+              type: object
+            previous:
+              type: object
+            shadow_staged_at:
+              type: string
+              format: date-time
+              pattern: Z$
+            active_revision:
+              type: integer
+              minimum: 0
+          additionalProperties: false
       required:
         - id
         - schema_version

@@ -62,6 +62,8 @@ type cliConfig struct {
 	ledgerPath        string
 	rollingLedgerPath string
 	baselinePath      string
+	replayBundlePath  string
+	replayWeight      float64
 	checkGolden       bool
 	checkGoldenSet    bool
 	thresholds        CompareThresholds
@@ -120,6 +122,8 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	fs.StringVar(&cfg.ledgerPath, "ledger", "", "append JSONL experiment record to file path instead of stdout")
 	fs.StringVar(&cfg.rollingLedgerPath, "rolling-ledger", "", "compare against latest matching-arch record in this JSONL ledger (falling back to --baseline if absent) and append the new record on pass")
 	fs.StringVar(&cfg.baselinePath, "baseline", "", "path to baseline JSON record or JSONL ledger for regression comparison")
+	fs.StringVar(&cfg.replayBundlePath, "replay-bundle", "", "optional path to JSONL production telemetry replay bundle")
+	fs.Float64Var(&cfg.replayWeight, "replay-weight", 0.35, "blend weight in [0, 1] for replay bundle score when --replay-bundle is set")
 	registerThresholdFlags(fs, &cfg.thresholds, false)
 	registerObjectiveFlags(fs, &cfg.objective)
 	fs.BoolVar(&cfg.checkGolden, "check-golden", false, "fail if any seed digest differs from goldenDigests (default true when --policy is omitted)")
@@ -144,6 +148,9 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	if err := validateThresholds(cfg.thresholds); err != nil {
 		return cliConfig{}, err
 	}
+	if cfg.replayWeight < 0 || cfg.replayWeight > 1 {
+		return cliConfig{}, fmt.Errorf("replay-weight must be in [0, 1]")
+	}
 	return cfg, nil
 }
 
@@ -154,6 +161,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 		return runOptimizeWithDeps(cfg, stdout, stderr, defaultDeps())
+	}
+	if len(args) > 0 && args[0] == "multiplane" {
+		cfg, err := parseMultiPlaneFlags(args[1:], stderr)
+		if err != nil {
+			return err
+		}
+		return runMultiPlaneWithRunner(cfg, stdout, stderr, defaultDeps(), runMultiPlaneGoBench)
 	}
 	cfg, err := parseFlags(args, stderr)
 	if err != nil {
@@ -234,6 +248,17 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 		return err
 	}
 	simReport := buildSimulationReport(suite, scenarios, optCfg.Objective)
+	if bundlePath := strings.TrimSpace(cfg.replayBundlePath); bundlePath != "" {
+		bundle, rErr := ilbsim.LoadReplayBundleFile(bundlePath)
+		if rErr != nil {
+			return fmt.Errorf("load replay bundle %s: %w", bundlePath, rErr)
+		}
+		replayRes, rErr := ilbsim.RunReplay(bundle, policy)
+		if rErr != nil {
+			return fmt.Errorf("replay simulation failed: %w", rErr)
+		}
+		attachReplayReport(&simReport, &replayRes)
+	}
 	rec := newLedgerRecord(deps.gitSHA(), deps.now(), policySource, polDigest, simReport, benchmarks)
 	rec.GOOS = goos
 	rec.GOARCH = goarch
@@ -271,6 +296,10 @@ func evaluateGates(cfg cliConfig, rec LedgerRecord, baseline *LedgerRecord) []st
 	if len(simReport.ScenarioViolations) > 0 {
 		failures = append(failures, fmt.Sprintf("scenario invariants failed (%d): %s",
 			len(simReport.ScenarioViolations), strings.Join(simReport.ScenarioViolations, "; ")))
+	}
+	if len(simReport.ReplayViolations) > 0 {
+		failures = append(failures, fmt.Sprintf("replay invariants failed (%d): %s",
+			len(simReport.ReplayViolations), strings.Join(simReport.ReplayViolations, "; ")))
 	}
 	if cfg.checkGolden && !simReport.AllGoldenMatch {
 		failures = append(failures, "seed digests did not match goldenDigests")

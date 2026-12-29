@@ -2625,7 +2625,14 @@ type PlatformPolicy struct {
 	FailoverBudgetMs    int                        `json:"failover_budget_ms"`
 	HeartbeatIntervalMs int                        `json:"heartbeat_interval_ms"`
 	Id                  string                     `json:"id"`
-	Limits              []struct {
+	Ilb                 *struct {
+		Active         *map[string]any `json:"active,omitempty"`
+		ActiveRevision *int            `json:"active_revision,omitempty"`
+		Previous       *map[string]any `json:"previous,omitempty"`
+		Shadow         *map[string]any `json:"shadow,omitempty"`
+		ShadowStagedAt *time.Time      `json:"shadow_staged_at,omitempty"`
+	} `json:"ilb,omitempty"`
+	Limits []struct {
 		Name         string `json:"name"`
 		SyncProposal *struct {
 			CurrentLimit  int       `json:"current_limit"`
