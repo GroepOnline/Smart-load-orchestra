@@ -45,19 +45,15 @@ type attemptLeaseSupervisor struct {
 func (r *AttemptRunner) startLeaseSupervisor(ctx context.Context, attemptID string, fenceToken int64, hb Heartbeat, fenceEpoch <-chan struct{}) *attemptLeaseSupervisor {
 	loopCtx, loopCancel := context.WithCancel(ctx)
 	s := &attemptLeaseSupervisor{
-		runner:     r,
-		attemptID:  attemptID,
-		fenceToken: fenceToken,
-		hb:         hb,
-		loopCtx:    loopCtx,
-		loopCancel: loopCancel,
-		supervisorLifecycle: supervisorLifecycle{
-			done: make(chan struct{}),
-		},
-		supervisorSignals: supervisorSignals{
-			leaseLostCh:       make(chan struct{}),
-			cancelRequestedCh: make(chan struct{}),
-		},
+		runner:            r,
+		attemptID:         attemptID,
+		fenceToken:        fenceToken,
+		hb:                hb,
+		loopCtx:           loopCtx,
+		loopCancel:        loopCancel,
+		done:              make(chan struct{}),
+		leaseLostCh:       make(chan struct{}),
+		cancelRequestedCh: make(chan struct{}),
 		state: leaseSupervisorState{
 			fenceEpoch: fenceEpoch,
 		},

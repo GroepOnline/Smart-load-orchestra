@@ -107,13 +107,13 @@ func NewDaemon(node DaemonNodePlane, cfg DaemonConfig) (*Daemon, error) {
 		onFence = func(FenceEvent) {}
 	}
 	return &Daemon{
-		node:           node,
-		cfg:            cfg,
-		stdout:         stdout,
-		stderr:         stderr,
-		onFence:        onFence,
-		hbNotify:       make(chan struct{}, 1),
-		daemonInFlight: daemonInFlight{inFlight: make(map[string]struct{})},
+		node:     node,
+		cfg:      cfg,
+		stdout:   stdout,
+		stderr:   stderr,
+		onFence:  onFence,
+		hbNotify: make(chan struct{}, 1),
+		inFlight: make(map[string]struct{}),
 	}, nil
 }
 
