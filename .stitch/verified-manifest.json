@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bd6af219c6a3ae3d35d52d26c1ca64e269e32545",
-  "base_tree_sha": "d17131d00ca1538e3dc1ebcc26ccdba57b1afa46",
-  "diff_digest_sha256": "809e95ea0ffa3822315e804158ce6ecceec499e409584ef083abcb57963c0f2b",
+  "base_sha": "6ed466f0aee445f1ca64abf65fec977bbe02acca",
+  "base_tree_sha": "3b479e33e7ce194209a005227fe8267e6249f663",
+  "diff_digest_sha256": "8de60acba6f1b11a6bcc314e1b65da838f24d303daba864e0a47322819cf9f98",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,7 @@
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "84bf3f768af7501da1e6a7134ae73ea8ecad799ef4f8ca3a21c467455af7610f"
+      "sha256": "3da1335e98e2ee6b8766f6bf5ea6db05b843f84d313d92c147b4fff564f53e19"
     },
     {
       "path": "cmd/chef-bridge/main_test.go",
@@ -753,11 +753,6 @@
       "sha256": "a1005f839d1237776a8a28fe9dbd6847e4c4c8425c084b54724cd4a8bec02f24"
     },
     {
-      "path": "internal/httpclient/breaker_test.go",
-      "status": "M",
-      "sha256": "8da351b685a58daac6bbe9d2eacab678f83d791b5fd93fd3e442c96b62f5962d"
-    },
-    {
       "path": "internal/ilb/detmath.go",
       "status": "M",
       "sha256": "f9e793c94194233552badcda371fa972075b0e408b7d57419d99d3d7eddb0896"
@@ -1331,6 +1326,16 @@
       "path": "internal/wsticket/tickets_test.go",
       "status": "M",
       "sha256": "7de94104bf457fd988ca9917ff3c8ee7539adc58f03ceb64839f57f82082a448"
+    },
+    {
+      "path": "pkg/httpclient/breaker_test.go",
+      "status": "M",
+      "sha256": "8da351b685a58daac6bbe9d2eacab678f83d791b5fd93fd3e442c96b62f5962d"
+    },
+    {
+      "path": "pkg/sdk/sdk_reflect_test.go",
+      "status": "M",
+      "sha256": "415ef89804ba6700832c486434b475283e4abbc860b5806f2145763dc3d3e92e"
     },
     {
       "path": "tests/agent_contract_test.go",
