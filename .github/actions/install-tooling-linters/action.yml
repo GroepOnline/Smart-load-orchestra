@@ -74,7 +74,6 @@ runs:
           local cache_name="$3"
           local dst_archive="$4"
           local cached_archive=""
-          local retry_all_flags=()
 
           if [ -n "${archive_cache_dir}" ]; then
             cached_archive="${archive_cache_dir}/${cache_name}"
@@ -85,9 +84,10 @@ runs:
           fi
 
           if curl --help all 2>/dev/null | grep -q -- '--retry-all-errors'; then
-            retry_all_flags+=(--retry-all-errors)
+            curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 --retry-all-errors "${url}" -o "${dst_archive}"
+          else
+            curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 "${url}" -o "${dst_archive}"
           fi
-          curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 ${retry_all_flags[@]+"${retry_all_flags[@]}"} "${url}" -o "${dst_archive}"
           printf '%s  %s\n' "${expected_sha256}" "${dst_archive}" | sha256sum -c -
           if [ -n "${cached_archive}" ]; then
             atomic_install "${dst_archive}" "${cached_archive}"

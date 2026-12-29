@@ -103,11 +103,11 @@ cleanup_bootstrap_tmpdir() {
 download_file() {
   local url="$1"
   local dst="$2"
-  local retry_all_flags=()
   if curl --help all 2>/dev/null | grep -q -- '--retry-all-errors'; then
-    retry_all_flags+=(--retry-all-errors)
+    curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 --retry-all-errors "$url" -o "$dst"
+  else
+    curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 "$url" -o "$dst"
   fi
-  curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 ${retry_all_flags[@]+"${retry_all_flags[@]}"} "$url" -o "$dst"
 }
 
 ensure_gitleaks() {

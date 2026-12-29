@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "35b55b405a6b0275501e60a81cbaf293ce868c13",
   "base_tree_sha": "167f9a744ef4146e8b13389497b91f16dd452362",
-  "diff_digest_sha256": "abc1cbef4157c9d571d4ae737a04ff710788be7b75bdcbb22dfa88f45bf610c9",
+  "diff_digest_sha256": "d31d55a7c1b5885399fcbbdb9e3f26a40872df4235cfb248085bb6e780214966",
   "checks": [
     "domain-proof",
     "go-build",
@@ -24,17 +24,17 @@
     {
       "path": ".github/actions/install-tooling-linters/action.yml",
       "status": "M",
-      "sha256": "743b6e9c680327548f647e56b7eaaaea31b5ac69ada81f1ddf147aa73ce0d321"
+      "sha256": "744a88b7caf242dbd4a5a4c915eaf2007c88b929fb0469c1e910370befdcbf7f"
     },
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "bcee9e4039a0f81baafad9f400e45632ea7c3cddee4756c4c27763b473a09032"
+      "sha256": "bc6de134dd355042cb4ffee3fc8d4c7253a8fe27022db5c32c98d12164147452"
     },
     {
       "path": "tools/check-hygiene.sh",
       "status": "M",
-      "sha256": "b29c93d693e98016e54424d88cd6b50ae7536b4236bc36783cf449ee73763c8a"
+      "sha256": "3e1ae72476901d3f7ba9f585639c4dfbd83e3ada3d0a15cfe30e5afbe5e2fb6f"
     },
     {
       "path": "tools/check-tooling-hygiene.sh",
@@ -64,7 +64,7 @@
     {
       "path": "tools/ensure-gh.sh",
       "status": "M",
-      "sha256": "9d5aa6b7781be0234ac3328582a97af84f9a3841f38d407a513f3b02e2e7594b"
+      "sha256": "bed15dea2d133473d62c61a0b81bc5dd313c6e87c088e489b4d4dde267d0a7ac"
     },
     {
       "path": "tools/internal/hygiene/curl_hygiene.go",
