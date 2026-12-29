@@ -387,11 +387,17 @@ func TestJobCreateReplayHintsAndProvenance(t *testing.T) {
 }
 
 func TestJobCreateFileInlineFlagOverrides(t *testing.T) {
-	var gotBody map[string]any
+	var (
+		mu      sync.Mutex
+		gotBody map[string]any
+	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		gotBody = nil
-		_ = json.Unmarshal(raw, &gotBody)
+		var decoded map[string]any
+		_ = json.Unmarshal(raw, &decoded)
+		mu.Lock()
+		gotBody = decoded
+		mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"job_01J00000000000000000000010","state":"queued"}`))
 	}))
@@ -441,9 +447,12 @@ func TestJobCreateFileInlineFlagOverrides(t *testing.T) {
 		"budget_id":       "bud_01J00000000000000000000099",
 		"custom_extra":    "keep-me",
 	}
+	mu.Lock()
+	body := gotBody
+	mu.Unlock()
 	for k, want := range wantFields {
-		if gotBody[k] != want {
-			t.Errorf("body[%q] = %#v, want %#v", k, gotBody[k], want)
+		if body[k] != want {
+			t.Errorf("body[%q] = %#v, want %#v", k, body[k], want)
 		}
 	}
 
@@ -460,10 +469,13 @@ func TestJobCreateFileInlineFlagOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("job create --file partial override err=%v", err)
 	}
-	if gotBody["tenant_id"] != "t-orig" || gotBody["priority"] != float64(0) || gotBody["estimated_units"] != float64(4) {
-		t.Fatalf("partial override body = %#v", gotBody)
+	mu.Lock()
+	body = gotBody
+	mu.Unlock()
+	if body["tenant_id"] != "t-orig" || body["priority"] != float64(0) || body["estimated_units"] != float64(4) {
+		t.Fatalf("partial override body = %#v", body)
 	}
-	if _, exists := gotBody["budget_id"]; exists {
-		t.Fatalf("expected --budget-id '' to clear budget_id, got %#v", gotBody["budget_id"])
+	if _, exists := body["budget_id"]; exists {
+		t.Fatalf("expected --budget-id '' to clear budget_id, got %#v", body["budget_id"])
 	}
 }

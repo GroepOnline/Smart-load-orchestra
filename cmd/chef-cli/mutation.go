@@ -28,6 +28,9 @@ func doMutatingRequest(ctx context.Context, req mutatingRequest, stdout io.Write
 	}
 	body, err := readBody(res)
 	if err != nil {
+		if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+			return withGeneratedKeyHint(responseError(req.method, req.apiPath, res, body), req.idempotencyKey, req.generatedKey, req.dryRun)
+		}
 		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {

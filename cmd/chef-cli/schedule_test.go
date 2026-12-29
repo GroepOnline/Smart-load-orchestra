@@ -414,3 +414,63 @@ func TestScheduleCreateOversizedStdin(t *testing.T) {
 		t.Fatalf("oversized stdin reported invalid JSON instead of size limit: %v", err)
 	}
 }
+
+func TestDoMutatingRequestNon2xxBodyReadFailurePreservesStatus(t *testing.T) {
+	t.Setenv(envAuthToken, "test-token")
+	oversized := bytes.Repeat([]byte("x"), maxResponseBytes+1)
+	var (
+		mu         sync.Mutex
+		statusCode int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		code := statusCode
+		mu.Unlock()
+		w.WriteHeader(code)
+		_, _ = w.Write(oversized)
+	}))
+	defer srv.Close()
+
+	// Retryable 503 with unreadable/oversized body preserves 503 status and replay hint.
+	mu.Lock()
+	statusCode = http.StatusServiceUnavailable
+	mu.Unlock()
+	var stdout bytes.Buffer
+	err := doMutatingRequest(t.Context(), mutatingRequest{
+		method:         http.MethodPost,
+		rawURL:         srv.URL + "/v1/control/schedules",
+		apiPath:        "/v1/control/schedules",
+		payload:        []byte(`{}`),
+		headers:        http.Header{"Idempotency-Key": {"cli-gen-503"}},
+		idempotencyKey: "cli-gen-503",
+		generatedKey:   true,
+	}, &stdout)
+	var statusErr *httpStatusError
+	if !errors.As(err, &statusErr) || statusErr.statusCode != http.StatusServiceUnavailable {
+		t.Fatalf("503 body-read failure err = %v; want *httpStatusError with 503", err)
+	}
+	if !strings.Contains(err.Error(), "retry safely with --idempotency-key cli-gen-503") {
+		t.Fatalf("503 body-read failure err = %v; want replay hint", err)
+	}
+
+	// Non-retryable 400 with unreadable/oversized body preserves 400 status and omits replay hint.
+	mu.Lock()
+	statusCode = http.StatusBadRequest
+	mu.Unlock()
+	err = doMutatingRequest(t.Context(), mutatingRequest{
+		method:         http.MethodPost,
+		rawURL:         srv.URL + "/v1/control/schedules",
+		apiPath:        "/v1/control/schedules",
+		payload:        []byte(`{}`),
+		headers:        http.Header{"Idempotency-Key": {"cli-gen-400"}},
+		idempotencyKey: "cli-gen-400",
+		generatedKey:   true,
+	}, &stdout)
+	statusErr = nil
+	if !errors.As(err, &statusErr) || statusErr.statusCode != http.StatusBadRequest {
+		t.Fatalf("400 body-read failure err = %v; want *httpStatusError with 400", err)
+	}
+	if strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("400 body-read failure err = %v; want no replay hint for non-retryable status", err)
+	}
+}
