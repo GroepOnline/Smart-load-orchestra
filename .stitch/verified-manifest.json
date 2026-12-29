@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "6ed466f0aee445f1ca64abf65fec977bbe02acca",
-  "base_tree_sha": "3b479e33e7ce194209a005227fe8267e6249f663",
-  "diff_digest_sha256": "9896edf9aacdb16fca19acb5e707b5972000f07f1534f2d410c44abe93a5b7d5",
+  "base_sha": "14a5a5050337c4289670b0b3807f73a6d35badd5",
+  "base_tree_sha": "ee962a547acdaaed97c8ec6e385ee99526368d55",
+  "diff_digest_sha256": "70680078d1279e668d1053042ec1f0f63200b463300000bda943740b6a86909f",
   "checks": [
     "domain-exports",
     "file-budgets",
@@ -205,7 +205,7 @@
     {
       "path": "tools/check-file-budgets/test-baseline.json",
       "status": "A",
-      "sha256": "bc5248f6aed07f9079ccf7fc4abcfb68a869c2ec17d9c49a39535dea11b17f82"
+      "sha256": "aa13df8c0158eda398720a326ee864c207273413bcfc79a6af03838540113435"
     },
     {
       "path": "tools/check-test-complexity/baseline.json",
