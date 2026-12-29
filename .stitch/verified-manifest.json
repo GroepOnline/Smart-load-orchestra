@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "cc3803eb59be4dc3f13345d3fe696062775a803d",
-  "base_tree_sha": "7f12ea2969f261a865cdfb51e917eae2ea6f6bd8",
-  "diff_digest_sha256": "9e9291b838f76c75926d3418f9697ac0acb20290699cc909251ea0868ad3bfdf",
+  "base_sha": "3b34500a7237d86e3016f8f92d282ba25d24af99",
+  "base_tree_sha": "87fa75d22ffc14bb9a63a09dae578b167b2eabe2",
+  "diff_digest_sha256": "437e4117fce8a179eceb76cd3d7684a514086117356041a41a1a1452f3b6553f",
   "checks": [
     "verify-gate"
   ],
@@ -345,7 +345,7 @@
     {
       "path": "tools/check-file-budgets/test-baseline.json",
       "status": "M",
-      "sha256": "cd07472d1c21efb6542ba498acfb4f6beaca76db3c292746e34b426c1fb3021c"
+      "sha256": "f3db5bfdfad3453c895c0b7810ef2c4087f4574ae368baa29c8ef25fb87ecdda"
     },
     {
       "path": "tools/internal/codegen/crud_adapters.go",
