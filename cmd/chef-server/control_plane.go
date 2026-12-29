@@ -18,6 +18,7 @@ import (
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
 )
 
 type systemClock struct{}
@@ -156,6 +157,7 @@ type controlPlaneFile struct {
 		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
 		MinEstimatedUnits       int64            `json:"min_estimated_units"`
 	} `json:"ilb"`
+	Retention retention.PolicyConfig `json:"retention"`
 }
 
 func validateControlPlaneFile(cfg controlPlaneFile) error {
@@ -169,6 +171,9 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 		return err
 	}
 	if err := validateControlPlaneSchedule(cfg); err != nil {
+		return err
+	}
+	if err := cfg.Retention.Validate(); err != nil {
 		return err
 	}
 	if err := validateControlPlaneWebhookRetry(cfg); err != nil {

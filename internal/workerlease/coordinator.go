@@ -25,6 +25,8 @@ const (
 	KeyNodeReaper = "worker:node:reaper"
 	// KeySnapshotPush coordinates singleton leadership for periodic ChefStatus fleet snapshot pushes.
 	KeySnapshotPush = "worker:snapshot:push"
+	// KeyControlRetention coordinates singleton leadership for periodic Valkey retention sweeping.
+	KeyControlRetention = "worker:control:retention"
 )
 
 // LeaseStore is the minimal Valkey exclusive-lease surface needed for worker
