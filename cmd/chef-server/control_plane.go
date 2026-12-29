@@ -148,6 +148,7 @@ type controlPlaneFile struct {
 		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
 		MinEstimatedUnits       int64            `json:"min_estimated_units"`
 	} `json:"ilb"`
+	Retention controlRetentionFile `json:"retention"`
 }
 
 func validateControlPlaneFile(cfg controlPlaneFile) error {
@@ -178,6 +179,9 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	}
 	if err := controlILBPolicy(cfg).Validate(); err != nil {
 		return fmt.Errorf("control plane config ilb: %w", err)
+	}
+	if err := validateControlPlaneRetention(cfg); err != nil {
+		return err
 	}
 	return validateControlPlaneSecretsAndLedger(cfg)
 }

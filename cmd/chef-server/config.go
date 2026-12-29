@@ -221,6 +221,20 @@ func validateOfflineContract(policy offlineContract) error {
 	return nil
 }
 
+// validateRetentionAgainstContract enforces that the decision trace minimum
+// retention floor stays strictly above the accept lease TTL so an active
+// in-flight dispatch recovery window is never pruned.
+func validateRetentionAgainstContract(cfg controlPlaneFile, contract offlineContract) error {
+	if contract.AcceptTTLMS > 0 && cfg.Retention.DecisionTraceMinRetentionMS <= contract.AcceptTTLMS {
+		return fmt.Errorf(
+			"control plane config retention.decision_trace_min_retention_ms (%d) must be > offline contract accept_ttl_ms (%d)",
+			cfg.Retention.DecisionTraceMinRetentionMS,
+			contract.AcceptTTLMS,
+		)
+	}
+	return nil
+}
+
 // snapshotPushConfig holds the opt-in, disabled-by-default configuration for
 // pushing signed Orchestra fleet snapshots to ChefStatus.
 type snapshotPushConfig struct {

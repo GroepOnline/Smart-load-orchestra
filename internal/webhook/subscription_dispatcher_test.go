@@ -82,8 +82,19 @@ func (p *fakeSlotProvider) Run(_ context.Context, script *redisstore.Script, key
 	id, _ := args[0].(string)
 	switch script.Name {
 	case redisstore.ControlWebhookDLQPut.Name:
-		if len(keys) != 3 || len(args) != 3 || keys[1] != key+":idx" || keys[2] != key+":idx:ready" {
+		if len(keys) != 3 || (len(args) != 3 && len(args) != 5) || keys[1] != key+":idx" || keys[2] != key+":idx:ready" {
 			return nil, errors.New("bad dlq put script invocation")
+		}
+		bounded := len(args) == 5
+		var maxEntries int64
+		cutoffMember := ""
+		if bounded {
+			maxEntries, _ = args[3].(int64)
+			cutoffMember, _ = args[4].(string)
+		}
+		var evicted int64
+		if bounded && cutoffMember != "" {
+			evicted += p.evictExpiredLocked(key, keys[1], cutoffMember, 256)
 		}
 		wasEmpty := len(p.hashes[key]) == 0
 		raw, _ := args[1].(string)
@@ -105,7 +116,29 @@ func (p *fakeSlotProvider) Run(_ context.Context, script *redisstore.Script, key
 			}
 			p.hashes[keys[2]]["v"] = "1"
 		}
+		if bounded && maxEntries > 0 {
+			evicted += p.evictExcessLocked(key, keys[1], maxEntries, len(p.ensureZSet(keys[1])))
+		}
+		if bounded {
+			return evicted, nil
+		}
 		return int64(1), nil
+	case redisstore.ControlWebhookDLQReap.Name:
+		if len(keys) != 3 || len(args) != 3 || keys[1] != key+":idx" || keys[2] != key+":idx:ready" {
+			return nil, errors.New("bad dlq reap script invocation")
+		}
+		maxEntries, _ := args[0].(int64)
+		cutoffMember, _ := args[1].(string)
+		batchSize, _ := args[2].(int)
+		evicted := p.evictExpiredLocked(key, keys[1], cutoffMember, batchSize)
+		remaining := batchSize - int(evicted)
+		if maxEntries > 0 && remaining > 0 {
+			evicted += p.evictExcessLocked(key, keys[1], maxEntries, remaining)
+		}
+		if evicted > 0 && len(p.hashes[key]) == 0 {
+			delete(p.hashes, keys[2])
+		}
+		return evicted, nil
 	case redisstore.ControlWebhookDLQUpdate.Name:
 		if len(keys) != 1 || len(args) != 4 {
 			return nil, errors.New("bad dlq update script invocation")

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
@@ -28,14 +30,14 @@ type telemetryPlaneRuntime struct {
 }
 
 func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (http.Handler, io.Closer, error) {
-	rt, err := buildTelemetryPlaneRuntimeWithService(configPath, pin, denylist, replayOpts...)
+	rt, err := buildTelemetryPlaneRuntimeWithService(configPath, pin, denylist, nil, nil, replayOpts...)
 	if err != nil {
 		return nil, nil, err
 	}
 	return rt.handler, rt.closer, nil
 }
 
-func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (telemetryPlaneRuntime, error) {
+func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, retentionMetrics *observability.RetentionMetrics, logger *slog.Logger, replayOpts ...dpopReplayOptions) (telemetryPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
@@ -66,7 +68,7 @@ func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.Slo
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
 	}
-	dispatcher, authResolver, err := buildTelemetryWebhookDispatcher(entities, pin, writePin, cfg)
+	dispatcher, authResolver, err := buildTelemetryWebhookDispatcher(entities, pin, writePin, cfg, retentionMetrics, logger)
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
 	}
@@ -128,6 +130,8 @@ func buildTelemetryWebhookDispatcher(
 	pin redisstore.SlotClientProvider,
 	writePin redisstore.Pin,
 	cfg controlPlaneFile,
+	retentionMetrics *observability.RetentionMetrics,
+	logger *slog.Logger,
 ) (*webhook.SubscriptionDispatcher, *auth.Resolver, error) {
 	authResolver, err := auth.NewResolver(auth.ResolverConfig{
 		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
@@ -153,6 +157,12 @@ func buildTelemetryWebhookDispatcher(
 		writePin,
 		time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond,
 		webhook.WithDestinationLookup(destLookup),
+		webhook.WithDeadLetterRetention(webhook.DeadLetterRetentionConfig{
+			MaxEntries: cfg.Retention.WebhookDLQMaxEntries,
+			MaxAge:     time.Duration(cfg.Retention.WebhookDLQMaxAgeMS) * time.Millisecond,
+			Metrics:    retentionMetrics,
+			Logger:     logger,
+		}),
 	)
 	if err != nil {
 		_ = authResolver.Close()

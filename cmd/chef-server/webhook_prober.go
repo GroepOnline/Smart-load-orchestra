@@ -59,7 +59,17 @@ func buildControlWebhookProber(cfg controlPlaneFile, entities *redisstore.Entity
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
-	dispatcher, err := webhook.NewSubscriptionDispatcher(version, resolver, pin, writePin, time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond)
+	dispatcher, err := webhook.NewSubscriptionDispatcher(
+		version,
+		resolver,
+		pin,
+		writePin,
+		time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond,
+		webhook.WithDeadLetterRetention(webhook.DeadLetterRetentionConfig{
+			MaxEntries: cfg.Retention.WebhookDLQMaxEntries,
+			MaxAge:     time.Duration(cfg.Retention.WebhookDLQMaxAgeMS) * time.Millisecond,
+		}),
+	)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err

@@ -68,7 +68,7 @@ func run(ctx context.Context, args []string) (runErr error) {
 	logger := observability.NewLogger(settings.level, os.Stderr)
 
 	controlConfigPath := defaultedControlPlaneConfigPath(envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"))
-	controlCfg, err := loadControlPlaneFile(controlConfigPath)
+	controlCfg, err := loadValidatedControlPlaneFile(controlConfigPath, contract)
 	if err != nil {
 		return err
 	}

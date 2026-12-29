@@ -118,6 +118,18 @@ func (h *eventHub) drainTail(ctx context.Context, startCursor string) (drainTail
 		coversPrefix: startCursor == "",
 		fromStart:    startCursor == "",
 	}
+	if rr, ok := h.svc.deps.Entities.(eventRetentionReader); ok {
+		wm, err := rr.EventRetentionWatermark(ctx)
+		if err != nil {
+			return drainTailResult{}, err
+		}
+		if wm.FloorID != "" && (cur == "" || compareEventIDs(cur, wm.FloorID) < 0) {
+			cur = wm.FloorID
+			out.floor = maxEventID(out.floor, wm.FloorID)
+			out.evictedMax = maxEventID(out.evictedMax, wm.FloorID)
+			out.coversPrefix = false
+		}
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return drainTailResult{}, err

@@ -33,6 +33,10 @@ type eventIndexReader interface {
 	PruneEventFilterIDs(ctx context.Context, idx redisstore.EventFilterIndex, eventIDs ...string) error
 }
 
+type eventRetentionReader interface {
+	EventRetentionWatermark(ctx context.Context) (redisstore.EventRetentionWatermark, error)
+}
+
 type badRequestDetailError struct {
 	detail string
 }
@@ -160,6 +164,9 @@ func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, f
 	if cursor != nil {
 		start = *cursor
 	}
+	if err := s.checkEventCursorRetention(ctx, start, f.order); err != nil {
+		return page[telemetryhttp.Event]{}, "", err
+	}
 	if f.order == eventOrderSeq {
 		return s.listEventsBySequence(ctx, start, f)
 	}
@@ -176,6 +183,34 @@ func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, f
 		}
 	}
 	return s.listFilteredEvents(ctx, start, f)
+}
+
+func (s *Service) checkEventCursorRetention(ctx context.Context, cursor, order string) error {
+	if cursor == "" {
+		return nil
+	}
+	rr, ok := s.deps.Entities.(eventRetentionReader)
+	if !ok {
+		return nil
+	}
+	wm, err := rr.EventRetentionWatermark(ctx)
+	if err != nil {
+		return translateError(err)
+	}
+	if order == eventOrderSeq {
+		seq, err := parseSequenceCursor(cursor)
+		if err != nil {
+			return err
+		}
+		if wm.FloorSeq > 0 && seq < wm.FloorSeq {
+			return fmt.Errorf("%w: sequence cursor %d precedes retention floor %d", ErrCursorExpired, seq, wm.FloorSeq)
+		}
+		return nil
+	}
+	if wm.FloorID != "" && compareEventIDs(cursor, wm.FloorID) < 0 {
+		return fmt.Errorf("%w: cursor %q precedes retention floor %q", ErrCursorExpired, cursor, wm.FloorID)
+	}
+	return nil
 }
 
 func (s *Service) listUnfilteredEvents(ctx context.Context, start string, limit int) (page[telemetryhttp.Event], string, error) {

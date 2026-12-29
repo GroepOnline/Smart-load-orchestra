@@ -74,11 +74,13 @@ func formatDeadLetterIndexMember(firstFailedAt time.Time, id string) string {
 }
 
 type redisDeadLetterQueue struct {
-	slots    redisstore.SlotClientProvider
-	key      string
-	idxKey   string
-	readyKey string
-	writePin redisstore.Pin
+	slots     redisstore.SlotClientProvider
+	subID     string
+	key       string
+	idxKey    string
+	readyKey  string
+	writePin  redisstore.Pin
+	retention DeadLetterRetentionConfig
 }
 
 func newRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, writePin redisstore.Pin) (*redisDeadLetterQueue, error) {
@@ -103,7 +105,7 @@ func newRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, 
 	if err != nil {
 		return nil, err
 	}
-	return &redisDeadLetterQueue{slots: slots, key: key, idxKey: idxKey, readyKey: readyKey, writePin: writePin}, nil
+	return &redisDeadLetterQueue{slots: slots, subID: subID, key: key, idxKey: idxKey, readyKey: readyKey, writePin: writePin}, nil
 }
 
 // NewRedisDeadLetterQueue stores dead letters as JSON fields in one Valkey
@@ -142,8 +144,29 @@ func (q *redisDeadLetterQueue) Put(ctx context.Context, d DeadLetter) error {
 		return err
 	}
 	member := formatDeadLetterIndexMember(d.FirstFailedAt, d.ID)
-	_, err = q.slots.Run(ctx, redisstore.ControlWebhookDLQPut, []string{q.key, q.idxKey, q.readyKey}, []any{d.ID, string(raw), member}, q.writePin)
-	return err
+	args := []any{d.ID, string(raw), member}
+	if q.retention.enabled() {
+		cutoff := formatDeadLetterCutoffMember(q.retention.nowUTC(), q.retention.MaxAge)
+		args = append(args, q.retention.MaxEntries, cutoff)
+	}
+	reply, err := q.slots.Run(ctx, redisstore.ControlWebhookDLQPut, []string{q.key, q.idxKey, q.readyKey}, args, q.writePin)
+	if err != nil {
+		return err
+	}
+	if q.retention.enabled() {
+		if evicted, ok := reply.(int64); ok && evicted > 0 {
+			q.retention.Metrics.RecordWebhookDLQEvicted(evicted)
+			if q.retention.Logger != nil {
+				q.retention.Logger.Info("webhook dead-letter entries evicted on write",
+					"subscription_id", q.subID,
+					"evicted", evicted,
+					"max_entries", q.retention.MaxEntries,
+					"max_age_ms", q.retention.MaxAge.Milliseconds(),
+				)
+			}
+		}
+	}
+	return nil
 }
 
 func (q *redisDeadLetterQueue) Get(ctx context.Context, id string) (DeadLetter, error) {

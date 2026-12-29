@@ -100,6 +100,9 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_attempt_active_index_prune":           mirrorControlAttemptActiveIndexPrune,
 	"control_job_deps_register":                    mirrorControlJobDepsRegister,
 	"control_job_deps_prune":                       mirrorControlJobDepsPrune,
+	"control_event_reap":                           mirrorControlEventReap,
+	"control_decision_trace_reap":                  mirrorControlDecisionTraceReap,
+	"control_webhook_dlq_reap":                     mirrorControlWebhookDLQReap,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -2614,8 +2617,23 @@ func dlqIndexMemberFromRaw(raw, id string) (string, bool) {
 }
 
 func mirrorControlWebhookDLQPut(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 3 || len(args) != 3 || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || keys[2] != keys[0]+":idx:ready" || args[0] == "" || args[1] == "" || args[2] == "" {
+	if len(keys) != 3 || (len(args) != 3 && len(args) != 5) || !validDLQKey(keys[0]) || keys[1] != keys[0]+":idx" || keys[2] != keys[0]+":idx:ready" || args[0] == "" || args[1] == "" || args[2] == "" {
 		return nil, errReply("ERR_BAD_INPUT")
+	}
+	bounded := len(args) == 5
+	var maxEntries int64
+	cutoffMember := ""
+	if bounded {
+		var err error
+		maxEntries, err = strconv.ParseInt(args[3], 10, 64)
+		if err != nil || maxEntries < 0 {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		cutoffMember = args[4]
+	}
+	var evicted int64
+	if bounded && cutoffMember != "" {
+		evicted += mirrorDLQEvictExpired(f, keys[0], keys[1], cutoffMember, 256)
 	}
 	wasEmpty := len(f.db[keys[0]]) == 0
 	if prev, ok := fakeGet(f, keys[0], args[0]); ok {
@@ -2627,6 +2645,12 @@ func mirrorControlWebhookDLQPut(f *fakeServer, keys, args []string) (any, *reply
 	f.zset(keys[1])[args[2]] = 0
 	if wasEmpty {
 		f.hash(keys[2])["v"] = "1"
+	}
+	if bounded && maxEntries > 0 {
+		evicted += mirrorDLQEvictExcess(f, keys[0], keys[1], maxEntries, len(f.zset(keys[1])))
+	}
+	if bounded {
+		return evicted, nil
 	}
 	return int64(1), nil
 }

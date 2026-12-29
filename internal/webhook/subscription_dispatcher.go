@@ -31,6 +31,7 @@ type SubscriptionDispatcher struct {
 	attemptTimeout    time.Duration
 	now               func() time.Time
 	retryPolicy       RetryPolicy
+	dlqRetention      DeadLetterRetentionConfig
 	randInt64N        func(int64) int64
 	sleep             func(context.Context, time.Duration) error
 
@@ -145,7 +146,11 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	if maxAttempts < 1 {
 		return Result{DeliveryID: del.ID, Err: fmt.Errorf("webhook: maxAttempts must be positive")}, nil
 	}
-	dlq, err := NewRedisDeadLetterQueue(d.slots, subID, d.writePin)
+	dlqCfg := d.dlqRetention
+	if dlqCfg.Clock == nil {
+		dlqCfg.Clock = d.now
+	}
+	dlq, err := NewRedisDeadLetterQueueWithRetention(d.slots, subID, d.writePin, dlqCfg)
 	if err != nil {
 		return Result{DeliveryID: del.ID, Err: err}, err
 	}

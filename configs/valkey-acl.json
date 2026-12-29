@@ -3,8 +3,8 @@
   "roles": [
     {
       "name": "acl_control",
-      "key_patterns": "\"%RW~{cfg}:*\" \"%RW~{tenant:*\" \"%RW~{pool:*\" \"%RW~{bud:*\" \"%RW~{ev:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+get\" \"+getdel\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hgetall\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+hkeys\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+scan\"",
+      "key_patterns": "\"%RW~{cfg}:*\" \"%RW~{tenant:*\" \"%RW~{pool:*\" \"%RW~{bud:*\" \"%RW~{ev:*\" \"%RW~{dlq:*\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+get\" \"+getdel\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hgetall\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+hkeys\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zcard\" \"+zrange\" \"+zrangebyscore\" \"+zrangebylex\" \"+scan\"",
       "selectors": [
         {
           "key_patterns": "\"%RW~{dpop:control:*}:*\"",
@@ -46,7 +46,7 @@
         },
         {
           "key_patterns": "\"%RW~{dlq:*\"",
-          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hvals\" \"+hdel\" \"+hlen\" \"+zadd\" \"+zrem\""
+          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+set\" \"+del\" \"+hget\" \"+hset\" \"+hvals\" \"+hdel\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zcard\" \"+zrange\" \"+zrangebylex\""
         },
         {
           "key_patterns": "\"%R~{tenant:ctl-secret-ref}:*\" \"%R~{tenant:ctl-webhook-destination}:*\"",
@@ -85,7 +85,7 @@
     {
       "name": "acl_relay",
       "key_patterns": "\"%R~{tenant:ctl-webhook-destination}:*\" \"%R~{tenant:ctl-secret-ref}:*\" \"%RW~{bud:*\" \"%RW~{ev:*\" \"%RW~{dlq:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+xadd\" \"+xgroup\" \"+xreadgroup\" \"+xack\" \"+xautoclaim\" \"+xlen\" \"+xinfo\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hvals\" \"+hlen\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\""
+      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+del\" \"+xadd\" \"+xgroup\" \"+xreadgroup\" \"+xack\" \"+xautoclaim\" \"+xlen\" \"+xinfo\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hvals\" \"+hlen\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zcard\" \"+zrange\" \"+zrangebyscore\" \"+zrangebylex\""
     },
     {
       "name": "acl_auth_sync",

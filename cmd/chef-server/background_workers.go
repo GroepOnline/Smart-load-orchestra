@@ -161,6 +161,7 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, hand
 	startScheduleTickerMaintenance(workers, logger, handlers)
 	startNodeReaperMaintenance(workers, logger, handlers)
 	startSnapshotPushMaintenance(workers, logger, handlers)
+	startRetentionMaintenance(workers, logger, handlers)
 	return workers
 }
 
@@ -195,6 +196,10 @@ func initSharedPlaneStores(handlers *planeHandlers, controlConfig string, pin re
 	handlers.snapshotEntityStore = entities
 	handlers.snapshotSeqAllocator = seqAlloc
 	handlers.controlMaxPageLimit = cfg.MaxPageLimit
+	handlers.retentionEntityStore = entities
+	handlers.retentionSlots = pin
+	handlers.retentionWritePin = writePin
+	handlers.retentionConfig = retentionConfigFromFile(cfg)
 	return nil
 }
 

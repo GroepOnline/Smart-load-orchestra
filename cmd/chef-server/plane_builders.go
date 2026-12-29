@@ -8,6 +8,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"log/slog"
@@ -343,10 +344,12 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	denylist := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nil)
 	revocationMetrics := auth.NewRevocationMetrics()
 	dpopMetrics := auth.NewDPoPReplayMetrics(planes...)
+	retentionMetrics := observability.NewRetentionMetrics()
 	handlers := planeHandlers{
 		denylist:          denylist,
 		revocationMetrics: revocationMetrics,
 		dpopMetrics:       dpopMetrics,
+		retentionMetrics:  retentionMetrics,
 	}
 	ok := false
 	defer func() {
@@ -364,6 +367,14 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	}
 	if err := initSharedPlaneStores(&handlers, controlConfig, pin); err != nil {
 		return planeHandlers{}, err
+	}
+	if contract.AcceptTTLMS > 0 && handlers.retentionConfig.DecisionTraceMinRetention > 0 &&
+		handlers.retentionConfig.DecisionTraceMinRetention <= time.Duration(contract.AcceptTTLMS)*time.Millisecond {
+		return planeHandlers{}, fmt.Errorf(
+			"control plane config retention.decision_trace_min_retention_ms (%d) must be > offline contract accept_ttl_ms (%d)",
+			handlers.retentionConfig.DecisionTraceMinRetention.Milliseconds(),
+			contract.AcceptTTLMS,
+		)
 	}
 	revocationStore, revocationSyncer, err := initValkeyRevocationMirror(ctx, controlConfig, pin, denylist, revocationMetrics, logger)
 	if err != nil {
@@ -406,7 +417,7 @@ func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, con
 		}
 		applyNodePlaneRuntime(handlers, runtime)
 	case domain.Telemetry:
-		runtime, err := buildTelemetryPlaneRuntimeWithService(controlConfig, pin, handlers.denylist, dpopOpts)
+		runtime, err := buildTelemetryPlaneRuntimeWithService(controlConfig, pin, handlers.denylist, handlers.retentionMetrics, logger, dpopOpts)
 		if err != nil {
 			return err
 		}
