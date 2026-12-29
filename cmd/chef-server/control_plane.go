@@ -76,6 +76,10 @@ type controlPlaneFile struct {
 	TelemetryRingCapacity                     int                     `json:"telemetry_ring_capacity"`
 	TelemetrySubscriberQueueSize              int                     `json:"telemetry_subscriber_queue_size"`
 	WebhookDeliveryTimeoutMS                  int64                   `json:"webhook_delivery_timeout_ms"`
+	WebhookMaxDeliveryAttempts                int                     `json:"webhook_max_delivery_attempts"`
+	WebhookRetryInitialBackoffMS              int64                   `json:"webhook_retry_initial_backoff_ms"`
+	WebhookRetryMaxBackoffMS                  int64                   `json:"webhook_retry_max_backoff_ms"`
+	WebhookRetryMaxRetryAfterMS               int64                   `json:"webhook_retry_max_retry_after_ms"`
 	SecretMaxBytes                            int64                   `json:"secret_max_bytes"`
 	WebhookSecretBinding                      string                  `json:"webhook_secret_binding"`
 	MaxPageLimit                              int                     `json:"max_page_limit"`
@@ -161,6 +165,9 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 		return err
 	}
 	if err := validateControlPlaneSchedule(cfg); err != nil {
+		return err
+	}
+	if err := validateControlPlaneWebhookRetry(cfg); err != nil {
 		return err
 	}
 	for _, action := range cfg.ApprovalRequiredActions {
