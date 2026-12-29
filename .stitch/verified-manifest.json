@@ -5,83 +5,72 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "06f3635f208aa22216c63996586833f31ed3c164",
-  "base_tree_sha": "9f2b6eba658a6f4d42d21259769a1cea7f461a2e",
-  "diff_digest_sha256": "2c51c397f8468a2bc5353381a3d64f4030ab5c88271902dd149a749f446382c4",
+  "base_sha": "e77d7f56d86f837de750f56f8176729e6b5fbddf",
+  "base_tree_sha": "f079526c37cd86c21d09edbd320cc1b650305851",
+  "diff_digest_sha256": "5351f297d0c2561184d4e7af188a4f6c47346ac4c0ba8550305614e7898d158d",
   "checks": [
-    "chef-cli-race",
-    "file-budgets",
-    "go-build",
-    "go-vet",
-    "golangci-lint",
-    "revive",
-    "tests"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "cmd/chef-cli/approval.go",
+      "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "324910519d190f7212f2f500dc01d12cd3e26e5fd95ae221ca198941d350b3d5"
+      "sha256": "b526a035ed709c28360fa3bc9798dbddfd8c99e36642a4bb4af4e6d086709221"
     },
     {
-      "path": "cmd/chef-cli/artifacts.go",
+      "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
-      "sha256": "c27c51b750a116dc4a8c19ba9ab42eaf1b6ed046dfc0e7c10cf9a78c57b0acb4"
+      "sha256": "3eabe05d491b294f1100d2800ea29494efea4052cb8271d7858fca9ce958be73"
     },
     {
-      "path": "cmd/chef-cli/artifacts_test.go",
+      "path": "cmd/chef-server/telemetry_plane_test.go",
       "status": "M",
-      "sha256": "dd8a4c9c475fc6720c0d34c85ce59f4beb26fa19e12a04ebc96c0a54d929bea4"
+      "sha256": "de4ec503d97e2a5fbe406ea30c7eefbdc9c96a5880ee7dad677b66a987499e33"
     },
     {
-      "path": "cmd/chef-cli/dlq.go",
+      "path": "configs/control-plane.json",
       "status": "M",
-      "sha256": "2717103f4ba90e502328e2640680c1bc8d41fffb7077f7eeeaf9479d926e9206"
+      "sha256": "1d9ce5a5223e9e7536ecc90107aa48564114f81565e13c3cc0ae63191421e87e"
     },
     {
-      "path": "cmd/chef-cli/dlq_test.go",
+      "path": "internal/relay/fanout.go",
       "status": "M",
-      "sha256": "da96b7b47aca5cb255b91a1288ab57fa0b49595fe3ae847ba1d4aa1f4cc16f27"
+      "sha256": "34653bb805312947439f98dbde880c29915427bc31d4e5e2890c0be8ea085f10"
     },
     {
-      "path": "cmd/chef-cli/enrollment.go",
-      "status": "M",
-      "sha256": "b5b0661706a6412c52d486abbd20fc00d5582000a8930eb0113f8fdbe0715513"
+      "path": "internal/relay/fanout_match_test.go",
+      "status": "A",
+      "sha256": "eaf75ee999ab22ade5fb1eeb469ab367a3ca8e85ff4b8d104b12de1991f62b0b"
     },
     {
-      "path": "cmd/chef-cli/enrollment_test.go",
+      "path": "internal/webhook/dlq.go",
       "status": "M",
-      "sha256": "5d96446f3faf2608a5307f06faffe38b17f05a4ba12c1afb1b7893d674696e64"
+      "sha256": "0ec04ecad47e89330e35c926cb99d9222f8a94699286c9caaa7b348d7b3b00b7"
     },
     {
-      "path": "cmd/chef-cli/job_attempts.go",
-      "status": "M",
-      "sha256": "2636476d0346ec3892891b8edfa706b2e0de420606b5d4cb953d8de3751beec5"
+      "path": "internal/webhook/dlq_detached_test.go",
+      "status": "A",
+      "sha256": "7a518c5e042ddc29130cb00fb33a5fb1e39d5e5f788549cb0d36341ecf424e34"
     },
     {
-      "path": "cmd/chef-cli/main.go",
+      "path": "internal/webhook/ingest.go",
       "status": "M",
-      "sha256": "cfde7c1573c4f5aef2635f34de8a518efbb14a7da41d88e53bf2e1724c11ee52"
+      "sha256": "e87e21703efaa8400664860c03c35b92e0f8c1197fc46f66308d5303649a7caa"
     },
     {
-      "path": "cmd/chef-cli/main_test.go",
+      "path": "internal/webhook/ingest_test.go",
       "status": "M",
-      "sha256": "18f971f2a5b6082947755d82c930a753ad7604980ba6444c7be90984309e9a2d"
+      "sha256": "e50c99cc4e931185646d31638934531e500a76122dcab9c676c42a04fea2559c"
     },
     {
-      "path": "cmd/chef-cli/schedule.go",
+      "path": "internal/webhook/retry_backoff.go",
       "status": "M",
-      "sha256": "16ca68cda82dc2dd730c0d1bb653adaba2e509928a6955a12052c86380b0ae64"
+      "sha256": "babc460822d3a4083a9888da6f514bc840b2546980312fbe73bddb177dd5f3b7"
     },
     {
-      "path": "cmd/chef-cli/system.go",
+      "path": "internal/webhook/subscription_dispatcher.go",
       "status": "M",
-      "sha256": "37063a1e5385710aeb3e37e25efe4421d652a03132c26145bead40305ad6272c"
-    },
-    {
-      "path": "cmd/chef-cli/webhook.go",
-      "status": "M",
-      "sha256": "df3fb41ad60ed24c99e0f6495630a1a9176b1ac7bfed7a1329d76bd37487564a"
+      "sha256": "0035b6367a8517c520b92026b3aa1db734ff684e8c99681f2b95b76f7326c04d"
     }
   ],
   "proof_artifacts": [
