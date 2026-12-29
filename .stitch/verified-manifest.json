@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bd6af219c6a3ae3d35d52d26c1ca64e269e32545",
-  "base_tree_sha": "d17131d00ca1538e3dc1ebcc26ccdba57b1afa46",
-  "diff_digest_sha256": "7e931c7801f29a9f940f87cf279ebbe290ada91281426fec5b1ee2ab05ba12c1",
+  "base_sha": "6ed466f0aee445f1ca64abf65fec977bbe02acca",
+  "base_tree_sha": "3b479e33e7ce194209a005227fe8267e6249f663",
+  "diff_digest_sha256": "9896edf9aacdb16fca19acb5e707b5972000f07f1534f2d410c44abe93a5b7d5",
   "checks": [
     "domain-exports",
     "file-budgets",
@@ -45,7 +45,7 @@
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "8442055327b26b85581fa79f72e524970de7335900db919577f08ec6ea134c35"
+      "sha256": "d57a98e731370bc9b2255b3eb88047dc6e6cb9a690d49d025044d6e00a91175f"
     },
     {
       "path": "configs/sentinel-workflow-trust.json",
@@ -205,7 +205,7 @@
     {
       "path": "tools/check-file-budgets/test-baseline.json",
       "status": "A",
-      "sha256": "2a296961aca72113d1e63d76c1ee5debfb9dcaee2fc8cc8ffed63b9397d477e7"
+      "sha256": "bc5248f6aed07f9079ccf7fc4abcfb68a869c2ec17d9c49a39535dea11b17f82"
     },
     {
       "path": "tools/check-test-complexity/baseline.json",
