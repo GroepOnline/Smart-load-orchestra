@@ -53,12 +53,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runEnrollAction(fs, stdout, stderr, *flags.nodeEndpoints, *flags.tokenFile, oauthIn,
 			*flags.cpuMillis, *flags.memoryBytes, *flags.diskBytes, *flags.nodeResponseBytes, flags.enroll)
 	case *flags.daemonMode:
-		return runDaemonAction(fs, stdin, stdout, stderr, *flags.nodeEndpoints, *flags.systemID, *flags.tokenFile, oauthIn,
+		return runDaemonAction(fs, stdin, stdout, stderr, *flags.nodeEndpoints, *flags.systemID, *flags.tokenFile, *flags.psiRoot, oauthIn,
 			*flags.cpuMillis, *flags.memoryBytes, *flags.diskBytes, *flags.availableSlots,
 			*flags.timersJSON, *flags.timersFile, *flags.hbMS, *flags.acceptMS, *flags.runningMS, *flags.reaperMS, *flags.failoverMS, *flags.marginMS, *flags.outputDrainMS, *flags.bufferBytes, *flags.nodeResponseBytes,
 			flags.derivationInput(), flags.artifacts.input(), fs.Args())
 	case *flags.runAttempt != "" || *flags.runNext:
-		return runAttemptAction(fs, stdin, stdout, stderr, *flags.runAttempt, *flags.nodeEndpoints, *flags.systemID, *flags.tokenFile, oauthIn,
+		return runAttemptAction(fs, stdin, stdout, stderr, *flags.runAttempt, *flags.nodeEndpoints, *flags.systemID, *flags.tokenFile, *flags.psiRoot, oauthIn,
 			*flags.cpuMillis, *flags.memoryBytes, *flags.diskBytes, *flags.availableSlots,
 			*flags.timersJSON, *flags.timersFile, *flags.hbMS, *flags.acceptMS, *flags.runningMS, *flags.reaperMS, *flags.failoverMS, *flags.marginMS, *flags.outputDrainMS, *flags.bufferBytes, *flags.nodeResponseBytes, *flags.runNext,
 			flags.derivationInput(), flags.artifacts.input(), fs.Args())

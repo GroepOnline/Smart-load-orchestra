@@ -869,6 +869,37 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 	if len(keys) != 1 || len(args) < 6 || args[0] == "" || atoi(args[1]) < 0 || atoi(args[2]) < 1 || atoi(args[3]) < 1 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	if args[5] != "" && atoi(args[5]) < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	var psiCPU, psiMem, psiIO, psiAsOf string
+	if len(args) > 6 {
+		psiCPU = args[6]
+	}
+	if len(args) > 7 {
+		psiMem = args[7]
+	}
+	if len(args) > 8 {
+		psiIO = args[8]
+	}
+	if len(args) > 9 {
+		psiAsOf = args[9]
+	}
+	hasPSI := psiCPU != "" || psiMem != "" || psiIO != "" || psiAsOf != ""
+	if hasPSI {
+		if psiCPU == "" || psiMem == "" || psiIO == "" || psiAsOf == "" {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		c, cErr := strconv.ParseInt(psiCPU, 10, 64)
+		m, mErr := strconv.ParseInt(psiMem, 10, 64)
+		ioVal, ioErr := strconv.ParseInt(psiIO, 10, 64)
+		asOf, asOfErr := strconv.ParseInt(psiAsOf, 10, 64)
+		if cErr != nil || mErr != nil || ioErr != nil || asOfErr != nil ||
+			c < 0 || c > 100000000 || m < 0 || m > 100000000 || ioVal < 0 || ioVal > 100000000 ||
+			asOf < 1 || asOf > 9007199254740991 {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
 	h := f.hash(keys[0])
 	h["status"] = args[0]
 	h["available_slots"] = args[1]
@@ -876,11 +907,99 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 	h["memory_bytes"] = args[3]
 	h["heartbeat_ms"] = args[4]
 	if args[5] != "" {
-		if atoi(args[5]) < 1 {
-			return nil, errReply("ERR_BAD_INPUT")
-		}
 		h["disk_bytes"] = args[5]
 	}
+	if hasPSI {
+		h["psi_cpu_avg10_micro"] = psiCPU
+		h["psi_memory_avg10_micro"] = psiMem
+		h["psi_io_avg10_micro"] = psiIO
+		h["psi_as_of_ms"] = psiAsOf
+	} else {
+		delete(h, "psi_cpu_avg10_micro")
+		delete(h, "psi_memory_avg10_micro")
+		delete(h, "psi_io_avg10_micro")
+		delete(h, "psi_as_of_ms")
+	}
+	return int64(1), nil
+}
+
+func mirrorPoolSystemAssignCAS(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(args) < 5 || args[2] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	expectedVer, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil || expectedVer < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h := f.hash(keys[0])
+	curVer := int64(0)
+	if raw := h["learn_ver"]; raw != "" {
+		curVer, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return int64(0), nil
+		}
+	}
+	if curVer != expectedVer {
+		return int64(0), nil
+	}
+	h["learn_ver"] = strconv.FormatInt(curVer+1, 10)
+	h["learn_assignments_micro"] = args[1]
+	h["learn_last_assign_attempt"] = args[2]
+	if args[3] != "" {
+		h["learn_gamma_micro"] = args[3]
+	}
+	if args[4] != "" {
+		h["learn_peak_gamma_micro"] = args[4]
+	}
+	if len(keys) >= 2 && keys[1] != "" {
+		if len(args) < 8 {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		nowMs, nErr := strconv.ParseInt(args[5], 10, 64)
+		cutoff, cErr := strconv.ParseInt(args[6], 10, 64)
+		ttlMs, tErr := strconv.ParseInt(args[7], 10, 64)
+		if nErr != nil || cErr != nil || tErr != nil || ttlMs < 1 {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		z := f.zset(keys[1])
+		z[args[2]] = nowMs
+		for member, score := range z {
+			if member != args[2] && score <= cutoff {
+				delete(z, member)
+			}
+		}
+	}
+	return int64(1), nil
+}
+
+func mirrorPoolSystemOutcomeCAS(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) < 8 || args[7] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	expectedVer, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil || expectedVer < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h := f.hash(keys[0])
+	curVer := int64(0)
+	if raw := h["learn_ver"]; raw != "" {
+		curVer, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return int64(0), nil
+		}
+	}
+	if curVer != expectedVer {
+		return int64(0), nil
+	}
+	h["learn_ver"] = strconv.FormatInt(curVer+1, 10)
+	h["learn_err_streak"] = args[1]
+	h["err_streak"] = args[1]
+	h["learn_latency_micro"] = args[2]
+	h["learn_latency_peak_micro"] = args[3]
+	h["learn_cost_micro"] = args[4]
+	h["learn_has_outcome"] = args[5]
+	h["learn_last_outcome_ms"] = args[6]
+	h["learn_last_outcome_attempt"] = args[7]
 	return int64(1), nil
 }
 
@@ -1497,6 +1616,8 @@ var scriptImpls = map[string]scriptImpl{
 	"cancel_offered_attempt":           mirrorCancelOfferedAttempt,
 	"request_attempt_cancellation":     mirrorRequestAttemptCancellation,
 	"heartbeat_system":                 mirrorHeartbeatSystem,
+	"pool_system_assign_cas":           mirrorPoolSystemAssignCAS,
+	"pool_system_outcome_cas":          mirrorPoolSystemOutcomeCAS,
 	"append_attempt_logs":              mirrorAppendAttemptLogs,
 	"reap_expired_leases":              mirrorReapLeases,
 	"budget_reserve":                   mirrorReserve,

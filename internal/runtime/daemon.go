@@ -2,11 +2,11 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -28,7 +28,7 @@ type AttemptSummary struct {
 	OK        bool   `json:"ok"`
 }
 
-// DaemonConfig configures a sequential single-slot background worker loop.
+// DaemonConfig configures a bounded multi-slot background worker daemon.
 type DaemonConfig struct {
 	Runner  RunnerConfig
 	Clock   domain.Clock
@@ -47,20 +47,33 @@ func (c DaemonConfig) validate() error {
 	return nil
 }
 
-// Daemon runs a continuous single-slot worker loop: it emits periodic idle
-// heartbeats, maintains the offer WebSocket with bounded exponential backoff,
-// executes one claimed attempt at a time with fresh per-attempt state, and
-// drains cleanly on shutdown signals.
+// Daemon runs a persistent multi-slot worker loop: it maintains one daemon
+// heartbeat loop reporting remaining slots and fresh PSI samples, keeps the
+// offer WebSocket open across offers with bounded exponential reconnect
+// backoff, runs up to AvailableSlots concurrent attempts with isolated
+// self-fencing and log buffers, and drains cleanly on shutdown signals.
 type Daemon struct {
 	node    DaemonNodePlane
 	cfg     DaemonConfig
 	stdout  io.Writer
 	stderr  io.Writer
 	onFence func(FenceEvent)
-	logMu   sync.Mutex
+
+	logMu    sync.Mutex
+	stdoutMu sync.Mutex
+
+	activeSlots atomic.Int64
+	draining    atomic.Bool
+	hbNotify    chan struct{}
+
+	inFlightMu sync.Mutex
+	inFlight   map[string]struct{}
+
+	fatalErrMu sync.Mutex
+	fatalErr   error
 }
 
-// NewDaemon validates cfg and returns a continuous single-slot daemon runner.
+// NewDaemon validates cfg and returns a multi-slot continuous daemon runner.
 func NewDaemon(node DaemonNodePlane, cfg DaemonConfig) (*Daemon, error) {
 	if node == nil {
 		return nil, errors.New("runtime: nil node plane")
@@ -81,11 +94,13 @@ func NewDaemon(node DaemonNodePlane, cfg DaemonConfig) (*Daemon, error) {
 		onFence = func(FenceEvent) {}
 	}
 	return &Daemon{
-		node:    node,
-		cfg:     cfg,
-		stdout:  stdout,
-		stderr:  stderr,
-		onFence: onFence,
+		node:     node,
+		cfg:      cfg,
+		stdout:   stdout,
+		stderr:   stderr,
+		onFence:  onFence,
+		hbNotify: make(chan struct{}, 1),
+		inFlight: make(map[string]struct{}),
 	}, nil
 }
 
@@ -95,8 +110,8 @@ func (d *Daemon) logErr(format string, args ...any) {
 	_, _ = fmt.Fprintf(d.stderr, format, args...)
 }
 
-// Run executes the continuous daemon loop until intakeCtx is cancelled
-// (graceful drain) or attemptCtx is cancelled (immediate abort).
+// Run executes the persistent multi-slot daemon loop until intakeCtx is
+// cancelled (graceful drain) or attemptCtx is cancelled (immediate abort).
 func (d *Daemon) Run(intakeCtx, attemptCtx context.Context) error {
 	if intakeCtx == nil {
 		return errors.New("runtime: intake context is required")
@@ -105,29 +120,145 @@ func (d *Daemon) Run(intakeCtx, attemptCtx context.Context) error {
 		return errors.New("runtime: attempt context is required")
 	}
 
+	d.resetRunState()
+	if intakeCtx.Err() != nil || attemptCtx.Err() != nil {
+		d.draining.Store(true)
+		d.sendDrainHeartbeat(attemptCtx)
+		return d.drainResult(attemptCtx)
+	}
+
+	hbCtx, stopHB := context.WithCancel(attemptCtx)
+	hbDone := d.startHeartbeatLoop(hbCtx)
+
+	stopDrainWatch := d.watchIntakeCancel(intakeCtx)
+	var wg sync.WaitGroup
+	d.dispatchOfferStream(intakeCtx, attemptCtx, &wg)
+	stopDrainWatch()
+
+	d.draining.Store(true)
+	d.notifyHeartbeat()
+	wg.Wait()
+
+	stopHB()
+	<-hbDone
+	d.sendDrainHeartbeat(attemptCtx)
+	return d.finishRun(attemptCtx)
+}
+
+func (d *Daemon) resetRunState() {
+	d.draining.Store(false)
+	d.activeSlots.Store(0)
+	d.inFlightMu.Lock()
+	clear(d.inFlight)
+	d.inFlightMu.Unlock()
+	d.fatalErrMu.Lock()
+	d.fatalErr = nil
+	d.fatalErrMu.Unlock()
+}
+
+func (d *Daemon) watchIntakeCancel(intakeCtx context.Context) func() {
+	stopWatch := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-stopWatch:
+			return
+		case <-intakeCtx.Done():
+			d.draining.Store(true)
+			d.logErr("chef-runner: shutdown signal received; draining active attempts\n")
+			d.notifyHeartbeat()
+		}
+	}()
+	return func() {
+		close(stopWatch)
+		<-done
+	}
+}
+
+func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *sync.WaitGroup) {
+	waitCtx, cancelWait := context.WithCancel(intakeCtx)
+	stopAfter := context.AfterFunc(attemptCtx, cancelWait)
+	defer func() {
+		stopAfter()
+		cancelWait()
+	}()
+
+	totalSlots := d.cfg.Runner.AvailableSlots
+	if totalSlots <= 0 {
+		<-waitCtx.Done()
+		return
+	}
+	sem := make(chan struct{}, totalSlots)
 	backoff := d.initialBackoff()
+	maxDelay := d.maxBackoff()
+
+	for waitCtx.Err() == nil && d.fatalError() == nil {
+		conn, err := d.node.OpenOfferChannel(waitCtx)
+		if err != nil {
+			if waitCtx.Err() != nil {
+				return
+			}
+			d.logErr("chef-runner: open offer channel: %v\n", err)
+			if !waitBackoff(waitCtx, backoff) {
+				return
+			}
+			backoff = nextBackoff(backoff, maxDelay)
+			continue
+		}
+		receivedOffer, connErr := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, sem, wg)
+		_ = conn.CloseNow()
+		if receivedOffer {
+			backoff = d.initialBackoff()
+		}
+		if waitCtx.Err() != nil || d.fatalError() != nil {
+			return
+		}
+		if connErr != nil {
+			d.logErr("chef-runner: offer channel disconnected: %v\n", connErr)
+		}
+		if !waitBackoff(waitCtx, backoff) {
+			return
+		}
+		backoff = nextBackoff(backoff, maxDelay)
+	}
+}
+
+func (d *Daemon) pumpOfferConn(
+	waitCtx, intakeCtx, attemptCtx context.Context,
+	cancelWait context.CancelFunc,
+	conn *websocket.Conn,
+	sem chan struct{},
+	wg *sync.WaitGroup,
+) (bool, error) {
+	receivedOffer := false
 	for {
-		if intakeCtx.Err() != nil || attemptCtx.Err() != nil {
-			d.sendDrainHeartbeat(attemptCtx)
-			return d.drainResult(attemptCtx)
+		if waitCtx.Err() != nil || d.fatalError() != nil {
+			return receivedOffer, nil
 		}
-
-		attemptID, nextDelay, ok := d.awaitOffer(intakeCtx, attemptCtx, backoff)
-		backoff = nextDelay
-		if !ok {
-			d.sendDrainHeartbeat(attemptCtx)
-			return d.drainResult(attemptCtx)
+		select {
+		case <-waitCtx.Done():
+			return receivedOffer, nil
+		case sem <- struct{}{}:
 		}
-
-		if err := d.executeAttempt(intakeCtx, attemptCtx, attemptID); err != nil {
-			return err
+		attemptID, err := WaitOffer(waitCtx, conn)
+		if err != nil {
+			<-sem
+			return receivedOffer, err
 		}
-		if attemptCtx.Err() != nil {
-			return attemptCtx.Err()
+		receivedOffer = true
+		if intakeCtx.Err() != nil || attemptCtx.Err() != nil || d.fatalError() != nil {
+			<-sem
+			return receivedOffer, nil
 		}
-		if intakeCtx.Err() != nil {
-			return nil
+		if !d.tryRegisterInFlight(attemptID) {
+			<-sem
+			continue
 		}
+		d.activeSlots.Add(1)
+		d.notifyHeartbeat()
+		wg.Add(1)
+		go d.runWorkerSlot(attemptCtx, cancelWait, sem, wg, attemptID)
 	}
 }
 
@@ -136,6 +267,13 @@ func (d *Daemon) drainResult(attemptCtx context.Context) error {
 		return attemptCtx.Err()
 	}
 	return nil
+}
+
+func (d *Daemon) finishRun(attemptCtx context.Context) error {
+	if err := d.drainResult(attemptCtx); err != nil {
+		return err
+	}
+	return d.fatalError()
 }
 
 func (d *Daemon) initialBackoff() time.Duration {
@@ -184,171 +322,4 @@ func CloseWebSocketBounded(ctx context.Context, conn *websocket.Conn, reason str
 	case <-done:
 	case <-ctx.Done():
 	}
-}
-
-// awaitOffer runs the idle heartbeat loop while maintaining the offer channel
-// until one offer arrives or either intakeCtx or attemptCtx is cancelled. The
-// WebSocket is closed before returning so single-slot execution never leaves an
-// unread channel.
-func (d *Daemon) awaitOffer(intakeCtx, attemptCtx context.Context, backoff time.Duration) (string, time.Duration, bool) {
-	waitCtx, cancelWait := context.WithCancel(intakeCtx)
-	stopAfter := context.AfterFunc(attemptCtx, cancelWait)
-	defer func() {
-		stopAfter()
-		cancelWait()
-	}()
-
-	idleCtx, stopIdle := context.WithCancel(waitCtx)
-	idleDone := d.startIdleHeartbeats(idleCtx)
-	defer func() {
-		stopIdle()
-		<-idleDone
-	}()
-
-	maxDelay := d.maxBackoff()
-	for {
-		if waitCtx.Err() != nil {
-			return "", backoff, false
-		}
-		conn, err := d.node.OpenOfferChannel(waitCtx)
-		if err != nil {
-			if waitCtx.Err() != nil {
-				return "", backoff, false
-			}
-			d.logErr("chef-runner: open offer channel: %v\n", err)
-			if !waitBackoff(waitCtx, backoff) {
-				return "", backoff, false
-			}
-			backoff = nextBackoff(backoff, maxDelay)
-			continue
-		}
-
-		attemptID, err := WaitOffer(waitCtx, conn)
-		shuttingDown := intakeCtx.Err() != nil || attemptCtx.Err() != nil
-		if shuttingDown || err != nil {
-			_ = conn.CloseNow()
-		} else {
-			CloseWebSocketBounded(waitCtx, conn, "attempt claimed")
-			shuttingDown = intakeCtx.Err() != nil || attemptCtx.Err() != nil
-		}
-		if shuttingDown {
-			return "", backoff, false
-		}
-		if err == nil {
-			return attemptID, d.initialBackoff(), true
-		}
-		d.logErr("chef-runner: offer channel disconnected: %v\n", err)
-		if !waitBackoff(waitCtx, backoff) {
-			return "", backoff, false
-		}
-		backoff = nextBackoff(backoff, maxDelay)
-	}
-}
-
-func (d *Daemon) startIdleHeartbeats(ctx context.Context) <-chan struct{} {
-	done := make(chan struct{})
-	interval := msDuration(d.cfg.Runner.Policy.HeartbeatIntervalMs)
-	hb := Heartbeat{
-		Capacity:       d.cfg.Runner.Capacity,
-		AvailableSlots: d.cfg.Runner.AvailableSlots,
-	}
-	go func() {
-		defer close(done)
-		d.sendHeartbeat(ctx, hb, "idle")
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				d.sendHeartbeat(ctx, hb, "idle")
-			}
-		}
-	}()
-	return done
-}
-
-func (d *Daemon) sendHeartbeat(ctx context.Context, hb Heartbeat, phase string) {
-	if ctx.Err() != nil {
-		return
-	}
-	if err := d.node.Heartbeat(ctx, hb); err != nil && ctx.Err() == nil {
-		d.logErr("chef-runner: %s heartbeat: %v\n", phase, err)
-	}
-}
-
-func (d *Daemon) sendDrainHeartbeat(attemptCtx context.Context) {
-	if attemptCtx.Err() != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(attemptCtx, msDuration(d.cfg.Runner.Policy.HeartbeatIntervalMs))
-	defer cancel()
-	hb := Heartbeat{
-		Capacity:       d.cfg.Runner.Capacity,
-		AvailableSlots: 0,
-	}
-	d.sendHeartbeat(ctx, hb, "draining")
-}
-
-func (d *Daemon) buildAttemptRunner() (*AttemptRunner, error) {
-	fence, err := NewSelfFence(d.cfg.Runner.Policy, d.cfg.Clock, d.onFence)
-	if err != nil {
-		return nil, fmt.Errorf("runtime: self fence: %w", err)
-	}
-	logbuf, err := NewLogBuffer(d.cfg.Runner.Policy.OfflineLogBufferBytes)
-	if err != nil {
-		return nil, fmt.Errorf("runtime: log buffer: %w", err)
-	}
-	attemptCfg := d.cfg.Runner
-	attemptCfg.AvailableSlots = 0
-	if attemptCfg.OnCleanupError == nil {
-		attemptCfg.OnCleanupError = func(err error) {
-			d.logErr("chef-runner: %v\n", err)
-		}
-	}
-	return NewAttemptRunner(d.node, attemptCfg, fence, logbuf)
-}
-
-func (d *Daemon) watchDrainDuringAttempt(intakeCtx, attemptCtx context.Context) func() {
-	stopWatch := make(chan struct{})
-	watchDone := make(chan struct{})
-	go func() {
-		defer close(watchDone)
-		select {
-		case <-stopWatch:
-			return
-		case <-intakeCtx.Done():
-			d.logErr("chef-runner: shutdown signal received; draining active attempt\n")
-			d.sendDrainHeartbeat(attemptCtx)
-		}
-	}()
-	return func() {
-		close(stopWatch)
-		<-watchDone
-	}
-}
-
-func (d *Daemon) executeAttempt(intakeCtx, attemptCtx context.Context, attemptID string) error {
-	runner, err := d.buildAttemptRunner()
-	if err != nil {
-		return err
-	}
-	stopDrainWatch := d.watchDrainDuringAttempt(intakeCtx, attemptCtx)
-	code, runErr := runner.Run(attemptCtx, attemptID)
-	stopDrainWatch()
-
-	if runErr != nil {
-		d.logErr("chef-runner: attempt %q: %v\n", attemptID, runErr)
-	}
-	summary := AttemptSummary{
-		AttemptID: attemptID,
-		ExitCode:  code,
-		OK:        runErr == nil && code == 0,
-	}
-	if err := json.NewEncoder(d.stdout).Encode(summary); err != nil {
-		d.logErr("chef-runner: encode result: %v\n", err)
-		return fmt.Errorf("runtime: encode attempt summary: %w", err)
-	}
-	return nil
 }

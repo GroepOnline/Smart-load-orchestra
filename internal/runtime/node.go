@@ -157,13 +157,18 @@ type Capacity struct {
 
 // Heartbeat is the POST /v1/node/{sysId}/heartbeat request body.
 type Heartbeat struct {
-	Capacity       Capacity `json:"capacity"`
-	AvailableSlots int64    `json:"available_slots"`
+	Capacity         Capacity `json:"capacity"`
+	AvailableSlots   int64    `json:"available_slots"`
+	CPUAvg10Micro    *int64   `json:"cpu_avg10_micro,omitempty"`
+	MemoryAvg10Micro *int64   `json:"memory_avg10_micro,omitempty"`
+	IOAvg10Micro     *int64   `json:"io_avg10_micro,omitempty"`
+	AsOfMs           *int64   `json:"as_of_ms,omitempty"`
 }
 
 // validate mirrors the node-v1 Heartbeat schema minimums (cpu_millis >= 1,
-// memory_bytes >= 1, disk_bytes >= 0, available_slots >= 0) so a runner with
-// nonsensical capacity fails locally instead of after a 422 round trip.
+// memory_bytes >= 1, disk_bytes >= 0, available_slots >= 0, and optional
+// all-or-none PSI fields) so a runner with nonsensical capacity or telemetry
+// fails locally instead of after a 422 round trip.
 func (h Heartbeat) validate() error {
 	switch {
 	case h.Capacity.CPUMillis < 1:
@@ -174,6 +179,37 @@ func (h Heartbeat) validate() error {
 		return fmt.Errorf("runtime: heartbeat disk_bytes must be >= 0 (got %d)", h.Capacity.DiskBytes)
 	case h.AvailableSlots < 0:
 		return fmt.Errorf("runtime: heartbeat available_slots must be >= 0 (got %d)", h.AvailableSlots)
+	}
+	return h.validatePSI()
+}
+
+func (h Heartbeat) validatePSI() error {
+	present := 0
+	for _, ptr := range []*int64{h.CPUAvg10Micro, h.MemoryAvg10Micro, h.IOAvg10Micro, h.AsOfMs} {
+		if ptr != nil {
+			present++
+		}
+	}
+	if present == 0 {
+		return nil
+	}
+	if present != 4 {
+		return errors.New("runtime: heartbeat PSI fields must all be set together")
+	}
+	for _, item := range []struct {
+		name string
+		val  int64
+	}{
+		{"cpu_avg10_micro", *h.CPUAvg10Micro},
+		{"memory_avg10_micro", *h.MemoryAvg10Micro},
+		{"io_avg10_micro", *h.IOAvg10Micro},
+	} {
+		if item.val < 0 || item.val > psiPercentMicroMax {
+			return fmt.Errorf("runtime: heartbeat %s must be in [0,%d] (got %d)", item.name, psiPercentMicroMax, item.val)
+		}
+	}
+	if *h.AsOfMs < 1 || *h.AsOfMs > psiSafeInt64Max {
+		return fmt.Errorf("runtime: heartbeat as_of_ms must be in [1,%d] (got %d)", psiSafeInt64Max, *h.AsOfMs)
 	}
 	return nil
 }

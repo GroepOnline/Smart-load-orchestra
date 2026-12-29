@@ -88,6 +88,12 @@ var appendAttemptLogsLua string
 //go:embed lua/heartbeat_system.lua
 var heartbeatSystemLua string
 
+//go:embed lua/pool_system_assign_cas.lua
+var poolSystemAssignCASLua string
+
+//go:embed lua/pool_system_outcome_cas.lua
+var poolSystemOutcomeCASLua string
+
 //go:embed lua/reap_expired_leases.lua
 var reapExpiredLeasesLua string
 
@@ -132,6 +138,12 @@ var AppendAttemptLogs = newScript("append_attempt_logs", composeLua(appendAttemp
 
 // HeartbeatSystem projects live node capacity into the pool system hash.
 var HeartbeatSystem = newScript("heartbeat_system", heartbeatSystemLua)
+
+// PoolSystemAssignCAS atomically commits an ILB assignment learning update via learn_ver CAS.
+var PoolSystemAssignCAS = newScript("pool_system_assign_cas", poolSystemAssignCASLua)
+
+// PoolSystemOutcomeCAS atomically commits an ILB outcome learning update via learn_ver CAS.
+var PoolSystemOutcomeCAS = newScript("pool_system_outcome_cas", poolSystemOutcomeCASLua)
 
 // ReapExpiredLeases fences off expired leases and marks them reconciling.
 var ReapExpiredLeases = newScript("reap_expired_leases", composeLua(reapExpiredLeasesLua, luaLibStripSuffix))
@@ -200,6 +212,8 @@ var Scripts = []*Script{
 	RequestAttemptCancellation,
 	AppendAttemptLogs,
 	HeartbeatSystem,
+	PoolSystemAssignCAS,
+	PoolSystemOutcomeCAS,
 	ReapExpiredLeases,
 	BudgetReserve,
 	BudgetExtendReservation,

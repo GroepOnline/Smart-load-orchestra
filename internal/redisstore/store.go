@@ -258,11 +258,47 @@ func (s *Store) RenewLeaseAt(ctx context.Context, poolID, sysID, attemptID strin
 	return int64At(reply, 0)
 }
 
+// HeartbeatPSI carries optional Linux PSI avg10 readings in micro-percent
+// (0..100_000_000) and their observation timestamp in Unix milliseconds.
+type HeartbeatPSI struct {
+	CPUAvg10Micro    int64
+	MemoryAvg10Micro int64
+	IOAvg10Micro     int64
+	AsOfMs           int64
+}
+
+const (
+	psiPercentMicroMax int64 = 100_000_000
+	psiSafeInt64Max    int64 = 1<<53 - 1
+)
+
+func validateHeartbeatPSI(psi *HeartbeatPSI) error {
+	if psi == nil {
+		return nil
+	}
+	if psi.CPUAvg10Micro < 0 || psi.CPUAvg10Micro > psiPercentMicroMax ||
+		psi.MemoryAvg10Micro < 0 || psi.MemoryAvg10Micro > psiPercentMicroMax ||
+		psi.IOAvg10Micro < 0 || psi.IOAvg10Micro > psiPercentMicroMax ||
+		psi.AsOfMs < 1 || psi.AsOfMs > psiSafeInt64Max {
+		return ErrBadInput
+	}
+	return nil
+}
+
 // ProjectHeartbeat writes live node capacity through the same pinned script
 // boundary as lease mutations, so WAITAOF covers the acknowledged heartbeat.
 func (s *Store) ProjectHeartbeat(ctx context.Context, poolID, sysID string, status domain.SystemStatus, availableSlots int64, resources domain.Resources, pin Pin) error {
+	return s.ProjectHeartbeatWithPSI(ctx, poolID, sysID, status, availableSlots, resources, nil, pin)
+}
+
+// ProjectHeartbeatWithPSI writes live node capacity and optional Linux PSI
+// telemetry into {pool:<pid>}:sys:<sid> through the pinned heartbeat script.
+func (s *Store) ProjectHeartbeatWithPSI(ctx context.Context, poolID, sysID string, status domain.SystemStatus, availableSlots int64, resources domain.Resources, psi *HeartbeatPSI, pin Pin) error {
 	if availableSlots < 0 || resources.CPUMillis < 1 || resources.MemoryBytes < 1 || status == "" {
 		return ErrBadInput
+	}
+	if err := validateHeartbeatPSI(psi); err != nil {
+		return err
 	}
 	sys, err := PoolSystemKey(poolID, sysID)
 	if err != nil {
@@ -275,9 +311,13 @@ func (s *Store) ProjectHeartbeat(ctx context.Context, poolID, sysID string, stat
 		}
 		disk = strconv.FormatInt(*resources.DiskBytes, 10)
 	}
-	_, err = s.pin.Run(ctx, HeartbeatSystem, []string{sys}, []any{
+	args := []any{
 		string(status), availableSlots, resources.CPUMillis, resources.MemoryBytes, s.nowMs(), disk,
-	}, pin)
+	}
+	if psi != nil {
+		args = append(args, psi.CPUAvg10Micro, psi.MemoryAvg10Micro, psi.IOAvg10Micro, psi.AsOfMs)
+	}
+	_, err = s.pin.Run(ctx, HeartbeatSystem, []string{sys}, args, pin)
 	return err
 }
 

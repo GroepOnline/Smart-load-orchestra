@@ -164,7 +164,8 @@ func (s *Service) loadPoolSystemsBatch(ctx context.Context, poolID string, ids [
 	if len(loaded) != len(ids) {
 		return nil, nil, fmt.Errorf("control: unexpected batch system load count %d for %d ids", len(loaded), len(ids))
 	}
-	var out []ilb.SystemInput
+	validSystems := make([]domain.System, 0, len(loaded))
+	validIDs := make([]string, 0, len(loaded))
 	var stale []string
 	for i, entry := range loaded {
 		id := ids[i]
@@ -180,7 +181,22 @@ func (s *Service) loadPoolSystemsBatch(ctx context.Context, poolID string, ids [
 			stale = append(stale, id)
 			continue
 		}
-		out = append(out, toILBSystem(sys))
+		validSystems = append(validSystems, sys)
+		validIDs = append(validIDs, sys.ID)
+	}
+	if len(validSystems) == 0 {
+		return nil, stale, nil
+	}
+	telemetry, err := s.deps.Aux.LoadPoolSystemsTelemetryBatch(ctx, poolID, validIDs, s.nowUTC().UnixMilli())
+	if err != nil {
+		return nil, nil, translateError(err)
+	}
+	if len(telemetry) != len(validSystems) {
+		return nil, nil, fmt.Errorf("control: unexpected batch system telemetry count %d for %d systems", len(telemetry), len(validSystems))
+	}
+	out := make([]ilb.SystemInput, len(validSystems))
+	for i, sys := range validSystems {
+		out[i] = toILBSystemWithTelemetry(sys, telemetry[i])
 	}
 	return out, stale, nil
 }

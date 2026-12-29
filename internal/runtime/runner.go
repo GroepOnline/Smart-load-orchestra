@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // NodePlane is the node-plane surface the execution loop needs. It is narrow
@@ -32,13 +35,17 @@ type NodePlane interface {
 // while Prepare derives execution from canonical job impact after the lease is
 // claimed.
 type RunnerConfig struct {
-	Policy         RuntimePolicy
-	Capacity       Capacity
-	AvailableSlots int64
-	Command        []string
-	Prepare        PrepareCommand
-	Artifacts      ArtifactConfig
-	OnCleanupError func(error)
+	Policy            RuntimePolicy
+	Capacity          Capacity
+	AvailableSlots    int64
+	Command           []string
+	Prepare           PrepareCommand
+	Artifacts         ArtifactConfig
+	OnCleanupError    func(error)
+	OnPSIError        func(error)
+	PSI               *PSIReader
+	Clock             domain.Clock
+	DisableHeartbeats bool
 }
 
 func (c RunnerConfig) validate() error {
@@ -280,13 +287,34 @@ func (p *preparedProcess) start(cancel context.CancelFunc) error {
 	return nil
 }
 
+func (r *AttemptRunner) reportPSIError(err error) {
+	if err == nil {
+		return
+	}
+	if r.cfg.OnPSIError != nil {
+		r.cfg.OnPSIError(err)
+		return
+	}
+	slog.Warn("runtime: read psi failed", "error", err)
+}
+
+func (r *AttemptRunner) buildHeartbeat() Heartbeat {
+	hb := Heartbeat{Capacity: r.cfg.Capacity, AvailableSlots: r.cfg.AvailableSlots}
+	if err := attachHeartbeatPSI(&hb, r.cfg.PSI, r.cfg.Clock); err != nil {
+		r.reportPSIError(err)
+	}
+	return hb
+}
+
 // Run executes cfg.Command under the attempt lease. It returns the process
 // exit code when completion reached the control plane; cancellation by the
 // self-fence is reported as 125 and is intentionally not completed back.
 func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int, runErr error) {
-	hb := Heartbeat{Capacity: r.cfg.Capacity, AvailableSlots: r.cfg.AvailableSlots}
-	if err := r.node.Heartbeat(ctx, hb); err != nil {
-		return 1, fmt.Errorf("runtime: initial heartbeat: %w", err)
+	hb := r.buildHeartbeat()
+	if !r.cfg.DisableHeartbeats {
+		if err := r.node.Heartbeat(ctx, hb); err != nil {
+			return 1, fmt.Errorf("runtime: initial heartbeat: %w", err)
+		}
 	}
 	att, err := r.node.ClaimLease(ctx, attemptID)
 	if err != nil {

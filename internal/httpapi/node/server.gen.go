@@ -883,12 +883,23 @@ type Enrollment struct {
 
 // Heartbeat Periodic runner capacity and slot availability report.
 type Heartbeat struct {
-	AvailableSlots int `json:"available_slots"`
+	// AsOfMs Optional Unix millisecond timestamp when PSI metrics were sampled.
+	AsOfMs         *int64 `json:"as_of_ms,omitempty"`
+	AvailableSlots int    `json:"available_slots"`
 	Capacity       struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
 		MemoryBytes int  `json:"memory_bytes"`
 	} `json:"capacity"`
+
+	// CpuAvg10Micro Optional Linux CPU PSI avg10 in micro-percent (0-100000000).
+	CpuAvg10Micro *int64 `json:"cpu_avg10_micro,omitempty"`
+
+	// IoAvg10Micro Optional Linux I/O PSI avg10 in micro-percent (0-100000000).
+	IoAvg10Micro *int64 `json:"io_avg10_micro,omitempty"`
+
+	// MemoryAvg10Micro Optional Linux memory PSI avg10 in micro-percent (0-100000000).
+	MemoryAvg10Micro *int64 `json:"memory_avg10_micro,omitempty"`
 }
 
 // LogBatch Ordered batch of runner log lines starting at a byte or line offset.

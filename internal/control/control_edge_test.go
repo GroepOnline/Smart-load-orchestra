@@ -1089,7 +1089,11 @@ func TestLiveDispatchFallsBackWhenAtomicCapacityRejectsWinner(t *testing.T) {
 		winner, fallback = second, first
 	}
 	h.store.mu.Lock()
-	h.store.poolReserved[pool.ID+":"+winner.ID] = winner.MaxConcurrency
+	h.store.beforeOfferAttempt = func(in redisstore.OfferAttemptInput) {
+		if in.SystemID == winner.ID {
+			h.store.poolReserved[pool.ID+":"+winner.ID] = winner.MaxConcurrency
+		}
+	}
 	h.store.mu.Unlock()
 
 	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-capacity-fallback", TenantID: "t-fallback"}, domain.Job{

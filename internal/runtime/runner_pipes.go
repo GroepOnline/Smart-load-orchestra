@@ -151,8 +151,12 @@ func (r *AttemptRunner) tickLease(ctx context.Context, attemptID string, fenceTo
 	if ctx.Err() != nil {
 		return fenceEpoch, logOffset, fenceFired(fenceEpoch), cancelRequested
 	}
-	if err := r.node.Heartbeat(fenceCtx, hb); err == nil && fenceFired(fenceEpoch) {
-		return fenceEpoch, logOffset, true, false
+	if !r.cfg.DisableHeartbeats {
+		freshHB := hb
+		_ = attachHeartbeatPSI(&freshHB, r.cfg.PSI, r.cfg.Clock)
+		if err := r.node.Heartbeat(fenceCtx, freshHB); err == nil && fenceFired(fenceEpoch) {
+			return fenceEpoch, logOffset, true, false
+		}
 	}
 	if fenceFired(fenceEpoch) {
 		return fenceEpoch, logOffset, true, false

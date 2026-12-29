@@ -63,6 +63,16 @@ func PoolSystemOffersKey(poolID, sysID string) (string, error) {
 	return sysKey + ":offers", nil
 }
 
+// PoolSystemBurstStartsKey is the {pool:<pid>}:sys:<sid>:burst_starts zset
+// indexing recent http-burst attempt assignments (attempt_id -> assigned_ms).
+func PoolSystemBurstStartsKey(poolID, sysID string) (string, error) {
+	sysKey, err := PoolSystemKey(poolID, sysID)
+	if err != nil {
+		return "", err
+	}
+	return sysKey + ":burst_starts", nil
+}
+
 // PoolAttemptKey is the {pool:<pid>}:att:<aid> hash for an attempt.
 func PoolAttemptKey(poolID, attemptID string) (string, error) {
 	base, err := PoolBase(poolID)

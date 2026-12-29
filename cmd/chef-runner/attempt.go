@@ -30,6 +30,7 @@ type derivationCLIInput struct {
 type attemptCLIInput struct {
 	policy                                            runtime.RuntimePolicy
 	attemptID, endpointsRaw, systemID, tokenFile      string
+	psiRoot                                           string
 	oauth                                             oauthCLIInput
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64
 	command                                           []string
@@ -101,6 +102,8 @@ func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.
 		AvailableSlots: in.availableSlots,
 		Command:        in.command,
 		Artifacts:      in.artifacts.config(),
+		PSI:            runtime.NewPSIReader(in.psiRoot),
+		Clock:          runnerClock{},
 	}
 	if in.derivation.enabled {
 		prepare, err := jobImpactPrepareFromCLI(client, in.derivation)
@@ -175,7 +178,7 @@ func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) 
 }
 
 func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
-	attemptID, endpointsRaw, systemID, tokenFile string, oauth oauthCLIInput,
+	attemptID, endpointsRaw, systemID, tokenFile, psiRoot string, oauth oauthCLIInput,
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64, discover bool,
@@ -187,6 +190,7 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
+	in.psiRoot = psiRoot
 	tokens, err := buildRunnerTokenSource(in)
 	if err != nil {
 		report(stderr, "chef-runner: token source: %v\n", err)
@@ -276,7 +280,7 @@ func daemonSignalContexts(parent context.Context) (intakeCtx, attemptCtx context
 }
 
 func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
-	endpointsRaw, systemID, tokenFile string, oauth oauthCLIInput,
+	endpointsRaw, systemID, tokenFile, psiRoot string, oauth oauthCLIInput,
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64,
@@ -289,6 +293,7 @@ func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
+	in.psiRoot = psiRoot
 	tokens, err := buildRunnerTokenSource(in)
 	if err != nil {
 		report(stderr, "chef-runner: token source: %v\n", err)

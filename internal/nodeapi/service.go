@@ -34,6 +34,8 @@ type Config struct {
 	MaxStoredLogLines       int64
 	LogRetentionTTL         time.Duration
 	EventShardCount         int
+	LearnEWMADecay          float64
+	LearnPeakDecay          float64
 	WritePin                redisstore.Pin
 	Logger                  *slog.Logger
 }

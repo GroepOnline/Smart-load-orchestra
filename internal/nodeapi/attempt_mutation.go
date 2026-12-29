@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -312,5 +314,40 @@ func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, at
 	// Terminal replays must settle the amount stored by the first completion.
 	s.logDeferredSettlement(ctx, att, s.settleAttemptBudget(ctx, att))
 	s.revokeAttemptCredentials(ctx, att, "attempt_completed")
-	return s.commitAttemptMutation(ctx, m, att)
+	committed, status, body, err := s.commitAttemptMutation(ctx, m, att)
+	if err != nil {
+		return Attempt{}, 0, nil, err
+	}
+	s.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, committed)
+	return committed, status, body, nil
+}
+
+func (s *Service) recordAttemptOutcomeLearning(ctx context.Context, poolID, sysID string, att Attempt) {
+	if att.State != domain.AttemptSucceeded && att.State != domain.AttemptFailed {
+		return
+	}
+	nowMs := s.deps.Store.NowMs()
+	var latencyMs int64
+	switch {
+	case att.MeasuredDurationMS != nil && *att.MeasuredDurationMS >= 0:
+		latencyMs = *att.MeasuredDurationMS
+	case att.claimedAtMs > 0 && nowMs >= att.claimedAtMs:
+		latencyMs = nowMs - att.claimedAtMs
+	}
+	var usage int64
+	if att.MeasuredUsage != nil && *att.MeasuredUsage > 0 {
+		usage = *att.MeasuredUsage
+	}
+	const microScale int64 = 1_000_000
+	costMicro := min(usage, math.MaxInt64/microScale) * microScale
+	var gammaMicro, peakGammaMicro int64
+	if s.cfg.LearnEWMADecay > 0 && s.cfg.LearnEWMADecay < 1 {
+		gammaMicro = ilb.Quantize(s.cfg.LearnEWMADecay)
+	}
+	if s.cfg.LearnPeakDecay > 0 && s.cfg.LearnPeakDecay < 1 {
+		peakGammaMicro = ilb.Quantize(s.cfg.LearnPeakDecay)
+	}
+	if err := redisstore.RecordPoolSystemOutcome(ctx, s.deps.Slots, poolID, sysID, att.ID, latencyMs, costMicro, att.State == domain.AttemptFailed, gammaMicro, peakGammaMicro, nowMs); err != nil {
+		s.cfg.Logger.WarnContext(ctx, "record system outcome learning failed", "pool_id", poolID, "system_id", sysID, "attempt_id", att.ID, "error", err)
+	}
 }

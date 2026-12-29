@@ -210,6 +210,33 @@ func (t *transport) GetEnrollment(w http.ResponseWriter, r *http.Request, regId 
 	problem.WriteJSON(w, http.StatusOK, enrollmentHTTP(enr))
 }
 
+func parseHeartbeatPSI(body nodehttp.Heartbeat) (*redisstore.HeartbeatPSI, error) {
+	present := 0
+	for _, ptr := range []*int64{body.CpuAvg10Micro, body.MemoryAvg10Micro, body.IoAvg10Micro, body.AsOfMs} {
+		if ptr != nil {
+			present++
+		}
+	}
+	if present == 0 {
+		return nil, nil
+	}
+	if present != 4 {
+		return nil, ErrUnprocessable
+	}
+	const maxPSIMicro int64 = 100_000_000
+	const maxSafeInt64 int64 = 1<<53 - 1
+	cpu, mem, ioVal, asOf := *body.CpuAvg10Micro, *body.MemoryAvg10Micro, *body.IoAvg10Micro, *body.AsOfMs
+	if cpu < 0 || cpu > maxPSIMicro || mem < 0 || mem > maxPSIMicro || ioVal < 0 || ioVal > maxPSIMicro || asOf < 1 || asOf > maxSafeInt64 {
+		return nil, ErrUnprocessable
+	}
+	return &redisstore.HeartbeatPSI{
+		CPUAvg10Micro:    cpu,
+		MemoryAvg10Micro: mem,
+		IOAvg10Micro:     ioVal,
+		AsOfMs:           asOf,
+	}, nil
+}
+
 func (t *transport) Heartbeat(w http.ResponseWriter, r *http.Request, sysId string, params nodehttp.HeartbeatParams) {
 	if err := requireSubject(r, sysId); err != nil {
 		writeProblem(w, err)
@@ -225,7 +252,12 @@ func (t *transport) Heartbeat(w http.ResponseWriter, r *http.Request, sysId stri
 		writeProblem(w, err)
 		return
 	}
-	status, out, err := t.svc.Heartbeat(r.Context(), sysId, params.IdempotencyKey, raw, int64(body.AvailableSlots), intResources(body.Capacity.CpuMillis, body.Capacity.MemoryBytes, body.Capacity.DiskBytes))
+	psi, err := parseHeartbeatPSI(body)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	status, out, err := t.svc.HeartbeatWithPSI(r.Context(), sysId, params.IdempotencyKey, raw, int64(body.AvailableSlots), intResources(body.Capacity.CpuMillis, body.Capacity.MemoryBytes, body.Capacity.DiskBytes), psi)
 	if err != nil {
 		writeProblem(w, err)
 		return

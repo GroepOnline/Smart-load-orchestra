@@ -1361,6 +1361,29 @@ components:
         available_slots:
           type: integer
           minimum: 0
+        cpu_avg10_micro:
+          description: Optional Linux CPU PSI avg10 in micro-percent (0-100000000).
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000
+        memory_avg10_micro:
+          description: Optional Linux memory PSI avg10 in micro-percent (0-100000000).
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000
+        io_avg10_micro:
+          description: Optional Linux I/O PSI avg10 in micro-percent (0-100000000).
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000
+        as_of_ms:
+          description: Optional Unix millisecond timestamp when PSI metrics were sampled.
+          type: integer
+          format: int64
+          minimum: 1
       required:
         - capacity
         - available_slots
