@@ -19,7 +19,6 @@
     "internal/control/control_ordering_regression_test.go": 808,
     "internal/control/pull_request_cancellation_test.go": 885,
     "internal/domain/entities_test.go": 1159,
-    "internal/httpclient/breaker_test.go": 969,
     "internal/insight/workflow_contract_test.go": 1071,
     "internal/nodeapi/credentials_test.go": 1384,
     "internal/nodeapi/fake_control_redis_test.go": 2975,
