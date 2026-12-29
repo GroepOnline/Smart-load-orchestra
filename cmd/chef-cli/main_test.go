@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -877,5 +878,166 @@ func TestSignalExitCodeFallback(t *testing.T) {
 	}
 	if got := signalExitCode(&exec.ExitError{}); got != 1 {
 		t.Fatalf("signalExitCode(empty ExitError) = %d; want 1", got)
+	}
+}
+
+func TestExtractCommandAction(t *testing.T) {
+	takesValue := func(flag string) bool { return flag == "--endpoint" || flag == "-f" }
+	allowList := func(arg string) bool { return arg == "list" || arg == "create" }
+
+	tests := []struct {
+		name       string
+		args       []string
+		takesValue func(string) bool
+		isAction   func(string) bool
+		wantAction string
+		wantRem    []string
+		wantOK     bool
+	}{
+		{
+			name:       "matches allowlisted subcommand after value flag",
+			args:       []string{"--endpoint", "https://control.example", "list", "--cursor", "c1"},
+			takesValue: takesValue,
+			isAction:   allowList,
+			wantAction: "list",
+			wantRem:    []string{"--endpoint", "https://control.example", "--cursor", "c1"},
+			wantOK:     true,
+		},
+		{
+			name:       "handles flag with equals and bool flag before action",
+			args:       []string{"--dry-run", "--endpoint=https://control.example", "create", "-f", "job.json"},
+			takesValue: takesValue,
+			isAction:   allowList,
+			wantAction: "create",
+			wantRem:    []string{"--dry-run", "--endpoint=https://control.example", "-f", "job.json"},
+			wantOK:     true,
+		},
+		{
+			name:       "rejects non-allowlisted first positional token",
+			args:       []string{"--endpoint", "https://control.example", "job-123", "list"},
+			takesValue: takesValue,
+			isAction:   allowList,
+			wantOK:     false,
+		},
+		{
+			name:       "nil isAction accepts any first positional token",
+			args:       []string{"--endpoint", "https://control.example", "bogus", "wh_1"},
+			takesValue: takesValue,
+			isAction:   nil,
+			wantAction: "bogus",
+			wantRem:    []string{"--endpoint", "https://control.example", "wh_1"},
+			wantOK:     true,
+		},
+		{
+			name:       "stops scanning at double dash terminator",
+			args:       []string{"--endpoint", "https://control.example", "--", "list"},
+			takesValue: takesValue,
+			isAction:   allowList,
+			wantOK:     false,
+		},
+		{
+			name:       "does not consume action when value flag is trailing without value",
+			args:       []string{"--endpoint"},
+			takesValue: takesValue,
+			isAction:   allowList,
+			wantOK:     false,
+		},
+		{
+			name:       "nil takesValue treats flags as boolean",
+			args:       []string{"--verbose", "list"},
+			takesValue: nil,
+			isAction:   allowList,
+			wantAction: "list",
+			wantRem:    []string{"--verbose"},
+			wantOK:     true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := slices.Clone(tc.args)
+			gotAction, gotRem, gotOK := extractCommandAction(tc.args, tc.takesValue, tc.isAction)
+			if gotAction != tc.wantAction || gotOK != tc.wantOK || !slices.Equal(gotRem, tc.wantRem) {
+				t.Fatalf("extractCommandAction(%v) = (%q, %v, %v); want (%q, %v, %v)",
+					tc.args, gotAction, gotRem, gotOK, tc.wantAction, tc.wantRem, tc.wantOK)
+			}
+			if !slices.Equal(tc.args, orig) {
+				t.Fatalf("extractCommandAction mutated input args: got %v, want %v", tc.args, orig)
+			}
+		})
+	}
+}
+
+func TestScanCommandHelpArg(t *testing.T) {
+	takesValue := func(flag string) bool { return flag == "--endpoint" }
+
+	tests := []struct {
+		name                string
+		args                []string
+		scanAfterPositional bool
+		want                bool
+	}{
+		{
+			name: "leading --help",
+			args: []string{"--help"},
+			want: true,
+		},
+		{
+			name: "leading -h after value flag",
+			args: []string{"--endpoint", "https://control.example", "-h"},
+			want: true,
+		},
+		{
+			name: "leading help keyword after equals flag",
+			args: []string{"--endpoint=https://control.example", "help"},
+			want: true,
+		},
+		{
+			name: "value flag argument named help is skipped",
+			args: []string{"--endpoint", "help"},
+			want: false,
+		},
+		{
+			name: "stops at first positional when scanAfterPositional is false",
+			args: []string{"list", "--help"},
+			want: false,
+		},
+		{
+			name:                "matches --help after positional when scanAfterPositional is true",
+			args:                []string{"reg-1", "--endpoint", "https://control.example", "--help"},
+			scanAfterPositional: true,
+			want:                true,
+		},
+		{
+			name:                "ignores help as second positional when scanAfterPositional is true",
+			args:                []string{"reg-1", "help"},
+			scanAfterPositional: true,
+			want:                false,
+		},
+		{
+			name:                "stops at double dash even when scanAfterPositional is true",
+			args:                []string{"reg-1", "--", "--help"},
+			scanAfterPositional: true,
+			want:                false,
+		},
+		{
+			name: "stops at double dash before help keyword",
+			args: []string{"--", "help"},
+			want: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := scanCommandHelpArg(tc.args, takesValue, tc.scanAfterPositional); got != tc.want {
+				t.Fatalf("scanCommandHelpArg(%v, scanAfterPositional=%v) = %v; want %v",
+					tc.args, tc.scanAfterPositional, got, tc.want)
+			}
+			if !tc.scanAfterPositional {
+				if got := hasCommandHelpArg(tc.args, takesValue); got != tc.want {
+					t.Fatalf("hasCommandHelpArg(%v) = %v; want %v", tc.args, got, tc.want)
+				}
+			}
+		})
 	}
 }

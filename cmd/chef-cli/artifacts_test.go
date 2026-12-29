@@ -562,3 +562,31 @@ func TestArtifactsDownloadTransientRetriesAndClientReuse(t *testing.T) {
 		t.Fatalf("expected single reused *http.Client across batch, got %p %p %p", seenClients[0], seenClients[1], seenClients[2])
 	}
 }
+
+func TestArtifactsHelpAfterLeadingFlags(t *testing.T) {
+	isolateEnv(t)
+	for _, args := range [][]string{
+		{"artifacts", "--help"},
+		{"artifacts", "-h"},
+		{"artifacts", "help"},
+		{"artifacts", "--endpoint", "https://telemetry.example", "--help"},
+		{"artifacts", "--endpoint=https://telemetry.example", "-h"},
+	} {
+		out, _, err := runCLI(t, args, "")
+		if err != nil {
+			t.Fatalf("%v returned error: %v", args, err)
+		}
+		if !strings.Contains(out, "chef-cli artifacts list") {
+			t.Fatalf("%v missing artifacts usage: %q", args, out)
+		}
+	}
+
+	// Subcommand --help still reaches pflag instead of printing top-level usage.
+	_, errOut, err := runCLI(t, []string{"artifacts", "--endpoint", "https://telemetry.example", "list", "--help"}, "")
+	if err != nil {
+		t.Fatalf("artifacts list --help returned error: %v", err)
+	}
+	if !strings.Contains(errOut, "--cursor") {
+		t.Fatalf("artifacts list --help missing subcommand flag help: %q", errOut)
+	}
+}
