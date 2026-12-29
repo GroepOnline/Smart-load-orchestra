@@ -149,8 +149,8 @@ func joinContinuationLines(content string) []logicalLine {
 			}
 			startLine = idx + 1
 		}
-		if strings.HasSuffix(trimmed, `\`) {
-			appendSpaced(&buf, strings.TrimSpace(strings.TrimSuffix(trimmed, `\`)))
+		if before, ok := strings.CutSuffix(trimmed, `\`); ok {
+			appendSpaced(&buf, strings.TrimSpace(before))
 			continue
 		}
 		appendSpaced(&buf, trimmed)
@@ -302,8 +302,8 @@ var shellControlKeywords = map[string]struct{}{
 
 func stripCommandPrefixes(seg string) []string {
 	cleaned := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(seg), "@-+"))
-	if strings.HasPrefix(cleaned, "run:") {
-		cleaned = strings.TrimSpace(strings.TrimPrefix(cleaned, "run:"))
+	if after, ok := strings.CutPrefix(cleaned, "run:"); ok {
+		cleaned = strings.TrimSpace(after)
 	}
 	tokens := strings.Fields(cleaned)
 	for len(tokens) > 0 {
