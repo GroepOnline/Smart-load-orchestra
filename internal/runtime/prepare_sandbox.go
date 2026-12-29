@@ -1,0 +1,174 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// JobImpactPrepareOptions configures impact-derived execution with optional
+// sandbox isolation, trust-tiered local caching, hidden host credential paths,
+// and read-only toolchain bind roots.
+type JobImpactPrepareOptions struct {
+	Plane           AttemptJobPlane
+	Materializer    *ExactRepoMaterializer
+	EnvAllow        []string
+	ProbeTimeout    time.Duration
+	Sandbox         *SandboxRegistry
+	RequireSandbox  bool
+	Cache           *LocalCacheManager
+	HiddenHostPaths []string
+	ToolchainRoots  []string
+	NetworkIsolated bool
+}
+
+// NewJobImpactPrepareCommandWithOptions validates opts and builds a
+// PrepareCommand that enforces sandbox isolation and trust-tiered local
+// caching alongside exact repository materialization and toolchain probes.
+func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (PrepareCommand, error) {
+	if opts.Plane == nil {
+		return nil, errors.New("runtime: nil attempt job plane")
+	}
+	if opts.Materializer == nil {
+		return nil, errors.New("runtime: nil exact repository materializer")
+	}
+	if err := validateEnvAllowlist(opts.EnvAllow); err != nil {
+		return nil, err
+	}
+	if opts.ProbeTimeout <= 0 {
+		return nil, errors.New("runtime: toolchain probe timeout must be positive")
+	}
+	if opts.RequireSandbox && opts.Sandbox == nil {
+		return nil, errors.New("runtime: sandbox registry is required when RequireSandbox is enabled")
+	}
+	hidden, err := validateAbsolutePaths("hidden host path", opts.HiddenHostPaths)
+	if err != nil {
+		return nil, err
+	}
+	toolchainRoots, err := validateAbsolutePaths("toolchain root", opts.ToolchainRoots)
+	if err != nil {
+		return nil, err
+	}
+	p := &jobImpactPreparer{
+		plane:           opts.Plane,
+		materializer:    opts.Materializer,
+		envAllow:        append([]string(nil), opts.EnvAllow...),
+		probeTimeout:    opts.ProbeTimeout,
+		sandbox:         opts.Sandbox,
+		requireSandbox:  opts.RequireSandbox,
+		cache:           opts.Cache,
+		hiddenHostPaths: hidden,
+		toolchainRoots:  toolchainRoots,
+		networkIsolated: opts.NetworkIsolated,
+	}
+	return p.prepare, nil
+}
+
+func executableEnvWithCache(workspace string, allow []string, lease *CacheLease) ([]string, error) {
+	if lease == nil {
+		return executableEnv(workspace, allow)
+	}
+	home := filepath.Join(workspace, "home")
+	tmp := filepath.Join(workspace, "tmp")
+	artifacts := filepath.Join(workspace, "artifacts")
+	for _, dir := range []string{home, tmp, artifacts} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	env := make([]string, 0, len(allow)+9)
+	var goflags string
+	for _, name := range allow {
+		value, ok := os.LookupEnv(name)
+		if !ok {
+			continue
+		}
+		if name == "GOFLAGS" {
+			goflags = value
+			continue
+		}
+		env = append(env, name+"="+value)
+	}
+	env = append(env,
+		"HOME="+home,
+		"XDG_CACHE_HOME="+lease.XDGDir,
+		"GOCACHE="+lease.GoBuildDir,
+		"GOMODCACHE="+lease.GoModDir,
+		"GOFLAGS="+appendModCacheRWFlag(goflags),
+		"TMPDIR="+tmp,
+		"CHEF_ARTIFACT_DIR="+artifacts,
+		"GIT_TERMINAL_PROMPT=0",
+	)
+	return env, nil
+}
+
+func (p *jobImpactPreparer) acquireAttemptCache(job AttemptJob, workspace string) (*CacheLease, error) {
+	if p.cache == nil {
+		return nil, nil
+	}
+	lease, err := p.cache.Acquire(job.TrustTier, job.SourceID, job.CachePolicy, workspace)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: acquire tiered cache: %w", err)
+	}
+	return lease, nil
+}
+
+func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) error {
+	if p.sandbox != nil || p.requireSandbox {
+		if !p.sandbox.Supports(attempt.IsolationClass) {
+			return fmt.Errorf("%w: %q", ErrUnsupportedIsolationClass, attempt.IsolationClass)
+		}
+		return nil
+	}
+	if attempt.IsolationClass != "" && attempt.IsolationClass != "process" {
+		return fmt.Errorf("%w: %q (runner has no sandbox drivers configured)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
+	}
+	return nil
+}
+
+func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, argv, env []string) (*SandboxSpec, error) {
+	if p.sandbox == nil && !p.requireSandbox {
+		return nil, nil
+	}
+	hidden := append([]string(nil), p.hiddenHostPaths...)
+	if lease != nil && len(lease.ForeignTierRoots) > 0 {
+		hidden = append(hidden, lease.ForeignTierRoots...)
+	}
+	return p.sandbox.Prepare(ctx, SandboxRequest{
+		AttemptID:         attempt.ID,
+		IsolationClass:    attempt.IsolationClass,
+		Argv:              argv,
+		Dir:               checkout.Dir,
+		Workspace:         checkout.Workspace,
+		Env:               env,
+		Resources:         job.Resources,
+		HiddenHostPaths:   hidden,
+		ReadOnlyBindPaths: p.toolchainRoots,
+		NetworkIsolated:   p.networkIsolated,
+	})
+}
+
+func composePreparedCleanup(sandbox *SandboxSpec, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
+	return func() error {
+		var errs []error
+		if sandbox != nil && sandbox.Cleanup != nil {
+			if err := sandbox.Cleanup(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if lease != nil {
+			if err := lease.Release(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if checkout != nil {
+			if err := checkout.Cleanup(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		return errors.Join(errs...)
+	}
+}

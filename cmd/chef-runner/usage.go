@@ -73,10 +73,23 @@ func runnerFlagGroups() []flagGroup {
 				"derive-job-command",
 				"workspace-root",
 				"git-base-url",
+				"git-mirror-root",
 				"git-ca-file",
 				"repo-materialize-timeout-ms",
 				"toolchain-probe-timeout-ms",
 				"exec-env-allow",
+			},
+		},
+		{
+			title: "Sandbox and local cache",
+			names: []string{
+				"sandbox-isolation",
+				"sandbox-cgroup-root",
+				"sandbox-pids-max",
+				"sandbox-network-isolated",
+				"sandbox-toolchain-roots",
+				"local-cache-root",
+				"local-cache-quota-bytes",
 			},
 		},
 		{

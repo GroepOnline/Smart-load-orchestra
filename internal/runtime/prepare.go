@@ -31,6 +31,7 @@ type PreparedCommand struct {
 	ArtifactDir             string
 	ArtifactPaths           []string
 	ArtifactFailurePolicy   domain.ArtifactFailurePolicy
+	Sandbox                 *SandboxSpec
 	Cleanup                 func() error
 }
 
@@ -73,10 +74,16 @@ type AttemptCredentialPlane interface {
 }
 
 type jobImpactPreparer struct {
-	plane        AttemptJobPlane
-	materializer *ExactRepoMaterializer
-	envAllow     []string
-	probeTimeout time.Duration
+	plane           AttemptJobPlane
+	materializer    *ExactRepoMaterializer
+	envAllow        []string
+	probeTimeout    time.Duration
+	sandbox         *SandboxRegistry
+	requireSandbox  bool
+	cache           *LocalCacheManager
+	hiddenHostPaths []string
+	toolchainRoots  []string
+	networkIsolated bool
 }
 
 func validateEnvAllowlist(allow []string) error {
@@ -373,6 +380,9 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 			err = &measuredPreparationError{startedAt: prepareStarted, err: err}
 		}
 	}()
+	if err := p.checkIsolationBeforeMaterialize(attempt); err != nil {
+		return PreparedCommand{}, err
+	}
 	job, timeout, err := p.validatedExecutionJob(ctx, attempt)
 	if err != nil {
 		return PreparedCommand{}, err
@@ -395,26 +405,43 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		}
 		return PreparedCommand{}, err
 	}
-	env, err := executableEnv(checkout.Workspace, p.envAllow)
+	lease, err := p.acquireAttemptCache(job, checkout.Workspace)
 	if err != nil {
 		_ = checkout.Cleanup()
+		return PreparedCommand{}, err
+	}
+	cleanupPartial := func() {
+		if lease != nil {
+			_ = lease.Release()
+		}
+		_ = checkout.Cleanup()
+	}
+	env, err := executableEnvWithCache(checkout.Workspace, p.envAllow, lease)
+	if err != nil {
+		cleanupPartial()
 		return PreparedCommand{}, fmt.Errorf("runtime: prepare execution environment: %w", err)
 	}
 	if err := p.probeToolchains(executionCtx, job.ToolchainBindings, env); err != nil {
-		_ = checkout.Cleanup()
+		cleanupPartial()
 		return PreparedCommand{}, err
 	}
 	remaining, err := remainingExecutionTime(timeout, deadline)
 	if err != nil {
-		_ = checkout.Cleanup()
+		cleanupPartial()
 		return PreparedCommand{}, err
 	}
 	if err := p.failIfCancellationRequested(executionCtx, attempt); err != nil {
-		_ = checkout.Cleanup()
+		cleanupPartial()
+		return PreparedCommand{}, err
+	}
+	argv := []string{"sh", "-c", job.Impact.Command}
+	sandboxSpec, err := p.prepareSandboxSpec(executionCtx, attempt, job, checkout, lease, argv, env)
+	if err != nil {
+		cleanupPartial()
 		return PreparedCommand{}, err
 	}
 	return PreparedCommand{
-		Argv:                    []string{"sh", "-c", job.Impact.Command},
+		Argv:                    argv,
 		Dir:                     checkout.Dir,
 		Env:                     env,
 		Timeout:                 remaining,
@@ -423,6 +450,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		ArtifactDir:             filepath.Join(checkout.Workspace, "artifacts"),
 		ArtifactPaths:           append([]string(nil), job.Impact.ArtifactPaths...),
 		ArtifactFailurePolicy:   job.Impact.ArtifactFailurePolicy,
-		Cleanup:                 checkout.Cleanup,
+		Sandbox:                 sandboxSpec,
+		Cleanup:                 composePreparedCleanup(sandboxSpec, lease, checkout),
 	}, nil
 }

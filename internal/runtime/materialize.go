@@ -24,17 +24,19 @@ import (
 type ExactRepoMaterializerConfig struct {
 	WorkspaceRoot      string
 	RemoteBase         string
+	MirrorRoot         string
 	GitToken           string
 	GitCAFile          string
 	MaterializeTimeout time.Duration
 }
 
 // ExactRepoMaterializer materializes one exact commit tree into a fresh
-// per-attempt workspace. No repository, module cache or artifact directory is
-// shared with another attempt.
+// per-attempt workspace. When MirrorRoot is configured, a host-local bare git
+// mirror seeds per-attempt checkouts locally and fetches only missing commits.
 type ExactRepoMaterializer struct {
 	workspaceRoot string
 	remoteBase    string
+	mirrors       *GitMirrorStore
 	gitToken      string
 	gitCAFile     string
 	timeout       time.Duration
@@ -81,9 +83,18 @@ func NewExactRepoMaterializer(cfg ExactRepoMaterializerConfig) (*ExactRepoMateri
 	if cfg.MaterializeTimeout <= 0 {
 		return nil, errors.New("runtime: repository materialize timeout must be positive")
 	}
+	var mirrors *GitMirrorStore
+	if cfg.MirrorRoot != "" {
+		var err error
+		mirrors, err = NewGitMirrorStore(cfg.MirrorRoot)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &ExactRepoMaterializer{
 		workspaceRoot: workspaceRoot,
 		remoteBase:    strings.TrimSuffix(cfg.RemoteBase, "/"),
+		mirrors:       mirrors,
 		gitToken:      cfg.GitToken,
 		gitCAFile:     cfg.GitCAFile,
 		timeout:       cfg.MaterializeTimeout,

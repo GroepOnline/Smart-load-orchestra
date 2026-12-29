@@ -222,6 +222,7 @@ type preparedProcess struct {
 	stdout         *lineWriter
 	stderr         *lineWriter
 	executorDigest *string
+	attach         func(int) error
 }
 
 func digestExecutor(path string) (*string, error) {
@@ -243,13 +244,39 @@ func digestExecutor(path string) (*string, error) {
 }
 
 func (r *AttemptRunner) newPreparedProcess(ctx context.Context, prepared PreparedCommand) (*preparedProcess, error) {
-	cmd := exec.CommandContext(ctx, prepared.Argv[0], prepared.Argv[1:]...)
-	cmd.Dir = prepared.Dir
-	if prepared.Env != nil {
-		cmd.Env = append([]string(nil), prepared.Env...)
+	argv := prepared.Argv
+	dir := prepared.Dir
+	env := prepared.Env
+	var attach func(int) error
+	if prepared.Sandbox != nil {
+		if len(prepared.Sandbox.Argv) == 0 {
+			return nil, errors.New("runtime: sandbox prepared argv is empty")
+		}
+		argv = prepared.Sandbox.Argv
+		if prepared.Sandbox.Dir != "" {
+			dir = prepared.Sandbox.Dir
+		}
+		env = prepared.Sandbox.Env
+		attach = prepared.Sandbox.AttachProcess
 	}
-	configureProcessGroup(cmd)
-	cmd.Cancel = func() error { return killProcessGroup(cmd) }
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = dir
+	if env != nil {
+		cmd.Env = append([]string(nil), env...)
+	}
+	if prepared.Sandbox != nil && prepared.Sandbox.ApplyCmd != nil {
+		if err := prepared.Sandbox.ApplyCmd(cmd); err != nil {
+			return nil, fmt.Errorf("runtime: apply sandbox config: %w", err)
+		}
+	} else {
+		configureProcessGroup(cmd)
+	}
+	if prepared.Sandbox != nil && prepared.Sandbox.KillProcess != nil {
+		killFn := prepared.Sandbox.KillProcess
+		cmd.Cancel = func() error { return killFn(cmd) }
+	} else {
+		cmd.Cancel = func() error { return killProcessGroup(cmd) }
+	}
 	pipes, err := newCommandOutputPipes()
 	if err != nil {
 		return nil, fmt.Errorf("runtime: create command output pipes: %w", err)
@@ -269,6 +296,7 @@ func (r *AttemptRunner) newPreparedProcess(ctx context.Context, prepared Prepare
 		stdout:         &lineWriter{append: appendLine, maxPending: pendingLimit},
 		stderr:         &lineWriter{append: appendLine, maxPending: pendingLimit},
 		executorDigest: digest,
+		attach:         attach,
 	}, nil
 }
 
@@ -276,6 +304,17 @@ func (p *preparedProcess) start(cancel context.CancelFunc) error {
 	if err := p.cmd.Start(); err != nil {
 		p.pipes.closeFiles()
 		return fmt.Errorf("runtime: start command: %w", err)
+	}
+	if p.attach != nil {
+		if err := p.attach(p.cmd.Process.Pid); err != nil {
+			cancel()
+			if p.cmd.Cancel != nil {
+				_ = p.cmd.Cancel()
+			}
+			_ = p.cmd.Wait()
+			p.pipes.closeFiles()
+			return fmt.Errorf("runtime: attach sandbox process: %w", err)
+		}
 	}
 	if err := p.pipes.closeWriters(); err != nil {
 		cancel()

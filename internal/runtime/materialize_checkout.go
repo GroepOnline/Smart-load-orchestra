@@ -89,6 +89,27 @@ func (m *ExactRepoMaterializer) verifyFreshness(ctx context.Context, env []strin
 	return nil
 }
 
+func (m *ExactRepoMaterializer) populateRepoFromSource(ctx context.Context, env []string, repoDir, remote string, impact domain.JobImpact) error {
+	if m.mirrors != nil {
+		depth := int64(1)
+		if impact.CheckoutFetchDepth != nil {
+			depth = *impact.CheckoutFetchDepth
+		}
+		mirrorDir, _, err := m.mirrors.EnsureCommit(ctx, m, env, impact.Repo, remote, impact.HeadSHA, depth)
+		if err != nil {
+			return err
+		}
+		return m.mirrors.SeedWorktree(ctx, m, env, mirrorDir, repoDir, impact.HeadSHA, depth)
+	}
+	if err := m.runGit(ctx, env, "init", "--quiet", repoDir); err != nil {
+		return fmt.Errorf("runtime: initialize repository workspace: %w", err)
+	}
+	if err := m.runGit(ctx, env, "-C", repoDir, "remote", "add", "origin", remote); err != nil {
+		return fmt.Errorf("runtime: configure repository remote: %w", err)
+	}
+	return m.fetchExactHead(ctx, env, repoDir, impact)
+}
+
 func (m *ExactRepoMaterializer) fetchExactHead(ctx context.Context, env []string, repoDir string, impact domain.JobImpact) error {
 	depth := int64(1)
 	if impact.CheckoutFetchDepth != nil {
@@ -163,13 +184,7 @@ func (m *ExactRepoMaterializer) MaterializeWithToken(ctx context.Context, attemp
 	if err != nil {
 		return fail(fmt.Errorf("runtime: prepare git environment: %w", err))
 	}
-	if err := m.runGit(ctx, env, "init", "--quiet", repoDir); err != nil {
-		return fail(fmt.Errorf("runtime: initialize repository workspace: %w", err))
-	}
-	if err := m.runGit(ctx, env, "-C", repoDir, "remote", "add", "origin", remote); err != nil {
-		return fail(fmt.Errorf("runtime: configure repository remote: %w", err))
-	}
-	if err := m.fetchExactHead(ctx, env, repoDir, impact); err != nil {
+	if err := m.populateRepoFromSource(ctx, env, repoDir, remote, impact); err != nil {
 		return fail(err)
 	}
 	if err := m.runGit(ctx, env, "-C", repoDir, "checkout", "--quiet", "--detach", impact.HeadSHA); err != nil {
