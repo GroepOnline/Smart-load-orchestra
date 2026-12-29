@@ -156,7 +156,7 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 	if err := cfg.WAF.validate(); err != nil {
 		return nil, err
 	}
-	core := NewStrictHTTPHandler(NewTransport(cfg.Service, cfg.DefaultPageLimit))
+	core := mountILBPolicyRoutes(cfg.Service, NewStrictHTTPHandler(NewTransport(cfg.Service, cfg.DefaultPageLimit)))
 	scoped := RequireScopeAuthorization(cfg.Scopes, core)
 	authed := auth.RequireAuthentication(cfg.Authenticator, scoped)
 	return NewWAFMiddleware(cfg.WAF, authed)
@@ -175,7 +175,7 @@ func hasAnyScope(granted, required []string) bool {
 
 func requiredScopes(policy ScopePolicy, r *http.Request) []string {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		if r.URL.Path == "/v1/control/policy" {
+		if r.URL.Path == "/v1/control/policy" || r.URL.Path == "/v1/control/policy/ilb" {
 			// Admission writers must verify rollout consistency before POSTing a
 			// job. Permit their write scope on this one policy read without
 			// turning it into a general control-plane read permission.

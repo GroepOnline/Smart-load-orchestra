@@ -355,3 +355,7 @@ func (s *Service) beginIdem(ctx context.Context, scope, key, reqHash string) (re
 func (s *Service) commitIdem(ctx context.Context, scope, key, reqHash string, status int, body []byte) error {
 	return s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, scope+"/"+key, reqHash, status, "", body, s.cfg.TicketTTL)
 }
+
+func (s *Service) abortIdem(ctx context.Context, scope, key, reqHash string) {
+	_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, scope+"/"+key, reqHash)
+}

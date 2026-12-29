@@ -125,6 +125,7 @@ jobs:
         run: |
           ledger_file="${RUNNER_TEMP}/ilb-autoresearch/ilb-autoresearch-linux-${EXPECTED_ARCH}.jsonl"
           go run ./tools/ilb-autoresearch \
+            --multi-plane \
             --rolling-ledger "$ledger_file" \
             --baseline configs/ilb-autoresearch-baseline.jsonl
       # Best-effort artifact publication: storage quota errors must not mask the
