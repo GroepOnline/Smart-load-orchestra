@@ -5,21 +5,11 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "cdc5fd521b9c93ab48f14cb8e7ef8e932838d683",
-  "base_tree_sha": "3426b6cc1492694435bd91a502a73b19a1a140ab",
-  "diff_digest_sha256": "bb7cc19922e2d2784af131790aede0154fb9e19ec486b569e92d82f863363557",
+  "base_sha": "bd6af219c6a3ae3d35d52d26c1ca64e269e32545",
+  "base_tree_sha": "d17131d00ca1538e3dc1ebcc26ccdba57b1afa46",
+  "diff_digest_sha256": "809e95ea0ffa3822315e804158ce6ecceec499e409584ef083abcb57963c0f2b",
   "checks": [
-    "build",
-    "check-domain-exports",
-    "check-file-budgets",
-    "check-test-only-prod-funcs",
-    "go-fix-diff",
-    "golangci-lint",
-    "revive",
-    "verify-hygiene",
-    "verify-openapi",
-    "verify-security",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -1093,6 +1083,11 @@
       "sha256": "61dcba44300beaada5912e477cbf50bc13bbfe160effebf3cedb3277cd7b124d"
     },
     {
+      "path": "internal/relay/fanout_match_test.go",
+      "status": "M",
+      "sha256": "01ffef024ef50d0f201a3410b3deb3b67d37b137fddb87c939d524f00c4d8fa8"
+    },
+    {
       "path": "internal/relay/fanout_scheduler_test.go",
       "status": "M",
       "sha256": "02df19b7b84e31a204ac9b5d23f2547cbbcb47752d30de271cf01e466b34a450"
@@ -1285,17 +1280,12 @@
     {
       "path": "internal/webhook/ingest.go",
       "status": "M",
-      "sha256": "79eb2fa9aea808e0c821b6ec28ff9624b89650c07192d2a3e715750d0dc85d2b"
-    },
-    {
-      "path": "internal/webhook/ingest_test.go",
-      "status": "M",
-      "sha256": "427c7dda96052239a4af38308086e6f713d056af865c1c8ff8848ee277277ec3"
+      "sha256": "a7335596a72815229b99cc9a5dbdea6d8fd86cf44695e6a76f6a3f872526e255"
     },
     {
       "path": "internal/webhook/retry_backoff.go",
       "status": "M",
-      "sha256": "230cb097afe80e972bacf11bd7b1cd2106cc6cc00bac2ccf47541b9096b273f2"
+      "sha256": "821b3e68d3c1851250d606987329550c9719f55ba2a0cf833d1d359bcb3075c1"
     },
     {
       "path": "internal/webhook/retry_backoff_test.go",
