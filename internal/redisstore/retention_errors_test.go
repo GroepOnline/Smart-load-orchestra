@@ -36,18 +36,18 @@ func (s *stubSlotClientProvider) Cmdable(ctx context.Context, key string) (redis
 func TestReapEventsErrorPaths(t *testing.T) {
 	ctx := context.Background()
 	env := newControlTestEnv(t, 1)
-	sentinel := errors.New("boom")
+	errSentinel := errors.New("boom")
 
 	// 1. pin.Cmdable error in selectEventReapCandidates -> ReapEvents.
-	failingStore, err := NewEntityStore(&stubSlotClientProvider{SlotClientProvider: env.pin, cmdableErr: sentinel}, env.clock, Pin{})
+	failingStore, err := NewEntityStore(&stubSlotClientProvider{SlotClientProvider: env.pin, cmdableErr: errSentinel}, env.clock, Pin{})
 	if err != nil {
 		t.Fatalf("NewEntityStore: %v", err)
 	}
-	if _, err := failingStore.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 5); !errors.Is(err, sentinel) {
-		t.Fatalf("Cmdable error = %v, want sentinel", err)
+	if _, err := failingStore.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 5); !errors.Is(err, errSentinel) {
+		t.Fatalf("Cmdable error = %v, want errSentinel", err)
 	}
-	if _, err := failingStore.EventIndexCard(ctx); !errors.Is(err, sentinel) {
-		t.Fatalf("EventIndexCard Cmdable error = %v, want sentinel", err)
+	if _, err := failingStore.EventIndexCard(ctx); !errors.Is(err, errSentinel) {
+		t.Fatalf("EventIndexCard Cmdable error = %v, want errSentinel", err)
 	}
 
 	// 2. ZRANGE error on arrival index.
@@ -100,14 +100,14 @@ func TestReapEventsErrorPaths(t *testing.T) {
 	runFailStore, err := NewEntityStore(&stubSlotClientProvider{
 		SlotClientProvider: env.pin,
 		runFn: func(context.Context, *Script, []string, []any, Pin) (any, error) {
-			return nil, sentinel
+			return nil, errSentinel
 		},
 	}, env.clock, Pin{})
 	if err != nil {
 		t.Fatalf("NewEntityStore(runFail): %v", err)
 	}
-	if _, err := runFailStore.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 5); !errors.Is(err, sentinel) {
-		t.Fatalf("pin.Run error = %v, want sentinel", err)
+	if _, err := runFailStore.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 5); !errors.Is(err, errSentinel) {
+		t.Fatalf("pin.Run error = %v, want errSentinel", err)
 	}
 
 	// 6. Invalid ID in arrival index triggers buildEventReapKeysAndArgs error.
@@ -133,7 +133,7 @@ func TestReapEventsErrorPaths(t *testing.T) {
 func TestReapDecisionTracesErrorPathsAndOrphanCleanup(t *testing.T) {
 	ctx := context.Background()
 	env := newControlTestEnv(t, 1)
-	sentinel := errors.New("trace-boom")
+	errSentinel := errors.New("trace-boom")
 
 	traceIdxKey, err := EntityIndexKey(domain.KindDecisionTrace)
 	if err != nil {
@@ -170,14 +170,14 @@ func TestReapDecisionTracesErrorPathsAndOrphanCleanup(t *testing.T) {
 	runFailStore, err := NewEntityStore(&stubSlotClientProvider{
 		SlotClientProvider: env.pin,
 		runFn: func(context.Context, *Script, []string, []any, Pin) (any, error) {
-			return nil, sentinel
+			return nil, errSentinel
 		},
 	}, env.clock, Pin{})
 	if err != nil {
 		t.Fatalf("NewEntityStore(runFail): %v", err)
 	}
-	if _, _, err := runFailStore.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{MaxAge: time.Minute}, "", 5); !errors.Is(err, sentinel) {
-		t.Fatalf("pin.Run error = %v, want sentinel", err)
+	if _, _, err := runFailStore.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{MaxAge: time.Minute}, "", 5); !errors.Is(err, errSentinel) {
+		t.Fatalf("pin.Run error = %v, want errSentinel", err)
 	}
 
 	// 4. Malformed reply from ControlDecisionTraceReap triggers int64Reply error.
@@ -215,30 +215,30 @@ func TestReapDecisionTracesErrorPathsAndOrphanCleanup(t *testing.T) {
 func TestEventArrivalIndexAndRetentionFloorErrorPaths(t *testing.T) {
 	ctx := context.Background()
 	env := newControlTestEnv(t, 1)
-	sentinel := errors.New("slot-fail")
+	errSentinel := errors.New("slot-fail")
 
-	failingStore, err := NewEntityStore(&stubSlotClientProvider{SlotClientProvider: env.pin, cmdableErr: sentinel}, env.clock, Pin{})
+	failingStore, err := NewEntityStore(&stubSlotClientProvider{SlotClientProvider: env.pin, cmdableErr: errSentinel}, env.clock, Pin{})
 	if err != nil {
 		t.Fatalf("NewEntityStore: %v", err)
 	}
 
-	if _, err := failingStore.LatestEventArrivalSeq(ctx); !errors.Is(err, sentinel) {
-		t.Fatalf("LatestEventArrivalSeq Cmdable err = %v, want sentinel", err)
+	if _, err := failingStore.LatestEventArrivalSeq(ctx); !errors.Is(err, errSentinel) {
+		t.Fatalf("LatestEventArrivalSeq Cmdable err = %v, want errSentinel", err)
 	}
-	if _, err := failingStore.EventArrivalIndexBackfillCompleted(ctx); !errors.Is(err, sentinel) {
-		t.Fatalf("EventArrivalIndexBackfillCompleted Cmdable err = %v, want sentinel", err)
+	if _, err := failingStore.EventArrivalIndexBackfillCompleted(ctx); !errors.Is(err, errSentinel) {
+		t.Fatalf("EventArrivalIndexBackfillCompleted Cmdable err = %v, want errSentinel", err)
 	}
-	if _, err := failingStore.ScanEventArrivalEntries(ctx, 0, 5); !errors.Is(err, sentinel) {
-		t.Fatalf("ScanEventArrivalEntries Cmdable err = %v, want sentinel", err)
+	if _, err := failingStore.ScanEventArrivalEntries(ctx, 0, 5); !errors.Is(err, errSentinel) {
+		t.Fatalf("ScanEventArrivalEntries Cmdable err = %v, want errSentinel", err)
 	}
-	if _, err := failingStore.BackfillEventArrivalIndex(ctx, 5); !errors.Is(err, sentinel) {
-		t.Fatalf("BackfillEventArrivalIndex Cmdable err = %v, want sentinel", err)
+	if _, err := failingStore.BackfillEventArrivalIndex(ctx, 5); !errors.Is(err, errSentinel) {
+		t.Fatalf("BackfillEventArrivalIndex Cmdable err = %v, want errSentinel", err)
 	}
-	if _, err := failingStore.EventRetentionFloor(ctx); !errors.Is(err, sentinel) {
-		t.Fatalf("EventRetentionFloor Cmdable err = %v, want sentinel", err)
+	if _, err := failingStore.EventRetentionFloor(ctx); !errors.Is(err, errSentinel) {
+		t.Fatalf("EventRetentionFloor Cmdable err = %v, want errSentinel", err)
 	}
-	if _, err := failingStore.LatestEventID(ctx); !errors.Is(err, sentinel) {
-		t.Fatalf("LatestEventID Cmdable err = %v, want sentinel", err)
+	if _, err := failingStore.LatestEventID(ctx); !errors.Is(err, errSentinel) {
+		t.Fatalf("LatestEventID Cmdable err = %v, want errSentinel", err)
 	}
 
 	// Command-level error paths on live fakeServer.
@@ -288,7 +288,7 @@ func TestEventArrivalIndexAndRetentionFloorErrorPaths(t *testing.T) {
 		SlotClientProvider: env.pin,
 		runFn: func(ctx context.Context, script *Script, keys []string, args []any, pin Pin) (any, error) {
 			if script.Name == ControlEventArrivalBackfillEntry.Name {
-				return nil, sentinel
+				return nil, errSentinel
 			}
 			return env.pin.Run(ctx, script, keys, args, pin)
 		},
@@ -296,8 +296,8 @@ func TestEventArrivalIndexAndRetentionFloorErrorPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEntityStore(entryFail): %v", err)
 	}
-	if _, err := entryFailStore.BackfillEventArrivalIndex(ctx, 5); !errors.Is(err, sentinel) {
-		t.Fatalf("BackfillEventArrivalIndex entry err = %v, want sentinel", err)
+	if _, err := entryFailStore.BackfillEventArrivalIndex(ctx, 5); !errors.Is(err, errSentinel) {
+		t.Fatalf("BackfillEventArrivalIndex entry err = %v, want errSentinel", err)
 	}
 
 	badIntStore, err := NewEntityStore(&stubSlotClientProvider{
@@ -320,7 +320,7 @@ func TestEventArrivalIndexAndRetentionFloorErrorPaths(t *testing.T) {
 		SlotClientProvider: env.pin,
 		runFn: func(ctx context.Context, script *Script, keys []string, args []any, pin Pin) (any, error) {
 			if script.Name == ControlEventArrivalBackfillComplete.Name {
-				return nil, sentinel
+				return nil, errSentinel
 			}
 			return env.pin.Run(ctx, script, keys, args, pin)
 		},
@@ -328,8 +328,8 @@ func TestEventArrivalIndexAndRetentionFloorErrorPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEntityStore(completeFail): %v", err)
 	}
-	if _, err := completeFailStore.BackfillEventArrivalIndex(ctx, 5); !errors.Is(err, sentinel) {
-		t.Fatalf("BackfillEventArrivalIndex complete err = %v, want sentinel", err)
+	if _, err := completeFailStore.BackfillEventArrivalIndex(ctx, 5); !errors.Is(err, errSentinel) {
+		t.Fatalf("BackfillEventArrivalIndex complete err = %v, want errSentinel", err)
 	}
 }
 

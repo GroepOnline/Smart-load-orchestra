@@ -58,8 +58,9 @@ for i = 1, n do
   end
 end
 
-local total = redis.call('ZCARD', KEYS[1])
+local idx_total = redis.call('ZCARD', KEYS[1])
 local arrival_total = redis.call('ZCARD', KEYS[2])
+local total = idx_total
 if arrival_total > total then
   total = arrival_total
 end
@@ -96,8 +97,15 @@ for i = 1, n do
     end
     if del_ent > 0 or del_life > 0 or rem_idx > 0 or rem_arr > 0 then
       reaped = reaped + 1
-      if total > 0 then
-        total = total - 1
+      if rem_idx > 0 and idx_total > 0 then
+        idx_total = idx_total - 1
+      end
+      if rem_arr > 0 and arrival_total > 0 then
+        arrival_total = arrival_total - 1
+      end
+      total = idx_total
+      if arrival_total > total then
+        total = arrival_total
       end
       if arrival_score ~= nil then
         if arrival_score > max_pruned_seq then

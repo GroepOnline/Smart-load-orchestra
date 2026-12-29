@@ -174,11 +174,15 @@ func TestStartRetentionMaintenanceRunsAndDrainsCleanly(t *testing.T) {
 
 type dlqWorkerTestReaper struct {
 	fakeRetentionReaper
-	raws []json.RawMessage
-	next string
+	raws   []json.RawMessage
+	next   string
+	scanFn func(cursor string) ([]json.RawMessage, string, error)
 }
 
-func (r *dlqWorkerTestReaper) Scan(_ context.Context, _ domain.EntityKind, _ string, _ int) ([]json.RawMessage, string, error) {
+func (r *dlqWorkerTestReaper) Scan(_ context.Context, _ domain.EntityKind, cursor string, _ int) ([]json.RawMessage, string, error) {
+	if r.scanFn != nil {
+		return r.scanFn(cursor)
+	}
 	return r.raws, r.next, nil
 }
 
@@ -204,14 +208,25 @@ func (c *dlqWorkerTestCmdable) HLen(_ context.Context, _ string) *redis.IntCmd {
 }
 
 func TestRetentionWorkerDLQRetryOnErrorAndShutdownCancellation(t *testing.T) {
-	t.Run("failed destination keeps dlqCursor for retry", func(t *testing.T) {
+	t.Run("failed destination is retried on next pass without starving later pages", func(t *testing.T) {
+		var seen []string
 		reaper := &dlqWorkerTestReaper{
-			raws: []json.RawMessage{json.RawMessage(`{"id":"sub_fail"}`)},
-			next: "sub_next",
+			scanFn: func(cursor string) ([]json.RawMessage, string, error) {
+				if cursor == "sub_start" {
+					return []json.RawMessage{json.RawMessage(`{"id":"sub_fail"}`)}, "sub_page2", nil
+				}
+				return []json.RawMessage{json.RawMessage(`{"id":"sub_ok"}`)}, "", nil
+			},
 		}
 		slots := &dlqWorkerTestSlots{
-			runFn: func(_ context.Context, _ *redisstore.Script, _ []string, _ []any, _ redisstore.Pin) (any, error) {
-				return nil, context.DeadlineExceeded
+			runFn: func(_ context.Context, _ *redisstore.Script, keys []string, _ []any, _ redisstore.Pin) (any, error) {
+				if len(keys) > 0 {
+					seen = append(seen, keys[0])
+					if keys[0] == "{dlq:sub_fail}" {
+						return nil, context.DeadlineExceeded
+					}
+				}
+				return int64(2), nil
 			},
 		}
 		state := &retentionSweeperState{
@@ -228,8 +243,19 @@ func TestRetentionWorkerDLQRetryOnErrorAndShutdownCancellation(t *testing.T) {
 		if _, hadErr := state.runWebhookDLQPass(context.Background()); !hadErr {
 			t.Fatal("expected hadErr=true when destination reap fails")
 		}
-		if state.dlqCursor != "sub_start" {
-			t.Fatalf("dlqCursor = %q, want %q preserved for retry", state.dlqCursor, "sub_start")
+		if state.dlqCursor != "sub_page2" {
+			t.Fatalf("dlqCursor = %q, want %q so later pages are not starved", state.dlqCursor, "sub_page2")
+		}
+		if len(state.dlqRetryIDs) != 1 || state.dlqRetryIDs[0] != "sub_fail" {
+			t.Fatalf("dlqRetryIDs = %v, want [sub_fail]", state.dlqRetryIDs)
+		}
+		// Second pass must retry sub_fail AND reap sub_ok from the next page.
+		evicted, hadErr := state.runWebhookDLQPass(context.Background())
+		if !hadErr || evicted != 2 {
+			t.Fatalf("second pass = (evicted=%d, hadErr=%v), want (2, true)", evicted, hadErr)
+		}
+		if len(seen) != 3 || seen[0] != "{dlq:sub_fail}" || seen[1] != "{dlq:sub_fail}" || seen[2] != "{dlq:sub_ok}" {
+			t.Fatalf("reap sequence = %v, want [sub_fail, sub_fail, sub_ok]", seen)
 		}
 	})
 

@@ -97,9 +97,7 @@ func mirrorControlEventReap(f *fakeServer, keys, args []string) (any, *replyErro
 		}
 		if hadEnt || hadLife || hadIdx || hasArr {
 			reaped++
-			if total > 0 {
-				total--
-			}
+			total = int64(max(len(idxZ), len(arrZ)))
 			if hasArr {
 				if int64(arrScore) > maxPrunedSeq {
 					maxPrunedSeq = int64(arrScore)

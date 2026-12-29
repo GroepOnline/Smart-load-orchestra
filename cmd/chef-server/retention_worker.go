@@ -107,6 +107,7 @@ type retentionSweeperState struct {
 
 	traceCursor string
 	dlqCursor   string
+	dlqRetryIDs []string
 }
 
 func (s *retentionSweeperState) runPass(ctx context.Context) {
@@ -196,18 +197,52 @@ func (s *retentionSweeperState) runWebhookDLQPass(ctx context.Context) (int64, b
 }
 
 func (s *retentionSweeperState) reapIdleWebhookDLQs(ctx context.Context) (int64, error) {
-	raws, next, err := s.reaper.Scan(ctx, domain.KindWebhookDestination, s.dlqCursor, s.cfg.batchSize)
-	if err != nil {
-		return 0, err
-	}
 	now := time.Now().UTC()
 	if s.clock != nil {
 		now = s.clock.Now().UTC()
 	}
 	var totalEvicted int64
 	var firstErr error
+	attempted := make(map[string]struct{}, len(s.dlqRetryIDs)+s.cfg.batchSize)
+	nextRetry := make([]string, 0, len(s.dlqRetryIDs))
+	retrySeen := make(map[string]struct{}, s.cfg.batchSize)
+
+	reapOne := func(destID string) bool {
+		if _, dup := attempted[destID]; dup {
+			return true
+		}
+		attempted[destID] = struct{}{}
+		evicted, err := webhook.ReapDeadLetterQueue(ctx, s.slots, destID, s.writePin, s.cfg.webhookDLQ, now, s.cfg.batchSize)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			if _, queued := retrySeen[destID]; !queued && len(nextRetry) < s.cfg.batchSize {
+				retrySeen[destID] = struct{}{}
+				nextRetry = append(nextRetry, destID)
+			}
+			return false
+		}
+		totalEvicted += evicted
+		return true
+	}
+
+	for i, destID := range s.dlqRetryIDs {
+		if ctx.Err() != nil {
+			s.dlqRetryIDs = append(nextRetry, s.dlqRetryIDs[i:]...)
+			return totalEvicted, ctx.Err()
+		}
+		reapOne(destID)
+	}
+
+	raws, next, err := s.reaper.Scan(ctx, domain.KindWebhookDestination, s.dlqCursor, s.cfg.batchSize)
+	if err != nil {
+		s.dlqRetryIDs = nextRetry
+		return totalEvicted, err
+	}
 	for _, raw := range raws {
 		if ctx.Err() != nil {
+			s.dlqRetryIDs = nextRetry
 			return totalEvicted, ctx.Err()
 		}
 		var dest struct {
@@ -216,18 +251,10 @@ func (s *retentionSweeperState) reapIdleWebhookDLQs(ctx context.Context) (int64,
 		if err := json.Unmarshal(raw, &dest); err != nil || dest.ID == "" {
 			continue
 		}
-		evicted, err := webhook.ReapDeadLetterQueue(ctx, s.slots, dest.ID, s.writePin, s.cfg.webhookDLQ, now, s.cfg.batchSize)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		totalEvicted += evicted
+		reapOne(dest.ID)
 	}
-	if firstErr == nil {
-		s.dlqCursor = next
-	}
+	s.dlqCursor = next
+	s.dlqRetryIDs = nextRetry
 	return totalEvicted, firstErr
 }
 

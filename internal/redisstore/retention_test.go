@@ -413,3 +413,51 @@ func TestReapEventsNonMonotonicIDsGuardFloorIDAndPairWithSeq(t *testing.T) {
 		t.Fatalf("res2 = %+v, want Reaped=1 FloorSeq=2 FloorID=evt_00000000000000000000000002", res2)
 	}
 }
+
+func TestReapEventsOrphanHashDoesNotStopExcessTrimming(t *testing.T) {
+	ctx := context.Background()
+	env := newControlTestEnv(t, 1)
+
+	for _, id := range []string{
+		"evt_00000000000000000000000001",
+		"evt_00000000000000000000000002",
+	} {
+		raw, _ := json.Marshal(map[string]any{"id": id, "type": "job.started"})
+		if err := env.entities.Create(ctx, domain.KindEvent, raw); err != nil {
+			t.Fatalf("Create(%s): %v", id, err)
+		}
+		env.clock.Advance(time.Second)
+	}
+
+	// Seed an orphan entity hash that is not present in :idx or :idx:arrival.
+	orphanID := "evt_00000000000000000000000000"
+	orphanEntKey, err := EntitySlotKey(domain.KindEvent, orphanID)
+	if err != nil {
+		t.Fatalf("EntitySlotKey(orphan): %v", err)
+	}
+	env.fake.hash(orphanEntKey)["created_ms"] = "1"
+
+	keys, args, err := env.entities.buildEventReapKeysAndArgs(
+		[]string{orphanID, "evt_00000000000000000000000001", "evt_00000000000000000000000002"},
+		nil,
+		EventRetentionConfig{MaxAge: time.Hour, MaxEntries: 1},
+	)
+	if err != nil {
+		t.Fatalf("buildEventReapKeysAndArgs: %v", err)
+	}
+	reply, err := env.pin.Run(ctx, ControlEventReap, keys, args, Pin{})
+	if err != nil {
+		t.Fatalf("ControlEventReap: %v", err)
+	}
+	res, err := parseEventReapReply(reply)
+	if err != nil {
+		t.Fatalf("parseEventReapReply: %v", err)
+	}
+	// Both orphanID (expired) and evt_...01 (excess above MaxEntries=1) must be reaped.
+	if res.Reaped != 2 {
+		t.Fatalf("reaped = %d, want 2 (orphan + 1 excess)", res.Reaped)
+	}
+	if card, err := env.entities.EventIndexCard(ctx); err != nil || card != 1 {
+		t.Fatalf("EventIndexCard = (%d, %v), want (1, nil)", card, err)
+	}
+}
