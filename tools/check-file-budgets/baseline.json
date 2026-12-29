@@ -13,7 +13,7 @@
       "methods": 2
     },
     "cmd/chef-server:controlPlaneFile": {
-      "fields": 47,
+      "fields": 42,
       "sync_primitives": 0,
       "methods": 1
     },
