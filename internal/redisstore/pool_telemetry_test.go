@@ -2,7 +2,11 @@ package redisstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -134,5 +138,49 @@ func TestHeartbeatWithPSIAndBatchTelemetryHydration(t *testing.T) {
 	}
 	if gotB.Learn.AssignmentsMicro != 1_000_000 {
 		t.Fatalf("sysB.Learn.AssignmentsMicro=%d, want 1000000", gotB.Learn.AssignmentsMicro)
+	}
+}
+
+func TestPoolTelemetryCommandsCoveredByCanonicalACLs(t *testing.T) {
+	rawACL, err := os.ReadFile("../../configs/valkey-acl.json")
+	if err != nil {
+		t.Fatalf("read canonical valkey-acl.json: %v", err)
+	}
+	var doc struct {
+		Roles []struct {
+			Name     string `json:"name"`
+			Commands string `json:"commands"`
+		} `json:"roles"`
+	}
+	if err := json.Unmarshal(rawACL, &doc); err != nil {
+		t.Fatalf("parse valkey-acl.json: %v", err)
+	}
+	roleCmds := map[string]map[string]bool{}
+	for _, r := range doc.Roles {
+		cmds := map[string]bool{}
+		for _, tok := range strings.Fields(r.Commands) {
+			cmds[strings.Trim(tok, `"`)] = true
+		}
+		roleCmds[r.Name] = cmds
+	}
+	controlCmds := roleCmds["acl_control"]
+	if len(controlCmds) == 0 {
+		t.Fatal("acl_control role missing from configs/valkey-acl.json")
+	}
+
+	src, err := os.ReadFile("pool_telemetry.go")
+	if err != nil {
+		t.Fatalf("read pool_telemetry.go: %v", err)
+	}
+	cmdRE := regexp.MustCompile(`\b(?:c|pipe)\.(HMGet|HSet|HGet|HGetAll|HIncrBy|HDel|ZAdd|ZRem|ZCount|ZRange|ZRangeByScore|ZRemRangeByScore|ZScore|PExpire|Expire|Get|Set|Del|Exists)\(`)
+	matches := cmdRE.FindAllStringSubmatch(string(src), -1)
+	if len(matches) == 0 {
+		t.Fatal("expected Redis command calls in pool_telemetry.go")
+	}
+	for _, m := range matches {
+		cmd := "+" + strings.ToLower(m[1])
+		if !controlCmds[cmd] {
+			t.Errorf("pool_telemetry.go calls %s but acl_control lacks %q in configs/valkey-acl.json", m[1], cmd)
+		}
 	}
 }

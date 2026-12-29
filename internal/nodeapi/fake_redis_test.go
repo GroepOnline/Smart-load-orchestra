@@ -371,21 +371,6 @@ func (f *fakeServer) exec(args []string) any {
 		return f.zrangeLex(args)
 	case "ZRANGE":
 		return f.zrangeByScore(args)
-	case "ZCOUNT":
-		if len(args) < 4 {
-			return errReply("ERR wrong number of arguments")
-		}
-		return int64(len(f.zrangePairs(args)))
-	case "ZREMRANGEBYSCORE":
-		if len(args) < 4 {
-			return errReply("ERR wrong number of arguments")
-		}
-		pairs := f.zrangePairs(args)
-		z := f.zsets[args[1]]
-		for _, p := range pairs {
-			delete(z, p.m)
-		}
-		return int64(len(pairs))
 	case "SCRIPT":
 		return f.script(args[1:])
 	case "EVALSHA", "EVAL":

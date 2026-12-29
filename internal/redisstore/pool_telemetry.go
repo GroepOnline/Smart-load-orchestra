@@ -122,10 +122,11 @@ func loadPoolTelemetryChunk(
 	pipe := c.Pipeline()
 	ctrCmd := pipe.HMGet(ctx, ctrKey, reservedFields...)
 	sysCmds := make([]*redis.SliceCmd, len(chunk))
-	burstCmds := make([]*redis.IntCmd, len(chunk))
+	burstCmds := make([]*redis.StringSliceCmd, len(chunk))
+	burstRange := &redis.ZRangeBy{Min: minBurstScore, Max: "+inf"}
 	for i := range chunk {
 		sysCmds[i] = pipe.HMGet(ctx, sysKeys[i], poolSystemTelemetryFields...)
-		burstCmds[i] = pipe.ZCount(ctx, burstKeys[i], minBurstScore, "+inf")
+		burstCmds[i] = pipe.ZRangeByScore(ctx, burstKeys[i], burstRange)
 	}
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		return fmt.Errorf("redisstore: load pool %q system telemetry batch: %w", poolID, err)
@@ -142,7 +143,7 @@ func decodePoolTelemetryChunk(
 	chunk []string,
 	ctrVals []any,
 	sysCmds []*redis.SliceCmd,
-	burstCmds []*redis.IntCmd,
+	burstCmds []*redis.StringSliceCmd,
 	dst []PoolSystemTelemetry,
 ) error {
 	for i := range chunk {
@@ -155,8 +156,8 @@ func decodePoolTelemetryChunk(
 			return fmt.Errorf("redisstore: read pool %q system %q telemetry: %w", poolID, chunk[i], sysErr)
 		}
 		applyPoolSystemHashTelemetry(&tel, sysVals)
-		if count, burstErr := burstCmds[i].Result(); burstErr == nil && count > 0 {
-			tel.BurstStartsRecent = count
+		if members, burstErr := burstCmds[i].Result(); burstErr == nil && len(members) > 0 {
+			tel.BurstStartsRecent = int64(len(members))
 		}
 		dst[i] = tel
 	}
@@ -255,9 +256,9 @@ func (s *EntityStore) RecordPoolSystemAssignment(
 	if err != nil {
 		return err
 	}
-	vals, err := c.HMGet(ctx, sysKey, poolSystemLearnReadFields...).Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return fmt.Errorf("redisstore: read system %q learn state: %w", sysID, err)
+	vals, burstKey, expiredBurst, err := readAssignmentTelemetryState(ctx, c, poolID, sysID, sysKey, handoffMode, nowMs)
+	if err != nil {
+		return err
 	}
 	lastAssign, _ := stringAtSlice(vals, 10)
 	st := decodeLearnState(vals)
@@ -278,19 +279,68 @@ func (s *EntityStore) RecordPoolSystemAssignment(
 	}
 	pipe.HSet(ctx, sysKey, hsetArgs...)
 
-	if handoffMode == domain.HandoffHTTPBurst {
-		burstKey, keyErr := PoolSystemBurstStartsKey(poolID, sysID)
-		if keyErr != nil {
-			return fmt.Errorf("%w: %w", ErrBadInput, keyErr)
-		}
+	if burstKey != "" {
 		pipe.ZAdd(ctx, burstKey, redis.Z{Score: float64(nowMs), Member: attemptID})
-		pipe.ZRemRangeByScore(ctx, burstKey, "-inf", strconv.FormatInt(nowMs-burstWindowMs, 10))
+		if rem := expiredBurstMembers(expiredBurst, attemptID); len(rem) > 0 {
+			pipe.ZRem(ctx, burstKey, rem...)
+		}
 		pipe.PExpire(ctx, burstKey, burstKeyRetentionTTL)
 	}
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		return fmt.Errorf("redisstore: record system %q assignment telemetry: %w", sysID, err)
 	}
 	return nil
+}
+
+func readAssignmentTelemetryState(
+	ctx context.Context,
+	c redis.Cmdable,
+	poolID, sysID, sysKey string,
+	handoffMode domain.HandoffMode,
+	nowMs int64,
+) ([]any, string, []string, error) {
+	if handoffMode != domain.HandoffHTTPBurst {
+		vals, err := c.HMGet(ctx, sysKey, poolSystemLearnReadFields...).Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return nil, "", nil, fmt.Errorf("redisstore: read system %q learn state: %w", sysID, err)
+		}
+		return vals, "", nil, nil
+	}
+	burstKey, err := PoolSystemBurstStartsKey(poolID, sysID)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	pipe := c.Pipeline()
+	learnCmd := pipe.HMGet(ctx, sysKey, poolSystemLearnReadFields...)
+	expiredCmd := pipe.ZRangeByScore(ctx, burstKey, &redis.ZRangeBy{
+		Min: "-inf",
+		Max: strconv.FormatInt(nowMs-burstWindowMs, 10),
+	})
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return nil, "", nil, fmt.Errorf("redisstore: read system %q assignment telemetry: %w", sysID, err)
+	}
+	vals, err := learnCmd.Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return nil, "", nil, fmt.Errorf("redisstore: read system %q learn state: %w", sysID, err)
+	}
+	expired, err := expiredCmd.Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return nil, "", nil, fmt.Errorf("redisstore: read system %q expired burst starts: %w", sysID, err)
+	}
+	return vals, burstKey, expired, nil
+}
+
+func expiredBurstMembers(expired []string, keepAttemptID string) []any {
+	if len(expired) == 0 {
+		return nil
+	}
+	out := make([]any, 0, len(expired))
+	for _, member := range expired {
+		if member != keepAttemptID {
+			out = append(out, member)
+		}
+	}
+	return out
 }
 
 func resolveOutcomeDecay(vals []any, gammaMicro, peakGammaMicro int64) (int64, int64) {

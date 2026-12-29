@@ -395,23 +395,6 @@ func (f *fakeServer) execLocked(name string, args []string) any {
 		return f.zrangeLex(args)
 	case "ZRANGE":
 		return f.zrangeByScore(args)
-	case "ZCOUNT":
-		if len(args) < 4 {
-			return errReply("ERR wrong number of arguments")
-		}
-		return int64(len(f.zrange(args).([]any)))
-	case "ZREMRANGEBYSCORE":
-		if len(args) < 4 {
-			return errReply("ERR wrong number of arguments")
-		}
-		members := f.zrange(args).([]any)
-		z := f.zsets[args[1]]
-		for _, m := range members {
-			if s, ok := m.(string); ok {
-				delete(z, s)
-			}
-		}
-		return int64(len(members))
 	case "SCRIPT":
 		return f.script(args[1:])
 	case "EVALSHA", "EVAL":
