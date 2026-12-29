@@ -31,7 +31,7 @@ func JobDepsDownstreamKey(upstreamJobID string) (string, error) {
 
 // RegisterJobDependencies atomically records reverse dependency edges for
 // jobID and adds jobID to {tenant:ctl-job}:idx:deps_waiting while queued.
-func (s *EntityStore) RegisterJobDependencies(ctx context.Context, jobID string, upstreamJobIDs []string) error {
+func (s *jobIndexStore) RegisterJobDependencies(ctx context.Context, jobID string, upstreamJobIDs []string) error {
 	if len(upstreamJobIDs) == 0 {
 		return nil
 	}
@@ -62,7 +62,7 @@ func (s *EntityStore) RegisterJobDependencies(ctx context.Context, jobID string,
 		}
 		keys = append(keys, downKey)
 	}
-	_, err = s.pin.Run(ctx, ControlJobDepsRegister, keys, []any{jobID}, s.writePin)
+	_, err = s.store.pin.Run(ctx, ControlJobDepsRegister, keys, []any{jobID}, s.store.writePin)
 	return translateControl(err)
 }
 
@@ -70,7 +70,7 @@ func (s *EntityStore) RegisterJobDependencies(ctx context.Context, jobID string,
 // {tenant:ctl-job}:idx:deps_waiting and any supplied upstream reverse-index
 // keys ({tenant:ctl-job}:dep:down:<upstream_id>) when force is true or when the
 // live job is missing or no longer queued.
-func (s *EntityStore) PruneWaitingDependentJob(ctx context.Context, jobID string, upstreamJobIDs []string, force bool) (bool, error) {
+func (s *jobIndexStore) PruneWaitingDependentJob(ctx context.Context, jobID string, upstreamJobIDs []string, force bool) (bool, error) {
 	if len(upstreamJobIDs) > domain.MaxJobDependencies {
 		return false, fmt.Errorf("%w: too many upstream dependencies (%d)", ErrBadInput, len(upstreamJobIDs))
 	}
@@ -102,7 +102,7 @@ func (s *EntityStore) PruneWaitingDependentJob(ctx context.Context, jobID string
 	if force {
 		forceArg = "1"
 	}
-	reply, err := s.pin.Run(ctx, ControlJobDepsPrune, keys, []any{jobID, forceArg}, s.writePin)
+	reply, err := s.store.pin.Run(ctx, ControlJobDepsPrune, keys, []any{jobID, forceArg}, s.store.writePin)
 	if err != nil {
 		return false, translateControl(err)
 	}
@@ -115,18 +115,18 @@ func (s *EntityStore) PruneWaitingDependentJob(ctx context.Context, jobID string
 
 // ScanWaitingDependentJobIDs returns up to limit queued dependent job IDs from
 // {tenant:ctl-job}:idx:deps_waiting in lexicographical cursor order.
-func (s *EntityStore) ScanWaitingDependentJobIDs(ctx context.Context, cursor string, limit int) ([]string, string, error) {
+func (s *jobIndexStore) ScanWaitingDependentJobIDs(ctx context.Context, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 		}
 	}
-	return s.scanLexMembers(ctx, JobDepsWaitingIndexKey(), cursor, limit)
+	return s.store.scanLexMembers(ctx, JobDepsWaitingIndexKey(), cursor, limit)
 }
 
 // ListDependentJobIDs returns up to limit downstream job IDs that depend on
 // upstreamJobID from {tenant:ctl-job}:dep:down:<upstreamJobID>.
-func (s *EntityStore) ListDependentJobIDs(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error) {
+func (s *jobIndexStore) ListDependentJobIDs(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -136,25 +136,25 @@ func (s *EntityStore) ListDependentJobIDs(ctx context.Context, upstreamJobID, cu
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.scanLexMembers(ctx, downKey, cursor, limit)
+	return s.store.scanLexMembers(ctx, downKey, cursor, limit)
 }
 
 // ScanDirtyDependencyUpstreamIDs returns up to limit dirty upstream job IDs
 // from {tenant:ctl-job}:idx:deps_dirty in lexicographical cursor order.
-func (s *EntityStore) ScanDirtyDependencyUpstreamIDs(ctx context.Context, cursor string, limit int) ([]string, string, error) {
+func (s *jobIndexStore) ScanDirtyDependencyUpstreamIDs(ctx context.Context, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 		}
 	}
-	return s.scanLexMembers(ctx, JobDepsDirtyIndexKey(), cursor, limit)
+	return s.store.scanLexMembers(ctx, JobDepsDirtyIndexKey(), cursor, limit)
 }
 
 // ClearDirtyDependencyUpstreamIDs removes processed upstream job IDs from
 // {tenant:ctl-job}:idx:deps_dirty.
-func (s *EntityStore) ClearDirtyDependencyUpstreamIDs(ctx context.Context, upstreamJobIDs ...string) error {
+func (s *jobIndexStore) ClearDirtyDependencyUpstreamIDs(ctx context.Context, upstreamJobIDs ...string) error {
 	if len(upstreamJobIDs) == 0 {
 		return nil
 	}
-	return s.pruneIndexMembers(ctx, JobDepsDirtyIndexKey(), upstreamJobIDs...)
+	return s.store.pruneIndexMembers(ctx, JobDepsDirtyIndexKey(), upstreamJobIDs...)
 }

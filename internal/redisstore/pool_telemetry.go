@@ -65,7 +65,7 @@ type PoolSystemTelemetry struct {
 // {pool:<pid>}:ctr, live PSI/slot/learning hashes from {pool:<pid>}:sys:<sid>,
 // and recent http-burst start counts from {pool:<pid>}:sys:<sid>:burst_starts
 // in one same-slot pipeline per chunk (bounded by maxJobBatchLoadChunk).
-func (s *EntityStore) LoadPoolSystemsTelemetryBatch(ctx context.Context, poolID string, systemIDs []string, nowMs int64) ([]PoolSystemTelemetry, error) {
+func (s *poolScheduleIndexStore) LoadPoolSystemsTelemetryBatch(ctx context.Context, poolID string, systemIDs []string, nowMs int64) ([]PoolSystemTelemetry, error) {
 	if len(systemIDs) == 0 {
 		return nil, nil
 	}
@@ -73,7 +73,7 @@ func (s *EntityStore) LoadPoolSystemsTelemetryBatch(ctx context.Context, poolID 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	c, err := s.pin.Cmdable(ctx, ctrKey)
+	c, err := s.store.pin.Cmdable(ctx, ctrKey)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +245,7 @@ func parseOptionalInt64(raw any) (int64, bool) {
 // {pool:<pid>}:sys:<sid> via ilb.UpdateOnAssign (idempotent per attemptID),
 // records the pool's quantized EWMA decay rates for outcome folding, and
 // tracks recent http-burst starts in {pool:<pid>}:sys:<sid>:burst_starts.
-func (s *EntityStore) RecordPoolSystemAssignment(
+func (s *poolScheduleIndexStore) RecordPoolSystemAssignment(
 	ctx context.Context,
 	poolID, sysID, attemptID string,
 	handoffMode domain.HandoffMode,
@@ -266,7 +266,7 @@ func (s *EntityStore) RecordPoolSystemAssignment(
 		}
 		keys = append(keys, burstKey)
 	}
-	c, err := s.pin.Cmdable(ctx, sysKey)
+	c, err := s.store.pin.Cmdable(ctx, sysKey)
 	if err != nil {
 		return err
 	}
@@ -303,7 +303,7 @@ func (s *EntityStore) RecordPoolSystemAssignment(
 				strconv.FormatInt(burstKeyRetentionTTL.Milliseconds(), 10),
 			)
 		}
-		res, err := s.pin.Run(ctx, PoolSystemAssignCAS, keys, args, Pin{})
+		res, err := s.store.pin.Run(ctx, PoolSystemAssignCAS, keys, args, Pin{})
 		if err != nil {
 			return fmt.Errorf("redisstore: record system %q assignment telemetry: %w", sysID, err)
 		}

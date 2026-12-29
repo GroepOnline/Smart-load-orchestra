@@ -11,20 +11,20 @@ import (
 )
 
 // ApproveApproval transitions a pending approval gate to approved.
-func (s *Service) ApproveApproval(ctx context.Context, id string, opts MutateOptions) (domain.Approval, int64, error) {
-	return s.decideApproval(ctx, id, opts, domain.DecisionApprove)
+func (s *approvalService) ApproveApproval(ctx context.Context, id string, opts MutateOptions) (domain.Approval, int64, error) {
+	return s.svc.decideApproval(ctx, id, opts, domain.DecisionApprove)
 }
 
 // RejectApproval transitions a pending approval gate to rejected.
-func (s *Service) RejectApproval(ctx context.Context, id string, opts MutateOptions) (domain.Approval, int64, error) {
-	return s.decideApproval(ctx, id, opts, domain.DecisionReject)
+func (s *approvalService) RejectApproval(ctx context.Context, id string, opts MutateOptions) (domain.Approval, int64, error) {
+	return s.svc.decideApproval(ctx, id, opts, domain.DecisionReject)
 }
 
-func (s *Service) requireApprovalReviewer(opts MutateOptions) error {
+func (s *approvalService) requireApprovalReviewer(opts MutateOptions) error {
 	if opts.Reviewer == "" {
 		return forbidden("approval decisions require an authenticated reviewer")
 	}
-	if !s.cfg.ApprovalPolicy.AllowsReviewer(opts.Scopes) {
+	if !s.svc.cfg.ApprovalPolicy.AllowsReviewer(opts.Scopes) {
 		return forbidden("principal lacks an approval-reviewer scope")
 	}
 	return nil
@@ -41,7 +41,7 @@ func approvalDecisionTarget(event domain.DecisionEvent) domain.ApprovalStatus {
 	}
 }
 
-func (s *Service) decideApproval(ctx context.Context, id string, opts MutateOptions, event domain.DecisionEvent) (domain.Approval, int64, error) {
+func (s *approvalService) decideApproval(ctx context.Context, id string, opts MutateOptions, event domain.DecisionEvent) (domain.Approval, int64, error) {
 	var zero domain.Approval
 	if err := domain.ValidateEntityID(domain.KindApproval, id); err != nil {
 		return zero, 0, badRequest(err.Error(), err)
@@ -50,7 +50,7 @@ func (s *Service) decideApproval(ctx context.Context, id string, opts MutateOpti
 	if err != nil {
 		return zero, 0, err
 	}
-	if err := s.requireApprovalReviewer(opts); err != nil {
+	if err := s.svc.requireApprovalReviewer(opts); err != nil {
 		return zero, 0, err
 	}
 	reqPayload := map[string]any{
@@ -60,9 +60,9 @@ func (s *Service) decideApproval(ctx context.Context, id string, opts MutateOpti
 	}
 	expectedStatus := approvalDecisionTarget(event)
 	sagaToken := id + "#rev:" + strconv.FormatInt(pre.revision, 10)
-	res, err := runIdempotent(ctx, s, opts, "approval:"+string(event), id, reqPayload, sagaToken, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "approval:"+string(event), id, reqPayload, sagaToken, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[domain.Approval], error) {
-			return s.executeApprovalDecision(ctx, opts, id, assignedID, event, expectedStatus, pre.revision, recovering)
+			return s.svc.executeApprovalDecision(ctx, opts, id, assignedID, event, expectedStatus, pre.revision, recovering)
 		})
 	if err != nil {
 		return zero, 0, err
@@ -70,7 +70,7 @@ func (s *Service) decideApproval(ctx context.Context, id string, opts MutateOpti
 	return res.Value, res.Revision, nil
 }
 
-func (s *Service) executeApprovalDecision(
+func (s *approvalService) executeApprovalDecision(
 	ctx context.Context,
 	opts MutateOptions,
 	id, sagaToken string,
@@ -81,11 +81,11 @@ func (s *Service) executeApprovalDecision(
 ) (idemOutcome[domain.Approval], error) {
 	var out idemOutcome[domain.Approval]
 	if recovering {
-		if recovered, ok, err := s.recoverApprovalDecision(ctx, opts, id, sagaToken, event, expectedStatus); err != nil || ok {
+		if recovered, ok, err := s.svc.recoverApprovalDecision(ctx, opts, id, sagaToken, event, expectedStatus); err != nil || ok {
 			return recovered, err
 		}
 	}
-	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, domain.KindApproval, id)
+	prevRaw, curRev, lifecycle, err := s.svc.deps.Entities.LoadWithLifecycle(ctx, domain.KindApproval, id)
 	if err != nil {
 		return out, beforeSideEffects(translateError(err))
 	}
@@ -105,23 +105,23 @@ func (s *Service) executeApprovalDecision(
 	reviewer := opts.Reviewer
 	cur.Reviewer = &reviewer
 	cur.Revision = curRev + 1
-	cur.UpdatedAt = s.nowUTC()
+	cur.UpdatedAt = s.svc.nowUTC()
 	raw, err := json.Marshal(cur)
 	if err != nil {
 		return out, beforeSideEffects(err)
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindApproval, raw, cur.Validate); err != nil {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindApproval, raw, cur.Validate); err != nil {
 		return out, beforeSideEffects(err)
 	}
 	if !opts.DryRun {
-		if err := s.commitApprovalDecision(ctx, opts, event, id, curRev, lifecycle, prevRaw, raw, cur); err != nil {
+		if err := s.svc.commitApprovalDecision(ctx, opts, event, id, curRev, lifecycle, prevRaw, raw, cur); err != nil {
 			return out, err
 		}
 	}
 	return idemOutcome[domain.Approval]{Value: cur, Revision: cur.Revision, Status: 200}, nil
 }
 
-func (s *Service) commitApprovalDecision(
+func (s *approvalService) commitApprovalDecision(
 	ctx context.Context,
 	opts MutateOptions,
 	event domain.DecisionEvent,
@@ -131,30 +131,30 @@ func (s *Service) commitApprovalDecision(
 	prevRaw, raw json.RawMessage,
 	cur domain.Approval,
 ) error {
-	store, err := mutationJournalStore(s)
+	store, err := mutationJournalStore(s.svc)
 	if err != nil {
 		return beforeSideEffects(err)
 	}
-	ev := s.approvalDecisionEvent(opts, event, cur)
+	ev := s.svc.approvalDecisionEvent(opts, event, cur)
 	journal, err := buildEntityMutationJournal(ev.ID, "put", domain.KindApproval, id, curRev, cur.Revision, prevRaw, raw, lifecycle, ev)
 	if err != nil {
 		return beforeSideEffects(err)
 	}
-	if _, err := store.SaveWithJournal(ctx, domain.KindApproval, raw, curRev, ev.ID, journal, s.cfg.MutationJournalTTL, lifecycle); err != nil {
+	if _, err := store.SaveWithJournal(ctx, domain.KindApproval, raw, curRev, ev.ID, journal, s.svc.cfg.MutationJournalTTL, lifecycle); err != nil {
 		return translateError(err)
 	}
-	return s.finalizeApprovalDecision(ctx, store, ev, id, cur.Status)
+	return s.svc.finalizeApprovalDecision(ctx, store, ev, id, cur.Status)
 }
 
-func (s *Service) finalizeApprovalDecision(
+func (s *approvalService) finalizeApprovalDecision(
 	ctx context.Context,
 	store mutationJournalEntityStore,
 	ev domain.Event,
 	id string,
 	status domain.ApprovalStatus,
 ) error {
-	syncErr := s.syncApprovalStatusIndex(ctx, id, status)
-	if err := s.appendEvent(ctx, ev); err != nil {
+	syncErr := s.svc.syncApprovalStatusIndex(ctx, id, status)
+	if err := s.svc.appendEvent(ctx, ev); err != nil {
 		return err
 	}
 	if syncErr != nil {
@@ -173,7 +173,7 @@ func (s *Service) finalizeApprovalDecision(
 	return translateError(store.CompleteEntityJournal(ctx, domain.KindApproval, ev.ID))
 }
 
-func (s *Service) recoverApprovalDecision(
+func (s *approvalService) recoverApprovalDecision(
 	ctx context.Context,
 	opts MutateOptions,
 	id, sagaToken string,
@@ -189,7 +189,7 @@ func (s *Service) recoverApprovalDecision(
 	if err != nil {
 		return out, false, nil
 	}
-	cur, curRev, err := getEntity[domain.Approval](ctx, s, domain.KindApproval, id)
+	cur, curRev, err := getEntity[domain.Approval](ctx, s.svc, domain.KindApproval, id)
 	if err != nil {
 		return out, false, err
 	}
@@ -197,20 +197,20 @@ func (s *Service) recoverApprovalDecision(
 		return out, false, nil
 	}
 	if !opts.DryRun {
-		store, err := mutationJournalStore(s)
+		store, err := mutationJournalStore(s.svc)
 		if err != nil {
 			return out, false, err
 		}
-		ev := s.approvalDecisionEvent(opts, event, cur)
-		if err := s.finalizeApprovalDecision(ctx, store, ev, id, cur.Status); err != nil {
+		ev := s.svc.approvalDecisionEvent(opts, event, cur)
+		if err := s.svc.finalizeApprovalDecision(ctx, store, ev, id, cur.Status); err != nil {
 			return out, false, err
 		}
 	}
 	return idemOutcome[domain.Approval]{Value: cur, Revision: curRev, Status: 200}, true, nil
 }
 
-func (s *Service) approvalDecisionEvent(opts MutateOptions, event domain.DecisionEvent, approval domain.Approval) domain.Event {
-	return s.newEventWithID(sagaEventID(opts, "approval:"+string(event), approval.ID), "approval."+string(event), approval.ID, nil, nil, map[string]any{
+func (s *approvalService) approvalDecisionEvent(opts MutateOptions, event domain.DecisionEvent, approval domain.Approval) domain.Event {
+	return s.svc.newEventWithID(sagaEventID(opts, "approval:"+string(event), approval.ID), "approval."+string(event), approval.ID, nil, nil, map[string]any{
 		"approval_id": approval.ID,
 		"action":      string(approval.Action),
 		"resource_id": approval.ResourceID,

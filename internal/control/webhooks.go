@@ -32,19 +32,19 @@ func boundProbeDiagnostic(value string, limit int) string {
 
 // TestWebhookDestination sends one synchronous, signed webhook.ping delivery to
 // a registered WebhookDestination without retries and without dead-lettering.
-func (s *Service) TestWebhookDestination(ctx context.Context, opts MutateOptions, id string) (WebhookProbeResult, error) {
+func (s *registrationLeaseService) TestWebhookDestination(ctx context.Context, opts MutateOptions, id string) (WebhookProbeResult, error) {
 	var zero WebhookProbeResult
 	if err := domain.ValidateEntityID(domain.KindWebhookDestination, id); err != nil {
 		return zero, badRequest(err.Error(), err)
 	}
-	res, err := runIdempotent(ctx, s, opts, "webhook:test", id, map[string]string{"id": id}, id, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "webhook:test", id, map[string]string{"id": id}, id, "",
 		func(ctx context.Context, _ string, _ bool) (idemOutcome[WebhookProbeResult], error) {
 			var out idemOutcome[WebhookProbeResult]
-			sub, _, err := getEntity[domain.WebhookDestination](ctx, s, domain.KindWebhookDestination, id)
+			sub, _, err := getEntity[domain.WebhookDestination](ctx, s.svc, domain.KindWebhookDestination, id)
 			if err != nil {
 				return out, beforeSideEffects(err)
 			}
-			if s.deps.WebhookProber == nil {
+			if s.svc.deps.WebhookProber == nil {
 				return out, beforeSideEffects(serviceUnavailable("webhook prober is not configured", nil))
 			}
 			deliveryID := sagaEventID(opts, "webhook:test", id)
@@ -52,20 +52,20 @@ func (s *Service) TestWebhookDestination(ctx context.Context, opts MutateOptions
 				EventType:      webhookPingEventType,
 				DeliveryID:     deliveryID,
 				SubscriptionID: sub.ID,
-				SentAt:         s.nowUTC().Format(time.RFC3339Nano),
+				SentAt:         s.svc.nowUTC().Format(time.RFC3339Nano),
 			})
 			if err != nil {
 				return out, beforeSideEffects(err)
 			}
-			start := s.nowUTC()
-			probeRes, err := s.deps.WebhookProber.ProbeWebhook(ctx, sub, deliveryID, payload)
+			start := s.svc.nowUTC()
+			probeRes, err := s.svc.deps.WebhookProber.ProbeWebhook(ctx, sub, deliveryID, payload)
 			if err != nil {
 				return out, translateError(err)
 			}
 			probeRes.DeliveryID = deliveryID
 			probeRes.EventType = webhookPingEventType
 			if probeRes.LatencyMS <= 0 {
-				if elapsed := s.nowUTC().Sub(start).Milliseconds(); elapsed > 0 {
+				if elapsed := s.svc.nowUTC().Sub(start).Milliseconds(); elapsed > 0 {
 					probeRes.LatencyMS = elapsed
 				} else {
 					probeRes.LatencyMS = 0

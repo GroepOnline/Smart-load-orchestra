@@ -66,7 +66,7 @@ func attemptJobIndexKeyOrNoop(payload json.RawMessage) (string, error) {
 	return AttemptJobNoopIndexKey(), nil
 }
 
-func (s *EntityStore) createAttemptDoc(ctx context.Context, entKey, idxKey, lifeKey, id string, payload json.RawMessage) error {
+func (s *attemptIndexStore) createAttemptDoc(ctx context.Context, entKey, idxKey, lifeKey, id string, payload json.RawMessage) error {
 	jobIdxKey, err := attemptJobIndexKeyOrNoop(payload)
 	if err != nil {
 		return err
@@ -75,30 +75,30 @@ func (s *EntityStore) createAttemptDoc(ctx context.Context, entKey, idxKey, life
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlAttemptCreateLifecycle,
+	_, err = s.store.pin.Run(ctx, ControlAttemptCreateLifecycle,
 		[]string{entKey, idxKey, lifeKey, jobIdxKey, AttemptActiveIndexKey()},
-		[]any{s.nowMs(), id, string(payload), isActive},
-		s.writePin)
+		[]any{s.store.nowMs(), id, string(payload), isActive},
+		s.store.writePin)
 	return translateControl(err)
 }
 
-func (s *EntityStore) saveAttemptDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
+func (s *attemptIndexStore) saveAttemptDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
 	isActive, err := attemptActiveFlagFromPayload(payload)
 	if err != nil {
 		return 0, err
 	}
-	reply, err := s.pin.Run(ctx, ControlAttemptSave,
+	reply, err := s.store.pin.Run(ctx, ControlAttemptSave,
 		[]string{entKey, idxKey, AttemptActiveIndexKey()},
-		[]any{s.nowMs(), id, ifMatch, string(payload), isActive},
-		s.writePin)
+		[]any{s.store.nowMs(), id, ifMatch, string(payload), isActive},
+		s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
 	return int64Reply(reply)
 }
 
-func (s *EntityStore) removeAttemptDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {
-	raw, _, err := s.loadDoc(ctx, entKey)
+func (s *attemptIndexStore) removeAttemptDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {
+	raw, _, err := s.store.loadDoc(ctx, entKey)
 	if err != nil {
 		return err
 	}
@@ -106,14 +106,14 @@ func (s *EntityStore) removeAttemptDoc(ctx context.Context, entKey, idxKey, id s
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlAttemptRemove,
+	_, err = s.store.pin.Run(ctx, ControlAttemptRemove,
 		[]string{entKey, idxKey, jobIdxKey, AttemptActiveIndexKey()},
 		[]any{id, ifMatch},
-		s.writePin)
+		s.store.writePin)
 	return translateControl(err)
 }
 
-func (s *EntityStore) saveAttemptDocWithJournal(
+func (s *attemptIndexStore) saveAttemptDocWithJournal(
 	ctx context.Context,
 	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string,
 	ifMatch int64,
@@ -127,17 +127,17 @@ func (s *EntityStore) saveAttemptDocWithJournal(
 	if err != nil {
 		return 0, err
 	}
-	reply, err := s.pin.Run(ctx, ControlAttemptSaveJournal,
+	reply, err := s.store.pin.Run(ctx, ControlAttemptSaveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, AttemptActiveIndexKey()},
-		[]any{s.nowMs(), id, ifMatch, string(payload), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, isActive},
-		s.writePin)
+		[]any{s.store.nowMs(), id, ifMatch, string(payload), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, isActive},
+		s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
 	return int64Reply(reply)
 }
 
-func (s *EntityStore) removeAttemptDocWithJournal(
+func (s *attemptIndexStore) removeAttemptDocWithJournal(
 	ctx context.Context,
 	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string,
 	ifMatch int64,
@@ -146,7 +146,7 @@ func (s *EntityStore) removeAttemptDocWithJournal(
 	journalTTL time.Duration,
 	lifecycle string,
 ) error {
-	raw, _, err := s.loadDoc(ctx, entKey)
+	raw, _, err := s.store.loadDoc(ctx, entKey)
 	if err != nil {
 		return err
 	}
@@ -154,10 +154,10 @@ func (s *EntityStore) removeAttemptDocWithJournal(
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlAttemptRemoveJournal,
+	_, err = s.store.pin.Run(ctx, ControlAttemptRemoveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, jobIdxKey, AttemptActiveIndexKey()},
-		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
-		s.writePin)
+		[]any{id, ifMatch, s.store.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
+		s.store.writePin)
 	return translateControl(err)
 }
 
@@ -193,7 +193,7 @@ func filterActiveAttemptBatch(
 // PruneActiveAttemptIDs atomically removes stale attempt IDs from
 // {tenant:ctl-attempt}:idx:active, skipping any attempt whose live record is
 // currently in an active state.
-func (s *EntityStore) PruneActiveAttemptIDs(ctx context.Context, attemptIDs ...string) error {
+func (s *attemptIndexStore) PruneActiveAttemptIDs(ctx context.Context, attemptIDs ...string) error {
 	if len(attemptIDs) == 0 {
 		return nil
 	}
@@ -212,7 +212,7 @@ func (s *EntityStore) PruneActiveAttemptIDs(ctx context.Context, attemptIDs ...s
 			keys = append(keys, entKey)
 			args = append(args, id)
 		}
-		if _, err := s.pin.Run(ctx, ControlAttemptActiveIndexPrune, keys, args, s.writePin); err != nil {
+		if _, err := s.store.pin.Run(ctx, ControlAttemptActiveIndexPrune, keys, args, s.store.writePin); err != nil {
 			return translateControl(err)
 		}
 	}
@@ -222,7 +222,7 @@ func (s *EntityStore) PruneActiveAttemptIDs(ctx context.Context, attemptIDs ...s
 // ListActiveAttempts returns up to limit active Attempt payloads ordered
 // lexicographically after cursor from {tenant:ctl-attempt}:idx:active, verifying
 // each loaded attempt is still active and lazily pruning any stale non-active IDs.
-func (s *EntityStore) ListActiveAttempts(ctx context.Context, cursor string, limit int) ([]json.RawMessage, string, error) {
+func (s *attemptIndexStore) ListActiveAttempts(ctx context.Context, cursor string, limit int) ([]json.RawMessage, string, error) {
 	if limit < 1 || limit >= math.MaxInt-1 {
 		return nil, "", ErrBadInput
 	}
@@ -240,7 +240,7 @@ func (s *EntityStore) ListActiveAttempts(ctx context.Context, cursor string, lim
 	var lastActiveID string
 	for {
 		need := limit - len(items) + 1
-		raws, next, err := s.scanIndex(ctx, idxKey, cur, need, keyFor)
+		raws, next, err := s.store.scanIndex(ctx, idxKey, cur, need, keyFor)
 		if err != nil {
 			return nil, "", err
 		}
@@ -252,7 +252,7 @@ func (s *EntityStore) ListActiveAttempts(ctx context.Context, cursor string, lim
 			lastActiveID = batchLastID
 		}
 		if len(stale) > 0 {
-			if pruneErr := s.PruneActiveAttemptIDs(ctx, stale...); pruneErr != nil {
+			if pruneErr := s.store.PruneActiveAttemptIDs(ctx, stale...); pruneErr != nil {
 				if err != nil {
 					return nil, "", errors.Join(err, pruneErr)
 				}
@@ -293,13 +293,13 @@ func attemptActiveIndexBackfillCompleted(ctx context.Context, s *EntityStore, ke
 // BackfillAttemptActiveIndex performs a one-time idempotent startup backfill
 // populating {tenant:ctl-attempt}:idx:active from pre-existing active attempts
 // and records a durable completion marker in the same slot.
-func (s *EntityStore) BackfillAttemptActiveIndex(ctx context.Context, scanLimit int) (AttemptActiveIndexMigrationReport, error) {
+func (s *attemptIndexStore) BackfillAttemptActiveIndex(ctx context.Context, scanLimit int) (AttemptActiveIndexMigrationReport, error) {
 	var report AttemptActiveIndexMigrationReport
 	if scanLimit < 1 {
 		return report, ErrBadInput
 	}
 	completeKey := AttemptActiveIndexBackfillCompleteKey()
-	completed, err := attemptActiveIndexBackfillCompleted(ctx, s, completeKey)
+	completed, err := attemptActiveIndexBackfillCompleted(ctx, s.store, completeKey)
 	if err != nil {
 		return report, err
 	}
@@ -308,13 +308,13 @@ func (s *EntityStore) BackfillAttemptActiveIndex(ctx context.Context, scanLimit 
 		return report, nil
 	}
 	idxKey := AttemptActiveIndexKey()
-	idxCmd, err := s.pin.Cmdable(ctx, idxKey)
+	idxCmd, err := s.store.pin.Cmdable(ctx, idxKey)
 	if err != nil {
 		return report, err
 	}
 	cursor := ""
 	for {
-		raws, next, err := s.Scan(ctx, domain.KindAttempt, cursor, scanLimit)
+		raws, next, err := s.store.Scan(ctx, domain.KindAttempt, cursor, scanLimit)
 		if err != nil {
 			return report, err
 		}
@@ -344,7 +344,7 @@ func (s *EntityStore) BackfillAttemptActiveIndex(ctx context.Context, scanLimit 
 		}
 		cursor = next
 	}
-	c, err := s.pin.Cmdable(ctx, completeKey)
+	c, err := s.store.pin.Cmdable(ctx, completeKey)
 	if err != nil {
 		return report, err
 	}

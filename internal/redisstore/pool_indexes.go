@@ -25,7 +25,7 @@ type PoolIndexMigrationReport struct {
 	AlreadyCompleted bool
 }
 
-func (s *EntityStore) syncPoolIndex(
+func (s *poolScheduleIndexStore) syncPoolIndex(
 	ctx context.Context,
 	entityKind string,
 	id, prevPoolID, nextPoolID string,
@@ -55,7 +55,7 @@ func (s *EntityStore) syncPoolIndex(
 	if anchorKey == "" {
 		anchorKey = prevKey
 	}
-	c, err := s.pin.Cmdable(ctx, anchorKey)
+	c, err := s.store.pin.Cmdable(ctx, anchorKey)
 	if err != nil {
 		return err
 	}
@@ -75,13 +75,13 @@ func (s *EntityStore) syncPoolIndex(
 // SyncSystemPoolIndex updates the same-slot system pool secondary indexes for
 // one system in a single pipeline round-trip, removing id from prevPoolID (when
 // set and different from nextPoolID) and adding id to nextPoolID (when set).
-func (s *EntityStore) SyncSystemPoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error {
-	return s.syncPoolIndex(ctx, "system", id, prevPoolID, nextPoolID, SystemPoolIndexKey)
+func (s *poolScheduleIndexStore) SyncSystemPoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error {
+	return s.store.syncPoolIndex(ctx, "system", id, prevPoolID, nextPoolID, SystemPoolIndexKey)
 }
 
 // ListSystemPoolIDs returns up to limit system IDs from the same-slot pool
 // secondary index ordered lexicographically after cursor.
-func (s *EntityStore) ListSystemPoolIDs(ctx context.Context, poolID, cursor string, limit int) ([]string, string, error) {
+func (s *poolScheduleIndexStore) ListSystemPoolIDs(ctx context.Context, poolID, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -91,10 +91,10 @@ func (s *EntityStore) ListSystemPoolIDs(ctx context.Context, poolID, cursor stri
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.scanLexMembers(ctx, idxKey, cursor, limit)
+	return s.store.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
-func (s *EntityStore) prunePoolIndex(
+func (s *poolScheduleIndexStore) prunePoolIndex(
 	ctx context.Context,
 	kind domain.EntityKind,
 	poolID string,
@@ -123,7 +123,7 @@ func (s *EntityStore) prunePoolIndex(
 			keys = append(keys, entKey)
 			args = append(args, id)
 		}
-		if _, err := s.pin.Run(ctx, ControlPoolIndexPrune, keys, args, s.writePin); err != nil {
+		if _, err := s.store.pin.Run(ctx, ControlPoolIndexPrune, keys, args, s.store.writePin); err != nil {
 			return translateControl(err)
 		}
 	}
@@ -133,27 +133,27 @@ func (s *EntityStore) prunePoolIndex(
 // PruneSystemPoolIDs atomically removes stale system IDs from one same-slot
 // pool secondary index, skipping any system whose live record currently
 // belongs to poolID.
-func (s *EntityStore) PruneSystemPoolIDs(ctx context.Context, poolID string, systemIDs ...string) error {
-	return s.prunePoolIndex(ctx, domain.KindSystem, poolID, SystemPoolIndexKey, systemIDs...)
+func (s *poolScheduleIndexStore) PruneSystemPoolIDs(ctx context.Context, poolID string, systemIDs ...string) error {
+	return s.store.prunePoolIndex(ctx, domain.KindSystem, poolID, SystemPoolIndexKey, systemIDs...)
 }
 
 // LoadSystemsBatch loads payload and revision for every system ID in ids using
 // same-slot pipelined HMGet commands bounded by maxJobBatchLoadChunk,
 // preserving positional order. Missing hashes return Found=false.
-func (s *EntityStore) LoadSystemsBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
-	return s.loadEntitiesBatch(ctx, domain.KindSystem, ids)
+func (s *poolScheduleIndexStore) LoadSystemsBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
+	return s.store.loadEntitiesBatch(ctx, domain.KindSystem, ids)
 }
 
 // SyncRulePoolIndex updates the same-slot rule pool secondary indexes for one
 // rule in a single pipeline round-trip, removing id from prevPoolID (when set
 // and different from nextPoolID) and adding id to nextPoolID (when set).
-func (s *EntityStore) SyncRulePoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error {
-	return s.syncPoolIndex(ctx, "rule", id, prevPoolID, nextPoolID, RulePoolIndexKey)
+func (s *poolScheduleIndexStore) SyncRulePoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error {
+	return s.store.syncPoolIndex(ctx, "rule", id, prevPoolID, nextPoolID, RulePoolIndexKey)
 }
 
 // ListRulePoolIDs returns up to limit rule IDs from the same-slot pool
 // secondary index ordered lexicographically after cursor.
-func (s *EntityStore) ListRulePoolIDs(ctx context.Context, poolID, cursor string, limit int) ([]string, string, error) {
+func (s *poolScheduleIndexStore) ListRulePoolIDs(ctx context.Context, poolID, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -163,21 +163,21 @@ func (s *EntityStore) ListRulePoolIDs(ctx context.Context, poolID, cursor string
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.scanLexMembers(ctx, idxKey, cursor, limit)
+	return s.store.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
 // PruneRulePoolIDs atomically removes stale rule IDs from one same-slot pool
 // secondary index, skipping any rule whose live record currently belongs to
 // poolID.
-func (s *EntityStore) PruneRulePoolIDs(ctx context.Context, poolID string, ruleIDs ...string) error {
-	return s.prunePoolIndex(ctx, domain.KindRule, poolID, RulePoolIndexKey, ruleIDs...)
+func (s *poolScheduleIndexStore) PruneRulePoolIDs(ctx context.Context, poolID string, ruleIDs ...string) error {
+	return s.store.prunePoolIndex(ctx, domain.KindRule, poolID, RulePoolIndexKey, ruleIDs...)
 }
 
 // LoadRulesBatch loads payload and revision for every rule ID in ids using
 // same-slot pipelined HMGet commands bounded by maxJobBatchLoadChunk,
 // preserving positional order. Missing hashes return Found=false.
-func (s *EntityStore) LoadRulesBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
-	return s.loadEntitiesBatch(ctx, domain.KindRule, ids)
+func (s *poolScheduleIndexStore) LoadRulesBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
+	return s.store.loadEntitiesBatch(ctx, domain.KindRule, ids)
 }
 
 func poolIndexBackfillCompleted(ctx context.Context, s *EntityStore, key string) (bool, error) {
@@ -254,16 +254,16 @@ func resolvePoolIndexBackfillTarget(
 	}, true
 }
 
-func (s *EntityStore) runPoolIndexBackfillAttempt(
+func (s *poolScheduleIndexStore) runPoolIndexBackfillAttempt(
 	ctx context.Context,
 	target poolIndexBackfillTarget,
 ) (int64, error) {
-	reply, err := s.pin.Run(
+	reply, err := s.store.pin.Run(
 		ctx,
 		ControlPoolIndexBackfillEntry,
 		[]string{target.entKey, target.idxKey},
 		[]any{target.id, target.poolID},
-		s.writePin,
+		s.store.writePin,
 	)
 	if err != nil {
 		return 0, translateControl(err)
@@ -275,7 +275,7 @@ func (s *EntityStore) runPoolIndexBackfillAttempt(
 	return code, nil
 }
 
-func (s *EntityStore) backfillOnePoolIndexEntry(
+func (s *poolScheduleIndexStore) backfillOnePoolIndexEntry(
 	ctx context.Context,
 	kind domain.EntityKind,
 	raw json.RawMessage,
@@ -290,7 +290,7 @@ func (s *EntityStore) backfillOnePoolIndexEntry(
 			return false, true, nil
 		}
 		lastID = target.id
-		code, runErr := s.runPoolIndexBackfillAttempt(ctx, target)
+		code, runErr := s.store.runPoolIndexBackfillAttempt(ctx, target)
 		if runErr != nil {
 			return false, false, runErr
 		}
@@ -305,7 +305,7 @@ func (s *EntityStore) backfillOnePoolIndexEntry(
 			if attempt+1 == maxAttempts {
 				return false, false, fmt.Errorf("%w: %s %s changed pool concurrently during pool index backfill after %d attempts", ErrRevisionMismatch, kind, lastID, maxAttempts)
 			}
-			reloaded, _, loadErr := s.Load(ctx, kind, target.id)
+			reloaded, _, loadErr := s.store.Load(ctx, kind, target.id)
 			if errors.Is(loadErr, ErrNotFound) {
 				return false, false, nil
 			}
@@ -320,14 +320,14 @@ func (s *EntityStore) backfillOnePoolIndexEntry(
 	return false, false, fmt.Errorf("%w: %s %s changed pool concurrently during pool index backfill after %d attempts", ErrRevisionMismatch, kind, lastID, maxAttempts)
 }
 
-func (s *EntityStore) backfillKindPoolIndexes(
+func (s *poolScheduleIndexStore) backfillKindPoolIndexes(
 	ctx context.Context,
 	kind domain.EntityKind,
 	completeKey string,
 	scanLimit int,
 	keyFn func(string) (string, error),
 ) (scanned, indexed, skipped int, alreadyCompleted bool, err error) {
-	completed, err := poolIndexBackfillCompleted(ctx, s, completeKey)
+	completed, err := poolIndexBackfillCompleted(ctx, s.store, completeKey)
 	if err != nil {
 		return 0, 0, 0, false, err
 	}
@@ -336,13 +336,13 @@ func (s *EntityStore) backfillKindPoolIndexes(
 	}
 	cursor := ""
 	for {
-		raws, next, scanErr := s.Scan(ctx, kind, cursor, scanLimit)
+		raws, next, scanErr := s.store.Scan(ctx, kind, cursor, scanLimit)
 		if scanErr != nil {
 			return scanned, indexed, skipped, false, scanErr
 		}
 		for _, raw := range raws {
 			scanned++
-			didIndex, didSkip, entryErr := s.backfillOnePoolIndexEntry(ctx, kind, raw, keyFn)
+			didIndex, didSkip, entryErr := s.store.backfillOnePoolIndexEntry(ctx, kind, raw, keyFn)
 			if entryErr != nil {
 				return scanned, indexed, skipped, false, entryErr
 			}
@@ -358,7 +358,7 @@ func (s *EntityStore) backfillKindPoolIndexes(
 		}
 		cursor = next
 	}
-	if err := markPoolIndexBackfillComplete(ctx, s, completeKey); err != nil {
+	if err := markPoolIndexBackfillComplete(ctx, s.store, completeKey); err != nil {
 		return scanned, indexed, skipped, false, err
 	}
 	return scanned, indexed, skipped, false, nil
@@ -368,12 +368,12 @@ func (s *EntityStore) backfillKindPoolIndexes(
 // populating {tenant:ctl-system}:idx:pool:<poolID> and
 // {tenant:ctl-rule}:idx:pool:<poolID> from pre-existing entities and records
 // durable completion markers in each entity kind slot.
-func (s *EntityStore) BackfillPoolIndexes(ctx context.Context, scanLimit int) (PoolIndexMigrationReport, error) {
+func (s *poolScheduleIndexStore) BackfillPoolIndexes(ctx context.Context, scanLimit int) (PoolIndexMigrationReport, error) {
 	var report PoolIndexMigrationReport
 	if scanLimit < 1 {
 		return report, ErrBadInput
 	}
-	sysScanned, sysIndexed, sysSkipped, sysDone, err := s.backfillKindPoolIndexes(
+	sysScanned, sysIndexed, sysSkipped, sysDone, err := s.store.backfillKindPoolIndexes(
 		ctx, domain.KindSystem, SystemPoolIndexBackfillCompleteKey(), scanLimit, SystemPoolIndexKey,
 	)
 	report.ScannedSystems = sysScanned
@@ -382,7 +382,7 @@ func (s *EntityStore) BackfillPoolIndexes(ctx context.Context, scanLimit int) (P
 	if err != nil {
 		return report, err
 	}
-	ruleScanned, ruleIndexed, ruleSkipped, ruleDone, err := s.backfillKindPoolIndexes(
+	ruleScanned, ruleIndexed, ruleSkipped, ruleDone, err := s.store.backfillKindPoolIndexes(
 		ctx, domain.KindRule, RulePoolIndexBackfillCompleteKey(), scanLimit, RulePoolIndexKey,
 	)
 	report.ScannedRules = ruleScanned

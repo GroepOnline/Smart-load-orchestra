@@ -9,8 +9,8 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-func (s *Service) shouldRunBufferedWaitSweep(now time.Time) bool {
-	interval := s.scheduleBufferedWaitSweepInterval()
+func (s *schedulerService) shouldRunBufferedWaitSweep(now time.Time) bool {
+	interval := s.svc.scheduleBufferedWaitSweepInterval()
 	s.bufferedWaitSweepMu.Lock()
 	defer s.bufferedWaitSweepMu.Unlock()
 	if s.bufferedWaitLastSweep.IsZero() {
@@ -24,83 +24,83 @@ func (s *Service) shouldRunBufferedWaitSweep(now time.Time) bool {
 	return true
 }
 
-func (s *Service) maybeSweepBufferedSchedules(ctx context.Context, now time.Time, limit int) {
-	if !s.shouldRunBufferedWaitSweep(now) {
+func (s *schedulerService) maybeSweepBufferedSchedules(ctx context.Context, now time.Time, limit int) {
+	if !s.svc.shouldRunBufferedWaitSweep(now) {
 		return
 	}
-	_, _ = s.ReconcileBufferedSchedules(ctx, limit)
+	_, _ = s.svc.ReconcileBufferedSchedules(ctx, limit)
 }
 
 // ReconcileBufferedSchedules performs one bounded cursor-paginated recovery
 // sweep over parked BUFFER_ONE schedules using LoadJobsBatch, re-enqueuing any
 // schedule whose active LastJobID became terminal or disappeared out-of-band.
-func (s *Service) ReconcileBufferedSchedules(ctx context.Context, limit int) (int, error) {
+func (s *schedulerService) ReconcileBufferedSchedules(ctx context.Context, limit int) (int, error) {
 	if limit < 1 {
-		limit = s.cfg.DefaultPageLimit
+		limit = s.svc.cfg.DefaultPageLimit
 	}
 	s.bufferedWaitSweepMu.Lock()
 	cursor := s.bufferedWaitSweepCursor
 	s.bufferedWaitSweepMu.Unlock()
 
-	ids, nextCursor, err := s.deps.Aux.ScanBufferedWaitScheduleIDs(ctx, cursor, limit)
+	ids, nextCursor, err := s.svc.deps.Aux.ScanBufferedWaitScheduleIDs(ctx, cursor, limit)
 	if err != nil {
 		return 0, translateError(err)
 	}
 	if len(ids) == 0 {
-		s.saveBufferedWaitSweepCursor(nextCursor)
+		s.svc.saveBufferedWaitSweepCursor(nextCursor)
 		return 0, nil
 	}
 
-	loaded, err := s.deps.Aux.LoadSchedulesBatch(ctx, ids)
+	loaded, err := s.svc.deps.Aux.LoadSchedulesBatch(ctx, ids)
 	if err != nil {
 		return 0, translateError(err)
 	}
-	waiting, jobIDs := s.collectWaitingBufferedSchedules(ctx, ids, loaded)
+	waiting, jobIDs := s.svc.collectWaitingBufferedSchedules(ctx, ids, loaded)
 	if len(waiting) == 0 {
-		s.saveBufferedWaitSweepCursor(nextCursor)
+		s.svc.saveBufferedWaitSweepCursor(nextCursor)
 		return 0, nil
 	}
 
 	jobs := make(map[string]prefetchedJob, len(jobIDs))
-	if err := s.populatePrefetchedJobs(ctx, jobIDs, jobs); err != nil {
+	if err := s.svc.populatePrefetchedJobs(ctx, jobIDs, jobs); err != nil {
 		return 0, translateError(err)
 	}
-	woken, err := s.wakeTerminalWaitingSchedules(ctx, waiting, jobs)
+	woken, err := s.svc.wakeTerminalWaitingSchedules(ctx, waiting, jobs)
 	if err != nil {
 		return woken, err
 	}
-	s.saveBufferedWaitSweepCursor(nextCursor)
+	s.svc.saveBufferedWaitSweepCursor(nextCursor)
 	return woken, nil
 }
 
-func (s *Service) saveBufferedWaitSweepCursor(nextCursor string) {
+func (s *schedulerService) saveBufferedWaitSweepCursor(nextCursor string) {
 	s.bufferedWaitSweepMu.Lock()
 	s.bufferedWaitSweepCursor = nextCursor
 	s.bufferedWaitSweepMu.Unlock()
 }
 
-func (s *Service) collectWaitingBufferedSchedules(ctx context.Context, ids []string, loaded []redisstore.LoadedEntity) ([]domain.Schedule, []string) {
+func (s *schedulerService) collectWaitingBufferedSchedules(ctx context.Context, ids []string, loaded []redisstore.LoadedEntity) ([]domain.Schedule, []string) {
 	waiting := make([]domain.Schedule, 0, len(loaded))
 	jobIDs := make([]string, 0, len(loaded))
 	seenJobs := make(map[string]struct{}, len(loaded))
 	for i, item := range loaded {
 		schedID := ids[i]
 		if !item.Found {
-			_ = s.deps.Aux.ClearScheduleBufferedWait(ctx, schedID)
+			_ = s.svc.deps.Aux.ClearScheduleBufferedWait(ctx, schedID)
 			continue
 		}
 		var sched domain.Schedule
 		if err := json.Unmarshal(item.Payload, &sched); err != nil {
-			_ = s.deps.Aux.ClearScheduleBufferedWait(ctx, schedID)
+			_ = s.svc.deps.Aux.ClearScheduleBufferedWait(ctx, schedID)
 			continue
 		}
 		if !scheduleHasBufferedWaitTarget(sched) {
 			if !sched.Paused && sched.DueAt() != nil {
-				if err := s.deps.Aux.SyncScheduleDueIndex(ctx, sched.ID, sched.DueAt(), false); err != nil {
+				if err := s.svc.deps.Aux.SyncScheduleDueIndex(ctx, sched.ID, sched.DueAt(), false); err != nil {
 					continue
 				}
 			}
-			_ = s.deps.Aux.ClearScheduleBufferedWait(ctx, schedID)
+			_ = s.svc.deps.Aux.ClearScheduleBufferedWait(ctx, schedID)
 			continue
 		}
 		waiting = append(waiting, sched)
@@ -113,7 +113,7 @@ func (s *Service) collectWaitingBufferedSchedules(ctx context.Context, ids []str
 	return waiting, jobIDs
 }
 
-func (s *Service) wakeTerminalWaitingSchedules(ctx context.Context, waiting []domain.Schedule, jobs map[string]prefetchedJob) (int, error) {
+func (s *schedulerService) wakeTerminalWaitingSchedules(ctx context.Context, waiting []domain.Schedule, jobs map[string]prefetchedJob) (int, error) {
 	woken := 0
 	for _, sched := range waiting {
 		pj := jobs[*sched.LastJobID]
@@ -122,11 +122,11 @@ func (s *Service) wakeTerminalWaitingSchedules(ctx context.Context, waiting []do
 		}
 		dueAt := sched.DueAt()
 		if dueAt != nil {
-			if err := s.deps.Aux.SyncScheduleDueIndex(ctx, sched.ID, dueAt, false); err != nil {
+			if err := s.svc.deps.Aux.SyncScheduleDueIndex(ctx, sched.ID, dueAt, false); err != nil {
 				return woken, translateError(err)
 			}
 		}
-		if err := s.deps.Aux.ClearScheduleBufferedWait(ctx, sched.ID); err != nil {
+		if err := s.svc.deps.Aux.ClearScheduleBufferedWait(ctx, sched.ID); err != nil {
 			return woken, translateError(err)
 		}
 		if dueAt != nil {
