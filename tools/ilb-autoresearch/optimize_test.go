@@ -407,15 +407,28 @@ func TestRunOptimizeSkipsEarlyRevertedBenchmarksWritesOutputFirstAndUsesEffectiv
 			t.Fatalf("symlink failed: %v", err)
 		}
 		target := filepath.Join(realDir, "same.json")
+		nestedTarget := filepath.Join(realDir, "missing", "nested", "same.json")
+		danglingOut := filepath.Join(dir, "dangling-out.json")
+		if err := os.Symlink(target, danglingOut); err != nil {
+			t.Fatalf("dangling symlink failed: %v", err)
+		}
+		danglingNestedOut := filepath.Join(dir, "dangling-nested-out.json")
+		if err := os.Symlink(filepath.Join("link", "missing", "nested", "same.json"), danglingNestedOut); err != nil {
+			t.Fatalf("dangling nested symlink failed: %v", err)
+		}
 
 		cases := []struct {
-			name   string
-			output string
-			ledger string
+			name      string
+			output    string
+			ledger    string
+			checkPath string
 		}{
-			{name: "exact", output: target, ledger: target},
-			{name: "unclean", output: target, ledger: filepath.Join(realDir, "sub", "..", "same.json")},
-			{name: "symlink_dir", output: target, ledger: filepath.Join(linkDir, "same.json")},
+			{name: "exact", output: target, ledger: target, checkPath: target},
+			{name: "unclean", output: target, ledger: filepath.Join(realDir, "sub", "..", "same.json"), checkPath: target},
+			{name: "symlink_dir", output: target, ledger: filepath.Join(linkDir, "same.json"), checkPath: target},
+			{name: "symlink_ancestor_missing_nested_dirs", output: nestedTarget, ledger: filepath.Join(linkDir, "missing", "nested", "same.json"), checkPath: nestedTarget},
+			{name: "dangling_output_symlink", output: danglingOut, ledger: target, checkPath: target},
+			{name: "dangling_relative_symlink_via_symlinked_ancestor", output: danglingNestedOut, ledger: nestedTarget, checkPath: nestedTarget},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -441,8 +454,8 @@ func TestRunOptimizeSkipsEarlyRevertedBenchmarksWritesOutputFirstAndUsesEffectiv
 				if benchCalls != 0 {
 					t.Fatalf("expected fail-fast before benchmarking, got %d runBench calls", benchCalls)
 				}
-				if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
-					t.Fatalf("expected no file to be written at %s, stat err=%v", target, statErr)
+				if _, statErr := os.Stat(tc.checkPath); !os.IsNotExist(statErr) {
+					t.Fatalf("expected no file to be written at %s, stat err=%v", tc.checkPath, statErr)
 				}
 			})
 		}

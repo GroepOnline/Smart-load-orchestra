@@ -10,8 +10,10 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
 
-// BenchmarkMetric holds structured in-process Go benchmark measurements.
+// BenchmarkMetric holds structured Go benchmark measurements across one or more planes.
 type BenchmarkMetric struct {
+	Plane       string `json:"plane,omitempty"`
+	Package     string `json:"package,omitempty"`
 	Name        string `json:"name"`
 	Iterations  int    `json:"iterations"`
 	NsPerOp     int64  `json:"ns_per_op"`
