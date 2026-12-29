@@ -16,21 +16,21 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
 )
 
-func (s *Service) validateLiveAttemptLease(att Attempt, sysID string, fence int64) error {
+func (s *credentialService) validateLiveAttemptLease(att Attempt, sysID string, fence int64) error {
 	if err := validateAttemptHolderFence(att, sysID, &fence); err != nil {
 		return err
 	}
 	if att.State != domain.AttemptClaimed && att.State != domain.AttemptRunning {
 		return translateLeaseErr(redisstore.ErrAttemptState)
 	}
-	if att.LeaseExpiresAtMs <= s.deps.Store.NowMs() {
+	if att.LeaseExpiresAtMs <= s.svc.deps.Store.NowMs() {
 		return translateLeaseErr(redisstore.ErrNoLease)
 	}
 	return nil
 }
 
-func (s *Service) loadEntityJSON(ctx context.Context, kind domain.EntityKind, id string, out any) error {
-	raw, _, err := s.deps.Entities.Load(ctx, kind, id)
+func (s *credentialService) loadEntityJSON(ctx context.Context, kind domain.EntityKind, id string, out any) error {
+	raw, _, err := s.svc.deps.Entities.Load(ctx, kind, id)
 	if errors.Is(err, redisstore.ErrNotFound) {
 		return fmt.Errorf("%w: %s %q", ErrNotFound, kind, id)
 	}
@@ -56,30 +56,30 @@ func translateCredentialErr(err error) error {
 	}
 }
 
-func (s *Service) resolveCredentialPolicy(ctx context.Context, att Attempt) (domain.Job, domain.SecretRef, error) {
+func (s *credentialService) resolveCredentialPolicy(ctx context.Context, att Attempt) (domain.Job, domain.SecretRef, error) {
 	var job domain.Job
-	if err := s.loadEntityJSON(ctx, domain.KindJob, att.JobID, &job); err != nil {
+	if err := s.svc.loadEntityJSON(ctx, domain.KindJob, att.JobID, &job); err != nil {
 		return domain.Job{}, domain.SecretRef{}, err
 	}
 	if job.Impact == nil || strings.TrimSpace(job.Impact.Repo) == "" {
 		return domain.Job{}, domain.SecretRef{}, fmt.Errorf("%w: job %q has no repository impact", ErrUnprocessable, att.JobID)
 	}
 	var src domain.Source
-	if err := s.loadEntityJSON(ctx, domain.KindSource, job.SourceID, &src); err != nil {
+	if err := s.svc.loadEntityJSON(ctx, domain.KindSource, job.SourceID, &src); err != nil {
 		return domain.Job{}, domain.SecretRef{}, err
 	}
 	if strings.TrimSpace(src.SecretRef) == "" {
 		return domain.Job{}, domain.SecretRef{}, fmt.Errorf("%w: source %q has no secret_ref", ErrUnprocessable, job.SourceID)
 	}
 	var profile domain.ExecutionProfile
-	if err := s.loadEntityJSON(ctx, domain.KindExecutionProfile, job.ProfileID, &profile); err != nil {
+	if err := s.svc.loadEntityJSON(ctx, domain.KindExecutionProfile, job.ProfileID, &profile); err != nil {
 		return domain.Job{}, domain.SecretRef{}, err
 	}
 	if !slices.Contains(profile.AllowedSecretRefs, src.SecretRef) {
 		return domain.Job{}, domain.SecretRef{}, fmt.Errorf("%w: secret_ref %q is not allowed by execution profile %q", ErrForbidden, src.SecretRef, job.ProfileID)
 	}
 	var secretRef domain.SecretRef
-	if err := s.loadEntityJSON(ctx, domain.KindSecretRef, src.SecretRef, &secretRef); err != nil {
+	if err := s.svc.loadEntityJSON(ctx, domain.KindSecretRef, src.SecretRef, &secretRef); err != nil {
 		return domain.Job{}, domain.SecretRef{}, err
 	}
 	return job, secretRef, nil
@@ -96,14 +96,14 @@ type credentialIdemReceipt struct {
 	HandleID  string    `json:"handle_id,omitempty"`
 }
 
-func (s *Service) resolveReplayedToken(ctx context.Context, attemptID string, receipt credentialIdemReceipt) (string, error) {
+func (s *credentialService) resolveReplayedToken(ctx context.Context, attemptID string, receipt credentialIdemReceipt) (string, error) {
 	handleID := strings.TrimSpace(receipt.HandleID)
 	if handleID == "" {
 		if tok := strings.TrimSpace(receipt.Token); tok != "" {
 			return tok, nil
 		}
 	}
-	loader, ok := s.deps.Credentials.(CredentialHandleLoader)
+	loader, ok := s.svc.deps.Credentials.(CredentialHandleLoader)
 	if !ok {
 		return "", ErrConflict
 	}
@@ -120,12 +120,12 @@ func (s *Service) resolveReplayedToken(ctx context.Context, attemptID string, re
 	return tok, nil
 }
 
-func (s *Service) replayIssuedCredential(ctx context.Context, attemptID string, rec redisstore.IdempotencyRecord) (IssuedCredential, int, []byte, error) {
+func (s *credentialService) replayIssuedCredential(ctx context.Context, attemptID string, rec redisstore.IdempotencyRecord) (IssuedCredential, int, []byte, error) {
 	var receipt credentialIdemReceipt
 	if err := json.Unmarshal(rec.Body, &receipt); err != nil || receipt.SecretRef == "" || receipt.ExpiresAt.IsZero() {
 		return IssuedCredential{}, 0, nil, ErrConflict
 	}
-	token, err := s.resolveReplayedToken(ctx, attemptID, receipt)
+	token, err := s.svc.resolveReplayedToken(ctx, attemptID, receipt)
 	if err != nil {
 		return IssuedCredential{}, 0, nil, err
 	}
@@ -142,45 +142,45 @@ func (s *Service) replayIssuedCredential(ctx context.Context, attemptID string, 
 	return replayed, rec.StatusCode, body, nil
 }
 
-func (s *Service) persistCredentialIdemReceipt(ctx context.Context, m attemptMutation, issued IssuedCredential, leaseTTL time.Duration) error {
+func (s *credentialService) persistCredentialIdemReceipt(ctx context.Context, m attemptMutation, issued IssuedCredential, leaseTTL time.Duration) error {
 	receiptBody, err := json.Marshal(credentialIdemReceipt{
 		SecretRef: issued.SecretRef,
 		ExpiresAt: issued.ExpiresAt,
 		HandleID:  strings.TrimSpace(issued.HandleID),
 	})
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return err
 	}
-	idemTTL := max(min(leaseTTL, s.cfg.IdempotencyTTL), time.Millisecond)
-	if err := s.commitIdemWithTTL(ctx, m.scope, m.key, m.raw, http.StatusOK, receiptBody, idemTTL); err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+	idemTTL := max(min(leaseTTL, s.svc.cfg.IdempotencyTTL), time.Millisecond)
+	if err := s.svc.commitIdemWithTTL(ctx, m.scope, m.key, m.raw, http.StatusOK, receiptBody, idemTTL); err != nil {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return err
 	}
 	return nil
 }
 
-func (s *Service) compensateIssuedCredential(ctx context.Context, att Attempt, handleID, reason string) {
-	timeout := s.cfg.AcceptLeaseTTL
-	if s.cfg.WritePin.Timeout > 0 && s.cfg.WritePin.Timeout < timeout {
-		timeout = s.cfg.WritePin.Timeout
+func (s *credentialService) compensateIssuedCredential(ctx context.Context, att Attempt, handleID, reason string) {
+	timeout := s.svc.cfg.AcceptLeaseTTL
+	if s.svc.cfg.WritePin.Timeout > 0 && s.svc.cfg.WritePin.Timeout < timeout {
+		timeout = s.svc.cfg.WritePin.Timeout
 	}
 	revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	trimmedHandle := strings.TrimSpace(handleID)
 	if trimmedHandle != "" {
-		if handleRevoker, ok := s.deps.Credentials.(CredentialHandleRevoker); ok {
-			s.revokeAttemptHandle(revokeCtx, att, handleRevoker, trimmedHandle, reason)
+		if handleRevoker, ok := s.svc.deps.Credentials.(CredentialHandleRevoker); ok {
+			s.svc.revokeAttemptHandle(revokeCtx, att, handleRevoker, trimmedHandle, reason)
 			return
 		}
 	}
-	s.revokeAttemptCredentials(revokeCtx, att, reason)
+	s.svc.revokeAttemptCredentials(revokeCtx, att, reason)
 }
 
-func (s *Service) revokeAttemptHandle(ctx context.Context, att Attempt, revoker CredentialHandleRevoker, handleID, reason string) {
+func (s *credentialService) revokeAttemptHandle(ctx context.Context, att Attempt, revoker CredentialHandleRevoker, handleID, reason string) {
 	if err := revoker.RevokeAttemptHandle(ctx, att.ID, handleID); err != nil {
-		s.credRevokeErrors.Add(1)
-		s.cfg.Logger.WarnContext(ctx, "attempt credential handle revocation failed",
+		s.revoke.errors.Add(1)
+		s.svc.cfg.Logger.WarnContext(ctx, "attempt credential handle revocation failed",
 			"attempt_id", att.ID,
 			"job_id", att.JobID,
 			"system_id", att.SystemID,
@@ -189,7 +189,7 @@ func (s *Service) revokeAttemptHandle(ctx context.Context, att Attempt, revoker 
 			"outcome", string(RevocationFailed),
 			"error", err,
 		)
-		s.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revocation_failed", map[string]any{
+		s.svc.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revocation_failed", map[string]any{
 			"attempt_id": att.ID,
 			"job_id":     att.JobID,
 			"system_id":  att.SystemID,
@@ -199,8 +199,8 @@ func (s *Service) revokeAttemptHandle(ctx context.Context, att Attempt, revoker 
 		})
 		return
 	}
-	s.credRevokeOK.Add(1)
-	s.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revoked", map[string]any{
+	s.revoke.ok.Add(1)
+	s.svc.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revoked", map[string]any{
 		"attempt_id": att.ID,
 		"job_id":     att.JobID,
 		"system_id":  att.SystemID,
@@ -213,31 +213,31 @@ func (s *Service) revokeAttemptHandle(ctx context.Context, att Attempt, revoker 
 // IssueAttemptCredentials validates the live attempt lease, enforces
 // ExecutionProfile.AllowedSecretRefs and SecretRef.AllowedBindings, mints a
 // single-repository lease-bounded ephemeral token, and emits an audit event.
-func (s *Service) IssueAttemptCredentials(ctx context.Context, sysID, attemptID string, fence int64, idemKey string, rawBody []byte) (IssuedCredential, int, []byte, error) {
-	if s.deps.Credentials == nil {
+func (s *credentialService) IssueAttemptCredentials(ctx context.Context, sysID, attemptID string, fence int64, idemKey string, rawBody []byte) (IssuedCredential, int, []byte, error) {
+	if s.svc.deps.Credentials == nil {
 		return IssuedCredential{}, 0, nil, ErrNotImplemented
 	}
 	m := attemptMutation{scope: "creds/" + attemptID, key: idemKey, raw: rawBody}
-	rec, err := s.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
+	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
 	if err != nil {
 		return IssuedCredential{}, rec.StatusCode, rec.Body, err
 	}
-	if err := s.validateLiveAttemptLease(m.before, sysID, fence); err != nil {
+	if err := s.svc.validateLiveAttemptLease(m.before, sysID, fence); err != nil {
 		if rec.Outcome != redisstore.IdemReplay {
-			s.abortIdem(ctx, m.scope, m.key, m.raw)
+			s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		}
 		return IssuedCredential{}, 0, nil, err
 	}
 	if rec.Outcome == redisstore.IdemReplay {
-		return s.replayIssuedCredential(ctx, attemptID, rec)
+		return s.svc.replayIssuedCredential(ctx, attemptID, rec)
 	}
-	job, secretRef, err := s.resolveCredentialPolicy(ctx, m.before)
+	job, secretRef, err := s.svc.resolveCredentialPolicy(ctx, m.before)
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return IssuedCredential{}, 0, nil, err
 	}
-	leaseTTL := min(time.Duration(m.before.LeaseExpiresAtMs-s.deps.Store.NowMs())*time.Millisecond, s.cfg.RunningLeaseTTL)
-	issued, err := s.deps.Credentials.IssueAttemptToken(ctx, CredentialRequest{
+	leaseTTL := min(time.Duration(m.before.LeaseExpiresAtMs-s.svc.deps.Store.NowMs())*time.Millisecond, s.svc.cfg.RunningLeaseTTL)
+	issued, err := s.svc.deps.Credentials.IssueAttemptToken(ctx, CredentialRequest{
 		AttemptID:  attemptID,
 		JobID:      job.ID,
 		TenantID:   job.TenantID,
@@ -248,20 +248,20 @@ func (s *Service) IssueAttemptCredentials(ctx context.Context, sysID, attemptID 
 		LeaseTTL:   leaseTTL,
 	})
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return IssuedCredential{}, 0, nil, translateCredentialErr(err)
 	}
 	body, err := json.Marshal(issued)
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
-		s.compensateIssuedCredential(ctx, m.before, issued.HandleID, "credential_marshal_failed")
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.compensateIssuedCredential(ctx, m.before, issued.HandleID, "credential_marshal_failed")
 		return IssuedCredential{}, 0, nil, err
 	}
-	if err := s.persistCredentialIdemReceipt(ctx, m, issued, leaseTTL); err != nil {
-		s.compensateIssuedCredential(ctx, m.before, issued.HandleID, "credential_receipt_persist_failed")
+	if err := s.svc.persistCredentialIdemReceipt(ctx, m, issued, leaseTTL); err != nil {
+		s.svc.compensateIssuedCredential(ctx, m.before, issued.HandleID, "credential_receipt_persist_failed")
 		return IssuedCredential{}, 0, nil, err
 	}
-	s.emitCredentialAuditEvent(ctx, m.before, "attempt.credentials.issued", map[string]any{
+	s.svc.emitCredentialAuditEvent(ctx, m.before, "attempt.credentials.issued", map[string]any{
 		"attempt_id": attemptID,
 		"job_id":     job.ID,
 		"source_id":  job.SourceID,
@@ -274,21 +274,21 @@ func (s *Service) IssueAttemptCredentials(ctx context.Context, sysID, attemptID 
 
 // PresignArtifact validates the live attempt lease and generates an STS-scoped
 // presigned GET or PUT URL bound to the attempt job's tenant and trust tier.
-func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, fence int64, artifactPath, method, idemKey string, rawBody []byte) (PresignedArtifact, int, []byte, error) {
-	if s.deps.Presigner == nil {
+func (s *credentialService) PresignArtifact(ctx context.Context, sysID, attemptID string, fence int64, artifactPath, method, idemKey string, rawBody []byte) (PresignedArtifact, int, []byte, error) {
+	if s.svc.deps.Presigner == nil {
 		return PresignedArtifact{}, 0, nil, ErrNotImplemented
 	}
 	if strings.TrimSpace(artifactPath) == "" || (method != http.MethodGet && method != http.MethodPut) {
 		return PresignedArtifact{}, 0, nil, fmt.Errorf("%w: artifact_path and GET/PUT method are required", ErrUnprocessable)
 	}
 	m := attemptMutation{scope: "presign/" + attemptID, key: idemKey, raw: rawBody}
-	rec, err := s.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
+	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
 	if err != nil {
 		return PresignedArtifact{}, rec.StatusCode, rec.Body, err
 	}
-	if err := s.validateLiveAttemptLease(m.before, sysID, fence); err != nil {
+	if err := s.svc.validateLiveAttemptLease(m.before, sysID, fence); err != nil {
 		if rec.Outcome != redisstore.IdemReplay {
-			s.abortIdem(ctx, m.scope, m.key, m.raw)
+			s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		}
 		return PresignedArtifact{}, 0, nil, err
 	}
@@ -296,11 +296,11 @@ func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, 
 		return replayPresignedArtifact(rec)
 	}
 	var job domain.Job
-	if err := s.loadEntityJSON(ctx, domain.KindJob, m.before.JobID, &job); err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+	if err := s.svc.loadEntityJSON(ctx, domain.KindJob, m.before.JobID, &job); err != nil {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return PresignedArtifact{}, 0, nil, err
 	}
-	presigned, err := s.deps.Presigner.PresignArtifact(ctx, ArtifactPresignRequest{
+	presigned, err := s.svc.deps.Presigner.PresignArtifact(ctx, ArtifactPresignRequest{
 		AttemptID:    attemptID,
 		JobID:        job.ID,
 		TenantID:     job.TenantID,
@@ -309,14 +309,14 @@ func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, 
 		Method:       method,
 	})
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return PresignedArtifact{}, 0, nil, translatePresignErr(err)
 	}
-	if err := s.recordAttemptArtifactIfPut(ctx, method, m.poolID, attemptID, artifactPath, presigned.StorageKey, job); err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+	if err := s.svc.recordAttemptArtifactIfPut(ctx, method, m.poolID, attemptID, artifactPath, presigned.StorageKey, job); err != nil {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return PresignedArtifact{}, 0, nil, err
 	}
-	return s.commitPresignedArtifact(ctx, m, presigned)
+	return s.svc.commitPresignedArtifact(ctx, m, presigned)
 }
 
 func replayPresignedArtifact(rec redisstore.IdempotencyRecord) (PresignedArtifact, int, []byte, error) {
@@ -334,20 +334,20 @@ func translatePresignErr(err error) error {
 	return err
 }
 
-func (s *Service) commitPresignedArtifact(ctx context.Context, m attemptMutation, presigned PresignedArtifact) (PresignedArtifact, int, []byte, error) {
+func (s *credentialService) commitPresignedArtifact(ctx context.Context, m attemptMutation, presigned PresignedArtifact) (PresignedArtifact, int, []byte, error) {
 	body, err := json.Marshal(presigned)
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return PresignedArtifact{}, 0, nil, err
 	}
-	if err := s.commitIdem(ctx, m.scope, m.key, m.raw, http.StatusOK, body); err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+	if err := s.svc.commitIdem(ctx, m.scope, m.key, m.raw, http.StatusOK, body); err != nil {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return PresignedArtifact{}, 0, nil, err
 	}
 	return presigned, http.StatusOK, body, nil
 }
 
-func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID, attemptID, artifactPath, storageKey string, job domain.Job) error {
+func (s *credentialService) recordAttemptArtifactIfPut(ctx context.Context, method, poolID, attemptID, artifactPath, storageKey string, job domain.Job) error {
 	if method != http.MethodPut {
 		return nil
 	}
@@ -355,7 +355,7 @@ func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID
 	if err != nil {
 		return fmt.Errorf("nodeapi: artifact index key: %w", err)
 	}
-	c, err := s.cmd(ctx, artKey)
+	c, err := s.svc.cmd(ctx, artKey)
 	if err != nil {
 		return fmt.Errorf("nodeapi: artifact index slot: %w", err)
 	}
@@ -365,7 +365,7 @@ func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID
 		JobID:        job.ID,
 		TenantID:     job.TenantID,
 		TrustTier:    job.TrustTier,
-		RecordedAt:   s.deps.Clock.Now().UTC(),
+		RecordedAt:   s.svc.deps.Clock.Now().UTC(),
 	})
 	if err != nil {
 		return fmt.Errorf("nodeapi: encode artifact index record: %w", err)
@@ -373,7 +373,7 @@ func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID
 	if err := c.HSet(ctx, artKey, artifactPath, string(raw)).Err(); err != nil {
 		return fmt.Errorf("nodeapi: write artifact index: %w", err)
 	}
-	if err := c.PExpire(ctx, artKey, s.cfg.LogRetentionTTL).Err(); err != nil {
+	if err := c.PExpire(ctx, artKey, s.svc.cfg.LogRetentionTTL).Err(); err != nil {
 		return fmt.Errorf("nodeapi: expire artifact index: %w", err)
 	}
 	return nil
@@ -384,18 +384,18 @@ func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID
 // counted in telemetry, and recorded as audit events without ever blocking
 // attempt completion or lease failover. When no tokens were issued for the
 // attempt, no false-positive revocation event is emitted.
-func (s *Service) revokeAttemptCredentials(ctx context.Context, att Attempt, reason string) {
-	if s.deps.Credentials == nil {
+func (s *credentialService) revokeAttemptCredentials(ctx context.Context, att Attempt, reason string) {
+	if s.svc.deps.Credentials == nil {
 		return
 	}
 	var (
 		outcome RevocationOutcome
 		err     error
 	)
-	if reporter, ok := s.deps.Credentials.(CredentialRevocationReporter); ok {
+	if reporter, ok := s.svc.deps.Credentials.(CredentialRevocationReporter); ok {
 		outcome, err = reporter.RevokeAttemptTokenWithOutcome(ctx, att.ID)
 	} else {
-		err = s.deps.Credentials.RevokeAttemptToken(ctx, att.ID)
+		err = s.svc.deps.Credentials.RevokeAttemptToken(ctx, att.ID)
 		if err != nil {
 			outcome = RevocationFailed
 		} else {
@@ -409,8 +409,8 @@ func (s *Service) revokeAttemptCredentials(ctx context.Context, att Attempt, rea
 		if outcome == "" {
 			outcome = RevocationFailed
 		}
-		s.credRevokeErrors.Add(1)
-		s.cfg.Logger.WarnContext(ctx, "attempt credential revocation failed",
+		s.revoke.errors.Add(1)
+		s.svc.cfg.Logger.WarnContext(ctx, "attempt credential revocation failed",
 			"attempt_id", att.ID,
 			"job_id", att.JobID,
 			"system_id", att.SystemID,
@@ -418,7 +418,7 @@ func (s *Service) revokeAttemptCredentials(ctx context.Context, att Attempt, rea
 			"outcome", string(outcome),
 			"error", err,
 		)
-		s.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revocation_failed", map[string]any{
+		s.svc.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revocation_failed", map[string]any{
 			"attempt_id": att.ID,
 			"job_id":     att.JobID,
 			"system_id":  att.SystemID,
@@ -427,8 +427,8 @@ func (s *Service) revokeAttemptCredentials(ctx context.Context, att Attempt, rea
 		})
 		return
 	}
-	s.credRevokeOK.Add(1)
-	s.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revoked", map[string]any{
+	s.revoke.ok.Add(1)
+	s.svc.emitCredentialAuditEvent(ctx, att, "attempt.credentials.revoked", map[string]any{
 		"attempt_id": att.ID,
 		"job_id":     att.JobID,
 		"system_id":  att.SystemID,
@@ -437,13 +437,13 @@ func (s *Service) revokeAttemptCredentials(ctx context.Context, att Attempt, rea
 	})
 }
 
-func (s *Service) emitCredentialAuditEvent(ctx context.Context, att Attempt, eventType string, data map[string]any) {
-	id, err := s.deps.IDs.NewEntityID(domain.KindEvent)
+func (s *credentialService) emitCredentialAuditEvent(ctx context.Context, att Attempt, eventType string, data map[string]any) {
+	id, err := s.svc.deps.IDs.NewEntityID(domain.KindEvent)
 	if err != nil {
-		s.cfg.Logger.WarnContext(ctx, "credential audit event id failed", "attempt_id", att.ID, "event_type", eventType, "error", err)
+		s.svc.cfg.Logger.WarnContext(ctx, "credential audit event id failed", "attempt_id", att.ID, "event_type", eventType, "error", err)
 		return
 	}
-	now := s.deps.Clock.Now().UTC()
+	now := s.svc.deps.Clock.Now().UTC()
 	var fromSys *string
 	if att.SystemID != "" {
 		sys := att.SystemID
@@ -456,11 +456,11 @@ func (s *Service) emitCredentialAuditEvent(ctx context.Context, att Attempt, eve
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		Type:          eventType,
-		Shard:         s.shardFor(att.ID),
+		Shard:         s.svc.shardFor(att.ID),
 		FromSystemID:  fromSys,
 		Data:          data,
 	}
-	if err := s.deps.Outbox.Append(ctx, ev); err != nil {
-		s.cfg.Logger.WarnContext(ctx, "credential audit event append failed", "attempt_id", att.ID, "event_type", eventType, "error", err)
+	if err := s.svc.deps.Outbox.Append(ctx, ev); err != nil {
+		s.svc.cfg.Logger.WarnContext(ctx, "credential audit event append failed", "attempt_id", att.ID, "event_type", eventType, "error", err)
 	}
 }

@@ -353,3 +353,46 @@ func TestBuildSpoorEventIngestUsesOutboxAndIgnoresJobCancellationAttempts(t *tes
 		t.Fatalf("expected 1 enqueued spoor.device.new event, got %+v", outbox.events)
 	}
 }
+
+func TestControlPlaneWebhookConfigFlatJSONSchema(t *testing.T) {
+	cfgPath := filepath.Join("..", "..", "configs", "control-plane.json")
+	cfg, err := loadControlPlaneFile(cfgPath)
+	if err != nil {
+		t.Fatalf("loadControlPlaneFile: %v", err)
+	}
+	encoded, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(encoded, &doc); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	for _, key := range []string{
+		"webhook_delivery_timeout_ms",
+		"webhook_max_delivery_attempts",
+		"webhook_retry_initial_backoff_ms",
+		"webhook_retry_max_backoff_ms",
+		"webhook_retry_max_retry_after_ms",
+		"webhook_secret_binding",
+	} {
+		if _, ok := doc[key]; !ok {
+			t.Fatalf("expected top-level JSON key %q after marshaling controlPlaneFile", key)
+		}
+	}
+	if _, nested := doc["controlPlaneWebhookConfig"]; nested {
+		t.Fatal("embedded controlPlaneWebhookConfig must remain flat in JSON")
+	}
+
+	roundTripPath := filepath.Join(t.TempDir(), "roundtrip.json")
+	if err := os.WriteFile(roundTripPath, encoded, 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	reloaded, err := loadControlPlaneFile(roundTripPath)
+	if err != nil {
+		t.Fatalf("loadControlPlaneFile round-trip: %v", err)
+	}
+	if reloaded.controlPlaneWebhookConfig != cfg.controlPlaneWebhookConfig {
+		t.Fatalf("round-trip webhook config = %+v, want %+v", reloaded.controlPlaneWebhookConfig, cfg.controlPlaneWebhookConfig)
+	}
+}

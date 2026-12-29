@@ -9,9 +9,9 @@ import (
 
 const defaultMaxWorkflowSteps = 32
 
-func (s *Service) maxWorkflowSteps() int {
-	if s.cfg.MaxWorkflowSteps > 0 {
-		return s.cfg.MaxWorkflowSteps
+func (s *scheduleService) maxWorkflowSteps() int {
+	if s.svc.cfg.MaxWorkflowSteps > 0 {
+		return s.svc.cfg.MaxWorkflowSteps
 	}
 	return defaultMaxWorkflowSteps
 }
@@ -59,24 +59,24 @@ func collectTemplateSourceIDs(jobTpl domain.ScheduleJobTemplate, wf *domain.Work
 	return dst
 }
 
-func (s *Service) prefetchScheduleSources(ctx context.Context, sched domain.Schedule) (*scheduleTickPrefetch, error) {
+func (s *scheduleService) prefetchScheduleSources(ctx context.Context, sched domain.Schedule) (*scheduleTickPrefetch, error) {
 	sourceIDs := collectTemplateSourceIDs(sched.JobTemplate, sched.WorkflowTemplate, nil, make(map[string]struct{}))
 	if len(sourceIDs) == 0 {
 		return &scheduleTickPrefetch{sources: map[string]prefetchedSource{}}, nil
 	}
 	if len(sourceIDs) == 1 {
-		return s.prefetchSingleScheduleSource(ctx, sourceIDs[0])
+		return s.svc.prefetchSingleScheduleSource(ctx, sourceIDs[0])
 	}
 	prefetch := &scheduleTickPrefetch{
 		sources: make(map[string]prefetchedSource, len(sourceIDs)),
 	}
-	if err := s.populatePrefetchedSources(ctx, sourceIDs, prefetch.sources); err != nil {
+	if err := s.svc.populatePrefetchedSources(ctx, sourceIDs, prefetch.sources); err != nil {
 		return nil, translateError(err)
 	}
 	return prefetch, nil
 }
 
-func (s *Service) enforceTemplateConstraintsWithPrefetch(
+func (s *scheduleService) enforceTemplateConstraintsWithPrefetch(
 	ctx context.Context,
 	jobTpl domain.ScheduleJobTemplate,
 	wf *domain.WorkflowTemplate,
@@ -100,7 +100,7 @@ func (s *Service) enforceTemplateConstraintsWithPrefetch(
 	return s.enforceSourceCronPriorityCapWithPrefetch(ctx, jobTpl.SourceID, jobTpl.Priority, prefetch)
 }
 
-func (s *Service) admitWorkflowOrJob(
+func (s *scheduleService) admitWorkflowOrJob(
 	ctx context.Context,
 	jobTpl domain.ScheduleJobTemplate,
 	wf *domain.WorkflowTemplate,
@@ -109,7 +109,7 @@ func (s *Service) admitWorkflowOrJob(
 ) (*string, []string, error) {
 	if wf == nil {
 		job := buildJobFromTemplate(jobTpl, baseIdemKey, nil)
-		created, _, err := s.CreateJob(ctx, MutateOptions{
+		created, _, err := s.svc.CreateJob(ctx, MutateOptions{
 			IdempotencyKey: baseIdemKey,
 			TenantID:       jobTpl.TenantID,
 			DryRun:         dryRun,
@@ -148,7 +148,7 @@ func (s *Service) admitWorkflowOrJob(
 			DependsOn: deps,
 		})
 	}
-	res, err := s.CreateJobBatch(ctx, MutateOptions{
+	res, err := s.svc.CreateJobBatch(ctx, MutateOptions{
 		IdempotencyKey: baseIdemKey,
 		TenantID:       ordered[0].TenantID,
 		DryRun:         dryRun,

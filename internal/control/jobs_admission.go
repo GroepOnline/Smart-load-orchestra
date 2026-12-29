@@ -14,15 +14,15 @@ import (
 // CreateJob creates and queues a Job using the 2-phase Idempotency-Key saga
 // ({tenant:<tid>} -> {pool:<pid>}:job:<jid>:meta -> {tenant:<tid>}), enforcing
 // PlatformPolicy dispatch_mode, dedupe_policy, TenantQuota, and Budget bounds.
-func (s *Service) CreateJob(ctx context.Context, opts MutateOptions, job domain.Job) (domain.Job, int64, error) {
+func (s *jobAdmissionService) CreateJob(ctx context.Context, opts MutateOptions, job domain.Job) (domain.Job, int64, error) {
 	var zero domain.Job
-	candidateID, err := prepareCreateID(s, domain.KindJob, &job.Envelope)
+	candidateID, err := prepareCreateID(s.svc, domain.KindJob, &job.Envelope)
 	if err != nil {
 		return zero, 0, err
 	}
-	res, err := runIdempotent(ctx, s, opts, "create:job", "", job, candidateID, job.PoolID,
+	res, err := runIdempotent(ctx, s.svc, opts, "create:job", "", job, candidateID, job.PoolID,
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
-			return s.executeCreateJob(ctx, opts, job, assignedID, recovering)
+			return s.svc.executeCreateJob(ctx, opts, job, assignedID, recovering)
 		})
 	if err != nil {
 		return zero, 0, err
@@ -30,9 +30,9 @@ func (s *Service) CreateJob(ctx context.Context, opts MutateOptions, job domain.
 	return res.Value, res.Revision, nil
 }
 
-func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job domain.Job, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
+func (s *jobAdmissionService) executeCreateJob(ctx context.Context, opts MutateOptions, job domain.Job, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
 	var out idemOutcome[domain.Job]
-	now := s.nowUTC()
+	now := s.svc.nowUTC()
 	job.ID = assignedID
 	job.SchemaVersion = domain.SchemaV1
 	job.Revision = 1
@@ -45,15 +45,15 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if err != nil {
 		return out, err
 	}
-	if err := s.validateJobAdmission(ctx, raw, job); err != nil {
+	if err := s.svc.validateJobAdmission(ctx, raw, job); err != nil {
 		return out, err
 	}
 	if !recovering {
-		if err := s.validateJobDependencies(ctx, job); err != nil {
+		if err := s.svc.validateJobDependencies(ctx, job); err != nil {
 			return out, beforeSideEffects(err)
 		}
 	}
-	policy, err := s.admissionPolicy(ctx)
+	policy, err := s.svc.admissionPolicy(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -65,17 +65,17 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 		return out, err
 	}
 	eventID := sagaEventID(opts, "create:job", "")
-	if recovered, ok, err := s.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, job.PoolID, assignedID, recovering, policy, opts.retryOverrideFields); err != nil {
+	if recovered, ok, err := s.svc.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, job.PoolID, assignedID, recovering, policy, opts.retryOverrideFields); err != nil {
 		return out, err
 	} else if ok {
 		return recovered, nil
 	}
-	return s.completeCreateJobAdmission(ctx, opts, job, raw, now, eventID, policy)
+	return s.svc.completeCreateJobAdmission(ctx, opts, job, raw, now, eventID, policy)
 }
 
-func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOptions, job domain.Job, raw json.RawMessage, now time.Time, eventID string, policy domain.PlatformPolicy) (idemOutcome[domain.Job], error) {
+func (s *jobAdmissionService) completeCreateJobAdmission(ctx context.Context, opts MutateOptions, job domain.Job, raw json.RawMessage, now time.Time, eventID string, policy domain.PlatformPolicy) (idemOutcome[domain.Job], error) {
 	var out idemOutcome[domain.Job]
-	maxQueued, maxActive, err := s.jobAdmissionLimits(ctx, job)
+	maxQueued, maxActive, err := s.svc.jobAdmissionLimits(ctx, job)
 	if err != nil {
 		return out, err
 	}
@@ -87,7 +87,7 @@ func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOpt
 	)
 	for attempt := range maxConcurrencyAdmissionAttempts {
 		if !dedupeReady {
-			existing, drop, nextSuperseded, nextDecision, err := s.applyJobDedupe(ctx, opts, job, now, policy.DedupePolicy)
+			existing, drop, nextSuperseded, nextDecision, err := s.svc.applyJobDedupe(ctx, opts, job, now, policy.DedupePolicy)
 			if err != nil {
 				return out, err
 			}
@@ -96,7 +96,7 @@ func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOpt
 			}
 			dedupeSuperseded, impactDecision, dedupeReady = nextSuperseded, nextDecision, true
 		}
-		superseded, err := s.prepareWorkflowConcurrencySuperseded(ctx, job, dedupeSuperseded)
+		superseded, err := s.svc.prepareWorkflowConcurrencySuperseded(ctx, job, dedupeSuperseded)
 		if err != nil {
 			if retryConcurrencyAdmission(err, attempt, maxConcurrencyAdmissionAttempts) {
 				continue
@@ -105,19 +105,19 @@ func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOpt
 		}
 		markWorkflowConcurrencySuperseded(impactDecision, superseded)
 		if opts.DryRun {
-			if err := s.checkJobAdmissionDryRun(ctx, job, superseded, maxQueued, maxActive); err != nil {
+			if err := s.svc.checkJobAdmissionDryRun(ctx, job, superseded, maxQueued, maxActive); err != nil {
 				return out, err
 			}
 			return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
 		}
-		if err := s.persistAdmittedJob(ctx, raw, job, superseded, maxQueued, maxActive); err != nil {
+		if err := s.svc.persistAdmittedJob(ctx, raw, job, superseded, maxQueued, maxActive); err != nil {
 			if retryConcurrencyAdmission(err, attempt, maxConcurrencyAdmissionAttempts) {
 				dedupeReady = false
 				continue
 			}
 			return out, err
 		}
-		if err := s.finalizeAcceptedJob(ctx, eventID, job, policy, impactDecision, opts.retryOverrideFields); err != nil {
+		if err := s.svc.finalizeAcceptedJob(ctx, eventID, job, policy, impactDecision, opts.retryOverrideFields); err != nil {
 			return out, err
 		}
 		return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
@@ -133,8 +133,8 @@ func prepareJobCreateState(job *domain.Job) error {
 	return nil
 }
 
-func (s *Service) validateJobAdmission(ctx context.Context, raw json.RawMessage, job domain.Job) error {
-	if err := s.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
+func (s *jobAdmissionService) validateJobAdmission(ctx context.Context, raw json.RawMessage, job domain.Job) error {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
 		return err
 	}
 	if jobConcurrencyEvidence(job.Impact) != nil && (job.Impact == nil || job.Impact.RepositoryID <= 0) {
@@ -187,8 +187,8 @@ func validateCDFreshness(job domain.Job) error {
 	return nil
 }
 
-func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID string, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, retryOverrideFields []string) error {
-	if err := s.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
+func (s *jobAdmissionService) finalizeAcceptedJob(ctx context.Context, eventID string, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, retryOverrideFields []string) error {
+	if err := s.svc.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
 		return err
 	}
 	eventData := map[string]any{
@@ -204,23 +204,23 @@ func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID string, job d
 		copy(fields, retryOverrideFields)
 		eventData["override_fields"] = fields
 	}
-	if err := s.emitEventWithID(ctx, eventID, "job.queued", job.ID, nil, nil, eventData); err != nil {
+	if err := s.svc.emitEventWithID(ctx, eventID, "job.queued", job.ID, nil, nil, eventData); err != nil {
 		return err
 	}
 	if workflowConcurrencyNonterminal(job.State) {
-		depsSatisfied, err := s.jobDependenciesSatisfied(ctx, job)
+		depsSatisfied, err := s.svc.jobDependenciesSatisfied(ctx, job)
 		if err != nil || !depsSatisfied {
 			return err
 		}
-		allowed, err := s.workflowConcurrencyDispatchAllowed(ctx, job)
+		allowed, err := s.svc.workflowConcurrencyDispatchAllowed(ctx, job)
 		if err != nil || !allowed {
 			return err
 		}
-		if err := s.dispatchAcceptedJob(ctx, job, policy, impactDecision); err != nil {
+		if err := s.svc.dispatchAcceptedJob(ctx, job, policy, impactDecision); err != nil {
 			return err
 		}
-		if len(job.DependsOn) > 0 && s.dispatchAllowedByPolicy(job, policy) {
-			if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
+		if len(job.DependsOn) > 0 && s.svc.dispatchAllowedByPolicy(job, policy) {
+			if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
 				return translateError(err)
 			}
 		}
@@ -229,64 +229,64 @@ func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID string, job d
 	return nil
 }
 
-func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
-	mutations, err := jobSupersedeMutations(superseded, s.nowUTC())
+func (s *jobAdmissionService) persistAdmittedJob(ctx context.Context, raw json.RawMessage, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
+	mutations, err := jobSupersedeMutations(superseded, s.svc.nowUTC())
 	if err != nil {
 		return err
 	}
-	if err := s.deps.Aux.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), maxQueued, maxActive, mutations); err != nil {
+	if err := s.svc.deps.Aux.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), maxQueued, maxActive, mutations); err != nil {
 		return translateError(err)
 	}
-	if err := s.registerJobDependencies(ctx, job); err != nil {
+	if err := s.svc.registerJobDependencies(ctx, job); err != nil {
 		return err
 	}
-	s.activateSupersededJobCancellations(ctx, superseded)
-	if err := s.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, job.ID); err != nil {
+	s.svc.activateSupersededJobCancellations(ctx, superseded)
+	if err := s.svc.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, job.ID); err != nil {
 		return translateError(err)
 	}
-	return s.emitSupersededJobEvents(ctx, superseded)
+	return s.svc.emitSupersededJobEvents(ctx, superseded)
 }
 
-func (s *Service) recoverCreatedJobOutcomeWithOverrides(ctx context.Context, eventID, poolID, jobID string, recovering bool, policy domain.PlatformPolicy, retryOverrideFields []string) (idemOutcome[domain.Job], bool, error) {
-	recovered, ok, err := s.recoverCreatedJob(ctx, poolID, jobID, recovering)
+func (s *jobAdmissionService) recoverCreatedJobOutcomeWithOverrides(ctx context.Context, eventID, poolID, jobID string, recovering bool, policy domain.PlatformPolicy, retryOverrideFields []string) (idemOutcome[domain.Job], bool, error) {
+	recovered, ok, err := s.svc.recoverCreatedJob(ctx, poolID, jobID, recovering)
 	if err != nil || !ok {
 		return idemOutcome[domain.Job]{}, false, err
 	}
-	if err := s.registerJobDependencies(ctx, recovered); err != nil {
+	if err := s.svc.registerJobDependencies(ctx, recovered); err != nil {
 		return idemOutcome[domain.Job]{}, false, err
 	}
-	impactDecision := newImpactDedupeDecision(recovered, s.nowUTC(), policy.DedupePolicy)
+	impactDecision := newImpactDedupeDecision(recovered, s.svc.nowUTC(), policy.DedupePolicy)
 	if impactDecision != nil && impactDecision.reason == "no_queued_match" {
 		impactDecision.reason = "recovered_without_dedupe_context"
 	}
-	if err := s.finalizeAcceptedJob(ctx, eventID, recovered, policy, impactDecision, retryOverrideFields); err != nil {
+	if err := s.svc.finalizeAcceptedJob(ctx, eventID, recovered, policy, impactDecision, retryOverrideFields); err != nil {
 		return idemOutcome[domain.Job]{}, false, err
 	}
 	return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, true, nil
 }
 
 // Defaults can queue jobs, but only a configured policy supplies a dispatch TTL.
-func (s *Service) admissionPolicy(ctx context.Context) (domain.PlatformPolicy, error) {
-	pol, _, err := s.loadActivePolicy(ctx)
+func (s *jobAdmissionService) admissionPolicy(ctx context.Context) (domain.PlatformPolicy, error) {
+	pol, _, err := s.svc.loadActivePolicy(ctx)
 	if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
-		return domain.PlatformPolicy{DispatchMode: s.cfg.DefaultDispatchMode, DedupePolicy: s.cfg.DefaultDedupePolicy}, nil
+		return domain.PlatformPolicy{DispatchMode: s.svc.cfg.DefaultDispatchMode, DedupePolicy: s.svc.cfg.DefaultDedupePolicy}, nil
 	}
 	return pol, err
 }
 
-func (s *Service) recoverCreatedJob(ctx context.Context, poolID, jobID string, recovering bool) (domain.Job, bool, error) {
+func (s *jobAdmissionService) recoverCreatedJob(ctx context.Context, poolID, jobID string, recovering bool) (domain.Job, bool, error) {
 	if !recovering {
 		return domain.Job{}, false, nil
 	}
-	return s.recoverPoolJob(ctx, poolID, jobID)
+	return s.svc.recoverPoolJob(ctx, poolID, jobID)
 }
 
-func (s *Service) recoverPoolJob(ctx context.Context, poolID, jobID string) (domain.Job, bool, error) {
-	has, err := s.deps.Aux.HasPoolJobMeta(ctx, poolID, jobID)
+func (s *jobAdmissionService) recoverPoolJob(ctx context.Context, poolID, jobID string) (domain.Job, bool, error) {
+	has, err := s.svc.deps.Aux.HasPoolJobMeta(ctx, poolID, jobID)
 	if err != nil {
 		return domain.Job{}, false, translateError(err)
 	}
-	recovered, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, jobID)
+	recovered, _, err := getEntity[domain.Job](ctx, s.svc, domain.KindJob, jobID)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
 			return domain.Job{}, false, nil
@@ -297,7 +297,7 @@ func (s *Service) recoverPoolJob(ctx context.Context, poolID, jobID string) (dom
 		return domain.Job{}, false, err
 	}
 	if !has {
-		if err := s.deps.Aux.MarkPoolJobMeta(ctx, poolID, jobID); err != nil {
+		if err := s.svc.deps.Aux.MarkPoolJobMeta(ctx, poolID, jobID); err != nil {
 			return domain.Job{}, false, translateError(err)
 		}
 	}
@@ -315,9 +315,9 @@ func jobAdmissionClass(state domain.JobState) string {
 	}
 }
 
-func (s *Service) jobAdmissionLimits(ctx context.Context, job domain.Job) (maxQueued, maxActive int64, err error) {
+func (s *jobAdmissionService) jobAdmissionLimits(ctx context.Context, job domain.Job) (maxQueued, maxActive int64, err error) {
 	if job.BudgetID != nil {
-		bud, _, err := getEntity[domain.Budget](ctx, s, domain.KindBudget, *job.BudgetID)
+		bud, _, err := getEntity[domain.Budget](ctx, s.svc, domain.KindBudget, *job.BudgetID)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -325,18 +325,18 @@ func (s *Service) jobAdmissionLimits(ctx context.Context, job domain.Job) (maxQu
 			return 0, 0, tooManyRequests(ErrCodeBudgetExceeded, fmt.Sprintf("budget %q exhausted", bud.ID), redisstore.ErrBudgetExceeded)
 		}
 	}
-	quota, found, err := s.findTenantQuota(ctx, job.TenantID)
+	quota, found, err := s.svc.findTenantQuota(ctx, job.TenantID)
 	if err != nil || !found {
 		return 0, 0, err
 	}
 	return quota.MaxQueuedJobs, quota.MaxConcurrentJobs, nil
 }
 
-func (s *Service) checkJobAdmissionDryRun(ctx context.Context, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
-	if err := validatePullRequestAdmissionDryRunBarrier(ctx, s, job); err != nil {
+func (s *jobAdmissionService) checkJobAdmissionDryRun(ctx context.Context, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
+	if err := validatePullRequestAdmissionDryRunBarrier(ctx, s.svc, job); err != nil {
 		return err
 	}
-	queued, running, err := s.countTenantJobs(ctx, job.TenantID)
+	queued, running, err := s.svc.countTenantJobs(ctx, job.TenantID)
 	if err != nil {
 		return err
 	}
@@ -360,8 +360,8 @@ func (s *Service) checkJobAdmissionDryRun(ctx context.Context, job domain.Job, s
 	return nil
 }
 
-func (s *Service) countTenantJobs(ctx context.Context, tenantID string) (queued, running int64, err error) {
-	queued, running, err = s.deps.Aux.LoadTenantJobCounts(ctx, tenantID)
+func (s *jobAdmissionService) countTenantJobs(ctx context.Context, tenantID string) (queued, running int64, err error) {
+	queued, running, err = s.svc.deps.Aux.LoadTenantJobCounts(ctx, tenantID)
 	if err != nil {
 		return 0, 0, translateError(err)
 	}

@@ -38,7 +38,7 @@ func ScheduleBufferedWaitJobKey(jobID string) (string, error) {
 
 // ParkScheduleBufferedWait removes scheduleID from "{tenant:ctl-schedule}:idx:due"
 // and records it in the single-slot buffered-wait index keyed by jobID.
-func (s *EntityStore) ParkScheduleBufferedWait(ctx context.Context, scheduleID, jobID string) error {
+func (s *poolScheduleIndexStore) ParkScheduleBufferedWait(ctx context.Context, scheduleID, jobID string) error {
 	if err := checkID("schedule", scheduleID); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -49,7 +49,7 @@ func (s *EntityStore) ParkScheduleBufferedWait(ctx context.Context, scheduleID, 
 	dueKey := ScheduleDueIndexKey()
 	waitKey := ScheduleBufferedWaitIndexKey()
 	metaKey := ScheduleBufferedWaitMetaKey()
-	c, err := s.pin.Cmdable(ctx, waitKey)
+	c, err := s.store.pin.Cmdable(ctx, waitKey)
 	if err != nil {
 		return err
 	}
@@ -76,13 +76,13 @@ func (s *EntityStore) ParkScheduleBufferedWait(ctx context.Context, scheduleID, 
 
 // ClearScheduleBufferedWait removes scheduleID from the buffered-wait set,
 // metadata hash, and any associated job reverse-index set.
-func (s *EntityStore) ClearScheduleBufferedWait(ctx context.Context, scheduleID string) error {
+func (s *poolScheduleIndexStore) ClearScheduleBufferedWait(ctx context.Context, scheduleID string) error {
 	if err := checkID("schedule", scheduleID); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
 	waitKey := ScheduleBufferedWaitIndexKey()
 	metaKey := ScheduleBufferedWaitMetaKey()
-	c, err := s.pin.Cmdable(ctx, waitKey)
+	c, err := s.store.pin.Cmdable(ctx, waitKey)
 	if err != nil {
 		return err
 	}
@@ -107,7 +107,7 @@ func (s *EntityStore) ClearScheduleBufferedWait(ctx context.Context, scheduleID 
 // WakeSchedulesForJob wakes all BUFFER_ONE schedules parked on jobID, removes
 // them from the buffered-wait index, and re-inserts active waiting schedules
 // into "{tenant:ctl-schedule}:idx:due" at their preserved DueAt score.
-func (s *EntityStore) WakeSchedulesForJob(ctx context.Context, jobID string) (int, error) {
+func (s *poolScheduleIndexStore) WakeSchedulesForJob(ctx context.Context, jobID string) (int, error) {
 	jobKey, err := ScheduleBufferedWaitJobKey(jobID)
 	if err != nil {
 		return 0, err
@@ -115,7 +115,7 @@ func (s *EntityStore) WakeSchedulesForJob(ctx context.Context, jobID string) (in
 	waitKey := ScheduleBufferedWaitIndexKey()
 	metaKey := ScheduleBufferedWaitMetaKey()
 	dueKey := ScheduleDueIndexKey()
-	c, err := s.pin.Cmdable(ctx, jobKey)
+	c, err := s.store.pin.Cmdable(ctx, jobKey)
 	if err != nil {
 		return 0, err
 	}
@@ -131,7 +131,7 @@ func (s *EntityStore) WakeSchedulesForJob(ctx context.Context, jobID string) (in
 	if len(scheduleIDs) == 0 {
 		return 0, nil
 	}
-	loaded, err := s.LoadSchedulesBatch(ctx, scheduleIDs)
+	loaded, err := s.store.LoadSchedulesBatch(ctx, scheduleIDs)
 	if err != nil {
 		return 0, err
 	}
@@ -196,11 +196,11 @@ func scheduleWaitingOnDifferentJob(sched domain.Schedule, wokeJobID string) bool
 
 // ScanBufferedWaitScheduleIDs returns up to limit parked schedule IDs from
 // "{tenant:ctl-schedule}:idx:buffered_wait" in lexicographical cursor order.
-func (s *EntityStore) ScanBufferedWaitScheduleIDs(ctx context.Context, cursor string, limit int) ([]string, string, error) {
+func (s *poolScheduleIndexStore) ScanBufferedWaitScheduleIDs(ctx context.Context, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 		}
 	}
-	return s.scanLexMembers(ctx, ScheduleBufferedWaitIndexKey(), cursor, limit)
+	return s.store.scanLexMembers(ctx, ScheduleBufferedWaitIndexKey(), cursor, limit)
 }

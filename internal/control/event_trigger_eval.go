@@ -67,7 +67,7 @@ func eventTriggerIdempotencyKey(triggerID, eventID string) string {
 // EvaluateEventTriggers matches enabled EventTrigger rules for input, enforces
 // tenant isolation and bounded trigger hop limits, and admits matched jobs or
 // DAG workflows with deterministic per-event idempotency keys.
-func (s *Service) EvaluateEventTriggers(ctx context.Context, input TriggerEventInput) (TriggerEvalResult, error) {
+func (s *eventTriggerService) EvaluateEventTriggers(ctx context.Context, input TriggerEventInput) (TriggerEvalResult, error) {
 	var res TriggerEvalResult
 	if strings.TrimSpace(input.EventID) == "" || !input.Source.Valid() || strings.TrimSpace(input.EventType) == "" {
 		return res, nil
@@ -90,12 +90,12 @@ func (s *Service) EvaluateEventTriggers(ctx context.Context, input TriggerEventI
 			res.SkippedLoop++
 			continue
 		}
-		if err := s.enforceTemplateConstraintsWithPrefetch(ctx, trg.JobTemplate, trg.WorkflowTemplate, nil); err != nil {
+		if err := s.svc.enforceTemplateConstraintsWithPrefetch(ctx, trg.JobTemplate, trg.WorkflowTemplate, nil); err != nil {
 			errs = append(errs, fmt.Errorf("trigger %s constraint failed: %w", trg.ID, err))
 			continue
 		}
 		baseKey := eventTriggerIdempotencyKey(trg.ID, input.EventID)
-		_, jobIDs, err := s.admitWorkflowOrJob(ctx, trg.JobTemplate, trg.WorkflowTemplate, baseKey, false)
+		_, jobIDs, err := s.svc.admitWorkflowOrJob(ctx, trg.JobTemplate, trg.WorkflowTemplate, baseKey, false)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("trigger %s admission failed: %w", trg.ID, err))
 			continue
@@ -108,7 +108,7 @@ func (s *Service) EvaluateEventTriggers(ctx context.Context, input TriggerEventI
 // EvaluateInternalEvent evaluates matching internal_event EventTrigger rules
 // for one outbox domain.Event (including job.dependency_failed and terminal job
 // completion/failure/cancellation events).
-func (s *Service) EvaluateInternalEvent(ctx context.Context, ev domain.Event) (TriggerEvalResult, error) {
+func (s *eventTriggerService) EvaluateInternalEvent(ctx context.Context, ev domain.Event) (TriggerEvalResult, error) {
 	if ev.ID == "" || ev.Type == "" {
 		return TriggerEvalResult{}, nil
 	}
@@ -117,7 +117,7 @@ func (s *Service) EvaluateInternalEvent(ctx context.Context, ev domain.Event) (T
 	hopDepth := 0
 	var additionalTypes []string
 	if jobID != "" && domain.ValidateEntityID(domain.KindJob, jobID) == nil {
-		job, _, err := s.GetJob(ctx, jobID)
+		job, _, err := s.svc.GetJob(ctx, jobID)
 		if err != nil {
 			if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeNotFound {
 				return TriggerEvalResult{}, err
@@ -145,15 +145,15 @@ func (s *Service) EvaluateInternalEvent(ctx context.Context, ev domain.Event) (T
 // DispatchInternalEventTriggers performs a bounded pass over pending outbox
 // events across all configured shards and evaluates matching internal_event
 // EventTrigger rules idempotently.
-func (s *Service) DispatchInternalEventTriggers(ctx context.Context, limit int) (int, error) {
+func (s *eventTriggerService) DispatchInternalEventTriggers(ctx context.Context, limit int) (int, error) {
 	if limit < 1 {
-		limit = s.cfg.DefaultPageLimit
+		limit = s.svc.cfg.DefaultPageLimit
 	}
 	admitted := 0
 	var errs []error
-	for shard := int64(0); shard < int64(s.cfg.EventShardCount); shard++ {
+	for shard := int64(0); shard < int64(s.svc.cfg.EventShardCount); shard++ {
 		afterID := s.eventTriggerCursors.get(shard)
-		events, err := s.deps.Outbox.Pending(ctx, shard, afterID, limit)
+		events, err := s.svc.deps.Outbox.Pending(ctx, shard, afterID, limit)
 		if err != nil {
 			errs = append(errs, translateError(err))
 			continue
@@ -230,7 +230,7 @@ func derivedTerminalJobEventTypes(ev domain.Event, job domain.Job) []string {
 	}
 }
 
-func (s *Service) computeJobTriggerHopDepth(ctx context.Context, job domain.Job) int {
+func (s *eventTriggerService) computeJobTriggerHopDepth(ctx context.Context, job domain.Job) int {
 	depth := 0
 	current := job
 	visited := map[string]struct{}{job.ID: {}}
@@ -243,7 +243,7 @@ func (s *Service) computeJobTriggerHopDepth(ctx context.Context, job domain.Job)
 		if domain.ValidateEntityID(domain.KindEvent, eventID) != nil {
 			return depth
 		}
-		raw, _, err := s.deps.Entities.Load(ctx, domain.KindEvent, eventID)
+		raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindEvent, eventID)
 		if err != nil {
 			if errors.Is(err, redisstore.ErrNotFound) {
 				return depth
@@ -262,7 +262,7 @@ func (s *Service) computeJobTriggerHopDepth(ctx context.Context, job domain.Job)
 			return domain.MaxEventTriggerDepth + 1
 		}
 		visited[parentJobID] = struct{}{}
-		parentJob, _, err := s.GetJob(ctx, parentJobID)
+		parentJob, _, err := s.svc.GetJob(ctx, parentJobID)
 		if err != nil {
 			return depth
 		}
@@ -286,11 +286,11 @@ func parseTriggerEventIDFromIdempotencyKey(idemKey string) (string, bool) {
 	return afterTriggerID, true
 }
 
-func (s *Service) listAllEventTriggers(ctx context.Context) ([]domain.EventTrigger, error) {
+func (s *eventTriggerService) listAllEventTriggers(ctx context.Context) ([]domain.EventTrigger, error) {
 	var all []domain.EventTrigger
 	cursor := ""
 	for {
-		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEventTrigger, cursor, s.cfg.MaxPageLimit)
+		raws, next, err := s.svc.deps.Entities.Scan(ctx, domain.KindEventTrigger, cursor, s.svc.cfg.MaxPageLimit)
 		if err != nil {
 			return nil, translateError(err)
 		}

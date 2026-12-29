@@ -335,7 +335,7 @@ func verifyLegacyWorkflowConcurrencyMigration(scan *legacyConcurrencyMigrationSc
 // startup boundary, not an online compatibility mode: callers must stop old
 // writers before running it and must keep plane traffic and maintenance closed
 // until it reports success.
-func (s *EntityStore) MigrateLegacyJobConcurrency(ctx context.Context, scanLimit int) (JobConcurrencyMigrationReport, error) {
+func (s *jobAdmissionStore) MigrateLegacyJobConcurrency(ctx context.Context, scanLimit int) (JobConcurrencyMigrationReport, error) {
 	var report JobConcurrencyMigrationReport
 	if scanLimit < 1 {
 		return report, ErrBadInput
@@ -346,25 +346,25 @@ func (s *EntityStore) MigrateLegacyJobConcurrency(ctx context.Context, scanLimit
 	}
 	migrationCompleteKey := base + ":conc-id-migration-complete"
 	activationKey := base + ":conc-id-activated"
-	migrationCompleted, err := jobConcurrencyMigrationCompleted(ctx, s, migrationCompleteKey)
+	migrationCompleted, err := jobConcurrencyMigrationCompleted(ctx, s.store, migrationCompleteKey)
 	if err != nil {
 		return report, err
 	}
-	scan, err := scanLegacyWorkflowConcurrencyJobs(ctx, s, scanLimit, &report)
+	scan, err := scanLegacyWorkflowConcurrencyJobs(ctx, s.store, scanLimit, &report)
 	if err != nil {
 		return report, err
 	}
-	occupancyKeys, err := scanJobConcurrencyOccupancyKeys(ctx, s, base, scanLimit)
+	occupancyKeys, err := scanJobConcurrencyOccupancyKeys(ctx, s.store, base, scanLimit)
 	if err != nil {
 		return report, err
 	}
 	if err := classifyLegacyWorkflowConcurrencyOccupancy(scan, occupancyKeys, migrationCompleted, &report); err != nil {
 		return report, err
 	}
-	if err := migrateLegacyWorkflowConcurrencyGroups(ctx, s, base, scan, migrationCompleted, &report); err != nil {
+	if err := migrateLegacyWorkflowConcurrencyGroups(ctx, s.store, base, scan, migrationCompleted, &report); err != nil {
 		return report, err
 	}
-	remaining, err := scanJobConcurrencyOccupancyKeys(ctx, s, base, scanLimit)
+	remaining, err := scanJobConcurrencyOccupancyKeys(ctx, s.store, base, scanLimit)
 	if err != nil {
 		return report, err
 	}
@@ -372,7 +372,7 @@ func (s *EntityStore) MigrateLegacyJobConcurrency(ctx context.Context, scanLimit
 		return report, err
 	}
 	if !migrationCompleted {
-		if _, err := s.pin.Run(ctx, ControlJobConcurrencyActivateMigration, []string{migrationCompleteKey, activationKey}, nil, s.writePin); err != nil {
+		if _, err := s.store.pin.Run(ctx, ControlJobConcurrencyActivateMigration, []string{migrationCompleteKey, activationKey}, nil, s.store.writePin); err != nil {
 			return report, translateControl(err)
 		}
 	}

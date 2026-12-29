@@ -49,7 +49,7 @@ func parseEntityDocFields(entKey string, vals []any) (json.RawMessage, int64, er
 
 // JobFilterIndexCardinalities reads ZCARD for each same-slot job filter index
 // in a single Valkey pipeline round-trip, returning counts in positional order.
-func (s *EntityStore) JobFilterIndexCardinalities(ctx context.Context, indexes []JobFilterIndex) ([]int64, error) {
+func (s *jobIndexStore) JobFilterIndexCardinalities(ctx context.Context, indexes []JobFilterIndex) ([]int64, error) {
 	if len(indexes) == 0 {
 		return nil, nil
 	}
@@ -61,7 +61,7 @@ func (s *EntityStore) JobFilterIndexCardinalities(ctx context.Context, indexes [
 		}
 		keys[i] = key
 	}
-	c, err := s.pin.Cmdable(ctx, keys[0])
+	c, err := s.store.pin.Cmdable(ctx, keys[0])
 	if err != nil {
 		return nil, err
 	}
@@ -87,18 +87,18 @@ func (s *EntityStore) JobFilterIndexCardinalities(ctx context.Context, indexes [
 // LoadJobsBatch loads payload and revision for every job ID in ids using
 // same-slot pipelined HMGet commands, preserving positional order. Missing
 // hashes are returned with Found=false instead of aborting the batch.
-func (s *EntityStore) LoadJobsBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
-	return s.loadEntitiesBatch(ctx, domain.KindJob, ids)
+func (s *jobIndexStore) LoadJobsBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
+	return s.store.loadEntitiesBatch(ctx, domain.KindJob, ids)
 }
 
 // LoadSourcesBatch loads payload and revision for every source ID in ids using
 // same-slot pipelined HMGet commands, preserving positional order. Missing
 // hashes are returned with Found=false instead of aborting the batch.
-func (s *EntityStore) LoadSourcesBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
-	return s.loadEntitiesBatch(ctx, domain.KindSource, ids)
+func (s *jobIndexStore) LoadSourcesBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
+	return s.store.loadEntitiesBatch(ctx, domain.KindSource, ids)
 }
 
-func (s *EntityStore) loadEntitiesBatch(ctx context.Context, kind domain.EntityKind, ids []string) ([]LoadedEntity, error) {
+func (s *jobIndexStore) loadEntitiesBatch(ctx context.Context, kind domain.EntityKind, ids []string) ([]LoadedEntity, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -110,7 +110,7 @@ func (s *EntityStore) loadEntitiesBatch(ctx context.Context, kind domain.EntityK
 		}
 		keys[i] = entKey
 	}
-	c, err := s.pin.Cmdable(ctx, keys[0])
+	c, err := s.store.pin.Cmdable(ctx, keys[0])
 	if err != nil {
 		return nil, err
 	}

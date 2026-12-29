@@ -42,29 +42,29 @@ type ScheduleBackfillResult struct {
 	JobIDs       []string  `json:"job_ids"`
 }
 
-func (s *Service) scheduleBackfillMaxFires() int {
-	if s.cfg.ScheduleBackfillMaxFires > 0 {
-		return s.cfg.ScheduleBackfillMaxFires
+func (s *scheduleService) scheduleBackfillMaxFires() int {
+	if s.svc.cfg.ScheduleBackfillMaxFires > 0 {
+		return s.svc.cfg.ScheduleBackfillMaxFires
 	}
 	return defaultScheduleBackfillMaxFires
 }
 
-func (s *Service) scheduleBufferedWaitSweepInterval() time.Duration {
-	if s.cfg.ScheduleBufferedWaitSweepInterval > 0 {
-		return s.cfg.ScheduleBufferedWaitSweepInterval
+func (s *scheduleService) scheduleBufferedWaitSweepInterval() time.Duration {
+	if s.svc.cfg.ScheduleBufferedWaitSweepInterval > 0 {
+		return s.svc.cfg.ScheduleBufferedWaitSweepInterval
 	}
 	return defaultScheduleBufferedWaitSweepInterval
 }
 
-func (s *Service) syncScheduleDueProjection(ctx context.Context, sched domain.Schedule) error {
-	return s.syncScheduleProjectionWithPrefetch(ctx, nil, sched, nil)
+func (s *scheduleService) syncScheduleDueProjection(ctx context.Context, sched domain.Schedule) error {
+	return s.svc.syncScheduleProjectionWithPrefetch(ctx, nil, sched, nil)
 }
 
-func (s *Service) clearDeletedScheduleProjection(ctx context.Context, id string) error {
-	if err := s.deps.Aux.SyncScheduleDueIndex(ctx, id, nil, true); err != nil {
+func (s *scheduleService) clearDeletedScheduleProjection(ctx context.Context, id string) error {
+	if err := s.svc.deps.Aux.SyncScheduleDueIndex(ctx, id, nil, true); err != nil {
 		return translateError(err)
 	}
-	return translateError(s.deps.Aux.ClearScheduleBufferedWait(ctx, id))
+	return translateError(s.svc.deps.Aux.ClearScheduleBufferedWait(ctx, id))
 }
 
 func scheduleHasBufferedWaitTarget(sched domain.Schedule) bool {
@@ -74,36 +74,36 @@ func scheduleHasBufferedWaitTarget(sched domain.Schedule) bool {
 		len(scheduleLastRunJobIDs(sched)) > 0
 }
 
-func (s *Service) syncScheduleProjectionWithPrefetch(ctx context.Context, prev *domain.Schedule, next domain.Schedule, prefetch *scheduleTickPrefetch) error {
+func (s *scheduleService) syncScheduleProjectionWithPrefetch(ctx context.Context, prev *domain.Schedule, next domain.Schedule, prefetch *scheduleTickPrefetch) error {
 	if next.Paused || next.DueAt() == nil {
-		return s.clearDeletedScheduleProjection(ctx, next.ID)
+		return s.svc.clearDeletedScheduleProjection(ctx, next.ID)
 	}
 	if scheduleHasBufferedWaitTarget(next) {
-		return s.syncBufferedWaitScheduleProjection(ctx, next, prefetch)
+		return s.svc.syncBufferedWaitScheduleProjection(ctx, next, prefetch)
 	}
 	if prev == nil || prev.OverlapPolicy == domain.OverlapBufferOne || prev.BufferedScheduledAt != nil {
-		if err := s.deps.Aux.ClearScheduleBufferedWait(ctx, next.ID); err != nil {
+		if err := s.svc.deps.Aux.ClearScheduleBufferedWait(ctx, next.ID); err != nil {
 			return translateError(err)
 		}
 	}
-	return translateError(s.deps.Aux.SyncScheduleDueIndex(ctx, next.ID, next.DueAt(), false))
+	return translateError(s.svc.deps.Aux.SyncScheduleDueIndex(ctx, next.ID, next.DueAt(), false))
 }
 
-func (s *Service) syncBufferedWaitScheduleProjection(ctx context.Context, next domain.Schedule, prefetch *scheduleTickPrefetch) error {
-	activeJobs, err := s.loadActiveScheduleJobsWithPrefetch(ctx, next, prefetch)
+func (s *scheduleService) syncBufferedWaitScheduleProjection(ctx context.Context, next domain.Schedule, prefetch *scheduleTickPrefetch) error {
+	activeJobs, err := s.svc.loadActiveScheduleJobsWithPrefetch(ctx, next, prefetch)
 	if err != nil {
 		return err
 	}
 	if len(activeJobs) > 0 {
-		return translateError(s.deps.Aux.ParkScheduleBufferedWait(ctx, next.ID, activeJobs[0].ID))
+		return translateError(s.svc.deps.Aux.ParkScheduleBufferedWait(ctx, next.ID, activeJobs[0].ID))
 	}
-	if err := s.deps.Aux.ClearScheduleBufferedWait(ctx, next.ID); err != nil {
+	if err := s.svc.deps.Aux.ClearScheduleBufferedWait(ctx, next.ID); err != nil {
 		return translateError(err)
 	}
-	return translateError(s.deps.Aux.SyncScheduleDueIndex(ctx, next.ID, next.DueAt(), false))
+	return translateError(s.svc.deps.Aux.SyncScheduleDueIndex(ctx, next.ID, next.DueAt(), false))
 }
 
-func (s *Service) enforceSourceCronPriorityCapWithPrefetch(ctx context.Context, sourceID string, priority int64, prefetch *scheduleTickPrefetch) error {
+func (s *scheduleService) enforceSourceCronPriorityCapWithPrefetch(ctx context.Context, sourceID string, priority int64, prefetch *scheduleTickPrefetch) error {
 	if prefetch != nil {
 		if ps, ok := prefetch.sources[sourceID]; ok {
 			if !ps.found {
@@ -112,7 +112,7 @@ func (s *Service) enforceSourceCronPriorityCapWithPrefetch(ctx context.Context, 
 			return checkSourceCronPriorityCap(sourceID, ps.src, priority)
 		}
 	}
-	src, _, err := getEntity[domain.Source](ctx, s, domain.KindSource, sourceID)
+	src, _, err := getEntity[domain.Source](ctx, s.svc, domain.KindSource, sourceID)
 	if err != nil {
 		if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
 			return nil
@@ -134,31 +134,31 @@ func checkSourceCronPriorityCap(sourceID string, src domain.Source, priority int
 }
 
 // ListSchedules lists Schedule records with cursor pagination.
-func (s *Service) ListSchedules(ctx context.Context, cursor string, limit int) (ListPage[domain.Schedule], error) {
-	return listEntities[domain.Schedule](ctx, s, domain.KindSchedule, cursor, limit)
+func (s *scheduleService) ListSchedules(ctx context.Context, cursor string, limit int) (ListPage[domain.Schedule], error) {
+	return listEntities[domain.Schedule](ctx, s.svc, domain.KindSchedule, cursor, limit)
 }
 
 // GetSchedule loads a Schedule by ID.
-func (s *Service) GetSchedule(ctx context.Context, id string) (domain.Schedule, int64, error) {
-	return getEntity[domain.Schedule](ctx, s, domain.KindSchedule, id)
+func (s *scheduleService) GetSchedule(ctx context.Context, id string) (domain.Schedule, int64, error) {
+	return getEntity[domain.Schedule](ctx, s.svc, domain.KindSchedule, id)
 }
 
 // CreateSchedule validates and persists a Schedule, enforces Source.cron_priority_cap,
 // computes the initial next_run_at when unpaused, and indexes it in Valkey.
-func (s *Service) CreateSchedule(ctx context.Context, opts MutateOptions, sched domain.Schedule) (domain.Schedule, int64, error) {
-	if err := s.prepareScheduleNextRun(&sched, true); err != nil {
+func (s *scheduleService) CreateSchedule(ctx context.Context, opts MutateOptions, sched domain.Schedule) (domain.Schedule, int64, error) {
+	if err := s.svc.prepareScheduleNextRun(&sched, true); err != nil {
 		return domain.Schedule{}, 0, err
 	}
 	guard := func(ctx context.Context) error {
-		return s.enforceTemplateConstraintsWithPrefetch(ctx, sched.JobTemplate, sched.WorkflowTemplate, nil)
+		return s.svc.enforceTemplateConstraintsWithPrefetch(ctx, sched.JobTemplate, sched.WorkflowTemplate, nil)
 	}
-	return createEntity(ctx, s, domain.KindSchedule, opts, sched,
+	return createEntity(ctx, s.svc, domain.KindSchedule, opts, sched,
 		func(v *domain.Schedule) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.Schedule) error {
-			if err := s.syncScheduleDueProjection(ctx, created); err != nil {
+			if err := s.svc.syncScheduleDueProjection(ctx, created); err != nil {
 				// Best-effort rollback so a failed due-index write never leaves an
 				// unscheduled orphan schedule in the entity store.
-				_ = s.deps.Entities.Remove(ctx, domain.KindSchedule, created.ID, created.Revision)
+				_ = s.svc.deps.Entities.Remove(ctx, domain.KindSchedule, created.ID, created.Revision)
 				return err
 			}
 			return nil
@@ -169,11 +169,11 @@ func (s *Service) CreateSchedule(ctx context.Context, opts MutateOptions, sched 
 
 // PutSchedule updates a Schedule with If-Match CAS, enforces Source.cron_priority_cap,
 // recomputes next_run_at when unpaused, and synchronizes the Valkey due index.
-func (s *Service) PutSchedule(ctx context.Context, id string, opts MutateOptions, sched domain.Schedule) (domain.Schedule, int64, error) {
-	return s.putScheduleInternal(ctx, id, opts, sched, nil, true)
+func (s *scheduleService) PutSchedule(ctx context.Context, id string, opts MutateOptions, sched domain.Schedule) (domain.Schedule, int64, error) {
+	return s.svc.putScheduleInternal(ctx, id, opts, sched, nil, true)
 }
 
-func (s *Service) putScheduleInternal(
+func (s *scheduleService) putScheduleInternal(
 	ctx context.Context,
 	id string,
 	opts MutateOptions,
@@ -182,22 +182,22 @@ func (s *Service) putScheduleInternal(
 	checkCronChange bool,
 ) (domain.Schedule, int64, error) {
 	if checkCronChange && !sched.Paused && sched.NextRunAt != nil {
-		if cur, _, err := s.GetSchedule(ctx, id); err == nil {
+		if cur, _, err := s.svc.GetSchedule(ctx, id); err == nil {
 			if cur.CronExpression != sched.CronExpression || cur.Timezone != sched.Timezone || cur.Paused {
 				sched.NextRunAt = nil
 			}
 		}
 	}
-	if err := s.prepareScheduleNextRun(&sched, false); err != nil {
+	if err := s.svc.prepareScheduleNextRun(&sched, false); err != nil {
 		return domain.Schedule{}, 0, err
 	}
 	guard := func(ctx context.Context) error {
-		return s.enforceTemplateConstraintsWithPrefetch(ctx, sched.JobTemplate, sched.WorkflowTemplate, prefetch)
+		return s.svc.enforceTemplateConstraintsWithPrefetch(ctx, sched.JobTemplate, sched.WorkflowTemplate, prefetch)
 	}
-	return putEntity(ctx, s, domain.KindSchedule, id, opts, sched,
+	return putEntity(ctx, s.svc, domain.KindSchedule, id, opts, sched,
 		func(v *domain.Schedule) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, prev, next domain.Schedule) error {
-			return s.syncScheduleProjectionWithPrefetch(ctx, &prev, next, prefetch)
+			return s.svc.syncScheduleProjectionWithPrefetch(ctx, &prev, next, prefetch)
 		},
 		guard,
 	)
@@ -205,13 +205,13 @@ func (s *Service) putScheduleInternal(
 
 // DeleteSchedule deletes a Schedule with If-Match CAS and removes it from the
 // due and buffered-wait indexes.
-func (s *Service) DeleteSchedule(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntity(ctx, s, domain.KindSchedule, id, opts, func(ctx context.Context, _ json.RawMessage) error {
-		return s.clearDeletedScheduleProjection(ctx, id)
+func (s *scheduleService) DeleteSchedule(ctx context.Context, id string, opts MutateOptions) error {
+	return deleteEntity(ctx, s.svc, domain.KindSchedule, id, opts, func(ctx context.Context, _ json.RawMessage) error {
+		return s.svc.clearDeletedScheduleProjection(ctx, id)
 	})
 }
 
-func (s *Service) prepareScheduleNextRun(sched *domain.Schedule, isCreate bool) error {
+func (s *scheduleService) prepareScheduleNextRun(sched *domain.Schedule, isCreate bool) error {
 	if sched.Paused {
 		sched.NextRunAt = nil
 		return nil
@@ -225,7 +225,7 @@ func (s *Service) prepareScheduleNextRun(sched *domain.Schedule, isCreate bool) 
 		// Let schema + domain validation report the exact field error.
 		return nil
 	}
-	next, err := sched.NextFireAfter(s.nowUTC())
+	next, err := sched.NextFireAfter(s.svc.nowUTC())
 	if err != nil {
 		// Let domain validation surface structured validation errors.
 		return nil
@@ -236,17 +236,17 @@ func (s *Service) prepareScheduleNextRun(sched *domain.Schedule, isCreate bool) 
 
 // PauseSchedule pauses a Schedule under If-Match + Idempotency-Key and removes
 // it from the Valkey due index.
-func (s *Service) PauseSchedule(ctx context.Context, id string, opts MutateOptions) (domain.Schedule, int64, error) {
-	return s.toggleSchedulePause(ctx, id, opts, true)
+func (s *scheduleService) PauseSchedule(ctx context.Context, id string, opts MutateOptions) (domain.Schedule, int64, error) {
+	return s.svc.toggleSchedulePause(ctx, id, opts, true)
 }
 
 // ResumeSchedule unpauses a Schedule under If-Match + Idempotency-Key, computes
 // its next fire instant, and re-indexes it in the Valkey due index.
-func (s *Service) ResumeSchedule(ctx context.Context, id string, opts MutateOptions) (domain.Schedule, int64, error) {
-	return s.toggleSchedulePause(ctx, id, opts, false)
+func (s *scheduleService) ResumeSchedule(ctx context.Context, id string, opts MutateOptions) (domain.Schedule, int64, error) {
+	return s.svc.toggleSchedulePause(ctx, id, opts, false)
 }
 
-func (s *Service) toggleSchedulePause(ctx context.Context, id string, opts MutateOptions, pause bool) (domain.Schedule, int64, error) {
+func (s *scheduleService) toggleSchedulePause(ctx context.Context, id string, opts MutateOptions, pause bool) (domain.Schedule, int64, error) {
 	var zero domain.Schedule
 	if err := domain.ValidateEntityID(domain.KindSchedule, id); err != nil {
 		return zero, 0, badRequest(err.Error(), err)
@@ -260,10 +260,10 @@ func (s *Service) toggleSchedulePause(ctx context.Context, id string, opts Mutat
 		op = "schedule:pause"
 	}
 	reqPayload := map[string]any{"id": id, "paused": pause, "if_match": domain.ETag(pre.revision)}
-	res, err := runIdempotent(ctx, s, opts, op, id, reqPayload, id+"#rev:"+strconv.FormatInt(pre.revision, 10), "",
+	res, err := runIdempotent(ctx, s.svc, opts, op, id, reqPayload, id+"#rev:"+strconv.FormatInt(pre.revision, 10), "",
 		func(ctx context.Context, _ string, _ bool) (idemOutcome[domain.Schedule], error) {
 			var out idemOutcome[domain.Schedule]
-			cur, curRev, err := s.GetSchedule(ctx, id)
+			cur, curRev, err := s.svc.GetSchedule(ctx, id)
 			if err != nil {
 				return out, beforeSideEffects(err)
 			}
@@ -275,14 +275,14 @@ func (s *Service) toggleSchedulePause(ctx context.Context, id string, opts Mutat
 			if pause {
 				next.NextRunAt = nil
 			} else {
-				fireAt, err := next.NextFireAfter(s.nowUTC())
+				fireAt, err := next.NextFireAfter(s.svc.nowUTC())
 				if err != nil {
 					return out, beforeSideEffects(translateError(err))
 				}
 				next.NextRunAt = &fireAt
 			}
 			ifMatch := domain.ETag(curRev)
-			updated, newRev, err := s.PutSchedule(ctx, id, MutateOptions{
+			updated, newRev, err := s.svc.PutSchedule(ctx, id, MutateOptions{
 				Precondition: Precondition{IfMatch: &ifMatch},
 				DryRun:       opts.DryRun,
 			}, next)
@@ -299,7 +299,7 @@ func (s *Service) toggleSchedulePause(ctx context.Context, id string, opts Mutat
 
 // TriggerSchedule immediately triggers one run of a Schedule under If-Match +
 // Idempotency-Key, enforcing Source.cron_priority_cap and overlap policy.
-func (s *Service) TriggerSchedule(ctx context.Context, id string, opts MutateOptions) (ScheduleTriggerResult, error) {
+func (s *scheduleService) TriggerSchedule(ctx context.Context, id string, opts MutateOptions) (ScheduleTriggerResult, error) {
 	var zero ScheduleTriggerResult
 	if err := domain.ValidateEntityID(domain.KindSchedule, id); err != nil {
 		return zero, badRequest(err.Error(), err)
@@ -309,21 +309,21 @@ func (s *Service) TriggerSchedule(ctx context.Context, id string, opts MutateOpt
 		return zero, err
 	}
 	reqPayload := map[string]any{"id": id, "action": "trigger", "if_match": domain.ETag(pre.revision)}
-	res, err := runIdempotent(ctx, s, opts, "schedule:trigger", id, reqPayload, id+"#trigger:"+opts.IdempotencyKey, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "schedule:trigger", id, reqPayload, id+"#trigger:"+opts.IdempotencyKey, "",
 		func(ctx context.Context, _ string, _ bool) (idemOutcome[ScheduleTriggerResult], error) {
 			var out idemOutcome[ScheduleTriggerResult]
-			cur, curRev, err := s.GetSchedule(ctx, id)
+			cur, curRev, err := s.svc.GetSchedule(ctx, id)
 			if err != nil {
 				return out, beforeSideEffects(err)
 			}
 			if curRev != pre.revision {
 				return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil))
 			}
-			if err := s.enforceTemplateConstraintsWithPrefetch(ctx, cur.JobTemplate, cur.WorkflowTemplate, nil); err != nil {
+			if err := s.svc.enforceTemplateConstraintsWithPrefetch(ctx, cur.JobTemplate, cur.WorkflowTemplate, nil); err != nil {
 				return out, beforeSideEffects(err)
 			}
-			now := s.nowUTC()
-			fireRes, err := s.fireScheduleInstance(ctx, cur, now, cur.OverlapPolicy, s.triggerScheduleIdempotencyKey(cur.ID, opts, now), opts.DryRun, false, nil)
+			now := s.svc.nowUTC()
+			fireRes, err := s.svc.fireScheduleInstance(ctx, cur, now, cur.OverlapPolicy, s.svc.triggerScheduleIdempotencyKey(cur.ID, opts, now), opts.DryRun, false, nil)
 			if err != nil {
 				return out, err
 			}
@@ -344,12 +344,12 @@ func (s *Service) TriggerSchedule(ctx context.Context, id string, opts MutateOpt
 	return res.Value, nil
 }
 
-func (s *Service) triggerScheduleIdempotencyKey(scheduleID string, opts MutateOptions, now time.Time) string {
+func (s *scheduleService) triggerScheduleIdempotencyKey(scheduleID string, opts MutateOptions, now time.Time) string {
 	if opts.IdempotencyKey != "" {
 		return fmt.Sprintf("sched:trigger:%s:%s", scheduleID, opts.IdempotencyKey)
 	}
-	if s.deps.IDs != nil {
-		if token, err := s.deps.IDs.New(); err == nil {
+	if s.svc.deps.IDs != nil {
+		if token, err := s.svc.deps.IDs.New(); err == nil {
 			return fmt.Sprintf("sched:trigger:%s:%s", scheduleID, token)
 		}
 	}
@@ -358,7 +358,7 @@ func (s *Service) triggerScheduleIdempotencyKey(scheduleID string, opts MutateOp
 
 // BackfillSchedule replays a bounded historical window [start_at, end_at] for a
 // Schedule under If-Match + Idempotency-Key, capping fires to ScheduleBackfillMaxFires.
-func (s *Service) BackfillSchedule(ctx context.Context, id string, opts MutateOptions, req ScheduleBackfillRequest) (ScheduleBackfillResult, error) {
+func (s *scheduleService) BackfillSchedule(ctx context.Context, id string, opts MutateOptions, req ScheduleBackfillRequest) (ScheduleBackfillResult, error) {
 	var zero ScheduleBackfillResult
 	if err := domain.ValidateEntityID(domain.KindSchedule, id); err != nil {
 		return zero, badRequest(err.Error(), err)
@@ -377,17 +377,17 @@ func (s *Service) BackfillSchedule(ctx context.Context, id string, opts MutateOp
 		"end_at":         req.EndAt.UTC().Format(time.RFC3339Nano),
 		"overlap_policy": req.OverlapPolicy,
 	}
-	res, err := runIdempotent(ctx, s, opts, "schedule:backfill", id, reqPayload, id+"#backfill:"+opts.IdempotencyKey, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "schedule:backfill", id, reqPayload, id+"#backfill:"+opts.IdempotencyKey, "",
 		func(ctx context.Context, _ string, _ bool) (idemOutcome[ScheduleBackfillResult], error) {
 			var out idemOutcome[ScheduleBackfillResult]
-			cur, curRev, err := s.GetSchedule(ctx, id)
+			cur, curRev, err := s.svc.GetSchedule(ctx, id)
 			if err != nil {
 				return out, beforeSideEffects(err)
 			}
 			if curRev != pre.revision {
 				return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil))
 			}
-			result, finalRev, err := s.executeScheduleBackfill(ctx, cur, req, opts.DryRun)
+			result, finalRev, err := s.svc.executeScheduleBackfill(ctx, cur, req, opts.DryRun)
 			if err != nil {
 				return out, err
 			}
@@ -399,13 +399,13 @@ func (s *Service) BackfillSchedule(ctx context.Context, id string, opts MutateOp
 	return res.Value, nil
 }
 
-func (s *Service) executeScheduleBackfill(ctx context.Context, cur domain.Schedule, req ScheduleBackfillRequest, dryRun bool) (ScheduleBackfillResult, int64, error) {
+func (s *scheduleService) executeScheduleBackfill(ctx context.Context, cur domain.Schedule, req ScheduleBackfillRequest, dryRun bool) (ScheduleBackfillResult, int64, error) {
 	var zero ScheduleBackfillResult
-	prefetch, err := s.prefetchScheduleSources(ctx, cur)
+	prefetch, err := s.svc.prefetchScheduleSources(ctx, cur)
 	if err != nil {
 		return zero, 0, beforeSideEffects(err)
 	}
-	if err := s.enforceTemplateConstraintsWithPrefetch(ctx, cur.JobTemplate, cur.WorkflowTemplate, prefetch); err != nil {
+	if err := s.svc.enforceTemplateConstraintsWithPrefetch(ctx, cur.JobTemplate, cur.WorkflowTemplate, prefetch); err != nil {
 		return zero, 0, beforeSideEffects(err)
 	}
 	spec, err := domain.ParseCron(cur.CronExpression)
@@ -416,7 +416,7 @@ func (s *Service) executeScheduleBackfill(ctx context.Context, cur domain.Schedu
 	if err != nil {
 		return zero, 0, beforeSideEffects(unprocessable(ErrCodeUnprocessable, err.Error(), err))
 	}
-	ticks, err := spec.Between(req.StartAt.UTC(), req.EndAt.UTC(), loc, s.scheduleBackfillMaxFires())
+	ticks, err := spec.Between(req.StartAt.UTC(), req.EndAt.UTC(), loc, s.svc.scheduleBackfillMaxFires())
 	if err != nil {
 		return zero, 0, beforeSideEffects(translateError(err))
 	}
@@ -432,7 +432,7 @@ func (s *Service) executeScheduleBackfill(ctx context.Context, cur domain.Schedu
 	}
 	working := cur
 	for _, tick := range ticks {
-		fireRes, err := s.fireScheduleInstance(ctx, working, tick, policy, scheduleIdempotencyKey(cur.ID, tick), dryRun, false, prefetch)
+		fireRes, err := s.svc.fireScheduleInstance(ctx, working, tick, policy, scheduleIdempotencyKey(cur.ID, tick), dryRun, false, prefetch)
 		if err != nil {
 			return zero, 0, err
 		}
@@ -449,7 +449,7 @@ func (s *Service) executeScheduleBackfill(ctx context.Context, cur domain.Schedu
 	return result, working.Revision, nil
 }
 
-func (s *Service) cancelActiveScheduleJobs(ctx context.Context, sched domain.Schedule, activeJobs []domain.Job, idemKey string) (bool, error) {
+func (s *scheduleService) cancelActiveScheduleJobs(ctx context.Context, sched domain.Schedule, activeJobs []domain.Job, idemKey string) (bool, error) {
 	singleLegacyCancel := len(activeJobs) == 1 && sched.WorkflowTemplate == nil && len(sched.LastRunJobIDs) <= 1
 	cancelled := false
 	var errs []error
@@ -458,7 +458,7 @@ func (s *Service) cancelActiveScheduleJobs(ctx context.Context, sched domain.Sch
 		if singleLegacyCancel {
 			cancelKey = idemKey + ":cancel"
 		}
-		if _, _, err := s.CancelJob(ctx, MutateOptions{
+		if _, _, err := s.svc.CancelJob(ctx, MutateOptions{
 			IdempotencyKey: cancelKey,
 			TenantID:       activeJob.TenantID,
 		}, activeJob.ID); err != nil {

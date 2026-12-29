@@ -16,25 +16,25 @@ import (
 // --- Auxiliary Control Plane Storage ---
 
 // LoadRuleOrder returns the singleton RuleOrder JSON and its revision.
-func (s *EntityStore) LoadRuleOrder(ctx context.Context) (json.RawMessage, int64, error) {
-	return s.loadDoc(ctx, RuleOrderSlotKey())
+func (s *controlAuxStore) LoadRuleOrder(ctx context.Context) (json.RawMessage, int64, error) {
+	return s.store.loadDoc(ctx, RuleOrderSlotKey())
 }
 
 // CreateRuleOrder initializes the singleton RuleOrder document (revision 1).
-func (s *EntityStore) CreateRuleOrder(ctx context.Context, payload json.RawMessage) error {
-	return s.createDoc(ctx, RuleOrderSlotKey(), RuleOrderIndexKey(), "order", payload)
+func (s *controlAuxStore) CreateRuleOrder(ctx context.Context, payload json.RawMessage) error {
+	return s.store.createDoc(ctx, RuleOrderSlotKey(), RuleOrderIndexKey(), "order", payload)
 }
 
 // SaveRuleOrder updates the singleton RuleOrder document with If-Match CAS.
-func (s *EntityStore) SaveRuleOrder(ctx context.Context, payload json.RawMessage, ifMatch int64) (int64, error) {
+func (s *controlAuxStore) SaveRuleOrder(ctx context.Context, payload json.RawMessage, ifMatch int64) (int64, error) {
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
-	return s.saveDoc(ctx, RuleOrderSlotKey(), RuleOrderIndexKey(), "order", ifMatch, payload)
+	return s.store.saveDoc(ctx, RuleOrderSlotKey(), RuleOrderIndexKey(), "order", ifMatch, payload)
 }
 
 // RecordRuleVersion stores an immutable revision snapshot for ruleID.
-func (s *EntityStore) RecordRuleVersion(ctx context.Context, ruleID string, rev int64, payload json.RawMessage) error {
+func (s *controlAuxStore) RecordRuleVersion(ctx context.Context, ruleID string, rev int64, payload json.RawMessage) error {
 	if err := checkID("rule", ruleID); err != nil {
 		return err
 	}
@@ -46,15 +46,15 @@ func (s *EntityStore) RecordRuleVersion(ctx context.Context, ruleID string, rev 
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlRuleVersionPut,
+	_, err = s.store.pin.Run(ctx, ControlRuleVersionPut,
 		[]string{verKey, idxKey},
-		[]any{s.nowMs(), rev, string(payload)},
-		s.writePin)
+		[]any{s.store.nowMs(), rev, string(payload)},
+		s.store.writePin)
 	return translateControl(err)
 }
 
 // GetRuleVersion loads a single historical revision of ruleID.
-func (s *EntityStore) GetRuleVersion(ctx context.Context, ruleID string, rev int64) (json.RawMessage, error) {
+func (s *controlAuxStore) GetRuleVersion(ctx context.Context, ruleID string, rev int64) (json.RawMessage, error) {
 	if err := checkID("rule", ruleID); err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func (s *EntityStore) GetRuleVersion(ctx context.Context, ruleID string, rev int
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.pin.Cmdable(ctx, verKey)
+	c, err := s.store.pin.Cmdable(ctx, verKey)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func scanBatchCount(limit int) (int64, error) {
 }
 
 // ListRuleVersions returns historical revisions of ruleID in ascending revision order.
-func (s *EntityStore) ListRuleVersions(ctx context.Context, ruleID, cursor string, limit int) ([]json.RawMessage, string, error) {
+func (s *controlAuxStore) ListRuleVersions(ctx context.Context, ruleID, cursor string, limit int) ([]json.RawMessage, string, error) {
 	batch, err := scanBatchCount(limit)
 	if err != nil {
 		return nil, "", err
@@ -101,7 +101,7 @@ func (s *EntityStore) ListRuleVersions(ctx context.Context, ruleID, cursor strin
 	if err != nil {
 		return nil, "", err
 	}
-	c, err := s.pin.Cmdable(ctx, idxKey)
+	c, err := s.store.pin.Cmdable(ctx, idxKey)
 	if err != nil {
 		return nil, "", err
 	}
@@ -123,7 +123,7 @@ func (s *EntityStore) ListRuleVersions(ctx context.Context, ruleID, cursor strin
 		if err != nil {
 			continue
 		}
-		raw, err := s.GetRuleVersion(ctx, ruleID, revNum)
+		raw, err := s.store.GetRuleVersion(ctx, ruleID, revNum)
 		if errors.Is(err, ErrNotFound) {
 			continue
 		}
@@ -141,25 +141,25 @@ func (s *EntityStore) ListRuleVersions(ctx context.Context, ruleID, cursor strin
 }
 
 // LoadSchema loads a stored schema document and revision for kind.
-func (s *EntityStore) LoadSchema(ctx context.Context, kind domain.EntityKind) (json.RawMessage, int64, error) {
+func (s *controlAuxStore) LoadSchema(ctx context.Context, kind domain.EntityKind) (json.RawMessage, int64, error) {
 	docKey, err := SchemaDocKey(kind)
 	if err != nil {
 		return nil, 0, err
 	}
-	return s.loadDoc(ctx, docKey)
+	return s.store.loadDoc(ctx, docKey)
 }
 
 // CreateSchema stores a new schema document (If-None-Match: *).
-func (s *EntityStore) CreateSchema(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+func (s *controlAuxStore) CreateSchema(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
 	docKey, err := SchemaDocKey(kind)
 	if err != nil {
 		return err
 	}
-	return s.createDoc(ctx, docKey, SchemaIndexKey(), string(kind), payload)
+	return s.store.createDoc(ctx, docKey, SchemaIndexKey(), string(kind), payload)
 }
 
 // SaveSchema updates an existing schema document with If-Match CAS.
-func (s *EntityStore) SaveSchema(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
+func (s *controlAuxStore) SaveSchema(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
@@ -167,11 +167,11 @@ func (s *EntityStore) SaveSchema(ctx context.Context, kind domain.EntityKind, pa
 	if err != nil {
 		return 0, err
 	}
-	return s.saveDoc(ctx, docKey, SchemaIndexKey(), string(kind), ifMatch, payload)
+	return s.store.saveDoc(ctx, docKey, SchemaIndexKey(), string(kind), ifMatch, payload)
 }
 
 // RemoveSchema deletes a stored schema document with If-Match CAS.
-func (s *EntityStore) RemoveSchema(ctx context.Context, kind domain.EntityKind, ifMatch int64) error {
+func (s *controlAuxStore) RemoveSchema(ctx context.Context, kind domain.EntityKind, ifMatch int64) error {
 	if ifMatch < 1 {
 		return ErrPreconditionRequired
 	}
@@ -179,7 +179,7 @@ func (s *EntityStore) RemoveSchema(ctx context.Context, kind domain.EntityKind, 
 	if err != nil {
 		return err
 	}
-	return s.removeDoc(ctx, docKey, SchemaIndexKey(), string(kind), ifMatch)
+	return s.store.removeDoc(ctx, docKey, SchemaIndexKey(), string(kind), ifMatch)
 }
 
 type storedSyncProposal struct {
@@ -188,7 +188,7 @@ type storedSyncProposal struct {
 }
 
 // CreateSyncProposal stores a new SyncProposal and its internal FSM state.
-func (s *EntityStore) CreateSyncProposal(ctx context.Context, p domain.SyncProposal) error {
+func (s *controlAuxStore) CreateSyncProposal(ctx context.Context, p domain.SyncProposal) error {
 	docKey, err := SyncProposalDocKey(p.ID)
 	if err != nil {
 		return err
@@ -197,16 +197,16 @@ func (s *EntityStore) CreateSyncProposal(ctx context.Context, p domain.SyncPropo
 	if err != nil {
 		return err
 	}
-	return s.createDoc(ctx, docKey, SyncProposalIndexKey(), p.ID, raw)
+	return s.store.createDoc(ctx, docKey, SyncProposalIndexKey(), p.ID, raw)
 }
 
 // LoadSyncProposal loads a SyncProposal with its persisted ProposalState and revision.
-func (s *EntityStore) LoadSyncProposal(ctx context.Context, id string) (domain.SyncProposal, int64, error) {
+func (s *controlAuxStore) LoadSyncProposal(ctx context.Context, id string) (domain.SyncProposal, int64, error) {
 	docKey, err := SyncProposalDocKey(id)
 	if err != nil {
 		return domain.SyncProposal{}, 0, err
 	}
-	raw, rev, err := s.loadDoc(ctx, docKey)
+	raw, rev, err := s.store.loadDoc(ctx, docKey)
 	if err != nil {
 		return domain.SyncProposal{}, 0, err
 	}
@@ -219,7 +219,7 @@ func (s *EntityStore) LoadSyncProposal(ctx context.Context, id string) (domain.S
 }
 
 // SaveSyncProposal updates a SyncProposal with If-Match CAS.
-func (s *EntityStore) SaveSyncProposal(ctx context.Context, p domain.SyncProposal, ifMatch int64) (int64, error) {
+func (s *controlAuxStore) SaveSyncProposal(ctx context.Context, p domain.SyncProposal, ifMatch int64) (int64, error) {
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
@@ -231,7 +231,7 @@ func (s *EntityStore) SaveSyncProposal(ctx context.Context, p domain.SyncProposa
 	if err != nil {
 		return 0, err
 	}
-	return s.saveDoc(ctx, docKey, SyncProposalIndexKey(), p.ID, ifMatch, raw)
+	return s.store.saveDoc(ctx, docKey, SyncProposalIndexKey(), p.ID, ifMatch, raw)
 }
 
 type configRevisionDocument struct {
@@ -240,8 +240,8 @@ type configRevisionDocument struct {
 }
 
 // LoadConfigRevision returns the stored ConfigBundle revision and import-saga ownership token, or ErrNotFound.
-func (s *EntityStore) LoadConfigRevision(ctx context.Context) (int64, string, error) {
-	raw, rev, err := s.loadDoc(ctx, ConfigRevisionKey())
+func (s *controlAuxStore) LoadConfigRevision(ctx context.Context) (int64, string, error) {
+	raw, rev, err := s.store.loadDoc(ctx, ConfigRevisionKey())
 	if err != nil {
 		return 0, "", err
 	}
@@ -253,14 +253,14 @@ func (s *EntityStore) LoadConfigRevision(ctx context.Context) (int64, string, er
 }
 
 // InitConfigRevision creates the ConfigBundle revision record at revision 1.
-func (s *EntityStore) InitConfigRevision(ctx context.Context) error {
-	return s.createDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), "rev", json.RawMessage(`{"kind":"config_revision"}`))
+func (s *controlAuxStore) InitConfigRevision(ctx context.Context) error {
+	return s.store.createDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), "rev", json.RawMessage(`{"kind":"config_revision"}`))
 }
 
 // BumpConfigRevision atomically advances ConfigBundle revision from ifMatch to ifMatch+1.
 // importToken records which import saga performed the bump so Phase-2 recovery
 // cannot mistake a concurrent writer's revision for its own partial write.
-func (s *EntityStore) BumpConfigRevision(ctx context.Context, ifMatch int64, importToken string) (int64, error) {
+func (s *controlAuxStore) BumpConfigRevision(ctx context.Context, ifMatch int64, importToken string) (int64, error) {
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
@@ -268,5 +268,5 @@ func (s *EntityStore) BumpConfigRevision(ctx context.Context, ifMatch int64, imp
 	if err != nil {
 		return 0, err
 	}
-	return s.saveDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), "rev", ifMatch, raw)
+	return s.store.saveDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), "rev", ifMatch, raw)
 }

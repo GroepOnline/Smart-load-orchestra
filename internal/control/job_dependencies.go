@@ -58,7 +58,7 @@ func jobDependencyUpstreamIDs(deps []domain.JobDependency) []string {
 
 // validateJobDependencies verifies that every direct upstream job exists in the
 // same tenant and that adding job does not introduce a dependency cycle.
-func (s *Service) validateJobDependencies(ctx context.Context, job domain.Job) error {
+func (s *jobGraphService) validateJobDependencies(ctx context.Context, job domain.Job) error {
 	if len(job.DependsOn) == 0 {
 		return nil
 	}
@@ -70,7 +70,7 @@ func (s *Service) validateJobDependencies(ctx context.Context, job domain.Job) e
 	visited[job.ID] = struct{}{}
 	directLevel := true
 	for len(frontier) > 0 {
-		loaded, err := s.deps.Aux.LoadJobsBatch(ctx, frontier)
+		loaded, err := s.svc.deps.Aux.LoadJobsBatch(ctx, frontier)
 		if err != nil {
 			return translateError(err)
 		}
@@ -110,17 +110,17 @@ func (s *Service) validateJobDependencies(ctx context.Context, job domain.Job) e
 	return nil
 }
 
-func (s *Service) registerJobDependencies(ctx context.Context, job domain.Job) error {
+func (s *jobGraphService) registerJobDependencies(ctx context.Context, job domain.Job) error {
 	if len(job.DependsOn) == 0 {
 		return nil
 	}
-	if err := s.deps.Aux.RegisterJobDependencies(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn)); err != nil {
+	if err := s.svc.deps.Aux.RegisterJobDependencies(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn)); err != nil {
 		return translateError(err)
 	}
 	return nil
 }
 
-func (s *Service) loadJobsIntoCache(ctx context.Context, ids []string, cache map[string]*domain.Job) error {
+func (s *jobGraphService) loadJobsIntoCache(ctx context.Context, ids []string, cache map[string]*domain.Job) error {
 	var missing []string
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
@@ -136,7 +136,7 @@ func (s *Service) loadJobsIntoCache(ctx context.Context, ids []string, cache map
 	if len(missing) == 0 {
 		return nil
 	}
-	loaded, err := s.deps.Aux.LoadJobsBatch(ctx, missing)
+	loaded, err := s.svc.deps.Aux.LoadJobsBatch(ctx, missing)
 	if err != nil {
 		return translateError(err)
 	}
@@ -158,14 +158,14 @@ func (s *Service) loadJobsIntoCache(ctx context.Context, ids []string, cache map
 	return nil
 }
 
-func (s *Service) evaluateJobDependencies(ctx context.Context, job domain.Job, cache map[string]*domain.Job) (depEvaluation, error) {
+func (s *jobGraphService) evaluateJobDependencies(ctx context.Context, job domain.Job, cache map[string]*domain.Job) (depEvaluation, error) {
 	if len(job.DependsOn) == 0 {
 		return depEvaluation{state: depEvalReady}, nil
 	}
 	if cache == nil {
 		cache = make(map[string]*domain.Job, len(job.DependsOn))
 	}
-	if err := s.loadJobsIntoCache(ctx, jobDependencyUpstreamIDs(job.DependsOn), cache); err != nil {
+	if err := s.svc.loadJobsIntoCache(ctx, jobDependencyUpstreamIDs(job.DependsOn), cache); err != nil {
 		return depEvaluation{}, err
 	}
 	hasPending := false
@@ -202,41 +202,41 @@ func (s *Service) evaluateJobDependencies(ctx context.Context, job domain.Job, c
 	return depEvaluation{state: depEvalReady}, nil
 }
 
-func (s *Service) jobDependenciesSatisfied(ctx context.Context, job domain.Job) (bool, error) {
+func (s *jobGraphService) jobDependenciesSatisfied(ctx context.Context, job domain.Job) (bool, error) {
 	if len(job.DependsOn) == 0 {
 		return true, nil
 	}
-	eval, err := s.evaluateJobDependencies(ctx, job, nil)
+	eval, err := s.svc.evaluateJobDependencies(ctx, job, nil)
 	if err != nil {
 		return false, err
 	}
 	return eval.state == depEvalReady, nil
 }
 
-func (s *Service) dispatchAllowedByPolicy(job domain.Job, policy domain.PlatformPolicy) bool {
+func (s *jobGraphService) dispatchAllowedByPolicy(job domain.Job, policy domain.PlatformPolicy) bool {
 	return policy.DispatchMode == domain.DispatchLive ||
 		policy.DispatchMode == domain.DispatchCanary ||
 		(policy.DispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
 }
 
-func (s *Service) dispatchWaitingDependentJob(ctx context.Context, job domain.Job, policy domain.PlatformPolicy) (dispatched, shouldPrune bool, err error) {
-	decision, err := s.recoverWorkflowAdmissionDecision(ctx, job)
+func (s *jobGraphService) dispatchWaitingDependentJob(ctx context.Context, job domain.Job, policy domain.PlatformPolicy) (dispatched, shouldPrune bool, err error) {
+	decision, err := s.svc.recoverWorkflowAdmissionDecision(ctx, job)
 	if err != nil {
 		return false, false, err
 	}
-	if !s.dispatchAllowedByPolicy(job, policy) {
+	if !s.svc.dispatchAllowedByPolicy(job, policy) {
 		return false, false, nil
 	}
-	ok, err := s.dispatchAcceptedJobNewly(ctx, job, policy, decision)
+	ok, err := s.svc.dispatchAcceptedJobNewly(ctx, job, policy, decision)
 	if err != nil {
 		return false, false, err
 	}
 	return ok, true, nil
 }
 
-func (s *Service) emitDependencyFailedEvent(ctx context.Context, job domain.Job, eval depEvaluation) error {
+func (s *jobGraphService) emitDependencyFailedEvent(ctx context.Context, job domain.Job, eval depEvaluation) error {
 	evID := deterministicEntityID(domain.KindEvent, "dep-failed", job.ID, eval.failedUpstreamID)
-	return s.emitEventWithID(ctx, evID, "job.dependency_failed", job.ID, nil, nil, map[string]any{
+	return s.svc.emitEventWithID(ctx, evID, "job.dependency_failed", job.ID, nil, nil, map[string]any{
 		"job_id":          job.ID,
 		"upstream_job_id": eval.failedUpstreamID,
 		"upstream_state":  eval.failedUpstreamState,
@@ -244,18 +244,18 @@ func (s *Service) emitDependencyFailedEvent(ctx context.Context, job domain.Job,
 	})
 }
 
-func (s *Service) cancelFailedDependentJob(ctx context.Context, job domain.Job, eval depEvaluation) (domain.Job, error) {
-	cancelled, _, err := s.CancelJob(withSkipDepPrune(ctx), MutateOptions{
+func (s *jobGraphService) cancelFailedDependentJob(ctx context.Context, job domain.Job, eval depEvaluation) (domain.Job, error) {
+	cancelled, _, err := s.svc.CancelJob(withSkipDepPrune(ctx), MutateOptions{
 		IdempotencyKey: "dep-cancel:" + job.ID,
 		TenantID:       job.TenantID,
 	}, job.ID)
 	if err != nil {
 		return domain.Job{}, err
 	}
-	if err := s.emitDependencyFailedEvent(ctx, job, eval); err != nil {
+	if err := s.svc.emitDependencyFailedEvent(ctx, job, eval); err != nil {
 		return domain.Job{}, err
 	}
-	if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
+	if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
 		return domain.Job{}, translateError(err)
 	}
 	return cancelled, nil
