@@ -52,7 +52,7 @@ func loadClusterRelayConfig(t *testing.T, consumer string, shards []int) relay.C
 	cfg.Shards = shards
 	cfg.OutboxPollInterval = 20 * time.Millisecond
 	cfg.StreamReadBlock = 50 * time.Millisecond
-	cfg.StreamClaimMinIdle = 120 * time.Millisecond
+	cfg.StreamClaimMinIdle = 200 * time.Millisecond
 	cfg.StreamClaimInterval = 100 * time.Millisecond
 	cfg.MaxDeliveryAttempts = 2
 	cfg.WebhookDeliveryTimeout = 80 * time.Millisecond
@@ -518,8 +518,8 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 		t.Fatalf("simulate crashed consumer XReadGroup: streams=%d err=%v", len(crashedStreams), err)
 	}
 
-	// Wait past StreamClaimMinIdle (120ms) and reclaim via worker2.
-	time.Sleep(180 * time.Millisecond)
+	// Wait past StreamClaimMinIdle (200ms) and reclaim via worker2.
+	time.Sleep(250 * time.Millisecond)
 	reclaimed, err := worker2.ReclaimShard(ctx, splitShardA)
 	if err != nil || reclaimed != 1 {
 		t.Fatalf("ReclaimShard after simulated crash: reclaimed=%d err=%v", reclaimed, err)
