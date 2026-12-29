@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 
+	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
 	"github.com/lestrrat-go/jwx/v4/jwt"
 )
 
@@ -45,28 +45,29 @@ func tokenConfirmationJKT(tok jwt.Token) (string, error) {
 }
 
 // parseConfirmationClaim enforces fail-closed RFC 7800/8705/9449 confirmation
-// claim parsing for a present cnf value. Only a JSON object containing a
-// single non-empty, whitespace-free string "jkt" member is accepted; null,
-// non-objects, empty objects, invalid jkt values, and unsupported confirmation
-// methods (such as x5t#S256, jwk, jwe, kid, jku) fail closed with ErrToken.
+// claim parsing via the shared auth-go contract.
 func parseConfirmationClaim(raw any) (string, error) {
-	cnf, ok := raw.(map[string]any)
-	if !ok || cnf == nil {
-		return "", fmt.Errorf("%w: malformed cnf claim", ErrToken)
-	}
-	if len(cnf) == 0 {
-		return "", fmt.Errorf("%w: empty cnf claim", ErrToken)
-	}
-	rawJKT, hasJKT := cnf["jkt"]
-	if !hasJKT || len(cnf) != 1 {
-		return "", fmt.Errorf("%w: unsupported cnf confirmation method", ErrToken)
-	}
-	jkt, ok := rawJKT.(string)
-	if !ok {
-		return "", fmt.Errorf("%w: malformed cnf.jkt claim", ErrToken)
-	}
-	if jkt == "" || strings.IndexFunc(jkt, unicode.IsSpace) >= 0 {
-		return "", fmt.Errorf("%w: invalid cnf.jkt claim", ErrToken)
+	jkt, err := authgo.ParseConfirmationClaim(raw)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrToken, err)
 	}
 	return jkt, nil
+}
+
+// tokenActorClaim extracts the RFC 8693 Section 4.1 delegated actor (`act`)
+// claim chain when present, failing closed on malformed chains or depth > 4.
+func tokenActorClaim(tok jwt.Token) (*ActorClaim, error) {
+	raw, ok := tok.Field("act")
+	if !ok {
+		return nil, nil
+	}
+	return parseActClaim(raw)
+}
+
+func parseActClaim(raw any) (*ActorClaim, error) {
+	act, err := authgo.ParseActClaim(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrToken, err)
+	}
+	return act, nil
 }

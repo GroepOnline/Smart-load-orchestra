@@ -210,12 +210,16 @@ func (s *Service) recoverApprovalDecision(
 }
 
 func (s *Service) approvalDecisionEvent(opts MutateOptions, event domain.DecisionEvent, approval domain.Approval) domain.Event {
-	return s.newEventWithID(sagaEventID(opts, "approval:"+string(event), approval.ID), "approval."+string(event), approval.ID, nil, nil, map[string]any{
+	data := map[string]any{
 		"approval_id": approval.ID,
 		"action":      string(approval.Action),
 		"resource_id": approval.ResourceID,
 		"status":      string(approval.Status),
 		"reviewer":    opts.Reviewer,
 		"revision":    approval.Revision,
-	})
+	}
+	if opts.Actor != nil {
+		data["act"] = opts.Actor
+	}
+	return s.newEventWithID(sagaEventID(opts, "approval:"+string(event), approval.ID), "approval."+string(event), approval.ID, nil, nil, data)
 }

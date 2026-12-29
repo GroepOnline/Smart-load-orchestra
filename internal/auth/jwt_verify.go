@@ -90,11 +90,16 @@ func (v *Verifier) verify(ctx context.Context, raw, expectedSubject string, extr
 	if err != nil {
 		return nil, err
 	}
+	act, err := tokenActorClaim(tok)
+	if err != nil {
+		return nil, err
+	}
 	return &Principal{
 		Subject:         sub,
 		Audience:        aud,
 		Scopes:          tokenScopes(tok),
 		ConfirmationJKT: jkt,
+		Actor:           act,
 		Method:          MethodLocalJWT,
 		ExpiresAt:       exp,
 	}, nil
