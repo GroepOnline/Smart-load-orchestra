@@ -505,7 +505,7 @@ jobs:
       image_digest: ${{ steps.oci_publish.outputs.image_digest }}
       built: ${{ steps.oci_publish.outputs.built }}
     runs-on: ["self-hosted", "Linux", "X64", "slo-cluster"]
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: write
       packages: write
