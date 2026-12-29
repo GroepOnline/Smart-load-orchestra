@@ -70,7 +70,7 @@ func (s *EntityStore) BackfillRegistrationStatusIndexes(ctx context.Context, sca
 		RegistrationStatusBackfillCompleteKey(),
 		registrationStatusBackfillMarkerVersion,
 		scanLimit,
-		s.SyncRegistrationStatusIndex,
+		RegistrationStatusIndexKey,
 	)
 	return RegistrationStatusIndexMigrationReport{
 		ScannedRegistrations: scanned,
