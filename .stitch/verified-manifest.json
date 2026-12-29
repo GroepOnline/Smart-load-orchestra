@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "ba8cd14341b801f51d07382a84ca5daa679cbe01",
   "base_tree_sha": "0195d28f0c1f2438bb438d817e62706a7e66cd29",
-  "diff_digest_sha256": "18ce24be694f162d440f5511d5c111d6a7547310eaa3e23c52a7be2bacad4b69",
+  "diff_digest_sha256": "3e71cfbb777aab89293784ac9afdb2a3ac080406c892d0aff29c85dfefbb13b9",
   "checks": [
     "verify-gate"
   ],
@@ -81,6 +81,11 @@
       "path": "internal/runtime/cgroup_other.go",
       "status": "A",
       "sha256": "46422a7361e01d770f2fcb94c4adcd15593ddbfb331145f9cfcec2337b5d82c4"
+    },
+    {
+      "path": "internal/runtime/daemon_test.go",
+      "status": "M",
+      "sha256": "c96e7b2e1bb0f61f6ffecb9f481415e631f4defb5dff19218d57643d55a1eb51"
     },
     {
       "path": "internal/runtime/git_mirror.go",
