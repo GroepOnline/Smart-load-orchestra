@@ -22,8 +22,8 @@ func parityProjectDigest(seed string) string {
 func parityProjectEvent(id, jobID, attemptID string, outcome domain.OutcomeClass, durationMS int64, createdAt time.Time) domain.Event {
 	state := outcome.TerminalAttemptState()
 	return domain.Event{
-		Envelope: domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: createdAt, UpdatedAt: createdAt},
-		Type:     "attempt.completed",
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: createdAt, UpdatedAt: createdAt,
+		Type: "attempt.completed",
 		Data: map[string]any{
 			"attempt_id":           attemptID,
 			"job_id":               jobID,
@@ -54,7 +54,7 @@ func parityProjectJob(jobID, headSHA, eventType string, createdAt time.Time) dom
 		triggerEvents = []string{"merge_group"}
 	}
 	return domain.Job{
-		Envelope:  domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: createdAt, UpdatedAt: createdAt},
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: createdAt, UpdatedAt: createdAt,
 		PoolID:    "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		ProfileID: "prf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		Impact: &domain.JobImpact{
@@ -165,7 +165,7 @@ func TestProjectParityEvidencePushRecord(t *testing.T) {
 	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	attemptID := "att_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	event := parityProjectEvent("evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", jobID, attemptID, domain.OutcomeClassPassed, 2123, now)
-	ignored := domain.Event{Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FAW", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Type: "job.created", Data: map[string]any{}}
+	ignored := domain.Event{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FAW", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, Type: "job.created", Data: map[string]any{}}
 	controlURL, telemetryURL := startParityProjectAPIs(t, []domain.Event{ignored, event}, map[string]domain.Job{jobID: parityProjectJob(jobID, headSHA, "push", now)})
 	output := filepath.Join(t.TempDir(), "orchestrator.jsonl")
 

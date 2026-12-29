@@ -111,7 +111,7 @@ func TestULIDGeneratorMonotonic(t *testing.T) {
 		t.Fatal(err)
 	}
 	var prev ULID
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		u, err := gen.New()
 		if err != nil {
 			t.Fatal(err)

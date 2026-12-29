@@ -150,7 +150,7 @@ func listTrackedDocFiles(root string) ([]string, error) {
 		return nil, err
 	}
 	var files []string
-	for _, part := range bytes.Split(out, []byte{0}) {
+	for part := range bytes.SplitSeq(out, []byte{0}) {
 		if len(part) == 0 {
 			continue
 		}
@@ -183,7 +183,7 @@ func listTrackedPythonFiles(root string) ([]string, error) {
 		return nil, err
 	}
 	var files []string
-	for _, part := range bytes.Split(out, []byte{0}) {
+	for part := range bytes.SplitSeq(out, []byte{0}) {
 		if len(part) == 0 {
 			continue
 		}
@@ -238,7 +238,7 @@ func diffAddedPythonFiles(root, baseRef string, staged bool) ([]string, error) {
 		return nil, err
 	}
 	var added []string
-	for _, part := range bytes.Split(out, []byte{0}) {
+	for part := range bytes.SplitSeq(out, []byte{0}) {
 		if len(part) == 0 {
 			continue
 		}
@@ -277,7 +277,7 @@ func scanWorkflowDiffForPython(diffText string) []workflowPythonHit {
 	var hits []workflowPythonHit
 	currentFile := ""
 	inHunk := false
-	for _, line := range strings.Split(diffText, "\n") {
+	for line := range strings.SplitSeq(diffText, "\n") {
 		if strings.HasPrefix(line, "diff --git ") {
 			inHunk = false
 			currentFile = extractDiffPath(line)
@@ -302,11 +302,11 @@ func scanWorkflowDiffForPython(diffText string) []workflowPythonHit {
 }
 
 func extractDiffPath(header string) string {
-	idx := strings.LastIndex(header, " b/")
-	if idx < 0 {
+	_, after, ok := strings.CutLast(header, " b/")
+	if !ok {
 		return header
 	}
-	return header[idx+3:]
+	return after
 }
 
 func hasMergeBase(root, baseRef, headRef string) bool {

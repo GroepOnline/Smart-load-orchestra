@@ -116,7 +116,7 @@ func TestBuildScheduleInputUsesPoolIndexesWithoutFullScanOrSerialRuleProbes(t *t
 	if err := h.store.CreateRuleOrder(ctx, json.RawMessage(`{"rule_ids":[]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, RuleOrder{
+	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, RuleOrder{
 		RuleIDs: []string{ruleB.ID, ruleA2.ID, ruleA1.ID},
 	}); err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 	}
 	movedSys := sysA
 	movedSys.PoolID = poolB.ID
-	sysRev3, rev, err := h.svc.PutSystem(ctx, sysA.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, movedSys)
+	sysRev3, rev, err := h.svc.PutSystem(ctx, sysA.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, movedSys)
 	if err != nil || rev != 3 {
 		t.Fatalf("PutSystem move pool: rev=%d err=%v", rev, err)
 	}
@@ -211,7 +211,7 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 	r1Moved := r1
 	r1Moved.PoolID = poolB.ID
 	r1Moved.TierHysteresis = 0.25
-	if _, _, err := h.svc.PutRule(ctx, r1.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, r1Moved); err != nil {
+	if _, _, err := h.svc.PutRule(ctx, r1.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, r1Moved); err != nil {
 		t.Fatal(err)
 	}
 	if ids, _, _ := h.store.ListRulePoolIDs(ctx, poolA.ID, "", 10); len(ids) != 0 {
@@ -244,7 +244,7 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, ConfigBundle{
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, ConfigBundle{
 		Resources: []json.RawMessage{sysRaw, ruleRaw},
 	}); err != nil {
 		t.Fatalf("ImportConfig: %v", err)
@@ -324,7 +324,7 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 	if err := h.store.CreateRuleOrder(ctx, json.RawMessage(`{"rule_ids":[]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, RuleOrder{
+	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, RuleOrder{
 		RuleIDs: []string{rLex2.ID, rLex1.ID},
 	}); err != nil {
 		t.Fatal(err)
@@ -335,7 +335,7 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 	}
 
 	// 5. DeleteRule removes rLex2 from poolA's index; matchRuleForPool now selects rLex1.
-	if err := h.svc.DeleteRule(ctx, rLex2.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err != nil {
+	if err := h.svc.DeleteRule(ctx, rLex2.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}); err != nil {
 		t.Fatalf("DeleteRule: %v", err)
 	}
 	if ids, _, _ := h.store.ListRulePoolIDs(ctx, poolA.ID, "", 10); slices.Contains(ids, rLex2.ID) {
@@ -347,7 +347,7 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 	}
 
 	// 6. DeleteSystem removes sysA from poolA's index.
-	if err := h.svc.DeleteSystem(ctx, sysA.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-4"`)}}); err != nil {
+	if err := h.svc.DeleteSystem(ctx, sysA.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-4"`)}}); err != nil {
 		t.Fatalf("DeleteSystem: %v", err)
 	}
 	if ids, _, _ := h.store.ListSystemPoolIDs(ctx, poolA.ID, "", 10); len(ids) != 0 {
@@ -376,7 +376,7 @@ func TestMutationJournalReplayRuleDeleteAndSupersededRulePut(t *testing.T) {
 	}
 	r2 := r1
 	r2.PoolID = poolB.ID
-	r2, _, err = h.svc.PutRule(ctx, r1.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, r2)
+	r2, _, err = h.svc.PutRule(ctx, r1.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, r2)
 	if err != nil {
 		t.Fatal(err)
 	}

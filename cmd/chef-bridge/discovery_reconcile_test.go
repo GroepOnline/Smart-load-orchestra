@@ -13,10 +13,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func reconciliationBool(value bool) *bool {
-	return &value
-}
-
 func reconciliationPullCandidate(pullNumber int, draft bool) sourceDiscoveryCandidate {
 	return sourceDiscoveryCandidate{
 		SourceType:             "pull_request",
@@ -29,14 +25,14 @@ func reconciliationPullCandidate(pullNumber int, draft bool) sourceDiscoveryCand
 		EventDedupe:            "REQUIRED_BY_CONSUMER",
 		WorkloadClassification: "REQUIRED_BEFORE_EXECUTION",
 		PullNumber:             pullNumber,
-		Draft:                  reconciliationBool(draft),
-		SameRepository:         reconciliationBool(true),
+		Draft:                  new(draft),
+		SameRepository:         new(true),
 		RepositoryID:           1001,
 		HeadRepo:               "org/repo",
 		HeadRepoID:             1001,
 		BaseRepo:               "org/repo",
 		BaseRepoID:             1001,
-		BaseRepositoryExact:    reconciliationBool(true),
+		BaseRepositoryExact:    new(true),
 		BaseRef:                "main",
 		BaseSHA:                testDirectBeforeSHA,
 	}
@@ -57,7 +53,7 @@ func reconciliationDiscoveryReport(candidates ...sourceDiscoveryCandidate) *sour
 			Repository:   "org/repo",
 			RepositoryID: 1001,
 			Visibility:   "private",
-			Private:      reconciliationBool(true),
+			Private:      new(true),
 			Status:       "OBSERVED",
 			Errors:       []string{},
 			Candidates:   candidates,

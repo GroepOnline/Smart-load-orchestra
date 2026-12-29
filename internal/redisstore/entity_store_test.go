@@ -19,8 +19,8 @@ import (
 
 func testProjectionSystem(poolID, sysID string, status domain.SystemStatus) domain.System {
 	return domain.System{
-		Envelope: domain.Envelope{ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1},
-		PoolID:   poolID, Tier: 1, Resources: domain.Resources{CPUMillis: 1000, MemoryBytes: 1024},
+		ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1,
+		PoolID: poolID, Tier: 1, Resources: domain.Resources{CPUMillis: 1000, MemoryBytes: 1024},
 		SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
 		Capabilities: []string{"linux"}, TrustPolicy: "trusted", MaxConcurrency: 1, Status: status,
 	}

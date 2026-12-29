@@ -65,16 +65,14 @@ func (e *approvalIntegrationEnv) newApprovalID(t *testing.T) string {
 
 func (e *approvalIntegrationEnv) approval(id string, action domain.ApprovalAction, resID string, status domain.ApprovalStatus, token string) domain.Approval {
 	a := domain.Approval{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     e.now,
-			UpdatedAt:     e.now,
-		},
-		Action:     action,
-		ResourceID: resID,
-		Status:     status,
+		ID:            id,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     e.now,
+		UpdatedAt:     e.now,
+		Action:        action,
+		ResourceID:    resID,
+		Status:        status,
 	}
 	if status == domain.ApprovalApproved || status == domain.ApprovalRejected {
 		reviewer := "reviewer-1"

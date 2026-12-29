@@ -266,22 +266,22 @@ func TestProcessBatchFailsClosedOnInvalidOrRegressingSequenceCursors(t *testing.
 		{
 			name:   "invalid_sequence_cursor_format",
 			cursor: "",
-			page:   EventPage{Items: []domain.Event{ev}, SequenceCursor: strPtr("evt_123")},
+			page:   EventPage{Items: []domain.Event{ev}, SequenceCursor: new("evt_123")},
 		},
 		{
 			name:   "regressing_sequence_cursor",
 			cursor: `{"version":2,"sequence_cursor":"seq:5"}`,
-			page:   EventPage{Items: []domain.Event{ev}, SequenceCursor: strPtr("seq:4")},
+			page:   EventPage{Items: []domain.Event{ev}, SequenceCursor: new("seq:4")},
 		},
 		{
 			name:   "non_advancing_non_empty_page",
 			cursor: `{"version":2,"sequence_cursor":"seq:5"}`,
-			page:   EventPage{Items: []domain.Event{ev}, SequenceCursor: strPtr("seq:5")},
+			page:   EventPage{Items: []domain.Event{ev}, SequenceCursor: new("seq:5")},
 		},
 		{
 			name:   "next_cursor_disagrees_with_sequence_cursor",
 			cursor: `{"version":2,"sequence_cursor":"seq:1"}`,
-			page:   EventPage{Items: []domain.Event{ev}, NextCursor: strPtr("seq:3"), SequenceCursor: strPtr("seq:2")},
+			page:   EventPage{Items: []domain.Event{ev}, NextCursor: new("seq:3"), SequenceCursor: new("seq:2")},
 		},
 	}
 

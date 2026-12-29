@@ -53,7 +53,7 @@ func (p RetryPolicy) expBackoffCap(attemptIdx int) time.Duration {
 		return 0
 	}
 	capDelay := p.InitialBackoff
-	for i := 0; i < attemptIdx; i++ {
+	for range attemptIdx {
 		if capDelay > p.MaxBackoff-capDelay {
 			return p.MaxBackoff
 		}
@@ -122,10 +122,7 @@ func (p RetryPolicy) circuitOpenDecision(ctx context.Context, err error, remaini
 	}
 	budget := remainingBudget
 	if deadline, ok := ctx.Deadline(); ok {
-		rem := deadline.Sub(now())
-		if rem < 0 {
-			rem = 0
-		}
+		rem := max(deadline.Sub(now()), 0)
 		if rem < budget {
 			budget = rem
 		}
@@ -156,10 +153,7 @@ func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
 	if err != nil {
 		return 0, false
 	}
-	delay := parsed.Sub(now)
-	if delay < 0 {
-		delay = 0
-	}
+	delay := max(parsed.Sub(now), 0)
 	return delay, true
 }
 

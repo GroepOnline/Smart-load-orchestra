@@ -18,7 +18,7 @@ func seedRegistrationFixture(t *testing.T, h *testControlHarness, resources doma
 	}
 	now := h.clock.Now().UTC()
 	reg := domain.Registration{
-		Envelope:     domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Status:       domain.RegistrationPending,
 		Resources:    resources,
 		Capabilities: capabilities,
@@ -88,14 +88,14 @@ func TestApproveRegistrationBindsExactPendingSystem(t *testing.T) {
 	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-missing-precondition"}, reg.ID, binding); true {
 		requireControlStatus(t, err, 428)
 	}
-	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-stale", Precondition: Precondition{IfMatch: ptrStr(`"rev-99"`)}}, reg.ID, binding); true {
+	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-stale", Precondition: Precondition{IfMatch: new(`"rev-99"`)}}, reg.ID, binding); true {
 		requireControlStatus(t, err, 412)
 	}
-	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-stale-system", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, reg.ID, RegistrationBinding{SystemID: sys.ID, SystemRevision: 99}); true {
+	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-stale-system", Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, reg.ID, RegistrationBinding{SystemID: sys.ID, SystemRevision: 99}); true {
 		requireControlStatus(t, err, 412)
 	}
 
-	res, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, Reviewer: "reviewer-1"}, reg.ID, binding)
+	res, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-1", Precondition: Precondition{IfMatch: new(`"rev-1"`)}, Reviewer: "reviewer-1"}, reg.ID, binding)
 	if err != nil || res.State != string(domain.RegistrationApproved) {
 		t.Fatalf("ApproveRegistration=%+v err=%v", res, err)
 	}
@@ -122,22 +122,22 @@ func TestApproveRegistrationBindsExactPendingSystem(t *testing.T) {
 		t.Fatalf("approval events=%+v", events)
 	}
 
-	replayed, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, reg.ID, binding)
+	replayed, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-1", Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, reg.ID, binding)
 	if err != nil || replayed != res {
 		t.Fatalf("replayed=%+v first=%+v err=%v", replayed, res, err)
 	}
 	if got := len(h.store.outboxEvents("registration.approve")); got != 1 {
 		t.Fatalf("replay emitted %d approval events", got)
 	}
-	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, reg.ID, RegistrationBinding{SystemID: sys.ID, SystemRevision: 2}); true {
+	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-1", Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, reg.ID, RegistrationBinding{SystemID: sys.ID, SystemRevision: 2}); true {
 		requireControlStatus(t, err, 422)
 	}
-	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-again", Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, reg.ID, binding); true {
+	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-again", Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, reg.ID, binding); true {
 		requireControlStatus(t, err, 409)
 	}
 
 	dryReg := seedRegistrationFixture(t, h, domain.Resources{CPUMillis: 8000, MemoryBytes: 8192}, []string{"linux", "moby-rootless"})
-	dry, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-dry", DryRun: true, Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, dryReg.ID, binding)
+	dry, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-dry", DryRun: true, Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, dryReg.ID, binding)
 	if err != nil || dry.State != string(domain.RegistrationApproved) {
 		t.Fatalf("dry ApproveRegistration=%+v err=%v", dry, err)
 	}
@@ -172,7 +172,7 @@ func TestApproveRegistrationRequiresExactNodeSystemFit(t *testing.T) {
 			pool, onlineSys, _, _, _ := seedBasicInfra(t, h)
 			sys := createRegistrationSystem(t, h, "seed-fit-system", onlineSys.AdapterTypeID, pool.ID, tc.systemStatus)
 			reg := seedRegistrationFixture(t, h, tc.resources, tc.capabilities)
-			_, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-fit", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, reg.ID, RegistrationBinding{SystemID: sys.ID, SystemRevision: 1})
+			_, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-fit", Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, reg.ID, RegistrationBinding{SystemID: sys.ID, SystemRevision: 1})
 			requireControlStatus(t, err, tc.want)
 			if _, exists := h.store.idem["default:registration:approve:"+reg.ID+":registration-approve-fit"]; exists {
 				t.Fatalf("validation failure left inflight idempotency evidence: %+v", h.store.idem)
@@ -189,7 +189,7 @@ func TestRejectRegistrationLifecycle(t *testing.T) {
 	if _, err := h.svc.RejectRegistration(ctx, MutateOptions{IdempotencyKey: "registration-reject-missing-precondition"}, reg.ID); true {
 		requireControlStatus(t, err, 428)
 	}
-	res, err := h.svc.RejectRegistration(ctx, MutateOptions{IdempotencyKey: "registration-reject-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, Reviewer: "reviewer-1"}, reg.ID)
+	res, err := h.svc.RejectRegistration(ctx, MutateOptions{IdempotencyKey: "registration-reject-1", Precondition: Precondition{IfMatch: new(`"rev-1"`)}, Reviewer: "reviewer-1"}, reg.ID)
 	if err != nil || res.State != string(domain.RegistrationRejected) {
 		t.Fatalf("RejectRegistration=%+v err=%v", res, err)
 	}
@@ -208,11 +208,11 @@ func TestRejectRegistrationLifecycle(t *testing.T) {
 	if len(events) != 1 || events[0].Data["reviewer"] != "reviewer-1" || events[0].Data["registration_revision"] != int64(2) {
 		t.Fatalf("rejection events=%+v", events)
 	}
-	replayed, err := h.svc.RejectRegistration(ctx, MutateOptions{IdempotencyKey: "registration-reject-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, reg.ID)
+	replayed, err := h.svc.RejectRegistration(ctx, MutateOptions{IdempotencyKey: "registration-reject-1", Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, reg.ID)
 	if err != nil || replayed != res {
 		t.Fatalf("replayed=%+v first=%+v err=%v", replayed, res, err)
 	}
-	if _, err := h.svc.RejectRegistration(ctx, MutateOptions{IdempotencyKey: "registration-reject-again", Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, reg.ID); true {
+	if _, err := h.svc.RejectRegistration(ctx, MutateOptions{IdempotencyKey: "registration-reject-again", Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, reg.ID); true {
 		requireControlStatus(t, err, 409)
 	}
 }
@@ -240,7 +240,7 @@ func TestApproveRegistrationRecoversExactPostMutationState(t *testing.T) {
 	reqPayload := map[string]any{"id": reg.ID, "event": string(domain.DecisionApprove), "if_match": `"rev-1"`, "system_id": sys.ID, "system_revision": int64(1)}
 	seedRegistrationInflightRecovery(t, h, "registration:"+string(domain.DecisionApprove), reg.ID, "registration-approve-recover", reqPayload, reg.ID+"#rev:1")
 
-	res, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-recover", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, Reviewer: "reviewer-1"}, reg.ID, binding)
+	res, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-recover", Precondition: Precondition{IfMatch: new(`"rev-1"`)}, Reviewer: "reviewer-1"}, reg.ID, binding)
 	if err != nil || res.State != string(domain.RegistrationApproved) {
 		t.Fatalf("recovered ApproveRegistration=%+v err=%v", res, err)
 	}
@@ -248,7 +248,7 @@ func TestApproveRegistrationRecoversExactPostMutationState(t *testing.T) {
 	if len(events) != 1 || events[0].Data["registration_revision"] != int64(2) || events[0].Data["system_id"] != sys.ID {
 		t.Fatalf("recovery events=%+v", events)
 	}
-	replayed, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-recover", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, reg.ID, binding)
+	replayed, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-recover", Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, reg.ID, binding)
 	if err != nil || replayed != res {
 		t.Fatalf("recovery replay=%+v first=%+v err=%v", replayed, res, err)
 	}
@@ -272,7 +272,7 @@ func TestRegistrationTransitionsSupportEnrollingSubjectAndLegacy(t *testing.T) {
 		}
 		now := h.clock.Now().UTC()
 		reg := domain.Registration{
-			Envelope:         domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Status:           domain.RegistrationPending,
 			Resources:        domain.Resources{CPUMillis: 8000, MemoryBytes: 8192},
 			Capabilities:     []string{"linux", "moby-rootless"},
@@ -291,7 +291,7 @@ func TestRegistrationTransitionsSupportEnrollingSubjectAndLegacy(t *testing.T) {
 	regWithSubApprove := seedWithSubject("node:cluster-1:runner-a")
 	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{
 		IdempotencyKey: "approve-with-sub",
-		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		Precondition:   Precondition{IfMatch: new(`"rev-1"`)},
 	}, regWithSubApprove.ID, RegistrationBinding{SystemID: sysA.ID, SystemRevision: 1}); err != nil {
 		t.Fatalf("ApproveRegistration with enrolling_subject: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestRegistrationTransitionsSupportEnrollingSubjectAndLegacy(t *testing.T) {
 	regLegacyApprove := seedWithSubject("")
 	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{
 		IdempotencyKey: "approve-legacy",
-		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		Precondition:   Precondition{IfMatch: new(`"rev-1"`)},
 	}, regLegacyApprove.ID, RegistrationBinding{SystemID: sysB.ID, SystemRevision: 1}); err != nil {
 		t.Fatalf("ApproveRegistration legacy: %v", err)
 	}
@@ -321,7 +321,7 @@ func TestRegistrationTransitionsSupportEnrollingSubjectAndLegacy(t *testing.T) {
 	regWithSubReject := seedWithSubject("node:cluster-1:runner-b")
 	if _, err := h.svc.RejectRegistration(ctx, MutateOptions{
 		IdempotencyKey: "reject-with-sub",
-		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		Precondition:   Precondition{IfMatch: new(`"rev-1"`)},
 	}, regWithSubReject.ID); err != nil {
 		t.Fatalf("RejectRegistration with enrolling_subject: %v", err)
 	}
@@ -336,7 +336,7 @@ func TestRegistrationTransitionsSupportEnrollingSubjectAndLegacy(t *testing.T) {
 	regLegacyReject := seedWithSubject("")
 	if _, err := h.svc.RejectRegistration(ctx, MutateOptions{
 		IdempotencyKey: "reject-legacy",
-		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		Precondition:   Precondition{IfMatch: new(`"rev-1"`)},
 	}, regLegacyReject.ID); err != nil {
 		t.Fatalf("RejectRegistration legacy: %v", err)
 	}

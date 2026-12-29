@@ -143,8 +143,7 @@ func TestComputeNextEmptyAndInvalidBaseline(t *testing.T) {
 	}
 	for _, bad := range invalidTags {
 		_, err := ComputeNext(bad, []string{"fix: repair"}, "")
-		var invalidErr *InvalidSemVerError
-		if !errors.As(err, &invalidErr) {
+		if _, ok := errors.AsType[*InvalidSemVerError](err); !ok {
 			t.Errorf("ComputeNext(%q) err = %v, want InvalidSemVerError", bad, err)
 		}
 	}

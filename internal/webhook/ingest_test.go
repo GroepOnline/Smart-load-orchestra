@@ -158,19 +158,19 @@ func TestIngestHandlerEndToEndFanOutDualSignAndDLQ(t *testing.T) {
 	subs := staticSubscriptionSource{
 		subs: []domain.WebhookDestination{
 			{
-				Envelope:   domain.Envelope{ID: "sub_chefstatus"},
+				ID:         "sub_chefstatus",
 				Endpoint:   chefStatusSrv.URL + "/hooks/spoor",
 				SecretRefs: []string{"sec_primary", "sec_next"},
 				EventTypes: []string{"spoor.*"},
 			},
 			{
-				Envelope:   domain.Envelope{ID: "sub_composio"},
+				ID:         "sub_composio",
 				Endpoint:   composioSrv.URL + "/hooks/spoor",
 				SecretRefs: []string{"sec_primary"},
 				EventTypes: []string{"spoor.device.new"},
 			},
 			{
-				Envelope:   domain.Envelope{ID: "sub_unrelated"},
+				ID:         "sub_unrelated",
 				Endpoint:   ignoredSrv.URL + "/hooks/other",
 				SecretRefs: []string{"sec_primary"},
 				EventTypes: []string{"job.completed"},
@@ -334,8 +334,8 @@ func TestEntitySubscriptionSourcePagination(t *testing.T) {
 	if _, err := NewEntitySubscriptionSource(fakeEntityStore{}, 0); err == nil {
 		t.Fatal("expected error for zero page limit")
 	}
-	d1, _ := json.Marshal(domain.WebhookDestination{Envelope: domain.Envelope{ID: "sub_1"}, Endpoint: "https://a.example/h", EventTypes: []string{"spoor.*"}})
-	d2, _ := json.Marshal(domain.WebhookDestination{Envelope: domain.Envelope{ID: "sub_2"}, Endpoint: "https://b.example/h", EventTypes: []string{"*"}})
+	d1, _ := json.Marshal(domain.WebhookDestination{ID: "sub_1", Endpoint: "https://a.example/h", EventTypes: []string{"spoor.*"}})
+	d2, _ := json.Marshal(domain.WebhookDestination{ID: "sub_2", Endpoint: "https://b.example/h", EventTypes: []string{"*"}})
 	src, err := NewEntitySubscriptionSource(fakeEntityStore{
 		pages: map[string][]json.RawMessage{"": {d1}, "c1": {d2}},
 		next:  map[string]string{"": "c1", "c1": ""},

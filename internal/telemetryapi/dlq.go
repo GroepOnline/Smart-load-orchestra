@@ -202,15 +202,13 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	}
 	now := s.deps.Clock.Now().UTC()
 	audit := domain.Event{
-		Envelope: domain.Envelope{
-			ID:            dlqReplayAuditEventID(subID, eventID, idemKey),
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Type: "webhook.deadletter.replayed",
-		Data: map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"},
+		ID:            dlqReplayAuditEventID(subID, eventID, idemKey),
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Type:          "webhook.deadletter.replayed",
+		Data:          map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"},
 	}
 	raw, err := json.Marshal(audit)
 	if err != nil {

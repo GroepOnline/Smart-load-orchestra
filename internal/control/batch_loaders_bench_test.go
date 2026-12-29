@@ -216,7 +216,7 @@ func BenchmarkPrepareWorkflowConcurrencySuperseded(b *testing.B) {
 			b.Fatal(err)
 		}
 		seedBatchEntity(b, spy, domain.KindJob, domain.Job{
-			Envelope:       domain.Envelope{ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			TenantID:       "t-bench",
 			PoolID:         poolID,
 			SourceID:       srcID,
@@ -235,7 +235,7 @@ func BenchmarkPrepareWorkflowConcurrencySuperseded(b *testing.B) {
 		b.Fatal(err)
 	}
 	seedBatchEntity(b, spy, domain.KindJob, domain.Job{
-		Envelope:       domain.Envelope{ID: holderID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: holderID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       "t-bench",
 		PoolID:         poolID,
 		SourceID:       srcID,
@@ -256,7 +256,7 @@ func BenchmarkPrepareWorkflowConcurrencySuperseded(b *testing.B) {
 		b.Fatal(err)
 	}
 	admitted := domain.Job{
-		Envelope: domain.Envelope{ID: admittedID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: admittedID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID: "t-bench",
 		PoolID:   poolID,
 		Impact:   controlConcurrencyImpact(now, "bench-group", true),
@@ -295,7 +295,7 @@ func BenchmarkOfferDispatchCandidatesFailover(b *testing.B) {
 		}
 		lastSysID = sysID
 		seedBatchEntity(b, spy, domain.KindSystem, domain.System{
-			Envelope:           domain.Envelope{ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			PoolID:             poolID,
 			Tier:               1,
 			Status:             domain.SystemOnline,
@@ -310,7 +310,7 @@ func BenchmarkOfferDispatchCandidatesFailover(b *testing.B) {
 	spy.failOfferErr = redisstore.ErrSystemAtCapacity
 
 	job := domain.Job{
-		Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		PoolID:         poolID,
 		HandoffMode:    domain.HandoffJITEphemeral,
 		EstimatedUnits: 1,
@@ -360,7 +360,7 @@ func BenchmarkValidateRuleOrderIDs(b *testing.B) {
 		}
 		ruleIDs[i] = rid
 		seedBatchEntity(b, spy, domain.KindRule, domain.Rule{
-			Envelope:         domain.Envelope{ID: rid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: rid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			PoolID:           poolID,
 			AllowedIsolation: []string{"container"},
 		})
@@ -412,7 +412,7 @@ func BenchmarkScanJobDedupe(b *testing.B) {
 					b.Fatal(err)
 				}
 				seedBatchEntity(b, spy, domain.KindJob, domain.Job{
-					Envelope:       domain.Envelope{ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+					ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 					TenantID:       tenantID,
 					PoolID:         poolID,
 					SourceID:       srcID,
@@ -433,7 +433,7 @@ func BenchmarkScanJobDedupe(b *testing.B) {
 				b.Fatal(err)
 			}
 			admitted := domain.Job{
-				Envelope:       domain.Envelope{ID: admittedID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: admittedID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				TenantID:       tenantID,
 				PoolID:         poolID,
 				SourceID:       srcID,

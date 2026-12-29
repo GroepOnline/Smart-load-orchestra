@@ -119,7 +119,7 @@ func validateArtifactInputForMode(in artifactCLIInput, deriveEnabled bool) error
 
 func csvValues(raw string) []string {
 	values := make([]string, 0)
-	for _, item := range strings.Split(raw, ",") {
+	for item := range strings.SplitSeq(raw, ",") {
 		item = strings.TrimSpace(item)
 		if item != "" {
 			values = append(values, item)

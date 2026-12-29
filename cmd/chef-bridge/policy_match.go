@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -64,12 +65,7 @@ func matchesExactName(candidates []string, actual string) bool {
 	if actual == "" {
 		return false
 	}
-	for _, candidate := range candidates {
-		if candidate == actual {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(candidates, actual)
 }
 
 func (s *canarySelector) matchesJobIdentity(job webhookJob) bool {

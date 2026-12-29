@@ -199,10 +199,10 @@ func readSSEEventID(r *bufio.Reader) (string, string, error) {
 			}
 			continue
 		}
-		if strings.HasPrefix(line, "id: ") {
-			id = strings.TrimPrefix(line, "id: ")
-		} else if strings.HasPrefix(line, "event: ") {
-			evType = strings.TrimPrefix(line, "event: ")
+		if after, ok := strings.CutPrefix(line, "id: "); ok {
+			id = after
+		} else if after, ok := strings.CutPrefix(line, "event: "); ok {
+			evType = after
 		}
 	}
 }
@@ -216,8 +216,7 @@ func TestEventHubSharedPolling50ConcurrentClients(t *testing.T) {
 	srv, entities, h := newHubTestServer(t, 20, pollInterval, 256)
 	putTestEvent(t, entities, "evt_0001", "seed.initial")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	sseReaders := make([]*bufio.Reader, numSSE)
 	sseBodies := make([]io.ReadCloser, numSSE)
@@ -372,8 +371,7 @@ func TestReconnectWithinRingBufferSkipsValkeyScan(t *testing.T) {
 
 	// Prime the hub via one initial SSE connection and wait until evt_0005 is
 	// delivered so the ring buffer is guaranteed to be populated before measuring.
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	primeReq, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/telemetry/events/stream", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1321,8 +1319,7 @@ func BenchmarkEventHub50Clients(b *testing.B) {
 	srv, entities, h := newHubTestServer(b, 20, pollInterval, 512)
 	putTestEvent(b, entities, "evt_000000", "seed")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := b.Context()
 
 	sseBodies := make([]io.ReadCloser, numSSE)
 	sseReaders := make([]*bufio.Reader, numSSE)

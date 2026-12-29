@@ -76,7 +76,7 @@ func TestPutExclusiveLeaseRenewFailureLeavesEntityUnchanged(t *testing.T) {
 	bad := exl
 	bad.FenceToken = 99
 	bad.ExpiresAt = now.Add(2 * time.Minute)
-	if _, _, err := h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bad); err == nil {
+	if _, _, err := h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, bad); err == nil {
 		t.Fatal("expected fence mismatch error on PutExclusiveLease")
 	}
 
@@ -195,7 +195,7 @@ func TestPutExclusiveLeaseValidationFailureDoesNotRenew(t *testing.T) {
 	}
 	bad := exl
 	bad.ExpiresAt = now.Add(2 * time.Minute)
-	if _, _, err := h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-99"`)}}, bad); err == nil {
+	if _, _, err := h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-99"`)}}, bad); err == nil {
 		t.Fatal("expected precondition failure on PutExclusiveLease")
 	}
 
@@ -264,7 +264,7 @@ func TestRollbackRuleRecoveryCompletesProjectionExactlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule.Preemption = true
-	if rule, _, err = h.svc.PutRule(ctx, rule.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, rule); err != nil {
+	if rule, _, err = h.svc.PutRule(ctx, rule.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, rule); err != nil {
 		t.Fatal(err)
 	}
 
@@ -368,7 +368,7 @@ func TestImportConfigRejectsForeignPlatformPolicy(t *testing.T) {
 	}
 	bundle.Resources = append(bundle.Resources, rogueRaw)
 
-	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bundle); err == nil {
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, bundle); err == nil {
 		t.Fatal("expected 422 for foreign PlatformPolicy in ConfigBundle")
 	}
 	if got := len(h.store.entities[domain.KindPlatformPolicy]); got != 1 {
@@ -420,10 +420,9 @@ func TestApprovalRequiredAbortsIdempotencyInflight(t *testing.T) {
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
 	job := persistJobFixture(t, h, pool.ID, src.ID, prf.ID, "approval-abort-job-key")
 	opts := MutateOptions{IdempotencyKey: "dlq-needs-approval"}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		_, err := h.svc.ReplayDLQ(ctx, opts, job.ID)
-		var ar *ApprovalRequiredError
-		if !errors.As(err, &ar) {
+		if _, ok := errors.AsType[*ApprovalRequiredError](err); !ok {
 			t.Fatalf("attempt %d err=%v, want ApprovalRequiredError", i, err)
 		}
 	}
@@ -442,7 +441,7 @@ func TestPutExclusiveLeaseRejectsMutableLeaseTupleBeforeRenew(t *testing.T) {
 	mutated := exl
 	mutated.Key = "deploy:staging:other"
 	mutated.ExpiresAt = now.Add(2 * time.Minute)
-	if _, _, err := h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, mutated); err == nil {
+	if _, _, err := h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, mutated); err == nil {
 		t.Fatal("expected immutable lease tuple rejection")
 	}
 	h.store.mu.Lock()
@@ -502,7 +501,7 @@ func TestNormalizeBundleEnvelopePreservesLargeIntegers(t *testing.T) {
 func TestCreateApprovalCannotMintApprovedDecision(t *testing.T) {
 	h := newTestControlHarness(t)
 	created, _, err := h.svc.CreateApproval(context.Background(), MutateOptions{IdempotencyKey: "apr-mint"}, domain.Approval{
-		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:api", Status: domain.ApprovalApproved, Reviewer: ptrStr("attacker"),
+		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:api", Status: domain.ApprovalApproved, Reviewer: new("attacker"),
 		Consumption: &domain.ApprovalConsumption{Token: "caller-token", ConsumedAt: time.Now().UTC()},
 	})
 	if err != nil {
@@ -523,8 +522,8 @@ func TestPutApprovalRequiresReviewerScopeAndBindsReviewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	apr.Status = domain.ApprovalApproved
-	apr.Reviewer = ptrStr("body-controlled")
-	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, Reviewer: "reviewer-1"}, apr); err == nil {
+	apr.Reviewer = new("body-controlled")
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}, Reviewer: "reviewer-1"}, apr); err == nil {
 		t.Fatal("expected approval without reviewer scope to be forbidden")
 	} else if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeForbidden {
 		t.Fatalf("err=%v, want forbidden", err)
@@ -616,7 +615,7 @@ func TestPutApprovalPreservesServiceOwnedConsumption(t *testing.T) {
 	if _, _, err := h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions(`"rev-1"`), apr); err != nil {
 		t.Fatal(err)
 	}
-	consumeOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	consumeOpts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 	if err := h.svc.requireApproval(ctx, domain.ApprovalDeployProd, apr.ResourceID, consumeOpts, "test:consume"); err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +635,7 @@ func TestPutApprovalPreservesServiceOwnedConsumption(t *testing.T) {
 	}
 	attempt := consumed
 	attempt.Consumption = nil
-	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr("\"rev-" + strconv.FormatInt(rev, 10) + "\"")}}, attempt); err == nil {
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: new("\"rev-" + strconv.FormatInt(rev, 10) + "\"")}}, attempt); err == nil {
 		t.Fatal("expected 409 Conflict when putting a consumed approval")
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
 		t.Fatalf("err=%v, want 409 Conflict", err)

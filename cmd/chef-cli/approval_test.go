@@ -302,16 +302,14 @@ func TestApprovalApproveAndReject(t *testing.T) {
 	isolateEnv(t)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	stored := domain.Approval{
-		Envelope: domain.Envelope{
-			ID:            "apr_01J00000000000000000000009",
-			SchemaVersion: domain.SchemaV1,
-			Revision:      2,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Action:     domain.ApprovalSystemsDelete,
-		ResourceID: "sys_01J00000000000000000000001",
-		Status:     domain.ApprovalPending,
+		ID:            "apr_01J00000000000000000000009",
+		SchemaVersion: domain.SchemaV1,
+		Revision:      2,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Action:        domain.ApprovalSystemsDelete,
+		ResourceID:    "sys_01J00000000000000000000001",
+		Status:        domain.ApprovalPending,
 	}
 
 	type postCapture struct {
@@ -508,16 +506,14 @@ func TestApprovalHTTPErrors(t *testing.T) {
 	isolateEnv(t)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	stored := domain.Approval{
-		Envelope: domain.Envelope{
-			ID:            "apr_01J00000000000000000000010",
-			SchemaVersion: domain.SchemaV1,
-			Revision:      4,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Action:     domain.ApprovalDeployProd,
-		ResourceID: "deploy:prod:web",
-		Status:     domain.ApprovalPending,
+		ID:            "apr_01J00000000000000000000010",
+		SchemaVersion: domain.SchemaV1,
+		Revision:      4,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Action:        domain.ApprovalDeployProd,
+		ResourceID:    "deploy:prod:web",
+		Status:        domain.ApprovalPending,
 	}
 
 	cases := []struct {

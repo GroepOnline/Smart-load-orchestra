@@ -95,8 +95,8 @@ func TestOfferedAttemptsPipelinedFetchAndStaleExpiredPruning(t *testing.T) {
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	now := env.clock.Now().UTC()
 	poolDoc := domain.Pool{
-		Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Name:     "pool-offers-test",
+		ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Name: "pool-offers-test",
 	}
 	poolRaw, err := json.Marshal(poolDoc)
 	if err != nil {

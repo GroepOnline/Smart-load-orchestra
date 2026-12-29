@@ -63,7 +63,7 @@ func TestRetryJobOverridesFullAndPartialMergeAndAudit(t *testing.T) {
 	}
 	now := h.clock.Now().UTC()
 	source := domain.Job{
-		Envelope:       domain.Envelope{ID: srcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: srcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       "t-ovr",
 		PoolID:         poolID1,
 		SourceID:       sourceID,

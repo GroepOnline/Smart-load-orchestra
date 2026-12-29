@@ -256,7 +256,7 @@ func (s *EntityStore) backfillOneTenantQuotaIndexEntry(
 	curRaw := raw
 	const maxAttempts = 3
 	var lastID string
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		target, ok := resolveTenantQuotaBackfillTarget(curRaw)
 		if !ok {
 			return false, true, nil

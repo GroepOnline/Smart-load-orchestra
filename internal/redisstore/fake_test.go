@@ -133,7 +133,7 @@ func readCommand(r *bufio.Reader) ([]string, error) {
 		return nil, err
 	}
 	args := make([]string, 0, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		head, err := r.ReadString('\n')
 		if err != nil {
 			return nil, err
@@ -457,10 +457,7 @@ func (f *fakeServer) execLocked(name string, args []string) any {
 		if cursor > int64(len(keys)) {
 			return []any{"0", []any{}}
 		}
-		end := cursor + count
-		if end > int64(len(keys)) {
-			end = int64(len(keys))
-		}
+		end := min(cursor+count, int64(len(keys)))
 		batch := make([]any, 0, end-cursor)
 		for _, key := range keys[cursor:end] {
 			batch = append(batch, key)
@@ -752,7 +749,7 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	if sys["hm:"+kind] != "1" || sys["iso:"+isolation] != "1" {
 		return nil, errReply("ERR_SYSTEM_NOT_ELIGIBLE")
 	}
-	for i := 0; i < capCount; i++ {
+	for i := range capCount {
 		capability := args[12+i]
 		if capability == "" || sys["cap:"+capability] != "1" {
 			return nil, errReply("ERR_SYSTEM_NOT_ELIGIBLE")
@@ -920,7 +917,7 @@ func mirrorAppendAttemptLogs(f *fakeServer, keys, args []string) (any, *replyErr
 	}
 	logs := f.hash(keys[2])
 	newFields := int64(0)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		if _, exists := logs[strconv.FormatInt(offset+int64(i), 10)]; !exists {
 			newFields++
 		}
@@ -928,7 +925,7 @@ func mirrorAppendAttemptLogs(f *fakeServer, keys, args []string) (any, *replyErr
 	if int64(len(logs))+newFields > maxTotal {
 		return nil, errReply("ERR_LOG_LIMIT")
 	}
-	for i := 0; i < count; i++ {
+	for i := range count {
 		logs[strconv.FormatInt(offset+int64(i), 10)] = args[8+i]
 	}
 	maxOff := offset + int64(count) - 1
@@ -1374,10 +1371,7 @@ func mirrorRelease(f *fakeServer, keys, args []string) (any, *replyError) {
 		return int64(0), nil
 	}
 	bud := f.hash(keys[0])
-	reserved := atoi(bud["reserved"]) - atoi(raw)
-	if reserved < 0 {
-		reserved = 0
-	}
+	reserved := max(atoi(bud["reserved"])-atoi(raw), 0)
 	bud["reserved"] = strconv.FormatInt(reserved, 10)
 	delete(f.db[keys[1]], rid)
 	delete(f.zset(keys[2]), rid)
@@ -1419,10 +1413,7 @@ func mirrorSettle(f *fakeServer, keys, args []string) (any, *replyError) {
 	if !ok {
 		return nil, errReply("ERR_NO_RESERVATION")
 	}
-	nextReserved := atoi(bud["reserved"]) - atoi(raw)
-	if nextReserved < 0 {
-		nextReserved = 0
-	}
+	nextReserved := max(atoi(bud["reserved"])-atoi(raw), 0)
 	if int64(actual) > atoi(bud["limit"])-atoi(bud["spent"])-nextReserved {
 		return nil, errReply("ERR_BUDGET_EXCEEDED")
 	}
@@ -1669,10 +1660,7 @@ func mirrorReapResv(f *fakeServer, keys, args []string) (any, *replyError) {
 	for _, rid := range expired {
 		if raw, ok := fakeGet(f, keys[1], rid); ok {
 			bud := f.hash(keys[0])
-			reserved := atoi(bud["reserved"]) - atoi(raw)
-			if reserved < 0 {
-				reserved = 0
-			}
+			reserved := max(atoi(bud["reserved"])-atoi(raw), 0)
 			bud["reserved"] = strconv.FormatInt(reserved, 10)
 			delete(f.db[keys[1]], rid)
 			reaped++

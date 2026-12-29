@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go.yaml.in/yaml/v3"
+	"slices"
 	"strings"
 )
 
@@ -75,8 +76,8 @@ func compileWorkflowPathPattern(raw string) (workflowPathPattern, error) {
 	if strings.HasPrefix(raw, "!") || strings.ContainsAny(raw, "\r\n\x00\\") {
 		return workflowPathPattern{}, errors.New("negative, escaped or multiline path patterns are unsupported")
 	}
-	if strings.HasSuffix(raw, "/**") {
-		prefix := strings.TrimSuffix(raw, "/**")
+	if before, ok := strings.CutSuffix(raw, "/**"); ok {
+		prefix := before
 		if prefix == "" || !validWorkflowChangedFilePath(prefix) || strings.ContainsAny(prefix, unsupportedWorkflowPatternChars) {
 			return workflowPathPattern{}, errors.New("recursive prefix must be one exact repository path")
 		}
@@ -98,7 +99,7 @@ func validWorkflowChangedFilePath(path string) bool {
 	if path == "" || strings.TrimSpace(path) != path || strings.HasPrefix(path, "/") {
 		return false
 	}
-	for _, segment := range strings.Split(path, "/") {
+	for segment := range strings.SplitSeq(path, "/") {
 		if segment == "" || segment == "." || segment == ".." {
 			return false
 		}
@@ -182,8 +183,8 @@ func directEventBranch(event directTriggerEvent) (string, error) {
 		}
 		return event.BaseRef, nil
 	case "push":
-		if strings.HasPrefix(event.Ref, "refs/heads/") {
-			return strings.TrimPrefix(event.Ref, "refs/heads/"), nil
+		if after, ok := strings.CutPrefix(event.Ref, "refs/heads/"); ok {
+			return after, nil
 		}
 		return "", nil
 	default:
@@ -192,12 +193,7 @@ func directEventBranch(event directTriggerEvent) (string, error) {
 }
 
 func exactStringIn(value string, patterns []string) bool {
-	for _, pattern := range patterns {
-		if value == pattern {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(patterns, value)
 }
 
 func resolveDirectChangedFiles(ctx context.Context, resolver commitTreeResolver, event directTriggerEvent) ([]string, error) {

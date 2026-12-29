@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -162,9 +163,7 @@ func enrichRun(ctx context.Context, cfg CollectConfig, run map[string]any, stdou
 	run["jobs"] = slimmedJobs
 	run["jobs_complete"] = jobsComplete
 	if exactSentinelStepEvidencePresent(run, slimmedJobs) {
-		for k, v := range SentinelTrustEvidence(ctx, cfg.Client, cfg.GitHubAPIBase, run, cfg.Repository, cfg.Token, cfg.Root) {
-			run[k] = v
-		}
+		maps.Copy(run, SentinelTrustEvidence(ctx, cfg.Client, cfg.GitHubAPIBase, run, cfg.Repository, cfg.Token, cfg.Root))
 	}
 	trusted, _ := run["sentinel_trusted"].(bool)
 	sentinelOnly, err := ClassifySentinelOnly(run, slimmedJobs, trusted)

@@ -21,13 +21,11 @@ func (c jobIdxTestClock) Now() time.Time { return c.t }
 func testIndexedJob(id, tenantID string, state domain.JobState, rev int64, repoID int64, pullNum int, group, idemKey string, withImpact bool) domain.Job {
 	now := time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)
 	job := domain.Job{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      rev,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:             id,
+		SchemaVersion:  domain.SchemaV1,
+		Revision:       rev,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 		TenantID:       tenantID,
 		SourceID:       "src_01J00000000000000000000001",
 		PoolID:         "pl_01J00000000000000000000001",

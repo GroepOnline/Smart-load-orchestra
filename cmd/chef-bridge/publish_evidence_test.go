@@ -73,8 +73,8 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 	digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	now := time.Date(2026, 12, 11, 2, 3, 4, 0, time.UTC)
 	event := domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "attempt.completed",
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type: "attempt.completed",
 		Data: map[string]any{
 			"attempt_id":           "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 			"job_id":               "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -88,7 +88,7 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 		},
 	}
 	job := domain.Job{
-		Envelope:  domain.Envelope{ID: "job_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: "job_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		PoolID:    "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		ProfileID: "prf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		Impact: &domain.JobImpact{
@@ -136,7 +136,7 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 				t.Errorf("decode lease acquire: %v", err)
 			}
 			lease := domain.ExclusiveLease{
-				Envelope:   domain.Envelope{ID: "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Key:        request.Key,
 				HolderID:   request.HolderID,
 				FenceToken: 1,

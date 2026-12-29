@@ -633,8 +633,8 @@ func envValuesForKey(env []string, key string) []string {
 	prefix := key + "="
 	var values []string
 	for _, entry := range env {
-		if strings.HasPrefix(entry, prefix) {
-			values = append(values, strings.TrimPrefix(entry, prefix))
+		if after, ok := strings.CutPrefix(entry, prefix); ok {
+			values = append(values, after)
 		}
 	}
 	return values

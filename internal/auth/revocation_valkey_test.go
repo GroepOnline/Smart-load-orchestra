@@ -40,7 +40,7 @@ func TestAuthRevocationLuaInvariants(t *testing.T) {
 			t.Errorf("%s: pub/sub commands forbidden", s.Name)
 		}
 		var code strings.Builder
-		for _, line := range strings.Split(s.Src, "\n") {
+		for line := range strings.SplitSeq(s.Src, "\n") {
 			if !strings.HasPrefix(strings.TrimSpace(line), "--") {
 				code.WriteString(line + "\n")
 			}

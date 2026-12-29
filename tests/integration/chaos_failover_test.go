@@ -104,7 +104,7 @@ func TestClusterPinChaosFailover(t *testing.T) {
 	}
 	disk := int64(1 << 30)
 	if err := entities.SyncPoolSystem(ctx, domain.System{
-		Envelope:           domain.Envelope{ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: clock.Now(), UpdatedAt: clock.Now()},
+		ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: clock.Now(), UpdatedAt: clock.Now(),
 		PoolID:             poolID,
 		Tier:               1,
 		Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},
@@ -374,7 +374,7 @@ func TestClusterPinACLAskRedirect(t *testing.T) {
 	}
 	disk := int64(1 << 30)
 	if err := entities.SyncPoolSystem(ctx, domain.System{
-		Envelope:           domain.Envelope{ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: clock.Now(), UpdatedAt: clock.Now()},
+		ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: clock.Now(), UpdatedAt: clock.Now(),
 		PoolID:             poolID,
 		Tier:               1,
 		Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},

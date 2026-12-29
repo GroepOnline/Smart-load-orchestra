@@ -34,7 +34,7 @@ func TestILBShadowStageDryRunPromoteAndRollback(t *testing.T) {
 
 	// Dry-run staging must not mutate active/shadow state or PlatformPolicy revision.
 	dryStatus, dryRev, err := h.svc.StageShadowILBPolicy(ctx, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-1"`)},
 		DryRun:       true,
 	}, StageShadowILBPolicyRequest{Policy: cand, MinObservations: 1, MinObservationWindowS: 5})
 	if err != nil {
@@ -50,14 +50,14 @@ func TestILBShadowStageDryRunPromoteAndRollback(t *testing.T) {
 
 	// Stale If-Match must fail with 412.
 	if _, _, err := h.svc.StageShadowILBPolicy(ctx, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-99"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-99"`)},
 	}, StageShadowILBPolicyRequest{Policy: cand}); err == nil {
 		t.Fatal("expected precondition failure for stale If-Match")
 	}
 
 	// Stage shadow for real with min observations=1 and min window=10s.
 	staged, rev2, err := h.svc.StageShadowILBPolicy(ctx, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-1"`)},
 	}, StageShadowILBPolicyRequest{Policy: cand, MinObservations: 1, MinObservationWindowS: 10})
 	if err != nil {
 		t.Fatalf("StageShadowILBPolicy: %v", err)
@@ -68,7 +68,7 @@ func TestILBShadowStageDryRunPromoteAndRollback(t *testing.T) {
 
 	// Promotion must fail-closed before minimum observations and window pass.
 	if _, _, err := h.svc.PromoteShadowILBPolicy(ctx, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-2"`)},
 	}, PromoteShadowILBPolicyRequest{}); err == nil {
 		t.Fatal("expected promotion gate rejection before observations/window")
 	}
@@ -110,7 +110,7 @@ func TestILBShadowStageDryRunPromoteAndRollback(t *testing.T) {
 
 	// Still blocked by minimum observation window until clock advances.
 	if _, _, err := h.svc.PromoteShadowILBPolicy(ctx, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-2"`)},
 	}, PromoteShadowILBPolicyRequest{}); err == nil {
 		t.Fatal("expected promotion gate rejection before observation window elapsed")
 	}
@@ -123,7 +123,7 @@ func TestILBShadowStageDryRunPromoteAndRollback(t *testing.T) {
 
 	// Promote atomically without restarting chef-server.
 	promoted, rev3, err := h.svc.PromoteShadowILBPolicy(ctx, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-2"`)},
 	}, PromoteShadowILBPolicyRequest{})
 	if err != nil {
 		t.Fatalf("PromoteShadowILBPolicy: %v", err)
@@ -137,7 +137,7 @@ func TestILBShadowStageDryRunPromoteAndRollback(t *testing.T) {
 
 	// Rollback atomically restores previous active policy.
 	rolledBack, rev4, err := h.svc.RollbackILBPolicy(ctx, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-3"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-3"`)},
 	})
 	if err != nil {
 		t.Fatalf("RollbackILBPolicy: %v", err)
@@ -161,7 +161,7 @@ func TestILBShadowSafetyViolationBlocksPromotionAndConcurrentReadsRaceFree(t *te
 	}
 	cand := candidateILBPolicy(status0.ActivePolicy)
 	if _, _, err := h.svc.StageShadowILBPolicy(ctx, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-1"`)},
 	}, StageShadowILBPolicyRequest{Policy: cand, MinObservations: 1}); err != nil {
 		t.Fatalf("StageShadowILBPolicy: %v", err)
 	}
@@ -170,28 +170,26 @@ func TestILBShadowSafetyViolationBlocksPromotionAndConcurrentReadsRaceFree(t *te
 	var wg sync.WaitGroup
 	st := h.svc.ilbState.Load()
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, _, _ = h.svc.GetILBPolicyStatus(ctx)
 			h.svc.evaluateShadow(ctx, st, ilb.ScheduleInput{
 				Job:  ilb.JobInput{ID: "job_err", PoolID: "polp_empty"},
 				Pool: ilb.PoolInput{ID: "polp_empty"},
 			}, ilb.Decision{}, domain.ErrValidation)
-		}()
+		})
 	}
 	wg.Wait()
 
 	// Shadow errors recorded -> promotion must fail closed.
 	if _, _, err := h.svc.PromoteShadowILBPolicy(ctx, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-2"`)},
 	}, PromoteShadowILBPolicyRequest{}); err == nil {
 		t.Fatal("expected promotion failure when shadow recorded errors")
 	}
 
 	// Rollback clears staged shadow even when there is no previous active policy.
 	cleared, rev3, err := h.svc.RollbackILBPolicy(ctx, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-2"`)},
 	})
 	if err != nil || rev3 != 3 || cleared.HasShadow {
 		t.Fatalf("rollback shadow clear failed: rev=%d status=%+v err=%v", rev3, cleared, err)

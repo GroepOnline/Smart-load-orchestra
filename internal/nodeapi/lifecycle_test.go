@@ -16,9 +16,9 @@ func createLifecyclePool(t *testing.T, env *nodeTestEnv) string {
 	poolID := env.id(t, domain.KindPool)
 	now := env.clock.Now().UTC()
 	pool := domain.Pool{
-		Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Name:     "lifecycle",
-		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+		ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Name:  "lifecycle",
+		Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
 	}
 	raw, err := json.Marshal(pool)
 	if err != nil {
@@ -41,7 +41,7 @@ func createLifecycleCanonicalPairWithPreOfferHook(t *testing.T, env *nodeTestEnv
 	jobID, attemptID := env.id(t, domain.KindJob), env.id(t, domain.KindAttempt)
 	now := env.clock.Now().UTC()
 	job := domain.Job{
-		Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       "tenant-a",
 		PoolID:         poolID,
 		SourceID:       env.id(t, domain.KindSource),
@@ -73,7 +73,7 @@ func createLifecycleCanonicalPairWithPreOfferHook(t *testing.T, env *nodeTestEnv
 		t.Fatalf("offer attempt: %v", err)
 	}
 	attempt := domain.Attempt{
-		Envelope:         domain.Envelope{ID: attemptID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: attemptID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		JobID:            jobID,
 		SystemID:         sysID,
 		FenceToken:       offer.FenceToken,

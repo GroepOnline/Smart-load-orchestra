@@ -398,11 +398,9 @@ func TestVerifyConcurrentSingleflightAndNonBlockingHotPath(t *testing.T) {
 		c := validClaims()
 		c.kid = "flood-" + string(rune('A'+i))
 		tok := signToken(t, c)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, _ = v.Verify(t.Context(), tok, "sys_01JTEST")
-		}()
+		})
 	}
 
 	// Wait until the single coalesced refresh is blocked inside Fetch.

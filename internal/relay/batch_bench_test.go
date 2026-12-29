@@ -26,16 +26,14 @@ func buildMixedBatchMessages(b *testing.B, count, slowEvery int) []redis.XMessag
 			evType = "job.slow"
 		}
 		raw, err := json.Marshal(domain.Event{
-			Envelope: domain.Envelope{
-				ID:            fmt.Sprintf("evt_bench_%02d", i),
-				SchemaVersion: domain.SchemaV1,
-				Revision:      1,
-				CreatedAt:     now,
-				UpdatedAt:     now,
-			},
-			Type:  evType,
-			Shard: 0,
-			Data:  map[string]any{},
+			ID:            fmt.Sprintf("evt_bench_%02d", i),
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			Type:          evType,
+			Shard:         0,
+			Data:          map[string]any{},
 		})
 		if err != nil {
 			b.Fatal(err)
@@ -63,13 +61,13 @@ func BenchmarkMixedBatchConsume(b *testing.B) {
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{
 			{
-				Envelope:   domain.Envelope{ID: "sub_slow", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_slow", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://slow.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.slow"},
 			},
 			{
-				Envelope:   domain.Envelope{ID: "sub_healthy", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_healthy", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://healthy.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.healthy"},

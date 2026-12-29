@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,12 +16,7 @@ func directEventEnabled(d *directTrigger, eventType string) bool {
 	if d == nil {
 		return false
 	}
-	for _, event := range d.Events {
-		if event == eventType {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(d.Events, eventType)
 }
 
 func (p *canaryPolicy) matchDirectSelectors(event directTriggerEvent) []*canarySelector {

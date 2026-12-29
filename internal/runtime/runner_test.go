@@ -180,7 +180,7 @@ func (f *orderedNodePlane) RenewLease(ctx context.Context, attemptID string, fen
 }
 
 func TestAttemptRunnerRenewsLeaseBeforeHeartbeatWork(t *testing.T) {
-	node := &orderedNodePlane{fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}}
+	node := &orderedNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "sleep 0.05"})
 	code, err := runner.Run(context.Background(), "att-test")
 	if err != nil || code != 0 {
@@ -631,9 +631,9 @@ func (n *blockingAppendNode) AppendLogs(ctx context.Context, attemptID string, f
 
 func TestFlushLogsDoesNotDropLinesAppendedDuringNetworkCall(t *testing.T) {
 	node := &blockingAppendNode{
-		fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}},
-		started:       make(chan struct{}),
-		release:       make(chan struct{}),
+		attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()},
+		started: make(chan struct{}),
+		release: make(chan struct{}),
 	}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "true"})
 	runner.logbuf.Append([]byte("old"))
@@ -796,7 +796,7 @@ func (n *blockingHeartbeatNode) Heartbeat(ctx context.Context, hb Heartbeat) err
 }
 
 func TestTickLeaseUnblocksHeartbeatAtSelfFence(t *testing.T) {
-	node := &blockingHeartbeatNode{fakeNodePlane: fakeNodePlane{disableRenew: true}, started: make(chan struct{})}
+	node := &blockingHeartbeatNode{disableRenew: true, started: make(chan struct{})}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "true"})
 	fenceEpoch := runner.fence.Arm(time.Now().Add(25 * time.Millisecond).UnixMilli())
 	defer runner.fence.Disarm()

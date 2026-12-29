@@ -319,13 +319,11 @@ func toDomainTrace(traceID, jobID string, tr ilb.DecisionTrace, now time.Time) d
 		}
 	}
 	return domain.DecisionTrace{
-		Envelope: domain.Envelope{
-			ID:            traceID,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:             traceID,
+		SchemaVersion:  domain.SchemaV1,
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 		JobID:          jobID,
 		FromSystemID:   fromPtr,
 		ToSystemID:     toPtr,

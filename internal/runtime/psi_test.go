@@ -124,8 +124,7 @@ func TestPSIReaderMalformed(t *testing.T) {
 	if errors.Is(err, ErrPSIUnavailable) {
 		t.Fatalf("malformed data misreported as unavailable: %v", err)
 	}
-	var pe *PSIError
-	if !errors.As(err, &pe) {
+	if _, ok := errors.AsType[*PSIError](err); !ok {
 		t.Fatalf("error type %T; want *PSIError", err)
 	}
 }

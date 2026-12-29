@@ -119,7 +119,7 @@ func parseClusterAddressMap(raw string) (map[string]string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return out, nil
 	}
-	for _, entry := range strings.Split(raw, ",") {
+	for entry := range strings.SplitSeq(raw, ",") {
 		from, to, ok := strings.Cut(entry, "=")
 		from, to = strings.TrimSpace(from), strings.TrimSpace(to)
 		if !ok || from == "" || to == "" {
@@ -169,7 +169,7 @@ func openClusterClient(clusterRaw, username, password string, tlsConfig *tls.Con
 		return nil, err
 	}
 	addrs := make([]string, 0)
-	for _, part := range strings.Split(clusterRaw, ",") {
+	for part := range strings.SplitSeq(clusterRaw, ",") {
 		part = strings.TrimSpace(part)
 		if part != "" {
 			addrs = append(addrs, part)

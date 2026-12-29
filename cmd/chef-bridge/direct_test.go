@@ -821,10 +821,8 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	canonical := domain.Job{
-		Envelope: domain.Envelope{
-			ID: "job_01KE5Q8600YP1F1M7WM20HANKA", SchemaVersion: domain.SchemaV1, Revision: 1,
-			CreatedAt: now, UpdatedAt: now,
-		},
+		ID: "job_01KE5Q8600YP1F1M7WM20HANKA", SchemaVersion: domain.SchemaV1, Revision: 1,
+		CreatedAt: now, UpdatedAt: now,
 		TenantID: body.TenantID, PoolID: body.PoolID, SourceID: body.SourceID, ProfileID: body.ProfileID,
 		Priority: body.Priority, TrustTier: body.TrustTier, HandoffMode: domain.HandoffMode(body.HandoffMode),
 		EstimatedUnits: body.EstimatedUnits, IdempotencyKey: body.IdempotencyKey, State: domain.JobQueued,

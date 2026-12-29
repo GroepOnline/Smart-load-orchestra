@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -253,12 +254,7 @@ func validateExactStringSet(field string, values []string) error {
 }
 
 func workflowTriggerEventPresent(workflow *workflowClassificationWorkflow, sourceEvent string) bool {
-	for _, event := range workflow.TriggerEvents {
-		if event == sourceEvent {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(workflow.TriggerEvents, sourceEvent)
 }
 
 func directJobClassificationDecision(report *workflowClassificationReport, trigger *directTrigger, sourceEvent string) (*workflowClassificationJob, *workflowClassificationWorkflow, string) {
