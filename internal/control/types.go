@@ -402,7 +402,9 @@ func (d Dependencies) validate() error {
 type Service struct {
 	cfg                      Config
 	deps                     Dependencies
-	scheduler                ilb.Scheduler
+	ilbState                 atomic.Pointer[ilbSchedulerState]
+	ilbMu                    sync.Mutex
+	ilbShadow                shadowCounters
 	approvalIndexBackfilled  atomic.Bool
 	approvalStatusBackfilled atomic.Bool
 	bufferedWaitSweepMu      sync.Mutex
@@ -426,7 +428,9 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("control: init ILB scheduler: %w", err)
 	}
-	return &Service{cfg: cfg, deps: deps, scheduler: sched}, nil
+	svc := &Service{cfg: cfg, deps: deps}
+	svc.ilbState.Store(&ilbSchedulerState{active: sched, activeDigest: ilbPolicyDigest(sched.Policy())})
+	return svc, nil
 }
 
 // Precondition holds RFC 9110 conditional request headers.

@@ -38,6 +38,7 @@ var subcommands = map[string]subcommandFunc{
 	"check-workflow-perms":               func(a []string, _ io.Reader, _, e io.Writer) int { return runCheckWorkflowPerms(a, e) },
 	"check-no-new-python":                func(a []string, _ io.Reader, _, e io.Writer) int { return runCheckNoNewPython(a, e) },
 	"test-perf-report":                   func(a []string, _ io.Reader, o, e io.Writer) int { return runTestPerfReport(a, o, e) },
+	"bench-report":                       func(a []string, _ io.Reader, o, e io.Writer) int { return runBenchReport(a, o, e) },
 	"generate-httpapi-tests":             func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateHTTPAPITests(a, o, e) },
 	"generate-control-crud-adapters":     func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateControlCRUDAdapters(a, o, e) },
 	"bench-dispatch-truncated":           func(a []string, _ io.Reader, o, e io.Writer) int { return runBenchDispatchTruncated(a, o, e) },
@@ -95,6 +96,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  check-workflow-perms           Fail if workflows declare top-level write permissions")
 	_, _ = fmt.Fprintln(w, "  check-no-new-python            Enforce no-new-Python ratchet across files and workflows")
 	_, _ = fmt.Fprintln(w, "  test-perf-report               Summarize go test -json output and slowest tests")
+	_, _ = fmt.Fprintln(w, "  bench-report                   Run Go benchmarks across Orchestra planes and summarize ns/op, B/op, allocs/op")
 	_, _ = fmt.Fprintln(w, "  generate-httpapi-tests         Generate HTTP API server wrapper tests")
 	_, _ = fmt.Fprintln(w, "  generate-control-crud-adapters Generate control plane CRUD adapters and tests")
 	_, _ = fmt.Fprintln(w, "  bench-dispatch-truncated       Measure median wall time for dispatch truncation test")
