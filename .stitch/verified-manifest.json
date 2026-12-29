@@ -5,27 +5,17 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ba8cd14341b801f51d07382a84ca5daa679cbe01",
-  "base_tree_sha": "0195d28f0c1f2438bb438d817e62706a7e66cd29",
-  "diff_digest_sha256": "6a45918981060e00be286929f7796493d725493dbb082aec3668b2fdbf4e13e3",
+  "base_sha": "ddb21da68a80ca0a7cd06f8170022c4589568d24",
+  "base_tree_sha": "e12e11a4020d33b333717a92bc1c2978155885ff",
+  "diff_digest_sha256": "6229c7d2449274ff442956c9e7ecb8e76558cbe394b8d2a98e1664ce7a7a1868",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/control/approval_list_bench_test.go",
-      "status": "A",
-      "sha256": "0320a97394c12a8034000801d62f358085e171738b62f8117e5431be719e280a"
-    },
-    {
       "path": "internal/control/approval_status_index_test.go",
-      "status": "A",
-      "sha256": "180c2bfa3335aedb0abec8cde315c4e9697d002174a95c474f252d4c3df50e90"
-    },
-    {
-      "path": "internal/control/approvals.go",
       "status": "M",
-      "sha256": "f4fc417ee29200169e23ca69798169c719bd62e8cec4860fd333cba8a3baebc4"
+      "sha256": "180c2bfa3335aedb0abec8cde315c4e9697d002174a95c474f252d4c3df50e90"
     },
     {
       "path": "internal/control/approvals_decision.go",
@@ -33,44 +23,19 @@
       "sha256": "f249c01c133c231268837e7ca848801ce4fe9b9f7621bb708dccc99cb8004156"
     },
     {
-      "path": "internal/control/approvals_list.go",
-      "status": "A",
-      "sha256": "05fd85b75624cf73b62df34bf9a2e1af5089ce412760207b723a60383dd91b35"
-    },
-    {
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
       "sha256": "2a7b2a32adf1f1d0d55c2e223d0c393d4b534ea87c7e33fa440d68b38c234ab4"
     },
     {
-      "path": "internal/control/mutation_journal_replay.go",
-      "status": "M",
-      "sha256": "7bba887b4fa14beb149d345e020b639cbd8bca09bfe7b0ea118288902e60b40e"
-    },
-    {
-      "path": "internal/control/registrations.go",
-      "status": "M",
-      "sha256": "1f9de95c46d0ed3ee4b937396f3b4f72532642119a734737d95c5edbf7eb375e"
-    },
-    {
-      "path": "internal/control/types.go",
-      "status": "M",
-      "sha256": "f11478801d27a7b3591d1069319f7133b069d5afa95abb1f2bd138b3680b27cb"
-    },
-    {
       "path": "internal/redisstore/approval_status_indexes.go",
-      "status": "A",
+      "status": "M",
       "sha256": "91775785597dd9cb409b2cbe7fcdf5c57edb2846f6af6f1b42e09f83585a4dd7"
     },
     {
       "path": "internal/redisstore/approval_status_indexes_test.go",
-      "status": "A",
-      "sha256": "a95104ac1e9bfa2c8142d1cae2d89a64680d751fc5f00eb2fd0ed40c5fda5afd"
-    },
-    {
-      "path": "internal/redisstore/registration_indexes.go",
       "status": "M",
-      "sha256": "2344549d77aa40ffbfc524ab8b2c59b2da84a06de58e6133f7d1ee0b2d5131e4"
+      "sha256": "a95104ac1e9bfa2c8142d1cae2d89a64680d751fc5f00eb2fd0ed40c5fda5afd"
     }
   ],
   "proof_artifacts": [
