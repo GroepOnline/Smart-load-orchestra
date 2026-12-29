@@ -22,17 +22,18 @@ type DeliveryClient interface {
 // breaker, and Standard Webhooks v1 dual-signing invariants. Each subscription
 // isolates its dead-letter state in its own "{dlq:<subId>}" Valkey hash.
 type SubscriptionDispatcher struct {
-	client            httpDoer
-	tokenClient       httpDoer
-	resolve           SecretResolver
-	lookupDestination DestinationLookup
-	slots             redisstore.SlotClientProvider
-	writePin          redisstore.Pin
-	attemptTimeout    time.Duration
-	now               func() time.Time
-	retryPolicy       RetryPolicy
-	randInt64N        func(int64) int64
-	sleep             func(context.Context, time.Duration) error
+	client              httpDoer
+	tokenClient         httpDoer
+	resolve             SecretResolver
+	lookupDestination   DestinationLookup
+	slots               redisstore.SlotClientProvider
+	writePin            redisstore.Pin
+	attemptTimeout      time.Duration
+	now                 func() time.Time
+	retryPolicy         RetryPolicy
+	maxDeliveryAttempts int
+	randInt64N          func(int64) int64
+	sleep               func(context.Context, time.Duration) error
 
 	tokenMu        sync.Mutex
 	tokenSources   map[string]cachedTokenSource
@@ -149,29 +150,9 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	if err != nil {
 		return Result{DeliveryID: del.ID, Err: err}, err
 	}
-	firstFailed := time.Time{}
-	var lastRes Result
-	attempts := 0
-	budgetEnabled := d.retryPolicy.enabled()
-	remainingBudget := d.retryPolicy.worstCaseRemaining(1, maxAttempts)
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		attempts++
-		outcome := d.executeAttempt(ctx, subID, del)
-		lastRes = outcome.result
-		if lastRes.OK || !lastRes.Retryable {
-			return lastRes, nil
-		}
-		if firstFailed.IsZero() {
-			firstFailed = d.now()
-		}
-		if attempt == maxAttempts {
-			break
-		}
-		var ok bool
-		ok, remainingBudget = d.waitBeforeRetry(ctx, attempt, outcome, budgetEnabled, remainingBudget)
-		if !ok {
-			break
-		}
+	lastRes, attempts, firstFailed := d.executeWithRetries(ctx, subID, del, maxAttempts)
+	if lastRes.OK || !lastRes.Retryable {
+		return lastRes, nil
 	}
 	now := d.now()
 	entry := DeadLetter{
@@ -190,13 +171,43 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 		FirstFailedAt: firstFailed,
 		LastFailedAt:  now,
 	}
-	if err := dlq.Put(ctx, entry); err != nil {
+	dlqCtx, cancelDLQ := detachedDLQWriteContext(ctx, dlqWriteTimeout(d.writePin))
+	defer cancelDLQ()
+	if err := dlq.Put(dlqCtx, entry); err != nil {
 		errDLQ := fmt.Errorf("webhook: store dead letter %q for %q: %w", del.ID, subID, err)
 		lastRes.Err = errors.Join(lastRes.Err, errDLQ)
 		return lastRes, errDLQ
 	}
 	lastRes.DeadLettered = true
 	return lastRes, nil
+}
+
+func (d *SubscriptionDispatcher) executeWithRetries(ctx context.Context, subID string, del Delivery, maxAttempts int) (Result, int, time.Time) {
+	firstFailed := time.Time{}
+	var lastRes Result
+	attempts := 0
+	budgetEnabled := d.retryPolicy.enabled()
+	remainingBudget := d.retryPolicy.worstCaseRemaining(1, maxAttempts)
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		attempts++
+		outcome := d.executeAttempt(ctx, subID, del)
+		lastRes = outcome.result
+		if lastRes.OK || !lastRes.Retryable {
+			return lastRes, attempts, firstFailed
+		}
+		if firstFailed.IsZero() {
+			firstFailed = d.now()
+		}
+		if attempt == maxAttempts {
+			break
+		}
+		var ok bool
+		ok, remainingBudget = d.waitBeforeRetry(ctx, attempt, outcome, budgetEnabled, remainingBudget)
+		if !ok {
+			break
+		}
+	}
+	return lastRes, attempts, firstFailed
 }
 
 func (d *SubscriptionDispatcher) waitBeforeRetry(ctx context.Context, attempt int, outcome attemptOutcome, budgetEnabled bool, remainingBudget time.Duration) (bool, time.Duration) {
@@ -292,7 +303,8 @@ func (d *SubscriptionDispatcher) ReplaySubscription(ctx context.Context, subID, 
 			del.SecretHeaders = cloneStringMap(dest.SecretHeaders)
 		}
 	}
-	res := d.executeOnce(ctx, subID, del)
+	maxAttempts := max(d.maxDeliveryAttempts, 1)
+	res, _, _ := d.executeWithRetries(ctx, subID, del, maxAttempts)
 	if res.OK {
 		if err := dlq.Delete(ctx, id); err != nil {
 			res.Err = errors.Join(res.Err, fmt.Errorf("webhook: delete dead letter %q: %w", id, err))

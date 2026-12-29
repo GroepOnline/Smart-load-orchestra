@@ -8,10 +8,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
 
-func scheduleWorkerHolderID() string {
-	return workerlease.NewHolderID("chef-server")
-}
-
 func startScheduleTickerMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
 	svc := handlers.controlService
 	if svc == nil || workers == nil {

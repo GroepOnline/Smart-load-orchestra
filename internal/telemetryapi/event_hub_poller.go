@@ -319,10 +319,6 @@ func (h *eventHub) pollOnce(ctx context.Context) bool {
 	return h.pollReconcilePage(ctx, tailCursor, reconcileCursor, floor)
 }
 
-func (h *eventHub) broadcastBatch(items []rawEvent) {
-	h.publishItems(items)
-}
-
 func (h *eventHub) publishItems(items []rawEvent) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

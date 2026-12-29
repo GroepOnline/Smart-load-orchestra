@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +92,7 @@ func TestCLIEndToEndDefaultLedgerAndBaseline(t *testing.T) {
 		t.Fatalf("expected telemetry summary on stderr, got %q", stderr.String())
 	}
 
-	rec, err := loadBaseline(ledgerPath)
+	rec, err := loadBaselineForPlatform(ledgerPath, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatalf("loadBaseline on written ledger failed: %v", err)
 	}
@@ -447,7 +448,7 @@ func TestCLIControlPlaneConfigWritesTelemetryAndScenarios(t *testing.T) {
 	}
 	_ = runWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500))
 
-	rec, err := loadBaseline(ledgerPath)
+	rec, err := loadBaselineForPlatform(ledgerPath, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatalf("loadBaseline on control-plane ledger failed: %v", err)
 	}

@@ -177,10 +177,6 @@ func toolchainComponentNames(probes []domain.ToolchainComponentProbe) []string {
 	return components
 }
 
-func toILBSystem(sys domain.System) ilb.SystemInput {
-	return toILBSystemWithTelemetry(sys, redisstore.PoolSystemTelemetry{})
-}
-
 func toILBSystemWithTelemetry(sys domain.System, tel redisstore.PoolSystemTelemetry) ilb.SystemInput {
 	res := ilb.Resources{CPUMillis: sys.Resources.CPUMillis, MemoryBytes: sys.Resources.MemoryBytes}
 	if sys.Resources.DiskBytes != nil {
