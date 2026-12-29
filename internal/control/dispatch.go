@@ -196,7 +196,11 @@ func (s *Service) placeJob(ctx context.Context, job domain.Job, profile domain.E
 	if err != nil {
 		return ilb.Decision{}, err
 	}
-	dec, schedErr := s.scheduler.Schedule(in)
+	state := s.ilbState.Load()
+	dec, schedErr := state.active.Schedule(in)
+	if state.shadow != nil {
+		s.evaluateShadow(ctx, state, in, dec, schedErr)
+	}
 	if schedErr != nil {
 		return ilb.Decision{}, translateError(schedErr)
 	}
@@ -267,8 +271,9 @@ func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan disp
 }
 
 func (s *Service) recordDispatchOfferTelemetry(ctx context.Context, job domain.Job, plan dispatchPlan) {
-	gammaMicro := ilb.Quantize(s.cfg.ILBPolicy.EWMADecay)
-	peakGammaMicro := ilb.Quantize(s.cfg.ILBPolicy.PeakDecay)
+	activePol := s.activeScheduler().Policy()
+	gammaMicro := ilb.Quantize(activePol.EWMADecay)
+	peakGammaMicro := ilb.Quantize(activePol.PeakDecay)
 	if err := s.deps.Aux.RecordPoolSystemAssignment(
 		ctx,
 		job.PoolID,

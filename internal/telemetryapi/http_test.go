@@ -65,6 +65,7 @@ func TestWriteProblemMappingsAndInternalDetail(t *testing.T) {
 		{ErrNotFound, 404, "ERR_NOT_FOUND"},
 		{&http.MaxBytesError{Limit: 16}, 413, "ERR_BAD_REQUEST"},
 		{ErrNotImplemented, 501, "ERR_NOT_IMPLEMENTED"},
+		{ErrBadGateway, 502, "ERR_BAD_GATEWAY"},
 		{redisstore.ErrIdempotencyInflight, 409, "ERR_IDEMPOTENCY_CONFLICT"},
 		{redisstore.ErrIdempotencyMismatch, 422, "ERR_IDEMPOTENCY_MISMATCH"},
 		{errors.New("store driver detail"), 500, "ERR_INTERNAL"},
@@ -1268,5 +1269,100 @@ func TestStreamEventsExitsOnStalledClientWriteDeadline(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("StreamEvents did not exit within bounded write deadline for stalled client")
+	}
+}
+
+func TestReplayDeadLetterHTTPErrorMappingAndIsolation(t *testing.T) {
+	postReplay := func(h http.Handler, subID, idemKey, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/telemetry/dlq/"+subID+"/replay", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer ok")
+		req.Header.Set("Idempotency-Key", idemKey)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, tc := range []struct {
+		name       string
+		result     webhook.Result
+		wantStatus int
+		wantCode   string
+	}{
+		{
+			name:       "not_found_404",
+			result:     webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("webhook: replay: %w", webhook.ErrNotFound)},
+			wantStatus: http.StatusNotFound,
+			wantCode:   "ERR_NOT_FOUND",
+		},
+		{
+			name:       "bad_key_400",
+			result:     webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("webhook: %w", redisstore.ErrKey)},
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "ERR_BAD_REQUEST",
+		},
+		{
+			name:       "downstream_503_maps_to_502",
+			result:     webhook.Result{DeliveryID: "evt_1", StatusCode: 503, Retryable: true, Err: errors.New("endpoint returned 503")},
+			wantStatus: http.StatusBadGateway,
+			wantCode:   "ERR_BAD_GATEWAY",
+		},
+		{
+			name:       "storage_error_500",
+			result:     webhook.Result{DeliveryID: "evt_1", Err: errors.New("secret valkey internal detail")},
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   "ERR_INTERNAL",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := env(t)
+			svc.deps.Replayer = funcReplayer{fn: func(_ context.Context, _, _ string) webhook.Result {
+				return tc.result
+			}}
+			h := authedHandler(t, svc)
+			rec := postReplay(h, "sub_1", "k-"+tc.name, `{"event_id":"evt_1"}`)
+			if rec.Code != tc.wantStatus || !strings.Contains(rec.Body.String(), tc.wantCode) {
+				t.Fatalf("status=%d body=%s; want %d %s", rec.Code, rec.Body.String(), tc.wantStatus, tc.wantCode)
+			}
+			if tc.wantStatus == http.StatusInternalServerError && strings.Contains(rec.Body.String(), "secret valkey internal detail") {
+				t.Fatalf("internal error detail leaked: %s", rec.Body.String())
+			}
+		})
+	}
+
+	// Cross-subscription replay with identical Idempotency-Key executes both subscriptions,
+	// while same-subscription reuse with a different body returns 422 ERR_IDEMPOTENCY_MISMATCH.
+	svc, _ := env(t)
+	replayer := &okReplayer{}
+	svc.deps.Replayer = replayer
+	h := authedHandler(t, svc)
+	rec1 := postReplay(h, "sub_1", "shared-idem", `{"event_id":"evt_9"}`)
+	rec2 := postReplay(h, "sub_2", "shared-idem", `{"event_id":"evt_9"}`)
+	if rec1.Code != http.StatusAccepted || rec2.Code != http.StatusAccepted || replayer.called != 2 {
+		t.Fatalf("cross-sub replay rec1=%d rec2=%d calls=%d", rec1.Code, rec2.Code, replayer.called)
+	}
+	recMismatch := postReplay(h, "sub_1", "shared-idem", `{"event_id":"evt_other"}`)
+	if recMismatch.Code != http.StatusUnprocessableEntity || !strings.Contains(recMismatch.Body.String(), "ERR_IDEMPOTENCY_MISMATCH") {
+		t.Fatalf("mismatch status=%d body=%s; want 422 ERR_IDEMPOTENCY_MISMATCH", recMismatch.Code, recMismatch.Body.String())
+	}
+
+	// Ticket issuance failure aborts inflight idempotency so HTTP retry succeeds instead of 409.
+	svcTicket, _ := env(t)
+	svcTicket.deps.Tickets = &failOnceTickets{memTickets: &memTickets{}, err: errors.New("temporary ticket store error")}
+	hTicket := authedHandler(t, svcTicket)
+	req1 := httptest.NewRequest(http.MethodPost, "/v1/telemetry/ws-tickets", nil)
+	req1.Header.Set("Authorization", "Bearer ok")
+	req1.Header.Set("Idempotency-Key", "ticket-http-retry")
+	tRec1 := httptest.NewRecorder()
+	hTicket.ServeHTTP(tRec1, req1)
+	if tRec1.Code != http.StatusInternalServerError {
+		t.Fatalf("first ticket attempt status=%d body=%s; want 500", tRec1.Code, tRec1.Body.String())
+	}
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/telemetry/ws-tickets", nil)
+	req2.Header.Set("Authorization", "Bearer ok")
+	req2.Header.Set("Idempotency-Key", "ticket-http-retry")
+	tRec2 := httptest.NewRecorder()
+	hTicket.ServeHTTP(tRec2, req2)
+	if tRec2.Code != http.StatusOK {
+		t.Fatalf("retry ticket attempt status=%d body=%s; want 200", tRec2.Code, tRec2.Body.String())
 	}
 }
