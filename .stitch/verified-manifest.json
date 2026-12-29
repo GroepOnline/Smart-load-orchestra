@@ -7,16 +7,9 @@
   "base_ref": "origin/main",
   "base_sha": "866b232bfc8cc374d210b5c91baa9b346ff37b44",
   "base_tree_sha": "ec7e09d460e16c8597f55c7238a6944609a3d71d",
-  "diff_digest_sha256": "feb964acd33175ac68449b2a24ac7937c6d8bb92c6b3e2be13a25d9e04781b79",
+  "diff_digest_sha256": "6976b041b7543b45f46c955161f22f296df0a692c3267aa638ac5a81f9bf2632",
   "checks": [
-    "build",
-    "control-race-tests",
-    "domain-exports",
-    "file-budgets",
-    "openapi",
-    "revive",
-    "test-only-prod-funcs",
-    "tests"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -65,6 +58,11 @@
       "sha256": "f250c7d4e0fa5c6644e054c1dd0764e1899bf77a486b3d0b3e2583862b30fa3c"
     },
     {
+      "path": "internal/control/approval_policy.go",
+      "status": "A",
+      "sha256": "67b030fcc49d7ea81bc79a617280b48006f0c0795780d4315e9d0a1450e31ab8"
+    },
+    {
       "path": "internal/control/config.go",
       "status": "M",
       "sha256": "22b46175925f72e9e66b9e28008d4a1a8a5c5f4d4608a372bef46a1e6dd56812"
@@ -82,7 +80,7 @@
     {
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
-      "sha256": "30e1c5b9e21ffb3bb9a2f0b2f7b3554439a07a353faa76b6b67c874034590d74"
+      "sha256": "35a4360e93da009d5d1d61b0e9506211a6e216e342082c3161bd61ae8bd692e4"
     },
     {
       "path": "internal/control/event_trigger_eval.go",
@@ -100,9 +98,19 @@
       "sha256": "744737e92b11f4c112b916a97543a94a55c52e4ef5cbedec5331cd2e5c85f447"
     },
     {
+      "path": "internal/control/job_batch.go",
+      "status": "A",
+      "sha256": "c5cb05a35e8b5b41adff9b48762ea43ad977a7e1399e719fdfcceb36362d1e62"
+    },
+    {
+      "path": "internal/control/job_dependencies_memstore_test.go",
+      "status": "M",
+      "sha256": "691366579d725afa007bf3a6c5c23ccfc488f63185bb353a4e6be3758fee7a60"
+    },
+    {
       "path": "internal/control/schedule_workflow_test.go",
       "status": "A",
-      "sha256": "51c73c593a9c1b8da11c5e534c3aa70afc0c24cffffae55fbdcf4baaf168bf48"
+      "sha256": "f5f3110db3b4cf638a493b204551eddc0f23d6239ebec2de5fa8c512ebd75462"
     },
     {
       "path": "internal/control/scheduler_tick.go",
@@ -122,12 +130,17 @@
     {
       "path": "internal/control/types.go",
       "status": "M",
-      "sha256": "7e886ed449bebaca6ef80cef8c7a9ae1a8dcfc4d2cc432585d44183a7928aef0"
+      "sha256": "58a4256febb38ef7e8daf0ed49ab6c736af4aa2c2c765f0d85b38139616cc33b"
+    },
+    {
+      "path": "internal/control/workflow_batch_admission_test.go",
+      "status": "A",
+      "sha256": "772c23ee270553b18c12d85ca8de654c65ed98e5e0d4bc3d3d8aa63088b501f2"
     },
     {
       "path": "internal/control/workflow_expand.go",
       "status": "A",
-      "sha256": "42454f62de265f73a306bfd68edcc6382040ed815d04c18cdaca1a9da53a688c"
+      "sha256": "21fa631c4d153454f550076093b9c7475b2791a597dab4043375514817b4df9a"
     },
     {
       "path": "internal/domain/event_trigger.go",
@@ -183,6 +196,61 @@
       "path": "internal/httpapi/control/transport_gen_test.go",
       "status": "M",
       "sha256": "416e6c95116975e6868c78e3d42b25a912d5c54708a1ef2bbdde82313b9c0541"
+    },
+    {
+      "path": "internal/nodeapi/fake_control_redis_test.go",
+      "status": "M",
+      "sha256": "84743dd696e16b1bd25920f9948ee896e9ee1384f135aa9cfa4bd69382c081a3"
+    },
+    {
+      "path": "internal/nodeapi/job_batch_fake_test.go",
+      "status": "A",
+      "sha256": "60b2683b1fc2d767d7e5734c2d0ab26d9ea0d43652ee613a6322540f7b6a6610"
+    },
+    {
+      "path": "internal/redisstore/control_fake_test.go",
+      "status": "M",
+      "sha256": "5d6e6aaf7c3bd516edac815bbfb2292c0da03d15218fa15149373139d2a7d7c3"
+    },
+    {
+      "path": "internal/redisstore/control_lua.go",
+      "status": "M",
+      "sha256": "98e3bf4ef5d44f86638f465a97d53c49b5851e47bc4f3b96750220c5a9fd4807"
+    },
+    {
+      "path": "internal/redisstore/control_lua_batch.go",
+      "status": "A",
+      "sha256": "daf6e2fc3332b7e72b77dc979ffb8ffad1d220e837ad5e472bf96425a76a8521"
+    },
+    {
+      "path": "internal/redisstore/control_lua_lint_test.go",
+      "status": "M",
+      "sha256": "de44c5d48c410be2c3ff2ee29b6d1f8fa43f4bbd12e72c26cd01195218b14dbf"
+    },
+    {
+      "path": "internal/redisstore/entity_job_batch.go",
+      "status": "A",
+      "sha256": "e18e5342f610d7ce5945cc01e99fa5bcee4241338ac747dc637e0924617f3e8e"
+    },
+    {
+      "path": "internal/redisstore/entity_job_batch_test.go",
+      "status": "A",
+      "sha256": "072adcd8f3e450ce5372718dc31b7445ac39b391a5325b2b595e48edbbd91c8f"
+    },
+    {
+      "path": "internal/redisstore/job_batch_fake_test.go",
+      "status": "A",
+      "sha256": "a014a46223ef0fa0ba4ad021c32d015243e045a5c291ad87d86ce382beb9bd1c"
+    },
+    {
+      "path": "internal/redisstore/job_dependencies.go",
+      "status": "M",
+      "sha256": "289f4dc743f39f19e882b5b462a564caa5c0ea7719b5d0abd67809970526ffd8"
+    },
+    {
+      "path": "internal/redisstore/lua/control_job_batch_admission.lua",
+      "status": "A",
+      "sha256": "a10932479a559f12b8853fe31d0c72c802b5fadd8455c5bdade81a6a56fcd003"
     },
     {
       "path": "internal/redisstore/schedule_buffered_wait.go",
