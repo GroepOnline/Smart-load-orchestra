@@ -53,13 +53,13 @@ func sampleValue(t reflect.Type, depth int) reflect.Value {
 	if depth > 2 {
 		return reflect.Zero(t)
 	}
-	if t == reflect.TypeOf((*context.Context)(nil)).Elem() {
+	if t == reflect.TypeFor[context.Context]() {
 		return reflect.ValueOf(context.Background())
 	}
-	if t == reflect.TypeOf((*io.Reader)(nil)).Elem() {
+	if t == reflect.TypeFor[io.Reader]() {
 		return reflect.ValueOf(io.Reader(strings.NewReader(`{}`)))
 	}
-	if t == reflect.TypeOf(time.Time{}) {
+	if t == reflect.TypeFor[time.Time]() {
 		return reflect.ValueOf(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	}
 	switch t.Kind() {
@@ -88,7 +88,7 @@ func sampleValue(t reflect.Type, depth int) reflect.Value {
 		elem.Elem().Set(sampleValue(t.Elem(), depth+1))
 		return elem
 	case reflect.Slice:
-		if t == reflect.TypeOf([]byte(nil)) {
+		if t == reflect.TypeFor[[]byte]() {
 			return reflect.ValueOf([]byte(`{}`))
 		}
 		s := reflect.MakeSlice(t, 1, 1)
@@ -198,7 +198,7 @@ func exerciseClient(t *testing.T, client any, rt *staticRoundTripper) {
 				if mt.IsVariadic() && j == mt.NumIn()-1 {
 					continue
 				}
-				if mt.In(j) == reflect.TypeOf((*io.Reader)(nil)).Elem() {
+				if mt.In(j) == reflect.TypeFor[io.Reader]() {
 					args[j-1] = reflect.ValueOf(io.Reader(strings.NewReader(`{}`)))
 				}
 			}
