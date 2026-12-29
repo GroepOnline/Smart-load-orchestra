@@ -227,34 +227,44 @@ func resolveJobCreateIdempotencyKey(fs *pflag.FlagSet, doc map[string]any, fileP
 	return fallbackKey, true, nil
 }
 
-func buildJobCreatePayload(fs *pflag.FlagSet, stdin io.Reader, filePath string, f jobCreateFlags) ([]byte, string, bool, error) {
-	doc := make(map[string]any)
+func loadJobCreateDoc(fs *pflag.FlagSet, stdin io.Reader, filePath string, f jobCreateFlags) (map[string]any, error) {
 	if filePath != "" {
 		if err := validateJobCreateFileFlags(fs); err != nil {
-			return nil, "", false, err
+			return nil, err
 		}
 		raw, err := readInput(filePath, stdin)
 		if err != nil {
-			return nil, "", false, fmt.Errorf("read %s: %w", filePath, err)
+			return nil, fmt.Errorf("read %s: %w", filePath, err)
 		}
+		var doc map[string]any
 		if err := json.Unmarshal(raw, &doc); err != nil {
-			return nil, "", false, fmt.Errorf("parse %s: %w", filePath, err)
+			return nil, fmt.Errorf("parse %s: %w", filePath, err)
 		}
 		if doc == nil {
-			return nil, "", false, fmt.Errorf("parse %s: expected a JSON object", filePath)
+			return nil, fmt.Errorf("parse %s: expected a JSON object", filePath)
 		}
-	} else {
-		doc["tenant_id"] = f.tenantID
-		doc["pool_id"] = f.poolID
-		doc["source_id"] = f.sourceID
-		doc["profile_id"] = f.profileID
-		doc["priority"] = f.priority
-		doc["trust_tier"] = f.trustTier
-		doc["handoff_mode"] = f.handoffMode
-		doc["estimated_units"] = f.estimatedUnits
-		if f.budgetID != "" {
-			doc["budget_id"] = f.budgetID
-		}
+		return doc, nil
+	}
+	doc := map[string]any{
+		"tenant_id":       f.tenantID,
+		"pool_id":         f.poolID,
+		"source_id":       f.sourceID,
+		"profile_id":      f.profileID,
+		"priority":        f.priority,
+		"trust_tier":      f.trustTier,
+		"handoff_mode":    f.handoffMode,
+		"estimated_units": f.estimatedUnits,
+	}
+	if f.budgetID != "" {
+		doc["budget_id"] = f.budgetID
+	}
+	return doc, nil
+}
+
+func buildJobCreatePayload(fs *pflag.FlagSet, stdin io.Reader, filePath string, f jobCreateFlags) ([]byte, string, bool, error) {
+	doc, err := loadJobCreateDoc(fs, stdin, filePath, f)
+	if err != nil {
+		return nil, "", false, err
 	}
 	effectiveKey, generatedKey, err := resolveJobCreateIdempotencyKey(fs, doc, filePath, f.idempotencyKey)
 	if err != nil {
