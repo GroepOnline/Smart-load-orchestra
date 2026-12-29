@@ -196,9 +196,9 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 		now := env.clock.Now().UTC()
 		healthyPoolID, sysID := env.createSystem(t, domain.SystemOnline)
 		healthyPool := domain.Pool{
-			Envelope: domain.Envelope{ID: healthyPoolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-			Name:     "healthy-pool",
-			Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+			ID: healthyPoolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Name:  "healthy-pool",
+			Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
 		}
 		healthyPoolRaw, err := json.Marshal(healthyPool)
 		if err != nil {
@@ -206,8 +206,8 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 		}
 		// Pool with empty ID fails redisstore.PoolKey validation inside Store.ReapExpiredLeases.
 		invalidPoolRaw, err := json.Marshal(domain.Pool{
-			Envelope: domain.Envelope{ID: "", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-			Name:     "invalid-pool",
+			ID: "", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Name: "invalid-pool",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -246,13 +246,13 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 			t.Fatalf("ReserveBudget: %v", err)
 		}
 		healthyBudgetRaw, err := json.Marshal(domain.Budget{
-			Envelope: domain.Envelope{ID: healthyBudgetID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: healthyBudgetID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		invalidBudgetRaw, err := json.Marshal(domain.Budget{
-			Envelope: domain.Envelope{ID: "", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: "", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -333,7 +333,7 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 			t.Fatalf("ReserveBudget: %v", err)
 		}
 		budgetRaw, err := json.Marshal(domain.Budget{
-			Envelope: domain.Envelope{ID: budgetID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: budgetID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -371,9 +371,9 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 
 		poolID, sysID := env.createSystem(t, domain.SystemOnline)
 		poolRaw, err := json.Marshal(domain.Pool{
-			Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-			Name:     "pool-before-budget-scan-err",
-			Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+			ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Name:  "pool-before-budget-scan-err",
+			Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -47,7 +47,7 @@ func makeTestRegistrationPayload(t *testing.T, id string, status domain.Registra
 	t.Helper()
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	reg := domain.Registration{
-		Envelope:     domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Status:       status,
 		Resources:    domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
 		Capabilities: []string{"linux"},

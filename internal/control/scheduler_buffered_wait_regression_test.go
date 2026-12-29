@@ -100,7 +100,7 @@ func TestReconcileBufferedSchedulesPreservesCursorOnBatchFailure(t *testing.T) {
 
 	var firstDue time.Time
 	schedIDs := make([]string, 0, 2)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		s := makeTestSchedule(poolID, sourceID, profileID, 10, domain.OverlapBufferOne)
 		s.Name = fmt.Sprintf("cursor-reg-%d", i)
 		created, _, err := h.svc.CreateSchedule(ctx, MutateOptions{IdempotencyKey: fmt.Sprintf("create-cur-%d", i)}, s)
@@ -238,7 +238,7 @@ func TestUpdateScheduleAfterFirePreservesCatchupWindowOccurrences(t *testing.T) 
 	// Advance clock 2m30s past firstDue: occurrences at +0m, +1m, +2m are all within CatchupWindowSec.
 	h.clock.Advance(firstDue.Add(2*time.Minute + 30*time.Second).Sub(h.clock.Now()))
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		rep, err := h.svc.RunScheduleTick(ctx, 10)
 		if err != nil || rep.Admitted != 1 {
 			t.Fatalf("catch-up tick %d = %+v err=%v, want Admitted=1", i, rep, err)

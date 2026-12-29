@@ -230,8 +230,7 @@ func (h *IngestHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte
 	defer func() { _ = r.Body.Close() }()
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, h.cfg.MaxBodyBytes))
 	if err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return nil, http.StatusRequestEntityTooLarge, "request body too large"
 		}
 		return nil, http.StatusBadRequest, "failed to read request body"
@@ -342,16 +341,14 @@ func (h *IngestHandler) buildOutboxEvent(ev IngestEvent, rawData map[string]any,
 	}
 	now := h.now().UTC()
 	return domain.Event{
-		Envelope: domain.Envelope{
-			ID:            eventID,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Type:  canonicalType,
-		Shard: ingestEventShard(routingKey, h.cfg.EventShardCount),
-		Data:  rawData,
+		ID:            eventID,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Type:          canonicalType,
+		Shard:         ingestEventShard(routingKey, h.cfg.EventShardCount),
+		Data:          rawData,
 	}, nil
 }
 

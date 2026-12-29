@@ -213,21 +213,21 @@ func TestEdgeValidationAndErrors(t *testing.T) {
 	}
 	pBad := p
 	pBad.ID = "polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ"
-	if _, _, err := h.svc.PutPool(ctx, p.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pBad); err == nil {
+	if _, _, err := h.svc.PutPool(ctx, p.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, pBad); err == nil {
 		t.Fatal("expected 400 on path/body ID mismatch")
 	}
 	// Bad ETag -> 400, missing ETag -> 428
-	if _, _, err := h.svc.PutPool(ctx, p.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr("bad")}}, p); err == nil {
+	if _, _, err := h.svc.PutPool(ctx, p.ID, MutateOptions{Precondition: Precondition{IfMatch: new("bad")}}, p); err == nil {
 		t.Fatal("expected 400 on malformed ETag")
 	}
 	if _, _, err := h.svc.PutPool(ctx, p.ID, MutateOptions{}, p); err == nil {
 		t.Fatal("expected 428 on missing ETag")
 	}
 	// PutSchema invalid kind / non-object JSON
-	if _, err := h.svc.PutSchema(ctx, "unknown", MutateOptions{Precondition: Precondition{IfNoneMatch: ptrStr("*")}}, json.RawMessage(`{}`)); err == nil {
+	if _, err := h.svc.PutSchema(ctx, "unknown", MutateOptions{Precondition: Precondition{IfNoneMatch: new("*")}}, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("expected 400 on unknown schema kind")
 	}
-	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfNoneMatch: ptrStr("*")}}, json.RawMessage(`[]`)); err == nil {
+	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfNoneMatch: new("*")}}, json.RawMessage(`[]`)); err == nil {
 		t.Fatal("expected 422 on non-object schema")
 	}
 	if _, _, err := h.svc.GetAdapterType(ctx, "unknown"); err == nil {
@@ -251,7 +251,7 @@ func TestEdgeValidationAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	sysNoRC.RateCardRef = nil
-	if _, _, err := hErr.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, sysNoRC); err != nil {
+	if _, _, err := hErr.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, sysNoRC); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := hErr.svc.GetSystemPricing(ctx, sys.ID); err == nil {
@@ -266,7 +266,7 @@ func TestAdditionalBranchesCoverage(t *testing.T) {
 	ctx := context.Background()
 
 	// ImportConfig without policy -> 404
-	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, ConfigBundle{Resources: []json.RawMessage{}}); err == nil {
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, ConfigBundle{Resources: []json.RawMessage{}}); err == nil {
 		t.Fatal("expected 404 when no policy or config rev exists")
 	}
 	pol := seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
@@ -276,7 +276,7 @@ func TestAdditionalBranchesCoverage(t *testing.T) {
 			CurrentLimit: 10, ProposedLimit: 25, Source: "https://rates.invalid/gpu", ObservedAt: h.clock.Now().UTC(),
 		},
 	})
-	pol, polRev, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pol)
+	pol, polRev, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, pol)
 	if err != nil || polRev != 2 {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestAdditionalBranchesCoverage(t *testing.T) {
 	sys.BudgetRef = &bud.ID
 	burst := int64(5)
 	sys.MaxBurstStartsPerMinute = &burst
-	if sys, _, err = h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, sys); err != nil {
+	if sys, _, err = h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, sys); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.CreateRule(ctx, MutateOptions{IdempotencyKey: "rul-scan"}, domain.Rule{
@@ -348,10 +348,10 @@ func TestAdditionalBranchesCoverage(t *testing.T) {
 	if _, _, err := h.svc.RollbackRule(ctx, MutateOptions{IdempotencyKey: "rb-0"}, "rul_01ARZ3NDEKTSV4RRFFQ69G5FZZ", 0); err == nil {
 		t.Fatal("expected 400")
 	}
-	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, RuleOrder{RuleIDs: []string{}}); err == nil {
+	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, RuleOrder{RuleIDs: []string{}}); err == nil {
 		t.Fatal("expected 404 when rule order uninitialized")
 	}
-	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, RuleOrder{RuleIDs: []string{"rul_01ARZ3NDEKTSV4RRFFQ69G5FZZ"}}); err == nil {
+	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, RuleOrder{RuleIDs: []string{"rul_01ARZ3NDEKTSV4RRFFQ69G5FZZ"}}); err == nil {
 		t.Fatal("expected 422 on unknown rule ID")
 	}
 
@@ -363,28 +363,28 @@ func TestAdditionalBranchesCoverage(t *testing.T) {
 	newPoolID, _ := h.ids.NewEntityID(domain.KindPool)
 	now := h.clock.Now().UTC()
 	newPoolRaw, _ := json.Marshal(domain.Pool{
-		Envelope: domain.Envelope{ID: newPoolID, SchemaVersion: domain.SchemaV1, Revision: 99, CreatedAt: now, UpdatedAt: now},
-		Name:     "imported-pool", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementBinpack}},
+		ID: newPoolID, SchemaVersion: domain.SchemaV1, Revision: 99, CreatedAt: now, UpdatedAt: now,
+		Name: "imported-pool", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementBinpack}},
 	})
 	bundle.Resources = append(bundle.Resources, newPoolRaw)
 	// Current policy revision is 3 (1 -> PutPlatformPolicy -> 2 -> ApproveSyncProposal -> 3)
-	if _, newRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-3"`)}}, bundle); err != nil || newRev != 4 {
+	if _, newRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-3"`)}}, bundle); err != nil || newRev != 4 {
 		t.Fatalf("ImportConfig newRev=%d err=%v", newRev, err)
 	}
 	if importedPool, importedRev, err := h.svc.GetPool(ctx, newPoolID); err != nil || importedRev != 1 || importedPool.Revision != 1 {
 		t.Fatalf("imported pool revision=%d etag=%d err=%v", importedPool.Revision, importedRev, err)
 	}
 	// Second ImportConfig uses ConfigRevision (now 4)
-	if _, newRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-4"`)}}, bundle); err != nil || newRev != 5 {
+	if _, newRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-4"`)}}, bundle); err != nil || newRev != 5 {
 		t.Fatalf("second ImportConfig newRev=%d err=%v", newRev, err)
 	}
 	if importedPool, importedRev, err := h.svc.GetPool(ctx, newPoolID); err != nil || importedRev != 2 || importedPool.Revision != 2 {
 		t.Fatalf("reimported pool revision=%d etag=%d err=%v", importedPool.Revision, importedRev, err)
 	}
-	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bundle); err == nil {
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, bundle); err == nil {
 		t.Fatal("expected 412 on stale ImportConfig")
 	}
-	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-5"`)}}, ConfigBundle{}); err == nil {
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-5"`)}}, ConfigBundle{}); err == nil {
 		t.Fatal("expected 422 on nil resources")
 	}
 
@@ -400,10 +400,10 @@ func TestAdditionalBranchesCoverage(t *testing.T) {
 	}
 	before := h.store.writes
 	pool.Name = "dry-put"
-	if _, _, err := h.svc.PutPool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-3"`)}, DryRun: true}, pool); err != nil {
+	if _, _, err := h.svc.PutPool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-3"`)}, DryRun: true}, pool); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.DeletePool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-3"`)}, DryRun: true}); err != nil {
+	if err := h.svc.DeletePool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-3"`)}, DryRun: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "j-dry", DryRun: true}, domain.Job{
@@ -422,7 +422,7 @@ func TestAdditionalBranchesCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.clock.Advance(10 * time.Second)
-	if err := h.svc.DeleteExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err != nil {
+	if err := h.svc.DeleteExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}); err != nil {
 		t.Fatalf("DeleteExclusiveLease after expiry err=%v", err)
 	}
 	if _, err := h.svc.ReceiveWebhook(ctx, MutateOptions{IdempotencyKey: "wh-dry", DryRun: true}, src.ID, map[string]any{"x": 1}); err != nil {
@@ -458,31 +458,31 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	if _, _, err := h.svc.GetSchema(ctx, "invalid"); err == nil {
 		t.Fatal("expected 400")
 	}
-	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, json.RawMessage(`{}`)); err == nil {
+	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("expected 404 on missing schema")
 	}
-	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfNoneMatch: ptrStr("bad")}}, json.RawMessage(`{}`)); err == nil {
+	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfNoneMatch: new("bad")}}, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("expected 400 on If-None-Match != *")
 	}
-	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfNoneMatch: ptrStr("*")}}, json.RawMessage(`{}`)); err != nil {
+	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfNoneMatch: new("*")}}, json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-9"`)}}, json.RawMessage(`{}`)); err == nil {
+	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-9"`)}}, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("expected 412 on stale schema")
 	}
-	if err := h.svc.DeleteSchema(ctx, "invalid", MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err == nil {
+	if err := h.svc.DeleteSchema(ctx, "invalid", MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}); err == nil {
 		t.Fatal("expected 400")
 	}
 	if err := h.svc.DeleteSchema(ctx, domain.KindPool, MutateOptions{}); err == nil {
 		t.Fatal("expected 428")
 	}
-	if err := h.svc.DeleteSchema(ctx, domain.KindRule, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err == nil {
+	if err := h.svc.DeleteSchema(ctx, domain.KindRule, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}); err == nil {
 		t.Fatal("expected 404")
 	}
-	if err := h.svc.DeleteSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-9"`)}}); err == nil {
+	if err := h.svc.DeleteSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-9"`)}}); err == nil {
 		t.Fatal("expected 412")
 	}
-	if err := h.svc.DeleteSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, DryRun: true}); err != nil {
+	if err := h.svc.DeleteSchema(ctx, domain.KindPool, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}, DryRun: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -493,8 +493,8 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	for _, name := range []domain.AdapterName{domain.AdapterMobyRootless, domain.AdapterLinuxSandbox} {
 		id, _ := h.ids.NewEntityID(domain.KindAdapterType)
 		raw, _ := json.Marshal(domain.AdapterType{
-			Envelope: domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-			Name:     name, ConfigSchema: map[string]any{},
+			ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Name: name, ConfigSchema: map[string]any{},
 		})
 		if err := h.store.Create(ctx, domain.KindAdapterType, raw); err != nil {
 			t.Fatal(err)
@@ -511,7 +511,7 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	}
 	polBad := pol
 	polBad.ID = "pol_01ARZ3NDEKTSV4RRFFQ69G5FZZ"
-	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, polBad); err == nil {
+	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, polBad); err == nil {
 		t.Fatal("expected 400 on mismatched policy ID")
 	}
 
@@ -519,19 +519,19 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	if _, _, err := h.svc.GetPool(ctx, "bad"); err == nil {
 		t.Fatal("expected 400")
 	}
-	if _, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "bad-id"}, domain.Pool{Envelope: domain.Envelope{ID: "bad"}}); err == nil {
+	if _, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "bad-id"}, domain.Pool{ID: "bad"}); err == nil {
 		t.Fatal("expected 422 on bad ID")
 	}
-	if _, _, err := h.svc.PutPool(ctx, "bad", MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, domain.Pool{}); err == nil {
+	if _, _, err := h.svc.PutPool(ctx, "bad", MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, domain.Pool{}); err == nil {
 		t.Fatal("expected 400")
 	}
-	if _, _, err := h.svc.PutPool(ctx, "polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ", MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, domain.Pool{}); err == nil {
+	if _, _, err := h.svc.PutPool(ctx, "polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ", MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, domain.Pool{}); err == nil {
 		t.Fatal("expected 404")
 	}
-	if err := h.svc.DeletePool(ctx, "bad", MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err == nil {
+	if err := h.svc.DeletePool(ctx, "bad", MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}); err == nil {
 		t.Fatal("expected 400")
 	}
-	if err := h.svc.DeletePool(ctx, "polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ", MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err == nil {
+	if err := h.svc.DeletePool(ctx, "polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ", MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}); err == nil {
 		t.Fatal("expected 404")
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 404 || ce.Code != ErrCodeNotFound {
 		t.Fatalf("delete of absent pool = %v, want 404 %s", err, ErrCodeNotFound)
@@ -542,15 +542,15 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.svc.PutPool(ctx, pCreated.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-9"`)}}, pCreated); err == nil {
+	if _, _, err := h.svc.PutPool(ctx, pCreated.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-9"`)}}, pCreated); err == nil {
 		t.Fatal("expected 412")
 	}
 	pInvalid := pCreated
 	pInvalid.Name = ""
-	if _, _, err := h.svc.PutPool(ctx, pCreated.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pInvalid); err == nil {
+	if _, _, err := h.svc.PutPool(ctx, pCreated.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, pInvalid); err == nil {
 		t.Fatal("expected 422")
 	}
-	if err := h.svc.DeletePool(ctx, pCreated.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-9"`)}}); err == nil {
+	if err := h.svc.DeletePool(ctx, pCreated.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-9"`)}}); err == nil {
 		t.Fatal("expected 412")
 	}
 	// Recovering createEntity when entity was already persisted
@@ -573,20 +573,20 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	}
 
 	// DeleteSystem error branches
-	if err := h.svc.DeleteSystem(ctx, "bad", MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err == nil {
+	if err := h.svc.DeleteSystem(ctx, "bad", MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}); err == nil {
 		t.Fatal("expected 400")
 	}
 	if err := h.svc.DeleteSystem(ctx, "sys_01ARZ3NDEKTSV4RRFFQ69G5FZZ", MutateOptions{}); err == nil {
 		t.Fatal("expected 428")
 	}
-	if err := h.svc.DeleteSystem(ctx, "sys_01ARZ3NDEKTSV4RRFFQ69G5FZZ", MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err == nil {
+	if err := h.svc.DeleteSystem(ctx, "sys_01ARZ3NDEKTSV4RRFFQ69G5FZZ", MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}); err == nil {
 		t.Fatal("expected 404")
 	}
 	pool, sys, prf, src, _ := seedBasicInfra(t, h)
-	if err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-9"`)}}); err == nil {
+	if err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-9"`)}}); err == nil {
 		t.Fatal("expected 412")
 	}
-	if err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, DryRun: true}); err != nil {
+	if err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}, DryRun: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -600,7 +600,7 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	exlProd := exlStaging
 	exlProd.Key = "deploy:prod:web"
 	exlProd.ExpiresAt = h.clock.Now().Add(2 * time.Minute)
-	if _, _, err := h.svc.PutExclusiveLease(ctx, exlStaging.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, exlProd); err == nil {
+	if _, _, err := h.svc.PutExclusiveLease(ctx, exlStaging.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, exlProd); err == nil {
 		t.Fatal("expected ApprovalRequiredError on deploy:prod PutExclusiveLease")
 	}
 	apr, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "apr-bad"}, domain.Approval{
@@ -611,7 +611,7 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	}
 	aprPending := apr
 	aprPending.Status = "bogus"
-	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, aprPending); err == nil {
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, aprPending); err == nil {
 		t.Fatal("expected 409 on bogus approval status transition")
 	}
 
@@ -626,16 +626,16 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	if err := h.store.CreateRuleOrder(ctx, json.RawMessage(`{"rule_ids":[]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, DryRun: true}, RuleOrder{RuleIDs: []string{rul.ID}}); err != nil {
+	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}, DryRun: true}, RuleOrder{RuleIDs: []string{rul.ID}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-9"`)}}, RuleOrder{RuleIDs: []string{rul.ID}}); err == nil {
+	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-9"`)}}, RuleOrder{RuleIDs: []string{rul.ID}}); err == nil {
 		t.Fatal("expected 412")
 	}
-	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, RuleOrder{RuleIDs: nil}); err == nil {
+	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, RuleOrder{RuleIDs: nil}); err == nil {
 		t.Fatal("expected 422 on nil rule_ids")
 	}
-	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, RuleOrder{RuleIDs: []string{"bad"}}); err == nil {
+	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, RuleOrder{RuleIDs: []string{"bad"}}); err == nil {
 		t.Fatal("expected 422 on bad rule_id")
 	}
 	if _, _, err := h.svc.RollbackRule(ctx, MutateOptions{IdempotencyKey: "rb-dry", DryRun: true}, rul.ID, 1); err != nil {
@@ -813,15 +813,15 @@ func TestImportConfigFailureAfterWriteRecoversWithoutReapply(t *testing.T) {
 	}
 	now := h.clock.Now().UTC()
 	newPoolRaw, err := json.Marshal(domain.Pool{
-		Envelope: domain.Envelope{ID: newPoolID, SchemaVersion: domain.SchemaV1, Revision: 99, CreatedAt: now, UpdatedAt: now},
-		Name:     "import-recovery-pool",
-		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+		ID: newPoolID, SchemaVersion: domain.SchemaV1, Revision: 99, CreatedAt: now, UpdatedAt: now,
+		Name:  "import-recovery-pool",
+		Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	bundle.Resources = append(bundle.Resources, newPoolRaw)
-	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	opts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 
 	failAppend = true
 	if _, _, err := h.svc.ImportConfig(ctx, opts, bundle); err == nil {
@@ -869,11 +869,11 @@ func TestStaleImportConfigPreconditionDoesNotRecover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, rev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bundle); err != nil || rev != 2 {
+	if _, rev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, bundle); err != nil || rev != 2 {
 		t.Fatalf("initial ImportConfig rev=%d err=%v, want 2", rev, err)
 	}
 
-	staleOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	staleOpts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 	staleBundle := ConfigBundle{Resources: []json.RawMessage{}}
 	for i := range 3 {
 		if i == 2 {
@@ -917,7 +917,7 @@ func TestConcurrentImportRecoveryRequiresRevisionOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, rev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, initial); err != nil || rev != 2 {
+	if _, rev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, initial); err != nil || rev != 2 {
 		t.Fatalf("initial ImportConfig rev=%d err=%v, want 2", rev, err)
 	}
 	winnerBundle, err := h.svc.ExportConfig(ctx)
@@ -930,15 +930,15 @@ func TestConcurrentImportRecoveryRequiresRevisionOwnership(t *testing.T) {
 	}
 	now := h.clock.Now().UTC()
 	loserPool, err := json.Marshal(domain.Pool{
-		Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Name:     "loser-import-pool",
-		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+		ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Name:  "loser-import-pool",
+		Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	loserBundle := ConfigBundle{Resources: []json.RawMessage{loserPool}}
-	staleOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}
+	staleOpts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}
 
 	racing := &interleavingConfigStore{memStore: h.store}
 	racing.interfere = func() {
@@ -1009,8 +1009,7 @@ func TestDeployApprovalPolicyExtendsCanonicalKeyBoundary(t *testing.T) {
 		_, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "lease-guarded-prefix-" + key}, domain.ExclusiveLease{
 			Key: key, HolderID: "deployer", FenceToken: 1, ExpiresAt: expires,
 		})
-		var approvalRequired *ApprovalRequiredError
-		if !errors.As(err, &approvalRequired) {
+		if _, ok := errors.AsType[*ApprovalRequiredError](err); !ok {
 			t.Fatalf("guarded prefix[%d] %q err=%v, want ApprovalRequiredError", i, key, err)
 		}
 	}
@@ -1224,7 +1223,7 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	}
 	now := h.clock.Now().UTC()
 	job := domain.Job{
-		Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       "t-recovery",
 		PoolID:         pool.ID,
 		SourceID:       src.ID,
@@ -1245,7 +1244,7 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventID := sagaEventID(MutateOptions{IdempotencyKey: "http-recovery", TenantID: job.TenantID}, "create:job", "")
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		out, ok, err := h.svc.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, pool.ID, jobID, true, policy, nil)
 		if err != nil || !ok || out.Value.ID != jobID {
 			t.Fatalf("recovery pass %d: out=%+v ok=%v err=%v", i+1, out, ok, err)

@@ -273,7 +273,7 @@ func TestListPullRequestFilesPaginationAndShape(t *testing.T) {
 		switch r.URL.Query().Get("page") {
 		case "1":
 			items := make([]string, 0, 100)
-			for i := 0; i < 100; i++ {
+			for i := range 100 {
 				items = append(items, fmt.Sprintf(`{"filename":"internal/f%03d.go","status":"modified"}`, i))
 			}
 			_, _ = w.Write([]byte("[" + strings.Join(items, ",") + "]"))

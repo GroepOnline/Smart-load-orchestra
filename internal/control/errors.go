@@ -66,8 +66,7 @@ func (*ApprovalRequiredError) StatusCode() int { return 202 }
 
 // AsControlError unwraps a *ControlError if present in err's chain.
 func AsControlError(err error) (*ControlError, bool) {
-	var ce *ControlError
-	if errors.As(err, &ce) {
+	if ce, ok := errors.AsType[*ControlError](err); ok {
 		return ce, true
 	}
 	return nil, false
@@ -130,8 +129,7 @@ func translateError(err error) error {
 	if _, ok := AsControlError(err); ok {
 		return err
 	}
-	var ar *ApprovalRequiredError
-	if errors.As(err, &ar) {
+	if _, ok := errors.AsType[*ApprovalRequiredError](err); ok {
 		return err
 	}
 	if mapped := translateBudgetStoreError(err); mapped != nil {

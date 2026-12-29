@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -32,12 +33,7 @@ var exportOrder = []domain.EntityKind{
 // ExportConfig. An allowlist (instead of a denylist) keeps operational entities —
 // notably Approval records, which can bypass ApprovalPolicy gates — out of bundles.
 func isImportAllowedKind(kind domain.EntityKind) bool {
-	for _, allowed := range exportOrder {
-		if kind == allowed {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(exportOrder, kind)
 }
 
 // ExportConfig exports all Control Plane configuration entities into a deterministic ConfigBundle.
@@ -151,8 +147,7 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 // but at this point the saga has a committed revision fence and must remain
 // recoverable under the same Idempotency-Key.
 func postRevisionApprovalError(err error) error {
-	var approvalRequired *ApprovalRequiredError
-	if errors.As(err, &approvalRequired) {
+	if approvalRequired, ok := errors.AsType[*ApprovalRequiredError](err); ok {
 		return conflict(ErrCodeStateConflict, fmt.Sprintf("approval consumption after config revision CAS failed; retry the same Idempotency-Key after deciding approval %s", approvalRequired.Approval.ID), nil)
 	}
 	return err

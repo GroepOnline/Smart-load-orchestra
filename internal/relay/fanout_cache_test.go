@@ -141,7 +141,7 @@ func TestDestinationCacheHitDeduplicationAndTTLExpiry(t *testing.T) {
 
 	dests := &countingDestinations{
 		dests: []domain.WebhookDestination{{
-			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Endpoint:   "https://cached.example/hook",
 			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 			EventTypes: []string{"job.completed"},
@@ -179,9 +179,7 @@ func TestDestinationCacheHitDeduplicationAndTTLExpiry(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, shards)
 	for range shards {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			got, err := cache.Get(context.Background())
 			if err != nil {
 				errs <- err
@@ -190,7 +188,7 @@ func TestDestinationCacheHitDeduplicationAndTTLExpiry(t *testing.T) {
 			if len(got) != 1 || got[0].ID != "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1" {
 				errs <- fmt.Errorf("unexpected destinations: %+v", got)
 			}
-		}()
+		})
 	}
 	select {
 	case <-dests.started:
@@ -241,10 +239,10 @@ func TestWorkerConcurrentFanOutSlowSubscriberDoesNotStallFastSubscriber(t *testi
 	slots := newMemStreamStore()
 	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
 	rawEv, err := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FF1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.completed",
-		Shard:    0,
-		Data:     map[string]any{},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FF1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.completed",
+		Shard: 0,
+		Data:  map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -256,13 +254,13 @@ func TestWorkerConcurrentFanOutSlowSubscriberDoesNotStallFastSubscriber(t *testi
 	dests := &countingDestinations{
 		dests: []domain.WebhookDestination{
 			{
-				Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FF1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FF1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://slow.example/hook",
 				SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 				EventTypes: []string{"job.completed"},
 			},
 			{
-				Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FF2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FF2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://fast.example/hook",
 				SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 				EventTypes: []string{"job.completed"},
@@ -345,10 +343,10 @@ func TestWorkerFanOutBoundsConcurrencyAndSkipsXAckOnDLQError(t *testing.T) {
 	slots := newMemStreamStore()
 	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
 	rawEv, err := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FF2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.completed",
-		Shard:    0,
-		Data:     map[string]any{},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FF2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.completed",
+		Shard: 0,
+		Data:  map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -358,9 +356,9 @@ func TestWorkerFanOutBoundsConcurrencyAndSkipsXAckOnDLQError(t *testing.T) {
 	}
 
 	var destList []domain.WebhookDestination
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		destList = append(destList, domain.WebhookDestination{
-			Envelope:   domain.Envelope{ID: fmt.Sprintf("sub_01ARZ3NDEKTSV4RRFFQ69G5FG%d", i), SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: fmt.Sprintf("sub_01ARZ3NDEKTSV4RRFFQ69G5FG%d", i), SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Endpoint:   fmt.Sprintf("https://sub-%d.example/hook", i),
 			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 			EventTypes: []string{"job.completed"},

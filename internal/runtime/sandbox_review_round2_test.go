@@ -370,7 +370,7 @@ func TestCgroupV2SignalPIDEnosysRequiresFreeze(t *testing.T) {
 		t.Skipf("/proc/self/cgroup unavailable: %v", err)
 	}
 	var relPath string
-	for _, line := range strings.Split(strings.TrimSpace(string(selfCgroup)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(selfCgroup)), "\n") {
 		if after, ok := strings.CutPrefix(line, "0::"); ok {
 			relPath = after
 			break

@@ -139,11 +139,11 @@ func evaluateWorkflowConcurrencyGroupTemplate(template, workflowName string, eve
 		}
 		out.WriteString(remaining[:start])
 		afterStart := remaining[start+3:]
-		end := strings.Index(afterStart, "}}")
-		if end < 0 {
+		before, after, ok := strings.Cut(afterStart, "}}")
+		if !ok {
 			return "", errors.New("workflow concurrency group contains an unterminated expression")
 		}
-		expression := strings.TrimSpace(afterStart[:end])
+		expression := strings.TrimSpace(before)
 		if expression == "" || strings.Contains(expression, "${{") || strings.Contains(expression, "}}") {
 			return "", errors.New("workflow concurrency group contains a malformed expression")
 		}
@@ -152,7 +152,7 @@ func evaluateWorkflowConcurrencyGroupTemplate(template, workflowName string, eve
 			return "", err
 		}
 		out.WriteString(value)
-		remaining = afterStart[end+2:]
+		remaining = after
 	}
 	group := out.String()
 	if !validPortableWorkflowConcurrencyGroup(group) {

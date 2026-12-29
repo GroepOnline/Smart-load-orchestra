@@ -1237,7 +1237,7 @@ func TestRedisLegacyWorkflowConcurrencyMigrationPreservesExactPendingOrderForEqu
 	ids := make([]string, 0, 12)
 	pendingJSON := strings.Builder{}
 	pendingJSON.WriteByte('[')
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		id := fmt.Sprintf("job_01ARZ3NDEKTSV4RRFFQ69G50%02d", i)
 		ids = append(ids, id)
 		if err := entities.Create(ctx, domain.KindJob, migrationJobPayload(id, 1001, repo, group, "queued")); err != nil {

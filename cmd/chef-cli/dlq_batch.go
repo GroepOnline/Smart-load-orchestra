@@ -161,8 +161,7 @@ func (c dlqBatchReplayController) run(ctx context.Context, entries []dlqSummaryI
 			continue
 		}
 		report.Failed++
-		var te *transportError
-		if errors.As(replayErr, &te) {
+		if _, ok := errors.AsType[*transportError](replayErr); ok {
 			_, _ = fmt.Fprintf(c.stderr, "dlq replay transport error for %s: %v\n", entry.EventID, replayErr)
 		}
 		report.Results = append(report.Results, dlqReplayOutcome{

@@ -276,7 +276,7 @@ func emitEnumTestLines(source string) []string {
 		enumType, body := em[1], em[2]
 		constRe := regexp.MustCompile(`^\s*(\w+)\s+` + regexp.QuoteMeta(enumType) + `\s*=`)
 		var names []string
-		for _, line := range strings.Split(body, "\n") {
+		for line := range strings.SplitSeq(body, "\n") {
 			if cm := constRe.FindStringSubmatch(line); len(cm) == 2 {
 				names = append(names, cm[1])
 			}

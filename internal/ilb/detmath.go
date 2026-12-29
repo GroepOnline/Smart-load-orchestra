@@ -226,9 +226,6 @@ func ucb1BonusMicroForLog(nMicro, ln, muMicro int64) int64 {
 	if n <= 0 {
 		n = 1
 	}
-	ratio := 2 * ln * microScale / n
-	if ratio > math.MaxInt64/microScale {
-		ratio = math.MaxInt64 / microScale
-	}
+	ratio := min(2*ln*microScale/n, math.MaxInt64/microScale)
 	return mulMicro(muMicro, sqrtMicro(ratio))
 }

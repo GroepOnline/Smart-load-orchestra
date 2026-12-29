@@ -25,7 +25,7 @@ var ulidDecode = func() [256]byte {
 	for i := range m {
 		m[i] = 0xFF
 	}
-	for i := 0; i < len(ulidAlphabet); i++ {
+	for i := range len(ulidAlphabet) {
 		m[ulidAlphabet[i]] = byte(i)
 	}
 	// Crockford maps lowercase to upper and the look-alikes O,o->0, I,L,i,l->1.
@@ -65,10 +65,10 @@ func (u ULID) Time() time.Time {
 // String encodes the ULID as 26 Crockford base32 characters.
 func (u ULID) String() string {
 	var out [ulidTextLen]byte
-	for i := 0; i < ulidTextLen; i++ {
+	for i := range ulidTextLen {
 		shift := 125 - 5*i
 		var v byte
-		for j := 0; j < 5; j++ {
+		for j := range 5 {
 			p := shift + j
 			if p > 127 {
 				continue // only the leading char reaches past the 128-bit value
@@ -105,13 +105,13 @@ func ParseULID(text string) (ULID, error) {
 	if first := ulidDecode[text[0]]; first == 0xFF || first >= 8 {
 		return u, fmt.Errorf("%w: leading character out of range", ErrInvalidULID)
 	}
-	for i := 0; i < ulidTextLen; i++ {
+	for i := range ulidTextLen {
 		v := ulidDecode[text[i]]
 		if v == 0xFF {
 			return ULID{}, fmt.Errorf("%w: character %q", ErrInvalidULID, string(text[i]))
 		}
 		shift := 125 - 5*i
-		for j := 0; j < 5; j++ {
+		for j := range 5 {
 			p := shift + j
 			if p > 127 {
 				continue
@@ -220,7 +220,7 @@ func validULIDText(s string) bool {
 	if len(s) != ulidTextLen || s[0] < '0' || s[0] > '7' {
 		return false
 	}
-	for i := 0; i < ulidTextLen; i++ {
+	for i := range ulidTextLen {
 		if !strings.ContainsRune(ulidAlphabet, rune(s[i])) {
 			return false
 		}

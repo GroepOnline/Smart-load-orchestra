@@ -318,8 +318,7 @@ func validateCmd(_ context.Context, args []string, stdin io.Reader, stdout, stde
 		"schema":   *schema,
 	}
 	if verr != nil {
-		var validationErr *jsonschema.ValidationError
-		if errors.As(verr, &validationErr) {
+		if validationErr, ok := errors.AsType[*jsonschema.ValidationError](verr); ok {
 			report["errors"] = validationErr.BasicOutput().Errors
 		} else {
 			report["errors"] = []string{verr.Error()}
