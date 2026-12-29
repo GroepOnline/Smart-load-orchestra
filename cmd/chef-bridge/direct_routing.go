@@ -129,6 +129,7 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 		// idempotency separately treats observation-only evidence as non-identity.
 		ScannedAt:         time.Unix(0, 0).UTC(),
 		DependencyClosure: closure,
+		ArtifactPaths:     append([]string(nil), trigger.ArtifactPaths...),
 		// Direct source admission is not a change-impact scanner. Marking the
 		// input unknown is deliberately conservative: it prevents silent reuse
 		// while still recording exact head/tree workload identity.

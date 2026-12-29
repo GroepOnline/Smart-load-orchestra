@@ -42,6 +42,9 @@ func (f strictFixture) IssueAttemptCredentials(_ context.Context, _ IssueAttempt
 func (f strictFixture) PresignArtifact(_ context.Context, _ PresignArtifactRequestObject) (PresignArtifactResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) ListUpstreamArtifactDownloads(_ context.Context, _ ListUpstreamArtifactDownloadsRequestObject) (ListUpstreamArtifactDownloadsResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) AppendAttemptLogs(_ context.Context, _ AppendAttemptLogsRequestObject) (AppendAttemptLogsResponseObject, error) {
 	return nil, f.err
 }
@@ -293,6 +296,46 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"POST", "/v1/node/attempts/m0/logs", "AppendAttemptLogs", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return AppendAttemptLogsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/upstream-artifacts?upstream_job_id=m0&path=m0", "ListUpstreamArtifactDownloads", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListUpstreamArtifactDownloads200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/upstream-artifacts?upstream_job_id=m0&path=m0", "ListUpstreamArtifactDownloads", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListUpstreamArtifactDownloads400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/upstream-artifacts?upstream_job_id=m0&path=m0", "ListUpstreamArtifactDownloads", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListUpstreamArtifactDownloads401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/upstream-artifacts?upstream_job_id=m0&path=m0", "ListUpstreamArtifactDownloads", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListUpstreamArtifactDownloads403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/upstream-artifacts?upstream_job_id=m0&path=m0", "ListUpstreamArtifactDownloads", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListUpstreamArtifactDownloads404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/upstream-artifacts?upstream_job_id=m0&path=m0", "ListUpstreamArtifactDownloads", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListUpstreamArtifactDownloads409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/upstream-artifacts?upstream_job_id=m0&path=m0", "ListUpstreamArtifactDownloads", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListUpstreamArtifactDownloads422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/upstream-artifacts?upstream_job_id=m0&path=m0", "ListUpstreamArtifactDownloads", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListUpstreamArtifactDownloadsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"POST", "/v1/node/enroll", "EnrollNode", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -599,6 +642,8 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PresignArtifact/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "", "Idempotency-Key"},
 		{"PresignArtifact/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "X-Fence-Token", ""},
 		{"PresignArtifact/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "", "X-Fence-Token"},
+		{"ListUpstreamArtifactDownloads/duplicate_X-Fence-Token", "GET", "/v1/node/attempts/m0/upstream-artifacts", "{}", "X-Fence-Token", ""},
+		{"ListUpstreamArtifactDownloads/missing_X-Fence-Token", "GET", "/v1/node/attempts/m0/upstream-artifacts", "{}", "", "X-Fence-Token"},
 		{"AppendAttemptLogs/malformed_json", "POST", "/v1/node/attempts/m0/logs", "{", "", ""},
 		{"AppendAttemptLogs/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/logs", "{}", "Idempotency-Key", ""},
 		{"AppendAttemptLogs/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/logs", "{}", "", "Idempotency-Key"},

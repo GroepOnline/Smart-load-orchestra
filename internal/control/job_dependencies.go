@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -38,11 +39,17 @@ func validateJobDependsOnImmutable(prev, next domain.Job) error {
 		return unprocessable(ErrCodeUnprocessable, "job depends_on is immutable", nil)
 	}
 	for i := range prev.DependsOn {
-		if prev.DependsOn[i] != next.DependsOn[i] {
+		if !jobDependencyEqual(prev.DependsOn[i], next.DependsOn[i]) {
 			return unprocessable(ErrCodeUnprocessable, "job depends_on is immutable", nil)
 		}
 	}
 	return nil
+}
+
+func jobDependencyEqual(a, b domain.JobDependency) bool {
+	return a.JobID == b.JobID &&
+		a.AllowFailure == b.AllowFailure &&
+		slices.Equal(a.ArtifactInputs, b.ArtifactInputs)
 }
 
 func jobDependencyUpstreamIDs(deps []domain.JobDependency) []string {
@@ -255,7 +262,7 @@ func (s *Service) cancelFailedDependentJob(ctx context.Context, job domain.Job, 
 	if err := s.emitDependencyFailedEvent(ctx, job, eval); err != nil {
 		return domain.Job{}, err
 	}
-	if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
+	if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, nil, true); err != nil {
 		return domain.Job{}, translateError(err)
 	}
 	return cancelled, nil

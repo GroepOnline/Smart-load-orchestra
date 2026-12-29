@@ -3,6 +3,8 @@ package runtime
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -346,6 +348,25 @@ func (r *AttemptRunner) uploadOneArtifact(ctx context.Context, uploader Artifact
 	var reader io.Reader = f
 	if size >= 0 {
 		reader = io.LimitReader(f, size)
+	}
+	if digestUploader, ok := uploader.(interface {
+		UploadArtifactWithDigest(ctx context.Context, attemptID string, fenceToken int64, artifactPath, sha256Digest string, body io.Reader) error
+	}); ok {
+		h := sha256.New()
+		if _, err := io.Copy(h, reader); err != nil {
+			return 0, fmt.Errorf("hash artifact: %w", err)
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return 0, fmt.Errorf("rewind artifact: %w", err)
+		}
+		reader = f
+		if size >= 0 {
+			reader = io.LimitReader(f, size)
+		}
+		if err := digestUploader.UploadArtifactWithDigest(ctx, attemptID, fenceToken, cand.relPath, hex.EncodeToString(h.Sum(nil)), reader); err != nil {
+			return 0, err
+		}
+		return size, nil
 	}
 	if err := uploader.UploadArtifact(ctx, attemptID, fenceToken, cand.relPath, reader); err != nil {
 		return 0, err

@@ -23,7 +23,11 @@ func (s *Service) syncJobTerminalProjections(ctx context.Context, next domain.Jo
 			return translateError(err)
 		}
 		if len(next.DependsOn) > 0 && !skipDepPruneFromContext(ctx) {
-			if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, next.ID, jobDependencyUpstreamIDs(next.DependsOn), false); err != nil {
+			var upstreamIDs []string
+			if next.State != domain.JobCancelled {
+				upstreamIDs = jobDependencyUpstreamIDs(next.DependsOn)
+			}
+			if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, next.ID, upstreamIDs, false); err != nil {
 				return translateError(err)
 			}
 		}

@@ -9,6 +9,75 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
+func (m *memStore) CreateJobBatchAdmission(_ context.Context, tenantID string, maxQueued int64, items []redisstore.JobBatchAdmissionItem) error {
+	if tenantID == "" || maxQueued < 0 || len(items) == 0 {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entities[domain.KindJob] == nil {
+		m.entities[domain.KindJob] = make(map[string]memEntry)
+	}
+	decoded := make([]domain.Job, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for i, item := range items {
+		job, err := decodeMemJobPayload(item.Payload)
+		if err != nil || job.ID == "" {
+			return redisstore.ErrBadInput
+		}
+		if _, dup := seen[job.ID]; dup {
+			return redisstore.ErrBadInput
+		}
+		seen[job.ID] = struct{}{}
+		if _, exists := m.entities[domain.KindJob][job.ID]; exists {
+			return redisstore.ErrAlreadyExists
+		}
+		if job.Impact != nil && job.Impact.SourceEvent != nil && job.Impact.SourceEvent.EventType == "pull_request" {
+			barrierKey, err := redisstore.PullRequestAdmissionBarrierKey(job.Impact.RepositoryID, int64(job.Impact.SourceEvent.PullNumber))
+			if err != nil {
+				return redisstore.ErrBadInput
+			}
+			if barrier, ok := m.prBarriers[barrierKey]; ok && barrier.expiresAt.After(m.clock.Now()) {
+				return redisstore.ErrAdmissionBarrierHeld
+			}
+		}
+		decoded[i] = job
+	}
+	counts := m.jobAdmissionCounts(tenantID)
+	if maxQueued > 0 && counts["queued"]+int64(len(items)) > maxQueued {
+		return redisstore.ErrTenantQuotaExceeded
+	}
+	if m.jobDepsWaiting == nil {
+		m.jobDepsWaiting = make(map[string]struct{})
+	}
+	if m.jobDepsDownstream == nil {
+		m.jobDepsDownstream = make(map[string]map[string]struct{})
+	}
+	for i, item := range items {
+		job := decoded[i]
+		m.entities[domain.KindJob][job.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), item.Payload...), lifecycle: m.nextLifecycleLocked(domain.KindJob, job.ID)}
+		m.addJobFilterIndexesLocked(job)
+		if prKey, ok := memJobPRIndexKey(job); ok {
+			m.addSetMemberLocked(m.jobPRIdx, prKey, job.ID)
+		}
+		if dedupeKey, ok := memJobDedupeIndexKey(job); ok {
+			m.addSetMemberLocked(m.jobDedupeIdx, dedupeKey, job.ID)
+		}
+		if len(item.UpstreamJobIDs) > 0 {
+			for _, upID := range item.UpstreamJobIDs {
+				if m.jobDepsDownstream[upID] == nil {
+					m.jobDepsDownstream[upID] = make(map[string]struct{})
+				}
+				m.jobDepsDownstream[upID][job.ID] = struct{}{}
+			}
+			m.jobDepsWaiting[job.ID] = struct{}{}
+		}
+	}
+	counts["queued"] += int64(len(items))
+	m.writes++
+	return nil
+}
+
 func (m *memStore) RegisterJobDependencies(_ context.Context, jobID string, upstreamJobIDs []string) error {
 	if len(upstreamJobIDs) == 0 {
 		return nil

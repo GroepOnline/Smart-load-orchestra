@@ -273,11 +273,17 @@ func directJobClassificationDecision(report *workflowClassificationReport, trigg
 	if reason := classifiedWorkflowEventDecision(workflow, sourceEvent); reason != "" {
 		return job, workflow, reason
 	}
-	job, reason = classifiedJobCapabilityDecision(job)
+	var mappedArtifactSteps int64
+	if trigger != nil {
+		mappedArtifactSteps = int64(len(trigger.ArtifactPaths) + len(trigger.ArtifactInputs))
+	}
+	job, reason = classifiedJobCapabilityDecision(job, mappedArtifactSteps)
 	return job, workflow, reason
 }
 
-func classificationCapabilitiesClean(capabilities *workflowClassificationCapabilities) bool {
+func classificationCapabilitiesClean(capabilities *workflowClassificationCapabilities, mappedArtifactSteps int64) bool {
+	artifactClean := (!capabilities.ActionsArtifactDependency && capabilities.ActionsArtifactStepCount == 0) ||
+		(capabilities.ActionsArtifactDependency && capabilities.ActionsArtifactStepCount > 0 && mappedArtifactSteps >= capabilities.ActionsArtifactStepCount)
 	return len(capabilities.WritePermissions) == 0 &&
 		!capabilities.PermissionScopeUnknown &&
 		!capabilities.Environment &&
@@ -285,8 +291,7 @@ func classificationCapabilitiesClean(capabilities *workflowClassificationCapabil
 		!capabilities.SecretsInherit &&
 		!capabilities.DeployOrHostControlLanguage &&
 		!capabilities.SudoOrDockerLanguage &&
-		!capabilities.ActionsArtifactDependency &&
-		capabilities.ActionsArtifactStepCount == 0 &&
+		artifactClean &&
 		!capabilities.ProvenanceAttestation
 }
 
@@ -345,7 +350,7 @@ func informationalOriginalLaneFinding(code string) bool {
 	return code == "GITHUB_HOSTED" || code == "MISSING_SCALE_SET_GROUP"
 }
 
-func classifiedJobCapabilityDecision(job *workflowClassificationJob) (*workflowClassificationJob, string) {
+func classifiedJobCapabilityDecision(job *workflowClassificationJob, mappedArtifactSteps int64) (*workflowClassificationJob, string) {
 	if job.Shape != "JOB" {
 		return job, "workflow_classification_shape_blocked"
 	}
@@ -357,18 +362,26 @@ func classifiedJobCapabilityDecision(job *workflowClassificationJob) (*workflowC
 	// candidate when its lane-independent capability profile is complete and
 	// clean. GITHUB_HOSTED and MISSING_SCALE_SET_GROUP describe that original
 	// lane rather than a runtime capability; both are preserved in the canonical
-	// manifest. Every other finding is either already represented by capability
-	// evidence or unknown future contract surface, so it remains fail-closed.
+	// manifest. ACTIONS_ARTIFACT_DEPENDENCY is admitted only when every
+	// artifact step maps to declared Orchestra artifact_paths/artifact_inputs.
+	// Every other finding remains fail-closed.
 	if job.Capabilities == nil {
 		return job, "workflow_capability_coverage_missing"
 	}
-	if !classificationCapabilitiesClean(job.Capabilities) {
+	if !classificationCapabilitiesClean(job.Capabilities, mappedArtifactSteps) {
 		return job, "workflow_capability_blocked"
 	}
+	artifactsMapped := job.Capabilities.ActionsArtifactDependency &&
+		job.Capabilities.ActionsArtifactStepCount > 0 &&
+		mappedArtifactSteps >= job.Capabilities.ActionsArtifactStepCount
 	for _, code := range job.FindingCodes {
-		if !informationalOriginalLaneFinding(code) {
-			return job, "workflow_capability_blocked"
+		if informationalOriginalLaneFinding(code) {
+			continue
 		}
+		if code == "ACTIONS_ARTIFACT_DEPENDENCY" && artifactsMapped {
+			continue
+		}
+		return job, "workflow_capability_blocked"
 	}
 	return job, ""
 }

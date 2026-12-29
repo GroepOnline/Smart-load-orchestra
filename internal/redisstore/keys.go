@@ -100,6 +100,7 @@ func PoolAttemptArtifactsKey(poolID, attemptID string) (string, error) {
 type AttemptArtifactRecord struct {
 	ArtifactPath string    `json:"artifact_path"`
 	StorageKey   string    `json:"storage_key"`
+	SHA256       string    `json:"sha256,omitempty"`
 	JobID        string    `json:"job_id"`
 	TenantID     string    `json:"tenant_id"`
 	TrustTier    string    `json:"trust_tier"`

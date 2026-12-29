@@ -70,17 +70,19 @@ type admissionMapping struct {
 // only for artifact/cache-free local evidence runs; the scope value makes
 // that boundary machine-checkable instead of implicit in prose.
 type directTrigger struct {
-	Events            []string           `json:"events"`
-	WorkflowPath      string             `json:"workflow_path"`
-	JobID             string             `json:"job_id"`
-	EvidenceScope     string             `json:"evidence_scope"`
-	WorkloadID        string             `json:"workload_id"`
-	WorkloadVersion   string             `json:"workload_version"`
-	Command           string             `json:"command"`
-	Platform          string             `json:"platform"`
-	LockfileDigest    string             `json:"lockfile_digest"`
-	ScanFreshnessSec  int64              `json:"scan_freshness_sec"`
-	DependencyClosure []impactDependency `json:"dependency_closure"`
+	Events            []string               `json:"events"`
+	WorkflowPath      string                 `json:"workflow_path"`
+	JobID             string                 `json:"job_id"`
+	EvidenceScope     string                 `json:"evidence_scope"`
+	WorkloadID        string                 `json:"workload_id"`
+	WorkloadVersion   string                 `json:"workload_version"`
+	Command           string                 `json:"command"`
+	Platform          string                 `json:"platform"`
+	LockfileDigest    string                 `json:"lockfile_digest"`
+	ScanFreshnessSec  int64                  `json:"scan_freshness_sec"`
+	DependencyClosure []impactDependency     `json:"dependency_closure"`
+	ArtifactPaths     []string               `json:"artifact_paths,omitempty"`
+	ArtifactInputs    []domain.ArtifactInput `json:"artifact_inputs,omitempty"`
 }
 
 type impactDependency struct {
@@ -229,7 +231,29 @@ func validateDirectTrigger(selectorIndex int, s *canarySelector, d *directTrigge
 	if err := validateDirectTriggerWorkload(selectorIndex, d); err != nil {
 		return err
 	}
+	if err := validateDirectTriggerArtifacts(selectorIndex, d); err != nil {
+		return err
+	}
 	return validateDirectTriggerDependencies(selectorIndex, d.DependencyClosure)
+}
+
+func validateDirectTriggerArtifacts(selectorIndex int, d *directTrigger) error {
+	for i, pattern := range d.ArtifactPaths {
+		if err := domain.ValidateArtifactPathPattern(pattern); err != nil {
+			return fmt.Errorf("selectors[%d].direct_trigger.artifact_paths[%d]: %w", selectorIndex, i, err)
+		}
+	}
+	seenDest := make(map[string]struct{}, len(d.ArtifactInputs))
+	for i, inp := range d.ArtifactInputs {
+		if err := domain.ValidateArtifactInput(inp); err != nil {
+			return fmt.Errorf("selectors[%d].direct_trigger.artifact_inputs[%d]: %w", selectorIndex, i, err)
+		}
+		if _, dup := seenDest[inp.DestPath]; dup {
+			return fmt.Errorf("selectors[%d].direct_trigger.artifact_inputs[%d]: duplicate dest_path %q", selectorIndex, i, inp.DestPath)
+		}
+		seenDest[inp.DestPath] = struct{}{}
+	}
+	return nil
 }
 
 func validateDirectTriggerEvents(selectorIndex int, events []string) error {

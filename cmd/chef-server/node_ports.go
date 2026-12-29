@@ -90,6 +90,10 @@ func (a storagePresignerAdapter) PresignArtifact(ctx context.Context, req nodeap
 	}, nil
 }
 
+func (a storagePresignerAdapter) PresignArtifactDownload(ctx context.Context, req telemetryapi.ArtifactDownloadRequest) (telemetryapi.PresignedArtifactDownload, error) {
+	return telemetryPresignerAdapter{presigner: a.presigner}.PresignArtifactDownload(ctx, req)
+}
+
 type telemetryPresignerAdapter struct {
 	presigner *storage.Presigner
 }

@@ -450,6 +450,7 @@ var ControlScripts = []*Script{
 	ControlAttemptActiveIndexPrune,
 	ControlJobDepsRegister,
 	ControlJobDepsPrune,
+	ControlJobBatchAdmissionCreate,
 }
 
 var controlScriptBySHA = func() map[string]*Script {

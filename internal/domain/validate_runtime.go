@@ -30,7 +30,7 @@ func (j *Job) Validate() error {
 	if err := checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey); err != nil {
 		return err
 	}
-	if err := validateJobImpact(kind, "impact", j.Impact); err != nil {
+	if err := validateJobImpactWithDeps(kind, "impact", j.Impact, j.DependsOn); err != nil {
 		return err
 	}
 	if !j.State.Valid() {
@@ -74,6 +74,7 @@ func (j *Job) validateDependsOn() error {
 		return invalid(kind, "depends_on", fmt.Sprintf("must have at most %d dependencies", MaxJobDependencies))
 	}
 	seen := make(map[string]struct{}, len(j.DependsOn))
+	seenDests := make(map[string]struct{})
 	for i, dep := range j.DependsOn {
 		field := fmt.Sprintf("depends_on[%d].job_id", i)
 		if err := checkRef(kind, field, dep.JobID, KindJob); err != nil {
@@ -86,6 +87,26 @@ func (j *Job) validateDependsOn() error {
 			return invalid(kind, field, fmt.Sprintf("duplicate dependency %q", dep.JobID))
 		}
 		seen[dep.JobID] = struct{}{}
+		if err := validateDependencyArtifactInputs(kind, i, dep.ArtifactInputs, seenDests); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateDependencyArtifactInputs(kind EntityKind, depIndex int, inputs []ArtifactInput, seenDests map[string]struct{}) error {
+	if len(inputs) > MaxJobDependencyArtifactInputs {
+		return invalid(kind, fmt.Sprintf("depends_on[%d].artifact_inputs", depIndex), fmt.Sprintf("must have at most %d artifact inputs", MaxJobDependencyArtifactInputs))
+	}
+	for j, input := range inputs {
+		prefix := fmt.Sprintf("depends_on[%d].artifact_inputs[%d]", depIndex, j)
+		if err := ValidateArtifactInput(input); err != nil {
+			return invalid(kind, prefix, err.Error())
+		}
+		if _, dup := seenDests[input.DestPath]; dup {
+			return invalid(kind, prefix+".dest_path", fmt.Sprintf("duplicate destination path %q", input.DestPath))
+		}
+		seenDests[input.DestPath] = struct{}{}
 	}
 	return nil
 }

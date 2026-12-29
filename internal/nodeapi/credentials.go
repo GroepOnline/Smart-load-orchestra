@@ -280,9 +280,16 @@ func (s *Service) IssueAttemptCredentials(ctx context.Context, sysID, attemptID 
 
 // PresignArtifact validates the live attempt lease and generates an STS-scoped
 // presigned GET or PUT URL bound to the attempt job's tenant and trust tier.
-func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, fence int64, artifactPath, method, idemKey string, rawBody []byte) (PresignedArtifact, int, []byte, error) {
+func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, fence int64, artifactPath, method, idemKey string, rawBody []byte, sha256Digest ...string) (PresignedArtifact, int, []byte, error) {
 	if s.deps.Presigner == nil {
 		return PresignedArtifact{}, 0, nil, ErrNotImplemented
+	}
+	var digest string
+	if len(sha256Digest) > 0 {
+		digest = strings.TrimSpace(sha256Digest[0])
+		if digest != "" && !domain.ValidSHA256Digest("sha256:"+digest) {
+			return PresignedArtifact{}, 0, nil, fmt.Errorf("%w: invalid sha256 digest", ErrUnprocessable)
+		}
 	}
 	if strings.TrimSpace(artifactPath) == "" || (method != http.MethodGet && method != http.MethodPut) {
 		return PresignedArtifact{}, 0, nil, fmt.Errorf("%w: artifact_path and GET/PUT method are required", ErrUnprocessable)
@@ -318,7 +325,7 @@ func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, 
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
 		return PresignedArtifact{}, 0, nil, translatePresignErr(err)
 	}
-	if err := s.recordAttemptArtifactIfPut(ctx, method, m.poolID, attemptID, artifactPath, presigned.StorageKey, job); err != nil {
+	if err := s.recordAttemptArtifactIfPut(ctx, method, m.poolID, attemptID, artifactPath, presigned.StorageKey, digest, job); err != nil {
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
 		return PresignedArtifact{}, 0, nil, err
 	}
@@ -353,7 +360,7 @@ func (s *Service) commitPresignedArtifact(ctx context.Context, m attemptMutation
 	return presigned, http.StatusOK, body, nil
 }
 
-func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID, attemptID, artifactPath, storageKey string, job domain.Job) error {
+func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID, attemptID, artifactPath, storageKey, sha256Digest string, job domain.Job) error {
 	if method != http.MethodPut {
 		return nil
 	}
@@ -368,6 +375,7 @@ func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID
 	raw, err := json.Marshal(redisstore.AttemptArtifactRecord{
 		ArtifactPath: artifactPath,
 		StorageKey:   storageKey,
+		SHA256:       sha256Digest,
 		JobID:        job.ID,
 		TenantID:     job.TenantID,
 		TrustTier:    job.TrustTier,

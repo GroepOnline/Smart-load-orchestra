@@ -245,6 +245,7 @@ type AuxStore interface {
 	MarkPoolJobMeta(ctx context.Context, poolID, jobID string) error
 	HasPoolJobMeta(ctx context.Context, poolID, jobID string) (bool, error)
 	CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error
+	CreateJobBatchAdmission(ctx context.Context, tenantID string, maxQueued int64, items []redisstore.JobBatchAdmissionItem) error
 	AcquirePullRequestAdmissionBarrier(ctx context.Context, repositoryID, pullNumber int64, holderID string, ttl time.Duration) (int64, error)
 	PullRequestAdmissionBarrierActive(ctx context.Context, repositoryID, pullNumber int64) (bool, error)
 	ReleasePullRequestAdmissionBarrier(ctx context.Context, repositoryID, pullNumber int64, holderID string) (bool, error)

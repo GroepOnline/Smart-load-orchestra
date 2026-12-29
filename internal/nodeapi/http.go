@@ -410,12 +410,30 @@ func (t *transport) PresignArtifact(w http.ResponseWriter, r *http.Request, attI
 		writeProblem(w, err)
 		return
 	}
-	_, status, out, err := t.svc.PresignArtifact(r.Context(), sub, attId, params.XFenceToken, body.ArtifactPath, string(body.Method), params.IdempotencyKey, raw)
+	var digest string
+	if body.Sha256 != nil {
+		digest = *body.Sha256
+	}
+	_, status, out, err := t.svc.PresignArtifact(r.Context(), sub, attId, params.XFenceToken, body.ArtifactPath, string(body.Method), params.IdempotencyKey, raw, digest)
 	if err != nil {
 		writeProblem(w, err)
 		return
 	}
 	writeRaw(w, status, out)
+}
+
+func (t *transport) ListUpstreamArtifactDownloads(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.ListUpstreamArtifactDownloadsParams) {
+	sub, err := principalSubject(r)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	res, err := t.svc.ListUpstreamArtifactDownloads(r.Context(), sub, attId, params.XFenceToken, params.UpstreamJobId, params.Path)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	problem.WriteJSON(w, http.StatusOK, res)
 }
 
 func (t *transport) IssueAttemptCredentials(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.IssueAttemptCredentialsParams) {

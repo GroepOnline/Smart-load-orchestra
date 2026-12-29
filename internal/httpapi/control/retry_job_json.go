@@ -49,5 +49,12 @@ func retryJobOverridesFromRequest(body *RetryJobRequest) controlsvc.RetryJobOver
 			DiskBytes:   body.ResourcesOverride.DiskBytes,
 		}
 	}
+	if body.DependsOnRemap != nil && len(*body.DependsOnRemap) > 0 {
+		remap := make(map[string]string, len(*body.DependsOnRemap))
+		for k, v := range *body.DependsOnRemap {
+			remap[k] = v
+		}
+		overrides.DependsOnRemap = remap
+	}
 	return overrides
 }

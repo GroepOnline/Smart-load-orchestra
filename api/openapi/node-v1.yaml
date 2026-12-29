@@ -463,6 +463,65 @@ paths:
           $ref: '#/components/responses/Unprocessable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/node/attempts/{attId}/upstream-artifacts:
+    get:
+      operationId: ListUpstreamArtifactDownloads
+      summary: List Upstream Artifact Downloads
+      description: Lists lease-fenced read-only presigned download URLs for artifacts uploaded by a direct upstream job's latest attempt within the same tenant.
+      tags:
+        - node
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: X-Fence-Token
+          in: header
+          description: Must equal the current attempt fence.
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: upstream_job_id
+          in: query
+          description: Direct upstream job identifier declared in the claimed job's depends_on list.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        - name: path
+          in: query
+          description: Workspace-relative artifact path or glob pattern declared in the dependency's artifact_inputs.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpstreamArtifactDownloads'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/node/attempts/{attId}/logs:
     post:
       operationId: AppendAttemptLogs
@@ -1326,6 +1385,12 @@ components:
             - probe_output
             - probed_at
             additionalProperties: false
+        depends_on:
+          description: Optional direct upstream job dependencies and typed artifact input bindings for this attempt.
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/AttemptJobDependency'
       required:
         - job_id
         - source_id
@@ -1519,9 +1584,95 @@ components:
           enum:
             - GET
             - PUT
+        sha256:
+          description: Optional lowercase hex-encoded SHA-256 digest of the artifact payload being uploaded.
+          type: string
+          pattern: ^[0-9a-f]{64}$
       required:
         - artifact_path
         - method
+      additionalProperties: false
+    AttemptArtifactInput:
+      description: Typed binding mapping an upstream artifact path or glob to a workspace-relative destination path.
+      type: object
+      properties:
+        upstream_path:
+          type: string
+          minLength: 1
+          maxLength: 256
+        dest_path:
+          type: string
+          minLength: 1
+          maxLength: 256
+        required:
+          type: boolean
+          default: false
+      required:
+        - upstream_path
+        - dest_path
+      additionalProperties: false
+    AttemptJobDependency:
+      description: Direct upstream job dependency exposed to the attempt holder for artifact staging.
+      type: object
+      properties:
+        job_id:
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        allow_failure:
+          type: boolean
+          default: false
+        artifact_inputs:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/AttemptArtifactInput'
+      required:
+        - job_id
+      additionalProperties: false
+    UpstreamArtifactDownload:
+      description: Read-only presigned download URL and optional SHA-256 digest for one upstream artifact.
+      type: object
+      properties:
+        artifact_path:
+          type: string
+          minLength: 1
+          maxLength: 256
+        url:
+          type: string
+          format: uri
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+      required:
+        - artifact_path
+        - url
+        - expires_at
+      additionalProperties: false
+    UpstreamArtifactDownloads:
+      description: Lease-fenced list of presigned download URLs for matching upstream artifacts.
+      type: object
+      properties:
+        upstream_job_id:
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        upstream_attempt_id:
+          type: string
+          minLength: 1
+          pattern: ^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        artifacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/UpstreamArtifactDownload'
+      required:
+        - upstream_job_id
+        - upstream_attempt_id
+        - artifacts
       additionalProperties: false
     Presign:
       description: Pre-signed object-storage URL and UTC expiration timestamp.

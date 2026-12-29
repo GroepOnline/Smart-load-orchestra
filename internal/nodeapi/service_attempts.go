@@ -210,7 +210,22 @@ func (s *Service) GetAttemptJob(ctx context.Context, sysID, attemptID string) (A
 		CachePolicy:       cachePolicy,
 		Impact:            *job.Impact,
 		ToolchainBindings: bindings,
+		DependsOn:         cloneAttemptJobDependencies(job.DependsOn),
 	}, nil
+}
+
+func cloneAttemptJobDependencies(deps []domain.JobDependency) []domain.JobDependency {
+	if len(deps) == 0 {
+		return nil
+	}
+	out := make([]domain.JobDependency, len(deps))
+	for i, dep := range deps {
+		out[i] = dep
+		if len(dep.ArtifactInputs) > 0 {
+			out[i].ArtifactInputs = append([]domain.ArtifactInput(nil), dep.ArtifactInputs...)
+		}
+	}
+	return out
 }
 
 func cloneResources(res domain.Resources) *domain.Resources {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
@@ -171,16 +172,17 @@ type CredentialHandleRevoker interface {
 // the control-plane entity store. Presigner and Credentials are optional; when
 // nil, the corresponding Plane 2 routes fail closed with ErrNotImplemented.
 type Dependencies struct {
-	Entities    domain.EntityStore
-	Outbox      domain.EventOutbox
-	Store       *redisstore.Store
-	Slots       redisstore.SlotClientProvider
-	Idempotency *redisstore.IdempotencyStore
-	Tickets     wsticket.Store
-	Presigner   ArtifactPresigner
-	Credentials DynamicCredentialBroker
-	Clock       domain.Clock
-	IDs         *domain.ULIDGenerator
+	Entities          domain.EntityStore
+	Outbox            domain.EventOutbox
+	Store             *redisstore.Store
+	Slots             redisstore.SlotClientProvider
+	Idempotency       *redisstore.IdempotencyStore
+	Tickets           wsticket.Store
+	Presigner         ArtifactPresigner
+	DownloadPresigner telemetryapi.ArtifactDownloadPresigner
+	Credentials       DynamicCredentialBroker
+	Clock             domain.Clock
+	IDs               *domain.ULIDGenerator
 }
 
 func (d Dependencies) validate() error {
@@ -268,6 +270,7 @@ type AttemptJob struct {
 	CachePolicy       string                    `json:"cache_policy,omitempty"`
 	Impact            domain.JobImpact          `json:"impact"`
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
+	DependsOn         []domain.JobDependency    `json:"depends_on,omitempty"`
 }
 
 type Attempt struct {

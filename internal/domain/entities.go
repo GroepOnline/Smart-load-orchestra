@@ -232,10 +232,23 @@ type Rule struct {
 // MaxJobDependencies bounds the number of upstream job dependencies per job.
 const MaxJobDependencies = 32
 
+// MaxJobDependencyArtifactInputs bounds the number of artifact input bindings
+// per upstream job dependency edge.
+const MaxJobDependencyArtifactInputs = 32
+
+// ArtifactInput binds an upstream artifact path or glob to a workspace
+// destination path in a downstream job.
+type ArtifactInput struct {
+	UpstreamPath string `json:"upstream_path"`
+	DestPath     string `json:"dest_path"`
+	Required     bool   `json:"required,omitempty"`
+}
+
 // JobDependency declares one upstream job dependency edge.
 type JobDependency struct {
-	JobID        string `json:"job_id"`
-	AllowFailure bool   `json:"allow_failure,omitempty"`
+	JobID          string          `json:"job_id"`
+	AllowFailure   bool            `json:"allow_failure,omitempty"`
+	ArtifactInputs []ArtifactInput `json:"artifact_inputs,omitempty"`
 }
 
 // Job is a unit of ephemeral work (job_).

@@ -8,6 +8,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -695,15 +696,25 @@ type AttemptSchemaVersion string
 // AttemptState defines model for Attempt.State.
 type AttemptState string
 
+// AttemptArtifactInput Typed binding mapping an upstream artifact path or glob to a workspace-relative destination path.
+type AttemptArtifactInput struct {
+	DestPath     string `json:"dest_path"`
+	Required     *bool  `json:"required,omitempty"`
+	UpstreamPath string `json:"upstream_path"`
+}
+
 // AttemptJob Canonical execution identity exposed to the current attempt holder. It is read-only job metadata needed for exact local command derivation and repository materialization.
 type AttemptJob struct {
 	// CachePolicy Execution profile cache policy governing local cache reuse for this attempt.
 	CachePolicy *string `json:"cache_policy,omitempty"`
 
 	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this read-only job response was assembled.
-	CancelRequested *bool                 `json:"cancel_requested,omitempty"`
-	HandoffMode     AttemptJobHandoffMode `json:"handoff_mode"`
-	Impact          struct {
+	CancelRequested *bool `json:"cancel_requested,omitempty"`
+
+	// DependsOn Optional direct upstream job dependencies and typed artifact input bindings for this attempt.
+	DependsOn   *[]AttemptJobDependency `json:"depends_on,omitempty"`
+	HandoffMode AttemptJobHandoffMode   `json:"handoff_mode"`
+	Impact      struct {
 		// ArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 		ArtifactFailurePolicy *AttemptJobImpactArtifactFailurePolicy `json:"artifact_failure_policy,omitempty"`
 
@@ -850,6 +861,13 @@ type AttemptJobToolchainBindingsComponentProbesComponent string
 // AttemptJobToolchainBindingsToolchain defines model for AttemptJob.ToolchainBindings.Toolchain.
 type AttemptJobToolchainBindingsToolchain string
 
+// AttemptJobDependency Direct upstream job dependency exposed to the attempt holder for artifact staging.
+type AttemptJobDependency struct {
+	AllowFailure   *bool                   `json:"allow_failure,omitempty"`
+	ArtifactInputs *[]AttemptArtifactInput `json:"artifact_inputs,omitempty"`
+	JobId          string                  `json:"job_id"`
+}
+
 // Completion Attempt completion payload reporting process exit code, idempotency completion ID, measured consumed units, and optional exact wall-clock duration evidence. Omitted measured_usage settles estimated_units.
 type Completion struct {
 	CompletionId string `json:"completion_id"`
@@ -928,6 +946,9 @@ type Presign struct {
 type PresignRequest struct {
 	ArtifactPath string               `json:"artifact_path"`
 	Method       PresignRequestMethod `json:"method"`
+
+	// Sha256 Optional lowercase hex-encoded SHA-256 digest of the artifact payload being uploaded.
+	Sha256 *string `json:"sha256,omitempty"`
 }
 
 // PresignRequestMethod defines model for PresignRequest.Method.
@@ -974,6 +995,21 @@ type RegistrationStatus string
 type Ticket struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	Ticket    string    `json:"ticket"`
+}
+
+// UpstreamArtifactDownload Read-only presigned download URL and optional SHA-256 digest for one upstream artifact.
+type UpstreamArtifactDownload struct {
+	ArtifactPath string    `json:"artifact_path"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	Sha256       *string   `json:"sha256,omitempty"`
+	Url          string    `json:"url"`
+}
+
+// UpstreamArtifactDownloads Lease-fenced list of presigned download URLs for matching upstream artifacts.
+type UpstreamArtifactDownloads struct {
+	Artifacts         []UpstreamArtifactDownload `json:"artifacts"`
+	UpstreamAttemptId string                     `json:"upstream_attempt_id"`
+	UpstreamJobId     string                     `json:"upstream_job_id"`
 }
 
 // BadRequest RFC 9457 Problem Details error payload.
@@ -1037,6 +1073,18 @@ type RenewLeaseParams struct {
 type AppendAttemptLogsParams struct {
 	// IdempotencyKey Replay-safe mutation key.
 	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
+// ListUpstreamArtifactDownloadsParams defines parameters for ListUpstreamArtifactDownloads.
+type ListUpstreamArtifactDownloadsParams struct {
+	// UpstreamJobId Direct upstream job identifier declared in the claimed job's depends_on list.
+	UpstreamJobId string `form:"upstream_job_id" json:"upstream_job_id"`
+
+	// Path Workspace-relative artifact path or glob pattern declared in the dependency's artifact_inputs.
+	Path string `form:"path" json:"path"`
 
 	// XFenceToken Must equal the current attempt fence.
 	XFenceToken int64 `json:"X-Fence-Token"`
@@ -1109,6 +1157,9 @@ type ServerInterface interface {
 	// AppendAttemptLogs Append Attempt Logs
 	// (POST /v1/node/attempts/{attId}/logs)
 	AppendAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params AppendAttemptLogsParams)
+	// ListUpstreamArtifactDownloads List Upstream Artifact Downloads
+	// (GET /v1/node/attempts/{attId}/upstream-artifacts)
+	ListUpstreamArtifactDownloads(w http.ResponseWriter, r *http.Request, attId string, params ListUpstreamArtifactDownloadsParams)
 	// EnrollNode Enroll Node
 	// (POST /v1/node/enroll)
 	EnrollNode(w http.ResponseWriter, r *http.Request, params EnrollNodeParams)
@@ -1549,6 +1600,86 @@ func (siw *ServerInterfaceWrapper) AppendAttemptLogs(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// ListUpstreamArtifactDownloads operation middleware
+func (siw *ServerInterfaceWrapper) ListUpstreamArtifactDownloads(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListUpstreamArtifactDownloadsParams
+
+	// ------------- Required query parameter "upstream_job_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "upstream_job_id", r.URL.Query(), &params.UpstreamJobId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "upstream_job_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "upstream_job_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Fence-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Fence-Token")]; found {
+		var XFenceToken int64
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Fence-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Fence-Token", valueList[0], &XFenceToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: "int64"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Fence-Token", Err: err})
+			return
+		}
+
+		params.XFenceToken = XFenceToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Fence-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Fence-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListUpstreamArtifactDownloads(w, r, attId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // EnrollNode operation middleware
 func (siw *ServerInterfaceWrapper) EnrollNode(w http.ResponseWriter, r *http.Request) {
 
@@ -1938,6 +2069,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/lease/renew", wrapper.RenewLease)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/credentials", wrapper.IssueAttemptCredentials)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/presign", wrapper.PresignArtifact)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/node/attempts/{attId}/upstream-artifacts", wrapper.ListUpstreamArtifactDownloads)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/logs", wrapper.AppendAttemptLogs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/complete", wrapper.CompleteAttempt)
 
@@ -2776,6 +2908,142 @@ func (response AppendAttemptLogsdefaultApplicationProblemPlusJSONResponse) Visit
 	return err
 }
 
+type ListUpstreamArtifactDownloadsRequestObject struct {
+	AttId  string `json:"attId"`
+	Params ListUpstreamArtifactDownloadsParams
+}
+
+type ListUpstreamArtifactDownloadsResponseObject interface {
+	VisitListUpstreamArtifactDownloadsResponse(w http.ResponseWriter) error
+}
+
+type ListUpstreamArtifactDownloads200JSONResponse UpstreamArtifactDownloads
+
+func (response ListUpstreamArtifactDownloads200JSONResponse) VisitListUpstreamArtifactDownloadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUpstreamArtifactDownloads400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListUpstreamArtifactDownloads400ApplicationProblemPlusJSONResponse) VisitListUpstreamArtifactDownloadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUpstreamArtifactDownloads401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListUpstreamArtifactDownloads401ApplicationProblemPlusJSONResponse) VisitListUpstreamArtifactDownloadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUpstreamArtifactDownloads403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ListUpstreamArtifactDownloads403ApplicationProblemPlusJSONResponse) VisitListUpstreamArtifactDownloadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUpstreamArtifactDownloads404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListUpstreamArtifactDownloads404ApplicationProblemPlusJSONResponse) VisitListUpstreamArtifactDownloadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUpstreamArtifactDownloads409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ListUpstreamArtifactDownloads409ApplicationProblemPlusJSONResponse) VisitListUpstreamArtifactDownloadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUpstreamArtifactDownloads422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response ListUpstreamArtifactDownloads422ApplicationProblemPlusJSONResponse) VisitListUpstreamArtifactDownloadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUpstreamArtifactDownloadsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListUpstreamArtifactDownloadsdefaultApplicationProblemPlusJSONResponse) VisitListUpstreamArtifactDownloadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type EnrollNodeRequestObject struct {
 	Params EnrollNodeParams
 	Body   *EnrollNodeJSONRequestBody
@@ -3542,6 +3810,9 @@ type StrictServerInterface interface {
 	// AppendAttemptLogs Append Attempt Logs
 	// (POST /v1/node/attempts/{attId}/logs)
 	AppendAttemptLogs(ctx context.Context, request AppendAttemptLogsRequestObject) (AppendAttemptLogsResponseObject, error)
+	// ListUpstreamArtifactDownloads List Upstream Artifact Downloads
+	// (GET /v1/node/attempts/{attId}/upstream-artifacts)
+	ListUpstreamArtifactDownloads(ctx context.Context, request ListUpstreamArtifactDownloadsRequestObject) (ListUpstreamArtifactDownloadsResponseObject, error)
 	// EnrollNode Enroll Node
 	// (POST /v1/node/enroll)
 	EnrollNode(ctx context.Context, request EnrollNodeRequestObject) (EnrollNodeResponseObject, error)
@@ -3779,6 +4050,33 @@ func (sh *strictHandler) AppendAttemptLogs(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AppendAttemptLogsResponseObject); ok {
 		if err := validResponse.VisitAppendAttemptLogsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListUpstreamArtifactDownloads operation middleware
+func (sh *strictHandler) ListUpstreamArtifactDownloads(w http.ResponseWriter, r *http.Request, attId string, params ListUpstreamArtifactDownloadsParams) {
+	var request ListUpstreamArtifactDownloadsRequestObject
+
+	request.AttId = attId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListUpstreamArtifactDownloads(ctx, request.(ListUpstreamArtifactDownloadsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListUpstreamArtifactDownloads")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListUpstreamArtifactDownloadsResponseObject); ok {
+		if err := validResponse.VisitListUpstreamArtifactDownloadsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

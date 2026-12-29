@@ -30,6 +30,7 @@ type PreparedCommand struct {
 	WallClockUsageStartedAt time.Time
 	ArtifactDir             string
 	ArtifactPaths           []string
+	ArtifactInputs          []PreparedArtifactInput
 	ArtifactFailurePolicy   domain.ArtifactFailurePolicy
 	Sandbox                 *SandboxSpec
 	Cleanup                 func() error
@@ -74,16 +75,17 @@ type AttemptCredentialPlane interface {
 }
 
 type jobImpactPreparer struct {
-	plane           AttemptJobPlane
-	materializer    *ExactRepoMaterializer
-	envAllow        []string
-	probeTimeout    time.Duration
-	sandbox         *SandboxRegistry
-	requireSandbox  bool
-	cache           *LocalCacheManager
-	hiddenHostPaths []string
-	toolchainRoots  []string
-	networkIsolated bool
+	plane              AttemptJobPlane
+	materializer       *ExactRepoMaterializer
+	artifactDownloader ArtifactDownloader
+	envAllow           []string
+	probeTimeout       time.Duration
+	sandbox            *SandboxRegistry
+	requireSandbox     bool
+	cache              *LocalCacheManager
+	hiddenHostPaths    []string
+	toolchainRoots     []string
+	networkIsolated    bool
 }
 
 func validateEnvAllowlist(allow []string) error {
@@ -425,6 +427,11 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		cleanupPartial()
 		return PreparedCommand{}, err
 	}
+	stagedInputs, err := p.stageArtifactInputs(executionCtx, attempt, job, checkout.Dir)
+	if err != nil {
+		cleanupPartial()
+		return PreparedCommand{}, err
+	}
 	remaining, err := remainingExecutionTime(timeout, deadline)
 	if err != nil {
 		cleanupPartial()
@@ -449,6 +456,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		WallClockUsageStartedAt: prepareStarted,
 		ArtifactDir:             filepath.Join(checkout.Workspace, "artifacts"),
 		ArtifactPaths:           append([]string(nil), job.Impact.ArtifactPaths...),
+		ArtifactInputs:          stagedInputs,
 		ArtifactFailurePolicy:   job.Impact.ArtifactFailurePolicy,
 		Sandbox:                 sandboxSpec,
 		Cleanup:                 composePreparedCleanup(sandboxSpec, lease, checkout),

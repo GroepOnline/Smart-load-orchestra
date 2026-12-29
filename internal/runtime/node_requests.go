@@ -13,6 +13,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -108,9 +109,16 @@ func (c *NodeClient) PresignArtifact(ctx context.Context, attemptID string, fenc
 // streams body directly to object storage without attaching the node bearer
 // JWT.
 func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body io.Reader) error {
+	return c.UploadArtifactWithDigest(ctx, attemptID, fenceToken, artifactPath, "", body)
+}
+
+// UploadArtifactWithDigest requests a presigned PUT URL carrying an optional
+// SHA-256 digest for Valkey artifact indexing and streams body to object storage.
+func (c *NodeClient) UploadArtifactWithDigest(ctx context.Context, attemptID string, fenceToken int64, artifactPath, sha256Digest string, body io.Reader) error {
 	presigned, err := c.PresignArtifact(ctx, attemptID, fenceToken, PresignRequest{
 		ArtifactPath: artifactPath,
 		Method:       http.MethodPut,
+		SHA256:       sha256Digest,
 	})
 	if err != nil {
 		return err
@@ -133,6 +141,50 @@ func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fence
 	return nil
 }
 
+// ListUpstreamArtifactDownloads requests lease-fenced read-only presigned GET
+// URLs for matching artifacts uploaded by a direct upstream job's latest attempt.
+func (c *NodeClient) ListUpstreamArtifactDownloads(ctx context.Context, attemptID string, fenceToken int64, upstreamJobID, pattern string) (UpstreamArtifactDownloads, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return UpstreamArtifactDownloads{}, err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return UpstreamArtifactDownloads{}, err
+	}
+	q := url.Values{}
+	q.Set("upstream_job_id", upstreamJobID)
+	q.Set("path", pattern)
+	target := "/v1/node/attempts/" + attemptID + "/upstream-artifacts?" + q.Encode()
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	var out UpstreamArtifactDownloads
+	if err := c.roundTripDecode(ctx, http.MethodGet, target, nil, "", &out, http.StatusOK, &fenceToken); err != nil {
+		return UpstreamArtifactDownloads{}, err
+	}
+	return out, nil
+}
+
+// DownloadUpstreamArtifacts fetches all matching upstream artifacts for a
+// direct dependency using lease-fenced read-only presigned URLs.
+func (c *NodeClient) DownloadUpstreamArtifacts(ctx context.Context, attemptID string, fenceToken int64, upstreamJobID, upstreamPath string) ([]DownloadedArtifact, error) {
+	listing, err := c.ListUpstreamArtifactDownloads(ctx, attemptID, fenceToken, upstreamJobID, upstreamPath)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DownloadedArtifact, 0, len(listing.Artifacts))
+	for _, item := range listing.Artifacts {
+		data, err := c.downloadBoundedPresignedURL(ctx, item.URL)
+		if err != nil {
+			return nil, fmt.Errorf("runtime: download upstream artifact %q: %w", item.ArtifactPath, err)
+		}
+		out = append(out, DownloadedArtifact{
+			ArtifactPath: item.ArtifactPath,
+			Data:         data,
+			SHA256:       item.SHA256,
+		})
+	}
+	return out, nil
+}
+
 // DownloadArtifact requests an STS-scoped presigned GET URL from Plane 2 and
 // reads the bounded artifact body from object storage without attaching the
 // node bearer JWT.
@@ -144,9 +196,13 @@ func (c *NodeClient) DownloadArtifact(ctx context.Context, attemptID string, fen
 	if err != nil {
 		return nil, err
 	}
+	return c.downloadBoundedPresignedURL(ctx, presigned.URL)
+}
+
+func (c *NodeClient) downloadBoundedPresignedURL(ctx context.Context, targetURL string) ([]byte, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, presigned.URL, nil)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: build presigned artifact GET: %w", err)
 	}

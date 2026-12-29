@@ -9,6 +9,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"log/slog"
 	"os"
@@ -207,6 +208,10 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
+	var downloadPresigner telemetryapi.ArtifactDownloadPresigner
+	if dp, ok := artifactPresigner.(telemetryapi.ArtifactDownloadPresigner); ok {
+		downloadPresigner = dp
+	}
 	svc, err := nodeapi.NewService(nodeapi.Config{
 		AcceptLeaseTTL:          time.Duration(contract.AcceptTTLMS) * time.Millisecond,
 		RunningLeaseTTL:         time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
@@ -228,16 +233,17 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		WritePin:                writePin,
 		Logger:                  logger,
 	}, nodeapi.Dependencies{
-		Entities:    entities,
-		Outbox:      outbox,
-		Store:       store,
-		Slots:       pin,
-		Idempotency: idem,
-		Tickets:     tickets,
-		Presigner:   artifactPresigner,
-		Credentials: credBroker,
-		Clock:       clock,
-		IDs:         ids,
+		Entities:          entities,
+		Outbox:            outbox,
+		Store:             store,
+		Slots:             pin,
+		Idempotency:       idem,
+		Tickets:           tickets,
+		Presigner:         artifactPresigner,
+		DownloadPresigner: downloadPresigner,
+		Credentials:       credBroker,
+		Clock:             clock,
+		IDs:               ids,
 	})
 	if err != nil {
 		if closer != nil {

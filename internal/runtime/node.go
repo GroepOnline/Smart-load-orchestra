@@ -259,6 +259,7 @@ type AttemptJob struct {
 	CachePolicy       string                    `json:"cache_policy,omitempty"`
 	Impact            domain.JobImpact          `json:"impact"`
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
+	DependsOn         []domain.JobDependency    `json:"depends_on,omitempty"`
 }
 
 // Credentials mirrors the node Credentials schema returned by
@@ -273,6 +274,24 @@ type Credentials struct {
 type PresignRequest struct {
 	ArtifactPath string `json:"artifact_path"`
 	Method       string `json:"method"`
+	SHA256       string `json:"sha256,omitempty"`
+}
+
+// UpstreamArtifactDownload mirrors one entry returned by
+// GET /v1/node/attempts/{attId}/upstream-artifacts.
+type UpstreamArtifactDownload struct {
+	ArtifactPath string    `json:"artifact_path"`
+	URL          string    `json:"url"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	SHA256       string    `json:"sha256,omitempty"`
+}
+
+// UpstreamArtifactDownloads mirrors the GET /v1/node/attempts/{attId}/upstream-artifacts
+// response payload.
+type UpstreamArtifactDownloads struct {
+	UpstreamJobID     string                     `json:"upstream_job_id"`
+	UpstreamAttemptID string                     `json:"upstream_attempt_id"`
+	Artifacts         []UpstreamArtifactDownload `json:"artifacts"`
 }
 
 // Presign mirrors the node Presign schema returned by

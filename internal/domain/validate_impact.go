@@ -15,6 +15,10 @@ func ValidateJobImpact(impact *JobImpact) error {
 }
 
 func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
+	return validateJobImpactWithDeps(kind, field, impact, nil)
+}
+
+func validateJobImpactWithDeps(kind EntityKind, field string, impact *JobImpact, deps []JobDependency) error {
 	if impact == nil {
 		return nil
 	}
@@ -24,7 +28,8 @@ func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 	if err := validateJobImpactDigests(kind, field, impact); err != nil {
 		return err
 	}
-	if err := validateImpactSourceEvent(kind, field+".source_event", impact.SourceEvent); err != nil {
+	mappedArtifactSteps := CountMappedArtifactSteps(impact, deps)
+	if err := validateImpactSourceEventWithArtifacts(kind, field+".source_event", impact.SourceEvent, mappedArtifactSteps); err != nil {
 		return err
 	}
 	if err := validateToolchainRequirements(kind, field+".toolchain_requirements", impact.ToolchainRequirements); err != nil {
