@@ -136,8 +136,21 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		return nil, nil
 	}
 	hidden := append([]string(nil), p.hiddenHostPaths...)
-	if lease != nil && len(lease.ForeignTierRoots) > 0 {
-		hidden = append(hidden, lease.ForeignTierRoots...)
+	var maskedRoots []MaskedRootBind
+	if lease != nil {
+		if len(lease.ForeignTierRoots) > 0 {
+			hidden = append(hidden, lease.ForeignTierRoots...)
+		}
+		if lease.CacheRoot != "" {
+			var allowed []string
+			if lease.Persistent && lease.PartitionDir != "" {
+				allowed = []string{lease.PartitionDir}
+			}
+			maskedRoots = append(maskedRoots, MaskedRootBind{
+				Root:         lease.CacheRoot,
+				AllowedPaths: allowed,
+			})
+		}
 	}
 	return p.sandbox.Prepare(ctx, SandboxRequest{
 		AttemptID:         attempt.ID,
@@ -149,6 +162,7 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		Resources:         job.Resources,
 		HiddenHostPaths:   hidden,
 		ReadOnlyBindPaths: p.toolchainRoots,
+		MaskedRoots:       maskedRoots,
 		NetworkIsolated:   p.networkIsolated,
 	})
 }

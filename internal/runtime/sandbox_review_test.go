@@ -24,7 +24,7 @@ func TestCgroupV2ProbeRequiresSubtreeControllers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu memory pids\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mgr, err := NewCgroupV2Manager(CgroupV2Config{Root: root})
+	mgr, err := newCgroupV2ManagerForTest(CgroupV2Config{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestCgroupV2KillProcsFallbackFreezeAndCgroupScope(t *testing.T) {
 	if foreignLeaf.pidBelongsToCgroup(os.Getpid()) {
 		t.Fatal("expected current process not to belong to nonexistent cgroup leaf")
 	}
-	if err := foreignLeaf.signalCgroupPID(os.Getpid()); err != nil {
+	if err := foreignLeaf.signalCgroupPID(os.Getpid(), false); err != nil {
 		t.Fatalf("expected signalCgroupPID to skip foreign PID cleanly, got %v", err)
 	}
 }
@@ -86,7 +86,7 @@ func TestLookupBinaryInEnvDoesNotLeakHostPATH(t *testing.T) {
 
 func TestLinuxSandboxPrepareOptionalCgroupsOnFailure(t *testing.T) {
 	missingRoot := filepath.Join(t.TempDir(), "does-not-exist")
-	cgMgr, err := NewCgroupV2Manager(CgroupV2Config{Root: missingRoot})
+	cgMgr, err := newCgroupV2ManagerForTest(CgroupV2Config{Root: missingRoot})
 	if err != nil {
 		t.Fatal(err)
 	}

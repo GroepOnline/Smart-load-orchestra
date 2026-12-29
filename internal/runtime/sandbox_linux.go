@@ -56,12 +56,13 @@ type LinuxSandboxDriver struct {
 }
 
 type linuxSandboxPayload struct {
-	Argv              []string `json:"argv"`
-	Dir               string   `json:"dir"`
-	Env               []string `json:"env"`
-	HiddenHostPaths   []string `json:"hidden_host_paths,omitempty"`
-	ReadOnlyBindPaths []string `json:"read_only_bind_paths,omitempty"`
-	MountProc         bool     `json:"mount_proc"`
+	Argv              []string         `json:"argv"`
+	Dir               string           `json:"dir"`
+	Env               []string         `json:"env"`
+	HiddenHostPaths   []string         `json:"hidden_host_paths,omitempty"`
+	ReadOnlyBindPaths []string         `json:"read_only_bind_paths,omitempty"`
+	MaskedRoots       []MaskedRootBind `json:"masked_roots,omitempty"`
+	MountProc         bool             `json:"mount_proc"`
 }
 
 // NewLinuxSandboxDriver validates cfg and returns a LinuxSandboxDriver.
@@ -246,6 +247,10 @@ func (d *LinuxSandboxDriver) Prepare(_ context.Context, req SandboxRequest) (*Sa
 	if err != nil {
 		return nil, err
 	}
+	maskedRoots, err := validateMaskedRootBinds(req.MaskedRoots)
+	if err != nil {
+		return nil, err
+	}
 	var leaf *CgroupLeaf
 	if d.cgroups != nil {
 		leaf, err = d.cgroups.CreateLeaf(req.AttemptID, req.Resources, d.pidsMax)
@@ -262,6 +267,7 @@ func (d *LinuxSandboxDriver) Prepare(_ context.Context, req SandboxRequest) (*Sa
 		Env:               append([]string(nil), req.Env...),
 		HiddenHostPaths:   hiddenPaths,
 		ReadOnlyBindPaths: roBinds,
+		MaskedRoots:       maskedRoots,
 		MountProc:         true,
 	}
 	cfgPath, err := writeSandboxPayload(req.Workspace, payload)

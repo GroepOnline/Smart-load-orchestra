@@ -22,6 +22,12 @@ const (
 	// source: https://specifications.freedesktop.org/basedir-spec/latest/
 	// checked: 2026-12-28
 	cacheLRUMetaFile = ".lru-meta.json"
+
+	// Class A directory prefix marking cache partitions atomically staged for
+	// out-of-lock deletion during LRU eviction.
+	// source: https://specifications.freedesktop.org/basedir-spec/latest/
+	// checked: 2026-12-29
+	cacheEvictingPrefix = ".evicting-"
 )
 
 // LocalCacheConfig configures the host-local trust-tiered cache manager.
@@ -40,20 +46,24 @@ type LocalCacheManager struct {
 	defaultQuota int64
 	tierQuotas   map[string]int64
 	clock        domain.Clock
+	removeDirFn  func(string) error
 
-	mu     sync.Mutex
-	inUse  map[string]int
-	leased map[string]bool
+	mu       sync.Mutex
+	inUse    map[string]int
+	leased   map[string]bool
+	evictSeq uint64
 }
 
 // CacheLease binds one attempt to its GOCACHE, GOMODCACHE, and XDG_CACHE_HOME
-// directories plus any foreign trust-tier roots that must be hidden by the
-// sandbox mount namespace.
+// directories plus the shared cache root and leased partition path for mount
+// namespace isolation.
 type CacheLease struct {
 	GoBuildDir       string
 	GoModDir         string
 	XDGDir           string
 	Persistent       bool
+	CacheRoot        string
+	PartitionDir     string
 	ForeignTierRoots []string
 	release          func() error
 }
@@ -130,7 +140,7 @@ func (m *LocalCacheManager) quotaForTier(tier string) int64 {
 
 func normalizeCacheKey(label, raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed == "." || trimmed == ".." {
+	if trimmed == "" || trimmed == "." || trimmed == ".." || strings.HasPrefix(trimmed, cacheEvictingPrefix) {
 		return "", fmt.Errorf("runtime: invalid cache %s %q", label, raw)
 	}
 	if strings.ContainsAny(trimmed, "/\\\x00\r\n") {
@@ -148,7 +158,7 @@ func cachePolicyDisablesReuse(policy string) bool {
 	}
 }
 
-func ephemeralCacheLease(workspace string, foreign []string) (*CacheLease, error) {
+func ephemeralCacheLease(workspace, cacheRoot string, foreign []string) (*CacheLease, error) {
 	base := filepath.Join(workspace, "cache")
 	goBuild := filepath.Join(base, "go-build")
 	goMod := filepath.Join(base, "go-mod")
@@ -162,6 +172,7 @@ func ephemeralCacheLease(workspace string, foreign []string) (*CacheLease, error
 		GoModDir:         goMod,
 		XDGDir:           base,
 		Persistent:       false,
+		CacheRoot:        cacheRoot,
 		ForeignTierRoots: foreign,
 	}, nil
 }
@@ -182,7 +193,7 @@ func (m *LocalCacheManager) foreignCacheRoots(trustTier, sourceID string) []stri
 	}
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), cacheEvictingPrefix) {
 			continue
 		}
 		if entry.Name() != trustTier {
@@ -198,7 +209,7 @@ func (m *LocalCacheManager) foreignCacheRoots(trustTier, sourceID string) []stri
 			continue
 		}
 		for _, sib := range siblings {
-			if !sib.IsDir() || sib.Name() == sourceID {
+			if !sib.IsDir() || sib.Name() == sourceID || strings.HasPrefix(sib.Name(), cacheEvictingPrefix) {
 				continue
 			}
 			out = append(out, filepath.Join(tierDir, sib.Name()))
@@ -214,14 +225,17 @@ func (m *LocalCacheManager) foreignCacheRoots(trustTier, sourceID string) []stri
 // directories are never shared without lock isolation.
 func (m *LocalCacheManager) Acquire(trustTier, sourceID, cachePolicy, workspace string) (*CacheLease, error) {
 	if m == nil {
-		return ephemeralCacheLease(workspace, nil)
+		return ephemeralCacheLease(workspace, "", nil)
 	}
 	tier, err := normalizeCacheKey("trust tier", trustTier)
 	if err != nil {
 		return nil, err
 	}
+	if err := os.MkdirAll(m.root, 0o700); err != nil {
+		return nil, fmt.Errorf("runtime: ensure local cache root: %w", err)
+	}
 	if cachePolicyDisablesReuse(cachePolicy) {
-		return ephemeralCacheLease(workspace, m.ForeignTierRoots(""))
+		return ephemeralCacheLease(workspace, m.root, m.ForeignTierRoots(""))
 	}
 	source, err := normalizeCacheKey("source id", sourceID)
 	if err != nil {
@@ -234,7 +248,7 @@ func (m *LocalCacheManager) Acquire(trustTier, sourceID, cachePolicy, workspace 
 	if m.leased[partKey] {
 		foreign := m.ForeignTierRoots("")
 		m.mu.Unlock()
-		return ephemeralCacheLease(workspace, foreign)
+		return ephemeralCacheLease(workspace, m.root, foreign)
 	}
 	m.leased[partKey] = true
 	m.inUse[partKey]++
@@ -258,6 +272,8 @@ func (m *LocalCacheManager) Acquire(trustTier, sourceID, cachePolicy, workspace 
 		GoModDir:         goMod,
 		XDGDir:           xdg,
 		Persistent:       true,
+		CacheRoot:        m.root,
+		PartitionDir:     partDir,
 		ForeignTierRoots: m.foreignCacheRoots(tier, source),
 		release: func() error {
 			once.Do(func() {
@@ -327,7 +343,7 @@ func (m *LocalCacheManager) collectTierPartitions(tier, tierDir string, entries 
 	parts := make([]cachePartitionEntry, 0, len(entries))
 	var total int64
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), cacheEvictingPrefix) {
 			continue
 		}
 		partPath := filepath.Join(tierDir, entry.Name())
@@ -343,25 +359,48 @@ func (m *LocalCacheManager) collectTierPartitions(tier, tierDir string, entries 
 	return parts, total
 }
 
+func (m *LocalCacheManager) removePartitionDir(path string) error {
+	if m.removeDirFn != nil {
+		return m.removeDirFn(path)
+	}
+	return removeAllWritable(path)
+}
+
+func (m *LocalCacheManager) stageEviction(part cachePartitionEntry) (string, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inUse[part.key] > 0 || m.leased[part.key] {
+		return "", false, nil
+	}
+	m.evictSeq++
+	tombstone := filepath.Join(filepath.Dir(part.path), fmt.Sprintf("%s%d-%d", cacheEvictingPrefix, os.Getpid(), m.evictSeq))
+	if err := os.Rename(part.path, tombstone); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("runtime: stage evict cache partition %q: %w", part.key, err)
+	}
+	return tombstone, true, nil
+}
+
 func (m *LocalCacheManager) evictTierPartitions(parts []cachePartitionEntry, total, quota int64) error {
 	var errs []error
 	for _, part := range parts {
 		if total <= quota {
 			break
 		}
-		m.mu.Lock()
-		busy := m.inUse[part.key] > 0 || m.leased[part.key]
-		if busy {
-			m.mu.Unlock()
+		tombstone, staged, err := m.stageEviction(part)
+		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		err := removeAllWritable(part.path)
-		m.mu.Unlock()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("runtime: evict cache partition %q: %w", part.key, err))
+		if !staged {
 			continue
 		}
 		total -= part.size
+		if rmErr := m.removePartitionDir(tombstone); rmErr != nil {
+			errs = append(errs, fmt.Errorf("runtime: evict cache partition %q: %w", part.key, rmErr))
+		}
 	}
 	return errors.Join(errs...)
 }

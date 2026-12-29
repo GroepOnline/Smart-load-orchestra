@@ -38,7 +38,7 @@ func TestCgroupV2ManagerLimitsAttachKillAndCleanup(t *testing.T) {
 	}
 
 	root := newFakeCgroupV2Root(t)
-	mgr, err := NewCgroupV2Manager(CgroupV2Config{Root: root, DefaultPidsMax: 64})
+	mgr, err := newCgroupV2ManagerForTest(CgroupV2Config{Root: root, DefaultPidsMax: 64})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestLinuxSandboxHidesCredentialsIsolatesPIDAndBindMountsToolchainReadOnly(t
 	}
 
 	cgroupRoot := newFakeCgroupV2Root(t)
-	cgMgr, err := NewCgroupV2Manager(CgroupV2Config{Root: cgroupRoot, DefaultPidsMax: 32})
+	cgMgr, err := newCgroupV2ManagerForTest(CgroupV2Config{Root: cgroupRoot, DefaultPidsMax: 32})
 	if err != nil {
 		t.Fatal(err)
 	}

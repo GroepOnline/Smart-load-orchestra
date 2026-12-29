@@ -27,7 +27,7 @@ func TestRunnerCredentialPathsAndSandboxCLIBinding(t *testing.T) {
 			repoMaterializeMS:      5000,
 			toolchainProbeMS:       1000,
 			sandboxIsolation:       "linux-sandbox",
-			cgroupRoot:             filepath.Join(dir, "cgroup"),
+			cgroupRoot:             "/sys/fs/cgroup/chef-runner-test",
 			sandboxPidsMax:         64,
 			sandboxNetworkIsolated: true,
 			sandboxToolchainRoots:  filepath.Join(dir, "tc"),
@@ -61,6 +61,11 @@ func TestRunnerCredentialPathsAndSandboxCLIBinding(t *testing.T) {
 	bad.derivation.sandboxIsolation = "unknown-adapter"
 	if _, _, err := buildSandboxRegistryFromCLI(bad); err == nil {
 		t.Fatal("expected unsupported --sandbox-isolation to fail")
+	}
+	badCgroup := in
+	badCgroup.derivation.cgroupRoot = filepath.Join(dir, "outside-cgroup")
+	if _, _, err := buildSandboxRegistryFromCLI(badCgroup); err == nil {
+		t.Fatal("expected --sandbox-cgroup-root outside /sys/fs/cgroup to fail")
 	}
 
 	// Derivation-mode check rejects sandbox flags without --derive-job-command.

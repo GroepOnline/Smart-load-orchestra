@@ -15,6 +15,15 @@ import (
 // isolation class that is unknown or not configured on this runner.
 var ErrUnsupportedIsolationClass = errors.New("runtime: unsupported isolation class")
 
+// MaskedRootBind masks Root with an empty read-only tmpfs inside the sandbox
+// mount namespace and bind-mounts only AllowedPaths (strictly beneath Root)
+// back into place. Sibling directories created under Root before or after
+// sandbox start remain completely invisible to the workload.
+type MaskedRootBind struct {
+	Root         string   `json:"root"`
+	AllowedPaths []string `json:"allowed_paths,omitempty"`
+}
+
 // SandboxRequest carries the validated execution inputs and isolation policy
 // for one attempt.
 type SandboxRequest struct {
@@ -27,6 +36,7 @@ type SandboxRequest struct {
 	Resources         *domain.Resources
 	HiddenHostPaths   []string
 	ReadOnlyBindPaths []string
+	MaskedRoots       []MaskedRootBind
 	NetworkIsolated   bool
 }
 
@@ -129,6 +139,34 @@ func validateAbsolutePaths(label string, paths []string) ([]string, error) {
 		}
 		seen[cleaned] = struct{}{}
 		out = append(out, cleaned)
+	}
+	return out, nil
+}
+
+func validateMaskedRootBinds(binds []MaskedRootBind) ([]MaskedRootBind, error) {
+	if len(binds) == 0 {
+		return nil, nil
+	}
+	out := make([]MaskedRootBind, 0, len(binds))
+	for _, bind := range binds {
+		roots, err := validateAbsolutePaths("masked root", []string{bind.Root})
+		if err != nil {
+			return nil, err
+		}
+		if len(roots) == 0 {
+			return nil, errors.New("runtime: masked root path is required")
+		}
+		root := roots[0]
+		allowed, err := validateAbsolutePaths("masked root allowed path", bind.AllowedPaths)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range allowed {
+			if !strings.HasPrefix(path, root+"/") {
+				return nil, fmt.Errorf("runtime: masked root allowed path %q must be strictly beneath %q", path, root)
+			}
+		}
+		out = append(out, MaskedRootBind{Root: root, AllowedPaths: allowed})
 	}
 	return out, nil
 }

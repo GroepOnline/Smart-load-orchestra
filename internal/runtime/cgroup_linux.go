@@ -55,25 +55,54 @@ type CgroupV2Config struct {
 // directories under a delegated cgroup root.
 type CgroupV2Manager struct {
 	root           string
+	mountRoot      string
 	defaultPidsMax int64
 	seq            atomic.Uint64
 }
 
-// NewCgroupV2Manager validates cfg and returns a cgroup v2 manager.
+// NewCgroupV2Manager validates cfg and returns a cgroup v2 manager rooted under
+// the Linux cgroup v2 mount point (/sys/fs/cgroup).
 func NewCgroupV2Manager(cfg CgroupV2Config) (*CgroupV2Manager, error) {
-	if !filepath.IsAbs(cfg.Root) {
-		return nil, errors.New("runtime: cgroup v2 root must be an absolute path")
+	cleaned, err := validateCgroupV2Config(cfg)
+	if err != nil {
+		return nil, err
 	}
-	if strings.ContainsAny(cfg.Root, "\x00\r\n") {
-		return nil, errors.New("runtime: cgroup v2 root contains a control character")
-	}
-	if cfg.DefaultPidsMax < 0 {
-		return nil, errors.New("runtime: cgroup v2 default pids.max must be non-negative")
+	if cleaned != cgroupMountPrefix && !strings.HasPrefix(cleaned, cgroupMountPrefix+"/") {
+		return nil, fmt.Errorf("runtime: cgroup v2 root %q must be under %q", cleaned, cgroupMountPrefix)
 	}
 	return &CgroupV2Manager{
-		root:           filepath.Clean(cfg.Root),
+		root:           cleaned,
+		mountRoot:      cgroupMountPrefix,
 		defaultPidsMax: cfg.DefaultPidsMax,
 	}, nil
+}
+
+// newCgroupV2ManagerForTest constructs a CgroupV2Manager backed by an explicit
+// synthetic cgroup root directory for unit tests without relaxing production
+// mount-root enforcement in NewCgroupV2Manager.
+func newCgroupV2ManagerForTest(cfg CgroupV2Config) (*CgroupV2Manager, error) {
+	cleaned, err := validateCgroupV2Config(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &CgroupV2Manager{
+		root:           cleaned,
+		mountRoot:      cleaned,
+		defaultPidsMax: cfg.DefaultPidsMax,
+	}, nil
+}
+
+func validateCgroupV2Config(cfg CgroupV2Config) (string, error) {
+	if !filepath.IsAbs(cfg.Root) {
+		return "", errors.New("runtime: cgroup v2 root must be an absolute path")
+	}
+	if strings.ContainsAny(cfg.Root, "\x00\r\n") {
+		return "", errors.New("runtime: cgroup v2 root contains a control character")
+	}
+	if cfg.DefaultPidsMax < 0 {
+		return "", errors.New("runtime: cgroup v2 default pids.max must be non-negative")
+	}
+	return filepath.Clean(cfg.Root), nil
 }
 
 // Root returns the cleaned cgroup v2 root directory.
@@ -123,9 +152,17 @@ func (m *CgroupV2Manager) Probe() error {
 	return nil
 }
 
+type cgroupSyscalls struct {
+	pidfdOpen       func(pid int, flags int) (int, error)
+	pidfdSendSignal func(pidfd int, sig unix.Signal, info *unix.Siginfo, flags int) error
+	killPID         func(pid int, sig syscall.Signal) error
+}
+
 // CgroupLeaf represents one dedicated per-attempt cgroup v2 leaf directory.
 type CgroupLeaf struct {
 	path        string
+	mountRoot   string
+	sys         *cgroupSyscalls
 	cleanupOnce sync.Once
 	cleanupErr  error
 }
@@ -153,7 +190,7 @@ func (m *CgroupV2Manager) CreateLeaf(attemptID string, res *domain.Resources, pi
 	if err := os.Mkdir(leafPath, 0o700); err != nil {
 		return nil, fmt.Errorf("runtime: create cgroup v2 leaf: %w", err)
 	}
-	leaf := &CgroupLeaf{path: leafPath}
+	leaf := &CgroupLeaf{path: leafPath, mountRoot: m.mountRoot}
 	if err := leaf.applyLimits(res, pidsMax); err != nil {
 		_ = os.Remove(leafPath)
 		return nil, err
@@ -225,9 +262,11 @@ func (l *CgroupLeaf) Kill() error {
 }
 
 func (l *CgroupLeaf) killProcsFallback() error {
+	frozen := false
 	freezePath := filepath.Join(l.path, "cgroup.freeze")
 	if _, statErr := os.Stat(freezePath); statErr == nil {
 		if writeCgroupFile(freezePath, "1") == nil {
+			frozen = true
 			defer func() { _ = writeCgroupFile(freezePath, "0") }()
 		}
 	}
@@ -244,24 +283,48 @@ func (l *CgroupLeaf) killProcsFallback() error {
 		if parseErr != nil || pid <= 0 {
 			continue
 		}
-		if sigErr := l.signalCgroupPID(pid); sigErr != nil {
+		if sigErr := l.signalCgroupPID(pid, frozen); sigErr != nil {
 			errs = append(errs, sigErr)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (l *CgroupLeaf) signalCgroupPID(pid int) error {
-	pidfd, err := unix.PidfdOpen(pid, 0)
+func (l *CgroupLeaf) openPidfd(pid int) (int, error) {
+	if l.sys != nil && l.sys.pidfdOpen != nil {
+		return l.sys.pidfdOpen(pid, 0)
+	}
+	return unix.PidfdOpen(pid, 0)
+}
+
+func (l *CgroupLeaf) sendPidfdKill(pidfd int) error {
+	if l.sys != nil && l.sys.pidfdSendSignal != nil {
+		return l.sys.pidfdSendSignal(pidfd, unix.SIGKILL, nil, 0)
+	}
+	return unix.PidfdSendSignal(pidfd, unix.SIGKILL, nil, 0)
+}
+
+func (l *CgroupLeaf) sendBareKill(pid int) error {
+	if l.sys != nil && l.sys.killPID != nil {
+		return l.sys.killPID(pid, syscall.SIGKILL)
+	}
+	return syscall.Kill(pid, syscall.SIGKILL)
+}
+
+func (l *CgroupLeaf) signalCgroupPID(pid int, frozen bool) error {
+	pidfd, err := l.openPidfd(pid)
 	if err != nil {
 		if errors.Is(err, syscall.ESRCH) {
 			return nil
 		}
 		if errors.Is(err, syscall.ENOSYS) {
+			if !frozen {
+				return fmt.Errorf("runtime: cannot safely signal cgroup pid %d: pidfd_open unsupported (ENOSYS) and cgroup.freeze unavailable", pid)
+			}
 			if !l.pidBelongsToCgroup(pid) {
 				return nil
 			}
-			if sigErr := syscall.Kill(pid, syscall.SIGKILL); sigErr != nil && !errors.Is(sigErr, syscall.ESRCH) {
+			if sigErr := l.sendBareKill(pid); sigErr != nil && !errors.Is(sigErr, syscall.ESRCH) {
 				return sigErr
 			}
 			return nil
@@ -272,17 +335,21 @@ func (l *CgroupLeaf) signalCgroupPID(pid int) error {
 	if !l.pidBelongsToCgroup(pid) {
 		return nil
 	}
-	if sigErr := unix.PidfdSendSignal(pidfd, unix.SIGKILL, nil, 0); sigErr != nil && !errors.Is(sigErr, syscall.ESRCH) {
+	if sigErr := l.sendPidfdKill(pidfd); sigErr != nil && !errors.Is(sigErr, syscall.ESRCH) {
 		return sigErr
 	}
 	return nil
 }
 
 func (l *CgroupLeaf) pidBelongsToCgroup(pid int) bool {
-	if l.path != cgroupMountPrefix && !strings.HasPrefix(l.path, cgroupMountPrefix+"/") {
-		return true
+	mountRoot := l.mountRoot
+	if mountRoot == "" {
+		mountRoot = cgroupMountPrefix
 	}
-	rel := strings.TrimPrefix(l.path, cgroupMountPrefix)
+	if l.path != mountRoot && !strings.HasPrefix(l.path, mountRoot+"/") {
+		return false
+	}
+	rel := strings.TrimPrefix(l.path, mountRoot)
 	if rel == "" {
 		rel = "/"
 	}

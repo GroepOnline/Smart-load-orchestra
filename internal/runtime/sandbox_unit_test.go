@@ -97,7 +97,7 @@ func TestSandboxDriverPrepareWithoutUserNS(t *testing.T) {
 		t.Fatal("expected error probing nil driver")
 	}
 
-	badCg, err := NewCgroupV2Manager(CgroupV2Config{Root: filepath.Join(t.TempDir(), "missing")})
+	badCg, err := newCgroupV2ManagerForTest(CgroupV2Config{Root: filepath.Join(t.TempDir(), "missing")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestSandboxDriverPrepareWithoutUserNS(t *testing.T) {
 	}
 
 	cgRoot := newFakeCgroupV2Root(t)
-	cgMgr, err := NewCgroupV2Manager(CgroupV2Config{Root: cgRoot, DefaultPidsMax: 48})
+	cgMgr, err := newCgroupV2ManagerForTest(CgroupV2Config{Root: cgRoot, DefaultPidsMax: 48})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,12 +288,12 @@ func TestCgroupV2EdgeCasesAndProcsFallback(t *testing.T) {
 	if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mFile, _ := NewCgroupV2Manager(CgroupV2Config{Root: notDir})
+	mFile, _ := newCgroupV2ManagerForTest(CgroupV2Config{Root: notDir})
 	if err := mFile.Probe(); err == nil {
 		t.Fatal("expected Probe error for non-directory root")
 	}
 	noCtrlDir := t.TempDir()
-	mNoCtrl, _ := NewCgroupV2Manager(CgroupV2Config{Root: noCtrlDir})
+	mNoCtrl, _ := newCgroupV2ManagerForTest(CgroupV2Config{Root: noCtrlDir})
 	if err := mNoCtrl.Probe(); err == nil {
 		t.Fatal("expected Probe error when cgroup.controllers is missing")
 	}
@@ -305,7 +305,7 @@ func TestCgroupV2EdgeCasesAndProcsFallback(t *testing.T) {
 		t.Fatalf("sanitizePathToken(\"\") = %q, want unknown", got)
 	}
 	cgRoot := newFakeCgroupV2Root(t)
-	mgr, err := NewCgroupV2Manager(CgroupV2Config{Root: cgRoot})
+	mgr, err := newCgroupV2ManagerForTest(CgroupV2Config{Root: cgRoot})
 	if err != nil {
 		t.Fatal(err)
 	}
