@@ -2,19 +2,24 @@
 
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:cf40e1b34de12ac6ed54971f02603801f1ae6071e4cf469d34af8b5f7ac5be3b AS builder
 
+WORKDIR /src
+
+# Download Go modules and copy sources before declaring target-platform or
+# release-metadata ARGs so BuildKit executes these layers once on
+# $BUILDPLATFORM and shares them across linux/amd64 and linux/arm64.
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
 ARG TARGETOS=linux
 ARG TARGETARCH
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_DATE=1970-01-01T00:00:00Z
 
-WORKDIR /src
-
-COPY go.mod go.sum ./
-RUN go mod download
-
-COPY . .
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath \
     -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}" \
     -o /out/chef-relay ./cmd/chef-relay

@@ -1,14 +1,11 @@
 package observability
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,12 +20,17 @@ type Doer interface {
 }
 
 // ExporterConfig wires the optional OTLP/HTTP export. Endpoint comes from the
-// OTEL_EXPORTER_OTLP_ENDPOINT Class-B env var read in cmd/chef-server; the
-// payload is posted to <endpoint>/v1/traces. ExportTimeout must be positive
-// and bounds each outbound export request so a stalled collector cannot wedge
-// the sole drain worker.
+// OTEL_EXPORTER_OTLP_ENDPOINT Class-B env var (posting to <endpoint>/v1/traces);
+// TracesEndpoint (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT) takes precedence and
+// preserves custom paths verbatim. RawHeaders (OTEL_EXPORTER_OTLP_HEADERS) and
+// Headers attach validated authentication headers to each export request.
+// ExportTimeout must be positive and bounds each outbound export request so a
+// stalled collector cannot wedge the sole drain worker.
 type ExporterConfig struct {
 	Endpoint       string
+	TracesEndpoint string
+	RawHeaders     string
+	Headers        map[string]string
 	Client         Doer
 	ServiceName    string
 	ServiceVersion string
@@ -46,6 +48,7 @@ type exporterCloseState struct {
 type Exporter struct {
 	cfg      ExporterConfig
 	endpoint string
+	headers  map[string]string
 	queue    chan exportSpan
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -68,15 +71,19 @@ type exportSpan struct {
 	end          time.Time
 }
 
-// NewExporter validates the endpoint and export timeout, then starts the drain
-// worker.
+// NewExporter validates the endpoint, headers, and export timeout, then starts
+// the drain worker.
 func NewExporter(cfg ExporterConfig) (*Exporter, error) {
 	if cfg.Client == nil {
 		return nil, fmt.Errorf("observability: OTLP exporter requires an HTTP client")
 	}
-	parsed, err := url.Parse(cfg.Endpoint)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("observability: invalid OTLP endpoint %q", cfg.Endpoint)
+	endpoint, err := ResolveOTLPEndpoint(cfg.TracesEndpoint, cfg.Endpoint, "/v1/traces")
+	if err != nil {
+		return nil, err
+	}
+	headers, err := mergeAndValidateHeaders(cfg.RawHeaders, cfg.Headers)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.ExportTimeout <= 0 {
 		return nil, fmt.Errorf("observability: OTLP exporter requires a positive ExportTimeout")
@@ -88,7 +95,8 @@ func NewExporter(cfg ExporterConfig) (*Exporter, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	exporter := &Exporter{
 		cfg:      cfg,
-		endpoint: strings.TrimRight(cfg.Endpoint, "/") + "/v1/traces",
+		endpoint: endpoint,
+		headers:  headers,
 		queue:    make(chan exportSpan, buffer),
 		ctx:      ctx,
 		cancel:   cancel,
@@ -179,19 +187,7 @@ func (e *Exporter) deliver(record exportSpan) {
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(e.ctx, e.cfg.ExportTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := e.cfg.Client.Do(req)
-	if err != nil {
-		return
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxExportResponseBytes))
-	_ = res.Body.Close()
+	postJSON(e.ctx, e.cfg.ExportTimeout, e.cfg.Client, e.endpoint, e.headers, payload)
 }
 
 type otlpAnyValue struct {
