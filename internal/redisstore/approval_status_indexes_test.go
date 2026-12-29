@@ -232,3 +232,67 @@ func TestBackfillApprovalStatusIndexesIdempotentAndMalformedMarker(t *testing.T)
 		t.Fatalf("malformed marker err=%v, want ErrBadInput", err)
 	}
 }
+
+func TestBackfillDecisionStatusIndexesRereadsCurrentStatus(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	idStayPending := "apr_01J00000000000000000000201"
+	idConcurrentApprove := "apr_01J00000000000000000000202"
+	idConcurrentDelete := "apr_01J00000000000000000000203"
+
+	for _, id := range []string{idStayPending, idConcurrentApprove, idConcurrentDelete} {
+		if err := env.entities.Create(ctx, domain.KindApproval, makeTestApprovalStatusPayload(t, id, domain.ApprovalPending)); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+	}
+
+	mutated := false
+	wrappedSync := func(ctx context.Context, id string, status domain.DecisionStatus) error {
+		if !mutated && id == idStayPending {
+			mutated = true
+			// Simulate a concurrent approval transition and a concurrent delete
+			// after the batch Scan snapshot was taken.
+			approvedRaw := makeTestApprovalStatusPayload(t, idConcurrentApprove, domain.ApprovalApproved)
+			if _, err := env.entities.Save(ctx, domain.KindApproval, approvedRaw, 1); err != nil {
+				return err
+			}
+			if err := env.entities.SyncApprovalStatusIndex(ctx, idConcurrentApprove, domain.ApprovalApproved); err != nil {
+				return err
+			}
+			if err := env.entities.Remove(ctx, domain.KindApproval, idConcurrentDelete, 1); err != nil {
+				return err
+			}
+		}
+		return env.entities.SyncApprovalStatusIndex(ctx, id, status)
+	}
+
+	scanned, indexed, already, err := env.entities.backfillDecisionStatusIndexes(
+		ctx,
+		domain.KindApproval,
+		"approval",
+		ApprovalStatusBackfillCompleteKey(),
+		approvalStatusBackfillMarkerVersion,
+		10,
+		wrappedSync,
+	)
+	if err != nil {
+		t.Fatalf("backfillDecisionStatusIndexes: %v", err)
+	}
+	if already || scanned != 3 || indexed != 2 {
+		t.Fatalf("backfill=(scanned=%d, indexed=%d, already=%v), want (3, 2, false)", scanned, indexed, already)
+	}
+
+	pendingIDs, _, err := env.entities.ListApprovalStatusIDs(ctx, domain.ApprovalPending, "", 10)
+	if err != nil || !slices.Equal(pendingIDs, []string{idStayPending}) {
+		t.Fatalf("pendingIDs=(%v, %v), want [%s]", pendingIDs, err, idStayPending)
+	}
+	approvedIDs, _, err := env.entities.ListApprovalStatusIDs(ctx, domain.ApprovalApproved, "", 10)
+	if err != nil || !slices.Equal(approvedIDs, []string{idConcurrentApprove}) {
+		t.Fatalf("approvedIDs=(%v, %v), want [%s]", approvedIDs, err, idConcurrentApprove)
+	}
+	rejectedIDs, _, err := env.entities.ListApprovalStatusIDs(ctx, domain.ApprovalRejected, "", 10)
+	if err != nil || len(rejectedIDs) != 0 {
+		t.Fatalf("rejectedIDs=(%v, %v), want empty", rejectedIDs, err)
+	}
+}

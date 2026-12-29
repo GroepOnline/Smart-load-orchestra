@@ -3,13 +3,25 @@ package control
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
+
+type failApprovalStatusIndexAux struct {
+	AuxStore
+	syncErr error
+}
+
+func (f *failApprovalStatusIndexAux) SyncApprovalStatusIndex(ctx context.Context, id string, status domain.ApprovalStatus) error {
+	if f.syncErr != nil {
+		return f.syncErr
+	}
+	return f.AuxStore.SyncApprovalStatusIndex(ctx, id, status)
+}
 
 func TestListApprovalsStatusIndexBackfillTransitionsDeleteAndParity(t *testing.T) {
 	var spy *spyNoApprovalScanStore
@@ -116,7 +128,6 @@ func TestListApprovalsStatusIndexBackfillTransitionsDeleteAndParity(t *testing.T
 
 	// requireFreshApproval (via createPendingApproval) indexes the new pending approval.
 	freshErr := h.svc.requireFreshApproval(ctx, domain.ApprovalSystemsDelete, "sys_01ARZ3NDEKTSV4RRFFQ69G5FA1", MutateOptions{})
-	var reqErr *ApprovalRequiredError
 	if freshErr == nil {
 		t.Fatal("expected ApprovalRequiredError from requireFreshApproval")
 	}
@@ -263,5 +274,114 @@ func TestListApprovalsPrunesStaleStatusIndexEntriesWithoutFullScan(t *testing.T)
 
 	// Verify *redisstore.EntityStore satisfies AuxStore.
 	var _ AuxStore = (*redisstore.EntityStore)(nil)
-	_ = fmt.Sprintf
+}
+
+func TestApproveApprovalStatusIndexSyncFailureEmitsEventAndReconciles(t *testing.T) {
+	var auxWrap *failApprovalStatusIndexAux
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		auxWrap = &failApprovalStatusIndexAux{AuxStore: d.Aux}
+		d.Aux = auxWrap
+	})
+	ctx := context.Background()
+
+	apr, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "k-sync-fail-create"}, domain.Approval{
+		Action:     domain.ApprovalDeployProd,
+		ResourceID: "deploy:prod:sync-fail",
+	})
+	if err != nil {
+		t.Fatalf("CreateApproval: %v", err)
+	}
+	if _, err := h.store.BackfillApprovalStatusIndexes(ctx, 10); err != nil {
+		t.Fatalf("BackfillApprovalStatusIndexes: %v", err)
+	}
+
+	// Inject a transient status-index failure during ApproveApproval.
+	auxWrap.syncErr = errors.New("injected approval status index failure")
+	opts := approvalPostDecisionOptions(`"rev-1"`, "k-sync-fail-approve")
+	approved, rev, err := h.svc.ApproveApproval(ctx, apr.ID, opts)
+	if err != nil {
+		t.Fatalf("ApproveApproval returned error on post-save index sync failure: %v", err)
+	}
+	if approved.Status != domain.ApprovalApproved || rev != 2 {
+		t.Fatalf("approved=(%+v, rev=%d), want approved rev=2", approved, rev)
+	}
+
+	// The approval.approve event must still have been emitted.
+	wantEventID := sagaEventID(opts, "approval:"+string(domain.DecisionApprove), apr.ID)
+	foundEvent := false
+	events := h.store.outboxEvents("approval.approve")
+	for _, ev := range events {
+		if ev.ID == wantEventID {
+			foundEvent = true
+			break
+		}
+	}
+	if !foundEvent {
+		t.Fatalf("expected approval.approve event %q to be emitted even when status index sync failed; got %+v", wantEventID, events)
+	}
+
+	// Once status-index storage recovers, mutation journal replay reconciles the index.
+	auxWrap.syncErr = nil
+	if _, err := h.svc.PublishMutationJournals(ctx, 10); err != nil {
+		t.Fatalf("PublishMutationJournals: %v", err)
+	}
+	approvedStatus := domain.ApprovalApproved
+	approvedPage, err := h.svc.ListApprovals(ctx, ApprovalListFilter{Status: &approvedStatus}, "", 10)
+	if err != nil {
+		t.Fatalf("ListApprovals approved: %v", err)
+	}
+	if len(approvedPage.Items) != 1 || approvedPage.Items[0].ID != apr.ID {
+		t.Fatalf("approvedPage.Items=%+v, want [%s]", approvedPage.Items, apr.ID)
+	}
+	pendingStatus := domain.ApprovalPending
+	pendingPage, err := h.svc.ListApprovals(ctx, ApprovalListFilter{Status: &pendingStatus}, "", 10)
+	if err != nil {
+		t.Fatalf("ListApprovals pending: %v", err)
+	}
+	if len(pendingPage.Items) != 0 {
+		t.Fatalf("pendingPage.Items=%+v, want empty", pendingPage.Items)
+	}
+}
+
+func TestBackfillMemDecisionStatusIndexesHonorsScanLimit(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+
+	const total = 5
+	const scanLimit = 2
+	for range total {
+		seedRegistrationFixture(t, h, domain.Resources{CPUMillis: 4000, MemoryBytes: 4096}, []string{"linux"})
+	}
+
+	var totalScanned, totalIndexed int
+	for pass := 1; ; pass++ {
+		report, err := h.store.BackfillRegistrationStatusIndexes(ctx, scanLimit)
+		if err != nil {
+			t.Fatalf("pass %d BackfillRegistrationStatusIndexes: %v", pass, err)
+		}
+		if report.ScannedRegistrations > scanLimit {
+			t.Fatalf("pass %d ScannedRegistrations=%d exceeds scanLimit=%d", pass, report.ScannedRegistrations, scanLimit)
+		}
+		if report.AlreadyCompleted {
+			if pass < 4 {
+				t.Fatalf("pass %d completed too early (totalScanned=%d)", pass, totalScanned)
+			}
+			break
+		}
+		totalScanned += report.ScannedRegistrations
+		totalIndexed += report.IndexedRegistrations
+		if pass > total+1 {
+			t.Fatalf("backfill did not terminate after %d passes", pass)
+		}
+	}
+	if totalScanned != total || totalIndexed != total {
+		t.Fatalf("totals=(scanned=%d, indexed=%d), want (%d, %d)", totalScanned, totalIndexed, total, total)
+	}
+	ids, _, err := h.store.ListRegistrationStatusIDs(ctx, domain.RegistrationPending, "", 10)
+	if err != nil {
+		t.Fatalf("ListRegistrationStatusIDs: %v", err)
+	}
+	if len(ids) != total {
+		t.Fatalf("indexed registration count=%d, want %d", len(ids), total)
+	}
 }
