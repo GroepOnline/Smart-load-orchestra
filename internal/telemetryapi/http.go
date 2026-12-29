@@ -72,6 +72,7 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	if hOpts.eventIngest != nil {
 		scoped.Handle("POST /v1/telemetry/events/ingest", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Write}, hOpts.eventIngest))
 	}
+	scoped.Handle("GET /v1/telemetry/replay-bundle", controlhttp.RequireScopeAuthorization(scopes, http.HandlerFunc(tr.handleExportReplayBundle)))
 	scoped.Handle("/", authorized)
 	authed := auth.RequireAuthentication(authenticator, scoped)
 	root := http.NewServeMux()
@@ -135,6 +136,8 @@ func writeProblem(w http.ResponseWriter, err error) {
 		if errors.As(err, &badReq) && badReq.detail != "" {
 			detail = badReq.detail
 		}
+	case errors.Is(err, ErrBadGateway):
+		status, code, title, detail = http.StatusBadGateway, "ERR_BAD_GATEWAY", "Bad Gateway", "downstream delivery failed"
 	case errors.Is(err, ErrNotImplemented):
 		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", "backing service unavailable"
 	}

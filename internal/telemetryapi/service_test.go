@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"slices"
@@ -157,28 +158,67 @@ func (m *memTickets) Consume(ctx context.Context, token string) (TicketRecord, e
 	return rec, nil
 }
 
+type memIdemEntry struct {
+	reqHash string
+	record  redisstore.IdempotencyRecord
+}
+
 type memIdem struct {
-	done map[string]redisstore.IdempotencyRecord
+	inflight map[string]string
+	done     map[string]memIdemEntry
+}
+
+func memIdemKey(tenantID, scopedKey string) string {
+	return tenantID + "\x00" + scopedKey
 }
 
 func (m *memIdem) Begin(ctx context.Context, tenantID, scopedKey, reqHash, resourceID, poolID string, ttl time.Duration) (redisstore.IdempotencyRecord, error) {
+	if m.inflight == nil {
+		m.inflight = map[string]string{}
+	}
 	if m.done == nil {
-		m.done = map[string]redisstore.IdempotencyRecord{}
+		m.done = map[string]memIdemEntry{}
 	}
-	if rec, ok := m.done[scopedKey]; ok {
-		return rec, nil
+	k := memIdemKey(tenantID, scopedKey)
+	if entry, ok := m.done[k]; ok {
+		if entry.reqHash != reqHash {
+			return redisstore.IdempotencyRecord{}, redisstore.ErrIdempotencyMismatch
+		}
+		return entry.record, nil
 	}
+	if inflightHash, ok := m.inflight[k]; ok {
+		if inflightHash != reqHash {
+			return redisstore.IdempotencyRecord{}, redisstore.ErrIdempotencyMismatch
+		}
+		return redisstore.IdempotencyRecord{}, redisstore.ErrIdempotencyInflight
+	}
+	m.inflight[k] = reqHash
 	return redisstore.IdempotencyRecord{Outcome: redisstore.IdemStarted}, nil
 }
+
 func (m *memIdem) Commit(ctx context.Context, tenantID, scopedKey, reqHash string, status int, etag string, body []byte, ttl time.Duration) error {
 	if m.done == nil {
-		m.done = map[string]redisstore.IdempotencyRecord{}
+		m.done = map[string]memIdemEntry{}
 	}
-	m.done[scopedKey] = redisstore.IdempotencyRecord{Outcome: redisstore.IdemReplay, StatusCode: status, Body: append([]byte(nil), body...)}
+	k := memIdemKey(tenantID, scopedKey)
+	if inflightHash, ok := m.inflight[k]; ok && inflightHash != reqHash {
+		return redisstore.ErrIdempotencyMismatch
+	}
+	delete(m.inflight, k)
+	m.done[k] = memIdemEntry{
+		reqHash: reqHash,
+		record:  redisstore.IdempotencyRecord{Outcome: redisstore.IdemReplay, StatusCode: status, ETag: etag, Body: append([]byte(nil), body...)},
+	}
 	return nil
 }
 
-func (m *memIdem) Abort(ctx context.Context, tenantID, scopedKey, reqHash string) error { return nil }
+func (m *memIdem) Abort(ctx context.Context, tenantID, scopedKey, reqHash string) error {
+	k := memIdemKey(tenantID, scopedKey)
+	if inflightHash, ok := m.inflight[k]; ok && inflightHash == reqHash {
+		delete(m.inflight, k)
+	}
+	return nil
+}
 
 func env(t *testing.T) (*Service, *memEntities) {
 	t.Helper()
@@ -930,9 +970,262 @@ func TestReplayDeadLetterIdempotentAndAudit(t *testing.T) {
 	if err != nil || status2 != 202 || string(body2) != string(body) || replayer.called != 1 {
 		t.Fatalf("replay again status=%d err=%v calls=%d", status2, err, replayer.called)
 	}
-	raw, _, err := entities.Load(context.Background(), domain.KindEvent, "evt_9_replay")
+	auditID := dlqReplayAuditEventID("sub_1", "evt_9", "replay-key")
+	raw, _, err := entities.Load(context.Background(), domain.KindEvent, auditID)
 	if err != nil || len(raw) == 0 {
-		t.Fatalf("audit missing raw=%s err=%v", raw, err)
+		t.Fatalf("audit missing id=%q raw=%s err=%v", auditID, raw, err)
+	}
+}
+
+type funcReplayer struct {
+	fn func(ctx context.Context, subID, id string) webhook.Result
+}
+
+func (f funcReplayer) ReplaySubscription(ctx context.Context, subID, id string) webhook.Result {
+	return f.fn(ctx, subID, id)
+}
+
+type failOnceCreateEntities struct {
+	*memEntities
+	err    error
+	failed bool
+}
+
+func (e *failOnceCreateEntities) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	if !e.failed && e.err != nil {
+		e.failed = true
+		return e.err
+	}
+	return e.memEntities.Create(ctx, kind, payload)
+}
+
+type failOnceTickets struct {
+	*memTickets
+	err    error
+	failed bool
+}
+
+func (f *failOnceTickets) Issue(ctx context.Context, subject string, ttl time.Duration) (TicketRecord, error) {
+	if !f.failed && f.err != nil {
+		f.failed = true
+		return TicketRecord{}, f.err
+	}
+	return f.memTickets.Issue(ctx, subject, ttl)
+}
+
+func TestReplayDeadLetterValidationAndCrossSubIsolation(t *testing.T) {
+	svc, entities := env(t)
+	replayer := &okReplayer{}
+	svc.deps.Replayer = replayer
+	ctx := context.Background()
+
+	if _, _, err := svc.ReplayDeadLetter(ctx, "", "evt_9", "k1", []byte(`{"event_id":"evt_9"}`)); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("empty subID err=%v, want ErrBadRequest", err)
+	}
+	if _, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "", "k1", []byte(`{"event_id":""}`)); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("empty eventID err=%v, want ErrBadRequest", err)
+	}
+	if _, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "", []byte(`{"event_id":"evt_9"}`)); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("empty idemKey err=%v, want ErrBadRequest", err)
+	}
+
+	rawBody := []byte(`{"event_id":"evt_9"}`)
+	if status, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "shared-key", rawBody); err != nil || status != 202 {
+		t.Fatalf("sub_1 replay status=%d err=%v", status, err)
+	}
+	if status, _, err := svc.ReplayDeadLetter(ctx, "sub_2", "evt_9", "shared-key", rawBody); err != nil || status != 202 {
+		t.Fatalf("sub_2 replay status=%d err=%v", status, err)
+	}
+	if replayer.called != 2 {
+		t.Fatalf("expected 2 replay calls across subscriptions, got %d", replayer.called)
+	}
+	// Repeated replay for the same subscription with a new idempotency key writes a distinct audit event.
+	if status, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "second-key", rawBody); err != nil || status != 202 {
+		t.Fatalf("sub_1 second replay status=%d err=%v", status, err)
+	}
+	if replayer.called != 3 {
+		t.Fatalf("expected 3 replay calls, got %d", replayer.called)
+	}
+
+	id1 := dlqReplayAuditEventID("sub_1", "evt_9", "shared-key")
+	id2 := dlqReplayAuditEventID("sub_2", "evt_9", "shared-key")
+	id3 := dlqReplayAuditEventID("sub_1", "evt_9", "second-key")
+	if id1 == id2 || id1 == id3 || id2 == id3 {
+		t.Fatalf("audit IDs collided: %q %q %q", id1, id2, id3)
+	}
+	for _, tc := range []struct {
+		id    string
+		subID string
+	}{
+		{id1, "sub_1"},
+		{id2, "sub_2"},
+		{id3, "sub_1"},
+	} {
+		raw, _, err := entities.Load(ctx, domain.KindEvent, tc.id)
+		if err != nil {
+			t.Fatalf("load audit %q: %v", tc.id, err)
+		}
+		var ev domain.Event
+		if err := json.Unmarshal(raw, &ev); err != nil {
+			t.Fatalf("unmarshal audit %q: %v", tc.id, err)
+		}
+		if gotSub, _ := ev.Data["subscription_id"].(string); gotSub != tc.subID {
+			t.Fatalf("audit %q subscription_id=%q, want %q", tc.id, gotSub, tc.subID)
+		}
+	}
+
+	// Reusing an Idempotency-Key with a different body on the same subscription returns mismatch.
+	if _, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_other", "shared-key", []byte(`{"event_id":"evt_other"}`)); !errors.Is(err, redisstore.ErrIdempotencyMismatch) {
+		t.Fatalf("mismatch err=%v, want ErrIdempotencyMismatch", err)
+	}
+}
+
+func TestReplayDeadLetterErrorClassificationAndAbort(t *testing.T) {
+	ctx := context.Background()
+	storeErr := errors.New("valkey connection refused")
+	cases := []struct {
+		name      string
+		result    webhook.Result
+		wantErr   error
+		checkNone bool
+	}{
+		{
+			name:    "not_found",
+			result:  webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("webhook: replay: %w", webhook.ErrNotFound)},
+			wantErr: ErrNotFound,
+		},
+		{
+			name:    "bad_input",
+			result:  webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("webhook: %w", redisstore.ErrBadInput)},
+			wantErr: ErrBadRequest,
+		},
+		{
+			name:    "bad_key",
+			result:  webhook.Result{DeliveryID: "evt_1", Err: fmt.Errorf("webhook: %w", redisstore.ErrKey)},
+			wantErr: ErrBadRequest,
+		},
+		{
+			name:    "downstream_503",
+			result:  webhook.Result{DeliveryID: "evt_1", StatusCode: 503, Retryable: true, Err: errors.New("endpoint returned 503")},
+			wantErr: ErrBadGateway,
+		},
+		{
+			name:    "downstream_400",
+			result:  webhook.Result{DeliveryID: "evt_1", StatusCode: 400, Retryable: false, Err: errors.New("endpoint returned 400")},
+			wantErr: ErrBadGateway,
+		},
+		{
+			name:    "downstream_retryable_timeout",
+			result:  webhook.Result{DeliveryID: "evt_1", StatusCode: 0, Retryable: true, Err: errors.New("dial timeout")},
+			wantErr: ErrBadGateway,
+		},
+		{
+			name:      "storage_error_preserved",
+			result:    webhook.Result{DeliveryID: "evt_1", Err: storeErr},
+			wantErr:   storeErr,
+			checkNone: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := env(t)
+			calls := 0
+			svc.deps.Replayer = funcReplayer{fn: func(_ context.Context, _, id string) webhook.Result {
+				calls++
+				if calls == 1 {
+					return tc.result
+				}
+				return webhook.Result{DeliveryID: id, OK: true, StatusCode: 204}
+			}}
+			raw := []byte(`{"event_id":"evt_1"}`)
+			_, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_1", "k-"+tc.name, raw)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err=%v, want %v", err, tc.wantErr)
+			}
+			if tc.checkNone && (errors.Is(err, ErrNotFound) || errors.Is(err, ErrBadRequest) || errors.Is(err, ErrBadGateway)) {
+				t.Fatalf("storage error misclassified as %v", err)
+			}
+			// Inflight key was aborted, so retrying with the same Idempotency-Key succeeds.
+			status, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_1", "k-"+tc.name, raw)
+			if err != nil || status != 202 {
+				t.Fatalf("retry after error status=%d err=%v, want 202 nil", status, err)
+			}
+		})
+	}
+}
+
+func TestReplayDeadLetterAbortsIdempotencyOnAuditFailure(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "already_exists_not_suppressed", err: redisstore.ErrAlreadyExists},
+		{name: "transient_store_error", err: errors.New("valkey write timeout")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, entities := env(t)
+			svc.deps.Entities = &failOnceCreateEntities{memEntities: entities, err: tc.err}
+			svc.deps.Replayer = &okReplayer{}
+			raw := []byte(`{"event_id":"evt_9"}`)
+			if _, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "audit-retry", raw); !errors.Is(err, tc.err) {
+				t.Fatalf("first attempt err=%v, want %v", err, tc.err)
+			}
+			// Retry must not fail with ErrIdempotencyInflight.
+			status, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "audit-retry", raw)
+			if err != nil || status != 202 {
+				t.Fatalf("retry status=%d err=%v, want 202 nil", status, err)
+			}
+		})
+	}
+}
+
+func TestIssueTicketAbortsIdempotencyOnIssueFailure(t *testing.T) {
+	svc, _ := env(t)
+	issueErr := errors.New("valkey ticket store unavailable")
+	svc.deps.Tickets = &failOnceTickets{memTickets: &memTickets{}, err: issueErr}
+	ctx := context.Background()
+
+	if _, _, _, err := svc.IssueTicket(ctx, "tester", "ticket-retry"); !errors.Is(err, issueErr) {
+		t.Fatalf("first IssueTicket err=%v, want %v", err, issueErr)
+	}
+	// Because inflight idempotency was aborted, retrying with the same key succeeds instead of 409 conflict.
+	ticket, status, body, err := svc.IssueTicket(ctx, "tester", "ticket-retry")
+	if err != nil || status != 200 || ticket.Ticket == "" || len(body) == 0 {
+		t.Fatalf("retry IssueTicket ticket=%+v status=%d body=%s err=%v", ticket, status, body, err)
+	}
+}
+
+func TestMemIdemInflightAndMismatchSemantics(t *testing.T) {
+	ctx := context.Background()
+	m := &memIdem{}
+	rec, err := m.Begin(ctx, "t1", "k1", "h1", "", "", time.Minute)
+	if err != nil || rec.Outcome != redisstore.IdemStarted {
+		t.Fatalf("first begin rec=%+v err=%v", rec, err)
+	}
+	if _, err := m.Begin(ctx, "t1", "k1", "h1", "", "", time.Minute); !errors.Is(err, redisstore.ErrIdempotencyInflight) {
+		t.Fatalf("inflight duplicate err=%v, want ErrIdempotencyInflight", err)
+	}
+	if _, err := m.Begin(ctx, "t1", "k1", "h2", "", "", time.Minute); !errors.Is(err, redisstore.ErrIdempotencyMismatch) {
+		t.Fatalf("inflight mismatch err=%v, want ErrIdempotencyMismatch", err)
+	}
+	if err := m.Abort(ctx, "t1", "k1", "h1"); err != nil {
+		t.Fatalf("abort: %v", err)
+	}
+	rec, err = m.Begin(ctx, "t1", "k1", "h1", "", "", time.Minute)
+	if err != nil || rec.Outcome != redisstore.IdemStarted {
+		t.Fatalf("begin after abort rec=%+v err=%v", rec, err)
+	}
+	if err := m.Commit(ctx, "t1", "k1", "h1", 202, "", []byte(`{"ok":true}`), time.Minute); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if _, err := m.Begin(ctx, "t1", "k1", "h2", "", "", time.Minute); !errors.Is(err, redisstore.ErrIdempotencyMismatch) {
+		t.Fatalf("done mismatch err=%v, want ErrIdempotencyMismatch", err)
+	}
+	rec, err = m.Begin(ctx, "t1", "k1", "h1", "", "", time.Minute)
+	if err != nil || rec.Outcome != redisstore.IdemReplay || rec.StatusCode != 202 {
+		t.Fatalf("replay rec=%+v err=%v", rec, err)
 	}
 }
 

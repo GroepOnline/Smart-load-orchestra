@@ -26,6 +26,7 @@ type Evaluation struct {
 	Objective      ObjectiveConfig
 	Suite          ilbsim.SuiteResult
 	Scenarios      []ilbsim.ScenarioResult
+	Replay         *ilbsim.ReplayResult
 	ObjectiveScore float64
 	Violations     []string
 }
@@ -39,6 +40,8 @@ type Config struct {
 	Objective       ObjectiveConfig
 	Bounds          SearchBounds
 	Baseline        *Evaluation
+	ReplayBundle    *ilbsim.ReplayBundle
+	ReplayWeight    float64
 	VerifyCandidate func(pol ilb.PolicyConfig, suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult) error
 }
 
@@ -58,6 +61,7 @@ type IterationResult struct {
 	Policy         ilb.PolicyConfig
 	Suite          ilbsim.SuiteResult
 	Scenarios      []ilbsim.ScenarioResult
+	Replay         *ilbsim.ReplayResult
 	ObjectiveScore float64
 	BestScore      float64
 	Violations     []string
@@ -82,6 +86,9 @@ func (c Config) Validate() error {
 	}
 	if c.MinImprovement < 0 || math.IsNaN(c.MinImprovement) || math.IsInf(c.MinImprovement, 0) {
 		return fmt.Errorf("min_improvement must be finite and >= 0, got %v", c.MinImprovement)
+	}
+	if err := validateReplayWeight(c.ReplayWeight); err != nil {
+		return err
 	}
 	if err := c.Objective.Validate(); err != nil {
 		return err
@@ -162,10 +169,19 @@ func validatePrecomputedBaseline(initial ilb.PolicyConfig, cfg Config, eval Eval
 		return Evaluation{}, fmt.Errorf("precomputed baseline objective does not match optimizer objective")
 	}
 	eval.ObjectiveScore = ScoreWithConfig(MetricsFromSuite(eval.Suite), cfg.Objective)
+	if cfg.ReplayBundle != nil && eval.Replay != nil {
+		replayScore := ScoreWithConfig(MetricsFromReplay(*eval.Replay), cfg.Objective)
+		eval.ObjectiveScore = BlendObjectiveScore(eval.ObjectiveScore, replayScore, effectiveReplayWeight(cfg.ReplayBundle, cfg.ReplayWeight))
+	}
 	if len(eval.Violations) == 0 {
 		var violations []string
 		violations = append(violations, ilbsim.CheckSuite(eval.Suite)...)
 		violations = append(violations, scenarioViolations(eval.Scenarios)...)
+		if eval.Replay != nil {
+			for _, v := range eval.Replay.Violations {
+				violations = append(violations, "replay: "+v)
+			}
+		}
 		eval.Violations = violations
 	}
 	return eval, nil
@@ -181,7 +197,7 @@ func resolveBaseline(initial ilb.PolicyConfig, cfg Config) (Evaluation, error) {
 		}
 	} else {
 		var err error
-		eval, err = Evaluate(initial, cfg.Objective)
+		eval, err = EvaluateWithReplay(initial, cfg.Objective, cfg.ReplayBundle, cfg.ReplayWeight)
 		if err != nil {
 			return Evaluation{}, fmt.Errorf("evaluate baseline: %w", err)
 		}
@@ -216,6 +232,7 @@ func decideCandidate(
 		Policy:         candPol,
 		Suite:          eval.Suite,
 		Scenarios:      eval.Scenarios,
+		Replay:         eval.Replay,
 		ObjectiveScore: eval.ObjectiveScore,
 		BestScore:      bestScore,
 		Violations:     eval.Violations,
@@ -267,6 +284,7 @@ func Optimize(initial ilb.PolicyConfig, cfg Config) (Result, error) {
 		Policy:         ClonePolicy(initial),
 		Suite:          baseEval.Suite,
 		Scenarios:      baseEval.Scenarios,
+		Replay:         baseEval.Replay,
 		ObjectiveScore: baseEval.ObjectiveScore,
 		BestScore:      baseEval.ObjectiveScore,
 		Violations:     baseEval.Violations,
@@ -288,7 +306,7 @@ func Optimize(initial ilb.PolicyConfig, cfg Config) (Result, error) {
 		if mutErr != nil {
 			return Result{}, fmt.Errorf("iteration %d mutation: %w", iter, mutErr)
 		}
-		eval, evalErr := Evaluate(candPol, cfg.Objective)
+		eval, evalErr := EvaluateWithReplay(candPol, cfg.Objective, cfg.ReplayBundle, cfg.ReplayWeight)
 		if evalErr != nil {
 			return Result{}, fmt.Errorf("iteration %d evaluation: %w", iter, evalErr)
 		}
