@@ -256,24 +256,19 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 		return cfg, err
 	}
 	if cfg.JobCancellationMaxAttempts == nil {
-		attempts := defaultJobCancellationMaxAttempts
-		cfg.JobCancellationMaxAttempts = &attempts
+		cfg.JobCancellationMaxAttempts = new(defaultJobCancellationMaxAttempts)
 	}
 	if cfg.ScheduleTickIntervalMS == nil {
-		v := int64(defaultScheduleTickMS)
-		cfg.ScheduleTickIntervalMS = &v
+		cfg.ScheduleTickIntervalMS = new(int64(defaultScheduleTickMS))
 	}
 	if cfg.ScheduleTickBatchSize == nil {
-		v := defaultScheduleTickBatch
-		cfg.ScheduleTickBatchSize = &v
+		cfg.ScheduleTickBatchSize = new(defaultScheduleTickBatch)
 	}
 	if cfg.ScheduleLeaseTTLMS == nil {
-		v := int64(defaultScheduleLeaseWindowMS)
-		cfg.ScheduleLeaseTTLMS = &v
+		cfg.ScheduleLeaseTTLMS = new(int64(defaultScheduleLeaseWindowMS))
 	}
 	if cfg.ScheduleBackfillMaxFires == nil {
-		v := defaultScheduleBackfillLimit
-		cfg.ScheduleBackfillMaxFires = &v
+		cfg.ScheduleBackfillMaxFires = new(defaultScheduleBackfillLimit)
 	}
 	return cfg, nil
 }

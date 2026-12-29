@@ -13,12 +13,12 @@
       "methods": 2
     },
     "cmd/chef-server:controlPlaneFile": {
-      "fields": 42,
+      "fields": 43,
       "sync_primitives": 0,
       "methods": 1
     },
     "cmd/chef-server:planeHandlers": {
-      "fields": 29,
+      "fields": 31,
       "sync_primitives": 0,
       "methods": 1
     },
@@ -55,7 +55,7 @@
     "internal/telemetryapi:Service": {
       "fields": 2,
       "sync_primitives": 0,
-      "methods": 53
+      "methods": 56
     },
     "internal/telemetryapi:eventHub": {
       "fields": 26,
