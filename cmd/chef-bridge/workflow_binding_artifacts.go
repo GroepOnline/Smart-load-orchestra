@@ -273,9 +273,6 @@ func resolveNamedWorkflowArtifactInputs(downloads []portableWorkflowArtifactDown
 }
 
 func filterNamedUploadPaths(name, pattern string, paths []string) ([]string, error) {
-	if pattern == "" {
-		return paths, nil
-	}
 	seen := make(map[string]bool, len(paths))
 	var matched []string
 	add := func(p string) {
@@ -283,6 +280,12 @@ func filterNamedUploadPaths(name, pattern string, paths []string) ([]string, err
 			seen[p] = true
 			matched = append(matched, p)
 		}
+	}
+	if pattern == "" {
+		for _, p := range paths {
+			add(p)
+		}
+		return matched, nil
 	}
 	for _, p := range paths {
 		if matchWorkflowArtifactPattern(pattern, p) {

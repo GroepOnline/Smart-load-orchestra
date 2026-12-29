@@ -5,6 +5,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func TestWorkflowArtifactActionBindingAndCapabilityAdmission(t *testing.T) {
@@ -129,6 +131,19 @@ jobs:
 		{Name: "app-bin", Paths: []string{"docs/readme.md"}},
 	}); err == nil {
 		t.Fatal("expected resolveNamedWorkflowArtifactInputs to fail closed when pattern matches no path in named upload")
+	}
+
+	// Named download without pattern must deduplicate repeated paths across
+	// multiple upstream uploads sharing the same artifact name.
+	deduped, err := resolveNamedWorkflowArtifactInputs([]portableWorkflowArtifactDownload{{
+		Name:  "app-bin",
+		Input: domain.ArtifactInput{Dest: "in/app", Required: true},
+	}}, []portableWorkflowArtifactUpload{
+		{Name: "app-bin", Paths: []string{"dist/app.bin", "dist/manifest.json"}},
+		{Name: "app-bin", Paths: []string{"dist/app.bin", "dist/extra.txt"}},
+	})
+	if err != nil || len(deduped) != 3 || deduped[0].Path != "dist/app.bin" || deduped[1].Path != "dist/manifest.json" || deduped[2].Path != "dist/extra.txt" {
+		t.Fatalf("resolveNamedWorkflowArtifactInputs(named no-pattern dedup) = (%+v, %v), want 3 unique paths", deduped, err)
 	}
 
 	// Classification capability check admits when mappedArtifactSteps >= ActionsArtifactStepCount.

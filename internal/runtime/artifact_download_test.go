@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -139,7 +140,9 @@ func TestMeasureArtifactUploadBodyStreamsAndSpoolsWithoutResponseCap(t *testing.
 
 	// Non-seekable stream spools to a temporary file (O(1) RAM) instead of
 	// rejecting at MaxResponseBytes, and cleans up after use.
-	r, gotSHA, n, cleanup, err := measureArtifactUploadBody(nonSeekReader{strings.NewReader(payload)})
+	ctx := context.Background()
+	r, gotSHA, n, cleanup, err := measureArtifactUploadBody(ctx, nonSeekReader{strings.NewReader(payload)})
+	defer cleanup()
 	if err != nil || n != int64(len(payload)) || gotSHA != wantSHA {
 		t.Fatalf("measureArtifactUploadBody(non-seekable) = (%v, %q, %d, %v), want sha=%q len=%d", r, gotSHA, n, err, wantSHA, len(payload))
 	}
@@ -157,19 +160,48 @@ func TestMeasureArtifactUploadBodyStreamsAndSpoolsWithoutResponseCap(t *testing.
 		t.Fatalf("expected spool temp file %s to be removed on cleanup, stat err=%v", spooledPath, err)
 	}
 
-	// Seekable reader (including *io.SectionReader used by uploadOneArtifact)
-	// hashes in-place and rewinds without creating a temp file.
-	sec := io.NewSectionReader(strings.NewReader(payload), 0, int64(len(payload)))
-	r2, gotSHA2, n2, cleanup2, err := measureArtifactUploadBody(sec)
+	// Seekable file reader is snapshotted so concurrent mutation of the backing
+	// file between measurement and PUT cannot cause digest/body drift.
+	srcPath := filepath.Join(t.TempDir(), "mutable.bin")
+	if err := os.WriteFile(srcPath, []byte(payload), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	srcFile, err := os.Open(srcPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = srcFile.Close() }()
+	r2, gotSHA2, n2, cleanup2, err := measureArtifactUploadBody(ctx, srcFile)
 	defer cleanup2()
-	if err != nil || n2 != int64(len(payload)) || gotSHA2 != wantSHA || r2 != sec {
-		t.Fatalf("measureArtifactUploadBody(SectionReader) = (%T, %q, %d, %v)", r2, gotSHA2, n2, err)
+	if err != nil || n2 != int64(len(payload)) || gotSHA2 != wantSHA {
+		t.Fatalf("measureArtifactUploadBody(seekable) = (%T, %q, %d, %v)", r2, gotSHA2, n2, err)
+	}
+	if err := os.WriteFile(srcPath, []byte("mutated-after-measure"), 0o600); err != nil {
+		t.Fatalf("mutate source file: %v", err)
 	}
 	gotBytes2, err := io.ReadAll(r2)
 	if err != nil || string(gotBytes2) != payload {
-		t.Fatalf("rewound SectionReader content len=%d err=%v, want len=%d", len(gotBytes2), err, len(payload))
+		t.Fatalf("snapshotted seekable content len=%d err=%v, want original payload len=%d", len(gotBytes2), err, len(payload))
+	}
+
+	// Already-canceled context must abort before reading the body.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	readCalled := false
+	failReader := readerFunc(func(_ []byte) (int, error) {
+		readCalled = true
+		return 0, io.EOF
+	})
+	_, _, _, cleanup3, err := measureArtifactUploadBody(canceledCtx, failReader)
+	defer cleanup3()
+	if err == nil || readCalled {
+		t.Fatalf("expected canceled context to fail without reading body, err=%v readCalled=%v", err, readCalled)
 	}
 }
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestNodeClientUploadArtifactExceedsMaxResponseBytes(t *testing.T) {
 	type nonSeekReader struct{ io.Reader }
@@ -178,6 +210,7 @@ func TestNodeClientUploadArtifactExceedsMaxResponseBytes(t *testing.T) {
 	wantSum := sha256.Sum256([]byte(payload))
 	wantSHA := hex.EncodeToString(wantSum[:])
 
+	var mu sync.Mutex
 	var uploadedBodies []string
 	var presignReqs []PresignRequest
 	storageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -186,7 +219,9 @@ func TestNodeClientUploadArtifactExceedsMaxResponseBytes(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		mu.Lock()
 		uploadedBodies = append(uploadedBodies, string(body))
+		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer storageSrv.Close()
@@ -197,7 +232,9 @@ func TestNodeClientUploadArtifactExceedsMaxResponseBytes(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		mu.Lock()
 		presignReqs = append(presignReqs, req)
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(Presign{
 			URL:       storageSrv.URL + "/put",
@@ -226,6 +263,18 @@ func TestNodeClientUploadArtifactExceedsMaxResponseBytes(t *testing.T) {
 	if err := client.UploadArtifact(ctx, attID, 1, "dist/b.bin", io.NewSectionReader(strings.NewReader(payload), 0, int64(len(payload)))); err != nil {
 		t.Fatalf("UploadArtifact(SectionReader > MaxResponseBytes): %v", err)
 	}
+	// Canceled UploadArtifact must return without reading the body.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	readCalled := false
+	if err := client.UploadArtifact(canceledCtx, attID, 1, "dist/c.bin", readerFunc(func(_ []byte) (int, error) {
+		readCalled = true
+		return 0, io.EOF
+	})); err == nil || readCalled {
+		t.Fatalf("expected canceled UploadArtifact to abort before reading body, err=%v readCalled=%v", err, readCalled)
+	}
+	mu.Lock()
+	defer mu.Unlock()
 	if len(presignReqs) != 2 || len(uploadedBodies) != 2 {
 		t.Fatalf("got %d presignReqs, %d uploadedBodies; want 2 each", len(presignReqs), len(uploadedBodies))
 	}

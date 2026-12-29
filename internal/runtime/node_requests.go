@@ -110,7 +110,10 @@ func (c *NodeClient) PresignArtifact(ctx context.Context, attemptID string, fenc
 // streams body directly to object storage without attaching the node bearer
 // JWT.
 func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body io.Reader) error {
-	uploadBody, sha256Hex, sizeBytes, cleanup, err := measureArtifactUploadBody(body)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("runtime: upload artifact: %w", err)
+	}
+	uploadBody, sha256Hex, sizeBytes, cleanup, err := measureArtifactUploadBody(ctx, body)
 	if err != nil {
 		return err
 	}
@@ -142,30 +145,31 @@ func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fence
 	return nil
 }
 
-func measureArtifactUploadBody(body io.Reader) (io.Reader, string, int64, func(), error) {
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+func measureArtifactUploadBody(ctx context.Context, body io.Reader) (io.Reader, string, int64, func(), error) {
 	noop := func() {}
+	if err := ctx.Err(); err != nil {
+		return nil, "", 0, noop, fmt.Errorf("runtime: measure artifact body: %w", err)
+	}
 	if body == nil {
 		sum := sha256.Sum256(nil)
 		return bytes.NewReader(nil), hex.EncodeToString(sum[:]), 0, noop, nil
 	}
-	if rs, ok := body.(io.ReadSeeker); ok {
-		pos, err := rs.Seek(0, io.SeekCurrent)
-		if err == nil {
-			h := sha256.New()
-			n, copyErr := io.Copy(h, rs)
-			if copyErr != nil {
-				return nil, "", 0, noop, fmt.Errorf("runtime: hash artifact body: %w", copyErr)
-			}
-			if _, seekErr := rs.Seek(pos, io.SeekStart); seekErr != nil {
-				return nil, "", 0, noop, fmt.Errorf("runtime: rewind artifact body: %w", seekErr)
-			}
-			return rs, hex.EncodeToString(h.Sum(nil)), n, noop, nil
-		}
-	}
-	return spoolArtifactUploadBody(body)
+	return spoolArtifactUploadBody(ctx, body)
 }
 
-func spoolArtifactUploadBody(body io.Reader) (io.Reader, string, int64, func(), error) {
+func spoolArtifactUploadBody(ctx context.Context, body io.Reader) (io.Reader, string, int64, func(), error) {
 	noop := func() {}
 	tmp, err := os.CreateTemp("", "chef-artifact-upload-*")
 	if err != nil {
@@ -177,7 +181,7 @@ func spoolArtifactUploadBody(body io.Reader) (io.Reader, string, int64, func(), 
 		_ = os.Remove(tmpPath)
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), body)
+	n, err := io.Copy(io.MultiWriter(tmp, h), ctxReader{ctx: ctx, r: body})
 	if err != nil {
 		cleanup()
 		return nil, "", 0, noop, fmt.Errorf("runtime: spool artifact body: %w", err)
