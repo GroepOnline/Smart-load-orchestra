@@ -26,16 +26,43 @@ import (
 
 type countingSyncEntities struct {
 	*syncMemEntities
-	scans atomic.Int64
+	scans        atomic.Int64
+	arrivalScans atomic.Int64
+	arrivalTick  chan struct{}
 }
 
 func newCountingSyncEntities() *countingSyncEntities {
-	return &countingSyncEntities{syncMemEntities: newSyncMemEntities()}
+	return &countingSyncEntities{
+		syncMemEntities: newSyncMemEntities(),
+		arrivalTick:     make(chan struct{}, 1),
+	}
 }
 
 func (c *countingSyncEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
 	c.scans.Add(1)
 	return c.syncMemEntities.Scan(ctx, kind, cursor, limit)
+}
+
+func (c *countingSyncEntities) ScanEventArrivals(ctx context.Context, afterSeq int64, limit int) ([]string, int64, error) {
+	c.arrivalScans.Add(1)
+	if c.arrivalTick != nil {
+		select {
+		case c.arrivalTick <- struct{}{}:
+		default:
+		}
+	}
+	return c.syncMemEntities.ScanEventArrivals(ctx, afterSeq, limit)
+}
+
+func waitForArrivalScans(ctx context.Context, tb testing.TB, entities *countingSyncEntities, target int64) {
+	tb.Helper()
+	for entities.arrivalScans.Load() < target {
+		select {
+		case <-entities.arrivalTick:
+		case <-ctx.Done():
+			tb.Fatalf("timed out waiting for arrival scans >= %d (got %d): %v", target, entities.arrivalScans.Load(), ctx.Err())
+		}
+	}
 }
 
 type syncMemTickets struct {
@@ -849,7 +876,46 @@ func TestEventHubDeliversNonMonotonicLowerSortingEventAfterPriming(t *testing.T)
 	if err != nil {
 		t.Fatalf("ws dial: %v", err)
 	}
-	defer func() { _ = wsConn.CloseNow() }()
+	// Keep an active reader on wsConn from dial until teardown so the client
+	// always answers server Ping frames promptly under CPU contention.
+	type wsReadResult struct {
+		raw []byte
+		err error
+	}
+	wsCh := make(chan wsReadResult, 8)
+	wsDone := make(chan struct{})
+	go func() {
+		defer close(wsDone)
+		for {
+			_, raw, readErr := wsConn.Read(ctx)
+			select {
+			case wsCh <- wsReadResult{raw: raw, err: readErr}:
+			case <-ctx.Done():
+				return
+			}
+			if readErr != nil {
+				return
+			}
+		}
+	}()
+	defer func() {
+		cancel()
+		_ = wsConn.CloseNow()
+		<-wsDone
+	}()
+	readWS := func(label string) []byte {
+		t.Helper()
+		select {
+		case res := <-wsCh:
+			if res.err != nil {
+				t.Fatalf("ws read %s: %v", label, res.err)
+			}
+			return res.raw
+		case <-ctx.Done():
+			t.Fatalf("ws read %s: %v", label, ctx.Err())
+			return nil
+		}
+	}
 
 	sseReq, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/telemetry/events/stream?cursor=evt_0010", nil)
 	if err != nil {
@@ -863,18 +929,15 @@ func TestEventHubDeliversNonMonotonicLowerSortingEventAfterPriming(t *testing.T)
 	defer func() { _ = sseRes.Body.Close() }()
 	sseReader := bufio.NewReader(sseRes.Body)
 
-	// Wait one poll cycle to guarantee the hub is primed at evt_0010.
-	time.Sleep(2 * pollInterval)
+	// Wait for at least one poll cycle to guarantee the hub is primed at evt_0010.
+	waitForArrivalScans(ctx, t, entities, entities.arrivalScans.Load()+1)
 
 	// Insert a newly persisted event whose ID sorts strictly below evt_0010
 	// (simulating domain.DeterministicEntityID or multi-writer clock skew).
 	putTestEvent(t, entities, "evt_0005", "deterministic.lower")
 
 	// Both WS and SSE subscribers must receive evt_0005.
-	_, raw, err := wsConn.Read(ctx)
-	if err != nil {
-		t.Fatalf("ws read lower-sorting event: %v", err)
-	}
+	raw := readWS("lower-sorting event")
 	var wsMeta struct {
 		ID string `json:"id"`
 	}
@@ -894,13 +957,10 @@ func TestEventHubDeliversNonMonotonicLowerSortingEventAfterPriming(t *testing.T)
 	}
 
 	// Wait across additional poll ticks and emit a subsequent event: evt_0005 must NOT duplicate.
-	time.Sleep(2 * pollInterval)
+	waitForArrivalScans(ctx, t, entities, entities.arrivalScans.Load()+2)
 	putTestEvent(t, entities, "evt_0011", "live.after")
 
-	_, raw2, err := wsConn.Read(ctx)
-	if err != nil {
-		t.Fatalf("ws read second event: %v", err)
-	}
+	raw2 := readWS("second event")
 	if err := json.Unmarshal(raw2, &wsMeta); err != nil {
 		t.Fatalf("ws decode second: %v", err)
 	}
