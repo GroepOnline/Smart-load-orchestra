@@ -317,7 +317,9 @@ func (s *Service) recoverRetryJobWithoutSource(ctx context.Context, opts MutateO
 	createOpts := opts
 	createOpts.TenantID = existing.TenantID
 	eventID := sagaEventID(createOpts, "create:job", "")
-	return s.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, existing.PoolID, assignedID, true, policy, retryOverrideFieldNames(override))
+	// Source job is already deleted, so exact diffing against source is not
+	// possible; fall back to the request-hash-bound supplied override keys.
+	return s.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, existing.PoolID, assignedID, true, policy, suppliedRetryOverrideFieldNames(override))
 }
 
 // ReceiveWebhook validates sourceId, enforces Idempotency-Key, and emits an inbound event.

@@ -841,3 +841,33 @@ func TestRetryJobRecoversOverrideFieldsAfterSourceDeleted(t *testing.T) {
 		t.Fatalf("job.queued override_fields=%#v; want [priority resources_override]", queuedEvents[0].Data["override_fields"])
 	}
 }
+
+func TestSuppliedRetryOverrideFieldNames(t *testing.T) {
+	if got := suppliedRetryOverrideFieldNames(RetryJobOverrides{}); len(got) != 0 {
+		t.Fatalf("empty overrides=%v; want empty", got)
+	}
+	if got := suppliedRetryOverrideFieldNames(RetryJobOverrides{ResourcesOverride: &RetryJobResourcesOverride{}}); len(got) != 0 {
+		t.Fatalf("empty resources_override=%v; want empty", got)
+	}
+	budget := "budg_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	pool := "pool_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	profile := "prof_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	prio := int64(50)
+	disk := int64(1024)
+	got := suppliedRetryOverrideFieldNames(RetryJobOverrides{
+		BudgetID:          &budget,
+		PoolID:            &pool,
+		Priority:          &prio,
+		ProfileID:         &profile,
+		ResourcesOverride: &RetryJobResourcesOverride{DiskBytes: &disk},
+	})
+	want := []string{"budget_id", "pool_id", "priority", "profile_id", "resources_override"}
+	if len(got) != len(want) {
+		t.Fatalf("suppliedRetryOverrideFieldNames=%v; want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("suppliedRetryOverrideFieldNames[%d]=%q; want %q (all=%v)", i, got[i], want[i], got)
+		}
+	}
+}
