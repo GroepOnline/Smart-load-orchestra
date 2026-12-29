@@ -1999,7 +1999,7 @@ func TestFilteredCatchUpConcurrentBurstRecoversEvictedMatchingEvents(t *testing.
 					putTestJobEvent(t, base, "evt_0010", "job.queued", "job_other"),
 					putTestJobEvent(t, base, "evt_0011", "job.completed", "job_target"),
 				}
-				tr.hub.broadcastBatch(burst)
+				tr.hub.publishItems(burst)
 			}
 
 			var delivered []string
@@ -2070,7 +2070,7 @@ func TestFilteredCatchUpZeroInitialMatchesRecoversEvictedBurstEvents(t *testing.
 			putTestJobEvent(t, base, "evt_0009", "job.completed", "job_target"),
 			putTestJobEvent(t, base, "evt_0010", "job.queued", "job_other"),
 		}
-		tr.hub.broadcastBatch(burst)
+		tr.hub.publishItems(burst)
 	}
 
 	var delivered []string
@@ -2133,7 +2133,7 @@ func TestFilteredCatchUpExhaustedAttachAttemptsFailsClosed(t *testing.T) {
 				id := fmt.Sprintf("evt_%04d", n)
 				burst = append(burst, putTestJobEvent(t, base, id, "job.queued", "job_other"))
 			}
-			tr.hub.broadcastBatch(burst)
+			tr.hub.publishItems(burst)
 		}
 
 		var readErrCalls atomic.Int32
@@ -2176,7 +2176,7 @@ func TestFilteredCatchUpExhaustedAttachAttemptsFailsClosed(t *testing.T) {
 				id := fmt.Sprintf("evt_%04d", n)
 				burst = append(burst, putTestJobEvent(t, base, id, "job.queued", "job_other"))
 			}
-			tr.hub.broadcastBatch(burst)
+			tr.hub.publishItems(burst)
 		}
 
 		eventType := "job.completed"
