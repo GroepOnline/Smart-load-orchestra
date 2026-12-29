@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -166,16 +168,28 @@ func TestScheduleReplayHintsOnErrorsAndStdoutWriteFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+
 	cmds := []struct {
 		name  string
-		args  []string
+		args  func(ep string) []string
 		stdin string
 	}{
-		{"create", []string{"schedule", "create", "--file", "-", "--endpoint", srv.URL}, createJSON},
-		{"pause", []string{"schedule", "pause", schedID, "--if-match", "rev-2", "--endpoint", srv.URL}, ""},
-		{"resume", []string{"schedule", "resume", schedID, "--if-match", "rev-2", "--endpoint", srv.URL}, ""},
-		{"trigger", []string{"schedule", "trigger", schedID, "--if-match", "rev-2", "--endpoint", srv.URL}, ""},
-		{"backfill", []string{"schedule", "backfill", schedID, "--start", "2026-06-01T00:00:00Z", "--end", "2026-06-01T00:10:00Z", "--if-match", "rev-2", "--endpoint", srv.URL}, ""},
+		{"create", func(ep string) []string { return []string{"schedule", "create", "--file", "-", "--endpoint", ep} }, createJSON},
+		{"pause", func(ep string) []string {
+			return []string{"schedule", "pause", schedID, "--if-match", "rev-2", "--endpoint", ep}
+		}, ""},
+		{"resume", func(ep string) []string {
+			return []string{"schedule", "resume", schedID, "--if-match", "rev-2", "--endpoint", ep}
+		}, ""},
+		{"trigger", func(ep string) []string {
+			return []string{"schedule", "trigger", schedID, "--if-match", "rev-2", "--endpoint", ep}
+		}, ""},
+		{"backfill", func(ep string) []string {
+			return []string{"schedule", "backfill", schedID, "--start", "2026-06-01T00:00:00Z", "--end", "2026-06-01T00:10:00Z", "--if-match", "rev-2", "--endpoint", ep}
+		}, ""},
 	}
 
 	for _, tc := range cmds {
@@ -184,7 +198,7 @@ func TestScheduleReplayHintsOnErrorsAndStdoutWriteFailure(t *testing.T) {
 			postStatus = http.StatusInternalServerError
 			mu.Unlock()
 			var stdout, stderr bytes.Buffer
-			err := run(tc.args, strings.NewReader(tc.stdin), &stdout, &stderr)
+			err := run(tc.args(srv.URL), strings.NewReader(tc.stdin), &stdout, &stderr)
 			mu.Lock()
 			key := lastKey
 			mu.Unlock()
@@ -199,8 +213,7 @@ func TestScheduleReplayHintsOnErrorsAndStdoutWriteFailure(t *testing.T) {
 			postStatus = http.StatusInternalServerError
 			mu.Unlock()
 			var stdout, stderr bytes.Buffer
-			args := append(append([]string(nil), tc.args...), "--dry-run")
-			err := run(args, strings.NewReader(tc.stdin), &stdout, &stderr)
+			err := run(append(tc.args(srv.URL), "--dry-run"), strings.NewReader(tc.stdin), &stdout, &stderr)
 			if err == nil || strings.Contains(err.Error(), "retry safely") {
 				t.Fatalf("dry-run err=%v, want error without replay hint", err)
 			}
@@ -211,8 +224,7 @@ func TestScheduleReplayHintsOnErrorsAndStdoutWriteFailure(t *testing.T) {
 			postStatus = http.StatusInternalServerError
 			mu.Unlock()
 			var stdout, stderr bytes.Buffer
-			args := append(append([]string(nil), tc.args...), "--idempotency-key", "explicit-"+tc.name)
-			err := run(args, strings.NewReader(tc.stdin), &stdout, &stderr)
+			err := run(append(tc.args(srv.URL), "--idempotency-key", "explicit-"+tc.name), strings.NewReader(tc.stdin), &stdout, &stderr)
 			if err == nil || strings.Contains(err.Error(), "retry safely") {
 				t.Fatalf("explicit-key err=%v, want error without replay hint", err)
 			}
@@ -223,25 +235,41 @@ func TestScheduleReplayHintsOnErrorsAndStdoutWriteFailure(t *testing.T) {
 			postStatus = http.StatusPreconditionFailed
 			mu.Unlock()
 			var stdout, stderr bytes.Buffer
-			err := run(tc.args, strings.NewReader(tc.stdin), &stdout, &stderr)
+			err := run(tc.args(srv.URL), strings.NewReader(tc.stdin), &stdout, &stderr)
 			if err == nil || !strings.Contains(err.Error(), "412") || strings.Contains(err.Error(), "retry safely") {
 				t.Fatalf("412 err=%v, want 412 without replay hint", err)
 			}
 		})
 
-		t.Run(tc.name+"/stdout-write-failure-generated-key", func(t *testing.T) {
+		t.Run(tc.name+"/transport-generated-and-explicit", func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := run(tc.args(closedURL), strings.NewReader(tc.stdin), &stdout, &stderr)
+			if err == nil || !strings.Contains(err.Error(), "retry safely with --idempotency-key cli-schedule-"+tc.name+"-") {
+				t.Fatalf("transport generated err=%v, want replay hint", err)
+			}
+			err = run(append(tc.args(closedURL), "--idempotency-key", "explicit-tx-"+tc.name), strings.NewReader(tc.stdin), &stdout, &stderr)
+			if err == nil || strings.Contains(err.Error(), "retry safely") {
+				t.Fatalf("transport explicit err=%v, want error without replay hint", err)
+			}
+		})
+
+		t.Run(tc.name+"/stdout-write-failure", func(t *testing.T) {
 			mu.Lock()
 			postStatus = http.StatusOK
 			mu.Unlock()
 			errWrite := errors.New("broken pipe")
 			var stderr bytes.Buffer
-			err := run(tc.args, strings.NewReader(tc.stdin), failingWriter{err: errWrite}, &stderr)
+			err := run(tc.args(srv.URL), strings.NewReader(tc.stdin), failingWriter{err: errWrite}, &stderr)
 			mu.Lock()
 			key := lastKey
 			mu.Unlock()
 			wantHint := "retry safely with --idempotency-key " + key
 			if !errors.Is(err, errWrite) || !strings.Contains(err.Error(), wantHint) {
 				t.Fatalf("stdout write err=%v, want wrapped %v with %q", err, errWrite, wantHint)
+			}
+			err = run(append(tc.args(srv.URL), "--dry-run"), strings.NewReader(tc.stdin), failingWriter{err: errWrite}, &stderr)
+			if !errors.Is(err, errWrite) || strings.Contains(err.Error(), "retry safely") {
+				t.Fatalf("dry-run stdout write err=%v, want wrapped %v without replay hint", err, errWrite)
 			}
 		})
 	}
@@ -281,79 +309,129 @@ func TestScheduleDeleteSafetyFlags(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Without --yes or --dry-run: fails fast before any HTTP call.
-	var stdout, stderr bytes.Buffer
-	err := run([]string{"schedule", "delete", schedID, "--endpoint", srv.URL}, nil, &stdout, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "schedule delete requires --yes or --dry-run") {
-		t.Fatalf("delete without flags err=%v, want requires --yes or --dry-run", err)
-	}
-	if got := getMethods(); len(got) != 0 {
-		t.Fatalf("delete without flags made HTTP calls: %v", got)
+	cases := []struct {
+		name        string
+		args        []string
+		stdin       io.Reader
+		wantErrSubs []string
+		wantMethods []string
+		wantOutSubs []string
+	}{
+		{
+			name:        "no-flags-nil-stdin-fails-fast",
+			args:        []string{"schedule", "delete", schedID, "--endpoint", srv.URL},
+			wantErrSubs: []string{"schedule delete requires --yes or --dry-run"},
+		},
+		{
+			name:        "no-flags-eof-stdin-fails-fast",
+			args:        []string{"schedule", "delete", schedID, "--endpoint", srv.URL},
+			stdin:       strings.NewReader(""),
+			wantErrSubs: []string{"schedule delete requires --yes or --dry-run"},
+		},
+		{
+			name:        "dry-run-previews-via-get",
+			args:        []string{"schedule", "delete", schedID, "--dry-run", "--endpoint", srv.URL},
+			wantMethods: []string{http.MethodGet},
+			wantOutSubs: []string{schedID, `"rev-7"`},
+		},
+		{
+			name:        "leading-dry-run-previews-via-get",
+			args:        []string{"schedule", "--dry-run", "delete", schedID, "--endpoint", srv.URL},
+			wantMethods: []string{http.MethodGet},
+			wantOutSubs: []string{schedID, `"rev-7"`},
+		},
+		{
+			name:        "dry-run-matching-if-match",
+			args:        []string{"schedule", "delete", schedID, "--dry-run", "--if-match", "rev-7", "--endpoint", srv.URL},
+			wantMethods: []string{http.MethodGet},
+			wantOutSubs: []string{schedID, `"rev-7"`},
+		},
+		{
+			name:        "dry-run-stale-if-match-fails",
+			args:        []string{"schedule", "delete", schedID, "--dry-run", "--if-match", "rev-2", "--endpoint", srv.URL},
+			wantErrSubs: []string{"revision mismatch", `"rev-7"`, `"rev-2"`},
+			wantMethods: []string{http.MethodGet},
+		},
+		{
+			name:        "yes-sends-delete",
+			args:        []string{"schedule", "delete", schedID, "--yes", "--if-match", "rev-7", "--endpoint", srv.URL},
+			wantMethods: []string{http.MethodDelete},
+			wantOutSubs: []string{"deleted " + schedID},
+		},
+		{
+			name:        "leading-yes-sends-delete",
+			args:        []string{"schedule", "--yes", "delete", schedID, "--if-match", "rev-7", "--endpoint", srv.URL},
+			wantMethods: []string{http.MethodDelete},
+			wantOutSubs: []string{"deleted " + schedID},
+		},
 	}
 
-	// With --dry-run: performs GET preview and never sends DELETE.
-	stdout.Reset()
-	stderr.Reset()
-	if err := run([]string{"schedule", "delete", schedID, "--dry-run", "--endpoint", srv.URL}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("delete --dry-run err=%v", err)
-	}
-	if got := getMethods(); len(got) != 1 || got[0] != http.MethodGet {
-		t.Fatalf("delete --dry-run methods=%v, want [GET]", got)
-	}
-	out := stdout.String()
-	if !strings.Contains(out, schedID) || !strings.Contains(out, `"rev-7"`) {
-		t.Fatalf("delete --dry-run output=%q, want schedule ID and rev-7 ETag", out)
-	}
-
-	// With --dry-run and matching --if-match: succeeds and prints the ETag.
-	resetMethods()
-	stdout.Reset()
-	stderr.Reset()
-	if err := run([]string{"schedule", "delete", schedID, "--dry-run", "--if-match", "rev-7", "--endpoint", srv.URL}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("delete --dry-run --if-match matching err=%v", err)
-	}
-	if got := getMethods(); len(got) != 1 || got[0] != http.MethodGet {
-		t.Fatalf("delete --dry-run --if-match matching methods=%v, want [GET]", got)
-	}
-
-	// With --dry-run and stale --if-match: fails with revision mismatch instead of pretending preview is valid.
-	resetMethods()
-	stdout.Reset()
-	stderr.Reset()
-	err = run([]string{"schedule", "delete", schedID, "--dry-run", "--if-match", "rev-2", "--endpoint", srv.URL}, nil, &stdout, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "revision mismatch") || !strings.Contains(err.Error(), `"rev-7"`) || !strings.Contains(err.Error(), `"rev-2"`) {
-		t.Fatalf("delete --dry-run --if-match stale err=%v, want revision mismatch mentioning rev-7 and rev-2", err)
-	}
-	if got := getMethods(); len(got) != 1 || got[0] != http.MethodGet {
-		t.Fatalf("delete --dry-run --if-match stale methods=%v, want [GET]", got)
-	}
-
-	// With --yes: sends DELETE.
-	resetMethods()
-	stdout.Reset()
-	stderr.Reset()
-	if err := run([]string{"schedule", "delete", schedID, "--yes", "--if-match", "rev-7", "--endpoint", srv.URL}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("delete --yes err=%v", err)
-	}
-	if got := getMethods(); len(got) != 1 || got[0] != http.MethodDelete {
-		t.Fatalf("delete --yes methods=%v, want [DELETE]", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetMethods()
+			var stdout, stderr bytes.Buffer
+			err := run(tc.args, tc.stdin, &stdout, &stderr)
+			if len(tc.wantErrSubs) > 0 {
+				if err == nil {
+					t.Fatalf("got nil error, want substrings %v", tc.wantErrSubs)
+				}
+				for _, sub := range tc.wantErrSubs {
+					if !strings.Contains(err.Error(), sub) {
+						t.Fatalf("err=%q, want substring %q", err.Error(), sub)
+					}
+				}
+			} else if err != nil {
+				t.Fatalf("unexpected err=%v (stderr=%s)", err, stderr.String())
+			}
+			gotMethods := getMethods()
+			if len(gotMethods) != len(tc.wantMethods) {
+				t.Fatalf("methods=%v, want %v", gotMethods, tc.wantMethods)
+			}
+			for i := range gotMethods {
+				if gotMethods[i] != tc.wantMethods[i] {
+					t.Fatalf("methods=%v, want %v", gotMethods, tc.wantMethods)
+				}
+			}
+			out := stdout.String()
+			for _, sub := range tc.wantOutSubs {
+				if !strings.Contains(out, sub) {
+					t.Fatalf("stdout=%q, want substring %q", out, sub)
+				}
+			}
+		})
 	}
 }
 
-func TestScheduleCreateOversizedStdinReturnsSizeLimitError(t *testing.T) {
+func TestScheduleCreateOversizedPayloadReturnsSizeLimitError(t *testing.T) {
 	t.Setenv(envAuthToken, "test-token")
 	oversized := strings.Repeat("a", maxResponseBytes+1)
-	var stdout, stderr bytes.Buffer
-	err := run(
-		[]string{"schedule", "create", "--file", "-", "--endpoint", "http://127.0.0.1:1"},
-		strings.NewReader(oversized),
-		&stdout,
-		&stderr,
-	)
-	if err == nil {
-		t.Fatal("expected size-limit error for oversized stdin, got nil")
+	oversizedFile := filepath.Join(t.TempDir(), "oversized.json")
+	if err := os.WriteFile(oversizedFile, []byte(oversized), 0o600); err != nil {
+		t.Fatalf("write oversized fixture: %v", err)
 	}
-	if !strings.Contains(err.Error(), "exceeds") || strings.Contains(err.Error(), "not valid JSON") {
-		t.Fatalf("oversized stdin err=%v, want explicit byte-limit error instead of JSON validation error", err)
+
+	for _, tc := range []struct {
+		name     string
+		fileFlag string
+		stdin    io.Reader
+	}{
+		{"stdin", "-", strings.NewReader(oversized)},
+		{"file", oversizedFile, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := run(
+				[]string{"schedule", "create", "--file", tc.fileFlag, "--endpoint", "http://127.0.0.1:1"},
+				tc.stdin,
+				&stdout,
+				&stderr,
+			)
+			if err == nil {
+				t.Fatal("expected size-limit error, got nil")
+			}
+			if !strings.Contains(err.Error(), "exceeds") || strings.Contains(err.Error(), "not valid JSON") {
+				t.Fatalf("oversized %s err=%v, want explicit byte-limit error instead of JSON validation error", tc.name, err)
+			}
+		})
 	}
 }

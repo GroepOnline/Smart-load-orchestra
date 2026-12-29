@@ -226,13 +226,21 @@ func scheduleCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdo
 }
 
 func readSchedulePayload(path string, stdin io.Reader) ([]byte, error) {
-	var raw []byte
-	var err error
+	var r io.Reader
 	if path == "-" {
-		raw, err = io.ReadAll(io.LimitReader(stdin, maxResponseBytes+1))
+		if stdin == nil {
+			stdin = strings.NewReader("")
+		}
+		r = stdin
 	} else {
-		raw, err = os.ReadFile(path)
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, fmt.Errorf("read schedule payload %s: %w", path, err)
+		}
+		defer func() { _ = f.Close() }()
+		r = f
 	}
+	raw, err := io.ReadAll(io.LimitReader(r, maxResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read schedule payload %s: %w", path, err)
 	}
