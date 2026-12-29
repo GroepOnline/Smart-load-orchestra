@@ -44,7 +44,11 @@ $(GOLANGCI_BIN):
 	@set -eu -o pipefail; \
 	  tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
 	  asset='golangci-lint-$(GOLANGCI_VERSION)-linux-$(GOLANGCI_ARCH)'; \
-	  curl -fsSL "https://github.com/golangci/golangci-lint/releases/download/v$(GOLANGCI_VERSION)/$$asset.tar.gz" -o "$$tmp/lint.tar.gz"; \
+	  if curl --help all 2>/dev/null | grep -q -- '--retry-all-errors'; then \
+	    curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 --retry-all-errors "https://github.com/golangci/golangci-lint/releases/download/v$(GOLANGCI_VERSION)/$$asset.tar.gz" -o "$$tmp/lint.tar.gz"; \
+	  else \
+	    curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 "https://github.com/golangci/golangci-lint/releases/download/v$(GOLANGCI_VERSION)/$$asset.tar.gz" -o "$$tmp/lint.tar.gz"; \
+	  fi; \
 	  printf '%s  %s\n' "$(GOLANGCI_SHA_$(GOLANGCI_ARCH))" "$$tmp/lint.tar.gz" | sha256sum -c -; \
 	  tar -xzf "$$tmp/lint.tar.gz" -C "$$tmp" -- "$$asset/golangci-lint"; \
 	  mv "$$tmp/$$asset/golangci-lint" "$@"
@@ -55,6 +59,7 @@ verify-lint: $(GOLANGCI_BIN)
 	tools/check-tooling-hygiene.sh
 	tools/check-unused-deps.sh
 	go run ./tools/check-file-budgets
+	go run ./tools/check-test-complexity
 	go run ./tools/check-domain-exports
 	go run ./tools/check-test-only-prod-funcs
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run ./...
@@ -93,6 +98,7 @@ verify-hygiene:
 	tools/check-agents-md.sh
 	tools/check-large-files.sh
 	go run ./tools/check-file-budgets
+	go run ./tools/check-test-complexity
 	go run ./tools/check-domain-exports
 	go run ./tools/check-test-only-prod-funcs
 	tools/check-todo-debt.sh

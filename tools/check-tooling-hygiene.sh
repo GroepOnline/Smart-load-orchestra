@@ -2,7 +2,8 @@
 # Enforces local/CI tooling hygiene so recurring PR review issues are caught before push:
 #   1. All tracked *.sh scripts have executable mode 100755.
 #   2. No GitHub Actions workflow grants top-level write permissions (parsed YAML).
-#   3. Required linters (shellcheck, actionlint) are installed and pass.
+#   3. No bare curl downloads without --retry and --max-time in GNUmakefile, actions, workflows, or tools.
+#   4. Required linters (shellcheck, actionlint) are installed and pass.
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
@@ -61,6 +62,9 @@ if (( ${#workflow_files[@]} > 0 )); then
     if ! "$slo_tool_bin" check-no-new-python --root "$repo_root"; then
       failures=1
     fi
+    if ! "$slo_tool_bin" check-curl-hygiene --root "$repo_root"; then
+      failures=1
+    fi
   elif [ "$slo_tool_build_failed" -eq 0 ] && command -v yq >/dev/null 2>&1 && yq --version 2>&1 | grep -q 'mikefarah'; then
     for wf in "${workflow_files[@]}"; do
       if ! yq '.' "$wf" >/dev/null 2>&1; then
@@ -107,4 +111,4 @@ else
 fi
 
 (( failures == 0 )) || exit 1
-echo "OK: tooling hygiene (script modes, workflow permissions, shellcheck, actionlint)"
+echo "OK: tooling hygiene (script modes, workflow permissions, curl hygiene, shellcheck, actionlint)"

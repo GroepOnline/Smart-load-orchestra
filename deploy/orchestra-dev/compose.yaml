@@ -1,0 +1,105 @@
+# Development runtime of Smart-load-orchestra on bc-scan-2. Installed by
+# deploy.sh; do not edit the copy on the host. Shadow only: nothing here admits
+# a live workload and the API is published on host loopback.
+name: orchestra-dev
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  valkey:
+    <<: *hardening
+    # valkey/valkey:9.1-alpine
+    image: valkey/valkey@sha256:c2047d12bffb8c00e1aafbb2b64322250bc3ca09a3da7e0cb740d678969e94bc
+    user: "999:1000"
+    entrypoint: ["valkey-server", "/etc/valkey/valkey.conf"]
+    volumes:
+      - ./valkey.conf:/etc/valkey/valkey.conf:ro
+      - ./users.acl:/etc/valkey/users.acl:ro
+      - valkey-data:/data
+    networks: [store]
+    mem_limit: 384m
+    cpus: 0.5
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli --user health --pass health --no-auth-warning ping | grep -qx PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
+  server:
+    <<: *hardening
+    # The release publishes one runtime image, chef-relay. chef-server is the
+    # static binary of the same attested release, mounted read-only into it.
+    image: ${ORCHESTRA_RUNTIME_IMAGE:?set by deploy.sh}
+    entrypoint: ["/opt/orchestra/bin/chef-server", "--planes=control,node,telemetry"]
+    depends_on:
+      valkey: { condition: service_healthy }
+    env_file: [/opt/chefgroep/orchestra-dev/secrets/server.env]
+    environment:
+      CHEF_LISTEN_ADDR: ":8080"
+      CHEF_CONTROL_CONFIG: /opt/orchestra/configs/control-plane.json
+      CHEF_BOOTSTRAP_CONFIG_DIR: /opt/orchestra/configs/bootstrap
+      CHEF_SCHEMA_DIR: /opt/orchestra/schemas
+      CHEF_BOOTSTRAP_OIDC_ISSUER: https://auth-dev.chefgroep.online
+      CHEF_BOOTSTRAP_OIDC_JWKS_URL: https://auth-dev.chefgroep.online/.well-known/jwks.json
+      CHEF_AUTH_DPOP_PUBLIC_BASE_URL: https://orchestra-dev.chefgroep.online
+      CHEF_REDIS_ADDR: valkey:6379
+      CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
+      CHEF_HTTP_READ_HEADER_TIMEOUT_MS: "5000"
+      CHEF_HTTP_IDLE_TIMEOUT_MS: "60000"
+      CHEF_HTTP_SHUTDOWN_TIMEOUT_MS: "10000"
+    volumes: &release
+      - ./bin:/opt/orchestra/bin:ro
+      - ./configs:/opt/orchestra/configs:ro
+      - ./schemas:/opt/orchestra/schemas:ro
+    networks: [store, egress]
+    ports: ["127.0.0.1:18790:8080"]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
+  relay:
+    <<: *hardening
+    image: ${ORCHESTRA_RUNTIME_IMAGE:?set by deploy.sh}
+    depends_on:
+      valkey: { condition: service_healthy }
+    env_file: [/opt/chefgroep/orchestra-dev/secrets/relay.env]
+    environment:
+      CHEF_LISTEN_ADDR: ":8081"
+      CHEF_RELAY_CONSUMER: orchestra-dev-1
+      CHEF_REDIS_ADDR: valkey:6379
+      CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
+    networks: [store, egress]
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    # Must exceed worker_shutdown_timeout_ms + 1s + http_shutdown_timeout_ms (16s).
+    stop_grace_period: 25s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
+networks:
+  store: { internal: true }
+  egress: {}
+
+volumes:
+  valkey-data: {}

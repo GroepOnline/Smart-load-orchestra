@@ -41,6 +41,7 @@ func TestCLIDispatchAndHelp(t *testing.T) {
 		"highest-stable",
 		"extract-image-digest",
 		"check-workflow-perms",
+		"check-curl-hygiene",
 		"test-perf-report",
 	} {
 		stdout.Reset()
