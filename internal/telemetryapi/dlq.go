@@ -184,7 +184,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 		return 0, nil, ErrBadRequest
 	}
 	scopedKey := fmt.Sprintf("dlq-replay:%d:%s:%s", len(subID), subID, idemKey)
-	reqHash := requestHash("dlq-replay", subID, string(rawBody))
+	reqHash := requestHash("dlq-replay", subID, eventID, string(rawBody))
 	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, scopedKey, reqHash, "", "", s.cfg.MutationIdempotencyTTL)
 	if err != nil {
 		return 0, nil, translateError(err)
@@ -193,7 +193,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 		return rec.StatusCode, rec.Body, nil
 	}
 	abort := func() {
-		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, scopedKey, reqHash)
+		s.abortIdemKey(ctx, scopedKey, reqHash)
 	}
 	result := s.deps.Replayer.ReplaySubscription(ctx, subID, eventID)
 	if result.Err != nil {
@@ -217,7 +217,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 		abort()
 		return 0, nil, err
 	}
-	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil {
+	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		abort()
 		return 0, nil, translateError(err)
 	}
