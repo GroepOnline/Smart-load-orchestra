@@ -3,11 +3,14 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 type spyTriggerEvaluator struct {
@@ -39,10 +42,26 @@ func TestIngestHandlerEventTriggerAfterSignatureVerification(t *testing.T) {
 		t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
 	}
 	spy := &spyTriggerEvaluator{returnJobs: 3}
+
+	// Fail closed: TriggerEvaluator without bound tenant must be rejected at config time.
+	if _, err := NewIngestHandler(IngestConfig{
+		Deliverer:               disp,
+		Subscriptions:           staticSubscriptionSource{},
+		TriggerEvaluator:        spy,
+		Verifier:                verifier,
+		MaxBodyBytes:            64 << 10,
+		MaxDeliveryAttempts:     1,
+		MaxConcurrentDeliveries: 2,
+		Now:                     func() time.Time { return fixedNow },
+	}); err == nil {
+		t.Fatal("expected NewIngestHandler to fail closed when TriggerEvaluator has no bound tenant")
+	}
+
 	handler, err := NewIngestHandler(IngestConfig{
 		Deliverer:               disp,
 		Subscriptions:           staticSubscriptionSource{},
 		TriggerEvaluator:        spy,
+		DefaultTenantID:         "tenant-a",
 		Verifier:                verifier,
 		MaxBodyBytes:            64 << 10,
 		MaxDeliveryAttempts:     1,
@@ -70,8 +89,21 @@ func TestIngestHandlerEventTriggerAfterSignatureVerification(t *testing.T) {
 		}
 	}
 
-	// Verified signed request invokes TriggerEvaluator and reports triggered_jobs.
+	// Cross-tenant payload MUST be rejected with 403 and NEVER invoke TriggerEvaluator.
+	spoofBody := []byte(`{"schema_version":"1","tenant_id":"tenant-b","source":"spoor","type":"alert.fired"}`)
+	spoofReq := newSignedSpoorRequest(t, "/v1/telemetry/events/ingest", spoofBody, testSecret, "", "msg_spoof", fixedNow)
+	spoofRec := httptest.NewRecorder()
+	handler.ServeHTTP(spoofRec, spoofReq)
+	if spoofRec.Code != http.StatusForbidden {
+		t.Fatalf("cross-tenant payload status = %d, want 403", spoofRec.Code)
+	}
+	if spy.calls.Load() != 0 {
+		t.Fatalf("TriggerEvaluator must not be called on cross-tenant payload, calls=%d", spy.calls.Load())
+	}
+
+	// Verified signed request invokes TriggerEvaluator with bound tenant and ignores X-Chef-Tenant-ID header.
 	goodReq := newSignedSpoorRequest(t, "/v1/telemetry/events/ingest", body, testSecret, "", "msg_verified_1", fixedNow)
+	goodReq.Header.Set("X-Chef-Tenant-ID", "tenant-evil")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, goodReq)
 	if rec.Code != http.StatusAccepted {
@@ -86,5 +118,62 @@ func TestIngestHandlerEventTriggerAfterSignatureVerification(t *testing.T) {
 	}
 	if result.TriggeredJobs != 3 {
 		t.Fatalf("TriggeredJobs = %d, want 3", result.TriggeredJobs)
+	}
+}
+
+func TestIngestHandlerBearerTenantBindingAndTriggerBeforeFanOut(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	var deliveryHits atomic.Int32
+	destSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		deliveryHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer destSrv.Close()
+
+	slots := newIngestTestSlots()
+	disp, err := NewSubscriptionDispatcherWithClient(destSrv.Client(), testSecrets, slots, testDLQWritePin, func() time.Time { return fixedNow })
+	if err != nil {
+		t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+	}
+	subs := staticSubscriptionSource{
+		subs: []domain.WebhookDestination{
+			{
+				Envelope:   domain.Envelope{ID: "sub_dest"},
+				Endpoint:   destSrv.URL + "/hooks",
+				SecretRefs: []string{"sec_primary"},
+				EventTypes: []string{"spoor.*"},
+			},
+		},
+	}
+
+	// Trigger failure returns 503 BEFORE outbound webhook fan-out runs.
+	failingSpy := &spyTriggerEvaluator{returnErr: errors.New("valkey unavailable")}
+	handler, err := NewIngestHandler(IngestConfig{
+		Deliverer:               disp,
+		Subscriptions:           subs,
+		TriggerEvaluator:        failingSpy,
+		BearerTokenTenants:      map[string]string{"tok-a": "tenant-a"},
+		MaxBodyBytes:            64 << 10,
+		MaxDeliveryAttempts:     1,
+		MaxConcurrentDeliveries: 2,
+		Now:                     func() time.Time { return fixedNow },
+	})
+	if err != nil {
+		t.Fatalf("NewIngestHandler: %v", err)
+	}
+
+	body := []byte(`{"schema_version":"1","source":"spoor","type":"alert.fired"}`)
+	req := newSignedSpoorRequest(t, "/v1/telemetry/events/ingest", body, "", "tok-a", "msg_fail_before_fanout", fixedNow)
+	req.Header.Set("X-Chef-Tenant-ID", "tenant-b")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+	if failingSpy.lastTenantID != "tenant-a" {
+		t.Fatalf("expected bearer-bound tenant-a, got %q", failingSpy.lastTenantID)
+	}
+	if deliveryHits.Load() != 0 {
+		t.Fatalf("expected 0 outbound webhook deliveries when trigger evaluation fails, got %d", deliveryHits.Load())
 	}
 }

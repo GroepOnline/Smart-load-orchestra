@@ -236,10 +236,16 @@ func buildSpoorEventIngest(cfg controlPlaneFile, entities *redisstore.EntityStor
 	if err != nil {
 		return nil, err
 	}
+	ingestTenantID := strings.TrimSpace(os.Getenv("CHEF_SPOOR_INGEST_TENANT_ID"))
+	var boundTriggerEval webhook.EventTriggerEvaluator
+	if ingestTenantID != "" {
+		boundTriggerEval = triggerEval
+	}
 	return webhook.NewIngestHandler(webhook.IngestConfig{
 		Deliverer:               dispatcher,
 		Subscriptions:           subs,
-		TriggerEvaluator:        triggerEval,
+		TriggerEvaluator:        boundTriggerEval,
+		DefaultTenantID:         ingestTenantID,
 		Verifier:                verifier,
 		MaxBodyBytes:            cfg.WAF.MaxBodyBytes,
 		MaxDeliveryAttempts:     cfg.jobCancellationMaxAttempts(),

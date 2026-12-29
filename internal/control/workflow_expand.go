@@ -153,12 +153,25 @@ func (s *Service) admitWorkflowOrJob(
 			DryRun:         dryRun,
 		}, job)
 		if err != nil {
+			if !dryRun && len(admittedIDs) > 0 {
+				s.rollbackAdmittedWorkflowJobs(ctx, baseIdemKey, step.TenantID, admittedIDs)
+			}
 			return nil, nil, err
 		}
 		stepJobIDs[step.StepID] = created.ID
 		admittedIDs = append(admittedIDs, created.ID)
 	}
 	return nil, admittedIDs, nil
+}
+
+func (s *Service) rollbackAdmittedWorkflowJobs(ctx context.Context, baseIdemKey, tenantID string, admittedIDs []string) {
+	for i := len(admittedIDs) - 1; i >= 0; i-- {
+		jobID := admittedIDs[i]
+		_, _, _ = s.CancelJob(ctx, MutateOptions{
+			IdempotencyKey: fmt.Sprintf("%s:rollback:%s", baseIdemKey, jobID),
+			TenantID:       tenantID,
+		}, jobID)
+	}
 }
 
 func buildJobFromTemplate(tpl domain.ScheduleJobTemplate, idemKey string, deps []domain.JobDependency) domain.Job {

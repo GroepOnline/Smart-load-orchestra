@@ -162,15 +162,45 @@ func (s *Service) DispatchInternalEventTriggers(ctx context.Context, limit int) 
 				continue
 			}
 			res, err := s.EvaluateInternalEvent(ctx, ev)
+			admitted += len(res.AdmittedJobIDs)
 			if err != nil {
 				errs = append(errs, err)
-				break
+				if !isPermanentTriggerError(err) {
+					break
+				}
 			}
-			admitted += len(res.AdmittedJobIDs)
 			s.eventTriggerCursors.set(shard, ev.ID)
 		}
 	}
 	return admitted, errors.Join(errs...)
+}
+
+func isPermanentTriggerError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		parts := joined.Unwrap()
+		if len(parts) == 0 {
+			return false
+		}
+		for _, part := range parts {
+			if !isPermanentTriggerError(part) {
+				return false
+			}
+		}
+		return true
+	}
+	ce, ok := AsControlError(err)
+	if !ok {
+		return false
+	}
+	switch ce.Code {
+	case ErrCodeBadRequest, ErrCodeUnauthorized, ErrCodeForbidden, ErrCodeNotFound, ErrCodeUnprocessable, ErrCodeIdempotencyMismatch:
+		return true
+	default:
+		return false
+	}
 }
 
 func isTriggerableInternalEvent(eventType string) bool {

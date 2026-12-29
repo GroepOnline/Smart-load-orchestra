@@ -323,3 +323,52 @@ func TestScheduleWorkflowTriggerBackfillAndImpactConcurrency(t *testing.T) {
 		}
 	})
 }
+
+func TestAdmitWorkflowPartialFailureCancelsEarlierSteps(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := seedSchedulePrereqs(t, h, 50)
+
+	wf := &domain.WorkflowTemplate{
+		Steps: []domain.WorkflowStepTemplate{
+			{
+				StepID:         "step-ok",
+				TenantID:       "tenant-a",
+				PoolID:         poolID,
+				SourceID:       sourceID,
+				ProfileID:      profileID,
+				Priority:       10,
+				TrustTier:      "trusted",
+				HandoffMode:    domain.HandoffJITEphemeral,
+				EstimatedUnits: 1,
+			},
+			{
+				StepID:         "step-fail",
+				TenantID:       "tenant-a",
+				PoolID:         "pol_01J00000000000000000000999", // non-existent pool forces CreateJob failure
+				SourceID:       sourceID,
+				ProfileID:      profileID,
+				Priority:       10,
+				TrustTier:      "trusted",
+				HandoffMode:    domain.HandoffJITEphemeral,
+				EstimatedUnits: 1,
+				DependsOn:      []domain.WorkflowStepDependency{{StepID: "step-ok"}},
+			},
+		},
+	}
+
+	_, ids, err := h.svc.admitWorkflowOrJob(ctx, domain.ScheduleJobTemplate{}, wf, "wf:partial-fail", false)
+	if err == nil {
+		t.Fatalf("expected error on step-fail, got ids=%v", ids)
+	}
+	page, listErr := h.svc.ListJobs(ctx, JobListFilter{}, "", 20)
+	if listErr != nil {
+		t.Fatalf("ListJobs: %v", listErr)
+	}
+	if len(page.Items) != 1 {
+		t.Fatalf("expected 1 admitted-then-rolled-back job, got %d", len(page.Items))
+	}
+	if page.Items[0].State != domain.JobCancelled {
+		t.Fatalf("expected earlier step job %s to be CANCELLED after partial failure, got %s", page.Items[0].ID, page.Items[0].State)
+	}
+}

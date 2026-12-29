@@ -266,3 +266,99 @@ func TestInternalEventTriggerDispatchAndLoopGuard(t *testing.T) {
 		t.Fatalf("expected loop guard to skip hop 1, got %+v", res2)
 	}
 }
+
+func TestDispatchInternalEventTriggersAdvancesPastPermanentFailure(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := seedSchedulePrereqs(t, h, 50)
+
+	// Create trigger A (priority 40, initially allowed under cap 50).
+	_, _, err := h.svc.CreateEventTrigger(ctx, MutateOptions{IdempotencyKey: "perm-fail-trg"}, domain.EventTrigger{
+		Name:        "high-priority-trigger",
+		TenantID:    "tenant-a",
+		Enabled:     true,
+		EventSource: domain.EventTriggerSourceInternalEvent,
+		EventTypes:  []string{"job.dependency_failed"},
+		JobTemplate: domain.ScheduleJobTemplate{
+			TenantID:       "tenant-a",
+			PoolID:         poolID,
+			SourceID:       sourceID,
+			ProfileID:      profileID,
+			Priority:       40,
+			TrustTier:      "trusted",
+			HandoffMode:    domain.HandoffJITEphemeral,
+			EstimatedUnits: 1,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateEventTrigger(A): %v", err)
+	}
+	// Create trigger B (priority 10) for job.failed.
+	_, _, err = h.svc.CreateEventTrigger(ctx, MutateOptions{IdempotencyKey: "healthy-trg"}, domain.EventTrigger{
+		Name:        "healthy-trigger",
+		TenantID:    "tenant-a",
+		Enabled:     true,
+		EventSource: domain.EventTriggerSourceInternalEvent,
+		EventTypes:  []string{"job.failed"},
+		JobTemplate: domain.ScheduleJobTemplate{
+			TenantID:       "tenant-a",
+			PoolID:         poolID,
+			SourceID:       sourceID,
+			ProfileID:      profileID,
+			Priority:       10,
+			TrustTier:      "trusted",
+			HandoffMode:    domain.HandoffJITEphemeral,
+			EstimatedUnits: 1,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateEventTrigger(B): %v", err)
+	}
+
+	// Lower source.cron_priority_cap to 20 so trigger A permanently fails with ErrCodeUnprocessable.
+	src, srcRev, err := h.svc.GetSource(ctx, sourceID)
+	if err != nil {
+		t.Fatalf("GetSource: %v", err)
+	}
+	src.CronPriorityCap = 20
+	srcETag := domain.ETag(srcRev)
+	if _, _, err := h.svc.PutSource(ctx, sourceID, MutateOptions{
+		IdempotencyKey: "lower-cap",
+		Precondition:   Precondition{IfMatch: &srcETag},
+	}, src); err != nil {
+		t.Fatalf("PutSource: %v", err)
+	}
+
+	// Append two events on shard 0: ev1 hits permanently failing trigger A, ev2 hits healthy trigger B.
+	ev1 := domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01J00000000000000000000011"},
+		Type:     "job.dependency_failed",
+		Shard:    0,
+		Data:     map[string]any{"tenant_id": "tenant-a"},
+	}
+	ev2 := domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01J00000000000000000000012"},
+		Type:     "job.failed",
+		Shard:    0,
+		Data:     map[string]any{"tenant_id": "tenant-a"},
+	}
+	if err := h.store.Append(ctx, ev1); err != nil {
+		t.Fatalf("Append(ev1): %v", err)
+	}
+	if err := h.store.Append(ctx, ev2); err != nil {
+		t.Fatalf("Append(ev2): %v", err)
+	}
+
+	admitted, dispatchErr := h.svc.DispatchInternalEventTriggers(ctx, 20)
+	if dispatchErr == nil {
+		t.Fatal("expected error from permanently failing trigger A")
+	}
+	if admitted != 1 {
+		t.Fatalf("expected healthy ev2 on same shard to still admit 1 job, got %d", admitted)
+	}
+	// Second pass must NOT re-fail on ev1 because cursor advanced past the permanent error.
+	admitted2, dispatchErr2 := h.svc.DispatchInternalEventTriggers(ctx, 20)
+	if dispatchErr2 != nil || admitted2 != 0 {
+		t.Fatalf("expected clean second pass after cursor advance, got admitted=%d err=%v", admitted2, dispatchErr2)
+	}
+}

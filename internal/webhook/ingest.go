@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -123,6 +124,7 @@ type IngestConfig struct {
 	SecretResolver          SecretResolver
 	SecretRefs              []string
 	BearerTokens            []string
+	BearerTokenTenants      map[string]string
 	MaxBodyBytes            int64
 	MaxDeliveryAttempts     int
 	MaxConcurrentDeliveries int
@@ -146,12 +148,27 @@ func (c IngestConfig) validate() error {
 		return fmt.Errorf("webhook: ingest max concurrent deliveries must be positive")
 	}
 	hasDynamicVerifier := c.SecretResolver != nil && len(c.SecretRefs) > 0
-	if c.Verifier == nil && !hasDynamicVerifier && len(c.BearerTokens) == 0 {
+	if c.Verifier == nil && !hasDynamicVerifier && len(c.BearerTokens) == 0 && len(c.BearerTokenTenants) == 0 {
 		return fmt.Errorf("webhook: ingest requires signature verification or bearer token authentication")
 	}
-	for _, tok := range c.BearerTokens {
+	if err := validateIngestBearerTokens(c.BearerTokens, c.BearerTokenTenants); err != nil {
+		return err
+	}
+	if c.TriggerEvaluator != nil && strings.TrimSpace(c.DefaultTenantID) == "" && len(c.BearerTokenTenants) == 0 {
+		return fmt.Errorf("webhook: ingest trigger evaluator requires DefaultTenantID or BearerTokenTenants")
+	}
+	return nil
+}
+
+func validateIngestBearerTokens(tokens []string, tokenTenants map[string]string) error {
+	for _, tok := range tokens {
 		if strings.TrimSpace(tok) == "" {
 			return fmt.Errorf("webhook: ingest bearer token must not be empty")
+		}
+	}
+	for tok, tenantID := range tokenTenants {
+		if strings.TrimSpace(tok) == "" || strings.TrimSpace(tenantID) == "" {
+			return fmt.Errorf("webhook: ingest bearer token tenant binding must be non-empty")
 		}
 	}
 	return nil
@@ -175,6 +192,7 @@ func NewIngestHandler(cfg IngestConfig) (*IngestHandler, error) {
 		nowFn = time.Now
 	}
 	cfg.BearerTokens = slices.Clone(cfg.BearerTokens)
+	cfg.BearerTokenTenants = maps.Clone(cfg.BearerTokenTenants)
 	cfg.SecretRefs = slices.Clone(cfg.SecretRefs)
 	return &IngestHandler{cfg: cfg, now: nowFn}, nil
 }
@@ -186,7 +204,8 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeIngestError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !h.checkBearerAuth(r) {
+	bearerOK, bearerTenant := h.checkBearerAuth(r)
+	if !bearerOK {
 		writeIngestError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -211,40 +230,49 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	eventID := resolveIngestEventID(r.Header)
 	canonicalType := canonicalEventType(ev.Source, ev.Type)
+	triggeredJobs := 0
+	if h.cfg.TriggerEvaluator != nil {
+		tenantID, errStatus, errMsg := h.resolveAuthorizedTriggerTenant(ev, bearerTenant)
+		if errMsg != "" {
+			writeIngestError(w, errStatus, errMsg)
+			return
+		}
+		triggered, evalErr := h.cfg.TriggerEvaluator.EvaluateWebhookEvent(r.Context(), eventID, canonicalType, ev, tenantID)
+		if evalErr != nil {
+			writeIngestError(w, http.StatusServiceUnavailable, "event trigger evaluation failed")
+			return
+		}
+		triggeredJobs = triggered
+	}
 	matched := matchIngestDestinations(subs, ev.Source, ev.Type, canonicalType)
 	res, dlqErr := h.fanOut(r.Context(), eventID, canonicalType, rawBody, matched)
 	if dlqErr != nil {
 		writeIngestError(w, http.StatusServiceUnavailable, "dead-letter persistence failed")
 		return
 	}
-	if h.cfg.TriggerEvaluator != nil {
-		if tenantID := h.resolveIngestTenantID(ev, r.Header); tenantID != "" {
-			triggered, err := h.cfg.TriggerEvaluator.EvaluateWebhookEvent(r.Context(), eventID, canonicalType, ev, tenantID)
-			if err != nil {
-				writeIngestError(w, http.StatusServiceUnavailable, "event trigger evaluation failed")
-				return
-			}
-			res.TriggeredJobs = triggered
-		}
-	}
+	res.TriggeredJobs = triggeredJobs
 	writeIngestJSON(w, http.StatusAccepted, res)
 }
 
-func (h *IngestHandler) resolveIngestTenantID(ev IngestEvent, header http.Header) string {
-	if tid := strings.TrimSpace(ev.TenantID); tid != "" {
-		return tid
+func (h *IngestHandler) resolveAuthorizedTriggerTenant(ev IngestEvent, bearerTenant string) (string, int, string) {
+	boundTenant := strings.TrimSpace(bearerTenant)
+	if boundTenant == "" {
+		boundTenant = strings.TrimSpace(h.cfg.DefaultTenantID)
+	}
+	if boundTenant == "" {
+		return "", http.StatusForbidden, "event trigger tenant binding unavailable"
+	}
+	if tid := strings.TrimSpace(ev.TenantID); tid != "" && tid != boundTenant {
+		return "", http.StatusForbidden, "event tenant does not match authenticated tenant"
 	}
 	if ev.Detail != nil {
 		if raw, ok := ev.Detail["tenant_id"].(string); ok {
-			if tid := strings.TrimSpace(raw); tid != "" {
-				return tid
+			if tid := strings.TrimSpace(raw); tid != "" && tid != boundTenant {
+				return "", http.StatusForbidden, "event detail tenant does not match authenticated tenant"
 			}
 		}
 	}
-	if tid := strings.TrimSpace(header.Get("X-Chef-Tenant-ID")); tid != "" {
-		return tid
-	}
-	return strings.TrimSpace(h.cfg.DefaultTenantID)
+	return boundTenant, 0, ""
 }
 
 func (h *IngestHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte, int, string) {
@@ -263,25 +291,30 @@ func (h *IngestHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte
 	return raw, 0, ""
 }
 
-func (h *IngestHandler) checkBearerAuth(r *http.Request) bool {
-	if len(h.cfg.BearerTokens) == 0 {
-		return true
+func (h *IngestHandler) checkBearerAuth(r *http.Request) (bool, string) {
+	if len(h.cfg.BearerTokens) == 0 && len(h.cfg.BearerTokenTenants) == 0 {
+		return true, ""
 	}
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
 	prefix, token, ok := strings.Cut(authz, " ")
 	if !ok || !strings.EqualFold(prefix, "Bearer") {
-		return false
+		return false, ""
 	}
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return false
+		return false, ""
+	}
+	for want, tenantID := range h.cfg.BearerTokenTenants {
+		if subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1 {
+			return true, strings.TrimSpace(tenantID)
+		}
 	}
 	for _, want := range h.cfg.BearerTokens {
 		if subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1 {
-			return true
+			return true, ""
 		}
 	}
-	return false
+	return false, ""
 }
 
 func (h *IngestHandler) verifySignature(ctx context.Context, rawBody []byte, header http.Header) error {
