@@ -228,3 +228,99 @@ func TestRunnerEnsureProcessGroupWhenApplyCmdWithoutKillProcess(t *testing.T) {
 		t.Fatal("expected Setpgid=true when ApplyCmd is used without KillProcess")
 	}
 }
+
+func TestLinuxSandboxMaskedRootAllowsRegularFileAndDirectory(t *testing.T) {
+	// Unit-test createBindMountpoint for both directory and nested regular file targets.
+	mpBase := t.TempDir()
+	mpDir := filepath.Join(mpBase, "a", "dir")
+	if err := createBindMountpoint(mpDir, true); err != nil {
+		t.Fatalf("createBindMountpoint(dir): %v", err)
+	}
+	if info, err := os.Stat(mpDir); err != nil || !info.IsDir() {
+		t.Fatalf("expected directory mountpoint, info=%v err=%v", info, err)
+	}
+	mpFile := filepath.Join(mpBase, "b", "c", "file.txt")
+	if err := createBindMountpoint(mpFile, false); err != nil {
+		t.Fatalf("createBindMountpoint(file): %v", err)
+	}
+	if info, err := os.Stat(mpFile); err != nil || info.IsDir() {
+		t.Fatalf("expected regular-file mountpoint, info=%v err=%v", info, err)
+	}
+
+	drv, err := NewLinuxSandboxDriver(LinuxSandboxConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := drv.Probe(context.Background()); err != nil {
+		t.Skipf("kernel does not allow unprivileged namespaces: %v", err)
+	}
+
+	root := filepath.Join(t.TempDir(), "masked-root")
+	allowedFile := filepath.Join(root, "sub", "allowed.txt")
+	hiddenFile := filepath.Join(root, "sub", "hidden.txt")
+	allowedDir := filepath.Join(root, "sub", "allowed-dir")
+	allowedDirFile := filepath.Join(allowedDir, "entry.txt")
+	for _, dir := range []string{filepath.Dir(allowedFile), allowedDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(allowedFile, []byte("ALLOWED_FILE_CONTENT"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hiddenFile, []byte("HIDDEN_SIBLING_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(allowedDirFile, []byte("ALLOWED_DIR_CONTENT"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	script := strings.Join([]string{
+		"printf 'FILE=[%s]\\n' \"$(cat " + allowedFile + ")\"",
+		"printf 'UPDATED_FROM_SANDBOX' > " + allowedFile,
+		"printf 'DIR=[%s]\\n' \"$(cat " + allowedDirFile + ")\"",
+		"if cat " + hiddenFile + " 2>/dev/null; then echo HIDDEN_LEAKED; else echo HIDDEN_BLOCKED; fi",
+		"if touch " + filepath.Join(root, "sub", "escape.txt") + " 2>/dev/null; then echo ROOT_WRITABLE; else echo ROOT_READONLY; fi",
+	}, "; ")
+
+	spec, err := drv.Prepare(context.Background(), SandboxRequest{
+		AttemptID:      "att_masked_file",
+		IsolationClass: string(domain.AdapterLinuxSandbox),
+		Workspace:      t.TempDir(),
+		Dir:            t.TempDir(),
+		Argv:           []string{"sh", "-c", script},
+		Env:            []string{"PATH=" + os.Getenv("PATH")},
+		MaskedRoots: []MaskedRootBind{{
+			Root:         root,
+			AllowedPaths: []string{allowedFile, allowedDir},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Prepare failed: %v", err)
+	}
+	defer func() { _ = spec.Cleanup() }()
+
+	cmd := exec.CommandContext(context.Background(), spec.Argv[0], spec.Argv[1:]...)
+	cmd.Dir = spec.Dir
+	cmd.Env = spec.Env
+	if err := spec.ApplyCmd(cmd); err != nil {
+		t.Fatalf("ApplyCmd failed: %v", err)
+	}
+	out, runErr := cmd.CombinedOutput()
+	logs := string(out)
+	if runErr != nil {
+		t.Fatalf("sandbox command failed: %v (output=%q)", runErr, logs)
+	}
+	if strings.Contains(logs, "HIDDEN_SIBLING_SECRET") || strings.Contains(logs, "HIDDEN_LEAKED") || strings.Contains(logs, "ROOT_WRITABLE") {
+		t.Fatalf("masked root leaked hidden sibling or allowed root write: %q", logs)
+	}
+	for _, want := range []string{"FILE=[ALLOWED_FILE_CONTENT]", "DIR=[ALLOWED_DIR_CONTENT]", "HIDDEN_BLOCKED", "ROOT_READONLY"} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("expected %q in sandbox output, got %q", want, logs)
+		}
+	}
+	updated, err := os.ReadFile(allowedFile)
+	if err != nil || string(updated) != "UPDATED_FROM_SANDBOX" {
+		t.Fatalf("host allowedFile=%q err=%v, want UPDATED_FROM_SANDBOX", string(updated), err)
+	}
+}

@@ -101,6 +101,21 @@ func setupLinuxMountNamespace(payload linuxSandboxPayload) error {
 type stagedBindMount struct {
 	target    string
 	stagePath string
+	isDir     bool
+}
+
+func createBindMountpoint(path string, isDir bool) error {
+	if isDir {
+		return os.MkdirAll(path, 0o700)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 func isolateMaskedRoot(bind MaskedRootBind) error {
@@ -126,10 +141,14 @@ func isolateMaskedRoot(bind MaskedRootBind) error {
 		return fmt.Errorf("mount tmpfs on %q: %w", bind.Root, err)
 	}
 	for _, item := range staged {
-		if err := os.MkdirAll(item.target, 0o700); err != nil {
+		if err := createBindMountpoint(item.target, item.isDir); err != nil {
 			return fmt.Errorf("create mountpoint %q: %w", item.target, err)
 		}
-		if err := syscall.Mount(item.stagePath, item.target, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
+		flags := uintptr(syscall.MS_BIND)
+		if item.isDir {
+			flags |= syscall.MS_REC
+		}
+		if err := syscall.Mount(item.stagePath, item.target, "", flags, ""); err != nil {
 			return fmt.Errorf("bind-mount %q from %q: %w", item.target, stageBase, err)
 		}
 	}
@@ -156,23 +175,29 @@ func stageAllowedPaths(root string, allowedPaths []string) (string, []stagedBind
 		_ = os.RemoveAll(stageBase)
 	}
 	for idx, allowed := range allowedPaths {
-		if _, statErr := os.Stat(allowed); statErr != nil {
+		info, statErr := os.Stat(allowed)
+		if statErr != nil {
 			if errors.Is(statErr, os.ErrNotExist) {
 				continue
 			}
 			cleanup()
 			return "", nil, nil, statErr
 		}
+		isDir := info.IsDir()
 		stagePath := filepath.Join(stageBase, strconv.Itoa(idx))
-		if err := os.Mkdir(stagePath, 0o700); err != nil {
+		if err := createBindMountpoint(stagePath, isDir); err != nil {
 			cleanup()
 			return "", nil, nil, err
 		}
-		if err := syscall.Mount(allowed, stagePath, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
+		flags := uintptr(syscall.MS_BIND)
+		if isDir {
+			flags |= syscall.MS_REC
+		}
+		if err := syscall.Mount(allowed, stagePath, "", flags, ""); err != nil {
 			cleanup()
 			return "", nil, nil, fmt.Errorf("stage bind-mount %q: %w", allowed, err)
 		}
-		staged = append(staged, stagedBindMount{target: allowed, stagePath: stagePath})
+		staged = append(staged, stagedBindMount{target: allowed, stagePath: stagePath, isDir: isDir})
 	}
 	return stageBase, staged, cleanup, nil
 }

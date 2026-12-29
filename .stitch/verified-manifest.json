@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "8a4acac647a5a96266975bd8b6647a323e822e5c",
   "base_tree_sha": "ddf1060084c7fcb4177c509a72aaaefe84bfeb82",
-  "diff_digest_sha256": "6261b69feb096d8efc54cabb874ca59047cab56d7ab42cbadee673a3393b2ab7",
+  "diff_digest_sha256": "37c8ab06e8c2a09ffa43b89fc9bff8c5e95f427e20de76421c883ed749ecc24b",
   "checks": [
     "verify-gate"
   ],
@@ -140,7 +140,7 @@
     {
       "path": "internal/runtime/sandbox_init_linux.go",
       "status": "A",
-      "sha256": "67f59ddf860914a925947b3850799456175d8402aec01085e41e6cd5ed80068e"
+      "sha256": "d0f5f9b6ad96afcdc814887e8509014533e25e1b5a3c45349150c37d701074f2"
     },
     {
       "path": "internal/runtime/sandbox_linux.go",
@@ -165,7 +165,7 @@
     {
       "path": "internal/runtime/sandbox_review_test.go",
       "status": "A",
-      "sha256": "fffc273a70ce84e217d793502438553bc16068cc4ec90acb38b38201bb09a999"
+      "sha256": "8133c6e9d4f652c7dac94ae9d5a386b8443903d1a3d7e0174425fcc50ec564cb"
     },
     {
       "path": "internal/runtime/sandbox_unit_test.go",
