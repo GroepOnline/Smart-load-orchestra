@@ -273,7 +273,7 @@ func TestDaemonIdleHeartbeatsAndIsolatedConsecutiveAttempts(t *testing.T) {
 
 	// First attempt overflows the 32-byte LogBuffer (single line > 32 bytes);
 	// second attempt writes a short line and must complete with LogComplete: true.
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr syncBuffer
 	attemptCount := 0
 	var countMu sync.Mutex
 	completedCh := make(chan string, 2)
@@ -325,11 +325,19 @@ func TestDaemonIdleHeartbeatsAndIsolatedConsecutiveAttempts(t *testing.T) {
 		return idleCount >= 2
 	}, "at least two idle heartbeats before any offer")
 
-	// Send two consecutive offers.
+	// Send two consecutive offers. Wait for att_noisy_1's NDJSON summary and
+	// slot release before dispatching att_clean_2 so a second worker slot
+	// cannot race ahead on d.stdoutMu after /complete fires completeHook.
 	ds.offers <- "att_noisy_1"
 	if got := <-completedCh; got != "att_noisy_1" {
 		t.Fatalf("first completed = %q, want att_noisy_1", got)
 	}
+	waitForCondition(t, 2*time.Second, func() bool {
+		out := stdout.String()
+		return strings.Contains(out, `"attempt_id":"att_noisy_1"`) &&
+			strings.Contains(out, "\n") &&
+			d.activeSlots.Load() == 0
+	}, "att_noisy_1 summary written and slot released before second offer")
 	ds.offers <- "att_clean_2"
 	if got := <-completedCh; got != "att_clean_2" {
 		t.Fatalf("second completed = %q, want att_clean_2", got)
@@ -469,7 +477,7 @@ func TestDaemonGracefulDrainAndFastAbort(t *testing.T) {
 		}
 
 		client := newDaemonTestClient(t, []string{srv.URL})
-		var stdout, stderr bytes.Buffer
+		var stdout, stderr syncBuffer
 		d, err := NewDaemon(client, DaemonConfig{
 			Runner: RunnerConfig{
 				Policy:         daemonTestPolicy(1024),
@@ -526,7 +534,7 @@ func TestDaemonGracefulDrainAndFastAbort(t *testing.T) {
 		}
 
 		client := newDaemonTestClient(t, []string{srv.URL})
-		var stdout, stderr bytes.Buffer
+		var stdout, stderr syncBuffer
 		d, err := NewDaemon(client, DaemonConfig{
 			Runner: RunnerConfig{
 				Policy:         daemonTestPolicy(1024),
@@ -621,7 +629,7 @@ func TestDaemonContinuesAfterNonFatalAttemptFailure(t *testing.T) {
 	}
 
 	client := newDaemonTestClient(t, []string{srv.URL})
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr syncBuffer
 	d, err := NewDaemon(client, DaemonConfig{
 		Runner: RunnerConfig{
 			Policy:         daemonTestPolicy(1024),
