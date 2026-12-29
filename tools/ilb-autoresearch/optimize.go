@@ -176,6 +176,56 @@ func buildOptimizeConfig(cfg optimizeConfig) (ilbopt.Config, error) {
 	return optCfg, nil
 }
 
+func buildCandidateVerifier(
+	cfg optimizeConfig,
+	objective ilbopt.ObjectiveConfig,
+	gitSHA, policySource string,
+	baselineRec LedgerRecord,
+	candBenchByDigest map[string][]BenchmarkMetric,
+	deps runtimeDeps,
+) func(ilb.PolicyConfig, ilbsim.SuiteResult, []ilbsim.ScenarioResult) error {
+	return func(pol ilb.PolicyConfig, suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult) error {
+		dig, dErr := policyDigest(pol)
+		if dErr != nil {
+			return dErr
+		}
+		benches, ok := candBenchByDigest[dig]
+		if !ok {
+			var bErr error
+			benches, bErr = deps.runBench(pol, cfg.benchFilter)
+			if bErr != nil {
+				return bErr
+			}
+			if len(benches) == 0 {
+				return fmt.Errorf("benchmark execution returned empty results")
+			}
+			candBenchByDigest[dig] = benches
+		}
+		simRep := buildSimulationReport(suite, scenarios, objective)
+		candRec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benches)
+		if failures := compareRecords(baselineRec, candRec, cfg.thresholds); len(failures) > 0 {
+			return fmt.Errorf("%s", strings.Join(failures, "; "))
+		}
+		return nil
+	}
+}
+
+func maybeSubmitShadowPolicy(submitCfg shadowSubmitConfig, policy ilb.PolicyConfig, stderr io.Writer) error {
+	if strings.TrimSpace(submitCfg.baseURL) == "" {
+		return nil
+	}
+	if strings.TrimSpace(submitCfg.bearerToken) == "" {
+		submitCfg.bearerToken = os.Getenv("SLO_CONTROL_TOKEN")
+	}
+	status, etag, subErr := submitShadowPolicy(context.Background(), nil, submitCfg, policy)
+	if subErr != nil {
+		return fmt.Errorf("submit winning shadow policy: %w", subErr)
+	}
+	_, _ = fmt.Fprintf(stderr, "  submitted shadow policy to %s (etag=%s shadow_digest=%s)\n",
+		submitCfg.baseURL, etag, status.ShadowDigest)
+	return nil
+}
+
 func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runtimeDeps) error {
 	initial, policySource, err := loadPolicy(cfg.policyPath)
 	if err != nil {
@@ -208,30 +258,7 @@ func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runt
 	candBenchByDigest := map[string][]BenchmarkMetric{baseDigest: baseBench}
 
 	optCfg.Baseline = &baseEval
-	optCfg.VerifyCandidate = func(pol ilb.PolicyConfig, suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult) error {
-		dig, dErr := policyDigest(pol)
-		if dErr != nil {
-			return dErr
-		}
-		benches, ok := candBenchByDigest[dig]
-		if !ok {
-			var bErr error
-			benches, bErr = deps.runBench(pol, cfg.benchFilter)
-			if bErr != nil {
-				return bErr
-			}
-			if len(benches) == 0 {
-				return fmt.Errorf("benchmark execution returned empty results")
-			}
-			candBenchByDigest[dig] = benches
-		}
-		simRep := buildSimulationReport(suite, scenarios, optCfg.Objective)
-		candRec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benches)
-		if failures := compareRecords(baselineRec, candRec, cfg.thresholds); len(failures) > 0 {
-			return fmt.Errorf("%s", strings.Join(failures, "; "))
-		}
-		return nil
-	}
+	optCfg.VerifyCandidate = buildCandidateVerifier(cfg, optCfg.Objective, gitSHA, policySource, baselineRec, candBenchByDigest, deps)
 
 	res, err := ilbopt.Optimize(initial, optCfg)
 	if err != nil {
@@ -245,17 +272,8 @@ func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runt
 			return err
 		}
 	}
-	if strings.TrimSpace(cfg.submitShadow.baseURL) != "" {
-		submitCfg := cfg.submitShadow
-		if strings.TrimSpace(submitCfg.bearerToken) == "" {
-			submitCfg.bearerToken = os.Getenv("SLO_CONTROL_TOKEN")
-		}
-		status, etag, subErr := submitShadowPolicy(context.Background(), nil, submitCfg, res.Best.Policy)
-		if subErr != nil {
-			return fmt.Errorf("submit winning shadow policy: %w", subErr)
-		}
-		_, _ = fmt.Fprintf(stderr, "  submitted shadow policy to %s (etag=%s shadow_digest=%s)\n",
-			submitCfg.baseURL, etag, status.ShadowDigest)
+	if err := maybeSubmitShadowPolicy(cfg.submitShadow, res.Best.Policy, stderr); err != nil {
+		return err
 	}
 	writeOptimizeSummary(stderr, policySource, res, cfg.outputPath)
 	return nil

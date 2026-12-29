@@ -210,6 +210,56 @@ func resolveBaseline(cfg cliConfig, goos, goarch string) (*LedgerRecord, error) 
 	return nil, nil
 }
 
+func collectRunBenchmarks(cfg cliConfig, policy ilb.PolicyConfig, deps runtimeDeps) ([]BenchmarkMetric, error) {
+	benchmarks, err := deps.runBench(policy, cfg.benchFilter)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.multiPlane {
+		mpRun := deps.runMultiPlaneBench
+		if mpRun == nil {
+			mpRun = runMultiPlaneBenchmarks
+		}
+		mpBenches, mpErr := mpRun(cfg.benchFilter, cfg.benchTime)
+		if mpErr != nil {
+			return nil, mpErr
+		}
+		benchmarks = append(benchmarks, mpBenches...)
+	}
+	if len(benchmarks) == 0 {
+		return nil, fmt.Errorf("benchmark execution returned empty results")
+	}
+	return benchmarks, nil
+}
+
+func buildRunSimulationReport(cfg cliConfig, policy ilb.PolicyConfig) (SimulationReport, error) {
+	suite, err := ilbsim.RunAll(policy)
+	if err != nil {
+		return SimulationReport{}, fmt.Errorf("simulation failed: %w", err)
+	}
+	scenarios, err := ilbsim.RunScenarios(policy)
+	if err != nil {
+		return SimulationReport{}, fmt.Errorf("scenario simulation failed: %w", err)
+	}
+	optCfg, err := resolveOptimizerConfig(cfg.objective)
+	if err != nil {
+		return SimulationReport{}, err
+	}
+	simReport := buildSimulationReport(suite, scenarios, optCfg.Objective)
+	if strings.TrimSpace(cfg.replayBundlePath) != "" {
+		bundle, loadErr := ilbsim.LoadReplayBundleFile(cfg.replayBundlePath)
+		if loadErr != nil {
+			return SimulationReport{}, loadErr
+		}
+		replayRes, replayErr := ilbsim.RunReplay(policy, bundle)
+		if replayErr != nil {
+			return SimulationReport{}, fmt.Errorf("replay simulation failed: %w", replayErr)
+		}
+		attachReplayReport(&simReport, &replayRes, optCfg.Objective, cfg.replayWeight)
+	}
+	return simReport, nil
+}
+
 func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) error {
 	policy, policySource, err := loadPolicy(cfg.policyPath)
 	if err != nil {
@@ -224,47 +274,13 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	if err != nil {
 		return err
 	}
-	benchmarks, err := deps.runBench(policy, cfg.benchFilter)
+	benchmarks, err := collectRunBenchmarks(cfg, policy, deps)
 	if err != nil {
 		return err
 	}
-	if cfg.multiPlane {
-		mpRun := deps.runMultiPlaneBench
-		if mpRun == nil {
-			mpRun = runMultiPlaneBenchmarks
-		}
-		mpBenches, mpErr := mpRun(cfg.benchFilter, cfg.benchTime)
-		if mpErr != nil {
-			return mpErr
-		}
-		benchmarks = append(benchmarks, mpBenches...)
-	}
-	if len(benchmarks) == 0 {
-		return fmt.Errorf("benchmark execution returned empty results")
-	}
-	suite, err := ilbsim.RunAll(policy)
-	if err != nil {
-		return fmt.Errorf("simulation failed: %w", err)
-	}
-	scenarios, err := ilbsim.RunScenarios(policy)
-	if err != nil {
-		return fmt.Errorf("scenario simulation failed: %w", err)
-	}
-	optCfg, err := resolveOptimizerConfig(cfg.objective)
+	simReport, err := buildRunSimulationReport(cfg, policy)
 	if err != nil {
 		return err
-	}
-	simReport := buildSimulationReport(suite, scenarios, optCfg.Objective)
-	if strings.TrimSpace(cfg.replayBundlePath) != "" {
-		bundle, loadErr := ilbsim.LoadReplayBundleFile(cfg.replayBundlePath)
-		if loadErr != nil {
-			return loadErr
-		}
-		replayRes, replayErr := ilbsim.RunReplay(policy, bundle)
-		if replayErr != nil {
-			return fmt.Errorf("replay simulation failed: %w", replayErr)
-		}
-		attachReplayReport(&simReport, &replayRes, optCfg.Objective, cfg.replayWeight)
 	}
 	rec := newLedgerRecord(deps.gitSHA(), deps.now(), policySource, polDigest, simReport, benchmarks)
 	rec.GOOS = goos

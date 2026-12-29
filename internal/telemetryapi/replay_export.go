@@ -71,19 +71,38 @@ func (s *Service) scanAllKind(ctx context.Context, kind domain.EntityKind) ([]js
 	return all, nil
 }
 
+func validateReplayExportFilter(filter ReplayExportFilter) (string, error) {
+	if filter.MaxEvents < 0 {
+		return "", badRequestDetail("max_events must be >= 0")
+	}
+	if filter.UntilMs > 0 && filter.SinceMs > filter.UntilMs {
+		return "", badRequestDetail("since_ms must be <= until_ms")
+	}
+	if filter.Salt == "" {
+		return "slo-replay-v1", nil
+	}
+	return filter.Salt, nil
+}
+
+func encodeReplayRecords(w io.Writer, records []ilbsim.ReplayRecord) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	for i := range records {
+		records[i].Sequence = int64(i + 1)
+		if err := enc.Encode(records[i]); err != nil {
+			return fmt.Errorf("telemetryapi: encode replay record: %w", err)
+		}
+	}
+	return nil
+}
+
 // ExportReplayBundle writes a deterministic, anonymized JSONL replay bundle
 // containing fleet snapshots, PSI observations, job arrivals, and outcome
 // latencies. All tenant secrets, credentials, and raw payloads are stripped.
 func (s *Service) ExportReplayBundle(ctx context.Context, w io.Writer, filter ReplayExportFilter) (ReplayExportSummary, error) {
-	if filter.MaxEvents < 0 {
-		return ReplayExportSummary{}, badRequestDetail("max_events must be >= 0")
-	}
-	if filter.UntilMs > 0 && filter.SinceMs > filter.UntilMs {
-		return ReplayExportSummary{}, badRequestDetail("since_ms must be <= until_ms")
-	}
-	salt := filter.Salt
-	if salt == "" {
-		salt = "slo-replay-v1"
+	salt, err := validateReplayExportFilter(filter)
+	if err != nil {
+		return ReplayExportSummary{}, err
 	}
 
 	snap, snapTs, err := s.buildAnonymizedSnapshot(ctx, salt)
@@ -139,13 +158,8 @@ func (s *Service) ExportReplayBundle(ctx context.Context, w io.Writer, filter Re
 		records = records[:filter.MaxEvents]
 	}
 
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
-	for i := range records {
-		records[i].Sequence = int64(i + 1)
-		if err := enc.Encode(records[i]); err != nil {
-			return ReplayExportSummary{}, fmt.Errorf("telemetryapi: encode replay record: %w", err)
-		}
+	if err := encodeReplayRecords(w, records); err != nil {
+		return ReplayExportSummary{}, err
 	}
 	summary.Total = len(records)
 	return summary, nil
@@ -392,13 +406,7 @@ func isTerminalAttemptState(state domain.AttemptState) bool {
 }
 
 func inTimeWindow(ts, sinceMs, untilMs int64) bool {
-	if sinceMs > 0 && ts < sinceMs {
-		return false
-	}
-	if untilMs > 0 && ts > untilMs {
-		return false
-	}
-	return true
+	return (sinceMs <= 0 || ts >= sinceMs) && (untilMs <= 0 || ts <= untilMs)
 }
 
 func earliestTimestamp(cur, candidate int64) int64 {
