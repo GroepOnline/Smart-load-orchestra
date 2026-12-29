@@ -77,21 +77,6 @@ func NewCgroupV2Manager(cfg CgroupV2Config) (*CgroupV2Manager, error) {
 	}, nil
 }
 
-// newCgroupV2ManagerForTest constructs a CgroupV2Manager backed by an explicit
-// synthetic cgroup root directory for unit tests without relaxing production
-// mount-root enforcement in NewCgroupV2Manager.
-func newCgroupV2ManagerForTest(cfg CgroupV2Config) (*CgroupV2Manager, error) {
-	cleaned, err := validateCgroupV2Config(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &CgroupV2Manager{
-		root:           cleaned,
-		mountRoot:      cleaned,
-		defaultPidsMax: cfg.DefaultPidsMax,
-	}, nil
-}
-
 func validateCgroupV2Config(cfg CgroupV2Config) (string, error) {
 	if !filepath.IsAbs(cfg.Root) {
 		return "", errors.New("runtime: cgroup v2 root must be an absolute path")

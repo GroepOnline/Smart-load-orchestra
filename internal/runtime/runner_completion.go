@@ -220,13 +220,6 @@ func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID stri
 	return exitCode, err
 }
 
-func (r *AttemptRunner) finishStartedCommandFailure(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, pipes *commandOutputPipes, attemptID string, fenceToken int64, fenceEpoch <-chan struct{}, err error) (int, error) {
-	cancel()
-	_ = cmd.Wait()
-	pipes.closeFiles()
-	return r.completeStartFailure(ctx, attemptID, fenceToken, fenceEpoch, err, time.Time{})
-}
-
 func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string, usageStartedAt time.Time) (int, bool, error) {
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()

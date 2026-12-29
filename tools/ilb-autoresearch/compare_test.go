@@ -201,7 +201,7 @@ func TestLoadBaselineJSONAndJSONL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := loadBaseline(ledgerPath)
+	got, err := loadBaselineForPlatform(ledgerPath, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatalf("loadBaseline JSONL failed: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestLoadBaselineJSONAndJSONL(t *testing.T) {
 	if err := writeLedgerRecord(singlePath, nil, base1); err != nil {
 		t.Fatal(err)
 	}
-	gotSingle, err := loadBaseline(singlePath)
+	gotSingle, err := loadBaselineForPlatform(singlePath, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatalf("loadBaseline single JSON failed: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestLoadBaselineJSONAndJSONL(t *testing.T) {
 	if err := os.WriteFile(emptyPath, []byte("\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadBaseline(emptyPath); err == nil {
+	if _, err := loadBaselineForPlatform(emptyPath, runtime.GOOS, runtime.GOARCH); err == nil {
 		t.Fatal("expected error for empty baseline")
 	}
 
@@ -233,7 +233,7 @@ func TestLoadBaselineJSONAndJSONL(t *testing.T) {
 	if err := os.WriteFile(badSchema, []byte(`{"git_sha":"abc"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadBaseline(badSchema); err == nil {
+	if _, err := loadBaselineForPlatform(badSchema, runtime.GOOS, runtime.GOARCH); err == nil {
 		t.Fatal("expected error for missing schema_version")
 	}
 }
@@ -354,7 +354,7 @@ func TestLoadBaselineSkipsRevertedOptimizationRecords(t *testing.T) {
 		}
 	}
 
-	got, err := loadBaseline(ledgerPath)
+	got, err := loadBaselineForPlatform(ledgerPath, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatalf("loadBaseline on optimize ledger failed: %v", err)
 	}
@@ -366,7 +366,7 @@ func TestLoadBaselineSkipsRevertedOptimizationRecords(t *testing.T) {
 	if err := writeLedgerRecord(singleRevertPath, nil, revertedRec); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadBaseline(singleRevertPath); err == nil {
+	if _, err := loadBaselineForPlatform(singleRevertPath, runtime.GOOS, runtime.GOARCH); err == nil {
 		t.Fatal("expected loadBaseline to reject standalone reverted optimization record")
 	}
 }

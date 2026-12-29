@@ -1245,7 +1245,7 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	}
 	eventID := sagaEventID(MutateOptions{IdempotencyKey: "http-recovery", TenantID: job.TenantID}, "create:job", "")
 	for i := range 2 {
-		out, ok, err := h.svc.recoverCreatedJobOutcome(ctx, eventID, pool.ID, jobID, true, policy)
+		out, ok, err := h.svc.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, pool.ID, jobID, true, policy, nil)
 		if err != nil || !ok || out.Value.ID != jobID {
 			t.Fatalf("recovery pass %d: out=%+v ok=%v err=%v", i+1, out, ok, err)
 		}

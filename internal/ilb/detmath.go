@@ -211,14 +211,10 @@ func sqrtMicro(x int64) int64 {
 	return isqrt(x * microScale)
 }
 
-// ucb1BonusMicro returns the discounted-UCB1 exploration bonus
-// mu * sqrt(2*ln(total) / n) in micro units. Never-played arms (n <= 0) are
-// scored at the largest representable ratio so they dominate until sampled,
-// matching the classic UCB1 convention of an infinite bonus.
-func ucb1BonusMicro(nMicro, totalMicro, muMicro int64) int64 {
-	return ucb1BonusMicroForLog(nMicro, lnMicro(totalMicro), muMicro)
-}
-
+// ucb1BonusMicroForLog returns the discounted-UCB1 exploration bonus
+// mu * sqrt(2*ln(total) / n) in micro units given a precomputed lnMicro(total).
+// Never-played arms (n <= 0) are scored at the largest representable ratio so
+// they dominate until sampled, matching the classic UCB1 convention.
 func ucb1BonusMicroForLog(nMicro, ln, muMicro int64) int64 {
 	if muMicro <= 0 {
 		return 0

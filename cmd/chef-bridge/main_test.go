@@ -1493,14 +1493,14 @@ func TestDispatchURL(t *testing.T) {
 		{"http://h:1/jobs?a=1", "http://h:1/jobs?a=1&dry_run=true"},
 		{"https://h:1/jobs?dry_run=false", "https://h:1/jobs?dry_run=true"},
 	} {
-		got, err := bridgecontrol.DispatchURL(tt.in)
+		got, err := bridgecontrol.ControlEndpointURL(tt.in, true)
 		if err != nil || got != tt.want {
-			t.Fatalf("dispatchURL(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
+			t.Fatalf("ControlEndpointURL(%q, true) = %q, %v; want %q", tt.in, got, err, tt.want)
 		}
 	}
 	for _, bad := range []string{"", "ftp://x", "http://", "://nope", "not a url"} {
-		if _, err := bridgecontrol.DispatchURL(bad); err == nil {
-			t.Fatalf("dispatchURL(%q) unexpectedly succeeded", bad)
+		if _, err := bridgecontrol.ControlEndpointURL(bad, true); err == nil {
+			t.Fatalf("ControlEndpointURL(%q, true) unexpectedly succeeded", bad)
 		}
 	}
 }

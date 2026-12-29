@@ -56,6 +56,7 @@ verify-lint: $(GOLANGCI_BIN)
 	tools/check-unused-deps.sh
 	go run ./tools/check-file-budgets
 	go run ./tools/check-domain-exports
+	go run ./tools/check-test-only-prod-funcs
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run ./...
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
 	go fix -diff ./...
@@ -93,6 +94,7 @@ verify-hygiene:
 	tools/check-large-files.sh
 	go run ./tools/check-file-budgets
 	go run ./tools/check-domain-exports
+	go run ./tools/check-test-only-prod-funcs
 	tools/check-todo-debt.sh
 	tools/check-tooling-hygiene.sh
 	tools/check-hygiene.sh

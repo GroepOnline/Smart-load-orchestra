@@ -14,7 +14,7 @@ import (
 
 func TestValidatePortableWorkflowCommandAcceptsExactRunStep(t *testing.T) {
 	content := directWorkflowBlobForTests()
-	if err := validatePortableWorkflowCommand(content, gitBlobSHA1(content), "test", "go test ./..."); err != nil {
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil); err != nil {
 		t.Fatalf("exact portable command rejected: %v", err)
 	}
 }
@@ -82,7 +82,7 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if err := validatePortableWorkflowCommand(tc.content, gitBlobSHA1(tc.content), tc.jobID, tc.command); err == nil {
+			if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(tc.content, gitBlobSHA1(tc.content), tc.jobID, tc.command, nil, nil); err == nil {
 				t.Fatal("invalid workflow command binding accepted")
 			}
 		})
@@ -127,10 +127,10 @@ func TestPortableWorkflowExecutionCommandRunsIsolatedStepsInOrder(t *testing.T) 
           export SMART_STEP_LEAK=1
           printf 'one\n' >> order.txt
 `)
-	if _, err := derivePortableWorkflowExecutionCommand(multilineContent, gitBlobSHA1(multilineContent), "test", "export SMART_STEP_LEAK=1\nprintf 'one\\n' >> order.txt\n"); err == nil {
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(multilineContent, gitBlobSHA1(multilineContent), "test", "export SMART_STEP_LEAK=1\nprintf 'one\\n' >> order.txt\n", nil, nil); err == nil {
 		t.Fatal("multiline selector command accepted")
 	}
-	if _, err := derivePortableWorkflowExecutionCommand(multilineContent, gitBlobSHA1(multilineContent), "test", "export SMART_STEP_LEAK=1"); err == nil {
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(multilineContent, gitBlobSHA1(multilineContent), "test", "export SMART_STEP_LEAK=1", nil, nil); err == nil {
 		t.Fatal("selector prefix without exact full script accepted")
 	}
 
@@ -147,10 +147,11 @@ func TestPortableWorkflowExecutionCommandRunsIsolatedStepsInOrder(t *testing.T) 
           test -z "${SMART_STEP_LEAK+x}"
           printf 'two\n' >> order.txt
 `)
-	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", "export SMART_STEP_LEAK=1; printf 'one\\n' >> order.txt")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "export SMART_STEP_LEAK=1; printf 'one\\n' >> order.txt", nil, nil)
 	if err != nil {
 		t.Fatalf("portable multistep workflow rejected: %v", err)
 	}
+	command := binding.Command
 	if strings.Count(command, "\"$smart_step_shell\" -e") != 2 || strings.Count(command, "command -v bash") != 2 || !strings.Contains(command, "SMART_STEP_LEAK") || !strings.Contains(command, "order.txt") {
 		t.Fatalf("generated command does not contain both exact default-shell scripts: %q", command)
 	}
@@ -179,7 +180,7 @@ func TestPortableWorkflowExecutionBindingDerivesCheckoutFetchDepth(t *testing.T)
           fetch-depth: 0
       - run: go test ./...
 `)
-	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil)
 	if err != nil {
 		t.Fatalf("full-history checkout binding rejected: %v", err)
 	}
@@ -214,10 +215,11 @@ jobs:
           printf '%s\n' "$SMART_PORTABLE_OVERRIDE" >> env-order.txt
 `)
 	selector := `test "$CI" = true; printf '%s|%s|%s|%s\n' "$SMART_PORTABLE_GLOBAL" "$SMART_PORTABLE_OVERRIDE" "$SMART_PORTABLE_JOB_ONLY" "$SMART_PORTABLE_LITERAL" >> env-order.txt`
-	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", selector)
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", selector, nil, nil)
 	if err != nil {
 		t.Fatalf("portable environment workflow rejected: %v", err)
 	}
+	command := binding.Command
 	dir := t.TempDir()
 	cmd := exec.Command("sh", "-c", command)
 	cmd.Dir = dir
@@ -243,10 +245,11 @@ func TestPortableWorkflowExecutionCommandDefaultShellFallsBackToSh(t *testing.T)
           persist-credentials: false
       - run: printf 'fallback\n' > fallback.txt
 `)
-	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", "printf 'fallback\\n' > fallback.txt")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "printf 'fallback\\n' > fallback.txt", nil, nil)
 	if err != nil {
 		t.Fatalf("portable default-shell workflow rejected: %v", err)
 	}
+	command := binding.Command
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if err := os.Mkdir(bin, 0o700); err != nil {
@@ -286,10 +289,11 @@ func TestPortableWorkflowExecutionCommandPreservesPipefailDistinction(t *testing
       - run: false | true
       - run: printf 'default-ok\n' > pipefail.txt
 `)
-	defaultCommand, err := derivePortableWorkflowExecutionCommand(defaultContent, gitBlobSHA1(defaultContent), "test", "false | true")
+	defaultBinding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(defaultContent, gitBlobSHA1(defaultContent), "test", "false | true", nil, nil)
 	if err != nil {
 		t.Fatalf("portable default-shell pipe workflow rejected: %v", err)
 	}
+	defaultCommand := defaultBinding.Command
 	dir := t.TempDir()
 	cmd := exec.Command("sh", "-c", defaultCommand)
 	cmd.Dir = dir
@@ -311,10 +315,11 @@ func TestPortableWorkflowExecutionCommandPreservesPipefailDistinction(t *testing
         shell: bash
       - run: printf 'explicit-unreachable\n' > pipefail.txt
 `)
-	explicitCommand, err := derivePortableWorkflowExecutionCommand(explicitContent, gitBlobSHA1(explicitContent), "test", "false | true")
+	explicitBinding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(explicitContent, gitBlobSHA1(explicitContent), "test", "false | true", nil, nil)
 	if err != nil {
 		t.Fatalf("portable explicit-bash pipe workflow rejected: %v", err)
 	}
+	explicitCommand := explicitBinding.Command
 	dir = t.TempDir()
 	cmd = exec.Command("sh", "-c", explicitCommand)
 	cmd.Dir = dir
@@ -345,10 +350,11 @@ func TestPortableWorkflowExecutionCommandAppliesWorkingDirectoryAndBashShell(t *
           printf '%s\n' "$PWD" > root-cwd.txt
 `)
 	selector := `printf '%s\n' "$PWD" > cwd-evidence.txt`
-	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", selector)
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", selector, nil, nil)
 	if err != nil {
 		t.Fatalf("portable working-directory workflow rejected: %v", err)
 	}
+	command := binding.Command
 	if strings.Count(command, "bash --noprofile --norc -eo pipefail") != 1 || strings.Count(command, "\"$smart_step_shell\" -e") != 1 || strings.Count(command, "cd -- ") != 1 {
 		t.Fatalf("generated command does not use exact explicit/default shell forms and one working directory: %q", command)
 	}
@@ -385,10 +391,11 @@ func TestPortableWorkflowExecutionCommandStopsBeforeLaterSteps(t *testing.T) {
       - run: exit 3
       - run: printf later > should-not-exist
 `)
-	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", "exit 3")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "exit 3", nil, nil)
 	if err != nil {
 		t.Fatalf("failing portable workflow rejected: %v", err)
 	}
+	command := binding.Command
 	dir := t.TempDir()
 	cmd := exec.Command("sh", "-c", command)
 	cmd.Dir = dir
@@ -402,7 +409,7 @@ func TestPortableWorkflowExecutionCommandStopsBeforeLaterSteps(t *testing.T) {
 
 func TestValidatePortableWorkflowCommandRejectsBlobMismatch(t *testing.T) {
 	content := directWorkflowBlobForTests()
-	if err := validatePortableWorkflowCommand(content, strings.Repeat("0", 40), "test", "go test ./..."); err == nil {
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, strings.Repeat("0", 40), "test", "go test ./...", nil, nil); err == nil {
 		t.Fatal("blob identity mismatch accepted")
 	}
 }
@@ -434,7 +441,7 @@ jobs:
       - name: Scan UI primitives
         run: python3 scripts/check-ui-slop.py --format github web/components/ui
 `)
-	if err := validatePortableWorkflowCommand(content, gitBlobSHA1(content), "ui-slop-gate", "python3 -m unittest tests/test_check_ui_slop.py -v"); err != nil {
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "ui-slop-gate", "python3 -m unittest tests/test_check_ui_slop.py -v", nil, nil); err != nil {
 		t.Fatalf("live-like portable workflow shape rejected: %v", err)
 	}
 }
@@ -450,7 +457,7 @@ func TestPortableWorkflowExecutionBindingCheckoutFetchDepthExactness(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			content := []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n          fetch-depth: " + tc.value + "\n      - run: go test ./...\n")
-			binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+			binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil)
 			if err != nil {
 				t.Fatalf("checkout fetch-depth %s rejected: %v", tc.value, err)
 			}
@@ -473,7 +480,7 @@ func TestPortableWorkflowExecutionBindingCheckoutFetchDepthExactness(t *testing.
 	} {
 		t.Run("reject "+tc.name, func(t *testing.T) {
 			content := []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n          fetch-depth: " + tc.value + "\n      - run: go test ./...\n")
-			if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
+			if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil); err == nil {
 				t.Fatalf("non-exact checkout fetch-depth %s accepted", tc.value)
 			}
 		})
@@ -486,7 +493,7 @@ func TestPortableWorkflowExecutionBindingRejectsDuplicateCheckoutInputs(t *testi
 		"fetch-depth: 1\n          fetch-depth: 2\n          persist-credentials: false",
 	} {
 		content := []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          " + input + "\n      - run: go test ./...\n")
-		if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
+		if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil); err == nil {
 			t.Fatalf("duplicate checkout input accepted: %s", input)
 		}
 	}
@@ -502,7 +509,7 @@ func TestPortableWorkflowExecutionBindingDerivesExactTimeout(t *testing.T) {
           persist-credentials: false
       - run: go test ./...
 `)
-	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil)
 	if err != nil {
 		t.Fatalf("portable timeout workflow rejected: %v", err)
 	}
@@ -518,7 +525,7 @@ func TestPortableWorkflowExecutionBindingDerivesExactTimeout(t *testing.T) {
           persist-credentials: false
       - run: go test ./...
 `)
-	binding, err = derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+	binding, err = derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil)
 	if err != nil {
 		t.Fatalf("portable workflow without timeout rejected: %v", err)
 	}
@@ -537,7 +544,7 @@ func TestPortableWorkflowExecutionBindingTimeoutTimerBoundary(t *testing.T) {
           persist-credentials: false
       - run: go test ./...
 `)
-	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil)
 	if err != nil {
 		t.Fatalf("maximum exact portable timeout rejected: %v", err)
 	}
@@ -554,7 +561,7 @@ func TestPortableWorkflowExecutionBindingTimeoutTimerBoundary(t *testing.T) {
           persist-credentials: false
       - run: go test ./...
 `)
-	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil); err == nil {
 		t.Fatal("timeout beyond the monotonic timer range accepted")
 	}
 }
@@ -574,7 +581,7 @@ func TestPortableWorkflowExecutionBindingDerivesPinnedToolchainRequirements(t *t
           python-version: "3.12"
       - run: node --test
 `)
-	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "node --test")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "node --test", nil, nil)
 	if err != nil {
 		t.Fatalf("pinned toolchain workflow rejected: %v", err)
 	}
@@ -609,7 +616,7 @@ func TestPortableWorkflowExecutionBindingRejectsUnsupportedToolchainShape(t *tes
 	}
 	for name, steps := range cases {
 		content := []byte(fmt.Sprintf(base, steps))
-		if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "node --test"); err == nil {
+		if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "node --test", nil, nil); err == nil {
 			t.Fatalf("%s accepted", name)
 		}
 	}
@@ -625,13 +632,13 @@ func TestPortableWorkflowJobIfDraftGuardShape(t *testing.T) {
           persist-credentials: false
       - run: go test ./...
 `)
-	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err != nil {
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil); err != nil {
 		t.Fatalf("exact draft guard rejected: %v", err)
 	}
 
 	unsupported := strings.Replace(string(content), "github.event.pull_request.draft != true", "vars.CI_ENABLED == 'true'", 1)
 	content = []byte(unsupported)
-	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil); err == nil {
 		t.Fatal("non-deterministic job if expression accepted")
 	}
 }
@@ -676,7 +683,7 @@ func TestPortableWorkflowExecutionBindingRealCloudflarePR19Workflow(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, err := derivePortableWorkflowExecutionBinding(content, "bd69eeb192f7d16d54a9f9402a33dbbc74c6f8fd", "verify", "npm ci")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, "bd69eeb192f7d16d54a9f9402a33dbbc74c6f8fd", "verify", "npm ci", nil, nil)
 	if err != nil {
 		t.Fatalf("real Cloudflare PR19 verify workflow rejected: %v", err)
 	}
@@ -943,7 +950,7 @@ func TestPortableWorkflowExecutionBindingDerivesExactUVToolchainVersion(t *testi
           enable-cache: false
       - run: uv run --locked pytest
 `)
-	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "uv run --locked pytest")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "uv run --locked pytest", nil, nil)
 	if err != nil {
 		t.Fatalf("pinned uv toolchain workflow rejected: %v", err)
 	}
@@ -1018,7 +1025,7 @@ func TestPortableWorkflowExecutionBindingRejectsUnsupportedUVToolchainShapes(t *
 	} {
 		t.Run(name, func(t *testing.T) {
 			content := []byte(fmt.Sprintf(base, step))
-			if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "uv run --locked pytest"); err == nil {
+			if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "uv run --locked pytest", nil, nil); err == nil {
 				t.Fatal("unsupported uv toolchain shape accepted")
 			}
 		})
@@ -1038,7 +1045,7 @@ func TestPortableWorkflowExecutionBindingDerivesPinnedGoToolchainVersion(t *test
           cache: false
       - run: go test ./...
 `)
-	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil)
 	if err != nil {
 		t.Fatalf("pinned go toolchain workflow rejected: %v", err)
 	}
@@ -1066,13 +1073,13 @@ func TestPortableWorkflowExecutionBindingResolvesExactGoModVersionFile(t *testin
 `)
 	goMod := []byte("module example.com/portable\n\ngo 1.23.0\n")
 	calls := 0
-	binding, err := derivePortableWorkflowExecutionBindingWithFileResolver(content, gitBlobSHA1(content), "test", "go test ./...", func(path string) ([]byte, string, error) {
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", func(path string) ([]byte, string, error) {
 		calls++
 		if path != "go.mod" {
 			t.Fatalf("resolver path=%q", path)
 		}
 		return goMod, gitBlobSHA1(goMod), nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("go-version-file workflow rejected: %v", err)
 	}
@@ -1082,7 +1089,7 @@ func TestPortableWorkflowExecutionBindingResolvesExactGoModVersionFile(t *testin
 	if len(binding.ToolchainRequirements) != 1 || binding.ToolchainRequirements[0].Toolchain != "go" || binding.ToolchainRequirements[0].VersionSpec != "1.23.0" {
 		t.Fatalf("requirements=%+v", binding.ToolchainRequirements)
 	}
-	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", nil, nil); err == nil {
 		t.Fatal("go-version-file accepted without immutable file resolution")
 	}
 }
@@ -1113,7 +1120,7 @@ func TestPortableWorkflowGoModVersionFileResolverFailClosed(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := derivePortableWorkflowExecutionBindingWithFileResolver(content, gitBlobSHA1(content), "test", "go test ./...", resolver)
+			_, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", resolver, nil)
 			if !errors.Is(err, ErrWorkflowCommandBindingUnverified) {
 				t.Fatalf("err=%v, want exact immutable resolution failure", err)
 			}
@@ -1135,18 +1142,18 @@ func TestAuditPortableWorkflowJobGoModResolverEvidence(t *testing.T) {
       - run: go test ./...
 `)
 	goMod := []byte("module example.com/portable\n\ngo 1.23.0\n")
-	audit, err := auditPortableWorkflowJobWithFileResolver(content, "test", func(path string) ([]byte, string, error) {
+	audit, err := AuditPortableWorkflowJobWithSecondaryResolver(content, "test", func(path string) ([]byte, string, error) {
 		return goMod, gitBlobSHA1(goMod), nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("exact go.mod audit rejected: %v", err)
 	}
 	if len(audit.ToolchainRequirements) != 1 || audit.ToolchainRequirements[0].Toolchain != "go" || audit.ToolchainRequirements[0].VersionSpec != "1.23.0" {
 		t.Fatalf("audit requirements=%+v", audit.ToolchainRequirements)
 	}
-	_, err = auditPortableWorkflowJobWithFileResolver(content, "test", func(path string) ([]byte, string, error) {
+	_, err = AuditPortableWorkflowJobWithSecondaryResolver(content, "test", func(path string) ([]byte, string, error) {
 		return nil, "", errors.New("resolver unavailable")
-	})
+	}, nil)
 	if !errors.Is(err, ErrWorkflowCommandBindingUnverified) {
 		t.Fatalf("resolver error=%v, want unverified evidence", err)
 	}
@@ -1185,9 +1192,9 @@ jobs:
         run: bash scripts/verify.sh --skip-mirror=not-applicable
 `)
 	goMod := []byte("module github.com/GroepOnline/chefgroep-radio\n\ngo 1.27.4\n")
-	binding, err := derivePortableWorkflowExecutionBindingWithFileResolver(content, gitBlobSHA1(content), "bridge-tests", "bash scripts/verify.sh --skip-mirror=not-applicable", func(path string) ([]byte, string, error) {
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "bridge-tests", "bash scripts/verify.sh --skip-mirror=not-applicable", func(path string) ([]byte, string, error) {
 		return goMod, gitBlobSHA1(goMod), nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("measured radio go.mod workflow rejected: %v", err)
 	}
@@ -1224,7 +1231,7 @@ func TestPortableWorkflowExecutionBindingRejectsUnsupportedGoToolchainShapes(t *
 	} {
 		t.Run(name, func(t *testing.T) {
 			content := []byte(fmt.Sprintf(base, tc.step))
-			if _, err := derivePortableWorkflowExecutionBindingWithFileResolver(content, gitBlobSHA1(content), "test", "go test ./...", tc.resolver); err == nil {
+			if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", tc.resolver, nil); err == nil {
 				t.Fatal("unsupported go toolchain shape accepted")
 			}
 		})
@@ -1252,9 +1259,9 @@ func TestPortableWorkflowGoModVersionFileExactness(t *testing.T) {
       - run: go test ./...
 `)
 			mod := []byte(goMod)
-			if _, err := derivePortableWorkflowExecutionBindingWithFileResolver(content, gitBlobSHA1(content), "test", "go test ./...", func(path string) ([]byte, string, error) {
+			if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "go test ./...", func(path string) ([]byte, string, error) {
 				return mod, gitBlobSHA1(mod), nil
-			}); err == nil {
+			}, nil); err == nil {
 				t.Fatal("non-exact go.mod version evidence accepted")
 			}
 		})
@@ -1274,7 +1281,7 @@ func TestPortableWorkflowExecutionBindingDerivesPinnedRustToolchainComponents(t 
           components: rustfmt, clippy
       - run: cargo test --locked
 `)
-	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "cargo test --locked")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "cargo test --locked", nil, nil)
 	if err != nil {
 		t.Fatalf("pinned rust toolchain workflow rejected: %v", err)
 	}
@@ -1309,7 +1316,7 @@ func TestPortableWorkflowExecutionBindingRejectsUnsupportedRustToolchainShapes(t
 	} {
 		t.Run(name, func(t *testing.T) {
 			content := []byte(fmt.Sprintf(base, step))
-			if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "cargo test --locked"); err == nil {
+			if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "test", "cargo test --locked", nil, nil); err == nil {
 				t.Fatal("unsupported rust toolchain shape accepted")
 			}
 		})

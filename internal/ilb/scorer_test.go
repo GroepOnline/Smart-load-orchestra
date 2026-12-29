@@ -233,13 +233,18 @@ func TestScorePoolDeterministicRepeat(t *testing.T) {
 }
 
 func TestLessRankedTieBreak(t *testing.T) {
-	a := ScoredCandidate{SystemID: "sys_a", ScoreMicro: 100}
-	b := ScoredCandidate{SystemID: "sys_b", ScoreMicro: 100}
-	if !lessRanked(a, b) || lessRanked(b, a) {
+	evaluated := []ScoredCandidate{
+		{SystemID: "sys_a", ScoreMicro: 100},
+		{SystemID: "sys_b", ScoreMicro: 100},
+		{SystemID: "sys_z", ScoreMicro: 200},
+	}
+	ka := rankKey{scoreMicro: evaluated[0].ScoreMicro, index: 0}
+	kb := rankKey{scoreMicro: evaluated[1].ScoreMicro, index: 1}
+	khi := rankKey{scoreMicro: evaluated[2].ScoreMicro, index: 2}
+	if !rankKeyLess(ka, kb, evaluated) || rankKeyLess(kb, ka, evaluated) {
 		t.Fatal("lexicographic tie-break failed")
 	}
-	hi := ScoredCandidate{SystemID: "sys_z", ScoreMicro: 200}
-	if !lessRanked(hi, a) {
+	if !rankKeyLess(khi, ka, evaluated) {
 		t.Fatal("score ordering failed")
 	}
 }
@@ -254,35 +259,36 @@ func TestSubscoreHelpers(t *testing.T) {
 		t.Fatalf("clamp01(-0.5) = %v", v)
 	}
 	// Fit: job is a quarter of the machine in both dims -> saturated.
-	if got := fitScore(sys, testJob(), policy.FitSaturation); got != 1 {
+	job := testJob()
+	if got := fitScoreWithDenominators(&sys, &job, policy.FitSaturation, newFitDenominators(job, policy.FitSaturation)); got != 1 {
 		t.Fatalf("fit = %v, want 1", got)
 	}
 	// Tight fit: req == cap -> ratio 0.5 of saturation.
 	tightJob := testJob()
 	tightJob.Resources = Resources{CPUMillis: 4000, MemoryBytes: 8 << 30}
-	if got := fitScore(sys, tightJob, policy.FitSaturation); got != 0.5 {
+	if got := fitScoreWithDenominators(&sys, &tightJob, policy.FitSaturation, newFitDenominators(tightJob, policy.FitSaturation)); got != 0.5 {
 		t.Fatalf("tight fit = %v, want 0.5", got)
 	}
 	// Disabled saturation -> neutral.
-	if got := fitScore(sys, testJob(), 0); got != 1 {
+	if got := fitScoreWithDenominators(&sys, &job, 0, newFitDenominators(job, 0)); got != 1 {
 		t.Fatalf("disabled fit = %v", got)
 	}
 	// Load: empty system spreads at 1.0; binpack flips to 0.
-	if got := loadScore(sys, PlacementSpread); got != 1 {
+	if got := loadScorePtr(&sys, PlacementSpread); got != 1 {
 		t.Fatalf("spread empty load = %v", got)
 	}
-	if got := loadScore(sys, PlacementBinpack); got != 0 {
+	if got := loadScorePtr(&sys, PlacementBinpack); got != 0 {
 		t.Fatalf("binpack empty load = %v", got)
 	}
 	half := sys
 	half.InFlight = 2
-	if got := loadScore(half, PlacementBinpack); got != 0.5 {
+	if got := loadScorePtr(&half, PlacementBinpack); got != 0.5 {
 		t.Fatalf("binpack half load = %v", got)
 	}
 	unbounded := sys
 	unbounded.MaxConcurrency = 0
 	unbounded.InFlight = 2
-	if got := loadScore(unbounded, PlacementSpread); got != 0 {
+	if got := loadScorePtr(&unbounded, PlacementSpread); got != 0 {
 		t.Fatalf("unbounded load = %v", got)
 	}
 	// Pressure under all limits -> positive headroom.

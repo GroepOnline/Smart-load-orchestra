@@ -60,12 +60,18 @@ func TestDLQListCommand(t *testing.T) {
 		t.Fatalf("unexpected --all page: %+v", page)
 	}
 
-	// Help succeeds without error.
-	if out, _, err := runCLI(t, []string{"dlq", "--help"}, ""); err != nil || !strings.Contains(out, "chef-cli dlq list") {
-		t.Fatalf("dlq --help out=%q err=%v", out, err)
+	// Help succeeds without error, including after leading value flags.
+	for _, args := range [][]string{
+		{"dlq", "--help"},
+		{"dlq", "--endpoint", "https://telemetry.example", "--help"},
+		{"dlq", "--endpoint=https://telemetry.example", "-h"},
+	} {
+		if out, _, err := runCLI(t, args, ""); err != nil || !strings.Contains(out, "chef-cli dlq list") {
+			t.Fatalf("%v out=%q err=%v", args, out, err)
+		}
 	}
-	if _, _, err := runCLI(t, []string{"dlq", "list", "--help"}, ""); err != nil {
-		t.Fatalf("dlq list --help: %v", err)
+	if _, errOut, err := runCLI(t, []string{"dlq", "--endpoint", "https://telemetry.example", "list", "--help"}, ""); err != nil || !strings.Contains(errOut, "--cursor") {
+		t.Fatalf("dlq list --help errOut=%q err=%v", errOut, err)
 	}
 }
 

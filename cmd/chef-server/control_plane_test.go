@@ -317,7 +317,11 @@ func TestMigrateLegacyWorkflowConcurrencyFailsClosedWithoutValkey(t *testing.T) 
 	t.Cleanup(func() { _ = client.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if _, err := migrateLegacyWorkflowConcurrency(ctx, filepath.Join("..", "..", "configs", "control-plane.json"), client.DurabilityPin()); err == nil {
+	cfg, err := loadControlPlaneFile(filepath.Join("..", "..", "configs", "control-plane.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrateLegacyWorkflowConcurrencyWithConfig(ctx, cfg, client.DurabilityPin()); err == nil {
 		t.Fatal("legacy workflow concurrency migration succeeded without Valkey")
 	}
 }
@@ -354,7 +358,7 @@ func TestMigrateLegacyWorkflowConcurrencyInputErrors(t *testing.T) {
 	if _, err := migrateLegacyWorkflowConcurrencyWithConfig(context.Background(), cfg, failingControlSlotPin{}); err == nil {
 		t.Fatal("invalid migration write pin accepted")
 	}
-	if _, err := migrateLegacyWorkflowConcurrency(context.Background(), filepath.Join(t.TempDir(), "missing.json"), nil); err == nil {
+	if _, err := loadControlPlaneFile(filepath.Join(t.TempDir(), "missing.json")); err == nil {
 		t.Fatal("missing migration control-plane config accepted")
 	}
 }
@@ -366,7 +370,7 @@ func TestControlPlaneHandlerMountedAndFailsClosedWithoutToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	handlers, err := buildPlaneHandlers([]string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client.DurabilityPin(), nil)
+	handlers, err := buildPlaneHandlersWithBootstrap(context.Background(), []string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client.DurabilityPin(), nil, controlPlaneBootstrapOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +444,7 @@ func TestControlPlaneHandlerServesCapabilitiesThroughIntrospection(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	handlers, err := buildPlaneHandlers([]string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client.DurabilityPin(), nil)
+	handlers, err := buildPlaneHandlersWithBootstrap(context.Background(), []string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client.DurabilityPin(), nil, controlPlaneBootstrapOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +633,7 @@ func controlPlaneOnlyLocalJWKS(t *testing.T) (*http.ServeMux, ed25519.PrivateKey
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	handlers, err := buildPlaneHandlers([]string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client.DurabilityPin(), nil)
+	handlers, err := buildPlaneHandlersWithBootstrap(context.Background(), []string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client.DurabilityPin(), nil, controlPlaneBootstrapOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -745,8 +749,8 @@ func TestTelemetryPlaneSecretConfigValidation(t *testing.T) {
 	if err := validateControlPlaneFile(badBinding); err == nil {
 		t.Fatal("expected error for empty webhook_secret_binding")
 	}
-	if _, _, err := buildTelemetryPlaneRuntime("../../configs/control-plane.json", nil, nil); err == nil {
-		t.Fatal("expected error for nil Valkey pin in buildTelemetryPlaneRuntime")
+	if _, err := buildTelemetryPlaneRuntimeWithService("../../configs/control-plane.json", nil, nil); err == nil {
+		t.Fatal("expected error for nil Valkey pin in buildTelemetryPlaneRuntimeWithService")
 	}
 }
 
@@ -914,13 +918,14 @@ func TestNodeAndTelemetryPlanesEnforceWAFBodyAndRateLimits(t *testing.T) {
 	if nodeRT.closer != nil {
 		t.Cleanup(func() { _ = nodeRT.closer.Close() })
 	}
-	telemetryHandler, telemetryCloser, err := buildTelemetryPlaneRuntime(tightCfg, failingControlSlotPin{}, nil)
+	telemetryRT, err := buildTelemetryPlaneRuntimeWithService(tightCfg, failingControlSlotPin{}, nil)
 	if err != nil {
-		t.Fatalf("buildTelemetryPlaneRuntime: %v", err)
+		t.Fatalf("buildTelemetryPlaneRuntimeWithService: %v", err)
 	}
-	if telemetryCloser != nil {
-		t.Cleanup(func() { _ = telemetryCloser.Close() })
+	if telemetryRT.closer != nil {
+		t.Cleanup(func() { _ = telemetryRT.closer.Close() })
 	}
+	telemetryHandler := telemetryRT.handler
 
 	assertPlaneWAF := func(t *testing.T, h http.Handler, oversizedMethod, oversizedPath, wsPath string, wantWSStatus int) {
 		t.Helper()
@@ -976,8 +981,8 @@ func TestNodeAndTelemetryPlanesEnforceWAFBodyAndRateLimits(t *testing.T) {
 	if _, err := buildNodePlaneRuntime(badRateCfg, failingControlSlotPin{}, validTestContract(), nil, nil); err == nil {
 		t.Fatal("buildNodePlaneRuntime accepted zero WAF rate_limit_requests")
 	}
-	if _, _, err := buildTelemetryPlaneRuntime(badRateCfg, failingControlSlotPin{}, nil); err == nil {
-		t.Fatal("buildTelemetryPlaneRuntime accepted zero WAF rate_limit_requests")
+	if _, err := buildTelemetryPlaneRuntimeWithService(badRateCfg, failingControlSlotPin{}, nil); err == nil {
+		t.Fatal("buildTelemetryPlaneRuntimeWithService accepted zero WAF rate_limit_requests")
 	}
 }
 
@@ -1017,7 +1022,7 @@ func TestControlAndNodePlanesEnforceSharedDenylistAcrossAllLifecycleEvents(t *te
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	handlers, err := buildPlaneHandlers([]string{"control", "node"}, controlCfgPath, schemaDir, newFakeServerRevocationPin(t), logger, contract)
+	handlers, err := buildPlaneHandlersWithBootstrap(context.Background(), []string{"control", "node"}, controlCfgPath, schemaDir, newFakeServerRevocationPin(t), logger, controlPlaneBootstrapOptions{}, contract)
 	if err != nil {
 		t.Fatalf("buildPlaneHandlers: %v", err)
 	}

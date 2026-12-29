@@ -44,10 +44,6 @@ func (c ArtifactConfig) enabled() bool {
 	return c.Dir != ""
 }
 
-func (c ArtifactConfig) validate() error {
-	return c.validateForMode(false)
-}
-
 func (c ArtifactConfig) hasLimits() bool {
 	return c.MaxFiles > 0 || c.MaxFileBytes > 0 || c.MaxBytes > 0 || c.MaxWalkEntries > 0 || c.UploadTimeout > 0
 }
@@ -204,17 +200,6 @@ func (r *AttemptRunner) finishSupervisedExecution(ctx context.Context, attemptID
 	}
 	result.artifactFailed = artifactOutcome.failAttempt
 	return r.completeCommandResult(ctx, attemptID, fenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
-}
-
-func (r *AttemptRunner) uploadAttemptArtifacts(ctx context.Context, attemptID string, fenceToken int64, artifactDir string, supervisor *attemptLeaseSupervisor) bool {
-	if artifactDir == "" {
-		return false
-	}
-	if supervisor.LeaseLost() {
-		return true
-	}
-	outcome := r.runArtifactUploadPhase(ctx, attemptID, fenceToken, PreparedCommand{ArtifactDir: artifactDir}, supervisor)
-	return outcome.fenced || supervisor.LeaseLost()
 }
 
 func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID string, fenceToken int64, prepared PreparedCommand, supervisor *attemptLeaseSupervisor) artifactUploadOutcome {

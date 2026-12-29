@@ -75,10 +75,6 @@ func validateArtifactOnlyFlags(fs *flag.FlagSet, executes bool) error {
 	return nil
 }
 
-func validateArtifactInput(in artifactCLIInput) error {
-	return validateArtifactInputForMode(in, false)
-}
-
 func (in artifactCLIInput) hasLimits() bool {
 	return in.maxFiles > 0 || in.maxFileBytes > 0 || in.maxBytes > 0 || in.uploadTimeoutMS > 0
 }

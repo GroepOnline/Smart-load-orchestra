@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
@@ -108,7 +110,10 @@ func buildBaselineArtifacts(
 	}
 	baseReport := buildSimulationReport(baseEval.Suite, baseEval.Scenarios, obj)
 	attachReplayReport(&baseReport, baseEval.Replay, obj, cfg.replayWeight)
+	goos, goarch := effectivePlatform(deps)
 	rec := newLedgerRecord(gitSHA, deps.now(), policySource, baseDigest, baseReport, baseBench)
+	rec.GOOS = goos
+	rec.GOARCH = goarch
 	if failures := evaluateGates(cliConfig{}, rec, nil); len(failures) > 0 {
 		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, fmt.Errorf("baseline gate failed:\n- %s", strings.Join(failures, "\n- "))
 	}
@@ -124,24 +129,33 @@ func writeOptimizeHistory(
 	history []ilbopt.IterationResult,
 	benchByDigest map[string][]BenchmarkMetric,
 ) error {
+	goos, goarch := effectivePlatform(deps)
 	for _, item := range history {
 		dig, err := policyDigest(item.Policy)
 		if err != nil {
 			return err
 		}
-		benches, ok := benchByDigest[dig]
-		if !ok {
-			benches, err = deps.runBench(item.Policy, cfg.benchFilter)
-			if err != nil {
-				return err
+		var benches []BenchmarkMetric
+		if item.Decision == ilbopt.DecisionRevert {
+			benches = []BenchmarkMetric{}
+		} else {
+			var ok bool
+			benches, ok = benchByDigest[dig]
+			if !ok {
+				benches, err = deps.runBench(item.Policy, cfg.benchFilter)
+				if err != nil {
+					return err
+				}
+				if len(benches) == 0 {
+					return fmt.Errorf("benchmark execution returned empty results")
+				}
+				benchByDigest[dig] = benches
 			}
-			if len(benches) == 0 {
-				return fmt.Errorf("benchmark execution returned empty results")
-			}
-			benchByDigest[dig] = benches
 		}
 		simRep := buildSimulationReport(item.Suite, item.Scenarios, obj)
 		rec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benches)
+		rec.GOOS = goos
+		rec.GOARCH = goarch
 		rec.Optimization = &OptimizationMeta{
 			Iteration: item.Iteration,
 			Decision:  item.Decision,
@@ -176,6 +190,75 @@ func buildOptimizeConfig(cfg optimizeConfig) (ilbopt.Config, error) {
 	return optCfg, nil
 }
 
+const maxCanonicalSymlinkHops = 40
+
+func joinReversedSuffix(base string, suffix []string) string {
+	parts := make([]string, 0, len(suffix)+1)
+	parts = append(parts, base)
+	for _, s := range slices.Backward(suffix) {
+		parts = append(parts, s)
+	}
+	return filepath.Join(parts...)
+}
+
+func resolveSymlinkStep(abs string) (string, string, bool) {
+	cur := abs
+	var suffix []string
+	for {
+		if eval, err := filepath.EvalSymlinks(cur); err == nil {
+			return joinReversedSuffix(eval, suffix), "", true
+		}
+		if target, err := os.Readlink(cur); err == nil {
+			if !filepath.IsAbs(target) {
+				dir := filepath.Dir(cur)
+				if evalDir, dirErr := filepath.EvalSymlinks(dir); dirErr == nil {
+					dir = evalDir
+				}
+				target = filepath.Join(dir, target)
+			}
+			return "", joinReversedSuffix(filepath.Clean(target), suffix), false
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, "", true
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func canonicalFilePath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = filepath.Clean(p)
+	}
+	for range maxCanonicalSymlinkHops {
+		resolved, next, done := resolveSymlinkStep(abs)
+		if done {
+			return resolved
+		}
+		abs = next
+	}
+	return abs
+}
+
+func sameFilePath(a, b, goos string) bool {
+	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+		return false
+	}
+	canonA := canonicalFilePath(a)
+	canonB := canonicalFilePath(b)
+	if canonA == canonB {
+		return true
+	}
+	if (goos == "windows" || goos == "darwin") && strings.EqualFold(canonA, canonB) {
+		return true
+	}
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
 func buildCandidateVerifier(
 	cfg optimizeConfig,
 	objective ilbopt.ObjectiveConfig,
@@ -184,6 +267,7 @@ func buildCandidateVerifier(
 	candBenchByDigest map[string][]BenchmarkMetric,
 	deps runtimeDeps,
 ) func(ilb.PolicyConfig, ilbsim.SuiteResult, []ilbsim.ScenarioResult) error {
+	goos, goarch := effectivePlatform(deps)
 	return func(pol ilb.PolicyConfig, suite ilbsim.SuiteResult, scenarios []ilbsim.ScenarioResult) error {
 		dig, dErr := policyDigest(pol)
 		if dErr != nil {
@@ -203,6 +287,8 @@ func buildCandidateVerifier(
 		}
 		simRep := buildSimulationReport(suite, scenarios, objective)
 		candRec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benches)
+		candRec.GOOS = goos
+		candRec.GOARCH = goarch
 		if failures := compareRecords(baselineRec, candRec, cfg.thresholds); len(failures) > 0 {
 			return fmt.Errorf("%s", strings.Join(failures, "; "))
 		}
@@ -227,6 +313,10 @@ func maybeSubmitShadowPolicy(submitCfg shadowSubmitConfig, policy ilb.PolicyConf
 }
 
 func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runtimeDeps) error {
+	goos, _ := effectivePlatform(deps)
+	if sameFilePath(cfg.outputPath, cfg.ledgerPath, goos) {
+		return fmt.Errorf("--output and --ledger must not resolve to the same file (%s)", cfg.outputPath)
+	}
 	initial, policySource, err := loadPolicy(cfg.policyPath)
 	if err != nil {
 		return err
@@ -264,13 +354,13 @@ func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runt
 	if err != nil {
 		return err
 	}
-	if err := writeOptimizeHistory(cfg, optCfg.Objective, stdout, gitSHA, policySource, deps, res.History, candBenchByDigest); err != nil {
-		return err
-	}
 	if strings.TrimSpace(cfg.outputPath) != "" {
 		if err := writePolicyJSON(cfg.outputPath, res.Best.Policy); err != nil {
 			return err
 		}
+	}
+	if err := writeOptimizeHistory(cfg, optCfg.Objective, stdout, gitSHA, policySource, deps, res.History, candBenchByDigest); err != nil {
+		return err
 	}
 	if err := maybeSubmitShadowPolicy(cfg.submitShadow, res.Best.Policy, stderr); err != nil {
 		return err

@@ -319,7 +319,10 @@ func TestAttemptRunnerPostStartSetupFailureCompletesAttempt(t *testing.T) {
 	fenceEpoch := runner.fence.Arm(time.Now().Add(time.Hour).UnixMilli())
 	defer runner.fence.Disarm()
 
-	code, err := runner.finishStartedCommandFailure(context.Background(), cancel, cmd, pipes, "att-startfail", 7, fenceEpoch, fmt.Errorf("%w: close writers failed", errCommandOutputCopy))
+	cancel()
+	_ = cmd.Wait()
+	pipes.closeFiles()
+	code, err := runner.completeStartFailure(context.Background(), "att-startfail", 7, fenceEpoch, fmt.Errorf("%w: close writers failed", errCommandOutputCopy), time.Time{})
 	if code != 126 {
 		t.Fatalf("exit code %d; want 126", code)
 	}
@@ -478,7 +481,9 @@ func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pipes.closeFiles()
-	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, pipes, fenceEpoch, nil, time.Time{})
+	supervisor := runner.startLeaseSupervisor(context.Background(), "att-fence", 7, hb, fenceEpoch)
+	res := finalizeSupervisedWait(supervisor, runner.waitForSupervisedCommand(context.Background(), cancel, done, pipes, supervisor, nil, time.Time{}))
+	supervisor.Stop()
 	if !res.cancelledByFence {
 		t.Fatalf("expected cancelledByFence=true, got %+v", res)
 	}

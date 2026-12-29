@@ -34,29 +34,6 @@ func systemActionRequiresIfMatch(action string) bool {
 	return action == "approve" || action == "reject"
 }
 
-func extractSystemAction(args []string) (string, []string, bool) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return "", nil, false
-		}
-		if strings.HasPrefix(arg, "-") {
-			if !strings.Contains(arg, "=") && systemFlagTakesValue(arg) && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		if isSystemSubcommand(arg) {
-			remaining := make([]string, 0, len(args)-1)
-			remaining = append(remaining, args[:i]...)
-			remaining = append(remaining, args[i+1:]...)
-			return arg, remaining, true
-		}
-		return "", nil, false
-	}
-	return "", nil, false
-}
-
 func systemUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli system <systemId> [--endpoint <url>]
@@ -75,7 +52,7 @@ func systemCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		systemUsage(stderr)
 		return fmt.Errorf("system requires a subcommand or system id")
 	}
-	if action, remaining, ok := extractSystemAction(args); ok {
+	if action, remaining, ok := extractCommandAction(args, systemFlagTakesValue, isSystemSubcommand); ok {
 		if action == "list" {
 			return systemListCmd(ctx, remaining, stdout, stderr)
 		}

@@ -971,8 +971,8 @@ func TestValidationAndErrorBranches(t *testing.T) {
 	if _, _, _, err := env.svc.CompleteAttempt(ctx, "missing", "att_x", 1, 1, nil, "c", []byte(`{}`)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("complete missing=%v", err)
 	}
-	if got := outcomeForExit(2); got != redisstore.OutcomeFailed {
-		t.Fatalf("outcome=%v", got)
+	if got, err := normalizeOutcomeClass(2, ""); err != nil || got != domain.OutcomeClassFailed {
+		t.Fatalf("outcome=%v err=%v", got, err)
 	}
 	for in, want := range map[error]error{
 		redisstore.ErrNoAttempt:           ErrNotFound,
