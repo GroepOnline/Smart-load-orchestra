@@ -5,86 +5,34 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "cc3803eb59be4dc3f13345d3fe696062775a803d",
-  "base_tree_sha": "7f12ea2969f261a865cdfb51e917eae2ea6f6bd8",
-  "diff_digest_sha256": "79f43c50a91e89eb9602ea098b1d45afd6cddb6bb9447c4215b8b181f95a08bc",
+  "base_sha": "9188d3b64afc2ded9624d722f0dbfc19e9738537",
+  "base_tree_sha": "94e4429af9e2fe53297e854f59d452d42a9ad6f0",
+  "diff_digest_sha256": "9e74b4f890bb7589011a71d75c6a3cb45145d2b972ffbb466d2182044649c5c5",
   "checks": [
-    "domain-proof",
+    "cross-compile-amd64-arm64",
     "go-build",
     "go-vet",
     "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-cluster",
-    "verify-lint",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "golangci-lint",
+    "revive",
+    "slo-tool-tests",
+    "verify-hygiene"
   ],
   "changed_files": [
     {
-      "path": ".github/actions/install-tooling-linters/action.yml",
+      "path": ".github/workflows/release.yml",
       "status": "M",
-      "sha256": "744a88b7caf242dbd4a5a4c915eaf2007c88b929fb0469c1e910370befdcbf7f"
+      "sha256": "8f1337a013ef8fdc3472cbf91b289a377a22a98811a8a6bc77b42615a97681ef"
     },
     {
-      "path": "GNUmakefile",
+      "path": "Dockerfile.chef-relay",
       "status": "M",
-      "sha256": "a8b283ec087707f4a106d0dee7d114d99f8fa2cbb034dde618018fce035122ae"
+      "sha256": "c79a93f02699bfb1f48d5d7e2dd9d94f0236b255ca1099cab6e3d81a36d545a3"
     },
     {
-      "path": "tools/check-file-budgets/test-baseline.json",
-      "status": "M",
-      "sha256": "15248fdb39bb473139c08e1ec53777319bda5161328eb118b566069b33fb50f0"
-    },
-    {
-      "path": "tools/check-hygiene.sh",
-      "status": "M",
-      "sha256": "3e1ae72476901d3f7ba9f585639c4dfbd83e3ada3d0a15cfe30e5afbe5e2fb6f"
-    },
-    {
-      "path": "tools/check-tooling-hygiene.sh",
-      "status": "M",
-      "sha256": "8fa87c3d1a98cbcb898afc13e7d03f00193a896d06cfa37d3014b293d5b3ecd5"
-    },
-    {
-      "path": "tools/cmd/slo-tool/ci03_cmd.go",
-      "status": "M",
-      "sha256": "0250258ddf8019a1310eb867c4ea4a19e127df0c73af4d3a7bb343c0fe11e50e"
-    },
-    {
-      "path": "tools/cmd/slo-tool/install_tooling_linters_test.go",
+      "path": "tools/cmd/slo-tool/chef_relay_oci_contract_test.go",
       "status": "A",
-      "sha256": "f34dddc5a3e773125a56b1d178684d7d071344784a556cc7d0dc68c4263ac163"
-    },
-    {
-      "path": "tools/cmd/slo-tool/main.go",
-      "status": "M",
-      "sha256": "4a3176103d2ab8409d96f698f938362a3fb716404d239c8f33b575348f619a0e"
-    },
-    {
-      "path": "tools/cmd/slo-tool/main_test.go",
-      "status": "M",
-      "sha256": "c38850b337be855f6ad3d1bb0e1036ba1a54b30070c3ce84eccbf079ae9d6fbd"
-    },
-    {
-      "path": "tools/cmd/slo-tool/release_checks_test.go",
-      "status": "M",
-      "sha256": "b5627b463171b6a20c6d66d642cec7ff0c6a48b5a47c42472cafdc4363154912"
-    },
-    {
-      "path": "tools/ensure-gh.sh",
-      "status": "M",
-      "sha256": "bed15dea2d133473d62c61a0b81bc5dd313c6e87c088e489b4d4dde267d0a7ac"
-    },
-    {
-      "path": "tools/internal/hygiene/curl_hygiene.go",
-      "status": "A",
-      "sha256": "440c0fd4cb4f5e7335670ae5064fd90af358aab800dfa9db6ff9dfb73e793f44"
-    },
-    {
-      "path": "tools/internal/hygiene/curl_hygiene_test.go",
-      "status": "A",
-      "sha256": "00d13ac20e436f8810634b6ada030804fef934d3663c0781b3c71184838ccfad"
+      "sha256": "091cc644d9aa085e4ef1643646e23d789faa3a2c70fd6720b254001063474f54"
     }
   ],
   "proof_artifacts": [
