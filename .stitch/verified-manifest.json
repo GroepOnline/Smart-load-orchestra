@@ -5,60 +5,25 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ab40cae4bc0eaaacfa0637c93ae1ae5fbd6c5b93",
-  "base_tree_sha": "f88b02218ff9b522b331910e6acf9d8aa42742e4",
-  "diff_digest_sha256": "9af5370b47d5741517f46e46e08f5f6d923045680d5812d3f107d8ffadc2ab72",
+  "base_sha": "8a4acac647a5a96266975bd8b6647a323e822e5c",
+  "base_tree_sha": "ddf1060084c7fcb4177c509a72aaaefe84bfeb82",
+  "diff_digest_sha256": "a9ab3f801cbd21681dee7eb37522471189b33153986d08b9545edb18f7eb7fd9",
   "checks": [
     "domain-proof",
     "go-build",
     "go-vet",
     "gofmt",
+    "golangci-lint",
     "govulncheck",
-    "secret-hygiene",
-    "verify-lint",
-    "verify-openapi",
+    "revive",
+    "telemetryapi-race-100x",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/nodeapi/fake_approval_redis_test.go",
+      "path": "internal/telemetryapi/event_hub_test.go",
       "status": "M",
-      "sha256": "06006506542446cbcc5b5843c6e2f5ca69f4bcd3d20dcbf70d06ea002778c3b3"
-    },
-    {
-      "path": "internal/redisstore/approval_fake_test.go",
-      "status": "M",
-      "sha256": "847d6adb52c37ba17964e5f9e618255999cfa6f62da28847fa7c17f4b35db3ec"
-    },
-    {
-      "path": "internal/redisstore/approval_status_indexes.go",
-      "status": "M",
-      "sha256": "614a07a77aed2561bb4b0a37efb3e315d0dd9461e6899bc36f4b5bebafcdf010"
-    },
-    {
-      "path": "internal/redisstore/approval_status_indexes_test.go",
-      "status": "M",
-      "sha256": "c16450b64c49a7d626cf0b2cb4243768c1b5d8e07aab0b3c29e289a3755b376b"
-    },
-    {
-      "path": "internal/redisstore/control_lua.go",
-      "status": "M",
-      "sha256": "b3ce27c64551b7316b6df868b69c8e985f65119b171eb3643f36d5f75fb32a78"
-    },
-    {
-      "path": "internal/redisstore/control_lua_lint_test.go",
-      "status": "M",
-      "sha256": "b89549e73d5b4130e29a16dd3b64f6f71a643347676ba3ee09053ddf8e3fb694"
-    },
-    {
-      "path": "internal/redisstore/lua/control_decision_status_index_backfill_batch.lua",
-      "status": "A",
-      "sha256": "5d00afa9b3918c56a850f3219efc10b2e2f5a03edbcafd60ad10d11e111b634a"
-    },
-    {
-      "path": "internal/redisstore/registration_indexes.go",
-      "status": "M",
-      "sha256": "a1ff1f9357509ebcf60ea0bfe0460255739691c589f368986ad924b94feb191c"
+      "sha256": "fc461112a5d2a3b816f1fd1ae5ac6d10e35499e79b9c7ef848cdf3c47988451d"
     }
   ],
   "proof_artifacts": [
