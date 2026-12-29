@@ -19,13 +19,11 @@ func TestCreateJobBatchAdmissionAtomicAndQuotaEnforced(t *testing.T) {
 	makePayload := func(id, tenantID string, deps []domain.JobDependency) json.RawMessage {
 		t.Helper()
 		raw, err := json.Marshal(domain.Job{
-			Envelope: domain.Envelope{
-				ID:            id,
-				SchemaVersion: domain.SchemaV1,
-				Revision:      1,
-				CreatedAt:     now,
-				UpdatedAt:     now,
-			},
+			ID:             id,
+			SchemaVersion:  domain.SchemaV1,
+			Revision:       1,
+			CreatedAt:      now,
+			UpdatedAt:      now,
 			TenantID:       tenantID,
 			PoolID:         "polp_01J00000000000000000000001",
 			SourceID:       "src_01J00000000000000000000001",

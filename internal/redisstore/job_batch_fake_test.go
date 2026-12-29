@@ -41,7 +41,7 @@ func mirrorControlJobBatchAdmission(f *fakeServer, keys, args []string) (any, *r
 	lineageOffset := depOffset + depCount
 	downPrefix := base + ":dep:down:"
 	lineagePrefix := base + ":dep:lineage:"
-	for j := 0; j < depCount; j++ {
+	for j := range depCount {
 		downKey := keys[depOffset+j]
 		lineageKey := keys[lineageOffset+j]
 		if !strings.HasPrefix(downKey, downPrefix) || len(downKey) <= len(downPrefix) {

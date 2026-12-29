@@ -188,7 +188,7 @@ func parsePortableUploadArtifactPaths(node *yaml.Node) ([]string, error) {
 		return nil, fmt.Errorf("must be an exact non-empty string")
 	}
 	var out []string
-	for _, rawLine := range strings.Split(node.Value, "\n") {
+	for rawLine := range strings.SplitSeq(node.Value, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue

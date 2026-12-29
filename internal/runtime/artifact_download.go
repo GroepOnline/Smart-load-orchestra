@@ -204,7 +204,7 @@ func ensureNoSymlinkEscape(workspaceRoot, dir string) error {
 		return nil
 	}
 	cur := workspaceRoot
-	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+	for seg := range strings.SplitSeq(rel, string(filepath.Separator)) {
 		if seg == "" || seg == "." {
 			continue
 		}

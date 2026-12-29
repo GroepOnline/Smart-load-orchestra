@@ -10,13 +10,11 @@ func TestJobDependencyArtifactInputsValidation(t *testing.T) {
 	now := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	baseJob := func(deps []JobDependency) Job {
 		return Job{
-			Envelope: Envelope{
-				ID:            "job_01J00000000000000000000010",
-				SchemaVersion: SchemaV1,
-				Revision:      1,
-				CreatedAt:     now,
-				UpdatedAt:     now,
-			},
+			ID:             "job_01J00000000000000000000010",
+			SchemaVersion:  SchemaV1,
+			Revision:       1,
+			CreatedAt:      now,
+			UpdatedAt:      now,
 			TenantID:       "tenant-a",
 			PoolID:         "polp_01J00000000000000000000001",
 			SourceID:       "src_01J00000000000000000000001",

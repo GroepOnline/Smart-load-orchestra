@@ -17,7 +17,7 @@ func mirrorControlJobDepsRegister(f *fakeServer, keys, args []string) (any, *rep
 	downPrefix := base + ":dep:down:"
 	lineagePrefix := base + ":dep:lineage:"
 	depCount := (len(keys) - 3) / 2
-	for i := 0; i < depCount; i++ {
+	for i := range depCount {
 		downKey := keys[3+i]
 		lineageKey := keys[3+depCount+i]
 		if !strings.HasPrefix(downKey, downPrefix) || len(downKey) <= len(downPrefix) {
