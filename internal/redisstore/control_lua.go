@@ -122,6 +122,9 @@ var controlApprovalIndexBackfillCompleteLua string
 //go:embed lua/control_approval_active_index_prune.lua
 var controlApprovalActiveIndexPruneLua string
 
+//go:embed lua/control_decision_status_index_backfill_batch.lua
+var controlDecisionStatusIndexBackfillBatchLua string
+
 //go:embed lua/control_pool_index_backfill_entry.lua
 var controlPoolIndexBackfillEntryLua string
 
@@ -277,6 +280,8 @@ var (
 	ControlApprovalIndexBackfillComplete = newScript("control_approval_index_backfill_complete", controlApprovalIndexBackfillCompleteLua)
 	// ControlApprovalActiveIndexPrune atomically prunes stale members from one approval active secondary index unless live entity is still active.
 	ControlApprovalActiveIndexPrune = newScript("control_approval_active_index_prune", controlApprovalActiveIndexPruneLua)
+	// ControlDecisionStatusIndexBackfillBatch atomically reads live decision statuses and updates their same-slot status secondary indexes in one batch.
+	ControlDecisionStatusIndexBackfillBatch = newScript("control_decision_status_index_backfill_batch", composeLua(controlDecisionStatusIndexBackfillBatchLua, luaLibStripSuffix))
 	// ControlPoolIndexBackfillEntry atomically rechecks live pool_id before backfilling one pool secondary index entry.
 	ControlPoolIndexBackfillEntry = newScript("control_pool_index_backfill_entry", composeLua(controlPoolIndexBackfillEntryLua, luaLibStripSuffix))
 	// ControlPoolIndexPrune atomically prunes stale members from one pool secondary index unless live entity still belongs to the pool.
@@ -394,6 +399,7 @@ var ControlScripts = []*Script{
 	ControlApprovalIndexBackfillEntry,
 	ControlApprovalIndexBackfillComplete,
 	ControlApprovalActiveIndexPrune,
+	ControlDecisionStatusIndexBackfillBatch,
 	ControlPoolIndexBackfillEntry,
 	ControlPoolIndexPrune,
 	ControlTenantQuotaCreate,
