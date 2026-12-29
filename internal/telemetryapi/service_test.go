@@ -1159,20 +1159,27 @@ func TestReplayDeadLetterErrorClassificationAndAbort(t *testing.T) {
 	}
 }
 
-func TestReplayDeadLetterAbortsIdempotencyOnAuditFailure(t *testing.T) {
+func TestReplayDeadLetterKeepsIdempotencyKeyOnPostReplayAuditFailure(t *testing.T) {
 	ctx := context.Background()
 	errWriteTimeout := errors.New("valkey write timeout")
 	svc, entities := env(t)
 	svc.deps.Entities = &failOnceCreateEntities{memEntities: entities, err: errWriteTimeout}
-	svc.deps.Replayer = &okReplayer{}
+	replayer := &okReplayer{}
+	svc.deps.Replayer = replayer
 	raw := []byte(`{"event_id":"evt_9"}`)
 	if _, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "audit-retry", raw); !errors.Is(err, errWriteTimeout) {
 		t.Fatalf("first attempt err=%v, want %v", err, errWriteTimeout)
 	}
-	// Retry must not fail with ErrIdempotencyInflight.
-	status, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "audit-retry", raw)
-	if err != nil || status != 202 {
-		t.Fatalf("retry status=%d err=%v, want 202 nil", status, err)
+	if replayer.called != 1 {
+		t.Fatalf("first attempt replay calls=%d, want 1", replayer.called)
+	}
+	// ReplaySubscription already executed; the idempotency key must stay reserved so a retry
+	// does not trigger a duplicate webhook replay.
+	if _, _, err := svc.ReplayDeadLetter(ctx, "sub_1", "evt_9", "audit-retry", raw); !errors.Is(err, redisstore.ErrIdempotencyInflight) {
+		t.Fatalf("retry err=%v, want ErrIdempotencyInflight", err)
+	}
+	if replayer.called != 1 {
+		t.Fatalf("retry re-executed ReplaySubscription: calls=%d, want 1", replayer.called)
 	}
 }
 

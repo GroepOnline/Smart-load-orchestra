@@ -192,12 +192,9 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	if rec.Outcome == redisstore.IdemReplay {
 		return rec.StatusCode, rec.Body, nil
 	}
-	abort := func() {
-		s.abortIdemKey(ctx, scopedKey, reqHash)
-	}
 	result := s.deps.Replayer.ReplaySubscription(ctx, subID, eventID)
 	if result.Err != nil {
-		abort()
+		s.abortIdemKey(ctx, scopedKey, reqHash)
 		return 0, nil, classifyReplayError(result)
 	}
 	now := s.deps.Clock.Now().UTC()
@@ -214,16 +211,13 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	}
 	raw, err := json.Marshal(audit)
 	if err != nil {
-		abort()
 		return 0, nil, err
 	}
 	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
-		abort()
 		return 0, nil, translateError(err)
 	}
 	body, err := json.Marshal(telemetryhttp.Accepted{Id: eventID, State: "accepted"})
 	if err != nil {
-		abort()
 		return 0, nil, err
 	}
 	if err := s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, scopedKey, reqHash, 202, "", body, s.cfg.MutationIdempotencyTTL); err != nil {
