@@ -279,10 +279,6 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract, deny
 	return nodeAuth, nil
 }
 
-func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, contracts ...offlineContract) (planeHandlers, error) {
-	return buildPlaneHandlersWithBootstrap(context.Background(), planes, controlConfig, schemaDir, pin, logger, controlPlaneBootstrapOptions{}, contracts...)
-}
-
 func applyNodePlaneRuntime(handlers *planeHandlers, runtime nodePlaneRuntime) {
 	handlers.node = runtime.handler
 	handlers.nodeService = runtime.service
@@ -344,12 +340,11 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	denylist := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nil)
 	revocationMetrics := auth.NewRevocationMetrics()
 	dpopMetrics := auth.NewDPoPReplayMetrics(planes...)
-	retentionMetrics := observability.NewRetentionMetrics()
 	handlers := planeHandlers{
 		denylist:          denylist,
 		revocationMetrics: revocationMetrics,
 		dpopMetrics:       dpopMetrics,
-		retentionMetrics:  retentionMetrics,
+		retentionMetrics:  observability.NewRetentionMetrics(),
 	}
 	ok := false
 	defer func() {
@@ -368,7 +363,7 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 		if err != nil {
 			return planeHandlers{}, err
 		}
-		if err := validateRetentionAgainstOfflineContract(cfg, contract); err != nil {
+		if err := cfg.Retention.ValidateAgainstAcceptTTL(contract.AcceptTTLMS); err != nil {
 			return planeHandlers{}, err
 		}
 	}

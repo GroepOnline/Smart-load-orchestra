@@ -149,9 +149,7 @@ func newServeMetrics(cfg serverConfig, health *observability.Health) *observabil
 			if cfg.handlers.revocationMetrics != nil {
 				cfg.handlers.revocationMetrics.WritePrometheus(ctx, out)
 			}
-			if cfg.handlers.retentionMetrics != nil {
-				cfg.handlers.retentionMetrics.WritePrometheus(ctx, out)
-			}
+			cfg.handlers.retentionMetrics.WritePrometheus(ctx, out)
 		}
 	}
 	return observability.NewMetrics(metricsConfig)

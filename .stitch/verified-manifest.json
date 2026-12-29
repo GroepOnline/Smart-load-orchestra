@@ -5,54 +5,72 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "f7bca9818b113c83e07a1899f52273bcfb8cb09f",
-  "base_tree_sha": "fd8e81c2477e9d6ebe42d8866041ee8349e29137",
-  "diff_digest_sha256": "0361115eaa45f835eaf53b7d9721351130115216ee27fd8294c74694559e87eb",
+  "base_sha": "e77d7f56d86f837de750f56f8176729e6b5fbddf",
+  "base_tree_sha": "f079526c37cd86c21d09edbd320cc1b650305851",
+  "diff_digest_sha256": "5351f297d0c2561184d4e7af188a4f6c47346ac4c0ba8550305614e7898d158d",
   "checks": [
-    "chef-server",
-    "file-budgets",
-    "go-build",
-    "go-vet",
-    "revive",
-    "telemetryapi-race",
-    "tests",
-    "webhook"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/telemetryapi/dlq.go",
+      "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "5add928a133caf1dbab84ebc62d14d70ec2ba73ebd9dc1991858b0aad8903ae9"
+      "sha256": "b526a035ed709c28360fa3bc9798dbddfd8c99e36642a4bb4af4e6d086709221"
     },
     {
-      "path": "internal/telemetryapi/events_audit.go",
+      "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
-      "sha256": "7908aa2737d2f22e044addc3e4bdc30f17e17b1bb8560879c8163501fc84aa5d"
+      "sha256": "3eabe05d491b294f1100d2800ea29494efea4052cb8271d7858fca9ce958be73"
     },
     {
-      "path": "internal/telemetryapi/http.go",
+      "path": "cmd/chef-server/telemetry_plane_test.go",
       "status": "M",
-      "sha256": "a3f9830c420d1025a2a4ba25df604d643948106159f254632f9317c18aec0244"
+      "sha256": "de4ec503d97e2a5fbe406ea30c7eefbdc9c96a5880ee7dad677b66a987499e33"
     },
     {
-      "path": "internal/telemetryapi/http_test.go",
+      "path": "configs/control-plane.json",
       "status": "M",
-      "sha256": "746edecbe2a3ab949f6c116a87673c9eef686ec25000d4225732da80469fdf40"
+      "sha256": "1d9ce5a5223e9e7536ecc90107aa48564114f81565e13c3cc0ae63191421e87e"
     },
     {
-      "path": "internal/telemetryapi/service.go",
+      "path": "internal/relay/fanout.go",
       "status": "M",
-      "sha256": "5d496a74d4e9626fe59839ed3bbbe08955c152a574b075dd8bfda70e9b6159bf"
+      "sha256": "34653bb805312947439f98dbde880c29915427bc31d4e5e2890c0be8ea085f10"
     },
     {
-      "path": "internal/telemetryapi/service_test.go",
-      "status": "M",
-      "sha256": "aa10ddf548e82997bd9287e4fe400280a5041984f20d15df158a99d5c20fb06d"
+      "path": "internal/relay/fanout_match_test.go",
+      "status": "A",
+      "sha256": "eaf75ee999ab22ade5fb1eeb469ab367a3ca8e85ff4b8d104b12de1991f62b0b"
     },
     {
-      "path": "internal/telemetryapi/tickets.go",
+      "path": "internal/webhook/dlq.go",
       "status": "M",
-      "sha256": "39ef8dc4268b657fc4083ccd12757aa91608eb99a23d99f41ac61d975e4e05f1"
+      "sha256": "0ec04ecad47e89330e35c926cb99d9222f8a94699286c9caaa7b348d7b3b00b7"
+    },
+    {
+      "path": "internal/webhook/dlq_detached_test.go",
+      "status": "A",
+      "sha256": "7a518c5e042ddc29130cb00fb33a5fb1e39d5e5f788549cb0d36341ecf424e34"
+    },
+    {
+      "path": "internal/webhook/ingest.go",
+      "status": "M",
+      "sha256": "e87e21703efaa8400664860c03c35b92e0f8c1197fc46f66308d5303649a7caa"
+    },
+    {
+      "path": "internal/webhook/ingest_test.go",
+      "status": "M",
+      "sha256": "e50c99cc4e931185646d31638934531e500a76122dcab9c676c42a04fea2559c"
+    },
+    {
+      "path": "internal/webhook/retry_backoff.go",
+      "status": "M",
+      "sha256": "babc460822d3a4083a9888da6f514bc840b2546980312fbe73bddb177dd5f3b7"
+    },
+    {
+      "path": "internal/webhook/subscription_dispatcher.go",
+      "status": "M",
+      "sha256": "0035b6367a8517c520b92026b3aa1db734ff684e8c99681f2b95b76f7326c04d"
     }
   ],
   "proof_artifacts": [

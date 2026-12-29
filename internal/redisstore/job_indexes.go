@@ -141,16 +141,6 @@ func jobSecondaryIndexKeysFromPayload(payload json.RawMessage) (jobSecondaryInde
 	return jobSecondaryIndexKeysFromJob(job)
 }
 
-func (s *EntityStore) jobConcurrencyKeyForExisting(ctx context.Context, entKey string) (string, bool, error) {
-	concKey, enabled, _, err := s.jobExistingConcurrencyAndIndexes(ctx, entKey)
-	return concKey, enabled, err
-}
-
-func (s *EntityStore) jobAdmissionScriptKeys(ctx context.Context, id string, payload json.RawMessage, superseded []JobSupersedeMutation) ([]string, bool, error) {
-	keys, enabled, _, _, err := s.jobAdmissionScriptInputs(ctx, id, payload, superseded)
-	return keys, enabled, err
-}
-
 func (s *EntityStore) jobExistingConcurrencyAndIndexes(ctx context.Context, entKey string) (string, bool, jobSecondaryIndexKeys, error) {
 	payload, _, err := s.loadDoc(ctx, entKey)
 	if err != nil {

@@ -18,6 +18,7 @@ import (
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
 )
 
 type systemClock struct{}
@@ -76,6 +77,10 @@ type controlPlaneFile struct {
 	TelemetryRingCapacity                     int                     `json:"telemetry_ring_capacity"`
 	TelemetrySubscriberQueueSize              int                     `json:"telemetry_subscriber_queue_size"`
 	WebhookDeliveryTimeoutMS                  int64                   `json:"webhook_delivery_timeout_ms"`
+	WebhookMaxDeliveryAttempts                int                     `json:"webhook_max_delivery_attempts"`
+	WebhookRetryInitialBackoffMS              int64                   `json:"webhook_retry_initial_backoff_ms"`
+	WebhookRetryMaxBackoffMS                  int64                   `json:"webhook_retry_max_backoff_ms"`
+	WebhookRetryMaxRetryAfterMS               int64                   `json:"webhook_retry_max_retry_after_ms"`
 	SecretMaxBytes                            int64                   `json:"secret_max_bytes"`
 	WebhookSecretBinding                      string                  `json:"webhook_secret_binding"`
 	MaxPageLimit                              int                     `json:"max_page_limit"`
@@ -148,19 +153,7 @@ type controlPlaneFile struct {
 		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
 		MinEstimatedUnits       int64            `json:"min_estimated_units"`
 	} `json:"ilb"`
-	Retention controlRetentionFile `json:"retention"`
-}
-
-type controlRetentionFile struct {
-	SweeperIntervalMS           int64 `json:"sweeper_interval_ms"`
-	SweeperBatchSize            int   `json:"sweeper_batch_size"`
-	EventMaxAgeMS               int64 `json:"event_max_age_ms"`
-	EventMaxEntries             int64 `json:"event_max_entries"`
-	DecisionTraceMaxAgeMS       int64 `json:"decision_trace_max_age_ms"`
-	DecisionTraceMaxEntries     int64 `json:"decision_trace_max_entries"`
-	DecisionTraceMinRetentionMS int64 `json:"decision_trace_min_retention_ms"`
-	WebhookDLQMaxAgeMS          int64 `json:"webhook_dlq_max_age_ms"`
-	WebhookDLQMaxEntries        int64 `json:"webhook_dlq_max_entries"`
+	Retention retention.PolicyConfig `json:"retention"`
 }
 
 func validateControlPlaneFile(cfg controlPlaneFile) error {
@@ -176,7 +169,10 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if err := validateControlPlaneSchedule(cfg); err != nil {
 		return err
 	}
-	if err := validateControlPlaneRetention(cfg); err != nil {
+	if err := cfg.Retention.Validate(); err != nil {
+		return err
+	}
+	if err := validateControlPlaneWebhookRetry(cfg); err != nil {
 		return err
 	}
 	for _, action := range cfg.ApprovalRequiredActions {
@@ -339,14 +335,6 @@ func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg control
 		return report, err
 	}
 	return report, nil
-}
-
-func migrateLegacyWorkflowConcurrency(ctx context.Context, configPath string, pin redisstore.SlotClientProvider) (redisstore.JobConcurrencyMigrationReport, error) {
-	cfg, err := loadControlPlaneFile(configPath)
-	if err != nil {
-		return redisstore.JobConcurrencyMigrationReport{}, err
-	}
-	return migrateLegacyWorkflowConcurrencyWithConfig(ctx, cfg, pin)
 }
 
 func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (*controlPlaneRuntime, error) {

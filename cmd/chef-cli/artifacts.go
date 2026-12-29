@@ -84,35 +84,16 @@ func artifactsFlagTakesValue(flag string) bool {
 	}
 }
 
-func extractArtifactsAction(args []string) (string, []string, bool) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return "", nil, false
-		}
-		if strings.HasPrefix(arg, "-") {
-			if !strings.Contains(arg, "=") && artifactsFlagTakesValue(arg) && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		if arg == "list" || arg == "download" {
-			remaining := make([]string, 0, len(args)-1)
-			remaining = append(remaining, args[:i]...)
-			remaining = append(remaining, args[i+1:]...)
-			return arg, remaining, true
-		}
-		return "", nil, false
-	}
-	return "", nil, false
+func isArtifactsSubcommand(arg string) bool {
+	return arg == "list" || arg == "download"
 }
 
 func artifactsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
-	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
+	if hasCommandHelpArg(args, artifactsFlagTakesValue) {
 		artifactsUsage(stdout)
 		return nil
 	}
-	action, remaining, ok := extractArtifactsAction(args)
+	action, remaining, ok := extractCommandAction(args, artifactsFlagTakesValue, isArtifactsSubcommand)
 	if !ok {
 		artifactsUsage(stderr)
 		return fmt.Errorf("artifacts requires a subcommand (list or download)")

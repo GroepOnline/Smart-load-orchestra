@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
@@ -161,7 +162,14 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, hand
 	startScheduleTickerMaintenance(workers, logger, handlers)
 	startNodeReaperMaintenance(workers, logger, handlers)
 	startSnapshotPushMaintenance(workers, logger, handlers)
-	startRetentionMaintenance(workers, logger, handlers)
+	if s := handlers.retentionSweeper; s != nil && s.Ready(logger) {
+		var migCheck func() error
+		if handlers.controlMigration != nil {
+			migCheck = handlers.controlMigration.incompleteErr
+		}
+		s.Configure(logger, migCheck)
+		runLeasedPeriodicWorker(workers, "retention_maintenance", workerlease.KeyControlRetention, s.Interval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, s.RunPass)
+	}
 	return workers
 }
 
@@ -174,11 +182,7 @@ func initSharedPlaneStores(handlers *planeHandlers, controlConfig string, pin re
 		return err
 	}
 	clock := systemClock{}
-	writePin := redisstore.Pin{
-		Local:    cfg.WaitAOF.Local,
-		Replicas: cfg.WaitAOF.Replicas,
-		Timeout:  time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond,
-	}
+	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
 	leases, err := redisstore.NewExclusiveLeaseStore(pin, clock, writePin)
 	if err != nil {
 		return err
@@ -196,10 +200,7 @@ func initSharedPlaneStores(handlers *planeHandlers, controlConfig string, pin re
 	handlers.snapshotEntityStore = entities
 	handlers.snapshotSeqAllocator = seqAlloc
 	handlers.controlMaxPageLimit = cfg.MaxPageLimit
-	handlers.retentionReaper = entities
-	handlers.retentionSlots = pin
-	handlers.retentionWritePin = writePin
-	handlers.retentionConfig = retentionConfigFromFile(cfg)
+	handlers.retentionSweeper = retention.NewSweeper(entities, pin, writePin, cfg.Retention.WorkerConfig(), handlers.retentionMetrics, clock)
 	return nil
 }
 

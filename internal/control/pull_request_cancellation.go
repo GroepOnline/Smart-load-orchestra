@@ -61,10 +61,6 @@ func controlErrorCode(err error) ErrorCode {
 	return ce.Code
 }
 
-func retryablePullRequestCancellationError(err error) bool {
-	return retryableJobCancellationError(err)
-}
-
 func (s *Service) cancelPullRequestJob(ctx context.Context, initial domain.Job) (bool, error) {
 	_, _, transitioned, err := s.cancelJobWithCAS(ctx, initial, false)
 	if err != nil {
