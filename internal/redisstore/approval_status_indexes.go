@@ -45,7 +45,7 @@ func ApprovalStatusBackfillCompleteKey() string {
 	return "{tenant:ctl-approval}:idx-status-backfill-complete"
 }
 
-func (s *EntityStore) syncDecisionStatusIndex(
+func (s *approvalIndexStore) syncDecisionStatusIndex(
 	ctx context.Context,
 	label string,
 	id string,
@@ -59,7 +59,7 @@ func (s *EntityStore) syncDecisionStatusIndex(
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	c, err := s.pin.Cmdable(ctx, targetKey)
+	c, err := s.store.pin.Cmdable(ctx, targetKey)
 	if err != nil {
 		return err
 	}
@@ -81,8 +81,8 @@ func (s *EntityStore) syncDecisionStatusIndex(
 	return nil
 }
 
-func (s *EntityStore) decisionStatusBackfillCompleted(ctx context.Context, label, key, markerVersion string) (bool, error) {
-	c, err := s.pin.Cmdable(ctx, key)
+func (s *approvalIndexStore) decisionStatusBackfillCompleted(ctx context.Context, label, key, markerVersion string) (bool, error) {
+	c, err := s.store.pin.Cmdable(ctx, key)
 	if err != nil {
 		return false, err
 	}
@@ -111,7 +111,7 @@ func decisionStatusIndexKeys(keyFn func(domain.DecisionStatus) (string, error)) 
 	return keys, nil
 }
 
-func (s *EntityStore) backfillDecisionStatusIndexBatch(
+func (s *approvalIndexStore) backfillDecisionStatusIndexBatch(
 	ctx context.Context,
 	kind domain.EntityKind,
 	label string,
@@ -129,7 +129,7 @@ func (s *EntityStore) backfillDecisionStatusIndexBatch(
 		keys = append(keys, entKey)
 		args = append(args, id)
 	}
-	reply, err := s.pin.Run(ctx, ControlDecisionStatusIndexBackfillBatch, keys, args, s.writePin)
+	reply, err := s.store.pin.Run(ctx, ControlDecisionStatusIndexBackfillBatch, keys, args, s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
@@ -140,7 +140,7 @@ func (s *EntityStore) backfillDecisionStatusIndexBatch(
 	return int(n), nil
 }
 
-func (s *EntityStore) backfillDecisionStatusIndexes(
+func (s *approvalIndexStore) backfillDecisionStatusIndexes(
 	ctx context.Context,
 	kind domain.EntityKind,
 	label string,
@@ -152,7 +152,7 @@ func (s *EntityStore) backfillDecisionStatusIndexes(
 	if scanLimit < 1 {
 		return 0, 0, false, ErrBadInput
 	}
-	completed, err := s.decisionStatusBackfillCompleted(ctx, label, completeKey, markerVersion)
+	completed, err := s.store.decisionStatusBackfillCompleted(ctx, label, completeKey, markerVersion)
 	if err != nil {
 		return 0, 0, false, err
 	}
@@ -169,14 +169,14 @@ func (s *EntityStore) backfillDecisionStatusIndexes(
 	}
 	cursor := ""
 	for {
-		ids, next, scanErr := s.scanLexMembers(ctx, idxKey, cursor, scanLimit)
+		ids, next, scanErr := s.store.scanLexMembers(ctx, idxKey, cursor, scanLimit)
 		if scanErr != nil {
 			return scanned, indexed, false, scanErr
 		}
 		scanned += len(ids)
 		for start := 0; start < len(ids); start += maxJobBatchLoadChunk {
 			end := min(start+maxJobBatchLoadChunk, len(ids))
-			batchIndexed, batchErr := s.backfillDecisionStatusIndexBatch(ctx, kind, label, statusKeys, ids[start:end])
+			batchIndexed, batchErr := s.store.backfillDecisionStatusIndexBatch(ctx, kind, label, statusKeys, ids[start:end])
 			if batchErr != nil {
 				return scanned, indexed, false, batchErr
 			}
@@ -187,7 +187,7 @@ func (s *EntityStore) backfillDecisionStatusIndexes(
 		}
 		cursor = next
 	}
-	c, err := s.pin.Cmdable(ctx, completeKey)
+	c, err := s.store.pin.Cmdable(ctx, completeKey)
 	if err != nil {
 		return scanned, indexed, false, err
 	}
@@ -200,13 +200,13 @@ func (s *EntityStore) backfillDecisionStatusIndexes(
 // SyncApprovalStatusIndex updates the same-slot secondary status indexes for
 // one approval, adding id to status and removing it from the other status
 // indexes in one pipeline round-trip.
-func (s *EntityStore) SyncApprovalStatusIndex(ctx context.Context, id string, status domain.ApprovalStatus) error {
-	return s.syncDecisionStatusIndex(ctx, "approval", id, status, ApprovalStatusIndexKey)
+func (s *approvalIndexStore) SyncApprovalStatusIndex(ctx context.Context, id string, status domain.ApprovalStatus) error {
+	return s.store.syncDecisionStatusIndex(ctx, "approval", id, status, ApprovalStatusIndexKey)
 }
 
 // RemoveApprovalStatusIndex removes one approval ID from every same-slot
 // secondary status index in one pipeline round-trip.
-func (s *EntityStore) RemoveApprovalStatusIndex(ctx context.Context, id string) error {
+func (s *approvalIndexStore) RemoveApprovalStatusIndex(ctx context.Context, id string) error {
 	if err := checkID("approval", id); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -214,7 +214,7 @@ func (s *EntityStore) RemoveApprovalStatusIndex(ctx context.Context, id string) 
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	c, err := s.pin.Cmdable(ctx, firstKey)
+	c, err := s.store.pin.Cmdable(ctx, firstKey)
 	if err != nil {
 		return err
 	}
@@ -234,7 +234,7 @@ func (s *EntityStore) RemoveApprovalStatusIndex(ctx context.Context, id string) 
 
 // ListApprovalStatusIDs returns up to limit approval IDs from the same-slot
 // status secondary index ordered lexicographically after cursor.
-func (s *EntityStore) ListApprovalStatusIDs(ctx context.Context, status domain.ApprovalStatus, cursor string, limit int) ([]string, string, error) {
+func (s *approvalIndexStore) ListApprovalStatusIDs(ctx context.Context, status domain.ApprovalStatus, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -244,12 +244,12 @@ func (s *EntityStore) ListApprovalStatusIDs(ctx context.Context, status domain.A
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.scanLexMembers(ctx, idxKey, cursor, limit)
+	return s.store.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
 // PruneApprovalStatusIDs lazily removes stale approval IDs from one same-slot
 // status secondary index.
-func (s *EntityStore) PruneApprovalStatusIDs(ctx context.Context, status domain.ApprovalStatus, approvalIDs ...string) error {
+func (s *approvalIndexStore) PruneApprovalStatusIDs(ctx context.Context, status domain.ApprovalStatus, approvalIDs ...string) error {
 	if len(approvalIDs) == 0 {
 		return nil
 	}
@@ -257,14 +257,14 @@ func (s *EntityStore) PruneApprovalStatusIDs(ctx context.Context, status domain.
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.pruneIndexMembers(ctx, idxKey, approvalIDs...)
+	return s.store.pruneIndexMembers(ctx, idxKey, approvalIDs...)
 }
 
 // BackfillApprovalStatusIndexes performs a one-time idempotent backfill
 // populating {tenant:ctl-approval}:idx:status:<status> from pre-existing
 // approvals and records a durable completion marker in the same slot.
-func (s *EntityStore) BackfillApprovalStatusIndexes(ctx context.Context, scanLimit int) (ApprovalStatusIndexMigrationReport, error) {
-	scanned, indexed, already, err := s.backfillDecisionStatusIndexes(
+func (s *approvalIndexStore) BackfillApprovalStatusIndexes(ctx context.Context, scanLimit int) (ApprovalStatusIndexMigrationReport, error) {
+	scanned, indexed, already, err := s.store.backfillDecisionStatusIndexes(
 		ctx,
 		domain.KindApproval,
 		"approval",

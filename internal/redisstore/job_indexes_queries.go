@@ -9,7 +9,7 @@ import (
 
 // ListPullRequestJobIDs returns up to limit indexed non-terminal job IDs for
 // one exact (repository_id, pull_number) from {tenant:ctl-job}:idx:pr:<sha256>.
-func (s *EntityStore) ListPullRequestJobIDs(ctx context.Context, repositoryID, pullNumber int64, cursor string, limit int) ([]string, string, error) {
+func (s *jobIndexStore) ListPullRequestJobIDs(ctx context.Context, repositoryID, pullNumber int64, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -19,11 +19,11 @@ func (s *EntityStore) ListPullRequestJobIDs(ctx context.Context, repositoryID, p
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.scanLexMembers(ctx, idxKey, cursor, limit)
+	return s.store.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
 // PrunePullRequestJobIDs lazily removes stale job IDs from {tenant:ctl-job}:idx:pr:<sha256>.
-func (s *EntityStore) PrunePullRequestJobIDs(ctx context.Context, repositoryID, pullNumber int64, jobIDs ...string) error {
+func (s *jobIndexStore) PrunePullRequestJobIDs(ctx context.Context, repositoryID, pullNumber int64, jobIDs ...string) error {
 	if len(jobIDs) == 0 {
 		return nil
 	}
@@ -31,7 +31,7 @@ func (s *EntityStore) PrunePullRequestJobIDs(ctx context.Context, repositoryID, 
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.pruneIndexMembers(ctx, idxKey, jobIDs...)
+	return s.store.pruneIndexMembers(ctx, idxKey, jobIDs...)
 }
 
 func resolveJobDedupeIndexKey(tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool) (string, error) {
@@ -51,7 +51,7 @@ func resolveJobDedupeIndexKey(tenantID, impactIdentitySHA256, idempotencyKey str
 
 // ListJobDedupeIDs returns up to limit queued job IDs matching the dedupe
 // identity from {tenant:ctl-job}:idx:dedupe:<sha256>.
-func (s *EntityStore) ListJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, cursor string, limit int) ([]string, string, error) {
+func (s *jobIndexStore) ListJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -61,11 +61,11 @@ func (s *EntityStore) ListJobDedupeIDs(ctx context.Context, tenantID, impactIden
 	if err != nil {
 		return nil, "", err
 	}
-	return s.scanLexMembers(ctx, idxKey, cursor, limit)
+	return s.store.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
 // PruneJobDedupeIDs lazily removes stale job IDs from {tenant:ctl-job}:idx:dedupe:<sha256>.
-func (s *EntityStore) PruneJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, jobIDs ...string) error {
+func (s *jobIndexStore) PruneJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, jobIDs ...string) error {
 	if len(jobIDs) == 0 {
 		return nil
 	}
@@ -73,7 +73,7 @@ func (s *EntityStore) PruneJobDedupeIDs(ctx context.Context, tenantID, impactIde
 	if err != nil {
 		return err
 	}
-	return s.pruneIndexMembers(ctx, idxKey, jobIDs...)
+	return s.store.pruneIndexMembers(ctx, idxKey, jobIDs...)
 }
 
 func resolveJobFilterIndexKey(idx JobFilterIndex) (string, error) {
@@ -109,7 +109,7 @@ func resolveJobFilterIndexKey(idx JobFilterIndex) (string, error) {
 
 // ListJobFilterIDs returns up to limit job IDs from one same-slot filter secondary
 // index (state, tenant, repository, or pool) ordered lexicographically after cursor.
-func (s *EntityStore) ListJobFilterIDs(ctx context.Context, idx JobFilterIndex, cursor string, limit int) ([]string, string, error) {
+func (s *jobIndexStore) ListJobFilterIDs(ctx context.Context, idx JobFilterIndex, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -119,11 +119,11 @@ func (s *EntityStore) ListJobFilterIDs(ctx context.Context, idx JobFilterIndex, 
 	if err != nil {
 		return nil, "", err
 	}
-	return s.scanLexMembers(ctx, idxKey, cursor, limit)
+	return s.store.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
 // PruneJobFilterIDs lazily removes stale job IDs from one same-slot filter secondary index.
-func (s *EntityStore) PruneJobFilterIDs(ctx context.Context, idx JobFilterIndex, jobIDs ...string) error {
+func (s *jobIndexStore) PruneJobFilterIDs(ctx context.Context, idx JobFilterIndex, jobIDs ...string) error {
 	if len(jobIDs) == 0 {
 		return nil
 	}
@@ -131,7 +131,7 @@ func (s *EntityStore) PruneJobFilterIDs(ctx context.Context, idx JobFilterIndex,
 	if err != nil {
 		return err
 	}
-	return s.pruneIndexMembers(ctx, idxKey, jobIDs...)
+	return s.store.pruneIndexMembers(ctx, idxKey, jobIDs...)
 }
 
 func parseAdmissionCounter(val any) (int64, error) {
@@ -193,13 +193,13 @@ func encodeLuaCJSONString(s string) string {
 
 // LoadTenantJobCounts reads the maintained queued and active job counts for
 // tenantID directly from {tenant:ctl-job}:adm in a single HMGet RPC.
-func (s *EntityStore) LoadTenantJobCounts(ctx context.Context, tenantID string) (queued, active int64, err error) {
+func (s *jobIndexStore) LoadTenantJobCounts(ctx context.Context, tenantID string) (queued, active int64, err error) {
 	if tenantID == "" {
 		return 0, 0, ErrBadInput
 	}
 	tenantKey := encodeLuaCJSONString(tenantID)
 	admKey := JobAdmissionCountersKey()
-	c, err := s.pin.Cmdable(ctx, admKey)
+	c, err := s.store.pin.Cmdable(ctx, admKey)
 	if err != nil {
 		return 0, 0, err
 	}

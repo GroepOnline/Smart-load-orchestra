@@ -14,6 +14,16 @@ type leaseSupervisorState struct {
 	cancelRequested bool
 }
 
+type supervisorLifecycle struct {
+	done     chan struct{}
+	stopOnce sync.Once
+}
+
+type supervisorSignals struct {
+	leaseLostCh       chan struct{}
+	cancelRequestedCh chan struct{}
+}
+
 // attemptLeaseSupervisor maintains a single attempt-scoped renewal, heartbeat,
 // self-fence observation, and log-flush loop across preparation, process
 // startup, and workload execution.
@@ -25,12 +35,8 @@ type attemptLeaseSupervisor struct {
 
 	loopCtx    context.Context
 	loopCancel context.CancelFunc
-	done       chan struct{}
-
-	leaseLostCh       chan struct{}
-	cancelRequestedCh chan struct{}
-
-	stopOnce sync.Once
+	supervisorLifecycle
+	supervisorSignals
 
 	mu    sync.Mutex
 	state leaseSupervisorState

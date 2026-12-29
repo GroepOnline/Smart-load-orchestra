@@ -36,6 +36,11 @@ type ExporterConfig struct {
 	ExportTimeout  time.Duration
 }
 
+type exporterCloseState struct {
+	mu     sync.RWMutex
+	closed bool
+}
+
 // Exporter asynchronously pushes finished spans to an OTLP/HTTP endpoint. A
 // full queue drops spans instead of blocking request handlers.
 type Exporter struct {
@@ -45,9 +50,8 @@ type Exporter struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	worker   sync.WaitGroup
-	mu       sync.RWMutex
-	closed   bool
-	dropped  atomic.Int64
+	exporterCloseState
+	dropped atomic.Int64
 }
 
 type exportSpan struct {

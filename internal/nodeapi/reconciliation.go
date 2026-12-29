@@ -60,21 +60,21 @@ func sameCompletionEvent(a, b domain.Event) bool {
 		sameJSONMap(a.Data, b.Data)
 }
 
-func (s *Service) reconcileTerminalAttempt(ctx context.Context, att Attempt) error {
+func (s *reconciliationService) reconcileTerminalAttempt(ctx context.Context, att Attempt) error {
 	if !terminalAttemptState(att.State) || att.OutcomeClass == nil || att.MeasuredUsage == nil {
 		return fmt.Errorf("nodeapi: terminal attempt %q lacks outcome classification or measured usage", att.ID)
 	}
-	if err := s.reconcileCanonicalAttempt(ctx, att); err != nil {
+	if err := s.svc.reconcileCanonicalAttempt(ctx, att); err != nil {
 		return err
 	}
-	if err := s.reconcileCanonicalJob(ctx, att); err != nil {
+	if err := s.svc.reconcileCanonicalJob(ctx, att); err != nil {
 		return err
 	}
-	return s.emitAttemptCompleted(ctx, att)
+	return s.svc.emitAttemptCompleted(ctx, att)
 }
 
-func (s *Service) reconcileCanonicalAttempt(ctx context.Context, att Attempt) error {
-	raw, revision, err := s.deps.Entities.Load(ctx, domain.KindAttempt, att.ID)
+func (s *reconciliationService) reconcileCanonicalAttempt(ctx context.Context, att Attempt) error {
+	raw, revision, err := s.svc.deps.Entities.Load(ctx, domain.KindAttempt, att.ID)
 	if errors.Is(err, redisstore.ErrNotFound) {
 		return nil
 	}
@@ -95,7 +95,7 @@ func (s *Service) reconcileCanonicalAttempt(ctx context.Context, att Attempt) er
 		return nil
 	}
 	copyTerminalAttemptEvidence(&canonical, att)
-	canonical.UpdatedAt = s.deps.Clock.Now().UTC()
+	canonical.UpdatedAt = s.svc.deps.Clock.Now().UTC()
 	if err := canonical.Validate(); err != nil {
 		return fmt.Errorf("nodeapi: canonical attempt %q reconciliation is invalid: %w", att.ID, err)
 	}
@@ -103,7 +103,7 @@ func (s *Service) reconcileCanonicalAttempt(ctx context.Context, att Attempt) er
 	if err != nil {
 		return err
 	}
-	if _, err := s.deps.Entities.Save(ctx, domain.KindAttempt, updated, revision); err != nil {
+	if _, err := s.svc.deps.Entities.Save(ctx, domain.KindAttempt, updated, revision); err != nil {
 		return fmt.Errorf("nodeapi: save canonical attempt %q: %w", att.ID, err)
 	}
 	return nil
@@ -196,8 +196,8 @@ func reconcileTerminalCanonicalJob(job domain.Job, att Attempt) (bool, error) {
 	return true, nil
 }
 
-func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error {
-	raw, revision, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+func (s *reconciliationService) reconcileCanonicalJob(ctx context.Context, att Attempt) error {
+	raw, revision, err := s.svc.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
 	if errors.Is(err, redisstore.ErrNotFound) {
 		return nil
 	}
@@ -210,7 +210,7 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 	}
 	if done, err := reconcileTerminalCanonicalJob(job, att); done || err != nil {
 		if err == nil {
-			s.wakeBufferedSchedulesForJob(ctx, job.ID)
+			s.svc.wakeBufferedSchedulesForJob(ctx, job.ID)
 		}
 		return err
 	}
@@ -223,7 +223,7 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 		return fmt.Errorf("nodeapi: canonical job %q terminal lifecycle reached %q, want %q", job.ID, job.State, expected)
 	}
 	job.Revision = revision + 1
-	job.UpdatedAt = s.deps.Clock.Now().UTC()
+	job.UpdatedAt = s.svc.deps.Clock.Now().UTC()
 	if err := job.Validate(); err != nil {
 		return fmt.Errorf("nodeapi: canonical job %q reconciliation is invalid: %w", job.ID, err)
 	}
@@ -231,14 +231,14 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 	if err != nil {
 		return err
 	}
-	saver, ok := s.deps.Entities.(jobAdmissionSaver)
+	saver, ok := s.svc.deps.Entities.(jobAdmissionSaver)
 	if !ok {
 		return fmt.Errorf("nodeapi: entity store does not support atomic job admission reconciliation")
 	}
 	if _, err := saver.SaveJobAdmission(ctx, updated, revision, job.TenantID, oldAdmissionClass, nodeJobAdmissionClass(expected)); err != nil {
 		return fmt.Errorf("nodeapi: save canonical job %q: %w", job.ID, err)
 	}
-	s.wakeBufferedSchedulesForJob(ctx, job.ID)
+	s.svc.wakeBufferedSchedulesForJob(ctx, job.ID)
 	return nil
 }
 
@@ -250,13 +250,13 @@ type scheduleBufferedWaitWaker interface {
 	WakeSchedulesForJob(ctx context.Context, jobID string) (int, error)
 }
 
-func (s *Service) wakeBufferedSchedulesForJob(ctx context.Context, jobID string) {
-	waker, ok := s.deps.Entities.(scheduleBufferedWaitWaker)
+func (s *reconciliationService) wakeBufferedSchedulesForJob(ctx context.Context, jobID string) {
+	waker, ok := s.svc.deps.Entities.(scheduleBufferedWaitWaker)
 	if !ok {
 		return
 	}
-	if _, err := waker.WakeSchedulesForJob(ctx, jobID); err != nil && s.cfg.Logger != nil {
-		s.cfg.Logger.WarnContext(ctx, "nodeapi: wake buffered schedules deferred", "job_id", jobID, "error", err)
+	if _, err := waker.WakeSchedulesForJob(ctx, jobID); err != nil && s.svc.cfg.Logger != nil {
+		s.svc.cfg.Logger.WarnContext(ctx, "nodeapi: wake buffered schedules deferred", "job_id", jobID, "error", err)
 	}
 }
 
@@ -271,14 +271,14 @@ func nodeJobAdmissionClass(state domain.JobState) string {
 	}
 }
 
-func (s *Service) shardFor(key string) int64 {
+func (s *reconciliationService) shardFor(key string) int64 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(key))
-	return int64(h.Sum32() % uint32(s.cfg.EventShardCount))
+	return int64(h.Sum32() % uint32(s.svc.cfg.EventShardCount))
 }
 
-func (s *Service) emitAttemptCompleted(ctx context.Context, att Attempt) error {
-	now := s.deps.Clock.Now().UTC()
+func (s *reconciliationService) emitAttemptCompleted(ctx context.Context, att Attempt) error {
+	now := s.svc.deps.Clock.Now().UTC()
 	id := domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", att.ID)
 	data := map[string]any{
 		"attempt_id":     att.ID,
@@ -304,7 +304,7 @@ func (s *Service) emitAttemptCompleted(ctx context.Context, att Attempt) error {
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		Type:          "attempt.completed",
-		Shard:         s.shardFor(att.ID),
+		Shard:         s.svc.shardFor(att.ID),
 		FromSystemID:  &att.SystemID,
 		ToSystemID:    nil,
 		Data:          data,
@@ -316,11 +316,11 @@ func (s *Service) emitAttemptCompleted(ctx context.Context, att Attempt) error {
 	if err != nil {
 		return err
 	}
-	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil {
+	if err := s.svc.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil {
 		if !errors.Is(err, redisstore.ErrAlreadyExists) {
 			return fmt.Errorf("nodeapi: persist completion event for attempt %q: %w", att.ID, err)
 		}
-		existingRaw, _, loadErr := s.deps.Entities.Load(ctx, domain.KindEvent, event.ID)
+		existingRaw, _, loadErr := s.svc.deps.Entities.Load(ctx, domain.KindEvent, event.ID)
 		if loadErr != nil {
 			return fmt.Errorf("nodeapi: load existing completion event for attempt %q: %w", att.ID, loadErr)
 		}
@@ -333,7 +333,7 @@ func (s *Service) emitAttemptCompleted(ctx context.Context, att Attempt) error {
 		}
 		event = existing
 	}
-	if err := s.deps.Outbox.Append(ctx, event); err != nil {
+	if err := s.svc.deps.Outbox.Append(ctx, event); err != nil {
 		return fmt.Errorf("nodeapi: append completion event for attempt %q: %w", att.ID, err)
 	}
 	return nil

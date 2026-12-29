@@ -12,7 +12,7 @@ import (
 )
 
 // GetIdentity returns the caller's verified subject and scopes.
-func (*Service) GetIdentity(_ context.Context, principal *auth.Principal) (IdentityInfo, error) {
+func (*configPolicyService) GetIdentity(_ context.Context, principal *auth.Principal) (IdentityInfo, error) {
 	if principal == nil || principal.Subject == "" {
 		return IdentityInfo{}, unauthorized("missing verified principal")
 	}
@@ -22,14 +22,14 @@ func (*Service) GetIdentity(_ context.Context, principal *auth.Principal) (Ident
 }
 
 // GetCapabilities reports schema count and active planes.
-func (s *Service) GetCapabilities(_ context.Context) CapabilitiesInfo {
-	planes := make([]string, len(s.cfg.Planes))
-	copy(planes, s.cfg.Planes)
-	return CapabilitiesInfo{SchemaCount: s.cfg.SchemaCount, Planes: planes}
+func (s *configPolicyService) GetCapabilities(_ context.Context) CapabilitiesInfo {
+	planes := make([]string, len(s.svc.cfg.Planes))
+	copy(planes, s.svc.cfg.Planes)
+	return CapabilitiesInfo{SchemaCount: s.svc.cfg.SchemaCount, Planes: planes}
 }
 
-func (s *Service) loadActivePolicy(ctx context.Context) (domain.PlatformPolicy, int64, error) {
-	raws, _, err := s.deps.Entities.Scan(ctx, domain.KindPlatformPolicy, "", 1)
+func (s *configPolicyService) loadActivePolicy(ctx context.Context) (domain.PlatformPolicy, int64, error) {
+	raws, _, err := s.svc.deps.Entities.Scan(ctx, domain.KindPlatformPolicy, "", 1)
 	if err != nil {
 		return domain.PlatformPolicy{}, 0, translateError(err)
 	}
@@ -44,19 +44,19 @@ func (s *Service) loadActivePolicy(ctx context.Context) (domain.PlatformPolicy, 
 }
 
 // GetPlatformPolicy returns the singleton PlatformPolicy and its revision.
-func (s *Service) GetPlatformPolicy(ctx context.Context) (domain.PlatformPolicy, int64, error) {
-	return s.loadActivePolicy(ctx)
+func (s *configPolicyService) GetPlatformPolicy(ctx context.Context) (domain.PlatformPolicy, int64, error) {
+	return s.svc.loadActivePolicy(ctx)
 }
 
 // PutPlatformPolicy updates the singleton PlatformPolicy with If-Match CAS and
 // supports ?dry_run=true without Valkey mutations.
-func (s *Service) PutPlatformPolicy(ctx context.Context, opts MutateOptions, policy domain.PlatformPolicy) (domain.PlatformPolicy, int64, error) {
+func (s *configPolicyService) PutPlatformPolicy(ctx context.Context, opts MutateOptions, policy domain.PlatformPolicy) (domain.PlatformPolicy, int64, error) {
 	var zero domain.PlatformPolicy
 	pre, err := parsePrecondition(opts.Precondition, false)
 	if err != nil {
 		return zero, 0, err
 	}
-	cur, curRev, err := s.loadActivePolicy(ctx)
+	cur, curRev, err := s.svc.loadActivePolicy(ctx)
 	if err != nil {
 		return zero, 0, err
 	}
@@ -70,23 +70,23 @@ func (s *Service) PutPlatformPolicy(ctx context.Context, opts MutateOptions, pol
 	policy.SchemaVersion = domain.SchemaV1
 	policy.Revision = curRev + 1
 	policy.CreatedAt = cur.CreatedAt
-	policy.UpdatedAt = s.nowUTC()
+	policy.UpdatedAt = s.svc.nowUTC()
 
 	raw, err := json.Marshal(policy)
 	if err != nil {
 		return zero, 0, err
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindPlatformPolicy, raw, policy.Validate); err != nil {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindPlatformPolicy, raw, policy.Validate); err != nil {
 		return zero, 0, err
 	}
 	if opts.DryRun {
 		return policy, curRev + 1, nil
 	}
-	newRev, err := s.deps.Entities.Save(ctx, domain.KindPlatformPolicy, raw, pre.revision)
+	newRev, err := s.svc.deps.Entities.Save(ctx, domain.KindPlatformPolicy, raw, pre.revision)
 	if err != nil {
 		return zero, 0, translateError(err)
 	}
-	if err := s.emitEvent(ctx, "platform_policy.updated", policy.ID, nil, nil, map[string]any{
+	if err := s.svc.emitEvent(ctx, "platform_policy.updated", policy.ID, nil, nil, map[string]any{
 		"id":            policy.ID,
 		"revision":      newRev,
 		"dispatch_mode": policy.DispatchMode,
@@ -98,11 +98,11 @@ func (s *Service) PutPlatformPolicy(ctx context.Context, opts MutateOptions, pol
 }
 
 // GetSchema returns the stored JSON Schema document and revision for kind.
-func (s *Service) GetSchema(ctx context.Context, kind domain.EntityKind) (json.RawMessage, int64, error) {
+func (s *configPolicyService) GetSchema(ctx context.Context, kind domain.EntityKind) (json.RawMessage, int64, error) {
 	if !kind.Valid() {
 		return nil, 0, badRequest(fmt.Sprintf("unknown schema kind %q", kind), domain.ErrUnknownEntityKind)
 	}
-	doc, rev, err := s.deps.Aux.LoadSchema(ctx, kind)
+	doc, rev, err := s.svc.deps.Aux.LoadSchema(ctx, kind)
 	if err != nil {
 		return nil, 0, translateError(err)
 	}
@@ -110,7 +110,7 @@ func (s *Service) GetSchema(ctx context.Context, kind domain.EntityKind) (json.R
 }
 
 // PutSchema creates (If-None-Match: *) or updates (If-Match: "rev-<n>") a schema.
-func (s *Service) PutSchema(ctx context.Context, kind domain.EntityKind, opts MutateOptions, doc json.RawMessage) (SchemaResult, error) {
+func (s *configPolicyService) PutSchema(ctx context.Context, kind domain.EntityKind, opts MutateOptions, doc json.RawMessage) (SchemaResult, error) {
 	var zero SchemaResult
 	if !kind.Valid() {
 		return zero, badRequest(fmt.Sprintf("unknown schema kind %q", kind), domain.ErrUnknownEntityKind)
@@ -124,13 +124,13 @@ func (s *Service) PutSchema(ctx context.Context, kind domain.EntityKind, opts Mu
 		return zero, unprocessable(ErrCodeUnprocessable, "schema body must be a valid JSON object", err)
 	}
 	if pre.mode == modeIfNoneMatch {
-		return s.createSchema(ctx, kind, opts.DryRun, doc)
+		return s.svc.createSchema(ctx, kind, opts.DryRun, doc)
 	}
-	return s.updateSchema(ctx, kind, pre.revision, opts.DryRun, doc)
+	return s.svc.updateSchema(ctx, kind, pre.revision, opts.DryRun, doc)
 }
 
-func (s *Service) createSchema(ctx context.Context, kind domain.EntityKind, dryRun bool, doc json.RawMessage) (SchemaResult, error) {
-	_, _, err := s.deps.Aux.LoadSchema(ctx, kind)
+func (s *configPolicyService) createSchema(ctx context.Context, kind domain.EntityKind, dryRun bool, doc json.RawMessage) (SchemaResult, error) {
+	_, _, err := s.svc.deps.Aux.LoadSchema(ctx, kind)
 	if err == nil {
 		return SchemaResult{}, preconditionFailed(fmt.Sprintf("schema %q already exists", kind), redisstore.ErrAlreadyExists)
 	}
@@ -140,17 +140,17 @@ func (s *Service) createSchema(ctx context.Context, kind domain.EntityKind, dryR
 	if dryRun {
 		return SchemaResult{Document: doc, Revision: 1, Created: true}, nil
 	}
-	if err := s.deps.Aux.CreateSchema(ctx, kind, doc); err != nil {
+	if err := s.svc.deps.Aux.CreateSchema(ctx, kind, doc); err != nil {
 		return SchemaResult{}, translateError(err)
 	}
-	if err := s.emitEvent(ctx, "schema.created", string(kind), nil, nil, map[string]any{"kind": string(kind), "revision": int64(1)}); err != nil {
+	if err := s.svc.emitEvent(ctx, "schema.created", string(kind), nil, nil, map[string]any{"kind": string(kind), "revision": int64(1)}); err != nil {
 		return SchemaResult{}, err
 	}
 	return SchemaResult{Document: doc, Revision: 1, Created: true}, nil
 }
 
-func (s *Service) updateSchema(ctx context.Context, kind domain.EntityKind, expectedRev int64, dryRun bool, doc json.RawMessage) (SchemaResult, error) {
-	_, curRev, err := s.deps.Aux.LoadSchema(ctx, kind)
+func (s *configPolicyService) updateSchema(ctx context.Context, kind domain.EntityKind, expectedRev int64, dryRun bool, doc json.RawMessage) (SchemaResult, error) {
+	_, curRev, err := s.svc.deps.Aux.LoadSchema(ctx, kind)
 	if err != nil {
 		return SchemaResult{}, translateError(err)
 	}
@@ -160,18 +160,18 @@ func (s *Service) updateSchema(ctx context.Context, kind domain.EntityKind, expe
 	if dryRun {
 		return SchemaResult{Document: doc, Revision: curRev + 1, Created: false}, nil
 	}
-	newRev, err := s.deps.Aux.SaveSchema(ctx, kind, doc, expectedRev)
+	newRev, err := s.svc.deps.Aux.SaveSchema(ctx, kind, doc, expectedRev)
 	if err != nil {
 		return SchemaResult{}, translateError(err)
 	}
-	if err := s.emitEvent(ctx, "schema.updated", string(kind), nil, nil, map[string]any{"kind": string(kind), "revision": newRev}); err != nil {
+	if err := s.svc.emitEvent(ctx, "schema.updated", string(kind), nil, nil, map[string]any{"kind": string(kind), "revision": newRev}); err != nil {
 		return SchemaResult{}, err
 	}
 	return SchemaResult{Document: doc, Revision: newRev, Created: false}, nil
 }
 
 // DeleteSchema deletes a stored schema with If-Match CAS.
-func (s *Service) DeleteSchema(ctx context.Context, kind domain.EntityKind, opts MutateOptions) error {
+func (s *configPolicyService) DeleteSchema(ctx context.Context, kind domain.EntityKind, opts MutateOptions) error {
 	if !kind.Valid() {
 		return badRequest(fmt.Sprintf("unknown schema kind %q", kind), domain.ErrUnknownEntityKind)
 	}
@@ -179,7 +179,7 @@ func (s *Service) DeleteSchema(ctx context.Context, kind domain.EntityKind, opts
 	if err != nil {
 		return err
 	}
-	_, curRev, err := s.deps.Aux.LoadSchema(ctx, kind)
+	_, curRev, err := s.svc.deps.Aux.LoadSchema(ctx, kind)
 	if err != nil {
 		return translateError(err)
 	}
@@ -189,27 +189,27 @@ func (s *Service) DeleteSchema(ctx context.Context, kind domain.EntityKind, opts
 	if opts.DryRun {
 		return nil
 	}
-	if err := s.deps.Aux.RemoveSchema(ctx, kind, pre.revision); err != nil {
+	if err := s.svc.deps.Aux.RemoveSchema(ctx, kind, pre.revision); err != nil {
 		return translateError(err)
 	}
-	return s.emitEvent(ctx, "schema.deleted", string(kind), nil, nil, map[string]any{"kind": string(kind)})
+	return s.svc.emitEvent(ctx, "schema.deleted", string(kind), nil, nil, map[string]any{"kind": string(kind)})
 }
 
 // GetAdapterType returns a registered AdapterType by ID (adt_...) or AdapterName.
-func (s *Service) GetAdapterType(ctx context.Context, idOrName string) (domain.AdapterType, int64, error) {
+func (s *configPolicyService) GetAdapterType(ctx context.Context, idOrName string) (domain.AdapterType, int64, error) {
 	var zero domain.AdapterType
 	if idOrName == "" {
 		return zero, 0, badRequest("adapter type identifier is required", nil)
 	}
 	if err := domain.ValidateEntityID(domain.KindAdapterType, idOrName); err == nil {
-		return getEntity[domain.AdapterType](ctx, s, domain.KindAdapterType, idOrName)
+		return getEntity[domain.AdapterType](ctx, s.svc, domain.KindAdapterType, idOrName)
 	}
 	if !domain.AdapterName(idOrName).Valid() {
 		return zero, 0, notFound(fmt.Sprintf("unknown adapter type %q", idOrName), redisstore.ErrNotFound)
 	}
 	cursor := ""
 	for {
-		page, err := listEntities[domain.AdapterType](ctx, s, domain.KindAdapterType, cursor, s.cfg.MaxPageLimit)
+		page, err := listEntities[domain.AdapterType](ctx, s.svc, domain.KindAdapterType, cursor, s.svc.cfg.MaxPageLimit)
 		if err != nil {
 			return zero, 0, err
 		}

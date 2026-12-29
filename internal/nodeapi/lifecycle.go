@@ -44,8 +44,8 @@ func terminalPoolAttemptState(state string) bool {
 	return state == string(domain.AttemptSucceeded) || state == string(domain.AttemptFailed) || state == string(domain.AttemptCancelled)
 }
 
-func (s *Service) propagateCanonicalJobCancellation(ctx context.Context, att Attempt) error {
-	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+func (s *attemptLifecycleService) propagateCanonicalJobCancellation(ctx context.Context, att Attempt) error {
+	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
 	if errors.Is(err, redisstore.ErrNotFound) {
 		return nil
 	}
@@ -64,13 +64,13 @@ func (s *Service) propagateCanonicalJobCancellation(ctx context.Context, att Att
 		// through the same-slot cancellation marker exposed by lease mutation
 		// responses. Keep this obligation open until terminal runtime evidence
 		// arrives; a lost runner must not be rewritten into fabricated evidence.
-		_, err := s.deps.Store.ActivateAttemptCancellation(ctx, att.PoolID, att.ID, att.JobID, s.cfg.WritePin)
+		_, err := s.svc.deps.Store.ActivateAttemptCancellation(ctx, att.PoolID, att.ID, att.JobID, s.svc.cfg.WritePin)
 		if err != nil {
 			return fmt.Errorf("nodeapi: activate cancellation for pool attempt %q: %w", att.ID, err)
 		}
 		return nil
 	}
-	state, err := s.deps.Store.CancelOfferedAttempt(ctx, att.PoolID, att.SystemID, att.ID, att.JobID, s.cfg.WritePin)
+	state, err := s.svc.deps.Store.CancelOfferedAttempt(ctx, att.PoolID, att.SystemID, att.ID, att.JobID, s.svc.cfg.WritePin)
 	if err != nil {
 		return fmt.Errorf("nodeapi: cancel offered pool attempt %q: %w", att.ID, err)
 	}
@@ -80,18 +80,18 @@ func (s *Service) propagateCanonicalJobCancellation(ctx context.Context, att Att
 	return fmt.Errorf("nodeapi: cancellation lost the claim race for attempt %q now in state %q", att.ID, state)
 }
 
-func (s *Service) reconcileLifecycleAttempt(ctx context.Context, att Attempt) error {
+func (s *attemptLifecycleService) reconcileLifecycleAttempt(ctx context.Context, att Attempt) error {
 	if _, ok := activeAttemptLifecycleRank(att.State); !ok {
 		return fmt.Errorf("nodeapi: attempt %q has unsupported lifecycle state %q", att.ID, att.State)
 	}
-	if err := s.propagateCanonicalJobCancellation(ctx, att); err != nil {
+	if err := s.svc.propagateCanonicalJobCancellation(ctx, att); err != nil {
 		return err
 	}
-	projected, err := s.reconcileCanonicalAttemptLifecycle(ctx, att)
+	projected, err := s.svc.reconcileCanonicalAttemptLifecycle(ctx, att)
 	if err != nil || !projected {
 		return err
 	}
-	return s.reconcileCanonicalJobLifecycle(ctx, att)
+	return s.svc.reconcileCanonicalJobLifecycle(ctx, att)
 }
 
 func validateLifecycleAttemptIdentity(canonical domain.Attempt, att Attempt) error {
@@ -198,10 +198,10 @@ func canonicalAttemptLifecycleMutation(canonical *domain.Attempt, att Attempt) (
 	return changed, nil
 }
 
-func (s *Service) reconcileCanonicalAttemptLifecycle(ctx context.Context, att Attempt) (bool, error) {
-	raw, revision, err := s.deps.Entities.Load(ctx, domain.KindAttempt, att.ID)
+func (s *attemptLifecycleService) reconcileCanonicalAttemptLifecycle(ctx context.Context, att Attempt) (bool, error) {
+	raw, revision, err := s.svc.deps.Entities.Load(ctx, domain.KindAttempt, att.ID)
 	if errors.Is(err, redisstore.ErrNotFound) {
-		_, _, jobErr := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+		_, _, jobErr := s.svc.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
 		if errors.Is(jobErr, redisstore.ErrNotFound) {
 			// Pool-only legacy attempts have no canonical projection to advance.
 			return false, nil
@@ -232,7 +232,7 @@ func (s *Service) reconcileCanonicalAttemptLifecycle(ctx context.Context, att At
 		return true, nil
 	}
 	canonical.Revision = revision + 1
-	canonical.UpdatedAt = s.deps.Clock.Now().UTC()
+	canonical.UpdatedAt = s.svc.deps.Clock.Now().UTC()
 	if err := canonical.Validate(); err != nil {
 		return false, fmt.Errorf("nodeapi: canonical attempt %q lifecycle reconciliation is invalid: %w", att.ID, err)
 	}
@@ -240,7 +240,7 @@ func (s *Service) reconcileCanonicalAttemptLifecycle(ctx context.Context, att At
 	if err != nil {
 		return false, err
 	}
-	if _, err := s.deps.Entities.Save(ctx, domain.KindAttempt, updated, revision); err != nil {
+	if _, err := s.svc.deps.Entities.Save(ctx, domain.KindAttempt, updated, revision); err != nil {
 		return false, fmt.Errorf("nodeapi: save canonical attempt %q lifecycle: %w", att.ID, err)
 	}
 	return true, nil
@@ -288,12 +288,12 @@ func advanceJobLifecycle(job *domain.Job, target domain.JobState) error {
 	return nil
 }
 
-func (s *Service) reconcileCanonicalJobLifecycle(ctx context.Context, att Attempt) error {
+func (s *attemptLifecycleService) reconcileCanonicalJobLifecycle(ctx context.Context, att Attempt) error {
 	target := lifecycleJobTarget(att.State)
 	if target == "" {
 		return fmt.Errorf("nodeapi: attempt %q has unsupported lifecycle state %q", att.ID, att.State)
 	}
-	raw, revision, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+	raw, revision, err := s.svc.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
 	if errors.Is(err, redisstore.ErrNotFound) {
 		return fmt.Errorf("nodeapi: canonical job %q is not yet durable", att.JobID)
 	}
@@ -308,7 +308,7 @@ func (s *Service) reconcileCanonicalJobLifecycle(ctx context.Context, att Attemp
 		// A terminal canonical outcome is newer than a stale active-lifecycle
 		// obligation. Cancellation propagation to the pool projection remains a
 		// separate explicit boundary; never rewind terminal state here.
-		s.wakeBufferedSchedulesForJob(ctx, job.ID)
+		s.svc.wakeBufferedSchedulesForJob(ctx, job.ID)
 		return nil
 	}
 	fromRank, ok := activeJobLifecycleRank(job.State)
@@ -324,7 +324,7 @@ func (s *Service) reconcileCanonicalJobLifecycle(ctx context.Context, att Attemp
 		return fmt.Errorf("nodeapi: replay canonical job %q lifecycle to %q: %w", job.ID, target, err)
 	}
 	job.Revision = revision + 1
-	job.UpdatedAt = s.deps.Clock.Now().UTC()
+	job.UpdatedAt = s.svc.deps.Clock.Now().UTC()
 	if err := job.Validate(); err != nil {
 		return fmt.Errorf("nodeapi: canonical job %q lifecycle reconciliation is invalid: %w", job.ID, err)
 	}
@@ -332,7 +332,7 @@ func (s *Service) reconcileCanonicalJobLifecycle(ctx context.Context, att Attemp
 	if err != nil {
 		return err
 	}
-	saver, ok := s.deps.Entities.(jobAdmissionSaver)
+	saver, ok := s.svc.deps.Entities.(jobAdmissionSaver)
 	if !ok {
 		return fmt.Errorf("nodeapi: entity store does not support atomic job admission reconciliation")
 	}

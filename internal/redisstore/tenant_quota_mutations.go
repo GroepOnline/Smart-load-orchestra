@@ -28,7 +28,7 @@ func optionalTenantQuotaIndexKey(tenantID string) (string, error) {
 // CreateTenantQuota atomically creates a TenantQuota entity, advances its
 // incarnation counter, and adds its ID to both the primary entity index and its
 // same-slot tenant secondary index.
-func (s *EntityStore) CreateTenantQuota(ctx context.Context, payload json.RawMessage, tenantID string) error {
+func (s *tenantQuotaIndexStore) CreateTenantQuota(ctx context.Context, payload json.RawMessage, tenantID string) error {
 	id, err := extractPayloadID(payload)
 	if err != nil {
 		return err
@@ -53,10 +53,10 @@ func (s *EntityStore) CreateTenantQuota(ctx context.Context, payload json.RawMes
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlTenantQuotaCreate,
+	_, err = s.store.pin.Run(ctx, ControlTenantQuotaCreate,
 		[]string{entKey, idxKey, lifeKey, tenantIdxKey},
-		[]any{s.nowMs(), id, string(stamped)},
-		s.writePin)
+		[]any{s.store.nowMs(), id, string(stamped)},
+		s.store.writePin)
 	return translateControl(err)
 }
 
@@ -91,7 +91,7 @@ func tenantQuotaJournalKeys(id string) ([]string, error) {
 // SaveTenantQuotaWithJournal atomically updates a TenantQuota entity under
 // If-Match CAS, updates its same-slot tenant secondary index, and appends its
 // mutation journal.
-func (s *EntityStore) SaveTenantQuotaWithJournal(
+func (s *tenantQuotaIndexStore) SaveTenantQuotaWithJournal(
 	ctx context.Context,
 	payload json.RawMessage,
 	ifMatch int64,
@@ -130,10 +130,10 @@ func (s *EntityStore) SaveTenantQuotaWithJournal(
 		return 0, err
 	}
 	keys := append(baseKeys, prevIdxKey, nextIdxKey)
-	reply, err := s.pin.Run(ctx, ControlTenantQuotaSaveJournal,
+	reply, err := s.store.pin.Run(ctx, ControlTenantQuotaSaveJournal,
 		keys,
-		[]any{s.nowMs(), id, ifMatch, string(stamped), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
-		s.writePin)
+		[]any{s.store.nowMs(), id, ifMatch, string(stamped), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
+		s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
@@ -143,7 +143,7 @@ func (s *EntityStore) SaveTenantQuotaWithJournal(
 // RemoveTenantQuotaWithJournal atomically deletes a TenantQuota entity under
 // If-Match CAS, removes its ID from its same-slot tenant secondary index, and
 // appends its mutation journal.
-func (s *EntityStore) RemoveTenantQuotaWithJournal(
+func (s *tenantQuotaIndexStore) RemoveTenantQuotaWithJournal(
 	ctx context.Context,
 	id string,
 	ifMatch int64,
@@ -167,9 +167,9 @@ func (s *EntityStore) RemoveTenantQuotaWithJournal(
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
 	keys := append(baseKeys, prevIdxKey)
-	_, err = s.pin.Run(ctx, ControlTenantQuotaRemoveJournal,
+	_, err = s.store.pin.Run(ctx, ControlTenantQuotaRemoveJournal,
 		keys,
-		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
-		s.writePin)
+		[]any{id, ifMatch, s.store.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
+		s.store.writePin)
 	return translateControl(err)
 }
