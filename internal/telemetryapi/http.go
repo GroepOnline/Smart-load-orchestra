@@ -135,6 +135,8 @@ func writeProblem(w http.ResponseWriter, err error) {
 		if errors.As(err, &badReq) && badReq.detail != "" {
 			detail = badReq.detail
 		}
+	case errors.Is(err, ErrCursorExpired):
+		status, code, title, detail = http.StatusGone, "ERR_CURSOR_EXPIRED", "Gone", "cursor predates retained event history"
 	case errors.Is(err, ErrNotImplemented):
 		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", "backing service unavailable"
 	}

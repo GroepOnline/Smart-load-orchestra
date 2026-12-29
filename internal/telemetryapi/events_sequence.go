@@ -99,21 +99,41 @@ func collectSequenceEventBatch(
 	return items, watermarkSeq, false, nil
 }
 
-func (s *Service) listEventsBySequence(ctx context.Context, start string, f validatedEventFilter) (page[telemetryhttp.Event], string, error) {
+func (s *Service) resolveSequenceStart(ctx context.Context, start string) (eventSequenceReader, int64, error) {
 	afterSeq, err := parseSequenceCursor(start)
 	if err != nil {
-		return page[telemetryhttp.Event]{}, "", err
+		return nil, 0, err
 	}
 	reader, ok := s.deps.Entities.(eventSequenceReader)
 	if !ok {
-		return page[telemetryhttp.Event]{}, "", ErrNotImplemented
+		return nil, 0, ErrNotImplemented
 	}
 	ready, err := reader.EventArrivalIndexBackfillCompleted(ctx)
 	if err != nil {
-		return page[telemetryhttp.Event]{}, "", translateError(err)
+		return nil, 0, translateError(err)
 	}
 	if !ready {
-		return page[telemetryhttp.Event]{}, "", ErrNotImplemented
+		return nil, 0, ErrNotImplemented
+	}
+	floor, err := s.readEventRetentionFloor(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	if floor.FloorSeq > 0 {
+		if start != "" && afterSeq < floor.FloorSeq {
+			return nil, 0, ErrCursorExpired
+		}
+		if start == "" {
+			afterSeq = floor.FloorSeq
+		}
+	}
+	return reader, afterSeq, nil
+}
+
+func (s *Service) listEventsBySequence(ctx context.Context, start string, f validatedEventFilter) (page[telemetryhttp.Event], string, error) {
+	reader, afterSeq, err := s.resolveSequenceStart(ctx, start)
+	if err != nil {
+		return page[telemetryhttp.Event]{}, "", err
 	}
 
 	batchSize := max(f.limit+1, 32)

@@ -221,6 +221,22 @@ func validateOfflineContract(policy offlineContract) error {
 	return nil
 }
 
+// validateRetentionAgainstOfflineContract ensures KindDecisionTrace records
+// are never pruned while still inside an active accept lease recovery window.
+func validateRetentionAgainstOfflineContract(cfg controlPlaneFile, policy offlineContract) error {
+	if policy.AcceptTTLMS <= 0 {
+		return nil
+	}
+	if cfg.Retention.DecisionTraceMinRetentionMS <= policy.AcceptTTLMS {
+		return fmt.Errorf(
+			"control plane config retention.decision_trace_min_retention_ms (%d) must be > offline contract accept_ttl_ms (%d)",
+			cfg.Retention.DecisionTraceMinRetentionMS,
+			policy.AcceptTTLMS,
+		)
+	}
+	return nil
+}
+
 // snapshotPushConfig holds the opt-in, disabled-by-default configuration for
 // pushing signed Orchestra fleet snapshots to ChefStatus.
 type snapshotPushConfig struct {

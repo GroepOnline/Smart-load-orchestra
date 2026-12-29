@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -74,14 +75,19 @@ func formatDeadLetterIndexMember(firstFailedAt time.Time, id string) string {
 }
 
 type redisDeadLetterQueue struct {
-	slots    redisstore.SlotClientProvider
-	key      string
-	idxKey   string
-	readyKey string
-	writePin redisstore.Pin
+	slots     redisstore.SlotClientProvider
+	subID     string
+	key       string
+	idxKey    string
+	readyKey  string
+	writePin  redisstore.Pin
+	retention DLQRetentionConfig
+	now       func() time.Time
+	logger    *slog.Logger
+	onEvict   func(subID string, evicted int64)
 }
 
-func newRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, writePin redisstore.Pin) (*redisDeadLetterQueue, error) {
+func newRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, writePin redisstore.Pin, opts ...DeadLetterQueueOption) (*redisDeadLetterQueue, error) {
 	if slots == nil {
 		return nil, fmt.Errorf("webhook: nil slot client provider")
 	}
@@ -103,15 +109,32 @@ func newRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, 
 	if err != nil {
 		return nil, err
 	}
-	return &redisDeadLetterQueue{slots: slots, key: key, idxKey: idxKey, readyKey: readyKey, writePin: writePin}, nil
+	q := &redisDeadLetterQueue{
+		slots:    slots,
+		subID:    subID,
+		key:      key,
+		idxKey:   idxKey,
+		readyKey: readyKey,
+		writePin: writePin,
+		now:      time.Now,
+	}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		if err := opt(q); err != nil {
+			return nil, err
+		}
+	}
+	return q, nil
 }
 
 // NewRedisDeadLetterQueue stores dead letters as JSON fields in one Valkey
 // hash keyed by "{dlq:<subId>}" and maintains a same-slot lexicographic ZSET
 // index at "{dlq:<subId>}:idx". Hash-tagging per subscription isolates DLQ
 // entries across subscriptions and matches the Valkey ACL contract.
-func NewRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, writePin redisstore.Pin) (DeadLetterQueue, error) {
-	return newRedisDeadLetterQueue(slots, subID, writePin)
+func NewRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, writePin redisstore.Pin, opts ...DeadLetterQueueOption) (DeadLetterQueue, error) {
+	return newRedisDeadLetterQueue(slots, subID, writePin, opts...)
 }
 
 // DeadLetterDepth returns the current number of dead-lettered entries stored
@@ -142,8 +165,32 @@ func (q *redisDeadLetterQueue) Put(ctx context.Context, d DeadLetter) error {
 		return err
 	}
 	member := formatDeadLetterIndexMember(d.FirstFailedAt, d.ID)
-	_, err = q.slots.Run(ctx, redisstore.ControlWebhookDLQPut, []string{q.key, q.idxKey, q.readyKey}, []any{d.ID, string(raw), member}, q.writePin)
-	return err
+	args := []any{d.ID, string(raw), member}
+	if q.retention.enabled() {
+		now := time.Now().UTC()
+		if q.now != nil {
+			now = q.now().UTC()
+		}
+		args = append(args, q.retention.MaxEntries, q.retention.cutoffTimestamp(now))
+	}
+	reply, err := q.slots.Run(ctx, redisstore.ControlWebhookDLQPut, []string{q.key, q.idxKey, q.readyKey}, args, q.writePin)
+	if err != nil {
+		return err
+	}
+	if evicted := parseDLQPutEvicted(reply); evicted > 0 {
+		if q.onEvict != nil {
+			q.onEvict(q.subID, evicted)
+		}
+		if q.logger != nil {
+			q.logger.Info("webhook dead-letter entries evicted",
+				"subscription_id", q.subID,
+				"evicted", evicted,
+				"max_entries", q.retention.MaxEntries,
+				"max_age_ms", q.retention.MaxAge.Milliseconds(),
+			)
+		}
+	}
+	return nil
 }
 
 func (q *redisDeadLetterQueue) Get(ctx context.Context, id string) (DeadLetter, error) {

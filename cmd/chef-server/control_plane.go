@@ -148,6 +148,19 @@ type controlPlaneFile struct {
 		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
 		MinEstimatedUnits       int64            `json:"min_estimated_units"`
 	} `json:"ilb"`
+	Retention controlRetentionFile `json:"retention"`
+}
+
+type controlRetentionFile struct {
+	SweeperIntervalMS           int64 `json:"sweeper_interval_ms"`
+	SweeperBatchSize            int   `json:"sweeper_batch_size"`
+	EventMaxAgeMS               int64 `json:"event_max_age_ms"`
+	EventMaxEntries             int64 `json:"event_max_entries"`
+	DecisionTraceMaxAgeMS       int64 `json:"decision_trace_max_age_ms"`
+	DecisionTraceMaxEntries     int64 `json:"decision_trace_max_entries"`
+	DecisionTraceMinRetentionMS int64 `json:"decision_trace_min_retention_ms"`
+	WebhookDLQMaxAgeMS          int64 `json:"webhook_dlq_max_age_ms"`
+	WebhookDLQMaxEntries        int64 `json:"webhook_dlq_max_entries"`
 }
 
 func validateControlPlaneFile(cfg controlPlaneFile) error {
@@ -161,6 +174,9 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 		return err
 	}
 	if err := validateControlPlaneSchedule(cfg); err != nil {
+		return err
+	}
+	if err := validateControlPlaneRetention(cfg); err != nil {
 		return err
 	}
 	for _, action := range cfg.ApprovalRequiredActions {

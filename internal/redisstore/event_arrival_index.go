@@ -208,6 +208,63 @@ func (s *EntityStore) BackfillEventArrivalIndex(ctx context.Context, scanLimit i
 	return report, nil
 }
 
+// EventRetentionFloor describes the durable retention watermark recorded in
+// "{tenant:ctl-event}:arrival:meta" whenever the retention sweeper prunes events.
+type EventRetentionFloor struct {
+	FloorSeq  int64
+	FloorID   string
+	UpdatedMs int64
+}
+
+// EventRetentionFloor returns the durable event retention watermark recorded
+// in "{tenant:ctl-event}:arrival:meta", or the zero value when no events have
+// been pruned yet.
+func (s *EntityStore) EventRetentionFloor(ctx context.Context) (EventRetentionFloor, error) {
+	key := EventArrivalMetaKey()
+	c, err := s.pin.Cmdable(ctx, key)
+	if err != nil {
+		return EventRetentionFloor{}, err
+	}
+	vals, err := c.HMGet(ctx, key, "retention_floor_seq", "retention_floor_id", "retention_updated_ms").Result()
+	if err != nil {
+		return EventRetentionFloor{}, fmt.Errorf("redisstore: read event retention floor: %w", err)
+	}
+	if len(vals) != 3 {
+		return EventRetentionFloor{}, fmt.Errorf("%w: unexpected event retention floor reply length %d", ErrBadInput, len(vals))
+	}
+	var out EventRetentionFloor
+	if vals[0] != nil {
+		raw, ok := vals[0].(string)
+		if !ok {
+			return EventRetentionFloor{}, fmt.Errorf("%w: malformed event retention floor seq", ErrBadInput)
+		}
+		seq, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || seq < 0 {
+			return EventRetentionFloor{}, fmt.Errorf("%w: malformed event retention floor seq %q", ErrBadInput, raw)
+		}
+		out.FloorSeq = seq
+	}
+	if vals[1] != nil {
+		id, ok := vals[1].(string)
+		if !ok {
+			return EventRetentionFloor{}, fmt.Errorf("%w: malformed event retention floor id", ErrBadInput)
+		}
+		out.FloorID = id
+	}
+	if vals[2] != nil {
+		raw, ok := vals[2].(string)
+		if !ok {
+			return EventRetentionFloor{}, fmt.Errorf("%w: malformed event retention updated_ms", ErrBadInput)
+		}
+		ms, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || ms < 0 {
+			return EventRetentionFloor{}, fmt.Errorf("%w: malformed event retention updated_ms %q", ErrBadInput, raw)
+		}
+		out.UpdatedMs = ms
+	}
+	return out, nil
+}
+
 // LatestEventID returns the lexicographically highest event ID in the canonical
 // event index "{tenant:ctl-event}:idx", or "" when no events are indexed.
 func (s *EntityStore) LatestEventID(ctx context.Context) (string, error) {

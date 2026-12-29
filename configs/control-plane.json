@@ -101,5 +101,16 @@
     "source_class_caps": {"cron": 4},
     "min_estimated_units": 1
   },
-  "node_reaper_batch_size": 32
+  "node_reaper_batch_size": 32,
+  "retention": {
+    "sweeper_interval_ms": 30000,
+    "sweeper_batch_size": 100,
+    "event_max_age_ms": 604800000,
+    "event_max_entries": 100000,
+    "decision_trace_max_age_ms": 604800000,
+    "decision_trace_max_entries": 50000,
+    "decision_trace_min_retention_ms": 60000,
+    "webhook_dlq_max_age_ms": 604800000,
+    "webhook_dlq_max_entries": 1000
+  }
 }

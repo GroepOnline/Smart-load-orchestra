@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -33,6 +34,9 @@ type SubscriptionDispatcher struct {
 	retryPolicy       RetryPolicy
 	randInt64N        func(int64) int64
 	sleep             func(context.Context, time.Duration) error
+	dlqRetention      DLQRetentionConfig
+	dlqLogger         *slog.Logger
+	dlqOnEvict        func(subID string, evicted int64)
 
 	tokenMu        sync.Mutex
 	tokenSources   map[string]cachedTokenSource
@@ -145,7 +149,15 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	if maxAttempts < 1 {
 		return Result{DeliveryID: del.ID, Err: fmt.Errorf("webhook: maxAttempts must be positive")}, nil
 	}
-	dlq, err := NewRedisDeadLetterQueue(d.slots, subID, d.writePin)
+	dlq, err := NewRedisDeadLetterQueue(
+		d.slots,
+		subID,
+		d.writePin,
+		WithDLQQueueRetention(d.dlqRetention),
+		WithDLQQueueClock(d.now),
+		WithDLQQueueLogger(d.dlqLogger),
+		WithDLQQueueEvictionObserver(d.dlqOnEvict),
+	)
 	if err != nil {
 		return Result{DeliveryID: del.ID, Err: err}, err
 	}

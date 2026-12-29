@@ -8,6 +8,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"log/slog"
@@ -343,10 +344,12 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	denylist := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nil)
 	revocationMetrics := auth.NewRevocationMetrics()
 	dpopMetrics := auth.NewDPoPReplayMetrics(planes...)
+	retentionMetrics := observability.NewRetentionMetrics()
 	handlers := planeHandlers{
 		denylist:          denylist,
 		revocationMetrics: revocationMetrics,
 		dpopMetrics:       dpopMetrics,
+		retentionMetrics:  retentionMetrics,
 	}
 	ok := false
 	defer func() {
@@ -361,6 +364,13 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	var contract offlineContract
 	if len(contracts) > 0 {
 		contract = contracts[0]
+		cfg, err := loadControlPlaneFile(controlConfig)
+		if err != nil {
+			return planeHandlers{}, err
+		}
+		if err := validateRetentionAgainstOfflineContract(cfg, contract); err != nil {
+			return planeHandlers{}, err
+		}
 	}
 	if err := initSharedPlaneStores(&handlers, controlConfig, pin); err != nil {
 		return planeHandlers{}, err

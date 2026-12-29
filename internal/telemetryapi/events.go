@@ -33,6 +33,39 @@ type eventIndexReader interface {
 	PruneEventFilterIDs(ctx context.Context, idx redisstore.EventFilterIndex, eventIDs ...string) error
 }
 
+type eventRetentionFloorReader interface {
+	EventRetentionFloor(ctx context.Context) (redisstore.EventRetentionFloor, error)
+}
+
+func (s *Service) readEventRetentionFloor(ctx context.Context) (redisstore.EventRetentionFloor, error) {
+	reader, ok := s.deps.Entities.(eventRetentionFloorReader)
+	if !ok {
+		return redisstore.EventRetentionFloor{}, nil
+	}
+	floor, err := reader.EventRetentionFloor(ctx)
+	if err != nil {
+		return redisstore.EventRetentionFloor{}, translateError(err)
+	}
+	return floor, nil
+}
+
+func (s *Service) resolveLexEventCursor(ctx context.Context, start string) (string, error) {
+	floor, err := s.readEventRetentionFloor(ctx)
+	if err != nil {
+		return "", err
+	}
+	if floor.FloorID == "" {
+		return start, nil
+	}
+	if start == "" {
+		return floor.FloorID, nil
+	}
+	if compareEventIDs(start, floor.FloorID) < 0 {
+		return "", ErrCursorExpired
+	}
+	return start, nil
+}
+
 type badRequestDetailError struct {
 	detail string
 }
@@ -162,6 +195,10 @@ func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, f
 	}
 	if f.order == eventOrderSeq {
 		return s.listEventsBySequence(ctx, start, f)
+	}
+	start, err = s.resolveLexEventCursor(ctx, start)
+	if err != nil {
+		return page[telemetryhttp.Event]{}, "", err
 	}
 	if f.eventType == "" && f.jobID == "" {
 		return s.listUnfilteredEvents(ctx, start, f.limit)

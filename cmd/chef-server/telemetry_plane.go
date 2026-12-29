@@ -153,6 +153,7 @@ func buildTelemetryWebhookDispatcher(
 		writePin,
 		time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond,
 		webhook.WithDestinationLookup(destLookup),
+		webhook.WithDLQRetention(webhookDLQRetention(cfg)),
 	)
 	if err != nil {
 		_ = authResolver.Close()
