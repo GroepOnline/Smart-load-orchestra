@@ -135,6 +135,8 @@ func writeProblem(w http.ResponseWriter, err error) {
 		if errors.As(err, &badReq) && badReq.detail != "" {
 			detail = badReq.detail
 		}
+	case errors.Is(err, ErrBadGateway):
+		status, code, title, detail = http.StatusBadGateway, "ERR_BAD_GATEWAY", "Bad Gateway", "downstream delivery failed"
 	case errors.Is(err, ErrNotImplemented):
 		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", "backing service unavailable"
 	}
