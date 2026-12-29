@@ -36,6 +36,19 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+func hasAttemptSummary(buf *syncBuffer, attemptID string) bool {
+	for line := range strings.SplitSeq(strings.TrimSpace(buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var summary AttemptSummary
+		if err := json.Unmarshal([]byte(line), &summary); err == nil && summary.AttemptID == attemptID {
+			return true
+		}
+	}
+	return false
+}
+
 type recordedHeartbeat struct {
 	AvailableSlots int64 `json:"available_slots"`
 }
@@ -273,7 +286,7 @@ func TestDaemonIdleHeartbeatsAndIsolatedConsecutiveAttempts(t *testing.T) {
 
 	// First attempt overflows the 32-byte LogBuffer (single line > 32 bytes);
 	// second attempt writes a short line and must complete with LogComplete: true.
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr syncBuffer
 	attemptCount := 0
 	var countMu sync.Mutex
 	completedCh := make(chan string, 2)
@@ -325,11 +338,17 @@ func TestDaemonIdleHeartbeatsAndIsolatedConsecutiveAttempts(t *testing.T) {
 		return idleCount >= 2
 	}, "at least two idle heartbeats before any offer")
 
-	// Send two consecutive offers.
+	// Send two consecutive offers. Wait for att_noisy_1's NDJSON summary to
+	// reach stdout before offering att_clean_2 because completeHook fires on
+	// the server before the worker goroutine writes to stdout, and with
+	// AvailableSlots: 2 the second attempt could otherwise overtake it.
 	ds.offers <- "att_noisy_1"
 	if got := <-completedCh; got != "att_noisy_1" {
 		t.Fatalf("first completed = %q, want att_noisy_1", got)
 	}
+	waitForCondition(t, 2*time.Second, func() bool {
+		return hasAttemptSummary(&stdout, "att_noisy_1")
+	}, "att_noisy_1 NDJSON summary written to stdout")
 	ds.offers <- "att_clean_2"
 	if got := <-completedCh; got != "att_clean_2" {
 		t.Fatalf("second completed = %q, want att_clean_2", got)
@@ -469,7 +488,7 @@ func TestDaemonGracefulDrainAndFastAbort(t *testing.T) {
 		}
 
 		client := newDaemonTestClient(t, []string{srv.URL})
-		var stdout, stderr bytes.Buffer
+		var stdout, stderr syncBuffer
 		d, err := NewDaemon(client, DaemonConfig{
 			Runner: RunnerConfig{
 				Policy:         daemonTestPolicy(1024),
@@ -526,7 +545,7 @@ func TestDaemonGracefulDrainAndFastAbort(t *testing.T) {
 		}
 
 		client := newDaemonTestClient(t, []string{srv.URL})
-		var stdout, stderr bytes.Buffer
+		var stdout, stderr syncBuffer
 		d, err := NewDaemon(client, DaemonConfig{
 			Runner: RunnerConfig{
 				Policy:         daemonTestPolicy(1024),
@@ -621,7 +640,7 @@ func TestDaemonContinuesAfterNonFatalAttemptFailure(t *testing.T) {
 	}
 
 	client := newDaemonTestClient(t, []string{srv.URL})
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr syncBuffer
 	d, err := NewDaemon(client, DaemonConfig{
 		Runner: RunnerConfig{
 			Policy:         daemonTestPolicy(1024),
@@ -644,6 +663,9 @@ func TestDaemonContinuesAfterNonFatalAttemptFailure(t *testing.T) {
 
 	ds.offers <- "att_fail"
 	<-completedCh
+	waitForCondition(t, 2*time.Second, func() bool {
+		return hasAttemptSummary(&stdout, "att_fail")
+	}, "att_fail NDJSON summary written to stdout")
 	ds.offers <- "att_pass"
 	<-completedCh
 
