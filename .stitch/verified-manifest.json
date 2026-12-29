@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "35b55b405a6b0275501e60a81cbaf293ce868c13",
-  "base_tree_sha": "167f9a744ef4146e8b13389497b91f16dd452362",
-  "diff_digest_sha256": "dafca5d059fb50f9cb2aec9f5a36af103e9435a70dc7d0fcaa4626813955a1b8",
+  "base_sha": "866b232bfc8cc374d210b5c91baa9b346ff37b44",
+  "base_tree_sha": "ec7e09d460e16c8597f55c7238a6944609a3d71d",
+  "diff_digest_sha256": "feb964acd33175ac68449b2a24ac7937c6d8bb92c6b3e2be13a25d9e04781b79",
   "checks": [
     "build",
     "control-race-tests",
@@ -27,7 +27,7 @@
     {
       "path": "cmd/chef-cli/commands.go",
       "status": "M",
-      "sha256": "9f67582d5f3268401eaa60250c3d5f6d2bed7b1fd43a847b173e8137422a5cd1"
+      "sha256": "e6c640885dac043cbed76f633bf8bdef3913b8bb09f4654c2024d97bd493acca"
     },
     {
       "path": "cmd/chef-cli/operability_test.go",
@@ -42,7 +42,7 @@
     {
       "path": "cmd/chef-server/control_plane_test.go",
       "status": "M",
-      "sha256": "c10e351ed21c24aa7788a9fc07af75a1681f220079d65fad00406747b18eb7f7"
+      "sha256": "22ff9e2800672536eb1f18af0659f09a4f2545653f4d64707d9c049beb4e047e"
     },
     {
       "path": "cmd/chef-server/plane_builders.go",
@@ -67,7 +67,7 @@
     {
       "path": "internal/control/config.go",
       "status": "M",
-      "sha256": "be383b22b92f25718c8aa3b1a2bc4fd3567b83d1689ab2f01d3bc3d7a47f44aa"
+      "sha256": "22b46175925f72e9e66b9e28008d4a1a8a5c5f4d4608a372bef46a1e6dd56812"
     },
     {
       "path": "internal/control/config_validators.go",
@@ -77,17 +77,17 @@
     {
       "path": "internal/control/control_crud_test.go",
       "status": "M",
-      "sha256": "5a16d5b3ffbedfb965b8b1245d1aaa1dd11cdda8e4d2bc8eaf1580abd34c14e3"
+      "sha256": "a062f18979a663051a64973e9cd0cd2b6ff947d5858ff921bb5e453237236dc2"
     },
     {
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
-      "sha256": "6ce081e45637df2de4eba9a8eb3261eeba3eb1aef02a24408fe1928137851be0"
+      "sha256": "30e1c5b9e21ffb3bb9a2f0b2f7b3554439a07a353faa76b6b67c874034590d74"
     },
     {
       "path": "internal/control/event_trigger_eval.go",
       "status": "A",
-      "sha256": "22aa2f39872734ede2d1fcff07f41184a9e2c63e53edc90e8daf29b2b0408647"
+      "sha256": "b10a98bda9e05e5066731fdea3cd3ca6f4d871f68a1c73fb1fb30ab68055bbdb"
     },
     {
       "path": "internal/control/event_triggers.go",
@@ -97,12 +97,12 @@
     {
       "path": "internal/control/event_triggers_test.go",
       "status": "A",
-      "sha256": "36fe8ec167b41a629ae4dba4c23a5138b8656429c0c83e57886d3ea5a3bcf5de"
+      "sha256": "744737e92b11f4c112b916a97543a94a55c52e4ef5cbedec5331cd2e5c85f447"
     },
     {
       "path": "internal/control/schedule_workflow_test.go",
       "status": "A",
-      "sha256": "3a813c1888aa52ae65fcdf0ae99c331891641c3fb9a80d0a16f189ca5229534b"
+      "sha256": "51c73c593a9c1b8da11c5e534c3aa70afc0c24cffffae55fbdcf4baaf168bf48"
     },
     {
       "path": "internal/control/scheduler_tick.go",
@@ -122,12 +122,12 @@
     {
       "path": "internal/control/types.go",
       "status": "M",
-      "sha256": "797c52cf20b5a0a01a683c38fdde6c82fde5577b002f05d8c27d71dcf2c4f6df"
+      "sha256": "7e886ed449bebaca6ef80cef8c7a9ae1a8dcfc4d2cc432585d44183a7928aef0"
     },
     {
       "path": "internal/control/workflow_expand.go",
       "status": "A",
-      "sha256": "683d53c569999b413896f781efe10bcead531c15e0e5ffab5c84b05d60ebe201"
+      "sha256": "42454f62de265f73a306bfd68edcc6382040ed815d04c18cdaca1a9da53a688c"
     },
     {
       "path": "internal/domain/event_trigger.go",
@@ -157,7 +157,7 @@
     {
       "path": "internal/domain/workflow_template_test.go",
       "status": "A",
-      "sha256": "26c7e48397e45734eee05f4d2fa61ba23c10558d3ec84aa561bccd529c96d6d7"
+      "sha256": "29aba9c4671ae4279353bcae55b234fb4344ee1f4219ed89bda5e07f144c157d"
     },
     {
       "path": "internal/httpapi/control/adapter_crud.gen.go",
@@ -187,7 +187,7 @@
     {
       "path": "internal/redisstore/schedule_buffered_wait.go",
       "status": "M",
-      "sha256": "8909178e853bf895ca4de5a33532fc223d2be2731a9155ef13ada9316be4d0a6"
+      "sha256": "1eefbcd349727072fa2b43eb4d569a7e165f17d6bf76599f80bf8bbcd1d352ef"
     },
     {
       "path": "internal/relay/worker.go",
@@ -197,7 +197,7 @@
     {
       "path": "internal/webhook/ingest.go",
       "status": "M",
-      "sha256": "ba3da786646d790f2c6bbd69082c791619f9ddf7d8b2ca24eae778683a67e392"
+      "sha256": "dcab853b4e5ce3b45006f65671bdf91b6149f1905295b27351cd3834c59001ae"
     },
     {
       "path": "internal/webhook/ingest_trigger_test.go",
@@ -257,7 +257,7 @@
     {
       "path": "tests/contract_invariants_test.go",
       "status": "M",
-      "sha256": "338ee4fd2c256bbaa65ac9ca4d76cd1c8a0014c83e7789c508addb06116d9e12"
+      "sha256": "fcaef70e06d4f413c1b9efca49304b68b9c97f8c03224150e204d933e29b03df"
     },
     {
       "path": "tools/internal/codegen/crud_adapters.go",
