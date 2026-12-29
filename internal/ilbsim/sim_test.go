@@ -38,6 +38,38 @@ func TestRunAllMatchesGoldenDigestsAndInvariants(t *testing.T) {
 	}
 }
 
+func TestRunAllWithPSIMaxAgeMatchesGoldenDigests(t *testing.T) {
+	defSuite, err := ilbsim.RunAll(ilbsim.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("RunAll(DefaultPolicy) failed: %v", err)
+	}
+
+	pol := ilbsim.DefaultPolicy()
+	pol.PSILimits.MaxAgeMs = 30_000
+	suite, err := ilbsim.RunAll(pol)
+	if err != nil {
+		t.Fatalf("RunAll(MaxAgeMs=30000) failed: %v", err)
+	}
+	if len(suite.Seeds) != ilbsim.SeedCount {
+		t.Fatalf("got %d seeds, want %d", len(suite.Seeds), ilbsim.SeedCount)
+	}
+	for i, res := range suite.Seeds {
+		if res.Digest != ilbsim.GoldenDigests[i] {
+			t.Errorf("seed %d digest = %s, want %s", i, res.Digest, ilbsim.GoldenDigests[i])
+		}
+		if res.Stats.DeadSelectors != defSuite.Seeds[i].Stats.DeadSelectors {
+			t.Errorf("seed %d dead selectors = %d, want %d (unexpected step-0 psi_stale rejection)",
+				i, res.Stats.DeadSelectors, defSuite.Seeds[i].Stats.DeadSelectors)
+		}
+		if res.Stats.Decisions != defSuite.Seeds[i].Stats.Decisions {
+			t.Errorf("seed %d decisions = %d, want %d", i, res.Stats.Decisions, defSuite.Seeds[i].Stats.Decisions)
+		}
+	}
+	if violations := ilbsim.CheckSuite(suite); len(violations) != 0 {
+		t.Fatalf("unexpected invariant violations with MaxAgeMs=30000: %v", violations)
+	}
+}
+
 func TestRunSeedInvalidPolicy(t *testing.T) {
 	bad := ilbsim.DefaultPolicy()
 	bad.EWMADecay = 1.5
