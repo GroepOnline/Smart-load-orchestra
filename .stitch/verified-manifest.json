@@ -7,11 +7,12 @@
   "base_ref": "origin/main",
   "base_sha": "f7bca9818b113c83e07a1899f52273bcfb8cb09f",
   "base_tree_sha": "fd8e81c2477e9d6ebe42d8866041ee8349e29137",
-  "diff_digest_sha256": "8f3f591f3d24c54f939f7463bf6c96c784701f1aaab5b5dd6bb1cbd1fba9beda",
+  "diff_digest_sha256": "aea3d1524fdae446c2e35e2fed884373860f32775b5741904bca8ae7b393a2d1",
   "checks": [
     "file-budgets",
     "go-build",
     "go-vet",
+    "golangci-lint",
     "revive",
     "telemetryapi-race",
     "tests"
@@ -30,7 +31,7 @@
     {
       "path": "internal/telemetryapi/stream.go",
       "status": "M",
-      "sha256": "88b5feaa9682d8b65906d4ce7b176beb730885b04f538396392f3d68dff3bfcd"
+      "sha256": "3c6fe2c088aaf4ce0a07f85366779f4178d1fc0a39d1474a12f083ecce53a665"
     }
   ],
   "proof_artifacts": [
