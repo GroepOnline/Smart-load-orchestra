@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -233,54 +235,121 @@ func TestBackfillApprovalStatusIndexesIdempotentAndMalformedMarker(t *testing.T)
 	}
 }
 
-func TestBackfillDecisionStatusIndexesRereadsCurrentStatus(t *testing.T) {
+type countingCmdable struct {
+	redis.Cmdable
+	hmgetCalls int
+	hgetCalls  int
+}
+
+func (c *countingCmdable) HMGet(ctx context.Context, key string, fields ...string) *redis.SliceCmd {
+	c.hmgetCalls++
+	return c.Cmdable.HMGet(ctx, key, fields...)
+}
+
+func (c *countingCmdable) HGet(ctx context.Context, key, field string) *redis.StringCmd {
+	c.hgetCalls++
+	return c.Cmdable.HGet(ctx, key, field)
+}
+
+type backfillInterceptPin struct {
+	SlotClientProvider
+	beforeBatch func(ctx context.Context, keys []string, args []any) error
+	batchCalls  int
+	batchSizes  []int
+	cmdCounts   *countingCmdable
+}
+
+func (p *backfillInterceptPin) Run(ctx context.Context, s *Script, keys []string, args []any, pin Pin) (any, error) {
+	if s == ControlDecisionStatusIndexBackfillBatch {
+		p.batchCalls++
+		p.batchSizes = append(p.batchSizes, len(args))
+		if p.beforeBatch != nil {
+			if err := p.beforeBatch(ctx, keys, args); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return p.SlotClientProvider.Run(ctx, s, keys, args, pin)
+}
+
+func (p *backfillInterceptPin) Cmdable(ctx context.Context, key string) (redis.Cmdable, error) {
+	c, err := p.SlotClientProvider.Cmdable(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if p.cmdCounts == nil {
+		p.cmdCounts = &countingCmdable{}
+	}
+	p.cmdCounts.Cmdable = c
+	return p.cmdCounts, nil
+}
+
+func TestBackfillDecisionStatusIndexesAtomicAndBatched(t *testing.T) {
 	env := newControlTestEnv(t, 1)
 	ctx := context.Background()
 
 	idStayPending := "apr_01J00000000000000000000201"
 	idConcurrentApprove := "apr_01J00000000000000000000202"
 	idConcurrentDelete := "apr_01J00000000000000000000203"
+	idConcurrentReject := "apr_01J00000000000000000000204"
 
-	for _, id := range []string{idStayPending, idConcurrentApprove, idConcurrentDelete} {
+	for _, id := range []string{idStayPending, idConcurrentApprove, idConcurrentDelete, idConcurrentReject} {
 		if err := env.entities.Create(ctx, domain.KindApproval, makeTestApprovalStatusPayload(t, id, domain.ApprovalPending)); err != nil {
 			t.Fatalf("create %s: %v", id, err)
 		}
 	}
+	// Seed a stale pending entry for the concurrently deleted approval to verify cleanup.
+	if err := env.entities.SyncApprovalStatusIndex(ctx, idConcurrentDelete, domain.ApprovalPending); err != nil {
+		t.Fatalf("seed stale status index: %v", err)
+	}
 
 	mutated := false
-	wrappedSync := func(ctx context.Context, id string, status domain.DecisionStatus) error {
-		if !mutated && id == idStayPending {
+	basePin := env.entities.pin
+	intercept := &backfillInterceptPin{
+		SlotClientProvider: basePin,
+		cmdCounts:          &countingCmdable{},
+		beforeBatch: func(ctx context.Context, _ []string, _ []any) error {
+			if mutated {
+				return nil
+			}
 			mutated = true
-			// Simulate a concurrent approval transition and a concurrent delete
-			// after the batch Scan snapshot was taken.
+			// Use the unwrapped store for concurrent mutations so they don't affect command counts.
+			concurrentStore := &EntityStore{pin: basePin, clock: env.entities.clock, writePin: env.entities.writePin}
+			// Simulate concurrent status transitions and deletion after the scan snapshot
+			// was taken and right before the atomic backfill Lua batch executes.
 			approvedRaw := makeTestApprovalStatusPayload(t, idConcurrentApprove, domain.ApprovalApproved)
-			if _, err := env.entities.Save(ctx, domain.KindApproval, approvedRaw, 1); err != nil {
+			if _, err := concurrentStore.Save(ctx, domain.KindApproval, approvedRaw, 1); err != nil {
 				return err
 			}
-			if err := env.entities.SyncApprovalStatusIndex(ctx, idConcurrentApprove, domain.ApprovalApproved); err != nil {
+			if err := concurrentStore.SyncApprovalStatusIndex(ctx, idConcurrentApprove, domain.ApprovalApproved); err != nil {
 				return err
 			}
-			if err := env.entities.Remove(ctx, domain.KindApproval, idConcurrentDelete, 1); err != nil {
+			rejectedRaw := makeTestApprovalStatusPayload(t, idConcurrentReject, domain.ApprovalRejected)
+			if _, err := concurrentStore.Save(ctx, domain.KindApproval, rejectedRaw, 1); err != nil {
 				return err
 			}
-		}
-		return env.entities.SyncApprovalStatusIndex(ctx, id, status)
+			if err := concurrentStore.SyncApprovalStatusIndex(ctx, idConcurrentReject, domain.ApprovalRejected); err != nil {
+				return err
+			}
+			return concurrentStore.Remove(ctx, domain.KindApproval, idConcurrentDelete, 1)
+		},
 	}
+	backfillStore := &EntityStore{pin: intercept, clock: env.entities.clock, writePin: env.entities.writePin}
 
-	scanned, indexed, already, err := env.entities.backfillDecisionStatusIndexes(
-		ctx,
-		domain.KindApproval,
-		"approval",
-		ApprovalStatusBackfillCompleteKey(),
-		approvalStatusBackfillMarkerVersion,
-		10,
-		wrappedSync,
-	)
+	report, err := backfillStore.BackfillApprovalStatusIndexes(ctx, 10)
 	if err != nil {
-		t.Fatalf("backfillDecisionStatusIndexes: %v", err)
+		t.Fatalf("BackfillApprovalStatusIndexes: %v", err)
 	}
-	if already || scanned != 3 || indexed != 2 {
-		t.Fatalf("backfill=(scanned=%d, indexed=%d, already=%v), want (3, 2, false)", scanned, indexed, already)
+	if report.AlreadyCompleted || report.ScannedApprovals != 4 || report.IndexedApprovals != 3 {
+		t.Fatalf("report=%+v, want scanned=4 indexed=3 already=false", report)
+	}
+	// Regression check for P2 & P3: status reads + index updates happen atomically
+	// in a single batched Lua call, with zero separate per-approval HMGet/HGet loads.
+	if intercept.batchCalls != 1 || !slices.Equal(intercept.batchSizes, []int{4}) {
+		t.Fatalf("batchCalls=%d batchSizes=%v, want 1 call of size [4]", intercept.batchCalls, intercept.batchSizes)
+	}
+	if intercept.cmdCounts.hmgetCalls != 0 || intercept.cmdCounts.hgetCalls != 0 {
+		t.Fatalf("unexpected direct reads during backfill: hmget=%d hget=%d, want 0", intercept.cmdCounts.hmgetCalls, intercept.cmdCounts.hgetCalls)
 	}
 
 	pendingIDs, _, err := env.entities.ListApprovalStatusIDs(ctx, domain.ApprovalPending, "", 10)
@@ -292,7 +361,43 @@ func TestBackfillDecisionStatusIndexesRereadsCurrentStatus(t *testing.T) {
 		t.Fatalf("approvedIDs=(%v, %v), want [%s]", approvedIDs, err, idConcurrentApprove)
 	}
 	rejectedIDs, _, err := env.entities.ListApprovalStatusIDs(ctx, domain.ApprovalRejected, "", 10)
-	if err != nil || len(rejectedIDs) != 0 {
-		t.Fatalf("rejectedIDs=(%v, %v), want empty", rejectedIDs, err)
+	if err != nil || !slices.Equal(rejectedIDs, []string{idConcurrentReject}) {
+		t.Fatalf("rejectedIDs=(%v, %v), want [%s]", rejectedIDs, err, idConcurrentReject)
+	}
+}
+
+func TestBackfillDecisionStatusIndexBatchValidationErrors(t *testing.T) {
+	env := newControlTestEnv(t, 1)
+	ctx := context.Background()
+
+	id := "apr_01J00000000000000000000301"
+	if err := env.entities.Create(ctx, domain.KindApproval, makeTestApprovalStatusPayload(t, id, domain.ApprovalPending)); err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt stored status to verify fail-closed ErrBadInput.
+	entKey, err := EntitySlotKey(domain.KindApproval, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := env.entities.pin.Cmdable(ctx, entKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.HSet(ctx, entKey, "payload", `{"id":"`+id+`","status":"bogus"}`).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.BackfillApprovalStatusIndexes(ctx, 10); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("corrupt status err=%v, want ErrBadInput", err)
+	}
+
+	// Direct script input validation checks.
+	pendingKey, _ := ApprovalStatusIndexKey(domain.ApprovalPending)
+	approvedKey, _ := ApprovalStatusIndexKey(domain.ApprovalApproved)
+	rejectedKey, _ := ApprovalStatusIndexKey(domain.ApprovalRejected)
+	if _, err := env.entities.pin.Run(ctx, ControlDecisionStatusIndexBackfillBatch, []string{pendingKey, approvedKey, rejectedKey}, nil, env.entities.writePin); !errors.Is(translateControl(err), ErrBadInput) {
+		t.Fatalf("empty args err=%v, want ErrBadInput", err)
+	}
+	if _, err := env.entities.pin.Run(ctx, ControlDecisionStatusIndexBackfillBatch, []string{pendingKey, approvedKey, rejectedKey, entKey}, []any{"wrong_id"}, env.entities.writePin); !errors.Is(translateControl(err), ErrBadInput) {
+		t.Fatalf("mismatched key/id err=%v, want ErrBadInput", err)
 	}
 }

@@ -257,3 +257,67 @@ func mirrorControlApprovalIndexBackfillComplete(f *fakeServer, keys, args []stri
 	f.hash(keys[0])["__str__"] = "1"
 	return int64(1), nil
 }
+
+func init() {
+	controlScriptImpls["control_decision_status_index_backfill_batch"] = mirrorControlDecisionStatusIndexBackfillBatch
+}
+
+func mirrorControlDecisionStatusIndexBackfillBatch(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 1 || len(keys) != len(args)+3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":idx:status:pending")
+	if !ok || keys[1] != base+":idx:status:approved" || keys[2] != base+":idx:status:rejected" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	for i, id := range args {
+		if id == "" || keys[i+3] != base+":ent:"+id {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	statuses := make([]string, len(args))
+	for i, id := range args {
+		raw, exists := fakeGet(f, keys[i+3], "payload")
+		if !exists || raw == "" {
+			continue
+		}
+		var doc struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal([]byte(raw), &doc); err != nil || doc.ID != id {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		switch doc.Status {
+		case "pending", "approved", "rejected":
+			statuses[i] = doc.Status
+		default:
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	var indexed int64
+	for i, id := range args {
+		switch statuses[i] {
+		case "":
+			delete(f.zset(keys[0]), id)
+			delete(f.zset(keys[1]), id)
+			delete(f.zset(keys[2]), id)
+		case "pending":
+			f.zset(keys[0])[id] = 0
+			delete(f.zset(keys[1]), id)
+			delete(f.zset(keys[2]), id)
+			indexed++
+		case "approved":
+			f.zset(keys[1])[id] = 0
+			delete(f.zset(keys[0]), id)
+			delete(f.zset(keys[2]), id)
+			indexed++
+		case "rejected":
+			f.zset(keys[2])[id] = 0
+			delete(f.zset(keys[0]), id)
+			delete(f.zset(keys[1]), id)
+			indexed++
+		}
+	}
+	return indexed, nil
+}

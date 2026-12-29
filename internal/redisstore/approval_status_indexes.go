@@ -2,7 +2,6 @@ package redisstore
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -100,24 +99,45 @@ func (s *EntityStore) decisionStatusBackfillCompleted(ctx context.Context, label
 	return false, fmt.Errorf("%w: malformed %s status index backfill completion marker", ErrBadInput, label)
 }
 
-func (s *EntityStore) loadCurrentDecisionStatus(ctx context.Context, kind domain.EntityKind, label, id string) (domain.DecisionStatus, bool, error) {
-	raw, _, err := s.Load(ctx, kind, id)
-	if errors.Is(err, ErrNotFound) {
-		return "", false, nil
+func decisionStatusIndexKeys(keyFn func(domain.DecisionStatus) (string, error)) ([3]string, error) {
+	var keys [3]string
+	for i, status := range allDecisionStatuses {
+		key, err := keyFn(status)
+		if err != nil {
+			return keys, fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		keys[i] = key
 	}
+	return keys, nil
+}
+
+func (s *EntityStore) backfillDecisionStatusIndexBatch(
+	ctx context.Context,
+	kind domain.EntityKind,
+	label string,
+	statusKeys [3]string,
+	ids []string,
+) (int, error) {
+	keys := make([]string, 0, len(statusKeys)+len(ids))
+	keys = append(keys, statusKeys[:]...)
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		entKey, err := EntitySlotKey(kind, id)
+		if err != nil {
+			return 0, fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		keys = append(keys, entKey)
+		args = append(args, id)
+	}
+	reply, err := s.pin.Run(ctx, ControlDecisionStatusIndexBackfillBatch, keys, args, s.writePin)
 	if err != nil {
-		return "", false, err
+		return 0, translateControl(err)
 	}
-	var doc struct {
-		Status domain.DecisionStatus `json:"status"`
+	n, ok := reply.(int64)
+	if !ok || n < 0 {
+		return 0, fmt.Errorf("redisstore: malformed %s status index backfill batch reply %T", label, reply)
 	}
-	if decErr := json.Unmarshal(raw, &doc); decErr != nil {
-		return "", false, fmt.Errorf("%w: decode current %s during status index backfill: %v", ErrBadInput, label, decErr)
-	}
-	if !doc.Status.Valid() {
-		return "", false, fmt.Errorf("%w: %s %q has invalid status %q", ErrBadInput, label, id, doc.Status)
-	}
-	return doc.Status, true, nil
+	return int(n), nil
 }
 
 func (s *EntityStore) backfillDecisionStatusIndexes(
@@ -127,7 +147,7 @@ func (s *EntityStore) backfillDecisionStatusIndexes(
 	completeKey string,
 	markerVersion string,
 	scanLimit int,
-	syncFn func(context.Context, string, domain.DecisionStatus) error,
+	keyFn func(domain.DecisionStatus) (string, error),
 ) (scanned int, indexed int, alreadyCompleted bool, err error) {
 	if scanLimit < 1 {
 		return 0, 0, false, ErrBadInput
@@ -139,35 +159,28 @@ func (s *EntityStore) backfillDecisionStatusIndexes(
 	if completed {
 		return 0, 0, true, nil
 	}
+	statusKeys, err := decisionStatusIndexKeys(keyFn)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	idxKey, err := EntityIndexKey(kind)
+	if err != nil {
+		return 0, 0, false, err
+	}
 	cursor := ""
 	for {
-		raws, next, scanErr := s.Scan(ctx, kind, cursor, scanLimit)
+		ids, next, scanErr := s.scanLexMembers(ctx, idxKey, cursor, scanLimit)
 		if scanErr != nil {
 			return scanned, indexed, false, scanErr
 		}
-		for _, raw := range raws {
-			scanned++
-			var doc struct {
-				ID     string                `json:"id"`
-				Status domain.DecisionStatus `json:"status"`
+		scanned += len(ids)
+		for start := 0; start < len(ids); start += maxJobBatchLoadChunk {
+			end := min(start+maxJobBatchLoadChunk, len(ids))
+			batchIndexed, batchErr := s.backfillDecisionStatusIndexBatch(ctx, kind, label, statusKeys, ids[start:end])
+			if batchErr != nil {
+				return scanned, indexed, false, batchErr
 			}
-			if decErr := json.Unmarshal(raw, &doc); decErr != nil {
-				return scanned, indexed, false, fmt.Errorf("%w: decode %s during status index backfill: %v", ErrBadInput, label, decErr)
-			}
-			if !doc.Status.Valid() {
-				return scanned, indexed, false, fmt.Errorf("%w: %s %q has invalid status %q", ErrBadInput, label, doc.ID, doc.Status)
-			}
-			currentStatus, found, loadErr := s.loadCurrentDecisionStatus(ctx, kind, label, doc.ID)
-			if loadErr != nil {
-				return scanned, indexed, false, loadErr
-			}
-			if !found {
-				continue
-			}
-			if syncErr := syncFn(ctx, doc.ID, currentStatus); syncErr != nil {
-				return scanned, indexed, false, syncErr
-			}
-			indexed++
+			indexed += batchIndexed
 		}
 		if next == "" {
 			break
@@ -258,7 +271,7 @@ func (s *EntityStore) BackfillApprovalStatusIndexes(ctx context.Context, scanLim
 		ApprovalStatusBackfillCompleteKey(),
 		approvalStatusBackfillMarkerVersion,
 		scanLimit,
-		s.SyncApprovalStatusIndex,
+		ApprovalStatusIndexKey,
 	)
 	return ApprovalStatusIndexMigrationReport{
 		ScannedApprovals: scanned,
