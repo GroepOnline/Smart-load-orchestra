@@ -115,10 +115,6 @@ func (s *indexService) syncBundleItemProjections(ctx context.Context, it validat
 	return nil
 }
 
-func (s *indexService) collectPoolSystems(ctx context.Context, poolID string) ([]ilb.SystemInput, error) {
-	return s.svc.collectPoolSystemsWithPrune(ctx, poolID, true)
-}
-
 func (s *indexService) collectPoolSystemsWithPrune(ctx context.Context, poolID string, pruneStale bool) ([]ilb.SystemInput, error) {
 	batchSize := max(s.svc.cfg.MaxPageLimit, poolIndexBatchLimit)
 	var out []ilb.SystemInput
@@ -199,10 +195,6 @@ func (s *indexService) loadPoolSystemsBatch(ctx context.Context, poolID string, 
 		out[i] = toILBSystemWithTelemetry(sys, telemetry[i])
 	}
 	return out, stale, nil
-}
-
-func (s *indexService) matchRuleForPool(ctx context.Context, poolID string) (ilb.RuleInput, error) {
-	return s.svc.matchRuleForPoolWithPrune(ctx, poolID, true)
 }
 
 func (s *indexService) matchRuleForPoolWithPrune(ctx context.Context, poolID string, pruneStale bool) (ilb.RuleInput, error) {

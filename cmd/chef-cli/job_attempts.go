@@ -16,27 +16,13 @@ type jobAttemptSummary struct {
 	ID string `json:"id"`
 }
 
-func extractJobAction(args []string) (string, []string, bool) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return "", nil, false
-		}
-		if strings.HasPrefix(arg, "-") {
-			if !strings.Contains(arg, "=") && jobFlagTakesValue(arg) && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		if arg == "list" || arg == "cancel" || arg == "retry" || arg == "attempts" || arg == "create" || arg == "deps" {
-			remaining := make([]string, 0, len(args)-1)
-			remaining = append(remaining, args[:i]...)
-			remaining = append(remaining, args[i+1:]...)
-			return arg, remaining, true
-		}
-		return "", nil, false
+func isJobSubcommand(arg string) bool {
+	switch arg {
+	case "list", "cancel", "retry", "attempts", "create", "deps":
+		return true
+	default:
+		return false
 	}
-	return "", nil, false
 }
 
 func jobFlagTakesValue(flag string) bool {
@@ -71,7 +57,7 @@ func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		jobUsage(stderr)
 		return fmt.Errorf("job requires a subcommand or job id")
 	}
-	if action, remaining, ok := extractJobAction(args); ok {
+	if action, remaining, ok := extractCommandAction(args, jobFlagTakesValue, isJobSubcommand); ok {
 		switch action {
 		case "create":
 			return jobCreateCmd(ctx, remaining, stdin, stdout, stderr)

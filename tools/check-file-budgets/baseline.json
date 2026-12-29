@@ -50,7 +50,7 @@
     "internal/runtime:AttemptRunner": {
       "fields": 5,
       "sync_primitives": 1,
-      "methods": 35
+      "methods": 32
     },
     "internal/telemetryapi:Service": {
       "fields": 2,
@@ -60,7 +60,7 @@
     "internal/telemetryapi:eventHub": {
       "fields": 26,
       "sync_primitives": 4,
-      "methods": 47
+      "methods": 46
     }
   }
 }

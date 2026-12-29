@@ -14,6 +14,21 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
+// newCgroupV2ManagerForTest constructs a CgroupV2Manager backed by an explicit
+// synthetic cgroup root directory for unit tests without relaxing production
+// mount-root enforcement in NewCgroupV2Manager.
+func newCgroupV2ManagerForTest(cfg CgroupV2Config) (*CgroupV2Manager, error) {
+	cleaned, err := validateCgroupV2Config(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &CgroupV2Manager{
+		root:           cleaned,
+		mountRoot:      cleaned,
+		defaultPidsMax: cfg.DefaultPidsMax,
+	}, nil
+}
+
 func newFakeCgroupV2Root(t *testing.T) string {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "cgroup-v2")

@@ -247,10 +247,6 @@ func (s *jobAdmissionService) persistAdmittedJob(ctx context.Context, raw json.R
 	return s.svc.emitSupersededJobEvents(ctx, superseded)
 }
 
-func (s *jobAdmissionService) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID, jobID string, recovering bool, policy domain.PlatformPolicy) (idemOutcome[domain.Job], bool, error) {
-	return s.svc.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, poolID, jobID, recovering, policy, nil)
-}
-
 func (s *jobAdmissionService) recoverCreatedJobOutcomeWithOverrides(ctx context.Context, eventID, poolID, jobID string, recovering bool, policy domain.PlatformPolicy, retryOverrideFields []string) (idemOutcome[domain.Job], bool, error) {
 	recovered, ok, err := s.svc.recoverCreatedJob(ctx, poolID, jobID, recovering)
 	if err != nil || !ok {

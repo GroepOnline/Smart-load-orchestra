@@ -99,27 +99,8 @@ func dlqUsage(w io.Writer) {
 `)
 }
 
-func extractDLQAction(args []string) (string, []string, bool) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return "", nil, false
-		}
-		if strings.HasPrefix(arg, "-") {
-			if !strings.Contains(arg, "=") && dlqFlagTakesValue(arg) && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		if arg == "list" || arg == "replay" {
-			remaining := make([]string, 0, len(args)-1)
-			remaining = append(remaining, args[:i]...)
-			remaining = append(remaining, args[i+1:]...)
-			return arg, remaining, true
-		}
-		return "", nil, false
-	}
-	return "", nil, false
+func isDLQSubcommand(arg string) bool {
+	return arg == "list" || arg == "replay"
 }
 
 func dlqFlagTakesValue(flag string) bool {
@@ -132,11 +113,11 @@ func dlqFlagTakesValue(flag string) bool {
 }
 
 func dlqCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
-	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
+	if hasCommandHelpArg(args, dlqFlagTakesValue) {
 		dlqUsage(stdout)
 		return nil
 	}
-	action, remaining, ok := extractDLQAction(args)
+	action, remaining, ok := extractCommandAction(args, dlqFlagTakesValue, isDLQSubcommand)
 	if !ok {
 		dlqUsage(stderr)
 		return fmt.Errorf("dlq requires a subcommand (list or replay)")

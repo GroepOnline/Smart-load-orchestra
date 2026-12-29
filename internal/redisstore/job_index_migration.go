@@ -56,14 +56,6 @@ type backfillEntryOutcome struct {
 	retry         bool
 }
 
-func parseBackfillEntryReply(reply any) (prIndexed, dedupeIndexed, concIndexed bool, err error) {
-	out, err := parseBackfillEntryOutcome(reply)
-	if err != nil {
-		return false, false, false, err
-	}
-	return out.prIndexed, out.dedupeIndexed, out.concIndexed, nil
-}
-
 func parseBackfillEntryOutcome(reply any) (backfillEntryOutcome, error) {
 	items, ok := reply.([]any)
 	if !ok || (len(items) != 3 && len(items) != 5) {

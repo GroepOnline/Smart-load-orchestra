@@ -214,14 +214,6 @@ func normalizeOutcomeClass(exitCode int64, raw string) (domain.OutcomeClass, err
 	return class, nil
 }
 
-func outcomeForExit(exitCode int64) redisstore.Outcome {
-	class, err := normalizeOutcomeClass(exitCode, "")
-	if err != nil || class == domain.OutcomeClassPassed {
-		return redisstore.OutcomeSucceeded
-	}
-	return redisstore.OutcomeFailed
-}
-
 func completionMeasuredUsage(before Attempt, measuredUsage *int64) (int64, error) {
 	if measuredUsage == nil {
 		return before.EstimatedUnits, nil

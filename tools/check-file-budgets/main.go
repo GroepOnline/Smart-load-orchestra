@@ -187,21 +187,6 @@ func collectFileViolations(counts map[string]int, baseline map[string]int, maxLi
 	return names, violations
 }
 
-func validate(out io.Writer, counts map[string]int, baseline map[string]int, maxLines int) error {
-	names, violations := collectFileViolations(counts, baseline, maxLines)
-	if len(violations) > 0 {
-		for _, msg := range violations {
-			if _, err := fmt.Fprintf(out, "FAIL: %s\n", msg); err != nil {
-				return err
-			}
-		}
-		return fmt.Errorf("file line-budget check failed with %d violation(s)", len(violations))
-	}
-	goCount, shCount := countByKind(names)
-	_, err := fmt.Fprintf(out, "OK: %d tracked files (%d Go, %d shell) within %d-line budget (%d ratcheted)\n", len(counts), goCount, shCount, maxLines, len(baseline))
-	return err
-}
-
 func countByKind(names []string) (goCount, shCount int) {
 	for _, rel := range names {
 		if strings.HasSuffix(rel, ".sh") {
