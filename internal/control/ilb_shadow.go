@@ -66,6 +66,26 @@ func (c *shadowCounters) record(fn func(*shadowCounters)) {
 	c.mu.Unlock()
 }
 
+func (c *shadowCounters) recordOutcome(hasErr, diverged, offlineBreach, psiBreach bool) {
+	if !hasErr && !diverged && !offlineBreach && !psiBreach {
+		return
+	}
+	c.mu.Lock()
+	if hasErr {
+		c.errors++
+	}
+	if diverged {
+		c.divergences++
+	}
+	if offlineBreach {
+		c.offlineAssigns++
+	}
+	if psiBreach {
+		c.psiAssigns++
+	}
+	c.mu.Unlock()
+}
+
 func (c *shadowCounters) snapshot() shadowCountersSnapshot {
 	c.mu.Lock()
 	snap := shadowCountersSnapshot{
@@ -193,22 +213,7 @@ func (s *ilbPolicyService) evaluateShadow(ctx context.Context, state *ilbSchedul
 
 	diverged := (liveErr == nil) != (shadowErr == nil) || (liveErr == nil && shadowErr == nil && shadowDec.Chosen.SystemID != liveDec.Chosen.SystemID)
 	offlineBreach, psiBreach := checkShadowSafety(shadowSched.Policy().PSILimits, shadowIn.Systems, shadowDec, shadowErr)
-	if shadowErr != nil || diverged || offlineBreach || psiBreach {
-		s.ilbShadow.record(func(c *shadowCounters) {
-			if shadowErr != nil {
-				c.errors++
-			}
-			if diverged {
-				c.divergences++
-			}
-			if offlineBreach {
-				c.offlineAssigns++
-			}
-			if psiBreach {
-				c.psiAssigns++
-			}
-		})
-	}
+	s.ilbShadow.recordOutcome(shadowErr != nil, diverged, offlineBreach, psiBreach)
 
 	// Best-effort shadow comparison telemetry; errors must never impact live dispatch.
 	_ = s.svc.emitEvent(ctx, "ilb.shadow_evaluated", in.Job.ID, nil, nil, map[string]any{
