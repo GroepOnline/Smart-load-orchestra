@@ -697,6 +697,9 @@ type AttemptState string
 
 // AttemptJob Canonical execution identity exposed to the current attempt holder. It is read-only job metadata needed for exact local command derivation and repository materialization.
 type AttemptJob struct {
+	// CachePolicy Execution profile cache policy governing local cache reuse for this attempt.
+	CachePolicy *string `json:"cache_policy,omitempty"`
+
 	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this read-only job response was assembled.
 	CancelRequested *bool                 `json:"cancel_requested,omitempty"`
 	HandoffMode     AttemptJobHandoffMode `json:"handoff_mode"`
@@ -787,8 +790,15 @@ type AttemptJob struct {
 		WorkloadId      string `json:"workload_id"`
 		WorkloadVersion string `json:"workload_version"`
 	} `json:"impact"`
-	JobId             string `json:"job_id"`
-	ProfileId         string `json:"profile_id"`
+	JobId     string `json:"job_id"`
+	ProfileId string `json:"profile_id"`
+
+	// Resources Admitted CPU, memory, and optional disk resource limits for this attempt.
+	Resources *struct {
+		CpuMillis   int64  `json:"cpu_millis"`
+		DiskBytes   *int64 `json:"disk_bytes,omitempty"`
+		MemoryBytes int64  `json:"memory_bytes"`
+	} `json:"resources,omitempty"`
 	SourceId          string `json:"source_id"`
 	ToolchainBindings *[]struct {
 		ComponentProbes *[]struct {

@@ -13,6 +13,14 @@ func configureProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
+func ensureProcessGroup(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		return
+	}
+	cmd.SysProcAttr.Setpgid = true
+}
+
 var killProcessGroupSignal = syscall.Kill
 
 type processGroupKillError struct {

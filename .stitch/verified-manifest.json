@@ -5,63 +5,179 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ab40cae4bc0eaaacfa0637c93ae1ae5fbd6c5b93",
-  "base_tree_sha": "f88b02218ff9b522b331910e6acf9d8aa42742e4",
-  "diff_digest_sha256": "9af5370b47d5741517f46e46e08f5f6d923045680d5812d3f107d8ffadc2ab72",
+  "base_sha": "8a4acac647a5a96266975bd8b6647a323e822e5c",
+  "base_tree_sha": "ddf1060084c7fcb4177c509a72aaaefe84bfeb82",
+  "diff_digest_sha256": "37c8ab06e8c2a09ffa43b89fc9bff8c5e95f427e20de76421c883ed749ecc24b",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-lint",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/nodeapi/fake_approval_redis_test.go",
+      "path": "api/openapi/node-v1.yaml",
       "status": "M",
-      "sha256": "06006506542446cbcc5b5843c6e2f5ca69f4bcd3d20dcbf70d06ea002778c3b3"
+      "sha256": "822ba5e6ac96011638c7677b21b3fc4d40e0a0a5d540cb40aab6d0f5c78366d3"
     },
     {
-      "path": "internal/redisstore/approval_fake_test.go",
+      "path": "cmd/chef-runner/attempt.go",
       "status": "M",
-      "sha256": "847d6adb52c37ba17964e5f9e618255999cfa6f62da28847fa7c17f4b35db3ec"
+      "sha256": "80140acca08045585365d026da18749652bb563f68b6caab006961bb260a2a40"
     },
     {
-      "path": "internal/redisstore/approval_status_indexes.go",
+      "path": "cmd/chef-runner/flags.go",
       "status": "M",
-      "sha256": "614a07a77aed2561bb4b0a37efb3e315d0dd9461e6899bc36f4b5bebafcdf010"
+      "sha256": "2f545bd968c81ab7970a09320c3aebfe5847bc9ecf621b779756300ae3d04736"
     },
     {
-      "path": "internal/redisstore/approval_status_indexes_test.go",
-      "status": "M",
-      "sha256": "c16450b64c49a7d626cf0b2cb4243768c1b5d8e07aab0b3c29e289a3755b376b"
-    },
-    {
-      "path": "internal/redisstore/control_lua.go",
-      "status": "M",
-      "sha256": "b3ce27c64551b7316b6df868b69c8e985f65119b171eb3643f36d5f75fb32a78"
-    },
-    {
-      "path": "internal/redisstore/control_lua_lint_test.go",
-      "status": "M",
-      "sha256": "b89549e73d5b4130e29a16dd3b64f6f71a643347676ba3ee09053ddf8e3fb694"
-    },
-    {
-      "path": "internal/redisstore/lua/control_decision_status_index_backfill_batch.lua",
+      "path": "cmd/chef-runner/sandbox.go",
       "status": "A",
-      "sha256": "5d00afa9b3918c56a850f3219efc10b2e2f5a03edbcafd60ad10d11e111b634a"
+      "sha256": "f09d2589f6995e140436b2c078a0d1d9e8826b73ac68a5aa569537e839b56084"
     },
     {
-      "path": "internal/redisstore/registration_indexes.go",
+      "path": "cmd/chef-runner/sandbox_test.go",
+      "status": "A",
+      "sha256": "80d1d6c60b082aa75703371d5d67c568614182f65b4dbba5458103f5884a7bb5"
+    },
+    {
+      "path": "cmd/chef-runner/usage.go",
       "status": "M",
-      "sha256": "a1ff1f9357509ebcf60ea0bfe0460255739691c589f368986ad924b94feb191c"
+      "sha256": "4c76f00d5d63b8d35c9697c358a0e13ea016232f9599ef489576536de1f79f19"
+    },
+    {
+      "path": "cmd/chef-runner/validate.go",
+      "status": "M",
+      "sha256": "a9ead048553559b159787c1eac6b4e2dabb261f9e59277a9623367448f4c9b19"
+    },
+    {
+      "path": "internal/httpapi/node/server.gen.go",
+      "status": "M",
+      "sha256": "553ebf9cf65b6c88a37d2ce051594c8507cf9bce4563aa0985313112231c9924"
+    },
+    {
+      "path": "internal/nodeapi/attempt_job_policy_test.go",
+      "status": "A",
+      "sha256": "f983a16f8df122abdfbe972bd43f044e73065a8d8b38d22c9bee46d801ba7bbe"
+    },
+    {
+      "path": "internal/nodeapi/service.go",
+      "status": "M",
+      "sha256": "d3fb87ac7be2f130733fcb56d6bc45222b25d637d973fbf6436d8b5ebdde7993"
+    },
+    {
+      "path": "internal/nodeapi/service_attempts.go",
+      "status": "M",
+      "sha256": "6f9efc4c530dc68ece361c56f44efdfc86c0fd7de8febf18de7f37a2ab6537d4"
+    },
+    {
+      "path": "internal/runtime/cache_manager.go",
+      "status": "A",
+      "sha256": "6a46144e6da3e1a9d2e5814fbfdc2332f8c4151811c75512660f29dafa803374"
+    },
+    {
+      "path": "internal/runtime/cgroup_linux.go",
+      "status": "A",
+      "sha256": "58979e7792cae17bc98773aad2fb40369bfa1d369a1687df73948f659e5c0ed6"
+    },
+    {
+      "path": "internal/runtime/cgroup_other.go",
+      "status": "A",
+      "sha256": "46422a7361e01d770f2fcb94c4adcd15593ddbfb331145f9cfcec2337b5d82c4"
+    },
+    {
+      "path": "internal/runtime/git_mirror.go",
+      "status": "A",
+      "sha256": "72763fee2372bd3af30be9a2734a3ee7dcf3e3a7365ddcc480cb5bf05abd02eb"
+    },
+    {
+      "path": "internal/runtime/git_mirror_cache_test.go",
+      "status": "A",
+      "sha256": "08b260f73d0b7e80ad08e1596eb1857373fee74575fa72c63a7f74e12ad3b697"
+    },
+    {
+      "path": "internal/runtime/materialize.go",
+      "status": "M",
+      "sha256": "050cb560e866e5657e900f22a5eabcc63ea955bf7978135b16a189b3b2ef5c28"
+    },
+    {
+      "path": "internal/runtime/materialize_checkout.go",
+      "status": "M",
+      "sha256": "cdbea9d32fb2138ac738abd69d2b3bf219b264f19ca307333bc6fdeb876eee0a"
+    },
+    {
+      "path": "internal/runtime/node.go",
+      "status": "M",
+      "sha256": "39c706fd4a3d3f710323f05d151353d0b86e40a92fbab1e6605a4b3eaa90a536"
+    },
+    {
+      "path": "internal/runtime/prepare.go",
+      "status": "M",
+      "sha256": "a2f6fee56ef087557570ba46b85268725936acdf0c89f8a363809afb9f760b96"
+    },
+    {
+      "path": "internal/runtime/prepare_sandbox.go",
+      "status": "A",
+      "sha256": "10e546bc43423c179fae3ec0e796d513c4cc3091a8c99a969cda3dcdc32fea50"
+    },
+    {
+      "path": "internal/runtime/procgroup_other.go",
+      "status": "M",
+      "sha256": "5bc2ba8f4b2743750f0a722163c8bd079d199ab8ce6f236f275501993c135495"
+    },
+    {
+      "path": "internal/runtime/procgroup_unix.go",
+      "status": "M",
+      "sha256": "5fcf1a54aa31f764a789c51688f8548173a0d251ae741e5a652c064d3d667086"
+    },
+    {
+      "path": "internal/runtime/runner.go",
+      "status": "M",
+      "sha256": "87495a0db39b0b512df6c86b1eeb243704c9aa341c8054699f2991f095ee4ba0"
+    },
+    {
+      "path": "internal/runtime/sandbox.go",
+      "status": "A",
+      "sha256": "3bae791574c5df0e0c9bd60a725e7910af7e36ab5ec6c341d7d9f45ff94f6fe7"
+    },
+    {
+      "path": "internal/runtime/sandbox_init_linux.go",
+      "status": "A",
+      "sha256": "d0f5f9b6ad96afcdc814887e8509014533e25e1b5a3c45349150c37d701074f2"
+    },
+    {
+      "path": "internal/runtime/sandbox_linux.go",
+      "status": "A",
+      "sha256": "0b6e23d7b5a67cce88bb68b10975251d4405f64ca7ee158b0b697c7d27bb9075"
+    },
+    {
+      "path": "internal/runtime/sandbox_linux_test.go",
+      "status": "A",
+      "sha256": "32b0cf0fc05484c04335b9289c7ad58786524b4ce79cdc65eb4aa2923a150b0a"
+    },
+    {
+      "path": "internal/runtime/sandbox_other.go",
+      "status": "A",
+      "sha256": "822f0022615ef24011bdf3b54b8a67b3953aa9f5853ea176cba2580f89e7b776"
+    },
+    {
+      "path": "internal/runtime/sandbox_review_round2_test.go",
+      "status": "A",
+      "sha256": "991a2b0cef0785dcac54ba961f457d9b6debf50fa8e7471d795353e17481aa35"
+    },
+    {
+      "path": "internal/runtime/sandbox_review_test.go",
+      "status": "A",
+      "sha256": "8133c6e9d4f652c7dac94ae9d5a386b8443903d1a3d7e0174425fcc50ec564cb"
+    },
+    {
+      "path": "internal/runtime/sandbox_unit_test.go",
+      "status": "A",
+      "sha256": "e7dafff34915417de6daa925286d95d6a89c33e76b415c924cec1e6950d5d05e"
     }
   ],
   "proof_artifacts": [
+    {
+      "path": "api/openapi/node-v1.yaml",
+      "sha256": "822ba5e6ac96011638c7677b21b3fc4d40e0a0a5d540cb40aab6d0f5c78366d3"
+    },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
       "sha256": "9316913d534aa0ca0928b5f7da3cc428c6d22cee8c08debf22ab26fb73828f8b"
@@ -77,6 +193,10 @@
     {
       "path": "internal/bootstrap/testdata/workflow-routing.json",
       "sha256": "c13c1f2789306ee1f2bfec3ee126b68d749c69e75cf0e00e698299735b51b040"
+    },
+    {
+      "path": "internal/httpapi/node/server.gen.go",
+      "sha256": "553ebf9cf65b6c88a37d2ce051594c8507cf9bce4563aa0985313112231c9924"
     }
   ]
 }
