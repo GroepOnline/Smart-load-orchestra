@@ -5,72 +5,37 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "e77d7f56d86f837de750f56f8176729e6b5fbddf",
-  "base_tree_sha": "f079526c37cd86c21d09edbd320cc1b650305851",
-  "diff_digest_sha256": "5351f297d0c2561184d4e7af188a4f6c47346ac4c0ba8550305614e7898d158d",
+  "base_sha": "8bfc8d58f7d2c41a57141052dc03b7e76556349e",
+  "base_tree_sha": "df4abab4b2bb25817a73fa28a5d854c34d92a023",
+  "diff_digest_sha256": "20da753f8d1ca4aea9819dab647a19fee2f90d54e66b5b6b05765a49434570bb",
   "checks": [
-    "verify-gate"
+    "control-race-tests",
+    "domain-exports",
+    "file-budgets",
+    "revive",
+    "test-only-prod-funcs",
+    "tests"
   ],
   "changed_files": [
     {
-      "path": "cmd/chef-server/control_plane.go",
+      "path": "internal/control/job_cancel_retry_test.go",
       "status": "M",
-      "sha256": "b526a035ed709c28360fa3bc9798dbddfd8c99e36642a4bb4af4e6d086709221"
+      "sha256": "e12eff7ef5d75da531eed8047406c7547ae4b4a37be95c25256ccbd45090ec7b"
     },
     {
-      "path": "cmd/chef-server/telemetry_plane.go",
+      "path": "internal/control/job_retry.go",
       "status": "M",
-      "sha256": "3eabe05d491b294f1100d2800ea29494efea4052cb8271d7858fca9ce958be73"
+      "sha256": "75f372ff77ee2751ff8a11d3b838219f88c634f649a1f049a38e9774dd95de45"
     },
     {
-      "path": "cmd/chef-server/telemetry_plane_test.go",
+      "path": "internal/control/jobs.go",
       "status": "M",
-      "sha256": "de4ec503d97e2a5fbe406ea30c7eefbdc9c96a5880ee7dad677b66a987499e33"
+      "sha256": "867b51e52d9b45874e0cd06fb2f6c1822ad3cfbea8707fc909513dc17bf65667"
     },
     {
-      "path": "configs/control-plane.json",
+      "path": "internal/control/jobs_bulk_batch_test.go",
       "status": "M",
-      "sha256": "1d9ce5a5223e9e7536ecc90107aa48564114f81565e13c3cc0ae63191421e87e"
-    },
-    {
-      "path": "internal/relay/fanout.go",
-      "status": "M",
-      "sha256": "34653bb805312947439f98dbde880c29915427bc31d4e5e2890c0be8ea085f10"
-    },
-    {
-      "path": "internal/relay/fanout_match_test.go",
-      "status": "A",
-      "sha256": "eaf75ee999ab22ade5fb1eeb469ab367a3ca8e85ff4b8d104b12de1991f62b0b"
-    },
-    {
-      "path": "internal/webhook/dlq.go",
-      "status": "M",
-      "sha256": "0ec04ecad47e89330e35c926cb99d9222f8a94699286c9caaa7b348d7b3b00b7"
-    },
-    {
-      "path": "internal/webhook/dlq_detached_test.go",
-      "status": "A",
-      "sha256": "7a518c5e042ddc29130cb00fb33a5fb1e39d5e5f788549cb0d36341ecf424e34"
-    },
-    {
-      "path": "internal/webhook/ingest.go",
-      "status": "M",
-      "sha256": "e87e21703efaa8400664860c03c35b92e0f8c1197fc46f66308d5303649a7caa"
-    },
-    {
-      "path": "internal/webhook/ingest_test.go",
-      "status": "M",
-      "sha256": "e50c99cc4e931185646d31638934531e500a76122dcab9c676c42a04fea2559c"
-    },
-    {
-      "path": "internal/webhook/retry_backoff.go",
-      "status": "M",
-      "sha256": "babc460822d3a4083a9888da6f514bc840b2546980312fbe73bddb177dd5f3b7"
-    },
-    {
-      "path": "internal/webhook/subscription_dispatcher.go",
-      "status": "M",
-      "sha256": "0035b6367a8517c520b92026b3aa1db734ff684e8c99681f2b95b76f7326c04d"
+      "sha256": "a3d6a792d5bba1c1e9d7b774edfb0e87ca25b9aac4588f889d60fee20b81de1e"
     }
   ],
   "proof_artifacts": [
