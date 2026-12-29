@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -37,6 +38,11 @@ const (
 	// source: https://docs.kernel.org/admin-guide/cgroup-v2.html#core-interface-files
 	// checked: 2026-12-28
 	cgroupCleanupRetryDelay = 15 * time.Millisecond
+
+	// Class A Linux cgroup v2 unified hierarchy mount point.
+	// source: https://docs.kernel.org/admin-guide/cgroup-v2.html#mounting
+	// checked: 2026-12-29
+	cgroupMountPrefix = "/sys/fs/cgroup"
 )
 
 // CgroupV2Config configures per-attempt cgroup v2 resource enforcement.
@@ -93,6 +99,19 @@ func (m *CgroupV2Manager) Probe() error {
 	}
 	if _, err := os.Stat(filepath.Join(m.root, "cgroup.controllers")); err != nil {
 		return fmt.Errorf("runtime: cgroup v2 controllers file missing under %q: %w", m.root, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(m.root, "cgroup.subtree_control"))
+	if err != nil {
+		return fmt.Errorf("runtime: read cgroup v2 subtree_control under %q: %w", m.root, err)
+	}
+	enabled := make(map[string]bool)
+	for _, controller := range strings.Fields(string(raw)) {
+		enabled[strings.TrimPrefix(controller, "+")] = true
+	}
+	for _, controller := range []string{"cpu", "memory", "pids"} {
+		if !enabled[controller] {
+			return fmt.Errorf("runtime: cgroup v2 controller %q is not enabled for children under %q", controller, m.root)
+		}
 	}
 	probeDir := filepath.Join(m.root, fmt.Sprintf("probe-%d-%d", os.Getpid(), m.seq.Add(1)))
 	if err := os.Mkdir(probeDir, 0o700); err != nil {
@@ -206,6 +225,12 @@ func (l *CgroupLeaf) Kill() error {
 }
 
 func (l *CgroupLeaf) killProcsFallback() error {
+	freezePath := filepath.Join(l.path, "cgroup.freeze")
+	if _, statErr := os.Stat(freezePath); statErr == nil {
+		if writeCgroupFile(freezePath, "1") == nil {
+			defer func() { _ = writeCgroupFile(freezePath, "0") }()
+		}
+	}
 	raw, err := os.ReadFile(filepath.Join(l.path, "cgroup.procs"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -219,11 +244,58 @@ func (l *CgroupLeaf) killProcsFallback() error {
 		if parseErr != nil || pid <= 0 {
 			continue
 		}
-		if sigErr := syscall.Kill(pid, syscall.SIGKILL); sigErr != nil && !errors.Is(sigErr, syscall.ESRCH) {
+		if sigErr := l.signalCgroupPID(pid); sigErr != nil {
 			errs = append(errs, sigErr)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (l *CgroupLeaf) signalCgroupPID(pid int) error {
+	pidfd, err := unix.PidfdOpen(pid, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		if errors.Is(err, syscall.ENOSYS) {
+			if !l.pidBelongsToCgroup(pid) {
+				return nil
+			}
+			if sigErr := syscall.Kill(pid, syscall.SIGKILL); sigErr != nil && !errors.Is(sigErr, syscall.ESRCH) {
+				return sigErr
+			}
+			return nil
+		}
+		return err
+	}
+	defer func() { _ = unix.Close(pidfd) }()
+	if !l.pidBelongsToCgroup(pid) {
+		return nil
+	}
+	if sigErr := unix.PidfdSendSignal(pidfd, unix.SIGKILL, nil, 0); sigErr != nil && !errors.Is(sigErr, syscall.ESRCH) {
+		return sigErr
+	}
+	return nil
+}
+
+func (l *CgroupLeaf) pidBelongsToCgroup(pid int) bool {
+	if l.path != cgroupMountPrefix && !strings.HasPrefix(l.path, cgroupMountPrefix+"/") {
+		return true
+	}
+	rel := strings.TrimPrefix(l.path, cgroupMountPrefix)
+	if rel == "" {
+		rel = "/"
+	}
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if after, ok := strings.CutPrefix(line, "0::"); ok {
+			return after == rel || strings.HasPrefix(after, rel+"/")
+		}
+	}
+	return false
 }
 
 // Cleanup kills any remaining processes in the leaf and removes the cgroup v2

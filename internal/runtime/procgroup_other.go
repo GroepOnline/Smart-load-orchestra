@@ -9,6 +9,8 @@ import (
 
 func configureProcessGroup(*exec.Cmd) {}
 
+func ensureProcessGroup(*exec.Cmd) {}
+
 func killProcessGroup(cmd *exec.Cmd) error {
 	if cmd.Process == nil {
 		return os.ErrProcessDone

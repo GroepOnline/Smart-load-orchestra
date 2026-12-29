@@ -118,7 +118,16 @@ func (s *GitMirrorStore) hasCommit(ctx context.Context, m *ExactRepoMaterializer
 
 func (s *GitMirrorStore) fetchIntoMirror(ctx context.Context, m *ExactRepoMaterializer, env []string, mirrorDir, remote, headSHA string, depth int64) error {
 	if depth == 0 {
-		if err := m.runGit(ctx, env, "-C", mirrorDir, "fetch", "--quiet", remote, headSHA); err != nil {
+		isShallow := false
+		if _, err := os.Stat(filepath.Join(mirrorDir, "shallow")); err == nil {
+			isShallow = true
+		}
+		headArgs := []string{"-C", mirrorDir, "fetch", "--quiet"}
+		if isShallow {
+			headArgs = append(headArgs, "--unshallow")
+		}
+		headArgs = append(headArgs, remote, headSHA)
+		if err := m.runGit(ctx, env, headArgs...); err != nil {
 			return fmt.Errorf("runtime: mirror fetch exact head full history: %w", err)
 		}
 		if err := m.runGit(ctx, env, "-C", mirrorDir, "fetch", "--quiet", "--tags", remote, "+refs/heads/*:refs/heads/*"); err != nil {

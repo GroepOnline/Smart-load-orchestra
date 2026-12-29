@@ -250,7 +250,10 @@ func (d *LinuxSandboxDriver) Prepare(_ context.Context, req SandboxRequest) (*Sa
 	if d.cgroups != nil {
 		leaf, err = d.cgroups.CreateLeaf(req.AttemptID, req.Resources, d.pidsMax)
 		if err != nil {
-			return nil, fmt.Errorf("runtime: prepare cgroup v2 leaf: %w", err)
+			if d.requireCgroups {
+				return nil, fmt.Errorf("runtime: prepare cgroup v2 leaf: %w", err)
+			}
+			leaf = nil
 		}
 	}
 	payload := linuxSandboxPayload{

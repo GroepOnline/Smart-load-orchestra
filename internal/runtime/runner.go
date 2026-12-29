@@ -264,12 +264,14 @@ func (r *AttemptRunner) newPreparedProcess(ctx context.Context, prepared Prepare
 	if env != nil {
 		cmd.Env = append([]string(nil), env...)
 	}
+	configureProcessGroup(cmd)
 	if prepared.Sandbox != nil && prepared.Sandbox.ApplyCmd != nil {
 		if err := prepared.Sandbox.ApplyCmd(cmd); err != nil {
 			return nil, fmt.Errorf("runtime: apply sandbox config: %w", err)
 		}
-	} else {
-		configureProcessGroup(cmd)
+		if prepared.Sandbox.KillProcess == nil {
+			ensureProcessGroup(cmd)
+		}
 	}
 	if prepared.Sandbox != nil && prepared.Sandbox.KillProcess != nil {
 		killFn := prepared.Sandbox.KillProcess

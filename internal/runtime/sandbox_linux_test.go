@@ -23,6 +23,9 @@ func newFakeCgroupV2Root(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu memory pids\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("cpu memory pids\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return root
 }
 

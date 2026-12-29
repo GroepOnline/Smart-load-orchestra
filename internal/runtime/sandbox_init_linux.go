@@ -75,7 +75,9 @@ func setupLinuxMountNamespace(payload linuxSandboxPayload) error {
 		return fmt.Errorf("make root mount private: %w", err)
 	}
 	if payload.MountProc {
-		_ = syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "")
+		if err := syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, ""); err != nil {
+			return fmt.Errorf("mount proc: %w", err)
+		}
 	}
 	for _, roPath := range payload.ReadOnlyBindPaths {
 		if err := bindMountReadOnly(roPath); err != nil {
@@ -193,5 +195,5 @@ func lookupBinaryInEnv(name string, env []string) (string, error) {
 			}
 		}
 	}
-	return exec.LookPath(name)
+	return "", exec.ErrNotFound
 }
