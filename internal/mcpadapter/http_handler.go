@@ -225,9 +225,22 @@ func (h *HTTPHandler) writeAuthProblem(w http.ResponseWriter, r *http.Request, e
 	problem.WriteForRequest(w, r, problem.Problem{
 		Status: status,
 		Title:  http.StatusText(status),
-		Detail: err.Error(),
+		Detail: authProblemDetail(status),
 		Code:   code,
 	})
+}
+
+func authProblemDetail(status int) string {
+	switch status {
+	case http.StatusForbidden:
+		return "authentication forbidden for requested resource"
+	case http.StatusTooManyRequests:
+		return "authentication replay capacity exceeded"
+	case http.StatusServiceUnavailable:
+		return "authentication service temporarily unavailable"
+	default:
+		return "authentication failed"
+	}
 }
 
 func (h *HTTPHandler) writeInsufficientScope(w http.ResponseWriter, r *http.Request) {

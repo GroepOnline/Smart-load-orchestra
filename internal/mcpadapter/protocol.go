@@ -256,7 +256,7 @@ func (s *Server) handleToolsCall(ctx context.Context, id any, params map[string]
 		}
 		return rpcResult(id, toolErrorResult(map[string]any{
 			"code":   "tool_error",
-			"detail": callErr.Error(),
+			"detail": "tool execution failed",
 		}))
 	}
 	return rpcResult(id, toolSuccessResult(result))

@@ -337,6 +337,44 @@ func migrateLegacyWorkflowConcurrency(ctx context.Context, configPath string, pi
 	return migrateLegacyWorkflowConcurrencyWithConfig(ctx, cfg, pin)
 }
 
+type controlPlaneStores struct {
+	entities *redisstore.EntityStore
+	leases   *redisstore.ExclusiveLeaseStore
+	outbox   *redisstore.OutboxStore
+	idem     *redisstore.IdempotencyStore
+	attempts *redisstore.Store
+}
+
+func buildControlPlaneStores(pin redisstore.SlotClientProvider, clock systemClock, writePin redisstore.Pin, cfg controlPlaneFile) (controlPlaneStores, error) {
+	entities, err := newConfiguredEntityStore(pin, clock, writePin, cfg)
+	if err != nil {
+		return controlPlaneStores{}, err
+	}
+	leases, err := redisstore.NewExclusiveLeaseStore(pin, clock, writePin)
+	if err != nil {
+		return controlPlaneStores{}, err
+	}
+	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
+	if err != nil {
+		return controlPlaneStores{}, err
+	}
+	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
+	if err != nil {
+		return controlPlaneStores{}, err
+	}
+	attempts, err := newConfiguredStore(pin, clock, cfg)
+	if err != nil {
+		return controlPlaneStores{}, err
+	}
+	return controlPlaneStores{
+		entities: entities,
+		leases:   leases,
+		outbox:   outbox,
+		idem:     idem,
+		attempts: attempts,
+	}, nil
+}
+
 func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
@@ -347,19 +385,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	}
 	clock := systemClock{}
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
-	entities, err := newConfiguredEntityStore(pin, clock, writePin, cfg)
-	if err != nil {
-		return nil, err
-	}
-	leases, err := redisstore.NewExclusiveLeaseStore(pin, clock, writePin)
-	if err != nil {
-		return nil, err
-	}
-	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
-	if err != nil {
-		return nil, err
-	}
-	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
+	stores, err := buildControlPlaneStores(pin, clock, writePin, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -367,14 +393,10 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	if err := writeInitialBootstrapConfig(ctx, entities, validator, bootstrapWrite, cfg.MaxPageLimit); err != nil {
+	if err := writeInitialBootstrapConfig(ctx, stores.entities, validator, bootstrapWrite, cfg.MaxPageLimit); err != nil {
 		return nil, err
 	}
 	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	attemptStore, err := newConfiguredStore(pin, clock, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +409,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	webhookProber, proberCloser, err := buildControlWebhookProber(cfg, entities, pin, writePin)
+	webhookProber, proberCloser, err := buildControlWebhookProber(cfg, stores.entities, pin, writePin)
 	if err != nil {
 		return nil, err
 	}
@@ -409,9 +431,9 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		JobCancellationMaxAttempts:        cfg.jobCancellationMaxAttempts(),
 		ScheduleBackfillMaxFires:          *cfg.ScheduleBackfillMaxFires,
 	}, controlsvc.Dependencies{
-		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
-		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
-		WebhookProber: webhookProber, Attempts: attemptStore, AttemptPin: writePin,
+		Entities: stores.entities, Aux: stores.entities, Leases: stores.leases, Outbox: stores.outbox,
+		Idempotency: stores.idem, Validator: validator, Clock: clock, IDs: ids,
+		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin,
 	})
 	if err != nil {
 		closeQuietly(proberCloser)
