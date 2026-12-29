@@ -7,13 +7,16 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
-	"flag"
-	"fmt"
 	"io"
 	"os"
 	"runtime/debug"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/direct"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/discovery"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/parity"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow"
 )
 
 // Release builds inject these via -ldflags "-X main.version=..."; the
@@ -29,6 +32,7 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	control.SetVersion(version)
 	if len(args) == 0 {
 		usage(stderr)
 		return 1
@@ -37,18 +41,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		"version":                   func() int { return cmdVersion(args[1:], stdout, stderr) },
 		"validate-canary":           func() int { return cmdValidateCanary(args[1:], stdout, stderr) },
 		"route-check":               func() int { return cmdRouteCheck(args[1:], stdin, stdout, stderr) },
-		"dispatch-dryrun":           func() int { return cmdDispatchDryRun(args[1:], stdin, stdout, stderr) },
-		"dispatch-admission":        func() int { return cmdDispatchAdmission(args[1:], stdin, stdout, stderr) },
+		"dispatch-dryrun":           func() int { return control.CmdDispatchDryRun(args[1:], stdin, stdout, stderr) },
+		"dispatch-admission":        func() int { return control.CmdDispatchAdmission(args[1:], stdin, stdout, stderr) },
 		"dispatch-discovery":        func() int { return cmdDiscovery(args[0], args[1:], stdin, stdout, stderr) },
-		"dispatch-source-queue":     func() int { return cmdDispatchSourceQueue(args[1:], stdin, stdout, stderr) },
+		"dispatch-source-queue":     func() int { return discovery.CmdDispatchSourceQueue(args[1:], stdin, stdout, stderr) },
 		"poll-discovery":            func() int { return cmdDiscovery(args[0], args[1:], stdin, stdout, stderr) },
-		"serve-webhook":             func() int { return cmdServeWebhook(args[1:], stdout, stderr) },
-		"publish-local-evidence":    func() int { return cmdPublishLocalEvidence(args[1:], stdout, stderr) },
-		"project-parity-evidence":   func() int { return cmdProjectParityEvidence(args[1:], stdout, stderr) },
-		"audit-workload-catalog":    func() int { return cmdAuditWorkloadCatalog(args[1:], stdout, stderr) },
-		"audit-discovery-cohort":    func() int { return cmdAuditDiscoveryCohort(args[1:], stdin, stdout, stderr) },
-		"repeat-shadow-measurement": func() int { return cmdControlledRepeatMeasurement(args[1:], stdout, stderr) },
-		"parity-report":             func() int { return cmdParityReport(args[1:], stdout, stderr) },
+		"serve-webhook":             func() int { return direct.CmdServeWebhook(args[1:], stdout, stderr) },
+		"publish-local-evidence":    func() int { return control.CmdPublishLocalEvidence(args[1:], stdout, stderr) },
+		"project-parity-evidence":   func() int { return parity.CmdProjectParityEvidence(args[1:], stdout, stderr) },
+		"audit-workload-catalog":    func() int { return workflow.CmdAuditWorkloadCatalog(args[1:], stdout, stderr) },
+		"audit-discovery-cohort":    func() int { return discovery.CmdAuditDiscoveryCohort(args[1:], stdin, stdout, stderr) },
+		"repeat-shadow-measurement": func() int { return control.CmdControlledRepeatMeasurement(args[1:], stdout, stderr) },
+		"parity-report":             func() int { return parity.CmdParityReport(args[1:], stdout, stderr) },
 		"help":                      func() int { usage(stdout); return 0 },
 		"-h":                        func() int { usage(stdout); return 0 },
 		"--help":                    func() int { usage(stdout); return 0 },
@@ -56,20 +60,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if command, ok := commands[args[0]]; ok {
 		return command()
 	}
-	warn(stderr, "chef-bridge: unknown command %q\n", args[0])
+	control.Warn(stderr, "chef-bridge: unknown command %q\n", args[0])
 	usage(stderr)
 	return 1
 }
 
 func cmdDiscovery(command string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if command == "poll-discovery" {
-		return cmdPollDiscovery(args, stdout, stderr)
+		return discovery.CmdPollDiscovery(args, stdout, stderr)
 	}
-	return cmdDispatchDiscovery(args, stdin, stdout, stderr)
+	return discovery.CmdDispatchDiscovery(args, stdin, stdout, stderr)
 }
 
 func usage(w io.Writer) {
-	warn(w, `chef-bridge — headless GitHub canary bridge
+	control.Warn(w, `chef-bridge — headless GitHub canary bridge
 
 Usage:
   chef-bridge version [--json]
@@ -88,27 +92,6 @@ Usage:
   chef-bridge repeat-shadow-measurement --control-url <url> --job-id <job> --measurement-id <id> --repeats <n> [--http-timeout <dur>]
   chef-bridge parity-report --incumbent <jsonl> --orchestrator <jsonl> --max-duration-increase-percent <n> --max-cost-increase-percent <n> --orchestrator-release <id>
 `)
-}
-
-func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	return fs
-}
-
-// parseFlags returns -1 when parsing succeeded so callers can write
-// `if code := parseFlags(fs, args); code >= 0 { return code }`. Flag parse
-// failures and -h already printed their text; ErrHelp maps to exit 0.
-func parseFlags(fs *flag.FlagSet, args []string) int {
-	err := fs.Parse(args)
-	switch {
-	case err == nil:
-		return -1
-	case errors.Is(err, flag.ErrHelp):
-		return 0
-	default:
-		return 1
-	}
 }
 
 // versionInfo is the build identity reported by `version`.
@@ -143,56 +126,50 @@ func buildInfo() versionInfo {
 	return info
 }
 
-func printJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
-}
-
 func cmdVersion(args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("version", stderr)
+	fs := control.NewFlagSet("version", stderr)
 	asJSON := fs.Bool("json", false, "print version information as JSON")
-	if code := parseFlags(fs, args); code >= 0 {
+	if code := control.ParseFlags(fs, args); code >= 0 {
 		return code
 	}
 	if fs.NArg() != 0 {
-		warn(stderr, "chef-bridge version: unexpected arguments: %v\n", fs.Args())
+		control.Warn(stderr, "chef-bridge version: unexpected arguments: %v\n", fs.Args())
 		return 1
 	}
 	info := buildInfo()
 	if *asJSON {
-		if err := printJSON(stdout, info); err != nil {
-			warn(stderr, "chef-bridge version: %v\n", err)
+		if err := control.PrintJSON(stdout, info); err != nil {
+			control.Warn(stderr, "chef-bridge version: %v\n", err)
 			return 1
 		}
 		return 0
 	}
-	warn(stdout, "chef-bridge %s commit=%s built=%s\n",
+	control.Warn(stdout, "chef-bridge %s commit=%s built=%s\n",
 		info.Version, info.Commit, info.BuildDate)
 	return 0
 }
 
 func cmdValidateCanary(args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("validate-canary", stderr)
+	fs := control.NewFlagSet("validate-canary", stderr)
 	policyPath := fs.String("policy", "", "path to the Class-C canary selector policy JSON (required)")
-	if code := parseFlags(fs, args); code >= 0 {
+	if code := control.ParseFlags(fs, args); code >= 0 {
 		return code
 	}
 	if fs.NArg() != 0 {
-		warn(stderr, "chef-bridge validate-canary: unexpected arguments: %v\n", fs.Args())
+		control.Warn(stderr, "chef-bridge validate-canary: unexpected arguments: %v\n", fs.Args())
 		return 1
 	}
 	if *policyPath == "" {
-		warn(stderr, "chef-bridge validate-canary: --policy is required"+"\n")
+		control.Warn(stderr, "chef-bridge validate-canary: --policy is required\n")
 		return 1
 	}
-	policy, err := loadCanaryPolicy(*policyPath)
+	pol, err := policy.LoadCanaryPolicy(*policyPath)
 	if err != nil {
-		warn(stderr, "chef-bridge validate-canary: %v\n", err)
+		control.Warn(stderr, "chef-bridge validate-canary: %v\n", err)
 		return 1
 	}
-	warn(stdout, "valid canary policy %s: dispatch_mode=%s canary_percent=%d selectors=%d\n",
-		*policyPath, policy.DispatchMode, policy.CanaryPercent, len(policy.Selectors))
+	control.Warn(stdout, "valid canary policy %s: dispatch_mode=%s canary_percent=%d selectors=%d\n",
+		*policyPath, pol.DispatchMode, pol.CanaryPercent, len(pol.Selectors))
 	return 0
 }
 
@@ -207,7 +184,7 @@ type routeCheckResult struct {
 }
 
 func cmdRouteCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fs := newFlagSet("route-check", stderr)
+	fs := control.NewFlagSet("route-check", stderr)
 	policyPath := fs.String("policy", "", "path to the Class-C canary selector policy JSON (required)")
 	payloadPath := fs.String("payload", "", "path to webhook job JSON payload ('-' reads stdin)")
 	repo := fs.String("repo", "", "repository full name (overrides payload)")
@@ -215,30 +192,30 @@ func cmdRouteCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	deliveryID := fs.String("delivery-id", "", "webhook delivery id (overrides payload)")
 	headSHA := fs.String("head-sha", "", "commit SHA the webhook job ran for (overrides payload)")
 	currentHeadSHA := fs.String("current-head-sha", "", "current branch head SHA used for stale-commit admission (overrides payload)")
-	workflow := fs.String("workflow", "", "workflow display name (overrides payload)")
+	workflowName := fs.String("workflow", "", "workflow display name (overrides payload)")
 	jobName := fs.String("job", "", "workflow job display name (overrides payload)")
-	if code := parseFlags(fs, args); code >= 0 {
+	if code := control.ParseFlags(fs, args); code >= 0 {
 		return code
 	}
 	if fs.NArg() != 0 {
-		warn(stderr, "chef-bridge route-check: unexpected arguments: %v\n", fs.Args())
+		control.Warn(stderr, "chef-bridge route-check: unexpected arguments: %v\n", fs.Args())
 		return 1
 	}
 	if *policyPath == "" {
-		warn(stderr, "chef-bridge route-check: --policy is required"+"\n")
+		control.Warn(stderr, "chef-bridge route-check: --policy is required\n")
 		return 1
 	}
-	policy, err := loadCanaryPolicy(*policyPath)
+	pol, err := policy.LoadCanaryPolicy(*policyPath)
 	if err != nil {
-		warn(stderr, "chef-bridge route-check: %v\n", err)
+		control.Warn(stderr, "chef-bridge route-check: %v\n", err)
 		return 1
 	}
-	job, err := resolveJob(fs, *payloadPath, repo, labels, deliveryID, headSHA, currentHeadSHA, workflow, jobName, stdin)
+	job, err := policy.ResolveJob(fs, *payloadPath, repo, labels, deliveryID, headSHA, currentHeadSHA, workflowName, jobName, stdin)
 	if err != nil {
-		warn(stderr, "chef-bridge route-check: %v\n", err)
+		control.Warn(stderr, "chef-bridge route-check: %v\n", err)
 		return 1
 	}
-	decision := policy.decide(job)
+	decision := pol.Decide(job)
 	result := routeCheckResult{
 		Repo:       job.Repo,
 		DeliveryID: job.DeliveryID,
@@ -248,14 +225,9 @@ func cmdRouteCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		Selected:   decision.Selected,
 		Reason:     decision.Reason,
 	}
-	if err := printJSON(stdout, result); err != nil {
-		warn(stderr, "chef-bridge route-check: %v\n", err)
+	if err := control.PrintJSON(stdout, result); err != nil {
+		control.Warn(stderr, "chef-bridge route-check: %v\n", err)
 		return 1
 	}
 	return 0
-}
-
-// warn writes diagnostics to w. A failed write must not change the exit path.
-func warn(w io.Writer, format string, a ...any) {
-	_, _ = fmt.Fprintf(w, format, a...)
 }
