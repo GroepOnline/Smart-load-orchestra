@@ -556,7 +556,7 @@ func TestInstallToolingLintersVerifiesCachedArchives(t *testing.T) {
 	fakeBin := filepath.Join(tmp, "bin")
 	_ = os.MkdirAll(fakeBin, 0o755)
 	curlLog := filepath.Join(tmp, "curl.log")
-	curlScript := "#!/usr/bin/env bash\necho \"$*\" >> '" + curlLog + "'\nwhile [ $# -gt 0 ]; do if [ \"$1\" = '-o' ]; then cp '" + goodPayload + "' \"$2\"; exit 0; fi; shift; done\nexit 1\n"
+	curlScript := "#!/usr/bin/env bash\nif [ \"$1\" = '--help' ]; then echo '--retry-all-errors'; exit 0; fi\necho \"$*\" >> '" + curlLog + "'\nwhile [ $# -gt 0 ]; do if [ \"$1\" = '-o' ]; then cp '" + goodPayload + "' \"$2\"; exit 0; fi; shift; done\nexit 1\n"
 	writeExecutableFile(t, filepath.Join(fakeBin, "curl"), []byte(curlScript))
 	writeExecutableFile(t, filepath.Join(fakeBin, "uname"), []byte("#!/usr/bin/env bash\necho x86_64\n"))
 
@@ -579,8 +579,14 @@ func TestInstallToolingLintersVerifiesCachedArchives(t *testing.T) {
 		t.Fatalf("install-tooling-linters probe failed: %v\n%s", err, out)
 	}
 	rawCurl, _ := os.ReadFile(curlLog)
-	if lines := strings.Split(strings.TrimSpace(string(rawCurl)), "\n"); len(lines) != 1 {
+	lines := strings.Split(strings.TrimSpace(string(rawCurl)), "\n")
+	if len(lines) != 1 {
 		t.Fatalf("expected 1 curl call (tampered cache rejected, second call hit cache), got %d", len(lines))
+	}
+	for _, wantFlag := range []string{"--retry 5", "--retry-delay 2", "--connect-timeout 15", "--max-time 120", "--retry-all-errors"} {
+		if !strings.Contains(lines[0], wantFlag) {
+			t.Fatalf("expected curl download args to contain %q, got: %q", wantFlag, lines[0])
+		}
 	}
 	gotCached, _ := os.ReadFile(cachedPath)
 	if string(gotCached) != "trusted-archive-bytes" {

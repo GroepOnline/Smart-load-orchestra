@@ -44,7 +44,9 @@ $(GOLANGCI_BIN):
 	@set -eu -o pipefail; \
 	  tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
 	  asset='golangci-lint-$(GOLANGCI_VERSION)-linux-$(GOLANGCI_ARCH)'; \
-	  curl -fsSL "https://github.com/golangci/golangci-lint/releases/download/v$(GOLANGCI_VERSION)/$$asset.tar.gz" -o "$$tmp/lint.tar.gz"; \
+	  retry_all_flags=(); \
+	  if curl --help all 2>/dev/null | grep -q -- '--retry-all-errors'; then retry_all_flags+=(--retry-all-errors); fi; \
+	  curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 $${retry_all_flags[@]+"$${retry_all_flags[@]}"} "https://github.com/golangci/golangci-lint/releases/download/v$(GOLANGCI_VERSION)/$$asset.tar.gz" -o "$$tmp/lint.tar.gz"; \
 	  printf '%s  %s\n' "$(GOLANGCI_SHA_$(GOLANGCI_ARCH))" "$$tmp/lint.tar.gz" | sha256sum -c -; \
 	  tar -xzf "$$tmp/lint.tar.gz" -C "$$tmp" -- "$$asset/golangci-lint"; \
 	  mv "$$tmp/$$asset/golangci-lint" "$@"

@@ -100,6 +100,16 @@ cleanup_bootstrap_tmpdir() {
   fi
 }
 
+download_file() {
+  local url="$1"
+  local dst="$2"
+  local retry_all_flags=()
+  if curl --help all 2>/dev/null | grep -q -- '--retry-all-errors'; then
+    retry_all_flags+=(--retry-all-errors)
+  fi
+  curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 ${retry_all_flags[@]+"${retry_all_flags[@]}"} "$url" -o "$dst"
+}
+
 ensure_gitleaks() {
   local candidate pinned arch gl_arch sha url
   if candidate="$(command -v gitleaks 2>/dev/null)" && [ -x "$candidate" ]; then
@@ -127,7 +137,7 @@ ensure_gitleaks() {
   url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${gl_arch}.tar.gz"
   bootstrap_tmpdir="$(mktemp -d)"
   trap 'cleanup_bootstrap_tmpdir' EXIT RETURN
-  curl -fsSL "$url" -o "${bootstrap_tmpdir}/gitleaks.tar.gz"
+  download_file "$url" "${bootstrap_tmpdir}/gitleaks.tar.gz"
   printf '%s  %s\n' "$sha" "${bootstrap_tmpdir}/gitleaks.tar.gz" | sha256sum -c - >&2
   tar -xzf "${bootstrap_tmpdir}/gitleaks.tar.gz" -C "$bootstrap_tmpdir" gitleaks
   atomic_install_bin "${bootstrap_tmpdir}/gitleaks" "$pinned"
@@ -156,7 +166,7 @@ ensure_yq() {
   url="https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${arch}"
   bootstrap_tmpdir="$(mktemp -d)"
   trap 'cleanup_bootstrap_tmpdir' EXIT RETURN
-  curl -fsSL "$url" -o "${bootstrap_tmpdir}/yq"
+  download_file "$url" "${bootstrap_tmpdir}/yq"
   printf '%s  %s\n' "$sha" "${bootstrap_tmpdir}/yq" | sha256sum -c - >&2
   atomic_install_bin "${bootstrap_tmpdir}/yq" "$pinned"
   printf '%s\n' "$pinned"
@@ -183,7 +193,7 @@ ensure_promtool() {
   url="https://github.com/prometheus/prometheus/releases/download/v${PROMTOOL_VERSION}/prometheus-${PROMTOOL_VERSION}.linux-${arch}.tar.gz"
   bootstrap_tmpdir="$(mktemp -d)"
   trap 'cleanup_bootstrap_tmpdir' EXIT RETURN
-  curl -fsSL "$url" -o "${bootstrap_tmpdir}/prometheus.tar.gz"
+  download_file "$url" "${bootstrap_tmpdir}/prometheus.tar.gz"
   printf '%s  %s\n' "$sha" "${bootstrap_tmpdir}/prometheus.tar.gz" | sha256sum -c - >&2
   tar -xzf "${bootstrap_tmpdir}/prometheus.tar.gz" -C "$bootstrap_tmpdir" "prometheus-${PROMTOOL_VERSION}.linux-${arch}/promtool"
   atomic_install_bin "${bootstrap_tmpdir}/prometheus-${PROMTOOL_VERSION}.linux-${arch}/promtool" "$pinned"
