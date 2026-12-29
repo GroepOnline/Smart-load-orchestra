@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "10d865aa463936b90b2277bd67afbe5ddd787928",
-  "base_tree_sha": "eebbf84b5ff014c3283eb7b418fe9df091119e30",
-  "diff_digest_sha256": "97a5e9e1164e062a066d598a1e7affa663ff319e63dea027bf6efad3b504298a",
+  "base_sha": "07629eebd925003e7aad0de196cb1b220999fdb1",
+  "base_tree_sha": "092460d33e199529471254c577b053b30391e72a",
+  "diff_digest_sha256": "1758304b2cead6a0020f1a6f9897282bc939ddd3501aac08ae223d10a9b0d209",
   "checks": [
     "verify-gate"
   ],
@@ -56,11 +56,6 @@
       "path": "internal/bootstrap/schema_test.go",
       "status": "M",
       "sha256": "f250c7d4e0fa5c6644e054c1dd0764e1899bf77a486b3d0b3e2583862b30fa3c"
-    },
-    {
-      "path": "internal/control/approval_policy.go",
-      "status": "A",
-      "sha256": "67b030fcc49d7ea81bc79a617280b48006f0c0795780d4315e9d0a1450e31ab8"
     },
     {
       "path": "internal/control/collaborators.go",
@@ -145,7 +140,7 @@
     {
       "path": "internal/control/types.go",
       "status": "M",
-      "sha256": "b60d9658d539906f3a07124535f41888393c86a3363780f444c5d1cb853c5582"
+      "sha256": "a45a2bbc11bbddcb2eb3448336b66147180519a250c5ed36bea549b3bc3f0f7f"
     },
     {
       "path": "internal/control/workflow_batch_admission_test.go",
