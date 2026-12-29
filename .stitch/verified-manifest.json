@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "907bdbfc29c26eb70dc7c0daafa04ec1efee6d6d",
-  "base_tree_sha": "81c0ea1feda5f5eb3bb9f80f71d4f1ba2bf1f799",
-  "diff_digest_sha256": "eac178cd8c155c09492be9955c199e783f5d6cf89d4c17c55bfd8d02894fb65b",
+  "base_sha": "06f3635f208aa22216c63996586833f31ed3c164",
+  "base_tree_sha": "9f2b6eba658a6f4d42d21259769a1cea7f461a2e",
+  "diff_digest_sha256": "20d5ec50bc6f3958bdc1b4709480697916f2e04aa127c67eb132716b18af45bf",
   "checks": [
     "verify-gate"
   ],
@@ -115,7 +115,7 @@
     {
       "path": "internal/control/types.go",
       "status": "M",
-      "sha256": "591e07499b2c1d2fb96b42c0253339774edeee67bf9408ff6902fed15cf09aeb"
+      "sha256": "797c52cf20b5a0a01a683c38fdde6c82fde5577b002f05d8c27d71dcf2c4f6df"
     },
     {
       "path": "internal/control/workflow_expand.go",
