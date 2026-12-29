@@ -460,7 +460,7 @@ func (s *Service) cancelActiveScheduleJobs(ctx context.Context, sched domain.Sch
 			IdempotencyKey: cancelKey,
 			TenantID:       activeJob.TenantID,
 		}, activeJob.ID); err != nil {
-			return false, err
+			return cancelled, err
 		}
 		cancelled = true
 	}

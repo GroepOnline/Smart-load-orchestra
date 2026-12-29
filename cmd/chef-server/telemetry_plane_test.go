@@ -56,3 +56,23 @@ func TestReadIngestSecretsFromEnv(t *testing.T) {
 		}
 	})
 }
+
+func TestExtractWebhookDetailLabels(t *testing.T) {
+	if got := extractWebhookDetailLabels(nil); got != nil {
+		t.Fatalf("nil detail = %v, want nil", got)
+	}
+	if got := extractWebhookDetailLabels(map[string]any{"count": 3}); got != nil {
+		t.Fatalf("non-string detail = %v, want nil", got)
+	}
+	got := extractWebhookDetailLabels(map[string]any{
+		"env":   "prod",
+		"count": 42,
+		"labels": map[string]any{
+			"tier": "critical",
+			"num":  7,
+		},
+	})
+	if len(got) != 2 || got["env"] != "prod" || got["tier"] != "critical" {
+		t.Fatalf("extractWebhookDetailLabels = %v, want env=prod tier=critical", got)
+	}
+}

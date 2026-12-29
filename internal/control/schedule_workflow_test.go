@@ -372,3 +372,54 @@ func TestAdmitWorkflowPartialFailureCancelsEarlierSteps(t *testing.T) {
 		t.Fatalf("expected earlier step job %s to be CANCELLED after partial failure, got %s", page.Items[0].ID, page.Items[0].State)
 	}
 }
+
+func TestRollbackAdmittedWorkflowJobsReportsCancelErrorsAndDetachesCancel(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := seedSchedulePrereqs(t, h, 50)
+
+	jobTpl := makeTestSchedule(poolID, sourceID, profileID, 10, domain.OverlapAllow).JobTemplate
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "rb-job-1", TenantID: jobTpl.TenantID}, buildJobFromTemplate(jobTpl, "rb-job-1", nil))
+	if err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+
+	// Even with an already-cancelled request context, rollback must still cancel
+	// the admitted job and report any failure from an invalid/missing job ID.
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	rbErr := h.svc.rollbackAdmittedWorkflowJobs(cancelledCtx, "wf:rb-err", jobTpl.TenantID, []string{created.ID, "job_01J00000000000000000000999"})
+	if rbErr == nil {
+		t.Fatal("expected rollback error for missing job ID, got nil")
+	}
+	reloaded, _, err := h.svc.GetJob(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetJob: %v", err)
+	}
+	if reloaded.State != domain.JobCancelled {
+		t.Fatalf("expected %s to be CANCELLED even when parent ctx was cancelled, got %s", created.ID, reloaded.State)
+	}
+}
+
+func TestCancelActiveScheduleJobsReportsPartialCancellation(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := seedSchedulePrereqs(t, h, 50)
+
+	sched := makeTestSchedule(poolID, sourceID, profileID, 10, domain.OverlapCancelOther)
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "partial-cancel-1", TenantID: sched.JobTemplate.TenantID}, buildJobFromTemplate(sched.JobTemplate, "partial-cancel-1", nil))
+	if err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+	activeJobs := []domain.Job{
+		created,
+		{Envelope: domain.Envelope{ID: "job_01J00000000000000000000999"}, TenantID: sched.JobTemplate.TenantID},
+	}
+	cancelled, err := h.svc.cancelActiveScheduleJobs(ctx, sched, activeJobs, "sched:partial:cancel")
+	if err == nil {
+		t.Fatal("expected error when second active job cannot be cancelled")
+	}
+	if !cancelled {
+		t.Fatal("expected cancelled=true when first active job succeeded before second failed")
+	}
+}

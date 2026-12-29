@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -154,7 +155,9 @@ func (s *Service) admitWorkflowOrJob(
 		}, job)
 		if err != nil {
 			if !dryRun && len(admittedIDs) > 0 {
-				s.rollbackAdmittedWorkflowJobs(ctx, baseIdemKey, step.TenantID, admittedIDs)
+				if rbErr := s.rollbackAdmittedWorkflowJobs(ctx, baseIdemKey, step.TenantID, admittedIDs); rbErr != nil {
+					return nil, nil, errors.Join(err, rbErr)
+				}
 			}
 			return nil, nil, err
 		}
@@ -164,14 +167,19 @@ func (s *Service) admitWorkflowOrJob(
 	return nil, admittedIDs, nil
 }
 
-func (s *Service) rollbackAdmittedWorkflowJobs(ctx context.Context, baseIdemKey, tenantID string, admittedIDs []string) {
+func (s *Service) rollbackAdmittedWorkflowJobs(ctx context.Context, baseIdemKey, tenantID string, admittedIDs []string) error {
+	rollbackCtx := context.WithoutCancel(ctx)
+	var errs []error
 	for i := len(admittedIDs) - 1; i >= 0; i-- {
 		jobID := admittedIDs[i]
-		_, _, _ = s.CancelJob(ctx, MutateOptions{
+		if _, _, err := s.CancelJob(rollbackCtx, MutateOptions{
 			IdempotencyKey: fmt.Sprintf("%s:rollback:%s", baseIdemKey, jobID),
 			TenantID:       tenantID,
-		}, jobID)
+		}, jobID); err != nil {
+			errs = append(errs, fmt.Errorf("rollback cancel job %s: %w", jobID, err))
+		}
 	}
+	return errors.Join(errs...)
 }
 
 func buildJobFromTemplate(tpl domain.ScheduleJobTemplate, idemKey string, deps []domain.JobDependency) domain.Job {

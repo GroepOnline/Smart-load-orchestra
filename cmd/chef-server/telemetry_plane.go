@@ -189,11 +189,35 @@ func (a controlEventTriggerAdapter) EvaluateWebhookEvent(ctx context.Context, ev
 		RawSource:       ev.Source,
 		Subject:         ev.Subject,
 		Label:           ev.Label,
+		Labels:          extractWebhookDetailLabels(ev.Detail),
 	})
 	if err != nil {
 		return 0, err
 	}
 	return len(res.AdmittedJobIDs), nil
+}
+
+func extractWebhookDetailLabels(detail map[string]any) map[string]string {
+	if len(detail) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(detail))
+	for k, v := range detail {
+		if s, ok := v.(string); ok {
+			out[k] = s
+		}
+	}
+	if nested, ok := detail["labels"].(map[string]any); ok {
+		for k, v := range nested {
+			if s, ok := v.(string); ok {
+				out[k] = s
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher, authResolver io.Closer, triggerEval webhook.EventTriggerEvaluator) (http.Handler, io.Closer, error) {

@@ -146,8 +146,24 @@ func TestIngestHandlerBearerTenantBindingAndTriggerBeforeFanOut(t *testing.T) {
 		},
 	}
 
-	// Trigger failure returns 503 BEFORE outbound webhook fan-out runs.
 	failingSpy := &spyTriggerEvaluator{returnErr: errors.New("valkey unavailable")}
+
+	// Fail closed: plain BearerTokens alongside BearerTokenTenants still requires DefaultTenantID.
+	if _, err := NewIngestHandler(IngestConfig{
+		Deliverer:               disp,
+		Subscriptions:           subs,
+		TriggerEvaluator:        failingSpy,
+		BearerTokens:            []string{"plain-tok"},
+		BearerTokenTenants:      map[string]string{"tok-a": "tenant-a"},
+		MaxBodyBytes:            64 << 10,
+		MaxDeliveryAttempts:     1,
+		MaxConcurrentDeliveries: 2,
+		Now:                     func() time.Time { return fixedNow },
+	}); err == nil {
+		t.Fatal("expected NewIngestHandler to reject plain BearerTokens without DefaultTenantID when TriggerEvaluator is set")
+	}
+
+	// Trigger failure returns 503 BEFORE outbound webhook fan-out runs.
 	handler, err := NewIngestHandler(IngestConfig{
 		Deliverer:               disp,
 		Subscriptions:           subs,

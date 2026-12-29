@@ -147,6 +147,10 @@ func (c IngestConfig) validate() error {
 	if c.MaxConcurrentDeliveries < 1 {
 		return fmt.Errorf("webhook: ingest max concurrent deliveries must be positive")
 	}
+	return c.validateAuth()
+}
+
+func (c IngestConfig) validateAuth() error {
 	hasDynamicVerifier := c.SecretResolver != nil && len(c.SecretRefs) > 0
 	if c.Verifier == nil && !hasDynamicVerifier && len(c.BearerTokens) == 0 && len(c.BearerTokenTenants) == 0 {
 		return fmt.Errorf("webhook: ingest requires signature verification or bearer token authentication")
@@ -154,8 +158,8 @@ func (c IngestConfig) validate() error {
 	if err := validateIngestBearerTokens(c.BearerTokens, c.BearerTokenTenants); err != nil {
 		return err
 	}
-	if c.TriggerEvaluator != nil && strings.TrimSpace(c.DefaultTenantID) == "" && len(c.BearerTokenTenants) == 0 {
-		return fmt.Errorf("webhook: ingest trigger evaluator requires DefaultTenantID or BearerTokenTenants")
+	if c.TriggerEvaluator != nil && strings.TrimSpace(c.DefaultTenantID) == "" && (len(c.BearerTokenTenants) == 0 || len(c.BearerTokens) > 0) {
+		return fmt.Errorf("webhook: ingest trigger evaluator requires DefaultTenantID when plain bearer tokens or signature-only auth are configured")
 	}
 	return nil
 }
