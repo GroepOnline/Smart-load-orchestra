@@ -7,20 +7,9 @@
   "base_ref": "origin/main",
   "base_sha": "f7bca9818b113c83e07a1899f52273bcfb8cb09f",
   "base_tree_sha": "fd8e81c2477e9d6ebe42d8866041ee8349e29137",
-  "diff_digest_sha256": "9f1a1bc9e2c56c7507da95f4e20db79124f51b233b35cdcf34bf4eee8b71cd13",
+  "diff_digest_sha256": "99a508416a77c65b1d143ffb874869d91e6977a698e94fe7c19e1a515c8a6753",
   "checks": [
-    "check-domain-exports",
-    "check-file-budgets",
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "golangci-lint",
-    "revive",
-    "verify-lint",
-    "verify-openapi",
-    "verify-security",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -56,7 +45,7 @@
     {
       "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
-      "sha256": "66c48880e3c4dd18aabaa50d727831b76351105bee4683e192f9362b048d02ab"
+      "sha256": "dd41da18033d254523a19bccdd62d00489d802eed4d3224226e0e39e0905e481"
     },
     {
       "path": "internal/bootstrap/schema_test.go",
@@ -86,7 +75,7 @@
     {
       "path": "internal/control/event_trigger_eval.go",
       "status": "A",
-      "sha256": "efd96a2538e40634e88f27f62bafebf9084751b8a0d360b018a3f42059e20c11"
+      "sha256": "b3d46efc0074fbb50aa287718880ec65b4d697e6784b80a811529ade289c2eb5"
     },
     {
       "path": "internal/control/event_triggers.go",
@@ -96,12 +85,12 @@
     {
       "path": "internal/control/event_triggers_test.go",
       "status": "A",
-      "sha256": "c53cf7c79adef1ffbc6695a5c118096c644f8d51c0997a33e7584dbfeb394cff"
+      "sha256": "36fe8ec167b41a629ae4dba4c23a5138b8656429c0c83e57886d3ea5a3bcf5de"
     },
     {
       "path": "internal/control/schedule_workflow_test.go",
       "status": "A",
-      "sha256": "c4f369d32f737f6a5eb8d5e6a60b826bf7504414f5030c58ac3e5c45a2ea8501"
+      "sha256": "1f7fa123032f0c28298267e85b03a8d3f410a236602c08a0117a98cfa24944f7"
     },
     {
       "path": "internal/control/scheduler_tick.go",
@@ -126,7 +115,7 @@
     {
       "path": "internal/control/workflow_expand.go",
       "status": "A",
-      "sha256": "90afe4d043a77413934e8b54bc459f7aa4ac90a6297cf16e4323e1e34e602be3"
+      "sha256": "144fa22f79e6d4851f7075f7ed58ce5f8134a3b41623961d29b13f1390692cac"
     },
     {
       "path": "internal/domain/event_trigger.go",
@@ -196,12 +185,12 @@
     {
       "path": "internal/webhook/ingest.go",
       "status": "M",
-      "sha256": "3d887548800911bb52333655dc92334bc92416030004f97ec945719a25465afd"
+      "sha256": "b41d3e8e28b95fff472964f926d68f9c3ef9ba15160377d837de8308af08fed9"
     },
     {
       "path": "internal/webhook/ingest_trigger_test.go",
       "status": "A",
-      "sha256": "a07ff07dd42962fbe6cd6f4979f7f1f7216baf701a71d6d66253278dfae86fcf"
+      "sha256": "32d9952fe6add70270be63b98912fb932ae7f712c810881870567f5dbaf1b13c"
     },
     {
       "path": "schemas/event-trigger.schema.json",
