@@ -215,6 +215,9 @@ func (t *transport) catchUpAndAttach(
 			}
 			attachAttempts++
 			if attachAttempts >= maxCatchUpAttachAttempts {
+				if ctx.Err() == nil && onReadErr != nil {
+					onReadErr()
+				}
 				return nil, lastID, false
 			}
 			state.startRingSeq = t.hub.currentNextSeq()
