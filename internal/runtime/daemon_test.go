@@ -393,19 +393,14 @@ func TestDaemonIdleHeartbeatsAndIsolatedConsecutiveAttempts(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("stdout lines = %q, want 2 NDJSON records", stdout.String())
 	}
-	wantIDs := map[string]bool{"att_noisy_1": true, "att_clean_2": true}
-	for i, line := range lines {
+	for i, wantID := range []string{"att_noisy_1", "att_clean_2"} {
 		var summary AttemptSummary
-		if err := json.Unmarshal([]byte(line), &summary); err != nil {
-			t.Fatalf("line %d invalid json %q: %v", i, line, err)
+		if err := json.Unmarshal([]byte(lines[i]), &summary); err != nil {
+			t.Fatalf("line %d invalid json %q: %v", i, lines[i], err)
 		}
-		if !wantIDs[summary.AttemptID] || summary.ExitCode != 0 || !summary.OK {
+		if summary.AttemptID != wantID || summary.ExitCode != 0 || !summary.OK {
 			t.Fatalf("summary[%d] = %+v", i, summary)
 		}
-		delete(wantIDs, summary.AttemptID)
-	}
-	if len(wantIDs) != 0 {
-		t.Fatalf("missing summaries: %v", wantIDs)
 	}
 }
 

@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "f56695719662d2960b46dbd2563c6f3d447f2a1b",
-  "base_tree_sha": "2e923143d8e102a3af3aa642ab32aaa4f8fe42c0",
-  "diff_digest_sha256": "bdae6dfa18e31122190be98b5940b778b8e6ad2d3d829a0c85a101a9173b7951",
+  "base_sha": "ab40cae4bc0eaaacfa0637c93ae1ae5fbd6c5b93",
+  "base_tree_sha": "f88b02218ff9b522b331910e6acf9d8aa42742e4",
+  "diff_digest_sha256": "b3598047143c3fdb332159e4c64eee0aa45601f4ab4ba13daf4ea244d95e2bd9",
   "checks": [
     "verify-gate"
   ],
@@ -81,11 +81,6 @@
       "path": "internal/runtime/cgroup_other.go",
       "status": "A",
       "sha256": "46422a7361e01d770f2fcb94c4adcd15593ddbfb331145f9cfcec2337b5d82c4"
-    },
-    {
-      "path": "internal/runtime/daemon_test.go",
-      "status": "M",
-      "sha256": "b94935e70e8fae27b23628a5b66d096805f4cb3b44fef41d06a4dd35282cd302"
     },
     {
       "path": "internal/runtime/git_mirror.go",
