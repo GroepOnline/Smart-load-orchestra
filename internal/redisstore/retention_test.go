@@ -183,3 +183,156 @@ func TestRetentionConfigValidation(t *testing.T) {
 		t.Fatalf("min retention > max age err = %v, want ErrBadInput", err)
 	}
 }
+
+func TestReapEventsEdgeCasesAndCanonicalFallback(t *testing.T) {
+	ctx := context.Background()
+	env := newControlTestEnv(t, 1)
+
+	if _, err := env.entities.ReapEvents(ctx, EventRetentionConfig{MaxAge: -1}, 10); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("invalid config err = %v, want ErrBadInput", err)
+	}
+	if _, err := env.entities.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("zero limit err = %v, want ErrBadInput", err)
+	}
+	res, err := env.entities.ReapEvents(ctx, EventRetentionConfig{}, 10)
+	if err != nil || res != (EventReapResult{}) {
+		t.Fatalf("disabled retention = (%+v, %v), want zero result and nil err", res, err)
+	}
+	res, err = env.entities.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 10)
+	if err != nil || res != (EventReapResult{}) {
+		t.Fatalf("empty store reap = (%+v, %v), want zero result and nil err", res, err)
+	}
+
+	// Simulate a legacy event present in canonical :idx without an :idx:arrival entry.
+	legacyID := "evt_00000000000000000000000009"
+	raw, _ := json.Marshal(map[string]any{"id": legacyID, "type": "job.finished"})
+	if err := env.entities.Create(ctx, domain.KindEvent, raw); err != nil {
+		t.Fatalf("Create(legacy): %v", err)
+	}
+	delete(env.fake.zset(EventArrivalIndexKey()), legacyID)
+
+	env.clock.Advance(2 * time.Hour)
+	res, err = env.entities.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 10)
+	if err != nil {
+		t.Fatalf("ReapEvents(canonical fallback): %v", err)
+	}
+	if res.Reaped != 1 || res.FloorID != legacyID {
+		t.Fatalf("canonical fallback reap = %+v, want reaped=1 floorID=%q", res, legacyID)
+	}
+}
+
+func TestParseEventReapReply(t *testing.T) {
+	got, err := parseEventReapReply([]any{int64(2), int64(5), "evt_5"})
+	if err != nil {
+		t.Fatalf("parseEventReapReply(valid): %v", err)
+	}
+	if got.Reaped != 2 || got.FloorSeq != 5 || got.FloorID != "evt_5" {
+		t.Fatalf("parsed = %+v, want {2 5 evt_5}", got)
+	}
+
+	badReplies := []any{
+		"not-a-slice",
+		[]any{int64(1), int64(2)},
+		[]any{"bad", int64(2), "evt_2"},
+		[]any{int64(1), "bad", "evt_2"},
+		[]any{int64(1), int64(2), int64(99)},
+	}
+	for i, reply := range badReplies {
+		if _, err := parseEventReapReply(reply); err == nil {
+			t.Fatalf("case %d: expected error for reply %#v", i, reply)
+		}
+	}
+}
+
+func TestReapDecisionTracesEdgeCasesAndCursorPagination(t *testing.T) {
+	ctx := context.Background()
+	env := newControlTestEnv(t, 1)
+
+	if _, _, err := env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{MaxAge: -1}, "", 10); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("invalid config err = %v, want ErrBadInput", err)
+	}
+	if _, _, err := env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{MaxAge: time.Minute}, "", 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("zero limit err = %v, want ErrBadInput", err)
+	}
+	if _, _, err := env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{MaxAge: time.Minute}, "bad{cursor}", 10); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("invalid cursor err = %v, want ErrBadInput", err)
+	}
+	reaped, nextCursor, err := env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{}, "", 10)
+	if err != nil || reaped != 0 || nextCursor != "" {
+		t.Fatalf("disabled retention = (%d, %q, %v), want (0, \"\", nil)", reaped, nextCursor, err)
+	}
+	reaped, nextCursor, err = env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{MaxAge: time.Minute}, "trc_00000000000000000000000001", 10)
+	if err != nil || reaped != 0 || nextCursor != "" {
+		t.Fatalf("empty store reap = (%d, %q, %v), want (0, \"\", nil)", reaped, nextCursor, err)
+	}
+
+	for _, id := range []string{
+		"trc_00000000000000000000000010",
+		"trc_00000000000000000000000011",
+		"trc_00000000000000000000000012",
+	} {
+		raw, _ := json.Marshal(map[string]any{"id": id, "job_id": "job_2"})
+		if err := env.entities.Create(ctx, domain.KindDecisionTrace, raw); err != nil {
+			t.Fatalf("Create(%s): %v", id, err)
+		}
+	}
+	env.clock.Advance(2 * time.Hour)
+
+	reaped, nextCursor, err = env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{
+		MaxAge:       time.Minute,
+		MinRetention: time.Second,
+	}, "", 2)
+	if err != nil {
+		t.Fatalf("first page reap: %v", err)
+	}
+	if reaped != 2 || nextCursor != "trc_00000000000000000000000011" {
+		t.Fatalf("first page = (%d, %q), want (2, trc_00000000000000000000000011)", reaped, nextCursor)
+	}
+
+	reaped, nextCursor, err = env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{
+		MaxAge:       time.Minute,
+		MinRetention: time.Second,
+	}, nextCursor, 2)
+	if err != nil {
+		t.Fatalf("second page reap: %v", err)
+	}
+	if reaped != 1 || nextCursor != "" {
+		t.Fatalf("second page = (%d, %q), want (1, \"\")", reaped, nextCursor)
+	}
+}
+
+func TestEventRetentionFloorAndLatestEventIDEdgeCases(t *testing.T) {
+	ctx := context.Background()
+	env := newControlTestEnv(t, 1)
+
+	floor, err := env.entities.EventRetentionFloor(ctx)
+	if err != nil || floor != (EventRetentionFloor{}) {
+		t.Fatalf("empty EventRetentionFloor = (%+v, %v), want zero", floor, err)
+	}
+	latest, err := env.entities.LatestEventID(ctx)
+	if err != nil || latest != "" {
+		t.Fatalf("empty LatestEventID = (%q, %v), want empty", latest, err)
+	}
+
+	for _, id := range []string{"evt_00000000000000000000000001", "evt_00000000000000000000000005"} {
+		raw, _ := json.Marshal(map[string]any{"id": id, "type": "job.started"})
+		if err := env.entities.Create(ctx, domain.KindEvent, raw); err != nil {
+			t.Fatalf("Create(%s): %v", id, err)
+		}
+	}
+	latest, err = env.entities.LatestEventID(ctx)
+	if err != nil || latest != "evt_00000000000000000000000005" {
+		t.Fatalf("LatestEventID = (%q, %v), want evt_00000000000000000000000005", latest, err)
+	}
+
+	meta := env.fake.hash(EventArrivalMetaKey())
+	meta["retention_floor_seq"] = "not-a-number"
+	if _, err := env.entities.EventRetentionFloor(ctx); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("malformed floor seq err = %v, want ErrBadInput", err)
+	}
+	meta["retention_floor_seq"] = "3"
+	meta["retention_updated_ms"] = "-5"
+	if _, err := env.entities.EventRetentionFloor(ctx); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("negative updated_ms err = %v, want ErrBadInput", err)
+	}
+}
