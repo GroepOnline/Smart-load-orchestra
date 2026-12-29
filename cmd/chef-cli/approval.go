@@ -36,29 +36,6 @@ func approvalFlagTakesValue(flag string) bool {
 	}
 }
 
-func extractApprovalAction(args []string) (string, []string, bool) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return "", nil, false
-		}
-		if strings.HasPrefix(arg, "-") {
-			if !strings.Contains(arg, "=") && approvalFlagTakesValue(arg) && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		if isApprovalSubcommand(arg) {
-			remaining := make([]string, 0, len(args)-1)
-			remaining = append(remaining, args[:i]...)
-			remaining = append(remaining, args[i+1:]...)
-			return arg, remaining, true
-		}
-		return "", nil, false
-	}
-	return "", nil, false
-}
-
 func approvalUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli approval <approvalId> [--endpoint <url>]
@@ -75,7 +52,7 @@ func approvalCmd(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		approvalUsage(stderr)
 		return fmt.Errorf("approval requires a subcommand or approval id")
 	}
-	if action, remaining, ok := extractApprovalAction(args); ok {
+	if action, remaining, ok := extractCommandAction(args, approvalFlagTakesValue, isApprovalSubcommand); ok {
 		switch action {
 		case "list":
 			return approvalListCmd(ctx, remaining, stdout, stderr)
