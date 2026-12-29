@@ -6,8 +6,11 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"io"
 	"log/slog"
 	"os"
@@ -194,6 +197,20 @@ func buildNodePlaneDependencies(cfg controlPlaneFile, contract offlineContract, 
 	return deps, closer, nil
 }
 
+func controlMCPAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylist, opts ...dpopReplayOptions) (auth.Authenticator, error) {
+	mcpCfg := cfg
+	if mcpAud := mcpadapter.MCPResourceURL(cfg.Auth.Audience); mcpAud != "" {
+		compat := make([]string, 0, 1+len(cfg.Auth.CompatibilityAudiences))
+		if baseAud := strings.TrimSpace(cfg.Auth.Audience); baseAud != "" && baseAud != mcpAud {
+			compat = append(compat, baseAud)
+		}
+		compat = append(compat, cfg.Auth.CompatibilityAudiences...)
+		mcpCfg.Auth.Audience = mcpAud
+		mcpCfg.Auth.CompatibilityAudiences = compat
+	}
+	return controlAuthenticator(mcpCfg, denylist, opts...)
+}
+
 func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger, denylist *auth.RevocationDenylist, opts ...dpopReplayOptions) (nodePlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
@@ -337,6 +354,7 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 		denylist:          denylist,
 		revocationMetrics: revocationMetrics,
 		dpopMetrics:       dpopMetrics,
+		retentionMetrics:  observability.NewRetentionMetrics(),
 	}
 	ok := false
 	defer func() {
@@ -351,6 +369,13 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	var contract offlineContract
 	if len(contracts) > 0 {
 		contract = contracts[0]
+		cfg, err := loadControlPlaneFile(controlConfig)
+		if err != nil {
+			return planeHandlers{}, err
+		}
+		if err := cfg.Retention.ValidateAgainstAcceptTTL(contract.AcceptTTLMS); err != nil {
+			return planeHandlers{}, err
+		}
 	}
 	if err := initSharedPlaneStores(&handlers, controlConfig, pin); err != nil {
 		return planeHandlers{}, err
@@ -373,8 +398,34 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			return planeHandlers{}, err
 		}
 	}
+	if err := attachControlMCPHandler(&handlers); err != nil {
+		return planeHandlers{}, err
+	}
 	ok = true
 	return handlers, nil
+}
+
+func attachControlMCPHandler(handlers *planeHandlers) error {
+	if handlers.controlScoped == nil || handlers.controlMCPAuth == nil {
+		return nil
+	}
+	srv := mcpadapter.NewServer(mcpadapter.ServerConfig{
+		Version: version,
+		Scopes:  handlers.controlScopes,
+	})
+	mcpHandler, err := mcpadapter.NewHTTPHandler(mcpadapter.HTTPConfig{
+		Server:              srv,
+		Authenticator:       handlers.controlMCPAuth,
+		ControlHandler:      handlers.controlScoped,
+		TelemetryHandler:    handlers.telemetryScoped,
+		Scopes:              handlers.controlScopes,
+		ResourceMetadataURL: mcpadapter.MCPResourceMetadataURL(handlers.controlAudience),
+	})
+	if err != nil {
+		return err
+	}
+	handlers.mcp = mcpHandler
+	return nil
 }
 
 func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts []offlineContract) error {
@@ -401,6 +452,9 @@ func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, con
 			return err
 		}
 		handlers.telemetry = runtime.handler
+		if scoped, ok := runtime.handler.(telemetryapi.ScopedHandlerProvider); ok {
+			handlers.telemetryScoped = scoped.ScopedHandler()
+		}
 		handlers.telemetryService = runtime.service
 		if runtime.closer != nil {
 			handlers.closers = append(handlers.closers, runtime.closer)

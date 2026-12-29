@@ -68,6 +68,7 @@ var (
 	ErrBadRequest     = errors.New("telemetryapi: bad request")
 	ErrBadGateway     = errors.New("telemetryapi: bad gateway")
 	ErrNotImplemented = errors.New("telemetryapi: backing service unavailable")
+	ErrCursorExpired  = errors.New("telemetryapi: cursor expired")
 )
 
 type page[T any] struct {

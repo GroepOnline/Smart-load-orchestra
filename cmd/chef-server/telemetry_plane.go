@@ -161,6 +161,7 @@ func telemetryWebhookDispatcherOptions(destLookup webhook.DestinationLookup, cfg
 	opts := []webhook.SubscriptionDispatcherOption{
 		webhook.WithRetryPolicy(webhookRetryPolicy(cfg)),
 		webhook.WithMaxDeliveryAttempts(cfg.WebhookMaxDeliveryAttempts),
+		webhook.WithDLQRetention(cfg.Retention.DLQRetention()),
 	}
 	if destLookup != nil {
 		opts = append([]webhook.SubscriptionDispatcherOption{webhook.WithDestinationLookup(destLookup)}, opts...)
