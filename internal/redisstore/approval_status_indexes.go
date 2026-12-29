@@ -100,6 +100,26 @@ func (s *EntityStore) decisionStatusBackfillCompleted(ctx context.Context, label
 	return false, fmt.Errorf("%w: malformed %s status index backfill completion marker", ErrBadInput, label)
 }
 
+func (s *EntityStore) loadCurrentDecisionStatus(ctx context.Context, kind domain.EntityKind, label, id string) (domain.DecisionStatus, bool, error) {
+	raw, _, err := s.Load(ctx, kind, id)
+	if errors.Is(err, ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	var doc struct {
+		Status domain.DecisionStatus `json:"status"`
+	}
+	if decErr := json.Unmarshal(raw, &doc); decErr != nil {
+		return "", false, fmt.Errorf("%w: decode current %s during status index backfill: %v", ErrBadInput, label, decErr)
+	}
+	if !doc.Status.Valid() {
+		return "", false, fmt.Errorf("%w: %s %q has invalid status %q", ErrBadInput, label, id, doc.Status)
+	}
+	return doc.Status, true, nil
+}
+
 func (s *EntityStore) backfillDecisionStatusIndexes(
 	ctx context.Context,
 	kind domain.EntityKind,
@@ -137,7 +157,14 @@ func (s *EntityStore) backfillDecisionStatusIndexes(
 			if !doc.Status.Valid() {
 				return scanned, indexed, false, fmt.Errorf("%w: %s %q has invalid status %q", ErrBadInput, label, doc.ID, doc.Status)
 			}
-			if syncErr := syncFn(ctx, doc.ID, doc.Status); syncErr != nil {
+			currentStatus, found, loadErr := s.loadCurrentDecisionStatus(ctx, kind, label, doc.ID)
+			if loadErr != nil {
+				return scanned, indexed, false, loadErr
+			}
+			if !found {
+				continue
+			}
+			if syncErr := syncFn(ctx, doc.ID, currentStatus); syncErr != nil {
 				return scanned, indexed, false, syncErr
 			}
 			indexed++
