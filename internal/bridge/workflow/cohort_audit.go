@@ -98,14 +98,6 @@ type PortableWorkflowJobAudit struct {
 	SecondaryCheckouts     []domain.ImpactSecondaryCheckout
 }
 
-func auditPortableWorkflowJob(content []byte, jobID string) (PortableWorkflowJobAudit, error) {
-	return auditPortableWorkflowJobWithFileResolver(content, jobID, nil)
-}
-
-func auditPortableWorkflowJobWithFileResolver(content []byte, jobID string, fileResolver portableWorkflowFileResolver) (PortableWorkflowJobAudit, error) {
-	return AuditPortableWorkflowJobWithSecondaryResolver(content, jobID, fileResolver, nil)
-}
-
 func AuditPortableWorkflowJobWithSecondaryResolver(content []byte, jobID string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver) (PortableWorkflowJobAudit, error) {
 	if len(content) == 0 || len(content) > maxWorkflowBindingBlobBytes {
 		return PortableWorkflowJobAudit{}, errors.New("workflow blob content is empty or exceeds the bounded workflow size")

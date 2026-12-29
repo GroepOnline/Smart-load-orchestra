@@ -420,8 +420,3 @@ func ControlEndpointURL(endpoint string, forceDryRun bool) (string, error) {
 	}
 	return u.String(), nil
 }
-
-// dispatchURL forces dry_run=true onto the operator-supplied endpoint.
-func DispatchURL(endpoint string) (string, error) {
-	return ControlEndpointURL(endpoint, true)
-}
