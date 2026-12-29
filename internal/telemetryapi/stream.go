@@ -104,6 +104,12 @@ func (t *transport) tryAttachFromRing(
 	return sub, lastID, true, true
 }
 
+func notifyStreamReadErr(ctx context.Context, onReadErr func()) {
+	if ctx.Err() == nil && onReadErr != nil {
+		onReadErr()
+	}
+}
+
 func (t *transport) scanCatchUpPage(ctx context.Context, lastID string, filter *validatedEventFilter, onReadErr func()) (rawEventPage, bool) {
 	if ctx.Err() != nil {
 		return rawEventPage{}, false
@@ -116,9 +122,7 @@ func (t *transport) scanCatchUpPage(ctx context.Context, lastID string, filter *
 		page, err = t.svc.scanRawEvents(ctx, lastID)
 	}
 	if err != nil {
-		if ctx.Err() == nil && onReadErr != nil {
-			onReadErr()
-		}
+		notifyStreamReadErr(ctx, onReadErr)
 		return rawEventPage{}, false
 	}
 	return page, true
@@ -129,8 +133,8 @@ func (t *transport) primeForExplicitCursor(ctx context.Context, cursor string, o
 		return true
 	}
 	if err := t.hub.ensurePrimed(ctx); err != nil {
-		if ctx.Err() == nil && !errors.Is(err, errEventHubClosed) && onReadErr != nil {
-			onReadErr()
+		if !errors.Is(err, errEventHubClosed) {
+			notifyStreamReadErr(ctx, onReadErr)
 		}
 		return false
 	}
@@ -141,9 +145,7 @@ func (t *transport) initCatchUpState(ctx context.Context, cursor string, filtere
 	state := newCatchUpState(cursor, t.hub.ringCapacity(), t.hub.maxSeenCapacity(), t.hub.maxSkipCapacity(), filtered, t.hub.currentNextSeq())
 	arrivalSeq, hasArrival, err := t.hub.snapshotArrivalSeq(ctx)
 	if err != nil {
-		if ctx.Err() == nil && onReadErr != nil {
-			onReadErr()
-		}
+		notifyStreamReadErr(ctx, onReadErr)
 		return catchUpState{}, false
 	}
 	state.arrivalSeq = arrivalSeq
@@ -157,9 +159,7 @@ func (t *transport) snapshotCatchUpEndArrival(ctx context.Context, state *catchU
 	}
 	endSeq, hasEnd, err := t.hub.snapshotArrivalSeq(ctx)
 	if err != nil {
-		if ctx.Err() == nil && onReadErr != nil {
-			onReadErr()
-		}
+		notifyStreamReadErr(ctx, onReadErr)
 		return false
 	}
 	state.endArrivalSeq = endSeq
@@ -215,6 +215,7 @@ func (t *transport) catchUpAndAttach(
 			}
 			attachAttempts++
 			if attachAttempts >= maxCatchUpAttachAttempts {
+				notifyStreamReadErr(ctx, onReadErr)
 				return nil, lastID, false
 			}
 			state.startRingSeq = t.hub.currentNextSeq()
