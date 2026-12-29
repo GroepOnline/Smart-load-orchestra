@@ -45,7 +45,7 @@
     "tests/integration/control/job_concurrency_test.go": 1601,
     "tests/integration/node/runtime_test.go": 1667,
     "tests/integration/valkey_cluster_a14_test.go": 958,
-    "tools/cmd/slo-tool/release_checks_test.go": 1554,
+    "tools/cmd/slo-tool/release_checks_test.go": 1491,
     "tools/cmd/slo-tool/workflow_contract_test.go": 1225,
     "tools/internal/release/attestations_test.go": 924
   }
