@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -62,6 +63,43 @@ func TestMatchingDestinationsWildcardAndRawTypeParity(t *testing.T) {
 	}
 }
 
+func TestMatchingDestinationsDerivesSourceFromCanonicalType(t *testing.T) {
+	destinations := []domain.WebhookDestination{
+		{Envelope: domain.Envelope{ID: "sub_spoor"}, EventTypes: []string{"spoor.*"}},
+		{Envelope: domain.Envelope{ID: "sub_billing"}, EventTypes: []string{"billing.*"}},
+		{Envelope: domain.Envelope{ID: "sub_raw"}, EventTypes: []string{"device.new"}},
+	}
+
+	spoofed := domain.Event{
+		Type: "spoor.device.new",
+		Data: map[string]any{
+			"source": "billing",
+			"type":   "device.new",
+		},
+	}
+	matched := matchingDestinations(destinations, spoofed)
+	gotIDs := make(map[string]bool, len(matched))
+	for _, d := range matched {
+		gotIDs[d.ID] = true
+	}
+	if !gotIDs["sub_spoor"] || !gotIDs["sub_raw"] {
+		t.Fatalf("expected spoor.* and raw type matches, got %v", gotIDs)
+	}
+	if gotIDs["sub_billing"] {
+		t.Fatalf("payload data.source must not route event to billing.* subscribers: %v", gotIDs)
+	}
+
+	noPrefix := domain.Event{
+		Type: "heartbeat",
+		Data: map[string]any{
+			"source": "billing",
+		},
+	}
+	if got := matchingDestinations(destinations, noPrefix); len(got) != 0 {
+		t.Fatalf("event without canonical prefix must not match data.source wildcard, got %+v", got)
+	}
+}
+
 type ingestBridgeOutbox struct {
 	mu      sync.Mutex
 	pending map[int64][]domain.Event
@@ -97,24 +135,107 @@ func (o *ingestBridgeOutbox) BridgeToStream(_ context.Context, shard int, events
 	if err != nil {
 		return 0, err
 	}
-	o.mu.Lock()
-	delete(o.pending, int64(shard))
-	o.mu.Unlock()
-
-	o.streams.mu.Lock()
-	defer o.streams.mu.Unlock()
-	for _, ev := range events {
+	marshaled := make([]string, len(events))
+	bridgedIDs := make(map[string]int, len(events))
+	for i, ev := range events {
 		raw, err := json.Marshal(ev)
 		if err != nil {
 			return 0, err
 		}
+		marshaled[i] = string(raw)
+		bridgedIDs[ev.ID]++
+	}
+
+	o.streams.mu.Lock()
+	for i, ev := range events {
 		o.streams.nextID++
+		id := "1700000000000-" + strconv.Itoa(o.streams.nextID)
 		o.streams.streams[streamKey] = append(o.streams.streams[streamKey], redis.XMessage{
-			ID:     "1-0",
-			Values: map[string]any{"event_id": ev.ID, "type": ev.Type, "payload": string(raw)},
+			ID:     id,
+			Values: map[string]any{"event_id": ev.ID, "type": ev.Type, "payload": marshaled[i]},
 		})
 	}
+	o.streams.mu.Unlock()
+
+	o.mu.Lock()
+	existing := o.pending[int64(shard)]
+	remaining := existing[:0]
+	for _, ev := range existing {
+		if bridgedIDs[ev.ID] > 0 {
+			bridgedIDs[ev.ID]--
+			continue
+		}
+		remaining = append(remaining, ev)
+	}
+	if len(remaining) == 0 {
+		delete(o.pending, int64(shard))
+	} else {
+		o.pending[int64(shard)] = remaining
+	}
+	o.mu.Unlock()
 	return int64(len(events)), nil
+}
+
+func TestIngestBridgeOutboxPreservesUnbridgedAndAssignsUniqueIDs(t *testing.T) {
+	streams := newMemStreamStore()
+	outbox := &ingestBridgeOutbox{
+		pending: make(map[int64][]domain.Event),
+		streams: streams,
+	}
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	mkEvent := func(id string, data map[string]any) domain.Event {
+		return domain.Event{
+			Envelope: domain.Envelope{
+				ID:            id,
+				SchemaVersion: domain.SchemaV1,
+				Revision:      1,
+				CreatedAt:     now,
+				UpdatedAt:     now,
+			},
+			Type:  "spoor.device.new",
+			Shard: 1,
+			Data:  data,
+		}
+	}
+	ev1 := mkEvent("evt_01ARZ3NDEKTSV4RRFFQ69G5FA1", map[string]any{"seq": 1})
+	ev2 := mkEvent("evt_01ARZ3NDEKTSV4RRFFQ69G5FA2", map[string]any{"seq": 2})
+	ev3 := mkEvent("evt_01ARZ3NDEKTSV4RRFFQ69G5FA3", map[string]any{"seq": 3})
+	for _, ev := range []domain.Event{ev1, ev2, ev3} {
+		if err := outbox.Append(context.Background(), ev); err != nil {
+			t.Fatalf("Append(%s): %v", ev.ID, err)
+		}
+	}
+
+	// Marshal failure must leave pending events and stream entries untouched.
+	badEv := mkEvent("evt_01ARZ3NDEKTSV4RRFFQ69G5FA4", map[string]any{"bad": func() {}})
+	if _, err := outbox.BridgeToStream(context.Background(), 1, []domain.Event{ev1, badEv}, 100); err == nil {
+		t.Fatal("expected marshal error for unmarshalable event data")
+	}
+	stillPending, err := outbox.Pending(context.Background(), 1, "", 10)
+	if err != nil || len(stillPending) != 3 {
+		t.Fatalf("pending after failed bridge = %d (err=%v), want 3", len(stillPending), err)
+	}
+
+	// Bridging the first two events must preserve the third and emit unique monotonic IDs.
+	bridged, err := outbox.BridgeToStream(context.Background(), 1, []domain.Event{ev1, ev2}, 100)
+	if err != nil || bridged != 2 {
+		t.Fatalf("BridgeToStream = (%d, %v), want (2, nil)", bridged, err)
+	}
+	rem, err := outbox.Pending(context.Background(), 1, "", 10)
+	if err != nil || len(rem) != 1 || rem[0].ID != ev3.ID {
+		t.Fatalf("remaining pending = %+v (err=%v), want only %s", rem, err, ev3.ID)
+	}
+	streamKey, err := redisstore.OutboxStreamKey(1)
+	if err != nil {
+		t.Fatalf("OutboxStreamKey: %v", err)
+	}
+	msgs := streams.streams[streamKey]
+	if len(msgs) != 2 {
+		t.Fatalf("stream messages = %d, want 2", len(msgs))
+	}
+	if msgs[0].ID == msgs[1].ID || msgs[0].ID == "1-0" || msgs[1].ID == "1-0" {
+		t.Fatalf("expected unique monotonic stream IDs, got %q and %q", msgs[0].ID, msgs[1].ID)
+	}
 }
 
 type staticDestStore struct {

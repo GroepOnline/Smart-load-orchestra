@@ -157,14 +157,24 @@ func buildTelemetryWebhookDispatcher(
 		pin,
 		writePin,
 		time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond,
-		webhook.WithDestinationLookup(destLookup),
-		webhook.WithRetryPolicy(webhookRetryPolicy(cfg)),
+		telemetryWebhookDispatcherOptions(destLookup, cfg)...,
 	)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
 	return dispatcher, authResolver, nil
+}
+
+func telemetryWebhookDispatcherOptions(destLookup webhook.DestinationLookup, cfg controlPlaneFile) []webhook.SubscriptionDispatcherOption {
+	opts := []webhook.SubscriptionDispatcherOption{
+		webhook.WithRetryPolicy(webhookRetryPolicy(cfg)),
+		webhook.WithMaxDeliveryAttempts(cfg.WebhookMaxDeliveryAttempts),
+	}
+	if destLookup != nil {
+		opts = append([]webhook.SubscriptionDispatcherOption{webhook.WithDestinationLookup(destLookup)}, opts...)
+	}
+	return opts
 }
 
 func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, outbox domain.EventOutbox, authResolver io.Closer) (http.Handler, io.Closer, error) {

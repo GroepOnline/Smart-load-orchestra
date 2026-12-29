@@ -244,3 +244,124 @@ func TestDeliverWithRetriesBackoffAndCappedRetryAfterOn429And5xx(t *testing.T) {
 		t.Fatalf("second sleep (exponential backoff on 503) = %s, want 200ms", slept[1])
 	}
 }
+
+func TestReplaySubscriptionEnforcesMaxDeliveryAttempts(t *testing.T) {
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	if _, err := NewSubscriptionDispatcher("1.0.0", testSecrets, slots, testDLQWritePin, time.Second, WithMaxDeliveryAttempts(0)); err == nil {
+		t.Fatal("expected WithMaxDeliveryAttempts(0) to fail")
+	}
+
+	t.Run("stops at configured max attempts on persistent 503", func(t *testing.T) {
+		var attempts atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			attempts.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(srv.Close)
+
+		s := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+		d, err := NewSubscriptionDispatcherWithClient(
+			srv.Client(),
+			testSecrets,
+			s,
+			testDLQWritePin,
+			func() time.Time { return now },
+			WithRetryPolicy(RetryPolicy{
+				InitialBackoff: time.Millisecond,
+				MaxBackoff:     5 * time.Millisecond,
+				MaxRetryAfter:  10 * time.Millisecond,
+			}),
+			WithMaxDeliveryAttempts(3),
+		)
+		if err != nil {
+			t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+		}
+		d.sleep = func(_ context.Context, _ time.Duration) error { return nil }
+
+		dlq, err := NewRedisDeadLetterQueue(s, "sub_replay_cap", testDLQWritePin)
+		if err != nil {
+			t.Fatalf("NewRedisDeadLetterQueue: %v", err)
+		}
+		if err := dlq.Put(context.Background(), DeadLetter{
+			ID:            "evt_replay_cap_1",
+			Endpoint:      srv.URL + "/hook",
+			EventType:     "spoor.device.new",
+			Payload:       []byte(`{"source":"spoor"}`),
+			SecretRefs:    []string{"sec_primary"},
+			Attempts:      1,
+			FirstFailedAt: now,
+			LastFailedAt:  now,
+		}); err != nil {
+			t.Fatalf("dlq.Put: %v", err)
+		}
+
+		res := d.ReplaySubscription(context.Background(), "sub_replay_cap", "evt_replay_cap_1")
+		if res.OK || !res.Retryable || !res.DeadLettered {
+			t.Fatalf("unexpected replay result: %+v", res)
+		}
+		if got := attempts.Load(); got != 3 {
+			t.Fatalf("replay attempts = %d, want 3", got)
+		}
+	})
+
+	t.Run("succeeds within configured max attempts and deletes DLQ", func(t *testing.T) {
+		var attempts atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if attempts.Add(1) < 3 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(srv.Close)
+
+		s := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+		d, err := NewSubscriptionDispatcherWithClient(
+			srv.Client(),
+			testSecrets,
+			s,
+			testDLQWritePin,
+			func() time.Time { return now },
+			WithRetryPolicy(RetryPolicy{
+				InitialBackoff: time.Millisecond,
+				MaxBackoff:     5 * time.Millisecond,
+				MaxRetryAfter:  10 * time.Millisecond,
+			}),
+			WithMaxDeliveryAttempts(3),
+		)
+		if err != nil {
+			t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+		}
+		d.sleep = func(_ context.Context, _ time.Duration) error { return nil }
+
+		dlq, err := NewRedisDeadLetterQueue(s, "sub_replay_ok", testDLQWritePin)
+		if err != nil {
+			t.Fatalf("NewRedisDeadLetterQueue: %v", err)
+		}
+		if err := dlq.Put(context.Background(), DeadLetter{
+			ID:            "evt_replay_ok_1",
+			Endpoint:      srv.URL + "/hook",
+			EventType:     "spoor.device.new",
+			Payload:       []byte(`{"source":"spoor"}`),
+			SecretRefs:    []string{"sec_primary"},
+			Attempts:      1,
+			FirstFailedAt: now,
+			LastFailedAt:  now,
+		}); err != nil {
+			t.Fatalf("dlq.Put: %v", err)
+		}
+
+		res := d.ReplaySubscription(context.Background(), "sub_replay_ok", "evt_replay_ok_1")
+		if !res.OK || res.Err != nil {
+			t.Fatalf("expected replay success on 3rd attempt, got %+v", res)
+		}
+		if got := attempts.Load(); got != 3 {
+			t.Fatalf("replay attempts = %d, want 3", got)
+		}
+		depth, err := DeadLetterDepth(context.Background(), s, "sub_replay_ok")
+		if err != nil || depth != 0 {
+			t.Fatalf("DLQ depth after successful replay = (%d, %v), want (0, nil)", depth, err)
+		}
+	})
+}

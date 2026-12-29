@@ -84,7 +84,7 @@ func TestIngestConfigValidation(t *testing.T) {
 		{"too many shards", IngestConfig{Outbox: outbox, EventShardCount: domain.EventShardCount + 1, Verifier: verifier, MaxBodyBytes: 1024}},
 		{"no auth", IngestConfig{Outbox: outbox, EventShardCount: 16, MaxBodyBytes: 1024}},
 		{"zero max body", IngestConfig{Outbox: outbox, EventShardCount: 16, Verifier: verifier, MaxBodyBytes: 0}},
-		{"empty bearer token", IngestConfig{Outbox: outbox, EventShardCount: 16, BearerTokens: []string{"  "}, MaxBodyBytes: 1024}},
+		{"empty bearer token", IngestConfig{Outbox: outbox, EventShardCount: 16, Verifier: verifier, BearerTokens: []string{"  "}, MaxBodyBytes: 1024}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

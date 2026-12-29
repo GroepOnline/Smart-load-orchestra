@@ -9,8 +9,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -162,6 +166,127 @@ func TestBuildTelemetryWebhookDispatcherWiresRetryPolicy(t *testing.T) {
 	invalidCfg.WebhookRetryInitialBackoffMS = 0
 	if _, _, err := buildTelemetryWebhookDispatcher(entities, pin, writePin, invalidCfg); err == nil {
 		t.Fatal("expected error when webhook retry policy is invalid")
+	}
+
+	invalidAttemptsCfg := cfg
+	invalidAttemptsCfg.WebhookMaxDeliveryAttempts = 0
+	if _, _, err := buildTelemetryWebhookDispatcher(entities, pin, writePin, invalidAttemptsCfg); err == nil {
+		t.Fatal("expected error when webhook_max_delivery_attempts is non-positive")
+	}
+}
+
+type dlqReplayTestSlots struct {
+	redisstore.SlotClientProvider
+	mu     sync.Mutex
+	hashes map[string]map[string]string
+}
+
+type dlqReplayCmdable struct {
+	redis.Cmdable
+	slots *dlqReplayTestSlots
+}
+
+func (c dlqReplayCmdable) HGet(ctx context.Context, key, field string) *redis.StringCmd {
+	c.slots.mu.Lock()
+	defer c.slots.mu.Unlock()
+	if h, ok := c.slots.hashes[key]; ok {
+		if val, exists := h[field]; exists {
+			return redis.NewStringResult(val, nil)
+		}
+	}
+	return redis.NewStringResult("", redis.Nil)
+}
+
+func (s *dlqReplayTestSlots) Cmdable(context.Context, string) (redis.Cmdable, error) {
+	return dlqReplayCmdable{slots: s}, nil
+}
+
+func (s *dlqReplayTestSlots) Run(_ context.Context, script *redisstore.Script, keys []string, args []any, _ redisstore.Pin) (any, error) {
+	if len(keys) == 0 {
+		return int64(1), nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hashes == nil {
+		s.hashes = make(map[string]map[string]string)
+	}
+	switch script.Name {
+	case redisstore.ControlWebhookDLQPut.Name:
+		if len(args) >= 2 {
+			if s.hashes[keys[0]] == nil {
+				s.hashes[keys[0]] = make(map[string]string)
+			}
+			s.hashes[keys[0]][args[0].(string)] = args[1].(string)
+		}
+		return int64(1), nil
+	case redisstore.ControlWebhookDLQUpdate.Name, redisstore.ControlWebhookDLQDelete.Name:
+		return int64(1), nil
+	default:
+		return int64(1), nil
+	}
+}
+
+func TestTelemetryWebhookDispatcherEnforcesConfiguredMaxDeliveryAttempts(t *testing.T) {
+	cfg, err := loadControlPlaneFile(filepath.Join("..", "..", "configs", "control-plane.json"))
+	if err != nil {
+		t.Fatalf("loadControlPlaneFile: %v", err)
+	}
+	cfg.WebhookRetryInitialBackoffMS = 1
+	cfg.WebhookRetryMaxBackoffMS = 2
+	cfg.WebhookRetryMaxRetryAfterMS = 5
+
+	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("test-replay-attempts-secret-1234"))
+	resolve := webhook.SecretResolver(func(context.Context, []string) ([]string, error) {
+		return []string{secret}, nil
+	})
+	writePin := redisstore.Pin{Local: 1, Timeout: time.Second}
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+
+	for _, wantAttempts := range []int{2, 4} {
+		cfg.WebhookMaxDeliveryAttempts = wantAttempts
+		var hits atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(srv.Close)
+
+		slots := &dlqReplayTestSlots{hashes: make(map[string]map[string]string)}
+		dlq, err := webhook.NewRedisDeadLetterQueue(slots, "sub_cfg_limit", writePin)
+		if err != nil {
+			t.Fatalf("NewRedisDeadLetterQueue: %v", err)
+		}
+		if err := dlq.Put(context.Background(), webhook.DeadLetter{
+			ID:            "evt_cfg_limit_1",
+			Endpoint:      srv.URL + "/hook",
+			EventType:     "spoor.device.new",
+			Payload:       []byte(`{"source":"spoor"}`),
+			SecretRefs:    []string{"sec_primary"},
+			Attempts:      1,
+			FirstFailedAt: now,
+			LastFailedAt:  now,
+		}); err != nil {
+			t.Fatalf("dlq.Put: %v", err)
+		}
+
+		disp, err := webhook.NewSubscriptionDispatcherWithClient(
+			srv.Client(),
+			resolve,
+			slots,
+			writePin,
+			func() time.Time { return now },
+			telemetryWebhookDispatcherOptions(nil, cfg)...,
+		)
+		if err != nil {
+			t.Fatalf("NewSubscriptionDispatcherWithClient: %v", err)
+		}
+		res := disp.ReplaySubscription(context.Background(), "sub_cfg_limit", "evt_cfg_limit_1")
+		if res.OK || !res.Retryable || !res.DeadLettered {
+			t.Fatalf("attempts=%d unexpected replay result: %+v", wantAttempts, res)
+		}
+		if got := int(hits.Load()); got != wantAttempts {
+			t.Fatalf("configured webhook_max_delivery_attempts=%d produced %d HTTP attempts", wantAttempts, got)
+		}
 	}
 }
 

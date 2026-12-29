@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "f7bca9818b113c83e07a1899f52273bcfb8cb09f",
   "base_tree_sha": "fd8e81c2477e9d6ebe42d8866041ee8349e29137",
-  "diff_digest_sha256": "6eab0bb86219010c67ba1eaf197ec93b872a5aedaeaacb6c725234fac54578e7",
+  "diff_digest_sha256": "5dad935d5faf8ccea4ddacd856e3374db92eebf2f5fb6953dc31f328d1655a30",
   "checks": [
     "verify-gate"
   ],
@@ -20,12 +20,12 @@
     {
       "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
-      "sha256": "e598480894a3517d1e73492a73cee9f1dd2ba08d2c78365e4bec4b9390f5f4eb"
+      "sha256": "a97aa2b98fc4d938b15353e139ce194ddc466d2d6e47941d11e40f17e0505f52"
     },
     {
       "path": "cmd/chef-server/telemetry_plane_test.go",
       "status": "M",
-      "sha256": "2a16972fc7efbecf49da0347a4e9358f14d4f91ca3c09908604524693e92a10e"
+      "sha256": "de4ec503d97e2a5fbe406ea30c7eefbdc9c96a5880ee7dad677b66a987499e33"
     },
     {
       "path": "configs/control-plane.json",
@@ -35,12 +35,12 @@
     {
       "path": "internal/relay/fanout.go",
       "status": "M",
-      "sha256": "9f15534fdd30c64479e575acf617e0055733487f1e4613dfcfbf48b6996f3a39"
+      "sha256": "34653bb805312947439f98dbde880c29915427bc31d4e5e2890c0be8ea085f10"
     },
     {
       "path": "internal/relay/fanout_match_test.go",
       "status": "A",
-      "sha256": "8581850774aa30fbb761a32b14037aff790eb2a90cba8c502d759c9e21758dd0"
+      "sha256": "eaf75ee999ab22ade5fb1eeb469ab367a3ca8e85ff4b8d104b12de1991f62b0b"
     },
     {
       "path": "internal/webhook/dlq.go",
@@ -50,7 +50,7 @@
     {
       "path": "internal/webhook/dlq_detached_test.go",
       "status": "A",
-      "sha256": "2fb9aebaf51d11ed79c07f299de38397060f362b82e77d4631d58dac34609a46"
+      "sha256": "7a518c5e042ddc29130cb00fb33a5fb1e39d5e5f788549cb0d36341ecf424e34"
     },
     {
       "path": "internal/webhook/ingest.go",
@@ -60,12 +60,17 @@
     {
       "path": "internal/webhook/ingest_test.go",
       "status": "M",
-      "sha256": "8603f93f38acafcd48afe96747b18998c9abd82aefadbc63f8119e54dd23b161"
+      "sha256": "9200ac047ba47ee48171d713f7e2e25cc32ba4617b82fe3aa5b6d74c07b446c0"
+    },
+    {
+      "path": "internal/webhook/retry_backoff.go",
+      "status": "M",
+      "sha256": "babc460822d3a4083a9888da6f514bc840b2546980312fbe73bddb177dd5f3b7"
     },
     {
       "path": "internal/webhook/subscription_dispatcher.go",
       "status": "M",
-      "sha256": "5b9e73c3d547afafd45d07b583027c4b67af26c372b0e1d1d9bb5feca978f0db"
+      "sha256": "0035b6367a8517c520b92026b3aa1db734ff684e8c99681f2b95b76f7326c04d"
     }
   ],
   "proof_artifacts": [

@@ -27,17 +27,12 @@ func matchingDestinations(destinations []domain.WebhookDestination, ev domain.Ev
 }
 
 func eventMatchMetadata(canonicalType string, data map[string]any) (source, rawType string) {
+	if prefix, _, ok := strings.Cut(canonicalType, "."); ok {
+		source = strings.TrimSpace(prefix)
+	}
 	if data != nil {
-		if v, ok := data["source"].(string); ok {
-			source = strings.TrimSpace(v)
-		}
 		if v, ok := data["type"].(string); ok {
 			rawType = strings.TrimSpace(v)
-		}
-	}
-	if source == "" {
-		if prefix, _, ok := strings.Cut(canonicalType, "."); ok {
-			source = strings.TrimSpace(prefix)
 		}
 	}
 	return source, rawType
