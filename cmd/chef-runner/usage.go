@@ -13,111 +13,78 @@ type flagGroup struct {
 }
 
 func runnerFlagGroups() []flagGroup {
+	return append(runnerCoreFlagGroups(), runnerWorkloadFlagGroups()...)
+}
+
+func runnerCoreFlagGroups() []flagGroup {
 	return []flagGroup{
 		{
 			title: "Actions",
 			names: []string{
-				"version",
-				"check-psi",
-				"validate-timers",
-				"enroll",
-				"run-attempt",
-				"run-next",
-				"daemon",
+				"version", "check-psi", "validate-timers", "enroll",
+				"run-attempt", "run-next", "daemon",
 			},
 		},
 		{
 			title: "Control plane and authentication",
 			names: []string{
-				"node-endpoints",
-				"system-id",
-				"token-file",
-				"oauth-token-url",
-				"oauth-client-id",
-				"oauth-client-secret-file",
-				"oauth-private-key-file",
-				"oauth-private-key-id",
-				"oauth-auth-method",
-				"oauth-resource",
-				"oauth-scope",
+				"node-endpoints", "system-id", "token-file",
+				"oauth-token-url", "oauth-client-id", "oauth-client-secret-file",
+				"oauth-private-key-file", "oauth-private-key-id", "oauth-auth-method",
+				"oauth-resource", "oauth-scope",
 			},
 		},
 		{
 			title: "Timers policy (Class-C)",
 			names: []string{
-				"timers-file",
-				"timers-json",
-				"heartbeat-interval-ms",
-				"accept-ttl-ms",
-				"running-lease-ttl-ms",
-				"reaper-interval-ms",
-				"failover-budget-ms",
-				"self-fence-margin-ms",
-				"output-drain-timeout-ms",
-				"offline-log-buffer-bytes",
-				"node-max-response-bytes",
+				"timers-file", "timers-json", "heartbeat-interval-ms",
+				"accept-ttl-ms", "running-lease-ttl-ms", "reaper-interval-ms",
+				"failover-budget-ms", "self-fence-margin-ms", "output-drain-timeout-ms",
+				"offline-log-buffer-bytes", "node-max-response-bytes",
 			},
 		},
 		{
 			title: "Host capacity",
-			names: []string{
-				"cpu-millis",
-				"memory-bytes",
-				"disk-bytes",
-				"available-slots",
-			},
+			names: []string{"cpu-millis", "memory-bytes", "disk-bytes", "available-slots"},
 		},
+	}
+}
+
+func runnerWorkloadFlagGroups() []flagGroup {
+	return []flagGroup{
 		{
 			title: "Job derivation",
 			names: []string{
-				"derive-job-command",
-				"workspace-root",
-				"git-base-url",
-				"git-mirror-root",
-				"git-ca-file",
-				"repo-materialize-timeout-ms",
-				"toolchain-probe-timeout-ms",
-				"exec-env-allow",
+				"derive-job-command", "workspace-root", "git-base-url",
+				"git-mirror-root", "git-ca-file", "repo-materialize-timeout-ms",
+				"toolchain-probe-timeout-ms", "exec-env-allow",
 			},
 		},
 		{
 			title: "Sandbox and local cache",
 			names: []string{
-				"sandbox-isolation",
-				"sandbox-cgroup-root",
-				"sandbox-pids-max",
-				"sandbox-network-isolated",
-				"sandbox-toolchain-roots",
-				"local-cache-root",
-				"local-cache-quota-bytes",
+				"sandbox-isolation", "sandbox-cgroup-root", "sandbox-pids-max",
+				"sandbox-network-isolated", "sandbox-toolchain-roots",
+				"local-cache-root", "local-cache-quota-bytes",
 			},
 		},
 		{
 			title: "Artifacts",
 			names: []string{
-				"artifact-dir",
-				"artifact-max-files",
-				"artifact-max-file-bytes",
-				"artifact-max-bytes",
-				"artifact-upload-timeout-ms",
+				"artifact-dir", "artifact-max-files", "artifact-max-file-bytes",
+				"artifact-max-bytes", "artifact-upload-timeout-ms",
 			},
 		},
 		{
 			title: "Enrollment (--enroll)",
 			names: []string{
-				"capabilities",
-				"idempotency-key",
-				"wait",
-				"poll-interval",
-				"wait-timeout",
-				"request-timeout",
+				"capabilities", "idempotency-key", "wait",
+				"poll-interval", "wait-timeout", "request-timeout",
 			},
 		},
 		{
 			title: "Diagnostics (--check-psi)",
-			names: []string{
-				"psi-root",
-			},
+			names: []string{"psi-root"},
 		},
 	}
 }

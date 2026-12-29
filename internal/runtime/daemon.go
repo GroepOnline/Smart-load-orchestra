@@ -47,6 +47,26 @@ func (c DaemonConfig) validate() error {
 	return nil
 }
 
+type daemonWriters struct {
+	logMu    sync.Mutex
+	stdoutMu sync.Mutex
+}
+
+type daemonSlotState struct {
+	activeSlots atomic.Int64
+	draining    atomic.Bool
+}
+
+type daemonInFlight struct {
+	inFlightMu sync.Mutex
+	inFlight   map[string]struct{}
+}
+
+type daemonFatalErr struct {
+	fatalErrMu sync.Mutex
+	fatalErr   error
+}
+
 // Daemon runs a persistent multi-slot worker loop: it maintains one daemon
 // heartbeat loop reporting remaining slots and fresh PSI samples, keeps the
 // offer WebSocket open across offers with bounded exponential reconnect
@@ -59,18 +79,11 @@ type Daemon struct {
 	stderr  io.Writer
 	onFence func(FenceEvent)
 
-	logMu    sync.Mutex
-	stdoutMu sync.Mutex
-
-	activeSlots atomic.Int64
-	draining    atomic.Bool
-	hbNotify    chan struct{}
-
-	inFlightMu sync.Mutex
-	inFlight   map[string]struct{}
-
-	fatalErrMu sync.Mutex
-	fatalErr   error
+	daemonWriters
+	daemonSlotState
+	hbNotify chan struct{}
+	daemonInFlight
+	daemonFatalErr
 }
 
 // NewDaemon validates cfg and returns a multi-slot continuous daemon runner.

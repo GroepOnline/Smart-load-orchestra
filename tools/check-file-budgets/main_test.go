@@ -131,7 +131,7 @@ func TestValidate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			err := validate(&buf, tc.counts, tc.baseline, 500)
+			err := validateAll(&buf, tc.counts, astScanResult{}, baselineFile{Files: tc.baseline}, 500)
 			checkError(t, err, tc.wantErr)
 			if tc.wantOut != "" && !strings.Contains(buf.String(), tc.wantOut) {
 				t.Fatalf("output = %q; want substring %q", buf.String(), tc.wantOut)
@@ -139,8 +139,8 @@ func TestValidate(t *testing.T) {
 		})
 	}
 
-	checkError(t, validate(failingWriter{}, map[string]int{"internal/a/a.go": 10}, map[string]int{}, 500), "write failed")
-	checkError(t, validate(failingWriter{}, map[string]int{"internal/a/a.go": 501}, map[string]int{}, 500), "write failed")
+	checkError(t, validateAll(failingWriter{}, map[string]int{"internal/a/a.go": 10}, astScanResult{}, baselineFile{}, 500), "write failed")
+	checkError(t, validateAll(failingWriter{}, map[string]int{"internal/a/a.go": 501}, astScanResult{}, baselineFile{}, 500), "write failed")
 }
 
 func TestRunEndToEnd(t *testing.T) {
@@ -256,5 +256,306 @@ func checkError(t *testing.T, err error, expected string) {
 		}
 	} else if err == nil || !strings.Contains(err.Error(), expected) {
 		t.Fatalf("error = %v; want %q", err, expected)
+	}
+}
+
+func TestValidateASTBudgets(t *testing.T) {
+	base := baselineFile{
+		DefaultMaxLines: 500,
+		MaxFuncLines:    100,
+		MaxStructFields: 25,
+		MaxStructSync:   2,
+		MaxTypeMethods:  30,
+		Files:           map[string]int{},
+		Functions:       map[string]int{},
+		Structs:         map[string]structBudget{},
+	}
+
+	t.Run("func exceeds max_func_lines", func(t *testing.T) {
+		scanned := astScanResult{
+			Funcs: []funcMetric{{Key: "internal/a/a.go:Big", File: "internal/a/a.go", StartLine: 10, EndLine: 110, Lines: 101}},
+		}
+		v := validateASTBudgets(scanned, base)
+		if len(v) != 1 || !strings.Contains(v[0], "func-lines internal/a/a.go:Big") {
+			t.Fatalf("got violations %v", v)
+		}
+	})
+
+	t.Run("func loose ratchet and stale entry", func(t *testing.T) {
+		b := base
+		b.Functions = map[string]int{
+			"internal/a/a.go:Shrunk":   120,
+			"internal/a/a.go:Fixed":    115,
+			"internal/a/a.go:Deleted":  130,
+			"internal/a/a.go:TooSmall": 100,
+		}
+		scanned := astScanResult{
+			Funcs: []funcMetric{
+				{Key: "internal/a/a.go:Shrunk", File: "internal/a/a.go", StartLine: 1, EndLine: 110, Lines: 110},
+				{Key: "internal/a/a.go:Fixed", File: "internal/a/a.go", StartLine: 1, EndLine: 90, Lines: 90},
+				{Key: "internal/a/a.go:TooSmall", File: "internal/a/a.go", StartLine: 1, EndLine: 100, Lines: 100},
+			},
+		}
+		v := validateASTBudgets(scanned, b)
+		joined := strings.Join(v, "\n")
+		for _, want := range []string{
+			"lower ratchet cap to 110",
+			"now within default budget 100",
+			"at or below default budget 100",
+			"stale-func-baseline internal/a/a.go:Deleted",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("missing %q in violations:\n%s", want, joined)
+			}
+		}
+	})
+
+	t.Run("struct fields sync and methods violations", func(t *testing.T) {
+		scanned := astScanResult{
+			Structs: []structMetric{
+				{Key: "internal/a:BigFields", File: "internal/a/a.go", Line: 5, Fields: 26, IsStruct: true},
+				{Key: "internal/a:ManyLocks", File: "internal/a/a.go", Line: 40, Fields: 4, SyncPrimitives: 3, IsStruct: true},
+				{Key: "internal/a:GodSvc", File: "internal/a/a.go", Line: 50, Fields: 3, Methods: 31, IsStruct: true},
+			},
+		}
+		v := validateASTBudgets(scanned, base)
+		joined := strings.Join(v, "\n")
+		for _, want := range []string{
+			"struct-fields internal/a:BigFields",
+			"struct-sync internal/a:ManyLocks",
+			"type-methods internal/a:GodSvc",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("missing %q in violations:\n%s", want, joined)
+			}
+		}
+	})
+
+	t.Run("struct exact ratchet passes, loose and stale fail", func(t *testing.T) {
+		b := base
+		b.Structs = map[string]structBudget{
+			"internal/a:Exact":   {Fields: 28, SyncPrimitives: 0, Methods: 0},
+			"internal/a:Loose":   {Fields: 30, SyncPrimitives: 0, Methods: 0},
+			"internal/a:Cleaned": {Fields: 28, SyncPrimitives: 0, Methods: 0},
+			"internal/a:Stale":   {Fields: 30, SyncPrimitives: 0, Methods: 0},
+		}
+		scanned := astScanResult{
+			Structs: []structMetric{
+				{Key: "internal/a:Exact", File: "internal/a/a.go", Line: 5, Fields: 28, IsStruct: true},
+				{Key: "internal/a:Loose", File: "internal/a/a.go", Line: 40, Fields: 27, IsStruct: true},
+				{Key: "internal/a:Cleaned", File: "internal/a/a.go", Line: 80, Fields: 10, IsStruct: true},
+			},
+		}
+		v := validateASTBudgets(scanned, b)
+		joined := strings.Join(v, "\n")
+		if strings.Contains(joined, "internal/a:Exact") {
+			t.Fatalf("unexpected violation for exact ratchet:\n%s", joined)
+		}
+		for _, want := range []string{
+			"loose-struct-baseline internal/a:Loose",
+			"loose-struct-baseline internal/a:Cleaned",
+			"stale-struct-baseline internal/a:Stale",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("missing %q in violations:\n%s", want, joined)
+			}
+		}
+	})
+}
+
+func TestScanGoASTEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+
+	src := `package sample
+
+import (
+	"sync"
+	"sync/atomic"
+)
+
+type Overloaded struct {
+	mu1 sync.Mutex
+	mu2 sync.RWMutex
+	cnt atomic.Uint64
+}
+
+func (o *Overloaded) M() {}
+`
+	p := filepath.Join(dir, "internal/sample/sample.go")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baselinePath := filepath.Join(dir, "tools/check-file-budgets/baseline.json")
+	if err := os.MkdirAll(filepath.Dir(baselinePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(baselinePath, []byte(`{"default_max_lines":500,"max_func_lines":100,"max_struct_fields":25,"max_struct_sync":2,"max_type_methods":30,"files":{},"functions":{},"structs":{}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", ".")
+
+	var out bytes.Buffer
+	checkError(t, run([]string{"--root", dir}, &out), "1 violation(s)")
+	if !strings.Contains(out.String(), "struct-sync internal/sample:Overloaded") {
+		t.Fatalf("expected struct-sync violation, got %q", out.String())
+	}
+}
+
+func TestScanGoASTDuplicateBuildTaggedStructPreservesMax(t *testing.T) {
+	dir := t.TempDir()
+
+	// File scanned first (alphabetically) has 26 fields and 3 sync primitives.
+	linuxSrc := `//go:build linux
+
+package platform
+
+import (
+	"sync"
+	"sync/atomic"
+)
+
+type Handle struct {
+	mu1 sync.Mutex
+	mu2 sync.RWMutex
+	cnt atomic.Uint64
+	f01, f02, f03, f04, f05 int
+	f06, f07, f08, f09, f10 int
+	f11, f12, f13, f14, f15 int
+	f16, f17, f18, f19, f20 int
+	f21, f22, f23 int
+}
+`
+	// File scanned second (alphabetically) declares the same struct with 1 field and 0 sync primitives.
+	otherSrc := `//go:build !linux
+
+package platform
+
+type Handle struct {
+	stub int
+}
+`
+	linuxRel := "internal/platform/handle_linux.go"
+	otherRel := "internal/platform/handle_other.go"
+	for rel, content := range map[string]string{linuxRel: linuxSrc, otherRel: otherSrc} {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	scanned, err := scanGoAST(dir, []string{linuxRel, otherRel})
+	if err != nil {
+		t.Fatalf("scanGoAST: %v", err)
+	}
+	if len(scanned.Structs) != 1 {
+		t.Fatalf("len(Structs) = %d, want 1", len(scanned.Structs))
+	}
+	got := scanned.Structs[0]
+	if got.Fields != 26 || got.SyncPrimitives != 3 || got.File != linuxRel || got.Line != 10 {
+		t.Fatalf("got struct metric %+v; want Fields=26 SyncPrimitives=3 File=%q Line=10", got, linuxRel)
+	}
+
+	v := validateASTBudgets(scanned, baselineFile{
+		DefaultMaxLines: 500,
+		MaxFuncLines:    100,
+		MaxStructFields: 25,
+		MaxStructSync:   2,
+		MaxTypeMethods:  30,
+	})
+	joined := strings.Join(v, "\n")
+	for _, want := range []string{
+		"struct-fields internal/platform:Handle (internal/platform/handle_linux.go:10): 26 fields",
+		"struct-sync internal/platform:Handle (internal/platform/handle_linux.go:10): 3 sync primitives",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q in violations:\n%s", want, joined)
+		}
+	}
+}
+
+func TestScanGoASTDuplicateBuildTaggedStructDivergentMaxima(t *testing.T) {
+	dir := t.TempDir()
+
+	// First build-tagged definition has 26 fields and 0 sync primitives.
+	fieldsSrc := `//go:build linux
+
+package platform
+
+type Divergent struct {
+	f01, f02, f03, f04, f05 int
+	f06, f07, f08, f09, f10 int
+	f11, f12, f13, f14, f15 int
+	f16, f17, f18, f19, f20 int
+	f21, f22, f23, f24, f25 int
+	f26 int
+}
+`
+	// Second build-tagged definition has 3 fields and 3 sync primitives.
+	syncSrc := `//go:build !linux
+
+package platform
+
+import (
+	"sync"
+	"sync/atomic"
+)
+
+type Divergent struct {
+	mu1 sync.Mutex
+	mu2 sync.RWMutex
+	cnt atomic.Uint64
+}
+`
+	fieldsRel := "internal/platform/divergent_fields.go"
+	syncRel := "internal/platform/divergent_sync.go"
+	for rel, content := range map[string]string{fieldsRel: fieldsSrc, syncRel: syncSrc} {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, order := range [][]string{{fieldsRel, syncRel}, {syncRel, fieldsRel}} {
+		scanned, err := scanGoAST(dir, order)
+		if err != nil {
+			t.Fatalf("scanGoAST(%v): %v", order, err)
+		}
+		if len(scanned.Structs) != 1 {
+			t.Fatalf("len(Structs) = %d, want 1", len(scanned.Structs))
+		}
+		got := scanned.Structs[0]
+		if got.Fields != 26 || got.File != fieldsRel || got.Line != 5 {
+			t.Fatalf("order %v: got fields metric %+v; want Fields=26 File=%q Line=5", order, got, fieldsRel)
+		}
+		if got.SyncPrimitives != 3 || got.SyncFile != syncRel || got.SyncLine != 10 {
+			t.Fatalf("order %v: got sync metric %+v; want SyncPrimitives=3 SyncFile=%q SyncLine=10", order, got, syncRel)
+		}
+
+		v := validateASTBudgets(scanned, baselineFile{
+			DefaultMaxLines: 500,
+			MaxFuncLines:    100,
+			MaxStructFields: 25,
+			MaxStructSync:   2,
+			MaxTypeMethods:  30,
+		})
+		joined := strings.Join(v, "\n")
+		for _, want := range []string{
+			"struct-fields internal/platform:Divergent (internal/platform/divergent_fields.go:5): 26 fields",
+			"struct-sync internal/platform:Divergent (internal/platform/divergent_sync.go:10): 3 sync primitives",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("order %v: missing %q in violations:\n%s", order, want, joined)
+			}
+		}
 	}
 }

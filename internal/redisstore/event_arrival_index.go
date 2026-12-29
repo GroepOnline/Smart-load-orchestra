@@ -28,9 +28,9 @@ func EventArrivalMetaKey() string {
 // LatestEventArrivalSeq returns the highest persisted event arrival sequence
 // recorded in "{tenant:ctl-event}:arrival:meta", or 0 when no arrivals have
 // been recorded yet.
-func (s *EntityStore) LatestEventArrivalSeq(ctx context.Context) (int64, error) {
+func (s *eventIndexStore) LatestEventArrivalSeq(ctx context.Context) (int64, error) {
 	key := EventArrivalMetaKey()
-	c, err := s.pin.Cmdable(ctx, key)
+	c, err := s.store.pin.Cmdable(ctx, key)
 	if err != nil {
 		return 0, err
 	}
@@ -73,9 +73,9 @@ func EventArrivalIndexBackfillCompleteKey() string {
 
 // EventArrivalIndexBackfillCompleted reports whether the durable event
 // arrival-sequence startup backfill completion marker is present and valid.
-func (s *EntityStore) EventArrivalIndexBackfillCompleted(ctx context.Context) (bool, error) {
+func (s *eventIndexStore) EventArrivalIndexBackfillCompleted(ctx context.Context) (bool, error) {
 	key := EventArrivalIndexBackfillCompleteKey()
-	c, err := s.pin.Cmdable(ctx, key)
+	c, err := s.store.pin.Cmdable(ctx, key)
 	if err != nil {
 		return false, err
 	}
@@ -94,12 +94,12 @@ func (s *EntityStore) EventArrivalIndexBackfillCompleted(ctx context.Context) (b
 
 // ScanEventArrivalEntries returns up to limit event arrival entries whose
 // sequence is strictly greater than afterSeq in ascending sequence order.
-func (s *EntityStore) ScanEventArrivalEntries(ctx context.Context, afterSeq int64, limit int) ([]EventArrivalEntry, error) {
+func (s *eventIndexStore) ScanEventArrivalEntries(ctx context.Context, afterSeq int64, limit int) ([]EventArrivalEntry, error) {
 	if afterSeq < 0 || limit < 1 {
 		return nil, ErrBadInput
 	}
 	key := EventArrivalIndexKey()
-	c, err := s.pin.Cmdable(ctx, key)
+	c, err := s.store.pin.Cmdable(ctx, key)
 	if err != nil {
 		return nil, err
 	}
@@ -132,8 +132,8 @@ func (s *EntityStore) ScanEventArrivalEntries(ctx context.Context, afterSeq int6
 // ScanEventArrivals returns up to limit event IDs whose arrival sequence is
 // strictly greater than afterSeq in ascending arrival order, along with the
 // sequence of the last returned event (or afterSeq when empty).
-func (s *EntityStore) ScanEventArrivals(ctx context.Context, afterSeq int64, limit int) ([]string, int64, error) {
-	entries, err := s.ScanEventArrivalEntries(ctx, afterSeq, limit)
+func (s *eventIndexStore) ScanEventArrivals(ctx context.Context, afterSeq int64, limit int) ([]string, int64, error) {
+	entries, err := s.store.ScanEventArrivalEntries(ctx, afterSeq, limit)
 	if err != nil {
 		return nil, afterSeq, err
 	}
@@ -152,12 +152,12 @@ func (s *EntityStore) ScanEventArrivals(ctx context.Context, afterSeq int64, lim
 // assigning monotonic arrival sequence numbers in "{tenant:ctl-event}:idx:arrival"
 // for pre-existing events not yet indexed, then writes the durable completion
 // marker in the same slot.
-func (s *EntityStore) BackfillEventArrivalIndex(ctx context.Context, scanLimit int) (EventArrivalIndexMigrationReport, error) {
+func (s *eventIndexStore) BackfillEventArrivalIndex(ctx context.Context, scanLimit int) (EventArrivalIndexMigrationReport, error) {
 	var report EventArrivalIndexMigrationReport
 	if scanLimit < 1 {
 		return report, ErrBadInput
 	}
-	completed, err := s.EventArrivalIndexBackfillCompleted(ctx)
+	completed, err := s.store.EventArrivalIndexBackfillCompleted(ctx)
 	if err != nil {
 		return report, err
 	}
@@ -167,7 +167,7 @@ func (s *EntityStore) BackfillEventArrivalIndex(ctx context.Context, scanLimit i
 	}
 	cursor := ""
 	for {
-		raws, next, err := s.Scan(ctx, domain.KindEvent, cursor, scanLimit)
+		raws, next, err := s.store.Scan(ctx, domain.KindEvent, cursor, scanLimit)
 		if err != nil {
 			return report, err
 		}
@@ -181,10 +181,10 @@ func (s *EntityStore) BackfillEventArrivalIndex(ctx context.Context, scanLimit i
 			if err != nil {
 				return report, err
 			}
-			reply, err := s.pin.Run(ctx, ControlEventArrivalBackfillEntry,
+			reply, err := s.store.pin.Run(ctx, ControlEventArrivalBackfillEntry,
 				[]string{entKey, EventArrivalIndexKey(), EventArrivalMetaKey()},
 				[]any{id},
-				s.writePin)
+				s.store.writePin)
 			if err != nil {
 				return report, translateControl(err)
 			}
@@ -202,7 +202,7 @@ func (s *EntityStore) BackfillEventArrivalIndex(ctx context.Context, scanLimit i
 		cursor = next
 	}
 	completeKey := EventArrivalIndexBackfillCompleteKey()
-	if _, err := s.pin.Run(ctx, ControlEventArrivalBackfillComplete, []string{completeKey}, nil, s.writePin); err != nil {
+	if _, err := s.store.pin.Run(ctx, ControlEventArrivalBackfillComplete, []string{completeKey}, nil, s.store.writePin); err != nil {
 		return report, translateControl(err)
 	}
 	return report, nil
@@ -267,12 +267,12 @@ func (s *EntityStore) EventRetentionFloor(ctx context.Context) (EventRetentionFl
 
 // LatestEventID returns the lexicographically highest event ID in the canonical
 // event index "{tenant:ctl-event}:idx", or "" when no events are indexed.
-func (s *EntityStore) LatestEventID(ctx context.Context) (string, error) {
+func (s *eventIndexStore) LatestEventID(ctx context.Context) (string, error) {
 	idxKey, err := EntityIndexKey(domain.KindEvent)
 	if err != nil {
 		return "", err
 	}
-	c, err := s.pin.Cmdable(ctx, idxKey)
+	c, err := s.store.pin.Cmdable(ctx, idxKey)
 	if err != nil {
 		return "", err
 	}

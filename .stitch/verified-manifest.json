@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7befa3167758bda359d9e17dd074092bbfbbb0cf",
-  "base_tree_sha": "597419c5b68807e9bc37a8d6cdeecbd23dc10e25",
-  "diff_digest_sha256": "e898adb16dca4df88460b51a181532a04227923b38cb8f9265a262613bae3c9d",
+  "base_sha": "621f2429b4abc602cad863b26c973b4d86fab504",
+  "base_tree_sha": "1b2997f474bc6d746b80691493da0d5a1c9aafb7",
+  "diff_digest_sha256": "29f88c7f9565a4e9dcf424b427aa5a50926e5139ac37ae71bc42529e3cb3d751",
   "checks": [
     "verify-gate"
   ],
@@ -70,22 +70,22 @@
     {
       "path": "internal/control/approvals_decision.go",
       "status": "M",
-      "sha256": "4046ccb2a57893138f9d85f9aa157c08882d0fe72f057856ba88c09005bd5799"
+      "sha256": "80ec22aa27c67ac1186f8ed372fb859b5ce12cfe7380002c4df9a3b4f4ab6b42"
     },
     {
       "path": "internal/control/registrations.go",
       "status": "M",
-      "sha256": "700ae22dc322acb901cfad6759383543a6d3cdec1fdd4c2bdeb30a25362a9c0b"
+      "sha256": "b95c64e8665201e42014e5f04e8e16a59c64302e27c85f79f541816f39a39787"
     },
     {
       "path": "internal/control/systems.go",
       "status": "M",
-      "sha256": "fb6b561b7642377463ae8cd84eb5fffd4f55d8187979ab1bcc483476a6518c66"
+      "sha256": "ce4772bd39675ae822e05c88c54dbedf0169e262182f75c642433ab3a4451e59"
     },
     {
       "path": "internal/control/types.go",
       "status": "M",
-      "sha256": "e6765c053b7029e63cb76ccdd6d6b3850c71cf56bf3c73faf846e5099dc8d844"
+      "sha256": "28e2eaf228eb62b3936339a985de05863b3cc38b66d3138071e74230d4bd9734"
     },
     {
       "path": "internal/httpapi/control/request.go",

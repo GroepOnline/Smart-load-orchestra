@@ -105,11 +105,11 @@ func impactAdmissionTraceID(jobID string) string {
 	return deterministicEntityID(domain.KindDecisionTrace, "impact", "admission", jobID)
 }
 
-func (s *Service) persistImpactAdmissionTrace(ctx context.Context, job domain.Job, decision *impactDedupeDecision) error {
+func (s *dispatchService) persistImpactAdmissionTrace(ctx context.Context, job domain.Job, decision *impactDedupeDecision) error {
 	if decision == nil {
 		return nil
 	}
-	now := s.nowUTC()
+	now := s.svc.nowUTC()
 	traceJobID := job.ID
 	if decision.reusedJobID != nil {
 		traceJobID = *decision.reusedJobID
@@ -131,13 +131,13 @@ func (s *Service) persistImpactAdmissionTrace(ctx context.Context, job domain.Jo
 	if err != nil {
 		return err
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindDecisionTrace, raw, trace.Validate); err != nil {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindDecisionTrace, raw, trace.Validate); err != nil {
 		return err
 	}
-	if err := s.deps.Entities.Create(ctx, domain.KindDecisionTrace, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
+	if err := s.svc.deps.Entities.Create(ctx, domain.KindDecisionTrace, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
 	}
-	return s.emitEventWithID(ctx, deterministicEventID("control-impact-admission-v1", trace.ID), "job.impact_decision", trace.ID, nil, nil, map[string]any{
+	return s.svc.emitEventWithID(ctx, deterministicEventID("control-impact-admission-v1", trace.ID), "job.impact_decision", trace.ID, nil, nil, map[string]any{
 		"trace_id":         trace.ID,
 		"job_id":           traceJobID,
 		"requested_job_id": job.ID,

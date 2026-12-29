@@ -36,12 +36,12 @@ func isImportAllowedKind(kind domain.EntityKind) bool {
 }
 
 // ExportConfig exports all Control Plane configuration entities into a deterministic ConfigBundle.
-func (s *Service) ExportConfig(ctx context.Context) (ConfigBundle, error) {
+func (s *configPolicyService) ExportConfig(ctx context.Context) (ConfigBundle, error) {
 	resources := make([]json.RawMessage, 0)
 	for _, kind := range exportOrder {
 		cursor := ""
 		for {
-			items, next, err := s.deps.Entities.Scan(ctx, kind, cursor, s.cfg.MaxPageLimit)
+			items, next, err := s.svc.deps.Entities.Scan(ctx, kind, cursor, s.svc.cfg.MaxPageLimit)
 			if err != nil {
 				return ConfigBundle{}, translateError(err)
 			}
@@ -68,7 +68,7 @@ type validatedBundleItem struct {
 // ImportConfig validates every resource in bundle BEFORE mutating any store,
 // enforces If-Match against ConfigRevision/PlatformPolicy, supports ?dry_run=true,
 // and returns Accepted + the updated revision.
-func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle ConfigBundle) (AcceptedResult, int64, error) {
+func (s *configPolicyService) ImportConfig(ctx context.Context, opts MutateOptions, bundle ConfigBundle) (AcceptedResult, int64, error) {
 	var zero AcceptedResult
 	pre, err := parsePrecondition(opts.Precondition, false)
 	if err != nil {
@@ -77,12 +77,12 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 	if bundle.Resources == nil {
 		return zero, 0, unprocessable(ErrCodeUnprocessable, "config bundle resources must be present", nil)
 	}
-	items, err := s.validateBundleItems(ctx, bundle.Resources)
+	items, err := s.svc.validateBundleItems(ctx, bundle.Resources)
 	if err != nil {
 		return zero, 0, err
 	}
 	if opts.DryRun {
-		return s.validateImportDryRun(ctx, pre, items, opts)
+		return s.svc.validateImportDryRun(ctx, pre, items, opts)
 	}
 
 	mutationOpts, err := importMutationOptions(opts, pre.revision, bundle)
@@ -96,19 +96,19 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 	if err != nil {
 		return zero, 0, err
 	}
-	res, err := runIdempotent(ctx, s, mutationOpts, "config:import", "config-import", bundle, recoveryToken, "",
+	res, err := runIdempotent(ctx, s.svc, mutationOpts, "config:import", "config-import", bundle, recoveryToken, "",
 		func(ctx context.Context, recoveryToken string, recovering bool) (idemOutcome[AcceptedResult], error) {
-			curRev, revisionToken, fromConfigRev, err := s.currentConfigRevision(ctx)
+			curRev, revisionToken, fromConfigRev, err := s.svc.currentConfigRevision(ctx)
 			if err != nil {
 				return idemOutcome[AcceptedResult]{}, err
 			}
 			if err := checkImportRevision(curRev, pre.revision, revisionToken, recoveryToken, recovering); err != nil {
 				return idemOutcome[AcceptedResult]{}, beforeSideEffects(err)
 			}
-			if err := s.validateBundleImportApprovals(ctx, items, mutationOpts, false); err != nil {
+			if err := s.svc.validateBundleImportApprovals(ctx, items, mutationOpts, false); err != nil {
 				return idemOutcome[AcceptedResult]{}, beforeSideEffects(err)
 			}
-			newRev, err := s.advanceImportConfigRevision(ctx, curRev, pre.revision, fromConfigRev, recovering, recoveryToken)
+			newRev, err := s.svc.advanceImportConfigRevision(ctx, curRev, pre.revision, fromConfigRev, recovering, recoveryToken)
 			if err != nil {
 				return idemOutcome[AcceptedResult]{}, err
 			}
@@ -117,13 +117,13 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 			// short-circuit on the consumed token. A post-CAS approval failure is
 			// deliberately not an ApprovalRequiredError: the idempotency record must
 			// remain inflight so the same key recovers the partially committed saga.
-			if err := s.validateBundleImportApprovals(ctx, items, mutationOpts, true); err != nil {
+			if err := s.svc.validateBundleImportApprovals(ctx, items, mutationOpts, true); err != nil {
 				return idemOutcome[AcceptedResult]{}, postRevisionApprovalError(err)
 			}
-			if err := s.persistBundleItems(ctx, items, recovering); err != nil {
+			if err := s.svc.persistBundleItems(ctx, items, recovering); err != nil {
 				return idemOutcome[AcceptedResult]{}, err
 			}
-			if err := s.emitEventWithID(ctx, sagaEventID(mutationOpts, "config:import", "config-import"), "config.imported", "config-import", nil, nil, map[string]any{
+			if err := s.svc.emitEventWithID(ctx, sagaEventID(mutationOpts, "config:import", "config-import"), "config.imported", "config-import", nil, nil, map[string]any{
 				"revision": newRev,
 				"count":    len(items),
 			}); err != nil {
@@ -152,15 +152,15 @@ func postRevisionApprovalError(err error) error {
 	return err
 }
 
-func (s *Service) validateImportDryRun(ctx context.Context, pre parsedPrecondition, items []validatedBundleItem, opts MutateOptions) (AcceptedResult, int64, error) {
-	curRev, _, _, err := s.currentConfigRevision(ctx)
+func (s *configPolicyService) validateImportDryRun(ctx context.Context, pre parsedPrecondition, items []validatedBundleItem, opts MutateOptions) (AcceptedResult, int64, error) {
+	curRev, _, _, err := s.svc.currentConfigRevision(ctx)
 	if err != nil {
 		return AcceptedResult{}, 0, err
 	}
 	if curRev != pre.revision {
 		return AcceptedResult{}, 0, preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, pre.revision), nil)
 	}
-	if err := s.validateBundleImportApprovals(ctx, items, opts, false); err != nil {
+	if err := s.svc.validateBundleImportApprovals(ctx, items, opts, false); err != nil {
 		return AcceptedResult{}, 0, err
 	}
 	return AcceptedResult{ID: "config-import", State: "validated"}, curRev + 1, nil
@@ -183,29 +183,29 @@ func importMutationOptions(opts MutateOptions, revision int64, bundle ConfigBund
 	return mutationOpts, nil
 }
 
-func (s *Service) currentConfigRevision(ctx context.Context) (rev int64, revisionToken string, fromConfigRev bool, err error) {
-	rev, revisionToken, err = s.deps.Aux.LoadConfigRevision(ctx)
+func (s *configPolicyService) currentConfigRevision(ctx context.Context) (rev int64, revisionToken string, fromConfigRev bool, err error) {
+	rev, revisionToken, err = s.svc.deps.Aux.LoadConfigRevision(ctx)
 	if err == nil {
 		return rev, revisionToken, true, nil
 	}
 	if !errors.Is(err, redisstore.ErrNotFound) {
 		return 0, "", false, translateError(err)
 	}
-	_, polRev, polErr := s.loadActivePolicy(ctx)
+	_, polRev, polErr := s.svc.loadActivePolicy(ctx)
 	if polErr != nil {
 		return 0, "", false, polErr
 	}
 	return polRev, "", false, nil
 }
 
-func (s *Service) advanceConfigRevision(ctx context.Context, curRev int64, fromConfigRev bool, importToken string) (int64, error) {
+func (s *configPolicyService) advanceConfigRevision(ctx context.Context, curRev int64, fromConfigRev bool, importToken string) (int64, error) {
 	if !fromConfigRev {
-		if err := s.deps.Aux.InitConfigRevision(ctx); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
+		if err := s.svc.deps.Aux.InitConfigRevision(ctx); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 			return 0, translateError(err)
 		}
 		rev := int64(1)
 		for rev <= curRev {
-			next, err := s.deps.Aux.BumpConfigRevision(ctx, rev, importToken)
+			next, err := s.svc.deps.Aux.BumpConfigRevision(ctx, rev, importToken)
 			if err != nil {
 				return 0, translateError(err)
 			}
@@ -213,7 +213,7 @@ func (s *Service) advanceConfigRevision(ctx context.Context, curRev int64, fromC
 		}
 		return rev, nil
 	}
-	newRev, err := s.deps.Aux.BumpConfigRevision(ctx, curRev, importToken)
+	newRev, err := s.svc.deps.Aux.BumpConfigRevision(ctx, curRev, importToken)
 	if err != nil {
 		return 0, translateError(err)
 	}
@@ -237,12 +237,12 @@ func checkImportRevision(curRev, baseRev int64, revisionToken, recoveryToken str
 
 // validateBundleImportApprovals checks (consume=false) or spends (consume=true)
 // the budgets:increase approvals a bundle needs.
-func (s *Service) validateBundleImportApprovals(ctx context.Context, items []validatedBundleItem, opts MutateOptions, consume bool) error {
+func (s *configPolicyService) validateBundleImportApprovals(ctx context.Context, items []validatedBundleItem, opts MutateOptions, consume bool) error {
 	for _, item := range items {
 		if item.budget == nil {
 			continue
 		}
-		if err := s.validateBudgetImportApproval(ctx, item.budget, opts, consume); err != nil {
+		if err := s.svc.validateBudgetImportApproval(ctx, item.budget, opts, consume); err != nil {
 			return err
 		}
 	}
@@ -252,17 +252,17 @@ func (s *Service) validateBundleImportApprovals(ctx context.Context, items []val
 // advanceImportConfigRevision performs the config-revision CAS once per import
 // saga. Ownership of the target revision is validated before recovery reaches
 // this function; the token is persisted with every bump this saga performs.
-func (s *Service) advanceImportConfigRevision(ctx context.Context, curRev, baseRev int64, fromConfigRev, recovering bool, recoveryToken string) (int64, error) {
+func (s *configPolicyService) advanceImportConfigRevision(ctx context.Context, curRev, baseRev int64, fromConfigRev, recovering bool, recoveryToken string) (int64, error) {
 	target := baseRev + 1
 	switch {
 	case recovering && curRev == target:
 		return curRev, nil
 	case curRev == baseRev:
-		return s.advanceConfigRevision(ctx, curRev, fromConfigRev, recoveryToken)
+		return s.svc.advanceConfigRevision(ctx, curRev, fromConfigRev, recoveryToken)
 	case recovering && curRev < baseRev:
 		rev := curRev
 		for rev < target {
-			next, err := s.deps.Aux.BumpConfigRevision(ctx, rev, recoveryToken)
+			next, err := s.svc.deps.Aux.BumpConfigRevision(ctx, rev, recoveryToken)
 			if err != nil {
 				return 0, translateError(err)
 			}

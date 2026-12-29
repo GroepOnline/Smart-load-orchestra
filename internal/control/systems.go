@@ -10,27 +10,27 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func (s *Service) syncDecommissionedPoolProjection(ctx context.Context, prev domain.System, entityRev int64) error {
+func (s *systemService) syncDecommissionedPoolProjection(ctx context.Context, prev domain.System, entityRev int64) error {
 	decommissioned := prev
 	decommissioned.Status = domain.SystemDecommissioned
 	decommissioned.Revision = entityRev
-	return translateError(s.deps.Aux.SyncPoolSystem(ctx, decommissioned, decommissioned.Revision))
+	return translateError(s.svc.deps.Aux.SyncPoolSystem(ctx, decommissioned, decommissioned.Revision))
 }
 
-func (s *Service) syncUpdatedSystemProjection(ctx context.Context, prev, next domain.System) error {
+func (s *systemService) syncUpdatedSystemProjection(ctx context.Context, prev, next domain.System) error {
 	if prev.PoolID != "" && prev.PoolID != next.PoolID {
-		if err := s.syncDecommissionedPoolProjection(ctx, prev, next.Revision); err != nil {
+		if err := s.svc.syncDecommissionedPoolProjection(ctx, prev, next.Revision); err != nil {
 			return err
 		}
 	}
-	return s.syncSystemProjection(ctx, prev.PoolID, next)
+	return s.svc.syncSystemProjection(ctx, prev.PoolID, next)
 }
 
-func (s *Service) ensureSystemPoolChangeAllowed(ctx context.Context, prev domain.System) error {
+func (s *systemService) ensureSystemPoolChangeAllowed(ctx context.Context, prev domain.System) error {
 	if prev.Status == domain.SystemOnline {
 		return conflict(ErrCodeStateConflict, "system must be drained or paused before changing pool_id", nil)
 	}
-	reserved, err := s.deps.Aux.PoolSystemReservedSlots(ctx, prev.PoolID, prev.ID)
+	reserved, err := s.svc.deps.Aux.PoolSystemReservedSlots(ctx, prev.PoolID, prev.ID)
 	if err != nil {
 		return translateError(err)
 	}
@@ -40,63 +40,63 @@ func (s *Service) ensureSystemPoolChangeAllowed(ctx context.Context, prev domain
 	return nil
 }
 
-func (s *Service) syncBudgetProjection(ctx context.Context, b domain.Budget) error {
-	return translateError(s.deps.Aux.SyncBudgetLimit(ctx, b.ID, b.Limit, b.Revision))
+func (s *systemService) syncBudgetProjection(ctx context.Context, b domain.Budget) error {
+	return translateError(s.svc.deps.Aux.SyncBudgetLimit(ctx, b.ID, b.Limit, b.Revision))
 }
 
 // ListSystems lists System records with cursor pagination.
-func (s *Service) ListSystems(ctx context.Context, cursor string, limit int) (ListPage[domain.System], error) {
-	return listEntities[domain.System](ctx, s, domain.KindSystem, cursor, limit)
+func (s *systemService) ListSystems(ctx context.Context, cursor string, limit int) (ListPage[domain.System], error) {
+	return listEntities[domain.System](ctx, s.svc, domain.KindSystem, cursor, limit)
 }
 
 // CreateSystem creates a System and projects its status into {pool:<pid>}:sys:<sid>.
-func (s *Service) CreateSystem(ctx context.Context, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
-	return createEntity(ctx, s, domain.KindSystem, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
+func (s *systemService) CreateSystem(ctx context.Context, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
+	return createEntity(ctx, s.svc, domain.KindSystem, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.System) error {
-			return s.syncSystemProjection(ctx, "", created)
+			return s.svc.syncSystemProjection(ctx, "", created)
 		})
 }
 
 // GetSystem loads a System by ID.
-func (s *Service) GetSystem(ctx context.Context, id string) (domain.System, int64, error) {
-	return getEntity[domain.System](ctx, s, domain.KindSystem, id)
+func (s *systemService) GetSystem(ctx context.Context, id string) (domain.System, int64, error) {
+	return getEntity[domain.System](ctx, s.svc, domain.KindSystem, id)
 }
 
 // PutSystem updates a System with If-Match CAS and syncs its pool projection.
-func (s *Service) PutSystem(ctx context.Context, id string, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
+func (s *systemService) PutSystem(ctx context.Context, id string, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
 	guard := func(ctx context.Context) error {
-		prev, _, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+		prev, _, err := getEntity[domain.System](ctx, s.svc, domain.KindSystem, id)
 		if err != nil {
 			return err
 		}
 		if prev.PoolID == sys.PoolID {
 			return nil
 		}
-		return s.ensureSystemPoolChangeAllowed(ctx, prev)
+		return s.svc.ensureSystemPoolChangeAllowed(ctx, prev)
 	}
-	return putEntity(ctx, s, domain.KindSystem, id, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
+	return putEntity(ctx, s.svc, domain.KindSystem, id, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, prev, next domain.System) error {
-			return s.syncUpdatedSystemProjection(ctx, prev, next)
+			return s.svc.syncUpdatedSystemProjection(ctx, prev, next)
 		}, guard)
 }
 
 // DeleteSystem enforces ApprovalPolicy(systems:delete) inside the same
 // precondition-checked delete path as the journaled mutation, then deletes the
 // System and repairs its pool projection through the normal recovery path.
-func (s *Service) DeleteSystem(ctx context.Context, id string, opts MutateOptions) error {
+func (s *systemService) DeleteSystem(ctx context.Context, id string, opts MutateOptions) error {
 	guard := func(ctx context.Context, lifecycle string) error {
-		return s.requireApproval(ctx, domain.ApprovalSystemsDelete, id, opts, "delete:system", lifecycle)
+		return s.svc.requireApproval(ctx, domain.ApprovalSystemsDelete, id, opts, "delete:system", lifecycle)
 	}
-	return deleteEntity(ctx, s, domain.KindSystem, id, opts, func(ctx context.Context, prevRaw json.RawMessage) error {
+	return deleteEntity(ctx, s.svc, domain.KindSystem, id, opts, func(ctx context.Context, prevRaw json.RawMessage) error {
 		var prev domain.System
 		if err := json.Unmarshal(prevRaw, &prev); err != nil {
 			return err
 		}
-		return s.syncDeletedSystemProjection(ctx, prev)
+		return s.svc.syncDeletedSystemProjection(ctx, prev)
 	}, guard)
 }
 
-func (s *Service) transitionSystem(ctx context.Context, opts MutateOptions, id string, event domain.SystemEvent) (AcceptedResult, error) {
+func (s *systemService) transitionSystem(ctx context.Context, opts MutateOptions, id string, event domain.SystemEvent) (AcceptedResult, error) {
 	var zero AcceptedResult
 	if err := domain.ValidateEntityID(domain.KindSystem, id); err != nil {
 		return zero, badRequest(err.Error(), err)
@@ -105,15 +105,15 @@ func (s *Service) transitionSystem(ctx context.Context, opts MutateOptions, id s
 	if err != nil {
 		return zero, err
 	}
-	preRev, err := preflightSystemRevision(ctx, s, id)
+	preRev, err := preflightSystemRevision(ctx, s.svc, id)
 	if err != nil {
 		return zero, err
 	}
 	expectedStatus := systemTransitionTarget(event)
 	sagaToken := id + "#rev:" + strconv.FormatInt(preRev, 10)
-	res, err := runIdempotent(ctx, s, opts, "system:"+string(event), id, reqPayload, sagaToken, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "system:"+string(event), id, reqPayload, sagaToken, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[AcceptedResult], error) {
-			return s.executeSystemTransition(ctx, opts, id, assignedID, event, expectedStatus, requiredRev, recovering)
+			return s.svc.executeSystemTransition(ctx, opts, id, assignedID, event, expectedStatus, requiredRev, recovering)
 		})
 	if err != nil {
 		return zero, err
@@ -137,15 +137,15 @@ func systemTransitionRequest(id string, event domain.SystemEvent, opts MutateOpt
 	return 0, reqPayload, nil
 }
 
-func (s *Service) executeSystemTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, event domain.SystemEvent, expectedStatus domain.SystemStatus, requiredRev int64, recovering bool) (idemOutcome[AcceptedResult], error) {
+func (s *systemService) executeSystemTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, event domain.SystemEvent, expectedStatus domain.SystemStatus, requiredRev int64, recovering bool) (idemOutcome[AcceptedResult], error) {
 	var out idemOutcome[AcceptedResult]
 	if recovering {
-		recovered, ok, err := s.recoverSystemTransition(ctx, opts, id, sagaToken, event, expectedStatus, requiredRev)
+		recovered, ok, err := s.svc.recoverSystemTransition(ctx, opts, id, sagaToken, event, expectedStatus, requiredRev)
 		if err != nil || ok {
 			return recovered, err
 		}
 	}
-	sys, curRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+	sys, curRev, err := getEntity[domain.System](ctx, s.svc, domain.KindSystem, id)
 	if err != nil {
 		return out, err
 	}
@@ -156,22 +156,22 @@ func (s *Service) executeSystemTransition(ctx context.Context, opts MutateOption
 		return out, translateError(err)
 	}
 	sys.Revision = curRev + 1
-	sys.UpdatedAt = s.nowUTC()
+	sys.UpdatedAt = s.svc.nowUTC()
 	raw, err := json.Marshal(sys)
 	if err != nil {
 		return out, err
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindSystem, raw, sys.Validate); err != nil {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindSystem, raw, sys.Validate); err != nil {
 		return out, err
 	}
 	if !opts.DryRun {
-		if _, err := s.deps.Entities.Save(ctx, domain.KindSystem, raw, curRev); err != nil {
+		if _, err := s.svc.deps.Entities.Save(ctx, domain.KindSystem, raw, curRev); err != nil {
 			return out, translateError(err)
 		}
-		if err := s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
+		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
 			return out, translateError(err)
 		}
-		if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, systemTransitionEventData(event, sys, opts, requiredRev)); err != nil {
+		if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, systemTransitionEventData(event, sys, opts, requiredRev)); err != nil {
 			return out, err
 		}
 	}
@@ -221,7 +221,7 @@ func systemTransitionTarget(event domain.SystemEvent) domain.SystemStatus {
 	}
 }
 
-func (s *Service) recoverSystemTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, transitionEvent domain.SystemEvent, expectedStatus domain.SystemStatus, requiredRev int64) (idemOutcome[AcceptedResult], bool, error) {
+func (s *systemService) recoverSystemTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, transitionEvent domain.SystemEvent, expectedStatus domain.SystemStatus, requiredRev int64) (idemOutcome[AcceptedResult], bool, error) {
 	var out idemOutcome[AcceptedResult]
 	parts := strings.Split(sagaToken, "#rev:")
 	if len(parts) != 2 || parts[0] != id {
@@ -231,7 +231,7 @@ func (s *Service) recoverSystemTransition(ctx context.Context, opts MutateOption
 	if err != nil {
 		return out, false, nil
 	}
-	sys, curRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+	sys, curRev, err := getEntity[domain.System](ctx, s.svc, domain.KindSystem, id)
 	if err != nil {
 		return out, false, err
 	}
@@ -239,10 +239,10 @@ func (s *Service) recoverSystemTransition(ctx context.Context, opts MutateOption
 		return out, false, nil
 	}
 	if !opts.DryRun {
-		if err := s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
+		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
 			return out, false, translateError(err)
 		}
-		if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(transitionEvent), id), "system."+string(transitionEvent), id, &sys.ID, nil, systemTransitionEventData(transitionEvent, sys, opts, requiredRev)); err != nil {
+		if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(transitionEvent), id), "system."+string(transitionEvent), id, &sys.ID, nil, systemTransitionEventData(transitionEvent, sys, opts, requiredRev)); err != nil {
 			return out, false, err
 		}
 	}
@@ -250,50 +250,50 @@ func (s *Service) recoverSystemTransition(ctx context.Context, opts MutateOption
 }
 
 // ApproveSystem admits a pending System as online capacity.
-func (s *Service) ApproveSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
-	return s.transitionSystem(ctx, opts, id, domain.SystemApprove)
+func (s *systemService) ApproveSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.svc.transitionSystem(ctx, opts, id, domain.SystemApprove)
 }
 
 // RejectSystem rejects a pending System as capacity.
-func (s *Service) RejectSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
-	return s.transitionSystem(ctx, opts, id, domain.SystemReject)
+func (s *systemService) RejectSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.svc.transitionSystem(ctx, opts, id, domain.SystemReject)
 }
 
 // PauseSystem transitions an online System to paused.
-func (s *Service) PauseSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
-	return s.transitionSystem(ctx, opts, id, domain.SystemPause)
+func (s *systemService) PauseSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.svc.transitionSystem(ctx, opts, id, domain.SystemPause)
 }
 
 // ResumeSystem transitions a paused System back to online.
-func (s *Service) ResumeSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
-	return s.transitionSystem(ctx, opts, id, domain.SystemResume)
+func (s *systemService) ResumeSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.svc.transitionSystem(ctx, opts, id, domain.SystemResume)
 }
 
 // DrainSystem transitions a System to draining.
-func (s *Service) DrainSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
-	return s.transitionSystem(ctx, opts, id, domain.SystemDrain)
+func (s *systemService) DrainSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.svc.transitionSystem(ctx, opts, id, domain.SystemDrain)
 }
 
 // TestSystem triggers a non-destructive probe against a registered System.
-func (s *Service) TestSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+func (s *systemService) TestSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
 	var zero AcceptedResult
 	if err := domain.ValidateEntityID(domain.KindSystem, id); err != nil {
 		return zero, badRequest(err.Error(), err)
 	}
-	res, err := runIdempotent(ctx, s, opts, "system:test", id, map[string]string{"id": id}, id, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "system:test", id, map[string]string{"id": id}, id, "",
 		func(ctx context.Context, _ string, _ bool) (idemOutcome[AcceptedResult], error) {
 			var out idemOutcome[AcceptedResult]
-			sys, _, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+			sys, _, err := getEntity[domain.System](ctx, s.svc, domain.KindSystem, id)
 			if err != nil {
 				return out, err
 			}
-			if s.deps.Prober != nil {
-				if err := s.deps.Prober.Probe(ctx, sys); err != nil {
+			if s.svc.deps.Prober != nil {
+				if err := s.svc.deps.Prober.Probe(ctx, sys); err != nil {
 					return out, unprocessable(ErrCodeUnprocessable, err.Error(), err)
 				}
 			}
 			if !opts.DryRun {
-				if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:test", id), "system.tested", id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
+				if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "system:test", id), "system.tested", id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
 					return out, err
 				}
 			}
@@ -306,39 +306,39 @@ func (s *Service) TestSystem(ctx context.Context, opts MutateOptions, id string)
 }
 
 // GetSystemPricing returns the RateCard linked to System.RateCardRef.
-func (s *Service) GetSystemPricing(ctx context.Context, id string) (domain.RateCard, int64, error) {
+func (s *systemService) GetSystemPricing(ctx context.Context, id string) (domain.RateCard, int64, error) {
 	var zero domain.RateCard
-	sys, _, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+	sys, _, err := getEntity[domain.System](ctx, s.svc, domain.KindSystem, id)
 	if err != nil {
 		return zero, 0, err
 	}
 	if sys.RateCardRef == nil || *sys.RateCardRef == "" {
 		return zero, 0, notFound(fmt.Sprintf("system %q has no rate_card_ref", id), nil)
 	}
-	return getEntity[domain.RateCard](ctx, s, domain.KindRateCard, *sys.RateCardRef)
+	return getEntity[domain.RateCard](ctx, s.svc, domain.KindRateCard, *sys.RateCardRef)
 }
 
 // --- Budgets ---
 
-func (s *Service) ListBudgets(ctx context.Context, cursor string, limit int) (ListPage[domain.Budget], error) {
-	return listEntities[domain.Budget](ctx, s, domain.KindBudget, cursor, limit)
+func (s *systemService) ListBudgets(ctx context.Context, cursor string, limit int) (ListPage[domain.Budget], error) {
+	return listEntities[domain.Budget](ctx, s.svc, domain.KindBudget, cursor, limit)
 }
-func (s *Service) CreateBudget(ctx context.Context, opts MutateOptions, b domain.Budget) (domain.Budget, int64, error) {
-	return createEntity(ctx, s, domain.KindBudget, opts, b, func(v *domain.Budget) *domain.Envelope { return &v.Envelope },
+func (s *systemService) CreateBudget(ctx context.Context, opts MutateOptions, b domain.Budget) (domain.Budget, int64, error) {
+	return createEntity(ctx, s.svc, domain.KindBudget, opts, b, func(v *domain.Budget) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.Budget) error {
-			return s.syncBudgetProjection(ctx, created)
+			return s.svc.syncBudgetProjection(ctx, created)
 		})
 }
-func (s *Service) GetBudget(ctx context.Context, id string) (domain.Budget, int64, error) {
-	return getEntity[domain.Budget](ctx, s, domain.KindBudget, id)
+func (s *systemService) GetBudget(ctx context.Context, id string) (domain.Budget, int64, error) {
+	return getEntity[domain.Budget](ctx, s.svc, domain.KindBudget, id)
 }
 
 // PutBudget enforces ApprovalPolicy(budgets:increase) when limit increases, then saves and syncs {bud:<bid>}.
-func (s *Service) PutBudget(ctx context.Context, id string, opts MutateOptions, b domain.Budget) (domain.Budget, int64, error) {
+func (s *systemService) PutBudget(ctx context.Context, id string, opts MutateOptions, b domain.Budget) (domain.Budget, int64, error) {
 	if err := domain.ValidateEntityID(domain.KindBudget, id); err != nil {
 		return domain.Budget{}, 0, badRequest(err.Error(), err)
 	}
-	prev, _, err := getEntity[domain.Budget](ctx, s, domain.KindBudget, id)
+	prev, _, err := getEntity[domain.Budget](ctx, s.svc, domain.KindBudget, id)
 	var guards []func(context.Context) error
 	if err == nil && b.Limit > prev.Limit {
 		reqHash, hashErr := canonicalRequestHash("put:budget", id, b)
@@ -347,15 +347,15 @@ func (s *Service) PutBudget(ctx context.Context, id string, opts MutateOptions, 
 		}
 		operation := "put:budget:" + reqHash
 		guards = append(guards, func(ctx context.Context) error {
-			return s.requireApproval(ctx, domain.ApprovalBudgetsIncrease, id, opts, operation)
+			return s.svc.requireApproval(ctx, domain.ApprovalBudgetsIncrease, id, opts, operation)
 		})
 	}
-	return putEntity(ctx, s, domain.KindBudget, id, opts, b, func(v *domain.Budget) *domain.Envelope { return &v.Envelope },
+	return putEntity(ctx, s.svc, domain.KindBudget, id, opts, b, func(v *domain.Budget) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, _, next domain.Budget) error {
-			return s.syncBudgetProjection(ctx, next)
+			return s.svc.syncBudgetProjection(ctx, next)
 		}, guards...)
 }
 
-func (s *Service) DeleteBudget(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntity(ctx, s, domain.KindBudget, id, opts, nil)
+func (s *systemService) DeleteBudget(ctx context.Context, id string, opts MutateOptions) error {
+	return deleteEntity(ctx, s.svc, domain.KindBudget, id, opts, nil)
 }
