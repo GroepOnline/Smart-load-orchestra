@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -479,7 +478,7 @@ func (s *Service) finalizeJobBatch(ctx context.Context, opts MutateOptions, assi
 			return translateError(err)
 		}
 		eventID := deterministicEventID("control-saga-event-v1", idempotencyTenant(opts), "create:job-batch", assignedID, item.key, opts.IdempotencyKey)
-		impactDecision := batchImpactDecision(item.job, now, policy.DedupePolicy)
+		impactDecision := newImpactDedupeDecision(item.job, now, policy.DedupePolicy)
 		if err := s.finalizeAcceptedJob(ctx, eventID, item.job, policy, impactDecision, opts.retryOverrideFields); err != nil {
 			return err
 		}
@@ -487,17 +486,10 @@ func (s *Service) finalizeJobBatch(ctx context.Context, opts MutateOptions, assi
 	return nil
 }
 
-func batchImpactDecision(job domain.Job, now time.Time, dedupePolicy domain.DedupePolicy) *impactDedupeDecision {
-	return newImpactDedupeDecision(job, now, dedupePolicy)
-}
-
 func buildJobBatchResult(prepared []preparedBatchItem) JobBatchResult {
 	items := make([]JobBatchItemResult, len(prepared))
 	for i, item := range prepared {
-		items[i] = JobBatchItemResult{
-			Key: item.key,
-			Job: item.job,
-		}
+		items[i] = JobBatchItemResult{Key: item.key, Job: item.job}
 	}
 	return JobBatchResult{Items: items}
 }
