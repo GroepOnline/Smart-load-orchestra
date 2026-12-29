@@ -395,30 +395,38 @@ func worstCaseRetryBackoff(maxAttempts int, initial, maxBackoff, maxRetryAfter, 
 
 func validateRetryBudgetMS(maxAttempts int, initialMS, maxBackoffMS, maxRetryAfterMS, deliveryTimeoutMS, claimIdleMS, shutdownMS int64) error {
 	worstMS, ok := worstCaseRetryBackoff(maxAttempts, initialMS, maxBackoffMS, maxRetryAfterMS, MaxDurationMillis)
-	if !ok || deliveryTimeoutMS > MaxDurationMillis-worstMS {
-		return fmt.Errorf("relay: worst-case retry backoff plus webhook_delivery_timeout_ms overflows duration bounds")
+	if !ok || int64(maxAttempts) > MaxDurationMillis/deliveryTimeoutMS {
+		return fmt.Errorf("relay: worst-case retry backoff plus max_delivery_attempts * webhook_delivery_timeout_ms overflows duration bounds")
 	}
-	totalMS := worstMS + deliveryTimeoutMS
+	attemptsMS := int64(maxAttempts) * deliveryTimeoutMS
+	if attemptsMS > MaxDurationMillis-worstMS {
+		return fmt.Errorf("relay: worst-case retry backoff plus max_delivery_attempts * webhook_delivery_timeout_ms overflows duration bounds")
+	}
+	totalMS := worstMS + attemptsMS
 	if totalMS >= claimIdleMS {
-		return fmt.Errorf("relay: worst-case retry backoff (%dms) + webhook_delivery_timeout_ms (%dms) must be < stream_claim_min_idle_ms (%dms)", worstMS, deliveryTimeoutMS, claimIdleMS)
+		return fmt.Errorf("relay: worst-case retry backoff (%dms) + max_delivery_attempts * webhook_delivery_timeout_ms (%d * %dms = %dms) must be < stream_claim_min_idle_ms (%dms)", worstMS, maxAttempts, deliveryTimeoutMS, attemptsMS, claimIdleMS)
 	}
 	if totalMS >= shutdownMS {
-		return fmt.Errorf("relay: worst-case retry backoff (%dms) + webhook_delivery_timeout_ms (%dms) must be < worker_shutdown_timeout_ms (%dms)", worstMS, deliveryTimeoutMS, shutdownMS)
+		return fmt.Errorf("relay: worst-case retry backoff (%dms) + max_delivery_attempts * webhook_delivery_timeout_ms (%d * %dms = %dms) must be < worker_shutdown_timeout_ms (%dms)", worstMS, maxAttempts, deliveryTimeoutMS, attemptsMS, shutdownMS)
 	}
 	return nil
 }
 
 func validateRetryBudgetDuration(maxAttempts int, initial, maxBackoff, maxRetryAfter, deliveryTimeout, claimIdle, shutdown time.Duration) error {
 	worst, ok := worstCaseRetryBackoff(maxAttempts, int64(initial), int64(maxBackoff), int64(maxRetryAfter), math.MaxInt64)
-	if !ok || int64(deliveryTimeout) > math.MaxInt64-worst {
-		return fmt.Errorf("relay: worst-case retry backoff plus webhook delivery timeout overflows duration bounds")
+	if !ok || int64(maxAttempts) > math.MaxInt64/int64(deliveryTimeout) {
+		return fmt.Errorf("relay: worst-case retry backoff plus max delivery attempts * webhook delivery timeout overflows duration bounds")
 	}
-	total := time.Duration(worst) + deliveryTimeout
+	attempts := int64(maxAttempts) * int64(deliveryTimeout)
+	if attempts > math.MaxInt64-worst {
+		return fmt.Errorf("relay: worst-case retry backoff plus max delivery attempts * webhook delivery timeout overflows duration bounds")
+	}
+	total := time.Duration(worst + attempts)
 	if total >= claimIdle {
-		return fmt.Errorf("relay: worst-case retry backoff (%s) + webhook delivery timeout (%s) must be < stream claim min idle (%s)", time.Duration(worst), deliveryTimeout, claimIdle)
+		return fmt.Errorf("relay: worst-case retry backoff (%s) + max delivery attempts * webhook delivery timeout (%d * %s = %s) must be < stream claim min idle (%s)", time.Duration(worst), maxAttempts, deliveryTimeout, time.Duration(attempts), claimIdle)
 	}
 	if total >= shutdown {
-		return fmt.Errorf("relay: worst-case retry backoff (%s) + webhook delivery timeout (%s) must be < worker shutdown timeout (%s)", time.Duration(worst), deliveryTimeout, shutdown)
+		return fmt.Errorf("relay: worst-case retry backoff (%s) + max delivery attempts * webhook delivery timeout (%d * %s = %s) must be < worker shutdown timeout (%s)", time.Duration(worst), maxAttempts, deliveryTimeout, time.Duration(attempts), shutdown)
 	}
 	return nil
 }

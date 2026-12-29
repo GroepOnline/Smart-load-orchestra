@@ -14,12 +14,13 @@ import (
 
 // Simulation schedule constants matching the 600-step deterministic scenario.
 const (
-	SeedCount   = 10
-	Steps       = 600
-	StepMs      = 50
-	DegradeFrom = 200
-	DegradeTill = 400
-	RecoverTill = 600
+	SeedCount    = 10
+	Steps        = 600
+	StepMs       = 50
+	StartEpochMs = 100_000
+	DegradeFrom  = 200
+	DegradeTill  = 400
+	RecoverTill  = 600
 )
 
 // GoldenDigests pins the SHA-256 of each seed's full decision stream for
@@ -424,7 +425,7 @@ func runSeedWithScheduler(seed byte, sched ilb.Scheduler) (SeedResult, []int64, 
 	systems := state.inputs[:]
 
 	for step := int64(0); step < Steps; step++ {
-		now := step * StepMs
+		now := StartEpochMs + step*StepMs
 		applyEnvironment(&state, rng, step, now)
 		reapAndDecay(&state, step, disc)
 		pool, job := buildStepJob(&state, rng, step)
