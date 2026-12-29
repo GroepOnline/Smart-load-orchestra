@@ -126,3 +126,21 @@ func TestStageUpstreamArtifactsVerifySHA256AndPolicy(t *testing.T) {
 		t.Fatalf("expected symlink escape rejection, got %v", err)
 	}
 }
+
+func TestMeasureArtifactUploadBodyBoundsNonSeekableStreams(t *testing.T) {
+	type nonSeekReader struct{ io.Reader }
+
+	// Within limit succeeds and computes SHA-256.
+	r, gotSHA, n, err := measureArtifactUploadBody(nonSeekReader{strings.NewReader("hello")}, 16)
+	if err != nil || n != 5 || gotSHA == "" {
+		t.Fatalf("measureArtifactUploadBody(within limit) = (%v, %q, %d, %v)", r, gotSHA, n, err)
+	}
+	// Exceeding limit fails closed instead of buffering unbounded memory.
+	if _, _, _, err := measureArtifactUploadBody(nonSeekReader{strings.NewReader("0123456789abcdefX")}, 16); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("expected bounded buffer error, got %v", err)
+	}
+	// Seekable reader streams without memory buffer cap.
+	if _, _, n, err := measureArtifactUploadBody(strings.NewReader("0123456789abcdefX"), 16); err != nil || n != 17 {
+		t.Fatalf("seekable reader should succeed without buffering cap: n=%d err=%v", n, err)
+	}
+}

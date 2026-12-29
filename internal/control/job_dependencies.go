@@ -262,7 +262,7 @@ func (s *Service) cancelFailedDependentJob(ctx context.Context, job domain.Job, 
 	if err := s.emitDependencyFailedEvent(ctx, job, eval); err != nil {
 		return domain.Job{}, err
 	}
-	if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, nil, true); err != nil {
+	if _, err := s.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
 		return domain.Job{}, translateError(err)
 	}
 	return cancelled, nil

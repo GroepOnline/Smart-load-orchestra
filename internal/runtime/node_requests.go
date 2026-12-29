@@ -109,7 +109,7 @@ func (c *NodeClient) PresignArtifact(ctx context.Context, attemptID string, fenc
 // streams body directly to object storage without attaching the node bearer
 // JWT.
 func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body io.Reader) error {
-	uploadBody, sha256Hex, sizeBytes, err := measureArtifactUploadBody(body)
+	uploadBody, sha256Hex, sizeBytes, err := measureArtifactUploadBody(body, c.maxResponse)
 	if err != nil {
 		return err
 	}
@@ -140,7 +140,7 @@ func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fence
 	return nil
 }
 
-func measureArtifactUploadBody(body io.Reader) (io.Reader, string, int64, error) {
+func measureArtifactUploadBody(body io.Reader, maxBuffer int64) (io.Reader, string, int64, error) {
 	if body == nil {
 		sum := sha256.Sum256(nil)
 		return bytes.NewReader(nil), hex.EncodeToString(sum[:]), 0, nil
@@ -161,9 +161,20 @@ func measureArtifactUploadBody(body io.Reader) (io.Reader, string, int64, error)
 	}
 	var buf bytes.Buffer
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(&buf, h), body)
+	src := body
+	if maxBuffer > 0 {
+		readCap := maxBuffer
+		if readCap < math.MaxInt64 {
+			readCap++
+		}
+		src = io.LimitReader(body, readCap)
+	}
+	n, err := io.Copy(io.MultiWriter(&buf, h), src)
 	if err != nil {
 		return nil, "", 0, fmt.Errorf("runtime: buffer artifact body: %w", err)
+	}
+	if maxBuffer > 0 && n > maxBuffer {
+		return nil, "", 0, fmt.Errorf("runtime: non-seekable artifact upload exceeds %d bytes", maxBuffer)
 	}
 	return bytes.NewReader(buf.Bytes()), hex.EncodeToString(h.Sum(nil)), n, nil
 }

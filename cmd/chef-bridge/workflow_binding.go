@@ -93,7 +93,9 @@ type portableWorkflowExecutionBinding struct {
 	SecondaryCheckouts      []domain.ImpactSecondaryCheckout
 	Concurrency             *domain.ImpactWorkflowConcurrency
 	ArtifactPaths           []string
+	ArtifactUploads         []portableWorkflowArtifactUpload
 	ArtifactInputs          []domain.ArtifactInput
+	ArtifactDownloads       []portableWorkflowArtifactDownload
 	MappedArtifactStepCount int64
 }
 
@@ -158,7 +160,9 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 		CheckoutFetchDepth:      derivation.checkoutFetchDepth,
 		SecondaryCheckouts:      derivation.secondaryCheckouts,
 		ArtifactPaths:           derivation.artifactPaths,
+		ArtifactUploads:         derivation.artifactUploads,
 		ArtifactInputs:          derivation.artifactInputs,
+		ArtifactDownloads:       derivation.artifactDownloads,
 		MappedArtifactStepCount: derivation.mappedArtifactSteps,
 	}, nil
 }
@@ -283,7 +287,9 @@ type portableWorkflowDerivation struct {
 	secondaryCheckouts  []domain.ImpactSecondaryCheckout
 	artifactPaths       []string
 	artifactPathSeen    map[string]bool
+	artifactUploads     []portableWorkflowArtifactUpload
 	artifactInputs      []domain.ArtifactInput
+	artifactDownloads   []portableWorkflowArtifactDownload
 	mappedArtifactSteps int64
 }
 

@@ -9,9 +9,19 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
+type portableWorkflowArtifactUpload struct {
+	Name  string
+	Paths []string
+}
+
+type portableWorkflowArtifactDownload struct {
+	Name  string
+	Input domain.ArtifactInput
+}
+
 type portableWorkflowArtifactStep struct {
-	uploadPaths    []string
-	downloadInputs []domain.ArtifactInput
+	upload   *portableWorkflowArtifactUpload
+	download *portableWorkflowArtifactDownload
 }
 
 func portableWorkflowArtifactActionStep(index int, step *yaml.Node, uses string) (*portableWorkflowArtifactStep, bool, error) {
@@ -33,17 +43,26 @@ func portableWorkflowUploadArtifactStep(index int, step *yaml.Node, sha string) 
 	if !ok || withNode == nil {
 		return nil, true, fmt.Errorf("workflow upload-artifact step %d has unsupported modifiers or missing with inputs", index)
 	}
-	paths, err := parsePortableUploadArtifactWith(index, withNode)
+	name, paths, err := parsePortableUploadArtifactWith(index, withNode)
 	if err != nil {
 		return nil, true, err
 	}
 	if len(paths) == 0 {
 		return nil, true, fmt.Errorf("workflow upload-artifact step %d requires path", index)
 	}
-	return &portableWorkflowArtifactStep{uploadPaths: paths}, true, nil
+	if name == "" {
+		name = "artifact"
+	}
+	return &portableWorkflowArtifactStep{
+		upload: &portableWorkflowArtifactUpload{
+			Name:  name,
+			Paths: paths,
+		},
+	}, true, nil
 }
 
-func parsePortableUploadArtifactWith(index int, withNode *yaml.Node) ([]string, error) {
+func parsePortableUploadArtifactWith(index int, withNode *yaml.Node) (string, []string, error) {
+	var name string
 	var paths []string
 	for i := 0; i+1 < len(withNode.Content); i += 2 {
 		key := withNode.Content[i].Value
@@ -51,27 +70,28 @@ func parsePortableUploadArtifactWith(index int, withNode *yaml.Node) ([]string, 
 		switch key {
 		case "name":
 			if !exactPortableArtifactScalar(val) {
-				return nil, fmt.Errorf("workflow upload-artifact step %d name must be an exact scalar", index)
+				return "", nil, fmt.Errorf("workflow upload-artifact step %d name must be an exact scalar", index)
 			}
+			name = val.Value
 		case "path":
 			parsed, err := parsePortableUploadArtifactPaths(val)
 			if err != nil {
-				return nil, fmt.Errorf("workflow upload-artifact step %d path: %w", index, err)
+				return "", nil, fmt.Errorf("workflow upload-artifact step %d path: %w", index, err)
 			}
 			paths = parsed
 		case "if-no-files-found":
 			if !exactPortableArtifactScalar(val) || (val.Value != "warn" && val.Value != "ignore" && val.Value != "error") {
-				return nil, fmt.Errorf("workflow upload-artifact step %d if-no-files-found is unsupported", index)
+				return "", nil, fmt.Errorf("workflow upload-artifact step %d if-no-files-found is unsupported", index)
 			}
 		case "retention-days", "overwrite":
 			if val.Kind != yaml.ScalarNode || strings.Contains(val.Value, "${{") {
-				return nil, fmt.Errorf("workflow upload-artifact step %d %s must be an exact scalar", index, key)
+				return "", nil, fmt.Errorf("workflow upload-artifact step %d %s must be an exact scalar", index, key)
 			}
 		default:
-			return nil, fmt.Errorf("workflow upload-artifact step %d has unsupported input %q", index, key)
+			return "", nil, fmt.Errorf("workflow upload-artifact step %d has unsupported input %q", index, key)
 		}
 	}
-	return paths, nil
+	return name, paths, nil
 }
 
 func portableWorkflowDownloadArtifactStep(index int, step *yaml.Node, sha string) (*portableWorkflowArtifactStep, bool, error) {
@@ -82,48 +102,60 @@ func portableWorkflowDownloadArtifactStep(index int, step *yaml.Node, sha string
 	if !ok {
 		return nil, true, fmt.Errorf("workflow download-artifact step %d has unsupported modifiers", index)
 	}
-	var dest, pattern string
-	if withNode != nil {
-		for i := 0; i+1 < len(withNode.Content); i += 2 {
-			key := withNode.Content[i].Value
-			val := withNode.Content[i+1]
-			switch key {
-			case "name":
-				if !exactPortableArtifactScalar(val) {
-					return nil, true, fmt.Errorf("workflow download-artifact step %d name must be an exact scalar", index)
-				}
-			case "path":
-				if !exactPortableArtifactScalar(val) {
-					return nil, true, fmt.Errorf("workflow download-artifact step %d path must be an exact scalar", index)
-				}
-				if err := domain.ValidateArtifactDestPath(val.Value); err != nil {
-					return nil, true, fmt.Errorf("workflow download-artifact step %d path: %w", index, err)
-				}
-				dest = val.Value
-			case "pattern":
-				if !exactPortableArtifactScalar(val) {
-					return nil, true, fmt.Errorf("workflow download-artifact step %d pattern must be an exact scalar", index)
-				}
-				if err := domain.ValidateArtifactPathPattern(val.Value); err != nil {
-					return nil, true, fmt.Errorf("workflow download-artifact step %d pattern: %w", index, err)
-				}
-				pattern = val.Value
-			default:
-				// External/cross-run inputs such as run-id, repository, and github-token fail closed here.
-				return nil, true, fmt.Errorf("workflow download-artifact step %d has unsupported or external input %q", index, key)
-			}
-		}
+	name, dest, pattern, err := parsePortableDownloadArtifactWith(index, withNode)
+	if err != nil {
+		return nil, true, err
 	}
-	if pattern == "" {
+	if name == "" && pattern == "" {
 		pattern = "**"
 	}
 	return &portableWorkflowArtifactStep{
-		downloadInputs: []domain.ArtifactInput{{
-			Path:     pattern,
-			Dest:     dest,
-			Required: true,
-		}},
+		download: &portableWorkflowArtifactDownload{
+			Name: name,
+			Input: domain.ArtifactInput{
+				Path:     pattern,
+				Dest:     dest,
+				Required: true,
+			},
+		},
 	}, true, nil
+}
+
+func parsePortableDownloadArtifactWith(index int, withNode *yaml.Node) (name, dest, pattern string, err error) {
+	if withNode == nil {
+		return "", "", "", nil
+	}
+	for i := 0; i+1 < len(withNode.Content); i += 2 {
+		key := withNode.Content[i].Value
+		val := withNode.Content[i+1]
+		switch key {
+		case "name":
+			if !exactPortableArtifactScalar(val) {
+				return "", "", "", fmt.Errorf("workflow download-artifact step %d name must be an exact scalar", index)
+			}
+			name = val.Value
+		case "path":
+			if !exactPortableArtifactScalar(val) {
+				return "", "", "", fmt.Errorf("workflow download-artifact step %d path must be an exact scalar", index)
+			}
+			if err := domain.ValidateArtifactDestPath(val.Value); err != nil {
+				return "", "", "", fmt.Errorf("workflow download-artifact step %d path: %w", index, err)
+			}
+			dest = val.Value
+		case "pattern":
+			if !exactPortableArtifactScalar(val) {
+				return "", "", "", fmt.Errorf("workflow download-artifact step %d pattern must be an exact scalar", index)
+			}
+			if err := domain.ValidateArtifactPathPattern(val.Value); err != nil {
+				return "", "", "", fmt.Errorf("workflow download-artifact step %d pattern: %w", index, err)
+			}
+			pattern = val.Value
+		default:
+			// External/cross-run inputs such as run-id, repository, and github-token fail closed here.
+			return "", "", "", fmt.Errorf("workflow download-artifact step %d has unsupported or external input %q", index, key)
+		}
+	}
+	return name, dest, pattern, nil
 }
 
 func portableWorkflowArtifactStepWith(step *yaml.Node) (*yaml.Node, bool) {
@@ -179,12 +211,58 @@ func (d *portableWorkflowDerivation) addArtifactStep(step *portableWorkflowArtif
 		return fmt.Errorf("workflow artifact step %d precedes pinned checkout materialization", index)
 	}
 	d.mappedArtifactSteps++
-	for _, p := range step.uploadPaths {
-		if !d.artifactPathSeen[p] {
-			d.artifactPathSeen[p] = true
-			d.artifactPaths = append(d.artifactPaths, p)
+	if step.upload != nil {
+		d.artifactUploads = append(d.artifactUploads, *step.upload)
+		for _, p := range step.upload.Paths {
+			if !d.artifactPathSeen[p] {
+				d.artifactPathSeen[p] = true
+				d.artifactPaths = append(d.artifactPaths, p)
+			}
 		}
 	}
-	d.artifactInputs = append(d.artifactInputs, step.downloadInputs...)
+	if step.download != nil {
+		d.artifactDownloads = append(d.artifactDownloads, *step.download)
+		if step.download.Input.Path != "" {
+			d.artifactInputs = append(d.artifactInputs, step.download.Input)
+		}
+	}
 	return nil
+}
+
+// resolveNamedWorkflowArtifactInputs maps workflow download-artifact steps
+// against upstream upload-artifact declarations by artifact name, ensuring a
+// named download selects only the named artifact's paths and fails closed if
+// the named artifact is not produced upstream.
+func resolveNamedWorkflowArtifactInputs(downloads []portableWorkflowArtifactDownload, upstreamUploads []portableWorkflowArtifactUpload) ([]domain.ArtifactInput, error) {
+	byName := make(map[string][]string, len(upstreamUploads))
+	for _, up := range upstreamUploads {
+		byName[up.Name] = append(byName[up.Name], up.Paths...)
+	}
+	out := make([]domain.ArtifactInput, 0, len(downloads))
+	for _, dl := range downloads {
+		if dl.Name == "" {
+			pathPattern := dl.Input.Path
+			if pathPattern == "" {
+				pathPattern = "**"
+			}
+			out = append(out, domain.ArtifactInput{
+				Path:     pathPattern,
+				Dest:     dl.Input.Dest,
+				Required: dl.Input.Required,
+			})
+			continue
+		}
+		paths := byName[dl.Name]
+		if len(paths) == 0 {
+			return nil, fmt.Errorf("download-artifact %q does not match any upstream upload-artifact", dl.Name)
+		}
+		for _, p := range paths {
+			out = append(out, domain.ArtifactInput{
+				Path:     p,
+				Dest:     dl.Input.Dest,
+				Required: dl.Input.Required,
+			})
+		}
+	}
+	return out, nil
 }

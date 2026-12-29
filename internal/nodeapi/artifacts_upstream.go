@@ -52,7 +52,7 @@ func parseArtifactUploadMeta(rawBody []byte) (string, int64, error) {
 		SizeBytes int64  `json:"size_bytes"`
 	}
 	if err := json.Unmarshal(rawBody, &meta); err != nil {
-		return "", 0, nil
+		return "", 0, fmt.Errorf("%w: invalid upload metadata", ErrUnprocessable)
 	}
 	if meta.SizeBytes < 0 {
 		return "", 0, fmt.Errorf("%w: size_bytes must be non-negative", ErrUnprocessable)
@@ -249,24 +249,28 @@ func matchArtifactPattern(pattern, candidate string) bool {
 }
 
 func matchDoublestarSegments(patSegs, candSegs []string) bool {
-	if len(patSegs) == 0 {
-		return len(candSegs) == 0
-	}
-	if patSegs[0] == "**" {
-		if matchDoublestarSegments(patSegs[1:], candSegs) {
-			return true
+	pLen, cLen := len(patSegs), len(candSegs)
+	dp := make([]bool, cLen+1)
+	next := make([]bool, cLen+1)
+	dp[cLen] = true
+	for i := pLen - 1; i >= 0; i-- {
+		clear(next)
+		if patSegs[i] == "**" {
+			next[cLen] = dp[cLen]
+			for j := cLen - 1; j >= 0; j-- {
+				next[j] = dp[j] || next[j+1]
+			}
+		} else {
+			for j := cLen - 1; j >= 0; j-- {
+				if dp[j+1] {
+					ok, err := path.Match(patSegs[i], candSegs[j])
+					if err == nil && ok {
+						next[j] = true
+					}
+				}
+			}
 		}
-		if len(candSegs) > 0 {
-			return matchDoublestarSegments(patSegs, candSegs[1:])
-		}
-		return false
+		dp, next = next, dp
 	}
-	if len(candSegs) == 0 {
-		return false
-	}
-	ok, err := path.Match(patSegs[0], candSegs[0])
-	if err != nil || !ok {
-		return false
-	}
-	return matchDoublestarSegments(patSegs[1:], candSegs[1:])
+	return dp[0]
 }

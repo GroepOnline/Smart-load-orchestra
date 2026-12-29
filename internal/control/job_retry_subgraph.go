@@ -23,7 +23,7 @@ type RetrySubgraphResult struct {
 	Items           []RetrySubgraphItem `json:"items"`
 }
 
-// RetryJobSubgraph walks {tenant:ctl-job}:dep:down:<upstream_id> starting at
+// RetryJobSubgraph walks {tenant:ctl-job}:dep:lineage:<upstream_id> starting at
 // rootJobID, clones the terminal root and its cancelled same-tenant downstream
 // closure, rewires internal depends_on edges (preserving ArtifactInputs and
 // AllowFailure), and admits the entire replacement subgraph atomically.
@@ -106,7 +106,7 @@ func (s *Service) collectCancelledDownstreamSubgraph(ctx context.Context, root d
 
 	for head := 0; head < len(frontier); head++ {
 		curID := frontier[head]
-		children, err := s.listAllDependentJobIDs(ctx, curID)
+		children, err := s.listAllDependencyLineageJobIDs(ctx, curID)
 		if err != nil {
 			return nil, err
 		}
@@ -144,11 +144,11 @@ func (s *Service) collectCancelledDownstreamSubgraph(ctx context.Context, root d
 	return collected, nil
 }
 
-func (s *Service) listAllDependentJobIDs(ctx context.Context, upstreamJobID string) ([]string, error) {
+func (s *Service) listAllDependencyLineageJobIDs(ctx context.Context, upstreamJobID string) ([]string, error) {
 	var all []string
 	cursor := ""
 	for {
-		page, next, err := s.deps.Aux.ListDependentJobIDs(ctx, upstreamJobID, cursor, 128)
+		page, next, err := s.deps.Aux.ListJobDependencyLineage(ctx, upstreamJobID, cursor, 128)
 		if err != nil {
 			return nil, translateError(err)
 		}

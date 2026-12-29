@@ -50,6 +50,7 @@ func buildJobBatchAdmissionInputs(entries []JobBatchAdmissionEntry) ([]string, [
 
 	depIndexByUpstream := make(map[string]int)
 	var depKeys []string
+	var lineageKeys []string
 	items := make([]jobBatchScriptItem, 0, len(entries))
 	seenIDs := make(map[string]struct{}, len(entries))
 
@@ -59,7 +60,7 @@ func buildJobBatchAdmissionInputs(entries []JobBatchAdmissionEntry) ([]string, [
 			return nil, nil, err
 		}
 		keys = append(keys, itemKeys...)
-		itemDepKeys, err := resolveJobBatchDepKeys(id, entry.UpstreamJobIDs, depIndexByUpstream, &depKeys)
+		itemDepKeys, err := resolveJobBatchDepKeys(id, entry.UpstreamJobIDs, depIndexByUpstream, &depKeys, &lineageKeys)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -70,6 +71,7 @@ func buildJobBatchAdmissionInputs(entries []JobBatchAdmissionEntry) ([]string, [
 		})
 	}
 	keys = append(keys, depKeys...)
+	keys = append(keys, lineageKeys...)
 	return keys, items, nil
 }
 
@@ -97,7 +99,7 @@ func jobBatchEntryKeys(payload json.RawMessage, seenIDs map[string]struct{}) (st
 	return id, []string{entKey, lifeKey, secKeys.prKey, secKeys.dedupeKey, secKeys.stateKey, secKeys.tenantKey, secKeys.repoKey, secKeys.poolKey}, nil
 }
 
-func resolveJobBatchDepKeys(id string, upstreamIDs []string, depIndexByUpstream map[string]int, depKeys *[]string) ([]int, error) {
+func resolveJobBatchDepKeys(id string, upstreamIDs []string, depIndexByUpstream map[string]int, depKeys, lineageKeys *[]string) ([]int, error) {
 	if len(upstreamIDs) > domain.MaxJobDependencies {
 		return nil, fmt.Errorf("%w: too many upstream dependencies (%d)", ErrBadInput, len(upstreamIDs))
 	}
@@ -117,7 +119,12 @@ func resolveJobBatchDepKeys(id string, upstreamIDs []string, depIndexByUpstream 
 			if err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrBadInput, err)
 			}
+			lineageKey, err := JobDepsLineageKey(upID)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrBadInput, err)
+			}
 			*depKeys = append(*depKeys, downKey)
+			*lineageKeys = append(*lineageKeys, lineageKey)
 			dkIdx = len(*depKeys)
 			depIndexByUpstream[upID] = dkIdx
 		}

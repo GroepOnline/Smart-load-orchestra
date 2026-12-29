@@ -190,6 +190,7 @@ type memStore struct {
 	poolJobMeta                  map[string]bool
 	jobDepsWaiting               map[string]struct{}
 	jobDepsDownstream            map[string]map[string]struct{}
+	jobDepsLineage               map[string]map[string]struct{}
 	jobDepsDirty                 map[string]struct{}
 	budLimits                    map[string]int64
 	budLimitRev                  map[string]int64

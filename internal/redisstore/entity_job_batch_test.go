@@ -73,6 +73,10 @@ func TestCreateJobBatchAdmissionAtomicAndQuotaEnforced(t *testing.T) {
 	if err != nil || len(down) != 1 || down[0] != childID {
 		t.Fatalf("ListDependentJobIDs=%v err=%v, want [%s]", down, err, childID)
 	}
+	lineage, _, err := es.ListJobDependencyLineage(ctx, rootID, "", 16)
+	if err != nil || len(lineage) != 1 || lineage[0] != childID {
+		t.Fatalf("ListJobDependencyLineage=%v err=%v, want [%s]", lineage, err, childID)
+	}
 	waiting, _, err := es.ScanWaitingDependentJobIDs(ctx, "", 16)
 	if err != nil || len(waiting) != 1 || waiting[0] != childID {
 		t.Fatalf("ScanWaitingDependentJobIDs=%v err=%v, want [%s]", waiting, err, childID)

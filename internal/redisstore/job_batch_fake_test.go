@@ -33,10 +33,22 @@ func mirrorControlJobBatchAdmission(f *fakeServer, keys, args []string) (any, *r
 	if len(keys) < depOffset {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	depCount := len(keys) - depOffset
+	depTail := len(keys) - depOffset
+	if depTail%2 != 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	depCount := depTail / 2
+	lineageOffset := depOffset + depCount
 	downPrefix := base + ":dep:down:"
+	lineagePrefix := base + ":dep:lineage:"
 	for j := 0; j < depCount; j++ {
-		if !strings.HasPrefix(keys[depOffset+j], downPrefix) || len(keys[depOffset+j]) <= len(downPrefix) {
+		downKey := keys[depOffset+j]
+		lineageKey := keys[lineageOffset+j]
+		if !strings.HasPrefix(downKey, downPrefix) || len(downKey) <= len(downPrefix) {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		upID := downKey[len(downPrefix):]
+		if lineageKey != lineagePrefix+upID {
 			return nil, errReply("ERR_BAD_INPUT")
 		}
 	}
@@ -97,6 +109,7 @@ func mirrorControlJobBatchAdmission(f *fakeServer, keys, args []string) (any, *r
 			f.zset(keys[3])[item.ID] = 0
 			for _, dk := range item.DepKeys {
 				f.zset(keys[depOffset+dk-1])[item.ID] = 0
+				f.zset(keys[lineageOffset+dk-1])[item.ID] = 0
 			}
 		}
 	}

@@ -176,3 +176,27 @@ func TestPresignUpstreamArtifactsLeaseFencedAndTenantScoped(t *testing.T) {
 		t.Fatalf("expected ErrConflict for stale fence, got %v", err)
 	}
 }
+
+func TestParseArtifactUploadMetaRejectsMalformedJSON(t *testing.T) {
+	if _, _, err := parseArtifactUploadMeta([]byte(`{"sha256":`)); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("malformed JSON error = %v, want ErrUnprocessable", err)
+	}
+	if sha, size, err := parseArtifactUploadMeta(nil); err != nil || sha != "" || size != 0 {
+		t.Fatalf("empty body = (%q, %d, %v), want empty nil", sha, size, err)
+	}
+}
+
+func TestMatchArtifactPatternDoublestarBounded(t *testing.T) {
+	if !matchArtifactPattern("a/**/z/*.bin", "a/b/c/z/out.bin") {
+		t.Fatal("expected doublestar pattern to match")
+	}
+	if matchArtifactPattern("a/**/z/*.bin", "a/b/c/y/out.bin") {
+		t.Fatal("expected non-matching doublestar pattern to return false")
+	}
+	// Pathological multi-** pattern against a long non-matching path must finish in O(P*C) time.
+	pat := "**/**/**/**/**/**/**/**/**/**/**/**/**/target.bin"
+	cand := "a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/other.txt"
+	if matchArtifactPattern(pat, cand) {
+		t.Fatal("expected pathological non-matching pattern to return false")
+	}
+}

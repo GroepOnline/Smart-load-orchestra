@@ -286,6 +286,10 @@ func resolveDirectWorkflowBinding(
 		warn(execution.stderr, "chef-bridge %s: direct workflow binding blocked %q: %v\n", execution.component, trigger.JobID, err)
 		return nil, nil, nil, reason, unverified
 	}
+	if len(executionBinding.ArtifactDownloads) > 0 || len(executionBinding.ArtifactInputs) > 0 {
+		warn(execution.stderr, "chef-bridge %s: direct single-job admission blocked %q: artifact downloads require DAG batch admission with upstream job IDs\n", execution.component, trigger.JobID)
+		return nil, nil, nil, "workflow_capability_blocked", false
+	}
 	if artifactCandidate {
 		classifiedJob, classifiedWorkflow, classificationReason = directJobClassificationDecisionWithMappedArtifacts(execution.classification, trigger, event.Event, executionBinding.MappedArtifactStepCount)
 		if classificationReason != "" {

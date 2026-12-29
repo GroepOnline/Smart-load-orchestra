@@ -192,3 +192,123 @@ func TestRetryJobDependsOnRemapAndRetryJobSubgraph(t *testing.T) {
 		t.Fatalf("subC depends_on=%+v, want [%s]", newSubC.DependsOn, newSubB.ID)
 	}
 }
+
+func TestMultiHopDAGDirectAndPropagatedCancelThenSubgraphRetry(t *testing.T) {
+	ctx := context.Background()
+	h, poolID, sourceID, profileID := setupJobDepsHarness(t)
+
+	makeJob := func(idem string) domain.Job {
+		return makeDepJob(poolID, sourceID, profileID, "tenant-a", idem, nil)
+	}
+
+	// Case 1: Propagated cancellation across multi-hop DAG (A -> B -> C).
+	// Cancelling root A and reconciling must propagate cancellation to B and C,
+	// prune all old active-waiter entries (idx:deps_waiting + dep:down:*),
+	// keep retry lineage discoverable, and allow RetryJobSubgraph(A) with no
+	// duplicate execution of old cancelled jobs.
+	propBatch, err := h.svc.CreateJobBatch(ctx, MutateOptions{IdempotencyKey: "prop-dag-1", TenantID: "tenant-a"}, JobBatchRequest{
+		Items: []JobBatchItem{
+			{Key: "a", Job: makeJob("prop-a")},
+			{Key: "b", Job: makeJob("prop-b"), DependsOn: []JobBatchDependency{{BatchKey: "a"}}},
+			{Key: "c", Job: makeJob("prop-c"), DependsOn: []JobBatchDependency{{BatchKey: "b"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateJobBatch(prop): %v", err)
+	}
+	propA, propB, propC := propBatch.Items[0].Job, propBatch.Items[1].Job, propBatch.Items[2].Job
+
+	if _, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-prop-a", TenantID: "tenant-a"}, propA.ID); err != nil {
+		t.Fatalf("CancelJob(propA): %v", err)
+	}
+	if _, err := h.svc.ReconcileJobDependencies(ctx, 16); err != nil {
+		t.Fatalf("ReconcileJobDependencies(prop): %v", err)
+	}
+	for _, id := range []string{propB.ID, propC.ID} {
+		got, _, err := h.svc.GetJob(ctx, id)
+		if err != nil || got.State != domain.JobCancelled {
+			t.Fatalf("propagated job %s state=(%q, %v), want cancelled", id, got.State, err)
+		}
+	}
+	if waiting, _, err := h.store.ScanWaitingDependentJobIDs(ctx, "", 16); err != nil || len(waiting) != 0 {
+		t.Fatalf("waiting index after propagated cancel = (%v, %v), want empty", waiting, err)
+	}
+	for _, upID := range []string{propA.ID, propB.ID} {
+		if down, _, err := h.store.ListDependentJobIDs(ctx, upID, "", 16); err != nil || len(down) != 0 {
+			t.Fatalf("active waiters for %s after propagated cancel = (%v, %v), want empty", upID, down, err)
+		}
+	}
+	if linA, _, err := h.store.ListJobDependencyLineage(ctx, propA.ID, "", 16); err != nil || len(linA) != 1 || linA[0] != propB.ID {
+		t.Fatalf("lineage(%s) = (%v, %v), want [%s]", propA.ID, linA, err, propB.ID)
+	}
+	if linB, _, err := h.store.ListJobDependencyLineage(ctx, propB.ID, "", 16); err != nil || len(linB) != 1 || linB[0] != propC.ID {
+		t.Fatalf("lineage(%s) = (%v, %v), want [%s]", propB.ID, linB, err, propC.ID)
+	}
+
+	retryProp, err := h.svc.RetryJobSubgraph(ctx, MutateOptions{IdempotencyKey: "retry-prop-a", TenantID: "tenant-a"}, propA.ID)
+	if err != nil {
+		t.Fatalf("RetryJobSubgraph(propA): %v", err)
+	}
+	if len(retryProp.Items) != 3 {
+		t.Fatalf("RetryJobSubgraph(propA) items=%d, want 3", len(retryProp.Items))
+	}
+	// Old active waiters must remain empty and old cancelled jobs must never be re-dispatched.
+	for _, upID := range []string{propA.ID, propB.ID} {
+		if down, _, err := h.store.ListDependentJobIDs(ctx, upID, "", 16); err != nil || len(down) != 0 {
+			t.Fatalf("active waiters for old %s after retry = (%v, %v), want empty", upID, down, err)
+		}
+	}
+	if processed, err := h.svc.ReconcileJobDependencies(ctx, 16); err != nil || processed != 0 {
+		t.Fatalf("ReconcileJobDependencies after retry before completion = (%d, %v), want (0, nil)", processed, err)
+	}
+	for _, oldID := range []string{propA.ID, propB.ID, propC.ID} {
+		got, _, err := h.svc.GetJob(ctx, oldID)
+		if err != nil || got.State != domain.JobCancelled {
+			t.Fatalf("old job %s state=(%q, %v), want cancelled (no duplicate execution)", oldID, got.State, err)
+		}
+	}
+
+	// Case 2: Direct cancellation of intermediate node B (A -> B -> C), then
+	// propagated cancellation to C, then RetryJobSubgraph(B).
+	dirBatch, err := h.svc.CreateJobBatch(ctx, MutateOptions{IdempotencyKey: "dir-dag-1", TenantID: "tenant-a"}, JobBatchRequest{
+		Items: []JobBatchItem{
+			{Key: "a", Job: makeJob("dir-a")},
+			{Key: "b", Job: makeJob("dir-b"), DependsOn: []JobBatchDependency{{BatchKey: "a"}}},
+			{Key: "c", Job: makeJob("dir-c"), DependsOn: []JobBatchDependency{{BatchKey: "b"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateJobBatch(dir): %v", err)
+	}
+	dirA, dirB, dirC := dirBatch.Items[0].Job, dirBatch.Items[1].Job, dirBatch.Items[2].Job
+
+	// Directly cancel B (which depends on A) and reconcile so C is cancelled too.
+	if _, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-dir-b", TenantID: "tenant-a"}, dirB.ID); err != nil {
+		t.Fatalf("CancelJob(dirB): %v", err)
+	}
+	if _, err := h.svc.ReconcileJobDependencies(ctx, 16); err != nil {
+		t.Fatalf("ReconcileJobDependencies(dir): %v", err)
+	}
+	if gotC, _, err := h.svc.GetJob(ctx, dirC.ID); err != nil || gotC.State != domain.JobCancelled {
+		t.Fatalf("dirC state=(%q, %v), want cancelled", gotC.State, err)
+	}
+	if downA, _, err := h.store.ListDependentJobIDs(ctx, dirA.ID, "", 16); err != nil || len(downA) != 0 {
+		t.Fatalf("active waiters for dirA after direct cancel of dirB = (%v, %v), want empty", downA, err)
+	}
+	if downB, _, err := h.store.ListDependentJobIDs(ctx, dirB.ID, "", 16); err != nil || len(downB) != 0 {
+		t.Fatalf("active waiters for dirB after propagated cancel of dirC = (%v, %v), want empty", downB, err)
+	}
+	retryDirB, err := h.svc.RetryJobSubgraph(ctx, MutateOptions{IdempotencyKey: "retry-dir-b", TenantID: "tenant-a"}, dirB.ID)
+	if err != nil {
+		t.Fatalf("RetryJobSubgraph(dirB): %v", err)
+	}
+	if len(retryDirB.Items) != 2 {
+		t.Fatalf("RetryJobSubgraph(dirB) items=%d, want 2 (B + C)", len(retryDirB.Items))
+	}
+	if retryDirB.Items[0].Job.DependsOn[0].JobID != dirA.ID {
+		t.Fatalf("retried B depends_on=%+v, want [%s]", retryDirB.Items[0].Job.DependsOn, dirA.ID)
+	}
+	if retryDirB.Items[1].Job.DependsOn[0].JobID != retryDirB.Items[0].Job.ID {
+		t.Fatalf("retried C depends_on=%+v, want [%s]", retryDirB.Items[1].Job.DependsOn, retryDirB.Items[0].Job.ID)
+	}
+}

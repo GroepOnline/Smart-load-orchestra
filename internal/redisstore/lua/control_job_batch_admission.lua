@@ -15,7 +15,8 @@
 --   KEYS[4 + (i-1)*8 + 6] = {tenant:ctl-job}:idx:tenant:<sha256> (or :idx:tenant:none)
 --   KEYS[4 + (i-1)*8 + 7] = {tenant:ctl-job}:idx:repo:<repo_id> (or :idx:repo:none)
 --   KEYS[4 + (i-1)*8 + 8] = {tenant:ctl-job}:idx:pool:<sha256> (or :idx:pool:none)
--- Following the N*8 item keys are M unique {tenant:ctl-job}:dep:down:<upstream_id> keys.
+-- Following the N*8 item keys are M unique {tenant:ctl-job}:dep:down:<upstream_id> keys
+-- followed by M matching {tenant:ctl-job}:dep:lineage:<upstream_id> keys.
 -- ARGV[1] = now_ms
 -- ARGV[2] = tenant_id
 -- ARGV[3] = max_queued (0 = unlimited)
@@ -55,11 +56,22 @@ local dep_offset = 4 + n * 8
 if #KEYS < dep_offset then
   return redis.error_reply('ERR_BAD_INPUT')
 end
-local dep_count = #KEYS - dep_offset
+local dep_tail = #KEYS - dep_offset
+if dep_tail % 2 ~= 0 then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
+local dep_count = dep_tail / 2
+local lineage_offset = dep_offset + dep_count
 local down_prefix = base .. ':dep:down:'
+local lineage_prefix = base .. ':dep:lineage:'
 for j = 1, dep_count do
   local dk = KEYS[dep_offset + j]
+  local lk = KEYS[lineage_offset + j]
   if string.sub(dk, 1, #down_prefix) ~= down_prefix or #dk <= #down_prefix then
+    return redis.error_reply('ERR_BAD_INPUT')
+  end
+  local up_id = string.sub(dk, #down_prefix + 1)
+  if lk ~= lineage_prefix .. up_id then
     return redis.error_reply('ERR_BAD_INPUT')
   end
 end
@@ -139,6 +151,7 @@ for i = 1, n do
     redis.call('ZADD', KEYS[4], 0, id)
     for _, idx in ipairs(item.dep_keys) do
       redis.call('ZADD', KEYS[dep_offset + idx], 0, id)
+      redis.call('ZADD', KEYS[lineage_offset + idx], 0, id)
     end
   end
 end
