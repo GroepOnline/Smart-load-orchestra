@@ -355,6 +355,9 @@ func (t *depReconcileTick) reconcileCandidateBatch(ctx context.Context, rawIDs [
 			continue
 		}
 		madeProgress, resolved, recErr := t.reconcileOneWaitingDependentJob(ctx, *job)
+		if madeProgress {
+			t.processed++
+		}
 		if recErr != nil {
 			t.errors = append(t.errors, fmt.Errorf("control: reconcile dependent job %q: %w", job.ID, recErr))
 			hadError = true
@@ -365,9 +368,6 @@ func (t *depReconcileTick) reconcileCandidateBatch(ctx context.Context, rawIDs [
 		}
 		if resolved {
 			t.resolvedCandidates[job.ID] = struct{}{}
-		}
-		if madeProgress {
-			t.processed++
 		}
 	}
 	return hadError, false, nil

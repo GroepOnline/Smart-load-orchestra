@@ -243,10 +243,11 @@ end
 if KEYS[22] ~= base .. ':idx:pool:none' then
   redis.call('ZADD', KEYS[22], 0, id)
 end
-if (KEYS[16] == base .. ':idx:state:succeeded' or
+if KEYS[15] ~= KEYS[16] and
+    (KEYS[16] == base .. ':idx:state:succeeded' or
     KEYS[16] == base .. ':idx:state:failed' or
     KEYS[16] == base .. ':idx:state:cancelled') and
-    redis.call('ZCARD', KEYS[23]) > 0 then
+    redis.call('EXISTS', KEYS[23]) == 1 then
   redis.call('ZADD', KEYS[24], 0, id)
 end
 local seq = redis.call('HINCRBY', KEYS[8], 'seq', 1)

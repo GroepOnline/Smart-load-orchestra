@@ -221,10 +221,11 @@ end
 if KEYS[18] ~= base .. ':idx:pool:none' then
   redis.call('ZADD', KEYS[18], 0, id)
 end
-if (KEYS[12] == base .. ':idx:state:succeeded' or
+if KEYS[11] ~= KEYS[12] and
+    (KEYS[12] == base .. ':idx:state:succeeded' or
     KEYS[12] == base .. ':idx:state:failed' or
     KEYS[12] == base .. ':idx:state:cancelled') and
-    redis.call('ZCARD', KEYS[19]) > 0 then
+    redis.call('EXISTS', KEYS[19]) == 1 then
   redis.call('ZADD', KEYS[20], 0, id)
 end
 return next_rev

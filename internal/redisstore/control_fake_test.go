@@ -1312,9 +1312,10 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 	if keys[17] != base+":idx:pool:none" {
 		f.zset(keys[17])[id] = 0
 	}
-	if (keys[11] == base+":idx:state:succeeded" ||
-		keys[11] == base+":idx:state:failed" ||
-		keys[11] == base+":idx:state:cancelled") &&
+	if keys[10] != keys[11] &&
+		(keys[11] == base+":idx:state:succeeded" ||
+			keys[11] == base+":idx:state:failed" ||
+			keys[11] == base+":idx:state:cancelled") &&
 		len(f.zsets[keys[18]]) > 0 {
 		f.zset(keys[19])[id] = 0
 	}

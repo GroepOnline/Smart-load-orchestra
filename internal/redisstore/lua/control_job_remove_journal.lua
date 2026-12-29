@@ -166,7 +166,7 @@ end
 if KEYS[16] ~= base .. ':idx:pool:none' then
   redis.call('ZREM', KEYS[16], id)
 end
-if redis.call('ZCARD', KEYS[17]) > 0 then
+if redis.call('EXISTS', KEYS[17]) == 1 then
   redis.call('ZADD', KEYS[18], 0, id)
 end
 if old_class ~= 'none' then

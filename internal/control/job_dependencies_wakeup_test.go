@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -292,5 +293,42 @@ func TestJobDependenciesSinglePolicyLoadAndDeleteWakeup(t *testing.T) {
 	gotChild, _, err := h.svc.GetJob(ctx, delChild.ID)
 	if err != nil || gotChild.State != domain.JobCancelled {
 		t.Fatalf("delChild state = (%q, %v), want cancelled", gotChild.State, err)
+	}
+}
+
+type pruneFailAuxStore struct {
+	AuxStore
+	failErr error
+}
+
+func (p *pruneFailAuxStore) PruneWaitingDependentJob(ctx context.Context, jobID string, upstreamJobIDs []string, force bool) (bool, error) {
+	if p.failErr != nil {
+		return false, p.failErr
+	}
+	return p.AuxStore.PruneWaitingDependentJob(ctx, jobID, upstreamJobIDs, force)
+}
+
+func TestJobDependenciesCountsDispatchedProgressWhenPruneFails(t *testing.T) {
+	ctx := context.Background()
+	h := newTestControlHarness(t)
+	poolID, sourceID, profileID := seedDepBenchInfra(t, h)
+	rootID := seedWaitingDepFanout(t, h, poolID, sourceID, profileID, "prune-fail", 2)
+	transitionJobState(t, h, rootID, domain.JobSucceeded)
+
+	pruneWrapper := &pruneFailAuxStore{AuxStore: h.svc.deps.Aux, failErr: errors.New("prune transient error")}
+	h.svc.deps.Aux = pruneWrapper
+
+	// With limit=1 and prune failing after the first dispatch, the dispatch MUST still be counted
+	// toward processed/limit so the second candidate is not dispatched in the same tick.
+	n, err := h.svc.ReconcileJobDependencies(ctx, 1)
+	if err == nil {
+		t.Fatal("expected prune error, got nil")
+	}
+	if n != 1 {
+		t.Fatalf("processed = %d, want 1 even when follow-up prune fails", n)
+	}
+	dirty, _, scanErr := h.store.ScanDirtyDependencyUpstreamIDs(ctx, "", 10)
+	if scanErr != nil || len(dirty) != 1 || dirty[0] != rootID {
+		t.Fatalf("dirty index after prune failure = (%v, %v), want [%s]", dirty, scanErr, rootID)
 	}
 }

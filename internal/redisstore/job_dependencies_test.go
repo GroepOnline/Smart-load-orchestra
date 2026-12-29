@@ -253,4 +253,16 @@ func TestJobDependencyDirtyUpstreamAtomicEnqueue(t *testing.T) {
 	if err != nil || len(remaining) != 0 {
 		t.Fatalf("remaining dirty after full clear = (%v, %v), want empty", remaining, err)
 	}
+
+	// Re-saving an already-terminal job without changing state must NOT re-mark idx:deps_dirty.
+	if _, err := env.entities.SaveJobAdmission(ctx, mustMarshalJob(upSave, domain.JobSucceeded), 3, "t1", "none", "none"); err != nil {
+		t.Fatalf("SaveJobAdmission unchanged terminal: %v", err)
+	}
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, mustMarshalJob(upJournal, domain.JobFailed), 2, "t1", "none", "none", "mut-3", json.RawMessage(`{"op":"noop"}`), time.Minute, ""); err != nil {
+		t.Fatalf("SaveJobAdmissionWithJournal unchanged terminal: %v", err)
+	}
+	remaining, _, err = env.entities.ScanDirtyDependencyUpstreamIDs(ctx, "", 10)
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("dirty after unchanged terminal saves = (%v, %v), want empty", remaining, err)
+	}
 }
