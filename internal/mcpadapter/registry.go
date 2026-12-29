@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -66,9 +67,7 @@ func (e *backendHTTPError) toPayload() map[string]any {
 	}
 	var decoded map[string]any
 	if err := json.Unmarshal([]byte(trimmed), &decoded); err == nil && decoded != nil {
-		for k, v := range decoded {
-			out[k] = v
-		}
+		maps.Copy(out, decoded)
 		if _, hasStatus := out["status"]; !hasStatus {
 			out["status"] = e.Status
 		}

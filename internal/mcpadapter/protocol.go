@@ -246,12 +246,10 @@ func (s *Server) handleToolsCall(ctx context.Context, id any, params map[string]
 	}
 	result, callErr := tool.Handler(ctx, reqFn, args)
 	if callErr != nil {
-		var invalid *invalidParamsError
-		if errors.As(callErr, &invalid) {
+		if invalid, ok := errors.AsType[*invalidParamsError](callErr); ok {
 			return rpcError(id, codeInvalidParams, invalid.Error())
 		}
-		var backend *backendHTTPError
-		if errors.As(callErr, &backend) {
+		if backend, ok := errors.AsType[*backendHTTPError](callErr); ok {
 			return rpcResult(id, toolErrorResult(backend.toPayload()))
 		}
 		return rpcResult(id, toolErrorResult(map[string]any{

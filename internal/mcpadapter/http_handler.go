@@ -291,8 +291,7 @@ func (h *HTTPHandler) readRequestBody(w http.ResponseWriter, r *http.Request) ([
 	limited := http.MaxBytesReader(w, r.Body, h.maxRequestBytes)
 	body, err := io.ReadAll(limited)
 	if err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			problem.WriteForRequest(w, r, problem.Problem{
 				Status: http.StatusRequestEntityTooLarge,
 				Title:  http.StatusText(http.StatusRequestEntityTooLarge),
