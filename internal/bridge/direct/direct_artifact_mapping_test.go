@@ -37,10 +37,15 @@ func (r staticWorkflowSourceResolver) GetFileContent(_ context.Context, _, _, fi
 	return f.content, f.blobSHA, nil
 }
 
-func testGitBlobSHA1(content []byte) string {
+func testGitBlobSHA1(t *testing.T, content []byte) string {
+	t.Helper()
 	h := sha1.New()
-	fmt.Fprintf(h, "blob %d\x00", len(content))
-	_, _ = h.Write(content)
+	if _, err := fmt.Fprintf(h, "blob %d\x00", len(content)); err != nil {
+		t.Fatalf("write git blob header: %v", err)
+	}
+	if _, err := h.Write(content); err != nil {
+		t.Fatalf("write git blob content: %v", err)
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -78,8 +83,8 @@ jobs:
           name: app-bin
           path: dist/app
 `)
-	downloadBlob := testGitBlobSHA1(downloadWorkflow)
-	uploadBlob := testGitBlobSHA1(uploadOnlyWorkflow)
+	downloadBlob := testGitBlobSHA1(t, downloadWorkflow)
+	uploadBlob := testGitBlobSHA1(t, uploadOnlyWorkflow)
 	classification := &bridgeworkflow.WorkflowClassificationReport{
 		Workflows: []bridgeworkflow.WorkflowClassificationWorkflow{
 			{
