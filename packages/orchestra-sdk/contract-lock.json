@@ -1,0 +1,741 @@
+{
+  "schemaVersion": 2,
+  "documents": [
+    {
+      "name": "control-v1.yaml",
+      "version": "1.0.0",
+      "sha256": "94b666a2c4906058b57acb65513a14a62f924ffd1c6ad7cff666f65305703e40",
+      "operations": 115
+    },
+    {
+      "name": "node-v1.yaml",
+      "version": "1.0.0",
+      "sha256": "822ba5e6ac96011638c7677b21b3fc4d40e0a0a5d540cb40aab6d0f5c78366d3",
+      "operations": 12
+    },
+    {
+      "name": "telemetry-v1.yaml",
+      "version": "1.0.0",
+      "sha256": "fe7430a6625e2bf2a364c9ed6692ac68930bc5ade08b5dac80a0b3e464ae5be9",
+      "operations": 16
+    }
+  ],
+  "uniqueDocumentedOperations": 143,
+  "sdkOperations": [
+    {
+      "operationId": "AcquireExclusiveLease",
+      "route": "POST /v1/control/exclusive-leases/acquire",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "AppendAttemptLogs",
+      "route": "POST /v1/node/attempts/{attId}/logs",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "ApproveApproval",
+      "route": "POST /v1/control/approvals/{id}/approve",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ApproveRegistration",
+      "route": "POST /v1/control/registrations/{id}/approve",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ApproveSyncProposal",
+      "route": "POST /v1/control/sync-proposals/{id}/approve",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ApproveSystem",
+      "route": "POST /v1/control/systems/{id}/approve",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "BackfillSchedule",
+      "route": "POST /v1/control/schedules/{id}/backfill",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "BulkCancelJobs",
+      "route": "POST /v1/control/jobs/bulk/cancel",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "BulkRetryJobs",
+      "route": "POST /v1/control/jobs/bulk/retry",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CancelJob",
+      "route": "POST /v1/control/jobs/{id}/cancel",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CancelPullRequestJobs",
+      "route": "POST /v1/control/pull-request-cancellations",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ClaimLease",
+      "route": "POST /v1/node/{sysId}/leases/claim",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "CompleteAttempt",
+      "route": "POST /v1/node/attempts/{attId}/complete",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "CreateApproval",
+      "route": "POST /v1/control/approvals",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateBudget",
+      "route": "POST /v1/control/budgets",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateCacheStore",
+      "route": "POST /v1/control/cache-stores",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateExclusiveLease",
+      "route": "POST /v1/control/exclusive-leases",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateExecutionProfile",
+      "route": "POST /v1/control/profiles",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateJob",
+      "route": "POST /v1/control/jobs",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreatePool",
+      "route": "POST /v1/control/pools",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateRule",
+      "route": "POST /v1/control/rules",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateSchedule",
+      "route": "POST /v1/control/schedules",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateSecretRef",
+      "route": "POST /v1/control/secret-refs",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateSource",
+      "route": "POST /v1/control/sources",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateSystem",
+      "route": "POST /v1/control/systems",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateTenantQuota",
+      "route": "POST /v1/control/quotas",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateWebhookDestination",
+      "route": "POST /v1/control/webhooks/out",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteApproval",
+      "route": "DELETE /v1/control/approvals/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteBudget",
+      "route": "DELETE /v1/control/budgets/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteCacheStore",
+      "route": "DELETE /v1/control/cache-stores/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteExclusiveLease",
+      "route": "DELETE /v1/control/exclusive-leases/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteExecutionProfile",
+      "route": "DELETE /v1/control/profiles/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteJob",
+      "route": "DELETE /v1/control/jobs/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeletePool",
+      "route": "DELETE /v1/control/pools/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteRule",
+      "route": "DELETE /v1/control/rules/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteSchedule",
+      "route": "DELETE /v1/control/schedules/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteSchema",
+      "route": "DELETE /v1/control/schemas/{kind}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteSecretRef",
+      "route": "DELETE /v1/control/secret-refs/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteSource",
+      "route": "DELETE /v1/control/sources/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteSystem",
+      "route": "DELETE /v1/control/systems/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteTenantQuota",
+      "route": "DELETE /v1/control/quotas/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteWebhookDestination",
+      "route": "DELETE /v1/control/webhooks/out/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DownloadAttemptArtifact",
+      "route": "GET /v1/telemetry/attempts/{attId}/artifacts/download",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "DrainSystem",
+      "route": "POST /v1/control/systems/{id}/drain",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "EnrollNode",
+      "route": "POST /v1/node/enroll",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "EvaluateRule",
+      "route": "POST /v1/control/rules/evaluate",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ExportConfig",
+      "route": "GET /v1/control/config/export",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetAdapterType",
+      "route": "GET /v1/control/adapter-types/{type}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetApproval",
+      "route": "GET /v1/control/approvals/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetAttempt",
+      "route": "GET /v1/telemetry/attempts/{attId}",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "GetAttemptJob",
+      "route": "GET /v1/node/attempts/{attId}/job",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "GetAttemptLogs",
+      "route": "GET /v1/telemetry/attempts/{attId}/logs",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "GetBudget",
+      "route": "GET /v1/control/budgets/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetCacheStore",
+      "route": "GET /v1/control/cache-stores/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetCapabilities",
+      "route": "GET /v1/control/meta/capabilities",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetEnrollment",
+      "route": "GET /v1/node/enroll/{regId}/status",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "GetExclusiveLease",
+      "route": "GET /v1/control/exclusive-leases/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetExecutionProfile",
+      "route": "GET /v1/control/profiles/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetIdentity",
+      "route": "GET /v1/control/whoami",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetJob",
+      "route": "GET /v1/control/jobs/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetOverview",
+      "route": "GET /v1/telemetry/overview",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "GetPlatformPolicy",
+      "route": "GET /v1/control/policy",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetPool",
+      "route": "GET /v1/control/pools/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetRegistration",
+      "route": "GET /v1/control/registrations/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetRule",
+      "route": "GET /v1/control/rules/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetSchedule",
+      "route": "GET /v1/control/schedules/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetSchema",
+      "route": "GET /v1/control/schemas/{kind}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetSecretRef",
+      "route": "GET /v1/control/secret-refs/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetSource",
+      "route": "GET /v1/control/sources/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetSyncProposal",
+      "route": "GET /v1/control/sync-proposals/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetSystem",
+      "route": "GET /v1/control/systems/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetSystemPricing",
+      "route": "GET /v1/control/systems/{id}/pricing",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetTenantQuota",
+      "route": "GET /v1/control/quotas/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetWebhookDestination",
+      "route": "GET /v1/control/webhooks/out/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "Heartbeat",
+      "route": "POST /v1/node/{sysId}/heartbeat",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "ImportConfig",
+      "route": "PUT /v1/control/config/import",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "IssueAttemptCredentials",
+      "route": "POST /v1/node/attempts/{attId}/credentials",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "IssueNodeTicket",
+      "route": "POST /v1/node/{sysId}/ws-ticket",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "IssueTelemetryTicket",
+      "route": "POST /v1/telemetry/ws-tickets",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "ListApproval",
+      "route": "GET /v1/control/approvals",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListAttemptArtifacts",
+      "route": "GET /v1/telemetry/attempts/{attId}/artifacts",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "ListAttempts",
+      "route": "GET /v1/telemetry/attempts",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "ListAudit",
+      "route": "GET /v1/telemetry/audit",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "ListBudget",
+      "route": "GET /v1/control/budgets",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListCacheStore",
+      "route": "GET /v1/control/cache-stores",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListDeadLetters",
+      "route": "GET /v1/telemetry/dlq/{subId}",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "ListEvents",
+      "route": "GET /v1/telemetry/events",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "ListExclusiveLease",
+      "route": "GET /v1/control/exclusive-leases",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListExecutionProfile",
+      "route": "GET /v1/control/profiles",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListILBInsights",
+      "route": "GET /v1/telemetry/ilb/insights",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "ListJob",
+      "route": "GET /v1/control/jobs",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListJobAttempts",
+      "route": "GET /v1/telemetry/jobs/{job_id}/attempts",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "ListLedger",
+      "route": "GET /v1/telemetry/ledger",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "ListPool",
+      "route": "GET /v1/control/pools",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListRegistrations",
+      "route": "GET /v1/control/registrations",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListRule",
+      "route": "GET /v1/control/rules",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListRuleVersions",
+      "route": "GET /v1/control/rules/{id}/versions",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListSchedule",
+      "route": "GET /v1/control/schedules",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListSecretRef",
+      "route": "GET /v1/control/secret-refs",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListSource",
+      "route": "GET /v1/control/sources",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListSystem",
+      "route": "GET /v1/control/systems",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListTenantQuota",
+      "route": "GET /v1/control/quotas",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ListWebhookDestination",
+      "route": "GET /v1/control/webhooks/out",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "OpenNodeChannel",
+      "route": "GET /v1/node/{sysId}/channel",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "OpenTelemetryChannel",
+      "route": "GET /v1/telemetry/ws",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "PauseSchedule",
+      "route": "POST /v1/control/schedules/{id}/pause",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PauseSystem",
+      "route": "POST /v1/control/systems/{id}/pause",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PresignArtifact",
+      "route": "POST /v1/node/attempts/{attId}/artifacts/presign",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "PutApproval",
+      "route": "PUT /v1/control/approvals/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutBudget",
+      "route": "PUT /v1/control/budgets/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutCacheStore",
+      "route": "PUT /v1/control/cache-stores/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutExclusiveLease",
+      "route": "PUT /v1/control/exclusive-leases/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutExecutionProfile",
+      "route": "PUT /v1/control/profiles/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutJob",
+      "route": "PUT /v1/control/jobs/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutPlatformPolicy",
+      "route": "PUT /v1/control/policy",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutPool",
+      "route": "PUT /v1/control/pools/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutRule",
+      "route": "PUT /v1/control/rules/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutRuleOrder",
+      "route": "PUT /v1/control/rules/order",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutSchedule",
+      "route": "PUT /v1/control/schedules/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutSchema",
+      "route": "PUT /v1/control/schemas/{kind}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutSecretRef",
+      "route": "PUT /v1/control/secret-refs/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutSource",
+      "route": "PUT /v1/control/sources/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutSystem",
+      "route": "PUT /v1/control/systems/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutTenantQuota",
+      "route": "PUT /v1/control/quotas/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutWebhookDestination",
+      "route": "PUT /v1/control/webhooks/out/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ReceiveWebhook",
+      "route": "POST /v1/control/webhooks/in/{sourceId}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "RejectApproval",
+      "route": "POST /v1/control/approvals/{id}/reject",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "RejectRegistration",
+      "route": "POST /v1/control/registrations/{id}/reject",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "RejectSyncProposal",
+      "route": "POST /v1/control/sync-proposals/{id}/reject",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "RejectSystem",
+      "route": "POST /v1/control/systems/{id}/reject",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ReleaseExclusiveLease",
+      "route": "POST /v1/control/exclusive-leases/{id}/release",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "RenewExclusiveLease",
+      "route": "POST /v1/control/exclusive-leases/{id}/renew",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "RenewLease",
+      "route": "POST /v1/node/attempts/{attId}/lease/renew",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "ReplayDeadLetter",
+      "route": "POST /v1/telemetry/dlq/{subId}/replay",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "ResumeSchedule",
+      "route": "POST /v1/control/schedules/{id}/resume",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "ResumeSystem",
+      "route": "POST /v1/control/systems/{id}/resume",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "RetryJob",
+      "route": "POST /v1/control/jobs/{id}/retry",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "RollbackRule",
+      "route": "POST /v1/control/rules/{id}/rollback",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "StreamEvents",
+      "route": "GET /v1/telemetry/events/stream",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
+      "operationId": "SyncPricing",
+      "route": "POST /v1/control/pricing/sync",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "TestSystem",
+      "route": "POST /v1/control/systems/{id}/test",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "TestWebhookDestination",
+      "route": "POST /v1/control/webhooks/out/{id}/test",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "TriggerSchedule",
+      "route": "POST /v1/control/schedules/{id}/trigger",
+      "contract": "control-v1.yaml"
+    }
+  ]
+}
