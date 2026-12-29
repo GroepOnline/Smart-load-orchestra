@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 )
 
 func TestProtectedResourceMetadataHandler(t *testing.T) {
@@ -18,13 +19,13 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 		t.Fatalf("loadControlPlaneFile: %v", err)
 	}
 
-	handler := newProtectedResourceMetadata(cfg.Auth.Audience, "https://auth.chefgroep.online", cfg.Scopes)
+	handler := mcpadapter.NewProtectedResourceMetadata(cfg.Auth.Audience, "https://auth.chefgroep.online", cfg.Scopes)
 	if handler == nil {
 		t.Fatal("expected non-nil protected resource metadata handler")
 	}
 
 	t.Run("GET returns RFC 9728 JSON matching control-plane config", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, protectedResourceMetadataPath, nil)
+		req := httptest.NewRequest(http.MethodGet, mcpadapter.ProtectedResourceMetadataPath, nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -41,7 +42,7 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 			t.Fatalf("Access-Control-Allow-Origin = %q, want *", got)
 		}
 
-		var doc protectedResourceMetadataDocument
+		var doc mcpadapter.ProtectedResourceMetadataDocument
 		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 			t.Fatalf("unmarshal response: %v", err)
 		}
@@ -73,7 +74,7 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 	})
 
 	t.Run("preserves configured trailing slashes on resource and issuer URLs", func(t *testing.T) {
-		slashed := newProtectedResourceMetadata(
+		slashed := mcpadapter.NewProtectedResourceMetadata(
 			" https://orchestra.chefgroep.online/ ",
 			" https://auth.chefgroep.online/ ",
 			cfg.Scopes,
@@ -81,13 +82,13 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 		if slashed == nil {
 			t.Fatal("expected non-nil handler for slash-suffixed URLs")
 		}
-		req := httptest.NewRequest(http.MethodGet, protectedResourceMetadataPath, nil)
+		req := httptest.NewRequest(http.MethodGet, mcpadapter.ProtectedResourceMetadataPath, nil)
 		rec := httptest.NewRecorder()
 		slashed.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
-		var doc protectedResourceMetadataDocument
+		var doc mcpadapter.ProtectedResourceMetadataDocument
 		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 			t.Fatalf("unmarshal response: %v", err)
 		}
@@ -110,23 +111,23 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 			{
 				name:      "path without trailing slash",
 				resource:  "https://orchestra.chefgroep.online/api/v1",
-				wantPaths: []string{protectedResourceMetadataPath + "/api/v1", protectedResourceMetadataPath},
+				wantPaths: []string{mcpadapter.ProtectedResourceMetadataPath + "/api/v1", mcpadapter.ProtectedResourceMetadataPath},
 				rejectPaths: []string{
-					protectedResourceMetadataPath + "/api/v1/extra",
-					protectedResourceMetadataPath + "/other",
+					mcpadapter.ProtectedResourceMetadataPath + "/api/v1/extra",
+					mcpadapter.ProtectedResourceMetadataPath + "/other",
 				},
 			},
 			{
 				name:      "path with trailing slash",
 				resource:  "https://orchestra.chefgroep.online/api/v1/",
-				wantPaths: []string{protectedResourceMetadataPath + "/api/v1/", protectedResourceMetadataPath + "/api/v1", protectedResourceMetadataPath},
+				wantPaths: []string{mcpadapter.ProtectedResourceMetadataPath + "/api/v1/", mcpadapter.ProtectedResourceMetadataPath + "/api/v1", mcpadapter.ProtectedResourceMetadataPath},
 				rejectPaths: []string{
-					protectedResourceMetadataPath + "/api/v1/extra",
+					mcpadapter.ProtectedResourceMetadataPath + "/api/v1/extra",
 				},
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				pathHandler := newProtectedResourceMetadata(tc.resource, "https://auth.chefgroep.online", cfg.Scopes)
+				pathHandler := mcpadapter.NewProtectedResourceMetadata(tc.resource, "https://auth.chefgroep.online", cfg.Scopes)
 				if pathHandler == nil {
 					t.Fatal("expected non-nil handler")
 				}
@@ -140,7 +141,7 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 					if rec.Code != http.StatusOK {
 						t.Fatalf("GET %s status = %d, want 200", p, rec.Code)
 					}
-					var doc protectedResourceMetadataDocument
+					var doc mcpadapter.ProtectedResourceMetadataDocument
 					if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 						t.Fatalf("GET %s unmarshal: %v", p, err)
 					}
@@ -166,7 +167,7 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 	})
 
 	t.Run("HEAD returns headers with empty body", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodHead, protectedResourceMetadataPath, nil)
+		req := httptest.NewRequest(http.MethodHead, mcpadapter.ProtectedResourceMetadataPath, nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -182,7 +183,7 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 	})
 
 	t.Run("OPTIONS returns 204 CORS preflight", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodOptions, protectedResourceMetadataPath, nil)
+		req := httptest.NewRequest(http.MethodOptions, mcpadapter.ProtectedResourceMetadataPath, nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -198,14 +199,14 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 	})
 
 	t.Run("rejects query string and unsupported methods", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, protectedResourceMetadataPath+"?foo=bar", nil)
+		req := httptest.NewRequest(http.MethodGet, mcpadapter.ProtectedResourceMetadataPath+"?foo=bar", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("query status = %d, want 400", rec.Code)
 		}
 
-		postReq := httptest.NewRequest(http.MethodPost, protectedResourceMetadataPath, nil)
+		postReq := httptest.NewRequest(http.MethodPost, mcpadapter.ProtectedResourceMetadataPath, nil)
 		postRec := httptest.NewRecorder()
 		handler.ServeHTTP(postRec, postReq)
 		if postRec.Code != http.StatusMethodNotAllowed {
@@ -216,13 +217,13 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 
 func TestProtectedResourceMetadataNilWhenIncomplete(t *testing.T) {
 	scopes := controlhttp.ScopePolicy{Read: []string{"control:read"}}
-	if h := newProtectedResourceMetadata("", "https://auth.chefgroep.online", scopes); h != nil {
+	if h := mcpadapter.NewProtectedResourceMetadata("", "https://auth.chefgroep.online", scopes); h != nil {
 		t.Fatal("expected nil handler when resource is empty")
 	}
-	if h := newProtectedResourceMetadata("https://orchestra.chefgroep.online", "", scopes); h != nil {
+	if h := mcpadapter.NewProtectedResourceMetadata("https://orchestra.chefgroep.online", "", scopes); h != nil {
 		t.Fatal("expected nil handler when issuer is empty")
 	}
-	if h := newProtectedResourceMetadata("https://orchestra.chefgroep.online", "https://auth.chefgroep.online", controlhttp.ScopePolicy{}); h != nil {
+	if h := mcpadapter.NewProtectedResourceMetadata("https://orchestra.chefgroep.online", "https://auth.chefgroep.online", controlhttp.ScopePolicy{}); h != nil {
 		t.Fatal("expected nil handler when scopes are empty")
 	}
 }
@@ -249,16 +250,16 @@ func TestRunServesProtectedResourceMetadata(t *testing.T) {
 	healthRes := waitForHTTP(t, "http://"+addr+"/healthz")
 	_ = healthRes.Body.Close()
 
-	res, err := http.Get("http://" + addr + protectedResourceMetadataPath)
+	res, err := http.Get("http://" + addr + mcpadapter.ProtectedResourceMetadataPath)
 	if err != nil {
-		t.Fatalf("GET %s: %v", protectedResourceMetadataPath, err)
+		t.Fatalf("GET %s: %v", mcpadapter.ProtectedResourceMetadataPath, err)
 	}
 	defer func() { _ = res.Body.Close() }()
 
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", res.StatusCode)
 	}
-	var doc protectedResourceMetadataDocument
+	var doc mcpadapter.ProtectedResourceMetadataDocument
 	if err := json.NewDecoder(res.Body).Decode(&doc); err != nil {
 		t.Fatalf("decode metadata: %v", err)
 	}

@@ -122,6 +122,7 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 		"control_webhook_dlq_update.lua":   true, // owned by acl_relay/acl_telemetry
 		"control_webhook_dlq_delete.lua":   true, // owned by acl_relay/acl_telemetry
 		"control_webhook_dlq_backfill.lua": true, // owned by acl_telemetry
+		"control_webhook_dlq_reap.lua":     true, // owned by acl_relay/acl_telemetry
 	}
 	for _, script := range scripts {
 		if nonControlScripts[filepath.Base(script)] {
