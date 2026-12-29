@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -322,8 +321,8 @@ func TestCancelAndRetryJobWithInitialIdempotencyRecoveryReadsLiveState(t *testin
 		t.Fatalf("recovering retry err = %v; want ERR_STATE_CONFLICT from live state", err)
 	}
 	jobLoads, _, _, _ = spy.snapshotCounts()
-	// 1 load for assignedID recovery check + 1 load for live source job.
-	if jobLoads < 2 {
-		t.Fatalf("recovering retry live GetJob loads = %d; want >= 2 (got %s)", jobLoads, fmt.Sprint(jobLoads))
+	// 1 load for live source job (assignedID recovery is handled by CreateJob or source-deleted fallback).
+	if jobLoads != 1 {
+		t.Fatalf("recovering retry live GetJob loads = %d; want 1", jobLoads)
 	}
 }
