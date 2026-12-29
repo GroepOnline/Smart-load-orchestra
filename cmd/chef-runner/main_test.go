@@ -525,29 +525,36 @@ func TestRunAttemptDerivationValidation(t *testing.T) {
 
 func TestValidateDerivationTimeoutsAllowsExceedingRunningLeaseTTL(t *testing.T) {
 	t.Parallel()
+	base := derivationCLIInput{
+		enabled:       true,
+		workspaceRoot: "/work",
+		gitBaseURL:    "https://git.example",
+		execEnvAllow:  "PATH",
+	}
 	valid := []derivationCLIInput{
-		{repoMaterializeMS: 45000, toolchainProbeMS: 45000},
-		{repoMaterializeMS: 120000, toolchainProbeMS: 60000},
-		{repoMaterializeMS: 1, toolchainProbeMS: 1},
+		{enabled: base.enabled, workspaceRoot: base.workspaceRoot, gitBaseURL: base.gitBaseURL, execEnvAllow: base.execEnvAllow, repoMaterializeMS: 45000, toolchainProbeMS: 45000},
+		{enabled: base.enabled, workspaceRoot: base.workspaceRoot, gitBaseURL: base.gitBaseURL, execEnvAllow: base.execEnvAllow, repoMaterializeMS: 120000, toolchainProbeMS: 60000},
+		{enabled: base.enabled, workspaceRoot: base.workspaceRoot, gitBaseURL: base.gitBaseURL, execEnvAllow: base.execEnvAllow, repoMaterializeMS: 1, toolchainProbeMS: 1},
 	}
 	for _, in := range valid {
-		if err := validateDerivationTimeouts(in); err != nil {
-			t.Fatalf("validateDerivationTimeouts(%+v) = %v, want nil", in, err)
+		if got := validateDerivationViolations(in); len(got) != 0 {
+			t.Fatalf("validateDerivationViolations(%+v) = %v, want empty", in, got)
 		}
 	}
 	invalid := []struct {
 		in   derivationCLIInput
 		want string
 	}{
-		{in: derivationCLIInput{repoMaterializeMS: 0, toolchainProbeMS: 1000}, want: "--repo-materialize-timeout-ms must be positive"},
-		{in: derivationCLIInput{repoMaterializeMS: -5, toolchainProbeMS: 1000}, want: "--repo-materialize-timeout-ms must be positive"},
-		{in: derivationCLIInput{repoMaterializeMS: 1000, toolchainProbeMS: 0}, want: "--toolchain-probe-timeout-ms must be positive"},
-		{in: derivationCLIInput{repoMaterializeMS: 1000, toolchainProbeMS: -10}, want: "--toolchain-probe-timeout-ms must be positive"},
+		{in: derivationCLIInput{enabled: true, workspaceRoot: base.workspaceRoot, gitBaseURL: base.gitBaseURL, execEnvAllow: base.execEnvAllow, repoMaterializeMS: 0, toolchainProbeMS: 1000}, want: "--repo-materialize-timeout-ms"},
+		{in: derivationCLIInput{enabled: true, workspaceRoot: base.workspaceRoot, gitBaseURL: base.gitBaseURL, execEnvAllow: base.execEnvAllow, repoMaterializeMS: -5, toolchainProbeMS: 1000}, want: "--repo-materialize-timeout-ms must be positive"},
+		{in: derivationCLIInput{enabled: true, workspaceRoot: base.workspaceRoot, gitBaseURL: base.gitBaseURL, execEnvAllow: base.execEnvAllow, repoMaterializeMS: 1000, toolchainProbeMS: 0}, want: "--toolchain-probe-timeout-ms"},
+		{in: derivationCLIInput{enabled: true, workspaceRoot: base.workspaceRoot, gitBaseURL: base.gitBaseURL, execEnvAllow: base.execEnvAllow, repoMaterializeMS: 1000, toolchainProbeMS: -10}, want: "--toolchain-probe-timeout-ms must be positive"},
 	}
 	for _, tc := range invalid {
-		err := validateDerivationTimeouts(tc.in)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("validateDerivationTimeouts(%+v) = %v, want substring %q", tc.in, err, tc.want)
+		got := validateDerivationViolations(tc.in)
+		joined := strings.Join(got, "; ")
+		if len(got) == 0 || !strings.Contains(joined, tc.want) {
+			t.Fatalf("validateDerivationViolations(%+v) = %v, want substring %q", tc.in, got, tc.want)
 		}
 	}
 }

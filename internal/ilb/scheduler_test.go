@@ -566,7 +566,10 @@ func TestScheduleOptimizedEquivalence(t *testing.T) {
 
 func TestSortEvaluatedEquivalenceAndHeapFallback(t *testing.T) {
 	refCompare := func(a, b ScoredCandidate) int {
-		if c := compareRanked(a, b); c != 0 {
+		if c := cmp.Compare(b.ScoreMicro, a.ScoreMicro); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.SystemID, b.SystemID); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.Tier, b.Tier)

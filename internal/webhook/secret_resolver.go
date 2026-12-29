@@ -81,6 +81,7 @@ type EntityDispatcherConfig struct {
 	MaxSecretBytes  int64
 	SecretBinding   string
 	DeliveryTimeout time.Duration
+	Options         []SubscriptionDispatcherOption
 }
 
 // NewEntitySubscriptionDispatcher wires an auth.Resolver, entity-backed secret
@@ -103,13 +104,14 @@ func NewEntitySubscriptionDispatcher(cfg EntityDispatcherConfig) (*SubscriptionD
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
+	opts := append([]SubscriptionDispatcherOption{WithDestinationLookup(destLookup)}, cfg.Options...)
 	dispatcher, err := NewSubscriptionDispatcher(
 		cfg.Version,
 		resolver,
 		cfg.Pin,
 		cfg.WritePin,
 		cfg.DeliveryTimeout,
-		WithDestinationLookup(destLookup),
+		opts...,
 	)
 	if err != nil {
 		_ = authResolver.Close()

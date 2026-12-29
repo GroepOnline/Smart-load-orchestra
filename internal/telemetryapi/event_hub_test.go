@@ -549,7 +549,7 @@ func TestSlowConsumerDisconnectedWithoutBlockingOthers(t *testing.T) {
 
 	for i := range 20 {
 		id := fmt.Sprintf("evt_%04d", i+1)
-		hub.broadcastBatch([]rawEvent{{
+		hub.publishItems([]rawEvent{{
 			ID:   id,
 			Type: "burst",
 			Raw:  []byte(`{"id":"` + id + `","type":"burst"}`),
@@ -661,7 +661,7 @@ func TestUnprimedCatchupDoesNotSeedTailCursorFromClientCursor(t *testing.T) {
 	}
 	defer sub.Unsubscribe()
 
-	hub.broadcastBatch([]rawEvent{{
+	hub.publishItems([]rawEvent{{
 		ID:   "evt_0001",
 		Type: "live.event",
 		Raw:  []byte(`{"id":"evt_0001","type":"live.event"}`),
@@ -767,7 +767,7 @@ func TestEventHubStreamIDNumericOrderAcrossDigitBoundary(t *testing.T) {
 	for i, id := range ids {
 		batch[i] = rawEvent{ID: id, Type: "stream.test", Raw: []byte(`{"id":"` + id + `","type":"stream.test"}`)}
 	}
-	hub.broadcastBatch(batch)
+	hub.publishItems(batch)
 
 	want := []string{
 		"1700000000000-8",
@@ -1039,7 +1039,7 @@ func TestCatchUpConcurrentBurstDoesNotSkipOldestRingEvent(t *testing.T) {
 				Raw:  []byte(`{"id":"` + id + `","type":"burst.event"}`),
 			})
 		}
-		tr.hub.broadcastBatch(burst)
+		tr.hub.publishItems(burst)
 	}
 
 	var delivered []string
@@ -1521,7 +1521,7 @@ func TestRingAfterLockedReplaysOutOfOrderHigherIDAndFallsBackOnEvictedHigherID(t
 	}
 	defer liveSub.Unsubscribe()
 
-	hub.broadcastBatch([]rawEvent{
+	hub.publishItems([]rawEvent{
 		{ID: "evt_0009", Type: "out.of.order", Raw: []byte(`{"id":"evt_0009","type":"out.of.order"}`)},
 		{ID: "evt_0003", Type: "out.of.order", Raw: []byte(`{"id":"evt_0003","type":"out.of.order"}`)},
 	})
@@ -1546,7 +1546,7 @@ func TestRingAfterLockedReplaysOutOfOrderHigherIDAndFallsBackOnEvictedHigherID(t
 	}
 	defer liveSub2.Unsubscribe()
 
-	hubSmall.broadcastBatch([]rawEvent{
+	hubSmall.publishItems([]rawEvent{
 		{ID: "evt_0009", Type: "out.of.order", Raw: []byte(`{"id":"evt_0009","type":"out.of.order"}`)},
 		{ID: "evt_0003", Type: "out.of.order", Raw: []byte(`{"id":"evt_0003","type":"out.of.order"}`)},
 		{ID: "evt_0004", Type: "out.of.order", Raw: []byte(`{"id":"evt_0004","type":"out.of.order"}`)},
@@ -1999,7 +1999,7 @@ func TestFilteredCatchUpConcurrentBurstRecoversEvictedMatchingEvents(t *testing.
 					putTestJobEvent(t, base, "evt_0010", "job.queued", "job_other"),
 					putTestJobEvent(t, base, "evt_0011", "job.completed", "job_target"),
 				}
-				tr.hub.broadcastBatch(burst)
+				tr.hub.publishItems(burst)
 			}
 
 			var delivered []string
@@ -2070,7 +2070,7 @@ func TestFilteredCatchUpZeroInitialMatchesRecoversEvictedBurstEvents(t *testing.
 			putTestJobEvent(t, base, "evt_0009", "job.completed", "job_target"),
 			putTestJobEvent(t, base, "evt_0010", "job.queued", "job_other"),
 		}
-		tr.hub.broadcastBatch(burst)
+		tr.hub.publishItems(burst)
 	}
 
 	var delivered []string
@@ -2133,7 +2133,7 @@ func TestFilteredCatchUpExhaustedAttachAttemptsFailsClosed(t *testing.T) {
 				id := fmt.Sprintf("evt_%04d", n)
 				burst = append(burst, putTestJobEvent(t, base, id, "job.queued", "job_other"))
 			}
-			tr.hub.broadcastBatch(burst)
+			tr.hub.publishItems(burst)
 		}
 
 		var readErrCalls atomic.Int32
@@ -2176,7 +2176,7 @@ func TestFilteredCatchUpExhaustedAttachAttemptsFailsClosed(t *testing.T) {
 				id := fmt.Sprintf("evt_%04d", n)
 				burst = append(burst, putTestJobEvent(t, base, id, "job.queued", "job_other"))
 			}
-			tr.hub.broadcastBatch(burst)
+			tr.hub.publishItems(burst)
 		}
 
 		eventType := "job.completed"

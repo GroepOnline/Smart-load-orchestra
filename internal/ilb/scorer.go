@@ -47,10 +47,6 @@ func newFitDenominators(job JobInput, fitSaturation float64) fitDenominators {
 	return out
 }
 
-func fitScore(sys SystemInput, job JobInput, fitSaturation float64) float64 {
-	return fitScoreWithDenominators(&sys, &job, fitSaturation, newFitDenominators(job, fitSaturation))
-}
-
 func fitScoreWithDenominators(sys *SystemInput, job *JobInput, fitSaturation float64, denominators fitDenominators) float64 {
 	if fitSaturation <= 0 {
 		return 1
@@ -71,13 +67,9 @@ func fitScoreWithDenominators(sys *SystemInput, job *JobInput, fitSaturation flo
 	return clamp01(best)
 }
 
-// loadScore is the placement-direction utilization factor. Spread prefers
+// loadScorePtr is the placement-direction utilization factor. Spread prefers
 // emptier systems, binpack prefers fuller ones; both use the same inflight
 // share so the scores are mirror images.
-func loadScore(sys SystemInput, placement string) float64 {
-	return loadScorePtr(&sys, placement)
-}
-
 func loadScorePtr(sys *SystemInput, placement string) float64 {
 	cap := sys.MaxConcurrency
 	if cap <= 0 {
@@ -232,29 +224,6 @@ func scorePoolInto(
 	// rounding; Quantize clamps the saturated ±int64 edges.
 	score := quantizeNonNeg(base + Dequantize(bonus) - penalty)
 	out.ScoreMicro = max(rejectedScoreMicro+1, score)
-}
-
-// lessRanked is the total order used for every ranked list: higher score
-// first, ties broken by ascending system ID — the deterministic tie-break the
-// spec requires so equal scores resolve identically everywhere.
-func compareRanked(a, b ScoredCandidate) int {
-	if a.ScoreMicro != b.ScoreMicro {
-		if a.ScoreMicro > b.ScoreMicro {
-			return -1
-		}
-		return 1
-	}
-	if a.SystemID != b.SystemID {
-		if a.SystemID < b.SystemID {
-			return -1
-		}
-		return 1
-	}
-	return 0
-}
-
-func lessRanked(a, b ScoredCandidate) bool {
-	return compareRanked(a, b) < 0
 }
 
 const (

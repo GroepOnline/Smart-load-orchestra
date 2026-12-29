@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -26,14 +25,6 @@ type telemetryPlaneRuntime struct {
 	handler http.Handler
 	service *telemetryapi.Service
 	closer  io.Closer
-}
-
-func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (http.Handler, io.Closer, error) {
-	rt, err := buildTelemetryPlaneRuntimeWithControl(configPath, pin, denylist, nil, replayOpts...)
-	if err != nil {
-		return nil, nil, err
-	}
-	return rt.handler, rt.closer, nil
 }
 
 func buildTelemetryPlaneRuntimeWithControl(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, controlSvc *controlsvc.Service, replayOpts ...dpopReplayOptions) (telemetryPlaneRuntime, error) {
@@ -71,6 +62,11 @@ func buildTelemetryPlaneRuntimeWithControl(configPath string, pin redisstore.Slo
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
 	}
+	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
+	if err != nil {
+		_ = authResolver.Close()
+		return telemetryPlaneRuntime{}, err
+	}
 	artifactPresigner, err := buildTelemetryArtifactPresigner(cfg)
 	if err != nil {
 		_ = authResolver.Close()
@@ -101,7 +97,7 @@ func buildTelemetryPlaneRuntimeWithControl(configPath string, pin redisstore.Slo
 		_ = authResolver.Close()
 		return telemetryPlaneRuntime{}, err
 	}
-	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, entities, dispatcher, authResolver, controlsvc.NewWebhookEventTriggerEvaluator(controlSvc))
+	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, outbox, authResolver, controlsvc.NewWebhookEventTriggerEvaluator(controlSvc))
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
 	}
@@ -139,12 +135,24 @@ func buildTelemetryWebhookDispatcher(
 		MaxSecretBytes:  cfg.SecretMaxBytes,
 		SecretBinding:   cfg.WebhookSecretBinding,
 		DeliveryTimeout: time.Duration(cfg.WebhookDeliveryTimeoutMS) * time.Millisecond,
+		Options:         telemetryWebhookDispatcherOptions(nil, cfg),
 	})
 }
 
-func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher, authResolver io.Closer, triggerEval webhook.EventTriggerEvaluator) (http.Handler, io.Closer, error) {
+func telemetryWebhookDispatcherOptions(destLookup webhook.DestinationLookup, cfg controlPlaneFile) []webhook.SubscriptionDispatcherOption {
+	opts := []webhook.SubscriptionDispatcherOption{
+		webhook.WithRetryPolicy(webhookRetryPolicy(cfg)),
+		webhook.WithMaxDeliveryAttempts(cfg.WebhookMaxDeliveryAttempts),
+	}
+	if destLookup != nil {
+		opts = append([]webhook.SubscriptionDispatcherOption{webhook.WithDestinationLookup(destLookup)}, opts...)
+	}
+	return opts
+}
+
+func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, outbox domain.EventOutbox, authResolver io.Closer, triggerEval webhook.EventTriggerEvaluator) (http.Handler, io.Closer, error) {
 	var handlerOpts []telemetryapi.HandlerOption
-	ingestHandler, err := buildSpoorEventIngest(cfg, entities, dispatcher, triggerEval)
+	ingestHandler, err := buildSpoorEventIngest(cfg, outbox, triggerEval)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err
@@ -169,7 +177,7 @@ func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Aut
 	return handler, multiCloser{hubCloser, authResolver}, nil
 }
 
-func buildSpoorEventIngest(cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher, triggerEval webhook.EventTriggerEvaluator) (http.Handler, error) {
+func buildSpoorEventIngest(cfg controlPlaneFile, outbox domain.EventOutbox, triggerEval webhook.EventTriggerEvaluator) (http.Handler, error) {
 	secrets, err := readIngestSecretsFromEnv()
 	if err != nil || len(secrets) == 0 {
 		return nil, err
@@ -178,69 +186,23 @@ func buildSpoorEventIngest(cfg controlPlaneFile, entities *redisstore.EntityStor
 	if err != nil {
 		return nil, fmt.Errorf("telemetry plane: invalid ingest signing secret: %w", err)
 	}
-	subs, err := webhook.NewEntitySubscriptionSource(entities, cfg.MaxPageLimit)
-	if err != nil {
-		return nil, err
-	}
 	ingestTenantID := strings.TrimSpace(os.Getenv("CHEF_SPOOR_INGEST_TENANT_ID"))
 	var boundTriggerEval webhook.EventTriggerEvaluator
 	if ingestTenantID != "" {
 		boundTriggerEval = triggerEval
 	}
 	return webhook.NewIngestHandler(webhook.IngestConfig{
-		Deliverer:               dispatcher,
-		Subscriptions:           subs,
-		TriggerEvaluator:        boundTriggerEval,
-		DefaultTenantID:         ingestTenantID,
-		Verifier:                verifier,
-		MaxBodyBytes:            cfg.WAF.MaxBodyBytes,
-		MaxDeliveryAttempts:     cfg.jobCancellationMaxAttempts(),
-		MaxConcurrentDeliveries: max(cfg.DefaultPageLimit, 1),
+		Outbox:           outbox,
+		EventShardCount:  cfg.EventShardCount,
+		TriggerEvaluator: boundTriggerEval,
+		DefaultTenantID:  ingestTenantID,
+		Verifier:         verifier,
+		MaxBodyBytes:     cfg.WAF.MaxBodyBytes,
 	})
 }
 
 func readIngestSecretsFromEnv() ([]string, error) {
-	raw := strings.TrimRight(os.Getenv("CHEF_SPOOR_INGEST_SECRET"), " \t\r\n")
-	if raw == "" {
-		if file := strings.TrimSpace(os.Getenv("CHEF_SPOOR_INGEST_SECRET_FILE")); file != "" {
-			content, err := readIngestSecretFile(file)
-			if err != nil {
-				return nil, fmt.Errorf("telemetry plane: read CHEF_SPOOR_INGEST_SECRET_FILE: %w", err)
-			}
-			if content == "" {
-				return nil, fmt.Errorf("telemetry plane: CHEF_SPOOR_INGEST_SECRET_FILE is empty")
-			}
-			raw = content
-		}
-	}
-	if raw == "" {
-		return nil, nil
-	}
-	parts := strings.Split(raw, ",")
-	secrets := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			secrets = append(secrets, trimmed)
-		}
-	}
-	return secrets, nil
-}
-
-func readIngestSecretFile(path string) (string, error) {
-	absPath, err := filepath.Abs(filepath.Clean(path))
-	if err != nil {
-		return "", err
-	}
-	root, err := os.OpenRoot(filepath.Dir(absPath))
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = root.Close() }()
-	data, err := root.ReadFile(filepath.Base(absPath))
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimRight(string(data), " \t\r\n"), nil
+	return webhook.LoadIngestSecrets(os.Getenv("CHEF_SPOOR_INGEST_SECRET"), os.Getenv("CHEF_SPOOR_INGEST_SECRET_FILE"))
 }
 
 func wrapNodePlaneHandler(svc *nodeapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile) (http.Handler, error) {
@@ -265,6 +227,27 @@ func (cfg controlPlaneFile) jobCancellationMaxAttempts() int {
 		return defaultJobCancellationMaxAttempts
 	}
 	return *cfg.JobCancellationMaxAttempts
+}
+
+func webhookRetryPolicy(cfg controlPlaneFile) webhook.RetryPolicy {
+	return webhook.RetryPolicy{
+		InitialBackoff: time.Duration(cfg.WebhookRetryInitialBackoffMS) * time.Millisecond,
+		MaxBackoff:     time.Duration(cfg.WebhookRetryMaxBackoffMS) * time.Millisecond,
+		MaxRetryAfter:  time.Duration(cfg.WebhookRetryMaxRetryAfterMS) * time.Millisecond,
+	}
+}
+
+func validateControlPlaneWebhookRetry(cfg controlPlaneFile) error {
+	if cfg.WebhookDeliveryTimeoutMS < 1 {
+		return fmt.Errorf("control plane config webhook_delivery_timeout_ms must be positive")
+	}
+	if cfg.WebhookMaxDeliveryAttempts < 1 {
+		return fmt.Errorf("control plane config webhook_max_delivery_attempts must be positive")
+	}
+	if err := webhookRetryPolicy(cfg).Validate(); err != nil {
+		return fmt.Errorf("control plane config webhook retry policy: %w", err)
+	}
+	return nil
 }
 
 func validateControlPlaneCancellation(cfg controlPlaneFile) error {
