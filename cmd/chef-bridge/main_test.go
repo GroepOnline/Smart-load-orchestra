@@ -14,7 +14,20 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	bridgecontrol "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/control"
+	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
+
+func mustControlClient(t *testing.T, timeout time.Duration) *httpclient.Client {
+	t.Helper()
+	client, err := bridgecontrol.NewControlClient(timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
 
 const (
 	testRepo    = "org/repo"
@@ -61,7 +74,7 @@ func deliveryWithBucket(t *testing.T, percent int, wantIn bool) string {
 	t.Helper()
 	for i := 0; i < 100000; i++ {
 		id := fmt.Sprintf("delivery-%d", i)
-		if (bucketFor(testRepo, id) < percent) == wantIn {
+		if (bridgepolicy.BucketFor(testRepo, id) < percent) == wantIn {
 			return id
 		}
 	}
@@ -99,9 +112,21 @@ func TestRunDispatch(t *testing.T) {
 		{"unknown command", []string{"bogus"}, 1, "unknown command"},
 		{"help", []string{"help"}, 0, "Usage"},
 		{"dash h", []string{"-h"}, 0, "Usage"},
+		{"dash dash help", []string{"--help"}, 0, "Usage"},
 		{"version help flag", []string{"version", "-h"}, 0, "Usage"},
 		{"version bad flag", []string{"version", "--bogus"}, 1, ""},
 		{"version extra arg", []string{"version", "x"}, 1, "unexpected arguments"},
+		{"dispatch-admission help", []string{"dispatch-admission", "-h"}, 0, "Usage"},
+		{"dispatch-discovery help", []string{"dispatch-discovery", "-h"}, 0, "Usage"},
+		{"dispatch-source-queue help", []string{"dispatch-source-queue", "-h"}, 0, "Usage"},
+		{"poll-discovery help", []string{"poll-discovery", "-h"}, 0, "Usage"},
+		{"serve-webhook help", []string{"serve-webhook", "-h"}, 0, "Usage"},
+		{"publish-local-evidence help", []string{"publish-local-evidence", "-h"}, 0, "Usage"},
+		{"project-parity-evidence help", []string{"project-parity-evidence", "-h"}, 0, "Usage"},
+		{"audit-workload-catalog help", []string{"audit-workload-catalog", "-h"}, 0, "Usage"},
+		{"audit-discovery-cohort help", []string{"audit-discovery-cohort", "-h"}, 0, "Usage"},
+		{"repeat-shadow-measurement help", []string{"repeat-shadow-measurement", "-h"}, 0, "Usage"},
+		{"parity-report help", []string{"parity-report", "-h"}, 0, "Usage"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			code, out, errb := invoke(t, tt.args, nil)
@@ -199,11 +224,11 @@ func TestValidateCanary(t *testing.T) {
 
 func TestCheckedInChefStatusCanaryPolicy(t *testing.T) {
 	path := filepath.Join("..", "..", "configs", "canary", "chefgroep-status.json")
-	policy, err := loadCanaryPolicy(path)
+	policy, err := bridgepolicy.LoadCanaryPolicy(path)
 	if err != nil {
 		t.Fatalf("checked-in canary policy invalid: %v", err)
 	}
-	if policy.DispatchMode != modeShadow {
+	if policy.DispatchMode != bridgepolicy.ModeShadow {
 		t.Fatalf("checked-in policy dispatch_mode = %q, want shadow", policy.DispatchMode)
 	}
 	if policy.CanaryPercent != 10 {
@@ -235,17 +260,17 @@ func TestCheckedInChefStatusCanaryPolicy(t *testing.T) {
 		t.Fatalf("selector jobs = %#v", selector.Jobs)
 	}
 
-	matched := policy.decide(webhookJob{
+	matched := policy.Decide(bridgepolicy.WebhookJob{
 		Repo:       "groeponline/ChefGroep-Status",
 		Labels:     []string{"CHEFGROEP-CI-OCI"},
 		DeliveryID: "checked-in-policy",
 		Workflow:   "ChefStatus CI",
 		JobName:    "test-build",
 	})
-	if matched.Mode != string(modeShadow) || matched.Selector != selector.Name {
+	if matched.Mode != string(bridgepolicy.ModeShadow) || matched.Selector != selector.Name {
 		t.Fatalf("matching decision = %+v", matched)
 	}
-	unmatched := policy.decide(webhookJob{
+	unmatched := policy.Decide(bridgepolicy.WebhookJob{
 		Repo:       "GroepOnline/other-repository",
 		Labels:     []string{"chefgroep-ci-oci"},
 		DeliveryID: "checked-in-policy",
@@ -256,10 +281,10 @@ func TestCheckedInChefStatusCanaryPolicy(t *testing.T) {
 }
 
 func TestWorkflowJobScopedSelector(t *testing.T) {
-	policy := &canaryPolicy{
-		DispatchMode:  modeCanary,
+	policy := &bridgepolicy.CanaryPolicy{
+		DispatchMode:  bridgepolicy.ModeCanary,
 		CanaryPercent: 100,
-		Selectors: []canarySelector{{
+		Selectors: []bridgepolicy.CanarySelector{{
 			Name:      "scoped",
 			Repos:     []string{testRepo},
 			Labels:    []string{"ci"},
@@ -267,7 +292,7 @@ func TestWorkflowJobScopedSelector(t *testing.T) {
 			Jobs:      []string{"test-build", "migration-postgres-18"},
 		}},
 	}
-	base := webhookJob{
+	base := bridgepolicy.WebhookJob{
 		Repo:           testRepo,
 		Labels:         []string{"ci"},
 		DeliveryID:     "scoped-1",
@@ -276,41 +301,41 @@ func TestWorkflowJobScopedSelector(t *testing.T) {
 		HeadSHA:        testHeadSHA,
 		CurrentHeadSHA: testHeadSHA,
 	}
-	if d := policy.decide(base); !d.Selected || d.Selector != "scoped" {
+	if d := policy.Decide(base); !d.Selected || d.Selector != "scoped" {
 		t.Fatalf("matching scoped job decision = %+v", d)
 	}
 
 	otherJob := base
 	otherJob.JobName = "merge-queue-proof"
-	if d := policy.decide(otherJob); d.Selected || d.Reason != "no_selector_match" {
+	if d := policy.Decide(otherJob); d.Selected || d.Reason != "no_selector_match" {
 		t.Fatalf("wrong job decision = %+v", d)
 	}
 
 	otherWorkflow := base
 	otherWorkflow.JobName = "test-build"
 	otherWorkflow.Workflow = "Other CI"
-	if d := policy.decide(otherWorkflow); d.Selected || d.Reason != "no_selector_match" {
+	if d := policy.Decide(otherWorkflow); d.Selected || d.Reason != "no_selector_match" {
 		t.Fatalf("wrong workflow decision = %+v", d)
 	}
 
 	missing := base
 	missing.Workflow = ""
 	missing.JobName = ""
-	if d := policy.decide(missing); d.Selected || d.Reason != "job_identity_missing" {
+	if d := policy.Decide(missing); d.Selected || d.Reason != "job_identity_missing" {
 		t.Fatalf("missing identity decision = %+v", d)
 	}
 }
 
 func TestBucketFor(t *testing.T) {
-	first := bucketFor(testRepo, "delivery-1")
+	first := bridgepolicy.BucketFor(testRepo, "delivery-1")
 	for i := 0; i < 100; i++ {
-		if got := bucketFor(testRepo, "delivery-1"); got != first {
+		if got := bridgepolicy.BucketFor(testRepo, "delivery-1"); got != first {
 			t.Fatalf("bucket not deterministic: %d vs %d", got, first)
 		}
 	}
 	seen := map[int]bool{}
 	for i := 0; i < 2000; i++ {
-		b := bucketFor(testRepo, fmt.Sprintf("delivery-%d", i))
+		b := bridgepolicy.BucketFor(testRepo, fmt.Sprintf("delivery-%d", i))
 		if b < 0 || b >= 100 {
 			t.Fatalf("bucket %d outside [0,100)", b)
 		}
@@ -322,38 +347,38 @@ func TestBucketFor(t *testing.T) {
 }
 
 func TestSelectorMatching(t *testing.T) {
-	sel := canarySelector{Name: "s", Repos: []string{"Org/Repo"}, Labels: []string{"ci", "build"}, LabelMode: "all"}
-	if !sel.matchesRepo("org/repo") {
+	sel := bridgepolicy.CanarySelector{Name: "s", Repos: []string{"Org/Repo"}, Labels: []string{"ci", "build"}, LabelMode: "all"}
+	if !sel.MatchesRepo("org/repo") {
 		t.Error("case-insensitive repo match failed")
 	}
-	if sel.matchesRepo("other/repo") {
+	if sel.MatchesRepo("other/repo") {
 		t.Error("unexpected repo match")
 	}
-	if !sel.matchesLabels([]string{"CI", "Build", "extra"}) {
+	if !sel.MatchesLabels([]string{"CI", "Build", "extra"}) {
 		t.Error("all-mode label match failed")
 	}
-	if sel.matchesLabels([]string{"ci"}) {
+	if sel.MatchesLabels([]string{"ci"}) {
 		t.Error("all-mode accepted missing label")
 	}
-	anySel := canarySelector{Labels: []string{"a", "b"}, LabelMode: "any"}
-	if !anySel.matchesLabels([]string{"b"}) {
+	anySel := bridgepolicy.CanarySelector{Labels: []string{"a", "b"}, LabelMode: "any"}
+	if !anySel.MatchesLabels([]string{"b"}) {
 		t.Error("any-mode label match failed")
 	}
-	if anySel.matchesLabels([]string{"c"}) {
+	if anySel.MatchesLabels([]string{"c"}) {
 		t.Error("any-mode accepted unrelated label")
 	}
-	wild := canarySelector{}
-	if !wild.matchesRepo("anything") || !wild.matchesLabels(nil) {
+	wild := bridgepolicy.CanarySelector{}
+	if !wild.MatchesRepo("anything") || !wild.MatchesLabels(nil) {
 		t.Error("empty selector should match everything")
 	}
 }
 
 func TestDecide(t *testing.T) {
-	mk := func(mode dispatchMode, percent int) *canaryPolicy {
-		return &canaryPolicy{
+	mk := func(mode bridgepolicy.DispatchMode, percent int) *bridgepolicy.CanaryPolicy {
+		return &bridgepolicy.CanaryPolicy{
 			DispatchMode:  mode,
 			CanaryPercent: percent,
-			Selectors:     []canarySelector{{Name: "ci", Repos: []string{testRepo}}},
+			Selectors:     []bridgepolicy.CanarySelector{{Name: "ci", Repos: []string{testRepo}}},
 		}
 	}
 	inID := deliveryWithBucket(t, 50, true)
@@ -361,56 +386,56 @@ func TestDecide(t *testing.T) {
 
 	for _, tt := range []struct {
 		name     string
-		mode     dispatchMode
+		mode     bridgepolicy.DispatchMode
 		percent  int
 		delivery string
 		wantSel  bool
 		wantName string
 	}{
-		{"live matched", modeLive, 0, inID, true, "live_mode"},
-		{"canary in slice", modeCanary, 50, inID, true, "canary_bucket_selected"},
-		{"canary out slice", modeCanary, 50, outID, false, "canary_bucket_skipped"},
-		{"shadow in slice", modeShadow, 50, inID, true, "shadow_observe_selected"},
-		{"shadow out slice", modeShadow, 50, outID, false, "shadow_observe_skipped"},
-		{"canary 0 percent", modeCanary, 0, inID, false, "canary_bucket_skipped"},
-		{"canary 100 percent", modeCanary, 100, outID, true, "canary_bucket_selected"},
-		{"shadow 100 percent", modeShadow, 100, outID, true, "shadow_observe_selected"},
+		{"live matched", bridgepolicy.ModeLive, 0, inID, true, "live_mode"},
+		{"canary in slice", bridgepolicy.ModeCanary, 50, inID, true, "canary_bucket_selected"},
+		{"canary out slice", bridgepolicy.ModeCanary, 50, outID, false, "canary_bucket_skipped"},
+		{"shadow in slice", bridgepolicy.ModeShadow, 50, inID, true, "shadow_observe_selected"},
+		{"shadow out slice", bridgepolicy.ModeShadow, 50, outID, false, "shadow_observe_skipped"},
+		{"canary 0 percent", bridgepolicy.ModeCanary, 0, inID, false, "canary_bucket_skipped"},
+		{"canary 100 percent", bridgepolicy.ModeCanary, 100, outID, true, "canary_bucket_selected"},
+		{"shadow 100 percent", bridgepolicy.ModeShadow, 100, outID, true, "shadow_observe_selected"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d := mk(tt.mode, tt.percent).decide(webhookJob{Repo: testRepo, DeliveryID: tt.delivery, HeadSHA: testHeadSHA, CurrentHeadSHA: testHeadSHA})
+			d := mk(tt.mode, tt.percent).Decide(bridgepolicy.WebhookJob{Repo: testRepo, DeliveryID: tt.delivery, HeadSHA: testHeadSHA, CurrentHeadSHA: testHeadSHA})
 			if d.Selected != tt.wantSel || d.Reason != tt.wantName || d.Selector != "ci" {
 				t.Fatalf("decision = %+v; want selected=%v reason=%s", d, tt.wantSel, tt.wantName)
 			}
-			if d.Bucket != bucketFor(testRepo, tt.delivery) {
+			if d.Bucket != bridgepolicy.BucketFor(testRepo, tt.delivery) {
 				t.Fatalf("bucket = %d", d.Bucket)
 			}
 		})
 	}
 
-	unmatched := mk(modeLive, 100).decide(webhookJob{Repo: "other/repo", DeliveryID: "x"})
+	unmatched := mk(bridgepolicy.ModeLive, 100).Decide(bridgepolicy.WebhookJob{Repo: "other/repo", DeliveryID: "x"})
 	if unmatched.Selected || unmatched.Selector != "" || unmatched.Reason != "no_selector_match" {
 		t.Fatalf("unmatched decision = %+v", unmatched)
 	}
 }
 
 func TestDecideBlocksStaleOrUnknownDeploymentHead(t *testing.T) {
-	policy := &canaryPolicy{
-		DispatchMode:  modeLive,
+	policy := &bridgepolicy.CanaryPolicy{
+		DispatchMode:  bridgepolicy.ModeLive,
 		CanaryPercent: 100,
-		Selectors:     []canarySelector{{Name: "ci", Repos: []string{testRepo}}},
+		Selectors:     []bridgepolicy.CanarySelector{{Name: "ci", Repos: []string{testRepo}}},
 	}
 	for _, tt := range []struct {
 		name string
-		job  webhookJob
+		job  bridgepolicy.WebhookJob
 		want string
 	}{
-		{name: "missing metadata", job: webhookJob{Repo: testRepo, DeliveryID: "d1"}, want: "head_metadata_missing"},
-		{name: "invalid metadata", job: webhookJob{Repo: testRepo, DeliveryID: "d1", HeadSHA: "main", CurrentHeadSHA: "main"}, want: "head_metadata_invalid"},
-		{name: "stale commit", job: webhookJob{Repo: testRepo, DeliveryID: "d1", HeadSHA: strings.Repeat("a", 40), CurrentHeadSHA: strings.Repeat("b", 40)}, want: "stale_commit"},
-		{name: "current head", job: webhookJob{Repo: testRepo, DeliveryID: "d1", HeadSHA: testHeadSHA, CurrentHeadSHA: testHeadSHA}, want: "live_mode"},
+		{name: "missing metadata", job: bridgepolicy.WebhookJob{Repo: testRepo, DeliveryID: "d1"}, want: "head_metadata_missing"},
+		{name: "invalid metadata", job: bridgepolicy.WebhookJob{Repo: testRepo, DeliveryID: "d1", HeadSHA: "main", CurrentHeadSHA: "main"}, want: "head_metadata_invalid"},
+		{name: "stale commit", job: bridgepolicy.WebhookJob{Repo: testRepo, DeliveryID: "d1", HeadSHA: strings.Repeat("a", 40), CurrentHeadSHA: strings.Repeat("b", 40)}, want: "stale_commit"},
+		{name: "current head", job: bridgepolicy.WebhookJob{Repo: testRepo, DeliveryID: "d1", HeadSHA: testHeadSHA, CurrentHeadSHA: testHeadSHA}, want: "live_mode"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d := policy.decide(tt.job)
+			d := policy.Decide(tt.job)
 			if d.Reason != tt.want {
 				t.Fatalf("decision = %+v, want reason %q", d, tt.want)
 			}
@@ -420,8 +445,8 @@ func TestDecideBlocksStaleOrUnknownDeploymentHead(t *testing.T) {
 		})
 	}
 
-	shadow := &canaryPolicy{DispatchMode: modeShadow, CanaryPercent: 100, Selectors: []canarySelector{{Name: "ci", Repos: []string{testRepo}}}}
-	if d := shadow.decide(webhookJob{Repo: testRepo, DeliveryID: "d1"}); !d.Selected {
+	shadow := &bridgepolicy.CanaryPolicy{DispatchMode: bridgepolicy.ModeShadow, CanaryPercent: 100, Selectors: []bridgepolicy.CanarySelector{{Name: "ci", Repos: []string{testRepo}}}}
+	if d := shadow.Decide(bridgepolicy.WebhookJob{Repo: testRepo, DeliveryID: "d1"}); !d.Selected {
 		t.Fatalf("shadow observation must not require deployment freshness metadata: %+v", d)
 	}
 }
@@ -440,7 +465,7 @@ func TestRouteCheck(t *testing.T) {
 		t.Fatalf("code=%d", code)
 	}
 	r := decodeRoute(t, out)
-	if !r.Selected || r.Reason != "canary_bucket_selected" || r.Selector != "ci" || r.Bucket != bucketFor(testRepo, inID) {
+	if !r.Selected || r.Reason != "canary_bucket_selected" || r.Selector != "ci" || r.Bucket != bridgepolicy.BucketFor(testRepo, inID) {
 		t.Fatalf("route result = %+v", r)
 	}
 
@@ -590,7 +615,7 @@ func TestDispatchDryRunSelected(t *testing.T) {
 	rec := &dispatchRecorder{status: http.StatusOK, body: `{"ok":true}`}
 	server := newDispatchServer(t, rec)
 	defer server.Close()
-	t.Setenv(envAuthToken, "sekret-token-123")
+	t.Setenv(bridgecontrol.EnvAuthToken, "sekret-token-123")
 
 	inID := deliveryWithBucket(t, 100, true)
 	code, out, _ := invoke(t, []string{
@@ -624,11 +649,11 @@ func TestDispatchDryRunSelected(t *testing.T) {
 	if got := req.Header.Get("Content-Type"); got != "application/json" {
 		t.Fatalf("Content-Type = %q", got)
 	}
-	var body dispatchBody
+	var body bridgecontrol.DispatchBody
 	if err := json.Unmarshal(req.Body, &body); err != nil {
 		t.Fatalf("request body not JSON: %v", err)
 	}
-	if body.Kind != dispatchKind || body.Repo != testRepo || body.DeliveryID != inID || body.Decision.Mode != "live" {
+	if body.Kind != bridgecontrol.DispatchKind || body.Repo != testRepo || body.DeliveryID != inID || body.Decision.Mode != "live" {
 		t.Fatalf("dispatch body = %+v", body)
 	}
 	if body.HeadSHA != testHeadSHA || body.CurrentHeadSHA != testHeadSHA {
@@ -638,7 +663,7 @@ func TestDispatchDryRunSelected(t *testing.T) {
 		t.Fatalf("dispatch body missing job identity evidence: %+v", body)
 	}
 
-	var report dispatchReport
+	var report bridgecontrol.DispatchReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatalf("report not JSON: %v\n%s", err, out)
 	}
@@ -667,7 +692,7 @@ func TestDispatchDryRunUsesStableWorkflowIdentityWithoutDeliveryID(t *testing.T)
 	if got := rec.requests[0].Header.Get("Idempotency-Key"); got != want {
 		t.Fatalf("Idempotency-Key=%q want %q", got, want)
 	}
-	var report dispatchReport
+	var report bridgecontrol.DispatchReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
@@ -677,7 +702,7 @@ func TestDispatchDryRunUsesStableWorkflowIdentityWithoutDeliveryID(t *testing.T)
 }
 
 func TestDispatchDryRunEndpointQueryMerge(t *testing.T) {
-	t.Setenv(envAuthToken, "")
+	t.Setenv(bridgecontrol.EnvAuthToken, "")
 	policy := canaryPolicyPath(t, "live", 100)
 	rec := &dispatchRecorder{status: http.StatusAccepted, body: `{}`}
 	server := newDispatchServer(t, rec)
@@ -709,8 +734,8 @@ func TestDispatchDryRunEnvEndpoint(t *testing.T) {
 	rec := &dispatchRecorder{status: http.StatusOK, body: `{}`}
 	server := newDispatchServer(t, rec)
 	defer server.Close()
-	t.Setenv(envControlEndpoint, server.URL)
-	t.Setenv(envAuthToken, "")
+	t.Setenv(bridgecontrol.EnvControlEndpoint, server.URL)
+	t.Setenv(bridgecontrol.EnvAuthToken, "")
 
 	code, _, _ := invoke(t, []string{
 		"dispatch-dryrun", "--policy", policy,
@@ -761,7 +786,7 @@ func TestDispatchDryRunGating(t *testing.T) {
 			if got := len(rec.requests) > 0; got != tt.wantReq {
 				t.Fatalf("requests sent = %v; want %v", got, tt.wantReq)
 			}
-			var report dispatchReport
+			var report bridgecontrol.DispatchReport
 			if err := json.Unmarshal([]byte(out), &report); err != nil {
 				t.Fatalf("report not JSON: %v", err)
 			}
@@ -794,7 +819,7 @@ func workflowJobAdmissionPayload(action, status, extra string) string {
 
 func TestWorkflowJobConflictingIdentityFailsClosed(t *testing.T) {
 	payload := workflowJobAdmissionPayload("queued", "", `,"run_id":999`)
-	var j webhookJob
+	var j bridgepolicy.WebhookJob
 	if err := json.Unmarshal([]byte(payload), &j); err == nil || !strings.Contains(err.Error(), "conflicting workflow_job run_id") {
 		t.Fatalf("err=%v, want conflicting run_id rejection", err)
 	}
@@ -828,7 +853,7 @@ func TestDispatchAdmissionSelectedShadowPostsCanonicalJob(t *testing.T) {
 	if got := req.Header.Get("Idempotency-Key"); got != wantKey {
 		t.Fatalf("Idempotency-Key=%q want %q", got, wantKey)
 	}
-	var body controlJobBody
+	var body bridgecontrol.ControlJobBody
 	if err := json.Unmarshal(req.Body, &body); err != nil {
 		t.Fatalf("canonical job body not JSON: %v", err)
 	}
@@ -850,7 +875,7 @@ func TestDispatchAdmissionSelectedShadowPostsCanonicalJob(t *testing.T) {
 			t.Fatalf("bridge must not own envelope field %s: %v", serverOwned, envelope)
 		}
 	}
-	var report admissionReport
+	var report bridgecontrol.AdmissionReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatalf("report not JSON: %v", err)
 	}
@@ -874,7 +899,7 @@ func TestDispatchAdmissionInvalidSuccessResponseFailsClosed(t *testing.T) {
 			if len(rec.requests) != 1 {
 				t.Fatalf("requests=%d, want 1", len(rec.requests))
 			}
-			var report admissionReport
+			var report bridgecontrol.AdmissionReport
 			if err := json.Unmarshal([]byte(out), &report); err != nil {
 				t.Fatal(err)
 			}
@@ -889,14 +914,14 @@ func TestDispatchAdmissionTruncatedSuccessIsUnverified(t *testing.T) {
 	policy := admissionPolicyPath(t, "shadow", "jit_ephemeral")
 	payload := writeFile(t, "payload.json", workflowJobAdmissionPayload("queued", "", ""))
 	prefix := `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`
-	rec := &dispatchRecorder{status: http.StatusCreated, body: prefix + strings.Repeat(" ", maxResponseBodyBytes)}
+	rec := &dispatchRecorder{status: http.StatusCreated, body: prefix + strings.Repeat(" ", bridgecontrol.MaxResponseBodyBytes)}
 	server := newDispatchServer(t, rec)
 	defer server.Close()
 	code, out, _ := invoke(t, []string{"dispatch-admission", "--policy", policy, "--endpoint", server.URL, "--payload", payload}, nil)
 	if code != 1 {
 		t.Fatalf("code=%d want 1 out=%q", code, out)
 	}
-	var report admissionReport
+	var report bridgecontrol.AdmissionReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
@@ -917,7 +942,7 @@ func TestDispatchAdmissionServerRejectionIsFailClosed(t *testing.T) {
 	}))
 	defer server.Close()
 
-	policy := admissionPolicyPath(t, string(modeShadow), "jit_ephemeral")
+	policy := admissionPolicyPath(t, string(bridgepolicy.ModeShadow), "jit_ephemeral")
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"dispatch-admission", "--policy", policy, "--endpoint", server.URL, "--payload", "-"}, strings.NewReader(workflowJobAdmissionPayload("queued", "", "")), &stdout, &stderr)
 	if code == 0 {
@@ -926,7 +951,7 @@ func TestDispatchAdmissionServerRejectionIsFailClosed(t *testing.T) {
 	if !sawPOST.Load() {
 		t.Fatal("expected canonical admission POST")
 	}
-	var report admissionReport
+	var report bridgecontrol.AdmissionReport
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
 		t.Fatalf("report json: %v (%q)", err, stdout.String())
 	}
@@ -961,7 +986,7 @@ func TestDispatchAdmissionTransportFailureDoesNotClaimPost(t *testing.T) {
 	if code == 0 {
 		t.Fatalf("code=0 stdout=%q", out)
 	}
-	var report admissionReport
+	var report bridgecontrol.AdmissionReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatalf("report json: %v (%q)", err, out)
 	}
@@ -1019,7 +1044,7 @@ func TestDispatchAdmissionSkipsNonQueuedLifecycle(t *testing.T) {
 	if len(rec.requests) != 0 {
 		t.Fatal("non-queued lifecycle must not post admission")
 	}
-	var report admissionReport
+	var report bridgecontrol.AdmissionReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
@@ -1055,7 +1080,7 @@ func TestDispatchAdmissionFailClosedInput(t *testing.T) {
 			if len(rec.requests) != 0 {
 				t.Fatal("invalid input must not post admission")
 			}
-			var report admissionReport
+			var report bridgecontrol.AdmissionReport
 			if err := json.Unmarshal([]byte(out), &report); err != nil {
 				t.Fatal(err)
 			}
@@ -1089,7 +1114,7 @@ func TestDispatchAdmissionMappingAndShadowSafety(t *testing.T) {
 			if len(rec.requests) != 0 {
 				t.Fatal("unsafe/unmapped admission must not post")
 			}
-			var report admissionReport
+			var report bridgecontrol.AdmissionReport
 			if err := json.Unmarshal([]byte(out), &report); err != nil {
 				t.Fatal(err)
 			}
@@ -1117,7 +1142,7 @@ func TestDispatchAdmissionControlPolicyMismatchBlocksPost(t *testing.T) {
 	if rec.policyRequests != 1 {
 		t.Fatalf("policy requests=%d, want exact preflight read", rec.policyRequests)
 	}
-	var report admissionReport
+	var report bridgecontrol.AdmissionReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
@@ -1140,7 +1165,7 @@ func TestDispatchAdmissionCustomProxyWithoutCanonicalPathFailsClosed(t *testing.
 	if len(rec.requests) != 0 || rec.policyRequests != 0 {
 		t.Fatalf("unverifiable proxy received traffic: posts=%+v policyReads=%d", rec.requests, rec.policyRequests)
 	}
-	var report admissionReport
+	var report bridgecontrol.AdmissionReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
@@ -1150,10 +1175,10 @@ func TestDispatchAdmissionCustomProxyWithoutCanonicalPathFailsClosed(t *testing.
 }
 
 func TestAdmissionEndpointRejectsConflictingExpectedDispatchMode(t *testing.T) {
-	if _, err := admissionEndpointWithExpectedDispatchMode("http://control.example/v1/control/jobs?expected_dispatch_mode=live", modeShadow); err == nil || !strings.Contains(err.Error(), "conflicts") {
+	if _, err := bridgecontrol.AdmissionEndpointWithExpectedDispatchMode("http://control.example/v1/control/jobs?expected_dispatch_mode=live", bridgepolicy.ModeShadow); err == nil || !strings.Contains(err.Error(), "conflicts") {
 		t.Fatalf("err=%v, want conflicting expected_dispatch_mode rejection", err)
 	}
-	got, err := admissionEndpointWithExpectedDispatchMode("http://control.example/v1/control/jobs?existing=1", modeShadow)
+	got, err := bridgecontrol.AdmissionEndpointWithExpectedDispatchMode("http://control.example/v1/control/jobs?existing=1", bridgepolicy.ModeShadow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1164,7 +1189,7 @@ func TestAdmissionEndpointRejectsConflictingExpectedDispatchMode(t *testing.T) {
 
 func TestPostControlJSONDoesNotFollowRedirectWithToken(t *testing.T) {
 	token := "redirect-secret-token"
-	t.Setenv(envAuthToken, token)
+	t.Setenv(bridgecontrol.EnvAuthToken, token)
 	var redirectedHits atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		redirectedHits.Add(1)
@@ -1180,12 +1205,12 @@ func TestPostControlJSONDoesNotFollowRedirectWithToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	resp, err := postControlJSON(context.Background(), "test-redirect", server.URL, map[string]string{"probe": "true"}, "idem-redirect", testControlClient(t, time.Second), io.Discard)
+	resp, err := bridgecontrol.PostControlJSON(context.Background(), "test-redirect", server.URL, map[string]string{"probe": "true"}, "idem-redirect", mustControlClient(t, time.Second), io.Discard)
 	if err != nil {
 		t.Fatalf("redirect response should surface as response, not transport error: %v", err)
 	}
-	if resp.status != http.StatusTemporaryRedirect {
-		t.Fatalf("status=%d, want unfollowed 307", resp.status)
+	if resp.Status != http.StatusTemporaryRedirect {
+		t.Fatalf("status=%d, want unfollowed 307", resp.Status)
 	}
 	if redirectedHits.Load() != 0 {
 		t.Fatalf("redirect target received %d requests", redirectedHits.Load())
@@ -1211,7 +1236,7 @@ func TestAdmissionPolicyValidation(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeFile(t, "policy.json", policyWithVersion(tt.version, "shadow", 100, tt.selectors))
-			_, err := loadCanaryPolicy(path)
+			_, err := bridgepolicy.LoadCanaryPolicy(path)
 			if tt.want == "" {
 				if err != nil {
 					t.Fatalf("valid policy rejected: %v", err)
@@ -1226,7 +1251,7 @@ func TestAdmissionPolicyValidation(t *testing.T) {
 }
 
 func TestWorkflowJobStableIdentityNormalization(t *testing.T) {
-	var j webhookJob
+	var j bridgepolicy.WebhookJob
 	payload := workflowJobAdmissionPayload("queued", "", `,"delivery_id":"redelivery-1"`)
 	if err := json.Unmarshal([]byte(payload), &j); err != nil {
 		t.Fatal(err)
@@ -1235,12 +1260,12 @@ func TestWorkflowJobStableIdentityNormalization(t *testing.T) {
 		t.Fatalf("normalized identity=%+v", j)
 	}
 	j.DeliveryID = "first-delivery"
-	first := rolloutIdentity(j)
+	first := bridgepolicy.RolloutIdentity(j)
 	j.DeliveryID = "redelivered"
-	if rolloutIdentity(j) != first {
-		t.Fatalf("redelivery changed rollout identity: %q vs %q", first, rolloutIdentity(j))
+	if bridgepolicy.RolloutIdentity(j) != first {
+		t.Fatalf("redelivery changed rollout identity: %q vs %q", first, bridgepolicy.RolloutIdentity(j))
 	}
-	if got := admissionIdempotencyKey(j); got != "github-workflow-job:org/repo:123:456:2" {
+	if got := bridgecontrol.AdmissionIdempotencyKey(j); got != "github-workflow-job:org/repo:123:456:2" {
 		t.Fatalf("idempotency key=%q", got)
 	}
 }
@@ -1280,7 +1305,7 @@ func TestDispatchRollbackToShadowWithinFailoverBudget(t *testing.T) {
 	if len(rec.requests) != 1 {
 		t.Fatalf("rollback sent %d additional requests", len(rec.requests)-1)
 	}
-	var report dispatchReport
+	var report bridgecontrol.DispatchReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatalf("rollback report not JSON: %v", err)
 	}
@@ -1306,7 +1331,7 @@ func TestDispatchDryRunUnmatched(t *testing.T) {
 	if len(rec.requests) != 0 {
 		t.Fatal("unmatched delivery must not dispatch")
 	}
-	var report dispatchReport
+	var report bridgecontrol.DispatchReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
@@ -1321,7 +1346,7 @@ func TestDispatchDryRunHTTPError(t *testing.T) {
 	rec := &dispatchRecorder{status: http.StatusInternalServerError, body: `{"error":"upstream echoed ` + token + `"}`}
 	server := newDispatchServer(t, rec)
 	defer server.Close()
-	t.Setenv(envAuthToken, token)
+	t.Setenv(bridgecontrol.EnvAuthToken, token)
 
 	code, out, errb := invoke(t, []string{
 		"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
@@ -1334,7 +1359,7 @@ func TestDispatchDryRunHTTPError(t *testing.T) {
 	if strings.Contains(out, token) || strings.Contains(errb, token) {
 		t.Fatalf("token leaked: stdout=%q stderr=%q", out, errb)
 	}
-	var report dispatchReport
+	var report bridgecontrol.DispatchReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatalf("report not JSON: %v", err)
 	}
@@ -1345,7 +1370,7 @@ func TestDispatchDryRunHTTPError(t *testing.T) {
 
 func TestDispatchDryRunTruncatedResponse(t *testing.T) {
 	policy := canaryPolicyPath(t, "live", 100)
-	big := strings.Repeat("x", maxResponseBodyBytes+100)
+	big := strings.Repeat("x", bridgecontrol.MaxResponseBodyBytes+100)
 	rec := &dispatchRecorder{status: http.StatusOK, body: big}
 	server := newDispatchServer(t, rec)
 	defer server.Close()
@@ -1358,11 +1383,11 @@ func TestDispatchDryRunTruncatedResponse(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code=%d", code)
 	}
-	var report dispatchReport
+	var report bridgecontrol.DispatchReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
-	if !report.ResponseTruncated || len(report.ResponseBody) != maxResponseBodyBytes {
+	if !report.ResponseTruncated || len(report.ResponseBody) != bridgecontrol.MaxResponseBodyBytes {
 		t.Fatalf("truncation flags wrong: truncated=%v len=%d", report.ResponseTruncated, len(report.ResponseBody))
 	}
 }
@@ -1370,7 +1395,7 @@ func TestDispatchDryRunTruncatedResponse(t *testing.T) {
 func TestDispatchDryRunTransportError(t *testing.T) {
 	policy := canaryPolicyPath(t, "live", 100)
 	token := "leak-check-token"
-	t.Setenv(envAuthToken, token)
+	t.Setenv(bridgecontrol.EnvAuthToken, token)
 
 	// Port 1 is reserved and refuses connections.
 	code, _, errb := invoke(t, []string{
@@ -1387,8 +1412,8 @@ func TestDispatchDryRunTransportError(t *testing.T) {
 }
 
 func TestDispatchDryRunBadInputs(t *testing.T) {
-	t.Setenv(envControlEndpoint, "")
-	t.Setenv(envAuthToken, "")
+	t.Setenv(bridgecontrol.EnvControlEndpoint, "")
+	t.Setenv(bridgecontrol.EnvAuthToken, "")
 	policy := canaryPolicyPath(t, "live", 100)
 	for _, tt := range []struct {
 		name string
@@ -1413,19 +1438,19 @@ func TestDispatchDryRunBadInputs(t *testing.T) {
 }
 
 func TestDispatchSkipReason(t *testing.T) {
-	if got := dispatchSkipReason(routeDecision{Reason: "canary_bucket_skipped"}, modeCanary); got != "canary_bucket_skipped" {
+	if got := bridgecontrol.DispatchSkipReason(bridgepolicy.RouteDecision{Reason: "canary_bucket_skipped"}, bridgepolicy.ModeCanary); got != "canary_bucket_skipped" {
 		t.Fatalf("got %q", got)
 	}
-	if got := dispatchSkipReason(routeDecision{Selected: true, Reason: "shadow_observe_selected"}, modeShadow); got != "shadow_mode" {
+	if got := bridgecontrol.DispatchSkipReason(bridgepolicy.RouteDecision{Selected: true, Reason: "shadow_observe_selected"}, bridgepolicy.ModeShadow); got != "shadow_mode" {
 		t.Fatalf("got %q", got)
 	}
 }
 
 func TestRedact(t *testing.T) {
-	if redact("a b c", "") != "a b c" {
+	if bridgecontrol.Redact("a b c", "") != "a b c" {
 		t.Fatal("empty token must not alter text")
 	}
-	if got := redact("token=abc123 end", "abc123"); got != "token=[redacted] end" {
+	if got := bridgecontrol.Redact("token=abc123 end", "abc123"); got != "token=[redacted] end" {
 		t.Fatalf("got %q", got)
 	}
 	for _, tt := range []struct {
@@ -1440,21 +1465,21 @@ func TestRedact(t *testing.T) {
 		{"userinfo without password", "http://user@host/x", "http://[redacted]@host/x"},
 		{"empty token still scrubs", "https://u:p@host", "https://[redacted]@host"},
 	} {
-		if got := redact(tt.in, ""); got != tt.want {
+		if got := bridgecontrol.Redact(tt.in, ""); got != tt.want {
 			t.Errorf("%s: got %q want %q", tt.name, got, tt.want)
 		}
-		if got := redactUserInfo(tt.in); got != tt.want {
+		if got := bridgecontrol.RedactUserInfo(tt.in); got != tt.want {
 			t.Errorf("%s (redactUserInfo): got %q want %q", tt.name, got, tt.want)
 		}
 	}
 }
 
 func TestSplitLabels(t *testing.T) {
-	got := splitLabels(" ci, build ,,test ")
+	got := bridgepolicy.SplitLabels(" ci, build ,,test ")
 	if len(got) != 3 || got[0] != "ci" || got[1] != "build" || got[2] != "test" {
 		t.Fatalf("got %v", got)
 	}
-	if splitLabels("") != nil {
+	if bridgepolicy.SplitLabels("") != nil {
 		t.Fatal("empty input should yield nil")
 	}
 }
@@ -1468,14 +1493,14 @@ func TestDispatchURL(t *testing.T) {
 		{"http://h:1/jobs?a=1", "http://h:1/jobs?a=1&dry_run=true"},
 		{"https://h:1/jobs?dry_run=false", "https://h:1/jobs?dry_run=true"},
 	} {
-		got, err := controlEndpointURL(tt.in, true)
+		got, err := bridgecontrol.ControlEndpointURL(tt.in, true)
 		if err != nil || got != tt.want {
-			t.Fatalf("controlEndpointURL(%q, true) = %q, %v; want %q", tt.in, got, err, tt.want)
+			t.Fatalf("ControlEndpointURL(%q, true) = %q, %v; want %q", tt.in, got, err, tt.want)
 		}
 	}
 	for _, bad := range []string{"", "ftp://x", "http://", "://nope", "not a url"} {
-		if _, err := controlEndpointURL(bad, true); err == nil {
-			t.Fatalf("controlEndpointURL(%q, true) unexpectedly succeeded", bad)
+		if _, err := bridgecontrol.ControlEndpointURL(bad, true); err == nil {
+			t.Fatalf("ControlEndpointURL(%q, true) unexpectedly succeeded", bad)
 		}
 	}
 }
@@ -1484,17 +1509,17 @@ func TestWebhookJobUnmarshal(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		json string
-		want webhookJob
+		want bridgepolicy.WebhookJob
 	}{
-		{"canonical", `{"repo":"a/b","labels":["x","y"],"delivery_id":"d","workflow":"CI","job":"test-build"}`, webhookJob{Repo: "a/b", Labels: []string{"x", "y"}, DeliveryID: "d", Workflow: "CI", JobName: "test-build"}},
-		{"github shape", `{"repository":{"full_name":"a/b"},"deliveryId":"d2","workflow_job":{"workflow_name":"ChefStatus CI","name":"migration-postgres-18","labels":["x"]}}`, webhookJob{Repo: "a/b", Labels: []string{"x"}, DeliveryID: "d2", Workflow: "ChefStatus CI", JobName: "migration-postgres-18"}},
-		{"repo object", `{"repo":{"full_name":"a/b"},"delivery_id":"d3"}`, webhookJob{Repo: "a/b", DeliveryID: "d3"}},
-		{"labels string", `{"repo":"a/b","labels":"solo","delivery_id":"d4"}`, webhookJob{Repo: "a/b", Labels: []string{"solo"}, DeliveryID: "d4"}},
-		{"labels null", `{"repo":"a/b","labels":null,"delivery_id":"d5"}`, webhookJob{Repo: "a/b", DeliveryID: "d5"}},
-		{"empty", `{}`, webhookJob{}},
+		{"canonical", `{"repo":"a/b","labels":["x","y"],"delivery_id":"d","workflow":"CI","job":"test-build"}`, bridgepolicy.WebhookJob{Repo: "a/b", Labels: []string{"x", "y"}, DeliveryID: "d", Workflow: "CI", JobName: "test-build"}},
+		{"github shape", `{"repository":{"full_name":"a/b"},"deliveryId":"d2","workflow_job":{"workflow_name":"ChefStatus CI","name":"migration-postgres-18","labels":["x"]}}`, bridgepolicy.WebhookJob{Repo: "a/b", Labels: []string{"x"}, DeliveryID: "d2", Workflow: "ChefStatus CI", JobName: "migration-postgres-18"}},
+		{"repo object", `{"repo":{"full_name":"a/b"},"delivery_id":"d3"}`, bridgepolicy.WebhookJob{Repo: "a/b", DeliveryID: "d3"}},
+		{"labels string", `{"repo":"a/b","labels":"solo","delivery_id":"d4"}`, bridgepolicy.WebhookJob{Repo: "a/b", Labels: []string{"solo"}, DeliveryID: "d4"}},
+		{"labels null", `{"repo":"a/b","labels":null,"delivery_id":"d5"}`, bridgepolicy.WebhookJob{Repo: "a/b", DeliveryID: "d5"}},
+		{"empty", `{}`, bridgepolicy.WebhookJob{}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var j webhookJob
+			var j bridgepolicy.WebhookJob
 			if err := json.Unmarshal([]byte(tt.json), &j); err != nil {
 				t.Fatal(err)
 			}
