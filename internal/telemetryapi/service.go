@@ -66,6 +66,7 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 var (
 	ErrNotFound       = errors.New("telemetryapi: not found")
 	ErrBadRequest     = errors.New("telemetryapi: bad request")
+	ErrBadGateway     = errors.New("telemetryapi: bad gateway")
 	ErrNotImplemented = errors.New("telemetryapi: backing service unavailable")
 	ErrCursorExpired  = errors.New("telemetryapi: cursor expired")
 )

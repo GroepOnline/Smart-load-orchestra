@@ -915,7 +915,7 @@ func TestWorkerRunBoundsHungDeliveryByDrainBudget(t *testing.T) {
 	cfg.RetryInitialBackoff = 2 * time.Millisecond
 	cfg.RetryMaxBackoff = 5 * time.Millisecond
 	cfg.RetryMaxRetryAfter = 5 * time.Millisecond
-	cfg.WorkerShutdownTimeout = 40 * time.Millisecond
+	cfg.WorkerShutdownTimeout = 50 * time.Millisecond
 	w, err := NewWorker(cfg, Dependencies{
 		Slots:        slots,
 		Outbox:       outbox,
