@@ -36,29 +36,6 @@ func scheduleFlagTakesValue(flag string) bool {
 	}
 }
 
-func extractScheduleAction(args []string) (string, []string, bool) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return "", nil, false
-		}
-		if strings.HasPrefix(arg, "-") {
-			if !strings.Contains(arg, "=") && scheduleFlagTakesValue(arg) && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		if isScheduleSubcommand(arg) {
-			remaining := make([]string, 0, len(args)-1)
-			remaining = append(remaining, args[:i]...)
-			remaining = append(remaining, args[i+1:]...)
-			return arg, remaining, true
-		}
-		return "", nil, false
-	}
-	return "", nil, false
-}
-
 func scheduleUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli schedule <scheduleId> [--endpoint <url>]
@@ -78,7 +55,7 @@ func scheduleCmd(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		scheduleUsage(stderr)
 		return fmt.Errorf("schedule requires a subcommand or schedule id")
 	}
-	if action, remaining, ok := extractScheduleAction(args); ok {
+	if action, remaining, ok := extractCommandAction(args, scheduleFlagTakesValue, isScheduleSubcommand); ok {
 		switch action {
 		case "list":
 			return scheduleListCmd(ctx, remaining, stdout, stderr)
