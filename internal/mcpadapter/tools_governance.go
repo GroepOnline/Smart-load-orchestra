@@ -1,0 +1,142 @@
+package mcpadapter
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+)
+
+func governanceTools() []ToolDef {
+	return []ToolDef{
+		{
+			Name:        "whoami",
+			Description: "Inspect the authenticated control-plane identity and granted scopes.",
+			Scope:       ScopeRead,
+			InputSchema: objectSchema(nil),
+			Handler: func(ctx context.Context, do RequestFunc, _ map[string]any) (any, error) {
+				return dispatchJSON(ctx, do, APIRequest{
+					Plane:  PlaneControl,
+					Method: http.MethodGet,
+					Path:   "/v1/control/whoami",
+				})
+			},
+		},
+		listTool("list_approvals", "List control-plane approval gates with optional status filter.", PlaneControl, "/v1/control/approvals", []string{"status"}),
+		getByIDTool("get_approval", "Get a single approval gate by ID, including its ETag.", PlaneControl, "/v1/control/approvals/", "approval_id"),
+		{
+			Name:        "create_approval",
+			Description: "Create an approval request for a guarded action (systems:delete, budgets:increase, deploy:prod, dlq:replay).",
+			Scope:       ScopeWrite,
+			InputSchema: objectSchema(map[string]any{
+				"action":          map[string]any{"type": "string", "description": "Approval action name (e.g. systems:delete, dlq:replay)."},
+				"resource_id":     map[string]any{"type": "string", "description": "Target resource identifier."},
+				"idempotency_key": map[string]any{"type": "string", "description": "Optional Idempotency-Key header."},
+				"dry_run":         map[string]any{"type": "boolean", "description": "Validate without persisting."},
+			}, "action", "resource_id"),
+			Handler: handleCreateApproval,
+		},
+		approvalDecisionTool("approve_approval", "Approve a pending approval gate (requires control:approve and If-Match ETag).", "approve"),
+		approvalDecisionTool("reject_approval", "Reject a pending approval gate (requires control:approve and If-Match ETag).", "reject"),
+		listTool("list_budgets", "List control-plane budgets.", PlaneControl, "/v1/control/budgets", nil),
+		getByIDTool("get_budget", "Get a single budget by ID.", PlaneControl, "/v1/control/budgets/", "budget_id"),
+		listTool("list_quotas", "List tenant quotas.", PlaneControl, "/v1/control/quotas", nil),
+		getByIDTool("get_quota", "Get a single tenant quota by ID.", PlaneControl, "/v1/control/quotas/", "quota_id"),
+		listTool("list_webhooks", "List outbound webhook destinations.", PlaneControl, "/v1/control/webhooks/out", nil),
+		getByIDTool("get_webhook", "Get a single outbound webhook destination by ID.", PlaneControl, "/v1/control/webhooks/out/", "webhook_id"),
+		{
+			Name:        "test_webhook",
+			Description: "Send a signed webhook.ping test delivery to an outbound webhook destination.",
+			Scope:       ScopeWrite,
+			InputSchema: objectSchema(map[string]any{
+				"webhook_id":      map[string]any{"type": "string", "description": "Webhook destination identifier."},
+				"idempotency_key": map[string]any{"type": "string", "description": "Optional Idempotency-Key header."},
+			}, "webhook_id"),
+			Handler: handleTestWebhook,
+		},
+	}
+}
+
+func handleCreateApproval(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
+	action, err := reqStringArg(args, "action")
+	if err != nil {
+		return nil, err
+	}
+	resourceID, err := reqStringArg(args, "resource_id")
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(map[string]any{
+		"action":      action,
+		"resource_id": resourceID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	hdr, err := buildMutationHeaders(args)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if err := addDryRunQuery(query, args); err != nil {
+		return nil, err
+	}
+	return dispatchJSON(ctx, do, APIRequest{
+		Plane:   PlaneControl,
+		Method:  http.MethodPost,
+		Path:    buildPathWithQuery("/v1/control/approvals", query),
+		Body:    raw,
+		Headers: hdr,
+	})
+}
+
+func approvalDecisionTool(name, desc, decision string) ToolDef {
+	return ToolDef{
+		Name:        name,
+		Description: desc,
+		Scope:       ScopeApprove,
+		InputSchema: objectSchema(map[string]any{
+			"approval_id":     map[string]any{"type": "string", "description": "Approval gate identifier."},
+			"if_match":        map[string]any{"type": "string", "description": "Strong ETag precondition (e.g. \"rev-1\")."},
+			"idempotency_key": map[string]any{"type": "string", "description": "Optional Idempotency-Key header."},
+			"dry_run":         map[string]any{"type": "boolean", "description": "Validate without mutating."},
+		}, "approval_id", "if_match"),
+		Handler: func(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
+			id, err := reqIDArg(args, "approval_id")
+			if err != nil {
+				return nil, err
+			}
+			hdr, err := buildMutationHeaders(args)
+			if err != nil {
+				return nil, err
+			}
+			query := url.Values{}
+			if err := addDryRunQuery(query, args); err != nil {
+				return nil, err
+			}
+			return dispatchJSON(ctx, do, APIRequest{
+				Plane:   PlaneControl,
+				Method:  http.MethodPost,
+				Path:    buildPathWithQuery("/v1/control/approvals/"+id+"/"+decision, query),
+				Headers: hdr,
+			})
+		},
+	}
+}
+
+func handleTestWebhook(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
+	id, err := reqIDArg(args, "webhook_id")
+	if err != nil {
+		return nil, err
+	}
+	hdr, err := buildMutationHeaders(args)
+	if err != nil {
+		return nil, err
+	}
+	return dispatchJSON(ctx, do, APIRequest{
+		Plane:   PlaneControl,
+		Method:  http.MethodPost,
+		Path:    "/v1/control/webhooks/out/" + id + "/test",
+		Headers: hdr,
+	})
+}

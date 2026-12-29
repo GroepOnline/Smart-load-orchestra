@@ -75,6 +75,10 @@ func closeQuietly(c io.Closer) {
 
 func applyControlPlaneRuntime(handlers *planeHandlers, runtime *controlPlaneRuntime) {
 	handlers.control = runtime.handler
+	handlers.controlScoped = runtime.scopedHandler
+	handlers.controlMCPAuth = runtime.mcpAuthenticator
+	handlers.controlScopes = runtime.scopes
+	handlers.controlAudience = runtime.audience
 	handlers.controlService = runtime.service
 	handlers.controlMaintenanceInterval = runtime.maintenanceInterval
 	handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
