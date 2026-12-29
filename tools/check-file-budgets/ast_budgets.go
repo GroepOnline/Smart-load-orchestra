@@ -181,10 +181,14 @@ func scanTypeSpecs(fset *token.FileSet, specs []ast.Spec, rel string, ensure fun
 			continue
 		}
 		m := ensure(ts.Name.Name)
-		m.File = rel
-		m.Line = fset.Position(ts.Pos()).Line
+		fields, syncPrimitives := countStructFieldsAndSync(st)
+		if !m.IsStruct || fields > m.Fields || (fields == m.Fields && syncPrimitives > m.SyncPrimitives) {
+			m.File = rel
+			m.Line = fset.Position(ts.Pos()).Line
+		}
 		m.IsStruct = true
-		m.Fields, m.SyncPrimitives = countStructFieldsAndSync(st)
+		m.Fields = max(m.Fields, fields)
+		m.SyncPrimitives = max(m.SyncPrimitives, syncPrimitives)
 	}
 }
 

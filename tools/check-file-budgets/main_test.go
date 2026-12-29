@@ -404,3 +404,78 @@ func (o *Overloaded) M() {}
 		t.Fatalf("expected struct-sync violation, got %q", out.String())
 	}
 }
+
+func TestScanGoASTDuplicateBuildTaggedStructPreservesMax(t *testing.T) {
+	dir := t.TempDir()
+
+	// File scanned first (alphabetically) has 26 fields and 3 sync primitives.
+	linuxSrc := `//go:build linux
+
+package platform
+
+import (
+	"sync"
+	"sync/atomic"
+)
+
+type Handle struct {
+	mu1 sync.Mutex
+	mu2 sync.RWMutex
+	cnt atomic.Uint64
+	f01, f02, f03, f04, f05 int
+	f06, f07, f08, f09, f10 int
+	f11, f12, f13, f14, f15 int
+	f16, f17, f18, f19, f20 int
+	f21, f22, f23 int
+}
+`
+	// File scanned second (alphabetically) declares the same struct with 1 field and 0 sync primitives.
+	otherSrc := `//go:build !linux
+
+package platform
+
+type Handle struct {
+	stub int
+}
+`
+	linuxRel := "internal/platform/handle_linux.go"
+	otherRel := "internal/platform/handle_other.go"
+	for rel, content := range map[string]string{linuxRel: linuxSrc, otherRel: otherSrc} {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	scanned, err := scanGoAST(dir, []string{linuxRel, otherRel})
+	if err != nil {
+		t.Fatalf("scanGoAST: %v", err)
+	}
+	if len(scanned.Structs) != 1 {
+		t.Fatalf("len(Structs) = %d, want 1", len(scanned.Structs))
+	}
+	got := scanned.Structs[0]
+	if got.Fields != 26 || got.SyncPrimitives != 3 || got.File != linuxRel || got.Line != 10 {
+		t.Fatalf("got struct metric %+v; want Fields=26 SyncPrimitives=3 File=%q Line=10", got, linuxRel)
+	}
+
+	v := validateASTBudgets(scanned, baselineFile{
+		DefaultMaxLines: 500,
+		MaxFuncLines:    100,
+		MaxStructFields: 25,
+		MaxStructSync:   2,
+		MaxTypeMethods:  30,
+	})
+	joined := strings.Join(v, "\n")
+	for _, want := range []string{
+		"struct-fields internal/platform:Handle (internal/platform/handle_linux.go:10): 26 fields",
+		"struct-sync internal/platform:Handle (internal/platform/handle_linux.go:10): 3 sync primitives",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q in violations:\n%s", want, joined)
+		}
+	}
+}
