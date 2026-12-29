@@ -357,7 +357,7 @@ func TestJobDependenciesImmediateDispatchAndIdempotentRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create blocker: %v", err)
 	}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		j, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: fmt.Sprintf("k-hist-%d", i), TenantID: "t1"},
 			makeDepJob(poolID, sourceID, profileID, "t1", fmt.Sprintf("hist-%d", i), []domain.JobDependency{{JobID: blocker.ID}}))
 		if err != nil {

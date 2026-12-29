@@ -30,7 +30,7 @@ func TestDeliverFanOutBoundsGoroutinesUnder1024Destinations(t *testing.T) {
 	destinations := make([]domain.WebhookDestination, 0, totalDestinations)
 	for i := range totalDestinations {
 		destinations = append(destinations, domain.WebhookDestination{
-			Envelope:   domain.Envelope{ID: fmt.Sprintf("sub_%04d", i), SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: fmt.Sprintf("sub_%04d", i), SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Endpoint:   fmt.Sprintf("https://dest-%04d.example/hook", i),
 			SecretRefs: []string{"sec_01"},
 			EventTypes: []string{"job.fanout"},
@@ -154,13 +154,13 @@ func TestDeliverFanOutSkipsSaturatedDestinationAndAdmitsHealthySibling(t *testin
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{
 			{
-				Envelope:   domain.Envelope{ID: "sub_saturated", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_saturated", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://saturated.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.hold", "job.mixed"},
 			},
 			{
-				Envelope:   domain.Envelope{ID: "sub_healthy", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_healthy", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://healthy.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.mixed"},
@@ -305,13 +305,13 @@ func TestDeliverFanOutXAckOnlyOnCompleteFanOutOrDurableDLQ(t *testing.T) {
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{
 			{
-				Envelope:   domain.Envelope{ID: "sub_ok", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_ok", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://ok.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.dlq"},
 			},
 			{
-				Envelope:   domain.Envelope{ID: "sub_dlq", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_dlq", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://dlq.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.dlq"},

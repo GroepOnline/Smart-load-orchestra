@@ -141,10 +141,7 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 			w.emitLocked()
 			continue
 		}
-		take := len(p)
-		if take > room {
-			take = room
-		}
+		take := min(len(p), room)
 		w.pending = append(w.pending, p[:take]...)
 		p = p[take:]
 		if len(w.pending) == limit {

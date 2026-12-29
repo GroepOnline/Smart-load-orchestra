@@ -43,7 +43,7 @@ var goldenDigests = [10]string{
 func TestSimulatorDeterminism(t *testing.T) {
 	policy := ilbsim.DefaultPolicy()
 	t.Run("golden", func(t *testing.T) {
-		for seed := byte(0); seed < ilbsim.SeedCount; seed++ {
+		for seed := range byte(ilbsim.SeedCount) {
 			first, err := ilbsim.RunSeed(seed, policy)
 			if err != nil {
 				t.Fatalf("seed %d first run failed: %v", seed, err)
@@ -65,7 +65,7 @@ func TestSimulatorDeterminism(t *testing.T) {
 
 func TestSimulatorLearningAndSafety(t *testing.T) {
 	policy := ilbsim.DefaultPolicy()
-	for seed := byte(0); seed < ilbsim.SeedCount; seed++ {
+	for seed := range byte(ilbsim.SeedCount) {
 		t.Run(fmt.Sprintf("seed_%d", seed), func(t *testing.T) {
 			res, err := ilbsim.RunSeed(seed, policy)
 			if err != nil {

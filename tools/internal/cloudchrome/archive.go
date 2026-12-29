@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -409,10 +410,5 @@ func splitTarParts(name string) []string {
 }
 
 func containsDotDot(parts []string) bool {
-	for _, p := range parts {
-		if p == ".." {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(parts, "..")
 }

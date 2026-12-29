@@ -105,7 +105,7 @@ func (c *artifactCollector) addRegularFile(rootResolved, relOS, relSlash, fullPa
 
 func verifyNoSymlinkEscape(rootResolved, relSlash, fullPath string) error {
 	cur := rootResolved
-	for _, seg := range strings.Split(relSlash, "/") {
+	for seg := range strings.SplitSeq(relSlash, "/") {
 		cur = filepath.Join(cur, seg)
 		linfo, err := os.Lstat(cur)
 		if err != nil {
@@ -209,7 +209,7 @@ func validateDeclarativePattern(pattern string) error {
 			return fmt.Errorf("artifact path contains control character 0x%02x", ch)
 		}
 	}
-	for _, seg := range strings.Split(pattern, "/") {
+	for seg := range strings.SplitSeq(pattern, "/") {
 		if seg == "" || seg == "." || seg == ".." {
 			return fmt.Errorf("artifact path contains forbidden segment %q", seg)
 		}
@@ -248,7 +248,7 @@ func matchGlobSegments(patSegs, pathSegs []string) bool {
 				next[j] = matched
 			}
 		} else {
-			for j := 0; j < n; j++ {
+			for j := range n {
 				if !dp[j] {
 					continue
 				}

@@ -52,7 +52,7 @@ func seedFilterTestJob(t *testing.T, h *testControlHarness, tenant, poolID, srcI
 	if state != domain.JobQueued {
 		created.State = state
 		updated, _, err := h.svc.PutJob(ctx, created.ID, MutateOptions{
-			Precondition: Precondition{IfMatch: ptrStr(formatRevETag(rev))},
+			Precondition: Precondition{IfMatch: new(formatRevETag(rev))},
 			TenantID:     tenant,
 		}, created)
 		if err != nil {

@@ -113,8 +113,7 @@ func TestAttemptFSMTransitions(t *testing.T) {
 			}
 			a := &Attempt{State: s, HandoffMode: HandoffJITEphemeral, LeaseExpiresAtMs: 100}
 			err := a.Apply(e, 0)
-			var te *TransitionError
-			if !errors.As(err, &te) {
+			if _, ok := errors.AsType[*TransitionError](err); !ok {
 				t.Fatalf("%s --%s: want TransitionError, got %v", s, e, err)
 			}
 		}

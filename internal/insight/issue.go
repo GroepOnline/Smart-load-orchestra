@@ -121,16 +121,16 @@ func ParseFingerprint(body string) string {
 		return value
 	}
 	const titlePrefix = "[auto-insight "
-	start := strings.Index(body, titlePrefix)
-	if start < 0 {
+	_, after, ok := strings.Cut(body, titlePrefix)
+	if !ok {
 		return ""
 	}
-	rest := body[start+len(titlePrefix):]
-	end := strings.Index(rest, "]")
-	if end < 0 {
+	rest := after
+	before0, _, ok0 := strings.Cut(rest, "]")
+	if !ok0 {
 		return ""
 	}
-	return strings.TrimSpace(rest[:end])
+	return strings.TrimSpace(before0)
 }
 
 // EvidenceIDs returns every evidence marker found in an issue body or comment.
@@ -156,16 +156,16 @@ func EvidenceIDs(text string) []string {
 }
 
 func markerValue(text, marker string) string {
-	index := strings.Index(text, marker)
-	if index < 0 {
+	_, after, ok := strings.Cut(text, marker)
+	if !ok {
 		return ""
 	}
-	rest := text[index+len(marker):]
-	end := strings.Index(rest, markerEnd)
-	if end < 0 {
+	rest := after
+	before0, _, ok0 := strings.Cut(rest, markerEnd)
+	if !ok0 {
 		return ""
 	}
-	return strings.TrimSpace(rest[:end])
+	return strings.TrimSpace(before0)
 }
 
 func writeEvidenceMarkers(builder *strings.Builder, evidence []string) {
@@ -194,10 +194,7 @@ func writeFields(builder *strings.Builder, fields map[string]string) {
 	}
 	slices.Sort(keys)
 	builder.WriteString("\n### Payload fields\n\n| Field | Value |\n| --- | --- |\n")
-	limit := len(keys)
-	if limit > 15 {
-		limit = 15
-	}
+	limit := min(len(keys), 15)
 	for _, key := range keys[:limit] {
 		builder.WriteString("| " + markdown(key) + " | " + markdown(fields[key]) + " |\n")
 	}

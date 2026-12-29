@@ -417,7 +417,7 @@ func TestScheduleOpenAPIHandlerParity(t *testing.T) {
 
 	// Verify control HTTP Transport implements StrictServerInterface and every schedule handler method.
 	var _ controlapi.StrictServerInterface = (*controlapi.Transport)(nil)
-	transportType := reflect.TypeOf((*controlapi.Transport)(nil))
+	transportType := reflect.TypeFor[*controlapi.Transport]()
 	for _, method := range []string{
 		"ListSchedule",
 		"CreateSchedule",

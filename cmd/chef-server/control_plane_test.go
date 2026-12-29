@@ -939,7 +939,7 @@ func TestNodeAndTelemetryPlanesEnforceWAFBodyAndRateLimits(t *testing.T) {
 		}
 
 		// Per-client rate limit must protect unauthenticated WebSocket upgrade routes.
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			wsReq := httptest.NewRequest(http.MethodGet, wsPath, nil)
 			wsReq.RemoteAddr = "198.51.100.20:4001"
 			wsRec := httptest.NewRecorder()

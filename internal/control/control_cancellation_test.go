@@ -79,7 +79,7 @@ func TestPutJobCancellationActivatesPostCommitWithoutPreCommitPending(t *testing
 
 	cancelled := job
 	cancelled.State = domain.JobCancelled
-	updated, revision, err := h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, cancelled)
+	updated, revision, err := h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, cancelled)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestCancelJobIdempotentReplayAlreadyCancelledTerminalConflictAndNotFound(t 
 		job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "cancel-"+string(terminal), "t-term", domain.JobRunning)
 		done := job
 		done.State = terminal
-		if _, _, err := h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, done); err != nil {
+		if _, _, err := h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, done); err != nil {
 			t.Fatalf("PutJob(%s): %v", terminal, err)
 		}
 		_, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "idem-term-" + string(terminal)}, job.ID)
@@ -263,7 +263,7 @@ func TestPublishMutationJournalsReplaysPostCommitJobCancellation(t *testing.T) {
 
 	cancelled := job
 	cancelled.State = domain.JobCancelled
-	if _, _, err := h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, cancelled); err == nil {
+	if _, _, err := h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, cancelled); err == nil {
 		t.Fatal("PutJob succeeded despite post-commit activation failure")
 	}
 	stored, rev, err := h.svc.GetJob(ctx, job.ID)
@@ -303,7 +303,7 @@ func TestCancelQueuedJobAllowsPoolDeletion(t *testing.T) {
 	if _, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-queued-pool"}, job.ID); err != nil {
 		t.Fatalf("CancelJob(queued): %v", err)
 	}
-	if err := h.svc.DeletePool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err != nil {
+	if err := h.svc.DeletePool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}); err != nil {
 		t.Fatalf("DeletePool after cancelling queued job failed: %v", err)
 	}
 }

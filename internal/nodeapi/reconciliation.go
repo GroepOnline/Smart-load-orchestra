@@ -298,18 +298,16 @@ func (s *Service) emitAttemptCompleted(ctx context.Context, att Attempt) error {
 		data["executor_digest"] = *att.ExecutorDigest
 	}
 	event := domain.Event{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Type:         "attempt.completed",
-		Shard:        s.shardFor(att.ID),
-		FromSystemID: &att.SystemID,
-		ToSystemID:   nil,
-		Data:         data,
+		ID:            id,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Type:          "attempt.completed",
+		Shard:         s.shardFor(att.ID),
+		FromSystemID:  &att.SystemID,
+		ToSystemID:    nil,
+		Data:          data,
 	}
 	if err := event.Validate(); err != nil {
 		return fmt.Errorf("nodeapi: completion event for attempt %q is invalid: %w", att.ID, err)

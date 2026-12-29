@@ -83,7 +83,7 @@ func parseTargetURLs(raw string, cluster bool) []string {
 		return []string{trimmed}
 	}
 	var urls []string
-	for _, part := range strings.Split(trimmed, ",") {
+	for part := range strings.SplitSeq(trimmed, ",") {
 		if part = strings.TrimSpace(part); part != "" {
 			urls = append(urls, part)
 		}

@@ -84,10 +84,7 @@ func (a *ValkeySequenceAllocator) NextSequence(ctx context.Context, provider, sc
 	if err != nil {
 		return 0, err
 	}
-	nowMs := now.UTC().UnixMilli()
-	if nowMs < 1 {
-		nowMs = 1
-	}
+	nowMs := max(now.UTC().UnixMilli(), 1)
 	reply, err := a.pin.Run(ctx, scriptSnapshotSequenceNext, []string{key}, []any{nowMs}, a.writePin)
 	if err != nil {
 		return 0, fmt.Errorf("webhook: allocate snapshot sequence %q: %w", key, err)

@@ -26,8 +26,8 @@ type artifactFakeNodePlane struct {
 
 func newArtifactFakeNodePlane(attempt Attempt) *artifactFakeNodePlane {
 	return &artifactFakeNodePlane{
-		fakeNodePlane: fakeNodePlane{attempt: attempt},
-		uploads:       make(map[string][]byte),
+		attempt: attempt,
+		uploads: make(map[string][]byte),
 	}
 }
 
@@ -513,11 +513,9 @@ type leaseTTLArtifactNodePlane struct {
 
 func newLeaseTTLArtifactNodePlane(attempt Attempt, leaseTTL time.Duration) *leaseTTLArtifactNodePlane {
 	return &leaseTTLArtifactNodePlane{
-		leaseTTLNodePlane: leaseTTLNodePlane{
-			fakeNodePlane: fakeNodePlane{attempt: attempt},
-			leaseTTL:      leaseTTL,
-		},
-		uploads: make(map[string][]byte),
+		attempt:  attempt,
+		leaseTTL: leaseTTL,
+		uploads:  make(map[string][]byte),
 	}
 }
 
@@ -998,11 +996,9 @@ func TestAttemptRunnerTickLeaseDoesNotResurrectFencedEpoch(t *testing.T) {
 	// resurrect a fresh epoch.
 	var epoch <-chan struct{}
 	node := &blockingRenewNodePlane{
-		fakeNodePlane: fakeNodePlane{
-			attempt: Attempt{
-				ID:         "att-fence-race",
-				FenceToken: 19,
-			},
+		attempt: Attempt{
+			ID:         "att-fence-race",
+			FenceToken: 19,
 		},
 		onRenew: func() (Attempt, error) {
 			// Force the armed epoch to expire and fire before returning a fresh lease.
@@ -1102,11 +1098,9 @@ func TestAttemptRunnerTickLeaseInterleavedFireDuringRearm(t *testing.T) {
 	}
 
 	node := &blockingRenewNodePlane{
-		fakeNodePlane: fakeNodePlane{
-			attempt: Attempt{
-				ID:         "att-fence-interleave",
-				FenceToken: 23,
-			},
+		attempt: Attempt{
+			ID:         "att-fence-interleave",
+			FenceToken: 23,
 		},
 		onRenew: func() (Attempt, error) {
 			return Attempt{

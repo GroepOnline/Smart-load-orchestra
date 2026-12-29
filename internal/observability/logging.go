@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,12 +81,7 @@ func scrubStringValue(s string) (string, bool) {
 }
 
 func hasSensitiveGroup(groups []string) bool {
-	for _, g := range groups {
-		if IsSensitiveKey(g) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(groups, IsSensitiveKey)
 }
 
 // ScrubAttr is a slog.HandlerOptions.ReplaceAttr hook that redacts the value of

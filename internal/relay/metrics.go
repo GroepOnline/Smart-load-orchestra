@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,9 +71,7 @@ func (m *Metrics) WritePrometheus(
 
 	m.mu.Lock()
 	snapshot := make(map[deliveryMetricKey]uint64, len(m.deliveries))
-	for k, v := range m.deliveries {
-		snapshot[k] = v
-	}
+	maps.Copy(snapshot, m.deliveries)
 	m.mu.Unlock()
 
 	keys := make([]deliveryMetricKey, 0, len(snapshot))

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -45,12 +46,7 @@ func registerRetryJobOverrideFlags(fs *pflag.FlagSet, poolID *string) retryJobOv
 }
 
 func hasRetryOverrideOnlyFlags(fs *pflag.FlagSet) bool {
-	for _, name := range []string{"profile-id", "priority", "cpu-millis", "memory-bytes", "disk-bytes", "budget-id"} {
-		if fs.Changed(name) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc([]string{"profile-id", "priority", "cpu-millis", "memory-bytes", "disk-bytes", "budget-id"}, fs.Changed)
 }
 
 func buildRetryJobRequestBody(fs *pflag.FlagSet, flags retryJobOverrideFlags) ([]byte, error) {

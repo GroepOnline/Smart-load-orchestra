@@ -142,7 +142,7 @@ func waitForClusterJobSnapshot(t *testing.T, base, operator, jobID, wantState st
 
 func cancelClusterJob(t *testing.T, base, operator, jobID string) {
 	t.Helper()
-	for attempts := 0; attempts < 5; attempts++ {
+	for range 5 {
 		payload, etag := waitForClusterJobSnapshot(t, base, operator, jobID, "dispatching")
 		payload["state"] = "cancelled"
 		raw, err := json.Marshal(payload)

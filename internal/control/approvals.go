@@ -332,16 +332,14 @@ func (s *Service) newPendingApproval(action domain.ApprovalAction, resourceID st
 	}
 	now := s.nowUTC()
 	return domain.Approval{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Action:     action,
-		ResourceID: resourceID,
-		Status:     domain.ApprovalPending,
+		ID:            id,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Action:        action,
+		ResourceID:    resourceID,
+		Status:        domain.ApprovalPending,
 	}, nil
 }
 

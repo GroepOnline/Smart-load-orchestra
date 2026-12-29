@@ -263,9 +263,7 @@ func cloneAnyValue(v any) any {
 
 func cloneFloats(m map[string]float64) map[string]float64 {
 	out := make(map[string]float64, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
+	maps.Copy(out, m)
 	return out
 }
 

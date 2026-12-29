@@ -67,8 +67,8 @@ func parseCronField(field string, minVal, maxVal int, foldSevenToZero bool) (uin
 		return cronRangeMask(minVal, maxVal, 1, foldSevenToZero), true, nil
 	}
 	var mask uint64
-	parts := strings.Split(field, ",")
-	for _, part := range parts {
+	parts := strings.SplitSeq(field, ",")
+	for part := range parts {
 		if part == "" {
 			return 0, false, fmt.Errorf("empty list element")
 		}
@@ -222,10 +222,7 @@ func (c CronSpec) Next(after time.Time, loc *time.Location) (time.Time, error) {
 		}
 		if !c.matchesHour(local.Hour()) {
 			// Advance by 1 minute (or to next hour boundary in UTC if safe) to never skip DST folds.
-			rem := 60 - local.Minute()
-			if rem < 1 {
-				rem = 1
-			}
+			rem := max(60-local.Minute(), 1)
 			curUTC = curUTC.Add(time.Duration(rem) * time.Minute)
 			continue
 		}

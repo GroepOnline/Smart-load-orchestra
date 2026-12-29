@@ -166,7 +166,7 @@ func ValidateObjectPath(path string) error {
 			return fmt.Errorf("object path contains control character 0x%02x", c)
 		}
 	}
-	for _, segment := range strings.Split(path, "/") {
+	for segment := range strings.SplitSeq(path, "/") {
 		switch segment {
 		case "":
 			return errors.New("object path contains an empty segment")

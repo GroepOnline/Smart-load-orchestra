@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -363,9 +364,7 @@ func shortSHA(sha string) string {
 
 func copyFields(fields map[string]string) map[string]string {
 	copied := make(map[string]string, len(fields)+2)
-	for key, value := range fields {
-		copied[key] = value
-	}
+	maps.Copy(copied, fields)
 	return copied
 }
 

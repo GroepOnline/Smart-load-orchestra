@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -54,9 +55,7 @@ func (i *e2eArtifactIndex) AttemptArtifacts(_ context.Context, poolID, attemptID
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	out := make(map[string]string, len(i.items[poolID+"/"+attemptID]))
-	for k, v := range i.items[poolID+"/"+attemptID] {
-		out[k] = v
-	}
+	maps.Copy(out, i.items[poolID+"/"+attemptID])
 	return out, nil
 }
 
@@ -276,9 +275,9 @@ func TestRunnerArtifactUploadAndTelemetryDownloadE2E(t *testing.T) {
 	}
 
 	env := domain.Envelope{SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
-	sysRaw, _ := json.Marshal(domain.System{Envelope: domain.Envelope{ID: sysID, SchemaVersion: env.SchemaVersion, Revision: 1, CreatedAt: now, UpdatedAt: now}, PoolID: poolID, Status: domain.SystemOnline})
-	jobRaw, _ := json.Marshal(domain.Job{Envelope: domain.Envelope{ID: jobID, SchemaVersion: env.SchemaVersion, Revision: 1, CreatedAt: now, UpdatedAt: now}, TenantID: tenantID, PoolID: poolID, TrustTier: "trusted", State: domain.JobSucceeded})
-	attRaw, _ := json.Marshal(domain.Attempt{Envelope: domain.Envelope{ID: attID, SchemaVersion: env.SchemaVersion, Revision: 1, CreatedAt: now, UpdatedAt: now}, JobID: jobID, SystemID: sysID, State: domain.AttemptSucceeded})
+	sysRaw, _ := json.Marshal(domain.System{ID: sysID, SchemaVersion: env.SchemaVersion, Revision: 1, CreatedAt: now, UpdatedAt: now, PoolID: poolID, Status: domain.SystemOnline})
+	jobRaw, _ := json.Marshal(domain.Job{ID: jobID, SchemaVersion: env.SchemaVersion, Revision: 1, CreatedAt: now, UpdatedAt: now, TenantID: tenantID, PoolID: poolID, TrustTier: "trusted", State: domain.JobSucceeded})
+	attRaw, _ := json.Marshal(domain.Attempt{ID: attID, SchemaVersion: env.SchemaVersion, Revision: 1, CreatedAt: now, UpdatedAt: now, JobID: jobID, SystemID: sysID, State: domain.AttemptSucceeded})
 
 	telSvc, err := telemetryapi.NewService(telemetryapi.Config{
 		PageLimit: 10, MaxFilteredEventScanBatches: 10, TicketTTL: time.Minute, TicketTenant: tenantID,

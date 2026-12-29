@@ -182,10 +182,8 @@ func TestMemoryDeduperConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	fresh := 0
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range workers {
+		wg.Go(func() {
 			dup, err := d.Claim(context.Background(), "shared-delivery")
 			if err != nil {
 				t.Error(err)
@@ -196,7 +194,7 @@ func TestMemoryDeduperConcurrent(t *testing.T) {
 				fresh++
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if fresh != 1 {

@@ -21,8 +21,6 @@ func env(prefix string) Envelope {
 	}
 }
 
-func ptr[T any](v T) *T { return &v }
-
 func validPolicy() *PlatformPolicy {
 	return &PlatformPolicy{
 		Envelope:              env("pol"),
@@ -145,13 +143,13 @@ func TestEntityValidation(t *testing.T) {
 		{"system valid", func() validator { return validSystem() }, true},
 		{"system full optional", func() validator {
 			s := validSystem()
-			s.RateCardRef = ptr("prc_01ARZ3NDEKTSV4RRFFQ69G5FAV")
-			s.BudgetRef = ptr("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV")
-			s.SecretRef = ptr("sec_01ARZ3NDEKTSV4RRFFQ69G5FAV")
-			s.LeaseTTLOverrideMs = ptr(int64(30000))
-			s.MaxBurstStartsPerMinute = ptr(int64(10))
-			s.BurstHoldSec = ptr(int64(5))
-			s.BurstCooldownSec = ptr(int64(5))
+			s.RateCardRef = new("prc_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+			s.BudgetRef = new("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+			s.SecretRef = new("sec_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+			s.LeaseTTLOverrideMs = new(int64(30000))
+			s.MaxBurstStartsPerMinute = new(int64(10))
+			s.BurstHoldSec = new(int64(5))
+			s.BurstCooldownSec = new(int64(5))
 			return s
 		}, true},
 		{"system bad status", func() validator {
@@ -176,7 +174,7 @@ func TestEntityValidation(t *testing.T) {
 		}, false},
 		{"system bad ratecard", func() validator {
 			s := validSystem()
-			s.RateCardRef = ptr("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+			s.RateCardRef = new("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV")
 			return s
 		}, false},
 		{"system nil capabilities", func() validator {
@@ -186,12 +184,12 @@ func TestEntityValidation(t *testing.T) {
 		}, false},
 		{"system bad override", func() validator {
 			s := validSystem()
-			s.LeaseTTLOverrideMs = ptr(int64(0))
+			s.LeaseTTLOverrideMs = new(int64(0))
 			return s
 		}, false},
 		{"system bad burst", func() validator {
 			s := validSystem()
-			s.BurstHoldSec = ptr(int64(-1))
+			s.BurstHoldSec = new(int64(-1))
 			return s
 		}, false},
 		// Registration
@@ -205,7 +203,7 @@ func TestEntityValidation(t *testing.T) {
 			r := &Registration{
 				Envelope: env("reg"), Status: RegistrationApproved,
 				Resources: Resources{CPUMillis: 1000, MemoryBytes: 1}, Capabilities: []string{},
-				SystemID: ptr("sys_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+				SystemID: new("sys_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
 			}
 			return r
 		}, true},
@@ -213,7 +211,7 @@ func TestEntityValidation(t *testing.T) {
 			r := &Registration{
 				Envelope: env("reg"), Status: RegistrationPending,
 				Resources: Resources{CPUMillis: 1000, MemoryBytes: 1}, Capabilities: []string{},
-				SystemID: ptr("att_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+				SystemID: new("att_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
 			}
 			return r
 		}, false},
@@ -293,7 +291,7 @@ func TestEntityValidation(t *testing.T) {
 				PoolID: "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV", ApplyProfile: "prf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 				AllowedIsolation: []string{}, Weights: map[string]float64{"fit": 0.5},
 				PsiThresholds: map[string]float64{}, TierHysteresis: 0.1,
-				BurstBudgetRef: ptr("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+				BurstBudgetRef: new("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
 			}
 		}, true},
 		{"rule null budget", func() validator {
@@ -332,7 +330,7 @@ func TestEntityValidation(t *testing.T) {
 				Envelope: env("job"), TenantID: "t", PoolID: "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 				SourceID: "src_01ARZ3NDEKTSV4RRFFQ69G5FAV", ProfileID: "prf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 				TrustTier: "t", HandoffMode: HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "k", State: JobRunning,
-				BudgetID:          ptr("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+				BudgetID:          new("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
 				ResourcesOverride: &Resources{CPUMillis: 1, MemoryBytes: 1},
 			}
 			return j
@@ -350,7 +348,7 @@ func TestEntityValidation(t *testing.T) {
 				Envelope: env("job"), TenantID: "t", PoolID: "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 				SourceID: "src_01ARZ3NDEKTSV4RRFFQ69G5FAV", ProfileID: "prf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 				TrustTier: "t", IdempotencyKey: "k", State: JobQueued,
-				BudgetID: ptr("job_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+				BudgetID: new("job_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
 			}
 			return j
 		}, false},
@@ -358,58 +356,58 @@ func TestEntityValidation(t *testing.T) {
 		{"attempt valid", func() validator { return validAttempt() }, true},
 		{"attempt measured", func() validator {
 			a := validAttempt()
-			a.MeasuredUsage = ptr(int64(3))
+			a.MeasuredUsage = new(int64(3))
 			return a
 		}, true},
 		{"attempt terminal duration", func() validator {
 			a := validAttempt()
 			a.State = AttemptSucceeded
-			a.MeasuredDurationMS = ptr(int64(3123))
+			a.MeasuredDurationMS = new(int64(3123))
 			return a
 		}, true},
 		{"attempt duration before terminal", func() validator {
 			a := validAttempt()
-			a.MeasuredDurationMS = ptr(int64(3123))
+			a.MeasuredDurationMS = new(int64(3123))
 			return a
 		}, false},
 		{"attempt terminal log completeness", func() validator {
 			a := validAttempt()
 			a.State = AttemptSucceeded
-			a.LogComplete = ptr(false)
+			a.LogComplete = new(false)
 			return a
 		}, true},
 		{"attempt log completeness before terminal", func() validator {
 			a := validAttempt()
-			a.LogComplete = ptr(true)
+			a.LogComplete = new(true)
 			return a
 		}, false},
 		{"attempt negative duration", func() validator {
 			a := validAttempt()
 			a.State = AttemptSucceeded
-			a.MeasuredDurationMS = ptr(int64(-1))
+			a.MeasuredDurationMS = new(int64(-1))
 			return a
 		}, false},
 		{"attempt terminal outcome", func() validator {
 			a := validAttempt()
 			a.State = AttemptSucceeded
-			a.OutcomeClass = ptr(OutcomeClassPassed)
+			a.OutcomeClass = new(OutcomeClassPassed)
 			return a
 		}, true},
 		{"attempt outcome before terminal", func() validator {
 			a := validAttempt()
-			a.OutcomeClass = ptr(OutcomeClassPassed)
+			a.OutcomeClass = new(OutcomeClassPassed)
 			return a
 		}, false},
 		{"attempt outcome state mismatch", func() validator {
 			a := validAttempt()
 			a.State = AttemptSucceeded
-			a.OutcomeClass = ptr(OutcomeClassMissingEvidence)
+			a.OutcomeClass = new(OutcomeClassMissingEvidence)
 			return a
 		}, false},
 		{"attempt invalid outcome class", func() validator {
 			a := validAttempt()
 			a.State = AttemptFailed
-			a.OutcomeClass = ptr(OutcomeClass("green"))
+			a.OutcomeClass = new(OutcomeClass("green"))
 			return a
 		}, false},
 		{"attempt bad fence", func() validator {
@@ -426,7 +424,7 @@ func TestEntityValidation(t *testing.T) {
 		{"trace valid", func() validator {
 			return &DecisionTrace{
 				Envelope: env("trc"), JobID: "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				FromSystemID: ptr("sys_01ARZ3NDEKTSV4RRFFQ69G5FAV"), ToSystemID: nil,
+				FromSystemID: new("sys_01ARZ3NDEKTSV4RRFFQ69G5FAV"), ToSystemID: nil,
 				Candidates: []TraceCandidate{{
 					SystemID: "sys_01ARZ3NDEKTSV4RRFFQ69G5FAV", ScoreMicro: 7,
 					Subscores: map[string]int64{}, RejectionReasons: []string{},
@@ -485,7 +483,7 @@ func TestEntityValidation(t *testing.T) {
 		{"approval empty reviewer", func() validator {
 			return &Approval{
 				Envelope: env("apr"), Action: ApprovalDLQReplay,
-				ResourceID: "x", Status: ApprovalApproved, Reviewer: ptr(""),
+				ResourceID: "x", Status: ApprovalApproved, Reviewer: new(""),
 			}
 		}, false},
 		// ExclusiveLease
@@ -614,19 +612,19 @@ func TestEntityValidation(t *testing.T) {
 		{"trace bad from ref", func() validator {
 			return &DecisionTrace{
 				Envelope: env("trc"), JobID: "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				FromSystemID: ptr("job_01ARZ3NDEKTSV4RRFFQ69G5FAV"), Candidates: []TraceCandidate{},
+				FromSystemID: new("job_01ARZ3NDEKTSV4RRFFQ69G5FAV"), Candidates: []TraceCandidate{},
 			}
 		}, false},
 		{"event bad from ref", func() validator {
 			return &Event{
 				Envelope: env("evt"), Type: "t", Shard: 0, Data: map[string]any{},
-				FromSystemID: ptr("evt_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+				FromSystemID: new("evt_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
 			}
 		}, false},
 		{"event bad to ref", func() validator {
 			return &Event{
 				Envelope: env("evt"), Type: "t", Shard: 0, Data: map[string]any{},
-				ToSystemID: ptr("sys_short"),
+				ToSystemID: new("sys_short"),
 			}
 		}, false},
 		{"proposal empty id", func() validator {
@@ -696,12 +694,12 @@ func TestEntityValidation(t *testing.T) {
 		}, false},
 		{"system bad budget ref", func() validator {
 			s := validSystem()
-			s.BudgetRef = ptr("prc_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+			s.BudgetRef = new("prc_01ARZ3NDEKTSV4RRFFQ69G5FAV")
 			return s
 		}, false},
 		{"system bad secret ref", func() validator {
 			s := validSystem()
-			s.SecretRef = ptr("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+			s.SecretRef = new("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV")
 			return s
 		}, false},
 		{"system zero concurrency", func() validator {
@@ -716,7 +714,7 @@ func TestEntityValidation(t *testing.T) {
 		}, false},
 		{"system neg burst max", func() validator {
 			s := validSystem()
-			s.MaxBurstStartsPerMinute = ptr(int64(-1))
+			s.MaxBurstStartsPerMinute = new(int64(-1))
 			return s
 		}, false},
 		{"system empty label", func() validator {
@@ -754,7 +752,7 @@ func TestEntityValidation(t *testing.T) {
 		}, false},
 		{"attempt neg measured", func() validator {
 			a := validAttempt()
-			a.MeasuredUsage = ptr(int64(-1))
+			a.MeasuredUsage = new(int64(-1))
 			return a
 		}, false},
 		{"attempt bad state", func() validator {
@@ -951,13 +949,13 @@ func TestEntityValidation(t *testing.T) {
 				Envelope: env("rul"), When: map[string]any{}, Then: map[string]any{},
 				PoolID: "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV", ApplyProfile: "prf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 				AllowedIsolation: []string{}, Weights: map[string]float64{}, PsiThresholds: map[string]float64{},
-				BurstBudgetRef: ptr("rul_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+				BurstBudgetRef: new("rul_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
 			}
 		}, false},
 		{"trace bad to ref", func() validator {
 			return &DecisionTrace{
 				Envelope: env("trc"), JobID: "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				ToSystemID: ptr("job_01ARZ3NDEKTSV4RRFFQ69G5FAV"), Candidates: []TraceCandidate{},
+				ToSystemID: new("job_01ARZ3NDEKTSV4RRFFQ69G5FAV"), Candidates: []TraceCandidate{},
 			}
 		}, false},
 		// Envelope-level failures (via Job)
@@ -1021,7 +1019,7 @@ func TestEntityJSONRoundTrip(t *testing.T) {
 		"policy": func() (any, any) { return validPolicy(), &PlatformPolicy{} },
 		"system": func() (any, any) {
 			s := validSystem()
-			s.Resources.DiskBytes = ptr(int64(5))
+			s.Resources.DiskBytes = new(int64(5))
 			return s, &System{}
 		},
 		"rule": func() (any, any) {
@@ -1140,19 +1138,19 @@ func TestJobRetryOfJobIDValidation(t *testing.T) {
 	}
 
 	valid := base()
-	valid.RetryOfJobID = ptr("job_01ARZ3NDEKTSV4RRFFQ69G5FAW")
+	valid.RetryOfJobID = new("job_01ARZ3NDEKTSV4RRFFQ69G5FAW")
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid retry_of_job_id rejected: %v", err)
 	}
 
 	wrongPrefix := base()
-	wrongPrefix.RetryOfJobID = ptr("polp_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	wrongPrefix.RetryOfJobID = new("polp_01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	if err := wrongPrefix.Validate(); err == nil {
 		t.Fatal("wrong prefix retry_of_job_id unexpectedly accepted")
 	}
 
 	selfRef := base()
-	selfRef.RetryOfJobID = ptr(selfRef.ID)
+	selfRef.RetryOfJobID = new(selfRef.ID)
 	if err := selfRef.Validate(); err == nil {
 		t.Fatal("self-referencing retry_of_job_id unexpectedly accepted")
 	}

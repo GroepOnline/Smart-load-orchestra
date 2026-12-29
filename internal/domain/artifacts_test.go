@@ -9,13 +9,11 @@ import (
 func sampleArtifactJob() Job {
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	return Job{
-		Envelope: Envelope{
-			ID:            "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-			SchemaVersion: SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:             "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		SchemaVersion:  SchemaV1,
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 		TenantID:       "tenant-1",
 		PoolID:         "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		SourceID:       "src_01ARZ3NDEKTSV4RRFFQ69G5FAV",

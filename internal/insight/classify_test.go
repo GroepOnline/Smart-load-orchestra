@@ -24,7 +24,6 @@ func TestInferComponent(t *testing.T) {
 		{"default", Event{Message: "panic in handler"}, ComponentControl},
 	}
 	for _, test := range tests {
-		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			if got := inferComponent(test.event); got != test.want {
@@ -90,7 +89,6 @@ func TestRunbookSelection(t *testing.T) {
 		{"telemetry default", Insight{Component: ComponentTelemetry}, RunbookObservability},
 	}
 	for _, test := range tests {
-		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			if got := test.insight.Runbook(); got != test.want {

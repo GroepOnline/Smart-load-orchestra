@@ -119,7 +119,7 @@ func (m *CgroupV2Manager) Probe() error {
 		return fmt.Errorf("runtime: read cgroup v2 subtree_control under %q: %w", m.root, err)
 	}
 	enabled := make(map[string]bool)
-	for _, controller := range strings.Fields(string(raw)) {
+	for controller := range strings.FieldsSeq(string(raw)) {
 		enabled[strings.TrimPrefix(controller, "+")] = true
 	}
 	for _, controller := range []string{"cpu", "memory", "pids"} {
@@ -184,10 +184,7 @@ func (m *CgroupV2Manager) CreateLeaf(attemptID string, res *domain.Resources, pi
 }
 
 func formatCPUMax(cpuMillis int64) string {
-	quota := cpuMillis * (cgroupCPUPeriodMicros / 1000)
-	if quota < cgroupCPUMinQuotaMicros {
-		quota = cgroupCPUMinQuotaMicros
-	}
+	quota := max(cpuMillis*(cgroupCPUPeriodMicros/1000), cgroupCPUMinQuotaMicros)
 	return fmt.Sprintf("%d %d", quota, cgroupCPUPeriodMicros)
 }
 
@@ -263,7 +260,7 @@ func (l *CgroupLeaf) killProcsFallback() error {
 		return err
 	}
 	var errs []error
-	for _, field := range strings.Fields(string(raw)) {
+	for field := range strings.FieldsSeq(string(raw)) {
 		pid, parseErr := strconv.Atoi(field)
 		if parseErr != nil || pid <= 0 {
 			continue
@@ -342,7 +339,7 @@ func (l *CgroupLeaf) pidBelongsToCgroup(pid int) bool {
 	if err != nil {
 		return false
 	}
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 		if after, ok := strings.CutPrefix(line, "0::"); ok {
 			return after == rel || strings.HasPrefix(after, rel+"/")
 		}
@@ -359,7 +356,7 @@ func (l *CgroupLeaf) Cleanup() error {
 	l.cleanupOnce.Do(func() {
 		killErr := l.Kill()
 		var rmErr error
-		for attempt := 0; attempt < cgroupCleanupRetries; attempt++ {
+		for range cgroupCleanupRetries {
 			rmErr = os.Remove(l.path)
 			if rmErr == nil || errors.Is(rmErr, os.ErrNotExist) {
 				rmErr = nil

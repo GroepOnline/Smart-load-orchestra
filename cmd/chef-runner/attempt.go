@@ -48,7 +48,7 @@ type attemptCLIInput struct {
 
 func endpointsFromCSV(raw string) []string {
 	endpoints := make([]string, 0)
-	for _, endpoint := range strings.Split(raw, ",") {
+	for endpoint := range strings.SplitSeq(raw, ",") {
 		endpoint = strings.TrimSpace(endpoint)
 		if endpoint != "" {
 			endpoints = append(endpoints, endpoint)
