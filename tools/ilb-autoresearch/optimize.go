@@ -93,7 +93,10 @@ func buildBaselineArtifacts(
 		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, fmt.Errorf("benchmark execution returned empty results")
 	}
 	baseReport := buildSimulationReport(baseEval.Suite, baseEval.Scenarios, obj)
+	goos, goarch := effectivePlatform(deps)
 	rec := newLedgerRecord(gitSHA, deps.now(), policySource, baseDigest, baseReport, baseBench)
+	rec.GOOS = goos
+	rec.GOARCH = goarch
 	if failures := evaluateGates(cliConfig{}, rec, nil); len(failures) > 0 {
 		return ilbopt.Evaluation{}, LedgerRecord{}, "", nil, fmt.Errorf("baseline gate failed:\n- %s", strings.Join(failures, "\n- "))
 	}
@@ -109,6 +112,7 @@ func writeOptimizeHistory(
 	history []ilbopt.IterationResult,
 	benchByDigest map[string][]BenchmarkMetric,
 ) error {
+	goos, goarch := effectivePlatform(deps)
 	for _, item := range history {
 		dig, err := policyDigest(item.Policy)
 		if err != nil {
@@ -116,17 +120,23 @@ func writeOptimizeHistory(
 		}
 		benches, ok := benchByDigest[dig]
 		if !ok {
-			benches, err = deps.runBench(item.Policy, cfg.benchFilter)
-			if err != nil {
-				return err
+			if item.Decision == ilbopt.DecisionRevert {
+				benches = []BenchmarkMetric{}
+			} else {
+				benches, err = deps.runBench(item.Policy, cfg.benchFilter)
+				if err != nil {
+					return err
+				}
+				if len(benches) == 0 {
+					return fmt.Errorf("benchmark execution returned empty results")
+				}
+				benchByDigest[dig] = benches
 			}
-			if len(benches) == 0 {
-				return fmt.Errorf("benchmark execution returned empty results")
-			}
-			benchByDigest[dig] = benches
 		}
 		simRep := buildSimulationReport(item.Suite, item.Scenarios, obj)
 		rec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benches)
+		rec.GOOS = goos
+		rec.GOARCH = goarch
 		rec.Optimization = &OptimizationMeta{
 			Iteration: item.Iteration,
 			Decision:  item.Decision,
@@ -175,6 +185,7 @@ func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runt
 	}
 
 	gitSHA := deps.gitSHA()
+	goos, goarch := effectivePlatform(deps)
 	baseEval, baselineRec, baseDigest, baseBench, err := buildBaselineArtifacts(initial, policySource, gitSHA, cfg, optCfg.Objective, deps)
 	if err != nil {
 		return err
@@ -201,6 +212,8 @@ func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runt
 		}
 		simRep := buildSimulationReport(suite, scenarios, optCfg.Objective)
 		candRec := newLedgerRecord(gitSHA, deps.now(), policySource, dig, simRep, benches)
+		candRec.GOOS = goos
+		candRec.GOARCH = goarch
 		if failures := compareRecords(baselineRec, candRec, cfg.thresholds); len(failures) > 0 {
 			return fmt.Errorf("%s", strings.Join(failures, "; "))
 		}
@@ -211,13 +224,13 @@ func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runt
 	if err != nil {
 		return err
 	}
-	if err := writeOptimizeHistory(cfg, optCfg.Objective, stdout, gitSHA, policySource, deps, res.History, candBenchByDigest); err != nil {
-		return err
-	}
 	if strings.TrimSpace(cfg.outputPath) != "" {
 		if err := writePolicyJSON(cfg.outputPath, res.Best.Policy); err != nil {
 			return err
 		}
+	}
+	if err := writeOptimizeHistory(cfg, optCfg.Objective, stdout, gitSHA, policySource, deps, res.History, candBenchByDigest); err != nil {
+		return err
 	}
 	writeOptimizeSummary(stderr, policySource, res, cfg.outputPath)
 	return nil

@@ -98,7 +98,7 @@ func TestRunOptimizeEndToEndLedgerReusableAsBaselineAndBestPolicyArtifact(t *tes
 		if i == 0 && rec.Optimization.Decision != ilbopt.DecisionBaseline {
 			t.Fatalf("line 0 decision=%q, want %q", rec.Optimization.Decision, ilbopt.DecisionBaseline)
 		}
-		if len(rec.Benchmarks) == 0 {
+		if rec.Optimization.Decision != ilbopt.DecisionRevert && len(rec.Benchmarks) == 0 {
 			t.Fatalf("line %d (decision=%s) has empty benchmarks", i, rec.Optimization.Decision)
 		}
 		if rec.Simulation.Objective == nil || rec.Simulation.Objective.Scaling.RefMeanLatencyMs != 80 {
@@ -252,6 +252,206 @@ func TestRunOptimizeRejectsBenchmarkRegressionInvalidBaselineAndSupportsControlP
 		}
 		if err := runOptimizeWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500)); err != nil {
 			t.Fatalf("runOptimizeWithDeps on configs/control-plane.json failed: %v", err)
+		}
+	})
+}
+
+func TestRunOptimizeSkipsEarlyRevertedBenchmarksWritesOutputFirstAndUsesEffectivePlatform(t *testing.T) {
+	t.Run("skips_runBench_for_early_reverted_candidates", func(t *testing.T) {
+		dir := t.TempDir()
+		ledgerPath := filepath.Join(dir, "opt.jsonl")
+		baseDeps := stubDeps(100000, 70000, 500)
+		benchCalls := 0
+		deps := baseDeps
+		deps.runBench = func(pol ilb.PolicyConfig, filter string) ([]BenchmarkMetric, error) {
+			benchCalls++
+			return baseDeps.runBench(pol, filter)
+		}
+
+		var stdout, stderr bytes.Buffer
+		cfg, err := parseOptimizeFlags([]string{
+			"--iterations", "6",
+			"--seed", "1",
+			"--ledger", ledgerPath,
+		}, &stderr)
+		if err != nil {
+			t.Fatalf("parseOptimizeFlags failed: %v", err)
+		}
+		if err := runOptimizeWithDeps(cfg, &stdout, &stderr, deps); err != nil {
+			t.Fatalf("runOptimizeWithDeps failed: %v", err)
+		}
+
+		raw, err := os.ReadFile(ledgerPath)
+		if err != nil {
+			t.Fatalf("read ledger failed: %v", err)
+		}
+		if strings.Contains(string(raw), `"benchmarks":null`) {
+			t.Fatalf("ledger must not contain null benchmarks:\n%s", string(raw))
+		}
+		if !strings.Contains(string(raw), `"benchmarks":[]`) {
+			t.Fatalf("expected unverified reverted rows to serialize empty benchmarks array:\n%s", string(raw))
+		}
+
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		if len(lines) != 7 {
+			t.Fatalf("got %d ledger lines, want 7", len(lines))
+		}
+		benchmarkedDigests := map[string]struct{}{}
+		unverifiedReverted := 0
+		for i, line := range lines {
+			var rec LedgerRecord
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatalf("line %d invalid JSON: %v", i, err)
+			}
+			if rec.Optimization.Decision != ilbopt.DecisionRevert {
+				if len(rec.Benchmarks) == 0 {
+					t.Fatalf("line %d (%s) missing benchmarks", i, rec.Optimization.Decision)
+				}
+				benchmarkedDigests[rec.PolicyDigest] = struct{}{}
+				continue
+			}
+			if len(rec.Benchmarks) == 0 {
+				unverifiedReverted++
+			} else {
+				if !strings.HasPrefix(rec.Optimization.Reason, "verification rejected:") {
+					if _, seen := benchmarkedDigests[rec.PolicyDigest]; !seen {
+						t.Fatalf("line %d early-reverted uncached row unexpectedly benchmarked (reason=%q)", i, rec.Optimization.Reason)
+					}
+				}
+				benchmarkedDigests[rec.PolicyDigest] = struct{}{}
+			}
+		}
+		if unverifiedReverted == 0 {
+			t.Fatal("expected at least one unverified reverted row with empty benchmarks")
+		}
+		if benchCalls != len(benchmarkedDigests) {
+			t.Fatalf("got %d runBench calls, want %d (baseline + verified candidates only, skipping %d unverified reverts)",
+				benchCalls, len(benchmarkedDigests), unverifiedReverted)
+		}
+	})
+
+	t.Run("retains_cached_benchmarks_when_verify_candidate_reverts", func(t *testing.T) {
+		dir := t.TempDir()
+		ledgerPath := filepath.Join(dir, "regressed.jsonl")
+		calls := 0
+		deps := stubDeps(100000, 70000, 500)
+		deps.runBench = func(_ ilb.PolicyConfig, _ string) ([]BenchmarkMetric, error) {
+			calls++
+			ns := int64(100000)
+			if calls > 1 {
+				ns = 250000 // +150% regression triggers VerifyCandidate revert after caching
+			}
+			return []BenchmarkMetric{{Name: "Schedule128", Iterations: 500, NsPerOp: ns, BytesPerOp: 70000, AllocsPerOp: 500}}, nil
+		}
+
+		var stdout, stderr bytes.Buffer
+		cfg, err := parseOptimizeFlags([]string{
+			"--iterations", "6",
+			"--seed", "1",
+			"--ledger", ledgerPath,
+		}, &stderr)
+		if err != nil {
+			t.Fatalf("parseOptimizeFlags failed: %v", err)
+		}
+		if err := runOptimizeWithDeps(cfg, &stdout, &stderr, deps); err != nil {
+			t.Fatalf("runOptimizeWithDeps failed: %v", err)
+		}
+
+		raw, err := os.ReadFile(ledgerPath)
+		if err != nil {
+			t.Fatalf("read ledger failed: %v", err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		verifiedReverts := 0
+		for i, line := range lines {
+			var rec LedgerRecord
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatalf("line %d invalid JSON: %v", i, err)
+			}
+			if rec.Optimization.Decision == ilbopt.DecisionRevert && strings.HasPrefix(rec.Optimization.Reason, "verification rejected:") {
+				verifiedReverts++
+				if len(rec.Benchmarks) == 0 || rec.Benchmarks[0].NsPerOp != 250000 {
+					t.Fatalf("line %d verification-reverted row should retain cached benchmarks, got %+v", i, rec.Benchmarks)
+				}
+			}
+		}
+		if verifiedReverts == 0 {
+			t.Fatal("expected at least one verification-reverted row")
+		}
+	})
+
+	t.Run("writes_output_policy_even_if_history_write_fails", func(t *testing.T) {
+		dir := t.TempDir()
+		outPath := filepath.Join(dir, "best-policy.json")
+		ledgerDir := filepath.Join(dir, "ledger-is-a-directory")
+		if err := os.Mkdir(ledgerDir, 0o755); err != nil {
+			t.Fatalf("mkdir failed: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		cfg, err := parseOptimizeFlags([]string{
+			"--iterations", "4",
+			"--seed", "1",
+			"--output", outPath,
+			"--ledger", ledgerDir,
+		}, &stderr)
+		if err != nil {
+			t.Fatalf("parseOptimizeFlags failed: %v", err)
+		}
+		if err := runOptimizeWithDeps(cfg, &stdout, &stderr, stubDeps(100000, 70000, 500)); err == nil {
+			t.Fatal("expected runOptimizeWithDeps to fail when --ledger points to a directory")
+		}
+
+		bestPol, _, err := loadPolicy(outPath)
+		if err != nil {
+			t.Fatalf("expected --output policy to be persisted before history write failure: %v", err)
+		}
+		if err := bestPol.Validate(); err != nil {
+			t.Fatalf("persisted best policy failed Validate: %v", err)
+		}
+	})
+
+	t.Run("applies_effective_platform_to_all_records", func(t *testing.T) {
+		dir := t.TempDir()
+		ledgerPath := filepath.Join(dir, "platform.jsonl")
+		deps := stubDeps(100000, 70000, 500)
+		deps.goos = "plan9"
+		deps.goarch = "arm64"
+
+		var stdout, stderr bytes.Buffer
+		cfg, err := parseOptimizeFlags([]string{
+			"--iterations", "4",
+			"--seed", "1",
+			"--ledger", ledgerPath,
+		}, &stderr)
+		if err != nil {
+			t.Fatalf("parseOptimizeFlags failed: %v", err)
+		}
+		if err := runOptimizeWithDeps(cfg, &stdout, &stderr, deps); err != nil {
+			t.Fatalf("runOptimizeWithDeps failed: %v", err)
+		}
+
+		raw, err := os.ReadFile(ledgerPath)
+		if err != nil {
+			t.Fatalf("read ledger failed: %v", err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		for i, line := range lines {
+			var rec LedgerRecord
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatalf("line %d invalid JSON: %v", i, err)
+			}
+			if rec.GOOS != "plan9" || rec.GOARCH != "arm64" {
+				t.Fatalf("line %d platform=%s/%s, want plan9/arm64", i, rec.GOOS, rec.GOARCH)
+			}
+		}
+
+		baseRec, err := loadBaselineForPlatform(ledgerPath, "plan9", "arm64")
+		if err != nil {
+			t.Fatalf("loadBaselineForPlatform failed: %v", err)
+		}
+		if baseRec.GOOS != "plan9" || baseRec.GOARCH != "arm64" {
+			t.Fatalf("loaded baseline platform=%s/%s, want plan9/arm64", baseRec.GOOS, baseRec.GOARCH)
 		}
 	})
 }
