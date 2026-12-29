@@ -171,7 +171,7 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adtRaw, err := json.Marshal(domain.AdapterType{Envelope: domain.Envelope{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{}})
+	adtRaw, err := json.Marshal(domain.AdapterType{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prcRaw, err := json.Marshal(domain.RateCard{Envelope: domain.Envelope{ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Unit: domain.UnitCredits, UnitMultiplier: 1, Source: domain.RateCardManual, EffectiveAt: now})
+	prcRaw, err := json.Marshal(domain.RateCard{ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, Unit: domain.UnitCredits, UnitMultiplier: 1, Source: domain.RateCardManual, EffectiveAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	policyRaw, err := json.Marshal(domain.PlatformPolicy{
-		Envelope:              domain.Envelope{ID: policyID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: policyID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		HeartbeatIntervalMs:   5000,
 		AcceptTTLMs:           20000,
 		RunningLeaseTTLMs:     45000,

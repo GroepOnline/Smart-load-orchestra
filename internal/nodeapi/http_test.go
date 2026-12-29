@@ -259,8 +259,8 @@ func TestNodeTicketAndChannelDiscoversOfferedAttempt(t *testing.T) {
 	now := env.clock.Now().UTC()
 	attID := env.id(t, domain.KindAttempt)
 	att := domain.Attempt{
-		Envelope: domain.Envelope{ID: attID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		JobID:    env.id(t, domain.KindJob), SystemID: sysID,
+		ID: attID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		JobID: env.id(t, domain.KindJob), SystemID: sysID,
 		State: domain.AttemptOffered, HandoffMode: domain.HandoffJITEphemeral, IsolationClass: "moby-rootless", EstimatedUnits: 1,
 	}
 	raw, err := json.Marshal(att)

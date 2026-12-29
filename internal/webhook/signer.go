@@ -102,7 +102,7 @@ func (s *Signer) Verify(payload []byte, h http.Header, now time.Time) error {
 		if err != nil {
 			return fmt.Errorf("webhook: verify message %q: %w", msgID, err)
 		}
-		for _, token := range strings.Fields(msgSignature) {
+		for token := range strings.FieldsSeq(msgSignature) {
 			if hmac.Equal([]byte(token), []byte(expected)) {
 				return nil
 			}

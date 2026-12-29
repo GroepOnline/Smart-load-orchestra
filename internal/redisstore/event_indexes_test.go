@@ -22,16 +22,14 @@ func makeTestEventPayload(t testing.TB, id, eventType, jobID string) json.RawMes
 		data["job_id"] = jobID
 	}
 	ev := domain.Event{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Type:  eventType,
-		Shard: 1,
-		Data:  data,
+		ID:            id,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Type:          eventType,
+		Shard:         1,
+		Data:          data,
 	}
 	raw, err := json.Marshal(ev)
 	if err != nil {

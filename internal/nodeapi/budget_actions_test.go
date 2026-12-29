@@ -69,8 +69,8 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	now := env.clock.Now().UTC()
 	pool := domain.Pool{
-		Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Name:     "durable accounting", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+		ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Name: "durable accounting", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
 	}
 	raw, err := json.Marshal(pool)
 	if err != nil {

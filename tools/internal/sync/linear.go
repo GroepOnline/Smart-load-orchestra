@@ -123,7 +123,7 @@ func RunLinear(ctx context.Context, cfg LinearConfig, stdout, stderr io.Writer) 
 	posted := make([]string, 0)
 	failed := make([]string, 0)
 
-	for _, ident := range strings.Split(cfg.IssueIDs, ",") {
+	for ident := range strings.SplitSeq(cfg.IssueIDs, ",") {
 		ident = strings.TrimSpace(ident)
 		if ident == "" {
 			continue

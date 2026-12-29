@@ -115,13 +115,11 @@ func (s *Service) persistImpactAdmissionTrace(ctx context.Context, job domain.Jo
 		traceJobID = *decision.reusedJobID
 	}
 	trace := domain.DecisionTrace{
-		Envelope: domain.Envelope{
-			ID:            impactAdmissionTraceID(job.ID),
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:             impactAdmissionTraceID(job.ID),
+		SchemaVersion:  domain.SchemaV1,
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 		JobID:          traceJobID,
 		FromSystemID:   nil,
 		ToSystemID:     nil,

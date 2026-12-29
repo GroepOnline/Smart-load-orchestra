@@ -41,10 +41,7 @@ func (p *Presigner) Presign(ctx context.Context, scope Scope, tenant, _ /* attem
 }
 
 func (p *Presigner) refreshSafetyMargin() time.Duration {
-	margin := p.presignTTL / 10
-	if margin > 30*time.Second {
-		margin = 30 * time.Second
-	}
+	margin := min(p.presignTTL/10, 30*time.Second)
 	if margin <= 0 {
 		margin = time.Nanosecond
 	}

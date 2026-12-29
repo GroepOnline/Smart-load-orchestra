@@ -320,12 +320,6 @@ func generateHandleID() (string, error) {
 }
 
 func handleLedgerTTL(now, upstreamExpiresAt time.Time) time.Duration {
-	ttl := upstreamExpiresAt.Sub(now)
-	if ttl < time.Second {
-		ttl = time.Second
-	}
-	if ttl > maxGitHubTokenLifetime {
-		ttl = maxGitHubTokenLifetime
-	}
+	ttl := min(max(upstreamExpiresAt.Sub(now), time.Second), maxGitHubTokenLifetime)
 	return ttl + handleLedgerTTLBuffer
 }

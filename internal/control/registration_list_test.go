@@ -45,13 +45,13 @@ func TestGetRegistrationAndListRegistrationsStatusIndex(t *testing.T) {
 	// Approve regToApprove and reject regToReject -> status indexes update automatically.
 	if _, err := h.svc.ApproveRegistration(ctx, MutateOptions{
 		IdempotencyKey: "list-test-approve",
-		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		Precondition:   Precondition{IfMatch: new(`"rev-1"`)},
 	}, regToApprove.ID, RegistrationBinding{SystemID: sys.ID, SystemRevision: 1}); err != nil {
 		t.Fatalf("ApproveRegistration: %v", err)
 	}
 	if _, err := h.svc.RejectRegistration(ctx, MutateOptions{
 		IdempotencyKey: "list-test-reject",
-		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		Precondition:   Precondition{IfMatch: new(`"rev-1"`)},
 	}, regToReject.ID); err != nil {
 		t.Fatalf("RejectRegistration: %v", err)
 	}

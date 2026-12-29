@@ -42,23 +42,21 @@ func TestFindApprovalForConsumptionNeverScansApprovalHistory(t *testing.T) {
 	// Seed 250 historical terminal (consumed & rejected) approvals.
 	now := h.clock.Now().UTC()
 	reviewer := "alice"
-	for i := 0; i < 250; i++ {
+	for i := range 250 {
 		id, err := h.ids.NewEntityID(domain.KindApproval)
 		if err != nil {
 			t.Fatal(err)
 		}
 		a := domain.Approval{
-			Envelope: domain.Envelope{
-				ID:            id,
-				SchemaVersion: domain.SchemaV1,
-				Revision:      2,
-				CreatedAt:     now,
-				UpdatedAt:     now,
-			},
-			Action:     domain.ApprovalSystemsDelete,
-			ResourceID: fmt.Sprintf("sys_hist_%04d", i),
-			Status:     domain.ApprovalApproved,
-			Reviewer:   &reviewer,
+			ID:            id,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      2,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			Action:        domain.ApprovalSystemsDelete,
+			ResourceID:    fmt.Sprintf("sys_hist_%04d", i),
+			Status:        domain.ApprovalApproved,
+			Reviewer:      &reviewer,
 			Consumption: &domain.ApprovalConsumption{
 				Token:      fmt.Sprintf("tok_hist_%04d", i),
 				ConsumedAt: now,
@@ -92,7 +90,7 @@ func TestFindApprovalForConsumptionNeverScansApprovalHistory(t *testing.T) {
 
 	spy.approvalScans.Store(0)
 	if err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-1"`)},
 	}); err != nil {
 		t.Fatalf("DeleteSystem: %v", err)
 	}

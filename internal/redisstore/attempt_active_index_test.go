@@ -621,7 +621,7 @@ func seed10kTerminalAndActiveAttempts(tb testing.TB, store *EntityStore, termina
 	}
 
 	activeStates := []domain.AttemptState{domain.AttemptOffered, domain.AttemptClaimed, domain.AttemptRunning, domain.AttemptReconciling}
-	for i := 0; i < activeCount; i++ {
+	for i := range activeCount {
 		id := fmt.Sprintf("att_zactive_%04d", i)
 		state := activeStates[i%len(activeStates)]
 		if err := store.Create(ctx, domain.KindAttempt, attemptJSON(id, "job_live", "sys_live", state)); err != nil {
@@ -663,7 +663,7 @@ func TestListActiveAttemptsConstantCommandsWith10kTerminal(t *testing.T) {
 	}
 
 	// Verify idle cluster (0 active attempts, 10,000 terminal attempts) takes a single ZRange command.
-	for i := 0; i < activeCount; i++ {
+	for i := range activeCount {
 		id := fmt.Sprintf("att_zactive_%04d", i)
 		if _, err := store.Save(ctx, domain.KindAttempt, attemptJSON(id, "job_live", "sys_live", domain.AttemptSucceeded), 1); err != nil {
 			t.Fatalf("Save terminal %s: %v", id, err)

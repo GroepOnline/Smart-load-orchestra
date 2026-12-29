@@ -54,8 +54,7 @@ func redirectAddr(addr string) string {
 }
 
 func redisErrorMessage(err error) string {
-	var rErr redis.Error
-	if errors.As(err, &rErr) {
+	if rErr, ok := errors.AsType[redis.Error](err); ok {
 		return strings.TrimPrefix(rErr.Error(), "ERR ")
 	}
 	return strings.TrimPrefix(err.Error(), "ERR ")
@@ -100,15 +99,13 @@ func isClusterReloadError(err error) bool {
 	if errors.Is(err, redis.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
+	if _, ok := errors.AsType[*net.OpError](err); ok {
 		return true
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	if _, ok := errors.AsType[net.Error](err); ok {
 		return true
 	}
 	moved, _, _ := parseRedirectError(err)
@@ -266,10 +263,7 @@ func (p *ClusterPin) retryBackoff(attempt int) time.Duration {
 		return 0
 	}
 	minBackoff := opts.MinRetryBackoff
-	maxBackoff := opts.MaxRetryBackoff
-	if maxBackoff < minBackoff {
-		maxBackoff = minBackoff
-	}
+	maxBackoff := max(opts.MaxRetryBackoff, minBackoff)
 	d := minBackoff
 	for i := 0; i < attempt && d < maxBackoff; i++ {
 		if d > maxBackoff/2 {

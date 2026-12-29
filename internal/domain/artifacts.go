@@ -50,7 +50,7 @@ func validateArtifactPathPattern(pattern string) error {
 			return fmt.Errorf("contains control character 0x%02x", c)
 		}
 	}
-	for _, segment := range strings.Split(pattern, "/") {
+	for segment := range strings.SplitSeq(pattern, "/") {
 		switch segment {
 		case "":
 			return fmt.Errorf("contains an empty path segment")

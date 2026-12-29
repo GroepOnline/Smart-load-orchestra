@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
@@ -41,10 +42,8 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 		return nil, fmt.Errorf("telemetryapi: read, write, and approval scopes are required")
 	}
 	for _, family := range [][]string{scopes.Read, scopes.Write, scopes.Approve} {
-		for _, scope := range family {
-			if scope == "" {
-				return nil, fmt.Errorf("telemetryapi: scopes must not be empty")
-			}
+		if slices.Contains(family, "") {
+			return nil, fmt.Errorf("telemetryapi: scopes must not be empty")
 		}
 	}
 	var hOpts handlerOptions

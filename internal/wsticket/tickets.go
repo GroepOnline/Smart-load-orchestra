@@ -61,7 +61,7 @@ func NewRedisStore(slots redisstore.SlotClientProvider, tenant string, clock dom
 // deliberately not accepted in query strings because URLs are routinely logged.
 func FromSubprotocols(r *http.Request) (protocol, token string, ok bool) {
 	for _, header := range r.Header.Values("Sec-WebSocket-Protocol") {
-		for _, part := range strings.Split(header, ",") {
+		for part := range strings.SplitSeq(header, ",") {
 			candidate := strings.TrimSpace(part)
 			if value, found := strings.CutPrefix(candidate, "ticket."); found && value != "" {
 				return candidate, value, true

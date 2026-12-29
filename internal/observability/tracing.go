@@ -274,7 +274,7 @@ func sanitizeTracestate(values []string) string {
 	combined := strings.Join(nonEmpty, ",")
 	seen := make(map[string]bool)
 	var valid []string
-	for _, rawMember := range strings.Split(combined, ",") {
+	for rawMember := range strings.SplitSeq(combined, ",") {
 		member := strings.Trim(rawMember, " \t")
 		if member == "" {
 			continue

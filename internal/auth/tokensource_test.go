@@ -316,9 +316,7 @@ func TestOAuthTokenSourceSingleFlightAnd401StormProtection(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			tok, err := ts.Token(t.Context())
 			if err != nil {
 				errs <- err
@@ -327,7 +325,7 @@ func TestOAuthTokenSourceSingleFlightAnd401StormProtection(t *testing.T) {
 			if tok != "tok-1" {
 				errs <- fmt.Errorf("got %q, want tok-1", tok)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)
@@ -352,9 +350,7 @@ func TestOAuthTokenSourceSingleFlightAnd401StormProtection(t *testing.T) {
 	var retryWG sync.WaitGroup
 	retryErrs := make(chan error, workers)
 	for range workers {
-		retryWG.Add(1)
-		go func() {
-			defer retryWG.Done()
+		retryWG.Go(func() {
 			res, _, err := DoWithAuthRetry(t.Context(), ts, func(tok string) (*http.Request, error) {
 				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, apiSrv.URL, nil)
 				if err != nil {
@@ -371,7 +367,7 @@ func TestOAuthTokenSourceSingleFlightAnd401StormProtection(t *testing.T) {
 			if res.StatusCode != http.StatusOK {
 				retryErrs <- fmt.Errorf("status = %d; want 200", res.StatusCode)
 			}
-		}()
+		})
 	}
 	retryWG.Wait()
 	close(retryErrs)
@@ -695,13 +691,11 @@ func BenchmarkOAuthTokenSourceSingleFlight(b *testing.B) {
 			ts.Invalidate(benchTok)
 			var wg sync.WaitGroup
 			for range 16 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					if _, err := ts.Token(b.Context()); err != nil {
 						b.Error(err)
 					}
-				}()
+				})
 			}
 			wg.Wait()
 		}

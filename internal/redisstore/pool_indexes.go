@@ -284,7 +284,7 @@ func (s *EntityStore) backfillOnePoolIndexEntry(
 	curRaw := raw
 	const maxAttempts = 3
 	var lastID string
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		target, ok := resolvePoolIndexBackfillTarget(kind, curRaw, keyFn)
 		if !ok {
 			return false, true, nil

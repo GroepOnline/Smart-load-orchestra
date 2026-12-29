@@ -40,7 +40,7 @@ func TestLuaSourceInvariants(t *testing.T) {
 
 func luaCode(src string) string {
 	var code strings.Builder
-	for _, line := range strings.Split(src, "\n") {
+	for line := range strings.SplitSeq(src, "\n") {
 		if !strings.HasPrefix(strings.TrimSpace(line), "--") {
 			code.WriteString(line + "\n")
 		}

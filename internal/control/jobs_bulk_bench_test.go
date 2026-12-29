@@ -120,7 +120,7 @@ func seedBulkBenchDeps(tb testing.TB, svc *Service, spy *bulkJobSpyStore, clock 
 		tb.Fatal(err)
 	}
 	seedBatchEntity(tb, spy.batchLoadSpyStore, domain.KindPlatformPolicy, domain.PlatformPolicy{
-		Envelope:              domain.Envelope{ID: polID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: polID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		HeartbeatIntervalMs:   5000,
 		AcceptTTLMs:           20000,
 		RunningLeaseTTLMs:     45000,
@@ -137,30 +137,30 @@ func seedBulkBenchDeps(tb testing.TB, svc *Service, spy *bulkJobSpyStore, clock 
 		DedupePolicy: domain.DedupeNone,
 	})
 	seedBatchEntity(tb, spy.batchLoadSpyStore, domain.KindPool, domain.Pool{
-		Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Name:     "bench-pool",
-		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+		ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Name:  "bench-pool",
+		Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
 	})
 	secID, err := ids.NewEntityID(domain.KindSecretRef)
 	if err != nil {
 		tb.Fatal(err)
 	}
 	seedBatchEntity(tb, spy.batchLoadSpyStore, domain.KindSecretRef, domain.SecretRef{
-		Envelope:        domain.Envelope{ID: secID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: secID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Provider:        domain.SecretEnv,
 		ExternalURI:     "env://BENCH_SECRET",
 		RotationVersion: 1,
 		AllowedBindings: []string{"src"},
 	})
 	seedBatchEntity(tb, spy.batchLoadSpyStore, domain.KindSource, domain.Source{
-		Envelope:        domain.Envelope{ID: srcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: srcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TrustTier:       "trusted",
 		SecretRef:       secID,
 		CronPriorityCap: 100,
 		LabelMapping:    map[string]string{},
 	})
 	seedBatchEntity(tb, spy.batchLoadSpyStore, domain.KindExecutionProfile, domain.ExecutionProfile{
-		Envelope:                domain.Envelope{ID: prfID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: prfID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		PreferredIsolationOrder: []string{"moby-rootless"},
 		SpecsByIsolation:        map[string]map[string]any{"moby-rootless": {}},
 		DefaultResources:        domain.Resources{CPUMillis: 1000, MemoryBytes: 1 << 30},
@@ -173,7 +173,7 @@ func seedBulkBenchDeps(tb testing.TB, svc *Service, spy *bulkJobSpyStore, clock 
 		tb.Fatal(err)
 	}
 	seedBatchEntity(tb, spy.batchLoadSpyStore, domain.KindAdapterType, domain.AdapterType{
-		Envelope:     domain.Envelope{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Name:         domain.AdapterNodeDaemon,
 		ConfigSchema: map[string]any{},
 	})
@@ -182,7 +182,7 @@ func seedBulkBenchDeps(tb testing.TB, svc *Service, spy *bulkJobSpyStore, clock 
 		tb.Fatal(err)
 	}
 	seedBatchEntity(tb, spy.batchLoadSpyStore, domain.KindRateCard, domain.RateCard{
-		Envelope:       domain.Envelope{ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Unit:           domain.UnitCredits,
 		UnitMultiplier: 1.5,
 		FreeAllowance:  10,
@@ -245,7 +245,7 @@ func BenchmarkBulkCancelJobs100(b *testing.B) {
 		}
 		jobIDs[i] = jid
 		raw, err := json.Marshal(domain.Job{
-			Envelope:       domain.Envelope{ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			TenantID:       "t-bench",
 			PoolID:         poolID,
 			SourceID:       srcID,
@@ -302,7 +302,7 @@ func BenchmarkBulkRetryJobs100(b *testing.B) {
 		}
 		jobIDs[i] = jid
 		raw, err := json.Marshal(domain.Job{
-			Envelope:       domain.Envelope{ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			TenantID:       "t-bench",
 			PoolID:         poolID,
 			SourceID:       srcID,

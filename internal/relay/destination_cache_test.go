@@ -25,7 +25,7 @@ func TestDestinationCacheLeaderCancellationDoesNotPoisonWaiter(t *testing.T) {
 			return nil, ctx.Err()
 		}
 		return []domain.WebhookDestination{{
-			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA9", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA9", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Endpoint:   "https://live.example/hook",
 			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 			EventTypes: []string{"job.completed"},
@@ -110,7 +110,7 @@ func TestDestinationCacheClonesReturnedSlices(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	cache := newDestinationCache(5*time.Second, 5*time.Second, func(_ context.Context) ([]domain.WebhookDestination, error) {
 		return []domain.WebhookDestination{{
-			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FB1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FB1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Endpoint:   "https://original.example/hook",
 			SecretRefs: []string{"sec_orig_1", "sec_orig_2"},
 			EventTypes: []string{"job.completed", "job.failed"},
@@ -125,7 +125,7 @@ func TestDestinationCacheClonesReturnedSlices(t *testing.T) {
 	first[0].Endpoint = "https://corrupted.example/hook"
 	first[0].SecretRefs[0] = "sec_corrupted"
 	first[0].EventTypes[0] = "job.corrupted"
-	first[0] = domain.WebhookDestination{Envelope: domain.Envelope{ID: "sub_corrupted"}}
+	first[0] = domain.WebhookDestination{ID: "sub_corrupted"}
 
 	// Cache hit must still see the unmutated values; mutate it too to verify cache-hit cloning.
 	second, err := cache.Get(context.Background())
@@ -169,7 +169,7 @@ func TestDestinationCacheRefreshTimeoutClearsInflight(t *testing.T) {
 			return nil, ctx.Err()
 		}
 		return []domain.WebhookDestination{{
-			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FC2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FC2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Endpoint:   "https://recovered.example/hook",
 			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FC2"},
 			EventTypes: []string{"job.completed"},
@@ -214,7 +214,7 @@ func TestDestinationCachePanicRecovery(t *testing.T) {
 			panic("simulated destination scan panic")
 		}
 		return []domain.WebhookDestination{{
-			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Endpoint:   "https://healthy.example/hook",
 			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FD3"},
 			EventTypes: []string{"job.completed"},

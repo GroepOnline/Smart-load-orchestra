@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -92,12 +93,7 @@ func extractResourceDPoPNonceChallenge(res *http.Response) (string, bool) {
 }
 
 func hasDPoPNonceWWWAuthenticate(headers []string) bool {
-	for _, raw := range headers {
-		if parseDPoPNonceWWWAuthenticate(raw) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(headers, parseDPoPNonceWWWAuthenticate)
 }
 
 func skipHTTPAuthSpaces(s string, i int) int {

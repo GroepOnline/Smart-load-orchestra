@@ -401,7 +401,7 @@ func clusterInfoHealthy(info string) bool {
 }
 
 func clusterInfoValue(info, key string) string {
-	for _, line := range strings.Split(info, "\n") {
+	for line := range strings.SplitSeq(info, "\n") {
 		name, value, ok := strings.Cut(strings.TrimSpace(line), ":")
 		if ok && name == key {
 			return value

@@ -125,8 +125,8 @@ func envWithPrependedPath(dir string) []string {
 		if strings.HasPrefix(entry, "SLO_TOOL_BIN=") {
 			continue
 		}
-		if strings.HasPrefix(entry, "PATH=") {
-			env = append(env, "PATH="+dir+":"+strings.TrimPrefix(entry, "PATH="))
+		if after, ok := strings.CutPrefix(entry, "PATH="); ok {
+			env = append(env, "PATH="+dir+":"+after)
 			continue
 		}
 		env = append(env, entry)

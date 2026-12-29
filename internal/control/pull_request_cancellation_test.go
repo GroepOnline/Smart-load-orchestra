@@ -567,7 +567,7 @@ func seedControlPRCancelBenchJobs(b *testing.B, h *testControlHarness, poolID, s
 	if err != nil {
 		b.Fatal(err)
 	}
-	for i := 0; i < activeCount; i++ {
+	for i := range activeCount {
 		id := fmt.Sprintf("job_01J0000000000000%04dA%05d", iter%10000, i)
 		impact := controlPullRequestImpact(now, repoID, int(pullNum))
 		impact.SourceEvent.Concurrency = nil
@@ -582,7 +582,7 @@ func seedControlPRCancelBenchJobs(b *testing.B, h *testControlHarness, poolID, s
 			b.Fatal(err)
 		}
 	}
-	for i := 0; i < staleCount; i++ {
+	for i := range staleCount {
 		id := fmt.Sprintf("job_01J0000000000000%04dS%05d", iter%10000, i)
 		impact := controlPullRequestImpact(now, repoID, int(pullNum))
 		impact.SourceEvent.Concurrency = nil
@@ -692,7 +692,7 @@ func TestCancelPullRequestJobsBatchLoadsMixedPagesAndPrunesStale(t *testing.T) {
 
 	now := h.clock.Now().UTC()
 	var activeIDs []string
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		impact := controlPullRequestImpact(now, 1001, 42)
 		impact.SourceEvent.Concurrency = nil
 		job := controlImpactJob(pool.ID, src.ID, prf.ID, fmt.Sprintf("logical-batch-active-%d", i), impact)
@@ -812,7 +812,7 @@ func TestCancelPullRequestJobsRenewsBarrierEachStep(t *testing.T) {
 		seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
 		pool, _, prf, src, _ := seedBasicInfra(t, h)
 
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			impact := controlPullRequestImpact(h.clock.Now().UTC(), 1001, 51)
 			impact.SourceEvent.Concurrency = nil
 			job := controlImpactJob(pool.ID, src.ID, prf.ID, fmt.Sprintf("logical-throttle-%d", i), impact)
@@ -852,7 +852,7 @@ func TestCancelPullRequestJobsRenewsBarrierEachStep(t *testing.T) {
 		seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
 		pool, _, prf, src, _ := seedBasicInfra(t, h)
 
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			impact := controlPullRequestImpact(h.clock.Now().UTC(), 1001, 52)
 			impact.SourceEvent.Concurrency = nil
 			job := controlImpactJob(pool.ID, src.ID, prf.ID, fmt.Sprintf("logical-renew-%d", i), impact)

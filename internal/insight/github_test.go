@@ -48,7 +48,6 @@ func TestNewGitHubTrackerValidation(t *testing.T) {
 		{"bad version", "https://api.github.com", "t", "o", "r", "", time.Second},
 	}
 	for _, test := range tests {
-		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			_, err := NewGitHubTracker(test.base, test.token, test.owner, test.repo, test.version, test.timeout)
@@ -118,7 +117,7 @@ func TestGitHubTrackerListOpenPaginationLimit(t *testing.T) {
 	tracker, _ := newTestTracker(t, func(writer http.ResponseWriter, request *http.Request) {
 		page := request.URL.Query().Get("page")
 		_, _ = fmt.Fprint(writer, "[")
-		for index := 0; index < defaultIssuePageSize; index++ {
+		for index := range defaultIssuePageSize {
 			if index != 0 {
 				_, _ = io.WriteString(writer, ",")
 			}
@@ -173,7 +172,7 @@ func TestGitHubTrackerCommentsPaginationLimit(t *testing.T) {
 	tracker, _ := newTestTracker(t, func(writer http.ResponseWriter, request *http.Request) {
 		page := request.URL.Query().Get("page")
 		_, _ = fmt.Fprint(writer, "[")
-		for index := 0; index < defaultIssuePageSize; index++ {
+		for index := range defaultIssuePageSize {
 			if index != 0 {
 				_, _ = io.WriteString(writer, ",")
 			}

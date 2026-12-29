@@ -197,9 +197,7 @@ func TestConcurrentMaterializeAndSweepNeverDeletesActiveWorkspace(t *testing.T) 
 	const workers = 6
 	stopSweep := make(chan struct{})
 	var sweepWG sync.WaitGroup
-	sweepWG.Add(1)
-	go func() {
-		defer sweepWG.Done()
+	sweepWG.Go(func() {
 		for {
 			select {
 			case <-stopSweep:
@@ -209,7 +207,7 @@ func TestConcurrentMaterializeAndSweepNeverDeletesActiveWorkspace(t *testing.T) 
 				m2.SweepOrphanWorkspaces()
 			}
 		}
-	}()
+	})
 
 	errCh := make(chan error, workers)
 	var wg sync.WaitGroup

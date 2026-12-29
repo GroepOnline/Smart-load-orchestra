@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,12 +70,8 @@ func newChromeFixture(t *testing.T) *chromeFixture {
 
 func (f *chromeFixture) envSlice(override map[string]string) []string {
 	merged := make(map[string]string, len(f.env)+len(override))
-	for k, v := range f.env {
-		merged[k] = v
-	}
-	for k, v := range override {
-		merged[k] = v
-	}
+	maps.Copy(merged, f.env)
+	maps.Copy(merged, override)
 	out := make([]string, 0, len(merged))
 	for k, v := range merged {
 		out = append(out, k+"="+v)

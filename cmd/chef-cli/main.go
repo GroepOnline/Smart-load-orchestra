@@ -89,8 +89,7 @@ func handleRunError(err error, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
-	var exitErr *exitCodeError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exitCodeError](err); ok {
 		code := exitErr.code
 		if code <= 0 {
 			code = 1
