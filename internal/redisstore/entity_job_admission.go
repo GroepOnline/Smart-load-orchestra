@@ -188,6 +188,10 @@ func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMess
 	if err != nil {
 		return 0, err
 	}
+	downKey, err := JobDepsDownstreamKey(id)
+	if err != nil {
+		return 0, err
+	}
 	concMember := oldIdxKeys.concGroupMember
 	if concMember == "" {
 		concMember = newIdxKeys.concGroupMember
@@ -199,6 +203,7 @@ func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMess
 			oldIdxKeys.prKey, newIdxKeys.prKey, oldIdxKeys.dedupeKey, newIdxKeys.dedupeKey,
 			oldIdxKeys.stateKey, newIdxKeys.stateKey, oldIdxKeys.tenantKey, newIdxKeys.tenantKey,
 			oldIdxKeys.repoKey, newIdxKeys.repoKey, oldIdxKeys.poolKey, newIdxKeys.poolKey,
+			downKey, JobDepsDirtyIndexKey(),
 		},
 		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, concurrencyScriptFlag(concurrencyEnabled), concMember},
 		s.writePin)
@@ -236,16 +241,23 @@ func jobAdmissionJournalKeys(id string) ([]string, error) {
 	return []string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), itemsKey, pendingKey, expiresKey, metaKey}, nil
 }
 
-// SaveJobAdmissionWithJournal atomically saves a Job, moves tenant admission counters, and writes its mutation journal.
-func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
+func validateSaveJobAdmissionWithJournalInput(ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) error {
 	if ifMatch < 1 {
-		return 0, ErrPreconditionRequired
+		return ErrPreconditionRequired
 	}
 	if ifMatch == math.MaxInt64 {
-		return 0, fmt.Errorf("%w: revision overflow", ErrBadInput)
+		return fmt.Errorf("%w: revision overflow", ErrBadInput)
 	}
 	if tenantID == "" || oldClass == "" || newClass == "" || mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
-		return 0, ErrBadInput
+		return ErrBadInput
+	}
+	return nil
+}
+
+// SaveJobAdmissionWithJournal atomically saves a Job, moves tenant admission counters, and writes its mutation journal.
+func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
+	if err := validateSaveJobAdmissionWithJournalInput(ifMatch, tenantID, oldClass, newClass, mutationID, journal, journalTTL); err != nil {
+		return 0, err
 	}
 	id, err := extractPayloadID(payload)
 	if err != nil {
@@ -263,6 +275,10 @@ func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload j
 	if err != nil {
 		return 0, err
 	}
+	downKey, err := JobDepsDownstreamKey(id)
+	if err != nil {
+		return 0, err
+	}
 	concMember := oldIdxKeys.concGroupMember
 	if concMember == "" {
 		concMember = newIdxKeys.concGroupMember
@@ -272,6 +288,7 @@ func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload j
 		oldIdxKeys.prKey, newIdxKeys.prKey, oldIdxKeys.dedupeKey, newIdxKeys.dedupeKey,
 		oldIdxKeys.stateKey, newIdxKeys.stateKey, oldIdxKeys.tenantKey, newIdxKeys.tenantKey,
 		oldIdxKeys.repoKey, newIdxKeys.repoKey, oldIdxKeys.poolKey, newIdxKeys.poolKey,
+		downKey, JobDepsDirtyIndexKey(),
 	)
 	reply, err := s.pin.Run(ctx, ControlJobSaveJournal,
 		keys,
@@ -299,9 +316,14 @@ func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id stri
 	if err != nil {
 		return err
 	}
+	downKey, err := JobDepsDownstreamKey(id)
+	if err != nil {
+		return err
+	}
 	keys = append(keys,
 		concurrencyKey, JobConcurrencyQueuedIndexKey(), oldIdxKeys.prKey, oldIdxKeys.dedupeKey,
 		oldIdxKeys.stateKey, oldIdxKeys.tenantKey, oldIdxKeys.repoKey, oldIdxKeys.poolKey,
+		downKey, JobDepsDirtyIndexKey(),
 	)
 	_, err = s.pin.Run(ctx, ControlJobRemoveJournal,
 		keys,
@@ -330,11 +352,16 @@ func (s *EntityStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch
 	if err != nil {
 		return err
 	}
+	downKey, err := JobDepsDownstreamKey(id)
+	if err != nil {
+		return err
+	}
 	_, err = s.pin.Run(ctx, ControlJobRemove,
 		[]string{
 			entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(),
 			concurrencyKey, JobConcurrencyQueuedIndexKey(), oldIdxKeys.prKey, oldIdxKeys.dedupeKey,
 			oldIdxKeys.stateKey, oldIdxKeys.tenantKey, oldIdxKeys.repoKey, oldIdxKeys.poolKey,
+			downKey, JobDepsDirtyIndexKey(),
 		},
 		[]any{id, ifMatch, tenantID, oldClass, concurrencyScriptFlag(concurrencyEnabled), oldIdxKeys.concGroupMember},
 		s.writePin)

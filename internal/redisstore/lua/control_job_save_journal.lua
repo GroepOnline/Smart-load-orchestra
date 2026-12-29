@@ -23,6 +23,8 @@
 -- KEYS[20] = {tenant:ctl-job}:idx:repo:<repository_id> (new repo index or :idx:repo:none)
 -- KEYS[21] = {tenant:ctl-job}:idx:pool:<sha256> (old pool index or :idx:pool:none)
 -- KEYS[22] = {tenant:ctl-job}:idx:pool:<sha256> (new pool index or :idx:pool:none)
+-- KEYS[23] = {tenant:ctl-job}:dep:down:<id>
+-- KEYS[24] = {tenant:ctl-job}:idx:deps_dirty
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = if_match
@@ -51,7 +53,7 @@ local ttl_ms = tonumber(ARGV[10])
 local expected_generation = ARGV[11]
 local concurrency_enabled = ARGV[12]
 local conc_group_member = ARGV[13]
-if #KEYS ~= 22 or not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 or
+if #KEYS ~= 24 or not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 or
   not id or id == '' or not payload or payload == '' or not tenant or tenant == '' or
   not if_match or if_match < 1 or if_match % 1 ~= 0 or if_match > 9007199254740991 or
   not valid_class(old_class) or not valid_class(new_class) or
@@ -87,7 +89,9 @@ if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. i
   not valid_repo_or_none(KEYS[19], repo_idx_prefix) or
   not valid_repo_or_none(KEYS[20], repo_idx_prefix) or
   not valid_sha256_or_none(KEYS[21], pool_idx_prefix) or
-  not valid_sha256_or_none(KEYS[22], pool_idx_prefix) then
+  not valid_sha256_or_none(KEYS[22], pool_idx_prefix) or
+  KEYS[23] ~= base .. ':dep:down:' .. id or
+  KEYS[24] ~= base .. ':idx:deps_dirty' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local cur = redis.call('HGET', KEYS[1], 'rev')
@@ -238,6 +242,13 @@ if KEYS[21] ~= base .. ':idx:pool:none' and KEYS[21] ~= KEYS[22] then
 end
 if KEYS[22] ~= base .. ':idx:pool:none' then
   redis.call('ZADD', KEYS[22], 0, id)
+end
+if KEYS[15] ~= KEYS[16] and
+    (KEYS[16] == base .. ':idx:state:succeeded' or
+    KEYS[16] == base .. ':idx:state:failed' or
+    KEYS[16] == base .. ':idx:state:cancelled') and
+    redis.call('EXISTS', KEYS[23]) == 1 then
+  redis.call('ZADD', KEYS[24], 0, id)
 end
 local seq = redis.call('HINCRBY', KEYS[8], 'seq', 1)
 redis.call('HSET', KEYS[5], mutation_id, journal)

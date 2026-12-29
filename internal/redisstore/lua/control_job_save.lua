@@ -19,6 +19,8 @@
 -- KEYS[16] = {tenant:ctl-job}:idx:repo:<repository_id> (new repo index or :idx:repo:none)
 -- KEYS[17] = {tenant:ctl-job}:idx:pool:<sha256> (old pool index or :idx:pool:none)
 -- KEYS[18] = {tenant:ctl-job}:idx:pool:<sha256> (new pool index or :idx:pool:none)
+-- KEYS[19] = {tenant:ctl-job}:dep:down:<id>
+-- KEYS[20] = {tenant:ctl-job}:idx:deps_dirty
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = if_match
@@ -39,7 +41,7 @@ local old_class = ARGV[6]
 local new_class = ARGV[7]
 local concurrency_enabled = ARGV[8]
 local conc_group_member = ARGV[9]
-if #KEYS ~= 18 or not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 or
+if #KEYS ~= 20 or not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 or
   not id or id == '' or not payload or payload == '' or not tenant or tenant == '' or
   not if_match or if_match < 1 or if_match % 1 ~= 0 or if_match > 9007199254740991 or
   not valid_class(old_class) or not valid_class(new_class) or
@@ -72,7 +74,9 @@ if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. i
   not valid_repo_or_none(KEYS[15], repo_idx_prefix) or
   not valid_repo_or_none(KEYS[16], repo_idx_prefix) or
   not valid_sha256_or_none(KEYS[17], pool_idx_prefix) or
-  not valid_sha256_or_none(KEYS[18], pool_idx_prefix) then
+  not valid_sha256_or_none(KEYS[18], pool_idx_prefix) or
+  KEYS[19] ~= base .. ':dep:down:' .. id or
+  KEYS[20] ~= base .. ':idx:deps_dirty' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local cur = redis.call('HGET', KEYS[1], 'rev')
@@ -216,5 +220,12 @@ if KEYS[17] ~= base .. ':idx:pool:none' and KEYS[17] ~= KEYS[18] then
 end
 if KEYS[18] ~= base .. ':idx:pool:none' then
   redis.call('ZADD', KEYS[18], 0, id)
+end
+if KEYS[11] ~= KEYS[12] and
+    (KEYS[12] == base .. ':idx:state:succeeded' or
+    KEYS[12] == base .. ':idx:state:failed' or
+    KEYS[12] == base .. ':idx:state:cancelled') and
+    redis.call('EXISTS', KEYS[19]) == 1 then
+  redis.call('ZADD', KEYS[20], 0, id)
 end
 return next_rev

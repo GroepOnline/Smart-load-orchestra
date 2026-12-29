@@ -11,6 +11,11 @@ import (
 // that have upstream depends_on entries waiting for reconciliation.
 func JobDepsWaitingIndexKey() string { return "{tenant:ctl-job}:idx:deps_waiting" }
 
+// JobDepsDirtyIndexKey returns the same-slot sorted set tracking upstream job
+// IDs that reached a terminal state or were deleted while having downstream
+// dependents waiting for reconciliation.
+func JobDepsDirtyIndexKey() string { return "{tenant:ctl-job}:idx:deps_dirty" }
+
 // JobDepsDownstreamKey returns the same-slot sorted set tracking downstream job
 // IDs that declare a depends_on edge on upstreamJobID.
 func JobDepsDownstreamKey(upstreamJobID string) (string, error) {
@@ -132,4 +137,24 @@ func (s *EntityStore) ListDependentJobIDs(ctx context.Context, upstreamJobID, cu
 		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
 	return s.scanLexMembers(ctx, downKey, cursor, limit)
+}
+
+// ScanDirtyDependencyUpstreamIDs returns up to limit dirty upstream job IDs
+// from {tenant:ctl-job}:idx:deps_dirty in lexicographical cursor order.
+func (s *EntityStore) ScanDirtyDependencyUpstreamIDs(ctx context.Context, cursor string, limit int) ([]string, string, error) {
+	if cursor != "" {
+		if err := checkID("cursor", cursor); err != nil {
+			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+	}
+	return s.scanLexMembers(ctx, JobDepsDirtyIndexKey(), cursor, limit)
+}
+
+// ClearDirtyDependencyUpstreamIDs removes processed upstream job IDs from
+// {tenant:ctl-job}:idx:deps_dirty.
+func (s *EntityStore) ClearDirtyDependencyUpstreamIDs(ctx context.Context, upstreamJobIDs ...string) error {
+	if len(upstreamJobIDs) == 0 {
+		return nil
+	}
+	return s.pruneIndexMembers(ctx, JobDepsDirtyIndexKey(), upstreamJobIDs...)
 }

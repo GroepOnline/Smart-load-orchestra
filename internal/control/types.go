@@ -133,6 +133,10 @@ type Config struct {
 	// runs a bounded reconciliation sweep over parked BUFFER_ONE schedules.
 	// Zero uses defaultScheduleBufferedWaitSweepInterval.
 	ScheduleBufferedWaitSweepInterval time.Duration
+	// JobDepsSafetySweepInterval bounds how frequently ReconcileJobDependencies
+	// scans one bounded cursor page of idx:deps_waiting as a safety sweep.
+	// Zero uses defaultJobDepsSafetySweepInterval.
+	JobDepsSafetySweepInterval time.Duration
 }
 
 func (c Config) validateDurableTunables() error {
@@ -153,6 +157,9 @@ func (c Config) validateDurableTunables() error {
 	}
 	if c.ScheduleBufferedWaitSweepInterval < 0 {
 		return errors.New("control: ScheduleBufferedWaitSweepInterval must be >= 0")
+	}
+	if c.JobDepsSafetySweepInterval < 0 {
+		return errors.New("control: JobDepsSafetySweepInterval must be >= 0")
 	}
 	return nil
 }
@@ -265,6 +272,8 @@ type AuxStore interface {
 	PruneWaitingDependentJob(ctx context.Context, jobID string, upstreamJobIDs []string, force bool) (bool, error)
 	ScanWaitingDependentJobIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
 	ListDependentJobIDs(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error)
+	ScanDirtyDependencyUpstreamIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
+	ClearDirtyDependencyUpstreamIDs(ctx context.Context, upstreamJobIDs ...string) error
 	LoadTenantJobCounts(ctx context.Context, tenantID string) (queued, active int64, err error)
 	SyncRegistrationStatusIndex(ctx context.Context, id string, status domain.RegistrationStatus) error
 	ListRegistrationStatusIDs(ctx context.Context, status domain.RegistrationStatus, cursor string, limit int) ([]string, string, error)
@@ -392,6 +401,9 @@ type Service struct {
 	bufferedWaitSweepMu     sync.Mutex
 	bufferedWaitSweepCursor string
 	bufferedWaitLastSweep   time.Time
+	depsSweepMu             sync.Mutex
+	depsSweepCursor         string
+	depsLastSweep           time.Time
 }
 
 // NewService validates cfg and deps and constructs a ready Control Plane Service.

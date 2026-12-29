@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -20,6 +21,7 @@ func TestJobDependencyKeysShareJobSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitKey := JobDepsWaitingIndexKey()
+	dirtyKey := JobDepsDirtyIndexKey()
 	downKey1, err := JobDepsDownstreamKey("job_01J00000000000000000000001")
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +30,7 @@ func TestJobDependencyKeysShareJobSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allKeys := []string{idxKey, entKey, waitKey, downKey1, downKey2}
+	allKeys := []string{idxKey, entKey, waitKey, dirtyKey, downKey1, downKey2}
 	if err := AssertSameSlot(allKeys); err != nil {
 		t.Fatalf("job dependency keys must share one Valkey hash slot: %v", err)
 	}
@@ -160,5 +162,107 @@ func TestJobDependencyRegisterScanListPrune(t *testing.T) {
 	}
 	if err := env.entities.RegisterJobDependencies(ctx, "job_01J00000000000000000000099", []string{up1}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing job err=%v, want ErrNotFound", err)
+	}
+}
+
+func TestJobDependencyDirtyUpstreamAtomicEnqueue(t *testing.T) {
+	ctx := context.Background()
+	env := newControlTestEnv(t, 4)
+
+	mustMarshalJob := func(id string, state domain.JobState) json.RawMessage {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"id":        id,
+			"tenant_id": "t1",
+			"state":     string(state),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	createJob := func(id string) {
+		t.Helper()
+		if err := env.entities.CreateJobAdmission(ctx, mustMarshalJob(id, domain.JobQueued), "t1", "queued", 100, 100, nil); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+	}
+
+	upSave := "job_01J00000000000000000000011"
+	upJournal := "job_01J00000000000000000000012"
+	upRemoveJournal := "job_01J00000000000000000000013"
+	upRemove := "job_01J00000000000000000000014"
+	noDown := "job_01J00000000000000000000015"
+	child := "job_01J00000000000000000000016"
+
+	for _, id := range []string{upSave, upJournal, upRemoveJournal, upRemove, noDown, child} {
+		createJob(id)
+	}
+	if err := env.entities.RegisterJobDependencies(ctx, child, []string{upSave, upJournal, upRemoveJournal, upRemove}); err != nil {
+		t.Fatalf("RegisterJobDependencies: %v", err)
+	}
+
+	// Non-terminal transition must NOT mark upstream dirty.
+	rev, err := env.entities.SaveJobAdmission(ctx, mustMarshalJob(upSave, domain.JobRunning), 1, "t1", "queued", "active")
+	if err != nil || rev != 2 {
+		t.Fatalf("SaveJobAdmission running = (%d, %v), want (2, nil)", rev, err)
+	}
+	// Terminal transition on a job with NO downstream dependents must NOT mark dirty.
+	if _, err := env.entities.SaveJobAdmission(ctx, mustMarshalJob(noDown, domain.JobSucceeded), 1, "t1", "queued", "none"); err != nil {
+		t.Fatalf("SaveJobAdmission noDown succeeded: %v", err)
+	}
+	dirty, _, err := env.entities.ScanDirtyDependencyUpstreamIDs(ctx, "", 10)
+	if err != nil || len(dirty) != 0 {
+		t.Fatalf("dirty after non-terminal/no-down = (%v, %v), want empty", dirty, err)
+	}
+
+	// Terminal transitions via all 4 write paths mark dirty when dep:down:<id> is non-empty.
+	if _, err := env.entities.SaveJobAdmission(ctx, mustMarshalJob(upSave, domain.JobSucceeded), 2, "t1", "active", "none"); err != nil {
+		t.Fatalf("SaveJobAdmission succeeded: %v", err)
+	}
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, mustMarshalJob(upJournal, domain.JobFailed), 1, "t1", "queued", "none", "mut-1", json.RawMessage(`{"op":"fail"}`), time.Minute, ""); err != nil {
+		t.Fatalf("SaveJobAdmissionWithJournal failed: %v", err)
+	}
+	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, upRemoveJournal, 1, "t1", "queued", "mut-2", json.RawMessage(`{"op":"del"}`), time.Minute, ""); err != nil {
+		t.Fatalf("RemoveJobAdmissionWithJournal: %v", err)
+	}
+	if err := env.entities.RemoveJobAdmission(ctx, upRemove, 1, "t1", "queued"); err != nil {
+		t.Fatalf("RemoveJobAdmission: %v", err)
+	}
+
+	page1, next, err := env.entities.ScanDirtyDependencyUpstreamIDs(ctx, "", 2)
+	if err != nil || len(page1) != 2 || page1[0] != upSave || page1[1] != upJournal || next != upJournal {
+		t.Fatalf("dirty page1 = (%v, %q, %v)", page1, next, err)
+	}
+	page2, next2, err := env.entities.ScanDirtyDependencyUpstreamIDs(ctx, next, 10)
+	if err != nil || len(page2) != 2 || page2[0] != upRemoveJournal || page2[1] != upRemove || next2 != "" {
+		t.Fatalf("dirty page2 = (%v, %q, %v)", page2, next2, err)
+	}
+
+	if err := env.entities.ClearDirtyDependencyUpstreamIDs(ctx, upSave, upJournal); err != nil {
+		t.Fatalf("ClearDirtyDependencyUpstreamIDs: %v", err)
+	}
+	remaining, _, err := env.entities.ScanDirtyDependencyUpstreamIDs(ctx, "", 10)
+	if err != nil || len(remaining) != 2 || remaining[0] != upRemoveJournal || remaining[1] != upRemove {
+		t.Fatalf("remaining dirty = (%v, %v)", remaining, err)
+	}
+	if err := env.entities.ClearDirtyDependencyUpstreamIDs(ctx, upRemoveJournal, upRemove); err != nil {
+		t.Fatalf("ClearDirtyDependencyUpstreamIDs rest: %v", err)
+	}
+	remaining, _, err = env.entities.ScanDirtyDependencyUpstreamIDs(ctx, "", 10)
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("remaining dirty after full clear = (%v, %v), want empty", remaining, err)
+	}
+
+	// Re-saving an already-terminal job without changing state must NOT re-mark idx:deps_dirty.
+	if _, err := env.entities.SaveJobAdmission(ctx, mustMarshalJob(upSave, domain.JobSucceeded), 3, "t1", "none", "none"); err != nil {
+		t.Fatalf("SaveJobAdmission unchanged terminal: %v", err)
+	}
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, mustMarshalJob(upJournal, domain.JobFailed), 2, "t1", "none", "none", "mut-3", json.RawMessage(`{"op":"noop"}`), time.Minute, ""); err != nil {
+		t.Fatalf("SaveJobAdmissionWithJournal unchanged terminal: %v", err)
+	}
+	remaining, _, err = env.entities.ScanDirtyDependencyUpstreamIDs(ctx, "", 10)
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("dirty after unchanged terminal saves = (%v, %v), want empty", remaining, err)
 	}
 }
