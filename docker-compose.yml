@@ -31,7 +31,7 @@ services:
       CHEF_LOG_LEVEL: "${CHEF_LOG_LEVEL:-info}"
     ports:
       - "127.0.0.1:8081:8081"
-    # Exceeds worker_shutdown_timeout_ms (10s) + http_shutdown_timeout_ms (5s).
+    # Exceeds worker_shutdown_timeout_ms (15s) + 1s + http_shutdown_timeout_ms (5s).
     stop_grace_period: 25s
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/readyz"]

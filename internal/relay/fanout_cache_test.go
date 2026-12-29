@@ -69,15 +69,15 @@ func TestConfigValidationNewClassCFieldsAndRetryBudget(t *testing.T) {
 		t.Fatalf("LoadFileConfig: %v", err)
 	}
 	for name, mutate := range map[string]func(*FileConfig){
-		"retry_initial_zero":        func(c *FileConfig) { c.RetryInitialBackoffMS = 0 },
-		"retry_max_zero":            func(c *FileConfig) { c.RetryMaxBackoffMS = 0 },
-		"retry_max_lt_initial":      func(c *FileConfig) { c.RetryInitialBackoffMS = 500; c.RetryMaxBackoffMS = 200 },
-		"retry_after_zero":          func(c *FileConfig) { c.RetryMaxRetryAfterMS = 0 },
-		"dest_cache_ttl_zero":       func(c *FileConfig) { c.DestinationCacheTTLMS = 0 },
-		"max_concurrent_zero":       func(c *FileConfig) { c.MaxConcurrentDeliveries = 0 },
-		"stream_max_len_zero":       func(c *FileConfig) { c.StreamMaxLen = 0 },
-		"budget_exceeds_shutdown":   func(c *FileConfig) { c.WorkerShutdownTimeoutMS = 5000 },
-		"budget_exceeds_claim_idle": func(c *FileConfig) { c.StreamClaimMinIdleMS = 6000 },
+		"retry_initial_zero":       func(c *FileConfig) { c.RetryInitialBackoffMS = 0 },
+		"retry_max_zero":           func(c *FileConfig) { c.RetryMaxBackoffMS = 0 },
+		"retry_max_lt_initial":     func(c *FileConfig) { c.RetryInitialBackoffMS = 500; c.RetryMaxBackoffMS = 200 },
+		"retry_after_zero":         func(c *FileConfig) { c.RetryMaxRetryAfterMS = 0 },
+		"dest_cache_ttl_zero":      func(c *FileConfig) { c.DestinationCacheTTLMS = 0 },
+		"max_concurrent_zero":      func(c *FileConfig) { c.MaxConcurrentDeliveries = 0 },
+		"stream_max_len_zero":      func(c *FileConfig) { c.StreamMaxLen = 0 },
+		"budget_equals_shutdown":   func(c *FileConfig) { c.WorkerShutdownTimeoutMS = 10000 },
+		"budget_equals_claim_idle": func(c *FileConfig) { c.StreamClaimMinIdleMS = 10000 },
 	} {
 		t.Run("file_"+name, func(t *testing.T) {
 			fc := validFC
@@ -87,6 +87,14 @@ func TestConfigValidationNewClassCFieldsAndRetryBudget(t *testing.T) {
 			}
 		})
 	}
+	t.Run("file_budget_above_threshold", func(t *testing.T) {
+		fc := validFC
+		fc.WorkerShutdownTimeoutMS = 10001
+		fc.StreamClaimMinIdleMS = 10001
+		if err := fc.Validate(); err != nil {
+			t.Fatalf("file config just above 10000ms budget rejected: %v", err)
+		}
+	})
 
 	validCfg := testRelayConfig(t)
 	for name, mutate := range map[string]func(*Config){
@@ -96,12 +104,12 @@ func TestConfigValidationNewClassCFieldsAndRetryBudget(t *testing.T) {
 			c.RetryInitialBackoff = 500 * time.Millisecond
 			c.RetryMaxBackoff = 200 * time.Millisecond
 		},
-		"retry_after_zero":          func(c *Config) { c.RetryMaxRetryAfter = 0 },
-		"dest_cache_ttl_zero":       func(c *Config) { c.DestinationCacheTTL = 0 },
-		"max_concurrent_zero":       func(c *Config) { c.MaxConcurrentDeliveries = 0 },
-		"stream_max_len_zero":       func(c *Config) { c.StreamMaxLen = 0 },
-		"budget_exceeds_shutdown":   func(c *Config) { c.WorkerShutdownTimeout = 5 * time.Second },
-		"budget_exceeds_claim_idle": func(c *Config) { c.StreamClaimMinIdle = 6 * time.Second },
+		"retry_after_zero":         func(c *Config) { c.RetryMaxRetryAfter = 0 },
+		"dest_cache_ttl_zero":      func(c *Config) { c.DestinationCacheTTL = 0 },
+		"max_concurrent_zero":      func(c *Config) { c.MaxConcurrentDeliveries = 0 },
+		"stream_max_len_zero":      func(c *Config) { c.StreamMaxLen = 0 },
+		"budget_equals_shutdown":   func(c *Config) { c.WorkerShutdownTimeout = 10 * time.Second },
+		"budget_equals_claim_idle": func(c *Config) { c.StreamClaimMinIdle = 10 * time.Second },
 	} {
 		t.Run("runtime_"+name, func(t *testing.T) {
 			cfg := validCfg
@@ -111,6 +119,14 @@ func TestConfigValidationNewClassCFieldsAndRetryBudget(t *testing.T) {
 			}
 		})
 	}
+	t.Run("runtime_budget_above_threshold", func(t *testing.T) {
+		cfg := validCfg
+		cfg.WorkerShutdownTimeout = 10001 * time.Millisecond
+		cfg.StreamClaimMinIdle = 10001 * time.Millisecond
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("runtime config just above 10000ms budget rejected: %v", err)
+		}
+	})
 }
 
 func TestDestinationCacheHitDeduplicationAndTTLExpiry(t *testing.T) {
