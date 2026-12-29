@@ -8,79 +8,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-// IsEmpty reports whether no approval filter predicates are set.
-func (f ApprovalListFilter) IsEmpty() bool {
-	return f.Status == nil
-}
-
-// Validate checks populated approval filter predicates before querying storage.
-func (f ApprovalListFilter) Validate() error {
-	if f.Status != nil && !f.Status.Valid() {
-		return badRequest(fmt.Sprintf("invalid approval status %q", *f.Status), nil)
-	}
-	return nil
-}
-
-// ListApprovals lists Approval records with cursor pagination and optional status filtering.
-func (s *Service) ListApprovals(ctx context.Context, filter ApprovalListFilter, cursor string, limit int) (ListPage[domain.Approval], error) {
-	if err := filter.Validate(); err != nil {
-		return ListPage[domain.Approval]{}, err
-	}
-	if filter.IsEmpty() {
-		return listEntities[domain.Approval](ctx, s, domain.KindApproval, cursor, limit)
-	}
-	return listApprovalsFiltered(ctx, s, *filter.Status, cursor, limit)
-}
-
-func listApprovalsFiltered(ctx context.Context, s *Service, status domain.ApprovalStatus, cursor string, limit int) (ListPage[domain.Approval], error) {
-	var zero ListPage[domain.Approval]
-	n, err := s.normalizeLimit(limit)
-	if err != nil {
-		return zero, err
-	}
-	batchSize := max(n+1, 32)
-	items := make([]domain.Approval, 0, n)
-	scanCursor := cursor
-	seenCursors := map[string]bool{cursor: true}
-	hasMore := false
-
-	for !hasMore {
-		raws, batchNext, err := s.deps.Entities.Scan(ctx, domain.KindApproval, scanCursor, batchSize)
-		if err != nil {
-			return zero, translateError(err)
-		}
-		for _, raw := range raws {
-			var item domain.Approval
-			if err := json.Unmarshal(raw, &item); err != nil {
-				return zero, fmt.Errorf("control: decode %s list item: %w", domain.KindApproval, err)
-			}
-			if item.Status != status {
-				continue
-			}
-			if len(items) < n {
-				items = append(items, item)
-				continue
-			}
-			hasMore = true
-			break
-		}
-		if hasMore || batchNext == "" {
-			break
-		}
-		if seenCursors[batchNext] {
-			return zero, conflict(ErrCodeStateConflict, "approval scan cursor did not make progress", nil)
-		}
-		seenCursors[batchNext] = true
-		scanCursor = batchNext
-	}
-
-	var nextCursor string
-	if hasMore && len(items) > 0 {
-		nextCursor = items[len(items)-1].ID
-	}
-	return ListPage[domain.Approval]{Items: items, NextCursor: nextCursor}, nil
-}
-
 // CreateApproval creates a new approval request. Terminal decision states and
 // reviewer identity cannot be minted by the caller: every user-created record
 // starts as an unreviewed pending request.
@@ -88,7 +15,9 @@ func (s *Service) CreateApproval(ctx context.Context, opts MutateOptions, a doma
 	a.Status = domain.ApprovalPending
 	a.Reviewer = nil
 	a.Consumption = nil
-	return createEntity(ctx, s, domain.KindApproval, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, nil)
+	return createEntity(ctx, s, domain.KindApproval, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, func(ctx context.Context, created domain.Approval) error {
+		return s.syncApprovalStatusIndex(ctx, created.ID, created.Status)
+	})
 }
 
 // GetApproval loads an Approval record by ID.
@@ -135,12 +64,16 @@ func (s *Service) PutApproval(ctx context.Context, id string, opts MutateOptions
 	// Consumption is service-owned. A caller can no more unspend an approval
 	// than it can mint a reviewer identity.
 	a.Consumption = prev.Consumption
-	return putEntity(ctx, s, domain.KindApproval, id, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, nil)
+	return putEntity(ctx, s, domain.KindApproval, id, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, func(ctx context.Context, _, next domain.Approval) error {
+		return s.syncApprovalStatusIndex(ctx, next.ID, next.Status)
+	})
 }
 
 // DeleteApproval deletes an Approval record with If-Match CAS.
 func (s *Service) DeleteApproval(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntity(ctx, s, domain.KindApproval, id, opts, nil)
+	return deleteEntity(ctx, s, domain.KindApproval, id, opts, func(ctx context.Context, _ json.RawMessage) error {
+		return s.removeApprovalStatusIndex(ctx, id)
+	})
 }
 
 func approvalConsumptionToken(opts MutateOptions, operation string, action domain.ApprovalAction, resourceID string, incarnation ...string) string {
@@ -251,7 +184,9 @@ func (s *Service) consumeApproval(ctx context.Context, approval domain.Approval,
 	if err := s.validateRawAndDomain(ctx, domain.KindApproval, raw, current.Validate); err != nil {
 		return err
 	}
-	_, _, err = executePutMutation(ctx, s, domain.KindApproval, current.ID, storeRev, storeRev, prevRaw, raw, token, lifecycle, prev, current, nil)
+	_, _, err = executePutMutation(ctx, s, domain.KindApproval, current.ID, storeRev, storeRev, prevRaw, raw, token, lifecycle, prev, current, func(ctx context.Context, _, next domain.Approval) error {
+		return s.syncApprovalStatusIndex(ctx, next.ID, next.Status)
+	})
 	return err
 }
 
@@ -423,6 +358,9 @@ func (s *Service) createPendingApproval(ctx context.Context, pending domain.Appr
 	}
 	if err := s.deps.Entities.Create(ctx, domain.KindApproval, raw); err != nil {
 		return translateError(err)
+	}
+	if err := s.syncApprovalStatusIndex(ctx, pending.ID, pending.Status); err != nil {
+		return err
 	}
 	return s.emitEventWithID(ctx, deterministicEventID("approval-requested-v1", pending.ID), "approval.requested", pending.ID, nil, nil, map[string]any{
 		"approval_id": pending.ID,

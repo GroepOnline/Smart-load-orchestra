@@ -113,6 +113,9 @@ func (s *Service) executeApprovalDecision(
 		if _, err := s.deps.Entities.Save(ctx, domain.KindApproval, raw, curRev); err != nil {
 			return out, translateError(err)
 		}
+		if err := s.syncApprovalStatusIndex(ctx, id, cur.Status); err != nil {
+			return out, err
+		}
 		if err := s.emitApprovalDecisionEvent(ctx, opts, event, cur); err != nil {
 			return out, err
 		}
@@ -144,6 +147,9 @@ func (s *Service) recoverApprovalDecision(
 		return out, false, nil
 	}
 	if !opts.DryRun {
+		if err := s.syncApprovalStatusIndex(ctx, id, cur.Status); err != nil {
+			return out, false, err
+		}
 		if err := s.emitApprovalDecisionEvent(ctx, opts, event, cur); err != nil {
 			return out, false, err
 		}

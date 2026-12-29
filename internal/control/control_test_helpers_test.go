@@ -169,51 +169,53 @@ type memStore struct {
 		prop domain.SyncProposal
 		rev  int64
 	}
-	configRev              int64
-	configRevToken         string
-	poolSys                map[string]string
-	poolSysRev             map[string]int64
-	scheduleDueIdx         map[string]int64
-	scheduleWaitJobBySched map[string]string
-	scheduleWaitByJob      map[string]map[string]struct{}
-	poolSysEntity          map[string]domain.System
-	poolReserved           map[string]int64
-	poolTelemetry          map[string]redisstore.PoolSystemTelemetry
-	poolBurstStarts        map[string]map[string]int64
-	poolLastAssign         map[string]string
-	beforeOfferAttempt     func(in redisstore.OfferAttemptInput)
-	poolSeq                map[string]int64
-	poolOffers             map[string]memPoolOffer
-	poolActions            map[string]int64
-	poolCancelPending      map[string]bool
-	poolCancelActive       map[string]bool
-	poolJobMeta            map[string]bool
-	jobDepsWaiting         map[string]struct{}
-	jobDepsDownstream      map[string]map[string]struct{}
-	jobDepsDirty           map[string]struct{}
-	budLimits              map[string]int64
-	budLimitRev            map[string]int64
-	budAccounts            map[string]*memBudgetAccount
-	leases                 map[string]memLeaseEntry
-	outbox                 []domain.Event
-	idem                   map[string]memIdemEntry
-	jobAdm                 map[string]map[string]int64
-	pruneDedupeErr         error
-	jobConcurrency         map[string]redisstore.JobConcurrencyState
-	jobConcQueued          map[string]struct{}
-	jobPRIdx               map[string]map[string]struct{}
-	jobDedupeIdx           map[string]map[string]struct{}
-	jobFilterIdx           map[string]map[string]struct{}
-	regStatusIdx           map[domain.RegistrationStatus]map[string]struct{}
-	regStatusBackfilled    bool
-	approvalActiveIdx      map[string]map[string]struct{}
-	approvalConsumedIdx    map[string]string
-	approvalBackfilled     bool
-	sysPoolIdx             map[string]map[string]struct{}
-	rulePoolIdx            map[string]map[string]struct{}
-	quotaTenantIdx         map[string]map[string]struct{}
-	prBarriers             map[string]memPullRequestAdmissionBarrier
-	prReports              map[string]memPullRequestCancellationReport
+	configRev                int64
+	configRevToken           string
+	poolSys                  map[string]string
+	poolSysRev               map[string]int64
+	scheduleDueIdx           map[string]int64
+	scheduleWaitJobBySched   map[string]string
+	scheduleWaitByJob        map[string]map[string]struct{}
+	poolSysEntity            map[string]domain.System
+	poolReserved             map[string]int64
+	poolTelemetry            map[string]redisstore.PoolSystemTelemetry
+	poolBurstStarts          map[string]map[string]int64
+	poolLastAssign           map[string]string
+	beforeOfferAttempt       func(in redisstore.OfferAttemptInput)
+	poolSeq                  map[string]int64
+	poolOffers               map[string]memPoolOffer
+	poolActions              map[string]int64
+	poolCancelPending        map[string]bool
+	poolCancelActive         map[string]bool
+	poolJobMeta              map[string]bool
+	jobDepsWaiting           map[string]struct{}
+	jobDepsDownstream        map[string]map[string]struct{}
+	jobDepsDirty             map[string]struct{}
+	budLimits                map[string]int64
+	budLimitRev              map[string]int64
+	budAccounts              map[string]*memBudgetAccount
+	leases                   map[string]memLeaseEntry
+	outbox                   []domain.Event
+	idem                     map[string]memIdemEntry
+	jobAdm                   map[string]map[string]int64
+	pruneDedupeErr           error
+	jobConcurrency           map[string]redisstore.JobConcurrencyState
+	jobConcQueued            map[string]struct{}
+	jobPRIdx                 map[string]map[string]struct{}
+	jobDedupeIdx             map[string]map[string]struct{}
+	jobFilterIdx             map[string]map[string]struct{}
+	regStatusIdx             map[domain.RegistrationStatus]map[string]struct{}
+	regStatusBackfilled      bool
+	approvalActiveIdx        map[string]map[string]struct{}
+	approvalConsumedIdx      map[string]string
+	approvalBackfilled       bool
+	approvalStatusIdx        map[domain.ApprovalStatus]map[string]struct{}
+	approvalStatusBackfilled bool
+	sysPoolIdx               map[string]map[string]struct{}
+	rulePoolIdx              map[string]map[string]struct{}
+	quotaTenantIdx           map[string]map[string]struct{}
+	prBarriers               map[string]memPullRequestAdmissionBarrier
+	prReports                map[string]memPullRequestCancellationReport
 	// jobConcurrencyActivated mirrors the durable cutover marker; the
 	// constructor enables it so existing dispatch tests keep exercising the
 	// activated path, and the cutover tests turn it off explicitly.
@@ -258,6 +260,7 @@ func newMemStore(clock domain.Clock) *memStore {
 		regStatusIdx:            make(map[domain.RegistrationStatus]map[string]struct{}),
 		approvalActiveIdx:       make(map[string]map[string]struct{}),
 		approvalConsumedIdx:     make(map[string]string),
+		approvalStatusIdx:       make(map[domain.ApprovalStatus]map[string]struct{}),
 		sysPoolIdx:              make(map[string]map[string]struct{}),
 		rulePoolIdx:             make(map[string]map[string]struct{}),
 		quotaTenantIdx:          make(map[string]map[string]struct{}),
@@ -1127,34 +1130,43 @@ func (m *memStore) PruneRegistrationStatusIDs(_ context.Context, status domain.R
 	return nil
 }
 
-func (m *memStore) BackfillRegistrationStatusIndexes(_ context.Context, scanLimit int) (redisstore.RegistrationStatusIndexMigrationReport, error) {
-	var report redisstore.RegistrationStatusIndexMigrationReport
+func (m *memStore) backfillMemDecisionStatusIndexes(kind domain.EntityKind, idx map[domain.DecisionStatus]map[string]struct{}, backfilled *bool, scanLimit int) (scanned, indexed int, already bool, err error) {
 	if scanLimit < 1 {
-		return report, redisstore.ErrBadInput
+		return 0, 0, false, redisstore.ErrBadInput
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.regStatusBackfilled {
-		report.AlreadyCompleted = true
-		return report, nil
+	if *backfilled {
+		return 0, 0, true, nil
 	}
-	for id, entry := range m.entities[domain.KindRegistration] {
-		report.ScannedRegistrations++
-		var reg domain.Registration
-		if err := json.Unmarshal(entry.payload, &reg); err != nil {
-			return report, err
+	for id, entry := range m.entities[kind] {
+		scanned++
+		var doc struct {
+			Status domain.DecisionStatus `json:"status"`
 		}
-		if !reg.Status.Valid() {
-			return report, redisstore.ErrBadInput
+		if err := json.Unmarshal(entry.payload, &doc); err != nil {
+			return scanned, indexed, false, err
 		}
-		if m.regStatusIdx[reg.Status] == nil {
-			m.regStatusIdx[reg.Status] = make(map[string]struct{})
+		if !doc.Status.Valid() {
+			return scanned, indexed, false, redisstore.ErrBadInput
 		}
-		m.regStatusIdx[reg.Status][id] = struct{}{}
-		report.IndexedRegistrations++
+		if idx[doc.Status] == nil {
+			idx[doc.Status] = make(map[string]struct{})
+		}
+		idx[doc.Status][id] = struct{}{}
+		indexed++
 	}
-	m.regStatusBackfilled = true
-	return report, nil
+	*backfilled = true
+	return scanned, indexed, false, nil
+}
+
+func (m *memStore) BackfillRegistrationStatusIndexes(_ context.Context, scanLimit int) (redisstore.RegistrationStatusIndexMigrationReport, error) {
+	scanned, indexed, already, err := m.backfillMemDecisionStatusIndexes(domain.KindRegistration, m.regStatusIdx, &m.regStatusBackfilled, scanLimit)
+	return redisstore.RegistrationStatusIndexMigrationReport{
+		ScannedRegistrations: scanned,
+		IndexedRegistrations: indexed,
+		AlreadyCompleted:     already,
+	}, err
 }
 
 func memApprovalActiveKey(action domain.ApprovalAction, resourceID string) string {
@@ -1292,6 +1304,73 @@ func (m *memStore) BackfillApprovalSecondaryIndexes(_ context.Context, scanLimit
 	}
 	m.approvalBackfilled = true
 	return report, nil
+}
+
+func (m *memStore) SyncApprovalStatusIndex(_ context.Context, id string, status domain.ApprovalStatus) error {
+	if id == "" || !status.Valid() {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range []domain.ApprovalStatus{domain.ApprovalPending, domain.ApprovalApproved, domain.ApprovalRejected} {
+		if s == status {
+			if m.approvalStatusIdx[s] == nil {
+				m.approvalStatusIdx[s] = make(map[string]struct{})
+			}
+			m.approvalStatusIdx[s][id] = struct{}{}
+			continue
+		}
+		if set := m.approvalStatusIdx[s]; set != nil {
+			delete(set, id)
+		}
+	}
+	return nil
+}
+
+func (m *memStore) RemoveApprovalStatusIndex(_ context.Context, id string) error {
+	if id == "" {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range []domain.ApprovalStatus{domain.ApprovalPending, domain.ApprovalApproved, domain.ApprovalRejected} {
+		if set := m.approvalStatusIdx[s]; set != nil {
+			delete(set, id)
+		}
+	}
+	return nil
+}
+
+func (m *memStore) ListApprovalStatusIDs(_ context.Context, status domain.ApprovalStatus, cursor string, limit int) ([]string, string, error) {
+	if !status.Valid() {
+		return nil, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return scanMemStringSet(m.approvalStatusIdx[status], cursor, limit)
+}
+
+func (m *memStore) PruneApprovalStatusIDs(_ context.Context, status domain.ApprovalStatus, approvalIDs ...string) error {
+	if !status.Valid() {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if set := m.approvalStatusIdx[status]; set != nil {
+		for _, id := range approvalIDs {
+			delete(set, id)
+		}
+	}
+	return nil
+}
+
+func (m *memStore) BackfillApprovalStatusIndexes(_ context.Context, scanLimit int) (redisstore.ApprovalStatusIndexMigrationReport, error) {
+	scanned, indexed, already, err := m.backfillMemDecisionStatusIndexes(domain.KindApproval, m.approvalStatusIdx, &m.approvalStatusBackfilled, scanLimit)
+	return redisstore.ApprovalStatusIndexMigrationReport{
+		ScannedApprovals: scanned,
+		IndexedApprovals: indexed,
+		AlreadyCompleted: already,
+	}, err
 }
 
 func (m *memStore) syncMemPoolIdx(idx map[string]map[string]struct{}, kind domain.EntityKind, id, prevPoolID, nextPoolID string) error {

@@ -24,6 +24,8 @@ var (
 	jobDeleteProjection         = projectionKey{op: "delete", kind: domain.KindJob}
 	schedulePutProjection       = projectionKey{op: "put", kind: domain.KindSchedule}
 	scheduleDeleteProjection    = projectionKey{op: "delete", kind: domain.KindSchedule}
+	approvalPutProjection       = projectionKey{op: "put", kind: domain.KindApproval}
+	approvalDeleteProjection    = projectionKey{op: "delete", kind: domain.KindApproval}
 )
 
 // projectionKey identifies the post-commit effect one journal entry records.
@@ -46,47 +48,33 @@ func journalProjectionPayloadValid(journal entityMutationJournal) bool {
 	return projectionPayloadDecodable(journal) || !journalNeedsReplay(domain.EntityKind(journal.Kind), journal.Op)
 }
 
+func jsonDecodable[T any](raw json.RawMessage) bool {
+	var v T
+	return json.Unmarshal(raw, &v) == nil
+}
+
+var projectionPayloadDecoders = map[projectionKey]func(entityMutationJournal) bool{
+	systemPutProjection: func(j entityMutationJournal) bool {
+		return jsonDecodable[domain.System](j.PreviousPayload) && jsonDecodable[domain.System](j.ResponsePayload)
+	},
+	systemDeleteProjection:      func(j entityMutationJournal) bool { return jsonDecodable[domain.System](j.PreviousPayload) },
+	budgetPutProjection:         func(j entityMutationJournal) bool { return jsonDecodable[domain.Budget](j.ResponsePayload) },
+	leaseDeleteProjection:       func(j entityMutationJournal) bool { return jsonDecodable[domain.ExclusiveLease](j.PreviousPayload) },
+	rulePutProjection:           func(j entityMutationJournal) bool { return jsonDecodable[domain.Rule](j.ResponsePayload) },
+	ruleDeleteProjection:        func(j entityMutationJournal) bool { return jsonDecodable[domain.Rule](j.PreviousPayload) },
+	tenantQuotaPutProjection:    func(j entityMutationJournal) bool { return jsonDecodable[domain.TenantQuota](j.ResponsePayload) },
+	tenantQuotaDeleteProjection: func(j entityMutationJournal) bool { return jsonDecodable[domain.TenantQuota](j.PreviousPayload) },
+	jobPutProjection:            func(j entityMutationJournal) bool { return jsonDecodable[domain.Job](j.ResponsePayload) },
+	jobDeleteProjection:         func(j entityMutationJournal) bool { return jsonDecodable[domain.Job](j.PreviousPayload) },
+	schedulePutProjection:       func(j entityMutationJournal) bool { return jsonDecodable[domain.Schedule](j.ResponsePayload) },
+	scheduleDeleteProjection:    func(j entityMutationJournal) bool { return jsonDecodable[domain.Schedule](j.PreviousPayload) },
+	approvalPutProjection:       func(j entityMutationJournal) bool { return jsonDecodable[domain.Approval](j.ResponsePayload) },
+	approvalDeleteProjection:    func(j entityMutationJournal) bool { return jsonDecodable[domain.Approval](j.PreviousPayload) },
+}
+
 func projectionPayloadDecodable(journal entityMutationJournal) bool {
-	switch projectionOf(journal) {
-	case systemPutProjection:
-		var prev, next domain.System
-		return json.Unmarshal(journal.PreviousPayload, &prev) == nil && json.Unmarshal(journal.ResponsePayload, &next) == nil
-	case systemDeleteProjection:
-		var prev domain.System
-		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
-	case budgetPutProjection:
-		var next domain.Budget
-		return json.Unmarshal(journal.ResponsePayload, &next) == nil
-	case leaseDeleteProjection:
-		var prev domain.ExclusiveLease
-		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
-	case rulePutProjection:
-		var next domain.Rule
-		return json.Unmarshal(journal.ResponsePayload, &next) == nil
-	case ruleDeleteProjection:
-		var prev domain.Rule
-		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
-	case tenantQuotaPutProjection:
-		var next domain.TenantQuota
-		return json.Unmarshal(journal.ResponsePayload, &next) == nil
-	case tenantQuotaDeleteProjection:
-		var prev domain.TenantQuota
-		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
-	case jobPutProjection:
-		var next domain.Job
-		return json.Unmarshal(journal.ResponsePayload, &next) == nil
-	case jobDeleteProjection:
-		var prev domain.Job
-		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
-	case schedulePutProjection:
-		var next domain.Schedule
-		return json.Unmarshal(journal.ResponsePayload, &next) == nil
-	case scheduleDeleteProjection:
-		var prev domain.Schedule
-		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
-	default:
-		return false
-	}
+	fn, ok := projectionPayloadDecoders[projectionOf(journal)]
+	return ok && fn(journal)
 }
 
 // mutationJournalProjections is the closed set of mutations whose post-commit
@@ -107,6 +95,8 @@ var mutationJournalProjections = map[projectionKey]bool{
 	jobDeleteProjection:         true,
 	schedulePutProjection:       true,
 	scheduleDeleteProjection:    true,
+	approvalPutProjection:       true,
+	approvalDeleteProjection:    true,
 }
 
 // requireJournalableMutation fails closed for a kind+op that has no written
@@ -155,45 +145,67 @@ func replayHook(fn func() error, current bool, kind domain.EntityKind, op string
 // the inline mutation path via the same named Service methods. When current is
 // false, only effects that survive supersession (such as old-pool decommission
 // on a pool reassignment or immutable rule history) are applied.
-func replayMutationProjection(ctx context.Context, s *Service, journal entityMutationJournal, current bool) error {
-	switch projectionOf(journal) {
-	case systemPutProjection:
-		return replaySystemPutProjection(ctx, s, journal, current)
-	case systemDeleteProjection:
-		return replayJSONProjection(journal.PreviousPayload, "deleted system", journal.EntityID, func(prev domain.System) error {
+var projectionReplayers = map[projectionKey]func(context.Context, *Service, entityMutationJournal, bool) error{
+	systemPutProjection: replaySystemPutProjection,
+	systemDeleteProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return replayJSONProjection(j.PreviousPayload, "deleted system", j.EntityID, func(prev domain.System) error {
 			return s.syncDeletedSystemProjection(ctx, prev)
 		})
-	case budgetPutProjection:
-		return replayJSONProjection(journal.ResponsePayload, "budget", journal.EntityID, func(next domain.Budget) error {
+	},
+	budgetPutProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return replayJSONProjection(j.ResponsePayload, "budget", j.EntityID, func(next domain.Budget) error {
 			return s.syncBudgetProjection(ctx, next)
 		})
-	case leaseDeleteProjection:
-		return replayJSONProjection(journal.PreviousPayload, "lease", journal.EntityID, func(prev domain.ExclusiveLease) error {
+	},
+	leaseDeleteProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return replayJSONProjection(j.PreviousPayload, "lease", j.EntityID, func(prev domain.ExclusiveLease) error {
 			return s.releaseLeaseProjection(ctx, prev)
 		})
-	case rulePutProjection:
-		return s.replayRulePutJournal(ctx, journal, current)
-	case ruleDeleteProjection:
-		return s.replayRuleDeleteJournal(ctx, journal)
-	case tenantQuotaPutProjection:
-		return s.replayTenantQuotaPutJournal(ctx, journal)
-	case tenantQuotaDeleteProjection:
-		return s.replayTenantQuotaDeleteJournal(ctx, journal)
-	case jobPutProjection:
-		return replayJSONProjection(journal.ResponsePayload, "job", journal.EntityID, func(next domain.Job) error {
+	},
+	rulePutProjection: func(ctx context.Context, s *Service, j entityMutationJournal, current bool) error {
+		return s.replayRulePutJournal(ctx, j, current)
+	},
+	ruleDeleteProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return s.replayRuleDeleteJournal(ctx, j)
+	},
+	tenantQuotaPutProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return s.replayTenantQuotaPutJournal(ctx, j)
+	},
+	tenantQuotaDeleteProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return s.replayTenantQuotaDeleteJournal(ctx, j)
+	},
+	jobPutProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return replayJSONProjection(j.ResponsePayload, "job", j.EntityID, func(next domain.Job) error {
 			return s.syncJobTerminalProjections(ctx, next)
 		})
-	case jobDeleteProjection:
-		return s.wakeSchedulesForDeletedJob(ctx, journal.EntityID)
-	case schedulePutProjection:
-		return replayJSONProjection(journal.ResponsePayload, "schedule", journal.EntityID, func(next domain.Schedule) error {
+	},
+	jobDeleteProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return s.wakeSchedulesForDeletedJob(ctx, j.EntityID)
+	},
+	schedulePutProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return replayJSONProjection(j.ResponsePayload, "schedule", j.EntityID, func(next domain.Schedule) error {
 			return s.syncScheduleDueProjection(ctx, next)
 		})
-	case scheduleDeleteProjection:
-		return s.clearDeletedScheduleProjection(ctx, journal.EntityID)
-	default:
+	},
+	scheduleDeleteProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return s.clearDeletedScheduleProjection(ctx, j.EntityID)
+	},
+	approvalPutProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return replayJSONProjection(j.ResponsePayload, "approval", j.EntityID, func(next domain.Approval) error {
+			return s.syncApprovalStatusIndex(ctx, next.ID, next.Status)
+		})
+	},
+	approvalDeleteProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
+		return s.removeApprovalStatusIndex(ctx, j.EntityID)
+	},
+}
+
+func replayMutationProjection(ctx context.Context, s *Service, journal entityMutationJournal, current bool) error {
+	fn, ok := projectionReplayers[projectionOf(journal)]
+	if !ok {
 		return fmt.Errorf("control: %s %s journal has no replay path", journal.Op, journal.Kind)
 	}
+	return fn(ctx, s, journal, current)
 }
 
 func replayJSONProjection[T any](payload json.RawMessage, label, entityID string, apply func(T) error) error {
