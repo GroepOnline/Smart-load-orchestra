@@ -71,7 +71,15 @@ func listRegistrationsFiltered(ctx context.Context, s *Service, status domain.Re
 			return zero, translateError(err)
 		}
 		var batchStale []string
-		items, batchStale, hasMore, err = collectFilteredRegistrationBatch(ctx, s, status, ids, items, n)
+		items, batchStale, hasMore, err = collectFilteredStatusBatch(
+			ctx,
+			domain.KindRegistration,
+			ids,
+			items,
+			n,
+			s.deps.Aux.LoadRegistrationsBatch,
+			func(reg domain.Registration) bool { return reg.Status == status },
+		)
 		if err != nil {
 			return zero, err
 		}
@@ -96,53 +104,6 @@ func listRegistrationsFiltered(ctx context.Context, s *Service, status domain.Re
 		nextCursor = items[len(items)-1].ID
 	}
 	return ListPage[domain.Registration]{Items: items, NextCursor: nextCursor}, nil
-}
-
-func collectFilteredRegistrationBatch(
-	ctx context.Context,
-	s *Service,
-	status domain.RegistrationStatus,
-	ids []string,
-	items []domain.Registration,
-	limit int,
-) ([]domain.Registration, []string, bool, error) {
-	if len(ids) == 0 {
-		return items, nil, false, nil
-	}
-	for _, id := range ids {
-		if err := domain.ValidateEntityID(domain.KindRegistration, id); err != nil {
-			return nil, nil, false, badRequest(err.Error(), err)
-		}
-	}
-	loaded, err := s.deps.Aux.LoadRegistrationsBatch(ctx, ids)
-	if err != nil {
-		return nil, nil, false, translateError(err)
-	}
-	if len(loaded) != len(ids) {
-		return nil, nil, false, fmt.Errorf("control: unexpected batch registration load count %d for %d ids", len(loaded), len(ids))
-	}
-	var stale []string
-	for i, entry := range loaded {
-		id := ids[i]
-		if !entry.Found {
-			stale = append(stale, id)
-			continue
-		}
-		var reg domain.Registration
-		if err := json.Unmarshal(entry.Payload, &reg); err != nil {
-			return nil, nil, false, fmt.Errorf("control: decode %s %q: %w", domain.KindRegistration, id, err)
-		}
-		if reg.Status != status {
-			stale = append(stale, id)
-			continue
-		}
-		if len(items) < limit {
-			items = append(items, reg)
-			continue
-		}
-		return items, stale, true, nil
-	}
-	return items, stale, false, nil
 }
 
 // ApproveRegistration approves a pending node Registration and binds it to a
