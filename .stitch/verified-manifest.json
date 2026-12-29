@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "35b55b405a6b0275501e60a81cbaf293ce868c13",
-  "base_tree_sha": "167f9a744ef4146e8b13389497b91f16dd452362",
-  "diff_digest_sha256": "fdbed2266ceabd8249d431dde3f1cad040236365c7bb85e08fde800fac92830d",
+  "base_sha": "866b232bfc8cc374d210b5c91baa9b346ff37b44",
+  "base_tree_sha": "ec7e09d460e16c8597f55c7238a6944609a3d71d",
+  "diff_digest_sha256": "9dd6443b344362d150961fb398473832e2c7c991eb2911aa321c58efeb126b01",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "a3482e0f770341b3d0a73c0726b4a44c99dec2e1c206ac95a316be9204d88bb4"
+      "sha256": "1f358f0f1b2ab3dd664cf23fab409288d6dfa6a26414bc9a1e02aed2124430e8"
     },
     {
       "path": "cmd/chef-cli/mcp_test.go",
@@ -65,7 +65,7 @@
     {
       "path": "internal/httpapi/control/server.go",
       "status": "M",
-      "sha256": "59f31144eb838148f0a53dd1d903719352e0d228ed9e5a0720b244d32a0f156b"
+      "sha256": "c55961ed26c2616af13aa05c363524e371bb1547cb50c2d4e93a1b45e959069e"
     },
     {
       "path": "internal/mcpadapter/client.go",
@@ -80,7 +80,7 @@
     {
       "path": "internal/mcpadapter/http_handler.go",
       "status": "A",
-      "sha256": "d0b4a95519819c5311daabc81b2dfb579679af1fff9917ec361742bb9bc73f09"
+      "sha256": "1a250939cbba3c1aa7ebe582f84a6311535515f3ec668b1d9a7ac519e691f39d"
     },
     {
       "path": "internal/mcpadapter/http_handler_test.go",
@@ -95,7 +95,7 @@
     {
       "path": "internal/mcpadapter/protocol.go",
       "status": "A",
-      "sha256": "033d4e34a7e002d5a9f657a69178b916f3aaf2a9bf58b9bc03ceb83f457bc106"
+      "sha256": "8b1ba76c7421ed33cf62f095b7b1f7f8d219296dc938cab3a908c2e37c167486"
     },
     {
       "path": "internal/mcpadapter/protocol_test.go",
@@ -105,7 +105,7 @@
     {
       "path": "internal/mcpadapter/registry.go",
       "status": "A",
-      "sha256": "4c58a66bcf1d90845ed589ae528f78a27c802d2a5dd6cc0cf6cb08140f71912c"
+      "sha256": "e852a39d4fc258d3b48075b775db2ffcb73596db45949bf5474181f2085939e2"
     },
     {
       "path": "internal/mcpadapter/stdio.go",
@@ -150,7 +150,7 @@
     {
       "path": "internal/telemetryapi/http.go",
       "status": "M",
-      "sha256": "b199ece0e13364199813d02fdaa5eb4ad2c4ec758b56a5b6fbfae9e6afc50638"
+      "sha256": "d81dec2d103aad50e7b274c36bacf4318d751bfdafb0ccd7931574ce9fab9c3c"
     }
   ],
   "proof_artifacts": [
