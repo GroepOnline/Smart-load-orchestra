@@ -195,7 +195,53 @@ func (s *Service) GetAttemptJob(ctx context.Context, sysID, attemptID string) (A
 	if err != nil {
 		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %v", ErrUnprocessable, err)
 	}
-	return AttemptJob{JobID: job.ID, SourceID: job.SourceID, ProfileID: job.ProfileID, TrustTier: job.TrustTier, HandoffMode: job.HandoffMode, CancelRequested: att.cancelRequested, Impact: *job.Impact, ToolchainBindings: bindings}, nil
+	resources, cachePolicy, err := s.resolveAttemptJobPolicy(ctx, job)
+	if err != nil {
+		return AttemptJob{}, err
+	}
+	return AttemptJob{
+		JobID:             job.ID,
+		SourceID:          job.SourceID,
+		ProfileID:         job.ProfileID,
+		TrustTier:         job.TrustTier,
+		HandoffMode:       job.HandoffMode,
+		CancelRequested:   att.cancelRequested,
+		Resources:         resources,
+		CachePolicy:       cachePolicy,
+		Impact:            *job.Impact,
+		ToolchainBindings: bindings,
+	}, nil
+}
+
+func cloneResources(res domain.Resources) *domain.Resources {
+	copied := res
+	if res.DiskBytes != nil {
+		disk := *res.DiskBytes
+		copied.DiskBytes = &disk
+	}
+	return &copied
+}
+
+func (s *Service) resolveAttemptJobPolicy(ctx context.Context, job domain.Job) (*domain.Resources, string, error) {
+	var resources *domain.Resources
+	var cachePolicy string
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindExecutionProfile, job.ProfileID)
+	if err != nil {
+		if !errors.Is(err, redisstore.ErrNotFound) {
+			return nil, "", fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
+		}
+	} else {
+		var profile domain.ExecutionProfile
+		if err := json.Unmarshal(raw, &profile); err != nil {
+			return nil, "", fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
+		}
+		resources = cloneResources(profile.DefaultResources)
+		cachePolicy = profile.CachePolicy
+	}
+	if job.ResourcesOverride != nil {
+		resources = cloneResources(*job.ResourcesOverride)
+	}
+	return resources, cachePolicy, nil
 }
 
 // IssueTicket mints a one-time channel ticket for an online system under the

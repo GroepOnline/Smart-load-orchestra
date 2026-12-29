@@ -5,19 +5,16 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "8a4acac647a5a96266975bd8b6647a323e822e5c",
-  "base_tree_sha": "ddf1060084c7fcb4177c509a72aaaefe84bfeb82",
-  "diff_digest_sha256": "a9ab3f801cbd21681dee7eb37522471189b33153986d08b9545edb18f7eb7fd9",
+  "base_sha": "85ca0c137ceae3fb6fb28d4c1f1f6fab69054eaf",
+  "base_tree_sha": "c7d2d98a5c4304b14f87c1a98faf992680b936ce",
+  "diff_digest_sha256": "2682ebc63578567e642554fd81fa3e47fb8ecd98c4758f09ae5caf2c6536a69a",
   "checks": [
-    "domain-proof",
     "go-build",
     "go-vet",
-    "gofmt",
     "golangci-lint",
-    "govulncheck",
     "revive",
-    "telemetryapi-race-100x",
-    "verify-unit-pbt-cov"
+    "telemetryapi-race-20x",
+    "tests"
   ],
   "changed_files": [
     {

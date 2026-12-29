@@ -150,8 +150,16 @@ func validateDerivationViolations(in derivationCLIInput) []string {
 	return violations
 }
 
+func (in derivationCLIInput) hasSandboxOrCacheFlags() bool {
+	return in.gitMirrorRoot != "" || in.sandboxIsolation != "" || in.cgroupRoot != "" ||
+		in.sandboxPidsMax != 0 || in.sandboxNetworkIsolated || in.sandboxToolchainRoots != "" ||
+		in.localCacheRoot != "" || in.localCacheQuotaBytes != 0
+}
+
 func validateDerivationMode(in derivationCLIInput) error {
-	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0 || in.toolchainProbeMS != 0
+	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitCAFile != "" ||
+		in.execEnvAllow != "" || in.repoMaterializeMS != 0 || in.toolchainProbeMS != 0 ||
+		in.hasSandboxOrCacheFlags()
 	if !in.enabled && configured {
 		return fmt.Errorf("job derivation flags require --derive-job-command")
 	}

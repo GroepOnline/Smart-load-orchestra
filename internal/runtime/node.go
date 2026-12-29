@@ -255,6 +255,8 @@ type AttemptJob struct {
 	TrustTier         string                    `json:"trust_tier"`
 	HandoffMode       string                    `json:"handoff_mode"`
 	CancelRequested   bool                      `json:"cancel_requested,omitempty"`
+	Resources         *domain.Resources         `json:"resources,omitempty"`
+	CachePolicy       string                    `json:"cache_policy,omitempty"`
 	Impact            domain.JobImpact          `json:"impact"`
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }

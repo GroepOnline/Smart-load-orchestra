@@ -22,9 +22,17 @@ func (runnerClock) Now() time.Time { return time.Now().UTC() }
 type derivationCLIInput struct {
 	enabled                              bool
 	workspaceRoot, gitBaseURL, gitCAFile string
+	gitMirrorRoot                        string
 	execEnvAllow                         string
 	repoMaterializeMS                    int64
 	toolchainProbeMS                     int64
+	sandboxIsolation                     string
+	cgroupRoot                           string
+	sandboxPidsMax                       int64
+	sandboxNetworkIsolated               bool
+	sandboxToolchainRoots                string
+	localCacheRoot                       string
+	localCacheQuotaBytes                 int64
 }
 
 type attemptCLIInput struct {
@@ -106,7 +114,7 @@ func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.
 		Clock:          runnerClock{},
 	}
 	if in.derivation.enabled {
-		prepare, err := jobImpactPrepareFromCLI(client, in.derivation)
+		prepare, err := jobImpactPrepareFromAttemptCLI(client, in)
 		if err != nil {
 			return runtime.RunnerConfig{}, err
 		}
@@ -158,23 +166,6 @@ func buildDaemon(in attemptCLIInput, tokens auth.TokenSource, stdout, stderr io.
 		return nil, fmt.Errorf("daemon config: %w", err)
 	}
 	return daemon, nil
-}
-
-func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) (runtime.PrepareCommand, error) {
-	materializer, err := runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
-		WorkspaceRoot:      in.workspaceRoot,
-		RemoteBase:         in.gitBaseURL,
-		GitCAFile:          in.gitCAFile,
-		MaterializeTimeout: time.Duration(in.repoMaterializeMS) * time.Millisecond,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("repository materializer: %w", err)
-	}
-	prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, csvValues(in.execEnvAllow), time.Duration(in.toolchainProbeMS)*time.Millisecond)
-	if err != nil {
-		return nil, fmt.Errorf("job impact execution: %w", err)
-	}
-	return prepare, nil
 }
 
 func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
