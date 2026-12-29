@@ -450,6 +450,9 @@ var ControlScripts = []*Script{
 	ControlAttemptActiveIndexPrune,
 	ControlJobDepsRegister,
 	ControlJobDepsPrune,
+	ControlEventReap,
+	ControlDecisionTraceReap,
+	ControlWebhookDLQReap,
 }
 
 var controlScriptBySHA = func() map[string]*Script {
