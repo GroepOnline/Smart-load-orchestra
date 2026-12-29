@@ -2,9 +2,7 @@ package control
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -133,54 +131,36 @@ func (s *Service) admitWorkflowOrJob(
 	if err != nil {
 		return nil, nil, unprocessable(ErrCodeUnprocessable, err.Error(), err)
 	}
-	stepJobIDs := make(map[string]string, len(ordered))
-	admittedIDs := make([]string, 0, len(ordered))
+	items := make([]JobBatchItem, 0, len(ordered))
 	for _, step := range ordered {
-		deps := make([]domain.JobDependency, 0, len(step.DependsOn))
+		deps := make([]JobBatchDependency, 0, len(step.DependsOn))
 		for _, dep := range step.DependsOn {
-			upstreamID, ok := stepJobIDs[dep.StepID]
-			if !ok {
-				return nil, nil, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("unresolved upstream step %q for step %q", dep.StepID, step.StepID), nil)
-			}
-			deps = append(deps, domain.JobDependency{
-				JobID:        upstreamID,
+			deps = append(deps, JobBatchDependency{
+				BatchKey:     dep.StepID,
 				AllowFailure: dep.AllowFailure,
 			})
 		}
 		stepKey := stepIdempotencyKey(baseIdemKey, step.StepID)
-		job := buildJobFromTemplate(step.JobTemplate(), stepKey, deps)
-		created, _, err := s.CreateJob(ctx, MutateOptions{
-			IdempotencyKey: stepKey,
-			TenantID:       step.TenantID,
-			DryRun:         dryRun,
-		}, job)
-		if err != nil {
-			if !dryRun && len(admittedIDs) > 0 {
-				if rbErr := s.rollbackAdmittedWorkflowJobs(ctx, baseIdemKey, step.TenantID, admittedIDs); rbErr != nil {
-					return nil, nil, errors.Join(err, rbErr)
-				}
-			}
-			return nil, nil, err
-		}
-		stepJobIDs[step.StepID] = created.ID
-		admittedIDs = append(admittedIDs, created.ID)
+		job := buildJobFromTemplate(step.JobTemplate(), stepKey, nil)
+		items = append(items, JobBatchItem{
+			Key:       step.StepID,
+			Job:       job,
+			DependsOn: deps,
+		})
+	}
+	res, err := s.CreateJobBatch(ctx, MutateOptions{
+		IdempotencyKey: baseIdemKey,
+		TenantID:       ordered[0].TenantID,
+		DryRun:         dryRun,
+	}, JobBatchRequest{Items: items})
+	if err != nil {
+		return nil, nil, err
+	}
+	admittedIDs := make([]string, len(res.Items))
+	for i, item := range res.Items {
+		admittedIDs[i] = item.Job.ID
 	}
 	return nil, admittedIDs, nil
-}
-
-func (s *Service) rollbackAdmittedWorkflowJobs(ctx context.Context, baseIdemKey, tenantID string, admittedIDs []string) error {
-	rollbackCtx := context.WithoutCancel(ctx)
-	var errs []error
-	for _, jobID := range slices.Backward(admittedIDs) {
-
-		if _, _, err := s.CancelJob(rollbackCtx, MutateOptions{
-			IdempotencyKey: fmt.Sprintf("%s:rollback:%s", baseIdemKey, jobID),
-			TenantID:       tenantID,
-		}, jobID); err != nil {
-			errs = append(errs, fmt.Errorf("rollback cancel job %s: %w", jobID, err))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 func buildJobFromTemplate(tpl domain.ScheduleJobTemplate, idemKey string, deps []domain.JobDependency) domain.Job {

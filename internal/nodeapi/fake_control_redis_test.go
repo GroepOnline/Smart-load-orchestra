@@ -33,6 +33,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"entity_journal_reap":                          mirrorEntityJournalReap,
 	"entity_journal_quarantine":                    mirrorEntityJournalQuarantine,
 	"control_job_admission_create":                 mirrorControlJobAdmissionCreate,
+	"control_job_batch_admission":                  mirrorControlJobBatchAdmission,
 	"control_job_save":                             mirrorControlJobSave,
 	"control_job_remove":                           mirrorControlJobRemove,
 	"control_job_save_journal":                     mirrorControlJobSaveJournal,
