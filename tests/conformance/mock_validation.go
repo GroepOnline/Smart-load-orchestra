@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"slices"
 )
 
 // ---- request body parsing helpers ----
@@ -25,13 +26,7 @@ func jsonObject(raw []byte) (map[string]any, int) {
 
 func allowedKeys(obj map[string]any, allowed ...string) bool {
 	for k := range obj {
-		found := false
-		for _, a := range allowed {
-			if k == a {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(allowed, k)
 		if !found {
 			return false
 		}

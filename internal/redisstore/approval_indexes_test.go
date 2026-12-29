@@ -25,16 +25,14 @@ func makeApprovalJSON(t *testing.T, a domain.Approval) json.RawMessage {
 func sampleApproval(id string, action domain.ApprovalAction, resourceID string, status domain.ApprovalStatus, token string) domain.Approval {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	a := domain.Approval{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Action:     action,
-		ResourceID: resourceID,
-		Status:     status,
+		ID:            id,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Action:        action,
+		ResourceID:    resourceID,
+		Status:        status,
 	}
 	if status == domain.ApprovalApproved || status == domain.ApprovalRejected {
 		reviewer := "alice"

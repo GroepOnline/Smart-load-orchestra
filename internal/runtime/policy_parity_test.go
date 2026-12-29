@@ -17,13 +17,11 @@ func TestRuntimePolicyMatchesPlatformPolicy(t *testing.T) {
 	controlPlane := func() *domain.PlatformPolicy {
 		created := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
 		return &domain.PlatformPolicy{
-			Envelope: domain.Envelope{
-				ID:            "pol_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				SchemaVersion: domain.SchemaV1,
-				Revision:      1,
-				CreatedAt:     created,
-				UpdatedAt:     created,
-			},
+			ID:                    "pol_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			SchemaVersion:         domain.SchemaV1,
+			Revision:              1,
+			CreatedAt:             created,
+			UpdatedAt:             created,
 			HeartbeatIntervalMs:   5000,
 			AcceptTTLMs:           20000,
 			RunningLeaseTTLMs:     45000,

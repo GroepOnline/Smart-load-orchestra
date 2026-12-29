@@ -65,10 +65,6 @@ func ptrOutcomeClass(class domain.OutcomeClass) *string {
 	return &value
 }
 
-func ptrBool(value bool) *bool {
-	return &value
-}
-
 func runnerLogComplete(waitErr, flushErr error, stats LogStats) bool {
 	if flushErr != nil || stats.DroppedBytes != 0 || stats.DroppedChunks != 0 {
 		return false
@@ -137,7 +133,7 @@ func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, 
 		var cerr error
 		if shouldAttemptCompletionAfterFlush(ferr) {
 			attemptCompletion := completion
-			attemptCompletion.LogComplete = ptrBool(runnerLogComplete(result.waitErr, errFlush, r.logbuf.Stats()))
+			attemptCompletion.LogComplete = new(runnerLogComplete(result.waitErr, errFlush, r.logbuf.Stats()))
 			cerr = r.completeAttemptAndDisarm(ctx, attemptID, fenceToken, attemptCompletion)
 			errComplete = cerr
 		}
@@ -187,7 +183,7 @@ func (r *AttemptRunner) completeCancellationBeforeStart(ctx context.Context, att
 	}
 	logStats := r.logbuf.Stats()
 	logComplete := logStats.DroppedBytes == 0 && logStats.DroppedChunks == 0
-	completion := Completion{ExitCode: 125, CompletionID: attemptID + ":cancel", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: ptrBool(logComplete), OutcomeClass: ptrOutcomeClass(domain.OutcomeClassCancelled)}
+	completion := Completion{ExitCode: 125, CompletionID: attemptID + ":cancel", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: new(logComplete), OutcomeClass: ptrOutcomeClass(domain.OutcomeClassCancelled)}
 	if fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion); fenced {
 		return 125, nil
 	} else if errComplete != nil {
@@ -215,7 +211,7 @@ func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID stri
 	}
 	logStats := r.logbuf.Stats()
 	logComplete := logStats.DroppedBytes == 0 && logStats.DroppedChunks == 0 && !errors.Is(err, errCommandOutputCopy)
-	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: ptrBool(logComplete), OutcomeClass: ptrOutcomeClass(outcome)}
+	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: new(logComplete), OutcomeClass: ptrOutcomeClass(outcome)}
 	if fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion); fenced {
 		return 125, nil
 	} else if errComplete != nil {
@@ -248,8 +244,7 @@ func exitCodeFor(err error) int {
 	if err == nil {
 		return 0
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode()
 	}
 	return 1

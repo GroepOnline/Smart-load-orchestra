@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,12 +99,7 @@ func statusAllowed(status int, expected ...int) bool {
 	if len(expected) == 0 {
 		return status >= http.StatusOK && status < http.StatusMultipleChoices
 	}
-	for _, want := range expected {
-		if status == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(expected, status)
 }
 
 func unexpectedStatusError(method, path string, status int, raw []byte, redact func(string) string) error {

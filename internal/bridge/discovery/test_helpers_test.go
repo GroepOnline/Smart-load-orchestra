@@ -305,13 +305,11 @@ func cancellationTestJob(t *testing.T, idSuffix string, state domain.JobState, p
 	impact := cancellationTestImpact()
 	impact.SourceEvent.PullNumber = pullNumber
 	job := domain.Job{
-		Envelope: domain.Envelope{
-			ID:            "job_01KE5Q8600YP1F1M7WM20HAN" + idSuffix,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     time.Date(2026, time.December, 12, 13, 0, 0, 0, time.UTC),
-			UpdatedAt:     time.Date(2026, time.December, 12, 13, 0, 0, 0, time.UTC),
-		},
+		ID:             "job_01KE5Q8600YP1F1M7WM20HAN" + idSuffix,
+		SchemaVersion:  domain.SchemaV1,
+		Revision:       1,
+		CreatedAt:      time.Date(2026, time.December, 12, 13, 0, 0, 0, time.UTC),
+		UpdatedAt:      time.Date(2026, time.December, 12, 13, 0, 0, 0, time.UTC),
 		TenantID:       "tenant-local",
 		PoolID:         "polp_" + cancellationTestULID,
 		SourceID:       "src_" + cancellationTestULID,

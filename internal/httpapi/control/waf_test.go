@@ -18,7 +18,7 @@ func TestWAFRateLimiterBoundsMaxEntries(t *testing.T) {
 		MaxEntries:        3,
 		Now:               func() time.Time { return now },
 	})
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		now = now.Add(time.Second)
 		ip := fmt.Sprintf("198.51.100.%d", i+1)
 		if !limiter.allow(ip) {

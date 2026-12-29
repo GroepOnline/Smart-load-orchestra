@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -264,10 +265,8 @@ func (c *ChecksClient) ListPullRequestFiles(ctx context.Context, owner, repo str
 			return nil, err
 		}
 		for _, file := range pageFiles {
-			for _, existing := range files {
-				if existing == file {
-					return nil, errors.New("github pull request file resolver repeated file evidence across pages")
-				}
+			if slices.Contains(files, file) {
+				return nil, errors.New("github pull request file resolver repeated file evidence across pages")
 			}
 			files = append(files, file)
 		}
@@ -315,7 +314,7 @@ func validRepositoryFilePath(path string) bool {
 	if path == "" || strings.TrimSpace(path) != path || strings.HasPrefix(path, "/") || strings.ContainsAny(path, "\\\x00") {
 		return false
 	}
-	for _, segment := range strings.Split(path, "/") {
+	for segment := range strings.SplitSeq(path, "/") {
 		if segment == "" || segment == "." || segment == ".." {
 			return false
 		}

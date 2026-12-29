@@ -55,7 +55,7 @@ func TestPutSystemReassignsPoolAndDecommissionsOldProjection(t *testing.T) {
 	updated := sys
 	updated.PoolID = poolB.ID
 	updated.Status = domain.SystemOnline
-	got, rev, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, updated)
+	got, rev, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, updated)
 	if err != nil || rev != 2 || got.PoolID != poolB.ID {
 		t.Fatalf("PutSystem got=%+v rev=%d err=%v", got, rev, err)
 	}
@@ -104,7 +104,7 @@ func TestPutSystemRejectsPoolChangeWhenOnlineOrReserved(t *testing.T) {
 	for _, dryRun := range []bool{true, false} {
 		beforeWrites := h.store.writes
 		_, _, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{
-			Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)},
+			Precondition: Precondition{IfMatch: new(`"rev-1"`)},
 			DryRun:       dryRun,
 		}, moveReq)
 		ce, ok := AsControlError(err)
@@ -122,7 +122,7 @@ func TestPutSystemRejectsPoolChangeWhenOnlineOrReserved(t *testing.T) {
 	h.store.mu.Unlock()
 	samePool := sys
 	samePool.MaxConcurrency = 8
-	sys, rev, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, samePool)
+	sys, rev, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, samePool)
 	if err != nil || rev != 2 || sys.MaxConcurrency != 8 {
 		t.Fatalf("same-pool update failed: rev=%d err=%v", rev, err)
 	}
@@ -137,7 +137,7 @@ func TestPutSystemRejectsPoolChangeWhenOnlineOrReserved(t *testing.T) {
 	}
 	moveBusy := sys
 	moveBusy.PoolID = poolB.ID
-	_, _, err = h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-3"`)}}, moveBusy)
+	_, _, err = h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-3"`)}}, moveBusy)
 	ce, ok := AsControlError(err)
 	if !ok || ce.StatusHint != 409 || ce.Code != ErrCodeStateConflict {
 		t.Fatalf("reserved-slot pool change err=%v, want 409 ERR_STATE_CONFLICT", err)
@@ -150,7 +150,7 @@ func TestPutSystemRejectsPoolChangeWhenOnlineOrReserved(t *testing.T) {
 	h.store.mu.Lock()
 	h.store.poolReserved[poolA.ID+":"+sys.ID] = 0
 	h.store.mu.Unlock()
-	moved, rev, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-3"`)}}, moveBusy)
+	moved, rev, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-3"`)}}, moveBusy)
 	if err != nil || rev != 4 || moved.PoolID != poolB.ID {
 		t.Fatalf("drained pool change failed: got=%+v rev=%d err=%v", moved, rev, err)
 	}
@@ -168,7 +168,7 @@ func TestPublishMutationJournalsReplaysPoolReassignmentDecommission(t *testing.T
 	rev2Sys := sys
 	rev2Sys.PoolID = poolB.ID
 	rev2Sys.Status = domain.SystemPaused
-	rev2Sys, rev, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, rev2Sys)
+	rev2Sys, rev, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, rev2Sys)
 	if err != nil || rev != 2 {
 		t.Fatalf("rev2 put rev=%d err=%v", rev, err)
 	}
@@ -200,7 +200,7 @@ func TestPublishMutationJournalsReplaysPoolReassignmentDecommission(t *testing.T
 	// replay must still decommission pool-a without rolling back pool-b.
 	rev3Sys := rev2Sys
 	rev3Sys.Status = domain.SystemOnline
-	if _, rev, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, rev3Sys); err != nil || rev != 3 {
+	if _, rev, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, rev3Sys); err != nil || rev != 3 {
 		t.Fatalf("rev3 put rev=%d err=%v", rev, err)
 	}
 	h.store.mu.Lock()

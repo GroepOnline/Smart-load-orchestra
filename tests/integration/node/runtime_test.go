@@ -218,10 +218,10 @@ func seedRuntimeBudget(t *testing.T, valkeyAddr string) string {
 	}
 	now := clock.Now()
 	raw, err := json.Marshal(domain.Budget{
-		Envelope: domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Unit:     domain.UnitCredits,
-		Window:   domain.WindowTotal,
-		Limit:    10,
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Unit:   domain.UnitCredits,
+		Window: domain.WindowTotal,
+		Limit:  10,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -507,7 +507,7 @@ func waitForAttemptLog(t *testing.T, base, operator, attemptID, line string) str
 		combined = ""
 		cursor := ""
 		status := 0
-		for page := 0; page < 100; page++ {
+		for range 100 {
 			url := base + "/v1/telemetry/attempts/" + attemptID + "/logs"
 			if cursor != "" {
 				url += "?cursor=" + cursor
@@ -1198,7 +1198,7 @@ func TestM7RepresentativeWorkloadRepeatsEndToEnd(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte(harness.ScopedToken(t, key, jwks.URL, systemID, "")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		line := fmt.Sprintf("m7-repeat-%d", i)
 		jobID := createRuntimeJob(t, base, operator, poolID, sourceID, profileID, line, "create-"+line)
 		attemptID := offeredAttemptIDForJob(t, base, operator, jobID)
@@ -1389,7 +1389,7 @@ func TestM7DuplicateRetriesConverge(t *testing.T) {
 
 func cancelRuntimeJob(t *testing.T, base, operator, jobID string) {
 	t.Helper()
-	for attempts := 0; attempts < 5; attempts++ {
+	for range 5 {
 		status, body, headers := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+jobID, operator, "", nil)
 		if status != http.StatusOK {
 			t.Fatalf("load job %q for cancellation status=%d body=%s", jobID, status, body)

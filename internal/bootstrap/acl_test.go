@@ -100,12 +100,12 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 		t.Fatal("acl_control missing")
 	}
 	granted := map[string]bool{}
-	for _, token := range strings.Fields(control) {
+	for token := range strings.FieldsSeq(control) {
 		granted[strings.Trim(token, `"`)] = true
 	}
 	writable := map[string]bool{}
 	writeKeyRE := regexp.MustCompile(`^%(?:RW|W)~\{([a-z][a-z0-9]*)`)
-	for _, token := range strings.Fields(controlKeys) {
+	for token := range strings.FieldsSeq(controlKeys) {
 		if match := writeKeyRE.FindStringSubmatch(strings.Trim(token, `"`)); match != nil {
 			writable[match[1]] = true
 		}
@@ -301,7 +301,7 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 
 func aclTokenSet(raw string) map[string]bool {
 	set := map[string]bool{}
-	for _, token := range strings.Fields(raw) {
+	for token := range strings.FieldsSeq(raw) {
 		set[strings.Trim(token, `"`)] = true
 	}
 	return set

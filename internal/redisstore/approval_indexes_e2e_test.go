@@ -115,13 +115,11 @@ func setupApprovalIndexE2E(tb testing.TB) *approvalIndexE2EEnv {
 	}
 	now := clock.Now().UTC()
 	job := domain.Job{
-		Envelope: domain.Envelope{
-			ID:            jobID,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:             jobID,
+		SchemaVersion:  domain.SchemaV1,
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 		TenantID:       "tenant-1",
 		ProfileID:      "prf_01ARZ3NDEKTSV4RRFFQ69G5FA1",
 		SourceID:       "src_01ARZ3NDEKTSV4RRFFQ69G5FA1",
@@ -152,23 +150,21 @@ func seedHistoricalConsumedApprovals(tb testing.TB, env *approvalIndexE2EEnv, co
 	ctx := context.Background()
 	now := env.clock.Now().UTC()
 	reviewer := "hist-reviewer"
-	for i := 0; i < count; i++ {
+	for i := range count {
 		id, err := env.ids.NewEntityID(domain.KindApproval)
 		if err != nil {
 			tb.Fatal(err)
 		}
 		a := domain.Approval{
-			Envelope: domain.Envelope{
-				ID:            id,
-				SchemaVersion: domain.SchemaV1,
-				Revision:      2,
-				CreatedAt:     now,
-				UpdatedAt:     now,
-			},
-			Action:     domain.ApprovalDLQReplay,
-			ResourceID: fmt.Sprintf("job_hist_%06d", i),
-			Status:     domain.ApprovalApproved,
-			Reviewer:   &reviewer,
+			ID:            id,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      2,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			Action:        domain.ApprovalDLQReplay,
+			ResourceID:    fmt.Sprintf("job_hist_%06d", i),
+			Status:        domain.ApprovalApproved,
+			Reviewer:      &reviewer,
 			Consumption: &domain.ApprovalConsumption{
 				Token:      fmt.Sprintf("evt_hist_tok_%06d", i),
 				ConsumedAt: now,

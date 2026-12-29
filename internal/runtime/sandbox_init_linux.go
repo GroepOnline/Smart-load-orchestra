@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -169,8 +170,8 @@ func stageAllowedPaths(root string, allowedPaths []string) (string, []stagedBind
 	}
 	staged := make([]stagedBindMount, 0, len(allowedPaths))
 	cleanup := func() {
-		for i := len(staged) - 1; i >= 0; i-- {
-			_ = syscall.Unmount(staged[i].stagePath, syscall.MNT_DETACH)
+		for _, s := range slices.Backward(staged) {
+			_ = syscall.Unmount(s.stagePath, syscall.MNT_DETACH)
 		}
 		_ = os.RemoveAll(stageBase)
 	}
@@ -291,8 +292,8 @@ func lookupBinaryInEnv(name string, env []string) (string, error) {
 		return name, nil
 	}
 	for _, entry := range env {
-		if strings.HasPrefix(entry, "PATH=") {
-			pathVal := strings.TrimPrefix(entry, "PATH=")
+		if after, ok := strings.CutPrefix(entry, "PATH="); ok {
+			pathVal := after
 			for _, dir := range filepath.SplitList(pathVal) {
 				if dir == "" {
 					continue

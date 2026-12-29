@@ -527,7 +527,7 @@ func TestReapDropsUnaddressableLeaseMembers(t *testing.T) {
 	env.clock.Advance(2 * time.Second)
 
 	var reaped []string
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		got, err := env.store.ReapExpiredLeases(ctx, "p1", 1, Pin{})
 		if err != nil {
 			t.Fatalf("reap %d: %v", i, err)

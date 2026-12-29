@@ -403,7 +403,7 @@ func TestEventsFollowSSEReconnectAndComments(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			pretty2, _ := json.MarshalIndent(ev2, "", "  ")
 			_, _ = fmt.Fprintf(w, "id: evt_12\nevent: job.queued\n")
-			for _, line := range strings.Split(string(pretty2), "\n") {
+			for line := range strings.SplitSeq(string(pretty2), "\n") {
 				_, _ = fmt.Fprintf(w, "data: %s\n", line)
 			}
 			_, _ = io.WriteString(w, "\n")

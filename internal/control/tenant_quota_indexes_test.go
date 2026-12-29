@@ -256,7 +256,7 @@ func TestTenantQuotaIndexLifecycleImportJournalAndLazyPrune(t *testing.T) {
 	}
 	moved := q
 	moved.TenantID = "tenant-b"
-	qRev2, rev, err := h.svc.PutTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, moved)
+	qRev2, rev, err := h.svc.PutTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, moved)
 	if err != nil || rev != 2 {
 		t.Fatalf("PutTenantQuota move: rev=%d err=%v", rev, err)
 	}
@@ -274,7 +274,7 @@ func TestTenantQuotaIndexLifecycleImportJournalAndLazyPrune(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, ConfigBundle{
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, ConfigBundle{
 		Resources: []json.RawMessage{qImportRaw},
 	}); err != nil {
 		t.Fatalf("ImportConfig: %v", err)
@@ -333,7 +333,7 @@ func TestTenantQuotaIndexLifecycleImportJournalAndLazyPrune(t *testing.T) {
 	if err := h.store.SyncTenantQuotaTenantIndex(ctx, q.ID, "", "tenant-c"); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.DeleteTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(fmt.Sprintf(`"rev-%d"`, revC))}}); err != nil {
+	if err := h.svc.DeleteTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: new(fmt.Sprintf(`"rev-%d"`, revC))}}); err != nil {
 		t.Fatalf("DeleteTenantQuota: %v", err)
 	}
 	if ids, _, _ := h.store.ListTenantQuotaIDs(ctx, "tenant-c", "", 10); len(ids) != 0 {
@@ -525,7 +525,7 @@ func TestTenantQuotaMutationsAreAtomicAndDoNotDriftOnError(t *testing.T) {
 	spy.saveQuotaErr = errors.New("injected save failure")
 	moved := q
 	moved.TenantID = "tenant-atomic-b"
-	if _, _, err := h.svc.PutTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, moved); err == nil {
+	if _, _, err := h.svc.PutTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, moved); err == nil {
 		t.Fatal("PutTenantQuota succeeded despite injected error")
 	}
 	if got, gotRev, err := h.svc.GetTenantQuota(ctx, q.ID); err != nil || gotRev != 1 || got.TenantID != "tenant-atomic-a" {
@@ -537,7 +537,7 @@ func TestTenantQuotaMutationsAreAtomicAndDoNotDriftOnError(t *testing.T) {
 
 	// 4. Successful Put atomically moves index from tenant-atomic-a to tenant-atomic-b.
 	spy.saveQuotaErr = nil
-	if _, rev, err = h.svc.PutTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, moved); err != nil || rev != 2 {
+	if _, rev, err = h.svc.PutTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, moved); err != nil || rev != 2 {
 		t.Fatalf("PutTenantQuota=(rev=%d, err=%v), want rev=2 nil", rev, err)
 	}
 	if _, found, err := h.svc.findTenantQuota(ctx, "tenant-atomic-a"); err != nil || found {
@@ -549,7 +549,7 @@ func TestTenantQuotaMutationsAreAtomicAndDoNotDriftOnError(t *testing.T) {
 
 	// 5. Failed Delete leaves entity and tenant-atomic-b index intact.
 	spy.removeQuotaErr = errors.New("injected remove failure")
-	if err := h.svc.DeleteTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}); err == nil {
+	if err := h.svc.DeleteTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}); err == nil {
 		t.Fatal("DeleteTenantQuota succeeded despite injected error")
 	}
 	if got, found, err := h.svc.findTenantQuota(ctx, "tenant-atomic-b"); err != nil || !found || got.ID != q.ID {
@@ -558,7 +558,7 @@ func TestTenantQuotaMutationsAreAtomicAndDoNotDriftOnError(t *testing.T) {
 
 	// 6. Successful Delete atomically removes both entity and index entry.
 	spy.removeQuotaErr = nil
-	if err := h.svc.DeleteTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}); err != nil {
+	if err := h.svc.DeleteTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}); err != nil {
 		t.Fatalf("DeleteTenantQuota: %v", err)
 	}
 	if _, found, err := h.svc.findTenantQuota(ctx, "tenant-atomic-b"); err != nil || found {
@@ -580,10 +580,10 @@ func TestTenantQuotaJournalExpiryReapedInMemStore(t *testing.T) {
 
 	updated := q
 	updated.MaxConcurrentJobs = 4
-	if _, rev, err = h.svc.PutTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, updated); err != nil || rev != 2 {
+	if _, rev, err = h.svc.PutTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, updated); err != nil || rev != 2 {
 		t.Fatalf("PutTenantQuota=(rev=%d, err=%v), want rev=2 nil", rev, err)
 	}
-	if err := h.svc.DeleteTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}); err != nil {
+	if err := h.svc.DeleteTenantQuota(ctx, q.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}); err != nil {
 		t.Fatalf("DeleteTenantQuota: %v", err)
 	}
 
@@ -635,7 +635,7 @@ func TestTenantQuotaCrashAfterJournalRecovery(t *testing.T) {
 	moved := q
 	moved.TenantID = "tenant-crash-b"
 	moved.MaxConcurrentJobs = 6
-	putOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	putOpts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 	outbox.failErr = errors.New("simulated crash before event publish")
 	if _, _, err := h.svc.PutTenantQuota(ctx, q.ID, putOpts, moved); err == nil {
 		t.Fatal("expected PutTenantQuota to fail on injected outbox crash")
@@ -660,7 +660,7 @@ func TestTenantQuotaCrashAfterJournalRecovery(t *testing.T) {
 	}
 
 	// 2. Crash after RemoveTenantQuotaWithJournal leaves a pending DELETE journal.
-	delOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}
+	delOpts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}
 	outbox.failErr = errors.New("simulated crash before delete event publish")
 	if err := h.svc.DeleteTenantQuota(ctx, q.ID, delOpts); err == nil {
 		t.Fatal("expected DeleteTenantQuota to fail on injected outbox crash")

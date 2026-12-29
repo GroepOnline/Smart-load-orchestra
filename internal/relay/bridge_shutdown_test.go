@@ -25,7 +25,7 @@ func TestBridgeLoopDrainsOutboxWhileConsumeShardIsBlocked(t *testing.T) {
 	}
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{{
-			Envelope:   domain.Envelope{ID: "sub_slow", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: "sub_slow", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Endpoint:   "https://slow.example/hook",
 			SecretRefs: []string{"sec_01"},
 			EventTypes: []string{"job.slow"},
@@ -78,16 +78,16 @@ func TestBridgeLoopDrainsOutboxWhileConsumeShardIsBlocked(t *testing.T) {
 	outbox.mu.Lock()
 	outbox.events[0] = append(outbox.events[0],
 		domain.Event{
-			Envelope: domain.Envelope{ID: "evt_new_1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-			Type:     "job.other",
-			Shard:    0,
-			Data:     map[string]any{},
+			ID: "evt_new_1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Type:  "job.other",
+			Shard: 0,
+			Data:  map[string]any{},
 		},
 		domain.Event{
-			Envelope: domain.Envelope{ID: "evt_new_2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-			Type:     "job.other",
-			Shard:    0,
-			Data:     map[string]any{},
+			ID: "evt_new_2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Type:  "job.other",
+			Shard: 0,
+			Data:  map[string]any{},
 		},
 	)
 	outbox.mu.Unlock()
@@ -135,7 +135,7 @@ func TestWorkerRunStopsDispatchingBatchAndDrainsActiveDeliveriesOnCancel(t *test
 
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{{
-			Envelope:   domain.Envelope{ID: "sub_drain", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: "sub_drain", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Endpoint:   "https://drain.example/hook",
 			SecretRefs: []string{"sec_01"},
 			EventTypes: []string{"job.completed"},

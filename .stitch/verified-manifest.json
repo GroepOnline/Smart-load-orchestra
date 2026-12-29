@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "35b55b405a6b0275501e60a81cbaf293ce868c13",
-  "base_tree_sha": "167f9a744ef4146e8b13389497b91f16dd452362",
-  "diff_digest_sha256": "99e26701aa2ff85a434c4206c8184c33531b0208d1051c4fc21898518cbd9617",
+  "base_sha": "866b232bfc8cc374d210b5c91baa9b346ff37b44",
+  "base_tree_sha": "ec7e09d460e16c8597f55c7238a6944609a3d71d",
+  "diff_digest_sha256": "df081cc5e5120bb2901dad42ba97f94b69a02bd8f5872cd00cc9b7003c576879",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,7 @@
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "e573a02eacd3aaebff86dcc3bc4dc202a4c6d47b9ef7f879200d4a474e7211dd"
+      "sha256": "0d2dd9df3e3ee584539ffe8f6ee7fbb2e620f47277b9f9afa664872cf4c44590"
     },
     {
       "path": "go.mod",
@@ -45,7 +45,7 @@
     {
       "path": "internal/auth/jwt_verify.go",
       "status": "M",
-      "sha256": "7c0fbe3141dcb919c82ca0e3ddc5f62094fe5de9fc924eb22bc4b2303b07fa57"
+      "sha256": "3fc9aaaeedbbcdd09b93185c2e681bf316904561501e403f34bd02753bb09e30"
     },
     {
       "path": "internal/auth/principal.go",
@@ -65,7 +65,7 @@
     {
       "path": "internal/control/approval_policy.go",
       "status": "A",
-      "sha256": "fd0c92977d57deae36e5efe444fa70cbb4e07d7f9339070bcf497ec48ee71f6a"
+      "sha256": "67b030fcc49d7ea81bc79a617280b48006f0c0795780d4315e9d0a1450e31ab8"
     },
     {
       "path": "internal/control/approvals_decision.go",

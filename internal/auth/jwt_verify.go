@@ -65,8 +65,7 @@ func (v *Verifier) parseToken(ctx context.Context, raw string) (jwt.Token, error
 		jwt.WithIssuer(v.cfg.Issuer),
 	)
 	if err != nil {
-		var expired jwt.TokenExpiredError
-		if errors.As(err, &expired) {
+		if _, ok := errors.AsType[jwt.TokenExpiredError](err); ok {
 			return nil, fmt.Errorf("%w", ErrTokenExpired)
 		}
 		return nil, fmt.Errorf("%w: %w", ErrToken, err)

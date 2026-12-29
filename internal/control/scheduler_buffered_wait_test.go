@@ -17,7 +17,7 @@ func TestScheduleBufferedWaitEliminatesStarvationAndIdleReads(t *testing.T) {
 
 	// Create 50 BUFFER_ONE schedules firing at minute 0 of every hour.
 	var firstDue time.Time
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		s := makeTestSchedule(poolID, sourceID, profileID, 10, domain.OverlapBufferOne)
 		s.Name = fmt.Sprintf("buf-%02d", i)
 		created, _, err := h.svc.CreateSchedule(ctx, MutateOptions{IdempotencyKey: fmt.Sprintf("create-buf-%02d", i)}, s)
@@ -45,7 +45,7 @@ func TestScheduleBufferedWaitEliminatesStarvationAndIdleReads(t *testing.T) {
 
 	// Create 10 ALLOW schedules due 1 minute later (well inside 5m sweep interval).
 	var allowDue time.Time
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		s := makeTestSchedule(poolID, sourceID, profileID, 10, domain.OverlapAllow)
 		s.Name = fmt.Sprintf("allow-%02d", i)
 		s.CronExpression = "* * * * *"
@@ -77,7 +77,7 @@ func TestScheduleBufferedWaitEliminatesStarvationAndIdleReads(t *testing.T) {
 	// Subsequent 5-second ticks while the 50 BUFFER_ONE jobs remain active perform
 	// zero KindSource and zero KindJob reads.
 	auxSpy.reset(entSpy)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		h.clock.Advance(5 * time.Second)
 		rep, err := h.svc.RunScheduleTick(ctx, 50)
 		if err != nil || rep.Scanned != 0 {
@@ -251,7 +251,7 @@ func TestScheduleAllowTickBatchPrefetchAndBackfillZeroJobReads(t *testing.T) {
 	var firstDue time.Time
 	var backfillSched domain.Schedule
 	var backfillRev int64
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		srcID := sourceID1
 		if i%2 == 1 {
 			srcID = sourceID2

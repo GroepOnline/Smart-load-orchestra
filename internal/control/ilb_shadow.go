@@ -57,7 +57,7 @@ type ILBShadowStats struct {
 	OfflineAssigns        int64     `json:"offline_assigns"`
 	PSIAssigns            int64     `json:"psi_assigns"`
 	SafetyViolations      int64     `json:"safety_violations"`
-	StagedAt              time.Time `json:"staged_at,omitempty"`
+	StagedAt              time.Time `json:"staged_at"`
 	MinObservations       int64     `json:"min_observations"`
 	MinObservationWindowS int64     `json:"min_observation_window_sec"`
 	ReadyToPromote        bool      `json:"ready_to_promote"`

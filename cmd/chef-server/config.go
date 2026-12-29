@@ -372,7 +372,7 @@ func loadSnapshotPushSecretsFromEnv() ([]string, []string, error) {
 		files = append(files, path)
 	}
 	if raw := os.Getenv("CHEF_STATUS_PUSH_SECRET_FILES"); raw != "" {
-		for _, part := range strings.Split(raw, ",") {
+		for part := range strings.SplitSeq(raw, ",") {
 			path, err := validateSnapshotPushSecretFile("CHEF_STATUS_PUSH_SECRET_FILES", part)
 			if err != nil {
 				return nil, nil, err

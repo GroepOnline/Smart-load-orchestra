@@ -45,7 +45,7 @@ func TestGetJobPopulatesLatestAttemptIDAndOmitsBeforeDispatch(t *testing.T) {
 	attID := dispatchAttemptID(job.ID)
 	now := h.clock.Now().UTC()
 	att := domain.Attempt{
-		Envelope:         domain.Envelope{ID: attID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: attID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		JobID:            job.ID,
 		SystemID:         "sys_01ARZ3NDEKTSV4RRFFQ69G5FA1",
 		FenceToken:       1,

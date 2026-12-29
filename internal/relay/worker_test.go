@@ -74,10 +74,7 @@ func (c *reclaimCursorCmdable) XAutoClaim(_ context.Context, a *redis.XAutoClaim
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.starts = append(c.starts, a.Start)
-	count := int(a.Count)
-	if count < 1 {
-		count = 1
-	}
+	count := max(int(a.Count), 1)
 	n := min(count, len(c.pending))
 	msgs := append([]redis.XMessage(nil), c.pending[:n]...)
 	c.pending = c.pending[n:]
@@ -379,7 +376,7 @@ func TestWorkerEdgeCasesMalformedPermanentAndDLQError(t *testing.T) {
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{
 			{
-				Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://perm.example/hook",
 				SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 				EventTypes: []string{"job.failed"},
@@ -422,10 +419,10 @@ func TestWorkerEdgeCasesMalformedPermanentAndDLQError(t *testing.T) {
 
 	// Permanent 404 records permanent_error and acks.
 	rawEv, _ := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.failed",
-		Shard:    0,
-		Data:     map[string]any{},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.failed",
+		Shard: 0,
+		Data:  map[string]any{},
 	})
 	slots.streams["{ev:0}:stream"] = []redis.XMessage{{ID: "3-0", Values: map[string]any{"payload": string(rawEv)}}}
 	n, err = w.ConsumeShard(ctx, 0)
@@ -455,23 +452,23 @@ func TestWorkerBridgeConsumeReclaimAndMetrics(t *testing.T) {
 		streams: slots,
 		events: map[int64][]domain.Event{
 			0: {{
-				Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-				Type:     "job.completed",
-				Shard:    0,
-				Data:     map[string]any{"job_id": "job_1"},
+				ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+				Type:  "job.completed",
+				Shard: 0,
+				Data:  map[string]any{"job_id": "job_1"},
 			}},
 		},
 	}
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{
 			{
-				Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://healthy.example/hook",
 				SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 				EventTypes: []string{"job.completed"},
 			},
 			{
-				Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://failing.example/hook",
 				SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 				EventTypes: []string{"job.completed"},
@@ -606,10 +603,10 @@ func TestReclaimShardAdvancesAutoClaimCursor(t *testing.T) {
 func TestReclaimShardAdvancesCursorOnProcessingError(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	rawEv, err := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FE1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.failed",
-		Shard:    0,
-		Data:     map[string]any{},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FE1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.failed",
+		Shard: 0,
+		Data:  map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -626,7 +623,7 @@ func TestReclaimShardAdvancesCursorOnProcessingError(t *testing.T) {
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{
 			{
-				Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FE1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FE1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://failing.example/hook",
 				SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 				EventTypes: []string{"job.failed"},
@@ -733,7 +730,7 @@ func TestDLQDepthScrapeErrorIsExplicit(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	cause := errors.New("hlen unavailable")
 	dests := &memDestinations{dests: []domain.WebhookDestination{{
-		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FE2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FE2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Endpoint:   "https://dlq.example/hook",
 		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 		EventTypes: []string{"job.failed"},
@@ -774,19 +771,19 @@ func TestWorkerRunDrainsInFlightDeliveryAndAcksOnCancel(t *testing.T) {
 	slots := newMemStreamStore()
 	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
 	rawEv1, err := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.completed",
-		Shard:    0,
-		Data:     map[string]any{},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.completed",
+		Shard: 0,
+		Data:  map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rawEv2, err := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.completed",
-		Shard:    0,
-		Data:     map[string]any{},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.completed",
+		Shard: 0,
+		Data:  map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -796,7 +793,7 @@ func TestWorkerRunDrainsInFlightDeliveryAndAcksOnCancel(t *testing.T) {
 		{ID: "11-0", Values: map[string]any{"payload": string(rawEv2)}},
 	}
 	dests := &memDestinations{dests: []domain.WebhookDestination{{
-		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Endpoint:   "https://drain.example/hook",
 		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 		EventTypes: []string{"job.completed"},
@@ -885,10 +882,10 @@ func TestWorkerRunBoundsHungDeliveryByDrainBudget(t *testing.T) {
 	slots := newMemStreamStore()
 	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
 	rawEv, err := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.completed",
-		Shard:    0,
-		Data:     map[string]any{},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.completed",
+		Shard: 0,
+		Data:  map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -897,7 +894,7 @@ func TestWorkerRunBoundsHungDeliveryByDrainBudget(t *testing.T) {
 		{ID: "20-0", Values: map[string]any{"payload": string(rawEv)}},
 	}
 	dests := &memDestinations{dests: []domain.WebhookDestination{{
-		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Endpoint:   "https://hung.example/hook",
 		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 		EventTypes: []string{"job.completed"},
@@ -975,10 +972,10 @@ func TestWorkerRunLogsDrainErrorWhenPollCanceled(t *testing.T) {
 	slots := newMemStreamStore()
 	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
 	rawEv, err := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD4", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.completed",
-		Shard:    0,
-		Data:     map[string]any{},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD4", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.completed",
+		Shard: 0,
+		Data:  map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -987,7 +984,7 @@ func TestWorkerRunLogsDrainErrorWhenPollCanceled(t *testing.T) {
 		{ID: "30-0", Values: map[string]any{"payload": string(rawEv)}},
 	}
 	dests := &memDestinations{dests: []domain.WebhookDestination{{
-		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD4", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD4", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Endpoint:   "https://drain-err.example/hook",
 		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
 		EventTypes: []string{"job.completed"},

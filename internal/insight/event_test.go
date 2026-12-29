@@ -237,7 +237,7 @@ func TestBuildEmpty(t *testing.T) {
 func TestBuildCapsLinksAndTraces(t *testing.T) {
 	t.Parallel()
 	events := make([]Event, 0, 10)
-	for index := 0; index < 10; index++ {
+	for index := range 10 {
 		events = append(events, Event{
 			Source: SourceLog, ID: string(rune('a' + index)), Signal: "s", Message: "m",
 			Link: "https://example.test/" + string(rune('a'+index)), TraceID: "t" + string(rune('a'+index)),

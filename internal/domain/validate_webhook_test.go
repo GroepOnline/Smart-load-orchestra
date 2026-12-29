@@ -16,16 +16,14 @@ import (
 func baseWebhookDestination() domain.WebhookDestination {
 	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
 	return domain.WebhookDestination{
-		Envelope: domain.Envelope{
-			ID:            "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-			SchemaVersion: "1.0",
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Endpoint:   "https://receiver.example.com/webhooks/orchestra",
-		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
-		EventTypes: []string{"job.completed"},
+		ID:            "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		SchemaVersion: "1.0",
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Endpoint:      "https://receiver.example.com/webhooks/orchestra",
+		SecretRefs:    []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+		EventTypes:    []string{"job.completed"},
 	}
 }
 

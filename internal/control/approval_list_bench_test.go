@@ -35,17 +35,15 @@ func BenchmarkListApprovalsPending(b *testing.B) {
 					status = domain.ApprovalRejected
 				}
 				a := domain.Approval{
-					Envelope: domain.Envelope{
-						ID:            id,
-						SchemaVersion: domain.SchemaV1,
-						Revision:      2,
-						CreatedAt:     now,
-						UpdatedAt:     now,
-					},
-					Action:     domain.ApprovalDeployProd,
-					ResourceID: fmt.Sprintf("deploy:prod:hist-%04d", i),
-					Status:     status,
-					Reviewer:   &reviewer,
+					ID:            id,
+					SchemaVersion: domain.SchemaV1,
+					Revision:      2,
+					CreatedAt:     now,
+					UpdatedAt:     now,
+					Action:        domain.ApprovalDeployProd,
+					ResourceID:    fmt.Sprintf("deploy:prod:hist-%04d", i),
+					Status:        status,
+					Reviewer:      &reviewer,
 				}
 				raw, err := json.Marshal(a)
 				if err != nil {

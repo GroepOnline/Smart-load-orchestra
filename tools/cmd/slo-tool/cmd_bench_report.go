@@ -76,9 +76,9 @@ func selectBenchPlanes(raw string) ([]benchsuite.PlaneSpec, error) {
 			selected = append(selected, spec)
 			continue
 		}
-		if strings.HasPrefix(item, "./") {
+		if after, ok := strings.CutPrefix(item, "./"); ok {
 			selected = append(selected, benchsuite.PlaneSpec{
-				Plane:   strings.TrimPrefix(item, "./"),
+				Plane:   after,
 				Package: item,
 			})
 			continue

@@ -19,7 +19,7 @@ func seedBulkTestJob(t *testing.T, spy *bulkJobSpyStore, ids *domain.ULIDGenerat
 		t.Fatal(err)
 	}
 	job := domain.Job{
-		Envelope:       domain.Envelope{ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       tenantID,
 		PoolID:         poolID,
 		SourceID:       srcID,

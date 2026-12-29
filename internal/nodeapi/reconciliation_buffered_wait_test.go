@@ -42,7 +42,7 @@ func TestReconcileCanonicalJobWakesParkedBufferOneSchedule(t *testing.T) {
 				t.Fatal(err)
 			}
 			sched := domain.Schedule{
-				Envelope:            domain.Envelope{ID: schedID, Revision: 1, SchemaVersion: domain.SchemaV1},
+				ID: schedID, Revision: 1, SchemaVersion: domain.SchemaV1,
 				OverlapPolicy:       domain.OverlapBufferOne,
 				LastJobID:           &jobID,
 				BufferedScheduledAt: &bufAt,
@@ -116,7 +116,7 @@ func TestReconcileCanonicalJobLifecycleWakesParkedScheduleWhenAlreadyTerminal(t 
 		t.Fatal(err)
 	}
 	sched := domain.Schedule{
-		Envelope:            domain.Envelope{ID: schedID, Revision: 1, SchemaVersion: domain.SchemaV1},
+		ID: schedID, Revision: 1, SchemaVersion: domain.SchemaV1,
 		OverlapPolicy:       domain.OverlapBufferOne,
 		LastJobID:           &jobID,
 		BufferedScheduledAt: &bufAt,
