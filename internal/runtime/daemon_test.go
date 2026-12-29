@@ -141,14 +141,17 @@ func (ds *daemonTestServer) serveChannel(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "done") }()
-	select {
-	case <-r.Context().Done():
-		return
-	case attID := <-ds.offers:
-		payload := `{"type":"offer","sequence":0,"payload":{"attempt":{"id":"` + attID + `"}}}`
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(payload))
-		// Wait briefly for client to close cleanly.
-		_, _, _ = conn.Read(r.Context())
+	readCtx := conn.CloseRead(r.Context())
+	for seq := 0; ; seq++ {
+		select {
+		case <-readCtx.Done():
+			return
+		case attID := <-ds.offers:
+			payload := `{"type":"offer","sequence":` + strings.TrimSpace(string(rune('0'+(seq%10)))) + `,"payload":{"attempt":{"id":"` + attID + `"}}}`
+			if err := conn.Write(readCtx, websocket.MessageText, []byte(payload)); err != nil {
+				return
+			}
+		}
 	}
 }
 

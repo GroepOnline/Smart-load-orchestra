@@ -178,6 +178,10 @@ type memStore struct {
 	scheduleWaitByJob      map[string]map[string]struct{}
 	poolSysEntity          map[string]domain.System
 	poolReserved           map[string]int64
+	poolTelemetry          map[string]redisstore.PoolSystemTelemetry
+	poolBurstStarts        map[string]map[string]int64
+	poolLastAssign         map[string]string
+	beforeOfferAttempt     func(in redisstore.OfferAttemptInput)
 	poolSeq                map[string]int64
 	poolOffers             map[string]memPoolOffer
 	poolActions            map[string]int64
@@ -2540,6 +2544,9 @@ func (m *memStore) OfferAttempt(_ context.Context, in redisstore.OfferAttemptInp
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.beforeOfferAttempt != nil {
+		m.beforeOfferAttempt(in)
+	}
 	offerKey := in.PoolID + ":" + in.AttemptID
 	if existing, ok := m.poolOffers[offerKey]; ok {
 		if existing.jobID != in.JobID {

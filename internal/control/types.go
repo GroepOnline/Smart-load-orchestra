@@ -288,6 +288,8 @@ type AuxStore interface {
 	SyncSystemPoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error
 	ListSystemPoolIDs(ctx context.Context, poolID, cursor string, limit int) ([]string, string, error)
 	LoadSystemsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	LoadPoolSystemsTelemetryBatch(ctx context.Context, poolID string, systemIDs []string, nowMs int64) ([]redisstore.PoolSystemTelemetry, error)
+	RecordPoolSystemAssignment(ctx context.Context, poolID, sysID, attemptID string, handoffMode domain.HandoffMode, gammaMicro, peakGammaMicro, nowMs int64) error
 	PruneSystemPoolIDs(ctx context.Context, poolID string, systemIDs ...string) error
 	SyncRulePoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error
 	ListRulePoolIDs(ctx context.Context, poolID, cursor string, limit int) ([]string, string, error)

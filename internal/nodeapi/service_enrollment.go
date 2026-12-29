@@ -175,6 +175,12 @@ func (s *Service) GetEnrollment(ctx context.Context, subject, regID string) (Enr
 // Heartbeat validates the bound system and projects live capacity into the
 // pool system hash used by lease Lua. Entity status remains control-owned.
 func (s *Service) Heartbeat(ctx context.Context, sysID, idemKey string, rawBody []byte, availableSlots int64, resources domain.Resources) (int, []byte, error) {
+	return s.HeartbeatWithPSI(ctx, sysID, idemKey, rawBody, availableSlots, resources, nil)
+}
+
+// HeartbeatWithPSI validates the bound system and projects live capacity plus
+// optional Linux PSI telemetry into the pool system hash.
+func (s *Service) HeartbeatWithPSI(ctx context.Context, sysID, idemKey string, rawBody []byte, availableSlots int64, resources domain.Resources, psi *redisstore.HeartbeatPSI) (int, []byte, error) {
 	if availableSlots < 0 || resources.CPUMillis < 1 || resources.MemoryBytes < 1 {
 		return 0, nil, fmt.Errorf("%w: invalid heartbeat capacity", ErrUnprocessable)
 	}
@@ -193,7 +199,11 @@ func (s *Service) Heartbeat(ctx context.Context, sysID, idemKey string, rawBody 
 	if replay {
 		return rec.StatusCode, rec.Body, nil
 	}
-	if err := s.deps.Store.ProjectHeartbeat(ctx, sys.PoolID, sysID, sys.Status, availableSlots, resources, s.cfg.WritePin); err != nil {
+	if err := s.deps.Store.ProjectHeartbeatWithPSI(ctx, sys.PoolID, sysID, sys.Status, availableSlots, resources, psi, s.cfg.WritePin); err != nil {
+		if errors.Is(err, redisstore.ErrBadInput) {
+			s.abortIdem(ctx, "heartbeat/"+sysID, idemKey, rawBody)
+			return 0, nil, fmt.Errorf("%w: invalid heartbeat telemetry", ErrUnprocessable)
+		}
 		return 0, nil, fmt.Errorf("nodeapi: heartbeat projection: %w", err)
 	}
 	body, _ := json.Marshal(map[string]string{"id": sysID, "state": "accepted"})

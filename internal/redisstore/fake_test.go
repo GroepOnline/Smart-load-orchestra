@@ -395,6 +395,23 @@ func (f *fakeServer) execLocked(name string, args []string) any {
 		return f.zrangeLex(args)
 	case "ZRANGE":
 		return f.zrangeByScore(args)
+	case "ZCOUNT":
+		if len(args) < 4 {
+			return errReply("ERR wrong number of arguments")
+		}
+		return int64(len(f.zrange(args).([]any)))
+	case "ZREMRANGEBYSCORE":
+		if len(args) < 4 {
+			return errReply("ERR wrong number of arguments")
+		}
+		members := f.zrange(args).([]any)
+		z := f.zsets[args[1]]
+		for _, m := range members {
+			if s, ok := m.(string); ok {
+				delete(z, s)
+			}
+		}
+		return int64(len(members))
 	case "SCRIPT":
 		return f.script(args[1:])
 	case "EVALSHA", "EVAL":
@@ -943,6 +960,37 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 	if len(keys) != 1 || len(args) < 6 || args[0] == "" || atoi(args[1]) < 0 || atoi(args[2]) < 1 || atoi(args[3]) < 1 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	if args[5] != "" && atoi(args[5]) < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	var psiCPU, psiMem, psiIO, psiAsOf string
+	if len(args) > 6 {
+		psiCPU = args[6]
+	}
+	if len(args) > 7 {
+		psiMem = args[7]
+	}
+	if len(args) > 8 {
+		psiIO = args[8]
+	}
+	if len(args) > 9 {
+		psiAsOf = args[9]
+	}
+	hasPSI := psiCPU != "" || psiMem != "" || psiIO != "" || psiAsOf != ""
+	if hasPSI {
+		if psiCPU == "" || psiMem == "" || psiIO == "" || psiAsOf == "" {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		c, cErr := strconv.ParseInt(psiCPU, 10, 64)
+		m, mErr := strconv.ParseInt(psiMem, 10, 64)
+		ioVal, ioErr := strconv.ParseInt(psiIO, 10, 64)
+		asOf, asOfErr := strconv.ParseInt(psiAsOf, 10, 64)
+		if cErr != nil || mErr != nil || ioErr != nil || asOfErr != nil ||
+			c < 0 || c > 100000000 || m < 0 || m > 100000000 || ioVal < 0 || ioVal > 100000000 ||
+			asOf < 1 || asOf > 9007199254740991 {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
 	h := f.hash(keys[0])
 	h["status"] = args[0]
 	h["available_slots"] = args[1]
@@ -950,10 +998,13 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 	h["memory_bytes"] = args[3]
 	h["heartbeat_ms"] = args[4]
 	if args[5] != "" {
-		if atoi(args[5]) < 1 {
-			return nil, errReply("ERR_BAD_INPUT")
-		}
 		h["disk_bytes"] = args[5]
+	}
+	if hasPSI {
+		h["psi_cpu_avg10_micro"] = psiCPU
+		h["psi_memory_avg10_micro"] = psiMem
+		h["psi_io_avg10_micro"] = psiIO
+		h["psi_as_of_ms"] = psiAsOf
 	}
 	return int64(1), nil
 }

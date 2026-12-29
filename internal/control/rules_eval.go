@@ -178,6 +178,10 @@ func toolchainComponentNames(probes []domain.ToolchainComponentProbe) []string {
 }
 
 func toILBSystem(sys domain.System) ilb.SystemInput {
+	return toILBSystemWithTelemetry(sys, redisstore.PoolSystemTelemetry{})
+}
+
+func toILBSystemWithTelemetry(sys domain.System, tel redisstore.PoolSystemTelemetry) ilb.SystemInput {
 	res := ilb.Resources{CPUMillis: sys.Resources.CPUMillis, MemoryBytes: sys.Resources.MemoryBytes}
 	if sys.Resources.DiskBytes != nil {
 		res.DiskBytes = *sys.Resources.DiskBytes
@@ -198,6 +202,13 @@ func toILBSystem(sys domain.System) ilb.SystemInput {
 	for _, capability := range sys.ToolchainCapabilities {
 		toolchains = append(toolchains, ilb.ToolchainCapabilityInput{Toolchain: capability.Toolchain, Version: capability.Version, Components: toolchainComponentNames(capability.ComponentProbes)})
 	}
+	inFlight := max(int64(0), tel.InFlight)
+	if tel.AvailableSlots != nil && sys.MaxConcurrency > 0 {
+		reportedInFlight := max(int64(0), sys.MaxConcurrency-*tel.AvailableSlots)
+		if reportedInFlight > inFlight {
+			inFlight = reportedInFlight
+		}
+	}
 	return ilb.SystemInput{
 		ID:                      sys.ID,
 		PoolID:                  sys.PoolID,
@@ -205,12 +216,16 @@ func toILBSystem(sys domain.System) ilb.SystemInput {
 		Status:                  string(sys.Status),
 		Resources:               res,
 		MaxConcurrency:          sys.MaxConcurrency,
+		InFlight:                inFlight,
 		SupportedIsolation:      slices.Clone(sys.SupportedIsolation),
 		HandoffModes:            modes,
 		Capabilities:            slices.Clone(sys.Capabilities),
 		ToolchainCapabilities:   toolchains,
+		PSI:                     tel.PSI,
+		Learn:                   tel.Learn,
 		BudgetRef:               budRef,
 		MaxBurstStartsPerMinute: maxBurst,
+		BurstStartsRecent:       max(int64(0), tel.BurstStartsRecent),
 	}
 }
 

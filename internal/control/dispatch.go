@@ -251,6 +251,7 @@ func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan disp
 	plan.attempt.SystemID = offer.SystemID
 	plan.attempt.FenceToken = offer.FenceToken
 	plan.attempt.LeaseExpiresAtMs = offer.LeaseExpiresAtMs
+	s.recordDispatchOfferTelemetry(ctx, job, plan)
 	attemptRaw, err := json.Marshal(plan.attempt)
 	if err != nil {
 		return err
@@ -262,6 +263,21 @@ func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan disp
 		return err
 	}
 	return s.emitDispatchLifecycle(ctx, job, plan)
+}
+
+func (s *Service) recordDispatchOfferTelemetry(ctx context.Context, job domain.Job, plan dispatchPlan) {
+	gammaMicro := ilb.Quantize(s.cfg.ILBPolicy.EWMADecay)
+	peakGammaMicro := ilb.Quantize(s.cfg.ILBPolicy.PeakDecay)
+	_ = s.deps.Aux.RecordPoolSystemAssignment(
+		ctx,
+		job.PoolID,
+		plan.attempt.SystemID,
+		plan.attempt.ID,
+		job.HandoffMode,
+		gammaMicro,
+		peakGammaMicro,
+		s.nowUTC().UnixMilli(),
+	)
 }
 
 func (s *Service) createDispatchAttempt(ctx context.Context, plan dispatchPlan, attemptRaw json.RawMessage) error {
