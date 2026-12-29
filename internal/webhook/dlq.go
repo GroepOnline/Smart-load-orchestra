@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -135,6 +136,27 @@ func (q *redisDeadLetterQueue) client(ctx context.Context) (redis.Cmdable, error
 	return q.slots.Cmdable(ctx, q.key)
 }
 
+func dlqWriteTimeout(pin redisstore.Pin) time.Duration {
+	if pin.Timeout <= 0 {
+		return 0
+	}
+	if pin.Timeout > math.MaxInt64/2 {
+		return time.Duration(math.MaxInt64)
+	}
+	return pin.Timeout * 2
+}
+
+func detachedDLQWriteContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	base := context.WithoutCancel(ctx)
+	if timeout <= 0 {
+		return base, func() {}
+	}
+	return context.WithTimeout(base, timeout)
+}
+
 func (q *redisDeadLetterQueue) Put(ctx context.Context, d DeadLetter) error {
 	d.FirstFailedAt = d.FirstFailedAt.UTC()
 	raw, err := json.Marshal(d)
@@ -142,7 +164,9 @@ func (q *redisDeadLetterQueue) Put(ctx context.Context, d DeadLetter) error {
 		return err
 	}
 	member := formatDeadLetterIndexMember(d.FirstFailedAt, d.ID)
-	_, err = q.slots.Run(ctx, redisstore.ControlWebhookDLQPut, []string{q.key, q.idxKey, q.readyKey}, []any{d.ID, string(raw), member}, q.writePin)
+	dlqCtx, cancel := detachedDLQWriteContext(ctx, dlqWriteTimeout(q.writePin))
+	defer cancel()
+	_, err = q.slots.Run(dlqCtx, redisstore.ControlWebhookDLQPut, []string{q.key, q.idxKey, q.readyKey}, []any{d.ID, string(raw), member}, q.writePin)
 	return err
 }
 

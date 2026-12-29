@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
 
 func TestControlPlaneScheduleConfigValidationAndDefaults(t *testing.T) {
@@ -95,7 +97,7 @@ func TestStartScheduleTickerMaintenanceGuards(t *testing.T) {
 	if err := workers.Shutdown(context.Background()); err != nil {
 		t.Fatalf("shutdown: %v", err)
 	}
-	if id := scheduleWorkerHolderID(); !strings.HasPrefix(id, "chef-server:") {
+	if id := workerlease.NewHolderID("chef-server"); !strings.HasPrefix(id, "chef-server:") {
 		t.Fatalf("unexpected holder id %q", id)
 	}
 	// Invalid runtime config does not panic or spawn a worker.

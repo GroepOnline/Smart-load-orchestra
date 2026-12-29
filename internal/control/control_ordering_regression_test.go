@@ -594,7 +594,7 @@ func TestCanonicalRuleJobContractMapsToILB(t *testing.T) {
 	if len(mappedJob.RequiredToolchains) != 1 || mappedJob.RequiredToolchains[0].Toolchain != domain.ToolchainNode || mappedJob.RequiredToolchains[0].VersionSpec != "22" {
 		t.Fatalf("job toolchain requirements not mapped: %+v", mappedJob.RequiredToolchains)
 	}
-	mappedSystem := toILBSystem(domain.System{ToolchainCapabilities: []domain.ToolchainCapability{{Toolchain: domain.ToolchainNode, Version: "22.23.2"}}})
+	mappedSystem := toILBSystemWithTelemetry(domain.System{ToolchainCapabilities: []domain.ToolchainCapability{{Toolchain: domain.ToolchainNode, Version: "22.23.2"}}}, redisstore.PoolSystemTelemetry{})
 	if len(mappedSystem.ToolchainCapabilities) != 1 || mappedSystem.ToolchainCapabilities[0].Version != "22.23.2" {
 		t.Fatalf("system toolchain capabilities not mapped: %+v", mappedSystem.ToolchainCapabilities)
 	}

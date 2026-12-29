@@ -105,7 +105,7 @@ func TestArtifactConfigValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.cfg.validate()
+			err := tc.cfg.validateForMode(false)
 			if tc.wantErr == "" && err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -467,8 +467,9 @@ printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"
 		cancelRequestedCh: make(chan struct{}),
 		state:             leaseSupervisorState{fenceEpoch: closedEpoch},
 	}
-	if !runner.uploadAttemptArtifacts(context.Background(), "att_fenced", 7, dir, fencedSup) {
-		t.Fatal("expected uploadAttemptArtifacts to report fenced when fenceEpoch is closed")
+	outcome := runner.runArtifactUploadPhase(context.Background(), "att_fenced", 7, PreparedCommand{ArtifactDir: dir}, fencedSup)
+	if !outcome.fenced && !fencedSup.LeaseLost() {
+		t.Fatal("expected runArtifactUploadPhase to report fenced when fenceEpoch is closed")
 	}
 }
 

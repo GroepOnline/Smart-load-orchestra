@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
@@ -28,10 +27,6 @@ type CompareThresholds struct {
 	MaxCostRegressionPct           float64
 	AllowDigestDrift               bool
 	SkipLatencyCheck               bool
-}
-
-func loadBaseline(path string) (LedgerRecord, error) {
-	return loadBaselineForPlatform(path, runtime.GOOS, runtime.GOARCH)
 }
 
 func loadBaselineForPlatform(path, targetGOOS, targetGOARCH string) (LedgerRecord, error) {

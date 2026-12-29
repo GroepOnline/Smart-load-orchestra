@@ -173,16 +173,6 @@ func validateDerivationRequiredFlags(in derivationCLIInput) error {
 	return nil
 }
 
-func validateDerivationTimeouts(in derivationCLIInput) error {
-	if in.repoMaterializeMS <= 0 || !validDurationMillis(in.repoMaterializeMS) {
-		return fmt.Errorf("--repo-materialize-timeout-ms must be positive")
-	}
-	if in.toolchainProbeMS <= 0 || !validDurationMillis(in.toolchainProbeMS) {
-		return fmt.Errorf("--toolchain-probe-timeout-ms must be positive")
-	}
-	return nil
-}
-
 func validDurationMillis(ms int64) bool {
 	return time.Duration(ms)*time.Millisecond/time.Millisecond == time.Duration(ms)
 }
