@@ -269,6 +269,9 @@ func registrationTransitionEventData(event domain.DecisionEvent, reg domain.Regi
 	if opts.Reviewer != "" {
 		data["reviewer"] = opts.Reviewer
 	}
+	if opts.Actor != nil {
+		data["act"] = opts.Actor
+	}
 	if event == domain.DecisionApprove && binding != nil {
 		data["system_id"] = binding.SystemID
 		data["system_revision"] = binding.SystemRevision

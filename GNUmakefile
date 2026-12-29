@@ -72,10 +72,15 @@ verify-unit-pbt-cov: coverage-profile
 	go run ./tools/check-coverage --profile=coverage.out --core-min=85 --pkg-min=80 --skip-empty
 
 coverage-profile:
-	CGO_ENABLED=1 go test $(GO_RACE_FLAG) -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+	@set -euo pipefail; \
+	  tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
+	  CGO_ENABLED=1 go test $(GO_RACE_FLAG) -count=1 -covermode=atomic -coverpkg=./... -coverprofile="$$tmp/root.out" ./...; \
+	  (cd third_party/auth-go && CGO_ENABLED=1 go test $(GO_RACE_FLAG) -count=1 -covermode=atomic -coverprofile="$$tmp/auth-go.out" ./...); \
+	  go run ./tools/check-coverage --merge=coverage.out "$$tmp/root.out" "$$tmp/auth-go.out"
 
 test-race:
 	CGO_ENABLED=1 go test -race -count=1 ./...
+	cd third_party/auth-go && CGO_ENABLED=1 go test -race -count=1 ./...
 
 coverage-report:
 	@test -f coverage.out || $(MAKE) coverage-profile

@@ -10,6 +10,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
 )
 
 // Config carries all non-hardcoded Control Plane tunables and defaults.
@@ -322,6 +323,8 @@ type MutateOptions struct {
 	// Reviewer is the verified principal subject. It is populated by the
 	// authenticated transport and is never trusted from the request body.
 	Reviewer string
+	// Actor is the verified RFC 8693 delegated actor chain, when present.
+	Actor *authgo.ActorClaim
 	// Scopes are the verified principal scopes used for privileged decisions.
 	Scopes []string
 	DryRun bool
