@@ -33,10 +33,10 @@ verify-openapi:
 	$(MAKE) verify-codegen-clean
 
 verify-codegen-clean:
-	git diff --exit-code -- internal/httpapi/
-	git diff --cached --exit-code HEAD -- internal/httpapi/
-	@untracked="$$(git ls-files --others -- internal/httpapi/)" && \
-	  { test -z "$$untracked" || { printf 'Untracked HTTP API output:\n%s\n' "$$untracked" >&2; exit 1; }; }
+	git diff --exit-code -- internal/httpapi/ pkg/sdk/
+	git diff --cached --exit-code HEAD -- internal/httpapi/ pkg/sdk/
+	@untracked="$$(git ls-files --others -- internal/httpapi/ pkg/sdk/)" && \
+	  { test -z "$$untracked" || { printf 'Untracked HTTP API or SDK output:\n%s\n' "$$untracked" >&2; exit 1; }; }
 
 $(GOLANGCI_BIN):
 	@test -n "$(GOLANGCI_SHA_$(GOLANGCI_ARCH))" || { echo 'golangci-lint requires Linux amd64 or arm64' >&2; exit 1; }
@@ -56,6 +56,7 @@ verify-lint: $(GOLANGCI_BIN)
 	tools/check-unused-deps.sh
 	go run ./tools/check-file-budgets
 	go run ./tools/check-domain-exports
+	go run ./tools/check-test-only-prod-funcs
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run ./...
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
 	go tool revive -config revive.toml -set_exit_status ./...
@@ -91,6 +92,7 @@ verify-hygiene:
 	tools/check-large-files.sh
 	go run ./tools/check-file-budgets
 	go run ./tools/check-domain-exports
+	go run ./tools/check-test-only-prod-funcs
 	tools/check-todo-debt.sh
 	tools/check-tooling-hygiene.sh
 	tools/check-hygiene.sh

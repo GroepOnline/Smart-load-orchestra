@@ -139,24 +139,24 @@ func TestISqrt(t *testing.T) {
 
 func TestUCB1BonusMicro(t *testing.T) {
 	// Disabled by mu or by a total at/below 1.
-	if got := ucb1BonusMicro(1_000_000, 10_000_000, 0); got != 0 {
+	if got := ucb1BonusMicroForLog(1_000_000, lnMicro(10_000_000), 0); got != 0 {
 		t.Fatalf("bonus with mu=0 = %d", got)
 	}
-	if got := ucb1BonusMicro(1_000_000, 1_000_000, 2_000_000); got != 0 {
+	if got := ucb1BonusMicroForLog(1_000_000, lnMicro(1_000_000), 2_000_000); got != 0 {
 		t.Fatalf("bonus with total=1 = %d", got)
 	}
 	// Never-played arm dominates every played one.
-	unplayed := ucb1BonusMicro(0, 10_000_000, 1_000_000)
-	played := ucb1BonusMicro(1_000_000, 10_000_000, 1_000_000)
+	unplayed := ucb1BonusMicroForLog(0, lnMicro(10_000_000), 1_000_000)
+	played := ucb1BonusMicroForLog(1_000_000, lnMicro(10_000_000), 1_000_000)
 	if unplayed <= played {
 		t.Fatalf("unplayed bonus %d <= played %d", unplayed, played)
 	}
 	// Bonus shrinks as the arm is played more.
-	if ucb1BonusMicro(2_000_000, 10_000_000, 1_000_000) >= played {
+	if ucb1BonusMicroForLog(2_000_000, lnMicro(10_000_000), 1_000_000) >= played {
 		t.Fatal("bonus did not shrink with more plays")
 	}
 	// Bonus grows as the pool total grows.
-	if ucb1BonusMicro(1_000_000, 100_000_000, 1_000_000) <= played {
+	if ucb1BonusMicroForLog(1_000_000, lnMicro(100_000_000), 1_000_000) <= played {
 		t.Fatal("bonus did not grow with larger total")
 	}
 }

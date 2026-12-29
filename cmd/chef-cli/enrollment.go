@@ -35,29 +35,6 @@ func enrollmentFlagTakesValue(flag string) bool {
 	}
 }
 
-func extractEnrollmentAction(args []string) (string, []string, bool) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return "", nil, false
-		}
-		if strings.HasPrefix(arg, "-") {
-			if !strings.Contains(arg, "=") && enrollmentFlagTakesValue(arg) && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		if isEnrollmentSubcommand(arg) {
-			remaining := make([]string, 0, len(args)-1)
-			remaining = append(remaining, args[:i]...)
-			remaining = append(remaining, args[i+1:]...)
-			return arg, remaining, true
-		}
-		return "", nil, false
-	}
-	return "", nil, false
-}
-
 func enrollmentUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli enrollment <registrationId> [--endpoint <url>]
@@ -67,36 +44,12 @@ func enrollmentUsage(w io.Writer) {
 `)
 }
 
-func isEnrollmentHelpRequest(args []string) bool {
-	seenPositional := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return false
-		}
-		if arg == "-h" || arg == "--help" {
-			return true
-		}
-		if strings.HasPrefix(arg, "-") {
-			if !strings.Contains(arg, "=") && enrollmentFlagTakesValue(arg) && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		if !seenPositional && arg == "help" {
-			return true
-		}
-		seenPositional = true
-	}
-	return false
-}
-
 func enrollmentCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		enrollmentUsage(stderr)
 		return fmt.Errorf("enrollment requires a subcommand or registration id")
 	}
-	if action, remaining, ok := extractEnrollmentAction(args); ok {
+	if action, remaining, ok := extractCommandAction(args, enrollmentFlagTakesValue, isEnrollmentSubcommand); ok {
 		switch action {
 		case "list":
 			return enrollmentListCmd(ctx, remaining, stdout, stderr)
@@ -106,7 +59,7 @@ func enrollmentCmd(ctx context.Context, args []string, stdin io.Reader, stdout, 
 			return enrollmentRejectCmd(ctx, remaining, stdout, stderr)
 		}
 	}
-	if isEnrollmentHelpRequest(args) {
+	if scanCommandHelpArg(args, enrollmentFlagTakesValue, true) {
 		enrollmentUsage(stdout)
 		return nil
 	}

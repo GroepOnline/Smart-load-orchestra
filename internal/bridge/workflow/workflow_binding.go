@@ -81,11 +81,6 @@ func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.C
 	return binding, nil
 }
 
-func validatePortableWorkflowCommand(content []byte, blobSHA, jobID, command string) error {
-	_, err := derivePortableWorkflowExecutionCommand(content, blobSHA, jobID, command)
-	return err
-}
-
 type PortableWorkflowExecutionBinding struct {
 	Command                 string
 	ExecutionTimeoutSec     *int64
@@ -124,23 +119,7 @@ func PortableWorkflowSecondaryResolverForGitHub(ctx context.Context, resolver po
 	}
 }
 
-func derivePortableWorkflowExecutionCommand(content []byte, blobSHA, jobID, command string) (string, error) {
-	binding, err := derivePortableWorkflowExecutionBinding(content, blobSHA, jobID, command)
-	if err != nil {
-		return "", err
-	}
-	return binding.Command, nil
-}
-
 type portableWorkflowFileResolver func(path string) ([]byte, string, error)
-
-func derivePortableWorkflowExecutionBinding(content []byte, blobSHA, jobID, command string) (*PortableWorkflowExecutionBinding, error) {
-	return derivePortableWorkflowExecutionBindingWithFileResolver(content, blobSHA, jobID, command, nil)
-}
-
-func derivePortableWorkflowExecutionBindingWithFileResolver(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver) (*PortableWorkflowExecutionBinding, error) {
-	return derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, blobSHA, jobID, command, fileResolver, nil)
-}
 
 func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver) (*PortableWorkflowExecutionBinding, error) {
 	if err := validateWorkflowBindingInputs(content, blobSHA, command); err != nil {

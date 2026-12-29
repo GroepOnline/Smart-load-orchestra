@@ -5,35 +5,37 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "3d2ab579978517219917078c7ab6bc2cb3e82dbc",
-  "base_tree_sha": "fe1c42ff9c563a711ab7249685dd74b7ea2f6dd3",
-  "diff_digest_sha256": "348f067ccc5796b9dcdc36dc7301ca4976c67f834f1254a613a674c4a12785fb",
+  "base_sha": "8bfc8d58f7d2c41a57141052dc03b7e76556349e",
+  "base_tree_sha": "df4abab4b2bb25817a73fa28a5d854c34d92a023",
+  "diff_digest_sha256": "20da753f8d1ca4aea9819dab647a19fee2f90d54e66b5b6b05765a49434570bb",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-lint",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "control-race-tests",
+    "domain-exports",
+    "file-budgets",
+    "revive",
+    "test-only-prod-funcs",
+    "tests"
   ],
   "changed_files": [
     {
-      "path": "internal/telemetryapi/event_hub_catchup.go",
+      "path": "internal/control/job_cancel_retry_test.go",
       "status": "M",
-      "sha256": "10df6bf65be9ea60b71d83d4e23517a93541e76787e73e12cada03f3c294d9ff"
+      "sha256": "e12eff7ef5d75da531eed8047406c7547ae4b4a37be95c25256ccbd45090ec7b"
     },
     {
-      "path": "internal/telemetryapi/event_hub_test.go",
+      "path": "internal/control/job_retry.go",
       "status": "M",
-      "sha256": "7f68adb51cd8e28adb3276f5429d9f5d2adf9be8bb9db2b4381cf7d37bea4bba"
+      "sha256": "75f372ff77ee2751ff8a11d3b838219f88c634f649a1f049a38e9774dd95de45"
     },
     {
-      "path": "internal/telemetryapi/stream.go",
+      "path": "internal/control/jobs.go",
       "status": "M",
-      "sha256": "3c6fe2c088aaf4ce0a07f85366779f4178d1fc0a39d1474a12f083ecce53a665"
+      "sha256": "867b51e52d9b45874e0cd06fb2f6c1822ad3cfbea8707fc909513dc17bf65667"
+    },
+    {
+      "path": "internal/control/jobs_bulk_batch_test.go",
+      "status": "M",
+      "sha256": "a3d6a792d5bba1c1e9d7b774edfb0e87ca25b9aac4588f889d60fee20b81de1e"
     }
   ],
   "proof_artifacts": [

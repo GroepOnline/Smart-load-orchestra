@@ -4,15 +4,16 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	standardwebhooks "github.com/standard-webhooks/standard-webhooks/libraries/go"
@@ -28,57 +29,6 @@ import (
 // checked: 2026-12-22
 const HeaderSpoorEventVersion = "X-Spoor-Event-Version"
 
-// EventDeliverer routes one outbound delivery through SubscriptionDispatcher
-// with bounded retries and per-subscription Valkey DLQ persistence.
-type EventDeliverer interface {
-	DeliverWithRetries(ctx context.Context, subID string, del Delivery, maxAttempts int) (Result, error)
-}
-
-// SubscriptionSource lists configured outbound WebhookDestination subscriptions.
-type SubscriptionSource interface {
-	ListWebhookDestinations(ctx context.Context) ([]domain.WebhookDestination, error)
-}
-
-// EntitySubscriptionSource scans WebhookDestination entities from EntityStore.
-type EntitySubscriptionSource struct {
-	entities  domain.EntityStore
-	pageLimit int
-}
-
-// NewEntitySubscriptionSource builds a SubscriptionSource backed by EntityStore.
-func NewEntitySubscriptionSource(entities domain.EntityStore, pageLimit int) (*EntitySubscriptionSource, error) {
-	if entities == nil {
-		return nil, fmt.Errorf("webhook: entity store is required")
-	}
-	if pageLimit < 1 {
-		return nil, fmt.Errorf("webhook: page limit must be positive")
-	}
-	return &EntitySubscriptionSource{entities: entities, pageLimit: pageLimit}, nil
-}
-
-// ListWebhookDestinations pages through all persisted WebhookDestination records.
-func (s *EntitySubscriptionSource) ListWebhookDestinations(ctx context.Context) ([]domain.WebhookDestination, error) {
-	var out []domain.WebhookDestination
-	cursor := ""
-	for {
-		raws, next, err := s.entities.Scan(ctx, domain.KindWebhookDestination, cursor, s.pageLimit)
-		if err != nil {
-			return nil, fmt.Errorf("webhook: scan webhook destinations: %w", err)
-		}
-		for _, raw := range raws {
-			var dest domain.WebhookDestination
-			if err := json.Unmarshal(raw, &dest); err != nil {
-				return nil, fmt.Errorf("webhook: decode webhook destination: %w", err)
-			}
-			out = append(out, dest)
-		}
-		if next == "" {
-			return out, nil
-		}
-		cursor = next
-	}
-}
-
 // IngestEvent is the versioned external alert event payload accepted by
 // IngestHandler (compatible with Spoor alert webhook payloads).
 type IngestEvent struct {
@@ -92,48 +42,37 @@ type IngestEvent struct {
 	Detail        map[string]any `json:"detail,omitempty"`
 }
 
-// IngestResult summarizes the fan-out outcome for an ingested event.
+// IngestResult summarizes the accepted event enqueued into the Valkey outbox.
 type IngestResult struct {
-	Accepted             bool   `json:"accepted"`
-	EventID              string `json:"event_id"`
-	EventType            string `json:"event_type"`
-	MatchedSubscriptions int    `json:"matched_subscriptions"`
-	Delivered            int    `json:"delivered"`
-	DeadLettered         int    `json:"dead_lettered"`
-	Failed               int    `json:"failed"`
+	Accepted  bool   `json:"accepted"`
+	EventID   string `json:"event_id"`
+	EventType string `json:"event_type"`
+	Shard     int64  `json:"shard"`
 }
 
 // IngestConfig configures an authenticated IngestHandler. At least one
 // authentication mechanism (Verifier, SecretResolver+SecretRefs, or
 // BearerTokens) must be configured so ingress fails closed.
 type IngestConfig struct {
-	Deliverer               EventDeliverer
-	Subscriptions           SubscriptionSource
-	Verifier                *Signer
-	SecretResolver          SecretResolver
-	SecretRefs              []string
-	BearerTokens            []string
-	MaxBodyBytes            int64
-	MaxDeliveryAttempts     int
-	MaxConcurrentDeliveries int
-	Now                     func() time.Time
+	Outbox          domain.EventOutbox
+	EventShardCount int
+	Verifier        *Signer
+	SecretResolver  SecretResolver
+	SecretRefs      []string
+	BearerTokens    []string
+	MaxBodyBytes    int64
+	Now             func() time.Time
 }
 
 func (c IngestConfig) validate() error {
-	if c.Deliverer == nil {
-		return fmt.Errorf("webhook: ingest deliverer is required")
+	if c.Outbox == nil {
+		return fmt.Errorf("webhook: ingest outbox is required")
 	}
-	if c.Subscriptions == nil {
-		return fmt.Errorf("webhook: ingest subscription source is required")
+	if !domain.ValidEventShardCount(c.EventShardCount) {
+		return fmt.Errorf("webhook: ingest event shard count must be between 1 and %d", domain.EventShardCount)
 	}
 	if c.MaxBodyBytes < 1 {
 		return fmt.Errorf("webhook: ingest max body bytes must be positive")
-	}
-	if c.MaxDeliveryAttempts < 1 {
-		return fmt.Errorf("webhook: ingest max delivery attempts must be positive")
-	}
-	if c.MaxConcurrentDeliveries < 1 {
-		return fmt.Errorf("webhook: ingest max concurrent deliveries must be positive")
 	}
 	hasDynamicVerifier := c.SecretResolver != nil && len(c.SecretRefs) > 0
 	if c.Verifier == nil && !hasDynamicVerifier && len(c.BearerTokens) == 0 {
@@ -147,12 +86,16 @@ func (c IngestConfig) validate() error {
 	return nil
 }
 
+type funcClock func() time.Time
+
+func (f funcClock) Now() time.Time { return f().UTC() }
+
 // IngestHandler accepts authenticated, signed Spoor alert events over HTTP and
-// fans them out to matching WebhookDestination subscriptions through
-// SubscriptionDispatcher with Standard Webhooks v1 dual-signing and Valkey DLQs.
+// persists them into the Valkey outbox for asynchronous chef-relay fan-out.
 type IngestHandler struct {
 	cfg IngestConfig
 	now func() time.Time
+	ids *domain.ULIDGenerator
 }
 
 // NewIngestHandler validates cfg and returns an HTTP handler for event ingress.
@@ -164,9 +107,13 @@ func NewIngestHandler(cfg IngestConfig) (*IngestHandler, error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	ids, err := domain.NewULIDGenerator(funcClock(nowFn), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("webhook: ingest id generator: %w", err)
+	}
 	cfg.BearerTokens = slices.Clone(cfg.BearerTokens)
 	cfg.SecretRefs = slices.Clone(cfg.SecretRefs)
-	return &IngestHandler{cfg: cfg, now: nowFn}, nil
+	return &IngestHandler{cfg: cfg, now: nowFn, ids: ids}, nil
 }
 
 // ServeHTTP handles POST event ingestion requests.
@@ -189,25 +136,26 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeIngestError(w, http.StatusUnauthorized, "invalid webhook signature")
 		return
 	}
-	ev, errMsg := parseIngestEvent(rawBody, r.Header)
+	ev, rawData, errMsg := parseIngestEvent(rawBody, r.Header)
 	if errMsg != "" {
 		writeIngestError(w, http.StatusBadRequest, errMsg)
 		return
 	}
-	subs, err := h.cfg.Subscriptions.ListWebhookDestinations(r.Context())
+	event, err := h.buildOutboxEvent(ev, rawData, r.Header)
 	if err != nil {
-		writeIngestError(w, http.StatusServiceUnavailable, "subscription lookup unavailable")
+		writeIngestError(w, http.StatusInternalServerError, "event construction failed")
 		return
 	}
-	eventID := resolveIngestEventID(r.Header)
-	canonicalType := canonicalEventType(ev.Source, ev.Type)
-	matched := matchIngestDestinations(subs, ev.Source, ev.Type, canonicalType)
-	res, dlqErr := h.fanOut(r.Context(), eventID, canonicalType, rawBody, matched)
-	if dlqErr != nil {
-		writeIngestError(w, http.StatusServiceUnavailable, "dead-letter persistence failed")
+	if err := h.cfg.Outbox.Append(r.Context(), event); err != nil {
+		writeIngestError(w, http.StatusServiceUnavailable, "event outbox persistence failed")
 		return
 	}
-	writeIngestJSON(w, http.StatusAccepted, res)
+	writeIngestJSON(w, http.StatusAccepted, IngestResult{
+		Accepted:  true,
+		EventID:   event.ID,
+		EventType: event.Type,
+		Shard:     event.Shard,
+	})
 }
 
 func (h *IngestHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte, int, string) {
@@ -265,30 +213,37 @@ func (h *IngestHandler) verifySignature(ctx context.Context, rawBody []byte, hea
 	return signer.Verify(rawBody, header, h.now())
 }
 
-func parseIngestEvent(rawBody []byte, header http.Header) (IngestEvent, string) {
+func parseIngestEvent(rawBody []byte, header http.Header) (IngestEvent, map[string]any, string) {
 	if !json.Valid(rawBody) {
-		return IngestEvent{}, "invalid json payload"
+		return IngestEvent{}, nil, "invalid json payload"
 	}
 	var ev IngestEvent
 	if err := json.Unmarshal(rawBody, &ev); err != nil {
-		return IngestEvent{}, "invalid event payload"
+		return IngestEvent{}, nil, "invalid event payload"
 	}
 	ev.Source = strings.TrimSpace(ev.Source)
 	ev.Type = strings.TrimSpace(ev.Type)
+	ev.Subject = strings.TrimSpace(ev.Subject)
 	if ev.Source == "" {
-		return IngestEvent{}, "event source is required"
+		return IngestEvent{}, nil, "event source is required"
 	}
 	if ev.Type == "" {
-		return IngestEvent{}, "event type is required"
+		return IngestEvent{}, nil, "event type is required"
 	}
 	version := strings.TrimSpace(ev.SchemaVersion)
 	if version == "" {
 		version = strings.TrimSpace(header.Get(HeaderSpoorEventVersion))
 	}
 	if version != "" && version != "1" && version != "1.0" {
-		return IngestEvent{}, "unsupported event schema_version"
+		return IngestEvent{}, nil, "unsupported event schema_version"
 	}
-	return ev, ""
+	var rawData map[string]any
+	if err := json.Unmarshal(rawBody, &rawData); err != nil || rawData == nil {
+		return IngestEvent{}, nil, "invalid event payload"
+	}
+	rawData["source"] = ev.Source
+	rawData["type"] = ev.Type
+	return ev, rawData, ""
 }
 
 func canonicalEventType(source, eventType string) string {
@@ -299,99 +254,51 @@ func canonicalEventType(source, eventType string) string {
 	return prefix + eventType
 }
 
-func matchIngestDestinations(subs []domain.WebhookDestination, source, rawType, canonicalType string) []domain.WebhookDestination {
-	wildcardSource := source + ".*"
-	var matched []domain.WebhookDestination
-	for _, sub := range subs {
-		if subscriptionMatchesEvent(sub.EventTypes, rawType, canonicalType, wildcardSource) {
-			matched = append(matched, sub)
+func (h *IngestHandler) buildOutboxEvent(ev IngestEvent, rawData map[string]any, header http.Header) (domain.Event, error) {
+	rawWebhookID := strings.TrimSpace(header.Get(standardwebhooks.HeaderWebhookID))
+	eventID, err := h.resolveIngestEventID(rawWebhookID)
+	if err != nil {
+		return domain.Event{}, err
+	}
+	if rawWebhookID != "" && rawWebhookID != eventID {
+		if _, exists := rawData["webhook_id"]; !exists {
+			rawData["webhook_id"] = rawWebhookID
 		}
 	}
-	return matched
+	canonicalType := canonicalEventType(ev.Source, ev.Type)
+	routingKey := canonicalType
+	if ev.Subject != "" {
+		routingKey = canonicalType + ":" + ev.Subject
+	}
+	now := h.now().UTC()
+	return domain.Event{
+		Envelope: domain.Envelope{
+			ID:            eventID,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		},
+		Type:  canonicalType,
+		Shard: ingestEventShard(routingKey, h.cfg.EventShardCount),
+		Data:  rawData,
+	}, nil
 }
 
-func subscriptionMatchesEvent(patterns []string, rawType, canonicalType, wildcardSource string) bool {
-	for _, pattern := range patterns {
-		switch pattern {
-		case rawType, canonicalType, wildcardSource, "*":
-			return true
+func (h *IngestHandler) resolveIngestEventID(rawWebhookID string) (string, error) {
+	if rawWebhookID != "" {
+		if domain.ValidateEntityID(domain.KindEvent, rawWebhookID) == nil {
+			return rawWebhookID, nil
 		}
+		return domain.DeterministicEntityID(domain.KindEvent, "spoor-ingest", rawWebhookID), nil
 	}
-	return false
+	return h.ids.NewEntityID(domain.KindEvent)
 }
 
-func resolveIngestEventID(header http.Header) string {
-	if id := strings.TrimSpace(header.Get(standardwebhooks.HeaderWebhookID)); id != "" {
-		return id
-	}
-	var buf [16]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return fmt.Sprintf("msg_%d", time.Now().UnixNano())
-	}
-	return "msg_" + hex.EncodeToString(buf[:])
-}
-
-func (h *IngestHandler) fanOut(ctx context.Context, eventID, canonicalType string, rawBody []byte, subs []domain.WebhookDestination) (IngestResult, error) {
-	out := IngestResult{
-		Accepted:             true,
-		EventID:              eventID,
-		EventType:            canonicalType,
-		MatchedSubscriptions: len(subs),
-	}
-	if len(subs) == 0 {
-		return out, nil
-	}
-	sem := make(chan struct{}, h.cfg.MaxConcurrentDeliveries)
-	var (
-		wg       sync.WaitGroup
-		mu       sync.Mutex
-		firstErr error
-	)
-	for _, sub := range subs {
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
-			mu.Lock()
-			if firstErr == nil {
-				firstErr = ctx.Err()
-			}
-			mu.Unlock()
-			wg.Wait()
-			return out, firstErr
-		}
-		wg.Add(1)
-		go func(dest domain.WebhookDestination) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			del := Delivery{
-				ID:            eventID,
-				Revision:      dest.Revision,
-				Endpoint:      dest.Endpoint,
-				EventType:     canonicalType,
-				Payload:       rawBody,
-				SecretRefs:    dest.SecretRefs,
-				Auth:          dest.Auth,
-				Headers:       dest.Headers,
-				SecretHeaders: dest.SecretHeaders,
-			}
-			res, dlqErr := h.cfg.Deliverer.DeliverWithRetries(ctx, dest.ID, del, h.cfg.MaxDeliveryAttempts)
-			mu.Lock()
-			defer mu.Unlock()
-			if dlqErr != nil && firstErr == nil {
-				firstErr = dlqErr
-			}
-			switch {
-			case res.OK:
-				out.Delivered++
-			case res.DeadLettered:
-				out.DeadLettered++
-			default:
-				out.Failed++
-			}
-		}(sub)
-	}
-	wg.Wait()
-	return out, firstErr
+func ingestEventShard(routingKey string, shardCount int) int64 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(routingKey))
+	return int64(h.Sum32() % uint32(shardCount))
 }
 
 func writeIngestJSON(w http.ResponseWriter, status int, body any) {
@@ -405,4 +312,50 @@ func writeIngestError(w http.ResponseWriter, status int, msg string) {
 		"accepted": false,
 		"error":    msg,
 	})
+}
+
+// LoadIngestSecrets parses comma-separated Spoor ingest signing secrets from
+// raw or, when raw is empty, from secretFile using an os.OpenRoot guard.
+func LoadIngestSecrets(raw, secretFile string) ([]string, error) {
+	raw = strings.TrimRight(raw, " \t\r\n")
+	if raw == "" {
+		if file := strings.TrimSpace(secretFile); file != "" {
+			content, err := readIngestSecretFile(file)
+			if err != nil {
+				return nil, fmt.Errorf("telemetry plane: read CHEF_SPOOR_INGEST_SECRET_FILE: %w", err)
+			}
+			if content == "" {
+				return nil, fmt.Errorf("telemetry plane: CHEF_SPOOR_INGEST_SECRET_FILE is empty")
+			}
+			raw = content
+		}
+	}
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	secrets := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			secrets = append(secrets, trimmed)
+		}
+	}
+	return secrets, nil
+}
+
+func readIngestSecretFile(path string) (string, error) {
+	absPath, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(filepath.Dir(absPath))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	data, err := root.ReadFile(filepath.Base(absPath))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(data), " \t\r\n"), nil
 }
