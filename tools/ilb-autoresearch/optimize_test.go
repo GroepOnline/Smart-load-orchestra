@@ -419,6 +419,7 @@ func TestRunOptimizeSkipsEarlyRevertedBenchmarksWritesOutputFirstAndUsesEffectiv
 
 		cases := []struct {
 			name      string
+			goos      string
 			output    string
 			ledger    string
 			checkPath string
@@ -429,11 +430,17 @@ func TestRunOptimizeSkipsEarlyRevertedBenchmarksWritesOutputFirstAndUsesEffectiv
 			{name: "symlink_ancestor_missing_nested_dirs", output: nestedTarget, ledger: filepath.Join(linkDir, "missing", "nested", "same.json"), checkPath: nestedTarget},
 			{name: "dangling_output_symlink", output: danglingOut, ledger: target, checkPath: target},
 			{name: "dangling_relative_symlink_via_symlinked_ancestor", output: danglingNestedOut, ledger: nestedTarget, checkPath: nestedTarget},
+			{name: "windows_case_insensitive_missing_file", goos: "windows", output: filepath.Join(realDir, "Same.json"), ledger: target, checkPath: target},
+			{name: "windows_case_insensitive_symlink_ancestor_missing_nested_dirs", goos: "windows", output: filepath.Join(realDir, "Missing", "Nested", "Same.json"), ledger: filepath.Join(linkDir, "missing", "nested", "same.json"), checkPath: nestedTarget},
+			{name: "darwin_case_insensitive_missing_file", goos: "darwin", output: filepath.Join(realDir, "Same.json"), ledger: target, checkPath: target},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				benchCalls := 0
 				deps := stubDeps(100000, 70000, 500)
+				if tc.goos != "" {
+					deps.goos = tc.goos
+				}
 				deps.runBench = func(_ ilb.PolicyConfig, _ string) ([]BenchmarkMetric, error) {
 					benchCalls++
 					return nil, nil
@@ -458,6 +465,10 @@ func TestRunOptimizeSkipsEarlyRevertedBenchmarksWritesOutputFirstAndUsesEffectiv
 					t.Fatalf("expected no file to be written at %s, stat err=%v", tc.checkPath, statErr)
 				}
 			})
+		}
+
+		if sameFilePath(filepath.Join(realDir, "Same.json"), target, "linux") {
+			t.Fatal("expected distinct-case missing paths not to collide on linux")
 		}
 	})
 

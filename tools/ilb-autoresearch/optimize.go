@@ -241,11 +241,16 @@ func canonicalFilePath(p string) string {
 	return abs
 }
 
-func sameFilePath(a, b string) bool {
+func sameFilePath(a, b, goos string) bool {
 	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
 		return false
 	}
-	if canonicalFilePath(a) == canonicalFilePath(b) {
+	canonA := canonicalFilePath(a)
+	canonB := canonicalFilePath(b)
+	if canonA == canonB {
+		return true
+	}
+	if (goos == "windows" || goos == "darwin") && strings.EqualFold(canonA, canonB) {
 		return true
 	}
 	infoA, errA := os.Stat(a)
@@ -307,7 +312,8 @@ func maybeSubmitShadowPolicy(submitCfg shadowSubmitConfig, policy ilb.PolicyConf
 }
 
 func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runtimeDeps) error {
-	if sameFilePath(cfg.outputPath, cfg.ledgerPath) {
+	goos, _ := effectivePlatform(deps)
+	if sameFilePath(cfg.outputPath, cfg.ledgerPath, goos) {
 		return fmt.Errorf("--output and --ledger must not resolve to the same file (%s)", cfg.outputPath)
 	}
 	initial, policySource, err := loadPolicy(cfg.policyPath)
