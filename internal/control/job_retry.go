@@ -171,6 +171,40 @@ func applyRetryJobOverrides(source domain.Job, idempotencyKey string, overrides 
 	return cloned, changed, nil
 }
 
+// suppliedRetryOverrideFieldNames returns the sorted field names present in a
+// validated RetryJobOverrides payload without comparing against a source job.
+//
+// Unlike applyRetryJobOverrides (which diffs against the live source job and
+// omits no-op overrides), this helper is used exclusively by
+// recoverRetryJobWithoutSource after a double-fault where retry finalization
+// was interrupted after clone persistence and the source job was deleted before
+// recovery. Reporting the request-hash-bound supplied override keys is an
+// intentional bounded best-effort fallback so source-less recovery does not
+// require expanding the public domain.Job wire schema or adding extra Valkey
+// state.
+func suppliedRetryOverrideFieldNames(overrides RetryJobOverrides) []string {
+	fields := make([]string, 0, 5)
+	if overrides.BudgetID != nil {
+		fields = append(fields, "budget_id")
+	}
+	if overrides.PoolID != nil {
+		fields = append(fields, "pool_id")
+	}
+	if overrides.Priority != nil {
+		fields = append(fields, "priority")
+	}
+	if overrides.ProfileID != nil {
+		fields = append(fields, "profile_id")
+	}
+	if overrides.ResourcesOverride != nil &&
+		(overrides.ResourcesOverride.CPUMillis != nil ||
+			overrides.ResourcesOverride.MemoryBytes != nil ||
+			overrides.ResourcesOverride.DiskBytes != nil) {
+		fields = append(fields, "resources_override")
+	}
+	return fields
+}
+
 func mergeRetryResourcesOverride(base *domain.Resources, override *RetryJobResourcesOverride) (domain.Resources, error) {
 	var merged domain.Resources
 	if base != nil {
