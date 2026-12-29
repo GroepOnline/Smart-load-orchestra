@@ -407,13 +407,18 @@ func TestCancelActiveScheduleJobsReportsPartialCancellation(t *testing.T) {
 	poolID, sourceID, profileID := seedSchedulePrereqs(t, h, 50)
 
 	sched := makeTestSchedule(poolID, sourceID, profileID, 10, domain.OverlapCancelOther)
-	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "partial-cancel-1", TenantID: sched.JobTemplate.TenantID}, buildJobFromTemplate(sched.JobTemplate, "partial-cancel-1", nil))
+	first, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "partial-cancel-1", TenantID: sched.JobTemplate.TenantID}, buildJobFromTemplate(sched.JobTemplate, "partial-cancel-1", nil))
 	if err != nil {
-		t.Fatalf("CreateJob: %v", err)
+		t.Fatalf("CreateJob first: %v", err)
+	}
+	third, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "partial-cancel-3", TenantID: sched.JobTemplate.TenantID}, buildJobFromTemplate(sched.JobTemplate, "partial-cancel-3", nil))
+	if err != nil {
+		t.Fatalf("CreateJob third: %v", err)
 	}
 	activeJobs := []domain.Job{
-		created,
+		first,
 		{Envelope: domain.Envelope{ID: "job_01J00000000000000000000999"}, TenantID: sched.JobTemplate.TenantID},
+		third,
 	}
 	cancelled, err := h.svc.cancelActiveScheduleJobs(ctx, sched, activeJobs, "sched:partial:cancel")
 	if err == nil {
@@ -421,5 +426,14 @@ func TestCancelActiveScheduleJobsReportsPartialCancellation(t *testing.T) {
 	}
 	if !cancelled {
 		t.Fatal("expected cancelled=true when first active job succeeded before second failed")
+	}
+	for _, id := range []string{first.ID, third.ID} {
+		reloaded, _, getErr := h.svc.GetJob(ctx, id)
+		if getErr != nil {
+			t.Fatalf("GetJob(%s): %v", id, getErr)
+		}
+		if reloaded.State != domain.JobCancelled {
+			t.Fatalf("expected job %s to be CANCELLED despite sibling cancel error, got %s", id, reloaded.State)
+		}
 	}
 }

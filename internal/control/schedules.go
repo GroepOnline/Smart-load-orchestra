@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -451,6 +452,7 @@ func (s *Service) executeScheduleBackfill(ctx context.Context, cur domain.Schedu
 func (s *Service) cancelActiveScheduleJobs(ctx context.Context, sched domain.Schedule, activeJobs []domain.Job, idemKey string) (bool, error) {
 	singleLegacyCancel := len(activeJobs) == 1 && sched.WorkflowTemplate == nil && len(sched.LastRunJobIDs) <= 1
 	cancelled := false
+	var errs []error
 	for _, activeJob := range activeJobs {
 		cancelKey := idemKey + ":cancel:" + activeJob.ID
 		if singleLegacyCancel {
@@ -460,9 +462,10 @@ func (s *Service) cancelActiveScheduleJobs(ctx context.Context, sched domain.Sch
 			IdempotencyKey: cancelKey,
 			TenantID:       activeJob.TenantID,
 		}, activeJob.ID); err != nil {
-			return cancelled, err
+			errs = append(errs, err)
+			continue
 		}
 		cancelled = true
 	}
-	return cancelled, nil
+	return cancelled, errors.Join(errs...)
 }
