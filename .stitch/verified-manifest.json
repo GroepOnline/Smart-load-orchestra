@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "e77d7f56d86f837de750f56f8176729e6b5fbddf",
   "base_tree_sha": "f079526c37cd86c21d09edbd320cc1b650305851",
-  "diff_digest_sha256": "73cd11bdae3b2ee5fb74a42744d788d56fc60e6c19e0b94260e94eae6e475d6a",
+  "diff_digest_sha256": "5351f297d0c2561184d4e7af188a4f6c47346ac4c0ba8550305614e7898d158d",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,7 @@
     {
       "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
-      "sha256": "a97aa2b98fc4d938b15353e139ce194ddc466d2d6e47941d11e40f17e0505f52"
+      "sha256": "3eabe05d491b294f1100d2800ea29494efea4052cb8271d7858fca9ce958be73"
     },
     {
       "path": "cmd/chef-server/telemetry_plane_test.go",
@@ -55,12 +55,12 @@
     {
       "path": "internal/webhook/ingest.go",
       "status": "M",
-      "sha256": "f8da9a1c4b5835e13691ffc80d00a5f3fcfc132c0f236dc184a2e7b4b6900112"
+      "sha256": "e87e21703efaa8400664860c03c35b92e0f8c1197fc46f66308d5303649a7caa"
     },
     {
       "path": "internal/webhook/ingest_test.go",
       "status": "M",
-      "sha256": "9200ac047ba47ee48171d713f7e2e25cc32ba4617b82fe3aa5b6d74c07b446c0"
+      "sha256": "e50c99cc4e931185646d31638934531e500a76122dcab9c676c42a04fea2559c"
     },
     {
       "path": "internal/webhook/retry_backoff.go",

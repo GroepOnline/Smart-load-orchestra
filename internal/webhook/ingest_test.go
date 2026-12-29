@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -288,5 +290,32 @@ func TestIngestHandlerAuthAndValidationFailures(t *testing.T) {
 
 	if len(outbox.snapshot()) != 0 {
 		t.Fatalf("rejected requests must not enqueue outbox events, got %d", len(outbox.snapshot()))
+	}
+}
+
+func TestLoadIngestSecrets(t *testing.T) {
+	if got, err := LoadIngestSecrets("", ""); err != nil || len(got) != 0 {
+		t.Fatalf("empty inputs: got=%v err=%v", got, err)
+	}
+	if got, err := LoadIngestSecrets("sec1, , sec2 \n", ""); err != nil || len(got) != 2 || got[0] != "sec1" || got[1] != "sec2" {
+		t.Fatalf("raw csv: got=%v err=%v", got, err)
+	}
+	dir := t.TempDir()
+	validPath := filepath.Join(dir, "ingest.secret")
+	if err := os.WriteFile(validPath, []byte("secA,secB\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if got, err := LoadIngestSecrets("", validPath); err != nil || len(got) != 2 || got[0] != "secA" || got[1] != "secB" {
+		t.Fatalf("secret file: got=%v err=%v", got, err)
+	}
+	emptyPath := filepath.Join(dir, "empty.secret")
+	if err := os.WriteFile(emptyPath, []byte("  \n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if _, err := LoadIngestSecrets("", emptyPath); err == nil {
+		t.Fatal("expected error for empty secret file")
+	}
+	if _, err := LoadIngestSecrets("", filepath.Join(dir, "missing.secret")); err == nil {
+		t.Fatal("expected error for missing secret file")
 	}
 }

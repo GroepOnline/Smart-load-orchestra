@@ -10,6 +10,8 @@ import (
 	"hash/fnv"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -310,4 +312,50 @@ func writeIngestError(w http.ResponseWriter, status int, msg string) {
 		"accepted": false,
 		"error":    msg,
 	})
+}
+
+// LoadIngestSecrets parses comma-separated Spoor ingest signing secrets from
+// raw or, when raw is empty, from secretFile using an os.OpenRoot guard.
+func LoadIngestSecrets(raw, secretFile string) ([]string, error) {
+	raw = strings.TrimRight(raw, " \t\r\n")
+	if raw == "" {
+		if file := strings.TrimSpace(secretFile); file != "" {
+			content, err := readIngestSecretFile(file)
+			if err != nil {
+				return nil, fmt.Errorf("telemetry plane: read CHEF_SPOOR_INGEST_SECRET_FILE: %w", err)
+			}
+			if content == "" {
+				return nil, fmt.Errorf("telemetry plane: CHEF_SPOOR_INGEST_SECRET_FILE is empty")
+			}
+			raw = content
+		}
+	}
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	secrets := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			secrets = append(secrets, trimmed)
+		}
+	}
+	return secrets, nil
+}
+
+func readIngestSecretFile(path string) (string, error) {
+	absPath, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(filepath.Dir(absPath))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	data, err := root.ReadFile(filepath.Base(absPath))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(data), " \t\r\n"), nil
 }
