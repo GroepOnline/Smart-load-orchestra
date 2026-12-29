@@ -58,6 +58,7 @@ type SimulationReport struct {
 	InvariantViolations   []string                `json:"invariant_violations,omitempty"`
 	Scenarios             []ilbsim.ScenarioResult `json:"scenarios,omitempty"`
 	ScenarioViolations    []string                `json:"scenario_violations,omitempty"`
+	Replay                *ilbsim.ReplayResult    `json:"replay,omitempty"`
 	Seeds                 []SeedReport            `json:"seeds"`
 }
 
@@ -145,6 +146,22 @@ func buildSimulationReport(suite ilbsim.SuiteResult, scenarios []ilbsim.Scenario
 		}
 	}
 	return report
+}
+
+func attachReplayReport(report *SimulationReport, replay *ilbsim.ReplayResult, obj ilbopt.ObjectiveConfig, replayWeight float64) {
+	if replay == nil {
+		return
+	}
+	cp := *replay
+	report.Replay = &cp
+	for _, v := range replay.Violations {
+		report.ScenarioViolations = append(report.ScenarioViolations, "replay: "+v)
+	}
+	if replayWeight <= 0 {
+		replayWeight = 0.5
+	}
+	replayScore := ilbopt.ScoreWithConfig(ilbopt.MetricsFromReplay(*replay), obj)
+	report.ObjectiveScore = ilbopt.BlendObjectiveScore(report.ObjectiveScore, replayScore, replayWeight)
 }
 
 func resolveGitSHA() string {
