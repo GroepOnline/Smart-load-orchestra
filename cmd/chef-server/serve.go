@@ -77,7 +77,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	if err := mountPlanes(mux, cfg.planes, cfg.handlers); err != nil {
 		return err
 	}
-	if err := wireSnapshotPush(&cfg.handlers, cfg.snapshotPush); err != nil {
+	if err := wireSnapshotPush(&cfg.handlers, cfg.planes, cfg.snapshotPush); err != nil {
 		return err
 	}
 	workers := startServeMaintenanceWorkers(ctx, logger, cfg.handlers)

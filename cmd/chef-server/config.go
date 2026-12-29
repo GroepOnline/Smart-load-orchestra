@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
@@ -236,6 +237,7 @@ type snapshotPushConfig struct {
 	MaxAttempts           int
 	RetryPolicy           webhook.RetryPolicy
 	AllowInsecureLoopback bool
+	OwnerPlane            string
 }
 
 // loadSnapshotPushConfigFromEnv reads the opt-in snapshot push configuration
@@ -254,6 +256,7 @@ func loadSnapshotPushConfigFromEnv() (snapshotPushConfig, error) {
 	cfg.Enabled = true
 	cfg.Project = strings.TrimSpace(os.Getenv("CHEF_STATUS_PUSH_PROJECT"))
 	cfg.ScopeKey = strings.TrimSpace(os.Getenv("CHEF_STATUS_PUSH_SCOPE_KEY"))
+	cfg.OwnerPlane = strings.ToLower(strings.TrimSpace(os.Getenv("CHEF_STATUS_PUSH_OWNER_PLANE")))
 	cfg.AllowInsecureLoopback, err = parseOptionalEnvBool("CHEF_STATUS_PUSH_ALLOW_INSECURE_LOOPBACK")
 	if err != nil {
 		return cfg, err
@@ -430,6 +433,11 @@ func validateSnapshotPushConfig(cfg snapshotPushConfig) error {
 	}
 	if cfg.MaxAttempts < 0 {
 		return fmt.Errorf("CHEF_STATUS_PUSH_MAX_ATTEMPTS must be non-negative")
+	}
+	if cfg.OwnerPlane != "" {
+		if err := domain.ValidatePlanes([]string{cfg.OwnerPlane}); err != nil {
+			return fmt.Errorf("invalid CHEF_STATUS_PUSH_OWNER_PLANE %q: %w", cfg.OwnerPlane, err)
+		}
 	}
 	if err := validateSnapshotPushRetryPolicy(cfg); err != nil {
 		return err

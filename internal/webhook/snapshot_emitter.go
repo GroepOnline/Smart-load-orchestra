@@ -42,6 +42,12 @@ type SnapshotEnvelope struct {
 	Snapshot         any    `json:"snapshot"`
 }
 
+// SequenceAllocator allocates strictly monotonic snapshot sequence IDs for a
+// (provider, scopeKey) pair given the observation timestamp.
+type SequenceAllocator interface {
+	NextSequence(ctx context.Context, provider, scopeKey string, now time.Time) (int64, error)
+}
+
 // SnapshotEmitterConfig configures the optional, disabled-by-default signed
 // provider snapshot push emitter targeting ChefStatus.
 type SnapshotEmitterConfig struct {
@@ -60,6 +66,7 @@ type SnapshotEmitterConfig struct {
 	AllowInsecureLoopback bool
 	Client                httpDoer
 	Now                   func() time.Time
+	SequenceAllocator     SequenceAllocator
 }
 
 // SnapshotPushResult summarizes one signed snapshot push operation.
@@ -89,6 +96,7 @@ type SnapshotEmitter struct {
 	retryPolicy      RetryPolicy
 	client           httpDoer
 	now              func() time.Time
+	seqAllocator     SequenceAllocator
 	pushGate         chan struct{}
 	lastSeq          atomic.Int64
 }
@@ -133,6 +141,7 @@ func NewSnapshotEmitter(cfg SnapshotEmitterConfig) (*SnapshotEmitter, error) {
 		retryPolicy:      cfg.RetryPolicy,
 		client:           client,
 		now:              nowFn,
+		seqAllocator:     cfg.SequenceAllocator,
 		pushGate:         make(chan struct{}, 1),
 	}, nil
 }
@@ -250,7 +259,10 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 	defer e.releasePushSlot()
 
 	observedAt := e.now().UTC()
-	seqID := e.nextSequenceID(observedAt)
+	seqID, err := e.allocateSequenceID(ctx, observedAt)
+	if err != nil {
+		return SnapshotPushResult{Err: err}, err
+	}
 	env := SnapshotEnvelope{
 		Provider:   e.provider,
 		ScopeKey:   e.scopeKey,
@@ -344,6 +356,13 @@ func (e *SnapshotEmitter) deliverAttempt(
 		SequenceID: seqID,
 		Err:        err,
 	}, retryable, retryAfter
+}
+
+func (e *SnapshotEmitter) allocateSequenceID(ctx context.Context, now time.Time) (int64, error) {
+	if e.seqAllocator != nil {
+		return e.seqAllocator.NextSequence(ctx, e.provider, e.scopeKey, now)
+	}
+	return e.nextSequenceID(now), nil
 }
 
 func (e *SnapshotEmitter) nextSequenceID(now time.Time) int64 {

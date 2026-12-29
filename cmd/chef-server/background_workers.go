@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
 
 // backgroundWorkerGroup coordinates a set of named background goroutines under
@@ -162,6 +164,97 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, hand
 	return workers
 }
 
+func initSharedPlaneStores(handlers *planeHandlers, controlConfig string, pin redisstore.SlotClientProvider) error {
+	if handlers == nil || pin == nil {
+		return nil
+	}
+	cfg, err := loadControlPlaneFile(controlConfig)
+	if err != nil {
+		return err
+	}
+	clock := systemClock{}
+	writePin := redisstore.Pin{
+		Local:    cfg.WaitAOF.Local,
+		Replicas: cfg.WaitAOF.Replicas,
+		Timeout:  time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond,
+	}
+	leases, err := redisstore.NewExclusiveLeaseStore(pin, clock, writePin)
+	if err != nil {
+		return err
+	}
+	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
+	if err != nil {
+		return err
+	}
+	seqAlloc, err := webhook.NewValkeySequenceAllocator(pin, writePin)
+	if err != nil {
+		return err
+	}
+	handlers.workerLeaseStore = leases
+	handlers.workerLeaseWindow = time.Duration(*cfg.ScheduleLeaseTTLMS) * time.Millisecond
+	handlers.snapshotEntityStore = entities
+	handlers.snapshotSeqAllocator = seqAlloc
+	handlers.controlMaxPageLimit = cfg.MaxPageLimit
+	return nil
+}
+
+func resolveWorkerLeaseWindow(interval, configured time.Duration) time.Duration {
+	if configured >= interval && configured >= time.Millisecond {
+		return configured
+	}
+	window := max(interval*3, time.Duration(defaultScheduleLeaseWindowMS)*time.Millisecond)
+	if window < time.Millisecond {
+		return time.Millisecond
+	}
+	return window
+}
+
+func runLeasedPeriodicWorker(
+	workers *backgroundWorkerGroup,
+	name string,
+	leaseKey string,
+	interval time.Duration,
+	leaseWindow time.Duration,
+	leaseStore workerlease.LeaseStore,
+	logger *slog.Logger,
+	pass func(context.Context),
+) {
+	if workers == nil || pass == nil || interval < time.Millisecond {
+		return
+	}
+	if leaseStore == nil {
+		workers.Go(name, func(ctx context.Context) {
+			runPeriodicWorker(ctx, interval, pass)
+		})
+		return
+	}
+	coord, err := workerlease.New(leaseStore, workerlease.Config{
+		Key:         leaseKey,
+		HolderID:    workerlease.NewHolderID("chef-server"),
+		LeaseWindow: resolveWorkerLeaseWindow(interval, leaseWindow),
+		Clock:       systemClock{},
+		Logger:      logger,
+	})
+	if err != nil {
+		if logger != nil {
+			logger.Error("worker lease initialization failed", "worker", name, "lease_key", leaseKey, "error", err)
+		}
+		return
+	}
+	workers.Go(name, func(ctx context.Context) {
+		defer func() {
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			if err := coord.Release(releaseCtx); err != nil && logger != nil {
+				logger.Warn("worker lease release failed", "worker", name, "lease_key", leaseKey, "error", err)
+			}
+		}()
+		runPeriodicWorker(ctx, interval, func(callCtx context.Context) {
+			coord.RunIfLeader(callCtx, pass)
+		})
+	})
+}
+
 func runPeriodicWorker(ctx context.Context, interval time.Duration, pass func(context.Context)) {
 	if ctx.Err() != nil {
 		return
@@ -180,4 +273,84 @@ func runPeriodicWorker(ctx context.Context, interval time.Duration, pass func(co
 			pass(ctx)
 		}
 	}
+}
+
+func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
+	svc := handlers.controlService
+	if svc == nil || workers == nil {
+		return
+	}
+	interval := handlers.controlMaintenanceInterval
+	batch := handlers.controlMaintenanceBatchSize
+	if interval < time.Millisecond || batch < 1 {
+		logger.Error("mutation journal maintenance disabled by invalid runtime config", "interval", interval, "batch_size", batch)
+		return
+	}
+	runOnce := func(ctx context.Context) {
+		if handlers.controlMigration != nil {
+			if err := handlers.controlMigration.incompleteErr(); err != nil {
+				logger.Warn("control maintenance deferred until legacy workflow concurrency migration completes", "error", err)
+				return
+			}
+		}
+		if _, err := svc.PublishMutationJournals(ctx, batch); err != nil {
+			logger.Warn("mutation journal publish pass failed", "error", err)
+		}
+		if _, err := svc.ReapMutationJournals(ctx, batch); err != nil {
+			logger.Warn("mutation journal reap pass failed", "error", err)
+		}
+		if _, err := svc.ReconcileWorkflowConcurrency(ctx, batch); err != nil {
+			logger.Warn("workflow concurrency reconciliation pass failed", "error", err)
+		}
+		if _, err := svc.ReconcileJobDependencies(ctx, batch); err != nil {
+			logger.Warn("job dependency reconciliation pass failed", "error", err)
+		}
+	}
+	runLeasedPeriodicWorker(
+		workers,
+		"mutation_journal_maintenance",
+		workerlease.KeyControlMaintenance,
+		interval,
+		handlers.workerLeaseWindow,
+		handlers.workerLeaseStore,
+		logger,
+		runOnce,
+	)
+}
+
+func startNodeReaperMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
+	svc := handlers.nodeService
+	if svc == nil || workers == nil {
+		return
+	}
+	interval := handlers.nodeReaperInterval
+	batch := handlers.nodeReaperBatchSize
+	if interval < time.Millisecond || batch < 1 {
+		logger.Error("node reaper disabled by invalid runtime config", "interval", interval, "batch_size", batch)
+		return
+	}
+	runOnce := func(ctx context.Context) {
+		if handlers.controlMigration != nil {
+			if err := handlers.controlMigration.incompleteErr(); err != nil {
+				logger.Warn("node maintenance deferred until legacy workflow concurrency migration completes", "error", err)
+				return
+			}
+		}
+		if _, err := svc.ReapExpiredLeases(ctx); err != nil {
+			logger.Warn("node lease reaper pass failed", "error", err)
+		}
+		if _, err := svc.ReconcileBudgetActions(ctx, interval); err != nil {
+			logger.Warn("node budget action pass failed", "error", err)
+		}
+	}
+	runLeasedPeriodicWorker(
+		workers,
+		"node_reaper_maintenance",
+		workerlease.KeyNodeReaper,
+		interval,
+		handlers.workerLeaseWindow,
+		handlers.workerLeaseStore,
+		logger,
+		runOnce,
+	)
 }
