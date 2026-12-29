@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -281,5 +284,198 @@ func TestJobCreateFileIdempotencyKeyAndNullJSON(t *testing.T) {
 	badDepsPayload := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001","depends_on":[{"job_id":"bad-id"}]}`
 	if err := run([]string{"job", "create", "--endpoint", srv.URL, "-f", "-"}, strings.NewReader(badDepsPayload), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "invalid depends_on") {
 		t.Fatalf("job create -f - with invalid depends_on err=%v, want invalid error", err)
+	}
+}
+
+func TestJobCreateReplayHints(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		statusCode int
+		lastKey    string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		code := statusCode
+		lastKey = r.Header.Get("Idempotency-Key")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		if code >= 200 && code < 300 {
+			_, _ = io.WriteString(w, `{"id":"job_01J00000000000000000000009","state":"queued"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"title":"Error","detail":"injected"}`)
+	}))
+	defer srv.Close()
+
+	baseArgs := []string{
+		"job", "create", "--endpoint", srv.URL,
+		"--tenant-id", "t1",
+		"--pool-id", "polp_01J00000000000000000000001",
+		"--source-id", "src_01J00000000000000000000001",
+		"--profile-id", "prf_01J00000000000000000000001",
+	}
+
+	// 500 with generated key emits replay hint.
+	mu.Lock()
+	statusCode = http.StatusInternalServerError
+	mu.Unlock()
+	var stdout, stderr bytes.Buffer
+	err := run(baseArgs, strings.NewReader(""), &stdout, &stderr)
+	mu.Lock()
+	key := lastKey
+	mu.Unlock()
+	wantHint := "retry safely with --idempotency-key " + key
+	if err == nil || !strings.Contains(err.Error(), "500") || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("500 generated-key err=%v, want 500 with %q", err, wantHint)
+	}
+
+	// 500 with --dry-run omits replay hint.
+	err = run(append(append([]string(nil), baseArgs...), "--dry-run"), strings.NewReader(""), &stdout, &stderr)
+	if err == nil || strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("dry-run err=%v, want error without replay hint", err)
+	}
+
+	// 500 with explicit --idempotency-key omits replay hint.
+	err = run(append(append([]string(nil), baseArgs...), "--idempotency-key", "explicit-job-k1"), strings.NewReader(""), &stdout, &stderr)
+	if err == nil || strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("explicit-key err=%v, want error without replay hint", err)
+	}
+
+	// 500 with file-supplied idempotency_key omits replay hint.
+	fileWithKey := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001","idempotency_key":"file-key-1"}`
+	err = run([]string{"job", "create", "--endpoint", srv.URL, "--file", "-"}, strings.NewReader(fileWithKey), &stdout, &stderr)
+	if err == nil || strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("file-key err=%v, want error without replay hint", err)
+	}
+
+	// 500 with --file without idempotency_key emits generated replay hint.
+	fileNoKey := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001"}`
+	err = run([]string{"job", "create", "--endpoint", srv.URL, "--file", "-"}, strings.NewReader(fileNoKey), &stdout, &stderr)
+	mu.Lock()
+	key = lastKey
+	mu.Unlock()
+	wantHint = "retry safely with --idempotency-key " + key
+	if err == nil || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("file-without-key err=%v, want %q", err, wantHint)
+	}
+
+	// Transport failure with generated key emits replay hint; explicit key omits it.
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+	closedArgs := append([]string{"job", "create", "--endpoint", closedURL}, baseArgs[4:]...)
+	err = run(closedArgs, strings.NewReader(""), &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "retry safely with --idempotency-key cli-create-") {
+		t.Fatalf("transport generated-key err=%v, want replay hint", err)
+	}
+	err = run(append(append([]string(nil), closedArgs...), "--idempotency-key", "explicit-tx-k1"), strings.NewReader(""), &stdout, &stderr)
+	if err == nil || strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("transport explicit-key err=%v, want error without replay hint", err)
+	}
+
+	// Stdout write failure after 201 with generated key emits replay hint; --dry-run omits it.
+	mu.Lock()
+	statusCode = http.StatusCreated
+	mu.Unlock()
+	errWrite := errors.New("stdout broken pipe")
+	err = run(baseArgs, strings.NewReader(""), failingWriter{err: errWrite}, &stderr)
+	mu.Lock()
+	key = lastKey
+	mu.Unlock()
+	wantHint = "retry safely with --idempotency-key " + key
+	if !errors.Is(err, errWrite) || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("stdout write err=%v, want wrapped %v with %q", err, errWrite, wantHint)
+	}
+	err = run(append(append([]string(nil), baseArgs...), "--dry-run"), strings.NewReader(""), failingWriter{err: errWrite}, &stderr)
+	if !errors.Is(err, errWrite) || strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("dry-run stdout write err=%v, want wrapped %v without replay hint", err, errWrite)
+	}
+}
+
+func TestJobCreateFileAndInlineFlagsContract(t *testing.T) {
+	const (
+		depFile = "job_01J00000000000000000000001"
+		depFlag = "job_01J00000000000000000000002"
+	)
+	var (
+		mu         sync.Mutex
+		called     atomic.Bool
+		lastHeader string
+		lastBody   map[string]any
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called.Store(true)
+		raw, _ := io.ReadAll(r.Body)
+		var decoded map[string]any
+		_ = json.Unmarshal(raw, &decoded)
+		mu.Lock()
+		lastHeader = r.Header.Get("Idempotency-Key")
+		lastBody = decoded
+		mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"id":"job_01J00000000000000000000009","state":"queued"}`)
+	}))
+	defer srv.Close()
+
+	baseFile := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001","idempotency_key":"file-key-1","depends_on":[{"job_id":"` + depFile + `"}]}`
+	cases := []struct {
+		name        string
+		extraArgs   []string
+		wantErrSubs []string
+		wantCalled  bool
+		wantIdem    string
+		wantDeps    int
+	}{
+		{"reject-tenant-id", []string{"--tenant-id", "t2"}, []string{"cannot combine --file with inline flags", "--tenant-id"}, false, "", 0},
+		{"reject-pool-id", []string{"--pool-id", "polp_01J00000000000000000000002"}, []string{"cannot combine --file with inline flags", "--pool-id"}, false, "", 0},
+		{"reject-source-id", []string{"--source-id", "src_01J00000000000000000000002"}, []string{"cannot combine --file with inline flags", "--source-id"}, false, "", 0},
+		{"reject-profile-id", []string{"--profile-id", "prf_01J00000000000000000000002"}, []string{"cannot combine --file with inline flags", "--profile-id"}, false, "", 0},
+		{"reject-priority", []string{"--priority", "5"}, []string{"cannot combine --file with inline flags", "--priority"}, false, "", 0},
+		{"reject-trust-tier", []string{"--trust-tier", "high"}, []string{"cannot combine --file with inline flags", "--trust-tier"}, false, "", 0},
+		{"reject-handoff-mode", []string{"--handoff-mode", "cd"}, []string{"cannot combine --file with inline flags", "--handoff-mode"}, false, "", 0},
+		{"reject-estimated-units", []string{"--estimated-units", "3"}, []string{"cannot combine --file with inline flags", "--estimated-units"}, false, "", 0},
+		{"reject-budget-id", []string{"--budget-id", "bud_01J00000000000000000000001"}, []string{"cannot combine --file with inline flags", "--budget-id"}, false, "", 0},
+		{"reject-multiple-inline-flags", []string{"--pool-id", "polp_01J00000000000000000000002", "--priority", "7"}, []string{"cannot combine --file with inline flags", "--pool-id", "--priority"}, false, "", 0},
+		{"allow-explicit-idempotency-key", []string{"--idempotency-key", "flag-idem-1"}, nil, true, "flag-idem-1", 1},
+		{"allow-depends-on", []string{"--depends-on", depFlag + ":allow_failure"}, nil, true, "file-key-1", 2},
+		{"allow-idempotency-key-and-depends-on", []string{"--idempotency-key", "flag-idem-2", "--depends-on", depFlag}, nil, true, "flag-idem-2", 2},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			called.Store(false)
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"job", "create", "--endpoint", srv.URL, "--file", "-"}, tc.extraArgs...)
+			err := run(args, strings.NewReader(baseFile), &stdout, &stderr)
+			if len(tc.wantErrSubs) > 0 {
+				if err == nil {
+					t.Fatalf("got nil error, want substrings %v", tc.wantErrSubs)
+				}
+				for _, sub := range tc.wantErrSubs {
+					if !strings.Contains(err.Error(), sub) {
+						t.Fatalf("err=%q, want substring %q", err.Error(), sub)
+					}
+				}
+			} else if err != nil {
+				t.Fatalf("unexpected err=%v (stderr=%s)", err, stderr.String())
+			}
+			if called.Load() != tc.wantCalled {
+				t.Fatalf("HTTP called=%t, want %t", called.Load(), tc.wantCalled)
+			}
+			if tc.wantCalled {
+				mu.Lock()
+				gotHeader := lastHeader
+				gotBody := lastBody
+				mu.Unlock()
+				if gotHeader != tc.wantIdem || gotBody["idempotency_key"] != tc.wantIdem {
+					t.Fatalf("idempotency header=%q body=%v, want %q", gotHeader, gotBody["idempotency_key"], tc.wantIdem)
+				}
+				deps, _ := gotBody["depends_on"].([]any)
+				if len(deps) != tc.wantDeps {
+					t.Fatalf("depends_on count=%d, want %d (%v)", len(deps), tc.wantDeps, gotBody["depends_on"])
+				}
+			}
+		})
 	}
 }

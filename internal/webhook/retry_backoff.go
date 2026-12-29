@@ -180,13 +180,25 @@ func waitWithContext(ctx context.Context, d time.Duration) error {
 type SubscriptionDispatcherOption func(*SubscriptionDispatcher) error
 
 // WithRetryPolicy configures bounded full-jitter exponential backoff and
-// Retry-After clamping for DeliverWithRetries.
+// Retry-After clamping for DeliverWithRetries and ReplaySubscription.
 func WithRetryPolicy(policy RetryPolicy) SubscriptionDispatcherOption {
 	return func(d *SubscriptionDispatcher) error {
 		if err := policy.Validate(); err != nil {
 			return err
 		}
 		d.retryPolicy = policy
+		return nil
+	}
+}
+
+// WithMaxDeliveryAttempts configures the maximum number of delivery attempts
+// for ReplaySubscription when retrying transient failures.
+func WithMaxDeliveryAttempts(maxAttempts int) SubscriptionDispatcherOption {
+	return func(d *SubscriptionDispatcher) error {
+		if maxAttempts < 1 {
+			return fmt.Errorf("webhook: max delivery attempts must be positive")
+		}
+		d.maxDeliveryAttempts = maxAttempts
 		return nil
 	}
 }
