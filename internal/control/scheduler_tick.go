@@ -283,19 +283,9 @@ func (s *Service) fireScheduleInstance(
 	}
 	cancelled := false
 	if isActive && policy == domain.OverlapCancelOther && !dryRun {
-		singleLegacyCancel := len(activeJobs) == 1 && sched.WorkflowTemplate == nil && len(sched.LastRunJobIDs) <= 1
-		for _, activeJob := range activeJobs {
-			cancelKey := idemKey + ":cancel:" + activeJob.ID
-			if singleLegacyCancel {
-				cancelKey = idemKey + ":cancel"
-			}
-			if _, _, err := s.CancelJob(ctx, MutateOptions{
-				IdempotencyKey: cancelKey,
-				TenantID:       activeJob.TenantID,
-			}, activeJob.ID); err != nil {
-				return scheduleFireOutcome{}, err
-			}
-			cancelled = true
+		cancelled, err = s.cancelActiveScheduleJobs(ctx, sched, activeJobs, idemKey)
+		if err != nil {
+			return scheduleFireOutcome{}, err
 		}
 	}
 	if dryRun {
@@ -436,16 +426,35 @@ func (s *Service) loadActiveScheduleJobsWithPrefetch(ctx context.Context, sched 
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	missing := make([]string, 0)
-	if prefetch != nil {
-		for _, id := range ids {
-			if _, ok := prefetch.jobs[id]; !ok {
-				missing = append(missing, id)
-			}
-		}
-	} else {
-		missing = ids
+	missing := missingPrefetchedJobIDs(ids, prefetch)
+	loaded, err := s.loadMissingPrefetchedJobs(ctx, missing)
+	if err != nil {
+		return nil, err
 	}
+	active := make([]domain.Job, 0, len(ids))
+	for _, id := range ids {
+		pj, ok := lookupPrefetchedJob(id, prefetch, loaded)
+		if ok && pj.found && jobCancellableActive(pj.job.State) {
+			active = append(active, pj.job)
+		}
+	}
+	return active, nil
+}
+
+func missingPrefetchedJobIDs(ids []string, prefetch *scheduleTickPrefetch) []string {
+	if prefetch == nil {
+		return ids
+	}
+	missing := make([]string, 0)
+	for _, id := range ids {
+		if _, ok := prefetch.jobs[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	return missing
+}
+
+func (s *Service) loadMissingPrefetchedJobs(ctx context.Context, missing []string) (map[string]prefetchedJob, error) {
 	loaded := make(map[string]prefetchedJob, len(missing))
 	if len(missing) == 1 {
 		job, _, err := s.GetJob(ctx, missing[0])
@@ -453,27 +462,25 @@ func (s *Service) loadActiveScheduleJobsWithPrefetch(ctx context.Context, sched 
 			if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeNotFound {
 				return nil, err
 			}
-		} else {
-			loaded[missing[0]] = prefetchedJob{found: true, job: job}
+			return loaded, nil
 		}
-	} else if len(missing) > 1 {
+		loaded[missing[0]] = prefetchedJob{found: true, job: job}
+		return loaded, nil
+	}
+	if len(missing) > 1 {
 		if err := s.populatePrefetchedJobs(ctx, missing, loaded); err != nil {
 			return nil, translateError(err)
 		}
 	}
-	active := make([]domain.Job, 0, len(ids))
-	for _, id := range ids {
-		var pj prefetchedJob
-		var ok bool
-		if prefetch != nil {
-			pj, ok = prefetch.jobs[id]
-		}
-		if !ok {
-			pj = loaded[id]
-		}
-		if pj.found && jobCancellableActive(pj.job.State) {
-			active = append(active, pj.job)
+	return loaded, nil
+}
+
+func lookupPrefetchedJob(id string, prefetch *scheduleTickPrefetch, loaded map[string]prefetchedJob) (prefetchedJob, bool) {
+	if prefetch != nil {
+		if pj, ok := prefetch.jobs[id]; ok {
+			return pj, true
 		}
 	}
-	return active, nil
+	pj, ok := loaded[id]
+	return pj, ok
 }

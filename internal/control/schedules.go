@@ -102,10 +102,6 @@ func (s *Service) syncBufferedWaitScheduleProjection(ctx context.Context, next d
 	return translateError(s.deps.Aux.SyncScheduleDueIndex(ctx, next.ID, next.DueAt(), false))
 }
 
-func (s *Service) enforceSourceCronPriorityCap(ctx context.Context, sourceID string, priority int64) error {
-	return s.enforceSourceCronPriorityCapWithPrefetch(ctx, sourceID, priority, nil)
-}
-
 func (s *Service) enforceSourceCronPriorityCapWithPrefetch(ctx context.Context, sourceID string, priority int64, prefetch *scheduleTickPrefetch) error {
 	if prefetch != nil {
 		if ps, ok := prefetch.sources[sourceID]; ok {
@@ -450,4 +446,23 @@ func (s *Service) executeScheduleBackfill(ctx context.Context, cur domain.Schedu
 		}
 	}
 	return result, working.Revision, nil
+}
+
+func (s *Service) cancelActiveScheduleJobs(ctx context.Context, sched domain.Schedule, activeJobs []domain.Job, idemKey string) (bool, error) {
+	singleLegacyCancel := len(activeJobs) == 1 && sched.WorkflowTemplate == nil && len(sched.LastRunJobIDs) <= 1
+	cancelled := false
+	for _, activeJob := range activeJobs {
+		cancelKey := idemKey + ":cancel:" + activeJob.ID
+		if singleLegacyCancel {
+			cancelKey = idemKey + ":cancel"
+		}
+		if _, _, err := s.CancelJob(ctx, MutateOptions{
+			IdempotencyKey: cancelKey,
+			TenantID:       activeJob.TenantID,
+		}, activeJob.ID); err != nil {
+			return false, err
+		}
+		cancelled = true
+	}
+	return cancelled, nil
 }

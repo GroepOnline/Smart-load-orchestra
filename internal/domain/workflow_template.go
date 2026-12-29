@@ -91,8 +91,18 @@ func (w *WorkflowTemplate) Validate(kind EntityKind) error {
 			return invalid(kind, prefix+".depends_on", fmt.Sprintf("exceeds maximum of %d dependencies", MaxJobDependencies))
 		}
 	}
-	for i := range w.Steps {
-		step := &w.Steps[i]
+	if err := validateWorkflowDependencies(kind, w.Steps, seenIDs); err != nil {
+		return err
+	}
+	if _, err := w.TopologicalOrder(); err != nil {
+		return invalid(kind, "workflow_template.steps", err.Error())
+	}
+	return nil
+}
+
+func validateWorkflowDependencies(kind EntityKind, steps []WorkflowStepTemplate, seenIDs map[string]int) error {
+	for i := range steps {
+		step := &steps[i]
 		prefix := fmt.Sprintf("workflow_template.steps[%d].depends_on", i)
 		seenDeps := make(map[string]struct{}, len(step.DependsOn))
 		for j, dep := range step.DependsOn {
@@ -107,9 +117,6 @@ func (w *WorkflowTemplate) Validate(kind EntityKind) error {
 			}
 			seenDeps[dep.StepID] = struct{}{}
 		}
-	}
-	if _, err := w.TopologicalOrder(); err != nil {
-		return invalid(kind, "workflow_template.steps", err.Error())
 	}
 	return nil
 }
@@ -171,15 +178,19 @@ func validWorkflowStepID(id string) bool {
 	}
 	for i := 0; i < len(id); i++ {
 		c := id[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		if i == 0 && !isAlphaNum {
+		alphaNum := isASCIIAlphaNum(c)
+		if i == 0 && !alphaNum {
 			return false
 		}
-		if !isAlphaNum && c != '.' && c != '_' && c != '-' {
+		if !alphaNum && c != '.' && c != '_' && c != '-' {
 			return false
 		}
 	}
 	return true
+}
+
+func isASCIIAlphaNum(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 // CloneJobImpact returns a deep copy of impact so materialized jobs do not

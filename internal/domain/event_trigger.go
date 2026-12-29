@@ -68,6 +68,13 @@ func (t *EventTrigger) Validate() error {
 	if strings.TrimSpace(t.TenantID) == "" {
 		return invalid(KindEventTrigger, "tenant_id", "is required")
 	}
+	if err := t.validateEventSpec(); err != nil {
+		return err
+	}
+	return t.validateTargetTemplate()
+}
+
+func (t *EventTrigger) validateEventSpec() error {
 	if !t.EventSource.Valid() {
 		return invalid(KindEventTrigger, "event_source", fmt.Sprintf("invalid event_source %q", t.EventSource))
 	}
@@ -89,6 +96,10 @@ func (t *EventTrigger) Validate() error {
 			}
 		}
 	}
+	return nil
+}
+
+func (t *EventTrigger) validateTargetTemplate() error {
 	hasJob := !t.JobTemplate.IsZero()
 	hasWorkflow := t.WorkflowTemplate != nil
 	if hasJob == hasWorkflow {

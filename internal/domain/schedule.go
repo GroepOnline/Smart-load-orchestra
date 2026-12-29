@@ -96,13 +96,18 @@ func validateScheduleJobTemplate(kind EntityKind, prefix string, t *ScheduleJobT
 	if err := checkOptRef(kind, prefix+".budget_id", t.BudgetID, KindBudget); err != nil {
 		return err
 	}
-	if t.Impact != nil {
-		if err := validateJobImpact(kind, prefix+".impact", t.Impact); err != nil {
-			return err
-		}
-		if t.Impact.SourceEvent != nil && t.Impact.SourceEvent.Concurrency != nil && t.Impact.RepositoryID <= 0 {
-			return invalid(kind, prefix+".impact.repository_id", "must be positive when workflow concurrency is set")
-		}
+	return validateScheduleJobTemplateImpact(kind, prefix, t.Impact)
+}
+
+func validateScheduleJobTemplateImpact(kind EntityKind, prefix string, impact *JobImpact) error {
+	if impact == nil {
+		return nil
+	}
+	if err := validateJobImpact(kind, prefix+".impact", impact); err != nil {
+		return err
+	}
+	if impact.SourceEvent != nil && impact.SourceEvent.Concurrency != nil && impact.RepositoryID <= 0 {
+		return invalid(kind, prefix+".impact.repository_id", "must be positive when workflow concurrency is set")
 	}
 	return nil
 }
@@ -140,19 +145,8 @@ func (s *Schedule) Validate() error {
 	if _, err := time.LoadLocation(s.Timezone); err != nil {
 		return fmt.Errorf("%w: invalid IANA timezone %q: %v", ErrValidation, s.Timezone, err)
 	}
-	hasJob := !s.JobTemplate.IsZero()
-	hasWorkflow := s.WorkflowTemplate != nil
-	if hasJob == hasWorkflow {
-		return fmt.Errorf("%w: schedule must set exactly one of job_template or workflow_template", ErrValidation)
-	}
-	if hasJob {
-		if err := s.JobTemplate.Validate(); err != nil {
-			return err
-		}
-	} else {
-		if err := s.WorkflowTemplate.Validate(KindSchedule); err != nil {
-			return err
-		}
+	if err := s.validateTemplate(); err != nil {
+		return err
 	}
 	if !s.OverlapPolicy.Valid() {
 		return fmt.Errorf("%w: invalid overlap_policy %q", ErrValidation, s.OverlapPolicy)
@@ -160,6 +154,22 @@ func (s *Schedule) Validate() error {
 	if s.CatchupWindowSec < 0 {
 		return fmt.Errorf("%w: catchup_window_sec must be >= 0", ErrValidation)
 	}
+	return s.validateTimestampsAndRefs()
+}
+
+func (s *Schedule) validateTemplate() error {
+	hasJob := !s.JobTemplate.IsZero()
+	hasWorkflow := s.WorkflowTemplate != nil
+	if hasJob == hasWorkflow {
+		return fmt.Errorf("%w: schedule must set exactly one of job_template or workflow_template", ErrValidation)
+	}
+	if hasJob {
+		return s.JobTemplate.Validate()
+	}
+	return s.WorkflowTemplate.Validate(KindSchedule)
+}
+
+func (s *Schedule) validateTimestampsAndRefs() error {
 	if s.NextRunAt != nil {
 		if err := checkUTC(*s.NextRunAt); err != nil {
 			return invalid(KindSchedule, "next_run_at", err.Error())
