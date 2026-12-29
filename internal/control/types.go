@@ -285,6 +285,11 @@ type AuxStore interface {
 	LoadApprovalsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 	PruneActiveApprovalIDs(ctx context.Context, action domain.ApprovalAction, resourceID string, approvalIDs ...string) error
 	BackfillApprovalSecondaryIndexes(ctx context.Context, scanLimit int) (redisstore.ApprovalSecondaryIndexMigrationReport, error)
+	SyncApprovalStatusIndex(ctx context.Context, id string, status domain.ApprovalStatus) error
+	RemoveApprovalStatusIndex(ctx context.Context, id string) error
+	ListApprovalStatusIDs(ctx context.Context, status domain.ApprovalStatus, cursor string, limit int) ([]string, string, error)
+	PruneApprovalStatusIDs(ctx context.Context, status domain.ApprovalStatus, approvalIDs ...string) error
+	BackfillApprovalStatusIndexes(ctx context.Context, scanLimit int) (redisstore.ApprovalStatusIndexMigrationReport, error)
 	SyncSystemPoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error
 	ListSystemPoolIDs(ctx context.Context, poolID, cursor string, limit int) ([]string, string, error)
 	LoadSystemsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
@@ -396,16 +401,17 @@ func (d Dependencies) validate() error {
 
 // Service is the transport-neutral Plane 1 Control Plane application service.
 type Service struct {
-	cfg                     Config
-	deps                    Dependencies
-	scheduler               ilb.Scheduler
-	approvalIndexBackfilled atomic.Bool
-	bufferedWaitSweepMu     sync.Mutex
-	bufferedWaitSweepCursor string
-	bufferedWaitLastSweep   time.Time
-	depsSweepMu             sync.Mutex
-	depsSweepCursor         string
-	depsLastSweep           time.Time
+	cfg                      Config
+	deps                     Dependencies
+	scheduler                ilb.Scheduler
+	approvalIndexBackfilled  atomic.Bool
+	approvalStatusBackfilled atomic.Bool
+	bufferedWaitSweepMu      sync.Mutex
+	bufferedWaitSweepCursor  string
+	bufferedWaitLastSweep    time.Time
+	depsSweepMu              sync.Mutex
+	depsSweepCursor          string
+	depsLastSweep            time.Time
 }
 
 // NewService validates cfg and deps and constructs a ready Control Plane Service.
