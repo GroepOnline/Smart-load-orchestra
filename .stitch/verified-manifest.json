@@ -5,17 +5,37 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ba8cd14341b801f51d07382a84ca5daa679cbe01",
-  "base_tree_sha": "0195d28f0c1f2438bb438d817e62706a7e66cd29",
-  "diff_digest_sha256": "58f5db949b88760b218c03b733ae248a9feddc9469398a103daab9ee23c84357",
+  "base_sha": "f56695719662d2960b46dbd2563c6f3d447f2a1b",
+  "base_tree_sha": "2e923143d8e102a3af3aa642ab32aaa4f8fe42c0",
+  "diff_digest_sha256": "bb9951647e00753f5d09680a643f43cdf047a933ed37ce09b4e6d0f172d20c24",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/runtime/daemon_test.go",
+      "path": "internal/control/approval_status_index_test.go",
       "status": "M",
-      "sha256": "c68c003e888f8dd2528fd1ea0bdac8a8b45241cb40fbd3de24e2276075d8f188"
+      "sha256": "180c2bfa3335aedb0abec8cde315c4e9697d002174a95c474f252d4c3df50e90"
+    },
+    {
+      "path": "internal/control/approvals_decision.go",
+      "status": "M",
+      "sha256": "f249c01c133c231268837e7ca848801ce4fe9b9f7621bb708dccc99cb8004156"
+    },
+    {
+      "path": "internal/control/control_test_helpers_test.go",
+      "status": "M",
+      "sha256": "2a7b2a32adf1f1d0d55c2e223d0c393d4b534ea87c7e33fa440d68b38c234ab4"
+    },
+    {
+      "path": "internal/redisstore/approval_status_indexes.go",
+      "status": "M",
+      "sha256": "91775785597dd9cb409b2cbe7fcdf5c57edb2846f6af6f1b42e09f83585a4dd7"
+    },
+    {
+      "path": "internal/redisstore/approval_status_indexes_test.go",
+      "status": "M",
+      "sha256": "a95104ac1e9bfa2c8142d1cae2d89a64680d751fc5f00eb2fd0ed40c5fda5afd"
     }
   ],
   "proof_artifacts": [
