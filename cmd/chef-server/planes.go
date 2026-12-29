@@ -12,8 +12,10 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/snapshot"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
 
 type planeHandlers struct {
@@ -26,6 +28,8 @@ type planeHandlers struct {
 	revocationSyncer            *auth.RevocationSyncer
 	revocationMetrics           *auth.RevocationMetrics
 	dpopMetrics                 *auth.DPoPReplayMetrics
+	workerLeaseStore            workerlease.LeaseStore
+	workerLeaseWindow           time.Duration
 	controlService              *controlsvc.Service
 	controlMigration            *legacyWorkflowConcurrencyMigration
 	controlMaintenanceInterval  time.Duration
@@ -38,6 +42,8 @@ type planeHandlers struct {
 	nodeReaperInterval          time.Duration
 	nodeReaperBatchSize         int
 	telemetryService            *telemetryapi.Service
+	snapshotEntityStore         snapshot.EntityReader
+	snapshotSeqAllocator        webhook.SequenceAllocator
 	snapshotEmitter             *webhook.SnapshotEmitter
 	snapshotCollector           func(context.Context) (any, error)
 	snapshotPushInterval        time.Duration

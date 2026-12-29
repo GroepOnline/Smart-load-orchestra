@@ -242,8 +242,8 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	if keys["%RW~{tenant:*"] {
 		t.Error("acl_telemetry must not grant broad tenant keyspace %RW~{tenant:*")
 	}
-	if len(telemetry.Selectors) != 7 {
-		t.Fatalf("acl_telemetry selectors len=%d, want 7", len(telemetry.Selectors))
+	if len(telemetry.Selectors) != 10 {
+		t.Fatalf("acl_telemetry selectors len=%d, want 10", len(telemetry.Selectors))
 	}
 	selector := telemetry.Selectors[0]
 	selectorKeys := aclTokenSet(selector.KeyPatterns)

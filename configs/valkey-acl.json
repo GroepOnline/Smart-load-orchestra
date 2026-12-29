@@ -28,6 +28,10 @@
         {
           "key_patterns": "\"%R~{auth}:revocation:*\"",
           "commands": "\"+get\" \"+hgetall\""
+        },
+        {
+          "key_patterns": "\"%RW~{tenant:exl}:lease:worker:node:*\" \"%RW~{tenant:exl}:exp\"",
+          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+hmget\" \"+hset\" \"+hdel\" \"+zadd\" \"+zrem\""
         }
       ]
     },
@@ -63,6 +67,18 @@
         {
           "key_patterns": "\"%R~{auth}:revocation:*\"",
           "commands": "\"+get\" \"+hgetall\""
+        },
+        {
+          "key_patterns": "\"%RW~{tenant:exl}:lease:worker:snapshot:*\" \"%RW~{tenant:exl}:exp\"",
+          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+hmget\" \"+hset\" \"+hdel\" \"+zadd\" \"+zrem\""
+        },
+        {
+          "key_patterns": "\"%R~{tenant:ctl-system}:*\" \"%R~{tenant:ctl-pool}:*\" \"%R~{tenant:ctl-job}:*\" \"%R~{tenant:ctl-decision-trace}:*\" \"%R~{tenant:ctl-attempt}:*\"",
+          "commands": "\"+get\" \"+hget\" \"+hmget\" \"+zrange\" \"+zcard\""
+        },
+        {
+          "key_patterns": "\"%RW~{tenant:snapshot}:seq:*\"",
+          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+get\" \"+set\""
         }
       ]
     },

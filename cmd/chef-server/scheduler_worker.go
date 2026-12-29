@@ -2,25 +2,14 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"fmt"
 	"log/slog"
-	"os"
-	"strings"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/control/scheduler"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
 
 func scheduleWorkerHolderID() string {
-	host, err := os.Hostname()
-	if err != nil || strings.TrimSpace(host) == "" {
-		host = "chef-server"
-	}
-	var suffix [6]byte
-	_, _ = rand.Read(suffix[:])
-	return fmt.Sprintf("chef-server:%s:%d:%s", host, os.Getpid(), hex.EncodeToString(suffix[:]))
+	return workerlease.NewHolderID("chef-server")
 }
 
 func startScheduleTickerMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
@@ -32,38 +21,32 @@ func startScheduleTickerMaintenance(workers *backgroundWorkerGroup, logger *slog
 	batch := handlers.scheduleTickBatchSize
 	leaseWindow := handlers.scheduleLeaseWindow
 	if interval < time.Millisecond || batch < 1 || leaseWindow < time.Millisecond {
-		logger.Error("schedule ticker disabled by invalid runtime config", "interval", interval, "batch_size", batch, "lease_window", leaseWindow)
-		return
-	}
-	worker, err := scheduler.NewWorker(svc, scheduler.Config{
-		HolderID:    scheduleWorkerHolderID(),
-		LeaseWindow: leaseWindow,
-		BatchSize:   batch,
-		Logger:      logger,
-	})
-	if err != nil {
-		logger.Error("schedule ticker initialization failed", "error", err)
+		if logger != nil {
+			logger.Error("schedule ticker disabled by invalid runtime config", "interval", interval, "batch_size", batch, "lease_window", leaseWindow)
+		}
 		return
 	}
 	runOnce := func(ctx context.Context) {
 		if handlers.controlMigration != nil {
 			if err := handlers.controlMigration.incompleteErr(); err != nil {
-				logger.Warn("schedule ticker deferred until legacy workflow concurrency migration completes", "error", err)
+				if logger != nil {
+					logger.Warn("schedule ticker deferred until legacy workflow concurrency migration completes", "error", err)
+				}
 				return
 			}
 		}
-		if _, _, err := worker.Tick(ctx); err != nil {
+		if _, err := svc.RunScheduleTick(ctx, batch); err != nil && logger != nil {
 			logger.Warn("schedule ticker pass failed", "error", err)
 		}
 	}
-	workers.Go("schedule_ticker_maintenance", func(ctx context.Context) {
-		defer func() {
-			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-			defer cancel()
-			if err := worker.Release(releaseCtx); err != nil && logger != nil {
-				logger.Warn("schedule ticker lease release failed", "error", err)
-			}
-		}()
-		runPeriodicWorker(ctx, interval, runOnce)
-	})
+	runLeasedPeriodicWorker(
+		workers,
+		"schedule_ticker_maintenance",
+		workerlease.KeyControlScheduler,
+		interval,
+		leaseWindow,
+		handlers.workerLeaseStore,
+		logger,
+		runOnce,
+	)
 }

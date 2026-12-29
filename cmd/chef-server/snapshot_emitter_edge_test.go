@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,96 +10,11 @@ import (
 	"testing"
 	"time"
 
-	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
-func TestCollectPagesRejectsCyclingEmptyCursorsAndExcessPages(t *testing.T) {
-	t.Run("control cycling empty pages", func(t *testing.T) {
-		var calls int
-		_, _, _, err := collectControlPages(context.Background(), 10, 10, func(_ context.Context, cursor string, _ int) (controlsvc.ListPage[domain.System], error) {
-			calls++
-			switch cursor {
-			case "":
-				return controlsvc.ListPage[domain.System]{NextCursor: "a"}, nil
-			case "a":
-				return controlsvc.ListPage[domain.System]{NextCursor: "b"}, nil
-			case "b":
-				return controlsvc.ListPage[domain.System]{NextCursor: "a"}, nil
-			default:
-				return controlsvc.ListPage[domain.System]{}, fmt.Errorf("unexpected cursor %q", cursor)
-			}
-		})
-		if err == nil || !strings.Contains(err.Error(), "pagination cursor did not advance") {
-			t.Fatalf("collectControlPages() err = %v; want cursor cycle error", err)
-		}
-		if calls != 3 {
-			t.Fatalf("collectControlPages() calls = %d; want 3", calls)
-		}
-	})
-
-	t.Run("telemetry cycling empty pages", func(t *testing.T) {
-		var calls int
-		a, b := "a", "b"
-		_, _, _, err := collectTelemetryPages(context.Background(), 10, func(_ context.Context, cursor *string) ([]telemetryhttp.DecisionTrace, *string, error) {
-			calls++
-			cur := ""
-			if cursor != nil {
-				cur = *cursor
-			}
-			switch cur {
-			case "":
-				return nil, &a, nil
-			case "a":
-				return nil, &b, nil
-			case "b":
-				return nil, &a, nil
-			default:
-				return nil, nil, fmt.Errorf("unexpected cursor %q", cur)
-			}
-		})
-		if err == nil || !strings.Contains(err.Error(), "pagination cursor did not advance") {
-			t.Fatalf("collectTelemetryPages() err = %v; want cursor cycle error", err)
-		}
-		if calls != 3 {
-			t.Fatalf("collectTelemetryPages() calls = %d; want 3", calls)
-		}
-	})
-
-	t.Run("control unbounded distinct empty pages", func(t *testing.T) {
-		var calls int
-		_, _, _, err := collectControlPages(context.Background(), 5, 5, func(_ context.Context, _ string, _ int) (controlsvc.ListPage[domain.System], error) {
-			calls++
-			return controlsvc.ListPage[domain.System]{NextCursor: fmt.Sprintf("c-%d", calls)}, nil
-		})
-		if err == nil || !strings.Contains(err.Error(), "pagination exceeded page limit") {
-			t.Fatalf("collectControlPages() err = %v; want page limit error", err)
-		}
-		if calls != 5 {
-			t.Fatalf("collectControlPages() calls = %d; want 5", calls)
-		}
-	})
-
-	t.Run("telemetry unbounded distinct empty pages", func(t *testing.T) {
-		var calls int
-		_, _, _, err := collectTelemetryPages(context.Background(), 5, func(_ context.Context, _ *string) ([]telemetryhttp.ActiveAttempt, *string, error) {
-			calls++
-			next := fmt.Sprintf("t-%d", calls)
-			return nil, &next, nil
-		})
-		if err == nil || !strings.Contains(err.Error(), "pagination exceeded page limit") {
-			t.Fatalf("collectTelemetryPages() err = %v; want page limit error", err)
-		}
-		if calls != 5 {
-			t.Fatalf("collectTelemetryPages() calls = %d; want 5", calls)
-		}
-	})
-}
-
-func TestWireSnapshotPushFailsClosedWhenServicesMissing(t *testing.T) {
+func TestWireSnapshotPushSplitPlaneOwnershipAndFailClosed(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -118,29 +32,67 @@ func TestWireSnapshotPushFailsClosedWhenServicesMissing(t *testing.T) {
 		AllowInsecureLoopback: true,
 	}
 
-	cases := []struct {
+	entityStore := &stubSnapshotEntityReader{}
+
+	t.Run("non-owner node plane skips cleanly without error", func(t *testing.T) {
+		h := planeHandlers{snapshotEntityStore: entityStore, controlMaxPageLimit: 100}
+		if err := wireSnapshotPush(&h, []string{domain.Node}, cfg); err != nil {
+			t.Fatalf("wireSnapshotPush(node) = %v; want nil", err)
+		}
+		if h.snapshotEmitter != nil || h.snapshotCollector != nil {
+			t.Fatal("expected snapshotEmitter and snapshotCollector to remain nil on non-owner plane")
+		}
+	})
+
+	t.Run("single-plane telemetry wires cleanly without controlService", func(t *testing.T) {
+		h := planeHandlers{snapshotEntityStore: entityStore, controlMaxPageLimit: 100}
+		if err := wireSnapshotPush(&h, []string{domain.Telemetry}, cfg); err != nil {
+			t.Fatalf("wireSnapshotPush(telemetry) = %v; want nil", err)
+		}
+		if h.snapshotEmitter == nil || h.snapshotCollector == nil {
+			t.Fatal("expected snapshotEmitter and snapshotCollector to be wired on telemetry plane")
+		}
+	})
+
+	t.Run("single-plane control wires cleanly without telemetryService", func(t *testing.T) {
+		h := planeHandlers{snapshotEntityStore: entityStore, controlMaxPageLimit: 100}
+		if err := wireSnapshotPush(&h, []string{domain.Control}, cfg); err != nil {
+			t.Fatalf("wireSnapshotPush(control) = %v; want nil", err)
+		}
+		if h.snapshotEmitter == nil || h.snapshotCollector == nil {
+			t.Fatal("expected snapshotEmitter and snapshotCollector to be wired on control plane")
+		}
+	})
+
+	t.Run("explicit owner plane skips non-matching control plane", func(t *testing.T) {
+		ownerCfg := cfg
+		ownerCfg.OwnerPlane = domain.Telemetry
+		h := planeHandlers{snapshotEntityStore: entityStore, controlMaxPageLimit: 100}
+		if err := wireSnapshotPush(&h, []string{domain.Control}, ownerCfg); err != nil {
+			t.Fatalf("wireSnapshotPush(control, owner=telemetry) = %v; want nil", err)
+		}
+		if h.snapshotEmitter != nil {
+			t.Fatal("expected control replica to skip snapshot wiring when owner is telemetry")
+		}
+	})
+
+	failCases := []struct {
 		name     string
 		handlers planeHandlers
 		wantErr  error
 		wantSub  string
 	}{
-		{name: "both services nil", handlers: planeHandlers{}, wantErr: errSnapshotCollectorUnavailable},
-		{name: "control nil telemetry set", handlers: planeHandlers{telemetryService: &telemetryapi.Service{}}, wantErr: errSnapshotCollectorUnavailable},
-		{name: "control set telemetry nil", handlers: planeHandlers{controlService: &controlsvc.Service{}}, wantErr: errSnapshotCollectorUnavailable},
+		{name: "missing entity store", handlers: planeHandlers{}, wantErr: errSnapshotCollectorUnavailable},
 		{
-			name: "services set without control max_page_limit",
-			handlers: planeHandlers{
-				controlService:   &controlsvc.Service{},
-				telemetryService: &telemetryapi.Service{},
-			},
-			wantSub: "max_page_limit",
+			name:     "entity store without control max_page_limit",
+			handlers: planeHandlers{snapshotEntityStore: entityStore},
+			wantSub:  "max_page_limit",
 		},
 	}
-
-	for _, tc := range cases {
+	for _, tc := range failCases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := tc.handlers
-			err := wireSnapshotPush(&h, cfg)
+			err := wireSnapshotPush(&h, []string{domain.Telemetry}, cfg)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("wireSnapshotPush() = %v; want %v", err, tc.wantErr)
@@ -168,11 +120,11 @@ func TestWireSnapshotPushFailsClosedWhenServicesMissing(t *testing.T) {
 		})
 	}
 
-	t.Run("injected collector succeeds without control or telemetry services", func(t *testing.T) {
+	t.Run("injected collector succeeds without entity store", func(t *testing.T) {
 		h := planeHandlers{
 			snapshotCollector: func(context.Context) (any, error) { return map[string]any{"ok": true}, nil },
 		}
-		if err := wireSnapshotPush(&h, cfg); err != nil {
+		if err := wireSnapshotPush(&h, []string{domain.Control}, cfg); err != nil {
 			t.Fatalf("wireSnapshotPush(injected collector) = %v; want nil", err)
 		}
 		if h.snapshotEmitter == nil {
@@ -259,85 +211,6 @@ func TestResolveSnapshotPushEndpointProjectValidation(t *testing.T) {
 				t.Fatalf("resolveSnapshotPushEndpoint(%q, %q) = %q; want %q", tc.rawURL, tc.project, got, tc.wantURL)
 			}
 		})
-	}
-}
-
-type maxPageLimitControlReader struct {
-	maxLimit int
-	systems  []domain.System
-	pools    []domain.Pool
-	jobs     []domain.Job
-	calls    int
-}
-
-func (r *maxPageLimitControlReader) checkLimit(limit int) error {
-	r.calls++
-	if limit < 1 || limit > r.maxLimit {
-		return fmt.Errorf("limit must be between 1 and %d", r.maxLimit)
-	}
-	return nil
-}
-
-func (r *maxPageLimitControlReader) ListSystems(_ context.Context, cursor string, limit int) (controlsvc.ListPage[domain.System], error) {
-	if err := r.checkLimit(limit); err != nil {
-		return controlsvc.ListPage[domain.System]{}, err
-	}
-	return slicePage(r.systems, cursor, limit), nil
-}
-
-func (r *maxPageLimitControlReader) ListPools(_ context.Context, cursor string, limit int) (controlsvc.ListPage[domain.Pool], error) {
-	if err := r.checkLimit(limit); err != nil {
-		return controlsvc.ListPage[domain.Pool]{}, err
-	}
-	return slicePage(r.pools, cursor, limit), nil
-}
-
-func (r *maxPageLimitControlReader) ListJobs(_ context.Context, _ controlsvc.JobListFilter, cursor string, limit int) (controlsvc.ListPage[domain.Job], error) {
-	if err := r.checkLimit(limit); err != nil {
-		return controlsvc.ListPage[domain.Job]{}, err
-	}
-	return slicePage(r.jobs, cursor, limit), nil
-}
-
-func slicePage[T any](all []T, cursor string, limit int) controlsvc.ListPage[T] {
-	start := 0
-	if cursor != "" {
-		_, _ = fmt.Sscanf(cursor, "idx:%d", &start)
-	}
-	if start >= len(all) {
-		return controlsvc.ListPage[T]{}
-	}
-	end := min(start+limit, len(all))
-	var next string
-	if end < len(all) {
-		next = fmt.Sprintf("idx:%d", end)
-	}
-	return controlsvc.ListPage[T]{Items: all[start:end], NextCursor: next}
-}
-
-func TestFleetSnapshotCollectorRespectsControlMaxPageLimit(t *testing.T) {
-	ctrl := &maxPageLimitControlReader{
-		maxLimit: 2,
-		systems: []domain.System{
-			{ID: "sys_01"}, {ID: "sys_02"}, {ID: "sys_03"},
-			{ID: "sys_04"}, {ID: "sys_05"}, {ID: "sys_06"},
-		},
-		pools: []domain.Pool{{ID: "pool_01"}, {ID: "pool_02"}, {ID: "pool_03"}},
-		jobs:  []domain.Job{{ID: "job_01"}},
-	}
-	tel := &stubFleetTelemetryReader{
-		overview: telemetryhttp.Overview{SnapshotCursor: "1798362000000", Systems: 6},
-	}
-
-	collector := newFleetSnapshotCollector(ctrl, tel, nil, 5, 2)
-	got, err := collector.Collect(context.Background())
-	if err != nil {
-		t.Fatalf("Collect() with max_page_limit=2 returned error: %v", err)
-	}
-	snap := got.(fleetSnapshot)
-	if len(snap.Systems) != 5 || len(snap.Pools) != 3 || len(snap.Jobs) != 1 || !snap.Truncated {
-		t.Fatalf("unexpected snapshot for max_page_limit=2: systems=%d pools=%d jobs=%d truncated=%v",
-			len(snap.Systems), len(snap.Pools), len(snap.Jobs), snap.Truncated)
 	}
 }
 
