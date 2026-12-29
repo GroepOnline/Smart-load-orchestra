@@ -112,7 +112,7 @@ func (s *enrollmentService) createOrRecoverRegistration(ctx context.Context, reg
 	}
 	now := s.svc.deps.Clock.Now().UTC()
 	reg := domain.Registration{
-		Envelope:         domain.Envelope{ID: regID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: regID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Status:           domain.RegistrationPending,
 		Resources:        resources,
 		Capabilities:     append([]string(nil), capabilities...),

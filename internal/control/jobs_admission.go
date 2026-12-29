@@ -85,7 +85,7 @@ func (s *jobAdmissionService) completeCreateJobAdmission(ctx context.Context, op
 		dedupeSuperseded []domain.Job
 		impactDecision   *impactDedupeDecision
 	)
-	for attempt := 0; attempt < maxConcurrencyAdmissionAttempts; attempt++ {
+	for attempt := range maxConcurrencyAdmissionAttempts {
 		if !dedupeReady {
 			existing, drop, nextSuperseded, nextDecision, err := s.svc.applyJobDedupe(ctx, opts, job, now, policy.DedupePolicy)
 			if err != nil {
@@ -349,14 +349,8 @@ func (s *jobAdmissionService) checkJobAdmissionDryRun(ctx context.Context, job d
 			supersededActive++
 		}
 	}
-	effectiveQueued := queued - supersededQueued
-	if effectiveQueued < 0 {
-		effectiveQueued = 0
-	}
-	effectiveActive := running - supersededActive
-	if effectiveActive < 0 {
-		effectiveActive = 0
-	}
+	effectiveQueued := max(queued-supersededQueued, 0)
+	effectiveActive := max(running-supersededActive, 0)
 	if maxQueued > 0 && effectiveQueued >= maxQueued {
 		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_queued_jobs (%d) exceeded", job.TenantID, maxQueued), nil)
 	}

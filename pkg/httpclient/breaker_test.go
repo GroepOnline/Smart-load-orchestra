@@ -186,9 +186,9 @@ func TestBreakerHalfOpenRecovery(t *testing.T) {
 		t.Fatalf("state after successful probe = %s; want closed", got)
 	}
 	// A fresh outage starts at the base cooldown again.
-	var calls int32
+	var calls atomic.Int32
 	failing := roundTripFunc(func(*http.Request) (*http.Response, error) {
-		atomic.AddInt32(&calls, 1)
+		calls.Add(1)
 		return testResponse(http.StatusBadGateway), nil
 	})
 	for i := 0; i < cfg.FailureThreshold; i++ {
@@ -536,10 +536,8 @@ func TestBreakerConcurrent(t *testing.T) {
 		return testResponse(http.StatusOK), nil
 	})
 	var wg sync.WaitGroup
-	for i := 0; i < 64; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 64 {
+		wg.Go(func() {
 			res, err := b.RoundTrip(ok, req)
 			if err != nil {
 				t.Errorf("round trip: %v", err)
@@ -547,7 +545,7 @@ func TestBreakerConcurrent(t *testing.T) {
 			}
 			_ = res.Body.Close()
 			_ = b.State("https://api.example.com")
-		}()
+		})
 	}
 	wg.Wait()
 	if got := b.State("https://api.example.com"); got != StateClosed {
@@ -636,9 +634,9 @@ func TestClassify(t *testing.T) {
 }
 
 func TestNewWiresCircuitBreaker(t *testing.T) {
-	var hits int32
+	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
@@ -662,15 +660,15 @@ func TestNewWiresCircuitBreaker(t *testing.T) {
 	if !errors.Is(err, ErrCircuitOpen) {
 		t.Fatalf("err = %v; want ErrCircuitOpen", err)
 	}
-	if got := atomic.LoadInt32(&hits); got != 2 {
+	if got := hits.Load(); got != 2 {
 		t.Errorf("server hits = %d; want 2", got)
 	}
 }
 
 func TestNewWithoutCircuitBreaker(t *testing.T) {
-	var hits int32
+	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
@@ -678,14 +676,14 @@ func TestNewWithoutCircuitBreaker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		res, err := client.Get(server.URL)
 		if err != nil {
 			t.Fatalf("request %d: %v", i, err)
 		}
 		closeBody(t, res)
 	}
-	if got := atomic.LoadInt32(&hits); got != 8 {
+	if got := hits.Load(); got != 8 {
 		t.Errorf("server hits = %d; want 8", got)
 	}
 }
@@ -708,9 +706,9 @@ func TestBreakerTransportWraps(t *testing.T) {
 	cfg := testBreakerConfig()
 	cfg.FailureThreshold = 1
 	b := mustBreaker(t, cfg, clock)
-	var hits int32
+	var hits atomic.Int32
 	base := roundTripFunc(func(*http.Request) (*http.Response, error) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		return testResponse(http.StatusInternalServerError), nil
 	})
 	rt := NewBreakerTransport(b, base)
@@ -723,7 +721,7 @@ func TestBreakerTransportWraps(t *testing.T) {
 	if _, err := rt.RoundTrip(req); !errors.Is(err, ErrCircuitOpen) {
 		t.Fatalf("err = %v; want ErrCircuitOpen", err)
 	}
-	if got := atomic.LoadInt32(&hits); got != 1 {
+	if got := hits.Load(); got != 1 {
 		t.Errorf("hits = %d; want 1", got)
 	}
 }
@@ -825,7 +823,7 @@ func TestNewDefaultBreakerFailsFastOnTimeouts(t *testing.T) {
 	}
 	client.Timeout = 20 * time.Millisecond
 	threshold := DefaultBreakerConfig().FailureThreshold
-	for i := 0; i < threshold; i++ {
+	for i := range threshold {
 		res, err := client.Get(server.URL)
 		if res != nil {
 			closeBody(t, res)
@@ -849,9 +847,9 @@ func TestNewDefaultBreakerFailsFastOnTimeouts(t *testing.T) {
 // TestNewDefaultBreakerTrips pins the default: New installs a breaker without
 // any option, so a dependency returning 5xx is short-circuited.
 func TestNewDefaultBreakerTrips(t *testing.T) {
-	var hits int32
+	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer server.Close()
@@ -860,7 +858,7 @@ func TestNewDefaultBreakerTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 	threshold := DefaultBreakerConfig().FailureThreshold
-	for i := 0; i < threshold; i++ {
+	for i := range threshold {
 		res, err := client.Get(server.URL)
 		if err != nil {
 			t.Fatalf("request %d: %v", i, err)
@@ -874,7 +872,7 @@ func TestNewDefaultBreakerTrips(t *testing.T) {
 	if !errors.Is(err, ErrCircuitOpen) {
 		t.Fatalf("err = %v; want ErrCircuitOpen from the default breaker", err)
 	}
-	if got := atomic.LoadInt32(&hits); got != int32(threshold) {
+	if got := hits.Load(); got != int32(threshold) {
 		t.Errorf("server hits = %d; want %d (fail fast)", got, threshold)
 	}
 }

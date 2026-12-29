@@ -22,13 +22,11 @@ func seedAttempt(t *testing.T, entities *memEntities, id, jobID, systemID string
 	t.Helper()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	entities.put(t, domain.KindAttempt, domain.Attempt{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: "1.0",
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:             id,
+		SchemaVersion:  "1.0",
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 		JobID:          jobID,
 		SystemID:       systemID,
 		FenceToken:     1,
@@ -323,10 +321,10 @@ func TestListAttemptsConstantWorkWith10kTerminal(t *testing.T) {
 	if entities.items[domain.KindAttempt] == nil {
 		entities.items[domain.KindAttempt] = map[string]json.RawMessage{}
 	}
-	for i := 0; i < terminalCount; i++ {
+	for i := range terminalCount {
 		id := "att_term_" + string(rune('0'+(i/10000)%10)) + string(rune('0'+(i/1000)%10)) + string(rune('0'+(i/100)%10)) + string(rune('0'+(i/10)%10)) + string(rune('0'+i%10))
 		raw, _ := json.Marshal(domain.Attempt{
-			Envelope:       domain.Envelope{ID: id, SchemaVersion: "1.0", Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: id, SchemaVersion: "1.0", Revision: 1, CreatedAt: now, UpdatedAt: now,
 			JobID:          "job_hist",
 			SystemID:       "sys_01",
 			FenceToken:     1,
@@ -365,10 +363,10 @@ func BenchmarkServiceListAttemptsWith10kTerminal(b *testing.B) {
 	entities := newMemEntities()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	entities.items[domain.KindAttempt] = make(map[string]json.RawMessage, 10_005)
-	for i := 0; i < 10_000; i++ {
+	for i := range 10_000 {
 		id := "att_term_" + string(rune('0'+(i/10000)%10)) + string(rune('0'+(i/1000)%10)) + string(rune('0'+(i/100)%10)) + string(rune('0'+(i/10)%10)) + string(rune('0'+i%10))
 		raw, _ := json.Marshal(domain.Attempt{
-			Envelope:       domain.Envelope{ID: id, SchemaVersion: "1.0", Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: id, SchemaVersion: "1.0", Revision: 1, CreatedAt: now, UpdatedAt: now,
 			JobID:          "job_hist",
 			SystemID:       "sys_01",
 			FenceToken:     1,
@@ -382,7 +380,7 @@ func BenchmarkServiceListAttemptsWith10kTerminal(b *testing.B) {
 	activeIDs := []string{"att_zlive_1", "att_zlive_2", "att_zlive_3", "att_zlive_4", "att_zlive_5"}
 	for _, id := range activeIDs {
 		raw, _ := json.Marshal(domain.Attempt{
-			Envelope:       domain.Envelope{ID: id, SchemaVersion: "1.0", Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: id, SchemaVersion: "1.0", Revision: 1, CreatedAt: now, UpdatedAt: now,
 			JobID:          "job_live",
 			SystemID:       "sys_live",
 			FenceToken:     1,

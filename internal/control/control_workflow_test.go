@@ -17,8 +17,8 @@ func seedBasicInfra(t testing.TB, h *testControlHarness) (domain.Pool, domain.Sy
 
 	adtID, _ := h.ids.NewEntityID(domain.KindAdapterType)
 	adt := domain.AdapterType{
-		Envelope: domain.Envelope{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Name:     domain.AdapterNodeDaemon, ConfigSchema: map[string]any{},
+		ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{},
 	}
 	rawAdt, _ := json.Marshal(adt)
 	if err := h.store.Create(ctx, domain.KindAdapterType, rawAdt); err != nil {
@@ -27,8 +27,8 @@ func seedBasicInfra(t testing.TB, h *testControlHarness) (domain.Pool, domain.Sy
 
 	prcID, _ := h.ids.NewEntityID(domain.KindRateCard)
 	prc := domain.RateCard{
-		Envelope: domain.Envelope{ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Unit:     domain.UnitCredits, UnitMultiplier: 1.5, FreeAllowance: 10, Source: domain.RateCardManual, EffectiveAt: now,
+		ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Unit: domain.UnitCredits, UnitMultiplier: 1.5, FreeAllowance: 10, Source: domain.RateCardManual, EffectiveAt: now,
 	}
 	rawPrc, _ := json.Marshal(prc)
 	if err := h.store.Create(ctx, domain.KindRateCard, rawPrc); err != nil {
@@ -104,12 +104,12 @@ func TestSystemAdmissionLifecycleActions(t *testing.T) {
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 428 {
 		t.Fatalf("missing approval precondition err=%v, want 428", err)
 	}
-	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-stale-precondition", Precondition: Precondition{IfMatch: ptrStr(`"rev-99"`)}}, pending.ID); err == nil {
+	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-stale-precondition", Precondition: Precondition{IfMatch: new(`"rev-99"`)}}, pending.ID); err == nil {
 		t.Fatal("expected stale approval precondition to fail")
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 412 {
 		t.Fatalf("stale approval precondition err=%v, want 412", err)
 	}
-	res, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, Reviewer: "reviewer-1"}, pending.ID)
+	res, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-1", Precondition: Precondition{IfMatch: new(`"rev-1"`)}, Reviewer: "reviewer-1"}, pending.ID)
 	if err != nil || res.State != string(domain.SystemOnline) {
 		t.Fatalf("ApproveSystem=%+v err=%v", res, err)
 	}
@@ -121,23 +121,23 @@ func TestSystemAdmissionLifecycleActions(t *testing.T) {
 	if len(events) != 1 || events[0].Data["reviewer"] != "reviewer-1" || events[0].Data["reviewed_revision"] != int64(1) || events[0].Data["resulting_revision"] != int64(2) {
 		t.Fatalf("approval events=%+v", events)
 	}
-	replayed, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pending.ID)
+	replayed, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-1", Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, pending.ID)
 	if err != nil || replayed != res {
 		t.Fatalf("replayed=%+v first=%+v err=%v", replayed, res, err)
 	}
-	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, pending.ID); err == nil {
+	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-1", Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, pending.ID); err == nil {
 		t.Fatal("expected same idempotency key with different revision evidence to conflict")
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 422 {
 		t.Fatalf("idempotency/precondition mismatch err=%v, want 422", err)
 	}
-	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-again", Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, pending.ID); err == nil {
+	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-again", Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, pending.ID); err == nil {
 		t.Fatal("expected conflict when approving an online system with a new operation")
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
 		t.Fatalf("approve online err=%v, want 409", err)
 	}
 
 	dryPending := newPending("seed-pending-dry")
-	dry, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-dry", DryRun: true, Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, dryPending.ID)
+	dry, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-dry", DryRun: true, Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, dryPending.ID)
 	if err != nil || dry.State != string(domain.SystemOnline) {
 		t.Fatalf("dry ApproveSystem=%+v err=%v", dry, err)
 	}
@@ -147,7 +147,7 @@ func TestSystemAdmissionLifecycleActions(t *testing.T) {
 	}
 
 	rejected := newPending("seed-pending-reject")
-	res, err = h.svc.RejectSystem(ctx, MutateOptions{IdempotencyKey: "reject-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, Reviewer: "reviewer-1"}, rejected.ID)
+	res, err = h.svc.RejectSystem(ctx, MutateOptions{IdempotencyKey: "reject-1", Precondition: Precondition{IfMatch: new(`"rev-1"`)}, Reviewer: "reviewer-1"}, rejected.ID)
 	if err != nil || res.State != string(domain.SystemRejected) {
 		t.Fatalf("RejectSystem=%+v err=%v", res, err)
 	}
@@ -159,7 +159,7 @@ func TestSystemAdmissionLifecycleActions(t *testing.T) {
 	if len(events) != 1 || events[0].Data["reviewer"] != "reviewer-1" || events[0].Data["reviewed_revision"] != int64(1) || events[0].Data["resulting_revision"] != int64(2) {
 		t.Fatalf("rejection events=%+v", events)
 	}
-	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-rejected", Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, rejected.ID); err == nil {
+	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-rejected", Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, rejected.ID); err == nil {
 		t.Fatal("expected conflict when approving a rejected system")
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
 		t.Fatalf("approve rejected err=%v, want 409", err)
@@ -252,7 +252,7 @@ func TestRuleOrderEvaluateVersionsAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	r1.Preemption = true
-	if r1, _, err = h.svc.PutRule(ctx, r1.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, r1); err != nil {
+	if r1, _, err = h.svc.PutRule(ctx, r1.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, r1); err != nil {
 		t.Fatal(err)
 	}
 
@@ -270,12 +270,12 @@ func TestRuleOrderEvaluateVersionsAndRollback(t *testing.T) {
 	if err := h.store.CreateRuleOrder(ctx, json.RawMessage(`{"rule_ids":[]}`)); err != nil {
 		t.Fatal(err)
 	}
-	ord, ordRev, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, RuleOrder{RuleIDs: []string{r1.ID}})
+	ord, ordRev, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, RuleOrder{RuleIDs: []string{r1.ID}})
 	if err != nil || ordRev != 2 || len(ord.RuleIDs) != 1 {
 		t.Fatalf("PutRuleOrder=%+v rev=%d err=%v", ord, ordRev, err)
 	}
 	// Duplicate rule ID -> 422
-	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, RuleOrder{RuleIDs: []string{r1.ID, r1.ID}}); err == nil {
+	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, RuleOrder{RuleIDs: []string{r1.ID, r1.ID}}); err == nil {
 		t.Fatal("expected 422 on duplicate rule ID")
 	}
 
@@ -345,7 +345,7 @@ func TestJobIdempotencySagaDedupeDispatchAndWebhook(t *testing.T) {
 	// Switch to DedupeSupersedeQueue + DispatchLive
 	pol.DedupePolicy = domain.DedupeSupersedeQueue
 	pol.DispatchMode = domain.DispatchLive
-	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pol); err != nil {
+	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, pol); err != nil {
 		t.Fatal(err)
 	}
 	j2, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-k3", TenantID: "t1"}, baseJob)
@@ -472,7 +472,7 @@ func TestShadowDoesNotDispatchPotentiallyMutatingHandoffModes(t *testing.T) {
 			seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
 			pool, sys, prf, src, _ := seedBasicInfra(t, h)
 			sys.HandoffModes = []domain.HandoffMode{domain.HandoffJITEphemeral, domain.HandoffExternalCI, domain.HandoffHTTPBurst, domain.HandoffCD}
-			if _, _, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, sys); err != nil {
+			if _, _, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, sys); err != nil {
 				t.Fatal(err)
 			}
 
@@ -560,7 +560,7 @@ func TestExpectedDispatchModeMismatchDuringRecoveryDoesNotDispatch(t *testing.T)
 	}
 	h.clock.Advance(31 * time.Second)
 	pol.DispatchMode = domain.DispatchLive
-	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pol); err != nil {
+	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, pol); err != nil {
 		t.Fatal(err)
 	}
 	expected := domain.DispatchShadow
@@ -622,13 +622,13 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	pool, sys, prf, src, _ := seedBasicInfra(t, h)
 
 	// 1. Guarded DeleteSystem -> ApprovalRequiredError (202)
-	err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}})
+	err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}})
 	var ar *ApprovalRequiredError
 	if !errors.As(err, &ar) || ar.StatusCode() != 202 {
 		t.Fatalf("DeleteSystem err=%v, want *ApprovalRequiredError", err)
 	}
 	// Calling again while pending returns the same pending approval
-	err2 := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}})
+	err2 := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}})
 	var ar2 *ApprovalRequiredError
 	if !errors.As(err2, &ar2) || ar2.Approval.ID != ar.Approval.ID {
 		t.Fatalf("second DeleteSystem err=%v", err2)
@@ -636,11 +636,11 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	// Approve and retry DeleteSystem -> succeeds
 	ap := ar.Approval
 	ap.Status = domain.ApprovalApproved
-	ap.Reviewer = ptrStr("admin")
+	ap.Reviewer = new("admin")
 	if _, _, err := h.svc.PutApproval(ctx, ap.ID, approvalDecisionOptions(`"rev-1"`), ap); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err != nil {
+	if err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}); err != nil {
 		t.Fatalf("approved DeleteSystem err=%v", err)
 	}
 
@@ -652,7 +652,7 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	bud.Limit = 100
-	_, _, err = h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud)
+	_, _, err = h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, bud)
 	if !errors.As(err, &ar) {
 		t.Fatalf("PutBudget increase err=%v, want ApprovalRequiredError", err)
 	}
@@ -662,7 +662,7 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	if _, _, err := h.svc.PutApproval(ctx, ap.ID, approvalDecisionOptions(`"rev-1"`), ap); err != nil {
 		t.Fatal(err)
 	}
-	budgetOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	budgetOpts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, budgetOpts, bud); err != nil || rev != 2 {
 		t.Fatalf("approved PutBudget rev=%d err=%v", rev, err)
 	}
@@ -679,7 +679,7 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 		t.Fatalf("exact PutBudget replay rev=%d err=%v", rev, err)
 	}
 	bud.Limit = 150
-	_, _, err = h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, bud)
+	_, _, err = h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, bud)
 	var ar3 *ApprovalRequiredError
 	if !errors.As(err, &ar3) || ar3.Approval.ID == budgetApprovalID {
 		t.Fatalf("second PutBudget increase err=%v approval=%q, want fresh ApprovalRequiredError", err, budgetApprovalID)
@@ -717,22 +717,22 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 		t.Fatalf("ExportConfig len=%d err=%v", len(bundle.Resources), err)
 	}
 	badBundle := ConfigBundle{Resources: append(append([]json.RawMessage(nil), bundle.Resources...), json.RawMessage(`{"id":"att_01ARZ3NDEKTSV4RRFFQ69G5FC0"}`))}
-	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, badBundle); err == nil {
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, badBundle); err == nil {
 		t.Fatal("expected 422 for Plane-2 Attempt in ConfigBundle")
 	}
 	// An imported approved Approval must not be able to bypass ApprovalPolicy gates.
 	approvalBundle := ConfigBundle{Resources: append(append([]json.RawMessage(nil), bundle.Resources...), json.RawMessage(`{"id":"apr_01ARZ3NDEKTSV4RRFFQ69G5FAV","status":"approved","action":"deploy:prod:api","reviewer":"admin"}`))}
-	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, approvalBundle); err == nil {
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, approvalBundle); err == nil {
 		t.Fatal("expected 422 for Approval record in ConfigBundle")
 	}
 
 	beforeWrites := h.store.writes
-	dryImport, dryRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, DryRun: true}, bundle)
+	dryImport, dryRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}, DryRun: true}, bundle)
 	if err != nil || dryImport.State != "validated" || dryRev != 2 || h.store.writes != beforeWrites {
 		t.Fatalf("DryRun ImportConfig=%+v rev=%d writes=%d/%d err=%v", dryImport, dryRev, beforeWrites, h.store.writes, err)
 	}
 
-	liveImport, newRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bundle)
+	liveImport, newRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, bundle)
 	if err != nil || liveImport.State != "accepted" || newRev != 2 {
 		t.Fatalf("Live ImportConfig=%+v rev=%d err=%v", liveImport, newRev, err)
 	}

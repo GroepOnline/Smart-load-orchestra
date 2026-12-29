@@ -2,6 +2,7 @@ package ci03
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,9 +98,7 @@ func LoadDeploymentGovernanceRepositories(reposRoot string) ([]string, error) {
 // ScanInputs returns the merged repo map, optional governance error, and required repos.
 func ScanInputs(reposRoot string) (map[string]RepoSource, map[string]any, []string) {
 	inputs := make(map[string]RepoSource, len(DefaultRepos))
-	for k, v := range DefaultRepos {
-		inputs[k] = v
-	}
+	maps.Copy(inputs, DefaultRepos)
 	required, err := LoadDeploymentGovernanceRepositories(reposRoot)
 	var covErr map[string]any
 	if err != nil {
@@ -365,7 +364,7 @@ func scanOneRepo(reposRoot, repo string, src RepoSource) ([]map[string]any, []ma
 	meta := map[string]any{"checkout": src.Checkout, "ref_input": src.RefInput, "commit_sha": commitSHA, "tree_sha": treeSHA}
 
 	var rows, errs []map[string]any
-	for _, wfPath := range strings.Split(strings.TrimSpace(lsOut), "\n") {
+	for wfPath := range strings.SplitSeq(strings.TrimSpace(lsOut), "\n") {
 		if !strings.HasSuffix(wfPath, ".yml") && !strings.HasSuffix(wfPath, ".yaml") {
 			continue
 		}

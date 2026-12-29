@@ -329,7 +329,7 @@ func TestExporterDropsOnFullQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	span := &Span{ctx: newSpanContext(SpanContext{}), name: "GET /x", start: time.Now(), end: time.Now()}
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		exporter.Export(span)
 	}
 	close(release)

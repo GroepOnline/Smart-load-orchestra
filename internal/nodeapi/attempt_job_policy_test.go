@@ -12,7 +12,7 @@ func createNodeTestExecutionProfile(t *testing.T, env *nodeTestEnv, profileID st
 	t.Helper()
 	now := env.clock.Now().UTC()
 	profile := domain.ExecutionProfile{
-		Envelope:                domain.Envelope{ID: profileID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: profileID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		PreferredIsolationOrder: []string{string(domain.AdapterLinuxSandbox)},
 		SpecsByIsolation:        map[string]map[string]any{string(domain.AdapterLinuxSandbox): {}},
 		DefaultResources:        res,
@@ -44,7 +44,7 @@ func TestGetAttemptJobIncludesAdmittedResourcesAndCachePolicy(t *testing.T) {
 
 	now := env.clock.Now().UTC()
 	job := domain.Job{
-		Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       "tenant-a",
 		PoolID:         poolID,
 		SourceID:       env.id(t, domain.KindSource),
@@ -95,7 +95,7 @@ func TestGetAttemptJobAppliesJobResourcesOverride(t *testing.T) {
 	overrideDisk := int64(4 * 1024 * 1024 * 1024)
 	now := env.clock.Now().UTC()
 	job := domain.Job{
-		Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       "tenant-a",
 		PoolID:         poolID,
 		SourceID:       env.id(t, domain.KindSource),

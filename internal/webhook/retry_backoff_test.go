@@ -110,9 +110,9 @@ func TestParseRetryAfterDeltaAndHTTPDate(t *testing.T) {
 
 func TestDeliverWithRetriesHonorsRetryAfterDeltaAndHTTPDate(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
-	var attempt int32
+	var attempt atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		n := atomic.AddInt32(&attempt, 1)
+		n := attempt.Add(1)
 		switch n {
 		case 1:
 			w.Header().Set("Retry-After", "5") // clamped to 1s
@@ -176,10 +176,10 @@ func TestDeliverWithRetriesHonorsRetryAfterDeltaAndHTTPDate(t *testing.T) {
 }
 
 func TestDeliverWithRetriesAbortsImmediatelyOnContextDone(t *testing.T) {
-	var hits int32
+	var hits atomic.Int32
 	firstHit := make(chan struct{})
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if atomic.AddInt32(&hits, 1) == 1 {
+		if hits.Add(1) == 1 {
 			close(firstHit)
 		}
 		w.Header().Set("Retry-After", "5")
@@ -217,8 +217,8 @@ func TestDeliverWithRetriesAbortsImmediatelyOnContextDone(t *testing.T) {
 	if elapsed > time.Second {
 		t.Fatalf("DeliverWithRetries took %s after ctx cancellation, want immediate abort", elapsed)
 	}
-	if atomic.LoadInt32(&hits) != 1 {
-		t.Fatalf("hits=%d, want 1 (must not retry after ctx canceled during wait)", atomic.LoadInt32(&hits))
+	if hits.Load() != 1 {
+		t.Fatalf("hits=%d, want 1 (must not retry after ctx canceled during wait)", hits.Load())
 	}
 	if res.OK || !res.Retryable || dlqErr != nil {
 		t.Fatalf("res=%+v dlqErr=%v, want retryable failure without DLQ write error", res, dlqErr)
@@ -226,9 +226,9 @@ func TestDeliverWithRetriesAbortsImmediatelyOnContextDone(t *testing.T) {
 }
 
 func TestDeliverWithRetriesAbortsOnCircuitOpenExceedingBudget(t *testing.T) {
-	var calls int32
+	var calls atomic.Int32
 	openClient := deliveryFunc(func(_ *http.Request) (*http.Response, error) {
-		atomic.AddInt32(&calls, 1)
+		calls.Add(1)
 		return nil, &httpclient.CircuitOpenError{Key: "https://example.invalid", RetryIn: 10 * time.Second}
 	})
 	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
@@ -262,16 +262,16 @@ func TestDeliverWithRetriesAbortsOnCircuitOpenExceedingBudget(t *testing.T) {
 	if dlqErr != nil || !res.DeadLettered || !errors.Is(res.Err, httpclient.ErrCircuitOpen) {
 		t.Fatalf("res=%+v dlqErr=%v, want dead-lettered ErrCircuitOpen", res, dlqErr)
 	}
-	if got := atomic.LoadInt32(&calls); got != 1 {
+	if got := calls.Load(); got != 1 {
 		t.Fatalf("calls=%d, want 1 (must abort immediately when cooldown exceeds remaining budget)", got)
 	}
 }
 
 func TestDeliverWithRetriesCumulativeBudgetWithCircuitOpen(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
-	var calls int32
+	var calls atomic.Int32
 	client := deliveryFunc(func(_ *http.Request) (*http.Response, error) {
-		switch atomic.AddInt32(&calls, 1) {
+		switch calls.Add(1) {
 		case 1:
 			// CircuitOpenError consumes 800ms out of the 1000ms total budget.
 			return nil, &httpclient.CircuitOpenError{Key: "https://example.invalid", RetryIn: 800 * time.Millisecond}
@@ -359,9 +359,9 @@ func TestDeliverWithRetriesAbortsWhenBudgetExhausted(t *testing.T) {
 		t.Fatalf("worstCaseRemaining(1, %d)=%s, want 1.5s", maxAttempts, budget)
 	}
 
-	var calls int32
+	var calls atomic.Int32
 	client := deliveryFunc(func(_ *http.Request) (*http.Response, error) {
-		if atomic.AddInt32(&calls, 1) == 1 {
+		if calls.Add(1) == 1 {
 			// Consume the entire retry budget on the first retry wait.
 			return nil, &httpclient.CircuitOpenError{Key: "https://example.invalid", RetryIn: budget}
 		}
@@ -403,7 +403,7 @@ func TestDeliverWithRetriesAbortsWhenBudgetExhausted(t *testing.T) {
 	if dlqErr != nil || res.OK || !res.DeadLettered {
 		t.Fatalf("DeliverWithRetries res=%+v dlqErr=%v, want dead-lettered failure", res, dlqErr)
 	}
-	if got := atomic.LoadInt32(&calls); got != 2 {
+	if got := calls.Load(); got != 2 {
 		t.Fatalf("calls=%d, want 2 (must stop retrying once remainingBudget hits 0)", got)
 	}
 	if len(waits) != 1 || waits[0] != budget {

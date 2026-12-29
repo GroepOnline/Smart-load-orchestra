@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -325,9 +326,7 @@ func RunOps(ctx context.Context, opts OpsOptions, stdout, stderr io.Writer) int 
 			return 1
 		}
 		rowOut := make(map[string]any, len(baseRow)+1)
-		for k, v := range baseRow {
-			rowOut[k] = v
-		}
+		maps.Copy(rowOut, baseRow)
 		rowOut["layer"] = l
 		if err := AppendJSONL(p, rowOut); err != nil {
 			_, _ = fmt.Fprintln(stderr, err)

@@ -21,16 +21,14 @@ import (
 func marshalTestEvent(t *testing.T, id, eventType string, shard int64, now time.Time) string {
 	t.Helper()
 	raw, err := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Type:  eventType,
-		Shard: shard,
-		Data:  map[string]any{},
+		ID:            id,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Type:          eventType,
+		Shard:         shard,
+		Data:          map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -89,13 +87,13 @@ func TestBatchIsolationHealthyMessagesAckWhileSlowRetriesBlock(t *testing.T) {
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{
 			{
-				Envelope:   domain.Envelope{ID: "sub_slow", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_slow", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://slow.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.slow"},
 			},
 			{
-				Envelope:   domain.Envelope{ID: "sub_healthy", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_healthy", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://healthy.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.healthy"},
@@ -207,13 +205,13 @@ func TestPerDestinationCapPreventsStarvationOfGlobalSlots(t *testing.T) {
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{
 			{
-				Envelope:   domain.Envelope{ID: "sub_stalled", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_stalled", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://stalled.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.stalled"},
 			},
 			{
-				Envelope:   domain.Envelope{ID: "sub_healthy", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_healthy", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://healthy.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.healthy"},
@@ -333,13 +331,13 @@ func TestReclaimShardConcurrentBatchIsolation(t *testing.T) {
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{
 			{
-				Envelope:   domain.Envelope{ID: "sub_slow", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_slow", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://slow.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.slow"},
 			},
 			{
-				Envelope:   domain.Envelope{ID: "sub_healthy", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				ID: "sub_healthy", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 				Endpoint:   "https://healthy.example/hook",
 				SecretRefs: []string{"sec_01"},
 				EventTypes: []string{"job.healthy"},

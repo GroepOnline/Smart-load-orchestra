@@ -301,7 +301,7 @@ func envBuckets(name string) ([]float64, error) {
 		return nil, nil
 	}
 	var out []float64
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		part = strings.TrimSpace(part)
 		v, err := strconv.ParseFloat(part, 64)
 		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {

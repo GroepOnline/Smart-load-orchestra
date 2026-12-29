@@ -353,16 +353,14 @@ func (s *jobLifecycleService) ReceiveWebhook(ctx context.Context, opts MutateOpt
 			if !opts.DryRun {
 				now := s.svc.nowUTC()
 				ev := domain.Event{
-					Envelope: domain.Envelope{
-						ID:            eventID,
-						SchemaVersion: domain.SchemaV1,
-						Revision:      1,
-						CreatedAt:     now,
-						UpdatedAt:     now,
-					},
-					Type:  "webhook.received",
-					Shard: s.svc.shardFor(sourceID),
-					Data:  map[string]any{"source_id": sourceID, "payload": payload},
+					ID:            eventID,
+					SchemaVersion: domain.SchemaV1,
+					Revision:      1,
+					CreatedAt:     now,
+					UpdatedAt:     now,
+					Type:          "webhook.received",
+					Shard:         s.svc.shardFor(sourceID),
+					Data:          map[string]any{"source_id": sourceID, "payload": payload},
 				}
 				if err := s.svc.deps.Outbox.Append(ctx, ev); err != nil {
 					return out, translateError(err)

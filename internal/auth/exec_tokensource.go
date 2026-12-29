@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -197,10 +198,8 @@ func (s *ExecTokenSource) recordRecentTokenLocked(tok string) {
 	if tok == "" {
 		return
 	}
-	for _, existing := range s.recentTokens {
-		if existing == tok {
-			return
-		}
+	if slices.Contains(s.recentTokens, tok) {
+		return
 	}
 	const maxRemembered = 4
 	if len(s.recentTokens) >= maxRemembered {

@@ -70,7 +70,7 @@ func (s *approvalIndexStore) backfillOneApprovalSecondaryIndexes(ctx context.Con
 	curRaw := raw
 	const maxAttempts = 3
 	var lastApprovalID string
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		var a domain.Approval
 		if err := json.Unmarshal(curRaw, &a); err != nil {
 			return fmt.Errorf("%w: decode approval during secondary index backfill: %v", ErrBadInput, err)

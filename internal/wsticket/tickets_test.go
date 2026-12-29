@@ -59,7 +59,7 @@ func readRESPCommand(r *bufio.Reader) ([]string, error) {
 		return nil, err
 	}
 	out := make([]string, 0, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		ln, err := readRESPLine(r)
 		if err != nil || !strings.HasPrefix(ln, "$") {
 			return nil, err

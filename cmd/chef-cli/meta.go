@@ -30,8 +30,7 @@ func metaCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	if err := cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			if code := exit.ExitCode(); code >= 0 {
 				return &exitCodeError{
 					code:   code,

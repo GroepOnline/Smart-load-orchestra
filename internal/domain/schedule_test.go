@@ -10,13 +10,11 @@ func validTestSchedule() Schedule {
 	now := time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
 	next := now.Add(2 * time.Hour)
 	return Schedule{
-		Envelope: Envelope{
-			ID:            "sch_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-			SchemaVersion: SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:             "sch_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		SchemaVersion:  SchemaV1,
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 		Name:           "nightly-scan",
 		CronExpression: "0 2 * * *",
 		Timezone:       "UTC",

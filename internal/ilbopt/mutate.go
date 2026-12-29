@@ -274,12 +274,6 @@ func perturbInt64(current int64, r Int64Range, rng *rand.Rand, scale float64) in
 		return r.Min
 	}
 	delta := int64(math.Round((rng.Float64()*2.0 - 1.0) * span * scale))
-	next := current + delta
-	if next < r.Min {
-		next = r.Min
-	}
-	if next > r.Max {
-		next = r.Max
-	}
+	next := min(max(current+delta, r.Min), r.Max)
 	return next
 }

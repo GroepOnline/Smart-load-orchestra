@@ -46,11 +46,11 @@ func TestImportConfigAcceptsCIRunnersBootstrapBundle(t *testing.T) {
 
 	ctx := context.Background()
 	beforeWrites := h.store.writes
-	dry, dryRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, DryRun: true}, bundle)
+	dry, dryRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}, DryRun: true}, bundle)
 	if err != nil || dry.State != "validated" || dryRev != 2 || h.store.writes != beforeWrites {
 		t.Fatalf("dry-run import=%+v rev=%d writes=%d/%d err=%v", dry, dryRev, h.store.writes, beforeWrites, err)
 	}
-	live, rev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bundle)
+	live, rev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, bundle)
 	if err != nil || live.State != "accepted" || rev != 2 {
 		t.Fatalf("live import=%+v rev=%d err=%v", live, rev, err)
 	}

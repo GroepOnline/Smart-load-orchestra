@@ -285,10 +285,8 @@ func appendUnique(values []string, value string, limit int) []string {
 	if len(values) >= limit {
 		return values
 	}
-	for _, existing := range values {
-		if existing == value {
-			return values
-		}
+	if slices.Contains(values, value) {
+		return values
 	}
 	return append(values, value)
 }

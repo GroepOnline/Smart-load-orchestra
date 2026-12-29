@@ -165,13 +165,11 @@ func (s *dispatchService) prepareDispatchTrace(ctx context.Context, job domain.J
 func (s *dispatchService) prepareDispatchAttempt(ctx context.Context, job domain.Job, systemID, isolation string, deadline int64) (domain.Attempt, error) {
 	now := s.svc.nowUTC()
 	attempt := domain.Attempt{
-		Envelope: domain.Envelope{
-			ID:            dispatchAttemptID(job.ID),
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:               dispatchAttemptID(job.ID),
+		SchemaVersion:    domain.SchemaV1,
+		Revision:         1,
+		CreatedAt:        now,
+		UpdatedAt:        now,
 		JobID:            job.ID,
 		SystemID:         systemID,
 		FenceToken:       1,

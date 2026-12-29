@@ -74,10 +74,7 @@ type Collector struct {
 
 // NewCollector builds a Collector from cfg.
 func NewCollector(cfg CollectorConfig) *Collector {
-	pageLimit := cfg.PageLimit
-	if pageLimit < 1 {
-		pageLimit = 1
-	}
+	pageLimit := max(cfg.PageLimit, 1)
 	maxItems := cfg.MaxItems
 	if maxItems < 1 {
 		maxItems = pageLimit

@@ -61,7 +61,7 @@ func (f *fakeExclusiveLeaseClient) AcquireExclusiveLease(_ context.Context, key,
 	f.revision = 1
 	f.expiry = time.Now().UTC().Add(time.Duration(ttlMS) * time.Millisecond)
 	lease := domain.ExclusiveLease{
-		Envelope:   domain.Envelope{ID: "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1},
+		ID: "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1,
 		Key:        key,
 		HolderID:   holderID,
 		FenceToken: f.fence,
@@ -96,7 +96,7 @@ func (f *fakeExclusiveLeaseClient) RenewExclusiveLease(ctx context.Context, id s
 	f.revision++
 	f.expiry = f.expiry.Add(time.Duration(ttlMS) * time.Millisecond / 2)
 	lease := domain.ExclusiveLease{
-		Envelope:   domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: f.revision},
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: f.revision,
 		Key:        "worker:smart-ci-evidence:projection",
 		HolderID:   "projector-1",
 		FenceToken: f.fence,
@@ -328,7 +328,7 @@ func TestAPIClientWorkerLeaseAcquireRenewExactRequests(t *testing.T) {
 			w.Header().Set("ETag", `"rev-1"`)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(domain.ExclusiveLease{
-				Envelope:   domain.Envelope{ID: "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1},
+				ID: "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1,
 				Key:        "worker:smart-ci-evidence:projection",
 				HolderID:   "projector-1",
 				FenceToken: 1,
@@ -350,7 +350,7 @@ func TestAPIClientWorkerLeaseAcquireRenewExactRequests(t *testing.T) {
 			}
 			w.Header().Set("ETag", `"rev-2"`)
 			_ = json.NewEncoder(w).Encode(domain.ExclusiveLease{
-				Envelope:   domain.Envelope{ID: "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 2},
+				ID: "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 2,
 				Key:        "worker:smart-ci-evidence:projection",
 				HolderID:   "projector-1",
 				FenceToken: 1,
@@ -433,7 +433,7 @@ func TestSingletonLeaseRunWaitsForInFlightRenewalETagOnShutdown(t *testing.T) {
 			w.Header().Set("ETag", `"rev-1"`)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(domain.ExclusiveLease{
-				Envelope:   domain.Envelope{ID: leaseID, SchemaVersion: domain.SchemaV1, Revision: 1},
+				ID: leaseID, SchemaVersion: domain.SchemaV1, Revision: 1,
 				Key:        "worker:smart-ci-evidence:projection",
 				HolderID:   "projector-1",
 				FenceToken: 1,
@@ -463,7 +463,7 @@ func TestSingletonLeaseRunWaitsForInFlightRenewalETagOnShutdown(t *testing.T) {
 
 			w.Header().Set("ETag", fmt.Sprintf(`"rev-%d"`, nextRev))
 			_ = json.NewEncoder(w).Encode(domain.ExclusiveLease{
-				Envelope:   domain.Envelope{ID: leaseID, SchemaVersion: domain.SchemaV1, Revision: nextRev},
+				ID: leaseID, SchemaVersion: domain.SchemaV1, Revision: nextRev,
 				Key:        "worker:smart-ci-evidence:projection",
 				HolderID:   "projector-1",
 				FenceToken: 1,

@@ -71,7 +71,7 @@ func TestDispatcherWebhookProberEndToEnd(t *testing.T) {
 
 	prober := &dispatcherWebhookProber{dispatcher: disp}
 	sub := domain.WebhookDestination{
-		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+		ID:         "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		Endpoint:   srv.URL + "/ping",
 		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV", "sec_01ARZ3NDEKTSV4RRFFQ69G5FAW"},
 	}

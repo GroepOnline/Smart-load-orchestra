@@ -152,10 +152,7 @@ func (s *credentialService) persistCredentialIdemReceipt(ctx context.Context, m 
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return err
 	}
-	idemTTL := min(leaseTTL, s.svc.cfg.IdempotencyTTL)
-	if idemTTL < time.Millisecond {
-		idemTTL = time.Millisecond
-	}
+	idemTTL := max(min(leaseTTL, s.svc.cfg.IdempotencyTTL), time.Millisecond)
 	if err := s.svc.commitIdemWithTTL(ctx, m.scope, m.key, m.raw, http.StatusOK, receiptBody, idemTTL); err != nil {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return err
@@ -239,10 +236,7 @@ func (s *credentialService) IssueAttemptCredentials(ctx context.Context, sysID, 
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return IssuedCredential{}, 0, nil, err
 	}
-	leaseTTL := time.Duration(m.before.LeaseExpiresAtMs-s.svc.deps.Store.NowMs()) * time.Millisecond
-	if leaseTTL > s.svc.cfg.RunningLeaseTTL {
-		leaseTTL = s.svc.cfg.RunningLeaseTTL
-	}
+	leaseTTL := min(time.Duration(m.before.LeaseExpiresAtMs-s.svc.deps.Store.NowMs())*time.Millisecond, s.svc.cfg.RunningLeaseTTL)
 	issued, err := s.svc.deps.Credentials.IssueAttemptToken(ctx, CredentialRequest{
 		AttemptID:  attemptID,
 		JobID:      job.ID,
@@ -456,17 +450,15 @@ func (s *credentialService) emitCredentialAuditEvent(ctx context.Context, att At
 		fromSys = &sys
 	}
 	ev := domain.Event{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Type:         eventType,
-		Shard:        s.svc.shardFor(att.ID),
-		FromSystemID: fromSys,
-		Data:         data,
+		ID:            id,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Type:          eventType,
+		Shard:         s.svc.shardFor(att.ID),
+		FromSystemID:  fromSys,
+		Data:          data,
 	}
 	if err := s.svc.deps.Outbox.Append(ctx, ev); err != nil {
 		s.svc.cfg.Logger.WarnContext(ctx, "credential audit event append failed", "attempt_id", att.ID, "event_type", eventType, "error", err)

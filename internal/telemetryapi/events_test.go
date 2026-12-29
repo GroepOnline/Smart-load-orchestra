@@ -303,8 +303,8 @@ func TestListEventsAndStreamEventsHTTPValidationAndSSEFiltering(t *testing.T) {
 	var seenIDs []string
 	for scanner.Scan() {
 		line := scanner.Text()
-		if strings.HasPrefix(line, "id: ") {
-			seenIDs = append(seenIDs, strings.TrimPrefix(line, "id: "))
+		if after, ok := strings.CutPrefix(line, "id: "); ok {
+			seenIDs = append(seenIDs, after)
 			cancel()
 			break
 		}
@@ -425,7 +425,7 @@ func TestScanFilteredRawEventsUsesSecondaryIndexAfterBackfill(t *testing.T) {
 	store.putEvent(t, domain.Event{Envelope: envelope("evt_04"), Type: "attempt.completed", Shard: 1, Data: map[string]any{"job_id": "job_1"}})
 
 	svc := newTestEventService(t, store, 2, 200)
-	f, err := svc.validateEventFilter(EventFilter{Type: strPtr("attempt.completed"), JobID: strPtr("job_1")})
+	f, err := svc.validateEventFilter(EventFilter{Type: new("attempt.completed"), JobID: new("job_1")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +471,7 @@ func TestScanFilteredRawEventsFallsBackToBoundedScanWhenBackfillIncomplete(t *te
 	store.putEvent(t, domain.Event{Envelope: envelope("evt_02"), Type: "attempt.completed", Shard: 1, Data: map[string]any{"job_id": "job_1"}})
 
 	svc := newTestEventService(t, store, 1, 200)
-	f, err := svc.validateEventFilter(EventFilter{Type: strPtr("attempt.completed"), JobID: strPtr("job_1")})
+	f, err := svc.validateEventFilter(EventFilter{Type: new("attempt.completed"), JobID: new("job_1")})
 	if err != nil {
 		t.Fatal(err)
 	}

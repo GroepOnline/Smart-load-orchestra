@@ -58,7 +58,7 @@ func TestHelpGroupsAllRegisteredFlagsAndExamples(t *testing.T) {
 
 func hasGroupedFlagEntry(groupedFlags, name string) bool {
 	prefix := "  --" + name
-	for _, line := range strings.Split(groupedFlags, "\n") {
+	for line := range strings.SplitSeq(groupedFlags, "\n") {
 		if !strings.HasPrefix(line, prefix) {
 			continue
 		}

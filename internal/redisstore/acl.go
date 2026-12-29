@@ -50,15 +50,16 @@ func ACLSetUserRule(role ACLRole, password string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rule := fmt.Sprintf(`reset on '>%s' resetkeys %s %s`, password, keyPatterns, commands)
+	var rule strings.Builder
+	fmt.Fprintf(&rule, `reset on '>%s' resetkeys %s %s`, password, keyPatterns, commands)
 	for _, selector := range role.Selectors {
 		rendered, err := renderACLSelector(selector)
 		if err != nil {
 			return "", err
 		}
-		rule += " " + rendered
+		rule.WriteString(" " + rendered)
 	}
-	return rule, nil
+	return rule.String(), nil
 }
 
 func renderACLRuleTokens(raw string) (string, error) {
@@ -177,8 +178,8 @@ func aclRuleTokens(raw string) ([]string, error) {
 func validateACLKeyToken(token string) error {
 	var pattern string
 	for _, prefix := range []string{"%RW~", "%R~", "%W~"} {
-		if strings.HasPrefix(token, prefix) {
-			pattern = strings.TrimPrefix(token, prefix)
+		if after, ok := strings.CutPrefix(token, prefix); ok {
+			pattern = after
 			break
 		}
 	}

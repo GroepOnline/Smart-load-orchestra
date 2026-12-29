@@ -49,7 +49,7 @@ func makeTestApprovalStatusPayload(t *testing.T, id string, status domain.Approv
 	t.Helper()
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	apr := domain.Approval{
-		Envelope:   domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Action:     domain.ApprovalDeployProd,
 		ResourceID: "deploy:prod:svc-1",
 		Status:     status,

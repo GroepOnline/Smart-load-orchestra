@@ -78,7 +78,7 @@ func (s *registrationLeaseService) AcquireWorkerLease(ctx context.Context, key, 
 		return domain.ExclusiveLease{}, 0, fmt.Errorf("allocate worker lease entity id: %w", err)
 	}
 	candidate := domain.ExclusiveLease{
-		Envelope:   domain.Envelope{ID: id},
+		ID:         id,
 		Key:        key,
 		HolderID:   holderID,
 		FenceToken: fence,

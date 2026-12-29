@@ -32,7 +32,7 @@ func TestDeleteAfterJournalReapedReturnsNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	opts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 	if err := h.svc.DeletePool(ctx, pool.ID, opts); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestDeleteOfNeverExistingEntityReturnsNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = h.svc.DeletePool(ctx, missing, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}})
+	err = h.svc.DeletePool(ctx, missing, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}})
 	ce, ok := AsControlError(err)
 	if !ok {
 		t.Fatalf("delete of never-existing pool err=%v, want a ControlError", err)
@@ -94,7 +94,7 @@ func TestDeleteInsideRecoveryWindowStaysReplayable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	opts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 	if err := h.svc.DeletePool(ctx, pool.ID, opts); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestRuleRevisionSnapshotIsReplayedFromJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	opts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 	updated := rule
 	updated.Preemption = true
 	if _, rev, err := h.svc.PutRule(ctx, rule.ID, opts, updated); err != nil || rev != 2 {
@@ -212,12 +212,12 @@ func TestSupersededRuleRevisionSnapshotIsStillReplayed(t *testing.T) {
 	}
 	rev2 := rule
 	rev2.Preemption = true
-	if _, rev, err := h.svc.PutRule(ctx, rule.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, rev2); err != nil || rev != 2 {
+	if _, rev, err := h.svc.PutRule(ctx, rule.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, rev2); err != nil || rev != 2 {
 		t.Fatalf("put rule rev2 rev=%d err=%v", rev, err)
 	}
 	rev3 := rev2
 	rev3.Weights = map[string]float64{"fit": 2}
-	if _, rev, err := h.svc.PutRule(ctx, rule.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, rev3); err != nil || rev != 3 {
+	if _, rev, err := h.svc.PutRule(ctx, rule.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, rev3); err != nil || rev != 3 {
 		t.Fatalf("put rule rev3 rev=%d err=%v", rev, err)
 	}
 
@@ -263,7 +263,7 @@ func TestFakeReaperHonoursTTLAndPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool.Name = "reap-fake-2"
-	if _, _, err := h.svc.PutPool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pool); err != nil {
+	if _, _, err := h.svc.PutPool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, pool); err != nil {
 		t.Fatal(err)
 	}
 	journalID := onlyJournalID(t, h, domain.KindPool)
@@ -301,7 +301,7 @@ func TestPublishMutationJournalsReplaysLeaseDeleteProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.DeleteExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err != nil {
+	if err := h.svc.DeleteExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.store.leases[exl.Key].state; got != "released" {
@@ -361,7 +361,7 @@ func TestPublishMutationJournalsReplaysSystemPutProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	sys.MaxConcurrency = 8
-	if _, _, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, sys); err != nil {
+	if _, _, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, sys); err != nil {
 		t.Fatal(err)
 	}
 	projectionKey := pool.ID + ":" + sys.ID
@@ -408,12 +408,12 @@ func TestPublishMutationJournalsKeepsNewerProjectionForStalePendingJournal(t *te
 	}
 	first := bud
 	first.Limit = 200
-	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, first); err != nil || rev != 2 {
+	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, first); err != nil || rev != 2 {
 		t.Fatalf("first put rev=%d err=%v", rev, err)
 	}
 	second := first
 	second.Limit = 300
-	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, second); err != nil || rev != 3 {
+	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, second); err != nil || rev != 3 {
 		t.Fatalf("second put rev=%d err=%v", rev, err)
 	}
 	if got := h.store.budLimits[bud.ID]; got != 300 {
@@ -463,7 +463,7 @@ func TestPublishMutationJournalsQuarantinesMalformedSameKindPrefix(t *testing.T)
 		t.Fatal(err)
 	}
 	bud.Limit = 200
-	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud); err != nil {
+	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, bud); err != nil {
 		t.Fatal(err)
 	}
 	healthyID := onlyJournalID(t, h, domain.KindBudget)
@@ -512,7 +512,7 @@ func TestPublishMutationJournalsSkipsStructurallyMalformedEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	bud.Limit = 200
-	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud); err != nil {
+	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, bud); err != nil {
 		t.Fatal(err)
 	}
 	journalID := onlyJournalID(t, h, domain.KindBudget)
@@ -557,7 +557,7 @@ func TestDeleteRetryReplaysPendingJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	opts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 	if err := h.svc.DeletePool(ctx, pool.ID, opts); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
@@ -582,7 +582,7 @@ func TestDeleteRetryReplaysPendingJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaseOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	leaseOpts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 	if err := h.svc.DeleteExclusiveLease(ctx, exl.ID, leaseOpts); err != nil {
 		t.Fatalf("delete lease: %v", err)
 	}

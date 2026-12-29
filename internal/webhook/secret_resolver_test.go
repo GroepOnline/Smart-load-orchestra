@@ -47,13 +47,11 @@ func putSecretRef(t *testing.T, store *stubEntityStore, id string, provider doma
 	t.Helper()
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	sr := domain.SecretRef{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:              id,
+		SchemaVersion:   domain.SchemaV1,
+		Revision:        1,
+		CreatedAt:       now,
+		UpdatedAt:       now,
 		Provider:        provider,
 		ExternalURI:     uri,
 		RotationVersion: 1,
