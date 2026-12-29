@@ -70,6 +70,7 @@ var commands = map[string]commandFunc{
 	"webhook":             webhookCmd,
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
 	"import-config":       importConfigCmd,
+	"mcp":                 mcpCmd,
 	"meta":                metaCmd,
 }
 
@@ -161,6 +162,7 @@ Commands:
   webhook      Test an outbound webhook destination with a signed webhook.ping
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
+  mcp          Run a local stdio MCP (JSON-RPC 2.0) server backed by stored CLI credentials
   meta         Forward to the shared meta-gate harness (chefgroep-meta-harness)
   help       Show this help
 

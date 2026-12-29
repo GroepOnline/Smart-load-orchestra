@@ -96,7 +96,7 @@ func run(ctx context.Context, args []string) (runErr error) {
 	defer handlers.Close()
 	handlers.controlMigration = controlMigration
 	handlers.protectedResource = newProtectedResourceMetadata(controlCfg.Auth.Audience, os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER"), controlCfg.Scopes)
-	for _, handler := range []*http.Handler{&handlers.control, &handlers.node, &handlers.telemetry} {
+	for _, handler := range []*http.Handler{&handlers.control, &handlers.mcp, &handlers.node, &handlers.telemetry} {
 		if *handler != nil {
 			*handler = controlMigration.wrap(*handler)
 		}

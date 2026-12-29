@@ -87,12 +87,24 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 		tr.OpenTelemetryChannel(w, r, params)
 	})
 	root.Handle("/", authed)
-	return handlerWithCloser{Handler: root, closer: hub}, nil
+	return handlerWithCloser{Handler: root, scoped: scoped, closer: hub}, nil
+}
+
+// ScopedHandlerProvider exposes the post-authentication scope-enforced
+// telemetry handler for in-process callers that have already verified OAuth 2.1
+// and DPoP proofs at an outer HTTP boundary.
+type ScopedHandlerProvider interface {
+	ScopedHandler() http.Handler
 }
 
 type handlerWithCloser struct {
 	http.Handler
+	scoped http.Handler
 	closer io.Closer
+}
+
+func (h handlerWithCloser) ScopedHandler() http.Handler {
+	return h.scoped
 }
 
 func (h handlerWithCloser) Close() error {

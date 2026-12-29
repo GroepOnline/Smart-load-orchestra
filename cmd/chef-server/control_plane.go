@@ -270,6 +270,10 @@ type controlPlaneBootstrapOptions struct {
 
 type controlPlaneRuntime struct {
 	handler              http.Handler
+	scopedHandler        http.Handler
+	mcpAuthenticator     auth.Authenticator
+	scopes               controlhttp.ScopePolicy
+	audience             string
 	service              *controlsvc.Service
 	closer               io.Closer
 	maintenanceInterval  time.Duration
@@ -374,7 +378,12 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	authenticator, err := controlAuthenticator(cfg, denylist, mergeDPoPReplayOptions(domain.Control, pin, replayOpts...))
+	dpopMerged := mergeDPoPReplayOptions(domain.Control, pin, replayOpts...)
+	authenticator, err := controlAuthenticator(cfg, denylist, dpopMerged)
+	if err != nil {
+		return nil, err
+	}
+	mcpAuth, err := controlMCPAuthenticator(cfg, denylist, dpopMerged)
 	if err != nil {
 		return nil, err
 	}
@@ -408,16 +417,26 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		closeQuietly(proberCloser)
 		return nil, err
 	}
-	handler, err := controlhttp.NewHandler(controlhttp.HandlerConfig{
+	handlerCfg := controlhttp.HandlerConfig{
 		Service: svc, Authenticator: authenticator, DefaultPageLimit: cfg.DefaultPageLimit,
 		Scopes: cfg.Scopes, WAF: planeWAFConfig(cfg),
-	})
+	}
+	handler, err := controlhttp.NewHandler(handlerCfg)
+	if err != nil {
+		closeQuietly(proberCloser)
+		return nil, err
+	}
+	scopedHandler, err := controlhttp.NewScopedHandler(handlerCfg)
 	if err != nil {
 		closeQuietly(proberCloser)
 		return nil, err
 	}
 	return &controlPlaneRuntime{
 		handler:              handler,
+		scopedHandler:        scopedHandler,
+		mcpAuthenticator:     mcpAuth,
+		scopes:               cfg.Scopes,
+		audience:             cfg.Auth.Audience,
 		service:              svc,
 		closer:               proberCloser,
 		maintenanceInterval:  time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,

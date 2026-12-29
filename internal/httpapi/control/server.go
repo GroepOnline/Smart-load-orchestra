@@ -130,14 +130,13 @@ func requestProblemErrorHandler(w http.ResponseWriter, r *http.Request, err erro
 	})
 }
 
-// NewHandler composes the production Plane 1 chain: WAF outside, bearer
-// authentication inside, then the generated strict-server router.
-func NewHandler(cfg HandlerConfig) (http.Handler, error) {
+// NewScopedHandler constructs the post-authentication Plane 1 handler with
+// scope authorization and strict OpenAPI routing. In-process adapters such as
+// POST /mcp verify OAuth 2.1 + DPoP once at their own HTTP boundary and attach
+// the verified auth.Principal to the request context before dispatching here.
+func NewScopedHandler(cfg HandlerConfig) (http.Handler, error) {
 	if cfg.Service == nil {
 		return nil, errors.New("httpapi control: service is required")
-	}
-	if cfg.Authenticator == nil {
-		return nil, errors.New("httpapi control: authenticator is required")
 	}
 	if cfg.DefaultPageLimit < 1 {
 		return nil, errors.New("httpapi control: default page limit must be positive")
@@ -145,11 +144,23 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 	if err := cfg.Scopes.validate(); err != nil {
 		return nil, err
 	}
+	core := mountILBPolicyRoutes(cfg.Service, NewStrictHTTPHandler(NewTransport(cfg.Service, cfg.DefaultPageLimit)))
+	return RequireScopeAuthorization(cfg.Scopes, core), nil
+}
+
+// NewHandler composes the production Plane 1 chain: WAF outside, bearer
+// authentication inside, then the generated strict-server router.
+func NewHandler(cfg HandlerConfig) (http.Handler, error) {
+	if cfg.Authenticator == nil {
+		return nil, errors.New("httpapi control: authenticator is required")
+	}
 	if err := cfg.WAF.validate(); err != nil {
 		return nil, err
 	}
-	core := mountILBPolicyRoutes(cfg.Service, NewStrictHTTPHandler(NewTransport(cfg.Service, cfg.DefaultPageLimit)))
-	scoped := RequireScopeAuthorization(cfg.Scopes, core)
+	scoped, err := NewScopedHandler(cfg)
+	if err != nil {
+		return nil, err
+	}
 	authed := auth.RequireAuthentication(cfg.Authenticator, scoped)
 	return NewWAFMiddleware(cfg.WAF, authed)
 }

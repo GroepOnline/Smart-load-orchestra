@@ -7,8 +7,10 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"log/slog"
 	"os"
@@ -163,6 +165,20 @@ func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylis
 		return nil, err
 	}
 	return auth.NewIntrospectingAuthenticator(introspector, verifier, auth.WithDPoPVerifier(dpopVerifier))
+}
+
+func controlMCPAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylist, opts ...dpopReplayOptions) (auth.Authenticator, error) {
+	mcpCfg := cfg
+	if mcpAud := mcpResourceURL(cfg.Auth.Audience); mcpAud != "" {
+		compat := make([]string, 0, 1+len(cfg.Auth.CompatibilityAudiences))
+		if baseAud := strings.TrimSpace(cfg.Auth.Audience); baseAud != "" && baseAud != mcpAud {
+			compat = append(compat, baseAud)
+		}
+		compat = append(compat, cfg.Auth.CompatibilityAudiences...)
+		mcpCfg.Auth.Audience = mcpAud
+		mcpCfg.Auth.CompatibilityAudiences = compat
+	}
+	return controlAuthenticator(mcpCfg, denylist, opts...)
 }
 
 func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger, denylist *auth.RevocationDenylist, opts ...dpopReplayOptions) (nodePlaneRuntime, error) {
@@ -383,8 +399,34 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			return planeHandlers{}, err
 		}
 	}
+	if err := attachControlMCPHandler(&handlers); err != nil {
+		return planeHandlers{}, err
+	}
 	ok = true
 	return handlers, nil
+}
+
+func attachControlMCPHandler(handlers *planeHandlers) error {
+	if handlers.controlScoped == nil || handlers.controlMCPAuth == nil {
+		return nil
+	}
+	srv := mcpadapter.NewServer(mcpadapter.ServerConfig{
+		Version: version,
+		Scopes:  handlers.controlScopes,
+	})
+	mcpHandler, err := mcpadapter.NewHTTPHandler(mcpadapter.HTTPConfig{
+		Server:              srv,
+		Authenticator:       handlers.controlMCPAuth,
+		ControlHandler:      handlers.controlScoped,
+		TelemetryHandler:    handlers.telemetryScoped,
+		Scopes:              handlers.controlScopes,
+		ResourceMetadataURL: mcpResourceMetadataURL(handlers.controlAudience),
+	})
+	if err != nil {
+		return err
+	}
+	handlers.mcp = mcpHandler
+	return nil
 }
 
 func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts []offlineContract) error {
@@ -411,6 +453,9 @@ func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, con
 			return err
 		}
 		handlers.telemetry = runtime.handler
+		if scoped, ok := runtime.handler.(telemetryapi.ScopedHandlerProvider); ok {
+			handlers.telemetryScoped = scoped.ScopedHandler()
+		}
 		handlers.telemetryService = runtime.service
 		if runtime.closer != nil {
 			handlers.closers = append(handlers.closers, runtime.closer)

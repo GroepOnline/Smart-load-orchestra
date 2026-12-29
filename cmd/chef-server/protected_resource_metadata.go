@@ -10,7 +10,10 @@ import (
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 )
 
-const protectedResourceMetadataPath = "/.well-known/oauth-protected-resource"
+const (
+	protectedResourceMetadataPath    = "/.well-known/oauth-protected-resource"
+	protectedResourceMetadataMCPPath = "/.well-known/oauth-protected-resource/mcp"
+)
 
 type protectedResourceMetadataDocument struct {
 	Resource                      string   `json:"resource"`
@@ -21,8 +24,28 @@ type protectedResourceMetadataDocument struct {
 }
 
 type protectedResourceMetadataHandler struct {
-	payload []byte
-	paths   []string
+	payload    []byte
+	mcpPayload []byte
+	paths      []string
+}
+
+func mcpResourceURL(baseResource string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseResource), "/")
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasSuffix(trimmed, "/mcp") {
+		return trimmed
+	}
+	return trimmed + "/mcp"
+}
+
+func mcpResourceMetadataURL(baseResource string) string {
+	parsed, err := url.Parse(strings.TrimSpace(baseResource))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host + protectedResourceMetadataMCPPath
 }
 
 // newProtectedResourceMetadata constructs an immutable RFC 9728 protected
@@ -46,9 +69,16 @@ func newProtectedResourceMetadata(resource string, issuer string, scopes control
 	if err != nil {
 		return nil
 	}
+	mcpDoc := doc
+	mcpDoc.Resource = mcpResourceURL(normalizedResource)
+	mcpPayload, err := json.Marshal(mcpDoc)
+	if err != nil {
+		return nil
+	}
 	return &protectedResourceMetadataHandler{
-		payload: payload,
-		paths:   protectedResourceMetadataPaths(normalizedResource),
+		payload:    payload,
+		mcpPayload: mcpPayload,
+		paths:      protectedResourceMetadataPaths(normalizedResource),
 	}
 }
 
@@ -56,9 +86,20 @@ func (h *protectedResourceMetadataHandler) mount(mux *http.ServeMux) {
 	if h == nil || mux == nil {
 		return
 	}
+	mounted := make(map[string]struct{}, len(h.paths)+1)
 	for _, pattern := range h.paths {
+		if _, ok := mounted[pattern]; ok {
+			continue
+		}
+		mounted[pattern] = struct{}{}
 		mux.Handle("GET "+pattern, h)
 		mux.Handle("OPTIONS "+pattern, h)
+	}
+	if len(h.mcpPayload) > 0 {
+		if _, ok := mounted[protectedResourceMetadataMCPPath]; !ok {
+			mux.Handle("GET "+protectedResourceMetadataMCPPath, h)
+			mux.Handle("OPTIONS "+protectedResourceMetadataMCPPath, h)
+		}
 	}
 }
 
@@ -86,13 +127,17 @@ func (h *protectedResourceMetadataHandler) ServeHTTP(w http.ResponseWriter, r *h
 		return
 	}
 
+	payload := h.payload
+	if strings.TrimRight(r.URL.Path, "/") == protectedResourceMetadataMCPPath && len(h.mcpPayload) > 0 {
+		payload = h.mcpPayload
+	}
 	headers.Set("Content-Type", "application/json; charset=utf-8")
-	headers.Set("Content-Length", strconv.Itoa(len(h.payload)))
+	headers.Set("Content-Length", strconv.Itoa(len(payload)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return
 	}
-	_, _ = w.Write(h.payload)
+	_, _ = w.Write(payload)
 }
 
 func writeMetadataJSONError(w http.ResponseWriter, status int, code string) {

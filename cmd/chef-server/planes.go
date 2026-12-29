@@ -10,6 +10,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/snapshot"
@@ -20,8 +21,14 @@ import (
 
 type planeHandlers struct {
 	control                     http.Handler
+	controlScoped               http.Handler
+	controlMCPAuth              auth.Authenticator
+	controlScopes               controlhttp.ScopePolicy
+	controlAudience             string
+	mcp                         http.Handler
 	node                        http.Handler
 	telemetry                   http.Handler
+	telemetryScoped             http.Handler
 	protectedResource           *protectedResourceMetadataHandler
 	lifecycleWebhook            http.Handler
 	denylist                    *auth.RevocationDenylist
@@ -71,6 +78,9 @@ func mountPlanes(mux *http.ServeMux, planes []string, handlers planeHandlers) er
 		switch plane {
 		case "control":
 			handler = handlers.control
+			if handlers.mcp != nil {
+				mux.Handle("/mcp", handlers.mcp)
+			}
 		case "node":
 			handler = handlers.node
 		case "telemetry":
