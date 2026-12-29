@@ -25,6 +25,17 @@ func runCheckNoNewPython(args []string, stderr io.Writer) int {
 	}, stderr)
 }
 
+func runCheckCurlHygiene(args []string, stderr io.Writer) int {
+	fs := newFlagSet("check-curl-hygiene", stderr)
+	root := fs.String("root", ".", "Repository root directory")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	return hygiene.CheckCurlHygiene(hygiene.CurlHygieneOptions{
+		RepoRoot: *root,
+	}, stderr)
+}
+
 func runCheckCI03ShadowCanary(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("check-ci03-shadow-canary", stderr)
 	cohort := fs.String("cohort", "docs/ci03/shadow-cohort.json", "Path to CI-03 shadow cohort manifest")
