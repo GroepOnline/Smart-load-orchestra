@@ -3,7 +3,12 @@ package auth
 import (
 	"context"
 	"time"
+
+	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
 )
+
+// ActorClaim represents an RFC 8693 Section 4.1 delegated actor (`act`) chain.
+type ActorClaim = authgo.ActorClaim
 
 // Method identifies how a request's principal was established.
 type Method string
@@ -27,6 +32,8 @@ type Principal struct {
 	Scopes []string
 	// ConfirmationJKT is the RFC 7800/9449 cnf.jkt JWK thumbprint binding, when present.
 	ConfirmationJKT string
+	// Actor is the RFC 8693 Section 4.1 delegated actor chain, when present.
+	Actor *ActorClaim
 	// Method records which mechanism established this principal.
 	Method Method
 	// ExpiresAt is the token's expiry instant, when known.

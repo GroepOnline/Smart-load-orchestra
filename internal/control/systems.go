@@ -188,6 +188,9 @@ func systemTransitionEventData(event domain.SystemEvent, sys domain.System, opts
 	if opts.Reviewer != "" {
 		data["reviewer"] = opts.Reviewer
 	}
+	if opts.Actor != nil {
+		data["act"] = opts.Actor
+	}
 	return data
 }
 

@@ -39,7 +39,7 @@ func (v *Verifier) Verify(ctx context.Context, raw, expectedSubject string) (*Pr
 	return v.verify(ctx, raw, expectedSubject, nil)
 }
 
-func (v *Verifier) verify(ctx context.Context, raw, expectedSubject string, extraDenylist *RevocationDenylist) (*Principal, error) {
+func (v *Verifier) parseToken(ctx context.Context, raw string) (jwt.Token, error) {
 	alg, kid, err := peekProtectedHeader(raw)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrToken, err)
@@ -70,6 +70,14 @@ func (v *Verifier) verify(ctx context.Context, raw, expectedSubject string, extr
 		}
 		return nil, fmt.Errorf("%w: %w", ErrToken, err)
 	}
+	return tok, nil
+}
+
+func (v *Verifier) verify(ctx context.Context, raw, expectedSubject string, extraDenylist *RevocationDenylist) (*Principal, error) {
+	tok, err := v.parseToken(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
 	aud, err := v.checkAudience(tok)
 	if err != nil {
 		return nil, err
@@ -89,11 +97,16 @@ func (v *Verifier) verify(ctx context.Context, raw, expectedSubject string, extr
 	if err != nil {
 		return nil, err
 	}
+	act, err := tokenActorClaim(tok)
+	if err != nil {
+		return nil, err
+	}
 	return &Principal{
 		Subject:         sub,
 		Audience:        aud,
 		Scopes:          tokenScopes(tok),
 		ConfirmationJKT: jkt,
+		Actor:           act,
 		Method:          MethodLocalJWT,
 		ExpiresAt:       exp,
 	}, nil
