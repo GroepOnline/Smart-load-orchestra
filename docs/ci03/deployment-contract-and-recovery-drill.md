@@ -68,9 +68,9 @@ All five orchestrator binaries are distributed via immutable `v<MAJOR.MINOR.PATC
 
 - **CLI / Environment:** `--config` / `CHEF_RELAY_CONFIG` (`configs/relay.json`), `--listen` / `CHEF_LISTEN_ADDR` (`/healthz`, `/readyz`, `/metrics`), `--consumer` / `CHEF_RELAY_CONSUMER` (unique per replica), `--log-level` / `CHEF_LOG_LEVEL`, `CHEF_SECRET_FILE_ROOT`, and `CHEF_REDIS_*`.
 - **Two-phase shutdown contract (`cmd/chef-relay/main.go`, PR `#181`):**
-  1. **Phase 1 (Worker drain):** On `SIGTERM`/`SIGINT`, `chef-relay` cancels `runCtx` to stop claiming new Valkey Stream entries and waits up to `worker_shutdown_timeout_ms + 1s` (`10000 ms + 1s = 11s` default in `configs/relay.json`) for in-flight webhook deliveries and `XACK` writes to complete.
+  1. **Phase 1 (Worker drain):** On `SIGTERM`/`SIGINT`, `chef-relay` cancels `runCtx` to stop claiming new Valkey Stream entries and waits up to `worker_shutdown_timeout_ms + 1s` (`15000 ms + 1s = 16s` default in `configs/relay.json`) for in-flight webhook deliveries and `XACK` writes to complete.
   2. **Phase 2 (HTTP drain):** Only after the worker finishes (or hits its bounded deadline) does `chef-relay` call `srv.Shutdown(drainCtx)` with `http_shutdown_timeout_ms` (`5000 ms` default), keeping `/healthz`, `/readyz`, and `/metrics` observable throughout worker drain.
-- **Supervisor stop timeout:** Systemd/container orchestrators MUST derive `TimeoutStopSec` from the deployed `configs/relay.json` so that `TimeoutStopSec > worker_shutdown_timeout_ms + 1s + http_shutdown_timeout_ms` (e.g., `>= 20s` for the checked-in defaults of `10000 ms + 1s + 5000 ms = 16s`, scaled upward whenever either timeout is increased) so `SIGKILL` never truncates Phase 1 ACKs.
+- **Supervisor stop timeout:** Systemd/container orchestrators MUST derive `TimeoutStopSec` from the deployed `configs/relay.json` so that `TimeoutStopSec > worker_shutdown_timeout_ms + 1s + http_shutdown_timeout_ms` (e.g., `>= 25s` for the checked-in defaults of `15000 ms + 1s + 5000 ms = 21s`, scaled upward whenever either timeout is increased) so `SIGKILL` never truncates Phase 1 ACKs.
 
 ### 2.4 `chef-bridge` (GitHub Canary & Shadow Bridge)
 
@@ -149,7 +149,7 @@ tools/check-release-reproducibility.sh <semver-without-leading-v>
 
 ### Phase C — `chef-relay` Two-Phase Drain & OAuth `TokenSource` Refresh Drill
 
-1. Send `SIGTERM` to a running `chef-relay` replica with in-flight webhook deliveries and confirm Phase 1 completes deliveries/ACKs inside `worker_shutdown_timeout_ms + 1s` (`11s` default) while `/metrics` remains reachable before Phase 2 HTTP shutdown (`5s` default).
+1. Send `SIGTERM` to a running `chef-relay` replica with in-flight webhook deliveries and confirm Phase 1 completes deliveries/ACKs inside `worker_shutdown_timeout_ms + 1s` (`16s` default) while `/metrics` remains reachable before Phase 2 HTTP shutdown (`5s` default).
 2. Verify `chef-runner` and `chef-bridge` authenticate to `chef-server` via `CHEF_AUTH_TOKEN_URL` (`private_key_jwt` or `client_credentials`) and transparently refresh expiring tokens without `401` bursts; on the **control and telemetry planes** (which use `CHEF_AUTH_INTROSPECT_URL`), verify RFC 7662 introspection rejects revoked tokens fail-closed (the node plane validates short-lived node JWTs locally via JWKS rather than introspecting).
 
 - **Pass:** Zero dropped/un-ACKed stream entries across `SIGTERM`; zero auth `401` errors during token refresh; revoked tokens rejected.
