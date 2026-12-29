@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,20 +130,111 @@ func TestStageUpstreamArtifactsVerifySHA256AndPolicy(t *testing.T) {
 	}
 }
 
-func TestMeasureArtifactUploadBodyBoundsNonSeekableStreams(t *testing.T) {
+func TestMeasureArtifactUploadBodyStreamsAndSpoolsWithoutResponseCap(t *testing.T) {
 	type nonSeekReader struct{ io.Reader }
 
-	// Within limit succeeds and computes SHA-256.
-	r, gotSHA, n, err := measureArtifactUploadBody(nonSeekReader{strings.NewReader("hello")}, 16)
-	if err != nil || n != 5 || gotSHA == "" {
-		t.Fatalf("measureArtifactUploadBody(within limit) = (%v, %q, %d, %v)", r, gotSHA, n, err)
+	payload := strings.Repeat("0123456789abcdef", 1024) // 16 KiB > small MaxResponseBytes
+	wantSum := sha256.Sum256([]byte(payload))
+	wantSHA := hex.EncodeToString(wantSum[:])
+
+	// Non-seekable stream spools to a temporary file (O(1) RAM) instead of
+	// rejecting at MaxResponseBytes, and cleans up after use.
+	r, gotSHA, n, cleanup, err := measureArtifactUploadBody(nonSeekReader{strings.NewReader(payload)})
+	if err != nil || n != int64(len(payload)) || gotSHA != wantSHA {
+		t.Fatalf("measureArtifactUploadBody(non-seekable) = (%v, %q, %d, %v), want sha=%q len=%d", r, gotSHA, n, err, wantSHA, len(payload))
 	}
-	// Exceeding limit fails closed instead of buffering unbounded memory.
-	if _, _, _, err := measureArtifactUploadBody(nonSeekReader{strings.NewReader("0123456789abcdefX")}, 16); err == nil || !strings.Contains(err.Error(), "exceeds") {
-		t.Fatalf("expected bounded buffer error, got %v", err)
+	spooledFile, ok := r.(*os.File)
+	if !ok {
+		t.Fatalf("expected non-seekable upload to spool to *os.File, got %T", r)
 	}
-	// Seekable reader streams without memory buffer cap.
-	if _, _, n, err := measureArtifactUploadBody(strings.NewReader("0123456789abcdefX"), 16); err != nil || n != 17 {
-		t.Fatalf("seekable reader should succeed without buffering cap: n=%d err=%v", n, err)
+	spooledPath := spooledFile.Name()
+	gotBytes, err := io.ReadAll(r)
+	cleanup()
+	if err != nil || string(gotBytes) != payload {
+		t.Fatalf("spooled upload content len=%d err=%v, want len=%d", len(gotBytes), err, len(payload))
+	}
+	if _, err := os.Stat(spooledPath); !os.IsNotExist(err) {
+		t.Fatalf("expected spool temp file %s to be removed on cleanup, stat err=%v", spooledPath, err)
+	}
+
+	// Seekable reader (including *io.SectionReader used by uploadOneArtifact)
+	// hashes in-place and rewinds without creating a temp file.
+	sec := io.NewSectionReader(strings.NewReader(payload), 0, int64(len(payload)))
+	r2, gotSHA2, n2, cleanup2, err := measureArtifactUploadBody(sec)
+	defer cleanup2()
+	if err != nil || n2 != int64(len(payload)) || gotSHA2 != wantSHA || r2 != sec {
+		t.Fatalf("measureArtifactUploadBody(SectionReader) = (%T, %q, %d, %v)", r2, gotSHA2, n2, err)
+	}
+	gotBytes2, err := io.ReadAll(r2)
+	if err != nil || string(gotBytes2) != payload {
+		t.Fatalf("rewound SectionReader content len=%d err=%v, want len=%d", len(gotBytes2), err, len(payload))
+	}
+}
+
+func TestNodeClientUploadArtifactExceedsMaxResponseBytes(t *testing.T) {
+	type nonSeekReader struct{ io.Reader }
+
+	payload := strings.Repeat("artifact-chunk-", 300) // 4500 bytes > 512-byte MaxResponseBytes
+	wantSum := sha256.Sum256([]byte(payload))
+	wantSHA := hex.EncodeToString(wantSum[:])
+
+	var uploadedBodies []string
+	var presignReqs []PresignRequest
+	storageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		uploadedBodies = append(uploadedBodies, string(body))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer storageSrv.Close()
+
+	nodeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req PresignRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		presignReqs = append(presignReqs, req)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(Presign{
+			URL:       storageSrv.URL + "/put",
+			ExpiresAt: time.Now().Add(time.Minute),
+		})
+	}))
+	defer nodeSrv.Close()
+
+	client, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{nodeSrv.URL},
+		SystemID:         "sys_01J00000000000000000000001",
+		Token:            "test-token",
+		Version:          "1.0.0",
+		MaxResponseBytes: 512,
+		RequestTimeout:   5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewNodeClient: %v", err)
+	}
+
+	ctx := context.Background()
+	attID := "att_01J00000000000000000000001"
+	if err := client.UploadArtifact(ctx, attID, 1, "dist/a.bin", nonSeekReader{strings.NewReader(payload)}); err != nil {
+		t.Fatalf("UploadArtifact(non-seekable > MaxResponseBytes): %v", err)
+	}
+	if err := client.UploadArtifact(ctx, attID, 1, "dist/b.bin", io.NewSectionReader(strings.NewReader(payload), 0, int64(len(payload)))); err != nil {
+		t.Fatalf("UploadArtifact(SectionReader > MaxResponseBytes): %v", err)
+	}
+	if len(presignReqs) != 2 || len(uploadedBodies) != 2 {
+		t.Fatalf("got %d presignReqs, %d uploadedBodies; want 2 each", len(presignReqs), len(uploadedBodies))
+	}
+	for i := range 2 {
+		if presignReqs[i].SHA256 != wantSHA || presignReqs[i].SizeBytes != int64(len(payload)) {
+			t.Fatalf("presign[%d] = (sha=%q, size=%d), want (sha=%q, size=%d)", i, presignReqs[i].SHA256, presignReqs[i].SizeBytes, wantSHA, len(payload))
+		}
+		if uploadedBodies[i] != payload {
+			t.Fatalf("uploadedBodies[%d] len=%d, want %d", i, len(uploadedBodies[i]), len(payload))
+		}
 	}
 }

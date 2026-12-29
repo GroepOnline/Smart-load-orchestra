@@ -13,6 +13,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -109,10 +110,11 @@ func (c *NodeClient) PresignArtifact(ctx context.Context, attemptID string, fenc
 // streams body directly to object storage without attaching the node bearer
 // JWT.
 func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body io.Reader) error {
-	uploadBody, sha256Hex, sizeBytes, err := measureArtifactUploadBody(body, c.maxResponse)
+	uploadBody, sha256Hex, sizeBytes, cleanup, err := measureArtifactUploadBody(body)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	presigned, err := c.PresignArtifact(ctx, attemptID, fenceToken, PresignRequest{
 		ArtifactPath: artifactPath,
 		Method:       http.MethodPut,
@@ -140,10 +142,11 @@ func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fence
 	return nil
 }
 
-func measureArtifactUploadBody(body io.Reader, maxBuffer int64) (io.Reader, string, int64, error) {
+func measureArtifactUploadBody(body io.Reader) (io.Reader, string, int64, func(), error) {
+	noop := func() {}
 	if body == nil {
 		sum := sha256.Sum256(nil)
-		return bytes.NewReader(nil), hex.EncodeToString(sum[:]), 0, nil
+		return bytes.NewReader(nil), hex.EncodeToString(sum[:]), 0, noop, nil
 	}
 	if rs, ok := body.(io.ReadSeeker); ok {
 		pos, err := rs.Seek(0, io.SeekCurrent)
@@ -151,32 +154,39 @@ func measureArtifactUploadBody(body io.Reader, maxBuffer int64) (io.Reader, stri
 			h := sha256.New()
 			n, copyErr := io.Copy(h, rs)
 			if copyErr != nil {
-				return nil, "", 0, fmt.Errorf("runtime: hash artifact body: %w", copyErr)
+				return nil, "", 0, noop, fmt.Errorf("runtime: hash artifact body: %w", copyErr)
 			}
 			if _, seekErr := rs.Seek(pos, io.SeekStart); seekErr != nil {
-				return nil, "", 0, fmt.Errorf("runtime: rewind artifact body: %w", seekErr)
+				return nil, "", 0, noop, fmt.Errorf("runtime: rewind artifact body: %w", seekErr)
 			}
-			return rs, hex.EncodeToString(h.Sum(nil)), n, nil
+			return rs, hex.EncodeToString(h.Sum(nil)), n, noop, nil
 		}
 	}
-	var buf bytes.Buffer
-	h := sha256.New()
-	src := body
-	if maxBuffer > 0 {
-		readCap := maxBuffer
-		if readCap < math.MaxInt64 {
-			readCap++
-		}
-		src = io.LimitReader(body, readCap)
-	}
-	n, err := io.Copy(io.MultiWriter(&buf, h), src)
+	return spoolArtifactUploadBody(body)
+}
+
+func spoolArtifactUploadBody(body io.Reader) (io.Reader, string, int64, func(), error) {
+	noop := func() {}
+	tmp, err := os.CreateTemp("", "chef-artifact-upload-*")
 	if err != nil {
-		return nil, "", 0, fmt.Errorf("runtime: buffer artifact body: %w", err)
+		return nil, "", 0, noop, fmt.Errorf("runtime: create artifact upload spool: %w", err)
 	}
-	if maxBuffer > 0 && n > maxBuffer {
-		return nil, "", 0, fmt.Errorf("runtime: non-seekable artifact upload exceeds %d bytes", maxBuffer)
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
 	}
-	return bytes.NewReader(buf.Bytes()), hex.EncodeToString(h.Sum(nil)), n, nil
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h), body)
+	if err != nil {
+		cleanup()
+		return nil, "", 0, noop, fmt.Errorf("runtime: spool artifact body: %w", err)
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		cleanup()
+		return nil, "", 0, noop, fmt.Errorf("runtime: rewind artifact upload spool: %w", err)
+	}
+	return tmp, hex.EncodeToString(h.Sum(nil)), n, cleanup, nil
 }
 
 // PresignUpstreamArtifacts requests lease-fenced read-only presigned GET URLs

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -256,7 +257,11 @@ func resolveNamedWorkflowArtifactInputs(downloads []portableWorkflowArtifactDown
 		if len(paths) == 0 {
 			return nil, fmt.Errorf("download-artifact %q does not match any upstream upload-artifact", dl.Name)
 		}
-		for _, p := range paths {
+		matched, err := filterNamedUploadPaths(dl.Name, dl.Input.Path, paths)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range matched {
 			out = append(out, domain.ArtifactInput{
 				Path:     p,
 				Dest:     dl.Input.Dest,
@@ -265,4 +270,69 @@ func resolveNamedWorkflowArtifactInputs(downloads []portableWorkflowArtifactDown
 		}
 	}
 	return out, nil
+}
+
+func filterNamedUploadPaths(name, pattern string, paths []string) ([]string, error) {
+	if pattern == "" {
+		return paths, nil
+	}
+	seen := make(map[string]bool, len(paths))
+	var matched []string
+	add := func(p string) {
+		if !seen[p] {
+			seen[p] = true
+			matched = append(matched, p)
+		}
+	}
+	for _, p := range paths {
+		if matchWorkflowArtifactPattern(pattern, p) {
+			add(p)
+			continue
+		}
+		if strings.ContainsAny(p, "*?[") && matchWorkflowArtifactPattern(p, pattern) {
+			add(pattern)
+		}
+	}
+	if len(matched) == 0 {
+		return nil, fmt.Errorf("download-artifact %q pattern %q does not match any path in upstream upload-artifact", name, pattern)
+	}
+	return matched, nil
+}
+
+func matchWorkflowArtifactPattern(pattern, candidate string) bool {
+	if pattern == candidate {
+		return true
+	}
+	if !strings.Contains(pattern, "**") {
+		ok, err := path.Match(pattern, candidate)
+		return err == nil && ok
+	}
+	return matchWorkflowDoublestarSegments(strings.Split(pattern, "/"), strings.Split(candidate, "/"))
+}
+
+func matchWorkflowDoublestarSegments(patSegs, candSegs []string) bool {
+	pLen, cLen := len(patSegs), len(candSegs)
+	dp := make([]bool, cLen+1)
+	next := make([]bool, cLen+1)
+	dp[cLen] = true
+	for i := pLen - 1; i >= 0; i-- {
+		clear(next)
+		if patSegs[i] == "**" {
+			next[cLen] = dp[cLen]
+			for j := cLen - 1; j >= 0; j-- {
+				next[j] = dp[j] || next[j+1]
+			}
+		} else {
+			for j := cLen - 1; j >= 0; j-- {
+				if dp[j+1] {
+					ok, err := path.Match(patSegs[i], candSegs[j])
+					if err == nil && ok {
+						next[j] = true
+					}
+				}
+			}
+		}
+		dp, next = next, dp
+	}
+	return dp[0]
 }

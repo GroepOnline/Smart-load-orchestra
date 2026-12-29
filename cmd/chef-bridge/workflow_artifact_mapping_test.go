@@ -89,6 +89,48 @@ jobs:
 		t.Fatal("expected resolveNamedWorkflowArtifactInputs to fail closed when named upload is missing")
 	}
 
+	// Named download with pattern must filter the named upload's paths rather than
+	// pulling in every path of the named upload.
+	namedPatternYAML := []byte(`name: ci
+on:
+  push:
+jobs:
+  consume:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@` + sha + `
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@` + sha + `
+        with:
+          name: app-bin
+          path: in/app
+          pattern: "dist/*.bin"
+      - run: ./in/app/test.sh
+`)
+	namedPatternBinding, err := derivePortableWorkflowExecutionBinding(namedPatternYAML, gitBlobSHA1(namedPatternYAML), "consume", "./in/app/test.sh")
+	if err != nil {
+		t.Fatalf("derivePortableWorkflowExecutionBinding(namedPattern): %v", err)
+	}
+	filtered, err := resolveNamedWorkflowArtifactInputs(namedPatternBinding.ArtifactDownloads, []portableWorkflowArtifactUpload{
+		{Name: "app-bin", Paths: []string{"dist/app.bin", "dist/debug.sym", "docs/readme.md"}},
+		{Name: "other-bundle", Paths: []string{"dist/other.bin"}},
+	})
+	if err != nil || len(filtered) != 1 || filtered[0].Path != "dist/app.bin" || filtered[0].Dest != "in/app" {
+		t.Fatalf("resolveNamedWorkflowArtifactInputs(named+pattern) = (%+v, %v), want [dist/app.bin -> in/app]", filtered, err)
+	}
+	narrowed, err := resolveNamedWorkflowArtifactInputs(namedPatternBinding.ArtifactDownloads, []portableWorkflowArtifactUpload{
+		{Name: "app-bin", Paths: []string{"dist/**"}},
+	})
+	if err != nil || len(narrowed) != 1 || narrowed[0].Path != "dist/*.bin" || narrowed[0].Dest != "in/app" {
+		t.Fatalf("resolveNamedWorkflowArtifactInputs(named+narrow glob) = (%+v, %v), want [dist/*.bin -> in/app]", narrowed, err)
+	}
+	if _, err := resolveNamedWorkflowArtifactInputs(namedPatternBinding.ArtifactDownloads, []portableWorkflowArtifactUpload{
+		{Name: "app-bin", Paths: []string{"docs/readme.md"}},
+	}); err == nil {
+		t.Fatal("expected resolveNamedWorkflowArtifactInputs to fail closed when pattern matches no path in named upload")
+	}
+
 	// Classification capability check admits when mappedArtifactSteps >= ActionsArtifactStepCount.
 	caps := &workflowClassificationCapabilities{
 		PermissionResolution:      "JOB_EXPLICIT",
