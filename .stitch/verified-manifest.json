@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "6ed466f0aee445f1ca64abf65fec977bbe02acca",
-  "base_tree_sha": "3b479e33e7ce194209a005227fe8267e6249f663",
-  "diff_digest_sha256": "8de60acba6f1b11a6bcc314e1b65da838f24d303daba864e0a47322819cf9f98",
+  "base_sha": "14a5a5050337c4289670b0b3807f73a6d35badd5",
+  "base_tree_sha": "ee962a547acdaaed97c8ec6e385ee99526368d55",
+  "diff_digest_sha256": "76f66c56a7e1a5a21a5d1721ee6dd17133cf4bdacd6cabdb96eeb75488657e47",
   "checks": [
     "verify-gate"
   ],
@@ -475,7 +475,7 @@
     {
       "path": "internal/control/job_cancel_retry_test.go",
       "status": "M",
-      "sha256": "32e1ae6ca862b8a48c3a9dbf3a105d9f5f3c995682b1ea63e51d2baa6899c250"
+      "sha256": "6e9851f84b5d777d8ed49bf8f7158d9d1bbfa153ec737f26a1ea3ccc52051f5c"
     },
     {
       "path": "internal/control/job_dependencies_bench_test.go",
@@ -500,7 +500,7 @@
     {
       "path": "internal/control/jobs.go",
       "status": "M",
-      "sha256": "05b005512d174367b7fc419405ee19830b3a190d70bce93537c525d2cf7e0c6e"
+      "sha256": "f8d53b9e7d483302f6c2129e32179dcbd2ec388b980a1719615605ee5c16e337"
     },
     {
       "path": "internal/control/jobs_admission.go",
@@ -510,7 +510,7 @@
     {
       "path": "internal/control/jobs_bulk_batch_test.go",
       "status": "M",
-      "sha256": "ab8b725c6e9648fb29308a88a9bc197ee269e8912f2e9630bc0ef5b7e23789b3"
+      "sha256": "4767456f7b99c708225f851bd71596ca10acf39ed2909651c09c38a5eea1e96c"
     },
     {
       "path": "internal/control/jobs_bulk_bench_test.go",
