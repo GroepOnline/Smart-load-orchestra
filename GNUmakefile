@@ -33,10 +33,10 @@ verify-openapi:
 	$(MAKE) verify-codegen-clean
 
 verify-codegen-clean:
-	git diff --exit-code -- internal/httpapi/
-	git diff --cached --exit-code HEAD -- internal/httpapi/
-	@untracked="$$(git ls-files --others -- internal/httpapi/)" && \
-	  { test -z "$$untracked" || { printf 'Untracked HTTP API output:\n%s\n' "$$untracked" >&2; exit 1; }; }
+	git diff --exit-code -- internal/httpapi/ pkg/sdk/
+	git diff --cached --exit-code HEAD -- internal/httpapi/ pkg/sdk/
+	@untracked="$$(git ls-files --others -- internal/httpapi/ pkg/sdk/)" && \
+	  { test -z "$$untracked" || { printf 'Untracked HTTP API or SDK output:\n%s\n' "$$untracked" >&2; exit 1; }; }
 
 $(GOLANGCI_BIN):
 	@test -n "$(GOLANGCI_SHA_$(GOLANGCI_ARCH))" || { echo 'golangci-lint requires Linux amd64 or arm64' >&2; exit 1; }

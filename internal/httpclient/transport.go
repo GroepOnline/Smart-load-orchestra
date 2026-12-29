@@ -1,178 +1,65 @@
+// Package httpclient re-exports the public outbound HTTP client and circuit
+// breaker transport from pkg/httpclient for internal callers.
 package httpclient
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"regexp"
 
 	"github.com/coder/websocket"
+
+	pub "github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
-var token = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+// ErrCircuitOpen is an alias for pkg/httpclient.ErrCircuitOpen.
+var ErrCircuitOpen = pub.ErrCircuitOpen
 
-type agentTransport struct {
-	base    http.RoundTripper
-	agent   string
-	breaker *Breaker
-}
+// Type aliases forwarding to pkg/httpclient.
+type (
+	BreakerState           = pub.BreakerState
+	BreakerConfig          = pub.BreakerConfig
+	Breaker                = pub.Breaker
+	CircuitOpenError       = pub.CircuitOpenError
+	BreakerTransportOption = pub.BreakerTransportOption
+	Client                 = pub.Client
+	Option                 = pub.Option
+)
 
-func (t agentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	req = req.Clone(req.Context())
-	req.Header.Set("User-Agent", t.agent)
-	if t.breaker == nil {
-		return t.base.RoundTrip(req)
-	}
-	return t.breaker.RoundTrip(t.base, req)
-}
+// Breaker state constants forwarding to pkg/httpclient.
+const (
+	StateClosed   = pub.StateClosed
+	StateOpen     = pub.StateOpen
+	StateHalfOpen = pub.StateHalfOpen
+)
 
-func (t agentTransport) CloseIdleConnections() {
-	if ci, ok := t.base.(interface{ CloseIdleConnections() }); ok {
-		ci.CloseIdleConnections()
-	}
-}
+// DefaultBreakerConfig forwards to pkg/httpclient.DefaultBreakerConfig.
+func DefaultBreakerConfig() BreakerConfig { return pub.DefaultBreakerConfig() }
 
-// RoundTrip applies breaker b to base. An open circuit returns a
-// *CircuitOpenError without touching the network.
-func (b *Breaker) RoundTrip(base http.RoundTripper, req *http.Request) (*http.Response, error) {
-	return b.roundTrip(base, req, nil)
-}
+// NewBreaker forwards to pkg/httpclient.NewBreaker.
+func NewBreaker(cfg BreakerConfig) (*Breaker, error) { return pub.NewBreaker(cfg) }
 
-// roundTrip is the shared admit/exchange/complete path. inconclusive, when set,
-// reports errors that describe a local decision instead of a dependency
-// failure; such an error releases the permit without moving the state machine.
-func (b *Breaker) roundTrip(base http.RoundTripper, req *http.Request, inconclusive func(error) bool) (*http.Response, error) {
-	if b == nil {
-		return base.RoundTrip(req)
-	}
-	p, err := b.admit(destinationKey(req))
-	if err != nil {
-		return nil, err
-	}
-	res, err := base.RoundTrip(req)
-	result := classify(req.Context(), res, err)
-	if result == outcomeFailure && err != nil && inconclusive != nil && inconclusive(err) {
-		result = outcomeInconclusive
-	}
-	b.complete(p, result)
-	return res, err
-}
-
-// BreakerTransportOption customizes a breaker transport built by
-// NewBreakerTransport.
-type BreakerTransportOption func(*breakerTransport)
-
-// WithInconclusiveErrors marks errors matched by match as inconclusive: they
-// describe a local decision (an endpoint refused by policy, an invalid target)
-// rather than a dependency failure, so they never count toward opening the
-// circuit. Without this a permanent local rejection would eventually fail every
-// subsequent request fast, hiding the real error from callers that classify on
-// it.
+// WithInconclusiveErrors forwards to pkg/httpclient.WithInconclusiveErrors.
 func WithInconclusiveErrors(match func(error) bool) BreakerTransportOption {
-	return func(t *breakerTransport) {
-		t.inconclusive = match
-	}
+	return pub.WithInconclusiveErrors(match)
 }
 
-// NewBreakerTransport wraps base so every request is guarded by b. A nil
-// breaker returns base unchanged.
+// NewBreakerTransport forwards to pkg/httpclient.NewBreakerTransport.
 func NewBreakerTransport(b *Breaker, base http.RoundTripper, opts ...BreakerTransportOption) http.RoundTripper {
-	if b == nil {
-		return base
-	}
-	t := breakerTransport{breaker: b, base: base}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&t)
-		}
-	}
-	return t
+	return pub.NewBreakerTransport(b, base, opts...)
 }
 
-type breakerTransport struct {
-	breaker      *Breaker
-	base         http.RoundTripper
-	inconclusive func(error) bool
-}
+// WithCircuitBreaker forwards to pkg/httpclient.WithCircuitBreaker.
+func WithCircuitBreaker(cfg BreakerConfig) Option { return pub.WithCircuitBreaker(cfg) }
 
-func (t breakerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return t.breaker.roundTrip(t.base, req, t.inconclusive)
-}
+// WithoutCircuitBreaker forwards to pkg/httpclient.WithoutCircuitBreaker.
+func WithoutCircuitBreaker() Option { return pub.WithoutCircuitBreaker() }
 
-func (t breakerTransport) CloseIdleConnections() {
-	if ci, ok := t.base.(interface{ CloseIdleConnections() }); ok {
-		ci.CloseIdleConnections()
-	}
-}
-
-// Client is the standard-library outbound HTTP client with the mandatory
-// ChefGroep User-Agent transport installed by New. Exposing the alias keeps
-// callers typed without constructing or wrapping net/http clients themselves.
-type Client = http.Client
-
-// Option customizes a client built by New.
-type Option func(*clientConfig) error
-
-type clientConfig struct {
-	breaker *Breaker
-}
-
-// WithCircuitBreaker overrides the default resilience settings for outbound
-// calls. The config is validated; an invalid config makes New fail.
-func WithCircuitBreaker(cfg BreakerConfig) Option {
-	return func(c *clientConfig) error {
-		breaker, err := NewBreaker(cfg)
-		if err != nil {
-			return err
-		}
-		c.breaker = breaker
-		return nil
-	}
-}
-
-// WithoutCircuitBreaker disables the circuit breaker, for callers that manage
-// resilience themselves.
-func WithoutCircuitBreaker() Option {
-	return func(c *clientConfig) error {
-		c.breaker = nil
-		return nil
-	}
-}
-
+// New forwards to pkg/httpclient.New.
 func New(component, version string, opts ...Option) (*http.Client, error) {
-	if !token.MatchString(component) || !token.MatchString(version) {
-		return nil, fmt.Errorf("invalid User-Agent component or version")
-	}
-	base := http.DefaultTransport
-	if std, ok := base.(*http.Transport); ok {
-		base = std.Clone()
-	}
-	breaker, err := NewBreaker(DefaultBreakerConfig())
-	if err != nil {
-		return nil, fmt.Errorf("httpclient: default circuit breaker: %w", err)
-	}
-	cfg := clientConfig{breaker: breaker}
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		if err := opt(&cfg); err != nil {
-			return nil, err
-		}
-	}
-	return &http.Client{
-		Transport: agentTransport{
-			base:    base,
-			agent:   "chefgroep-exec-" + component + "/" + version,
-			breaker: cfg.breaker,
-		},
-	}, nil
+	return pub.New(component, version, opts...)
 }
 
+// Dial forwards to pkg/httpclient.Dial.
 func Dial(ctx context.Context, endpoint, component, version string, subprotocols ...string) (*websocket.Conn, *http.Response, error) {
-	client, err := New(component, version)
-	if err != nil {
-		return nil, nil, err
-	}
-	return websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: client, Subprotocols: subprotocols})
+	return pub.Dial(ctx, endpoint, component, version, subprotocols...)
 }
