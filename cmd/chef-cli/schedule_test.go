@@ -233,15 +233,15 @@ func TestScheduleReplayHintsOnErrorsAndStdoutWriteFailure(t *testing.T) {
 			mu.Lock()
 			postStatus = http.StatusOK
 			mu.Unlock()
-			writeErr := errors.New("broken pipe")
+			errWrite := errors.New("broken pipe")
 			var stderr bytes.Buffer
-			err := run(tc.args, strings.NewReader(tc.stdin), failingWriter{err: writeErr}, &stderr)
+			err := run(tc.args, strings.NewReader(tc.stdin), failingWriter{err: errWrite}, &stderr)
 			mu.Lock()
 			key := lastKey
 			mu.Unlock()
 			wantHint := "retry safely with --idempotency-key " + key
-			if !errors.Is(err, writeErr) || !strings.Contains(err.Error(), wantHint) {
-				t.Fatalf("stdout write err=%v, want wrapped %v with %q", err, writeErr, wantHint)
+			if !errors.Is(err, errWrite) || !strings.Contains(err.Error(), wantHint) {
+				t.Fatalf("stdout write err=%v, want wrapped %v with %q", err, errWrite, wantHint)
 			}
 		})
 	}
@@ -251,9 +251,24 @@ func TestScheduleDeleteSafetyFlags(t *testing.T) {
 	t.Setenv(envAuthToken, "test-token")
 	const schedID = "sch_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
-	var methods []string
+	var (
+		mu      sync.Mutex
+		methods []string
+	)
+	getMethods := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), methods...)
+	}
+	resetMethods := func() {
+		mu.Lock()
+		methods = nil
+		mu.Unlock()
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		methods = append(methods, r.Method)
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method {
 		case http.MethodGet:
@@ -272,8 +287,8 @@ func TestScheduleDeleteSafetyFlags(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "schedule delete requires --yes or --dry-run") {
 		t.Fatalf("delete without flags err=%v, want requires --yes or --dry-run", err)
 	}
-	if len(methods) != 0 {
-		t.Fatalf("delete without flags made HTTP calls: %v", methods)
+	if got := getMethods(); len(got) != 0 {
+		t.Fatalf("delete without flags made HTTP calls: %v", got)
 	}
 
 	// With --dry-run: performs GET preview and never sends DELETE.
@@ -282,23 +297,46 @@ func TestScheduleDeleteSafetyFlags(t *testing.T) {
 	if err := run([]string{"schedule", "delete", schedID, "--dry-run", "--endpoint", srv.URL}, nil, &stdout, &stderr); err != nil {
 		t.Fatalf("delete --dry-run err=%v", err)
 	}
-	if len(methods) != 1 || methods[0] != http.MethodGet {
-		t.Fatalf("delete --dry-run methods=%v, want [GET]", methods)
+	if got := getMethods(); len(got) != 1 || got[0] != http.MethodGet {
+		t.Fatalf("delete --dry-run methods=%v, want [GET]", got)
 	}
 	out := stdout.String()
 	if !strings.Contains(out, schedID) || !strings.Contains(out, `"rev-7"`) {
 		t.Fatalf("delete --dry-run output=%q, want schedule ID and rev-7 ETag", out)
 	}
 
+	// With --dry-run and matching --if-match: succeeds and prints the ETag.
+	resetMethods()
+	stdout.Reset()
+	stderr.Reset()
+	if err := run([]string{"schedule", "delete", schedID, "--dry-run", "--if-match", "rev-7", "--endpoint", srv.URL}, nil, &stdout, &stderr); err != nil {
+		t.Fatalf("delete --dry-run --if-match matching err=%v", err)
+	}
+	if got := getMethods(); len(got) != 1 || got[0] != http.MethodGet {
+		t.Fatalf("delete --dry-run --if-match matching methods=%v, want [GET]", got)
+	}
+
+	// With --dry-run and stale --if-match: fails with revision mismatch instead of pretending preview is valid.
+	resetMethods()
+	stdout.Reset()
+	stderr.Reset()
+	err = run([]string{"schedule", "delete", schedID, "--dry-run", "--if-match", "rev-2", "--endpoint", srv.URL}, nil, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "revision mismatch") || !strings.Contains(err.Error(), `"rev-7"`) || !strings.Contains(err.Error(), `"rev-2"`) {
+		t.Fatalf("delete --dry-run --if-match stale err=%v, want revision mismatch mentioning rev-7 and rev-2", err)
+	}
+	if got := getMethods(); len(got) != 1 || got[0] != http.MethodGet {
+		t.Fatalf("delete --dry-run --if-match stale methods=%v, want [GET]", got)
+	}
+
 	// With --yes: sends DELETE.
-	methods = nil
+	resetMethods()
 	stdout.Reset()
 	stderr.Reset()
 	if err := run([]string{"schedule", "delete", schedID, "--yes", "--if-match", "rev-7", "--endpoint", srv.URL}, nil, &stdout, &stderr); err != nil {
 		t.Fatalf("delete --yes err=%v", err)
 	}
-	if len(methods) != 1 || methods[0] != http.MethodDelete {
-		t.Fatalf("delete --yes methods=%v, want [DELETE]", methods)
+	if got := getMethods(); len(got) != 1 || got[0] != http.MethodDelete {
+		t.Fatalf("delete --yes methods=%v, want [DELETE]", got)
 	}
 }
 

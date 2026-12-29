@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -363,21 +364,21 @@ func TestJobCreateReplayHints(t *testing.T) {
 	mu.Lock()
 	statusCode = http.StatusCreated
 	mu.Unlock()
-	writeErr := errors.New("stdout broken pipe")
-	err = run(baseArgs, strings.NewReader(""), failingWriter{err: writeErr}, &stderr)
+	errWrite := errors.New("stdout broken pipe")
+	err = run(baseArgs, strings.NewReader(""), failingWriter{err: errWrite}, &stderr)
 	mu.Lock()
 	key = lastKey
 	mu.Unlock()
 	wantHint = "retry safely with --idempotency-key " + key
-	if !errors.Is(err, writeErr) || !strings.Contains(err.Error(), wantHint) {
-		t.Fatalf("stdout write err=%v, want wrapped %v with %q", err, writeErr, wantHint)
+	if !errors.Is(err, errWrite) || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("stdout write err=%v, want wrapped %v with %q", err, errWrite, wantHint)
 	}
 }
 
 func TestJobCreateRejectsFileWithInlineFieldFlags(t *testing.T) {
-	called := false
+	var called atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
+		called.Store(true)
 		w.WriteHeader(http.StatusCreated)
 		_, _ = io.WriteString(w, `{"id":"job_01J00000000000000000000009","state":"queued"}`)
 	}))
@@ -401,7 +402,7 @@ func TestJobCreateRejectsFileWithInlineFieldFlags(t *testing.T) {
 
 	for _, tc := range inlineCases {
 		t.Run(tc.flag, func(t *testing.T) {
-			called = false
+			called.Store(false)
 			var stdout, stderr bytes.Buffer
 			err := run(
 				[]string{"job", "create", "--endpoint", srv.URL, "--file", "-", tc.flag, tc.value},
@@ -412,14 +413,14 @@ func TestJobCreateRejectsFileWithInlineFieldFlags(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "cannot combine --file with inline flags") || !strings.Contains(err.Error(), tc.flag) {
 				t.Fatalf("got err=%v, want conflict error naming %s", err, tc.flag)
 			}
-			if called {
+			if called.Load() {
 				t.Fatalf("unexpected HTTP request made when combining --file with %s", tc.flag)
 			}
 		})
 	}
 
 	// --depends-on and --idempotency-key remain allowed alongside --file.
-	called = false
+	called.Store(false)
 	var stdout, stderr bytes.Buffer
 	err := run(
 		[]string{
@@ -434,7 +435,7 @@ func TestJobCreateRejectsFileWithInlineFieldFlags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("job create --file with --depends-on and --idempotency-key err=%v", err)
 	}
-	if !called {
+	if !called.Load() {
 		t.Fatal("expected HTTP request when combining --file with --depends-on and --idempotency-key")
 	}
 }

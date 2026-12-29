@@ -408,14 +408,20 @@ func buildScheduleBackfillPayload(startRaw, endRaw, overlapRaw string, overlapSe
 }
 
 func previewScheduleDelete(ctx context.Context, ep, id, rawIfMatch string, hasIfMatch bool, stdout io.Writer) error {
+	var wantETag string
 	if hasIfMatch {
-		if _, err := normalizeIfMatch(rawIfMatch); err != nil {
+		var err error
+		wantETag, err = normalizeIfMatch(rawIfMatch)
+		if err != nil {
 			return err
 		}
 	}
 	etag, err := resolveScheduleETag(ctx, ep, id, "", false)
 	if err != nil {
 		return err
+	}
+	if wantETag != "" && wantETag != etag {
+		return fmt.Errorf("schedule %s revision mismatch: current etag is %s, not %s", id, etag, wantETag)
 	}
 	_, err = fmt.Fprintf(stdout, "dry-run: would delete schedule %s (etag %s)\n", id, etag)
 	return err
