@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "fd104788ff40d9e9625ad8257a00e10ae29604df",
-  "base_tree_sha": "1a77db6f00e414188f7b105b3c7cdc487eedd656",
-  "diff_digest_sha256": "464746e39df9d2bffc2affa5258439d178411cbb43b52bed9a5f7341051cc761",
+  "base_sha": "7befa3167758bda359d9e17dd074092bbfbbb0cf",
+  "base_tree_sha": "597419c5b68807e9bc37a8d6cdeecbd23dc10e25",
+  "diff_digest_sha256": "82722f1c7921b2fe38efa22441c13c04b455b3b88e308a4171493e44e50cd73c",
   "checks": [
     "domain-exports",
     "file-budgets",
@@ -28,7 +28,7 @@
     {
       "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "930f382dff3110daf7c895b565bf5d3181c29ba83a2cd93e7468ff966641bada"
+      "sha256": "9f19a8f00837e49b5c2147658a728c0fe223daa7782ebb184734cf07611ba0b6"
     },
     {
       "path": "cmd/chef-server/telemetry_plane_test.go",
@@ -453,7 +453,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "e309bd26e76154e09eb56ee34d8bc046da43fee74d994fa4f23258aaf50a4d5a"
+      "sha256": "0359587f1ccfc23913e89a7928e666036713bf7437480a1f2e7b6c32b5f273a5"
     },
     {
       "path": "tools/check-file-budgets/main.go",
