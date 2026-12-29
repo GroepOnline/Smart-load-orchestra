@@ -59,6 +59,10 @@ func resolveOptimizerConfig(ov objectiveOverrides) (ilbopt.Config, error) {
 type cliConfig struct {
 	policyPath        string
 	benchFilter       string
+	multiPlane        bool
+	benchTime         string
+	replayBundlePath  string
+	replayWeight      float64
 	ledgerPath        string
 	rollingLedgerPath string
 	baselinePath      string
@@ -69,20 +73,22 @@ type cliConfig struct {
 }
 
 type runtimeDeps struct {
-	runBench func(policy ilb.PolicyConfig, filter string) ([]BenchmarkMetric, error)
-	gitSHA   func() string
-	now      func() time.Time
-	goos     string
-	goarch   string
+	runBench           func(policy ilb.PolicyConfig, filter string) ([]BenchmarkMetric, error)
+	runMultiPlaneBench func(filter, benchTime string) ([]BenchmarkMetric, error)
+	gitSHA             func() string
+	now                func() time.Time
+	goos               string
+	goarch             string
 }
 
 func defaultDeps() runtimeDeps {
 	return runtimeDeps{
-		runBench: runBenchmarks,
-		gitSHA:   resolveGitSHA,
-		now:      func() time.Time { return time.Now().UTC() },
-		goos:     runtime.GOOS,
-		goarch:   runtime.GOARCH,
+		runBench:           runBenchmarks,
+		runMultiPlaneBench: runMultiPlaneBenchmarks,
+		gitSHA:             resolveGitSHA,
+		now:                func() time.Time { return time.Now().UTC() },
+		goos:               runtime.GOOS,
+		goarch:             runtime.GOARCH,
 	}
 }
 
@@ -117,6 +123,10 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	var cfg cliConfig
 	fs.StringVar(&cfg.policyPath, "policy", "", "path to JSON or YAML PolicyConfig file (defaults to standard policy)")
 	fs.StringVar(&cfg.benchFilter, "bench-filter", "^Schedule128", "regex selecting in-process benchmarks to execute")
+	fs.BoolVar(&cfg.multiPlane, "multi-plane", false, "run and baseline all Go benchmarks across every Orchestra plane")
+	fs.StringVar(&cfg.benchTime, "bench-time", "100ms", "benchmark duration/count passed to go test -benchtime in --multi-plane mode")
+	fs.StringVar(&cfg.replayBundlePath, "replay-bundle", "", "path to anonymized JSONL production telemetry replay bundle")
+	fs.Float64Var(&cfg.replayWeight, "replay-weight", 0.5, "composite score blend weight for replay bundle in [0, 1]")
 	fs.StringVar(&cfg.ledgerPath, "ledger", "", "append JSONL experiment record to file path instead of stdout")
 	fs.StringVar(&cfg.rollingLedgerPath, "rolling-ledger", "", "compare against latest matching-arch record in this JSONL ledger (falling back to --baseline if absent) and append the new record on pass")
 	fs.StringVar(&cfg.baselinePath, "baseline", "", "path to baseline JSON record or JSONL ledger for regression comparison")
@@ -200,6 +210,56 @@ func resolveBaseline(cfg cliConfig, goos, goarch string) (*LedgerRecord, error) 
 	return nil, nil
 }
 
+func collectRunBenchmarks(cfg cliConfig, policy ilb.PolicyConfig, deps runtimeDeps) ([]BenchmarkMetric, error) {
+	benchmarks, err := deps.runBench(policy, cfg.benchFilter)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.multiPlane {
+		mpRun := deps.runMultiPlaneBench
+		if mpRun == nil {
+			mpRun = runMultiPlaneBenchmarks
+		}
+		mpBenches, mpErr := mpRun(cfg.benchFilter, cfg.benchTime)
+		if mpErr != nil {
+			return nil, mpErr
+		}
+		benchmarks = append(benchmarks, mpBenches...)
+	}
+	if len(benchmarks) == 0 {
+		return nil, fmt.Errorf("benchmark execution returned empty results")
+	}
+	return benchmarks, nil
+}
+
+func buildRunSimulationReport(cfg cliConfig, policy ilb.PolicyConfig) (SimulationReport, error) {
+	suite, err := ilbsim.RunAll(policy)
+	if err != nil {
+		return SimulationReport{}, fmt.Errorf("simulation failed: %w", err)
+	}
+	scenarios, err := ilbsim.RunScenarios(policy)
+	if err != nil {
+		return SimulationReport{}, fmt.Errorf("scenario simulation failed: %w", err)
+	}
+	optCfg, err := resolveOptimizerConfig(cfg.objective)
+	if err != nil {
+		return SimulationReport{}, err
+	}
+	simReport := buildSimulationReport(suite, scenarios, optCfg.Objective)
+	if strings.TrimSpace(cfg.replayBundlePath) != "" {
+		bundle, loadErr := ilbsim.LoadReplayBundleFile(cfg.replayBundlePath)
+		if loadErr != nil {
+			return SimulationReport{}, loadErr
+		}
+		replayRes, replayErr := ilbsim.RunReplay(policy, bundle)
+		if replayErr != nil {
+			return SimulationReport{}, fmt.Errorf("replay simulation failed: %w", replayErr)
+		}
+		attachReplayReport(&simReport, &replayRes, optCfg.Objective, cfg.replayWeight)
+	}
+	return simReport, nil
+}
+
 func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) error {
 	policy, policySource, err := loadPolicy(cfg.policyPath)
 	if err != nil {
@@ -214,26 +274,14 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	if err != nil {
 		return err
 	}
-	benchmarks, err := deps.runBench(policy, cfg.benchFilter)
+	benchmarks, err := collectRunBenchmarks(cfg, policy, deps)
 	if err != nil {
 		return err
 	}
-	if len(benchmarks) == 0 {
-		return fmt.Errorf("benchmark execution returned empty results")
-	}
-	suite, err := ilbsim.RunAll(policy)
-	if err != nil {
-		return fmt.Errorf("simulation failed: %w", err)
-	}
-	scenarios, err := ilbsim.RunScenarios(policy)
-	if err != nil {
-		return fmt.Errorf("scenario simulation failed: %w", err)
-	}
-	optCfg, err := resolveOptimizerConfig(cfg.objective)
+	simReport, err := buildRunSimulationReport(cfg, policy)
 	if err != nil {
 		return err
 	}
-	simReport := buildSimulationReport(suite, scenarios, optCfg.Objective)
 	rec := newLedgerRecord(deps.gitSHA(), deps.now(), policySource, polDigest, simReport, benchmarks)
 	rec.GOOS = goos
 	rec.GOARCH = goarch
@@ -245,6 +293,9 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 		}
 	}
 	writeSummary(stderr, rec)
+	if baseline != nil {
+		writeBenchmarkDeltaReport(stderr, baseline.Benchmarks, rec.Benchmarks)
+	}
 
 	if failures := evaluateGates(cfg, rec, baseline); len(failures) > 0 {
 		return fmt.Errorf("autoresearch gate failed:\n- %s", strings.Join(failures, "\n- "))

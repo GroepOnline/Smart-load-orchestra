@@ -55,7 +55,7 @@
     "internal/telemetryapi:Service": {
       "fields": 2,
       "sync_primitives": 0,
-      "methods": 45
+      "methods": 52
     },
     "internal/telemetryapi:eventHub": {
       "fields": 26,

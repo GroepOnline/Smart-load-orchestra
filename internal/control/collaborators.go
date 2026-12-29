@@ -11,10 +11,10 @@ import (
 
 // Service is the transport-neutral Plane 1 Control Plane application service.
 type Service struct {
-	cfg       Config
-	deps      Dependencies
-	scheduler ilb.Scheduler
+	cfg  Config
+	deps Dependencies
 
+	ilbPolicyService
 	approvalService
 	catalogCRUDService
 	jobLifecycleService
@@ -43,9 +43,17 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("control: init ILB scheduler: %w", err)
 	}
-	s := &Service{cfg: cfg, deps: deps, scheduler: sched}
+	s := &Service{cfg: cfg, deps: deps}
 	s.initCollaborators()
+	s.ilbState.Store(&ilbSchedulerState{active: sched, activeDigest: ilbPolicyDigest(sched.Policy())})
 	return s, nil
+}
+
+type ilbPolicyService struct {
+	svc       *Service
+	ilbState  atomic.Pointer[ilbSchedulerState]
+	ilbMu     sync.Mutex
+	ilbShadow shadowCounters
 }
 
 type approvalService struct {
@@ -83,6 +91,7 @@ type pricingService struct{ svc *Service }
 type indexService struct{ svc *Service }
 
 func (s *Service) initCollaborators() {
+	s.ilbPolicyService = ilbPolicyService{svc: s}
 	s.approvalService = approvalService{svc: s}
 	s.catalogCRUDService = catalogCRUDService{svc: s}
 	s.jobLifecycleService = jobLifecycleService{svc: s}

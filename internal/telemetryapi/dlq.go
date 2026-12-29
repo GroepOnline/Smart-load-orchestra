@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -158,40 +159,75 @@ func (s *Service) ListDeadLetters(ctx context.Context, subID string, cursor *str
 	return listDeadLettersFromLister(ctx, lister, subID, parsedCursor, pageLimit)
 }
 
+func dlqReplayAuditEventID(subID, eventID, idemKey string) string {
+	return eventID + "_replay_" + requestHash("dlq-replay-audit", subID, eventID, idemKey)[:16]
+}
+
+func classifyReplayError(result webhook.Result) error {
+	switch {
+	case errors.Is(result.Err, webhook.ErrNotFound):
+		return fmt.Errorf("%w: %w", ErrNotFound, result.Err)
+	case errors.Is(result.Err, redisstore.ErrBadInput), errors.Is(result.Err, redisstore.ErrKey):
+		return translateError(result.Err)
+	case result.StatusCode >= http.StatusBadRequest || result.Retryable:
+		return fmt.Errorf("%w: %w", ErrBadGateway, result.Err)
+	default:
+		return result.Err
+	}
+}
+
 func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey string, rawBody []byte) (int, []byte, error) {
 	if s.deps.Replayer == nil {
 		return 0, nil, ErrNotImplemented
 	}
-	if eventID == "" {
+	if subID == "" || eventID == "" || idemKey == "" {
 		return 0, nil, ErrBadRequest
 	}
-	if idemKey == "" {
-		return 0, nil, ErrBadRequest
-	}
-	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), "", "", s.cfg.MutationIdempotencyTTL)
+	scopedKey := fmt.Sprintf("dlq-replay:%d:%s:%s", len(subID), subID, idemKey)
+	reqHash := requestHash("dlq-replay", subID, string(rawBody))
+	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, scopedKey, reqHash, "", "", s.cfg.MutationIdempotencyTTL)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, translateError(err)
 	}
 	if rec.Outcome == redisstore.IdemReplay {
 		return rec.StatusCode, rec.Body, nil
 	}
+	abort := func() {
+		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, scopedKey, reqHash)
+	}
 	result := s.deps.Replayer.ReplaySubscription(ctx, subID, eventID)
 	if result.Err != nil {
-		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)))
-		return 0, nil, fmt.Errorf("%w: replay failed", ErrNotFound)
+		abort()
+		return 0, nil, classifyReplayError(result)
 	}
 	now := s.deps.Clock.Now().UTC()
-	audit := domain.Event{Envelope: domain.Envelope{ID: eventID + "_replay", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Type: "webhook.deadletter.replayed", Data: map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"}}
+	audit := domain.Event{
+		Envelope: domain.Envelope{
+			ID:            dlqReplayAuditEventID(subID, eventID, idemKey),
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		},
+		Type: "webhook.deadletter.replayed",
+		Data: map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"},
+	}
 	raw, err := json.Marshal(audit)
 	if err != nil {
+		abort()
 		return 0, nil, err
 	}
-	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
+	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil {
+		abort()
+		return 0, nil, translateError(err)
+	}
+	body, err := json.Marshal(telemetryhttp.Accepted{Id: eventID, State: "accepted"})
+	if err != nil {
+		abort()
 		return 0, nil, err
 	}
-	body, _ := json.Marshal(telemetryhttp.Accepted{Id: eventID, State: "accepted"})
-	if err := s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), 202, "", body, s.cfg.MutationIdempotencyTTL); err != nil {
-		return 0, nil, err
+	if err := s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, scopedKey, reqHash, 202, "", body, s.cfg.MutationIdempotencyTTL); err != nil {
+		return 0, nil, translateError(err)
 	}
 	return 202, body, nil
 }

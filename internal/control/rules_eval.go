@@ -52,7 +52,7 @@ func (s *ruleService) executeEvaluateRule(ctx context.Context, opts MutateOption
 	if err != nil {
 		return out, err
 	}
-	dec, schedErr := s.svc.scheduler.Schedule(in)
+	dec, schedErr := s.svc.activeScheduler().Schedule(in)
 	if schedErr != nil && !errors.Is(schedErr, ilb.ErrAdmission) && !errors.Is(schedErr, ilb.ErrDeadSelector) {
 		return out, translateError(schedErr)
 	}
