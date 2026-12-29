@@ -171,6 +171,29 @@ func applyRetryJobOverrides(source domain.Job, idempotencyKey string, overrides 
 	return cloned, changed, nil
 }
 
+func retryOverrideFieldNames(overrides RetryJobOverrides) []string {
+	fields := make([]string, 0, 5)
+	if overrides.BudgetID != nil {
+		fields = append(fields, "budget_id")
+	}
+	if overrides.PoolID != nil {
+		fields = append(fields, "pool_id")
+	}
+	if overrides.Priority != nil {
+		fields = append(fields, "priority")
+	}
+	if overrides.ProfileID != nil {
+		fields = append(fields, "profile_id")
+	}
+	if overrides.ResourcesOverride != nil &&
+		(overrides.ResourcesOverride.CPUMillis != nil ||
+			overrides.ResourcesOverride.MemoryBytes != nil ||
+			overrides.ResourcesOverride.DiskBytes != nil) {
+		fields = append(fields, "resources_override")
+	}
+	return fields
+}
+
 func mergeRetryResourcesOverride(base *domain.Resources, override *RetryJobResourcesOverride) (domain.Resources, error) {
 	var merged domain.Resources
 	if base != nil {

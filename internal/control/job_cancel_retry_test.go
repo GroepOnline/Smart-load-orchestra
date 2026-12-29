@@ -787,3 +787,57 @@ func TestRetryJobRecoversFinalizationAfterSourceDeleted(t *testing.T) {
 		t.Fatalf("replay=%+v rev=%d; want id=%q rev=1", replayed, replayRev, clonedID)
 	}
 }
+
+func TestRetryJobRecoversOverrideFieldsAfterSourceDeleted(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	source := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "src-rec-del-ovr", "t-rec-del-ovr", domain.JobFailed)
+	errMeta := errors.New("injected MarkPoolJobMeta failure before source delete with overrides")
+	h.svc.deps.Aux = &failOnceMarkPoolJobMetaStore{memStore: h.store, err: errMeta}
+
+	newPrio := int64(77)
+	cpu := int64(2000)
+	mem := int64(4096)
+	opts := MutateOptions{IdempotencyKey: "retry-rec-src-del-ovr"}
+	override := RetryJobOverrides{
+		Priority: &newPrio,
+		ResourcesOverride: &RetryJobResourcesOverride{
+			CPUMillis:   &cpu,
+			MemoryBytes: &mem,
+		},
+	}
+	if _, _, err := h.svc.RetryJob(ctx, opts, source.ID, override); !errors.Is(err, errMeta) {
+		t.Fatalf("first RetryJob err=%v; want %v", err, errMeta)
+	}
+
+	clonedID := findRetriedJobID(t, h, source.ID)
+	if got := countJobEvents(h, "job.queued", clonedID); len(got) != 0 {
+		t.Fatalf("job.queued events before recovery=%d; want 0", len(got))
+	}
+
+	ifMatch := domain.ETag(1)
+	if err := h.svc.DeleteJob(ctx, source.ID, MutateOptions{Precondition: Precondition{IfMatch: &ifMatch}}); err != nil {
+		t.Fatalf("DeleteJob(source): %v", err)
+	}
+
+	h.clock.Advance(h.svc.cfg.IdemInflightTTL + time.Second)
+
+	retried, rev, err := h.svc.RetryJob(ctx, opts, source.ID, override)
+	if err != nil {
+		t.Fatalf("recovery RetryJob after source delete with overrides: %v", err)
+	}
+	if rev != 1 || retried.ID != clonedID || retried.Priority != newPrio {
+		t.Fatalf("recovered job=%+v rev=%d; want id=%q rev=1 priority=%d", retried, rev, clonedID, newPrio)
+	}
+	queuedEvents := countJobEvents(h, "job.queued", clonedID)
+	if len(queuedEvents) != 1 {
+		t.Fatalf("job.queued events after recovery=%d; want 1", len(queuedEvents))
+	}
+	fields, ok := queuedEvents[0].Data["override_fields"].([]string)
+	if !ok || len(fields) != 2 || fields[0] != "priority" || fields[1] != "resources_override" {
+		t.Fatalf("job.queued override_fields=%#v; want [priority resources_override]", queuedEvents[0].Data["override_fields"])
+	}
+}

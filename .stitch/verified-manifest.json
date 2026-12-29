@@ -7,12 +7,11 @@
   "base_ref": "origin/main",
   "base_sha": "f7bca9818b113c83e07a1899f52273bcfb8cb09f",
   "base_tree_sha": "fd8e81c2477e9d6ebe42d8866041ee8349e29137",
-  "diff_digest_sha256": "11e65d480b8b09dadebb80081f835ee4acd1aa8c711cb91f1bbd9dc444a228dc",
+  "diff_digest_sha256": "c5b375b7b1c1d82f98f7663e96009c8077aa98f66db70dc7a7a3c4a3f3d54da8",
   "checks": [
     "control-race-tests",
     "go-build",
     "go-vet",
-    "golangci-lint",
     "revive",
     "tests"
   ],
@@ -20,12 +19,17 @@
     {
       "path": "internal/control/job_cancel_retry_test.go",
       "status": "M",
-      "sha256": "fd2b257c449630c83bdcc7ac2c74ebf826826b0558623c186bd13cb6a49b334c"
+      "sha256": "e3fc7ca063762604810e2361bb5c20856e354dd6b9f8f10d52f5d31323230ed4"
+    },
+    {
+      "path": "internal/control/job_retry.go",
+      "status": "M",
+      "sha256": "fda07fc697390d05f9966b84044a3e89760085ea1ddd579785b7fb061a016ab9"
     },
     {
       "path": "internal/control/jobs.go",
       "status": "M",
-      "sha256": "89acf0a24627055119854a1d7de795b021035846363f06e1b3201b59e2f0d083"
+      "sha256": "b1f8559b4a35bb37040376747466c2f0f4eed75813c2b6a2a35191c26e725933"
     },
     {
       "path": "internal/control/jobs_bulk_batch_test.go",

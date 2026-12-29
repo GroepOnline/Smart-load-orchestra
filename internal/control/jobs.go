@@ -272,7 +272,7 @@ func (s *Service) executeRetryJob(ctx context.Context, opts MutateOptions, id st
 		source, _, err = s.GetJob(ctx, id)
 		if err != nil {
 			if recovering && (errors.Is(err, redisstore.ErrNotFound) || controlErrorCode(err) == ErrCodeNotFound) {
-				if recovered, ok, recErr := s.recoverRetryJobWithoutSource(ctx, opts, assignedID); recErr != nil {
+				if recovered, ok, recErr := s.recoverRetryJobWithoutSource(ctx, opts, assignedID, override); recErr != nil {
 					return out, recErr
 				} else if ok {
 					return recovered, nil
@@ -299,7 +299,7 @@ func (s *Service) executeRetryJob(ctx context.Context, opts MutateOptions, id st
 	return idemOutcome[domain.Job]{Value: created, Revision: rev, Status: 201}, nil
 }
 
-func (s *Service) recoverRetryJobWithoutSource(ctx context.Context, opts MutateOptions, assignedID string) (idemOutcome[domain.Job], bool, error) {
+func (s *Service) recoverRetryJobWithoutSource(ctx context.Context, opts MutateOptions, assignedID string, override RetryJobOverrides) (idemOutcome[domain.Job], bool, error) {
 	existing, _, err := s.GetJob(ctx, assignedID)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) || controlErrorCode(err) == ErrCodeNotFound {
@@ -317,7 +317,7 @@ func (s *Service) recoverRetryJobWithoutSource(ctx context.Context, opts MutateO
 	createOpts := opts
 	createOpts.TenantID = existing.TenantID
 	eventID := sagaEventID(createOpts, "create:job", "")
-	return s.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, existing.PoolID, assignedID, true, policy, nil)
+	return s.recoverCreatedJobOutcomeWithOverrides(ctx, eventID, existing.PoolID, assignedID, true, policy, retryOverrideFieldNames(override))
 }
 
 // ReceiveWebhook validates sourceId, enforces Idempotency-Key, and emits an inbound event.
