@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "866b232bfc8cc374d210b5c91baa9b346ff37b44",
-  "base_tree_sha": "ec7e09d460e16c8597f55c7238a6944609a3d71d",
-  "diff_digest_sha256": "09a6ac2305cf072d54f25e1ee7c72bafd6330ca302548ce33a88465c28262f7b",
+  "base_sha": "fd104788ff40d9e9625ad8257a00e10ae29604df",
+  "base_tree_sha": "1a77db6f00e414188f7b105b3c7cdc487eedd656",
+  "diff_digest_sha256": "464746e39df9d2bffc2affa5258439d178411cbb43b52bed9a5f7341051cc761",
   "checks": [
     "domain-exports",
     "file-budgets",
@@ -28,7 +28,7 @@
     {
       "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "a3cf1c8e193ca3eafeb289da728c19d8f8d2245daa5b8807f4721be0d56a5897"
+      "sha256": "930f382dff3110daf7c895b565bf5d3181c29ba83a2cd93e7468ff966641bada"
     },
     {
       "path": "cmd/chef-server/telemetry_plane_test.go",
@@ -271,6 +271,11 @@
       "sha256": "05365e2b405e484cf475cc834fd8dbaa8afb71c01bc9bf8d046f0fd5f7674feb"
     },
     {
+      "path": "internal/observability/retention_metrics.go",
+      "status": "M",
+      "sha256": "9ba8eb2901bbd52d687f67ddefad617de7e8e8ad63b302b60c3b69befae0054b"
+    },
+    {
       "path": "internal/observability/tracing_exporter.go",
       "status": "M",
       "sha256": "3174f096e0d8790eac85bc18b7f3111f83bfe39aae1e547e08ca53b6e6962786"
@@ -348,7 +353,7 @@
     {
       "path": "internal/redisstore/event_arrival_index.go",
       "status": "M",
-      "sha256": "bda32e63333009fd2afa8407dca48c854ffc215b29c48f815a1809a8975b65fa"
+      "sha256": "b21e78a015c694ffd0840641decbd558a0e25516f356173b19454e091256e4a8"
     },
     {
       "path": "internal/redisstore/event_indexes.go",
@@ -448,7 +453,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "d6e3741b2baa3d353637879f24dfe089fe22609dfb277ad37904d69f44dee52e"
+      "sha256": "e309bd26e76154e09eb56ee34d8bc046da43fee74d994fa4f23258aaf50a4d5a"
     },
     {
       "path": "tools/check-file-budgets/main.go",
