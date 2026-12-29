@@ -44,8 +44,9 @@ func makeDiamondWorkflowSchedule(poolID, sourceID, profileID string, priority in
 	}
 }
 
-func assertDiamondWorkflowJobs(t *testing.T, ctx context.Context, h *testControlHarness, schedID string, firstDue time.Time, jobIDs []string) (buildJob, testA, testB, deployJob domain.Job) {
+func assertDiamondWorkflowJobs(t *testing.T, h *testControlHarness, schedID string, firstDue time.Time, jobIDs []string) (buildJob, testA, testB, deployJob domain.Job) {
 	t.Helper()
+	ctx := context.Background()
 	byKey := make(map[string]domain.Job, 4)
 	for _, jid := range jobIDs {
 		j, _, err := h.svc.GetJob(ctx, jid)
@@ -126,7 +127,7 @@ func TestScheduleWorkflowTemplateExpansionIdempotencyAndDAGExecution(t *testing.
 	}
 
 	// Verify idempotency keys, initial states, and resolved upstream job IDs.
-	buildJob, testA, testB, deployJob := assertDiamondWorkflowJobs(t, ctx, h, created.ID, firstDue, after.LastRunJobIDs)
+	buildJob, testA, testB, deployJob := assertDiamondWorkflowJobs(t, h, created.ID, firstDue, after.LastRunJobIDs)
 
 	// Replaying fireScheduleInstance for the exact same scheduledAt is idempotent (zero duplicate jobs).
 	_, replayIDs, err := h.svc.admitWorkflowOrJob(ctx, after.JobTemplate, after.WorkflowTemplate, scheduleIdempotencyKey(created.ID, firstDue), false)
