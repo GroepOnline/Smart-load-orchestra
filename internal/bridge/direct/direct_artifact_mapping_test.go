@@ -37,16 +37,19 @@ func (r staticWorkflowSourceResolver) GetFileContent(_ context.Context, _, _, fi
 	return f.content, f.blobSHA, nil
 }
 
-func testGitBlobSHA1(t *testing.T, content []byte) string {
-	t.Helper()
-	h := sha1.New()
-	if _, err := fmt.Fprintf(h, "blob %d\x00", len(content)); err != nil {
-		t.Fatalf("write git blob header: %v", err)
+func testGitBlobSHA1(content []byte) string {
+	header := []byte(fmt.Sprintf("blob %d\x00", len(content)))
+	sum := sha1.Sum(append(header, content...))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestGitBlobSHA1MatchesGitHashObject(t *testing.T) {
+	if got, want := testGitBlobSHA1(nil), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"; got != want {
+		t.Fatalf("empty blob sha1 = %q, want %q", got, want)
 	}
-	if _, err := h.Write(content); err != nil {
-		t.Fatalf("write git blob content: %v", err)
+	if got, want := testGitBlobSHA1([]byte("abc\x00def\n")), "ca8572586351d926dbaef46bc46179e95981c28f"; got != want {
+		t.Fatalf("binary blob sha1 = %q, want %q", got, want)
 	}
-	return hex.EncodeToString(h.Sum(nil))
 }
 
 func TestResolveDirectWorkflowBindingRejectsArtifactDownloads(t *testing.T) {
@@ -83,8 +86,8 @@ jobs:
           name: app-bin
           path: dist/app
 `)
-	downloadBlob := testGitBlobSHA1(t, downloadWorkflow)
-	uploadBlob := testGitBlobSHA1(t, uploadOnlyWorkflow)
+	downloadBlob := testGitBlobSHA1(downloadWorkflow)
+	uploadBlob := testGitBlobSHA1(uploadOnlyWorkflow)
 	classification := &bridgeworkflow.WorkflowClassificationReport{
 		Workflows: []bridgeworkflow.WorkflowClassificationWorkflow{
 			{
