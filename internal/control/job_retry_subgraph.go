@@ -97,67 +97,106 @@ func (s *Service) executeRetryJobSubgraph(ctx context.Context, opts MutateOption
 	return idemOutcome[RetrySubgraphResult]{Value: result, Revision: 1, Status: 201}, nil
 }
 
-func (s *Service) collectCancelledDownstreamSubgraph(ctx context.Context, root domain.Job) ([]domain.Job, error) {
-	included := map[string]struct{}{root.ID: {}}
-	visited := map[string]struct{}{root.ID: {}}
-	cache := map[string]*domain.Job{root.ID: &root}
-	frontier := []string{root.ID}
-	collected := []domain.Job{root}
+const (
+	retrySubgraphLineagePageSize      = MaxJobBatchSize
+	maxRetrySubgraphLineagePages      = MaxJobBatchSize * 2
+	maxRetrySubgraphScannedLineageIDs = MaxJobBatchSize * 8
+)
 
-	for head := 0; head < len(frontier); head++ {
-		curID := frontier[head]
-		children, err := s.listAllDependencyLineageJobIDs(ctx, curID)
-		if err != nil {
-			return nil, err
-		}
-		slices.Sort(children)
-		var unseen []string
-		for _, childID := range children {
-			if _, seen := visited[childID]; seen {
-				continue
-			}
-			visited[childID] = struct{}{}
-			unseen = append(unseen, childID)
-		}
-		if len(unseen) == 0 {
-			continue
-		}
-		if err := s.loadJobsIntoCache(ctx, unseen, cache); err != nil {
-			return nil, err
-		}
-		for _, childID := range unseen {
-			child := cache[childID]
-			if child == nil || child.TenantID != root.TenantID || child.State != domain.JobCancelled {
-				continue
-			}
-			if _, dup := included[child.ID]; dup {
-				continue
-			}
-			if len(collected) >= MaxJobBatchSize {
-				return nil, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("retry subgraph exceeds maximum of %d jobs", MaxJobBatchSize), nil)
-			}
-			included[child.ID] = struct{}{}
-			collected = append(collected, *child)
-			frontier = append(frontier, child.ID)
-		}
-	}
-	return collected, nil
+type retrySubgraphCollector struct {
+	svc        *Service
+	root       domain.Job
+	included   map[string]struct{}
+	visited    map[string]struct{}
+	frontier   []string
+	collected  []domain.Job
+	pages      int
+	scannedIDs int
 }
 
-func (s *Service) listAllDependencyLineageJobIDs(ctx context.Context, upstreamJobID string) ([]string, error) {
-	var all []string
+func (s *Service) collectCancelledDownstreamSubgraph(ctx context.Context, root domain.Job) ([]domain.Job, error) {
+	c := &retrySubgraphCollector{
+		svc:       s,
+		root:      root,
+		included:  map[string]struct{}{root.ID: {}},
+		visited:   map[string]struct{}{root.ID: {}},
+		frontier:  []string{root.ID},
+		collected: []domain.Job{root},
+	}
+	for head := 0; head < len(c.frontier); head++ {
+		if err := c.scanNodeLineage(ctx, c.frontier[head]); err != nil {
+			return nil, err
+		}
+	}
+	return c.collected, nil
+}
+
+func (c *retrySubgraphCollector) scanNodeLineage(ctx context.Context, upstreamJobID string) error {
 	cursor := ""
 	for {
-		page, next, err := s.deps.Aux.ListJobDependencyLineage(ctx, upstreamJobID, cursor, 128)
-		if err != nil {
-			return nil, translateError(err)
+		if c.pages >= maxRetrySubgraphLineagePages {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("retry subgraph lineage scan is incomplete: exceeds maximum of %d pages", maxRetrySubgraphLineagePages), nil)
 		}
-		all = append(all, page...)
+		c.pages++
+		page, next, err := c.svc.deps.Aux.ListJobDependencyLineage(ctx, upstreamJobID, cursor, retrySubgraphLineagePageSize)
+		if err != nil {
+			return translateError(err)
+		}
+		c.scannedIDs += len(page)
+		if c.scannedIDs > maxRetrySubgraphScannedLineageIDs || (c.scannedIDs == maxRetrySubgraphScannedLineageIDs && next != "") {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("retry subgraph lineage scan is incomplete: exceeds maximum of %d scanned jobs", maxRetrySubgraphScannedLineageIDs), nil)
+		}
+		if c.pages == maxRetrySubgraphLineagePages && next != "" {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("retry subgraph lineage scan is incomplete: exceeds maximum of %d pages", maxRetrySubgraphLineagePages), nil)
+		}
+		if err := c.processLineagePage(ctx, page); err != nil {
+			return err
+		}
 		if next == "" {
-			return all, nil
+			return nil
 		}
 		cursor = next
 	}
+}
+
+func (c *retrySubgraphCollector) processLineagePage(ctx context.Context, page []string) error {
+	unseen := c.collectUnseenPageIDs(page)
+	if len(unseen) == 0 {
+		return nil
+	}
+	slices.Sort(unseen)
+	pageCache := make(map[string]*domain.Job, len(unseen))
+	if err := c.svc.loadJobsIntoCache(ctx, unseen, pageCache); err != nil {
+		return err
+	}
+	for _, childID := range unseen {
+		child := pageCache[childID]
+		if child == nil || child.TenantID != c.root.TenantID || child.State != domain.JobCancelled {
+			continue
+		}
+		if _, dup := c.included[child.ID]; dup {
+			continue
+		}
+		if len(c.collected) >= MaxJobBatchSize {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("retry subgraph exceeds maximum of %d jobs", MaxJobBatchSize), nil)
+		}
+		c.included[child.ID] = struct{}{}
+		c.collected = append(c.collected, *child)
+		c.frontier = append(c.frontier, child.ID)
+	}
+	return nil
+}
+
+func (c *retrySubgraphCollector) collectUnseenPageIDs(page []string) []string {
+	var unseen []string
+	for _, childID := range page {
+		if _, seen := c.visited[childID]; seen {
+			continue
+		}
+		c.visited[childID] = struct{}{}
+		unseen = append(unseen, childID)
+	}
+	return unseen
 }
 
 func buildRetrySubgraphBatchRequest(root domain.Job, subgraph []domain.Job, override RetryJobOverrides) (JobBatchRequest, []string, error) {
