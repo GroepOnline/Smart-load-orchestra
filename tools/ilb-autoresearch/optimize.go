@@ -4,6 +4,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
@@ -118,11 +120,13 @@ func writeOptimizeHistory(
 		if err != nil {
 			return err
 		}
-		benches, ok := benchByDigest[dig]
-		if !ok {
-			if item.Decision == ilbopt.DecisionRevert {
-				benches = []BenchmarkMetric{}
-			} else {
+		var benches []BenchmarkMetric
+		if item.Decision == ilbopt.DecisionRevert {
+			benches = []BenchmarkMetric{}
+		} else {
+			var ok bool
+			benches, ok = benchByDigest[dig]
+			if !ok {
 				benches, err = deps.runBench(item.Policy, cfg.benchFilter)
 				if err != nil {
 					return err
@@ -171,7 +175,36 @@ func buildOptimizeConfig(cfg optimizeConfig) (ilbopt.Config, error) {
 	return optCfg, nil
 }
 
+func canonicalFilePath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = filepath.Clean(p)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+	if resolvedDir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		return filepath.Join(resolvedDir, filepath.Base(abs))
+	}
+	return abs
+}
+
+func sameFilePath(a, b string) bool {
+	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+		return false
+	}
+	if canonicalFilePath(a) == canonicalFilePath(b) {
+		return true
+	}
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
 func runOptimizeWithDeps(cfg optimizeConfig, stdout, stderr io.Writer, deps runtimeDeps) error {
+	if sameFilePath(cfg.outputPath, cfg.ledgerPath) {
+		return fmt.Errorf("--output and --ledger must not resolve to the same file (%s)", cfg.outputPath)
+	}
 	initial, policySource, err := loadPolicy(cfg.policyPath)
 	if err != nil {
 		return err

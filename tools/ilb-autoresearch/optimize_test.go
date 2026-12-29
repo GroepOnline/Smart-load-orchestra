@@ -296,7 +296,7 @@ func TestRunOptimizeSkipsEarlyRevertedBenchmarksWritesOutputFirstAndUsesEffectiv
 		if len(lines) != 7 {
 			t.Fatalf("got %d ledger lines, want 7", len(lines))
 		}
-		benchmarkedDigests := map[string]struct{}{}
+		verifiedDigests := map[string]struct{}{}
 		unverifiedReverted := 0
 		for i, line := range lines {
 			var rec LedgerRecord
@@ -307,76 +307,144 @@ func TestRunOptimizeSkipsEarlyRevertedBenchmarksWritesOutputFirstAndUsesEffectiv
 				if len(rec.Benchmarks) == 0 {
 					t.Fatalf("line %d (%s) missing benchmarks", i, rec.Optimization.Decision)
 				}
-				benchmarkedDigests[rec.PolicyDigest] = struct{}{}
+				verifiedDigests[rec.PolicyDigest] = struct{}{}
 				continue
 			}
-			if len(rec.Benchmarks) == 0 {
-				unverifiedReverted++
+			if len(rec.Benchmarks) != 0 {
+				t.Fatalf("line %d reverted row unexpectedly included benchmarks: %+v", i, rec.Benchmarks)
+			}
+			if strings.HasPrefix(rec.Optimization.Reason, "verification rejected:") {
+				verifiedDigests[rec.PolicyDigest] = struct{}{}
 			} else {
-				if !strings.HasPrefix(rec.Optimization.Reason, "verification rejected:") {
-					if _, seen := benchmarkedDigests[rec.PolicyDigest]; !seen {
-						t.Fatalf("line %d early-reverted uncached row unexpectedly benchmarked (reason=%q)", i, rec.Optimization.Reason)
-					}
-				}
-				benchmarkedDigests[rec.PolicyDigest] = struct{}{}
+				unverifiedReverted++
 			}
 		}
 		if unverifiedReverted == 0 {
 			t.Fatal("expected at least one unverified reverted row with empty benchmarks")
 		}
-		if benchCalls != len(benchmarkedDigests) {
+		if benchCalls != len(verifiedDigests) {
 			t.Fatalf("got %d runBench calls, want %d (baseline + verified candidates only, skipping %d unverified reverts)",
-				benchCalls, len(benchmarkedDigests), unverifiedReverted)
+				benchCalls, len(verifiedDigests), unverifiedReverted)
 		}
 	})
 
-	t.Run("retains_cached_benchmarks_when_verify_candidate_reverts", func(t *testing.T) {
-		dir := t.TempDir()
-		ledgerPath := filepath.Join(dir, "regressed.jsonl")
-		calls := 0
+	t.Run("reverted_rows_never_receive_cached_benchmarks_regardless_of_order", func(t *testing.T) {
+		basePol := ilbsim.DefaultPolicy()
+		keptPol := ilbsim.DefaultPolicy()
+		keptPol.EWMADecay = 0.25
+		uncachedPol := ilbsim.DefaultPolicy()
+		uncachedPol.EWMADecay = 0.35
+
+		baseDig, err := policyDigest(basePol)
+		if err != nil {
+			t.Fatalf("policyDigest(basePol) failed: %v", err)
+		}
+		keptDig, err := policyDigest(keptPol)
+		if err != nil {
+			t.Fatalf("policyDigest(keptPol) failed: %v", err)
+		}
+		cachedMetric := []BenchmarkMetric{{Name: "Schedule128", Iterations: 500, NsPerOp: 100000, BytesPerOp: 70000, AllocsPerOp: 500}}
+		benchByDigest := map[string][]BenchmarkMetric{
+			baseDig: cachedMetric,
+			keptDig: cachedMetric,
+		}
+
+		benchCalls := 0
 		deps := stubDeps(100000, 70000, 500)
 		deps.runBench = func(_ ilb.PolicyConfig, _ string) ([]BenchmarkMetric, error) {
-			calls++
-			ns := int64(100000)
-			if calls > 1 {
-				ns = 250000 // +150% regression triggers VerifyCandidate revert after caching
-			}
-			return []BenchmarkMetric{{Name: "Schedule128", Iterations: 500, NsPerOp: ns, BytesPerOp: 70000, AllocsPerOp: 500}}, nil
+			benchCalls++
+			return cachedMetric, nil
 		}
 
-		var stdout, stderr bytes.Buffer
-		cfg, err := parseOptimizeFlags([]string{
-			"--iterations", "6",
-			"--seed", "1",
-			"--ledger", ledgerPath,
-		}, &stderr)
-		if err != nil {
-			t.Fatalf("parseOptimizeFlags failed: %v", err)
-		}
-		if err := runOptimizeWithDeps(cfg, &stdout, &stderr, deps); err != nil {
-			t.Fatalf("runOptimizeWithDeps failed: %v", err)
+		history := []ilbopt.IterationResult{
+			{Iteration: 0, Policy: basePol, Decision: ilbopt.DecisionBaseline, Reason: "baseline"},
+			{Iteration: 1, Policy: keptPol, Decision: ilbopt.DecisionKeep, Reason: "improved"},
+			{Iteration: 2, Policy: basePol, Decision: ilbopt.DecisionRevert, Reason: "reverted cached baseline digest"},
+			{Iteration: 3, Policy: keptPol, Decision: ilbopt.DecisionRevert, Reason: "verification rejected: regressed"},
+			{Iteration: 4, Policy: uncachedPol, Decision: ilbopt.DecisionRevert, Reason: "reverted uncached digest"},
 		}
 
-		raw, err := os.ReadFile(ledgerPath)
-		if err != nil {
-			t.Fatalf("read ledger failed: %v", err)
+		var stdout bytes.Buffer
+		if err := writeOptimizeHistory(optimizeConfig{}, ilbopt.DefaultObjectiveConfig(), &stdout, "deadbeef", "default", deps, history, benchByDigest); err != nil {
+			t.Fatalf("writeOptimizeHistory failed: %v", err)
 		}
-		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-		verifiedReverts := 0
+		if benchCalls != 0 {
+			t.Fatalf("got %d runBench calls, want 0", benchCalls)
+		}
+		if strings.Contains(stdout.String(), `"benchmarks":null`) {
+			t.Fatalf("ledger must not contain null benchmarks:\n%s", stdout.String())
+		}
+
+		lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+		if len(lines) != len(history) {
+			t.Fatalf("got %d ledger lines, want %d", len(lines), len(history))
+		}
 		for i, line := range lines {
 			var rec LedgerRecord
 			if err := json.Unmarshal([]byte(line), &rec); err != nil {
 				t.Fatalf("line %d invalid JSON: %v", i, err)
 			}
-			if rec.Optimization.Decision == ilbopt.DecisionRevert && strings.HasPrefix(rec.Optimization.Reason, "verification rejected:") {
-				verifiedReverts++
-				if len(rec.Benchmarks) == 0 || rec.Benchmarks[0].NsPerOp != 250000 {
-					t.Fatalf("line %d verification-reverted row should retain cached benchmarks, got %+v", i, rec.Benchmarks)
+			if rec.Optimization.Decision == ilbopt.DecisionRevert {
+				if len(rec.Benchmarks) != 0 {
+					t.Fatalf("line %d reverted row must have empty benchmarks even when digest is cached, got %+v", i, rec.Benchmarks)
 				}
+				continue
+			}
+			if len(rec.Benchmarks) == 0 {
+				t.Fatalf("line %d (%s) missing benchmarks", i, rec.Optimization.Decision)
 			}
 		}
-		if verifiedReverts == 0 {
-			t.Fatal("expected at least one verification-reverted row")
+	})
+
+	t.Run("rejects_matching_output_and_ledger_paths", func(t *testing.T) {
+		dir := t.TempDir()
+		realDir := filepath.Join(dir, "real")
+		if err := os.Mkdir(realDir, 0o755); err != nil {
+			t.Fatalf("mkdir failed: %v", err)
+		}
+		linkDir := filepath.Join(dir, "link")
+		if err := os.Symlink(realDir, linkDir); err != nil {
+			t.Fatalf("symlink failed: %v", err)
+		}
+		target := filepath.Join(realDir, "same.json")
+
+		cases := []struct {
+			name   string
+			output string
+			ledger string
+		}{
+			{name: "exact", output: target, ledger: target},
+			{name: "unclean", output: target, ledger: filepath.Join(realDir, "sub", "..", "same.json")},
+			{name: "symlink_dir", output: target, ledger: filepath.Join(linkDir, "same.json")},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				benchCalls := 0
+				deps := stubDeps(100000, 70000, 500)
+				deps.runBench = func(_ ilb.PolicyConfig, _ string) ([]BenchmarkMetric, error) {
+					benchCalls++
+					return nil, nil
+				}
+				var stdout, stderr bytes.Buffer
+				cfg, err := parseOptimizeFlags([]string{
+					"--iterations", "1",
+					"--output", tc.output,
+					"--ledger", tc.ledger,
+				}, &stderr)
+				if err != nil {
+					t.Fatalf("parseOptimizeFlags failed: %v", err)
+				}
+				err = runOptimizeWithDeps(cfg, &stdout, &stderr, deps)
+				if err == nil || !strings.Contains(err.Error(), "--output") || !strings.Contains(err.Error(), "--ledger") {
+					t.Fatalf("expected same-path error mentioning --output and --ledger, got %v", err)
+				}
+				if benchCalls != 0 {
+					t.Fatalf("expected fail-fast before benchmarking, got %d runBench calls", benchCalls)
+				}
+				if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
+					t.Fatalf("expected no file to be written at %s, stat err=%v", target, statErr)
+				}
+			})
 		}
 	})
 
