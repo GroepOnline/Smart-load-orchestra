@@ -5,22 +5,67 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "85ca0c137ceae3fb6fb28d4c1f1f6fab69054eaf",
-  "base_tree_sha": "c7d2d98a5c4304b14f87c1a98faf992680b936ce",
-  "diff_digest_sha256": "2682ebc63578567e642554fd81fa3e47fb8ecd98c4758f09ae5caf2c6536a69a",
+  "base_sha": "f7bca9818b113c83e07a1899f52273bcfb8cb09f",
+  "base_tree_sha": "fd8e81c2477e9d6ebe42d8866041ee8349e29137",
+  "diff_digest_sha256": "6eab0bb86219010c67ba1eaf197ec93b872a5aedaeaacb6c725234fac54578e7",
   "checks": [
-    "go-build",
-    "go-vet",
-    "golangci-lint",
-    "revive",
-    "telemetryapi-race-20x",
-    "tests"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/telemetryapi/event_hub_test.go",
+      "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "fc461112a5d2a3b816f1fd1ae5ac6d10e35499e79b9c7ef848cdf3c47988451d"
+      "sha256": "b526a035ed709c28360fa3bc9798dbddfd8c99e36642a4bb4af4e6d086709221"
+    },
+    {
+      "path": "cmd/chef-server/telemetry_plane.go",
+      "status": "M",
+      "sha256": "e598480894a3517d1e73492a73cee9f1dd2ba08d2c78365e4bec4b9390f5f4eb"
+    },
+    {
+      "path": "cmd/chef-server/telemetry_plane_test.go",
+      "status": "M",
+      "sha256": "2a16972fc7efbecf49da0347a4e9358f14d4f91ca3c09908604524693e92a10e"
+    },
+    {
+      "path": "configs/control-plane.json",
+      "status": "M",
+      "sha256": "1d9ce5a5223e9e7536ecc90107aa48564114f81565e13c3cc0ae63191421e87e"
+    },
+    {
+      "path": "internal/relay/fanout.go",
+      "status": "M",
+      "sha256": "9f15534fdd30c64479e575acf617e0055733487f1e4613dfcfbf48b6996f3a39"
+    },
+    {
+      "path": "internal/relay/fanout_match_test.go",
+      "status": "A",
+      "sha256": "8581850774aa30fbb761a32b14037aff790eb2a90cba8c502d759c9e21758dd0"
+    },
+    {
+      "path": "internal/webhook/dlq.go",
+      "status": "M",
+      "sha256": "0ec04ecad47e89330e35c926cb99d9222f8a94699286c9caaa7b348d7b3b00b7"
+    },
+    {
+      "path": "internal/webhook/dlq_detached_test.go",
+      "status": "A",
+      "sha256": "2fb9aebaf51d11ed79c07f299de38397060f362b82e77d4631d58dac34609a46"
+    },
+    {
+      "path": "internal/webhook/ingest.go",
+      "status": "M",
+      "sha256": "f8da9a1c4b5835e13691ffc80d00a5f3fcfc132c0f236dc184a2e7b4b6900112"
+    },
+    {
+      "path": "internal/webhook/ingest_test.go",
+      "status": "M",
+      "sha256": "8603f93f38acafcd48afe96747b18998c9abd82aefadbc63f8119e54dd23b161"
+    },
+    {
+      "path": "internal/webhook/subscription_dispatcher.go",
+      "status": "M",
+      "sha256": "5b9e73c3d547afafd45d07b583027c4b67af26c372b0e1d1d9bb5feca978f0db"
     }
   ],
   "proof_artifacts": [

@@ -70,6 +70,11 @@ func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.Slo
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
 	}
+	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
+	if err != nil {
+		_ = authResolver.Close()
+		return telemetryPlaneRuntime{}, err
+	}
 	artifactPresigner, err := buildTelemetryArtifactPresigner(cfg)
 	if err != nil {
 		_ = authResolver.Close()
@@ -100,7 +105,7 @@ func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.Slo
 		_ = authResolver.Close()
 		return telemetryPlaneRuntime{}, err
 	}
-	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, entities, dispatcher, authResolver)
+	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, outbox, authResolver)
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
 	}
@@ -153,6 +158,7 @@ func buildTelemetryWebhookDispatcher(
 		writePin,
 		time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond,
 		webhook.WithDestinationLookup(destLookup),
+		webhook.WithRetryPolicy(webhookRetryPolicy(cfg)),
 	)
 	if err != nil {
 		_ = authResolver.Close()
@@ -161,9 +167,9 @@ func buildTelemetryWebhookDispatcher(
 	return dispatcher, authResolver, nil
 }
 
-func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher, authResolver io.Closer) (http.Handler, io.Closer, error) {
+func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, outbox domain.EventOutbox, authResolver io.Closer) (http.Handler, io.Closer, error) {
 	var handlerOpts []telemetryapi.HandlerOption
-	ingestHandler, err := buildSpoorEventIngest(cfg, entities, dispatcher)
+	ingestHandler, err := buildSpoorEventIngest(cfg, outbox)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err
@@ -188,7 +194,7 @@ func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Aut
 	return handler, multiCloser{hubCloser, authResolver}, nil
 }
 
-func buildSpoorEventIngest(cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher) (http.Handler, error) {
+func buildSpoorEventIngest(cfg controlPlaneFile, outbox domain.EventOutbox) (http.Handler, error) {
 	secrets, err := readIngestSecretsFromEnv()
 	if err != nil || len(secrets) == 0 {
 		return nil, err
@@ -197,17 +203,11 @@ func buildSpoorEventIngest(cfg controlPlaneFile, entities *redisstore.EntityStor
 	if err != nil {
 		return nil, fmt.Errorf("telemetry plane: invalid ingest signing secret: %w", err)
 	}
-	subs, err := webhook.NewEntitySubscriptionSource(entities, cfg.MaxPageLimit)
-	if err != nil {
-		return nil, err
-	}
 	return webhook.NewIngestHandler(webhook.IngestConfig{
-		Deliverer:               dispatcher,
-		Subscriptions:           subs,
-		Verifier:                verifier,
-		MaxBodyBytes:            cfg.WAF.MaxBodyBytes,
-		MaxDeliveryAttempts:     cfg.jobCancellationMaxAttempts(),
-		MaxConcurrentDeliveries: max(cfg.DefaultPageLimit, 1),
+		Outbox:          outbox,
+		EventShardCount: cfg.EventShardCount,
+		Verifier:        verifier,
+		MaxBodyBytes:    cfg.WAF.MaxBodyBytes,
 	})
 }
 
@@ -277,6 +277,27 @@ func (cfg controlPlaneFile) jobCancellationMaxAttempts() int {
 		return defaultJobCancellationMaxAttempts
 	}
 	return *cfg.JobCancellationMaxAttempts
+}
+
+func webhookRetryPolicy(cfg controlPlaneFile) webhook.RetryPolicy {
+	return webhook.RetryPolicy{
+		InitialBackoff: time.Duration(cfg.WebhookRetryInitialBackoffMS) * time.Millisecond,
+		MaxBackoff:     time.Duration(cfg.WebhookRetryMaxBackoffMS) * time.Millisecond,
+		MaxRetryAfter:  time.Duration(cfg.WebhookRetryMaxRetryAfterMS) * time.Millisecond,
+	}
+}
+
+func validateControlPlaneWebhookRetry(cfg controlPlaneFile) error {
+	if cfg.WebhookDeliveryTimeoutMS < 1 {
+		return fmt.Errorf("control plane config webhook_delivery_timeout_ms must be positive")
+	}
+	if cfg.WebhookMaxDeliveryAttempts < 1 {
+		return fmt.Errorf("control plane config webhook_max_delivery_attempts must be positive")
+	}
+	if err := webhookRetryPolicy(cfg).Validate(); err != nil {
+		return fmt.Errorf("control plane config webhook retry policy: %w", err)
+	}
+	return nil
 }
 
 func validateControlPlaneCancellation(cfg controlPlaneFile) error {

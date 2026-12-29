@@ -3,21 +3,62 @@ package relay
 import (
 	"context"
 	"log/slog"
-	"slices"
+	"strings"
 	"sync"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
-func matchingDestinations(destinations []domain.WebhookDestination, eventType string) []domain.WebhookDestination {
+func matchingDestinations(destinations []domain.WebhookDestination, ev domain.Event) []domain.WebhookDestination {
+	canonicalType := strings.TrimSpace(ev.Type)
+	source, rawType := eventMatchMetadata(canonicalType, ev.Data)
+	wildcardSource := ""
+	if source != "" {
+		wildcardSource = source + ".*"
+	}
 	var matching []domain.WebhookDestination
 	for _, dest := range destinations {
-		if slices.Contains(dest.EventTypes, eventType) {
+		if destinationMatchesEvent(dest.EventTypes, rawType, canonicalType, wildcardSource) {
 			matching = append(matching, dest)
 		}
 	}
 	return matching
+}
+
+func eventMatchMetadata(canonicalType string, data map[string]any) (source, rawType string) {
+	if data != nil {
+		if v, ok := data["source"].(string); ok {
+			source = strings.TrimSpace(v)
+		}
+		if v, ok := data["type"].(string); ok {
+			rawType = strings.TrimSpace(v)
+		}
+	}
+	if source == "" {
+		if prefix, _, ok := strings.Cut(canonicalType, "."); ok {
+			source = strings.TrimSpace(prefix)
+		}
+	}
+	return source, rawType
+}
+
+func destinationMatchesEvent(patterns []string, rawType, canonicalType, wildcardSource string) bool {
+	for _, pattern := range patterns {
+		if pattern == "*" {
+			return true
+		}
+		if canonicalType != "" && pattern == canonicalType {
+			return true
+		}
+		if rawType != "" && pattern == rawType {
+			return true
+		}
+		if wildcardSource != "" && pattern == wildcardSource {
+			return true
+		}
+	}
+	return false
 }
 
 // deliveryScheduler atomically bounds both global and per-destination
@@ -113,7 +154,7 @@ func (s *deliveryScheduler) release(destID string) {
 }
 
 func (w *Worker) deliverFanOut(ctx context.Context, ev domain.Event, rawPayload string, destinations []domain.WebhookDestination) error {
-	matching := matchingDestinations(destinations, ev.Type)
+	matching := matchingDestinations(destinations, ev)
 	if len(matching) == 0 {
 		return nil
 	}
