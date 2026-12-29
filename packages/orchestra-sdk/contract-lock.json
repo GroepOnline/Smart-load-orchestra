@@ -4,14 +4,14 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "94b666a2c4906058b57acb65513a14a62f924ffd1c6ad7cff666f65305703e40",
-      "operations": 115
+      "sha256": "3a1625266dd222e7efeec53e997cf8399483108b066bedcc1a4c21dbfe2ee7be",
+      "operations": 117
     },
     {
       "name": "node-v1.yaml",
       "version": "1.0.0",
-      "sha256": "822ba5e6ac96011638c7677b21b3fc4d40e0a0a5d540cb40aab6d0f5c78366d3",
-      "operations": 12
+      "sha256": "4145a7dc6e88e2e88acc3d8f412f8338e1da49c80a99cc369d0b5184bb4a24e2",
+      "operations": 13
     },
     {
       "name": "telemetry-v1.yaml",
@@ -20,7 +20,7 @@
       "operations": 16
     }
   ],
-  "uniqueDocumentedOperations": 143,
+  "uniqueDocumentedOperations": 146,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -115,6 +115,11 @@
     {
       "operationId": "CreateJob",
       "route": "POST /v1/control/jobs",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "CreateJobBatch",
+      "route": "POST /v1/control/jobs/batch",
       "contract": "control-v1.yaml"
     },
     {
@@ -563,6 +568,11 @@
       "contract": "node-v1.yaml"
     },
     {
+      "operationId": "PresignUpstreamArtifacts",
+      "route": "POST /v1/node/attempts/{attId}/artifacts/upstream",
+      "contract": "node-v1.yaml"
+    },
+    {
       "operationId": "PutApproval",
       "route": "PUT /v1/control/approvals/{id}",
       "contract": "control-v1.yaml"
@@ -705,6 +715,11 @@
     {
       "operationId": "RetryJob",
       "route": "POST /v1/control/jobs/{id}/retry",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "RetryJobSubgraph",
+      "route": "POST /v1/control/jobs/{id}/retry-subgraph",
       "contract": "control-v1.yaml"
     },
     {

@@ -230,11 +230,11 @@ func (d *portableWorkflowDerivation) addArtifactStep(step *portableWorkflowArtif
 	return nil
 }
 
-// resolveNamedWorkflowArtifactInputs maps workflow download-artifact steps
+// ResolveNamedWorkflowArtifactInputs maps workflow download-artifact steps
 // against upstream upload-artifact declarations by artifact name, ensuring a
 // named download selects only the named artifact's paths and fails closed if
 // the named artifact is not produced upstream.
-func resolveNamedWorkflowArtifactInputs(downloads []PortableWorkflowArtifactDownload, upstreamUploads []PortableWorkflowArtifactUpload) ([]domain.ArtifactInput, error) {
+func ResolveNamedWorkflowArtifactInputs(downloads []PortableWorkflowArtifactDownload, upstreamUploads []PortableWorkflowArtifactUpload) ([]domain.ArtifactInput, error) {
 	byName := make(map[string][]string, len(upstreamUploads))
 	for _, up := range upstreamUploads {
 		byName[up.Name] = append(byName[up.Name], up.Paths...)

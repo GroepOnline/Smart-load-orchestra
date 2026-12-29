@@ -651,6 +651,18 @@ type Accepted struct {
 	State string `json:"state"`
 }
 
+// ArtifactInput Declares one upstream artifact path or glob to stage into the workspace before job launch.
+type ArtifactInput struct {
+	// Dest Optional workspace-relative destination path or directory.
+	Dest *string `json:"dest,omitempty"`
+
+	// Path Upstream relative artifact path or glob pattern.
+	Path string `json:"path"`
+
+	// Required Whether missing matching upstream artifacts fail the attempt per artifact_failure_policy.
+	Required *bool `json:"required,omitempty"`
+}
+
 // Attempt Single execution attempt of a job on an assigned runner system.
 type Attempt struct {
 	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this claim or renewal response was assembled. It is asynchronous propagation evidence, not proof that runner work has already stopped.
@@ -701,9 +713,18 @@ type AttemptJob struct {
 	CachePolicy *string `json:"cache_policy,omitempty"`
 
 	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this read-only job response was assembled.
-	CancelRequested *bool                 `json:"cancel_requested,omitempty"`
-	HandoffMode     AttemptJobHandoffMode `json:"handoff_mode"`
-	Impact          struct {
+	CancelRequested *bool `json:"cancel_requested,omitempty"`
+
+	// DependsOn Optional direct upstream job dependencies and declared artifact inputs for this job.
+	DependsOn *[]struct {
+		AllowFailure *bool `json:"allow_failure,omitempty"`
+
+		// ArtifactInputs Optional upstream artifact inputs to stage into the workspace before launching the workload.
+		ArtifactInputs *[]ArtifactInput `json:"artifact_inputs,omitempty"`
+		JobId          string           `json:"job_id"`
+	} `json:"depends_on,omitempty"`
+	HandoffMode AttemptJobHandoffMode `json:"handoff_mode"`
+	Impact      struct {
 		// ArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 		ArtifactFailurePolicy *AttemptJobImpactArtifactFailurePolicy `json:"artifact_failure_policy,omitempty"`
 
@@ -928,6 +949,12 @@ type Presign struct {
 type PresignRequest struct {
 	ArtifactPath string               `json:"artifact_path"`
 	Method       PresignRequestMethod `json:"method"`
+
+	// Sha256 Optional lowercase hex SHA-256 digest of the artifact being uploaded (stored in the attempt artifact index for downstream verification).
+	Sha256 *string `json:"sha256,omitempty"`
+
+	// SizeBytes Optional byte size of the artifact being uploaded.
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
 }
 
 // PresignRequestMethod defines model for PresignRequest.Method.
@@ -976,6 +1003,31 @@ type Ticket struct {
 	Ticket    string    `json:"ticket"`
 }
 
+// UpstreamArtifactDownload One matched upstream artifact with a short-lived read-only presigned GET URL and optional stored SHA-256 digest.
+type UpstreamArtifactDownload struct {
+	ArtifactPath      string    `json:"artifact_path"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	Sha256            *string   `json:"sha256,omitempty"`
+	SizeBytes         *int64    `json:"size_bytes,omitempty"`
+	UpstreamAttemptId string    `json:"upstream_attempt_id"`
+	UpstreamJobId     string    `json:"upstream_job_id"`
+	Url               string    `json:"url"`
+}
+
+// UpstreamArtifactDownloadsResponse List of presigned read-only upstream artifacts matching the request.
+type UpstreamArtifactDownloadsResponse struct {
+	Items []UpstreamArtifactDownload `json:"items"`
+}
+
+// UpstreamArtifactRequest Requests lease-fenced read-only download URLs for artifacts produced by a direct upstream dependency job.
+type UpstreamArtifactRequest struct {
+	// ArtifactPath Relative upstream artifact path or glob pattern.
+	ArtifactPath string `json:"artifact_path"`
+
+	// UpstreamJobId Direct upstream job identifier declared in the claimed job's depends_on.
+	UpstreamJobId string `json:"upstream_job_id"`
+}
+
 // BadRequest RFC 9457 Problem Details error payload.
 type BadRequest = Problem
 
@@ -1000,6 +1052,15 @@ type Unprocessable = Problem
 // PresignArtifactParams defines parameters for PresignArtifact.
 type PresignArtifactParams struct {
 	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
+// PresignUpstreamArtifactsParams defines parameters for PresignUpstreamArtifacts.
+type PresignUpstreamArtifactsParams struct {
+	// IdempotencyKey Replay-safe request key.
 	IdempotencyKey string `json:"Idempotency-Key"`
 
 	// XFenceToken Must equal the current attempt fence.
@@ -1073,6 +1134,9 @@ type IssueNodeTicketParams struct {
 
 // PresignArtifactJSONRequestBody defines body for PresignArtifact for application/json ContentType.
 type PresignArtifactJSONRequestBody = PresignRequest
+
+// PresignUpstreamArtifactsJSONRequestBody defines body for PresignUpstreamArtifacts for application/json ContentType.
+type PresignUpstreamArtifactsJSONRequestBody = UpstreamArtifactRequest
 
 // CompleteAttemptJSONRequestBody defines body for CompleteAttempt for application/json ContentType.
 type CompleteAttemptJSONRequestBody = Completion
@@ -1180,6 +1244,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/presign (the `PresignArtifact` operationId).
 	PresignArtifact(ctx context.Context, attId string, params *PresignArtifactParams, body PresignArtifactJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PresignUpstreamArtifactsWithBody Presign Upstream Artifacts
+	//
+	// Returns lease-fenced read-only presigned GET URLs and stored SHA-256 digests for artifacts uploaded by a direct upstream dependency job's latest attempt within the same tenant.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
+	PresignUpstreamArtifactsWithBody(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PresignUpstreamArtifacts Presign Upstream Artifacts
+	//
+	// Returns lease-fenced read-only presigned GET URLs and stored SHA-256 digests for artifacts uploaded by a direct upstream dependency job's latest attempt within the same tenant.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
+	PresignUpstreamArtifacts(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, body PresignUpstreamArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CompleteAttemptWithBody Complete Attempt
 	//
@@ -1342,6 +1424,44 @@ func (c *Client) PresignArtifactWithBody(ctx context.Context, attId string, para
 // Corresponds with POST /v1/node/attempts/{attId}/artifacts/presign (the `PresignArtifact` operationId).
 func (c *Client) PresignArtifact(ctx context.Context, attId string, params *PresignArtifactParams, body PresignArtifactJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPresignArtifactRequest(c.Server, attId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PresignUpstreamArtifactsWithBody Presign Upstream Artifacts
+//
+// Returns lease-fenced read-only presigned GET URLs and stored SHA-256 digests for artifacts uploaded by a direct upstream dependency job's latest attempt within the same tenant.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
+func (c *Client) PresignUpstreamArtifactsWithBody(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPresignUpstreamArtifactsRequestWithBody(c.Server, attId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PresignUpstreamArtifacts Presign Upstream Artifacts
+//
+// Returns lease-fenced read-only presigned GET URLs and stored SHA-256 digests for artifacts uploaded by a direct upstream dependency job's latest attempt within the same tenant.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
+func (c *Client) PresignUpstreamArtifacts(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, body PresignUpstreamArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPresignUpstreamArtifactsRequest(c.Server, attId, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1672,6 +1792,75 @@ func NewPresignArtifactRequestWithBody(server string, attId string, params *Pres
 	}
 
 	operationPath := "/v1/node/attempts/" + pathParam0 + "/artifacts/presign"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-Fence-Token", params.XFenceToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: "int64"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Fence-Token", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewPresignUpstreamArtifactsRequest calls the generic PresignUpstreamArtifacts builder with application/json body
+func NewPresignUpstreamArtifactsRequest(server string, attId string, params *PresignUpstreamArtifactsParams, body PresignUpstreamArtifactsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPresignUpstreamArtifactsRequestWithBody(server, attId, params, "application/json", bodyReader)
+}
+
+// NewPresignUpstreamArtifactsRequestWithBody constructs an http.Request for the PresignUpstreamArtifacts method, with any body, and a specified content type
+func NewPresignUpstreamArtifactsRequestWithBody(server string, attId string, params *PresignUpstreamArtifactsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "attId", attId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/node/attempts/" + pathParam0 + "/artifacts/upstream"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2347,6 +2536,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/presign (the `PresignArtifact` operationId).
 	PresignArtifactWithResponse(ctx context.Context, attId string, params *PresignArtifactParams, body PresignArtifactJSONRequestBody, reqEditors ...RequestEditorFn) (*PresignArtifactResponse, error)
 
+	// PresignUpstreamArtifactsWithBodyWithResponse Presign Upstream Artifacts
+	//
+	// Returns lease-fenced read-only presigned GET URLs and stored SHA-256 digests for artifacts uploaded by a direct upstream dependency job's latest attempt within the same tenant.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
+	PresignUpstreamArtifactsWithBodyWithResponse(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PresignUpstreamArtifactsResponse, error)
+
+	// PresignUpstreamArtifactsWithResponse Presign Upstream Artifacts
+	//
+	// Returns lease-fenced read-only presigned GET URLs and stored SHA-256 digests for artifacts uploaded by a direct upstream dependency job's latest attempt within the same tenant.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
+	PresignUpstreamArtifactsWithResponse(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, body PresignUpstreamArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*PresignUpstreamArtifactsResponse, error)
+
 	// CompleteAttemptWithBodyWithResponse Complete Attempt
 	//
 	// Complete Attempt.
@@ -2576,6 +2783,96 @@ func (r PresignArtifactResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PresignArtifactResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PresignUpstreamArtifactsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UpstreamArtifactDownloadsResponse
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
+	ApplicationproblemJSON422 *Unprocessable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PresignUpstreamArtifactsResponse) GetJSON200() *UpstreamArtifactDownloadsResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r PresignUpstreamArtifactsResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r PresignUpstreamArtifactsResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r PresignUpstreamArtifactsResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r PresignUpstreamArtifactsResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r PresignUpstreamArtifactsResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
+func (r PresignUpstreamArtifactsResponse) GetApplicationproblemJSON422() *Unprocessable {
+	return r.ApplicationproblemJSON422
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PresignUpstreamArtifactsResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PresignUpstreamArtifactsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PresignUpstreamArtifactsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PresignUpstreamArtifactsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PresignUpstreamArtifactsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -3567,6 +3864,36 @@ func (c *ClientWithResponses) PresignArtifactWithResponse(ctx context.Context, a
 	return ParsePresignArtifactResponse(rsp)
 }
 
+// PresignUpstreamArtifactsWithBodyWithResponse Presign Upstream Artifacts
+//
+// Returns lease-fenced read-only presigned GET URLs and stored SHA-256 digests for artifacts uploaded by a direct upstream dependency job's latest attempt within the same tenant.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
+func (c *ClientWithResponses) PresignUpstreamArtifactsWithBodyWithResponse(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PresignUpstreamArtifactsResponse, error) {
+	rsp, err := c.PresignUpstreamArtifactsWithBody(ctx, attId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePresignUpstreamArtifactsResponse(rsp)
+}
+
+// PresignUpstreamArtifactsWithResponse Presign Upstream Artifacts
+//
+// Returns lease-fenced read-only presigned GET URLs and stored SHA-256 digests for artifacts uploaded by a direct upstream dependency job's latest attempt within the same tenant.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
+func (c *ClientWithResponses) PresignUpstreamArtifactsWithResponse(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, body PresignUpstreamArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*PresignUpstreamArtifactsResponse, error) {
+	rsp, err := c.PresignUpstreamArtifacts(ctx, attId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePresignUpstreamArtifactsResponse(rsp)
+}
+
 // CompleteAttemptWithBodyWithResponse Complete Attempt
 //
 // Complete Attempt.
@@ -3823,6 +4150,81 @@ func ParsePresignArtifactResponse(rsp *http.Response) (*PresignArtifactResponse,
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Presign
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Unprocessable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePresignUpstreamArtifactsResponse parses an HTTP response from a PresignUpstreamArtifactsWithResponse call
+func ParsePresignUpstreamArtifactsResponse(rsp *http.Response) (*PresignUpstreamArtifactsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PresignUpstreamArtifactsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UpstreamArtifactDownloadsResponse
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

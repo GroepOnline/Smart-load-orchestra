@@ -31,9 +31,9 @@ jobs:
           pattern: "*.bin"
 `)
 	blobSHA := gitBlobSHA1(workflowYAML)
-	binding, err := derivePortableWorkflowExecutionBinding(workflowYAML, blobSHA, "build", "go build -o dist/app ./...")
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(workflowYAML, blobSHA, "build", "go build -o dist/app ./...", nil, nil)
 	if err != nil {
-		t.Fatalf("derivePortableWorkflowExecutionBinding: %v", err)
+		t.Fatalf("derivePortableWorkflowExecutionBindingWithSecondaryResolver: %v", err)
 	}
 	if binding.MappedArtifactStepCount != 2 {
 		t.Fatalf("MappedArtifactStepCount=%d, want 2", binding.MappedArtifactStepCount)
@@ -69,24 +69,24 @@ jobs:
           path: in/app
       - run: ./in/app/test.sh
 `)
-	namedBinding, err := derivePortableWorkflowExecutionBinding(namedOnlyYAML, gitBlobSHA1(namedOnlyYAML), "consume", "./in/app/test.sh")
+	namedBinding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(namedOnlyYAML, gitBlobSHA1(namedOnlyYAML), "consume", "./in/app/test.sh", nil, nil)
 	if err != nil {
-		t.Fatalf("derivePortableWorkflowExecutionBinding(namedOnly): %v", err)
+		t.Fatalf("derivePortableWorkflowExecutionBindingWithSecondaryResolver(namedOnly): %v", err)
 	}
 	if len(namedBinding.ArtifactDownloads) != 1 || namedBinding.ArtifactDownloads[0].Name != "app-bin" || namedBinding.ArtifactDownloads[0].Input.Path != "" {
 		t.Fatalf("named-only download should preserve name without widening to **: %+v", namedBinding.ArtifactDownloads)
 	}
-	resolved, err := resolveNamedWorkflowArtifactInputs(namedBinding.ArtifactDownloads, []PortableWorkflowArtifactUpload{
+	resolved, err := ResolveNamedWorkflowArtifactInputs(namedBinding.ArtifactDownloads, []PortableWorkflowArtifactUpload{
 		{Name: "app-bin", Paths: []string{"dist/app"}},
 		{Name: "other-bundle", Paths: []string{"dist/other"}},
 	})
 	if err != nil || len(resolved) != 1 || resolved[0].Path != "dist/app" || resolved[0].Dest != "in/app" {
-		t.Fatalf("resolveNamedWorkflowArtifactInputs = (%+v, %v), want [dist/app -> in/app]", resolved, err)
+		t.Fatalf("ResolveNamedWorkflowArtifactInputs = (%+v, %v), want [dist/app -> in/app]", resolved, err)
 	}
-	if _, err := resolveNamedWorkflowArtifactInputs(namedBinding.ArtifactDownloads, []PortableWorkflowArtifactUpload{
+	if _, err := ResolveNamedWorkflowArtifactInputs(namedBinding.ArtifactDownloads, []PortableWorkflowArtifactUpload{
 		{Name: "other-bundle", Paths: []string{"dist/other"}},
 	}); err == nil {
-		t.Fatal("expected resolveNamedWorkflowArtifactInputs to fail closed when named upload is missing")
+		t.Fatal("expected ResolveNamedWorkflowArtifactInputs to fail closed when named upload is missing")
 	}
 
 	// Named download with pattern must filter the named upload's paths rather than
@@ -108,32 +108,32 @@ jobs:
           pattern: "dist/*.bin"
       - run: ./in/app/test.sh
 `)
-	namedPatternBinding, err := derivePortableWorkflowExecutionBinding(namedPatternYAML, gitBlobSHA1(namedPatternYAML), "consume", "./in/app/test.sh")
+	namedPatternBinding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(namedPatternYAML, gitBlobSHA1(namedPatternYAML), "consume", "./in/app/test.sh", nil, nil)
 	if err != nil {
-		t.Fatalf("derivePortableWorkflowExecutionBinding(namedPattern): %v", err)
+		t.Fatalf("derivePortableWorkflowExecutionBindingWithSecondaryResolver(namedPattern): %v", err)
 	}
-	filtered, err := resolveNamedWorkflowArtifactInputs(namedPatternBinding.ArtifactDownloads, []PortableWorkflowArtifactUpload{
+	filtered, err := ResolveNamedWorkflowArtifactInputs(namedPatternBinding.ArtifactDownloads, []PortableWorkflowArtifactUpload{
 		{Name: "app-bin", Paths: []string{"dist/app.bin", "dist/debug.sym", "docs/readme.md"}},
 		{Name: "other-bundle", Paths: []string{"dist/other.bin"}},
 	})
 	if err != nil || len(filtered) != 1 || filtered[0].Path != "dist/app.bin" || filtered[0].Dest != "in/app" {
-		t.Fatalf("resolveNamedWorkflowArtifactInputs(named+pattern) = (%+v, %v), want [dist/app.bin -> in/app]", filtered, err)
+		t.Fatalf("ResolveNamedWorkflowArtifactInputs(named+pattern) = (%+v, %v), want [dist/app.bin -> in/app]", filtered, err)
 	}
-	narrowed, err := resolveNamedWorkflowArtifactInputs(namedPatternBinding.ArtifactDownloads, []PortableWorkflowArtifactUpload{
+	narrowed, err := ResolveNamedWorkflowArtifactInputs(namedPatternBinding.ArtifactDownloads, []PortableWorkflowArtifactUpload{
 		{Name: "app-bin", Paths: []string{"dist/**"}},
 	})
 	if err != nil || len(narrowed) != 1 || narrowed[0].Path != "dist/*.bin" || narrowed[0].Dest != "in/app" {
-		t.Fatalf("resolveNamedWorkflowArtifactInputs(named+narrow glob) = (%+v, %v), want [dist/*.bin -> in/app]", narrowed, err)
+		t.Fatalf("ResolveNamedWorkflowArtifactInputs(named+narrow glob) = (%+v, %v), want [dist/*.bin -> in/app]", narrowed, err)
 	}
-	if _, err := resolveNamedWorkflowArtifactInputs(namedPatternBinding.ArtifactDownloads, []PortableWorkflowArtifactUpload{
+	if _, err := ResolveNamedWorkflowArtifactInputs(namedPatternBinding.ArtifactDownloads, []PortableWorkflowArtifactUpload{
 		{Name: "app-bin", Paths: []string{"docs/readme.md"}},
 	}); err == nil {
-		t.Fatal("expected resolveNamedWorkflowArtifactInputs to fail closed when pattern matches no path in named upload")
+		t.Fatal("expected ResolveNamedWorkflowArtifactInputs to fail closed when pattern matches no path in named upload")
 	}
 
 	// Named download without pattern must deduplicate repeated paths across
 	// multiple upstream uploads sharing the same artifact name.
-	deduped, err := resolveNamedWorkflowArtifactInputs([]PortableWorkflowArtifactDownload{{
+	deduped, err := ResolveNamedWorkflowArtifactInputs([]PortableWorkflowArtifactDownload{{
 		Name:  "app-bin",
 		Input: domain.ArtifactInput{Dest: "in/app", Required: true},
 	}}, []PortableWorkflowArtifactUpload{
@@ -141,7 +141,7 @@ jobs:
 		{Name: "app-bin", Paths: []string{"dist/app.bin", "dist/extra.txt"}},
 	})
 	if err != nil || len(deduped) != 3 || deduped[0].Path != "dist/app.bin" || deduped[1].Path != "dist/manifest.json" || deduped[2].Path != "dist/extra.txt" {
-		t.Fatalf("resolveNamedWorkflowArtifactInputs(named no-pattern dedup) = (%+v, %v), want 3 unique paths", deduped, err)
+		t.Fatalf("ResolveNamedWorkflowArtifactInputs(named no-pattern dedup) = (%+v, %v), want 3 unique paths", deduped, err)
 	}
 
 	// Classification capability check admits when mappedArtifactSteps >= ActionsArtifactStepCount.
@@ -187,7 +187,7 @@ jobs:
           run-id: "12345"
       - run: go test ./...
 `)
-	if _, err := derivePortableWorkflowExecutionBinding(externalYAML, gitBlobSHA1(externalYAML), "build", "go test ./..."); err == nil {
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(externalYAML, gitBlobSHA1(externalYAML), "build", "go test ./...", nil, nil); err == nil {
 		t.Fatal("expected external download-artifact with run-id to fail closed")
 	}
 
@@ -208,7 +208,7 @@ jobs:
           name: out
           path: dist/app
 `)
-	if _, err := derivePortableWorkflowExecutionBinding(unpinnedYAML, gitBlobSHA1(unpinnedYAML), "build", "go test ./..."); err == nil {
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(unpinnedYAML, gitBlobSHA1(unpinnedYAML), "build", "go test ./...", nil, nil); err == nil {
 		t.Fatal("expected unpinned upload-artifact@v4 to fail closed")
 	}
 }
