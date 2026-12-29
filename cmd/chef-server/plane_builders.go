@@ -278,10 +278,6 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract, deny
 	return nodeAuth, nil
 }
 
-func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, contracts ...offlineContract) (planeHandlers, error) {
-	return buildPlaneHandlersWithBootstrap(context.Background(), planes, controlConfig, schemaDir, pin, logger, controlPlaneBootstrapOptions{}, contracts...)
-}
-
 func applyNodePlaneRuntime(handlers *planeHandlers, runtime nodePlaneRuntime) {
 	handlers.node = runtime.handler
 	handlers.nodeService = runtime.service

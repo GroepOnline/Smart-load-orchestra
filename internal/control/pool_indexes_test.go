@@ -191,11 +191,11 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 	if err != nil || rev != 3 {
 		t.Fatalf("PutSystem move pool: rev=%d err=%v", rev, err)
 	}
-	poolASys, err := h.svc.collectPoolSystems(ctx, poolA.ID)
+	poolASys, err := h.svc.collectPoolSystemsWithPrune(ctx, poolA.ID, true)
 	if err != nil || len(poolASys) != 0 {
 		t.Fatalf("poolA systems after move=%+v err=%v, want empty", poolASys, err)
 	}
-	poolBSys, err := h.svc.collectPoolSystems(ctx, poolB.ID)
+	poolBSys, err := h.svc.collectPoolSystemsWithPrune(ctx, poolB.ID, true)
 	if err != nil || len(poolBSys) != 1 || poolBSys[0].ID != sysA.ID {
 		t.Fatalf("poolB systems after move=%+v err=%v, want [%s]", poolBSys, err, sysA.ID)
 	}
@@ -305,11 +305,11 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 
 	// Non-dry-run collectPoolSystems & matchRuleForPool match lexicographically first
 	// valid rule (rLex1) and lazily prune stale entries.
-	gotSystems, err := h.svc.collectPoolSystems(ctx, poolA.ID)
+	gotSystems, err := h.svc.collectPoolSystemsWithPrune(ctx, poolA.ID, true)
 	if err != nil || len(gotSystems) != 1 || gotSystems[0].ID != sysA.ID {
 		t.Fatalf("collectPoolSystems=(%+v, %v), want [%s]", gotSystems, err, sysA.ID)
 	}
-	gotRule, err := h.svc.matchRuleForPool(ctx, poolA.ID)
+	gotRule, err := h.svc.matchRuleForPoolWithPrune(ctx, poolA.ID, true)
 	if err != nil || gotRule.TierHysteresis == nil || *gotRule.TierHysteresis != 0.1 {
 		t.Fatalf("matchRuleForPool=(%+v, %v), want rLex1 hysteresis=0.1", gotRule, err)
 	}
@@ -329,7 +329,7 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	gotOrdered, err := h.svc.matchRuleForPool(ctx, poolA.ID)
+	gotOrdered, err := h.svc.matchRuleForPoolWithPrune(ctx, poolA.ID, true)
 	if err != nil || gotOrdered.TierHysteresis == nil || *gotOrdered.TierHysteresis != 0.2 {
 		t.Fatalf("matchRuleForPool ordered=(%+v, %v), want rLex2 hysteresis=0.2", gotOrdered, err)
 	}
@@ -341,7 +341,7 @@ func TestPoolIndexMutationsRollbackImportDeleteAndLazyPruning(t *testing.T) {
 	if ids, _, _ := h.store.ListRulePoolIDs(ctx, poolA.ID, "", 10); slices.Contains(ids, rLex2.ID) {
 		t.Fatalf("deleted rule %s still in poolA index: %v", rLex2.ID, ids)
 	}
-	gotAfterDelete, err := h.svc.matchRuleForPool(ctx, poolA.ID)
+	gotAfterDelete, err := h.svc.matchRuleForPoolWithPrune(ctx, poolA.ID, true)
 	if err != nil || gotAfterDelete.TierHysteresis == nil || *gotAfterDelete.TierHysteresis != 0.1 {
 		t.Fatalf("matchRuleForPool after delete=(%+v, %v), want rLex1 hysteresis=0.1", gotAfterDelete, err)
 	}
@@ -464,7 +464,7 @@ func TestMatchRuleForPoolPrunesTrailingStaleEntriesInChunk(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := h.svc.matchRuleForPool(ctx, poolA.ID)
+	got, err := h.svc.matchRuleForPoolWithPrune(ctx, poolA.ID, true)
 	if err != nil || got.TierHysteresis == nil || *got.TierHysteresis != 0.3 {
 		t.Fatalf("matchRuleForPool=(%+v, %v), want validRule hysteresis=0.3", got, err)
 	}

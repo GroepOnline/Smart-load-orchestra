@@ -377,13 +377,13 @@ func TestLeaseContextCancelsWhenFenceEpochFiresAfterSupervisorCancel(t *testing.
 }
 
 func TestArtifactConfigMaxFileBytesAndEnvAllowlistValidation(t *testing.T) {
-	if err := (ArtifactConfig{MaxFileBytes: -1}).validate(); err == nil {
+	if err := (ArtifactConfig{MaxFileBytes: -1}).validateForMode(false); err == nil {
 		t.Fatal("expected error for negative MaxFileBytes")
 	}
-	if err := (ArtifactConfig{MaxWalkEntries: -1}).validate(); err == nil {
+	if err := (ArtifactConfig{MaxWalkEntries: -1}).validateForMode(false); err == nil {
 		t.Fatal("expected error for negative MaxWalkEntries")
 	}
-	if err := (ArtifactConfig{MaxFileBytes: 100}).validate(); err == nil {
+	if err := (ArtifactConfig{MaxFileBytes: 100}).validateForMode(false); err == nil {
 		t.Fatal("expected error for MaxFileBytes without Dir")
 	}
 	if err := (ArtifactConfig{MaxFileBytes: 100}).validateForMode(true); err != nil {

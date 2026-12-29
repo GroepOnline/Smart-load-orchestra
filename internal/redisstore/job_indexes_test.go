@@ -1169,17 +1169,17 @@ func TestBackfillJobSecondaryIndexesRechecksConcurrentTransition(t *testing.T) {
 		t.Fatalf("PR 13 index=%+v err=%v, want empty", ids, err)
 	}
 
-	// parseBackfillEntryReply validation edge cases.
-	if _, _, _, err := parseBackfillEntryReply("bad"); err == nil {
+	// parseBackfillEntryOutcome validation edge cases.
+	if _, err := parseBackfillEntryOutcome("bad"); err == nil {
 		t.Fatalf("expected error for non-slice backfill reply")
 	}
-	if _, _, _, err := parseBackfillEntryReply([]any{int64(1), int64(0)}); err == nil {
+	if _, err := parseBackfillEntryOutcome([]any{int64(1), int64(0)}); err == nil {
 		t.Fatalf("expected error for short backfill reply")
 	}
-	if _, _, _, err := parseBackfillEntryReply([]any{int64(1), "bad", int64(0)}); err == nil {
+	if _, err := parseBackfillEntryOutcome([]any{int64(1), "bad", int64(0)}); err == nil {
 		t.Fatalf("expected error for non-int64 backfill reply element")
 	}
-	if _, _, _, err := parseBackfillEntryReply([]any{int64(2), int64(0), int64(0)}); err == nil {
+	if _, err := parseBackfillEntryOutcome([]any{int64(2), int64(0), int64(0)}); err == nil {
 		t.Fatalf("expected error for out-of-range backfill reply element")
 	}
 }

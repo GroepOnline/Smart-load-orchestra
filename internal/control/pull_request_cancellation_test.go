@@ -425,11 +425,11 @@ func TestPullRequestCancellationHelperBoundaries(t *testing.T) {
 		conflict(ErrCodeStateConflict, "conflict", nil),
 		preconditionFailed("stale", nil),
 	} {
-		if !retryablePullRequestCancellationError(err) {
+		if !retryableJobCancellationError(err) {
 			t.Fatalf("retryable cancellation error %v was rejected", err)
 		}
 	}
-	if retryablePullRequestCancellationError(errors.New("plain")) {
+	if retryableJobCancellationError(errors.New("plain")) {
 		t.Fatal("plain error unexpectedly retryable")
 	}
 

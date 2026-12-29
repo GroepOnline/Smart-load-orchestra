@@ -266,19 +266,19 @@ func TestServerSplitPlaneRevocationSyncMetricsAndOutage503(t *testing.T) {
 	sharedPin := newFakeServerRevocationPin(t)
 
 	// Separate control replica A, control replica B, and split node-plane process.
-	controlA, err := buildPlaneHandlers([]string{"control"}, cfgPath, schemaDir, sharedPin, nil, contract)
+	controlA, err := buildPlaneHandlersWithBootstrap(context.Background(), []string{"control"}, cfgPath, schemaDir, sharedPin, nil, controlPlaneBootstrapOptions{}, contract)
 	if err != nil {
 		t.Fatalf("build controlA: %v", err)
 	}
 	t.Cleanup(controlA.Close)
 
-	controlB, err := buildPlaneHandlers([]string{"control"}, cfgPath, schemaDir, sharedPin, nil, contract)
+	controlB, err := buildPlaneHandlersWithBootstrap(context.Background(), []string{"control"}, cfgPath, schemaDir, sharedPin, nil, controlPlaneBootstrapOptions{}, contract)
 	if err != nil {
 		t.Fatalf("build controlB: %v", err)
 	}
 	t.Cleanup(controlB.Close)
 
-	nodePlane, err := buildPlaneHandlers([]string{"node"}, cfgPath, schemaDir, sharedPin, nil, contract)
+	nodePlane, err := buildPlaneHandlersWithBootstrap(context.Background(), []string{"node"}, cfgPath, schemaDir, sharedPin, nil, controlPlaneBootstrapOptions{}, contract)
 	if err != nil {
 		t.Fatalf("build nodePlane: %v", err)
 	}
@@ -400,7 +400,7 @@ func TestServerDeferredRevocationHydrationReadinessAndRecovery(t *testing.T) {
 	pin.failRead = errors.New("valkey startup unavailable")
 	pin.mu.Unlock()
 
-	handlers, err := buildPlaneHandlers([]string{"node"}, cfgPath, schemaDir, pin, nil, contract)
+	handlers, err := buildPlaneHandlersWithBootstrap(context.Background(), []string{"node"}, cfgPath, schemaDir, pin, nil, controlPlaneBootstrapOptions{}, contract)
 	if err != nil {
 		t.Fatalf("buildPlaneHandlers with unreachable Valkey: %v", err)
 	}

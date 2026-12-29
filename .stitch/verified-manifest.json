@@ -5,54 +5,83 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "f7bca9818b113c83e07a1899f52273bcfb8cb09f",
-  "base_tree_sha": "fd8e81c2477e9d6ebe42d8866041ee8349e29137",
-  "diff_digest_sha256": "0361115eaa45f835eaf53b7d9721351130115216ee27fd8294c74694559e87eb",
+  "base_sha": "06f3635f208aa22216c63996586833f31ed3c164",
+  "base_tree_sha": "9f2b6eba658a6f4d42d21259769a1cea7f461a2e",
+  "diff_digest_sha256": "2c51c397f8468a2bc5353381a3d64f4030ab5c88271902dd149a749f446382c4",
   "checks": [
-    "chef-server",
+    "chef-cli-race",
     "file-budgets",
     "go-build",
     "go-vet",
+    "golangci-lint",
     "revive",
-    "telemetryapi-race",
-    "tests",
-    "webhook"
+    "tests"
   ],
   "changed_files": [
     {
-      "path": "internal/telemetryapi/dlq.go",
+      "path": "cmd/chef-cli/approval.go",
       "status": "M",
-      "sha256": "5add928a133caf1dbab84ebc62d14d70ec2ba73ebd9dc1991858b0aad8903ae9"
+      "sha256": "324910519d190f7212f2f500dc01d12cd3e26e5fd95ae221ca198941d350b3d5"
     },
     {
-      "path": "internal/telemetryapi/events_audit.go",
+      "path": "cmd/chef-cli/artifacts.go",
       "status": "M",
-      "sha256": "7908aa2737d2f22e044addc3e4bdc30f17e17b1bb8560879c8163501fc84aa5d"
+      "sha256": "c27c51b750a116dc4a8c19ba9ab42eaf1b6ed046dfc0e7c10cf9a78c57b0acb4"
     },
     {
-      "path": "internal/telemetryapi/http.go",
+      "path": "cmd/chef-cli/artifacts_test.go",
       "status": "M",
-      "sha256": "a3f9830c420d1025a2a4ba25df604d643948106159f254632f9317c18aec0244"
+      "sha256": "dd8a4c9c475fc6720c0d34c85ce59f4beb26fa19e12a04ebc96c0a54d929bea4"
     },
     {
-      "path": "internal/telemetryapi/http_test.go",
+      "path": "cmd/chef-cli/dlq.go",
       "status": "M",
-      "sha256": "746edecbe2a3ab949f6c116a87673c9eef686ec25000d4225732da80469fdf40"
+      "sha256": "2717103f4ba90e502328e2640680c1bc8d41fffb7077f7eeeaf9479d926e9206"
     },
     {
-      "path": "internal/telemetryapi/service.go",
+      "path": "cmd/chef-cli/dlq_test.go",
       "status": "M",
-      "sha256": "5d496a74d4e9626fe59839ed3bbbe08955c152a574b075dd8bfda70e9b6159bf"
+      "sha256": "da96b7b47aca5cb255b91a1288ab57fa0b49595fe3ae847ba1d4aa1f4cc16f27"
     },
     {
-      "path": "internal/telemetryapi/service_test.go",
+      "path": "cmd/chef-cli/enrollment.go",
       "status": "M",
-      "sha256": "aa10ddf548e82997bd9287e4fe400280a5041984f20d15df158a99d5c20fb06d"
+      "sha256": "b5b0661706a6412c52d486abbd20fc00d5582000a8930eb0113f8fdbe0715513"
     },
     {
-      "path": "internal/telemetryapi/tickets.go",
+      "path": "cmd/chef-cli/enrollment_test.go",
       "status": "M",
-      "sha256": "39ef8dc4268b657fc4083ccd12757aa91608eb99a23d99f41ac61d975e4e05f1"
+      "sha256": "5d96446f3faf2608a5307f06faffe38b17f05a4ba12c1afb1b7893d674696e64"
+    },
+    {
+      "path": "cmd/chef-cli/job_attempts.go",
+      "status": "M",
+      "sha256": "2636476d0346ec3892891b8edfa706b2e0de420606b5d4cb953d8de3751beec5"
+    },
+    {
+      "path": "cmd/chef-cli/main.go",
+      "status": "M",
+      "sha256": "cfde7c1573c4f5aef2635f34de8a518efbb14a7da41d88e53bf2e1724c11ee52"
+    },
+    {
+      "path": "cmd/chef-cli/main_test.go",
+      "status": "M",
+      "sha256": "18f971f2a5b6082947755d82c930a753ad7604980ba6444c7be90984309e9a2d"
+    },
+    {
+      "path": "cmd/chef-cli/schedule.go",
+      "status": "M",
+      "sha256": "16ca68cda82dc2dd730c0d1bb653adaba2e509928a6955a12052c86380b0ae64"
+    },
+    {
+      "path": "cmd/chef-cli/system.go",
+      "status": "M",
+      "sha256": "37063a1e5385710aeb3e37e25efe4421d652a03132c26145bead40305ad6272c"
+    },
+    {
+      "path": "cmd/chef-cli/webhook.go",
+      "status": "M",
+      "sha256": "df3fb41ad60ed24c99e0f6495630a1a9176b1ac7bfed7a1329d76bd37487564a"
     }
   ],
   "proof_artifacts": [

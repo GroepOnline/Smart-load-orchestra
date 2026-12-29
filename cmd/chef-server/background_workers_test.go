@@ -280,12 +280,14 @@ func buildTestMaintenanceHandlers(t *testing.T, pin redisstore.SlotClientProvide
 		bp.revocationPin = newFakeServerRevocationPin(t)
 	}
 	setServingEnv(t)
-	handlers, err := buildPlaneHandlers(
+	handlers, err := buildPlaneHandlersWithBootstrap(
+		context.Background(),
 		[]string{"control", "node"},
 		os.Getenv("CHEF_CONTROL_CONFIG"),
 		os.Getenv("CHEF_SCHEMA_DIR"),
 		pin,
 		nil,
+		controlPlaneBootstrapOptions{},
 		validTestContract(),
 	)
 	if err != nil {
