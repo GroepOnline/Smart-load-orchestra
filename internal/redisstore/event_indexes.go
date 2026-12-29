@@ -118,20 +118,20 @@ func eventSecondaryIndexKeysFromPayload(payload json.RawMessage) (eventSecondary
 	return keys, nil
 }
 
-func (s *EntityStore) createEventDoc(ctx context.Context, entKey, idxKey, lifeKey, id string, payload json.RawMessage) error {
+func (s *eventIndexStore) createEventDoc(ctx context.Context, entKey, idxKey, lifeKey, id string, payload json.RawMessage) error {
 	secKeys, err := eventSecondaryIndexKeysFromPayload(payload)
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlEventCreateLifecycle,
+	_, err = s.store.pin.Run(ctx, ControlEventCreateLifecycle,
 		[]string{entKey, idxKey, lifeKey, secKeys.typeKey, secKeys.jobKey, EventArrivalIndexKey(), EventArrivalMetaKey()},
-		[]any{s.nowMs(), id, string(payload)},
-		s.writePin)
+		[]any{s.store.nowMs(), id, string(payload)},
+		s.store.writePin)
 	return translateControl(err)
 }
 
-func (s *EntityStore) saveEventDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
-	curRaw, curRev, err := s.loadDoc(ctx, entKey)
+func (s *eventIndexStore) saveEventDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
+	curRaw, curRev, err := s.store.loadDoc(ctx, entKey)
 	if err != nil {
 		return 0, err
 	}
@@ -146,18 +146,18 @@ func (s *EntityStore) saveEventDoc(ctx context.Context, entKey, idxKey, id strin
 	if err != nil {
 		return 0, err
 	}
-	reply, err := s.pin.Run(ctx, ControlEventSave,
+	reply, err := s.store.pin.Run(ctx, ControlEventSave,
 		[]string{entKey, idxKey, oldKeys.typeKey, oldKeys.jobKey, newKeys.typeKey, newKeys.jobKey},
-		[]any{s.nowMs(), id, ifMatch, string(payload)},
-		s.writePin)
+		[]any{s.store.nowMs(), id, ifMatch, string(payload)},
+		s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
 	return int64Reply(reply)
 }
 
-func (s *EntityStore) removeEventDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {
-	curRaw, curRev, err := s.loadDoc(ctx, entKey)
+func (s *eventIndexStore) removeEventDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {
+	curRaw, curRev, err := s.store.loadDoc(ctx, entKey)
 	if err != nil {
 		return err
 	}
@@ -168,14 +168,14 @@ func (s *EntityStore) removeEventDoc(ctx context.Context, entKey, idxKey, id str
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlEventRemove,
+	_, err = s.store.pin.Run(ctx, ControlEventRemove,
 		[]string{entKey, idxKey, oldKeys.typeKey, oldKeys.jobKey, EventArrivalIndexKey()},
 		[]any{id, ifMatch},
-		s.writePin)
+		s.store.writePin)
 	return translateControl(err)
 }
 
-func (s *EntityStore) saveEventDocWithJournal(
+func (s *eventIndexStore) saveEventDocWithJournal(
 	ctx context.Context,
 	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string,
 	ifMatch int64,
@@ -185,7 +185,7 @@ func (s *EntityStore) saveEventDocWithJournal(
 	journalTTL time.Duration,
 	lifecycle string,
 ) (int64, error) {
-	curRaw, curRev, err := s.loadDoc(ctx, entKey)
+	curRaw, curRev, err := s.store.loadDoc(ctx, entKey)
 	if err != nil {
 		return 0, err
 	}
@@ -200,17 +200,17 @@ func (s *EntityStore) saveEventDocWithJournal(
 	if err != nil {
 		return 0, err
 	}
-	reply, err := s.pin.Run(ctx, ControlEventSaveJournal,
+	reply, err := s.store.pin.Run(ctx, ControlEventSaveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, oldKeys.typeKey, oldKeys.jobKey, newKeys.typeKey, newKeys.jobKey},
-		[]any{s.nowMs(), id, ifMatch, string(payload), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
-		s.writePin)
+		[]any{s.store.nowMs(), id, ifMatch, string(payload), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
+		s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
 	return int64Reply(reply)
 }
 
-func (s *EntityStore) removeEventDocWithJournal(
+func (s *eventIndexStore) removeEventDocWithJournal(
 	ctx context.Context,
 	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string,
 	ifMatch int64,
@@ -219,7 +219,7 @@ func (s *EntityStore) removeEventDocWithJournal(
 	journalTTL time.Duration,
 	lifecycle string,
 ) error {
-	curRaw, curRev, err := s.loadDoc(ctx, entKey)
+	curRaw, curRev, err := s.store.loadDoc(ctx, entKey)
 	if err != nil {
 		return err
 	}
@@ -230,10 +230,10 @@ func (s *EntityStore) removeEventDocWithJournal(
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlEventRemoveJournal,
+	_, err = s.store.pin.Run(ctx, ControlEventRemoveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, oldKeys.typeKey, oldKeys.jobKey, EventArrivalIndexKey()},
-		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
-		s.writePin)
+		[]any{id, ifMatch, s.store.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
+		s.store.writePin)
 	return translateControl(err)
 }
 
@@ -258,9 +258,9 @@ func resolveEventFilterIndexKey(idx EventFilterIndex) (string, error) {
 
 // EventSecondaryIndexBackfillCompleted reports whether the durable event
 // secondary-index startup backfill completion marker is present and valid.
-func (s *EntityStore) EventSecondaryIndexBackfillCompleted(ctx context.Context) (bool, error) {
+func (s *eventIndexStore) EventSecondaryIndexBackfillCompleted(ctx context.Context) (bool, error) {
 	key := EventSecondaryIndexBackfillCompleteKey()
-	c, err := s.pin.Cmdable(ctx, key)
+	c, err := s.store.pin.Cmdable(ctx, key)
 	if err != nil {
 		return false, err
 	}
@@ -279,7 +279,7 @@ func (s *EntityStore) EventSecondaryIndexBackfillCompleted(ctx context.Context) 
 
 // ListEventFilterIDs returns up to limit event IDs from one same-slot filter
 // secondary index (type or job_id) ordered lexicographically after cursor.
-func (s *EntityStore) ListEventFilterIDs(ctx context.Context, idx EventFilterIndex, cursor string, limit int) ([]string, string, error) {
+func (s *eventIndexStore) ListEventFilterIDs(ctx context.Context, idx EventFilterIndex, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -289,7 +289,7 @@ func (s *EntityStore) ListEventFilterIDs(ctx context.Context, idx EventFilterInd
 	if err != nil {
 		return nil, "", err
 	}
-	return s.scanLexMembers(ctx, idxKey, cursor, limit)
+	return s.store.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
 func resolveEventFilterIndexValue(idx EventFilterIndex) (string, error) {
@@ -311,7 +311,7 @@ func resolveEventFilterIndexValue(idx EventFilterIndex) (string, error) {
 
 // PruneEventFilterIDs atomically removes stale event IDs from one same-slot
 // filter secondary index, skipping any event whose live record still matches idx.
-func (s *EntityStore) PruneEventFilterIDs(ctx context.Context, idx EventFilterIndex, eventIDs ...string) error {
+func (s *eventIndexStore) PruneEventFilterIDs(ctx context.Context, idx EventFilterIndex, eventIDs ...string) error {
 	if len(eventIDs) == 0 {
 		return nil
 	}
@@ -338,7 +338,7 @@ func (s *EntityStore) PruneEventFilterIDs(ctx context.Context, idx EventFilterIn
 			keys = append(keys, entKey)
 			args = append(args, id)
 		}
-		if _, err := s.pin.Run(ctx, ControlEventFilterIndexPrune, keys, args, s.writePin); err != nil {
+		if _, err := s.store.pin.Run(ctx, ControlEventFilterIndexPrune, keys, args, s.store.writePin); err != nil {
 			return translateControl(err)
 		}
 	}
@@ -348,8 +348,8 @@ func (s *EntityStore) PruneEventFilterIDs(ctx context.Context, idx EventFilterIn
 // LoadEventsBatch loads payload and revision for every event ID in ids using
 // same-slot pipelined HMGet commands, preserving positional order. Missing
 // hashes are returned with Found=false instead of aborting the batch.
-func (s *EntityStore) LoadEventsBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
-	return s.loadEntitiesBatch(ctx, domain.KindEvent, ids)
+func (s *eventIndexStore) LoadEventsBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
+	return s.store.loadEntitiesBatch(ctx, domain.KindEvent, ids)
 }
 
 func parseEventBackfillEntryReply(reply any) (typeIndexed, jobIndexed bool, err error) {
@@ -368,7 +368,7 @@ func parseEventBackfillEntryReply(reply any) (typeIndexed, jobIndexed bool, err 
 	return flags[0], flags[1], nil
 }
 
-func (s *EntityStore) backfillOneEventSecondaryIndex(ctx context.Context, raw json.RawMessage, report *EventSecondaryIndexMigrationReport) error {
+func (s *eventIndexStore) backfillOneEventSecondaryIndex(ctx context.Context, raw json.RawMessage, report *EventSecondaryIndexMigrationReport) error {
 	id, err := extractPayloadID(raw)
 	if err != nil {
 		return err
@@ -381,10 +381,10 @@ func (s *EntityStore) backfillOneEventSecondaryIndex(ctx context.Context, raw js
 	if err != nil {
 		return err
 	}
-	reply, err := s.pin.Run(ctx, ControlEventIndexBackfillEntry,
+	reply, err := s.store.pin.Run(ctx, ControlEventIndexBackfillEntry,
 		[]string{entKey, secKeys.typeKey, secKeys.jobKey},
 		[]any{id},
-		s.writePin)
+		s.store.writePin)
 	if err != nil {
 		return translateControl(err)
 	}
@@ -405,17 +405,17 @@ func (s *EntityStore) backfillOneEventSecondaryIndex(ctx context.Context, raw js
 // populating {tenant:ctl-event}:idx:type:<sha256> and
 // {tenant:ctl-event}:idx:job:<sha256> from pre-existing events, then writes the
 // versioned completion marker in the same slot.
-func (s *EntityStore) BackfillEventSecondaryIndexes(ctx context.Context, scanLimit int) (EventSecondaryIndexMigrationReport, error) {
+func (s *eventIndexStore) BackfillEventSecondaryIndexes(ctx context.Context, scanLimit int) (EventSecondaryIndexMigrationReport, error) {
 	var report EventSecondaryIndexMigrationReport
 	if scanLimit < 1 {
 		return report, ErrBadInput
 	}
-	completed, err := s.EventSecondaryIndexBackfillCompleted(ctx)
+	completed, err := s.store.EventSecondaryIndexBackfillCompleted(ctx)
 	if err != nil {
 		return report, err
 	}
 	if completed {
-		arrivalReport, err := s.BackfillEventArrivalIndex(ctx, scanLimit)
+		arrivalReport, err := s.store.BackfillEventArrivalIndex(ctx, scanLimit)
 		if err != nil {
 			return report, err
 		}
@@ -424,13 +424,13 @@ func (s *EntityStore) BackfillEventSecondaryIndexes(ctx context.Context, scanLim
 	}
 	cursor := ""
 	for {
-		raws, next, err := s.Scan(ctx, domain.KindEvent, cursor, scanLimit)
+		raws, next, err := s.store.Scan(ctx, domain.KindEvent, cursor, scanLimit)
 		if err != nil {
 			return report, err
 		}
 		for _, raw := range raws {
 			report.ScannedEvents++
-			if err := s.backfillOneEventSecondaryIndex(ctx, raw, &report); err != nil {
+			if err := s.store.backfillOneEventSecondaryIndex(ctx, raw, &report); err != nil {
 				return report, err
 			}
 		}
@@ -440,10 +440,10 @@ func (s *EntityStore) BackfillEventSecondaryIndexes(ctx context.Context, scanLim
 		cursor = next
 	}
 	completeKey := EventSecondaryIndexBackfillCompleteKey()
-	if _, err := s.pin.Run(ctx, ControlEventIndexBackfillComplete, []string{completeKey}, nil, s.writePin); err != nil {
+	if _, err := s.store.pin.Run(ctx, ControlEventIndexBackfillComplete, []string{completeKey}, nil, s.store.writePin); err != nil {
 		return report, translateControl(err)
 	}
-	if _, err := s.BackfillEventArrivalIndex(ctx, scanLimit); err != nil {
+	if _, err := s.store.BackfillEventArrivalIndex(ctx, scanLimit); err != nil {
 		return report, err
 	}
 	return report, nil

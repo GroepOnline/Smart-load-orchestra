@@ -88,8 +88,8 @@ func approvalIndexSpecFromPayload(payload json.RawMessage) (approvalIndexSpec, e
 	return approvalIndexSpecFromApproval(a)
 }
 
-func (s *EntityStore) approvalExistingActiveKey(ctx context.Context, entKey string) (string, error) {
-	payload, _, err := s.loadDoc(ctx, entKey)
+func (s *approvalIndexStore) approvalExistingActiveKey(ctx context.Context, entKey string) (string, error) {
+	payload, _, err := s.store.loadDoc(ctx, entKey)
 	if err != nil {
 		return "", err
 	}
@@ -100,50 +100,50 @@ func (s *EntityStore) approvalExistingActiveKey(ctx context.Context, entKey stri
 	return spec.activeKey, nil
 }
 
-func (s *EntityStore) createApprovalDoc(ctx context.Context, entKey, idxKey, lifeKey, id string, payload json.RawMessage) error {
+func (s *approvalIndexStore) createApprovalDoc(ctx context.Context, entKey, idxKey, lifeKey, id string, payload json.RawMessage) error {
 	spec, err := approvalIndexSpecFromPayload(payload)
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlApprovalCreateLifecycle,
+	_, err = s.store.pin.Run(ctx, ControlApprovalCreateLifecycle,
 		[]string{entKey, idxKey, lifeKey, spec.activeKey, ApprovalConsumedIndexKey()},
-		[]any{s.nowMs(), id, string(payload), spec.isActiveFlag, spec.consumedToken},
-		s.writePin)
+		[]any{s.store.nowMs(), id, string(payload), spec.isActiveFlag, spec.consumedToken},
+		s.store.writePin)
 	return translateControl(err)
 }
 
-func (s *EntityStore) saveApprovalDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
+func (s *approvalIndexStore) saveApprovalDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
 	newSpec, err := approvalIndexSpecFromPayload(payload)
 	if err != nil {
 		return 0, err
 	}
-	oldActiveKey, err := s.approvalExistingActiveKey(ctx, entKey)
+	oldActiveKey, err := s.store.approvalExistingActiveKey(ctx, entKey)
 	if err != nil {
 		return 0, err
 	}
-	reply, err := s.pin.Run(ctx, ControlApprovalSave,
+	reply, err := s.store.pin.Run(ctx, ControlApprovalSave,
 		[]string{entKey, idxKey, oldActiveKey, newSpec.activeKey, ApprovalConsumedIndexKey()},
-		[]any{s.nowMs(), id, ifMatch, string(payload), newSpec.isActiveFlag, newSpec.consumedToken},
-		s.writePin)
+		[]any{s.store.nowMs(), id, ifMatch, string(payload), newSpec.isActiveFlag, newSpec.consumedToken},
+		s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
 	return int64Reply(reply)
 }
 
-func (s *EntityStore) removeApprovalDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {
-	activeKey, err := s.approvalExistingActiveKey(ctx, entKey)
+func (s *approvalIndexStore) removeApprovalDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {
+	activeKey, err := s.store.approvalExistingActiveKey(ctx, entKey)
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlApprovalRemove,
+	_, err = s.store.pin.Run(ctx, ControlApprovalRemove,
 		[]string{entKey, idxKey, activeKey, ApprovalConsumedIndexKey()},
 		[]any{id, ifMatch},
-		s.writePin)
+		s.store.writePin)
 	return translateControl(err)
 }
 
-func (s *EntityStore) saveApprovalDocWithJournal(
+func (s *approvalIndexStore) saveApprovalDocWithJournal(
 	ctx context.Context,
 	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string,
 	ifMatch int64,
@@ -157,21 +157,21 @@ func (s *EntityStore) saveApprovalDocWithJournal(
 	if err != nil {
 		return 0, err
 	}
-	oldActiveKey, err := s.approvalExistingActiveKey(ctx, entKey)
+	oldActiveKey, err := s.store.approvalExistingActiveKey(ctx, entKey)
 	if err != nil {
 		return 0, err
 	}
-	reply, err := s.pin.Run(ctx, ControlApprovalSaveJournal,
+	reply, err := s.store.pin.Run(ctx, ControlApprovalSaveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, oldActiveKey, newSpec.activeKey, ApprovalConsumedIndexKey()},
-		[]any{s.nowMs(), id, ifMatch, string(payload), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, newSpec.isActiveFlag, newSpec.consumedToken},
-		s.writePin)
+		[]any{s.store.nowMs(), id, ifMatch, string(payload), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, newSpec.isActiveFlag, newSpec.consumedToken},
+		s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
 	return int64Reply(reply)
 }
 
-func (s *EntityStore) removeApprovalDocWithJournal(
+func (s *approvalIndexStore) removeApprovalDocWithJournal(
 	ctx context.Context,
 	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string,
 	ifMatch int64,
@@ -180,25 +180,25 @@ func (s *EntityStore) removeApprovalDocWithJournal(
 	journalTTL time.Duration,
 	lifecycle string,
 ) error {
-	activeKey, err := s.approvalExistingActiveKey(ctx, entKey)
+	activeKey, err := s.store.approvalExistingActiveKey(ctx, entKey)
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlApprovalRemoveJournal,
+	_, err = s.store.pin.Run(ctx, ControlApprovalRemoveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, activeKey, ApprovalConsumedIndexKey()},
-		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
-		s.writePin)
+		[]any{id, ifMatch, s.store.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
+		s.store.writePin)
 	return translateControl(err)
 }
 
 // LookupConsumedApprovalID resolves a deterministic approval consumption token
 // to its consumed approval ID from {tenant:ctl-approval}:idx:consumed in O(1).
-func (s *EntityStore) LookupConsumedApprovalID(ctx context.Context, token string) (string, bool, error) {
+func (s *approvalIndexStore) LookupConsumedApprovalID(ctx context.Context, token string) (string, bool, error) {
 	if token == "" {
 		return "", false, fmt.Errorf("%w: empty approval consumption token", ErrBadInput)
 	}
 	key := ApprovalConsumedIndexKey()
-	c, err := s.pin.Cmdable(ctx, key)
+	c, err := s.store.pin.Cmdable(ctx, key)
 	if err != nil {
 		return "", false, err
 	}
@@ -217,7 +217,7 @@ func (s *EntityStore) LookupConsumedApprovalID(ctx context.Context, token string
 
 // ListActiveApprovalIDs returns up to limit unconsumed pending or approved
 // approval IDs for (action, resourceID) ordered lexicographically after cursor.
-func (s *EntityStore) ListActiveApprovalIDs(ctx context.Context, action domain.ApprovalAction, resourceID, cursor string, limit int) ([]string, string, error) {
+func (s *approvalIndexStore) ListActiveApprovalIDs(ctx context.Context, action domain.ApprovalAction, resourceID, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -227,13 +227,13 @@ func (s *EntityStore) ListActiveApprovalIDs(ctx context.Context, action domain.A
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.scanLexMembers(ctx, idxKey, cursor, limit)
+	return s.store.scanLexMembers(ctx, idxKey, cursor, limit)
 }
 
 // PruneActiveApprovalIDs atomically removes stale approval IDs from
 // {tenant:ctl-approval}:idx:active:<sha256>, skipping any approval whose live
 // record is still an unconsumed pending or approved entry for (action, resourceID).
-func (s *EntityStore) PruneActiveApprovalIDs(ctx context.Context, action domain.ApprovalAction, resourceID string, approvalIDs ...string) error {
+func (s *approvalIndexStore) PruneActiveApprovalIDs(ctx context.Context, action domain.ApprovalAction, resourceID string, approvalIDs ...string) error {
 	if len(approvalIDs) == 0 {
 		return nil
 	}
@@ -256,7 +256,7 @@ func (s *EntityStore) PruneActiveApprovalIDs(ctx context.Context, action domain.
 			keys = append(keys, entKey)
 			args = append(args, id)
 		}
-		if _, err := s.pin.Run(ctx, ControlApprovalActiveIndexPrune, keys, args, s.writePin); err != nil {
+		if _, err := s.store.pin.Run(ctx, ControlApprovalActiveIndexPrune, keys, args, s.store.writePin); err != nil {
 			return translateControl(err)
 		}
 	}
@@ -266,6 +266,6 @@ func (s *EntityStore) PruneActiveApprovalIDs(ctx context.Context, action domain.
 // LoadApprovalsBatch loads payload and revision for every approval ID in ids
 // using same-slot pipelined HMGet commands, preserving positional order.
 // Missing hashes are returned with Found=false instead of aborting the batch.
-func (s *EntityStore) LoadApprovalsBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
-	return s.loadEntitiesBatch(ctx, domain.KindApproval, ids)
+func (s *approvalIndexStore) LoadApprovalsBatch(ctx context.Context, ids []string) ([]LoadedEntity, error) {
+	return s.store.loadEntitiesBatch(ctx, domain.KindApproval, ids)
 }

@@ -154,6 +154,48 @@ func parseNeeds(raw any) []string {
 
 var armRunnerRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(arm64|aarch64|arm(?:v[0-9]+)?)(?:$|[^a-z0-9])`)
 
+func extractSecretNames(allStrings []string) ([]string, []string) {
+	secretSet := make(map[string]struct{})
+	for _, text := range allStrings {
+		for _, m := range secretRe.FindAllStringSubmatch(text, -1) {
+			secretSet[m[1]] = struct{}{}
+		}
+	}
+	secrets := sortedKeys(secretSet)
+	classSet := make(map[string]struct{})
+	for _, s := range secrets {
+		classSet[SecretClass(s)] = struct{}{}
+	}
+	return secrets, sortedKeys(classSet)
+}
+
+func resolveJobTimeout(raw any) int {
+	if n, ok := asStrictInt(raw); ok && n > 0 {
+		return n
+	}
+	return 30
+}
+
+func buildOrchestratorMapping(lang, size, arch string, artifact, cache bool, timeoutInt int) map[string]any {
+	artifactMode := "logs-only"
+	if artifact {
+		artifactMode = "artifact-contract-required"
+	}
+	cacheMode := "no-cache"
+	if cache {
+		cacheMode = "namespaced-cachestore-required"
+	}
+	return map[string]any{
+		"pool_id":       "pool-ci-ephemeral-" + arch,
+		"profile_id":    fmt.Sprintf("profile-ci-%s-%s-%s", lang, size, arch),
+		"handoff_mode":  "jit_ephemeral",
+		"isolation":     "jit_ephemeral",
+		"artifact_mode": artifactMode,
+		"cache_mode":    cacheMode,
+		"budget":        map[string]any{"rate_card_id": "rate-ci-seconds", "estimated_units": timeoutInt * 60},
+	}
+}
+
 // BuildWorkloadRow constructs a catalog workload row from a parsed workflow job.
 func BuildWorkloadRow(repo, ref, commitSHA, treeSHA, path, workflowName, jobID string, job map[string]any, repoPath string, workflowPerms any) map[string]any {
 	if job == nil {
@@ -164,13 +206,7 @@ func BuildWorkloadRow(repo, ref, commitSHA, treeSHA, path, workflowName, jobID s
 
 	var allStrings []string
 	walkStrings(job, &allStrings)
-	secretSet := make(map[string]struct{})
-	for _, text := range allStrings {
-		for _, m := range secretRe.FindAllStringSubmatch(text, -1) {
-			secretSet[m[1]] = struct{}{}
-		}
-	}
-	secrets := sortedKeys(secretSet)
+	secrets, secretClasses := extractSecretNames(allStrings)
 
 	runsOn := compactValue(job["runs-on"])
 	jobName := jobID
@@ -209,60 +245,34 @@ func BuildWorkloadRow(repo, ref, commitSHA, treeSHA, path, workflowName, jobID s
 		gap = gapStr
 	}
 
-	timeout := job["timeout-minutes"]
-	timeoutInt := 30
-	if n, ok := asStrictInt(timeout); ok && n > 0 {
-		timeoutInt = n
-	}
-	classSet := make(map[string]struct{})
-	for _, s := range secrets {
-		classSet[SecretClass(s)] = struct{}{}
-	}
-
-	artifactMode := "logs-only"
-	if artifact {
-		artifactMode = "artifact-contract-required"
-	}
-	cacheMode := "no-cache"
-	if cache {
-		cacheMode = "namespaced-cachestore-required"
-	}
-
+	timeoutInt := resolveJobTimeout(job["timeout-minutes"])
 	return map[string]any{
-		"repo":              repo,
-		"source_ref_input":  ref,
-		"source_commit_sha": commitSHA,
-		"source_tree_sha":   treeSHA,
-		"workflow_path":     path,
-		"workflow_name":     workflowName,
-		"job_id":            jobID,
-		"job_name":          jobName,
-		"runs_on":           runsOn,
-		"needs":             parseNeeds(job["needs"]),
-		"language":          lang,
-		"toolchain":         toolchain,
-		"arch":              arch,
-		"timeout_minutes":   timeoutInt,
-		"artifact":          artifact,
-		"cache":             cache,
-		"services":          sortedMapKeys(servicesMap),
-		"container":         container,
-		"write_permissions": writePerms,
-		"host_capabilities": hostCaps,
-		"secret_classes":    sortedKeys(classSet),
-		"secret_ref_names":  secrets,
-		"uses":              uses,
-		"fit":               fit,
-		"gap":               gap,
-		"orchestrator_mapping": map[string]any{
-			"pool_id":       "pool-ci-ephemeral-" + arch,
-			"profile_id":    fmt.Sprintf("profile-ci-%s-%s-%s", lang, size, arch),
-			"handoff_mode":  "jit_ephemeral",
-			"isolation":     "jit_ephemeral",
-			"artifact_mode": artifactMode,
-			"cache_mode":    cacheMode,
-			"budget":        map[string]any{"rate_card_id": "rate-ci-seconds", "estimated_units": timeoutInt * 60},
-		},
+		"repo":                 repo,
+		"source_ref_input":     ref,
+		"source_commit_sha":    commitSHA,
+		"source_tree_sha":      treeSHA,
+		"workflow_path":        path,
+		"workflow_name":        workflowName,
+		"job_id":               jobID,
+		"job_name":             jobName,
+		"runs_on":              runsOn,
+		"needs":                parseNeeds(job["needs"]),
+		"language":             lang,
+		"toolchain":            toolchain,
+		"arch":                 arch,
+		"timeout_minutes":      timeoutInt,
+		"artifact":             artifact,
+		"cache":                cache,
+		"services":             sortedMapKeys(servicesMap),
+		"container":            container,
+		"write_permissions":    writePerms,
+		"host_capabilities":    hostCaps,
+		"secret_classes":       secretClasses,
+		"secret_ref_names":     secrets,
+		"uses":                 uses,
+		"fit":                  fit,
+		"gap":                  gap,
+		"orchestrator_mapping": buildOrchestratorMapping(lang, size, arch, artifact, cache, timeoutInt),
 	}
 }
 

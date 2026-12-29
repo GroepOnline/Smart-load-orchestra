@@ -41,8 +41,8 @@ func decodeAttemptFields(poolID, attemptID string, fields map[string]string) (At
 // ResolveSystemPool loads the system entity and returns its assigned pool ID.
 // Long-lived WebSocket channels call this on connect and refresh it when the
 // cached pool projection is decommissioned or an offer query fails.
-func (s *Service) ResolveSystemPool(ctx context.Context, sysID string) (string, error) {
-	sys, err := s.systemAndPool(ctx, sysID)
+func (s *attemptLifecycleService) ResolveSystemPool(ctx context.Context, sysID string) (string, error) {
+	sys, err := s.svc.systemAndPool(ctx, sysID)
 	if err != nil {
 		return "", err
 	}
@@ -52,12 +52,12 @@ func (s *Service) ResolveSystemPool(ctx context.Context, sysID string) (string, 
 // OfferedAttempts reads the active unexpired pool offer projection for work
 // assigned to this system. The canonical entity record is dispatch evidence,
 // not the live lease state; using it here would re-offer terminal attempts forever.
-func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]Attempt, error) {
-	poolID, err := s.ResolveSystemPool(ctx, sysID)
+func (s *attemptLifecycleService) OfferedAttempts(ctx context.Context, sysID string) ([]Attempt, error) {
+	poolID, err := s.svc.ResolveSystemPool(ctx, sysID)
 	if err != nil {
 		return nil, err
 	}
-	return s.OfferedAttemptsInPool(ctx, poolID, sysID)
+	return s.svc.OfferedAttemptsInPool(ctx, poolID, sysID)
 }
 
 type offerPageCursor struct {
@@ -136,13 +136,13 @@ func (c *offerPageCursor) advance(entries []redis.Z) {
 // mutation-tolerant score-cursor pagination, fetches candidate attempt hashes
 // in a single Valkey pipeline, verifies ownership and offered state, and prunes
 // any stale non-offered entries.
-func (s *Service) OfferedAttemptsInPool(ctx context.Context, poolID, sysID string) ([]Attempt, error) {
-	out, _, err := s.offeredAttemptsInPool(ctx, poolID, sysID, false)
+func (s *attemptLifecycleService) OfferedAttemptsInPool(ctx context.Context, poolID, sysID string) ([]Attempt, error) {
+	out, _, err := s.svc.offeredAttemptsInPool(ctx, poolID, sysID, false)
 	return out, err
 }
 
-func (s *Service) pollOfferedAttemptsInPool(ctx context.Context, poolID, sysID string) ([]Attempt, bool, error) {
-	return s.offeredAttemptsInPool(ctx, poolID, sysID, true)
+func (s *attemptLifecycleService) pollOfferedAttemptsInPool(ctx context.Context, poolID, sysID string) ([]Attempt, bool, error) {
+	return s.svc.offeredAttemptsInPool(ctx, poolID, sysID, true)
 }
 
 func fetchOfferIndexPage(ctx context.Context, c redis.Cmdable, sysKey, offersKey string, cursor *offerPageCursor, fetchCount int64, checkStatus bool) ([]redis.Z, bool, error) {
@@ -178,7 +178,7 @@ func fetchOfferIndexPage(ctx context.Context, c redis.Cmdable, sysKey, offersKey
 	return entries, status == string(domain.SystemDecommissioned), nil
 }
 
-func (s *Service) offeredAttemptsInPool(ctx context.Context, poolID, sysID string, checkStatus bool) ([]Attempt, bool, error) {
+func (s *attemptLifecycleService) offeredAttemptsInPool(ctx context.Context, poolID, sysID string, checkStatus bool) ([]Attempt, bool, error) {
 	offersKey, err := redisstore.PoolSystemOffersKey(poolID, sysID)
 	if err != nil {
 		return nil, false, err
@@ -187,16 +187,16 @@ func (s *Service) offeredAttemptsInPool(ctx context.Context, poolID, sysID strin
 	if err != nil {
 		return nil, false, err
 	}
-	c, err := s.cmd(ctx, offersKey)
+	c, err := s.svc.cmd(ctx, offersKey)
 	if err != nil {
 		return nil, false, err
 	}
 	out := make([]Attempt, 0)
 	var staleIDs []any
 	decommissioned := false
-	cursor := newOfferPageCursor(s.deps.Store.NowMs())
-	for pageNum := 0; len(out) < s.cfg.ChannelPageLimit; pageNum++ {
-		fetchCount := cursor.fetchCount(s.cfg.ChannelPageLimit)
+	cursor := newOfferPageCursor(s.svc.deps.Store.NowMs())
+	for pageNum := 0; len(out) < s.svc.cfg.ChannelPageLimit; pageNum++ {
+		fetchCount := cursor.fetchCount(s.svc.cfg.ChannelPageLimit)
 		entries, pageDecommissioned, err := fetchOfferIndexPage(ctx, c, sysKey, offersKey, cursor, fetchCount, checkStatus && pageNum == 0)
 		if err != nil {
 			return nil, false, err
@@ -208,14 +208,14 @@ func (s *Service) offeredAttemptsInPool(ctx context.Context, poolID, sysID strin
 			break
 		}
 		if ids := cursor.filterUnseen(entries); len(ids) > 0 {
-			page, stale, err := s.readOfferedAttemptsPage(ctx, c, poolID, sysID, ids, s.cfg.ChannelPageLimit-len(out))
+			page, stale, err := s.svc.readOfferedAttemptsPage(ctx, c, poolID, sysID, ids, s.svc.cfg.ChannelPageLimit-len(out))
 			if err != nil {
 				return nil, false, err
 			}
 			out = append(out, page...)
 			staleIDs = append(staleIDs, stale...)
 		}
-		if len(out) >= s.cfg.ChannelPageLimit || int64(len(entries)) < fetchCount {
+		if len(out) >= s.svc.cfg.ChannelPageLimit || int64(len(entries)) < fetchCount {
 			break
 		}
 		cursor.advance(entries)
@@ -226,7 +226,7 @@ func (s *Service) offeredAttemptsInPool(ctx context.Context, poolID, sysID strin
 	return out, decommissioned, nil
 }
 
-func (s *Service) readOfferedAttemptsPage(ctx context.Context, c redis.Cmdable, poolID, sysID string, ids []string, limit int) ([]Attempt, []any, error) {
+func (s *attemptLifecycleService) readOfferedAttemptsPage(ctx context.Context, c redis.Cmdable, poolID, sysID string, ids []string, limit int) ([]Attempt, []any, error) {
 	pipe := c.Pipeline()
 	cmds := make([]*redis.MapStringStringCmd, len(ids))
 	var stale []any
@@ -273,7 +273,7 @@ func (s *Service) readOfferedAttemptsPage(ctx context.Context, c redis.Cmdable, 
 	return page, stale, nil
 }
 
-func (s *Service) pruneReapedOffer(ctx context.Context, poolID string, att Attempt) {
+func (s *attemptLifecycleService) pruneReapedOffer(ctx context.Context, poolID string, att Attempt) {
 	if att.SystemID == "" {
 		return
 	}
@@ -281,7 +281,7 @@ func (s *Service) pruneReapedOffer(ctx context.Context, poolID string, att Attem
 	if err != nil {
 		return
 	}
-	c, err := s.cmd(ctx, offersKey)
+	c, err := s.svc.cmd(ctx, offersKey)
 	if err != nil {
 		return
 	}

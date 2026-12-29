@@ -22,8 +22,14 @@ const (
 var trackedGoRoots = []string{"cmd", "internal", "tools", "tests"}
 
 type baselineFile struct {
-	DefaultMaxLines int            `json:"default_max_lines,omitempty"`
-	Files           map[string]int `json:"files"`
+	DefaultMaxLines int                     `json:"default_max_lines,omitempty"`
+	MaxFuncLines    int                     `json:"max_func_lines,omitempty"`
+	MaxStructFields int                     `json:"max_struct_fields,omitempty"`
+	MaxStructSync   int                     `json:"max_struct_sync,omitempty"`
+	MaxTypeMethods  int                     `json:"max_type_methods,omitempty"`
+	Files           map[string]int          `json:"files"`
+	Functions       map[string]int          `json:"functions,omitempty"`
+	Structs         map[string]structBudget `json:"structs,omitempty"`
 }
 
 func isCheckedBudgetFile(relPath string) bool {
@@ -56,23 +62,27 @@ func countLines(data []byte) int {
 	return n
 }
 
-func loadBaseline(path string) (map[string]int, error) {
+func loadBaselineFile(path string) (baselineFile, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read baseline %s: %w", path, err)
+		return baselineFile{}, fmt.Errorf("read baseline %s: %w", path, err)
 	}
 	var parsed baselineFile
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, fmt.Errorf("parse baseline %s: %w", path, err)
+		return baselineFile{}, fmt.Errorf("parse baseline %s: %w", path, err)
 	}
-	if parsed.Files == nil {
-		return map[string]int{}, nil
-	}
-	normalized := make(map[string]int, len(parsed.Files))
+	normalizedFiles := make(map[string]int, len(parsed.Files))
 	for name, limit := range parsed.Files {
-		normalized[filepath.ToSlash(strings.TrimPrefix(name, "./"))] = limit
+		normalizedFiles[filepath.ToSlash(strings.TrimPrefix(name, "./"))] = limit
 	}
-	return normalized, nil
+	parsed.Files = normalizedFiles
+	if parsed.Functions == nil {
+		parsed.Functions = map[string]int{}
+	}
+	if parsed.Structs == nil {
+		parsed.Structs = map[string]structBudget{}
+	}
+	return parsed, nil
 }
 
 func listTrackedFiles(root string) ([]string, error) {
@@ -149,7 +159,7 @@ func validateFileBudget(rel string, lines, maxLines int, capValue int, ratcheted
 	return ""
 }
 
-func validate(out io.Writer, counts map[string]int, baseline map[string]int, maxLines int) error {
+func collectFileViolations(counts map[string]int, baseline map[string]int, maxLines int) ([]string, []string) {
 	names := make([]string, 0, len(counts))
 	for name := range counts {
 		names = append(names, name)
@@ -174,7 +184,11 @@ func validate(out io.Writer, counts map[string]int, baseline map[string]int, max
 			violations = append(violations, fmt.Sprintf("%s: stale ratchet entry (file missing or out of scope); remove entry from baseline", rel))
 		}
 	}
+	return names, violations
+}
 
+func validate(out io.Writer, counts map[string]int, baseline map[string]int, maxLines int) error {
+	names, violations := collectFileViolations(counts, baseline, maxLines)
 	if len(violations) > 0 {
 		for _, msg := range violations {
 			if _, err := fmt.Fprintf(out, "FAIL: %s\n", msg); err != nil {
@@ -183,7 +197,12 @@ func validate(out io.Writer, counts map[string]int, baseline map[string]int, max
 		}
 		return fmt.Errorf("file line-budget check failed with %d violation(s)", len(violations))
 	}
-	goCount, shCount := 0, 0
+	goCount, shCount := countByKind(names)
+	_, err := fmt.Fprintf(out, "OK: %d tracked files (%d Go, %d shell) within %d-line budget (%d ratcheted)\n", len(counts), goCount, shCount, maxLines, len(baseline))
+	return err
+}
+
+func countByKind(names []string) (goCount, shCount int) {
 	for _, rel := range names {
 		if strings.HasSuffix(rel, ".sh") {
 			shCount++
@@ -191,7 +210,24 @@ func validate(out io.Writer, counts map[string]int, baseline map[string]int, max
 			goCount++
 		}
 	}
-	_, err := fmt.Fprintf(out, "OK: %d tracked files (%d Go, %d shell) within %d-line budget (%d ratcheted)\n", len(counts), goCount, shCount, maxLines, len(baseline))
+	return goCount, shCount
+}
+
+func validateAll(out io.Writer, counts map[string]int, astScanned astScanResult, b baselineFile, maxLines int) error {
+	names, violations := collectFileViolations(counts, b.Files, maxLines)
+	violations = append(violations, validateASTBudgets(astScanned, b)...)
+	if len(violations) > 0 {
+		for _, msg := range violations {
+			if _, err := fmt.Fprintf(out, "FAIL: %s\n", msg); err != nil {
+				return err
+			}
+		}
+		return fmt.Errorf("budget check failed with %d violation(s)", len(violations))
+	}
+	goCount, shCount := countByKind(names)
+	_, err := fmt.Fprintf(out, "OK: %d tracked files (%d Go, %d shell) within %d-line budget (%d ratcheted); %d funcs (%d ratcheted), %d types (%d ratcheted)\n",
+		len(counts), goCount, shCount, maxLines, len(b.Files),
+		len(astScanned.Funcs), len(b.Functions), len(astScanned.Structs), len(b.Structs))
 	return err
 }
 
@@ -212,7 +248,7 @@ func run(args []string, out io.Writer) error {
 	if !filepath.IsAbs(resolvedBaseline) {
 		resolvedBaseline = filepath.Join(*root, resolvedBaseline)
 	}
-	baseline, err := loadBaseline(resolvedBaseline)
+	baseline, err := loadBaselineFile(resolvedBaseline)
 	if err != nil {
 		return err
 	}
@@ -224,7 +260,11 @@ func run(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return validate(out, counts, baseline, *maxLines)
+	astScanned, err := scanGoAST(*root, files)
+	if err != nil {
+		return err
+	}
+	return validateAll(out, counts, astScanned, baseline, *maxLines)
 }
 
 func main() {

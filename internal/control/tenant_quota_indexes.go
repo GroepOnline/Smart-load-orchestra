@@ -27,20 +27,20 @@ func tenantQuotaStore(s *Service) (tenantQuotaMutationStore, error) {
 	return store, nil
 }
 
-func (s *Service) ListTenantQuotas(ctx context.Context, cursor string, limit int) (ListPage[domain.TenantQuota], error) {
-	return listEntities[domain.TenantQuota](ctx, s, domain.KindTenantQuota, cursor, limit)
+func (s *indexService) ListTenantQuotas(ctx context.Context, cursor string, limit int) (ListPage[domain.TenantQuota], error) {
+	return listEntities[domain.TenantQuota](ctx, s.svc, domain.KindTenantQuota, cursor, limit)
 }
 
-func (s *Service) CreateTenantQuota(ctx context.Context, opts MutateOptions, q domain.TenantQuota) (domain.TenantQuota, int64, error) {
+func (s *indexService) CreateTenantQuota(ctx context.Context, opts MutateOptions, q domain.TenantQuota) (domain.TenantQuota, int64, error) {
 	var zero domain.TenantQuota
-	candidateID, err := prepareCreateID(s, domain.KindTenantQuota, &q.Envelope)
+	candidateID, err := prepareCreateID(s.svc, domain.KindTenantQuota, &q.Envelope)
 	if err != nil {
 		return zero, 0, err
 	}
-	res, err := runIdempotent(ctx, s, opts, "create:"+string(domain.KindTenantQuota), "", q, candidateID, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "create:"+string(domain.KindTenantQuota), "", q, candidateID, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[domain.TenantQuota], error) {
 			var out idemOutcome[domain.TenantQuota]
-			now := s.nowUTC()
+			now := s.svc.nowUTC()
 			cur := q
 			cur.ID = assignedID
 			cur.SchemaVersion = domain.SchemaV1
@@ -51,7 +51,7 @@ func (s *Service) CreateTenantQuota(ctx context.Context, opts MutateOptions, q d
 			if err != nil {
 				return out, err
 			}
-			if err := s.validateRawAndDomain(ctx, domain.KindTenantQuota, raw, cur.Validate); err != nil {
+			if err := s.svc.validateRawAndDomain(ctx, domain.KindTenantQuota, raw, cur.Validate); err != nil {
 				return out, err
 			}
 			if opts.DryRun {
@@ -59,20 +59,20 @@ func (s *Service) CreateTenantQuota(ctx context.Context, opts MutateOptions, q d
 			}
 			eventID := sagaEventID(opts, "create:"+string(domain.KindTenantQuota), "")
 			if recovering {
-				if recovered, rev, ok, recErr := recoverCreatedEntity[domain.TenantQuota](ctx, s, domain.KindTenantQuota, assignedID, nil, eventID); recErr != nil {
+				if recovered, rev, ok, recErr := recoverCreatedEntity[domain.TenantQuota](ctx, s.svc, domain.KindTenantQuota, assignedID, nil, eventID); recErr != nil {
 					return out, recErr
 				} else if ok {
 					return idemOutcome[domain.TenantQuota]{Value: recovered, Revision: rev, Status: 201}, nil
 				}
 			}
-			store, err := tenantQuotaStore(s)
+			store, err := tenantQuotaStore(s.svc)
 			if err != nil {
 				return out, err
 			}
 			if err := store.CreateTenantQuota(ctx, raw, cur.TenantID); err != nil {
 				return out, translateError(err)
 			}
-			if err := s.emitEventWithID(ctx, eventID, string(domain.KindTenantQuota)+".created", assignedID, nil, nil, map[string]any{"id": assignedID}); err != nil {
+			if err := s.svc.emitEventWithID(ctx, eventID, string(domain.KindTenantQuota)+".created", assignedID, nil, nil, map[string]any{"id": assignedID}); err != nil {
 				return out, err
 			}
 			return idemOutcome[domain.TenantQuota]{Value: cur, Revision: 1, Status: 201}, nil
@@ -83,29 +83,29 @@ func (s *Service) CreateTenantQuota(ctx context.Context, opts MutateOptions, q d
 	return res.Value, res.Revision, nil
 }
 
-func (s *Service) GetTenantQuota(ctx context.Context, id string) (domain.TenantQuota, int64, error) {
-	return getEntity[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id)
+func (s *indexService) GetTenantQuota(ctx context.Context, id string) (domain.TenantQuota, int64, error) {
+	return getEntity[domain.TenantQuota](ctx, s.svc, domain.KindTenantQuota, id)
 }
 
-func (s *Service) PutTenantQuota(ctx context.Context, id string, opts MutateOptions, q domain.TenantQuota) (domain.TenantQuota, int64, error) {
+func (s *indexService) PutTenantQuota(ctx context.Context, id string, opts MutateOptions, q domain.TenantQuota) (domain.TenantQuota, int64, error) {
 	var zero domain.TenantQuota
-	pre, mutationID, err := preparePutEntity(s, domain.KindTenantQuota, id, opts, q, func(v *domain.TenantQuota) *domain.Envelope { return &v.Envelope })
+	pre, mutationID, err := preparePutEntity(s.svc, domain.KindTenantQuota, id, opts, q, func(v *domain.TenantQuota) *domain.Envelope { return &v.Envelope })
 	if err != nil {
 		return zero, 0, err
 	}
 	afterSave := func(ctx context.Context, prev, next domain.TenantQuota) error {
-		return s.syncTenantQuotaProjection(ctx, next.ID, prev.TenantID, next.TenantID)
+		return s.svc.syncTenantQuotaProjection(ctx, next.ID, prev.TenantID, next.TenantID)
 	}
-	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, domain.KindTenantQuota, id)
+	prevRaw, curRev, lifecycle, err := s.svc.deps.Entities.LoadWithLifecycle(ctx, domain.KindTenantQuota, id)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
-			if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, mutationID, opts.DryRun, afterSave); handled {
+			if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.TenantQuota](ctx, s.svc, domain.KindTenantQuota, id, mutationID, opts.DryRun, afterSave); handled {
 				return recovered, rev, recErr
 			}
 		}
 		return zero, 0, translateError(err)
 	}
-	if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, mutationID, opts.DryRun, afterSave); handled {
+	if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.TenantQuota](ctx, s.svc, domain.KindTenantQuota, id, mutationID, opts.DryRun, afterSave); handled {
 		return recovered, rev, recErr
 	}
 	if curRev != pre.revision {
@@ -119,18 +119,18 @@ func (s *Service) PutTenantQuota(ctx context.Context, id string, opts MutateOpti
 	q.SchemaVersion = domain.SchemaV1
 	q.Revision = curRev + 1
 	q.CreatedAt = prev.CreatedAt
-	q.UpdatedAt = s.nowUTC()
+	q.UpdatedAt = s.svc.nowUTC()
 	raw, err := json.Marshal(q)
 	if err != nil {
 		return zero, 0, err
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindTenantQuota, raw, q.Validate); err != nil {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindTenantQuota, raw, q.Validate); err != nil {
 		return zero, 0, err
 	}
 	if opts.DryRun {
 		return q, curRev + 1, nil
 	}
-	return executeTenantQuotaPutMutation(ctx, s, id, pre.revision, curRev, prevRaw, raw, mutationID, lifecycle, prev, q)
+	return executeTenantQuotaPutMutation(ctx, s.svc, id, pre.revision, curRev, prevRaw, raw, mutationID, lifecycle, prev, q)
 }
 
 func deleteEntityWithCustomMutation[T any](
@@ -182,8 +182,8 @@ func deleteEntityWithCustomMutation[T any](
 	return execute(ctx, s, id, pre.revision, curRev, prevRaw, mutationID, lifecycle, prev)
 }
 
-func (s *Service) DeleteTenantQuota(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntityWithCustomMutation[domain.TenantQuota](ctx, s, domain.KindTenantQuota, id, opts, s.syncDeletedTenantQuotaPayload, executeTenantQuotaDeleteMutation)
+func (s *indexService) DeleteTenantQuota(ctx context.Context, id string, opts MutateOptions) error {
+	return deleteEntityWithCustomMutation[domain.TenantQuota](ctx, s.svc, domain.KindTenantQuota, id, opts, s.svc.syncDeletedTenantQuotaPayload, executeTenantQuotaDeleteMutation)
 }
 
 func executeTenantQuotaPutMutation(
@@ -259,36 +259,36 @@ func executeTenantQuotaDeleteMutation(
 	return publishJournalEvent(ctx, s, store, domain.KindTenantQuota, entityMutationJournal{MutationID: mutationID, Event: ev})
 }
 
-func (s *Service) syncTenantQuotaProjection(ctx context.Context, id, prevTenantID, nextTenantID string) error {
-	return translateError(s.deps.Aux.SyncTenantQuotaTenantIndex(ctx, id, prevTenantID, nextTenantID))
+func (s *indexService) syncTenantQuotaProjection(ctx context.Context, id, prevTenantID, nextTenantID string) error {
+	return translateError(s.svc.deps.Aux.SyncTenantQuotaTenantIndex(ctx, id, prevTenantID, nextTenantID))
 }
 
-func (s *Service) syncDeletedTenantQuotaProjection(ctx context.Context, prev domain.TenantQuota) error {
-	return s.syncTenantQuotaProjection(ctx, prev.ID, prev.TenantID, "")
+func (s *indexService) syncDeletedTenantQuotaProjection(ctx context.Context, prev domain.TenantQuota) error {
+	return s.svc.syncTenantQuotaProjection(ctx, prev.ID, prev.TenantID, "")
 }
 
-func (s *Service) syncDeletedTenantQuotaPayload(ctx context.Context, prevRaw json.RawMessage) error {
+func (s *indexService) syncDeletedTenantQuotaPayload(ctx context.Context, prevRaw json.RawMessage) error {
 	var prev domain.TenantQuota
 	if err := json.Unmarshal(prevRaw, &prev); err != nil {
 		return fmt.Errorf("control: decode journaled deleted tenant quota: %w", err)
 	}
-	return s.syncDeletedTenantQuotaProjection(ctx, prev)
+	return s.svc.syncDeletedTenantQuotaProjection(ctx, prev)
 }
 
-func (s *Service) replayTenantQuotaPutJournal(ctx context.Context, journal entityMutationJournal) error {
+func (s *indexService) replayTenantQuotaPutJournal(ctx context.Context, journal entityMutationJournal) error {
 	var next domain.TenantQuota
 	if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
 		return fmt.Errorf("control: decode journaled tenant quota %q: %w", journal.EntityID, err)
 	}
-	return s.syncTenantQuotaProjection(ctx, next.ID, bundleExistingTenantID(journal.PreviousPayload), next.TenantID)
+	return s.svc.syncTenantQuotaProjection(ctx, next.ID, bundleExistingTenantID(journal.PreviousPayload), next.TenantID)
 }
 
-func (s *Service) replayTenantQuotaDeleteJournal(ctx context.Context, journal entityMutationJournal) error {
+func (s *indexService) replayTenantQuotaDeleteJournal(ctx context.Context, journal entityMutationJournal) error {
 	var prev domain.TenantQuota
 	if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
 		return fmt.Errorf("control: decode journaled deleted tenant quota %q: %w", journal.EntityID, err)
 	}
-	return s.syncDeletedTenantQuotaProjection(ctx, prev)
+	return s.svc.syncDeletedTenantQuotaProjection(ctx, prev)
 }
 
 func bundleExistingTenantID(existing json.RawMessage) string {
@@ -304,27 +304,27 @@ func bundleExistingTenantID(existing json.RawMessage) string {
 	return rec.TenantID
 }
 
-func (s *Service) findTenantQuota(ctx context.Context, tenantID string) (domain.TenantQuota, bool, error) {
-	return s.findTenantQuotaWithPrune(ctx, tenantID, true)
+func (s *indexService) findTenantQuota(ctx context.Context, tenantID string) (domain.TenantQuota, bool, error) {
+	return s.svc.findTenantQuotaWithPrune(ctx, tenantID, true)
 }
 
-func (s *Service) findTenantQuotaWithPrune(ctx context.Context, tenantID string, pruneStale bool) (domain.TenantQuota, bool, error) {
+func (s *indexService) findTenantQuotaWithPrune(ctx context.Context, tenantID string, pruneStale bool) (domain.TenantQuota, bool, error) {
 	if tenantID == "" {
 		return domain.TenantQuota{}, false, nil
 	}
-	batchSize := max(s.cfg.MaxPageLimit, poolIndexBatchLimit)
+	batchSize := max(s.svc.cfg.MaxPageLimit, poolIndexBatchLimit)
 	var matched domain.TenantQuota
 	var found bool
 	var staleIDs []string
 	cursor := ""
 	seenCursors := map[string]bool{"": true}
 	for {
-		ids, nextCursor, err := s.deps.Aux.ListTenantQuotaIDs(ctx, tenantID, cursor, batchSize)
+		ids, nextCursor, err := s.svc.deps.Aux.ListTenantQuotaIDs(ctx, tenantID, cursor, batchSize)
 		if err != nil {
 			return domain.TenantQuota{}, false, translateError(err)
 		}
 		if len(ids) > 0 {
-			q, ok, batchStale, loadErr := s.findFirstLiveTenantQuota(ctx, tenantID, ids)
+			q, ok, batchStale, loadErr := s.svc.findFirstLiveTenantQuota(ctx, tenantID, ids)
 			if loadErr != nil {
 				return domain.TenantQuota{}, false, loadErr
 			}
@@ -347,13 +347,13 @@ func (s *Service) findTenantQuotaWithPrune(ctx context.Context, tenantID string,
 	if pruneStale && len(staleIDs) > 0 {
 		// Best-effort lazy pruning: stale members are already skipped, so a
 		// transient prune failure must not block job admission.
-		_ = s.deps.Aux.PruneTenantQuotaIDs(ctx, tenantID, staleIDs...)
+		_ = s.svc.deps.Aux.PruneTenantQuotaIDs(ctx, tenantID, staleIDs...)
 	}
 	return matched, found, nil
 }
 
-func (s *Service) findFirstLiveTenantQuota(ctx context.Context, tenantID string, ids []string) (domain.TenantQuota, bool, []string, error) {
-	loaded, err := s.deps.Aux.LoadTenantQuotasBatch(ctx, ids)
+func (s *indexService) findFirstLiveTenantQuota(ctx context.Context, tenantID string, ids []string) (domain.TenantQuota, bool, []string, error) {
+	loaded, err := s.svc.deps.Aux.LoadTenantQuotasBatch(ctx, ids)
 	if err != nil {
 		return domain.TenantQuota{}, false, nil, translateError(err)
 	}

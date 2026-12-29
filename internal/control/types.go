@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -397,36 +395,6 @@ func (d Dependencies) validate() error {
 	default:
 		return nil
 	}
-}
-
-// Service is the transport-neutral Plane 1 Control Plane application service.
-type Service struct {
-	cfg                      Config
-	deps                     Dependencies
-	scheduler                ilb.Scheduler
-	approvalIndexBackfilled  atomic.Bool
-	approvalStatusBackfilled atomic.Bool
-	bufferedWaitSweepMu      sync.Mutex
-	bufferedWaitSweepCursor  string
-	bufferedWaitLastSweep    time.Time
-	depsSweepMu              sync.Mutex
-	depsSweepCursor          string
-	depsLastSweep            time.Time
-}
-
-// NewService validates cfg and deps and constructs a ready Control Plane Service.
-func NewService(cfg Config, deps Dependencies) (*Service, error) {
-	if err := cfg.validate(); err != nil {
-		return nil, err
-	}
-	if err := deps.validate(); err != nil {
-		return nil, err
-	}
-	sched, err := ilb.NewScheduler(cfg.ILBPolicy)
-	if err != nil {
-		return nil, fmt.Errorf("control: init ILB scheduler: %w", err)
-	}
-	return &Service{cfg: cfg, deps: deps, scheduler: sched}, nil
 }
 
 // Precondition holds RFC 9110 conditional request headers.

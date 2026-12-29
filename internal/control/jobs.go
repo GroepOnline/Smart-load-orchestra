@@ -12,35 +12,35 @@ import (
 )
 
 // ListJobs lists Job records with optional indexed filters and cursor pagination.
-func (s *Service) ListJobs(ctx context.Context, filter JobListFilter, cursor string, limit int) (ListPage[domain.Job], error) {
-	return listJobs(ctx, s, filter, cursor, limit)
+func (s *jobLifecycleService) ListJobs(ctx context.Context, filter JobListFilter, cursor string, limit int) (ListPage[domain.Job], error) {
+	return listJobs(ctx, s.svc, filter, cursor, limit)
 }
 
 // GetJob loads a Job by ID and populates latest_attempt_id when an attempt exists.
-func (s *Service) GetJob(ctx context.Context, id string) (domain.Job, int64, error) {
-	return s.getJobWithLatestAttempt(ctx, id)
+func (s *jobLifecycleService) GetJob(ctx context.Context, id string) (domain.Job, int64, error) {
+	return s.svc.getJobWithLatestAttempt(ctx, id)
 }
 
 // PutJob updates a Job with If-Match CAS and moves tenant admission counters atomically.
-func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j domain.Job) (domain.Job, int64, error) {
+func (s *jobLifecycleService) PutJob(ctx context.Context, id string, opts MutateOptions, j domain.Job) (domain.Job, int64, error) {
 	var zero domain.Job
 	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
 		return zero, 0, badRequest(err.Error(), err)
 	}
-	pre, mutationID, err := preparePutEntity(s, domain.KindJob, id, opts, j, func(v *domain.Job) *domain.Envelope { return &v.Envelope })
+	pre, mutationID, err := preparePutEntity(s.svc, domain.KindJob, id, opts, j, func(v *domain.Job) *domain.Envelope { return &v.Envelope })
 	if err != nil {
 		return zero, 0, err
 	}
-	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, domain.KindJob, id)
+	prevRaw, curRev, lifecycle, err := s.svc.deps.Entities.LoadWithLifecycle(ctx, domain.KindJob, id)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
-			if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, opts.DryRun, s.afterJobPutSave); handled {
+			if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.Job](ctx, s.svc, domain.KindJob, id, mutationID, opts.DryRun, s.svc.afterJobPutSave); handled {
 				return recovered, rev, recErr
 			}
 		}
 		return zero, 0, translateError(err)
 	}
-	if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, opts.DryRun, s.afterJobPutSave); handled {
+	if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.Job](ctx, s.svc, domain.KindJob, id, mutationID, opts.DryRun, s.svc.afterJobPutSave); handled {
 		return recovered, rev, recErr
 	}
 	if curRev != pre.revision {
@@ -60,23 +60,23 @@ func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j d
 	j.SchemaVersion = domain.SchemaV1
 	j.Revision = curRev + 1
 	j.CreatedAt = prev.CreatedAt
-	j.UpdatedAt = s.nowUTC()
+	j.UpdatedAt = s.svc.nowUTC()
 	raw, err := json.Marshal(j)
 	if err != nil {
 		return zero, 0, err
 	}
-	if err := s.validateJobAdmission(ctx, raw, j); err != nil {
+	if err := s.svc.validateJobAdmission(ctx, raw, j); err != nil {
 		return zero, 0, err
 	}
 	if opts.DryRun {
 		return j, curRev + 1, nil
 	}
-	return executeJobPutMutation(ctx, s, id, pre.revision, curRev, prevRaw, raw, mutationID, lifecycle, prev, j)
+	return executeJobPutMutation(ctx, s.svc, id, pre.revision, curRev, prevRaw, raw, mutationID, lifecycle, prev, j)
 }
 
 // DeleteJob deletes a Job with If-Match CAS and releases its tenant admission counter atomically.
-func (s *Service) DeleteJob(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntityWithCustomMutation[domain.Job](ctx, s, domain.KindJob, id, opts, nil, executeJobDeleteMutation)
+func (s *jobLifecycleService) DeleteJob(ctx context.Context, id string, opts MutateOptions) error {
+	return deleteEntityWithCustomMutation[domain.Job](ctx, s.svc, domain.KindJob, id, opts, nil, executeJobDeleteMutation)
 }
 
 func jobCancellableActive(state domain.JobState) bool {
@@ -115,11 +115,11 @@ func preWriteControlError(err error) bool {
 	}
 }
 
-func (s *Service) jobCancellationMaxAttempts(ctx context.Context) (int, error) {
-	pol, _, err := s.loadActivePolicy(ctx)
+func (s *jobLifecycleService) jobCancellationMaxAttempts(ctx context.Context) (int, error) {
+	pol, _, err := s.svc.loadActivePolicy(ctx)
 	if err != nil {
 		if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
-			return s.cfg.JobCancellationMaxAttempts, nil
+			return s.svc.cfg.JobCancellationMaxAttempts, nil
 		}
 		return 0, err
 	}
@@ -128,18 +128,18 @@ func (s *Service) jobCancellationMaxAttempts(ctx context.Context) (int, error) {
 			return int(limit.Value), nil
 		}
 	}
-	return s.cfg.JobCancellationMaxAttempts, nil
+	return s.svc.cfg.JobCancellationMaxAttempts, nil
 }
 
-func (s *Service) cancelJobWithCAS(ctx context.Context, initial domain.Job, dryRun bool) (domain.Job, int64, bool, error) {
-	return s.cancelJobWithCASAttempts(ctx, initial, dryRun, 0)
+func (s *jobLifecycleService) cancelJobWithCAS(ctx context.Context, initial domain.Job, dryRun bool) (domain.Job, int64, bool, error) {
+	return s.svc.cancelJobWithCASAttempts(ctx, initial, dryRun, 0)
 }
 
-func (s *Service) cancelJobWithCASAttempts(ctx context.Context, initial domain.Job, dryRun bool, maxAttempts int) (domain.Job, int64, bool, error) {
+func (s *jobLifecycleService) cancelJobWithCASAttempts(ctx context.Context, initial domain.Job, dryRun bool, maxAttempts int) (domain.Job, int64, bool, error) {
 	var zero domain.Job
 	if maxAttempts <= 0 {
 		var err error
-		maxAttempts, err = s.jobCancellationMaxAttempts(ctx)
+		maxAttempts, err = s.svc.jobCancellationMaxAttempts(ctx)
 		if err != nil {
 			return zero, 0, false, beforeSideEffects(err)
 		}
@@ -153,7 +153,7 @@ func (s *Service) cancelJobWithCASAttempts(ctx context.Context, initial domain.J
 		next := current
 		next.State = domain.JobCancelled
 		ifMatch := domain.ETag(current.Revision)
-		updated, newRev, err := s.PutJob(ctx, current.ID, MutateOptions{
+		updated, newRev, err := s.svc.PutJob(ctx, current.ID, MutateOptions{
 			Precondition: Precondition{IfMatch: &ifMatch},
 			DryRun:       dryRun,
 		}, next)
@@ -167,7 +167,7 @@ func (s *Service) cancelJobWithCASAttempts(ctx context.Context, initial domain.J
 			return zero, 0, false, err
 		}
 		lastErr = err
-		reread, _, err := s.GetJob(ctx, current.ID)
+		reread, _, err := s.svc.GetJob(ctx, current.ID)
 		if err != nil {
 			return zero, 0, false, beforeSideEffects(err)
 		}
@@ -182,16 +182,16 @@ func (s *Service) cancelJobWithCASAttempts(ctx context.Context, initial domain.J
 // CancelJob idempotently transitions an active Job to cancelled via
 // revision-bound PutJob CAS, fencing active attempt leases and releasing
 // tenant admission counters while preserving the job record and audit trail.
-func (s *Service) CancelJob(ctx context.Context, opts MutateOptions, id string) (domain.Job, int64, error) {
-	return s.cancelJobWithInitial(ctx, opts, id, nil, 0)
+func (s *jobLifecycleService) CancelJob(ctx context.Context, opts MutateOptions, id string) (domain.Job, int64, error) {
+	return s.svc.cancelJobWithInitial(ctx, opts, id, nil, 0)
 }
 
-func (s *Service) cancelJobWithInitial(ctx context.Context, opts MutateOptions, id string, prefetched *domain.Job, maxAttempts int) (domain.Job, int64, error) {
+func (s *jobLifecycleService) cancelJobWithInitial(ctx context.Context, opts MutateOptions, id string, prefetched *domain.Job, maxAttempts int) (domain.Job, int64, error) {
 	var zero domain.Job
 	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
 		return zero, 0, badRequest(err.Error(), err)
 	}
-	res, err := runIdempotent(ctx, s, opts, "cancel:job", id, struct{}{}, id, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "cancel:job", id, struct{}{}, id, "",
 		func(ctx context.Context, _ string, recovering bool) (idemOutcome[domain.Job], error) {
 			var out idemOutcome[domain.Job]
 			var current domain.Job
@@ -201,7 +201,7 @@ func (s *Service) cancelJobWithInitial(ctx context.Context, opts MutateOptions, 
 				curRev = current.Revision
 			} else {
 				var err error
-				current, curRev, err = s.GetJob(ctx, id)
+				current, curRev, err = s.svc.GetJob(ctx, id)
 				if err != nil {
 					return out, beforeSideEffects(err)
 				}
@@ -212,7 +212,7 @@ func (s *Service) cancelJobWithInitial(ctx context.Context, opts MutateOptions, 
 			if !jobCancellableActive(current.State) {
 				return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in terminal state %q and cannot be cancelled", id, current.State), nil))
 			}
-			updated, newRev, transitioned, err := s.cancelJobWithCASAttempts(ctx, current, opts.DryRun, maxAttempts)
+			updated, newRev, transitioned, err := s.svc.cancelJobWithCASAttempts(ctx, current, opts.DryRun, maxAttempts)
 			if err != nil {
 				return out, err
 			}
@@ -234,11 +234,11 @@ func (s *Service) cancelJobWithInitial(ctx context.Context, opts MutateOptions, 
 // queued Job linked via retry_of_job_id, applying any validated overrides, and
 // routes it through CreateJob admission so budgets, tenant quotas, dedupe
 // policy, and CD freshness apply.
-func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string, overrides ...RetryJobOverrides) (domain.Job, int64, error) {
-	return s.retryJobWithInitial(ctx, opts, id, nil, overrides...)
+func (s *jobLifecycleService) RetryJob(ctx context.Context, opts MutateOptions, id string, overrides ...RetryJobOverrides) (domain.Job, int64, error) {
+	return s.svc.retryJobWithInitial(ctx, opts, id, nil, overrides...)
 }
 
-func (s *Service) retryJobWithInitial(ctx context.Context, opts MutateOptions, id string, prefetched *domain.Job, overrides ...RetryJobOverrides) (domain.Job, int64, error) {
+func (s *jobLifecycleService) retryJobWithInitial(ctx context.Context, opts MutateOptions, id string, prefetched *domain.Job, overrides ...RetryJobOverrides) (domain.Job, int64, error) {
 	var zero domain.Job
 	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
 		return zero, 0, badRequest(err.Error(), err)
@@ -247,16 +247,16 @@ func (s *Service) retryJobWithInitial(ctx context.Context, opts MutateOptions, i
 	if err != nil {
 		return zero, 0, err
 	}
-	candidateID, err := s.deps.IDs.NewEntityID(domain.KindJob)
+	candidateID, err := s.svc.deps.IDs.NewEntityID(domain.KindJob)
 	if err != nil {
 		return zero, 0, err
 	}
 	reqPayload := retryJobRequestPayload(opts.ExpectedDispatchMode, override)
-	res, err := runIdempotent(ctx, s, opts, "retry:job", id, reqPayload, candidateID, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "retry:job", id, reqPayload, candidateID, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
 			var out idemOutcome[domain.Job]
 			if recovering {
-				if existing, rev, getErr := s.GetJob(ctx, assignedID); getErr == nil {
+				if existing, rev, getErr := s.svc.GetJob(ctx, assignedID); getErr == nil {
 					return idemOutcome[domain.Job]{Value: existing, Revision: rev, Status: 201}, nil
 				}
 			}
@@ -265,7 +265,7 @@ func (s *Service) retryJobWithInitial(ctx context.Context, opts MutateOptions, i
 				source = *prefetched
 			} else {
 				var err error
-				source, _, err = s.GetJob(ctx, id)
+				source, _, err = s.svc.GetJob(ctx, id)
 				if err != nil {
 					return out, beforeSideEffects(err)
 				}
@@ -281,7 +281,7 @@ func (s *Service) retryJobWithInitial(ctx context.Context, opts MutateOptions, i
 			createOpts := opts
 			createOpts.TenantID = source.TenantID
 			createOpts.retryOverrideFields = changedFields
-			created, rev, err := s.CreateJob(ctx, createOpts, cloned)
+			created, rev, err := s.svc.CreateJob(ctx, createOpts, cloned)
 			if err != nil {
 				return out, err
 			}
@@ -294,7 +294,7 @@ func (s *Service) retryJobWithInitial(ctx context.Context, opts MutateOptions, i
 }
 
 // ReceiveWebhook validates sourceId, enforces Idempotency-Key, and emits an inbound event.
-func (s *Service) ReceiveWebhook(ctx context.Context, opts MutateOptions, sourceID string, payload map[string]any) (AcceptedResult, error) {
+func (s *jobLifecycleService) ReceiveWebhook(ctx context.Context, opts MutateOptions, sourceID string, payload map[string]any) (AcceptedResult, error) {
 	var zero AcceptedResult
 	if err := domain.ValidateEntityID(domain.KindSource, sourceID); err != nil {
 		return zero, badRequest(err.Error(), err)
@@ -302,14 +302,14 @@ func (s *Service) ReceiveWebhook(ctx context.Context, opts MutateOptions, source
 	if payload == nil {
 		return zero, badRequest("webhook payload must be a JSON object", nil)
 	}
-	candidateEventID, err := s.deps.IDs.NewEntityID(domain.KindEvent)
+	candidateEventID, err := s.svc.deps.IDs.NewEntityID(domain.KindEvent)
 	if err != nil {
 		return zero, err
 	}
-	res, err := runIdempotent(ctx, s, opts, "webhook:in", sourceID, payload, candidateEventID, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "webhook:in", sourceID, payload, candidateEventID, "",
 		func(ctx context.Context, eventID string, _ bool) (idemOutcome[AcceptedResult], error) {
 			var out idemOutcome[AcceptedResult]
-			src, _, err := getEntity[domain.Source](ctx, s, domain.KindSource, sourceID)
+			src, _, err := getEntity[domain.Source](ctx, s.svc, domain.KindSource, sourceID)
 			if err != nil {
 				return out, err
 			}
@@ -322,7 +322,7 @@ func (s *Service) ReceiveWebhook(ctx context.Context, opts MutateOptions, source
 				}
 			}
 			if !opts.DryRun {
-				now := s.nowUTC()
+				now := s.svc.nowUTC()
 				ev := domain.Event{
 					Envelope: domain.Envelope{
 						ID:            eventID,
@@ -332,10 +332,10 @@ func (s *Service) ReceiveWebhook(ctx context.Context, opts MutateOptions, source
 						UpdatedAt:     now,
 					},
 					Type:  "webhook.received",
-					Shard: s.shardFor(sourceID),
+					Shard: s.svc.shardFor(sourceID),
 					Data:  map[string]any{"source_id": sourceID, "payload": payload},
 				}
-				if err := s.deps.Outbox.Append(ctx, ev); err != nil {
+				if err := s.svc.deps.Outbox.Append(ctx, ev); err != nil {
 					return out, translateError(err)
 				}
 			}

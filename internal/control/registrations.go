@@ -33,20 +33,20 @@ func (f RegistrationListFilter) Validate() error {
 }
 
 // GetRegistration loads one Registration and its current revision.
-func (s *Service) GetRegistration(ctx context.Context, id string) (domain.Registration, int64, error) {
-	return getEntity[domain.Registration](ctx, s, domain.KindRegistration, id)
+func (s *registrationLeaseService) GetRegistration(ctx context.Context, id string) (domain.Registration, int64, error) {
+	return getEntity[domain.Registration](ctx, s.svc, domain.KindRegistration, id)
 }
 
 // ListRegistrations returns a cursor-paginated page of Registrations, using the
 // secondary status index when filter.Status is set.
-func (s *Service) ListRegistrations(ctx context.Context, filter RegistrationListFilter, cursor string, limit int) (ListPage[domain.Registration], error) {
+func (s *registrationLeaseService) ListRegistrations(ctx context.Context, filter RegistrationListFilter, cursor string, limit int) (ListPage[domain.Registration], error) {
 	if err := filter.Validate(); err != nil {
 		return ListPage[domain.Registration]{}, err
 	}
 	if filter.IsEmpty() {
-		return listEntities[domain.Registration](ctx, s, domain.KindRegistration, cursor, limit)
+		return listEntities[domain.Registration](ctx, s.svc, domain.KindRegistration, cursor, limit)
 	}
-	return listRegistrationsFiltered(ctx, s, *filter.Status, cursor, limit)
+	return listRegistrationsFiltered(ctx, s.svc, *filter.Status, cursor, limit)
 }
 
 func listRegistrationsFiltered(ctx context.Context, s *Service, status domain.RegistrationStatus, cursor string, limit int) (ListPage[domain.Registration], error) {
@@ -108,16 +108,16 @@ func listRegistrationsFiltered(ctx context.Context, s *Service, status domain.Re
 
 // ApproveRegistration approves a pending node Registration and binds it to a
 // pending node-daemon System after exact revision and capability validation.
-func (s *Service) ApproveRegistration(ctx context.Context, opts MutateOptions, id string, binding RegistrationBinding) (AcceptedResult, error) {
-	return s.transitionRegistration(ctx, opts, id, domain.DecisionApprove, &binding)
+func (s *registrationLeaseService) ApproveRegistration(ctx context.Context, opts MutateOptions, id string, binding RegistrationBinding) (AcceptedResult, error) {
+	return s.svc.transitionRegistration(ctx, opts, id, domain.DecisionApprove, &binding)
 }
 
 // RejectRegistration rejects a pending node Registration without binding it.
-func (s *Service) RejectRegistration(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
-	return s.transitionRegistration(ctx, opts, id, domain.DecisionReject, nil)
+func (s *registrationLeaseService) RejectRegistration(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.svc.transitionRegistration(ctx, opts, id, domain.DecisionReject, nil)
 }
 
-func (s *Service) transitionRegistration(ctx context.Context, opts MutateOptions, id string, event domain.DecisionEvent, binding *RegistrationBinding) (AcceptedResult, error) {
+func (s *registrationLeaseService) transitionRegistration(ctx context.Context, opts MutateOptions, id string, event domain.DecisionEvent, binding *RegistrationBinding) (AcceptedResult, error) {
 	var zero AcceptedResult
 	if err := domain.ValidateEntityID(domain.KindRegistration, id); err != nil {
 		return zero, badRequest(err.Error(), err)
@@ -126,15 +126,15 @@ func (s *Service) transitionRegistration(ctx context.Context, opts MutateOptions
 	if err != nil {
 		return zero, err
 	}
-	preRev, err := preflightRegistrationRevision(ctx, s, id)
+	preRev, err := preflightRegistrationRevision(ctx, s.svc, id)
 	if err != nil {
 		return zero, err
 	}
 	expectedStatus := registrationTransitionTarget(event)
 	sagaToken := id + "#rev:" + strconv.FormatInt(preRev, 10)
-	res, err := runIdempotent(ctx, s, opts, "registration:"+string(event), id, reqPayload, sagaToken, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "registration:"+string(event), id, reqPayload, sagaToken, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[AcceptedResult], error) {
-			return s.executeRegistrationTransition(ctx, opts, id, assignedID, event, binding, expectedStatus, requiredRev, recovering)
+			return s.svc.executeRegistrationTransition(ctx, opts, id, assignedID, event, binding, expectedStatus, requiredRev, recovering)
 		})
 	if err != nil {
 		return zero, err
@@ -185,26 +185,26 @@ func preflightRegistrationRevision(ctx context.Context, s *Service, id string) (
 	return preRev, nil
 }
 
-func (s *Service) executeRegistrationTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, event domain.DecisionEvent, binding *RegistrationBinding, expectedStatus domain.RegistrationStatus, requiredRev int64, recovering bool) (idemOutcome[AcceptedResult], error) {
+func (s *registrationLeaseService) executeRegistrationTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, event domain.DecisionEvent, binding *RegistrationBinding, expectedStatus domain.RegistrationStatus, requiredRev int64, recovering bool) (idemOutcome[AcceptedResult], error) {
 	var out idemOutcome[AcceptedResult]
 	if recovering {
-		recovered, ok, err := s.recoverRegistrationTransition(ctx, opts, id, sagaToken, event, binding, expectedStatus)
+		recovered, ok, err := s.svc.recoverRegistrationTransition(ctx, opts, id, sagaToken, event, binding, expectedStatus)
 		if err != nil || ok {
 			return recovered, err
 		}
 	}
-	prepared, err := s.prepareRegistrationTransition(ctx, id, event, binding, requiredRev)
+	prepared, err := s.svc.prepareRegistrationTransition(ctx, id, event, binding, requiredRev)
 	if err != nil {
 		return out, err
 	}
 	if !opts.DryRun {
-		if _, err := s.deps.Entities.Save(ctx, domain.KindRegistration, prepared.raw, prepared.revision); err != nil {
+		if _, err := s.svc.deps.Entities.Save(ctx, domain.KindRegistration, prepared.raw, prepared.revision); err != nil {
 			return out, translateError(err)
 		}
-		if err := s.deps.Aux.SyncRegistrationStatusIndex(ctx, id, prepared.registration.Status); err != nil {
+		if err := s.svc.deps.Aux.SyncRegistrationStatusIndex(ctx, id, prepared.registration.Status); err != nil {
 			return out, translateError(err)
 		}
-		if err := s.emitEventWithID(ctx, sagaEventID(opts, "registration:"+string(event), id), "registration."+string(event), id, nil, bindingSystemID(event, binding), registrationTransitionEventData(event, prepared.registration, binding, opts)); err != nil {
+		if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "registration:"+string(event), id), "registration."+string(event), id, nil, bindingSystemID(event, binding), registrationTransitionEventData(event, prepared.registration, binding, opts)); err != nil {
 			return out, err
 		}
 	}
@@ -217,9 +217,9 @@ type preparedRegistrationTransition struct {
 	revision     int64
 }
 
-func (s *Service) prepareRegistrationTransition(ctx context.Context, id string, event domain.DecisionEvent, binding *RegistrationBinding, requiredRev int64) (preparedRegistrationTransition, error) {
+func (s *registrationLeaseService) prepareRegistrationTransition(ctx context.Context, id string, event domain.DecisionEvent, binding *RegistrationBinding, requiredRev int64) (preparedRegistrationTransition, error) {
 	var prepared preparedRegistrationTransition
-	reg, curRev, err := getEntity[domain.Registration](ctx, s, domain.KindRegistration, id)
+	reg, curRev, err := getEntity[domain.Registration](ctx, s.svc, domain.KindRegistration, id)
 	if err != nil {
 		return prepared, beforeSideEffects(err)
 	}
@@ -230,7 +230,7 @@ func (s *Service) prepareRegistrationTransition(ctx context.Context, id string, 
 		return prepared, beforeSideEffects(conflict(ErrCodeStateConflict, "pending registration already carries system binding evidence", nil))
 	}
 	if event == domain.DecisionApprove {
-		if err := s.validateRegistrationBinding(ctx, reg, *binding); err != nil {
+		if err := s.svc.validateRegistrationBinding(ctx, reg, *binding); err != nil {
 			return prepared, beforeSideEffects(err)
 		}
 	}
@@ -242,12 +242,12 @@ func (s *Service) prepareRegistrationTransition(ctx context.Context, id string, 
 		reg.SystemID = &systemID
 	}
 	reg.Revision = curRev + 1
-	reg.UpdatedAt = s.nowUTC()
+	reg.UpdatedAt = s.svc.nowUTC()
 	raw, err := json.Marshal(reg)
 	if err != nil {
 		return prepared, beforeSideEffects(err)
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindRegistration, raw, reg.Validate); err != nil {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindRegistration, raw, reg.Validate); err != nil {
 		return prepared, beforeSideEffects(err)
 	}
 	return preparedRegistrationTransition{registration: reg, raw: raw, revision: curRev}, nil
@@ -276,7 +276,7 @@ func registrationTransitionEventData(event domain.DecisionEvent, reg domain.Regi
 	return data
 }
 
-func (s *Service) recoverRegistrationTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, event domain.DecisionEvent, binding *RegistrationBinding, expectedStatus domain.RegistrationStatus) (idemOutcome[AcceptedResult], bool, error) {
+func (s *registrationLeaseService) recoverRegistrationTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, event domain.DecisionEvent, binding *RegistrationBinding, expectedStatus domain.RegistrationStatus) (idemOutcome[AcceptedResult], bool, error) {
 	var out idemOutcome[AcceptedResult]
 	parts := strings.Split(sagaToken, "#rev:")
 	if len(parts) != 2 || parts[0] != id {
@@ -286,7 +286,7 @@ func (s *Service) recoverRegistrationTransition(ctx context.Context, opts Mutate
 	if err != nil {
 		return out, false, nil
 	}
-	reg, curRev, err := getEntity[domain.Registration](ctx, s, domain.KindRegistration, id)
+	reg, curRev, err := getEntity[domain.Registration](ctx, s.svc, domain.KindRegistration, id)
 	if err != nil {
 		return out, false, err
 	}
@@ -301,18 +301,18 @@ func (s *Service) recoverRegistrationTransition(ctx context.Context, opts Mutate
 		return out, false, nil
 	}
 	if !opts.DryRun {
-		if err := s.deps.Aux.SyncRegistrationStatusIndex(ctx, id, reg.Status); err != nil {
+		if err := s.svc.deps.Aux.SyncRegistrationStatusIndex(ctx, id, reg.Status); err != nil {
 			return out, false, translateError(err)
 		}
-		if err := s.emitEventWithID(ctx, sagaEventID(opts, "registration:"+string(event), id), "registration."+string(event), id, nil, bindingSystemID(event, binding), registrationTransitionEventData(event, reg, binding, opts)); err != nil {
+		if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "registration:"+string(event), id), "registration."+string(event), id, nil, bindingSystemID(event, binding), registrationTransitionEventData(event, reg, binding, opts)); err != nil {
 			return out, false, err
 		}
 	}
 	return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(reg.Status)}, Status: 202}, true, nil
 }
 
-func (s *Service) validateRegistrationBinding(ctx context.Context, reg domain.Registration, binding RegistrationBinding) error {
-	sys, sysRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, binding.SystemID)
+func (s *registrationLeaseService) validateRegistrationBinding(ctx context.Context, reg domain.Registration, binding RegistrationBinding) error {
+	sys, sysRev, err := getEntity[domain.System](ctx, s.svc, domain.KindSystem, binding.SystemID)
 	if err != nil {
 		return err
 	}
@@ -322,7 +322,7 @@ func (s *Service) validateRegistrationBinding(ctx context.Context, reg domain.Re
 	if sys.Status != domain.SystemPending {
 		return conflict(ErrCodeStateConflict, "registration binding is limited to pending Systems; online scale-out is a separate activation contract", nil)
 	}
-	adapter, _, err := getEntity[domain.AdapterType](ctx, s, domain.KindAdapterType, sys.AdapterTypeID)
+	adapter, _, err := getEntity[domain.AdapterType](ctx, s.svc, domain.KindAdapterType, sys.AdapterTypeID)
 	if err != nil {
 		return err
 	}

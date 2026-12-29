@@ -93,7 +93,7 @@ func jobBackfillExpectedRepoID(job domain.Job) int64 {
 	return job.Impact.RepositoryID
 }
 
-func (s *EntityStore) backfillOneJobSecondaryIndexes(ctx context.Context, raw json.RawMessage, seenConc map[string]struct{}, report *JobSecondaryIndexMigrationReport) error {
+func (s *jobIndexStore) backfillOneJobSecondaryIndexes(ctx context.Context, raw json.RawMessage, seenConc map[string]struct{}, report *JobSecondaryIndexMigrationReport) error {
 	curRaw := raw
 	const maxAttempts = 3
 	var lastJobID string
@@ -111,7 +111,7 @@ func (s *EntityStore) backfillOneJobSecondaryIndexes(ctx context.Context, raw js
 		if err != nil {
 			return err
 		}
-		reply, err := s.pin.Run(
+		reply, err := s.store.pin.Run(
 			ctx,
 			ControlJobIndexBackfillEntry,
 			[]string{
@@ -122,7 +122,7 @@ func (s *EntityStore) backfillOneJobSecondaryIndexes(ctx context.Context, raw js
 				job.ID, idxKeys.concGroupMember,
 				string(job.State), job.TenantID, jobBackfillExpectedRepoID(job), job.PoolID,
 			},
-			s.writePin,
+			s.store.writePin,
 		)
 		if err != nil {
 			return translateControl(err)
@@ -135,7 +135,7 @@ func (s *EntityStore) backfillOneJobSecondaryIndexes(ctx context.Context, raw js
 			if attempt+1 == maxAttempts {
 				break
 			}
-			reloaded, _, loadErr := s.Load(ctx, domain.KindJob, job.ID)
+			reloaded, _, loadErr := s.store.Load(ctx, domain.KindJob, job.ID)
 			if errors.Is(loadErr, ErrNotFound) {
 				return nil
 			}
@@ -173,13 +173,13 @@ func recordBackfillEntryOutcome(out backfillEntryOutcome, concGroupMember string
 // populating {tenant:ctl-job}:idx:conc_queued, {tenant:ctl-job}:idx:pr:<sha256>,
 // {tenant:ctl-job}:idx:dedupe:<sha256>, and the filter indexes (state, tenant,
 // repository, pool) from pre-existing jobs.
-func (s *EntityStore) BackfillJobSecondaryIndexes(ctx context.Context, scanLimit int) (JobSecondaryIndexMigrationReport, error) {
+func (s *jobIndexStore) BackfillJobSecondaryIndexes(ctx context.Context, scanLimit int) (JobSecondaryIndexMigrationReport, error) {
 	var report JobSecondaryIndexMigrationReport
 	if scanLimit < 1 {
 		return report, ErrBadInput
 	}
 	completeKey := JobSecondaryIndexBackfillCompleteKey()
-	completed, err := jobSecondaryIndexBackfillCompleted(ctx, s, completeKey)
+	completed, err := jobSecondaryIndexBackfillCompleted(ctx, s.store, completeKey)
 	if err != nil {
 		return report, err
 	}
@@ -190,13 +190,13 @@ func (s *EntityStore) BackfillJobSecondaryIndexes(ctx context.Context, scanLimit
 	seenConc := map[string]struct{}{}
 	cursor := ""
 	for {
-		raws, next, err := s.Scan(ctx, domain.KindJob, cursor, scanLimit)
+		raws, next, err := s.store.Scan(ctx, domain.KindJob, cursor, scanLimit)
 		if err != nil {
 			return report, err
 		}
 		for _, raw := range raws {
 			report.ScannedJobs++
-			if err := s.backfillOneJobSecondaryIndexes(ctx, raw, seenConc, &report); err != nil {
+			if err := s.store.backfillOneJobSecondaryIndexes(ctx, raw, seenConc, &report); err != nil {
 				return report, err
 			}
 		}
@@ -205,7 +205,7 @@ func (s *EntityStore) BackfillJobSecondaryIndexes(ctx context.Context, scanLimit
 		}
 		cursor = next
 	}
-	if _, err := s.pin.Run(ctx, ControlJobIndexBackfillComplete, []string{completeKey}, nil, s.writePin); err != nil {
+	if _, err := s.store.pin.Run(ctx, ControlJobIndexBackfillComplete, []string{completeKey}, nil, s.store.writePin); err != nil {
 		return report, translateControl(err)
 	}
 	return report, nil
