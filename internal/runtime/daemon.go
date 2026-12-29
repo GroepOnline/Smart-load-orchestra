@@ -206,7 +206,7 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 			backoff = nextBackoff(backoff, maxDelay)
 			continue
 		}
-		receivedOffer, connErr := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, conn, sem, wg)
+		receivedOffer, connErr := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, sem, wg)
 		_ = conn.CloseNow()
 		if receivedOffer {
 			backoff = d.initialBackoff()
@@ -226,6 +226,7 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 
 func (d *Daemon) pumpOfferConn(
 	waitCtx, intakeCtx, attemptCtx context.Context,
+	cancelWait context.CancelFunc,
 	conn *websocket.Conn,
 	sem chan struct{},
 	wg *sync.WaitGroup,
@@ -246,7 +247,7 @@ func (d *Daemon) pumpOfferConn(
 			return receivedOffer, err
 		}
 		receivedOffer = true
-		if intakeCtx.Err() != nil || attemptCtx.Err() != nil {
+		if intakeCtx.Err() != nil || attemptCtx.Err() != nil || d.fatalError() != nil {
 			<-sem
 			return receivedOffer, nil
 		}
@@ -257,7 +258,7 @@ func (d *Daemon) pumpOfferConn(
 		d.activeSlots.Add(1)
 		d.notifyHeartbeat()
 		wg.Add(1)
-		go d.runWorkerSlot(attemptCtx, sem, wg, attemptID)
+		go d.runWorkerSlot(attemptCtx, cancelWait, sem, wg, attemptID)
 	}
 }
 

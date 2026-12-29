@@ -65,5 +65,11 @@ if has_any_psi then
     'psi_memory_avg10_micro', string.format('%.0f', psi_mem),
     'psi_io_avg10_micro', string.format('%.0f', psi_io),
     'psi_as_of_ms', string.format('%.0f', psi_as_of))
+else
+  redis.call('HDEL', KEYS[1],
+    'psi_cpu_avg10_micro',
+    'psi_memory_avg10_micro',
+    'psi_io_avg10_micro',
+    'psi_as_of_ms')
 end
 return 1

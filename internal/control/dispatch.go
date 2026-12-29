@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -251,7 +252,6 @@ func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan disp
 	plan.attempt.SystemID = offer.SystemID
 	plan.attempt.FenceToken = offer.FenceToken
 	plan.attempt.LeaseExpiresAtMs = offer.LeaseExpiresAtMs
-	s.recordDispatchOfferTelemetry(ctx, job, plan)
 	attemptRaw, err := json.Marshal(plan.attempt)
 	if err != nil {
 		return err
@@ -262,13 +262,14 @@ func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan disp
 	if err := s.createDispatchAttempt(ctx, plan, attemptRaw); err != nil {
 		return err
 	}
+	s.recordDispatchOfferTelemetry(ctx, job, plan)
 	return s.emitDispatchLifecycle(ctx, job, plan)
 }
 
 func (s *Service) recordDispatchOfferTelemetry(ctx context.Context, job domain.Job, plan dispatchPlan) {
 	gammaMicro := ilb.Quantize(s.cfg.ILBPolicy.EWMADecay)
 	peakGammaMicro := ilb.Quantize(s.cfg.ILBPolicy.PeakDecay)
-	_ = s.deps.Aux.RecordPoolSystemAssignment(
+	if err := s.deps.Aux.RecordPoolSystemAssignment(
 		ctx,
 		job.PoolID,
 		plan.attempt.SystemID,
@@ -277,7 +278,14 @@ func (s *Service) recordDispatchOfferTelemetry(ctx context.Context, job domain.J
 		gammaMicro,
 		peakGammaMicro,
 		s.nowUTC().UnixMilli(),
-	)
+	); err != nil {
+		slog.WarnContext(ctx, "control: record pool system assignment telemetry failed",
+			"pool_id", job.PoolID,
+			"system_id", plan.attempt.SystemID,
+			"attempt_id", plan.attempt.ID,
+			"error", err,
+		)
+	}
 }
 
 func (s *Service) createDispatchAttempt(ctx context.Context, plan dispatchPlan, attemptRaw json.RawMessage) error {

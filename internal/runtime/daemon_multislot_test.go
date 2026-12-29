@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -236,6 +237,56 @@ func TestDaemonMultislotConcurrentExecutionAndPSIHeartbeat(t *testing.T) {
 		if comp, ok := ms.completions[id]; !ok || comp.ExitCode != 0 {
 			t.Fatalf("completion[%s]=%+v ok=%v, want exit_code=0", id, comp, ok)
 		}
+	}
+}
+
+type errStdoutWriter struct {
+	err error
+}
+
+func (w errStdoutWriter) Write([]byte) (int, error) {
+	return 0, w.err
+}
+
+func TestDaemonFatalWorkerErrorUnblocksIdleOfferStream(t *testing.T) {
+	ms, srv := newMultislotTestServer(t, 4, 5*time.Second)
+	client := newDaemonTestClient(t, []string{srv.URL})
+	encodeBoom := errors.New("stdout broken pipe")
+
+	daemon, err := NewDaemon(client, DaemonConfig{
+		Runner: RunnerConfig{
+			Policy:         daemonTestPolicy(4096),
+			Capacity:       Capacity{CPUMillis: 4000, MemoryBytes: 4096 * 1024 * 1024},
+			AvailableSlots: 2,
+			Command:        []string{"/bin/sh", "-c", "exit 0"},
+			Clock:          daemonTestClock{},
+		},
+		Clock:  daemonTestClock{},
+		Stdout: errStdoutWriter{err: encodeBoom},
+		Stderr: &syncBuffer{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Keep both intakeCtx and attemptCtx active; WebSocket stays open and idle
+	// after the single offer so Daemon.Run can only return if fatal worker error
+	// cancels waitCtx.
+	intakeCtx, cancelIntake := context.WithCancel(context.Background())
+	defer cancelIntake()
+	done := make(chan error, 1)
+	go func() { done <- daemon.Run(intakeCtx, context.Background()) }()
+
+	ms.offers <- "att_fatal_encode"
+
+	select {
+	case runErr := <-done:
+		if !errors.Is(runErr, encodeBoom) {
+			t.Fatalf("daemon.Run error=%v, want wrapped %v", runErr, encodeBoom)
+		}
+	case <-time.After(3 * time.Second):
+		cancelIntake()
+		t.Fatal("daemon.Run hung on idle WebSocket after fatal worker error")
 	}
 }
 

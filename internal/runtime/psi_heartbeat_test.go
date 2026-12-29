@@ -155,3 +155,41 @@ func TestHeartbeatValidatePSI(t *testing.T) {
 		})
 	}
 }
+
+func TestAttemptRunnerBuildHeartbeatReportsPSIReadError(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+	// 1. Malformed PSI file -> non-ErrPSIUnavailable error must be reported via OnPSIError.
+	badRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(badRoot, "cpu"), []byte("malformed psi line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var reported []error
+	r := &AttemptRunner{
+		cfg: RunnerConfig{
+			Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1024},
+			AvailableSlots: 1,
+			PSI:            NewPSIReader(badRoot),
+			Clock:          fixedPSIClock{now: now},
+			OnPSIError:     func(err error) { reported = append(reported, err) },
+		},
+	}
+	hb := r.buildHeartbeat()
+	if len(reported) != 1 {
+		t.Fatalf("reported PSI errors=%d, want 1", len(reported))
+	}
+	if hb.CPUAvg10Micro != nil || hb.MemoryAvg10Micro != nil || hb.IOAvg10Micro != nil || hb.AsOfMs != nil {
+		t.Fatalf("expected nil PSI fields on read failure, got %+v", hb)
+	}
+
+	// 2. Missing PSI directory -> ErrPSIUnavailable must remain silent omit.
+	reported = nil
+	r.cfg.PSI = NewPSIReader(filepath.Join(t.TempDir(), "missing"))
+	hb = r.buildHeartbeat()
+	if len(reported) != 0 {
+		t.Fatalf("reported PSI errors on ErrPSIUnavailable=%v, want none", reported)
+	}
+	if hb.CPUAvg10Micro != nil || hb.AsOfMs != nil {
+		t.Fatalf("expected nil PSI fields when unavailable, got %+v", hb)
+	}
+}

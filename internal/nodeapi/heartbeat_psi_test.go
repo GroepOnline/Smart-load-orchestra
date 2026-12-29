@@ -3,11 +3,13 @@ package nodeapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestHTTPHeartbeatPSIAndOutcomeLearning(t *testing.T) {
@@ -121,5 +123,80 @@ func TestHTTPHeartbeatPSIAndOutcomeLearning(t *testing.T) {
 	}
 	if learn.ErrStreak != 0 {
 		t.Fatalf("expected ErrStreak=0 after succeeded completion, got %d", learn.ErrStreak)
+	}
+}
+
+type failOnIdemCommitPin struct {
+	redisstore.SlotClientProvider
+	commitErr error
+}
+
+func (f failOnIdemCommitPin) Run(ctx context.Context, script *redisstore.Script, keys []string, args []any, pin redisstore.Pin) (any, error) {
+	if script != nil && script.Name == "control_idem_commit" {
+		return nil, f.commitErr
+	}
+	return f.SlotClientProvider.Run(ctx, script, keys, args, pin)
+}
+
+func TestCompleteAttemptCommitFailureDoesNotRecordOutcomeLearning(t *testing.T) {
+	ctx := context.Background()
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	attemptID := env.id(t, domain.KindAttempt)
+	jobID := env.id(t, domain.KindJob)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+
+	claimed, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-commit-fail", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID)
+	if err != nil {
+		t.Fatalf("ClaimLease: %v", err)
+	}
+
+	commitBoom := errors.New("idempotency commit boom")
+	idemStore, err := redisstore.NewIdempotencyStore(failOnIdemCommitPin{
+		SlotClientProvider: env.svc.deps.Slots,
+		commitErr:          commitBoom,
+	}, env.clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatalf("NewIdempotencyStore: %v", err)
+	}
+	env.svc.deps.Idempotency = idemStore
+
+	dur := int64(350)
+	usage := int64(2)
+	_, _, _, err = env.svc.CompleteAttemptWithOutcomeClass(
+		ctx, sysID, attemptID, claimed.FenceToken,
+		1, "failed", "", &usage, &dur, nil,
+		"complete-commit-fail", []byte(`{"exit_code":1}`),
+	)
+	if !errors.Is(err, commitBoom) {
+		t.Fatalf("CompleteAttemptWithOutcomeClass error=%v, want %v", err, commitBoom)
+	}
+
+	tel, err := env.entities.LoadPoolSystemsTelemetryBatch(ctx, poolID, []string{sysID}, env.clock.Now().UnixMilli())
+	if err != nil {
+		t.Fatalf("LoadPoolSystemsTelemetryBatch: %v", err)
+	}
+	if len(tel) != 1 {
+		t.Fatalf("len(tel)=%d, want 1", len(tel))
+	}
+	if tel[0].Learn.HasOutcome || tel[0].Learn.LatencyMicro != 0 || tel[0].Learn.LastOutcomeMs != 0 {
+		t.Fatalf("expected no outcome learning recorded when idempotency commit fails, got %+v", tel[0].Learn)
+	}
+	sysKey, err := redisstore.PoolSystemKey(poolID, sysID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := env.svc.deps.Slots.Cmdable(ctx, sysKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawLearn, err := c.HMGet(ctx, sysKey, "learn_last_outcome_attempt", "learn_has_outcome", "learn_err_streak").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range rawLearn {
+		if v != nil {
+			t.Fatalf("expected outcome learning hash field %d to be unset after commit failure, got %v", i, v)
+		}
 	}
 }

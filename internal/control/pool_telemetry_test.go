@@ -2,6 +2,8 @@ package control
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -186,4 +188,54 @@ func containsString(items []string, target string) bool {
 		}
 	}
 	return false
+}
+
+type failingAttemptCreateStore struct {
+	domain.EntityStore
+	attemptErr error
+}
+
+func (f failingAttemptCreateStore) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	if kind == domain.KindAttempt {
+		return f.attemptErr
+	}
+	return f.EntityStore.Create(ctx, kind, payload)
+}
+
+func TestDispatchAttemptCreateFailureDoesNotRecordAssignmentTelemetry(t *testing.T) {
+	ctx := context.Background()
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, sys, prf, src, _ := seedBasicInfra(t, h)
+
+	createBoom := errors.New("attempt create boom")
+	h.svc.deps.Entities = failingAttemptCreateStore{
+		EntityStore: h.svc.deps.Entities,
+		attemptErr:  createBoom,
+	}
+
+	job := domain.Job{
+		TenantID:       "t-telem-fail",
+		PoolID:         pool.ID,
+		SourceID:       src.ID,
+		ProfileID:      prf.ID,
+		Priority:       1,
+		TrustTier:      "trusted",
+		HandoffMode:    domain.HandoffJITEphemeral,
+		EstimatedUnits: 1,
+		IdempotencyKey: "logical-telem-fail-1",
+	}
+
+	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-telem-fail", TenantID: "t-telem-fail"}, job)
+	if !errors.Is(err, createBoom) {
+		t.Fatalf("CreateJob error=%v, want %v", err, createBoom)
+	}
+
+	h.store.mu.Lock()
+	gotAssign := h.store.poolTelemetry[pool.ID+":"+sys.ID].Learn.AssignmentsMicro
+	gotBursts := len(h.store.poolBurstStarts[pool.ID+":"+sys.ID])
+	h.store.mu.Unlock()
+	if gotAssign != 0 || gotBursts != 0 {
+		t.Fatalf("expected no assignment telemetry on failed attempt creation, got assignments_micro=%d bursts=%d", gotAssign, gotBursts)
+	}
 }

@@ -313,9 +313,13 @@ func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, at
 	}
 	// Terminal replays must settle the amount stored by the first completion.
 	s.logDeferredSettlement(ctx, att, s.settleAttemptBudget(ctx, att))
-	s.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, att)
 	s.revokeAttemptCredentials(ctx, att, "attempt_completed")
-	return s.commitAttemptMutation(ctx, m, att)
+	committed, status, body, err := s.commitAttemptMutation(ctx, m, att)
+	if err != nil {
+		return Attempt{}, 0, nil, err
+	}
+	s.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, committed)
+	return committed, status, body, nil
 }
 
 func (s *Service) recordAttemptOutcomeLearning(ctx context.Context, poolID, sysID string, att Attempt) {

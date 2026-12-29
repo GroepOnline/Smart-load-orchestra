@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,6 +42,7 @@ type RunnerConfig struct {
 	Prepare           PrepareCommand
 	Artifacts         ArtifactConfig
 	OnCleanupError    func(error)
+	OnPSIError        func(error)
 	PSI               *PSIReader
 	Clock             domain.Clock
 	DisableHeartbeats bool
@@ -285,9 +287,22 @@ func (p *preparedProcess) start(cancel context.CancelFunc) error {
 	return nil
 }
 
+func (r *AttemptRunner) reportPSIError(err error) {
+	if err == nil {
+		return
+	}
+	if r.cfg.OnPSIError != nil {
+		r.cfg.OnPSIError(err)
+		return
+	}
+	slog.Warn("runtime: read psi failed", "error", err)
+}
+
 func (r *AttemptRunner) buildHeartbeat() Heartbeat {
 	hb := Heartbeat{Capacity: r.cfg.Capacity, AvailableSlots: r.cfg.AvailableSlots}
-	_ = attachHeartbeatPSI(&hb, r.cfg.PSI, r.cfg.Clock)
+	if err := attachHeartbeatPSI(&hb, r.cfg.PSI, r.cfg.Clock); err != nil {
+		r.reportPSIError(err)
+	}
 	return hb
 }
 

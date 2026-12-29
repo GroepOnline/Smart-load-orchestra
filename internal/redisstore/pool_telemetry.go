@@ -16,6 +16,7 @@ import (
 const (
 	burstWindowMs        int64 = 60_000
 	burstKeyRetentionTTL       = 2 * time.Minute
+	maxLearnCASRetries         = 64
 )
 
 var poolSystemTelemetryFields = []string{
@@ -47,6 +48,7 @@ var poolSystemLearnReadFields = []string{
 	"learn_peak_gamma_micro",
 	"learn_last_assign_attempt",
 	"learn_last_outcome_attempt",
+	"learn_ver",
 }
 
 // PoolSystemTelemetry carries the live per-system runtime metrics hydrated
@@ -156,7 +158,11 @@ func decodePoolTelemetryChunk(
 			return fmt.Errorf("redisstore: read pool %q system %q telemetry: %w", poolID, chunk[i], sysErr)
 		}
 		applyPoolSystemHashTelemetry(&tel, sysVals)
-		if members, burstErr := burstCmds[i].Result(); burstErr == nil && len(members) > 0 {
+		members, burstErr := burstCmds[i].Result()
+		if burstErr != nil && !errors.Is(burstErr, redis.Nil) {
+			return fmt.Errorf("redisstore: read pool %q system %q burst starts: %w", poolID, chunk[i], burstErr)
+		}
+		if len(members) > 0 {
 			tel.BurstStartsRecent = int64(len(members))
 		}
 		dst[i] = tel
@@ -252,95 +258,65 @@ func (s *EntityStore) RecordPoolSystemAssignment(
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
+	keys := []string{sysKey}
+	if handoffMode == domain.HandoffHTTPBurst {
+		burstKey, keyErr := PoolSystemBurstStartsKey(poolID, sysID)
+		if keyErr != nil {
+			return fmt.Errorf("%w: %w", ErrBadInput, keyErr)
+		}
+		keys = append(keys, burstKey)
+	}
 	c, err := s.pin.Cmdable(ctx, sysKey)
 	if err != nil {
 		return err
 	}
-	vals, burstKey, expiredBurst, err := readAssignmentTelemetryState(ctx, c, poolID, sysID, sysKey, handoffMode, nowMs)
-	if err != nil {
-		return err
-	}
-	lastAssign, _ := stringAtSlice(vals, 10)
-	st := decodeLearnState(vals)
-	if lastAssign != attemptID {
-		st = ilb.UpdateOnAssign(st)
-	}
-
-	pipe := c.Pipeline()
-	hsetArgs := []any{
-		"learn_assignments_micro", strconv.FormatInt(st.AssignmentsMicro, 10),
-		"learn_last_assign_attempt", attemptID,
-	}
+	gammaArg := ""
 	if gammaMicro > 0 {
-		hsetArgs = append(hsetArgs, "learn_gamma_micro", strconv.FormatInt(gammaMicro, 10))
+		gammaArg = strconv.FormatInt(gammaMicro, 10)
 	}
+	peakGammaArg := ""
 	if peakGammaMicro > 0 {
-		hsetArgs = append(hsetArgs, "learn_peak_gamma_micro", strconv.FormatInt(peakGammaMicro, 10))
+		peakGammaArg = strconv.FormatInt(peakGammaMicro, 10)
 	}
-	pipe.HSet(ctx, sysKey, hsetArgs...)
-
-	if burstKey != "" {
-		pipe.ZAdd(ctx, burstKey, redis.Z{Score: float64(nowMs), Member: attemptID})
-		if rem := expiredBurstMembers(expiredBurst, attemptID); len(rem) > 0 {
-			pipe.ZRem(ctx, burstKey, rem...)
-		}
-		pipe.PExpire(ctx, burstKey, burstKeyRetentionTTL)
-	}
-	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		return fmt.Errorf("redisstore: record system %q assignment telemetry: %w", sysID, err)
-	}
-	return nil
-}
-
-func readAssignmentTelemetryState(
-	ctx context.Context,
-	c redis.Cmdable,
-	poolID, sysID, sysKey string,
-	handoffMode domain.HandoffMode,
-	nowMs int64,
-) ([]any, string, []string, error) {
-	if handoffMode != domain.HandoffHTTPBurst {
+	for range maxLearnCASRetries {
 		vals, err := c.HMGet(ctx, sysKey, poolSystemLearnReadFields...).Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
-			return nil, "", nil, fmt.Errorf("redisstore: read system %q learn state: %w", sysID, err)
+			return fmt.Errorf("redisstore: read system %q learn state: %w", sysID, err)
 		}
-		return vals, "", nil, nil
+		expectedVer := parseNonNegativeInt64(valueAtSlice(vals, 12))
+		lastAssign, _ := stringAtSlice(vals, 10)
+		st := decodeLearnState(vals)
+		if lastAssign != attemptID {
+			st = ilb.UpdateOnAssign(st)
+		}
+		args := []any{
+			strconv.FormatInt(expectedVer, 10),
+			strconv.FormatInt(st.AssignmentsMicro, 10),
+			attemptID,
+			gammaArg,
+			peakGammaArg,
+		}
+		if len(keys) == 2 {
+			args = append(args,
+				strconv.FormatInt(nowMs, 10),
+				strconv.FormatInt(nowMs-burstWindowMs, 10),
+				strconv.FormatInt(burstKeyRetentionTTL.Milliseconds(), 10),
+			)
+		}
+		res, err := s.pin.Run(ctx, PoolSystemAssignCAS, keys, args, Pin{})
+		if err != nil {
+			return fmt.Errorf("redisstore: record system %q assignment telemetry: %w", sysID, err)
+		}
+		if casCommitted(res) {
+			return nil
+		}
 	}
-	burstKey, err := PoolSystemBurstStartsKey(poolID, sysID)
-	if err != nil {
-		return nil, "", nil, fmt.Errorf("%w: %w", ErrBadInput, err)
-	}
-	pipe := c.Pipeline()
-	learnCmd := pipe.HMGet(ctx, sysKey, poolSystemLearnReadFields...)
-	expiredCmd := pipe.ZRangeByScore(ctx, burstKey, &redis.ZRangeBy{
-		Min: "-inf",
-		Max: strconv.FormatInt(nowMs-burstWindowMs, 10),
-	})
-	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		return nil, "", nil, fmt.Errorf("redisstore: read system %q assignment telemetry: %w", sysID, err)
-	}
-	vals, err := learnCmd.Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return nil, "", nil, fmt.Errorf("redisstore: read system %q learn state: %w", sysID, err)
-	}
-	expired, err := expiredCmd.Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return nil, "", nil, fmt.Errorf("redisstore: read system %q expired burst starts: %w", sysID, err)
-	}
-	return vals, burstKey, expired, nil
+	return fmt.Errorf("redisstore: record system %q assignment telemetry after %d CAS retries: %w", sysID, maxLearnCASRetries, ErrRevisionMismatch)
 }
 
-func expiredBurstMembers(expired []string, keepAttemptID string) []any {
-	if len(expired) == 0 {
-		return nil
-	}
-	out := make([]any, 0, len(expired))
-	for _, member := range expired {
-		if member != keepAttemptID {
-			out = append(out, member)
-		}
-	}
-	return out
+func casCommitted(res any) bool {
+	v, ok := res.(int64)
+	return ok && v == 1
 }
 
 func resolveOutcomeDecay(vals []any, gammaMicro, peakGammaMicro int64) (int64, int64) {
@@ -397,33 +373,40 @@ func RecordPoolSystemOutcome(
 	if err != nil {
 		return err
 	}
-	vals, err := c.HMGet(ctx, sysKey, poolSystemLearnReadFields...).Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return fmt.Errorf("redisstore: read system %q learn state for outcome: %w", sysID, err)
+	for range maxLearnCASRetries {
+		vals, err := c.HMGet(ctx, sysKey, poolSystemLearnReadFields...).Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return fmt.Errorf("redisstore: read system %q learn state for outcome: %w", sysID, err)
+		}
+		if lastOutcome, ok := stringAtSlice(vals, 11); ok && lastOutcome == attemptID {
+			return nil
+		}
+		expectedVer := parseNonNegativeInt64(valueAtSlice(vals, 12))
+		effGamma, effPeakGamma := resolveOutcomeDecay(vals, gammaMicro, peakGammaMicro)
+		st := applyOutcomeToLearnState(decodeLearnState(vals), latencyMs, costMicro, failed, effGamma, effPeakGamma, nowMs)
+		hasOutcomeRaw := "0"
+		if st.HasOutcome {
+			hasOutcomeRaw = "1"
+		}
+		args := []any{
+			strconv.FormatInt(expectedVer, 10),
+			strconv.FormatInt(st.ErrStreak, 10),
+			strconv.FormatInt(st.LatencyMicro, 10),
+			strconv.FormatInt(st.LatencyPeakMicro, 10),
+			strconv.FormatInt(st.CostMicro, 10),
+			hasOutcomeRaw,
+			strconv.FormatInt(st.LastOutcomeMs, 10),
+			attemptID,
+		}
+		res, err := slots.Run(ctx, PoolSystemOutcomeCAS, []string{sysKey}, args, Pin{})
+		if err != nil {
+			return fmt.Errorf("redisstore: persist system %q outcome learn state: %w", sysID, err)
+		}
+		if casCommitted(res) {
+			return nil
+		}
 	}
-	if lastOutcome, ok := stringAtSlice(vals, 11); ok && lastOutcome == attemptID {
-		return nil
-	}
-	gammaMicro, peakGammaMicro = resolveOutcomeDecay(vals, gammaMicro, peakGammaMicro)
-	st := applyOutcomeToLearnState(decodeLearnState(vals), latencyMs, costMicro, failed, gammaMicro, peakGammaMicro, nowMs)
-	hasOutcomeRaw := "0"
-	if st.HasOutcome {
-		hasOutcomeRaw = "1"
-	}
-	err = c.HSet(ctx, sysKey,
-		"learn_err_streak", strconv.FormatInt(st.ErrStreak, 10),
-		"err_streak", strconv.FormatInt(st.ErrStreak, 10),
-		"learn_latency_micro", strconv.FormatInt(st.LatencyMicro, 10),
-		"learn_latency_peak_micro", strconv.FormatInt(st.LatencyPeakMicro, 10),
-		"learn_cost_micro", strconv.FormatInt(st.CostMicro, 10),
-		"learn_has_outcome", hasOutcomeRaw,
-		"learn_last_outcome_ms", strconv.FormatInt(st.LastOutcomeMs, 10),
-		"learn_last_outcome_attempt", attemptID,
-	).Err()
-	if err != nil {
-		return fmt.Errorf("redisstore: persist system %q outcome learn state: %w", sysID, err)
-	}
-	return nil
+	return fmt.Errorf("redisstore: persist system %q outcome learn state after %d CAS retries: %w", sysID, maxLearnCASRetries, ErrRevisionMismatch)
 }
 
 func valueAtSlice(vals []any, idx int) any {

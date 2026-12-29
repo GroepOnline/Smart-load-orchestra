@@ -43,13 +43,16 @@ func (d *Daemon) fatalError() error {
 	return d.fatalErr
 }
 
-func (d *Daemon) runWorkerSlot(attemptCtx context.Context, sem chan struct{}, wg *sync.WaitGroup, attemptID string) {
+func (d *Daemon) runWorkerSlot(attemptCtx context.Context, cancelWait context.CancelFunc, sem chan struct{}, wg *sync.WaitGroup, attemptID string) {
 	defer func() {
 		d.releaseSlot(sem, attemptID)
 		wg.Done()
 	}()
 	if err := d.executeAttempt(attemptCtx, attemptID); err != nil {
 		d.recordFatalErr(err)
+		if cancelWait != nil {
+			cancelWait()
+		}
 	}
 }
 
@@ -71,6 +74,11 @@ func (d *Daemon) buildAttemptRunner() (*AttemptRunner, error) {
 	if attemptCfg.OnCleanupError == nil {
 		attemptCfg.OnCleanupError = func(err error) {
 			d.logErr("chef-runner: %v\n", err)
+		}
+	}
+	if attemptCfg.OnPSIError == nil {
+		attemptCfg.OnPSIError = func(err error) {
+			d.logErr("chef-runner: read psi: %v\n", err)
 		}
 	}
 	return NewAttemptRunner(d.node, attemptCfg, fence, logbuf)
