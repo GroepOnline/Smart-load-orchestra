@@ -26,7 +26,7 @@ func TestBuildScheduleInputHydratesLiveTelemetryAndGates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.svc.scheduler = sched
+	h.svc.ilbState.Store(&ilbSchedulerState{active: sched, activeDigest: ilbPolicyDigest(sched.Policy())})
 
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, sysFresh, prf, src, prc := seedBasicInfra(t, h)
@@ -119,7 +119,7 @@ func TestBuildScheduleInputHydratesLiveTelemetryAndGates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildScheduleInputWithPrune: %v", err)
 	}
-	dec, err := h.svc.scheduler.Schedule(in)
+	dec, err := h.svc.activeScheduler().Schedule(in)
 	if err != nil {
 		t.Fatalf("scheduler.Schedule: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestBuildScheduleInputHydratesLiveTelemetryAndGates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildScheduleInputWithPrune(burst): %v", err)
 	}
-	burstDec, _ := h.svc.scheduler.Schedule(burstIn)
+	burstDec, _ := h.svc.activeScheduler().Schedule(burstIn)
 	var burstReasons []string
 	for _, c := range burstDec.Trace.Candidates {
 		if c.SystemID == sysBurst.ID {
@@ -175,7 +175,7 @@ func TestBuildScheduleInputHydratesLiveTelemetryAndGates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildScheduleInputWithPrune(stale): %v", err)
 	}
-	staleDec, _ := h.svc.scheduler.Schedule(staleIn)
+	staleDec, _ := h.svc.activeScheduler().Schedule(staleIn)
 	if staleDec.Chosen.SystemID != "" {
 		t.Fatalf("expected no winner once all PSI samples expire, got %q", staleDec.Chosen.SystemID)
 	}
