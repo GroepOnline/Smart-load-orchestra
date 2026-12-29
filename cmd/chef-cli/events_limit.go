@@ -9,11 +9,11 @@ import (
 
 func parseServerMaxPageLimit(msg string) int {
 	const marker = "limit must be between 1 and "
-	idx := strings.Index(msg, marker)
-	if idx < 0 {
+	_, after, ok := strings.Cut(msg, marker)
+	if !ok {
 		return 0
 	}
-	rest := msg[idx+len(marker):]
+	rest := after
 	end := 0
 	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
 		end++

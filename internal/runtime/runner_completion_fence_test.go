@@ -38,8 +38,8 @@ func TestAttemptRunnerFenceRemainsArmedUntilCompletionAck(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node := &completionFenceProbeNode{
-				fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}},
-				completeErr:   tc.err,
+				attempt:     Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()},
+				completeErr: tc.err,
 			}
 			var cleanupCalled, cleanupArmed bool
 			prepare := func(context.Context, Attempt) (PreparedCommand, error) {

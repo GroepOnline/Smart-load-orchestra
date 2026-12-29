@@ -110,7 +110,7 @@ func (s *customStubService) ListRegistrations(_ context.Context, filter controls
 	s.lastRegLimit = limit
 	return controlsvc.ListPage[domain.Registration]{
 		Items: []domain.Registration{{
-			Envelope:     domain.Envelope{ID: "reg_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1},
+			ID: "reg_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1,
 			Status:       domain.RegistrationPending,
 			Resources:    domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
 			Capabilities: []string{"linux"},
@@ -121,7 +121,7 @@ func (s *customStubService) ListRegistrations(_ context.Context, filter controls
 func (s *customStubService) GetRegistration(_ context.Context, id string) (domain.Registration, int64, error) {
 	s.lastID = id
 	return domain.Registration{
-		Envelope:     domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 2},
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 2,
 		Status:       domain.RegistrationPending,
 		Resources:    domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
 		Capabilities: []string{"linux"},
@@ -172,7 +172,7 @@ func (s *customStubService) CancelJob(_ context.Context, opts controlsvc.MutateO
 	s.lastID = id
 	s.lastOpts = opts
 	return domain.Job{
-		Envelope:       domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 2},
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 2,
 		TenantID:       "tenant-1",
 		PoolID:         "polp_01KE5Q8600YP1F1M7WM20HANKA",
 		SourceID:       "src_01KE5Q8600YP1F1M7WM20HANKA",
@@ -195,7 +195,7 @@ func (s *customStubService) RetryJob(_ context.Context, opts controlsvc.MutateOp
 	}
 	sourceID := id
 	return domain.Job{
-		Envelope:       domain.Envelope{ID: "job_01KE5Q8600YP1F1M7WM20HANKB", SchemaVersion: domain.SchemaV1, Revision: 1},
+		ID: "job_01KE5Q8600YP1F1M7WM20HANKB", SchemaVersion: domain.SchemaV1, Revision: 1,
 		TenantID:       "tenant-1",
 		PoolID:         "polp_01KE5Q8600YP1F1M7WM20HANKA",
 		SourceID:       "src_01KE5Q8600YP1F1M7WM20HANKA",
@@ -325,7 +325,7 @@ func TestCustomTransportHappyPaths(t *testing.T) {
 		t.Fatalf("schema=%+v", got)
 	}
 	schemaDoc := PutSchemaJSONRequestBody{"type": "object"}
-	putSchema, err := adapter.PutSchema(ctx, PutSchemaRequestObject{Kind: "pool", Params: PutSchemaParams{IfMatch: ptr(`"rev-7"`)}, Body: &schemaDoc})
+	putSchema, err := adapter.PutSchema(ctx, PutSchemaRequestObject{Kind: "pool", Params: PutSchemaParams{IfMatch: new(`"rev-7"`)}, Body: &schemaDoc})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,8 +418,6 @@ func TestCustomTransportRequiresBodies(t *testing.T) {
 func TestTransportComposition(t *testing.T) {
 	var _ StrictServerInterface = (*Transport)(nil)
 }
-
-func ptr[T any](v T) *T { return &v }
 
 func TestCustomTransportRegistrationAdmissionBindings(t *testing.T) {
 	ctx := auth.WithPrincipal(context.Background(), &auth.Principal{Subject: "subject", Scopes: []string{"control:approve"}})

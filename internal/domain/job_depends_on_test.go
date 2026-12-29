@@ -10,13 +10,11 @@ import (
 func validTestJobForDeps(id string) Job {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	return Job{
-		Envelope: Envelope{
-			ID:            id,
-			SchemaVersion: SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:             id,
+		SchemaVersion:  SchemaV1,
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 		TenantID:       "tenant-1",
 		PoolID:         "polp_01J00000000000000000000001",
 		SourceID:       "src_01J00000000000000000000001",

@@ -225,8 +225,8 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	}
 
 	syncedSystem := domain.System{
-		Envelope: domain.Envelope{ID: "sysa14sync", SchemaVersion: domain.SchemaV1, Revision: 1},
-		PoolID:   "pa14sync", Tier: 1, Resources: domain.Resources{CPUMillis: 1000, MemoryBytes: 1024},
+		ID: "sysa14sync", SchemaVersion: domain.SchemaV1, Revision: 1,
+		PoolID: "pa14sync", Tier: 1, Resources: domain.Resources{CPUMillis: 1000, MemoryBytes: 1024},
 		SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
 		Capabilities: []string{"linux"}, TrustPolicy: "trusted", MaxConcurrency: 1, Status: domain.SystemOnline,
 	}
@@ -830,7 +830,7 @@ func TestA14ControlMutationJournalServiceRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Inside the window: a retried delete is answered from the journal.
-	del := control.MutateOptions{Precondition: control.Precondition{IfMatch: ptrString(`"rev-1"`)}}
+	del := control.MutateOptions{Precondition: control.Precondition{IfMatch: new(`"rev-1"`)}}
 	if err := svc.DeletePool(ctx, pool.ID, del); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
@@ -956,5 +956,3 @@ func sharedACLState(t *testing.T, cluster *harness.ValkeyCluster) map[string][]s
 	}
 	return state
 }
-
-func ptrString(s string) *string { return &s }

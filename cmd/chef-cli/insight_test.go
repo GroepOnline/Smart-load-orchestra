@@ -204,7 +204,6 @@ func TestRunErrors(t *testing.T) {
 		{"bad existing", []string{"--existing", "/does/not/exist"}, alertPayload, "read existing issues"},
 	}
 	for _, test := range tests {
-		test := test
 		t.Run(test.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := insightCmd(context.Background(), test.args, strings.NewReader(test.stdin), &stdout, &stderr)
@@ -227,7 +226,6 @@ func TestRunApplyConfigurationErrors(t *testing.T) {
 		{"bad repo", []string{"--apply", "--repo", "bad", "--input", "alertmanager=" + payloadPath}, "token", "must be owner/name"},
 	}
 	for _, test := range tests {
-		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("GITHUB_TOKEN", test.token)
 			var stdout, stderr bytes.Buffer

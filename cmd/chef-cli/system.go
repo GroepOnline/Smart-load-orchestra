@@ -167,8 +167,7 @@ func withGeneratedKeyHint(err error, key string, generated, dryRun bool) error {
 	if err == nil || !generated || dryRun {
 		return err
 	}
-	var statusErr *httpStatusError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := errors.AsType[*httpStatusError](err); ok {
 		if isRetryableHTTPStatus(statusErr.statusCode) {
 			return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, key)
 		}

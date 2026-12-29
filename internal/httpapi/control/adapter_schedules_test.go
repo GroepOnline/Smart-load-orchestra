@@ -36,13 +36,11 @@ func TestScheduleTransportLifecycleActions(t *testing.T) {
 	tEnd := time.Date(2026, 6, 1, 0, 10, 0, 0, time.UTC)
 	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	stub := &scheduleActionStub{
-		stubScheduleService: stubScheduleService{
-			item: domain.Schedule{
-				Envelope: domain.Envelope{ID: "sch_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
-				Paused:   true,
-			},
-			rev: 3,
+		item: domain.Schedule{
+			Envelope: domain.Envelope{ID: "sch_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+			Paused:   true,
 		},
+		rev: 3,
 		triggerResult: controlsvc.ScheduleTriggerResult{
 			ScheduleID:  "sch_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 			Outcome:     "fired",

@@ -51,18 +51,16 @@ func (s *Service) newEventWithID(id, eventType, routingKey string, fromSys, toSy
 		data = map[string]any{}
 	}
 	return domain.Event{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
-		Type:         eventType,
-		Shard:        s.shardFor(routingKey),
-		FromSystemID: fromSys,
-		ToSystemID:   toSys,
-		Data:         data,
+		ID:            id,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Type:          eventType,
+		Shard:         s.shardFor(routingKey),
+		FromSystemID:  fromSys,
+		ToSystemID:    toSys,
+		Data:          data,
 	}
 }
 

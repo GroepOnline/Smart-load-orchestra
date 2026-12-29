@@ -2,6 +2,7 @@ package ilb
 
 import (
 	"math"
+	"slices"
 )
 
 func addNonnegative(a, b int64) int64 {
@@ -126,12 +127,7 @@ func elapsedBeyond(now, then, limit int64) bool {
 }
 
 func contains(list []string, want string) bool {
-	for _, item := range list {
-		if item == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, want)
 }
 
 func minPositive(a, b int64) int64 {

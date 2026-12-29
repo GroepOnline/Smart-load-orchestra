@@ -360,7 +360,7 @@ func validFreshnessRefChars(ref string) bool {
 }
 
 func validFreshnessRefComponents(ref string) bool {
-	for _, component := range strings.Split(ref, "/") {
+	for component := range strings.SplitSeq(ref, "/") {
 		lower := strings.ToLower(component)
 		if component == "" || component == "." || component == ".." || strings.HasPrefix(component, ".") || strings.HasSuffix(lower, ".lock") {
 			return false

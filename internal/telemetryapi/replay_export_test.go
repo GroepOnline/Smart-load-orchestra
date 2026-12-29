@@ -23,12 +23,12 @@ func TestExportReplayBundleRoundTripAndAnonymization(t *testing.T) {
 	secretBudget := "bud_secret_tenant_prod_billing"
 
 	ents.put(t, domain.KindPool, domain.Pool{
-		Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Name:     "prod-pool-secret-name",
-		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+		ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Name:  "prod-pool-secret-name",
+		Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
 	})
 	ents.put(t, domain.KindSystem, domain.System{
-		Envelope:           domain.Envelope{ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		PoolID:             poolID,
 		Tier:               1,
 		Status:             domain.SystemOnline,
@@ -39,7 +39,7 @@ func TestExportReplayBundleRoundTripAndAnonymization(t *testing.T) {
 		BudgetRef:          &secretBudget,
 	})
 	ents.put(t, domain.KindJob, domain.Job{
-		Envelope:          domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second)},
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second),
 		PoolID:            poolID,
 		HandoffMode:       domain.HandoffJITEphemeral,
 		EstimatedUnits:    50,
@@ -47,7 +47,7 @@ func TestExportReplayBundleRoundTripAndAnonymization(t *testing.T) {
 		ResourcesOverride: &domain.Resources{CPUMillis: 1000, MemoryBytes: 1 << 30},
 	})
 	ents.put(t, domain.KindAttempt, domain.Attempt{
-		Envelope:       domain.Envelope{ID: attID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(1100 * time.Millisecond)},
+		ID: attID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(1100 * time.Millisecond),
 		JobID:          jobID,
 		SystemID:       sysID,
 		State:          domain.AttemptSucceeded,

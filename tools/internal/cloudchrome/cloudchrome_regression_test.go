@@ -246,8 +246,8 @@ func TestCloudAgentChromeShimFallsBackToPathWhenGoBuildFails(t *testing.T) {
 		if strings.HasPrefix(entry, "SLO_TOOL_BIN=") {
 			continue
 		}
-		if strings.HasPrefix(entry, "PATH=") {
-			env = append(env, "PATH="+fakeBinDir+":"+strings.TrimPrefix(entry, "PATH="))
+		if after, ok := strings.CutPrefix(entry, "PATH="); ok {
+			env = append(env, "PATH="+fakeBinDir+":"+after)
 			continue
 		}
 		env = append(env, entry)

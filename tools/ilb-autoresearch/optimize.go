@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
@@ -194,8 +195,8 @@ const maxCanonicalSymlinkHops = 40
 func joinReversedSuffix(base string, suffix []string) string {
 	parts := make([]string, 0, len(suffix)+1)
 	parts = append(parts, base)
-	for i := len(suffix) - 1; i >= 0; i-- {
-		parts = append(parts, suffix[i])
+	for _, s := range slices.Backward(suffix) {
+		parts = append(parts, s)
 	}
 	return filepath.Join(parts...)
 }

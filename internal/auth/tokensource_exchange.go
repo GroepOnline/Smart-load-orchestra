@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -81,10 +82,8 @@ func (s *OAuthTokenSource) recordRecentTokenLocked(tok string) {
 	if tok == "" {
 		return
 	}
-	for _, existing := range s.recentTokens {
-		if existing == tok {
-			return
-		}
+	if slices.Contains(s.recentTokens, tok) {
+		return
 	}
 	const maxRemembered = 4
 	if len(s.recentTokens) >= maxRemembered {

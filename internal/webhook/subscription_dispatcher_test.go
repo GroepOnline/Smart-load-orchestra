@@ -38,12 +38,12 @@ type fakeSlotProvider struct {
 	zsets       map[string]map[string]struct{}
 	runs        []recordedScriptRun
 	backfillErr error
-	hvalsCalls  int64
-	zrangeCalls int64
-	hmgetCalls  int64
-	hlenCalls   int64
-	existsCalls int64
-	bytesRead   int64
+	hvalsCalls  atomic.Int64
+	zrangeCalls atomic.Int64
+	hmgetCalls  atomic.Int64
+	hlenCalls   atomic.Int64
+	existsCalls atomic.Int64
+	bytesRead   atomic.Int64
 }
 
 type recordedScriptRun struct {
@@ -197,13 +197,13 @@ func (c *fakeHashCmdable) HGet(_ context.Context, key, field string) *redis.Stri
 		cmd.SetErr(redis.Nil)
 		return cmd
 	}
-	atomic.AddInt64(&c.provider.bytesRead, int64(len(val)))
+	c.provider.bytesRead.Add(int64(len(val)))
 	cmd.SetVal(val)
 	return cmd
 }
 
 func (c *fakeHashCmdable) HMGet(_ context.Context, key string, fields ...string) *redis.SliceCmd {
-	atomic.AddInt64(&c.provider.hmgetCalls, 1)
+	c.provider.hmgetCalls.Add(1)
 	cmd := redis.NewSliceCmd(context.Background())
 	c.provider.mu.RLock()
 	h := c.provider.hashes[key]
@@ -216,13 +216,13 @@ func (c *fakeHashCmdable) HMGet(_ context.Context, key string, fields ...string)
 		}
 	}
 	c.provider.mu.RUnlock()
-	atomic.AddInt64(&c.provider.bytesRead, n)
+	c.provider.bytesRead.Add(n)
 	cmd.SetVal(out)
 	return cmd
 }
 
 func (c *fakeHashCmdable) HVals(_ context.Context, key string) *redis.StringSliceCmd {
-	atomic.AddInt64(&c.provider.hvalsCalls, 1)
+	c.provider.hvalsCalls.Add(1)
 	cmd := redis.NewStringSliceCmd(context.Background())
 	c.provider.mu.RLock()
 	out := make([]string, 0, len(c.provider.hashes[key]))
@@ -232,13 +232,13 @@ func (c *fakeHashCmdable) HVals(_ context.Context, key string) *redis.StringSlic
 		n += int64(len(v))
 	}
 	c.provider.mu.RUnlock()
-	atomic.AddInt64(&c.provider.bytesRead, n)
+	c.provider.bytesRead.Add(n)
 	cmd.SetVal(out)
 	return cmd
 }
 
 func (c *fakeHashCmdable) HLen(_ context.Context, key string) *redis.IntCmd {
-	atomic.AddInt64(&c.provider.hlenCalls, 1)
+	c.provider.hlenCalls.Add(1)
 	cmd := redis.NewIntCmd(context.Background())
 	c.provider.mu.RLock()
 	n := int64(len(c.provider.hashes[key]))
@@ -248,7 +248,7 @@ func (c *fakeHashCmdable) HLen(_ context.Context, key string) *redis.IntCmd {
 }
 
 func (c *fakeHashCmdable) Exists(_ context.Context, keys ...string) *redis.IntCmd {
-	atomic.AddInt64(&c.provider.existsCalls, 1)
+	c.provider.existsCalls.Add(1)
 	cmd := redis.NewIntCmd(context.Background())
 	c.provider.mu.RLock()
 	var n int64
@@ -263,7 +263,7 @@ func (c *fakeHashCmdable) Exists(_ context.Context, keys ...string) *redis.IntCm
 }
 
 func (c *fakeHashCmdable) ZRangeArgs(_ context.Context, z redis.ZRangeArgs) *redis.StringSliceCmd {
-	atomic.AddInt64(&c.provider.zrangeCalls, 1)
+	c.provider.zrangeCalls.Add(1)
 	cmd := redis.NewStringSliceCmd(context.Background())
 	c.provider.mu.RLock()
 	set := c.provider.zsets[z.Key]
@@ -300,7 +300,7 @@ func (c *fakeHashCmdable) ZRangeArgs(_ context.Context, z redis.ZRangeArgs) *red
 	for _, m := range filtered {
 		n += int64(len(m))
 	}
-	atomic.AddInt64(&c.provider.bytesRead, n)
+	c.provider.bytesRead.Add(n)
 	cmd.SetVal(filtered)
 	return cmd
 }
@@ -889,7 +889,7 @@ func TestSubscriptionDispatcherReplayConcurrentSerialized(t *testing.T) {
 	const n = 8
 	results := make([]Result, n)
 	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -933,7 +933,7 @@ func TestSubscriptionDispatcherBreakerIgnoresBlockedEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 7; i++ {
+	for i := range 7 {
 		res, dlqErr := d.DeliverWithRetries(ctx, "sub_1", Delivery{
 			ID:         fmt.Sprintf("del_blocked_%02d", i),
 			Endpoint:   "https://127.0.0.1/hook",
@@ -977,7 +977,7 @@ func TestSubscriptionDispatcherBreakerFailsFastForFailingReceiver(t *testing.T) 
 	d, server, dlq, hits := newTestSubscriptionDispatcherWithBreaker(t, "sub_1", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}, breaker)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		res, dlqErr := d.DeliverWithRetries(ctx, "sub_1", testDelivery(server), 1)
 		if dlqErr != nil || res.OK || !res.Retryable {
 			t.Fatalf("delivery %d: ok=%v retryable=%v dlqErr=%v; want a retryable failure", i, res.OK, res.Retryable, dlqErr)
@@ -1165,16 +1165,16 @@ func TestListSubscriptionPageBoundedCommandsZeroHVals(t *testing.T) {
 	if page.TotalDepth != 50 || len(page.Items) != 20 || !page.HasMore {
 		t.Fatalf("page=%+v", page)
 	}
-	if got := atomic.LoadInt64(&slots.hvalsCalls); got != 0 {
+	if got := slots.hvalsCalls.Load(); got != 0 {
 		t.Fatalf("HVALS calls=%d, want 0 on indexed queue", got)
 	}
-	if got := atomic.LoadInt64(&slots.hlenCalls); got != 1 {
+	if got := slots.hlenCalls.Load(); got != 1 {
 		t.Fatalf("HLEN calls=%d, want 1", got)
 	}
-	if got := atomic.LoadInt64(&slots.zrangeCalls); got != 1 {
+	if got := slots.zrangeCalls.Load(); got != 1 {
 		t.Fatalf("ZRANGE calls=%d, want 1", got)
 	}
-	if got := atomic.LoadInt64(&slots.hmgetCalls); got != 1 {
+	if got := slots.hmgetCalls.Load(); got != 1 {
 		t.Fatalf("HMGET calls=%d, want 1", got)
 	}
 	if _, err := disp.ListSubscriptionPage(ctx, "sub_bounded", nil, 0); err == nil {
@@ -1259,7 +1259,7 @@ func TestRedisDeadLetterQueueLegacyHashPutAndLazyBackfill(t *testing.T) {
 	if len(slots.hashes["{dlq:sub_upgrade}:idx:ready"]) == 0 {
 		t.Fatalf("readiness marker was not set after lazy backfill")
 	}
-	if got := atomic.LoadInt64(&slots.hvalsCalls); got != 1 {
+	if got := slots.hvalsCalls.Load(); got != 1 {
 		t.Fatalf("HVALS calls after first pagination=%d, want 1 (single backfill)", got)
 	}
 	var backfillRuns int
@@ -1276,12 +1276,12 @@ func TestRedisDeadLetterQueueLegacyHashPutAndLazyBackfill(t *testing.T) {
 	}
 
 	// Subsequent paged reads use listIndexedPage with zero HVALS calls.
-	atomic.StoreInt64(&slots.hvalsCalls, 0)
+	slots.hvalsCalls.Store(0)
 	gotIDs2 := collectAllDeadLetterIDs(t, dlq, 2, 4)
 	if !slices.Equal(gotIDs2, wantIDs) {
 		t.Fatalf("second pagination order=%v, want %v", gotIDs2, wantIDs)
 	}
-	if got := atomic.LoadInt64(&slots.hvalsCalls); got != 0 {
+	if got := slots.hvalsCalls.Load(); got != 0 {
 		t.Fatalf("HVALS calls on ready queue=%d, want 0", got)
 	}
 }
@@ -1312,12 +1312,12 @@ func TestRedisDeadLetterQueueSelfHealsPartialIndex(t *testing.T) {
 		t.Fatalf("readiness marker was not set after self-healing partial index")
 	}
 
-	atomic.StoreInt64(&slots.hvalsCalls, 0)
+	slots.hvalsCalls.Store(0)
 	gotIDs2 := collectAllDeadLetterIDs(t, dlq, 2, 4)
 	if !slices.Equal(gotIDs2, wantIDs) {
 		t.Fatalf("post-heal pagination order=%v, want %v", gotIDs2, wantIDs)
 	}
-	if got := atomic.LoadInt64(&slots.hvalsCalls); got != 0 {
+	if got := slots.hvalsCalls.Load(); got != 0 {
 		t.Fatalf("HVALS calls after self-heal=%d, want 0", got)
 	}
 }
@@ -1414,7 +1414,7 @@ func BenchmarkDeadLetterListPageVsList(b *testing.B) {
 	}
 
 	b.Run("IndexedListPage_2000x20", func(b *testing.B) {
-		atomic.StoreInt64(&slots.bytesRead, 0)
+		slots.bytesRead.Store(0)
 		b.ResetTimer()
 		for b.Loop() {
 			var cursor *DeadLetterCursor
@@ -1430,19 +1430,19 @@ func BenchmarkDeadLetterListPageVsList(b *testing.B) {
 				cursor = &DeadLetterCursor{FirstFailedAt: last.FirstFailedAt, ID: last.ID}
 			}
 		}
-		b.ReportMetric(float64(atomic.LoadInt64(&slots.bytesRead))/float64(b.N), "valkey-bytes/op")
+		b.ReportMetric(float64(slots.bytesRead.Load())/float64(b.N), "valkey-bytes/op")
 	})
 
 	b.Run("LegacyFullList_2000x20", func(b *testing.B) {
-		atomic.StoreInt64(&slots.bytesRead, 0)
+		slots.bytesRead.Store(0)
 		b.ResetTimer()
 		for b.Loop() {
-			for pageIdx := 0; pageIdx < entryCount/pageLimit; pageIdx++ {
+			for range entryCount / pageLimit {
 				if _, err := dlq.List(ctx); err != nil {
 					b.Fatal(err)
 				}
 			}
 		}
-		b.ReportMetric(float64(atomic.LoadInt64(&slots.bytesRead))/float64(b.N), "valkey-bytes/op")
+		b.ReportMetric(float64(slots.bytesRead.Load())/float64(b.N), "valkey-bytes/op")
 	})
 }

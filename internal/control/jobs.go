@@ -353,16 +353,14 @@ func (s *Service) ReceiveWebhook(ctx context.Context, opts MutateOptions, source
 			if !opts.DryRun {
 				now := s.nowUTC()
 				ev := domain.Event{
-					Envelope: domain.Envelope{
-						ID:            eventID,
-						SchemaVersion: domain.SchemaV1,
-						Revision:      1,
-						CreatedAt:     now,
-						UpdatedAt:     now,
-					},
-					Type:  "webhook.received",
-					Shard: s.shardFor(sourceID),
-					Data:  map[string]any{"source_id": sourceID, "payload": payload},
+					ID:            eventID,
+					SchemaVersion: domain.SchemaV1,
+					Revision:      1,
+					CreatedAt:     now,
+					UpdatedAt:     now,
+					Type:          "webhook.received",
+					Shard:         s.shardFor(sourceID),
+					Data:          map[string]any{"source_id": sourceID, "payload": payload},
 				}
 				if err := s.deps.Outbox.Append(ctx, ev); err != nil {
 					return out, translateError(err)

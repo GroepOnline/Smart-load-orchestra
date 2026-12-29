@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
@@ -28,10 +29,8 @@ func (p ScopePolicy) validate() error {
 		if len(scopes) == 0 {
 			return errors.New("httpapi control: scope policy " + name + " scopes are required")
 		}
-		for _, scope := range scopes {
-			if scope == "" {
-				return errors.New("httpapi control: scope policy " + name + " contains an empty scope")
-			}
+		if slices.Contains(scopes, "") {
+			return errors.New("httpapi control: scope policy " + name + " contains an empty scope")
 		}
 	}
 	return nil
@@ -99,8 +98,7 @@ func requireSingleJobAdmissionJSONBody(next http.Handler) http.Handler {
 }
 
 func requestProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
-	var maxBytes *http.MaxBytesError
-	if errors.As(err, &maxBytes) {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		ProblemErrorHandler(w, r, &controlsvc.ControlError{
 			Code:       controlsvc.ErrCodeBadRequest,
 			StatusHint: http.StatusRequestEntityTooLarge,
@@ -156,10 +154,8 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 
 func hasAnyScope(granted, required []string) bool {
 	for _, want := range required {
-		for _, got := range granted {
-			if got == want {
-				return true
-			}
+		if slices.Contains(granted, want) {
+			return true
 		}
 	}
 	return false
@@ -200,8 +196,8 @@ func isWorkerLeaseMutation(method, path string) bool {
 		return false
 	}
 	for _, suffix := range []string{"/renew", "/release"} {
-		if strings.HasSuffix(rest, suffix) {
-			id := strings.TrimSuffix(rest, suffix)
+		if before, ok0 := strings.CutSuffix(rest, suffix); ok0 {
+			id := before
 			return id != "" && !strings.Contains(id, "/")
 		}
 	}

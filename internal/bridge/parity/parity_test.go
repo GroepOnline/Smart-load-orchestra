@@ -11,10 +11,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func int64Pointer(value int64) *int64 {
-	return &value
-}
-
 func parityOutcomeClass(outcome string) domain.OutcomeClass {
 	switch outcome {
 	case "success":
@@ -80,8 +76,8 @@ func decodeParityReport(t *testing.T, stdout string) parityReport {
 func TestParityReportMatchingRecords(t *testing.T) {
 	incumbent := parityFixtureRecord("event-1", "success")
 	orchestrator := incumbent
-	orchestrator.DurationMS = int64Pointer(11000)
-	orchestrator.CostMicros = int64Pointer(11000000)
+	orchestrator.DurationMS = new(int64(11000))
+	orchestrator.CostMicros = new(int64(11000000))
 	incumbentPath := writeParityRecords(t, "incumbent.jsonl", incumbent)
 	orchestratorPath := writeParityRecords(t, "orchestrator.jsonl", orchestrator)
 
@@ -111,8 +107,8 @@ func TestParityReportLogsOnlyArtifactFreeRecords(t *testing.T) {
 	incumbent.ArtifactMode = parityArtifactModeLogsOnly
 	incumbent.CacheState = "disabled"
 	orchestrator := incumbent
-	orchestrator.DurationMS = int64Pointer(10500)
-	orchestrator.CostMicros = int64Pointer(11000000)
+	orchestrator.DurationMS = new(int64(10500))
+	orchestrator.CostMicros = new(int64(11000000))
 	incumbentPath := writeParityRecords(t, "incumbent.jsonl", incumbent)
 	orchestratorPath := writeParityRecords(t, "orchestrator.jsonl", orchestrator)
 
@@ -162,8 +158,8 @@ func TestCompareParityEvidenceFailures(t *testing.T) {
 	orchestrator.ArtifactHashes = map[string]string{}
 	complete := false
 	orchestrator.LogComplete = &complete
-	orchestrator.DurationMS = int64Pointer(11501)
-	orchestrator.CostMicros = int64Pointer(12000000)
+	orchestrator.DurationMS = new(int64(11501))
+	orchestrator.CostMicros = new(int64(12000000))
 	report := compareParity(
 		map[parityKey]parityRecord{incumbent.key(): incumbent},
 		map[parityKey]parityRecord{orchestrator.key(): orchestrator},

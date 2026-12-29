@@ -97,7 +97,7 @@ func seedWaitingDepFanout(tb testing.TB, h *testControlHarness, poolID, sourceID
 	if err != nil {
 		tb.Fatalf("create blocker: %v", err)
 	}
-	for i := 0; i < count; i++ {
+	for i := range count {
 		key := fmt.Sprintf("%s-wait-%04d", prefix, i)
 		if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-" + key, TenantID: "t1"},
 			makeDepJob(poolID, sourceID, profileID, "t1", key, []domain.JobDependency{{JobID: blocker.ID}})); err != nil {
@@ -156,7 +156,7 @@ func BenchmarkReconcileJobDependenciesMultiHopCascadeWith500Unrelated(b *testing
 		}
 		prevID := root.ID
 		const depth = 5
-		for hop := 0; hop < depth; hop++ {
+		for hop := range depth {
 			k := fmt.Sprintf("%s-h%d", prefix, hop)
 			child, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-" + k, TenantID: "t1"},
 				makeDepJob(poolID, sourceID, profileID, "t1", k, []domain.JobDependency{{JobID: prevID}}))

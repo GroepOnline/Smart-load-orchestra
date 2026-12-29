@@ -457,7 +457,7 @@ func TestNodeClientIdemKeysUnique(t *testing.T) {
 	srv := httptest.NewServer(ts.handler(t))
 	defer srv.Close()
 	c := newTestClient(t, srv)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if err := c.Heartbeat(context.Background(), validHeartbeat()); err != nil {
 			t.Fatal(err)
 		}
@@ -475,7 +475,7 @@ func TestNodeClientCompletionIdempotencyKeyFollowsCompletionID(t *testing.T) {
 	defer srv.Close()
 	c := newTestClient(t, srv)
 	completion := Completion{ExitCode: 0, CompletionID: "cmp_stable"}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if _, err := c.CompleteAttempt(context.Background(), "att_01", 7, completion); err != nil {
 			t.Fatal(err)
 		}

@@ -123,13 +123,11 @@ func TestDPoPReplayCache(t *testing.T) {
 	var wins atomic.Int32
 	var wg sync.WaitGroup
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if outcome, err := raceCache.CheckAndRecord(ctx, "same-jti", "same-jkt"); err == nil && outcome == DPoPReplayFresh {
 				wins.Add(1)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if got := wins.Load(); got != 1 {

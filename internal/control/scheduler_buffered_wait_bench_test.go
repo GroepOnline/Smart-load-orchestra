@@ -147,7 +147,7 @@ func BenchmarkRunScheduleTickBufferedWaitAndAllow(b *testing.B) {
 		poolID, sourceID, profileID := seedHighCapacitySchedulePrereqs(b, h, 100)
 
 		var firstDue time.Time
-		for i := 0; i < 50; i++ {
+		for i := range 50 {
 			s := makeTestSchedule(poolID, sourceID, profileID, 10, domain.OverlapBufferOne)
 			s.Name = fmt.Sprintf("bench-buf-%02d", i)
 			created, _, err := h.svc.CreateSchedule(ctx, MutateOptions{IdempotencyKey: fmt.Sprintf("bench-buf-%02d", i)}, s)
@@ -185,7 +185,7 @@ func BenchmarkRunScheduleTickBufferedWaitAndAllow(b *testing.B) {
 		poolID, sourceID, profileID := seedHighCapacitySchedulePrereqs(b, h, 100)
 
 		var firstDue time.Time
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			s := makeTestSchedule(poolID, sourceID, profileID, 10, domain.OverlapAllow)
 			s.Name = fmt.Sprintf("bench-allow-%02d", i)
 			s.CronExpression = "* * * * *"

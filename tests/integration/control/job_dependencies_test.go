@@ -125,9 +125,7 @@ func TestStandaloneValkeyJobDependenciesLuaAndReconcile(t *testing.T) {
 	}
 	now := clock.Now().UTC()
 	rawPol, err := json.Marshal(domain.PlatformPolicy{
-		Envelope: domain.Envelope{
-			ID: polID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
-		},
+		ID: polID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		HeartbeatIntervalMs: 5000, AcceptTTLMs: 20000, RunningLeaseTTLMs: 45000,
 		ReaperIntervalMs: 5000, FailoverBudgetMs: 15000, SelfFenceMarginMs: 5000,
 		OfflineLogBufferBytes: 1048576, NodeJWTMaxTTLSec: 600, RunnerImageMaxAgeDays: 63,
@@ -174,8 +172,8 @@ func TestStandaloneValkeyJobDependenciesLuaAndReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	rawAdt, _ := json.Marshal(domain.AdapterType{
-		Envelope: domain.Envelope{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Name:     domain.AdapterNodeDaemon, ConfigSchema: map[string]any{},
+		ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{},
 	})
 	if err := entities.Create(ctx, domain.KindAdapterType, rawAdt); err != nil {
 		t.Fatalf("seed AdapterType: %v", err)
@@ -185,8 +183,8 @@ func TestStandaloneValkeyJobDependenciesLuaAndReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	rawPrc, _ := json.Marshal(domain.RateCard{
-		Envelope: domain.Envelope{ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Unit:     domain.UnitCredits, UnitMultiplier: 1.5, FreeAllowance: 10, Source: domain.RateCardManual, EffectiveAt: now,
+		ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Unit: domain.UnitCredits, UnitMultiplier: 1.5, FreeAllowance: 10, Source: domain.RateCardManual, EffectiveAt: now,
 	})
 	if err := entities.Create(ctx, domain.KindRateCard, rawPrc); err != nil {
 		t.Fatalf("seed RateCard: %v", err)

@@ -94,10 +94,8 @@ func runJobAction(ctx context.Context, action string, args []string, stdout, std
 }
 
 func hasBulkJobFlags(action string, fs *pflag.FlagSet) bool {
-	for _, name := range []string{"ids", "state", "tenant-id", "repository-id", "cursor", "limit", "reason", "yes"} {
-		if fs.Changed(name) {
-			return true
-		}
+	if slices.ContainsFunc([]string{"ids", "state", "tenant-id", "repository-id", "cursor", "limit", "reason", "yes"}, fs.Changed) {
+		return true
 	}
 	return fs.Changed("pool-id") && (action != "retry" || fs.NArg() != 1)
 }

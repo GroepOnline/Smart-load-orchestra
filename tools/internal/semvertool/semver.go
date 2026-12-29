@@ -4,6 +4,7 @@ package semvertool
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -102,7 +103,7 @@ func splitParagraphs(message string) [][]string {
 	normalized = strings.ReplaceAll(normalized, "\r", "\n")
 	var paragraphs [][]string
 	var current []string
-	for _, line := range strings.Split(normalized, "\n") {
+	for line := range strings.SplitSeq(normalized, "\n") {
 		if strings.TrimSpace(line) != "" {
 			current = append(current, line)
 		} else if len(current) > 0 {
@@ -148,12 +149,7 @@ func isTrailerParagraph(paragraph []string) bool {
 }
 
 func hasBreakingLine(lines []string) bool {
-	for _, line := range lines {
-		if breakingFooterRe.MatchString(line) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(lines, breakingFooterRe.MatchString)
 }
 
 func hasBreakingFooter(paragraphs [][]string) bool {

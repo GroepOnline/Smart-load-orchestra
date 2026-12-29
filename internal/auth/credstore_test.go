@@ -292,9 +292,7 @@ func TestAcquireExclusiveFileLockSerializesAndPreservesAgedLock(t *testing.T) {
 	const workers = 8
 	errCh := make(chan error, workers)
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			rel, err := acquireExclusiveFileLock(context.Background(), lockPath)
 			if err != nil {
 				errCh <- err
@@ -311,7 +309,7 @@ func TestAcquireExclusiveFileLockSerializesAndPreservesAgedLock(t *testing.T) {
 			inCritical--
 			mu.Unlock()
 			rel()
-		}()
+		})
 	}
 	wg.Wait()
 	close(errCh)

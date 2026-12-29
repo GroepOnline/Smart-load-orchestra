@@ -82,7 +82,7 @@ func TestEnrollmentSubjectOwnershipAndLegacyFailClosed(t *testing.T) {
 	legacyID := env.id(t, domain.KindRegistration)
 	now := env.clock.Now().UTC()
 	legacy := domain.Registration{
-		Envelope:     domain.Envelope{ID: legacyID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: legacyID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Status:       domain.RegistrationPending,
 		Resources:    domain.Resources{CPUMillis: 1000, MemoryBytes: 1024},
 		Capabilities: []string{"linux"},

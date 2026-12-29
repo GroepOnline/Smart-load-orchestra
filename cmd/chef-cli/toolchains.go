@@ -50,7 +50,7 @@ func parseRustComponentSelection(raw string) ([]string, error) {
 	}
 	seen := map[string]bool{}
 	components := []string{}
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		component := strings.TrimSpace(part)
 		if component != domain.ToolchainComponentClippy && component != domain.ToolchainComponentRustfmt {
 			return nil, fmt.Errorf("unsupported rust component %q: want clippy and/or rustfmt", part)
