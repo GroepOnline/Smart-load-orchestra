@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -281,5 +283,158 @@ func TestJobCreateFileIdempotencyKeyAndNullJSON(t *testing.T) {
 	badDepsPayload := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001","depends_on":[{"job_id":"bad-id"}]}`
 	if err := run([]string{"job", "create", "--endpoint", srv.URL, "-f", "-"}, strings.NewReader(badDepsPayload), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "invalid depends_on") {
 		t.Fatalf("job create -f - with invalid depends_on err=%v, want invalid error", err)
+	}
+}
+
+func TestJobCreateReplayHints(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		statusCode int
+		lastKey    string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		code := statusCode
+		lastKey = r.Header.Get("Idempotency-Key")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		if code >= 200 && code < 300 {
+			_, _ = io.WriteString(w, `{"id":"job_01J00000000000000000000009","state":"queued"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"title":"Error","detail":"injected"}`)
+	}))
+	defer srv.Close()
+
+	baseArgs := []string{
+		"job", "create", "--endpoint", srv.URL,
+		"--tenant-id", "t1",
+		"--pool-id", "polp_01J00000000000000000000001",
+		"--source-id", "src_01J00000000000000000000001",
+		"--profile-id", "prf_01J00000000000000000000001",
+	}
+
+	// 500 with generated key emits replay hint.
+	mu.Lock()
+	statusCode = http.StatusInternalServerError
+	mu.Unlock()
+	var stdout, stderr bytes.Buffer
+	err := run(baseArgs, strings.NewReader(""), &stdout, &stderr)
+	mu.Lock()
+	key := lastKey
+	mu.Unlock()
+	wantHint := "retry safely with --idempotency-key " + key
+	if err == nil || !strings.Contains(err.Error(), "500") || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("500 generated-key err=%v, want 500 with %q", err, wantHint)
+	}
+
+	// 500 with --dry-run omits replay hint.
+	err = run(append(append([]string(nil), baseArgs...), "--dry-run"), strings.NewReader(""), &stdout, &stderr)
+	if err == nil || strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("dry-run err=%v, want error without replay hint", err)
+	}
+
+	// 500 with explicit --idempotency-key omits replay hint.
+	err = run(append(append([]string(nil), baseArgs...), "--idempotency-key", "explicit-job-k1"), strings.NewReader(""), &stdout, &stderr)
+	if err == nil || strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("explicit-key err=%v, want error without replay hint", err)
+	}
+
+	// 500 with file-supplied idempotency_key omits replay hint.
+	fileWithKey := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001","idempotency_key":"file-key-1"}`
+	err = run([]string{"job", "create", "--endpoint", srv.URL, "--file", "-"}, strings.NewReader(fileWithKey), &stdout, &stderr)
+	if err == nil || strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("file-key err=%v, want error without replay hint", err)
+	}
+
+	// 500 with --file without idempotency_key emits generated replay hint.
+	fileNoKey := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001"}`
+	err = run([]string{"job", "create", "--endpoint", srv.URL, "--file", "-"}, strings.NewReader(fileNoKey), &stdout, &stderr)
+	mu.Lock()
+	key = lastKey
+	mu.Unlock()
+	wantHint = "retry safely with --idempotency-key " + key
+	if err == nil || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("file-without-key err=%v, want %q", err, wantHint)
+	}
+
+	// Stdout write failure after 201 with generated key emits replay hint.
+	mu.Lock()
+	statusCode = http.StatusCreated
+	mu.Unlock()
+	writeErr := errors.New("stdout broken pipe")
+	err = run(baseArgs, strings.NewReader(""), failingWriter{err: writeErr}, &stderr)
+	mu.Lock()
+	key = lastKey
+	mu.Unlock()
+	wantHint = "retry safely with --idempotency-key " + key
+	if !errors.Is(err, writeErr) || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("stdout write err=%v, want wrapped %v with %q", err, writeErr, wantHint)
+	}
+}
+
+func TestJobCreateRejectsFileWithInlineFieldFlags(t *testing.T) {
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"id":"job_01J00000000000000000000009","state":"queued"}`)
+	}))
+	defer srv.Close()
+
+	filePayload := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001"}`
+	inlineCases := []struct {
+		flag  string
+		value string
+	}{
+		{"--tenant-id", "t2"},
+		{"--pool-id", "polp_01J00000000000000000000002"},
+		{"--source-id", "src_01J00000000000000000000002"},
+		{"--profile-id", "prf_01J00000000000000000000002"},
+		{"--priority", "5"},
+		{"--trust-tier", "high"},
+		{"--handoff-mode", "cd"},
+		{"--estimated-units", "3"},
+		{"--budget-id", "bud_01J00000000000000000000001"},
+	}
+
+	for _, tc := range inlineCases {
+		t.Run(tc.flag, func(t *testing.T) {
+			called = false
+			var stdout, stderr bytes.Buffer
+			err := run(
+				[]string{"job", "create", "--endpoint", srv.URL, "--file", "-", tc.flag, tc.value},
+				strings.NewReader(filePayload),
+				&stdout,
+				&stderr,
+			)
+			if err == nil || !strings.Contains(err.Error(), "cannot combine --file with inline flags") || !strings.Contains(err.Error(), tc.flag) {
+				t.Fatalf("got err=%v, want conflict error naming %s", err, tc.flag)
+			}
+			if called {
+				t.Fatalf("unexpected HTTP request made when combining --file with %s", tc.flag)
+			}
+		})
+	}
+
+	// --depends-on and --idempotency-key remain allowed alongside --file.
+	called = false
+	var stdout, stderr bytes.Buffer
+	err := run(
+		[]string{
+			"job", "create", "--endpoint", srv.URL, "--file", "-",
+			"--depends-on", "job_01J00000000000000000000001",
+			"--idempotency-key", "file-plus-dep-key",
+		},
+		strings.NewReader(filePayload),
+		&stdout,
+		&stderr,
+	)
+	if err != nil {
+		t.Fatalf("job create --file with --depends-on and --idempotency-key err=%v", err)
+	}
+	if !called {
+		t.Fatal("expected HTTP request when combining --file with --depends-on and --idempotency-key")
 	}
 }

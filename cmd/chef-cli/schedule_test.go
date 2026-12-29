@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -121,7 +124,7 @@ func TestScheduleCLICommands(t *testing.T) {
 
 	// delete
 	stdout.Reset()
-	if err := run([]string{"schedule", "delete", schedID, "--if-match", "rev-4", "--endpoint", srv.URL}, nil, &stdout, &stderr); err != nil {
+	if err := run([]string{"schedule", "delete", schedID, "--yes", "--if-match", "rev-4", "--endpoint", srv.URL}, nil, &stdout, &stderr); err != nil {
 		t.Fatalf("schedule delete: %v", err)
 	}
 	if lastMethod != http.MethodDelete || lastIfMatch != `"rev-4"` || !strings.Contains(stdout.String(), "deleted "+schedID) {
@@ -131,5 +134,188 @@ func TestScheduleCLICommands(t *testing.T) {
 	// dryRunPUTPaths allows /v1/control/schedules/{id}
 	if !dryRunPUTPaths.MatchString("/v1/control/schedules/" + schedID) {
 		t.Fatalf("dryRunPUTPaths did not match schedule PUT path")
+	}
+}
+
+func TestScheduleReplayHintsOnErrorsAndStdoutWriteFailure(t *testing.T) {
+	t.Setenv(envAuthToken, "test-token")
+	const schedID = "sch_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	const createJSON = `{"id":"` + schedID + `","cron_expression":"*/5 * * * *","timezone":"UTC"}`
+
+	var (
+		mu         sync.Mutex
+		postStatus int
+		lastKey    string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `{"id":"`+schedID+`","revision":2}`)
+			return
+		}
+		mu.Lock()
+		code := postStatus
+		lastKey = r.Header.Get("Idempotency-Key")
+		mu.Unlock()
+		w.WriteHeader(code)
+		if code >= 200 && code < 300 {
+			_, _ = io.WriteString(w, `{"id":"`+schedID+`","revision":3}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"title":"Error","detail":"injected"}`)
+	}))
+	defer srv.Close()
+
+	cmds := []struct {
+		name  string
+		args  []string
+		stdin string
+	}{
+		{"create", []string{"schedule", "create", "--file", "-", "--endpoint", srv.URL}, createJSON},
+		{"pause", []string{"schedule", "pause", schedID, "--if-match", "rev-2", "--endpoint", srv.URL}, ""},
+		{"resume", []string{"schedule", "resume", schedID, "--if-match", "rev-2", "--endpoint", srv.URL}, ""},
+		{"trigger", []string{"schedule", "trigger", schedID, "--if-match", "rev-2", "--endpoint", srv.URL}, ""},
+		{"backfill", []string{"schedule", "backfill", schedID, "--start", "2026-06-01T00:00:00Z", "--end", "2026-06-01T00:10:00Z", "--if-match", "rev-2", "--endpoint", srv.URL}, ""},
+	}
+
+	for _, tc := range cmds {
+		t.Run(tc.name+"/500-generated-key", func(t *testing.T) {
+			mu.Lock()
+			postStatus = http.StatusInternalServerError
+			mu.Unlock()
+			var stdout, stderr bytes.Buffer
+			err := run(tc.args, strings.NewReader(tc.stdin), &stdout, &stderr)
+			mu.Lock()
+			key := lastKey
+			mu.Unlock()
+			wantHint := "retry safely with --idempotency-key " + key
+			if err == nil || !strings.Contains(err.Error(), "500") || !strings.Contains(err.Error(), wantHint) {
+				t.Fatalf("got err=%v, want 500 with %q", err, wantHint)
+			}
+		})
+
+		t.Run(tc.name+"/500-dry-run-no-hint", func(t *testing.T) {
+			mu.Lock()
+			postStatus = http.StatusInternalServerError
+			mu.Unlock()
+			var stdout, stderr bytes.Buffer
+			args := append(append([]string(nil), tc.args...), "--dry-run")
+			err := run(args, strings.NewReader(tc.stdin), &stdout, &stderr)
+			if err == nil || strings.Contains(err.Error(), "retry safely") {
+				t.Fatalf("dry-run err=%v, want error without replay hint", err)
+			}
+		})
+
+		t.Run(tc.name+"/500-explicit-key-no-hint", func(t *testing.T) {
+			mu.Lock()
+			postStatus = http.StatusInternalServerError
+			mu.Unlock()
+			var stdout, stderr bytes.Buffer
+			args := append(append([]string(nil), tc.args...), "--idempotency-key", "explicit-"+tc.name)
+			err := run(args, strings.NewReader(tc.stdin), &stdout, &stderr)
+			if err == nil || strings.Contains(err.Error(), "retry safely") {
+				t.Fatalf("explicit-key err=%v, want error without replay hint", err)
+			}
+		})
+
+		t.Run(tc.name+"/412-non-retryable-no-hint", func(t *testing.T) {
+			mu.Lock()
+			postStatus = http.StatusPreconditionFailed
+			mu.Unlock()
+			var stdout, stderr bytes.Buffer
+			err := run(tc.args, strings.NewReader(tc.stdin), &stdout, &stderr)
+			if err == nil || !strings.Contains(err.Error(), "412") || strings.Contains(err.Error(), "retry safely") {
+				t.Fatalf("412 err=%v, want 412 without replay hint", err)
+			}
+		})
+
+		t.Run(tc.name+"/stdout-write-failure-generated-key", func(t *testing.T) {
+			mu.Lock()
+			postStatus = http.StatusOK
+			mu.Unlock()
+			writeErr := errors.New("broken pipe")
+			var stderr bytes.Buffer
+			err := run(tc.args, strings.NewReader(tc.stdin), failingWriter{err: writeErr}, &stderr)
+			mu.Lock()
+			key := lastKey
+			mu.Unlock()
+			wantHint := "retry safely with --idempotency-key " + key
+			if !errors.Is(err, writeErr) || !strings.Contains(err.Error(), wantHint) {
+				t.Fatalf("stdout write err=%v, want wrapped %v with %q", err, writeErr, wantHint)
+			}
+		})
+	}
+}
+
+func TestScheduleDeleteSafetyFlags(t *testing.T) {
+	t.Setenv(envAuthToken, "test-token")
+	const schedID = "sch_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+
+	var methods []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			_, _ = io.WriteString(w, `{"id":"`+schedID+`","revision":7}`)
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer srv.Close()
+
+	// Without --yes or --dry-run: fails fast before any HTTP call.
+	var stdout, stderr bytes.Buffer
+	err := run([]string{"schedule", "delete", schedID, "--endpoint", srv.URL}, nil, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "schedule delete requires --yes or --dry-run") {
+		t.Fatalf("delete without flags err=%v, want requires --yes or --dry-run", err)
+	}
+	if len(methods) != 0 {
+		t.Fatalf("delete without flags made HTTP calls: %v", methods)
+	}
+
+	// With --dry-run: performs GET preview and never sends DELETE.
+	stdout.Reset()
+	stderr.Reset()
+	if err := run([]string{"schedule", "delete", schedID, "--dry-run", "--endpoint", srv.URL}, nil, &stdout, &stderr); err != nil {
+		t.Fatalf("delete --dry-run err=%v", err)
+	}
+	if len(methods) != 1 || methods[0] != http.MethodGet {
+		t.Fatalf("delete --dry-run methods=%v, want [GET]", methods)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, schedID) || !strings.Contains(out, `"rev-7"`) {
+		t.Fatalf("delete --dry-run output=%q, want schedule ID and rev-7 ETag", out)
+	}
+
+	// With --yes: sends DELETE.
+	methods = nil
+	stdout.Reset()
+	stderr.Reset()
+	if err := run([]string{"schedule", "delete", schedID, "--yes", "--if-match", "rev-7", "--endpoint", srv.URL}, nil, &stdout, &stderr); err != nil {
+		t.Fatalf("delete --yes err=%v", err)
+	}
+	if len(methods) != 1 || methods[0] != http.MethodDelete {
+		t.Fatalf("delete --yes methods=%v, want [DELETE]", methods)
+	}
+}
+
+func TestScheduleCreateOversizedStdinReturnsSizeLimitError(t *testing.T) {
+	t.Setenv(envAuthToken, "test-token")
+	oversized := strings.Repeat("a", maxResponseBytes+1)
+	var stdout, stderr bytes.Buffer
+	err := run(
+		[]string{"schedule", "create", "--file", "-", "--endpoint", "http://127.0.0.1:1"},
+		strings.NewReader(oversized),
+		&stdout,
+		&stderr,
+	)
+	if err == nil {
+		t.Fatal("expected size-limit error for oversized stdin, got nil")
+	}
+	if !strings.Contains(err.Error(), "exceeds") || strings.Contains(err.Error(), "not valid JSON") {
+		t.Fatalf("oversized stdin err=%v, want explicit byte-limit error instead of JSON validation error", err)
 	}
 }
