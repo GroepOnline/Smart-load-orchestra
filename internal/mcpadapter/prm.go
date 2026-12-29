@@ -1,4 +1,4 @@
-package main
+package mcpadapter
 
 import (
 	"encoding/json"
@@ -10,9 +10,16 @@ import (
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 )
 
-const protectedResourceMetadataPath = "/.well-known/oauth-protected-resource"
+const (
+	// ProtectedResourceMetadataPath is the root RFC 9728 well-known path.
+	ProtectedResourceMetadataPath = "/.well-known/oauth-protected-resource"
+	// ProtectedResourceMetadataMCPPath is the MCP-scoped RFC 9728 well-known path.
+	ProtectedResourceMetadataMCPPath = "/.well-known/oauth-protected-resource/mcp"
+)
 
-type protectedResourceMetadataDocument struct {
+// ProtectedResourceMetadataDocument is the JSON payload served at RFC 9728
+// protected resource metadata endpoints.
+type ProtectedResourceMetadataDocument struct {
 	Resource                      string   `json:"resource"`
 	AuthorizationServers          []string `json:"authorization_servers"`
 	BearerMethodsSupported        []string `json:"bearer_methods_supported"`
@@ -20,22 +27,46 @@ type protectedResourceMetadataDocument struct {
 	ScopesSupported               []string `json:"scopes_supported"`
 }
 
-type protectedResourceMetadataHandler struct {
-	payload []byte
-	paths   []string
+// ProtectedResourceMetadataHandler serves immutable RFC 9728 protected resource
+// metadata for both the base control resource and the /mcp endpoint.
+type ProtectedResourceMetadataHandler struct {
+	payload    []byte
+	mcpPayload []byte
+	paths      []string
 }
 
-// newProtectedResourceMetadata constructs an immutable RFC 9728 protected
+// MCPResourceURL returns the canonical /mcp resource URL for a base resource.
+func MCPResourceURL(baseResource string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseResource), "/")
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasSuffix(trimmed, "/mcp") {
+		return trimmed
+	}
+	return trimmed + "/mcp"
+}
+
+// MCPResourceMetadataURL returns the RFC 9728 metadata URL for the /mcp endpoint.
+func MCPResourceMetadataURL(baseResource string) string {
+	parsed, err := url.Parse(strings.TrimSpace(baseResource))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host + ProtectedResourceMetadataMCPPath
+}
+
+// NewProtectedResourceMetadata constructs an immutable RFC 9728 protected
 // resource metadata handler from the configured resource audience, OIDC issuer,
 // and Control Plane scope policy. Returns nil if any required input is absent.
-func newProtectedResourceMetadata(resource string, issuer string, scopes controlhttp.ScopePolicy) *protectedResourceMetadataHandler {
+func NewProtectedResourceMetadata(resource string, issuer string, scopes controlhttp.ScopePolicy) *ProtectedResourceMetadataHandler {
 	normalizedResource := normalizeMetadataURL(resource)
 	normalizedIssuer := normalizeMetadataURL(issuer)
 	supportedScopes := collectSupportedScopes(scopes)
 	if normalizedResource == "" || normalizedIssuer == "" || len(supportedScopes) == 0 {
 		return nil
 	}
-	doc := protectedResourceMetadataDocument{
+	doc := ProtectedResourceMetadataDocument{
 		Resource:                      normalizedResource,
 		AuthorizationServers:          []string{normalizedIssuer},
 		BearerMethodsSupported:        []string{"header"},
@@ -46,23 +77,43 @@ func newProtectedResourceMetadata(resource string, issuer string, scopes control
 	if err != nil {
 		return nil
 	}
-	return &protectedResourceMetadataHandler{
-		payload: payload,
-		paths:   protectedResourceMetadataPaths(normalizedResource),
+	mcpDoc := doc
+	mcpDoc.Resource = MCPResourceURL(normalizedResource)
+	mcpPayload, err := json.Marshal(mcpDoc)
+	if err != nil {
+		return nil
+	}
+	return &ProtectedResourceMetadataHandler{
+		payload:    payload,
+		mcpPayload: mcpPayload,
+		paths:      protectedResourceMetadataPaths(normalizedResource),
 	}
 }
 
-func (h *protectedResourceMetadataHandler) mount(mux *http.ServeMux) {
+// Mount registers all protected resource metadata routes on mux.
+func (h *ProtectedResourceMetadataHandler) Mount(mux *http.ServeMux) {
 	if h == nil || mux == nil {
 		return
 	}
+	mounted := make(map[string]struct{}, len(h.paths)+1)
 	for _, pattern := range h.paths {
+		if _, ok := mounted[pattern]; ok {
+			continue
+		}
+		mounted[pattern] = struct{}{}
 		mux.Handle("GET "+pattern, h)
 		mux.Handle("OPTIONS "+pattern, h)
 	}
+	if len(h.mcpPayload) > 0 {
+		if _, ok := mounted[ProtectedResourceMetadataMCPPath]; !ok {
+			mux.Handle("GET "+ProtectedResourceMetadataMCPPath, h)
+			mux.Handle("OPTIONS "+ProtectedResourceMetadataMCPPath, h)
+		}
+	}
 }
 
-func (h *protectedResourceMetadataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// ServeHTTP serves the RFC 9728 metadata document with CORS and security headers.
+func (h *ProtectedResourceMetadataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	headers := w.Header()
 	headers.Set("Cache-Control", "no-store")
 	headers.Set("X-Content-Type-Options", "nosniff")
@@ -86,13 +137,17 @@ func (h *protectedResourceMetadataHandler) ServeHTTP(w http.ResponseWriter, r *h
 		return
 	}
 
+	payload := h.payload
+	if strings.TrimRight(r.URL.Path, "/") == ProtectedResourceMetadataMCPPath && len(h.mcpPayload) > 0 {
+		payload = h.mcpPayload
+	}
 	headers.Set("Content-Type", "application/json; charset=utf-8")
-	headers.Set("Content-Length", strconv.Itoa(len(h.payload)))
+	headers.Set("Content-Length", strconv.Itoa(len(payload)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return
 	}
-	_, _ = w.Write(h.payload)
+	_, _ = w.Write(payload)
 }
 
 func writeMetadataJSONError(w http.ResponseWriter, status int, code string) {
@@ -109,7 +164,7 @@ func normalizeMetadataURL(raw string) string {
 }
 
 func protectedResourceMetadataPaths(resource string) []string {
-	paths := []string{protectedResourceMetadataPath}
+	paths := []string{ProtectedResourceMetadataPath}
 	parsed, err := url.Parse(resource)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return paths
@@ -125,9 +180,9 @@ func protectedResourceMetadataPaths(resource string) []string {
 	if trimmed == "" {
 		return paths
 	}
-	paths = append(paths, protectedResourceMetadataPath+trimmed)
+	paths = append(paths, ProtectedResourceMetadataPath+trimmed)
 	if strings.HasSuffix(escapedPath, "/") {
-		paths = append(paths, protectedResourceMetadataPath+trimmed+"/{$}")
+		paths = append(paths, ProtectedResourceMetadataPath+trimmed+"/{$}")
 	}
 	return paths
 }
