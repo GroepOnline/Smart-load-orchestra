@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "06f3635f208aa22216c63996586833f31ed3c164",
-  "base_tree_sha": "9f2b6eba658a6f4d42d21259769a1cea7f461a2e",
-  "diff_digest_sha256": "20d5ec50bc6f3958bdc1b4709480697916f2e04aa127c67eb132716b18af45bf",
+  "base_sha": "e77d7f56d86f837de750f56f8176729e6b5fbddf",
+  "base_tree_sha": "f079526c37cd86c21d09edbd320cc1b650305851",
+  "diff_digest_sha256": "bb45602730dc85ae7e58933c062964e3b6cffea5ab657ae780636b7d51908891",
   "checks": [
     "verify-gate"
   ],
@@ -45,12 +45,12 @@
     {
       "path": "cmd/chef-server/telemetry_plane.go",
       "status": "M",
-      "sha256": "56e8cf5de25b1037953e009c41e049b89632b0eda4590fbecaa8f3ad25d84aee"
+      "sha256": "3be312c65df6cba493916ce5d57809b6215583ee1d954cee94e6be618113d5b6"
     },
     {
       "path": "cmd/chef-server/telemetry_plane_test.go",
       "status": "M",
-      "sha256": "d09df004be6324627e6fcea8441e60dd27e8f72f681f78ef39af925dfaf6c64b"
+      "sha256": "1f71a19411cac4127bce4559d3b1c470d54990e5195e5d17e2139fb4081bac3a"
     },
     {
       "path": "internal/bootstrap/schema_test.go",
@@ -80,7 +80,7 @@
     {
       "path": "internal/control/event_trigger_eval.go",
       "status": "A",
-      "sha256": "b3d46efc0074fbb50aa287718880ec65b4d697e6784b80a811529ade289c2eb5"
+      "sha256": "22aa2f39872734ede2d1fcff07f41184a9e2c63e53edc90e8daf29b2b0408647"
     },
     {
       "path": "internal/control/event_triggers.go",
@@ -196,6 +196,11 @@
       "path": "internal/webhook/ingest_trigger_test.go",
       "status": "A",
       "sha256": "88a279c72046043fdf479deec7190c63ff7856814067e62be990dedfbcfd4a77"
+    },
+    {
+      "path": "internal/webhook/secret_resolver.go",
+      "status": "M",
+      "sha256": "4bb38fc55c774db1630f775583b3012f34d1fdb59ac6ce86b7da47017346c282"
     },
     {
       "path": "schemas/event-trigger.schema.json",
